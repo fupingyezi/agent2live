@@ -1,12 +1,29 @@
-export type ChatRole = 'system' | 'user' | 'assistant'
+export type ChatRole = 'system' | 'user' | 'assistant' | 'tool'
 
 export type ChatContentPart =
   | { type: 'text'; text: string }
   | { type: 'image'; mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; data: Buffer }
 
+export interface ChatToolCall {
+  id: string
+  name: string
+  argumentsJson: string
+}
+
+export interface ChatToolSpec {
+  type: 'function'
+  function: {
+    name: string
+    description: string
+    parameters: Record<string, unknown>
+  }
+}
+
 export interface ChatMessage {
   role: ChatRole
   content: string | ChatContentPart[]
+  toolCalls?: ChatToolCall[]
+  toolCallId?: string
 }
 
 export interface ChatRequest {
@@ -15,6 +32,8 @@ export interface ChatRequest {
   temperature?: number
   maxTokens?: number
   responseFormat?: 'json'
+  tools?: ChatToolSpec[]
+  toolChoice?: 'auto' | 'none'
 }
 
 export interface ChatUsage {
@@ -27,6 +46,7 @@ export interface ChatResult {
   model: string
   providerRequestId: string | null
   usage: ChatUsage | null
+  toolCalls?: ChatToolCall[]
 }
 
 export interface ImageReference {

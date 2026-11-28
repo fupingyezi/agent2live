@@ -205,12 +205,52 @@ export function chatPromptText(request: ChatRequest): string {
     .join('\n')
 }
 
+interface MockToolEnvelope {
+  steps: Array<{ name: string; arguments: unknown }>
+  finalOutput?: unknown
+}
+
+function mockToolResponse(request: ChatRequest): ChatResult | null {
+  if (!request.tools || request.tools.length === 0) return null
+  const text = chatPromptText(request)
+  const match = /AGENT2LIVE_MOCK_TOOL=([A-Za-z0-9_-]+)/.exec(text)
+  if (!match) return null
+  let envelope: MockToolEnvelope
+  try {
+    envelope = JSON.parse(Buffer.from(match[1]!, 'base64url').toString('utf8')) as MockToolEnvelope
+  } catch {
+    return null
+  }
+  if (!Array.isArray(envelope.steps)) return null
+  const settled = request.messages.filter((message) => message.role === 'tool').length
+  if (settled < envelope.steps.length) {
+    const step = envelope.steps[settled]!
+    return {
+      text: '',
+      model: request.model ?? 'mock-chat',
+      providerRequestId: null,
+      usage: { inputTokens: text.length, outputTokens: 0 },
+      toolCalls: [
+        { id: `call_mock_${settled + 1}`, name: step.name, argumentsJson: JSON.stringify(step.arguments) }
+      ]
+    }
+  }
+  return {
+    text: envelope.finalOutput === undefined ? '' : JSON.stringify(envelope.finalOutput),
+    model: request.model ?? 'mock-chat',
+    providerRequestId: null,
+    usage: { inputTokens: text.length, outputTokens: 0 }
+  }
+}
+
 export function createMockChatProvider(options: MockOptions = {}): ChatProvider {
   return {
     kind: 'chat',
     async generate(request: ChatRequest, context: ProviderRequestContext): Promise<ChatResult> {
       await sleep(options.delayMs ?? 0, context.signal)
       maybeFail(options)
+      const toolResponse = mockToolResponse(request)
+      if (toolResponse) return toolResponse
       const text = chatPromptText(request)
       const structured = structuredMockResponse(text)
       return {
