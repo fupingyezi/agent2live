@@ -186,6 +186,13 @@ function memoryStore() {
       }
       proof.status = 'consumed'
       proof.consumedAt = 1000
+    },
+    async listChildRuns(parentRunId) {
+      return [...runs.values()].filter((run) => run.parentRunId === parentRunId)
+    },
+    async appendChildResult() {},
+    async listChildResults() {
+      return []
     }
   }
   return { store, runs, events, approvals, proofs, invocations, statusAdvances }
@@ -309,6 +316,8 @@ function seedRun(
   runs.set(overrides.id, {
     sessionId: `asess_${overrides.id}`,
     parentRunId: null,
+    parentSessionId: null,
+    depth: 0,
     definitionId: definition.id,
     definitionVersion: definition.version,
     scope: runRequest.scope,

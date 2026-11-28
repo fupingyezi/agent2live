@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { hashCanonical } from '@agent2live/contracts'
 import { defineTool } from '../tools/definition'
+import { createBudgetLedger } from '../budget/ledger'
 import { createRunBudget, runLoop, type LoopInput } from './engine'
 import { createToolRegistry } from '../tools/registry'
 import { assembleContext } from '../context/assembler'
@@ -155,6 +156,22 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
     }
   }
 }
+
+describe('createRunBudget', () => {
+  it('charges the shared ledger and stops when the ledger is exhausted', () => {
+    const ledger = createBudgetLedger({ tokens: 10 })
+    const budget = createRunBudget(definition().limits, clock, ledger)
+    budget.chargeUsage({ inputTokens: 6, outputTokens: 6, costUsd: null })
+    expect(ledger.snapshot().tokens).toBe(12)
+    expect(budget.check()).toBe('AGENT_BUDGET_EXHAUSTED')
+  })
+
+  it('checks only its own counters without a ledger', () => {
+    const budget = createRunBudget(definition().limits, clock)
+    budget.advanceStep()
+    expect(budget.check()).toBeNull()
+  })
+})
 
 describe('runLoop', () => {
   it('completes with a valid structured output in one step', async () => {

@@ -6,7 +6,9 @@ import {
   isDurableChunk,
   serializableMessages,
   validateAgentDefinition,
-  type AgentDefinition
+  type AgentDefinition,
+  type AgentRunRecord,
+  type NewAgentRunRecord
 } from './contracts'
 
 function definition(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
@@ -145,6 +147,55 @@ describe('status transitions', () => {
   it('rejects transition targets not declared', () => {
     expect(canTransition('queued', 'completed')).toBe(false)
     expect(canTransition('running', 'queued')).toBe(false)
+  })
+})
+
+describe('run record hierarchy', () => {
+  it('run records carry hierarchy defaults', () => {
+    const record: AgentRunRecord = {
+      id: 'arun_1',
+      sessionId: 'ases_1',
+      parentRunId: null,
+      parentSessionId: null,
+      depth: 0,
+      definitionId: 'test',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'test', id: 't1' },
+      status: 'queued',
+      inputHash: 'a'.repeat(64),
+      context: {},
+      baseHashes: {},
+      provider: null,
+      output: null,
+      errorCode: null,
+      createdAt: 1,
+      finishedAt: null
+    }
+    expect(record.depth).toBe(0)
+    expect(record.parentSessionId).toBeNull()
+    expect(record.workflowName).toBeUndefined()
+  })
+
+  it('new run records carry parent session and depth', () => {
+    const record: NewAgentRunRecord = {
+      id: 'arun_child',
+      sessionId: 'ases_child',
+      parentRunId: 'arun_1',
+      parentSessionId: 'ases_1',
+      depth: 1,
+      workflowName: 'workflow.one',
+      definitionId: 'test',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'test', id: 't1' },
+      inputHash: 'b'.repeat(64),
+      context: {},
+      baseHashes: {},
+      provider: null,
+      idempotencyKey: 'k-child',
+      createdAt: 2
+    }
+    expect(record.parentRunId).toBe('arun_1')
+    expect(record.depth).toBe(1)
   })
 })
 

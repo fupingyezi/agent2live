@@ -31,6 +31,8 @@ const runRecord = {
   id: 'arun_01A',
   sessionId: 'ases_01A',
   parentRunId: null,
+  parentSessionId: null,
+  depth: 0,
   definitionId: 'prompt.reverse',
   definitionVersion: '1.0.0',
   scope: { kind: 'artProject', id: 'artp_01A' },
@@ -139,6 +141,59 @@ describe('createAgentStore', () => {
       'arun_child',
       'arun_running'
     ])
+  })
+
+  it('persists parent links and lists children', async () => {
+    const store = setup()
+    await store.createRun({ ...runRecord, id: 'arun_parent', workflowName: 'layer.analysis' })
+    await store.createRun({
+      ...runRecord,
+      id: 'arun_child',
+      idempotencyKey: 'child-1',
+      parentRunId: 'arun_parent',
+      parentSessionId: 'ases_01A',
+      depth: 1
+    })
+    const run = await store.getRun('arun_child')
+    expect(run?.parentRunId).toBe('arun_parent')
+    expect(run?.parentSessionId).toBe('ases_01A')
+    expect(run?.depth).toBe(1)
+    expect((await store.getRun('arun_parent'))?.workflowName).toBe('layer.analysis')
+    const children = await store.listChildRuns('arun_parent')
+    expect(children.map((child) => child.id)).toEqual(['arun_child'])
+  })
+
+  it('appends child results in order', async () => {
+    const store = setup()
+    await store.createRun({ ...runRecord, id: 'arun_parent' })
+    await store.createRun({
+      ...runRecord,
+      id: 'arun_child',
+      idempotencyKey: 'child-1',
+      parentRunId: 'arun_parent',
+      parentSessionId: 'ases_01A',
+      depth: 1
+    })
+    await store.appendChildResult({
+      id: 'acrs_1',
+      workflowRunId: 'arun_parent',
+      childRunId: 'arun_child',
+      definitionId: 'analyst',
+      resultSchema: 'layer-analysis-result/1',
+      resultHash: 'a'.repeat(64),
+      payload: { edges: 1 },
+      novelty: 'new',
+      createdAt: 1
+    })
+    const childResults = await store.listChildResults('arun_parent')
+    expect(childResults).toHaveLength(1)
+    expect(childResults[0]).toMatchObject({
+      id: 'acrs_1',
+      childRunId: 'arun_child',
+      payload: { edges: 1 },
+      resultHash: 'a'.repeat(64),
+      novelty: 'new'
+    })
   })
 
   it('returns no rows when every run is terminal', async () => {

@@ -166,6 +166,13 @@ function memoryStore() {
       }
       proof.status = 'consumed'
       proof.consumedAt = 1000
+    },
+    async listChildRuns(parentRunId) {
+      return [...runs.values()].filter((run) => run.parentRunId === parentRunId)
+    },
+    async appendChildResult() {},
+    async listChildResults() {
+      return []
     }
   }
   return { store, runs, events, approvals, proofs, invocations }
@@ -649,6 +656,8 @@ function runRecord(overrides: Partial<AgentRunRecord> = {}): AgentRunRecord {
     id: 'arun_manual',
     sessionId: 'asess_manual',
     parentRunId: null,
+    parentSessionId: null,
+    depth: 0,
     definitionId: 'test.model',
     definitionVersion: '1.0.0',
     scope: { kind: 'test', id: 't1' },

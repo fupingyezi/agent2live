@@ -1,4 +1,5 @@
 import { hashCanonical, type AgentOutput, type AgentProposalOutput } from '@agent2live/contracts'
+import type { BudgetLedger } from '../budget/ledger'
 import {
   AgentRuntimeError,
   serializableMessages,
@@ -36,7 +37,15 @@ export interface RunBudget {
   snapshot(): { steps: number; toolCalls: number; inputTokens: number; outputTokens: number; costUsd: number }
 }
 
-export function createRunBudget(limits: AgentDefinition['limits'], clock: Clock): RunBudget {
+/**
+ * 账本与自身限额同为硬边界：用量先记入共享账本再独立累计，
+ * 兄弟 run 的合计消耗会提前终止本 run；未传账本时只看本 run 用量。
+ */
+export function createRunBudget(
+  limits: AgentDefinition['limits'],
+  clock: Clock,
+  ledger?: BudgetLedger
+): RunBudget {
   let steps = 0
   let toolCalls = 0
   let inputTokens = 0
@@ -55,6 +64,7 @@ export function createRunBudget(limits: AgentDefinition['limits'], clock: Clock)
       inputTokens += usage.inputTokens ?? 0
       outputTokens += usage.outputTokens ?? 0
       costUsd += usage.costUsd ?? 0
+      ledger?.charge(usage)
     },
     check() {
       if (clock.now() - startedAt > limits.maxWallTimeMs) return 'AGENT_BUDGET_EXHAUSTED'
@@ -64,6 +74,7 @@ export function createRunBudget(limits: AgentDefinition['limits'], clock: Clock)
         const used = limits.costBudget.meter === 'usd' ? costUsd : inputTokens + outputTokens
         if (used > limits.costBudget.limit) return 'AGENT_BUDGET_EXHAUSTED'
       }
+      if (ledger?.exhausted()) return 'AGENT_BUDGET_EXHAUSTED'
       return null
     },
     snapshot() {

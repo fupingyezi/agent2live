@@ -425,6 +425,12 @@ export interface AgentRunRecord {
   id: string
   sessionId: string
   parentRunId: string | null
+  /** 父 run 的会话标识；根 run 为 null，子 run 借此归入发起编排的会话。 */
+  parentSessionId: string | null
+  /** 根 run 为 0，子 run 为父 run 的 depth 加一；深度上限由派发校验约束。 */
+  depth: number
+  /** 该 run 所属的编排工作流名；未参与编排的 run 省略或为 null。 */
+  workflowName?: string | null
   definitionId: string
   definitionVersion: string
   scope: { kind: string; id: string }
@@ -445,6 +451,9 @@ export interface NewAgentRunRecord {
   id: string
   sessionId: string
   parentRunId: string | null
+  parentSessionId: string | null
+  depth: number
+  workflowName?: string | null
   definitionId: string
   definitionVersion: string
   scope: { kind: string; id: string }
@@ -538,6 +547,22 @@ export type ApprovalResolution =
   | { kind: 'resolved' }
   | { kind: 'not_pending'; status: PendingApproval['status'] | null }
 
+/** 子结果相对同一定义已产出内容的新颖程度；not_applicable 用于无需去重的结果。 */
+export type ChildResultNovelty = 'new' | 'duplicate' | 'not_applicable'
+
+/** 子 run 交给编排者的结构化结果；hash 缺失表示该结果不参与去重比较。 */
+export interface AgentChildResultRecord {
+  id: string
+  workflowRunId: string
+  childRunId: string
+  definitionId: string
+  resultSchema: string
+  resultHash: string | null
+  payload: unknown
+  novelty: ChildResultNovelty
+  createdAt: number
+}
+
 export interface AgentRunStore {
   createRun(record: NewAgentRunRecord): Promise<AgentRunRecord>
   getRun(id: string): Promise<AgentRunRecord | null>
@@ -581,4 +606,9 @@ export interface AgentRunStore {
   /** 按审批行查已铸造证明：事务保证每个审批最多一条，用于超时/中断后对账。 */
   findApprovalProofByApproval(approvalId: string): Promise<ApprovalProofRecord | null>
   consumeApprovalProof(id: string, bindings: ApprovalProofBindings): Promise<void>
+  /** 按创建顺序列出直接子 run；只展开一层，后代由各自父 run 继续展开。 */
+  listChildRuns(parentRunId: string): Promise<AgentRunRecord[]>
+  appendChildResult(record: AgentChildResultRecord): Promise<void>
+  /** 按创建顺序列出某个编排 run 收到的全部子结果。 */
+  listChildResults(workflowRunId: string): Promise<AgentChildResultRecord[]>
 }

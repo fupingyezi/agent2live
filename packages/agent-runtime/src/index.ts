@@ -25,6 +25,9 @@ export type { PreparedToolCall } from './tools/registry'
 /** 单 Agent 循环与执行预算。 */
 export * from './loop/engine'
 
+/** 父子共享的工作流预算账本。 */
+export * from './budget/ledger'
+
 /** 持久消息事件到模型历史的还原与 Provider 请求 hash 校验。 */
 export * from './replay/rebuild'
 

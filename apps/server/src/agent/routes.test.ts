@@ -143,6 +143,8 @@ async function insertWaitingRun(store: AgentStore): Promise<string> {
     id: newId('agentRun'),
     sessionId: newId('agentSession'),
     parentRunId: null,
+    parentSessionId: null,
+    depth: 0,
     definitionId: 'test.pending',
     definitionVersion: '1.0.0',
     scope: { kind: 'test', id: 'pending' },

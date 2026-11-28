@@ -8,6 +8,7 @@ import {
 import {
   AgentRuntimeError,
   canTransition,
+  type AgentChildResultRecord,
   type AgentEventBus,
   type AgentMessage,
   type AgentRunRecord,
@@ -30,6 +31,9 @@ interface RunRow {
   id: string
   session_id: string
   parent_run_id: string | null
+  parent_session_id: string | null
+  depth: number
+  workflow_name: string | null
   definition_id: string
   definition_version: string
   scope_kind: string
@@ -44,6 +48,18 @@ interface RunRow {
   error_code: string | null
   created_at: number
   finished_at: number | null
+}
+
+interface ChildResultRow {
+  id: string
+  workflow_run_id: string
+  child_run_id: string
+  definition_id: string
+  result_schema: string
+  result_hash: string | null
+  payload_json: string | null
+  novelty: AgentChildResultRecord['novelty']
+  created_at: number
 }
 
 interface EventRow {
@@ -191,6 +207,9 @@ function toRunRecord(row: RunRow): AgentRunRecord {
     id: row.id,
     sessionId: row.session_id,
     parentRunId: row.parent_run_id,
+    parentSessionId: row.parent_session_id,
+    depth: row.depth,
+    workflowName: row.workflow_name,
     definitionId: row.definition_id,
     definitionVersion: row.definition_version,
     scope: { kind: row.scope_kind, id: row.scope_id },
@@ -207,6 +226,20 @@ function toRunRecord(row: RunRow): AgentRunRecord {
     errorCode: row.error_code,
     createdAt: row.created_at,
     finishedAt: row.finished_at
+  }
+}
+
+function toChildResult(row: ChildResultRow): AgentChildResultRecord {
+  return {
+    id: row.id,
+    workflowRunId: row.workflow_run_id,
+    childRunId: row.child_run_id,
+    definitionId: row.definition_id,
+    resultSchema: row.result_schema,
+    resultHash: row.result_hash,
+    payload: row.payload_json === null ? null : (JSON.parse(row.payload_json) as unknown),
+    novelty: row.novelty,
+    createdAt: row.created_at
   }
 }
 
@@ -318,10 +351,11 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     const insertSession = db.prepare('insert or ignore into agent_sessions (id, created_at) values (?, ?)')
     const insertRun = db.prepare(
       `insert into agent_runs
-       (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
+       (id, session_id, parent_run_id, parent_session_id, depth, workflow_name,
+        definition_id, definition_version, scope_kind, scope_id,
         status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
         output_json, error_code, created_at, finished_at)
-       values (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, null, null, ?, null)`
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, null, null, ?, null)`
     )
     const write = db.transaction(() => {
       insertSession.run(record.sessionId, record.createdAt)
@@ -329,6 +363,9 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
         record.id,
         record.sessionId,
         record.parentRunId,
+        record.parentSessionId,
+        record.depth,
+        record.workflowName ?? null,
         record.definitionId,
         record.definitionVersion,
         record.scope.kind,
@@ -372,6 +409,41 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       )
       .all(...NON_TERMINAL_RUN_STATUSES) as RunRow[]
     return rows.map(toRunRecord)
+  }
+
+  /** 直接子 run 按创建顺序返回；同刻创建用 id 兜底，多次查询次序保持一致。 */
+  async function listChildRuns(parentRunId: string): Promise<AgentRunRecord[]> {
+    const rows = db
+      .prepare('select * from agent_runs where parent_run_id = ? order by created_at asc, id asc')
+      .all(parentRunId) as RunRow[]
+    return rows.map(toRunRecord)
+  }
+
+  async function appendChildResult(record: AgentChildResultRecord): Promise<void> {
+    db.prepare(
+      `insert into agent_child_results
+       (id, workflow_run_id, child_run_id, definition_id, result_schema, result_hash, payload_json,
+        novelty, created_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      record.id,
+      record.workflowRunId,
+      record.childRunId,
+      record.definitionId,
+      record.resultSchema,
+      record.resultHash,
+      toJson(record.payload),
+      record.novelty,
+      record.createdAt
+    )
+  }
+
+  /** 编排 run 收到的子结果按创建顺序返回，供证据判定按到达次序重放。 */
+  async function listChildResults(workflowRunId: string): Promise<AgentChildResultRecord[]> {
+    const rows = db
+      .prepare('select * from agent_child_results where workflow_run_id = ? order by created_at asc, id asc')
+      .all(workflowRunId) as ChildResultRow[]
+    return rows.map(toChildResult)
   }
 
   async function updateRun(
@@ -707,6 +779,9 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     getRun,
     findByIdempotencyKey,
     listNonTerminalRuns,
+    listChildRuns,
+    appendChildResult,
+    listChildResults,
     updateRun,
     appendEvent: appendDurable,
     appendDurable,
