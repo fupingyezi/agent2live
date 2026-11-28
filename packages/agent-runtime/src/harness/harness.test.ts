@@ -2003,7 +2003,12 @@ const coordinatorDefinition: AgentDefinition = {
     maxNodes: 2,
     maxConcurrentReadOnly: 2
   },
-  limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 4 }
+  limits: {
+    maxSteps: 4,
+    maxWallTimeMs: 60_000,
+    maxToolCalls: 4,
+    costBudget: { meter: 'tokens', limit: 100_000 }
+  }
 }
 
 const strictCoordinatorDefinition: AgentDefinition = {
@@ -2213,6 +2218,8 @@ describe('child run orchestration', () => {
     const parent = await startCoordinator(harness)
     const first = await harness.createChildRun(childRequest(parent.id, 'call_1'))
     const repeated = await harness.createChildRun(childRequest(parent.id, 'call_1'))
+    expect(first.created).toBe(true)
+    expect(repeated.created).toBe(false)
     expect(repeated.runId).toBe(first.runId)
     expect(await store.listChildRuns(parent.id)).toHaveLength(1)
     const other = await harness.createChildRun(childRequest(parent.id, 'call_2'))
@@ -2283,6 +2290,230 @@ describe('child run orchestration', () => {
     expect(waitingIndex).toBeGreaterThan(0)
     expect(sequence.slice(0, waitingIndex)).toContain('running')
     expect(sequence.slice(waitingIndex + 1)).toContain('running')
+  })
+
+  it('names a root coordinator run after its workflow', async () => {
+    const { harness } = orchestrationHarness({ providerGateways: blockingGateway() })
+    const parent = await startCoordinator(harness)
+    expect((await harness.getRun(parent.id))?.workflowName).toBe('test.coordinator')
+    await harness.interrupt(parent.id)
+    await harness.awaitTerminal(parent.id)
+  })
+
+  it('keeps the parent waiting_child when a sibling registers while the previous child settles', async () => {
+    const base = memoryStore()
+    const statuses = new Map<string, AgentRunStatus[]>()
+    const sink: EventSink = {
+      async appendDurable(event) {
+        await base.store.appendEvent(event)
+      },
+      appendLive() {},
+      publishStatus(runId, status) {
+        const list = statuses.get(runId) ?? []
+        list.push(status)
+        statuses.set(runId, list)
+      }
+    }
+    let parentId = ''
+    let pauseParentRunning = false
+    let reachedWindow: () => void = () => undefined
+    const windowReached = new Promise<void>((resolve) => {
+      reachedWindow = resolve
+    })
+    let releaseWindow: () => void = () => undefined
+    const windowGate = new Promise<void>((resolve) => {
+      releaseWindow = resolve
+    })
+    const store: AgentRunStore = {
+      ...base.store,
+      async updateRun(id, patch) {
+        if (pauseParentRunning && id === parentId && patch.status === 'running') {
+          pauseParentRunning = false
+          reachedWindow()
+          await windowGate
+        }
+        return base.store.updateRun(id, patch)
+      }
+    }
+    let childChats = 0
+    let releaseA: () => void = () => undefined
+    const gateA = new Promise<void>((resolve) => {
+      releaseA = resolve
+    })
+    let signalChildAStarted: () => void = () => undefined
+    const childAStarted = new Promise<void>((resolve) => {
+      signalChildAStarted = resolve
+    })
+    let releaseB: () => void = () => undefined
+    const gateB = new Promise<void>((resolve) => {
+      releaseB = resolve
+    })
+    let signalChildBStarted: () => void = () => undefined
+    const childBStarted = new Promise<void>((resolve) => {
+      signalChildBStarted = resolve
+    })
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        if (input.definitionId === 'test.model') {
+          childChats += 1
+          if (childChats === 1) {
+            signalChildAStarted()
+            await gateA
+          } else {
+            signalChildBStarted()
+            await gateB
+          }
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+        await new Promise<void>((_resolve, reject) => {
+          if (input.signal.aborted) {
+            reject(new Error('aborted'))
+            return
+          }
+          input.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+        throw new Error('unreachable')
+      }
+    }
+    const harness = createAgentHarness(
+      deps({
+        definitions: [definition, coordinatorDefinition],
+        providerGateways: gateway,
+        runStore: store,
+        eventSink: sink
+      })
+    )
+    const parent = await startCoordinator(harness)
+    parentId = parent.id
+    const childA = await harness.createChildRun(childRequest(parent.id, 'call_a'))
+    await childAStarted
+    pauseParentRunning = true
+    releaseA()
+    await windowReached
+    const pendingB = harness.createChildRun(childRequest(parent.id, 'call_b'))
+    await waitFor(async () => (await base.store.listChildRuns(parent.id)).length === 2)
+    releaseWindow()
+    const childB = await pendingB
+    await childBStarted
+    expect((await harness.getRun(parent.id))?.status).toBe('waiting_child')
+    expect(statuses.get(parent.id)?.at(-1)).toBe('waiting_child')
+    releaseB()
+    await harness.awaitTerminal(childB.runId)
+    await waitForStatus(harness, parent.id, 'running')
+    expect(statuses.get(parent.id)?.at(-1)).toBe('running')
+    await harness.awaitTerminal(childA.runId)
+    await harness.interrupt(parent.id)
+    await harness.awaitTerminal(parent.id)
+  })
+
+  it('cancels a half-created child and unwedges the parent when registration fails', async () => {
+    const base = memoryStore()
+    const sink: EventSink = {
+      async appendDurable(event) {
+        await base.store.appendEvent(event)
+      },
+      appendLive() {},
+      publishStatus() {}
+    }
+    let parentId = ''
+    let armFailure = true
+    let failNextParentRead = false
+    const store: AgentRunStore = {
+      ...base.store,
+      async getRun(id) {
+        if (failNextParentRead && id === parentId) {
+          failNextParentRead = false
+          throw new Error('parent read failed')
+        }
+        return base.store.getRun(id)
+      },
+      async updateRun(id, patch) {
+        await base.store.updateRun(id, patch)
+        if (armFailure && id === parentId && patch.status === 'waiting_child') {
+          armFailure = false
+          failNextParentRead = true
+        }
+      }
+    }
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        if (input.definitionId === 'test.model') {
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+        await new Promise<void>((_resolve, reject) => {
+          if (input.signal.aborted) {
+            reject(new Error('aborted'))
+            return
+          }
+          input.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+        throw new Error('unreachable')
+      }
+    }
+    const harness = createAgentHarness(
+      deps({
+        definitions: [definition, coordinatorDefinition],
+        providerGateways: gateway,
+        runStore: store,
+        eventSink: sink
+      })
+    )
+    const parent = await startCoordinator(harness)
+    parentId = parent.id
+    await expect(harness.createChildRun(childRequest(parent.id, 'call_fail'))).rejects.toThrow(
+      'parent read failed'
+    )
+    const failed = await base.store.listChildRuns(parent.id)
+    expect(failed).toHaveLength(1)
+    expect(failed[0]?.status).toBe('cancelled')
+    expect((await harness.getRun(parent.id))?.status).toBe('running')
+    // 活跃集合已清空：后续子 run 收敛后父 run 必须能回到 running，而不是停在等待态。
+    const healthy = await harness.createChildRun(childRequest(parent.id, 'call_ok'))
+    expect((await harness.awaitTerminal(healthy.runId)).status).toBe('completed')
+    await waitForStatus(harness, parent.id, 'running')
+    await harness.interrupt(parent.id)
+    await harness.awaitTerminal(parent.id)
+  })
+
+  it('does not append a second child result when the same call id retries the dispatch', async () => {
+    let parentStep = 0
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        if (input.definitionId === 'test.model') {
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+        parentStep += 1
+        if (parentStep <= 2) {
+          return {
+            text: '',
+            toolCalls: [
+              { id: 'call_retry', name: 'orchestration.dispatch', argumentsJson: dispatchArguments() }
+            ],
+            usage: null,
+            providerRequestId: null
+          }
+        }
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, store, events, childResults } = orchestrationHarness({
+      definitions: [definition, coordinatorDefinition],
+      providerGateways: gateway
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.coordinator',
+      idempotencyKey: 'k-dispatch-retry'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    const children = await store.listChildRuns(run.id)
+    expect(children).toHaveLength(1)
+    expect(childResults).toHaveLength(1)
+    expect(toolResults(events, run.id)).toMatchObject([
+      { ok: true, output: { childRunId: children[0]!.id, status: 'completed', novelty: 'new' } },
+      { ok: true, output: { childRunId: children[0]!.id, status: 'completed', novelty: 'duplicate' } }
+    ])
   })
 
   it('cancels a child created after its parent was cancelled', async () => {

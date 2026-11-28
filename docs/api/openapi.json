@@ -15895,7 +15895,9 @@
             "nullable": true
           },
           "depth": {
-            "type": "number"
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8
           }
         },
         "required": [
@@ -15908,9 +15910,7 @@
           "output",
           "errorCode",
           "createdAt",
-          "finishedAt",
-          "parentRunId",
-          "depth"
+          "finishedAt"
         ],
         "additionalProperties": false
       },
@@ -15921,7 +15921,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AgentRunResponse"
-            }
+            },
+            "maxItems": 100
           }
         },
         "required": [

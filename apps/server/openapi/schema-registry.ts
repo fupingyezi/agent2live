@@ -4,6 +4,7 @@ import { createGenerator } from 'ts-json-schema-generator'
 import { zodToJsonSchema } from 'zod-to-json-schema'
 import type { z } from 'zod'
 import {
+  CHILD_RUN_LIMIT,
   characterBriefVersionSchema,
   promptOperationSchema,
   promptReferenceSchema,
@@ -111,6 +112,16 @@ const propertyPatches: Array<{
     type: 'CharacterBackupListResponse',
     path: ['properties', 'items'],
     schema: { type: 'array', items: ref('CharacterBackupDto') }
+  },
+  {
+    type: 'AgentChildRunListResponse',
+    path: ['properties', 'items'],
+    schema: { type: 'array', items: ref('AgentRunResponse'), maxItems: CHILD_RUN_LIMIT }
+  },
+  {
+    type: 'AgentRunResponse',
+    path: ['properties', 'depth'],
+    schema: { type: 'integer', minimum: 0, maximum: 8 }
   }
 ]
 

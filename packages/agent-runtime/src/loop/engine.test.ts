@@ -583,6 +583,71 @@ describe('runLoop', () => {
     expect(resultCalls).toEqual(['c1', 'c2'])
   })
 
+  it('completes started safe calls and records their results when interrupted mid-batch', async () => {
+    const registry = createToolRegistry()
+    const controller = new AbortController()
+    const started: string[] = []
+    const makeTool = (id: string) =>
+      defineTool(
+        {
+          id,
+          version: '1.0.0',
+          description: id,
+          inputSchema: z.object({}),
+          outputSchema: z.object({}),
+          sideEffect: 'read',
+          approval: 'never',
+          timeoutMs: 5000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          started.push(id)
+          await new Promise<void>((resolve) => {
+            if (controller.signal.aborted) {
+              resolve()
+              return
+            }
+            controller.signal.addEventListener('abort', () => resolve(), { once: true })
+          })
+          return {}
+        }
+      )
+    registry.register(makeTool('test.one'))
+    registry.register(makeTool('test.two'))
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [
+          { id: 'c1', name: 'test.one', argumentsJson: '{}' },
+          { id: 'c2', name: 'test.two', argumentsJson: '{}' }
+        ],
+        usage: null,
+        providerRequestId: null
+      }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.one', 'test.two'] }),
+      signal: controller.signal
+    })
+    const run = runLoop({ ...(input as unknown as LoopInput), gateway })
+    for (let attempt = 0; attempt < 200 && started.length < 2; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    expect(started).toEqual(['test.one', 'test.two'])
+    controller.abort()
+    expect(await run).toEqual({ status: 'cancelled' })
+    const completed = durable
+      .filter((event) => event.kind === 'tool.call.completed')
+      .map((event) => (event.payload as { callId: string }).callId)
+    expect(completed).toEqual(['c1', 'c2'])
+    const results = durable
+      .filter((event) => event.kind === 'tool.result')
+      .map((event) => (event.payload as { callId: string }).callId)
+    expect(results).toEqual(['c1', 'c2'])
+  })
+
   it('runs an exclusive tool as a barrier between ordered safe batches', async () => {
     const registry = createToolRegistry()
     const log: string[] = []

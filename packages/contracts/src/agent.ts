@@ -113,7 +113,12 @@ export const agentRunDtoSchema = z
 
 export type AgentRunDto = z.infer<typeof agentRunDtoSchema>
 
-export const agentChildRunListSchema = z.object({ items: z.array(agentRunDtoSchema).max(100) }).strict()
+/** 子 run 列表的单次响应上限；响应 schema 与路由截断共用同一值。 */
+export const CHILD_RUN_LIMIT = 100
+
+export const agentChildRunListSchema = z
+  .object({ items: z.array(agentRunDtoSchema).max(CHILD_RUN_LIMIT) })
+  .strict()
 
 export type AgentChildRunList = z.infer<typeof agentChildRunListSchema>
 

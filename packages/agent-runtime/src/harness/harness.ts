@@ -94,7 +94,7 @@ export interface AgentHarness {
   awaitTerminal(runId: string, signal?: AbortSignal): Promise<AgentRunRecord>
   subscribe(runId: string, afterSeq?: number, signal?: AbortSignal): AsyncIterable<AgentStreamItem>
   /** 仅供 orchestration.dispatch 工具经 ChildRunFactory 调用；HTTP 层不暴露该入口。 */
-  createChildRun(input: ChildRunRequest): Promise<{ runId: string }>
+  createChildRun(input: ChildRunRequest): Promise<{ runId: string; created: boolean }>
   /** 直接子 run 按创建顺序返回；只读查询，不推进任何编排状态。 */
   listChildRuns(parentRunId: string): Promise<AgentRunRecord[]>
   close(): Promise<void>
@@ -118,6 +118,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   const userWaiters = new Map<string, (answers: UserAnswers) => void>()
   // 活跃子 run 按父 run 分组：集合清空即父 run 不再等待子级；级联中断与迟到创建都以它为准。
   const activeChildren = new Map<string, Set<string>>()
+  // 父 run 的等待态只由活跃子集合派生；注册与子级收敛共享同一条串行链。
+  const parentStatusLocks = new Map<string, Promise<void>>()
   const cancelledParents = new Set<string>()
   // 编排工作流共享的预算账本，键是 Coordinator run；子 run 沿 parentRunId 链继承同一实例。
   const workflowLedgers = new Map<string, BudgetLedger>()
@@ -170,8 +172,61 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   }
 
   /**
-   * 子 run 收敛后推进父状态：只移除已登记的活跃子 run，最后一个收敛且父仍在等待子级时
-   * 回到 running。父 run 已取消时不回退状态，避免覆盖并发的取消收敛。
+   * 父 run 的等待态判定按父命令串行：并发派发与子级收敛都在同一条链上读写活跃集合，
+   * 迟到的子级注册不会被上一轮“已无活跃子级”的结论覆盖。
+   */
+  function withParentStatusLock<T>(parentRunId: string, task: () => Promise<T>): Promise<T> {
+    const previous = parentStatusLocks.get(parentRunId) ?? Promise.resolve()
+    const run = previous.then(task)
+    const tail = run.then(
+      () => undefined,
+      () => undefined
+    )
+    parentStatusLocks.set(parentRunId, tail)
+    return run.finally(() => {
+      if (parentStatusLocks.get(parentRunId) === tail) parentStatusLocks.delete(parentRunId)
+    })
+  }
+
+  /** 编排结束后释放父级串行链；仍有排队的收敛任务时由它们各自收尾。 */
+  function releaseParentStatusLock(parentRunId: string): void {
+    parentStatusLocks.delete(parentRunId)
+  }
+
+  /**
+   * 从活跃子集合派生父 run 状态：有活跃子级 ⇒ waiting_child，全部收敛 ⇒ running。
+   * 判定与写入同处一个临界区；审批挂起优先级更高，两个方向都不覆盖 waiting_approval。
+   */
+  async function reconcileParentStatus(parentRunId: string): Promise<void> {
+    await withParentStatusLock(parentRunId, async () => {
+      if (cancelledParents.has(parentRunId)) {
+        if ((activeChildren.get(parentRunId)?.size ?? 0) === 0) activeChildren.delete(parentRunId)
+        return
+      }
+      const active = activeChildren.get(parentRunId)
+      if (active && active.size > 0) {
+        const current = await deps.runStore.getRun(parentRunId)
+        if (!current || current.status !== 'running' || cancelledParents.has(parentRunId)) return
+        await transition(parentRunId, 'waiting_child')
+        return
+      }
+      activeChildren.delete(parentRunId)
+      const parent = await deps.runStore.getRun(parentRunId)
+      if (!parent || parent.status !== 'waiting_child' || cancelledParents.has(parentRunId)) return
+      try {
+        await transition(parentRunId, 'running')
+      } catch (error) {
+        // 父 run 可能在读取状态后已并发收敛；子 run 的终态写入不能因此失败。
+        if (!(error instanceof AgentRuntimeError) || error.code !== 'AGENT_STATE_TRANSITION_INVALID') {
+          throw error
+        }
+      }
+    })
+  }
+
+  /**
+   * 子 run 收敛后推进父状态：先移除已登记的子级，再由活跃集合派生父状态。
+   * 仍在等待其它子级时保持 waiting_child，全部收敛后才回到 running。
    */
   async function afterRunSettled(runId: string): Promise<void> {
     const settled = await deps.runStore.getRun(runId)
@@ -180,19 +235,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     const remaining = activeChildren.get(parentRunId)
     if (!remaining) return
     remaining.delete(runId)
-    if (remaining.size > 0) return
-    activeChildren.delete(parentRunId)
-    if (cancelledParents.has(parentRunId)) return
-    const parent = await deps.runStore.getRun(parentRunId)
-    if (!parent || parent.status !== 'waiting_child') return
-    try {
-      await transition(parentRunId, 'running')
-    } catch (error) {
-      // 父 run 可能在读取状态后已并发收敛；子 run 的终态写入不能因此失败。
-      if (!(error instanceof AgentRuntimeError) || error.code !== 'AGENT_STATE_TRANSITION_INVALID') {
-        throw error
-      }
-    }
+    await reconcileParentStatus(parentRunId)
   }
 
   /** 外部 gate 不感知 run 状态，进入/离开挂起时按当前状态推进，重复调用保持幂等。 */
@@ -221,6 +264,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     releaseIdleEmitter(runId)
     // 先推进父状态再唤醒等待方：dispatch 工具恢复执行时父 run 已回到 running。
     await afterRunSettled(runId)
+    releaseParentStatusLock(runId)
     await notifyTerminal(runId)
   }
 
@@ -240,6 +284,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     controllers.get(runId)?.abort()
     releaseIdleEmitter(runId)
     await afterRunSettled(runId)
+    releaseParentStatusLock(runId)
     await notifyTerminal(runId)
   }
 
@@ -644,19 +689,51 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     activeChildren.set(parentRunId, new Set([childRunId]))
   }
 
+  function unregisterActiveChild(parentRunId: string, childRunId: string): void {
+    const set = activeChildren.get(parentRunId)
+    if (!set) return
+    set.delete(childRunId)
+    if (set.size === 0) activeChildren.delete(parentRunId)
+  }
+
   /** 父 run 在运行中派发子级：转 waiting_child；审批挂起优先，不覆盖 waiting_approval。 */
   async function enterChildWait(parentRunId: string): Promise<void> {
-    if (cancelledParents.has(parentRunId)) return
-    const current = await deps.runStore.getRun(parentRunId)
-    if (!current || current.status !== 'running' || cancelledParents.has(parentRunId)) return
-    await transition(parentRunId, 'waiting_child')
+    await reconcileParentStatus(parentRunId)
+  }
+
+  /**
+   * 子 run 已落库但尚未调度时的失败收敛：撤销控制器与活跃登记，重读状态后
+   * 仅在仍未终态时按取消落库，最后由活跃集合把父 run 从等待态推回 running。
+   */
+  async function cancelUnstartedChild(
+    parentRunId: string,
+    childRunId: string,
+    controller: AbortController
+  ): Promise<void> {
+    if (controllers.get(childRunId) === controller) controllers.delete(childRunId)
+    controller.abort()
+    unregisterActiveChild(parentRunId, childRunId)
+    try {
+      const current = await deps.runStore.getRun(childRunId)
+      if (current && !isTerminalRunStatus(current.status)) {
+        try {
+          await settle(childRunId, { status: 'cancelled' })
+        } catch (error) {
+          if (!(error instanceof AgentRuntimeError) || error.code !== 'AGENT_STATE_TRANSITION_INVALID') {
+            throw error
+          }
+        }
+      }
+    } finally {
+      await reconcileParentStatus(parentRunId)
+    }
   }
 
   /**
    * 创建子 run：只接受存在且非终态的编排父 run，子 definition 不得再声明编排。
    * scope/Provider 继承父 run，子 run 使用独立 Session；创建幂等键按父 run 与工具调用 id 固定。
    */
-  async function createChildRun(input: ChildRunRequest): Promise<{ runId: string }> {
+  async function createChildRun(input: ChildRunRequest): Promise<{ runId: string; created: boolean }> {
     const parent = await requireRun(input.parentRunId)
     if (isTerminalRunStatus(parent.status)) {
       throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', {
@@ -718,7 +795,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     const existing = await deps.runStore.findByIdempotencyKey(idempotencyKey)
     if (existing) {
       assertSameRequest(existing, inputHash, provider)
-      return { runId: existing.id }
+      return { runId: existing.id, created: false }
     }
     const childId = deps.ids.next('agentRun')
     const snapshot = await resolveRunSnapshot(deps, childId, {
@@ -753,44 +830,47 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       const winner = await deps.runStore.findByIdempotencyKey(idempotencyKey)
       if (!winner) throw error
       assertSameRequest(winner, inputHash, provider)
-      return { runId: winner.id }
+      return { runId: winner.id, created: false }
     }
     // 登记与父取消检查在同一同步段：已返回的子 run 一定能被中断命中。
     const childController = new AbortController()
     controllers.set(child.id, childController)
     registerActiveChild(parent.id, child.id)
-    if (cancelledParents.has(parent.id)) {
-      // 父 run 已取消：子 run 不再执行，直接以取消收敛，避免孤儿运行。
-      controllers.delete(child.id)
-      childController.abort()
-      await settle(child.id, { status: 'cancelled' })
-      return { runId: child.id }
-    }
     try {
-      await enterChildWait(parent.id)
+      if (cancelledParents.has(parent.id)) {
+        // 父 run 已取消：子 run 不再执行，直接以取消收敛，避免孤儿运行。
+        await cancelUnstartedChild(parent.id, child.id, childController)
+        return { runId: child.id, created: true }
+      }
+      try {
+        await enterChildWait(parent.id)
+      } catch (error) {
+        if (!(error instanceof AgentRuntimeError) || error.code !== 'AGENT_STATE_TRANSITION_INVALID') {
+          throw error
+        }
+      }
+      const latestParent = await deps.runStore.getRun(parent.id)
+      if (
+        cancelledParents.has(parent.id) ||
+        childController.signal.aborted ||
+        !latestParent ||
+        isTerminalRunStatus(latestParent.status)
+      ) {
+        // 中断在登记与调度之间到达：循环不再启动，子 run 直接以取消收敛。
+        await cancelUnstartedChild(parent.id, child.id, childController)
+        return { runId: child.id, created: true }
+      }
+      scheduleLoop(child, childController)
+      return { runId: child.id, created: true }
     } catch (error) {
-      if (!(error instanceof AgentRuntimeError) || error.code !== 'AGENT_STATE_TRANSITION_INVALID') {
-        throw error
+      // 派发失败时清理半初始化的子 run；清理异常不能掩盖原始失败。
+      try {
+        await cancelUnstartedChild(parent.id, child.id, childController)
+      } catch {
+        // 清理失败保留原始错误，未终态的子 run 行仍可被恢复扫描收敛。
       }
+      throw error
     }
-    const latestParent = await deps.runStore.getRun(parent.id)
-    if (
-      cancelledParents.has(parent.id) ||
-      childController.signal.aborted ||
-      !latestParent ||
-      isTerminalRunStatus(latestParent.status)
-    ) {
-      // 中断在登记与调度之间到达：循环不再启动，子 run 直接以取消收敛。
-      controllers.delete(child.id)
-      childController.abort()
-      const current = await deps.runStore.getRun(child.id)
-      if (current && !isTerminalRunStatus(current.status)) {
-        await settle(child.id, { status: 'cancelled' })
-      }
-      return { runId: child.id }
-    }
-    scheduleLoop(child, childController)
-    return { runId: child.id }
   }
 
   /** 等待子 run 的终态并映射为派发工具的回执；只有 child result 输出才是结果载荷。 */
@@ -874,7 +954,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         parentRunId: null,
         parentSessionId: null,
         depth: 0,
-        workflowName: null,
+        workflowName: definition.orchestration?.name ?? null,
         definitionId: request.definitionId,
         definitionVersion: request.definitionVersion,
         scope: request.scope,
@@ -1153,6 +1233,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     for (const controller of controllers.values()) controller.abort()
     await Promise.allSettled([...loopTasks])
     activeChildren.clear()
+    parentStatusLocks.clear()
     cancelledParents.clear()
     workflowLedgers.clear()
   }

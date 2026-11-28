@@ -14,17 +14,17 @@ const workflow: WorkflowDefinition = {
   maxConcurrentReadOnly: 2
 }
 
-function context() {
+function context(signal = new AbortController().signal) {
   return {
     runId: 'arun_parent',
     callId: 'call_1',
-    signal: new AbortController().signal,
+    signal,
     clock: { now: () => 1000 },
     budget: { remainingContextTokens: 16_000 }
   }
 }
 
-async function dispatch(tool: ToolHandle, input: unknown) {
+async function dispatch(tool: ToolHandle, input: unknown, signal?: AbortSignal) {
   const registry = createToolRegistry()
   registry.register(tool)
   const prepared = registry.prepare({
@@ -34,7 +34,7 @@ async function dispatch(tool: ToolHandle, input: unknown) {
     allowedTools: ['orchestration.dispatch']
   })
   if (!prepared.ok) throw Object.assign(new Error(prepared.code), { code: prepared.code })
-  const outcome = await registry.executePrepared(prepared.call, context())
+  const outcome = await registry.executePrepared(prepared.call, context(signal))
   if (!outcome.ok) throw Object.assign(new Error(outcome.code), { code: outcome.code })
   return outcome.output as ChildRunResult
 }
@@ -43,7 +43,7 @@ function factory(outputs: Array<{ status: 'completed' | 'failed'; output: unknow
   let index = 0
   return {
     async createChildRun() {
-      return { runId: `arun_child_${index}` }
+      return { runId: `arun_child_${index}`, created: true }
     },
     async awaitChildTerminal() {
       const next = outputs[Math.min(index, outputs.length - 1)]!
@@ -192,7 +192,7 @@ describe('orchestration.dispatch host integration', () => {
     const factoryImpl: ChildRunFactory = {
       async createChildRun(input) {
         requests.push({ callId: input.callId })
-        return { runId: 'arun_child_1' }
+        return { runId: 'arun_child_1', created: true }
       },
       async awaitChildTerminal() {
         return {
@@ -220,6 +220,66 @@ describe('orchestration.dispatch host integration', () => {
     expect(reported[0]).toMatchObject({ childRunId: 'arun_child_1', novelty: 'new' })
   })
 
+  it('short-circuits an already aborted dispatch without creating a child', async () => {
+    let created = 0
+    const factoryImpl: ChildRunFactory = {
+      async createChildRun() {
+        created += 1
+        return { runId: 'arun_child_aborted', created: true }
+      },
+      async awaitChildTerminal() {
+        throw new Error('unreachable')
+      },
+      async interruptChild() {}
+    }
+    const tool = toolOf(factoryImpl)
+    const controller = new AbortController()
+    controller.abort()
+    await expect(dispatch(tool, dispatchInput, controller.signal)).rejects.toMatchObject({
+      code: 'AGENT_RUN_CANCELLED'
+    })
+    expect(created).toBe(0)
+  })
+
+  it('skips the result sink when the child run was reused by idempotency', async () => {
+    const reported: ChildRunResult[] = []
+    const factoryImpl: ChildRunFactory = {
+      async createChildRun() {
+        return { runId: 'arun_child_existing', created: false }
+      },
+      async awaitChildTerminal() {
+        return {
+          status: 'completed',
+          output: { a: 1 },
+          resultSchema: 'test-child-result/1',
+          errorCode: null,
+          durationMs: 5
+        }
+      },
+      async interruptChild() {}
+    }
+    const tool = createDispatchTool({
+      factory: factoryImpl,
+      workflow,
+      tracker: createDispatchTracker(workflow),
+      parentRunId: 'arun_parent',
+      onResult: async (result) => {
+        reported.push(result)
+      }
+    })
+    const result = await dispatch(tool, dispatchInput)
+    expect(result.childRunId).toBe('arun_child_existing')
+    expect(reported).toEqual([])
+  })
+
+  it('normalizes an undefined child output to null', async () => {
+    const tool = toolOf(factory([{ status: 'completed', output: undefined }]))
+    const childResult = await dispatch(tool, dispatchInput)
+    expect(childResult.output).toBeNull()
+    expect(childResult.resultHash).toBeNull()
+    expect(childResult.novelty).toBe('not_applicable')
+  })
+
   it('replaces oversized child payloads with a measurable placeholder', async () => {
     const output = { blob: 'x'.repeat(AGENT_CHILD_RESULT_PAYLOAD_LIMIT + 1) }
     const tool = toolOf(factory([{ status: 'completed', output }]))
@@ -234,7 +294,7 @@ describe('orchestration.dispatch host integration', () => {
       async createChildRun() {
         calls += 1
         if (calls === 1) throw new AgentRuntimeError('AGENT_PROVIDER_REQUIRED')
-        return { runId: 'arun_child_2' }
+        return { runId: 'arun_child_2', created: true }
       },
       async awaitChildTerminal() {
         return {

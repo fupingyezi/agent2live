@@ -388,8 +388,8 @@ export interface AgentRunResponse {
   errorCode: string | null
   createdAt: number
   finishedAt: number | null
-  parentRunId: string | null
-  depth: number
+  parentRunId?: string | null
+  depth?: number
 }
 
 export interface AgentChildRunListResponse {

@@ -253,11 +253,45 @@ describe('orchestration definition validation', () => {
     maxNodes: 4,
     maxConcurrentReadOnly: 2
   }
+  const orchestrationLimits = {
+    maxSteps: 3,
+    maxWallTimeMs: 60_000,
+    maxToolCalls: 2,
+    costBudget: { meter: 'tokens' as const, limit: 1000 }
+  }
 
   it('requires the dispatch tool when orchestration is declared', () => {
-    expect(validateAgentDefinition(definition({ orchestration }))).toContain('ORCHESTRATION_TOOL_REQUIRED')
+    expect(validateAgentDefinition(definition({ orchestration, limits: orchestrationLimits }))).toContain(
+      'ORCHESTRATION_TOOL_REQUIRED'
+    )
+    expect(
+      validateAgentDefinition(
+        definition({
+          orchestration,
+          allowedTools: ['orchestration.dispatch'],
+          limits: orchestrationLimits
+        })
+      )
+    ).toEqual([])
+  })
+
+  it('requires a cost budget when orchestration is declared', () => {
     expect(
       validateAgentDefinition(definition({ orchestration, allowedTools: ['orchestration.dispatch'] }))
+    ).toContain('ORCHESTRATION_REQUIRES_COST_BUDGET')
+    expect(
+      validateAgentDefinition(
+        definition({
+          orchestration,
+          allowedTools: ['orchestration.dispatch'],
+          limits: {
+            maxSteps: 3,
+            maxWallTimeMs: 60_000,
+            maxToolCalls: 2,
+            costBudget: { meter: 'usd', limit: 1 }
+          }
+        })
+      )
     ).toEqual([])
   })
 
@@ -266,6 +300,7 @@ describe('orchestration definition validation', () => {
       validateAgentDefinition(
         definition({
           allowedTools: ['orchestration.dispatch'],
+          limits: orchestrationLimits,
           orchestration: { ...orchestration, maxDepth: 9 }
         })
       )
@@ -277,10 +312,45 @@ describe('orchestration definition validation', () => {
       validateAgentDefinition(
         definition({
           allowedTools: ['orchestration.dispatch'],
+          limits: orchestrationLimits,
           orchestration: { ...orchestration, maxNodes: 17 }
         })
       )
     ).toContain('ORCHESTRATION_MAX_NODES_EXCEEDED')
+  })
+
+  it('rejects non-integer or non-positive orchestration bounds', () => {
+    const base = {
+      allowedTools: ['orchestration.dispatch'],
+      limits: orchestrationLimits
+    }
+    expect(
+      validateAgentDefinition(definition({ ...base, orchestration: { ...orchestration, maxDepth: 0 } }))
+    ).toContain('ORCHESTRATION_MAX_DEPTH_INVALID')
+    expect(
+      validateAgentDefinition(definition({ ...base, orchestration: { ...orchestration, maxDepth: 1.5 } }))
+    ).toContain('ORCHESTRATION_MAX_DEPTH_INVALID')
+    expect(
+      validateAgentDefinition(definition({ ...base, orchestration: { ...orchestration, maxNodes: 0 } }))
+    ).toContain('ORCHESTRATION_MAX_NODES_INVALID')
+    expect(
+      validateAgentDefinition(definition({ ...base, orchestration: { ...orchestration, maxNodes: 2.5 } }))
+    ).toContain('ORCHESTRATION_MAX_NODES_INVALID')
+    expect(
+      validateAgentDefinition(
+        definition({ ...base, orchestration: { ...orchestration, maxConcurrentReadOnly: 0 } })
+      )
+    ).toContain('ORCHESTRATION_CONCURRENCY_INVALID')
+    expect(
+      validateAgentDefinition(
+        definition({ ...base, orchestration: { ...orchestration, nodeQuotas: { agent: -1 } } })
+      )
+    ).toContain('ORCHESTRATION_QUOTA_INVALID')
+    expect(
+      validateAgentDefinition(
+        definition({ ...base, orchestration: { ...orchestration, nodeQuotas: { agent: 1.5 } } })
+      )
+    ).toContain('ORCHESTRATION_QUOTA_INVALID')
   })
 
   it('only allows childFailurePolicy together with orchestration', () => {
@@ -292,6 +362,7 @@ describe('orchestration definition validation', () => {
         definition({
           orchestration,
           allowedTools: ['orchestration.dispatch'],
+          limits: orchestrationLimits,
           childFailurePolicy: 'continue_degraded'
         })
       )

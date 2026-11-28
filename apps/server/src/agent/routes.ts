@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import {
+  CHILD_RUN_LIMIT,
   agentApprovalDecisionSchema,
   agentAskUserAnswerSchema,
   agentInjectContextInputSchema,
@@ -63,9 +64,6 @@ function toRunDto(run: AgentRunRecord): AgentRunDto {
     depth: run.depth
   }
 }
-
-/** 响应契约把子 run 列表限制在 100 条以内；工作流节点配额远低于此，截断仅作防御。 */
-const CHILD_RUN_LIMIT = 100
 
 /** 审批只投影进度字段；调用记录 id 与 proof 绑定 hash 属于服务端验证材料。 */
 function toApprovalDto(approval: PendingApproval): AgentApprovalDto {

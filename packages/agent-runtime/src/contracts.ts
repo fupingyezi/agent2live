@@ -304,11 +304,29 @@ export function validateAgentDefinition(definition: AgentDefinition): string[] {
     if (!definition.allowedTools.includes('orchestration.dispatch')) {
       errors.push('ORCHESTRATION_TOOL_REQUIRED')
     }
-    if (definition.orchestration.maxDepth > MAX_ORCHESTRATION_DEPTH) {
+    // 子 run 共享同一预算账本：没有成本上限时工作流可能无界消耗。
+    if (!limits.costBudget) {
+      errors.push('ORCHESTRATION_REQUIRES_COST_BUDGET')
+    }
+    const { maxDepth, maxNodes, maxConcurrentReadOnly, nodeQuotas } = definition.orchestration
+    if (!Number.isInteger(maxDepth) || maxDepth < 1) {
+      errors.push('ORCHESTRATION_MAX_DEPTH_INVALID')
+    } else if (maxDepth > MAX_ORCHESTRATION_DEPTH) {
       errors.push('ORCHESTRATION_MAX_DEPTH_EXCEEDED')
     }
-    if (definition.orchestration.maxNodes > MAX_ORCHESTRATION_NODES) {
+    if (!Number.isInteger(maxNodes) || maxNodes < 1) {
+      errors.push('ORCHESTRATION_MAX_NODES_INVALID')
+    } else if (maxNodes > MAX_ORCHESTRATION_NODES) {
       errors.push('ORCHESTRATION_MAX_NODES_EXCEEDED')
+    }
+    if (!Number.isInteger(maxConcurrentReadOnly) || maxConcurrentReadOnly < 1) {
+      errors.push('ORCHESTRATION_CONCURRENCY_INVALID')
+    }
+    const invalidQuota = Object.values(nodeQuotas).some(
+      (quota) => quota !== undefined && (!Number.isInteger(quota) || quota < 0)
+    )
+    if (invalidQuota) {
+      errors.push('ORCHESTRATION_QUOTA_INVALID')
     }
   } else if (definition.childFailurePolicy !== undefined) {
     errors.push('CHILD_POLICY_WITHOUT_ORCHESTRATION')

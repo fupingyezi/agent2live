@@ -21,7 +21,8 @@ export interface ChildRunRequest {
 
 /** 宿主创建并等待子 run 的接口；dispatch 工具只依赖这一组动作，不直接持有 Harness。 */
 export interface ChildRunFactory {
-  createChildRun(input: ChildRunRequest): Promise<{ runId: string }>
+  /** created 为 false 表示命中幂等键复用了已有子 run，本次调用不得再次落子结果。 */
+  createChildRun(input: ChildRunRequest): Promise<{ runId: string; created: boolean }>
   awaitChildTerminal(
     runId: string,
     signal: AbortSignal
@@ -195,6 +196,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
       concurrency: 'safe'
     },
     async (input, context: ToolContext) => {
+      if (context.signal.aborted) throw new AgentRuntimeError('AGENT_RUN_CANCELLED')
       const state = config.tracker.state()
       const decision = checkDispatch(
         config.workflow,
@@ -215,13 +217,14 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
           signal: context.signal
         })
         const settled = await config.factory.awaitChildTerminal(child.runId, context.signal)
-        const serialized = settled.output === null ? null : JSON.stringify(settled.output)
+        const settledOutput = settled.output ?? null
+        const serialized = settledOutput === null ? null : JSON.stringify(settledOutput)
         const payloadBytes = typeof serialized === 'string' ? Buffer.byteLength(serialized, 'utf8') : 0
         const output =
           typeof serialized === 'string' && payloadBytes > AGENT_CHILD_RESULT_PAYLOAD_LIMIT
             ? { truncated: true, bytes: payloadBytes }
-            : settled.output
-        const resultHash = output === null || output === undefined ? null : hashCanonical(output)
+            : settledOutput
+        const resultHash = output === null ? null : hashCanonical(output)
         const novelty = config.tracker.recordChildResult({
           completed: settled.status === 'completed',
           resultHash
@@ -237,7 +240,8 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
           errorCode: settled.errorCode,
           durationMs: settled.durationMs
         }
-        await config.onResult?.(result)
+        // 幂等重试复用同一子 run：再次落子结果行会把同一份证据记两遍。
+        if (child.created) await config.onResult?.(result)
         return result
       } finally {
         config.tracker.recordEnd({ type: input.nodeType, writesCandidate: input.writesCandidate })
