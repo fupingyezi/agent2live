@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { hashCanonical } from '@agent2live/contracts'
 import { defineTool } from '../tools/definition'
 import { createBudgetLedger } from '../budget/ledger'
-import { createRunBudget, runLoop, type LoopInput } from './engine'
+import { MAX_PARALLEL_SAFE_TOOLS, createRunBudget, runLoop, type LoopInput } from './engine'
 import { createToolRegistry } from '../tools/registry'
 import { assembleContext } from '../context/assembler'
 import { AgentRuntimeError } from '../contracts'
@@ -155,6 +155,31 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
       ...overrides
     }
   }
+}
+
+interface FixtureToolOptions {
+  id: string
+  concurrency: 'safe' | 'exclusive'
+  sideEffect?: 'read' | 'workspace-write'
+  timeoutMs?: number
+}
+
+function fixtureTool(options: FixtureToolOptions, execute: () => Promise<Record<string, unknown>>) {
+  return defineTool(
+    {
+      id: options.id,
+      version: '1.0.0',
+      description: options.id,
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: options.sideEffect ?? 'read',
+      approval: 'never',
+      timeoutMs: options.timeoutMs ?? 5000,
+      maxOutputBytes: 1024,
+      concurrency: options.concurrency
+    },
+    execute
+  )
 }
 
 describe('createRunBudget', () => {
@@ -441,8 +466,319 @@ describe('runLoop', () => {
       expect(begin.inputHash).toMatch(/^[0-9a-f]{64}$/)
       expect(typeof begin.startedAt).toBe('number')
     }
-    expect(marks.map((entry) => entry.id)).toEqual(['atin_1', 'atin_1', 'atin_2', 'atin_2'])
-    expect(marks.map((entry) => entry.status)).toEqual(['started', 'succeeded', 'started', 'failed'])
+    // 两个调用同属一个 safe 批：started 先按调用顺序全部落库，终态再按调用顺序回填。
+    expect(marks).toEqual([
+      { id: 'atin_1', status: 'started' },
+      { id: 'atin_2', status: 'started' },
+      { id: 'atin_1', status: 'succeeded' },
+      { id: 'atin_2', status: 'failed' }
+    ])
+  })
+
+  it('runs consecutive safe tools concurrently but records results in call order', async () => {
+    const registry = createToolRegistry()
+    const started: string[] = []
+    let releaseSlow: () => void = () => undefined
+    const slow = new Promise<void>((resolve) => {
+      releaseSlow = resolve
+    })
+    registry.register(
+      defineTool(
+        {
+          id: 'test.slow',
+          version: '1.0.0',
+          description: '慢但安全',
+          inputSchema: z.object({}),
+          outputSchema: z.object({}),
+          sideEffect: 'read',
+          approval: 'never',
+          timeoutMs: 5000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          started.push('slow-start')
+          await slow
+          return {}
+        }
+      )
+    )
+    registry.register(
+      defineTool(
+        {
+          id: 'test.fast',
+          version: '1.0.0',
+          description: '快且安全',
+          inputSchema: z.object({}),
+          outputSchema: z.object({}),
+          sideEffect: 'read',
+          approval: 'never',
+          timeoutMs: 5000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          started.push('fast-start')
+          return {}
+        }
+      )
+    )
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [
+          { id: 'c1', name: 'test.slow', argumentsJson: '{}' },
+          { id: 'c2', name: 'test.fast', argumentsJson: '{}' }
+        ],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.slow', 'test.fast'] })
+    })
+    const run = runLoop({ ...(input as unknown as LoopInput), gateway })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(started).toEqual(['slow-start', 'fast-start'])
+    releaseSlow()
+    const outcome = await run
+    expect(outcome.status).toBe('completed')
+    const resultCalls = durable
+      .filter((event) => event.kind === 'tool.result')
+      .map((event) => (event.payload as { callId: string }).callId)
+    expect(resultCalls).toEqual(['c1', 'c2'])
+  })
+
+  it('runs an exclusive tool as a barrier between ordered safe batches', async () => {
+    const registry = createToolRegistry()
+    const log: string[] = []
+    let safeActive = 0
+    let exclusiveActive = 0
+    let overlapped = false
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 5))
+    registry.register(
+      fixtureTool({ id: 'test.safeFirst', concurrency: 'safe' }, async () => {
+        if (exclusiveActive > 0) overlapped = true
+        safeActive += 1
+        log.push('first-start')
+        await pause()
+        log.push('first-end')
+        safeActive -= 1
+        return {}
+      })
+    )
+    registry.register(
+      fixtureTool({ id: 'test.exclusive', concurrency: 'exclusive' }, async () => {
+        if (safeActive > 0) overlapped = true
+        exclusiveActive += 1
+        log.push('exclusive-start')
+        await pause()
+        log.push('exclusive-end')
+        exclusiveActive -= 1
+        return {}
+      })
+    )
+    registry.register(
+      fixtureTool({ id: 'test.safeAfter', concurrency: 'safe' }, async () => {
+        if (exclusiveActive > 0) overlapped = true
+        log.push('after-start')
+        log.push('after-end')
+        return {}
+      })
+    )
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [
+          { id: 'c1', name: 'test.safeFirst', argumentsJson: '{}' },
+          { id: 'c2', name: 'test.exclusive', argumentsJson: '{}' },
+          { id: 'c3', name: 'test.safeAfter', argumentsJson: '{}' }
+        ],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({
+        allowedTools: ['test.safeFirst', 'test.exclusive', 'test.safeAfter']
+      })
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(overlapped).toBe(false)
+    expect(log).toEqual([
+      'first-start',
+      'first-end',
+      'exclusive-start',
+      'exclusive-end',
+      'after-start',
+      'after-end'
+    ])
+    const startedCalls = durable
+      .filter((event) => event.kind === 'tool.call.started')
+      .map((event) => (event.payload as { callId: string }).callId)
+    expect(startedCalls).toEqual(['c1', 'c2', 'c3'])
+  })
+
+  it('records a denied call inside a safe batch in order without executing it', async () => {
+    const registry = createToolRegistry()
+    const executions: string[] = []
+    registry.register(
+      fixtureTool({ id: 'test.first', concurrency: 'safe' }, async () => {
+        executions.push('first')
+        return {}
+      })
+    )
+    registry.register(
+      fixtureTool({ id: 'test.denied', concurrency: 'safe' }, async () => {
+        executions.push('denied')
+        return {}
+      })
+    )
+    registry.register(
+      fixtureTool({ id: 'test.third', concurrency: 'safe' }, async () => {
+        executions.push('third')
+        return {}
+      })
+    )
+    const policy: PolicyEngine = {
+      decide: (context) =>
+        context.tool.id === 'test.denied'
+          ? { outcome: 'deny', rule: 'SCOPE_KIND', code: 'TOOL_SCOPE_DENIED' }
+          : { outcome: 'allow', rule: 'DEFAULT_ALLOW' }
+    }
+    const { gateway, calls } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [
+          { id: 'c1', name: 'test.first', argumentsJson: '{}' },
+          { id: 'c2', name: 'test.denied', argumentsJson: '{}' },
+          { id: 'c3', name: 'test.third', argumentsJson: '{}' }
+        ],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      policy,
+      definition: definition({ allowedTools: ['test.first', 'test.denied', 'test.third'] })
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(executions).toEqual(['first', 'third'])
+    const results = durable.filter((event) => event.kind === 'tool.result')
+    expect(results.map((event) => (event.payload as { callId: string }).callId)).toEqual(['c1', 'c2', 'c3'])
+    expect(results[1]?.payload).toMatchObject({
+      result: { ok: false, code: 'TOOL_SCOPE_DENIED' }
+    })
+    const startedCalls = durable
+      .filter((event) => event.kind === 'tool.call.started')
+      .map((event) => (event.payload as { callId: string }).callId)
+    expect(startedCalls).toEqual(['c1', 'c3'])
+    const toolMessages = calls[1]?.messages
+      .filter((message) => message.role === 'tool')
+      .map((message) => message.toolCallId)
+    expect(toolMessages).toEqual(['c1', 'c2', 'c3'])
+  })
+
+  it('stops later batches after an unknown outcome but records the exhausted batch in order', async () => {
+    const registry = createToolRegistry()
+    const executions: string[] = []
+    for (const id of ['test.a', 'test.b', 'test.d', 'test.later']) {
+      registry.register(
+        fixtureTool({ id, concurrency: 'safe' }, async () => {
+          executions.push(id)
+          return {}
+        })
+      )
+    }
+    registry.register(
+      fixtureTool(
+        { id: 'test.unknown', concurrency: 'safe', sideEffect: 'workspace-write', timeoutMs: 5 },
+        async () => {
+          executions.push('unknown')
+          return new Promise<Record<string, unknown>>(() => undefined)
+        }
+      )
+    )
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [
+          { id: 'c1', name: 'test.a', argumentsJson: '{}' },
+          { id: 'c2', name: 'test.b', argumentsJson: '{}' },
+          { id: 'c3', name: 'test.unknown', argumentsJson: '{}' },
+          { id: 'c4', name: 'test.d', argumentsJson: '{}' },
+          { id: 'c5', name: 'test.later', argumentsJson: '{}' }
+        ],
+        usage: null,
+        providerRequestId: null
+      }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({
+        allowedTools: ['test.a', 'test.b', 'test.unknown', 'test.d', 'test.later'],
+        limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 10 }
+      })
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome).toEqual({ status: 'unknown_outcome', code: 'TOOL_TIMEOUT' })
+    expect(executions).toEqual(['test.a', 'test.b', 'unknown', 'test.d'])
+    const resultCalls = durable
+      .filter((event) => event.kind === 'tool.result')
+      .map((event) => (event.payload as { callId: string }).callId)
+    expect(resultCalls).toEqual(['c1', 'c2', 'c3', 'c4'])
+    expect(durable.find((event) => event.kind === 'error')?.payload).toMatchObject({
+      code: 'TOOL_TIMEOUT',
+      retryable: false
+    })
+  })
+
+  it('caps a concurrent safe batch at MAX_PARALLEL_SAFE_TOOLS', async () => {
+    expect(MAX_PARALLEL_SAFE_TOOLS).toBe(4)
+    const registry = createToolRegistry()
+    const started: number[] = []
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    registry.register(
+      fixtureTool({ id: 'test.safe', concurrency: 'safe' }, async () => {
+        started.push(started.length)
+        await gate
+        return {}
+      })
+    )
+    const toolCalls = Array.from({ length: 5 }, (_, index) => ({
+      id: `c${index + 1}`,
+      name: 'test.safe',
+      argumentsJson: '{}'
+    }))
+    const { gateway } = gatewayOf([
+      { text: '', toolCalls, usage: null, providerRequestId: null },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input } = baseInput({
+      registry,
+      definition: definition({
+        allowedTools: ['test.safe'],
+        limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 10 }
+      })
+    })
+    const run = runLoop({ ...(input as unknown as LoopInput), gateway })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(started).toEqual([0, 1, 2, 3])
+    release()
+    const outcome = await run
+    expect(outcome.status).toBe('completed')
+    expect(started).toEqual([0, 1, 2, 3, 4])
   })
 
   it('records a policy denial without creating an execution lifecycle', async () => {

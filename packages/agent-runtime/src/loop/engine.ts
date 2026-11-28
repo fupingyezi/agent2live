@@ -24,6 +24,9 @@ import type { ApprovalGate, ApprovalResult } from '../interaction/approval'
 import { toolSpecOf } from '../tools/definition'
 import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/registry'
 
+/** 单批并发的 safe 工具上限：限制同时打开的副作用窗口与首帧事件延迟。 */
+export const MAX_PARALLEL_SAFE_TOOLS = 4
+
 export interface StepInbox {
   claim(): { steers: string[]; injected: string[] }
 }
@@ -174,19 +177,23 @@ function checkpointBody(input: LoopInput, stepIndex: number): AgentChunkBody {
   }
 }
 
+type ToolDenial = { ok: false; code: string; detail: string | null }
+
 type InvocationAuthorization =
   | { kind: 'ready'; recordId: string }
-  | { kind: 'denied'; result: { ok: false; code: string; detail: null } }
-  | { kind: 'cancelled' }
+  | { kind: 'denied'; result: ToolDenial }
+  | { kind: 'cancelled'; result: ToolDenial }
 
-function denial(code: string): { ok: false; code: string; detail: null } {
+function denial(code: string): ToolDenial {
   return { ok: false, code, detail: null }
 }
 
-/** 审批拒绝、超时与 proof 失败都落在同一终态：工具不执行，结果作为可继续的模型输入返回。 */
+/**
+ * 审批拒绝、超时与 proof 失败都落在同一终态：工具不执行，结果作为可继续的模型输入返回。
+ * 结果事件由记录阶段按原调用顺序补发，拒绝本身只推进审计终态。
+ */
 async function denyAfterApproval(
   input: LoopInput,
-  call: ProviderToolCall,
   recordId: string,
   code = 'TOOL_APPROVAL_DENIED'
 ): Promise<InvocationAuthorization> {
@@ -195,7 +202,6 @@ async function denyAfterApproval(
     errorCode: result.code,
     finishedAt: input.clock.now()
   })
-  await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
   return { kind: 'denied', result }
 }
 
@@ -203,18 +209,13 @@ async function denyAfterApproval(
  * 审批返回时 run 已经中断：证明不再驱动执行，调用按取消收敛并留下可对账的终态。
  * 返回 cancelled 让宿主把 run 收敛为取消，而不是把中断误报成工具失败。
  */
-async function cancelAfterApproval(
-  input: LoopInput,
-  call: ProviderToolCall,
-  recordId: string
-): Promise<InvocationAuthorization> {
+async function cancelAfterApproval(input: LoopInput, recordId: string): Promise<InvocationAuthorization> {
   const result = denial('AGENT_RUN_CANCELLED')
   await input.invocations.mark(recordId, 'denied', {
     errorCode: result.code,
     finishedAt: input.clock.now()
   })
-  await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
-  return { kind: 'cancelled' }
+  return { kind: 'cancelled', result }
 }
 
 /**
@@ -259,28 +260,27 @@ async function evaluatePolicy(input: LoopInput, prepared: PreparedToolCall): Pro
  */
 async function consumeProofOf(
   input: LoopInput,
-  call: ProviderToolCall,
   recordId: string,
   proofId: string | null,
   bindings: ApprovalProofBindings
 ): Promise<InvocationAuthorization | null> {
   const gate = input.approvalGate
   if (proofId === null || !gate?.consumeProof) {
-    return denyAfterApproval(input, call, recordId, 'AGENT_APPROVAL_PROOF_INVALID')
+    return denyAfterApproval(input, recordId, 'AGENT_APPROVAL_PROOF_INVALID')
   }
   try {
     await gate.consumeProof(proofId, bindings)
   } catch (error) {
     const code = error instanceof AgentRuntimeError ? error.code : 'SYS_INTERNAL'
-    return denyAfterApproval(input, call, recordId, code)
+    return denyAfterApproval(input, recordId, code)
   }
   return null
 }
 
 /**
  * 策略是执行前的唯一放行点：拒绝不创建生命周期，只落一行终态审计；
- * 放行或待审才 begin，审批通过后重验作用域与基底，需要 proof 时再单次消费，
- * 全部通过才推进到 started。
+ * 放行或待审才 begin，审批通过后重验作用域与基底，需要 proof 时再单次消费。
+ * 返回 ready 表示授权完成，started 由实际的批次启动点推进。
  */
 async function authorizeInvocation(
   input: LoopInput,
@@ -300,9 +300,7 @@ async function authorizeInvocation(
       rule: decision.rule,
       errorCode: decision.code
     })
-    const result = denial(decision.code)
-    await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
-    return { kind: 'denied', result }
+    return { kind: 'denied', result: denial(decision.code) }
   }
   const recordId = await input.invocations.begin({
     runId: input.runId,
@@ -314,7 +312,7 @@ async function authorizeInvocation(
     startedAt: input.clock.now()
   })
   if (decision.outcome === 'require_approval') {
-    if (!input.approvalGate) return denyAfterApproval(input, call, recordId)
+    if (!input.approvalGate) return denyAfterApproval(input, recordId)
     await input.invocations.mark(recordId, 'pending_approval')
     // 审批与 proof 必须绑定同一份服务端计算值：状态基底 hash 与工具输入 hash 都由循环提供。
     const stateHash = hashCanonical(input.baseHashes)
@@ -341,12 +339,12 @@ async function authorizeInvocation(
         errorCode: code,
         finishedAt: input.clock.now()
       })
-      if (cancelledNow) return { kind: 'cancelled' }
+      if (cancelledNow) return { kind: 'cancelled', result: denial(code) }
       throw error
     }
-    if (approval.decision === 'denied') return denyAfterApproval(input, call, recordId)
+    if (approval.decision === 'denied') return denyAfterApproval(input, recordId)
     // 批准只覆盖挂起本身：中断在批准之后到达时不能再消费证明或执行副作用。
-    if (cancelled(input.signal)) return cancelAfterApproval(input, call, recordId)
+    if (cancelled(input.signal)) return cancelAfterApproval(input, recordId)
     // 审批等待期间宿主可能已把资源移出 scope 或改写基底；批准不能覆盖重验出的 deny，
     // 否则批准会变成绕过作用域的后门。重验拒绝同样落 decided 事件，审计按规则归因。
     const fresh = await evaluatePolicy(input, prepared)
@@ -362,11 +360,10 @@ async function authorizeInvocation(
         errorCode: result.code,
         finishedAt: input.clock.now()
       })
-      await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
       return { kind: 'denied', result }
     }
     if (decision.requiresProof) {
-      const proofFailure = await consumeProofOf(input, call, recordId, approval.proofId, {
+      const proofFailure = await consumeProofOf(input, recordId, approval.proofId, {
         toolCallId: call.id,
         stateHash,
         contentHash
@@ -374,9 +371,8 @@ async function authorizeInvocation(
       if (proofFailure) return proofFailure
     }
   }
-  // 执行前的最后一道检查：中断已在批准或证明消费之后到达时，不把调用推进到 started。
-  if (cancelled(input.signal)) return cancelAfterApproval(input, call, recordId)
-  await input.invocations.mark(recordId, 'started')
+  // 启动前的最后一道检查：中断已在批准或证明消费之后到达时，不把调用推进到执行。
+  if (cancelled(input.signal)) return cancelAfterApproval(input, recordId)
   return { kind: 'ready', recordId }
 }
 
@@ -403,6 +399,276 @@ function messageSource(input: {
 
 function resolveVersion(input: LoopInput, toolId: string): string {
   return input.registry.resolve(toolId)?.version ?? '1.0.0'
+}
+
+/** 未注册或未声明并发类别的工具按 exclusive 处理：无法证明可并行时不并行。 */
+function concurrencyOf(input: LoopInput, call: ProviderToolCall): 'safe' | 'exclusive' {
+  return input.registry.resolve(call.name)?.concurrency ?? 'exclusive'
+}
+
+/** 连续 safe 调用合成一批；exclusive 调用单独成批，充当前后批次之间的屏障。 */
+function toolGroupAt(
+  input: LoopInput,
+  calls: readonly ProviderToolCall[],
+  start: number
+): readonly ProviderToolCall[] {
+  const first = calls[start]
+  if (!first) return []
+  if (concurrencyOf(input, first) === 'exclusive') return [first]
+  const batch: ProviderToolCall[] = []
+  let index = start
+  while (index < calls.length && batch.length < MAX_PARALLEL_SAFE_TOOLS) {
+    const call = calls[index]
+    if (!call || concurrencyOf(input, call) === 'exclusive') break
+    batch.push(call)
+    index += 1
+  }
+  return batch
+}
+
+/** 已授权、尚未推进到执行的调用；outcome 在批执行结束后回填，记录阶段只读取它。 */
+interface ExecutableSlot {
+  readonly kind: 'executable'
+  readonly call: ProviderToolCall
+  readonly prepared: PreparedToolCall
+  readonly recordId: string
+  readonly remainingContextTokens: number
+  outcome: ExecuteOutcome | null
+}
+
+/** 无需执行的终态结果：参数校验失败、策略拒绝或取消。 */
+interface ResultSlot {
+  readonly kind: 'result'
+  readonly call: ProviderToolCall
+  readonly result: ToolDenial
+}
+
+type ToolSlot = ExecutableSlot | ResultSlot
+
+type ToolAttempt =
+  | { kind: 'ready'; slot: ExecutableSlot }
+  | { kind: 'denied'; slot: ResultSlot }
+  | { kind: 'prepare_failed'; slot: ResultSlot }
+  | { kind: 'cancelled'; slot: ResultSlot }
+
+/**
+ * 单次调用的请求阶段：发 requested、校验参数、发 prepared 并完成授权。
+ * 授权可能串行等待审批；返回的槽位由调用方按原调用顺序收集。
+ */
+async function prepareInvocation(
+  input: LoopInput,
+  call: ProviderToolCall,
+  remainingContextTokens: number
+): Promise<ToolAttempt> {
+  await input.emitter.emit({ kind: 'tool.call.requested', call })
+  const prepared = input.registry.prepare({
+    toolId: call.name,
+    version: resolveVersion(input, call.name),
+    argumentsJson: call.argumentsJson,
+    allowedTools: input.definition.allowedTools
+  })
+  if (!prepared.ok) {
+    return {
+      kind: 'prepare_failed',
+      slot: {
+        kind: 'result',
+        call,
+        result: { ok: false, code: prepared.code, detail: prepared.detail ?? null }
+      }
+    }
+  }
+  await input.emitter.emit({
+    kind: 'tool.call.prepared',
+    callId: call.id,
+    inputHash: prepared.call.inputHash,
+    schemaHash: prepared.call.schemaHash
+  })
+  const authorization = await authorizeInvocation(input, call, prepared.call)
+  if (authorization.kind !== 'ready') {
+    return {
+      kind: authorization.kind,
+      slot: { kind: 'result', call, result: authorization.result }
+    }
+  }
+  return {
+    kind: 'ready',
+    slot: {
+      kind: 'executable',
+      call,
+      prepared: prepared.call,
+      recordId: authorization.recordId,
+      remainingContextTokens,
+      outcome: null
+    }
+  }
+}
+
+/** started 状态先落库再发事件：事件出现时审计已能对账，执行体随后才能启动。 */
+async function startSlot(input: LoopInput, slot: ExecutableSlot): Promise<void> {
+  await input.invocations.mark(slot.recordId, 'started')
+  await input.emitter.emit({ kind: 'tool.call.started', callId: slot.call.id })
+}
+
+async function executeSlot(input: LoopInput, slot: ExecutableSlot): Promise<ExecuteOutcome> {
+  const outcome = await input.registry.executePrepared(slot.prepared, {
+    runId: input.runId,
+    callId: slot.call.id,
+    signal: input.signal,
+    clock: input.clock,
+    budget: { remainingContextTokens: slot.remainingContextTokens }
+  })
+  slot.outcome = outcome
+  return outcome
+}
+
+/**
+ * 结果按原调用顺序落一次：可执行调用先推进终态，再发 completed/result 并追加工具消息；
+ * 无需执行的结果只补发 result 与消息，让模型看到的工具消息序列保持连续。
+ */
+async function recordSlot(
+  input: LoopInput,
+  slot: ToolSlot,
+  history?: AgentMessage[]
+): Promise<ExecuteOutcome | null> {
+  if (slot.kind === 'result') {
+    await input.emitter.emit({ kind: 'tool.result', callId: slot.call.id, result: slot.result })
+    history?.push(toolResultMessage(slot.call, slot.result))
+    return null
+  }
+  const outcome = slot.outcome
+  if (outcome === null) throw new AgentRuntimeError('SYS_INTERNAL', { reason: 'OUTCOME_MISSING' })
+  await finishInvocation(input, slot.recordId, outcome)
+  await input.emitter.emit({ kind: 'tool.call.completed', callId: slot.call.id })
+  const result = outcome.ok
+    ? { ok: true, output: outcome.output }
+    : { ok: false, code: outcome.code, detail: outcome.detail ?? null }
+  await input.emitter.emit({ kind: 'tool.result', callId: slot.call.id, result })
+  history?.push(toolResultMessage(slot.call, result))
+  return outcome
+}
+
+/** 授权完成但批次在启动前中断：调用不再执行，按取消留下终态结果而不是悬空的 started。 */
+async function settleCancelledSlot(
+  input: LoopInput,
+  slot: ToolSlot,
+  history?: AgentMessage[]
+): Promise<void> {
+  if (slot.kind === 'result') {
+    await recordSlot(input, slot, history)
+    return
+  }
+  const result = denial('AGENT_RUN_CANCELLED')
+  await input.invocations.mark(slot.recordId, 'denied', {
+    errorCode: result.code,
+    finishedAt: input.clock.now()
+  })
+  await input.emitter.emit({ kind: 'tool.result', callId: slot.call.id, result })
+  history?.push(toolResultMessage(slot.call, result))
+}
+
+interface RecordedOutcomes {
+  unknownCode: string | null
+  askTimedOutCode: string | null
+  cancelled: boolean
+}
+
+/**
+ * 记录阶段不截断：已执行的调用必须与 started 事件配对，否则恢复会把 run 判成不可判定。
+ * 每个结果记录前重读中断状态，只决定 run 的终态，不跳过本批剩余结果。
+ */
+async function recordSlots(
+  input: LoopInput,
+  slots: readonly ToolSlot[],
+  history: AgentMessage[]
+): Promise<RecordedOutcomes> {
+  const recorded: RecordedOutcomes = {
+    unknownCode: null,
+    askTimedOutCode: null,
+    cancelled: false
+  }
+  for (const slot of slots) {
+    if (cancelled(input.signal)) recorded.cancelled = true
+    const outcome = await recordSlot(input, slot, history)
+    if (!outcome || outcome.ok) continue
+    if (outcome.unknownOutcome && recorded.unknownCode === null) recorded.unknownCode = outcome.code
+    if (outcome.code === 'AGENT_ASK_TIMED_OUT') recorded.askTimedOutCode = outcome.code
+  }
+  return recorded
+}
+
+/**
+ * 一批调用共享请求阶段：预算、requested、prepared、授权按原顺序逐条完成，
+ * started 帧按顺序发出后才并发执行；结果仍按原顺序记录。
+ * 返回非空表示本 run 在此终止，不再启动后续批次。
+ */
+async function runToolGroup(
+  input: LoopInput,
+  group: readonly ProviderToolCall[],
+  history: AgentMessage[],
+  estimatedTokens: number
+): Promise<LoopOutcome | null> {
+  const remainingContextTokens = Math.max(
+    0,
+    (input.definition.limits.contextBudgetTokens ?? 32_000) - estimatedTokens
+  )
+  const slots: ToolSlot[] = []
+  let cancelledBeforeStart = false
+  let budgetCode: string | null = null
+  for (const call of group) {
+    if (cancelled(input.signal)) {
+      cancelledBeforeStart = true
+      break
+    }
+    input.budget.advanceToolCall()
+    const code = input.budget.check()
+    if (code) {
+      budgetCode = code
+      break
+    }
+    const attempt = await prepareInvocation(input, call, remainingContextTokens)
+    slots.push(attempt.slot)
+    if (attempt.kind === 'cancelled') {
+      cancelledBeforeStart = true
+      break
+    }
+  }
+  if (cancelledBeforeStart || cancelled(input.signal)) {
+    for (const slot of slots) await settleCancelledSlot(input, slot, history)
+    return { status: 'cancelled' }
+  }
+  const executable = slots.filter((slot): slot is ExecutableSlot => slot.kind === 'executable')
+  for (const slot of executable) await startSlot(input, slot)
+  await Promise.all(executable.map((slot) => executeSlot(input, slot)))
+  const recorded = await recordSlots(input, slots, history)
+  if (recorded.unknownCode !== null) {
+    await input.emitter.emit({ kind: 'error', code: recorded.unknownCode, retryable: false })
+    return { status: 'unknown_outcome', code: recorded.unknownCode }
+  }
+  if (recorded.askTimedOutCode !== null) {
+    await input.emitter.emit({ kind: 'error', code: recorded.askTimedOutCode, retryable: false })
+    return { status: 'failed', code: recorded.askTimedOutCode }
+  }
+  if (recorded.cancelled) return { status: 'cancelled' }
+  if (budgetCode !== null) return { status: 'failed', code: budgetCode }
+  return null
+}
+
+/** 按原调用顺序处理一次 assistant 消息的全部工具调用；返回非空表示本 run 在此终止。 */
+async function runToolBatches(
+  input: LoopInput,
+  calls: readonly ProviderToolCall[],
+  history: AgentMessage[],
+  estimatedTokens: number
+): Promise<LoopOutcome | null> {
+  let index = 0
+  while (index < calls.length) {
+    if (cancelled(input.signal)) return { status: 'cancelled' }
+    const group = toolGroupAt(input, calls, index)
+    index += group.length
+    const outcome = await runToolGroup(input, group, history, estimatedTokens)
+    if (outcome) return outcome
+  }
+  return null
 }
 
 /** 模型常把 JSON 包进说明或代码围栏；先试整段，再退化为首个 `{` 到最后一个 `}` 的切片。 */
@@ -461,51 +727,21 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
       name: step.toolId,
       argumentsJson: JSON.stringify(step.input)
     }
-    await input.emitter.emit({ kind: 'tool.call.requested', call })
-    const prepared = input.registry.prepare({
-      toolId: step.toolId,
-      version: resolveVersion(input, step.toolId),
-      argumentsJson: call.argumentsJson,
-      allowedTools: input.definition.allowedTools
-    })
-    if (!prepared.ok) {
-      await input.emitter.emit({
-        kind: 'tool.result',
-        callId: call.id,
-        result: { ok: false, code: prepared.code, detail: prepared.detail ?? null }
-      })
-      await input.emitter.emit({ kind: 'error', code: prepared.code, retryable: false })
-      return { status: 'failed', code: prepared.code }
+    // 工作流一次只执行一步，但仍走与 model 模式相同的请求/记录 helper，策略与 proof 语义不旁落。
+    const attempt = await prepareInvocation(
+      input,
+      call,
+      input.definition.limits.contextBudgetTokens ?? 32_000
+    )
+    if (attempt.kind !== 'ready') {
+      await recordSlot(input, attempt.slot)
+      if (attempt.kind === 'cancelled') return { status: 'cancelled' }
+      await input.emitter.emit({ kind: 'error', code: attempt.slot.result.code, retryable: false })
+      return { status: 'failed', code: attempt.slot.result.code }
     }
-    await input.emitter.emit({
-      kind: 'tool.call.prepared',
-      callId: call.id,
-      inputHash: prepared.call.inputHash,
-      schemaHash: prepared.call.schemaHash
-    })
-    const authorization = await authorizeInvocation(input, call, prepared.call)
-    if (authorization.kind === 'cancelled') return { status: 'cancelled' }
-    if (authorization.kind === 'denied') {
-      await input.emitter.emit({ kind: 'error', code: authorization.result.code, retryable: false })
-      return { status: 'failed', code: authorization.result.code }
-    }
-    await input.emitter.emit({ kind: 'tool.call.started', callId: call.id })
-    const outcome = await input.registry.executePrepared(prepared.call, {
-      runId: input.runId,
-      callId: call.id,
-      signal: input.signal,
-      clock: input.clock,
-      budget: { remainingContextTokens: input.definition.limits.contextBudgetTokens ?? 32_000 }
-    })
-    await finishInvocation(input, authorization.recordId, outcome)
-    await input.emitter.emit({ kind: 'tool.call.completed', callId: call.id })
-    await input.emitter.emit({
-      kind: 'tool.result',
-      callId: call.id,
-      result: outcome.ok
-        ? { ok: true, output: outcome.output }
-        : { ok: false, code: outcome.code, detail: outcome.detail ?? null }
-    })
+    await startSlot(input, attempt.slot)
+    const outcome = await executeSlot(input, attempt.slot)
+    await recordSlot(input, attempt.slot)
     if (!outcome.ok) {
       await input.emitter.emit({ kind: 'error', code: outcome.code, retryable: false })
       return outcome.unknownOutcome
@@ -653,65 +889,8 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         toolCalls: response.toolCalls
       }
       history.push(assistant)
-      for (const call of response.toolCalls) {
-        if (cancelled(input.signal)) return { status: 'cancelled' }
-        input.budget.advanceToolCall()
-        const budgetAfterCall = input.budget.check()
-        if (budgetAfterCall) return { status: 'failed', code: budgetAfterCall }
-        await input.emitter.emit({ kind: 'tool.call.requested', call })
-        const prepared = input.registry.prepare({
-          toolId: call.name,
-          version: resolveVersion(input, call.name),
-          argumentsJson: call.argumentsJson,
-          allowedTools: input.definition.allowedTools
-        })
-        if (!prepared.ok) {
-          const denial = { ok: false, code: prepared.code, detail: prepared.detail ?? null }
-          await input.emitter.emit({ kind: 'tool.result', callId: call.id, result: denial })
-          history.push(toolResultMessage(call, denial))
-          continue
-        }
-        await input.emitter.emit({
-          kind: 'tool.call.prepared',
-          callId: call.id,
-          inputHash: prepared.call.inputHash,
-          schemaHash: prepared.call.schemaHash
-        })
-        const remainingContextTokens = Math.max(
-          0,
-          (input.definition.limits.contextBudgetTokens ?? 32_000) - assembled.estimatedTokens
-        )
-        const authorization = await authorizeInvocation(input, call, prepared.call)
-        if (authorization.kind === 'cancelled') return { status: 'cancelled' }
-        if (authorization.kind === 'denied') {
-          history.push(toolResultMessage(call, authorization.result))
-          continue
-        }
-        await input.emitter.emit({ kind: 'tool.call.started', callId: call.id })
-        const outcome = await input.registry.executePrepared(prepared.call, {
-          runId: input.runId,
-          callId: call.id,
-          signal: input.signal,
-          clock: input.clock,
-          budget: { remainingContextTokens }
-        })
-        await finishInvocation(input, authorization.recordId, outcome)
-        await input.emitter.emit({ kind: 'tool.call.completed', callId: call.id })
-        const resultPayload = outcome.ok
-          ? { ok: true, output: outcome.output }
-          : { ok: false, code: outcome.code, detail: outcome.detail ?? null }
-        await input.emitter.emit({ kind: 'tool.result', callId: call.id, result: resultPayload })
-        history.push(toolResultMessage(call, resultPayload))
-        // 无默认值的提问超时没有可继续的输入：模型不能把超时当作普通工具失败重试。
-        if (!outcome.ok && outcome.code === 'AGENT_ASK_TIMED_OUT') {
-          await input.emitter.emit({ kind: 'error', code: outcome.code, retryable: false })
-          return { status: 'failed', code: outcome.code }
-        }
-        if (!outcome.ok && outcome.unknownOutcome) {
-          await input.emitter.emit({ kind: 'error', code: outcome.code, retryable: false })
-          return { status: 'unknown_outcome', code: outcome.code }
-        }
-      }
+      const toolOutcome = await runToolBatches(input, response.toolCalls, history, assembled.estimatedTokens)
+      if (toolOutcome) return toolOutcome
       continue
     }
 
