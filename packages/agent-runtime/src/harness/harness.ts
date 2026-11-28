@@ -127,6 +127,8 @@ export interface AgentHarness {
   decideApproval(approvalId: string, decision: 'approved' | 'denied'): Promise<{ proofId: string | null }>
   /** 审批进度查询：只读审批行，proof 绑定与调用记录不外露。 */
   getApproval(approvalId: string): Promise<PendingApproval | null>
+  /** 会话只读投影：会话行与归属 run 一并返回；会话不存在时为 null。 */
+  getSession(sessionId: string): Promise<{ id: string; createdAt: number; runs: AgentRunRecord[] } | null>
   awaitTerminal(runId: string, signal?: AbortSignal): Promise<AgentRunRecord>
   subscribe(runId: string, afterSeq?: number, signal?: AbortSignal): AsyncIterable<AgentStreamItem>
   /** 仅供 orchestration.dispatch 工具经 ChildRunFactory 调用；HTTP 层不暴露该入口。 */
@@ -1748,6 +1750,19 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     return deps.runStore.getApproval(approvalId)
   }
 
+  /** 会话存在性先判定：缺失时不查 run，避免把空列表误当成已知会话。 */
+  async function getSession(
+    sessionId: string
+  ): Promise<{ id: string; createdAt: number; runs: AgentRunRecord[] } | null> {
+    const session = await deps.runStore.getSession(sessionId)
+    if (!session) return null
+    return {
+      id: session.id,
+      createdAt: session.createdAt,
+      runs: await deps.runStore.listSessionRuns(sessionId)
+    }
+  }
+
   /** 层级查询只看持久化行：活跃子 run 在创建时即落库，与编排态无关。 */
   function listChildRuns(parentRunId: string): Promise<AgentRunRecord[]> {
     return deps.runStore.listChildRuns(parentRunId)
@@ -1771,6 +1786,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     answerUser,
     decideApproval,
     getApproval,
+    getSession,
     awaitTerminal,
     subscribe,
     createChildRun,

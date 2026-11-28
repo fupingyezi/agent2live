@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import {
+  AGENT_SESSION_RUN_LIMIT,
   CHILD_RUN_LIMIT,
   agentApprovalDecisionSchema,
   agentAskUserAnswerSchema,
@@ -8,7 +9,8 @@ import {
   createAgentRunRequestSchema,
   type AgentApprovalDto,
   type AgentRunDto,
-  type AgentRunStatus
+  type AgentRunStatus,
+  type AgentSessionDto
 } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
@@ -45,8 +47,9 @@ function approvalIdOf(request: FastifyRequest): string {
 }
 
 /**
- * 只投影对外契约字段；会话、上下文快照与 provider 选择属于运行内部状态。
- * 层级字段始终下发：根 run 的 parentRunId 为 null、depth 为 0，调用方无需按端点区分。
+ * 只投影对外契约字段；上下文快照与 provider 选择属于运行内部状态。
+ * 层级与会话字段始终下发：根 run 的 parentRunId 为 null、depth 为 0，
+ * 调用方无需按端点区分；causedByRunId 仅表达重试因果。
  */
 function toRunDto(run: AgentRunRecord): AgentRunDto {
   return {
@@ -60,6 +63,8 @@ function toRunDto(run: AgentRunRecord): AgentRunDto {
     errorCode: run.errorCode,
     createdAt: run.createdAt,
     finishedAt: run.finishedAt,
+    sessionId: run.sessionId,
+    causedByRunId: run.causedByRunId,
     parentRunId: run.parentRunId,
     depth: run.depth
   }
@@ -187,6 +192,19 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     const run = await callHarness(() => deps.harness.getRun(runIdOf(request)))
     if (!run) throw new AppError('AGENT_RUN_NOT_FOUND')
     return toRunDto(run)
+  })
+
+  // 会话查询先判定会话行：存在但没有任何 run 与不存在必须给出不同结果。
+  app.get('/api/v1/agent-sessions/:id', async (request) => {
+    const sessionId = (request.params as { id: string }).id
+    const session = await callHarness(() => deps.harness.getSession(sessionId))
+    if (!session) throw new AppError('AGENT_SESSION_NOT_FOUND', { sessionId })
+    const dto: AgentSessionDto = {
+      id: session.id,
+      createdAt: session.createdAt,
+      runs: session.runs.slice(0, AGENT_SESSION_RUN_LIMIT).map(toRunDto)
+    }
+    return dto
   })
 
   // 父 run 必须存在才能谈“它的子级”：空列表只表示存在但没有派发过子 Agent。

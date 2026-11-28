@@ -12712,6 +12712,140 @@
         }
       }
     },
+    "/api/v1/agent-sessions/{id}": {
+      "get": {
+        "operationId": "agent.session.get",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "获取 Agent 会话",
+        "description": "返回会话创建时间与归属的 run（按创建顺序，最多 100 条）；会话不存在时以 AGENT_SESSION_NOT_FOUND 拒绝。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^ases_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AgentSessionResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent-runs/{id}/interrupt": {
       "post": {
         "operationId": "agent.run.interrupt",
@@ -16058,6 +16192,13 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 8
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "causedByRunId": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -16087,6 +16228,31 @@
         },
         "required": [
           "items"
+        ],
+        "additionalProperties": false
+      },
+      "AgentSessionResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentRunResponse"
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "id",
+          "createdAt",
+          "runs"
         ],
         "additionalProperties": false
       },
@@ -16898,6 +17064,7 @@
           "CharacterBackupListResponse",
           "AgentRunResponse",
           "AgentChildRunListResponse",
+          "AgentSessionResponse",
           "AgentRunStartResult",
           "AgentRuntimeCapabilitiesResponse",
           "AgentApprovalResponse",

@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { NewAgentRunRecord } from '@agent2live/agent-runtime'
+import type { LiveAgentEvent, NewAgentRunRecord, PersistedAgentEvent } from '@agent2live/agent-runtime'
 import { openDatabase } from '../db/client'
 import { migrate } from '../db/migrate'
 import { createAgentStore } from './store'
@@ -1093,5 +1093,134 @@ describe('worker leases', () => {
     expect(await store.acquireLease('arun_missing', 'worker-a', 9000)).toBe(false)
     expect(await store.renewLease('arun_missing', 'worker-a', 9000)).toBe(false)
     await expect(store.releaseLease('arun_missing', 'worker-a')).resolves.toBeUndefined()
+  })
+})
+
+describe('agent message delta merging', () => {
+  const liveDelta = (runId: string, text: string): LiveAgentEvent => ({
+    runId,
+    kind: 'message.delta',
+    payload: { kind: 'message.delta', text },
+    emittedAt: 1000
+  })
+
+  const durableEvent = (
+    runId: string,
+    seq: number,
+    kind: PersistedAgentEvent['kind'],
+    payload: unknown
+  ): PersistedAgentEvent => ({
+    schemaVersion: 'agent-chunk/1',
+    eventId: `aevt_${seq}_${kind.replace(/\./g, '_')}`,
+    runId,
+    parentRunId: null,
+    seq,
+    eventHash: 'e'.repeat(64),
+    kind,
+    payload,
+    emittedAt: 1000 + seq
+  })
+
+  it('merges consecutive deltas into a single assistant row', async () => {
+    const { db, store } = setupWithDatabase()
+    await store.createRun(runRecord)
+    store.appendLive(liveDelta(runRecord.id, '你'))
+    store.appendLive(liveDelta(runRecord.id, '好'))
+    store.appendLive(liveDelta(runRecord.id, '！'))
+
+    expect(await store.listMessages(runRecord.id)).toEqual([
+      { role: 'assistant', content: { text: '你好！' } }
+    ])
+    const rows = db
+      .prepare('select count(*) as count from agent_messages where run_id = ?')
+      .get(runRecord.id) as { count: number }
+    expect(rows.count).toBe(1)
+  })
+
+  it('starts a new assistant row after a tool call boundary', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    store.appendLive(liveDelta(runRecord.id, 'before'))
+    await store.appendDurable(
+      durableEvent(runRecord.id, 1, 'tool.call.requested', {
+        kind: 'tool.call.requested',
+        call: { id: 'call_1', name: 'test.echo', argumentsJson: '{}' }
+      })
+    )
+    store.appendLive(liveDelta(runRecord.id, 'after'))
+
+    expect(await store.listMessages(runRecord.id)).toEqual([
+      { role: 'assistant', content: { text: 'before' } },
+      { role: 'assistant', content: { text: 'after' } }
+    ])
+  })
+
+  it('closes the open turn on user.message', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    store.appendLive(liveDelta(runRecord.id, 'answer'))
+    await store.appendDurable(
+      durableEvent(runRecord.id, 1, 'user.message', {
+        kind: 'user.message',
+        message: { text: 'next question', images: [] },
+        source: 'input',
+        contextHash: 'd'.repeat(64)
+      })
+    )
+    store.appendLive(liveDelta(runRecord.id, 'reply'))
+
+    expect(await store.listMessages(runRecord.id)).toEqual([
+      { role: 'assistant', content: { text: 'answer' } },
+      { role: 'assistant', content: { text: 'reply' } }
+    ])
+  })
+
+  it('closes the turn on durable assistant.message without rewriting it', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    store.appendLive(liveDelta(runRecord.id, 'strea'))
+    store.appendLive(liveDelta(runRecord.id, 'med'))
+    await store.appendDurable(
+      durableEvent(runRecord.id, 1, 'assistant.message', {
+        kind: 'assistant.message',
+        text: 'streamed',
+        toolCalls: [],
+        requestHash: 'a'.repeat(64),
+        toolSchemaHash: 'b'.repeat(64),
+        request: {
+          connectionId: 'conn_1',
+          modelId: 'm',
+          maxTokens: 100,
+          responseFormat: null,
+          systemHash: 'c'.repeat(64),
+          contextHash: 'd'.repeat(64)
+        }
+      })
+    )
+    store.appendLive(liveDelta(runRecord.id, 'next'))
+
+    expect(await store.listMessages(runRecord.id)).toEqual([
+      { role: 'assistant', content: { text: 'streamed' } },
+      { role: 'assistant', content: { text: 'next' } }
+    ])
+    // 持久事件仍是事实来源：合并只写实时投影，不改写已落库的 assistant.message。
+    const durable = (await store.readEvents(runRecord.id, 0)).find(
+      (event) => event.kind === 'assistant.message'
+    )
+    expect(durable?.payload).toMatchObject({ kind: 'assistant.message', text: 'streamed' })
+  })
+
+  it('closes the open turn when the run settles', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    store.appendLive(liveDelta(runRecord.id, 'first'))
+    await store.updateRun(runRecord.id, { status: 'running' })
+    await store.updateRun(runRecord.id, { status: 'completed' })
+    store.appendLive(liveDelta(runRecord.id, 'second'))
+
+    expect(await store.listMessages(runRecord.id)).toEqual([
+      { role: 'assistant', content: { text: 'first' } },
+      { role: 'assistant', content: { text: 'second' } }
+    ])
   })
 })

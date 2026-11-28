@@ -136,6 +136,16 @@ interface ToolInvocationRow {
 /** 终态调用不再接受状态推进；重复写入保持原行，避免重试覆盖已完成的审计结果。 */
 const TERMINAL_TOOL_STATUSES: readonly ToolCallRecord['status'][] = ['succeeded', 'failed', 'denied']
 
+/**
+ * 这些持久事件标志一轮助手输出的结束：之后的流式增量属于下一轮。
+ * 工具调用边界不合并，因为每次调用前后的文本是独立的助手消息。
+ */
+const ASSISTANT_TURN_BOUNDARIES: ReadonlySet<string> = new Set([
+  'assistant.message',
+  'tool.call.requested',
+  'user.message'
+])
+
 /** 仍可能推进的 run 状态由状态全集派生，新增状态时扫描范围自动跟随。 */
 const NON_TERMINAL_RUN_STATUSES: readonly AgentRunStatus[] = AGENT_RUN_STATUSES.filter(
   (status) => !isTerminalRunStatus(status)
@@ -145,6 +155,12 @@ const NON_TERMINAL_RUN_STATUSES: readonly AgentRunStatus[] = AGENT_RUN_STATUSES.
 interface Subscriber {
   push(item: AgentStreamItem): void
   end(): void
+}
+
+/** 正在接收流式增量的助手行；text 是已落库内容的镜像，避免每次增量回读整行。 */
+interface PendingAssistantTurn {
+  ordinal: number
+  text: string
 }
 
 interface SubscriberQueue extends Subscriber {
@@ -369,6 +385,8 @@ function createSubscriberQueue(): SubscriberQueue {
 export function createAgentStore(input: { db: Database.Database; clock: Clock }): AgentStore {
   const { db, clock } = input
   const subscribers = new Map<string, Set<Subscriber>>()
+  // 流式增量只在进程内合并：重启后没有开放轮次，下一条增量自然按新 ordinal 落行。
+  const pendingTurns = new Map<string, PendingAssistantTurn>()
 
   function broadcast(runId: string, item: AgentStreamItem, terminal = false): void {
     const set = subscribers.get(runId)
@@ -378,6 +396,42 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       if (terminal) subscriber.end()
     }
     if (terminal) subscribers.delete(runId)
+  }
+
+  /** 增量载荷只认 text；结构不符时退化为纯广播，不让畸形实时帧影响持久事件。 */
+  function deltaTextOf(event: LiveAgentEvent): string | null {
+    if (event.kind !== 'message.delta') return null
+    if (typeof event.payload !== 'object' || event.payload === null) return null
+    const text = (event.payload as { text?: unknown }).text
+    return typeof text === 'string' ? text : null
+  }
+
+  /**
+   * 同一轮内的增量合并到一条助手行：首个增量占用下一个 ordinal，
+   * 后续增量在同一行上拼接。合并结果只是实时投影，持久 assistant.message 仍是事实来源。
+   */
+  function mergeMessageDelta(runId: string, text: string): void {
+    const open = pendingTurns.get(runId)
+    if (open) {
+      open.text += text
+      db.prepare('update agent_messages set content_json = ? where run_id = ? and ordinal = ?').run(
+        toJson({ text: open.text }),
+        runId,
+        open.ordinal
+      )
+      return
+    }
+    const row = db
+      .prepare('select coalesce(max(ordinal), 0) + 1 as ordinal from agent_messages where run_id = ?')
+      .get(runId) as { ordinal: number }
+    db.prepare(
+      'insert into agent_messages (run_id, ordinal, role, content_json, created_at) values (?, ?, ?, ?, ?)'
+    ).run(runId, row.ordinal, 'assistant', toJson({ text }), clock.now())
+    pendingTurns.set(runId, { ordinal: row.ordinal, text })
+  }
+
+  function closeAssistantTurn(runId: string): void {
+    pendingTurns.delete(runId)
   }
 
   function requireRunRow(id: string): RunRow {
@@ -623,6 +677,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       patch.finishedAt === undefined ? current.finished_at : patch.finishedAt,
       id
     )
+    if (patch.status !== undefined && isTerminalRunStatus(patch.status)) closeAssistantTurn(id)
   }
 
   async function appendDurable(event: PersistedAgentEvent): Promise<void> {
@@ -641,6 +696,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       toJson(event.payload),
       event.emittedAt
     )
+    if (ASSISTANT_TURN_BOUNDARIES.has(event.kind)) closeAssistantTurn(event.runId)
     broadcast(event.runId, { kind: 'durable', event })
   }
 
@@ -894,11 +950,15 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
   }
 
   function appendLive(event: LiveAgentEvent): void {
+    const text = deltaTextOf(event)
+    if (text !== null) mergeMessageDelta(event.runId, text)
     broadcast(event.runId, { kind: 'live', event })
   }
 
   function publishStatus(runId: string, status: AgentRunStatus): void {
-    broadcast(runId, { kind: 'status', status }, isTerminalRunStatus(status))
+    const terminal = isTerminalRunStatus(status)
+    if (terminal) closeAssistantTurn(runId)
+    broadcast(runId, { kind: 'status', status }, terminal)
   }
 
   async function* subscribe(runId: string): AsyncGenerator<AgentStreamItem, void, void> {

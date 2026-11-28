@@ -390,10 +390,18 @@ export interface AgentRunResponse {
   finishedAt: number | null
   parentRunId?: string | null
   depth?: number
+  sessionId?: string
+  causedByRunId?: string | null
 }
 
 export interface AgentChildRunListResponse {
   items: AgentRunResponse[]
+}
+
+export interface AgentSessionResponse {
+  id: string
+  createdAt: number
+  runs: AgentRunResponse[]
 }
 
 export interface AgentRunStartResult {
@@ -603,6 +611,7 @@ export const responseTypeNames = [
   'CharacterBackupListResponse',
   'AgentRunResponse',
   'AgentChildRunListResponse',
+  'AgentSessionResponse',
   'AgentRunStartResult',
   'AgentRuntimeCapabilitiesResponse',
   'AgentApprovalResponse',

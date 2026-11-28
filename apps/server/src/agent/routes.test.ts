@@ -232,6 +232,34 @@ async function insertChildRun(store: AgentStore, parentRunId: string, depth = 1)
   return run.id
 }
 
+// 会话查询只读持久化行：同一会话直接落库多个 run，created_at 决定返回顺序。
+async function insertSessionRun(
+  store: AgentStore,
+  sessionId: string,
+  createdAt: number,
+  overrides: { causedByRunId?: string | null } = {}
+): Promise<string> {
+  const id = newId('agentRun')
+  await store.createRun({
+    id,
+    sessionId,
+    parentRunId: null,
+    parentSessionId: null,
+    causedByRunId: overrides.causedByRunId ?? null,
+    depth: 0,
+    definitionId: 'test.session',
+    definitionVersion: '1.0.0',
+    scope: { kind: 'test', id: 'session' },
+    inputHash: 'c'.repeat(64),
+    context: {},
+    baseHashes: {},
+    provider: null,
+    idempotencyKey: id,
+    createdAt
+  })
+  return id
+}
+
 // 审批行先入库再经 HTTP 决策：proof 只能由服务端按落库绑定铸造。
 async function seedApproval(
   store: AgentStore,
@@ -486,8 +514,9 @@ describe('agent run routes', () => {
       depth: 1,
       status: 'queued'
     })
-    // 子 run 与单 run 端点共用同一投影：会话与 provider 选择不随层级查询外泄。
+    // 子 run 与单 run 端点共用同一投影：会话归属与因果随 run 下发，provider 选择不外泄。
     expect(Object.keys(body.items[0]!).sort()).toEqual([
+      'causedByRunId',
       'createdAt',
       'definitionId',
       'definitionVersion',
@@ -499,6 +528,7 @@ describe('agent run routes', () => {
       'output',
       'parentRunId',
       'scope',
+      'sessionId',
       'status'
     ])
   })
@@ -619,6 +649,64 @@ describe('agent run routes', () => {
     }
   })
 
+  it('reconnects after the last consumed seq without duplicates or gaps', async () => {
+    const { base, store } = await startApp()
+    const runId = await createEchoRun(base, 'key-reconnect')
+    await waitForTerminal(base, runId)
+    const events = await store.readEvents(runId, 0)
+    expect(events.length).toBeGreaterThan(2)
+    const consumed = events[1]!.seq
+
+    // 第一段连接读到已消费游标即断开，模拟浏览器重连前的窗口。
+    const firstController = new AbortController()
+    try {
+      const response = await fetch(`${base}/api/v1/agent-runs/${runId}/events?after=0`, {
+        headers: { authorization: 'Bearer t' },
+        signal: firstController.signal
+      })
+      expect(response.status).toBe(200)
+      await readSse(response.body!.getReader(), '', (value) => value.includes(`id: ${consumed}\n`))
+    } finally {
+      firstController.abort()
+    }
+
+    const resumedController = new AbortController()
+    try {
+      const response = await fetch(`${base}/api/v1/agent-runs/${runId}/events?after=${consumed}`, {
+        headers: { authorization: 'Bearer t' },
+        signal: resumedController.signal
+      })
+      expect(response.status).toBe(200)
+      const text = await readSse(response.body!.getReader(), '', (value) =>
+        value.includes('event: agent.run.finished')
+      )
+      const ids = [...text.matchAll(/^id: (\d+)$/gm)].map((match) => Number(match[1]))
+      const expected = events.filter((event) => event.seq > consumed).map((event) => event.seq)
+      expect(ids).toEqual(expected)
+      expect(new Set(ids).size).toBe(ids.length)
+      expect(ids.every((seq) => seq > consumed)).toBe(true)
+    } finally {
+      resumedController.abort()
+    }
+
+    // 无游标与无 Last-Event-ID 时默认从 seq 1 起播，重连语义不改变默认行为。
+    const defaultController = new AbortController()
+    try {
+      const response = await fetch(`${base}/api/v1/agent-runs/${runId}/events`, {
+        headers: { authorization: 'Bearer t' },
+        signal: defaultController.signal
+      })
+      expect(response.status).toBe(200)
+      const text = await readSse(response.body!.getReader(), '', (value) =>
+        value.includes('event: agent.run.finished')
+      )
+      const ids = [...text.matchAll(/^id: (\d+)$/gm)].map((match) => Number(match[1]))
+      expect(ids).toEqual(events.map((event) => event.seq))
+    } finally {
+      defaultController.abort()
+    }
+  })
+
   it('resumes from Last-Event-ID when after is absent and prefers after', async () => {
     const { base, store } = await startApp()
     const runId = await createEchoRun(base, 'key-last-event-id')
@@ -735,6 +823,63 @@ describe('agent run routes', () => {
     controller.abort()
     await waitFor(() => tracked[0]?.done === true)
     expect(tracked[0]?.signal?.aborted).toBe(true)
+  })
+})
+
+describe('agent session routes', () => {
+  it('returns the session with ordered runs and causation fields', async () => {
+    const { base, store } = await startApp()
+    const sessionId = newId('agentSession')
+    const first = await insertSessionRun(store, sessionId, 1000)
+    const second = await insertSessionRun(store, sessionId, 2000, { causedByRunId: first })
+    const response = await fetch(`${base}/api/v1/agent-sessions/${sessionId}`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(response.status).toBe(200)
+    const dto = (await response.json()) as {
+      id: string
+      createdAt: string
+      runs: Array<Record<string, unknown>>
+    }
+    // 时间戳按全局 API 约定序列化为 ISO 字符串；会话 DTO 只含标识、创建时间与 run 列表。
+    expect(Object.keys(dto).sort()).toEqual(['createdAt', 'id', 'runs'])
+    expect(dto.id).toBe(sessionId)
+    expect(dto.createdAt).toBe(new Date(1000).toISOString())
+    expect(dto.runs.map((run) => run.id)).toEqual([first, second])
+    expect(dto.runs[0]).toMatchObject({ sessionId, causedByRunId: null, status: 'queued' })
+    expect(dto.runs[1]).toMatchObject({ sessionId, causedByRunId: first })
+    // 与单 run 端点共用投影：provider 选择属于运行内部状态。
+    expect(dto.runs[0]!.provider).toBeUndefined()
+  })
+
+  it('reports an unknown session as not found and requires the local token', async () => {
+    const { base } = await startApp()
+    const missing = await fetch(`${base}/api/v1/agent-sessions/${newId('agentSession')}`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(missing.status).toBe(404)
+    expect(missing.headers.get('content-type')).toContain('application/problem+json')
+    const problem = (await missing.json()) as { error: { code: string } }
+    expect(problem.error.code).toBe('AGENT_SESSION_NOT_FOUND')
+
+    const unauthorized = await fetch(`${base}/api/v1/agent-sessions/${newId('agentSession')}`)
+    expect(unauthorized.status).toBe(401)
+  })
+
+  it('caps the projected runs at the session limit', async () => {
+    const { base, store } = await startApp()
+    const sessionId = newId('agentSession')
+    const ids: string[] = []
+    for (let index = 0; index < 101; index += 1) {
+      ids.push(await insertSessionRun(store, sessionId, 1000 + index))
+    }
+    const response = await fetch(`${base}/api/v1/agent-sessions/${sessionId}`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(response.status).toBe(200)
+    const dto = (await response.json()) as { runs: Array<{ id: string }> }
+    expect(dto.runs).toHaveLength(100)
+    expect(dto.runs.map((run) => run.id)).toEqual(ids.slice(0, 100))
   })
 })
 

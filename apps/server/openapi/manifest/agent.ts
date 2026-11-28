@@ -16,6 +16,8 @@ const agentEventsQuerySchema = z.object({
 
 const runParams = params({ id: id('arun') })
 
+const sessionParams = params({ id: id('ases') })
+
 const approvalParams = params({ id: id('aapr') })
 
 const eventHash = 'a'.repeat(64)
@@ -70,6 +72,18 @@ export const agentOperations: OperationSpec[] = [
       '只返回直接子 run，按创建顺序；父 run 不存在时以 AGENT_RUN_NOT_FOUND 拒绝。子 run 的创建仍只由编排工具触发。',
     params: runParams,
     responses: { 200: json('AgentChildRunListResponse') }
+  },
+  {
+    group: 'agent',
+    method: 'GET',
+    path: '/api/v1/agent-sessions/:id',
+    operationId: 'agent.session.get',
+    tag: '智能体',
+    summary: '获取 Agent 会话',
+    description:
+      '返回会话创建时间与归属的 run（按创建顺序，最多 100 条）；会话不存在时以 AGENT_SESSION_NOT_FOUND 拒绝。',
+    params: sessionParams,
+    responses: { 200: json('AgentSessionResponse') }
   },
   {
     group: 'agent',
