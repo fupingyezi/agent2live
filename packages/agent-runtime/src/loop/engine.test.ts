@@ -15,7 +15,8 @@ import type {
   ProviderChatInput,
   ProviderChatResult,
   ToolCallRecord,
-  ToolInvocationRecorder
+  ToolInvocationRecorder,
+  ToolScope
 } from '../contracts'
 import { createDefaultPolicyEngine } from '../policy/engine'
 import type { ApprovalGate, ApprovalRequest } from '../interaction/approval'
@@ -111,6 +112,7 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
     live,
     input: {
       runId: 'arun_1',
+      scope: { kind: 'artProject', id: 'artProject_1' },
       definition: effectiveDefinition,
       snapshot: {},
       registry: createToolRegistry(),
@@ -464,7 +466,7 @@ describe('runLoop', () => {
       )
     )
     const denyPolicy: PolicyEngine = {
-      decide: () => ({ outcome: 'deny', code: 'TOOL_SCOPE_DENIED' })
+      decide: () => ({ outcome: 'deny', rule: 'SCOPE_KIND', code: 'TOOL_SCOPE_DENIED' })
     }
     const { gateway } = gatewayOf([
       {
@@ -486,11 +488,11 @@ describe('runLoop', () => {
     expect(executions).toBe(0)
     expect(begins).toHaveLength(0)
     expect(marks).toEqual([])
-    expect(denied).toEqual([{ callId: 'c1', rule: 'policy.deny', errorCode: 'TOOL_SCOPE_DENIED' }])
+    expect(denied).toEqual([{ callId: 'c1', rule: 'SCOPE_KIND', errorCode: 'TOOL_SCOPE_DENIED' }])
     expect(durable.find((event) => event.kind === 'tool.call.decided')?.payload).toMatchObject({
       callId: 'c1',
       outcome: 'deny',
-      rule: 'policy.deny'
+      rule: 'SCOPE_KIND'
     })
     expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
     expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
@@ -552,7 +554,7 @@ describe('runLoop', () => {
     expect(durable.find((event) => event.kind === 'tool.call.decided')?.payload).toMatchObject({
       callId: 'c1',
       outcome: 'require_approval',
-      rule: 'policy.require_approval'
+      rule: 'APPROVAL_ALWAYS'
     })
     expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
     expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
@@ -625,6 +627,292 @@ describe('runLoop', () => {
       toolId: 'test.gated'
     })
     expect(requests[0]?.inputHash).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('resolves the scope binding before deciding and audits the rule', async () => {
+    const resolutions: Array<{ input: unknown; run: { id: string; scope: { kind: string; id: string } } }> =
+      []
+    const scope: ToolScope = {
+      kinds: ['artProject'],
+      requiresBase: true,
+      async resolveBinding(input, context) {
+        resolutions.push({ input, run: context.run })
+        return {
+          rootScope: { kind: 'artProject', id: 'artProject_1' },
+          resource: { kind: 'layer', id: 'L1', baseHash: 'b'.repeat(64) }
+        }
+      }
+    }
+    let executions = 0
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.scoped',
+          version: '1.0.0',
+          description: '作用域工具',
+          inputSchema: z.object({ layerId: z.string() }),
+          outputSchema: z.object({ value: z.number() }),
+          sideEffect: 'read',
+          approval: 'never',
+          scope,
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          executions += 1
+          return { value: 1 }
+        }
+      )
+    )
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.scoped', argumentsJson: '{"layerId":"L1"}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.scoped'] }),
+      baseHashes: { artProject: 'b'.repeat(64) }
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(executions).toBe(1)
+    expect(resolutions).toEqual([
+      { input: { layerId: 'L1' }, run: { id: 'arun_1', scope: { kind: 'artProject', id: 'artProject_1' } } }
+    ])
+    expect(durable.find((event) => event.kind === 'tool.call.decided')?.payload).toMatchObject({
+      callId: 'c1',
+      outcome: 'allow',
+      rule: 'DEFAULT_ALLOW'
+    })
+  })
+
+  it('denies a binding that resolves outside the run scope without executing', async () => {
+    const denied: Array<{ rule: string; errorCode: string; callId: string }> = []
+    const recorder: ToolInvocationRecorder = {
+      async begin() {
+        return 'atin_unused'
+      },
+      async mark() {},
+      async recordDenied(_prepared, input) {
+        denied.push(input)
+      }
+    }
+    const scope: ToolScope = {
+      kinds: ['artProject'],
+      requiresBase: false,
+      async resolveBinding() {
+        return {
+          rootScope: { kind: 'artProject', id: 'artProject_2' },
+          resource: { kind: 'layer', id: 'L1', baseHash: null }
+        }
+      }
+    }
+    let executions = 0
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.foreign',
+          version: '1.0.0',
+          description: '越权工具',
+          inputSchema: z.object({}),
+          outputSchema: z.object({}),
+          sideEffect: 'read',
+          approval: 'never',
+          scope,
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          executions += 1
+          return {}
+        }
+      )
+    )
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.foreign', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.foreign'] }),
+      invocations: recorder
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(executions).toBe(0)
+    expect(denied).toEqual([{ callId: 'c1', rule: 'SCOPE_KIND', errorCode: 'TOOL_SCOPE_DENIED' }])
+    expect(durable.find((event) => event.kind === 'tool.call.decided')?.payload).toMatchObject({
+      outcome: 'deny',
+      rule: 'SCOPE_KIND'
+    })
+    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
+    expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
+      result: { ok: false, code: 'TOOL_SCOPE_DENIED', detail: null }
+    })
+  })
+
+  it('treats a throwing resolveBinding as a scope denial', async () => {
+    const denied: Array<{ rule: string; errorCode: string; callId: string }> = []
+    const recorder: ToolInvocationRecorder = {
+      async begin() {
+        return 'atin_unused'
+      },
+      async mark() {},
+      async recordDenied(_prepared, input) {
+        denied.push(input)
+      }
+    }
+    const scope: ToolScope = {
+      kinds: ['artProject'],
+      requiresBase: false,
+      async resolveBinding() {
+        throw new AgentRuntimeError('TOOL_SCOPE_DENIED')
+      }
+    }
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.unresolved',
+          version: '1.0.0',
+          description: '绑定解析失败',
+          inputSchema: z.object({}),
+          outputSchema: z.object({}),
+          sideEffect: 'read',
+          approval: 'never',
+          scope,
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => ({})
+      )
+    )
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.unresolved', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.unresolved'] }),
+      invocations: recorder
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(denied).toEqual([{ callId: 'c1', rule: 'SCOPE_KIND', errorCode: 'TOOL_SCOPE_DENIED' }])
+  })
+
+  it('revalidates scope and base after approval and denies a changed base', async () => {
+    let resolutions = 0
+    const scope: ToolScope = {
+      kinds: ['artProject'],
+      requiresBase: true,
+      async resolveBinding() {
+        resolutions += 1
+        return {
+          rootScope: { kind: 'artProject', id: 'artProject_1' },
+          resource: {
+            kind: 'layer',
+            id: 'L1',
+            baseHash: resolutions === 1 ? 'b'.repeat(64) : 'c'.repeat(64)
+          }
+        }
+      }
+    }
+    const marks: Array<{
+      id: string
+      status: string
+      patch: { outputHash?: string | null; errorCode?: string | null; finishedAt?: number } | undefined
+    }> = []
+    const recorder: ToolInvocationRecorder = {
+      async begin() {
+        return 'atin_gated'
+      },
+      async mark(id, status, patch) {
+        marks.push({ id, status, patch })
+      },
+      async recordDenied() {}
+    }
+    let executions = 0
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.changed',
+          version: '1.0.0',
+          description: '基底会变化',
+          inputSchema: z.object({}),
+          outputSchema: z.object({ value: z.number() }),
+          sideEffect: 'workspace-write',
+          approval: 'always',
+          scope,
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          executions += 1
+          return { value: 1 }
+        }
+      )
+    )
+    const gate: ApprovalGate = {
+      async request() {
+        return 'approved'
+      }
+    }
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.changed', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.changed'] }),
+      invocations: recorder,
+      approvalGate: gate,
+      baseHashes: { artProject: 'b'.repeat(64) }
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(resolutions).toBe(2)
+    expect(executions).toBe(0)
+    expect(marks.map(({ id, status }) => ({ id, status }))).toEqual([
+      { id: 'atin_gated', status: 'pending_approval' },
+      { id: 'atin_gated', status: 'denied' }
+    ])
+    expect(marks[1]?.patch).toMatchObject({ errorCode: 'TOOL_BASE_MISMATCH', finishedAt: 1000 })
+    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
+    expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
+      result: { ok: false, code: 'TOOL_BASE_MISMATCH', detail: null }
+    })
+    expect(durable.find((event) => event.kind === 'tool.call.decided')?.payload).toMatchObject({
+      outcome: 'require_approval',
+      rule: 'APPROVAL_ALWAYS'
+    })
   })
 
   it('marks the invocation denied when the approval gate fails', async () => {

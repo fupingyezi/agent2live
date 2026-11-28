@@ -16,6 +16,7 @@ export type {
   ToolExecute,
   ToolHandle,
   ToolHook,
+  ToolProof,
   ToolSideEffect,
   ToolSpecification
 } from './tools/definition'

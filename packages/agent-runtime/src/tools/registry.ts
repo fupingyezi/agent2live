@@ -1,5 +1,5 @@
 import { hashCanonical } from '@agent2live/contracts'
-import { AgentRuntimeError } from '../contracts'
+import { AgentRuntimeError, type ToolScope } from '../contracts'
 import {
   toolInternalsOf,
   type ToolApproval,
@@ -7,6 +7,7 @@ import {
   type ToolExecute,
   type ToolHandle,
   type ToolHook,
+  type ToolProof,
   type ToolSideEffect,
   type ToolSpecification
 } from './definition'
@@ -27,6 +28,8 @@ export interface PreparedToolCall {
   readonly toolVersion: string
   readonly sideEffect: ToolSideEffect
   readonly approval: ToolApproval
+  readonly proof: ToolProof
+  readonly scope: ToolScope | undefined
   readonly parsedInput: unknown
   readonly inputHash: string
   readonly schemaHash: string
@@ -117,6 +120,8 @@ export function createToolRegistry(): ToolRegistry {
         toolVersion: tool.spec.version,
         sideEffect: tool.spec.sideEffect,
         approval: tool.spec.approval,
+        proof: tool.spec.proof ?? 'none',
+        scope: tool.spec.scope,
         parsedInput: validated.data,
         inputHash,
         schemaHash: hashCanonical({

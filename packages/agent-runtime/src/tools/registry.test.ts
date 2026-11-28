@@ -115,6 +115,8 @@ describe('ToolRegistry', () => {
       toolVersion: '1.0.0',
       sideEffect: 'none' as const,
       approval: 'never' as const,
+      proof: 'none' as const,
+      scope: undefined,
       parsedInput: { text: 'hi' },
       inputHash: 'a'.repeat(64),
       schemaHash: 'b'.repeat(64)

@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { Clock } from '../contracts'
+import type { Clock, ToolScope } from '../contracts'
 
 export interface ToolContext {
   runId: string
@@ -11,6 +11,7 @@ export interface ToolContext {
 
 export type ToolSideEffect = 'none' | 'read' | 'proposal' | 'workspace-write' | 'external'
 export type ToolApproval = 'never' | 'policy' | 'always'
+export type ToolProof = 'none' | 'required'
 
 export interface ToolSpecification<Input = unknown, Output = unknown> {
   id: string
@@ -21,6 +22,10 @@ export interface ToolSpecification<Input = unknown, Output = unknown> {
   parametersJson?: Record<string, unknown>
   sideEffect: ToolSideEffect
   approval: ToolApproval
+  /** 未声明表示不限制资源作用域，也不要求 run 携带基底 hash。 */
+  scope?: ToolScope
+  /** 需要一次性 proof 的工具在判定阶段一律挂起审批；省略等价于 none。 */
+  proof?: ToolProof
   timeoutMs: number
   maxOutputBytes: number
   concurrency: 'safe' | 'exclusive'

@@ -10,13 +10,15 @@ import {
   type Clock,
   type ContextTruncation,
   type MediaResolver,
+  type PolicyContext,
+  type PolicyDecision,
   type PolicyEngine,
   type ProviderToolCall,
+  type ScopeBinding,
   type ToolInvocationRecorder
 } from '../contracts'
 import type { ChunkEmitter } from '../events/emitter'
 import type { ApprovalGate } from '../interaction/approval'
-import { policyRuleOf } from '../policy/engine'
 import { toolSpecOf } from '../tools/definition'
 import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/registry'
 
@@ -77,6 +79,8 @@ export type LoopOutcome =
 
 export interface LoopInput {
   runId: string
+  /** run 创建时固定的资源作用域；工具解析出的根 scope 必须与它一致。 */
+  scope: { kind: string; id: string }
   definition: AgentDefinition
   snapshot: unknown
   registry: ToolRegistry
@@ -183,32 +187,65 @@ async function denyAfterApproval(
 }
 
 /**
+ * 绑定只能由宿主解析：解析抛错按 null 交给策略统一拒绝，
+ * 循环里不维护第二套越权判断，工具实现也无法用口头声明影响结果。
+ */
+async function resolveBindingOf(input: LoopInput, prepared: PreparedToolCall): Promise<ScopeBinding | null> {
+  if (!prepared.scope) return null
+  try {
+    return await prepared.scope.resolveBinding(prepared.parsedInput, {
+      run: { id: input.runId, scope: input.scope }
+    })
+  } catch {
+    return null
+  }
+}
+
+function policyToolOf(prepared: PreparedToolCall): PolicyContext['tool'] {
+  return {
+    id: prepared.toolId,
+    sideEffect: prepared.sideEffect,
+    approval: prepared.approval,
+    proof: prepared.proof,
+    ...(prepared.scope ? { scope: prepared.scope } : {})
+  }
+}
+
+/** 审批等待可能跨越宿主状态变化：执行前重解析绑定并重跑同一策略，绑定额外供 proof 校验。 */
+async function evaluatePolicy(
+  input: LoopInput,
+  prepared: PreparedToolCall
+): Promise<{ decision: PolicyDecision; binding: ScopeBinding | null }> {
+  const binding = await resolveBindingOf(input, prepared)
+  const decision = input.policy.decide({
+    run: { id: input.runId, scope: input.scope, baseHashes: input.baseHashes },
+    tool: policyToolOf(prepared),
+    binding,
+    definition: input.definition
+  })
+  return { decision, binding }
+}
+
+/**
  * 策略是执行前的唯一放行点：拒绝不创建生命周期，只落一行终态审计；
- * 放行或待审才 begin，审批通过后才推进到 started。
+ * 放行或待审才 begin，审批通过后重验作用域与基底，全部通过才推进到 started。
  */
 async function authorizeInvocation(
   input: LoopInput,
   call: ProviderToolCall,
   prepared: PreparedToolCall
 ): Promise<InvocationAuthorization> {
-  const decision = input.policy.decide({
-    runId: input.runId,
-    toolId: prepared.toolId,
-    sideEffect: prepared.sideEffect,
-    approval: prepared.approval,
-    definition: input.definition
-  })
-  const rule = policyRuleOf(decision)
+  const { decision } = await evaluatePolicy(input, prepared)
   await input.emitter.emit({
     kind: 'tool.call.decided',
     callId: call.id,
     outcome: decision.outcome,
-    rule
+    rule: decision.rule
   })
   if (decision.outcome === 'deny') {
     await input.invocations.recordDenied(prepared, {
       callId: call.id,
-      rule,
+      rule: decision.rule,
       errorCode: decision.code
     })
     const result = denial(decision.code)
@@ -221,7 +258,7 @@ async function authorizeInvocation(
     toolVersion: prepared.toolVersion,
     callId: call.id,
     inputHash: prepared.inputHash,
-    policyRule: rule,
+    policyRule: decision.rule,
     startedAt: input.clock.now()
   })
   if (decision.outcome === 'require_approval') {
@@ -249,6 +286,18 @@ async function authorizeInvocation(
       throw error
     }
     if (approval === 'denied') return denyAfterApproval(input, call, recordId)
+    // 审批等待期间宿主可能已把资源移出 scope 或改写基底；批准只覆盖挂起本身，
+    // 不能覆盖重验出的 deny，否则批准会变成绕过作用域的后门。
+    const fresh = await evaluatePolicy(input, prepared)
+    if (fresh.decision.outcome === 'deny') {
+      const result = denial(fresh.decision.code)
+      await input.invocations.mark(recordId, 'denied', {
+        errorCode: result.code,
+        finishedAt: input.clock.now()
+      })
+      await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
+      return { kind: 'denied', result }
+    }
   }
   await input.invocations.mark(recordId, 'started')
   return { kind: 'ready', recordId }

@@ -417,7 +417,7 @@ describe('tool invocation audit', () => {
       outputHash: null,
       status: 'prepared',
       errorCode: null,
-      policyRule: 'policy.allow',
+      policyRule: 'DEFAULT_ALLOW',
       finishedAt: null
     })
     expect(records[0]!.id).toMatch(/^agentToolInvocation_/)
@@ -910,7 +910,7 @@ describe('runtime interaction', () => {
     expect((await harness.awaitTerminal(run.id)).status).toBe('completed')
     expect(executions).toBe(1)
     expect(invocations.filter((record) => record.callId === 'call_always')).toMatchObject([
-      { status: 'succeeded', policyRule: 'policy.require_approval' }
+      { status: 'succeeded', policyRule: 'APPROVAL_ALWAYS' }
     ])
   })
 

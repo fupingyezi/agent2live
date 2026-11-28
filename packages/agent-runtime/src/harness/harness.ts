@@ -426,6 +426,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         : storeApproval.gate
       const outcome = await runLoop({
         runId: run.id,
+        scope: run.scope,
         definition,
         snapshot: loopSnapshot,
         registry,

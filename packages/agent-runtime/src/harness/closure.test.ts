@@ -345,7 +345,7 @@ describe('agent harness closure', () => {
     }
     expect(memory.statusAdvances).toEqual(['prepared', 'pending_approval', 'started', 'succeeded'])
     expect(memory.invocations.filter((record) => record.callId === 'call_echo')).toMatchObject([
-      { status: 'succeeded', policyRule: 'policy.require_approval' }
+      { status: 'succeeded', policyRule: 'APPROVAL_ALWAYS' }
     ])
 
     const durable = memory.events.get(run.id) ?? []
