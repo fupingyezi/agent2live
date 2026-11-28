@@ -7,6 +7,7 @@ import {
   type AgentMessage,
   type AgentProviderGateway,
   type AgentUsage,
+  type ApprovalProofBindings,
   type Clock,
   type ContextTruncation,
   type MediaResolver,
@@ -18,7 +19,7 @@ import {
   type ToolInvocationRecorder
 } from '../contracts'
 import type { ChunkEmitter } from '../events/emitter'
-import type { ApprovalGate } from '../interaction/approval'
+import type { ApprovalGate, ApprovalResult } from '../interaction/approval'
 import { toolSpecOf } from '../tools/definition'
 import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/registry'
 
@@ -171,13 +172,14 @@ function denial(code: string): { ok: false; code: string; detail: null } {
   return { ok: false, code, detail: null }
 }
 
-/** 审批拒绝与超时都落在同一终态：工具不执行，结果作为可继续的模型输入返回。 */
+/** 审批拒绝、超时与 proof 失败都落在同一终态：工具不执行，结果作为可继续的模型输入返回。 */
 async function denyAfterApproval(
   input: LoopInput,
   call: ProviderToolCall,
-  recordId: string
+  recordId: string,
+  code = 'TOOL_APPROVAL_DENIED'
 ): Promise<InvocationAuthorization> {
-  const result = denial('TOOL_APPROVAL_DENIED')
+  const result = denial(code)
   await input.invocations.mark(recordId, 'denied', {
     errorCode: result.code,
     finishedAt: input.clock.now()
@@ -227,8 +229,33 @@ async function evaluatePolicy(
 }
 
 /**
+ * proof 只在审批后重验通过后消费；门不提供消费能力或缺失 proofId 按证明无效拒绝，
+ * 消费失败沿用服务抛出的错误码。返回 null 表示证明已消费，可以进入执行。
+ */
+async function consumeProofOf(
+  input: LoopInput,
+  call: ProviderToolCall,
+  recordId: string,
+  proofId: string | null,
+  bindings: ApprovalProofBindings
+): Promise<InvocationAuthorization | null> {
+  const gate = input.approvalGate
+  if (proofId === null || !gate?.consumeProof) {
+    return denyAfterApproval(input, call, recordId, 'AGENT_APPROVAL_PROOF_INVALID')
+  }
+  try {
+    await gate.consumeProof(proofId, bindings)
+  } catch (error) {
+    const code = error instanceof AgentRuntimeError ? error.code : 'SYS_INTERNAL'
+    return denyAfterApproval(input, call, recordId, code)
+  }
+  return null
+}
+
+/**
  * 策略是执行前的唯一放行点：拒绝不创建生命周期，只落一行终态审计；
- * 放行或待审才 begin，审批通过后重验作用域与基底，全部通过才推进到 started。
+ * 放行或待审才 begin，审批通过后重验作用域与基底，需要 proof 时再单次消费，
+ * 全部通过才推进到 started。
  */
 async function authorizeInvocation(
   input: LoopInput,
@@ -264,13 +291,20 @@ async function authorizeInvocation(
   if (decision.outcome === 'require_approval') {
     if (!input.approvalGate) return denyAfterApproval(input, call, recordId)
     await input.invocations.mark(recordId, 'pending_approval')
-    let approval: 'approved' | 'denied'
+    // 审批与 proof 必须绑定同一份服务端计算值：状态基底 hash 与工具输入 hash 都由循环提供。
+    const stateHash = hashCanonical(input.baseHashes)
+    const contentHash = hashCanonical(prepared.parsedInput)
+    let approval: ApprovalResult
     try {
       approval = await input.approvalGate.request({
         runId: input.runId,
         toolCallRecordId: recordId,
         toolId: prepared.toolId,
+        toolCallId: call.id,
         inputHash: prepared.inputHash,
+        stateHash,
+        contentHash,
+        requiresProof: decision.requiresProof,
         signal: input.signal
       })
     } catch (error) {
@@ -285,9 +319,9 @@ async function authorizeInvocation(
       if (cancelledNow) return { kind: 'cancelled' }
       throw error
     }
-    if (approval === 'denied') return denyAfterApproval(input, call, recordId)
+    if (approval.decision === 'denied') return denyAfterApproval(input, call, recordId)
     // 审批等待期间宿主可能已把资源移出 scope 或改写基底；批准只覆盖挂起本身，
-    // 不能覆盖重验出的 deny，否则批准会变成绕过作用域的后门。
+    // 不能覆盖重验出的 deny，否则批准会变成绕过作用域的后门。proof 此时保持未消费。
     const fresh = await evaluatePolicy(input, prepared)
     if (fresh.decision.outcome === 'deny') {
       const result = denial(fresh.decision.code)
@@ -297,6 +331,14 @@ async function authorizeInvocation(
       })
       await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
       return { kind: 'denied', result }
+    }
+    if (decision.requiresProof) {
+      const proofFailure = await consumeProofOf(input, call, recordId, approval.proofId, {
+        toolCallId: call.id,
+        stateHash,
+        contentHash
+      })
+      if (proofFailure) return proofFailure
     }
   }
   await input.invocations.mark(recordId, 'started')

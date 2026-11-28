@@ -305,7 +305,15 @@ export interface Clock {
 }
 
 export interface IdGenerator {
-  next(kind: 'agentSession' | 'agentRun' | 'agentEvent' | 'agentToolInvocation' | 'agentApproval'): string
+  next(
+    kind:
+      | 'agentSession'
+      | 'agentRun'
+      | 'agentEvent'
+      | 'agentToolInvocation'
+      | 'agentApproval'
+      | 'agentApprovalProof'
+  ): string
 }
 
 export interface ProviderToolSpec {
@@ -482,14 +490,43 @@ export interface ToolInvocationRecorder {
   ): Promise<void>
 }
 
+/**
+ * 待决或已决的审批行。toolCallId 是 provider 调用 id，proof 绑定它以便重启后仍能校验；
+ * 三类 hash 在请求时由服务端计算落库，客户端与模型都不参与。
+ */
 export interface PendingApproval {
   id: string
   runId: string
   toolCallRecordId: string
   toolId: string
+  toolCallId: string
   status: 'pending' | 'approved' | 'denied' | 'expired'
+  requiresProof: boolean
+  inputHash: string | null
+  stateHash: string | null
+  contentHash: string | null
   createdAt: number
   resolvedAt: number | null
+}
+
+/** 一次性审批证明：绑定审批行铸造时的 toolCall 与 state/content hash。 */
+export interface ApprovalProofRecord {
+  id: string
+  approvalId: string
+  toolCallId: string
+  stateHash: string
+  contentHash: string
+  status: 'minted' | 'consumed' | 'expired'
+  createdAt: number
+  expiresAt: number
+  consumedAt: number | null
+}
+
+/** proof 消费时必须与铸造时完全一致的绑定字段。 */
+export interface ApprovalProofBindings {
+  toolCallId: string
+  stateHash: string
+  contentHash: string
 }
 
 export interface AgentRunStore {
@@ -517,6 +554,11 @@ export interface AgentRunStore {
   ): Promise<void>
   recordDeniedToolCall(record: ToolCallRecord): Promise<void>
   createApproval(record: PendingApproval): Promise<void>
+  getApproval(id: string): Promise<PendingApproval | null>
   resolveApproval(id: string, decision: 'approved' | 'denied' | 'expired'): Promise<void>
+  expireApproval(id: string): Promise<void>
   findPendingApproval(runId: string): Promise<PendingApproval | null>
+  createApprovalProof(record: ApprovalProofRecord): Promise<void>
+  findApprovalProof(id: string): Promise<ApprovalProofRecord | null>
+  consumeApprovalProof(id: string, bindings: ApprovalProofBindings): Promise<void>
 }

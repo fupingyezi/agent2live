@@ -8,6 +8,7 @@ import {
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
+  type ApprovalProofRecord,
   type ArtifactStore,
   type ContextProjection,
   type EventSink,
@@ -72,6 +73,7 @@ function memoryStore() {
   const events = new Map<string, PersistedAgentEvent[]>()
   const byKey = new Map<string, string>()
   const approvals: PendingApproval[] = []
+  const proofs: ApprovalProofRecord[] = []
   const invocations: ToolCallRecord[] = []
   const statusAdvances: ToolCallRecord['status'][] = []
   const store: AgentRunStore = {
@@ -129,17 +131,51 @@ function memoryStore() {
     async createApproval(record) {
       approvals.push(record)
     },
+    async getApproval(id) {
+      return approvals.find((record) => record.id === id) ?? null
+    },
     async resolveApproval(id, decision) {
       const target = approvals.find((record) => record.id === id)
       if (!target) return
       target.status = decision
       target.resolvedAt = 1000
     },
+    async expireApproval(id) {
+      const target = approvals.find((record) => record.id === id)
+      if (!target) return
+      target.status = 'expired'
+      target.resolvedAt = 1000
+    },
     async findPendingApproval(runId) {
       return approvals.find((record) => record.runId === runId && record.status === 'pending') ?? null
+    },
+    async createApprovalProof(record) {
+      proofs.push(record)
+    },
+    async findApprovalProof(id) {
+      return proofs.find((record) => record.id === id) ?? null
+    },
+    async consumeApprovalProof(id, bindings) {
+      const proof = proofs.find((record) => record.id === id)
+      if (!proof) throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_INVALID', { proofId: id })
+      if (proof.status === 'consumed') {
+        throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_REUSED', { proofId: id })
+      }
+      if (proof.status === 'expired') {
+        throw new AgentRuntimeError('AGENT_APPROVAL_EXPIRED', { proofId: id })
+      }
+      if (
+        proof.toolCallId !== bindings.toolCallId ||
+        proof.stateHash !== bindings.stateHash ||
+        proof.contentHash !== bindings.contentHash
+      ) {
+        throw new AgentRuntimeError('AGENT_APPROVAL_SCOPE_MISMATCH', { proofId: id })
+      }
+      proof.status = 'consumed'
+      proof.consumedAt = 1000
     }
   }
-  return { store, runs, events, approvals, invocations, statusAdvances }
+  return { store, runs, events, approvals, proofs, invocations, statusAdvances }
 }
 
 function memoryArtifacts() {

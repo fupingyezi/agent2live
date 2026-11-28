@@ -305,14 +305,168 @@ describe('createAgentStore', () => {
       runId: 'arun_01A',
       toolCallRecordId: 'atin_01A',
       toolId: 'test.tool',
+      toolCallId: 'call_01A',
       status: 'pending',
+      requiresProof: true,
+      inputHash: 'e'.repeat(64),
+      stateHash: 'f'.repeat(64),
+      contentHash: '0'.repeat(64),
       createdAt: 1002,
       resolvedAt: null
     })
     const pending = await store.findPendingApproval('arun_01A')
-    expect(pending?.id).toBe('aapr_01A')
+    expect(pending).toMatchObject({
+      id: 'aapr_01A',
+      toolCallId: 'call_01A',
+      requiresProof: true,
+      inputHash: 'e'.repeat(64),
+      stateHash: 'f'.repeat(64),
+      contentHash: '0'.repeat(64)
+    })
+    expect(await store.getApproval('aapr_01A')).toMatchObject({ status: 'pending' })
     await store.resolveApproval('aapr_01A', 'approved')
     expect(await store.findPendingApproval('arun_01A')).toBeNull()
+    expect((await store.getApproval('aapr_01A'))?.status).toBe('approved')
+  })
+
+  it('expires a pending approval without touching a decided one', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    const record = {
+      id: 'aapr_expire',
+      runId: 'arun_01A',
+      toolCallRecordId: 'atin_1',
+      toolId: 't',
+      toolCallId: 'c1',
+      status: 'pending' as const,
+      requiresProof: false,
+      inputHash: 'a'.repeat(64),
+      stateHash: 'b'.repeat(64),
+      contentHash: 'c'.repeat(64),
+      createdAt: 1,
+      resolvedAt: null
+    }
+    await store.createApproval(record)
+    await store.expireApproval(record.id)
+    expect(await store.getApproval(record.id)).toMatchObject({ status: 'expired', resolvedAt: 5000 })
+  })
+
+  it('mints and consumes a proof once', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    await store.createApproval({
+      id: 'aapr_1',
+      runId: runRecord.id,
+      toolCallRecordId: 'atin_1',
+      toolId: 't',
+      toolCallId: 'c1',
+      status: 'pending',
+      requiresProof: true,
+      inputHash: 'a'.repeat(64),
+      stateHash: 'b'.repeat(64),
+      contentHash: 'c'.repeat(64),
+      createdAt: 1,
+      resolvedAt: null
+    })
+    await store.createApprovalProof({
+      id: 'aprf_1',
+      approvalId: 'aapr_1',
+      toolCallId: 'c1',
+      stateHash: 'a'.repeat(64),
+      contentHash: 'b'.repeat(64),
+      status: 'minted',
+      createdAt: 2,
+      expiresAt: 6000,
+      consumedAt: null
+    })
+    expect(await store.findApprovalProof('aprf_1')).toMatchObject({
+      id: 'aprf_1',
+      approvalId: 'aapr_1',
+      toolCallId: 'c1',
+      stateHash: 'a'.repeat(64),
+      contentHash: 'b'.repeat(64),
+      status: 'minted',
+      consumedAt: null
+    })
+    await store.consumeApprovalProof('aprf_1', {
+      toolCallId: 'c1',
+      stateHash: 'a'.repeat(64),
+      contentHash: 'b'.repeat(64)
+    })
+    expect(await store.findApprovalProof('aprf_1')).toMatchObject({
+      status: 'consumed',
+      consumedAt: 5000
+    })
+    await expect(
+      store.consumeApprovalProof('aprf_1', {
+        toolCallId: 'c1',
+        stateHash: 'a'.repeat(64),
+        contentHash: 'b'.repeat(64)
+      })
+    ).rejects.toMatchObject({ code: 'AGENT_APPROVAL_PROOF_REUSED' })
+  })
+
+  it('rejects an expired proof and a proof with different bindings', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    const seed = async (id: string, expiresAt: number) => {
+      await store.createRun({
+        ...runRecord,
+        id: `arun_${id}`,
+        sessionId: `ases_${id}`,
+        idempotencyKey: `k-${id}`
+      })
+      await store.createApproval({
+        id: `aapr_${id}`,
+        runId: `arun_${id}`,
+        toolCallRecordId: 'atin_1',
+        toolId: 't',
+        toolCallId: 'c1',
+        status: 'pending',
+        requiresProof: true,
+        inputHash: 'a'.repeat(64),
+        stateHash: 'b'.repeat(64),
+        contentHash: 'c'.repeat(64),
+        createdAt: 1,
+        resolvedAt: null
+      })
+      await store.createApprovalProof({
+        id,
+        approvalId: `aapr_${id}`,
+        toolCallId: 'c1',
+        stateHash: 'a'.repeat(64),
+        contentHash: 'b'.repeat(64),
+        status: 'minted',
+        createdAt: 2,
+        expiresAt,
+        consumedAt: null
+      })
+    }
+    await seed('aprf_expired', 100)
+    await expect(
+      store.consumeApprovalProof('aprf_expired', {
+        toolCallId: 'c1',
+        stateHash: 'a'.repeat(64),
+        contentHash: 'b'.repeat(64)
+      })
+    ).rejects.toMatchObject({ code: 'AGENT_APPROVAL_EXPIRED' })
+
+    await seed('aprf_mismatch', 6000)
+    await expect(
+      store.consumeApprovalProof('aprf_mismatch', {
+        toolCallId: 'c2',
+        stateHash: 'a'.repeat(64),
+        contentHash: 'b'.repeat(64)
+      })
+    ).rejects.toMatchObject({ code: 'AGENT_APPROVAL_SCOPE_MISMATCH' })
+
+    await expect(
+      store.consumeApprovalProof('aprf_missing', {
+        toolCallId: 'c1',
+        stateHash: 'a'.repeat(64),
+        contentHash: 'b'.repeat(64)
+      })
+    ).rejects.toMatchObject({ code: 'AGENT_APPROVAL_PROOF_INVALID' })
   })
 
   it('creates a prepared invocation and advances its status', async () => {

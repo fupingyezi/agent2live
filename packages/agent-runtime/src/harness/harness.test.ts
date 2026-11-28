@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { hashCanonical, isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import { createAgentHarness, createStoreApprovalGate, type AgentHarness, type HarnessDeps } from './harness'
 import {
+  AgentRuntimeError,
   canTransition,
   serializableMessages,
   type AgentDefinition,
@@ -12,6 +13,7 @@ import {
   type AgentRunRecord,
   type AgentRunStore,
   type AgentStreamItem,
+  type ApprovalProofRecord,
   type EventSink,
   type NewAgentRunRecord,
   type PendingApproval,
@@ -20,6 +22,7 @@ import {
   type ToolCallRecord
 } from '../contracts'
 import { chainEventHash, type EnvelopeDraft } from '../events/emitter'
+import type { ApprovalResult } from '../interaction/approval'
 import { defineTool } from '../tools/definition'
 
 const definition: AgentDefinition = {
@@ -47,6 +50,7 @@ function memoryStore() {
   const events = new Map<string, PersistedAgentEvent[]>()
   const byKey = new Map<string, string>()
   const approvals: PendingApproval[] = []
+  const proofs: ApprovalProofRecord[] = []
   const invocations: ToolCallRecord[] = []
   const store: AgentRunStore = {
     async createRun(record: NewAgentRunRecord) {
@@ -101,17 +105,51 @@ function memoryStore() {
     async createApproval(record) {
       approvals.push(record)
     },
+    async getApproval(id) {
+      return approvals.find((record) => record.id === id) ?? null
+    },
     async resolveApproval(id, decision) {
       const target = approvals.find((record) => record.id === id)
       if (!target) return
       target.status = decision
       target.resolvedAt = 1000
     },
+    async expireApproval(id) {
+      const target = approvals.find((record) => record.id === id)
+      if (!target) return
+      target.status = 'expired'
+      target.resolvedAt = 1000
+    },
     async findPendingApproval(runId) {
       return approvals.find((record) => record.runId === runId && record.status === 'pending') ?? null
+    },
+    async createApprovalProof(record) {
+      proofs.push(record)
+    },
+    async findApprovalProof(id) {
+      return proofs.find((record) => record.id === id) ?? null
+    },
+    async consumeApprovalProof(id, bindings) {
+      const proof = proofs.find((record) => record.id === id)
+      if (!proof) throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_INVALID', { proofId: id })
+      if (proof.status === 'consumed') {
+        throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_REUSED', { proofId: id })
+      }
+      if (proof.status === 'expired') {
+        throw new AgentRuntimeError('AGENT_APPROVAL_EXPIRED', { proofId: id })
+      }
+      if (
+        proof.toolCallId !== bindings.toolCallId ||
+        proof.stateHash !== bindings.stateHash ||
+        proof.contentHash !== bindings.contentHash
+      ) {
+        throw new AgentRuntimeError('AGENT_APPROVAL_SCOPE_MISMATCH', { proofId: id })
+      }
+      proof.status = 'consumed'
+      proof.consumedAt = 1000
     }
   }
-  return { store, runs, events, approvals, invocations }
+  return { store, runs, events, approvals, proofs, invocations }
 }
 
 let idCounter = 0
@@ -433,7 +471,7 @@ describe('tool invocation audit', () => {
 })
 
 function harnessWith(overrides: Partial<HarnessDeps> = {}) {
-  const { store, runs, events, approvals, invocations } = memoryStore()
+  const { store, runs, events, approvals, proofs, invocations } = memoryStore()
   const sink: EventSink = {
     async appendDurable(event) {
       await store.appendEvent(event)
@@ -442,7 +480,7 @@ function harnessWith(overrides: Partial<HarnessDeps> = {}) {
     publishStatus() {}
   }
   const harness = createAgentHarness(deps({ runStore: store, eventSink: sink, ...overrides }))
-  return { harness, store, runs, events, approvals, invocations }
+  return { harness, store, runs, events, approvals, proofs, invocations }
 }
 
 async function waitFor(check: () => boolean | Promise<boolean>): Promise<void> {
@@ -523,6 +561,53 @@ function alwaysTool(onExecute: () => void = () => undefined) {
       outputSchema: z.object({ value: z.number() }),
       sideEffect: 'workspace-write',
       approval: 'always',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe'
+    },
+    async (value) => {
+      onExecute()
+      return value
+    }
+  )
+}
+
+const proofDefinition: AgentDefinition = {
+  ...definition,
+  id: 'test.proof',
+  allowedTools: ['test.proofTool'],
+  limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+}
+
+function proofGatewayOf(): AgentProviderGateway {
+  let step = 0
+  return {
+    async chat() {
+      step += 1
+      if (step === 1) {
+        return {
+          text: '',
+          toolCalls: [{ id: 'call_proof', name: 'test.proofTool', argumentsJson: '{"value":1}' }],
+          usage: null,
+          providerRequestId: null
+        }
+      }
+      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+    }
+  }
+}
+
+function proofTool(onExecute: () => void) {
+  return defineTool(
+    {
+      id: 'test.proofTool',
+      version: '1.0.0',
+      description: '需要一次性证明的工具',
+      inputSchema: z.object({ value: z.number() }),
+      outputSchema: z.object({ value: z.number() }),
+      sideEffect: 'workspace-write',
+      approval: 'never',
+      proof: 'required',
       timeoutMs: 1000,
       maxOutputBytes: 1024,
       concurrency: 'safe'
@@ -839,6 +924,9 @@ describe('runtime interaction', () => {
       async createApproval(record) {
         approvals.push(record)
       },
+      async getApproval(id) {
+        return approvals.find((record) => record.id === id) ?? null
+      },
       async resolveApproval(id, decision) {
         const target = approvals.find((record) => record.id === id)
         if (!target) return
@@ -866,7 +954,11 @@ describe('runtime interaction', () => {
       runId: run.id,
       toolCallRecordId: 'atc_1',
       toolId: 'test.always',
+      toolCallId: 'c1',
       inputHash: hashCanonical('input'),
+      stateHash: hashCanonical({}),
+      contentHash: hashCanonical({ value: 1 }),
+      requiresProof: false,
       signal: new AbortController().signal
     })
     await waitFor(() => runs.get(run.id)?.status === 'waiting_approval')
@@ -876,10 +968,12 @@ describe('runtime interaction', () => {
       runId: run.id,
       toolCallRecordId: 'atc_1',
       toolId: 'test.always',
-      status: 'pending'
+      toolCallId: 'c1',
+      status: 'pending',
+      requiresProof: false
     })
     await storeApproval.decide('aapr_1', 'approved')
-    await expect(pending).resolves.toBe('approved')
+    await expect(pending).resolves.toEqual({ decision: 'approved', proofId: null })
     await waitFor(() => runs.get(run.id)?.status === 'running')
     expect(approvals[0]!.status).toBe('approved')
     expect(approvals[0]!.resolvedAt).toBe(1000)
@@ -889,7 +983,7 @@ describe('runtime interaction', () => {
   })
 
   it('suspends for approval and executes after approval', async () => {
-    const decisions: Array<(decision: 'approved' | 'denied') => void> = []
+    const decisions: Array<(result: ApprovalResult) => void> = []
     let executions = 0
     const { harness, invocations } = harnessWith({
       definitions: [approvalDefinition],
@@ -906,7 +1000,7 @@ describe('runtime interaction', () => {
     })
     await vi.waitFor(() => expect(decisions.length).toBe(1))
     expect((await harness.getRun(run.id))?.status).toBe('waiting_approval')
-    decisions[0]!('approved')
+    decisions[0]!({ decision: 'approved', proofId: null })
     expect((await harness.awaitTerminal(run.id)).status).toBe('completed')
     expect(executions).toBe(1)
     expect(invocations.filter((record) => record.callId === 'call_always')).toMatchObject([
@@ -915,7 +1009,7 @@ describe('runtime interaction', () => {
   })
 
   it('denies the tool and continues when approval is rejected', async () => {
-    const decisions: Array<(decision: 'approved' | 'denied') => void> = []
+    const decisions: Array<(result: ApprovalResult) => void> = []
     let executions = 0
     const { harness, events, invocations } = harnessWith({
       definitions: [approvalDefinition],
@@ -931,7 +1025,7 @@ describe('runtime interaction', () => {
       idempotencyKey: 'k-approval-denied'
     })
     await vi.waitFor(() => expect(decisions.length).toBe(1))
-    decisions[0]!('denied')
+    decisions[0]!({ decision: 'denied', proofId: null })
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('completed')
     expect(executions).toBe(0)
@@ -1016,6 +1110,73 @@ describe('runtime interaction', () => {
     await expect(harness.decideApproval('missing', 'approved')).rejects.toMatchObject({
       code: 'AGENT_APPROVAL_NOT_FOUND'
     })
+  })
+
+  it('executes a proof-required tool only after the service mints a proof', async () => {
+    let executions = 0
+    const { harness, store, approvals, proofs, events } = harnessWith({
+      definitions: [proofDefinition],
+      providerGateways: proofGatewayOf(),
+      toolGateway: { list: () => [proofTool(() => (executions += 1))] }
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.proof',
+      idempotencyKey: 'k-proof'
+    })
+    await waitForStatus(harness, run.id, 'waiting_approval')
+    expect(executions).toBe(0)
+    expect(approvals).toHaveLength(1)
+    const approval = approvals[0]!
+    expect(approval).toMatchObject({
+      runId: run.id,
+      toolId: 'test.proofTool',
+      toolCallId: 'call_proof',
+      status: 'pending',
+      requiresProof: true,
+      stateHash: hashCanonical(run.baseHashes),
+      contentHash: hashCanonical({ value: 1 })
+    })
+    expect(approval.inputHash).toMatch(/^[0-9a-f]{64}$/)
+    expect(events.get(run.id)?.some((event) => event.kind === 'tool.call.started')).toBe(false)
+
+    const decided = await harness.decideApproval(approval.id, 'approved')
+    expect(decided.proofId).not.toBeNull()
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(executions).toBe(1)
+    expect(proofs).toMatchObject([
+      {
+        id: decided.proofId,
+        approvalId: approval.id,
+        toolCallId: 'call_proof',
+        stateHash: approval.stateHash,
+        contentHash: approval.contentHash,
+        status: 'consumed'
+      }
+    ])
+    const kinds = (events.get(run.id) ?? []).map((event) => event.kind)
+    expect(kinds.indexOf('tool.result')).toBeGreaterThan(kinds.indexOf('tool.call.started'))
+
+    // 审批行缺少权威 hash 时服务拒绝铸造证明，工具不会执行。
+    await store.createApproval({
+      id: 'aapr_missing_hashes',
+      runId: run.id,
+      toolCallRecordId: 'atin_missing',
+      toolId: 'test.proofTool',
+      toolCallId: 'call_missing',
+      status: 'pending',
+      requiresProof: true,
+      inputHash: hashCanonical('input'),
+      stateHash: null,
+      contentHash: null,
+      createdAt: 1000,
+      resolvedAt: null
+    })
+    await expect(harness.decideApproval('aapr_missing_hashes', 'approved')).rejects.toMatchObject({
+      code: 'AGENT_APPROVAL_PROOF_INVALID'
+    })
+    expect(executions).toBe(1)
   })
 
   it('delivers queued injected context at the next step boundary', async () => {

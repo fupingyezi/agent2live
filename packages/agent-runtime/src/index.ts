@@ -42,6 +42,9 @@ export * from './interaction/inbox'
 export * from './interaction/ask-user'
 export * from './interaction/approval'
 
+/** 审批服务：落库挂起、超时收敛与一次性 proof 的铸造和消费。 */
+export * from './approvals/service'
+
 /** 唯一运行时门面：创建、恢复、中断、交互与事件订阅。 */
 export { createAgentHarness } from './harness/harness'
 export type { AgentHarness, HarnessDeps } from './harness/harness'

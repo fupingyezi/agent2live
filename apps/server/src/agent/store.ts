@@ -13,6 +13,8 @@ import {
   type AgentRunRecord,
   type AgentRunStore,
   type AgentStreamItem,
+  type ApprovalProofBindings,
+  type ApprovalProofRecord,
   type Clock,
   type EventSink,
   type LiveAgentEvent,
@@ -65,9 +67,26 @@ interface ApprovalRow {
   run_id: string
   tool_call_record_id: string
   tool_id: string
+  tool_call_id: string
   status: PendingApproval['status']
+  requires_proof: number
+  input_hash: string | null
+  state_hash: string | null
+  content_hash: string | null
   created_at: number
   resolved_at: number | null
+}
+
+interface ApprovalProofRow {
+  id: string
+  approval_id: string
+  tool_call_id: string
+  state_hash: string
+  content_hash: string
+  status: ApprovalProofRecord['status']
+  created_at: number
+  expires_at: number
+  consumed_at: number | null
 }
 
 interface ToolInvocationRow {
@@ -210,9 +229,28 @@ function toApproval(row: ApprovalRow): PendingApproval {
     runId: row.run_id,
     toolCallRecordId: row.tool_call_record_id,
     toolId: row.tool_id,
+    toolCallId: row.tool_call_id,
     status: row.status,
+    requiresProof: row.requires_proof !== 0,
+    inputHash: row.input_hash,
+    stateHash: row.state_hash,
+    contentHash: row.content_hash,
     createdAt: row.created_at,
     resolvedAt: row.resolved_at
+  }
+}
+
+function toProof(row: ApprovalProofRow): ApprovalProofRecord {
+  return {
+    id: row.id,
+    approvalId: row.approval_id,
+    toolCallId: row.tool_call_id,
+    stateHash: row.state_hash,
+    contentHash: row.content_hash,
+    status: row.status,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    consumedAt: row.consumed_at
   }
 }
 
@@ -494,17 +532,28 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
   async function createApproval(record: PendingApproval): Promise<void> {
     db.prepare(
       `insert into agent_approvals
-       (id, run_id, tool_call_record_id, tool_id, status, created_at, resolved_at)
-       values (?, ?, ?, ?, ?, ?, ?)`
+       (id, run_id, tool_call_record_id, tool_id, tool_call_id, status, requires_proof,
+        input_hash, state_hash, content_hash, created_at, resolved_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       record.id,
       record.runId,
       record.toolCallRecordId,
       record.toolId,
+      record.toolCallId,
       record.status,
+      record.requiresProof ? 1 : 0,
+      record.inputHash,
+      record.stateHash,
+      record.contentHash,
       record.createdAt,
       record.resolvedAt
     )
+  }
+
+  async function getApproval(id: string): Promise<PendingApproval | null> {
+    const row = db.prepare('select * from agent_approvals where id = ?').get(id) as ApprovalRow | undefined
+    return row ? toApproval(row) : null
   }
 
   async function resolveApproval(id: string, decision: 'approved' | 'denied' | 'expired'): Promise<void> {
@@ -513,6 +562,12 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       clock.now(),
       id
     )
+  }
+
+  async function expireApproval(id: string): Promise<void> {
+    db.prepare(
+      "update agent_approvals set status = 'expired', resolved_at = ? where id = ? and status = 'pending'"
+    ).run(clock.now(), id)
   }
 
   async function findPendingApproval(runId: string): Promise<PendingApproval | null> {
@@ -525,6 +580,59 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       )
       .get(runId) as ApprovalRow | undefined
     return row ? toApproval(row) : null
+  }
+
+  async function createApprovalProof(record: ApprovalProofRecord): Promise<void> {
+    db.prepare(
+      `insert into agent_approval_proofs
+       (id, approval_id, tool_call_id, state_hash, content_hash, status, created_at, expires_at, consumed_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      record.id,
+      record.approvalId,
+      record.toolCallId,
+      record.stateHash,
+      record.contentHash,
+      record.status,
+      record.createdAt,
+      record.expiresAt,
+      record.consumedAt
+    )
+  }
+
+  async function findApprovalProof(id: string): Promise<ApprovalProofRecord | null> {
+    const row = db.prepare('select * from agent_approval_proofs where id = ?').get(id) as
+      | ApprovalProofRow
+      | undefined
+    return row ? toProof(row) : null
+  }
+
+  /**
+   * 消费是单条条件更新：状态、有效期与三项绑定同时满足才置为 consumed，
+   * 竞争请求最多一个成功。失败后重读行区分已消费、过期与绑定不符。
+   */
+  async function consumeApprovalProof(id: string, bindings: ApprovalProofBindings): Promise<void> {
+    const now = clock.now()
+    const changes = db
+      .prepare(
+        `update agent_approval_proofs
+         set status = 'consumed', consumed_at = ?
+         where id = ? and status = 'minted' and expires_at > ?
+           and tool_call_id = ? and state_hash = ? and content_hash = ?`
+      )
+      .run(now, id, now, bindings.toolCallId, bindings.stateHash, bindings.contentHash).changes
+    if (changes === 1) return
+    const row = db.prepare('select * from agent_approval_proofs where id = ?').get(id) as
+      | ApprovalProofRow
+      | undefined
+    if (!row) throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_INVALID', { proofId: id })
+    if (row.status === 'consumed') {
+      throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_REUSED', { proofId: id })
+    }
+    if (row.status === 'expired' || row.expires_at <= now) {
+      throw new AgentRuntimeError('AGENT_APPROVAL_EXPIRED', { proofId: id })
+    }
+    throw new AgentRuntimeError('AGENT_APPROVAL_SCOPE_MISMATCH', { proofId: id })
   }
 
   function appendLive(event: LiveAgentEvent): void {
@@ -566,8 +674,13 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     updateToolCallStatus,
     recordDeniedToolCall,
     createApproval,
+    getApproval,
     resolveApproval,
+    expireApproval,
     findPendingApproval,
+    createApprovalProof,
+    findApprovalProof,
+    consumeApprovalProof,
     appendLive,
     publishStatus,
     subscribe

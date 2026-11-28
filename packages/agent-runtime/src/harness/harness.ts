@@ -78,7 +78,7 @@ export interface AgentHarness {
   steer(runId: string, text: string): Promise<void>
   injectContext(runId: string, text: string): Promise<void>
   answerUser(runId: string, answers: AgentAskUserAnswers): Promise<void>
-  decideApproval(approvalId: string, decision: 'approved' | 'denied'): Promise<void>
+  decideApproval(approvalId: string, decision: 'approved' | 'denied'): Promise<{ proofId: string | null }>
   awaitTerminal(runId: string, signal?: AbortSignal): Promise<AgentRunRecord>
   subscribe(runId: string, afterSeq?: number, signal?: AbortSignal): AsyncIterable<AgentStreamItem>
   close(): Promise<void>
@@ -789,8 +789,11 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     await Promise.allSettled([...loopTasks])
   }
 
-  async function decideApproval(approvalId: string, decision: 'approved' | 'denied'): Promise<void> {
-    await storeApproval.decide(approvalId, decision)
+  async function decideApproval(
+    approvalId: string,
+    decision: 'approved' | 'denied'
+  ): Promise<{ proofId: string | null }> {
+    return storeApproval.decide(approvalId, decision)
   }
 
   const storeApproval = createStoreApprovalGate({
