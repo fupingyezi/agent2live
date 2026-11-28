@@ -75,6 +75,15 @@ describe('assembleContext', () => {
       media
     })
     expect(result.truncations).toHaveLength(1)
+    const section = projection.project({ snapshot, steers: [], injected: [] })[1]!
+    const encoder = new TextEncoder()
+    expect(result.truncations[0]).toEqual({
+      sectionId: 'materials',
+      reason: 'sampled_media_dropped',
+      dropped: 7,
+      beforeBytes: encoder.encode(JSON.stringify(section)).byteLength,
+      afterBytes: encoder.encode(JSON.stringify({ ...section, media: section.media?.slice(0, 3) })).byteLength
+    })
     const userMessage = result.messages[1]!
     expect(userMessage.images?.length).toBe(3)
   })

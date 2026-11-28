@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { hashCanonical, type AgentRunStatus } from '@agent2live/contracts'
+import { hashCanonical, isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import { createAgentHarness, createStoreApprovalGate, type AgentHarness, type HarnessDeps } from './harness'
 import {
   canTransition,
@@ -469,10 +469,11 @@ const askDefinition: AgentDefinition = {
   limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 2 }
 }
 
-function askGatewayOf(input: unknown): AgentProviderGateway {
+function askGatewayOf(input: unknown, calls: ProviderChatInput[] = []): AgentProviderGateway {
   let step = 0
   return {
-    async chat() {
+    async chat(chatInput) {
+      calls.push(chatInput)
       step += 1
       if (step === 1) {
         return {
@@ -797,12 +798,16 @@ describe('runtime interaction', () => {
   })
 
   it('fails the ask step when it times out without defaults', async () => {
+    const calls: ProviderChatInput[] = []
     const { harness, events } = harnessWith({
       definitions: [askDefinition],
-      providerGateways: askGatewayOf({
-        questions: [{ id: 'q1', prompt: '继续？', type: 'confirm' }],
-        timeoutMs: 1000
-      })
+      providerGateways: askGatewayOf(
+        {
+          questions: [{ id: 'q1', prompt: '继续？', type: 'confirm' }],
+          timeoutMs: 1000
+        },
+        calls
+      )
     })
     const run = await harness.createRun({
       ...modelInput,
@@ -810,8 +815,20 @@ describe('runtime interaction', () => {
       idempotencyKey: 'k-ask-timeout'
     })
     const settled = await harness.awaitTerminal(run.id)
-    expect(settled.status).toBe('completed')
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_ASK_TIMED_OUT')
+    expect(settled.finishedAt).toBe(1000)
+    expect(isTerminalRunStatus(settled.status)).toBe(true)
     expect(toolResults(events, run.id)).toEqual([{ ok: false, code: 'AGENT_ASK_TIMED_OUT', detail: null }])
+    const error = (events.get(run.id) ?? []).find((event) => event.kind === 'error')
+    expect(error?.payload).toEqual({
+      kind: 'error',
+      code: 'AGENT_ASK_TIMED_OUT',
+      retryable: false
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(calls).toHaveLength(1)
+    expect((await harness.getRun(run.id))?.status).toBe('failed')
   })
 
   it('records approvals and resumes the run after a decision', async () => {

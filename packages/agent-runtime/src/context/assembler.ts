@@ -5,19 +5,16 @@ import {
   type AgentMessage,
   type ContextProjection,
   type ContextSection,
+  type ContextTruncation,
   type MediaResolver
 } from '../contracts'
 
 export const MEDIA_TOKEN_ESTIMATE = 800
 
+const utf8Encoder = new TextEncoder()
+
 export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 3)
-}
-
-export interface ContextTruncation {
-  sectionId: string
-  reason: 'sampled_media_dropped'
-  dropped: number
 }
 
 export interface AssembleInput {
@@ -40,6 +37,12 @@ export interface AssembledContext {
 
 function renderSections(sections: ContextSection[]): string {
   return sections.map((section) => `## ${section.id}\n${section.text}`).join('\n\n')
+}
+
+/** 截断审计的字节量按该节完整 JSON 计算，媒体引用是其中唯一被裁掉的部分。 */
+function sectionBytes(section: ContextSection, mediaCount: number): number {
+  const media = (section.media ?? []).slice(0, mediaCount)
+  return utf8Encoder.encode(JSON.stringify({ ...section, media })).byteLength
 }
 
 export async function assembleContext(input: AssembleInput): Promise<AssembledContext> {
@@ -83,7 +86,13 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
     }
     if (dropped > 0) {
       kept.set(section.id, current - dropped)
-      truncations.push({ sectionId: section.id, reason: 'sampled_media_dropped', dropped })
+      truncations.push({
+        sectionId: section.id,
+        reason: 'sampled_media_dropped',
+        dropped,
+        beforeBytes: sectionBytes(section, current),
+        afterBytes: sectionBytes(section, current - dropped)
+      })
     }
   }
   if (total() > input.budgetTokens) {

@@ -737,7 +737,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           return {
             messages: assembled.messages,
             contextHash: assembled.contextHash,
-            estimatedTokens: assembled.estimatedTokens
+            estimatedTokens: assembled.estimatedTokens,
+            truncations: assembled.truncations
           }
         }
       })

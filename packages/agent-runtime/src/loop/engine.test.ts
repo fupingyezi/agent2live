@@ -9,6 +9,7 @@ import { AgentRuntimeError } from '../contracts'
 import type {
   AgentDefinition,
   AgentProviderGateway,
+  ContextProjection,
   PersistedAgentEvent,
   PolicyEngine,
   ProviderChatInput,
@@ -143,7 +144,8 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
         return {
           messages: assembled.messages,
           contextHash: assembled.contextHash,
-          estimatedTokens: assembled.estimatedTokens
+          estimatedTokens: assembled.estimatedTokens,
+          truncations: assembled.truncations
         }
       },
       ...overrides
@@ -774,9 +776,9 @@ describe('runLoop', () => {
     expect(calls).toHaveLength(2)
   })
 
-  it('maps context assembly failures to a failed outcome', async () => {
+  it('maps context assembly failures to a failed outcome with a durable error', async () => {
     const { gateway, calls } = gatewayOf([])
-    const { input } = baseInput({
+    const { input, durable } = baseInput({
       assemble: async () => {
         throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED')
       }
@@ -784,17 +786,84 @@ describe('runLoop', () => {
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
     expect(outcome).toEqual({ status: 'failed', code: 'CONTEXT_BUDGET_EXCEEDED' })
     expect(calls).toHaveLength(0)
+    expect(durable.find((event) => event.kind === 'error')?.payload).toEqual({
+      kind: 'error',
+      code: 'CONTEXT_BUDGET_EXCEEDED',
+      retryable: false
+    })
   })
 
   it('maps unexpected assembly failures to SYS_INTERNAL', async () => {
     const { gateway } = gatewayOf([])
-    const { input } = baseInput({
+    const { input, durable } = baseInput({
       assemble: async () => {
         throw new Error('boom')
       }
     })
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
     expect(outcome).toEqual({ status: 'failed', code: 'SYS_INTERNAL' })
+    expect(durable.find((event) => event.kind === 'error')?.payload).toMatchObject({
+      kind: 'error',
+      code: 'SYS_INTERNAL',
+      retryable: false
+    })
+  })
+
+  it('audits context truncation before the assistant message', async () => {
+    const mediaProjection: ContextProjection = {
+      id: 'test.media',
+      version: '1.0.0',
+      project: ({ snapshot }) => {
+        const value = snapshot as { count: number }
+        return [
+          {
+            id: 'media',
+            kind: 'sampled',
+            text: `${value.count} media`,
+            media: Array.from({ length: value.count }, (_, index) => ({
+              assetId: `ast_${index}`,
+              mimeType: 'image/png' as const
+            }))
+          }
+        ]
+      }
+    }
+    const { gateway } = gatewayOf([
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      snapshot: { count: 4 },
+      definition: definition({
+        projection: mediaProjection,
+        limits: {
+          maxSteps: 4,
+          maxWallTimeMs: 60_000,
+          maxToolCalls: 4,
+          contextBudgetTokens: 2000
+        }
+      })
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    const truncation = durable.find((event) => event.kind === 'context.truncated')
+    expect(truncation?.payload).toMatchObject({
+      kind: 'context.truncated',
+      sections: [
+        {
+          sectionId: 'media',
+          reason: 'sampled_media_dropped',
+          dropped: 2,
+          beforeBytes: expect.any(Number),
+          afterBytes: expect.any(Number)
+        }
+      ]
+    })
+    const [section] = (
+      truncation?.payload as { sections: Array<{ beforeBytes: number; afterBytes: number }> }
+    ).sections
+    expect(section!.beforeBytes).toBeGreaterThan(section!.afterBytes)
+    const kinds = durable.map((event) => event.kind)
+    expect(kinds.indexOf('context.truncated')).toBeLessThan(kinds.indexOf('assistant.message'))
   })
 
   it('returns cancelled when the signal aborts', async () => {

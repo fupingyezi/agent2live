@@ -102,6 +102,7 @@ export type AgentChunkBody =
       baseHashes: Record<string, string>
     }
   | { kind: 'usage'; usage: AgentUsage }
+  | { kind: 'context.truncated'; sections: ContextTruncation[] }
   | { kind: 'error'; code: string; retryable: boolean; details?: unknown }
 
 export type AgentChunk = AgentChunkBody & { runId: string; seq: number }
@@ -138,6 +139,7 @@ const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
   'external_agent.summary': true,
   checkpoint: true,
   usage: true,
+  'context.truncated': true,
   error: true
 }
 
@@ -150,6 +152,15 @@ export interface ContextSection {
   kind: 'summary' | 'sampled'
   text: string
   media?: Array<{ assetId: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' }>
+}
+
+/** 单次投影截断的审计记录；字节数是该节 JSON 文本在丢弃媒体引用前后的 UTF-8 大小。 */
+export interface ContextTruncation {
+  sectionId: string
+  reason: 'sampled_media_dropped'
+  dropped: number
+  beforeBytes: number
+  afterBytes: number
 }
 
 export interface ProjectionInput {

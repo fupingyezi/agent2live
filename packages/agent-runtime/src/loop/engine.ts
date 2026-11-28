@@ -8,6 +8,7 @@ import {
   type AgentProviderGateway,
   type AgentUsage,
   type Clock,
+  type ContextTruncation,
   type MediaResolver,
   type PolicyEngine,
   type ProviderToolCall,
@@ -99,7 +100,12 @@ export interface LoopInput {
     steers: readonly string[]
     injected: readonly string[]
     history: AgentMessage[]
-  }) => Promise<{ messages: AgentMessage[]; contextHash: string; estimatedTokens: number }>
+  }) => Promise<{
+    messages: AgentMessage[]
+    contextHash: string
+    estimatedTokens: number
+    truncations: ContextTruncation[]
+  }>
 }
 
 function toolResultMessage(call: ProviderToolCall, result: unknown): AgentMessage {
@@ -422,7 +428,12 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
 
     const stepInput = input.inbox.claim()
     await input.emitter.emit({ kind: 'status', phase: 'thinking' })
-    let assembled: { messages: AgentMessage[]; contextHash: string; estimatedTokens: number }
+    let assembled: {
+      messages: AgentMessage[]
+      contextHash: string
+      estimatedTokens: number
+      truncations: ContextTruncation[]
+    }
     try {
       assembled = await input.assemble({
         definition: input.definition,
@@ -433,7 +444,11 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       })
     } catch (error) {
       const code = error instanceof AgentRuntimeError ? error.code : 'SYS_INTERNAL'
+      await input.emitter.emit({ kind: 'error', code, retryable: false })
       return { status: 'failed', code }
+    }
+    if (assembled.truncations.length > 0) {
+      await input.emitter.emit({ kind: 'context.truncated', sections: assembled.truncations })
     }
 
     const toolSpecs = input.registry.listFor(input.definition.allowedTools).map(toolSpecOf)
@@ -561,6 +576,11 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
           : { ok: false, code: outcome.code, detail: outcome.detail ?? null }
         await input.emitter.emit({ kind: 'tool.result', callId: call.id, result: resultPayload })
         history.push(toolResultMessage(call, resultPayload))
+        // 无默认值的提问超时没有可继续的输入：模型不能把超时当作普通工具失败重试。
+        if (!outcome.ok && outcome.code === 'AGENT_ASK_TIMED_OUT') {
+          await input.emitter.emit({ kind: 'error', code: outcome.code, retryable: false })
+          return { status: 'failed', code: outcome.code }
+        }
         if (!outcome.ok && outcome.unknownOutcome) {
           await input.emitter.emit({ kind: 'error', code: outcome.code, retryable: false })
           return { status: 'unknown_outcome', code: outcome.code }
