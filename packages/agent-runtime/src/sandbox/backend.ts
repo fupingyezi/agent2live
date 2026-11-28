@@ -4,6 +4,7 @@ export interface SandboxAvailability {
   available: boolean
   backend: string
   profileVersion: string
+  runtimeVersion?: string
   reason?: string
 }
 
@@ -19,6 +20,7 @@ export interface SandboxInputFile {
 
 export interface SandboxRunInput {
   runId: string
+  toolCallId?: string
   timeoutMs: number
   script: SandboxScriptInput
   inputs: SandboxInputFile[]
@@ -26,6 +28,15 @@ export interface SandboxRunInput {
 }
 
 export const SANDBOX_OUTPUT_NAME = /^[A-Za-z0-9._-]{1,64}$/
+
+/** 单次运行允许的产物文件数；manifest、证据与磁盘树检查共用同一上限。 */
+export const SANDBOX_MAX_OUTPUT_FILES = 8
+
+/** 单个产物文件的上限，与资产入库的单图上限一致。 */
+export const SANDBOX_MAX_OUTPUT_FILE_BYTES = 20 * 1024 * 1024
+
+/** output 与 evidence 两棵树的合计字节上限；证据同样由脚本可写，必须计入。 */
+export const SANDBOX_MAX_TOTAL_BYTES = 32 * 1024 * 1024
 
 export const sandboxManifestSchema = z
   .object({
@@ -42,7 +53,7 @@ export const sandboxManifestSchema = z
           })
           .strict()
       )
-      .max(8),
+      .max(SANDBOX_MAX_OUTPUT_FILES),
     notes: z.array(z.string().max(2000)).max(20)
   })
   .strict()

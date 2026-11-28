@@ -222,4 +222,12 @@ describe('sandbox error codes', () => {
     expect(ERROR_REGISTRY.SANDBOX_SCRIPT_FAILED.httpStatus).toBe(502)
     expect(ERROR_REGISTRY.SANDBOX_PROFILE_INVALID.httpStatus).toBe(500)
   })
+
+  it('treats invalid sandbox inputs as a non-retryable validation failure', () => {
+    expect(ERROR_REGISTRY.SANDBOX_INPUT_INVALID.httpStatus).toBe(422)
+    expect(ERROR_REGISTRY.SANDBOX_INPUT_INVALID.category).toBe('validation')
+    expect(ERROR_REGISTRY.SANDBOX_INPUT_INVALID.retryable).toBe(false)
+    expect(ERROR_REGISTRY.SANDBOX_INPUT_INVALID.severity).toBe('warning')
+    expect(ERROR_REGISTRY.SANDBOX_INPUT_INVALID.userAction).toBe('fix_input')
+  })
 })

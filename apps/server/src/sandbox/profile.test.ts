@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { buildNodeArgs, buildSandboxProfile } from './profile'
+import { buildNodeArgs, buildSandboxProfile, deriveSandboxProfileVersion } from './profile'
 import { RUNNER_SOURCE } from './runner-source'
 
 const root = '/tmp/run-root'
@@ -112,6 +112,33 @@ describe('buildNodeArgs', () => {
     const args = buildNodeArgs({ runRoot: root, maxOldSpaceMb: 512 })
     expect(args.join(' ')).not.toContain('--allow-child-process')
     expect(args.join(' ')).not.toContain('--allow-worker')
+  })
+
+  it('emits one read root per extra runtime path', () => {
+    const args = buildNodeArgs({
+      runRoot: root,
+      maxOldSpaceMb: 512,
+      extraReadPaths: ['/app/Contents/Frameworks', '/app/Contents/Resources']
+    })
+    expect(args.filter((arg) => arg.startsWith('--allow-fs-read='))).toEqual([
+      `--allow-fs-read=${root}`,
+      '--allow-fs-read=/app/Contents/Frameworks',
+      '--allow-fs-read=/app/Contents/Resources'
+    ])
+  })
+})
+
+describe('deriveSandboxProfileVersion', () => {
+  it('derives a Node profile from the runtime major', () => {
+    expect(deriveSandboxProfileVersion({ electronAsNode: false, nodeVersion: '22.23.2' })).toBe(
+      'node22-typescript/1'
+    )
+  })
+
+  it('distinguishes the Electron embedded Node runtime', () => {
+    expect(deriveSandboxProfileVersion({ electronAsNode: true, nodeVersion: '24.21.0' })).toBe(
+      'electron-node24-typescript/1'
+    )
   })
 })
 

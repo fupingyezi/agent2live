@@ -1,4 +1,12 @@
-export const PROFILE_VERSION = 'node22-typescript/1'
+/**
+ * profile 标识由实际运行时推导：Node 主版本决定类型剥离行为，Electron 内嵌 Node 与系统 Node
+ * 的加载路径不同，必须在标识里区分，否则审计记录会声称一个并未使用的运行时。
+ */
+export function deriveSandboxProfileVersion(input: { electronAsNode: boolean; nodeVersion: string }): string {
+  const major = input.nodeVersion.split('.')[0] ?? input.nodeVersion
+  const prefix = input.electronAsNode ? 'electron-node' : 'node'
+  return `${prefix}${major}-typescript/1`
+}
 
 function assertSafePath(path: string): string {
   for (const char of path) {
@@ -51,11 +59,18 @@ export function buildSandboxProfile(input: {
 `
 }
 
-export function buildNodeArgs(input: { runRoot: string; maxOldSpaceMb: number }): string[] {
+export function buildNodeArgs(input: {
+  runRoot: string
+  maxOldSpaceMb: number
+  extraReadPaths?: string[]
+}): string[] {
   const root = input.runRoot
+  // Node 的 permission 模型按参数逐个累加；Electron 需要额外的框架根才能加载 dyld 依赖。
+  const extraReads = (input.extraReadPaths ?? []).map((path) => `--allow-fs-read=${path}`)
   return [
     '--permission',
     `--allow-fs-read=${root}`,
+    ...extraReads,
     `--allow-fs-write=${root}/output`,
     `--allow-fs-write=${root}/evidence`,
     `--max-old-space-size=${input.maxOldSpaceMb}`,

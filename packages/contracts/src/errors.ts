@@ -1609,6 +1609,17 @@ export const ERROR_REGISTRY = {
     'contact_support',
     '沙箱策略生成失败',
     'SBPL 或权限参数构造失败'
+  ),
+  SANDBOX_INPUT_INVALID: def(
+    'SANDBOX_INPUT_INVALID',
+    422,
+    'validation',
+    false,
+    'warning',
+    'errors.sandboxInputInvalid',
+    'fix_input',
+    '沙箱输入无效',
+    '输入资产缺失、名称非法或重复，脚本未执行'
   )
 } satisfies Record<string, ErrorDefinition>
 

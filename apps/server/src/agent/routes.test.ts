@@ -289,6 +289,7 @@ describe('agent run routes', () => {
         available: boolean
         backend: string
         profileVersion: string
+        runtimeVersion: string | null
         reason: string | null
       }
     }
@@ -297,6 +298,7 @@ describe('agent run routes', () => {
     expect(body.sandbox.backend.length).toBeGreaterThan(0)
     expect(typeof body.sandbox.profileVersion).toBe('string')
     expect(body.sandbox.profileVersion.length).toBeGreaterThan(0)
+    expect(body.sandbox.runtimeVersion === null || typeof body.sandbox.runtimeVersion === 'string').toBe(true)
     expect(body.sandbox.reason === null || typeof body.sandbox.reason === 'string').toBe(true)
   })
 

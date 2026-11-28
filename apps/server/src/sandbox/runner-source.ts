@@ -19,6 +19,13 @@ const outputDir = join(runRoot, 'output')
 const inputDir = join(runRoot, 'input')
 const entry = process.env.A2L_ENTRY ?? join(runRoot, 'script', 'main.mjs')
 
+// 宿主被强杀后没人再组杀进程；runner 自带同一截止时间，超时直接退出且不写证据。
+const deadlineMs = Number(process.env.A2L_DEADLINE_MS)
+let deadline = null
+if (Number.isFinite(deadlineMs) && deadlineMs > 0) {
+  deadline = setTimeout(() => process.exit(124), deadlineMs)
+}
+
 function listInputs() {
   const names = readdirSync(inputDir).sort()
   return names.map((name) => ({ name, path: join(inputDir, name), bytes: statSync(join(inputDir, name)).size }))
@@ -44,6 +51,11 @@ async function main() {
     }
   }
   const returned = await mod.main(ctx)
+  // 脚本成功返回后由 runner 收尾；截止计时不应在写证据途中打断。
+  if (deadline !== null) {
+    clearTimeout(deadline)
+    deadline = null
+  }
   const claimed = returned && Array.isArray(returned.outputs) ? returned.outputs : []
   const outputs = claimed.map((output) => {
     const path = join(outputDir, output.name)

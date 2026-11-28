@@ -163,6 +163,7 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
         available: availability.available,
         backend: availability.backend,
         profileVersion: availability.profileVersion,
+        runtimeVersion: availability.runtimeVersion ?? null,
         reason: availability.reason ?? null
       }
     }

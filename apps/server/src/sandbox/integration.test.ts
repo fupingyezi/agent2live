@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -67,7 +68,14 @@ function seedAgentRun(db: Database.Database, runId: string): void {
   ).run(runId, `ases_${runId}`, runId, `idem_${runId}`)
 }
 
-function setup(options: { runId?: string; seedParent?: boolean } = {}): SandboxSetup {
+function setup(
+  options: {
+    runId?: string
+    seedParent?: boolean
+    runtime?: { nodePath: string; electronAsNode: boolean }
+    runnerDeadlineMs?: number
+  } = {}
+): SandboxSetup {
   const dir = mkdtempSync(join(tmpdir(), 'sandbox-integration-'))
   const realDir = realpathSync(dir)
   const db = openDatabase(join(dir, 'db.sqlite'))
@@ -81,6 +89,8 @@ function setup(options: { runId?: string; seedParent?: boolean } = {}): SandboxS
     db,
     clock: { now: () => Date.now() },
     ids: { next: () => `asin_it_${++sequence}` },
+    ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
+    ...(options.runnerDeadlineMs === undefined ? {} : { runnerDeadlineMs: options.runnerDeadlineMs }),
     assets: {
       openContent: (assetId: string) => ({
         asset: { id: assetId, mediaType: 'image/png' } as never,
@@ -98,7 +108,7 @@ function setup(options: { runId?: string; seedParent?: boolean } = {}): SandboxS
           sourceRef: input.sourceRef,
           modelRef: input.modelRef
         })
-        return { asset: { id: 'ast_ok' } } as never
+        return { asset: { id: 'ast_ok' }, created: false } as never
       }
     }
   })
@@ -178,15 +188,94 @@ describe('macOS sandbox integration', () => {
   darwin('reports availability after a passing probe', { timeout: 60_000 }, async () => {
     const { manager } = setup()
     const availability = await manager.availability()
-    expect(availability).toEqual({
-      available: true,
-      backend: 'macos-sandbox-exec',
-      profileVersion: 'node22-typescript/1'
-    })
+    expect(availability.available).toBe(true)
+    expect(availability.backend).toBe('macos-sandbox-exec')
+    expect(availability.runtimeVersion).toMatch(/^\d+\.\d+\.\d+/)
+    expect(availability.profileVersion).toBe(`node${availability.runtimeVersion!.split('.')[0]}-typescript/1`)
   })
+
+  darwin('runs scripts with the bundled Electron Helper runtime', { timeout: 120_000 }, async () => {
+    const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
+    const requireFromDesktop = createRequire(join(repoRoot, 'apps/desktop/package.json'))
+    const electronBinary = requireFromDesktop('electron') as unknown
+    expect(typeof electronBinary).toBe('string')
+    const binary = electronBinary as string
+    expect(existsSync(binary)).toBe(true)
+    const helper = join(
+      dirname(binary),
+      '..',
+      'Frameworks',
+      'Electron Helper.app',
+      'Contents',
+      'MacOS',
+      'Electron Helper'
+    )
+    expect(existsSync(helper)).toBe(true)
+    const { db, manager, runId } = setup({ runtime: { nodePath: helper, electronAsNode: true } })
+    const availability = await manager.availability()
+    expect(availability).toMatchObject({ available: true, backend: 'macos-sandbox-exec' })
+    expect(availability.profileVersion).toMatch(/^electron-node\d+-typescript\/1$/)
+    expect(availability.runtimeVersion).toMatch(/^\d+\.\d+\.\d+/)
+    const result = await manager.run({
+      runId,
+      timeoutMs: 30_000,
+      inputs: [],
+      signal: abortSignal(),
+      script: {
+        language: 'javascript',
+        source: `
+export async function main(ctx) {
+  const { writeFileSync } = await import('node:fs')
+  writeFileSync(ctx.output('electron.png'), new Uint8Array([4, 2]))
+  return { outputs: [{ name: 'electron.png', mediaType: 'image/png' }] }
+}`
+      }
+    })
+    expectSuccess(result)
+    expect(result.manifest.outputs[0]).toMatchObject({
+      name: 'electron.png',
+      sha256: sha256Hex(new Uint8Array([4, 2])),
+      bytes: 2,
+      assetId: 'ast_ok'
+    })
+    const row = auditRow(db, runId)
+    expect(row).toMatchObject({
+      backend: 'macos-sandbox-exec',
+      profile_version: availability.profileVersion,
+      status: 'succeeded',
+      exit_code: 0
+    })
+    const manifest = JSON.parse(row.manifest_json!) as { runtimeVersion?: string }
+    expect(manifest.runtimeVersion).toBe(availability.runtimeVersion)
+  })
+
+  darwin(
+    'stops a hung script with the runner self-deadline and leaves no orphan',
+    { timeout: 60_000 },
+    async () => {
+      const { db, manager, runId, realDir } = setup({ runnerDeadlineMs: 300 })
+      const started = Date.now()
+      const result = await manager.run({
+        runId,
+        timeoutMs: 5000,
+        inputs: [],
+        signal: abortSignal(),
+        script: { language: 'javascript', source: hangingScript }
+      })
+      expectFailure(result)
+      expect(result.code).toBe('SANDBOX_TIMEOUT')
+      expect(Date.now() - started).toBeLessThan(4000)
+      expect(auditRow(db, runId)).toMatchObject({
+        status: 'timeout',
+        manifest_json: null
+      })
+      expect(await waitForNoProcesses(realDir)).toEqual([])
+    }
+  )
 
   darwin('runs a script and returns a verified manifest', { timeout: 60_000 }, async () => {
     const { db, manager, runId, ingested } = setup()
+    const availability = await manager.availability()
     const result = await manager.run({
       runId,
       timeoutMs: 20_000,
@@ -204,14 +293,14 @@ describe('macOS sandbox integration', () => {
     })
     expect(result.manifest.notes).toEqual(['ok'])
     expect(ingested).toEqual([
-      { bytes: 3, mimeType: 'image/png', sourceRef: 'sandbox:asin_it_1', modelRef: 'node22-typescript/1' }
+      { bytes: 3, mimeType: 'image/png', sourceRef: 'sandbox:asin_it_1', modelRef: 'sandbox-runner' }
     ])
     const row = auditRow(db, runId)
     expect(row).toMatchObject({
       id: 'asin_it_1',
       run_id: runId,
       backend: 'macos-sandbox-exec',
-      profile_version: 'node22-typescript/1',
+      profile_version: availability.profileVersion,
       runner_version: 'runner/1',
       status: 'succeeded',
       exit_code: 0,
@@ -221,8 +310,12 @@ describe('macOS sandbox integration', () => {
     })
     const manifest = JSON.parse(row.manifest_json!) as {
       outputs: unknown[]
+      profileVersion?: string
+      runtimeVersion?: string
       metrics?: { heapUsedBytes?: number }
     }
+    expect(manifest.profileVersion).toBe(availability.profileVersion)
+    expect(manifest.runtimeVersion).toBe(availability.runtimeVersion)
     expect(manifest.outputs[0]).toMatchObject({
       name: 'out.png',
       sha256: sha256Hex(new Uint8Array([1, 2, 3])),
@@ -365,6 +458,7 @@ describe('sandbox tool through the agent harness', () => {
     { timeout: 120_000 },
     async () => {
       const { db, manager } = setup({ seedParent: false })
+      const availability = await manager.availability()
       const store = createAgentStore({ db, clock: systemClock })
       const scriptSource = `
 export async function main(ctx) {
@@ -451,7 +545,7 @@ export async function main(ctx) {
         const row = auditRow(db, run.id)
         expect(row).toMatchObject({
           backend: 'macos-sandbox-exec',
-          profile_version: 'node22-typescript/1',
+          profile_version: availability.profileVersion,
           runner_version: 'runner/1',
           status: 'succeeded',
           exit_code: 0,

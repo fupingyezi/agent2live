@@ -35,6 +35,7 @@ const okBackend: SandboxBackend = {
   },
   async run(input: SandboxRunInput) {
     expect(input.runId).toBe('arun_1')
+    expect(input.toolCallId).toBe('call_1')
     return {
       ok: true,
       manifest: {

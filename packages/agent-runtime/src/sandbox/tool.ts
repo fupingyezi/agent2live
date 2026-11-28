@@ -73,6 +73,7 @@ export function createSandboxExecuteTool(backend: SandboxBackend): ToolHandle {
       }
       const result = await backend.run({
         runId: context.runId,
+        toolCallId: context.callId,
         timeoutMs: SUSPENDED_TIMEOUT_MS,
         script: input.script,
         inputs: input.inputs,

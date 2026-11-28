@@ -15798,6 +15798,10 @@
               "profileVersion": {
                 "type": "string"
               },
+              "runtimeVersion": {
+                "type": "string",
+                "nullable": true
+              },
               "reason": {
                 "type": "string",
                 "nullable": true
@@ -15807,6 +15811,7 @@
               "available",
               "backend",
               "profileVersion",
+              "runtimeVersion",
               "reason"
             ],
             "additionalProperties": false

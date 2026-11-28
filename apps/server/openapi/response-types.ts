@@ -399,6 +399,7 @@ export interface AgentRuntimeCapabilitiesResponse {
     available: boolean
     backend: string
     profileVersion: string
+    runtimeVersion: string | null
     reason: string | null
   }
 }

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -7,7 +8,9 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
+  truncateSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -64,7 +67,8 @@ function setupAt(dir: string, overrides: Record<string, unknown> = {}) {
     probe: async () => ({
       available: true,
       backend: 'macos-sandbox-exec',
-      profileVersion: 'node22-typescript/1'
+      profileVersion: 'node22-typescript/1',
+      runtimeVersion: '22.23.2'
     }),
     assets: {
       openContent: (id: string) => ({
@@ -100,6 +104,36 @@ interface FakeOutput {
   symlinkTo?: string
 }
 
+interface FakeTreeEntry {
+  name: string
+  kind?: 'file' | 'dir'
+  mode?: number
+  content?: string
+  sparseBytes?: number
+  symlinkTo?: string
+  children?: FakeTreeEntry[]
+}
+
+function writeTreeEntry(parent: string, entry: FakeTreeEntry): void {
+  const target = join(parent, entry.name)
+  if (entry.kind === 'dir') {
+    mkdirSync(target, { recursive: true })
+    for (const child of entry.children ?? []) writeTreeEntry(target, child)
+    if (entry.mode !== undefined) chmodSync(target, entry.mode)
+    return
+  }
+  if (entry.symlinkTo !== undefined) {
+    symlinkSync(entry.symlinkTo, target)
+    return
+  }
+  if (entry.sparseBytes !== undefined) {
+    writeFileSync(target, '')
+    truncateSync(target, entry.sparseBytes)
+    return
+  }
+  writeFileSync(target, entry.content ?? '')
+}
+
 interface SpawnCall {
   command: string
   args: string[]
@@ -122,6 +156,8 @@ function fakeSpawn(options: {
   stderr?: string
   writeFiles?: boolean
   noEvidence?: boolean
+  outputTree?: FakeTreeEntry[]
+  evidenceTree?: FakeTreeEntry[]
   calls?: SpawnCall[]
 }) {
   return ((
@@ -143,6 +179,8 @@ function fakeSpawn(options: {
     })
     mkdirSync(join(runRoot, 'output'), { recursive: true })
     mkdirSync(join(runRoot, 'evidence'), { recursive: true })
+    for (const entry of options.outputTree ?? []) writeTreeEntry(join(runRoot, 'output'), entry)
+    for (const entry of options.evidenceTree ?? []) writeTreeEntry(join(runRoot, 'evidence'), entry)
     const outputs = (options.outputs ?? []).map((output) => {
       const bytes = Buffer.from(output.bytes)
       try {
@@ -193,7 +231,14 @@ function fakeSpawn(options: {
   }) as never
 }
 
-function hangingSpawn(state: { emitClose: ((code: number | null, signal: string | null) => void) | null }) {
+function hangingSpawn(state: {
+  emitClose: ((code: number | null, signal: string | null) => void) | null
+  spawned: Promise<void>
+}) {
+  let resolveSpawned: (() => void) | null = null
+  state.spawned = new Promise((resolveSpawnedPromise) => {
+    resolveSpawned = resolveSpawnedPromise
+  })
   return (() => {
     const listeners: Record<string, Array<(...args: unknown[]) => void>> = {}
     const child = {
@@ -209,6 +254,7 @@ function hangingSpawn(state: { emitClose: ((code: number | null, signal: string 
     state.emitClose = (code, signal) => {
       for (const handler of listeners.close ?? []) handler(code, signal)
     }
+    resolveSpawned?.()
     return child as never
   }) as never
 }
@@ -308,7 +354,7 @@ describe('MacSandboxManager run staging', () => {
       })
     }
     expect(ingested).toEqual([
-      { bytes: 2, mimeType: 'image/webp', sourceRef: 'sandbox:asin_01', modelRef: 'node22-typescript/1' }
+      { bytes: 2, mimeType: 'image/webp', sourceRef: 'sandbox:asin_01', modelRef: 'sandbox-runner' }
     ])
     expect(rowFor(db)).toMatchObject({
       id: 'asin_01',
@@ -324,12 +370,33 @@ describe('MacSandboxManager run staging', () => {
     const row = rowFor(db)!
     expect(row.script_hash).toBe(sha256(source))
     expect(JSON.parse(row.input_hashes_json)).toEqual([{ name: 'ref.png', sha256: sha256('ast_in') }])
+    expect(JSON.parse(row.manifest_json!)).toMatchObject({
+      profileVersion: 'node22-typescript/1',
+      runnerVersion: 'runner/1',
+      runtimeVersion: '22.23.2'
+    })
     expect(JSON.parse(row.manifest_json!).outputs[0]).toMatchObject({
       name: 'a.png',
       assetId: 'ast_1',
       sha256: sha256('xx'),
       bytes: 2
     })
+  })
+
+  it('records the tool call id in the stored manifest', async () => {
+    const { db, manager } = setup({
+      spawnImpl: fakeSpawn({ outputs: [{ name: 'a.png', mediaType: 'image/png', bytes: 'xx' }] })
+    })
+    const result = await manager.run({
+      runId: 'arun_1',
+      toolCallId: 'call_sandbox_1',
+      timeoutMs: 1000,
+      script: { language: 'javascript', source: 'void 0' },
+      inputs: [],
+      signal: new AbortController().signal
+    })
+    expect(result.ok).toBe(true)
+    expect(JSON.parse(rowFor(db)!.manifest_json!).toolCallId).toBe('call_sandbox_1')
   })
 
   it('spawns sandbox-exec with a realpathed root, minimal env, and the runner entry', async () => {
@@ -369,11 +436,32 @@ describe('MacSandboxManager run staging', () => {
       HOME: realRoot,
       TMPDIR: join(realRoot, 'output'),
       A2L_RUN_ROOT: realRoot,
-      A2L_ENTRY: join(realRoot, 'script', 'main.ts')
+      A2L_ENTRY: join(realRoot, 'script', 'main.ts'),
+      A2L_DEADLINE_MS: '1000'
     })
     expect(call.profile).toContain(`(subpath "${realRoot}/input")`)
     expect(call.entrySource).toBe('export async function main() {}')
     expect(call.stagedInputs).toEqual([{ name: 'ref.png', sha256: sha256('ast_in') }])
+  })
+
+  it('passes a runner self-deadline that tests can override', async () => {
+    const calls: SpawnCall[] = []
+    const { manager } = setup({
+      runnerDeadlineMs: 300,
+      spawnImpl: fakeSpawn({
+        calls,
+        outputs: [{ name: 'a.png', mediaType: 'image/png', bytes: 'xx' }]
+      })
+    })
+    const result = await manager.run({
+      runId: 'arun_1',
+      timeoutMs: 60_000,
+      script: { language: 'javascript', source: 'void 0' },
+      inputs: [],
+      signal: new AbortController().signal
+    })
+    expect(result.ok).toBe(true)
+    expect(calls[0]!.options.env!.A2L_DEADLINE_MS).toBe('300')
   })
 
   it('honors AGENT2LIVE_SANDBOX_NODE and realpaths the node binary', async () => {
@@ -451,7 +539,7 @@ describe('MacSandboxManager run staging', () => {
         inputs: [{ assetId: 'ast_in', name }],
         signal: new AbortController().signal
       })
-      expect(result).toMatchObject({ ok: false, code: 'SANDBOX_PROFILE_INVALID' })
+      expect(result).toMatchObject({ ok: false, code: 'SANDBOX_INPUT_INVALID' })
     }
     expect(calls).toHaveLength(0)
   })
@@ -474,7 +562,7 @@ describe('MacSandboxManager run staging', () => {
       inputs: [{ assetId: 'ast_missing', name: 'ref.png' }],
       signal: new AbortController().signal
     })
-    expect(result).toMatchObject({ ok: false, code: 'SANDBOX_PROFILE_INVALID' })
+    expect(result).toMatchObject({ ok: false, code: 'SANDBOX_INPUT_INVALID' })
     expect(calls).toHaveLength(0)
   })
 })
@@ -539,6 +627,25 @@ describe('MacSandboxManager manifest verification', () => {
       })
       expect(result).toMatchObject({ ok: false, code: 'SANDBOX_MANIFEST_INVALID' })
     }
+  })
+
+  it('rejects duplicate output names in the evidence manifest', async () => {
+    const { manager } = setup({
+      spawnImpl: fakeSpawn({
+        outputs: [
+          { name: 'a.png', mediaType: 'image/png', bytes: 'x' },
+          { name: 'a.png', mediaType: 'image/png', bytes: 'x' }
+        ]
+      })
+    })
+    const result = await manager.run({
+      runId: 'arun_1',
+      timeoutMs: 1000,
+      script: { language: 'javascript', source: 'void 0' },
+      inputs: [],
+      signal: new AbortController().signal
+    })
+    expect(result).toMatchObject({ ok: false, code: 'SANDBOX_MANIFEST_INVALID' })
   })
 
   it('rejects a claimed output that does not exist', async () => {
@@ -719,7 +826,12 @@ describe('MacSandboxManager evidence artifacts', () => {
       runId: 'arun_1',
       kind: 'evidence',
       mediaType: 'application/json',
-      meta: { sandboxRunId: 'asin_01', profileVersion: 'node22-typescript/1' }
+      meta: {
+        sandboxRunId: 'asin_01',
+        profileVersion: 'node22-typescript/1',
+        runnerVersion: 'runner/1',
+        runtimeVersion: '22.23.2'
+      }
     })
     const artifactManifest = JSON.parse(Buffer.from(record.bytes).toString('utf8'))
     expect(artifactManifest.outputs[0]).toMatchObject({ name: 'a.png', assetId: 'ast_1' })
@@ -750,12 +862,184 @@ describe('MacSandboxManager evidence artifacts', () => {
   })
 })
 
+describe('MacSandboxManager output tree accounting', () => {
+  it('rejects an undeclared output file above the single-file cap', async () => {
+    const { db, manager } = setup({
+      spawnImpl: fakeSpawn({
+        outputTree: [{ name: 'bomb.bin', sparseBytes: 40 * 1024 * 1024 }]
+      })
+    })
+    const result = await manager.run({
+      runId: 'arun_1',
+      timeoutMs: 1000,
+      script: { language: 'javascript', source: 'void 0' },
+      inputs: [],
+      signal: new AbortController().signal
+    })
+    expect(result).toMatchObject({ ok: false, code: 'SANDBOX_LIMIT_EXCEEDED' })
+    expect(rowFor(db)).toMatchObject({ status: 'limit_exceeded' })
+  })
+
+  it('rejects an undeclared many-file output tree', async () => {
+    const { manager } = setup({
+      spawnImpl: fakeSpawn({
+        outputTree: Array.from({ length: MAX_OUTPUT_FILES + 1 }, (_, index) => ({
+          name: `undeclared-${index}.bin`,
+          content: 'x'
+        }))
+      })
+    })
+    const result = await manager.run({
+      runId: 'arun_1',
+      timeoutMs: 1000,
+      script: { language: 'javascript', source: 'void 0' },
+      inputs: [],
+      signal: new AbortController().signal
+    })
+    expect(result).toMatchObject({ ok: false, code: 'SANDBOX_LIMIT_EXCEEDED' })
+  })
+
+  it('counts the evidence tree and rejects oversized result.json before parsing', async () => {
+    const { manager } = setup({
+      spawnImpl: fakeSpawn({
+        noEvidence: true,
+        evidenceTree: [{ name: 'result.json', sparseBytes: 2 * 1024 * 1024 }]
+      })
+    })
+    const result = await manager.run({
+      runId: 'arun_1',
+      timeoutMs: 1000,
+      script: { language: 'javascript', source: 'void 0' },
+      inputs: [],
+      signal: new AbortController().signal
+    })
+    expect(result).toMatchObject({ ok: false, code: 'SANDBOX_LIMIT_EXCEEDED' })
+  })
+
+  it('returns a result and removes the run root when a script chmods a directory to 000', async () => {
+    const { dir, manager } = setup({
+      spawnImpl: fakeSpawn({
+        outputTree: [
+          {
+            name: 'locked',
+            kind: 'dir',
+            mode: 0o000,
+            children: [{ name: 'hidden.bin', content: 'x' }]
+          }
+        ]
+      })
+    })
+    const result = await manager.run({
+      runId: 'arun_1',
+      timeoutMs: 1000,
+      script: { language: 'javascript', source: 'void 0' },
+      inputs: [],
+      signal: new AbortController().signal
+    })
+    expect(result).toMatchObject({ ok: false, code: 'SANDBOX_LIMIT_EXCEEDED' })
+    expect(existsSync(join(dir, 'sandbox'))).toBe(false)
+  })
+
+  it('removes output symlinks without changing their targets', async () => {
+    const spawn = ((_command: string, _args: string[], spawnOptions: { env: NodeJS.ProcessEnv }) => {
+      const runRoot = spawnOptions.env.A2L_RUN_ROOT!
+      const outside = join(runRoot, '..', '..', '..', 'outside-target.txt')
+      writeFileSync(outside, 'x')
+      chmodSync(outside, 0o644)
+      symlinkSync(outside, join(runRoot, 'output', 'escape.txt'))
+      mkdirSync(join(runRoot, 'evidence'), { recursive: true })
+      writeFileSync(join(runRoot, 'evidence', 'result.json'), JSON.stringify({ outputs: [], notes: [] }))
+      const child = {
+        pid: 5150,
+        stdout: { on: () => undefined },
+        stderr: { on: () => undefined },
+        on: (event: string, handler: (...args: unknown[]) => void) => {
+          if (event === 'close') queueMicrotask(() => handler(0, null))
+          return child
+        },
+        kill: () => true
+      }
+      return child as never
+    }) as never
+    const { dir, manager } = setup({ spawnImpl: spawn })
+    const result = await manager.run({
+      runId: 'arun_1',
+      timeoutMs: 1000,
+      script: { language: 'javascript', source: 'void 0' },
+      inputs: [],
+      signal: new AbortController().signal
+    })
+    expect(result.ok).toBe(true)
+    expect(statSync(join(dir, 'outside-target.txt')).mode & 0o777).toBe(0o644)
+  })
+
+  it('kills the child when the output tree crosses limits during the run', async () => {
+    vi.useFakeTimers()
+    const state: {
+      emitClose: ((code: number | null, signal: string | null) => void) | null
+      spawned: Promise<void>
+    } = { emitClose: null, spawned: Promise.resolve() }
+    let resolveSpawned: (() => void) | null = null
+    state.spawned = new Promise((resolveSpawnedPromise) => {
+      resolveSpawned = resolveSpawnedPromise
+    })
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      state.emitClose?.(null, 'SIGKILL')
+      return true
+    })
+    try {
+      const spawn = ((_command: string, _args: string[], spawnOptions: { env: NodeJS.ProcessEnv }) => {
+        const runRoot = spawnOptions.env.A2L_RUN_ROOT!
+        mkdirSync(join(runRoot, 'output'), { recursive: true })
+        mkdirSync(join(runRoot, 'evidence'), { recursive: true })
+        for (let index = 0; index <= MAX_OUTPUT_FILES; index += 1) {
+          writeFileSync(join(runRoot, 'output', `f${index}.bin`), 'x')
+        }
+        const listeners: Record<string, Array<(...args: unknown[]) => void>> = {}
+        const child = {
+          pid: 7373,
+          stdout: { on: () => undefined },
+          stderr: { on: () => undefined },
+          on: (event: string, handler: (...args: unknown[]) => void) => {
+            ;(listeners[event] ??= []).push(handler)
+            return child
+          },
+          kill: () => true
+        }
+        state.emitClose = (code, signal) => {
+          for (const handler of listeners.close ?? []) handler(code, signal)
+        }
+        resolveSpawned?.()
+        return child as never
+      }) as never
+      const { manager } = setup({ spawnImpl: spawn })
+      const pending = manager.run({
+        runId: 'arun_1',
+        timeoutMs: 60_000,
+        script: { language: 'javascript', source: 'void 0' },
+        inputs: [],
+        signal: new AbortController().signal
+      })
+      await state.spawned
+      expect(kill).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(kill).toHaveBeenCalledWith(-7373, 'SIGKILL')
+      const result = await pending
+      expect(result).toMatchObject({ ok: false, code: 'SANDBOX_LIMIT_EXCEEDED' })
+    } finally {
+      kill.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('MacSandboxManager limits and cancellation', () => {
   it('clamps the script wall clock to 120s and kills the process group', async () => {
     vi.useFakeTimers()
-    const state: { emitClose: ((code: number | null, signal: string | null) => void) | null } = {
-      emitClose: null
-    }
+    const state: {
+      emitClose: ((code: number | null, signal: string | null) => void) | null
+      spawned: Promise<void>
+    } = { emitClose: null, spawned: Promise.resolve() }
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
       state.emitClose?.(null, 'SIGKILL')
       return true
@@ -769,7 +1053,7 @@ describe('MacSandboxManager limits and cancellation', () => {
         inputs: [],
         signal: new AbortController().signal
       })
-      await vi.advanceTimersByTimeAsync(0)
+      await state.spawned
       expect(kill).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(119_999)
       expect(kill).not.toHaveBeenCalled()
@@ -785,9 +1069,10 @@ describe('MacSandboxManager limits and cancellation', () => {
 
   it('kills the process group and reports an aborted run', async () => {
     vi.useFakeTimers()
-    const state: { emitClose: ((code: number | null, signal: string | null) => void) | null } = {
-      emitClose: null
-    }
+    const state: {
+      emitClose: ((code: number | null, signal: string | null) => void) | null
+      spawned: Promise<void>
+    } = { emitClose: null, spawned: Promise.resolve() }
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
       state.emitClose?.(null, 'SIGKILL')
       return true
@@ -802,7 +1087,7 @@ describe('MacSandboxManager limits and cancellation', () => {
         inputs: [],
         signal: controller.signal
       })
-      await vi.advanceTimersByTimeAsync(0)
+      await state.spawned
       controller.abort()
       await vi.advanceTimersByTimeAsync(0)
       expect(kill).toHaveBeenCalledWith(-424_242, 'SIGKILL')
