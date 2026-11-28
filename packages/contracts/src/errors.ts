@@ -1642,6 +1642,72 @@ export const ERROR_REGISTRY = {
     'none',
     '子 Agent 不能编排',
     '声明 orchestration 的 definition 不能作为子 run 运行'
+  ),
+  SKILL_NOT_FOUND: def(
+    'SKILL_NOT_FOUND',
+    404,
+    'not_found',
+    false,
+    'warning',
+    'errors.skillNotFound',
+    'none',
+    'Skill 不存在',
+    '指定的 Skill 版本不存在'
+  ),
+  SKILL_INVALID: def(
+    'SKILL_INVALID',
+    422,
+    'validation',
+    false,
+    'warning',
+    'errors.skillInvalid',
+    'fix_input',
+    'Skill 无效',
+    'Skill manifest、文件或路径未通过校验'
+  ),
+  SKILL_HASH_CHANGED: def(
+    'SKILL_HASH_CHANGED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.skillHashChanged',
+    'refresh_resource',
+    'Skill 内容已变化',
+    'Skill 内容 hash 与绑定时不一致，需要重新审批'
+  ),
+  SKILL_TOOL_NOT_ALLOWED: def(
+    'SKILL_TOOL_NOT_ALLOWED',
+    403,
+    'permission',
+    false,
+    'warning',
+    'errors.skillToolNotAllowed',
+    'none',
+    'Skill 工具未授权',
+    'Skill 声明的工具超出智能体定义的白名单'
+  ),
+  SKILL_BUDGET_EXCEEDED: def(
+    'SKILL_BUDGET_EXCEEDED',
+    422,
+    'validation',
+    false,
+    'warning',
+    'errors.skillBudgetExceeded',
+    'fix_input',
+    'Skill 超出大小限额',
+    'Skill 的单文件或总字节超过 manifest 限额'
+  ),
+  SKILL_PENDING_REAPPROVAL: def(
+    'SKILL_PENDING_REAPPROVAL',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.skillPendingReapproval',
+    'refresh_resource',
+    'Skill 待重新审批',
+    'Skill 内容已变化且尚未重新审批，未加载到运行中'
   )
 } satisfies Record<string, ErrorDefinition>
 
