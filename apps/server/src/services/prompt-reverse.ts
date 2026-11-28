@@ -1,37 +1,30 @@
 import type Database from 'better-sqlite3'
 import {
-  hashCanonical,
   newId,
+  promptReverseOutputSchema,
   promptSpecSchema,
+  type PromptReverseOutput,
   type PromptReverseResultDto,
   type PromptReverseResultStatus,
   type PromptSpecV2
 } from '@agent2live/contracts'
+import type { AgentRunRecord } from '@agent2live/agent-runtime'
+import type { AgentRuntimeBundle } from '../agent/adapter'
 import { AppError } from '../errors'
 import { withEvents } from './events-buffer'
 import type { EventStore } from '../events/store'
 import type { Clock } from './clock'
 import type { JobHandlerContext } from '../jobs/types'
 import type { PromptReversePayload } from '../jobs/prompt-reverse'
-import {
-  buildReverseMessages,
-  buildReverseState,
-  mergeReverseBlocks,
-  parseReverseOutput,
-  reverseContentHash
-} from '../prompt/reverse'
+import { buildReverseState, mergeReverseBlocks, reverseContentHash } from '../prompt/reverse'
 import { assertBriefProjection } from '../prompt/brief-projection'
 import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
 import type { AuditService } from './audit'
-import type { AssetService } from './assets'
 import type { CharacterBriefService } from './character-briefs'
 import { type PromptDraftDto, type PromptDraftService } from './prompt-drafts'
 import type { PromptSubmissionRepository } from './prompt-submissions'
 import type { ProviderConnectionService } from './provider-connections'
-import type { ProviderInvocationService } from './provider-invocations'
-import type { ProviderRegistry } from './provider-registry'
 import type { RequestIds } from './request-ids'
-import { providerFailureAppError, providerFailureDetail } from './provider-diagnostics'
 
 export type { PromptReverseResultDto, PromptReverseResultStatus }
 
@@ -58,12 +51,10 @@ export interface PromptReverseDeps {
   drafts: PromptDraftService
   submissions: PromptSubmissionRepository
   briefs: CharacterBriefService
-  assets: AssetService
   connections: ProviderConnectionService
-  registry: ProviderRegistry
-  invocations: ProviderInvocationService
   audit: AuditService
   events: EventStore
+  agent: AgentRuntimeBundle
 }
 
 function storedState(raw: string): PromptSpecV2 {
@@ -71,6 +62,27 @@ function storedState(raw: string): PromptSpecV2 {
     return normalizeLegacyFullPrompt(promptSpecSchema.parse(JSON.parse(raw)))
   } catch {
     throw new AppError('SYS_INTERNAL', {})
+  }
+}
+
+/** run 终态收敛到反推既有错误码；details 必须匹配各错误码的严格 schema。 */
+function agentFailure(record: AgentRunRecord, payload: PromptReversePayload): AppError {
+  switch (record.errorCode) {
+    case 'AGENT_PROVIDER_FAILED':
+      return new AppError('PROVIDER_UNAVAILABLE', {})
+    case 'AGENT_OUTPUT_SCHEMA_INVALID':
+      return new AppError('PROMPT_REVERSE_INVALID_OUTPUT', { attempt: 1 })
+    case 'CONTEXT_BUDGET_EXCEEDED':
+      return new AppError('CONTEXT_BUDGET_EXCEEDED', {})
+    case 'AGENT_BUDGET_EXHAUSTED':
+      return new AppError('PROVIDER_TIMEOUT', {})
+    case 'AGENT_RESUME_BASE_CHANGED':
+      return new AppError('PROMPT_REVERSE_STALE', {
+        baseDraftRowVersion: payload.baseDraftRowVersion,
+        currentDraftRowVersion: null
+      })
+    default:
+      return new AppError('SYS_INTERNAL', {})
   }
 }
 
@@ -147,63 +159,31 @@ export class PromptReverseService {
     const brief = submission.characterBriefVersionId
       ? this.deps.briefs.get(submission.characterBriefVersionId)
       : null
-    const capabilities = payload.model.capabilities
-    if (!capabilities.chat) {
+    if (!payload.model.capabilities.chat) {
       throw new AppError('PROVIDER_CAPABILITY_UNSUPPORTED', { capability: 'chat' })
     }
-    const images = base.materialRefs.slice(0, capabilities.chat.maxImages).map((material) => {
-      const { asset, bytes } = this.deps.assets.openContent(material.assetId)
-      return { mimeType: asset.mediaType, data: bytes }
-    })
-    const { messages, warnings } = buildReverseMessages({
-      base,
-      submission,
-      brief,
-      images,
-      mockProtocol: payload.mockProtocol,
-      maxPromptChars: capabilities.chat.maxPromptChars
-    })
-    const provider = await this.deps.registry.chat(payload.providerConnectionId, payload.model)
-    const requestHash = hashCanonical({
-      purpose: 'prompt.reverse',
-      artProjectId: payload.artProjectId,
-      submissionId: payload.inputSubmissionId,
-      baseContentHash: payload.baseContentHash,
-      providerConnectionId: payload.providerConnectionId,
-      modelId: payload.model.modelId,
-      schema: 'prompt-reverse/1'
-    })
-    const startedAt = this.deps.clock.now()
-    const invocationId = this.deps.invocations.start({
-      connectionId: payload.providerConnectionId,
-      purpose: 'prompt.reverse',
-      requestHash,
-      model: payload.model.modelId
+    const run = await this.deps.agent.harness.createRun({
+      definitionId: 'prompt.reverse',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'artProject', id: payload.artProjectId },
+      context: { base, submission, brief, mockProtocol: payload.mockProtocol },
+      provider: { connectionId: payload.providerConnectionId, modelId: payload.model.modelId },
+      idempotencyKey: `prompt.reverse:${context.jobId}`
     })
     context.progress(10, 'calling provider')
-    let outputText: string
-    try {
-      const result = await provider.generate(
-        { messages, maxTokens: 12_000, responseFormat: 'json' },
-        { requestId: context.jobId, signal: context.signal, timeoutMs: 180_000 }
-      )
-      outputText = result.text
-      this.deps.invocations.succeed(invocationId, {
-        latencyMs: this.deps.clock.now() - startedAt,
-        inputUnits: result.usage?.inputTokens ?? null,
-        outputUnits: result.usage?.outputTokens ?? null
-      })
-    } catch (error) {
-      this.deps.invocations.fail(
-        invocationId,
-        (error as { code?: string }).code ?? 'SYS_INTERNAL',
-        this.deps.clock.now() - startedAt,
-        providerFailureDetail(error)
-      )
-      throw providerFailureAppError(error) ?? error
-    }
-    const output = parseReverseOutput(outputText)
+    const settled = await this.deps.agent.harness.awaitTerminal(run.id, context.signal)
     context.progress(70, 'validating output')
+    if (settled.status !== 'completed' || settled.output?.kind !== 'proposal') {
+      throw agentFailure(settled, payload)
+    }
+    let output: PromptReverseOutput
+    try {
+      output = promptReverseOutputSchema.parse(settled.output.payload)
+    } catch {
+      throw new AppError('PROMPT_REVERSE_INVALID_OUTPUT', { attempt: 1 })
+    }
+    const invocationId = this.deps.agent.invocations.lastFor(run.id)
+    if (!invocationId) throw new AppError('SYS_INTERNAL', {})
     const state = buildReverseState(base, submission, output, brief)
     const contentHash = reverseContentHash(state)
     const id = newId('promptReverse')
@@ -241,7 +221,8 @@ export class PromptReverseService {
         metadata: {
           contentHash,
           providerInvocationId: invocationId,
-          warnings: warnings.length + output.warnings.length
+          agentRunId: run.id,
+          warnings: output.warnings.length
         }
       })
       events.append({

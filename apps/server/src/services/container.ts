@@ -27,7 +27,7 @@ import { ArtVersionService } from './art-versions'
 import { GenerationService } from './generations'
 import { ForkService } from './forks'
 import { BackupService } from './backups'
-import { createAgentRuntime, type AgentRuntimeBundle } from '../agent/adapter'
+import { createAgentRuntime, createServerBaseVerifier, type AgentRuntimeBundle } from '../agent/adapter'
 import { JobEngine } from '../jobs/engine'
 import { createPromptReverseJob, PROMPT_REVERSE_JOB_TYPE } from '../jobs/prompt-reverse'
 import { createPromptSuggestionJob, PROMPT_SUGGESTION_JOB_TYPE } from '../jobs/prompt-suggestion'
@@ -123,18 +123,22 @@ export function createServices(deps: ServiceDeps): Services {
     audit,
     submissions
   })
+  const agent = createAgentRuntime({
+    db,
+    services: { providerRegistry, providerConnections, providerInvocations, assets },
+    clock,
+    baseVerifier: createServerBaseVerifier({ drafts })
+  })
   const reverse = new PromptReverseService({
     db,
     clock,
     drafts,
     submissions,
     briefs,
-    assets,
     connections: providerConnections,
-    registry: providerRegistry,
-    invocations: providerInvocations,
     audit,
-    events
+    events,
+    agent
   })
   const suggestions = new PromptSuggestionService({
     db,
@@ -202,12 +206,6 @@ export function createServices(deps: ServiceDeps): Services {
     audit,
     events,
     ...(deps.maxBackupBytes === undefined ? {} : { maxBytes: deps.maxBackupBytes })
-  })
-
-  const agent = createAgentRuntime({
-    db,
-    services: { providerRegistry, providerConnections, providerInvocations, assets },
-    clock
   })
 
   const handlers = new Map<string, JobDefinition>(deps.jobHandlers ?? [])

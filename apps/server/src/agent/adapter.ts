@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import { newId, sha256Hex } from '@agent2live/contracts'
 import {
   createAgentHarness,
+  type AgentBaseVerifier,
   type AgentDefinition,
   type AgentHarness,
   type Clock,
@@ -10,12 +11,20 @@ import {
 } from '@agent2live/agent-runtime'
 import type { AssetService } from '../services/assets'
 import type { Services } from '../services/container'
+import type { PromptDraftService } from '../services/prompt-drafts'
 import { createAgentStore } from './store'
 import { createServerProviderGateway } from './gateway-provider'
+import { promptReverseAgentDefinition } from './definitions/prompt-reverse'
+
+/** 业务结果表需要单列引用产生它的 Provider 调用；运行时记住每个 run 最近一次的归集行。 */
+export interface AgentInvocationTracker {
+  lastFor(runId: string): string | null
+}
 
 export interface AgentRuntimeBundle {
   harness: AgentHarness
   store: ReturnType<typeof createAgentStore>
+  invocations: AgentInvocationTracker
 }
 
 /** 资产内容按 id 解析为模型可消费的图片分片，hash 与存储层的 sha256 一致以便重放校验。 */
@@ -29,6 +38,29 @@ export function createServerMediaResolver(input: { assets: AssetService }): Medi
 }
 
 /**
+ * 恢复运行时用记录的 base hash 重验输入快照：键是草稿 id，值为内容 hash；
+ * 草稿缺失或 hash 变化都算基底变更，其他 scope 暂无可验证的业务基底。
+ */
+export function createServerBaseVerifier(input: {
+  drafts: Pick<PromptDraftService, 'getRow'>
+}): AgentBaseVerifier {
+  return {
+    async verify(scope, recorded) {
+      if (scope.kind !== 'artProject') return []
+      const changed: string[] = []
+      for (const [draftId, hash] of Object.entries(recorded)) {
+        try {
+          if (input.drafts.getRow(scope.id, draftId).content_hash !== hash) changed.push(draftId)
+        } catch {
+          changed.push(draftId)
+        }
+      }
+      return changed
+    }
+  }
+}
+
+/**
  * 组装 Agent 运行时：SQLite 存储同时承担运行表、持久事件与实时事件总线，
  * Provider 能力经宿主网关接入。阶段定义由领域模块注册到 definitions 后即可创建运行。
  */
@@ -37,17 +69,22 @@ export function createAgentRuntime(input: {
   services: Pick<Services, 'providerRegistry' | 'providerConnections' | 'providerInvocations' | 'assets'>
   clock: Clock
   ids?: IdGenerator
+  baseVerifier?: AgentBaseVerifier
 }): AgentRuntimeBundle {
   const store = createAgentStore({ db: input.db, clock: input.clock })
-  const definitions: AgentDefinition[] = []
+  const definitions: AgentDefinition[] = [promptReverseAgentDefinition]
   const ids = input.ids ?? { next: (kind) => newId(kind) }
+  const invocationIds = new Map<string, string>()
   const harness = createAgentHarness({
     definitions,
     providerGateways: createServerProviderGateway({
       registry: input.services.providerRegistry,
       connections: input.services.providerConnections,
       invocations: input.services.providerInvocations,
-      clock: input.clock
+      clock: input.clock,
+      onInvocation: ({ runId, invocationId }) => {
+        invocationIds.set(runId, invocationId)
+      }
     }),
     runStore: store,
     eventSink: store,
@@ -55,7 +92,12 @@ export function createAgentRuntime(input: {
     media: createServerMediaResolver({ assets: input.services.assets }),
     clock: input.clock,
     ids,
-    toolGateway: { list: () => [] }
+    toolGateway: { list: () => [] },
+    ...(input.baseVerifier === undefined ? {} : { baseVerifier: input.baseVerifier })
   })
-  return { harness, store }
+  return {
+    harness,
+    store,
+    invocations: { lastFor: (runId) => invocationIds.get(runId) ?? null }
+  }
 }

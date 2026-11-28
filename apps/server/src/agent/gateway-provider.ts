@@ -45,6 +45,7 @@ export function createServerProviderGateway(input: {
   connections: ProviderConnectionService
   invocations: ProviderInvocationService
   clock: Clock
+  onInvocation?: (input: { runId: string; invocationId: string }) => void
 }): AgentProviderGateway {
   return {
     async chat(request: ProviderChatInput): Promise<ProviderChatResult> {
@@ -75,6 +76,7 @@ export function createServerProviderGateway(input: {
         }),
         model: request.modelId
       })
+      input.onInvocation?.({ runId: request.runId, invocationId })
       try {
         const result = await provider.generate(
           {

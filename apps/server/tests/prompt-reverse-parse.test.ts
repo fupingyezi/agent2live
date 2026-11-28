@@ -108,7 +108,9 @@ describe('prompt reverse parsing', () => {
       mockProtocol: false,
       maxPromptChars: 20_000
     })
+    const system = messages[0]
     const user = messages[1]
+    const systemText = typeof system?.content === 'string' ? system.content : ''
     const text =
       typeof user?.content === 'string'
         ? user.content
@@ -118,14 +120,15 @@ describe('prompt reverse parsing', () => {
             .join('\n')
 
     expect(text).toContain(`assetId=${lockedAssetId}`)
-    expect(text).toContain('"evidence":[{"assetId":"ast_..."}]')
-    expect(text).toContain('"priority":0')
-    expect(text).toContain('even when a material is marked locked=true')
-    expect(text).toContain('^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$')
-    expect(text).toContain(
+    expect(text).toContain('Global notes: 清透')
+    expect(systemText).toContain('"evidence":[{"assetId":"ast_..."}]')
+    expect(systemText).toContain('"priority":0')
+    expect(systemText).toContain('even when a material is marked locked=true')
+    expect(systemText).toContain('^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$')
+    expect(systemText).toContain(
       'subject, face, hair, outfit, pose, composition, style, lighting, background, safety, other'
     )
-    expect(text).not.toContain('category from the allowed set')
+    expect(systemText).not.toContain('category from the allowed set')
   })
 
   it('accepts plain JSON and fenced JSON', () => {
