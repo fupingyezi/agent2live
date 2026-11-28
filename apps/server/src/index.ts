@@ -65,6 +65,8 @@ async function main(): Promise<void> {
     closing = true
     removeEndpointFile(endpointFile)
     await services.jobs.stop()
+    // Agent 循环持有存储写入：先中止并等它们退出，再关闭 HTTP 与 SQLite。
+    await services.agent.harness.close()
     await app.close()
     db.close()
     process.exit(0)
