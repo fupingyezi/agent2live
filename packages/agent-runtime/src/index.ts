@@ -48,3 +48,7 @@ export * from './approvals/service'
 /** 唯一运行时门面：创建、恢复、中断、交互与事件订阅。 */
 export { createAgentHarness } from './harness/harness'
 export type { AgentHarness, HarnessDeps } from './harness/harness'
+
+/** 动态脚本沙箱契约与执行工具。 */
+export * from './sandbox/backend'
+export * from './sandbox/tool'
