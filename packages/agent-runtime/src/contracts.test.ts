@@ -128,10 +128,16 @@ describe('status transitions', () => {
     expect(canTransition('waiting_child', 'running')).toBe(true)
   })
 
-  it('rejects transitions between waiting kinds and terminal outcomes', () => {
-    expect(canTransition('waiting_approval', 'failed')).toBe(false)
+  it('allows every non-terminal state to fail', () => {
+    expect(canTransition('queued', 'failed')).toBe(true)
+    expect(canTransition('waiting_user', 'failed')).toBe(true)
+    expect(canTransition('waiting_approval', 'failed')).toBe(true)
+    expect(canTransition('waiting_child', 'failed')).toBe(true)
+  })
+
+  it('rejects unknown outcomes from states without execution evidence', () => {
+    expect(canTransition('queued', 'unknown_outcome')).toBe(false)
     expect(canTransition('waiting_user', 'unknown_outcome')).toBe(false)
-    expect(canTransition('waiting_child', 'failed')).toBe(false)
     expect(AGENT_STATUS_TRANSITIONS.cancelled).toEqual([])
     expect(AGENT_STATUS_TRANSITIONS.unknown_outcome).toEqual([])
   })

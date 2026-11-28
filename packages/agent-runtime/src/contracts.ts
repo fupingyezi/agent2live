@@ -195,7 +195,7 @@ export function validateAgentDefinition(definition: AgentDefinition): string[] {
 }
 
 export const AGENT_STATUS_TRANSITIONS: Record<AgentRunStatus, readonly AgentRunStatus[]> = {
-  queued: ['running', 'cancelled'],
+  queued: ['running', 'cancelled', 'failed'],
   running: [
     'waiting_user',
     'waiting_approval',
@@ -206,8 +206,8 @@ export const AGENT_STATUS_TRANSITIONS: Record<AgentRunStatus, readonly AgentRunS
     'unknown_outcome'
   ],
   waiting_user: ['running', 'cancelled', 'failed'],
-  waiting_approval: ['running', 'cancelled', 'unknown_outcome'],
-  waiting_child: ['running', 'cancelled', 'unknown_outcome'],
+  waiting_approval: ['running', 'cancelled', 'unknown_outcome', 'failed'],
+  waiting_child: ['running', 'cancelled', 'unknown_outcome', 'failed'],
   completed: [],
   failed: [],
   cancelled: [],

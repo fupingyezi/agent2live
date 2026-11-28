@@ -1136,6 +1136,28 @@ export const ERROR_REGISTRY = {
     '运行已结束',
     '该 Agent run 已到终态，不能再接收输入'
   ),
+  AGENT_RUN_CANCELLED: def(
+    'AGENT_RUN_CANCELLED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentRunCancelled',
+    'none',
+    '运行已取消',
+    '运行等待被中断取消，未产生结果'
+  ),
+  AGENT_APPROVAL_NOT_FOUND: def(
+    'AGENT_APPROVAL_NOT_FOUND',
+    404,
+    'not_found',
+    false,
+    'warning',
+    'errors.agentApprovalNotFound',
+    'refresh_resource',
+    '审批请求不存在',
+    '指定的审批请求不存在或已处理'
+  ),
   AGENT_INBOX_FULL: def(
     'AGENT_INBOX_FULL',
     409,

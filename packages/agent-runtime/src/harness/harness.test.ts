@@ -1,18 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { hashCanonical, type AgentRunStatus } from '@agent2live/contracts'
-import { createAgentHarness, type AgentHarness, type HarnessDeps } from './harness'
-import type {
-  AgentDefinition,
-  AgentEventBus,
-  AgentProviderGateway,
-  AgentRunRecord,
-  AgentRunStore,
-  AgentStreamItem,
-  EventSink,
-  NewAgentRunRecord,
-  PendingApproval,
-  PersistedAgentEvent
+import { createAgentHarness, createStoreApprovalGate, type AgentHarness, type HarnessDeps } from './harness'
+import {
+  canTransition,
+  type AgentDefinition,
+  type AgentEventBus,
+  type AgentProviderGateway,
+  type AgentRunRecord,
+  type AgentRunStore,
+  type AgentStreamItem,
+  type EventSink,
+  type NewAgentRunRecord,
+  type PendingApproval,
+  type PersistedAgentEvent
 } from '../contracts'
 import { defineTool } from '../tools/definition'
 
@@ -33,7 +34,7 @@ const workflowDefinition: AgentDefinition = {
   ...definition,
   id: 'test.workflow',
   executionMode: 'tool_workflow',
-  toolWorkflow: []
+  toolWorkflow: [{ toolId: 'test.workflow.step', input: {} }]
 }
 
 function memoryStore() {
@@ -144,6 +145,16 @@ describe('createAgentHarness', () => {
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('completed')
     expect(settled.output?.kind).toBe('proposal')
+    expect(run.parentRunId).toBeNull()
+    expect(run.sessionId.length).toBeGreaterThan(0)
+    expect(run.inputHash).toBe(
+      hashCanonical({
+        definitionId: modelInput.definitionId,
+        definitionVersion: modelInput.definitionVersion,
+        scope: modelInput.scope,
+        context: modelInput.context
+      })
+    )
   })
 
   it('returns the existing run for a repeated idempotency key', async () => {
@@ -171,7 +182,8 @@ describe('createAgentHarness', () => {
   it('rejects tool_workflow runs that carry a provider', async () => {
     const harness = createAgentHarness(deps())
     await expect(harness.createRun({ ...modelInput, definitionId: 'test.workflow' })).rejects.toMatchObject({
-      code: 'AGENT_MODE_MISMATCH'
+      code: 'AGENT_MODE_MISMATCH',
+      details: { reason: 'TOOL_WORKFLOW_PROVIDER_NOT_ALLOWED' }
     })
   })
 
@@ -221,6 +233,14 @@ function harnessWith(overrides: Partial<HarnessDeps> = {}) {
   }
   const harness = createAgentHarness(deps({ runStore: store, eventSink: sink, ...overrides }))
   return { harness, store, runs, events }
+}
+
+async function waitFor(check: () => boolean | Promise<boolean>): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    if (await check()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('condition was not met')
 }
 
 async function waitForStatus(harness: AgentHarness, runId: string, status: AgentRunStatus): Promise<void> {
@@ -282,6 +302,99 @@ function runRecord(overrides: Partial<AgentRunRecord> = {}): AgentRunRecord {
     ...overrides
   }
 }
+
+describe('loop scheduling and internal failures', () => {
+  it('does not start a second loop when resuming a live run', async () => {
+    let calls = 0
+    let release: () => void = () => undefined
+    const blockingGateway = {
+      async chat() {
+        calls += 1
+        await new Promise<void>((resolve) => {
+          release = resolve
+        })
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, events } = harnessWith({ providerGateways: blockingGateway })
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'k-single-loop' })
+    const resumed = await harness.resume(run.id)
+    expect(resumed.id).toBe(run.id)
+    await waitFor(() => calls > 0)
+    expect(calls).toBe(1)
+    release()
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(calls).toBe(1)
+    const seqs = (events.get(run.id) ?? []).map((event) => event.seq)
+    expect(seqs).toEqual([...new Set(seqs)])
+    expect(seqs).toEqual([...seqs].sort((left, right) => left - right))
+  })
+
+  it('settles a queued run as failed when the loop cannot start', async () => {
+    const { store } = memoryStore()
+    const failingStore: AgentRunStore = {
+      ...store,
+      async readEvents() {
+        throw new Error('event log unavailable')
+      }
+    }
+    const sink: EventSink = {
+      async appendDurable(event) {
+        await store.appendEvent(event)
+      },
+      appendLive() {},
+      publishStatus() {}
+    }
+    const harness = createAgentHarness(deps({ runStore: failingStore, eventSink: sink }))
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'k-start-failed' })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('SYS_INTERNAL')
+    expect(settled.finishedAt).toBe(1000)
+  })
+
+  it('emits a durable error chunk when the loop crashes unexpectedly', async () => {
+    const { harness, events } = harnessWith({
+      toolGateway: { list: () => [{ id: 'unregistered', version: '1.0.0' }] }
+    })
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'k-crash' })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('SYS_INTERNAL')
+    const errorEvent = (events.get(run.id) ?? []).find((event) => event.kind === 'error')
+    expect(errorEvent?.payload).toMatchObject({
+      kind: 'error',
+      code: 'SYS_INTERNAL',
+      retryable: false
+    })
+  })
+
+  it('fails the terminal wait when the store errors during polling', async () => {
+    const { store, runs } = memoryStore()
+    runs.set('arun_poll_error', runRecord({ id: 'arun_poll_error' }))
+    let calls = 0
+    const flakyStore: AgentRunStore = {
+      ...store,
+      async getRun(id) {
+        calls += 1
+        if (calls > 1) throw new Error('database unavailable')
+        return store.getRun(id)
+      }
+    }
+    const sink: EventSink = {
+      async appendDurable(event) {
+        await store.appendEvent(event)
+      },
+      appendLive() {},
+      publishStatus() {}
+    }
+    const harness = createAgentHarness(deps({ runStore: flakyStore, eventSink: sink }))
+    await expect(harness.awaitTerminal('arun_poll_error')).rejects.toMatchObject({
+      code: 'SYS_INTERNAL'
+    })
+  })
+})
 
 describe('runtime interaction', () => {
   it('suspends for an ask and resumes with user answers', async () => {
@@ -378,36 +491,46 @@ describe('runtime interaction', () => {
         target.resolvedAt = 1000
       }
     }
-    const sink: EventSink = {
-      async appendDurable(event) {
-        await store.appendEvent(event)
-      },
-      appendLive() {},
-      publishStatus() {}
-    }
-    const harness = createAgentHarness(deps({ runStore: recordingStore, eventSink: sink }))
     const run = runRecord({ id: 'arun_approval' })
     runs.set(run.id, run)
+    const storeApproval = createStoreApprovalGate({
+      runStore: recordingStore,
+      ids: { next: () => 'aapr_1' },
+      clock: { now: () => 1000 },
+      transition: async (runId, next) => {
+        const current = runs.get(runId)
+        if (!current) throw new Error('missing run')
+        if (!canTransition(current.status, next)) {
+          throw new Error(`invalid transition ${current.status} -> ${next}`)
+        }
+        runs.set(runId, { ...current, status: next })
+      }
+    })
 
-    const pending = harness.approvalGate.request({
+    const pending = storeApproval.gate.request({
       runId: run.id,
       toolCallRecordId: 'atc_1',
       toolId: 'test.always',
       inputHash: hashCanonical('input'),
       signal: new AbortController().signal
     })
-    await waitForStatus(harness, run.id, 'waiting_approval')
+    await waitFor(() => runs.get(run.id)?.status === 'waiting_approval')
     expect(approvals).toHaveLength(1)
     expect(approvals[0]).toMatchObject({
+      id: 'aapr_1',
       runId: run.id,
       toolCallRecordId: 'atc_1',
       toolId: 'test.always',
       status: 'pending'
     })
-    await harness.decideApproval(approvals[0]!.id, 'approved')
+    await storeApproval.decide('aapr_1', 'approved')
     await expect(pending).resolves.toBe('approved')
-    await waitForStatus(harness, run.id, 'running')
+    await waitFor(() => runs.get(run.id)?.status === 'running')
     expect(approvals[0]!.status).toBe('approved')
+    expect(approvals[0]!.resolvedAt).toBe(1000)
+    await expect(storeApproval.decide('missing', 'approved')).rejects.toMatchObject({
+      code: 'AGENT_APPROVAL_NOT_FOUND'
+    })
   })
 
   it('rejects decisions for approvals that are not pending', async () => {
@@ -526,29 +649,65 @@ describe('run streaming and resume verification', () => {
     expect(settled.status).toBe('completed')
   })
 
-  it('streams live events from the event bus until a terminal status', async () => {
-    const items: AgentStreamItem[] = [
-      {
-        kind: 'live',
-        event: {
-          runId: 'arun_bus',
-          kind: 'status',
-          payload: { kind: 'status', phase: 'thinking' },
-          emittedAt: 1000
-        }
-      },
-      { kind: 'status', status: 'completed' }
-    ]
-    const bus: AgentEventBus = {
-      async *subscribe() {
-        for (const item of items) yield item
+  it('forwards live events without relying on the bus for terminal status', async () => {
+    const live: AgentStreamItem = {
+      kind: 'live',
+      event: {
+        runId: 'arun_bus',
+        kind: 'status',
+        payload: { kind: 'status', phase: 'thinking' },
+        emittedAt: 1000
       }
     }
-    const { harness, runs } = harnessWith({ eventBus: bus })
+    const bus: AgentEventBus = {
+      async *subscribe() {
+        yield live
+        yield { kind: 'status', status: 'failed' }
+      }
+    }
+    const { harness, runs, store } = harnessWith({ eventBus: bus })
     runs.set('arun_bus', runRecord({ id: 'arun_bus' }))
     const seen: AgentStreamItem[] = []
-    for await (const item of harness.subscribe('arun_bus', 0)) seen.push(item)
-    expect(seen).toEqual(items)
+    const collected = (async () => {
+      for await (const item of harness.subscribe('arun_bus', 0)) seen.push(item)
+    })()
+    await waitFor(() => seen.length > 0)
+    await store.updateRun('arun_bus', { status: 'completed', finishedAt: 1000 })
+    await collected
+    expect(seen[0]).toEqual(live)
+    expect(seen.filter((item) => item.kind === 'status')).toEqual([{ kind: 'status', status: 'completed' }])
+  })
+
+  it('detects completion that lands between polls', async () => {
+    const { harness, runs, store } = harnessWith()
+    runs.set('arun_gap', runRecord({ id: 'arun_gap' }))
+    const items: AgentStreamItem[] = []
+    const collected = (async () => {
+      for await (const item of harness.subscribe('arun_gap', 0)) items.push(item)
+    })()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await store.appendEvent({
+      schemaVersion: 'agent-chunk/1',
+      eventId: 'evt_gap',
+      runId: 'arun_gap',
+      parentRunId: null,
+      seq: 1,
+      emittedAt: 1000,
+      kind: 'proposal',
+      payload: {
+        kind: 'proposal',
+        proposalSchema: 'test-proposal/1',
+        proposalHash: 'd'.repeat(64),
+        payload: {}
+      },
+      eventHash: 'e'.repeat(64)
+    })
+    await store.updateRun('arun_gap', { status: 'completed', finishedAt: 1000 })
+    await collected
+    expect(items).toEqual([
+      { kind: 'durable', event: expect.objectContaining({ seq: 1, kind: 'proposal' }) },
+      { kind: 'status', status: 'completed' }
+    ])
   })
 
   it('fails resume when the recorded base hashes no longer match', async () => {
@@ -578,6 +737,34 @@ describe('run streaming and resume verification', () => {
     expect(resumed.status).toBe('failed')
     expect(resumed.errorCode).toBe('AGENT_RESUME_BASE_CHANGED')
     expect(resumed.finishedAt).toBe(1000)
+  })
+
+  it('fails resume from waiting_approval when the recorded base changed', async () => {
+    const { harness, runs, store } = harnessWith({
+      baseVerifier: {
+        async verify() {
+          return ['binding']
+        }
+      }
+    })
+    const run = runRecord({ id: 'arun_resume_approval', status: 'waiting_approval' })
+    runs.set(run.id, run)
+    const baseHashes = { binding: 'c'.repeat(64) }
+    await store.appendEvent({
+      schemaVersion: 'agent-chunk/1',
+      eventId: 'evt_checkpoint_approval',
+      runId: run.id,
+      parentRunId: null,
+      seq: 1,
+      emittedAt: 1000,
+      kind: 'checkpoint',
+      payload: { kind: 'checkpoint', checkpointId: 'cp_3', baseHashes },
+      eventHash: hashCanonical(baseHashes)
+    })
+
+    const resumed = await harness.resume(run.id)
+    expect(resumed.status).toBe('failed')
+    expect(resumed.errorCode).toBe('AGENT_RESUME_BASE_CHANGED')
   })
 
   it('keeps a waiting run waiting when the base still matches', async () => {

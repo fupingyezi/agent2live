@@ -33,4 +33,5 @@ export * from './interaction/ask-user'
 export * from './interaction/approval'
 
 /** 唯一运行时门面：创建、恢复、中断、交互与事件订阅。 */
-export * from './harness/harness'
+export { createAgentHarness } from './harness/harness'
+export type { AgentHarness, HarnessDeps } from './harness/harness'

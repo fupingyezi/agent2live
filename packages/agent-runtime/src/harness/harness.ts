@@ -20,11 +20,12 @@ import {
   type Clock,
   type EventSink,
   type IdGenerator,
+  type LiveAgentEvent,
   type MediaResolver,
   type PersistedAgentEvent
 } from '../contracts'
 import { assembleContext } from '../context/assembler'
-import { createChunkEmitter } from '../events/emitter'
+import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
 import { createAskUserTool, type AskUserInput, type UserAnswers } from '../interaction/ask-user'
 import type { ApprovalGate } from '../interaction/approval'
 import { createRunInbox, type RunInbox } from '../interaction/inbox'
@@ -63,8 +64,6 @@ export interface AgentHarness {
   awaitTerminal(runId: string, signal?: AbortSignal): Promise<AgentRunRecord>
   subscribe(runId: string, afterSeq?: number): AsyncIterable<AgentStreamItem>
   close(): Promise<void>
-  /** 审批挂起门；工具流水线在需要人工确认时调用，决定由 decideApproval 注入。 */
-  approvalGate: ApprovalGate
 }
 
 /** 终态写入的载荷；finishedAt 由门面统一补充，避免调用方各写各的时间。 */
@@ -72,6 +71,12 @@ interface SettlePatch {
   status: AgentRunStatus
   output?: AgentOutput | null
   errorCode?: string | null
+}
+
+/** 存储型审批门及其决定入口；决定只由 decide 写入，门面据此响应 HTTP 决策。 */
+export interface StoreApprovalGate {
+  gate: ApprovalGate
+  decide(approvalId: string, decision: 'approved' | 'denied'): Promise<void>
 }
 
 function delay(ms: number): Promise<void> {
@@ -91,13 +96,79 @@ function checkpointBaseHashes(event: PersistedAgentEvent): Record<string, string
   return candidate as Record<string, string>
 }
 
+/**
+ * 审批记录先落库再挂起运行，保证重启后仍能查到待决项；决定由 decide 写入并把运行状态
+ * 恢复为 running。中断时释放待决记录，避免审批被后续误消费。
+ */
+export function createStoreApprovalGate(input: {
+  runStore: AgentRunStore
+  ids: IdGenerator
+  clock: Clock
+  transition(runId: string, next: AgentRunStatus): Promise<void>
+}): StoreApprovalGate {
+  const waiters = new Map<string, (decision: 'approved' | 'denied') => void>()
+
+  async function decide(approvalId: string, decision: 'approved' | 'denied'): Promise<void> {
+    const waiter = waiters.get(approvalId)
+    if (!waiter) throw new AgentRuntimeError('AGENT_APPROVAL_NOT_FOUND', { approvalId })
+    waiters.delete(approvalId)
+    await input.runStore.resolveApproval(approvalId, decision)
+    waiter(decision)
+  }
+
+  const gate: ApprovalGate = {
+    async request(request) {
+      const approvalId = input.ids.next('agentApproval')
+      await input.runStore.createApproval({
+        id: approvalId,
+        runId: request.runId,
+        toolCallRecordId: request.toolCallRecordId,
+        toolId: request.toolId,
+        status: 'pending',
+        createdAt: input.clock.now(),
+        resolvedAt: null
+      })
+      await input.transition(request.runId, 'waiting_approval')
+      let settled = false
+      const decision = await new Promise<'approved' | 'denied'>((resolve, reject) => {
+        function onAbort(): void {
+          if (settled) return
+          settled = true
+          waiters.delete(approvalId)
+          reject(new AgentRuntimeError('AGENT_RUN_CANCELLED', { runId: request.runId }))
+        }
+        if (request.signal.aborted) {
+          onAbort()
+          return
+        }
+        request.signal.addEventListener('abort', onAbort, { once: true })
+        waiters.set(approvalId, (value) => {
+          if (settled) return
+          settled = true
+          request.signal.removeEventListener('abort', onAbort)
+          resolve(value)
+        })
+      }).catch(async (error: unknown) => {
+        await input.runStore.resolveApproval(approvalId, 'denied')
+        throw error
+      })
+      const current = await input.runStore.getRun(request.runId)
+      if (current && current.status === 'waiting_approval') {
+        await input.transition(request.runId, 'running')
+      }
+      return decision
+    }
+  }
+
+  return { gate, decide }
+}
+
 export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   const controllers = new Map<string, AbortController>()
   const inboxes = new Map<string, RunInbox>()
   const loopTasks = new Set<Promise<void>>()
   const terminalWaiters = new Map<string, Set<(run: AgentRunRecord) => void>>()
   const userWaiters = new Map<string, (answers: UserAnswers) => void>()
-  const approvalWaiters = new Map<string, (decision: 'approved' | 'denied') => void>()
 
   function findDefinition(definitionId: string, definitionVersion: string): AgentDefinition | null {
     return (
@@ -145,19 +216,22 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
     await deps.runStore.updateRun(runId, { ...patch, finishedAt: deps.clock.now() })
     deps.eventSink.publishStatus(runId, patch.status)
+    inboxes.delete(runId)
     await notifyTerminal(runId)
   }
 
-  /** 未预期异常必须把 run 收敛到终态，否则等待方会永久阻塞；该路径不经过状态机。 */
-  async function forceFailure(runId: string, errorCode: string): Promise<void> {
+  /** 未预期异常也必须经状态机收敛，保证与未来 store 的 canTransition 校验兼容。 */
+  async function failRun(runId: string, errorCode: string): Promise<void> {
     const current = await deps.runStore.getRun(runId)
     if (!current || isTerminalRunStatus(current.status)) return
+    if (!canTransition(current.status, 'failed')) return
     await deps.runStore.updateRun(runId, {
       status: 'failed',
       errorCode,
       finishedAt: deps.clock.now()
     })
     deps.eventSink.publishStatus(runId, 'failed')
+    inboxes.delete(runId)
     await notifyTerminal(runId)
   }
 
@@ -246,6 +320,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   }
 
   function scheduleLoop(run: AgentRunRecord): void {
+    // 同一 run 只允许一个活跃循环；控制器存在说明已经有循环在推进该 run。
+    if (controllers.has(run.id)) return
     const task = startLoop(run).catch(() => undefined)
     loopTasks.add(task)
     void task.then(() => {
@@ -254,8 +330,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   }
 
   async function startLoop(run: AgentRunRecord): Promise<void> {
+    if (controllers.has(run.id)) return
     const controller = new AbortController()
     controllers.set(run.id, controller)
+    let emitter: ChunkEmitter | null = null
     try {
       const existing = await deps.runStore.readEvents(run.id, 0)
       const last = existing[existing.length - 1]
@@ -265,10 +343,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       if (current.status !== 'running') await transition(run.id, 'running')
       const definition = findDefinition(run.definitionId, run.definitionVersion)
       if (!definition) {
-        await forceFailure(run.id, 'AGENT_DEFINITION_NOT_FOUND')
+        await failRun(run.id, 'AGENT_DEFINITION_NOT_FOUND')
         return
       }
-      const emitter = createChunkEmitter({
+      emitter = createChunkEmitter({
         runId: run.id,
         parentRunId: run.parentRunId,
         clock: deps.clock,
@@ -316,7 +394,14 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       })
       await settleOutcome(run.id, outcome)
     } catch {
-      await forceFailure(run.id, 'SYS_INTERNAL')
+      if (emitter) {
+        try {
+          await emitter.emit({ kind: 'error', code: 'SYS_INTERNAL', retryable: false })
+        } catch {
+          // 审计事件写入失败不能阻止 run 收敛到失败
+        }
+      }
+      await failRun(run.id, 'SYS_INTERNAL')
     } finally {
       if (controllers.get(run.id) === controller) controllers.delete(run.id)
     }
@@ -377,11 +462,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     if (!recorded) return true
     const changed = await deps.baseVerifier.verify(run.scope, recorded)
     if (changed.length === 0) return true
-    if (canTransition(run.status, 'failed')) {
-      await settle(run.id, { status: 'failed', errorCode: 'AGENT_RESUME_BASE_CHANGED' })
-    } else {
-      await forceFailure(run.id, 'AGENT_RESUME_BASE_CHANGED')
-    }
+    await failRun(run.id, 'AGENT_RESUME_BASE_CHANGED')
     return false
   }
 
@@ -441,14 +522,6 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     })
   }
 
-  async function decideApproval(approvalId: string, decision: 'approved' | 'denied'): Promise<void> {
-    const waiter = approvalWaiters.get(approvalId)
-    if (!waiter) throw new AgentRuntimeError('AGENT_APPROVAL_NOT_FOUND', { approvalId })
-    approvalWaiters.delete(approvalId)
-    await deps.runStore.resolveApproval(approvalId, decision)
-    waiter(decision)
-  }
-
   async function awaitTerminal(runId: string, signal?: AbortSignal): Promise<AgentRunRecord> {
     const initial = await requireRun(runId)
     if (isTerminalRunStatus(initial.status)) return initial
@@ -484,17 +557,21 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       waiters.add(onTerminal)
       signal?.addEventListener('abort', onAbort, { once: true })
       const poll = async (): Promise<void> => {
-        while (!done) {
-          const run = await deps.runStore.getRun(runId)
-          if (!run) {
-            fail(new AgentRuntimeError('AGENT_RUN_NOT_FOUND', { runId }))
-            return
+        try {
+          while (!done) {
+            const run = await deps.runStore.getRun(runId)
+            if (!run) {
+              fail(new AgentRuntimeError('AGENT_RUN_NOT_FOUND', { runId }))
+              return
+            }
+            if (isTerminalRunStatus(run.status)) {
+              finish(run)
+              return
+            }
+            await delay(POLL_INTERVAL_MS)
           }
-          if (isTerminalRunStatus(run.status)) {
-            finish(run)
-            return
-          }
-          await delay(POLL_INTERVAL_MS)
+        } catch (error) {
+          fail(error instanceof AgentRuntimeError ? error : new AgentRuntimeError('SYS_INTERNAL'))
         }
       }
       void poll()
@@ -502,33 +579,58 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   }
 
   async function* subscribe(runId: string, afterSeq = 0): AsyncGenerator<AgentStreamItem, void, void> {
-    const initial = await requireRun(runId)
+    await requireRun(runId)
     let lastSeq = afterSeq
-    for (const event of await deps.runStore.readEvents(runId, afterSeq)) {
-      lastSeq = event.seq
-      yield { kind: 'durable', event }
-    }
-    if (isTerminalRunStatus(initial.status)) {
-      yield { kind: 'status', status: initial.status }
-      return
-    }
+    const liveQueue: LiveAgentEvent[] = []
+    let closed = false
+    let busIterator: AsyncIterator<AgentStreamItem> | null = null
     if (deps.eventBus) {
-      for await (const item of deps.eventBus.subscribe(runId)) {
-        yield item
-        if (item.kind === 'status' && isTerminalRunStatus(item.status)) return
+      try {
+        busIterator = deps.eventBus.subscribe(runId)[Symbol.asyncIterator]()
+      } catch {
+        busIterator = null
       }
     }
-    while (true) {
-      for (const event of await deps.runStore.readEvents(runId, lastSeq)) {
-        lastSeq = event.seq
-        yield { kind: 'durable', event }
+    if (busIterator) {
+      const iterator = busIterator
+      const readLive = async (): Promise<void> => {
+        try {
+          while (!closed) {
+            const next = await iterator.next()
+            if (next.done || closed) return
+            if (next.value.kind === 'live') liveQueue.push(next.value.event)
+          }
+        } catch {
+          // 实时流只服务展示；持久事件与状态轮询才是事实来源
+        }
       }
-      const current = await requireRun(runId)
-      if (isTerminalRunStatus(current.status)) {
-        yield { kind: 'status', status: current.status }
-        return
+      void readLive()
+    }
+    try {
+      while (true) {
+        for (const event of await deps.runStore.readEvents(runId, lastSeq)) {
+          if (event.seq <= lastSeq) continue
+          lastSeq = event.seq
+          yield { kind: 'durable', event }
+        }
+        while (liveQueue.length > 0) {
+          const event = liveQueue.shift()
+          if (event) yield { kind: 'live', event }
+        }
+        const current = await requireRun(runId)
+        if (isTerminalRunStatus(current.status)) {
+          yield { kind: 'status', status: current.status }
+          return
+        }
+        await delay(POLL_INTERVAL_MS)
       }
-      await delay(POLL_INTERVAL_MS)
+    } finally {
+      closed = true
+      try {
+        await busIterator?.return?.()
+      } catch {
+        // 关闭实时流失败不影响已重放的持久事件
+      }
     }
   }
 
@@ -537,57 +639,16 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     await Promise.allSettled([...loopTasks])
   }
 
-  /**
-   * 审批记录先落库再挂起运行，保证重启后仍能查到待决项；决定由 decideApproval 写入并把
-   * 运行状态恢复为 running。中断时释放待决记录，避免审批被后续误消费。
-   */
-  function createStoreApprovalGate(): ApprovalGate {
-    return {
-      async request(request) {
-        const approvalId = deps.ids.next('agentApproval')
-        await deps.runStore.createApproval({
-          id: approvalId,
-          runId: request.runId,
-          toolCallRecordId: request.toolCallRecordId,
-          toolId: request.toolId,
-          status: 'pending',
-          createdAt: deps.clock.now(),
-          resolvedAt: null
-        })
-        await transition(request.runId, 'waiting_approval')
-        let settled = false
-        const decision = await new Promise<'approved' | 'denied'>((resolve, reject) => {
-          function onAbort(): void {
-            if (settled) return
-            settled = true
-            approvalWaiters.delete(approvalId)
-            reject(new AgentRuntimeError('AGENT_RUN_CANCELLED', { runId: request.runId }))
-          }
-          if (request.signal.aborted) {
-            onAbort()
-            return
-          }
-          request.signal.addEventListener('abort', onAbort, { once: true })
-          approvalWaiters.set(approvalId, (value) => {
-            if (settled) return
-            settled = true
-            request.signal.removeEventListener('abort', onAbort)
-            resolve(value)
-          })
-        }).catch(async (error: unknown) => {
-          await deps.runStore.resolveApproval(approvalId, 'denied')
-          throw error
-        })
-        const current = await deps.runStore.getRun(request.runId)
-        if (current && current.status === 'waiting_approval') {
-          await transition(request.runId, 'running')
-        }
-        return decision
-      }
-    }
+  async function decideApproval(approvalId: string, decision: 'approved' | 'denied'): Promise<void> {
+    await storeApproval.decide(approvalId, decision)
   }
 
-  const approvalGate = deps.approvalGate ?? createStoreApprovalGate()
+  const storeApproval = createStoreApprovalGate({
+    runStore: deps.runStore,
+    ids: deps.ids,
+    clock: deps.clock,
+    transition
+  })
 
   return {
     createRun,
@@ -600,7 +661,6 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     decideApproval,
     awaitTerminal,
     subscribe,
-    close,
-    approvalGate
+    close
   }
 }
