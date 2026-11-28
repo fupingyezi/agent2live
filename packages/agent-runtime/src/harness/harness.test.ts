@@ -192,6 +192,69 @@ describe('createAgentHarness', () => {
     expect(second.id).toBe(first.id)
   })
 
+  it('rejects a reused idempotency key with a different request', async () => {
+    const harness = createAgentHarness(deps())
+    const first = await harness.createRun(modelInput)
+    await harness.awaitTerminal(first.id)
+    await expect(harness.createRun({ ...modelInput, context: { changed: true } })).rejects.toMatchObject({
+      code: 'IDEMPOTENCY_KEY_REUSED',
+      details: { scope: 'agentRun' }
+    })
+    await expect(
+      harness.createRun({
+        ...modelInput,
+        provider: { connectionId: 'conn_2', modelId: 'm' }
+      })
+    ).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' })
+    await expect(harness.createRun({ ...modelInput, definitionId: 'test.workflow' })).rejects.toMatchObject({
+      code: 'IDEMPOTENCY_KEY_REUSED'
+    })
+  })
+
+  it('returns the winning run when a concurrent create loses the unique constraint', async () => {
+    const { store, runs } = memoryStore()
+    const existing = runRecord({
+      id: 'arun_race',
+      status: 'queued',
+      definitionId: modelInput.definitionId,
+      definitionVersion: modelInput.definitionVersion,
+      scope: modelInput.scope,
+      inputHash: hashCanonical({
+        definitionId: modelInput.definitionId,
+        definitionVersion: modelInput.definitionVersion,
+        scope: modelInput.scope,
+        context: modelInput.context
+      }),
+      context: modelInput.context,
+      provider: modelInput.provider,
+      createdAt: 0
+    })
+    runs.set(existing.id, existing)
+    let lookups = 0
+    const racingStore: AgentRunStore = {
+      ...store,
+      async findByIdempotencyKey() {
+        lookups += 1
+        return lookups === 1 ? null : existing
+      },
+      async createRun() {
+        throw new Error('UNIQUE constraint failed: agent_runs.idempotency_key')
+      }
+    }
+    const sink: EventSink = {
+      async appendDurable(event) {
+        await store.appendEvent(event)
+      },
+      appendLive() {},
+      publishStatus() {}
+    }
+    const harness = createAgentHarness(deps({ runStore: racingStore, eventSink: sink }))
+    const run = await harness.createRun(modelInput)
+    expect(run.id).toBe(existing.id)
+    expect(lookups).toBe(2)
+    expect((await harness.getRun(run.id))?.status).toBe('queued')
+  })
+
   it('rejects unknown definitions', async () => {
     const harness = createAgentHarness(deps())
     await expect(harness.createRun({ ...modelInput, definitionId: 'nope' })).rejects.toMatchObject({
@@ -563,6 +626,47 @@ describe('loop scheduling and internal failures', () => {
     const seqs = (events.get(run.id) ?? []).map((event) => event.seq)
     expect(seqs).toEqual([...new Set(seqs)])
     expect(seqs).toEqual([...seqs].sort((left, right) => left - right))
+  })
+
+  it('resumes an active run without rechecking its base', async () => {
+    let consulted = 0
+    let calls = 0
+    let release: () => void = () => undefined
+    const blockingGateway = {
+      async chat() {
+        calls += 1
+        await new Promise<void>((resolve) => {
+          release = resolve
+        })
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, events } = harnessWith({
+      providerGateways: blockingGateway,
+      baseVerifier: {
+        async verify() {
+          consulted += 1
+          return ['draft']
+        }
+      }
+    })
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'k-active-resume' })
+    await waitFor(() => calls > 0)
+    const resumed = await harness.resume(run.id)
+    expect(resumed.id).toBe(run.id)
+    expect(resumed.status).toBe('running')
+    expect(resumed.errorCode).toBeNull()
+    expect(consulted).toBe(0)
+    const durable = events.get(run.id) ?? []
+    expect(
+      durable.some(
+        (event) =>
+          event.kind === 'error' && (event.payload as { code?: string }).code === 'AGENT_RESUME_BASE_CHANGED'
+      )
+    ).toBe(false)
+    release()
+    expect((await harness.awaitTerminal(run.id)).status).toBe('completed')
+    await harness.close()
   })
 
   it('settles a queued run as failed when the loop cannot start', async () => {
@@ -1198,13 +1302,8 @@ describe('run streaming and resume verification', () => {
     expect(resumed.errorCode).toBeNull()
   })
 
-  it('fails resume when checkpoint base hashes no longer match', async () => {
-    const { harness, events } = harnessWith({
-      definitions: [askDefinition],
-      providerGateways: askGatewayOf({
-        questions: [{ id: 'q1', prompt: '继续？', type: 'confirm' }],
-        timeoutMs: 600_000
-      }),
+  it('fails resume from a persisted checkpoint when the base hashes no longer match', async () => {
+    const { harness, runs, store, events } = harnessWith({
       baseVerifier: {
         async verify() {
           return ['draft']
@@ -1213,16 +1312,32 @@ describe('run streaming and resume verification', () => {
     })
     try {
       const baseHashes = { draft: 'd'.repeat(64) }
-      const run = await harness.createRun({
-        ...modelInput,
-        definitionId: 'test.ask',
-        baseHashes,
-        idempotencyKey: 'k-resume-base'
+      const run = runRecord({
+        id: 'arun_resume_base',
+        status: 'waiting_user',
+        provider: { connectionId: 'conn_1', modelId: 'm' },
+        baseHashes
       })
-      expect(run.baseHashes).toEqual(baseHashes)
-      await waitForStatus(harness, run.id, 'waiting_user')
-      const checkpoint = (events.get(run.id) ?? []).find((event) => event.kind === 'checkpoint')
-      expect(checkpoint?.payload).toMatchObject({ baseHashes })
+      runs.set(run.id, run)
+      await store.appendEvent({
+        schemaVersion: 'agent-chunk/1',
+        eventId: 'evt_checkpoint_base',
+        runId: run.id,
+        parentRunId: null,
+        seq: 1,
+        emittedAt: 1000,
+        kind: 'checkpoint',
+        payload: {
+          kind: 'checkpoint',
+          checkpointId: 'cp_base',
+          stepIndex: 1,
+          lastSeq: 0,
+          lastHash: null,
+          projection: null,
+          baseHashes
+        },
+        eventHash: hashCanonical(baseHashes)
+      })
 
       const resumed = await harness.resume(run.id)
       expect(resumed.status).toBe('failed')

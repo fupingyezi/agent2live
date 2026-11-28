@@ -137,20 +137,32 @@ function parseSnapshotRef(value: unknown): SnapshotRef | null {
   throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SNAPSHOT_REF_INVALID' })
 }
 
-/** 旧行直接存业务输入；识别不到包装时按原输入读取，base hash 视为空、快照视为内联。 */
+/**
+ * 只有包装结构是合法行：agent_runs 自首版迁移起就写入 input/baseHashes/snapshotRef，
+ * 缺字段或类型不符说明行被改写，不能退回成一份来历不明的内联输入。
+ */
 function parseRunContext(json: string): StoredRunContext {
-  const parsed: unknown = JSON.parse(json) as unknown
-  if (typeof parsed === 'object' && parsed !== null && 'input' in parsed && 'baseHashes' in parsed) {
-    const candidate = parsed as { input: unknown; baseHashes: unknown; snapshotRef?: unknown }
-    if (isHashRecord(candidate.baseHashes)) {
-      return {
-        input: candidate.input,
-        baseHashes: candidate.baseHashes,
-        snapshotRef: parseSnapshotRef(candidate.snapshotRef)
-      }
-    }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(json) as unknown
+  } catch {
+    throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'CONTEXT_JSON_INVALID' })
   }
-  return { input: parsed, baseHashes: {}, snapshotRef: null }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'CONTEXT_JSON_INVALID' })
+  }
+  if (!('input' in parsed) || !('baseHashes' in parsed)) {
+    throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'CONTEXT_JSON_INVALID' })
+  }
+  const candidate = parsed as { input: unknown; baseHashes: unknown; snapshotRef?: unknown }
+  if (!isHashRecord(candidate.baseHashes)) {
+    throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'CONTEXT_JSON_INVALID' })
+  }
+  return {
+    input: candidate.input,
+    baseHashes: candidate.baseHashes,
+    snapshotRef: parseSnapshotRef(candidate.snapshotRef)
+  }
 }
 
 function toRunRecord(row: RunRow): AgentRunRecord {

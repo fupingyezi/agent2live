@@ -757,9 +757,34 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
   }
 
+  /** 幂等键只能复现同一份请求：输入 hash 与 Provider 选择任一不同都说明键被复用。 */
+  function assertSameRequest(
+    existing: AgentRunRecord,
+    inputHash: string,
+    provider: { connectionId: string; modelId: string } | null
+  ): void {
+    const sameProvider =
+      existing.provider === null || provider === null
+        ? existing.provider === provider
+        : existing.provider.connectionId === provider.connectionId &&
+          existing.provider.modelId === provider.modelId
+    if (existing.inputHash !== inputHash || !sameProvider) {
+      throw new AgentRuntimeError('IDEMPOTENCY_KEY_REUSED', { scope: 'agentRun' })
+    }
+  }
+
   async function createRun(request: CreateRunInput): Promise<AgentRunRecord> {
+    const inputHash = hashCanonical({
+      definitionId: request.definitionId,
+      definitionVersion: request.definitionVersion,
+      scope: request.scope,
+      context: request.context
+    })
     const existing = await deps.runStore.findByIdempotencyKey(request.idempotencyKey)
-    if (existing) return existing
+    if (existing) {
+      assertSameRequest(existing, inputHash, request.provider)
+      return existing
+    }
     const definition = findDefinition(request.definitionId, request.definitionVersion)
     if (!definition) {
       throw new AgentRuntimeError('AGENT_DEFINITION_NOT_FOUND', {
@@ -779,29 +804,32 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         reason: 'TOOL_WORKFLOW_PROVIDER_NOT_ALLOWED'
       })
     }
-    const inputHash = hashCanonical({
-      definitionId: request.definitionId,
-      definitionVersion: request.definitionVersion,
-      scope: request.scope,
-      context: request.context
-    })
     const runId = deps.ids.next('agentRun')
     const snapshot = await resolveRunSnapshot(deps, runId, request)
-    const run = await deps.runStore.createRun({
-      id: runId,
-      sessionId: deps.ids.next('agentSession'),
-      parentRunId: null,
-      definitionId: request.definitionId,
-      definitionVersion: request.definitionVersion,
-      scope: request.scope,
-      inputHash,
-      context: request.context,
-      baseHashes: snapshot.baseHashes,
-      snapshotRef: snapshot.snapshotRef,
-      provider: request.provider,
-      idempotencyKey: request.idempotencyKey,
-      createdAt: deps.clock.now()
-    })
+    let run: AgentRunRecord
+    try {
+      run = await deps.runStore.createRun({
+        id: runId,
+        sessionId: deps.ids.next('agentSession'),
+        parentRunId: null,
+        definitionId: request.definitionId,
+        definitionVersion: request.definitionVersion,
+        scope: request.scope,
+        inputHash,
+        context: request.context,
+        baseHashes: snapshot.baseHashes,
+        snapshotRef: snapshot.snapshotRef,
+        provider: request.provider,
+        idempotencyKey: request.idempotencyKey,
+        createdAt: deps.clock.now()
+      })
+    } catch (error) {
+      // 并发创建可能输在唯一约束上：胜者已写入同一个键时按幂等语义返回它。
+      const winner = await deps.runStore.findByIdempotencyKey(request.idempotencyKey)
+      if (!winner) throw error
+      assertSameRequest(winner, inputHash, request.provider)
+      return winner
+    }
     scheduleLoop(run)
     return run
   }
@@ -835,6 +863,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   async function performResume(runId: string): Promise<AgentRunRecord> {
     const run = await requireRun(runId)
     if (isTerminalRunStatus(run.status)) return run
+    // 活跃 loop 拥有该 run：恢复请求不能在中途重验基底，否则会把正在推进的运行判死。
+    if (controllers.has(runId)) return requireRun(runId)
     if (!(await verifyResumeBase(run))) return requireRun(runId)
     // 等待态没有可继续推进的步骤：问答与审批都需要外部输入，重启它们会重复副作用。
     if (
