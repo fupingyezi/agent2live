@@ -69,6 +69,10 @@ function storedState(raw: string): PromptSpecV2 {
 /** run 终态收敛到反推既有错误码；Provider 的稳定错误码原样透传。 */
 function agentFailure(record: AgentRunRecord, payload: PromptReversePayload): AppError {
   const code = record.errorCode ?? 'SYS_INTERNAL'
+  if (code === 'PROVIDER_CAPABILITY_UNSUPPORTED') {
+    // 该错误码的 details 强制要求 capability；网关只处理 chat。
+    return new AppError(code, { capability: 'chat' })
+  }
   if (code.startsWith('PROVIDER_')) return new AppError(code, {})
   switch (code) {
     case 'AGENT_PROVIDER_FAILED':

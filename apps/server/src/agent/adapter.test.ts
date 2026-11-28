@@ -7,6 +7,7 @@ import { sha256Hex, type ProviderModelSelection } from '@agent2live/contracts'
 import type { ProviderChatInput } from '@agent2live/agent-runtime'
 import { ProviderError, type ChatProvider, type ChatRequest } from '@agent2live/providers'
 import type { AssetService } from '../services/assets'
+import { AppError } from '../errors'
 import { openDatabase } from '../db/client'
 import { migrate } from '../db/migrate'
 import type { ProviderConnectionService } from '../services/provider-connections'
@@ -198,6 +199,27 @@ describe('createServerProviderGateway', () => {
     await gateway.chat({ ...baseRequest(), definitionId: 'prompt.reverse' })
 
     expect(log.starts[0]?.purpose).toBe('prompt.reverse')
+  })
+
+  it('preserves provider resolution error codes', async () => {
+    const { service, log } = fakeInvocations()
+    const connections = {
+      resolveModel() {
+        throw new AppError('PROVIDER_NOT_CONFIGURED', {})
+      }
+    } as unknown as ProviderConnectionService
+    const gateway = createServerProviderGateway({
+      registry: {} as unknown as ProviderRegistry,
+      connections,
+      invocations: service,
+      clock: { now: () => 7000 }
+    })
+
+    await expect(gateway.chat(baseRequest())).rejects.toMatchObject({
+      name: 'AgentRuntimeError',
+      code: 'PROVIDER_NOT_CONFIGURED'
+    })
+    expect(log.starts).toHaveLength(0)
   })
 
   it('preserves provider error codes across the harness boundary', async () => {

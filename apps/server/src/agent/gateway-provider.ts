@@ -8,10 +8,12 @@ import {
   type ProviderChatResult
 } from '@agent2live/agent-runtime'
 import { ProviderError, type ChatMessage, type ChatToolSpec } from '@agent2live/providers'
+import { AppError } from '../errors'
 import type { ProviderConnectionService } from '../services/provider-connections'
 import type { ProviderInvocationService } from '../services/provider-invocations'
 import { providerFailureDetail } from '../services/provider-diagnostics'
 import type { ProviderRegistry } from '../services/provider-registry'
+import { PROMPT_REVERSE_DEFINITION_ID } from './definitions/prompt-reverse'
 
 function toChatMessage(message: ProviderChatInput['messages'][number]): ChatMessage {
   if (message.role === 'tool') {
@@ -52,34 +54,37 @@ export function createServerProviderGateway(input: {
   return {
     async chat(request: ProviderChatInput): Promise<ProviderChatResult> {
       const requireVision = request.messages.some((message) => (message.images?.length ?? 0) > 0)
-      const selection = input.connections.resolveModel(request.connectionId, 'chat', request.modelId, {
-        requireVision
-      })
-      const provider = await input.registry.chat(selection.providerConnectionId, selection)
       const messages = request.messages.map(toChatMessage)
       const tools: ChatToolSpec[] = request.tools.map((tool) => ({
         type: 'function',
         function: { name: tool.name, description: tool.description, parameters: tool.parametersJson }
       }))
       const startedAt = input.clock.now()
-      const invocationId = input.invocations.start({
-        connectionId: request.connectionId,
-        // 归集表只接受既有业务用途；已知 definition 归入其业务用途，其余按通用聊天记录。
-        purpose: request.definitionId === 'prompt.reverse' ? 'prompt.reverse' : 'prompt.suggestion',
-        requestHash: hashCanonical({
-          runId: request.runId,
-          stepIndex: request.stepIndex,
-          connectionId: request.connectionId,
-          modelId: request.modelId,
-          messages: serializableMessages(request.messages),
-          tools: request.tools,
-          maxTokens: request.maxTokens,
-          responseFormat: request.responseFormat
-        }),
-        model: request.modelId
-      })
-      input.onInvocation?.({ runId: request.runId, invocationId })
+      // 模型解析也可能失败，且发生在归集行创建之前；解析与调用共用同一条错误映射。
+      let invocationId: string | null = null
       try {
+        const selection = input.connections.resolveModel(request.connectionId, 'chat', request.modelId, {
+          requireVision
+        })
+        const provider = await input.registry.chat(selection.providerConnectionId, selection)
+        invocationId = input.invocations.start({
+          connectionId: request.connectionId,
+          // 归集表只接受既有业务用途；已知 definition 归入其业务用途，其余按通用聊天记录。
+          purpose:
+            request.definitionId === PROMPT_REVERSE_DEFINITION_ID ? 'prompt.reverse' : 'prompt.suggestion',
+          requestHash: hashCanonical({
+            runId: request.runId,
+            stepIndex: request.stepIndex,
+            connectionId: request.connectionId,
+            modelId: request.modelId,
+            messages: serializableMessages(request.messages),
+            tools: request.tools,
+            maxTokens: request.maxTokens,
+            responseFormat: request.responseFormat
+          }),
+          model: request.modelId
+        })
+        input.onInvocation?.({ runId: request.runId, invocationId })
         const result = await provider.generate(
           {
             messages,
@@ -111,14 +116,16 @@ export function createServerProviderGateway(input: {
           providerRequestId: result.providerRequestId
         }
       } catch (error) {
-        input.invocations.fail(
-          invocationId,
-          (error as { code?: string }).code ?? 'SYS_INTERNAL',
-          input.clock.now() - startedAt,
-          providerFailureDetail(error)
-        )
-        // Provider 的稳定错误码必须穿过循环到达业务层；普通异常仍由循环收敛为 AGENT_PROVIDER_FAILED。
-        if (error instanceof ProviderError) {
+        if (invocationId) {
+          input.invocations.fail(
+            invocationId,
+            (error as { code?: string }).code ?? 'SYS_INTERNAL',
+            input.clock.now() - startedAt,
+            providerFailureDetail(error)
+          )
+        }
+        // 稳定的业务/Provider 错误码必须穿过循环到达业务层；普通异常仍收敛为 AGENT_PROVIDER_FAILED。
+        if (error instanceof ProviderError || error instanceof AppError) {
           throw new AgentRuntimeError(error.code, { runId: request.runId })
         }
         throw error

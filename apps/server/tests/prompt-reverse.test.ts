@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { getErrorDefinition } from '@agent2live/contracts'
 import { createMockChatProvider, ProviderError } from '@agent2live/providers'
+import { AppError } from '../src/errors'
 import { createPromptReverseJob } from '../src/jobs/prompt-reverse'
 import { createTestApp } from './helpers/app'
 import { multipartPayload, postMetadataOnlyInput, seedProject, specWithAsset } from './helpers/seed-prompt'
@@ -199,6 +200,27 @@ describe('prompt reverse', () => {
 
       expect(job.json()).toMatchObject({ status: 'failed', errorCode: 'PROVIDER_AUTH_FAILED' })
       expect(getErrorDefinition('PROVIDER_AUTH_FAILED').httpStatus).toBe(401)
+      expect(job.json<{ errorCode: string }>().errorCode).not.toBe('PROVIDER_UNAVAILABLE')
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('surfaces provider resolution failures without downgrading the code', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { project } = await prepareDraft(ctx)
+      const connection = await createMockChat(ctx)
+      const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-resolve-0001')
+      const jobId = created.json<{ jobId: string }>().jobId
+      vi.spyOn(ctx.services.providerConnections, 'resolveModel').mockImplementation(() => {
+        throw new AppError('PROVIDER_NOT_CONFIGURED', {})
+      })
+
+      await ctx.services.jobs.tick()
+      const job = await ctx.app.inject({ method: 'GET', url: `/api/v1/jobs/${jobId}`, headers: ctx.auth })
+
+      expect(job.json()).toMatchObject({ status: 'failed', errorCode: 'PROVIDER_NOT_CONFIGURED' })
       expect(job.json<{ errorCode: string }>().errorCode).not.toBe('PROVIDER_UNAVAILABLE')
     } finally {
       await ctx.close()
