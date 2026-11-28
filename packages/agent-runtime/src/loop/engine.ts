@@ -189,6 +189,24 @@ async function denyAfterApproval(
 }
 
 /**
+ * 审批返回时 run 已经中断：证明不再驱动执行，调用按取消收敛并留下可对账的终态。
+ * 返回 cancelled 让宿主把 run 收敛为取消，而不是把中断误报成工具失败。
+ */
+async function cancelAfterApproval(
+  input: LoopInput,
+  call: ProviderToolCall,
+  recordId: string
+): Promise<InvocationAuthorization> {
+  const result = denial('AGENT_RUN_CANCELLED')
+  await input.invocations.mark(recordId, 'denied', {
+    errorCode: result.code,
+    finishedAt: input.clock.now()
+  })
+  await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
+  return { kind: 'cancelled' }
+}
+
+/**
  * 绑定只能由宿主解析：解析抛错按 null 交给策略统一拒绝，
  * 循环里不维护第二套越权判断，工具实现也无法用口头声明影响结果。
  */
@@ -213,19 +231,15 @@ function policyToolOf(prepared: PreparedToolCall): PolicyContext['tool'] {
   }
 }
 
-/** 审批等待可能跨越宿主状态变化：执行前重解析绑定并重跑同一策略，绑定额外供 proof 校验。 */
-async function evaluatePolicy(
-  input: LoopInput,
-  prepared: PreparedToolCall
-): Promise<{ decision: PolicyDecision; binding: ScopeBinding | null }> {
+/** 审批等待可能跨越宿主状态变化：执行前重解析绑定并重跑同一策略，绑定不离开判定边界。 */
+async function evaluatePolicy(input: LoopInput, prepared: PreparedToolCall): Promise<PolicyDecision> {
   const binding = await resolveBindingOf(input, prepared)
-  const decision = input.policy.decide({
+  return input.policy.decide({
     run: { id: input.runId, scope: input.scope, baseHashes: input.baseHashes },
     tool: policyToolOf(prepared),
     binding,
     definition: input.definition
   })
-  return { decision, binding }
 }
 
 /**
@@ -262,7 +276,7 @@ async function authorizeInvocation(
   call: ProviderToolCall,
   prepared: PreparedToolCall
 ): Promise<InvocationAuthorization> {
-  const { decision } = await evaluatePolicy(input, prepared)
+  const decision = await evaluatePolicy(input, prepared)
   await input.emitter.emit({
     kind: 'tool.call.decided',
     callId: call.id,
@@ -320,11 +334,19 @@ async function authorizeInvocation(
       throw error
     }
     if (approval.decision === 'denied') return denyAfterApproval(input, call, recordId)
-    // 审批等待期间宿主可能已把资源移出 scope 或改写基底；批准只覆盖挂起本身，
-    // 不能覆盖重验出的 deny，否则批准会变成绕过作用域的后门。proof 此时保持未消费。
+    // 批准只覆盖挂起本身：中断在批准之后到达时不能再消费证明或执行副作用。
+    if (cancelled(input.signal)) return cancelAfterApproval(input, call, recordId)
+    // 审批等待期间宿主可能已把资源移出 scope 或改写基底；批准不能覆盖重验出的 deny，
+    // 否则批准会变成绕过作用域的后门。重验拒绝同样落 decided 事件，审计按规则归因。
     const fresh = await evaluatePolicy(input, prepared)
-    if (fresh.decision.outcome === 'deny') {
-      const result = denial(fresh.decision.code)
+    if (fresh.outcome === 'deny') {
+      await input.emitter.emit({
+        kind: 'tool.call.decided',
+        callId: call.id,
+        outcome: fresh.outcome,
+        rule: fresh.rule
+      })
+      const result = denial(fresh.code)
       await input.invocations.mark(recordId, 'denied', {
         errorCode: result.code,
         finishedAt: input.clock.now()
@@ -341,6 +363,8 @@ async function authorizeInvocation(
       if (proofFailure) return proofFailure
     }
   }
+  // 执行前的最后一道检查：中断已在批准或证明消费之后到达时，不把调用推进到 started。
+  if (cancelled(input.signal)) return cancelAfterApproval(input, call, recordId)
   await input.invocations.mark(recordId, 'started')
   return { kind: 'ready', recordId }
 }

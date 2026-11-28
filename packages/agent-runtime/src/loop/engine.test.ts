@@ -914,10 +914,12 @@ describe('runLoop', () => {
     expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
       result: { ok: false, code: 'TOOL_BASE_MISMATCH', detail: null }
     })
-    expect(durable.find((event) => event.kind === 'tool.call.decided')?.payload).toMatchObject({
-      outcome: 'require_approval',
-      rule: 'APPROVAL_ALWAYS'
-    })
+    expect(
+      durable.filter((event) => event.kind === 'tool.call.decided').map((event) => event.payload)
+    ).toMatchObject([
+      { outcome: 'require_approval', rule: 'APPROVAL_ALWAYS' },
+      { outcome: 'deny', rule: 'SCOPE_BASE_MISMATCH' }
+    ])
   })
 
   it('consumes the server proof after re-validation before executing', async () => {
@@ -1230,6 +1232,162 @@ describe('runLoop', () => {
     expect(marks.map(({ status }) => status)).toEqual(['pending_approval', 'denied'])
     expect(marks[1]?.patch).toMatchObject({ errorCode: 'TOOL_BASE_MISMATCH' })
     expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
+    expect(
+      durable.filter((event) => event.kind === 'tool.call.decided').map((event) => event.payload)
+    ).toMatchObject([
+      { outcome: 'require_approval', rule: 'PROOF_REQUIRED' },
+      { outcome: 'deny', rule: 'SCOPE_BASE_MISMATCH' }
+    ])
+  })
+
+  it('cancels after approval and before revalidation without executing', async () => {
+    const controller = new AbortController()
+    const marks: Array<{
+      id: string
+      status: string
+      patch: { outputHash?: string | null; errorCode?: string | null; finishedAt?: number } | undefined
+    }> = []
+    const recorder: ToolInvocationRecorder = {
+      async begin() {
+        return 'atin_gated'
+      },
+      async mark(id, status, patch) {
+        marks.push({ id, status, patch })
+      },
+      async recordDenied() {}
+    }
+    let executions = 0
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.gated',
+          version: '1.0.0',
+          description: '需要审批',
+          inputSchema: z.object({}),
+          outputSchema: z.object({ value: z.number() }),
+          sideEffect: 'workspace-write',
+          approval: 'always',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          executions += 1
+          return { value: 1 }
+        }
+      )
+    )
+    const gate: ApprovalGate = {
+      async request() {
+        // 批准返回前中断：run 不能再进入重验、证明消费或执行。
+        controller.abort()
+        return { decision: 'approved', proofId: null }
+      }
+    }
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.gated', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.gated'] }),
+      invocations: recorder,
+      approvalGate: gate,
+      signal: controller.signal
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome).toEqual({ status: 'cancelled' })
+    expect(executions).toBe(0)
+    expect(marks.map(({ id, status }) => ({ id, status }))).toEqual([
+      { id: 'atin_gated', status: 'pending_approval' },
+      { id: 'atin_gated', status: 'denied' }
+    ])
+    expect(marks[1]?.patch).toMatchObject({
+      errorCode: 'AGENT_RUN_CANCELLED',
+      finishedAt: 1000
+    })
+    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
+    expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
+      result: { ok: false, code: 'AGENT_RUN_CANCELLED', detail: null }
+    })
+  })
+
+  it('cancels after proof consumption and before start without executing', async () => {
+    const controller = new AbortController()
+    const marks: Array<{
+      id: string
+      status: string
+      patch: { outputHash?: string | null; errorCode?: string | null; finishedAt?: number } | undefined
+    }> = []
+    const recorder: ToolInvocationRecorder = {
+      async begin() {
+        return 'atin_proof'
+      },
+      async mark(id, status, patch) {
+        marks.push({ id, status, patch })
+      },
+      async recordDenied() {}
+    }
+    let executions = 0
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.proof',
+          version: '1.0.0',
+          description: '需要一次性证明',
+          inputSchema: z.object({}),
+          outputSchema: z.object({ value: z.number() }),
+          sideEffect: 'workspace-write',
+          approval: 'never',
+          proof: 'required',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          executions += 1
+          return { value: 1 }
+        }
+      )
+    )
+    const gate: ApprovalGate = {
+      async request() {
+        return { decision: 'approved', proofId: 'aprf_1' }
+      },
+      async consumeProof() {
+        controller.abort()
+      }
+    }
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.proof', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.proof'] }),
+      invocations: recorder,
+      approvalGate: gate,
+      signal: controller.signal
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome).toEqual({ status: 'cancelled' })
+    expect(executions).toBe(0)
+    expect(marks.map(({ status }) => status)).toEqual(['pending_approval', 'denied'])
+    expect(marks[1]?.patch).toMatchObject({ errorCode: 'AGENT_RUN_CANCELLED' })
+    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
+    expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
+      result: { ok: false, code: 'AGENT_RUN_CANCELLED', detail: null }
+    })
   })
 
   it('marks the invocation denied when the approval gate fails', async () => {

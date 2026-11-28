@@ -50,6 +50,7 @@ interface E2ERuntime {
   executions(): number
   bindingChecks(): number
   setBindingBase(hash: string): void
+  setBindingRoot(kind: string, id: string): void
 }
 
 /** 绑定解析出的基底由测试可变量提供，初始与 run 的 baseHashes 一致，等待审批后可改写。 */
@@ -60,13 +61,14 @@ function setup(): E2ERuntime {
   let executions = 0
   let bindingChecks = 0
   let bindingBase = BASE_HASH
+  let bindingRoot = { kind: 'testProject', id: 'project-1' }
   const scope: ToolScope = {
     kinds: ['testProject'],
     requiresBase: true,
     async resolveBinding() {
       bindingChecks += 1
       return {
-        rootScope: { kind: 'testProject', id: 'project-1' },
+        rootScope: { ...bindingRoot },
         resource: { kind: 'layer', id: 'layer-1', baseHash: bindingBase }
       }
     }
@@ -139,6 +141,9 @@ function setup(): E2ERuntime {
     bindingChecks: () => bindingChecks,
     setBindingBase: (hash) => {
       bindingBase = hash
+    },
+    setBindingRoot: (kind, id) => {
+      bindingRoot = { kind, id }
     }
   }
 }
@@ -246,12 +251,17 @@ describe('policy and approval end to end', () => {
         finished_at: expect.any(Number)
       }
     ])
-    const decidedEvents = (await runtime.store.readEvents(run.id, 0)).filter(
-      (event) => event.kind === 'tool.call.decided'
-    )
+    const events = await runtime.store.readEvents(run.id, 0)
+    const decidedEvents = events.filter((event) => event.kind === 'tool.call.decided')
     expect(decidedEvents).toMatchObject([
       { payload: { kind: 'tool.call.decided', outcome: 'require_approval', rule: 'PROOF_REQUIRED' } }
     ])
+    // 持久事件是 SSE 的唯一数据源：完整事件列表不得携带 proof 或审批绑定的 hash。
+    const serializedEvents = JSON.stringify(events)
+    expect(serializedEvents).not.toContain(decided.proofId!)
+    expect(serializedEvents).not.toContain('proofId')
+    expect(serializedEvents).not.toContain('stateHash')
+    expect(serializedEvents).not.toContain('contentHash')
 
     await expect(
       runtime.store.consumeApprovalProof(decided.proofId!, {
@@ -300,7 +310,7 @@ describe('policy and approval end to end', () => {
     expect(runtime.bindingChecks()).toBe(0)
     expect(runtime.executions()).toBe(0)
     const events = await runtime.store.readEvents(run.id, 0)
-    // 每次策略判定都会落一条 decided 事件，没有该事件即没有发生决策。
+    // 审批前的策略判定总会落 decided 事件；本用例在输入校验即失败，因此没有决策事件。
     expect(events.filter((event) => event.kind === 'tool.call.decided')).toHaveLength(0)
     expect(events.filter((event) => event.kind === 'tool.call.started')).toHaveLength(0)
     expect(events.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
@@ -395,6 +405,53 @@ describe('policy and approval end to end', () => {
     expect(events.some((event) => event.kind === 'tool.call.started')).toBe(false)
     expect(events.filter((event) => event.kind === 'tool.result').at(-1)?.payload).toMatchObject({
       result: { ok: false, code: 'TOOL_BASE_MISMATCH' }
+    })
+    // 审批后的新鲜重验拒绝补发 decided 事件，规则 id 与拒绝原因一起进入审计。
+    expect(
+      events.filter((event) => event.kind === 'tool.call.decided').map((event) => event.payload)
+    ).toMatchObject([
+      { outcome: 'require_approval', rule: 'PROOF_REQUIRED' },
+      { outcome: 'deny', rule: 'SCOPE_BASE_MISMATCH' }
+    ])
+  })
+
+  it('denies when the root scope drifts after approval and leaves the proof unconsumed', async () => {
+    const runtime = setup()
+    const run = await createRun(runtime, { idempotencyKey: 'k-scope-changed' })
+    const approval = await pendingApproval(runtime, run.id)
+
+    runtime.setBindingRoot('testProject', 'project-2')
+    const decided = await runtime.harness.decideApproval(approval.id, 'approved')
+    expect(decided.proofId).toMatch(/^aprf_/)
+    const settled = await runtime.harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('TOOL_SCOPE_DENIED')
+    expect(runtime.bindingChecks()).toBe(2)
+    expect(runtime.executions()).toBe(0)
+    expect(await runtime.store.getApproval(approval.id)).toMatchObject({ status: 'approved' })
+    expect(await runtime.store.findApprovalProof(decided.proofId!)).toMatchObject({
+      status: 'minted',
+      consumedAt: null
+    })
+    expect(invocationRows(runtime, run.id)).toMatchObject([
+      {
+        call_id: 'wf_1',
+        status: 'denied',
+        policy_rule: 'PROOF_REQUIRED',
+        error_code: 'TOOL_SCOPE_DENIED',
+        finished_at: expect.any(Number)
+      }
+    ])
+    const events = await runtime.store.readEvents(run.id, 0)
+    expect(events.some((event) => event.kind === 'tool.call.started')).toBe(false)
+    expect(
+      events.filter((event) => event.kind === 'tool.call.decided').map((event) => event.payload)
+    ).toMatchObject([
+      { outcome: 'require_approval', rule: 'PROOF_REQUIRED' },
+      { outcome: 'deny', rule: 'SCOPE_KIND' }
+    ])
+    expect(events.filter((event) => event.kind === 'tool.result').at(-1)?.payload).toMatchObject({
+      result: { ok: false, code: 'TOOL_SCOPE_DENIED' }
     })
   })
 })
