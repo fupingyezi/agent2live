@@ -59,6 +59,8 @@ async function main() {
     join(runRoot, 'evidence', 'result.json'),
     JSON.stringify({ outputs, notes, metrics: { heapUsedBytes: process.memoryUsage().heapUsed } }, null, 2)
   )
+  // 脚本可能遗留 timer 或打开的 handle；成功后立即退出，避免进程拖到超时或稍后覆盖证据。
+  process.exit(0)
 }
 
 main().catch((error) => {
