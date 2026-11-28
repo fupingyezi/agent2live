@@ -2,10 +2,12 @@ import { hashCanonical } from '@agent2live/contracts'
 import { AgentRuntimeError } from '../contracts'
 import {
   toolInternalsOf,
+  type ToolApproval,
   type ToolContext,
   type ToolExecute,
   type ToolHandle,
   type ToolHook,
+  type ToolSideEffect,
   type ToolSpecification
 } from './definition'
 
@@ -23,6 +25,8 @@ export interface PrepareInput {
 export interface PreparedToolCall {
   readonly toolId: string
   readonly toolVersion: string
+  readonly sideEffect: ToolSideEffect
+  readonly approval: ToolApproval
   readonly parsedInput: unknown
   readonly inputHash: string
   readonly schemaHash: string
@@ -111,6 +115,8 @@ export function createToolRegistry(): ToolRegistry {
       const call: PreparedToolCall = Object.freeze({
         toolId: tool.spec.id,
         toolVersion: tool.spec.version,
+        sideEffect: tool.spec.sideEffect,
+        approval: tool.spec.approval,
         parsedInput: validated.data,
         inputHash,
         schemaHash: hashCanonical({

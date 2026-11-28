@@ -824,7 +824,7 @@ describe('runtime interaction', () => {
 
   it('cancels a run that is waiting for approval', async () => {
     let executions = 0
-    const { harness } = harnessWith({
+    const { harness, approvals, invocations } = harnessWith({
       definitions: [approvalDefinition],
       providerGateways: approvalGatewayOf(),
       toolGateway: { list: () => [alwaysTool(() => (executions += 1))] }
@@ -839,6 +839,10 @@ describe('runtime interaction', () => {
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('cancelled')
     expect(executions).toBe(0)
+    expect(approvals.map((approval) => approval.status)).toEqual(['denied'])
+    expect(invocations.filter((record) => record.callId === 'call_always')).toMatchObject([
+      { status: 'denied', errorCode: 'AGENT_RUN_CANCELLED', finishedAt: 1000 }
+    ])
   })
 
   it('rejects decisions for approvals that are not pending', async () => {

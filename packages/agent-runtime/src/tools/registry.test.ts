@@ -83,6 +83,8 @@ describe('ToolRegistry', () => {
     })
     expect(prepared.ok).toBe(true)
     if (prepared.ok) {
+      expect(prepared.call.sideEffect).toBe('none')
+      expect(prepared.call.approval).toBe('never')
       expect(prepared.call.parsedInput).toEqual({ text: 'hi' })
       expect(prepared.call.inputHash).toMatch(/^[0-9a-f]{64}$/)
       expect(prepared.call.schemaHash).toMatch(/^[0-9a-f]{64}$/)
@@ -111,6 +113,8 @@ describe('ToolRegistry', () => {
     const forged = {
       toolId: 'test.echo',
       toolVersion: '1.0.0',
+      sideEffect: 'none' as const,
+      approval: 'never' as const,
       parsedInput: { text: 'hi' },
       inputHash: 'a'.repeat(64),
       schemaHash: 'b'.repeat(64)

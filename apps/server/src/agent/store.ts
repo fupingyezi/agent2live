@@ -414,7 +414,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     )
   }
 
-  async function resolveApproval(id: string, decision: 'approved' | 'denied'): Promise<void> {
+  async function resolveApproval(id: string, decision: 'approved' | 'denied' | 'expired'): Promise<void> {
     db.prepare('update agent_approvals set status = ?, resolved_at = ? where id = ?').run(
       decision,
       clock.now(),

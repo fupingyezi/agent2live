@@ -46,4 +46,24 @@ describe('default policy engine', () => {
       engine.decide({ runId: 'r', toolId: 't', sideEffect: 'proposal', approval: 'policy', definition })
     ).toEqual({ outcome: 'allow' })
   })
+
+  it('requires approval for policy+external', () => {
+    const engine = createDefaultPolicyEngine()
+    expect(
+      engine.decide({ runId: 'r', toolId: 't', sideEffect: 'external', approval: 'policy', definition })
+    ).toEqual({ outcome: 'require_approval' })
+  })
+
+  it('allows workspace-write when approval is never', () => {
+    const engine = createDefaultPolicyEngine()
+    expect(
+      engine.decide({
+        runId: 'r',
+        toolId: 't',
+        sideEffect: 'workspace-write',
+        approval: 'never',
+        definition
+      })
+    ).toEqual({ outcome: 'allow' })
+  })
 })

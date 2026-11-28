@@ -541,6 +541,71 @@ describe('runLoop', () => {
     expect(requests[0]?.inputHash).toMatch(/^[0-9a-f]{64}$/)
   })
 
+  it('marks the invocation denied when the approval gate fails', async () => {
+    const marks: Array<{
+      id: string
+      status: string
+      patch: { outputHash?: string | null; errorCode?: string | null; finishedAt?: number } | undefined
+    }> = []
+    const recorder: ToolInvocationRecorder = {
+      async begin() {
+        return 'atin_gated'
+      },
+      async mark(id, status, patch) {
+        marks.push({ id, status, patch })
+      },
+      async recordDenied() {}
+    }
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.gated',
+          version: '1.0.0',
+          description: '需要审批',
+          inputSchema: z.object({}),
+          outputSchema: z.object({ value: z.number() }),
+          sideEffect: 'workspace-write',
+          approval: 'always',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => ({ value: 1 })
+      )
+    )
+    const gate: ApprovalGate = {
+      async request() {
+        throw new AgentRuntimeError('AGENT_APPROVAL_STORE_FAILED')
+      }
+    }
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.gated', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      }
+    ])
+    const { input } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.gated'] }),
+      invocations: recorder,
+      approvalGate: gate
+    })
+    await expect(runLoop({ ...(input as unknown as LoopInput), gateway })).rejects.toMatchObject({
+      code: 'AGENT_APPROVAL_STORE_FAILED'
+    })
+    expect(marks.map(({ id, status }) => ({ id, status }))).toEqual([
+      { id: 'atin_gated', status: 'pending_approval' },
+      { id: 'atin_gated', status: 'denied' }
+    ])
+    expect(marks[1]?.patch).toMatchObject({
+      errorCode: 'AGENT_APPROVAL_STORE_FAILED',
+      finishedAt: 1000
+    })
+  })
+
   it('fails when the final output violates the schema', async () => {
     const { gateway } = gatewayOf([
       { text: '{"nope":true}', toolCalls: [], usage: null, providerRequestId: null }

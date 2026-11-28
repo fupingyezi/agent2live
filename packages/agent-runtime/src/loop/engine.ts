@@ -15,7 +15,7 @@ import {
 import type { ChunkEmitter } from '../events/emitter'
 import type { ApprovalGate } from '../interaction/approval'
 import { policyRuleOf } from '../policy/engine'
-import { toolSpecOf, type ToolSpecification } from '../tools/definition'
+import { toolSpecOf } from '../tools/definition'
 import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/registry'
 
 export interface StepInbox {
@@ -141,14 +141,13 @@ async function denyAfterApproval(
 async function authorizeInvocation(
   input: LoopInput,
   call: ProviderToolCall,
-  prepared: PreparedToolCall,
-  spec: ToolSpecification<unknown, unknown>
+  prepared: PreparedToolCall
 ): Promise<InvocationAuthorization> {
   const decision = input.policy.decide({
     runId: input.runId,
     toolId: prepared.toolId,
-    sideEffect: spec.sideEffect,
-    approval: spec.approval,
+    sideEffect: prepared.sideEffect,
+    approval: prepared.approval,
     definition: input.definition
   })
   const rule = policyRuleOf(decision)
@@ -190,7 +189,15 @@ async function authorizeInvocation(
         signal: input.signal
       })
     } catch (error) {
-      if (cancelled(input.signal)) return { kind: 'cancelled' }
+      const cancelledNow = cancelled(input.signal)
+      let code = 'SYS_INTERNAL'
+      if (cancelledNow) code = 'AGENT_RUN_CANCELLED'
+      else if (error instanceof AgentRuntimeError) code = error.code
+      await input.invocations.mark(recordId, 'denied', {
+        errorCode: code,
+        finishedAt: input.clock.now()
+      })
+      if (cancelledNow) return { kind: 'cancelled' }
       throw error
     }
     if (approval === 'denied') return denyAfterApproval(input, call, recordId)
@@ -301,14 +308,7 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
       inputHash: prepared.call.inputHash,
       schemaHash: prepared.call.schemaHash
     })
-    const spec = input.registry.resolve(prepared.call.toolId, prepared.call.toolVersion)
-    if (!spec) {
-      const result = denial('TOOL_NOT_FOUND')
-      await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
-      await input.emitter.emit({ kind: 'error', code: result.code, retryable: false })
-      return { status: 'failed', code: result.code }
-    }
-    const authorization = await authorizeInvocation(input, call, prepared.call, spec)
+    const authorization = await authorizeInvocation(input, call, prepared.call)
     if (authorization.kind === 'cancelled') return { status: 'cancelled' }
     if (authorization.kind === 'denied') {
       await input.emitter.emit({ kind: 'error', code: authorization.result.code, retryable: false })
@@ -490,14 +490,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
           0,
           (input.definition.limits.contextBudgetTokens ?? 32_000) - assembled.estimatedTokens
         )
-        const spec = input.registry.resolve(prepared.call.toolId, prepared.call.toolVersion)
-        if (!spec) {
-          const result = denial('TOOL_NOT_FOUND')
-          await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
-          history.push(toolResultMessage(call, result))
-          continue
-        }
-        const authorization = await authorizeInvocation(input, call, prepared.call, spec)
+        const authorization = await authorizeInvocation(input, call, prepared.call)
         if (authorization.kind === 'cancelled') return { status: 'cancelled' }
         if (authorization.kind === 'denied') {
           history.push(toolResultMessage(call, authorization.result))

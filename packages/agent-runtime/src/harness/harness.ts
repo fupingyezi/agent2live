@@ -52,6 +52,7 @@ export interface HarnessDeps {
   ids: IdGenerator
   media: MediaResolver
   baseVerifier?: AgentBaseVerifier
+  /** 测试注入的审批门：不落持久审批行也不受超时约束，生产路径固定使用存储门。 */
   approvalGate?: ApprovalGate
   eventBus?: AgentEventBus
 }
