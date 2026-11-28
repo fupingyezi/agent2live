@@ -1,0 +1,126 @@
+import { hashCanonical } from '@agent2live/contracts'
+import {
+  AgentRuntimeError,
+  type AgentImagePart,
+  type AgentMessage,
+  type ContextProjection,
+  type ContextSection,
+  type MediaResolver
+} from '../contracts'
+
+export const MEDIA_TOKEN_ESTIMATE = 800
+
+export function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 3)
+}
+
+export interface ContextTruncation {
+  sectionId: string
+  reason: 'sampled_media_dropped'
+  dropped: number
+}
+
+export interface AssembleInput {
+  systemPolicy: string
+  projection: ContextProjection | null
+  snapshot: unknown
+  steers: readonly string[]
+  injected: readonly string[]
+  history: AgentMessage[]
+  budgetTokens: number
+  media: MediaResolver
+}
+
+export interface AssembledContext {
+  messages: AgentMessage[]
+  contextHash: string
+  truncations: ContextTruncation[]
+  estimatedTokens: number
+}
+
+function renderSections(sections: ContextSection[]): string {
+  return sections.map((section) => `## ${section.id}\n${section.text}`).join('\n\n')
+}
+
+export async function assembleContext(input: AssembleInput): Promise<AssembledContext> {
+  const sections = input.projection
+    ? input.projection.project({
+        snapshot: input.snapshot,
+        steers: input.steers,
+        injected: input.injected
+      })
+    : []
+  const parts = [renderSections(sections)]
+  if (input.injected.length > 0) {
+    parts.push(`## 用户补充上下文\n${input.injected.map((text) => `- ${text}`).join('\n')}`)
+  }
+  if (input.steers.length > 0) {
+    parts.push(`## 用户转向指示\n${input.steers.map((text) => `- ${text}`).join('\n')}`)
+  }
+  const userText = parts.filter((part) => part.length > 0).join('\n\n')
+
+  const systemTokens = estimateTokens(input.systemPolicy)
+  const userTokens = estimateTokens(userText)
+  const historyTokens = input.history.reduce(
+    (sum, message) =>
+      sum + estimateTokens(message.text) + (message.images?.length ?? 0) * MEDIA_TOKEN_ESTIMATE,
+    0
+  )
+  const mediaSections = sections.filter((section) => (section.media?.length ?? 0) > 0)
+  let mediaCount = mediaSections.reduce((sum, section) => sum + (section.media?.length ?? 0), 0)
+
+  const total = (): number => systemTokens + userTokens + historyTokens + mediaCount * MEDIA_TOKEN_ESTIMATE
+
+  const truncations: ContextTruncation[] = []
+  const kept = new Map<string, number>()
+  for (const section of mediaSections) kept.set(section.id, section.media?.length ?? 0)
+  for (const section of [...mediaSections].reverse()) {
+    const current = kept.get(section.id) ?? 0
+    let dropped = 0
+    while (total() > input.budgetTokens && current - dropped > 0) {
+      dropped += 1
+      mediaCount -= 1
+    }
+    if (dropped > 0) {
+      kept.set(section.id, current - dropped)
+      truncations.push({ sectionId: section.id, reason: 'sampled_media_dropped', dropped })
+    }
+  }
+  if (total() > input.budgetTokens) {
+    throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED', {
+      required: total(),
+      budget: input.budgetTokens
+    })
+  }
+
+  const images: AgentImagePart[] = []
+  for (const section of mediaSections) {
+    const keep = kept.get(section.id) ?? 0
+    for (const reference of (section.media ?? []).slice(0, keep)) {
+      images.push(await input.media.resolve(reference.assetId))
+    }
+  }
+
+  const userMessage: AgentMessage =
+    images.length > 0 ? { role: 'user', text: userText, images } : { role: 'user', text: userText }
+
+  const contextHash = hashCanonical({
+    system: input.systemPolicy,
+    projection: input.projection ? `${input.projection.id}@${input.projection.version}` : null,
+    sections: sections.map((section) => ({
+      id: section.id,
+      kind: section.kind,
+      text: section.text,
+      media: (section.media ?? []).map((reference) => reference.assetId)
+    })),
+    injected: input.injected,
+    steers: input.steers
+  })
+
+  return {
+    messages: [{ role: 'system', text: input.systemPolicy }, userMessage, ...input.history],
+    contextHash,
+    truncations,
+    estimatedTokens: total()
+  }
+}
