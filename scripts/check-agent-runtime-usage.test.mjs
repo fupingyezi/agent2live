@@ -58,6 +58,24 @@ test('flags a bare provider registry type reference', () => {
   assert.equal(violations.length, 1)
 })
 
+test('flags a provider registry import whose binding never names ProviderRegistry', () => {
+  const violations = scanSource(
+    'apps/server/src/services/new-thing.ts',
+    "import type { ProviderSurface } from '../../services/provider-registry'"
+  )
+
+  assert.equal(violations.length, 1)
+})
+
+test('does not map a path outside the scan root onto an allowlist entry', () => {
+  const violations = scanSource(
+    'packages/other/apps/server/src/services/provider-registry.ts',
+    'export class ProviderRegistry {}'
+  )
+
+  assert.equal(violations.length, 1)
+})
+
 test('allows the legacy services that still call providers directly', () => {
   const files = [
     'apps/server/src/services/prompt-suggestions.ts',

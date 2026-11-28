@@ -35,7 +35,7 @@
     "check:code-comments": "node scripts/check-code-comments.mjs",
     "check:module-boundaries": "node scripts/check-module-boundaries.mjs",
     "check:code-style": "node --test scripts/code-style.test.mjs scripts/module-boundaries.test.mjs && pnpm check:tsx-style && pnpm check:code-comments && pnpm check:module-boundaries",
-    "check:agent-runtime": "node scripts/check-agent-runtime-usage.mjs",
+    "check:agent-runtime": "node --test scripts/check-agent-runtime-usage.test.mjs && node scripts/check-agent-runtime-usage.mjs",
     "check:workspace": "node scripts/check-workspace.mjs",
     "spike:psd2live:fixture": "tsx spikes/psd2live/make-fixture.ts",
     "spike:psd2live:cli": "tsx spikes/psd2live/cli-probe.ts",

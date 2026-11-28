@@ -24,13 +24,13 @@ const ALLOWLIST = new Set([
 
 const PATTERN = /from\s+['"][^'"]*services\/provider-registry['"]|ProviderRegistry/
 
-// Paths reach scanSource in repo-relative, scan-relative or absolute form; only
-// the portion below the scan root identifies a file for the allowlist.
+// Allowlist keys are relative to the scan root, so strip that prefix from
+// repo-relative paths. Paths outside the scan root keep their prefix and never
+// match an entry.
 function scanRelativePath(file) {
   const normalized = file.replaceAll('\\', '/')
-  const marker = `${SCAN_ROOT}/`
-  const index = normalized.lastIndexOf(marker)
-  return index === -1 ? normalized : normalized.slice(index + marker.length)
+  const prefix = `${SCAN_ROOT}/`
+  return normalized.startsWith(prefix) ? normalized.slice(prefix.length) : normalized
 }
 
 export function scanSource(file, source) {
