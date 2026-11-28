@@ -35,6 +35,8 @@ export function checkDispatch(
   request: DispatchRequest,
   state: DispatchState
 ): DispatchDecision {
+  // 校验顺序固定：节点类型 → 单类配额 → 总节点数 → 深度 → 并发 → 冗余分析。
+  // 先命中的规则直接返回，顺序本身是契约的一部分。
   const quota = workflow.nodeQuotas[request.type]
   if (quota === undefined || quota <= 0) {
     return { ok: false, code: 'AGENT_DISPATCH_NODE_NOT_ALLOWED' }

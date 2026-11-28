@@ -9,6 +9,11 @@ const workflow: WorkflowDefinition = {
   maxConcurrentReadOnly: 3
 }
 
+const workflowOmittingExternalAgent: WorkflowDefinition = {
+  ...workflow,
+  nodeQuotas: { agent: 4, tool: 2, sandbox: 1, validator: 2, join: 1, approval: 1 }
+}
+
 function state(overrides: Partial<DispatchState> = {}): DispatchState {
   return {
     dispatched: {},
@@ -87,6 +92,98 @@ describe('checkDispatch', () => {
   it('still allows the editor after evidence-free analysis', () => {
     expect(
       checkDispatch(workflow, { type: 'tool', writesCandidate: true }, state({ duplicateAnalysisResults: 2 }))
+    ).toEqual({ ok: true })
+  })
+
+  it('rejects a dispatch that reaches maxNodes across types', () => {
+    expect(
+      checkDispatch(
+        workflow,
+        { type: 'agent', writesCandidate: false },
+        state({ dispatched: { agent: 3, tool: 2, sandbox: 1, validator: 2 } })
+      )
+    ).toEqual({ ok: false, code: 'AGENT_DISPATCH_QUOTA_EXCEEDED' })
+  })
+
+  it('allows a dispatch while total nodes stay below maxNodes', () => {
+    expect(
+      checkDispatch(
+        workflow,
+        { type: 'agent', writesCandidate: false },
+        state({ dispatched: { agent: 3, tool: 2, sandbox: 1, validator: 1 } })
+      )
+    ).toEqual({ ok: true })
+  })
+
+  it('prefers node-type rejection over depth and concurrency violations', () => {
+    expect(
+      checkDispatch(
+        workflow,
+        { type: 'external_agent', writesCandidate: true },
+        state({ depth: 2, activeWrite: 1 })
+      )
+    ).toEqual({ ok: false, code: 'AGENT_DISPATCH_NODE_NOT_ALLOWED' })
+  })
+
+  it('prefers depth rejection over concurrency and redundancy violations', () => {
+    expect(
+      checkDispatch(
+        workflow,
+        { type: 'agent', writesCandidate: false },
+        state({ depth: 2, activeReadOnly: 3, duplicateAnalysisResults: 2 })
+      )
+    ).toEqual({ ok: false, code: 'AGENT_DISPATCH_DEPTH_EXCEEDED' })
+  })
+
+  it('prefers quota rejection over depth violations', () => {
+    expect(
+      checkDispatch(
+        workflow,
+        { type: 'sandbox', writesCandidate: true },
+        state({ dispatched: { sandbox: 1 }, depth: 2 })
+      )
+    ).toEqual({ ok: false, code: 'AGENT_DISPATCH_QUOTA_EXCEEDED' })
+  })
+
+  it('prefers concurrency rejection over redundancy', () => {
+    expect(
+      checkDispatch(
+        workflow,
+        { type: 'agent', writesCandidate: false },
+        state({ activeReadOnly: 3, duplicateAnalysisResults: 2 })
+      )
+    ).toEqual({ ok: false, code: 'AGENT_DISPATCH_CONCURRENCY_EXCEEDED' })
+  })
+
+  it('rejects a node type absent from nodeQuotas', () => {
+    expect(
+      checkDispatch(
+        workflowOmittingExternalAgent,
+        { type: 'external_agent', writesCandidate: false },
+        state()
+      )
+    ).toEqual({ ok: false, code: 'AGENT_DISPATCH_NODE_NOT_ALLOWED' })
+  })
+
+  it('allows the maximum permitted depth', () => {
+    expect(checkDispatch(workflow, { type: 'agent', writesCandidate: false }, state({ depth: 1 }))).toEqual({
+      ok: true
+    })
+  })
+
+  it('allows read-only concurrency just below the cap', () => {
+    expect(
+      checkDispatch(workflow, { type: 'agent', writesCandidate: false }, state({ activeReadOnly: 2 }))
+    ).toEqual({ ok: true })
+  })
+
+  it('allows depth and read-only concurrency at their boundary together', () => {
+    expect(
+      checkDispatch(
+        workflow,
+        { type: 'agent', writesCandidate: false },
+        state({ depth: 1, activeReadOnly: 2 })
+      )
     ).toEqual({ ok: true })
   })
 })
