@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest'
+import { chainEventHash, createChunkEmitter, type EnvelopeDraft } from './emitter'
+import type { LiveAgentEvent, PersistedAgentEvent } from '../contracts'
+
+function harness(start?: { lastSeq: number; lastHash: string | null }) {
+  const durable: PersistedAgentEvent[] = []
+  const live: LiveAgentEvent[] = []
+  let counter = 0
+  const emitter = createChunkEmitter({
+    runId: 'arun_1',
+    parentRunId: null,
+    clock: { now: () => 1000 },
+    ids: { next: () => `aevt_${++counter}` },
+    sink: {
+      appendDurable: async (event) => {
+        durable.push(event)
+      },
+      appendLive: (event) => {
+        live.push(event)
+      },
+      publishStatus: () => undefined
+    },
+    ...(start ? { start } : {})
+  })
+  return { emitter, durable, live }
+}
+
+function draftOf(event: PersistedAgentEvent): EnvelopeDraft {
+  const { eventHash: _ignored, ...draft } = event
+  return draft
+}
+
+describe('chainEventHash', () => {
+  it('covers every envelope field and the predecessor', () => {
+    const draft: EnvelopeDraft = {
+      schemaVersion: 'agent-chunk/1',
+      eventId: 'aevt_1',
+      runId: 'arun_1',
+      parentRunId: null,
+      seq: 1,
+      emittedAt: 1000,
+      kind: 'tool.result',
+      payload: { kind: 'tool.result', callId: 'c1', result: { ok: true } }
+    }
+    const first = chainEventHash(null, draft)
+    expect(first).toMatch(/^[0-9a-f]{64}$/)
+    expect(chainEventHash(null, draft)).toBe(first)
+    expect(chainEventHash(first, draft)).not.toBe(first)
+    expect(chainEventHash(null, { ...draft, parentRunId: 'arun_0' })).not.toBe(first)
+    expect(chainEventHash(null, { ...draft, seq: 2 })).not.toBe(first)
+    expect(chainEventHash(null, { ...draft, eventId: 'aevt_2' })).not.toBe(first)
+  })
+})
+
+describe('chunk emitter', () => {
+  it('stamps the full envelope and chains hashes for durable chunks', async () => {
+    const { emitter, durable } = harness()
+    await emitter.emit({ kind: 'tool.call.started', callId: 'c1' })
+    await emitter.emit({ kind: 'tool.result', callId: 'c1', result: { ok: true } })
+    expect(durable.map((event) => event.seq)).toEqual([1, 2])
+    expect(durable.map((event) => event.eventId)).toEqual(['aevt_1', 'aevt_2'])
+    expect(durable[0]!.schemaVersion).toBe('agent-chunk/1')
+    expect(durable[0]!.parentRunId).toBeNull()
+    expect(durable[1]!.eventHash).toBe(chainEventHash(durable[0]!.eventHash, draftOf(durable[1]!)))
+    expect(emitter.state()).toEqual({ lastSeq: 2, lastHash: durable[1]!.eventHash })
+  })
+
+  it('does not advance seq or stamp event ids for ephemeral chunks', async () => {
+    const { emitter, durable, live } = harness()
+    await emitter.emit({ kind: 'message.delta', text: '你好' })
+    await emitter.emit({ kind: 'status', phase: 'thinking' })
+    await emitter.emit({ kind: 'usage', usage: { inputTokens: 10, outputTokens: 5, costUsd: null } })
+    expect(live).toHaveLength(2)
+    expect(durable.map((event) => event.seq)).toEqual([1])
+    expect(durable[0]!.eventId).toBe('aevt_1')
+    expect(emitter.state().lastSeq).toBe(1)
+  })
+
+  it('resumes from a supplied checkpoint state', async () => {
+    const { emitter, durable } = harness({ lastSeq: 7, lastHash: 'f'.repeat(64) })
+    await emitter.emit({ kind: 'error', code: 'X', retryable: false })
+    expect(durable[0]!.seq).toBe(8)
+    expect(durable[0]!.eventHash).toBe(chainEventHash('f'.repeat(64), draftOf(durable[0]!)))
+  })
+})
