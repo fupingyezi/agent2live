@@ -44,6 +44,9 @@ import {
 } from '../orchestration/tool'
 import { createDefaultPolicyEngine } from '../policy/engine'
 import { rebuildHistory, verifyEventChain, verifyReplay, verifySystemHash } from '../replay/rebuild'
+import { createSkillRuntime, type SkillRuntime } from '../skills/runtime'
+import { createSkillReadReferenceTool } from '../skills/tool'
+import type { LoadedSkill, SkillLoadResult, SkillRejection, SkillStore } from '../skills/types'
 import type { AgentToolGateway } from '../tools/definition'
 import { createToolRegistry } from '../tools/registry'
 import { createStoreApprovalGate, withApprovalLifecycle, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval-gate'
@@ -77,6 +80,8 @@ export interface HarnessDeps {
   /** 测试注入的审批门：不落持久审批行也不受超时约束，生产路径固定使用存储门。 */
   approvalGate?: ApprovalGate
   eventBus?: AgentEventBus
+  /** Skill 版本来源；未提供时带 Skill 绑定的 run 在加载阶段失败并标记审计。 */
+  skillStore?: SkillStore
 }
 
 /** 唯一 Agent 运行时门面：run 生命周期、运行中交互与事件订阅。 */
@@ -142,6 +147,70 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     const run = await deps.runStore.getRun(runId)
     const definition = run ? findDefinition(run.definitionId, run.definitionVersion) : null
     return definition?.limits.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS
+  }
+
+  let skillRuntimeInstance: SkillRuntime | null = null
+
+  /** Skill 运行时按 store 惰性创建一次：加载快照按 id/版本/hash 驻留，可跨 run 复用。 */
+  function skillRuntimeOf(): SkillRuntime {
+    if (!deps.skillStore) {
+      throw new AgentRuntimeError('SKILL_INVALID', { reason: 'SKILL_STORE_MISSING' })
+    }
+    skillRuntimeInstance ??= createSkillRuntime({ store: deps.skillStore })
+    return skillRuntimeInstance
+  }
+
+  /**
+   * 加载 run 绑定的 Skill 并发出一次审计。不可用项统一在进入上下文前排除：加载拒绝、
+   * 非 active 与超出 definition 工具白名单的 Skill 都不进入指令摘要，也不进入可读集合。
+   * 加载本身抛错视为运行环境故障，按全部引用被拒记录，避免丢失审计。
+   */
+  async function prepareSkills(
+    definition: AgentDefinition,
+    emitter: ChunkEmitter
+  ): Promise<{ skills: LoadedSkill[]; rejectedCount: number; loadFailed: boolean }> {
+    const refs = definition.skills ?? []
+    let loaded: SkillLoadResult
+    try {
+      loaded = await skillRuntimeOf().load(refs)
+    } catch {
+      await emitter.emit({
+        kind: 'skill.loaded',
+        skills: [],
+        rejected: refs.map((ref) => ({ id: ref.id, version: ref.version, reason: 'SKILL_INVALID' as const }))
+      })
+      return { skills: [], rejectedCount: refs.length, loadFailed: true }
+    }
+    const runtime = skillRuntimeOf()
+    const skills: LoadedSkill[] = []
+    const rejected: SkillRejection[] = [...loaded.rejected]
+    for (const skill of loaded.skills) {
+      // pending 表示此前的批准已不能代表当前内容，与加载拒绝同样不得进入上下文。
+      if (skill.status !== 'active') {
+        rejected.push({ ref: { id: skill.id, version: skill.version }, reason: 'SKILL_HASH_CHANGED' })
+        continue
+      }
+      if (!runtime.skillToolsAllowed(definition, skill)) {
+        rejected.push({ ref: { id: skill.id, version: skill.version }, reason: 'SKILL_TOOL_NOT_ALLOWED' })
+        continue
+      }
+      skills.push(skill)
+    }
+    await emitter.emit({
+      kind: 'skill.loaded',
+      skills: skills.map((skill) => ({
+        id: skill.id,
+        version: skill.version,
+        hash: skill.hash,
+        status: skill.status
+      })),
+      rejected: rejected.map((rejection) => ({
+        id: rejection.ref.id,
+        version: rejection.ref.version,
+        reason: rejection.reason
+      }))
+    })
+    return { skills, rejectedCount: rejected.length, loadFailed: false }
   }
 
   async function requireRun(runId: string): Promise<AgentRunRecord> {
@@ -511,9 +580,38 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           return
         }
       }
+      let activeSkills: LoadedSkill[] = []
+      if ((definition.skills?.length ?? 0) > 0) {
+        const prepared = await prepareSkills(definition, emitter)
+        if (definition.skillsRequired === true) {
+          const failureCode = prepared.loadFailed
+            ? 'SKILL_INVALID'
+            : prepared.rejectedCount > 0
+              ? 'SKILL_PENDING_REAPPROVAL'
+              : null
+          if (failureCode !== null) {
+            try {
+              await emitter.emit({ kind: 'error', code: failureCode, retryable: false })
+            } catch {
+              // 审计事件写入失败不能阻止 run 收敛到失败
+            }
+            await failRun(run.id, failureCode)
+            return
+          }
+        }
+        activeSkills = prepared.skills
+      }
       const registry = createToolRegistry()
       const handles = deps.toolGateway.list()
       for (const handle of handles) registry.register(handle)
+      // Skill 参考读取工具只服务本轮实际加载成功的 Skill；未声明白名单时不暴露。
+      if (
+        activeSkills.length > 0 &&
+        definition.allowedTools.includes('skill.read_reference') &&
+        !handles.some((handle) => handle.id === 'skill.read_reference')
+      ) {
+        registry.register(createSkillReadReferenceTool(skillRuntimeOf(), activeSkills))
+      }
       const askUserProvided = handles.some((handle) => handle.id === 'agent.ask_user')
       if (definition.allowedTools.includes('agent.ask_user') && !askUserProvided) {
         registry.register(createAskUserTool((input) => waitForUserAnswer(run, input, controller.signal)))
@@ -543,6 +641,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             leave: leaveApprovalWait
           })
         : storeApproval.gate
+      // 指令摘要按绑定顺序固定生成一次；每步装配复用同一份文本，保证 contextHash 稳定。
+      const skillSections = activeSkills.length > 0 ? skillRuntimeOf().contributeSections(activeSkills) : []
       const outcome = await runLoop({
         runId: run.id,
         scope: run.scope,
@@ -573,6 +673,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         policy,
         approvalGate,
         initialHistory,
+        ...(skillSections.length > 0 ? { skillSections } : {}),
         assemble: async (input) => {
           const assembled = await assembleContext({
             systemPolicy: definition.systemPolicy,
@@ -582,7 +683,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             injected: input.injected,
             history: input.history,
             budgetTokens: definition.limits.contextBudgetTokens ?? 32_000,
-            media: deps.media
+            media: deps.media,
+            ...(input.skillSections ? { skillSections: input.skillSections } : {})
           })
           return {
             messages: assembled.messages,

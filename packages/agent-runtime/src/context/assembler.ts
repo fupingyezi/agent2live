@@ -26,6 +26,8 @@ export interface AssembleInput {
   history: AgentMessage[]
   budgetTokens: number
   media: MediaResolver
+  /** 绑定 Skill 的指令摘要；排在投影节之后，参与渲染与上下文 hash，但不参与截断。 */
+  skillSections?: ContextSection[]
 }
 
 export interface AssembledContext {
@@ -46,13 +48,15 @@ function sectionBytes(section: ContextSection, mediaCount: number): number {
 }
 
 export async function assembleContext(input: AssembleInput): Promise<AssembledContext> {
-  const sections = input.projection
+  const projected = input.projection
     ? input.projection.project({
         snapshot: input.snapshot,
         steers: input.steers,
         injected: input.injected
       })
     : []
+  // Skill 指令是运行规则，不进入采样：预算不足时只丢媒体，仍不够就整体失败。
+  const sections = [...projected, ...(input.skillSections ?? [])]
   const parts = [renderSections(sections)]
   if (input.injected.length > 0) {
     parts.push(`## 用户补充上下文\n${input.injected.map((text) => `- ${text}`).join('\n')}`)

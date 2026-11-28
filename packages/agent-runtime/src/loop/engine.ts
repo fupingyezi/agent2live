@@ -15,6 +15,7 @@ import {
   type AgentUsage,
   type ApprovalProofBindings,
   type Clock,
+  type ContextSection,
   type ContextTruncation,
   type MediaResolver,
   type PolicyContext,
@@ -127,12 +128,15 @@ export interface LoopInput {
   completionGuard?: () => Promise<CompletionGuardResult>
   /** 恢复时从持久事件重建的历史；新 run 为空，循环从它继续累积。 */
   initialHistory?: AgentMessage[]
+  /** 绑定 Skill 的指令摘要；每步装配都原样附加，本身不参与预算截断。 */
+  skillSections?: ContextSection[]
   assemble: (input: {
     definition: AgentDefinition
     snapshot: unknown
     steers: readonly string[]
     injected: readonly string[]
     history: AgentMessage[]
+    skillSections?: ContextSection[]
   }) => Promise<{
     messages: AgentMessage[]
     contextHash: string
@@ -897,7 +901,8 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         snapshot: input.snapshot,
         steers: stepInput.steers,
         injected: stepInput.injected,
-        history
+        history,
+        ...(input.skillSections ? { skillSections: input.skillSections } : {})
       })
     } catch (error) {
       const code = error instanceof AgentRuntimeError ? error.code : 'SYS_INTERNAL'

@@ -1,6 +1,6 @@
 import type { AgentOutput, AgentRunStatus, CreateAgentRunRequest } from '@agent2live/contracts'
 import type { z } from 'zod'
-import type { SkillRef } from './skills/types'
+import type { LoadedSkill, SkillRef, SkillRejectionReason } from './skills/types'
 import type { ToolApproval, ToolSideEffect } from './tools/definition'
 import type { PreparedToolCall } from './tools/registry'
 
@@ -104,6 +104,11 @@ export type AgentChunkBody =
     }
   | { kind: 'usage'; usage: AgentUsage }
   | { kind: 'context.truncated'; sections: ContextTruncation[] }
+  | {
+      kind: 'skill.loaded'
+      skills: Array<{ id: string; version: string; hash: string; status: LoadedSkill['status'] }>
+      rejected: Array<{ id: string; version: string; reason: SkillRejectionReason }>
+    }
   | { kind: 'error'; code: string; retryable: boolean; details?: unknown }
 
 export type AgentChunk = AgentChunkBody & { runId: string; seq: number }
@@ -141,6 +146,7 @@ const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
   checkpoint: true,
   usage: true,
   'context.truncated': true,
+  'skill.loaded': true,
   error: true
 }
 

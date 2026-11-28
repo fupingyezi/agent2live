@@ -44,6 +44,29 @@ describe('rebuildHistory', () => {
     expect(history[2]!.text).toBe('{"value":1}')
   })
 
+  it('ignores audit events such as skill loads when rebuilding history', () => {
+    const events = [
+      {
+        seq: 1,
+        kind: 'skill.loaded',
+        payload: { kind: 'skill.loaded', skills: [], rejected: [] }
+      },
+      {
+        seq: 2,
+        kind: 'user.message',
+        payload: {
+          kind: 'user.message',
+          message: { text: 'hi', images: [] },
+          source: 'input',
+          contextHash: 'a'.repeat(64)
+        }
+      }
+    ] as never
+    const history = rebuildHistory(events)
+    expect(history).toHaveLength(1)
+    expect(history[0]).toMatchObject({ role: 'user', text: 'hi' })
+  })
+
   it('keeps image asset references without image bytes', () => {
     const events = [
       {

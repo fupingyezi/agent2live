@@ -257,6 +257,7 @@ describe('durable chunk classification', () => {
     expect(isDurableChunk('user.message')).toBe(true)
     expect(isDurableChunk('assistant.message')).toBe(true)
     expect(isDurableChunk('child.result')).toBe(true)
+    expect(isDurableChunk('skill.loaded')).toBe(true)
   })
 })
 

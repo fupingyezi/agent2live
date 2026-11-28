@@ -64,3 +64,6 @@ export * from './skills/types'
 
 /** 版本化 Skill 的加载校验、参考读取与工具白名单约束。 */
 export * from './skills/runtime'
+
+/** Skill 参考文件的按需读取工具：按剩余上下文预算截断并标记。 */
+export * from './skills/tool'

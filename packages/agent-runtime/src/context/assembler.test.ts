@@ -103,6 +103,65 @@ describe('assembleContext', () => {
     ).rejects.toMatchObject({ code: 'CONTEXT_BUDGET_EXCEEDED' })
   })
 
+  it('renders skill sections after projection sections and hashes their text', async () => {
+    const base = {
+      systemPolicy: 'sys',
+      projection,
+      snapshot,
+      steers: [],
+      injected: [],
+      history: [],
+      budgetTokens: 100_000,
+      media
+    }
+    const withoutSkills = await assembleContext(base)
+    const skillSection = { id: 'skill:layer-helper@1.0.0', kind: 'summary' as const, text: '# 图层助手' }
+    const withSkills = await assembleContext({
+      ...base,
+      skillSections: [skillSection]
+    })
+    const userText = withSkills.messages[1]!.text
+    expect(userText).toContain('## skill:layer-helper@1.0.0\n# 图层助手')
+    expect(userText.indexOf('# 图层助手')).toBeGreaterThan(userText.indexOf('蓝发少女'))
+    expect(withSkills.contextHash).not.toBe(withoutSkills.contextHash)
+  })
+
+  it('drops sampled media before failing budget while keeping skill text intact', async () => {
+    const skillSection = { id: 'skill:layer-helper@1.0.0', kind: 'summary' as const, text: '技能摘要' }
+    const result = await assembleContext({
+      systemPolicy: 'sys',
+      projection,
+      snapshot,
+      steers: [],
+      injected: [],
+      history: [],
+      budgetTokens: 800 * 3 + 400,
+      media,
+      skillSections: [skillSection]
+    })
+    expect(result.truncations).toHaveLength(1)
+    expect(result.truncations[0]!.dropped).toBe(7)
+    const userMessage = result.messages[1]!
+    expect(userMessage.images?.length).toBe(3)
+    expect(userMessage.text).toContain('技能摘要')
+  })
+
+  it('fails instead of truncating oversized skill sections', async () => {
+    await expect(
+      assembleContext({
+        systemPolicy: 'sys',
+        projection,
+        snapshot,
+        steers: [],
+        injected: [],
+        history: [],
+        budgetTokens: 3,
+        media,
+        skillSections: [{ id: 'skill:layer-helper@1.0.0', kind: 'summary', text: '技能摘要'.repeat(10) }]
+      })
+    ).rejects.toMatchObject({ code: 'CONTEXT_BUDGET_EXCEEDED' })
+  })
+
   it('merges steers and injected context into the user message', async () => {
     const result = await assembleContext({
       systemPolicy: 'sys',

@@ -24,11 +24,13 @@ import {
   type PendingApproval,
   type PersistedAgentEvent,
   type ProviderChatInput,
+  type ProviderToolCall,
   type ToolCallRecord
 } from '../contracts'
 import { chainEventHash, type EnvelopeDraft } from '../events/emitter'
 import * as packageEntry from '../index'
 import type { ApprovalGate, ApprovalResult } from '../interaction/approval'
+import type { SkillFile, SkillStore } from '../skills/types'
 import { defineTool } from '../tools/definition'
 import { createToolRegistry } from '../tools/registry'
 
@@ -2654,5 +2656,279 @@ describe('child run orchestration', () => {
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('failed')
     expect(settled.errorCode).toBe('AGENT_BUDGET_EXHAUSTED')
+  })
+})
+
+const skillManifest = {
+  schemaVersion: 'skill-manifest/1',
+  id: 'layer-helper',
+  version: '1.0.0',
+  title: '图层助手',
+  instructions: 'instructions.md',
+  references: ['references/roles.md'],
+  resources: [],
+  allowedTools: ['layer.read'],
+  limits: { maxReferenceBytes: 1024, maxTotalBytes: 4096 }
+}
+
+const skillFiles: SkillFile[] = [
+  { path: 'instructions.md', text: '# 图层助手\n按角色判断图层归属。', bytes: null },
+  { path: 'references/roles.md', text: 'roles', bytes: null }
+]
+
+function skillStoreOf(options: { manifest?: unknown; missing?: boolean; fail?: boolean } = {}): SkillStore {
+  return {
+    async readManifest() {
+      if (options.fail === true) throw new Error('skill store unavailable')
+      if (options.missing === true) return null
+      return { manifest: options.manifest ?? skillManifest, files: skillFiles }
+    },
+    async listVersions() {
+      return ['1.0.0']
+    }
+  }
+}
+
+const skillRef = { id: 'layer-helper', version: '1.0.0' }
+
+function skillDefinitionOf(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
+  return {
+    ...definition,
+    id: 'test.skill',
+    allowedTools: ['layer.read'],
+    skills: [skillRef],
+    limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 },
+    ...overrides
+  }
+}
+
+function chatGateway(
+  respond: (turn: number) => { text: string; toolCalls: ProviderToolCall[] },
+  calls: ProviderChatInput[] = []
+): AgentProviderGateway {
+  let turn = 0
+  return {
+    async chat(input) {
+      calls.push(input)
+      turn += 1
+      return { ...respond(turn), usage: null, providerRequestId: null }
+    }
+  }
+}
+
+const readReferenceCall: ProviderToolCall = {
+  id: 'call_read',
+  name: 'skill.read_reference',
+  argumentsJson: JSON.stringify({ skillId: 'layer-helper', path: 'references/roles.md' })
+}
+
+describe('skill loading and reference tool', () => {
+  it('loads bound skills into the user context and audits the load', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, events } = harnessWith({
+      definitions: [skillDefinitionOf()],
+      providerGateways: chatGateway(() => ({ text: '{"ok":true}', toolCalls: [] }), calls),
+      skillStore: skillStoreOf()
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.skill',
+      idempotencyKey: 'k-skill-context'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    const durable = events.get(run.id) ?? []
+    const loads = durable.filter((event) => event.kind === 'skill.loaded')
+    expect(loads).toHaveLength(1)
+    const payload = loads[0]!.payload as {
+      skills: Array<{ id: string; version: string; hash: string; status: string }>
+      rejected: unknown[]
+    }
+    expect(payload.skills).toEqual([
+      {
+        id: 'layer-helper',
+        version: '1.0.0',
+        hash: expect.stringMatching(/^[0-9a-f]{64}$/),
+        status: 'active'
+      }
+    ])
+    expect(payload.rejected).toEqual([])
+    const kinds = durable.map((event) => event.kind)
+    expect(kinds.indexOf('skill.loaded')).toBeLessThan(kinds.indexOf('user.message'))
+
+    const system = calls[0]!.messages.find((message) => message.role === 'system')!
+    expect(system.text).toBe('sys')
+    expect(system.text).not.toContain('按角色判断图层归属')
+    const user = calls[0]!.messages.find((message) => message.role === 'user')!
+    expect(user.text).toContain('# 图层助手')
+    expect(user.text).toContain('按角色判断图层归属')
+  })
+
+  it('excludes skills outside the definition tool whitelist and keeps the run alive', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, events } = harnessWith({
+      definitions: [skillDefinitionOf({ allowedTools: [] })],
+      providerGateways: chatGateway(() => ({ text: '{"ok":true}', toolCalls: [] }), calls),
+      skillStore: skillStoreOf()
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.skill',
+      idempotencyKey: 'k-skill-excluded'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    const payload = (events.get(run.id) ?? []).find((event) => event.kind === 'skill.loaded')!.payload as {
+      skills: unknown[]
+      rejected: Array<{ id: string; version: string; reason: string }>
+    }
+    expect(payload.skills).toEqual([])
+    expect(payload.rejected).toEqual([
+      { id: 'layer-helper', version: '1.0.0', reason: 'SKILL_TOOL_NOT_ALLOWED' }
+    ])
+    const user = calls[0]!.messages.find((message) => message.role === 'user')!
+    expect(user.text).not.toContain('按角色判断图层归属')
+  })
+
+  it('registers read_reference when allowed and serves declared references', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, events } = harnessWith({
+      definitions: [skillDefinitionOf({ allowedTools: ['layer.read', 'skill.read_reference'] })],
+      providerGateways: chatGateway(
+        (turn) =>
+          turn === 1 ? { text: '', toolCalls: [readReferenceCall] } : { text: '{"ok":true}', toolCalls: [] },
+        calls
+      ),
+      skillStore: skillStoreOf()
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.skill',
+      idempotencyKey: 'k-skill-read'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(calls[0]!.tools.map((tool) => tool.name)).toContain('skill.read_reference')
+    expect(toolResults(events, run.id)).toEqual([
+      { ok: true, output: { text: 'roles', truncated: false, bytes: 5 } }
+    ])
+  })
+
+  it('does not expose read_reference without the definition whitelist', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, events } = harnessWith({
+      definitions: [skillDefinitionOf()],
+      providerGateways: chatGateway(
+        (turn) =>
+          turn === 1 ? { text: '', toolCalls: [readReferenceCall] } : { text: '{"ok":true}', toolCalls: [] },
+        calls
+      ),
+      skillStore: skillStoreOf()
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.skill',
+      idempotencyKey: 'k-skill-read-denied'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(calls[0]!.tools.map((tool) => tool.name)).not.toContain('skill.read_reference')
+    expect(toolResults(events, run.id)).toEqual([{ ok: false, code: 'TOOL_NOT_FOUND', detail: null }])
+  })
+
+  it('keeps no-skill runs free of skill chunks and skill tools', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, events } = harnessWith({
+      definitions: [
+        {
+          ...definition,
+          allowedTools: ['skill.read_reference'],
+          limits: { ...definition.limits, maxSteps: 3, maxToolCalls: 2 }
+        }
+      ],
+      providerGateways: chatGateway(
+        (turn) =>
+          turn === 1 ? { text: '', toolCalls: [readReferenceCall] } : { text: '{"ok":true}', toolCalls: [] },
+        calls
+      )
+    })
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'k-no-skill' })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect((events.get(run.id) ?? []).some((event) => event.kind === 'skill.loaded')).toBe(false)
+    expect(calls[0]!.tools).toEqual([])
+    expect(toolResults(events, run.id)).toEqual([{ ok: false, code: 'TOOL_NOT_FOUND', detail: null }])
+  })
+
+  it('fails a skillsRequired run before the provider when any skill is rejected', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, events } = harnessWith({
+      definitions: [skillDefinitionOf({ skillsRequired: true })],
+      providerGateways: chatGateway(() => ({ text: '{"ok":true}', toolCalls: [] }), calls),
+      skillStore: skillStoreOf({ manifest: { ...skillManifest, allowedTools: ['admin.shell'] } })
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.skill',
+      idempotencyKey: 'k-skill-required'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('SKILL_PENDING_REAPPROVAL')
+    expect(calls).toHaveLength(0)
+    const durable = events.get(run.id) ?? []
+    const payload = durable.find((event) => event.kind === 'skill.loaded')!.payload as {
+      skills: unknown[]
+      rejected: Array<{ id: string; version: string; reason: string }>
+    }
+    expect(payload.skills).toEqual([])
+    expect(payload.rejected).toEqual([
+      { id: 'layer-helper', version: '1.0.0', reason: 'SKILL_TOOL_NOT_ALLOWED' }
+    ])
+    const kinds = durable.map((event) => event.kind)
+    expect(kinds.indexOf('skill.loaded')).toBeLessThan(kinds.indexOf('error'))
+  })
+
+  it('fails a skillsRequired run with SKILL_INVALID when the store errors', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness } = harnessWith({
+      definitions: [skillDefinitionOf({ skillsRequired: true })],
+      providerGateways: chatGateway(() => ({ text: '{"ok":true}', toolCalls: [] }), calls),
+      skillStore: skillStoreOf({ fail: true })
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.skill',
+      idempotencyKey: 'k-skill-required-store-error'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('SKILL_INVALID')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('continues without skills when a non-required load fails', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, events } = harnessWith({
+      definitions: [skillDefinitionOf()],
+      providerGateways: chatGateway(() => ({ text: '{"ok":true}', toolCalls: [] }), calls),
+      skillStore: skillStoreOf({ fail: true })
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.skill',
+      idempotencyKey: 'k-skill-optional-store-error'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(calls).toHaveLength(1)
+    const payload = (events.get(run.id) ?? []).find((event) => event.kind === 'skill.loaded')!.payload as {
+      skills: unknown[]
+      rejected: Array<{ id: string; version: string; reason: string }>
+    }
+    expect(payload.skills).toEqual([])
+    expect(payload.rejected).toEqual([{ id: 'layer-helper', version: '1.0.0', reason: 'SKILL_INVALID' }])
+    const user = calls[0]!.messages.find((message) => message.role === 'user')!
+    expect(user.text).not.toContain('按角色判断图层归属')
   })
 })
