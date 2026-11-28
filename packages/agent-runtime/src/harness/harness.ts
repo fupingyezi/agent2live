@@ -3,8 +3,7 @@ import {
   isTerminalRunStatus,
   type AgentAskUserAnswers,
   type AgentOutput,
-  type AgentRunStatus,
-  type CreateAgentRunRequest
+  type AgentRunStatus
 } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
@@ -18,6 +17,7 @@ import {
   type AgentRunStore,
   type AgentStreamItem,
   type Clock,
+  type CreateRunInput,
   type EventSink,
   type IdGenerator,
   type LiveAgentEvent,
@@ -59,7 +59,7 @@ export interface HarnessDeps {
 
 /** 唯一 Agent 运行时门面：run 生命周期、运行中交互与事件订阅。 */
 export interface AgentHarness {
-  createRun(request: CreateAgentRunRequest): Promise<AgentRunRecord>
+  createRun(request: CreateRunInput): Promise<AgentRunRecord>
   getRun(runId: string): Promise<AgentRunRecord | null>
   resume(runId: string): Promise<AgentRunRecord>
   interrupt(runId: string): Promise<void>
@@ -506,6 +506,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         media: deps.media,
         budget: createRunBudget(definition.limits, deps.clock),
         signal: controller.signal,
+        baseHashes: run.baseHashes,
         invocations: createToolInvocationRecorder({
           runId: run.id,
           runStore: deps.runStore,
@@ -547,7 +548,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
   }
 
-  async function createRun(request: CreateAgentRunRequest): Promise<AgentRunRecord> {
+  async function createRun(request: CreateRunInput): Promise<AgentRunRecord> {
     const existing = await deps.runStore.findByIdempotencyKey(request.idempotencyKey)
     if (existing) return existing
     const definition = findDefinition(request.definitionId, request.definitionVersion)
@@ -584,6 +585,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       scope: request.scope,
       inputHash,
       context: request.context,
+      baseHashes: request.baseHashes ?? {},
       provider: request.provider,
       idempotencyKey: request.idempotencyKey,
       createdAt: deps.clock.now()

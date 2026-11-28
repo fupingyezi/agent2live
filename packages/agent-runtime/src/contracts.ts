@@ -1,4 +1,4 @@
-import type { AgentOutput, AgentRunStatus } from '@agent2live/contracts'
+import type { AgentOutput, AgentRunStatus, CreateAgentRunRequest } from '@agent2live/contracts'
 import type { z } from 'zod'
 import type { ToolApproval, ToolSideEffect } from './tools/definition'
 import type { PreparedToolCall } from './tools/registry'
@@ -85,7 +85,15 @@ export type AgentChunkBody =
         durationMs: number
       }
     }
-  | { kind: 'checkpoint'; checkpointId: string }
+  | {
+      kind: 'checkpoint'
+      checkpointId: string
+      stepIndex: number
+      lastSeq: number
+      lastHash: string | null
+      projection: { id: string; version: string } | null
+      baseHashes: Record<string, string>
+    }
   | { kind: 'usage'; usage: AgentUsage }
   | { kind: 'error'; code: string; retryable: boolean }
 
@@ -322,6 +330,9 @@ export interface AgentEventBus {
   subscribe(runId: string): AsyncIterable<AgentStreamItem>
 }
 
+/** 创建请求可附带 scope 文档在发起时的内容 hash；省略表示该 run 没有可重验的基底。 */
+export type CreateRunInput = CreateAgentRunRequest & { baseHashes?: Record<string, string> }
+
 export interface AgentRunRecord {
   id: string
   sessionId: string
@@ -332,6 +343,7 @@ export interface AgentRunRecord {
   status: AgentRunStatus
   inputHash: string
   context: unknown
+  baseHashes: Record<string, string>
   provider: { connectionId: string; modelId: string } | null
   output: AgentOutput | null
   errorCode: string | null
@@ -348,6 +360,7 @@ export interface NewAgentRunRecord {
   scope: { kind: string; id: string }
   inputHash: string
   context: unknown
+  baseHashes: Record<string, string>
   provider: { connectionId: string; modelId: string } | null
   idempotencyKey: string
   createdAt: number

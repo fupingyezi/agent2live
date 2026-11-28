@@ -2,6 +2,7 @@ import { hashCanonical, type AgentOutput, type AgentProposalOutput } from '@agen
 import {
   AgentRuntimeError,
   serializableMessages,
+  type AgentChunkBody,
   type AgentDefinition,
   type AgentMessage,
   type AgentProviderGateway,
@@ -86,6 +87,7 @@ export interface LoopInput {
   media: MediaResolver
   budget: RunBudget
   signal: AbortSignal
+  baseHashes: Record<string, string>
   invocations: ToolInvocationRecorder
   policy: PolicyEngine
   approvalGate?: ApprovalGate
@@ -108,6 +110,25 @@ function toolResultMessage(call: ProviderToolCall, result: unknown): AgentMessag
 
 function cancelled(signal: AbortSignal): boolean {
   return signal.aborted
+}
+
+/**
+ * 步骤边界快照：把恢复所需的事件链位置、投影版本与输入基底固化进事件。
+ * id 由步骤序号与链尾 seq 组成，同一 run 内不会重复且无需额外发号。
+ */
+function checkpointBody(input: LoopInput): AgentChunkBody {
+  const state = input.emitter.state()
+  const stepIndex = input.budget.snapshot().steps
+  const projection = input.definition.projection
+  return {
+    kind: 'checkpoint',
+    checkpointId: `cp_${stepIndex}_${state.lastSeq}`,
+    stepIndex,
+    lastSeq: state.lastSeq,
+    lastHash: state.lastHash,
+    projection: projection ? { id: projection.id, version: projection.version } : null,
+    baseHashes: input.baseHashes
+  }
 }
 
 type InvocationAuthorization =
@@ -281,6 +302,7 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
     input.budget.advanceToolCall()
     const budgetCode = input.budget.check()
     if (budgetCode) return { status: 'failed', code: budgetCode }
+    await input.emitter.emit(checkpointBody(input))
     const call: ProviderToolCall = {
       id: `wf_${input.budget.snapshot().toolCalls}`,
       name: step.toolId,
@@ -357,6 +379,7 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
     proposalHash: output.proposalHash,
     payload
   })
+  await input.emitter.emit(checkpointBody(input))
   return { status: 'completed', output }
 }
 
@@ -374,6 +397,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     input.budget.advanceStep()
     const budgetCode = input.budget.check()
     if (budgetCode) return { status: 'failed', code: budgetCode }
+    await input.emitter.emit(checkpointBody(input))
 
     const stepInput = input.inbox.claim()
     await input.emitter.emit({ kind: 'status', phase: 'thinking' })
@@ -532,6 +556,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         payload: parsed.output.payload
       })
     }
+    await input.emitter.emit(checkpointBody(input))
     return { status: 'completed', output: parsed.output }
   }
 }

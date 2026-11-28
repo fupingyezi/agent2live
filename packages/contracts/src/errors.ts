@@ -1189,7 +1189,8 @@ export const ERROR_REGISTRY = {
     'errors.agentResumeBaseChanged',
     'fix_input',
     '基底已变化',
-    '恢复时输入基底 hash 与检查点记录不一致'
+    '恢复时输入基底 hash 与检查点记录不一致',
+    z.object({ changed: z.array(z.string().max(80)).max(50) }).strict()
   ),
   AGENT_DEFINITION_NOT_FOUND: def(
     'AGENT_DEFINITION_NOT_FOUND',

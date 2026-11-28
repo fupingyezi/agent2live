@@ -112,6 +112,7 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
       provider: { connectionId: 'conn_1', modelId: 'm' },
       budget: createRunBudget(effectiveDefinition.limits, clock),
       signal: new AbortController().signal,
+      baseHashes: {},
       invocations: noopInvocations,
       policy: createDefaultPolicyEngine(),
       assemble: async ({
@@ -164,6 +165,21 @@ describe('runLoop', () => {
       }
     })
     expect(calls[0]?.definitionId).toBe('test.loop')
+  })
+
+  it('emits a checkpoint once per step with base hashes', async () => {
+    const { gateway } = gatewayOf([
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({ baseHashes: { draft: 'd'.repeat(64) } })
+    await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const checkpoint = durable.find((event) => event.kind === 'checkpoint') as {
+      payload: { baseHashes: Record<string, string>; stepIndex: number }
+    }
+    expect(checkpoint.payload.baseHashes).toEqual({ draft: 'd'.repeat(64) })
+    expect(checkpoint.payload.stepIndex).toBe(1)
+    expect(checkpoint.payload).toMatchObject({ lastSeq: 0, lastHash: null, projection: null })
+    expect(durable.at(-1)?.kind).toBe('checkpoint')
   })
 
   it('accepts JSON wrapped in prose or code fences', async () => {
@@ -241,6 +257,7 @@ describe('runLoop', () => {
     )
     const kinds = durable.map((event) => event.kind)
     expect(kinds).toEqual([
+      'checkpoint',
       'user.message',
       'usage',
       'assistant.message',
@@ -250,10 +267,12 @@ describe('runLoop', () => {
       'tool.call.started',
       'tool.call.completed',
       'tool.result',
+      'checkpoint',
       'user.message',
       'usage',
       'assistant.message',
-      'proposal'
+      'proposal',
+      'checkpoint'
     ])
   })
 

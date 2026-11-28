@@ -124,6 +124,7 @@ async function insertWaitingRun(store: AgentStore): Promise<string> {
     scope: { kind: 'test', id: 'pending' },
     inputHash: 'a'.repeat(64),
     context: {},
+    baseHashes: {},
     provider: null,
     idempotencyKey: newId('agentRun'),
     createdAt: systemClock.now()

@@ -36,6 +36,7 @@ const runRecord = {
   scope: { kind: 'artProject', id: 'artp_01A' },
   inputHash: 'a'.repeat(64),
   context: { draftId: 'pd_1' },
+  baseHashes: {},
   provider: { connectionId: 'conn_1', modelId: 'm' },
   idempotencyKey: 'job-1',
   createdAt: 1000
@@ -48,6 +49,19 @@ describe('createAgentStore', () => {
     expect(created.status).toBe('queued')
     await store.updateRun(created.id, { status: 'running' })
     expect((await store.getRun(created.id))?.status).toBe('running')
+  })
+
+  it('round-trips base hashes beside the input context', async () => {
+    const { db, store } = setupWithDatabase()
+    const baseHashes = { draft: 'd'.repeat(64) }
+    await store.createRun({ ...runRecord, baseHashes })
+    const loaded = await store.getRun(runRecord.id)
+    expect(loaded?.context).toEqual(runRecord.context)
+    expect(loaded?.baseHashes).toEqual(baseHashes)
+    const row = db.prepare('select context_json from agent_runs where id = ?').get(runRecord.id) as {
+      context_json: string
+    }
+    expect(JSON.parse(row.context_json)).toEqual({ input: runRecord.context, baseHashes })
   })
 
   it('enforces idempotency keys', async () => {

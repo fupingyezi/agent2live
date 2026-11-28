@@ -92,7 +92,31 @@ function toJson(value: unknown): string {
   return json === undefined ? 'null' : json
 }
 
+/** run 行用同一 JSON 列保存业务输入与 base 快照；读回时拆成两个字段。 */
+interface StoredRunContext {
+  input: unknown
+  baseHashes: Record<string, string>
+}
+
+function isHashRecord(value: unknown): value is Record<string, string> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  return Object.values(value).every((entry) => typeof entry === 'string')
+}
+
+/** 旧行直接存业务输入；识别不到包装时按原输入读取，base hash 视为空。 */
+function parseRunContext(json: string): StoredRunContext {
+  const parsed: unknown = JSON.parse(json) as unknown
+  if (typeof parsed === 'object' && parsed !== null && 'input' in parsed && 'baseHashes' in parsed) {
+    const candidate = parsed as { input: unknown; baseHashes: unknown }
+    if (isHashRecord(candidate.baseHashes)) {
+      return { input: candidate.input, baseHashes: candidate.baseHashes }
+    }
+  }
+  return { input: parsed, baseHashes: {} }
+}
+
 function toRunRecord(row: RunRow): AgentRunRecord {
+  const stored = parseRunContext(row.context_json)
   return {
     id: row.id,
     sessionId: row.session_id,
@@ -102,7 +126,8 @@ function toRunRecord(row: RunRow): AgentRunRecord {
     scope: { kind: row.scope_kind, id: row.scope_id },
     status: row.status,
     inputHash: row.input_hash,
-    context: JSON.parse(row.context_json) as unknown,
+    context: stored.input,
+    baseHashes: stored.baseHashes,
     provider:
       row.provider_connection_id === null || row.provider_model_id === null
         ? null
@@ -219,7 +244,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
         record.scope.kind,
         record.scope.id,
         record.inputHash,
-        toJson(record.context),
+        toJson({ input: record.context, baseHashes: record.baseHashes }),
         record.provider?.connectionId ?? null,
         record.provider?.modelId ?? null,
         record.idempotencyKey,

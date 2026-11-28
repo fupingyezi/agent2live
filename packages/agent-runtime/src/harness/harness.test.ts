@@ -483,6 +483,7 @@ function runRecord(overrides: Partial<AgentRunRecord> = {}): AgentRunRecord {
     status: 'running',
     inputHash: hashCanonical('input'),
     context: {},
+    baseHashes: {},
     provider: null,
     output: null,
     errorCode: null,
@@ -1127,5 +1128,34 @@ describe('run streaming and resume verification', () => {
     const resumed = await harness.resume(run.id)
     expect(resumed.status).toBe('waiting_user')
     expect(resumed.errorCode).toBeNull()
+  })
+
+  it('fails resume when checkpoint base hashes no longer match', async () => {
+    const { harness, events } = harnessWith({
+      definitions: [askDefinition],
+      providerGateways: askGatewayOf({
+        questions: [{ id: 'q1', prompt: '继续？', type: 'confirm' }],
+        timeoutMs: 600_000
+      }),
+      baseVerifier: {
+        async verify() {
+          return ['draft']
+        }
+      }
+    })
+    const baseHashes = { draft: 'd'.repeat(64) }
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.ask',
+      baseHashes,
+      idempotencyKey: 'k-resume-base'
+    })
+    expect(run.baseHashes).toEqual(baseHashes)
+    await waitForStatus(harness, run.id, 'waiting_user')
+    const checkpoint = (events.get(run.id) ?? []).find((event) => event.kind === 'checkpoint')
+    expect(checkpoint?.payload).toMatchObject({ baseHashes })
+    const resumed = await harness.resume(run.id)
+    expect(resumed.status).toBe('failed')
+    expect(resumed.errorCode).toBe('AGENT_RESUME_BASE_CHANGED')
   })
 })
