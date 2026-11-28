@@ -18,9 +18,10 @@ function fakeStore() {
   const approvals = new Map<string, PendingApproval>()
   const proofs = new Map<string, ProofRow>()
   let seq = 0
-  // 事务钩子让测试能在预检之后、落定之前插入并发操作，复现真实存储的竞态窗口。
+  // 事务钩子让测试能在预检之后、落定或过期之前插入并发操作，复现真实存储的竞态窗口。
   let beforeResolve: (() => Promise<void>) | null = null
   let afterResolve: (() => void) | null = null
+  let beforeExpire: (() => Promise<void>) | null = null
   const store = {
     async createApproval(record: PendingApproval) {
       approvals.set(record.id, record)
@@ -45,6 +46,9 @@ function fakeStore() {
       await store.resolveApprovalWithProof(id, decision, null)
     },
     async expireApproval(id: string) {
+      const hook = beforeExpire
+      beforeExpire = null
+      if (hook) await hook()
       const current = approvals.get(id)
       if (!current) throw new Error('missing approval')
       if (current.status !== 'pending') return
@@ -55,6 +59,9 @@ function fakeStore() {
     },
     async findApprovalProof(id: string) {
       return proofs.get(id) ?? null
+    },
+    async findApprovalProofByApproval(approvalId: string) {
+      return [...proofs.values()].find((record) => record.approvalId === approvalId) ?? null
     },
     async consumeApprovalProof(
       id: string,
@@ -88,6 +95,9 @@ function fakeStore() {
     },
     afterResolve: (hook: () => void) => {
       afterResolve = hook
+    },
+    beforeExpire: (hook: () => Promise<void>) => {
+      beforeExpire = hook
     }
   }
 }
@@ -235,12 +245,71 @@ describe('ApprovalService', () => {
     await vi.waitFor(async () => {
       expect(await service.getApproval('aapr_1')).toMatchObject({ status: 'pending' })
     })
-    // 决定在事务内落定后立刻中断：等待方先收到取消，但落定结果与 proof 都不能被回写覆盖。
+    // 决定在事务内落定后立刻中断：等待方先收到取消，但落定结果与 proof 都不能被回写覆盖，
+    // 请求结果按审批行对账为批准并带回已铸 proof。
     afterResolve(() => controller.abort())
     await expect(service.decide('aapr_1', 'approved')).resolves.toEqual({ proofId: 'aprf_1' })
-    await expect(pending).rejects.toMatchObject({ code: 'AGENT_RUN_CANCELLED' })
+    await expect(pending).resolves.toEqual({ decision: 'approved', proofId: 'aprf_1' })
     expect(approvalOf('aapr_1')?.status).toBe('approved')
     expect(proofs.size).toBe(1)
+  })
+
+  it('returns the winning decision when a concurrent approve beats the timeout', async () => {
+    const { store, proofs, approvalOf, beforeExpire } = fakeStore()
+    const { clock, advance } = context()
+    const service = createApprovalService({
+      store,
+      clock,
+      ids: { next: (kind) => (kind === 'agentApproval' ? 'aapr_1' : 'aprf_1') }
+    })
+    const pending = service.request({
+      runId: 'arun_1',
+      toolCallRecordId: 'atin_1',
+      toolId: 't',
+      toolCallId: 'c1',
+      inputHash: 'a'.repeat(64),
+      stateHash: 'b'.repeat(64),
+      contentHash: 'c'.repeat(64),
+      requiresProof: true,
+      timeoutMs: 1000,
+      signal: new AbortController().signal
+    })
+    await vi.waitFor(async () => {
+      expect(await service.getApproval('aapr_1')).toMatchObject({ status: 'pending' })
+    })
+    beforeExpire(async () => {
+      await service.decide('aapr_1', 'approved')
+    })
+    advance(1500)
+    await expect(pending).resolves.toEqual({ decision: 'approved', proofId: 'aprf_1' })
+    expect(approvalOf('aapr_1')?.status).toBe('approved')
+    expect([...proofs.values()].filter((record) => record.approvalId === 'aapr_1')).toHaveLength(1)
+  })
+
+  it('denies without a proof when the timeout expires the approval first', async () => {
+    const { store, proofs, approvalOf } = fakeStore()
+    const { clock, advance } = context()
+    const service = createApprovalService({
+      store,
+      clock,
+      ids: { next: (kind) => (kind === 'agentApproval' ? 'aapr_1' : 'aprf_1') }
+    })
+    const pending = service.request({
+      runId: 'arun_1',
+      toolCallRecordId: 'atin_1',
+      toolId: 't',
+      toolCallId: 'c1',
+      inputHash: 'a'.repeat(64),
+      stateHash: 'b'.repeat(64),
+      contentHash: 'c'.repeat(64),
+      requiresProof: true,
+      timeoutMs: 1000,
+      signal: new AbortController().signal
+    })
+    advance(1500)
+    await expect(pending).resolves.toEqual({ decision: 'denied', proofId: null })
+    expect(approvalOf('aapr_1')?.status).toBe('expired')
+    expect(proofs.size).toBe(0)
   })
 
   it('denies the approval when the host cannot enter the waiting state', async () => {

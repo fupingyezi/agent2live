@@ -132,6 +132,17 @@ export function createApprovalService(input: {
     }
   }
 
+  /**
+   * 超时与中断都可能与 decide 竞争：条件更新未命中说明审批已由并发决定落定。
+   * 此时按审批行与已铸 proof 对账，调用方结果不能与审计行相反。
+   */
+  async function settleFromStoredApproval(approvalId: string): Promise<ApprovalDecisionResult> {
+    const approval = await input.store.getApproval(approvalId)
+    if (approval?.status !== 'approved') return { decision: 'denied', proofId: null }
+    const proof = approval.requiresProof ? await input.store.findApprovalProofByApproval(approvalId) : null
+    return { decision: 'approved', proofId: proof?.id ?? null }
+  }
+
   async function request(requestInput: ApprovalRequestInput): Promise<ApprovalDecisionResult> {
     // 截止时间必须在任何 await 之前计算：调用方可能在请求落库期间推进时钟。
     const deadline = input.clock.now() + requestInput.timeoutMs
@@ -174,12 +185,17 @@ export function createApprovalService(input: {
     }
     const outcome = await waiting.promise
     if (outcome.aborted) {
-      // 中断按拒绝收敛，但只动 pending 行：并发决定已经落定时保持原结果，
-      // 调用方仍按取消处理，避免中断后的 run 继续执行。
-      await input.store.resolveApprovalWithProof(approvalId, 'denied', null)
-      throw new AgentRuntimeError('AGENT_RUN_CANCELLED', { runId: requestInput.runId })
+      // 中断只动 pending 行：并发决定已经落定时按落定结果对账，不能把取消当决定写回。
+      const resolution = await input.store.resolveApprovalWithProof(approvalId, 'denied', null)
+      if (resolution.kind === 'resolved') {
+        throw new AgentRuntimeError('AGENT_RUN_CANCELLED', { runId: requestInput.runId })
+      }
+      return settleFromStoredApproval(approvalId)
     }
-    if (outcome.timedOut) await input.store.expireApproval(approvalId)
+    if (outcome.timedOut) {
+      await input.store.expireApproval(approvalId)
+      return settleFromStoredApproval(approvalId)
+    }
     return { decision: outcome.decision, proofId: outcome.proofId }
   }
 

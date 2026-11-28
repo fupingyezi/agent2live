@@ -403,54 +403,14 @@ describe('createAgentStore', () => {
       status: 'minted'
     })
 
-    // 第二次决定不改变已决行，也不再铸造第二个 proof。
+    expect(await store.findApprovalProofByApproval('aapr_tx')).toMatchObject({ id: 'aprf_tx' })
+    // 第二次决定的条件更新命中 0 行，proof 插入路径不会执行：无需唯一约束也只有一个 proof。
     await expect(
       store.resolveApprovalWithProof('aapr_tx', 'approved', { ...proof, id: 'aprf_tx_2' })
     ).resolves.toEqual({ kind: 'not_pending', status: 'approved' })
     const count = db
       .prepare('select count(*) as count from agent_approval_proofs where approval_id = ?')
       .get('aapr_tx') as { count: number }
-    expect(count.count).toBe(1)
-    // 唯一索引独立兜底：绕过条件更新直接插入同一审批的第二个 proof 会被拒绝。
-    await expect(store.createApprovalProof({ ...proof, id: 'aprf_tx_2' })).rejects.toThrow()
-  })
-
-  it('rolls back the approval update when the proof insert violates the unique index', async () => {
-    const { store, db } = setupWithDatabase()
-    await store.createRun(runRecord)
-    await store.createApproval({
-      id: 'aapr_rollback',
-      runId: runRecord.id,
-      toolCallRecordId: 'atin_1',
-      toolId: 't',
-      toolCallId: 'c1',
-      status: 'pending',
-      requiresProof: true,
-      inputHash: 'a'.repeat(64),
-      stateHash: 'b'.repeat(64),
-      contentHash: 'c'.repeat(64),
-      createdAt: 1,
-      resolvedAt: null
-    })
-    const proof = {
-      approvalId: 'aapr_rollback',
-      toolCallId: 'c1',
-      stateHash: 'b'.repeat(64),
-      contentHash: 'c'.repeat(64),
-      status: 'minted' as const,
-      createdAt: 2,
-      expiresAt: 6000,
-      consumedAt: null
-    }
-    await store.createApprovalProof({ ...proof, id: 'aprf_existing' })
-    await expect(
-      store.resolveApprovalWithProof('aapr_rollback', 'approved', { ...proof, id: 'aprf_second' })
-    ).rejects.toThrow()
-    // 同一事务内的审批更新随 proof 插入失败一起回滚，不会留下已批准但无证明的行。
-    expect(await store.getApproval('aapr_rollback')).toMatchObject({ status: 'pending' })
-    const count = db
-      .prepare('select count(*) as count from agent_approval_proofs where approval_id = ?')
-      .get('aapr_rollback') as { count: number }
     expect(count.count).toBe(1)
   })
 

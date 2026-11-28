@@ -637,6 +637,19 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     return row ? toProof(row) : null
   }
 
+  /** 落定事务保证每个审批最多一条 proof；按创建时间取首行用于对账。 */
+  async function findApprovalProofByApproval(approvalId: string): Promise<ApprovalProofRecord | null> {
+    const row = db
+      .prepare(
+        `select * from agent_approval_proofs
+         where approval_id = ?
+         order by created_at asc, id asc
+         limit 1`
+      )
+      .get(approvalId) as ApprovalProofRow | undefined
+    return row ? toProof(row) : null
+  }
+
   /**
    * 消费是单条条件更新：状态、有效期与三项绑定同时满足才置为 consumed，
    * 竞争请求最多一个成功。失败后重读行区分已消费、过期与绑定不符。
@@ -711,6 +724,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     findPendingApproval,
     createApprovalProof,
     findApprovalProof,
+    findApprovalProofByApproval,
     consumeApprovalProof,
     appendLive,
     publishStatus,

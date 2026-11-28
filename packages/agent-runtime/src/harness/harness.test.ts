@@ -145,6 +145,9 @@ function memoryStore() {
     async findApprovalProof(id) {
       return proofs.find((record) => record.id === id) ?? null
     },
+    async findApprovalProofByApproval(approvalId) {
+      return proofs.find((record) => record.approvalId === approvalId) ?? null
+    },
     async consumeApprovalProof(id, bindings) {
       const proof = proofs.find((record) => record.id === id)
       if (!proof) throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_INVALID', { proofId: id })

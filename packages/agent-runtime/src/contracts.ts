@@ -577,5 +577,7 @@ export interface AgentRunStore {
   findPendingApproval(runId: string): Promise<PendingApproval | null>
   createApprovalProof(record: ApprovalProofRecord): Promise<void>
   findApprovalProof(id: string): Promise<ApprovalProofRecord | null>
+  /** 按审批行查已铸造证明：事务保证每个审批最多一条，用于超时/中断后对账。 */
+  findApprovalProofByApproval(approvalId: string): Promise<ApprovalProofRecord | null>
   consumeApprovalProof(id: string, bindings: ApprovalProofBindings): Promise<void>
 }
