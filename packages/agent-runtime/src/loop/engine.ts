@@ -27,6 +27,7 @@ import {
 } from '../contracts'
 import type { ChunkEmitter } from '../events/emitter'
 import type { ApprovalGate, ApprovalResult } from '../interaction/approval'
+import { compactHistory } from '../persistence/compaction'
 import { toolSpecOf } from '../tools/definition'
 import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/registry'
 
@@ -151,6 +152,46 @@ function toolResultMessage(call: ProviderToolCall, result: unknown): AgentMessag
     toolCallId: call.id,
     text: JSON.stringify(result)
   }
+}
+
+/**
+ * tool.result 的持久 seq 是压缩事件定位结果的唯一依据：发射完成后立即记录，
+ * 只有本 run 记录过的调用才可能被折叠。
+ */
+async function emitToolResult(
+  input: LoopInput,
+  callId: string,
+  result: unknown,
+  toolResultSeqs?: Map<string, number>
+): Promise<void> {
+  await input.emitter.emit({ kind: 'tool.result', callId, result })
+  toolResultSeqs?.set(callId, input.emitter.state().lastSeq)
+}
+
+/**
+ * 步骤边界压缩：超过阈值时把本 run 较早的工具结果折叠为占位文本。
+ * 只作用于本 run 记录过 seq 的结果；没有实际替换时不发事件，重复边界因此幂等。
+ */
+async function compactHistoryAtStep(
+  input: LoopInput,
+  history: AgentMessage[],
+  toolResultSeqs: ReadonlyMap<string, number>
+): Promise<void> {
+  const contextBudgetTokens = input.definition.limits.contextBudgetTokens
+  const plan = compactHistory({
+    history,
+    toolResultSeqs,
+    ...(contextBudgetTokens === undefined ? {} : { contextBudgetTokens }),
+    fromIndex: input.initialHistory?.length ?? 0
+  })
+  if (!plan) return
+  await input.emitter.emit({
+    kind: 'context.compacted',
+    fromSeq: plan.fromSeq,
+    toSeq: plan.toSeq,
+    replacedToolResults: plan.replacedCallIds.length,
+    replacedCallIds: plan.replacedCallIds
+  })
 }
 
 /**
@@ -546,10 +587,11 @@ async function executeSlot(input: LoopInput, slot: ExecutableSlot): Promise<Exec
 async function recordSlot(
   input: LoopInput,
   slot: ToolSlot,
-  history?: AgentMessage[]
+  history?: AgentMessage[],
+  toolResultSeqs?: Map<string, number>
 ): Promise<ExecuteOutcome | null> {
   if (slot.kind === 'result') {
-    await input.emitter.emit({ kind: 'tool.result', callId: slot.call.id, result: slot.result })
+    await emitToolResult(input, slot.call.id, slot.result, toolResultSeqs)
     history?.push(toolResultMessage(slot.call, slot.result))
     return null
   }
@@ -560,7 +602,7 @@ async function recordSlot(
   const result = outcome.ok
     ? { ok: true, output: outcome.output }
     : { ok: false, code: outcome.code, detail: outcome.detail ?? null }
-  await input.emitter.emit({ kind: 'tool.result', callId: slot.call.id, result })
+  await emitToolResult(input, slot.call.id, result, toolResultSeqs)
   history?.push(toolResultMessage(slot.call, result))
   return outcome
 }
@@ -569,10 +611,11 @@ async function recordSlot(
 async function settleCancelledSlot(
   input: LoopInput,
   slot: ToolSlot,
-  history?: AgentMessage[]
+  history?: AgentMessage[],
+  toolResultSeqs?: Map<string, number>
 ): Promise<void> {
   if (slot.kind === 'result') {
-    await recordSlot(input, slot, history)
+    await recordSlot(input, slot, history, toolResultSeqs)
     return
   }
   const result = denial('AGENT_RUN_CANCELLED')
@@ -580,7 +623,7 @@ async function settleCancelledSlot(
     errorCode: result.code,
     finishedAt: input.clock.now()
   })
-  await input.emitter.emit({ kind: 'tool.result', callId: slot.call.id, result })
+  await emitToolResult(input, slot.call.id, result, toolResultSeqs)
   history?.push(toolResultMessage(slot.call, result))
 }
 
@@ -597,7 +640,8 @@ interface RecordedOutcomes {
 async function recordSlots(
   input: LoopInput,
   slots: readonly ToolSlot[],
-  history: AgentMessage[]
+  history: AgentMessage[],
+  toolResultSeqs?: Map<string, number>
 ): Promise<RecordedOutcomes> {
   const recorded: RecordedOutcomes = {
     unknownCode: null,
@@ -606,7 +650,7 @@ async function recordSlots(
   }
   for (const slot of slots) {
     if (cancelled(input.signal)) recorded.cancelled = true
-    const outcome = await recordSlot(input, slot, history)
+    const outcome = await recordSlot(input, slot, history, toolResultSeqs)
     if (!outcome || outcome.ok) continue
     if (outcome.unknownOutcome && recorded.unknownCode === null) recorded.unknownCode = outcome.code
     if (outcome.code === 'AGENT_ASK_TIMED_OUT') recorded.askTimedOutCode = outcome.code
@@ -623,7 +667,8 @@ async function runToolGroup(
   input: LoopInput,
   group: readonly ProviderToolCall[],
   history: AgentMessage[],
-  estimatedTokens: number
+  estimatedTokens: number,
+  toolResultSeqs?: Map<string, number>
 ): Promise<LoopOutcome | null> {
   const remainingContextTokens = Math.max(
     0,
@@ -651,13 +696,13 @@ async function runToolGroup(
     }
   }
   if (cancelledBeforeStart || cancelled(input.signal)) {
-    for (const slot of slots) await settleCancelledSlot(input, slot, history)
+    for (const slot of slots) await settleCancelledSlot(input, slot, history, toolResultSeqs)
     return { status: 'cancelled' }
   }
   const executable = slots.filter((slot): slot is ExecutableSlot => slot.kind === 'executable')
   for (const slot of executable) await startSlot(input, slot)
   await Promise.all(executable.map((slot) => executeSlot(input, slot)))
-  const recorded = await recordSlots(input, slots, history)
+  const recorded = await recordSlots(input, slots, history, toolResultSeqs)
   if (recorded.unknownCode !== null) {
     await input.emitter.emit({ kind: 'error', code: recorded.unknownCode, retryable: false })
     return { status: 'unknown_outcome', code: recorded.unknownCode }
@@ -676,14 +721,15 @@ async function runToolBatches(
   input: LoopInput,
   calls: readonly ProviderToolCall[],
   history: AgentMessage[],
-  estimatedTokens: number
+  estimatedTokens: number,
+  toolResultSeqs?: Map<string, number>
 ): Promise<LoopOutcome | null> {
   let index = 0
   while (index < calls.length) {
     if (cancelled(input.signal)) return { status: 'cancelled' }
     const group = toolGroupAt(input, calls, index)
     index += group.length
-    const outcome = await runToolGroup(input, group, history, estimatedTokens)
+    const outcome = await runToolGroup(input, group, history, estimatedTokens, toolResultSeqs)
     if (outcome) return outcome
   }
   return null
@@ -880,11 +926,15 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
   if (!input.provider) return { status: 'failed', code: 'AGENT_PROVIDER_REQUIRED' }
 
   const history: AgentMessage[] = [...(input.initialHistory ?? [])]
+  // 本 run 内工具结果的持久 seq；压缩只按这份映射认定可折叠的调用。
+  const toolResultSeqs = new Map<string, number>()
   while (true) {
     if (cancelled(input.signal)) return { status: 'cancelled' }
     input.budget.advanceStep()
     const budgetCode = input.budget.check()
     if (budgetCode) return { status: 'failed', code: budgetCode }
+    // 压缩先于边界检查点：检查点链尾落在压缩事件之后，按它恢复得到同一份历史。
+    await compactHistoryAtStep(input, history, toolResultSeqs)
     await input.emitter.emit(checkpointBody(input, input.budget.snapshot().steps))
 
     const stepInput = input.inbox.claim()
@@ -989,7 +1039,13 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         toolCalls: response.toolCalls
       }
       history.push(assistant)
-      const toolOutcome = await runToolBatches(input, response.toolCalls, history, assembled.estimatedTokens)
+      const toolOutcome = await runToolBatches(
+        input,
+        response.toolCalls,
+        history,
+        assembled.estimatedTokens,
+        toolResultSeqs
+      )
       if (toolOutcome) return toolOutcome
       continue
     }

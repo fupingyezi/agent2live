@@ -8,6 +8,7 @@ import {
   type ProviderToolCall
 } from '../contracts'
 import { chainEventHash } from '../events/emitter'
+import { applyCompaction } from '../persistence/compaction'
 
 // 媒体类型白名单与 AgentImagePart 的联合类型重复；联合类型在运行时不可枚举，校验集中在此。
 const IMAGE_MIME_TYPES: readonly AgentImagePart['mimeType'][] = ['image/png', 'image/jpeg', 'image/webp']
@@ -27,6 +28,10 @@ interface ReplayState {
   outstandingCalls: Set<string>
   /** 最近一条 user 消息的投影 hash；下一条 assistant 请求必须引用同一份上下文。 */
   lastUserContextHash: string | null
+  /** 会话前缀的条数；压缩只作用于本事件流追加的消息。 */
+  prefixLength: number
+  /** 本事件流内每条 tool.result 的 seq；压缩事件按它核对被折叠结果的定位。 */
+  toolResultSeqs: Map<string, number>
 }
 
 function fail(reason: string, seq: number, details: Record<string, unknown> = {}): never {
@@ -156,6 +161,7 @@ function toolResultOf(payload: unknown, seq: number, state: ReplayState): AgentM
   if (!('result' in body)) fail('TOOL_RESULT_INVALID', seq, { callId })
   if (!state.outstandingCalls.has(callId)) fail('TOOL_RESULT_UNMATCHED', seq, { callId })
   state.outstandingCalls.delete(callId)
+  state.toolResultSeqs.set(callId, seq)
   const text = serializeResult(body.result, seq, callId)
   return { role: 'tool', toolCallId: callId, text }
 }
@@ -164,6 +170,53 @@ function toolResultOf(payload: unknown, seq: number, state: ReplayState): AgentM
 function assertNoOutstandingCalls(state: ReplayState, seq: number): void {
   if (state.outstandingCalls.size === 0) return
   fail('TOOL_RESULTS_MISSING', seq, { calls: [...state.outstandingCalls] })
+}
+
+/**
+ * 压缩事件的可重放性由 replacedCallIds 决定：列出的调用必须是本事件流里见过的工具结果，
+ * 且区间要与它们实际落库的 seq 对应。未知 callId 只忽略替换，不推断内容；区间不符
+ * 则说明事件被改写，继续重放会把后续请求 hash 判成另一种历史。
+ */
+function compactionOf(payload: unknown, seq: number, state: ReplayState): string[] {
+  const body = recordOf(payload)
+  if (!body) fail('COMPACTION_INVALID', seq)
+  const fromSeq = body.fromSeq
+  const toSeq = body.toSeq
+  if (typeof fromSeq !== 'number' || !Number.isInteger(fromSeq) || fromSeq < 1) {
+    fail('COMPACTION_INVALID', seq, { field: 'fromSeq' })
+  }
+  if (typeof toSeq !== 'number' || !Number.isInteger(toSeq) || toSeq < fromSeq) {
+    fail('COMPACTION_INVALID', seq, { field: 'toSeq' })
+  }
+  const replacedCallIds = body.replacedCallIds
+  if (!Array.isArray(replacedCallIds) || replacedCallIds.length === 0) {
+    fail('COMPACTION_INVALID', seq, { field: 'replacedCallIds' })
+  }
+  if (replacedCallIds.some((callId) => typeof callId !== 'string' || callId.length === 0)) {
+    fail('COMPACTION_INVALID', seq, { field: 'replacedCallIds' })
+  }
+  const callIds = replacedCallIds as string[]
+  if (new Set(callIds).size !== callIds.length) {
+    fail('COMPACTION_INVALID', seq, { field: 'replacedCallIds' })
+  }
+  if (body.replacedToolResults !== callIds.length) {
+    fail('COMPACTION_INVALID', seq, { field: 'replacedToolResults' })
+  }
+  let recordedMin = Number.POSITIVE_INFINITY
+  let recordedMax = Number.NEGATIVE_INFINITY
+  let recordedCount = 0
+  for (const callId of callIds) {
+    const value = state.toolResultSeqs.get(callId)
+    if (value === undefined) continue
+    if (value < fromSeq || value > toSeq) fail('COMPACTION_INVALID', seq, { field: 'fromSeq' })
+    recordedMin = Math.min(recordedMin, value)
+    recordedMax = Math.max(recordedMax, value)
+    recordedCount += 1
+  }
+  if (recordedCount === callIds.length && (recordedMin !== fromSeq || recordedMax !== toSeq)) {
+    fail('COMPACTION_INVALID', seq, { field: 'toSeq' })
+  }
+  return callIds
 }
 
 function readRequest(value: unknown, seq: number): ReplayRequest {
@@ -204,6 +257,22 @@ function appendEvent(state: ReplayState, event: PersistedAgentEvent): void {
   }
   if (event.kind === 'tool.result') {
     state.messages.push(toolResultOf(event.payload, event.seq, state))
+    return
+  }
+  if (event.kind === 'context.compacted') {
+    // 在事件出现的位置折叠，后续 assistant 请求 hash 才能按同一份压缩历史复算。
+    const callIds = compactionOf(event.payload, event.seq, state)
+    applyCompaction(state.messages, callIds, state.prefixLength)
+  }
+}
+
+function replayStateOf(initialHistory: AgentMessage[]): ReplayState {
+  return {
+    messages: [...initialHistory],
+    outstandingCalls: new Set(),
+    lastUserContextHash: null,
+    prefixLength: initialHistory.length,
+    toolResultSeqs: new Map()
   }
 }
 
@@ -216,11 +285,7 @@ export function rebuildHistory(
   events: PersistedAgentEvent[],
   initialHistory: AgentMessage[] = []
 ): AgentMessage[] {
-  const state: ReplayState = {
-    messages: [...initialHistory],
-    outstandingCalls: new Set(),
-    lastUserContextHash: null
-  }
+  const state = replayStateOf(initialHistory)
   const ordered = orderedEvents(events)
   for (const event of ordered) appendEvent(state, event)
   if (state.outstandingCalls.size > 0) {
@@ -243,12 +308,15 @@ export function verifyReplay(
   const carriesConversation = events.some(
     (event) => event.kind === 'user.message' || event.kind === 'assistant.message'
   )
-  if (!carriesConversation) return { ok: true }
-  const state: ReplayState = {
-    messages: [...initialHistory],
-    outstandingCalls: new Set(),
-    lastUserContextHash: null
+  if (!carriesConversation) {
+    // 没有对话事件时仍拒绝损坏的压缩载荷；审计与恢复不能静默接受被改写的事件。
+    const state = replayStateOf(initialHistory)
+    for (const event of orderedEvents(events)) {
+      if (event.kind === 'context.compacted') compactionOf(event.payload, event.seq, state)
+    }
+    return { ok: true }
   }
+  const state = replayStateOf(initialHistory)
   for (const event of orderedEvents(events)) {
     if (event.kind !== 'assistant.message') {
       appendEvent(state, event)
