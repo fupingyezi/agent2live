@@ -49,7 +49,7 @@ export function createRunBudget(limits: AgentDefinition['limits'], clock: Clock)
     },
     check() {
       if (clock.now() - startedAt > limits.maxWallTimeMs) return 'AGENT_BUDGET_EXHAUSTED'
-      if (steps >= limits.maxSteps) return 'AGENT_BUDGET_EXHAUSTED'
+      if (steps > limits.maxSteps) return 'AGENT_BUDGET_EXHAUSTED'
       if (toolCalls > limits.maxToolCalls) return 'AGENT_BUDGET_EXHAUSTED'
       if (limits.costBudget) {
         const used = limits.costBudget.meter === 'usd' ? costUsd : inputTokens + outputTokens
@@ -232,13 +232,19 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
 
     const stepInput = input.inbox.claim()
     await input.emitter.emit({ kind: 'status', phase: 'thinking' })
-    const assembled = await input.assemble({
-      definition: input.definition,
-      snapshot: input.snapshot,
-      steers: stepInput.steers,
-      injected: stepInput.injected,
-      history
-    })
+    let assembled: { messages: AgentMessage[]; contextHash: string; estimatedTokens: number }
+    try {
+      assembled = await input.assemble({
+        definition: input.definition,
+        snapshot: input.snapshot,
+        steers: stepInput.steers,
+        injected: stepInput.injected,
+        history
+      })
+    } catch (error) {
+      const code = error instanceof AgentRuntimeError ? error.code : 'SYS_INTERNAL'
+      return { status: 'failed', code }
+    }
 
     const toolSpecs = input.registry.listFor(input.definition.allowedTools).map(toolSpecOf)
     const toolSchemaHash = hashCanonical(toolSpecs)

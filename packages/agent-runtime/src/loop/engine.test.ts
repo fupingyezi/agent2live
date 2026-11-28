@@ -5,6 +5,7 @@ import { defineTool } from '../tools/definition'
 import { createRunBudget, runLoop, type LoopInput } from './engine'
 import { createToolRegistry } from '../tools/registry'
 import { assembleContext } from '../context/assembler'
+import { AgentRuntimeError } from '../contracts'
 import type {
   AgentDefinition,
   AgentProviderGateway,
@@ -253,7 +254,7 @@ describe('runLoop', () => {
     expect(JSON.stringify(toolResult?.payload)).toContain('TOOL_EXECUTION_BLOCKED')
   })
 
-  it('stops at maxSteps', async () => {
+  it('stops after exactly maxSteps model calls', async () => {
     const registry = createToolRegistry()
     registry.register(
       defineTool(
@@ -278,7 +279,7 @@ describe('runLoop', () => {
       usage: null,
       providerRequestId: null
     }
-    const { gateway } = gatewayOf([response, response, response, response, response])
+    const { gateway, calls } = gatewayOf([response, response, response, response, response])
     const { input } = baseInput({
       registry,
       definition: definition({
@@ -288,6 +289,30 @@ describe('runLoop', () => {
     })
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
     expect(outcome).toEqual({ status: 'failed', code: 'AGENT_BUDGET_EXHAUSTED' })
+    expect(calls).toHaveLength(2)
+  })
+
+  it('maps context assembly failures to a failed outcome', async () => {
+    const { gateway, calls } = gatewayOf([])
+    const { input } = baseInput({
+      assemble: async () => {
+        throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED')
+      }
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome).toEqual({ status: 'failed', code: 'CONTEXT_BUDGET_EXCEEDED' })
+    expect(calls).toHaveLength(0)
+  })
+
+  it('maps unexpected assembly failures to SYS_INTERNAL', async () => {
+    const { gateway } = gatewayOf([])
+    const { input } = baseInput({
+      assemble: async () => {
+        throw new Error('boom')
+      }
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome).toEqual({ status: 'failed', code: 'SYS_INTERNAL' })
   })
 
   it('returns cancelled when the signal aborts', async () => {
