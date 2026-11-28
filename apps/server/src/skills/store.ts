@@ -366,27 +366,70 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
   }
 
   /**
-   * 行的唯一写入点：insert 用调用方时间作为首次写入时间，冲突时只更新内容与状态，
+   * 批准写入：insert 用调用方时间作为首次写入时间，冲突时覆盖内容与状态，
    * created_at 保留首次写入值。单条 upsert 自身原子，状态与 hash 不会出现一写一漏。
    */
-  function writeSkillRow(row: {
+  function writeActiveRow(row: {
     id: string
     version: string
     hash: string
     manifestJson: string
-    status: SkillStatus
     createdAt: number
   }): void {
     input.db
       .prepare(
         `insert into agent_skills (id, version, hash, manifest_json, status, created_at)
-         values (?, ?, ?, ?, ?, ?)
+         values (?, ?, ?, ?, 'active', ?)
          on conflict(id, version) do update set
            hash = excluded.hash,
            manifest_json = excluded.manifest_json,
-           status = excluded.status`
+           status = 'active'`
       )
-      .run(row.id, row.version, row.hash, row.manifestJson, row.status, row.createdAt)
+      .run(row.id, row.version, row.hash, row.manifestJson, row.createdAt)
+  }
+
+  /**
+   * 首次使用激活只插入不存在的行：已有行代表此前的批准或漂移记录，创建 run 无权覆盖。
+   */
+  function insertActiveRow(row: {
+    id: string
+    version: string
+    hash: string
+    manifestJson: string
+    createdAt: number
+  }): void {
+    input.db
+      .prepare(
+        `insert into agent_skills (id, version, hash, manifest_json, status, created_at)
+         values (?, ?, ?, ?, 'active', ?)
+         on conflict(id, version) do nothing`
+      )
+      .run(row.id, row.version, row.hash, row.manifestJson, row.createdAt)
+  }
+
+  /**
+   * 漂移标记使用单条条件 upsert：缺行时插入待重审；已有行只在“不是 active 且 hash 相同”
+   * 时改写。这样并发批准与旧 run 的检测交错时，刚写入的 active 行不会被降级，
+   * 检查与写入之间不存在可被另一个异步任务插入的窗口。
+   */
+  function writePendingRow(row: {
+    id: string
+    version: string
+    hash: string
+    manifestJson: string
+    createdAt: number
+  }): void {
+    input.db
+      .prepare(
+        `insert into agent_skills (id, version, hash, manifest_json, status, created_at)
+         values (?, ?, ?, ?, 'pending_reapproval', ?)
+         on conflict(id, version) do update set
+           hash = excluded.hash,
+           manifest_json = excluded.manifest_json,
+           status = excluded.status
+         where not (agent_skills.status = 'active' and agent_skills.hash = excluded.hash)`
+      )
+      .run(row.id, row.version, row.hash, row.manifestJson, row.createdAt)
   }
 
   /**
@@ -453,12 +496,11 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
         actualHash: pinned.skill.hash
       })
     }
-    writeSkillRow({
+    writeActiveRow({
       id,
       version,
       hash: pinned.skill.hash,
       manifestJson: JSON.stringify(pinned.manifest),
-      status: 'active',
       createdAt: input.clock.now()
     })
     return getSkill(id, version)
@@ -466,6 +508,7 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
 
   /**
    * 首次使用激活：只在磁盘当前内容与调用方刚加载的 hash 一致时写入活动行。
+   * 写入是 insert-only：如果期间已有批准或漂移记录，保留现有行，不覆盖更可信的状态。
    * 再次读取期间内容又变化则不写入——不能把调用方没观察到的内容登记为已批准。
    */
   async function activate(ref: SkillRef, hash: string): Promise<void> {
@@ -475,36 +518,33 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
     if (!source) return
     const pinned = await loadPinned(parsed.data, source)
     if (pinned.kind === 'invalid' || pinned.skill.hash !== hash) return
-    writeSkillRow({
+    insertActiveRow({
       id: parsed.data.id,
       version: parsed.data.version,
       hash: pinned.skill.hash,
       manifestJson: JSON.stringify(pinned.manifest),
-      status: 'active',
       createdAt: input.clock.now()
     })
   }
 
   /**
    * 记录内容已变化的 Skill：状态转为待重审，并保存变化后的规范 hash。
-   * 已是 active 且 hash 相同（例如刚批准过）时不动行：旧 run 的漂移检测不能把新批准降级。
+   * 条件写入只允许 pending→pending 与 active(不同 hash)→pending；active 且 hash 相同
+   * （例如刚批准过）时保持原状，旧 run 的漂移检测不会把新批准降级。
    * 内容无法读取、清单不合法或与调用方观察不一致时保持原记录，由后续加载重新判定。
    */
   async function markPending(id: string, version: string, hash: string): Promise<void> {
     const parsed = skillRefSchema.safeParse({ id, version })
     if (!parsed.success || !/^[0-9a-f]{64}$/.test(hash)) return
-    const current = readRow(id, version)
-    if (current?.status === 'active' && current.hash === hash) return
     const source = await readManifest(parsed.data)
     if (!source) return
     const pinned = await loadPinned(parsed.data, source)
     if (pinned.kind === 'invalid' || pinned.skill.hash !== hash) return
-    writeSkillRow({
+    writePendingRow({
       id,
       version,
       hash,
       manifestJson: JSON.stringify(pinned.manifest),
-      status: 'pending_reapproval',
       createdAt: input.clock.now()
     })
   }

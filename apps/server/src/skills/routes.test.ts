@@ -115,6 +115,37 @@ describe('skill approve route', () => {
     expect(row).toEqual({ status: 'active', hash: dto.hash })
   })
 
+  it('accepts a matching expectedHash and rejects a stale one', async () => {
+    const { base, dataDir } = await startApp()
+    writeSkill(dataDir)
+    const first = await approve(base, ref.id, ref.version)
+    expect(first.status).toBe(200)
+    const { hash } = (await first.json()) as { hash: string }
+
+    const matching = await fetch(`${base}/api/v1/skills/${ref.id}/${ref.version}/approve`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({ expectedHash: hash })
+    })
+    expect(matching.status).toBe(200)
+
+    const stale = await fetch(`${base}/api/v1/skills/${ref.id}/${ref.version}/approve`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({ expectedHash: 'f'.repeat(64) })
+    })
+    expect(stale.status).toBe(409)
+    expect(((await stale.json()) as { error: { code: string } }).error.code).toBe('SKILL_HASH_CHANGED')
+
+    const malformed = await fetch(`${base}/api/v1/skills/${ref.id}/${ref.version}/approve`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({ expectedHash: 'not-a-hash' })
+    })
+    expect(malformed.status).toBe(400)
+    expect(((await malformed.json()) as { error: { code: string } }).error.code).toBe('REQUEST_INVALID')
+  })
+
   it('reports an unknown skill as not found', async () => {
     const { base } = await startApp()
     const response = await approve(base, 'missing-skill', ref.version)

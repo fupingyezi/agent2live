@@ -43,6 +43,36 @@ async function loadedFixture(): Promise<{ runtime: SkillRuntime; skill: LoadedSk
   return { runtime, skill: loaded.skills[0]! }
 }
 
+/** 大体积参考的夹具：清单限额放宽到宿主上限，其余结构不变。 */
+async function largeReferenceFixture(text: string): Promise<{ runtime: SkillRuntime; skill: LoadedSkill }> {
+  const largeManifest = {
+    ...manifest,
+    limits: { maxReferenceBytes: 1_048_576, maxTotalBytes: 2_000_000 }
+  }
+  const runtime = createSkillRuntime({
+    store: {
+      async readManifest() {
+        return {
+          manifest: largeManifest,
+          files: [files[0]!, { path: 'references/roles.md', text, bytes: null }]
+        }
+      },
+      async listVersions() {
+        return ['1.0.0']
+      }
+    }
+  })
+  const loaded = await runtime.load([ref])
+  expect(loaded.rejected).toEqual([])
+  return { runtime, skill: loaded.skills[0]! }
+}
+
+const toolOutputLimit = 262_144
+
+function serializedSize(output: { text: string; truncated: boolean; bytes: number }): number {
+  return Buffer.byteLength(JSON.stringify(output), 'utf8')
+}
+
 async function runTool(
   runtime: SkillRuntime,
   skills: readonly LoadedSkill[],
@@ -110,6 +140,61 @@ describe('skill.read_reference', () => {
     if (outcome.ok) {
       expect(outcome.output).toEqual({ text: '', truncated: true, bytes: 5 })
     }
+  })
+
+  it('truncates a 300KiB reference so the serialized envelope fits the tool limit', async () => {
+    const reference = 'a'.repeat(300 * 1024)
+    const { runtime, skill } = await largeReferenceFixture(reference)
+    const outcome = await runTool(
+      runtime,
+      [skill],
+      { skillId: 'layer-helper', path: 'references/roles.md' },
+      100_000
+    )
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    const output = outcome.output as { text: string; truncated: boolean; bytes: number }
+    expect(output.truncated).toBe(true)
+    expect(output.bytes).toBe(reference.length)
+    expect(serializedSize(output)).toBeLessThanOrEqual(toolOutputLimit)
+    expect(output.text.length).toBeGreaterThan(0)
+    expect(reference.startsWith(output.text)).toBe(true)
+  })
+
+  it('shrinks an escape-heavy reference until JSON escaping fits the limit', async () => {
+    // 每个组合 3 个字符，JSON 转义后变成 6 字节；正文字节远低于上限，但信封会超。
+    const reference = '\n"\\'.repeat(60_000)
+    expect(reference.length).toBeLessThan(toolOutputLimit)
+    const { runtime, skill } = await largeReferenceFixture(reference)
+    const outcome = await runTool(
+      runtime,
+      [skill],
+      { skillId: 'layer-helper', path: 'references/roles.md' },
+      100_000
+    )
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    const output = outcome.output as { text: string; truncated: boolean; bytes: number }
+    expect(output.truncated).toBe(true)
+    expect(serializedSize(output)).toBeLessThanOrEqual(toolOutputLimit)
+    expect(reference.startsWith(output.text)).toBe(true)
+  })
+
+  it('shrinks a reference at the raw byte cap so the envelope still fits', async () => {
+    const reference = 'a'.repeat(toolOutputLimit)
+    const { runtime, skill } = await largeReferenceFixture(reference)
+    const outcome = await runTool(
+      runtime,
+      [skill],
+      { skillId: 'layer-helper', path: 'references/roles.md' },
+      100_000
+    )
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok) return
+    const output = outcome.output as { text: string; truncated: boolean; bytes: number }
+    expect(output.truncated).toBe(true)
+    expect(serializedSize(output)).toBeLessThanOrEqual(toolOutputLimit)
+    expect(reference.startsWith(output.text)).toBe(true)
   })
 
   it('refuses unknown or inactive skills', async () => {

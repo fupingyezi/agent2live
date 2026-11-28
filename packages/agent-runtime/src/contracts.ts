@@ -109,6 +109,8 @@ export type AgentChunkBody =
       skills: Array<{ id: string; version: string; hash: string; status: LoadedSkill['status'] }>
       // detail 只携带定位信息（如两侧 hash），用于从事件核对漂移原因。
       rejected: Array<{ id: string; version: string; reason: SkillRejectionReason; detail?: string }>
+      // 未在清单声明的文件只记录路径，用于事后核对内容是否被忽略；不包含正文。
+      ignored: Array<{ id: string; version: string; path: string }>
     }
   | { kind: 'error'; code: string; retryable: boolean; details?: unknown }
 

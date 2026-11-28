@@ -2688,14 +2688,24 @@ const skillFiles: SkillFile[] = [
 ]
 
 function skillStoreOf(
-  options: { manifest?: unknown; missing?: boolean; fail?: boolean; instructions?: string } = {}
+  options: {
+    manifest?: unknown
+    missing?: boolean
+    fail?: boolean
+    instructions?: string
+    extraPath?: string
+  } = {}
 ): SkillStore {
-  const files =
-    options.instructions === undefined
+  const files = [
+    ...(options.instructions === undefined
       ? skillFiles
       : skillFiles.map((file) =>
           file.path === 'instructions.md' ? { ...file, text: options.instructions! } : file
-        )
+        )),
+    ...(options.extraPath === undefined
+      ? []
+      : [{ path: options.extraPath, text: 'extra', bytes: null } satisfies SkillFile])
+  ]
   return {
     async readManifest() {
       if (options.fail === true) throw new Error('skill store unavailable')
@@ -2844,6 +2854,23 @@ describe('skill loading and reference tool', () => {
     const user = calls[0]!.messages.find((message) => message.role === 'user')!
     expect(user.text).toContain('# 图层助手')
     expect(user.text).toContain('按角色判断图层归属')
+  })
+
+  it('audits undeclared skill files without exposing their content', async () => {
+    const { harness, events } = harnessWith({
+      definitions: [skillDefinitionOf()],
+      skillStore: skillStoreOf({ extraPath: 'references/extra.md' })
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.skill',
+      idempotencyKey: 'k-skill-ignored'
+    })
+    expect((await harness.awaitTerminal(run.id)).status).toBe('completed')
+    const payload = (events.get(run.id) ?? []).find((event) => event.kind === 'skill.loaded')!.payload as {
+      ignored: Array<{ id: string; version: string; path: string }>
+    }
+    expect(payload.ignored).toEqual([{ id: 'layer-helper', version: '1.0.0', path: 'references/extra.md' }])
   })
 
   it('records a binding for every active skill at run creation', async () => {
@@ -3177,12 +3204,15 @@ describe('skill reapproval gate', () => {
     const payload = (base.events.get(run.id) ?? []).find((event) => event.kind === 'skill.loaded')!
       .payload as {
       skills: unknown[]
-      rejected: Array<{ id: string; version: string; reason: string }>
+      rejected: Array<{ id: string; version: string; reason: string; detail?: string }>
     }
     expect(payload.skills).toEqual([])
-    expect(payload.rejected).toEqual([
+    expect(payload.rejected).toMatchObject([
       { id: 'layer-helper', version: '1.0.0', reason: 'SKILL_PENDING_REAPPROVAL' }
     ])
+    // 待重审绑定同样带两侧 hash，事件可核对漂移。
+    expect(payload.rejected[0]!.detail).toContain(base.skillBindings[0]!.skillHash)
+    expect(payload.rejected[0]!.detail).toContain('currentHash=')
     expect(markPendingCalls).toEqual([])
     const user = calls[0]!.messages.find((message) => message.role === 'user')!
     expect(user.text).not.toContain('按角色判断图层归属')

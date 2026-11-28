@@ -13751,7 +13751,7 @@
           "智能体"
         ],
         "summary": "批准 Skill 版本",
-        "description": "把磁盘当前内容固定为该版本可运行的快照并记录规范 hash；内容 hash 变化后需重新批准，未批准的版本不进入运行上下文。",
+        "description": "把磁盘当前内容固定为该版本可运行的快照并记录规范 hash；请求体可带已审阅的 expectedHash，与磁盘当前 hash 不一致时以 SKILL_HASH_CHANGED 拒绝。内容 hash 变化后需重新批准，未批准的版本不进入运行上下文。",
         "parameters": [
           {
             "name": "id",
@@ -13772,6 +13772,23 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectedHash": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "SkillApprovalResponse response",

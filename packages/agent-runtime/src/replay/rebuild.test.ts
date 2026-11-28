@@ -49,7 +49,7 @@ describe('rebuildHistory', () => {
       {
         seq: 1,
         kind: 'skill.loaded',
-        payload: { kind: 'skill.loaded', skills: [], rejected: [] }
+        payload: { kind: 'skill.loaded', skills: [], rejected: [], ignored: [] }
       },
       {
         seq: 2,

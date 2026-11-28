@@ -358,6 +358,83 @@ describe('SkillRuntime', () => {
     })
   })
 
+  it('rejects invalid refs before reading the store', async () => {
+    const runtime = createSkillRuntime({ store: storeOf(validFiles) })
+    const loaded = await runtime.load([{ id: 'Bad-Id', version: '1.0.0' }])
+    expect(loaded.skills).toEqual([])
+    expect(loaded.rejected[0]).toMatchObject({ reason: 'SKILL_INVALID', detail: 'invalid_ref' })
+  })
+
+  it('rejects unsafe paths, duplicate files and duplicate declarations', async () => {
+    const unsafe = await createSkillRuntime({
+      store: storeOf([...validFiles, { path: '../escape.md', text: 'x' }])
+    }).load([ref])
+    expect(unsafe.rejected[0]).toMatchObject({
+      reason: 'SKILL_INVALID',
+      detail: 'unsafe_path:../escape.md'
+    })
+
+    const duplicate = await createSkillRuntime({
+      store: storeOf([...validFiles, { path: 'references/roles.md', text: 'again' }])
+    }).load([ref])
+    expect(duplicate.rejected[0]).toMatchObject({
+      reason: 'SKILL_INVALID',
+      detail: 'duplicate_file:references/roles.md'
+    })
+
+    const twice = await createSkillRuntime({
+      store: storeOf(validFiles, {
+        manifest: { ...manifest, references: ['references/roles.md', 'references/roles.md'] }
+      })
+    }).load([ref])
+    expect(twice.rejected[0]).toMatchObject({
+      reason: 'SKILL_INVALID',
+      detail: 'duplicate_declaration'
+    })
+  })
+
+  it('requires declared resources to be provided as binary files', async () => {
+    const loaded = await createSkillRuntime({
+      store: storeOf([...validFiles, { path: 'resources/example.png', text: 'not binary' }], {
+        manifest: { ...manifest, resources: ['resources/example.png'] }
+      })
+    }).load([ref])
+    expect(loaded.skills).toEqual([])
+    expect(loaded.rejected[0]).toMatchObject({
+      reason: 'SKILL_INVALID',
+      detail: 'resource_not_binary:resources/example.png'
+    })
+  })
+
+  it('caps the instruction text at the host byte limit', async () => {
+    const oversized = 'a'.repeat(262_145)
+    const loaded = await createSkillRuntime({
+      store: storeOf(
+        [
+          { path: 'instructions.md', text: oversized },
+          { path: 'references/roles.md', text: 'roles' }
+        ],
+        { manifest: { ...manifest, limits: { maxReferenceBytes: 1024, maxTotalBytes: 8_388_608 } } }
+      )
+    }).load([ref])
+    expect(loaded.skills).toEqual([])
+    expect(loaded.rejected[0]).toMatchObject({
+      reason: 'SKILL_INVALID',
+      detail: 'instructions_too_large'
+    })
+
+    const boundary = await createSkillRuntime({
+      store: storeOf(
+        [
+          { path: 'instructions.md', text: 'a'.repeat(262_144) },
+          { path: 'references/roles.md', text: 'roles' }
+        ],
+        { manifest: { ...manifest, limits: { maxReferenceBytes: 1024, maxTotalBytes: 8_388_608 } } }
+      )
+    }).load([ref])
+    expect(boundary.rejected).toEqual([])
+  })
+
   it('reports undeclared files as ignored without affecting the hash', async () => {
     const baseline = await createSkillRuntime({ store: storeOf(validFiles) }).load([ref])
     const audited = await createSkillRuntime({

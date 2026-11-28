@@ -360,6 +360,27 @@ describe('disk skill management', () => {
     await expect(store.readApproval(ref)).resolves.toEqual({ hash, status: 'active' })
   })
 
+  it('does not overwrite an existing ledger row on first-use activation', async () => {
+    const { dataDir, store } = setup()
+    const dir = writeSkill(dataDir)
+    await store.approveSkill(ref.id, ref.version)
+    writeFileSync(join(dir, 'instructions.md'), '# 图层助手\n待重审内容。')
+    const changed = await createSkillRuntime({ store }).load([ref])
+    const hashB = changed.skills[0]!.hash
+    await store.markPending(ref.id, ref.version, hashB)
+    await expect(store.getSkill(ref.id, ref.version)).resolves.toMatchObject({
+      status: 'pending_reapproval',
+      hash: hashB
+    })
+
+    // 首次使用激活只补缺行，不改写已存在的待重审记录。
+    await store.activate(ref, hashB)
+    await expect(store.getSkill(ref.id, ref.version)).resolves.toMatchObject({
+      status: 'pending_reapproval',
+      hash: hashB
+    })
+  })
+
   it('keeps an active row when markPending receives the approved hash', async () => {
     const { dataDir, db, store } = setup()
     writeSkill(dataDir)
@@ -800,6 +821,91 @@ describe('run skill bindings', () => {
         hash: approvedB.hash,
         createdAt: 1000
       })
+    } finally {
+      await ctx.harness.close()
+    }
+  })
+
+  it('keeps a concurrent approval when markPending completes after it', async () => {
+    const { dataDir, store } = setup()
+    const dir = writeSkill(dataDir)
+    const approvedA = await store.approveSkill(ref.id, ref.version)
+    expect(approvedA).toMatchObject({ status: 'active' })
+
+    writeFileSync(join(dir, 'instructions.md'), '# 图层助手\n并发变更。')
+    const changed = await createSkillRuntime({ store }).load([ref])
+    const hashB = changed.skills[0]!.hash
+
+    // 暂停漂移标记，让批准先写入；恢复后条件写入必须保留新的 active 行。
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const paused: SkillStore = {
+      readManifest: (target) => store.readManifest(target),
+      listVersions: (id) => store.listVersions(id),
+      readApproval: (target) => store.readApproval(target),
+      activate: (target, hash) => store.activate(target, hash),
+      async markPending(id, version, hash) {
+        await gate
+        return store.markPending(id, version, hash)
+      }
+    }
+    const pendingTask = paused.markPending!(ref.id, ref.version, hashB)
+    const approvedB = await store.approveSkill(ref.id, ref.version)
+    expect(approvedB).toMatchObject({ status: 'active', hash: hashB })
+    release()
+    await pendingTask
+
+    await expect(store.getSkill(ref.id, ref.version)).resolves.toMatchObject({
+      status: 'active',
+      hash: hashB
+    })
+  })
+
+  it('loads an approved skill when a bound run resumes', async () => {
+    const ctx = setupLedger()
+    try {
+      const approved = (await ctx.diskStore.approveSkill(ref.id, ref.version))!
+      const run = await ctx.runStore.createRun({
+        id: newId('agentRun'),
+        sessionId: newId('agentSession'),
+        parentRunId: null,
+        parentSessionId: null,
+        depth: 0,
+        definitionId: 'test.skill',
+        definitionVersion: '1.0.0',
+        scope: { kind: 'test', id: 'resume-approved' },
+        inputHash: 'b'.repeat(64),
+        context: {},
+        baseHashes: {},
+        provider: { connectionId: 'conn_1', modelId: 'm' },
+        idempotencyKey: 'ledger-resume-approved',
+        createdAt: 2000
+      })
+      await ctx.runStore.recordSkillBinding({
+        id: newId('skillBinding'),
+        runId: run.id,
+        skillId: ref.id,
+        skillVersion: ref.version,
+        skillHash: approved.hash,
+        status: 'active',
+        createdAt: 2000
+      })
+
+      await ctx.harness.resume(run.id)
+      const settled = await ctx.harness.awaitTerminal(run.id)
+      expect(settled.status).toBe('completed')
+      const payload = (await ctx.runStore.readEvents(run.id, 0)).find(
+        (event) => event.kind === 'skill.loaded'
+      )!.payload as {
+        skills: Array<{ hash: string; status: string }>
+        rejected: unknown[]
+      }
+      expect(payload.rejected).toEqual([])
+      expect(payload.skills).toEqual([expect.objectContaining({ hash: approved.hash, status: 'active' })])
+      const user = ctx.calls[0]!.messages.find((message) => message.role === 'user')!
+      expect(user.text).toContain('初始内容')
     } finally {
       await ctx.harness.close()
     }

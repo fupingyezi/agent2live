@@ -204,7 +204,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       await emitter.emit({
         kind: 'skill.loaded',
         skills: [],
-        rejected: refs.map((ref) => ({ id: ref.id, version: ref.version, reason: 'SKILL_INVALID' as const }))
+        rejected: refs.map((ref) => ({ id: ref.id, version: ref.version, reason: 'SKILL_INVALID' as const })),
+        ignored: []
       })
       return { skills: [], rejectedCount: refs.length, loadFailed: true }
     }
@@ -216,9 +217,13 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       const binding = bindings.find(
         (candidate) => candidate.skillId === skill.id && candidate.skillVersion === skill.version
       )
-      // 绑定本身已处于待重审：宿主此前已判定内容变化，无需重复标记。
+      // 绑定本身已处于待重审：宿主此前已判定内容变化，无需重复标记；仍记录两侧 hash 供核对。
       if (binding?.status === 'pending_reapproval') {
-        rejected.push({ ref, reason: 'SKILL_PENDING_REAPPROVAL' })
+        rejected.push({
+          ref,
+          reason: 'SKILL_PENDING_REAPPROVAL',
+          detail: `bindingHash=${binding.skillHash};currentHash=${skill.hash}`
+        })
         continue
       }
       // 绑定 hash 只代表创建该 run 时看到的内容；之后的任何改动都使授权失效。
@@ -248,7 +253,12 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       if (approvals !== null) {
         const approval = approvals.get(`${skill.id}@${skill.version}`) ?? null
         if (!binding || approval?.status !== 'active' || approval.hash !== skill.hash) {
-          rejected.push({ ref, reason: 'SKILL_PENDING_REAPPROVAL' })
+          const parts = [
+            binding ? `bindingHash=${binding.skillHash}` : 'binding=none',
+            `currentHash=${skill.hash}`,
+            approval ? `approvalHash=${approval.hash};approvalStatus=${approval.status}` : 'approval=none'
+          ]
+          rejected.push({ ref, reason: 'SKILL_PENDING_REAPPROVAL', detail: parts.join(';') })
           continue
         }
       }
@@ -267,7 +277,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         version: rejection.ref.version,
         reason: rejection.reason,
         ...(rejection.detail === undefined ? {} : { detail: rejection.detail })
-      }))
+      })),
+      ignored: loaded.ignored.flatMap((entry) =>
+        entry.paths.map((path) => ({ id: entry.ref.id, version: entry.ref.version, path }))
+      )
     })
     return { skills, rejectedCount: rejected.length, loadFailed: false }
   }

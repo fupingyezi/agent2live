@@ -29,6 +29,11 @@ export type SkillReadReferenceOutput = z.infer<typeof skillReadReferenceOutputSc
 const utf8Encoder = new TextEncoder()
 const utf8Decoder = new TextDecoder()
 
+/** 注册表按 `JSON.stringify(output)` 的信封字节数判定上限，而不是正文字节数。 */
+function serializedBytes(text: string, truncated: boolean, bytes: number): number {
+  return Buffer.byteLength(JSON.stringify({ text, truncated, bytes }), 'utf8')
+}
+
 /** 截断只落在码点边界：退到切片首字节对应的前导字节，避免解码出替换字符。 */
 function truncateToBytes(text: string, maxBytes: number): string {
   const bytes = utf8Encoder.encode(text)
@@ -36,6 +41,25 @@ function truncateToBytes(text: string, maxBytes: number): string {
   let end = maxBytes
   while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1
   return utf8Decoder.decode(bytes.subarray(0, end))
+}
+
+/**
+ * JSON 转义会放大正文（引号、反斜杠、控制字符），只按正文字节截断仍可能超出注册表上限。
+ * 在原始字节截断之后再按码点二分收缩，找到信封不超过上限的最长前缀；空串必然满足，
+ * 因此循环总会收敛。按码点切片避免把代理对切成孤立码元。
+ */
+function fitEnvelope(text: string, bytes: number): string {
+  if (serializedBytes(text, true, bytes) <= MAX_REFERENCE_OUTPUT_BYTES) return text
+  const points = Array.from(text)
+  let low = 0
+  let high = points.length
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    const candidate = points.slice(0, middle).join('')
+    if (serializedBytes(candidate, true, bytes) <= MAX_REFERENCE_OUTPUT_BYTES) low = middle
+    else high = middle - 1
+  }
+  return low === points.length ? text : points.slice(0, low).join('')
 }
 
 /**
@@ -84,8 +108,12 @@ export function createSkillReadReferenceTool(
         MAX_REFERENCE_OUTPUT_BYTES
       )
       if (cap === 0) return { text: '', truncated: true, bytes }
-      if (bytes <= cap) return { text, truncated: false, bytes }
-      return { text: truncateToBytes(text, cap), truncated: true, bytes }
+      const capped = bytes <= cap ? text : truncateToBytes(text, cap)
+      // 未触发字节截断时仍需确认真实信封大小；转义膨胀可能让完整文本超出工具上限。
+      if (bytes <= cap && serializedBytes(text, false, bytes) <= MAX_REFERENCE_OUTPUT_BYTES) {
+        return { text, truncated: false, bytes }
+      }
+      return { text: fitEnvelope(capped, bytes), truncated: true, bytes }
     }
   )
 }

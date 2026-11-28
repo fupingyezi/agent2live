@@ -97,6 +97,25 @@ describe('skillManifestSchema', () => {
     }
   })
 
+  it('bounds reference and resource paths at 128 characters', () => {
+    const reference128 = `references/${'a'.repeat(128 - 'references/'.length - '.md'.length)}.md`
+    const reference129 = `references/${'a'.repeat(129 - 'references/'.length - '.md'.length)}.md`
+    expect(reference128).toHaveLength(128)
+    expect(reference129).toHaveLength(129)
+    expect(skillManifestSchema.parse({ ...manifest, references: [reference128] }).references).toEqual([
+      reference128
+    ])
+    expect(() => skillManifestSchema.parse({ ...manifest, references: [reference129] })).toThrow()
+    const resource128 = `resources/${'a'.repeat(128 - 'resources/'.length - '.png'.length)}.png`
+    const resource129 = `resources/${'a'.repeat(129 - 'resources/'.length - '.png'.length)}.png`
+    expect(resource128).toHaveLength(128)
+    expect(resource129).toHaveLength(129)
+    expect(skillManifestSchema.parse({ ...manifest, resources: [resource128] }).resources).toEqual([
+      resource128
+    ])
+    expect(() => skillManifestSchema.parse({ ...manifest, resources: [resource129] })).toThrow()
+  })
+
   it('bounds the title and allowed tool ids', () => {
     expect(skillManifestSchema.parse({ ...manifest, title: 'x'.repeat(200) }).title).toHaveLength(200)
     expect(() => skillManifestSchema.parse({ ...manifest, title: '' })).toThrow()

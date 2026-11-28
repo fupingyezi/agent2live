@@ -183,6 +183,17 @@ describe('openapi document', () => {
     expect(() => assertManifestCoverage(manifest, routes)).not.toThrow()
   })
 
+  it('documents the optional expected hash on skill approval', () => {
+    const doc = buildOpenApiDocument() as any
+    const approve = doc.paths['/api/v1/skills/{id}/{version}/approve'].post
+    const schema = approve.requestBody.content['application/json'].schema
+    expect(schema.properties.expectedHash).toMatchObject({
+      type: 'string',
+      pattern: expect.stringContaining('[0-9a-f]')
+    })
+    expect(schema.required ?? []).not.toContain('expectedHash')
+  })
+
   it('documents multipart, binary, and SSE content', () => {
     const doc = buildOpenApiDocument() as any
     expect(doc.paths['/api/v1/assets'].post.requestBody.content['multipart/form-data']).toBeDefined()

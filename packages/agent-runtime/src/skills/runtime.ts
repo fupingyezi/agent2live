@@ -13,6 +13,12 @@ import type {
 
 const utf8Encoder = new TextEncoder()
 
+/**
+ * 指令正文的宿主硬上限：清单的 maxTotalBytes 可以放宽到 MB 级，但指令会进入每一步上下文，
+ * 必须在加载阶段单独封顶，避免单个 Skill 用大段正文挤占预算。
+ */
+const MAX_INSTRUCTIONS_BYTES = 262_144
+
 /** 工具名按命名空间保留给宿主：Skill 声明这些前缀意味着它想扩大权限，只能整体拒绝。 */
 const FORBIDDEN_TOOL_PREFIXES = ['system.', 'admin.'] as const
 
@@ -162,6 +168,9 @@ async function loadSkillFiles(store: SkillStore, ref: SkillRef): Promise<Validat
     return rejection(ref, 'SKILL_INVALID', 'instructions_not_utf8')
   }
   const instructionBytes = utf8Encoder.encode(instructionFile.text)
+  if (instructionBytes.byteLength > MAX_INSTRUCTIONS_BYTES) {
+    return rejection(ref, 'SKILL_INVALID', 'instructions_too_large')
+  }
   resolved.set(declared.instructions, {
     bytes: instructionBytes,
     sha256: sha256Hex(instructionBytes)

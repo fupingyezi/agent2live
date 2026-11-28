@@ -23,8 +23,22 @@ export const skillManifestSchema = z
     version: skillVersionSchema,
     title: z.string().min(1).max(200),
     instructions: z.literal('instructions.md'),
-    references: z.array(z.string().regex(/^references\/[A-Za-z0-9._-]+\.(md|txt)$/)).max(50),
-    resources: z.array(z.string().regex(/^resources\/[A-Za-z0-9._-]+\.(png|jpg|jpeg|webp)$/)).max(50),
+    references: z
+      .array(
+        z
+          .string()
+          .max(128)
+          .regex(/^references\/[A-Za-z0-9._-]+\.(md|txt)$/)
+      )
+      .max(50),
+    resources: z
+      .array(
+        z
+          .string()
+          .max(128)
+          .regex(/^resources\/[A-Za-z0-9._-]+\.(png|jpg|jpeg|webp)$/)
+      )
+      .max(50),
     allowedTools: z.array(z.string().min(1).max(128)).max(50),
     limits: z
       .object({
@@ -45,6 +59,15 @@ export const skillRefSchema = z
   .strict()
 
 export type SkillRef = z.infer<typeof skillRefSchema>
+
+/** 批准请求体：可选的已审阅 hash，提供时磁盘内容必须与之一致。 */
+export const skillApproveInputSchema = z
+  .object({
+    expectedHash: sha256Schema.optional()
+  })
+  .strict()
+
+export type SkillApproveInput = z.infer<typeof skillApproveInputSchema>
 
 export const skillDtoSchema = z
   .object({

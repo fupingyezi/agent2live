@@ -5,6 +5,7 @@ import {
   agentInjectContextInputSchema,
   agentSteerInputSchema,
   createAgentRunRequestSchema,
+  skillApproveInputSchema,
   skillRefSchema
 } from '@agent2live/contracts'
 import { empty, id, json, params, sse, type OperationSpec } from './types'
@@ -160,11 +161,12 @@ export const agentOperations: OperationSpec[] = [
     tag: '智能体',
     summary: '批准 Skill 版本',
     description:
-      '把磁盘当前内容固定为该版本可运行的快照并记录规范 hash；内容 hash 变化后需重新批准，未批准的版本不进入运行上下文。',
+      '把磁盘当前内容固定为该版本可运行的快照并记录规范 hash；请求体可带已审阅的 expectedHash，与磁盘当前 hash 不一致时以 SKILL_HASH_CHANGED 拒绝。内容 hash 变化后需重新批准，未批准的版本不进入运行上下文。',
     params: params({
       id: skillRefSchema.shape.id,
       version: skillRefSchema.shape.version
     }),
+    request: { kind: 'json', schema: skillApproveInputSchema },
     responses: { 200: json('SkillApprovalResponse') }
   }
 ]
