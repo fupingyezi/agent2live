@@ -8,11 +8,12 @@ import {
   type AgentUsage,
   type Clock,
   type MediaResolver,
-  type ProviderToolCall
+  type ProviderToolCall,
+  type ToolInvocationRecorder
 } from '../contracts'
 import type { ChunkEmitter } from '../events/emitter'
 import { toolSpecOf } from '../tools/definition'
-import type { ToolRegistry } from '../tools/registry'
+import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/registry'
 
 export interface StepInbox {
   claim(): { steers: string[]; injected: string[] }
@@ -82,6 +83,7 @@ export interface LoopInput {
   media: MediaResolver
   budget: RunBudget
   signal: AbortSignal
+  invocations: ToolInvocationRecorder
   assemble: (input: {
     definition: AgentDefinition
     snapshot: unknown
@@ -101,6 +103,37 @@ function toolResultMessage(call: ProviderToolCall, result: unknown): AgentMessag
 
 function cancelled(signal: AbortSignal): boolean {
   return signal.aborted
+}
+
+/** 审计行先于执行落库：id 由 recorder 生成，循环只提供与调用相关的字段。 */
+async function beginInvocation(
+  input: LoopInput,
+  call: ProviderToolCall,
+  prepared: PreparedToolCall
+): Promise<string> {
+  const recordId = await input.invocations.begin({
+    id: '',
+    runId: input.runId,
+    toolId: prepared.toolId,
+    toolVersion: prepared.toolVersion,
+    callId: call.id,
+    inputHash: prepared.inputHash,
+    policyRule: null,
+    startedAt: input.clock.now()
+  })
+  await input.invocations.mark(recordId, 'started')
+  return recordId
+}
+
+/** 执行结果只推进一次终态；outputHash 与错误码按成功与否分别写入。 */
+async function finishInvocation(input: LoopInput, recordId: string, outcome: ExecuteOutcome): Promise<void> {
+  await input.invocations.mark(
+    recordId,
+    outcome.ok ? 'succeeded' : 'failed',
+    outcome.ok
+      ? { outputHash: outcome.outputHash, finishedAt: input.clock.now() }
+      : { errorCode: outcome.code, finishedAt: input.clock.now() }
+  )
 }
 
 /** 转向优先于补充上下文：同时存在时，用户的最新指示决定本轮消息来源。 */
@@ -194,6 +227,7 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
       inputHash: prepared.call.inputHash,
       schemaHash: prepared.call.schemaHash
     })
+    const recordId = await beginInvocation(input, call, prepared.call)
     await input.emitter.emit({ kind: 'tool.call.started', callId: call.id })
     const outcome = await input.registry.executePrepared(prepared.call, {
       runId: input.runId,
@@ -202,6 +236,7 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
       clock: input.clock,
       budget: { remainingContextTokens: input.definition.limits.contextBudgetTokens ?? 32_000 }
     })
+    await finishInvocation(input, recordId, outcome)
     await input.emitter.emit({ kind: 'tool.call.completed', callId: call.id })
     await input.emitter.emit({
       kind: 'tool.result',
@@ -369,6 +404,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
           0,
           (input.definition.limits.contextBudgetTokens ?? 32_000) - assembled.estimatedTokens
         )
+        const recordId = await beginInvocation(input, call, prepared.call)
         await input.emitter.emit({ kind: 'tool.call.started', callId: call.id })
         const outcome = await input.registry.executePrepared(prepared.call, {
           runId: input.runId,
@@ -377,6 +413,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
           clock: input.clock,
           budget: { remainingContextTokens }
         })
+        await finishInvocation(input, recordId, outcome)
         await input.emitter.emit({ kind: 'tool.call.completed', callId: call.id })
         const resultPayload = outcome.ok
           ? { ok: true, output: outcome.output }

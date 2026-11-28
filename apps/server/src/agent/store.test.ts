@@ -15,12 +15,16 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-function setup() {
+function setupWithDatabase() {
   const dir = mkdtempSync(join(tmpdir(), 'agent-store-'))
   const db = openDatabase(join(dir, 'store.sqlite'))
   migrate(db, migrations)
   cleanups.push(() => db.close())
-  return createAgentStore({ db, clock: { now: () => 5000 } })
+  return { db, store: createAgentStore({ db, clock: { now: () => 5000 } }) }
+}
+
+function setup() {
+  return setupWithDatabase().store
 }
 
 const runRecord = {
@@ -131,6 +135,35 @@ describe('createAgentStore', () => {
     expect(pending?.id).toBe('aapr_01A')
     await store.resolveApproval('aapr_01A', 'approved')
     expect(await store.findPendingApproval('arun_01A')).toBeNull()
+  })
+
+  it('creates a prepared invocation and advances its status', async () => {
+    const { store, db } = setupWithDatabase()
+    await store.createRun(runRecord)
+    await store.recordToolCall({
+      id: 'atin_1',
+      runId: runRecord.id,
+      toolId: 't',
+      toolVersion: '1.0.0',
+      callId: 'c1',
+      inputHash: 'a'.repeat(64),
+      outputHash: null,
+      status: 'prepared',
+      errorCode: null,
+      policyRule: null,
+      startedAt: 1,
+      finishedAt: null
+    })
+    await store.updateToolCallStatus('atin_1', 'succeeded', {
+      outputHash: 'b'.repeat(64),
+      errorCode: null,
+      finishedAt: 2
+    })
+    const row = db
+      .prepare('select status, output_hash from agent_tool_invocations where id = ?')
+      .get('atin_1') as { status: string; output_hash: string }
+    expect(row.status).toBe('succeeded')
+    expect(row.output_hash).toBe('b'.repeat(64))
   })
 
   it('rejects status transitions outside the run state machine', async () => {

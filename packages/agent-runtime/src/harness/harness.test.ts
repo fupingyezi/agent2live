@@ -78,6 +78,8 @@ function memoryStore() {
       return []
     },
     async recordToolCall() {},
+    async updateToolCallStatus() {},
+    async recordDeniedToolCall() {},
     async createApproval() {},
     async resolveApproval() {},
     async findPendingApproval() {

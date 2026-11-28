@@ -64,6 +64,16 @@ interface ApprovalRow {
   resolved_at: number | null
 }
 
+interface ToolInvocationRow {
+  status: ToolCallRecord['status']
+  output_hash: string | null
+  error_code: string | null
+  finished_at: number | null
+}
+
+/** 终态调用不再接受状态推进；重复写入保持原行，避免重试覆盖已完成的审计结果。 */
+const TERMINAL_TOOL_STATUSES: readonly ToolCallRecord['status'][] = ['succeeded', 'failed', 'denied']
+
 /** 单次订阅的投递队列；终态关闭后已排队项仍会送达，随后迭代结束。 */
 interface Subscriber {
   push(item: AgentStreamItem): void
@@ -345,6 +355,49 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     )
   }
 
+  async function updateToolCallStatus(
+    id: string,
+    status: ToolCallRecord['status'],
+    patch: { outputHash?: string | null; errorCode?: string | null; finishedAt?: number } = {}
+  ): Promise<void> {
+    const current = db
+      .prepare('select status, output_hash, error_code, finished_at from agent_tool_invocations where id = ?')
+      .get(id) as ToolInvocationRow | undefined
+    if (!current || TERMINAL_TOOL_STATUSES.includes(current.status)) return
+    db.prepare(
+      `update agent_tool_invocations
+       set status = ?, output_hash = ?, error_code = ?, finished_at = ?
+       where id = ?`
+    ).run(
+      status,
+      patch.outputHash === undefined ? current.output_hash : patch.outputHash,
+      patch.errorCode === undefined ? current.error_code : patch.errorCode,
+      patch.finishedAt === undefined ? current.finished_at : patch.finishedAt,
+      id
+    )
+  }
+
+  /** 策略拒绝不经过执行生命周期，落一行带规则与结束时间的终态记录。 */
+  async function recordDeniedToolCall(record: ToolCallRecord): Promise<void> {
+    db.prepare(
+      `insert into agent_tool_invocations
+       (id, run_id, tool_id, tool_version, call_id, input_hash, output_hash, status, error_code,
+        policy_rule, started_at, finished_at)
+       values (?, ?, ?, ?, ?, ?, null, 'denied', ?, ?, ?, ?)`
+    ).run(
+      record.id,
+      record.runId,
+      record.toolId,
+      record.toolVersion,
+      record.callId,
+      record.inputHash,
+      record.errorCode,
+      record.policyRule,
+      record.startedAt,
+      record.finishedAt
+    )
+  }
+
   async function createApproval(record: PendingApproval): Promise<void> {
     db.prepare(
       `insert into agent_approvals
@@ -416,6 +469,8 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     appendMessage,
     listMessages,
     recordToolCall,
+    updateToolCallStatus,
+    recordDeniedToolCall,
     createApproval,
     resolveApproval,
     findPendingApproval,

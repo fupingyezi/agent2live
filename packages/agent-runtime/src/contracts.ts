@@ -1,5 +1,6 @@
 import type { AgentOutput, AgentRunStatus } from '@agent2live/contracts'
 import type { z } from 'zod'
+import type { PreparedToolCall } from './tools/registry'
 
 export class AgentRuntimeError extends Error {
   constructor(
@@ -347,6 +348,19 @@ export interface ToolCallRecord {
   finishedAt: number | null
 }
 
+export interface ToolInvocationRecorder {
+  /** 创建状态为 prepared 的调用记录，返回 toolCallRecordId（审批请求引用它）。 */
+  begin(record: Omit<ToolCallRecord, 'outputHash' | 'status' | 'errorCode' | 'finishedAt'>): Promise<string>
+  /** 状态推进：pending_approval → started → succeeded/failed/denied；不覆盖终态。 */
+  mark(
+    id: string,
+    status: 'pending_approval' | 'started' | 'succeeded' | 'failed' | 'denied',
+    patch?: { outputHash?: string | null; errorCode?: string | null; finishedAt?: number }
+  ): Promise<void>
+  /** 记录“已解析但被策略拒绝”的调用：单行终态 denied，含 policyRule，不进入执行生命周期。 */
+  recordDenied(prepared: PreparedToolCall, input: { rule: string; errorCode: string }): Promise<void>
+}
+
 export interface PendingApproval {
   id: string
   runId: string
@@ -375,6 +389,12 @@ export interface AgentRunStore {
   appendMessage(runId: string, message: { role: AgentMessage['role']; content: unknown }): Promise<void>
   listMessages(runId: string): Promise<Array<{ role: AgentMessage['role']; content: unknown }>>
   recordToolCall(record: ToolCallRecord): Promise<void>
+  updateToolCallStatus(
+    id: string,
+    status: ToolCallRecord['status'],
+    patch?: { outputHash?: string | null; errorCode?: string | null; finishedAt?: number }
+  ): Promise<void>
+  recordDeniedToolCall(record: ToolCallRecord): Promise<void>
   createApproval(record: PendingApproval): Promise<void>
   resolveApproval(id: string, decision: 'approved' | 'denied'): Promise<void>
   findPendingApproval(runId: string): Promise<PendingApproval | null>

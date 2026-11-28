@@ -10,7 +10,8 @@ import type {
   AgentDefinition,
   AgentProviderGateway,
   ProviderChatInput,
-  ProviderChatResult
+  ProviderChatResult,
+  ToolInvocationRecorder
 } from '../contracts'
 
 const outputSchema = z.object({ answer: z.number() })
@@ -78,6 +79,14 @@ const media = {
 const clock = { now: () => 1000 }
 const inbox = { claim: () => ({ steers: [], injected: [] }) }
 
+const noopInvocations: ToolInvocationRecorder = {
+  async begin() {
+    return 'atin_noop'
+  },
+  async mark() {},
+  async recordDenied() {}
+}
+
 function baseInput(overrides: Partial<LoopInput> = {}) {
   const { emitter, durable, live } = emitterOf()
   const effectiveDefinition = overrides.definition ?? definition()
@@ -97,6 +106,7 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
       provider: { connectionId: 'conn_1', modelId: 'm' },
       budget: createRunBudget(effectiveDefinition.limits, clock),
       signal: new AbortController().signal,
+      invocations: noopInvocations,
       assemble: async ({
         definition: active,
         snapshot,
@@ -236,6 +246,81 @@ describe('runLoop', () => {
       'usage',
       'assistant.message',
       'proposal'
+    ])
+  })
+
+  it('records every tool invocation from prepared through outcome', async () => {
+    const calls: Array<{ event: 'begin' | 'mark'; status?: string }> = []
+    const recorder = {
+      async begin() {
+        calls.push({ event: 'begin' })
+        return 'atin_test'
+      },
+      async mark(_id: string, status: string) {
+        calls.push({ event: 'mark', status })
+      },
+      async recordDenied() {}
+    }
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.ok',
+          version: '1.0.0',
+          description: '成功',
+          inputSchema: z.object({}),
+          outputSchema: z.object({ value: z.number() }),
+          sideEffect: 'none',
+          approval: 'never',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => ({ value: 1 })
+      )
+    )
+    registry.register(
+      defineTool(
+        {
+          id: 'test.bad',
+          version: '1.0.0',
+          description: '抛错',
+          inputSchema: z.object({}),
+          outputSchema: z.object({}),
+          sideEffect: 'none',
+          approval: 'never',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          throw new Error('boom')
+        }
+      )
+    )
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [
+          { id: 'c1', name: 'test.ok', argumentsJson: '{}' },
+          { id: 'c2', name: 'test.bad', argumentsJson: '{}' }
+        ],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.ok', 'test.bad'] }),
+      invocations: recorder
+    })
+    await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(calls.filter((entry) => entry.event === 'mark').map((entry) => entry.status)).toEqual([
+      'started',
+      'succeeded',
+      'started',
+      'failed'
     ])
   })
 

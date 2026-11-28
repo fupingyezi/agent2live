@@ -22,7 +22,8 @@ import {
   type IdGenerator,
   type LiveAgentEvent,
   type MediaResolver,
-  type PersistedAgentEvent
+  type PersistedAgentEvent,
+  type ToolInvocationRecorder
 } from '../contracts'
 import { assembleContext } from '../context/assembler'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
@@ -178,6 +179,52 @@ export function createStoreApprovalGate(input: {
   }
 
   return { gate, decide }
+}
+
+/**
+ * 审计记录写入运行 store；记录 id 由宿主生成，run 归属与拒绝记录所需的固定字段在构造时绑定。
+ * 拒绝调用没有 provider call id 可用，call_id 留空，审计按 run 与 input hash 定位。
+ */
+function createToolInvocationRecorder(input: {
+  runId: string
+  runStore: AgentRunStore
+  ids: IdGenerator
+  clock: Clock
+}): ToolInvocationRecorder {
+  return {
+    async begin(record) {
+      const id = input.ids.next('agentToolInvocation')
+      await input.runStore.recordToolCall({
+        ...record,
+        id,
+        outputHash: null,
+        status: 'prepared',
+        errorCode: null,
+        finishedAt: null
+      })
+      return id
+    },
+    async mark(id, status, patch) {
+      await input.runStore.updateToolCallStatus(id, status, patch)
+    },
+    async recordDenied(prepared, denial) {
+      const now = input.clock.now()
+      await input.runStore.recordDeniedToolCall({
+        id: input.ids.next('agentToolInvocation'),
+        runId: input.runId,
+        toolId: prepared.toolId,
+        toolVersion: prepared.toolVersion,
+        callId: '',
+        inputHash: prepared.inputHash,
+        outputHash: null,
+        status: 'denied',
+        errorCode: denial.errorCode,
+        policyRule: denial.rule,
+        startedAt: now,
+        finishedAt: now
+      })
+    }
+  }
 }
 
 export function createAgentHarness(deps: HarnessDeps): AgentHarness {
@@ -391,6 +438,12 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         media: deps.media,
         budget: createRunBudget(definition.limits, deps.clock),
         signal: controller.signal,
+        invocations: createToolInvocationRecorder({
+          runId: run.id,
+          runStore: deps.runStore,
+          ids: deps.ids,
+          clock: deps.clock
+        }),
         assemble: async (input) => {
           const assembled = await assembleContext({
             systemPolicy: definition.systemPolicy,
