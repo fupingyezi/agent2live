@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { hashCanonical, isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import { createAgentHarness, createStoreApprovalGate, type AgentHarness, type HarnessDeps } from './harness'
@@ -22,8 +24,10 @@ import {
   type ToolCallRecord
 } from '../contracts'
 import { chainEventHash, type EnvelopeDraft } from '../events/emitter'
+import * as packageEntry from '../index'
 import type { ApprovalResult } from '../interaction/approval'
 import { defineTool } from '../tools/definition'
+import { createToolRegistry } from '../tools/registry'
 
 const definition: AgentDefinition = {
   id: 'test.model',
@@ -1895,5 +1899,60 @@ describe('resume durable history verification', () => {
       retryable: false,
       details: { seq: 1 }
     })
+  })
+})
+
+describe('prepared tool call gate', () => {
+  it('refuses to execute a forged prepared call outside the loop', async () => {
+    let executions = 0
+    const guarded = defineTool(
+      {
+        id: 'test.gate',
+        version: '1.0.0',
+        description: '门禁工具',
+        inputSchema: z.object({ value: z.number() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'workspace-write',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async (input) => {
+        executions += 1
+        return input
+      }
+    )
+    const registry = createToolRegistry()
+    registry.register(guarded)
+    // 伪造调用没有经过 prepare，注册表无法把对象映射回真实工具，必须拒绝执行。
+    const forged = {
+      toolId: 'test.gate',
+      toolVersion: '1.0.0',
+      sideEffect: 'workspace-write' as const,
+      approval: 'never' as const,
+      proof: 'none' as const,
+      scope: undefined,
+      parsedInput: { value: 1 },
+      inputHash: 'a'.repeat(64),
+      schemaHash: 'b'.repeat(64)
+    }
+    const outcome = await registry.executePrepared(forged, {
+      runId: 'arun_forged',
+      callId: 'call_forged',
+      signal: new AbortController().signal,
+      clock: { now: () => 1000 },
+      budget: { remainingContextTokens: 1024 }
+    })
+    expect(outcome).toEqual({ ok: false, code: 'TOOL_PREPARED_INVALID' })
+    expect(executions).toBe(0)
+  })
+
+  it('keeps registry construction out of the package entry', () => {
+    const source = readFileSync(fileURLToPath(new URL('../index.ts', import.meta.url)), 'utf8')
+    expect(source).not.toMatch(/createToolRegistry/)
+    expect(source).not.toMatch(/executePrepared/)
+    expect(Object.keys(packageEntry)).not.toContain('createToolRegistry')
+    expect(Object.keys(packageEntry)).not.toContain('executePrepared')
   })
 })
