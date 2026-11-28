@@ -426,6 +426,16 @@ export interface AgentApprovalDecisionResult {
   proofId: string | null
 }
 
+export interface SkillApprovalResponse {
+  id: string
+  version: string
+  hash: string
+  title: string
+  status: 'active' | 'pending_reapproval'
+  allowedTools: string[]
+  createdAt: number
+}
+
 export interface ProjectTreeDto {
   root: ArtProjectDto
   roots: ArtProjectDto[]
@@ -597,6 +607,7 @@ export const responseTypeNames = [
   'AgentRuntimeCapabilitiesResponse',
   'AgentApprovalResponse',
   'AgentApprovalDecisionResult',
+  'SkillApprovalResponse',
   'ProblemDetails',
   'PromptSpecV2',
   'PromptReference',

@@ -8,6 +8,7 @@ import {
   createAgentHarness,
   createSkillRuntime,
   type AgentDefinition,
+  type ProviderChatInput,
   type SkillStore
 } from '@agent2live/agent-runtime'
 import { z } from 'zod'
@@ -75,6 +76,7 @@ function writeSkill(dataDir: string, fixture: SkillFixture = {}): string {
 
 interface Setup {
   dataDir: string
+  db: ReturnType<typeof openDatabase>
   store: DiskSkillStore
 }
 
@@ -90,7 +92,7 @@ function setup(): Setup {
     clock: { now: () => 1234 },
     ids: { next: (kind) => `${kind}_${++counter}` }
   })
-  return { dataDir, store }
+  return { dataDir, db, store }
 }
 
 describe('disk skill store', () => {
@@ -292,16 +294,51 @@ describe('disk skill management', () => {
       code: 'SKILL_HASH_CHANGED'
     })
     const dto = await store.approveSkill(ref.id, ref.version, loaded.skills[0]!.hash)
-    expect(dto.hash).toBe(loaded.skills[0]!.hash)
+    expect(dto?.hash).toBe(loaded.skills[0]!.hash)
   })
 
-  it('rejects approving a missing or invalid skill', async () => {
+  it('returns null for a skill missing on disk and rejects an invalid ref', async () => {
     const { store } = setup()
-    await expect(store.approveSkill(ref.id, ref.version)).rejects.toMatchObject({
-      code: 'SKILL_INVALID'
-    })
+    await expect(store.approveSkill(ref.id, ref.version)).resolves.toBeNull()
     await expect(store.approveSkill('../outside', ref.version)).rejects.toMatchObject({
       code: 'SKILL_INVALID'
+    })
+  })
+
+  it('marks a changed skill pending without moving its first approval time', async () => {
+    const { dataDir, db, store } = setup()
+    writeSkill(dataDir)
+    const approved = await store.approveSkill(ref.id, ref.version)
+    expect(approved).toMatchObject({ status: 'active', createdAt: 1234 })
+    db.prepare('update agent_skills set created_at = 1000').run()
+
+    writeFileSync(join(skillDirOf(dataDir), 'instructions.md'), '# 图层助手\n按颜色判断。')
+    const changed = await createSkillRuntime({ store }).load([ref])
+    await store.markPending(ref.id, ref.version, changed.skills[0]!.hash)
+
+    await expect(store.getSkill(ref.id, ref.version)).resolves.toMatchObject({
+      status: 'pending_reapproval',
+      hash: changed.skills[0]!.hash,
+      createdAt: 1000
+    })
+  })
+
+  it('inserts a pending row when content changes before the first approval', async () => {
+    const { dataDir, store } = setup()
+    writeSkill(dataDir)
+    const loaded = await createSkillRuntime({ store }).load([ref])
+    await store.markPending(ref.id, ref.version, loaded.skills[0]!.hash)
+    await expect(store.getSkill(ref.id, ref.version)).resolves.toMatchObject({
+      id: ref.id,
+      version: ref.version,
+      hash: loaded.skills[0]!.hash,
+      status: 'pending_reapproval',
+      createdAt: 1234
+    })
+    // 无效 hash 不改变已有记录。
+    await store.markPending(ref.id, ref.version, 'not-a-hash')
+    await expect(store.getSkill(ref.id, ref.version)).resolves.toMatchObject({
+      status: 'pending_reapproval'
     })
   })
 })
@@ -432,6 +469,115 @@ describe('run skill bindings', () => {
       expect(await runStore.listSkillBindings(run.id)).toEqual([])
       const settled = await harness.awaitTerminal(run.id)
       expect(settled.status).toBe('completed')
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('gates content changed after binding behind approval and loads it again afterwards', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'disk-skill-reapproval-'))
+    const db = openDatabase(join(dataDir, 'app.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const dir = writeSkill(dataDir, { instructions: '初始内容' })
+    const diskStore = createDiskSkillStore({
+      dataDir,
+      db,
+      clock: { now: () => 2000 },
+      ids: { next: (kind) => newId(kind) }
+    })
+    const before = await createSkillRuntime({ store: diskStore }).load([ref])
+    const hashA = before.skills[0]!.hash
+
+    // 第二次磁盘读取是循环开始时的加载；挂起它，让测试在绑定写入之后替换内容。
+    let reads = 0
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const gated: SkillStore = {
+      async readManifest(target) {
+        reads += 1
+        if (reads === 2) await gate
+        return diskStore.readManifest(target)
+      },
+      listVersions: (id) => diskStore.listVersions(id),
+      markPending: (id, version, hash) => diskStore.markPending(id, version, hash)
+    }
+
+    const calls: ProviderChatInput[] = []
+    const runStore = createAgentStore({ db, clock: { now: () => 2000 } })
+    const harness = createAgentHarness({
+      definitions: [skillDefinition()],
+      providerGateways: {
+        async chat(input) {
+          calls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      },
+      runStore,
+      eventSink: runStore,
+      eventBus: runStore,
+      media: {
+        async resolve(assetId) {
+          return { assetId, mimeType: 'image/png', data: Buffer.from('x'), hash: 'b'.repeat(64) }
+        }
+      },
+      clock: { now: () => 2000 },
+      ids: { next: (kind) => newId(kind) },
+      toolGateway: { list: () => [] },
+      skillStore: gated
+    })
+    const input = {
+      definitionId: 'test.skill',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'test', id: 't1' },
+      context: {},
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    }
+    try {
+      const run = await harness.createRun({ ...input, idempotencyKey: 'skill-reapproval-1' })
+      const bindings = await runStore.listSkillBindings(run.id)
+      expect(bindings).toHaveLength(1)
+      expect(bindings[0]!.skillHash).toBe(hashA)
+
+      writeFileSync(join(dir, 'instructions.md'), '# 图层助手\n变更后的内容。')
+      release()
+      const settled = await harness.awaitTerminal(run.id)
+      expect(settled.status).toBe('completed')
+
+      const payload = (await runStore.readEvents(run.id, 0)).find((event) => event.kind === 'skill.loaded')!
+        .payload as {
+        skills: unknown[]
+        rejected: Array<{ id: string; version: string; reason: string }>
+      }
+      expect(payload.skills).toEqual([])
+      expect(payload.rejected).toEqual([{ id: ref.id, version: ref.version, reason: 'SKILL_HASH_CHANGED' }])
+      expect(calls[0]!.messages.find((message) => message.role === 'user')!.text).not.toContain(
+        '变更后的内容'
+      )
+
+      const changed = await createSkillRuntime({ store: diskStore }).load([ref])
+      const hashB = changed.skills[0]!.hash
+      expect(hashB).not.toBe(hashA)
+      await expect(diskStore.getSkill(ref.id, ref.version)).resolves.toMatchObject({
+        status: 'pending_reapproval',
+        hash: hashB
+      })
+
+      const approved = await diskStore.approveSkill(ref.id, ref.version)
+      expect(approved).toMatchObject({ status: 'active', hash: hashB })
+
+      const second = await harness.createRun({ ...input, idempotencyKey: 'skill-reapproval-2' })
+      const secondSettled = await harness.awaitTerminal(second.id)
+      expect(secondSettled.status).toBe('completed')
+      expect(await runStore.listSkillBindings(second.id)).toMatchObject([{ skillHash: hashB }])
+      const secondPayload = (await runStore.readEvents(second.id, 0)).find(
+        (event) => event.kind === 'skill.loaded'
+      )!.payload as { skills: Array<{ hash: string }>; rejected: unknown[] }
+      expect(secondPayload.rejected).toEqual([])
+      expect(secondPayload.skills).toEqual([expect.objectContaining({ hash: hashB, status: 'active' })])
+      expect(calls[1]!.messages.find((message) => message.role === 'user')!.text).toContain('变更后的内容')
     } finally {
       await harness.close()
     }

@@ -48,11 +48,13 @@ export interface DiskSkillStoreInput {
   fileLimits?: Partial<DiskSkillFileLimits>
 }
 
-/** Skill 的磁盘读取接口加上批准所需的数据库管理视图。 */
+/** Skill 的磁盘读取接口加上批准与待重审标记所需的数据库管理视图。 */
 export interface DiskSkillStore extends SkillStore {
   listSkills(): Promise<SkillDto[]>
   getSkill(id: string, version: string): Promise<SkillDto | null>
-  approveSkill(id: string, version: string, expectedHash?: string): Promise<SkillDto>
+  /** 磁盘上不存在该版本（或无法读取）时返回 null，由调用方按未知资源处理。 */
+  approveSkill(id: string, version: string, expectedHash?: string): Promise<SkillDto | null>
+  markPending(id: string, version: string, hash: string): Promise<void>
 }
 
 interface SkillRow {
@@ -350,12 +352,39 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
   }
 
   /**
-   * 批准即把磁盘当前内容固定为可运行版本：完整加载一次取得规范 hash，再写入活动状态。
-   * 行以 id/版本为主键，重复批准只更新 hash 与清单，created_at 保留首次批准时间。
+   * 行的唯一写入点：insert 用调用方时间作为首次写入时间，冲突时只更新内容与状态，
+   * created_at 保留首次写入值。单条 upsert 自身原子，状态与 hash 不会出现一写一漏。
    */
-  async function approveSkill(id: string, version: string, expectedHash?: string): Promise<SkillDto> {
+  function writeSkillRow(row: {
+    id: string
+    version: string
+    hash: string
+    manifestJson: string
+    status: SkillStatus
+    createdAt: number
+  }): void {
+    input.db
+      .prepare(
+        `insert into agent_skills (id, version, hash, manifest_json, status, created_at)
+         values (?, ?, ?, ?, ?, ?)
+         on conflict(id, version) do update set
+           hash = excluded.hash,
+           manifest_json = excluded.manifest_json,
+           status = excluded.status`
+      )
+      .run(row.id, row.version, row.hash, row.manifestJson, row.status, row.createdAt)
+  }
+
+  /**
+   * 批准即把磁盘当前内容固定为可运行版本：完整加载一次取得规范 hash，再写入活动状态。
+   * 磁盘上不存在的版本没有可批准的内容，返回 null；内容存在但不合法仍按校验失败拒绝。
+   * 重复批准只更新 hash 与清单，created_at 保留首次批准时间。
+   */
+  async function approveSkill(id: string, version: string, expectedHash?: string): Promise<SkillDto | null> {
     const parsed = skillRefSchema.safeParse({ id, version })
     if (!parsed.success) throw new AgentRuntimeError('SKILL_INVALID', { reason: 'invalid_ref' })
+    const source = await readManifest(parsed.data)
+    if (!source) return null
     const runtime = createSkillRuntime({ store: { readManifest, listVersions } })
     const loaded = await runtime.load([parsed.data])
     const skill = loaded.skills[0]
@@ -374,27 +403,43 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
         actualHash: skill.hash
       })
     }
-    const source = await readManifest(parsed.data)
-    const manifest = source ? skillManifestSchema.safeParse(source.manifest) : null
-    if (!manifest || !manifest.success) {
+    const manifest = skillManifestSchema.safeParse(source.manifest)
+    if (!manifest.success) {
       throw new AgentRuntimeError('SKILL_INVALID', { skillId: id, version, reason: 'invalid_manifest' })
     }
-    input.db
-      .prepare(
-        `insert into agent_skills (id, version, hash, manifest_json, status, created_at)
-         values (?, ?, ?, ?, 'active', ?)
-         on conflict(id, version) do update set
-           hash = excluded.hash,
-           manifest_json = excluded.manifest_json,
-           status = 'active'`
-      )
-      .run(id, version, skill.hash, JSON.stringify(manifest.data), input.clock.now())
-    const dto = await getSkill(id, version)
-    if (!dto) {
-      throw new AgentRuntimeError('SKILL_INVALID', { skillId: id, version, reason: 'skill_not_persisted' })
-    }
-    return dto
+    writeSkillRow({
+      id,
+      version,
+      hash: skill.hash,
+      manifestJson: JSON.stringify(manifest.data),
+      status: 'active',
+      createdAt: input.clock.now()
+    })
+    return getSkill(id, version)
   }
 
-  return { readManifest, listVersions, listSkills, getSkill, approveSkill }
+  /**
+   * 记录内容已变化的 Skill：状态转为待重审，并保存变化后的规范 hash。
+   * 标记只用于展示与后续批准对账；调用方在内容无法读取或清单不合法时保持原记录不变，
+   * 因为这些情况会由加载校验另行拒绝，不能让行状态先行失效。
+   */
+  async function markPending(id: string, version: string, hash: string): Promise<void> {
+    const parsed = skillRefSchema.safeParse({ id, version })
+    if (!parsed.success || !/^[0-9a-f]{64}$/.test(hash)) return
+    const source = await readManifest(parsed.data)
+    if (!source) return
+    const manifest = skillManifestSchema.safeParse(source.manifest)
+    if (!manifest.success) return
+    if (manifest.data.id !== id || manifest.data.version !== version) return
+    writeSkillRow({
+      id,
+      version,
+      hash,
+      manifestJson: JSON.stringify(manifest.data),
+      status: 'pending_reapproval',
+      createdAt: input.clock.now()
+    })
+  }
+
+  return { readManifest, listVersions, listSkills, getSkill, approveSkill, markPending }
 }

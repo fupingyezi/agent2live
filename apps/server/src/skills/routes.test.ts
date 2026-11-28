@@ -1,0 +1,145 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type Database from 'better-sqlite3'
+import type { AgentHarness, SandboxBackend } from '@agent2live/agent-runtime'
+import { buildApp } from '../app'
+import { openDatabase } from '../db/client'
+import { migrate } from '../db/migrate'
+import type { Services } from '../services/container'
+import { createDiskSkillStore } from './store'
+
+const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
+
+const cleanups: Array<() => Promise<void> | void> = []
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup()
+})
+
+const ref = { id: 'layer-helper', version: '1.0.0' }
+
+function writeSkill(dataDir: string): void {
+  const dir = join(dataDir, 'skills', ref.id, ref.version)
+  mkdirSync(join(dir, 'references'), { recursive: true })
+  writeFileSync(
+    join(dir, 'manifest.json'),
+    JSON.stringify({
+      schemaVersion: 'skill-manifest/1',
+      id: ref.id,
+      version: ref.version,
+      title: '图层助手',
+      instructions: 'instructions.md',
+      references: ['references/roles.md'],
+      resources: [],
+      allowedTools: ['layer.read'],
+      limits: { maxReferenceBytes: 1024, maxTotalBytes: 4096 }
+    })
+  )
+  writeFileSync(join(dir, 'instructions.md'), '# 图层助手\n按角色判断图层归属。')
+  writeFileSync(join(dir, 'references', 'roles.md'), 'roles')
+}
+
+interface TestApp {
+  base: string
+  db: Database.Database
+  dataDir: string
+}
+
+async function startApp(): Promise<TestApp> {
+  const dataDir = mkdtempSync(join(tmpdir(), 'skill-routes-'))
+  const db = openDatabase(join(dataDir, 'app.sqlite'))
+  migrate(db, migrations)
+  let counter = 0
+  const store = createDiskSkillStore({
+    dataDir,
+    db,
+    clock: { now: () => 1234 },
+    ids: { next: (kind) => `${kind}_${++counter}` }
+  })
+  // 本组用例只触达 Skill 路由；其余依赖仅在注册期被读取属性，不会在请求期使用。
+  const services = {
+    agent: { harness: {} as AgentHarness, sandbox: {} as SandboxBackend },
+    skills: store
+  } as unknown as Services
+  const app = buildApp({ token: 't', db, services })
+  cleanups.push(async () => {
+    await app.close()
+    db.close()
+  })
+  await app.listen({ host: '127.0.0.1', port: 0 })
+  const address = app.server.address()
+  if (!address || typeof address === 'string') throw new Error('no port')
+  return { base: `http://127.0.0.1:${address.port}`, db, dataDir }
+}
+
+function approve(base: string, id: string, version: string): Promise<Response> {
+  return fetch(`${base}/api/v1/skills/${id}/${version}/approve`, {
+    method: 'POST',
+    headers: { authorization: 'Bearer t' }
+  })
+}
+
+describe('skill approve route', () => {
+  it('pins the current disk content and returns the SkillDto', async () => {
+    const { base, dataDir, db } = await startApp()
+    writeSkill(dataDir)
+    const response = await approve(base, ref.id, ref.version)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('application/json')
+    const dto = (await response.json()) as Record<string, unknown>
+    expect(dto).toMatchObject({
+      id: ref.id,
+      version: ref.version,
+      title: '图层助手',
+      status: 'active',
+      allowedTools: ['layer.read']
+    })
+    expect(dto.hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(typeof dto.createdAt).toBe('string')
+    // 只投影 SkillDto 字段：清单内部结构与绑定 hash 不随响应外泄。
+    expect(Object.keys(dto).sort()).toEqual([
+      'allowedTools',
+      'createdAt',
+      'hash',
+      'id',
+      'status',
+      'title',
+      'version'
+    ])
+    const row = db
+      .prepare('select status, hash from agent_skills where id = ? and version = ?')
+      .get(ref.id, ref.version) as { status: string; hash: string }
+    expect(row).toEqual({ status: 'active', hash: dto.hash })
+  })
+
+  it('reports an unknown skill as not found', async () => {
+    const { base } = await startApp()
+    const response = await approve(base, 'missing-skill', ref.version)
+    expect(response.status).toBe(404)
+    expect(response.headers.get('content-type')).toContain('application/problem+json')
+    const problem = (await response.json()) as { error: { code: string } }
+    expect(problem.error.code).toBe('SKILL_NOT_FOUND')
+  })
+
+  it('rejects invalid id and version parameters before touching the disk', async () => {
+    const { base, dataDir } = await startApp()
+    writeSkill(dataDir)
+    const badId = await approve(base, 'Layer-Helper', ref.version)
+    expect(badId.status).toBe(400)
+    expect(((await badId.json()) as { error: { code: string } }).error.code).toBe('REQUEST_INVALID')
+    const badVersion = await approve(base, ref.id, 'latest')
+    expect(badVersion.status).toBe(400)
+    expect(((await badVersion.json()) as { error: { code: string } }).error.code).toBe('REQUEST_INVALID')
+  })
+
+  it('requires the local bearer token', async () => {
+    const { base } = await startApp()
+    const response = await fetch(`${base}/api/v1/skills/${ref.id}/${ref.version}/approve`, {
+      method: 'POST'
+    })
+    expect(response.status).toBe(401)
+  })
+})

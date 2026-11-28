@@ -16,6 +16,7 @@ import {
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
+  type AgentSkillBindingRecord,
   type AgentStreamItem,
   type ArtifactStore,
   type Clock,
@@ -162,17 +163,23 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
 
   /**
    * 加载 run 绑定的 Skill 并发出一次审计。不可用项统一在进入上下文前排除：加载拒绝、
-   * 非 active 与超出 definition 工具白名单的 Skill 都不进入指令摘要，也不进入可读集合。
-   * 加载本身抛错视为运行环境故障，按全部引用被拒记录，避免丢失审计。
+   * 绑定后再变化的 hash、非 active 与超出 definition 工具白名单的 Skill 都不进入指令摘要，
+   * 也不进入可读集合。绑定 hash 是运行开始时的授权快照：磁盘内容一旦不同就视为待重审，
+   * 由宿主标记持久状态，本次运行不再使用该 Skill；排除发生在工具白名单判断之前，避免
+   * 已变化的 Skill 借助白名单检查继续参与。加载与绑定读取抛错视为运行环境故障，
+   * 按全部引用被拒记录，避免丢失审计。
    */
   async function prepareSkills(
+    runId: string,
     definition: AgentDefinition,
     emitter: ChunkEmitter
   ): Promise<{ skills: LoadedSkill[]; rejectedCount: number; loadFailed: boolean }> {
     const refs = definition.skills ?? []
     let loaded: SkillLoadResult
+    let bindings: AgentSkillBindingRecord[]
     try {
       loaded = await skillRuntimeOf().load(refs)
+      bindings = await deps.runStore.listSkillBindings(runId)
     } catch {
       await emitter.emit({
         kind: 'skill.loaded',
@@ -185,7 +192,25 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     const skills: LoadedSkill[] = []
     const rejected: SkillRejection[] = [...loaded.rejected]
     for (const skill of loaded.skills) {
-      // pending 表示此前的批准已不能代表当前内容，与加载拒绝同样不得进入上下文。
+      const binding = bindings.find(
+        (candidate) => candidate.skillId === skill.id && candidate.skillVersion === skill.version
+      )
+      // 绑定本身已处于待重审：宿主此前已判定内容变化，无需重复标记。
+      if (binding?.status === 'pending_reapproval') {
+        rejected.push({ ref: { id: skill.id, version: skill.version }, reason: 'SKILL_PENDING_REAPPROVAL' })
+        continue
+      }
+      // 绑定 hash 只代表创建该 run 时看到的内容；之后的任何改动都使授权失效。
+      if (binding && binding.skillHash !== skill.hash) {
+        try {
+          await deps.skillStore?.markPending?.(skill.id, skill.version, skill.hash)
+        } catch {
+          // 标记失败不改变本次判定：内容与绑定不符时仍不得进入上下文。
+        }
+        rejected.push({ ref: { id: skill.id, version: skill.version }, reason: 'SKILL_HASH_CHANGED' })
+        continue
+      }
+      // 加载结果本身带 pending 状态时同样排除；当前加载器恒返回 active，这里保留为防御。
       if (skill.status !== 'active') {
         rejected.push({ ref: { id: skill.id, version: skill.version }, reason: 'SKILL_HASH_CHANGED' })
         continue
@@ -582,7 +607,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       }
       let activeSkills: LoadedSkill[] = []
       if ((definition.skills?.length ?? 0) > 0) {
-        const prepared = await prepareSkills(definition, emitter)
+        const prepared = await prepareSkills(run.id, definition, emitter)
         if (definition.skillsRequired === true) {
           const failureCode = prepared.loadFailed
             ? 'SKILL_INVALID'
@@ -1082,14 +1107,18 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
 
   /**
    * 绑定是加载结果的审计副本：只记录当次校验通过的 active Skill，拒绝项已由循环起始的
-   * skill.loaded 事件记录。加载或写入失败不阻断 run 创建，避免审计存储成为运行前提。
+   * skill.loaded 事件记录。工具声明超出 definition 白名单的 Skill 不写绑定——它没有获得
+   * 运行资格，绑定行只应代表真正可能加载进上下文的内容。加载或写入失败不阻断 run 创建，
+   * 避免审计存储成为运行前提。
    */
   async function bindLoadedSkills(run: AgentRunRecord, definition: AgentDefinition): Promise<void> {
     if ((definition.skills?.length ?? 0) === 0 || !deps.skillStore) return
     try {
-      const loaded = await skillRuntimeOf().load(definition.skills ?? [])
+      const runtime = skillRuntimeOf()
+      const loaded = await runtime.load(definition.skills ?? [])
       for (const skill of loaded.skills) {
         if (skill.status !== 'active') continue
+        if (!runtime.skillToolsAllowed(definition, skill)) continue
         await deps.runStore.recordSkillBinding({
           id: deps.ids.next('skillBinding'),
           runId: run.id,

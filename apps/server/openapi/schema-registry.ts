@@ -11,7 +11,8 @@ import {
   promptRequirementSchema,
   promptSpecSchema,
   providerCapabilitiesSchema,
-  providerModelProfileSchema
+  providerModelProfileSchema,
+  skillDtoSchema
 } from '@agent2live/contracts'
 import { generationRequestDisplaySchema, referencePlanSchema } from '../src/generation/request'
 import { API_TIMESTAMP_KEYS } from '../src/http/api-json'
@@ -30,7 +31,8 @@ const zodOverrides: Record<string, z.ZodTypeAny> = {
   ProviderCapabilities: providerCapabilitiesSchema,
   ProviderModelProfile: providerModelProfileSchema,
   GenerationRequestDisplay: generationRequestDisplaySchema,
-  ReferencePlan: referencePlanSchema
+  ReferencePlan: referencePlanSchema,
+  SkillApprovalResponse: skillDtoSchema
 }
 
 const ref = (name: string): JsonSchemaObject => ({ $ref: `#/definitions/${name}` })

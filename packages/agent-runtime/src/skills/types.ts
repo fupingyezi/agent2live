@@ -19,6 +19,11 @@ export interface SkillFile {
 export interface SkillStore {
   readManifest(ref: SkillRef): Promise<{ manifest: unknown; files: SkillFile[] } | null>
   listVersions(id: string): Promise<string[]>
+  /**
+   * 把宿主记录的该版本标记为待重新审批，并写入当前内容 hash。只读来源可以不实现；
+   * Harness 仍按 hash 不符排除该 Skill，标记失败只影响后续展示，不影响本次运行结论。
+   */
+  markPending?(id: string, version: string, hash: string): Promise<void>
 }
 
 /** 单次加载生效的字节限额，随 LoadedSkill 交给后续读取与审计。 */
@@ -46,6 +51,7 @@ export type SkillRejectionReason =
   | 'SKILL_TOOL_NOT_ALLOWED'
   | 'SKILL_BUDGET_EXCEEDED'
   | 'SKILL_HASH_CHANGED'
+  | 'SKILL_PENDING_REAPPROVAL'
 
 /** 被拒绝的 Skill 引用；detail 只用于定位，不参与决策。 */
 export interface SkillRejection {

@@ -4,7 +4,8 @@ import {
   agentAskUserAnswerSchema,
   agentInjectContextInputSchema,
   agentSteerInputSchema,
-  createAgentRunRequestSchema
+  createAgentRunRequestSchema,
+  skillRefSchema
 } from '@agent2live/contracts'
 import { empty, id, json, params, sse, type OperationSpec } from './types'
 
@@ -150,5 +151,20 @@ export const agentOperations: OperationSpec[] = [
     description: '只返回审批进度字段；调用记录与 proof 绑定 hash 不对外暴露。',
     params: approvalParams,
     responses: { 200: json('AgentApprovalResponse') }
+  },
+  {
+    group: 'agent',
+    method: 'POST',
+    path: '/api/v1/skills/:id/:version/approve',
+    operationId: 'skills.approve',
+    tag: '智能体',
+    summary: '批准 Skill 版本',
+    description:
+      '把磁盘当前内容固定为该版本可运行的快照并记录规范 hash；内容 hash 变化后需重新批准，未批准的版本不进入运行上下文。',
+    params: params({
+      id: skillRefSchema.shape.id,
+      version: skillRefSchema.shape.version
+    }),
+    responses: { 200: json('SkillApprovalResponse') }
   }
 ]
