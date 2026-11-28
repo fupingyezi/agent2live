@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   agentAskUserAnswerSchema,
+  agentEventDtoSchema,
   agentOutputSchema,
   agentRunDtoSchema,
   createAgentRunRequestSchema,
@@ -70,6 +71,34 @@ describe('agentRunDtoSchema', () => {
       finishedAt: null
     }
     expect(agentRunDtoSchema.parse(dto)).toEqual(dto)
+  })
+})
+
+describe('agentEventDtoSchema', () => {
+  const event = {
+    schemaVersion: 'agent-chunk/1' as const,
+    eventId: newId('agentEvent'),
+    runId: newId('agentRun'),
+    parentRunId: null,
+    seq: 1,
+    kind: 'chunk',
+    emittedAt: 2,
+    eventHash: 'c'.repeat(64),
+    payload: { delta: 'hi' }
+  }
+
+  it('accepts a durable event envelope', () => {
+    expect(agentEventDtoSchema.parse(event)).toEqual(event)
+  })
+
+  it('rejects a wrong schemaVersion', () => {
+    expect(() => agentEventDtoSchema.parse({ ...event, schemaVersion: 'agent-chunk/2' })).toThrow()
+  })
+
+  it('rejects a missing eventId', () => {
+    const withoutEventId: Record<string, unknown> = { ...event }
+    delete withoutEventId.eventId
+    expect(() => agentEventDtoSchema.parse(withoutEventId)).toThrow()
   })
 })
 

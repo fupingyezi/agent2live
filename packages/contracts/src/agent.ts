@@ -98,8 +98,11 @@ export type AgentRunDto = z.infer<typeof agentRunDtoSchema>
 
 export const agentEventDtoSchema = z
   .object({
-    seq: z.number().int().positive(),
+    schemaVersion: z.literal('agent-chunk/1'),
+    eventId: z.string().min(1).max(64),
     runId: z.string().min(1).max(64),
+    parentRunId: z.string().min(1).max(64).nullable(),
+    seq: z.number().int().positive(),
     kind: z.string().min(1).max(64),
     emittedAt: z.number().int().nonnegative(),
     eventHash: sha256Hex,
