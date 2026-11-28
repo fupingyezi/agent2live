@@ -51,7 +51,10 @@ function toRunDto(run: AgentRunRecord): AgentRunDto {
 }
 
 function parseAfter(request: FastifyRequest): number {
-  const raw = (request.query as { after?: string } | undefined)?.after ?? '0'
+  const query = (request.query as { after?: string } | undefined)?.after
+  const header = request.headers['last-event-id']
+  // 查询参数优先：显式跳转应覆盖浏览器自动重连携带的游标。
+  const raw = query ?? (Array.isArray(header) ? header[0] : header) ?? '0'
   const after = Number(raw)
   if (!Number.isSafeInteger(after) || after < 0) {
     throw new AppError('REQUEST_INVALID', { reason: 'after must be a non-negative integer' })
@@ -95,6 +98,8 @@ function openAgentEventStream(input: {
   raw.write(': connected\n\n')
 
   let closed = false
+  // 每个连接持有自己的取消信号：查看者断开时只结束订阅，不中断运行本身。
+  const controller = new AbortController()
   const heartbeat = setInterval(() => {
     if (!closed) raw.write(': ping\n\n')
   }, 15_000)
@@ -102,6 +107,7 @@ function openAgentEventStream(input: {
   const close = (): void => {
     if (closed) return
     closed = true
+    controller.abort()
     clearInterval(heartbeat)
     raw.end()
   }
@@ -110,7 +116,7 @@ function openAgentEventStream(input: {
 
   void (async () => {
     try {
-      for await (const item of harness.subscribe(runId, after)) {
+      for await (const item of harness.subscribe(runId, after, controller.signal)) {
         if (closed) break
         if (item.kind === 'status') {
           raw.write(terminalFrame(runId, item.status))

@@ -62,7 +62,7 @@ export interface AgentHarness {
   answerUser(runId: string, answers: AgentAskUserAnswers): Promise<void>
   decideApproval(approvalId: string, decision: 'approved' | 'denied'): Promise<void>
   awaitTerminal(runId: string, signal?: AbortSignal): Promise<AgentRunRecord>
-  subscribe(runId: string, afterSeq?: number): AsyncIterable<AgentStreamItem>
+  subscribe(runId: string, afterSeq?: number, signal?: AbortSignal): AsyncIterable<AgentStreamItem>
   close(): Promise<void>
 }
 
@@ -82,6 +82,23 @@ export interface StoreApprovalGate {
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms)
+  })
+}
+
+/** 轮询间隔可被订阅方中止：中止时立即结束等待，让生成器下一轮检查并退出。 */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return delay(ms)
+  const abortSignal = signal
+  if (abortSignal.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    function finish(): void {
+      if (timer !== undefined) clearTimeout(timer)
+      abortSignal.removeEventListener('abort', finish)
+      resolve()
+    }
+    timer = setTimeout(finish, ms)
+    abortSignal.addEventListener('abort', finish, { once: true })
   })
 }
 
@@ -578,8 +595,13 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     })
   }
 
-  async function* subscribe(runId: string, afterSeq = 0): AsyncGenerator<AgentStreamItem, void, void> {
+  async function* subscribe(
+    runId: string,
+    afterSeq = 0,
+    signal?: AbortSignal
+  ): AsyncGenerator<AgentStreamItem, void, void> {
     await requireRun(runId)
+    if (signal?.aborted) return
     let lastSeq = afterSeq
     const liveQueue: LiveAgentEvent[] = []
     let closed = false
@@ -608,26 +630,30 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
     try {
       while (true) {
+        if (signal?.aborted) return
         for (const event of await deps.runStore.readEvents(runId, lastSeq)) {
           if (event.seq <= lastSeq) continue
           lastSeq = event.seq
           yield { kind: 'durable', event }
+          if (signal?.aborted) return
         }
         while (liveQueue.length > 0) {
           const event = liveQueue.shift()
           if (event) yield { kind: 'live', event }
+          if (signal?.aborted) return
         }
         const current = await requireRun(runId)
         if (isTerminalRunStatus(current.status)) {
           yield { kind: 'status', status: current.status }
           return
         }
-        await delay(POLL_INTERVAL_MS)
+        await pause(POLL_INTERVAL_MS, signal)
       }
     } finally {
       closed = true
       try {
-        await busIterator?.return?.()
+        // 存储层订阅队列只在推送或终态时唤醒；不能等待 return 完成，否则中止路径会一直挂起。
+        void busIterator?.return?.()?.catch(() => undefined)
       } catch {
         // 关闭实时流失败不影响已重放的持久事件
       }

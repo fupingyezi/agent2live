@@ -615,6 +615,28 @@ describe('loop outcome mapping', () => {
 })
 
 describe('run streaming and resume verification', () => {
+  it('stops streaming when the subscriber signal aborts', async () => {
+    const bus: AgentEventBus = {
+      async *subscribe() {
+        await new Promise<void>(() => undefined)
+      }
+    }
+    const { harness, runs } = harnessWith({ eventBus: bus })
+    runs.set('arun_abort_wait', runRecord({ id: 'arun_abort_wait', status: 'waiting_user' }))
+    const controller = new AbortController()
+    const items: AgentStreamItem[] = []
+    const collected = (async () => {
+      for await (const item of harness.subscribe('arun_abort_wait', 0, controller.signal)) {
+        items.push(item)
+      }
+    })()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    controller.abort()
+    await collected
+    expect(items).toEqual([])
+    expect((await harness.getRun('arun_abort_wait'))?.status).toBe('waiting_user')
+  })
+
   it('replays durable events and ends with the terminal status', async () => {
     const { harness } = harnessWith()
     const run = await harness.createRun({ ...modelInput, idempotencyKey: 'k-subscribe' })

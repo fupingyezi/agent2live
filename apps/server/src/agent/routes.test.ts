@@ -10,14 +10,15 @@ import {
   createAgentHarness,
   defineTool,
   type AgentDefinition,
-  type AgentHarness
+  type AgentHarness,
+  type AgentStreamItem
 } from '@agent2live/agent-runtime'
 import { buildApp } from '../app'
 import { openDatabase } from '../db/client'
 import { migrate } from '../db/migrate'
 import { systemClock } from '../services/clock'
 import type { Services } from '../services/container'
-import { createAgentStore } from './store'
+import { createAgentStore, type AgentStore } from './store'
 
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
 const cleanups: Array<() => Promise<void> | void> = []
@@ -57,9 +58,18 @@ const echoDefinition: AgentDefinition = {
   toolWorkflow: [{ toolId: 'test.echo', input: {} }]
 }
 
-function testServices(db: Database.Database): { harness: AgentHarness; services: Services } {
+interface TestRuntime {
+  harness: AgentHarness
+  store: AgentStore
+  services: Services
+}
+
+function testServices(
+  db: Database.Database,
+  wrapHarness?: (harness: AgentHarness) => AgentHarness
+): TestRuntime {
   const store = createAgentStore({ db, clock: systemClock })
-  const harness = createAgentHarness({
+  const inner = createAgentHarness({
     definitions: [echoDefinition],
     toolGateway: { list: () => [echoTool] },
     providerGateways: {
@@ -78,24 +88,71 @@ function testServices(db: Database.Database): { harness: AgentHarness; services:
       }
     }
   })
-  return { harness, services: { agent: { harness, store } } as unknown as Services }
+  const harness = wrapHarness ? wrapHarness(inner) : inner
+  return { harness, store, services: { agent: { harness, store } } as unknown as Services }
 }
 
-async function startApp(): Promise<{ base: string }> {
+async function startApp(
+  options: {
+    wrapHarness?: (harness: AgentHarness) => AgentHarness
+  } = {}
+): Promise<{ base: string; store: AgentStore; harness: AgentHarness }> {
   const dir = mkdtempSync(join(tmpdir(), 'agent-routes-'))
   const db = openDatabase(join(dir, 'app.sqlite'))
   migrate(db, migrations)
-  const { harness, services } = testServices(db)
-  const app = buildApp({ token: 't', db, services })
+  const runtime = testServices(db, options.wrapHarness)
+  const app = buildApp({ token: 't', db, services: runtime.services })
   cleanups.push(async () => {
     await app.close()
-    await harness.close()
+    await runtime.harness.close()
     db.close()
   })
   await app.listen({ host: '127.0.0.1', port: 0 })
   const address = app.server.address()
   if (!address || typeof address === 'string') throw new Error('no port')
-  return { base: `http://127.0.0.1:${address.port}` }
+  return { base: `http://127.0.0.1:${address.port}`, store: runtime.store, harness: runtime.harness }
+}
+
+// 直接写入等待态运行：没有 loop 推进它，SSE 订阅只能由客户端断开或信号中止来结束。
+async function insertWaitingRun(store: AgentStore): Promise<string> {
+  const run = await store.createRun({
+    id: newId('agentRun'),
+    sessionId: newId('agentSession'),
+    parentRunId: null,
+    definitionId: 'test.pending',
+    definitionVersion: '1.0.0',
+    scope: { kind: 'test', id: 'pending' },
+    inputHash: 'a'.repeat(64),
+    context: {},
+    provider: null,
+    idempotencyKey: newId('agentRun'),
+    createdAt: systemClock.now()
+  })
+  await store.updateRun(run.id, { status: 'running' })
+  await store.updateRun(run.id, { status: 'waiting_user' })
+  return run.id
+}
+
+const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'unknown_outcome'])
+
+async function waitForTerminal(base: string, runId: string): Promise<void> {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    const response = await fetch(`${base}/api/v1/agent-runs/${runId}`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    const dto = (await response.json()) as { status: string }
+    if (TERMINAL_STATUSES.has(dto.status)) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('run did not reach a terminal state')
+}
+
+async function waitFor(check: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!check()) {
+    if (Date.now() >= deadline) throw new Error('condition was not met')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
 }
 
 async function createEchoRun(base: string, key: string): Promise<string> {
@@ -245,5 +302,175 @@ describe('agent run routes', () => {
     })
     expect(missing.status).toBe(404)
     expect(missing.headers.get('content-type')).toContain('application/problem+json')
+  })
+
+  it('maps control calls on unknown runs to AGENT_RUN_NOT_FOUND', async () => {
+    const { base } = await startApp()
+    const response = await fetch(`${base}/api/v1/agent-runs/arun_01J00000000000000000000000/interrupt`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(response.status).toBe(404)
+    expect(response.headers.get('content-type')).toContain('application/problem+json')
+    const problem = (await response.json()) as { error: { code: string } }
+    expect(problem.error.code).toBe('AGENT_RUN_NOT_FOUND')
+  })
+
+  it('maps steer on a completed run to AGENT_RUN_NOT_ACTIVE', async () => {
+    const { base } = await startApp()
+    const runId = await createEchoRun(base, 'key-steer-completed')
+    await waitForTerminal(base, runId)
+    const response = await fetch(`${base}/api/v1/agent-runs/${runId}/steer`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({ text: '继续' })
+    })
+    expect(response.status).toBe(409)
+    expect(response.headers.get('content-type')).toContain('application/problem+json')
+    const problem = (await response.json()) as { error: { code: string } }
+    expect(problem.error.code).toBe('AGENT_RUN_NOT_ACTIVE')
+  })
+
+  it('skips durable frames at or before the after cursor', async () => {
+    const { base, store } = await startApp()
+    const runId = await createEchoRun(base, 'key-after')
+    await waitForTerminal(base, runId)
+    const events = await store.readEvents(runId, 0)
+    expect(events.length).toBeGreaterThan(2)
+    const cursor = events[0]!.seq
+    const next = events[1]!.seq
+    const controller = new AbortController()
+    try {
+      const response = await fetch(`${base}/api/v1/agent-runs/${runId}/events?after=${cursor}`, {
+        headers: { authorization: 'Bearer t' },
+        signal: controller.signal
+      })
+      expect(response.status).toBe(200)
+      const text = await readSse(response.body!.getReader(), '', (value) =>
+        value.includes('event: agent.run.finished')
+      )
+      expect(text).not.toContain(`id: ${cursor}\n`)
+      expect(text).toContain(`id: ${next}\n`)
+    } finally {
+      controller.abort()
+    }
+  })
+
+  it('resumes from Last-Event-ID when after is absent and prefers after', async () => {
+    const { base, store } = await startApp()
+    const runId = await createEchoRun(base, 'key-last-event-id')
+    await waitForTerminal(base, runId)
+    const events = await store.readEvents(runId, 0)
+    expect(events.length).toBeGreaterThan(2)
+    const first = events[0]!.seq
+    const second = events[1]!.seq
+    const third = events[2]!.seq
+
+    const headerController = new AbortController()
+    try {
+      const response = await fetch(`${base}/api/v1/agent-runs/${runId}/events`, {
+        headers: { authorization: 'Bearer t', 'last-event-id': String(first) },
+        signal: headerController.signal
+      })
+      expect(response.status).toBe(200)
+      const text = await readSse(response.body!.getReader(), '', (value) =>
+        value.includes('event: agent.run.finished')
+      )
+      expect(text).not.toContain(`id: ${first}\n`)
+      expect(text).toContain(`id: ${second}\n`)
+    } finally {
+      headerController.abort()
+    }
+
+    const queryController = new AbortController()
+    try {
+      const response = await fetch(`${base}/api/v1/agent-runs/${runId}/events?after=${second}`, {
+        headers: { authorization: 'Bearer t', 'last-event-id': '0' },
+        signal: queryController.signal
+      })
+      expect(response.status).toBe(200)
+      const text = await readSse(response.body!.getReader(), '', (value) =>
+        value.includes('event: agent.run.finished')
+      )
+      expect(text).not.toContain(`id: ${second}\n`)
+      expect(text).toContain(`id: ${third}\n`)
+    } finally {
+      queryController.abort()
+    }
+  })
+
+  it('writes ephemeral frames without a replay id', async () => {
+    const { base, store } = await startApp({
+      wrapHarness: (harness) => ({
+        ...harness,
+        subscribe(runId, _after, signal) {
+          const live: AgentStreamItem = {
+            kind: 'live',
+            event: { runId, kind: 'message.delta', payload: { text: 'partial' }, emittedAt: 1000 }
+          }
+          return (async function* () {
+            yield live
+            await new Promise<void>((resolve) => {
+              if (signal?.aborted) {
+                resolve()
+                return
+              }
+              signal?.addEventListener('abort', () => resolve(), { once: true })
+            })
+          })()
+        }
+      })
+    })
+    const runId = await insertWaitingRun(store)
+    const controller = new AbortController()
+    try {
+      const response = await fetch(`${base}/api/v1/agent-runs/${runId}/events`, {
+        headers: { authorization: 'Bearer t' },
+        signal: controller.signal
+      })
+      expect(response.status).toBe(200)
+      const text = await readSse(response.body!.getReader(), '', (value) =>
+        value.includes('event: message.delta')
+      )
+      const frame = text.split('\n\n').find((chunk) => chunk.includes('event: message.delta'))
+      expect(frame).toBeDefined()
+      expect(frame!.split('\n').some((line) => line.startsWith('id: '))).toBe(false)
+      expect(frame).toContain('"text":"partial"')
+    } finally {
+      controller.abort()
+    }
+  })
+
+  it('stops the harness subscription when the viewer disconnects', async () => {
+    const tracked: Array<{ signal?: AbortSignal; done: boolean }> = []
+    const { base, store } = await startApp({
+      wrapHarness: (harness) => ({
+        ...harness,
+        subscribe(runId, after, signal) {
+          const state: { signal?: AbortSignal; done: boolean } = { done: false }
+          if (signal) state.signal = signal
+          tracked.push(state)
+          const source = harness.subscribe(runId, after, signal)
+          return (async function* () {
+            try {
+              for await (const item of source) yield item
+            } finally {
+              state.done = true
+            }
+          })()
+        }
+      })
+    })
+    const runId = await insertWaitingRun(store)
+    const controller = new AbortController()
+    const response = await fetch(`${base}/api/v1/agent-runs/${runId}/events`, {
+      headers: { authorization: 'Bearer t' },
+      signal: controller.signal
+    })
+    expect(response.status).toBe(200)
+    await waitFor(() => tracked.length > 0)
+    controller.abort()
+    await waitFor(() => tracked[0]?.done === true)
+    expect(tracked[0]?.signal?.aborted).toBe(true)
   })
 })
