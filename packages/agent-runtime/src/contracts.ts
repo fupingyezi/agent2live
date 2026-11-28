@@ -300,6 +300,32 @@ export interface AgentBaseVerifier {
   verify(scope: { kind: string; id: string }, recorded: Record<string, string>): Promise<string[]>
 }
 
+/** 快照在 artifact store 中的地址；hash 是字节内容的 sha256，恢复时用于拒绝被替换的存储。 */
+export interface SnapshotRef {
+  artifactId: string
+  hash: string
+}
+
+/** 阶段解析完整快照：返回给模型的大对象与输入基底的权威 hash，由 Harness 负责落盘。 */
+export interface SnapshotProvider {
+  resolve(
+    scope: { kind: string; id: string },
+    context: Record<string, unknown>
+  ): Promise<{ snapshot: unknown; baseHashes: Record<string, string> }>
+}
+
+/** 内容寻址的大对象存储；同一份字节重复写入返回同一 artifactId。 */
+export interface ArtifactStore {
+  put(input: {
+    runId: string
+    kind: 'snapshot' | 'staging' | 'evidence' | 'child_result'
+    mediaType: string
+    bytes: Uint8Array
+    meta?: Record<string, unknown>
+  }): Promise<{ artifactId: string; hash: string }>
+  get(artifactId: string): Promise<{ mediaType: string; bytes: Uint8Array } | null>
+}
+
 export interface AgentChunkEnvelope {
   schemaVersion: 'agent-chunk/1'
   eventId: string
@@ -351,6 +377,8 @@ export interface AgentRunRecord {
   inputHash: string
   context: unknown
   baseHashes: Record<string, string>
+  /** 大对象快照的存储地址；null 表示上下文内联在 run 行里。 */
+  snapshotRef?: SnapshotRef | null
   provider: { connectionId: string; modelId: string } | null
   output: AgentOutput | null
   errorCode: string | null
@@ -368,6 +396,8 @@ export interface NewAgentRunRecord {
   inputHash: string
   context: unknown
   baseHashes: Record<string, string>
+  /** 快照已写入 artifact store 时只保存引用；省略或 null 时上下文内联在 run 行里。 */
+  snapshotRef?: SnapshotRef | null
   provider: { connectionId: string; modelId: string } | null
   idempotencyKey: string
   createdAt: number

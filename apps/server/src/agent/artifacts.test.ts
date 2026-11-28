@@ -1,0 +1,115 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { sha256Hex } from '@agent2live/contracts'
+import { createFileArtifactStore } from './artifacts'
+
+const cleanups: Array<() => void> = []
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+})
+
+function setup() {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agent-artifacts-'))
+  const root = join(dataDir, 'agent-artifacts')
+  cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }))
+  const store = createFileArtifactStore({ dataDir, clock: { now: () => 4242 } })
+  return { store, root }
+}
+
+describe('createFileArtifactStore', () => {
+  it('round-trips bytes and metadata by content hash', async () => {
+    const { store, root } = setup()
+    const bytes = Buffer.from('{"document":"v1"}', 'utf8')
+
+    const stored = await store.put({
+      runId: 'arun_1',
+      kind: 'snapshot',
+      mediaType: 'application/json',
+      bytes,
+      meta: { source: 'fixture' }
+    })
+
+    expect(stored).toEqual({ artifactId: sha256Hex(bytes), hash: sha256Hex(bytes) })
+    expect(await store.get(stored.artifactId)).toEqual({
+      mediaType: 'application/json',
+      bytes
+    })
+    const metadata = JSON.parse(readFileSync(join(root, `${stored.artifactId}.json`), 'utf8')) as unknown
+    expect(metadata).toEqual({
+      mediaType: 'application/json',
+      runId: 'arun_1',
+      kind: 'snapshot',
+      meta: { source: 'fixture' },
+      createdAt: 4242
+    })
+  })
+
+  it('reuses bytes and keeps the first metadata for identical content', async () => {
+    const { store, root } = setup()
+    const bytes = Buffer.from('same-bytes', 'utf8')
+
+    const first = await store.put({
+      runId: 'arun_first',
+      kind: 'snapshot',
+      mediaType: 'application/json',
+      bytes
+    })
+    const second = await store.put({
+      runId: 'arun_second',
+      kind: 'evidence',
+      mediaType: 'text/plain',
+      bytes
+    })
+
+    expect(second).toEqual(first)
+    expect(readdirSync(root).sort()).toEqual([first.artifactId, `${first.artifactId}.json`].sort())
+    expect(await store.get(first.artifactId)).toMatchObject({ mediaType: 'application/json' })
+  })
+
+  it('returns null when bytes or metadata are missing', async () => {
+    const { store } = setup()
+    const bytes = Buffer.from('payload', 'utf8')
+    const stored = await store.put({
+      runId: 'arun_1',
+      kind: 'staging',
+      mediaType: 'application/json',
+      bytes
+    })
+
+    expect(await store.get(stored.artifactId)).not.toBeNull()
+    expect(await store.get('f'.repeat(64))).toBeNull()
+    expect(await store.get('not-a-hash')).toBeNull()
+    expect(await store.get('../escape')).toBeNull()
+  })
+
+  it('returns null when stored bytes no longer match the content hash', async () => {
+    const { store, root } = setup()
+    const bytes = Buffer.from('original', 'utf8')
+    const stored = await store.put({
+      runId: 'arun_1',
+      kind: 'snapshot',
+      mediaType: 'application/json',
+      bytes
+    })
+    writeFileSync(join(root, stored.artifactId), 'tampered')
+
+    expect(await store.get(stored.artifactId)).toBeNull()
+  })
+
+  it('returns null when the metadata file is malformed', async () => {
+    const { store, root } = setup()
+    const bytes = Buffer.from('payload', 'utf8')
+    const stored = await store.put({
+      runId: 'arun_1',
+      kind: 'snapshot',
+      mediaType: 'application/json',
+      bytes
+    })
+    writeFileSync(join(root, `${stored.artifactId}.json`), '{"mediaType":42}')
+
+    expect(await store.get(stored.artifactId)).toBeNull()
+  })
+})

@@ -1,6 +1,7 @@
 import {
   hashCanonical,
   isTerminalRunStatus,
+  sha256Hex,
   type AgentAskUserAnswers,
   type AgentOutput,
   type AgentRunStatus
@@ -17,6 +18,7 @@ import {
   type AgentRunRecord,
   type AgentRunStore,
   type AgentStreamItem,
+  type ArtifactStore,
   type Clock,
   type CreateRunInput,
   type EventSink,
@@ -24,6 +26,8 @@ import {
   type LiveAgentEvent,
   type MediaResolver,
   type PersistedAgentEvent,
+  type SnapshotProvider,
+  type SnapshotRef,
   type ToolInvocationRecorder
 } from '../contracts'
 import { assembleContext } from '../context/assembler'
@@ -54,6 +58,10 @@ export interface HarnessDeps {
   ids: IdGenerator
   media: MediaResolver
   baseVerifier?: AgentBaseVerifier
+  /** 阶段快照解析；配置时必须同时提供 artifacts，否则拒绝创建 run。 */
+  snapshots?: SnapshotProvider
+  /** 大对象存储；run 行只保存快照引用，恢复时按内容 hash 校验。 */
+  artifacts?: ArtifactStore
   /** 测试注入的审批门：不落持久审批行也不受超时约束，生产路径固定使用存储门。 */
   approvalGate?: ApprovalGate
   eventBus?: AgentEventBus
@@ -108,6 +116,55 @@ function pause(ms: number, signal?: AbortSignal): Promise<void> {
     timer = setTimeout(finish, ms)
     abortSignal.addEventListener('abort', finish, { once: true })
   })
+}
+
+type SnapshotLoadFailure = 'SNAPSHOT_MISSING' | 'SNAPSHOT_HASH_MISMATCH' | 'SNAPSHOT_INVALID'
+
+/**
+ * 快照只能按引用取回：artifact 缺失、字节 hash 与记录不符或内容不是合法 JSON 时都不能退回
+ * run 行里的输入，否则模型会在与创建时不同的上下文上继续。
+ */
+async function loadLoopSnapshot(
+  ref: SnapshotRef,
+  artifacts: ArtifactStore | undefined
+): Promise<{ ok: true; snapshot: unknown } | { ok: false; reason: SnapshotLoadFailure }> {
+  if (!artifacts) return { ok: false, reason: 'SNAPSHOT_MISSING' }
+  const stored = await artifacts.get(ref.artifactId)
+  if (!stored) return { ok: false, reason: 'SNAPSHOT_MISSING' }
+  if (sha256Hex(stored.bytes) !== ref.hash) return { ok: false, reason: 'SNAPSHOT_HASH_MISMATCH' }
+  try {
+    return { ok: true, snapshot: JSON.parse(Buffer.from(stored.bytes).toString('utf8')) as unknown }
+  } catch {
+    return { ok: false, reason: 'SNAPSHOT_INVALID' }
+  }
+}
+
+/**
+ * 解析与存储必须成对配置：只配置解析器会把多 MB 业务文档写进 run 行，因此直接拒绝；
+ * 两者都未配置时保持内联上下文，仅适用于小输入与测试。
+ */
+async function resolveRunSnapshot(
+  deps: Pick<HarnessDeps, 'snapshots' | 'artifacts'>,
+  runId: string,
+  request: CreateRunInput
+): Promise<{ baseHashes: Record<string, string>; snapshotRef: SnapshotRef | null }> {
+  if (!deps.snapshots) return { baseHashes: request.baseHashes ?? {}, snapshotRef: null }
+  if (!deps.artifacts) throw new AgentRuntimeError('SNAPSHOT_STORE_REQUIRED', { runId })
+  const resolved = await deps.snapshots.resolve(request.scope, request.context)
+  const serialized = JSON.stringify(resolved.snapshot)
+  if (serialized === undefined) {
+    throw new AgentRuntimeError('SYS_INTERNAL', { reason: 'SNAPSHOT_NOT_SERIALIZABLE' })
+  }
+  const stored = await deps.artifacts.put({
+    runId,
+    kind: 'snapshot',
+    mediaType: 'application/json',
+    bytes: Buffer.from(serialized, 'utf8')
+  })
+  return {
+    baseHashes: resolved.baseHashes,
+    snapshotRef: { artifactId: stored.artifactId, hash: stored.hash }
+  }
 }
 
 /** checkpoint 是恢复的唯一入口；只有带 baseHashes 的记录才参与重验，未知结构视为无记录。 */
@@ -571,6 +628,26 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         await failRun(run.id, 'AGENT_REPLAY_INVALID')
         return
       }
+      // 快照在每次循环启动时解析一次，后续步骤复用同一份对象；引用损坏时不退回内联输入。
+      let loopSnapshot: unknown = run.context
+      if (run.snapshotRef) {
+        const loaded = await loadLoopSnapshot(run.snapshotRef, deps.artifacts)
+        if (!loaded.ok) {
+          try {
+            await emitter.emit({
+              kind: 'error',
+              code: 'AGENT_REPLAY_INVALID',
+              retryable: false,
+              details: { reason: loaded.reason }
+            })
+          } catch {
+            // 审计事件写入失败不能阻止 run 收敛到失败
+          }
+          await failRun(run.id, 'AGENT_REPLAY_INVALID')
+          return
+        }
+        loopSnapshot = loaded.snapshot
+      }
       let initialHistory: AgentMessage[] = []
       if (definition.executionMode === 'model') {
         try {
@@ -615,7 +692,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       const outcome = await runLoop({
         runId: run.id,
         definition,
-        snapshot: run.context,
+        snapshot: loopSnapshot,
         registry,
         gateway: deps.providerGateways,
         provider: run.provider,
@@ -697,8 +774,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       scope: request.scope,
       context: request.context
     })
+    const runId = deps.ids.next('agentRun')
+    const snapshot = await resolveRunSnapshot(deps, runId, request)
     const run = await deps.runStore.createRun({
-      id: deps.ids.next('agentRun'),
+      id: runId,
       sessionId: deps.ids.next('agentSession'),
       parentRunId: null,
       definitionId: request.definitionId,
@@ -706,7 +785,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       scope: request.scope,
       inputHash,
       context: request.context,
-      baseHashes: request.baseHashes ?? {},
+      baseHashes: snapshot.baseHashes,
+      snapshotRef: snapshot.snapshotRef,
       provider: request.provider,
       idempotencyKey: request.idempotencyKey,
       createdAt: deps.clock.now()

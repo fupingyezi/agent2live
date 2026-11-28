@@ -158,7 +158,31 @@ describe('createAgentStore', () => {
     const row = db.prepare('select context_json from agent_runs where id = ?').get(runRecord.id) as {
       context_json: string
     }
-    expect(JSON.parse(row.context_json)).toEqual({ input: runRecord.context, baseHashes })
+    expect(JSON.parse(row.context_json)).toEqual({
+      input: runRecord.context,
+      baseHashes,
+      snapshotRef: null
+    })
+  })
+
+  it('round-trips snapshot references and rejects malformed references', async () => {
+    const { db, store } = setupWithDatabase()
+    const snapshotRef = { artifactId: 'a'.repeat(64), hash: 'b'.repeat(64) }
+    await store.createRun({
+      ...runRecord,
+      snapshotRef,
+      idempotencyKey: 'k-snapshot'
+    })
+    expect((await store.getRun(runRecord.id))?.snapshotRef).toEqual(snapshotRef)
+
+    db.prepare('update agent_runs set context_json = ? where id = ?').run(
+      JSON.stringify({ input: {}, baseHashes: {}, snapshotRef: { artifactId: 42 } }),
+      runRecord.id
+    )
+    await expect(store.getRun(runRecord.id)).rejects.toMatchObject({
+      code: 'AGENT_REPLAY_INVALID',
+      details: { reason: 'SNAPSHOT_REF_INVALID' }
+    })
   })
 
   it('enforces idempotency keys', async () => {

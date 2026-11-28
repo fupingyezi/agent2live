@@ -19,6 +19,7 @@ import {
   type NewAgentRunRecord,
   type PendingApproval,
   type PersistedAgentEvent,
+  type SnapshotRef,
   type ToolCallRecord
 } from '@agent2live/agent-runtime'
 
@@ -105,27 +106,51 @@ function toJson(value: unknown): string {
   return json === undefined ? 'null' : json
 }
 
-/** run 行用同一 JSON 列保存业务输入与 base 快照；读回时拆成两个字段。 */
+/** run 行用同一 JSON 列保存业务输入、base 快照与可选的大对象引用；读回时拆成独立字段。 */
 interface StoredRunContext {
   input: unknown
   baseHashes: Record<string, string>
+  snapshotRef: SnapshotRef | null
 }
+
+const SHA256_PATTERN = /^[0-9a-f]{64}$/
 
 function isHashRecord(value: unknown): value is Record<string, string> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   return Object.values(value).every((entry) => typeof entry === 'string')
 }
 
-/** 旧行直接存业务输入；识别不到包装时按原输入读取，base hash 视为空。 */
+/** 引用损坏不能退回内联输入：模型会在与创建时不同的快照上继续，必须按重放失败拒绝。 */
+function parseSnapshotRef(value: unknown): SnapshotRef | null {
+  if (value === undefined || value === null) return null
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    const candidate = value as { artifactId?: unknown; hash?: unknown }
+    if (
+      typeof candidate.artifactId === 'string' &&
+      typeof candidate.hash === 'string' &&
+      SHA256_PATTERN.test(candidate.artifactId) &&
+      SHA256_PATTERN.test(candidate.hash)
+    ) {
+      return { artifactId: candidate.artifactId, hash: candidate.hash }
+    }
+  }
+  throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SNAPSHOT_REF_INVALID' })
+}
+
+/** 旧行直接存业务输入；识别不到包装时按原输入读取，base hash 视为空、快照视为内联。 */
 function parseRunContext(json: string): StoredRunContext {
   const parsed: unknown = JSON.parse(json) as unknown
   if (typeof parsed === 'object' && parsed !== null && 'input' in parsed && 'baseHashes' in parsed) {
-    const candidate = parsed as { input: unknown; baseHashes: unknown }
+    const candidate = parsed as { input: unknown; baseHashes: unknown; snapshotRef?: unknown }
     if (isHashRecord(candidate.baseHashes)) {
-      return { input: candidate.input, baseHashes: candidate.baseHashes }
+      return {
+        input: candidate.input,
+        baseHashes: candidate.baseHashes,
+        snapshotRef: parseSnapshotRef(candidate.snapshotRef)
+      }
     }
   }
-  return { input: parsed, baseHashes: {} }
+  return { input: parsed, baseHashes: {}, snapshotRef: null }
 }
 
 function toRunRecord(row: RunRow): AgentRunRecord {
@@ -141,6 +166,7 @@ function toRunRecord(row: RunRow): AgentRunRecord {
     inputHash: row.input_hash,
     context: stored.input,
     baseHashes: stored.baseHashes,
+    snapshotRef: stored.snapshotRef,
     provider:
       row.provider_connection_id === null || row.provider_model_id === null
         ? null
@@ -257,7 +283,11 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
         record.scope.kind,
         record.scope.id,
         record.inputHash,
-        toJson({ input: record.context, baseHashes: record.baseHashes }),
+        toJson({
+          input: record.context,
+          baseHashes: record.baseHashes,
+          snapshotRef: record.snapshotRef ?? null
+        }),
         record.provider?.connectionId ?? null,
         record.provider?.modelId ?? null,
         record.idempotencyKey,

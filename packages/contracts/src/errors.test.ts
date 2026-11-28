@@ -164,6 +164,17 @@ describe('error registry', () => {
     })
   })
 
+  it('registers the snapshot store wiring failure as an internal error', () => {
+    expect(getErrorDefinition('SNAPSHOT_STORE_REQUIRED')).toMatchObject({
+      httpStatus: 500,
+      category: 'internal',
+      retryable: false,
+      severity: 'error',
+      userAction: 'contact_support',
+      messageKey: 'errors.snapshotStoreRequired'
+    })
+  })
+
   it('registers the candidate acceptance conflict with CAS semantics', () => {
     expect(getErrorDefinition('ART_CANDIDATE_NOT_ACCEPTABLE')).toMatchObject({
       httpStatus: 409,

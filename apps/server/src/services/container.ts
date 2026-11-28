@@ -125,6 +125,7 @@ export function createServices(deps: ServiceDeps): Services {
   })
   const agent = createAgentRuntime({
     db,
+    dataDir: deps.dataDir,
     services: { providerRegistry, providerConnections, providerInvocations, assets },
     clock,
     baseVerifier: createServerBaseVerifier({ drafts })

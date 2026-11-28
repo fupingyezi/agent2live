@@ -1335,6 +1335,17 @@ export const ERROR_REGISTRY = {
     '运行被中断',
     '进程重启时运行处于不可安全恢复的阶段'
   ),
+  SNAPSHOT_STORE_REQUIRED: def(
+    'SNAPSHOT_STORE_REQUIRED',
+    500,
+    'internal',
+    false,
+    'error',
+    'errors.snapshotStoreRequired',
+    'contact_support',
+    '快照存储未配置',
+    '配置了快照解析但缺少 artifact 存储，拒绝把大对象写入 run 行'
+  ),
   CONTEXT_BUDGET_EXCEEDED: def(
     'CONTEXT_BUDGET_EXCEEDED',
     422,

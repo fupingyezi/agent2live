@@ -312,6 +312,7 @@ describe('createAgentRuntime', () => {
     } as unknown as AssetService
     const bundle = createAgentRuntime({
       db,
+      dataDir: dir,
       services: {
         providerRegistry: {} as unknown as ProviderRegistry,
         providerConnections: {} as unknown as ProviderConnectionService,

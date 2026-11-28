@@ -354,6 +354,7 @@ describe('createAgentRuntime sweep wiring', () => {
     let generated = 0
     const bundle = createAgentRuntime({
       db,
+      dataDir: dir,
       services: {
         providerRegistry: {} as unknown as ProviderRegistry,
         providerConnections: {} as unknown as ProviderConnectionService,

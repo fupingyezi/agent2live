@@ -10,12 +10,14 @@ import {
   type Clock,
   type IdGenerator,
   type MediaResolver,
+  type SnapshotProvider,
   type ToolHandle,
   type ToolSideEffect
 } from '@agent2live/agent-runtime'
 import type { AssetService } from '../services/assets'
 import type { Services } from '../services/container'
 import type { PromptDraftService } from '../services/prompt-drafts'
+import { createFileArtifactStore } from './artifacts'
 import { createAgentStore } from './store'
 import { createServerProviderGateway } from './gateway-provider'
 import { promptReverseAgentDefinition } from './definitions/prompt-reverse'
@@ -69,18 +71,30 @@ export function createServerBaseVerifier(input: {
   }
 }
 
+/** 阶段快照解析尚无业务实现：请求上下文本身即快照，基底 hash 留空。 */
+export function createServerSnapshotProvider(): SnapshotProvider {
+  return {
+    async resolve(_scope, context) {
+      return { snapshot: context, baseHashes: {} }
+    }
+  }
+}
+
 /**
  * 组装 Agent 运行时：SQLite 存储同时承担运行表、持久事件与实时事件总线，
  * Provider 能力经宿主网关接入。阶段定义由领域模块注册到 definitions 后即可创建运行。
+ * 快照写入数据目录下内容寻址的 artifact 存储，run 行只保留输入与引用。
  */
 export function createAgentRuntime(input: {
   db: Database.Database
+  dataDir: string
   services: Pick<Services, 'providerRegistry' | 'providerConnections' | 'providerInvocations' | 'assets'>
   clock: Clock
   ids?: IdGenerator
   baseVerifier?: AgentBaseVerifier
 }): AgentRuntimeBundle {
   const store = createAgentStore({ db: input.db, clock: input.clock })
+  const artifacts = createFileArtifactStore({ dataDir: input.dataDir, clock: input.clock })
   const definitions: AgentDefinition[] = [promptReverseAgentDefinition]
   const ids = input.ids ?? { next: (kind) => newId(kind) }
   const invocationIds = new Map<string, string>()
@@ -103,6 +117,8 @@ export function createAgentRuntime(input: {
     eventSink: store,
     eventBus: store,
     media: createServerMediaResolver({ assets: input.services.assets }),
+    snapshots: createServerSnapshotProvider(),
+    artifacts,
     clock: input.clock,
     ids,
     toolGateway,
