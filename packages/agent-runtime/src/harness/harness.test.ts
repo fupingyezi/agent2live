@@ -1167,37 +1167,88 @@ describe('run streaming and resume verification', () => {
         }
       }
     })
-    const baseHashes = { draft: 'd'.repeat(64) }
-    const run = await harness.createRun({
-      ...modelInput,
-      definitionId: 'test.ask',
-      baseHashes,
-      idempotencyKey: 'k-resume-base'
+    try {
+      const baseHashes = { draft: 'd'.repeat(64) }
+      const run = await harness.createRun({
+        ...modelInput,
+        definitionId: 'test.ask',
+        baseHashes,
+        idempotencyKey: 'k-resume-base'
+      })
+      expect(run.baseHashes).toEqual(baseHashes)
+      await waitForStatus(harness, run.id, 'waiting_user')
+      const checkpoint = (events.get(run.id) ?? []).find((event) => event.kind === 'checkpoint')
+      expect(checkpoint?.payload).toMatchObject({ baseHashes })
+
+      const resumed = await harness.resume(run.id)
+      expect(resumed.status).toBe('failed')
+      expect(resumed.errorCode).toBe('AGENT_RESUME_BASE_CHANGED')
+
+      const durable = events.get(run.id) ?? []
+      const errorEvent = durable.find((event) => event.kind === 'error')
+      expect(errorEvent?.payload).toEqual({
+        kind: 'error',
+        code: 'AGENT_RESUME_BASE_CHANGED',
+        retryable: false,
+        details: { changed: ['draft'] }
+      })
+      const afterFailure = durable.slice(durable.indexOf(errorEvent!) + 1)
+      expect(afterFailure.some((event) => event.kind === 'user.message')).toBe(false)
+      expect(afterFailure.some((event) => event.kind === 'tool.call.requested')).toBe(false)
+      expect(afterFailure.some((event) => event.kind === 'checkpoint')).toBe(false)
+      await expect(
+        harness.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] })
+      ).rejects.toMatchObject({
+        code: 'AGENT_RUN_NOT_ACTIVE',
+        details: { reason: 'NO_PENDING_QUESTION' }
+      })
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('persists one base-change error for concurrent resumes', async () => {
+    const { harness, runs, store, events } = harnessWith({
+      baseVerifier: {
+        async verify() {
+          return ['draft']
+        }
+      }
     })
-    expect(run.baseHashes).toEqual(baseHashes)
-    await waitForStatus(harness, run.id, 'waiting_user')
-    const checkpoint = (events.get(run.id) ?? []).find((event) => event.kind === 'checkpoint')
-    expect(checkpoint?.payload).toMatchObject({ baseHashes })
+    const run = runRecord({ id: 'arun_resume_concurrent', status: 'waiting_user' })
+    runs.set(run.id, run)
+    const baseHashes = { draft: 'e'.repeat(64) }
+    await store.appendEvent({
+      schemaVersion: 'agent-chunk/1',
+      eventId: 'evt_checkpoint_concurrent',
+      runId: run.id,
+      parentRunId: null,
+      seq: 1,
+      emittedAt: 1000,
+      kind: 'checkpoint',
+      payload: {
+        kind: 'checkpoint',
+        checkpointId: 'cp_4',
+        stepIndex: 1,
+        lastSeq: 0,
+        lastHash: null,
+        projection: null,
+        baseHashes
+      },
+      eventHash: hashCanonical(baseHashes)
+    })
 
-    const resumed = await harness.resume(run.id)
-    expect(resumed.status).toBe('failed')
-    expect(resumed.errorCode).toBe('AGENT_RESUME_BASE_CHANGED')
-    await harness.close()
-
+    const [first, second] = await Promise.all([harness.resume(run.id), harness.resume(run.id)])
+    expect(first.status).toBe('failed')
+    expect(second.status).toBe('failed')
     const durable = events.get(run.id) ?? []
-    const errorEvent = durable.find((event) => event.kind === 'error')
-    expect(errorEvent?.payload).toEqual({
-      kind: 'error',
-      code: 'AGENT_RESUME_BASE_CHANGED',
-      retryable: false,
-      details: { changed: ['draft'] }
-    })
-    const afterFailure = durable.slice(durable.indexOf(errorEvent!) + 1)
-    expect(afterFailure.some((event) => event.kind === 'user.message')).toBe(false)
-    expect(afterFailure.some((event) => event.kind === 'tool.call.requested')).toBe(false)
-    expect(afterFailure.some((event) => event.kind === 'checkpoint')).toBe(false)
-    await expect(
-      harness.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] })
-    ).rejects.toMatchObject({ code: 'AGENT_RUN_NOT_ACTIVE' })
+    const errors = durable.filter(
+      (event) =>
+        event.kind === 'error' && (event.payload as { code?: string }).code === 'AGENT_RESUME_BASE_CHANGED'
+    )
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.payload).toMatchObject({ details: { changed: ['draft'] } })
+    const seqs = durable.map((event) => event.seq)
+    expect(seqs).toEqual([...new Set(seqs)])
   })
 })

@@ -274,8 +274,10 @@ function createToolInvocationRecorder(input: {
 export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   const controllers = new Map<string, AbortController>()
   const emitters = new Map<string, ChunkEmitter>()
+  const pendingEmitters = new Map<string, Promise<ChunkEmitter>>()
   const inboxes = new Map<string, RunInbox>()
   const loopTasks = new Set<Promise<void>>()
+  const resumeTasks = new Map<string, Promise<AgentRunRecord>>()
   const terminalWaiters = new Map<string, Set<(run: AgentRunRecord) => void>>()
   const userWaiters = new Map<string, (answers: UserAnswers) => void>()
   const policy = createDefaultPolicyEngine()
@@ -344,6 +346,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     await deps.runStore.updateRun(runId, { ...patch, finishedAt: deps.clock.now() })
     deps.eventSink.publishStatus(runId, patch.status)
     inboxes.delete(runId)
+    releaseIdleEmitter(runId)
     await notifyTerminal(runId)
   }
 
@@ -361,6 +364,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     inboxes.delete(runId)
     // 状态已落库后再中止，挂起的 loop 醒来时看到终态，不会再推进新步骤。
     controllers.get(runId)?.abort()
+    releaseIdleEmitter(runId)
     await notifyTerminal(runId)
   }
 
@@ -384,20 +388,42 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     return inbox
   }
 
-  /** 恢复路径复用活跃 loop 的 emitter；没有活跃 loop 时按事件链尾重建，避免 seq 分叉。 */
+  /** 无活跃 loop 时释放恢复路径留下的 emitter；活跃 loop 的 emitter 由其 finally 清理。 */
+  function releaseIdleEmitter(runId: string): void {
+    if (!controllers.has(runId)) emitters.delete(runId)
+  }
+
+  /**
+   * 恢复路径优先复用活跃 loop 的 emitter；没有活跃 loop 时按事件链尾重建并登记，
+   * 并发的恢复共享同一次构建，避免各自从同一链尾发出重复 seq。
+   */
   async function emitterFor(run: AgentRunRecord): Promise<ChunkEmitter> {
     const active = emitters.get(run.id)
     if (active) return active
-    const events = await deps.runStore.readEvents(run.id, 0)
-    const last = events[events.length - 1]
-    return createChunkEmitter({
-      runId: run.id,
-      parentRunId: run.parentRunId,
-      clock: deps.clock,
-      ids: deps.ids,
-      sink: deps.eventSink,
-      start: { lastSeq: last?.seq ?? 0, lastHash: last?.eventHash ?? null }
-    })
+    const pending = pendingEmitters.get(run.id)
+    if (pending) return pending
+    const build = (async (): Promise<ChunkEmitter> => {
+      const events = await deps.runStore.readEvents(run.id, 0)
+      const registered = emitters.get(run.id)
+      if (registered) return registered
+      const last = events[events.length - 1]
+      const emitter = createChunkEmitter({
+        runId: run.id,
+        parentRunId: run.parentRunId,
+        clock: deps.clock,
+        ids: deps.ids,
+        sink: deps.eventSink,
+        start: { lastSeq: last?.seq ?? 0, lastHash: last?.eventHash ?? null }
+      })
+      emitters.set(run.id, emitter)
+      return emitter
+    })()
+    pendingEmitters.set(run.id, build)
+    try {
+      return await build
+    } finally {
+      if (pendingEmitters.get(run.id) === build) pendingEmitters.delete(run.id)
+    }
   }
 
   async function returnToRunning(runId: string): Promise<void> {
@@ -641,7 +667,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     return false
   }
 
-  async function resume(runId: string): Promise<AgentRunRecord> {
+  async function performResume(runId: string): Promise<AgentRunRecord> {
     const run = await requireRun(runId)
     if (isTerminalRunStatus(run.status)) return run
     if (!(await verifyResumeBase(run))) return requireRun(runId)
@@ -655,6 +681,17 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
     scheduleLoop(run)
     return requireRun(runId)
+  }
+
+  /** 同一 run 的并发 resume 共享一次验证与失败写入，避免重复发射基底变更事件。 */
+  function resume(runId: string): Promise<AgentRunRecord> {
+    const active = resumeTasks.get(runId)
+    if (active) return active
+    const task = performResume(runId).finally(() => {
+      if (resumeTasks.get(runId) === task) resumeTasks.delete(runId)
+    })
+    resumeTasks.set(runId, task)
+    return task
   }
 
   async function interrupt(runId: string): Promise<void> {
