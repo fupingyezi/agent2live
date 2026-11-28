@@ -107,7 +107,8 @@ export type AgentChunkBody =
   | {
       kind: 'skill.loaded'
       skills: Array<{ id: string; version: string; hash: string; status: LoadedSkill['status'] }>
-      rejected: Array<{ id: string; version: string; reason: SkillRejectionReason }>
+      // detail 只携带定位信息（如两侧 hash），用于从事件核对漂移原因。
+      rejected: Array<{ id: string; version: string; reason: SkillRejectionReason; detail?: string }>
     }
   | { kind: 'error'; code: string; retryable: boolean; details?: unknown }
 

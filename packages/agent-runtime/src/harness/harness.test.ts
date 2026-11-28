@@ -2060,6 +2060,7 @@ function blockingGateway(): AgentProviderGateway {
 function orchestrationHarness(options: {
   definitions?: AgentDefinition[]
   providerGateways: AgentProviderGateway
+  skillStore?: SkillStore
 }) {
   const { store, runs, events, approvals, proofs, invocations, childResults } = memoryStore()
   const statuses = new Map<string, AgentRunStatus[]>()
@@ -2079,7 +2080,8 @@ function orchestrationHarness(options: {
       definitions: options.definitions ?? [definition, coordinatorDefinition],
       providerGateways: options.providerGateways,
       runStore: store,
-      eventSink: sink
+      eventSink: sink,
+      ...(options.skillStore ? { skillStore: options.skillStore } : {})
     })
   )
   return { harness, store, runs, events, approvals, proofs, invocations, childResults, statuses }
@@ -2734,6 +2736,41 @@ function scriptedSkillStore(texts: string[]): {
   }
 }
 
+interface FakeApproval {
+  hash: string
+  status: 'active' | 'pending_reapproval'
+}
+
+const approvalKey = 'layer-helper@1.0.0'
+
+/** 带内存审批账本的来源：与真实磁盘 store 相同，运行需要绑定与账本同时有效。 */
+function approvalSkillStore(initialApproval: FakeApproval | null = null): {
+  store: SkillStore
+  approvals: Map<string, FakeApproval>
+  markPendingCalls: Array<{ id: string; version: string; hash: string }>
+} {
+  const approvals = new Map<string, FakeApproval>()
+  if (initialApproval) approvals.set(approvalKey, initialApproval)
+  const markPendingCalls: Array<{ id: string; version: string; hash: string }> = []
+  return {
+    approvals,
+    markPendingCalls,
+    store: {
+      ...skillStoreOf(),
+      async readApproval() {
+        return approvals.get(approvalKey) ?? null
+      },
+      async activate(_ref, hash) {
+        approvals.set(approvalKey, { hash, status: 'active' })
+      },
+      async markPending(id, version, hash) {
+        markPendingCalls.push({ id, version, hash })
+        approvals.set(approvalKey, { hash, status: 'pending_reapproval' })
+      }
+    }
+  }
+}
+
 const skillRef = { id: 'layer-helper', version: '1.0.0' }
 
 function skillDefinitionOf(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
@@ -2871,7 +2908,7 @@ describe('skill loading and reference tool', () => {
       rejected: Array<{ id: string; version: string; reason: string }>
     }
     expect(payload.skills).toEqual([])
-    expect(payload.rejected).toEqual([
+    expect(payload.rejected).toMatchObject([
       { id: 'layer-helper', version: '1.0.0', reason: 'SKILL_TOOL_NOT_ALLOWED' }
     ])
     const user = calls[0]!.messages.find((message) => message.role === 'user')!
@@ -2970,7 +3007,7 @@ describe('skill loading and reference tool', () => {
       rejected: Array<{ id: string; version: string; reason: string }>
     }
     expect(payload.skills).toEqual([])
-    expect(payload.rejected).toEqual([
+    expect(payload.rejected).toMatchObject([
       { id: 'layer-helper', version: '1.0.0', reason: 'SKILL_TOOL_NOT_ALLOWED' }
     ])
     const kinds = durable.map((event) => event.kind)
@@ -3040,14 +3077,19 @@ describe('skill reapproval gate', () => {
     expect(skillBindings).toHaveLength(1)
     const payload = (events.get(run.id) ?? []).find((event) => event.kind === 'skill.loaded')!.payload as {
       skills: unknown[]
-      rejected: Array<{ id: string; version: string; reason: string }>
+      rejected: Array<{ id: string; version: string; reason: string; detail?: string }>
     }
     expect(payload.skills).toEqual([])
-    expect(payload.rejected).toEqual([{ id: 'layer-helper', version: '1.0.0', reason: 'SKILL_HASH_CHANGED' }])
+    expect(payload.rejected).toMatchObject([
+      { id: 'layer-helper', version: '1.0.0', reason: 'SKILL_HASH_CHANGED' }
+    ])
 
     const changed = await createSkillRuntime({ store: skillStoreOf({ instructions: '# 新内容' }) }).load([
       skillRef
     ])
+    // 审计同时记录绑定与当前 hash，漂移原因可直接从事件核对。
+    expect(payload.rejected[0]!.detail).toContain(skillBindings[0]!.skillHash)
+    expect(payload.rejected[0]!.detail).toContain(changed.skills[0]!.hash)
     expect(markPendingCalls).toEqual([
       { id: 'layer-helper', version: '1.0.0', hash: changed.skills[0]!.hash }
     ])
@@ -3061,7 +3103,7 @@ describe('skill reapproval gate', () => {
   it('fails a skillsRequired run before the provider when a bound skill changed', async () => {
     const { store } = scriptedSkillStore(['# 旧内容', '# 新内容'])
     const calls: ProviderChatInput[] = []
-    const { harness, events } = harnessWith({
+    const { harness, events, skillBindings } = harnessWith({
       definitions: [skillDefinitionOf({ skillsRequired: true })],
       providerGateways: chatGateway(() => ({ text: '{"ok":true}', toolCalls: [] }), calls),
       skillStore: store
@@ -3078,10 +3120,17 @@ describe('skill reapproval gate', () => {
     const durable = events.get(run.id) ?? []
     const payload = durable.find((event) => event.kind === 'skill.loaded')!.payload as {
       skills: unknown[]
-      rejected: Array<{ id: string; version: string; reason: string }>
+      rejected: Array<{ id: string; version: string; reason: string; detail?: string }>
     }
     expect(payload.skills).toEqual([])
-    expect(payload.rejected).toEqual([{ id: 'layer-helper', version: '1.0.0', reason: 'SKILL_HASH_CHANGED' }])
+    expect(payload.rejected).toMatchObject([
+      { id: 'layer-helper', version: '1.0.0', reason: 'SKILL_HASH_CHANGED' }
+    ])
+    const changed = await createSkillRuntime({ store: skillStoreOf({ instructions: '# 新内容' }) }).load([
+      skillRef
+    ])
+    expect(payload.rejected[0]!.detail).toContain(skillBindings[0]!.skillHash)
+    expect(payload.rejected[0]!.detail).toContain(changed.skills[0]!.hash)
     const kinds = durable.map((event) => event.kind)
     expect(kinds.indexOf('skill.loaded')).toBeLessThan(kinds.indexOf('error'))
   })
@@ -3153,5 +3202,101 @@ describe('skill reapproval gate', () => {
     expect(skillBindings).toEqual([])
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('completed')
+  })
+
+  it('fails closed when an approval-aware store has no binding for the run', async () => {
+    const { store, approvals } = approvalSkillStore()
+    const base = memoryStore()
+    const sink: EventSink = {
+      async appendDurable(event) {
+        await base.store.appendEvent(event)
+      },
+      appendLive() {},
+      publishStatus() {}
+    }
+    // 模拟绑定写入缺失：授权存在但 run 没有绑定，循环必须拒绝加载而不是无授权运行。
+    const runStore: AgentRunStore = {
+      ...base.store,
+      async recordSkillBinding() {}
+    }
+    const calls: ProviderChatInput[] = []
+    const harness = createAgentHarness(
+      deps({
+        definitions: [skillDefinitionOf()],
+        runStore,
+        eventSink: sink,
+        skillStore: store,
+        providerGateways: chatGateway(() => ({ text: '{"ok":true}', toolCalls: [] }), calls)
+      })
+    )
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.skill',
+      idempotencyKey: 'k-skill-unbound-approval'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    // 首次使用激活仍然发生，但没有绑定就不能加载。
+    expect(approvals.get(approvalKey)?.status).toBe('active')
+    const payload = (base.events.get(run.id) ?? []).find((event) => event.kind === 'skill.loaded')!
+      .payload as {
+      skills: unknown[]
+      rejected: Array<{ id: string; version: string; reason: string }>
+    }
+    expect(payload.skills).toEqual([])
+    expect(payload.rejected).toMatchObject([
+      { id: 'layer-helper', version: '1.0.0', reason: 'SKILL_PENDING_REAPPROVAL' }
+    ])
+    const user = calls[0]!.messages.find((message) => message.role === 'user')!
+    expect(user.text).not.toContain('按角色判断图层归属')
+    await harness.close()
+  })
+
+  it('binds and gates a child run skill definition', async () => {
+    const current = await createSkillRuntime({ store: skillStoreOf() }).load([skillRef])
+    const { store, markPendingCalls } = approvalSkillStore({ hash: 'f'.repeat(64), status: 'active' })
+    const childDefinition = skillDefinitionOf({ skillsRequired: true })
+    const {
+      harness,
+      store: runStore,
+      events
+    } = orchestrationHarness({
+      definitions: [definition, coordinatorDefinition, childDefinition],
+      providerGateways: blockingGateway(),
+      skillStore: store
+    })
+    const parent = await startCoordinator(harness)
+    const child = await harness.createChildRun(
+      childRequest(parent.id, 'call_skill', {
+        definitionId: 'test.skill',
+        definitionVersion: '1.0.0',
+        task: 'skill task'
+      })
+    )
+    const settled = await harness.awaitTerminal(child.runId)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('SKILL_PENDING_REAPPROVAL')
+    expect(await runStore.listSkillBindings(child.runId)).toMatchObject([
+      {
+        skillId: 'layer-helper',
+        skillVersion: '1.0.0',
+        skillHash: current.skills[0]!.hash,
+        status: 'pending_reapproval'
+      }
+    ])
+    expect(markPendingCalls).toEqual([
+      { id: 'layer-helper', version: '1.0.0', hash: current.skills[0]!.hash }
+    ])
+    const payload = (events.get(child.runId) ?? []).find((event) => event.kind === 'skill.loaded')!
+      .payload as {
+      skills: unknown[]
+      rejected: Array<{ id: string; version: string; reason: string }>
+    }
+    expect(payload.skills).toEqual([])
+    expect(payload.rejected).toMatchObject([
+      { id: 'layer-helper', version: '1.0.0', reason: 'SKILL_PENDING_REAPPROVAL' }
+    ])
+    await harness.interrupt(parent.id)
+    await harness.awaitTerminal(parent.id)
   })
 })

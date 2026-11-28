@@ -124,6 +124,17 @@ describe('skill approve route', () => {
     expect(problem.error.code).toBe('SKILL_NOT_FOUND')
   })
 
+  it('reports a present but invalid skill as unprocessable', async () => {
+    const { base, dataDir } = await startApp()
+    const dir = join(dataDir, 'skills', ref.id, ref.version)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'manifest.json'), '{"schemaVersion":')
+    const response = await approve(base, ref.id, ref.version)
+    expect(response.status).toBe(422)
+    const problem = (await response.json()) as { error: { code: string } }
+    expect(problem.error.code).toBe('SKILL_INVALID')
+  })
+
   it('rejects invalid id and version parameters before touching the disk', async () => {
     const { base, dataDir } = await startApp()
     writeSkill(dataDir)

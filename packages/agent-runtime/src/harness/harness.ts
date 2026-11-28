@@ -47,7 +47,13 @@ import { createDefaultPolicyEngine } from '../policy/engine'
 import { rebuildHistory, verifyEventChain, verifyReplay, verifySystemHash } from '../replay/rebuild'
 import { createSkillRuntime, type SkillRuntime } from '../skills/runtime'
 import { createSkillReadReferenceTool } from '../skills/tool'
-import type { LoadedSkill, SkillLoadResult, SkillRejection, SkillStore } from '../skills/types'
+import type {
+  LoadedSkill,
+  SkillApprovalRecord,
+  SkillLoadResult,
+  SkillRejection,
+  SkillStore
+} from '../skills/types'
 import type { AgentToolGateway } from '../tools/definition'
 import { createToolRegistry } from '../tools/registry'
 import { createStoreApprovalGate, withApprovalLifecycle, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval-gate'
@@ -163,11 +169,13 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
 
   /**
    * 加载 run 绑定的 Skill 并发出一次审计。不可用项统一在进入上下文前排除：加载拒绝、
-   * 绑定后再变化的 hash、非 active 与超出 definition 工具白名单的 Skill 都不进入指令摘要，
-   * 也不进入可读集合。绑定 hash 是运行开始时的授权快照：磁盘内容一旦不同就视为待重审，
-   * 由宿主标记持久状态，本次运行不再使用该 Skill；排除发生在工具白名单判断之前，避免
-   * 已变化的 Skill 借助白名单检查继续参与。加载与绑定读取抛错视为运行环境故障，
-   * 按全部引用被拒记录，避免丢失审计。
+   * 绑定后再变化的 hash、非 active、超出 definition 工具白名单，以及存在审批账本时
+   * 没有有效绑定的 Skill，都不进入指令摘要，也不进入可读集合。
+   *
+   * 绑定 hash 是创建 run 时的授权快照；审批账本（`readApproval`）是当前可运行的授权。
+   * 两者缺一即视为待重审：旧 run 不会因为账本刷新而静默获得新内容，未完成绑定的 run
+   * 也不会在账本存在时退化成“无绑定直接加载”。审批账本只由实现了该可选能力的宿主提供，
+   * 测试/嵌入来源没有账本时保留仅按绑定比较的既有语义。
    */
   async function prepareSkills(
     runId: string,
@@ -177,9 +185,21 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     const refs = definition.skills ?? []
     let loaded: SkillLoadResult
     let bindings: AgentSkillBindingRecord[]
+    let approvals: Map<string, SkillApprovalRecord | null> | null = null
     try {
       loaded = await skillRuntimeOf().load(refs)
       bindings = await deps.runStore.listSkillBindings(runId)
+      const store = deps.skillStore
+      const readApproval = store?.readApproval
+      if (store && readApproval) {
+        approvals = new Map()
+        for (const skill of loaded.skills) {
+          approvals.set(
+            `${skill.id}@${skill.version}`,
+            await readApproval.call(store, { id: skill.id, version: skill.version })
+          )
+        }
+      }
     } catch {
       await emitter.emit({
         kind: 'skill.loaded',
@@ -192,12 +212,13 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     const skills: LoadedSkill[] = []
     const rejected: SkillRejection[] = [...loaded.rejected]
     for (const skill of loaded.skills) {
+      const ref = { id: skill.id, version: skill.version }
       const binding = bindings.find(
         (candidate) => candidate.skillId === skill.id && candidate.skillVersion === skill.version
       )
       // 绑定本身已处于待重审：宿主此前已判定内容变化，无需重复标记。
       if (binding?.status === 'pending_reapproval') {
-        rejected.push({ ref: { id: skill.id, version: skill.version }, reason: 'SKILL_PENDING_REAPPROVAL' })
+        rejected.push({ ref, reason: 'SKILL_PENDING_REAPPROVAL' })
         continue
       }
       // 绑定 hash 只代表创建该 run 时看到的内容；之后的任何改动都使授权失效。
@@ -207,17 +228,29 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         } catch {
           // 标记失败不改变本次判定：内容与绑定不符时仍不得进入上下文。
         }
-        rejected.push({ ref: { id: skill.id, version: skill.version }, reason: 'SKILL_HASH_CHANGED' })
+        rejected.push({
+          ref,
+          reason: 'SKILL_HASH_CHANGED',
+          detail: `bindingHash=${binding.skillHash};currentHash=${skill.hash}`
+        })
         continue
       }
       // 加载结果本身带 pending 状态时同样排除；当前加载器恒返回 active，这里保留为防御。
       if (skill.status !== 'active') {
-        rejected.push({ ref: { id: skill.id, version: skill.version }, reason: 'SKILL_HASH_CHANGED' })
+        rejected.push({ ref, reason: 'SKILL_HASH_CHANGED' })
         continue
       }
       if (!runtime.skillToolsAllowed(definition, skill)) {
-        rejected.push({ ref: { id: skill.id, version: skill.version }, reason: 'SKILL_TOOL_NOT_ALLOWED' })
+        rejected.push({ ref, reason: 'SKILL_TOOL_NOT_ALLOWED' })
         continue
+      }
+      // 有审批账本时，运行必须同时持有该 run 的绑定与账本当前批准；任一缺失都失败关闭。
+      if (approvals !== null) {
+        const approval = approvals.get(`${skill.id}@${skill.version}`) ?? null
+        if (!binding || approval?.status !== 'active' || approval.hash !== skill.hash) {
+          rejected.push({ ref, reason: 'SKILL_PENDING_REAPPROVAL' })
+          continue
+        }
       }
       skills.push(skill)
     }
@@ -232,7 +265,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       rejected: rejected.map((rejection) => ({
         id: rejection.ref.id,
         version: rejection.ref.version,
-        reason: rejection.reason
+        reason: rejection.reason,
+        ...(rejection.detail === undefined ? {} : { detail: rejection.detail })
       }))
     })
     return { skills, rejectedCount: rejected.length, loadFailed: false }
@@ -987,6 +1021,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         await cancelUnstartedChild(parent.id, child.id, childController)
         return { runId: child.id, created: true }
       }
+      // 子 run 与根 run 使用同一绑定与审批门禁：未绑定的 Skill 不得随子定义静默加载。
+      await bindLoadedSkills(child, childDefinition)
       scheduleLoop(child, childController)
       return { runId: child.id, created: true }
     } catch (error) {
@@ -1108,29 +1144,51 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   /**
    * 绑定是加载结果的审计副本：只记录当次校验通过的 active Skill，拒绝项已由循环起始的
    * skill.loaded 事件记录。工具声明超出 definition 白名单的 Skill 不写绑定——它没有获得
-   * 运行资格，绑定行只应代表真正可能加载进上下文的内容。加载或写入失败不阻断 run 创建，
-   * 避免审计存储成为运行前提。
+   * 运行资格，绑定行只应代表真正可能加载进上下文的内容。
+   *
+   * 来源实现审批账本时，绑定必须与账本一致：首次使用（无批准行）以当前内容激活后绑定；
+   * 账本活动且 hash 相同则绑定；账本缺失、待重审或 hash 不同则只写待重审绑定并标记账本，
+   * 运行在循环起始会按“无有效绑定”失败关闭。没有账本的测试/嵌入来源沿用仅按 hash 绑定。
+   * 加载或写入失败不阻断 run 创建：存在账本时循环不会因为没有绑定而放行 Skill。
    */
   async function bindLoadedSkills(run: AgentRunRecord, definition: AgentDefinition): Promise<void> {
     if ((definition.skills?.length ?? 0) === 0 || !deps.skillStore) return
     try {
+      const store = deps.skillStore
       const runtime = skillRuntimeOf()
       const loaded = await runtime.load(definition.skills ?? [])
+      const readApproval = store.readApproval
       for (const skill of loaded.skills) {
         if (skill.status !== 'active') continue
         if (!runtime.skillToolsAllowed(definition, skill)) continue
+        const ref = { id: skill.id, version: skill.version }
+        let status: 'active' | 'pending_reapproval' = 'active'
+        if (readApproval) {
+          const approval = await readApproval.call(store, ref)
+          if (!approval) {
+            // 首次使用没有批准行：以当前内容写入活动状态，让本次运行有可核对的授权。
+            if (store.activate) {
+              await store.activate.call(store, ref, skill.hash)
+            } else {
+              status = 'pending_reapproval'
+            }
+          } else if (approval.status !== 'active' || approval.hash !== skill.hash) {
+            await store.markPending?.(skill.id, skill.version, skill.hash)
+            status = 'pending_reapproval'
+          }
+        }
         await deps.runStore.recordSkillBinding({
           id: deps.ids.next('skillBinding'),
           runId: run.id,
           skillId: skill.id,
           skillVersion: skill.version,
           skillHash: skill.hash,
-          status: 'active',
+          status,
           createdAt: deps.clock.now()
         })
       }
     } catch {
-      // skill.loaded 仍是失败运行的权威审计；绑定缺口不能把已创建的 run 变成半初始化状态。
+      // skill.loaded 仍是失败运行的权威审计；绑定缺口由循环起始的失败关闭规则兜底。
     }
   }
 

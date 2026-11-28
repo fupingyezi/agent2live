@@ -1,12 +1,20 @@
 import type Database from 'better-sqlite3'
 import { lstatSync, readdirSync, readFileSync, realpathSync, type Stats } from 'node:fs'
 import { join, sep } from 'node:path'
-import { skillManifestSchema, skillRefSchema, type SkillDto, type SkillStatus } from '@agent2live/contracts'
+import {
+  skillManifestSchema,
+  skillRefSchema,
+  type SkillDto,
+  type SkillManifest,
+  type SkillStatus
+} from '@agent2live/contracts'
 import {
   AgentRuntimeError,
   createSkillRuntime,
   type Clock,
   type IdGenerator,
+  type LoadedSkill,
+  type SkillApprovalRecord,
   type SkillFile,
   type SkillRef,
   type SkillStore
@@ -48,12 +56,14 @@ export interface DiskSkillStoreInput {
   fileLimits?: Partial<DiskSkillFileLimits>
 }
 
-/** Skill 的磁盘读取接口加上批准与待重审标记所需的数据库管理视图。 */
+/** Skill 的磁盘读取接口加上批准账本与待重审标记所需的数据库管理视图。 */
 export interface DiskSkillStore extends SkillStore {
   listSkills(): Promise<SkillDto[]>
   getSkill(id: string, version: string): Promise<SkillDto | null>
-  /** 磁盘上不存在该版本（或无法读取）时返回 null，由调用方按未知资源处理。 */
+  /** 磁盘上不存在该版本时返回 null（未知资源）；存在但不可读/不合法按 SKILL_INVALID 拒绝。 */
   approveSkill(id: string, version: string, expectedHash?: string): Promise<SkillDto | null>
+  readApproval(ref: SkillRef): Promise<SkillApprovalRecord | null>
+  activate(ref: SkillRef, hash: string): Promise<void>
   markPending(id: string, version: string, hash: string): Promise<void>
 }
 
@@ -331,11 +341,15 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
     return versions.sort(compareVersions)
   }
 
+  function readRow(id: string, version: string): SkillRow | undefined {
+    return input.db.prepare('select * from agent_skills where id = ? and version = ?').get(id, version) as
+      | SkillRow
+      | undefined
+  }
+
   async function getSkill(id: string, version: string): Promise<SkillDto | null> {
     if (!skillRefSchema.safeParse({ id, version }).success) return null
-    const row = input.db
-      .prepare('select * from agent_skills where id = ? and version = ?')
-      .get(id, version) as SkillRow | undefined
+    const row = readRow(id, version)
     return row ? toSkillDto(row) : null
   }
 
@@ -376,42 +390,74 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
   }
 
   /**
-   * 批准即把磁盘当前内容固定为可运行版本：完整加载一次取得规范 hash，再写入活动状态。
-   * 磁盘上不存在的版本没有可批准的内容，返回 null；内容存在但不合法仍按校验失败拒绝。
-   * 重复批准只更新 hash 与清单，created_at 保留首次批准时间。
+   * 把一次磁盘读取得到的清单与文件交给加载器计算规范 hash。清单 JSON 与 hash 因此来自
+   * 同一份快照，写入行的 hash 与 manifest_json 不会因二次读取而互相不匹配。
+   * 返回的 reason 沿用加载器的稳定拒绝码，调用方据此区分“内容存在但不合法”。
+   */
+  async function loadPinned(
+    ref: SkillRef,
+    source: { manifest: unknown; files: SkillFile[] }
+  ): Promise<
+    { kind: 'loaded'; skill: LoadedSkill; manifest: SkillManifest } | { kind: 'invalid'; reason: string }
+  > {
+    const runtime = createSkillRuntime({
+      store: {
+        async readManifest() {
+          return source
+        },
+        async listVersions() {
+          return []
+        }
+      }
+    })
+    const loaded = await runtime.load([ref])
+    const skill = loaded.skills[0]
+    if (!skill || loaded.rejected.length > 0) {
+      return { kind: 'invalid', reason: loaded.rejected[0]?.reason ?? 'skill_not_loaded' }
+    }
+    const manifest = skillManifestSchema.safeParse(source.manifest)
+    if (!manifest.success) return { kind: 'invalid', reason: 'invalid_manifest' }
+    return { kind: 'loaded', skill, manifest: manifest.data }
+  }
+
+  /** 审批账本读取：没有行即没有授权；行由批准、首次使用激活或漂移标记写入。 */
+  async function readApproval(ref: SkillRef): Promise<SkillApprovalRecord | null> {
+    const parsed = skillRefSchema.safeParse(ref)
+    if (!parsed.success) return null
+    const row = readRow(parsed.data.id, parsed.data.version)
+    return row ? { hash: row.hash, status: row.status } : null
+  }
+
+  /**
+   * 批准即把磁盘当前内容固定为可运行版本：单次快照算出规范 hash 后写入活动状态。
+   * 版本目录不存在返回 null（未知资源）；目录存在但内容不可读或不合法按校验失败拒绝。
+   * 重复批准只更新 hash 与清单，created_at 保留首次写入时间。
    */
   async function approveSkill(id: string, version: string, expectedHash?: string): Promise<SkillDto | null> {
     const parsed = skillRefSchema.safeParse({ id, version })
     if (!parsed.success) throw new AgentRuntimeError('SKILL_INVALID', { reason: 'invalid_ref' })
+    if (!resolveVersionDir(parsed.data)) return null
     const source = await readManifest(parsed.data)
-    if (!source) return null
-    const runtime = createSkillRuntime({ store: { readManifest, listVersions } })
-    const loaded = await runtime.load([parsed.data])
-    const skill = loaded.skills[0]
-    if (!skill || loaded.rejected.length > 0) {
-      throw new AgentRuntimeError('SKILL_INVALID', {
-        skillId: id,
-        version,
-        reason: loaded.rejected[0]?.reason ?? 'skill_not_loaded'
-      })
+    if (!source) {
+      throw new AgentRuntimeError('SKILL_INVALID', { skillId: id, version, reason: 'unreadable_skill' })
     }
-    if (expectedHash !== undefined && expectedHash !== skill.hash) {
+    const pinned = await loadPinned(parsed.data, source)
+    if (pinned.kind === 'invalid') {
+      throw new AgentRuntimeError('SKILL_INVALID', { skillId: id, version, reason: pinned.reason })
+    }
+    if (expectedHash !== undefined && expectedHash !== pinned.skill.hash) {
       throw new AgentRuntimeError('SKILL_HASH_CHANGED', {
         skillId: id,
         version,
         expectedHash,
-        actualHash: skill.hash
+        actualHash: pinned.skill.hash
       })
-    }
-    const manifest = skillManifestSchema.safeParse(source.manifest)
-    if (!manifest.success) {
-      throw new AgentRuntimeError('SKILL_INVALID', { skillId: id, version, reason: 'invalid_manifest' })
     }
     writeSkillRow({
       id,
       version,
-      hash: skill.hash,
-      manifestJson: JSON.stringify(manifest.data),
+      hash: pinned.skill.hash,
+      manifestJson: JSON.stringify(pinned.manifest),
       status: 'active',
       createdAt: input.clock.now()
     })
@@ -419,27 +465,58 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
   }
 
   /**
+   * 首次使用激活：只在磁盘当前内容与调用方刚加载的 hash 一致时写入活动行。
+   * 再次读取期间内容又变化则不写入——不能把调用方没观察到的内容登记为已批准。
+   */
+  async function activate(ref: SkillRef, hash: string): Promise<void> {
+    const parsed = skillRefSchema.safeParse(ref)
+    if (!parsed.success || !/^[0-9a-f]{64}$/.test(hash)) return
+    const source = await readManifest(parsed.data)
+    if (!source) return
+    const pinned = await loadPinned(parsed.data, source)
+    if (pinned.kind === 'invalid' || pinned.skill.hash !== hash) return
+    writeSkillRow({
+      id: parsed.data.id,
+      version: parsed.data.version,
+      hash: pinned.skill.hash,
+      manifestJson: JSON.stringify(pinned.manifest),
+      status: 'active',
+      createdAt: input.clock.now()
+    })
+  }
+
+  /**
    * 记录内容已变化的 Skill：状态转为待重审，并保存变化后的规范 hash。
-   * 标记只用于展示与后续批准对账；调用方在内容无法读取或清单不合法时保持原记录不变，
-   * 因为这些情况会由加载校验另行拒绝，不能让行状态先行失效。
+   * 已是 active 且 hash 相同（例如刚批准过）时不动行：旧 run 的漂移检测不能把新批准降级。
+   * 内容无法读取、清单不合法或与调用方观察不一致时保持原记录，由后续加载重新判定。
    */
   async function markPending(id: string, version: string, hash: string): Promise<void> {
     const parsed = skillRefSchema.safeParse({ id, version })
     if (!parsed.success || !/^[0-9a-f]{64}$/.test(hash)) return
+    const current = readRow(id, version)
+    if (current?.status === 'active' && current.hash === hash) return
     const source = await readManifest(parsed.data)
     if (!source) return
-    const manifest = skillManifestSchema.safeParse(source.manifest)
-    if (!manifest.success) return
-    if (manifest.data.id !== id || manifest.data.version !== version) return
+    const pinned = await loadPinned(parsed.data, source)
+    if (pinned.kind === 'invalid' || pinned.skill.hash !== hash) return
     writeSkillRow({
       id,
       version,
       hash,
-      manifestJson: JSON.stringify(manifest.data),
+      manifestJson: JSON.stringify(pinned.manifest),
       status: 'pending_reapproval',
       createdAt: input.clock.now()
     })
   }
 
-  return { readManifest, listVersions, listSkills, getSkill, approveSkill, markPending }
+  return {
+    readManifest,
+    listVersions,
+    listSkills,
+    getSkill,
+    readApproval,
+    approveSkill,
+    activate,
+    markPending
+  }
 }

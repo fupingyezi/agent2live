@@ -8,6 +8,7 @@ import {
   createAgentHarness,
   createSkillRuntime,
   type AgentDefinition,
+  type AgentHarness,
   type ProviderChatInput,
   type SkillStore
 } from '@agent2live/agent-runtime'
@@ -341,6 +342,45 @@ describe('disk skill management', () => {
       status: 'pending_reapproval'
     })
   })
+
+  it('activates a first use with the canonical hash and only matching content', async () => {
+    const { dataDir, store } = setup()
+    writeSkill(dataDir)
+    const loaded = await createSkillRuntime({ store }).load([ref])
+    const hash = loaded.skills[0]!.hash
+    await store.activate(ref, hash)
+    await expect(store.readApproval(ref)).resolves.toEqual({ hash, status: 'active' })
+    await expect(store.getSkill(ref.id, ref.version)).resolves.toMatchObject({
+      status: 'active',
+      hash,
+      createdAt: 1234
+    })
+    // 调用方 hash 与当前内容不一致时不登记批准。
+    await store.activate(ref, 'f'.repeat(64))
+    await expect(store.readApproval(ref)).resolves.toEqual({ hash, status: 'active' })
+  })
+
+  it('keeps an active row when markPending receives the approved hash', async () => {
+    const { dataDir, db, store } = setup()
+    writeSkill(dataDir)
+    const approved = await store.approveSkill(ref.id, ref.version)
+    db.prepare('update agent_skills set created_at = 1000').run()
+    await store.markPending(ref.id, ref.version, approved!.hash)
+    await expect(store.getSkill(ref.id, ref.version)).resolves.toMatchObject({
+      status: 'active',
+      hash: approved!.hash,
+      createdAt: 1000
+    })
+  })
+
+  it('rejects approving a present but invalid skill', async () => {
+    const { dataDir, store } = setup()
+    const dir = writeSkill(dataDir)
+    writeFileSync(join(dir, 'manifest.json'), '{"schemaVersion":')
+    await expect(store.approveSkill(ref.id, ref.version)).rejects.toMatchObject({
+      code: 'SKILL_INVALID'
+    })
+  })
 })
 
 describe('run skill bindings', () => {
@@ -502,6 +542,8 @@ describe('run skill bindings', () => {
         return diskStore.readManifest(target)
       },
       listVersions: (id) => diskStore.listVersions(id),
+      readApproval: (target) => diskStore.readApproval(target),
+      activate: (target, hash) => diskStore.activate(target, hash),
       markPending: (id, version, hash) => diskStore.markPending(id, version, hash)
     }
 
@@ -546,27 +588,33 @@ describe('run skill bindings', () => {
       const settled = await harness.awaitTerminal(run.id)
       expect(settled.status).toBe('completed')
 
+      const changed = await createSkillRuntime({ store: diskStore }).load([ref])
+      const hashB = changed.skills[0]!.hash
+      expect(hashB).not.toBe(hashA)
+
       const payload = (await runStore.readEvents(run.id, 0)).find((event) => event.kind === 'skill.loaded')!
         .payload as {
         skills: unknown[]
-        rejected: Array<{ id: string; version: string; reason: string }>
+        rejected: Array<{ id: string; version: string; reason: string; detail?: string }>
       }
       expect(payload.skills).toEqual([])
-      expect(payload.rejected).toEqual([{ id: ref.id, version: ref.version, reason: 'SKILL_HASH_CHANGED' }])
+      expect(payload.rejected).toMatchObject([
+        { id: ref.id, version: ref.version, reason: 'SKILL_HASH_CHANGED' }
+      ])
+      expect(payload.rejected[0]!.detail).toContain(hashA)
+      expect(payload.rejected[0]!.detail).toContain(hashB)
       expect(calls[0]!.messages.find((message) => message.role === 'user')!.text).not.toContain(
         '变更后的内容'
       )
 
-      const changed = await createSkillRuntime({ store: diskStore }).load([ref])
-      const hashB = changed.skills[0]!.hash
-      expect(hashB).not.toBe(hashA)
       await expect(diskStore.getSkill(ref.id, ref.version)).resolves.toMatchObject({
         status: 'pending_reapproval',
-        hash: hashB
+        hash: hashB,
+        createdAt: 2000
       })
 
       const approved = await diskStore.approveSkill(ref.id, ref.version)
-      expect(approved).toMatchObject({ status: 'active', hash: hashB })
+      expect(approved).toMatchObject({ status: 'active', hash: hashB, createdAt: 2000 })
 
       const second = await harness.createRun({ ...input, idempotencyKey: 'skill-reapproval-2' })
       const secondSettled = await harness.awaitTerminal(second.id)
@@ -580,6 +628,180 @@ describe('run skill bindings', () => {
       expect(calls[1]!.messages.find((message) => message.role === 'user')!.text).toContain('变更后的内容')
     } finally {
       await harness.close()
+    }
+  })
+
+  interface LedgerSetup {
+    dir: string
+    db: ReturnType<typeof openDatabase>
+    diskStore: DiskSkillStore
+    runStore: ReturnType<typeof createAgentStore>
+    harness: AgentHarness
+    calls: ProviderChatInput[]
+    input: {
+      definitionId: string
+      definitionVersion: string
+      scope: { kind: string; id: string }
+      context: Record<string, unknown>
+      provider: { connectionId: string; modelId: string }
+    }
+    changeContent: (text: string) => void
+  }
+
+  /** 真实磁盘 store + SQLite 账本 + 真实 runStore 的完整装配，初始内容为 A。 */
+  function setupLedger(overrides: Partial<AgentDefinition> = {}): LedgerSetup {
+    const dataDir = mkdtempSync(join(tmpdir(), 'skill-ledger-'))
+    const db = openDatabase(join(dataDir, 'app.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const dir = writeSkill(dataDir, { instructions: '初始内容' })
+    const diskStore = createDiskSkillStore({
+      dataDir,
+      db,
+      clock: { now: () => 2000 },
+      ids: { next: (kind) => newId(kind) }
+    })
+    const calls: ProviderChatInput[] = []
+    const runStore = createAgentStore({ db, clock: { now: () => 2000 } })
+    const harness = createAgentHarness({
+      definitions: [{ ...skillDefinition(), ...overrides }],
+      providerGateways: {
+        async chat(input) {
+          calls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      },
+      runStore,
+      eventSink: runStore,
+      eventBus: runStore,
+      media: {
+        async resolve(assetId) {
+          return { assetId, mimeType: 'image/png', data: Buffer.from('x'), hash: 'b'.repeat(64) }
+        }
+      },
+      clock: { now: () => 2000 },
+      ids: { next: (kind) => newId(kind) },
+      toolGateway: { list: () => [] },
+      skillStore: diskStore
+    })
+    return {
+      dir,
+      db,
+      diskStore,
+      runStore,
+      harness,
+      calls,
+      input: {
+        definitionId: 'test.skill',
+        definitionVersion: '1.0.0',
+        scope: { kind: 'test', id: 't1' },
+        context: {},
+        provider: { connectionId: 'conn_1', modelId: 'm' }
+      },
+      changeContent: (text) => writeFileSync(join(dir, 'instructions.md'), text)
+    }
+  }
+
+  it('blocks a changed skill for new runs until it is approved again', async () => {
+    const ctx = setupLedger({ skillsRequired: true })
+    try {
+      const first = await ctx.harness.createRun({ ...ctx.input, idempotencyKey: 'ledger-1' })
+      expect((await ctx.harness.awaitTerminal(first.id)).status).toBe('completed')
+      expect(ctx.calls).toHaveLength(1)
+      // 首次使用没有批准行：createRun 以当前内容激活账本并写活动绑定。
+      const activeA = await ctx.diskStore.getSkill(ref.id, ref.version)
+      expect(activeA).toMatchObject({ status: 'active', createdAt: 2000 })
+      const hashA = activeA!.hash
+
+      ctx.changeContent('变更后的内容')
+      const second = await ctx.harness.createRun({ ...ctx.input, idempotencyKey: 'ledger-2' })
+      const secondSettled = await ctx.harness.awaitTerminal(second.id)
+      expect(secondSettled.status).toBe('failed')
+      expect(secondSettled.errorCode).toBe('SKILL_PENDING_REAPPROVAL')
+      // 未批准的内容不会调用 provider。
+      expect(ctx.calls).toHaveLength(1)
+      expect(await ctx.runStore.listSkillBindings(second.id)).toMatchObject([
+        { skillId: ref.id, skillVersion: ref.version, status: 'pending_reapproval' }
+      ])
+      const pending = await ctx.diskStore.getSkill(ref.id, ref.version)
+      expect(pending).toMatchObject({ status: 'pending_reapproval', createdAt: 2000 })
+      expect(pending!.hash).not.toBe(hashA)
+
+      const approved = await ctx.diskStore.approveSkill(ref.id, ref.version)
+      expect(approved).toMatchObject({ status: 'active', hash: pending!.hash, createdAt: 2000 })
+      const third = await ctx.harness.createRun({ ...ctx.input, idempotencyKey: 'ledger-3' })
+      expect((await ctx.harness.awaitTerminal(third.id)).status).toBe('completed')
+      expect(await ctx.runStore.listSkillBindings(third.id)).toMatchObject([
+        { skillId: ref.id, skillVersion: ref.version, skillHash: pending!.hash, status: 'active' }
+      ])
+      expect(ctx.calls).toHaveLength(2)
+      expect(ctx.calls[1]!.messages.find((message) => message.role === 'user')!.text).toContain(
+        '变更后的内容'
+      )
+    } finally {
+      await ctx.harness.close()
+    }
+  })
+
+  it('does not demote a newer approval when an old run resumes with a stale binding', async () => {
+    const ctx = setupLedger()
+    try {
+      const activeA = (await ctx.diskStore.approveSkill(ref.id, ref.version))!
+      // 旧 run 已绑定 A，但循环尚未启动（例如进程重启后恢复）。
+      const run = await ctx.runStore.createRun({
+        id: newId('agentRun'),
+        sessionId: newId('agentSession'),
+        parentRunId: null,
+        parentSessionId: null,
+        depth: 0,
+        definitionId: 'test.skill',
+        definitionVersion: '1.0.0',
+        scope: { kind: 'test', id: 'resume' },
+        inputHash: 'a'.repeat(64),
+        context: {},
+        baseHashes: {},
+        provider: { connectionId: 'conn_1', modelId: 'm' },
+        idempotencyKey: 'ledger-resume',
+        createdAt: 2000
+      })
+      await ctx.runStore.recordSkillBinding({
+        id: newId('skillBinding'),
+        runId: run.id,
+        skillId: ref.id,
+        skillVersion: ref.version,
+        skillHash: activeA.hash,
+        status: 'active',
+        createdAt: 2000
+      })
+
+      ctx.changeContent('批准后的新内容')
+      const approvedB = (await ctx.diskStore.approveSkill(ref.id, ref.version))!
+      expect(approvedB.hash).not.toBe(activeA.hash)
+      ctx.db.prepare('update agent_skills set created_at = 1000').run()
+
+      await ctx.harness.resume(run.id)
+      const settled = await ctx.harness.awaitTerminal(run.id)
+      expect(settled.status).toBe('completed')
+      const payload = (await ctx.runStore.readEvents(run.id, 0)).find(
+        (event) => event.kind === 'skill.loaded'
+      )!.payload as {
+        skills: unknown[]
+        rejected: Array<{ id: string; version: string; reason: string; detail?: string }>
+      }
+      expect(payload.skills).toEqual([])
+      expect(payload.rejected).toMatchObject([
+        { id: ref.id, version: ref.version, reason: 'SKILL_HASH_CHANGED' }
+      ])
+      expect(payload.rejected[0]!.detail).toContain(activeA.hash)
+      expect(payload.rejected[0]!.detail).toContain(approvedB.hash)
+      // 漂移检测标记与当前批准相同，不能把 active/B 降级回 pending。
+      await expect(ctx.diskStore.getSkill(ref.id, ref.version)).resolves.toMatchObject({
+        status: 'active',
+        hash: approvedB.hash,
+        createdAt: 1000
+      })
+    } finally {
+      await ctx.harness.close()
     }
   })
 })
