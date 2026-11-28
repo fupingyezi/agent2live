@@ -211,3 +211,15 @@ describe('error registry', () => {
     expect(() => artVersionListQuerySchema.parse({ extra: true })).toThrow()
   })
 })
+
+describe('sandbox error codes', () => {
+  it('registers sandbox codes with stable http statuses', () => {
+    expect(ERROR_REGISTRY.SANDBOX_UNAVAILABLE.httpStatus).toBe(503)
+    expect(ERROR_REGISTRY.SANDBOX_UNAVAILABLE.retryable).toBe(true)
+    expect(ERROR_REGISTRY.SANDBOX_TIMEOUT.httpStatus).toBe(504)
+    expect(ERROR_REGISTRY.SANDBOX_LIMIT_EXCEEDED.httpStatus).toBe(422)
+    expect(ERROR_REGISTRY.SANDBOX_MANIFEST_INVALID.httpStatus).toBe(502)
+    expect(ERROR_REGISTRY.SANDBOX_SCRIPT_FAILED.httpStatus).toBe(502)
+    expect(ERROR_REGISTRY.SANDBOX_PROFILE_INVALID.httpStatus).toBe(500)
+  })
+})

@@ -1543,6 +1543,72 @@ export const ERROR_REGISTRY = {
     'contact_support',
     '工具重复注册',
     '同一 id@version 被注册两次'
+  ),
+  SANDBOX_UNAVAILABLE: def(
+    'SANDBOX_UNAVAILABLE',
+    503,
+    'dependency',
+    true,
+    'error',
+    'errors.sandboxUnavailable',
+    'retry',
+    '沙箱不可用',
+    '操作系统沙箱或受限运行时不可用，脚本未执行'
+  ),
+  SANDBOX_TIMEOUT: def(
+    'SANDBOX_TIMEOUT',
+    504,
+    'dependency',
+    true,
+    'error',
+    'errors.sandboxTimeout',
+    'retry',
+    '脚本超时',
+    '脚本超过墙钟限额，进程树已终止'
+  ),
+  SANDBOX_LIMIT_EXCEEDED: def(
+    'SANDBOX_LIMIT_EXCEEDED',
+    422,
+    'validation',
+    false,
+    'warning',
+    'errors.sandboxLimitExceeded',
+    'retry',
+    '脚本输出超限',
+    '输出文件数、字节或日志超过限额'
+  ),
+  SANDBOX_MANIFEST_INVALID: def(
+    'SANDBOX_MANIFEST_INVALID',
+    502,
+    'dependency',
+    false,
+    'error',
+    'errors.sandboxManifestInvalid',
+    'retry',
+    '脚本输出清单无效',
+    'evidence 清单缺失、schema 不符或文件 hash 不一致'
+  ),
+  SANDBOX_SCRIPT_FAILED: def(
+    'SANDBOX_SCRIPT_FAILED',
+    502,
+    'dependency',
+    false,
+    'error',
+    'errors.sandboxScriptFailed',
+    'retry',
+    '脚本执行失败',
+    '脚本以非零状态退出或抛出异常'
+  ),
+  SANDBOX_PROFILE_INVALID: def(
+    'SANDBOX_PROFILE_INVALID',
+    500,
+    'internal',
+    false,
+    'fatal',
+    'errors.sandboxProfileInvalid',
+    'contact_support',
+    '沙箱策略生成失败',
+    'SBPL 或权限参数构造失败'
   )
 } satisfies Record<string, ErrorDefinition>
 
