@@ -31,7 +31,8 @@ export const ID_PREFIXES = {
   agentToolInvocation: 'atin',
   agentApproval: 'aapr',
   agentApprovalProof: 'aprf',
-  agentSandboxRun: 'asin'
+  agentSandboxRun: 'asin',
+  agentChildResult: 'acrs'
 } as const
 
 export type EntityKind = keyof typeof ID_PREFIXES

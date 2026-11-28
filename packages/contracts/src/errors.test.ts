@@ -189,6 +189,19 @@ describe('error registry', () => {
     expect(ERROR_REGISTRY.AGENT_APPROVAL_PROOF_REUSED.httpStatus).toBe(409)
   })
 
+  it('registers child run conflict codes', () => {
+    expect(getErrorDefinition('AGENT_CHILD_FAILED')).toMatchObject({
+      httpStatus: 409,
+      category: 'conflict',
+      retryable: false
+    })
+    expect(getErrorDefinition('AGENT_CHILD_MUST_NOT_ORCHESTRATE')).toMatchObject({
+      httpStatus: 409,
+      category: 'conflict',
+      retryable: false
+    })
+  })
+
   it('requires explicit confirmation before a billable provider probe', () => {
     expect(getErrorDefinition('PROVIDER_BILLABLE_CONFIRMATION_REQUIRED')).toMatchObject({
       httpStatus: 422,

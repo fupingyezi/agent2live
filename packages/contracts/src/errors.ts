@@ -1620,6 +1620,28 @@ export const ERROR_REGISTRY = {
     'fix_input',
     '沙箱输入无效',
     '输入资产缺失、名称非法或重复，脚本未执行'
+  ),
+  AGENT_CHILD_FAILED: def(
+    'AGENT_CHILD_FAILED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentChildFailed',
+    'none',
+    '子 Agent 运行失败',
+    '子 run 未完成，父工作流按失败策略处理'
+  ),
+  AGENT_CHILD_MUST_NOT_ORCHESTRATE: def(
+    'AGENT_CHILD_MUST_NOT_ORCHESTRATE',
+    409,
+    'conflict',
+    false,
+    'error',
+    'errors.agentChildMustNotOrchestrate',
+    'none',
+    '子 Agent 不能编排',
+    '声明 orchestration 的 definition 不能作为子 run 运行'
   )
 } satisfies Record<string, ErrorDefinition>
 

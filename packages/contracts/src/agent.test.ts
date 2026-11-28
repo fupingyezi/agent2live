@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AGENT_CHILD_RESULT_PAYLOAD_LIMIT,
   agentApprovalDecisionSchema,
   agentApprovalDtoSchema,
   agentAskUserAnswerSchema,
+  agentChildRunListSchema,
   agentEventDtoSchema,
   agentOutputSchema,
   agentRunDtoSchema,
@@ -56,6 +58,50 @@ describe('agentOutputSchema', () => {
       })
     ).toThrow()
   })
+
+  it('round-trips degradedBy on a degraded proposal', () => {
+    const output = {
+      kind: 'proposal' as const,
+      proposalSchema: 'prompt-reverse-proposal/1',
+      proposalHash: 'a'.repeat(64),
+      payload: { note: 'partial' },
+      degradedBy: ['arun_01J0', 'arun_01J1']
+    }
+    expect(agentOutputSchema.parse(output)).toEqual(output)
+  })
+
+  it('rejects a degradedBy list beyond the cap', () => {
+    expect(() =>
+      agentOutputSchema.parse({
+        kind: 'proposal',
+        proposalSchema: 'x/1',
+        proposalHash: 'a'.repeat(64),
+        payload: {},
+        degradedBy: Array.from({ length: 17 }, (_, i) => `arun_${i}`)
+      })
+    ).toThrow()
+  })
+
+  it('accepts a child result output', () => {
+    const output = {
+      kind: 'child_result' as const,
+      resultSchema: 'agent-child-result/1',
+      resultHash: 'c'.repeat(64),
+      payload: { findings: ['a'] }
+    }
+    expect(agentOutputSchema.parse(output)).toEqual(output)
+  })
+
+  it('rejects a child result whose resultHash is not sha256 hex', () => {
+    expect(() =>
+      agentOutputSchema.parse({
+        kind: 'child_result',
+        resultSchema: 'agent-child-result/1',
+        resultHash: 'short',
+        payload: {}
+      })
+    ).toThrow()
+  })
 })
 
 describe('agentRunDtoSchema', () => {
@@ -73,6 +119,65 @@ describe('agentRunDtoSchema', () => {
       finishedAt: null
     }
     expect(agentRunDtoSchema.parse(dto)).toEqual(dto)
+  })
+})
+
+const baseRunDto = {
+  id: newId('agentRun'),
+  definitionId: 'test',
+  definitionVersion: '1.0.0',
+  scope: { kind: 'test', id: 't1' },
+  status: 'running' as const,
+  inputHash: 'a'.repeat(64),
+  output: null,
+  errorCode: null,
+  createdAt: 1,
+  finishedAt: null
+}
+
+describe('agent run hierarchy fields', () => {
+  it('accepts optional parent and depth', () => {
+    const dto = { ...baseRunDto, parentRunId: 'arun_0', depth: 1 }
+    expect(agentRunDtoSchema.parse(dto).depth).toBe(1)
+  })
+
+  it('keeps hierarchy fields optional for existing runs', () => {
+    const dto = { ...baseRunDto, status: 'queued' as const }
+    expect(agentRunDtoSchema.parse(dto).parentRunId).toBeUndefined()
+  })
+
+  it('accepts a null parentRunId for a root run', () => {
+    expect(agentRunDtoSchema.parse({ ...baseRunDto, parentRunId: null }).parentRunId).toBeNull()
+  })
+
+  it('rejects a depth outside the supported range', () => {
+    expect(() => agentRunDtoSchema.parse({ ...baseRunDto, depth: -1 })).toThrow()
+    expect(() => agentRunDtoSchema.parse({ ...baseRunDto, depth: 9 })).toThrow()
+    expect(() => agentRunDtoSchema.parse({ ...baseRunDto, depth: 1.5 })).toThrow()
+  })
+
+  it('rejects a blank parentRunId', () => {
+    expect(() => agentRunDtoSchema.parse({ ...baseRunDto, parentRunId: '' })).toThrow()
+  })
+})
+
+describe('agentChildRunListSchema', () => {
+  it('accepts child runs and rejects extra fields', () => {
+    const parsed = agentChildRunListSchema.parse({
+      items: [{ ...baseRunDto, parentRunId: baseRunDto.id, depth: 1 }]
+    })
+    expect(parsed.items).toHaveLength(1)
+    expect(() => agentChildRunListSchema.parse({ items: [], extra: true })).toThrow()
+  })
+
+  it('rejects more than 100 child runs', () => {
+    const items = Array.from({ length: 101 }, (_, i) => ({
+      ...baseRunDto,
+      id: `arun_${i}`,
+      parentRunId: baseRunDto.id,
+      depth: 1
+    }))
+    expect(() => agentChildRunListSchema.parse({ items })).toThrow()
   })
 })
 
@@ -162,6 +267,16 @@ describe('agent ids', () => {
     const id = newId('agentRun')
     expect(id.startsWith('arun_')).toBe(true)
     expect(isId('agentRun', id)).toBe(true)
+  })
+
+  it('issues child result ids', () => {
+    expect(newId('agentChildResult').startsWith('acrs_')).toBe(true)
+  })
+})
+
+describe('child result payload limit', () => {
+  it('exports the JSON byte limit shared with the dispatch tool', () => {
+    expect(AGENT_CHILD_RESULT_PAYLOAD_LIMIT).toBe(32_768)
   })
 })
 

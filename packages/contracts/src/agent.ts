@@ -54,12 +54,16 @@ export type CreateAgentRunRequest = z.infer<typeof createAgentRunRequestSchema>
 
 const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/)
 
+/** child result payload 的 JSON 字节上限，派发工具与结果接收方共用同一阈值。 */
+export const AGENT_CHILD_RESULT_PAYLOAD_LIMIT = 32_768
+
 export const agentProposalOutputSchema = z
   .object({
     kind: z.literal('proposal'),
     proposalSchema: z.string().min(1).max(128),
     proposalHash: sha256Hex,
-    payload: z.unknown()
+    payload: z.unknown(),
+    degradedBy: z.array(z.string().min(1).max(64)).max(16).optional()
   })
   .strict()
 
@@ -70,13 +74,24 @@ export const agentMessageOutputSchema = z
   })
   .strict()
 
+export const agentChildResultOutputSchema = z
+  .object({
+    kind: z.literal('child_result'),
+    resultSchema: z.string().min(1).max(128),
+    resultHash: sha256Hex,
+    payload: z.unknown()
+  })
+  .strict()
+
 export const agentOutputSchema = z.discriminatedUnion('kind', [
   agentProposalOutputSchema,
-  agentMessageOutputSchema
+  agentMessageOutputSchema,
+  agentChildResultOutputSchema
 ])
 
 export type AgentProposalOutput = z.infer<typeof agentProposalOutputSchema>
 export type AgentMessageOutput = z.infer<typeof agentMessageOutputSchema>
+export type AgentChildResultOutput = z.infer<typeof agentChildResultOutputSchema>
 export type AgentOutput = z.infer<typeof agentOutputSchema>
 
 export const agentRunDtoSchema = z
@@ -90,11 +105,17 @@ export const agentRunDtoSchema = z
     output: agentOutputSchema.nullable(),
     errorCode: z.string().min(1).max(80).nullable(),
     createdAt: z.number().int().nonnegative(),
-    finishedAt: z.number().int().nonnegative().nullable()
+    finishedAt: z.number().int().nonnegative().nullable(),
+    parentRunId: z.string().min(1).max(64).nullable().optional(),
+    depth: z.number().int().min(0).max(8).optional()
   })
   .strict()
 
 export type AgentRunDto = z.infer<typeof agentRunDtoSchema>
+
+export const agentChildRunListSchema = z.object({ items: z.array(agentRunDtoSchema).max(100) }).strict()
+
+export type AgentChildRunList = z.infer<typeof agentChildRunListSchema>
 
 export const AGENT_APPROVAL_STATUSES = ['pending', 'approved', 'denied', 'expired'] as const
 
