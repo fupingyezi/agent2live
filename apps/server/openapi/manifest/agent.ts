@@ -59,6 +59,18 @@ export const agentOperations: OperationSpec[] = [
   },
   {
     group: 'agent',
+    method: 'GET',
+    path: '/api/v1/agent-runs/:id/children',
+    operationId: 'agent.run.children',
+    tag: '智能体',
+    summary: '获取工作流的子 Agent 运行',
+    description:
+      '只返回直接子 run，按创建顺序；父 run 不存在时以 AGENT_RUN_NOT_FOUND 拒绝。子 run 的创建仍只由编排工具触发。',
+    params: runParams,
+    responses: { 200: json('AgentChildRunListResponse') }
+  },
+  {
+    group: 'agent',
     method: 'POST',
     path: '/api/v1/agent-runs/:id/interrupt',
     operationId: 'agent.run.interrupt',

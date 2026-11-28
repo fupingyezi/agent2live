@@ -95,6 +95,8 @@ export interface AgentHarness {
   subscribe(runId: string, afterSeq?: number, signal?: AbortSignal): AsyncIterable<AgentStreamItem>
   /** 仅供 orchestration.dispatch 工具经 ChildRunFactory 调用；HTTP 层不暴露该入口。 */
   createChildRun(input: ChildRunRequest): Promise<{ runId: string }>
+  /** 直接子 run 按创建顺序返回；只读查询，不推进任何编排状态。 */
+  listChildRuns(parentRunId: string): Promise<AgentRunRecord[]>
   close(): Promise<void>
 }
 
@@ -1166,6 +1168,11 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     return deps.runStore.getApproval(approvalId)
   }
 
+  /** 层级查询只看持久化行：活跃子 run 在创建时即落库，与编排态无关。 */
+  function listChildRuns(parentRunId: string): Promise<AgentRunRecord[]> {
+    return deps.runStore.listChildRuns(parentRunId)
+  }
+
   const storeApproval = createStoreApprovalGate({
     runStore: deps.runStore,
     ids: deps.ids,
@@ -1187,6 +1194,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     awaitTerminal,
     subscribe,
     createChildRun,
+    listChildRuns,
     close
   }
 }

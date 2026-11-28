@@ -43,7 +43,10 @@ function approvalIdOf(request: FastifyRequest): string {
   return (request.params as { id: string }).id
 }
 
-/** 只投影对外契约字段；会话、上下文快照与 provider 选择属于运行内部状态。 */
+/**
+ * 只投影对外契约字段；会话、上下文快照与 provider 选择属于运行内部状态。
+ * 层级字段始终下发：根 run 的 parentRunId 为 null、depth 为 0，调用方无需按端点区分。
+ */
 function toRunDto(run: AgentRunRecord): AgentRunDto {
   return {
     id: run.id,
@@ -55,9 +58,14 @@ function toRunDto(run: AgentRunRecord): AgentRunDto {
     output: run.output,
     errorCode: run.errorCode,
     createdAt: run.createdAt,
-    finishedAt: run.finishedAt
+    finishedAt: run.finishedAt,
+    parentRunId: run.parentRunId,
+    depth: run.depth
   }
 }
+
+/** 响应契约把子 run 列表限制在 100 条以内；工作流节点配额远低于此，截断仅作防御。 */
+const CHILD_RUN_LIMIT = 100
 
 /** 审批只投影进度字段；调用记录 id 与 proof 绑定 hash 属于服务端验证材料。 */
 function toApprovalDto(approval: PendingApproval): AgentApprovalDto {
@@ -181,6 +189,15 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     const run = await callHarness(() => deps.harness.getRun(runIdOf(request)))
     if (!run) throw new AppError('AGENT_RUN_NOT_FOUND')
     return toRunDto(run)
+  })
+
+  // 父 run 必须存在才能谈“它的子级”：空列表只表示存在但没有派发过子 Agent。
+  app.get('/api/v1/agent-runs/:id/children', async (request) => {
+    const parentRunId = runIdOf(request)
+    const parent = await callHarness(() => deps.harness.getRun(parentRunId))
+    if (!parent) throw new AppError('AGENT_RUN_NOT_FOUND')
+    const children = await callHarness(() => deps.harness.listChildRuns(parentRunId))
+    return { items: children.slice(0, CHILD_RUN_LIMIT).map(toRunDto) }
   })
 
   app.post('/api/v1/agent-runs/:id/interrupt', async (request, reply) => {

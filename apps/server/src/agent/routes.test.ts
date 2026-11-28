@@ -160,6 +160,27 @@ async function insertWaitingRun(store: AgentStore): Promise<string> {
   return run.id
 }
 
+// 子 run 直接落库：层级查询只读持久化行，不需要可运行的子 definition。
+async function insertChildRun(store: AgentStore, parentRunId: string, depth = 1): Promise<string> {
+  const run = await store.createRun({
+    id: newId('agentRun'),
+    sessionId: newId('agentSession'),
+    parentRunId,
+    parentSessionId: null,
+    depth,
+    definitionId: 'test.child',
+    definitionVersion: '1.0.0',
+    scope: { kind: 'test', id: 'child' },
+    inputHash: 'b'.repeat(64),
+    context: {},
+    baseHashes: {},
+    provider: null,
+    idempotencyKey: newId('agentRun'),
+    createdAt: systemClock.now()
+  })
+  return run.id
+}
+
 // 审批行先入库再经 HTTP 决策：proof 只能由服务端按落库绑定铸造。
 async function seedApproval(
   store: AgentStore,
@@ -371,16 +392,75 @@ describe('agent run routes', () => {
       headers: { authorization: 'Bearer t' }
     })
     expect(response.status).toBe(200)
-    const dto = (await response.json()) as { id: string; definitionId: string; scope: unknown }
+    const dto = (await response.json()) as {
+      id: string
+      definitionId: string
+      scope: unknown
+      parentRunId: string | null
+      depth: number
+    }
     expect(dto.id).toBe(runId)
     expect(dto.definitionId).toBe('test.echo')
     expect(dto.scope).toEqual({ kind: 'test', id: 'key-get' })
+    expect(dto.parentRunId).toBeNull()
+    expect(dto.depth).toBe(0)
 
     const missing = await fetch(`${base}/api/v1/agent-runs/arun_01J00000000000000000000000`, {
       headers: { authorization: 'Bearer t' }
     })
     expect(missing.status).toBe(404)
     expect(missing.headers.get('content-type')).toContain('application/problem+json')
+  })
+
+  it('lists the direct child runs of a run', async () => {
+    const { base, store } = await startApp()
+    const parentRunId = await insertWaitingRun(store)
+
+    const empty = await fetch(`${base}/api/v1/agent-runs/${parentRunId}/children`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(empty.status).toBe(200)
+    expect(await empty.json()).toEqual({ items: [] })
+
+    const childRunId = await insertChildRun(store, parentRunId)
+    const response = await fetch(`${base}/api/v1/agent-runs/${parentRunId}/children`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { items: Array<Record<string, unknown>> }
+    expect(body.items).toHaveLength(1)
+    expect(body.items[0]).toMatchObject({
+      id: childRunId,
+      parentRunId,
+      depth: 1,
+      status: 'queued'
+    })
+    // 子 run 与单 run 端点共用同一投影：会话与 provider 选择不随层级查询外泄。
+    expect(Object.keys(body.items[0]!).sort()).toEqual([
+      'createdAt',
+      'definitionId',
+      'definitionVersion',
+      'depth',
+      'errorCode',
+      'finishedAt',
+      'id',
+      'inputHash',
+      'output',
+      'parentRunId',
+      'scope',
+      'status'
+    ])
+  })
+
+  it('reports children of an unknown run as not found', async () => {
+    const { base } = await startApp()
+    const response = await fetch(`${base}/api/v1/agent-runs/arun_01J00000000000000000000000/children`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(response.status).toBe(404)
+    expect(response.headers.get('content-type')).toContain('application/problem+json')
+    const problem = (await response.json()) as { error: { code: string } }
+    expect(problem.error.code).toBe('AGENT_RUN_NOT_FOUND')
   })
 
   it('maps control calls on unknown runs to AGENT_RUN_NOT_FOUND', async () => {

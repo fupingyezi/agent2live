@@ -388,6 +388,12 @@ export interface AgentRunResponse {
   errorCode: string | null
   createdAt: number
   finishedAt: number | null
+  parentRunId: string | null
+  depth: number
+}
+
+export interface AgentChildRunListResponse {
+  items: AgentRunResponse[]
 }
 
 export interface AgentRunStartResult {
@@ -586,6 +592,7 @@ export const responseTypeNames = [
   'CharacterBackupDto',
   'CharacterBackupListResponse',
   'AgentRunResponse',
+  'AgentChildRunListResponse',
   'AgentRunStartResult',
   'AgentRuntimeCapabilitiesResponse',
   'AgentApprovalResponse',

@@ -12578,6 +12578,140 @@
         }
       }
     },
+    "/api/v1/agent-runs/{id}/children": {
+      "get": {
+        "operationId": "agent.run.children",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "获取工作流的子 Agent 运行",
+        "description": "只返回直接子 run，按创建顺序；父 run 不存在时以 AGENT_RUN_NOT_FOUND 拒绝。子 run 的创建仍只由编排工具触发。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^arun_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AgentChildRunListResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentChildRunListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent-runs/{id}/interrupt": {
       "post": {
         "operationId": "agent.run.interrupt",
@@ -15755,6 +15889,13 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "parentRunId": {
+            "type": "string",
+            "nullable": true
+          },
+          "depth": {
+            "type": "number"
           }
         },
         "required": [
@@ -15767,7 +15908,24 @@
           "output",
           "errorCode",
           "createdAt",
-          "finishedAt"
+          "finishedAt",
+          "parentRunId",
+          "depth"
+        ],
+        "additionalProperties": false
+      },
+      "AgentChildRunListResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentRunResponse"
+            }
+          }
+        },
+        "required": [
+          "items"
         ],
         "additionalProperties": false
       },
@@ -16526,6 +16684,7 @@
           "CharacterBackupDto",
           "CharacterBackupListResponse",
           "AgentRunResponse",
+          "AgentChildRunListResponse",
           "AgentRunStartResult",
           "AgentRuntimeCapabilitiesResponse",
           "AgentApprovalResponse",
