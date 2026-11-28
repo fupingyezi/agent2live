@@ -82,4 +82,42 @@ describe('chunk emitter', () => {
     expect(durable[0]!.seq).toBe(8)
     expect(durable[0]!.eventHash).toBe(chainEventHash('f'.repeat(64), draftOf(durable[0]!)))
   })
+
+  it('serializes concurrent durable emits so seq and hashes chain in order', async () => {
+    const { emitter, durable } = harness()
+    const first = emitter.emit({ kind: 'tool.call.started', callId: 'c1' })
+    const second = emitter.emit({ kind: 'tool.result', callId: 'c1', result: { ok: true } })
+    await Promise.all([first, second])
+    expect(durable.map((event) => event.seq)).toEqual([1, 2])
+    expect(durable[1]!.eventHash).toBe(chainEventHash(durable[0]!.eventHash, draftOf(durable[1]!)))
+  })
+
+  it('keeps the durable queue alive after a failed append', async () => {
+    const durable: PersistedAgentEvent[] = []
+    let counter = 0
+    let failNext = true
+    const emitter = createChunkEmitter({
+      runId: 'arun_1',
+      parentRunId: null,
+      clock: { now: () => 1000 },
+      ids: { next: () => `aevt_${++counter}` },
+      sink: {
+        appendDurable: async (event) => {
+          if (failNext) {
+            failNext = false
+            throw new Error('append failed')
+          }
+          durable.push(event)
+        },
+        appendLive: () => undefined,
+        publishStatus: () => undefined
+      }
+    })
+    const failed = emitter.emit({ kind: 'tool.call.started', callId: 'c1' })
+    const next = emitter.emit({ kind: 'tool.call.completed', callId: 'c1' })
+    await expect(failed).rejects.toThrow('append failed')
+    await next
+    expect(durable.map((event) => event.seq)).toEqual([1])
+    expect(emitter.state().lastSeq).toBe(1)
+  })
 })

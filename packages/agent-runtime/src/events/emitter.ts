@@ -29,6 +29,27 @@ export function createChunkEmitter(input: {
 }): ChunkEmitter {
   let lastSeq = input.start?.lastSeq ?? 0
   let lastHash = input.start?.lastHash ?? null
+  // seq 与 hash 只能在追加完成后推进，并发 emit 必须排队执行，否则会读到同一份快照并分叉链。
+  let durableTail: Promise<void> = Promise.resolve()
+
+  async function appendDurable(body: AgentChunkBody): Promise<void> {
+    const seq = lastSeq + 1
+    const draft: EnvelopeDraft = {
+      schemaVersion: 'agent-chunk/1',
+      eventId: input.ids.next('agentEvent'),
+      runId: input.runId,
+      parentRunId: input.parentRunId,
+      seq,
+      emittedAt: input.clock.now(),
+      kind: body.kind,
+      payload: body
+    }
+    const eventHash = chainEventHash(lastHash, draft)
+    await input.sink.appendDurable({ ...draft, eventHash })
+    lastSeq = seq
+    lastHash = eventHash
+  }
+
   return {
     async emit(body) {
       if (!isDurableChunk(body.kind)) {
@@ -40,21 +61,13 @@ export function createChunkEmitter(input: {
         })
         return
       }
-      const seq = lastSeq + 1
-      const draft: EnvelopeDraft = {
-        schemaVersion: 'agent-chunk/1',
-        eventId: input.ids.next('agentEvent'),
-        runId: input.runId,
-        parentRunId: input.parentRunId,
-        seq,
-        emittedAt: input.clock.now(),
-        kind: body.kind,
-        payload: body
-      }
-      const eventHash = chainEventHash(lastHash, draft)
-      await input.sink.appendDurable({ ...draft, eventHash })
-      lastSeq = seq
-      lastHash = eventHash
+      const durable = durableTail.then(() => appendDurable(body))
+      // 队列吞掉失败，让后续事件继续排队；错误仍通过返回值抛给调用方。
+      durableTail = durable.then(
+        () => undefined,
+        () => undefined
+      )
+      return durable
     },
     state() {
       return { lastSeq, lastHash }
