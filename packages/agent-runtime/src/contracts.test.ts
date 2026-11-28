@@ -6,6 +6,7 @@ import {
   isDurableChunk,
   serializableMessages,
   validateAgentDefinition,
+  type AgentChunkBody,
   type AgentDefinition,
   type AgentRunRecord,
   type NewAgentRunRecord
@@ -258,6 +259,23 @@ describe('durable chunk classification', () => {
     expect(isDurableChunk('assistant.message')).toBe(true)
     expect(isDurableChunk('child.result')).toBe(true)
     expect(isDurableChunk('skill.loaded')).toBe(true)
+  })
+
+  it('treats context.compacted as durable and keeps its replay payload', () => {
+    const chunk: AgentChunkBody = {
+      kind: 'context.compacted',
+      fromSeq: 3,
+      toSeq: 9,
+      replacedToolResults: 2,
+      replacedCallIds: ['call_1', 'call_2']
+    }
+    expect(isDurableChunk(chunk.kind)).toBe(true)
+    if (chunk.kind === 'context.compacted') {
+      expect(chunk.fromSeq).toBe(3)
+      expect(chunk.toSeq).toBe(9)
+      expect(chunk.replacedToolResults).toBe(2)
+      expect(chunk.replacedCallIds).toEqual(['call_1', 'call_2'])
+    }
   })
 })
 

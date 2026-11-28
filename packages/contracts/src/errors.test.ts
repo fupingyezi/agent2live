@@ -202,6 +202,43 @@ describe('error registry', () => {
     })
   })
 
+  it('registers session, lease and causation errors', () => {
+    expect(getErrorDefinition('AGENT_SESSION_NOT_FOUND')).toMatchObject({
+      httpStatus: 404,
+      category: 'not_found',
+      retryable: false,
+      severity: 'warning',
+      userAction: 'none'
+    })
+    expect(getErrorDefinition('AGENT_LEASE_LOST')).toMatchObject({
+      httpStatus: 409,
+      category: 'conflict',
+      retryable: false,
+      severity: 'error',
+      userAction: 'retry'
+    })
+    expect(getErrorDefinition('AGENT_CAUSE_NOT_TERMINAL')).toMatchObject({
+      httpStatus: 409,
+      category: 'conflict',
+      retryable: false,
+      severity: 'warning',
+      userAction: 'choose_other'
+    })
+  })
+
+  it('scopes session, lease and causation details', () => {
+    const lease = buildProblem({
+      ...base,
+      code: 'AGENT_LEASE_LOST',
+      details: { runId: 'arun_01H' }
+    })
+    expect(lease.status).toBe(409)
+    expect(lease.error.details).toEqual({ runId: 'arun_01H' })
+    expect(() =>
+      buildProblem({ ...base, code: 'AGENT_CAUSE_NOT_TERMINAL', details: { prompt: 'leak' } })
+    ).toThrow(/details/i)
+  })
+
   it('requires explicit confirmation before a billable provider probe', () => {
     expect(getErrorDefinition('PROVIDER_BILLABLE_CONFIRMATION_REQUIRED')).toMatchObject({
       httpStatus: 422,

@@ -107,7 +107,11 @@ export const agentRunDtoSchema = z
     createdAt: z.number().int().nonnegative(),
     finishedAt: z.number().int().nonnegative().nullable(),
     parentRunId: z.string().min(1).max(64).nullable().optional(),
-    depth: z.number().int().min(0).max(8).optional()
+    depth: z.number().int().min(0).max(8).optional(),
+    /** 运行所属会话；旧数据或未归入会话时为省略。 */
+    sessionId: z.string().min(1).max(64).optional(),
+    /** 触发该运行的因果前置 run；根运行或无需因果时为省略或 null。 */
+    causedByRunId: z.string().min(1).max(64).nullable().optional()
   })
   .strict()
 
@@ -121,6 +125,19 @@ export const agentChildRunListSchema = z
   .strict()
 
 export type AgentChildRunList = z.infer<typeof agentChildRunListSchema>
+
+/** 会话 DTO 单次返回的 run 上限；会话历史过长时由读取方按窗口截断。 */
+export const AGENT_SESSION_RUN_LIMIT = 100
+
+export const agentSessionDtoSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    createdAt: z.number().int().nonnegative(),
+    runs: z.array(agentRunDtoSchema).max(AGENT_SESSION_RUN_LIMIT)
+  })
+  .strict()
+
+export type AgentSessionDto = z.infer<typeof agentSessionDtoSchema>
 
 export const AGENT_APPROVAL_STATUSES = ['pending', 'approved', 'denied', 'expired'] as const
 

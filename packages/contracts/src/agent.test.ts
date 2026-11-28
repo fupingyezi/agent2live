@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AGENT_CHILD_RESULT_PAYLOAD_LIMIT,
+  AGENT_SESSION_RUN_LIMIT,
   agentApprovalDecisionSchema,
   agentApprovalDtoSchema,
   agentAskUserAnswerSchema,
@@ -8,6 +9,7 @@ import {
   agentEventDtoSchema,
   agentOutputSchema,
   agentRunDtoSchema,
+  agentSessionDtoSchema,
   createAgentRunRequestSchema,
   isTerminalRunStatus
 } from './agent'
@@ -158,6 +160,78 @@ describe('agent run hierarchy fields', () => {
 
   it('rejects a blank parentRunId', () => {
     expect(() => agentRunDtoSchema.parse({ ...baseRunDto, parentRunId: '' })).toThrow()
+  })
+})
+
+describe('agent run session and causation fields', () => {
+  it('keeps session and causation fields optional for existing runs', () => {
+    const parsed = agentRunDtoSchema.parse(baseRunDto)
+    expect(parsed.sessionId).toBeUndefined()
+    expect(parsed.causedByRunId).toBeUndefined()
+  })
+
+  it('accepts a session id and a causal predecessor', () => {
+    const parsed = agentRunDtoSchema.parse({
+      ...baseRunDto,
+      sessionId: 'ases_01J',
+      causedByRunId: 'arun_01H'
+    })
+    expect(parsed.sessionId).toBe('ases_01J')
+    expect(parsed.causedByRunId).toBe('arun_01H')
+  })
+
+  it('accepts a null causedByRunId when there is no causal predecessor', () => {
+    expect(agentRunDtoSchema.parse({ ...baseRunDto, causedByRunId: null }).causedByRunId).toBeNull()
+  })
+
+  it('rejects blank session and causation ids', () => {
+    expect(() => agentRunDtoSchema.parse({ ...baseRunDto, sessionId: '' })).toThrow()
+    expect(() => agentRunDtoSchema.parse({ ...baseRunDto, causedByRunId: '' })).toThrow()
+  })
+})
+
+describe('agentSessionDtoSchema', () => {
+  it('round-trips a session with its runs', () => {
+    const dto = {
+      id: 'ases_01J',
+      createdAt: 5,
+      runs: [{ ...baseRunDto, sessionId: 'ases_01J' }]
+    }
+    expect(agentSessionDtoSchema.parse(dto)).toEqual(dto)
+  })
+
+  it('accepts the maximum number of runs', () => {
+    const runs = Array.from({ length: AGENT_SESSION_RUN_LIMIT }, (_, i) => ({
+      ...baseRunDto,
+      id: `arun_${i}`
+    }))
+    expect(agentSessionDtoSchema.parse({ id: 'ases_01J', createdAt: 1, runs }).runs).toHaveLength(
+      AGENT_SESSION_RUN_LIMIT
+    )
+  })
+
+  it('rejects more runs than the session cap', () => {
+    const runs = Array.from({ length: AGENT_SESSION_RUN_LIMIT + 1 }, (_, i) => ({
+      ...baseRunDto,
+      id: `arun_${i}`
+    }))
+    expect(() => agentSessionDtoSchema.parse({ id: 'ases_01J', createdAt: 1, runs })).toThrow()
+  })
+
+  it('rejects unknown session fields', () => {
+    expect(() =>
+      agentSessionDtoSchema.parse({ id: 'ases_01J', createdAt: 1, runs: [], extra: true })
+    ).toThrow()
+  })
+
+  it('rejects a run with unknown fields inside the session', () => {
+    expect(() =>
+      agentSessionDtoSchema.parse({
+        id: 'ases_01J',
+        createdAt: 1,
+        runs: [{ ...baseRunDto, protocolVersion: 2 }]
+      })
+    ).toThrow()
   })
 })
 

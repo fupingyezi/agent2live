@@ -105,6 +105,14 @@ export type AgentChunkBody =
   | { kind: 'usage'; usage: AgentUsage }
   | { kind: 'context.truncated'; sections: ContextTruncation[] }
   | {
+      kind: 'context.compacted'
+      fromSeq: number
+      toSeq: number
+      replacedToolResults: number
+      // 被折叠的工具结果 callId：重放按 id 定向替换，不依赖区间内的位置猜内容。
+      replacedCallIds: string[]
+    }
+  | {
       kind: 'skill.loaded'
       skills: Array<{ id: string; version: string; hash: string; status: LoadedSkill['status'] }>
       // detail 只携带定位信息（如两侧 hash），用于从事件核对漂移原因。
@@ -149,6 +157,7 @@ const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
   checkpoint: true,
   usage: true,
   'context.truncated': true,
+  'context.compacted': true,
   'skill.loaded': true,
   error: true
 }

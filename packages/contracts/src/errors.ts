@@ -1136,6 +1136,47 @@ export const ERROR_REGISTRY = {
     '运行已结束',
     '该 Agent run 已到终态，不能再接收输入'
   ),
+  AGENT_SESSION_NOT_FOUND: def(
+    'AGENT_SESSION_NOT_FOUND',
+    404,
+    'not_found',
+    false,
+    'warning',
+    'errors.agentSessionNotFound',
+    'none',
+    '智能体会话不存在',
+    '指定的 Agent 会话不存在或未落库',
+    z.object({ sessionId: z.string().max(64).optional() }).strict()
+  ),
+  AGENT_LEASE_LOST: def(
+    'AGENT_LEASE_LOST',
+    409,
+    'conflict',
+    false,
+    'error',
+    'errors.agentLeaseLost',
+    'retry',
+    '运行租约已失效',
+    '执行者已失去该 run 的租约，运行结果未知',
+    z.object({ runId: z.string().max(64).optional() }).strict()
+  ),
+  AGENT_CAUSE_NOT_TERMINAL: def(
+    'AGENT_CAUSE_NOT_TERMINAL',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentCauseNotTerminal',
+    'choose_other',
+    '因果 run 尚未结束',
+    '因果前置 run 必须已到终态才能建立该关联',
+    z
+      .object({
+        causedByRunId: z.string().max(64).optional(),
+        status: z.string().max(32).optional()
+      })
+      .strict()
+  ),
   AGENT_RUN_CANCELLED: def(
     'AGENT_RUN_CANCELLED',
     409,
