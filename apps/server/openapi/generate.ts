@@ -5,7 +5,7 @@ import { buildResponseSchemas, zodSchemaToJsonSchema } from './schema-registry'
 
 export const OPENAPI_TITLE = 'agent2live Local API'
 
-const COMMON_ERROR_STATUSES = [400, 401, 404, 409, 422, 429, 500, 503] as const
+const COMMON_ERROR_STATUSES = [400, 401, 403, 404, 409, 422, 429, 500, 503] as const
 
 const TAGS = [
   ['系统', '服务健康状态'],

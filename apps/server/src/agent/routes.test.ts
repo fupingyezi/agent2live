@@ -96,7 +96,7 @@ async function startApp(
   options: {
     wrapHarness?: (harness: AgentHarness) => AgentHarness
   } = {}
-): Promise<{ base: string; store: AgentStore; harness: AgentHarness }> {
+): Promise<{ base: string; store: AgentStore; harness: AgentHarness; db: Database.Database }> {
   const dir = mkdtempSync(join(tmpdir(), 'agent-routes-'))
   const db = openDatabase(join(dir, 'app.sqlite'))
   migrate(db, migrations)
@@ -110,7 +110,12 @@ async function startApp(
   await app.listen({ host: '127.0.0.1', port: 0 })
   const address = app.server.address()
   if (!address || typeof address === 'string') throw new Error('no port')
-  return { base: `http://127.0.0.1:${address.port}`, store: runtime.store, harness: runtime.harness }
+  return {
+    base: `http://127.0.0.1:${address.port}`,
+    store: runtime.store,
+    harness: runtime.harness,
+    db
+  }
 }
 
 // 直接写入等待态运行：没有 loop 推进它，SSE 订阅只能由客户端断开或信号中止来结束。
@@ -528,6 +533,47 @@ describe('agent approval routes', () => {
       status: 'minted',
       consumedAt: null
     })
+
+    // 已决审批的 GET 必须反映结束时间，并走时间戳序列化分支。
+    const fetched = await fetch(`${base}/api/v1/agent-approvals/${approvalId}`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(fetched.status).toBe(200)
+    const dto = (await fetched.json()) as { status: string; resolvedAt: string | null }
+    expect(dto.status).toBe('approved')
+    expect(dto.resolvedAt).toEqual(expect.any(String))
+  })
+
+  it('refuses to decide an already-resolved approval and mints no second proof', async () => {
+    const { base, store, db } = await startApp()
+    const { approvalId } = await seedApproval(store)
+    const first = await fetch(`${base}/api/v1/agent-approvals/${approvalId}/decide`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({ decision: 'approved' })
+    })
+    expect(first.status).toBe(200)
+    const { proofId } = (await first.json()) as { proofId: string }
+    const resolved = await store.getApproval(approvalId)
+
+    const again = await fetch(`${base}/api/v1/agent-approvals/${approvalId}/decide`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({ decision: 'approved' })
+    })
+    expect(again.status).toBe(404)
+    const problem = (await again.json()) as { error: { code: string } }
+    expect(problem.error.code).toBe('AGENT_APPROVAL_NOT_FOUND')
+
+    expect(await store.getApproval(approvalId)).toMatchObject({
+      status: 'approved',
+      resolvedAt: resolved!.resolvedAt
+    })
+    const proofs = db
+      .prepare('select count(*) as count from agent_approval_proofs where approval_id = ?')
+      .get(approvalId) as { count: number }
+    expect(proofs.count).toBe(1)
+    expect(await store.findApprovalProof(proofId)).toMatchObject({ status: 'minted' })
   })
 
   it('rejects extra hash or proof fields in the decision body', async () => {
@@ -587,6 +633,13 @@ describe('agent approval routes', () => {
     expect(deniedResponse.status).toBe(200)
     expect(await deniedResponse.json()).toEqual({ proofId: null })
     expect(await store.getApproval(denied.approvalId)).toMatchObject({ status: 'denied' })
+    const deniedDto = (await (
+      await fetch(`${base}/api/v1/agent-approvals/${denied.approvalId}`, {
+        headers: { authorization: 'Bearer t' }
+      })
+    ).json()) as { status: string; resolvedAt: string | null }
+    expect(deniedDto.status).toBe('denied')
+    expect(deniedDto.resolvedAt).toEqual(expect.any(String))
 
     const plain = await seedApproval(store, { requiresProof: false })
     const plainResponse = await fetch(`${base}/api/v1/agent-approvals/${plain.approvalId}/decide`, {

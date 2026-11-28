@@ -158,6 +158,22 @@ describe('openapi document', () => {
     await expect(validateOpenApi(doc)).resolves.toBeUndefined()
   })
 
+  it('documents 403 permission failures as ProblemDetails for every operation', () => {
+    const doc = buildOpenApiDocument() as any
+    for (const operations of Object.values(doc.paths as Record<string, Record<string, unknown>>)) {
+      for (const operation of Object.values(operations)) {
+        const problem = (operation as { responses: Record<string, any> }).responses['403']
+        expect(problem.description).toBe('Problem details')
+        expect(problem.content['application/problem+json'].schema).toEqual({
+          $ref: '#/components/schemas/ProblemDetails'
+        })
+        expect(problem.content['application/json']).toBeUndefined()
+      }
+    }
+    const decide = doc.paths['/api/v1/agent-approvals/{id}/decide'].post
+    expect(decide.responses['403'].content['application/problem+json']).toBeDefined()
+  })
+
   it('matches the real Fastify route set', async () => {
     const routes = await collectRegisteredRoutes()
     expect(() => assertManifestCoverage(manifest, routes)).not.toThrow()
