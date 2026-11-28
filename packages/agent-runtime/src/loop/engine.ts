@@ -1,0 +1,378 @@
+import { hashCanonical, type AgentOutput, type AgentProposalOutput } from '@agent2live/contracts'
+import {
+  AgentRuntimeError,
+  serializableMessages,
+  type AgentDefinition,
+  type AgentMessage,
+  type AgentProviderGateway,
+  type AgentUsage,
+  type Clock,
+  type MediaResolver,
+  type ProviderToolCall
+} from '../contracts'
+import type { ChunkEmitter } from '../events/emitter'
+import { toolSpecOf } from '../tools/definition'
+import type { ToolRegistry } from '../tools/registry'
+
+export interface StepInbox {
+  claim(): { steers: string[]; injected: string[] }
+}
+
+/** 预算计数由循环显式推进；check 只读取当前计数，重复判定不会改变结果。 */
+export interface RunBudget {
+  advanceStep(): void
+  advanceToolCall(): void
+  chargeUsage(usage: AgentUsage | null): void
+  check(): string | null
+  snapshot(): { steps: number; toolCalls: number; inputTokens: number; outputTokens: number; costUsd: number }
+}
+
+export function createRunBudget(limits: AgentDefinition['limits'], clock: Clock): RunBudget {
+  let steps = 0
+  let toolCalls = 0
+  let inputTokens = 0
+  let outputTokens = 0
+  let costUsd = 0
+  const startedAt = clock.now()
+  return {
+    advanceStep() {
+      steps += 1
+    },
+    advanceToolCall() {
+      toolCalls += 1
+    },
+    chargeUsage(usage) {
+      if (!usage) return
+      inputTokens += usage.inputTokens ?? 0
+      outputTokens += usage.outputTokens ?? 0
+      costUsd += usage.costUsd ?? 0
+    },
+    check() {
+      if (clock.now() - startedAt > limits.maxWallTimeMs) return 'AGENT_BUDGET_EXHAUSTED'
+      if (steps >= limits.maxSteps) return 'AGENT_BUDGET_EXHAUSTED'
+      if (toolCalls > limits.maxToolCalls) return 'AGENT_BUDGET_EXHAUSTED'
+      if (limits.costBudget) {
+        const used = limits.costBudget.meter === 'usd' ? costUsd : inputTokens + outputTokens
+        if (used > limits.costBudget.limit) return 'AGENT_BUDGET_EXHAUSTED'
+      }
+      return null
+    },
+    snapshot() {
+      return { steps, toolCalls, inputTokens, outputTokens, costUsd }
+    }
+  }
+}
+
+export type LoopOutcome =
+  | { status: 'completed'; output: AgentOutput | null }
+  | { status: 'failed'; code: string }
+  | { status: 'unknown_outcome'; code: string }
+  | { status: 'cancelled' }
+
+export interface LoopInput {
+  runId: string
+  definition: AgentDefinition
+  snapshot: unknown
+  registry: ToolRegistry
+  gateway: AgentProviderGateway
+  provider: { connectionId: string; modelId: string } | null
+  emitter: ChunkEmitter
+  inbox: StepInbox
+  clock: Clock
+  media: MediaResolver
+  budget: RunBudget
+  signal: AbortSignal
+  assemble: (input: {
+    definition: AgentDefinition
+    snapshot: unknown
+    steers: readonly string[]
+    injected: readonly string[]
+    history: AgentMessage[]
+  }) => Promise<{ messages: AgentMessage[]; contextHash: string; estimatedTokens: number }>
+}
+
+function toolResultMessage(call: ProviderToolCall, result: unknown): AgentMessage {
+  return {
+    role: 'tool',
+    toolCallId: call.id,
+    text: JSON.stringify(result)
+  }
+}
+
+function cancelled(signal: AbortSignal): boolean {
+  return signal.aborted
+}
+
+function resolveVersion(input: LoopInput, toolId: string): string {
+  return input.registry.resolve(toolId)?.version ?? '1.0.0'
+}
+
+function parseFinalOutput(
+  definition: AgentDefinition,
+  text: string
+): { ok: true; output: AgentProposalOutput | null } | { ok: false; code: string } {
+  const trimmed = text.trim()
+  if (trimmed.length === 0) return { ok: true, output: null }
+  let value: unknown
+  try {
+    value = JSON.parse(trimmed)
+  } catch {
+    return { ok: false, code: 'AGENT_OUTPUT_SCHEMA_INVALID' }
+  }
+  const validated = definition.outputSchema.safeParse(value)
+  if (!validated.success) return { ok: false, code: 'AGENT_OUTPUT_SCHEMA_INVALID' }
+  const payload = validated.data
+  return {
+    ok: true,
+    output: {
+      kind: 'proposal',
+      proposalSchema: definition.proposalSchema,
+      proposalHash: hashCanonical(payload),
+      payload
+    }
+  }
+}
+
+/** 工作流按声明顺序串行执行，前一步失败立即终止；最终输出只由最后一步工具结果产生。 */
+async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
+  const steps = input.definition.toolWorkflow ?? []
+  let lastOutput: unknown = null
+  for (const step of steps) {
+    if (cancelled(input.signal)) return { status: 'cancelled' }
+    input.budget.advanceStep()
+    input.budget.advanceToolCall()
+    const budgetCode = input.budget.check()
+    if (budgetCode) return { status: 'failed', code: budgetCode }
+    const call: ProviderToolCall = {
+      id: `wf_${input.budget.snapshot().toolCalls}`,
+      name: step.toolId,
+      argumentsJson: JSON.stringify(step.input)
+    }
+    await input.emitter.emit({ kind: 'tool.call.requested', call })
+    const prepared = input.registry.prepare({
+      toolId: step.toolId,
+      version: resolveVersion(input, step.toolId),
+      argumentsJson: call.argumentsJson,
+      allowedTools: input.definition.allowedTools
+    })
+    if (!prepared.ok) {
+      await input.emitter.emit({
+        kind: 'tool.result',
+        callId: call.id,
+        result: { ok: false, code: prepared.code, detail: prepared.detail ?? null }
+      })
+      await input.emitter.emit({ kind: 'error', code: prepared.code, retryable: false })
+      return { status: 'failed', code: prepared.code }
+    }
+    await input.emitter.emit({
+      kind: 'tool.call.prepared',
+      callId: call.id,
+      inputHash: prepared.call.inputHash,
+      schemaHash: prepared.call.schemaHash
+    })
+    await input.emitter.emit({ kind: 'tool.call.started', callId: call.id })
+    const outcome = await input.registry.executePrepared(prepared.call, {
+      runId: input.runId,
+      callId: call.id,
+      signal: input.signal,
+      clock: input.clock,
+      budget: { remainingContextTokens: input.definition.limits.contextBudgetTokens ?? 32_000 }
+    })
+    await input.emitter.emit({ kind: 'tool.call.completed', callId: call.id })
+    await input.emitter.emit({
+      kind: 'tool.result',
+      callId: call.id,
+      result: outcome.ok
+        ? { ok: true, output: outcome.output }
+        : { ok: false, code: outcome.code, detail: outcome.detail ?? null }
+    })
+    if (!outcome.ok) {
+      await input.emitter.emit({ kind: 'error', code: outcome.code, retryable: false })
+      return outcome.unknownOutcome
+        ? { status: 'unknown_outcome', code: outcome.code }
+        : { status: 'failed', code: outcome.code }
+    }
+    lastOutput = outcome.output
+  }
+  const validated = input.definition.outputSchema.safeParse(lastOutput)
+  if (!validated.success) {
+    await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_SCHEMA_INVALID', retryable: false })
+    return { status: 'failed', code: 'AGENT_OUTPUT_SCHEMA_INVALID' }
+  }
+  const payload = validated.data
+  const output: AgentOutput = {
+    kind: 'proposal',
+    proposalSchema: input.definition.proposalSchema,
+    proposalHash: hashCanonical(payload),
+    payload
+  }
+  await input.emitter.emit({
+    kind: 'proposal',
+    proposalSchema: output.proposalSchema,
+    proposalHash: output.proposalHash,
+    payload
+  })
+  return { status: 'completed', output }
+}
+
+/** model 模式每轮重新装配上下文并调用模型，直到模型给出无工具调用的结构化输出。 */
+export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
+  if (cancelled(input.signal)) return { status: 'cancelled' }
+  if (input.definition.executionMode === 'tool_workflow') {
+    return runToolWorkflow(input)
+  }
+  if (!input.provider) return { status: 'failed', code: 'AGENT_PROVIDER_REQUIRED' }
+
+  const history: AgentMessage[] = []
+  while (true) {
+    if (cancelled(input.signal)) return { status: 'cancelled' }
+    input.budget.advanceStep()
+    const budgetCode = input.budget.check()
+    if (budgetCode) return { status: 'failed', code: budgetCode }
+
+    const stepInput = input.inbox.claim()
+    await input.emitter.emit({ kind: 'status', phase: 'thinking' })
+    const assembled = await input.assemble({
+      definition: input.definition,
+      snapshot: input.snapshot,
+      steers: stepInput.steers,
+      injected: stepInput.injected,
+      history
+    })
+
+    const toolSpecs = input.registry.listFor(input.definition.allowedTools).map(toolSpecOf)
+    const toolSchemaHash = hashCanonical(toolSpecs)
+    const request = {
+      connectionId: input.provider.connectionId,
+      modelId: input.provider.modelId,
+      maxTokens: 12_000,
+      responseFormat: 'json' as const
+    }
+    const requestHash = hashCanonical({
+      ...request,
+      messages: serializableMessages(assembled.messages),
+      toolSchemaHash
+    })
+    const userMessage = assembled.messages.find((message) => message.role === 'user')
+    await input.emitter.emit({
+      kind: 'user.message',
+      message: {
+        text: userMessage?.text ?? '',
+        images: (userMessage?.images ?? []).map((image) => ({
+          assetId: image.assetId,
+          mimeType: image.mimeType,
+          hash: image.hash
+        }))
+      },
+      source: stepInput.steers.length > 0 || stepInput.injected.length > 0 ? 'steer' : 'input',
+      contextHash: assembled.contextHash
+    })
+
+    let response
+    try {
+      response = await input.gateway.chat({
+        runId: input.runId,
+        stepIndex: input.budget.snapshot().steps,
+        connectionId: input.provider.connectionId,
+        modelId: input.provider.modelId,
+        messages: assembled.messages,
+        tools: toolSpecs,
+        maxTokens: 12_000,
+        responseFormat: 'json',
+        signal: input.signal
+      })
+    } catch (error) {
+      if (cancelled(input.signal)) return { status: 'cancelled' }
+      const code = error instanceof AgentRuntimeError ? error.code : 'AGENT_PROVIDER_FAILED'
+      return { status: 'failed', code }
+    }
+    input.budget.chargeUsage(response.usage)
+    await input.emitter.emit({
+      kind: 'usage',
+      usage: response.usage ?? { inputTokens: null, outputTokens: null, costUsd: null }
+    })
+    await input.emitter.emit({
+      kind: 'assistant.message',
+      text: response.text,
+      toolCalls: response.toolCalls,
+      requestHash,
+      toolSchemaHash,
+      request
+    })
+    if (response.text.length > 0) {
+      await input.emitter.emit({ kind: 'message.delta', text: response.text })
+    }
+
+    if (response.toolCalls.length > 0) {
+      const assistant: AgentMessage = {
+        role: 'assistant',
+        text: response.text,
+        toolCalls: response.toolCalls
+      }
+      history.push(assistant)
+      for (const call of response.toolCalls) {
+        if (cancelled(input.signal)) return { status: 'cancelled' }
+        input.budget.advanceToolCall()
+        const budgetAfterCall = input.budget.check()
+        if (budgetAfterCall) return { status: 'failed', code: budgetAfterCall }
+        await input.emitter.emit({ kind: 'tool.call.requested', call })
+        const prepared = input.registry.prepare({
+          toolId: call.name,
+          version: resolveVersion(input, call.name),
+          argumentsJson: call.argumentsJson,
+          allowedTools: input.definition.allowedTools
+        })
+        if (!prepared.ok) {
+          const denial = { ok: false, code: prepared.code, detail: prepared.detail ?? null }
+          await input.emitter.emit({ kind: 'tool.result', callId: call.id, result: denial })
+          history.push(toolResultMessage(call, denial))
+          continue
+        }
+        await input.emitter.emit({
+          kind: 'tool.call.prepared',
+          callId: call.id,
+          inputHash: prepared.call.inputHash,
+          schemaHash: prepared.call.schemaHash
+        })
+        const remainingContextTokens = Math.max(
+          0,
+          (input.definition.limits.contextBudgetTokens ?? 32_000) - assembled.estimatedTokens
+        )
+        await input.emitter.emit({ kind: 'tool.call.started', callId: call.id })
+        const outcome = await input.registry.executePrepared(prepared.call, {
+          runId: input.runId,
+          callId: call.id,
+          signal: input.signal,
+          clock: input.clock,
+          budget: { remainingContextTokens }
+        })
+        await input.emitter.emit({ kind: 'tool.call.completed', callId: call.id })
+        const resultPayload = outcome.ok
+          ? { ok: true, output: outcome.output }
+          : { ok: false, code: outcome.code, detail: outcome.detail ?? null }
+        await input.emitter.emit({ kind: 'tool.result', callId: call.id, result: resultPayload })
+        history.push(toolResultMessage(call, resultPayload))
+        if (!outcome.ok && outcome.unknownOutcome) {
+          await input.emitter.emit({ kind: 'error', code: outcome.code, retryable: false })
+          return { status: 'unknown_outcome', code: outcome.code }
+        }
+      }
+      continue
+    }
+
+    const parsed = parseFinalOutput(input.definition, response.text)
+    if (!parsed.ok) {
+      await input.emitter.emit({ kind: 'error', code: parsed.code, retryable: false })
+      return { status: 'failed', code: parsed.code }
+    }
+    if (parsed.output !== null) {
+      await input.emitter.emit({
+        kind: 'proposal',
+        proposalSchema: parsed.output.proposalSchema,
+        proposalHash: parsed.output.proposalHash,
+        payload: parsed.output.payload
+      })
+    }
+    return { status: 'completed', output: parsed.output }
+  }
+}

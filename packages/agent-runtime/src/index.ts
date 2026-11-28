@@ -20,3 +20,6 @@ export type {
   ToolSpecification
 } from './tools/definition'
 export type { PreparedToolCall } from './tools/registry'
+
+/** 单 Agent 循环与执行预算。 */
+export * from './loop/engine'
