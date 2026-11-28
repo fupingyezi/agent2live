@@ -1,5 +1,6 @@
 import { hashCanonical } from '@agent2live/contracts'
 import {
+  AgentRuntimeError,
   isDurableChunk,
   type AgentChunkBody,
   type Clock,
@@ -9,6 +10,26 @@ import {
 } from '../contracts'
 
 export type EnvelopeDraft = Omit<PersistedAgentEvent, 'eventHash'>
+
+/**
+ * 持久事件按 JSON 往返后的形态入链：Date、Buffer 等值与自身 JSON 形态的规范 hash 不同，
+ * 先归一化才能让存储行重新复算出同一条链。
+ */
+function persistedBody(body: AgentChunkBody): AgentChunkBody {
+  let serialized: string | undefined
+  try {
+    serialized = JSON.stringify(body)
+  } catch {
+    serialized = undefined
+  }
+  if (serialized === undefined) {
+    throw new AgentRuntimeError('SYS_INTERNAL', {
+      reason: 'CHUNK_NOT_SERIALIZABLE',
+      kind: body.kind
+    })
+  }
+  return JSON.parse(serialized) as AgentChunkBody
+}
 
 export function chainEventHash(prevHash: string | null, draft: EnvelopeDraft): string {
   return hashCanonical({ prev: prevHash, ...draft })
@@ -33,6 +54,7 @@ export function createChunkEmitter(input: {
   let durableTail: Promise<void> = Promise.resolve()
 
   async function appendDurable(body: AgentChunkBody): Promise<void> {
+    const persisted = persistedBody(body)
     const seq = lastSeq + 1
     const draft: EnvelopeDraft = {
       schemaVersion: 'agent-chunk/1',
@@ -41,8 +63,8 @@ export function createChunkEmitter(input: {
       parentRunId: input.parentRunId,
       seq,
       emittedAt: input.clock.now(),
-      kind: body.kind,
-      payload: body
+      kind: persisted.kind,
+      payload: persisted
     }
     const eventHash = chainEventHash(lastHash, draft)
     await input.sink.appendDurable({ ...draft, eventHash })

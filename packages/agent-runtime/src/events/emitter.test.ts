@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { chainEventHash, createChunkEmitter, type EnvelopeDraft } from './emitter'
+import { verifyEventChain } from '../replay/rebuild'
 import type { LiveAgentEvent, PersistedAgentEvent } from '../contracts'
 
 function harness(start?: { lastSeq: number; lastHash: string | null }) {
@@ -74,6 +75,37 @@ describe('chunk emitter', () => {
     expect(durable.map((event) => event.seq)).toEqual([1])
     expect(durable[0]!.eventId).toBe('aevt_1')
     expect(emitter.state().lastSeq).toBe(1)
+  })
+
+  it('hashes durable payloads in their persisted JSON form', async () => {
+    const { emitter, durable } = harness()
+    const at = new Date('2026-11-28T00:00:00.000Z')
+    const bytes = Buffer.from([1, 2, 3])
+    await emitter.emit({ kind: 'tool.call.started', callId: 'c1' })
+    await emitter.emit({ kind: 'tool.result', callId: 'c1', result: { at, bytes } })
+    const stored = durable[1]!
+    expect(stored.payload).toEqual({
+      kind: 'tool.result',
+      callId: 'c1',
+      result: {
+        at: '2026-11-28T00:00:00.000Z',
+        bytes: { type: 'Buffer', data: [1, 2, 3] }
+      }
+    })
+    expect(stored.eventHash).toBe(chainEventHash(durable[0]!.eventHash, draftOf(stored)))
+    expect(verifyEventChain(durable)).toEqual({ ok: true })
+  })
+
+  it('rejects durable bodies that cannot round-trip through JSON', async () => {
+    const { emitter, durable } = harness()
+    const cyclic: Record<string, unknown> = {}
+    cyclic.self = cyclic
+    await expect(emitter.emit({ kind: 'tool.result', callId: 'c1', result: cyclic })).rejects.toMatchObject({
+      code: 'SYS_INTERNAL',
+      details: { reason: 'CHUNK_NOT_SERIALIZABLE', kind: 'tool.result' }
+    })
+    expect(durable).toEqual([])
+    expect(emitter.state()).toEqual({ lastSeq: 0, lastHash: null })
   })
 
   it('resumes from a supplied checkpoint state', async () => {
