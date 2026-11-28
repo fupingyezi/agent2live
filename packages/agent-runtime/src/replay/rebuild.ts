@@ -7,6 +7,7 @@ import {
   type PersistedAgentEvent,
   type ProviderToolCall
 } from '../contracts'
+import { chainEventHash } from '../events/emitter'
 
 // 媒体类型白名单与 AgentImagePart 的联合类型重复；联合类型在运行时不可枚举，校验集中在此。
 const IMAGE_MIME_TYPES: readonly AgentImagePart['mimeType'][] = ['image/png', 'image/jpeg', 'image/webp']
@@ -51,6 +52,24 @@ function orderedEvents(events: PersistedAgentEvent[]): PersistedAgentEvent[] {
     previous = event.seq
   }
   return events
+}
+
+/**
+ * seq 与链式 hash 共同保证事件流不可裁剪：seq 必须从 1 连续递增，每条 hash 必须等于前一条 hash
+ * 与自身信封的复算值。删除、重排或改写任一事件都会留下缺口或不符的 hash；返回首个可疑事件的
+ * seq。空流来自尚未产生事件的新 run，视为通过。
+ */
+export function verifyEventChain(events: PersistedAgentEvent[]): { ok: true } | { ok: false; seq: number } {
+  let previousSeq = 0
+  let previousHash: string | null = null
+  for (const event of events) {
+    if (event.seq !== previousSeq + 1) return { ok: false, seq: event.seq }
+    const { eventHash, ...draft } = event
+    if (chainEventHash(previousHash, draft) !== eventHash) return { ok: false, seq: event.seq }
+    previousSeq = event.seq
+    previousHash = eventHash
+  }
+  return { ok: true }
 }
 
 function isImageMimeType(value: string): value is AgentImagePart['mimeType'] {

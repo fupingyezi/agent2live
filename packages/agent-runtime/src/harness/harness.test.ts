@@ -19,6 +19,7 @@ import {
   type ProviderChatInput,
   type ToolCallRecord
 } from '../contracts'
+import { chainEventHash, type EnvelopeDraft } from '../events/emitter'
 import { defineTool } from '../tools/definition'
 
 const definition: AgentDefinition = {
@@ -493,6 +494,46 @@ function runRecord(overrides: Partial<AgentRunRecord> = {}): AgentRunRecord {
     createdAt: 0,
     finishedAt: null,
     ...overrides
+  }
+}
+
+type EventBody = Pick<PersistedAgentEvent, 'kind' | 'payload'>
+
+/** 按真实链式规则写入 durable 事件：seq 从 1 递增，每条 hash 覆盖前一条 hash 与自身信封。 */
+async function appendChainedEvents(
+  store: AgentRunStore,
+  runId: string,
+  bodies: EventBody[]
+): Promise<PersistedAgentEvent[]> {
+  const appended: PersistedAgentEvent[] = []
+  let previousHash: string | null = null
+  for (const [index, body] of bodies.entries()) {
+    const draft: EnvelopeDraft = {
+      schemaVersion: 'agent-chunk/1',
+      eventId: `evt_${index + 1}`,
+      runId,
+      parentRunId: null,
+      seq: index + 1,
+      emittedAt: 1000,
+      kind: body.kind,
+      payload: body.payload
+    }
+    const eventHash = chainEventHash(previousHash, draft)
+    const event = { ...draft, eventHash }
+    await store.appendEvent(event)
+    appended.push(event)
+    previousHash = eventHash
+  }
+  return appended
+}
+
+/** 重封整条链：模拟内容自洽的改写，验证链之外的请求承诺仍能独立拒绝恢复。 */
+function sealEventChain(events: PersistedAgentEvent[]): void {
+  let previousHash: string | null = null
+  for (const event of events) {
+    const { eventHash: _ignored, ...draft } = event
+    event.eventHash = chainEventHash(previousHash, draft)
+    previousHash = event.eventHash
   }
 }
 
@@ -1256,12 +1297,12 @@ describe('run streaming and resume verification', () => {
   })
 })
 
-describe('resume message history', () => {
+describe('resume durable history verification', () => {
   function historyEvents(
     imageHash: string,
     mimeType: AgentImagePart['mimeType'] = 'image/png',
     systemHash = hashCanonical('sys')
-  ) {
+  ): EventBody[] {
     const contextHash = 'a'.repeat(64)
     const toolSchemaHash = hashCanonical([])
     const request = {
@@ -1285,7 +1326,6 @@ describe('resume message history', () => {
     })
     return [
       {
-        seq: 1,
         kind: 'user.message' as const,
         payload: {
           kind: 'user.message',
@@ -1298,7 +1338,6 @@ describe('resume message history', () => {
         }
       },
       {
-        seq: 2,
         kind: 'assistant.message' as const,
         payload: {
           kind: 'assistant.message',
@@ -1310,7 +1349,6 @@ describe('resume message history', () => {
         }
       },
       {
-        seq: 3,
         kind: 'tool.result' as const,
         payload: { kind: 'tool.result', callId: 'c1', result: { value: 1 } }
       }
@@ -1324,19 +1362,7 @@ describe('resume message history', () => {
     mimeType: AgentImagePart['mimeType'] = 'image/png',
     systemHash = hashCanonical('sys')
   ): Promise<void> {
-    for (const event of historyEvents(imageHash, mimeType, systemHash)) {
-      await store.appendEvent({
-        schemaVersion: 'agent-chunk/1',
-        eventId: `evt_${event.seq}`,
-        runId,
-        parentRunId: null,
-        seq: event.seq,
-        emittedAt: 1000,
-        eventHash: hashCanonical({ seq: event.seq, kind: event.kind, payload: event.payload }),
-        kind: event.kind,
-        payload: event.payload
-      })
-    }
+    await appendChainedEvents(store, runId, historyEvents(imageHash, mimeType, systemHash))
   }
 
   it('continues a resumed run from the rebuilt durable history', async () => {
@@ -1465,13 +1491,116 @@ describe('resume message history', () => {
     })
     runs.set(run.id, run)
     await appendHistory(store, run.id, hashCanonical('ast_1'))
-    const userEvent = (events.get(run.id) ?? []).find((event) => event.kind === 'user.message')
-    ;(userEvent?.payload as { message: { text: string } }).message.text = 'tampered'
+    const durable = events.get(run.id) ?? []
+    const userEvent = durable.find((event) => event.kind === 'user.message')!
+    ;(userEvent.payload as { message: { text: string } }).message.text = 'tampered'
+    sealEventChain(durable)
 
     await harness.resume(run.id)
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('failed')
     expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
     expect(calls).toHaveLength(0)
+  })
+
+  it('rejects resume when a durable event hash breaks the chain', async () => {
+    const calls: ProviderChatInput[] = []
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, runs, store, events } = harnessWith({ providerGateways: gateway })
+    const run = runRecord({
+      id: 'arun_chain_hash',
+      status: 'running',
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    await appendHistory(store, run.id, hashCanonical('ast_1'))
+    const assistant = (events.get(run.id) ?? []).find((event) => event.kind === 'assistant.message')!
+    assistant.eventHash = 'f'.repeat(64)
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
+    expect(calls).toHaveLength(0)
+    const error = (events.get(run.id) ?? []).find((event) => event.kind === 'error')
+    expect(error?.payload).toEqual({
+      kind: 'error',
+      code: 'AGENT_REPLAY_INVALID',
+      retryable: false,
+      details: { seq: 2 }
+    })
+    expect(error?.seq).toBe(4)
+  })
+
+  it('rejects resume when a middle event is missing from the chain', async () => {
+    const calls: ProviderChatInput[] = []
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, runs, store, events } = harnessWith({ providerGateways: gateway })
+    const run = runRecord({
+      id: 'arun_chain_gap',
+      status: 'running',
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    await appendHistory(store, run.id, hashCanonical('ast_1'))
+    ;(events.get(run.id) ?? []).splice(1, 1)
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
+    expect(calls).toHaveLength(0)
+    const error = (events.get(run.id) ?? []).find((event) => event.kind === 'error')
+    expect(error?.payload).toEqual({
+      kind: 'error',
+      code: 'AGENT_REPLAY_INVALID',
+      retryable: false,
+      details: { seq: 3 }
+    })
+  })
+
+  it('rejects resume of a tool workflow run whose chain is broken', async () => {
+    const { harness, runs, store, events } = harnessWith()
+    const run = runRecord({
+      id: 'arun_chain_workflow',
+      status: 'running',
+      definitionId: 'test.workflow',
+      provider: null
+    })
+    runs.set(run.id, run)
+    await appendChainedEvents(store, run.id, [
+      {
+        kind: 'tool.call.requested',
+        payload: {
+          kind: 'tool.call.requested',
+          call: { id: 'wf_1', name: 'test.workflow.step', argumentsJson: '{}' }
+        }
+      },
+      { kind: 'tool.result', payload: { kind: 'tool.result', callId: 'wf_1', result: { ok: true } } }
+    ])
+    const first = (events.get(run.id) ?? [])[0]!
+    first.eventHash = 'f'.repeat(64)
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
+    const error = (events.get(run.id) ?? []).find((event) => event.kind === 'error')
+    expect(error?.payload).toEqual({
+      kind: 'error',
+      code: 'AGENT_REPLAY_INVALID',
+      retryable: false,
+      details: { seq: 1 }
+    })
   })
 })

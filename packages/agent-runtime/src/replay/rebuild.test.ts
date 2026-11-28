@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { hashCanonical } from '@agent2live/contracts'
 import { serializableMessages, type PersistedAgentEvent } from '../contracts'
-import { rebuildHistory, verifyReplay, verifySystemHash } from './rebuild'
+import { chainEventHash, type EnvelopeDraft } from '../events/emitter'
+import { rebuildHistory, verifyEventChain, verifyReplay, verifySystemHash } from './rebuild'
 
 function replayError(run: () => unknown): unknown {
   try {
@@ -288,5 +289,75 @@ describe('verifySystemHash', () => {
 
   it('accepts streams without assistant requests', () => {
     expect(verifySystemHash([] as never, 'sys')).toBe(true)
+  })
+})
+
+describe('verifyEventChain', () => {
+  const bodies: Array<Pick<PersistedAgentEvent, 'kind' | 'payload'>> = [
+    {
+      kind: 'user.message',
+      payload: {
+        kind: 'user.message',
+        message: { text: 'hi', images: [] },
+        source: 'input',
+        contextHash: 'a'.repeat(64)
+      }
+    },
+    {
+      kind: 'assistant.message',
+      payload: { kind: 'assistant.message', text: 'ok', toolCalls: [] }
+    },
+    {
+      kind: 'tool.result',
+      payload: { kind: 'tool.result', callId: 'c1', result: { value: 1 } }
+    }
+  ]
+
+  function chained(): PersistedAgentEvent[] {
+    let previousHash: string | null = null
+    return bodies.map((body, index) => {
+      const draft: EnvelopeDraft = {
+        schemaVersion: 'agent-chunk/1',
+        eventId: `aevt_chain_${index + 1}`,
+        runId: 'arun_chain',
+        parentRunId: null,
+        seq: index + 1,
+        emittedAt: 1000 + index,
+        kind: body.kind,
+        payload: body.payload
+      }
+      const eventHash = chainEventHash(previousHash, draft)
+      previousHash = eventHash
+      return { ...draft, eventHash }
+    })
+  }
+
+  it('accepts a complete chain and an empty stream', () => {
+    expect(verifyEventChain(chained())).toEqual({ ok: true })
+    expect(verifyEventChain([])).toEqual({ ok: true })
+  })
+
+  it('rejects a rewritten event hash', () => {
+    const events = chained()
+    events[1] = { ...events[1]!, eventHash: 'f'.repeat(64) }
+    expect(verifyEventChain(events)).toEqual({ ok: false, seq: 2 })
+  })
+
+  it('rejects a stream whose first seq is not 1', () => {
+    expect(verifyEventChain(chained().slice(1))).toEqual({ ok: false, seq: 2 })
+  })
+
+  it('rejects a stream with a removed middle event', () => {
+    const events = chained()
+    expect(verifyEventChain([events[0]!, events[2]!])).toEqual({ ok: false, seq: 3 })
+  })
+
+  it('rejects a rewritten payload whose hash was not recomputed', () => {
+    const events = chained()
+    events[2] = {
+      ...events[2]!,
+      payload: { kind: 'tool.result', callId: 'c1', result: { value: 2 } }
+    }
+    expect(verifyEventChain(events)).toEqual({ ok: false, seq: 3 })
   })
 })

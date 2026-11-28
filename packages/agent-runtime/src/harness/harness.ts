@@ -33,7 +33,7 @@ import type { ApprovalGate } from '../interaction/approval'
 import { createRunInbox, type RunInbox } from '../interaction/inbox'
 import { createRunBudget, runLoop, type LoopOutcome } from '../loop/engine'
 import { createDefaultPolicyEngine } from '../policy/engine'
-import { rebuildHistory, verifyReplay, verifySystemHash } from '../replay/rebuild'
+import { rebuildHistory, verifyEventChain, verifyReplay, verifySystemHash } from '../replay/rebuild'
 import type { AgentToolGateway } from '../tools/definition'
 import { createToolRegistry } from '../tools/registry'
 
@@ -554,6 +554,23 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         start
       })
       emitters.set(run.id, emitter)
+      // 两种执行模式都先校验事件链：seq 缺口或 hash 不符说明记录被删除或改写，继续运行会把
+      // 篡改后的历史当作事实。首个可疑 seq 随错误事件持久化，便于事后定位。
+      const chain = verifyEventChain(existing)
+      if (!chain.ok) {
+        try {
+          await emitter.emit({
+            kind: 'error',
+            code: 'AGENT_REPLAY_INVALID',
+            retryable: false,
+            details: { seq: chain.seq }
+          })
+        } catch {
+          // 审计事件写入失败不能阻止 run 收敛到失败
+        }
+        await failRun(run.id, 'AGENT_REPLAY_INVALID')
+        return
+      }
       let initialHistory: AgentMessage[] = []
       if (definition.executionMode === 'model') {
         try {
