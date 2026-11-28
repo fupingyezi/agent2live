@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AgentRunStatus } from '@agent2live/contracts'
 import {
+  LEASE_TTL_MS,
   createChunkEmitter,
   verifyEventChain,
   type AgentChunkBody,
@@ -528,7 +529,9 @@ describe('sweepInterruptedRuns with the real store', () => {
     const db = openDatabase(join(dir, 'sweep-held.sqlite'))
     migrate(db, migrations)
     cleanups.push(() => db.close())
-    const store = createAgentStore({ db, clock })
+    let now = 5000
+    const sweepClock = { now: () => now }
+    const store = createAgentStore({ db, clock: sweepClock })
     await store.createRun({
       id: 'arun_held',
       sessionId: 'ases_held',
@@ -556,19 +559,20 @@ describe('sweepInterruptedRuns with the real store', () => {
     const live = await sweepInterruptedRuns({
       store,
       sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
-      clock,
+      clock: sweepClock,
       ids,
       ownerId: 'boot'
     })
     expect(live).toEqual([])
     expect((await store.getRun('arun_held'))?.status).toBe('running')
 
-    // 租约到期后，下一个启动的扫描可以按中断分类收敛该 run。
-    await store.renewLease('arun_held', 'other-worker', 4000)
+    // 时间推进过 TTL 后租约过期：原持有者不能靠续约复活，下一轮扫描可收敛该 run。
+    now = 20_000
+    expect(await store.renewLease('arun_held', 'other-worker', 30_000)).toBe(false)
     const expired = await sweepInterruptedRuns({
       store,
       sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
-      clock,
+      clock: sweepClock,
       ids,
       ownerId: 'boot'
     })
@@ -708,5 +712,94 @@ describe('createAgentRuntime sweep wiring', () => {
       }
     })
     expect(verifyEventChain(events)).toEqual({ ok: true })
+  })
+
+  it('reaches leases that were still live during the startup sweep', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(0)
+    try {
+      const dir = mkdtempSync(join(tmpdir(), 'agent-sweep-periodic-'))
+      const db = openDatabase(join(dir, 'sweep-periodic.sqlite'))
+      migrate(db, migrations)
+      cleanups.push(() => db.close())
+      let generated = 0
+      const sandbox: SandboxBackend = {
+        async availability() {
+          return {
+            available: false,
+            backend: 'unavailable',
+            profileVersion: 'test/1',
+            reason: 'test host'
+          }
+        },
+        async run() {
+          return {
+            ok: false,
+            code: 'SANDBOX_UNAVAILABLE',
+            detail: 'test host',
+            durationMs: 0,
+            exitCode: null,
+            signal: null
+          }
+        }
+      }
+      const bundle = createAgentRuntime({
+        db,
+        dataDir: dir,
+        services: {
+          providerRegistry: {} as unknown as ProviderRegistry,
+          providerConnections: {} as unknown as ProviderConnectionService,
+          providerInvocations: {} as unknown as ProviderInvocationService,
+          assets: {} as unknown as AssetService
+        },
+        clock: { now: () => Date.now() },
+        sandbox,
+        ids: { next: () => `aevt_periodic_${++generated}` }
+      })
+      await bundle.store.createRun({
+        id: 'arun_periodic',
+        sessionId: 'ases_periodic',
+        parentRunId: null,
+        parentSessionId: null,
+        depth: 0,
+        definitionId: 'prompt.reverse',
+        definitionVersion: '1.0.0',
+        scope: { kind: 'artProject', id: 'artp_1' },
+        inputHash: 'a'.repeat(64),
+        context: {},
+        baseHashes: {},
+        provider: null,
+        idempotencyKey: 'sweep-periodic',
+        createdAt: 1000
+      })
+      await bundle.store.updateRun('arun_periodic', { status: 'running' })
+      const emitter = createChunkEmitter({
+        runId: 'arun_periodic',
+        parentRunId: null,
+        clock: { now: () => Date.now() },
+        ids,
+        sink: bundle.store
+      })
+      await emitter.emit({
+        kind: 'tool.call.requested',
+        call: { id: 'c1', name: 'unregistered.tool', argumentsJson: '{}' }
+      })
+      await emitter.emit({ kind: 'tool.call.started', callId: 'c1' })
+      // 崩溃进程的租约在启动扫描时仍然存活，因此启动扫描必须跳过它。
+      await bundle.store.acquireLease('arun_periodic', 'crashed-worker', 30_000)
+      await bundle.sweep()
+      expect((await bundle.store.getRun('arun_periodic'))?.status).toBe('running')
+
+      const stop = bundle.startLeaseSweep()
+      expect(vi.getTimerCount()).toBe(1)
+      // 过 TTL 后租约过期，周期扫描接管收敛。
+      await vi.advanceTimersByTimeAsync(LEASE_TTL_MS)
+      await vi.advanceTimersByTimeAsync(0)
+      expect((await bundle.store.getRun('arun_periodic'))?.status).toBe('unknown_outcome')
+      stop()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

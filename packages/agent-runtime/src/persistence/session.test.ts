@@ -76,7 +76,7 @@ function memoryStore() {
     },
     async renewLease(id, ownerId, expiresAt) {
       const current = leases.get(id)
-      if (!current || current.owner !== ownerId) return false
+      if (!current || current.owner !== ownerId || current.expiresAt <= 1000) return false
       leases.set(id, { owner: ownerId, expiresAt })
       return true
     },

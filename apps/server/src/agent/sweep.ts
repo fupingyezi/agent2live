@@ -46,20 +46,21 @@ export interface SweepInput {
 
 /**
  * 其它 worker 持有的未过期租约表示该 run 仍有人在推进，扫描不能按旧事件收敛它。
- * 无租约的行没有可信任的持有者，与过期租约一样视为可处理。
+ * 无租约的行没有可信任的持有者，与过期租约一样视为可处理；
+ * 到期判断与存储的获取条件保持一致：expires_at <= now 即视为过期。
  */
 function leaseBlocksSweep(run: AgentRunRecord, now: number, ownerId: string | undefined): boolean {
   const owner = run.leaseOwner ?? null
   const expiresAt = run.leaseExpiresAt ?? null
   if (owner === null || expiresAt === null) return false
-  if (expiresAt < now) return false
+  if (expiresAt <= now) return false
   return ownerId === undefined || owner !== ownerId
 }
 
 /** 过期只影响审计与扫描归属，中断分类仍由事件流决定。 */
 function leaseExpiredAt(run: AgentRunRecord, now: number): boolean {
   const expiresAt = run.leaseExpiresAt ?? null
-  return expiresAt !== null && expiresAt < now
+  return expiresAt !== null && expiresAt <= now
 }
 
 /** 收敛目标与审计内容；状态机不允许 unknown_outcome 时改走可落败的 failed。 */
@@ -144,8 +145,7 @@ export async function sweepInterruptedRuns(input: SweepInput): Promise<SweepResu
     const decision = classifyInterruption({
       status: run.status,
       events,
-      sideEffectOf: input.sideEffectOf,
-      ...(expiredLease ? { leaseExpired: true } : {})
+      sideEffectOf: input.sideEffectOf
     })
     if (decision === 'unknown_outcome') {
       await converge(input, run, events, {

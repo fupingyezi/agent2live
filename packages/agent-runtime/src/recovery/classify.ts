@@ -9,11 +9,6 @@ export interface ClassifyInterruptionInput {
   status: AgentRunStatus
   events: PersistedAgentEvent[]
   sideEffectOf: (toolId: string) => ToolSideEffect | null
-  /**
-   * 该 run 的 worker 租约已过期：说明原进程可能在任何位置失联。分类规则仍只看中断点，
-   * 该标记由扫描用于决定是否由本进程处理，并进入审计区分“仍被其它 worker 持有”。
-   */
-  leaseExpired?: boolean
 }
 
 function payloadRecord(event: PersistedAgentEvent): Record<string, unknown> | null {
@@ -67,7 +62,6 @@ function isResumableSideEffect(sideEffect: ToolSideEffect | null): boolean {
  * 按中断位置分类一个非终态运行。等待用户与等待子级是持久状态，重启后保持原样；
  * 审批结果无法从事件流确定，一律视为不可判定。其余状态检查所有已开始但未完成的
  * 工具调用：任一调用有副作用或无法解析工具身份，都按 fail closed 收敛为不可判定。
- * 租约是否过期不改变这张表：过期只说明原持有者失联，中断点仍是唯一可采信的事实。
  */
 export function classifyInterruption(input: ClassifyInterruptionInput): InterruptionDecision {
   const { status } = input

@@ -38,6 +38,8 @@ async function main(): Promise<void> {
   })
   // 监听前完成中断扫描：不可安全恢复的运行必须在服务接受请求前收敛，扫描失败直接终止启动。
   await services.agent.sweep()
+  // 崩溃后租约可能仍显示存活：首次扫描跳过它们，由 TTL 周期的补扫在过期后收敛。
+  const stopLeaseSweep = services.agent.startLeaseSweep()
   const app = buildApp({
     token: config.token,
     dataDir: config.dataDir,
@@ -64,6 +66,7 @@ async function main(): Promise<void> {
     if (closing) return
     closing = true
     removeEndpointFile(endpointFile)
+    stopLeaseSweep()
     await services.jobs.stop()
     // Agent 循环持有存储写入：先中止并等它们退出，再关闭 HTTP 与 SQLite。
     await services.agent.harness.close()

@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
 import { newId, sha256Hex } from '@agent2live/contracts'
 import {
+  LEASE_TTL_MS,
   createAgentHarness,
   createSandboxExecuteTool,
   toolSideEffects,
@@ -41,6 +42,8 @@ export interface AgentRuntimeBundle {
   sandbox: SandboxBackend
   /** 启动扫描：把不可安全恢复的非终态运行收敛为 unknown_outcome。 */
   sweep(): Promise<void>
+  /** 按 TTL 周期重扫过期租约；返回停止函数，调用方在关闭时必须调用。 */
+  startLeaseSweep(): () => void
   /** 按工具 id 查声明的副作用；未注册的 id 返回 null，调用方必须按 fail closed 处理。 */
   sideEffectOf(toolId: string): ToolSideEffect | null
 }
@@ -148,6 +151,26 @@ export function createAgentRuntime(input: {
     sideEffectOf,
     async sweep() {
       await sweepInterruptedRuns({ store, sideEffectOf, clock: input.clock, ids, ownerId })
+    },
+    startLeaseSweep() {
+      let sweeping = false
+      // 周期扫描补齐“崩溃后在 TTL 内重启”的窗口：启动扫不动的活租约到期后由下一 tick 收敛。
+      const timer = setInterval(() => {
+        if (sweeping) return
+        sweeping = true
+        void sweepInterruptedRuns({ store, sideEffectOf, clock: input.clock, ids, ownerId })
+          .catch((error: unknown) => {
+            console.error('agent lease sweep failed', error)
+          })
+          .finally(() => {
+            sweeping = false
+          })
+      }, LEASE_TTL_MS)
+      // 扫描只是兜底维护，不应单独阻止 sidecar 退出。
+      timer.unref()
+      return () => {
+        clearInterval(timer)
+      }
     },
     invocations: {
       lastFor: (runId) => {

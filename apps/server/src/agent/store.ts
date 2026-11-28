@@ -565,11 +565,18 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     return changes === 1
   }
 
-  /** 续约只认 owner：旧持有者在租约转手后无法延长自己的窗口。 */
+  /**
+   * 续约同时认 owner 与到期时间：租约转手后旧持有者不能延长自己的窗口，
+   * 已经过期的持有者也不能“复活”租约，只能重新获取。
+   */
   async function renewLease(id: string, ownerId: string, expiresAt: number): Promise<boolean> {
     const changes = db
-      .prepare('update agent_runs set lease_expires_at = ? where id = ? and lease_owner = ?')
-      .run(expiresAt, id, ownerId).changes
+      .prepare(
+        `update agent_runs
+         set lease_expires_at = ?
+         where id = ? and lease_owner = ? and lease_expires_at > ?`
+      )
+      .run(expiresAt, id, ownerId, clock.now()).changes
     return changes === 1
   }
 

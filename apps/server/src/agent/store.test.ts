@@ -1032,10 +1032,20 @@ describe('worker leases', () => {
       leaseExpiresAt: 9000
     })
 
-    // 过期后原 worker 既不能续约也不能释放新持有者的租约。
+    // 转手后原 worker 既不能续约也不能释放新持有者的租约。
     expect(await store.renewLease('arun_lease', 'worker-a', 15000)).toBe(false)
     await store.releaseLease('arun_lease', 'worker-a')
     expect((await store.getRun('arun_lease'))?.leaseOwner).toBe('worker-b')
+  })
+
+  it('refuses to renew an expired lease even for its owner', async () => {
+    const store = setup()
+    await store.createRun(leasedRun)
+
+    // 到期时间早于存储时钟 5000：租约已过期，原持有者也不能续约复活。
+    expect(await store.acquireLease('arun_lease', 'worker-a', 4000)).toBe(true)
+    expect(await store.renewLease('arun_lease', 'worker-a', 9000)).toBe(false)
+    expect((await store.getRun('arun_lease'))?.leaseExpiresAt).toBe(4000)
   })
 
   it('exposes lease fields to the startup scan and ignores unknown runs', async () => {

@@ -152,9 +152,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   const cancelledParents = new Set<string>()
   // 编排工作流共享的预算账本，键是 Coordinator run；子 run 沿 parentRunId 链继承同一实例。
   const workflowLedgers = new Map<string, BudgetLedger>()
-  // 本实例持有的租约；释放只对集合内的 run 生效，终态与关闭路径因此可以重复调用。
-  const leasedRuns = new Set<string>()
-  // 已判定丢失租约的 run：循环的兜底异常路径不再追加事件，终态已按租约丢失落库。
+  // 本实例持有的租约及代次：只有当代次仍匹配时释放才生效，迟到的旧循环不能清掉新循环的租约。
+  const leasedRuns = new Map<string, number>()
+  let leaseSequence = 0
+  // 已判定丢失租约的 run：循环的兜底异常与结果路径都不再写事件或状态。
   const lostLeases = new Set<string>()
   const timers: HarnessTimers = deps.timers ?? {
     setInterval: (handler, ms) => setInterval(handler, ms),
@@ -460,6 +461,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   }
 
   async function settleOutcome(runId: string, outcome: LoopOutcome): Promise<void> {
+    // 租约已丢失时本进程不再拥有推进权：abort 后的取消结果不能覆盖新持有者或待扫描的 run。
+    if (lostLeases.has(runId)) return
     const current = await deps.runStore.getRun(runId)
     if (!current || isTerminalRunStatus(current.status)) return
     if (outcome.status === 'completed') {
@@ -471,9 +474,14 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
   }
 
-  /** 释放本实例持有的租约；失败不改变已落库的终态，租约到期后仍可被接管。 */
-  async function releaseRunLease(runId: string): Promise<void> {
-    if (!leasedRuns.has(runId)) return
+  /**
+   * 释放本实例持有的租约；失败不改变已落库的终态，租约到期后仍可被接管。
+   * 传入代次时只有当代次仍持有时才释放，迟到的旧循环不会清掉新循环刚取得的租约。
+   */
+  async function releaseRunLease(runId: string, generation?: number): Promise<void> {
+    const current = leasedRuns.get(runId)
+    if (current === undefined) return
+    if (generation !== undefined && current !== generation) return
     leasedRuns.delete(runId)
     try {
       await deps.runStore.releaseLease(runId, deps.ownerId)
@@ -486,6 +494,9 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
    * 租约丢失的落点必须服从状态机：running、waiting_approval 与 waiting_child 可以进入
    * unknown_outcome；waiting_user 只能 failed。两者都带 AGENT_LEASE_LOST，交由其后的
    * 业务重试因果说明为何没有结果。
+   *
+   * 只写状态行、不追加 durable 事件：丢失租约后事件链的写权已不属于本进程，
+   * 继续追加可能与新持有者的事件 seq/hash 链冲突。审计以终态行的错误码为准。
    */
   async function settleLeaseLost(runId: string): Promise<void> {
     const current = await deps.runStore.getRun(runId)
@@ -666,20 +677,16 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     let emitter: ChunkEmitter | null = null
     let heartbeat: unknown = null
     let heartbeatActive = false
-    let resolveLoopFinished: () => void = () => undefined
-    // 心跳在判定租约丢失后要等循环停止写入才能释放租约，由 finally 兑现这个承诺。
-    const loopFinished = new Promise<void>((resolve) => {
-      resolveLoopFinished = resolve
-    })
+    let generation: number | null = null
     function stopHeartbeat(): void {
       if (!heartbeatActive) return
       heartbeatActive = false
       timers.clearInterval(heartbeat)
       heartbeat = null
     }
-    async function heartbeatTick(): Promise<void> {
-      if (!heartbeatActive || controller.signal.aborted || !leasedRuns.has(run.id)) return
-      if (lostLeases.has(run.id)) return
+    async function heartbeatTick(heldGeneration: number): Promise<void> {
+      if (!heartbeatActive || controller.signal.aborted) return
+      if (leasedRuns.get(run.id) !== heldGeneration || lostLeases.has(run.id)) return
       let renewed = false
       try {
         renewed = await deps.runStore.renewLease(run.id, deps.ownerId, deps.clock.now() + LEASE_TTL_MS)
@@ -687,23 +694,49 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         // 续约读不到租约行与续约被拒绝等价：不继续以持有者身份推进。
         renewed = false
       }
-      if (renewed || controller.signal.aborted || !heartbeatActive || !leasedRuns.has(run.id)) return
+      if (
+        renewed ||
+        controller.signal.aborted ||
+        !heartbeatActive ||
+        leasedRuns.get(run.id) !== heldGeneration
+      ) {
+        return
+      }
       lostLeases.add(run.id)
       stopHeartbeat()
       // 先落终态再中止：循环收到的取消/异常不能把租约丢失覆盖成 cancelled/failed。
-      await settleLeaseLost(run.id)
-      controller.abort()
-      await loopFinished
-      await releaseRunLease(run.id)
+      // 收敛失败也必须中止循环；错误只上报，不让丢失持有权的进程继续推进。
+      let settlementError: unknown = null
+      try {
+        await settleLeaseLost(run.id)
+      } catch (error) {
+        settlementError = error
+      } finally {
+        controller.abort()
+      }
+      if (settlementError !== null) {
+        console.error('agent lease loss settlement failed', settlementError)
+      }
     }
     try {
       // 另一个存活 worker 持有租约时不启动循环：本进程既不写事件也不改终态。
-      const acquired = await deps.runStore.acquireLease(run.id, deps.ownerId, deps.clock.now() + LEASE_TTL_MS)
+      // 获取本身失败（存储异常）同样不代表所有权争抢失败：不写终态，只上报并结束本次调度。
+      let acquired = false
+      try {
+        acquired = await deps.runStore.acquireLease(run.id, deps.ownerId, deps.clock.now() + LEASE_TTL_MS)
+      } catch (error) {
+        console.error('agent lease acquire failed', error)
+        return
+      }
       if (!acquired) return
-      leasedRuns.add(run.id)
+      leaseSequence += 1
+      generation = leaseSequence
+      leasedRuns.set(run.id, generation)
       heartbeatActive = true
       heartbeat = timers.setInterval(() => {
-        void heartbeatTick().catch(() => undefined)
+        void heartbeatTick(generation ?? 0).catch((error: unknown) => {
+          console.error('agent lease heartbeat failed', error)
+        })
       }, LEASE_HEARTBEAT_MS)
       const existing = await deps.runStore.readEvents(run.id, 0)
       const last = existing[existing.length - 1]
@@ -923,10 +956,9 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       stopHeartbeat()
       if (controllers.get(run.id) === controller) controllers.delete(run.id)
       if (emitter && emitters.get(run.id) === emitter) emitters.delete(run.id)
-      // 循环已停止写入；先释放租约再通知心跳的等待方，下一持有者不会与旧事件流并行。
-      await releaseRunLease(run.id)
+      // 循环已停止写入；按本次代次释放，迟到的旧循环不会清掉新循环刚取得的租约。
+      if (generation !== null) await releaseRunLease(run.id, generation)
       lostLeases.delete(run.id)
-      resolveLoopFinished()
     }
   }
 
@@ -1642,7 +1674,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     for (const controller of controllers.values()) controller.abort()
     await Promise.allSettled([...loopTasks])
     // 循环在 finally 里释放自己持有的租约；这里兜底处理未进入循环的登记项。
-    await Promise.allSettled([...leasedRuns].map((runId) => releaseRunLease(runId)))
+    await Promise.allSettled([...leasedRuns.keys()].map((runId) => releaseRunLease(runId)))
     activeChildren.clear()
     parentStatusLocks.clear()
     cancelledParents.clear()

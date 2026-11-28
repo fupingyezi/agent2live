@@ -19,6 +19,8 @@ import {
   type ProviderChatInput,
   type ToolCallRecord
 } from '../contracts'
+import type { ApprovalGate } from '../interaction/approval'
+import { defineTool, type AgentToolGateway } from '../tools/definition'
 
 const definition: AgentDefinition = {
   id: 'test.lease',
@@ -40,6 +42,29 @@ const askDefinition: AgentDefinition = {
   ambiguityPolicy: 'ask',
   limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
 }
+
+const approvalDefinition: AgentDefinition = {
+  ...definition,
+  id: 'test.lease.approval',
+  allowedTools: ['test.lease.write'],
+  limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+}
+
+const writeTool = defineTool(
+  {
+    id: 'test.lease.write',
+    version: '1.0.0',
+    description: '写入',
+    inputSchema: z.object({}),
+    outputSchema: z.object({ ok: z.boolean() }),
+    sideEffect: 'workspace-write',
+    approval: 'always',
+    timeoutMs: 1000,
+    maxOutputBytes: 1024,
+    concurrency: 'safe'
+  },
+  async () => ({ ok: true })
+)
 
 const modelInput = {
   definitionId: definition.id,
@@ -78,7 +103,7 @@ function memoryStore(now: () => number) {
     async renewLease(id, ownerId, expiresAt) {
       if (leaseControl.denyRenew) return false
       const current = leases.get(id)
-      if (!current || current.owner !== ownerId) return false
+      if (!current || current.owner !== ownerId || current.expiresAt <= now()) return false
       leases.set(id, { owner: ownerId, expiresAt })
       renewals.push({ owner: ownerId, expiresAt })
       return true
@@ -292,10 +317,34 @@ function askGateway(): AgentProviderGateway {
   }
 }
 
+function approvalGateway(): AgentProviderGateway {
+  return {
+    async chat() {
+      return {
+        text: '',
+        toolCalls: [{ id: 'call_write', name: 'test.lease.write', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      }
+    }
+  }
+}
+
+/** 永不返回的审批门：让 run 稳定停在 waiting_approval，模拟等待人工决定。 */
+function pendingApprovalGate(): ApprovalGate {
+  return {
+    request() {
+      return new Promise<never>(() => undefined)
+    }
+  }
+}
+
 function setup(
   options: {
     definitions?: AgentDefinition[]
     gateway?: (calls: ProviderChatInput[]) => AgentProviderGateway
+    toolGateway?: AgentToolGateway
+    approvalGate?: ApprovalGate
   } = {}
 ) {
   const memory = memoryStore(() => Date.now())
@@ -325,7 +374,8 @@ function setup(
         }
       }
     },
-    toolGateway: { list: () => [] }
+    toolGateway: options.toolGateway ?? { list: () => [] },
+    ...(options.approvalGate ? { approvalGate: options.approvalGate } : {})
   })
   return { harness, calls, ...memory }
 }
@@ -369,6 +419,12 @@ describe('worker lease heartbeat', () => {
     expect(renewals.length).toBeGreaterThanOrEqual(2)
     expect(renewals.every((renewal) => renewal.owner === 'worker-a')).toBe(true)
     expect(leases.size).toBe(0)
+    // 终态后心跳定时器被清理：再推进几个 TTL 也不会有新的续约。
+    const renewalsAtTerminal = renewals.length
+    expect(vi.getTimerCount()).toBe(0)
+    await settle(LEASE_TTL_MS * 3)
+    expect(renewals.length).toBe(renewalsAtTerminal)
+    expect(leases.size).toBe(0)
   })
 
   it('aborts the run as unknown_outcome when renewal is rejected', async () => {
@@ -389,11 +445,14 @@ describe('worker lease heartbeat', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]!.signal.aborted).toBe(true)
     expect(leases.size).toBe(0)
-    // 循环的兜底异常路径不再追加 SYS_INTERNAL：租约丢失后 run 不再写事件。
+    // 丢失写权后不再追加任何 error 事件：租约丢失只落在终态行的错误码上，
+    // 否则本进程的追加可能与新持有者的事件 seq/hash 链冲突。
     const errorCodes = (events.get(run.id) ?? [])
       .filter((event) => event.kind === 'error')
       .map((event) => (event.payload as { code?: string }).code)
     expect(errorCodes).not.toContain('SYS_INTERNAL')
+    expect(errorCodes).not.toContain('AGENT_LEASE_LOST')
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('settles waiting_user as failed because unknown_outcome is unreachable', async () => {
@@ -414,6 +473,62 @@ describe('worker lease heartbeat', () => {
     const settled = await harness.getRun(run.id)
     expect(settled?.status).toBe('failed')
     expect(settled?.errorCode).toBe('AGENT_LEASE_LOST')
+  })
+
+  it('settles lease loss in waiting_approval as unknown_outcome', async () => {
+    const { harness, leaseControl } = setup({
+      definitions: [approvalDefinition],
+      gateway: () => approvalGateway(),
+      toolGateway: { list: () => [writeTool] },
+      approvalGate: pendingApprovalGate()
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: approvalDefinition.id,
+      idempotencyKey: 'lease-waiting-approval'
+    })
+    await waitForStatus(harness, run.id, 'waiting_approval')
+
+    leaseControl.denyRenew = true
+    await settle(LEASE_HEARTBEAT_MS)
+
+    const settled = await harness.getRun(run.id)
+    expect(settled?.status).toBe('unknown_outcome')
+    expect(settled?.errorCode).toBe('AGENT_LEASE_LOST')
+  })
+
+  it('aborts the loop even when settling the lease loss fails', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { harness, calls, store, events, leaseControl } = setup()
+    const run = await harness.createRun({
+      ...modelInput,
+      idempotencyKey: 'lease-settlement-error'
+    })
+    await waitForStatus(harness, run.id, 'running')
+
+    const realGetRun = store.getRun.bind(store)
+    let failReads = false
+    store.getRun = async (id) => {
+      if (failReads) throw new Error('db down')
+      return realGetRun(id)
+    }
+    failReads = true
+    leaseControl.denyRenew = true
+    await settle(LEASE_HEARTBEAT_MS)
+    await settle(0)
+
+    // 结算抛错不影响中止；错误被上报而不是被心跳的 catch 静默吞掉。
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.signal.aborted).toBe(true)
+    expect(errorSpy).toHaveBeenCalledWith('agent lease loss settlement failed', expect.any(Error))
+
+    failReads = false
+    // 结算失败时 run 保持非终态，交给过期后的扫描收敛；本进程不得写取消结果。
+    expect((await harness.getRun(run.id))?.status).toBe('running')
+    const errorCodes = (events.get(run.id) ?? [])
+      .filter((event) => event.kind === 'error')
+      .map((event) => (event.payload as { code?: string }).code)
+    expect(errorCodes).not.toContain('SYS_INTERNAL')
   })
 
   it('releases the lease when the run is cancelled', async () => {
@@ -441,17 +556,18 @@ describe('worker lease heartbeat', () => {
 
 describe('worker lease acquisition', () => {
   it('does not run while another owner holds a live lease, then resumes after release', async () => {
-    const { harness, calls, leases, leaseControl } = setup({
+    const { harness, calls, leases, events, leaseControl } = setup({
       gateway: (calls) => delayedGateway(0, calls)
     })
     leaseControl.denyAcquire = true
     const run = await harness.createRun({ ...modelInput, idempotencyKey: 'lease-held' })
     await settle(LEASE_HEARTBEAT_MS)
 
-    // 另一个 worker 持有租约：本进程既不执行也不写终态。
+    // 另一个 worker 持有租约：本进程既不执行也不写事件或终态。
     expect((await harness.getRun(run.id))?.status).toBe('queued')
     expect(calls).toHaveLength(0)
     expect(leases.has(run.id)).toBe(false)
+    expect(events.get(run.id) ?? []).toEqual([])
 
     leaseControl.denyAcquire = false
     await harness.resume(run.id)
@@ -459,5 +575,24 @@ describe('worker lease acquisition', () => {
     expect((await harness.getRun(run.id))?.status).toBe('completed')
     expect(calls).toHaveLength(1)
     expect(leases.size).toBe(0)
+  })
+
+  it('leaves the run non-terminal when the lease store fails to acquire', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { harness, calls, store, leases, events } = setup({
+      gateway: (calls) => delayedGateway(0, calls)
+    })
+    store.acquireLease = async () => {
+      throw new Error('db down')
+    }
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'lease-acquire-error' })
+    await settle(LEASE_HEARTBEAT_MS)
+
+    // 获取租约的存储异常不等于失去所有权：不写终态、不发事件，只结束本次调度。
+    expect((await harness.getRun(run.id))?.status).toBe('queued')
+    expect(calls).toHaveLength(0)
+    expect(leases.size).toBe(0)
+    expect(events.get(run.id) ?? []).toEqual([])
+    expect(errorSpy).toHaveBeenCalledWith('agent lease acquire failed', expect.any(Error))
   })
 })
