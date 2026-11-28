@@ -115,57 +115,83 @@ export function createToolRegistry(): ToolRegistry {
       const controller = new AbortController()
       const signal = AbortSignal.any([context.signal, controller.signal])
       const toolContext: ToolContext = { ...context, signal }
-      try {
-        for (const hook of hooks) {
-          await hook.onPreExecute?.(
-            { toolId: tool.spec.id, version: tool.spec.version, input: call.parsedInput },
-            toolContext
-          )
-        }
-      } catch {
-        return { ok: false, code: 'TOOL_EXECUTION_BLOCKED' }
-      }
+      const uncertain = tool.spec.sideEffect === 'workspace-write' || tool.spec.sideEffect === 'external'
+      const timeoutOutcome = (): ExecuteOutcome =>
+        uncertain
+          ? { ok: false, code: 'TOOL_TIMEOUT', unknownOutcome: true }
+          : { ok: false, code: 'TOOL_TIMEOUT' }
       let timer: ReturnType<typeof setTimeout> | undefined
       let timedOut = false
-      const timeout = new Promise<never>((_, reject) => {
+      const timeout = new Promise<ExecuteOutcome>((resolve) => {
         timer = setTimeout(() => {
           timedOut = true
           controller.abort(new Error('TOOL_TIMEOUT'))
-          reject(new Error('TOOL_TIMEOUT'))
+          resolve(timeoutOutcome())
         }, tool.spec.timeoutMs)
       })
-      let output: unknown
-      try {
-        output = await Promise.race([tool.execute(call.parsedInput, toolContext), timeout])
-      } catch (error) {
-        if (error instanceof AgentRuntimeError) return { ok: false, code: error.code }
-        if (timedOut) {
-          const uncertain = tool.spec.sideEffect === 'workspace-write' || tool.spec.sideEffect === 'external'
-          return { ok: false, code: 'TOOL_TIMEOUT', ...(uncertain ? { unknownOutcome: true } : {}) }
+      const execution = async (): Promise<ExecuteOutcome> => {
+        try {
+          for (const hook of hooks) {
+            if (timedOut) return timeoutOutcome()
+            await hook.onPreExecute?.(
+              { toolId: tool.spec.id, version: tool.spec.version, input: call.parsedInput },
+              toolContext
+            )
+          }
+        } catch {
+          return { ok: false, code: 'TOOL_EXECUTION_BLOCKED' }
         }
-        return { ok: false, code: 'TOOL_EXECUTION_BLOCKED' }
+        if (timedOut) return timeoutOutcome()
+        let output: unknown
+        try {
+          output = await tool.execute(call.parsedInput, toolContext)
+        } catch (error) {
+          if (timedOut) return timeoutOutcome()
+          if (error instanceof AgentRuntimeError) return { ok: false, code: error.code }
+          return { ok: false, code: 'TOOL_EXECUTION_BLOCKED' }
+        }
+        if (timedOut) return timeoutOutcome()
+        const validatedOutput = tool.spec.outputSchema.safeParse(output)
+        if (!validatedOutput.success) {
+          return {
+            ok: false,
+            code: 'TOOL_OUTPUT_INVALID',
+            detail: validatedOutput.error.message.slice(0, 500)
+          }
+        }
+        let serialized: string | null = null
+        try {
+          const json = JSON.stringify(validatedOutput.data)
+          if (typeof json === 'string') serialized = json
+        } catch {
+          serialized = null
+        }
+        if (serialized === null) {
+          return { ok: false, code: 'TOOL_OUTPUT_INVALID', detail: 'output is not JSON-serializable' }
+        }
+        if (Buffer.byteLength(serialized, 'utf8') > tool.spec.maxOutputBytes) {
+          return { ok: false, code: 'TOOL_OUTPUT_INVALID', detail: 'output exceeds maxOutputBytes' }
+        }
+        try {
+          for (const hook of hooks) {
+            if (timedOut) return timeoutOutcome()
+            await hook.onPostExecute?.(
+              { toolId: tool.spec.id, version: tool.spec.version, output: validatedOutput.data },
+              toolContext
+            )
+          }
+        } catch {
+          return { ok: false, code: 'TOOL_EXECUTION_BLOCKED' }
+        }
+        return { ok: true, output: validatedOutput.data, outputHash: hashCanonical(validatedOutput.data) }
+      }
+      try {
+        return await Promise.race([execution(), timeout])
+      } catch {
+        return timedOut ? timeoutOutcome() : { ok: false, code: 'TOOL_EXECUTION_BLOCKED' }
       } finally {
         if (timer) clearTimeout(timer)
       }
-      const validatedOutput = tool.spec.outputSchema.safeParse(output)
-      if (!validatedOutput.success) {
-        return { ok: false, code: 'TOOL_OUTPUT_INVALID', detail: validatedOutput.error.message.slice(0, 500) }
-      }
-      const serialized = JSON.stringify(validatedOutput.data)
-      if (Buffer.byteLength(serialized, 'utf8') > tool.spec.maxOutputBytes) {
-        return { ok: false, code: 'TOOL_OUTPUT_INVALID', detail: 'output exceeds maxOutputBytes' }
-      }
-      try {
-        for (const hook of hooks) {
-          await hook.onPostExecute?.(
-            { toolId: tool.spec.id, version: tool.spec.version, output: validatedOutput.data },
-            toolContext
-          )
-        }
-      } catch {
-        return { ok: false, code: 'TOOL_EXECUTION_BLOCKED' }
-      }
-      return { ok: true, output: validatedOutput.data, outputHash: hashCanonical(validatedOutput.data) }
     }
   }
 }

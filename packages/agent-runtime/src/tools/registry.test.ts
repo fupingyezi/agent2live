@@ -143,6 +143,37 @@ describe('ToolRegistry', () => {
     expect(outcome).toMatchObject({ ok: false, code: 'TOOL_EXECUTION_BLOCKED' })
   })
 
+  it('applies the timeout to pre-execute hooks', async () => {
+    const gatedExecute = vi.fn(async () => ({}))
+    const gated = defineTool(
+      {
+        id: 'test.hook_hang',
+        version: '1.0.0',
+        description: 'hook hang',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'workspace-write',
+        approval: 'never',
+        timeoutMs: 10,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      gatedExecute
+    )
+    const registry = registryWith(gated)
+    registry.attachHostHooks({
+      onPreExecute: () => new Promise<void>(() => {})
+    })
+    const outcome = await run(registry, {
+      toolId: 'test.hook_hang',
+      version: '1.0.0',
+      argumentsJson: '{}',
+      allowedTools: ['test.hook_hang']
+    })
+    expect(outcome).toMatchObject({ ok: false, code: 'TOOL_TIMEOUT', unknownOutcome: true })
+    expect(gatedExecute).not.toHaveBeenCalled()
+  })
+
   it('preserves AgentRuntimeError codes thrown by tool bodies', async () => {
     const throwing = defineTool(
       {
@@ -225,6 +256,34 @@ describe('ToolRegistry', () => {
       version: '1.0.0',
       argumentsJson: '{}',
       allowedTools: ['test.huge']
+    })
+    expect(outcome).toMatchObject({ ok: false, code: 'TOOL_OUTPUT_INVALID' })
+  })
+
+  it('returns TOOL_OUTPUT_INVALID for outputs that cannot be serialized', async () => {
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    const cyclic = defineTool(
+      {
+        id: 'test.cyclic',
+        version: '1.0.0',
+        description: 'cyclic',
+        inputSchema: z.object({}),
+        outputSchema: z.unknown(),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async () => circular
+    )
+    const registry = registryWith(cyclic)
+    const outcome = await run(registry, {
+      toolId: 'test.cyclic',
+      version: '1.0.0',
+      argumentsJson: '{}',
+      allowedTools: ['test.cyclic']
     })
     expect(outcome).toMatchObject({ ok: false, code: 'TOOL_OUTPUT_INVALID' })
   })
