@@ -148,6 +148,19 @@ describe('runLoop', () => {
     })
   })
 
+  it('marks injected context as the inject message source', async () => {
+    const { gateway } = gatewayOf([
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      inbox: { claim: () => ({ steers: [], injected: ['locked layer A'] }) }
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    const userMessage = durable.find((event) => event.kind === 'user.message')
+    expect(userMessage?.payload).toMatchObject({ source: 'inject' })
+  })
+
   it('executes a tool call then produces the final output', async () => {
     const registry = createToolRegistry()
     registry.register(

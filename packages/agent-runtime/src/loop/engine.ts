@@ -103,6 +103,16 @@ function cancelled(signal: AbortSignal): boolean {
   return signal.aborted
 }
 
+/** 转向优先于补充上下文：同时存在时，用户的最新指示决定本轮消息来源。 */
+function messageSource(input: {
+  steers: readonly string[]
+  injected: readonly string[]
+}): 'input' | 'steer' | 'inject' {
+  if (input.steers.length > 0) return 'steer'
+  if (input.injected.length > 0) return 'inject'
+  return 'input'
+}
+
 function resolveVersion(input: LoopInput, toolId: string): string {
   return input.registry.resolve(toolId)?.version ?? '1.0.0'
 }
@@ -270,7 +280,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
           hash: image.hash
         }))
       },
-      source: stepInput.steers.length > 0 || stepInput.injected.length > 0 ? 'steer' : 'input',
+      source: messageSource(stepInput),
       contextHash: assembled.contextHash
     })
 
