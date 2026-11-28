@@ -36,6 +36,8 @@ async function main(): Promise<void> {
     secrets,
     workerId: 'sidecar'
   })
+  // 监听前完成中断扫描：不可安全恢复的运行必须在服务接受请求前收敛，扫描失败直接终止启动。
+  await services.agent.sweep()
   const app = buildApp({
     token: config.token,
     dataDir: config.dataDir,

@@ -1,5 +1,10 @@
 import type Database from 'better-sqlite3'
-import { isTerminalRunStatus, type AgentOutput, type AgentRunStatus } from '@agent2live/contracts'
+import {
+  AGENT_RUN_STATUSES,
+  isTerminalRunStatus,
+  type AgentOutput,
+  type AgentRunStatus
+} from '@agent2live/contracts'
 import {
   AgentRuntimeError,
   canTransition,
@@ -74,6 +79,11 @@ interface ToolInvocationRow {
 /** 终态调用不再接受状态推进；重复写入保持原行，避免重试覆盖已完成的审计结果。 */
 const TERMINAL_TOOL_STATUSES: readonly ToolCallRecord['status'][] = ['succeeded', 'failed', 'denied']
 
+/** 仍可能推进的 run 状态由状态全集派生，新增状态时扫描范围自动跟随。 */
+const NON_TERMINAL_RUN_STATUSES: readonly AgentRunStatus[] = AGENT_RUN_STATUSES.filter(
+  (status) => !isTerminalRunStatus(status)
+)
+
 /** 单次订阅的投递队列；终态关闭后已排队项仍会送达，随后迭代结束。 */
 interface Subscriber {
   push(item: AgentStreamItem): void
@@ -84,7 +94,10 @@ interface SubscriberQueue extends Subscriber {
   iterator: AsyncGenerator<AgentStreamItem, void, void>
 }
 
-export interface AgentStore extends AgentRunStore, EventSink, AgentEventBus {}
+export interface AgentStore extends AgentRunStore, EventSink, AgentEventBus {
+  /** 启动扫描的输入：所有仍可能推进的 run，按创建时间升序排列。 */
+  listNonTerminalRuns(): Promise<AgentRunRecord[]>
+}
 
 /** JSON 列统一走这里，undefined 落成 null 字面量而不是让 SQLite 收到 undefined。 */
 function toJson(value: unknown): string {
@@ -265,6 +278,19 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       | RunRow
       | undefined
     return row ? toRunRecord(row) : null
+  }
+
+  /** id 作为同刻创建的稳定次序，保证同一批扫描的结果可复现。 */
+  async function listNonTerminalRuns(): Promise<AgentRunRecord[]> {
+    const placeholders = NON_TERMINAL_RUN_STATUSES.map(() => '?').join(', ')
+    const rows = db
+      .prepare(
+        `select * from agent_runs
+         where status in (${placeholders})
+         order by created_at asc, id asc`
+      )
+      .all(...NON_TERMINAL_RUN_STATUSES) as RunRow[]
+    return rows.map(toRunRecord)
   }
 
   async function updateRun(
@@ -487,6 +513,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     createRun,
     getRun,
     findByIdempotencyKey,
+    listNonTerminalRuns,
     updateRun,
     appendEvent: appendDurable,
     appendDurable,

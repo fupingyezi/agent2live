@@ -1,0 +1,326 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { AgentRunStatus } from '@agent2live/contracts'
+import {
+  createChunkEmitter,
+  verifyEventChain,
+  type AgentChunkBody,
+  type AgentRunRecord,
+  type IdGenerator,
+  type PersistedAgentEvent,
+  type ToolSideEffect
+} from '@agent2live/agent-runtime'
+import { openDatabase } from '../db/client'
+import { migrate } from '../db/migrate'
+import type { AssetService } from '../services/assets'
+import type { ProviderConnectionService } from '../services/provider-connections'
+import type { ProviderInvocationService } from '../services/provider-invocations'
+import type { ProviderRegistry } from '../services/provider-registry'
+import { createAgentRuntime } from './adapter'
+import { sweepInterruptedRuns, type SweepStore } from './sweep'
+
+const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
+
+const cleanups: Array<() => void> = []
+
+const clock = { now: () => 5000 }
+
+let eventSeq = 0
+
+const ids: IdGenerator = { next: () => `aevt_${++eventSeq}` }
+
+interface RunPatch {
+  status?: AgentRunStatus
+  errorCode?: string | null
+  finishedAt?: number | null
+}
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+})
+
+function runRecord(id: string, status: AgentRunStatus): AgentRunRecord {
+  return {
+    id,
+    sessionId: 'ases_1',
+    parentRunId: null,
+    definitionId: 'prompt.reverse',
+    definitionVersion: '1.0.0',
+    scope: { kind: 'artProject', id: 'artp_1' },
+    status,
+    inputHash: 'a'.repeat(64),
+    context: {},
+    baseHashes: {},
+    provider: { connectionId: 'conn_1', modelId: 'm' },
+    output: null,
+    errorCode: null,
+    createdAt: 1000,
+    finishedAt: null
+  }
+}
+
+function fakeStore(runs: AgentRunRecord[], events: Map<string, PersistedAgentEvent[]> = new Map()) {
+  const ops: string[] = []
+  const appended: PersistedAgentEvent[] = []
+  const updates: Array<{ id: string; patch: RunPatch }> = []
+  const published: Array<{ runId: string; status: AgentRunStatus }> = []
+  const store: SweepStore = {
+    async listNonTerminalRuns() {
+      return runs
+    },
+    async readEvents(runId, afterSeq) {
+      return (events.get(runId) ?? []).filter((event) => event.seq > afterSeq)
+    },
+    async appendDurable(event) {
+      ops.push('append')
+      appended.push(event)
+      events.set(event.runId, [...(events.get(event.runId) ?? []), event])
+    },
+    async updateRun(id, patch) {
+      ops.push('update')
+      updates.push({ id, patch })
+      const run = runs.find((candidate) => candidate.id === id)
+      if (run && patch.status !== undefined) run.status = patch.status
+    },
+    publishStatus(runId, status) {
+      ops.push('publish')
+      published.push({ runId, status })
+    }
+  }
+  return { store, ops, appended, updates, published }
+}
+
+async function buildEvents(runId: string, bodies: AgentChunkBody[]): Promise<PersistedAgentEvent[]> {
+  const events: PersistedAgentEvent[] = []
+  let generated = 0
+  const emitter = createChunkEmitter({
+    runId,
+    parentRunId: null,
+    clock: { now: () => 2000 },
+    ids: { next: () => `aevt_boot_${++generated}` },
+    sink: {
+      appendDurable: async (event) => {
+        events.push(event)
+      },
+      appendLive: () => undefined,
+      publishStatus: () => undefined
+    }
+  })
+  for (const body of bodies) await emitter.emit(body)
+  return events
+}
+
+function resolver(entries: Record<string, ToolSideEffect>) {
+  return (toolId: string) => entries[toolId] ?? null
+}
+
+describe('sweepInterruptedRuns', () => {
+  it('converges a side-effecting interruption with an audit event before the status change', async () => {
+    const events = await buildEvents('arun_1', [
+      { kind: 'tool.call.requested', call: { id: 'c1', name: 'psd.patch', argumentsJson: '{}' } },
+      { kind: 'tool.call.started', callId: 'c1' }
+    ])
+    const { store, ops, appended, updates, published } = fakeStore(
+      [runRecord('arun_1', 'running')],
+      new Map([['arun_1', events]])
+    )
+
+    const results = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
+      clock,
+      ids
+    })
+
+    expect(results).toEqual([{ runId: 'arun_1', decision: 'unknown_outcome' }])
+    expect(appended).toHaveLength(1)
+    expect(appended[0]).toMatchObject({
+      runId: 'arun_1',
+      seq: 3,
+      kind: 'error',
+      payload: {
+        kind: 'error',
+        code: 'AGENT_RUN_INTERRUPTED',
+        retryable: false,
+        details: { decision: 'unknown_outcome' }
+      }
+    })
+    expect(verifyEventChain([...events, appended[0]!])).toEqual({ ok: true })
+    expect(updates).toEqual([
+      {
+        id: 'arun_1',
+        patch: { status: 'unknown_outcome', errorCode: 'AGENT_RUN_INTERRUPTED', finishedAt: 5000 }
+      }
+    ])
+    expect(published).toEqual([{ runId: 'arun_1', status: 'unknown_outcome' }])
+    expect(ops).toEqual(['append', 'update', 'publish'])
+  })
+
+  it('keeps resumable and waiting runs untouched', async () => {
+    const events = await buildEvents('arun_read', [
+      { kind: 'tool.call.requested', call: { id: 'c1', name: 'docs.read', argumentsJson: '{}' } },
+      { kind: 'tool.call.started', callId: 'c1' }
+    ])
+    const { store, appended, updates, published } = fakeStore(
+      [
+        runRecord('arun_read', 'running'),
+        runRecord('arun_user', 'waiting_user'),
+        runRecord('arun_child', 'waiting_child'),
+        runRecord('arun_queued', 'queued')
+      ],
+      new Map([['arun_read', events]])
+    )
+
+    const results = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: resolver({ 'docs.read': 'read' }),
+      clock,
+      ids
+    })
+
+    expect(results).toEqual([
+      { runId: 'arun_read', decision: 'resume' },
+      { runId: 'arun_user', decision: 'waiting_user' },
+      { runId: 'arun_child', decision: 'waiting_child' },
+      { runId: 'arun_queued', decision: 'resume' }
+    ])
+    expect(appended).toEqual([])
+    expect(updates).toEqual([])
+    expect(published).toEqual([])
+  })
+
+  it('converges waiting_approval without deciding the pending approval', async () => {
+    const { store, appended, updates } = fakeStore([runRecord('arun_appr', 'waiting_approval')])
+
+    const results = await sweepInterruptedRuns({ store, sideEffectOf: () => null, clock, ids })
+
+    expect(results).toEqual([{ runId: 'arun_appr', decision: 'unknown_outcome' }])
+    expect(appended[0]?.payload).toEqual({
+      kind: 'error',
+      code: 'AGENT_RUN_INTERRUPTED',
+      retryable: false,
+      details: { decision: 'unknown_outcome' }
+    })
+    expect(updates).toEqual([
+      {
+        id: 'arun_appr',
+        patch: { status: 'unknown_outcome', errorCode: 'AGENT_RUN_INTERRUPTED', finishedAt: 5000 }
+      }
+    ])
+  })
+
+  it('converges runs with a broken event chain without trusting recorded calls', async () => {
+    const events = await buildEvents('arun_1', [
+      { kind: 'tool.call.requested', call: { id: 'c1', name: 'docs.read', argumentsJson: '{}' } },
+      { kind: 'tool.call.started', callId: 'c1' }
+    ])
+    // 删除首个事件制造 seq 缺口：记录本身指向只读调用，但链不可信时不能据此恢复。
+    const tampered = events.slice(1)
+    const { store, appended, updates } = fakeStore(
+      [runRecord('arun_1', 'running')],
+      new Map([['arun_1', tampered]])
+    )
+
+    const results = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: resolver({ 'docs.read': 'read' }),
+      clock,
+      ids
+    })
+
+    expect(results).toEqual([{ runId: 'arun_1', decision: 'unknown_outcome', reason: 'EVENT_CHAIN_INVALID' }])
+    expect(appended).toHaveLength(1)
+    expect(appended[0]?.seq).toBe(3)
+    expect(appended[0]?.payload).toEqual({
+      kind: 'error',
+      code: 'AGENT_RUN_INTERRUPTED',
+      retryable: false,
+      details: { decision: 'unknown_outcome', reason: 'EVENT_CHAIN_INVALID', seq: 2 }
+    })
+    expect(updates).toHaveLength(1)
+  })
+
+  it('propagates audit write failures before any status change', async () => {
+    const { store, updates, published } = fakeStore([runRecord('arun_appr', 'waiting_approval')])
+    store.appendDurable = async () => {
+      throw new Error('disk full')
+    }
+
+    await expect(sweepInterruptedRuns({ store, sideEffectOf: () => null, clock, ids })).rejects.toThrow(
+      'disk full'
+    )
+    expect(updates).toEqual([])
+    expect(published).toEqual([])
+  })
+})
+
+describe('createAgentRuntime sweep wiring', () => {
+  it('exposes a fail-closed resolver and converges seeded runs when swept', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-sweep-'))
+    const db = openDatabase(join(dir, 'sweep.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    let generated = 0
+    const bundle = createAgentRuntime({
+      db,
+      services: {
+        providerRegistry: {} as unknown as ProviderRegistry,
+        providerConnections: {} as unknown as ProviderConnectionService,
+        providerInvocations: {} as unknown as ProviderInvocationService,
+        assets: {} as unknown as AssetService
+      },
+      clock,
+      ids: { next: () => `aevt_wired_${++generated}` }
+    })
+    await bundle.store.createRun({
+      id: 'arun_boot',
+      sessionId: 'ases_boot',
+      parentRunId: null,
+      definitionId: 'prompt.reverse',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'artProject', id: 'artp_1' },
+      inputHash: 'a'.repeat(64),
+      context: {},
+      baseHashes: {},
+      provider: null,
+      idempotencyKey: 'sweep-1',
+      createdAt: 1000
+    })
+    await bundle.store.updateRun('arun_boot', { status: 'running' })
+    const emitter = createChunkEmitter({
+      runId: 'arun_boot',
+      parentRunId: null,
+      clock,
+      ids,
+      sink: bundle.store
+    })
+    await emitter.emit({
+      kind: 'tool.call.requested',
+      call: { id: 'c1', name: 'unregistered.tool', argumentsJson: '{}' }
+    })
+    await emitter.emit({ kind: 'tool.call.started', callId: 'c1' })
+
+    expect(bundle.sideEffectOf('unregistered.tool')).toBeNull()
+    await bundle.sweep()
+
+    const run = await bundle.store.getRun('arun_boot')
+    expect(run?.status).toBe('unknown_outcome')
+    expect(run?.errorCode).toBe('AGENT_RUN_INTERRUPTED')
+    expect(run?.finishedAt).toBe(5000)
+    const events = await bundle.store.readEvents('arun_boot', 0)
+    expect(events).toHaveLength(3)
+    expect(events[2]).toMatchObject({
+      kind: 'error',
+      seq: 3,
+      payload: {
+        code: 'AGENT_RUN_INTERRUPTED',
+        retryable: false,
+        details: { decision: 'unknown_outcome' }
+      }
+    })
+    expect(verifyEventChain(events)).toEqual({ ok: true })
+  })
+})

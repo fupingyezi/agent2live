@@ -51,6 +51,79 @@ describe('createAgentStore', () => {
     expect((await store.getRun(created.id))?.status).toBe('running')
   })
 
+  it('lists non-terminal runs in creation order', async () => {
+    const store = setup()
+    const seed = { ...runRecord, context: {}, baseHashes: {}, parentRunId: null }
+    await store.createRun({
+      ...seed,
+      id: 'arun_wait',
+      sessionId: 'ases_wait',
+      idempotencyKey: 'k-wait',
+      createdAt: 500
+    })
+    await store.updateRun('arun_wait', { status: 'running' })
+    await store.updateRun('arun_wait', { status: 'waiting_user' })
+    await store.createRun({
+      ...seed,
+      id: 'arun_queued',
+      sessionId: 'ases_queued',
+      idempotencyKey: 'k-queued',
+      createdAt: 1000
+    })
+    await store.createRun({
+      ...seed,
+      id: 'arun_done',
+      sessionId: 'ases_done',
+      idempotencyKey: 'k-done',
+      createdAt: 1500
+    })
+    await store.updateRun('arun_done', { status: 'running' })
+    await store.updateRun('arun_done', { status: 'completed' })
+    await store.createRun({
+      ...seed,
+      id: 'arun_cancelled',
+      sessionId: 'ases_cancelled',
+      idempotencyKey: 'k-cancelled',
+      createdAt: 1600
+    })
+    await store.updateRun('arun_cancelled', { status: 'cancelled' })
+    await store.createRun({
+      ...seed,
+      id: 'arun_failed',
+      sessionId: 'ases_failed',
+      idempotencyKey: 'k-failed',
+      createdAt: 1700
+    })
+    await store.updateRun('arun_failed', { status: 'failed' })
+    await store.createRun({
+      ...seed,
+      id: 'arun_unknown',
+      sessionId: 'ases_unknown',
+      idempotencyKey: 'k-unknown',
+      createdAt: 1800
+    })
+    await store.updateRun('arun_unknown', { status: 'running' })
+    await store.updateRun('arun_unknown', { status: 'unknown_outcome' })
+    await store.createRun({
+      ...seed,
+      id: 'arun_running',
+      sessionId: 'ases_running',
+      idempotencyKey: 'k-running',
+      createdAt: 2000
+    })
+    await store.updateRun('arun_running', { status: 'running' })
+
+    const runs = await store.listNonTerminalRuns()
+    expect(runs.map((run) => run.id)).toEqual(['arun_wait', 'arun_queued', 'arun_running'])
+  })
+
+  it('returns no rows when every run is terminal', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    await store.updateRun(runRecord.id, { status: 'cancelled' })
+    expect(await store.listNonTerminalRuns()).toEqual([])
+  })
+
   it('round-trips base hashes beside the input context', async () => {
     const { db, store } = setupWithDatabase()
     const baseHashes = { draft: 'd'.repeat(64) }

@@ -27,6 +27,9 @@ export * from './loop/engine'
 /** 持久消息事件到模型历史的还原与 Provider 请求 hash 校验。 */
 export * from './replay/rebuild'
 
+/** 重启后的中断运行分类与工具副作用解析。 */
+export * from './recovery/classify'
+
 /** 工具执行权限判定：默认三态策略与审计规则标签。 */
 export * from './policy/engine'
 
