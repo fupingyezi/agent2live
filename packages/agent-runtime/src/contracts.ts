@@ -1,5 +1,6 @@
 import type { AgentOutput, AgentRunStatus } from '@agent2live/contracts'
 import type { z } from 'zod'
+import type { ToolApproval, ToolSideEffect } from './tools/definition'
 import type { PreparedToolCall } from './tools/registry'
 
 export class AgentRuntimeError extends Error {
@@ -167,6 +168,25 @@ export interface AgentDefinition {
     costBudget?: { meter: 'usd' | 'tokens'; limit: number }
   }
   toolWorkflow?: ReadonlyArray<{ toolId: string; input: unknown }>
+}
+
+/** 判定输入只暴露权限判定需要的声明信息；run 与工具身份用于审计关联。 */
+export interface PolicyDecisionInput {
+  runId: string
+  toolId: string
+  sideEffect: ToolSideEffect
+  approval: ToolApproval
+  definition: AgentDefinition
+}
+
+/** 三态决策：拒绝携带可回给模型的结构化错误码，审批由调用方按挂起流程处理。 */
+export type PolicyDecision =
+  | { outcome: 'allow' }
+  | { outcome: 'deny'; code: string }
+  | { outcome: 'require_approval' }
+
+export interface PolicyEngine {
+  decide(input: PolicyDecisionInput): PolicyDecision
 }
 
 export function validateAgentDefinition(definition: AgentDefinition): string[] {
@@ -401,6 +421,6 @@ export interface AgentRunStore {
   ): Promise<void>
   recordDeniedToolCall(record: ToolCallRecord): Promise<void>
   createApproval(record: PendingApproval): Promise<void>
-  resolveApproval(id: string, decision: 'approved' | 'denied'): Promise<void>
+  resolveApproval(id: string, decision: 'approved' | 'denied' | 'expired'): Promise<void>
   findPendingApproval(runId: string): Promise<PendingApproval | null>
 }

@@ -8,11 +8,14 @@ import {
   type AgentUsage,
   type Clock,
   type MediaResolver,
+  type PolicyEngine,
   type ProviderToolCall,
   type ToolInvocationRecorder
 } from '../contracts'
 import type { ChunkEmitter } from '../events/emitter'
-import { toolSpecOf } from '../tools/definition'
+import type { ApprovalGate } from '../interaction/approval'
+import { policyRuleOf } from '../policy/engine'
+import { toolSpecOf, type ToolSpecification } from '../tools/definition'
 import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/registry'
 
 export interface StepInbox {
@@ -84,6 +87,8 @@ export interface LoopInput {
   budget: RunBudget
   signal: AbortSignal
   invocations: ToolInvocationRecorder
+  policy: PolicyEngine
+  approvalGate?: ApprovalGate
   assemble: (input: {
     definition: AgentDefinition
     snapshot: unknown
@@ -105,23 +110,93 @@ function cancelled(signal: AbortSignal): boolean {
   return signal.aborted
 }
 
-/** 审计行先于执行落库：id 由 recorder 生成，循环只提供与调用相关的字段。 */
-async function beginInvocation(
+type InvocationAuthorization =
+  | { kind: 'ready'; recordId: string }
+  | { kind: 'denied'; result: { ok: false; code: string; detail: null } }
+  | { kind: 'cancelled' }
+
+function denial(code: string): { ok: false; code: string; detail: null } {
+  return { ok: false, code, detail: null }
+}
+
+/** 审批拒绝与超时都落在同一终态：工具不执行，结果作为可继续的模型输入返回。 */
+async function denyAfterApproval(
   input: LoopInput,
   call: ProviderToolCall,
-  prepared: PreparedToolCall
-): Promise<string> {
+  recordId: string
+): Promise<InvocationAuthorization> {
+  const result = denial('TOOL_APPROVAL_DENIED')
+  await input.invocations.mark(recordId, 'denied', {
+    errorCode: result.code,
+    finishedAt: input.clock.now()
+  })
+  await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
+  return { kind: 'denied', result }
+}
+
+/**
+ * 策略是执行前的唯一放行点：拒绝不创建生命周期，只落一行终态审计；
+ * 放行或待审才 begin，审批通过后才推进到 started。
+ */
+async function authorizeInvocation(
+  input: LoopInput,
+  call: ProviderToolCall,
+  prepared: PreparedToolCall,
+  spec: ToolSpecification<unknown, unknown>
+): Promise<InvocationAuthorization> {
+  const decision = input.policy.decide({
+    runId: input.runId,
+    toolId: prepared.toolId,
+    sideEffect: spec.sideEffect,
+    approval: spec.approval,
+    definition: input.definition
+  })
+  const rule = policyRuleOf(decision)
+  await input.emitter.emit({
+    kind: 'tool.call.decided',
+    callId: call.id,
+    outcome: decision.outcome,
+    rule
+  })
+  if (decision.outcome === 'deny') {
+    await input.invocations.recordDenied(prepared, {
+      callId: call.id,
+      rule,
+      errorCode: decision.code
+    })
+    const result = denial(decision.code)
+    await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
+    return { kind: 'denied', result }
+  }
   const recordId = await input.invocations.begin({
     runId: input.runId,
     toolId: prepared.toolId,
     toolVersion: prepared.toolVersion,
     callId: call.id,
     inputHash: prepared.inputHash,
-    policyRule: null,
+    policyRule: rule,
     startedAt: input.clock.now()
   })
+  if (decision.outcome === 'require_approval') {
+    if (!input.approvalGate) return denyAfterApproval(input, call, recordId)
+    await input.invocations.mark(recordId, 'pending_approval')
+    let approval: 'approved' | 'denied'
+    try {
+      approval = await input.approvalGate.request({
+        runId: input.runId,
+        toolCallRecordId: recordId,
+        toolId: prepared.toolId,
+        inputHash: prepared.inputHash,
+        signal: input.signal
+      })
+    } catch (error) {
+      if (cancelled(input.signal)) return { kind: 'cancelled' }
+      throw error
+    }
+    if (approval === 'denied') return denyAfterApproval(input, call, recordId)
+  }
   await input.invocations.mark(recordId, 'started')
-  return recordId
+  return { kind: 'ready', recordId }
 }
 
 /** 执行结果只推进一次终态；outputHash 与错误码按成功与否分别写入。 */
@@ -226,7 +301,19 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
       inputHash: prepared.call.inputHash,
       schemaHash: prepared.call.schemaHash
     })
-    const recordId = await beginInvocation(input, call, prepared.call)
+    const spec = input.registry.resolve(prepared.call.toolId, prepared.call.toolVersion)
+    if (!spec) {
+      const result = denial('TOOL_NOT_FOUND')
+      await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
+      await input.emitter.emit({ kind: 'error', code: result.code, retryable: false })
+      return { status: 'failed', code: result.code }
+    }
+    const authorization = await authorizeInvocation(input, call, prepared.call, spec)
+    if (authorization.kind === 'cancelled') return { status: 'cancelled' }
+    if (authorization.kind === 'denied') {
+      await input.emitter.emit({ kind: 'error', code: authorization.result.code, retryable: false })
+      return { status: 'failed', code: authorization.result.code }
+    }
     await input.emitter.emit({ kind: 'tool.call.started', callId: call.id })
     const outcome = await input.registry.executePrepared(prepared.call, {
       runId: input.runId,
@@ -235,7 +322,7 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
       clock: input.clock,
       budget: { remainingContextTokens: input.definition.limits.contextBudgetTokens ?? 32_000 }
     })
-    await finishInvocation(input, recordId, outcome)
+    await finishInvocation(input, authorization.recordId, outcome)
     await input.emitter.emit({ kind: 'tool.call.completed', callId: call.id })
     await input.emitter.emit({
       kind: 'tool.result',
@@ -403,7 +490,19 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
           0,
           (input.definition.limits.contextBudgetTokens ?? 32_000) - assembled.estimatedTokens
         )
-        const recordId = await beginInvocation(input, call, prepared.call)
+        const spec = input.registry.resolve(prepared.call.toolId, prepared.call.toolVersion)
+        if (!spec) {
+          const result = denial('TOOL_NOT_FOUND')
+          await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
+          history.push(toolResultMessage(call, result))
+          continue
+        }
+        const authorization = await authorizeInvocation(input, call, prepared.call, spec)
+        if (authorization.kind === 'cancelled') return { status: 'cancelled' }
+        if (authorization.kind === 'denied') {
+          history.push(toolResultMessage(call, authorization.result))
+          continue
+        }
         await input.emitter.emit({ kind: 'tool.call.started', callId: call.id })
         const outcome = await input.registry.executePrepared(prepared.call, {
           runId: input.runId,
@@ -412,7 +511,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
           clock: input.clock,
           budget: { remainingContextTokens }
         })
-        await finishInvocation(input, recordId, outcome)
+        await finishInvocation(input, authorization.recordId, outcome)
         await input.emitter.emit({ kind: 'tool.call.completed', callId: call.id })
         const resultPayload = outcome.ok
           ? { ok: true, output: outcome.output }

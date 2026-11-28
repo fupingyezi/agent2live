@@ -31,11 +31,15 @@ import { createAskUserTool, type AskUserInput, type UserAnswers } from '../inter
 import type { ApprovalGate } from '../interaction/approval'
 import { createRunInbox, type RunInbox } from '../interaction/inbox'
 import { createRunBudget, runLoop, type LoopOutcome } from '../loop/engine'
+import { createDefaultPolicyEngine } from '../policy/engine'
 import type { AgentToolGateway } from '../tools/definition'
 import { createToolRegistry } from '../tools/registry'
 
 /** 事件轮询兜底间隔；终态通知优先走内存 deferred，轮询只负责跨进程或漏通知的场景。 */
 const POLL_INTERVAL_MS = 25
+
+/** 未声明时审批最长挂起时间：超时视为拒绝，避免 run 被无限期占用。 */
+const DEFAULT_APPROVAL_TIMEOUT_MS = 600_000
 
 /** Harness 需要的全部宿主能力；所有持久化与副作用都由这些接口经手。 */
 export interface HarnessDeps {
@@ -116,13 +120,14 @@ function checkpointBaseHashes(event: PersistedAgentEvent): Record<string, string
 
 /**
  * 审批记录先落库再挂起运行，保证重启后仍能查到待决项；决定由 decide 写入并把运行状态
- * 恢复为 running。中断时释放待决记录，避免审批被后续误消费。
+ * 恢复为 running。超时视为拒绝并标记 expired；中断时释放待决记录，避免审批被后续误消费。
  */
 export function createStoreApprovalGate(input: {
   runStore: AgentRunStore
   ids: IdGenerator
   clock: Clock
   transition(runId: string, next: AgentRunStatus): Promise<void>
+  resolveTimeoutMs?: (runId: string) => Promise<number>
 }): StoreApprovalGate {
   const waiters = new Map<string, (decision: 'approved' | 'denied') => void>()
 
@@ -136,6 +141,9 @@ export function createStoreApprovalGate(input: {
 
   const gate: ApprovalGate = {
     async request(request) {
+      const timeoutMs = input.resolveTimeoutMs
+        ? await input.resolveTimeoutMs(request.runId)
+        : DEFAULT_APPROVAL_TIMEOUT_MS
       const approvalId = input.ids.next('agentApproval')
       await input.runStore.createApproval({
         id: approvalId,
@@ -146,12 +154,25 @@ export function createStoreApprovalGate(input: {
         createdAt: input.clock.now(),
         resolvedAt: null
       })
-      await input.transition(request.runId, 'waiting_approval')
-      let settled = false
+      const waiting = await input.runStore.getRun(request.runId)
+      if (waiting && waiting.status === 'running') {
+        await input.transition(request.runId, 'waiting_approval')
+      }
+      let timedOut = false
       const decision = await new Promise<'approved' | 'denied'>((resolve, reject) => {
+        let settled = false
+        let timer: ReturnType<typeof setTimeout> | undefined
+        function finish(value: 'approved' | 'denied'): void {
+          if (settled) return
+          settled = true
+          if (timer !== undefined) clearTimeout(timer)
+          request.signal.removeEventListener('abort', onAbort)
+          resolve(value)
+        }
         function onAbort(): void {
           if (settled) return
           settled = true
+          if (timer !== undefined) clearTimeout(timer)
           waiters.delete(approvalId)
           reject(new AgentRuntimeError('AGENT_RUN_CANCELLED', { runId: request.runId }))
         }
@@ -160,16 +181,17 @@ export function createStoreApprovalGate(input: {
           return
         }
         request.signal.addEventListener('abort', onAbort, { once: true })
-        waiters.set(approvalId, (value) => {
-          if (settled) return
-          settled = true
-          request.signal.removeEventListener('abort', onAbort)
-          resolve(value)
-        })
+        timer = setTimeout(() => {
+          timedOut = true
+          waiters.delete(approvalId)
+          finish('denied')
+        }, timeoutMs)
+        waiters.set(approvalId, (value) => finish(value))
       }).catch(async (error: unknown) => {
         await input.runStore.resolveApproval(approvalId, 'denied')
         throw error
       })
+      if (timedOut) await input.runStore.resolveApproval(approvalId, 'expired')
       const current = await input.runStore.getRun(request.runId)
       if (current && current.status === 'waiting_approval') {
         await input.transition(request.runId, 'running')
@@ -179,6 +201,26 @@ export function createStoreApprovalGate(input: {
   }
 
   return { gate, decide }
+}
+
+/** 外部 gate 只负责等待决定；挂起状态仍由 Harness 按 run 当前状态推进。 */
+function withApprovalLifecycle(
+  gate: ApprovalGate,
+  lifecycle: {
+    enter(runId: string): Promise<void>
+    leave(runId: string): Promise<void>
+  }
+): ApprovalGate {
+  return {
+    async request(request) {
+      await lifecycle.enter(request.runId)
+      try {
+        return await gate.request(request)
+      } finally {
+        await lifecycle.leave(request.runId)
+      }
+    }
+  }
 }
 
 /**
@@ -234,6 +276,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   const loopTasks = new Set<Promise<void>>()
   const terminalWaiters = new Map<string, Set<(run: AgentRunRecord) => void>>()
   const userWaiters = new Map<string, (answers: UserAnswers) => void>()
+  const policy = createDefaultPolicyEngine()
 
   function findDefinition(definitionId: string, definitionVersion: string): AgentDefinition | null {
     return (
@@ -241,6 +284,12 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         (candidate) => candidate.id === definitionId && candidate.version === definitionVersion
       ) ?? null
     )
+  }
+
+  async function approvalTimeoutMs(runId: string): Promise<number> {
+    const run = await deps.runStore.getRun(runId)
+    const definition = run ? findDefinition(run.definitionId, run.definitionVersion) : null
+    return definition?.limits.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS
   }
 
   async function requireRun(runId: string): Promise<AgentRunRecord> {
@@ -268,6 +317,17 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
     await deps.runStore.updateRun(runId, { status: next })
     deps.eventSink.publishStatus(runId, next)
+  }
+
+  /** 外部 gate 不感知 run 状态，进入/离开挂起时按当前状态推进，重复调用保持幂等。 */
+  async function enterApprovalWait(runId: string): Promise<void> {
+    const current = await deps.runStore.getRun(runId)
+    if (current && current.status === 'running') await transition(runId, 'waiting_approval')
+  }
+
+  async function leaveApprovalWait(runId: string): Promise<void> {
+    const current = await deps.runStore.getRun(runId)
+    if (current && current.status === 'waiting_approval') await transition(runId, 'running')
   }
 
   async function settle(runId: string, patch: SettlePatch): Promise<void> {
@@ -426,6 +486,12 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       if (definition.allowedTools.includes('agent.ask_user') && !askUserProvided) {
         registry.register(createAskUserTool((input) => waitForUserAnswer(run, input, controller.signal)))
       }
+      const approvalGate = deps.approvalGate
+        ? withApprovalLifecycle(deps.approvalGate, {
+            enter: enterApprovalWait,
+            leave: leaveApprovalWait
+          })
+        : storeApproval.gate
       const outcome = await runLoop({
         runId: run.id,
         definition,
@@ -445,6 +511,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           ids: deps.ids,
           clock: deps.clock
         }),
+        policy,
+        approvalGate,
         assemble: async (input) => {
           const assembled = await assembleContext({
             systemPolicy: definition.systemPolicy,
@@ -735,7 +803,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     runStore: deps.runStore,
     ids: deps.ids,
     clock: deps.clock,
-    transition
+    transition,
+    resolveTimeoutMs: approvalTimeoutMs
   })
 
   return {

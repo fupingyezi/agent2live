@@ -9,11 +9,14 @@ import { AgentRuntimeError } from '../contracts'
 import type {
   AgentDefinition,
   AgentProviderGateway,
+  PolicyEngine,
   ProviderChatInput,
   ProviderChatResult,
   ToolCallRecord,
   ToolInvocationRecorder
 } from '../contracts'
+import { createDefaultPolicyEngine } from '../policy/engine'
+import type { ApprovalGate, ApprovalRequest } from '../interaction/approval'
 
 const outputSchema = z.object({ answer: z.number() })
 
@@ -110,6 +113,7 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
       budget: createRunBudget(effectiveDefinition.limits, clock),
       signal: new AbortController().signal,
       invocations: noopInvocations,
+      policy: createDefaultPolicyEngine(),
       assemble: async ({
         definition: active,
         snapshot,
@@ -242,6 +246,7 @@ describe('runLoop', () => {
       'assistant.message',
       'tool.call.requested',
       'tool.call.prepared',
+      'tool.call.decided',
       'tool.call.started',
       'tool.call.completed',
       'tool.result',
@@ -332,6 +337,208 @@ describe('runLoop', () => {
     }
     expect(marks.map((entry) => entry.id)).toEqual(['atin_1', 'atin_1', 'atin_2', 'atin_2'])
     expect(marks.map((entry) => entry.status)).toEqual(['started', 'succeeded', 'started', 'failed'])
+  })
+
+  it('records a policy denial without creating an execution lifecycle', async () => {
+    const begins: InvocationDraft[] = []
+    const marks: string[] = []
+    const denied: Array<{ rule: string; errorCode: string; callId: string }> = []
+    const recorder: ToolInvocationRecorder = {
+      async begin(record) {
+        begins.push(record)
+        return 'atin_denied'
+      },
+      async mark(_id, status) {
+        marks.push(status)
+      },
+      async recordDenied(_prepared, input) {
+        denied.push(input)
+      }
+    }
+    let executions = 0
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.denied',
+          version: '1.0.0',
+          description: '策略拒绝',
+          inputSchema: z.object({}),
+          outputSchema: z.object({}),
+          sideEffect: 'read',
+          approval: 'never',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          executions += 1
+          return {}
+        }
+      )
+    )
+    const denyPolicy: PolicyEngine = {
+      decide: () => ({ outcome: 'deny', code: 'TOOL_SCOPE_DENIED' })
+    }
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.denied', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.denied'] }),
+      invocations: recorder,
+      policy: denyPolicy
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(executions).toBe(0)
+    expect(begins).toHaveLength(0)
+    expect(marks).toEqual([])
+    expect(denied).toEqual([{ callId: 'c1', rule: 'policy.deny', errorCode: 'TOOL_SCOPE_DENIED' }])
+    expect(durable.find((event) => event.kind === 'tool.call.decided')?.payload).toMatchObject({
+      callId: 'c1',
+      outcome: 'deny',
+      rule: 'policy.deny'
+    })
+    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
+    expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
+      result: { ok: false, code: 'TOOL_SCOPE_DENIED', detail: null }
+    })
+  })
+
+  it('fails closed when approval is required without a gate', async () => {
+    let executions = 0
+    const marks: Array<{ id: string; status: string }> = []
+    const recorder: ToolInvocationRecorder = {
+      async begin() {
+        return 'atin_gated'
+      },
+      async mark(id, status) {
+        marks.push({ id, status })
+      },
+      async recordDenied() {}
+    }
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.gated',
+          version: '1.0.0',
+          description: '需要审批',
+          inputSchema: z.object({}),
+          outputSchema: z.object({}),
+          sideEffect: 'workspace-write',
+          approval: 'always',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          executions += 1
+          return {}
+        }
+      )
+    )
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.gated', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.gated'] }),
+      invocations: recorder
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(executions).toBe(0)
+    expect(marks).toEqual([{ id: 'atin_gated', status: 'denied' }])
+    expect(durable.find((event) => event.kind === 'tool.call.decided')?.payload).toMatchObject({
+      callId: 'c1',
+      outcome: 'require_approval',
+      rule: 'policy.require_approval'
+    })
+    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
+    expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
+      result: { ok: false, code: 'TOOL_APPROVAL_DENIED', detail: null }
+    })
+  })
+
+  it('executes an approved call after the pending state', async () => {
+    const marks: Array<{ id: string; status: string }> = []
+    const requests: ApprovalRequest[] = []
+    const recorder: ToolInvocationRecorder = {
+      async begin() {
+        return 'atin_gated'
+      },
+      async mark(id, status) {
+        marks.push({ id, status })
+      },
+      async recordDenied() {}
+    }
+    let executions = 0
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.gated',
+          version: '1.0.0',
+          description: '需要审批',
+          inputSchema: z.object({}),
+          outputSchema: z.object({ value: z.number() }),
+          sideEffect: 'workspace-write',
+          approval: 'always',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          executions += 1
+          return { value: 1 }
+        }
+      )
+    )
+    const gate: ApprovalGate = {
+      async request(input) {
+        requests.push(input)
+        return 'approved'
+      }
+    }
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.gated', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.gated'] }),
+      invocations: recorder,
+      approvalGate: gate
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(executions).toBe(1)
+    expect(marks.map(({ status }) => status)).toEqual(['pending_approval', 'started', 'succeeded'])
+    expect(requests[0]).toMatchObject({
+      runId: 'arun_1',
+      toolCallRecordId: 'atin_gated',
+      toolId: 'test.gated'
+    })
+    expect(requests[0]?.inputHash).toMatch(/^[0-9a-f]{64}$/)
   })
 
   it('fails when the final output violates the schema', async () => {
@@ -518,5 +725,49 @@ describe('runLoop', () => {
     const { input } = baseInput({ registry, definition: workflowDefinition })
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, provider: null })
     expect(outcome).toEqual({ status: 'failed', code: 'AGENT_OUTPUT_SCHEMA_INVALID' })
+  })
+
+  it('fails tool_workflow when a step needs an approval gate that is absent', async () => {
+    let executions = 0
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.gatedStep',
+          version: '1.0.0',
+          description: '需要审批的步骤',
+          inputSchema: z.object({}),
+          outputSchema: z.object({ value: z.number() }),
+          sideEffect: 'workspace-write',
+          approval: 'always',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          executions += 1
+          return { value: 1 }
+        }
+      )
+    )
+    const { gateway } = gatewayOf([])
+    const workflowDefinition = definition({
+      executionMode: 'tool_workflow',
+      allowedTools: ['test.gatedStep'],
+      toolWorkflow: [{ toolId: 'test.gatedStep', input: {} }],
+      outputSchema: z.object({ value: z.number() })
+    })
+    const { input, durable } = baseInput({ registry, definition: workflowDefinition })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, provider: null })
+    expect(outcome).toEqual({ status: 'failed', code: 'TOOL_APPROVAL_DENIED' })
+    expect(executions).toBe(0)
+    expect(durable.find((event) => event.kind === 'tool.call.decided')?.payload).toMatchObject({
+      outcome: 'require_approval'
+    })
+    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
+    expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
+      result: { ok: false, code: 'TOOL_APPROVAL_DENIED', detail: null }
+    })
+    expect(durable.some((event) => event.kind === 'error')).toBe(true)
   })
 })

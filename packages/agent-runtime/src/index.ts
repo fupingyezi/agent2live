@@ -24,6 +24,9 @@ export type { PreparedToolCall } from './tools/registry'
 /** 单 Agent 循环与执行预算。 */
 export * from './loop/engine'
 
+/** 工具执行权限判定：默认三态策略与审计规则标签。 */
+export * from './policy/engine'
+
 /** 动态编排派发校验：配额、深度、并发与冗余分析拒绝。 */
 export * from './orchestration/dispatch'
 

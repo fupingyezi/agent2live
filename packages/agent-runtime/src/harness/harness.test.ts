@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { hashCanonical, type AgentRunStatus } from '@agent2live/contracts'
 import { createAgentHarness, createStoreApprovalGate, type AgentHarness, type HarnessDeps } from './harness'
@@ -42,6 +42,8 @@ function memoryStore() {
   const runs = new Map<string, AgentRunRecord>()
   const events = new Map<string, PersistedAgentEvent[]>()
   const byKey = new Map<string, string>()
+  const approvals: PendingApproval[] = []
+  const invocations: ToolCallRecord[] = []
   const store: AgentRunStore = {
     async createRun(record: NewAgentRunRecord) {
       runs.set(record.id, {
@@ -78,16 +80,34 @@ function memoryStore() {
     async listMessages() {
       return []
     },
-    async recordToolCall() {},
-    async updateToolCallStatus() {},
-    async recordDeniedToolCall() {},
-    async createApproval() {},
-    async resolveApproval() {},
-    async findPendingApproval() {
-      return null
+    async recordToolCall(record) {
+      invocations.push(record)
+    },
+    async updateToolCallStatus(id, status, patch) {
+      const target = invocations.find((record) => record.id === id)
+      if (!target) return
+      target.status = status
+      if (patch?.outputHash !== undefined) target.outputHash = patch.outputHash
+      if (patch?.errorCode !== undefined) target.errorCode = patch.errorCode
+      if (patch?.finishedAt !== undefined) target.finishedAt = patch.finishedAt
+    },
+    async recordDeniedToolCall(record) {
+      invocations.push(record)
+    },
+    async createApproval(record) {
+      approvals.push(record)
+    },
+    async resolveApproval(id, decision) {
+      const target = approvals.find((record) => record.id === id)
+      if (!target) return
+      target.status = decision
+      target.resolvedAt = 1000
+    },
+    async findPendingApproval(runId) {
+      return approvals.find((record) => record.runId === runId && record.status === 'pending') ?? null
     }
   }
-  return { store, runs, events }
+  return { store, runs, events, approvals, invocations }
 }
 
 let idCounter = 0
@@ -330,7 +350,7 @@ describe('tool invocation audit', () => {
       outputHash: null,
       status: 'prepared',
       errorCode: null,
-      policyRule: null,
+      policyRule: 'policy.allow',
       finishedAt: null
     })
     expect(records[0]!.id).toMatch(/^agentToolInvocation_/)
@@ -346,7 +366,7 @@ describe('tool invocation audit', () => {
 })
 
 function harnessWith(overrides: Partial<HarnessDeps> = {}) {
-  const { store, runs, events } = memoryStore()
+  const { store, runs, events, approvals, invocations } = memoryStore()
   const sink: EventSink = {
     async appendDurable(event) {
       await store.appendEvent(event)
@@ -355,7 +375,7 @@ function harnessWith(overrides: Partial<HarnessDeps> = {}) {
     publishStatus() {}
   }
   const harness = createAgentHarness(deps({ runStore: store, eventSink: sink, ...overrides }))
-  return { harness, store, runs, events }
+  return { harness, store, runs, events, approvals, invocations }
 }
 
 async function waitFor(check: () => boolean | Promise<boolean>): Promise<void> {
@@ -398,6 +418,52 @@ function askGatewayOf(input: unknown): AgentProviderGateway {
       return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
     }
   }
+}
+
+const approvalDefinition: AgentDefinition = {
+  ...definition,
+  id: 'test.approval',
+  allowedTools: ['test.always'],
+  limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+}
+
+function approvalGatewayOf(): AgentProviderGateway {
+  let step = 0
+  return {
+    async chat() {
+      step += 1
+      if (step === 1) {
+        return {
+          text: '',
+          toolCalls: [{ id: 'call_always', name: 'test.always', argumentsJson: '{"value":1}' }],
+          usage: null,
+          providerRequestId: null
+        }
+      }
+      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+    }
+  }
+}
+
+function alwaysTool(onExecute: () => void = () => undefined) {
+  return defineTool(
+    {
+      id: 'test.always',
+      version: '1.0.0',
+      description: '需要审批的工具',
+      inputSchema: z.object({ value: z.number() }),
+      outputSchema: z.object({ value: z.number() }),
+      sideEffect: 'workspace-write',
+      approval: 'always',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe'
+    },
+    async (value) => {
+      onExecute()
+      return value
+    }
+  )
 }
 
 function toolResults(events: Map<string, PersistedAgentEvent[]>, runId: string): unknown[] {
@@ -654,6 +720,125 @@ describe('runtime interaction', () => {
     await expect(storeApproval.decide('missing', 'approved')).rejects.toMatchObject({
       code: 'AGENT_APPROVAL_NOT_FOUND'
     })
+  })
+
+  it('suspends for approval and executes after approval', async () => {
+    const decisions: Array<(decision: 'approved' | 'denied') => void> = []
+    let executions = 0
+    const { harness, invocations } = harnessWith({
+      definitions: [approvalDefinition],
+      providerGateways: approvalGatewayOf(),
+      toolGateway: { list: () => [alwaysTool(() => (executions += 1))] },
+      approvalGate: {
+        request: () => new Promise((resolve) => decisions.push(resolve))
+      }
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.approval',
+      idempotencyKey: 'k-a'
+    })
+    await vi.waitFor(() => expect(decisions.length).toBe(1))
+    expect((await harness.getRun(run.id))?.status).toBe('waiting_approval')
+    decisions[0]!('approved')
+    expect((await harness.awaitTerminal(run.id)).status).toBe('completed')
+    expect(executions).toBe(1)
+    expect(invocations.filter((record) => record.callId === 'call_always')).toMatchObject([
+      { status: 'succeeded', policyRule: 'policy.require_approval' }
+    ])
+  })
+
+  it('denies the tool and continues when approval is rejected', async () => {
+    const decisions: Array<(decision: 'approved' | 'denied') => void> = []
+    let executions = 0
+    const { harness, events, invocations } = harnessWith({
+      definitions: [approvalDefinition],
+      providerGateways: approvalGatewayOf(),
+      toolGateway: { list: () => [alwaysTool(() => (executions += 1))] },
+      approvalGate: {
+        request: () => new Promise((resolve) => decisions.push(resolve))
+      }
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.approval',
+      idempotencyKey: 'k-approval-denied'
+    })
+    await vi.waitFor(() => expect(decisions.length).toBe(1))
+    decisions[0]!('denied')
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(executions).toBe(0)
+    expect(toolResults(events, run.id)).toEqual([{ ok: false, code: 'TOOL_APPROVAL_DENIED', detail: null }])
+    expect(invocations.filter((record) => record.callId === 'call_always')).toMatchObject([
+      { status: 'denied', errorCode: 'TOOL_APPROVAL_DENIED' }
+    ])
+  })
+
+  it('expires an undecided approval and denies the tool', async () => {
+    let executions = 0
+    const shortTimeout: AgentDefinition = {
+      ...approvalDefinition,
+      limits: { ...approvalDefinition.limits, approvalTimeoutMs: 20 }
+    }
+    const { harness, events, approvals, invocations } = harnessWith({
+      definitions: [shortTimeout],
+      providerGateways: approvalGatewayOf(),
+      toolGateway: { list: () => [alwaysTool(() => (executions += 1))] }
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.approval',
+      idempotencyKey: 'k-approval-timeout'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(executions).toBe(0)
+    expect(toolResults(events, run.id)).toEqual([{ ok: false, code: 'TOOL_APPROVAL_DENIED', detail: null }])
+    expect(approvals.map((approval) => approval.status)).toEqual(['expired'])
+    expect(invocations.filter((record) => record.callId === 'call_always')).toMatchObject([
+      { status: 'denied', errorCode: 'TOOL_APPROVAL_DENIED' }
+    ])
+  })
+
+  it('executes after the stored approval is decided', async () => {
+    let executions = 0
+    const { harness, approvals } = harnessWith({
+      definitions: [approvalDefinition],
+      providerGateways: approvalGatewayOf(),
+      toolGateway: { list: () => [alwaysTool(() => (executions += 1))] }
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.approval',
+      idempotencyKey: 'k-approval-stored'
+    })
+    await waitFor(() => approvals.length === 1)
+    expect((await harness.getRun(run.id))?.status).toBe('waiting_approval')
+    await harness.decideApproval(approvals[0]!.id, 'approved')
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(executions).toBe(1)
+    expect(approvals[0]).toMatchObject({ status: 'approved', resolvedAt: 1000 })
+  })
+
+  it('cancels a run that is waiting for approval', async () => {
+    let executions = 0
+    const { harness } = harnessWith({
+      definitions: [approvalDefinition],
+      providerGateways: approvalGatewayOf(),
+      toolGateway: { list: () => [alwaysTool(() => (executions += 1))] }
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.approval',
+      idempotencyKey: 'k-approval-interrupt'
+    })
+    await waitForStatus(harness, run.id, 'waiting_approval')
+    await harness.interrupt(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('cancelled')
+    expect(executions).toBe(0)
   })
 
   it('rejects decisions for approvals that are not pending', async () => {
