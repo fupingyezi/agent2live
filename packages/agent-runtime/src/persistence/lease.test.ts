@@ -50,6 +50,30 @@ const approvalDefinition: AgentDefinition = {
   limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
 }
 
+const childDefinition: AgentDefinition = {
+  ...definition,
+  id: 'test.lease.child'
+}
+
+const coordinatorDefinition: AgentDefinition = {
+  ...definition,
+  id: 'test.lease.coordinator',
+  allowedTools: ['orchestration.dispatch'],
+  orchestration: {
+    name: 'test.lease.flow',
+    nodeQuotas: { agent: 2 },
+    maxDepth: 2,
+    maxNodes: 2,
+    maxConcurrentReadOnly: 2
+  },
+  limits: {
+    maxSteps: 4,
+    maxWallTimeMs: 60_000,
+    maxToolCalls: 4,
+    costBudget: { meter: 'tokens', limit: 100_000 }
+  }
+}
+
 const writeTool = defineTool(
   {
     id: 'test.lease.write',
@@ -339,6 +363,49 @@ function pendingApprovalGate(): ApprovalGate {
   }
 }
 
+/** Coordinator 首轮派发一个永不返回的子 run，让父 run 停在 waiting_child。 */
+function waitingChildGateway(): AgentProviderGateway {
+  let parentTurn = 0
+  return {
+    async chat(input) {
+      if (input.definitionId !== coordinatorDefinition.id) {
+        await new Promise<never>((_resolve, reject) => {
+          if (input.signal.aborted) {
+            reject(new Error('aborted'))
+            return
+          }
+          input.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+        throw new Error('unreachable')
+      }
+      parentTurn += 1
+      if (parentTurn === 1) {
+        return {
+          text: '',
+          toolCalls: [
+            {
+              id: 'call_dispatch',
+              name: 'orchestration.dispatch',
+              argumentsJson: JSON.stringify({
+                nodeType: 'agent',
+                definitionId: childDefinition.id,
+                definitionVersion: childDefinition.version,
+                label: 'child',
+                task: '等待',
+                context: {},
+                writesCandidate: false
+              })
+            }
+          ],
+          usage: null,
+          providerRequestId: null
+        }
+      }
+      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+    }
+  }
+}
+
 function setup(
   options: {
     definitions?: AgentDefinition[]
@@ -495,6 +562,34 @@ describe('worker lease heartbeat', () => {
     const settled = await harness.getRun(run.id)
     expect(settled?.status).toBe('unknown_outcome')
     expect(settled?.errorCode).toBe('AGENT_LEASE_LOST')
+  })
+
+  it('settles a waiting_child parent as unknown_outcome when its lease is lost', async () => {
+    const { harness, store, leases, leaseControl } = setup({
+      definitions: [coordinatorDefinition, childDefinition],
+      gateway: () => waitingChildGateway()
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: coordinatorDefinition.id,
+      idempotencyKey: 'lease-waiting-child'
+    })
+    await waitForStatus(harness, run.id, 'waiting_child')
+    expect(await store.listChildRuns(run.id)).toHaveLength(1)
+    // 父 run 与子 run 各自持有租约与心跳。
+    expect(leases.size).toBe(2)
+
+    leaseControl.denyRenew = true
+    await settle(LEASE_HEARTBEAT_MS)
+    for (let attempt = 0; attempt < 200 && leases.size > 0; attempt += 1) await settle(1)
+
+    const settled = await harness.getRun(run.id)
+    // waiting_child 可以直接进入 unknown_outcome，因此租约丢失沿用该落点。
+    expect(settled?.status).toBe('unknown_outcome')
+    expect(settled?.errorCode).toBe('AGENT_LEASE_LOST')
+    // 父/子循环停止后租约登记与心跳定时器都必须清空。
+    expect(leases.size).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('aborts the loop even when settling the lease loss fails', async () => {

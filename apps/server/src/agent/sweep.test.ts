@@ -398,7 +398,8 @@ describe('sweepInterruptedRuns', () => {
       sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
       clock,
       ids,
-      ownerId: 'worker-a'
+      ownerId: 'worker-a',
+      ownLeasePolicy: 'residual'
     })
 
     expect(results).toEqual([{ runId: 'arun_residual', decision: 'unknown_outcome' }])
@@ -410,6 +411,72 @@ describe('sweepInterruptedRuns', () => {
       details: { decision: 'unknown_outcome' }
     })
     expect(updates).toHaveLength(1)
+  })
+
+  it('keeps unexpired own leases live in periodic mode but residual at startup', async () => {
+    const events = await buildEvents('arun_running', [
+      { kind: 'tool.call.requested', call: { id: 'c1', name: 'psd.patch', argumentsJson: '{}' } },
+      { kind: 'tool.call.started', callId: 'c1' }
+    ])
+    const seed = () => [
+      runRecord('arun_running', 'running', { owner: 'worker-a', expiresAt: 9000 }),
+      runRecord('arun_appr', 'waiting_approval', { owner: 'worker-a', expiresAt: 9000 })
+    ]
+
+    const periodic = fakeStore(seed(), new Map([['arun_running', events]]))
+    const liveResults = await sweepInterruptedRuns({
+      store: periodic.store,
+      sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
+      clock,
+      ids,
+      ownerId: 'worker-a',
+      ownLeasePolicy: 'live'
+    })
+    // 运行期扫描看到的是本进程仍存活的循环：既不收敛也不写审计。
+    expect(liveResults).toEqual([])
+    expect(periodic.appended).toEqual([])
+    expect(periodic.updates).toEqual([])
+    expect(periodic.published).toEqual([])
+
+    const startup = fakeStore(seed(), new Map([['arun_running', events]]))
+    const residualResults = await sweepInterruptedRuns({
+      store: startup.store,
+      sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
+      clock,
+      ids,
+      ownerId: 'worker-a',
+      ownLeasePolicy: 'residual'
+    })
+    expect(residualResults).toEqual([
+      { runId: 'arun_running', decision: 'unknown_outcome' },
+      { runId: 'arun_appr', decision: 'unknown_outcome' }
+    ])
+    expect(startup.updates).toHaveLength(2)
+  })
+
+  it('converges expired own leases in both sweep modes', async () => {
+    for (const ownLeasePolicy of ['live', 'residual'] as const) {
+      const events = await buildEvents('arun_expired', [
+        { kind: 'tool.call.requested', call: { id: 'c1', name: 'psd.patch', argumentsJson: '{}' } },
+        { kind: 'tool.call.started', callId: 'c1' }
+      ])
+      const { store, updates } = fakeStore(
+        [runRecord('arun_expired', 'running', { owner: 'worker-a', expiresAt: 4000 })],
+        new Map([['arun_expired', events]])
+      )
+
+      const results = await sweepInterruptedRuns({
+        store,
+        sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
+        clock,
+        ids,
+        ownerId: 'worker-a',
+        ownLeasePolicy
+      })
+
+      expect(results).toEqual([{ runId: 'arun_expired', decision: 'unknown_outcome' }])
+      expect(updates).toHaveLength(1)
+    }
   })
 })
 
@@ -615,7 +682,8 @@ describe('sweepInterruptedRuns with the real store', () => {
       sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
       clock,
       ids,
-      ownerId: 'boot'
+      ownerId: 'boot',
+      ownLeasePolicy: 'residual'
     })
 
     expect(results).toEqual([{ runId: 'arun_residual', decision: 'unknown_outcome' }])
@@ -798,6 +866,120 @@ describe('createAgentRuntime sweep wiring', () => {
       expect((await bundle.store.getRun('arun_periodic'))?.status).toBe('unknown_outcome')
       stop()
       expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not converge live own leases on periodic ticks', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(0)
+    try {
+      const dir = mkdtempSync(join(tmpdir(), 'agent-sweep-live-own-'))
+      const db = openDatabase(join(dir, 'sweep-live-own.sqlite'))
+      migrate(db, migrations)
+      cleanups.push(() => db.close())
+      let generated = 0
+      const sandbox: SandboxBackend = {
+        async availability() {
+          return {
+            available: false,
+            backend: 'unavailable',
+            profileVersion: 'test/1',
+            reason: 'test host'
+          }
+        },
+        async run() {
+          return {
+            ok: false,
+            code: 'SANDBOX_UNAVAILABLE',
+            detail: 'test host',
+            durationMs: 0,
+            exitCode: null,
+            signal: null
+          }
+        }
+      }
+      const bundle = createAgentRuntime({
+        db,
+        dataDir: dir,
+        services: {
+          providerRegistry: {} as unknown as ProviderRegistry,
+          providerConnections: {} as unknown as ProviderConnectionService,
+          providerInvocations: {} as unknown as ProviderInvocationService,
+          assets: {} as unknown as AssetService
+        },
+        clock: { now: () => Date.now() },
+        sandbox,
+        ownerId: 'boot',
+        ids: { next: () => `aevt_live_own_${++generated}` }
+      })
+      // 侧效应工具执行中的 running run。
+      await bundle.store.createRun({
+        id: 'arun_live_side',
+        sessionId: 'ases_live_side',
+        parentRunId: null,
+        parentSessionId: null,
+        depth: 0,
+        definitionId: 'prompt.reverse',
+        definitionVersion: '1.0.0',
+        scope: { kind: 'artProject', id: 'artp_1' },
+        inputHash: 'a'.repeat(64),
+        context: {},
+        baseHashes: {},
+        provider: null,
+        idempotencyKey: 'sweep-live-side',
+        createdAt: 1000
+      })
+      await bundle.store.updateRun('arun_live_side', { status: 'running' })
+      const emitter = createChunkEmitter({
+        runId: 'arun_live_side',
+        parentRunId: null,
+        clock: { now: () => Date.now() },
+        ids,
+        sink: bundle.store
+      })
+      await emitter.emit({
+        kind: 'tool.call.requested',
+        call: { id: 'c1', name: 'unregistered.tool', argumentsJson: '{}' }
+      })
+      await emitter.emit({ kind: 'tool.call.started', callId: 'c1' })
+      // 等待人工审批的 run。
+      await bundle.store.createRun({
+        id: 'arun_live_appr',
+        sessionId: 'ases_live_appr',
+        parentRunId: null,
+        parentSessionId: null,
+        depth: 0,
+        definitionId: 'prompt.reverse',
+        definitionVersion: '1.0.0',
+        scope: { kind: 'artProject', id: 'artp_1' },
+        inputHash: 'a'.repeat(64),
+        context: {},
+        baseHashes: {},
+        provider: null,
+        idempotencyKey: 'sweep-live-appr',
+        createdAt: 1000
+      })
+      await bundle.store.updateRun('arun_live_appr', { status: 'running' })
+      await bundle.store.updateRun('arun_live_appr', { status: 'waiting_approval' })
+      // 两条租约都属于本进程且尚未过期：周期扫描必须把它们当作存活循环。
+      await bundle.store.acquireLease('arun_live_side', 'boot', 120_000)
+      await bundle.store.acquireLease('arun_live_appr', 'boot', 120_000)
+      const eventsBefore = await bundle.store.readEvents('arun_live_side', 0)
+
+      const stop = bundle.startLeaseSweep()
+      await vi.advanceTimersByTimeAsync(LEASE_TTL_MS)
+      await vi.advanceTimersByTimeAsync(0)
+      expect((await bundle.store.getRun('arun_live_side'))?.status).toBe('running')
+      expect((await bundle.store.getRun('arun_live_appr'))?.status).toBe('waiting_approval')
+      expect(await bundle.store.readEvents('arun_live_side', 0)).toHaveLength(eventsBefore.length)
+      stop()
+
+      // 启动扫描的残留语义仍可把它们当作上次进程留下的租约收敛。
+      await bundle.sweep()
+      expect((await bundle.store.getRun('arun_live_side'))?.status).toBe('unknown_outcome')
+      expect((await bundle.store.getRun('arun_live_appr'))?.status).toBe('unknown_outcome')
     } finally {
       vi.useRealTimers()
     }

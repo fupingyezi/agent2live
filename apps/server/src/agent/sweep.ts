@@ -23,6 +23,12 @@ export interface SweepStore extends EventSink {
   ): Promise<void>
 }
 
+/**
+ * 未过期且 owner 为本进程时的扫描策略：启动扫描发生在任何循环之前，可以把这种租约
+ * 视为上次进程留下的残留；运行期的周期扫描必须把它当作仍存活的循环，不得收敛。
+ */
+export type OwnLeasePolicy = 'residual' | 'live'
+
 /** 扫描结论包含状态机允许的唯一失败落点；可恢复与等待中的结论来自分类器。 */
 export type SweepDecision = InterruptionDecision | 'failed'
 
@@ -40,21 +46,30 @@ export interface SweepInput {
   ids: IdGenerator
   /** 收敛时间独立注入，扫描不依赖时钟实现的具体精度。 */
   now?: () => number
-  /** 当前进程的 worker 标识：租约仍由本进程持有但没有活跃循环时按崩溃残留处理。 */
+  /** 当前进程的 worker 标识：启动扫描据此识别上次进程留下的租约。 */
   ownerId?: string
+  /** 缺省 live（安全侧）：只有启动扫描可以显式选择 residual。 */
+  ownLeasePolicy?: OwnLeasePolicy
 }
 
 /**
  * 其它 worker 持有的未过期租约表示该 run 仍有人在推进，扫描不能按旧事件收敛它。
+ * 本进程持有的未过期租约在 residual 模式下视为上次崩溃的残留，其余模式按存活处理。
  * 无租约的行没有可信任的持有者，与过期租约一样视为可处理；
  * 到期判断与存储的获取条件保持一致：expires_at <= now 即视为过期。
  */
-function leaseBlocksSweep(run: AgentRunRecord, now: number, ownerId: string | undefined): boolean {
+function leaseBlocksSweep(
+  run: AgentRunRecord,
+  now: number,
+  ownerId: string | undefined,
+  ownLeasePolicy: OwnLeasePolicy
+): boolean {
   const owner = run.leaseOwner ?? null
   const expiresAt = run.leaseExpiresAt ?? null
   if (owner === null || expiresAt === null) return false
   if (expiresAt <= now) return false
-  return ownerId === undefined || owner !== ownerId
+  if (ownerId !== undefined && owner === ownerId && ownLeasePolicy === 'residual') return false
+  return true
 }
 
 /** 过期只影响审计与扫描归属，中断分类仍由事件流决定。 */
@@ -131,8 +146,9 @@ async function converge(
 export async function sweepInterruptedRuns(input: SweepInput): Promise<SweepResult[]> {
   const results: SweepResult[] = []
   const now = input.now ?? (() => input.clock.now())
+  const ownLeasePolicy = input.ownLeasePolicy ?? 'live'
   for (const run of await input.store.listNonTerminalRuns()) {
-    if (leaseBlocksSweep(run, now(), input.ownerId)) continue
+    if (leaseBlocksSweep(run, now(), input.ownerId, ownLeasePolicy)) continue
     const events = await input.store.readEvents(run.id, 0)
     const chain = verifyEventChain(events)
     if (!chain.ok) {

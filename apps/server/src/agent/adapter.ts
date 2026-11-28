@@ -150,7 +150,15 @@ export function createAgentRuntime(input: {
     sandbox: input.sandbox,
     sideEffectOf,
     async sweep() {
-      await sweepInterruptedRuns({ store, sideEffectOf, clock: input.clock, ids, ownerId })
+      // 启动扫描发生在任何循环之前：本进程 owner 的未过期租约只能是上次进程的残留。
+      await sweepInterruptedRuns({
+        store,
+        sideEffectOf,
+        clock: input.clock,
+        ids,
+        ownerId,
+        ownLeasePolicy: 'residual'
+      })
     },
     startLeaseSweep() {
       let sweeping = false
@@ -158,7 +166,15 @@ export function createAgentRuntime(input: {
       const timer = setInterval(() => {
         if (sweeping) return
         sweeping = true
-        void sweepInterruptedRuns({ store, sideEffectOf, clock: input.clock, ids, ownerId })
+        // 周期扫描与活跃循环并存：本进程 owner 的未过期租约按存活处理，只收敛已过期的。
+        void sweepInterruptedRuns({
+          store,
+          sideEffectOf,
+          clock: input.clock,
+          ids,
+          ownerId,
+          ownLeasePolicy: 'live'
+        })
           .catch((error: unknown) => {
             console.error('agent lease sweep failed', error)
           })
@@ -169,6 +185,7 @@ export function createAgentRuntime(input: {
       // 扫描只是兜底维护，不应单独阻止 sidecar 退出。
       timer.unref()
       return () => {
+        // 只停止后续 tick；已在执行的一次扫描会跑完，写入错误由上面的 catch 上报。
         clearInterval(timer)
       }
     },
