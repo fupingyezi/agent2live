@@ -1,16 +1,8 @@
-import { MEDIA_TOKEN_ESTIMATE, estimateTokens } from '../context/assembler'
+import { compactionTriggerTokens, estimateHistoryTokens } from '../context/tokens'
 import type { AgentMessage } from '../contracts'
 
 /** 保留原文的最近工具结果条数；更早的结果折叠为占位文本。 */
 export const COMPACTION_KEEP_RECENT = 4
-
-/** 触发压缩的上下文预算比例。 */
-export const COMPACTION_BUDGET_RATIO = 0.6
-
-/** 触发压缩的 token 绝对值上限：预算再大也只按这个规模判断。 */
-export const COMPACTION_MAX_TRIGGER_TOKENS = 24_000
-
-const DEFAULT_CONTEXT_BUDGET_TOKENS = 32_000
 
 export interface CompactionPlan {
   fromSeq: number
@@ -30,20 +22,6 @@ export interface CompactionInput {
 /** 占位文本必须逐字稳定：重放只凭 callId 还原模型可见历史，不能携带时间或结果内容。 */
 export function compactedToolResultText(callId: string): string {
   return JSON.stringify({ truncated: true, callId, note: 'compacted' })
-}
-
-export function compactionTriggerTokens(contextBudgetTokens?: number): number {
-  const budget = contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
-  return Math.min(budget * COMPACTION_BUDGET_RATIO, COMPACTION_MAX_TRIGGER_TOKENS)
-}
-
-/** 与上下文装配一致的文本量估算：媒体引用按固定 token 占位计入。 */
-export function estimateHistoryTokens(history: readonly AgentMessage[]): number {
-  return history.reduce(
-    (sum, message) =>
-      sum + estimateTokens(message.text) + (message.images?.length ?? 0) * MEDIA_TOKEN_ESTIMATE,
-    0
-  )
 }
 
 /** 按调用 id 定向替换消息文本；未知 id 不匹配任何消息，消息数量与顺序保持不变。 */

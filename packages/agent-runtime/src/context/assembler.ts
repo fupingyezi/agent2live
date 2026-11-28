@@ -8,14 +8,16 @@ import {
   type ContextTruncation,
   type MediaResolver
 } from '../contracts'
+import { estimateHistoryTokens, estimateTokens, MEDIA_TOKEN_ESTIMATE } from './tokens'
 
-export const MEDIA_TOKEN_ESTIMATE = 800
+export {
+  DEFAULT_CONTEXT_BUDGET_TOKENS,
+  MEDIA_TOKEN_ESTIMATE,
+  estimateHistoryTokens,
+  estimateTokens
+} from './tokens'
 
 const utf8Encoder = new TextEncoder()
-
-export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 3)
-}
 
 export interface AssembleInput {
   systemPolicy: string
@@ -68,11 +70,7 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
 
   const systemTokens = estimateTokens(input.systemPolicy)
   const userTokens = estimateTokens(userText)
-  const historyTokens = input.history.reduce(
-    (sum, message) =>
-      sum + estimateTokens(message.text) + (message.images?.length ?? 0) * MEDIA_TOKEN_ESTIMATE,
-    0
-  )
+  const historyTokens = estimateHistoryTokens(input.history)
   const mediaSections = sections.filter((section) => (section.media?.length ?? 0) > 0)
   let mediaCount = mediaSections.reduce((sum, section) => sum + (section.media?.length ?? 0), 0)
 

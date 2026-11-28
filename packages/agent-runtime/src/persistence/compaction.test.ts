@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { hashCanonical } from '@agent2live/contracts'
-import { assembleContext } from '../context/assembler'
+import { assembleContext, DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/assembler'
 import type {
   AgentDefinition,
   AgentMessage,
@@ -17,12 +17,8 @@ import { createDefaultPolicyEngine } from '../policy/engine'
 import { rebuildHistory, verifyReplay } from '../replay/rebuild'
 import { defineTool, type ToolHandle } from '../tools/definition'
 import { createToolRegistry, type ToolRegistry } from '../tools/registry'
-import {
-  compactedToolResultText,
-  compactHistory,
-  compactionTriggerTokens,
-  estimateHistoryTokens
-} from './compaction'
+import { compactionTriggerTokens, estimateHistoryTokens } from '../context/tokens'
+import { compactedToolResultText, compactHistory } from './compaction'
 
 const outputSchema = z.object({ answer: z.number() })
 
@@ -162,7 +158,7 @@ function baseInput(registry: ToolRegistry, active: AgentDefinition, gateway: Age
         steers,
         injected,
         history,
-        budgetTokens: definitionOfRun.limits.contextBudgetTokens ?? 32_000,
+        budgetTokens: definitionOfRun.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS,
         media
       })
       return {
@@ -284,26 +280,27 @@ describe('compaction', () => {
     expect(verifyReplay(withoutCompaction)).toEqual({ ok: false, seq: thirdAssistant!.seq })
   })
 
-  it('detects a tampered compaction call list through the later request hash', async () => {
+  it('rejects a compaction tampered with an unknown call id at the compaction event', async () => {
     const { durable } = await runCompactionScenario(1000)
     const events = persisted(durable)
-    const thirdAssistant = durable.find(
-      (event) =>
-        event.kind === 'assistant.message' && (event.payload as { text: string }).text === '{"answer":1}'
-    )
-    expect(thirdAssistant).toBeDefined()
+    const compaction = durable.find((event) => event.kind === 'context.compacted')
+    expect(compaction).toBeDefined()
     const tampered = events.map((event) =>
       event.kind === 'context.compacted'
         ? {
             ...event,
             payload: {
               ...(event.payload as Record<string, unknown>),
+              // 换入一个未知 id：已知 seq 的最大值不再等于记录区间，不能靠未知项放宽定位。
               replacedCallIds: ['c1', 'c2', 'c3', 'c9']
             }
           }
         : event
     )
-    expect(verifyReplay(tampered)).toEqual({ ok: false, seq: thirdAssistant!.seq })
+    expect(replayError(() => verifyReplay(tampered))).toMatchObject({
+      code: 'AGENT_REPLAY_INVALID',
+      details: { reason: 'COMPACTION_INVALID', seq: compaction!.seq }
+    })
   })
 
   it('rejects a compaction event whose seq range does not match the recorded results', async () => {
@@ -392,5 +389,25 @@ describe('compaction', () => {
       }
     ] as unknown as PersistedAgentEvent[]
     expect(replayError(() => verifyReplay(events))).toMatchObject({ code: 'AGENT_REPLAY_INVALID' })
+  })
+
+  it('rejects a compaction range that points at or past its own event', () => {
+    const events = [
+      {
+        seq: 1,
+        kind: 'context.compacted',
+        payload: {
+          kind: 'context.compacted',
+          fromSeq: 1,
+          toSeq: 1,
+          replacedToolResults: 1,
+          replacedCallIds: ['unknown']
+        }
+      }
+    ] as unknown as PersistedAgentEvent[]
+    expect(replayError(() => verifyReplay(events))).toMatchObject({
+      code: 'AGENT_REPLAY_INVALID',
+      details: { reason: 'COMPACTION_INVALID', field: 'toSeq' }
+    })
   })
 })

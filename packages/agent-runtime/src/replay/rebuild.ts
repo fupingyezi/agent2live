@@ -174,8 +174,9 @@ function assertNoOutstandingCalls(state: ReplayState, seq: number): void {
 
 /**
  * 压缩事件的可重放性由 replacedCallIds 决定：列出的调用必须是本事件流里见过的工具结果，
- * 且区间要与它们实际落库的 seq 对应。未知 callId 只忽略替换，不推断内容；区间不符
- * 则说明事件被改写，继续重放会把后续请求 hash 判成另一种历史。
+ * 且区间要与它们实际落库的 seq 对应。未知 callId 只忽略替换，不推断内容；但只要还有
+ * 已知调用，区间就必须等于已知 seq 的最小/最大值——换入未知 id 不能成为放宽定位的手段。
+ * 压缩只能引用已经出现的工具结果，指向自身或未来的区间说明事件被改写。
  */
 function compactionOf(payload: unknown, seq: number, state: ReplayState): string[] {
   const body = recordOf(payload)
@@ -188,6 +189,7 @@ function compactionOf(payload: unknown, seq: number, state: ReplayState): string
   if (typeof toSeq !== 'number' || !Number.isInteger(toSeq) || toSeq < fromSeq) {
     fail('COMPACTION_INVALID', seq, { field: 'toSeq' })
   }
+  if (toSeq >= seq) fail('COMPACTION_INVALID', seq, { field: 'toSeq' })
   const replacedCallIds = body.replacedCallIds
   if (!Array.isArray(replacedCallIds) || replacedCallIds.length === 0) {
     fail('COMPACTION_INVALID', seq, { field: 'replacedCallIds' })
@@ -213,7 +215,7 @@ function compactionOf(payload: unknown, seq: number, state: ReplayState): string
     recordedMax = Math.max(recordedMax, value)
     recordedCount += 1
   }
-  if (recordedCount === callIds.length && (recordedMin !== fromSeq || recordedMax !== toSeq)) {
+  if (recordedCount > 0 && (recordedMin !== fromSeq || recordedMax !== toSeq)) {
     fail('COMPACTION_INVALID', seq, { field: 'toSeq' })
   }
   return callIds

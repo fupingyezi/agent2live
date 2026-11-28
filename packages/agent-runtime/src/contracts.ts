@@ -41,6 +41,15 @@ export interface AgentUsage {
   costUsd: number | null
 }
 
+/** 步骤边界的累计消耗：检查点携带它，恢复从最近一条继续而不是重新计数。 */
+export interface CheckpointBudget {
+  steps: number
+  toolCalls: number
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+}
+
 export type AgentChunkBody =
   | { kind: 'message.delta'; text: string }
   | { kind: 'status'; phase: string }
@@ -101,6 +110,10 @@ export type AgentChunkBody =
       lastHash: string | null
       projection: { id: string; version: string } | null
       baseHashes: Record<string, string>
+      /** 边界处已累计的预算计数；恢复用它继续推进，不把限额与墙钟归零。 */
+      budget: CheckpointBudget
+      /** 本边界模型实际读取的快照引用 hash；null 表示上下文内联在 run 行里。 */
+      snapshotRefHash: string | null
     }
   | { kind: 'usage'; usage: AgentUsage }
   | { kind: 'context.truncated'; sections: ContextTruncation[] }

@@ -469,6 +469,35 @@ describe('createAgentStore', () => {
     expect(replay[0]!.kind).toBe('usage')
   })
 
+  it('round-trips checkpoint budgets and snapshot commitments', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    const payload = {
+      kind: 'checkpoint',
+      checkpointId: 'cp_1_0',
+      stepIndex: 1,
+      lastSeq: 0,
+      lastHash: null,
+      projection: null,
+      baseHashes: {},
+      budget: { steps: 1, toolCalls: 2, inputTokens: 3, outputTokens: 4, costUsd: 0.5 },
+      snapshotRefHash: 'd'.repeat(64)
+    }
+    await store.appendDurable({
+      schemaVersion: 'agent-chunk/1',
+      eventId: 'aevt_checkpoint',
+      runId: 'arun_01A',
+      parentRunId: null,
+      seq: 1,
+      eventHash: 'e'.repeat(64),
+      kind: 'checkpoint',
+      payload,
+      emittedAt: 1001
+    })
+    const events = await store.readEvents('arun_01A', 0)
+    expect(events[0]?.payload).toEqual(payload)
+  })
+
   it('rejects duplicate event seq', async () => {
     const store = setup()
     await store.createRun(runRecord)

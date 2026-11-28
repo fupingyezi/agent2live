@@ -25,15 +25,17 @@ import {
   type PendingApproval,
   type PersistedAgentEvent,
   type ProviderChatInput,
+  type ProviderChatResult,
   type ProviderToolCall,
   type ToolCallRecord
 } from '../contracts'
 import { chainEventHash, type EnvelopeDraft } from '../events/emitter'
 import * as packageEntry from '../index'
 import type { ApprovalGate, ApprovalResult } from '../interaction/approval'
+import { verifyReplay } from '../replay/rebuild'
 import { createSkillRuntime } from '../skills/runtime'
 import type { SkillFile, SkillStore } from '../skills/types'
-import { defineTool } from '../tools/definition'
+import { defineTool, type ToolHandle } from '../tools/definition'
 import { createToolRegistry } from '../tools/registry'
 
 const definition: AgentDefinition = {
@@ -2003,6 +2005,408 @@ describe('resume durable history verification', () => {
       retryable: false,
       details: { seq: 1 }
     })
+  })
+})
+
+describe('checkpoint budget and watermark recovery', () => {
+  function checkpointEvent(overrides: Record<string, unknown> = {}): EventBody {
+    return {
+      kind: 'checkpoint' as const,
+      payload: {
+        kind: 'checkpoint',
+        checkpointId: 'cp_seed_1',
+        stepIndex: 1,
+        lastSeq: 0,
+        lastHash: null,
+        projection: null,
+        baseHashes: {},
+        budget: { steps: 1, toolCalls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+        snapshotRefHash: null,
+        ...overrides
+      }
+    }
+  }
+
+  function gatewayOf(calls: ProviderChatInput[]): AgentProviderGateway {
+    return {
+      async chat(input) {
+        calls.push(input)
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+  }
+
+  it('continues budget counters from the last checkpoint', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, runs, store, events } = harnessWith({ providerGateways: gatewayOf(calls) })
+    const run = runRecord({
+      id: 'arun_checkpoint_budget',
+      status: 'running',
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    await appendChainedEvents(store, run.id, [checkpointEvent()])
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(calls).toHaveLength(1)
+    const checkpoints = (events.get(run.id) ?? []).filter((event) => event.kind === 'checkpoint')
+    const last = checkpoints.at(-1)?.payload as { budget: { steps: number } }
+    // 定义上限 maxSteps=2：恢复后只再执行一步；计数若被归零，这里会是 1。
+    expect(last.budget.steps).toBe(2)
+  })
+
+  it('fails resume when the checkpoint watermark is beyond the durable tail', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, runs, store, events } = harnessWith({ providerGateways: gatewayOf(calls) })
+    const run = runRecord({
+      id: 'arun_checkpoint_truncated',
+      status: 'running',
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    await appendChainedEvents(store, run.id, [checkpointEvent({ lastSeq: 5 })])
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
+    expect(calls).toHaveLength(0)
+    const error = (events.get(run.id) ?? []).find((event) => event.kind === 'error')
+    expect(error?.payload).toMatchObject({
+      code: 'AGENT_REPLAY_INVALID',
+      details: { reason: 'CHECKPOINT_WATERMARK_AHEAD', checkpointSeq: 5, tail: 1 }
+    })
+  })
+
+  it('fails resume when the checkpoint snapshot commitment differs from the run reference', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, runs, store, events } = harnessWith({ providerGateways: gatewayOf(calls) })
+    const run = runRecord({
+      id: 'arun_checkpoint_snapshot',
+      status: 'running',
+      provider: { connectionId: 'conn_1', modelId: 'm' },
+      snapshotRef: { artifactId: 'a'.repeat(64), hash: 'a'.repeat(64) }
+    })
+    runs.set(run.id, run)
+    await appendChainedEvents(store, run.id, [checkpointEvent({ snapshotRefHash: 'b'.repeat(64) })])
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
+    expect(calls).toHaveLength(0)
+    const error = (events.get(run.id) ?? []).find((event) => event.kind === 'error')
+    expect(error?.payload).toMatchObject({
+      code: 'AGENT_REPLAY_INVALID',
+      details: { reason: 'CHECKPOINT_SNAPSHOT_MISMATCH' }
+    })
+  })
+})
+
+describe('resume compaction continuity', () => {
+  const resumeDefinition: AgentDefinition = {
+    ...definition,
+    id: 'test.compactionResume',
+    allowedTools: ['test.blob'],
+    limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 10, contextBudgetTokens: 1300 }
+  }
+
+  function resumeBlobTool(): ToolHandle {
+    return defineTool(
+      {
+        id: 'test.blob',
+        version: '1.0.0',
+        description: '大结果',
+        inputSchema: z.object({ index: z.number() }),
+        outputSchema: z.object({ blob: z.string() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 20_000,
+        concurrency: 'safe'
+      },
+      async ({ index }) => ({ blob: (index >= 6 ? 'y' : 'x').repeat(index >= 6 ? 800 : 20) })
+    )
+  }
+
+  function blobCalls(first: number, count: number): ProviderToolCall[] {
+    return Array.from({ length: count }, (_, offset) => {
+      const index = first + offset
+      return { id: `c${index}`, name: 'test.blob', argumentsJson: JSON.stringify({ index }) }
+    })
+  }
+
+  /** 重启前的部分事件：一步里产生了五条小工具结果，请求 hash 只覆盖该用户消息。 */
+  function partialEvents(): EventBody[] {
+    const contextHash = 'a'.repeat(64)
+    const toolSchemaHash = hashCanonical([])
+    const request = {
+      connectionId: 'conn_1',
+      modelId: 'm',
+      maxTokens: 12_000,
+      responseFormat: 'json' as const,
+      systemHash: hashCanonical(resumeDefinition.systemPolicy),
+      contextHash
+    }
+    const calls = blobCalls(1, 5)
+    const requestHash = hashCanonical({
+      ...request,
+      messages: serializableMessages([{ role: 'user', text: 'hi' }]),
+      toolSchemaHash
+    })
+    return [
+      {
+        kind: 'checkpoint' as const,
+        payload: {
+          kind: 'checkpoint',
+          checkpointId: 'cp_1_0',
+          stepIndex: 1,
+          lastSeq: 0,
+          lastHash: null,
+          projection: null,
+          baseHashes: {},
+          budget: { steps: 1, toolCalls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+          snapshotRefHash: null
+        }
+      },
+      {
+        kind: 'user.message' as const,
+        payload: {
+          kind: 'user.message',
+          message: { text: 'hi', images: [] },
+          source: 'input',
+          contextHash
+        }
+      },
+      {
+        kind: 'assistant.message' as const,
+        payload: {
+          kind: 'assistant.message',
+          text: '',
+          toolCalls: calls,
+          requestHash,
+          toolSchemaHash,
+          request
+        }
+      },
+      ...calls.map((call) => ({
+        kind: 'tool.result' as const,
+        payload: {
+          kind: 'tool.result' as const,
+          callId: call.id,
+          result: { ok: true, output: { blob: 'x'.repeat(20) } }
+        }
+      }))
+    ]
+  }
+
+  it('compacts tool results recorded before the restart together with new ones', async () => {
+    const providerCalls: ProviderChatInput[] = []
+    const responses: ProviderChatResult[] = [
+      { text: '', toolCalls: blobCalls(6, 4), usage: null, providerRequestId: null },
+      { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+    ]
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        providerCalls.push(input)
+        const next = responses.shift()
+        if (!next) throw new Error('no more mock responses')
+        return next
+      }
+    }
+    const { harness, runs, store, events } = harnessWith({
+      definitions: [resumeDefinition],
+      toolGateway: { list: () => [resumeBlobTool()] },
+      providerGateways: gateway
+    })
+    const run = runRecord({
+      id: 'arun_resume_compaction',
+      status: 'running',
+      definitionId: resumeDefinition.id,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    await appendChainedEvents(store, run.id, partialEvents())
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    const durable = events.get(run.id) ?? []
+    const compaction = durable.find((event) => event.kind === 'context.compacted')?.payload as
+      | { fromSeq: number; toSeq: number; replacedCallIds: string[] }
+      | undefined
+    expect(compaction).toBeDefined()
+    // 重启前的五条结果仍按原 seq 进入候选，与新结果一起参与同一份最近窗口。
+    expect(compaction!.replacedCallIds).toEqual(['c1', 'c2', 'c3', 'c4', 'c5'])
+    const oldResults = durable.filter((event) => event.kind === 'tool.result').slice(0, 5)
+    expect(compaction!.fromSeq).toBe(oldResults[0]!.seq)
+    expect(compaction!.toSeq).toBe(oldResults[4]!.seq)
+
+    const finalRequest = providerCalls.at(-1)!
+    const toolMessages = finalRequest.messages.filter((message) => message.role === 'tool')
+    expect(toolMessages.map((message) => message.toolCallId)).toEqual([
+      'c1',
+      'c2',
+      'c3',
+      'c4',
+      'c5',
+      'c6',
+      'c7',
+      'c8',
+      'c9'
+    ])
+    expect(toolMessages.slice(0, 5).every((message) => message.text.includes('compacted'))).toBe(true)
+    expect(toolMessages.slice(5).every((message) => message.text.includes('yyyy'))).toBe(true)
+    // 压缩事件与恢复后请求的 hash 可复算：同一份折叠历史既用于记录也用于重放。
+    expect(verifyReplay(durable, [])).toEqual({ ok: true })
+  })
+})
+
+describe('session prefix hardening', () => {
+  it('excludes a prior run that completed after the current run was created', async () => {
+    const calls: ProviderChatInput[] = []
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, runs, store } = harnessWith({ providerGateways: gateway })
+    const prior = runRecord({
+      id: 'arun_late_prior',
+      sessionId: 'asess_prefix_late',
+      status: 'completed',
+      createdAt: 1000,
+      finishedAt: 3000
+    })
+    const current = runRecord({
+      id: 'arun_late_current',
+      sessionId: 'asess_prefix_late',
+      status: 'running',
+      createdAt: 2000,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(prior.id, prior)
+    runs.set(current.id, current)
+    await appendChainedEvents(store, prior.id, [
+      {
+        kind: 'user.message',
+        payload: {
+          kind: 'user.message',
+          message: { text: 'late prior', images: [] },
+          source: 'input',
+          contextHash: 'b'.repeat(64)
+        }
+      }
+    ])
+
+    await harness.resume(current.id)
+    const settled = await harness.awaitTerminal(current.id)
+    expect(settled.status).toBe('completed')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.messages.some((message) => message.text === 'late prior')).toBe(false)
+  })
+
+  it('fails resume closed when a prior prefix run has a broken event chain', async () => {
+    const calls: ProviderChatInput[] = []
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, runs, store, events } = harnessWith({ providerGateways: gateway })
+    const prior = runRecord({
+      id: 'arun_tampered_prior',
+      sessionId: 'asess_prefix_tampered',
+      status: 'completed',
+      createdAt: 1000,
+      finishedAt: 1500
+    })
+    const current = runRecord({
+      id: 'arun_tampered_current',
+      sessionId: 'asess_prefix_tampered',
+      status: 'running',
+      createdAt: 2000,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(prior.id, prior)
+    runs.set(current.id, current)
+    await appendChainedEvents(store, prior.id, [
+      {
+        kind: 'user.message',
+        payload: {
+          kind: 'user.message',
+          message: { text: 'prior turn', images: [] },
+          source: 'input',
+          contextHash: 'b'.repeat(64)
+        }
+      }
+    ])
+    const priorEvents = events.get(prior.id) ?? []
+    priorEvents[0]!.eventHash = 'f'.repeat(64)
+
+    await harness.resume(current.id)
+    const settled = await harness.awaitTerminal(current.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
+    expect(calls).toHaveLength(0)
+    const error = (events.get(current.id) ?? []).find((event) => event.kind === 'error')
+    expect(error?.payload).toMatchObject({
+      code: 'AGENT_REPLAY_INVALID',
+      details: { priorRunId: prior.id }
+    })
+  })
+
+  it('excludes completed tool_workflow runs from the session prefix', async () => {
+    const calls: ProviderChatInput[] = []
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, runs, store } = harnessWith({ providerGateways: gateway })
+    const prior = runRecord({
+      id: 'arun_workflow_prior',
+      sessionId: 'asess_prefix_workflow',
+      status: 'completed',
+      createdAt: 1000,
+      finishedAt: 1500,
+      definitionId: 'test.workflow',
+      provider: null
+    })
+    const current = runRecord({
+      id: 'arun_workflow_current',
+      sessionId: 'asess_prefix_workflow',
+      status: 'running',
+      createdAt: 2000,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(prior.id, prior)
+    runs.set(current.id, current)
+    await appendChainedEvents(store, prior.id, [
+      {
+        kind: 'tool.call.requested',
+        payload: {
+          kind: 'tool.call.requested',
+          call: { id: 'wf_1', name: 'test.workflow.step', argumentsJson: '{}' }
+        }
+      },
+      {
+        kind: 'tool.result',
+        payload: { kind: 'tool.result', callId: 'wf_1', result: { ok: true } }
+      }
+    ])
+
+    await harness.resume(current.id)
+    const settled = await harness.awaitTerminal(current.id)
+    expect(settled.status).toBe('completed')
+    expect(calls).toHaveLength(1)
+    // 工作流前缀若被重建，它的工具结果会成为无主调用并让本 run 直接失败。
+    expect(calls[0]!.messages.filter((message) => message.role === 'tool')).toHaveLength(0)
   })
 })
 

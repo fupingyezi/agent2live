@@ -5,7 +5,7 @@ import { defineTool } from '../tools/definition'
 import { createBudgetLedger } from '../budget/ledger'
 import { MAX_PARALLEL_SAFE_TOOLS, createRunBudget, runLoop, type LoopInput } from './engine'
 import { createToolRegistry } from '../tools/registry'
-import { assembleContext } from '../context/assembler'
+import { assembleContext, DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/assembler'
 import { AgentRuntimeError } from '../contracts'
 import type {
   AgentDefinition,
@@ -143,7 +143,7 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
           steers,
           injected,
           history,
-          budgetTokens: active.limits.contextBudgetTokens ?? 32_000,
+          budgetTokens: active.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS,
           media
         })
         return {
@@ -186,7 +186,7 @@ function fixtureTool(options: FixtureToolOptions, execute: () => Promise<Record<
 describe('createRunBudget', () => {
   it('charges the shared ledger and stops when the ledger is exhausted', () => {
     const ledger = createBudgetLedger({ tokens: 10 })
-    const budget = createRunBudget(definition().limits, clock, ledger)
+    const budget = createRunBudget(definition().limits, clock, { ledger })
     budget.chargeUsage({ inputTokens: 6, outputTokens: 6, costUsd: null })
     expect(ledger.snapshot().tokens).toBe(12)
     expect(budget.check()).toBe('AGENT_BUDGET_EXHAUSTED')
@@ -196,6 +196,34 @@ describe('createRunBudget', () => {
     const budget = createRunBudget(definition().limits, clock)
     budget.advanceStep()
     expect(budget.check()).toBeNull()
+  })
+
+  it('continues from seeded counters without resetting the wall clock', () => {
+    let now = 50_000
+    const resumeClock = { now: () => now }
+    const initial = { steps: 1, toolCalls: 1, inputTokens: 10, outputTokens: 5, costUsd: 0.5 }
+    const first = createRunBudget(definition().limits, resumeClock, { initial, startedAt: 0 })
+    expect(first.snapshot()).toEqual(initial)
+    first.advanceStep()
+    first.advanceToolCall()
+    // 第二次恢复读取第一次恢复后记录的快照：计数继续累加而不是回到零。
+    const second = createRunBudget(definition().limits, resumeClock, {
+      initial: first.snapshot(),
+      startedAt: 0
+    })
+    expect(second.snapshot()).toMatchObject({ steps: 2, toolCalls: 2, inputTokens: 10, outputTokens: 5 })
+    now = 60_001
+    // 起算点仍是 run 创建时间；若恢复重置墙钟，这里只经过 10 秒，不会耗尽。
+    expect(second.check()).toBe('AGENT_BUDGET_EXHAUSTED')
+  })
+
+  it('counts seeded steps and tool calls against the limits', () => {
+    const budget = createRunBudget({ ...definition().limits, maxSteps: 1, maxToolCalls: 1 }, clock, {
+      initial: { steps: 1, toolCalls: 1, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      startedAt: clock.now()
+    })
+    budget.advanceStep()
+    expect(budget.check()).toBe('AGENT_BUDGET_EXHAUSTED')
   })
 
   it('charges a shared ledger once per provider response and fails the next check at the limit', async () => {
@@ -220,7 +248,7 @@ describe('createRunBudget', () => {
       registry,
       definition: definition({ allowedTools: ['test.ping'] })
     })
-    const budget = createRunBudget(definition().limits, clock, ledger)
+    const budget = createRunBudget(definition().limits, clock, { ledger })
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, budget })
     expect(outcome.status).toBe('completed')
     expect(calls).toHaveLength(2)
@@ -261,11 +289,24 @@ describe('runLoop', () => {
     const { input, durable } = baseInput({ baseHashes: { draft: 'd'.repeat(64) } })
     await runLoop({ ...(input as unknown as LoopInput), gateway })
     const checkpoint = durable.find((event) => event.kind === 'checkpoint') as {
-      payload: { baseHashes: Record<string, string>; stepIndex: number }
+      payload: {
+        baseHashes: Record<string, string>
+        stepIndex: number
+        budget: Record<string, number>
+        snapshotRefHash: string | null
+      }
     }
     expect(checkpoint.payload.baseHashes).toEqual({ draft: 'd'.repeat(64) })
     expect(checkpoint.payload.stepIndex).toBe(1)
     expect(checkpoint.payload).toMatchObject({ lastSeq: 0, lastHash: null, projection: null })
+    expect(checkpoint.payload.budget).toEqual({
+      steps: 1,
+      toolCalls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: 0
+    })
+    expect(checkpoint.payload.snapshotRefHash).toBeNull()
 
     const proposal = durable.find((event) => event.kind === 'proposal')
     const completion = durable.at(-1) as {
@@ -282,6 +323,62 @@ describe('runLoop', () => {
     expect(completion.payload).toMatchObject({ baseHashes: { draft: 'd'.repeat(64) }, stepIndex: 2 })
     expect(completion.payload.lastSeq).toBe(proposal?.seq)
     expect(completion.payload.lastHash).toBe(proposal?.eventHash)
+  })
+
+  it('records cumulative budget counters and the snapshot hash in every checkpoint', async () => {
+    const registry = createToolRegistry()
+    registry.register(fixtureTool({ id: 'test.ping', concurrency: 'safe' }, async () => ({})))
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.ping', argumentsJson: '{}' }],
+        usage: { inputTokens: 1, outputTokens: 2, costUsd: 0.5 },
+        providerRequestId: null
+      },
+      {
+        text: '{"answer":1}',
+        toolCalls: [],
+        usage: { inputTokens: 3, outputTokens: 4, costUsd: 0.25 },
+        providerRequestId: null
+      }
+    ])
+    const snapshotRefHash = 'f'.repeat(64)
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.ping'] }),
+      snapshotRefHash
+    })
+    await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const checkpoints = durable.filter((event) => event.kind === 'checkpoint') as Array<{
+      payload: { budget: Record<string, number>; snapshotRefHash: string | null }
+    }>
+    expect(checkpoints).toHaveLength(3)
+    expect(checkpoints.map((event) => event.payload.snapshotRefHash)).toEqual([
+      snapshotRefHash,
+      snapshotRefHash,
+      snapshotRefHash
+    ])
+    expect(checkpoints[0]!.payload.budget).toEqual({
+      steps: 1,
+      toolCalls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: 0
+    })
+    expect(checkpoints[1]!.payload.budget).toEqual({
+      steps: 2,
+      toolCalls: 1,
+      inputTokens: 1,
+      outputTokens: 2,
+      costUsd: 0.5
+    })
+    expect(checkpoints[2]!.payload.budget).toEqual({
+      steps: 2,
+      toolCalls: 1,
+      inputTokens: 4,
+      outputTokens: 6,
+      costUsd: 0.75
+    })
   })
 
   it('accepts JSON wrapped in prose or code fences', async () => {

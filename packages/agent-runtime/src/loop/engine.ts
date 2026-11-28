@@ -14,6 +14,7 @@ import {
   type AgentProviderGateway,
   type AgentUsage,
   type ApprovalProofBindings,
+  type CheckpointBudget,
   type Clock,
   type ContextSection,
   type ContextTruncation,
@@ -25,6 +26,7 @@ import {
   type ScopeBinding,
   type ToolInvocationRecorder
 } from '../contracts'
+import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
 import type { ChunkEmitter } from '../events/emitter'
 import type { ApprovalGate, ApprovalResult } from '../interaction/approval'
 import { compactHistory } from '../persistence/compaction'
@@ -44,7 +46,14 @@ export interface RunBudget {
   advanceToolCall(): void
   chargeUsage(usage: AgentUsage | null): void
   check(): string | null
-  snapshot(): { steps: number; toolCalls: number; inputTokens: number; outputTokens: number; costUsd: number }
+  snapshot(): CheckpointBudget
+}
+
+/** 恢复参数：计数从最近检查点继续，墙钟始终从 run 创建时间起算。 */
+export interface RunBudgetOptions {
+  ledger?: BudgetLedger
+  initial?: CheckpointBudget
+  startedAt?: number
 }
 
 /**
@@ -54,14 +63,14 @@ export interface RunBudget {
 export function createRunBudget(
   limits: AgentDefinition['limits'],
   clock: Clock,
-  ledger?: BudgetLedger
+  options: RunBudgetOptions = {}
 ): RunBudget {
-  let steps = 0
-  let toolCalls = 0
-  let inputTokens = 0
-  let outputTokens = 0
-  let costUsd = 0
-  const startedAt = clock.now()
+  let steps = options.initial?.steps ?? 0
+  let toolCalls = options.initial?.toolCalls ?? 0
+  let inputTokens = options.initial?.inputTokens ?? 0
+  let outputTokens = options.initial?.outputTokens ?? 0
+  let costUsd = options.initial?.costUsd ?? 0
+  const startedAt = options.startedAt ?? clock.now()
   return {
     advanceStep() {
       steps += 1
@@ -74,7 +83,7 @@ export function createRunBudget(
       inputTokens += usage.inputTokens ?? 0
       outputTokens += usage.outputTokens ?? 0
       costUsd += usage.costUsd ?? 0
-      ledger?.charge(usage)
+      options.ledger?.charge(usage)
     },
     check() {
       if (clock.now() - startedAt > limits.maxWallTimeMs) return 'AGENT_BUDGET_EXHAUSTED'
@@ -84,7 +93,7 @@ export function createRunBudget(
         const used = limits.costBudget.meter === 'usd' ? costUsd : inputTokens + outputTokens
         if (used > limits.costBudget.limit) return 'AGENT_BUDGET_EXHAUSTED'
       }
-      if (ledger?.exhausted()) return 'AGENT_BUDGET_EXHAUSTED'
+      if (options.ledger?.exhausted()) return 'AGENT_BUDGET_EXHAUSTED'
       return null
     },
     snapshot() {
@@ -129,6 +138,12 @@ export interface LoopInput {
   completionGuard?: () => Promise<CompletionGuardResult>
   /** 恢复时从持久事件重建的历史；新 run 为空，循环从它继续累积。 */
   initialHistory?: AgentMessage[]
+  /** 会话前缀条数：步骤边界压缩只折叠本 run 追加的历史，前缀永远保持原样。 */
+  historyBaseLength?: number
+  /** 本 run 已持久化的工具结果 seq；恢复后旧结果仍参与同一份最近窗口。 */
+  initialToolResultSeqs?: ReadonlyMap<string, number>
+  /** 检查点记录的快照引用 hash；null 表示上下文内联在 run 行里。 */
+  snapshotRefHash?: string | null
   /** 绑定 Skill 的指令摘要；每步装配都原样附加，本身不参与预算截断。 */
   skillSections?: ContextSection[]
   assemble: (input: {
@@ -175,14 +190,15 @@ async function emitToolResult(
 async function compactHistoryAtStep(
   input: LoopInput,
   history: AgentMessage[],
-  toolResultSeqs: ReadonlyMap<string, number>
+  toolResultSeqs: ReadonlyMap<string, number>,
+  historyBaseLength: number
 ): Promise<void> {
   const contextBudgetTokens = input.definition.limits.contextBudgetTokens
   const plan = compactHistory({
     history,
     toolResultSeqs,
     ...(contextBudgetTokens === undefined ? {} : { contextBudgetTokens }),
-    fromIndex: input.initialHistory?.length ?? 0
+    fromIndex: historyBaseLength
   })
   if (!plan) return
   await input.emitter.emit({
@@ -232,7 +248,9 @@ function checkpointBody(input: LoopInput, stepIndex: number): AgentChunkBody {
     lastSeq: state.lastSeq,
     lastHash: state.lastHash,
     projection: projection ? { id: projection.id, version: projection.version } : null,
-    baseHashes: input.baseHashes
+    baseHashes: input.baseHashes,
+    budget: input.budget.snapshot(),
+    snapshotRefHash: input.snapshotRefHash ?? null
   }
 }
 
@@ -672,7 +690,7 @@ async function runToolGroup(
 ): Promise<LoopOutcome | null> {
   const remainingContextTokens = Math.max(
     0,
-    (input.definition.limits.contextBudgetTokens ?? 32_000) - estimatedTokens
+    (input.definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS) - estimatedTokens
   )
   const slots: ToolSlot[] = []
   let cancelledBeforeStart = false
@@ -871,7 +889,7 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
     const attempt = await prepareInvocation(
       input,
       call,
-      input.definition.limits.contextBudgetTokens ?? 32_000
+      input.definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
     )
     if (attempt.kind !== 'ready') {
       await recordSlot(input, attempt.slot)
@@ -926,15 +944,17 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
   if (!input.provider) return { status: 'failed', code: 'AGENT_PROVIDER_REQUIRED' }
 
   const history: AgentMessage[] = [...(input.initialHistory ?? [])]
-  // 本 run 内工具结果的持久 seq；压缩只按这份映射认定可折叠的调用。
-  const toolResultSeqs = new Map<string, number>()
+  // 工具结果的持久 seq 在恢复时从既有事件继续填充；压缩只按这份映射认定可折叠的调用。
+  const toolResultSeqs = new Map(input.initialToolResultSeqs ?? [])
+  // 会话前缀不是本 run 的折叠对象；恢复后的边界必须从本 run 第一条消息起算。
+  const historyBaseLength = input.historyBaseLength ?? input.initialHistory?.length ?? 0
   while (true) {
     if (cancelled(input.signal)) return { status: 'cancelled' }
     input.budget.advanceStep()
     const budgetCode = input.budget.check()
     if (budgetCode) return { status: 'failed', code: budgetCode }
     // 压缩先于边界检查点：检查点链尾落在压缩事件之后，按它恢复得到同一份历史。
-    await compactHistoryAtStep(input, history, toolResultSeqs)
+    await compactHistoryAtStep(input, history, toolResultSeqs, historyBaseLength)
     await input.emitter.emit(checkpointBody(input, input.budget.snapshot().steps))
 
     const stepInput = input.inbox.claim()

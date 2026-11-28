@@ -31,6 +31,7 @@ import {
 } from '../contracts'
 import { createBudgetLedger, type BudgetLedger } from '../budget/ledger'
 import { assembleContext } from '../context/assembler'
+import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
 import { createAskUserTool, type AskUserInput, type UserAnswers } from '../interaction/ask-user'
 import type { ApprovalGate } from '../interaction/approval'
@@ -59,7 +60,13 @@ import type { AgentToolGateway } from '../tools/definition'
 import { createToolRegistry } from '../tools/registry'
 import { createStoreApprovalGate, withApprovalLifecycle, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval-gate'
 import { createToolInvocationRecorder } from './invocation-recorder'
-import { checkpointBaseHashes, resolveHistoryMedia } from './replay-support'
+import {
+  checkpointBaseHashes,
+  recoverLastCheckpoint,
+  resolveHistoryMedia,
+  toolResultSeqsOf
+} from './replay-support'
+import { isReplayableModelRun, isSessionPrefixRun } from './session'
 import { loadLoopSnapshot, resolveRunSnapshot } from './snapshot'
 import { delay, pause } from './timing'
 
@@ -638,21 +645,18 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   }
 
   /**
-   * 会话历史只取当前 run 之前（created_at/id 序）已完成的根 run：失败、取消、未知或
-   * 未结束的 run 可能留下不完整对话，不进入后续上下文；子 run 使用独立会话，
+   * 会话历史只取当前 run 创建前就已完成的根 run：完成时间固定，恢复时前缀不会因其它
+   * run 稍后完成而改变；失败、取消与未结束的 run 可能留下不完整对话，不进入后续上下文。
+   * 工具工作流的完成 run 没有 assistant 轮次，同样排除；子 run 使用独立会话，
    * 深度过滤同时挡住共享会话中的子级事件。
    * 事件按全局到达序一次读取，再按 run 分组重建——seq 在每个 run 内独立递增，
-   * 跨 run 拼接成单一事件流会被顺序校验拒绝。
+   * 跨 run 拼接成单一事件流会被顺序校验拒绝。每段切片先单独验链，损坏的前缀
+   * 以 priorRunId 失败关闭，不能把裁剪或改写过的记录当作历史。
    */
   async function sessionHistoryFor(run: AgentRunRecord): Promise<AgentMessage[]> {
     const runs = await deps.runStore.listSessionRuns(run.sessionId)
     const prior = runs.filter(
-      (candidate) =>
-        candidate.id !== run.id &&
-        (candidate.createdAt < run.createdAt ||
-          (candidate.createdAt === run.createdAt && candidate.id < run.id)) &&
-        candidate.depth === 0 &&
-        candidate.status === 'completed'
+      (candidate) => isSessionPrefixRun(candidate, run) && isReplayableModelRun(candidate, findDefinition)
     )
     if (prior.length === 0) return []
     const eligible = new Set(prior.map((candidate) => candidate.id))
@@ -665,7 +669,16 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
     const history: AgentMessage[] = []
     for (const candidate of prior) {
-      history.push(...rebuildHistory(grouped.get(candidate.id) ?? []))
+      const events = grouped.get(candidate.id) ?? []
+      const chain = verifyEventChain(events)
+      if (!chain.ok) {
+        throw new AgentRuntimeError('AGENT_REPLAY_INVALID', {
+          reason: 'SESSION_EVENT_CHAIN_INVALID',
+          priorRunId: candidate.id,
+          seq: chain.seq
+        })
+      }
+      history.push(...rebuildHistory(events))
     }
     return history
   }
@@ -775,6 +788,23 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         await failRun(run.id, 'AGENT_REPLAY_INVALID')
         return
       }
+      // 恢复先核对最后一条检查点：水位越过已持久化尾部说明事件被截断，快照承诺不符说明
+      // 本轮读取的输入与记录不同。两者都按重放失败收敛，不能从不可信的状态继续推进。
+      const checkpointRecovery = recoverLastCheckpoint(existing, run.snapshotRef?.hash ?? null)
+      if (!checkpointRecovery.ok) {
+        try {
+          await emitter.emit({
+            kind: 'error',
+            code: 'AGENT_REPLAY_INVALID',
+            retryable: false,
+            details: checkpointRecovery.details
+          })
+        } catch {
+          // 审计事件写入失败不能阻止 run 收敛到失败
+        }
+        await failRun(run.id, 'AGENT_REPLAY_INVALID')
+        return
+      }
       // 快照在每次循环启动时解析一次，后续步骤复用同一份对象；引用损坏时不退回内联输入。
       let loopSnapshot: unknown = run.context
       if (run.snapshotRef) {
@@ -796,10 +826,11 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         loopSnapshot = loaded.snapshot
       }
       let initialHistory: AgentMessage[] = []
+      let sessionPrefix: AgentMessage[] = []
       if (definition.executionMode === 'model') {
         try {
           // 会话前缀先于本 run 的事件进入模型历史；恢复时它也必须参与请求 hash 复算。
-          const sessionPrefix = await sessionHistoryFor(run)
+          sessionPrefix = await sessionHistoryFor(run)
           // 恢复只接受可重放的记录：请求 hash、系统提示词承诺与历史重建任一不符都拒绝继续。
           const replay = verifyReplay(existing, sessionPrefix)
           if (!replay.ok) {
@@ -816,8 +847,17 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           initialHistory = await resolveHistoryMedia(rebuildHistory(existing, sessionPrefix), deps.media)
         } catch (error) {
           const code = error instanceof AgentRuntimeError ? error.code : 'AGENT_REPLAY_INVALID'
+          const details =
+            error instanceof AgentRuntimeError && Object.keys(error.details).length > 0
+              ? error.details
+              : undefined
           try {
-            await emitter.emit({ kind: 'error', code, retryable: false })
+            await emitter.emit({
+              kind: 'error',
+              code,
+              retryable: false,
+              ...(details === undefined ? {} : { details })
+            })
           } catch {
             // 审计事件写入失败不能阻止 run 收敛到失败
           }
@@ -888,6 +928,13 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         : storeApproval.gate
       // 指令摘要按绑定顺序固定生成一次；每步装配复用同一份文本，保证 contextHash 稳定。
       const skillSections = activeSkills.length > 0 ? skillRuntimeOf().contributeSections(activeSkills) : []
+      const branchLedger = await budgetLedgerFor(run, definition)
+      // 预算从最后检查点继续，墙钟始终从 run 创建时间起算：多次恢复不会重置任何上限。
+      const budget = createRunBudget(definition.limits, deps.clock, {
+        ...(branchLedger === undefined ? {} : { ledger: branchLedger }),
+        ...(checkpointRecovery.budget === null ? {} : { initial: checkpointRecovery.budget }),
+        startedAt: run.createdAt
+      })
       const outcome = await runLoop({
         runId: run.id,
         scope: run.scope,
@@ -900,7 +947,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         inbox: inboxOf(run.id),
         clock: deps.clock,
         media: deps.media,
-        budget: createRunBudget(definition.limits, deps.clock, await budgetLedgerFor(run, definition)),
+        budget,
         signal: controller.signal,
         isChild: run.parentRunId !== null,
         ...(orchestration
@@ -918,6 +965,9 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         policy,
         approvalGate,
         initialHistory,
+        historyBaseLength: sessionPrefix.length,
+        initialToolResultSeqs: toolResultSeqsOf(existing),
+        snapshotRefHash: run.snapshotRef?.hash ?? null,
         ...(skillSections.length > 0 ? { skillSections } : {}),
         assemble: async (input) => {
           const assembled = await assembleContext({
@@ -927,7 +977,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             steers: input.steers,
             injected: input.injected,
             history: input.history,
-            budgetTokens: definition.limits.contextBudgetTokens ?? 32_000,
+            budgetTokens: definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS,
             media: deps.media,
             ...(input.skillSections ? { skillSections: input.skillSections } : {})
           })
