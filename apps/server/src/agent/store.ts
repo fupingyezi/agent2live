@@ -1,0 +1,426 @@
+import type Database from 'better-sqlite3'
+import { isTerminalRunStatus, type AgentOutput, type AgentRunStatus } from '@agent2live/contracts'
+import {
+  AgentRuntimeError,
+  canTransition,
+  type AgentEventBus,
+  type AgentMessage,
+  type AgentRunRecord,
+  type AgentRunStore,
+  type AgentStreamItem,
+  type Clock,
+  type EventSink,
+  type LiveAgentEvent,
+  type NewAgentRunRecord,
+  type PendingApproval,
+  type PersistedAgentEvent,
+  type ToolCallRecord
+} from '@agent2live/agent-runtime'
+
+interface RunRow {
+  id: string
+  session_id: string
+  parent_run_id: string | null
+  definition_id: string
+  definition_version: string
+  scope_kind: string
+  scope_id: string
+  status: AgentRunStatus
+  input_hash: string
+  context_json: string
+  provider_connection_id: string | null
+  provider_model_id: string | null
+  idempotency_key: string
+  output_json: string | null
+  error_code: string | null
+  created_at: number
+  finished_at: number | null
+}
+
+interface EventRow {
+  run_id: string
+  seq: number
+  event_id: string
+  parent_run_id: string | null
+  schema_version: 'agent-chunk/1'
+  event_hash: string
+  kind: PersistedAgentEvent['kind']
+  payload_json: string
+  emitted_at: number
+}
+
+interface MessageRow {
+  role: AgentMessage['role']
+  content_json: string
+}
+
+interface ApprovalRow {
+  id: string
+  run_id: string
+  tool_call_record_id: string
+  tool_id: string
+  status: PendingApproval['status']
+  created_at: number
+  resolved_at: number | null
+}
+
+/** 单次订阅的投递队列；终态关闭后已排队项仍会送达，随后迭代结束。 */
+interface Subscriber {
+  push(item: AgentStreamItem): void
+  end(): void
+}
+
+interface SubscriberQueue extends Subscriber {
+  iterator: AsyncGenerator<AgentStreamItem, void, void>
+}
+
+export interface AgentStore extends AgentRunStore, EventSink, AgentEventBus {}
+
+/** JSON 列统一走这里，undefined 落成 null 字面量而不是让 SQLite 收到 undefined。 */
+function toJson(value: unknown): string {
+  const json = JSON.stringify(value)
+  return json === undefined ? 'null' : json
+}
+
+function toRunRecord(row: RunRow): AgentRunRecord {
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    parentRunId: row.parent_run_id,
+    definitionId: row.definition_id,
+    definitionVersion: row.definition_version,
+    scope: { kind: row.scope_kind, id: row.scope_id },
+    status: row.status,
+    inputHash: row.input_hash,
+    context: JSON.parse(row.context_json) as unknown,
+    provider:
+      row.provider_connection_id === null || row.provider_model_id === null
+        ? null
+        : { connectionId: row.provider_connection_id, modelId: row.provider_model_id },
+    output: row.output_json === null ? null : (JSON.parse(row.output_json) as AgentOutput),
+    errorCode: row.error_code,
+    createdAt: row.created_at,
+    finishedAt: row.finished_at
+  }
+}
+
+function toEvent(row: EventRow): PersistedAgentEvent {
+  return {
+    schemaVersion: row.schema_version,
+    eventId: row.event_id,
+    runId: row.run_id,
+    parentRunId: row.parent_run_id,
+    seq: row.seq,
+    emittedAt: row.emitted_at,
+    eventHash: row.event_hash,
+    kind: row.kind,
+    payload: JSON.parse(row.payload_json) as unknown
+  }
+}
+
+function toApproval(row: ApprovalRow): PendingApproval {
+  return {
+    id: row.id,
+    runId: row.run_id,
+    toolCallRecordId: row.tool_call_record_id,
+    toolId: row.tool_id,
+    status: row.status,
+    createdAt: row.created_at,
+    resolvedAt: row.resolved_at
+  }
+}
+
+function createSubscriberQueue(): SubscriberQueue {
+  const items: AgentStreamItem[] = []
+  let wake: (() => void) | null = null
+  let ended = false
+
+  async function* drain(): AsyncGenerator<AgentStreamItem, void, void> {
+    while (true) {
+      const next = items.shift()
+      if (next !== undefined) {
+        yield next
+        continue
+      }
+      if (ended) return
+      await new Promise<void>((resolve) => {
+        wake = resolve
+      })
+    }
+  }
+
+  return {
+    iterator: drain(),
+    push(item) {
+      if (ended) return
+      items.push(item)
+      wake?.()
+      wake = null
+    },
+    end() {
+      ended = true
+      wake?.()
+      wake = null
+    }
+  }
+}
+
+/**
+ * Agent 运行、事件、消息、工具调用与审批的 SQLite 存储。
+ * 运行状态只有在真正变更时才走 canTransition 校验；重复写入同一状态视为幂等。
+ */
+export function createAgentStore(input: { db: Database.Database; clock: Clock }): AgentStore {
+  const { db, clock } = input
+  const subscribers = new Map<string, Set<Subscriber>>()
+
+  function broadcast(runId: string, item: AgentStreamItem, terminal = false): void {
+    const set = subscribers.get(runId)
+    if (!set) return
+    for (const subscriber of [...set]) {
+      subscriber.push(item)
+      if (terminal) subscriber.end()
+    }
+    if (terminal) subscribers.delete(runId)
+  }
+
+  function requireRunRow(id: string): RunRow {
+    const row = db.prepare('select * from agent_runs where id = ?').get(id) as RunRow | undefined
+    if (!row) throw new AgentRuntimeError('AGENT_RUN_NOT_FOUND', { runId: id })
+    return row
+  }
+
+  async function createRun(record: NewAgentRunRecord): Promise<AgentRunRecord> {
+    const insertSession = db.prepare('insert or ignore into agent_sessions (id, created_at) values (?, ?)')
+    const insertRun = db.prepare(
+      `insert into agent_runs
+       (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
+        status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
+        output_json, error_code, created_at, finished_at)
+       values (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, null, null, ?, null)`
+    )
+    const write = db.transaction(() => {
+      insertSession.run(record.sessionId, record.createdAt)
+      insertRun.run(
+        record.id,
+        record.sessionId,
+        record.parentRunId,
+        record.definitionId,
+        record.definitionVersion,
+        record.scope.kind,
+        record.scope.id,
+        record.inputHash,
+        toJson(record.context),
+        record.provider?.connectionId ?? null,
+        record.provider?.modelId ?? null,
+        record.idempotencyKey,
+        record.createdAt
+      )
+    })
+    write()
+    return toRunRecord(requireRunRow(record.id))
+  }
+
+  async function getRun(id: string): Promise<AgentRunRecord | null> {
+    const row = db.prepare('select * from agent_runs where id = ?').get(id) as RunRow | undefined
+    return row ? toRunRecord(row) : null
+  }
+
+  async function findByIdempotencyKey(key: string): Promise<AgentRunRecord | null> {
+    const row = db.prepare('select * from agent_runs where idempotency_key = ?').get(key) as
+      | RunRow
+      | undefined
+    return row ? toRunRecord(row) : null
+  }
+
+  async function updateRun(
+    id: string,
+    patch: {
+      status?: AgentRunStatus
+      output?: AgentOutput | null
+      errorCode?: string | null
+      finishedAt?: number | null
+    }
+  ): Promise<void> {
+    const current = requireRunRow(id)
+    if (
+      patch.status !== undefined &&
+      patch.status !== current.status &&
+      !canTransition(current.status, patch.status)
+    ) {
+      throw new AgentRuntimeError('AGENT_STATE_TRANSITION_INVALID', {
+        runId: id,
+        from: current.status,
+        to: patch.status
+      })
+    }
+    const outputJson =
+      patch.output === undefined ? current.output_json : patch.output === null ? null : toJson(patch.output)
+    db.prepare(
+      `update agent_runs
+       set status = ?, output_json = ?, error_code = ?, finished_at = ?
+       where id = ?`
+    ).run(
+      patch.status ?? current.status,
+      outputJson,
+      patch.errorCode === undefined ? current.error_code : patch.errorCode,
+      patch.finishedAt === undefined ? current.finished_at : patch.finishedAt,
+      id
+    )
+  }
+
+  async function appendDurable(event: PersistedAgentEvent): Promise<void> {
+    db.prepare(
+      `insert into agent_events
+       (run_id, seq, event_id, parent_run_id, schema_version, event_hash, kind, payload_json, emitted_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      event.runId,
+      event.seq,
+      event.eventId,
+      event.parentRunId,
+      event.schemaVersion,
+      event.eventHash,
+      event.kind,
+      toJson(event.payload),
+      event.emittedAt
+    )
+    broadcast(event.runId, { kind: 'durable', event })
+  }
+
+  async function readEvents(runId: string, afterSeq: number): Promise<PersistedAgentEvent[]> {
+    const rows = db
+      .prepare('select * from agent_events where run_id = ? and seq > ? order by seq asc')
+      .all(runId, afterSeq) as EventRow[]
+    return rows.map(toEvent)
+  }
+
+  async function appendMessage(
+    runId: string,
+    message: { role: AgentMessage['role']; content: unknown }
+  ): Promise<void> {
+    const nextOrdinal = db.prepare(
+      'select coalesce(max(ordinal), 0) + 1 as ordinal from agent_messages where run_id = ?'
+    )
+    const insert = db.prepare(
+      'insert into agent_messages (run_id, ordinal, role, content_json, created_at) values (?, ?, ?, ?, ?)'
+    )
+    const write = db.transaction(() => {
+      const row = nextOrdinal.get(runId) as { ordinal: number }
+      insert.run(runId, row.ordinal, message.role, toJson(message.content), clock.now())
+    })
+    write()
+  }
+
+  async function listMessages(
+    runId: string
+  ): Promise<Array<{ role: AgentMessage['role']; content: unknown }>> {
+    const rows = db
+      .prepare('select role, content_json from agent_messages where run_id = ? order by ordinal asc')
+      .all(runId) as MessageRow[]
+    return rows.map((row) => ({
+      role: row.role,
+      content: JSON.parse(row.content_json) as unknown
+    }))
+  }
+
+  async function recordToolCall(record: ToolCallRecord): Promise<void> {
+    db.prepare(
+      `insert into agent_tool_invocations
+       (id, run_id, tool_id, tool_version, call_id, input_hash, output_hash, status, error_code,
+        policy_rule, started_at, finished_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      record.id,
+      record.runId,
+      record.toolId,
+      record.toolVersion,
+      record.callId,
+      record.inputHash,
+      record.outputHash,
+      record.status,
+      record.errorCode,
+      record.policyRule,
+      record.startedAt,
+      record.finishedAt
+    )
+  }
+
+  async function createApproval(record: PendingApproval): Promise<void> {
+    db.prepare(
+      `insert into agent_approvals
+       (id, run_id, tool_call_record_id, tool_id, status, created_at, resolved_at)
+       values (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      record.id,
+      record.runId,
+      record.toolCallRecordId,
+      record.toolId,
+      record.status,
+      record.createdAt,
+      record.resolvedAt
+    )
+  }
+
+  async function resolveApproval(id: string, decision: 'approved' | 'denied'): Promise<void> {
+    db.prepare('update agent_approvals set status = ?, resolved_at = ? where id = ?').run(
+      decision,
+      clock.now(),
+      id
+    )
+  }
+
+  async function findPendingApproval(runId: string): Promise<PendingApproval | null> {
+    const row = db
+      .prepare(
+        `select * from agent_approvals
+         where run_id = ? and status = 'pending'
+         order by created_at asc, id asc
+         limit 1`
+      )
+      .get(runId) as ApprovalRow | undefined
+    return row ? toApproval(row) : null
+  }
+
+  function appendLive(event: LiveAgentEvent): void {
+    broadcast(event.runId, { kind: 'live', event })
+  }
+
+  function publishStatus(runId: string, status: AgentRunStatus): void {
+    broadcast(runId, { kind: 'status', status }, isTerminalRunStatus(status))
+  }
+
+  async function* subscribe(runId: string): AsyncGenerator<AgentStreamItem, void, void> {
+    const queue = createSubscriberQueue()
+    const existing = subscribers.get(runId)
+    const set = existing ?? new Set<Subscriber>()
+    if (!existing) subscribers.set(runId, set)
+    const subscriber: Subscriber = { push: queue.push, end: queue.end }
+    set.add(subscriber)
+    try {
+      yield* queue.iterator
+    } finally {
+      set.delete(subscriber)
+      if (set.size === 0) subscribers.delete(runId)
+      queue.end()
+    }
+  }
+
+  return {
+    createRun,
+    getRun,
+    findByIdempotencyKey,
+    updateRun,
+    appendEvent: appendDurable,
+    appendDurable,
+    readEvents,
+    appendMessage,
+    listMessages,
+    recordToolCall,
+    createApproval,
+    resolveApproval,
+    findPendingApproval,
+    appendLive,
+    publishStatus,
+    subscribe
+  }
+}

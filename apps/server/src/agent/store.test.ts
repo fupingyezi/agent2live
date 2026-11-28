@@ -1,0 +1,163 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { openDatabase } from '../db/client'
+import { migrate } from '../db/migrate'
+import { createAgentStore } from './store'
+
+const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
+
+const cleanups: Array<() => void> = []
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+})
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-store-'))
+  const db = openDatabase(join(dir, 'store.sqlite'))
+  migrate(db, migrations)
+  cleanups.push(() => db.close())
+  return createAgentStore({ db, clock: { now: () => 5000 } })
+}
+
+const runRecord = {
+  id: 'arun_01A',
+  sessionId: 'ases_01A',
+  parentRunId: null,
+  definitionId: 'prompt.reverse',
+  definitionVersion: '1.0.0',
+  scope: { kind: 'artProject', id: 'artp_01A' },
+  inputHash: 'a'.repeat(64),
+  context: { draftId: 'pd_1' },
+  provider: { connectionId: 'conn_1', modelId: 'm' },
+  idempotencyKey: 'job-1',
+  createdAt: 1000
+}
+
+describe('createAgentStore', () => {
+  it('creates and reloads runs with status patches', async () => {
+    const store = setup()
+    const created = await store.createRun(runRecord)
+    expect(created.status).toBe('queued')
+    await store.updateRun(created.id, { status: 'running' })
+    expect((await store.getRun(created.id))?.status).toBe('running')
+  })
+
+  it('enforces idempotency keys', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    expect((await store.findByIdempotencyKey('job-1'))?.id).toBe('arun_01A')
+    expect(await store.findByIdempotencyKey('missing')).toBeNull()
+  })
+
+  it('appends and replays durable events in seq order', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    await store.appendDurable({
+      schemaVersion: 'agent-chunk/1',
+      eventId: 'aevt_1',
+      runId: 'arun_01A',
+      parentRunId: null,
+      seq: 1,
+      eventHash: 'b'.repeat(64),
+      kind: 'tool.result',
+      payload: { kind: 'tool.result', callId: 'c1', result: {} },
+      emittedAt: 1001
+    })
+    await store.appendDurable({
+      schemaVersion: 'agent-chunk/1',
+      eventId: 'aevt_2',
+      runId: 'arun_01A',
+      parentRunId: null,
+      seq: 2,
+      eventHash: 'c'.repeat(64),
+      kind: 'usage',
+      payload: { kind: 'usage', usage: { inputTokens: 1, outputTokens: 1, costUsd: null } },
+      emittedAt: 1002
+    })
+    const replay = await store.readEvents('arun_01A', 1)
+    expect(replay.map((event) => event.seq)).toEqual([2])
+    expect(replay[0]!.kind).toBe('usage')
+  })
+
+  it('rejects duplicate event seq', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    const event = {
+      schemaVersion: 'agent-chunk/1' as const,
+      eventId: 'aevt_dup',
+      runId: 'arun_01A',
+      parentRunId: null,
+      seq: 1,
+      eventHash: 'b'.repeat(64),
+      kind: 'usage' as const,
+      payload: { kind: 'usage', usage: { inputTokens: 0, outputTokens: 0, costUsd: null } },
+      emittedAt: 1
+    }
+    await store.appendDurable(event)
+    await expect(store.appendDurable(event)).rejects.toThrow()
+  })
+
+  it('records tool invocations and approvals', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    await store.recordToolCall({
+      id: 'atin_01A',
+      runId: 'arun_01A',
+      toolId: 'test.tool',
+      toolVersion: '1.0.0',
+      callId: 'c1',
+      inputHash: 'd'.repeat(64),
+      outputHash: null,
+      status: 'started',
+      errorCode: null,
+      policyRule: null,
+      startedAt: 1001,
+      finishedAt: null
+    })
+    await store.createApproval({
+      id: 'aapr_01A',
+      runId: 'arun_01A',
+      toolCallRecordId: 'atin_01A',
+      toolId: 'test.tool',
+      status: 'pending',
+      createdAt: 1002,
+      resolvedAt: null
+    })
+    const pending = await store.findPendingApproval('arun_01A')
+    expect(pending?.id).toBe('aapr_01A')
+    await store.resolveApproval('aapr_01A', 'approved')
+    expect(await store.findPendingApproval('arun_01A')).toBeNull()
+  })
+
+  it('rejects status transitions outside the run state machine', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    await store.updateRun('arun_01A', { status: 'running' })
+    await store.updateRun('arun_01A', { status: 'completed' })
+    await expect(store.updateRun('arun_01A', { status: 'running' })).rejects.toMatchObject({
+      code: 'AGENT_STATE_TRANSITION_INVALID'
+    })
+  })
+
+  it('streams live events until a terminal status', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    const iterator = store.subscribe('arun_01A')[Symbol.asyncIterator]()
+    const live = iterator.next()
+    store.appendLive({
+      runId: 'arun_01A',
+      kind: 'message.delta',
+      payload: { kind: 'message.delta', text: 'hi' },
+      emittedAt: 1001
+    })
+    expect((await live).value).toMatchObject({ kind: 'live', event: { kind: 'message.delta' } })
+    const status = iterator.next()
+    store.publishStatus('arun_01A', 'completed')
+    expect((await status).value).toEqual({ kind: 'status', status: 'completed' })
+    expect((await iterator.next()).done).toBe(true)
+  })
+})

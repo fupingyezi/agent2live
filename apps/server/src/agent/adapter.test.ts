@@ -1,0 +1,261 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { sha256Hex, type ProviderModelSelection } from '@agent2live/contracts'
+import type { ProviderChatInput } from '@agent2live/agent-runtime'
+import type { ChatProvider, ChatRequest } from '@agent2live/providers'
+import type { AssetService } from '../services/assets'
+import { openDatabase } from '../db/client'
+import { migrate } from '../db/migrate'
+import type { ProviderConnectionService } from '../services/provider-connections'
+import type { ProviderInvocationService } from '../services/provider-invocations'
+import type { ProviderRegistry } from '../services/provider-registry'
+import { createAgentRuntime, createServerMediaResolver } from './adapter'
+import { createServerProviderGateway } from './gateway-provider'
+
+const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
+
+const cleanups: Array<() => void> = []
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+})
+
+function modelSelection(connectionId = 'conn_1'): ProviderModelSelection {
+  return {
+    providerConnectionId: connectionId,
+    modelId: 'm',
+    adapter: 'mock',
+    capabilities: {
+      schemaVersion: 'provider-capabilities/1',
+      chat: { maxImages: 6, maxPromptChars: 20_000, supportsVision: true }
+    }
+  }
+}
+
+interface InvocationLog {
+  starts: Array<{ connectionId: string; purpose: string; requestHash: string; model: string | null }>
+  successes: Array<{ latencyMs: number; inputUnits?: number | null; outputUnits?: number | null }>
+  failures: Array<{ code: string; latencyMs: number }>
+}
+
+function fakeInvocations(): { service: ProviderInvocationService; log: InvocationLog } {
+  const log: InvocationLog = { starts: [], successes: [], failures: [] }
+  let seq = 0
+  const service = {
+    start(input: InvocationLog['starts'][number]) {
+      log.starts.push(input)
+      seq += 1
+      return `pinv_${seq}`
+    },
+    succeed(_id: string, usage: InvocationLog['successes'][number]) {
+      log.successes.push(usage)
+    },
+    fail(_id: string, code: string, latencyMs: number) {
+      log.failures.push({ code, latencyMs })
+    }
+  } as unknown as ProviderInvocationService
+  return { service, log }
+}
+
+function fakeConnections(input: {
+  selections: Array<{ connectionId: string; options: { requireVision?: boolean } | undefined }>
+}): ProviderConnectionService {
+  return {
+    resolveModel(
+      connectionId: string,
+      _kind: string,
+      _modelId?: string,
+      options?: { requireVision?: boolean }
+    ) {
+      input.selections.push({ connectionId, options })
+      return modelSelection(connectionId)
+    }
+  } as unknown as ProviderConnectionService
+}
+
+function baseRequest(): ProviderChatInput {
+  return {
+    runId: 'arun_1',
+    stepIndex: 2,
+    connectionId: 'conn_1',
+    modelId: 'm',
+    messages: [
+      { role: 'system', text: 'policy' },
+      {
+        role: 'user',
+        text: 'look',
+        images: [
+          {
+            assetId: 'ast_1',
+            mimeType: 'image/png',
+            data: Buffer.from('pixels'),
+            hash: 'a'.repeat(64)
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.tool', argumentsJson: '{"a":1}' }]
+      },
+      { role: 'tool', text: 'result', toolCallId: 'c1' }
+    ],
+    tools: [{ name: 'test.tool', description: 'does work', parametersJson: { type: 'object' } }],
+    maxTokens: 1000,
+    responseFormat: 'json',
+    signal: new AbortController().signal
+  }
+}
+
+describe('createServerProviderGateway', () => {
+  it('maps messages, tools and results across the provider protocols', async () => {
+    const { service, log } = fakeInvocations()
+    const selections: Array<{ connectionId: string; options: { requireVision?: boolean } | undefined }> = []
+    const captured: ChatRequest[] = []
+    const provider: ChatProvider = {
+      kind: 'chat',
+      async generate(request) {
+        captured.push(request)
+        return {
+          text: 'done',
+          model: 'm',
+          providerRequestId: 'req_1',
+          usage: { inputTokens: 5, outputTokens: 2 },
+          toolCalls: [{ id: 'c2', name: 'test.tool', argumentsJson: '{"b":2}' }]
+        }
+      }
+    }
+    const registry = {
+      async chat() {
+        return provider
+      }
+    } as unknown as ProviderRegistry
+    const gateway = createServerProviderGateway({
+      registry,
+      connections: fakeConnections({ selections }),
+      invocations: service,
+      clock: { now: () => 7000 }
+    })
+
+    const result = await gateway.chat(baseRequest())
+
+    expect(selections[0]?.options?.requireVision).toBe(true)
+    const request = captured[0]
+    if (!request) throw new Error('provider request was not captured')
+    expect(request.messages[0]).toEqual({ role: 'system', content: 'policy' })
+    expect(request.messages[1]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: 'look' },
+        { type: 'image', mimeType: 'image/png', data: Buffer.from('pixels') }
+      ]
+    })
+    expect(request.messages[2]).toEqual({
+      role: 'assistant',
+      content: '',
+      toolCalls: [{ id: 'c1', name: 'test.tool', argumentsJson: '{"a":1}' }]
+    })
+    expect(request.messages[3]).toEqual({ role: 'tool', content: 'result', toolCallId: 'c1' })
+    expect(request.tools?.[0]?.function.name).toBe('test.tool')
+    expect(request.responseFormat).toBe('json')
+    expect(result).toEqual({
+      text: 'done',
+      toolCalls: [{ id: 'c2', name: 'test.tool', argumentsJson: '{"b":2}' }],
+      usage: { inputTokens: 5, outputTokens: 2, costUsd: null },
+      providerRequestId: 'req_1'
+    })
+    expect(log.starts).toHaveLength(1)
+    expect(log.starts[0]?.purpose).toBe('prompt.suggestion')
+    expect(log.starts[0]?.requestHash).toMatch(/^[0-9a-f]{64}$/)
+    expect(log.successes).toEqual([{ latencyMs: 0, inputUnits: 5, outputUnits: 2 }])
+    expect(log.failures).toHaveLength(0)
+  })
+
+  it('records a failed invocation and rethrows', async () => {
+    const { service, log } = fakeInvocations()
+    const provider: ChatProvider = {
+      kind: 'chat',
+      async generate() {
+        throw Object.assign(new Error('boom'), { code: 'PROVIDER_UNAVAILABLE' })
+      }
+    }
+    const registry = {
+      async chat() {
+        return provider
+      }
+    } as unknown as ProviderRegistry
+    const gateway = createServerProviderGateway({
+      registry,
+      connections: fakeConnections({ selections: [] }),
+      invocations: service,
+      clock: { now: () => 9000 }
+    })
+
+    await expect(gateway.chat(baseRequest())).rejects.toThrow('boom')
+    expect(log.failures).toEqual([{ code: 'PROVIDER_UNAVAILABLE', latencyMs: 0 }])
+    expect(log.successes).toHaveLength(0)
+  })
+})
+
+describe('createServerMediaResolver', () => {
+  it('resolves asset bytes with their content hash', async () => {
+    const bytes = Buffer.from('image-bytes')
+    const assets = {
+      openContent(id: string) {
+        return {
+          asset: { id, mediaType: 'image/png' as const },
+          bytes
+        }
+      }
+    } as unknown as AssetService
+    const resolver = createServerMediaResolver({ assets })
+
+    const part = await resolver.resolve('ast_1')
+
+    expect(part).toEqual({
+      assetId: 'ast_1',
+      mimeType: 'image/png',
+      data: bytes,
+      hash: sha256Hex(bytes)
+    })
+  })
+})
+
+describe('createAgentRuntime', () => {
+  it('wires a harness that rejects unknown definitions', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
+    const db = openDatabase(join(dir, 'adapter.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const assets = {
+      openContent() {
+        return { asset: { mediaType: 'image/png' as const }, bytes: Buffer.from('x') }
+      }
+    } as unknown as AssetService
+    const bundle = createAgentRuntime({
+      db,
+      services: {
+        providerRegistry: {} as unknown as ProviderRegistry,
+        providerConnections: {} as unknown as ProviderConnectionService,
+        providerInvocations: {} as unknown as ProviderInvocationService,
+        assets
+      },
+      clock: { now: () => 1000 }
+    })
+
+    expect(await bundle.harness.getRun('arun_missing')).toBeNull()
+    await expect(
+      bundle.harness.createRun({
+        definitionId: 'test.echo',
+        definitionVersion: '1.0.0',
+        scope: { kind: 'test', id: 't1' },
+        context: {},
+        provider: { connectionId: 'conn_1', modelId: 'm' },
+        idempotencyKey: 'key-1'
+      })
+    ).rejects.toMatchObject({ code: 'AGENT_DEFINITION_NOT_FOUND' })
+  })
+})

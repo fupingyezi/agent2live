@@ -12,6 +12,7 @@
     "bench:data": "tsx scripts/data-bench.ts"
   },
   "dependencies": {
+    "@agent2live/agent-runtime": "workspace:*",
     "@agent2live/contracts": "workspace:*",
     "@agent2live/logging": "workspace:*",
     "@agent2live/providers": "workspace:*",

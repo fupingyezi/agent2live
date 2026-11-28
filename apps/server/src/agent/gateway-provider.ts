@@ -1,0 +1,119 @@
+import { hashCanonical } from '@agent2live/contracts'
+import {
+  serializableMessages,
+  type AgentProviderGateway,
+  type Clock,
+  type ProviderChatInput,
+  type ProviderChatResult
+} from '@agent2live/agent-runtime'
+import type { ChatMessage, ChatToolSpec } from '@agent2live/providers'
+import type { ProviderConnectionService } from '../services/provider-connections'
+import type { ProviderInvocationService } from '../services/provider-invocations'
+import type { ProviderRegistry } from '../services/provider-registry'
+
+function toChatMessage(message: ProviderChatInput['messages'][number]): ChatMessage {
+  if (message.role === 'tool') {
+    return { role: 'tool', content: message.text, toolCallId: message.toolCallId ?? '' }
+  }
+  if (message.images && message.images.length > 0) {
+    return {
+      role: message.role,
+      content: [
+        { type: 'text' as const, text: message.text },
+        ...message.images.map((image) => ({
+          type: 'image' as const,
+          mimeType: image.mimeType,
+          data: image.data
+        }))
+      ],
+      ...(message.toolCalls ? { toolCalls: message.toolCalls } : {})
+    }
+  }
+  return {
+    role: message.role,
+    content: message.text,
+    ...(message.toolCalls ? { toolCalls: message.toolCalls } : {})
+  }
+}
+
+/**
+ * 宿主侧 Provider 网关：只做 Agent 聊天协议与 Provider 聊天协议的映射，
+ * 并把每次调用归集到 provider_invocations。工具集合由调用方随请求传入，网关不另行发现。
+ */
+export function createServerProviderGateway(input: {
+  registry: ProviderRegistry
+  connections: ProviderConnectionService
+  invocations: ProviderInvocationService
+  clock: Clock
+}): AgentProviderGateway {
+  return {
+    async chat(request: ProviderChatInput): Promise<ProviderChatResult> {
+      const requireVision = request.messages.some((message) => (message.images?.length ?? 0) > 0)
+      const selection = input.connections.resolveModel(request.connectionId, 'chat', request.modelId, {
+        requireVision
+      })
+      const provider = await input.registry.chat(selection.providerConnectionId, selection)
+      const messages = request.messages.map(toChatMessage)
+      const tools: ChatToolSpec[] = request.tools.map((tool) => ({
+        type: 'function',
+        function: { name: tool.name, description: tool.description, parameters: tool.parametersJson }
+      }))
+      const startedAt = input.clock.now()
+      const invocationId = input.invocations.start({
+        connectionId: request.connectionId,
+        // 归集表只接受既有业务用途，Agent 模型调用按通用聊天记录，用量与耗时保持完整。
+        purpose: 'prompt.suggestion',
+        requestHash: hashCanonical({
+          runId: request.runId,
+          stepIndex: request.stepIndex,
+          connectionId: request.connectionId,
+          modelId: request.modelId,
+          messages: serializableMessages(request.messages),
+          tools: request.tools,
+          maxTokens: request.maxTokens,
+          responseFormat: request.responseFormat
+        }),
+        model: request.modelId
+      })
+      try {
+        const result = await provider.generate(
+          {
+            messages,
+            maxTokens: request.maxTokens,
+            ...(request.responseFormat ? { responseFormat: request.responseFormat } : {}),
+            ...(tools.length > 0 ? { tools } : {})
+          },
+          {
+            requestId: `${request.runId}:${request.stepIndex}`,
+            signal: request.signal,
+            timeoutMs: 180_000
+          }
+        )
+        input.invocations.succeed(invocationId, {
+          latencyMs: input.clock.now() - startedAt,
+          inputUnits: result.usage?.inputTokens ?? null,
+          outputUnits: result.usage?.outputTokens ?? null
+        })
+        return {
+          text: result.text,
+          toolCalls: result.toolCalls ?? [],
+          usage: result.usage
+            ? {
+                inputTokens: result.usage.inputTokens,
+                outputTokens: result.usage.outputTokens,
+                costUsd: null
+              }
+            : null,
+          providerRequestId: result.providerRequestId
+        }
+      } catch (error) {
+        input.invocations.fail(
+          invocationId,
+          (error as { code?: string }).code ?? 'SYS_INTERNAL',
+          input.clock.now() - startedAt
+        )
+        throw error
+      }
+    }
+  }
+}

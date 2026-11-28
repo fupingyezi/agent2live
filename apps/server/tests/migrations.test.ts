@@ -38,7 +38,8 @@ describe('Phase 1 migrations', () => {
       '0004_backups',
       '0005_normalize_seedream_base_url',
       '0006_generation_failure_diagnostics',
-      '0007_repair_stuck_generating_projects'
+      '0007_repair_stuck_generating_projects',
+      '0008_agent_runtime'
     ])
     expect(database.pragma('foreign_keys', { simple: true })).toBe(1)
     expect(migrate(database, migrations).applied).toEqual([])

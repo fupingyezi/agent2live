@@ -147,6 +147,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@agent2live/agent-runtime':
+        specifier: workspace:*
+        version: link:../../packages/agent-runtime
       '@agent2live/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
