@@ -55,18 +55,24 @@ function gatewayOf(responses: ProviderChatResult[]): {
 }
 
 function emitterOf() {
-  const durable: Array<{ kind: string; payload: unknown }> = []
+  const durable: Array<{ kind: string; payload: unknown; seq: number; eventHash: string }> = []
   const live: Array<{ kind: string; payload: unknown }> = []
   return {
     durable,
     live,
     emitter: {
       async emit(body: { kind: string; [key: string]: unknown }) {
-        if (body.kind === 'message.delta' || body.kind === 'status')
+        if (body.kind === 'message.delta' || body.kind === 'status') {
           live.push({ kind: body.kind, payload: body })
-        else durable.push({ kind: body.kind, payload: body })
+          return
+        }
+        const seq = durable.length + 1
+        durable.push({ kind: body.kind, payload: body, seq, eventHash: hashCanonical({ seq, body }) })
       },
-      state: () => ({ lastSeq: durable.length, lastHash: null })
+      state: () => ({
+        lastSeq: durable.at(-1)?.seq ?? 0,
+        lastHash: durable.at(-1)?.eventHash ?? null
+      })
     }
   }
 }
@@ -167,7 +173,7 @@ describe('runLoop', () => {
     expect(calls[0]?.definitionId).toBe('test.loop')
   })
 
-  it('emits a checkpoint once per step with base hashes', async () => {
+  it('emits start and completion checkpoints with base hashes', async () => {
     const { gateway } = gatewayOf([
       { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
     ])
@@ -179,7 +185,22 @@ describe('runLoop', () => {
     expect(checkpoint.payload.baseHashes).toEqual({ draft: 'd'.repeat(64) })
     expect(checkpoint.payload.stepIndex).toBe(1)
     expect(checkpoint.payload).toMatchObject({ lastSeq: 0, lastHash: null, projection: null })
-    expect(durable.at(-1)?.kind).toBe('checkpoint')
+
+    const proposal = durable.find((event) => event.kind === 'proposal')
+    const completion = durable.at(-1) as {
+      kind: string
+      payload: {
+        baseHashes: Record<string, string>
+        stepIndex: number
+        lastSeq: number
+        lastHash: string | null
+      }
+    }
+    expect(durable.filter((event) => event.kind === 'checkpoint')).toHaveLength(2)
+    expect(completion.kind).toBe('checkpoint')
+    expect(completion.payload).toMatchObject({ baseHashes: { draft: 'd'.repeat(64) }, stepIndex: 2 })
+    expect(completion.payload.lastSeq).toBe(proposal?.seq)
+    expect(completion.payload.lastHash).toBe(proposal?.eventHash)
   })
 
   it('accepts JSON wrapped in prose or code fences', async () => {

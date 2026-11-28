@@ -273,6 +273,7 @@ function createToolInvocationRecorder(input: {
 
 export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   const controllers = new Map<string, AbortController>()
+  const emitters = new Map<string, ChunkEmitter>()
   const inboxes = new Map<string, RunInbox>()
   const loopTasks = new Set<Promise<void>>()
   const terminalWaiters = new Map<string, Set<(run: AgentRunRecord) => void>>()
@@ -358,6 +359,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     })
     deps.eventSink.publishStatus(runId, 'failed')
     inboxes.delete(runId)
+    // 状态已落库后再中止，挂起的 loop 醒来时看到终态，不会再推进新步骤。
+    controllers.get(runId)?.abort()
     await notifyTerminal(runId)
   }
 
@@ -379,6 +382,22 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     const inbox = createRunInbox()
     inboxes.set(runId, inbox)
     return inbox
+  }
+
+  /** 恢复路径复用活跃 loop 的 emitter；没有活跃 loop 时按事件链尾重建，避免 seq 分叉。 */
+  async function emitterFor(run: AgentRunRecord): Promise<ChunkEmitter> {
+    const active = emitters.get(run.id)
+    if (active) return active
+    const events = await deps.runStore.readEvents(run.id, 0)
+    const last = events[events.length - 1]
+    return createChunkEmitter({
+      runId: run.id,
+      parentRunId: run.parentRunId,
+      clock: deps.clock,
+      ids: deps.ids,
+      sink: deps.eventSink,
+      start: { lastSeq: last?.seq ?? 0, lastHash: last?.eventHash ?? null }
+    })
   }
 
   async function returnToRunning(runId: string): Promise<void> {
@@ -480,6 +499,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         sink: deps.eventSink,
         start
       })
+      emitters.set(run.id, emitter)
       const registry = createToolRegistry()
       const handles = deps.toolGateway.list()
       for (const handle of handles) registry.register(handle)
@@ -545,6 +565,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       await failRun(run.id, 'SYS_INTERNAL')
     } finally {
       if (controllers.get(run.id) === controller) controllers.delete(run.id)
+      if (emitter && emitters.get(run.id) === emitter) emitters.delete(run.id)
     }
   }
 
@@ -604,6 +625,18 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     if (!recorded) return true
     const changed = await deps.baseVerifier.verify(run.scope, recorded)
     if (changed.length === 0) return true
+    // 变更清单随 error 事件持久化，resume 失败的原因在事件流里可核对。
+    try {
+      const emitter = await emitterFor(run)
+      await emitter.emit({
+        kind: 'error',
+        code: 'AGENT_RESUME_BASE_CHANGED',
+        retryable: false,
+        details: { changed }
+      })
+    } catch {
+      // 审计事件写入失败不能阻止 run 收敛到失败
+    }
     await failRun(run.id, 'AGENT_RESUME_BASE_CHANGED')
     return false
   }

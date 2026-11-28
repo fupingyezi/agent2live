@@ -95,7 +95,7 @@ export type AgentChunkBody =
       baseHashes: Record<string, string>
     }
   | { kind: 'usage'; usage: AgentUsage }
-  | { kind: 'error'; code: string; retryable: boolean }
+  | { kind: 'error'; code: string; retryable: boolean; details?: unknown }
 
 export type AgentChunk = AgentChunkBody & { runId: string; seq: number }
 
