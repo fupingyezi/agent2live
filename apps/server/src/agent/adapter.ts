@@ -16,7 +16,7 @@ import { createAgentStore } from './store'
 import { createServerProviderGateway } from './gateway-provider'
 import { promptReverseAgentDefinition } from './definitions/prompt-reverse'
 
-/** 业务结果表需要单列引用产生它的 Provider 调用；运行时记住每个 run 最近一次的归集行。 */
+/** 业务结果表需要单列引用产生它的 Provider 调用；读取即消费，避免失败运行长期占位。 */
 export interface AgentInvocationTracker {
   lastFor(runId: string): string | null
 }
@@ -98,6 +98,12 @@ export function createAgentRuntime(input: {
   return {
     harness,
     store,
-    invocations: { lastFor: (runId) => invocationIds.get(runId) ?? null }
+    invocations: {
+      lastFor: (runId) => {
+        const invocationId = invocationIds.get(runId) ?? null
+        invocationIds.delete(runId)
+        return invocationId
+      }
+    }
   }
 }

@@ -542,14 +542,22 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   async function awaitTerminal(runId: string, signal?: AbortSignal): Promise<AgentRunRecord> {
     const initial = await requireRun(runId)
     if (isTerminalRunStatus(initial.status)) return initial
-    if (signal?.aborted) throw new AgentRuntimeError('AGENT_RUN_INTERRUPTED', { runId })
+    if (signal?.aborted) {
+      await interrupt(runId)
+      throw new AgentRuntimeError('AGENT_RUN_INTERRUPTED', { runId })
+    }
     return new Promise<AgentRunRecord>((resolve, reject) => {
       let done = false
       function onTerminal(run: AgentRunRecord): void {
         finish(run)
       }
       function onAbort(): void {
-        fail(new AgentRuntimeError('AGENT_RUN_INTERRUPTED', { runId }))
+        // 等待被中止时先停下运行，避免调用方已经放弃而 run 继续消耗模型预算。
+        void interrupt(runId)
+          .catch(() => undefined)
+          .finally(() => {
+            fail(new AgentRuntimeError('AGENT_RUN_INTERRUPTED', { runId }))
+          })
       }
       function cleanup(): void {
         signal?.removeEventListener('abort', onAbort)

@@ -205,6 +205,25 @@ describe('createAgentHarness', () => {
     expect(settled.status).toBe('cancelled')
   })
 
+  it('interrupts the run when the terminal wait signal aborts', async () => {
+    const blockingGateway: AgentProviderGateway = {
+      async chat(input) {
+        await new Promise<never>((_resolve, reject) => {
+          input.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+        throw new Error('unreachable')
+      }
+    }
+    const harness = createAgentHarness(deps({ providerGateways: blockingGateway }))
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'key-abort-wait' })
+    await waitForStatus(harness, run.id, 'running')
+    const controller = new AbortController()
+    const waiting = harness.awaitTerminal(run.id, controller.signal)
+    controller.abort()
+    await expect(waiting).rejects.toMatchObject({ code: 'AGENT_RUN_INTERRUPTED' })
+    await waitForStatus(harness, run.id, 'cancelled')
+  })
+
   it('rejects steer on a terminal run', async () => {
     const harness = createAgentHarness(deps())
     const run = await harness.createRun({ ...modelInput, idempotencyKey: 'key-3' })

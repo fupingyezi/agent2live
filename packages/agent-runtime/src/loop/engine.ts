@@ -117,30 +117,44 @@ function resolveVersion(input: LoopInput, toolId: string): string {
   return input.registry.resolve(toolId)?.version ?? '1.0.0'
 }
 
+/** 模型常把 JSON 包进说明或代码围栏；先试整段，再退化为首个 `{` 到最后一个 `}` 的切片。 */
+function outputCandidates(text: string): string[] {
+  const trimmed = text.trim()
+  const candidates = [trimmed]
+  const first = trimmed.indexOf('{')
+  const last = trimmed.lastIndexOf('}')
+  if (first >= 0 && last > first) candidates.push(trimmed.slice(first, last + 1))
+  return candidates
+}
+
 function parseFinalOutput(
   definition: AgentDefinition,
   text: string
 ): { ok: true; output: AgentProposalOutput | null } | { ok: false; code: string } {
   const trimmed = text.trim()
   if (trimmed.length === 0) return { ok: true, output: null }
-  let value: unknown
-  try {
-    value = JSON.parse(trimmed)
-  } catch {
-    return { ok: false, code: 'AGENT_OUTPUT_SCHEMA_INVALID' }
-  }
-  const validated = definition.outputSchema.safeParse(value)
-  if (!validated.success) return { ok: false, code: 'AGENT_OUTPUT_SCHEMA_INVALID' }
-  const payload = validated.data
-  return {
-    ok: true,
-    output: {
-      kind: 'proposal',
-      proposalSchema: definition.proposalSchema,
-      proposalHash: hashCanonical(payload),
-      payload
+  for (const candidate of outputCandidates(trimmed)) {
+    let value: unknown
+    try {
+      value = JSON.parse(candidate)
+    } catch {
+      // 候选解析失败不代表整段没有 JSON；继续尝试更小的切片。
+      continue
+    }
+    const validated = definition.outputSchema.safeParse(value)
+    if (!validated.success) continue
+    const payload = validated.data
+    return {
+      ok: true,
+      output: {
+        kind: 'proposal',
+        proposalSchema: definition.proposalSchema,
+        proposalHash: hashCanonical(payload),
+        payload
+      }
     }
   }
+  return { ok: false, code: 'AGENT_OUTPUT_SCHEMA_INVALID' }
 }
 
 /** 工作流按声明顺序串行执行，前一步失败立即终止；最终输出只由最后一步工具结果产生。 */
@@ -289,6 +303,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       response = await input.gateway.chat({
         runId: input.runId,
         stepIndex: input.budget.snapshot().steps,
+        definitionId: input.definition.id,
         connectionId: input.provider.connectionId,
         modelId: input.provider.modelId,
         messages: assembled.messages,

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createMockChatProvider } from '@agent2live/providers'
+import { getErrorDefinition } from '@agent2live/contracts'
+import { createMockChatProvider, ProviderError } from '@agent2live/providers'
 import { createPromptReverseJob } from '../src/jobs/prompt-reverse'
 import { createTestApp } from './helpers/app'
 import { multipartPayload, postMetadataOnlyInput, seedProject, specWithAsset } from './helpers/seed-prompt'
@@ -174,6 +175,109 @@ describe('prompt reverse', () => {
       expect(timeoutMs).toBeGreaterThanOrEqual(180_000)
       expect(maxTokens).toBeGreaterThanOrEqual(12_000)
       expect(created.statusCode).toBe(202)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('surfaces provider authentication failures without downgrading the code', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { project } = await prepareDraft(ctx)
+      const connection = await createMockChat(ctx)
+      vi.spyOn(ctx.services.providerRegistry, 'chat').mockResolvedValue({
+        kind: 'chat',
+        async generate() {
+          throw new ProviderError('PROVIDER_AUTH_FAILED', 'bad key')
+        }
+      })
+
+      const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-auth-0001')
+      const jobId = created.json<{ jobId: string }>().jobId
+      await ctx.services.jobs.tick()
+      const job = await ctx.app.inject({ method: 'GET', url: `/api/v1/jobs/${jobId}`, headers: ctx.auth })
+
+      expect(job.json()).toMatchObject({ status: 'failed', errorCode: 'PROVIDER_AUTH_FAILED' })
+      expect(getErrorDefinition('PROVIDER_AUTH_FAILED').httpStatus).toBe(401)
+      expect(job.json<{ errorCode: string }>().errorCode).not.toBe('PROVIDER_UNAVAILABLE')
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('creates a new agent run for each job attempt', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { project } = await prepareDraft(ctx)
+      const connection = await createMockChat(ctx)
+      const mock = createMockChatProvider()
+      let calls = 0
+      vi.spyOn(ctx.services.providerRegistry, 'chat').mockResolvedValue({
+        kind: 'chat',
+        generate: (request, context) => {
+          calls += 1
+          if (calls === 1) {
+            return Promise.reject(new ProviderError('PROVIDER_TIMEOUT', 'first attempt timed out'))
+          }
+          return mock.generate(request, context)
+        }
+      })
+
+      const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-retry-0001')
+      const jobId = created.json<{ jobId: string }>().jobId
+      await ctx.services.jobs.tick()
+      const firstAttempt = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/jobs/${jobId}`,
+        headers: ctx.auth
+      })
+      expect(firstAttempt.json()).toMatchObject({ status: 'retrying', errorCode: 'PROVIDER_TIMEOUT' })
+
+      ctx.clock.advance(1000)
+      await ctx.services.jobs.tick()
+      const secondAttempt = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/jobs/${jobId}`,
+        headers: ctx.auth
+      })
+      expect(secondAttempt.json()).toMatchObject({ status: 'succeeded' })
+
+      const runs = ctx.db
+        .prepare('select id, idempotency_key from agent_runs order by created_at asc, id asc')
+        .all() as Array<{ id: string; idempotency_key: string }>
+      expect(runs).toHaveLength(2)
+      expect(new Set(runs.map((run) => run.id)).size).toBe(2)
+      expect(runs[0]?.idempotency_key).toBe(`prompt.reverse:${jobId}:1`)
+      expect(runs[1]?.idempotency_key).toBe(`prompt.reverse:${jobId}:2`)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('maps an empty model output to a retryable invalid-output failure', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { project } = await prepareDraft(ctx)
+      const connection = await createMockChat(ctx)
+      vi.spyOn(ctx.services.providerRegistry, 'chat').mockResolvedValue({
+        kind: 'chat',
+        async generate() {
+          return { text: '', model: 'mock-chat', providerRequestId: null, usage: null }
+        }
+      })
+
+      const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-empty-0001')
+      const jobId = created.json<{ jobId: string }>().jobId
+      await ctx.services.jobs.tick()
+      ctx.clock.advance(1000)
+      await ctx.services.jobs.tick()
+      const job = await ctx.app.inject({ method: 'GET', url: `/api/v1/jobs/${jobId}`, headers: ctx.auth })
+
+      expect(job.json()).toMatchObject({
+        status: 'failed',
+        errorCode: 'PROMPT_REVERSE_INVALID_OUTPUT'
+      })
+      expect(getErrorDefinition('PROMPT_REVERSE_INVALID_OUTPUT').retryable).toBe(true)
     } finally {
       await ctx.close()
     }

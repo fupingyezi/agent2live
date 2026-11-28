@@ -235,6 +235,7 @@ export interface ProviderToolSpec {
 export interface ProviderChatInput {
   runId: string
   stepIndex: number
+  definitionId: string
   connectionId: string
   modelId: string
   messages: AgentMessage[]

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { sha256Hex, type ProviderModelSelection } from '@agent2live/contracts'
 import type { ProviderChatInput } from '@agent2live/agent-runtime'
-import type { ChatProvider, ChatRequest } from '@agent2live/providers'
+import { ProviderError, type ChatProvider, type ChatRequest } from '@agent2live/providers'
 import type { AssetService } from '../services/assets'
 import { openDatabase } from '../db/client'
 import { migrate } from '../db/migrate'
@@ -80,6 +80,7 @@ function baseRequest(): ProviderChatInput {
   return {
     runId: 'arun_1',
     stepIndex: 2,
+    definitionId: 'test.echo',
     connectionId: 'conn_1',
     modelId: 'm',
     messages: [
@@ -172,6 +173,58 @@ describe('createServerProviderGateway', () => {
     expect(log.starts[0]?.requestHash).toMatch(/^[0-9a-f]{64}$/)
     expect(log.successes).toEqual([{ latencyMs: 0, inputUnits: 5, outputUnits: 2 }])
     expect(log.failures).toHaveLength(0)
+  })
+
+  it('attributes prompt.reverse calls to their business purpose', async () => {
+    const { service, log } = fakeInvocations()
+    const provider: ChatProvider = {
+      kind: 'chat',
+      async generate() {
+        return { text: '{}', model: 'm', providerRequestId: null, usage: null }
+      }
+    }
+    const registry = {
+      async chat() {
+        return provider
+      }
+    } as unknown as ProviderRegistry
+    const gateway = createServerProviderGateway({
+      registry,
+      connections: fakeConnections({ selections: [] }),
+      invocations: service,
+      clock: { now: () => 7000 }
+    })
+
+    await gateway.chat({ ...baseRequest(), definitionId: 'prompt.reverse' })
+
+    expect(log.starts[0]?.purpose).toBe('prompt.reverse')
+  })
+
+  it('preserves provider error codes across the harness boundary', async () => {
+    const { service, log } = fakeInvocations()
+    const provider: ChatProvider = {
+      kind: 'chat',
+      async generate() {
+        throw new ProviderError('PROVIDER_AUTH_FAILED', 'bad key')
+      }
+    }
+    const registry = {
+      async chat() {
+        return provider
+      }
+    } as unknown as ProviderRegistry
+    const gateway = createServerProviderGateway({
+      registry,
+      connections: fakeConnections({ selections: [] }),
+      invocations: service,
+      clock: { now: () => 9000 }
+    })
+
+    await expect(gateway.chat(baseRequest())).rejects.toMatchObject({
+      name: 'AgentRuntimeError',
+      code: 'PROVIDER_AUTH_FAILED'
+    })
+    expect(log.failures).toEqual([{ code: 'PROVIDER_AUTH_FAILED', latencyMs: 0 }])
   })
 
   it('records a failed invocation and rethrows', async () => {

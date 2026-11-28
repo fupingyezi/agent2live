@@ -1,14 +1,16 @@
 import { hashCanonical } from '@agent2live/contracts'
 import {
+  AgentRuntimeError,
   serializableMessages,
   type AgentProviderGateway,
   type Clock,
   type ProviderChatInput,
   type ProviderChatResult
 } from '@agent2live/agent-runtime'
-import type { ChatMessage, ChatToolSpec } from '@agent2live/providers'
+import { ProviderError, type ChatMessage, type ChatToolSpec } from '@agent2live/providers'
 import type { ProviderConnectionService } from '../services/provider-connections'
 import type { ProviderInvocationService } from '../services/provider-invocations'
+import { providerFailureDetail } from '../services/provider-diagnostics'
 import type { ProviderRegistry } from '../services/provider-registry'
 
 function toChatMessage(message: ProviderChatInput['messages'][number]): ChatMessage {
@@ -62,8 +64,8 @@ export function createServerProviderGateway(input: {
       const startedAt = input.clock.now()
       const invocationId = input.invocations.start({
         connectionId: request.connectionId,
-        // 归集表只接受既有业务用途，Agent 模型调用按通用聊天记录，用量与耗时保持完整。
-        purpose: 'prompt.suggestion',
+        // 归集表只接受既有业务用途；已知 definition 归入其业务用途，其余按通用聊天记录。
+        purpose: request.definitionId === 'prompt.reverse' ? 'prompt.reverse' : 'prompt.suggestion',
         requestHash: hashCanonical({
           runId: request.runId,
           stepIndex: request.stepIndex,
@@ -112,8 +114,13 @@ export function createServerProviderGateway(input: {
         input.invocations.fail(
           invocationId,
           (error as { code?: string }).code ?? 'SYS_INTERNAL',
-          input.clock.now() - startedAt
+          input.clock.now() - startedAt,
+          providerFailureDetail(error)
         )
+        // Provider 的稳定错误码必须穿过循环到达业务层；普通异常仍由循环收敛为 AGENT_PROVIDER_FAILED。
+        if (error instanceof ProviderError) {
+          throw new AgentRuntimeError(error.code, { runId: request.runId })
+        }
         throw error
       }
     }

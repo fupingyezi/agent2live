@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildReverseMessages, buildReverseState, parseReverseOutput } from '../src/prompt/reverse'
+import { promptReverseOutputSchema } from '@agent2live/contracts'
+import { buildReverseState } from '../src/prompt/reverse'
 import { specFixture } from './fixtures/spec'
 import type { PromptInputSubmissionDto } from '../src/services/prompt-submissions'
 
@@ -99,59 +100,11 @@ function output(overrides: Record<string, unknown> = {}) {
 }
 
 describe('prompt reverse parsing', () => {
-  it('gives the model exact schema values and material asset ids', () => {
-    const { messages } = buildReverseMessages({
-      base: specFixture(),
-      submission,
-      brief: null,
-      images: [{ mimeType: 'image/png', data: Buffer.from('image') }],
-      mockProtocol: false,
-      maxPromptChars: 20_000
-    })
-    const system = messages[0]
-    const user = messages[1]
-    const systemText = typeof system?.content === 'string' ? system.content : ''
-    const text =
-      typeof user?.content === 'string'
-        ? user.content
-        : (user?.content ?? [])
-            .filter((part) => part.type === 'text')
-            .map((part) => part.text)
-            .join('\n')
-
-    expect(text).toContain(`assetId=${lockedAssetId}`)
-    expect(text).toContain('Global notes: 清透')
-    expect(systemText).toContain('"evidence":[{"assetId":"ast_..."}]')
-    expect(systemText).toContain('"priority":0')
-    expect(systemText).toContain('even when a material is marked locked=true')
-    expect(systemText).toContain('^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$')
-    expect(systemText).toContain(
-      'subject, face, hair, outfit, pose, composition, style, lighting, background, safety, other'
-    )
-    expect(systemText).not.toContain('category from the allowed set')
-  })
-
-  it('accepts plain JSON and fenced JSON', () => {
-    expect(parseReverseOutput(JSON.stringify(output())).blocks).toHaveLength(3)
-    expect(parseReverseOutput('```json\n' + JSON.stringify(output()) + '\n```').blocks).toHaveLength(3)
-  })
-
-  it('maps invalid JSON and policy violations to PROMPT_REVERSE_INVALID_OUTPUT', () => {
-    expect(() => parseReverseOutput('not json')).toThrow(
-      expect.objectContaining({ code: 'PROMPT_REVERSE_INVALID_OUTPUT' })
-    )
-    const locked = output() as { blocks: Array<Record<string, unknown>> }
-    locked.blocks[0]!.locked = true
-    expect(() => parseReverseOutput(JSON.stringify(locked))).toThrow(
-      expect.objectContaining({ code: 'PROMPT_REVERSE_INVALID_OUTPUT' })
-    )
-  })
-
   it('preserves locked base blocks and derives locks from locked materials', () => {
     const base = specFixture()
     base.blocks[0]!.locked = true
     base.blocks[0]!.text = '用户锁定的身份'
-    const state = buildReverseState(base, submission, parseReverseOutput(JSON.stringify(output())))
+    const state = buildReverseState(base, submission, promptReverseOutputSchema.parse(output()))
     expect(
       state.blocks.some((block) => block.id === 'subject.identity' && block.text === '用户锁定的身份')
     ).toBe(true)
@@ -166,7 +119,7 @@ describe('prompt reverse parsing', () => {
 
   it('syncs the full prompt with the merged blocks', () => {
     const base = { ...specFixture(), fullPrompt: '旧版完整提示词，不含白裙。' }
-    const state = buildReverseState(base, submission, parseReverseOutput(JSON.stringify(output())))
+    const state = buildReverseState(base, submission, promptReverseOutputSchema.parse(output()))
     expect(state.fullPrompt).toContain('白色连衣裙')
     expect(state.fullPrompt).not.toContain('不含白裙')
   })
@@ -176,8 +129,8 @@ describe('prompt reverse parsing', () => {
       ...submission,
       requirements: [...requirements, { id: 'req_extra', text: '手持纸伞', strength: 'must' as const }]
     }
-    expect(() =>
-      buildReverseState(specFixture(), extra, parseReverseOutput(JSON.stringify(output())))
-    ).toThrow(expect.objectContaining({ code: 'PROMPT_REVERSE_INVALID_OUTPUT' }))
+    expect(() => buildReverseState(specFixture(), extra, promptReverseOutputSchema.parse(output()))).toThrow(
+      expect.objectContaining({ code: 'PROMPT_REVERSE_INVALID_OUTPUT' })
+    )
   })
 })

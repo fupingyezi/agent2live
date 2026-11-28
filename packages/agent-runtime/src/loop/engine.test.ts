@@ -127,7 +127,7 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
 
 describe('runLoop', () => {
   it('completes with a valid structured output in one step', async () => {
-    const { gateway } = gatewayOf([
+    const { gateway, calls } = gatewayOf([
       {
         text: '{"answer":42}',
         toolCalls: [],
@@ -145,6 +145,24 @@ describe('runLoop', () => {
         proposalHash: expect.any(String),
         payload: { answer: 42 }
       }
+    })
+    expect(calls[0]?.definitionId).toBe('test.loop')
+  })
+
+  it('accepts JSON wrapped in prose or code fences', async () => {
+    const { gateway } = gatewayOf([
+      {
+        text: '```json\n{"answer":7}\n```',
+        toolCalls: [],
+        usage: null,
+        providerRequestId: null
+      }
+    ])
+    const { input } = baseInput()
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome).toMatchObject({
+      status: 'completed',
+      output: { kind: 'proposal', payload: { answer: 7 } }
     })
   })
 

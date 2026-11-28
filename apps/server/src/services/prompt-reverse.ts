@@ -8,8 +8,9 @@ import {
   type PromptReverseResultStatus,
   type PromptSpecV2
 } from '@agent2live/contracts'
-import type { AgentRunRecord } from '@agent2live/agent-runtime'
+import { AgentRuntimeError, type AgentRunRecord } from '@agent2live/agent-runtime'
 import type { AgentRuntimeBundle } from '../agent/adapter'
+import { promptReverseAgentDefinition, type PromptReverseSnapshot } from '../agent/definitions/prompt-reverse'
 import { AppError } from '../errors'
 import { withEvents } from './events-buffer'
 import type { EventStore } from '../events/store'
@@ -65,9 +66,11 @@ function storedState(raw: string): PromptSpecV2 {
   }
 }
 
-/** run 终态收敛到反推既有错误码；details 必须匹配各错误码的严格 schema。 */
+/** run 终态收敛到反推既有错误码；Provider 的稳定错误码原样透传。 */
 function agentFailure(record: AgentRunRecord, payload: PromptReversePayload): AppError {
-  switch (record.errorCode) {
+  const code = record.errorCode ?? 'SYS_INTERNAL'
+  if (code.startsWith('PROVIDER_')) return new AppError(code, {})
+  switch (code) {
     case 'AGENT_PROVIDER_FAILED':
       return new AppError('PROVIDER_UNAVAILABLE', {})
     case 'AGENT_OUTPUT_SCHEMA_INVALID':
@@ -159,22 +162,42 @@ export class PromptReverseService {
     const brief = submission.characterBriefVersionId
       ? this.deps.briefs.get(submission.characterBriefVersionId)
       : null
-    if (!payload.model.capabilities.chat) {
+    const capabilities = payload.model.capabilities.chat
+    if (!capabilities) {
       throw new AppError('PROVIDER_CAPABILITY_UNSUPPORTED', { capability: 'chat' })
     }
+    const snapshot: PromptReverseSnapshot = {
+      base,
+      submission,
+      brief,
+      maxImages: capabilities.maxImages,
+      maxPromptChars: capabilities.maxPromptChars,
+      mockProtocol: payload.mockProtocol
+    }
+    const projection = promptReverseAgentDefinition.projection
+    if (projection) {
+      // 投影同时是长度闸门；先渲染一次以保留 length/limit 明细并避免创建注定失败的 run。
+      try {
+        projection.project({ snapshot, steers: [], injected: [] })
+      } catch (error) {
+        if (error instanceof AgentRuntimeError) throw new AppError(error.code, error.details)
+        throw error
+      }
+    }
     const run = await this.deps.agent.harness.createRun({
-      definitionId: 'prompt.reverse',
-      definitionVersion: '1.0.0',
+      definitionId: promptReverseAgentDefinition.id,
+      definitionVersion: promptReverseAgentDefinition.version,
       scope: { kind: 'artProject', id: payload.artProjectId },
-      context: { base, submission, brief, mockProtocol: payload.mockProtocol },
+      context: { ...snapshot },
       provider: { connectionId: payload.providerConnectionId, modelId: payload.model.modelId },
-      idempotencyKey: `prompt.reverse:${context.jobId}`
+      idempotencyKey: `prompt.reverse:${context.jobId}:${context.attempt}`
     })
     context.progress(10, 'calling provider')
     const settled = await this.deps.agent.harness.awaitTerminal(run.id, context.signal)
     context.progress(70, 'validating output')
-    if (settled.status !== 'completed' || settled.output?.kind !== 'proposal') {
-      throw agentFailure(settled, payload)
+    if (settled.status !== 'completed') throw agentFailure(settled, payload)
+    if (settled.output === null || settled.output.kind !== 'proposal') {
+      throw new AppError('PROMPT_REVERSE_INVALID_OUTPUT', { attempt: 1 })
     }
     let output: PromptReverseOutput
     try {

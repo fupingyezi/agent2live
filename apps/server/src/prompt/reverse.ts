@@ -1,33 +1,15 @@
 import {
-  promptReverseOutputSchema,
   promptSpecSchema,
   type CharacterBriefVersion,
   type PromptReverseOutput,
   type PromptSpecV2
 } from '@agent2live/contracts'
-import type { ChatContentPart, ChatMessage } from '@agent2live/providers'
 import { AppError } from '../errors'
 import { specContentHash } from './compile'
 import { normalizeLegacyFullPrompt } from './full-prompt'
-import { assertBriefProjection, briefToContextText } from './brief-projection'
+import { assertBriefProjection } from './brief-projection'
 import { normalizeText } from './normalize'
 import type { PromptInputSubmissionDto } from '../services/prompt-submissions'
-
-export function parseReverseOutput(text: string): PromptReverseOutput {
-  const trimmed = text.trim()
-  const candidates = [trimmed]
-  const first = trimmed.indexOf('{')
-  const last = trimmed.lastIndexOf('}')
-  if (first >= 0 && last > first) candidates.push(trimmed.slice(first, last + 1))
-  for (const candidate of candidates) {
-    try {
-      return promptReverseOutputSchema.parse(JSON.parse(candidate))
-    } catch {
-      // A rejected candidate may still be a fenced or prefixed wrapper; try the next slice.
-    }
-  }
-  throw new AppError('PROMPT_REVERSE_INVALID_OUTPUT', { attempt: 1 })
-}
 
 export function buildReverseState(
   base: PromptSpecV2,
@@ -164,57 +146,4 @@ export function reverseMockProtocolMarker(input: {
     }))
   }
   return `AGENT2LIVE_MOCK_INPUT=${Buffer.from(JSON.stringify(envelope)).toString('base64url')}`
-}
-
-export function buildReverseMessages(input: {
-  base: PromptSpecV2
-  submission: PromptInputSubmissionDto
-  brief: CharacterBriefVersion | null
-  images: Array<{ mimeType: 'image/png' | 'image/jpeg' | 'image/webp'; data: Buffer }>
-  mockProtocol: boolean
-  maxPromptChars: number
-}): { messages: ChatMessage[]; warnings: string[] } {
-  const warnings: string[] = []
-  if (input.base.materialRefs.length > input.images.length) {
-    warnings.push(
-      `only ${input.images.length} of ${input.base.materialRefs.length} reference images fit the provider limit`
-    )
-  }
-  const requirements = input.submission.requirements
-    .map((item) => `- [${item.strength}] ${item.id}: ${normalizeText(item.text)}`)
-    .join('\n')
-  const materials = input.base.materialRefs
-    .map(
-      (item, index) =>
-        `- image ${index + 1}: assetId=${item.assetId} role=${item.role} locked=${item.locked} note=${normalizeText(item.note)}`
-    )
-    .join('\n')
-  const text = [
-    `Global notes: ${normalizeText(input.submission.globalNotes) || '(none)'}`,
-    'Requirements:',
-    requirements || '(none)',
-    'Materials:',
-    materials || '(none)',
-    'Character brief:',
-    input.brief ? briefToContextText(input.brief.content) : '(none)',
-    `Pinned character brief version: ${input.brief?.id ?? '(none)'}`
-  ].join('\n')
-  if (text.length > input.maxPromptChars) {
-    throw new AppError('PROMPT_LENGTH_EXCEEDS_LIMIT', { length: text.length, limit: input.maxPromptChars })
-  }
-  const content: ChatContentPart[] = [{ type: 'text', text }]
-  for (const image of input.images) content.push({ type: 'image', ...image })
-  if (input.mockProtocol) {
-    content.push({
-      type: 'text',
-      text: reverseMockProtocolMarker({ base: input.base, submission: input.submission })
-    })
-  }
-  return {
-    messages: [
-      { role: 'system', content: REVERSE_SYSTEM_PROMPT },
-      { role: 'user', content }
-    ],
-    warnings
-  }
 }
