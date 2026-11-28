@@ -102,6 +102,16 @@ test('allows the harness adapter test to type its mocked registry', () => {
   )
 })
 
+test('allows the sweep test to type its mocked registry', () => {
+  assert.deepEqual(
+    scanSource(
+      'apps/server/src/agent/sweep.test.ts',
+      "import type { ProviderRegistry } from '../services/provider-registry'"
+    ),
+    []
+  )
+})
+
 test('reports allowlist entries whose files are absent from the scan', () => {
   const stale = findStaleAllowlist(
     ['apps/server/src/services/provider-registry.ts'],

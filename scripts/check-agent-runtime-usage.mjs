@@ -9,7 +9,8 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
 // Files allowed to name ProviderRegistry directly: the registry, its probes and
 // diagnostics, the harness gateway, the composition root, and the services that
-// still call providers themselves. The adapter test only types a mocked registry.
+// still call providers themselves. The adapter and sweep tests only type a
+// mocked registry.
 const ALLOWLIST = new Set([
   'services/provider-registry.ts',
   'services/provider-probes.ts',
@@ -19,7 +20,8 @@ const ALLOWLIST = new Set([
   'services/prompt-suggestions.ts',
   'services/prompt-sync.ts',
   'services/generations.ts',
-  'agent/adapter.test.ts'
+  'agent/adapter.test.ts',
+  'agent/sweep.test.ts'
 ])
 
 const PATTERN = /from\s+['"][^'"]*services\/provider-registry['"]|ProviderRegistry/
