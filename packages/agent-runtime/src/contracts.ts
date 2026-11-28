@@ -68,6 +68,12 @@ export type AgentChunkBody =
     }
   | { kind: 'proposal'; proposalSchema: string; proposalHash: string; payload: unknown }
   | {
+      kind: 'child.result'
+      resultSchema: string
+      resultHash: string
+      payload: unknown
+    }
+  | {
       kind: 'external_agent.summary'
       summary: {
         externalRunId: string
@@ -108,6 +114,7 @@ const DURABLE_CHUNK_KINDS: readonly AgentChunkBody['kind'][] = [
   'user.message',
   'assistant.message',
   'proposal',
+  'child.result',
   'external_agent.summary',
   'checkpoint',
   'usage',
