@@ -1,0 +1,64 @@
+/** 指向一个不可变 Skill 版本的引用；id 与 version 同时参与磁盘定位与审计。 */
+export interface SkillRef {
+  id: string
+  version: string
+}
+
+/** 宿主读取的单个 Skill 文件；文本与二进制互斥，由加载器按清单角色校验。 */
+export interface SkillFile {
+  path: string
+  text: string | null
+  bytes: Uint8Array | null
+}
+
+/** Skill 的来源适配器：清单与文件必须来自同一版本快照，缺失版本返回 null。 */
+export interface SkillStore {
+  readManifest(ref: SkillRef): Promise<{ manifest: unknown; files: SkillFile[] } | null>
+  listVersions(id: string): Promise<string[]>
+}
+
+/** 单次加载生效的字节限额，随 LoadedSkill 交给后续读取与审计。 */
+export interface SkillLimits {
+  maxReferenceBytes: number
+  maxTotalBytes: number
+}
+
+/** 已通过校验的 Skill；hash 覆盖清单与全部声明文件，内容不可变。 */
+export interface LoadedSkill {
+  id: string
+  version: string
+  hash: string
+  title: string
+  instructions: string
+  references: readonly string[]
+  allowedTools: readonly string[]
+  status: 'active' | 'pending_reapproval'
+  limits: SkillLimits
+}
+
+/** 拒绝原因使用稳定错误码；hash 变化等重审结论复用同一字段。 */
+export type SkillRejectionReason =
+  | 'SKILL_INVALID'
+  | 'SKILL_TOOL_NOT_ALLOWED'
+  | 'SKILL_BUDGET_EXCEEDED'
+  | 'SKILL_HASH_CHANGED'
+
+/** 被拒绝的 Skill 引用；detail 只用于定位，不参与决策。 */
+export interface SkillRejection {
+  ref: SkillRef
+  reason: SkillRejectionReason
+  detail?: string
+}
+
+/** 未在清单声明的文件只做审计，不参与 hash，也不允许读取。 */
+export interface IgnoredSkillFiles {
+  ref: SkillRef
+  paths: string[]
+}
+
+/** 一次加载的完整结果：可运行快照、逐项拒绝原因与被忽略文件的审计记录。 */
+export interface SkillLoadResult {
+  skills: LoadedSkill[]
+  rejected: SkillRejection[]
+  ignored: IgnoredSkillFiles[]
+}

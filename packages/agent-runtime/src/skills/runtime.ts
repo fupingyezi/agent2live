@@ -1,0 +1,331 @@
+import { hashCanonical, sha256Hex, skillManifestSchema, skillRefSchema } from '@agent2live/contracts'
+import { AgentRuntimeError, type AgentDefinition, type ContextSection } from '../contracts'
+import type {
+  IgnoredSkillFiles,
+  LoadedSkill,
+  SkillFile,
+  SkillLoadResult,
+  SkillRef,
+  SkillRejection,
+  SkillRejectionReason,
+  SkillStore
+} from './types'
+
+const utf8Encoder = new TextEncoder()
+
+/** 工具名按命名空间保留给宿主：Skill 声明这些前缀意味着它想扩大权限，只能整体拒绝。 */
+const FORBIDDEN_TOOL_PREFIXES = ['system.', 'admin.'] as const
+
+/** 可执行文件绝不进入上下文；清单正则已挡掉声明，这里再拦存储返回的未声明文件。 */
+const EXECUTABLE_EXTENSIONS = new Set([
+  '.bat',
+  '.cjs',
+  '.cmd',
+  '.com',
+  '.cts',
+  '.dylib',
+  '.exe',
+  '.fish',
+  '.js',
+  '.jsx',
+  '.lua',
+  '.mjs',
+  '.mts',
+  '.php',
+  '.pl',
+  '.ps1',
+  '.py',
+  '.rb',
+  '.sh',
+  '.so',
+  '.ts',
+  '.tsx',
+  '.wasm',
+  '.zsh'
+])
+
+export interface SkillRuntime {
+  load(refs: readonly SkillRef[]): Promise<SkillLoadResult>
+  effectiveTools(definition: AgentDefinition, skills: readonly LoadedSkill[]): string[]
+  skillToolsAllowed(definition: AgentDefinition, skill: LoadedSkill): boolean
+  assertSkillToolsAllowed(definition: AgentDefinition, skills: readonly LoadedSkill[]): void
+  contributeSections(skills: readonly LoadedSkill[]): ContextSection[]
+  readReference(skill: LoadedSkill, path: string): Promise<string>
+}
+
+export interface SkillRuntimeOptions {
+  store: SkillStore
+}
+
+/** 运行时内部保留的可读文件：只有声明过的参考有正文，资源不可读。 */
+interface LoadedSkillRecord {
+  references: Map<string, string>
+}
+
+type ValidationResult =
+  | { kind: 'loaded'; skill: LoadedSkill; ignored: string[]; record: LoadedSkillRecord }
+  | { kind: 'rejected'; rejection: SkillRejection }
+
+function rejection(ref: SkillRef, reason: SkillRejectionReason, detail?: string): ValidationResult {
+  return {
+    kind: 'rejected',
+    rejection: detail === undefined ? { ref, reason } : { ref, reason, detail }
+  }
+}
+
+/** 存储可能返回声明外路径；绝对路径、反斜杠与 .. 段在参与匹配前即拒绝。 */
+function isSafeRelativePath(path: string): boolean {
+  if (path.length === 0 || path.startsWith('/') || path.includes('\\') || path.includes('\0')) {
+    return false
+  }
+  return path.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..')
+}
+
+function hasExecutableExtension(path: string): boolean {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const dot = name.lastIndexOf('.')
+  return dot > 0 && EXECUTABLE_EXTENSIONS.has(name.slice(dot).toLowerCase())
+}
+
+/** 孤立代理项无法编码成 UTF-8，TextEncoder 会静默替换成 U+FFFD，因此必须单独判定。 */
+function isWellFormedText(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(index + 1)
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false
+      index += 1
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false
+    }
+  }
+  return true
+}
+
+/** id、版本与 hash 的组合在单次加载中唯一；读取时据此找回不可变快照。 */
+function skillKey(skill: Pick<LoadedSkill, 'id' | 'version' | 'hash'>): string {
+  return `${skill.id}@${skill.version}#${skill.hash}`
+}
+
+function comparePaths(left: string, right: string): number {
+  if (left === right) return 0
+  return left < right ? -1 : 1
+}
+
+async function loadSkillFiles(store: SkillStore, ref: SkillRef): Promise<ValidationResult> {
+  const parsedRef = skillRefSchema.safeParse(ref)
+  if (!parsedRef.success) return rejection(ref, 'SKILL_INVALID', 'invalid_ref')
+
+  const source = await store.readManifest(parsedRef.data)
+  if (!source) return rejection(ref, 'SKILL_INVALID', 'missing_skill')
+
+  const parsedManifest = skillManifestSchema.safeParse(source.manifest)
+  if (!parsedManifest.success) return rejection(ref, 'SKILL_INVALID', 'invalid_manifest')
+  const declared = parsedManifest.data
+  if (declared.id !== ref.id || declared.version !== ref.version) {
+    return rejection(ref, 'SKILL_INVALID', 'ref_mismatch')
+  }
+
+  const forbiddenTool = declared.allowedTools.find((tool) =>
+    FORBIDDEN_TOOL_PREFIXES.some((prefix) => tool.startsWith(prefix))
+  )
+  if (forbiddenTool !== undefined) {
+    return rejection(ref, 'SKILL_TOOL_NOT_ALLOWED', forbiddenTool)
+  }
+
+  const files = new Map<string, SkillFile>()
+  for (const file of source.files) {
+    if (!isSafeRelativePath(file.path)) {
+      return rejection(ref, 'SKILL_INVALID', `unsafe_path:${file.path}`)
+    }
+    if (files.has(file.path)) {
+      return rejection(ref, 'SKILL_INVALID', `duplicate_file:${file.path}`)
+    }
+    // 脚本只作为知识文本存在，任何可执行文件都不进入快照，也不参与后续读取。
+    if (file.path.startsWith('scripts/') || hasExecutableExtension(file.path)) {
+      return rejection(ref, 'SKILL_INVALID', `script_file:${file.path}`)
+    }
+    files.set(file.path, file)
+  }
+
+  const declaredPaths = [declared.instructions, ...declared.references, ...declared.resources]
+  if (new Set(declaredPaths).size !== declaredPaths.length) {
+    return rejection(ref, 'SKILL_INVALID', 'duplicate_declaration')
+  }
+
+  const resolved = new Map<string, { bytes: Uint8Array; sha256: string }>()
+
+  const instructionFile = files.get(declared.instructions)
+  if (!instructionFile) return rejection(ref, 'SKILL_INVALID', `missing_file:${declared.instructions}`)
+  if (instructionFile.text === null) return rejection(ref, 'SKILL_INVALID', 'instructions_not_text')
+  if (!isWellFormedText(instructionFile.text)) {
+    return rejection(ref, 'SKILL_INVALID', 'instructions_not_utf8')
+  }
+  const instructionBytes = utf8Encoder.encode(instructionFile.text)
+  resolved.set(declared.instructions, {
+    bytes: instructionBytes,
+    sha256: sha256Hex(instructionBytes)
+  })
+
+  const referenceTexts = new Map<string, string>()
+  for (const path of declared.references) {
+    const file = files.get(path)
+    if (!file) return rejection(ref, 'SKILL_INVALID', `missing_file:${path}`)
+    if (file.text === null) return rejection(ref, 'SKILL_INVALID', `reference_not_text:${path}`)
+    if (!isWellFormedText(file.text)) {
+      return rejection(ref, 'SKILL_INVALID', `reference_not_utf8:${path}`)
+    }
+    const bytes = utf8Encoder.encode(file.text)
+    if (bytes.byteLength > declared.limits.maxReferenceBytes) {
+      return rejection(ref, 'SKILL_BUDGET_EXCEEDED', `reference_too_large:${path}`)
+    }
+    resolved.set(path, { bytes, sha256: sha256Hex(bytes) })
+    referenceTexts.set(path, file.text)
+  }
+
+  // 资源只校验存在与二进制形态，不进入指令上下文，也不允许经 readReference 读取。
+  for (const path of declared.resources) {
+    const file = files.get(path)
+    if (!file) return rejection(ref, 'SKILL_INVALID', `missing_file:${path}`)
+    if (file.bytes === null) return rejection(ref, 'SKILL_INVALID', `resource_not_binary:${path}`)
+    resolved.set(path, { bytes: file.bytes, sha256: sha256Hex(file.bytes) })
+  }
+
+  const totalBytes = [...resolved.values()].reduce((sum, file) => sum + file.bytes.byteLength, 0)
+  if (totalBytes > declared.limits.maxTotalBytes) {
+    return rejection(ref, 'SKILL_BUDGET_EXCEEDED', 'total_too_large')
+  }
+
+  const hash = hashCanonical({
+    manifest: declared,
+    files: [...resolved.entries()]
+      .map(([path, file]) => ({ path, sha256: file.sha256 }))
+      .sort((left, right) => comparePaths(left.path, right.path))
+  })
+
+  const declaredSet = new Set(declaredPaths)
+  const ignored = [...files.keys()].filter((path) => !declaredSet.has(path)).sort(comparePaths)
+
+  return {
+    kind: 'loaded',
+    ignored,
+    record: { references: referenceTexts },
+    skill: {
+      id: declared.id,
+      version: declared.version,
+      hash,
+      title: declared.title,
+      instructions: instructionFile.text,
+      references: [...declared.references],
+      allowedTools: [...declared.allowedTools],
+      status: 'active',
+      limits: {
+        maxReferenceBytes: declared.limits.maxReferenceBytes,
+        maxTotalBytes: declared.limits.maxTotalBytes
+      }
+    }
+  }
+}
+
+/** 加载即校验并冻结快照；返回的 LoadedSkill 只是视图，可读正文留在运行时内部。 */
+export function createSkillRuntime(options: SkillRuntimeOptions): SkillRuntime {
+  const records = new Map<string, LoadedSkillRecord>()
+
+  async function load(refs: readonly SkillRef[]): Promise<SkillLoadResult> {
+    const skills: LoadedSkill[] = []
+    const rejected: SkillRejection[] = []
+    const ignored: IgnoredSkillFiles[] = []
+    const seenIds = new Set<string>()
+
+    for (const ref of refs) {
+      // 同一 id 只允许一个版本参与一次运行，否则同名知识会互相覆盖。
+      if (seenIds.has(ref.id)) {
+        rejected.push({ ref, reason: 'SKILL_INVALID', detail: 'duplicate_skill' })
+        continue
+      }
+      seenIds.add(ref.id)
+
+      const result = await loadSkillFiles(options.store, ref)
+      if (result.kind === 'rejected') {
+        rejected.push(result.rejection)
+        continue
+      }
+      records.set(skillKey(result.skill), result.record)
+      skills.push(result.skill)
+      if (result.ignored.length > 0) {
+        ignored.push({
+          ref: { id: result.skill.id, version: result.skill.version },
+          paths: result.ignored
+        })
+      }
+    }
+
+    return { skills, rejected, ignored }
+  }
+
+  function skillToolsAllowed(definition: AgentDefinition, skill: LoadedSkill): boolean {
+    const allowed = new Set(definition.allowedTools)
+    return skill.allowedTools.every((tool) => allowed.has(tool))
+  }
+
+  /** Skill 只能声明依赖；实际工具集始终由 definition 决定，声明超集即拒绝运行。 */
+  function assertSkillToolsAllowed(definition: AgentDefinition, skills: readonly LoadedSkill[]): void {
+    const allowed = new Set(definition.allowedTools)
+    for (const skill of skills) {
+      const denied = skill.allowedTools.filter((tool) => !allowed.has(tool))
+      if (denied.length === 0) continue
+      throw new AgentRuntimeError('SKILL_TOOL_NOT_ALLOWED', {
+        skillId: skill.id,
+        skillVersion: skill.version,
+        tools: denied
+      })
+    }
+  }
+
+  /** 有效工具集恒等于定义白名单；绑定 Skill 不参与求交，避免隐式缩小权限。 */
+  function effectiveTools(definition: AgentDefinition, _skills: readonly LoadedSkill[]): string[] {
+    return [...definition.allowedTools]
+  }
+
+  function contributeSections(skills: readonly LoadedSkill[]): ContextSection[] {
+    return skills
+      .filter((skill) => skill.status === 'active')
+      .map(
+        (skill): ContextSection => ({
+          id: `skill:${skill.id}@${skill.version}`,
+          kind: 'summary',
+          text: `# ${skill.title}\n\n${skill.instructions}`
+        })
+      )
+  }
+
+  async function readReference(skill: LoadedSkill, path: string): Promise<string> {
+    const record = records.get(skillKey(skill))
+    if (!record) {
+      throw new AgentRuntimeError('SKILL_INVALID', { detail: 'skill_not_loaded', path })
+    }
+    const text = record.references.get(path)
+    if (text === undefined) {
+      throw new AgentRuntimeError('SKILL_INVALID', { detail: 'reference_not_declared', path })
+    }
+    // 正文在加载时已按当时限额校验；这里按调用方持有的限额复核，调低只会更严格。
+    const byteLength = utf8Encoder.encode(text).byteLength
+    if (byteLength > skill.limits.maxReferenceBytes) {
+      throw new AgentRuntimeError('SKILL_BUDGET_EXCEEDED', {
+        path,
+        bytes: byteLength,
+        limit: skill.limits.maxReferenceBytes
+      })
+    }
+    return text
+  }
+
+  return {
+    load,
+    effectiveTools,
+    skillToolsAllowed,
+    assertSkillToolsAllowed,
+    contributeSections,
+    readReference
+  }
+}

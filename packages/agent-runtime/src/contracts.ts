@@ -1,5 +1,6 @@
 import type { AgentOutput, AgentRunStatus, CreateAgentRunRequest } from '@agent2live/contracts'
 import type { z } from 'zod'
+import type { SkillRef } from './skills/types'
 import type { ToolApproval, ToolSideEffect } from './tools/definition'
 import type { PreparedToolCall } from './tools/registry'
 
@@ -203,6 +204,10 @@ export interface AgentDefinition {
   proposalSchema: string
   ambiguityPolicy: 'fail_with_questions' | 'ask'
   projection: ContextProjection | null
+  /** 绑定的 Skill 版本；加载、hash 与白名单校验在 run 开始时由 SkillRuntime 执行。 */
+  skills?: readonly SkillRef[]
+  /** 为 true 时无 Skill 即视为定义错误，避免强依赖知识包的 Agent 静默降级。 */
+  skillsRequired?: boolean
   limits: {
     maxSteps: number
     maxWallTimeMs: number
@@ -286,6 +291,9 @@ export function validateAgentDefinition(definition: AgentDefinition): string[] {
   }
   if (definition.proposalSchema.trim().length === 0) {
     errors.push('PROPOSAL_SCHEMA_REQUIRED')
+  }
+  if (definition.skillsRequired === true && (definition.skills?.length ?? 0) === 0) {
+    errors.push('SKILLS_REQUIRED_WITHOUT_SKILLS')
   }
   if (definition.ambiguityPolicy === 'ask' && !definition.allowedTools.includes('agent.ask_user')) {
     errors.push('AMBIGUITY_ASK_REQUIRES_ASK_USER_TOOL')

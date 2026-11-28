@@ -58,3 +58,9 @@ export type { AgentHarness, HarnessDeps } from './harness/harness'
 /** 动态脚本沙箱契约与执行工具。 */
 export * from './sandbox/backend'
 export * from './sandbox/tool'
+
+/** Skill 清单、文件与加载结果类型。 */
+export * from './skills/types'
+
+/** 版本化 Skill 的加载校验、参考读取与工具白名单约束。 */
+export * from './skills/runtime'

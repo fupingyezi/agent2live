@@ -45,6 +45,21 @@ describe('validateAgentDefinition', () => {
     ).toContain('PROPOSAL_SCHEMA_REQUIRED')
   })
 
+  it('requires at least one skill when the definition marks skills as required', () => {
+    expect(validateAgentDefinition(definition({ skillsRequired: true }))).toContain(
+      'SKILLS_REQUIRED_WITHOUT_SKILLS'
+    )
+    expect(validateAgentDefinition(definition({ skillsRequired: true, skills: [] }))).toContain(
+      'SKILLS_REQUIRED_WITHOUT_SKILLS'
+    )
+    expect(
+      validateAgentDefinition(
+        definition({ skillsRequired: true, skills: [{ id: 'layer-helper', version: '1.0.0' }] })
+      )
+    ).toEqual([])
+    expect(validateAgentDefinition(definition({ skillsRequired: false }))).toEqual([])
+  })
+
   it('rejects ask policy without the ask_user tool', () => {
     expect(validateAgentDefinition(definition({ ambiguityPolicy: 'ask' }))).toContain(
       'AMBIGUITY_ASK_REQUIRES_ASK_USER_TOOL'
