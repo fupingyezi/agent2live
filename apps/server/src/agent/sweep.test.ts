@@ -11,6 +11,7 @@ import {
   type AgentRunRecord,
   type IdGenerator,
   type PersistedAgentEvent,
+  type SandboxBackend,
   type ToolSideEffect
 } from '@agent2live/agent-runtime'
 import { openDatabase } from '../db/client'
@@ -352,6 +353,26 @@ describe('createAgentRuntime sweep wiring', () => {
     migrate(db, migrations)
     cleanups.push(() => db.close())
     let generated = 0
+    const sandbox: SandboxBackend = {
+      async availability() {
+        return {
+          available: false,
+          backend: 'unavailable',
+          profileVersion: 'test/1',
+          reason: 'test host'
+        }
+      },
+      async run() {
+        return {
+          ok: false,
+          code: 'SANDBOX_UNAVAILABLE',
+          detail: 'test host',
+          durationMs: 0,
+          exitCode: null,
+          signal: null
+        }
+      }
+    }
     const bundle = createAgentRuntime({
       db,
       dataDir: dir,
@@ -362,6 +383,7 @@ describe('createAgentRuntime sweep wiring', () => {
         assets: {} as unknown as AssetService
       },
       clock,
+      sandbox,
       ids: { next: () => `aevt_wired_${++generated}` }
     })
     await bundle.store.createRun({

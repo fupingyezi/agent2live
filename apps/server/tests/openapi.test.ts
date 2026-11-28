@@ -13,9 +13,10 @@ describe('openapi route coverage', () => {
     const routes = await collectRegisteredRoutes()
     const keys = routes.map((route) => `${route.method} ${route.path}`).sort()
 
-    expect(keys).toHaveLength(71)
+    expect(keys).toHaveLength(72)
     expect(keys).toContain('GET /health')
     expect(keys).toContain('GET /api/v1/events')
+    expect(keys).toContain('GET /api/v1/agent-runtime/capabilities')
     expect(routes.some((route) => route.method === 'HEAD')).toBe(false)
   })
 })
@@ -124,9 +125,10 @@ describe('openapi manifest groups', () => {
 
   it('covers agent runs, their event stream, and local approvals', () => {
     const group = manifest.filter((operation) => operation.group === 'agent')
-    expect(group).toHaveLength(9)
+    expect(group).toHaveLength(10)
     expect(group.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
       expect.arrayContaining([
+        'GET /api/v1/agent-runtime/capabilities',
         'POST /api/v1/agent-runs',
         'GET /api/v1/agent-runs/:id',
         'POST /api/v1/agent-runs/:id/interrupt',
@@ -151,10 +153,10 @@ describe('openapi document', () => {
     const operations = Object.values(doc.paths as Record<string, Record<string, unknown>>).flatMap((path) =>
       Object.entries(path).filter(([method]) => methods.has(method))
     )
-    expect(operations).toHaveLength(71)
+    expect(operations).toHaveLength(72)
     expect(
       new Set(operations.map(([, operation]) => (operation as { operationId: string }).operationId)).size
-    ).toBe(71)
+    ).toBe(72)
     await expect(validateOpenApi(doc)).resolves.toBeUndefined()
   })
 

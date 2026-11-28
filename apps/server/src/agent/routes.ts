@@ -14,13 +14,15 @@ import {
   type AgentHarness,
   type AgentRunRecord,
   type AgentStreamItem,
-  type PendingApproval
+  type PendingApproval,
+  type SandboxBackend
 } from '@agent2live/agent-runtime'
 import { AppError } from '../errors'
 import { corsHeadersFor } from '../http/origin'
 
 export interface AgentRunRouteDeps {
   harness: AgentHarness
+  sandbox: SandboxBackend
 }
 
 /** 运行时错误只保留错误码：ProblemDetails 的 details schema 未开放内部诊断字段。 */
@@ -153,6 +155,19 @@ function openAgentEventStream(input: {
 }
 
 export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRouteDeps): void {
+  // 只读能力探测：不可用时返回原因，调用方据此禁用一次性脚本入口。
+  app.get('/api/v1/agent-runtime/capabilities', async () => {
+    const availability = await deps.sandbox.availability()
+    return {
+      sandbox: {
+        available: availability.available,
+        backend: availability.backend,
+        profileVersion: availability.profileVersion,
+        reason: availability.reason ?? null
+      }
+    }
+  })
+
   app.post('/api/v1/agent-runs', async (request, reply) => {
     const input = createAgentRunRequestSchema.parse(request.body ?? {})
     const run = await callHarness(() => deps.harness.createRun(input))

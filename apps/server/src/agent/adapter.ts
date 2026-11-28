@@ -2,14 +2,17 @@ import type Database from 'better-sqlite3'
 import { newId, sha256Hex } from '@agent2live/contracts'
 import {
   createAgentHarness,
+  createSandboxExecuteTool,
   toolSideEffects,
   type AgentBaseVerifier,
   type AgentDefinition,
   type AgentHarness,
   type AgentToolGateway,
+  type ArtifactStore,
   type Clock,
   type IdGenerator,
   type MediaResolver,
+  type SandboxBackend,
   type SnapshotProvider,
   type ToolHandle,
   type ToolSideEffect
@@ -32,6 +35,8 @@ export interface AgentRuntimeBundle {
   harness: AgentHarness
   store: ReturnType<typeof createAgentStore>
   invocations: AgentInvocationTracker
+  /** 沙箱后端由宿主创建并共享：执行工具与能力端点读取同一个探测实例。 */
+  sandbox: SandboxBackend
   /** 启动扫描：把不可安全恢复的非终态运行收敛为 unknown_outcome。 */
   sweep(): Promise<void>
   /** 按工具 id 查声明的副作用；未注册的 id 返回 null，调用方必须按 fail closed 处理。 */
@@ -84,22 +89,25 @@ export function createServerSnapshotProvider(): SnapshotProvider {
  * 组装 Agent 运行时：SQLite 存储同时承担运行表、持久事件与实时事件总线，
  * Provider 能力经宿主网关接入。阶段定义由领域模块注册到 definitions 后即可创建运行。
  * 快照写入数据目录下内容寻址的 artifact 存储，run 行只保留输入与引用。
+ * 沙箱产物与运行证据共用该存储；宿主可注入实例以便与沙箱管理器共享同一后端。
  */
 export function createAgentRuntime(input: {
   db: Database.Database
   dataDir: string
   services: Pick<Services, 'providerRegistry' | 'providerConnections' | 'providerInvocations' | 'assets'>
   clock: Clock
+  sandbox: SandboxBackend
   ids?: IdGenerator
+  artifacts?: ArtifactStore
   baseVerifier?: AgentBaseVerifier
 }): AgentRuntimeBundle {
   const store = createAgentStore({ db: input.db, clock: input.clock })
-  const artifacts = createFileArtifactStore({ dataDir: input.dataDir, clock: input.clock })
+  const artifacts = input.artifacts ?? createFileArtifactStore({ dataDir: input.dataDir, clock: input.clock })
   const definitions: AgentDefinition[] = [promptReverseAgentDefinition]
   const ids = input.ids ?? { next: (kind) => newId(kind) }
   const invocationIds = new Map<string, string>()
-  // 尚无宿主注册的执行工具：空列表让重启扫描对任何调用的副作用解析都返回 null。
-  const toolHandles: readonly ToolHandle[] = []
+  // 运行期只有宿主注册的执行工具；重启扫描按同一份句柄解析已发生调用的副作用。
+  const toolHandles: readonly ToolHandle[] = [createSandboxExecuteTool(input.sandbox)]
   const toolGateway: AgentToolGateway = { list: () => toolHandles }
   const sideEffectOf = toolSideEffects(toolHandles)
   const harness = createAgentHarness({
@@ -127,6 +135,7 @@ export function createAgentRuntime(input: {
   return {
     harness,
     store,
+    sandbox: input.sandbox,
     sideEffectOf,
     async sweep() {
       await sweepInterruptedRuns({ store, sideEffectOf, clock: input.clock, ids })

@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { newId } from '@agent2live/contracts'
 import type { Clock } from './clock'
 import type { EventStore } from '../events/store'
 import type { SecretResolver } from './secret-resolver'
@@ -28,6 +29,8 @@ import { GenerationService } from './generations'
 import { ForkService } from './forks'
 import { BackupService } from './backups'
 import { createAgentRuntime, createServerBaseVerifier, type AgentRuntimeBundle } from '../agent/adapter'
+import { createFileArtifactStore } from '../agent/artifacts'
+import { createMacSandboxManager } from '../sandbox/manager'
 import { JobEngine } from '../jobs/engine'
 import { createPromptReverseJob, PROMPT_REVERSE_JOB_TYPE } from '../jobs/prompt-reverse'
 import { createPromptSuggestionJob, PROMPT_SUGGESTION_JOB_TYPE } from '../jobs/prompt-suggestion'
@@ -123,11 +126,23 @@ export function createServices(deps: ServiceDeps): Services {
     audit,
     submissions
   })
+  const artifacts = createFileArtifactStore({ dataDir: deps.dataDir, clock })
+  // 沙箱管理器与运行时共享同一 artifact 存储：证据 artifact 与运行快照落在同一内容寻址空间。
+  const sandbox = createMacSandboxManager({
+    dataDir: deps.dataDir,
+    db,
+    clock,
+    assets,
+    ids: { next: (kind) => newId(kind) },
+    artifacts
+  })
   const agent = createAgentRuntime({
     db,
     dataDir: deps.dataDir,
     services: { providerRegistry, providerConnections, providerInvocations, assets },
     clock,
+    sandbox,
+    artifacts,
     baseVerifier: createServerBaseVerifier({ drafts })
   })
   const reverse = new PromptReverseService({

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { sha256Hex, type ProviderModelSelection } from '@agent2live/contracts'
-import type { ProviderChatInput } from '@agent2live/agent-runtime'
+import type { ProviderChatInput, SandboxBackend } from '@agent2live/agent-runtime'
 import { ProviderError, type ChatProvider, type ChatRequest } from '@agent2live/providers'
 import type { AssetService } from '../services/assets'
 import { AppError } from '../errors'
@@ -23,6 +23,29 @@ const cleanups: Array<() => void> = []
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
+
+function fakeSandbox(): SandboxBackend {
+  return {
+    async availability() {
+      return {
+        available: false,
+        backend: 'unavailable',
+        profileVersion: 'node22-typescript/1',
+        reason: 'test host'
+      }
+    },
+    async run() {
+      return {
+        ok: false,
+        code: 'SANDBOX_UNAVAILABLE',
+        detail: 'test host',
+        durationMs: 0,
+        exitCode: null,
+        signal: null
+      }
+    }
+  }
+}
 
 function modelSelection(connectionId = 'conn_1'): ProviderModelSelection {
   return {
@@ -310,6 +333,7 @@ describe('createAgentRuntime', () => {
         return { asset: { mediaType: 'image/png' as const }, bytes: Buffer.from('x') }
       }
     } as unknown as AssetService
+    const sandbox = fakeSandbox()
     const bundle = createAgentRuntime({
       db,
       dataDir: dir,
@@ -319,9 +343,14 @@ describe('createAgentRuntime', () => {
         providerInvocations: {} as unknown as ProviderInvocationService,
         assets
       },
-      clock: { now: () => 1000 }
+      clock: { now: () => 1000 },
+      sandbox
     })
 
+    expect(bundle.sandbox).toBe(sandbox)
+    // 执行工具与扫描共用同一份句柄：声明为 proposal 的产物不触发逐次审批。
+    expect(bundle.sideEffectOf('sandbox.execute_script')).toBe('proposal')
+    expect(bundle.sideEffectOf('unregistered.tool')).toBeNull()
     expect(await bundle.harness.getRun('arun_missing')).toBeNull()
     await expect(
       bundle.harness.createRun({

@@ -11,7 +11,8 @@ import {
   defineTool,
   type AgentDefinition,
   type AgentHarness,
-  type AgentStreamItem
+  type AgentStreamItem,
+  type SandboxBackend
 } from '@agent2live/agent-runtime'
 import { buildApp } from '../app'
 import { openDatabase } from '../db/client'
@@ -89,7 +90,25 @@ function testServices(
     }
   })
   const harness = wrapHarness ? wrapHarness(inner) : inner
-  return { harness, store, services: { agent: { harness, store } } as unknown as Services }
+  // 能力端点只读取 availability；测试用固定探测结果避免依赖真实宿主沙箱。
+  const sandbox: SandboxBackend = {
+    async availability() {
+      return {
+        available: false,
+        backend: 'test-sandbox',
+        profileVersion: 'test-profile/1',
+        reason: 'test sandbox'
+      }
+    },
+    async run() {
+      throw new Error('sandbox is not used by these tests')
+    }
+  }
+  return {
+    harness,
+    store,
+    services: { agent: { harness, store, sandbox } } as unknown as Services
+  }
 }
 
 async function startApp(
@@ -257,6 +276,28 @@ describe('agent run routes', () => {
     const body = (await response.json()) as { runId: string }
     expect(body.runId.length).toBeGreaterThan(0)
     expect(response.headers.get('location')).toBe(`/api/v1/agent-runs/${body.runId}`)
+  })
+
+  it('reports sandbox capability', async () => {
+    const { base } = await startApp()
+    const response = await fetch(`${base}/api/v1/agent-runtime/capabilities`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      sandbox: {
+        available: boolean
+        backend: string
+        profileVersion: string
+        reason: string | null
+      }
+    }
+    expect(typeof body.sandbox.available).toBe('boolean')
+    expect(typeof body.sandbox.backend).toBe('string')
+    expect(body.sandbox.backend.length).toBeGreaterThan(0)
+    expect(typeof body.sandbox.profileVersion).toBe('string')
+    expect(body.sandbox.profileVersion.length).toBeGreaterThan(0)
+    expect(body.sandbox.reason === null || typeof body.sandbox.reason === 'string').toBe(true)
   })
 
   it('rejects an invalid body with ProblemDetails', async () => {

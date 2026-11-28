@@ -12111,6 +12111,129 @@
         }
       }
     },
+    "/api/v1/agent-runtime/capabilities": {
+      "get": {
+        "operationId": "agent.runtime.capabilities",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "获取 Agent 运行时能力",
+        "description": "只读报告本机沙箱后端能力；不可用时 reason 给出原因。",
+        "responses": {
+          "200": {
+            "description": "AgentRuntimeCapabilitiesResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRuntimeCapabilitiesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent-runs": {
       "post": {
         "operationId": "agent.run.create",
@@ -15660,6 +15783,40 @@
         ],
         "additionalProperties": false
       },
+      "AgentRuntimeCapabilitiesResponse": {
+        "type": "object",
+        "properties": {
+          "sandbox": {
+            "type": "object",
+            "properties": {
+              "available": {
+                "type": "boolean"
+              },
+              "backend": {
+                "type": "string"
+              },
+              "profileVersion": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "available",
+              "backend",
+              "profileVersion",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "sandbox"
+        ],
+        "additionalProperties": false
+      },
       "AgentApprovalStatus": {
         "type": "string",
         "enum": [
@@ -16365,6 +16522,7 @@
           "CharacterBackupListResponse",
           "AgentRunResponse",
           "AgentRunStartResult",
+          "AgentRuntimeCapabilitiesResponse",
           "AgentApprovalResponse",
           "AgentApprovalDecisionResult",
           "ProblemDetails",

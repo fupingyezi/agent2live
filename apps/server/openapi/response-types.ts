@@ -394,6 +394,15 @@ export interface AgentRunStartResult {
   runId: string
 }
 
+export interface AgentRuntimeCapabilitiesResponse {
+  sandbox: {
+    available: boolean
+    backend: string
+    profileVersion: string
+    reason: string | null
+  }
+}
+
 export type AgentApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired'
 
 export interface AgentApprovalResponse {
@@ -577,6 +586,7 @@ export const responseTypeNames = [
   'CharacterBackupListResponse',
   'AgentRunResponse',
   'AgentRunStartResult',
+  'AgentRuntimeCapabilitiesResponse',
   'AgentApprovalResponse',
   'AgentApprovalDecisionResult',
   'ProblemDetails',

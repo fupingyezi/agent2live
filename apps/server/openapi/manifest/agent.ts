@@ -27,6 +27,16 @@ const eventStreamExample =
 export const agentOperations: OperationSpec[] = [
   {
     group: 'agent',
+    method: 'GET',
+    path: '/api/v1/agent-runtime/capabilities',
+    operationId: 'agent.runtime.capabilities',
+    tag: '智能体',
+    summary: '获取 Agent 运行时能力',
+    description: '只读报告本机沙箱后端能力；不可用时 reason 给出原因。',
+    responses: { 200: json('AgentRuntimeCapabilitiesResponse') }
+  },
+  {
+    group: 'agent',
     method: 'POST',
     path: '/api/v1/agent-runs',
     operationId: 'agent.run.create',

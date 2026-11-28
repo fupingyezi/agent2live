@@ -159,3 +159,18 @@ export const agentAskUserAnswerSchema = z
 export type AgentAskUserAnswers = z.infer<typeof agentAskUserAnswerSchema>
 
 export const agentRunStartResultSchema = z.object({ runId: z.string().min(1).max(64) }).strict()
+
+export const agentRuntimeCapabilitiesSchema = z
+  .object({
+    sandbox: z
+      .object({
+        available: z.boolean(),
+        backend: z.string().min(1).max(64),
+        profileVersion: z.string().min(1).max(64),
+        reason: z.string().max(500).nullable()
+      })
+      .strict()
+  })
+  .strict()
+
+export type AgentRuntimeCapabilities = z.infer<typeof agentRuntimeCapabilitiesSchema>
