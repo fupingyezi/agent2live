@@ -197,6 +197,37 @@ describe('createRunBudget', () => {
     budget.advanceStep()
     expect(budget.check()).toBeNull()
   })
+
+  it('charges a shared ledger once per provider response and fails the next check at the limit', async () => {
+    const registry = createToolRegistry()
+    registry.register(fixtureTool({ id: 'test.ping', concurrency: 'safe' }, async () => ({})))
+    const ledger = createBudgetLedger({ tokens: 5 })
+    const { gateway, calls } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.ping', argumentsJson: '{}' }],
+        usage: { inputTokens: 1, outputTokens: 1, costUsd: null },
+        providerRequestId: null
+      },
+      {
+        text: '{"answer":1}',
+        toolCalls: [],
+        usage: { inputTokens: 2, outputTokens: 2, costUsd: null },
+        providerRequestId: null
+      }
+    ])
+    const { input } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.ping'] })
+    })
+    const budget = createRunBudget(definition().limits, clock, ledger)
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, budget })
+    expect(outcome.status).toBe('completed')
+    expect(calls).toHaveLength(2)
+    // 每条 Provider 响应只记一次：1+1 与 2+2，合计 6 而不是 12。
+    expect(ledger.snapshot()).toEqual({ usd: 0, tokens: 6 })
+    expect(budget.check()).toBe('AGENT_BUDGET_EXHAUSTED')
+  })
 })
 
 describe('runLoop', () => {

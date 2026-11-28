@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
-import { mkdtempSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase } from '../src/db/client'
@@ -575,6 +575,63 @@ describe('Phase 1 migrations', () => {
           1
         )
     ).toThrow(/CHARACTER/i)
+  })
+})
+
+describe('agent orchestration migration', () => {
+  it('backfills parent, depth and workflow columns on databases migrated before 0011', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent2live-p1-legacy-'))
+    const legacyDir = join(dir, 'migrations')
+    mkdirSync(legacyDir)
+    for (const name of readdirSync(migrations)) {
+      if (/^\d{4}_[a-z0-9_]+\.sql$/.test(name) && Number(name.slice(0, 4)) <= 10) {
+        copyFileSync(join(migrations, name), join(legacyDir, name))
+      }
+    }
+    const legacy = openDatabase(join(dir, 'app.sqlite'))
+    db = legacy
+    migrate(legacy, legacyDir)
+    legacy.prepare('insert into agent_sessions (id, created_at) values (?, ?)').run('ases_legacy', 1)
+    legacy
+      .prepare(
+        `insert into agent_runs
+         (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
+          status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
+          output_json, error_code, created_at, finished_at)
+         values (?, ?, null, ?, ?, ?, ?, 'queued', ?, ?, null, null, ?, null, null, ?, null)`
+      )
+      .run(
+        'arun_legacy',
+        'ases_legacy',
+        'prompt.reverse',
+        '1.0.0',
+        'artProject',
+        'artp_legacy',
+        'a'.repeat(64),
+        JSON.stringify({ input: {}, baseHashes: {} }),
+        'legacy-1',
+        1
+      )
+
+    const applied = migrate(legacy, migrations).applied
+    expect(applied).toContain('0011_agent_orchestration')
+    expect(
+      legacy
+        .prepare('select parent_session_id, depth, workflow_name from agent_runs where id = ?')
+        .get('arun_legacy')
+    ).toEqual({ parent_session_id: null, depth: 0, workflow_name: null })
+
+    const objects = (
+      legacy
+        .prepare('select type, name from sqlite_master where type in (?, ?)')
+        .all('table', 'index') as Array<{
+        type: string
+        name: string
+      }>
+    ).map((entry) => entry.name)
+    expect(objects).toContain('agent_child_results')
+    expect(objects).toContain('agent_runs_parent')
+    expect(objects).toContain('agent_child_results_workflow')
   })
 })
 

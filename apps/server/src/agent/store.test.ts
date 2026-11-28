@@ -146,24 +146,31 @@ describe('createAgentStore', () => {
   it('persists parent links and lists children', async () => {
     const store = setup()
     await store.createRun({ ...runRecord, id: 'arun_parent', workflowName: 'layer.analysis' })
-    await store.createRun({
-      ...runRecord,
-      id: 'arun_child',
-      idempotencyKey: 'child-1',
-      parentRunId: 'arun_parent',
-      parentSessionId: 'ases_01A',
-      depth: 1
-    })
-    const run = await store.getRun('arun_child')
+    const child = (id: string, createdAt: number) =>
+      store.createRun({
+        ...runRecord,
+        id,
+        sessionId: `ases_${id}`,
+        idempotencyKey: `k-${id}`,
+        parentRunId: 'arun_parent',
+        parentSessionId: 'ases_01A',
+        depth: 1,
+        createdAt
+      })
+    // 插入顺序与 created_at、id 顺序都不同：列表按 created_at 升序，同刻由 id 兜底。
+    await child('arun_child_c', 300)
+    await child('arun_child_b', 200)
+    await child('arun_child_a', 200)
+    const run = await store.getRun('arun_child_a')
     expect(run?.parentRunId).toBe('arun_parent')
     expect(run?.parentSessionId).toBe('ases_01A')
     expect(run?.depth).toBe(1)
     expect((await store.getRun('arun_parent'))?.workflowName).toBe('layer.analysis')
     const children = await store.listChildRuns('arun_parent')
-    expect(children.map((child) => child.id)).toEqual(['arun_child'])
+    expect(children.map((entry) => entry.id)).toEqual(['arun_child_a', 'arun_child_b', 'arun_child_c'])
   })
 
-  it('appends child results in order', async () => {
+  it('appends child results in arrival order', async () => {
     const store = setup()
     await store.createRun({ ...runRecord, id: 'arun_parent' })
     await store.createRun({
@@ -174,26 +181,100 @@ describe('createAgentStore', () => {
       parentSessionId: 'ases_01A',
       depth: 1
     })
-    await store.appendChildResult({
-      id: 'acrs_1',
-      workflowRunId: 'arun_parent',
-      childRunId: 'arun_child',
-      definitionId: 'analyst',
-      resultSchema: 'layer-analysis-result/1',
-      resultHash: 'a'.repeat(64),
-      payload: { edges: 1 },
-      novelty: 'new',
-      createdAt: 1
-    })
+    const append = (id: string, createdAt: number) =>
+      store.appendChildResult({
+        id,
+        workflowRunId: 'arun_parent',
+        childRunId: 'arun_child',
+        definitionId: 'analyst',
+        resultSchema: 'layer-analysis-result/1',
+        resultHash: 'a'.repeat(64),
+        payload: { edges: 1 },
+        novelty: 'new',
+        createdAt
+      })
+    // created_at 由调用方提供且可以并列：到达次序由插入顺序决定，而不是时间戳或 id。
+    await append('acrs_c', 300)
+    await append('acrs_b', 100)
+    await append('acrs_a', 100)
     const childResults = await store.listChildResults('arun_parent')
-    expect(childResults).toHaveLength(1)
+    expect(childResults.map((result) => result.id)).toEqual(['acrs_c', 'acrs_b', 'acrs_a'])
     expect(childResults[0]).toMatchObject({
-      id: 'acrs_1',
       childRunId: 'arun_child',
       payload: { edges: 1 },
       resultHash: 'a'.repeat(64),
       novelty: 'new'
     })
+  })
+
+  it('round-trips null child result fields and every novelty state', async () => {
+    const store = setup()
+    await store.createRun({ ...runRecord, id: 'arun_parent' })
+    await store.createRun({
+      ...runRecord,
+      id: 'arun_child',
+      idempotencyKey: 'child-1',
+      parentRunId: 'arun_parent',
+      parentSessionId: 'ases_01A',
+      depth: 1
+    })
+    const base = {
+      workflowRunId: 'arun_parent',
+      childRunId: 'arun_child',
+      definitionId: 'analyst',
+      resultSchema: 'layer-analysis-result/1'
+    }
+    await store.appendChildResult({
+      ...base,
+      id: 'acrs_null',
+      resultHash: null,
+      payload: null,
+      novelty: 'duplicate',
+      createdAt: 1
+    })
+    await store.appendChildResult({
+      ...base,
+      id: 'acrs_plain',
+      resultHash: null,
+      payload: { note: 'no hash' },
+      novelty: 'not_applicable',
+      createdAt: 2
+    })
+    const childResults = await store.listChildResults('arun_parent')
+    expect(childResults).toEqual([
+      { ...base, id: 'acrs_null', resultHash: null, payload: null, novelty: 'duplicate', createdAt: 1 },
+      {
+        ...base,
+        id: 'acrs_plain',
+        resultHash: null,
+        payload: { note: 'no hash' },
+        novelty: 'not_applicable',
+        createdAt: 2
+      }
+    ])
+  })
+
+  it('rejects an unknown novelty at the database layer', async () => {
+    const { db, store } = setupWithDatabase()
+    await store.createRun({ ...runRecord, id: 'arun_parent' })
+    await store.createRun({
+      ...runRecord,
+      id: 'arun_child',
+      idempotencyKey: 'child-1',
+      parentRunId: 'arun_parent',
+      parentSessionId: 'ases_01A',
+      depth: 1
+    })
+    expect(() =>
+      db
+        .prepare(
+          `insert into agent_child_results
+           (id, workflow_run_id, child_run_id, definition_id, result_schema, result_hash, payload_json,
+            novelty, created_at)
+           values (?, ?, ?, ?, ?, null, null, ?, 1)`
+        )
+        .run('acrs_bad', 'arun_parent', 'arun_child', 'analyst', 'layer-analysis-result/1', 'stale')
+    ).toThrow(/CHECK/i)
   })
 
   it('returns no rows when every run is terminal', async () => {
@@ -336,6 +417,41 @@ describe('createAgentStore', () => {
     }
     await store.appendDurable(event)
     await expect(store.appendDurable(event)).rejects.toThrow()
+  })
+
+  it('appends parent and child events in one insertion sequence', async () => {
+    const { db, store } = setupWithDatabase()
+    await store.createRun({ ...runRecord, id: 'arun_parent' })
+    await store.createRun({
+      ...runRecord,
+      id: 'arun_child',
+      idempotencyKey: 'child-1',
+      parentRunId: 'arun_parent',
+      parentSessionId: 'ases_01A',
+      depth: 1
+    })
+    const event = (runId: string, eventId: string, seq: number, parentRunId: string | null) => ({
+      schemaVersion: 'agent-chunk/1' as const,
+      eventId,
+      runId,
+      parentRunId,
+      seq,
+      eventHash: 'd'.repeat(64),
+      kind: 'status' as const,
+      payload: { kind: 'status', phase: 'thinking' },
+      emittedAt: 1000 + seq
+    })
+    // 单调度器下所有 run 的事件共用同一插入序列；rowid 按到达次序严格递增。
+    await store.appendEvent(event('arun_parent', 'aevt_parent_1', 1, null))
+    await store.appendEvent(event('arun_child', 'aevt_child_1', 1, 'arun_parent'))
+    await store.appendEvent(event('arun_parent', 'aevt_parent_2', 2, null))
+    const rows = db.prepare('select rowid, event_id from agent_events order by rowid asc').all() as Array<{
+      rowid: number
+      event_id: string
+    }>
+    expect(rows.map((row) => row.event_id)).toEqual(['aevt_parent_1', 'aevt_child_1', 'aevt_parent_2'])
+    expect(rows[1]!.rowid).toBeGreaterThan(rows[0]!.rowid)
+    expect(rows[2]!.rowid).toBeGreaterThan(rows[1]!.rowid)
   })
 
   it('records tool invocations and approvals', async () => {

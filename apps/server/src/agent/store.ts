@@ -438,10 +438,13 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     )
   }
 
-  /** 编排 run 收到的子结果按创建顺序返回，供证据判定按到达次序重放。 */
+  /**
+   * 子结果表只追加不更新；created_at 由调用方提供且可以并列，
+   * 到达次序只能由插入顺序（rowid）决定，证据判定按同一序列重放。
+   */
   async function listChildResults(workflowRunId: string): Promise<AgentChildResultRecord[]> {
     const rows = db
-      .prepare('select * from agent_child_results where workflow_run_id = ? order by created_at asc, id asc')
+      .prepare('select * from agent_child_results where workflow_run_id = ? order by rowid asc')
       .all(workflowRunId) as ChildResultRow[]
     return rows.map(toChildResult)
   }
