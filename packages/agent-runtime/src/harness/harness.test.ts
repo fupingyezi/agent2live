@@ -13,7 +13,8 @@ import {
   type EventSink,
   type NewAgentRunRecord,
   type PendingApproval,
-  type PersistedAgentEvent
+  type PersistedAgentEvent,
+  type ToolCallRecord
 } from '../contracts'
 import { defineTool } from '../tools/definition'
 
@@ -240,6 +241,107 @@ describe('createAgentHarness', () => {
     const resumed = await harness.resume(run.id)
     expect(resumed.id).toBe(settled.id)
     expect(resumed.status).toBe('completed')
+  })
+})
+
+describe('tool invocation audit', () => {
+  it('persists invocation ids and status advances through the real recorder', async () => {
+    const { store } = memoryStore()
+    const records: ToolCallRecord[] = []
+    const updates: Array<{
+      id: string
+      status: ToolCallRecord['status']
+      patch: { outputHash?: string | null; errorCode?: string | null; finishedAt?: number } | undefined
+    }> = []
+    const recordingStore: AgentRunStore = {
+      ...store,
+      async recordToolCall(record) {
+        records.push(record)
+      },
+      async updateToolCallStatus(id, status, patch) {
+        updates.push({ id, status, patch })
+      }
+    }
+    const echoTool = defineTool(
+      {
+        id: 'test.echo',
+        version: '1.0.0',
+        description: '回显',
+        inputSchema: z.object({ value: z.number() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async (value) => value
+    )
+    const echoDefinition: AgentDefinition = {
+      ...definition,
+      id: 'test.echo',
+      allowedTools: ['test.echo'],
+      limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+    }
+    let turn = 0
+    const gateway: AgentProviderGateway = {
+      async chat() {
+        turn += 1
+        if (turn === 1) {
+          return {
+            text: '',
+            toolCalls: [{ id: 'call_echo', name: 'test.echo', argumentsJson: '{"value":1}' }],
+            usage: null,
+            providerRequestId: null
+          }
+        }
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const sink: EventSink = {
+      async appendDurable(event) {
+        await recordingStore.appendEvent(event)
+      },
+      appendLive() {},
+      publishStatus() {}
+    }
+    const harness = createAgentHarness(
+      deps({
+        definitions: [echoDefinition],
+        providerGateways: gateway,
+        toolGateway: { list: () => [echoTool] },
+        runStore: recordingStore,
+        eventSink: sink
+      })
+    )
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.echo',
+      idempotencyKey: 'k-invocation-audit'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(records).toHaveLength(1)
+    expect(records[0]).toMatchObject({
+      runId: run.id,
+      toolId: 'test.echo',
+      toolVersion: '1.0.0',
+      callId: 'call_echo',
+      outputHash: null,
+      status: 'prepared',
+      errorCode: null,
+      policyRule: null,
+      finishedAt: null
+    })
+    expect(records[0]!.id).toMatch(/^agentToolInvocation_/)
+    expect(records[0]!.inputHash).toMatch(/^[0-9a-f]{64}$/)
+    expect(typeof records[0]!.startedAt).toBe('number')
+    expect(updates.map(({ status }) => status)).toEqual(['started', 'succeeded'])
+    expect(updates.every(({ id }) => id === records[0]!.id)).toBe(true)
+    expect(updates[1]!.patch).toMatchObject({
+      outputHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+      finishedAt: 1000
+    })
   })
 })
 

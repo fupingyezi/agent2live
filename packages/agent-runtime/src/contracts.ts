@@ -350,7 +350,9 @@ export interface ToolCallRecord {
 
 export interface ToolInvocationRecorder {
   /** 创建状态为 prepared 的调用记录，返回 toolCallRecordId（审批请求引用它）。 */
-  begin(record: Omit<ToolCallRecord, 'outputHash' | 'status' | 'errorCode' | 'finishedAt'>): Promise<string>
+  begin(
+    record: Omit<ToolCallRecord, 'id' | 'outputHash' | 'status' | 'errorCode' | 'finishedAt'>
+  ): Promise<string>
   /** 状态推进：pending_approval → started → succeeded/failed/denied；不覆盖终态。 */
   mark(
     id: string,
@@ -358,7 +360,10 @@ export interface ToolInvocationRecorder {
     patch?: { outputHash?: string | null; errorCode?: string | null; finishedAt?: number }
   ): Promise<void>
   /** 记录“已解析但被策略拒绝”的调用：单行终态 denied，含 policyRule，不进入执行生命周期。 */
-  recordDenied(prepared: PreparedToolCall, input: { rule: string; errorCode: string }): Promise<void>
+  recordDenied(
+    prepared: PreparedToolCall,
+    input: { rule: string; errorCode: string; callId: string }
+  ): Promise<void>
 }
 
 export interface PendingApproval {

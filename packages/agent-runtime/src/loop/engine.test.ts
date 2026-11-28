@@ -11,6 +11,7 @@ import type {
   AgentProviderGateway,
   ProviderChatInput,
   ProviderChatResult,
+  ToolCallRecord,
   ToolInvocationRecorder
 } from '../contracts'
 
@@ -78,6 +79,8 @@ const media = {
 
 const clock = { now: () => 1000 }
 const inbox = { claim: () => ({ steers: [], injected: [] }) }
+
+type InvocationDraft = Omit<ToolCallRecord, 'id' | 'outputHash' | 'status' | 'errorCode' | 'finishedAt'>
 
 const noopInvocations: ToolInvocationRecorder = {
   async begin() {
@@ -250,14 +253,15 @@ describe('runLoop', () => {
   })
 
   it('records every tool invocation from prepared through outcome', async () => {
-    const calls: Array<{ event: 'begin' | 'mark'; status?: string }> = []
+    const begins: InvocationDraft[] = []
+    const marks: Array<{ id: string; status: string }> = []
     const recorder = {
-      async begin() {
-        calls.push({ event: 'begin' })
-        return 'atin_test'
+      async begin(record: InvocationDraft) {
+        begins.push(record)
+        return `atin_${begins.length}`
       },
-      async mark(_id: string, status: string) {
-        calls.push({ event: 'mark', status })
+      async mark(id: string, status: string) {
+        marks.push({ id, status })
       },
       async recordDenied() {}
     }
@@ -315,13 +319,19 @@ describe('runLoop', () => {
       definition: definition({ allowedTools: ['test.ok', 'test.bad'] }),
       invocations: recorder
     })
-    await runLoop({ ...(input as unknown as LoopInput), gateway })
-    expect(calls.filter((entry) => entry.event === 'mark').map((entry) => entry.status)).toEqual([
-      'started',
-      'succeeded',
-      'started',
-      'failed'
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(begins).toHaveLength(2)
+    expect(begins.map(({ toolId, toolVersion, callId }) => ({ toolId, toolVersion, callId }))).toEqual([
+      { toolId: 'test.ok', toolVersion: '1.0.0', callId: 'c1' },
+      { toolId: 'test.bad', toolVersion: '1.0.0', callId: 'c2' }
     ])
+    for (const begin of begins) {
+      expect(begin.inputHash).toMatch(/^[0-9a-f]{64}$/)
+      expect(typeof begin.startedAt).toBe('number')
+    }
+    expect(marks.map((entry) => entry.id)).toEqual(['atin_1', 'atin_1', 'atin_2', 'atin_2'])
+    expect(marks.map((entry) => entry.status)).toEqual(['started', 'succeeded', 'started', 'failed'])
   })
 
   it('fails when the final output violates the schema', async () => {

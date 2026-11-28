@@ -182,8 +182,8 @@ export function createStoreApprovalGate(input: {
 }
 
 /**
- * 审计记录写入运行 store；记录 id 由宿主生成，run 归属与拒绝记录所需的固定字段在构造时绑定。
- * 拒绝调用没有 provider call id 可用，call_id 留空，审计按 run 与 input hash 定位。
+ * 审计记录写入运行 store；记录 id 由宿主生成，run 归属在构造时绑定。
+ * 拒绝记录携带调用方提供的 provider call id，便于与事件流逐条对账。
  */
 function createToolInvocationRecorder(input: {
   runId: string
@@ -208,20 +208,21 @@ function createToolInvocationRecorder(input: {
       await input.runStore.updateToolCallStatus(id, status, patch)
     },
     async recordDenied(prepared, denial) {
-      const now = input.clock.now()
+      const decidedAt = input.clock.now()
       await input.runStore.recordDeniedToolCall({
         id: input.ids.next('agentToolInvocation'),
         runId: input.runId,
         toolId: prepared.toolId,
         toolVersion: prepared.toolVersion,
-        callId: '',
+        callId: denial.callId,
         inputHash: prepared.inputHash,
         outputHash: null,
         status: 'denied',
         errorCode: denial.errorCode,
         policyRule: denial.rule,
-        startedAt: now,
-        finishedAt: now
+        // 拒绝调用从未开始执行；started_at 是非空列，按决策时间写入。
+        startedAt: decidedAt,
+        finishedAt: decidedAt
       })
     }
   }

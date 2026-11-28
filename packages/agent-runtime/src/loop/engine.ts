@@ -112,7 +112,6 @@ async function beginInvocation(
   prepared: PreparedToolCall
 ): Promise<string> {
   const recordId = await input.invocations.begin({
-    id: '',
     runId: input.runId,
     toolId: prepared.toolId,
     toolVersion: prepared.toolVersion,

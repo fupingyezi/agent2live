@@ -166,6 +166,71 @@ describe('createAgentStore', () => {
     expect(row.output_hash).toBe('b'.repeat(64))
   })
 
+  it('records a denied tool call with its policy rule and call id', async () => {
+    const { store, db } = setupWithDatabase()
+    await store.createRun(runRecord)
+    await store.recordDeniedToolCall({
+      id: 'atin_denied',
+      runId: runRecord.id,
+      toolId: 'test.tool',
+      toolVersion: '1.0.0',
+      callId: 'call_denied',
+      inputHash: 'c'.repeat(64),
+      outputHash: null,
+      status: 'denied',
+      errorCode: 'AGENT_TOOL_NOT_ALLOWED',
+      policyRule: 'TOOL_SCOPE_DENIED',
+      startedAt: 3,
+      finishedAt: 4
+    })
+    const row = db
+      .prepare('select status, policy_rule, call_id from agent_tool_invocations where id = ?')
+      .get('atin_denied') as { status: string; policy_rule: string; call_id: string }
+    expect(row.status).toBe('denied')
+    expect(row.policy_rule).toBe('TOOL_SCOPE_DENIED')
+    expect(row.call_id).toBe('call_denied')
+  })
+
+  it('keeps a terminal invocation from regressing', async () => {
+    const { store, db } = setupWithDatabase()
+    await store.createRun(runRecord)
+    await store.recordToolCall({
+      id: 'atin_1',
+      runId: runRecord.id,
+      toolId: 't',
+      toolVersion: '1.0.0',
+      callId: 'c1',
+      inputHash: 'a'.repeat(64),
+      outputHash: null,
+      status: 'prepared',
+      errorCode: null,
+      policyRule: null,
+      startedAt: 1,
+      finishedAt: null
+    })
+    await store.updateToolCallStatus('atin_1', 'succeeded', {
+      outputHash: 'b'.repeat(64),
+      errorCode: null,
+      finishedAt: 2
+    })
+    await store.updateToolCallStatus('atin_1', 'failed', {
+      errorCode: 'LATE_FAILURE',
+      finishedAt: 3
+    })
+    const row = db
+      .prepare('select status, output_hash, error_code, finished_at from agent_tool_invocations where id = ?')
+      .get('atin_1') as {
+      status: string
+      output_hash: string
+      error_code: string | null
+      finished_at: number
+    }
+    expect(row.status).toBe('succeeded')
+    expect(row.output_hash).toBe('b'.repeat(64))
+    expect(row.error_code).toBeNull()
+    expect(row.finished_at).toBe(2)
+  })
+
   it('rejects status transitions outside the run state machine', async () => {
     const store = setup()
     await store.createRun(runRecord)
