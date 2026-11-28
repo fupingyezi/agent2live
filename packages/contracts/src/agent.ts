@@ -1,0 +1,134 @@
+import { z } from 'zod'
+
+export const AGENT_RUN_STATUSES = [
+  'queued',
+  'running',
+  'waiting_approval',
+  'waiting_user',
+  'waiting_child',
+  'completed',
+  'failed',
+  'cancelled',
+  'unknown_outcome'
+] as const
+
+export type AgentRunStatus = (typeof AGENT_RUN_STATUSES)[number]
+
+export const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled', 'unknown_outcome'] as const
+
+export function isTerminalRunStatus(status: AgentRunStatus): boolean {
+  return (TERMINAL_RUN_STATUSES as readonly string[]).includes(status)
+}
+
+export const AGENT_EXECUTION_MODES = ['model', 'tool_workflow'] as const
+
+export type AgentExecutionMode = (typeof AGENT_EXECUTION_MODES)[number]
+
+export const agentRunStatusSchema = z.enum(AGENT_RUN_STATUSES)
+
+export const agentScopeSchema = z
+  .object({
+    kind: z.string().min(1).max(64),
+    id: z.string().min(1).max(64)
+  })
+  .strict()
+
+export const createAgentRunRequestSchema = z
+  .object({
+    definitionId: z.string().min(1).max(64),
+    definitionVersion: z.string().min(1).max(32),
+    scope: agentScopeSchema,
+    context: z.record(z.string(), z.unknown()),
+    provider: z
+      .object({
+        connectionId: z.string().min(1).max(64),
+        modelId: z.string().min(1).max(128)
+      })
+      .strict()
+      .nullable(),
+    idempotencyKey: z.string().min(1).max(128)
+  })
+  .strict()
+
+export type CreateAgentRunRequest = z.infer<typeof createAgentRunRequestSchema>
+
+const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/)
+
+export const agentProposalOutputSchema = z
+  .object({
+    kind: z.literal('proposal'),
+    proposalSchema: z.string().min(1).max(128),
+    proposalHash: sha256Hex,
+    payload: z.unknown()
+  })
+  .strict()
+
+export const agentMessageOutputSchema = z
+  .object({
+    kind: z.literal('message'),
+    text: z.string().max(200_000)
+  })
+  .strict()
+
+export const agentOutputSchema = z.discriminatedUnion('kind', [
+  agentProposalOutputSchema,
+  agentMessageOutputSchema
+])
+
+export type AgentProposalOutput = z.infer<typeof agentProposalOutputSchema>
+export type AgentMessageOutput = z.infer<typeof agentMessageOutputSchema>
+export type AgentOutput = z.infer<typeof agentOutputSchema>
+
+export const agentRunDtoSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    definitionId: z.string().min(1).max(64),
+    definitionVersion: z.string().min(1).max(32),
+    scope: agentScopeSchema,
+    status: agentRunStatusSchema,
+    inputHash: sha256Hex,
+    output: agentOutputSchema.nullable(),
+    errorCode: z.string().min(1).max(80).nullable(),
+    createdAt: z.number().int().nonnegative(),
+    finishedAt: z.number().int().nonnegative().nullable()
+  })
+  .strict()
+
+export type AgentRunDto = z.infer<typeof agentRunDtoSchema>
+
+export const agentEventDtoSchema = z
+  .object({
+    seq: z.number().int().positive(),
+    runId: z.string().min(1).max(64),
+    kind: z.string().min(1).max(64),
+    emittedAt: z.number().int().nonnegative(),
+    eventHash: sha256Hex,
+    payload: z.unknown()
+  })
+  .strict()
+
+export type AgentEventDto = z.infer<typeof agentEventDtoSchema>
+
+export const agentSteerInputSchema = z.object({ text: z.string().min(1).max(2000) }).strict()
+
+export const agentInjectContextInputSchema = z.object({ text: z.string().min(1).max(4000) }).strict()
+
+export const agentAskUserAnswerSchema = z
+  .object({
+    answers: z
+      .array(
+        z
+          .object({
+            questionId: z.string().min(1).max(64),
+            value: z.string().max(2000).nullable()
+          })
+          .strict()
+      )
+      .min(1)
+      .max(8)
+  })
+  .strict()
+
+export type AgentAskUserAnswers = z.infer<typeof agentAskUserAnswerSchema>
+
+export const agentRunStartResultSchema = z.object({ runId: z.string().min(1).max(64) }).strict()

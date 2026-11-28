@@ -24,7 +24,12 @@ export const ID_PREFIXES = {
   backup: 'bkp',
   secretRef: 'sec',
   request: 'req',
-  trace: 'trc'
+  trace: 'trc',
+  agentSession: 'ases',
+  agentRun: 'arun',
+  agentEvent: 'aevt',
+  agentToolInvocation: 'atin',
+  agentApproval: 'aapr'
 } as const
 
 export type EntityKind = keyof typeof ID_PREFIXES

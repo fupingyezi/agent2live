@@ -1113,6 +1113,325 @@ export const ERROR_REGISTRY = {
         actual: z.number().int().nonnegative().optional()
       })
       .strict()
+  ),
+  AGENT_RUN_NOT_FOUND: def(
+    'AGENT_RUN_NOT_FOUND',
+    404,
+    'not_found',
+    false,
+    'warning',
+    'errors.agentRunNotFound',
+    'refresh_resource',
+    '智能体运行不存在',
+    '指定的 Agent run 不存在'
+  ),
+  AGENT_RUN_NOT_ACTIVE: def(
+    'AGENT_RUN_NOT_ACTIVE',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentRunNotActive',
+    'none',
+    '运行已结束',
+    '该 Agent run 已到终态，不能再接收输入'
+  ),
+  AGENT_INBOX_FULL: def(
+    'AGENT_INBOX_FULL',
+    409,
+    'conflict',
+    true,
+    'warning',
+    'errors.agentInboxFull',
+    'retry',
+    '输入队列已满',
+    '运行中待领取得输入已达上限'
+  ),
+  AGENT_ASK_TIMED_OUT: def(
+    'AGENT_ASK_TIMED_OUT',
+    504,
+    'dependency',
+    false,
+    'error',
+    'errors.agentAskTimedOut',
+    'none',
+    '提问超时',
+    '等待用户回答超时且无默认值'
+  ),
+  AGENT_RESUME_BASE_CHANGED: def(
+    'AGENT_RESUME_BASE_CHANGED',
+    409,
+    'conflict',
+    false,
+    'error',
+    'errors.agentResumeBaseChanged',
+    'fix_input',
+    '基底已变化',
+    '恢复时输入基底 hash 与检查点记录不一致'
+  ),
+  AGENT_DEFINITION_NOT_FOUND: def(
+    'AGENT_DEFINITION_NOT_FOUND',
+    404,
+    'not_found',
+    false,
+    'error',
+    'errors.agentDefinitionNotFound',
+    'refresh_resource',
+    '智能体定义不存在',
+    '未注册的 definitionId 或版本'
+  ),
+  AGENT_PROVIDER_REQUIRED: def(
+    'AGENT_PROVIDER_REQUIRED',
+    400,
+    'validation',
+    false,
+    'warning',
+    'errors.agentProviderRequired',
+    'fix_input',
+    '缺少模型配置',
+    'model 模式必须提供 provider'
+  ),
+  AGENT_MODE_MISMATCH: def(
+    'AGENT_MODE_MISMATCH',
+    400,
+    'validation',
+    false,
+    'warning',
+    'errors.agentModeMismatch',
+    'fix_input',
+    '执行模式不匹配',
+    'definition 的执行模式与请求的 provider 组合不符'
+  ),
+  AGENT_STATE_TRANSITION_INVALID: def(
+    'AGENT_STATE_TRANSITION_INVALID',
+    409,
+    'conflict',
+    false,
+    'error',
+    'errors.agentStateTransitionInvalid',
+    'none',
+    '状态跳转非法',
+    '请求的 run 状态转换不在状态机允许范围内'
+  ),
+  AGENT_BUDGET_EXHAUSTED: def(
+    'AGENT_BUDGET_EXHAUSTED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentBudgetExhausted',
+    'none',
+    '运行预算已耗尽',
+    '步数、工具调用、时长或成本达到上限'
+  ),
+  AGENT_PROVIDER_FAILED: def(
+    'AGENT_PROVIDER_FAILED',
+    502,
+    'dependency',
+    true,
+    'error',
+    'errors.agentProviderFailed',
+    'retry',
+    '模型调用失败',
+    'Provider 调用在运行中失败'
+  ),
+  AGENT_DISPATCH_NODE_NOT_ALLOWED: def(
+    'AGENT_DISPATCH_NODE_NOT_ALLOWED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentDispatchNodeNotAllowed',
+    'none',
+    '节点类型未授权',
+    '工作流未声明该节点类型'
+  ),
+  AGENT_DISPATCH_QUOTA_EXCEEDED: def(
+    'AGENT_DISPATCH_QUOTA_EXCEEDED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentDispatchQuotaExceeded',
+    'none',
+    '派发配额已尽',
+    '该类型节点数量达到上限'
+  ),
+  AGENT_DISPATCH_DEPTH_EXCEEDED: def(
+    'AGENT_DISPATCH_DEPTH_EXCEEDED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentDispatchDepthExceeded',
+    'none',
+    '派发层级过深',
+    '超过工作流允许的最大层级'
+  ),
+  AGENT_DISPATCH_CONCURRENCY_EXCEEDED: def(
+    'AGENT_DISPATCH_CONCURRENCY_EXCEEDED',
+    409,
+    'conflict',
+    true,
+    'warning',
+    'errors.agentDispatchConcurrencyExceeded',
+    'retry',
+    '派发并发已满',
+    '只读并发或写节点串行限制'
+  ),
+  AGENT_DISPATCH_REDUNDANT: def(
+    'AGENT_DISPATCH_REDUNDANT',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentDispatchRedundant',
+    'none',
+    '冗余分析被拒绝',
+    '连续两次分析未产生新证据'
+  ),
+  AGENT_OUTPUT_SCHEMA_INVALID: def(
+    'AGENT_OUTPUT_SCHEMA_INVALID',
+    422,
+    'validation',
+    false,
+    'error',
+    'errors.agentOutputSchemaInvalid',
+    'retry',
+    '输出不符合约定',
+    '模型最终输出未通过 definition 的输出 schema'
+  ),
+  AGENT_RUN_INTERRUPTED: def(
+    'AGENT_RUN_INTERRUPTED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentRunInterrupted',
+    'retry',
+    '运行被中断',
+    '进程重启时运行处于不可安全恢复的阶段'
+  ),
+  CONTEXT_BUDGET_EXCEEDED: def(
+    'CONTEXT_BUDGET_EXCEEDED',
+    422,
+    'validation',
+    false,
+    'error',
+    'errors.contextBudgetExceeded',
+    'fix_input',
+    '上下文超出预算',
+    '投影与采样后仍超过上下文预算'
+  ),
+  AGENT_TOOL_NOT_ALLOWED: def(
+    'AGENT_TOOL_NOT_ALLOWED',
+    403,
+    'permission',
+    false,
+    'warning',
+    'errors.agentToolNotAllowed',
+    'none',
+    '工具未授权',
+    '工具不在 definition 白名单内'
+  ),
+  TOOL_INPUT_INVALID: def(
+    'TOOL_INPUT_INVALID',
+    400,
+    'validation',
+    false,
+    'warning',
+    'errors.toolInputInvalid',
+    'retry',
+    '工具参数无效',
+    '工具调用参数未通过输入 schema'
+  ),
+  TOOL_OUTPUT_INVALID: def(
+    'TOOL_OUTPUT_INVALID',
+    502,
+    'dependency',
+    false,
+    'error',
+    'errors.toolOutputInvalid',
+    'retry',
+    '工具输出无效',
+    '工具输出未通过输出 schema 或超出大小限制'
+  ),
+  TOOL_NOT_FOUND: def(
+    'TOOL_NOT_FOUND',
+    404,
+    'not_found',
+    false,
+    'warning',
+    'errors.toolNotFound',
+    'refresh_resource',
+    '工具不存在',
+    '未注册的工具 id'
+  ),
+  TOOL_TIMEOUT: def(
+    'TOOL_TIMEOUT',
+    504,
+    'dependency',
+    true,
+    'error',
+    'errors.toolTimeout',
+    'retry',
+    '工具执行超时',
+    '工具超过 timeoutMs'
+  ),
+  TOOL_APPROVAL_DENIED: def(
+    'TOOL_APPROVAL_DENIED',
+    403,
+    'permission',
+    false,
+    'warning',
+    'errors.toolApprovalDenied',
+    'none',
+    '操作被拒绝',
+    '用户拒绝或审批超时'
+  ),
+  TOOL_EXECUTION_BLOCKED: def(
+    'TOOL_EXECUTION_BLOCKED',
+    502,
+    'dependency',
+    false,
+    'error',
+    'errors.toolExecutionBlocked',
+    'retry',
+    '工具执行被阻断',
+    '宿主 hook 失败导致 fail closed'
+  ),
+  TOOL_PREPARED_INVALID: def(
+    'TOOL_PREPARED_INVALID',
+    400,
+    'validation',
+    false,
+    'error',
+    'errors.toolPreparedInvalid',
+    'none',
+    '工具调用未准备',
+    '执行入口只接受 prepare 产生的受控调用'
+  ),
+  TOOL_HANDLE_INVALID: def(
+    'TOOL_HANDLE_INVALID',
+    500,
+    'internal',
+    false,
+    'fatal',
+    'errors.toolHandleInvalid',
+    'contact_support',
+    '工具句柄无效',
+    '注册的工具句柄不是 defineTool 产生'
+  ),
+  TOOL_DUPLICATE: def(
+    'TOOL_DUPLICATE',
+    500,
+    'internal',
+    false,
+    'fatal',
+    'errors.toolDuplicate',
+    'contact_support',
+    '工具重复注册',
+    '同一 id@version 被注册两次'
   )
 } satisfies Record<string, ErrorDefinition>
 
