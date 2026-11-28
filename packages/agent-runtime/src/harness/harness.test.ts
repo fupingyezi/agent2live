@@ -14,6 +14,7 @@ import {
   type NewAgentRunRecord,
   type PendingApproval,
   type PersistedAgentEvent,
+  type ProviderChatInput,
   type ToolCallRecord
 } from '../contracts'
 import { defineTool } from '../tools/definition'
@@ -1250,5 +1251,143 @@ describe('run streaming and resume verification', () => {
     expect(errors[0]?.payload).toMatchObject({ details: { changed: ['draft'] } })
     const seqs = durable.map((event) => event.seq)
     expect(seqs).toEqual([...new Set(seqs)])
+  })
+})
+
+describe('resume message history', () => {
+  function historyEvents(imageHash: string, mimeType = 'image/png') {
+    return [
+      {
+        seq: 1,
+        kind: 'user.message' as const,
+        payload: {
+          kind: 'user.message',
+          message: {
+            text: 'hi',
+            images: [{ assetId: 'ast_1', mimeType, hash: imageHash }]
+          },
+          source: 'input',
+          contextHash: 'a'.repeat(64)
+        }
+      },
+      {
+        seq: 2,
+        kind: 'assistant.message' as const,
+        payload: {
+          kind: 'assistant.message',
+          text: 'call',
+          toolCalls: [{ id: 'c1', name: 't', argumentsJson: '{}' }],
+          requestHash: 'b'.repeat(64),
+          toolSchemaHash: 'c'.repeat(64),
+          request: { connectionId: 'conn_1', modelId: 'm', maxTokens: 100, responseFormat: 'json' }
+        }
+      },
+      {
+        seq: 3,
+        kind: 'tool.result' as const,
+        payload: { kind: 'tool.result', callId: 'c1', result: { value: 1 } }
+      }
+    ]
+  }
+
+  async function appendHistory(
+    store: AgentRunStore,
+    runId: string,
+    imageHash: string,
+    mimeType = 'image/png'
+  ): Promise<void> {
+    for (const event of historyEvents(imageHash, mimeType)) {
+      await store.appendEvent({
+        schemaVersion: 'agent-chunk/1',
+        eventId: `evt_${event.seq}`,
+        runId,
+        parentRunId: null,
+        seq: event.seq,
+        emittedAt: 1000,
+        eventHash: hashCanonical({ seq: event.seq, kind: event.kind, payload: event.payload }),
+        kind: event.kind,
+        payload: event.payload
+      })
+    }
+  }
+
+  it('continues a resumed run from the rebuilt durable history', async () => {
+    const calls: ProviderChatInput[] = []
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, runs, store } = harnessWith({ providerGateways: gateway })
+    const run = runRecord({
+      id: 'arun_resume_history',
+      status: 'running',
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    await appendHistory(store, run.id, hashCanonical('ast_1'))
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(calls).toHaveLength(1)
+    const messages = calls[0]!.messages
+    expect(messages.map((message) => message.role)).toEqual(['system', 'user', 'assistant', 'tool', 'user'])
+    expect(messages[1]).toMatchObject({ role: 'user', text: 'hi' })
+    expect(messages[1]!.images?.[0]).toMatchObject({
+      assetId: 'ast_1',
+      mimeType: 'image/png',
+      hash: hashCanonical('ast_1'),
+      data: expect.any(Buffer)
+    })
+    expect(messages[2]).toMatchObject({
+      role: 'assistant',
+      text: 'call',
+      toolCalls: [{ id: 'c1', name: 't', argumentsJson: '{}' }]
+    })
+    expect(messages[3]).toEqual({ role: 'tool', toolCallId: 'c1', text: '{"value":1}' })
+  })
+
+  it('fails resume when a persisted image no longer matches its hash', async () => {
+    const calls: ProviderChatInput[] = []
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, runs, store, events } = harnessWith({ providerGateways: gateway })
+    const run = runRecord({
+      id: 'arun_resume_bad_image',
+      status: 'running',
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    await appendHistory(store, run.id, 'f'.repeat(64))
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
+    expect(calls).toHaveLength(0)
+    const error = (events.get(run.id) ?? []).find((event) => event.kind === 'error')
+    expect(error?.payload).toMatchObject({ kind: 'error', code: 'AGENT_REPLAY_INVALID' })
+  })
+
+  it('fails resume when the resolved image media type differs from the record', async () => {
+    const { harness, runs, store } = harnessWith()
+    const run = runRecord({
+      id: 'arun_resume_image_type',
+      status: 'running',
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    await appendHistory(store, run.id, hashCanonical('ast_1'), 'image/webp')
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
   })
 })

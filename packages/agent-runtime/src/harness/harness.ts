@@ -12,6 +12,7 @@ import {
   type AgentBaseVerifier,
   type AgentDefinition,
   type AgentEventBus,
+  type AgentMessage,
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
@@ -32,6 +33,7 @@ import type { ApprovalGate } from '../interaction/approval'
 import { createRunInbox, type RunInbox } from '../interaction/inbox'
 import { createRunBudget, runLoop, type LoopOutcome } from '../loop/engine'
 import { createDefaultPolicyEngine } from '../policy/engine'
+import { rebuildHistory } from '../replay/rebuild'
 import type { AgentToolGateway } from '../tools/definition'
 import { createToolRegistry } from '../tools/registry'
 
@@ -117,6 +119,31 @@ function checkpointBaseHashes(event: PersistedAgentEvent): Record<string, string
   const entries = Object.entries(candidate)
   if (!entries.every(([, value]) => typeof value === 'string')) return null
   return candidate as Record<string, string>
+}
+
+/**
+ * 事件流只保留图片资产引用；恢复时按 assetId 重新解析字节。hash 与媒体类型必须与记录一致，
+ * 否则重建出的消息序列化结果会与持久 hash 分叉。
+ */
+async function resolveHistoryMedia(history: AgentMessage[], media: MediaResolver): Promise<AgentMessage[]> {
+  return Promise.all(
+    history.map(async (message) => {
+      if (!message.images || message.images.length === 0) return message
+      const images = await Promise.all(
+        message.images.map(async (reference) => {
+          const resolved = await media.resolve(reference.assetId)
+          if (resolved.hash !== reference.hash || resolved.mimeType !== reference.mimeType) {
+            throw new AgentRuntimeError('AGENT_REPLAY_INVALID', {
+              reason: 'IMAGE_REFERENCE_MISMATCH',
+              assetId: reference.assetId
+            })
+          }
+          return resolved
+        })
+      )
+      return { ...message, images }
+    })
+  )
 }
 
 /**
@@ -526,6 +553,21 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         start
       })
       emitters.set(run.id, emitter)
+      let initialHistory: AgentMessage[] = []
+      if (definition.executionMode === 'model') {
+        try {
+          initialHistory = await resolveHistoryMedia(rebuildHistory(existing), deps.media)
+        } catch (error) {
+          const code = error instanceof AgentRuntimeError ? error.code : 'AGENT_REPLAY_INVALID'
+          try {
+            await emitter.emit({ kind: 'error', code, retryable: false })
+          } catch {
+            // 审计事件写入失败不能阻止 run 收敛到失败
+          }
+          await failRun(run.id, code)
+          return
+        }
+      }
       const registry = createToolRegistry()
       const handles = deps.toolGateway.list()
       for (const handle of handles) registry.register(handle)
@@ -561,6 +603,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         }),
         policy,
         approvalGate,
+        initialHistory,
         assemble: async (input) => {
           const assembled = await assembleContext({
             systemPolicy: definition.systemPolicy,

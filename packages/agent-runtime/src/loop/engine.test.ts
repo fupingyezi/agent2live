@@ -9,6 +9,7 @@ import { AgentRuntimeError } from '../contracts'
 import type {
   AgentDefinition,
   AgentProviderGateway,
+  PersistedAgentEvent,
   PolicyEngine,
   ProviderChatInput,
   ProviderChatResult,
@@ -17,6 +18,7 @@ import type {
 } from '../contracts'
 import { createDefaultPolicyEngine } from '../policy/engine'
 import type { ApprovalGate, ApprovalRequest } from '../interaction/approval'
+import { verifyReplay } from '../replay/rebuild'
 
 const outputSchema = z.object({ answer: z.number() })
 
@@ -295,6 +297,48 @@ describe('runLoop', () => {
       'proposal',
       'checkpoint'
     ])
+  })
+
+  it('emits request hashes that replay from the durable message events', async () => {
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.double',
+          version: '1.0.0',
+          description: '翻倍',
+          inputSchema: z.object({ value: z.number() }),
+          outputSchema: z.object({ value: z.number() }),
+          sideEffect: 'none',
+          approval: 'never',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async (value) => ({ value: value.value * 2 })
+      )
+    )
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.double', argumentsJson: '{"value":21}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":42}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.double'] })
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    const events = durable.map((event) => ({
+      seq: event.seq,
+      kind: event.kind,
+      payload: event.payload
+    })) as unknown as PersistedAgentEvent[]
+    expect(verifyReplay(events)).toEqual({ ok: true })
   })
 
   it('records every tool invocation from prepared through outcome', async () => {

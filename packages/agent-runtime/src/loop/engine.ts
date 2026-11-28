@@ -91,6 +91,8 @@ export interface LoopInput {
   invocations: ToolInvocationRecorder
   policy: PolicyEngine
   approvalGate?: ApprovalGate
+  /** 恢复时从持久事件重建的历史；新 run 为空，循环从它继续累积。 */
+  initialHistory?: AgentMessage[]
   assemble: (input: {
     definition: AgentDefinition
     snapshot: unknown
@@ -106,6 +108,26 @@ function toolResultMessage(call: ProviderToolCall, result: unknown): AgentMessag
     toolCallId: call.id,
     text: JSON.stringify(result)
   }
+}
+
+/**
+ * 装配结果按 system、当前用户消息、既有历史的顺序返回；Provider 请求改按时间顺序排列，
+ * 当前用户消息移到历史之后，使同一份顺序也能从持久消息事件逐条重建。
+ */
+function chronologicalMessages(messages: AgentMessage[]): {
+  system: AgentMessage[]
+  conversation: AgentMessage[]
+  user: AgentMessage | null
+} {
+  const system: AgentMessage[] = []
+  const rest: AgentMessage[] = []
+  for (const message of messages) {
+    if (message.role === 'system') system.push(message)
+    else rest.push(message)
+  }
+  const user = rest[0]
+  if (!user || user.role !== 'user') return { system, conversation: rest, user: null }
+  return { system, conversation: [...rest.slice(1), user], user }
 }
 
 function cancelled(signal: AbortSignal): boolean {
@@ -390,7 +412,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
   }
   if (!input.provider) return { status: 'failed', code: 'AGENT_PROVIDER_REQUIRED' }
 
-  const history: AgentMessage[] = []
+  const history: AgentMessage[] = [...(input.initialHistory ?? [])]
   while (true) {
     if (cancelled(input.signal)) return { status: 'cancelled' }
     input.budget.advanceStep()
@@ -416,6 +438,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
 
     const toolSpecs = input.registry.listFor(input.definition.allowedTools).map(toolSpecOf)
     const toolSchemaHash = hashCanonical(toolSpecs)
+    const ordered = chronologicalMessages(assembled.messages)
     const request = {
       connectionId: input.provider.connectionId,
       modelId: input.provider.modelId,
@@ -424,10 +447,10 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     }
     const requestHash = hashCanonical({
       ...request,
-      messages: serializableMessages(assembled.messages),
+      messages: serializableMessages(ordered.conversation),
       toolSchemaHash
     })
-    const userMessage = assembled.messages.find((message) => message.role === 'user')
+    const userMessage = ordered.user
     await input.emitter.emit({
       kind: 'user.message',
       message: {
@@ -450,7 +473,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         definitionId: input.definition.id,
         connectionId: input.provider.connectionId,
         modelId: input.provider.modelId,
-        messages: assembled.messages,
+        messages: [...ordered.system, ...ordered.conversation],
         tools: toolSpecs,
         maxTokens: 12_000,
         responseFormat: 'json',
@@ -479,6 +502,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     }
 
     if (response.toolCalls.length > 0) {
+      if (userMessage) history.push(userMessage)
       const assistant: AgentMessage = {
         role: 'assistant',
         text: response.text,

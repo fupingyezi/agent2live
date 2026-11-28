@@ -24,6 +24,9 @@ export type { PreparedToolCall } from './tools/registry'
 /** 单 Agent 循环与执行预算。 */
 export * from './loop/engine'
 
+/** 持久消息事件到模型历史的还原与 Provider 请求 hash 校验。 */
+export * from './replay/rebuild'
+
 /** 工具执行权限判定：默认三态策略与审计规则标签。 */
 export * from './policy/engine'
 
