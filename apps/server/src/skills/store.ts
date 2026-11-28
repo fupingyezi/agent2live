@@ -1,0 +1,400 @@
+import type Database from 'better-sqlite3'
+import { lstatSync, readdirSync, readFileSync, realpathSync, type Stats } from 'node:fs'
+import { join, sep } from 'node:path'
+import { skillManifestSchema, skillRefSchema, type SkillDto, type SkillStatus } from '@agent2live/contracts'
+import {
+  AgentRuntimeError,
+  createSkillRuntime,
+  type Clock,
+  type IdGenerator,
+  type SkillFile,
+  type SkillRef,
+  type SkillStore
+} from '@agent2live/agent-runtime'
+
+/** 磁盘扫描的宿主级硬上限；清单声明的 limits 只能在此基础上收紧，不能放宽。 */
+export interface DiskSkillFileLimits {
+  maxEntries: number
+  maxDepth: number
+  maxManifestBytes: number
+  maxFileBytes: number
+  maxTotalBytes: number
+}
+
+const DEFAULT_FILE_LIMITS: DiskSkillFileLimits = {
+  maxEntries: 200,
+  maxDepth: 4,
+  maxManifestBytes: 65_536,
+  maxFileBytes: 1_048_576,
+  maxTotalBytes: 8_388_608
+}
+
+/** 清单声明的限额上限与契约 schema 一致；缺失或非法值回退到硬上限。 */
+const MAX_DECLARED_BYTES = 8_388_608
+
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true })
+
+const TEXT_EXTENSIONS = ['.md', '.txt'] as const
+
+/**
+ * 服务端磁盘 Skill 来源：每个数据目录只创建一个实例，读取与数据库管理共用同一配置。
+ * Skill 行以 id/版本为主键，正常读取路径不生成标识；ids 与宿主运行时共享同一生成源。
+ */
+export interface DiskSkillStoreInput {
+  dataDir: string
+  db: Database.Database
+  clock: Clock
+  ids: IdGenerator
+  fileLimits?: Partial<DiskSkillFileLimits>
+}
+
+/** Skill 的磁盘读取接口加上批准所需的数据库管理视图。 */
+export interface DiskSkillStore extends SkillStore {
+  listSkills(): Promise<SkillDto[]>
+  getSkill(id: string, version: string): Promise<SkillDto | null>
+  approveSkill(id: string, version: string, expectedHash?: string): Promise<SkillDto>
+}
+
+interface SkillRow {
+  id: string
+  version: string
+  hash: string
+  manifest_json: string
+  status: SkillStatus
+  created_at: number
+}
+
+interface ManifestSource {
+  manifest: unknown
+}
+
+interface EffectiveFileLimits {
+  maxFileBytes: number
+  maxReferenceBytes: number
+  maxTotalBytes: number
+}
+
+interface WalkState {
+  entries: number
+  totalBytes: number
+}
+
+function lstatOrNull(path: string): Stats | null {
+  try {
+    return lstatSync(path)
+  } catch {
+    return null
+  }
+}
+
+/** 真实路径前缀比较按目录边界进行，避免 /skills 误匹配 /skills-extra。 */
+function isWithin(root: string, target: string): boolean {
+  return target === root || target.startsWith(`${root}${sep}`)
+}
+
+function decodeUtf8(bytes: Uint8Array): string | null {
+  try {
+    return STRICT_UTF8.decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+function isTextPath(path: string): boolean {
+  return TEXT_EXTENSIONS.some((extension) => path.endsWith(extension))
+}
+
+function isReferencePath(path: string): boolean {
+  return path.startsWith('references/') && isTextPath(path)
+}
+
+function positiveInteger(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null
+}
+
+function compareNames(left: string, right: string): number {
+  if (left === right) return 0
+  return left < right ? -1 : 1
+}
+
+/** 三段数字版本按数值比较；契约保证磁盘目录名只有这种形态。 */
+function compareVersions(left: string, right: string): number {
+  const leftParts = left.split('.').map(Number)
+  const rightParts = right.split('.').map(Number)
+  for (let index = 0; index < 3; index += 1) {
+    const difference = (leftParts[index] ?? 0) - (rightParts[index] ?? 0)
+    if (difference !== 0) return difference
+  }
+  return 0
+}
+
+/** 清单未通过 schema 时仍可能带有限额字段；只采纳正整数，越界值夹到硬上限。 */
+function effectiveLimits(manifest: unknown, overrides: DiskSkillFileLimits): EffectiveFileLimits {
+  const root =
+    typeof manifest === 'object' && manifest !== null && !Array.isArray(manifest)
+      ? (manifest as Record<string, unknown>)
+      : {}
+  const declared =
+    typeof root['limits'] === 'object' && root['limits'] !== null && !Array.isArray(root['limits'])
+      ? (root['limits'] as Record<string, unknown>)
+      : {}
+  const declaredReference = positiveInteger(declared['maxReferenceBytes'])
+  const declaredTotal = positiveInteger(declared['maxTotalBytes'])
+  const maxTotalBytes = Math.min(overrides.maxTotalBytes, declaredTotal ?? MAX_DECLARED_BYTES)
+  const maxFileBytes = Math.min(overrides.maxFileBytes, maxTotalBytes)
+  return {
+    maxFileBytes,
+    maxReferenceBytes: Math.min(maxFileBytes, declaredReference ?? MAX_DECLARED_BYTES),
+    maxTotalBytes
+  }
+}
+
+function toSkillDto(row: SkillRow): SkillDto | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(row.manifest_json) as unknown
+  } catch {
+    return null
+  }
+  const manifest = skillManifestSchema.safeParse(parsed)
+  if (!manifest.success) return null
+  // 行与清单必须描述同一个版本；不一致的行无法确定该信任哪一侧，直接视为损坏。
+  if (manifest.data.id !== row.id || manifest.data.version !== row.version) return null
+  return {
+    id: row.id,
+    version: row.version,
+    hash: row.hash,
+    title: manifest.data.title,
+    status: row.status,
+    allowedTools: [...manifest.data.allowedTools],
+    createdAt: row.created_at
+  }
+}
+
+/**
+ * 以 `<dataDir>/skills/<id>/<version>/` 为唯一布局的只读 Skill 来源。
+ * 所有文件系统异常、符号链接、特殊文件与限额越界都按缺失返回 null，由加载器统一报
+ * SKILL_INVALID；这样读取路径永远不会把宿主目录里的非声明内容带进上下文。
+ * 清单 JSON 无法解析时同样返回 null；能解析但 schema 不合法的清单原样上交，
+ * 让加载器给出 invalid_manifest，而不是由存储层重复实现清单校验。
+ */
+export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore {
+  const fileLimits: DiskSkillFileLimits = {
+    ...DEFAULT_FILE_LIMITS,
+    ...input.fileLimits
+  }
+
+  function skillsRootRealPath(): string | null {
+    const skillsRoot = join(input.dataDir, 'skills')
+    const stat = lstatOrNull(skillsRoot)
+    if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return null
+    try {
+      return realpathSync(skillsRoot)
+    } catch {
+      return null
+    }
+  }
+
+  /** id 与版本各自必须是普通目录；realpath 再确认最终目录没有落到 skills 根之外。 */
+  function resolveVersionDir(ref: SkillRef): string | null {
+    const root = skillsRootRealPath()
+    if (!root) return null
+    const idDir = join(root, ref.id)
+    const idStat = lstatOrNull(idDir)
+    if (!idStat || idStat.isSymbolicLink() || !idStat.isDirectory()) return null
+    const versionDir = join(idDir, ref.version)
+    const versionStat = lstatOrNull(versionDir)
+    if (!versionStat || versionStat.isSymbolicLink() || !versionStat.isDirectory()) return null
+    try {
+      const real = realpathSync(versionDir)
+      return isWithin(root, real) ? real : null
+    } catch {
+      return null
+    }
+  }
+
+  function readManifestFile(versionDir: string): ManifestSource | null {
+    const manifestPath = join(versionDir, 'manifest.json')
+    const stat = lstatOrNull(manifestPath)
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) return null
+    if (stat.size > fileLimits.maxManifestBytes) return null
+    let bytes: Buffer
+    try {
+      bytes = readFileSync(manifestPath)
+    } catch {
+      return null
+    }
+    if (bytes.byteLength > fileLimits.maxManifestBytes) return null
+    const text = decodeUtf8(new Uint8Array(bytes))
+    if (text === null) return null
+    try {
+      return { manifest: JSON.parse(text) as unknown }
+    } catch {
+      return null
+    }
+  }
+
+  function walkDirectory(
+    directory: string,
+    prefix: string,
+    depth: number,
+    limits: EffectiveFileLimits,
+    state: WalkState
+  ): SkillFile[] | null {
+    let entries
+    try {
+      entries = readdirSync(directory, { withFileTypes: true })
+    } catch {
+      return null
+    }
+    entries.sort((left, right) => compareNames(left.name, right.name))
+    const files: SkillFile[] = []
+    for (const entry of entries) {
+      state.entries += 1
+      if (state.entries > fileLimits.maxEntries) return null
+      const full = join(directory, entry.name)
+      const stat = lstatOrNull(full)
+      // lstat 不跟随链接：任何层级的符号链接都终止读取，而不是解析到 skills 根之外。
+      if (!stat || stat.isSymbolicLink()) return null
+      const relative = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`
+      if (stat.isDirectory()) {
+        if (depth + 1 > fileLimits.maxDepth) return null
+        const nested = walkDirectory(full, relative, depth + 1, limits, state)
+        if (!nested) return null
+        files.push(...nested)
+        continue
+      }
+      if (!stat.isFile()) return null
+      if (relative === 'manifest.json') continue
+      const perFileLimit = isReferencePath(relative) ? limits.maxReferenceBytes : limits.maxFileBytes
+      if (stat.size > perFileLimit) return null
+      let bytes: Buffer
+      try {
+        bytes = readFileSync(full)
+      } catch {
+        return null
+      }
+      if (bytes.byteLength > perFileLimit) return null
+      state.totalBytes += bytes.byteLength
+      if (state.totalBytes > limits.maxTotalBytes) return null
+      if (isTextPath(relative)) {
+        const text = decodeUtf8(new Uint8Array(bytes))
+        if (text === null) return null
+        files.push({ path: relative, text, bytes: null })
+      } else {
+        files.push({ path: relative, text: null, bytes: new Uint8Array(bytes) })
+      }
+    }
+    return files
+  }
+
+  function readFiles(versionDir: string, manifest: unknown): SkillFile[] | null {
+    const limits = effectiveLimits(manifest, fileLimits)
+    return walkDirectory(versionDir, '', 0, limits, { entries: 0, totalBytes: 0 })
+  }
+
+  async function readManifest(ref: SkillRef): Promise<{ manifest: unknown; files: SkillFile[] } | null> {
+    const parsed = skillRefSchema.safeParse(ref)
+    if (!parsed.success) return null
+    const versionDir = resolveVersionDir(parsed.data)
+    if (!versionDir) return null
+    const source = readManifestFile(versionDir)
+    if (!source) return null
+    const files = readFiles(versionDir, source.manifest)
+    if (!files) return null
+    return { manifest: source.manifest, files }
+  }
+
+  async function listVersions(id: string): Promise<string[]> {
+    const parsedId = skillRefSchema.shape.id.safeParse(id)
+    if (!parsedId.success) return []
+    const root = skillsRootRealPath()
+    if (!root) return []
+    const idDir = join(root, parsedId.data)
+    const idStat = lstatOrNull(idDir)
+    if (!idStat || idStat.isSymbolicLink() || !idStat.isDirectory()) return []
+    let entries
+    try {
+      entries = readdirSync(idDir, { withFileTypes: true })
+    } catch {
+      return []
+    }
+    const versions: string[] = []
+    for (const entry of entries) {
+      if (!skillRefSchema.shape.version.safeParse(entry.name).success) continue
+      const stat = lstatOrNull(join(idDir, entry.name))
+      if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) continue
+      versions.push(entry.name)
+    }
+    return versions.sort(compareVersions)
+  }
+
+  async function getSkill(id: string, version: string): Promise<SkillDto | null> {
+    if (!skillRefSchema.safeParse({ id, version }).success) return null
+    const row = input.db
+      .prepare('select * from agent_skills where id = ? and version = ?')
+      .get(id, version) as SkillRow | undefined
+    return row ? toSkillDto(row) : null
+  }
+
+  async function listSkills(): Promise<SkillDto[]> {
+    const rows = input.db
+      .prepare('select * from agent_skills order by created_at asc, id asc, version asc')
+      .all() as SkillRow[]
+    const skills: SkillDto[] = []
+    for (const row of rows) {
+      const dto = toSkillDto(row)
+      if (dto) skills.push(dto)
+    }
+    return skills
+  }
+
+  /**
+   * 批准即把磁盘当前内容固定为可运行版本：完整加载一次取得规范 hash，再写入活动状态。
+   * 行以 id/版本为主键，重复批准只更新 hash 与清单，created_at 保留首次批准时间。
+   */
+  async function approveSkill(id: string, version: string, expectedHash?: string): Promise<SkillDto> {
+    const parsed = skillRefSchema.safeParse({ id, version })
+    if (!parsed.success) throw new AgentRuntimeError('SKILL_INVALID', { reason: 'invalid_ref' })
+    const runtime = createSkillRuntime({ store: { readManifest, listVersions } })
+    const loaded = await runtime.load([parsed.data])
+    const skill = loaded.skills[0]
+    if (!skill || loaded.rejected.length > 0) {
+      throw new AgentRuntimeError('SKILL_INVALID', {
+        skillId: id,
+        version,
+        reason: loaded.rejected[0]?.reason ?? 'skill_not_loaded'
+      })
+    }
+    if (expectedHash !== undefined && expectedHash !== skill.hash) {
+      throw new AgentRuntimeError('SKILL_HASH_CHANGED', {
+        skillId: id,
+        version,
+        expectedHash,
+        actualHash: skill.hash
+      })
+    }
+    const source = await readManifest(parsed.data)
+    const manifest = source ? skillManifestSchema.safeParse(source.manifest) : null
+    if (!manifest || !manifest.success) {
+      throw new AgentRuntimeError('SKILL_INVALID', { skillId: id, version, reason: 'invalid_manifest' })
+    }
+    input.db
+      .prepare(
+        `insert into agent_skills (id, version, hash, manifest_json, status, created_at)
+         values (?, ?, ?, ?, 'active', ?)
+         on conflict(id, version) do update set
+           hash = excluded.hash,
+           manifest_json = excluded.manifest_json,
+           status = 'active'`
+      )
+      .run(id, version, skill.hash, JSON.stringify(manifest.data), input.clock.now())
+    const dto = await getSkill(id, version)
+    if (!dto) {
+      throw new AgentRuntimeError('SKILL_INVALID', { skillId: id, version, reason: 'skill_not_persisted' })
+    }
+    return dto
+  }
+
+  return { readManifest, listVersions, listSkills, getSkill, approveSkill }
+}

@@ -30,6 +30,7 @@ const SERVICE_KEYS = [
   'providerRegistry',
   'reverse',
   'secrets',
+  'skills',
   'submissions',
   'suggestions',
   'versions',

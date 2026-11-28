@@ -1,0 +1,439 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { newId, type SkillRef } from '@agent2live/contracts'
+import {
+  createAgentHarness,
+  createSkillRuntime,
+  type AgentDefinition,
+  type SkillStore
+} from '@agent2live/agent-runtime'
+import { z } from 'zod'
+import { openDatabase } from '../db/client'
+import { migrate } from '../db/migrate'
+import { createAgentStore } from '../agent/store'
+import { createDiskSkillStore, type DiskSkillStore } from './store'
+
+const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
+
+const cleanups: Array<() => void> = []
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+})
+
+const ref: SkillRef = { id: 'layer-helper', version: '1.0.0' }
+
+const imageBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+interface SkillFixture {
+  id?: string
+  version?: string
+  title?: string
+  instructions?: string
+  referenceText?: string
+  referenceBytes?: Uint8Array
+  resourceBytes?: Uint8Array
+  allowedTools?: string[]
+  limits?: { maxReferenceBytes: number; maxTotalBytes: number }
+}
+
+function manifestOf(fixture: SkillFixture = {}) {
+  return {
+    schemaVersion: 'skill-manifest/1',
+    id: fixture.id ?? ref.id,
+    version: fixture.version ?? ref.version,
+    title: fixture.title ?? '图层助手',
+    instructions: 'instructions.md',
+    references: ['references/roles.md'],
+    resources: ['resources/palette.png'],
+    allowedTools: fixture.allowedTools ?? ['layer.read'],
+    limits: fixture.limits ?? { maxReferenceBytes: 1024, maxTotalBytes: 4096 }
+  }
+}
+
+function skillDirOf(dataDir: string, id = ref.id, version = ref.version): string {
+  return join(dataDir, 'skills', id, version)
+}
+
+/** 按固定布局写一份完整 Skill；返回根目录便于测试替换单个文件。 */
+function writeSkill(dataDir: string, fixture: SkillFixture = {}): string {
+  const dir = skillDirOf(dataDir, fixture.id ?? ref.id, fixture.version ?? ref.version)
+  mkdirSync(join(dir, 'references'), { recursive: true })
+  mkdirSync(join(dir, 'resources'), { recursive: true })
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifestOf(fixture)))
+  writeFileSync(join(dir, 'instructions.md'), fixture.instructions ?? '# 图层助手\n按角色判断图层归属。')
+  writeFileSync(
+    join(dir, 'references', 'roles.md'),
+    fixture.referenceBytes ?? fixture.referenceText ?? 'roles'
+  )
+  writeFileSync(join(dir, 'resources', 'palette.png'), fixture.resourceBytes ?? imageBytes)
+  return dir
+}
+
+interface Setup {
+  dataDir: string
+  store: DiskSkillStore
+}
+
+function setup(): Setup {
+  const dataDir = mkdtempSync(join(tmpdir(), 'disk-skills-'))
+  const db = openDatabase(join(dataDir, 'app.sqlite'))
+  migrate(db, migrations)
+  cleanups.push(() => db.close())
+  let counter = 0
+  const store = createDiskSkillStore({
+    dataDir,
+    db,
+    clock: { now: () => 1234 },
+    ids: { next: (kind) => `${kind}_${++counter}` }
+  })
+  return { dataDir, store }
+}
+
+describe('disk skill store', () => {
+  it('loads a valid skill through the runtime with text and binary files separated', async () => {
+    const { dataDir, store } = setup()
+    writeSkill(dataDir)
+    const source = await store.readManifest(ref)
+    expect(source).not.toBeNull()
+    expect(source!.files.map((file) => file.path)).toEqual([
+      'instructions.md',
+      'references/roles.md',
+      'resources/palette.png'
+    ])
+    const roles = source!.files.find((file) => file.path === 'references/roles.md')!
+    expect(roles).toMatchObject({ text: 'roles', bytes: null })
+    const palette = source!.files.find((file) => file.path === 'resources/palette.png')!
+    expect(palette.text).toBeNull()
+    expect(palette.bytes).toEqual(imageBytes)
+
+    const runtime = createSkillRuntime({ store })
+    const loaded = await runtime.load([ref])
+    expect(loaded.rejected).toEqual([])
+    expect(loaded.ignored).toEqual([])
+    expect(loaded.skills).toHaveLength(1)
+    const skill = loaded.skills[0]!
+    expect(skill).toMatchObject({
+      id: ref.id,
+      version: ref.version,
+      title: '图层助手',
+      instructions: '# 图层助手\n按角色判断图层归属。',
+      references: ['references/roles.md'],
+      allowedTools: ['layer.read'],
+      status: 'active'
+    })
+    expect(skill.hash).toMatch(/^[0-9a-f]{64}$/)
+    await expect(runtime.readReference(skill, 'references/roles.md')).resolves.toBe('roles')
+  })
+
+  it('returns null for a missing skills root, missing version and missing manifest', async () => {
+    const { dataDir, store } = setup()
+    expect(await store.readManifest(ref)).toBeNull()
+
+    const dir = skillDirOf(dataDir)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'instructions.md'), 'x')
+    expect(await store.readManifest(ref)).toBeNull()
+
+    writeFileSync(join(dir, 'manifest.json'), '{"schemaVersion":')
+    expect(await store.readManifest(ref)).toBeNull()
+  })
+
+  it('returns the parsed but unchecked manifest and lets the runtime reject it', async () => {
+    const { dataDir, store } = setup()
+    const dir = writeSkill(dataDir)
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ nonsense: true }))
+    const source = await store.readManifest(ref)
+    expect(source?.manifest).toEqual({ nonsense: true })
+    const loaded = await createSkillRuntime({ store }).load([ref])
+    expect(loaded.skills).toEqual([])
+    expect(loaded.rejected[0]).toMatchObject({ reason: 'SKILL_INVALID' })
+  })
+
+  it('rejects path traversal and absolute ids before touching the filesystem', async () => {
+    const { dataDir, store } = setup()
+    const outside = join(dataDir, 'outside')
+    mkdirSync(outside, { recursive: true })
+    writeFileSync(join(outside, 'manifest.json'), JSON.stringify(manifestOf()))
+
+    expect(await store.readManifest({ id: '..', version: '1.0.0' })).toBeNull()
+    expect(await store.readManifest({ id: '../outside', version: '1.0.0' })).toBeNull()
+    expect(await store.readManifest({ id: join(outside), version: '1.0.0' })).toBeNull()
+    expect(await store.readManifest({ id: ref.id, version: '../1.0.0' })).toBeNull()
+    expect(await store.readManifest({ id: ref.id, version: '1.0.0/..' })).toBeNull()
+    expect(await store.listVersions('../outside')).toEqual([])
+  })
+
+  it('rejects a symlinked reference file', async () => {
+    const { dataDir, store } = setup()
+    const dir = writeSkill(dataDir)
+    const secret = join(dataDir, 'secret.md')
+    writeFileSync(secret, 'secret')
+    const target = join(dir, 'references', 'roles.md')
+    writeFileSync(target, 'placeholder')
+    symlinkSync(secret, target.replace(/roles\.md$/, 'linked.md'))
+    // 用清单声明的路径指向链接，确保被拒绝的是链接本身而不是未声明文件。
+    writeFileSync(
+      join(dir, 'manifest.json'),
+      JSON.stringify({ ...manifestOf(), references: ['references/linked.md'] })
+    )
+    expect(await store.readManifest(ref)).toBeNull()
+    const loaded = await createSkillRuntime({ store }).load([ref])
+    expect(loaded.skills).toEqual([])
+    expect(loaded.rejected[0]).toMatchObject({ reason: 'SKILL_INVALID' })
+  })
+
+  it('rejects a symlinked directory inside the skill', async () => {
+    const { dataDir, store } = setup()
+    const dir = writeSkill(dataDir)
+    const outside = join(dataDir, 'outside-references')
+    mkdirSync(outside, { recursive: true })
+    writeFileSync(join(outside, 'roles.md'), 'outside')
+    const references = join(dir, 'references')
+    writeFileSync(join(references, 'placeholder'), 'x')
+    symlinkSync(outside, join(dir, 'linked'))
+    const manifest = { ...manifestOf(), references: ['linked/roles.md'] }
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest))
+    expect(await store.readManifest(ref)).toBeNull()
+  })
+
+  it('rejects a symlinked skill id directory that escapes the skills root', async () => {
+    const { dataDir, store } = setup()
+    const outside = join(dataDir, 'outside-skill', ref.version)
+    mkdirSync(join(outside, 'references'), { recursive: true })
+    writeFileSync(join(outside, 'manifest.json'), JSON.stringify(manifestOf()))
+    writeFileSync(join(outside, 'instructions.md'), 'outside')
+    writeFileSync(join(outside, 'references', 'roles.md'), 'roles')
+    mkdirSync(join(dataDir, 'skills'), { recursive: true })
+    symlinkSync(join(dataDir, 'outside-skill'), join(dataDir, 'skills', ref.id))
+    expect(await store.readManifest(ref)).toBeNull()
+  })
+
+  it('rejects invalid UTF-8 instead of replacement-decoding it', async () => {
+    const { dataDir, store } = setup()
+    writeSkill(dataDir, { referenceBytes: new Uint8Array([0xc3, 0x28]) })
+    expect(await store.readManifest(ref)).toBeNull()
+    const loaded = await createSkillRuntime({ store }).load([ref])
+    expect(loaded.skills).toEqual([])
+    expect(loaded.rejected[0]).toMatchObject({ reason: 'SKILL_INVALID' })
+  })
+
+  it('enforces declared per-file and total byte limits', async () => {
+    const { dataDir, store } = setup()
+    writeSkill(dataDir, {
+      referenceText: 'a'.repeat(1025),
+      limits: { maxReferenceBytes: 1024, maxTotalBytes: 4096 }
+    })
+    expect(await store.readManifest(ref)).toBeNull()
+  })
+
+  it('caps the number of entries walked', async () => {
+    const { dataDir, store } = setup()
+    const dir = writeSkill(dataDir)
+    for (let index = 0; index <= 200; index += 1) {
+      writeFileSync(join(dir, `extra-${index}.bin`), 'x')
+    }
+    expect(await store.readManifest(ref)).toBeNull()
+  })
+
+  it('returns undeclared files and the runtime audits them as ignored', async () => {
+    const { dataDir, store } = setup()
+    const dir = writeSkill(dataDir)
+    writeFileSync(join(dir, 'references', 'extra.md'), 'extra knowledge')
+    const source = await store.readManifest(ref)
+    expect(source!.files.map((file) => file.path)).toContain('references/extra.md')
+    const loaded = await createSkillRuntime({ store }).load([ref])
+    expect(loaded.rejected).toEqual([])
+    expect(loaded.ignored).toEqual([
+      { ref: { id: ref.id, version: ref.version }, paths: ['references/extra.md'] }
+    ])
+  })
+
+  it('lists versions numerically and skips non-version entries', async () => {
+    const { dataDir, store } = setup()
+    for (const version of ['1.0.0', '1.2.0', '10.0.0', '2.0.0']) {
+      writeSkill(dataDir, { version })
+    }
+    mkdirSync(join(dataDir, 'skills', ref.id, 'latest'), { recursive: true })
+    symlinkSync(join(dataDir, 'skills', ref.id, '2.0.0'), join(dataDir, 'skills', ref.id, '3.0.0'))
+    expect(await store.listVersions(ref.id)).toEqual(['1.0.0', '1.2.0', '2.0.0', '10.0.0'])
+    expect(await store.listVersions('missing-skill')).toEqual([])
+  })
+})
+
+describe('disk skill management', () => {
+  it('approves a skill, stores the canonical hash and exposes SkillDto rows', async () => {
+    const { dataDir, store } = setup()
+    writeSkill(dataDir)
+    const loaded = await createSkillRuntime({ store }).load([ref])
+    const dto = await store.approveSkill(ref.id, ref.version)
+    expect(dto).toEqual({
+      id: ref.id,
+      version: ref.version,
+      hash: loaded.skills[0]!.hash,
+      title: '图层助手',
+      status: 'active',
+      allowedTools: ['layer.read'],
+      createdAt: 1234
+    })
+    await expect(store.getSkill(ref.id, ref.version)).resolves.toEqual(dto)
+    await expect(store.listSkills()).resolves.toEqual([dto])
+    await expect(store.getSkill('../outside', ref.version)).resolves.toBeNull()
+  })
+
+  it('refuses approval when the disk hash no longer matches the reviewed hash', async () => {
+    const { dataDir, store } = setup()
+    writeSkill(dataDir)
+    const loaded = await createSkillRuntime({ store }).load([ref])
+    await expect(store.approveSkill(ref.id, ref.version, 'a'.repeat(64))).rejects.toMatchObject({
+      code: 'SKILL_HASH_CHANGED'
+    })
+    const dto = await store.approveSkill(ref.id, ref.version, loaded.skills[0]!.hash)
+    expect(dto.hash).toBe(loaded.skills[0]!.hash)
+  })
+
+  it('rejects approving a missing or invalid skill', async () => {
+    const { store } = setup()
+    await expect(store.approveSkill(ref.id, ref.version)).rejects.toMatchObject({
+      code: 'SKILL_INVALID'
+    })
+    await expect(store.approveSkill('../outside', ref.version)).rejects.toMatchObject({
+      code: 'SKILL_INVALID'
+    })
+  })
+})
+
+describe('run skill bindings', () => {
+  function skillDefinition(): AgentDefinition {
+    return {
+      id: 'test.skill',
+      version: '1.0.0',
+      executionMode: 'model',
+      systemPolicy: 'sys',
+      allowedTools: ['layer.read'],
+      outputSchema: z.object({ ok: z.boolean() }),
+      proposalSchema: 'test-proposal/1',
+      ambiguityPolicy: 'fail_with_questions',
+      projection: null,
+      skills: [ref],
+      limits: { maxSteps: 2, maxWallTimeMs: 60_000, maxToolCalls: 0 }
+    }
+  }
+
+  it('writes an active binding with the loaded hash when a run is created', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'disk-skill-bindings-'))
+    const db = openDatabase(join(dataDir, 'app.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    writeSkill(dataDir)
+    const skillStore: SkillStore = createDiskSkillStore({
+      dataDir,
+      db,
+      clock: { now: () => 2000 },
+      ids: { next: (kind) => newId(kind) }
+    })
+    const runStore = createAgentStore({ db, clock: { now: () => 2000 } })
+    const harness = createAgentHarness({
+      definitions: [skillDefinition()],
+      providerGateways: {
+        async chat() {
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      },
+      runStore,
+      eventSink: runStore,
+      eventBus: runStore,
+      media: {
+        async resolve(assetId) {
+          return {
+            assetId,
+            mimeType: 'image/png',
+            data: Buffer.from('x'),
+            hash: 'b'.repeat(64)
+          }
+        }
+      },
+      clock: { now: () => 2000 },
+      ids: { next: (kind) => newId(kind) },
+      toolGateway: { list: () => [] },
+      skillStore
+    })
+    try {
+      const run = await harness.createRun({
+        definitionId: 'test.skill',
+        definitionVersion: '1.0.0',
+        scope: { kind: 'test', id: 't1' },
+        context: {},
+        provider: { connectionId: 'conn_1', modelId: 'm' },
+        idempotencyKey: 'skill-binding-1'
+      })
+      const expected = await createSkillRuntime({ store: skillStore }).load([ref])
+      const bindings = await runStore.listSkillBindings(run.id)
+      expect(bindings).toHaveLength(1)
+      expect(bindings[0]).toMatchObject({
+        runId: run.id,
+        skillId: ref.id,
+        skillVersion: ref.version,
+        skillHash: expected.skills[0]!.hash,
+        status: 'active',
+        createdAt: 2000
+      })
+      expect(bindings[0]!.id).toMatch(/^skbd_/)
+      await harness.awaitTerminal(run.id)
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it('does not bind rejected skills and keeps a run creatable without a skill store', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'disk-skill-bindings-'))
+    const db = openDatabase(join(dataDir, 'app.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const skillStore = createDiskSkillStore({
+      dataDir,
+      db,
+      clock: { now: () => 2000 },
+      ids: { next: (kind) => newId(kind) }
+    })
+    const runStore = createAgentStore({ db, clock: { now: () => 2000 } })
+    const harness = createAgentHarness({
+      definitions: [skillDefinition()],
+      providerGateways: {
+        async chat() {
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      },
+      runStore,
+      eventSink: runStore,
+      eventBus: runStore,
+      media: {
+        async resolve(assetId) {
+          return { assetId, mimeType: 'image/png', data: Buffer.from('x'), hash: 'b'.repeat(64) }
+        }
+      },
+      clock: { now: () => 2000 },
+      ids: { next: (kind) => newId(kind) },
+      toolGateway: { list: () => [] },
+      skillStore
+    })
+    try {
+      const run = await harness.createRun({
+        definitionId: 'test.skill',
+        definitionVersion: '1.0.0',
+        scope: { kind: 'test', id: 't1' },
+        context: {},
+        provider: { connectionId: 'conn_1', modelId: 'm' },
+        idempotencyKey: 'skill-binding-missing'
+      })
+      expect(await runStore.listSkillBindings(run.id)).toEqual([])
+      const settled = await harness.awaitTerminal(run.id)
+      expect(settled.status).toBe('completed')
+    } finally {
+      await harness.close()
+    }
+  })
+})

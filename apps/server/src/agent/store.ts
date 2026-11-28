@@ -13,6 +13,7 @@ import {
   type AgentMessage,
   type AgentRunRecord,
   type AgentRunStore,
+  type AgentSkillBindingRecord,
   type AgentStreamItem,
   type ApprovalProofBindings,
   type ApprovalProofRecord,
@@ -59,6 +60,16 @@ interface ChildResultRow {
   result_hash: string | null
   payload_json: string | null
   novelty: AgentChildResultRecord['novelty']
+  created_at: number
+}
+
+interface SkillBindingRow {
+  id: string
+  run_id: string
+  skill_id: string
+  skill_version: string
+  skill_hash: string
+  status: AgentSkillBindingRecord['status']
   created_at: number
 }
 
@@ -239,6 +250,18 @@ function toChildResult(row: ChildResultRow): AgentChildResultRecord {
     resultHash: row.result_hash,
     payload: row.payload_json === null ? null : (JSON.parse(row.payload_json) as unknown),
     novelty: row.novelty,
+    createdAt: row.created_at
+  }
+}
+
+function toSkillBinding(row: SkillBindingRow): AgentSkillBindingRecord {
+  return {
+    id: row.id,
+    runId: row.run_id,
+    skillId: row.skill_id,
+    skillVersion: row.skill_version,
+    skillHash: row.skill_hash,
+    status: row.status,
     createdAt: row.created_at
   }
 }
@@ -447,6 +470,34 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       .prepare('select * from agent_child_results where workflow_run_id = ? order by rowid asc')
       .all(workflowRunId) as ChildResultRow[]
     return rows.map(toChildResult)
+  }
+
+  async function recordSkillBinding(record: AgentSkillBindingRecord): Promise<void> {
+    db.prepare(
+      `insert into agent_skill_bindings
+       (id, run_id, skill_id, skill_version, skill_hash, status, created_at)
+       values (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      record.id,
+      record.runId,
+      record.skillId,
+      record.skillVersion,
+      record.skillHash,
+      record.status,
+      record.createdAt
+    )
+  }
+
+  /** created_at 由调用方提供且可能并列，id 作为第二排序键保证顺序稳定。 */
+  async function listSkillBindings(runId: string): Promise<AgentSkillBindingRecord[]> {
+    const rows = db
+      .prepare(
+        `select * from agent_skill_bindings
+         where run_id = ?
+         order by created_at asc, id asc`
+      )
+      .all(runId) as SkillBindingRow[]
+    return rows.map(toSkillBinding)
   }
 
   async function updateRun(
@@ -785,6 +836,8 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     listChildRuns,
     appendChildResult,
     listChildResults,
+    recordSkillBinding,
+    listSkillBindings,
     updateRun,
     appendEvent: appendDurable,
     appendDurable,

@@ -16,6 +16,7 @@ import {
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
+  type AgentSkillBindingRecord,
   type AgentStreamItem,
   type ApprovalProofBindings,
   type ApprovalProofRecord,
@@ -62,6 +63,7 @@ function memoryStore() {
   const proofs: ApprovalProofRecord[] = []
   const invocations: ToolCallRecord[] = []
   const childResults: AgentChildResultRecord[] = []
+  const skillBindings: AgentSkillBindingRecord[] = []
   const store: AgentRunStore = {
     async createRun(record: NewAgentRunRecord) {
       runs.set(record.id, {
@@ -179,9 +181,15 @@ function memoryStore() {
     },
     async listChildResults(workflowRunId) {
       return childResults.filter((record) => record.workflowRunId === workflowRunId)
+    },
+    async recordSkillBinding(record) {
+      skillBindings.push(record)
+    },
+    async listSkillBindings(runId) {
+      return skillBindings.filter((record) => record.runId === runId)
     }
   }
-  return { store, runs, events, approvals, proofs, invocations, childResults }
+  return { store, runs, events, approvals, proofs, invocations, childResults, skillBindings }
 }
 
 let idCounter = 0
@@ -503,7 +511,7 @@ describe('tool invocation audit', () => {
 })
 
 function harnessWith(overrides: Partial<HarnessDeps> = {}) {
-  const { store, runs, events, approvals, proofs, invocations, childResults } = memoryStore()
+  const { store, runs, events, approvals, proofs, invocations, childResults, skillBindings } = memoryStore()
   const sink: EventSink = {
     async appendDurable(event) {
       await store.appendEvent(event)
@@ -512,7 +520,7 @@ function harnessWith(overrides: Partial<HarnessDeps> = {}) {
     publishStatus() {}
   }
   const harness = createAgentHarness(deps({ runStore: store, eventSink: sink, ...overrides }))
-  return { harness, store, runs, events, approvals, proofs, invocations, childResults }
+  return { harness, store, runs, events, approvals, proofs, invocations, childResults, skillBindings }
 }
 
 async function waitFor(check: () => boolean | Promise<boolean>): Promise<void> {
@@ -2762,6 +2770,49 @@ describe('skill loading and reference tool', () => {
     const user = calls[0]!.messages.find((message) => message.role === 'user')!
     expect(user.text).toContain('# 图层助手')
     expect(user.text).toContain('按角色判断图层归属')
+  })
+
+  it('records a binding for every active skill at run creation', async () => {
+    const { harness, skillBindings } = harnessWith({
+      definitions: [skillDefinitionOf()],
+      skillStore: skillStoreOf()
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.skill',
+      idempotencyKey: 'k-skill-binding'
+    })
+    expect(skillBindings).toHaveLength(1)
+    expect(skillBindings[0]).toMatchObject({
+      runId: run.id,
+      skillId: 'layer-helper',
+      skillVersion: '1.0.0',
+      skillHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+      status: 'active',
+      createdAt: 1000
+    })
+    expect(skillBindings[0]!.id).toMatch(/^skillBinding_/)
+    expect((await harness.awaitTerminal(run.id)).status).toBe('completed')
+  })
+
+  it('creates a run with skill refs even when no skill store is configured', async () => {
+    const { harness, events, skillBindings } = harnessWith({
+      definitions: [skillDefinitionOf()]
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.skill',
+      idempotencyKey: 'k-skill-store-missing'
+    })
+    expect(skillBindings).toEqual([])
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    const payload = (events.get(run.id) ?? []).find((event) => event.kind === 'skill.loaded')!.payload as {
+      skills: unknown[]
+      rejected: Array<{ id: string; version: string; reason: string }>
+    }
+    expect(payload.skills).toEqual([])
+    expect(payload.rejected).toEqual([{ id: 'layer-helper', version: '1.0.0', reason: 'SKILL_INVALID' }])
   })
 
   it('excludes skills outside the definition tool whitelist and keeps the run alive', async () => {

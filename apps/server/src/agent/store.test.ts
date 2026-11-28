@@ -849,6 +849,50 @@ describe('createAgentStore', () => {
     })
   })
 
+  it('records skill bindings per run in creation order', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    await store.recordSkillBinding({
+      id: 'skbd_later',
+      runId: runRecord.id,
+      skillId: 'layer-helper',
+      skillVersion: '1.0.0',
+      skillHash: 'a'.repeat(64),
+      status: 'active',
+      createdAt: 2000
+    })
+    await store.recordSkillBinding({
+      id: 'skbd_earlier',
+      runId: runRecord.id,
+      skillId: 'color-helper',
+      skillVersion: '2.1.0',
+      skillHash: 'b'.repeat(64),
+      status: 'pending_reapproval',
+      createdAt: 1000
+    })
+    await expect(store.listSkillBindings(runRecord.id)).resolves.toEqual([
+      {
+        id: 'skbd_earlier',
+        runId: runRecord.id,
+        skillId: 'color-helper',
+        skillVersion: '2.1.0',
+        skillHash: 'b'.repeat(64),
+        status: 'pending_reapproval',
+        createdAt: 1000
+      },
+      {
+        id: 'skbd_later',
+        runId: runRecord.id,
+        skillId: 'layer-helper',
+        skillVersion: '1.0.0',
+        skillHash: 'a'.repeat(64),
+        status: 'active',
+        createdAt: 2000
+      }
+    ])
+    await expect(store.listSkillBindings('arun_missing')).resolves.toEqual([])
+  })
+
   it('streams live events until a terminal status', async () => {
     const store = setup()
     await store.createRun(runRecord)

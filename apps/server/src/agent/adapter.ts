@@ -13,6 +13,7 @@ import {
   type IdGenerator,
   type MediaResolver,
   type SandboxBackend,
+  type SkillStore,
   type SnapshotProvider,
   type ToolHandle,
   type ToolSideEffect
@@ -100,6 +101,8 @@ export function createAgentRuntime(input: {
   ids?: IdGenerator
   artifacts?: ArtifactStore
   baseVerifier?: AgentBaseVerifier
+  /** Skill 版本来源；缺省时绑定 Skill 的 run 在加载阶段按 SKILL_INVALID 审计。 */
+  skillStore?: SkillStore
 }): AgentRuntimeBundle {
   const store = createAgentStore({ db: input.db, clock: input.clock })
   const artifacts = input.artifacts ?? createFileArtifactStore({ dataDir: input.dataDir, clock: input.clock })
@@ -130,7 +133,8 @@ export function createAgentRuntime(input: {
     clock: input.clock,
     ids,
     toolGateway,
-    ...(input.baseVerifier === undefined ? {} : { baseVerifier: input.baseVerifier })
+    ...(input.baseVerifier === undefined ? {} : { baseVerifier: input.baseVerifier }),
+    ...(input.skillStore === undefined ? {} : { skillStore: input.skillStore })
   })
   return {
     harness,

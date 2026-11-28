@@ -30,6 +30,7 @@ import { ForkService } from './forks'
 import { BackupService } from './backups'
 import { createAgentRuntime, createServerBaseVerifier, type AgentRuntimeBundle } from '../agent/adapter'
 import { createFileArtifactStore } from '../agent/artifacts'
+import { createDiskSkillStore, type DiskSkillStore } from '../skills/store'
 import { createMacSandboxManager } from '../sandbox/manager'
 import { JobEngine } from '../jobs/engine'
 import { createPromptReverseJob, PROMPT_REVERSE_JOB_TYPE } from '../jobs/prompt-reverse'
@@ -76,6 +77,7 @@ export interface Services {
   generations: GenerationService
   forks: ForkService
   backups: BackupService
+  skills: DiskSkillStore
   agent: AgentRuntimeBundle
   jobs: JobEngine
   withEvents: typeof withEvents
@@ -127,15 +129,17 @@ export function createServices(deps: ServiceDeps): Services {
     submissions
   })
   const artifacts = createFileArtifactStore({ dataDir: deps.dataDir, clock })
+  const ids = { next: (kind: Parameters<typeof newId>[0]) => newId(kind) }
   // 沙箱管理器与运行时共享同一 artifact 存储：证据 artifact 与运行快照落在同一内容寻址空间。
   const sandbox = createMacSandboxManager({
     dataDir: deps.dataDir,
     db,
     clock,
     assets,
-    ids: { next: (kind) => newId(kind) },
+    ids,
     artifacts
   })
+  const skills = createDiskSkillStore({ dataDir: deps.dataDir, db, clock, ids })
   const agent = createAgentRuntime({
     db,
     dataDir: deps.dataDir,
@@ -143,6 +147,8 @@ export function createServices(deps: ServiceDeps): Services {
     clock,
     sandbox,
     artifacts,
+    ids,
+    skillStore: skills,
     baseVerifier: createServerBaseVerifier({ drafts })
   })
   const reverse = new PromptReverseService({
@@ -264,6 +270,7 @@ export function createServices(deps: ServiceDeps): Services {
     generations,
     forks,
     backups,
+    skills,
     agent,
     jobs,
     withEvents

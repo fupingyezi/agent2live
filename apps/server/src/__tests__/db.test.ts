@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -186,6 +186,74 @@ describe('database bootstrap', () => {
         { id: 'conn_root', base_url: 'https://ark.cn-beijing.volces.com/api/v3' },
         { id: 'conn_trailing', base_url: 'https://ark.cn-beijing.volces.com/api/v3' }
       ])
+    } finally {
+      db.close()
+    }
+  })
+})
+
+describe('agent skills schema', () => {
+  it('creates skill tables, status checks and the binding foreign key', () => {
+    const { db } = tempDb()
+    try {
+      expect(migrate(db, migrations).applied).toContain('0013_agent_skills')
+      const tables = db
+        .prepare(
+          `select name from sqlite_master
+           where type = 'table' and name in ('agent_skills', 'agent_skill_bindings')
+           order by name`
+        )
+        .all()
+      expect(tables).toEqual([{ name: 'agent_skill_bindings' }, { name: 'agent_skills' }])
+      expect(
+        db
+          .prepare(
+            "select name from sqlite_master where type = 'index' and name = 'agent_skill_bindings_run'"
+          )
+          .get()
+      ).toEqual({ name: 'agent_skill_bindings_run' })
+      const foreignKeys = db.prepare('pragma foreign_key_list(agent_skill_bindings)').all() as Array<{
+        table: string
+        from: string
+      }>
+      expect(foreignKeys).toContainEqual(expect.objectContaining({ table: 'agent_runs', from: 'run_id' }))
+      expect(() =>
+        db
+          .prepare(
+            `insert into agent_skill_bindings
+             (id, run_id, skill_id, skill_version, skill_hash, status, created_at)
+             values ('skbd_1', 'missing-run', 'layer-helper', '1.0.0', ?, 'active', 1)`
+          )
+          .run('a'.repeat(64))
+      ).toThrow(/foreign key/i)
+      expect(() =>
+        db
+          .prepare(
+            `insert into agent_skills (id, version, hash, manifest_json, status, created_at)
+             values ('layer-helper', '1.0.0', ?, '{}', 'approved', 1)`
+          )
+          .run('a'.repeat(64))
+      ).toThrow(/check constraint/i)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('applies 0013 on top of a database that stopped at 0012', () => {
+    const { db } = tempDb()
+    const dir = mkdtempSync(join(tmpdir(), 'agent2live-upgrade-migrations-'))
+    try {
+      const earlier = readdirSync(migrations).filter(
+        (name) => /^\d{4}_[a-z0-9_]+\.sql$/.test(name) && name < '0013'
+      )
+      for (const name of earlier) copyFileSync(join(migrations, name), join(dir, name))
+      const first = migrate(db, dir)
+      expect(first.applied.at(-1)).toBe('0012_agent_approval_proofs')
+      copyFileSync(join(migrations, '0013_agent_skills.sql'), join(dir, '0013_agent_skills.sql'))
+      expect(migrate(db, dir).applied).toEqual(['0013_agent_skills'])
+      expect(db.prepare("select name from sqlite_master where name = 'agent_skills'").get()).toEqual({
+        name: 'agent_skills'
+      })
     } finally {
       db.close()
     }

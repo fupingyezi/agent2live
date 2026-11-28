@@ -1075,8 +1075,34 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       assertSameRequest(winner, inputHash, request.provider)
       return winner
     }
+    await bindLoadedSkills(run, definition)
     scheduleLoop(run)
     return run
+  }
+
+  /**
+   * 绑定是加载结果的审计副本：只记录当次校验通过的 active Skill，拒绝项已由循环起始的
+   * skill.loaded 事件记录。加载或写入失败不阻断 run 创建，避免审计存储成为运行前提。
+   */
+  async function bindLoadedSkills(run: AgentRunRecord, definition: AgentDefinition): Promise<void> {
+    if ((definition.skills?.length ?? 0) === 0 || !deps.skillStore) return
+    try {
+      const loaded = await skillRuntimeOf().load(definition.skills ?? [])
+      for (const skill of loaded.skills) {
+        if (skill.status !== 'active') continue
+        await deps.runStore.recordSkillBinding({
+          id: deps.ids.next('skillBinding'),
+          runId: run.id,
+          skillId: skill.id,
+          skillVersion: skill.version,
+          skillHash: skill.hash,
+          status: 'active',
+          createdAt: deps.clock.now()
+        })
+      }
+    } catch {
+      // skill.loaded 仍是失败运行的权威审计；绑定缺口不能把已创建的 run 变成半初始化状态。
+    }
   }
 
   async function verifyResumeBase(run: AgentRunRecord): Promise<boolean> {

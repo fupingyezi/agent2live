@@ -8,6 +8,7 @@ import {
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
+  type AgentSkillBindingRecord,
   type ApprovalProofRecord,
   type ArtifactStore,
   type ContextProjection,
@@ -76,6 +77,7 @@ function memoryStore() {
   const proofs: ApprovalProofRecord[] = []
   const invocations: ToolCallRecord[] = []
   const statusAdvances: ToolCallRecord['status'][] = []
+  const skillBindings: AgentSkillBindingRecord[] = []
   const store: AgentRunStore = {
     async createRun(record: NewAgentRunRecord) {
       runs.set(record.id, {
@@ -193,9 +195,15 @@ function memoryStore() {
     async appendChildResult() {},
     async listChildResults() {
       return []
+    },
+    async recordSkillBinding(record) {
+      skillBindings.push(record)
+    },
+    async listSkillBindings(runId) {
+      return skillBindings.filter((record) => record.runId === runId)
     }
   }
-  return { store, runs, events, approvals, proofs, invocations, statusAdvances }
+  return { store, runs, events, approvals, proofs, invocations, statusAdvances, skillBindings }
 }
 
 function memoryArtifacts() {

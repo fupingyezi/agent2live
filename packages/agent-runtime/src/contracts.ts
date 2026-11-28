@@ -1,4 +1,4 @@
-import type { AgentOutput, AgentRunStatus, CreateAgentRunRequest } from '@agent2live/contracts'
+import type { AgentOutput, AgentRunStatus, CreateAgentRunRequest, SkillStatus } from '@agent2live/contracts'
 import type { z } from 'zod'
 import type { LoadedSkill, SkillRef, SkillRejectionReason } from './skills/types'
 import type { ToolApproval, ToolSideEffect } from './tools/definition'
@@ -387,6 +387,7 @@ export interface IdGenerator {
       | 'agentApprovalProof'
       | 'agentSandboxRun'
       | 'agentChildResult'
+      | 'skillBinding'
   ): string
 }
 
@@ -636,6 +637,20 @@ export interface AgentChildResultRecord {
   createdAt: number
 }
 
+/**
+ * 一次运行实际加载的 Skill 快照。hash 由加载器按清单与声明文件计算，
+ * 绑定行随 run 创建写入，后续内容变更只能体现为新版本或重审状态。
+ */
+export interface AgentSkillBindingRecord {
+  id: string
+  runId: string
+  skillId: string
+  skillVersion: string
+  skillHash: string
+  status: SkillStatus
+  createdAt: number
+}
+
 export interface AgentRunStore {
   createRun(record: NewAgentRunRecord): Promise<AgentRunRecord>
   getRun(id: string): Promise<AgentRunRecord | null>
@@ -684,4 +699,8 @@ export interface AgentRunStore {
   appendChildResult(record: AgentChildResultRecord): Promise<void>
   /** 按创建顺序列出某个编排 run 收到的全部子结果。 */
   listChildResults(workflowRunId: string): Promise<AgentChildResultRecord[]>
+  /** 记录 run 启动时实际加载的 Skill 版本；内容 hash 来自加载器，不在此重新计算。 */
+  recordSkillBinding(record: AgentSkillBindingRecord): Promise<void>
+  /** 按创建顺序列出 run 的 Skill 绑定；同一时刻写入的行由 id 兜底排序。 */
+  listSkillBindings(runId: string): Promise<AgentSkillBindingRecord[]>
 }

@@ -11,7 +11,11 @@ export interface SkillFile {
   bytes: Uint8Array | null
 }
 
-/** Skill 的来源适配器：清单与文件必须来自同一版本快照，缺失版本返回 null。 */
+/**
+ * Skill 的来源适配器：清单与文件必须来自同一版本快照，缺失版本返回 null。
+ * 适配器负责文件系统语义：根路径规范化、符号链接与特殊文件拒绝、条目数与字节上限，
+ * 以及按扩展名决定文本（严格 UTF-8）还是二进制。加载器只消费已归一化的相对路径。
+ */
 export interface SkillStore {
   readManifest(ref: SkillRef): Promise<{ manifest: unknown; files: SkillFile[] } | null>
   listVersions(id: string): Promise<string[]>
