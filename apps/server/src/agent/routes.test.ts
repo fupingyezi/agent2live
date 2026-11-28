@@ -608,6 +608,25 @@ describe('agent approval routes', () => {
     expect(problem.error.code).toBe('AGENT_APPROVAL_NOT_FOUND')
   })
 
+  it('reports an expired approval as a conflict and mints no proof', async () => {
+    const { base, store, db } = await startApp()
+    const { approvalId } = await seedApproval(store)
+    await store.expireApproval(approvalId)
+    const response = await fetch(`${base}/api/v1/agent-approvals/${approvalId}/decide`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({ decision: 'approved' })
+    })
+    expect(response.status).toBe(409)
+    const problem = (await response.json()) as { error: { code: string } }
+    expect(problem.error.code).toBe('AGENT_APPROVAL_EXPIRED')
+    expect(await store.getApproval(approvalId)).toMatchObject({ status: 'expired' })
+    const proofs = db
+      .prepare('select count(*) as count from agent_approval_proofs where approval_id = ?')
+      .get(approvalId) as { count: number }
+    expect(proofs.count).toBe(0)
+  })
+
   it('fails a proof-required approval that has no stored bindings', async () => {
     const { base, store } = await startApp()
     const { approvalId } = await seedApproval(store, { stateHash: null, contentHash: null })

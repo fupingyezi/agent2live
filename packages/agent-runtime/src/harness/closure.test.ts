@@ -134,6 +134,16 @@ function memoryStore() {
     async getApproval(id) {
       return approvals.find((record) => record.id === id) ?? null
     },
+    async resolveApprovalWithProof(id, decision, proof) {
+      const target = approvals.find((record) => record.id === id)
+      if (!target || target.status !== 'pending') {
+        return { kind: 'not_pending', status: target?.status ?? null }
+      }
+      target.status = decision
+      target.resolvedAt = 1000
+      if (decision === 'approved' && proof) proofs.push(proof)
+      return { kind: 'resolved' }
+    },
     async resolveApproval(id, decision) {
       const target = approvals.find((record) => record.id === id)
       if (!target) return

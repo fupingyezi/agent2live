@@ -113,15 +113,14 @@ export function createApprovalService(input: {
   }
 
   /** proof 绑定审批行落库的 hash；缺任何一项都说明审批没有可验证的绑定。 */
-  async function mintProof(approval: PendingApproval): Promise<string> {
+  function buildProof(approval: PendingApproval): ApprovalProofRecord {
     const { stateHash, contentHash, toolCallId } = approval
     if (toolCallId.length === 0 || stateHash === null || contentHash === null) {
       throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_INVALID', { approvalId: approval.id })
     }
-    const proofId = input.ids.next('agentApprovalProof')
     const now = input.clock.now()
-    const proof: ApprovalProofRecord = {
-      id: proofId,
+    return {
+      id: input.ids.next('agentApprovalProof'),
       approvalId: approval.id,
       toolCallId,
       stateHash,
@@ -131,8 +130,6 @@ export function createApprovalService(input: {
       expiresAt: now + proofTtlMs,
       consumedAt: null
     }
-    await input.store.createApprovalProof(proof)
-    return proofId
   }
 
   async function request(requestInput: ApprovalRequestInput): Promise<ApprovalDecisionResult> {
@@ -160,15 +157,36 @@ export function createApprovalService(input: {
       waiting.cancel()
       throw error
     }
-    if (requestInput.onPending) await requestInput.onPending(approvalId)
+    if (requestInput.onPending) {
+      try {
+        await requestInput.onPending(approvalId)
+      } catch (error) {
+        // 宿主未能进入等待态时不能留下永久 pending 行；清理用条件更新，
+        // 已由并发决定接收的行保持原结果，清理失败也不能掩盖原始错误。
+        waiting.cancel()
+        try {
+          await input.store.resolveApprovalWithProof(approvalId, 'denied', null)
+        } catch {
+          // 行已被并发决定或存储不可用；原错误优先向上抛出。
+        }
+        throw error
+      }
+    }
     const outcome = await waiting.promise
     if (outcome.aborted) {
-      // 中断按拒绝收敛，避免重启后残留可被再次决策的 pending 行。
-      await input.store.resolveApproval(approvalId, 'denied')
+      // 中断按拒绝收敛，但只动 pending 行：并发决定已经落定时保持原结果，
+      // 调用方仍按取消处理，避免中断后的 run 继续执行。
+      await input.store.resolveApprovalWithProof(approvalId, 'denied', null)
       throw new AgentRuntimeError('AGENT_RUN_CANCELLED', { runId: requestInput.runId })
     }
     if (outcome.timedOut) await input.store.expireApproval(approvalId)
     return { decision: outcome.decision, proofId: outcome.proofId }
+  }
+
+  /** 非 pending 行不返回证明：过期映射为专用错误码，其余已决状态按不存在处理。 */
+  function notPendingError(approvalId: string, status: PendingApproval['status'] | null): AgentRuntimeError {
+    if (status === 'expired') return new AgentRuntimeError('AGENT_APPROVAL_EXPIRED', { approvalId })
+    return new AgentRuntimeError('AGENT_APPROVAL_NOT_FOUND', { approvalId })
   }
 
   async function decide(
@@ -181,18 +199,14 @@ export function createApprovalService(input: {
     deciding.add(approvalId)
     try {
       const approval = await input.store.getApproval(approvalId)
-      if (!approval || approval.status !== 'pending') {
-        throw new AgentRuntimeError('AGENT_APPROVAL_NOT_FOUND', { approvalId })
-      }
-      if (decision === 'denied') {
-        await input.store.resolveApproval(approvalId, 'denied')
-        waiters.get(approvalId)?.({ decision: 'denied', proofId: null, timedOut: false, aborted: false })
-        return { proofId: null }
-      }
-      // 先铸 proof 再落审批结果：铸造失败时审批保持 pending，调用方收到明确错误。
-      const proofId = approval.requiresProof ? await mintProof(approval) : null
-      await input.store.resolveApproval(approvalId, 'approved')
-      waiters.get(approvalId)?.({ decision: 'approved', proofId, timedOut: false, aborted: false })
+      if (!approval) throw new AgentRuntimeError('AGENT_APPROVAL_NOT_FOUND', { approvalId })
+      if (approval.status !== 'pending') throw notPendingError(approvalId, approval.status)
+      // proof 行在事务前构造：绑定缺失时抛错且审批保持 pending，事务内只做写入。
+      const proof = decision === 'approved' && approval.requiresProof ? buildProof(approval) : null
+      const resolution = await input.store.resolveApprovalWithProof(approvalId, decision, proof)
+      if (resolution.kind === 'not_pending') throw notPendingError(approvalId, resolution.status)
+      const proofId = proof?.id ?? null
+      waiters.get(approvalId)?.({ decision, proofId, timedOut: false, aborted: false })
       return { proofId }
     } finally {
       deciding.delete(approvalId)

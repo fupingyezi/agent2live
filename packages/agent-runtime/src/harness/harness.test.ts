@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { hashCanonical, isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
+import { withApprovalLifecycle } from './approval-gate'
 import { createAgentHarness, createStoreApprovalGate, type AgentHarness, type HarnessDeps } from './harness'
 import {
   AgentRuntimeError,
@@ -15,6 +16,7 @@ import {
   type AgentRunRecord,
   type AgentRunStore,
   type AgentStreamItem,
+  type ApprovalProofBindings,
   type ApprovalProofRecord,
   type EventSink,
   type NewAgentRunRecord,
@@ -25,7 +27,7 @@ import {
 } from '../contracts'
 import { chainEventHash, type EnvelopeDraft } from '../events/emitter'
 import * as packageEntry from '../index'
-import type { ApprovalResult } from '../interaction/approval'
+import type { ApprovalGate, ApprovalResult } from '../interaction/approval'
 import { defineTool } from '../tools/definition'
 import { createToolRegistry } from '../tools/registry'
 
@@ -111,6 +113,16 @@ function memoryStore() {
     },
     async getApproval(id) {
       return approvals.find((record) => record.id === id) ?? null
+    },
+    async resolveApprovalWithProof(id, decision, proof) {
+      const target = approvals.find((record) => record.id === id)
+      if (!target || target.status !== 'pending') {
+        return { kind: 'not_pending', status: target?.status ?? null }
+      }
+      target.status = decision
+      target.resolvedAt = 1000
+      if (decision === 'approved' && proof) proofs.push(proof)
+      return { kind: 'resolved' }
     },
     async resolveApproval(id, decision) {
       const target = approvals.find((record) => record.id === id)
@@ -921,27 +933,11 @@ describe('runtime interaction', () => {
   })
 
   it('records approvals and resumes the run after a decision', async () => {
-    const { store, runs } = memoryStore()
-    const approvals: PendingApproval[] = []
-    const recordingStore: AgentRunStore = {
-      ...store,
-      async createApproval(record) {
-        approvals.push(record)
-      },
-      async getApproval(id) {
-        return approvals.find((record) => record.id === id) ?? null
-      },
-      async resolveApproval(id, decision) {
-        const target = approvals.find((record) => record.id === id)
-        if (!target) return
-        target.status = decision
-        target.resolvedAt = 1000
-      }
-    }
+    const { store, runs, approvals } = memoryStore()
     const run = runRecord({ id: 'arun_approval' })
     runs.set(run.id, run)
     const storeApproval = createStoreApprovalGate({
-      runStore: recordingStore,
+      runStore: store,
       ids: { next: () => 'aapr_1' },
       clock: { now: () => 1000 },
       transition: async (runId, next) => {
@@ -984,6 +980,29 @@ describe('runtime interaction', () => {
     await expect(storeApproval.decide('missing', 'approved')).rejects.toMatchObject({
       code: 'AGENT_APPROVAL_NOT_FOUND'
     })
+  })
+
+  it('forwards proof consumption through the approval lifecycle wrapper', async () => {
+    const consumed: Array<{ proofId: string; bindings: ApprovalProofBindings }> = []
+    const gate: ApprovalGate = {
+      async request() {
+        return { decision: 'approved', proofId: 'aprf_1' }
+      },
+      async consumeProof(proofId, bindings) {
+        consumed.push({ proofId, bindings })
+      }
+    }
+    const wrapped = withApprovalLifecycle(gate, {
+      enter: async () => undefined,
+      leave: async () => undefined
+    })
+    const bindings = {
+      toolCallId: 'c1',
+      stateHash: 'a'.repeat(64),
+      contentHash: 'b'.repeat(64)
+    }
+    await wrapped.consumeProof!('aprf_1', bindings)
+    expect(consumed).toEqual([{ proofId: 'aprf_1', bindings }])
   })
 
   it('suspends for approval and executes after approval', async () => {

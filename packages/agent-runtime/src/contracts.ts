@@ -529,6 +529,14 @@ export interface ApprovalProofBindings {
   contentHash: string
 }
 
+/**
+ * 审批落定结果：条件更新只接受 pending 行，非 pending 时带回当前状态，
+ * 调用方据此区分“已处理”与“已过期”，缺失行返回 null 状态。
+ */
+export type ApprovalResolution =
+  | { kind: 'resolved' }
+  | { kind: 'not_pending'; status: PendingApproval['status'] | null }
+
 export interface AgentRunStore {
   createRun(record: NewAgentRunRecord): Promise<AgentRunRecord>
   getRun(id: string): Promise<AgentRunRecord | null>
@@ -555,6 +563,15 @@ export interface AgentRunStore {
   recordDeniedToolCall(record: ToolCallRecord): Promise<void>
   createApproval(record: PendingApproval): Promise<void>
   getApproval(id: string): Promise<PendingApproval | null>
+  /**
+   * 单事务落定审批：仅在行仍为 pending 时写入决定，批准时同事务插入 proof。
+   * 已决或已过期的行不被覆盖，调用方按返回状态映射错误而不是重试覆盖。
+   */
+  resolveApprovalWithProof(
+    id: string,
+    decision: 'approved' | 'denied',
+    proof: ApprovalProofRecord | null
+  ): Promise<ApprovalResolution>
   resolveApproval(id: string, decision: 'approved' | 'denied' | 'expired'): Promise<void>
   expireApproval(id: string): Promise<void>
   findPendingApproval(runId: string): Promise<PendingApproval | null>

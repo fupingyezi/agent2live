@@ -18,6 +18,9 @@ function fakeStore() {
   const approvals = new Map<string, PendingApproval>()
   const proofs = new Map<string, ProofRow>()
   let seq = 0
+  // 事务钩子让测试能在预检之后、落定之前插入并发操作，复现真实存储的竞态窗口。
+  let beforeResolve: (() => Promise<void>) | null = null
+  let afterResolve: (() => void) | null = null
   const store = {
     async createApproval(record: PendingApproval) {
       approvals.set(record.id, record)
@@ -25,14 +28,26 @@ function fakeStore() {
     async getApproval(id: string) {
       return approvals.get(id) ?? null
     },
-    async resolveApproval(id: string, decision: 'approved' | 'denied') {
+    async resolveApprovalWithProof(id: string, decision: 'approved' | 'denied', proof: ProofRow | null) {
+      const hook = beforeResolve
+      beforeResolve = null
+      if (hook) await hook()
       const current = approvals.get(id)
-      if (!current) throw new Error('missing approval')
+      if (!current || current.status !== 'pending') {
+        return { kind: 'not_pending' as const, status: current?.status ?? null }
+      }
       approvals.set(id, { ...current, status: decision, resolvedAt: 1 })
+      if (decision === 'approved' && proof) proofs.set(proof.id, proof)
+      afterResolve?.()
+      return { kind: 'resolved' as const }
+    },
+    async resolveApproval(id: string, decision: 'approved' | 'denied') {
+      await store.resolveApprovalWithProof(id, decision, null)
     },
     async expireApproval(id: string) {
       const current = approvals.get(id)
       if (!current) throw new Error('missing approval')
+      if (current.status !== 'pending') return
       approvals.set(id, { ...current, status: 'expired', resolvedAt: 1 })
     },
     async createApprovalProof(record: ProofRow) {
@@ -67,7 +82,13 @@ function fakeStore() {
     store: store as unknown as AgentRunStore,
     proofs,
     approvalOf: (id: string) => approvals.get(id) ?? null,
-    nextId: () => `aprf_${++seq}`
+    nextId: () => `aprf_${++seq}`,
+    beforeResolve: (hook: () => Promise<void>) => {
+      beforeResolve = hook
+    },
+    afterResolve: (hook: () => void) => {
+      afterResolve = hook
+    }
   }
 }
 
@@ -171,6 +192,83 @@ describe('ApprovalService', () => {
     await expect(service.decide('aapr_3', 'approved')).rejects.toMatchObject({
       code: 'AGENT_APPROVAL_PROOF_INVALID'
     })
+  })
+
+  it('refuses to approve an approval that expired after the pending pre-check', async () => {
+    const { store, proofs, approvalOf, beforeResolve } = fakeStore()
+    const service = createApprovalService({
+      store,
+      clock: { now: () => 1000 },
+      ids: { next: () => 'aprf_race' }
+    })
+    await store.createApproval(approvalRecord())
+    beforeResolve(async () => {
+      await store.expireApproval('aapr_1')
+    })
+    await expect(service.decide('aapr_1', 'approved')).rejects.toMatchObject({
+      code: 'AGENT_APPROVAL_EXPIRED'
+    })
+    expect(approvalOf('aapr_1')?.status).toBe('expired')
+    expect(proofs.size).toBe(0)
+  })
+
+  it('does not overwrite an approval decided before the abort settles', async () => {
+    const { store, proofs, approvalOf, afterResolve } = fakeStore()
+    const service = createApprovalService({
+      store,
+      clock: { now: () => 1000 },
+      ids: { next: (kind) => (kind === 'agentApproval' ? 'aapr_1' : 'aprf_1') }
+    })
+    const controller = new AbortController()
+    const pending = service.request({
+      runId: 'arun_1',
+      toolCallRecordId: 'atin_1',
+      toolId: 't',
+      toolCallId: 'c1',
+      inputHash: 'a'.repeat(64),
+      stateHash: 'b'.repeat(64),
+      contentHash: 'c'.repeat(64),
+      requiresProof: true,
+      timeoutMs: 600_000,
+      signal: controller.signal
+    })
+    await vi.waitFor(async () => {
+      expect(await service.getApproval('aapr_1')).toMatchObject({ status: 'pending' })
+    })
+    // 决定在事务内落定后立刻中断：等待方先收到取消，但落定结果与 proof 都不能被回写覆盖。
+    afterResolve(() => controller.abort())
+    await expect(service.decide('aapr_1', 'approved')).resolves.toEqual({ proofId: 'aprf_1' })
+    await expect(pending).rejects.toMatchObject({ code: 'AGENT_RUN_CANCELLED' })
+    expect(approvalOf('aapr_1')?.status).toBe('approved')
+    expect(proofs.size).toBe(1)
+  })
+
+  it('denies the approval when the host cannot enter the waiting state', async () => {
+    const { store, proofs, approvalOf } = fakeStore()
+    const service = createApprovalService({
+      store,
+      clock: { now: () => 1000 },
+      ids: { next: () => 'aapr_1' }
+    })
+    await expect(
+      service.request({
+        runId: 'arun_1',
+        toolCallRecordId: 'atin_1',
+        toolId: 't',
+        toolCallId: 'c1',
+        inputHash: 'a'.repeat(64),
+        stateHash: 'b'.repeat(64),
+        contentHash: 'c'.repeat(64),
+        requiresProof: true,
+        timeoutMs: 600_000,
+        signal: new AbortController().signal,
+        onPending: async () => {
+          throw new Error('transition failed')
+        }
+      })
+    ).rejects.toThrow('transition failed')
+    expect(approvalOf('aapr_1')?.status).toBe('denied')
+    expect(proofs.size).toBe(0)
   })
 
   it('returns the minted proof to a waiting request', async () => {

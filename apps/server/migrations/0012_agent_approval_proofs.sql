@@ -17,3 +17,5 @@ create table if not exists agent_approval_proofs (
 );
 
 create index if not exists agent_approval_proofs_approval on agent_approval_proofs (approval_id, status);
+
+create unique index if not exists agent_approval_proofs_approval_once on agent_approval_proofs (approval_id);

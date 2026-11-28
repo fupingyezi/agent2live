@@ -15,6 +15,7 @@ import {
   type AgentStreamItem,
   type ApprovalProofBindings,
   type ApprovalProofRecord,
+  type ApprovalResolution,
   type Clock,
   type EventSink,
   type LiveAgentEvent,
@@ -556,12 +557,55 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     return row ? toApproval(row) : null
   }
 
-  async function resolveApproval(id: string, decision: 'approved' | 'denied' | 'expired'): Promise<void> {
-    db.prepare('update agent_approvals set status = ?, resolved_at = ? where id = ?').run(
-      decision,
-      clock.now(),
-      id
+  /** proof 行插入语句与审批落定共用：事务内失败会连同审批更新一起回滚。 */
+  function insertApprovalProof(record: ApprovalProofRecord): void {
+    db.prepare(
+      `insert into agent_approval_proofs
+       (id, approval_id, tool_call_id, state_hash, content_hash, status, created_at, expires_at, consumed_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      record.id,
+      record.approvalId,
+      record.toolCallId,
+      record.stateHash,
+      record.contentHash,
+      record.status,
+      record.createdAt,
+      record.expiresAt,
+      record.consumedAt
     )
+  }
+
+  /**
+   * 审批决定与 proof 铸造在同一事务：条件更新只命中 pending 行，
+   * 并发决定、超时过期与中断拒绝最多一方生效，批准行不会留下孤儿 proof。
+   */
+  async function resolveApprovalWithProof(
+    id: string,
+    decision: 'approved' | 'denied',
+    proof: ApprovalProofRecord | null
+  ): Promise<ApprovalResolution> {
+    const write = db.transaction((): ApprovalResolution => {
+      const changes = db
+        .prepare("update agent_approvals set status = ?, resolved_at = ? where id = ? and status = 'pending'")
+        .run(decision, clock.now(), id).changes
+      if (changes !== 1) {
+        const row = db.prepare('select status from agent_approvals where id = ?').get(id) as
+          | { status: PendingApproval['status'] }
+          | undefined
+        return { kind: 'not_pending', status: row?.status ?? null }
+      }
+      if (decision === 'approved' && proof !== null) insertApprovalProof(proof)
+      return { kind: 'resolved' }
+    })
+    return write()
+  }
+
+  /** 兼容入口保持 pending-only：已决行不会被再次覆盖。 */
+  async function resolveApproval(id: string, decision: 'approved' | 'denied' | 'expired'): Promise<void> {
+    db.prepare(
+      "update agent_approvals set status = ?, resolved_at = ? where id = ? and status = 'pending'"
+    ).run(decision, clock.now(), id)
   }
 
   async function expireApproval(id: string): Promise<void> {
@@ -583,21 +627,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
   }
 
   async function createApprovalProof(record: ApprovalProofRecord): Promise<void> {
-    db.prepare(
-      `insert into agent_approval_proofs
-       (id, approval_id, tool_call_id, state_hash, content_hash, status, created_at, expires_at, consumed_at)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      record.id,
-      record.approvalId,
-      record.toolCallId,
-      record.stateHash,
-      record.contentHash,
-      record.status,
-      record.createdAt,
-      record.expiresAt,
-      record.consumedAt
-    )
+    insertApprovalProof(record)
   }
 
   async function findApprovalProof(id: string): Promise<ApprovalProofRecord | null> {
@@ -675,6 +705,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     recordDeniedToolCall,
     createApproval,
     getApproval,
+    resolveApprovalWithProof,
     resolveApproval,
     expireApproval,
     findPendingApproval,

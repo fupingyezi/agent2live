@@ -327,28 +327,173 @@ describe('createAgentStore', () => {
     await store.resolveApproval('aapr_01A', 'approved')
     expect(await store.findPendingApproval('arun_01A')).toBeNull()
     expect((await store.getApproval('aapr_01A'))?.status).toBe('approved')
+    // 兼容入口也只命中 pending 行：已决审批不会被第二次写入覆盖。
+    await store.resolveApproval('aapr_01A', 'denied')
+    expect((await store.getApproval('aapr_01A'))?.status).toBe('approved')
   })
 
   it('expires a pending approval without touching a decided one', async () => {
     const store = setup()
     await store.createRun(runRecord)
-    const record = {
-      id: 'aapr_expire',
+    const record = (id: string, status: 'pending' | 'approved') => ({
+      id,
       runId: 'arun_01A',
       toolCallRecordId: 'atin_1',
       toolId: 't',
       toolCallId: 'c1',
-      status: 'pending' as const,
+      status,
       requiresProof: false,
       inputHash: 'a'.repeat(64),
       stateHash: 'b'.repeat(64),
       contentHash: 'c'.repeat(64),
       createdAt: 1,
+      resolvedAt: status === 'approved' ? 4000 : null
+    })
+    await store.createApproval(record('aapr_expire', 'pending'))
+    await store.createApproval(record('aapr_decided', 'approved'))
+    await store.expireApproval('aapr_expire')
+    await store.expireApproval('aapr_decided')
+    expect(await store.getApproval('aapr_expire')).toMatchObject({
+      status: 'expired',
+      resolvedAt: 5000
+    })
+    expect(await store.getApproval('aapr_decided')).toMatchObject({
+      status: 'approved',
+      resolvedAt: 4000
+    })
+  })
+
+  it('resolves a pending approval and mints its proof in one transaction', async () => {
+    const { store, db } = setupWithDatabase()
+    await store.createRun(runRecord)
+    await store.createApproval({
+      id: 'aapr_tx',
+      runId: runRecord.id,
+      toolCallRecordId: 'atin_1',
+      toolId: 't',
+      toolCallId: 'c1',
+      status: 'pending',
+      requiresProof: true,
+      inputHash: 'a'.repeat(64),
+      stateHash: 'b'.repeat(64),
+      contentHash: 'c'.repeat(64),
+      createdAt: 1,
       resolvedAt: null
+    })
+    const proof = {
+      id: 'aprf_tx',
+      approvalId: 'aapr_tx',
+      toolCallId: 'c1',
+      stateHash: 'b'.repeat(64),
+      contentHash: 'c'.repeat(64),
+      status: 'minted' as const,
+      createdAt: 2,
+      expiresAt: 6000,
+      consumedAt: null
     }
-    await store.createApproval(record)
-    await store.expireApproval(record.id)
-    expect(await store.getApproval(record.id)).toMatchObject({ status: 'expired', resolvedAt: 5000 })
+    await expect(store.resolveApprovalWithProof('aapr_tx', 'approved', proof)).resolves.toEqual({
+      kind: 'resolved'
+    })
+    expect(await store.getApproval('aapr_tx')).toMatchObject({
+      status: 'approved',
+      resolvedAt: 5000
+    })
+    expect(await store.findApprovalProof('aprf_tx')).toMatchObject({
+      approvalId: 'aapr_tx',
+      status: 'minted'
+    })
+
+    // 第二次决定不改变已决行，也不再铸造第二个 proof。
+    await expect(
+      store.resolveApprovalWithProof('aapr_tx', 'approved', { ...proof, id: 'aprf_tx_2' })
+    ).resolves.toEqual({ kind: 'not_pending', status: 'approved' })
+    const count = db
+      .prepare('select count(*) as count from agent_approval_proofs where approval_id = ?')
+      .get('aapr_tx') as { count: number }
+    expect(count.count).toBe(1)
+    // 唯一索引独立兜底：绕过条件更新直接插入同一审批的第二个 proof 会被拒绝。
+    await expect(store.createApprovalProof({ ...proof, id: 'aprf_tx_2' })).rejects.toThrow()
+  })
+
+  it('rolls back the approval update when the proof insert violates the unique index', async () => {
+    const { store, db } = setupWithDatabase()
+    await store.createRun(runRecord)
+    await store.createApproval({
+      id: 'aapr_rollback',
+      runId: runRecord.id,
+      toolCallRecordId: 'atin_1',
+      toolId: 't',
+      toolCallId: 'c1',
+      status: 'pending',
+      requiresProof: true,
+      inputHash: 'a'.repeat(64),
+      stateHash: 'b'.repeat(64),
+      contentHash: 'c'.repeat(64),
+      createdAt: 1,
+      resolvedAt: null
+    })
+    const proof = {
+      approvalId: 'aapr_rollback',
+      toolCallId: 'c1',
+      stateHash: 'b'.repeat(64),
+      contentHash: 'c'.repeat(64),
+      status: 'minted' as const,
+      createdAt: 2,
+      expiresAt: 6000,
+      consumedAt: null
+    }
+    await store.createApprovalProof({ ...proof, id: 'aprf_existing' })
+    await expect(
+      store.resolveApprovalWithProof('aapr_rollback', 'approved', { ...proof, id: 'aprf_second' })
+    ).rejects.toThrow()
+    // 同一事务内的审批更新随 proof 插入失败一起回滚，不会留下已批准但无证明的行。
+    expect(await store.getApproval('aapr_rollback')).toMatchObject({ status: 'pending' })
+    const count = db
+      .prepare('select count(*) as count from agent_approval_proofs where approval_id = ?')
+      .get('aapr_rollback') as { count: number }
+    expect(count.count).toBe(1)
+  })
+
+  it('refuses to approve an expired approval and mints no proof', async () => {
+    const { store, db } = setupWithDatabase()
+    await store.createRun(runRecord)
+    await store.createApproval({
+      id: 'aapr_late',
+      runId: runRecord.id,
+      toolCallRecordId: 'atin_1',
+      toolId: 't',
+      toolCallId: 'c1',
+      status: 'pending',
+      requiresProof: true,
+      inputHash: 'a'.repeat(64),
+      stateHash: 'b'.repeat(64),
+      contentHash: 'c'.repeat(64),
+      createdAt: 1,
+      resolvedAt: null
+    })
+    await store.expireApproval('aapr_late')
+    await expect(
+      store.resolveApprovalWithProof('aapr_late', 'approved', {
+        id: 'aprf_late',
+        approvalId: 'aapr_late',
+        toolCallId: 'c1',
+        stateHash: 'b'.repeat(64),
+        contentHash: 'c'.repeat(64),
+        status: 'minted',
+        createdAt: 2,
+        expiresAt: 6000,
+        consumedAt: null
+      })
+    ).resolves.toEqual({ kind: 'not_pending', status: 'expired' })
+    expect(await store.getApproval('aapr_late')).toMatchObject({ status: 'expired' })
+    const count = db.prepare('select count(*) as count from agent_approval_proofs').get() as {
+      count: number
+    }
+    expect(count.count).toBe(0)
+    await expect(store.resolveApprovalWithProof('missing', 'denied', null)).resolves.toEqual({
+      kind: 'not_pending',
+      status: null
+    })
   })
 
   it('mints and consumes a proof once', async () => {
