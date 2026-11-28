@@ -66,7 +66,14 @@ export type AgentChunkBody =
       toolCalls: ProviderToolCall[]
       requestHash: string
       toolSchemaHash: string
-      request: { connectionId: string; modelId: string; maxTokens: number; responseFormat: 'json' | null }
+      request: {
+        connectionId: string
+        modelId: string
+        maxTokens: number
+        responseFormat: 'json' | null
+        systemHash: string
+        contextHash: string
+      }
     }
   | { kind: 'proposal'; proposalSchema: string; proposalHash: string; payload: unknown }
   | {

@@ -4,8 +4,10 @@ import { hashCanonical, type AgentRunStatus } from '@agent2live/contracts'
 import { createAgentHarness, createStoreApprovalGate, type AgentHarness, type HarnessDeps } from './harness'
 import {
   canTransition,
+  serializableMessages,
   type AgentDefinition,
   type AgentEventBus,
+  type AgentImagePart,
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
@@ -1255,7 +1257,32 @@ describe('run streaming and resume verification', () => {
 })
 
 describe('resume message history', () => {
-  function historyEvents(imageHash: string, mimeType = 'image/png') {
+  function historyEvents(
+    imageHash: string,
+    mimeType: AgentImagePart['mimeType'] = 'image/png',
+    systemHash = hashCanonical('sys')
+  ) {
+    const contextHash = 'a'.repeat(64)
+    const toolSchemaHash = hashCanonical([])
+    const request = {
+      connectionId: 'conn_1',
+      modelId: 'm',
+      maxTokens: 100,
+      responseFormat: 'json' as const,
+      systemHash,
+      contextHash
+    }
+    const requestHash = hashCanonical({
+      ...request,
+      messages: serializableMessages([
+        {
+          role: 'user',
+          text: 'hi',
+          images: [{ assetId: 'ast_1', mimeType, hash: imageHash, data: Buffer.alloc(0) }]
+        }
+      ]),
+      toolSchemaHash
+    })
     return [
       {
         seq: 1,
@@ -1267,7 +1294,7 @@ describe('resume message history', () => {
             images: [{ assetId: 'ast_1', mimeType, hash: imageHash }]
           },
           source: 'input',
-          contextHash: 'a'.repeat(64)
+          contextHash
         }
       },
       {
@@ -1277,9 +1304,9 @@ describe('resume message history', () => {
           kind: 'assistant.message',
           text: 'call',
           toolCalls: [{ id: 'c1', name: 't', argumentsJson: '{}' }],
-          requestHash: 'b'.repeat(64),
-          toolSchemaHash: 'c'.repeat(64),
-          request: { connectionId: 'conn_1', modelId: 'm', maxTokens: 100, responseFormat: 'json' }
+          requestHash,
+          toolSchemaHash,
+          request
         }
       },
       {
@@ -1294,9 +1321,10 @@ describe('resume message history', () => {
     store: AgentRunStore,
     runId: string,
     imageHash: string,
-    mimeType = 'image/png'
+    mimeType: AgentImagePart['mimeType'] = 'image/png',
+    systemHash = hashCanonical('sys')
   ): Promise<void> {
-    for (const event of historyEvents(imageHash, mimeType)) {
+    for (const event of historyEvents(imageHash, mimeType, systemHash)) {
       await store.appendEvent({
         schemaVersion: 'agent-chunk/1',
         eventId: `evt_${event.seq}`,
@@ -1389,5 +1417,61 @@ describe('resume message history', () => {
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('failed')
     expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
+  })
+
+  it('fails resume when the definition system policy changed', async () => {
+    const calls: ProviderChatInput[] = []
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const mutableDefinition: AgentDefinition = { ...definition, id: 'test.mutable' }
+    const { harness, runs, store } = harnessWith({
+      definitions: [mutableDefinition],
+      providerGateways: gateway
+    })
+    const run = runRecord({
+      id: 'arun_resume_system_changed',
+      status: 'running',
+      definitionId: mutableDefinition.id,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    await appendHistory(store, run.id, hashCanonical('ast_1'))
+    mutableDefinition.systemPolicy = 'changed'
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('blocks resume when a durable event no longer matches the recorded request', async () => {
+    const calls: ProviderChatInput[] = []
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, runs, store, events } = harnessWith({ providerGateways: gateway })
+    const run = runRecord({
+      id: 'arun_resume_tampered',
+      status: 'running',
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    await appendHistory(store, run.id, hashCanonical('ast_1'))
+    const userEvent = (events.get(run.id) ?? []).find((event) => event.kind === 'user.message')
+    ;(userEvent?.payload as { message: { text: string } }).message.text = 'tampered'
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
+    expect(calls).toHaveLength(0)
   })
 })

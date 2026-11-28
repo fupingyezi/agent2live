@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { hashCanonical } from '@agent2live/contracts'
 import { serializableMessages, type PersistedAgentEvent } from '../contracts'
-import { rebuildHistory, verifyReplay } from './rebuild'
+import { rebuildHistory, verifyReplay, verifySystemHash } from './rebuild'
 
 function replayError(run: () => unknown): unknown {
   try {
@@ -89,12 +89,68 @@ describe('rebuildHistory', () => {
       )
     ).toMatchObject({ code: 'AGENT_REPLAY_INVALID' })
   })
+
+  function openToolCallEvents(): Array<{ seq: number; kind: string; payload: unknown }> {
+    return [
+      {
+        seq: 1,
+        kind: 'user.message',
+        payload: {
+          kind: 'user.message',
+          message: { text: 'hi', images: [] },
+          source: 'input',
+          contextHash: 'a'.repeat(64)
+        }
+      },
+      {
+        seq: 2,
+        kind: 'assistant.message',
+        payload: {
+          kind: 'assistant.message',
+          text: 'call',
+          toolCalls: [{ id: 'c1', name: 't', argumentsJson: '{}' }]
+        }
+      }
+    ]
+  }
+
+  it('rejects a stream that ends with an open tool call', () => {
+    expect(replayError(() => rebuildHistory(openToolCallEvents() as never))).toMatchObject({
+      code: 'AGENT_REPLAY_INVALID'
+    })
+  })
+
+  it('rejects a user message that arrives before outstanding tool results', () => {
+    const events = [
+      ...openToolCallEvents(),
+      {
+        seq: 3,
+        kind: 'user.message',
+        payload: {
+          kind: 'user.message',
+          message: { text: 'next', images: [] },
+          source: 'input',
+          contextHash: 'b'.repeat(64)
+        }
+      }
+    ] as never
+    expect(replayError(() => rebuildHistory(events))).toMatchObject({
+      code: 'AGENT_REPLAY_INVALID'
+    })
+  })
 })
 
 describe('verifyReplay', () => {
-  const request = { connectionId: 'conn_1', modelId: 'm', maxTokens: 100, responseFormat: 'json' as const }
+  const request = {
+    connectionId: 'conn_1',
+    modelId: 'm',
+    maxTokens: 100,
+    responseFormat: 'json' as const,
+    systemHash: hashCanonical('sys'),
+    contextHash: 'a'.repeat(64)
+  }
 
-  function eventsWith(requestHash: string, userText = 'hi'): never {
+  function eventsWith(requestHash: string, userText = 'hi', contextHash = 'a'.repeat(64)): never {
     return [
       {
         seq: 1,
@@ -103,7 +159,7 @@ describe('verifyReplay', () => {
           kind: 'user.message',
           message: { text: userText, images: [] },
           source: 'input',
-          contextHash: 'a'.repeat(64)
+          contextHash
         }
       },
       {
@@ -151,7 +207,14 @@ describe('verifyReplay', () => {
           toolCalls: [],
           requestHash: 'b'.repeat(64),
           toolSchemaHash: 'c'.repeat(64),
-          request: { connectionId: 'conn_1', modelId: 'm', maxTokens: 100, responseFormat: 'json' }
+          request: {
+            connectionId: 'conn_1',
+            modelId: 'm',
+            maxTokens: 100,
+            responseFormat: 'json',
+            systemHash: hashCanonical('sys'),
+            contextHash: 'a'.repeat(64)
+          }
         }
       }
     ] as never
@@ -172,5 +235,58 @@ describe('verifyReplay', () => {
       toolSchemaHash: hashCanonical([])
     })
     expect(verifyReplay(eventsWith(requestHash, 'tampered'))).toEqual({ ok: false, seq: 2 })
+  })
+
+  it('detects a user context hash that does not match the request commitment', () => {
+    const requestHash = hashCanonical({
+      ...request,
+      messages: serializableMessages([{ role: 'user', text: 'hi' }]),
+      toolSchemaHash: hashCanonical([])
+    })
+    expect(verifyReplay(eventsWith(requestHash, 'hi', 'b'.repeat(64)))).toEqual({ ok: false, seq: 2 })
+  })
+
+  it('accepts tool workflow streams without conversation events', () => {
+    const events = [
+      { seq: 1, kind: 'tool.call.requested', payload: { call: { id: 'wf_1' } } },
+      { seq: 2, kind: 'tool.result', payload: { callId: 'wf_1', result: { ok: true } } },
+      { seq: 3, kind: 'proposal', payload: { proposalHash: 'd'.repeat(64) } }
+    ] as never
+    expect(verifyReplay(events)).toEqual({ ok: true })
+  })
+})
+
+describe('verifySystemHash', () => {
+  function assistantEvent(systemHash: string): never {
+    return [
+      {
+        seq: 1,
+        kind: 'assistant.message',
+        payload: {
+          kind: 'assistant.message',
+          text: 'ok',
+          toolCalls: [],
+          requestHash: 'b'.repeat(64),
+          toolSchemaHash: 'c'.repeat(64),
+          request: {
+            connectionId: 'conn_1',
+            modelId: 'm',
+            maxTokens: 100,
+            responseFormat: 'json',
+            systemHash,
+            contextHash: 'a'.repeat(64)
+          }
+        }
+      }
+    ] as never
+  }
+
+  it('accepts the recorded system policy and rejects a changed one', () => {
+    expect(verifySystemHash(assistantEvent(hashCanonical('sys')), 'sys')).toBe(true)
+    expect(verifySystemHash(assistantEvent(hashCanonical('旧策略')), 'sys')).toBe(false)
+  })
+
+  it('accepts streams without assistant requests', () => {
+    expect(verifySystemHash([] as never, 'sys')).toBe(true)
   })
 })

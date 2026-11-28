@@ -8,6 +8,7 @@ import {
   type ProviderToolCall
 } from '../contracts'
 
+// 媒体类型白名单与 AgentImagePart 的联合类型重复；联合类型在运行时不可枚举，校验集中在此。
 const IMAGE_MIME_TYPES: readonly AgentImagePart['mimeType'][] = ['image/png', 'image/jpeg', 'image/webp']
 
 interface ReplayRequest {
@@ -15,12 +16,16 @@ interface ReplayRequest {
   modelId: string
   maxTokens: number
   responseFormat: 'json' | null
+  systemHash: string
+  contextHash: string
 }
 
 interface ReplayState {
   messages: AgentMessage[]
   /** 最近一条 assistant 消息尚未收到结果的调用；结果只能消费这里的 callId。 */
   outstandingCalls: Set<string>
+  /** 最近一条 user 消息的投影 hash；下一条 assistant 请求必须引用同一份上下文。 */
+  lastUserContextHash: string | null
 }
 
 function fail(reason: string, seq: number, details: Record<string, unknown> = {}): never {
@@ -70,14 +75,18 @@ function imagePartsOf(value: unknown, seq: number): AgentImagePart[] {
   })
 }
 
-function userMessageOf(payload: unknown, seq: number): AgentMessage {
+function userMessageOf(payload: unknown, seq: number): { message: AgentMessage; contextHash: string } {
   const body = recordOf(payload)
   if (!body) fail('MESSAGE_INVALID', seq, { kind: 'user.message' })
   const message = recordOf(body.message)
   if (!message) fail('MESSAGE_INVALID', seq, { kind: 'user.message' })
+  const contextHash = stringOf(body, 'contextHash', seq)
   const text = stringOf(message, 'text', seq)
   const images = imagePartsOf(message.images, seq)
-  return images.length > 0 ? { role: 'user', text, images } : { role: 'user', text }
+  return {
+    message: images.length > 0 ? { role: 'user', text, images } : { role: 'user', text },
+    contextHash
+  }
 }
 
 function toolCallsOf(value: unknown, seq: number): ProviderToolCall[] {
@@ -107,6 +116,10 @@ function assistantOf(
   }
 }
 
+/**
+ * 工具结果按原样 JSON.stringify；键序依赖事件存储的 JSON 往返保持稳定。引入规范化结果编码前，
+ * 重放与实时写入必须使用同一条序列化路径。
+ */
 function serializeResult(value: unknown, seq: number, callId: string): string {
   try {
     const text = JSON.stringify(value)
@@ -128,6 +141,12 @@ function toolResultOf(payload: unknown, seq: number, state: ReplayState): AgentM
   return { role: 'tool', toolCallId: callId, text }
 }
 
+/** 一条新的 user/assistant 消息意味着上一批工具调用已经结束；仍有未回填结果说明事件流被裁剪。 */
+function assertNoOutstandingCalls(state: ReplayState, seq: number): void {
+  if (state.outstandingCalls.size === 0) return
+  fail('TOOL_RESULTS_MISSING', seq, { calls: [...state.outstandingCalls] })
+}
+
 function readRequest(value: unknown, seq: number): ReplayRequest {
   const body = recordOf(value)
   if (!body) fail('REQUEST_INVALID', seq)
@@ -143,16 +162,22 @@ function readRequest(value: unknown, seq: number): ReplayRequest {
     connectionId: stringOf(body, 'connectionId', seq),
     modelId: stringOf(body, 'modelId', seq),
     maxTokens,
-    responseFormat
+    responseFormat,
+    systemHash: stringOf(body, 'systemHash', seq),
+    contextHash: stringOf(body, 'contextHash', seq)
   }
 }
 
 function appendEvent(state: ReplayState, event: PersistedAgentEvent): void {
   if (event.kind === 'user.message') {
-    state.messages.push(userMessageOf(event.payload, event.seq))
+    assertNoOutstandingCalls(state, event.seq)
+    const user = userMessageOf(event.payload, event.seq)
+    state.messages.push(user.message)
+    state.lastUserContextHash = user.contextHash
     return
   }
   if (event.kind === 'assistant.message') {
+    assertNoOutstandingCalls(state, event.seq)
     const assistant = assistantOf(event.payload, event.seq)
     state.messages.push(assistant.message)
     state.outstandingCalls = new Set(assistant.toolCalls.map((call) => call.id))
@@ -165,26 +190,40 @@ function appendEvent(state: ReplayState, event: PersistedAgentEvent): void {
 
 /** 模型可见历史只由三类消息事件构成；审计与控制事件不参与重建。 */
 export function rebuildHistory(events: PersistedAgentEvent[]): AgentMessage[] {
-  const state: ReplayState = { messages: [], outstandingCalls: new Set() }
-  for (const event of orderedEvents(events)) appendEvent(state, event)
+  const state: ReplayState = { messages: [], outstandingCalls: new Set(), lastUserContextHash: null }
+  const ordered = orderedEvents(events)
+  for (const event of ordered) appendEvent(state, event)
+  if (state.outstandingCalls.size > 0) {
+    fail('TOOL_RESULTS_MISSING', ordered.at(-1)?.seq ?? 0, { calls: [...state.outstandingCalls] })
+  }
   return state.messages
 }
 
 /**
- * 每次请求的 hash 覆盖非 system 消息、请求参数与工具 schema hash；system 提示词不进入事件流，
- * 无法从持久记录重建，因此也不在比对范围内。返回第一条 hash 不符的 assistant 事件 seq。
+ * 每次请求的 hash 覆盖非 system 消息、请求参数（含 system 与投影承诺）与工具 schema hash；
+ * system 提示词本身不进入事件流，恢复时由 `verifySystemHash` 用当前定义复算比对。返回第一条
+ * hash 不符的 assistant 事件 seq。没有任何对话事件的事件流（tool_workflow）没有可重放的请求。
  */
 export function verifyReplay(events: PersistedAgentEvent[]): { ok: true } | { ok: false; seq: number } {
-  const state: ReplayState = { messages: [], outstandingCalls: new Set() }
+  const carriesConversation = events.some(
+    (event) => event.kind === 'user.message' || event.kind === 'assistant.message'
+  )
+  if (!carriesConversation) return { ok: true }
+  const state: ReplayState = { messages: [], outstandingCalls: new Set(), lastUserContextHash: null }
   for (const event of orderedEvents(events)) {
     if (event.kind !== 'assistant.message') {
       appendEvent(state, event)
       continue
     }
+    assertNoOutstandingCalls(state, event.seq)
     const body = recordOf(event.payload)
     if (!body) fail('MESSAGE_INVALID', event.seq, { kind: 'assistant.message' })
     const assistant = assistantOf(event.payload, event.seq)
     const request = readRequest(body.request, event.seq)
+    // 投影承诺必须与紧邻的 user 事件一致：两者是同一份装配结果的两种持久记录。
+    if (state.lastUserContextHash === null || request.contextHash !== state.lastUserContextHash) {
+      return { ok: false, seq: event.seq }
+    }
     const requestHash = stringOf(body, 'requestHash', event.seq)
     const toolSchemaHash = stringOf(body, 'toolSchemaHash', event.seq)
     const recomputed = hashCanonical({
@@ -197,4 +236,18 @@ export function verifyReplay(events: PersistedAgentEvent[]): { ok: true } | { ok
     state.outstandingCalls = new Set(assistant.toolCalls.map((call) => call.id))
   }
   return { ok: true }
+}
+
+/** 恢复前用当前定义的系统提示词复算 hash，与最后一条 assistant 请求记录比对；没有记录视为通过。 */
+export function verifySystemHash(events: PersistedAgentEvent[], systemPolicy: string): boolean {
+  let recorded: string | null = null
+  for (const event of events) {
+    if (event.kind !== 'assistant.message') continue
+    const body = recordOf(event.payload)
+    if (!body) fail('MESSAGE_INVALID', event.seq, { kind: 'assistant.message' })
+    const request = recordOf(body.request)
+    if (!request) fail('REQUEST_INVALID', event.seq)
+    recorded = stringOf(request, 'systemHash', event.seq)
+  }
+  return recorded === null || recorded === hashCanonical(systemPolicy)
 }

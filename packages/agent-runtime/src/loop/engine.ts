@@ -439,11 +439,14 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     const toolSpecs = input.registry.listFor(input.definition.allowedTools).map(toolSpecOf)
     const toolSchemaHash = hashCanonical(toolSpecs)
     const ordered = chronologicalMessages(assembled.messages)
+    // 系统提示词与投影 hash 一并进入请求描述：事件流不持久化 system，恢复时只能靠承诺重验。
     const request = {
       connectionId: input.provider.connectionId,
       modelId: input.provider.modelId,
       maxTokens: 12_000,
-      responseFormat: 'json' as const
+      responseFormat: 'json' as const,
+      systemHash: hashCanonical(input.definition.systemPolicy),
+      contextHash: assembled.contextHash
     }
     const requestHash = hashCanonical({
       ...request,

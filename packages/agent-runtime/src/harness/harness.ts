@@ -33,7 +33,7 @@ import type { ApprovalGate } from '../interaction/approval'
 import { createRunInbox, type RunInbox } from '../interaction/inbox'
 import { createRunBudget, runLoop, type LoopOutcome } from '../loop/engine'
 import { createDefaultPolicyEngine } from '../policy/engine'
-import { rebuildHistory } from '../replay/rebuild'
+import { rebuildHistory, verifyReplay, verifySystemHash } from '../replay/rebuild'
 import type { AgentToolGateway } from '../tools/definition'
 import { createToolRegistry } from '../tools/registry'
 
@@ -123,7 +123,8 @@ function checkpointBaseHashes(event: PersistedAgentEvent): Record<string, string
 
 /**
  * 事件流只保留图片资产引用；恢复时按 assetId 重新解析字节。hash 与媒体类型必须与记录一致，
- * 否则重建出的消息序列化结果会与持久 hash 分叉。
+ * 否则重建出的消息序列化结果会与持久 hash 分叉。失败只记录 reason 与 assetId，不展开解析器的
+ * 底层错误细节。
  */
 async function resolveHistoryMedia(history: AgentMessage[], media: MediaResolver): Promise<AgentMessage[]> {
   return Promise.all(
@@ -556,6 +557,19 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       let initialHistory: AgentMessage[] = []
       if (definition.executionMode === 'model') {
         try {
+          // 恢复只接受可重放的记录：请求 hash、系统提示词承诺与历史重建任一不符都拒绝继续。
+          const replay = verifyReplay(existing)
+          if (!replay.ok) {
+            throw new AgentRuntimeError('AGENT_REPLAY_INVALID', {
+              reason: 'REQUEST_HASH_MISMATCH',
+              seq: replay.seq
+            })
+          }
+          if (!verifySystemHash(existing, definition.systemPolicy)) {
+            throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SYSTEM_HASH_MISMATCH' })
+          }
+          // 崩溃点落在 user 与 assistant 事件之间时，重建历史已含该输入，循环仍会按投影再装配
+          // 一条；相邻 user 消息对重放 hash 是一致的，待持久执行复用未消费输入后再消除。
           initialHistory = await resolveHistoryMedia(rebuildHistory(existing), deps.media)
         } catch (error) {
           const code = error instanceof AgentRuntimeError ? error.code : 'AGENT_REPLAY_INVALID'
