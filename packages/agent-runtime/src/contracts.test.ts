@@ -4,6 +4,7 @@ import {
   AGENT_STATUS_TRANSITIONS,
   canTransition,
   isDurableChunk,
+  serializableMessages,
   validateAgentDefinition,
   type AgentDefinition
 } from './contracts'
@@ -61,10 +62,51 @@ describe('validateAgentDefinition', () => {
     ).toContain('LIMITS_NOT_POSITIVE')
   })
 
+  it('rejects non-positive optional limits', () => {
+    expect(
+      validateAgentDefinition(
+        definition({
+          limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2, contextBudgetTokens: 0 }
+        })
+      )
+    ).toContain('LIMITS_NOT_POSITIVE')
+    expect(
+      validateAgentDefinition(
+        definition({
+          limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2, approvalTimeoutMs: -1 }
+        })
+      )
+    ).toContain('LIMITS_NOT_POSITIVE')
+    expect(
+      validateAgentDefinition(
+        definition({
+          limits: {
+            maxSteps: 3,
+            maxWallTimeMs: 60_000,
+            maxToolCalls: 2,
+            costBudget: { meter: 'usd', limit: 0 }
+          }
+        })
+      )
+    ).toContain('LIMITS_NOT_POSITIVE')
+  })
+
   it('requires tool_workflow definitions to declare at least one tool', () => {
     expect(validateAgentDefinition(definition({ executionMode: 'tool_workflow' }))).toContain(
       'TOOL_WORKFLOW_REQUIRES_TOOLS'
     )
+  })
+
+  it('rejects allowed tools absent from the workflow steps', () => {
+    expect(
+      validateAgentDefinition(
+        definition({
+          executionMode: 'tool_workflow',
+          allowedTools: ['test.step', 'test.other'],
+          toolWorkflow: [{ toolId: 'test.step', input: {} }]
+        })
+      )
+    ).toContain('WORKFLOW_TOOL_UNDECLARED:test.other')
   })
 })
 
@@ -86,10 +128,51 @@ describe('status transitions', () => {
     expect(canTransition('waiting_child', 'running')).toBe(true)
   })
 
+  it('rejects transitions between waiting kinds and terminal outcomes', () => {
+    expect(canTransition('waiting_approval', 'failed')).toBe(false)
+    expect(canTransition('waiting_user', 'unknown_outcome')).toBe(false)
+    expect(canTransition('waiting_child', 'failed')).toBe(false)
+    expect(AGENT_STATUS_TRANSITIONS.cancelled).toEqual([])
+    expect(AGENT_STATUS_TRANSITIONS.unknown_outcome).toEqual([])
+  })
+
   it('rejects transition targets not declared', () => {
-    for (const target of AGENT_STATUS_TRANSITIONS.queued) {
-      expect(['running', 'cancelled']).toContain(target)
-    }
+    expect(canTransition('queued', 'completed')).toBe(false)
+    expect(canTransition('running', 'queued')).toBe(false)
+  })
+})
+
+describe('serializableMessages', () => {
+  it('strips image data while keeping asset references and tool metadata', () => {
+    const serialized = serializableMessages([
+      {
+        role: 'user',
+        text: '看图',
+        images: [
+          { assetId: 'asset_1', mimeType: 'image/png', data: Buffer.from('image-bytes'), hash: 'hash_1' }
+        ]
+      },
+      {
+        role: 'assistant',
+        text: '',
+        toolCalls: [{ id: 'call_1', name: 'test.echo', argumentsJson: '{}' }]
+      },
+      { role: 'tool', text: 'ok', toolCallId: 'call_1' }
+    ])
+    expect(serialized).toEqual([
+      {
+        role: 'user',
+        text: '看图',
+        images: [{ assetId: 'asset_1', mimeType: 'image/png', hash: 'hash_1' }]
+      },
+      {
+        role: 'assistant',
+        text: '',
+        images: [],
+        toolCalls: [{ id: 'call_1', name: 'test.echo', argumentsJson: '{}' }]
+      },
+      { role: 'tool', text: 'ok', images: [], toolCallId: 'call_1' }
+    ])
   })
 })
 

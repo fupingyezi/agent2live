@@ -199,9 +199,6 @@ importers:
       '@agent2live/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@agent2live/logging':
-        specifier: workspace:*
-        version: link:../logging
       zod:
         specifier: 3.25.76
         version: 3.25.76

@@ -104,25 +104,28 @@ export function serializableMessages(messages: AgentMessage[]): unknown {
   }))
 }
 
-const DURABLE_CHUNK_KINDS: readonly AgentChunkBody['kind'][] = [
-  'tool.call.requested',
-  'tool.call.prepared',
-  'tool.call.decided',
-  'tool.call.started',
-  'tool.call.completed',
-  'tool.result',
-  'user.message',
-  'assistant.message',
-  'proposal',
-  'child.result',
-  'external_agent.summary',
-  'checkpoint',
-  'usage',
-  'error'
-]
+/** 每种 chunk 是否持久化的全量映射：新增 kind 未归类时编译失败，避免静默按临时事件丢弃。 */
+const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
+  'message.delta': false,
+  status: false,
+  'tool.call.requested': true,
+  'tool.call.prepared': true,
+  'tool.call.decided': true,
+  'tool.call.started': true,
+  'tool.call.completed': true,
+  'tool.result': true,
+  'user.message': true,
+  'assistant.message': true,
+  proposal: true,
+  'child.result': true,
+  'external_agent.summary': true,
+  checkpoint: true,
+  usage: true,
+  error: true
+}
 
 export function isDurableChunk(kind: AgentChunkBody['kind']): boolean {
-  return DURABLE_CHUNK_KINDS.includes(kind)
+  return DURABLE_BY_KIND[kind]
 }
 
 export interface ContextSection {
@@ -168,7 +171,9 @@ export interface AgentDefinition {
 export function validateAgentDefinition(definition: AgentDefinition): string[] {
   const errors: string[] = []
   const { limits } = definition
-  if (limits.maxSteps <= 0 || limits.maxWallTimeMs <= 0 || limits.maxToolCalls < 0) {
+  const optionalLimits = [limits.contextBudgetTokens, limits.approvalTimeoutMs, limits.costBudget?.limit]
+  const invalidOptionalLimit = optionalLimits.some((value) => value !== undefined && value <= 0)
+  if (limits.maxSteps <= 0 || limits.maxWallTimeMs <= 0 || limits.maxToolCalls < 0 || invalidOptionalLimit) {
     errors.push('LIMITS_NOT_POSITIVE')
   }
   if (definition.proposalSchema.trim().length === 0) {

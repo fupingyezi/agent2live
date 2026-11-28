@@ -11,7 +11,6 @@
   },
   "dependencies": {
     "@agent2live/contracts": "workspace:*",
-    "@agent2live/logging": "workspace:*",
     "zod": "3.25.76"
   }
 }
