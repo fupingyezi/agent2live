@@ -14,6 +14,8 @@ export interface ChildRunRequest {
   task: string
   context: Record<string, unknown>
   label: string
+  /** 触发本次派发的工具调用 id；宿主据此形成子 run 的创建幂等键。 */
+  callId: string
   signal: AbortSignal
 }
 
@@ -58,6 +60,8 @@ export interface DispatchToolConfig {
   workflow: WorkflowDefinition
   tracker: DispatchTracker
   parentRunId: string
+  /** 结果回执回调：宿主持久化子结果，保证恢复时能按同一 hash/新颖度重建证据链。 */
+  onResult?: (result: ChildRunResult) => Promise<void>
 }
 
 const dispatchNodeTypes = ['agent', 'tool', 'validator', 'sandbox', 'external_agent'] as const
@@ -207,6 +211,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
           task: input.task,
           context: input.context,
           label: input.label,
+          callId: context.callId,
           signal: context.signal
         })
         const settled = await config.factory.awaitChildTerminal(child.runId, context.signal)
@@ -221,7 +226,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
           completed: settled.status === 'completed',
           resultHash
         })
-        return {
+        const result: ChildRunResult = {
           childRunId: child.runId,
           definitionId: input.definitionId,
           status: settled.status,
@@ -232,6 +237,8 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
           errorCode: settled.errorCode,
           durationMs: settled.durationMs
         }
+        await config.onResult?.(result)
+        return result
       } finally {
         config.tracker.recordEnd({ type: input.nodeType, writesCandidate: input.writesCandidate })
       }

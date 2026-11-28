@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { AGENT_CHILD_RESULT_PAYLOAD_LIMIT, hashCanonical } from '@agent2live/contracts'
+import { AgentRuntimeError } from '../contracts'
 import { createDispatchTool, createDispatchTracker, type ChildRunFactory, type ChildRunResult } from './tool'
 import { createToolRegistry } from '../tools/registry'
 import type { ToolHandle } from '../tools/definition'
@@ -180,5 +182,98 @@ describe('orchestration.dispatch', () => {
     await expect(dispatch(tool, { ...dispatchInput, task: 'c' })).rejects.toMatchObject({
       code: 'AGENT_DISPATCH_QUOTA_EXCEEDED'
     })
+  })
+})
+
+describe('orchestration.dispatch host integration', () => {
+  it('passes the tool call id to the factory and reports the result to onResult', async () => {
+    const requests: Array<{ callId: string }> = []
+    const reported: ChildRunResult[] = []
+    const factoryImpl: ChildRunFactory = {
+      async createChildRun(input) {
+        requests.push({ callId: input.callId })
+        return { runId: 'arun_child_1' }
+      },
+      async awaitChildTerminal() {
+        return {
+          status: 'completed',
+          output: { a: 1 },
+          resultSchema: 'test-child-result/1',
+          errorCode: null,
+          durationMs: 5
+        }
+      },
+      async interruptChild() {}
+    }
+    const tool = createDispatchTool({
+      factory: factoryImpl,
+      workflow,
+      tracker: createDispatchTracker(workflow),
+      parentRunId: 'arun_parent',
+      onResult: async (result) => {
+        reported.push(result)
+      }
+    })
+    const result = await dispatch(tool, dispatchInput)
+    expect(requests).toEqual([{ callId: 'call_1' }])
+    expect(reported).toEqual([result])
+    expect(reported[0]).toMatchObject({ childRunId: 'arun_child_1', novelty: 'new' })
+  })
+
+  it('replaces oversized child payloads with a measurable placeholder', async () => {
+    const output = { blob: 'x'.repeat(AGENT_CHILD_RESULT_PAYLOAD_LIMIT + 1) }
+    const tool = toolOf(factory([{ status: 'completed', output }]))
+    const childResult = await dispatch(tool, dispatchInput)
+    expect(childResult.output).toEqual({ truncated: true, bytes: expect.any(Number) })
+    expect(childResult.resultHash).toBe(hashCanonical(childResult.output))
+  })
+
+  it('releases the active slot when the factory throws', async () => {
+    let calls = 0
+    const factoryImpl: ChildRunFactory = {
+      async createChildRun() {
+        calls += 1
+        if (calls === 1) throw new AgentRuntimeError('AGENT_PROVIDER_REQUIRED')
+        return { runId: 'arun_child_2' }
+      },
+      async awaitChildTerminal() {
+        return {
+          status: 'completed',
+          output: { ok: true },
+          resultSchema: 'test-child-result/1',
+          errorCode: null,
+          durationMs: 1
+        }
+      },
+      async interruptChild() {}
+    }
+    const narrowWorkflow: WorkflowDefinition = {
+      ...workflow,
+      nodeQuotas: { agent: 2 },
+      maxConcurrentReadOnly: 1
+    }
+    const tool = createDispatchTool({
+      factory: factoryImpl,
+      workflow: narrowWorkflow,
+      tracker: createDispatchTracker(narrowWorkflow),
+      parentRunId: 'arun_parent'
+    })
+    await expect(dispatch(tool, dispatchInput)).rejects.toMatchObject({ code: 'AGENT_PROVIDER_REQUIRED' })
+    const second = await dispatch(tool, { ...dispatchInput, task: 'b' })
+    expect(second.status).toBe('completed')
+  })
+
+  it('rebuilds novelty from persisted child results', async () => {
+    const tracker = createDispatchTracker(workflow, [
+      { resultHash: hashCanonical({ same: true }), definitionId: 'analyst.layer' }
+    ])
+    const tool = createDispatchTool({
+      factory: factory([{ status: 'completed', output: { same: true } }]),
+      workflow,
+      tracker,
+      parentRunId: 'arun_parent'
+    })
+    const result = await dispatch(tool, dispatchInput)
+    expect(result.novelty).toBe('duplicate')
   })
 })

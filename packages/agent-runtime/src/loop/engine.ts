@@ -1,4 +1,9 @@
-import { hashCanonical, type AgentOutput, type AgentProposalOutput } from '@agent2live/contracts'
+import {
+  hashCanonical,
+  type AgentChildResultOutput,
+  type AgentOutput,
+  type AgentProposalOutput
+} from '@agent2live/contracts'
 import type { BudgetLedger } from '../budget/ledger'
 import {
   AgentRuntimeError,
@@ -92,6 +97,11 @@ export type LoopOutcome =
   | { status: 'unknown_outcome'; code: string }
   | { status: 'cancelled' }
 
+/** 完成守卫的判定结果：拒绝时携带稳定错误码，降级时携带导致降级的子 run 列表。 */
+export type CompletionGuardResult =
+  | { ok: true; degradedBy?: string[] }
+  | { ok: false; code: string; details?: unknown }
+
 export interface LoopInput {
   runId: string
   /** run 创建时固定的资源作用域；工具解析出的根 scope 必须与它一致。 */
@@ -111,6 +121,10 @@ export interface LoopInput {
   invocations: ToolInvocationRecorder
   policy: PolicyEngine
   approvalGate?: ApprovalGate
+  /** 子 run 的最终输出是 child result；只有 depth 0 的 run 输出 proposal。 */
+  isChild: boolean
+  /** 最终输出前的完成守卫；拒绝时不发 proposal 也不返回输出。 */
+  completionGuard?: () => Promise<CompletionGuardResult>
   /** 恢复时从持久事件重建的历史；新 run 为空，循环从它继续累积。 */
   initialHistory?: AgentMessage[]
   assemble: (input: {
@@ -683,8 +697,9 @@ function outputCandidates(text: string): string[] {
 
 function parseFinalOutput(
   definition: AgentDefinition,
-  text: string
-): { ok: true; output: AgentProposalOutput | null } | { ok: false; code: string } {
+  text: string,
+  isChild: boolean
+): { ok: true; output: AgentProposalOutput | AgentChildResultOutput | null } | { ok: false; code: string } {
   const trimmed = text.trim()
   if (trimmed.length === 0) return { ok: true, output: null }
   for (const candidate of outputCandidates(trimmed)) {
@@ -698,6 +713,17 @@ function parseFinalOutput(
     const validated = definition.outputSchema.safeParse(value)
     if (!validated.success) continue
     const payload = validated.data
+    if (isChild) {
+      return {
+        ok: true,
+        output: {
+          kind: 'child_result',
+          resultSchema: definition.proposalSchema,
+          resultHash: hashCanonical(payload),
+          payload
+        }
+      }
+    }
     return {
       ok: true,
       output: {
@@ -709,6 +735,70 @@ function parseFinalOutput(
     }
   }
   return { ok: false, code: 'AGENT_OUTPUT_SCHEMA_INVALID' }
+}
+
+/**
+ * 降级清单进入结果载荷后才能被下游业务看到：对象载荷合并一个字段，
+ * 非对象载荷包一层保留原值，两种形态的 hash 都与最终载荷一致。
+ */
+function withDegradedBy(payload: unknown, degradedBy: readonly string[]): unknown {
+  if (payload !== null && typeof payload === 'object' && !Array.isArray(payload)) {
+    return { ...(payload as Record<string, unknown>), degradedBy: [...degradedBy] }
+  }
+  return { value: payload, degradedBy: [...degradedBy] }
+}
+
+/** 守卫拒绝时不产生任何候选；continue_degraded 只重封载荷，不改变结果种类。 */
+function applyDegradedBy(
+  output: AgentProposalOutput | AgentChildResultOutput,
+  degradedBy: readonly string[] | undefined
+): AgentProposalOutput | AgentChildResultOutput {
+  if (!degradedBy || degradedBy.length === 0) return output
+  const payload = withDegradedBy(output.payload, degradedBy)
+  if (output.kind === 'child_result') {
+    return { ...output, resultHash: hashCanonical(payload), payload }
+  }
+  return { ...output, proposalHash: hashCanonical(payload), payload, degradedBy: [...degradedBy] }
+}
+
+/** 最终输出的 durable 事件按结果种类区分：子 run 发 child.result，根 run 发 proposal。 */
+async function emitFinalChunk(
+  input: LoopInput,
+  output: AgentProposalOutput | AgentChildResultOutput
+): Promise<void> {
+  if (output.kind === 'child_result') {
+    await input.emitter.emit({
+      kind: 'child.result',
+      resultSchema: output.resultSchema,
+      resultHash: output.resultHash,
+      payload: output.payload
+    })
+    return
+  }
+  await input.emitter.emit({
+    kind: 'proposal',
+    proposalSchema: output.proposalSchema,
+    proposalHash: output.proposalHash,
+    payload: output.payload
+  })
+}
+
+/**
+ * 完成守卫在最终输出之前运行一次：拒绝时落一条 durable error 并终止 run，
+ * 降级时把失败子 run 列表带回调用方，由输出重封与审计使用。
+ */
+async function evaluateCompletionGuard(
+  input: LoopInput
+): Promise<{ ok: true; degradedBy?: string[] } | { ok: false; code: string }> {
+  const result = await input.completionGuard?.()
+  if (!result) return { ok: true }
+  if (result.ok) {
+    return result.degradedBy && result.degradedBy.length > 0
+      ? { ok: true, degradedBy: result.degradedBy }
+      : { ok: true }
+  }
+  await input.emitter.emit({ kind: 'error', code: result.code, retryable: false, details: result.details })
+  return { ok: false, code: result.code }
 }
 
 /** 工作流按声明顺序串行执行，前一步失败立即终止；最终输出只由最后一步工具结果产生。 */
@@ -755,19 +845,24 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
     await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_SCHEMA_INVALID', retryable: false })
     return { status: 'failed', code: 'AGENT_OUTPUT_SCHEMA_INVALID' }
   }
+  const guard = await evaluateCompletionGuard(input)
+  if (!guard.ok) return { status: 'failed', code: guard.code }
   const payload = validated.data
-  const output: AgentOutput = {
-    kind: 'proposal',
-    proposalSchema: input.definition.proposalSchema,
-    proposalHash: hashCanonical(payload),
-    payload
-  }
-  await input.emitter.emit({
-    kind: 'proposal',
-    proposalSchema: output.proposalSchema,
-    proposalHash: output.proposalHash,
-    payload
-  })
+  const raw: AgentProposalOutput | AgentChildResultOutput = input.isChild
+    ? {
+        kind: 'child_result',
+        resultSchema: input.definition.proposalSchema,
+        resultHash: hashCanonical(payload),
+        payload
+      }
+    : {
+        kind: 'proposal',
+        proposalSchema: input.definition.proposalSchema,
+        proposalHash: hashCanonical(payload),
+        payload
+      }
+  const output = applyDegradedBy(raw, guard.degradedBy)
+  await emitFinalChunk(input, output)
   await input.emitter.emit(checkpointBody(input, input.budget.snapshot().steps + 1))
   return { status: 'completed', output }
 }
@@ -894,20 +989,27 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       continue
     }
 
-    const parsed = parseFinalOutput(input.definition, response.text)
+    // 守卫先于输出：拒绝时本 run 不产生 proposal/child result，也不返回可应用输出。
+    const guard = await evaluateCompletionGuard(input)
+    if (!guard.ok) return { status: 'failed', code: guard.code }
+    const parsed = parseFinalOutput(input.definition, response.text, input.isChild)
     if (!parsed.ok) {
       await input.emitter.emit({ kind: 'error', code: parsed.code, retryable: false })
       return { status: 'failed', code: parsed.code }
     }
-    if (parsed.output !== null) {
+    const output = parsed.output === null ? null : applyDegradedBy(parsed.output, guard.degradedBy)
+    if (output !== null) {
+      await emitFinalChunk(input, output)
+    } else if (guard.degradedBy && guard.degradedBy.length > 0) {
+      // 空最终文本同样要留下降级审计：没有 proposal 可承载 degradedBy。
       await input.emitter.emit({
-        kind: 'proposal',
-        proposalSchema: parsed.output.proposalSchema,
-        proposalHash: parsed.output.proposalHash,
-        payload: parsed.output.payload
+        kind: 'error',
+        code: 'AGENT_CHILD_FAILED',
+        retryable: false,
+        details: { degradedBy: guard.degradedBy }
       })
     }
     await input.emitter.emit(checkpointBody(input, input.budget.snapshot().steps + 1))
-    return { status: 'completed', output: parsed.output }
+    return { status: 'completed', output }
   }
 }

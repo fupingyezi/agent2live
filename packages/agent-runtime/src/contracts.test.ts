@@ -244,3 +244,57 @@ describe('durable chunk classification', () => {
     expect(isDurableChunk('child.result')).toBe(true)
   })
 })
+
+describe('orchestration definition validation', () => {
+  const orchestration = {
+    name: 'test.workflow',
+    nodeQuotas: { agent: 2 },
+    maxDepth: 2,
+    maxNodes: 4,
+    maxConcurrentReadOnly: 2
+  }
+
+  it('requires the dispatch tool when orchestration is declared', () => {
+    expect(validateAgentDefinition(definition({ orchestration }))).toContain('ORCHESTRATION_TOOL_REQUIRED')
+    expect(
+      validateAgentDefinition(definition({ orchestration, allowedTools: ['orchestration.dispatch'] }))
+    ).toEqual([])
+  })
+
+  it('rejects orchestration depth beyond the runtime cap', () => {
+    expect(
+      validateAgentDefinition(
+        definition({
+          allowedTools: ['orchestration.dispatch'],
+          orchestration: { ...orchestration, maxDepth: 9 }
+        })
+      )
+    ).toContain('ORCHESTRATION_MAX_DEPTH_EXCEEDED')
+  })
+
+  it('rejects orchestration node counts beyond the runtime cap', () => {
+    expect(
+      validateAgentDefinition(
+        definition({
+          allowedTools: ['orchestration.dispatch'],
+          orchestration: { ...orchestration, maxNodes: 17 }
+        })
+      )
+    ).toContain('ORCHESTRATION_MAX_NODES_EXCEEDED')
+  })
+
+  it('only allows childFailurePolicy together with orchestration', () => {
+    expect(validateAgentDefinition(definition({ childFailurePolicy: 'fail_workflow' }))).toContain(
+      'CHILD_POLICY_WITHOUT_ORCHESTRATION'
+    )
+    expect(
+      validateAgentDefinition(
+        definition({
+          orchestration,
+          allowedTools: ['orchestration.dispatch'],
+          childFailurePolicy: 'continue_degraded'
+        })
+      )
+    ).toEqual([])
+  })
+})

@@ -128,6 +128,7 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
       baseHashes: {},
       invocations: noopInvocations,
       policy: createDefaultPolicyEngine(),
+      isChild: false,
       assemble: async ({
         definition: active,
         snapshot,
@@ -2103,5 +2104,140 @@ describe('runLoop', () => {
       result: { ok: false, code: 'TOOL_APPROVAL_DENIED', detail: null }
     })
     expect(durable.some((event) => event.kind === 'error')).toBe(true)
+  })
+})
+
+describe('child result output and completion guard', () => {
+  function finalGateway(text: string): AgentProviderGateway {
+    return {
+      async chat() {
+        return { text, toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+  }
+
+  it('emits child.result and returns a child_result output for child runs', async () => {
+    const { input, durable } = baseInput({ isChild: true })
+    const outcome = await runLoop({
+      ...(input as unknown as LoopInput),
+      gateway: finalGateway('{"answer":1}')
+    })
+    expect(outcome.status).toBe('completed')
+    if (outcome.status !== 'completed' || outcome.output?.kind !== 'child_result') {
+      throw new Error('expected a child result output')
+    }
+    expect(outcome.output).toMatchObject({
+      resultSchema: 'test-proposal/1',
+      resultHash: hashCanonical({ answer: 1 }),
+      payload: { answer: 1 }
+    })
+    expect(durable.some((event) => event.kind === 'proposal')).toBe(false)
+    expect(durable.find((event) => event.kind === 'child.result')?.payload).toMatchObject({
+      kind: 'child.result',
+      resultSchema: 'test-proposal/1',
+      resultHash: hashCanonical({ answer: 1 }),
+      payload: { answer: 1 }
+    })
+  })
+
+  it('completes a child run with no output when the final text is empty', async () => {
+    const { input, durable } = baseInput({ isChild: true })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway: finalGateway('') })
+    expect(outcome).toEqual({ status: 'completed', output: null })
+    expect(durable.some((event) => event.kind === 'child.result' || event.kind === 'proposal')).toBe(false)
+  })
+
+  it('fails without a proposal when the completion guard rejects', async () => {
+    const { input, durable } = baseInput({
+      completionGuard: async () => ({ ok: false, code: 'AGENT_CHILD_FAILED', details: { children: [] } })
+    })
+    const outcome = await runLoop({
+      ...(input as unknown as LoopInput),
+      gateway: finalGateway('{"answer":1}')
+    })
+    expect(outcome).toEqual({ status: 'failed', code: 'AGENT_CHILD_FAILED' })
+    expect(durable.some((event) => event.kind === 'proposal')).toBe(false)
+    expect(durable.find((event) => event.kind === 'error')?.payload).toMatchObject({
+      code: 'AGENT_CHILD_FAILED',
+      details: { children: [] }
+    })
+  })
+
+  it('merges degradedBy into the proposal payload before hashing', async () => {
+    const { input, durable } = baseInput({
+      completionGuard: async () => ({ ok: true, degradedBy: ['arun_child'] })
+    })
+    const outcome = await runLoop({
+      ...(input as unknown as LoopInput),
+      gateway: finalGateway('{"answer":1}')
+    })
+    expect(outcome.status).toBe('completed')
+    if (outcome.status !== 'completed') throw new Error('expected completion')
+    const merged = { answer: 1, degradedBy: ['arun_child'] }
+    expect(outcome.output).toMatchObject({
+      kind: 'proposal',
+      proposalHash: hashCanonical(merged),
+      payload: merged,
+      degradedBy: ['arun_child']
+    })
+    expect(durable.find((event) => event.kind === 'proposal')?.payload).toMatchObject({
+      proposalHash: hashCanonical(merged),
+      payload: merged
+    })
+  })
+
+  it('audits a degraded empty final output without a proposal', async () => {
+    const { input, durable } = baseInput({
+      completionGuard: async () => ({ ok: true, degradedBy: ['arun_child'] })
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway: finalGateway('') })
+    expect(outcome).toEqual({ status: 'completed', output: null })
+    expect(durable.find((event) => event.kind === 'error')?.payload).toMatchObject({
+      code: 'AGENT_CHILD_FAILED',
+      details: { degradedBy: ['arun_child'] }
+    })
+  })
+
+  it('wraps tool_workflow output as a child result', async () => {
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.childStep',
+          version: '1.0.0',
+          description: '子步骤',
+          inputSchema: z.object({ value: z.number() }),
+          outputSchema: z.object({ value: z.number() }),
+          sideEffect: 'none',
+          approval: 'never',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async (value) => value
+      )
+    )
+    const { gateway } = gatewayOf([])
+    const workflowDefinition = definition({
+      executionMode: 'tool_workflow',
+      allowedTools: ['test.childStep'],
+      toolWorkflow: [{ toolId: 'test.childStep', input: { value: 2 } }],
+      outputSchema: z.object({ value: z.number() })
+    })
+    const { input, durable } = baseInput({
+      registry,
+      definition: workflowDefinition,
+      isChild: true,
+      completionGuard: async () => ({ ok: true, degradedBy: ['arun_child'] })
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, provider: null })
+    expect(outcome.status).toBe('completed')
+    if (outcome.status !== 'completed' || outcome.output?.kind !== 'child_result') {
+      throw new Error('expected a child result output')
+    }
+    const payload = { value: 2, degradedBy: ['arun_child'] }
+    expect(outcome.output).toMatchObject({ resultHash: hashCanonical(payload), payload })
+    expect(durable.find((event) => event.kind === 'child.result')?.payload).toMatchObject({ payload })
+    expect(durable.some((event) => event.kind === 'proposal')).toBe(false)
   })
 })

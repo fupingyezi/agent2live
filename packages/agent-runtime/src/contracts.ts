@@ -175,6 +175,24 @@ export interface ContextProjection {
   project(input: ProjectionInput): ContextSection[]
 }
 
+export type DispatchNodeType =
+  | 'agent'
+  | 'external_agent'
+  | 'tool'
+  | 'sandbox'
+  | 'validator'
+  | 'approval'
+  | 'join'
+
+/** 编排工作流的静态上限：节点类型配额、深度、节点总数与只读并发。 */
+export interface WorkflowDefinition {
+  name: string
+  nodeQuotas: Partial<Record<DispatchNodeType, number>>
+  maxDepth: number
+  maxNodes: number
+  maxConcurrentReadOnly: number
+}
+
 export interface AgentDefinition {
   id: string
   version: string
@@ -194,7 +212,15 @@ export interface AgentDefinition {
     costBudget?: { meter: 'usd' | 'tokens'; limit: number }
   }
   toolWorkflow?: ReadonlyArray<{ toolId: string; input: unknown }>
+  /** 声明后该 definition 是编排 Coordinator：可经 dispatch 工具创建子 run。 */
+  orchestration?: WorkflowDefinition
+  /** 子 run 失败时的完成策略；只有编排 definition 可以声明。 */
+  childFailurePolicy?: 'fail_workflow' | 'continue_degraded'
 }
+
+/** 深度与节点总数受运行时展示上限约束：越界的工作流在定义校验阶段即被拒绝。 */
+const MAX_ORCHESTRATION_DEPTH = 8
+const MAX_ORCHESTRATION_NODES = 16
 
 /** 宿主解析出的资源绑定：资源自身与它所属的根 scope，baseHash 是宿主读取的当前状态。 */
 export interface ScopeBinding {
@@ -273,6 +299,20 @@ export function validateAgentDefinition(definition: AgentDefinition): string[] {
       if (!provided.has(toolId)) errors.push(`WORKFLOW_TOOL_UNDECLARED:${toolId}`)
     }
   }
+  if (definition.orchestration) {
+    // 编排能力只能经 dispatch 工具暴露给模型；缺少该工具时工作流无法派发任何节点。
+    if (!definition.allowedTools.includes('orchestration.dispatch')) {
+      errors.push('ORCHESTRATION_TOOL_REQUIRED')
+    }
+    if (definition.orchestration.maxDepth > MAX_ORCHESTRATION_DEPTH) {
+      errors.push('ORCHESTRATION_MAX_DEPTH_EXCEEDED')
+    }
+    if (definition.orchestration.maxNodes > MAX_ORCHESTRATION_NODES) {
+      errors.push('ORCHESTRATION_MAX_NODES_EXCEEDED')
+    }
+  } else if (definition.childFailurePolicy !== undefined) {
+    errors.push('CHILD_POLICY_WITHOUT_ORCHESTRATION')
+  }
   return errors
 }
 
@@ -314,6 +354,7 @@ export interface IdGenerator {
       | 'agentApproval'
       | 'agentApprovalProof'
       | 'agentSandboxRun'
+      | 'agentChildResult'
   ): string
 }
 

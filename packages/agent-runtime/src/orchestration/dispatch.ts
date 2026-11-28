@@ -1,19 +1,6 @@
-export type DispatchNodeType =
-  | 'agent'
-  | 'external_agent'
-  | 'tool'
-  | 'sandbox'
-  | 'validator'
-  | 'approval'
-  | 'join'
+import type { DispatchNodeType, WorkflowDefinition } from '../contracts'
 
-export interface WorkflowDefinition {
-  name: string
-  nodeQuotas: Partial<Record<DispatchNodeType, number>>
-  maxDepth: number
-  maxNodes: number
-  maxConcurrentReadOnly: number
-}
+export type { DispatchNodeType, WorkflowDefinition } from '../contracts'
 
 export interface DispatchState {
   dispatched: Partial<Record<DispatchNodeType, number>>

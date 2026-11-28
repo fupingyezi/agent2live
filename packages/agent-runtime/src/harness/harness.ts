@@ -27,12 +27,21 @@ import {
   type PendingApproval,
   type SnapshotProvider
 } from '../contracts'
+import { createBudgetLedger, type BudgetLedger } from '../budget/ledger'
 import { assembleContext } from '../context/assembler'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
 import { createAskUserTool, type AskUserInput, type UserAnswers } from '../interaction/ask-user'
 import type { ApprovalGate } from '../interaction/approval'
 import { createRunInbox, type RunInbox } from '../interaction/inbox'
-import { createRunBudget, runLoop, type LoopOutcome } from '../loop/engine'
+import { createRunBudget, runLoop, type CompletionGuardResult, type LoopOutcome } from '../loop/engine'
+import {
+  createDispatchTool,
+  createDispatchTracker,
+  type ChildRunFactory,
+  type ChildRunRequest,
+  type ChildRunResult,
+  type ChildRunStatus
+} from '../orchestration/tool'
 import { createDefaultPolicyEngine } from '../policy/engine'
 import { rebuildHistory, verifyEventChain, verifyReplay, verifySystemHash } from '../replay/rebuild'
 import type { AgentToolGateway } from '../tools/definition'
@@ -84,6 +93,8 @@ export interface AgentHarness {
   getApproval(approvalId: string): Promise<PendingApproval | null>
   awaitTerminal(runId: string, signal?: AbortSignal): Promise<AgentRunRecord>
   subscribe(runId: string, afterSeq?: number, signal?: AbortSignal): AsyncIterable<AgentStreamItem>
+  /** 仅供 orchestration.dispatch 工具经 ChildRunFactory 调用；HTTP 层不暴露该入口。 */
+  createChildRun(input: ChildRunRequest): Promise<{ runId: string }>
   close(): Promise<void>
 }
 
@@ -103,7 +114,17 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   const resumeTasks = new Map<string, Promise<AgentRunRecord>>()
   const terminalWaiters = new Map<string, Set<(run: AgentRunRecord) => void>>()
   const userWaiters = new Map<string, (answers: UserAnswers) => void>()
+  // 活跃子 run 按父 run 分组：集合清空即父 run 不再等待子级；级联中断与迟到创建都以它为准。
+  const activeChildren = new Map<string, Set<string>>()
+  const cancelledParents = new Set<string>()
+  // 编排工作流共享的预算账本，键是 Coordinator run；子 run 沿 parentRunId 链继承同一实例。
+  const workflowLedgers = new Map<string, BudgetLedger>()
   const policy = createDefaultPolicyEngine()
+  const childFactory: ChildRunFactory = {
+    createChildRun,
+    awaitChildTerminal,
+    interruptChild: interrupt
+  }
 
   function findDefinition(definitionId: string, definitionVersion: string): AgentDefinition | null {
     return (
@@ -146,6 +167,32 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     deps.eventSink.publishStatus(runId, next)
   }
 
+  /**
+   * 子 run 收敛后推进父状态：只移除已登记的活跃子 run，最后一个收敛且父仍在等待子级时
+   * 回到 running。父 run 已取消时不回退状态，避免覆盖并发的取消收敛。
+   */
+  async function afterRunSettled(runId: string): Promise<void> {
+    const settled = await deps.runStore.getRun(runId)
+    const parentRunId = settled?.parentRunId ?? null
+    if (!parentRunId) return
+    const remaining = activeChildren.get(parentRunId)
+    if (!remaining) return
+    remaining.delete(runId)
+    if (remaining.size > 0) return
+    activeChildren.delete(parentRunId)
+    if (cancelledParents.has(parentRunId)) return
+    const parent = await deps.runStore.getRun(parentRunId)
+    if (!parent || parent.status !== 'waiting_child') return
+    try {
+      await transition(parentRunId, 'running')
+    } catch (error) {
+      // 父 run 可能在读取状态后已并发收敛；子 run 的终态写入不能因此失败。
+      if (!(error instanceof AgentRuntimeError) || error.code !== 'AGENT_STATE_TRANSITION_INVALID') {
+        throw error
+      }
+    }
+  }
+
   /** 外部 gate 不感知 run 状态，进入/离开挂起时按当前状态推进，重复调用保持幂等。 */
   async function enterApprovalWait(runId: string): Promise<void> {
     const current = await deps.runStore.getRun(runId)
@@ -170,6 +217,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     deps.eventSink.publishStatus(runId, patch.status)
     inboxes.delete(runId)
     releaseIdleEmitter(runId)
+    // 先推进父状态再唤醒等待方：dispatch 工具恢复执行时父 run 已回到 running。
+    await afterRunSettled(runId)
     await notifyTerminal(runId)
   }
 
@@ -188,6 +237,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     // 状态已落库后再中止，挂起的 loop 醒来时看到终态，不会再推进新步骤。
     controllers.get(runId)?.abort()
     releaseIdleEmitter(runId)
+    await afterRunSettled(runId)
     await notifyTerminal(runId)
   }
 
@@ -313,19 +363,19 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     return answers
   }
 
-  function scheduleLoop(run: AgentRunRecord): void {
-    // 同一 run 只允许一个活跃循环；控制器存在说明已经有循环在推进该 run。
-    if (controllers.has(run.id)) return
-    const task = startLoop(run).catch(() => undefined)
+  function scheduleLoop(run: AgentRunRecord, controller?: AbortController): void {
+    // 同一 run 只允许一个活跃循环；已登记的其它控制器说明有循环在推进该 run。
+    if (controllers.has(run.id) && controllers.get(run.id) !== controller) return
+    const task = startLoop(run, controller).catch(() => undefined)
     loopTasks.add(task)
     void task.then(() => {
       loopTasks.delete(task)
     })
   }
 
-  async function startLoop(run: AgentRunRecord): Promise<void> {
-    if (controllers.has(run.id)) return
-    const controller = new AbortController()
+  async function startLoop(run: AgentRunRecord, registered?: AbortController): Promise<void> {
+    if (!registered && controllers.has(run.id)) return
+    const controller = registered ?? new AbortController()
     controllers.set(run.id, controller)
     let emitter: ChunkEmitter | null = null
     try {
@@ -421,6 +471,25 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       if (definition.allowedTools.includes('agent.ask_user') && !askUserProvided) {
         registry.register(createAskUserTool((input) => waitForUserAnswer(run, input, controller.signal)))
       }
+      const orchestration = definition.orchestration
+      if (orchestration) {
+        const dispatchProvided = handles.some((handle) => handle.id === 'orchestration.dispatch')
+        if (!dispatchProvided) {
+          // 配额与证据链按 run 持有；恢复时只用有新证据的历史重建新颖度计数。
+          const history = (await deps.runStore.listChildResults(run.id))
+            .filter((record) => record.novelty !== 'not_applicable')
+            .map((record) => ({ resultHash: record.resultHash, definitionId: record.definitionId }))
+          registry.register(
+            createDispatchTool({
+              factory: childFactory,
+              workflow: orchestration,
+              tracker: createDispatchTracker(orchestration, history, run.depth),
+              parentRunId: run.id,
+              onResult: (result) => appendChildResult(run.id, result)
+            })
+          )
+        }
+      }
       const approvalGate = deps.approvalGate
         ? withApprovalLifecycle(deps.approvalGate, {
             enter: enterApprovalWait,
@@ -439,8 +508,14 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         inbox: inboxOf(run.id),
         clock: deps.clock,
         media: deps.media,
-        budget: createRunBudget(definition.limits, deps.clock),
+        budget: createRunBudget(definition.limits, deps.clock, await budgetLedgerFor(run, definition)),
         signal: controller.signal,
+        isChild: run.parentRunId !== null,
+        ...(orchestration
+          ? {
+              completionGuard: childCompletionGuard(run.id, definition.childFailurePolicy ?? 'fail_workflow')
+            }
+          : {}),
         baseHashes: run.baseHashes,
         invocations: createToolInvocationRecorder({
           runId: run.id,
@@ -483,6 +558,260 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     } finally {
       if (controllers.get(run.id) === controller) controllers.delete(run.id)
       if (emitter && emitters.get(run.id) === emitter) emitters.delete(run.id)
+    }
+  }
+
+  /** 子结果随工具回执落库：恢复时按同一 hash 与新颖度重建证据链。 */
+  async function appendChildResult(workflowRunId: string, result: ChildRunResult): Promise<void> {
+    await deps.runStore.appendChildResult({
+      id: deps.ids.next('agentChildResult'),
+      workflowRunId,
+      childRunId: result.childRunId,
+      definitionId: result.definitionId,
+      resultSchema: result.resultSchema,
+      resultHash: result.resultHash,
+      payload: result.output,
+      novelty: result.novelty,
+      createdAt: deps.clock.now()
+    })
+  }
+
+  /**
+   * 共享预算账本：Coordinator 按自身 costBudget 建立一个实例，子 run 沿父链继承同一实例。
+   * 账本只由引擎的 usage 记账写入，同一笔消耗不会被重复计入。
+   */
+  async function budgetLedgerFor(
+    run: AgentRunRecord,
+    definition: AgentDefinition
+  ): Promise<BudgetLedger | undefined> {
+    if (definition.orchestration && definition.limits.costBudget) {
+      const existing = workflowLedgers.get(run.id)
+      if (existing) return existing
+      const { meter, limit } = definition.limits.costBudget
+      const ledger = createBudgetLedger(meter === 'usd' ? { usd: limit } : { tokens: limit })
+      workflowLedgers.set(run.id, ledger)
+      return ledger
+    }
+    let parentRunId = run.parentRunId
+    while (parentRunId) {
+      const ledger = workflowLedgers.get(parentRunId)
+      if (ledger) return ledger
+      const parent = await deps.runStore.getRun(parentRunId)
+      parentRunId = parent?.parentRunId ?? null
+    }
+    return undefined
+  }
+
+  /** 完成守卫按子 run 终态判定：fail_workflow 拒绝产出，continue_degraded 返回失败清单。 */
+  function childCompletionGuard(
+    parentRunId: string,
+    policy: 'fail_workflow' | 'continue_degraded'
+  ): () => Promise<CompletionGuardResult> {
+    return async () => {
+      const children = await deps.runStore.listChildRuns(parentRunId)
+      const degraded = children.filter(
+        (child) =>
+          child.status === 'failed' || child.status === 'cancelled' || child.status === 'unknown_outcome'
+      )
+      if (policy === 'continue_degraded') {
+        return degraded.length > 0
+          ? { ok: true, degradedBy: degraded.map((child) => child.id) }
+          : { ok: true }
+      }
+      if (degraded.length === 0) return { ok: true }
+      return {
+        ok: false,
+        code: 'AGENT_CHILD_FAILED',
+        details: {
+          children: degraded.map((child) => ({
+            runId: child.id,
+            status: child.status,
+            errorCode: child.errorCode
+          }))
+        }
+      }
+    }
+  }
+
+  function registerActiveChild(parentRunId: string, childRunId: string): void {
+    const set = activeChildren.get(parentRunId)
+    if (set) {
+      set.add(childRunId)
+      return
+    }
+    activeChildren.set(parentRunId, new Set([childRunId]))
+  }
+
+  /** 父 run 在运行中派发子级：转 waiting_child；审批挂起优先，不覆盖 waiting_approval。 */
+  async function enterChildWait(parentRunId: string): Promise<void> {
+    if (cancelledParents.has(parentRunId)) return
+    const current = await deps.runStore.getRun(parentRunId)
+    if (!current || current.status !== 'running' || cancelledParents.has(parentRunId)) return
+    await transition(parentRunId, 'waiting_child')
+  }
+
+  /**
+   * 创建子 run：只接受存在且非终态的编排父 run，子 definition 不得再声明编排。
+   * scope/Provider 继承父 run，子 run 使用独立 Session；创建幂等键按父 run 与工具调用 id 固定。
+   */
+  async function createChildRun(input: ChildRunRequest): Promise<{ runId: string }> {
+    const parent = await requireRun(input.parentRunId)
+    if (isTerminalRunStatus(parent.status)) {
+      throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', {
+        runId: parent.id,
+        status: parent.status
+      })
+    }
+    const parentDefinition = findDefinition(parent.definitionId, parent.definitionVersion)
+    if (!parentDefinition) {
+      throw new AgentRuntimeError('AGENT_DEFINITION_NOT_FOUND', {
+        definitionId: parent.definitionId,
+        definitionVersion: parent.definitionVersion
+      })
+    }
+    const orchestration = parentDefinition.orchestration
+    if (!orchestration) {
+      throw new AgentRuntimeError('AGENT_MODE_MISMATCH', {
+        reason: 'PARENT_NOT_ORCHESTRATING',
+        runId: parent.id
+      })
+    }
+    const childDefinition = findDefinition(input.definitionId, input.definitionVersion)
+    if (!childDefinition) {
+      throw new AgentRuntimeError('AGENT_DEFINITION_NOT_FOUND', {
+        definitionId: input.definitionId,
+        definitionVersion: input.definitionVersion
+      })
+    }
+    const errors = validateAgentDefinition(childDefinition)
+    if (errors.length > 0) {
+      throw new AgentRuntimeError('AGENT_MODE_MISMATCH', { errors })
+    }
+    if (childDefinition.orchestration) {
+      throw new AgentRuntimeError('AGENT_CHILD_MUST_NOT_ORCHESTRATE', {
+        definitionId: childDefinition.id
+      })
+    }
+    const depth = parent.depth + 1
+    if (depth > orchestration.maxDepth) {
+      throw new AgentRuntimeError('AGENT_DISPATCH_DEPTH_EXCEEDED', {
+        depth,
+        maxDepth: orchestration.maxDepth
+      })
+    }
+    // tool_workflow 子定义不使用 Provider；模型子定义继承父 run 的 Provider 配置。
+    const provider = childDefinition.executionMode === 'tool_workflow' ? null : parent.provider
+    if (childDefinition.executionMode === 'model' && provider === null) {
+      throw new AgentRuntimeError('AGENT_PROVIDER_REQUIRED', { definitionId: childDefinition.id })
+    }
+    // 任务文本进入子 run 的输入快照；子 run 只读自己的快照，不写入父 run 的上下文。
+    const context = { ...input.context, task: input.task, label: input.label }
+    const inputHash = hashCanonical({
+      definitionId: input.definitionId,
+      definitionVersion: input.definitionVersion,
+      scope: parent.scope,
+      context
+    })
+    const idempotencyKey = `child:${parent.id}:${input.callId}`
+    const existing = await deps.runStore.findByIdempotencyKey(idempotencyKey)
+    if (existing) {
+      assertSameRequest(existing, inputHash, provider)
+      return { runId: existing.id }
+    }
+    const childId = deps.ids.next('agentRun')
+    const snapshot = await resolveRunSnapshot(deps, childId, {
+      definitionId: input.definitionId,
+      definitionVersion: input.definitionVersion,
+      scope: parent.scope,
+      context,
+      provider,
+      idempotencyKey
+    })
+    let child: AgentRunRecord
+    try {
+      child = await deps.runStore.createRun({
+        id: childId,
+        sessionId: deps.ids.next('agentSession'),
+        parentRunId: parent.id,
+        parentSessionId: parent.sessionId,
+        depth,
+        workflowName: orchestration.name,
+        definitionId: input.definitionId,
+        definitionVersion: input.definitionVersion,
+        scope: parent.scope,
+        inputHash,
+        context,
+        baseHashes: snapshot.baseHashes,
+        snapshotRef: snapshot.snapshotRef,
+        provider,
+        idempotencyKey,
+        createdAt: deps.clock.now()
+      })
+    } catch (error) {
+      const winner = await deps.runStore.findByIdempotencyKey(idempotencyKey)
+      if (!winner) throw error
+      assertSameRequest(winner, inputHash, provider)
+      return { runId: winner.id }
+    }
+    // 登记与父取消检查在同一同步段：已返回的子 run 一定能被中断命中。
+    const childController = new AbortController()
+    controllers.set(child.id, childController)
+    registerActiveChild(parent.id, child.id)
+    if (cancelledParents.has(parent.id)) {
+      // 父 run 已取消：子 run 不再执行，直接以取消收敛，避免孤儿运行。
+      controllers.delete(child.id)
+      childController.abort()
+      await settle(child.id, { status: 'cancelled' })
+      return { runId: child.id }
+    }
+    try {
+      await enterChildWait(parent.id)
+    } catch (error) {
+      if (!(error instanceof AgentRuntimeError) || error.code !== 'AGENT_STATE_TRANSITION_INVALID') {
+        throw error
+      }
+    }
+    const latestParent = await deps.runStore.getRun(parent.id)
+    if (
+      cancelledParents.has(parent.id) ||
+      childController.signal.aborted ||
+      !latestParent ||
+      isTerminalRunStatus(latestParent.status)
+    ) {
+      // 中断在登记与调度之间到达：循环不再启动，子 run 直接以取消收敛。
+      controllers.delete(child.id)
+      childController.abort()
+      const current = await deps.runStore.getRun(child.id)
+      if (current && !isTerminalRunStatus(current.status)) {
+        await settle(child.id, { status: 'cancelled' })
+      }
+      return { runId: child.id }
+    }
+    scheduleLoop(child, childController)
+    return { runId: child.id }
+  }
+
+  /** 等待子 run 的终态并映射为派发工具的回执；只有 child result 输出才是结果载荷。 */
+  async function awaitChildTerminal(
+    runId: string,
+    signal: AbortSignal
+  ): Promise<{
+    status: ChildRunStatus
+    output: unknown | null
+    resultSchema: string
+    errorCode: string | null
+    durationMs: number
+  }> {
+    const settled = await awaitTerminal(runId, signal)
+    const definition = findDefinition(settled.definitionId, settled.definitionVersion)
+    const output = settled.output
+    const childResult = output && output.kind === 'child_result' ? output : null
+    return {
+      status: settled.status as ChildRunStatus,
+      output: childResult ? childResult.payload : null,
+      resultSchema: childResult?.resultSchema ?? definition?.proposalSchema ?? 'unknown',
+      errorCode: settled.errorCode,
+      durationMs: Math.max(0, (settled.finishedAt ?? deps.clock.now()) - settled.createdAt)
     }
   }
 
@@ -621,10 +950,38 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     return task
   }
 
+  /**
+   * 中断按级联处理：先登记取消并停父循环，再逐个中断活跃与已持久化的非终态子 run。
+   * 没有活跃循环的 run 直接收敛为 cancelled，避免中断被静默忽略留下悬空 run。
+   */
   async function interrupt(runId: string): Promise<void> {
     const run = await requireRun(runId)
     if (isTerminalRunStatus(run.status)) return
+    cancelledParents.add(runId)
     controllers.get(runId)?.abort()
+    const active = activeChildren.get(runId)
+    const childIds = new Set<string>(active ?? [])
+    for (const child of await deps.runStore.listChildRuns(runId)) {
+      if (!isTerminalRunStatus(child.status)) childIds.add(child.id)
+    }
+    for (const childId of childIds) {
+      const child = await deps.runStore.getRun(childId)
+      if (!child || isTerminalRunStatus(child.status)) continue
+      await interrupt(childId)
+    }
+    activeChildren.delete(runId)
+    if (!controllers.has(runId)) {
+      const current = await deps.runStore.getRun(runId)
+      if (current && !isTerminalRunStatus(current.status)) {
+        try {
+          await settle(runId, { status: 'cancelled' })
+        } catch (error) {
+          if (!(error instanceof AgentRuntimeError) || error.code !== 'AGENT_STATE_TRANSITION_INVALID') {
+            throw error
+          }
+        }
+      }
+    }
   }
 
   async function deliver(runId: string, kind: 'steer' | 'inject', text: string): Promise<void> {
@@ -793,6 +1150,9 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   async function close(): Promise<void> {
     for (const controller of controllers.values()) controller.abort()
     await Promise.allSettled([...loopTasks])
+    activeChildren.clear()
+    cancelledParents.clear()
+    workflowLedgers.clear()
   }
 
   async function decideApproval(
@@ -826,6 +1186,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     getApproval,
     awaitTerminal,
     subscribe,
+    createChildRun,
     close
   }
 }
