@@ -57,7 +57,7 @@ export function defineTool<Input, Output>(
   spec: ToolSpecification<Input, Output>,
   execute: ToolExecute<Input, Output>
 ): ToolHandle {
-  const frozenSpec = Object.freeze(spec)
+  const frozenSpec = Object.freeze({ ...spec })
   const handle: ToolHandle = Object.freeze({ id: frozenSpec.id, version: frozenSpec.version })
   internals.set(handle, {
     spec: frozenSpec as ToolSpecification<unknown, unknown>,

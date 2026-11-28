@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { defineTool } from './definition'
+import { defineTool, type ToolSpecification } from './definition'
 import { createToolRegistry, type PrepareInput } from './registry'
 import { AgentRuntimeError } from '../contracts'
 
@@ -49,6 +49,24 @@ describe('ToolRegistry', () => {
     expect(Object.isFrozen(echo)).toBe(true)
   })
 
+  it('freezes a copy of the specification and not the caller object', () => {
+    const spec: ToolSpecification = {
+      id: 'test.copy',
+      version: '1.0.0',
+      description: 'copy',
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe'
+    }
+    const handle = defineTool(spec, async () => ({}))
+    expect(Object.isFrozen(handle)).toBe(true)
+    expect(Object.isFrozen(spec)).toBe(false)
+  })
+
   it('lists only whitelisted tools', () => {
     const registry = registryWith()
     expect(registry.listFor(['test.echo']).map((spec) => spec.id)).toEqual(['test.echo'])
@@ -81,18 +99,49 @@ describe('ToolRegistry', () => {
       argumentsJson: JSON.stringify({ text: 'hi' }),
       allowedTools: ['test.echo']
     })
-    expect(outcome).toMatchObject({ ok: true, output: { text: 'hi' } })
+    expect(outcome).toMatchObject({
+      ok: true,
+      output: { text: 'hi' },
+      outputHash: expect.stringMatching(/^[0-9a-f]{64}$/)
+    })
   })
 
   it('refuses to execute a forged prepared call', async () => {
     const registry = registryWith()
-    const outcome = await registry.executePrepared({ parsedInput: { text: 'hi' } } as never, context())
+    const forged = {
+      toolId: 'test.echo',
+      toolVersion: '1.0.0',
+      parsedInput: { text: 'hi' },
+      inputHash: 'a'.repeat(64),
+      schemaHash: 'b'.repeat(64)
+    }
+    const outcome = await registry.executePrepared(forged, context())
     expect(outcome).toMatchObject({ ok: false, code: 'TOOL_PREPARED_INVALID' })
   })
 
   it('rejects unknown handles', () => {
     const registry = createToolRegistry()
     expect(() => registry.register({ id: 'x', version: '1.0.0' })).toThrowError(/TOOL_HANDLE_INVALID/)
+  })
+
+  it('rejects duplicate id@version registrations', () => {
+    const registry = registryWith()
+    const duplicate = defineTool(
+      {
+        id: 'test.echo',
+        version: '1.0.0',
+        description: '回声工具副本',
+        inputSchema: z.object({ text: z.string() }),
+        outputSchema: z.object({ text: z.string() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 5000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async (input) => input
+    )
+    expect(() => registry.register(duplicate)).toThrowError(/TOOL_DUPLICATE/)
   })
 
   it('rejects whitelist violations before parsing', () => {
@@ -127,11 +176,81 @@ describe('ToolRegistry', () => {
     ).toMatchObject({ ok: false, code: 'TOOL_INPUT_INVALID' })
   })
 
+  it('rejects non-canonicalizable arguments without throwing', () => {
+    const numeric = defineTool(
+      {
+        id: 'test.numeric_input',
+        version: '1.0.0',
+        description: 'numeric input',
+        inputSchema: z.object({ n: z.number() }),
+        outputSchema: z.object({ n: z.number() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async (input) => input
+    )
+    const registry = registryWith(numeric)
+    expect(
+      registry.prepare({
+        toolId: 'test.numeric_input',
+        version: '1.0.0',
+        argumentsJson: '{"n":1e400}',
+        allowedTools: ['test.numeric_input']
+      })
+    ).toMatchObject({ ok: false, code: 'TOOL_INPUT_INVALID' })
+  })
+
+  it('guards canonical hashing for inputs that admit non-finite numbers', () => {
+    const permissive = defineTool(
+      {
+        id: 'test.permissive_input',
+        version: '1.0.0',
+        description: 'permissive input',
+        inputSchema: z.unknown(),
+        outputSchema: z.unknown(),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async (input) => input
+    )
+    const registry = registryWith(permissive)
+    expect(
+      registry.prepare({
+        toolId: 'test.permissive_input',
+        version: '1.0.0',
+        argumentsJson: '{"n":1e400}',
+        allowedTools: ['test.permissive_input']
+      })
+    ).toMatchObject({ ok: false, code: 'TOOL_INPUT_INVALID' })
+  })
+
   it('fails closed when a host hook throws', async () => {
     const registry = registryWith()
     registry.attachHostHooks({
       onPreExecute: async () => {
         throw new Error('metrics sink down')
+      }
+    })
+    const outcome = await run(registry, {
+      toolId: 'test.echo',
+      version: '1.0.0',
+      argumentsJson: JSON.stringify({ text: 'hi' }),
+      allowedTools: ['test.echo']
+    })
+    expect(outcome).toMatchObject({ ok: false, code: 'TOOL_EXECUTION_BLOCKED' })
+  })
+
+  it('fails closed when a post-execute hook throws', async () => {
+    const registry = registryWith()
+    registry.attachHostHooks({
+      onPostExecute: async () => {
+        throw new Error('audit sink down')
       }
     })
     const outcome = await run(registry, {
@@ -172,6 +291,35 @@ describe('ToolRegistry', () => {
     })
     expect(outcome).toMatchObject({ ok: false, code: 'TOOL_TIMEOUT', unknownOutcome: true })
     expect(gatedExecute).not.toHaveBeenCalled()
+  })
+
+  it('applies the timeout to post-execute hooks', async () => {
+    const gated = defineTool(
+      {
+        id: 'test.post_hook_hang',
+        version: '1.0.0',
+        description: 'post hook hang',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 10,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async () => ({})
+    )
+    const registry = registryWith(gated)
+    registry.attachHostHooks({
+      onPostExecute: () => new Promise<void>(() => {})
+    })
+    const outcome = await run(registry, {
+      toolId: 'test.post_hook_hang',
+      version: '1.0.0',
+      argumentsJson: '{}',
+      allowedTools: ['test.post_hook_hang']
+    })
+    expect(outcome).toMatchObject({ ok: false, code: 'TOOL_TIMEOUT' })
   })
 
   it('preserves AgentRuntimeError codes thrown by tool bodies', async () => {
@@ -234,6 +382,42 @@ describe('ToolRegistry', () => {
     expect((observed as AbortSignal | null)?.aborted).toBe(true)
   })
 
+  it('propagates a pre-aborted caller signal to the tool and blocks execution', async () => {
+    let observed: AbortSignal | null = null
+    const cancellable = defineTool(
+      {
+        id: 'test.cancellable',
+        version: '1.0.0',
+        description: 'cancellable',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 5000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async (_input, context) => {
+        observed = context.signal
+        if (context.signal.aborted) throw new Error('caller aborted')
+        return {}
+      }
+    )
+    const registry = registryWith(cancellable)
+    const prepared = registry.prepare({
+      toolId: 'test.cancellable',
+      version: '1.0.0',
+      argumentsJson: '{}',
+      allowedTools: ['test.cancellable']
+    })
+    if (!prepared.ok) throw new Error('prepare should succeed')
+    const caller = new AbortController()
+    caller.abort()
+    const outcome = await registry.executePrepared(prepared.call, { ...context(), signal: caller.signal })
+    expect(outcome).toMatchObject({ ok: false, code: 'TOOL_EXECUTION_BLOCKED' })
+    expect((observed as AbortSignal | null)?.aborted).toBe(true)
+  })
+
   it('rejects outputs larger than maxOutputBytes', async () => {
     const huge = defineTool(
       {
@@ -284,6 +468,58 @@ describe('ToolRegistry', () => {
       version: '1.0.0',
       argumentsJson: '{}',
       allowedTools: ['test.cyclic']
+    })
+    expect(outcome).toMatchObject({ ok: false, code: 'TOOL_OUTPUT_INVALID' })
+  })
+
+  it('rejects non-canonicalizable outputs without throwing', async () => {
+    const numeric = defineTool(
+      {
+        id: 'test.numeric_output',
+        version: '1.0.0',
+        description: 'numeric output',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ n: z.number() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async () => ({ n: Infinity })
+    )
+    const registry = registryWith(numeric)
+    const outcome = await run(registry, {
+      toolId: 'test.numeric_output',
+      version: '1.0.0',
+      argumentsJson: '{}',
+      allowedTools: ['test.numeric_output']
+    })
+    expect(outcome).toMatchObject({ ok: false, code: 'TOOL_OUTPUT_INVALID' })
+  })
+
+  it('guards output hashing for values that admit non-finite numbers', async () => {
+    const permissive = defineTool(
+      {
+        id: 'test.permissive_output',
+        version: '1.0.0',
+        description: 'permissive output',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ n: z.unknown() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async () => ({ n: Infinity })
+    )
+    const registry = registryWith(permissive)
+    const outcome = await run(registry, {
+      toolId: 'test.permissive_output',
+      version: '1.0.0',
+      argumentsJson: '{}',
+      allowedTools: ['test.permissive_output']
     })
     expect(outcome).toMatchObject({ ok: false, code: 'TOOL_OUTPUT_INVALID' })
   })

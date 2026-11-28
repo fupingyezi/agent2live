@@ -46,6 +46,15 @@ export interface ToolRegistry {
   executePrepared(call: PreparedToolCall, context: ToolContext): Promise<ExecuteOutcome>
 }
 
+/** 哈希要求值可规范化为 JSON；无法规范化时返回 null，由调用方映射为契约错误。 */
+function canonicalHashOrNull(value: unknown): string | null {
+  try {
+    return hashCanonical(value)
+  } catch {
+    return null
+  }
+}
+
 export function createToolRegistry(): ToolRegistry {
   const tools = new Map<string, RegisteredTool>()
   const prepared = new WeakMap<PreparedToolCall, RegisteredTool>()
@@ -95,11 +104,15 @@ export function createToolRegistry(): ToolRegistry {
       if (!validated.success) {
         return { ok: false, code: 'TOOL_INPUT_INVALID', detail: validated.error.message.slice(0, 500) }
       }
+      const inputHash = canonicalHashOrNull(validated.data)
+      if (inputHash === null) {
+        return { ok: false, code: 'TOOL_INPUT_INVALID', detail: 'arguments are not canonicalizable' }
+      }
       const call: PreparedToolCall = Object.freeze({
         toolId: tool.spec.id,
         toolVersion: tool.spec.version,
         parsedInput: validated.data,
-        inputHash: hashCanonical(validated.data),
+        inputHash,
         schemaHash: hashCanonical({
           toolId: tool.spec.id,
           toolVersion: tool.spec.version,
@@ -183,7 +196,11 @@ export function createToolRegistry(): ToolRegistry {
         } catch {
           return { ok: false, code: 'TOOL_EXECUTION_BLOCKED' }
         }
-        return { ok: true, output: validatedOutput.data, outputHash: hashCanonical(validatedOutput.data) }
+        const outputHash = canonicalHashOrNull(validatedOutput.data)
+        if (outputHash === null) {
+          return { ok: false, code: 'TOOL_OUTPUT_INVALID', detail: 'output is not canonicalizable' }
+        }
+        return { ok: true, output: validatedOutput.data, outputHash }
       }
       try {
         return await Promise.race([execution(), timeout])
