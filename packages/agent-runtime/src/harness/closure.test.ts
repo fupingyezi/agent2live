@@ -80,7 +80,23 @@ function memoryStore() {
   const invocations: ToolCallRecord[] = []
   const statusAdvances: ToolCallRecord['status'][] = []
   const skillBindings: AgentSkillBindingRecord[] = []
+  const leases = new Map<string, { owner: string; expiresAt: number }>()
   const store: AgentRunStore = {
+    async acquireLease(id, ownerId, expiresAt) {
+      const current = leases.get(id)
+      if (current && current.owner !== ownerId && current.expiresAt > 1000) return false
+      leases.set(id, { owner: ownerId, expiresAt })
+      return true
+    },
+    async renewLease(id, ownerId, expiresAt) {
+      const current = leases.get(id)
+      if (!current || current.owner !== ownerId) return false
+      leases.set(id, { owner: ownerId, expiresAt })
+      return true
+    },
+    async releaseLease(id, ownerId) {
+      if (leases.get(id)?.owner === ownerId) leases.delete(id)
+    },
     async createRun(record: NewAgentRunRecord) {
       if (!sessions.has(record.sessionId)) sessions.set(record.sessionId, record.createdAt)
       runs.set(record.id, {
@@ -236,7 +252,8 @@ function memoryStore() {
     proofs,
     invocations,
     statusAdvances,
-    skillBindings
+    skillBindings,
+    leases
   }
 }
 
@@ -328,6 +345,7 @@ function setup(
     eventSink: sink,
     clock: { now: () => 1000 },
     ids: { next: (kind) => `${kind}_${++idCounter}` },
+    ownerId: 'test-owner',
     media: {
       async resolve(assetId) {
         return {

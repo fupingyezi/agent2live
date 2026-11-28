@@ -170,6 +170,34 @@ describe('classifyInterruption', () => {
       })
     }
   })
+
+  it('keeps the interruption table unchanged for expired leases', () => {
+    const events = [requested(1, 'c1', 'docs.write'), started(2, 'c1')]
+    expect(
+      classifyInterruption({
+        status: 'running',
+        events,
+        sideEffectOf: resolver({ 'docs.write': 'workspace-write' }),
+        leaseExpired: true
+      })
+    ).toBe('unknown_outcome')
+    expect(
+      classifyInterruption({
+        status: 'waiting_user',
+        events: [],
+        sideEffectOf: resolver({}),
+        leaseExpired: true
+      })
+    ).toBe('waiting_user')
+    expect(
+      classifyInterruption({
+        status: 'running',
+        events: [],
+        sideEffectOf: resolver({}),
+        leaseExpired: true
+      })
+    ).toBe('resume')
+  })
 })
 
 describe('toolSideEffects', () => {

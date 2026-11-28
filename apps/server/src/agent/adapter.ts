@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { randomUUID } from 'node:crypto'
 import { newId, sha256Hex } from '@agent2live/contracts'
 import {
   createAgentHarness,
@@ -103,8 +104,11 @@ export function createAgentRuntime(input: {
   baseVerifier?: AgentBaseVerifier
   /** Skill 版本来源；缺省时绑定 Skill 的 run 在加载阶段按 SKILL_INVALID 审计。 */
   skillStore?: SkillStore
+  /** worker 标识；缺省按进程 pid 与随机后缀生成，测试可注入固定值。 */
+  ownerId?: string
 }): AgentRuntimeBundle {
   const store = createAgentStore({ db: input.db, clock: input.clock })
+  const ownerId = input.ownerId ?? `${process.pid}:${randomUUID()}`
   const artifacts = input.artifacts ?? createFileArtifactStore({ dataDir: input.dataDir, clock: input.clock })
   const definitions: AgentDefinition[] = [promptReverseAgentDefinition]
   const ids = input.ids ?? { next: (kind) => newId(kind) }
@@ -133,6 +137,7 @@ export function createAgentRuntime(input: {
     clock: input.clock,
     ids,
     toolGateway,
+    ownerId,
     ...(input.baseVerifier === undefined ? {} : { baseVerifier: input.baseVerifier }),
     ...(input.skillStore === undefined ? {} : { skillStore: input.skillStore })
   })
@@ -142,7 +147,7 @@ export function createAgentRuntime(input: {
     sandbox: input.sandbox,
     sideEffectOf,
     async sweep() {
-      await sweepInterruptedRuns({ store, sideEffectOf, clock: input.clock, ids })
+      await sweepInterruptedRuns({ store, sideEffectOf, clock: input.clock, ids, ownerId })
     },
     invocations: {
       lastFor: (runId) => {

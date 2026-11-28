@@ -56,7 +56,7 @@ const workflowDefinition: AgentDefinition = {
   toolWorkflow: [{ toolId: 'test.workflow.step', input: {} }]
 }
 
-function memoryStore() {
+function memoryStore(now: () => number = () => 1000) {
   const runs = new Map<string, AgentRunRecord>()
   const events = new Map<string, PersistedAgentEvent[]>()
   const eventLog: PersistedAgentEvent[] = []
@@ -67,7 +67,23 @@ function memoryStore() {
   const invocations: ToolCallRecord[] = []
   const childResults: AgentChildResultRecord[] = []
   const skillBindings: AgentSkillBindingRecord[] = []
+  const leases = new Map<string, { owner: string; expiresAt: number }>()
   const store: AgentRunStore = {
+    async acquireLease(id, ownerId, expiresAt) {
+      const current = leases.get(id)
+      if (current && current.owner !== ownerId && current.expiresAt > now()) return false
+      leases.set(id, { owner: ownerId, expiresAt })
+      return true
+    },
+    async renewLease(id, ownerId, expiresAt) {
+      const current = leases.get(id)
+      if (!current || current.owner !== ownerId) return false
+      leases.set(id, { owner: ownerId, expiresAt })
+      return true
+    },
+    async releaseLease(id, ownerId) {
+      if (leases.get(id)?.owner === ownerId) leases.delete(id)
+    },
     async createRun(record: NewAgentRunRecord) {
       if (!sessions.has(record.sessionId)) sessions.set(record.sessionId, record.createdAt)
       runs.set(record.id, {
@@ -223,7 +239,8 @@ function memoryStore() {
     proofs,
     invocations,
     childResults,
-    skillBindings
+    skillBindings,
+    leases
   }
 }
 
@@ -265,6 +282,7 @@ function deps(overrides: Partial<HarnessDeps> = {}): HarnessDeps {
     clock: { now: () => 1000 },
     ids: { next: (kind) => `${kind}_${++idCounter}` },
     toolGateway: { list: () => [] },
+    ownerId: 'test-owner',
     ...overrides
   }
 }

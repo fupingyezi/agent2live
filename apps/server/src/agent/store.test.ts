@@ -979,3 +979,80 @@ describe('createAgentStore', () => {
     expect((await iterator.next()).done).toBe(true)
   })
 })
+
+describe('worker leases', () => {
+  const leasedRun = {
+    ...runRecord,
+    id: 'arun_lease',
+    sessionId: 'ases_lease',
+    idempotencyKey: 'k-lease'
+  }
+
+  it('grants, renews and releases only to the matching owner', async () => {
+    const store = setup()
+    await store.createRun(leasedRun)
+
+    expect(await store.acquireLease('arun_lease', 'worker-a', 6000)).toBe(true)
+    // 未过期租约被其它 worker 持有时不能再授予。
+    expect(await store.acquireLease('arun_lease', 'worker-b', 7000)).toBe(false)
+    // 同一 owner 重复获取是幂等续期。
+    expect(await store.acquireLease('arun_lease', 'worker-a', 9000)).toBe(true)
+    expect(await store.getRun('arun_lease')).toMatchObject({
+      leaseOwner: 'worker-a',
+      leaseExpiresAt: 9000
+    })
+
+    expect(await store.renewLease('arun_lease', 'worker-b', 12000)).toBe(false)
+    expect(await store.renewLease('arun_lease', 'worker-a', 12000)).toBe(true)
+    expect((await store.getRun('arun_lease'))?.leaseExpiresAt).toBe(12000)
+
+    // 非 owner 的释放不能抹掉当前租约。
+    await store.releaseLease('arun_lease', 'worker-b')
+    expect((await store.getRun('arun_lease'))?.leaseOwner).toBe('worker-a')
+    await store.releaseLease('arun_lease', 'worker-a')
+    expect(await store.getRun('arun_lease')).toMatchObject({
+      leaseOwner: null,
+      leaseExpiresAt: null
+    })
+
+    // 释放后其它 worker 立即可以接管，无需等待 TTL。
+    expect(await store.acquireLease('arun_lease', 'worker-b', 13000)).toBe(true)
+    expect((await store.getRun('arun_lease'))?.leaseOwner).toBe('worker-b')
+  })
+
+  it('lets another worker take over only after the lease expires', async () => {
+    const store = setup()
+    await store.createRun(leasedRun)
+
+    // 存储时钟是 5000：到期时间等于当前时间视为已过期。
+    expect(await store.acquireLease('arun_lease', 'worker-a', 5000)).toBe(true)
+    expect(await store.acquireLease('arun_lease', 'worker-b', 9000)).toBe(true)
+    expect(await store.getRun('arun_lease')).toMatchObject({
+      leaseOwner: 'worker-b',
+      leaseExpiresAt: 9000
+    })
+
+    // 过期后原 worker 既不能续约也不能释放新持有者的租约。
+    expect(await store.renewLease('arun_lease', 'worker-a', 15000)).toBe(false)
+    await store.releaseLease('arun_lease', 'worker-a')
+    expect((await store.getRun('arun_lease'))?.leaseOwner).toBe('worker-b')
+  })
+
+  it('exposes lease fields to the startup scan and ignores unknown runs', async () => {
+    const store = setup()
+    await store.createRun(leasedRun)
+    await store.acquireLease('arun_lease', 'worker-a', 9000)
+
+    const nonTerminal = await store.listNonTerminalRuns()
+    expect(nonTerminal).toHaveLength(1)
+    expect(nonTerminal[0]).toMatchObject({
+      id: 'arun_lease',
+      leaseOwner: 'worker-a',
+      leaseExpiresAt: 9000
+    })
+
+    expect(await store.acquireLease('arun_missing', 'worker-a', 9000)).toBe(false)
+    expect(await store.renewLease('arun_missing', 'worker-a', 9000)).toBe(false)
+    await expect(store.releaseLease('arun_missing', 'worker-a')).resolves.toBeUndefined()
+  })
+})

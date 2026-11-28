@@ -123,6 +123,7 @@ function setup(): E2ERuntime {
     eventBus: store,
     clock: systemClock,
     ids: { next: (kind) => newId(kind) },
+    ownerId: 'policy-e2e',
     media: {
       async resolve() {
         throw new Error('media is not used by these definitions')

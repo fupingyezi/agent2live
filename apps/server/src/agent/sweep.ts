@@ -40,6 +40,26 @@ export interface SweepInput {
   ids: IdGenerator
   /** 收敛时间独立注入，扫描不依赖时钟实现的具体精度。 */
   now?: () => number
+  /** 当前进程的 worker 标识：租约仍由本进程持有但没有活跃循环时按崩溃残留处理。 */
+  ownerId?: string
+}
+
+/**
+ * 其它 worker 持有的未过期租约表示该 run 仍有人在推进，扫描不能按旧事件收敛它。
+ * 无租约的行没有可信任的持有者，与过期租约一样视为可处理。
+ */
+function leaseBlocksSweep(run: AgentRunRecord, now: number, ownerId: string | undefined): boolean {
+  const owner = run.leaseOwner ?? null
+  const expiresAt = run.leaseExpiresAt ?? null
+  if (owner === null || expiresAt === null) return false
+  if (expiresAt < now) return false
+  return ownerId === undefined || owner !== ownerId
+}
+
+/** 过期只影响审计与扫描归属，中断分类仍由事件流决定。 */
+function leaseExpiredAt(run: AgentRunRecord, now: number): boolean {
+  const expiresAt = run.leaseExpiresAt ?? null
+  return expiresAt !== null && expiresAt < now
 }
 
 /** 收敛目标与审计内容；状态机不允许 unknown_outcome 时改走可落败的 failed。 */
@@ -109,7 +129,9 @@ async function converge(
  */
 export async function sweepInterruptedRuns(input: SweepInput): Promise<SweepResult[]> {
   const results: SweepResult[] = []
+  const now = input.now ?? (() => input.clock.now())
   for (const run of await input.store.listNonTerminalRuns()) {
+    if (leaseBlocksSweep(run, now(), input.ownerId)) continue
     const events = await input.store.readEvents(run.id, 0)
     const chain = verifyEventChain(events)
     if (!chain.ok) {
@@ -118,16 +140,18 @@ export async function sweepInterruptedRuns(input: SweepInput): Promise<SweepResu
       results.push({ runId: run.id, decision: target.status, reason: 'EVENT_CHAIN_INVALID' })
       continue
     }
+    const expiredLease = leaseExpiredAt(run, now())
     const decision = classifyInterruption({
       status: run.status,
       events,
-      sideEffectOf: input.sideEffectOf
+      sideEffectOf: input.sideEffectOf,
+      ...(expiredLease ? { leaseExpired: true } : {})
     })
     if (decision === 'unknown_outcome') {
       await converge(input, run, events, {
         status: 'unknown_outcome',
         errorCode: 'AGENT_RUN_INTERRUPTED',
-        details: { decision }
+        details: { decision, ...(expiredLease ? { leaseExpired: true } : {}) }
       })
     }
     results.push({ runId: run.id, decision })

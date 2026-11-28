@@ -66,7 +66,23 @@ function memoryStore() {
   const invocations: ToolCallRecord[] = []
   const childResults: AgentChildResultRecord[] = []
   const skillBindings: AgentSkillBindingRecord[] = []
+  const leases = new Map<string, { owner: string; expiresAt: number }>()
   const store: AgentRunStore = {
+    async acquireLease(id, ownerId, expiresAt) {
+      const current = leases.get(id)
+      if (current && current.owner !== ownerId && current.expiresAt > 1000) return false
+      leases.set(id, { owner: ownerId, expiresAt })
+      return true
+    },
+    async renewLease(id, ownerId, expiresAt) {
+      const current = leases.get(id)
+      if (!current || current.owner !== ownerId) return false
+      leases.set(id, { owner: ownerId, expiresAt })
+      return true
+    },
+    async releaseLease(id, ownerId) {
+      if (leases.get(id)?.owner === ownerId) leases.delete(id)
+    },
     async createRun(record: NewAgentRunRecord) {
       if (!sessions.has(record.sessionId)) sessions.set(record.sessionId, record.createdAt)
       runs.set(record.id, {
@@ -212,7 +228,7 @@ function memoryStore() {
       return skillBindings.filter((record) => record.runId === runId)
     }
   }
-  return { store, runs, events, eventLog, sessions, approvals, proofs, invocations }
+  return { store, runs, events, eventLog, sessions, approvals, proofs, invocations, leases }
 }
 
 /** 同一测试内 id 按序递增并定长，保证同刻创建的 run 顺序与插入顺序一致。 */
@@ -244,6 +260,7 @@ function setup(options: { providerGateways?: AgentProviderGateway } = {}) {
     eventSink: sink,
     clock: { now: () => 1000 },
     ids: ids(),
+    ownerId: 'test-owner',
     media: {
       async resolve(assetId) {
         return {

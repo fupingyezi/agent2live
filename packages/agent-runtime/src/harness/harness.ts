@@ -70,6 +70,18 @@ export type { StoreApprovalGate } from './approval-gate'
 /** 事件轮询兜底间隔；终态通知优先走内存 deferred，轮询只负责跨进程或漏通知的场景。 */
 const POLL_INTERVAL_MS = 25
 
+/** 租约有效期：持有者失联后，其它 worker 需要等过这个窗口才能接管同一个 run。 */
+export const LEASE_TTL_MS = 60_000
+
+/** 续约间隔：TTL 的三分之一，允许连续两次续约失败仍在过期前收敛。 */
+export const LEASE_HEARTBEAT_MS = 20_000
+
+/** 心跳定时器接口；测试注入假实现推进时间，生产使用全局定时器。 */
+export interface HarnessTimers {
+  setInterval(handler: () => void, ms: number): unknown
+  clearInterval(handle: unknown): void
+}
+
 /** Harness 需要的全部宿主能力；所有持久化与副作用都由这些接口经手。 */
 export interface HarnessDeps {
   definitions: AgentDefinition[]
@@ -80,6 +92,10 @@ export interface HarnessDeps {
   clock: Clock
   ids: IdGenerator
   media: MediaResolver
+  /** 进程实例标识：写入 run 租约，续约与释放只在 owner 匹配时生效。 */
+  ownerId: string
+  /** 心跳定时器；省略时使用全局定时器，测试可注入假实现。 */
+  timers?: HarnessTimers
   baseVerifier?: AgentBaseVerifier
   /** 阶段快照解析；配置时必须同时提供 artifacts，否则拒绝创建 run。 */
   snapshots?: SnapshotProvider
@@ -136,6 +152,16 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   const cancelledParents = new Set<string>()
   // 编排工作流共享的预算账本，键是 Coordinator run；子 run 沿 parentRunId 链继承同一实例。
   const workflowLedgers = new Map<string, BudgetLedger>()
+  // 本实例持有的租约；释放只对集合内的 run 生效，终态与关闭路径因此可以重复调用。
+  const leasedRuns = new Set<string>()
+  // 已判定丢失租约的 run：循环的兜底异常路径不再追加事件，终态已按租约丢失落库。
+  const lostLeases = new Set<string>()
+  const timers: HarnessTimers = deps.timers ?? {
+    setInterval: (handler, ms) => setInterval(handler, ms),
+    clearInterval: (handle) => {
+      clearInterval(handle as ReturnType<typeof setInterval>)
+    }
+  }
   const policy = createDefaultPolicyEngine()
   const childFactory: ChildRunFactory = {
     createChildRun,
@@ -408,6 +434,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     await afterRunSettled(runId)
     releaseParentStatusLock(runId)
     await notifyTerminal(runId)
+    // 还有活跃循环时由其 finally 在停止写入后释放，避免下一个持有者接手时旧循环仍在追加事件。
+    if (!controllers.has(runId)) await releaseRunLease(runId)
   }
 
   /** 未预期异常也必须经状态机收敛，保证与未来 store 的 canTransition 校验兼容。 */
@@ -428,6 +456,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     await afterRunSettled(runId)
     releaseParentStatusLock(runId)
     await notifyTerminal(runId)
+    if (!controllers.has(runId)) await releaseRunLease(runId)
   }
 
   async function settleOutcome(runId: string, outcome: LoopOutcome): Promise<void> {
@@ -439,6 +468,41 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       await settle(runId, { status: outcome.status, errorCode: outcome.code })
     } else {
       await settle(runId, { status: 'cancelled' })
+    }
+  }
+
+  /** 释放本实例持有的租约；失败不改变已落库的终态，租约到期后仍可被接管。 */
+  async function releaseRunLease(runId: string): Promise<void> {
+    if (!leasedRuns.has(runId)) return
+    leasedRuns.delete(runId)
+    try {
+      await deps.runStore.releaseLease(runId, deps.ownerId)
+    } catch {
+      // 释放失败只让租约多存活一个 TTL；新持有者需要等过期，终态本身不受影响。
+    }
+  }
+
+  /**
+   * 租约丢失的落点必须服从状态机：running、waiting_approval 与 waiting_child 可以进入
+   * unknown_outcome；waiting_user 只能 failed。两者都带 AGENT_LEASE_LOST，交由其后的
+   * 业务重试因果说明为何没有结果。
+   */
+  async function settleLeaseLost(runId: string): Promise<void> {
+    const current = await deps.runStore.getRun(runId)
+    if (!current || isTerminalRunStatus(current.status)) return
+    const target: AgentRunStatus | null = canTransition(current.status, 'unknown_outcome')
+      ? 'unknown_outcome'
+      : canTransition(current.status, 'failed')
+        ? 'failed'
+        : null
+    if (target === null) return
+    try {
+      await settle(runId, { status: target, errorCode: 'AGENT_LEASE_LOST' })
+    } catch (error) {
+      // 与其它终态写入竞争时以先落库者为准；重复收敛不改变结果。
+      if (!(error instanceof AgentRuntimeError) || error.code !== 'AGENT_STATE_TRANSITION_INVALID') {
+        throw error
+      }
     }
   }
 
@@ -600,7 +664,47 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     const controller = registered ?? new AbortController()
     controllers.set(run.id, controller)
     let emitter: ChunkEmitter | null = null
+    let heartbeat: unknown = null
+    let heartbeatActive = false
+    let resolveLoopFinished: () => void = () => undefined
+    // 心跳在判定租约丢失后要等循环停止写入才能释放租约，由 finally 兑现这个承诺。
+    const loopFinished = new Promise<void>((resolve) => {
+      resolveLoopFinished = resolve
+    })
+    function stopHeartbeat(): void {
+      if (!heartbeatActive) return
+      heartbeatActive = false
+      timers.clearInterval(heartbeat)
+      heartbeat = null
+    }
+    async function heartbeatTick(): Promise<void> {
+      if (!heartbeatActive || controller.signal.aborted || !leasedRuns.has(run.id)) return
+      if (lostLeases.has(run.id)) return
+      let renewed = false
+      try {
+        renewed = await deps.runStore.renewLease(run.id, deps.ownerId, deps.clock.now() + LEASE_TTL_MS)
+      } catch {
+        // 续约读不到租约行与续约被拒绝等价：不继续以持有者身份推进。
+        renewed = false
+      }
+      if (renewed || controller.signal.aborted || !heartbeatActive || !leasedRuns.has(run.id)) return
+      lostLeases.add(run.id)
+      stopHeartbeat()
+      // 先落终态再中止：循环收到的取消/异常不能把租约丢失覆盖成 cancelled/failed。
+      await settleLeaseLost(run.id)
+      controller.abort()
+      await loopFinished
+      await releaseRunLease(run.id)
+    }
     try {
+      // 另一个存活 worker 持有租约时不启动循环：本进程既不写事件也不改终态。
+      const acquired = await deps.runStore.acquireLease(run.id, deps.ownerId, deps.clock.now() + LEASE_TTL_MS)
+      if (!acquired) return
+      leasedRuns.add(run.id)
+      heartbeatActive = true
+      heartbeat = timers.setInterval(() => {
+        void heartbeatTick().catch(() => undefined)
+      }, LEASE_HEARTBEAT_MS)
       const existing = await deps.runStore.readEvents(run.id, 0)
       const last = existing[existing.length - 1]
       const start = { lastSeq: last?.seq ?? 0, lastHash: last?.eventHash ?? null }
@@ -804,17 +908,25 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       })
       await settleOutcome(run.id, outcome)
     } catch {
-      if (emitter) {
-        try {
-          await emitter.emit({ kind: 'error', code: 'SYS_INTERNAL', retryable: false })
-        } catch {
-          // 审计事件写入失败不能阻止 run 收敛到失败
+      // 租约丢失已按状态机落库并中止循环；兜底路径不再追加事件或覆盖该终态。
+      if (!lostLeases.has(run.id)) {
+        if (emitter) {
+          try {
+            await emitter.emit({ kind: 'error', code: 'SYS_INTERNAL', retryable: false })
+          } catch {
+            // 审计事件写入失败不能阻止 run 收敛到失败
+          }
         }
+        await failRun(run.id, 'SYS_INTERNAL')
       }
-      await failRun(run.id, 'SYS_INTERNAL')
     } finally {
+      stopHeartbeat()
       if (controllers.get(run.id) === controller) controllers.delete(run.id)
       if (emitter && emitters.get(run.id) === emitter) emitters.delete(run.id)
+      // 循环已停止写入；先释放租约再通知心跳的等待方，下一持有者不会与旧事件流并行。
+      await releaseRunLease(run.id)
+      lostLeases.delete(run.id)
+      resolveLoopFinished()
     }
   }
 
@@ -1529,6 +1641,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   async function close(): Promise<void> {
     for (const controller of controllers.values()) controller.abort()
     await Promise.allSettled([...loopTasks])
+    // 循环在 finally 里释放自己持有的租约；这里兜底处理未进入循环的登记项。
+    await Promise.allSettled([...leasedRuns].map((runId) => releaseRunLease(runId)))
     activeChildren.clear()
     parentStatusLocks.clear()
     cancelledParents.clear()

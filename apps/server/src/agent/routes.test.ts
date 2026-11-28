@@ -133,6 +133,7 @@ function testServices(
     eventBus: store,
     clock: systemClock,
     ids: { next: (kind) => newId(kind) },
+    ownerId: 'routes-test',
     media: {
       async resolve() {
         throw new Error('media is not used by tool_workflow definitions')

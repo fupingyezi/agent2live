@@ -511,6 +511,7 @@ export async function main(ctx) {
         eventBus: store,
         clock: systemClock,
         ids: { next: (kind) => newId(kind) },
+        ownerId: 'sandbox-test',
         media: {
           async resolve() {
             throw new Error('media is not used by this definition')

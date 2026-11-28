@@ -456,6 +456,7 @@ describe('run skill bindings', () => {
       },
       clock: { now: () => 2000 },
       ids: { next: (kind) => newId(kind) },
+      ownerId: 'skills-test',
       toolGateway: { list: () => [] },
       skillStore
     })
@@ -515,6 +516,7 @@ describe('run skill bindings', () => {
       },
       clock: { now: () => 2000 },
       ids: { next: (kind) => newId(kind) },
+      ownerId: 'skills-test',
       toolGateway: { list: () => [] },
       skillStore
     })
@@ -588,6 +590,7 @@ describe('run skill bindings', () => {
       },
       clock: { now: () => 2000 },
       ids: { next: (kind) => newId(kind) },
+      ownerId: 'skills-test',
       toolGateway: { list: () => [] },
       skillStore: gated
     })
@@ -702,6 +705,7 @@ describe('run skill bindings', () => {
       },
       clock: { now: () => 2000 },
       ids: { next: (kind) => newId(kind) },
+      ownerId: 'skills-test',
       toolGateway: { list: () => [] },
       skillStore: diskStore
     })

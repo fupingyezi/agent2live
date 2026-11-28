@@ -1,0 +1,463 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { hashCanonical, type AgentRunStatus } from '@agent2live/contracts'
+import { LEASE_HEARTBEAT_MS, LEASE_TTL_MS, createAgentHarness, type AgentHarness } from '../harness/harness'
+import {
+  AgentRuntimeError,
+  type AgentChildResultRecord,
+  type AgentDefinition,
+  type AgentProviderGateway,
+  type AgentRunRecord,
+  type AgentRunStore,
+  type AgentSkillBindingRecord,
+  type ApprovalProofRecord,
+  type EventSink,
+  type IdGenerator,
+  type NewAgentRunRecord,
+  type PendingApproval,
+  type PersistedAgentEvent,
+  type ProviderChatInput,
+  type ToolCallRecord
+} from '../contracts'
+
+const definition: AgentDefinition = {
+  id: 'test.lease',
+  version: '1.0.0',
+  executionMode: 'model',
+  systemPolicy: 'sys',
+  allowedTools: [],
+  outputSchema: z.object({ ok: z.boolean() }),
+  proposalSchema: 'test-proposal/1',
+  ambiguityPolicy: 'fail_with_questions',
+  projection: null,
+  limits: { maxSteps: 2, maxWallTimeMs: 60_000, maxToolCalls: 0 }
+}
+
+const askDefinition: AgentDefinition = {
+  ...definition,
+  id: 'test.lease.ask',
+  allowedTools: ['agent.ask_user'],
+  ambiguityPolicy: 'ask',
+  limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+}
+
+const modelInput = {
+  definitionId: definition.id,
+  definitionVersion: definition.version,
+  scope: { kind: 'test', id: 't1' },
+  context: {},
+  provider: { connectionId: 'conn_1', modelId: 'm' }
+}
+
+/**
+ * 内存存储同时实现租约三方法；now 与假定时器共用 Date，扫描式测试不依赖真实时间。
+ * denyAcquire/denyRenew 模拟“另一个 worker 持有租约”与“续约被拒绝”两条失败路径。
+ */
+function memoryStore(now: () => number) {
+  const runs = new Map<string, AgentRunRecord>()
+  const events = new Map<string, PersistedAgentEvent[]>()
+  const eventLog: PersistedAgentEvent[] = []
+  const sessions = new Map<string, number>()
+  const byKey = new Map<string, string>()
+  const approvals: PendingApproval[] = []
+  const proofs: ApprovalProofRecord[] = []
+  const invocations: ToolCallRecord[] = []
+  const childResults: AgentChildResultRecord[] = []
+  const skillBindings: AgentSkillBindingRecord[] = []
+  const leases = new Map<string, { owner: string; expiresAt: number }>()
+  const leaseControl = { denyAcquire: false, denyRenew: false }
+  const renewals: Array<{ owner: string; expiresAt: number }> = []
+  const store: AgentRunStore = {
+    async acquireLease(id, ownerId, expiresAt) {
+      if (leaseControl.denyAcquire) return false
+      const current = leases.get(id)
+      if (current && current.owner !== ownerId && current.expiresAt > now()) return false
+      leases.set(id, { owner: ownerId, expiresAt })
+      return true
+    },
+    async renewLease(id, ownerId, expiresAt) {
+      if (leaseControl.denyRenew) return false
+      const current = leases.get(id)
+      if (!current || current.owner !== ownerId) return false
+      leases.set(id, { owner: ownerId, expiresAt })
+      renewals.push({ owner: ownerId, expiresAt })
+      return true
+    },
+    async releaseLease(id, ownerId) {
+      if (leases.get(id)?.owner === ownerId) leases.delete(id)
+    },
+    async createRun(record: NewAgentRunRecord) {
+      if (!sessions.has(record.sessionId)) sessions.set(record.sessionId, record.createdAt)
+      runs.set(record.id, {
+        ...record,
+        causedByRunId: record.causedByRunId ?? null,
+        status: 'queued',
+        output: null,
+        errorCode: null,
+        finishedAt: null
+      })
+      byKey.set(record.idempotencyKey, record.id)
+      return runs.get(record.id)!
+    },
+    async getRun(id) {
+      return runs.get(id) ?? null
+    },
+    async findByIdempotencyKey(key) {
+      const id = byKey.get(key)
+      return id ? (runs.get(id) ?? null) : null
+    },
+    async getSession(sessionId) {
+      const createdAt = sessions.get(sessionId)
+      return createdAt === undefined ? null : { id: sessionId, createdAt }
+    },
+    async listSessionRuns(sessionId) {
+      return [...runs.values()]
+        .filter((run) => run.sessionId === sessionId)
+        .sort(
+          (left, right) =>
+            left.createdAt - right.createdAt || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+        )
+    },
+    async listSessionEvents(sessionId) {
+      return eventLog.filter((event) => {
+        const run = runs.get(event.runId)
+        return run?.sessionId === sessionId && run.depth === 0
+      })
+    },
+    async updateRun(id, patch) {
+      const current = runs.get(id)
+      if (!current) throw new Error('missing run')
+      runs.set(id, { ...current, ...patch })
+    },
+    async appendEvent(event) {
+      const list = events.get(event.runId) ?? []
+      list.push(event)
+      events.set(event.runId, list)
+      eventLog.push(event)
+    },
+    async readEvents(runId, afterSeq) {
+      return (events.get(runId) ?? []).filter((event) => event.seq > afterSeq)
+    },
+    async appendMessage() {},
+    async listMessages() {
+      return []
+    },
+    async recordToolCall(record) {
+      invocations.push(record)
+    },
+    async updateToolCallStatus(id, status, patch) {
+      const target = invocations.find((record) => record.id === id)
+      if (!target) return
+      target.status = status
+      if (patch?.outputHash !== undefined) target.outputHash = patch.outputHash
+      if (patch?.errorCode !== undefined) target.errorCode = patch.errorCode
+      if (patch?.finishedAt !== undefined) target.finishedAt = patch.finishedAt
+    },
+    async recordDeniedToolCall(record) {
+      invocations.push(record)
+    },
+    async createApproval(record) {
+      approvals.push(record)
+    },
+    async getApproval(id) {
+      return approvals.find((record) => record.id === id) ?? null
+    },
+    async resolveApprovalWithProof(id, decision, proof) {
+      const target = approvals.find((record) => record.id === id)
+      if (!target || target.status !== 'pending') {
+        return { kind: 'not_pending', status: target?.status ?? null }
+      }
+      target.status = decision
+      target.resolvedAt = 1000
+      if (decision === 'approved' && proof) proofs.push(proof)
+      return { kind: 'resolved' }
+    },
+    async resolveApproval(id, decision) {
+      const target = approvals.find((record) => record.id === id)
+      if (!target) return
+      target.status = decision
+    },
+    async expireApproval(id) {
+      const target = approvals.find((record) => record.id === id)
+      if (!target) return
+      target.status = 'expired'
+    },
+    async findPendingApproval(runId) {
+      return approvals.find((record) => record.runId === runId && record.status === 'pending') ?? null
+    },
+    async createApprovalProof(record) {
+      proofs.push(record)
+    },
+    async findApprovalProof(id) {
+      return proofs.find((record) => record.id === id) ?? null
+    },
+    async findApprovalProofByApproval(approvalId) {
+      return proofs.find((record) => record.approvalId === approvalId) ?? null
+    },
+    async consumeApprovalProof(id, bindings) {
+      const proof = proofs.find((record) => record.id === id)
+      if (!proof) throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_INVALID', { proofId: id })
+      if (proof.status === 'consumed') {
+        throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_REUSED', { proofId: id })
+      }
+      if (proof.status === 'expired') {
+        throw new AgentRuntimeError('AGENT_APPROVAL_EXPIRED', { proofId: id })
+      }
+      if (
+        proof.toolCallId !== bindings.toolCallId ||
+        proof.stateHash !== bindings.stateHash ||
+        proof.contentHash !== bindings.contentHash
+      ) {
+        throw new AgentRuntimeError('AGENT_APPROVAL_SCOPE_MISMATCH', { proofId: id })
+      }
+      proof.status = 'consumed'
+    },
+    async listChildRuns(parentRunId) {
+      return [...runs.values()].filter((run) => run.parentRunId === parentRunId)
+    },
+    async appendChildResult(record) {
+      childResults.push(record)
+    },
+    async listChildResults(workflowRunId) {
+      return childResults.filter((record) => record.workflowRunId === workflowRunId)
+    },
+    async recordSkillBinding(record) {
+      skillBindings.push(record)
+    },
+    async listSkillBindings(runId) {
+      return skillBindings.filter((record) => record.runId === runId)
+    }
+  }
+  return { store, runs, events, leases, leaseControl, renewals }
+}
+
+function ids(): IdGenerator {
+  let counter = 0
+  return { next: (kind) => `${kind}_${String(++counter).padStart(4, '0')}` }
+}
+
+function blockingGateway(calls: ProviderChatInput[] = []): AgentProviderGateway {
+  return {
+    async chat(input) {
+      calls.push(input)
+      await new Promise<never>((_resolve, reject) => {
+        if (input.signal.aborted) {
+          reject(new Error('aborted'))
+          return
+        }
+        input.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+      throw new Error('unreachable')
+    }
+  }
+}
+
+/** 模型调用持续 ms 后才返回：假定时器推进期间心跳必须持续续约。 */
+function delayedGateway(ms: number, calls: ProviderChatInput[] = []): AgentProviderGateway {
+  return {
+    async chat(input) {
+      calls.push(input)
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, ms)
+      })
+      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+    }
+  }
+}
+
+function askGateway(): AgentProviderGateway {
+  let turn = 0
+  return {
+    async chat() {
+      turn += 1
+      if (turn === 1) {
+        return {
+          text: '',
+          toolCalls: [
+            {
+              id: 'call_ask',
+              name: 'agent.ask_user',
+              argumentsJson: JSON.stringify({
+                questions: [{ id: 'q1', prompt: '继续吗', type: 'text' }],
+                timeoutMs: 600_000
+              })
+            }
+          ],
+          usage: null,
+          providerRequestId: null
+        }
+      }
+      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+    }
+  }
+}
+
+function setup(
+  options: {
+    definitions?: AgentDefinition[]
+    gateway?: (calls: ProviderChatInput[]) => AgentProviderGateway
+  } = {}
+) {
+  const memory = memoryStore(() => Date.now())
+  const sink: EventSink = {
+    async appendDurable(event) {
+      await memory.store.appendEvent(event)
+    },
+    appendLive() {},
+    publishStatus() {}
+  }
+  const calls: ProviderChatInput[] = []
+  const harness = createAgentHarness({
+    definitions: options.definitions ?? [definition],
+    providerGateways: (options.gateway ?? blockingGateway)(calls),
+    runStore: memory.store,
+    eventSink: sink,
+    clock: { now: () => Date.now() },
+    ids: ids(),
+    ownerId: 'worker-a',
+    media: {
+      async resolve(assetId) {
+        return {
+          assetId,
+          mimeType: 'image/png' as const,
+          data: Buffer.from('x'),
+          hash: hashCanonical(assetId)
+        }
+      }
+    },
+    toolGateway: { list: () => [] }
+  })
+  return { harness, calls, ...memory }
+}
+
+/** 推进假定时器并清空其间产生的微任务，让循环的异步步骤可见。 */
+async function settle(ms = 0): Promise<void> {
+  await vi.advanceTimersByTimeAsync(ms)
+}
+
+async function waitForStatus(harness: AgentHarness, runId: string, status: AgentRunStatus): Promise<void> {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    if ((await harness.getRun(runId))?.status === status) return
+    await settle(1)
+  }
+  throw new Error(`run ${runId} did not reach ${status}`)
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(0)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('worker lease heartbeat', () => {
+  it('renews while the loop runs and releases the lease on completion', async () => {
+    const { harness, calls, leases, renewals } = setup({
+      gateway: (calls) => delayedGateway(45_000, calls)
+    })
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'lease-complete' })
+    await waitForStatus(harness, run.id, 'running')
+    expect(leases.get(run.id)).toEqual({ owner: 'worker-a', expiresAt: LEASE_TTL_MS })
+
+    // 45s 时模型返回；此前 20s 与 40s 两次心跳都要把租约续到新的 TTL。
+    await settle(LEASE_TTL_MS)
+    await waitForStatus(harness, run.id, 'completed')
+
+    expect(calls).toHaveLength(1)
+    expect(renewals.length).toBeGreaterThanOrEqual(2)
+    expect(renewals.every((renewal) => renewal.owner === 'worker-a')).toBe(true)
+    expect(leases.size).toBe(0)
+  })
+
+  it('aborts the run as unknown_outcome when renewal is rejected', async () => {
+    const { harness, calls, events, leases, leaseControl } = setup()
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'lease-lost' })
+    await waitForStatus(harness, run.id, 'running')
+    expect(leases.has(run.id)).toBe(true)
+
+    leaseControl.denyRenew = true
+    // 第一次心跳（20s）续约失败即中止；推进到 TTL 之后确认终态不会被循环覆盖。
+    await settle(LEASE_HEARTBEAT_MS)
+    await settle(LEASE_TTL_MS)
+
+    const settled = await harness.getRun(run.id)
+    expect(settled?.status).toBe('unknown_outcome')
+    expect(settled?.errorCode).toBe('AGENT_LEASE_LOST')
+    expect(settled?.finishedAt).toBe(LEASE_HEARTBEAT_MS)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.signal.aborted).toBe(true)
+    expect(leases.size).toBe(0)
+    // 循环的兜底异常路径不再追加 SYS_INTERNAL：租约丢失后 run 不再写事件。
+    const errorCodes = (events.get(run.id) ?? [])
+      .filter((event) => event.kind === 'error')
+      .map((event) => (event.payload as { code?: string }).code)
+    expect(errorCodes).not.toContain('SYS_INTERNAL')
+  })
+
+  it('settles waiting_user as failed because unknown_outcome is unreachable', async () => {
+    const { harness, leaseControl } = setup({
+      definitions: [askDefinition],
+      gateway: () => askGateway()
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: askDefinition.id,
+      idempotencyKey: 'lease-waiting-user'
+    })
+    await waitForStatus(harness, run.id, 'waiting_user')
+
+    leaseControl.denyRenew = true
+    await settle(LEASE_HEARTBEAT_MS)
+
+    const settled = await harness.getRun(run.id)
+    expect(settled?.status).toBe('failed')
+    expect(settled?.errorCode).toBe('AGENT_LEASE_LOST')
+  })
+
+  it('releases the lease when the run is cancelled', async () => {
+    const { harness, leases } = setup()
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'lease-cancel' })
+    await waitForStatus(harness, run.id, 'running')
+    await harness.interrupt(run.id)
+    await settle(LEASE_TTL_MS)
+
+    const settled = await harness.getRun(run.id)
+    expect(settled?.status).toBe('cancelled')
+    expect(leases.size).toBe(0)
+  })
+
+  it('releases held leases on close', async () => {
+    const { harness, leases } = setup()
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'lease-close' })
+    await waitForStatus(harness, run.id, 'running')
+    expect(leases.has(run.id)).toBe(true)
+
+    await harness.close()
+    expect(leases.size).toBe(0)
+  })
+})
+
+describe('worker lease acquisition', () => {
+  it('does not run while another owner holds a live lease, then resumes after release', async () => {
+    const { harness, calls, leases, leaseControl } = setup({
+      gateway: (calls) => delayedGateway(0, calls)
+    })
+    leaseControl.denyAcquire = true
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'lease-held' })
+    await settle(LEASE_HEARTBEAT_MS)
+
+    // 另一个 worker 持有租约：本进程既不执行也不写终态。
+    expect((await harness.getRun(run.id))?.status).toBe('queued')
+    expect(calls).toHaveLength(0)
+    expect(leases.has(run.id)).toBe(false)
+
+    leaseControl.denyAcquire = false
+    await harness.resume(run.id)
+    await settle(LEASE_TTL_MS)
+    expect((await harness.getRun(run.id))?.status).toBe('completed')
+    expect(calls).toHaveLength(1)
+    expect(leases.size).toBe(0)
+  })
+})

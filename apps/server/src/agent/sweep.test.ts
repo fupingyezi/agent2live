@@ -44,7 +44,11 @@ afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
 
-function runRecord(id: string, status: AgentRunStatus): AgentRunRecord {
+function runRecord(
+  id: string,
+  status: AgentRunStatus,
+  lease: { owner: string | null; expiresAt: number | null } = { owner: null, expiresAt: null }
+): AgentRunRecord {
   return {
     id,
     sessionId: 'ases_1',
@@ -63,7 +67,9 @@ function runRecord(id: string, status: AgentRunStatus): AgentRunRecord {
     output: null,
     errorCode: null,
     createdAt: 1000,
-    finishedAt: null
+    finishedAt: null,
+    leaseOwner: lease.owner,
+    leaseExpiresAt: lease.expiresAt
   }
 }
 
@@ -291,6 +297,119 @@ describe('sweepInterruptedRuns', () => {
     expect(updates).toEqual([])
     expect(published).toEqual([])
   })
+
+  it('skips runs whose lease is still live under another worker', async () => {
+    const { store, appended, updates, published } = fakeStore([
+      runRecord('arun_live', 'running', { owner: 'worker-b', expiresAt: 9000 }),
+      runRecord('arun_appr', 'waiting_approval', { owner: 'worker-b', expiresAt: 9000 })
+    ])
+
+    const results = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: () => null,
+      clock,
+      ids,
+      ownerId: 'worker-a'
+    })
+
+    expect(results).toEqual([])
+    expect(appended).toEqual([])
+    expect(updates).toEqual([])
+    expect(published).toEqual([])
+  })
+
+  it('converges side-effecting runs whose lease expired', async () => {
+    const events = await buildEvents('arun_lost', [
+      { kind: 'tool.call.requested', call: { id: 'c1', name: 'psd.patch', argumentsJson: '{}' } },
+      { kind: 'tool.call.started', callId: 'c1' }
+    ])
+    const { store, appended, updates } = fakeStore(
+      [runRecord('arun_lost', 'running', { owner: 'worker-b', expiresAt: 4000 })],
+      new Map([['arun_lost', events]])
+    )
+
+    const results = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
+      clock,
+      ids,
+      ownerId: 'worker-a'
+    })
+
+    expect(results).toEqual([{ runId: 'arun_lost', decision: 'unknown_outcome' }])
+    expect(appended[0]?.payload).toEqual({
+      kind: 'error',
+      code: 'AGENT_RUN_INTERRUPTED',
+      retryable: false,
+      details: { decision: 'unknown_outcome', leaseExpired: true }
+    })
+    expect(updates).toEqual([
+      {
+        id: 'arun_lost',
+        patch: { status: 'unknown_outcome', errorCode: 'AGENT_RUN_INTERRUPTED', finishedAt: 5000 }
+      }
+    ])
+  })
+
+  it('leaves read-only and waiting runs of expired leases non-terminal', async () => {
+    const events = await buildEvents('arun_read', [
+      { kind: 'tool.call.requested', call: { id: 'c1', name: 'docs.read', argumentsJson: '{}' } },
+      { kind: 'tool.call.started', callId: 'c1' }
+    ])
+    const { store, appended, updates } = fakeStore(
+      [
+        runRecord('arun_read', 'running', { owner: 'worker-b', expiresAt: 4000 }),
+        runRecord('arun_user', 'waiting_user', { owner: 'worker-b', expiresAt: 4000 }),
+        runRecord('arun_child', 'waiting_child', { owner: 'worker-b', expiresAt: 4000 })
+      ],
+      new Map([['arun_read', events]])
+    )
+
+    const results = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: resolver({ 'docs.read': 'read' }),
+      clock,
+      ids,
+      ownerId: 'worker-a'
+    })
+
+    expect(results).toEqual([
+      { runId: 'arun_read', decision: 'resume' },
+      { runId: 'arun_user', decision: 'waiting_user' },
+      { runId: 'arun_child', decision: 'waiting_child' }
+    ])
+    expect(appended).toEqual([])
+    expect(updates).toEqual([])
+  })
+
+  it('treats a lease still owned by this process as a crash residual', async () => {
+    const events = await buildEvents('arun_residual', [
+      { kind: 'tool.call.requested', call: { id: 'c1', name: 'psd.patch', argumentsJson: '{}' } },
+      { kind: 'tool.call.started', callId: 'c1' }
+    ])
+    const { store, appended, updates } = fakeStore(
+      [runRecord('arun_residual', 'running', { owner: 'worker-a', expiresAt: 9000 })],
+      new Map([['arun_residual', events]])
+    )
+
+    const results = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
+      clock,
+      ids,
+      ownerId: 'worker-a'
+    })
+
+    expect(results).toEqual([{ runId: 'arun_residual', decision: 'unknown_outcome' }])
+    // 租约尚未过期，审计不标记 leaseExpired。
+    expect(appended[0]?.payload).toEqual({
+      kind: 'error',
+      code: 'AGENT_RUN_INTERRUPTED',
+      retryable: false,
+      details: { decision: 'unknown_outcome' }
+    })
+    expect(updates).toHaveLength(1)
+  })
 })
 
 describe('sweepInterruptedRuns with the real store', () => {
@@ -348,6 +467,155 @@ describe('sweepInterruptedRuns with the real store', () => {
     expect(secondPass).toEqual([])
     expect(await store.readEvents('arun_wait', 0)).toHaveLength(2)
     expect((await store.getRun('arun_wait'))?.status).toBe('failed')
+  })
+
+  it('converges a side-effecting run left behind by an expired lease', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-sweep-lease-'))
+    const db = openDatabase(join(dir, 'sweep-lease.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const store = createAgentStore({ db, clock })
+    await store.createRun({
+      id: 'arun_crash',
+      sessionId: 'ases_crash',
+      parentRunId: null,
+      parentSessionId: null,
+      depth: 0,
+      definitionId: 'prompt.reverse',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'artProject', id: 'artp_1' },
+      inputHash: 'a'.repeat(64),
+      context: {},
+      baseHashes: {},
+      provider: null,
+      idempotencyKey: 'sweep-lease-crash',
+      createdAt: 1000
+    })
+    await store.updateRun('arun_crash', { status: 'running' })
+    const events = await buildEvents('arun_crash', [
+      { kind: 'tool.call.requested', call: { id: 'c1', name: 'psd.patch', argumentsJson: '{}' } },
+      { kind: 'tool.call.started', callId: 'c1' }
+    ])
+    for (const event of events) await store.appendDurable(event)
+    // 存储时钟是 5000：4000 到期的租约属于失联进程。
+    await store.acquireLease('arun_crash', 'crashed-worker', 4000)
+
+    const results = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
+      clock,
+      ids,
+      ownerId: 'boot'
+    })
+
+    expect(results).toEqual([{ runId: 'arun_crash', decision: 'unknown_outcome' }])
+    const run = await store.getRun('arun_crash')
+    expect(run?.status).toBe('unknown_outcome')
+    expect(run?.errorCode).toBe('AGENT_RUN_INTERRUPTED')
+    expect(run?.finishedAt).toBe(5000)
+    const persisted = await store.readEvents('arun_crash', 0)
+    expect(persisted[2]).toMatchObject({
+      kind: 'error',
+      payload: {
+        code: 'AGENT_RUN_INTERRUPTED',
+        details: { decision: 'unknown_outcome', leaseExpired: true }
+      }
+    })
+  })
+
+  it('leaves another worker’s live lease alone until it expires', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-sweep-held-'))
+    const db = openDatabase(join(dir, 'sweep-held.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const store = createAgentStore({ db, clock })
+    await store.createRun({
+      id: 'arun_held',
+      sessionId: 'ases_held',
+      parentRunId: null,
+      parentSessionId: null,
+      depth: 0,
+      definitionId: 'prompt.reverse',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'artProject', id: 'artp_1' },
+      inputHash: 'a'.repeat(64),
+      context: {},
+      baseHashes: {},
+      provider: null,
+      idempotencyKey: 'sweep-lease-held',
+      createdAt: 1000
+    })
+    await store.updateRun('arun_held', { status: 'running' })
+    const events = await buildEvents('arun_held', [
+      { kind: 'tool.call.requested', call: { id: 'c1', name: 'psd.patch', argumentsJson: '{}' } },
+      { kind: 'tool.call.started', callId: 'c1' }
+    ])
+    for (const event of events) await store.appendDurable(event)
+    await store.acquireLease('arun_held', 'other-worker', 9000)
+
+    const live = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
+      clock,
+      ids,
+      ownerId: 'boot'
+    })
+    expect(live).toEqual([])
+    expect((await store.getRun('arun_held'))?.status).toBe('running')
+
+    // 租约到期后，下一个启动的扫描可以按中断分类收敛该 run。
+    await store.renewLease('arun_held', 'other-worker', 4000)
+    const expired = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
+      clock,
+      ids,
+      ownerId: 'boot'
+    })
+    expect(expired).toEqual([{ runId: 'arun_held', decision: 'unknown_outcome' }])
+    expect((await store.getRun('arun_held'))?.status).toBe('unknown_outcome')
+  })
+
+  it('converges crash residuals that still carry this process’s lease', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-sweep-residual-'))
+    const db = openDatabase(join(dir, 'sweep-residual.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const store = createAgentStore({ db, clock })
+    await store.createRun({
+      id: 'arun_residual',
+      sessionId: 'ases_residual',
+      parentRunId: null,
+      parentSessionId: null,
+      depth: 0,
+      definitionId: 'prompt.reverse',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'artProject', id: 'artp_1' },
+      inputHash: 'a'.repeat(64),
+      context: {},
+      baseHashes: {},
+      provider: null,
+      idempotencyKey: 'sweep-lease-residual',
+      createdAt: 1000
+    })
+    await store.updateRun('arun_residual', { status: 'running' })
+    const events = await buildEvents('arun_residual', [
+      { kind: 'tool.call.requested', call: { id: 'c1', name: 'psd.patch', argumentsJson: '{}' } },
+      { kind: 'tool.call.started', callId: 'c1' }
+    ])
+    for (const event of events) await store.appendDurable(event)
+    await store.acquireLease('arun_residual', 'boot', 9000)
+
+    const results = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
+      clock,
+      ids,
+      ownerId: 'boot'
+    })
+
+    expect(results).toEqual([{ runId: 'arun_residual', decision: 'unknown_outcome' }])
+    expect((await store.getRun('arun_residual'))?.status).toBe('unknown_outcome')
   })
 })
 

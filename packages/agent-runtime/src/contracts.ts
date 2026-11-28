@@ -521,6 +521,18 @@ export interface AgentSessionRecord {
   createdAt: number
 }
 
+/**
+ * worker 租约：同一 run 同一时刻只允许一个进程推进。租约到期后其它进程可以接管；
+ * 续约与释放都要求 owner 匹配，旧持有者因此无法覆盖或清掉新持有者的租约。
+ */
+export interface LeaseStore {
+  /** 仅在没有存活租约或持有者就是本 owner 时成功；条件更新保证并发争抢只有一个赢家。 */
+  acquireLease(runId: string, ownerId: string, expiresAt: number): Promise<boolean>
+  renewLease(runId: string, ownerId: string, expiresAt: number): Promise<boolean>
+  /** 只在 owner 匹配时清空，避免迟到的释放把已转交给新持有者的租约抹掉。 */
+  releaseLease(runId: string, ownerId: string): Promise<void>
+}
+
 export interface AgentRunRecord {
   id: string
   sessionId: string
@@ -547,6 +559,10 @@ export interface AgentRunRecord {
   errorCode: string | null
   createdAt: number
   finishedAt: number | null
+  /** 当前持有该 run 的 worker 标识；没有租约时省略或为 null。 */
+  leaseOwner?: string | null
+  /** 租约到期时间（epoch ms）；到期后其它 worker 可以接管。 */
+  leaseExpiresAt?: number | null
 }
 
 export interface NewAgentRunRecord {
@@ -681,7 +697,7 @@ export interface AgentSkillBindingRecord {
   createdAt: number
 }
 
-export interface AgentRunStore {
+export interface AgentRunStore extends LeaseStore {
   createRun(record: NewAgentRunRecord): Promise<AgentRunRecord>
   getRun(id: string): Promise<AgentRunRecord | null>
   findByIdempotencyKey(key: string): Promise<AgentRunRecord | null>

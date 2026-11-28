@@ -51,6 +51,8 @@ interface RunRow {
   error_code: string | null
   created_at: number
   finished_at: number | null
+  lease_owner: string | null
+  lease_expires_at: number | null
 }
 
 interface SessionRow {
@@ -244,7 +246,9 @@ function toRunRecord(row: RunRow): AgentRunRecord {
     output: row.output_json === null ? null : (JSON.parse(row.output_json) as AgentOutput),
     errorCode: row.error_code,
     createdAt: row.created_at,
-    finishedAt: row.finished_at
+    finishedAt: row.finished_at,
+    leaseOwner: row.lease_owner,
+    leaseExpiresAt: row.lease_expires_at
   }
 }
 
@@ -543,6 +547,39 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       )
       .all(runId) as SkillBindingRow[]
     return rows.map(toSkillBinding)
+  }
+
+  /**
+   * 租约获取是单条条件更新：无租约、租约已到期或持有者就是本进程时才命中。
+   * 到期判断取存储的当前时钟，调用方传入的 expiresAt 只决定新租约何时失效。
+   */
+  async function acquireLease(id: string, ownerId: string, expiresAt: number): Promise<boolean> {
+    const changes = db
+      .prepare(
+        `update agent_runs
+         set lease_owner = ?, lease_expires_at = ?
+         where id = ?
+           and (lease_owner is null or lease_expires_at is null or lease_expires_at <= ? or lease_owner = ?)`
+      )
+      .run(ownerId, expiresAt, id, clock.now(), ownerId).changes
+    return changes === 1
+  }
+
+  /** 续约只认 owner：旧持有者在租约转手后无法延长自己的窗口。 */
+  async function renewLease(id: string, ownerId: string, expiresAt: number): Promise<boolean> {
+    const changes = db
+      .prepare('update agent_runs set lease_expires_at = ? where id = ? and lease_owner = ?')
+      .run(expiresAt, id, ownerId).changes
+    return changes === 1
+  }
+
+  /** 释放同样只认 owner：迟到的释放不能抹掉已经转交给新持有者的租约。 */
+  async function releaseLease(id: string, ownerId: string): Promise<void> {
+    db.prepare(
+      `update agent_runs
+       set lease_owner = null, lease_expires_at = null
+       where id = ? and lease_owner = ?`
+    ).run(id, ownerId)
   }
 
   async function updateRun(
@@ -886,6 +923,9 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     listChildResults,
     recordSkillBinding,
     listSkillBindings,
+    acquireLease,
+    renewLease,
+    releaseLease,
     updateRun,
     appendEvent: appendDurable,
     appendDurable,
