@@ -3,3 +3,17 @@ export * from './contracts'
 
 /** 结构化事件发射：durable 持久化并链式校验，ephemeral 仅实时推送。 */
 export * from './events/emitter'
+
+/** 工具规格、注册句柄与宿主 hook 契约；registry 仅供 Harness 内部使用。 */
+export { defineTool, toolSpecOf } from './tools/definition'
+export type {
+  AgentToolGateway,
+  ToolApproval,
+  ToolContext,
+  ToolExecute,
+  ToolHandle,
+  ToolHook,
+  ToolSideEffect,
+  ToolSpecification
+} from './tools/definition'
+export type { PreparedToolCall } from './tools/registry'
