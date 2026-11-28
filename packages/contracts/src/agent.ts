@@ -96,6 +96,30 @@ export const agentRunDtoSchema = z
 
 export type AgentRunDto = z.infer<typeof agentRunDtoSchema>
 
+export const AGENT_APPROVAL_STATUSES = ['pending', 'approved', 'denied', 'expired'] as const
+
+export type AgentApprovalStatus = (typeof AGENT_APPROVAL_STATUSES)[number]
+
+export const agentApprovalStatusSchema = z.enum(AGENT_APPROVAL_STATUSES)
+
+export const agentApprovalDecisionSchema = z.object({ decision: z.enum(['approved', 'denied']) }).strict()
+
+export type AgentApprovalDecision = z.infer<typeof agentApprovalDecisionSchema>
+
+export const agentApprovalDtoSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    runId: z.string().min(1).max(64),
+    toolId: z.string().min(1).max(64),
+    status: agentApprovalStatusSchema,
+    requiresProof: z.boolean(),
+    createdAt: z.number().int().nonnegative(),
+    resolvedAt: z.number().int().nonnegative().nullable()
+  })
+  .strict()
+
+export type AgentApprovalDto = z.infer<typeof agentApprovalDtoSchema>
+
 export const agentEventDtoSchema = z
   .object({
     schemaVersion: z.literal('agent-chunk/1'),

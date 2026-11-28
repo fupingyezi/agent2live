@@ -1158,6 +1158,50 @@ export const ERROR_REGISTRY = {
     '审批请求不存在',
     '指定的审批请求不存在或已处理'
   ),
+  AGENT_APPROVAL_EXPIRED: def(
+    'AGENT_APPROVAL_EXPIRED',
+    409,
+    'conflict',
+    true,
+    'warning',
+    'errors.agentApprovalExpired',
+    'retry',
+    '审批已过期',
+    '审批请求超过等待时限'
+  ),
+  AGENT_APPROVAL_SCOPE_MISMATCH: def(
+    'AGENT_APPROVAL_SCOPE_MISMATCH',
+    409,
+    'conflict',
+    false,
+    'error',
+    'errors.agentApprovalScopeMismatch',
+    'none',
+    '审批绑定不匹配',
+    'proof 绑定的工具调用、scope 或 hash 与当前请求不一致'
+  ),
+  AGENT_APPROVAL_PROOF_INVALID: def(
+    'AGENT_APPROVAL_PROOF_INVALID',
+    403,
+    'permission',
+    false,
+    'error',
+    'errors.agentApprovalProofInvalid',
+    'none',
+    '审批证明无效',
+    'proof 未由本地 UI 铸造或绑定错误'
+  ),
+  AGENT_APPROVAL_PROOF_REUSED: def(
+    'AGENT_APPROVAL_PROOF_REUSED',
+    409,
+    'conflict',
+    false,
+    'error',
+    'errors.agentApprovalProofReused',
+    'none',
+    '审批证明已使用',
+    '同一 proof 不能被消费两次'
+  ),
   AGENT_INBOX_FULL: def(
     'AGENT_INBOX_FULL',
     409,
@@ -1422,6 +1466,39 @@ export const ERROR_REGISTRY = {
     'none',
     '操作被拒绝',
     '用户拒绝或审批超时'
+  ),
+  TOOL_SCOPE_DENIED: def(
+    'TOOL_SCOPE_DENIED',
+    403,
+    'permission',
+    false,
+    'warning',
+    'errors.toolScopeDenied',
+    'none',
+    '工具超出作用域',
+    '工具不可用于当前 run 的 scope'
+  ),
+  TOOL_BASE_REQUIRED: def(
+    'TOOL_BASE_REQUIRED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.toolBaseRequired',
+    'fix_input',
+    '缺少基底 hash',
+    '写工具要求 run 携带 base hash'
+  ),
+  TOOL_BASE_MISMATCH: def(
+    'TOOL_BASE_MISMATCH',
+    409,
+    'conflict',
+    false,
+    'error',
+    'errors.toolBaseMismatch',
+    'refresh_resource',
+    '基底已变化',
+    '工具携带的 base hash 与 run 固定的状态 hash 不一致'
   ),
   TOOL_EXECUTION_BLOCKED: def(
     'TOOL_EXECUTION_BLOCKED',

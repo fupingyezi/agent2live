@@ -183,6 +183,12 @@ describe('error registry', () => {
     })
   })
 
+  it('registers policy error codes', () => {
+    expect(ERROR_REGISTRY.TOOL_SCOPE_DENIED.httpStatus).toBe(403)
+    expect(ERROR_REGISTRY.TOOL_BASE_REQUIRED.httpStatus).toBe(409)
+    expect(ERROR_REGISTRY.AGENT_APPROVAL_PROOF_REUSED.httpStatus).toBe(409)
+  })
+
   it('requires explicit confirmation before a billable provider probe', () => {
     expect(getErrorDefinition('PROVIDER_BILLABLE_CONFIRMATION_REQUIRED')).toMatchObject({
       httpStatus: 422,

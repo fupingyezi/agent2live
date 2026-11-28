@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  agentApprovalDecisionSchema,
+  agentApprovalDtoSchema,
   agentAskUserAnswerSchema,
   agentEventDtoSchema,
   agentOutputSchema,
@@ -71,6 +73,52 @@ describe('agentRunDtoSchema', () => {
       finishedAt: null
     }
     expect(agentRunDtoSchema.parse(dto)).toEqual(dto)
+  })
+})
+
+describe('agent approval decision', () => {
+  it('accepts a plain approval decision', () => {
+    expect(agentApprovalDecisionSchema.parse({ decision: 'approved' })).toEqual({
+      decision: 'approved'
+    })
+  })
+
+  it('rejects client-supplied proof hashes', () => {
+    expect(() =>
+      agentApprovalDecisionSchema.parse({
+        decision: 'approved',
+        proof: { stateHash: 'a'.repeat(64), contentHash: 'b'.repeat(64) }
+      })
+    ).toThrow()
+  })
+})
+
+describe('agentApprovalDtoSchema', () => {
+  it('round-trips a pending approval that requires proof', () => {
+    const dto = {
+      id: newId('agentApproval'),
+      runId: newId('agentRun'),
+      toolId: 'live2d.commitVersion',
+      status: 'pending' as const,
+      requiresProof: true,
+      createdAt: 1,
+      resolvedAt: null
+    }
+    expect(agentApprovalDtoSchema.parse(dto)).toEqual(dto)
+  })
+
+  it('rejects an unknown approval status', () => {
+    expect(() =>
+      agentApprovalDtoSchema.parse({
+        id: newId('agentApproval'),
+        runId: newId('agentRun'),
+        toolId: 'live2d.commitVersion',
+        status: 'cancelled',
+        requiresProof: false,
+        createdAt: 1,
+        resolvedAt: null
+      })
+    ).toThrow()
   })
 })
 
