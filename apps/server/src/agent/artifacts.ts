@@ -8,6 +8,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeSync
 } from 'node:fs'
 import { join } from 'node:path'
@@ -65,7 +66,12 @@ export function createFileArtifactStore(input: { dataDir: string; clock: Clock }
   }> {
     const artifactId = sha256Hex(record.bytes)
     const bytesPath = bytesPathOf(artifactId)
-    if (!existsSync(bytesPath)) writeAtomic(bytesPath, record.bytes)
+    if (existsSync(bytesPath)) {
+      // 同名文件按内容寻址只能来自同一份字节；长度不符说明存储已被破坏，不能继续复用。
+      if (statSync(bytesPath).size !== record.bytes.length) throw new Error('ARTIFACT_CORRUPT')
+    } else {
+      writeAtomic(bytesPath, record.bytes)
+    }
     const metadataPath = metadataPathOf(artifactId)
     if (!existsSync(metadataPath)) {
       const metadata: ArtifactMetadata = {
@@ -95,7 +101,13 @@ export function createFileArtifactStore(input: { dataDir: string; clock: Clock }
     } catch {
       return null
     }
-    const bytes = readFileSync(bytesPath)
+    let bytes: Buffer
+    try {
+      bytes = readFileSync(bytesPath)
+    } catch {
+      // existsSync 与 readFileSync 之间文件可能被删除或失去权限；契约只以 null 表达未命中。
+      return null
+    }
     if (sha256Hex(bytes) !== artifactId) return null
     return { mediaType, bytes }
   }

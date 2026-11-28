@@ -139,6 +139,20 @@ async function loadLoopSnapshot(
   }
 }
 
+/** 快照必须是 JSON：循环引用与 BigInt 在序列化阶段就淘汰，不能落成空占位。 */
+function serializeSnapshot(snapshot: unknown): string {
+  let serialized: string | undefined
+  try {
+    serialized = JSON.stringify(snapshot)
+  } catch {
+    throw new AgentRuntimeError('SYS_INTERNAL', { reason: 'SNAPSHOT_NOT_SERIALIZABLE' })
+  }
+  if (serialized === undefined) {
+    throw new AgentRuntimeError('SYS_INTERNAL', { reason: 'SNAPSHOT_NOT_SERIALIZABLE' })
+  }
+  return serialized
+}
+
 /**
  * 解析与存储必须成对配置：只配置解析器会把多 MB 业务文档写进 run 行，因此直接拒绝；
  * 两者都未配置时保持内联上下文，仅适用于小输入与测试。
@@ -151,10 +165,7 @@ async function resolveRunSnapshot(
   if (!deps.snapshots) return { baseHashes: request.baseHashes ?? {}, snapshotRef: null }
   if (!deps.artifacts) throw new AgentRuntimeError('SNAPSHOT_STORE_REQUIRED', { runId })
   const resolved = await deps.snapshots.resolve(request.scope, request.context)
-  const serialized = JSON.stringify(resolved.snapshot)
-  if (serialized === undefined) {
-    throw new AgentRuntimeError('SYS_INTERNAL', { reason: 'SNAPSHOT_NOT_SERIALIZABLE' })
-  }
+  const serialized = serializeSnapshot(resolved.snapshot)
   const stored = await deps.artifacts.put({
     runId,
     kind: 'snapshot',

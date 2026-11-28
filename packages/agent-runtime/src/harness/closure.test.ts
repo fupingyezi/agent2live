@@ -9,10 +9,12 @@ import {
   type AgentRunRecord,
   type AgentRunStore,
   type ArtifactStore,
+  type ContextProjection,
   type EventSink,
   type NewAgentRunRecord,
   type PendingApproval,
   type PersistedAgentEvent,
+  type ProviderChatInput,
   type SnapshotProvider,
   type ToolCallRecord
 } from '../contracts'
@@ -21,7 +23,27 @@ import { defineTool } from '../tools/definition'
 
 const snapshot = { document: { id: 'doc_1', title: 'fixture' }, materials: ['a', 'b'] }
 
+/** 与真实快照同形但标记不同，内联上下文一旦漏进投影就能被断言发现。 */
+const decoyContext = { document: { id: 'decoy-marker' } }
+
 const baseHashes = { document: 'c'.repeat(64) }
+
+/** 投影只读取快照的标记字段，模型消息里因此能区分解析后的快照与内联输入。 */
+function renderSnapshot(value: unknown): string {
+  const record = (typeof value === 'object' && value !== null ? value : {}) as {
+    document?: { id?: unknown }
+    materials?: unknown
+  }
+  const documentId = typeof record.document?.id === 'string' ? record.document.id : 'no-document'
+  const materials = Array.isArray(record.materials) ? record.materials.join(',') : 'no-materials'
+  return `${documentId}:${materials}`
+}
+
+const projection: ContextProjection = {
+  id: 'fixture.projection',
+  version: '1.0.0',
+  project: ({ snapshot: value }) => [{ id: 'fixture.snapshot', kind: 'sampled', text: renderSnapshot(value) }]
+}
 
 const definition: AgentDefinition = {
   id: 'fixture.closure',
@@ -32,7 +54,7 @@ const definition: AgentDefinition = {
   outputSchema: z.object({ echo: z.string() }),
   proposalSchema: 'fixture-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
-  projection: null,
+  projection,
   limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 2 }
 }
 
@@ -40,7 +62,7 @@ const runRequest = {
   definitionId: 'fixture.closure',
   definitionVersion: '1.0.0',
   scope: { kind: 'fixture', id: 'f1' },
-  context: { documentId: 'doc_1' },
+  context: decoyContext,
   provider: { connectionId: 'conn_1', modelId: 'model_1' },
   idempotencyKey: 'closure-1'
 }
@@ -142,10 +164,11 @@ function memoryArtifacts() {
   return { store, stored, writes }
 }
 
-function proposalGateway(): AgentProviderGateway {
+function proposalGateway(captured: ProviderChatInput[]): AgentProviderGateway {
   let turn = 0
   return {
-    async chat() {
+    async chat(input) {
+      captured.push(input)
       turn += 1
       if (turn === 1) {
         return {
@@ -160,15 +183,18 @@ function proposalGateway(): AgentProviderGateway {
   }
 }
 
-function setup(options: { withArtifacts?: boolean } = {}) {
+function setup(
+  options: { withArtifacts?: boolean; artifactStore?: ArtifactStore; snapshotValue?: unknown } = {}
+) {
   const memory = memoryStore()
   const artifacts = memoryArtifacts()
+  const captured: ProviderChatInput[] = []
   const executions = { count: 0 }
   const snapshotCalls: Array<{ scope: { kind: string; id: string }; context: Record<string, unknown> }> = []
   const snapshots: SnapshotProvider = {
     async resolve(scope, context) {
       snapshotCalls.push({ scope, context })
-      return { snapshot, baseHashes }
+      return { snapshot: options.snapshotValue ?? snapshot, baseHashes }
     }
   }
   const echoTool = defineTool(
@@ -199,7 +225,7 @@ function setup(options: { withArtifacts?: boolean } = {}) {
   let idCounter = 0
   const harness = createAgentHarness({
     definitions: [definition],
-    providerGateways: proposalGateway(),
+    providerGateways: proposalGateway(captured),
     runStore: memory.store,
     eventSink: sink,
     clock: { now: () => 1000 },
@@ -216,9 +242,39 @@ function setup(options: { withArtifacts?: boolean } = {}) {
     },
     toolGateway: { list: () => [echoTool] },
     snapshots,
-    ...(options.withArtifacts === false ? {} : { artifacts: artifacts.store })
+    ...(options.withArtifacts === false ? {} : { artifacts: options.artifactStore ?? artifacts.store })
   })
-  return { harness, memory, artifacts, executions, snapshotCalls }
+  return { harness, memory, artifacts, executions, snapshotCalls, captured }
+}
+
+/** 所有模型请求里可见的文本；投影哨兵与内联输入的标记都只能在其中辨认。 */
+function modelTexts(captured: ProviderChatInput[]): string[] {
+  return captured.map((request) => request.messages.map((message) => message.text).join('\n'))
+}
+
+/** 直接落一条已持久化的 run，用于验证恢复路径只依赖存储中的输入与快照引用。 */
+function seedRun(
+  runs: Map<string, AgentRunRecord>,
+  overrides: Partial<AgentRunRecord> & { id: string }
+): void {
+  runs.set(overrides.id, {
+    sessionId: `asess_${overrides.id}`,
+    parentRunId: null,
+    definitionId: definition.id,
+    definitionVersion: definition.version,
+    scope: runRequest.scope,
+    status: 'queued',
+    inputHash: hashCanonical({}),
+    context: decoyContext,
+    baseHashes,
+    snapshotRef: null,
+    provider: runRequest.provider,
+    output: null,
+    errorCode: null,
+    createdAt: 0,
+    finishedAt: null,
+    ...overrides
+  })
 }
 
 async function waitFor(check: () => boolean | Promise<boolean>): Promise<void> {
@@ -253,7 +309,7 @@ async function decideWhenReady(harness: AgentHarness, store: AgentRunStore, runI
 
 describe('agent harness closure', () => {
   it('runs approval, tool audit, snapshot restore and replay verification end to end', async () => {
-    const { harness, memory, artifacts, executions, snapshotCalls } = setup()
+    const { harness, memory, artifacts, executions, snapshotCalls, captured } = setup()
 
     const run = await harness.createRun(runRequest)
     const expectedArtifactId = sha256Hex(Buffer.from(JSON.stringify(snapshot), 'utf8'))
@@ -281,6 +337,12 @@ describe('agent harness closure', () => {
     expect(settled.status).toBe('completed')
     expect(settled.output).toMatchObject({ kind: 'proposal', payload: { echo: 'hi' } })
     expect(executions.count).toBe(1)
+    const createRunTexts = modelTexts(captured)
+    expect(createRunTexts.length).toBeGreaterThanOrEqual(2)
+    for (const text of createRunTexts) {
+      expect(text).toContain('doc_1:a,b')
+      expect(text).not.toContain('decoy-marker')
+    }
     expect(memory.statusAdvances).toEqual(['prepared', 'pending_approval', 'started', 'succeeded'])
     expect(memory.invocations.filter((record) => record.callId === 'call_echo')).toMatchObject([
       { status: 'succeeded', policyRule: 'policy.require_approval' }
@@ -334,26 +396,86 @@ describe('agent harness closure', () => {
     await harness.close()
   })
 
+  it('delivers the restored artifact snapshot to the model after resume', async () => {
+    const { harness, memory, artifacts, captured } = setup()
+    const stored = await artifacts.store.put({
+      runId: 'arun_resume_snapshot',
+      kind: 'snapshot',
+      mediaType: 'application/json',
+      bytes: Buffer.from(JSON.stringify(snapshot), 'utf8')
+    })
+    seedRun(memory.runs, {
+      id: 'arun_resume_snapshot',
+      snapshotRef: { artifactId: stored.artifactId, hash: stored.hash }
+    })
+
+    await harness.resume('arun_resume_snapshot')
+    await waitForStatus(harness, 'arun_resume_snapshot', 'waiting_approval')
+    await decideWhenReady(harness, memory.store, 'arun_resume_snapshot')
+    const settled = await harness.awaitTerminal('arun_resume_snapshot')
+
+    expect(settled.status).toBe('completed')
+    const resumedTexts = modelTexts(captured)
+    expect(resumedTexts.length).toBeGreaterThanOrEqual(2)
+    for (const text of resumedTexts) {
+      expect(text).toContain('doc_1:a,b')
+      expect(text).not.toContain('decoy-marker')
+    }
+
+    await harness.close()
+  })
+
+  it('fails a run when artifact bytes do not match the recorded hash', async () => {
+    const mismatched: ArtifactStore = {
+      async put(record) {
+        const artifactId = sha256Hex(record.bytes)
+        return { artifactId, hash: artifactId }
+      },
+      async get() {
+        return {
+          mediaType: 'application/json',
+          bytes: Buffer.from('{"document":{"id":"tampered"}}')
+        }
+      }
+    }
+    const { harness, memory } = setup({ artifactStore: mismatched })
+
+    const run = await harness.createRun(runRequest)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
+    const error = (memory.events.get(run.id) ?? []).find((event) => event.kind === 'error')
+    expect(error?.payload).toMatchObject({
+      kind: 'error',
+      code: 'AGENT_REPLAY_INVALID',
+      retryable: false,
+      details: { reason: 'SNAPSHOT_HASH_MISMATCH' }
+    })
+
+    await harness.close()
+  })
+
+  it('maps unserializable snapshots to an internal error before creating a run row', async () => {
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    const { harness, memory, artifacts } = setup({ snapshotValue: circular })
+
+    await expect(harness.createRun(runRequest)).rejects.toMatchObject({
+      code: 'SYS_INTERNAL',
+      details: { reason: 'SNAPSHOT_NOT_SERIALIZABLE' }
+    })
+    expect(memory.runs.size).toBe(0)
+    expect(artifacts.writes).toHaveLength(0)
+
+    await harness.close()
+  })
+
   it('fails a resumed run whose snapshot artifact is missing', async () => {
     const { harness, memory } = setup()
     const missing = 'd'.repeat(64)
-    memory.runs.set('arun_missing_snapshot', {
+    seedRun(memory.runs, {
       id: 'arun_missing_snapshot',
-      sessionId: 'asess_missing_snapshot',
-      parentRunId: null,
-      definitionId: definition.id,
-      definitionVersion: definition.version,
-      scope: runRequest.scope,
-      status: 'queued',
-      inputHash: hashCanonical({}),
-      context: runRequest.context,
-      baseHashes,
-      snapshotRef: { artifactId: missing, hash: missing },
-      provider: runRequest.provider,
-      output: null,
-      errorCode: null,
-      createdAt: 0,
-      finishedAt: null
+      snapshotRef: { artifactId: missing, hash: missing }
     })
 
     await harness.resume('arun_missing_snapshot')

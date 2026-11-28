@@ -165,6 +165,21 @@ describe('createAgentStore', () => {
     })
   })
 
+  it('reads legacy rows without a snapshot reference as inline context', async () => {
+    const { db, store } = setupWithDatabase()
+    await store.createRun(runRecord)
+    const legacyHashes = { draft: 'e'.repeat(64) }
+    db.prepare('update agent_runs set context_json = ? where id = ?').run(
+      JSON.stringify({ input: runRecord.context, baseHashes: legacyHashes }),
+      runRecord.id
+    )
+
+    const loaded = await store.getRun(runRecord.id)
+    expect(loaded?.snapshotRef).toBeNull()
+    expect(loaded?.context).toEqual(runRecord.context)
+    expect(loaded?.baseHashes).toEqual(legacyHashes)
+  })
+
   it('round-trips snapshot references and rejects malformed references', async () => {
     const { db, store } = setupWithDatabase()
     const snapshotRef = { artifactId: 'a'.repeat(64), hash: 'b'.repeat(64) }

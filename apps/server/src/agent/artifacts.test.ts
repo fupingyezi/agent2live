@@ -70,19 +70,43 @@ describe('createFileArtifactStore', () => {
   })
 
   it('returns null when bytes or metadata are missing', async () => {
-    const { store } = setup()
+    const { store, root } = setup()
     const bytes = Buffer.from('payload', 'utf8')
-    const stored = await store.put({
+    const record = {
       runId: 'arun_1',
-      kind: 'staging',
+      kind: 'staging' as const,
       mediaType: 'application/json',
       bytes
-    })
+    }
+    const stored = await store.put(record)
 
     expect(await store.get(stored.artifactId)).not.toBeNull()
     expect(await store.get('f'.repeat(64))).toBeNull()
     expect(await store.get('not-a-hash')).toBeNull()
     expect(await store.get('../escape')).toBeNull()
+
+    rmSync(join(root, stored.artifactId))
+    expect(await store.get(stored.artifactId)).toBeNull()
+
+    await store.put(record)
+    rmSync(join(root, `${stored.artifactId}.json`))
+    expect(await store.get(stored.artifactId)).toBeNull()
+  })
+
+  it('rejects reusing a corrupted content file of the wrong size', async () => {
+    const { store, root } = setup()
+    const bytes = Buffer.from('payload', 'utf8')
+    const artifactId = sha256Hex(bytes)
+    writeFileSync(join(root, artifactId), 'short')
+
+    await expect(
+      store.put({
+        runId: 'arun_1',
+        kind: 'snapshot',
+        mediaType: 'application/json',
+        bytes
+      })
+    ).rejects.toThrow('ARTIFACT_CORRUPT')
   })
 
   it('returns null when stored bytes no longer match the content hash', async () => {
