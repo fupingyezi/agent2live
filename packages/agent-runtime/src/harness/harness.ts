@@ -26,6 +26,7 @@ import {
   type LiveAgentEvent,
   type MediaResolver,
   type PendingApproval,
+  type PersistedAgentEvent,
   type SnapshotProvider
 } from '../contracts'
 import { createBudgetLedger, type BudgetLedger } from '../budget/ledger'
@@ -561,6 +562,39 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     })
   }
 
+  /**
+   * 会话历史只取当前 run 之前（created_at/id 序）已完成的根 run：失败、取消、未知或
+   * 未结束的 run 可能留下不完整对话，不进入后续上下文；子 run 使用独立会话，
+   * 深度过滤同时挡住共享会话中的子级事件。
+   * 事件按全局到达序一次读取，再按 run 分组重建——seq 在每个 run 内独立递增，
+   * 跨 run 拼接成单一事件流会被顺序校验拒绝。
+   */
+  async function sessionHistoryFor(run: AgentRunRecord): Promise<AgentMessage[]> {
+    const runs = await deps.runStore.listSessionRuns(run.sessionId)
+    const prior = runs.filter(
+      (candidate) =>
+        candidate.id !== run.id &&
+        (candidate.createdAt < run.createdAt ||
+          (candidate.createdAt === run.createdAt && candidate.id < run.id)) &&
+        candidate.depth === 0 &&
+        candidate.status === 'completed'
+    )
+    if (prior.length === 0) return []
+    const eligible = new Set(prior.map((candidate) => candidate.id))
+    const grouped = new Map<string, PersistedAgentEvent[]>()
+    for (const event of await deps.runStore.listSessionEvents(run.sessionId)) {
+      if (!eligible.has(event.runId)) continue
+      const list = grouped.get(event.runId)
+      if (list) list.push(event)
+      else grouped.set(event.runId, [event])
+    }
+    const history: AgentMessage[] = []
+    for (const candidate of prior) {
+      history.push(...rebuildHistory(grouped.get(candidate.id) ?? []))
+    }
+    return history
+  }
+
   async function startLoop(run: AgentRunRecord, registered?: AbortController): Promise<void> {
     if (!registered && controllers.has(run.id)) return
     const controller = registered ?? new AbortController()
@@ -627,8 +661,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       let initialHistory: AgentMessage[] = []
       if (definition.executionMode === 'model') {
         try {
+          // 会话前缀先于本 run 的事件进入模型历史；恢复时它也必须参与请求 hash 复算。
+          const sessionPrefix = await sessionHistoryFor(run)
           // 恢复只接受可重放的记录：请求 hash、系统提示词承诺与历史重建任一不符都拒绝继续。
-          const replay = verifyReplay(existing)
+          const replay = verifyReplay(existing, sessionPrefix)
           if (!replay.ok) {
             throw new AgentRuntimeError('AGENT_REPLAY_INVALID', {
               reason: 'REQUEST_HASH_MISMATCH',
@@ -640,7 +676,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           }
           // 崩溃点落在 user 与 assistant 事件之间时，重建历史已含该输入，循环仍会按投影再装配
           // 一条；相邻 user 消息对重放 hash 是一致的，待持久执行复用未消费输入后再消除。
-          initialHistory = await resolveHistoryMedia(rebuildHistory(existing), deps.media)
+          initialHistory = await resolveHistoryMedia(rebuildHistory(existing, sessionPrefix), deps.media)
         } catch (error) {
           const code = error instanceof AgentRuntimeError ? error.code : 'AGENT_REPLAY_INVALID'
           try {
@@ -1073,18 +1109,25 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
   }
 
-  /** 幂等键只能复现同一份请求：输入 hash 与 Provider 选择任一不同都说明键被复用。 */
+  /**
+   * 幂等键只能复现同一份请求：输入 hash、Provider 选择、会话与因果任一不同都说明键被复用。
+   * 省略 sessionId 表示新建会话，重复请求不因首次分配了会话而失配；显式会话必须逐字一致。
+   */
   function assertSameRequest(
     existing: AgentRunRecord,
     inputHash: string,
-    provider: { connectionId: string; modelId: string } | null
+    provider: { connectionId: string; modelId: string } | null,
+    sessionId?: string,
+    causedByRunId?: string
   ): void {
     const sameProvider =
       existing.provider === null || provider === null
         ? existing.provider === provider
         : existing.provider.connectionId === provider.connectionId &&
           existing.provider.modelId === provider.modelId
-    if (existing.inputHash !== inputHash || !sameProvider) {
+    const sameSession = sessionId === undefined || existing.sessionId === sessionId
+    const sameCause = (causedByRunId ?? null) === existing.causedByRunId
+    if (existing.inputHash !== inputHash || !sameProvider || !sameSession || !sameCause) {
       throw new AgentRuntimeError('IDEMPOTENCY_KEY_REUSED', { scope: 'agentRun' })
     }
   }
@@ -1098,7 +1141,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     })
     const existing = await deps.runStore.findByIdempotencyKey(request.idempotencyKey)
     if (existing) {
-      assertSameRequest(existing, inputHash, request.provider)
+      assertSameRequest(existing, inputHash, request.provider, request.sessionId, request.causedByRunId)
       return existing
     }
     const definition = findDefinition(request.definitionId, request.definitionVersion)
@@ -1120,15 +1163,34 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         reason: 'TOOL_WORKFLOW_PROVIDER_NOT_ALLOWED'
       })
     }
+    // 显式会话必须已存在：归入不存在的会话会让历史与因果指向无法解析的目标。
+    if (request.sessionId !== undefined) {
+      const session = await deps.runStore.getSession(request.sessionId)
+      if (!session) {
+        throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: request.sessionId })
+      }
+    }
+    // 因果只连接已收敛的运行：未终态的前置 run 可能失败或改写结果，不能作为既成事实。
+    if (request.causedByRunId !== undefined) {
+      const cause = await deps.runStore.getRun(request.causedByRunId)
+      if (!cause) throw new AgentRuntimeError('AGENT_RUN_NOT_FOUND', { runId: request.causedByRunId })
+      if (!isTerminalRunStatus(cause.status)) {
+        throw new AgentRuntimeError('AGENT_CAUSE_NOT_TERMINAL', {
+          causedByRunId: cause.id,
+          status: cause.status
+        })
+      }
+    }
     const runId = deps.ids.next('agentRun')
     const snapshot = await resolveRunSnapshot(deps, runId, request)
     let run: AgentRunRecord
     try {
       run = await deps.runStore.createRun({
         id: runId,
-        sessionId: deps.ids.next('agentSession'),
+        sessionId: request.sessionId ?? deps.ids.next('agentSession'),
         parentRunId: null,
         parentSessionId: null,
+        causedByRunId: request.causedByRunId ?? null,
         depth: 0,
         workflowName: definition.orchestration?.name ?? null,
         definitionId: request.definitionId,
@@ -1146,7 +1208,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       // 并发创建可能输在唯一约束上：胜者已写入同一个键时按幂等语义返回它。
       const winner = await deps.runStore.findByIdempotencyKey(request.idempotencyKey)
       if (!winner) throw error
-      assertSameRequest(winner, inputHash, request.provider)
+      assertSameRequest(winner, inputHash, request.provider, request.sessionId, request.causedByRunId)
       return winner
     }
     await bindLoadedSkills(run, definition)
@@ -1233,7 +1295,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
 
   async function performResume(runId: string): Promise<AgentRunRecord> {
     const run = await requireRun(runId)
-    if (isTerminalRunStatus(run.status)) return run
+    // 终态 run 不再接受任何推进请求：恢复一个已经收敛的运行只会掩盖调用方的状态误判。
+    if (isTerminalRunStatus(run.status)) {
+      throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', { runId, status: run.status })
+    }
     // 活跃 loop 拥有该 run：恢复请求不能在中途重验基底，否则会把正在推进的运行判死。
     if (controllers.has(runId)) return requireRun(runId)
     if (!(await verifyResumeBase(run))) return requireRun(runId)
@@ -1313,6 +1378,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   }
 
   async function answerUser(runId: string, answers: AgentAskUserAnswers): Promise<void> {
+    const run = await requireRun(runId)
+    if (isTerminalRunStatus(run.status)) {
+      throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', { runId, status: run.status })
+    }
     const waiter = userWaiters.get(runId)
     if (!waiter) {
       throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', { runId, reason: 'NO_PENDING_QUESTION' })
@@ -1470,6 +1539,12 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     approvalId: string,
     decision: 'approved' | 'denied'
   ): Promise<{ proofId: string | null }> {
+    // 审批属于某个 run 的推进；run 已终态时决定不再有意义，也不能再铸造 proof。
+    const approval = await deps.runStore.getApproval(approvalId)
+    const run = approval ? await deps.runStore.getRun(approval.runId) : null
+    if (run && isTerminalRunStatus(run.status)) {
+      throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', { runId: run.id, status: run.status })
+    }
     return storeApproval.decide(approvalId, decision)
   }
 

@@ -13,6 +13,7 @@ import {
   type AgentMessage,
   type AgentRunRecord,
   type AgentRunStore,
+  type AgentSessionRecord,
   type AgentSkillBindingRecord,
   type AgentStreamItem,
   type ApprovalProofBindings,
@@ -33,6 +34,7 @@ interface RunRow {
   session_id: string
   parent_run_id: string | null
   parent_session_id: string | null
+  caused_by_run_id: string | null
   depth: number
   workflow_name: string | null
   definition_id: string
@@ -49,6 +51,11 @@ interface RunRow {
   error_code: string | null
   created_at: number
   finished_at: number | null
+}
+
+interface SessionRow {
+  id: string
+  created_at: number
 }
 
 interface ChildResultRow {
@@ -219,6 +226,7 @@ function toRunRecord(row: RunRow): AgentRunRecord {
     sessionId: row.session_id,
     parentRunId: row.parent_run_id,
     parentSessionId: row.parent_session_id,
+    causedByRunId: row.caused_by_run_id,
     depth: row.depth,
     workflowName: row.workflow_name,
     definitionId: row.definition_id,
@@ -238,6 +246,10 @@ function toRunRecord(row: RunRow): AgentRunRecord {
     createdAt: row.created_at,
     finishedAt: row.finished_at
   }
+}
+
+function toSession(row: SessionRow): AgentSessionRecord {
+  return { id: row.id, createdAt: row.created_at }
 }
 
 function toChildResult(row: ChildResultRow): AgentChildResultRecord {
@@ -374,11 +386,11 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     const insertSession = db.prepare('insert or ignore into agent_sessions (id, created_at) values (?, ?)')
     const insertRun = db.prepare(
       `insert into agent_runs
-       (id, session_id, parent_run_id, parent_session_id, depth, workflow_name,
+       (id, session_id, parent_run_id, parent_session_id, caused_by_run_id, depth, workflow_name,
         definition_id, definition_version, scope_kind, scope_id,
         status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
         output_json, error_code, created_at, finished_at)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, null, null, ?, null)`
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, null, null, ?, null)`
     )
     const write = db.transaction(() => {
       insertSession.run(record.sessionId, record.createdAt)
@@ -387,6 +399,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
         record.sessionId,
         record.parentRunId,
         record.parentSessionId,
+        record.causedByRunId ?? null,
         record.depth,
         record.workflowName ?? null,
         record.definitionId,
@@ -419,6 +432,38 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       | RunRow
       | undefined
     return row ? toRunRecord(row) : null
+  }
+
+  async function getSession(sessionId: string): Promise<AgentSessionRecord | null> {
+    const row = db.prepare('select id, created_at from agent_sessions where id = ?').get(sessionId) as
+      | SessionRow
+      | undefined
+    return row ? toSession(row) : null
+  }
+
+  /** 会话内 run 按创建顺序返回；同刻创建用 id 兜底，多次查询次序保持一致。 */
+  async function listSessionRuns(sessionId: string): Promise<AgentRunRecord[]> {
+    const rows = db
+      .prepare('select * from agent_runs where session_id = ? order by created_at asc, id asc')
+      .all(sessionId) as RunRow[]
+    return rows.map(toRunRecord)
+  }
+
+  /**
+   * 会话内根 run 的事件按全局到达顺序返回：rowid 是跨 run 唯一可比的插入序，
+   * seq 只在单个 run 内递增，不能当作会话级排序键。深度过滤保证即使子 run
+   * 与父 run 共用会话，子级事件也不会混入父级历史。
+   */
+  async function listSessionEvents(sessionId: string): Promise<PersistedAgentEvent[]> {
+    const rows = db
+      .prepare(
+        `select e.* from agent_events e
+         inner join agent_runs r on r.id = e.run_id
+         where r.session_id = ? and r.depth = 0
+         order by e.rowid asc`
+      )
+      .all(sessionId) as EventRow[]
+    return rows.map(toEvent)
   }
 
   /** id 作为同刻创建的稳定次序，保证同一批扫描的结果可复现。 */
@@ -832,6 +877,9 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     createRun,
     getRun,
     findByIdempotencyKey,
+    getSession,
+    listSessionRuns,
+    listSessionEvents,
     listNonTerminalRuns,
     listChildRuns,
     appendChildResult,

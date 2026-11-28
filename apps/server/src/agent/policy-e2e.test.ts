@@ -272,10 +272,28 @@ describe('policy and approval end to end', () => {
     ).rejects.toMatchObject({ code: 'AGENT_APPROVAL_PROOF_REUSED' })
     expect(runtime.executions()).toBe(1)
 
+    // 终态 run 的审批由更早的守卫拒绝；用一个仍可推进的 run 承载缺少权威 hash 的审批。
+    const probe = await runtime.store.createRun({
+      id: newId('agentRun'),
+      sessionId: newId('agentSession'),
+      parentRunId: null,
+      parentSessionId: null,
+      depth: 0,
+      definitionId: 'test.e2e',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'testProject', id: 'project-1' },
+      inputHash: hashCanonical('proof-probe'),
+      context: {},
+      baseHashes: {},
+      provider: null,
+      idempotencyKey: newId('agentRun'),
+      createdAt: systemClock.now()
+    })
+    await runtime.store.updateRun(probe.id, { status: 'running' })
     const missingId = newId('agentApproval')
     await runtime.store.createApproval({
       id: missingId,
-      runId: run.id,
+      runId: probe.id,
       toolCallRecordId: 'atin_missing_hashes',
       toolId: 'test.guardedEcho',
       toolCallId: 'call_missing_hashes',

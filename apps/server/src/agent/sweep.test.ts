@@ -50,6 +50,7 @@ function runRecord(id: string, status: AgentRunStatus): AgentRunRecord {
     sessionId: 'ases_1',
     parentRunId: null,
     parentSessionId: null,
+    causedByRunId: null,
     depth: 0,
     definitionId: 'prompt.reverse',
     definitionVersion: '1.0.0',

@@ -43,7 +43,8 @@ describe('Phase 1 migrations', () => {
       '0010_agent_sandbox_runs',
       '0011_agent_orchestration',
       '0012_agent_approval_proofs',
-      '0013_agent_skills'
+      '0013_agent_skills',
+      '0014_agent_persistence'
     ])
     expect(database.pragma('foreign_keys', { simple: true })).toBe(1)
     expect(migrate(database, migrations).applied).toEqual([])

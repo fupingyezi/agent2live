@@ -72,6 +72,8 @@ const runRequest = {
 function memoryStore() {
   const runs = new Map<string, AgentRunRecord>()
   const events = new Map<string, PersistedAgentEvent[]>()
+  const eventLog: PersistedAgentEvent[] = []
+  const sessions = new Map<string, number>()
   const byKey = new Map<string, string>()
   const approvals: PendingApproval[] = []
   const proofs: ApprovalProofRecord[] = []
@@ -80,8 +82,10 @@ function memoryStore() {
   const skillBindings: AgentSkillBindingRecord[] = []
   const store: AgentRunStore = {
     async createRun(record: NewAgentRunRecord) {
+      if (!sessions.has(record.sessionId)) sessions.set(record.sessionId, record.createdAt)
       runs.set(record.id, {
         ...record,
+        causedByRunId: record.causedByRunId ?? null,
         status: 'queued',
         output: null,
         errorCode: null,
@@ -97,6 +101,24 @@ function memoryStore() {
       const id = byKey.get(key)
       return id ? (runs.get(id) ?? null) : null
     },
+    async getSession(sessionId) {
+      const createdAt = sessions.get(sessionId)
+      return createdAt === undefined ? null : { id: sessionId, createdAt }
+    },
+    async listSessionRuns(sessionId) {
+      return [...runs.values()]
+        .filter((run) => run.sessionId === sessionId)
+        .sort(
+          (left, right) =>
+            left.createdAt - right.createdAt || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+        )
+    },
+    async listSessionEvents(sessionId) {
+      return eventLog.filter((event) => {
+        const run = runs.get(event.runId)
+        return run?.sessionId === sessionId && run.depth === 0
+      })
+    },
     async updateRun(id, patch) {
       const current = runs.get(id)
       if (!current) throw new Error('missing run')
@@ -106,6 +128,7 @@ function memoryStore() {
       const list = events.get(event.runId) ?? []
       list.push(event)
       events.set(event.runId, list)
+      eventLog.push(event)
     },
     async readEvents(runId, afterSeq) {
       return (events.get(runId) ?? []).filter((event) => event.seq > afterSeq)
@@ -203,7 +226,18 @@ function memoryStore() {
       return skillBindings.filter((record) => record.runId === runId)
     }
   }
-  return { store, runs, events, approvals, proofs, invocations, statusAdvances, skillBindings }
+  return {
+    store,
+    runs,
+    events,
+    eventLog,
+    sessions,
+    approvals,
+    proofs,
+    invocations,
+    statusAdvances,
+    skillBindings
+  }
 }
 
 function memoryArtifacts() {
@@ -325,6 +359,7 @@ function seedRun(
     sessionId: `asess_${overrides.id}`,
     parentRunId: null,
     parentSessionId: null,
+    causedByRunId: null,
     depth: 0,
     definitionId: definition.id,
     definitionVersion: definition.version,

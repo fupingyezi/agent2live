@@ -3,6 +3,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { NewAgentRunRecord } from '@agent2live/agent-runtime'
 import { openDatabase } from '../db/client'
 import { migrate } from '../db/migrate'
 import { createAgentStore } from './store'
@@ -168,6 +169,73 @@ describe('createAgentStore', () => {
     expect((await store.getRun('arun_parent'))?.workflowName).toBe('layer.analysis')
     const children = await store.listChildRuns('arun_parent')
     expect(children.map((entry) => entry.id)).toEqual(['arun_child_a', 'arun_child_b', 'arun_child_c'])
+  })
+
+  it('persists retry causation', async () => {
+    const store = setup()
+    await store.createRun({ ...runRecord, id: 'arun_cause' })
+    await store.updateRun('arun_cause', { status: 'running' })
+    await store.updateRun('arun_cause', { status: 'failed' })
+    const retry = await store.createRun({
+      ...runRecord,
+      id: 'arun_retry',
+      idempotencyKey: 'k-retry',
+      causedByRunId: 'arun_cause'
+    })
+    expect(retry.causedByRunId).toBe('arun_cause')
+    expect((await store.getRun('arun_cause'))?.causedByRunId).toBeNull()
+    expect((await store.findByIdempotencyKey('k-retry'))?.causedByRunId).toBe('arun_cause')
+  })
+
+  it('reads sessions, session runs and root-run events in arrival order', async () => {
+    const store = setup()
+    const seed = (id: string, createdAt: number, overrides: Partial<NewAgentRunRecord> = {}) =>
+      store.createRun({
+        ...runRecord,
+        id,
+        sessionId: 'ases_shared',
+        idempotencyKey: `k-${id}`,
+        createdAt,
+        ...overrides
+      })
+    // 插入顺序与 created_at、id 顺序都不同：run 列表按 created_at 升序，同刻由 id 兜底。
+    await seed('arun_session_a', 100)
+    await seed('arun_session_c', 300)
+    await seed('arun_session_b', 100)
+    await seed('arun_session_child', 200, { parentRunId: 'arun_session_a', depth: 1 })
+
+    expect(await store.getSession('ases_shared')).toEqual({ id: 'ases_shared', createdAt: 100 })
+    expect(await store.getSession('ases_missing')).toBeNull()
+    expect((await store.listSessionRuns('ases_shared')).map((run) => run.id)).toEqual([
+      'arun_session_a',
+      'arun_session_b',
+      'arun_session_child',
+      'arun_session_c'
+    ])
+    expect(await store.listSessionRuns('ases_missing')).toEqual([])
+
+    const event = (runId: string, eventId: string, seq: number) => ({
+      schemaVersion: 'agent-chunk/1' as const,
+      eventId,
+      runId,
+      parentRunId: null,
+      seq,
+      eventHash: 'e'.repeat(64),
+      kind: 'usage' as const,
+      payload: { kind: 'usage', usage: { inputTokens: seq, outputTokens: 0, costUsd: null } },
+      emittedAt: 1000 + seq
+    })
+    // rowid 是会话内唯一可比的到达序：事件交错写入时仍按插入顺序返回。
+    await store.appendEvent(event('arun_session_a', 'aevt_a_1', 1))
+    await store.appendEvent(event('arun_session_child', 'aevt_child_1', 1))
+    await store.appendEvent(event('arun_session_c', 'aevt_c_1', 1))
+    await store.appendEvent(event('arun_session_a', 'aevt_a_2', 2))
+    expect((await store.listSessionEvents('ases_shared')).map((entry) => entry.eventId)).toEqual([
+      'aevt_a_1',
+      'aevt_c_1',
+      'aevt_a_2'
+    ])
+    expect(await store.listSessionEvents('ases_missing')).toEqual([])
   })
 
   it('appends child results in arrival order', async () => {

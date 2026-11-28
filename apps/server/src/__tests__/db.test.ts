@@ -260,6 +260,35 @@ describe('agent skills schema', () => {
   })
 })
 
+describe('agent persistence schema', () => {
+  it('adds causation, lease and session columns on top of 0013', () => {
+    const { db } = tempDb()
+    const dir = mkdtempSync(join(tmpdir(), 'agent2live-persistence-migrations-'))
+    try {
+      const earlier = readdirSync(migrations).filter(
+        (name) => /^\d{4}_[a-z0-9_]+\.sql$/.test(name) && name < '0014'
+      )
+      for (const name of earlier) copyFileSync(join(migrations, name), join(dir, name))
+      const first = migrate(db, dir)
+      expect(first.applied.at(-1)).toBe('0013_agent_skills')
+      copyFileSync(join(migrations, '0014_agent_persistence.sql'), join(dir, '0014_agent_persistence.sql'))
+      expect(migrate(db, dir).applied).toEqual(['0014_agent_persistence'])
+      const columns = (db.prepare('pragma table_info(agent_runs)').all() as Array<{ name: string }>).map(
+        (column) => column.name
+      )
+      expect(columns).toEqual(expect.arrayContaining(['caused_by_run_id', 'lease_owner', 'lease_expires_at']))
+      const indexes = (
+        db.prepare('select name from sqlite_master where type = ?').all('index') as Array<{
+          name: string
+        }>
+      ).map((index) => index.name)
+      expect(indexes).toEqual(expect.arrayContaining(['agent_runs_session', 'agent_runs_lease']))
+    } finally {
+      db.close()
+    }
+  })
+})
+
 describe('vec0 and FTS5', () => {
   it('stores partitioned 768-d vectors and returns nearest within a space', () => {
     const { db } = tempDb()

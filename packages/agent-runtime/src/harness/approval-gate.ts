@@ -1,6 +1,6 @@
-import type { AgentRunStatus } from '@agent2live/contracts'
+import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import { createApprovalService, type ApprovalService } from '../approvals/service'
-import type { AgentRunStore, Clock, IdGenerator } from '../contracts'
+import { AgentRuntimeError, type AgentRunStore, type Clock, type IdGenerator } from '../contracts'
 import type { ApprovalGate } from '../interaction/approval'
 
 /** 未声明时审批最长挂起时间：超时视为拒绝，避免 run 被无限期占用。 */
@@ -32,6 +32,15 @@ export function createStoreApprovalGate(input: {
 
   const gate: ApprovalGate = {
     async request(request) {
+      // 终态 run 不再产生新审批：决定无处消费，pending 行只会成为悬空审计。
+      const active = await input.runStore.getRun(request.runId)
+      if (!active) throw new AgentRuntimeError('AGENT_RUN_NOT_FOUND', { runId: request.runId })
+      if (isTerminalRunStatus(active.status)) {
+        throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', {
+          runId: active.id,
+          status: active.status
+        })
+      }
       const timeoutMs = input.resolveTimeoutMs
         ? await input.resolveTimeoutMs(request.runId)
         : DEFAULT_APPROVAL_TIMEOUT_MS

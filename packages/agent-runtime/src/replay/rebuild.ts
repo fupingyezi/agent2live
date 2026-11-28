@@ -207,9 +207,20 @@ function appendEvent(state: ReplayState, event: PersistedAgentEvent): void {
   }
 }
 
-/** 模型可见历史只由三类消息事件构成；审计与控制事件不参与重建。 */
-export function rebuildHistory(events: PersistedAgentEvent[]): AgentMessage[] {
-  const state: ReplayState = { messages: [], outstandingCalls: new Set(), lastUserContextHash: null }
+/**
+ * 模型可见历史只由三类消息事件构成；审计与控制事件不参与重建。
+ * initialHistory 是来自同一会话先前 run 的前缀：它先于本 run 的事件出现在消息序列里，
+ * 但不参与本 run 的 seq 排序与未闭合调用检查——那些约束只约束单一事件流。
+ */
+export function rebuildHistory(
+  events: PersistedAgentEvent[],
+  initialHistory: AgentMessage[] = []
+): AgentMessage[] {
+  const state: ReplayState = {
+    messages: [...initialHistory],
+    outstandingCalls: new Set(),
+    lastUserContextHash: null
+  }
   const ordered = orderedEvents(events)
   for (const event of ordered) appendEvent(state, event)
   if (state.outstandingCalls.size > 0) {
@@ -222,13 +233,22 @@ export function rebuildHistory(events: PersistedAgentEvent[]): AgentMessage[] {
  * 每次请求的 hash 覆盖非 system 消息、请求参数（含 system 与投影承诺）与工具 schema hash；
  * system 提示词本身不进入事件流，恢复时由 `verifySystemHash` 用当前定义复算比对。返回第一条
  * hash 不符的 assistant 事件 seq。没有任何对话事件的事件流（tool_workflow）没有可重放的请求。
+ * initialHistory 是会话前缀：记录请求时它同样在模型可见历史里，复算必须带上，
+ * 否则跨 run 会话的每条 assistant 事件都会被误判为篡改。
  */
-export function verifyReplay(events: PersistedAgentEvent[]): { ok: true } | { ok: false; seq: number } {
+export function verifyReplay(
+  events: PersistedAgentEvent[],
+  initialHistory: AgentMessage[] = []
+): { ok: true } | { ok: false; seq: number } {
   const carriesConversation = events.some(
     (event) => event.kind === 'user.message' || event.kind === 'assistant.message'
   )
   if (!carriesConversation) return { ok: true }
-  const state: ReplayState = { messages: [], outstandingCalls: new Set(), lastUserContextHash: null }
+  const state: ReplayState = {
+    messages: [...initialHistory],
+    outstandingCalls: new Set(),
+    lastUserContextHash: null
+  }
   for (const event of orderedEvents(events)) {
     if (event.kind !== 'assistant.message') {
       appendEvent(state, event)

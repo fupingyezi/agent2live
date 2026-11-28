@@ -59,6 +59,8 @@ const workflowDefinition: AgentDefinition = {
 function memoryStore() {
   const runs = new Map<string, AgentRunRecord>()
   const events = new Map<string, PersistedAgentEvent[]>()
+  const eventLog: PersistedAgentEvent[] = []
+  const sessions = new Map<string, number>()
   const byKey = new Map<string, string>()
   const approvals: PendingApproval[] = []
   const proofs: ApprovalProofRecord[] = []
@@ -67,8 +69,10 @@ function memoryStore() {
   const skillBindings: AgentSkillBindingRecord[] = []
   const store: AgentRunStore = {
     async createRun(record: NewAgentRunRecord) {
+      if (!sessions.has(record.sessionId)) sessions.set(record.sessionId, record.createdAt)
       runs.set(record.id, {
         ...record,
+        causedByRunId: record.causedByRunId ?? null,
         status: 'queued',
         output: null,
         errorCode: null,
@@ -84,6 +88,24 @@ function memoryStore() {
       const id = byKey.get(key)
       return id ? (runs.get(id) ?? null) : null
     },
+    async getSession(sessionId) {
+      const createdAt = sessions.get(sessionId)
+      return createdAt === undefined ? null : { id: sessionId, createdAt }
+    },
+    async listSessionRuns(sessionId) {
+      return [...runs.values()]
+        .filter((run) => run.sessionId === sessionId)
+        .sort(
+          (left, right) =>
+            left.createdAt - right.createdAt || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+        )
+    },
+    async listSessionEvents(sessionId) {
+      return eventLog.filter((event) => {
+        const run = runs.get(event.runId)
+        return run?.sessionId === sessionId && run.depth === 0
+      })
+    },
     async updateRun(id, patch) {
       const current = runs.get(id)
       if (!current) throw new Error('missing run')
@@ -93,6 +115,7 @@ function memoryStore() {
       const list = events.get(event.runId) ?? []
       list.push(event)
       events.set(event.runId, list)
+      eventLog.push(event)
     },
     async readEvents(runId, afterSeq) {
       return (events.get(runId) ?? []).filter((event) => event.seq > afterSeq)
@@ -190,7 +213,18 @@ function memoryStore() {
       return skillBindings.filter((record) => record.runId === runId)
     }
   }
-  return { store, runs, events, approvals, proofs, invocations, childResults, skillBindings }
+  return {
+    store,
+    runs,
+    events,
+    eventLog,
+    sessions,
+    approvals,
+    proofs,
+    invocations,
+    childResults,
+    skillBindings
+  }
 }
 
 let idCounter = 0
@@ -400,13 +434,15 @@ describe('createAgentHarness', () => {
     await expect(harness.steer(run.id, '继续')).rejects.toMatchObject({ code: 'AGENT_RUN_NOT_ACTIVE' })
   })
 
-  it('returns a terminal run as-is on resume', async () => {
+  it('rejects resume on a terminal run', async () => {
     const harness = createAgentHarness(deps())
     const run = await harness.createRun({ ...modelInput, idempotencyKey: 'key-4' })
     const settled = await harness.awaitTerminal(run.id)
-    const resumed = await harness.resume(run.id)
-    expect(resumed.id).toBe(settled.id)
-    expect(resumed.status).toBe('completed')
+    expect(settled.status).toBe('completed')
+    await expect(harness.resume(run.id)).rejects.toMatchObject({
+      code: 'AGENT_RUN_NOT_ACTIVE',
+      details: { runId: run.id, status: 'completed' }
+    })
   })
 })
 
@@ -672,6 +708,7 @@ function runRecord(overrides: Partial<AgentRunRecord> = {}): AgentRunRecord {
     sessionId: 'asess_manual',
     parentRunId: null,
     parentSessionId: null,
+    causedByRunId: null,
     depth: 0,
     definitionId: 'test.model',
     definitionVersion: '1.0.0',
@@ -1164,7 +1201,7 @@ describe('runtime interaction', () => {
 
   it('executes a proof-required tool only after the service mints a proof', async () => {
     let executions = 0
-    const { harness, store, approvals, proofs, events } = harnessWith({
+    const { harness, store, runs, approvals, proofs, events } = harnessWith({
       definitions: [proofDefinition],
       providerGateways: proofGatewayOf(),
       toolGateway: { list: () => [proofTool(() => (executions += 1))] }
@@ -1208,10 +1245,13 @@ describe('runtime interaction', () => {
     const kinds = (events.get(run.id) ?? []).map((event) => event.kind)
     expect(kinds.indexOf('tool.result')).toBeGreaterThan(kinds.indexOf('tool.call.started'))
 
-    // 审批行缺少权威 hash 时服务拒绝铸造证明，工具不会执行。
+    // 审批行缺少权威 hash 时服务拒绝铸造证明，工具不会执行；终态 run 由更早的守卫拒绝，
+    // 因此用一个仍可推进的 run 承载这条审批。
+    const probe = runRecord({ id: 'arun_proof_probe', status: 'running' })
+    runs.set(probe.id, probe)
     await store.createApproval({
       id: 'aapr_missing_hashes',
-      runId: run.id,
+      runId: probe.id,
       toolCallRecordId: 'atin_missing',
       toolId: 'test.proofTool',
       toolCallId: 'call_missing',
@@ -1587,7 +1627,7 @@ describe('run streaming and resume verification', () => {
         harness.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] })
       ).rejects.toMatchObject({
         code: 'AGENT_RUN_NOT_ACTIVE',
-        details: { reason: 'NO_PENDING_QUESTION' }
+        details: { runId: run.id, status: 'failed' }
       })
     } finally {
       await harness.close()

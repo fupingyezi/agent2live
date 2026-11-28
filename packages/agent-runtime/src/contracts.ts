@@ -504,8 +504,22 @@ export interface AgentEventBus {
   subscribe(runId: string): AsyncIterable<AgentStreamItem>
 }
 
-/** 创建请求可附带 scope 文档在发起时的内容 hash；省略表示该 run 没有可重验的基底。 */
-export type CreateRunInput = CreateAgentRunRequest & { baseHashes?: Record<string, string> }
+/**
+ * 创建请求可附带 scope 文档在发起时的内容 hash；省略表示该 run 没有可重验的基底。
+ * 传入 sessionId 时运行归入既有会话并继承其已完成历史；省略则新建会话。
+ * 传入 causedByRunId 时记录重试因果，目标 run 必须已经终态。
+ */
+export type CreateRunInput = CreateAgentRunRequest & {
+  baseHashes?: Record<string, string>
+  sessionId?: string
+  causedByRunId?: string
+}
+
+/** 会话只记录创建时间；run 与事件通过 session_id 归属，不另存派生状态。 */
+export interface AgentSessionRecord {
+  id: string
+  createdAt: number
+}
 
 export interface AgentRunRecord {
   id: string
@@ -513,6 +527,8 @@ export interface AgentRunRecord {
   parentRunId: string | null
   /** 父 run 的会话标识；根 run 为 null，子 run 借此归入发起编排的会话。 */
   parentSessionId: string | null
+  /** 该 run 由哪次运行触发（例如对失败 run 的重试）；无因果时为 null。 */
+  causedByRunId: string | null
   /** 根 run 为 0，子 run 为父 run 的 depth 加一；深度上限由派发校验约束。 */
   depth: number
   /** 该 run 所属的编排工作流名；未参与编排的 run 省略或为 null。 */
@@ -538,6 +554,8 @@ export interface NewAgentRunRecord {
   sessionId: string
   parentRunId: string | null
   parentSessionId: string | null
+  /** 触发该 run 的已终态 run；省略或 null 表示没有因果前置。 */
+  causedByRunId?: string | null
   depth: number
   workflowName?: string | null
   definitionId: string
@@ -667,6 +685,12 @@ export interface AgentRunStore {
   createRun(record: NewAgentRunRecord): Promise<AgentRunRecord>
   getRun(id: string): Promise<AgentRunRecord | null>
   findByIdempotencyKey(key: string): Promise<AgentRunRecord | null>
+  /** 会话是否存在；调用方在归入既有会话前先确认，不自动补建。 */
+  getSession(sessionId: string): Promise<AgentSessionRecord | null>
+  /** 会话内全部 run，按 created_at、id 升序；历史筛选由调用方按状态与深度完成。 */
+  listSessionRuns(sessionId: string): Promise<AgentRunRecord[]>
+  /** 会话内根 run 的全部 durable 事件，按到达顺序（rowid）返回，可跨 run 交错。 */
+  listSessionEvents(sessionId: string): Promise<PersistedAgentEvent[]>
   updateRun(
     id: string,
     patch: {

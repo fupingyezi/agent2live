@@ -173,6 +173,7 @@ describe('run record hierarchy', () => {
       sessionId: 'ases_1',
       parentRunId: null,
       parentSessionId: null,
+      causedByRunId: null,
       depth: 0,
       definitionId: 'test',
       definitionVersion: '1.0.0',
