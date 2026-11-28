@@ -1,0 +1,368 @@
+import type { AgentOutput, AgentRunStatus } from '@agent2live/contracts'
+import type { z } from 'zod'
+
+export class AgentRuntimeError extends Error {
+  constructor(
+    readonly code: string,
+    readonly details: Record<string, unknown> = {}
+  ) {
+    super(code)
+    this.name = 'AgentRuntimeError'
+  }
+}
+
+export interface ProviderToolCall {
+  id: string
+  name: string
+  argumentsJson: string
+}
+
+export interface AgentImagePart {
+  assetId: string
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp'
+  data: Buffer
+  hash: string
+}
+
+export interface AgentMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool'
+  text: string
+  images?: AgentImagePart[]
+  toolCalls?: ProviderToolCall[]
+  toolCallId?: string
+}
+
+export interface AgentUsage {
+  inputTokens: number | null
+  outputTokens: number | null
+  costUsd: number | null
+}
+
+export type AgentChunkBody =
+  | { kind: 'message.delta'; text: string }
+  | { kind: 'status'; phase: string }
+  | { kind: 'tool.call.requested'; call: ProviderToolCall }
+  | { kind: 'tool.call.prepared'; callId: string; inputHash: string; schemaHash: string }
+  | {
+      kind: 'tool.call.decided'
+      callId: string
+      outcome: 'allow' | 'require_approval' | 'deny'
+      rule: string
+    }
+  | { kind: 'tool.call.started'; callId: string }
+  | { kind: 'tool.call.completed'; callId: string }
+  | { kind: 'tool.result'; callId: string; result: unknown }
+  | {
+      kind: 'user.message'
+      message: { text: string; images: Array<{ assetId: string; mimeType: string; hash: string }> }
+      source: 'input' | 'steer' | 'inject'
+      contextHash: string
+    }
+  | {
+      kind: 'assistant.message'
+      text: string
+      toolCalls: ProviderToolCall[]
+      requestHash: string
+      toolSchemaHash: string
+      request: { connectionId: string; modelId: string; maxTokens: number; responseFormat: 'json' | null }
+    }
+  | { kind: 'proposal'; proposalSchema: string; proposalHash: string; payload: unknown }
+  | {
+      kind: 'external_agent.summary'
+      summary: {
+        externalRunId: string
+        status: 'completed' | 'failed' | 'cancelled' | 'unknown_outcome'
+        outputHash: string | null
+        costUsd: number | null
+        durationMs: number
+      }
+    }
+  | { kind: 'checkpoint'; checkpointId: string }
+  | { kind: 'usage'; usage: AgentUsage }
+  | { kind: 'error'; code: string; retryable: boolean }
+
+export type AgentChunk = AgentChunkBody & { runId: string; seq: number }
+
+/** 剥掉图片字节，只保留资产引用，供请求 hash 与事件持久化使用。 */
+export function serializableMessages(messages: AgentMessage[]): unknown {
+  return messages.map((message) => ({
+    role: message.role,
+    text: message.text,
+    images: (message.images ?? []).map((image) => ({
+      assetId: image.assetId,
+      mimeType: image.mimeType,
+      hash: image.hash
+    })),
+    ...(message.toolCalls ? { toolCalls: message.toolCalls } : {}),
+    ...(message.toolCallId ? { toolCallId: message.toolCallId } : {})
+  }))
+}
+
+const DURABLE_CHUNK_KINDS: readonly AgentChunkBody['kind'][] = [
+  'tool.call.requested',
+  'tool.call.prepared',
+  'tool.call.decided',
+  'tool.call.started',
+  'tool.call.completed',
+  'tool.result',
+  'user.message',
+  'assistant.message',
+  'proposal',
+  'external_agent.summary',
+  'checkpoint',
+  'usage',
+  'error'
+]
+
+export function isDurableChunk(kind: AgentChunkBody['kind']): boolean {
+  return DURABLE_CHUNK_KINDS.includes(kind)
+}
+
+export interface ContextSection {
+  id: string
+  kind: 'summary' | 'sampled'
+  text: string
+  media?: Array<{ assetId: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' }>
+}
+
+export interface ProjectionInput {
+  snapshot: unknown
+  steers: readonly string[]
+  injected: readonly string[]
+}
+
+export interface ContextProjection {
+  id: string
+  version: string
+  project(input: ProjectionInput): ContextSection[]
+}
+
+export interface AgentDefinition {
+  id: string
+  version: string
+  executionMode: 'model' | 'tool_workflow'
+  systemPolicy: string
+  allowedTools: readonly string[]
+  outputSchema: z.ZodType<unknown>
+  proposalSchema: string
+  ambiguityPolicy: 'fail_with_questions' | 'ask'
+  projection: ContextProjection | null
+  limits: {
+    maxSteps: number
+    maxWallTimeMs: number
+    maxToolCalls: number
+    contextBudgetTokens?: number
+    approvalTimeoutMs?: number
+    costBudget?: { meter: 'usd' | 'tokens'; limit: number }
+  }
+  toolWorkflow?: ReadonlyArray<{ toolId: string; input: unknown }>
+}
+
+export function validateAgentDefinition(definition: AgentDefinition): string[] {
+  const errors: string[] = []
+  const { limits } = definition
+  if (limits.maxSteps <= 0 || limits.maxWallTimeMs <= 0 || limits.maxToolCalls < 0) {
+    errors.push('LIMITS_NOT_POSITIVE')
+  }
+  if (definition.proposalSchema.trim().length === 0) {
+    errors.push('PROPOSAL_SCHEMA_REQUIRED')
+  }
+  if (definition.ambiguityPolicy === 'ask' && !definition.allowedTools.includes('agent.ask_user')) {
+    errors.push('AMBIGUITY_ASK_REQUIRES_ASK_USER_TOOL')
+  }
+  if (definition.executionMode === 'tool_workflow' && (definition.toolWorkflow?.length ?? 0) === 0) {
+    errors.push('TOOL_WORKFLOW_REQUIRES_TOOLS')
+  }
+  if (definition.allowedTools.length > 0 && definition.executionMode === 'tool_workflow') {
+    const provided = new Set(definition.toolWorkflow?.map((step) => step.toolId) ?? [])
+    for (const toolId of definition.allowedTools) {
+      if (!provided.has(toolId)) errors.push(`WORKFLOW_TOOL_UNDECLARED:${toolId}`)
+    }
+  }
+  return errors
+}
+
+export const AGENT_STATUS_TRANSITIONS: Record<AgentRunStatus, readonly AgentRunStatus[]> = {
+  queued: ['running', 'cancelled'],
+  running: [
+    'waiting_user',
+    'waiting_approval',
+    'waiting_child',
+    'completed',
+    'failed',
+    'cancelled',
+    'unknown_outcome'
+  ],
+  waiting_user: ['running', 'cancelled', 'failed'],
+  waiting_approval: ['running', 'cancelled', 'unknown_outcome'],
+  waiting_child: ['running', 'cancelled', 'unknown_outcome'],
+  completed: [],
+  failed: [],
+  cancelled: [],
+  unknown_outcome: []
+}
+
+export function canTransition(from: AgentRunStatus, to: AgentRunStatus): boolean {
+  return AGENT_STATUS_TRANSITIONS[from].includes(to)
+}
+
+export interface Clock {
+  now(): number
+}
+
+export interface IdGenerator {
+  next(kind: 'agentSession' | 'agentRun' | 'agentEvent' | 'agentToolInvocation' | 'agentApproval'): string
+}
+
+export interface ProviderToolSpec {
+  name: string
+  description: string
+  parametersJson: Record<string, unknown>
+}
+
+export interface ProviderChatInput {
+  runId: string
+  stepIndex: number
+  connectionId: string
+  modelId: string
+  messages: AgentMessage[]
+  tools: ProviderToolSpec[]
+  maxTokens: number
+  responseFormat: 'json' | null
+  signal: AbortSignal
+}
+
+export interface ProviderChatResult {
+  text: string
+  toolCalls: ProviderToolCall[]
+  usage: AgentUsage | null
+  providerRequestId: string | null
+}
+
+export interface AgentProviderGateway {
+  chat(input: ProviderChatInput): Promise<ProviderChatResult>
+}
+
+export interface MediaResolver {
+  resolve(assetId: string): Promise<AgentImagePart>
+}
+
+export interface AgentBaseVerifier {
+  verify(scope: { kind: string; id: string }, recorded: Record<string, string>): Promise<string[]>
+}
+
+export interface AgentChunkEnvelope {
+  schemaVersion: 'agent-chunk/1'
+  eventId: string
+  runId: string
+  parentRunId: string | null
+  seq: number
+  emittedAt: number
+  eventHash: string
+}
+
+export interface PersistedAgentEvent extends AgentChunkEnvelope {
+  kind: AgentChunkBody['kind']
+  payload: unknown
+}
+
+export interface LiveAgentEvent {
+  runId: string
+  kind: AgentChunkBody['kind']
+  payload: unknown
+  emittedAt: number
+}
+
+export type AgentStreamItem =
+  | { kind: 'durable'; event: PersistedAgentEvent }
+  | { kind: 'live'; event: LiveAgentEvent }
+  | { kind: 'status'; status: AgentRunStatus }
+
+export interface EventSink {
+  appendDurable(event: PersistedAgentEvent): Promise<void>
+  appendLive(event: LiveAgentEvent): void
+  publishStatus(runId: string, status: AgentRunStatus): void
+}
+
+export interface AgentEventBus {
+  subscribe(runId: string): AsyncIterable<AgentStreamItem>
+}
+
+export interface AgentRunRecord {
+  id: string
+  sessionId: string
+  parentRunId: string | null
+  definitionId: string
+  definitionVersion: string
+  scope: { kind: string; id: string }
+  status: AgentRunStatus
+  inputHash: string
+  context: unknown
+  provider: { connectionId: string; modelId: string } | null
+  output: AgentOutput | null
+  errorCode: string | null
+  createdAt: number
+  finishedAt: number | null
+}
+
+export interface NewAgentRunRecord {
+  id: string
+  sessionId: string
+  parentRunId: string | null
+  definitionId: string
+  definitionVersion: string
+  scope: { kind: string; id: string }
+  inputHash: string
+  context: unknown
+  provider: { connectionId: string; modelId: string } | null
+  idempotencyKey: string
+  createdAt: number
+}
+
+export interface ToolCallRecord {
+  id: string
+  runId: string
+  toolId: string
+  toolVersion: string
+  callId: string
+  inputHash: string
+  outputHash: string | null
+  status: 'prepared' | 'pending_approval' | 'started' | 'succeeded' | 'failed' | 'denied'
+  errorCode: string | null
+  policyRule: string | null
+  startedAt: number
+  finishedAt: number | null
+}
+
+export interface PendingApproval {
+  id: string
+  runId: string
+  toolCallRecordId: string
+  toolId: string
+  status: 'pending' | 'approved' | 'denied' | 'expired'
+  createdAt: number
+  resolvedAt: number | null
+}
+
+export interface AgentRunStore {
+  createRun(record: NewAgentRunRecord): Promise<AgentRunRecord>
+  getRun(id: string): Promise<AgentRunRecord | null>
+  findByIdempotencyKey(key: string): Promise<AgentRunRecord | null>
+  updateRun(
+    id: string,
+    patch: {
+      status?: AgentRunStatus
+      output?: AgentOutput | null
+      errorCode?: string | null
+      finishedAt?: number | null
+    }
+  ): Promise<void>
+  appendEvent(event: PersistedAgentEvent): Promise<void>
+  readEvents(runId: string, afterSeq: number): Promise<PersistedAgentEvent[]>
+  appendMessage(runId: string, message: { role: AgentMessage['role']; content: unknown }): Promise<void>
+  listMessages(runId: string): Promise<Array<{ role: AgentMessage['role']; content: unknown }>>
+  recordToolCall(record: ToolCallRecord): Promise<void>
+  createApproval(record: PendingApproval): Promise<void>
+  resolveApproval(id: string, decision: 'approved' | 'denied'): Promise<void>
+  findPendingApproval(runId: string): Promise<PendingApproval | null>
+}

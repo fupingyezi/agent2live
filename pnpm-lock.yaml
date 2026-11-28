@@ -194,6 +194,18 @@ importers:
         specifier: ^0.8.3
         version: 0.8.3
 
+  packages/agent-runtime:
+    dependencies:
+      '@agent2live/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@agent2live/logging':
+        specifier: workspace:*
+        version: link:../logging
+      zod:
+        specifier: 3.25.76
+        version: 3.25.76
+
   packages/contracts:
     dependencies:
       ulid:

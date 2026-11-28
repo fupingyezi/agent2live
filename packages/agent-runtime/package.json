@@ -1,0 +1,17 @@
+{
+  "name": "@agent2live/agent-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@agent2live/contracts": "workspace:*",
+    "@agent2live/logging": "workspace:*",
+    "zod": "3.25.76"
+  }
+}
