@@ -47,7 +47,7 @@ describe('checkDispatch', () => {
     ).toEqual({ ok: false, code: 'AGENT_DISPATCH_QUOTA_EXCEEDED' })
   })
 
-  it('rejects dispatches beyond maxNodes', () => {
+  it('rejects an agent dispatch beyond the agent quota', () => {
     expect(
       checkDispatch(workflow, { type: 'agent', writesCandidate: false }, state({ dispatched: { agent: 7 } }))
     ).toEqual({
@@ -113,6 +113,21 @@ describe('checkDispatch', () => {
         state({ dispatched: { agent: 3, tool: 2, sandbox: 1, validator: 1 } })
       )
     ).toEqual({ ok: true })
+  })
+
+  it('prefers the maxNodes guard over depth, concurrency and redundancy', () => {
+    expect(
+      checkDispatch(
+        workflow,
+        { type: 'agent', writesCandidate: false },
+        state({
+          dispatched: { agent: 3, tool: 2, sandbox: 1, validator: 2 },
+          depth: 2,
+          activeReadOnly: 3,
+          duplicateAnalysisResults: 2
+        })
+      )
+    ).toEqual({ ok: false, code: 'AGENT_DISPATCH_QUOTA_EXCEEDED' })
   })
 
   it('prefers node-type rejection over depth and concurrency violations', () => {
