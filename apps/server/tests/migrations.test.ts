@@ -40,6 +40,7 @@ describe('Phase 1 migrations', () => {
       '0006_generation_failure_diagnostics',
       '0007_repair_stuck_generating_projects',
       '0008_agent_runtime',
+      '0010_agent_sandbox_runs',
       '0012_agent_approval_proofs'
     ])
     expect(database.pragma('foreign_keys', { simple: true })).toBe(1)

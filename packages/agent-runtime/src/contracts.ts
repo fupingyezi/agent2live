@@ -313,6 +313,7 @@ export interface IdGenerator {
       | 'agentToolInvocation'
       | 'agentApproval'
       | 'agentApprovalProof'
+      | 'agentSandboxRun'
   ): string
 }
 

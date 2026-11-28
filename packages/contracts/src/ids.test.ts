@@ -22,6 +22,13 @@ describe('ids', () => {
     expect(isId('character', 'chr_01j0000000000000000000000')).toBe(false)
   })
 
+  it('creates ids for sandbox runs', () => {
+    const id = newId('agentSandboxRun')
+    expect(id).toMatch(/^asin_[0-9A-HJKMNP-TV-Z]{26}$/)
+    expect(isId('agentSandboxRun', id)).toBe(true)
+    expect(isId('agentRun', id)).toBe(false)
+  })
+
   it('generates unique values in a tight loop', () => {
     const values = new Set(Array.from({ length: 2000 }, () => newId('job')))
     expect(values.size).toBe(2000)
