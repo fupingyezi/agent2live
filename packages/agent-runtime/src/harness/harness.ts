@@ -1,7 +1,6 @@
 import {
   hashCanonical,
   isTerminalRunStatus,
-  sha256Hex,
   type AgentAskUserAnswers,
   type AgentOutput,
   type AgentRunStatus
@@ -25,10 +24,7 @@ import {
   type IdGenerator,
   type LiveAgentEvent,
   type MediaResolver,
-  type PersistedAgentEvent,
-  type SnapshotProvider,
-  type SnapshotRef,
-  type ToolInvocationRecorder
+  type SnapshotProvider
 } from '../contracts'
 import { assembleContext } from '../context/assembler'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
@@ -40,12 +36,18 @@ import { createDefaultPolicyEngine } from '../policy/engine'
 import { rebuildHistory, verifyEventChain, verifyReplay, verifySystemHash } from '../replay/rebuild'
 import type { AgentToolGateway } from '../tools/definition'
 import { createToolRegistry } from '../tools/registry'
+import { createStoreApprovalGate, withApprovalLifecycle, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval-gate'
+import { createToolInvocationRecorder } from './invocation-recorder'
+import { checkpointBaseHashes, resolveHistoryMedia } from './replay-support'
+import { loadLoopSnapshot, resolveRunSnapshot } from './snapshot'
+import { delay, pause } from './timing'
+
+/** 存储型审批门仍从门面模块导出，宿主与测试的装配路径保持不变。 */
+export { createStoreApprovalGate } from './approval-gate'
+export type { StoreApprovalGate } from './approval-gate'
 
 /** 事件轮询兜底间隔；终态通知优先走内存 deferred，轮询只负责跨进程或漏通知的场景。 */
 const POLL_INTERVAL_MS = 25
-
-/** 未声明时审批最长挂起时间：超时视为拒绝，避免 run 被无限期占用。 */
-const DEFAULT_APPROVAL_TIMEOUT_MS = 600_000
 
 /** Harness 需要的全部宿主能力；所有持久化与副作用都由这些接口经手。 */
 export interface HarnessDeps {
@@ -87,284 +89,6 @@ interface SettlePatch {
   status: AgentRunStatus
   output?: AgentOutput | null
   errorCode?: string | null
-}
-
-/** 存储型审批门及其决定入口；决定只由 decide 写入，门面据此响应 HTTP 决策。 */
-export interface StoreApprovalGate {
-  gate: ApprovalGate
-  decide(approvalId: string, decision: 'approved' | 'denied'): Promise<void>
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
-}
-
-/** 轮询间隔可被订阅方中止：中止时立即结束等待，让生成器下一轮检查并退出。 */
-function pause(ms: number, signal?: AbortSignal): Promise<void> {
-  if (!signal) return delay(ms)
-  const abortSignal = signal
-  if (abortSignal.aborted) return Promise.resolve()
-  return new Promise((resolve) => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    function finish(): void {
-      if (timer !== undefined) clearTimeout(timer)
-      abortSignal.removeEventListener('abort', finish)
-      resolve()
-    }
-    timer = setTimeout(finish, ms)
-    abortSignal.addEventListener('abort', finish, { once: true })
-  })
-}
-
-type SnapshotLoadFailure = 'SNAPSHOT_MISSING' | 'SNAPSHOT_HASH_MISMATCH' | 'SNAPSHOT_INVALID'
-
-/**
- * 快照只能按引用取回：artifact 缺失、字节 hash 与记录不符或内容不是合法 JSON 时都不能退回
- * run 行里的输入，否则模型会在与创建时不同的上下文上继续。
- */
-async function loadLoopSnapshot(
-  ref: SnapshotRef,
-  artifacts: ArtifactStore | undefined
-): Promise<{ ok: true; snapshot: unknown } | { ok: false; reason: SnapshotLoadFailure }> {
-  if (!artifacts) return { ok: false, reason: 'SNAPSHOT_MISSING' }
-  const stored = await artifacts.get(ref.artifactId)
-  if (!stored) return { ok: false, reason: 'SNAPSHOT_MISSING' }
-  if (sha256Hex(stored.bytes) !== ref.hash) return { ok: false, reason: 'SNAPSHOT_HASH_MISMATCH' }
-  try {
-    return { ok: true, snapshot: JSON.parse(Buffer.from(stored.bytes).toString('utf8')) as unknown }
-  } catch {
-    return { ok: false, reason: 'SNAPSHOT_INVALID' }
-  }
-}
-
-/** 快照必须是 JSON：循环引用与 BigInt 在序列化阶段就淘汰，不能落成空占位。 */
-function serializeSnapshot(snapshot: unknown): string {
-  let serialized: string | undefined
-  try {
-    serialized = JSON.stringify(snapshot)
-  } catch {
-    throw new AgentRuntimeError('SYS_INTERNAL', { reason: 'SNAPSHOT_NOT_SERIALIZABLE' })
-  }
-  if (serialized === undefined) {
-    throw new AgentRuntimeError('SYS_INTERNAL', { reason: 'SNAPSHOT_NOT_SERIALIZABLE' })
-  }
-  return serialized
-}
-
-/**
- * 解析与存储必须成对配置：只配置解析器会把多 MB 业务文档写进 run 行，因此直接拒绝；
- * 两者都未配置时保持内联上下文，仅适用于小输入与测试。
- */
-async function resolveRunSnapshot(
-  deps: Pick<HarnessDeps, 'snapshots' | 'artifacts'>,
-  runId: string,
-  request: CreateRunInput
-): Promise<{ baseHashes: Record<string, string>; snapshotRef: SnapshotRef | null }> {
-  if (!deps.snapshots) return { baseHashes: request.baseHashes ?? {}, snapshotRef: null }
-  if (!deps.artifacts) throw new AgentRuntimeError('SNAPSHOT_STORE_REQUIRED', { runId })
-  const resolved = await deps.snapshots.resolve(request.scope, request.context)
-  const serialized = serializeSnapshot(resolved.snapshot)
-  const stored = await deps.artifacts.put({
-    runId,
-    kind: 'snapshot',
-    mediaType: 'application/json',
-    bytes: Buffer.from(serialized, 'utf8')
-  })
-  return {
-    baseHashes: resolved.baseHashes,
-    snapshotRef: { artifactId: stored.artifactId, hash: stored.hash }
-  }
-}
-
-/** checkpoint 是恢复的唯一入口；只有带 baseHashes 的记录才参与重验，未知结构视为无记录。 */
-function checkpointBaseHashes(event: PersistedAgentEvent): Record<string, string> | null {
-  if (event.kind !== 'checkpoint') return null
-  if (typeof event.payload !== 'object' || event.payload === null) return null
-  const candidate = (event.payload as { baseHashes?: unknown }).baseHashes
-  if (typeof candidate !== 'object' || candidate === null) return null
-  const entries = Object.entries(candidate)
-  if (!entries.every(([, value]) => typeof value === 'string')) return null
-  return candidate as Record<string, string>
-}
-
-/**
- * 事件流只保留图片资产引用；恢复时按 assetId 重新解析字节。hash 与媒体类型必须与记录一致，
- * 否则重建出的消息序列化结果会与持久 hash 分叉。失败只记录 reason 与 assetId，不展开解析器的
- * 底层错误细节。
- */
-async function resolveHistoryMedia(history: AgentMessage[], media: MediaResolver): Promise<AgentMessage[]> {
-  return Promise.all(
-    history.map(async (message) => {
-      if (!message.images || message.images.length === 0) return message
-      const images = await Promise.all(
-        message.images.map(async (reference) => {
-          const resolved = await media.resolve(reference.assetId)
-          if (resolved.hash !== reference.hash || resolved.mimeType !== reference.mimeType) {
-            throw new AgentRuntimeError('AGENT_REPLAY_INVALID', {
-              reason: 'IMAGE_REFERENCE_MISMATCH',
-              assetId: reference.assetId
-            })
-          }
-          return resolved
-        })
-      )
-      return { ...message, images }
-    })
-  )
-}
-
-/**
- * 审批记录先落库再挂起运行，保证重启后仍能查到待决项；决定由 decide 写入并把运行状态
- * 恢复为 running。超时视为拒绝并标记 expired；中断时释放待决记录，避免审批被后续误消费。
- */
-export function createStoreApprovalGate(input: {
-  runStore: AgentRunStore
-  ids: IdGenerator
-  clock: Clock
-  transition(runId: string, next: AgentRunStatus): Promise<void>
-  resolveTimeoutMs?: (runId: string) => Promise<number>
-}): StoreApprovalGate {
-  const waiters = new Map<string, (decision: 'approved' | 'denied') => void>()
-
-  async function decide(approvalId: string, decision: 'approved' | 'denied'): Promise<void> {
-    const waiter = waiters.get(approvalId)
-    if (!waiter) throw new AgentRuntimeError('AGENT_APPROVAL_NOT_FOUND', { approvalId })
-    waiters.delete(approvalId)
-    await input.runStore.resolveApproval(approvalId, decision)
-    waiter(decision)
-  }
-
-  const gate: ApprovalGate = {
-    async request(request) {
-      const timeoutMs = input.resolveTimeoutMs
-        ? await input.resolveTimeoutMs(request.runId)
-        : DEFAULT_APPROVAL_TIMEOUT_MS
-      const approvalId = input.ids.next('agentApproval')
-      await input.runStore.createApproval({
-        id: approvalId,
-        runId: request.runId,
-        toolCallRecordId: request.toolCallRecordId,
-        toolId: request.toolId,
-        status: 'pending',
-        createdAt: input.clock.now(),
-        resolvedAt: null
-      })
-      const waiting = await input.runStore.getRun(request.runId)
-      if (waiting && waiting.status === 'running') {
-        await input.transition(request.runId, 'waiting_approval')
-      }
-      let timedOut = false
-      const decision = await new Promise<'approved' | 'denied'>((resolve, reject) => {
-        let settled = false
-        let timer: ReturnType<typeof setTimeout> | undefined
-        function finish(value: 'approved' | 'denied'): void {
-          if (settled) return
-          settled = true
-          if (timer !== undefined) clearTimeout(timer)
-          request.signal.removeEventListener('abort', onAbort)
-          resolve(value)
-        }
-        function onAbort(): void {
-          if (settled) return
-          settled = true
-          if (timer !== undefined) clearTimeout(timer)
-          waiters.delete(approvalId)
-          reject(new AgentRuntimeError('AGENT_RUN_CANCELLED', { runId: request.runId }))
-        }
-        if (request.signal.aborted) {
-          onAbort()
-          return
-        }
-        request.signal.addEventListener('abort', onAbort, { once: true })
-        timer = setTimeout(() => {
-          timedOut = true
-          waiters.delete(approvalId)
-          finish('denied')
-        }, timeoutMs)
-        waiters.set(approvalId, (value) => finish(value))
-      }).catch(async (error: unknown) => {
-        await input.runStore.resolveApproval(approvalId, 'denied')
-        throw error
-      })
-      if (timedOut) await input.runStore.resolveApproval(approvalId, 'expired')
-      const current = await input.runStore.getRun(request.runId)
-      if (current && current.status === 'waiting_approval') {
-        await input.transition(request.runId, 'running')
-      }
-      return decision
-    }
-  }
-
-  return { gate, decide }
-}
-
-/** 外部 gate 只负责等待决定；挂起状态仍由 Harness 按 run 当前状态推进。 */
-function withApprovalLifecycle(
-  gate: ApprovalGate,
-  lifecycle: {
-    enter(runId: string): Promise<void>
-    leave(runId: string): Promise<void>
-  }
-): ApprovalGate {
-  return {
-    async request(request) {
-      await lifecycle.enter(request.runId)
-      try {
-        return await gate.request(request)
-      } finally {
-        await lifecycle.leave(request.runId)
-      }
-    }
-  }
-}
-
-/**
- * 审计记录写入运行 store；记录 id 由宿主生成，run 归属在构造时绑定。
- * 拒绝记录携带调用方提供的 provider call id，便于与事件流逐条对账。
- */
-function createToolInvocationRecorder(input: {
-  runId: string
-  runStore: AgentRunStore
-  ids: IdGenerator
-  clock: Clock
-}): ToolInvocationRecorder {
-  return {
-    async begin(record) {
-      const id = input.ids.next('agentToolInvocation')
-      await input.runStore.recordToolCall({
-        ...record,
-        id,
-        outputHash: null,
-        status: 'prepared',
-        errorCode: null,
-        finishedAt: null
-      })
-      return id
-    },
-    async mark(id, status, patch) {
-      await input.runStore.updateToolCallStatus(id, status, patch)
-    },
-    async recordDenied(prepared, denial) {
-      const decidedAt = input.clock.now()
-      await input.runStore.recordDeniedToolCall({
-        id: input.ids.next('agentToolInvocation'),
-        runId: input.runId,
-        toolId: prepared.toolId,
-        toolVersion: prepared.toolVersion,
-        callId: denial.callId,
-        inputHash: prepared.inputHash,
-        outputHash: null,
-        status: 'denied',
-        errorCode: denial.errorCode,
-        policyRule: denial.rule,
-        // 拒绝调用从未开始执行；started_at 是非空列，按决策时间写入。
-        startedAt: decidedAt,
-        finishedAt: decidedAt
-      })
-    }
-  }
 }
 
 export function createAgentHarness(deps: HarnessDeps): AgentHarness {
