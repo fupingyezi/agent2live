@@ -1,0 +1,92 @@
+import { describe, expect, it } from 'vitest'
+import { checkDispatch, type DispatchState, type WorkflowDefinition } from './dispatch'
+
+const workflow: WorkflowDefinition = {
+  name: 'test.workflow',
+  nodeQuotas: { agent: 4, tool: 2, sandbox: 1, validator: 2, join: 1, approval: 1, external_agent: 0 },
+  maxDepth: 2,
+  maxNodes: 8,
+  maxConcurrentReadOnly: 3
+}
+
+function state(overrides: Partial<DispatchState> = {}): DispatchState {
+  return {
+    dispatched: {},
+    depth: 0,
+    activeReadOnly: 0,
+    activeWrite: 0,
+    duplicateAnalysisResults: 0,
+    ...overrides
+  }
+}
+
+describe('checkDispatch', () => {
+  it('allows a read-only analysis agent within quota', () => {
+    expect(checkDispatch(workflow, { type: 'agent', writesCandidate: false }, state())).toEqual({ ok: true })
+  })
+
+  it('rejects an undeclared node type', () => {
+    expect(checkDispatch(workflow, { type: 'external_agent', writesCandidate: false }, state())).toEqual({
+      ok: false,
+      code: 'AGENT_DISPATCH_NODE_NOT_ALLOWED'
+    })
+  })
+
+  it('rejects dispatches beyond a type quota', () => {
+    expect(
+      checkDispatch(
+        workflow,
+        { type: 'sandbox', writesCandidate: true },
+        state({ dispatched: { sandbox: 1 } })
+      )
+    ).toEqual({ ok: false, code: 'AGENT_DISPATCH_QUOTA_EXCEEDED' })
+  })
+
+  it('rejects dispatches beyond maxNodes', () => {
+    expect(
+      checkDispatch(workflow, { type: 'agent', writesCandidate: false }, state({ dispatched: { agent: 7 } }))
+    ).toEqual({
+      ok: false,
+      code: 'AGENT_DISPATCH_QUOTA_EXCEEDED'
+    })
+  })
+
+  it('rejects exceeding maxDepth', () => {
+    expect(checkDispatch(workflow, { type: 'agent', writesCandidate: false }, state({ depth: 2 }))).toEqual({
+      ok: false,
+      code: 'AGENT_DISPATCH_DEPTH_EXCEEDED'
+    })
+  })
+
+  it('rejects concurrent read-only overflow', () => {
+    expect(
+      checkDispatch(workflow, { type: 'agent', writesCandidate: false }, state({ activeReadOnly: 3 }))
+    ).toEqual({ ok: false, code: 'AGENT_DISPATCH_CONCURRENCY_EXCEEDED' })
+  })
+
+  it('rejects a concurrent write node', () => {
+    expect(
+      checkDispatch(workflow, { type: 'tool', writesCandidate: true }, state({ activeWrite: 1 }))
+    ).toEqual({ ok: false, code: 'AGENT_DISPATCH_CONCURRENCY_EXCEEDED' })
+  })
+
+  it('allows a write node when no write is active', () => {
+    expect(checkDispatch(workflow, { type: 'tool', writesCandidate: true }, state())).toEqual({ ok: true })
+  })
+
+  it('rejects further analysis after two evidence-free child results', () => {
+    expect(
+      checkDispatch(
+        workflow,
+        { type: 'agent', writesCandidate: false },
+        state({ duplicateAnalysisResults: 2 })
+      )
+    ).toEqual({ ok: false, code: 'AGENT_DISPATCH_REDUNDANT' })
+  })
+
+  it('still allows the editor after evidence-free analysis', () => {
+    expect(
+      checkDispatch(workflow, { type: 'tool', writesCandidate: true }, state({ duplicateAnalysisResults: 2 }))
+    ).toEqual({ ok: true })
+  })
+})
