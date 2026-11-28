@@ -20,6 +20,7 @@ import type { ProviderConnectionService } from '../services/provider-connections
 import type { ProviderInvocationService } from '../services/provider-invocations'
 import type { ProviderRegistry } from '../services/provider-registry'
 import { createAgentRuntime } from './adapter'
+import { createAgentStore } from './store'
 import { sweepInterruptedRuns, type SweepStore } from './sweep'
 
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
@@ -79,6 +80,7 @@ function fakeStore(runs: AgentRunRecord[], events: Map<string, PersistedAgentEve
       appended.push(event)
       events.set(event.runId, [...(events.get(event.runId) ?? []), event])
     },
+    appendLive: () => undefined,
     async updateRun(id, patch) {
       ops.push('update')
       updates.push({ id, patch })
@@ -195,7 +197,13 @@ describe('sweepInterruptedRuns', () => {
   it('converges waiting_approval without deciding the pending approval', async () => {
     const { store, appended, updates } = fakeStore([runRecord('arun_appr', 'waiting_approval')])
 
-    const results = await sweepInterruptedRuns({ store, sideEffectOf: () => null, clock, ids })
+    const results = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: () => null,
+      clock,
+      ids,
+      now: () => 7777
+    })
 
     expect(results).toEqual([{ runId: 'arun_appr', decision: 'unknown_outcome' }])
     expect(appended[0]?.payload).toEqual({
@@ -207,7 +215,7 @@ describe('sweepInterruptedRuns', () => {
     expect(updates).toEqual([
       {
         id: 'arun_appr',
-        patch: { status: 'unknown_outcome', errorCode: 'AGENT_RUN_INTERRUPTED', finishedAt: 5000 }
+        patch: { status: 'unknown_outcome', errorCode: 'AGENT_RUN_INTERRUPTED', finishedAt: 7777 }
       }
     ])
   })
@@ -243,6 +251,30 @@ describe('sweepInterruptedRuns', () => {
     expect(updates).toHaveLength(1)
   })
 
+  it('fails a chain-invalid queued run because it cannot enter unknown_outcome', async () => {
+    const events = await buildEvents('arun_queued', [
+      { kind: 'usage', usage: { inputTokens: 1, outputTokens: 1, costUsd: null } },
+      { kind: 'usage', usage: { inputTokens: 2, outputTokens: 2, costUsd: null } }
+    ])
+    const { store, appended, updates } = fakeStore(
+      [runRecord('arun_queued', 'queued')],
+      new Map([['arun_queued', events.slice(1)]])
+    )
+
+    const results = await sweepInterruptedRuns({ store, sideEffectOf: () => null, clock, ids })
+
+    expect(results).toEqual([{ runId: 'arun_queued', decision: 'failed', reason: 'EVENT_CHAIN_INVALID' }])
+    expect(appended[0]?.payload).toEqual({
+      kind: 'error',
+      code: 'AGENT_REPLAY_INVALID',
+      retryable: false,
+      details: { decision: 'failed', reason: 'EVENT_CHAIN_INVALID', seq: 2 }
+    })
+    expect(updates).toEqual([
+      { id: 'arun_queued', patch: { status: 'failed', errorCode: 'AGENT_REPLAY_INVALID', finishedAt: 5000 } }
+    ])
+  })
+
   it('propagates audit write failures before any status change', async () => {
     const { store, updates, published } = fakeStore([runRecord('arun_appr', 'waiting_approval')])
     store.appendDurable = async () => {
@@ -254,6 +286,62 @@ describe('sweepInterruptedRuns', () => {
     )
     expect(updates).toEqual([])
     expect(published).toEqual([])
+  })
+})
+
+describe('sweepInterruptedRuns with the real store', () => {
+  it('fails a chain-invalid waiting_user run once instead of retrying every startup', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-sweep-store-'))
+    const db = openDatabase(join(dir, 'sweep-store.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const store = createAgentStore({ db, clock })
+    await store.createRun({
+      id: 'arun_wait',
+      sessionId: 'ases_wait',
+      parentRunId: null,
+      definitionId: 'prompt.reverse',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'artProject', id: 'artp_1' },
+      inputHash: 'a'.repeat(64),
+      context: {},
+      baseHashes: {},
+      provider: null,
+      idempotencyKey: 'sweep-wait',
+      createdAt: 1000
+    })
+    await store.updateRun('arun_wait', { status: 'running' })
+    await store.updateRun('arun_wait', { status: 'waiting_user' })
+    // 只写第二条事件：seq 从 2 开始，链在首条就不可验证。
+    const bootEvents = await buildEvents('arun_wait', [
+      { kind: 'usage', usage: { inputTokens: 1, outputTokens: 1, costUsd: null } },
+      { kind: 'usage', usage: { inputTokens: 2, outputTokens: 2, costUsd: null } }
+    ])
+    await store.appendDurable(bootEvents[1]!)
+
+    const results = await sweepInterruptedRuns({ store, sideEffectOf: () => null, clock, ids })
+
+    expect(results).toEqual([{ runId: 'arun_wait', decision: 'failed', reason: 'EVENT_CHAIN_INVALID' }])
+    const run = await store.getRun('arun_wait')
+    expect(run?.status).toBe('failed')
+    expect(run?.errorCode).toBe('AGENT_REPLAY_INVALID')
+    expect(run?.finishedAt).toBe(5000)
+    const events = await store.readEvents('arun_wait', 0)
+    expect(events).toHaveLength(2)
+    expect(events[1]).toMatchObject({
+      kind: 'error',
+      seq: 3,
+      payload: {
+        code: 'AGENT_REPLAY_INVALID',
+        retryable: false,
+        details: { decision: 'failed', reason: 'EVENT_CHAIN_INVALID', seq: 2 }
+      }
+    })
+
+    const secondPass = await sweepInterruptedRuns({ store, sideEffectOf: () => null, clock, ids })
+    expect(secondPass).toEqual([])
+    expect(await store.readEvents('arun_wait', 0)).toHaveLength(2)
+    expect((await store.getRun('arun_wait'))?.status).toBe('failed')
   })
 })
 

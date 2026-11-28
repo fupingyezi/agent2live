@@ -96,6 +96,34 @@ describe('classifyInterruption', () => {
     expect(classify('running', events, { 'docs.write': 'workspace-write' })).toBe('resume')
   })
 
+  it('pairs started and completed events in stream order', () => {
+    const sideEffecting = [
+      requested(1, 'c1', 'docs.read'),
+      started(2, 'c1'),
+      completed(3, 'c1'),
+      requested(4, 'c2', 'docs.write'),
+      started(5, 'c2')
+    ]
+    expect(classify('running', sideEffecting, { 'docs.read': 'read', 'docs.write': 'workspace-write' })).toBe(
+      'unknown_outcome'
+    )
+    const readOnly = [
+      requested(1, 'c1', 'docs.read'),
+      started(2, 'c1'),
+      completed(3, 'c1'),
+      requested(4, 'c2', 'math.eval'),
+      started(5, 'c2')
+    ]
+    expect(classify('running', readOnly, { 'docs.read': 'read', 'math.eval': 'none' })).toBe('resume')
+  })
+
+  it('does not let an orphan completed mask a later started call', () => {
+    const sideEffecting = [completed(1, 'c1'), requested(2, 'c1', 'docs.write'), started(3, 'c1')]
+    expect(classify('running', sideEffecting, { 'docs.write': 'workspace-write' })).toBe('unknown_outcome')
+    const readOnly = [completed(1, 'c1'), requested(2, 'c1', 'docs.read'), started(3, 'c1')]
+    expect(classify('running', readOnly, { 'docs.read': 'read' })).toBe('resume')
+  })
+
   it('resumes when every in-flight call is read-only', () => {
     const events = [
       requested(1, 'c1', 'docs.read'),

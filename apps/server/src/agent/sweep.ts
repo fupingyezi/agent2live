@@ -1,5 +1,6 @@
 import type { AgentRunStatus } from '@agent2live/contracts'
 import {
+  canTransition,
   classifyInterruption,
   createChunkEmitter,
   verifyEventChain,
@@ -13,22 +14,23 @@ import {
 } from '@agent2live/agent-runtime'
 
 /** 启动扫描需要的最小存储能力；实时总线与消息表不参与中断判定。 */
-export interface SweepStore {
+export interface SweepStore extends EventSink {
   listNonTerminalRuns(): Promise<AgentRunRecord[]>
   readEvents(runId: string, afterSeq: number): Promise<PersistedAgentEvent[]>
-  appendDurable(event: PersistedAgentEvent): Promise<void>
   updateRun(
     id: string,
     patch: { status?: AgentRunStatus; errorCode?: string | null; finishedAt?: number | null }
   ): Promise<void>
-  publishStatus?(runId: string, status: AgentRunStatus): void
 }
+
+/** 扫描结论包含状态机允许的唯一失败落点；可恢复与等待中的结论来自分类器。 */
+export type SweepDecision = InterruptionDecision | 'failed'
 
 /** 单个 run 的扫描结论；reason 只在事件链不可信时给出。 */
 export interface SweepResult {
   runId: string
-  decision: InterruptionDecision
-  reason?: string
+  decision: SweepDecision
+  reason?: 'EVENT_CHAIN_INVALID'
 }
 
 export interface SweepInput {
@@ -40,24 +42,41 @@ export interface SweepInput {
   now?: () => number
 }
 
-/** 扫描只追加 durable 事件；实时推送由状态发布承担，emitter 的 live 通道保持空操作。 */
-function emitterSink(store: SweepStore): EventSink {
+/** 收敛目标与审计内容；状态机不允许 unknown_outcome 时改走可落败的 failed。 */
+interface Convergence {
+  status: 'unknown_outcome' | 'failed'
+  errorCode: string
+  details: Record<string, unknown>
+}
+
+/**
+ * 链损坏的收敛目标必须落在状态机允许的边上：queued 与 waiting_user 不能直接转
+ * unknown_outcome，此时记为 failed 与重放错误码，避免每次启动都在同一条 run 上重复失败。
+ */
+function chainInvalidConvergence(status: AgentRunStatus, seq: number): Convergence {
+  if (canTransition(status, 'unknown_outcome')) {
+    return {
+      status: 'unknown_outcome',
+      errorCode: 'AGENT_RUN_INTERRUPTED',
+      details: { decision: 'unknown_outcome', reason: 'EVENT_CHAIN_INVALID', seq }
+    }
+  }
   return {
-    appendDurable: (event) => store.appendDurable(event),
-    appendLive: () => undefined,
-    publishStatus: (runId, status) => store.publishStatus?.(runId, status)
+    status: 'failed',
+    errorCode: 'AGENT_REPLAY_INVALID',
+    details: { decision: 'failed', reason: 'EVENT_CHAIN_INVALID', seq }
   }
 }
 
 /**
- * 审计事件先于状态写入：状态一旦收敛到 unknown_outcome 就不再变化，事件写入失败必须让
- * 启动失败，而不是留下一个无法从事件流解释的终态。
+ * 审计事件先于状态写入：状态一旦收敛到终态就不再变化，事件写入失败必须让启动失败，
+ * 而不是留下一个无法从事件流解释的终态。存储自身即事件接收方，状态发布单独进行。
  */
-async function convergeUnknownOutcome(
+async function converge(
   input: SweepInput,
   run: AgentRunRecord,
   events: PersistedAgentEvent[],
-  details: Record<string, unknown>
+  target: Convergence
 ): Promise<void> {
   const last = events[events.length - 1]
   const emitter = createChunkEmitter({
@@ -65,17 +84,22 @@ async function convergeUnknownOutcome(
     parentRunId: run.parentRunId,
     clock: input.clock,
     ids: input.ids,
-    sink: emitterSink(input.store),
+    sink: input.store,
     start: { lastSeq: last?.seq ?? 0, lastHash: last?.eventHash ?? null }
   })
-  await emitter.emit({ kind: 'error', code: 'AGENT_RUN_INTERRUPTED', retryable: false, details })
+  await emitter.emit({
+    kind: 'error',
+    code: target.errorCode,
+    retryable: false,
+    details: target.details
+  })
   const now = input.now ?? (() => input.clock.now())
   await input.store.updateRun(run.id, {
-    status: 'unknown_outcome',
-    errorCode: 'AGENT_RUN_INTERRUPTED',
+    status: target.status,
+    errorCode: target.errorCode,
     finishedAt: now()
   })
-  input.store.publishStatus?.(run.id, 'unknown_outcome')
+  input.store.publishStatus(run.id, target.status)
 }
 
 /**
@@ -89,17 +113,22 @@ export async function sweepInterruptedRuns(input: SweepInput): Promise<SweepResu
     const events = await input.store.readEvents(run.id, 0)
     const chain = verifyEventChain(events)
     if (!chain.ok) {
-      await convergeUnknownOutcome(input, run, events, {
-        decision: 'unknown_outcome',
-        reason: 'EVENT_CHAIN_INVALID',
-        seq: chain.seq
-      })
-      results.push({ runId: run.id, decision: 'unknown_outcome', reason: 'EVENT_CHAIN_INVALID' })
+      const target = chainInvalidConvergence(run.status, chain.seq)
+      await converge(input, run, events, target)
+      results.push({ runId: run.id, decision: target.status, reason: 'EVENT_CHAIN_INVALID' })
       continue
     }
-    const decision = classifyInterruption({ status: run.status, events, sideEffectOf: input.sideEffectOf })
+    const decision = classifyInterruption({
+      status: run.status,
+      events,
+      sideEffectOf: input.sideEffectOf
+    })
     if (decision === 'unknown_outcome') {
-      await convergeUnknownOutcome(input, run, events, { decision })
+      await converge(input, run, events, {
+        status: 'unknown_outcome',
+        errorCode: 'AGENT_RUN_INTERRUPTED',
+        details: { decision }
+      })
     }
     results.push({ runId: run.id, decision })
   }

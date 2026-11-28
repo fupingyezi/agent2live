@@ -106,6 +106,24 @@ describe('createAgentStore', () => {
     await store.updateRun('arun_unknown', { status: 'unknown_outcome' })
     await store.createRun({
       ...seed,
+      id: 'arun_approval',
+      sessionId: 'ases_approval',
+      idempotencyKey: 'k-approval',
+      createdAt: 1900
+    })
+    await store.updateRun('arun_approval', { status: 'running' })
+    await store.updateRun('arun_approval', { status: 'waiting_approval' })
+    await store.createRun({
+      ...seed,
+      id: 'arun_child',
+      sessionId: 'ases_child',
+      idempotencyKey: 'k-child',
+      createdAt: 1950
+    })
+    await store.updateRun('arun_child', { status: 'running' })
+    await store.updateRun('arun_child', { status: 'waiting_child' })
+    await store.createRun({
+      ...seed,
       id: 'arun_running',
       sessionId: 'ases_running',
       idempotencyKey: 'k-running',
@@ -114,7 +132,13 @@ describe('createAgentStore', () => {
     await store.updateRun('arun_running', { status: 'running' })
 
     const runs = await store.listNonTerminalRuns()
-    expect(runs.map((run) => run.id)).toEqual(['arun_wait', 'arun_queued', 'arun_running'])
+    expect(runs.map((run) => run.id)).toEqual([
+      'arun_wait',
+      'arun_queued',
+      'arun_approval',
+      'arun_child',
+      'arun_running'
+    ])
   })
 
   it('returns no rows when every run is terminal', async () => {
