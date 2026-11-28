@@ -366,6 +366,34 @@ export interface CharacterBackupDto {
   errorCode: string | null
 }
 
+export type AgentRunStatus =
+  | 'queued'
+  | 'running'
+  | 'waiting_approval'
+  | 'waiting_user'
+  | 'waiting_child'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+  | 'unknown_outcome'
+
+export interface AgentRunResponse {
+  id: string
+  definitionId: string
+  definitionVersion: string
+  scope: { kind: string; id: string }
+  status: AgentRunStatus
+  inputHash: string
+  output: unknown
+  errorCode: string | null
+  createdAt: number
+  finishedAt: number | null
+}
+
+export interface AgentRunStartResult {
+  runId: string
+}
+
 export interface ProjectTreeDto {
   root: ArtProjectDto
   roots: ArtProjectDto[]
@@ -531,6 +559,8 @@ export const responseTypeNames = [
   'AssetDto',
   'CharacterBackupDto',
   'CharacterBackupListResponse',
+  'AgentRunResponse',
+  'AgentRunStartResult',
   'ProblemDetails',
   'PromptSpecV2',
   'PromptReference',

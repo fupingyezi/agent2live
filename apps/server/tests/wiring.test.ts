@@ -6,6 +6,7 @@ import { StaticSecretResolver } from '../src/services/secret-resolver'
 import { createTestDatabase } from './helpers/app'
 
 const SERVICE_KEYS = [
+  'agent',
   'artVersions',
   'assets',
   'audit',
@@ -116,7 +117,14 @@ describe('phase 1 production wiring', () => {
         ['POST', '/api/v1/characters/:id/backups'],
         ['GET', '/api/v1/characters/:id/backups'],
         ['GET', '/api/v1/backups/:backupId'],
-        ['GET', '/api/v1/backups/:backupId/download']
+        ['GET', '/api/v1/backups/:backupId/download'],
+        ['POST', '/api/v1/agent-runs'],
+        ['GET', '/api/v1/agent-runs/:id'],
+        ['POST', '/api/v1/agent-runs/:id/interrupt'],
+        ['POST', '/api/v1/agent-runs/:id/steer'],
+        ['POST', '/api/v1/agent-runs/:id/inject-context'],
+        ['POST', '/api/v1/agent-runs/:id/answers'],
+        ['GET', '/api/v1/agent-runs/:id/events']
       ]
       for (const [method, url] of routes) {
         expect(app.hasRoute({ method: method as 'GET', url }), `${method} ${url}`).toBe(true)

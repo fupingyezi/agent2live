@@ -1,0 +1,105 @@
+import { z } from 'zod'
+import {
+  agentAskUserAnswerSchema,
+  agentInjectContextInputSchema,
+  agentSteerInputSchema,
+  createAgentRunRequestSchema
+} from '@agent2live/contracts'
+import { empty, id, json, params, sse, type OperationSpec } from './types'
+
+const agentEventsQuerySchema = z.object({
+  after: z.coerce.number().int().min(0).optional()
+})
+
+const runParams = params({ id: id('arun') })
+
+const eventHash = 'a'.repeat(64)
+
+const eventStreamExample =
+  'id: 1\nevent: tool.call.requested\ndata: {"schemaVersion":"agent-chunk/1","eventId":"aevt_01J00000000000000000000000","runId":"arun_01J00000000000000000000000","parentRunId":null,"seq":1,"kind":"tool.call.requested","emittedAt":1760000000000,"eventHash":"' +
+  eventHash +
+  '","payload":{"call":{"id":"wf_1","name":"tool.echo","argumentsJson":"{}"}}}\n\n' +
+  'event: agent.run.finished\ndata: {"runId":"arun_01J00000000000000000000000","status":"completed"}\n\n'
+
+export const agentOperations: OperationSpec[] = [
+  {
+    group: 'agent',
+    method: 'POST',
+    path: '/api/v1/agent-runs',
+    operationId: 'agent.run.create',
+    tag: '智能体',
+    summary: '创建 Agent 运行',
+    description: '幂等键固定放在请求体 idempotencyKey；返回 202 与 run 的 Location。',
+    request: { kind: 'json', schema: createAgentRunRequestSchema },
+    responseHeaders: ['location'],
+    responses: { 202: json('AgentRunStartResult') }
+  },
+  {
+    group: 'agent',
+    method: 'GET',
+    path: '/api/v1/agent-runs/:id',
+    operationId: 'agent.run.get',
+    tag: '智能体',
+    summary: '获取 Agent 运行',
+    params: runParams,
+    responses: { 200: json('AgentRunResponse') }
+  },
+  {
+    group: 'agent',
+    method: 'POST',
+    path: '/api/v1/agent-runs/:id/interrupt',
+    operationId: 'agent.run.interrupt',
+    tag: '智能体',
+    summary: '中断 Agent 运行',
+    params: runParams,
+    responses: { 202: empty }
+  },
+  {
+    group: 'agent',
+    method: 'POST',
+    path: '/api/v1/agent-runs/:id/steer',
+    operationId: 'agent.run.steer',
+    tag: '智能体',
+    summary: '向运行中 Agent 转向',
+    params: runParams,
+    request: { kind: 'json', schema: agentSteerInputSchema },
+    responses: { 202: empty }
+  },
+  {
+    group: 'agent',
+    method: 'POST',
+    path: '/api/v1/agent-runs/:id/inject-context',
+    operationId: 'agent.run.injectContext',
+    tag: '智能体',
+    summary: '向运行中 Agent 补充上下文',
+    params: runParams,
+    request: { kind: 'json', schema: agentInjectContextInputSchema },
+    responses: { 202: empty }
+  },
+  {
+    group: 'agent',
+    method: 'POST',
+    path: '/api/v1/agent-runs/:id/answers',
+    operationId: 'agent.run.answer',
+    tag: '智能体',
+    summary: '回答挂起中的提问',
+    params: runParams,
+    request: { kind: 'json', schema: agentAskUserAnswerSchema },
+    responses: { 202: empty }
+  },
+  {
+    group: 'agent',
+    method: 'GET',
+    path: '/api/v1/agent-runs/:id/events',
+    operationId: 'agent.run.events',
+    tag: '智能体',
+    summary: '订阅 Agent 运行事件流',
+    description:
+      'SSE 帧的 data 为 agent-chunk/1 JSON；durable 事件的 id 为 seq，终态追加 agent.run.finished 帧后关闭。',
+    params: runParams,
+    query: agentEventsQuerySchema,
+    responses: {
+      200: sse('Server-Sent Events；data 为 agent-chunk/1 JSON 字符串', eventStreamExample)
+    }
+  }
+]

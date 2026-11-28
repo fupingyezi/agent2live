@@ -11,6 +11,7 @@ import { EventStore } from './events/store'
 import { apiJsonSerializer } from './http/api-json'
 import { toAppError } from './http/errors'
 import { isAllowedCorsOrigin } from './http/origin'
+import { registerAgentRunRoutes } from './agent/routes'
 import { registerArtVersionRoutes } from './routes/art-versions'
 import { registerAssetRoutes } from './routes/assets'
 import { registerBackupRoutes } from './routes/backups'
@@ -162,6 +163,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
 export function registerDomainRoutes(app: FastifyInstance, services: Services): void {
   app.register(async (scope) => {
     await registerMultipart(scope)
+    registerAgentRunRoutes(scope, { harness: services.agent.harness })
     registerAssetRoutes(scope, services.assets)
     registerPromptRoutes(scope, {
       inputs: services.inputs,

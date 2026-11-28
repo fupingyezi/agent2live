@@ -27,6 +27,7 @@ import { ArtVersionService } from './art-versions'
 import { GenerationService } from './generations'
 import { ForkService } from './forks'
 import { BackupService } from './backups'
+import { createAgentRuntime, type AgentRuntimeBundle } from '../agent/adapter'
 import { JobEngine } from '../jobs/engine'
 import { createPromptReverseJob, PROMPT_REVERSE_JOB_TYPE } from '../jobs/prompt-reverse'
 import { createPromptSuggestionJob, PROMPT_SUGGESTION_JOB_TYPE } from '../jobs/prompt-suggestion'
@@ -72,6 +73,7 @@ export interface Services {
   generations: GenerationService
   forks: ForkService
   backups: BackupService
+  agent: AgentRuntimeBundle
   jobs: JobEngine
   withEvents: typeof withEvents
 }
@@ -202,6 +204,12 @@ export function createServices(deps: ServiceDeps): Services {
     ...(deps.maxBackupBytes === undefined ? {} : { maxBytes: deps.maxBackupBytes })
   })
 
+  const agent = createAgentRuntime({
+    db,
+    services: { providerRegistry, providerConnections, providerInvocations, assets },
+    clock
+  })
+
   const handlers = new Map<string, JobDefinition>(deps.jobHandlers ?? [])
   handlers.set(PROMPT_REVERSE_JOB_TYPE, createPromptReverseJob(reverse))
   handlers.set(PROMPT_SUGGESTION_JOB_TYPE, createPromptSuggestionJob(suggestions))
@@ -242,6 +250,7 @@ export function createServices(deps: ServiceDeps): Services {
     generations,
     forks,
     backups,
+    agent,
     jobs,
     withEvents
   }

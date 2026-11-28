@@ -1,7 +1,14 @@
 import { z } from 'zod'
 import type { ResponseTypeName } from '../response-types'
 
-export type ManifestGroup = 'system' | 'characters' | 'projects' | 'prompt' | 'generations' | 'resources'
+export type ManifestGroup =
+  | 'system'
+  | 'characters'
+  | 'projects'
+  | 'prompt'
+  | 'generations'
+  | 'resources'
+  | 'agent'
 
 export type Tag =
   | '系统'
@@ -14,6 +21,7 @@ export type Tag =
   | '供应商'
   | '资产'
   | '备份'
+  | '智能体'
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE'
 export type RequestHeader = 'if-match' | 'idempotency-key'

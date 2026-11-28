@@ -17,7 +17,8 @@ const TAGS = [
   ['供应商', '模型供应商连接'],
   ['资产', '上传与资产内容'],
   ['任务', '后台任务'],
-  ['备份', '角色备份']
+  ['备份', '角色备份'],
+  ['智能体', 'Agent 运行与事件']
 ].map(([name, description]) => ({ name, description }))
 
 const HEADER_PARAMS = {

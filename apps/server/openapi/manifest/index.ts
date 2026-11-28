@@ -1,3 +1,4 @@
+import { agentOperations } from './agent'
 import { characterProjectOperations } from './characters'
 import { generationOperations } from './generations'
 import { promptOperations } from './prompt'
@@ -10,5 +11,6 @@ export const manifest: OperationSpec[] = [
   ...characterProjectOperations,
   ...promptOperations,
   ...generationOperations,
-  ...resourceOperations
+  ...resourceOperations,
+  ...agentOperations
 ]

@@ -1,3 +1,4 @@
+import type { AgentHarness } from '@agent2live/agent-runtime'
 import { buildApp } from '../src/app'
 import type { EventStore } from '../src/events/store'
 import type { Services } from '../src/services/container'
@@ -12,7 +13,8 @@ export async function collectRegisteredRoutes(): Promise<RegisteredRoute[]> {
   const routes: RegisteredRoute[] = []
   const app = buildApp({
     token: 'openapi-coverage',
-    services: {} as Services,
+    // 路由注册只读取依赖引用；harness 的桩仅在请求期才会被调用。
+    services: { agent: { harness: {} as AgentHarness } } as unknown as Services,
     eventStore: {} as unknown as EventStore,
     onRoute: (route) => {
       const methods = Array.isArray(route.method) ? route.method : [route.method]
