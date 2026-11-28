@@ -134,6 +134,34 @@ async function insertWaitingRun(store: AgentStore): Promise<string> {
   return run.id
 }
 
+// 审批行先入库再经 HTTP 决策：proof 只能由服务端按落库绑定铸造。
+async function seedApproval(
+  store: AgentStore,
+  patch: {
+    requiresProof?: boolean
+    stateHash?: string | null
+    contentHash?: string | null
+  } = {}
+): Promise<{ approvalId: string; runId: string }> {
+  const runId = await insertWaitingRun(store)
+  const approvalId = newId('agentApproval')
+  await store.createApproval({
+    id: approvalId,
+    runId,
+    toolCallRecordId: 'atin_seeded',
+    toolId: 'test.echo',
+    toolCallId: 'call-1',
+    status: 'pending',
+    requiresProof: patch.requiresProof ?? true,
+    inputHash: 'a'.repeat(64),
+    stateHash: patch.stateHash === undefined ? 'b'.repeat(64) : patch.stateHash,
+    contentHash: patch.contentHash === undefined ? 'c'.repeat(64) : patch.contentHash,
+    createdAt: 1000,
+    resolvedAt: null
+  })
+  return { approvalId, runId }
+}
+
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'unknown_outcome'])
 
 async function waitForTerminal(base: string, runId: string): Promise<void> {
@@ -473,5 +501,140 @@ describe('agent run routes', () => {
     controller.abort()
     await waitFor(() => tracked[0]?.done === true)
     expect(tracked[0]?.signal?.aborted).toBe(true)
+  })
+})
+
+describe('agent approval routes', () => {
+  it('approves with only a decision and returns the server-minted proof', async () => {
+    const { base, store } = await startApp()
+    const { approvalId } = await seedApproval(store)
+    const response = await fetch(`${base}/api/v1/agent-approvals/${approvalId}/decide`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({ decision: 'approved' })
+    })
+    expect(response.status).toBe(200)
+    const result = (await response.json()) as { proofId: string | null }
+    expect(result.proofId).toMatch(/^aprf_/)
+    expect(await store.getApproval(approvalId)).toMatchObject({
+      status: 'approved',
+      resolvedAt: expect.any(Number)
+    })
+    expect(await store.findApprovalProof(result.proofId!)).toMatchObject({
+      approvalId,
+      toolCallId: 'call-1',
+      stateHash: 'b'.repeat(64),
+      contentHash: 'c'.repeat(64),
+      status: 'minted',
+      consumedAt: null
+    })
+  })
+
+  it('rejects extra hash or proof fields in the decision body', async () => {
+    const { base, store } = await startApp()
+    const { approvalId } = await seedApproval(store)
+    const response = await fetch(`${base}/api/v1/agent-approvals/${approvalId}/decide`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        decision: 'approved',
+        stateHash: 'd'.repeat(64),
+        proofId: 'aprf_01J00000000000000000000000'
+      })
+    })
+    expect(response.status).toBe(400)
+    expect(response.headers.get('content-type')).toContain('application/problem+json')
+    const problem = (await response.json()) as { error: { code: string } }
+    expect(problem.error.code).toBe('REQUEST_INVALID')
+    expect(await store.getApproval(approvalId)).toMatchObject({ status: 'pending' })
+  })
+
+  it('reports an unknown approval as not found', async () => {
+    const { base } = await startApp()
+    const response = await fetch(`${base}/api/v1/agent-approvals/${newId('agentApproval')}/decide`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({ decision: 'approved' })
+    })
+    expect(response.status).toBe(404)
+    expect(response.headers.get('content-type')).toContain('application/problem+json')
+    const problem = (await response.json()) as { error: { code: string } }
+    expect(problem.error.code).toBe('AGENT_APPROVAL_NOT_FOUND')
+  })
+
+  it('fails a proof-required approval that has no stored bindings', async () => {
+    const { base, store } = await startApp()
+    const { approvalId } = await seedApproval(store, { stateHash: null, contentHash: null })
+    const response = await fetch(`${base}/api/v1/agent-approvals/${approvalId}/decide`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({ decision: 'approved' })
+    })
+    expect(response.status).toBe(403)
+    const problem = (await response.json()) as { error: { code: string } }
+    expect(problem.error.code).toBe('AGENT_APPROVAL_PROOF_INVALID')
+    expect(await store.getApproval(approvalId)).toMatchObject({ status: 'pending' })
+  })
+
+  it('returns a null proofId for denials and for approvals that need no proof', async () => {
+    const { base, store } = await startApp()
+    const denied = await seedApproval(store)
+    const deniedResponse = await fetch(`${base}/api/v1/agent-approvals/${denied.approvalId}/decide`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({ decision: 'denied' })
+    })
+    expect(deniedResponse.status).toBe(200)
+    expect(await deniedResponse.json()).toEqual({ proofId: null })
+    expect(await store.getApproval(denied.approvalId)).toMatchObject({ status: 'denied' })
+
+    const plain = await seedApproval(store, { requiresProof: false })
+    const plainResponse = await fetch(`${base}/api/v1/agent-approvals/${plain.approvalId}/decide`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({ decision: 'approved' })
+    })
+    expect(plainResponse.status).toBe(200)
+    expect(await plainResponse.json()).toEqual({ proofId: null })
+    expect(await store.getApproval(plain.approvalId)).toMatchObject({ status: 'approved' })
+  })
+
+  it('projects the approval DTO without invocation or proof bindings', async () => {
+    const { base, store } = await startApp()
+    const { approvalId, runId } = await seedApproval(store)
+    const response = await fetch(`${base}/api/v1/agent-approvals/${approvalId}`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(response.status).toBe(200)
+    const dto = (await response.json()) as Record<string, unknown>
+    // 时间戳按全局 API 约定序列化为 ISO 字符串，其余字段原样投影。
+    expect(dto).toEqual({
+      id: approvalId,
+      runId,
+      toolId: 'test.echo',
+      status: 'pending',
+      requiresProof: true,
+      createdAt: new Date(1000).toISOString(),
+      resolvedAt: null
+    })
+    expect(Object.keys(dto).sort()).toEqual([
+      'createdAt',
+      'id',
+      'requiresProof',
+      'resolvedAt',
+      'runId',
+      'status',
+      'toolId'
+    ])
+  })
+
+  it('reports an unknown approval on get as not found', async () => {
+    const { base } = await startApp()
+    const response = await fetch(`${base}/api/v1/agent-approvals/${newId('agentApproval')}`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(response.status).toBe(404)
+    const problem = (await response.json()) as { error: { code: string } }
+    expect(problem.error.code).toBe('AGENT_APPROVAL_NOT_FOUND')
   })
 })

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import {
+  agentApprovalDecisionSchema,
   agentAskUserAnswerSchema,
   agentInjectContextInputSchema,
   agentSteerInputSchema,
@@ -12,6 +13,8 @@ const agentEventsQuerySchema = z.object({
 })
 
 const runParams = params({ id: id('arun') })
+
+const approvalParams = params({ id: id('aapr') })
 
 const eventHash = 'a'.repeat(64)
 
@@ -101,5 +104,29 @@ export const agentOperations: OperationSpec[] = [
     responses: {
       200: sse('Server-Sent Events；data 为 agent-chunk/1 JSON 字符串', eventStreamExample)
     }
+  },
+  {
+    group: 'agent',
+    method: 'POST',
+    path: '/api/v1/agent-approvals/:id/decide',
+    operationId: 'agent.approval.decide',
+    tag: '智能体',
+    summary: '决策本地审批请求',
+    description:
+      '请求体只接受 decision；批准需要 proof 的审批时由服务端按审批行已落库的绑定铸造一次性 proof，返回 proofId。',
+    params: approvalParams,
+    request: { kind: 'json', schema: agentApprovalDecisionSchema },
+    responses: { 200: json('AgentApprovalDecisionResult') }
+  },
+  {
+    group: 'agent',
+    method: 'GET',
+    path: '/api/v1/agent-approvals/:id',
+    operationId: 'agent.approval.get',
+    tag: '智能体',
+    summary: '获取本地审批请求',
+    description: '只返回审批进度字段；调用记录与 proof 绑定 hash 不对外暴露。',
+    params: approvalParams,
+    responses: { 200: json('AgentApprovalResponse') }
   }
 ]

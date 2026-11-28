@@ -394,6 +394,22 @@ export interface AgentRunStartResult {
   runId: string
 }
 
+export type AgentApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired'
+
+export interface AgentApprovalResponse {
+  id: string
+  runId: string
+  toolId: string
+  status: AgentApprovalStatus
+  requiresProof: boolean
+  createdAt: number
+  resolvedAt: number | null
+}
+
+export interface AgentApprovalDecisionResult {
+  proofId: string | null
+}
+
 export interface ProjectTreeDto {
   root: ArtProjectDto
   roots: ArtProjectDto[]
@@ -561,6 +577,8 @@ export const responseTypeNames = [
   'CharacterBackupListResponse',
   'AgentRunResponse',
   'AgentRunStartResult',
+  'AgentApprovalResponse',
+  'AgentApprovalDecisionResult',
   'ProblemDetails',
   'PromptSpecV2',
   'PromptReference',

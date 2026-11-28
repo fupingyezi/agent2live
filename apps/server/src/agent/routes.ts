@@ -1,9 +1,11 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import {
+  agentApprovalDecisionSchema,
   agentAskUserAnswerSchema,
   agentInjectContextInputSchema,
   agentSteerInputSchema,
   createAgentRunRequestSchema,
+  type AgentApprovalDto,
   type AgentRunDto,
   type AgentRunStatus
 } from '@agent2live/contracts'
@@ -11,7 +13,8 @@ import {
   AgentRuntimeError,
   type AgentHarness,
   type AgentRunRecord,
-  type AgentStreamItem
+  type AgentStreamItem,
+  type PendingApproval
 } from '@agent2live/agent-runtime'
 import { AppError } from '../errors'
 import { corsHeadersFor } from '../http/origin'
@@ -34,6 +37,10 @@ function runIdOf(request: FastifyRequest): string {
   return (request.params as { id: string }).id
 }
 
+function approvalIdOf(request: FastifyRequest): string {
+  return (request.params as { id: string }).id
+}
+
 /** 只投影对外契约字段；会话、上下文快照与 provider 选择属于运行内部状态。 */
 function toRunDto(run: AgentRunRecord): AgentRunDto {
   return {
@@ -47,6 +54,19 @@ function toRunDto(run: AgentRunRecord): AgentRunDto {
     errorCode: run.errorCode,
     createdAt: run.createdAt,
     finishedAt: run.finishedAt
+  }
+}
+
+/** 审批只投影进度字段；调用记录 id 与 proof 绑定 hash 属于服务端验证材料。 */
+function toApprovalDto(approval: PendingApproval): AgentApprovalDto {
+  return {
+    id: approval.id,
+    runId: approval.runId,
+    toolId: approval.toolId,
+    status: approval.status,
+    requiresProof: approval.requiresProof,
+    createdAt: approval.createdAt,
+    resolvedAt: approval.resolvedAt
   }
 }
 
@@ -180,5 +200,19 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     const run = await callHarness(() => deps.harness.getRun(runId))
     if (!run) throw new AppError('AGENT_RUN_NOT_FOUND')
     openAgentEventStream({ request, reply, harness: deps.harness, runId, after })
+  })
+
+  // 决策请求体只接受决定本身：proof 由服务端按审批行落库的绑定铸造，客户端无法参与。
+  app.post('/api/v1/agent-approvals/:id/decide', async (request) => {
+    const approvalId = approvalIdOf(request)
+    const input = agentApprovalDecisionSchema.parse(request.body ?? {})
+    const result = await callHarness(() => deps.harness.decideApproval(approvalId, input.decision))
+    return { proofId: result.proofId }
+  })
+
+  app.get('/api/v1/agent-approvals/:id', async (request) => {
+    const approval = await callHarness(() => deps.harness.getApproval(approvalIdOf(request)))
+    if (!approval) throw new AppError('AGENT_APPROVAL_NOT_FOUND')
+    return toApprovalDto(approval)
   })
 }

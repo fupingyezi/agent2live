@@ -24,6 +24,7 @@ import {
   type IdGenerator,
   type LiveAgentEvent,
   type MediaResolver,
+  type PendingApproval,
   type SnapshotProvider
 } from '../contracts'
 import { assembleContext } from '../context/assembler'
@@ -79,6 +80,8 @@ export interface AgentHarness {
   injectContext(runId: string, text: string): Promise<void>
   answerUser(runId: string, answers: AgentAskUserAnswers): Promise<void>
   decideApproval(approvalId: string, decision: 'approved' | 'denied'): Promise<{ proofId: string | null }>
+  /** 审批进度查询：只读审批行，proof 绑定与调用记录不外露。 */
+  getApproval(approvalId: string): Promise<PendingApproval | null>
   awaitTerminal(runId: string, signal?: AbortSignal): Promise<AgentRunRecord>
   subscribe(runId: string, afterSeq?: number, signal?: AbortSignal): AsyncIterable<AgentStreamItem>
   close(): Promise<void>
@@ -796,6 +799,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     return storeApproval.decide(approvalId, decision)
   }
 
+  function getApproval(approvalId: string): Promise<PendingApproval | null> {
+    return deps.runStore.getApproval(approvalId)
+  }
+
   const storeApproval = createStoreApprovalGate({
     runStore: deps.runStore,
     ids: deps.ids,
@@ -813,6 +820,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     injectContext,
     answerUser,
     decideApproval,
+    getApproval,
     awaitTerminal,
     subscribe,
     close
