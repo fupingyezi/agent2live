@@ -81,11 +81,22 @@ it('redacts secret keys after normalizing case and punctuation', () => {
 })
 
 it('redacts approval proof and cookie keys', () => {
-  const redacted = redactLogValue({ proof: 'p', cookie: 'c', nested: { cookie: 'd' }, keep: 'ok' })
+  const redacted = redactLogValue({
+    proof: 'p',
+    cookie: 'c',
+    proofId: 'p1',
+    'set-cookie': 's',
+    stateHash: 'b'.repeat(64),
+    nested: { cookie: 'd', proofId: 'p2' },
+    keep: 'ok'
+  })
   expect(redacted).toEqual({
     proof: '[REDACTED]',
     cookie: '[REDACTED]',
-    nested: { cookie: '[REDACTED]' },
+    proofId: '[REDACTED]',
+    'set-cookie': '[REDACTED]',
+    stateHash: 'b'.repeat(64),
+    nested: { cookie: '[REDACTED]', proofId: '[REDACTED]' },
     keep: 'ok'
   })
 })

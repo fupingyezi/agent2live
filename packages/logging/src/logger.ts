@@ -22,6 +22,7 @@ const SENSITIVE = new Set([
   'body'
 ])
 
+/** 归一化后的键才走后缀匹配；proofId 归一为 proofid，因此单列一个后缀。 */
 const SENSITIVE_KEY_SUFFIXES = [
   'token',
   'secret',
@@ -29,7 +30,10 @@ const SENSITIVE_KEY_SUFFIXES = [
   'credential',
   'apikey',
   'privatekey',
-  'authorization'
+  'authorization',
+  'proof',
+  'proofid',
+  'cookie'
 ]
 
 function normalizeLogKey(key: string): string {
