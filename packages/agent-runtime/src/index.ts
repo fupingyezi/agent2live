@@ -26,3 +26,8 @@ export * from './loop/engine'
 
 /** 动态编排派发校验：配额、深度、并发与冗余分析拒绝。 */
 export * from './orchestration/dispatch'
+
+/** 运行中交互：转向、补充上下文、提问与审批挂起。 */
+export * from './interaction/inbox'
+export * from './interaction/ask-user'
+export * from './interaction/approval'
