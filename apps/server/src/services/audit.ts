@@ -1,3 +1,4 @@
+import { redactSecrets } from '@agent2live/logging'
 import type Database from 'better-sqlite3'
 import { systemClock, type Clock } from './clock'
 
@@ -21,8 +22,9 @@ export interface AuditInput {
 
 const MAX_METADATA_LENGTH = 20_000
 // Audit metadata may carry counts, hashes, IDs, and enums, never prompt bodies,
-// secrets, or absolute paths.
-const FORBIDDEN_METADATA = /(prompt|message|apiKey|secret|\/Users\/)/i
+// message bodies, or absolute paths; secret-like values are replaced with a
+// placeholder before this check and never reach the row.
+const FORBIDDEN_METADATA = /(prompt|message|\/Users\/)/i
 
 export class AuditService {
   constructor(
@@ -31,7 +33,7 @@ export class AuditService {
   ) {}
 
   append(input: AuditInput): void {
-    const serialized = JSON.stringify(input.metadata ?? {})
+    const serialized = JSON.stringify(redactSecrets(input.metadata ?? {}))
     if (serialized.length > MAX_METADATA_LENGTH) throw new Error('AUDIT_METADATA_TOO_LARGE')
     if (FORBIDDEN_METADATA.test(serialized)) throw new Error('AUDIT_METADATA_FORBIDDEN')
     this.db

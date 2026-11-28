@@ -80,6 +80,16 @@ it('redacts secret keys after normalizing case and punctuation', () => {
   })
 })
 
+it('redacts approval proof and cookie keys', () => {
+  const redacted = redactLogValue({ proof: 'p', cookie: 'c', nested: { cookie: 'd' }, keep: 'ok' })
+  expect(redacted).toEqual({
+    proof: '[REDACTED]',
+    cookie: '[REDACTED]',
+    nested: { cookie: '[REDACTED]' },
+    keep: 'ok'
+  })
+})
+
 it('sanitizes absolute user paths in plain string messages', () => {
   const { lines, stream } = capture()
   const logger = createLogger({ level: 'info', destination: stream })

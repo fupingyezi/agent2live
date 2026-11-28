@@ -9,6 +9,8 @@ const SENSITIVE = new Set([
   'secretkey',
   'token',
   'password',
+  'proof',
+  'cookie',
   'prompt',
   'prompttext',
   'messages',
