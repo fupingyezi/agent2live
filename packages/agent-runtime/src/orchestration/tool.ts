@@ -261,7 +261,8 @@ function normalizedCost(value: number | null): number | null {
 export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
   /**
    * 外部派发的统一收尾：载荷限额、证据新颖度与摘要都走同一条路径。
-   * 只有真实启动的外部 run 才产生摘要，启动失败没有外部标识可记录。
+   * 只有真实启动的外部 run 才产生摘要，启动失败没有外部标识可记录；
+   * 输出不可序列化只降级回执载荷，摘要仍以 failed 与 null hash 记录成本。
    */
   async function settleExternal(input: {
     externalRunId: string
@@ -292,7 +293,8 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
       errorCode: settledOutput.ok ? input.errorCode : 'AGENT_OUTPUT_SCHEMA_INVALID',
       durationMs: input.durationMs
     }
-    if (input.summary && settledOutput.ok) {
+    // 已启动的外部 run 无论输出能否序列化都必须留下摘要：成本与耗时只在这里进入账本。
+    if (input.summary) {
       const summary: ExternalRunSummary = {
         externalRunId: input.externalRunId,
         status: result.status,

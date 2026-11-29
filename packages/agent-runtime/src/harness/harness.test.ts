@@ -3436,6 +3436,54 @@ describe('child run orchestration', () => {
     expect((events.get(run.id) ?? []).some((event) => event.kind === 'external_agent.summary')).toBe(true)
   })
 
+  it('charges external cost when the output is not serializable', async () => {
+    const cyclic: Record<string, unknown> = {}
+    cyclic.self = cyclic
+    const adapter: ExternalAgentAdapter = {
+      id: 'codex',
+      async start() {
+        return { externalRunId: 'xrun_cyclic' }
+      },
+      async awaitTerminal() {
+        return { status: 'completed', output: cyclic, costUsd: 1, durationMs: 5 }
+      },
+      async interrupt() {}
+    }
+    const externalAgents: ExternalAgentRegistry = {
+      get(id) {
+        if (id !== 'codex') return null
+        return { adapter, outputSchema: z.unknown(), resultSchema: 'external-result/1' }
+      }
+    }
+    const { harness, events } = orchestrationHarness({
+      definitions: [definition, externalBudgetCoordinatorDefinition],
+      providerGateways: externalDispatchGateway(),
+      externalAgents
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.external.budget',
+      idempotencyKey: 'k-external-cyclic-budget'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+
+    // 摘要照常计费：即便输出不能序列化，成本也必须耗尽预算并阻止下一步。
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_BUDGET_EXHAUSTED')
+    const summaries = (events.get(run.id) ?? []).filter((event) => event.kind === 'external_agent.summary')
+    expect(summaries).toHaveLength(1)
+    expect(summaries[0]?.payload).toEqual({
+      kind: 'external_agent.summary',
+      summary: {
+        externalRunId: 'xrun_cyclic',
+        status: 'failed',
+        outputHash: null,
+        costUsd: 1,
+        durationMs: 5
+      }
+    })
+  })
+
   it('rebuilds external novelty from durable summaries on resume', async () => {
     let steps = 0
     const gateway: AgentProviderGateway = {

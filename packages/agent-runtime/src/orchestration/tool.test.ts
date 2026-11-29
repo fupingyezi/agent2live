@@ -855,13 +855,15 @@ describe('orchestration.dispatch external agents', () => {
     expect(summaries[0]?.externalRunId).toBe(validRunId)
   })
 
-  it('settles non-serializable external outputs as AGENT_OUTPUT_SCHEMA_INVALID without a summary', async () => {
+  it('settles non-serializable external outputs as failed results and still emits the summary', async () => {
     const cyclic: Record<string, unknown> = {}
     cyclic.self = cyclic
-    for (const output of [cyclic, 1n]) {
+    for (const output of [cyclic, 1n, () => undefined]) {
       const summaries: ExternalRunSummary[] = []
       const tool = externalTool({
-        registry: registryOf(completedAdapter(output), { outputSchema: z.unknown() }),
+        registry: registryOf(completedAdapter(output, { costUsd: 0.4, durationMs: 25 }), {
+          outputSchema: z.unknown()
+        }),
         emitSummary: async (summary) => {
           summaries.push(summary)
         }
@@ -872,9 +874,19 @@ describe('orchestration.dispatch external agents', () => {
         output: null,
         resultHash: null,
         errorCode: 'AGENT_OUTPUT_SCHEMA_INVALID',
-        novelty: 'not_applicable'
+        novelty: 'not_applicable',
+        durationMs: 25
       })
-      expect(summaries).toEqual([])
+      // 载荷不可序列化只影响子结果，外部成本与耗时仍必须进入摘要。
+      expect(summaries).toEqual([
+        {
+          externalRunId: 'xrun_codex',
+          status: 'failed',
+          outputHash: null,
+          costUsd: 0.4,
+          durationMs: 25
+        }
+      ])
     }
   })
 
