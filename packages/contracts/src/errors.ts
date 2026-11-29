@@ -270,6 +270,64 @@ export const ERROR_REGISTRY = {
     'Live2D 运行时未安装',
     '请安装用户自有的 Cubism Core 后重启应用'
   ),
+  LIVE2D_BINDER_UNAVAILABLE: def(
+    'LIVE2D_BINDER_UNAVAILABLE',
+    503,
+    'dependency',
+    true,
+    'error',
+    'errors.live2dBinderUnavailable',
+    'open_settings',
+    '绑定服务不可用',
+    '请安装或配置 PSD2Live 后重试',
+    z.object({ reason: z.string().min(1).max(200).optional() }).strict()
+  ),
+  LIVE2D_BINDER_FAILED: def(
+    'LIVE2D_BINDER_FAILED',
+    502,
+    'dependency',
+    false,
+    'error',
+    'errors.live2dBinderFailed',
+    'choose_other',
+    '绑定构建失败',
+    '绑定器执行失败，可改用外部模型导入',
+    z
+      .object({
+        step: z.string().min(1).max(32),
+        reason: z.string().min(1).max(200).optional()
+      })
+      .strict()
+  ),
+  LIVE2D_BINDER_TIMEOUT: def(
+    'LIVE2D_BINDER_TIMEOUT',
+    504,
+    'dependency',
+    true,
+    'error',
+    'errors.live2dBinderTimeout',
+    'retry',
+    '绑定构建超时',
+    '等待绑定器完成超时',
+    z
+      .object({
+        step: z.string().min(1).max(32).optional(),
+        timeoutMs: z.number().int().positive().optional()
+      })
+      .strict()
+  ),
+  LIVE2D_BINDER_CANCELLED: def(
+    'LIVE2D_BINDER_CANCELLED',
+    499,
+    'cancelled',
+    false,
+    'info',
+    'errors.live2dBinderCancelled',
+    'none',
+    '绑定构建已取消',
+    '绑定构建在完成前被取消',
+    z.object({ step: z.string().min(1).max(32).optional() }).strict()
+  ),
   MODEL_ENTRY_NOT_FOUND: def(
     'MODEL_ENTRY_NOT_FOUND',
     422,
