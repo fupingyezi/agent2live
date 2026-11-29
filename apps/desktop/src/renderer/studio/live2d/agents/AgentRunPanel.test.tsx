@@ -1,0 +1,230 @@
+// @vitest-environment jsdom
+import React from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import '@testing-library/jest-dom/vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { AgentRunDto } from '../api/types'
+import type { AgentRunStreamItem } from './agent-run-events'
+
+const hookState = vi.hoisted(() => ({
+  useAgentRun: vi.fn()
+}))
+
+vi.mock('./useAgentRun', () => ({ useAgentRun: hookState.useAgentRun }))
+
+const agentApi = vi.hoisted(() => ({
+  interruptAgentRun: vi.fn(),
+  resumeAgentRun: vi.fn(),
+  steerAgentRun: vi.fn(),
+  answerAgentRun: vi.fn(),
+  decideAgentApproval: vi.fn()
+}))
+
+vi.mock('../api/mutations', () => agentApi)
+
+import { AgentRunPanel } from './AgentRunPanel'
+
+afterEach(() => {
+  cleanup()
+})
+
+beforeEach(() => {
+  hookState.useAgentRun.mockReset()
+  agentApi.interruptAgentRun.mockReset().mockResolvedValue(undefined)
+  agentApi.resumeAgentRun.mockReset().mockResolvedValue({ runId: 'run_1' })
+  agentApi.steerAgentRun.mockReset().mockResolvedValue(undefined)
+  agentApi.answerAgentRun.mockReset().mockResolvedValue(undefined)
+  agentApi.decideAgentApproval.mockReset().mockResolvedValue({ proofId: 'proof_1' })
+})
+
+function makeRun(overrides: Partial<AgentRunDto> = {}): AgentRunDto {
+  return {
+    id: 'run_1',
+    definitionId: 'live2d.preparation.audit.model',
+    definitionVersion: '1.0.0',
+    scope: { kind: 'live2dDocument', id: 'doc_1' },
+    status: 'running',
+    inputHash: 'a'.repeat(64),
+    output: null,
+    errorCode: null,
+    createdAt: '2026-11-27T08:00:00.000Z',
+    finishedAt: null,
+    ...overrides
+  }
+}
+
+function durableEvent(seq: number, kind: string, payload: unknown): AgentRunStreamItem {
+  return {
+    kind: 'durable',
+    event: {
+      schemaVersion: 'agent-chunk/1',
+      eventId: `event_${seq}`,
+      runId: 'run_1',
+      parentRunId: null,
+      seq,
+      kind,
+      emittedAt: 1,
+      eventHash: 'b'.repeat(64),
+      payload
+    }
+  }
+}
+
+function askUserEvent(): AgentRunStreamItem {
+  return durableEvent(4, 'tool.call.requested', {
+    kind: 'tool.call.requested',
+    call: {
+      id: 'call_ask',
+      name: 'agent.ask_user',
+      argumentsJson: JSON.stringify({
+        questions: [
+          {
+            id: 'question_pose',
+            prompt: '希望使用哪种身体范围？',
+            type: 'choice',
+            options: ['全身', '半身'],
+            defaultValue: '全身'
+          }
+        ],
+        timeoutMs: 600_000
+      })
+    }
+  })
+}
+
+function setHook(input: {
+  run?: AgentRunDto
+  events?: AgentRunStreamItem[]
+  status?: 'idle' | 'connecting' | 'streaming' | 'reconnecting' | 'finished' | 'error'
+  error?: Error | null
+}): void {
+  hookState.useAgentRun.mockReturnValue({
+    run: input.run ?? makeRun(),
+    events: input.events ?? [],
+    status: input.status ?? 'streaming',
+    error: input.error ?? null
+  })
+}
+
+function renderPanel(props: Partial<React.ComponentProps<typeof AgentRunPanel>> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <AgentRunPanel runId="run_1" title="审计运行" {...props} />
+    </QueryClientProvider>
+  )
+}
+
+describe('AgentRunPanel', () => {
+  it('resumes the stream from the last durable sequence without losing received events', () => {
+    setHook({
+      status: 'reconnecting',
+      events: [durableEvent(3, 'tool.call.started', { kind: 'tool.call.started', callId: 'call_1' })]
+    })
+
+    renderPanel()
+
+    expect(screen.getByRole('status')).toHaveTextContent('正在从第 3 条事件继续重连')
+    expect(screen.getByText(/#3 工具开始/)).toBeInTheDocument()
+  })
+
+  it('maps approval controls to the shared approval endpoint', async () => {
+    const user = userEvent.setup()
+    setHook({ run: makeRun({ status: 'waiting_approval' }) })
+
+    renderPanel({ approvals: [{ id: 'approval_1', toolId: 'image.generate' }] })
+
+    expect(screen.getByText('image.generate')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '批准' }))
+
+    await waitFor(() => {
+      expect(agentApi.decideAgentApproval).toHaveBeenCalledWith('approval_1', { decision: 'approved' })
+    })
+  })
+
+  it('answers structured questions through the shared agent run endpoint', async () => {
+    const user = userEvent.setup()
+    setHook({ run: makeRun({ status: 'waiting_user' }), events: [askUserEvent()] })
+
+    renderPanel()
+
+    expect(screen.getByText('希望使用哪种身体范围？')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '提交回答' }))
+
+    await waitFor(() => {
+      expect(agentApi.answerAgentRun).toHaveBeenCalledWith('run_1', {
+        answers: [{ questionId: 'question_pose', value: '全身' }]
+      })
+    })
+  })
+
+  it('interrupts without applying a proposal and never exposes accept without a domain edit run', async () => {
+    const user = userEvent.setup()
+    setHook({
+      run: makeRun({
+        status: 'running',
+        output: {
+          kind: 'proposal',
+          proposalSchema: 'live2d-preparation-ready-art/1',
+          proposalHash: 'c'.repeat(64),
+          payload: { candidates: [] }
+        }
+      })
+    })
+
+    renderPanel()
+
+    expect(screen.queryByRole('button', { name: '接受候选' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '中断' }))
+
+    await waitFor(() => {
+      expect(agentApi.interruptAgentRun).toHaveBeenCalledWith('run_1')
+    })
+    expect(screen.queryByRole('button', { name: '接受候选' })).not.toBeInTheDocument()
+  })
+
+  it('does not offer accept for a completed run without a preview-ready domain edit run', () => {
+    setHook({ run: makeRun({ status: 'completed', finishedAt: '2026-11-27T08:02:00.000Z' }) })
+    const onAccept = vi.fn()
+
+    renderPanel({ editRun: null, onAcceptEditRun: onAccept })
+
+    expect(screen.getByRole('status')).toHaveTextContent('已完成')
+    expect(screen.queryByRole('button', { name: '接受候选' })).not.toBeInTheDocument()
+    expect(onAccept).not.toHaveBeenCalled()
+  })
+
+  it('offers accept only when the linked domain edit run is preview-ready', async () => {
+    const user = userEvent.setup()
+    const onAccept = vi.fn()
+    setHook({ run: makeRun({ status: 'completed', finishedAt: '2026-11-27T08:02:00.000Z' }) })
+
+    renderPanel({ editRun: { id: 'edit_1', status: 'preview_ready' }, onAcceptEditRun: onAccept })
+
+    await user.click(screen.getByRole('button', { name: '接受候选' }))
+
+    expect(onAccept).toHaveBeenCalledWith('edit_1')
+  })
+
+  it('sends steering and resume requests through the shared run endpoints', async () => {
+    const user = userEvent.setup()
+    setHook({ run: makeRun({ status: 'waiting_user' }) })
+
+    renderPanel()
+
+    await user.type(screen.getByLabelText('引导指令'), '请保持背景透明')
+    await user.click(screen.getByRole('button', { name: '发送引导' }))
+
+    await waitFor(() => {
+      expect(agentApi.steerAgentRun).toHaveBeenCalledWith('run_1', { text: '请保持背景透明' })
+    })
+
+    await user.click(screen.getByRole('button', { name: '恢复' }))
+
+    await waitFor(() => {
+      expect(agentApi.resumeAgentRun).toHaveBeenCalledWith('run_1')
+    })
+  })
+})

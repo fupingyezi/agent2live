@@ -1,0 +1,424 @@
+import React from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { Button, Field, Select, StatusPill, TextField, type StatusTone } from '@agent2live/design-system'
+import type { AgentRunStatus } from '@agent2live/contracts'
+import { live2dKeys } from '../api/keys'
+import {
+  answerAgentRun,
+  decideAgentApproval,
+  interruptAgentRun,
+  resumeAgentRun,
+  steerAgentRun
+} from '../api/mutations'
+import type { Live2DEditRunDto } from '../api/types'
+import type { AgentRunStreamItem } from './agent-run-events'
+import { useAgentRun, type AgentRunStreamStatus } from './useAgentRun'
+import styles from './AgentRunPanel.module.scss'
+
+export interface AgentRunPanelApproval {
+  id: string
+  toolId: string
+  requiresProof?: boolean
+}
+
+export interface AgentRunPanelEditRun {
+  id: string
+  status: Live2DEditRunDto['status']
+}
+
+export interface AgentRunPanelProps {
+  runId: string
+  title?: string
+  approvals?: AgentRunPanelApproval[]
+  editRun?: AgentRunPanelEditRun | null
+  onAcceptEditRun?: (editRunId: string) => void
+  onRejectEditRun?: (editRunId: string) => void
+}
+
+interface AgentRunQuestion {
+  id: string
+  prompt: string
+  type: 'choice' | 'confirm' | 'text'
+  options?: string[]
+  defaultValue?: string | null
+}
+
+interface AgentRunEventView {
+  key: string
+  seq: number | null
+  label: string
+  detail: string | null
+}
+
+const STATUS_LABELS: Record<AgentRunStatus, string> = {
+  queued: '排队中',
+  running: '运行中',
+  waiting_approval: '等待审批',
+  waiting_user: '等待回答',
+  waiting_child: '等待子任务',
+  completed: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
+  unknown_outcome: '结果未知'
+}
+
+const STATUS_TONES: Record<AgentRunStatus, StatusTone> = {
+  queued: 'neutral',
+  running: 'accent',
+  waiting_approval: 'warning',
+  waiting_user: 'warning',
+  waiting_child: 'accent',
+  completed: 'success',
+  failed: 'danger',
+  cancelled: 'neutral',
+  unknown_outcome: 'danger'
+}
+
+const EVENT_LABELS: Record<string, string> = {
+  'message.delta': '文本增量',
+  status: '状态',
+  'tool.call.requested': '工具调用',
+  'tool.call.prepared': '工具准备',
+  'tool.call.decided': '工具决策',
+  'tool.call.started': '工具开始',
+  'tool.call.completed': '工具完成',
+  'tool.result': '工具结果',
+  'user.message': '用户输入',
+  'assistant.message': '模型消息',
+  proposal: '提案',
+  'child.result': '子任务结果',
+  checkpoint: '检查点',
+  usage: '用量',
+  error: '错误'
+}
+
+const TERMINAL_STATUSES = new Set<AgentRunStatus>(['completed', 'failed', 'cancelled', 'unknown_outcome'])
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function statusLabel(status: AgentRunStatus): string {
+  return STATUS_LABELS[status] ?? status
+}
+
+function statusTone(status: AgentRunStatus): StatusTone {
+  return STATUS_TONES[status] ?? 'neutral'
+}
+
+function lastDurableSeq(events: readonly AgentRunStreamItem[]): number {
+  let seq = 0
+  for (const item of events) {
+    if (item.kind === 'durable' && item.event.seq > seq) seq = item.event.seq
+  }
+  return seq
+}
+
+function eventDetail(kind: string, payload: unknown): string | null {
+  if (!isRecord(payload)) return null
+  if (kind === 'tool.call.requested') {
+    const call = payload.call
+    return isRecord(call) && typeof call.name === 'string' ? call.name : null
+  }
+  if (kind === 'tool.call.decided' && typeof payload.outcome === 'string') return payload.outcome
+  if (kind === 'proposal' && typeof payload.proposalSchema === 'string') return payload.proposalSchema
+  if (kind === 'error' && typeof payload.code === 'string') return payload.code
+  if (kind === 'status' && typeof payload.phase === 'string') return payload.phase
+  return null
+}
+
+function agentRunEventViews(events: readonly AgentRunStreamItem[]): AgentRunEventView[] {
+  const views: AgentRunEventView[] = []
+  for (const [index, item] of events.entries()) {
+    if (item.kind === 'durable') {
+      const kind = item.event.kind
+      views.push({
+        key: `${item.event.eventId}:${index}`,
+        seq: item.event.seq,
+        label: EVENT_LABELS[kind] ?? kind,
+        detail: eventDetail(kind, item.event.payload)
+      })
+      continue
+    }
+    if (item.kind === 'live') {
+      const kind = item.event.kind
+      views.push({
+        key: `live:${index}`,
+        seq: null,
+        label: EVENT_LABELS[kind] ?? kind,
+        detail: eventDetail(kind, item.event.payload)
+      })
+    }
+  }
+  return views
+}
+
+function questionList(value: unknown): AgentRunQuestion[] {
+  if (!Array.isArray(value)) return []
+  const questions: AgentRunQuestion[] = []
+  for (const item of value) {
+    if (!isRecord(item)) continue
+    const { id, prompt, type } = item
+    if (typeof id !== 'string' || typeof prompt !== 'string') continue
+    if (type !== 'choice' && type !== 'confirm' && type !== 'text') continue
+    const options = Array.isArray(item.options)
+      ? item.options.filter((option): option is string => typeof option === 'string')
+      : undefined
+    const defaultValue = typeof item.defaultValue === 'string' ? item.defaultValue : null
+    questions.push({
+      id,
+      prompt,
+      type,
+      ...(options === undefined ? {} : { options }),
+      ...(defaultValue === null ? {} : { defaultValue })
+    })
+  }
+  return questions
+}
+
+/** 问答由运行时以工具调用事件下发，最后一条请求代表当前挂起的问题集合。 */
+function agentRunQuestions(events: readonly AgentRunStreamItem[]): AgentRunQuestion[] {
+  let latest: AgentRunQuestion[] = []
+  for (const item of events) {
+    if (item.kind !== 'durable' || item.event.kind !== 'tool.call.requested') continue
+    const payload = item.event.payload
+    if (!isRecord(payload)) continue
+    const call = payload.call
+    if (!isRecord(call) || call.name !== 'agent.ask_user') continue
+    if (typeof call.argumentsJson !== 'string') continue
+    try {
+      const parsed: unknown = JSON.parse(call.argumentsJson)
+      if (!isRecord(parsed)) continue
+      latest = questionList(parsed.questions)
+    } catch {
+      // 无法解析的提问参数不能渲染成可提交表单；保留上一条有效问题。
+    }
+  }
+  return latest
+}
+
+function defaultAnswer(question: AgentRunQuestion): string {
+  if (question.defaultValue) return question.defaultValue
+  if (question.type === 'choice') return question.options?.[0] ?? ''
+  if (question.type === 'confirm') return '是'
+  return ''
+}
+
+function streamHint(status: AgentRunStreamStatus, events: readonly AgentRunStreamItem[]): string | null {
+  if (status === 'reconnecting') {
+    return `正在从第 ${lastDurableSeq(events)} 条事件继续重连`
+  }
+  if (status === 'error') return '事件流已中断，运行状态仍以查询结果为准'
+  return null
+}
+
+export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
+  runId,
+  title = 'Agent 运行',
+  approvals = [],
+  editRun = null,
+  onAcceptEditRun,
+  onRejectEditRun
+}) => {
+  const queryClient = useQueryClient()
+  const { run, events, status: streamStatus } = useAgentRun(runId)
+  const [busyAction, setBusyAction] = React.useState<string | null>(null)
+  const [actionError, setActionError] = React.useState<string | null>(null)
+  const [steerText, setSteerText] = React.useState('')
+  const [answers, setAnswers] = React.useState<Record<string, string>>({})
+
+  const runStatus = run?.status ?? 'queued'
+  const terminal = TERMINAL_STATUSES.has(runStatus)
+  const questions = agentRunQuestions(events)
+  const hint = streamHint(streamStatus, events)
+  const eventViews = agentRunEventViews(events).slice(-12)
+  const canAccept = editRun?.status === 'preview_ready' && typeof onAcceptEditRun === 'function'
+
+  const runAction = async (action: string, operation: () => Promise<unknown>): Promise<void> => {
+    setBusyAction(action)
+    setActionError(null)
+    try {
+      await operation()
+      await queryClient.invalidateQueries({ queryKey: live2dKeys.agentRun(runId) })
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message.slice(0, 200) : '操作失败')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const decide = (approvalId: string, decision: 'approved' | 'denied'): void => {
+    void runAction(`approval:${approvalId}:${decision}`, () => decideAgentApproval(approvalId, { decision }))
+  }
+
+  const submitAnswers = (): void => {
+    const payload = questions.map((question) => ({
+      questionId: question.id,
+      value: answers[question.id] ?? defaultAnswer(question)
+    }))
+    void runAction('answers', () => answerAgentRun(runId, { answers: payload }))
+  }
+
+  const submitSteer = (): void => {
+    const text = steerText.trim()
+    if (text.length === 0) return
+    void runAction('steer', async () => {
+      await steerAgentRun(runId, { text })
+      setSteerText('')
+    })
+  }
+
+  return (
+    <section className={styles.panel} aria-label={title} data-testid={`agent-run-panel-${runId}`}>
+      <header className={styles.header}>
+        <h3 className={styles.title}>{title}</h3>
+        <div className={styles.statusLine} role="status">
+          <StatusPill label={statusLabel(runStatus)} tone={statusTone(runStatus)} />
+          {hint ? <span className={styles.hint}>{hint}</span> : null}
+        </div>
+      </header>
+
+      {eventViews.length > 0 ? (
+        <ol className={styles.events} aria-label="运行事件">
+          {eventViews.map((view) => (
+            <li key={view.key} className={styles.event}>
+              <span className={styles.eventLabel}>
+                {view.seq !== null ? `#${view.seq} ` : ''}
+                {view.label}
+              </span>
+              {view.detail ? <span className={styles.eventDetail}>{view.detail}</span> : null}
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className={styles.empty}>还没有运行事件。</p>
+      )}
+
+      {approvals.length > 0 ? (
+        <div className={styles.block}>
+          <h4 className={styles.blockTitle}>需要审批</h4>
+          {approvals.map((approval) => (
+            <div key={approval.id} className={styles.approval}>
+              <div>
+                <span className={styles.approvalTool}>{approval.toolId}</span>
+                {approval.requiresProof ? <span className={styles.hint}>需要一次性证明</span> : null}
+              </div>
+              <div className={styles.row}>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busyAction !== null}
+                  onClick={() => decide(approval.id, 'approved')}
+                >
+                  批准
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={busyAction !== null}
+                  onClick={() => decide(approval.id, 'denied')}
+                >
+                  拒绝
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {runStatus === 'waiting_user' && questions.length > 0 ? (
+        <div className={styles.block}>
+          <h4 className={styles.blockTitle}>运行提问</h4>
+          {questions.map((question) => {
+            const value = answers[question.id] ?? defaultAnswer(question)
+            return (
+              <Field key={question.id} label={question.prompt}>
+                {question.type === 'choice' ? (
+                  <Select
+                    value={value}
+                    onValueChange={(next) => setAnswers((current) => ({ ...current, [question.id]: next }))}
+                  >
+                    {(question.options ?? []).map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <TextField
+                    value={value}
+                    onValueChange={(next) => setAnswers((current) => ({ ...current, [question.id]: next }))}
+                  />
+                )}
+              </Field>
+            )
+          })}
+          <Button size="sm" disabled={busyAction !== null} onClick={submitAnswers}>
+            提交回答
+          </Button>
+        </div>
+      ) : null}
+
+      <div className={styles.block}>
+        <h4 className={styles.blockTitle}>运行控制</h4>
+        <div className={styles.row}>
+          <Button
+            size="sm"
+            variant="danger"
+            disabled={terminal || busyAction !== null}
+            onClick={() => void runAction('interrupt', () => interruptAgentRun(runId))}
+          >
+            中断
+          </Button>
+          <Button
+            size="sm"
+            variant="quiet"
+            disabled={
+              busyAction !== null || (runStatus !== 'waiting_user' && runStatus !== 'waiting_approval')
+            }
+            onClick={() => void runAction('resume', () => resumeAgentRun(runId))}
+          >
+            恢复
+          </Button>
+        </div>
+        <Field label="引导指令">
+          <TextField value={steerText} placeholder="补充约束或修正方向" onValueChange={setSteerText} />
+        </Field>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busyAction !== null || steerText.trim().length === 0}
+          onClick={submitSteer}
+        >
+          发送引导
+        </Button>
+      </div>
+
+      {editRun ? (
+        <div className={styles.block}>
+          <h4 className={styles.blockTitle}>候选</h4>
+          {canAccept ? (
+            <div className={styles.row}>
+              <Button size="sm" variant="primary" onClick={() => onAcceptEditRun?.(editRun.id)}>
+                接受候选
+              </Button>
+              {onRejectEditRun ? (
+                <Button size="sm" variant="quiet" onClick={() => onRejectEditRun(editRun.id)}>
+                  拒绝候选
+                </Button>
+              ) : null}
+            </div>
+          ) : (
+            <p className={styles.empty}>候选状态：{editRun.status}</p>
+          )}
+        </div>
+      ) : null}
+
+      {actionError ? (
+        <p className={styles.error} role="alert">
+          {actionError}
+        </p>
+      ) : null}
+    </section>
+  )
+}

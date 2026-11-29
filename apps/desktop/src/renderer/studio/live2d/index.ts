@@ -125,3 +125,70 @@ export type {
 /** Agent 运行详情查询与事件订阅，断线后从最后 durable seq 续读。 */
 export { useAgentRun } from './agents/useAgentRun'
 export type { AgentRunStreamStatus, UseAgentRunResult } from './agents/useAgentRun'
+
+/** Agent 运行面板：事件、问答、审批与运行控制；不会自行创建运行。 */
+export { AgentRunPanel } from './agents/AgentRunPanel'
+export type { AgentRunPanelApproval, AgentRunPanelEditRun, AgentRunPanelProps } from './agents/AgentRunPanel'
+
+/** 立绘准备页：来源审计、决策、规格编辑、候选生成与完成准备。 */
+export { PreparationPage } from './PreparationPage/PreparationPage'
+export type { PreparationPageProps } from './PreparationPage/PreparationPage'
+
+/** 准备页的审计排序、待决策、完成门禁、草稿脏标记与计划 hash 判定。 */
+export {
+  auditChecks,
+  canCompletePreparation,
+  canonicalPreparationJson,
+  decisionsForCheck,
+  DEFAULT_PREPARATION_TARGET,
+  latestAudit,
+  pendingCheckIds,
+  planRefinementCandidates,
+  preparationAuditSubject,
+  preparationDecisionsComplete,
+  preparationDirty,
+  preparationDraftFromState,
+  preparationPlanHash,
+  preparationSubjectMatchesAudit,
+  PREPARATION_PLAN_SCHEMA,
+  PREPARATION_READY_ART_SCHEMA,
+  readPreparationDocumentView,
+  readPreparationPlan,
+  readPreparationTarget,
+  readyArtCandidates,
+  sourceIsLayerReadyInput
+} from './PreparationPage/preparation-view'
+export type {
+  PreparationDocumentView,
+  PreparationDraft,
+  PreparationPlan,
+  PreparationPromptBlock
+} from './PreparationPage/preparation-view'
+
+/** 立绘准备的来源立绘卡：缩略图、版本、确认时间、提示词版本与画布尺寸。 */
+export { SourceArtCard } from './components/SourceArtCard'
+export type { SourceArtCardProps } from './components/SourceArtCard'
+
+/** 十二项适用性检查按严重度展示，并为警告、阻塞与待补充提供决策入口。 */
+export { SuitabilityReport } from './components/SuitabilityReport'
+export type { SuitabilityReportProps } from './components/SuitabilityReport'
+
+/** 视觉审计授权对话框：披露服务、模型、主机与图像数量后取得明确同意。 */
+export { VisionConsentDialog } from './components/VisionConsentDialog'
+export type {
+  VisionConsentDialogProps,
+  VisionConsentInput,
+  VisionModelOption
+} from './components/VisionConsentDialog'
+
+/** 准备规格编辑器：目标、身份锚点、锁定提示块与负向规则的本地草稿。 */
+export { PreparationEditor } from './components/PreparationEditor'
+export type { PreparationEditorProps } from './components/PreparationEditor'
+
+/** 编辑运行候选卡：分层用立绘前后对比与计划变更，仅预览就绪时可接受。 */
+export { ReadyArtCandidates } from './components/ReadyArtCandidates'
+export type { ReadyArtCandidatesProps } from './components/ReadyArtCandidates'
+
+/** 手动上传分层用立绘：本机类型与大小校验，上传后自动开始脚本审计。 */
+export { READY_ART_MAX_BYTES, ReadyArtUpload, validateReadyArtFile } from './components/ReadyArtUpload'
+export type { ReadyArtUploadProps } from './components/ReadyArtUpload'

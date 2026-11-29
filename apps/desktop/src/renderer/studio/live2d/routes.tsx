@@ -5,6 +5,7 @@ import { Button, EmptyState, type EmptyProps } from '@agent2live/design-system'
 import { getArtProject, getCharacter, listArtVersions, queryKeys } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
 import { Live2DWorkbenchShell } from './Live2DWorkbenchShell/Live2DWorkbenchShell'
+import { PreparationPage } from './PreparationPage/PreparationPage'
 import { SourceVersionDialog } from './SourceVersionDialog/SourceVersionDialog'
 import {
   duplicateSourceVersionId,
@@ -48,6 +49,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   const [sourceDialogOpen, setSourceDialogOpen] = React.useState(false)
   const [sourceDialogError, setSourceDialogError] = React.useState<string | null>(null)
   const [existingSourceVersionId, setExistingSourceVersionId] = React.useState<string | null>(null)
+  const [preparationDirty, setPreparationDirty] = React.useState(false)
 
   const characterQuery = useQuery({
     queryKey: queryKeys.character(id),
@@ -98,6 +100,17 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     },
     enabled: Boolean(activeVersionId)
   })
+
+  // 切换版本后新的准备页从干净状态开始；旧页面的未保存标记不能沿用到新版本。
+  React.useEffect(() => {
+    setPreparationDirty(false)
+  }, [activeVersionId])
+
+  /** 未保存的准备规格只能由用户显式放弃，避免切页或切版本时静默丢失编辑。 */
+  const confirmDiscardPreparation = (): boolean => {
+    if (!preparationDirty) return true
+    return window.confirm('立绘准备有未保存的修改，离开会丢弃这些修改。继续？')
+  }
 
   const resetSourceDialog = () => {
     setSourceDialogOpen(false)
@@ -285,6 +298,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
 
   const openVersion = (versionId: string) => {
     if (versionId === version.id) return
+    if (!confirmDiscardPreparation()) return
     const target = versions.find((candidate) => candidate.id === versionId)
     openVersionMutation.mutate({
       project,
@@ -300,10 +314,12 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   }
 
   const openSourceVersion = (versionId: string) => {
+    if (!confirmDiscardPreparation()) return
     openVersionMutation.mutate({ project, versionId, targetStage: 'prepare' })
   }
 
   const createSourceVersion = (artVersionId: string, allowDuplicateSource: boolean) => {
+    if (!confirmDiscardPreparation()) return
     createSourceVersionMutation.mutate({ project, artVersionId, allowDuplicateSource })
   }
 
@@ -317,19 +333,24 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         stage={view.stage}
         versions={versions}
         onSelectStage={(stage) => {
+          if (stage !== view.stage && !confirmDiscardPreparation()) return
           navigate(live2dHref({ characterId: id, projectId: project.id, versionId: version.id, stage }))
         }}
         onOpenVersion={openVersion}
         onSwitchSource={openSourceDialog}
         busy={sourceDialogBusy}
       >
-        <div className="studio-page" key={version.id} data-testid={`${view.stage}-page`}>
-          <EmptyState
-            icon="L2D"
-            title={`${LIVE2D_UI_STAGE_LABELS[view.stage]}页`}
-            description={`当前版本 第 ${version.versionNumber} 版`}
-          />
-        </div>
+        {view.stage === 'prepare' ? (
+          <PreparationPage key={version.id} versionId={version.id} onDirtyChange={setPreparationDirty} />
+        ) : (
+          <div className="studio-page" key={version.id} data-testid={`${view.stage}-page`}>
+            <EmptyState
+              icon="L2D"
+              title={`${LIVE2D_UI_STAGE_LABELS[view.stage]}页`}
+              description={`当前版本 第 ${version.versionNumber} 版`}
+            />
+          </div>
+        )}
       </Live2DWorkbenchShell>
       <SourceVersionDialog
         open={sourceDialogOpen}
