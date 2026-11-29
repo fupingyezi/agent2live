@@ -1831,6 +1831,105 @@ export const ERROR_REGISTRY = {
     'refresh_resource',
     'Skill 待重新审批',
     'Skill 内容已变化且尚未重新审批，未加载到运行中'
+  ),
+  LIVE2D_SOURCE_UNAVAILABLE: def(
+    'LIVE2D_SOURCE_UNAVAILABLE',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.live2dSourceUnavailable',
+    'refresh_resource',
+    'Live2D 来源立绘不可用',
+    '来源立绘版本不存在或不属于当前项目',
+    z.object({ artProjectId: z.string().max(64) }).strict()
+  ),
+  LIVE2D_VERSION_MISMATCH: def(
+    'LIVE2D_VERSION_MISMATCH',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.live2dVersionMismatch',
+    'refresh_resource',
+    'Live2D 版本不匹配',
+    '请求关联的 Live2D 版本与目标版本不一致',
+    z
+      .object({
+        expectedProjectVersionId: z.string().max(64),
+        actualProjectVersionId: z.string().max(64)
+      })
+      .strict()
+  ),
+  LIVE2D_VERSION_ALREADY_EXISTS: def(
+    'LIVE2D_VERSION_ALREADY_EXISTS',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.live2dVersionAlreadyExists',
+    'refresh_resource',
+    'Live2D 版本已存在',
+    '该立绘版本已经创建过 Live2D 版本',
+    z
+      .object({
+        sourceArtVersionId: z.string().max(64),
+        existingVersionId: z.string().max(64)
+      })
+      .strict()
+  ),
+  LIVE2D_EDIT_RUN_STALE: def(
+    'LIVE2D_EDIT_RUN_STALE',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.live2dEditRunStale',
+    'refresh_resource',
+    'AI 编辑结果已过期',
+    '文档内容已变化，请重新生成 AI 编辑结果',
+    z
+      .object({
+        runId: z.string().max(64),
+        baseContentHash: z.string().regex(/^[0-9a-f]{64}$/),
+        currentContentHash: z.string().regex(/^[0-9a-f]{64}$/)
+      })
+      .strict()
+  ),
+  LIVE2D_EDIT_RUN_NOT_READY: def(
+    'LIVE2D_EDIT_RUN_NOT_READY',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.live2dEditRunNotReady',
+    'refresh_resource',
+    'AI 编辑结果未就绪',
+    '当前状态的 AI 编辑结果不能被接受或拒绝',
+    z
+      .object({
+        runId: z.string().max(64),
+        status: z.enum(['preview_ready', 'accepted', 'rejected', 'stale', 'failed'])
+      })
+      .strict()
+  ),
+  LIVE2D_RIG_REBIND_REQUIRED: def(
+    'LIVE2D_RIG_REBIND_REQUIRED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.live2dRigRebindRequired',
+    'refresh_resource',
+    '绑定需要重做',
+    '图层内容已变化，重新绑定后才能构建模型',
+    z
+      .object({
+        projectVersionId: z.string().max(64),
+        layerContentHash: z.string().regex(/^[0-9a-f]{64}$/),
+        rigLayerContentHash: z.string().regex(/^[0-9a-f]{64}$/)
+      })
+      .strict()
   )
 } satisfies Record<string, ErrorDefinition>
 

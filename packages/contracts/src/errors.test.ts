@@ -262,6 +262,133 @@ describe('error registry', () => {
   })
 })
 
+describe('live2d error codes', () => {
+  const hashA = 'a'.repeat(64)
+  const hashB = 'b'.repeat(64)
+
+  it('registers Live2D version and edit conflicts as non-retryable', () => {
+    const codes = [
+      'LIVE2D_SOURCE_UNAVAILABLE',
+      'LIVE2D_VERSION_MISMATCH',
+      'LIVE2D_VERSION_ALREADY_EXISTS',
+      'LIVE2D_EDIT_RUN_STALE',
+      'LIVE2D_EDIT_RUN_NOT_READY',
+      'LIVE2D_RIG_REBIND_REQUIRED'
+    ] as const
+    for (const code of codes) {
+      expect(getErrorDefinition(code)).toMatchObject({
+        code,
+        httpStatus: 409,
+        category: 'conflict',
+        retryable: false
+      })
+      expect(getErrorDefinition(code).messageKey).toMatch(/^errors\./)
+    }
+  })
+
+  it('scopes version creation conflicts to the project and source version', () => {
+    const source = buildProblem({
+      ...base,
+      code: 'LIVE2D_SOURCE_UNAVAILABLE',
+      details: { artProjectId: 'artp_01H' }
+    })
+    expect(source.status).toBe(409)
+    expect(source.error.details).toEqual({ artProjectId: 'artp_01H' })
+
+    const mismatch = buildProblem({
+      ...base,
+      code: 'LIVE2D_VERSION_MISMATCH',
+      details: { expectedProjectVersionId: 'l2dpv_01H', actualProjectVersionId: 'l2dpv_02H' }
+    })
+    expect(mismatch.error.details).toEqual({
+      expectedProjectVersionId: 'l2dpv_01H',
+      actualProjectVersionId: 'l2dpv_02H'
+    })
+
+    const duplicate = buildProblem({
+      ...base,
+      code: 'LIVE2D_VERSION_ALREADY_EXISTS',
+      details: { sourceArtVersionId: 'av_01H', existingVersionId: 'l2dpv_01H' }
+    })
+    expect(duplicate.error.details).toEqual({
+      sourceArtVersionId: 'av_01H',
+      existingVersionId: 'l2dpv_01H'
+    })
+  })
+
+  it('scopes edit run staleness and readiness to hashes and status', () => {
+    const stale = buildProblem({
+      ...base,
+      code: 'LIVE2D_EDIT_RUN_STALE',
+      details: { runId: 'l2drun_01H', baseContentHash: hashA, currentContentHash: hashB }
+    })
+    expect(stale.status).toBe(409)
+    expect(stale.error.details).toEqual({
+      runId: 'l2drun_01H',
+      baseContentHash: hashA,
+      currentContentHash: hashB
+    })
+
+    const notReady = buildProblem({
+      ...base,
+      code: 'LIVE2D_EDIT_RUN_NOT_READY',
+      details: { runId: 'l2drun_01H', status: 'failed' }
+    })
+    expect(notReady.error.details).toEqual({ runId: 'l2drun_01H', status: 'failed' })
+
+    expect(() =>
+      buildProblem({
+        ...base,
+        code: 'LIVE2D_EDIT_RUN_NOT_READY',
+        details: { runId: 'l2drun_01H', status: 'queued' }
+      })
+    ).toThrow(/details/i)
+    expect(() =>
+      buildProblem({
+        ...base,
+        code: 'LIVE2D_EDIT_RUN_STALE',
+        details: { runId: 'l2drun_01H', baseContentHash: 'not-a-hash', currentContentHash: hashB }
+      })
+    ).toThrow(/details/i)
+  })
+
+  it('scopes rig rebind hashes and rejects extra detail fields', () => {
+    const rebind = buildProblem({
+      ...base,
+      code: 'LIVE2D_RIG_REBIND_REQUIRED',
+      details: {
+        projectVersionId: 'l2dpv_01H',
+        layerContentHash: hashA,
+        rigLayerContentHash: hashB
+      }
+    })
+    expect(rebind.error.details).toEqual({
+      projectVersionId: 'l2dpv_01H',
+      layerContentHash: hashA,
+      rigLayerContentHash: hashB
+    })
+    expect(() =>
+      buildProblem({
+        ...base,
+        code: 'LIVE2D_RIG_REBIND_REQUIRED',
+        details: {
+          projectVersionId: 'l2dpv_01H',
+          layerContentHash: hashA,
+          rigLayerContentHash: hashB,
+          reason: 'leak'
+        }
+      })
+    ).toThrow(/details/i)
+    expect(() =>
+      buildProblem({
+        ...base,
+        code: 'LIVE2D_VERSION_ALREADY_EXISTS',
+        details: { sourceArtVersionId: 'av_01H' }
+      })
+    ).toThrow(/details/i)
+  })
+})
+
 describe('sandbox error codes', () => {
   it('registers sandbox codes with stable http statuses', () => {
     expect(ERROR_REGISTRY.SANDBOX_UNAVAILABLE.httpStatus).toBe(503)

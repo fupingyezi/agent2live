@@ -1,0 +1,134 @@
+import { z } from 'zod'
+
+/** 每个 Live2D 版本固定三个可编辑文档，语义由 kind 区分而不是各自建版本。 */
+export const LIVE2D_DOCUMENT_KINDS = ['preparation', 'layers', 'rig'] as const
+
+export type Live2DDocumentKind = (typeof LIVE2D_DOCUMENT_KINDS)[number]
+
+/** 阶段按制作顺序推进；允许回退修正，handed_off 是唯一终点。 */
+export const LIVE2D_STAGES = ['preparation', 'layers', 'psd', 'rig', 'handoff_ready', 'handed_off'] as const
+
+export type Live2DStage = (typeof LIVE2D_STAGES)[number]
+
+/** 每个文档只保留最近的编辑操作，更早的操作不能再参与 undo/redo。 */
+export const LIVE2D_EDIT_HISTORY_LIMIT = 50
+
+const entityIdSchema = z.string().min(1).max(64)
+const documentStateSchema = z.record(z.string(), z.unknown())
+const live2dStageSchema = z.enum(LIVE2D_STAGES)
+
+export const createLive2DProjectInputSchema = z
+  .object({
+    title: z.string().trim().min(1).max(100).optional()
+  })
+  .strict()
+
+export const createLive2DProjectVersionInputSchema = z
+  .object({
+    sourceArtVersionId: entityIdSchema,
+    allowDuplicateSource: z.boolean().default(false)
+  })
+  .strict()
+
+export const openLive2DProjectVersionInputSchema = z
+  .object({
+    versionId: entityIdSchema
+  })
+  .strict()
+
+export const setLive2DStageInputSchema = z
+  .object({
+    stage: live2dStageSchema
+  })
+  .strict()
+
+export const patchLive2DDocumentInputSchema = z
+  .object({
+    state: documentStateSchema
+  })
+  .strict()
+
+export interface Live2DProjectDto {
+  id: string
+  artProjectId: string
+  title: string
+  activeVersionId: string | null
+  createdAt: number
+  updatedAt: number
+  rowVersion: number
+}
+
+export interface Live2DProjectVersionDto {
+  id: string
+  live2dProjectId: string
+  parentVersionId: string | null
+  sourceArtVersionId: string
+  sourceArtVersionNumber: number
+  versionNumber: number
+  stage: Live2DStage
+  createdAt: number
+  updatedAt: number
+  rowVersion: number
+}
+
+export interface Live2DDocumentDto {
+  id: string
+  live2dProjectVersionId: string
+  kind: Live2DDocumentKind
+  state: Record<string, unknown>
+  contentHash: string
+  createdAt: number
+  updatedAt: number
+  rowVersion: number
+}
+
+export interface Live2DEditOperationDto {
+  id: string
+  documentId: string
+  sequence: number
+  source: 'manual' | 'ai'
+  status: 'applied' | 'undone' | 'discarded'
+  resultRowVersion: number
+  createdAt: number
+  undoneAt: number | null
+}
+
+export interface Live2DEditRunDto {
+  id: string
+  agentRunId: string
+  documentId: string
+  intent: string
+  operationSource: 'manual' | 'ai'
+  status: 'preview_ready' | 'accepted' | 'rejected' | 'stale' | 'failed'
+  proposalSchema: string
+  proposalHash: string
+  baseRowVersion: number
+  baseContentHash: string
+  context: Record<string, unknown>
+  candidateState: Record<string, unknown> | null
+  beforeAssetIds: string[]
+  afterAssetIds: string[]
+  evidence: Record<string, unknown>
+  createdAt: number
+  finishedAt: number | null
+}
+
+export interface ModelBuildDto {
+  id: string
+  live2dProjectVersionId: string
+  sourceKind: 'binder' | 'external_import'
+  bindingReadyPsdAssetId: string | null
+  preparationDocumentHash: string
+  layerState: Record<string, unknown>
+  rigState: Record<string, unknown>
+  canvasTransform: Record<string, unknown>
+  inputManifest: Record<string, unknown>
+  inputHash: string
+  binderVersion: string
+  status: 'queued' | 'running' | 'validation_pending' | 'handoff_ready' | 'failed' | 'unknown_outcome'
+  stageValidation: Record<string, unknown>
+  jobId: string
+  rowVersion: number
+  createdAt: number
+  finishedAt: number | null
+}
