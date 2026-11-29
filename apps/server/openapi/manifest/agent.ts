@@ -76,6 +76,18 @@ export const agentOperations: OperationSpec[] = [
   {
     group: 'agent',
     method: 'GET',
+    path: '/api/v1/agent-runs/:id/approvals/pending',
+    operationId: 'agent.run.pendingApproval',
+    tag: '智能体',
+    summary: '获取运行中挂起的审批',
+    description:
+      '返回该 run 最早的 pending 审批；没有挂起审批时返回 null。run 不存在时以 AGENT_RUN_NOT_FOUND 拒绝。',
+    params: runParams,
+    responses: { 200: json('AgentPendingApprovalResponse') }
+  },
+  {
+    group: 'agent',
+    method: 'GET',
     path: '/api/v1/agent-sessions/:id',
     operationId: 'agent.session.get',
     tag: '智能体',

@@ -1,6 +1,7 @@
 import type { ItemsResponse } from '@studio/api'
 import { live2dApi, withSignal } from './client'
 import type {
+  AgentApprovalDto,
   AgentRunDto,
   Live2DAuditDto,
   Live2DDocumentDto,
@@ -107,4 +108,14 @@ export function getLive2DAudit(
 
 export function getAgentRun(runId: string, signal?: AbortSignal): Promise<AgentRunDto> {
   return live2dApi.request<AgentRunDto>(`/api/v1/agent-runs/${encodeURIComponent(runId)}`, withSignal(signal))
+}
+
+export function getPendingAgentApproval(
+  runId: string,
+  signal?: AbortSignal
+): Promise<AgentApprovalDto | null> {
+  return live2dApi.request<AgentApprovalDto | null>(
+    `/api/v1/agent-runs/${encodeURIComponent(runId)}/approvals/pending`,
+    withSignal(signal)
+  )
 }

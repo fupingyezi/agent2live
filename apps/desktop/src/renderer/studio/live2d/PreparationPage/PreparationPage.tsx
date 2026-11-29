@@ -11,10 +11,11 @@ import {
   Thumbnail,
   WorkbenchLayout
 } from '@agent2live/design-system'
-import type {
-  DecisionLive2DAuditInput,
-  PlanPreparationInput,
-  TargetRequirements
+import {
+  targetRequirementsSchema,
+  type DecisionLive2DAuditInput,
+  type PlanPreparationInput,
+  type TargetRequirements
 } from '@agent2live/contracts'
 import {
   getPromptVersion,
@@ -68,6 +69,7 @@ import {
   preparationPlanHash,
   preparationSubjectMatchesAudit,
   readPreparationDocumentView,
+  readPreparationPlan,
   readPreparationTarget,
   type PreparationDraft,
   type PreparationPlan
@@ -205,6 +207,11 @@ export const PreparationPage: React.FC<PreparationPageProps> = ({ versionId, onD
     onDirtyChange?.(editorDirty)
   }, [editorDirty, onDirtyChange])
 
+  // 页面卸载时脏标记随草稿一起消失；父级导航保护不能沿用已不存在页面的状态。
+  React.useEffect(() => {
+    return () => onDirtyChange?.(false)
+  }, [onDirtyChange])
+
   React.useEffect(() => {
     if (!editorDirty) return
     const handler = (event: BeforeUnloadEvent): void => {
@@ -303,6 +310,7 @@ export const PreparationPage: React.FC<PreparationPageProps> = ({ versionId, onD
   const completeEnabled =
     canCompletePreparation(document.state, audit) &&
     preparationSubjectMatchesAudit(document.state, audit) &&
+    !dirty &&
     busy === null
   const layerReadyMismatch =
     view.layerReadyArtAssetId !== null &&
@@ -311,8 +319,8 @@ export const PreparationPage: React.FC<PreparationPageProps> = ({ versionId, onD
     audit.subjectAssetId !== view.layerReadyArtAssetId
   const operations = operationsQuery.data ?? []
   const lastOperation = operations.length > 0 ? operations[operations.length - 1] : null
-  const canUndo = lastOperation?.status === 'applied' && busy === null
-  const canRedo = lastOperation?.status === 'undone' && busy === null
+  const canUndo = lastOperation?.status === 'applied' && !dirty && busy === null
+  const canRedo = lastOperation?.status === 'undone' && !dirty && busy === null
   const runs: RunPanelEntry[] = [...activeRuns]
   if (audit && (audit.status === 'queued' || audit.status === 'running')) {
     const entry = { id: audit.agentRunId, label: '审计运行' }
@@ -422,10 +430,11 @@ export const PreparationPage: React.FC<PreparationPageProps> = ({ versionId, onD
       ) {
         throw new Error('提示块和负向规则不能为空。')
       }
-      const nextTarget: TargetRequirements =
+      const rawTarget: TargetRequirements =
         draft.target.notes === undefined
           ? draft.target
           : { ...draft.target, notes: draft.target.notes.slice(0, 2000) }
+      const nextTarget = targetRequirementsSchema.parse(rawTarget)
       let nextState: Record<string, unknown> = {
         ...document.state,
         target: nextTarget,
@@ -439,7 +448,14 @@ export const PreparationPage: React.FC<PreparationPageProps> = ({ versionId, onD
           promptBlocks,
           negativeRules
         }
-        nextState = { ...nextState, plan: nextPlan, planHash: await preparationPlanHash(nextPlan) }
+        // 手工编辑同样经过读取器的 schema 校验；不合法计划不能以 PATCH 覆盖已保存基底。
+        const validatedPlan = readPreparationPlan({ plan: nextPlan })
+        if (!validatedPlan) throw new Error('准备计划不符合约定格式，请检查提示块与负向规则。')
+        nextState = {
+          ...nextState,
+          plan: validatedPlan,
+          planHash: await preparationPlanHash(validatedPlan)
+        }
       }
       await patchLive2DDocument(document.id, nextState, document.rowVersion)
       await invalidateDocument()
@@ -471,6 +487,10 @@ export const PreparationPage: React.FC<PreparationPageProps> = ({ versionId, onD
   }
 
   const upload = (file: File): void => {
+    if (view.target === null) {
+      setPageError('先保存准备目标，再上传分层用立绘。')
+      return
+    }
     void runAction('upload', async () => {
       await uploadReadyArt(document.id, file, document.rowVersion)
       await Promise.all([invalidateDocument(), invalidateAudits()])
@@ -545,7 +565,7 @@ export const PreparationPage: React.FC<PreparationPageProps> = ({ versionId, onD
           <div className={styles.column}>
             <PreparationEditor
               savedState={document.state}
-              disabled={!decisionsComplete}
+              savedContentHash={document.contentHash}
               busy={busy !== null}
               error={null}
               onDirtyChange={setEditorDirty}
@@ -650,6 +670,11 @@ export const PreparationPage: React.FC<PreparationPageProps> = ({ versionId, onD
               {pageError}
             </p>
           ) : null}
+          {dirty ? (
+            <InlineNotice tone="warning">
+              有未保存的准备规格修改；保存后才能完成准备或使用撤销/重做。
+            </InlineNotice>
+          ) : null}
 
           <section className={styles.card} aria-label="图像对比">
             <header className={styles.cardHeader}>
@@ -726,9 +751,9 @@ export const PreparationPage: React.FC<PreparationPageProps> = ({ versionId, onD
 
           <ReadyArtUpload
             busy={busy === 'upload'}
-            error={null}
+            error={view.target === null ? '先保存准备目标，再上传分层用立绘。' : null}
             auditPending={audit?.status === 'queued' || audit?.status === 'running'}
-            disabled={busy !== null}
+            disabled={busy !== null || view.target === null}
             onUpload={upload}
           />
 

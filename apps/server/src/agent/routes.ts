@@ -23,10 +23,12 @@ import {
 } from '@agent2live/agent-runtime'
 import { AppError } from '../errors'
 import { corsHeadersFor } from '../http/origin'
+import type { AgentStore } from './store'
 
 export interface AgentRunRouteDeps {
   harness: AgentHarness
   sandbox: SandboxBackend
+  store: AgentStore
 }
 
 /** 运行时错误只保留错误码：ProblemDetails 的 details schema 未开放内部诊断字段。 */
@@ -219,6 +221,15 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     if (!parent) throw new AppError('AGENT_RUN_NOT_FOUND')
     const children = await callHarness(() => deps.harness.listChildRuns(parentRunId))
     return { items: children.slice(0, CHILD_RUN_LIMIT).map(toRunDto) }
+  })
+
+  // 挂起审批按 run 定位：客户端只知道 run，需要先取到审批 id 才能发起决策。
+  app.get('/api/v1/agent-runs/:id/approvals/pending', async (request) => {
+    const runId = runIdOf(request)
+    const run = await callHarness(() => deps.harness.getRun(runId))
+    if (!run) throw new AppError('AGENT_RUN_NOT_FOUND')
+    const approval = await deps.store.findPendingApproval(runId)
+    return approval ? toApprovalDto(approval) : null
   })
 
   app.post('/api/v1/agent-runs/:id/interrupt', async (request, reply) => {

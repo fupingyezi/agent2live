@@ -568,6 +568,8 @@ export interface AgentApprovalResponse {
   resolvedAt: number | null
 }
 
+export type AgentPendingApprovalResponse = AgentApprovalResponse | null
+
 export interface AgentApprovalDecisionResult {
   proofId: string | null
 }
@@ -785,6 +787,7 @@ export const responseTypeNames = [
   'AgentRunStartResult',
   'AgentRuntimeCapabilitiesResponse',
   'AgentApprovalResponse',
+  'AgentPendingApprovalResponse',
   'AgentApprovalDecisionResult',
   'SkillApprovalResponse',
   'ProblemDetails',

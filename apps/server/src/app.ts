@@ -169,7 +169,8 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
     await registerMultipart(scope)
     registerAgentRunRoutes(scope, {
       harness: services.agent.harness,
-      sandbox: services.agent.sandbox
+      sandbox: services.agent.sandbox,
+      store: services.agent.store
     })
     registerSkillRoutes(scope, { skills: services.skills })
     registerAssetRoutes(scope, services.assets)

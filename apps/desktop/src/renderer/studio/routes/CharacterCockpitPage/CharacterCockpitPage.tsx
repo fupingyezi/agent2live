@@ -24,6 +24,7 @@ import type { ArtProjectDto, CreateArtProjectInput, LineageNodeDto } from '@stud
 import { CharacterBackupPanel, StudioError, StudioLoading } from '@studio/components'
 import { formatDateTime, formatPercent } from '@studio/format'
 import { useAssetUrl } from '@studio/hooks'
+import { live2dEntryHref } from '@studio/live2d'
 import { computeProjectProgress } from '@studio/project-progress'
 import styles from './CharacterCockpitPage.module.scss'
 
@@ -162,7 +163,11 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
     ? `/characters/${encodeURIComponent(id)}/art?project=${encodeURIComponent(primaryProject.id)}`
     : null
   const live2dPath = primaryProject
-    ? `/characters/${encodeURIComponent(id)}/live2d?project=${encodeURIComponent(primaryProject.id)}`
+    ? live2dEntryHref({
+        characterId: id,
+        artProjectId: primaryProject.id,
+        artVersionId: primaryProject.activeVersionId
+      })
     : `/characters/${encodeURIComponent(id)}/live2d`
   const statusLabel = justCreated
     ? '刚创建'
@@ -404,7 +409,11 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
               {rows.map(({ project, branchLabel, parentDeleted }) => {
                 const projectProgress = computeProjectProgress(project)
                 const artPath = `/characters/${encodeURIComponent(id)}/art?project=${encodeURIComponent(project.id)}`
-                const projectLive2dPath = `/characters/${encodeURIComponent(id)}/live2d?project=${encodeURIComponent(project.id)}`
+                const projectLive2dPath = live2dEntryHref({
+                  characterId: id,
+                  artProjectId: project.id,
+                  artVersionId: project.activeVersionId
+                })
                 return (
                   <article
                     className={styles['role-project-row']!}

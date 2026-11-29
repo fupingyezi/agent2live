@@ -1,4 +1,5 @@
 import type {
+  AgentApprovalDto as ContractAgentApprovalDto,
   AgentRunDto as ContractAgentRunDto,
   Live2DAuditDto as ContractLive2DAuditDto,
   Live2DDocumentDto as ContractLive2DDocumentDto,
@@ -25,3 +26,5 @@ export type Live2DEditRunDto = WithIsoTimestamps<ContractLive2DEditRunDto>
 export type Live2DAuditDto = WithIsoTimestamps<ContractLive2DAuditDto>
 
 export type AgentRunDto = WithIsoTimestamps<ContractAgentRunDto>
+
+export type AgentApprovalDto = WithIsoTimestamps<ContractAgentApprovalDto>

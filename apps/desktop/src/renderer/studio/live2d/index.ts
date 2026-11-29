@@ -3,6 +3,8 @@ export {
   LIVE2D_UI_STAGES,
   LIVE2D_UI_STAGE_LABELS,
   isLive2DUIStage,
+  live2dEntryHref,
+  live2dEntryTargetHref,
   live2dHref,
   live2dStageLabel,
   live2dVersionSwitchTarget,
@@ -11,6 +13,8 @@ export {
   stageRailSteps
 } from './view-state'
 export type {
+  Live2DEntryHrefInput,
+  Live2DEntryTargetInput,
   Live2DHrefInput,
   Live2DStageRailStatus,
   Live2DStageRailStep,
@@ -19,6 +23,15 @@ export type {
   Live2DVersionSwitchTarget,
   Live2DViewState
 } from './view-state'
+
+/** 美术项目入口到 Live2D 项目的解析：唯一匹配直接进入，冲突交给用户选择。 */
+export { preferredEntryVersion, resolveLive2DEntry, resolveLive2DVersionContext } from './entry-resolution'
+export type {
+  Live2DEntryCandidate,
+  Live2DEntryResolution,
+  Live2DEntrySnapshot,
+  Live2DVersionContextResolution
+} from './entry-resolution'
 
 /** Live2D 工作台外壳：项目与版本上下文、四阶段导轨和版本历史入口。 */
 export { Live2DWorkbenchShell } from './Live2DWorkbenchShell/Live2DWorkbenchShell'
@@ -60,6 +73,7 @@ export {
   getLive2DDocument,
   getLive2DProject,
   getLive2DVersion,
+  getPendingAgentApproval,
   listLive2DAudits,
   listLive2DDocuments,
   listLive2DEditRuns,
@@ -101,6 +115,7 @@ export type {
 
 /** 接口时间戳已序列化为 RFC 3339 的 Live2D 与 Agent 运行视图类型。 */
 export type {
+  AgentApprovalDto,
   AgentRunDto,
   Live2DAuditDto,
   Live2DDocumentDto,

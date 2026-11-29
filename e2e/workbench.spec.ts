@@ -517,7 +517,7 @@ test('views the current artwork and restores the three views from the URL', asyn
     await generationDialog.getByRole('button', { name: '取消', exact: true }).click()
     await expect(generationDialog).toBeHidden()
     await studio.page.getByRole('button', { name: '打开分层', exact: true }).click()
-    await expect(studio.page.locator('[data-testid="live2d-placeholder"]')).toBeVisible({
+    await expect(studio.page.locator('[data-testid="live2d-entry-create"]')).toBeVisible({
       timeout: 20_000
     })
 

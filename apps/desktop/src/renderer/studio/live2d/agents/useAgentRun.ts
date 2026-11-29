@@ -16,7 +16,23 @@ export interface UseAgentRunResult {
 }
 
 const MAX_STREAM_ATTEMPTS = 6
-const RUN_STATUS_KINDS = new Set(['status', 'tool.call.decided', 'tool.call.completed', 'error'])
+const RUN_STATUS_KINDS = new Set([
+  'status',
+  'tool.call.requested',
+  'tool.call.decided',
+  'tool.call.completed',
+  'error'
+])
+
+/** 非终态没有可靠终止事件时按固定间隔对账，等待态进入或离开都无需额外 durable 事件。 */
+export const ACTIVE_RUN_REFETCH_MS = 1000
+
+const TERMINAL_STATUS_KINDS = new Set(['completed', 'failed', 'cancelled', 'unknown_outcome'])
+
+export function agentRunRefetchInterval(status: string | undefined): number | false {
+  if (!status || TERMINAL_STATUS_KINDS.has(status)) return false
+  return ACTIVE_RUN_REFETCH_MS
+}
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -58,7 +74,8 @@ export function useAgentRun(runId: string | null | undefined): UseAgentRunResult
       if (!runId) throw new Error('agent run id is missing')
       return getAgentRun(runId, signal)
     },
-    enabled: Boolean(runId)
+    enabled: Boolean(runId),
+    refetchInterval: (current) => agentRunRefetchInterval(current.state.data?.status)
   })
 
   useEffect(() => {
@@ -86,6 +103,7 @@ export function useAgentRun(runId: string | null | undefined): UseAgentRunResult
       if (item.kind === 'durable') lastSeqRef.current = item.event.seq
       if (RUN_STATUS_KINDS.has(item.event.kind)) {
         void queryClient.invalidateQueries({ queryKey: live2dKeys.agentRun(runId) })
+        void queryClient.invalidateQueries({ queryKey: live2dKeys.pendingApproval(runId) })
       }
     }
 

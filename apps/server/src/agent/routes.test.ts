@@ -900,6 +900,53 @@ describe('agent session routes', () => {
 })
 
 describe('agent approval routes', () => {
+  it('returns the pending approval for a run', async () => {
+    const { base, store } = await startApp()
+    const { approvalId, runId } = await seedApproval(store)
+
+    const response = await fetch(`${base}/api/v1/agent-runs/${runId}/approvals/pending`, {
+      headers: { authorization: 'Bearer t' }
+    })
+
+    expect(response.status).toBe(200)
+    const dto = (await response.json()) as {
+      id: string
+      runId: string
+      toolId: string
+      status: string
+      createdAt: string
+    }
+    expect(dto).toMatchObject({
+      id: approvalId,
+      runId,
+      toolId: 'test.echo',
+      status: 'pending',
+      createdAt: expect.any(String)
+    })
+  })
+
+  it('returns null once the run has no pending approval', async () => {
+    const { base, store } = await startApp()
+    const { approvalId, runId } = await seedApproval(store)
+    await store.resolveApproval(approvalId, 'denied')
+
+    const response = await fetch(`${base}/api/v1/agent-runs/${runId}/approvals/pending`, {
+      headers: { authorization: 'Bearer t' }
+    })
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toBeNull()
+  })
+
+  it('reports an unknown run instead of an empty approval slot', async () => {
+    const { base } = await startApp()
+    const response = await fetch(`${base}/api/v1/agent-runs/${newId('agentRun')}/approvals/pending`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(response.status).toBe(404)
+    expect(response.headers.get('content-type')).toContain('application/problem+json')
+  })
+
   it('approves with only a decision and returns the server-minted proof', async () => {
     const { base, store } = await startApp()
     const { approvalId } = await seedApproval(store)

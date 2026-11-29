@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   LIVE2D_UI_STAGES,
   isLive2DUIStage,
+  live2dEntryHref,
+  live2dEntryTargetHref,
   live2dHref,
   live2dStageLabel,
   live2dVersionSwitchTarget,
@@ -130,10 +132,64 @@ describe('live2dHref', () => {
   })
 })
 
+describe('live2dEntryHref', () => {
+  it('carries the art project and art version so the route can resolve the Live2D project', () => {
+    const url = new URL(
+      live2dEntryHref({ characterId: 'chr_1', artProjectId: 'artp_1', artVersionId: 'art_2' }),
+      'http://studio.local'
+    )
+    expect(url.pathname).toBe('/characters/chr_1/live2d')
+    expect(url.searchParams.get('artProject')).toBe('artp_1')
+    expect(url.searchParams.get('artVersion')).toBe('art_2')
+    expect(url.searchParams.get('stage')).toBe('prepare')
+    expect(url.searchParams.has('project')).toBe(false)
+  })
+
+  it('omits the art version when the entry only knows the art project', () => {
+    const url = new URL(
+      live2dEntryHref({ characterId: 'chr_1', artProjectId: 'artp_1' }),
+      'http://studio.local'
+    )
+    expect(url.searchParams.get('artProject')).toBe('artp_1')
+    expect(url.searchParams.has('artVersion')).toBe(false)
+  })
+})
+
+describe('live2dEntryTargetHref', () => {
+  it('replaces entry parameters with resolved project and version parameters', () => {
+    const url = new URL(
+      live2dEntryTargetHref({ characterId: 'chr_1', projectId: 'l2d_1', versionId: 'l2dv_1' }),
+      'http://studio.local'
+    )
+    expect(url.searchParams.get('project')).toBe('l2d_1')
+    expect(url.searchParams.get('version')).toBe('l2dv_1')
+    expect(url.searchParams.get('stage')).toBe('prepare')
+    expect(url.searchParams.has('artProject')).toBe(false)
+    expect(url.searchParams.has('artVersion')).toBe(false)
+  })
+})
+
 describe('parseLive2DViewState', () => {
   it('reads project, version and a known stage from the query string', () => {
     const state = parseLive2DViewState(new URLSearchParams('project=lp_1&version=l2dv_1&stage=psd'))
-    expect(state).toEqual({ projectId: 'lp_1', versionId: 'l2dv_1', stage: 'psd' })
+    expect(state).toEqual({
+      projectId: 'lp_1',
+      versionId: 'l2dv_1',
+      artProjectId: null,
+      artVersionId: null,
+      stage: 'psd'
+    })
+  })
+
+  it('reads art project and art version entry parameters', () => {
+    const state = parseLive2DViewState(new URLSearchParams('artProject=artp_1&artVersion=art_2&stage=rig'))
+    expect(state).toMatchObject({
+      projectId: null,
+      versionId: null,
+      artProjectId: 'artp_1',
+      artVersionId: 'art_2',
+      stage: 'rig'
+    })
   })
 
   it('falls back to prepare when the stage is unknown or absent', () => {
@@ -141,18 +197,24 @@ describe('parseLive2DViewState', () => {
     expect(parseLive2DViewState(new URLSearchParams('project=lp_1')).stage).toBe('prepare')
   })
 
-  it('keeps project and version as null when the query string omits them', () => {
+  it('keeps every identifier as null when the query string omits them', () => {
     expect(parseLive2DViewState(new URLSearchParams())).toEqual({
       projectId: null,
       versionId: null,
+      artProjectId: null,
+      artVersionId: null,
       stage: 'prepare'
     })
   })
 
-  it('treats empty project and version parameters as missing', () => {
-    expect(parseLive2DViewState(new URLSearchParams('project=&version=&stage=rig'))).toEqual({
+  it('treats empty project, version and art parameters as missing', () => {
+    expect(
+      parseLive2DViewState(new URLSearchParams('project=&version=&artProject=&artVersion=&stage=rig'))
+    ).toEqual({
       projectId: null,
       versionId: null,
+      artProjectId: null,
+      artVersionId: null,
       stage: 'rig'
     })
   })

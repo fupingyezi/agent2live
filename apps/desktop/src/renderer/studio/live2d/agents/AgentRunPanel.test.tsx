@@ -24,6 +24,12 @@ const agentApi = vi.hoisted(() => ({
 
 vi.mock('../api/mutations', () => agentApi)
 
+const queryApi = vi.hoisted(() => ({
+  getPendingAgentApproval: vi.fn()
+}))
+
+vi.mock('../api/queries', () => queryApi)
+
 import { AgentRunPanel } from './AgentRunPanel'
 
 afterEach(() => {
@@ -37,6 +43,7 @@ beforeEach(() => {
   agentApi.steerAgentRun.mockReset().mockResolvedValue(undefined)
   agentApi.answerAgentRun.mockReset().mockResolvedValue(undefined)
   agentApi.decideAgentApproval.mockReset().mockResolvedValue({ proofId: 'proof_1' })
+  queryApi.getPendingAgentApproval.mockReset().mockResolvedValue(null)
 })
 
 function makeRun(overrides: Partial<AgentRunDto> = {}): AgentRunDto {
@@ -142,6 +149,43 @@ describe('AgentRunPanel', () => {
     await waitFor(() => {
       expect(agentApi.decideAgentApproval).toHaveBeenCalledWith('approval_1', { decision: 'approved' })
     })
+  })
+
+  it('loads the run-scoped pending approval and submits the decision', async () => {
+    const user = userEvent.setup()
+    queryApi.getPendingAgentApproval.mockResolvedValue({
+      id: 'approval_pending',
+      runId: 'run_1',
+      toolId: 'image.generate',
+      status: 'pending',
+      requiresProof: false,
+      createdAt: '2026-11-27T08:00:00.000Z',
+      resolvedAt: null
+    })
+    setHook({ run: makeRun({ status: 'waiting_approval' }) })
+
+    renderPanel()
+
+    expect(await screen.findByText('image.generate')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '批准' }))
+
+    await waitFor(() => {
+      expect(agentApi.decideAgentApproval).toHaveBeenCalledWith('approval_pending', {
+        decision: 'approved'
+      })
+    })
+    expect(queryApi.getPendingAgentApproval).toHaveBeenCalledWith('run_1', expect.anything())
+  })
+
+  it('does not show approval controls when the pending lookup is empty', async () => {
+    setHook({ run: makeRun({ status: 'waiting_approval' }) })
+
+    renderPanel()
+
+    await waitFor(() => {
+      expect(queryApi.getPendingAgentApproval).toHaveBeenCalled()
+    })
+    expect(screen.queryByRole('button', { name: '批准' })).not.toBeInTheDocument()
   })
 
   it('answers structured questions through the shared agent run endpoint', async () => {

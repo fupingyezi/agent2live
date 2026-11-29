@@ -149,7 +149,8 @@ export function buildPreparationSpec(input: PreparationSpecInput): PreparationSp
     expressions: [...input.target.expressions]
   })
   const identityAnchors = normalizeAnchors(input.identityAnchors)
-  const notes = input.notes?.trim()
+  // 目标备注与显式 notes 都表达同一条补充要求；目标里的输入不能因为未单独传递而丢失。
+  const notes = (input.notes ?? input.target.notes)?.trim()
   const promptBlocks: PreparationSpec['promptBlocks'] = [
     {
       id: 'identity.preserve',

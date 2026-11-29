@@ -15,5 +15,6 @@ export const live2dKeys = {
   audit: (versionId: string, auditId: string) =>
     ['live2d', 'versions', versionId, 'audits', auditId] as const,
   agentRun: (runId: string) => ['live2d', 'agent-runs', runId] as const,
+  pendingApproval: (runId: string) => ['live2d', 'agent-runs', runId, 'approvals', 'pending'] as const,
   agentEvents: (runId: string) => ['live2d', 'agent-runs', runId, 'events'] as const
 } as const

@@ -19,6 +19,8 @@ import styles from './preparation-components.module.scss'
 
 export interface PreparationEditorProps {
   savedState: Record<string, unknown>
+  /** 文档内容 hash：只有已保存内容真正变化时才重建草稿。 */
+  savedContentHash: string
   disabled?: boolean
   busy?: boolean
   error?: string | null
@@ -54,6 +56,7 @@ function expressionsOf(value: string): string[] {
 
 export const PreparationEditor: React.FC<PreparationEditorProps> = ({
   savedState,
+  savedContentHash,
   disabled = false,
   busy = false,
   error = null,
@@ -61,14 +64,24 @@ export const PreparationEditor: React.FC<PreparationEditorProps> = ({
   onSave
 }) => {
   const [draft, setDraft] = React.useState<PreparationDraft>(() => preparationDraftFromState(savedState))
-  const savedKey = typeof savedState.contentHash === 'string' ? savedState.contentHash : ''
+  const [draftSourceHash, setDraftSourceHash] = React.useState(savedContentHash)
+  const draftRef = React.useRef(draft)
+  draftRef.current = draft
+  const previousSavedRef = React.useRef(savedState)
   const dirty = preparationDirty(draft, savedState)
-  const dirtyRef = React.useRef(dirty)
-  dirtyRef.current = dirty
+  // hash 已变但同步 effect 尚未执行时，草稿仍属于上一份文档；这个窗口内禁止保存旧草稿。
+  const stale = draftSourceHash !== savedContentHash
 
+  // 计划生成、候选接受、撤销/重做和外部更新都以新的文档 hash 到达；只有草稿相对上一份
+  // 已保存内容仍然干净时才替换为服务端状态，避免把未保存编辑静默覆盖，也避免旧空草稿覆盖新计划。
   React.useEffect(() => {
-    if (!dirtyRef.current) setDraft(preparationDraftFromState(savedState))
-  }, [savedKey])
+    const previous = previousSavedRef.current
+    previousSavedRef.current = savedState
+    setDraftSourceHash(savedContentHash)
+    if (!preparationDirty(draftRef.current, previous)) {
+      setDraft(preparationDraftFromState(savedState))
+    }
+  }, [savedContentHash])
 
   React.useEffect(() => {
     onDirtyChange?.(dirty)
@@ -293,7 +306,11 @@ export const PreparationEditor: React.FC<PreparationEditorProps> = ({
       </div>
 
       <div className={styles.editorActions}>
-        <Button variant="primary" disabled={!dirty || disabled || busy} onClick={() => onSave(draft)}>
+        <Button
+          variant="primary"
+          disabled={!dirty || stale || disabled || busy}
+          onClick={() => onSave(draft)}
+        >
           保存准备规格
         </Button>
       </div>

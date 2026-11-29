@@ -1,8 +1,8 @@
 import React from 'react'
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, EmptyState, type EmptyProps } from '@agent2live/design-system'
-import { getArtProject, getCharacter, listArtVersions, queryKeys } from '@studio/api'
+import { Link, Navigate, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, EmptyState, InlineNotice, type EmptyProps } from '@agent2live/design-system'
+import { getArtProject, getCharacter, listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
 import { Live2DWorkbenchShell } from './Live2DWorkbenchShell/Live2DWorkbenchShell'
 import { PreparationPage } from './PreparationPage/PreparationPage'
@@ -12,9 +12,10 @@ import {
   sourceSwitchErrorMessage,
   sourceSwitchTarget
 } from './SourceVersionDialog/source-switch'
+import { resolveLive2DEntry, resolveLive2DVersionContext } from './entry-resolution'
 import { live2dKeys } from './api/keys'
-import { createLive2DVersion, openLive2DVersion } from './api/mutations'
-import { getLive2DProject, getLive2DVersion, listLive2DVersions } from './api/queries'
+import { createLive2DProject, createLive2DVersion, openLive2DVersion } from './api/mutations'
+import { getLive2DProject, getLive2DVersion, listLive2DProjects, listLive2DVersions } from './api/queries'
 import type { Live2DProjectDto } from './api/types'
 import {
   LIVE2D_UI_STAGE_LABELS,
@@ -34,7 +35,14 @@ interface CreateSourceVersionInput {
   project: Live2DProjectDto
   artVersionId: string
   allowDuplicateSource: boolean
+  viewedVersionId?: string | null
 }
+
+interface CreateProjectInput {
+  artProjectId: string
+}
+
+const DISCARD_MESSAGE = '立绘准备有未保存的修改，离开会丢弃这些修改。继续？'
 
 /** 工作台入口：先稳定深链上的项目、版本和阶段，再按阶段渲染对应页面。 */
 export const Live2DRoutes: React.FC<EmptyProps> = () => {
@@ -49,7 +57,11 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   const [sourceDialogOpen, setSourceDialogOpen] = React.useState(false)
   const [sourceDialogError, setSourceDialogError] = React.useState<string | null>(null)
   const [existingSourceVersionId, setExistingSourceVersionId] = React.useState<string | null>(null)
-  const [preparationDirty, setPreparationDirty] = React.useState(false)
+  const [switchError, setSwitchError] = React.useState<string | null>(null)
+  const [entryError, setEntryError] = React.useState<string | null>(null)
+  // 导航保护读取 ref：确认放弃后只放行这一次跳转，失败时脏标记仍然有效。
+  const preparationDirtyRef = React.useRef(false)
+  const allowNavigationRef = React.useRef(false)
 
   const characterQuery = useQuery({
     queryKey: queryKeys.character(id),
@@ -75,19 +87,33 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     enabled: Boolean(projectId)
   })
 
-  const artProjectId = projectQuery.data?.artProjectId ?? ''
-  const sourceDialogEnabled = sourceDialogOpen && artProjectId.length > 0
+  const artProjectRef = projectQuery.data?.artProjectId ?? view.artProjectId ?? ''
+  const entryActive = !projectId && Boolean(view.artProjectId)
+
+  const entryProjectsQuery = useQuery({
+    queryKey: live2dKeys.projects(artProjectRef),
+    queryFn: ({ signal }) => listLive2DProjects(artProjectRef, signal),
+    enabled: entryActive
+  })
+
+  const entryVersionQueries = useQueries({
+    queries: (entryProjectsQuery.data ?? []).map((project) => ({
+      queryKey: live2dKeys.versions(project.id),
+      queryFn: ({ signal }: { signal: AbortSignal }) => listLive2DVersions(project.id, signal),
+      enabled: entryActive
+    }))
+  })
 
   const artProjectQuery = useQuery({
-    queryKey: queryKeys.project(artProjectId),
-    queryFn: ({ signal }) => getArtProject(artProjectId, signal),
-    enabled: sourceDialogEnabled
+    queryKey: queryKeys.project(artProjectRef),
+    queryFn: ({ signal }) => getArtProject(artProjectRef, signal),
+    enabled: Boolean(artProjectRef) && (sourceDialogOpen || entryActive)
   })
 
   const artVersionsQuery = useQuery({
-    queryKey: queryKeys.artVersions(artProjectId),
-    queryFn: ({ signal }) => listArtVersions(artProjectId, signal),
-    enabled: sourceDialogEnabled
+    queryKey: queryKeys.artVersions(artProjectRef),
+    queryFn: ({ signal }) => listArtVersions(artProjectRef, signal),
+    enabled: sourceDialogOpen && Boolean(artProjectRef)
   })
 
   const activeVersionId = view.versionId ?? projectQuery.data?.activeVersionId ?? null
@@ -101,15 +127,72 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     enabled: Boolean(activeVersionId)
   })
 
+  const entrySnapshots = (entryProjectsQuery.data ?? []).map((project, index) => ({
+    project,
+    versions: entryVersionQueries[index]?.data ?? []
+  }))
+  const entryVersionError = entryVersionQueries.find((query) => query.isError)?.error ?? null
+  const entryLoading =
+    entryActive &&
+    (entryProjectsQuery.isPending ||
+      artProjectQuery.isPending ||
+      entryVersionQueries.some((query) => query.isPending))
+  const entryResolution = resolveLive2DEntry({
+    projects: entrySnapshots,
+    artVersionId: view.artVersionId
+  })
+
+  const versionContext = projectId
+    ? resolveLive2DVersionContext({
+        projectId,
+        activeVersionId: projectQuery.data?.activeVersionId ?? null,
+        version: versionQuery.data ?? null
+      })
+    : null
+  const redirectVersionId = versionContext?.kind === 'redirect' ? versionContext.versionId : null
+
   // 切换版本后新的准备页从干净状态开始；旧页面的未保存标记不能沿用到新版本。
   React.useEffect(() => {
-    setPreparationDirty(false)
+    preparationDirtyRef.current = false
   }, [activeVersionId])
+
+  React.useEffect(() => {
+    if (!projectId || redirectVersionId === null) return
+    navigate(live2dHref({ characterId: id, projectId, versionId: redirectVersionId, stage: view.stage }), {
+      replace: true
+    })
+  }, [id, navigate, projectId, redirectVersionId, view.stage])
+
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    if (!preparationDirtyRef.current) return false
+    if (allowNavigationRef.current) return false
+    return (
+      currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search
+    )
+  })
+
+  React.useEffect(() => {
+    allowNavigationRef.current = false
+  }, [searchParams])
+
+  React.useEffect(() => {
+    if (blocker.state !== 'blocked') return
+    if (window.confirm(DISCARD_MESSAGE)) {
+      allowNavigationRef.current = true
+      blocker.proceed()
+      return
+    }
+    blocker.reset()
+  }, [blocker])
+
+  const handleDirtyChange = React.useCallback((dirty: boolean): void => {
+    preparationDirtyRef.current = dirty
+  }, [])
 
   /** 未保存的准备规格只能由用户显式放弃，避免切页或切版本时静默丢失编辑。 */
   const confirmDiscardPreparation = (): boolean => {
-    if (!preparationDirty) return true
-    return window.confirm('立绘准备有未保存的修改，离开会丢弃这些修改。继续？')
+    if (!preparationDirtyRef.current) return true
+    return window.confirm(DISCARD_MESSAGE)
   }
 
   const resetSourceDialog = () => {
@@ -126,7 +209,9 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       void queryClient.invalidateQueries({ queryKey: live2dKeys.project(project.id) })
       void queryClient.invalidateQueries({ queryKey: live2dKeys.versions(project.id) })
       void queryClient.invalidateQueries({ queryKey: live2dKeys.version(input.versionId) })
+      setSwitchError(null)
       resetSourceDialog()
+      allowNavigationRef.current = true
       navigate(
         live2dHref({
           characterId: id,
@@ -137,26 +222,37 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       )
     },
     onError: (error) => {
-      setSourceDialogError(sourceSwitchErrorMessage(error))
+      allowNavigationRef.current = false
+      const message = sourceSwitchErrorMessage(error)
+      setSourceDialogError(message)
+      setSwitchError(message)
     }
   })
 
   const createSourceVersionMutation = useMutation({
-    mutationFn: (input: CreateSourceVersionInput) =>
-      createLive2DVersion(
-        input.project.id,
+    mutationFn: async (input: CreateSourceVersionInput) => {
+      let project = input.project
+      // 新版本以项目活动版本为父；查看历史版本时先打开它，父版本才是用户眼前的版本。
+      if (input.viewedVersionId && project.activeVersionId !== input.viewedVersionId) {
+        project = await openLive2DVersion(project.id, input.viewedVersionId, project.rowVersion)
+      }
+      return createLive2DVersion(
+        project.id,
         {
           sourceArtVersionId: input.artVersionId,
           allowDuplicateSource: input.allowDuplicateSource
         },
-        input.project.rowVersion
-      ),
+        project.rowVersion
+      )
+    },
     onSuccess: (result) => {
       queryClient.setQueryData(live2dKeys.project(result.project.id), result.project)
       queryClient.setQueryData(live2dKeys.version(result.version.id), result.version)
       void queryClient.invalidateQueries({ queryKey: live2dKeys.project(result.project.id) })
       void queryClient.invalidateQueries({ queryKey: live2dKeys.versions(result.project.id) })
+      setSwitchError(null)
       resetSourceDialog()
+      allowNavigationRef.current = true
       navigate(
         sourceSwitchTarget({
           characterId: id,
@@ -166,6 +262,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       )
     },
     onError: (error, input) => {
+      allowNavigationRef.current = false
       const existingVersionId = duplicateSourceVersionId(error)
       if (existingVersionId) {
         setExistingSourceVersionId(existingVersionId)
@@ -173,31 +270,240 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         void queryClient.invalidateQueries({ queryKey: live2dKeys.versions(input.project.id) })
         return
       }
-      setSourceDialogError(sourceSwitchErrorMessage(error))
+      const message = sourceSwitchErrorMessage(error)
+      setSourceDialogError(message)
+      setSwitchError(message)
+    }
+  })
+
+  const createProjectMutation = useMutation({
+    mutationFn: (input: CreateProjectInput) => createLive2DProject(input.artProjectId, {}),
+    onSuccess: (project) => {
+      queryClient.setQueryData(live2dKeys.projects(project.artProjectId), [project])
+      void queryClient.invalidateQueries({ queryKey: live2dKeys.projects(project.artProjectId) })
+      void queryClient.invalidateQueries({ queryKey: live2dKeys.project(project.id) })
+      void queryClient.invalidateQueries({ queryKey: live2dKeys.versions(project.id) })
+      setEntryError(null)
+      navigate(
+        live2dHref({
+          characterId: id,
+          projectId: project.id,
+          versionId: project.activeVersionId,
+          stage: view.stage
+        })
+      )
+    },
+    onError: (error) => {
+      setEntryError(sourceSwitchErrorMessage(error))
     }
   })
 
   if (!characterId) return <Navigate to="/" replace />
 
+  const backToCockpit = (
+    <Button asChild>
+      <Link to={`/characters/${encodeURIComponent(id)}`}>返回角色驾驶舱</Link>
+    </Button>
+  )
+
+  const openArtWorkbench = (
+    <Button asChild variant="secondary">
+      <Link to={`/characters/${encodeURIComponent(id)}/art?project=${encodeURIComponent(artProjectRef)}`}>
+        打开立绘工作台
+      </Link>
+    </Button>
+  )
+
   if (!projectId) {
+    if (view.artProjectId) {
+      if (entryLoading) {
+        return (
+          <div className="studio-page" data-testid="live2d-shell">
+            <StudioLoading label="正在解析 Live2D 项目…" />
+          </div>
+        )
+      }
+      if (entryProjectsQuery.isError || entryVersionError) {
+        return (
+          <div className="studio-page" data-testid="live2d-shell">
+            <StudioError
+              error={entryProjectsQuery.error ?? entryVersionError}
+              onRetry={() => {
+                void entryProjectsQuery.refetch()
+                for (const query of entryVersionQueries) void query.refetch()
+              }}
+            />
+          </div>
+        )
+      }
+
+      if (entryResolution.kind === 'version') {
+        return (
+          <Navigate
+            replace
+            to={live2dHref({
+              characterId: id,
+              projectId: entryResolution.project.id,
+              versionId: entryResolution.version.id,
+              stage: view.stage
+            })}
+          />
+        )
+      }
+
+      if (entryResolution.kind === 'picker') {
+        return (
+          <div className="studio-page" data-testid="live2d-entry-picker">
+            <EmptyState
+              icon="L2D"
+              title="选择 Live2D 项目"
+              description="这个美术项目对应多个 Live2D 项目，请选择要继续制作的一个。"
+            />
+            <ul>
+              {entryResolution.candidates.map((candidate) => (
+                <li key={candidate.project.id}>
+                  <Button asChild variant="secondary">
+                    <Link
+                      to={live2dHref({
+                        characterId: id,
+                        projectId: candidate.project.id,
+                        versionId: candidate.versionId,
+                        stage: view.stage
+                      })}
+                    >
+                      {candidate.project.title}
+                      {candidate.versionId === null ? '（还没有版本）' : ''}
+                    </Link>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      }
+
+      if (entryResolution.kind === 'missing-version') {
+        const hasArtVersion = Boolean(artProjectQuery.data?.activeVersionId)
+        return (
+          <>
+            <div className="studio-page" data-testid="live2d-entry-version">
+              <EmptyState
+                icon="L2D"
+                title="还没有 Live2D 版本"
+                description={
+                  hasArtVersion
+                    ? 'Live2D 项目已经存在，但还没有从来源立绘创建的版本。'
+                    : '这个美术项目还没有可用的立绘版本；先在立绘工作台保存一版立绘。'
+                }
+                action={
+                  hasArtVersion ? (
+                    <Button
+                      onClick={() => {
+                        setSourceDialogError(null)
+                        setSourceDialogOpen(true)
+                      }}
+                    >
+                      用来源立绘创建版本
+                    </Button>
+                  ) : (
+                    openArtWorkbench
+                  )
+                }
+              />
+              {switchError ? (
+                <div role="alert">
+                  <InlineNotice tone="danger">{switchError}</InlineNotice>
+                </div>
+              ) : null}
+            </div>
+            <SourceVersionDialog
+              open={sourceDialogOpen}
+              currentSourceArtVersionId=""
+              activeArtVersion={activeArtVersionOf(
+                artProjectQuery.data?.activeVersionId,
+                artVersionsQuery.data
+              )}
+              historicalVersions={[]}
+              projectRowVersion={entryResolution.project.rowVersion}
+              loading={sourceDialogOpen && (artProjectQuery.isPending || artVersionsQuery.isPending)}
+              busy={createSourceVersionMutation.isPending}
+              error={sourceDialogError}
+              existingVersionId={existingSourceVersionId}
+              onCancel={resetSourceDialog}
+              onOpenExisting={() => undefined}
+              onCreate={(artVersionId, allowDuplicateSource) => {
+                createSourceVersionMutation.mutate({
+                  project: entryResolution.project,
+                  artVersionId,
+                  allowDuplicateSource
+                })
+              }}
+            />
+          </>
+        )
+      }
+
+      const artProject = artProjectQuery.data
+      const canCreate = artProject !== undefined && artProject.activeVersionId !== null
+      // 创建项目固定以美术项目的活动立绘为初始来源；入口指定了别的立绘时必须说明。
+      const requestedVersionDiffers =
+        artProject !== undefined &&
+        artProject.activeVersionId !== null &&
+        view.artVersionId !== null &&
+        artProject.activeVersionId !== view.artVersionId
+      return (
+        <div className="studio-page" data-testid="live2d-entry-create">
+          <EmptyState
+            icon="L2D"
+            title="创建 Live2D 项目"
+            description={
+              artProjectQuery.isPending
+                ? '正在确认美术项目的活动立绘…'
+                : canCreate
+                  ? '从当前活动立绘创建一个独立的 Live2D 项目；创建后才能编辑准备文档。'
+                  : '这个美术项目还没有活动立绘版本，无法创建 Live2D 项目。'
+            }
+            action={
+              canCreate ? (
+                <Button
+                  disabled={createProjectMutation.isPending}
+                  onClick={() => {
+                    createProjectMutation.mutate({ artProjectId: view.artProjectId ?? '' })
+                  }}
+                >
+                  创建 Live2D 项目
+                </Button>
+              ) : artProjectQuery.isPending ? null : (
+                openArtWorkbench
+              )
+            }
+          />
+          {requestedVersionDiffers ? (
+            <InlineNotice tone="warning">
+              入口指定的立绘不是当前活动版本；创建会先以活动立绘建立版本，之后可在“切换来源立绘”里创建指定版本。
+            </InlineNotice>
+          ) : null}
+          {entryError ? (
+            <div role="alert">
+              <InlineNotice tone="danger">{entryError}</InlineNotice>
+            </div>
+          ) : null}
+        </div>
+      )
+    }
+
     return (
       <div
         className="studio-page"
-        data-testid="live2d-shell"
+        data-testid="live2d-entry-empty"
         data-character-id={id}
-        data-project-id=""
-        data-version-id=""
         data-stage={view.stage}
       >
         <EmptyState
           icon="L2D"
           title="尚未选择美术项目"
-          description="先在角色驾驶舱打开一个美术项目，再进入 Live2D 工作台。"
-          action={
-            <Button asChild>
-              <Link to={`/characters/${encodeURIComponent(id)}`}>返回角色驾驶舱</Link>
-            </Button>
-          }
+          description="先打开一个美术项目或立绘版本，再进入 Live2D 工作台。"
+          action={backToCockpit}
         />
       </div>
     )
@@ -237,12 +543,8 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         <EmptyState
           icon="L2D"
           title="还没有 Live2D 版本"
-          description="这个美术项目还没有可编辑的 Live2D 版本。"
-          action={
-            <Button asChild>
-              <Link to={`/characters/${encodeURIComponent(id)}`}>返回角色驾驶舱</Link>
-            </Button>
-          }
+          description="这个 Live2D 项目还没有可编辑的版本。"
+          action={backToCockpit}
         />
       </div>
     )
@@ -282,12 +584,46 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     )
   }
 
+  if (versionContext?.kind === 'redirect') {
+    return (
+      <div className="studio-page" data-testid="live2d-shell" data-project-id={projectId}>
+        <StudioLoading label="正在切换到项目的活动版本…" />
+      </div>
+    )
+  }
+
+  if (versionContext?.kind === 'missing') {
+    return (
+      <div
+        className="studio-page"
+        data-testid="live2d-shell"
+        data-character-id={id}
+        data-project-id={projectId}
+        data-version-id=""
+        data-stage={view.stage}
+      >
+        <EmptyState
+          icon="L2D"
+          title="版本不属于当前项目"
+          description="这个深链的版本不属于当前 Live2D 项目，且项目没有活动版本可切换。"
+          action={backToCockpit}
+        />
+      </div>
+    )
+  }
+
   const project = projectQuery.data
   const version = versionQuery.data
   const versions = versionsQuery.data
+  if (!project || !version || !versions) {
+    return (
+      <div className="studio-page" data-testid="live2d-shell" data-project-id={projectId}>
+        <StudioLoading label="正在打开 Live2D 版本…" />
+      </div>
+    )
+  }
 
-  const activeArtVersion =
-    artVersionsQuery.data?.find((candidate) => candidate.id === artProjectQuery.data?.activeVersionId) ?? null
+  const activeArtVersion = activeArtVersionOf(artProjectQuery.data?.activeVersionId, artVersionsQuery.data)
 
   const sourceDialogLoading = sourceDialogOpen && (artProjectQuery.isPending || artVersionsQuery.isPending)
   const sourceDialogQueryError =
@@ -320,7 +656,12 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
 
   const createSourceVersion = (artVersionId: string, allowDuplicateSource: boolean) => {
     if (!confirmDiscardPreparation()) return
-    createSourceVersionMutation.mutate({ project, artVersionId, allowDuplicateSource })
+    createSourceVersionMutation.mutate({
+      project,
+      artVersionId,
+      allowDuplicateSource,
+      viewedVersionId: version.id
+    })
   }
 
   return (
@@ -333,15 +674,22 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         stage={view.stage}
         versions={versions}
         onSelectStage={(stage) => {
-          if (stage !== view.stage && !confirmDiscardPreparation()) return
+          if (stage === view.stage) return
+          if (!confirmDiscardPreparation()) return
+          allowNavigationRef.current = true
           navigate(live2dHref({ characterId: id, projectId: project.id, versionId: version.id, stage }))
         }}
         onOpenVersion={openVersion}
         onSwitchSource={openSourceDialog}
         busy={sourceDialogBusy}
       >
+        {switchError ? (
+          <div role="alert">
+            <InlineNotice tone="danger">{switchError}</InlineNotice>
+          </div>
+        ) : null}
         {view.stage === 'prepare' ? (
-          <PreparationPage key={version.id} versionId={version.id} onDirtyChange={setPreparationDirty} />
+          <PreparationPage key={version.id} versionId={version.id} onDirtyChange={handleDirtyChange} />
         ) : (
           <div className="studio-page" key={version.id} data-testid={`${view.stage}-page`}>
             <EmptyState
@@ -368,4 +716,12 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       />
     </>
   )
+}
+
+function activeArtVersionOf(
+  activeArtVersionId: string | null | undefined,
+  artVersions: ArtVersionDto[] | undefined
+): ArtVersionDto | null {
+  if (!activeArtVersionId) return null
+  return artVersions?.find((candidate) => candidate.id === activeArtVersionId) ?? null
 }

@@ -4,6 +4,7 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import type { ArtProjectDto, ArtVersionDto, PromptVersionDto } from '@studio/api'
 import { Button, InlineNotice } from '@agent2live/design-system'
 import { StudioError, StudioLoading } from '@studio/components'
+import { live2dEntryHref } from '@studio/live2d'
 import { ArtVersionView } from '../ArtVersionView'
 import { errorMessage } from '../../workbench-helpers'
 import styles from './WorkbenchVersionPane.module.scss'
@@ -78,7 +79,11 @@ export const WorkbenchVersionPane: React.FC<WorkbenchVersionPaneProps> = ({
         onOpenLayered={() => {
           if (currentVersion) {
             navigate(
-              `/characters/${encodeURIComponent(project.characterId)}/live2d?artVersion=${encodeURIComponent(currentVersion.id)}`
+              live2dEntryHref({
+                characterId: project.characterId,
+                artProjectId: project.id,
+                artVersionId: currentVersion.id
+              })
             )
           }
         }}

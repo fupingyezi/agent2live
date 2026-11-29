@@ -1,5 +1,5 @@
 import React from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Field, Select, StatusPill, TextField, type StatusTone } from '@agent2live/design-system'
 import type { AgentRunStatus } from '@agent2live/contracts'
 import { live2dKeys } from '../api/keys'
@@ -10,7 +10,8 @@ import {
   resumeAgentRun,
   steerAgentRun
 } from '../api/mutations'
-import type { Live2DEditRunDto } from '../api/types'
+import { getPendingAgentApproval } from '../api/queries'
+import type { AgentApprovalDto, Live2DEditRunDto } from '../api/types'
 import type { AgentRunStreamItem } from './agent-run-events'
 import { useAgentRun, type AgentRunStreamStatus } from './useAgentRun'
 import styles from './AgentRunPanel.module.scss'
@@ -204,6 +205,14 @@ function defaultAnswer(question: AgentRunQuestion): string {
   return ''
 }
 
+function approvalPanelEntry(approval: AgentApprovalDto): AgentRunPanelApproval {
+  return {
+    id: approval.id,
+    toolId: approval.toolId,
+    requiresProof: approval.requiresProof
+  }
+}
+
 function streamHint(status: AgentRunStreamStatus, events: readonly AgentRunStreamItem[]): string | null {
   if (status === 'reconnecting') {
     return `正在从第 ${lastDurableSeq(events)} 条事件继续重连`
@@ -234,12 +243,31 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   const eventViews = agentRunEventViews(events).slice(-12)
   const canAccept = editRun?.status === 'preview_ready' && typeof onAcceptEditRun === 'function'
 
+  // 运行只暴露审批 id 之外的进度字段；挂起审批按 run 查询，按钮出现前无需理解工具绑定。
+  const pendingApprovalQuery = useQuery({
+    queryKey: live2dKeys.pendingApproval(runId),
+    queryFn: ({ signal }) => getPendingAgentApproval(runId, signal),
+    enabled: runStatus === 'waiting_approval'
+  })
+  const pendingApproval = pendingApprovalQuery.data ?? null
+  const pendingApprovals: AgentRunPanelApproval[] =
+    runStatus !== 'waiting_approval'
+      ? []
+      : approvals.length > 0
+        ? approvals
+        : pendingApproval
+          ? [approvalPanelEntry(pendingApproval)]
+          : []
+
   const runAction = async (action: string, operation: () => Promise<unknown>): Promise<void> => {
     setBusyAction(action)
     setActionError(null)
     try {
       await operation()
-      await queryClient.invalidateQueries({ queryKey: live2dKeys.agentRun(runId) })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: live2dKeys.agentRun(runId) }),
+        queryClient.invalidateQueries({ queryKey: live2dKeys.pendingApproval(runId) })
+      ])
     } catch (error) {
       setActionError(error instanceof Error ? error.message.slice(0, 200) : '操作失败')
     } finally {
@@ -294,10 +322,10 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
         <p className={styles.empty}>还没有运行事件。</p>
       )}
 
-      {approvals.length > 0 ? (
+      {pendingApprovals.length > 0 ? (
         <div className={styles.block}>
           <h4 className={styles.blockTitle}>需要审批</h4>
-          {approvals.map((approval) => (
+          {pendingApprovals.map((approval) => (
             <div key={approval.id} className={styles.approval}>
               <div>
                 <span className={styles.approvalTool}>{approval.toolId}</span>

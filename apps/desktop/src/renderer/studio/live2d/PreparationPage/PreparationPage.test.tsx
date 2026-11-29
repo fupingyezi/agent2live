@@ -159,6 +159,34 @@ let operations: Live2DEditOperationDto[]
 
 let providers: ProviderConnectionDto[]
 
+const chatProvider: ProviderConnectionDto = {
+  id: 'conn_1',
+  label: '测试对话',
+  kind: 'chat',
+  adapter: 'openai-compatible',
+  baseUrl: null,
+  model: 'chat-a',
+  enabled: true,
+  capabilities: {},
+  models: [
+    {
+      id: 'chat-a',
+      name: null,
+      kind: 'chat',
+      adapter: 'openai-compatible',
+      capabilities: {
+        schemaVersion: 'provider-capabilities/1',
+        chat: { maxImages: 0, maxPromptChars: 20_000, supportsVision: false }
+      }
+    }
+  ],
+  modelsRefreshedAt: null,
+  hasSecret: true,
+  createdAt: '2026-11-20T01:00:00.000Z',
+  updatedAt: '2026-11-20T01:00:00.000Z',
+  rowVersion: 1
+}
+
 function makeDocument(): Live2DDocumentDto {
   return {
     id: 'doc_prep',
@@ -378,6 +406,63 @@ describe('PreparationPage', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '生成准备计划' })).toBeEnabled()
+    })
+  })
+
+  it('re-syncs the editor after plan generation and enables candidate generation', async () => {
+    const user = userEvent.setup()
+    documentState = { target, identityAnchors: ['保持发色'] }
+    providers = [chatProvider]
+    mutationApi.startPreparationPlan.mockImplementation(async () => {
+      documentState = { ...documentState, plan, planHash: 'a'.repeat(64) }
+      documentRowVersion += 1
+      return { agentRunId: null, planHash: 'a'.repeat(64) }
+    })
+
+    renderPage()
+    await waitForPage()
+
+    expect(screen.queryByText('保持身份')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '生成分层用立绘候选' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: '生成准备计划' }))
+
+    await waitFor(() => {
+      expect(screen.getByText('保持身份')).toBeInTheDocument()
+      expect(screen.queryByText('有未保存的修改')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '生成分层用立绘候选' })).toBeEnabled()
+    })
+    expect(mutationApi.startReadyArtRuns).not.toHaveBeenCalled()
+  })
+
+  it('blocks completion and undo/redo while the editor draft is dirty', async () => {
+    const user = userEvent.setup()
+    documentState = { ...documentState, useSourceDirectly: true }
+    operations = [
+      {
+        id: 'op_1',
+        documentId: 'doc_prep',
+        sequence: 1,
+        source: 'manual',
+        status: 'applied',
+        resultRowVersion: 2,
+        createdAt: '2026-11-27T08:00:00.000Z',
+        undoneAt: null
+      }
+    ]
+    renderPage()
+    await waitForPage()
+
+    expect(screen.getByRole('button', { name: '完成准备' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '撤销' })).toBeEnabled()
+
+    await user.type(screen.getByLabelText('source.notes 提示块'), '补充说明')
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '完成准备' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: '撤销' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: '重做' })).toBeDisabled()
+      expect(screen.getByText(/有未保存的准备规格修改/)).toBeInTheDocument()
     })
   })
 
