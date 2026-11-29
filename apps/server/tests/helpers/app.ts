@@ -10,6 +10,7 @@ import { EventStore } from '../../src/events/store'
 import { FakeClock } from '../../src/services/clock'
 import { createServices, type Services } from '../../src/services/container'
 import type { PsdParse } from '../../src/live2d/layers/psd-assets'
+import type { BinderAdapter } from '../../src/live2d/rig/binder'
 import type { SeeThroughRuntimeOptions } from '../../src/services/container'
 import { StaticSecretResolver, type SecretResolver } from '../../src/services/secret-resolver'
 import { testJobHandlers } from './jobs'
@@ -41,6 +42,7 @@ export async function createTestApp(
     seeThrough?: SeeThroughRuntimeOptions
     sandbox?: SandboxBackend
     skillStore?: SkillStore
+    binder?: BinderAdapter
   } = {}
 ): Promise<
   TestDatabase & {
@@ -69,7 +71,8 @@ export async function createTestApp(
       ...(options.psdParse === undefined ? {} : { psdParse: options.psdParse }),
       ...(options.seeThrough === undefined ? {} : { seeThrough: options.seeThrough }),
       ...(options.sandbox === undefined ? {} : { sandbox: options.sandbox }),
-      ...(options.skillStore === undefined ? {} : { skillStore: options.skillStore })
+      ...(options.skillStore === undefined ? {} : { skillStore: options.skillStore }),
+      ...(options.binder === undefined ? {} : { binder: options.binder })
     }),
     ...options.services
   }

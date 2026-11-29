@@ -1,0 +1,71 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify'
+import {
+  markModelHandoffReadyInputSchema,
+  recordModelStageValidationInputSchema,
+  startModelBuildInputSchema
+} from '@agent2live/contracts'
+import { etagFor, parseIfMatch } from '../http/conditional'
+import type { Live2DBuildService } from '../live2d/builds'
+import type { Live2DBuildJobService } from '../live2d/rig/binder-job'
+import type { ModelPreviewService } from '../live2d/rig/preview-service'
+import { idsOf, requireIdempotencyKey } from './helpers'
+
+export interface Live2DRigRouteDeps {
+  live2dBuildJobs: Live2DBuildJobService
+  live2dBuilds: Live2DBuildService
+  live2dModelPreviews: ModelPreviewService
+}
+
+function ifMatch(request: FastifyRequest): number {
+  const value = request.headers['if-match']
+  return parseIfMatch(Array.isArray(value) ? value[0] : value)
+}
+
+/** 构建端点只创建任务与冻结快照；Binder、校验与归档都在持久任务里完成。 */
+export function registerLive2DRigRoutes(app: FastifyInstance, deps: Live2DRigRouteDeps): void {
+  const versionBuilds = '/api/v1/live2d-project-versions/:id/builds'
+
+  app.post(versionBuilds, async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const key = requireIdempotencyKey(request)
+    const input = startModelBuildInputSchema.parse(request.body ?? {})
+    const body = await deps.live2dBuildJobs.start(id, input, key, idsOf(request))
+    reply.status(202).header('location', `/api/v1/model-builds/${body.buildId}`)
+    return body
+  })
+
+  app.get(versionBuilds, async (request) => {
+    const { id } = request.params as { id: string }
+    return { items: deps.live2dBuildJobs.list(id) }
+  })
+
+  app.get('/api/v1/model-builds/:id', async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const body = deps.live2dBuilds.get(id)
+    reply.header('etag', etagFor(body.rowVersion))
+    return body
+  })
+
+  app.get('/api/v1/model-builds/:id/preview', async (request) => {
+    const { id } = request.params as { id: string }
+    return deps.live2dModelPreviews.get(id)
+  })
+
+  app.post('/api/v1/model-builds/:id/stage-validation', async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const expected = ifMatch(request)
+    const input = recordModelStageValidationInputSchema.parse(request.body ?? {})
+    const body = deps.live2dBuilds.recordStageValidation(id, input, expected)
+    reply.header('etag', etagFor(body.rowVersion))
+    return body
+  })
+
+  app.post('/api/v1/live2d-project-versions/:id/handoff-ready', async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const expected = ifMatch(request)
+    const input = markModelHandoffReadyInputSchema.parse(request.body ?? {})
+    const body = deps.live2dBuilds.markHandoffReady(id, input.buildId, expected, idsOf(request))
+    reply.header('etag', etagFor(body.rowVersion))
+    return body
+  })
+}

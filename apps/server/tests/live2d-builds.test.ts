@@ -48,18 +48,38 @@ function insertSucceededJob(ctx: TestApp): string {
   return jobId
 }
 
+/** 构建输入必须来自 PSD 资产表；用内容寻址的假 PSD 字节登记一行即可。 */
 async function ingestPsdAsset(
   ctx: TestApp,
   color: { r: number; g: number; b: number } = { r: 90, g: 110, b: 130 }
 ): Promise<string> {
-  const { asset } = await ctx.services.assets.ingestUpload({
-    bytes: await png(64, 64, color),
-    declaredMime: 'image/png',
-    originalName: 'binding-ready.psd.png',
-    requestId: IDS.requestId,
-    traceId: IDS.traceId
-  })
-  return asset.id
+  const blob = ctx.services.blobs.put(await png(64, 64, color))
+  const id = newId('live2dPsdAsset')
+  const metadata = {
+    schemaVersion: 'live2d-psd-import/1',
+    originalName: 'binding-ready.psd',
+    layers: [
+      {
+        id: 'face',
+        name: 'face',
+        visible: true,
+        opacity: 1,
+        blendMode: 'normal',
+        left: 0,
+        top: 0,
+        right: 64,
+        bottom: 64
+      }
+    ]
+  }
+  ctx.db
+    .prepare(
+      `insert into live2d_psd_assets
+       (id, sha256, byte_size, storage_key, width, height, layer_count, metadata_json, created_at)
+       values (?, ?, ?, ?, 64, 64, 1, ?, ?)`
+    )
+    .run(id, blob.sha256, blob.byteSize, blob.storageKey, JSON.stringify(metadata), ctx.clock.now())
+  return id
 }
 
 interface BuildFixture {
@@ -444,7 +464,7 @@ describe('live2d build service', () => {
         expect(error.details).toEqual({ resource: 'job' })
       }
 
-      for (const bindingReadyPsdAssetId of [newId('asset'), 'ast_invalid']) {
+      for (const bindingReadyPsdAssetId of [newId('asset'), newId('live2dPsdAsset')]) {
         const error = thrownError(() =>
           ctx.services.live2dBuilds.freeze(
             seed.live2dProjectVersionId,
@@ -453,8 +473,17 @@ describe('live2d build service', () => {
           )
         )
         expect(error.code).toBe('RESOURCE_NOT_FOUND')
-        expect(error.details).toEqual({ resource: 'asset' })
+        expect(error.details).toEqual({ resource: 'live2dPsdAsset' })
       }
+      const malformed = thrownError(() =>
+        ctx.services.live2dBuilds.freeze(
+          seed.live2dProjectVersionId,
+          { ...input, bindingReadyPsdAssetId: 'ast_invalid' },
+          IDS
+        )
+      )
+      expect(malformed.code).toBe('RESOURCE_NOT_FOUND')
+      expect(malformed.details).toEqual({ resource: 'asset' })
 
       // 文档编辑操作外键会拦住删除；这里直接清空该文档历史以构造缺失文档。
       ctx.db.prepare('delete from live2d_edit_operations where document_id = ?').run(seed.documentIds.rig)

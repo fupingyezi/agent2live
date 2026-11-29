@@ -1,18 +1,43 @@
 import type Database from 'better-sqlite3'
-import { hashCanonical, isId, newId, type ModelBuildDto } from '@agent2live/contracts'
+import {
+  hashCanonical,
+  isId,
+  newId,
+  type Live2DProjectVersionDto,
+  type Live2DStage,
+  type ModelBuildDto
+} from '@agent2live/contracts'
 import { AppError } from '../errors'
 import type { EventStore } from '../events/store'
 import type { AuditService } from '../services/audit'
 import type { Clock } from '../services/clock'
 import { withEvents } from '../services/events-buffer'
 import type { RequestIds } from '../services/request-ids'
+import type { BinderEvidence, BinderResult } from './rig/binder'
+import { buildZipArchive } from './rig/model-archive'
+import type { ModelBundleStore } from './rig/model-bundle-store'
+import {
+  MODEL_CUBISM_CORE_VERSION,
+  MODEL_RUNTIME_VERSION,
+  modelBundleError,
+  validateModelBundle,
+  type ModelValidation
+} from './rig/validation'
 import { parseDocumentState, type DocumentRow } from './projects'
 
 const HASH_PATTERN = /^[0-9a-f]{64}$/
 
 const BUILD_INPUT_SCHEMA_VERSION = 'live2d-build-input/1'
 
+const BUILD_VALIDATION_SCHEMA = 'live2d-build-validation/1'
+
+const BUILD_FAILURE_SCHEMA = 'live2d-build-failure/1'
+
+const STAGE_VALIDATION_SCHEMA = 'live2d-stage-validation/1'
+
 const BINDER_SOURCE_KIND = 'binder'
+
+const STAGE_REQUIRED_PROBES: readonly string[] = ['idle']
 
 interface BuildRow {
   id: string
@@ -40,7 +65,23 @@ interface VersionSourceRow {
   source_art_version_id: string
 }
 
+interface HandoffVersionRow extends VersionSourceRow {
+  parent_version_id: string | null
+  source_art_version_number: number
+  version_number: number
+  stage: Live2DStage
+  created_at: number
+  updated_at: number
+  row_version: number
+}
+
+interface ArtifactCapabilityRow {
+  capabilities_json: string
+}
+
 export interface FreezeModelBuildInput {
+  /** 调用方预分配的构建标识让快照与任务引用同一行；省略时由冻结生成。 */
+  buildId?: string
   bindingReadyPsdAssetId: string
   canvasTransform: Record<string, unknown>
   binderVersion: string
@@ -54,6 +95,29 @@ export interface Live2DBuildServiceDeps {
   events: EventStore
   /** PSD 资产来源校验；缺省只检查 assets 表，后续阶段可替换为 PSD 资产表。 */
   validatePsdAsset?: (assetId: string) => void
+  /** 产物归档存储；只有完成构建需要，冻结与读取不依赖它。 */
+  bundles?: ModelBundleStore
+}
+
+export interface ModelBuildFailureEvidence {
+  phases?: readonly BinderEvidence['phases'][number][]
+  partialFiles?: readonly BinderEvidence['partialFiles'][number][]
+  processExited?: boolean
+  binderVersion?: string | null
+  durationMs?: number
+}
+
+export interface ModelBuildFailure {
+  status: 'failed' | 'unknown_outcome'
+  code: string
+  details?: Record<string, unknown>
+  evidence?: ModelBuildFailureEvidence
+}
+
+export interface RecordStageValidationInput {
+  modelLoaded: boolean
+  idlePassed: boolean
+  probes: Record<string, unknown>
 }
 
 const BUILD_COLUMNS = `id, live2d_project_version_id, source_kind, binding_ready_psd_asset_id,
@@ -98,6 +162,49 @@ function toBuildDto(row: BuildRow): ModelBuildDto {
   }
 }
 
+function probePassed(value: unknown): boolean {
+  if (typeof value === 'boolean') return value
+  return isPlainObject(value) && value['passed'] === true
+}
+
+function requiredProbeNames(capabilities: unknown, probes: Record<string, unknown>): string[] {
+  const required = new Set<string>(STAGE_REQUIRED_PROBES)
+  if (isPlainObject(capabilities)) {
+    const motions = capabilities['motions']
+    if (Array.isArray(motions) && motions.length > 0) required.add('motion')
+    const expressions = capabilities['expressions']
+    if (typeof expressions === 'number' && expressions > 0) required.add('expression')
+  }
+  for (const [name, value] of Object.entries(probes)) {
+    if (isPlainObject(value) && value['required'] === true) required.add(name)
+  }
+  return [...required]
+}
+
+function buildValidationSummary(validation: ModelValidation): Record<string, unknown> {
+  return {
+    schemaVersion: BUILD_VALIDATION_SCHEMA,
+    entry: validation.entry,
+    mocVersion: validation.mocVersion,
+    capabilities: validation.capabilities,
+    warnings: validation.warnings
+  }
+}
+
+function buildFailureSummary(failure: ModelBuildFailure): Record<string, unknown> {
+  const evidence = failure.evidence ?? {}
+  return {
+    schemaVersion: BUILD_FAILURE_SCHEMA,
+    code: failure.code,
+    failure: failure.details ?? {},
+    ...(evidence.phases === undefined ? {} : { phases: evidence.phases }),
+    ...(evidence.partialFiles === undefined ? {} : { partialFiles: evidence.partialFiles }),
+    ...(evidence.processExited === undefined ? {} : { processExited: evidence.processExited }),
+    ...(evidence.binderVersion === undefined ? {} : { binderVersion: evidence.binderVersion }),
+    ...(evidence.durationMs === undefined ? {} : { durationMs: evidence.durationMs })
+  }
+}
+
 /** 构建只冻结输入，不触发 Binder 也不创建产物；冻结后文档继续编辑不影响已建构建。 */
 export class Live2DBuildService {
   constructor(private readonly deps: Live2DBuildServiceDeps) {}
@@ -116,6 +223,9 @@ export class Live2DBuildService {
       input.binderVersion.length > 100
     ) {
       throw new AppError('REQUEST_INVALID', { reason: 'binder version must be 1..100 characters' })
+    }
+    if (input.buildId !== undefined && !isId('modelBuild', input.buildId)) {
+      throw new AppError('REQUEST_INVALID', { reason: 'build id is invalid' })
     }
     const documents = this.requireVersionDocuments(projectVersionId)
     const layerState = parseDocumentState(documents.layers.state_json)
@@ -155,7 +265,7 @@ export class Live2DBuildService {
       jobId: input.jobId
     }
     const inputHash = hashCanonical(manifest)
-    const buildId = newId('modelBuild')
+    const buildId = input.buildId ?? newId('modelBuild')
     const now = this.deps.clock.now()
 
     return withEvents(this.deps.db, this.deps.events, (events) => {
@@ -227,6 +337,449 @@ export class Live2DBuildService {
   }
 
   get(buildId: string): ModelBuildDto {
+    return toBuildDto(this.requireBuildRow(buildId))
+  }
+
+  list(projectVersionId: string): ModelBuildDto[] {
+    this.requireVersionSource(projectVersionId)
+    const rows = this.deps.db
+      .prepare(
+        `select ${BUILD_COLUMNS} from model_builds
+         where live2d_project_version_id = ?
+         order by created_at desc, id desc`
+      )
+      .all(projectVersionId) as BuildRow[]
+    return rows.map(toBuildDto)
+  }
+
+  /** 任务开始执行时把冻结快照推进到 running；重复进入已运行状态按当前行返回。 */
+  markRunning(buildId: string, ids: RequestIds): ModelBuildDto {
+    return withEvents(this.deps.db, this.deps.events, (events) => {
+      const row = this.requireBuildRow(buildId)
+      if (row.status === 'running') return toBuildDto(row)
+      if (row.status !== 'queued') {
+        throw new AppError('REQUEST_INVALID', { reason: `build cannot start from ${row.status}` })
+      }
+      const version = this.requireVersionSource(row.live2d_project_version_id)
+      const now = this.deps.clock.now()
+      const changed = this.deps.db
+        .prepare(
+          `update model_builds
+           set status = 'running', row_version = row_version + 1
+           where id = ? and status = 'queued' and row_version = ?`
+        )
+        .run(buildId, row.row_version)
+      if (changed.changes !== 1) {
+        throw new AppError('ROW_VERSION_CONFLICT', { expected: row.row_version })
+      }
+      this.deps.audit.append({
+        actor: { kind: 'system', component: 'live2d-binder' },
+        action: 'model_build.started',
+        targetType: 'model_build',
+        targetId: buildId,
+        outcome: 'success',
+        requestId: ids.requestId,
+        traceId: ids.traceId,
+        metadata: { jobId: row.job_id, live2dProjectVersionId: row.live2d_project_version_id }
+      })
+      events.append({
+        type: 'live2d.model_build.started',
+        scopeKind: 'project',
+        scopeId: version.live2d_project_id,
+        payload: {
+          buildId,
+          live2dProjectId: version.live2d_project_id,
+          versionId: row.live2d_project_version_id,
+          jobId: row.job_id,
+          status: 'running'
+        },
+        requestId: ids.requestId,
+        traceId: ids.traceId
+      })
+      return this.get(buildId)
+    })
+  }
+
+  /**
+   * Binder 失败只收敛构建状态：证据留在构建行，运行目录保持原样供排查；
+   * 超时等无法确认外部副作用的失败记为 unknown_outcome。
+   */
+  fail(buildId: string, failure: ModelBuildFailure, ids: RequestIds): ModelBuildDto {
+    return withEvents(this.deps.db, this.deps.events, (events) => {
+      const row = this.requireBuildRow(buildId)
+      if (row.status !== 'queued' && row.status !== 'running') return toBuildDto(row)
+      const version = this.requireVersionSource(row.live2d_project_version_id)
+      const now = this.deps.clock.now()
+      const changed = this.deps.db
+        .prepare(
+          `update model_builds
+           set status = ?, stage_validation_json = ?, finished_at = ?, row_version = row_version + 1
+           where id = ? and status in ('queued','running') and row_version = ?`
+        )
+        .run(failure.status, JSON.stringify(buildFailureSummary(failure)), now, buildId, row.row_version)
+      if (changed.changes !== 1) {
+        throw new AppError('ROW_VERSION_CONFLICT', { expected: row.row_version })
+      }
+      this.deps.audit.append({
+        actor: { kind: 'system', component: 'live2d-binder' },
+        action: 'model_build.failed',
+        targetType: 'model_build',
+        targetId: buildId,
+        outcome: 'failed',
+        requestId: ids.requestId,
+        traceId: ids.traceId,
+        metadata: {
+          jobId: row.job_id,
+          live2dProjectVersionId: row.live2d_project_version_id,
+          status: failure.status,
+          errorCode: failure.code
+        }
+      })
+      events.append({
+        type:
+          failure.status === 'unknown_outcome'
+            ? 'live2d.model_build.unknown_outcome'
+            : 'live2d.model_build.failed',
+        scopeKind: 'project',
+        scopeId: version.live2d_project_id,
+        payload: {
+          buildId,
+          live2dProjectId: version.live2d_project_id,
+          versionId: row.live2d_project_version_id,
+          jobId: row.job_id,
+          status: failure.status,
+          errorCode: failure.code
+        },
+        requestId: ids.requestId,
+        traceId: ids.traceId
+      })
+      return this.get(buildId)
+    })
+  }
+
+  /**
+   * 归档前先做静态文件族校验；归档、bundle 行与唯一 artifact 在同一事务写入。
+   * Binder 成功只进入 validation_pending，页面验收由后续证据决定。
+   */
+  complete(buildId: string, result: BinderResult, ids: RequestIds): ModelBuildDto {
+    const row = this.requireBuildRow(buildId)
+    if (row.status !== 'queued' && row.status !== 'running') {
+      throw new AppError('REQUEST_INVALID', { reason: `build cannot complete from ${row.status}` })
+    }
+    const validation = validateModelBundle(
+      result.files,
+      parseJsonObject(row.rig_state_json, 'build rig state is not an object')
+    )
+    const invalid = modelBundleError(validation)
+    if (invalid !== null) throw invalid
+    if (validation.entry === null) {
+      throw new AppError('MODEL_ENTRY_NOT_FOUND', {})
+    }
+    const bundles = this.deps.bundles
+    if (bundles === undefined) {
+      throw new AppError('SYS_INTERNAL', { reason: 'model bundle storage is not configured' })
+    }
+    const entry = validation.entry
+    const archive = buildZipArchive(result.files)
+    const stored = bundles.put(archive)
+    const contentDigest = hashCanonical({
+      entry,
+      files: [...result.files]
+        .map((file) => ({ path: file.relativePath, sha256: file.sha256 }))
+        .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
+    })
+    const version = this.requireVersionSource(row.live2d_project_version_id)
+    const now = this.deps.clock.now()
+
+    return withEvents(this.deps.db, this.deps.events, (events) => {
+      const existing = this.deps.db
+        .prepare('select id from model_artifacts where model_build_id = ?')
+        .get(buildId) as { id: string } | undefined
+      if (existing) return this.get(buildId)
+
+      let bundleId = (
+        this.deps.db.prepare('select id from model_bundles where sha256 = ?').get(stored.sha256) as
+          | { id: string }
+          | undefined
+      )?.id
+      if (bundleId === undefined) {
+        bundleId = newId('modelBundle')
+        this.deps.db
+          .prepare(
+            `insert into model_bundles (id, sha256, byte_size, storage_key, entry, created_at)
+             values (?, ?, ?, ?, ?, ?)`
+          )
+          .run(bundleId, stored.sha256, stored.byteSize, stored.storageKey, entry, now)
+      }
+      const artifactId = newId('modelArtifact')
+      this.deps.db
+        .prepare(
+          `insert into model_artifacts
+           (id, model_build_id, bundle_id, entry, content_digest, moc_version,
+            cubism_core_version, runtime_version, capabilities_json, handed_off_at, handoff_target)
+           values (?, ?, ?, ?, ?, ?, ?, ?, ?, null, null)`
+        )
+        .run(
+          artifactId,
+          buildId,
+          bundleId,
+          entry,
+          contentDigest,
+          validation.mocVersion,
+          MODEL_CUBISM_CORE_VERSION,
+          MODEL_RUNTIME_VERSION,
+          JSON.stringify(validation.capabilities)
+        )
+      const changed = this.deps.db
+        .prepare(
+          `update model_builds
+           set status = 'validation_pending', stage_validation_json = ?, finished_at = ?,
+             row_version = row_version + 1
+           where id = ? and status in ('queued','running') and row_version = ?`
+        )
+        .run(JSON.stringify(buildValidationSummary(validation)), now, buildId, row.row_version)
+      if (changed.changes !== 1) {
+        throw new AppError('ROW_VERSION_CONFLICT', { expected: row.row_version })
+      }
+      this.deps.audit.append({
+        actor: { kind: 'system', component: 'live2d-binder' },
+        action: 'model_build.validation_pending',
+        targetType: 'model_build',
+        targetId: buildId,
+        outcome: 'success',
+        requestId: ids.requestId,
+        traceId: ids.traceId,
+        metadata: {
+          jobId: row.job_id,
+          live2dProjectVersionId: row.live2d_project_version_id,
+          artifactId,
+          entry,
+          mocVersion: validation.mocVersion,
+          bundleSha256: stored.sha256,
+          warningCount: validation.warnings.length
+        }
+      })
+      events.append({
+        type: 'live2d.model_build.validation_pending',
+        scopeKind: 'project',
+        scopeId: version.live2d_project_id,
+        payload: {
+          buildId,
+          live2dProjectId: version.live2d_project_id,
+          versionId: row.live2d_project_version_id,
+          jobId: row.job_id,
+          status: 'validation_pending',
+          artifactId,
+          entry,
+          mocVersion: validation.mocVersion,
+          bundleSha256: stored.sha256
+        },
+        requestId: ids.requestId,
+        traceId: ids.traceId
+      })
+      return this.get(buildId)
+    })
+  }
+
+  /** 页面验收证据原样保存；构建状态保持不变，后续验收以最新证据和行版本为准。 */
+  recordStageValidation(
+    buildId: string,
+    input: RecordStageValidationInput,
+    expectedBuildRowVersion: number
+  ): ModelBuildDto {
+    return withEvents(this.deps.db, this.deps.events, (events) => {
+      const row = this.requireBuildRow(buildId)
+      if (row.row_version !== expectedBuildRowVersion) {
+        throw new AppError('ROW_VERSION_CONFLICT', {
+          expected: expectedBuildRowVersion,
+          actual: row.row_version
+        })
+      }
+      if (row.status !== 'validation_pending') {
+        throw new AppError('REQUEST_INVALID', {
+          reason: `build is not awaiting stage validation: ${row.status}`
+        })
+      }
+      const version = this.requireVersionSource(row.live2d_project_version_id)
+      const now = this.deps.clock.now()
+      const evidence = {
+        schemaVersion: STAGE_VALIDATION_SCHEMA,
+        modelLoaded: input.modelLoaded,
+        idlePassed: input.idlePassed,
+        probes: input.probes,
+        recordedAt: now
+      }
+      const changed = this.deps.db
+        .prepare(
+          `update model_builds
+           set stage_validation_json = ?, row_version = row_version + 1
+           where id = ? and row_version = ? and status = 'validation_pending'`
+        )
+        .run(JSON.stringify(evidence), buildId, expectedBuildRowVersion)
+      if (changed.changes !== 1) {
+        throw new AppError('ROW_VERSION_CONFLICT', { expected: expectedBuildRowVersion })
+      }
+      this.deps.audit.append({
+        actor: { kind: 'local-user' },
+        action: 'model_build.stage_validated',
+        targetType: 'model_build',
+        targetId: buildId,
+        outcome: 'success',
+        requestId: row.job_id,
+        traceId: row.job_id,
+        metadata: {
+          live2dProjectVersionId: row.live2d_project_version_id,
+          modelLoaded: input.modelLoaded,
+          idlePassed: input.idlePassed,
+          probeCount: Object.keys(input.probes).length
+        }
+      })
+      events.append({
+        type: 'live2d.model_build.stage_validated',
+        scopeKind: 'project',
+        scopeId: version.live2d_project_id,
+        payload: {
+          buildId,
+          live2dProjectId: version.live2d_project_id,
+          versionId: row.live2d_project_version_id,
+          jobId: row.job_id,
+          modelLoaded: input.modelLoaded,
+          idlePassed: input.idlePassed
+        },
+        requestId: row.job_id,
+        traceId: row.job_id
+      })
+      return this.get(buildId)
+    })
+  }
+
+  /**
+   * 交付资格只由同一版本的通过证据决定：构建必须仍在等待验收、必需探针通过，
+   * 且当前三份文档的 hash 与冻结输入一致才推进到 handoff_ready。
+   */
+  markHandoffReady(
+    projectVersionId: string,
+    buildId: string,
+    expectedBuildRowVersion: number,
+    ids: RequestIds
+  ): Live2DProjectVersionDto {
+    const version = this.requireHandoffVersionRow(projectVersionId)
+    if (version.stage === 'handed_off') {
+      throw new AppError('REQUEST_INVALID', { reason: 'version has already been handed off' })
+    }
+    if (version.stage !== 'psd' && version.stage !== 'rig' && version.stage !== 'handoff_ready') {
+      throw new AppError('REQUEST_INVALID', {
+        reason: `version stage does not allow handoff: ${version.stage}`
+      })
+    }
+    const row = this.requireBuildRow(buildId)
+    if (row.live2d_project_version_id !== projectVersionId) {
+      throw new AppError('RESOURCE_NOT_FOUND', { resource: 'modelBuild' })
+    }
+    if (row.row_version !== expectedBuildRowVersion) {
+      throw new AppError('ROW_VERSION_CONFLICT', {
+        expected: expectedBuildRowVersion,
+        actual: row.row_version
+      })
+    }
+    if (row.status !== 'validation_pending') {
+      throw new AppError('REQUEST_INVALID', {
+        reason: `build is not awaiting handoff: ${row.status}`
+      })
+    }
+    const evidence = parseJsonObject(row.stage_validation_json, 'build validation is not an object')
+    if (
+      evidence['schemaVersion'] !== STAGE_VALIDATION_SCHEMA ||
+      evidence['modelLoaded'] !== true ||
+      evidence['idlePassed'] !== true
+    ) {
+      throw new AppError('REQUEST_INVALID', { reason: 'stage validation evidence is missing' })
+    }
+    const probes = isPlainObject(evidence['probes']) ? evidence['probes'] : {}
+    const artifact = this.deps.db
+      .prepare('select capabilities_json from model_artifacts where model_build_id = ?')
+      .get(buildId) as ArtifactCapabilityRow | undefined
+    const capabilities =
+      artifact === undefined
+        ? {}
+        : parseJsonObject(artifact.capabilities_json, 'artifact capabilities are malformed')
+    for (const probe of requiredProbeNames(capabilities, probes)) {
+      if (!probePassed(probes[probe])) {
+        throw new AppError('REQUEST_INVALID', { reason: `required probe did not pass: ${probe}` })
+      }
+    }
+    if (this.computeCurrentInputHash(projectVersionId, row) !== row.input_hash) {
+      throw new AppError('REQUEST_INVALID', { reason: 'build inputs changed since snapshot' })
+    }
+
+    return withEvents(this.deps.db, this.deps.events, (events) => {
+      const now = this.deps.clock.now()
+      const changed = this.deps.db
+        .prepare(
+          `update model_builds
+           set status = 'handoff_ready', row_version = row_version + 1
+           where id = ? and row_version = ? and status = 'validation_pending'`
+        )
+        .run(buildId, expectedBuildRowVersion)
+      if (changed.changes !== 1) {
+        throw new AppError('ROW_VERSION_CONFLICT', { expected: expectedBuildRowVersion })
+      }
+      if (version.stage !== 'handoff_ready') {
+        this.deps.db
+          .prepare(
+            `update live2d_project_versions
+             set stage = 'handoff_ready', updated_at = ?, row_version = row_version + 1
+             where id = ? and row_version = ?`
+          )
+          .run(now, projectVersionId, version.row_version)
+      }
+      this.deps.audit.append({
+        actor: { kind: 'local-user' },
+        action: 'model_build.handoff_ready',
+        targetType: 'model_build',
+        targetId: buildId,
+        outcome: 'success',
+        requestId: ids.requestId,
+        traceId: ids.traceId,
+        metadata: {
+          live2dProjectVersionId: projectVersionId,
+          jobId: row.job_id,
+          inputHash: row.input_hash
+        }
+      })
+      events.append({
+        type: 'live2d.model_build.handoff_ready',
+        scopeKind: 'project',
+        scopeId: version.live2d_project_id,
+        payload: {
+          buildId,
+          live2dProjectId: version.live2d_project_id,
+          versionId: projectVersionId,
+          jobId: row.job_id,
+          status: 'handoff_ready',
+          inputHash: row.input_hash
+        },
+        requestId: ids.requestId,
+        traceId: ids.traceId
+      })
+      events.append({
+        type: 'live2d.stage.changed',
+        scopeKind: 'project',
+        scopeId: version.live2d_project_id,
+        payload: {
+          live2dProjectId: version.live2d_project_id,
+          versionId: projectVersionId,
+          fromStage: version.stage,
+          toStage: 'handoff_ready'
+        },
+        requestId: ids.requestId,
+        traceId: ids.traceId
+      })
+      return this.getHandoffVersion(projectVersionId)
+    })
+  }
+
+  private requireBuildRow(buildId: string): BuildRow {
     if (!isId('modelBuild', buildId)) {
       throw new AppError('RESOURCE_NOT_FOUND', { resource: 'modelBuild' })
     }
@@ -234,7 +787,7 @@ export class Live2DBuildService {
       .prepare(`select ${BUILD_COLUMNS} from model_builds where id = ?`)
       .get(buildId) as BuildRow | undefined
     if (!row) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'modelBuild' })
-    return toBuildDto(row)
+    return row
   }
 
   private requireVersionSource(projectVersionId: string): VersionSourceRow {
@@ -250,6 +803,58 @@ export class Live2DBuildService {
     return row
   }
 
+  private requireHandoffVersionRow(projectVersionId: string): HandoffVersionRow {
+    if (!isId('live2dProjectVersion', projectVersionId)) {
+      throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dProjectVersion' })
+    }
+    const row = this.deps.db
+      .prepare(
+        `select v.id, v.live2d_project_id, v.parent_version_id, v.source_art_version_id,
+                v.version_number, v.stage, v.created_at, v.updated_at, v.row_version,
+                a.version_number as source_art_version_number
+         from live2d_project_versions v
+         join art_versions a on a.id = v.source_art_version_id
+         where v.id = ?`
+      )
+      .get(projectVersionId) as HandoffVersionRow | undefined
+    if (!row) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dProjectVersion' })
+    return row
+  }
+
+  private getHandoffVersion(projectVersionId: string): Live2DProjectVersionDto {
+    const row = this.requireHandoffVersionRow(projectVersionId)
+    return {
+      id: row.id,
+      live2dProjectId: row.live2d_project_id,
+      parentVersionId: row.parent_version_id,
+      sourceArtVersionId: row.source_art_version_id,
+      sourceArtVersionNumber: row.source_art_version_number,
+      versionNumber: row.version_number,
+      stage: row.stage,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      rowVersion: row.row_version
+    }
+  }
+
+  private computeCurrentInputHash(projectVersionId: string, row: BuildRow): string {
+    const version = this.requireVersionSource(projectVersionId)
+    const documents = this.requireVersionDocuments(projectVersionId)
+    return hashCanonical({
+      schemaVersion: BUILD_INPUT_SCHEMA_VERSION,
+      sourceKind: BINDER_SOURCE_KIND,
+      live2dProjectVersionId: projectVersionId,
+      sourceArtVersionId: version.source_art_version_id,
+      preparationDocumentHash: documents.preparation.content_hash,
+      layerContentHash: documents.layers.content_hash,
+      rigContentHash: documents.rig.content_hash,
+      bindingReadyPsdAssetId: row.binding_ready_psd_asset_id,
+      canvasTransform: parseJsonObject(row.canvas_transform_json, 'build canvas transform is not an object'),
+      binderVersion: row.binder_version,
+      jobId: row.job_id
+    })
+  }
+
   private requireJob(jobId: string): void {
     if (!isId('job', jobId)) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'job' })
     const row = this.deps.db.prepare('select id from jobs where id = ?').get(jobId) as
@@ -259,7 +864,9 @@ export class Live2DBuildService {
   }
 
   private requirePsdAsset(assetId: string): void {
-    if (!isId('asset', assetId)) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'asset' })
+    if (!isId('asset', assetId) && !isId('live2dPsdAsset', assetId)) {
+      throw new AppError('RESOURCE_NOT_FOUND', { resource: 'asset' })
+    }
     const validate = this.deps.validatePsdAsset
     if (validate) {
       validate(assetId)

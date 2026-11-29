@@ -5,10 +5,13 @@ import {
   decisionLive2DAuditInputSchema,
   generateReadyArtInputSchema,
   markLive2DPreparationReadyInputSchema,
+  markModelHandoffReadyInputSchema,
   openLive2DProjectVersionInputSchema,
   patchLive2DDocumentInputSchema,
   planPreparationInputSchema,
+  recordModelStageValidationInputSchema,
   setLive2DStageInputSchema,
+  startModelBuildInputSchema,
   startLive2DAuditInputSchema,
   startLive2DLayerAgentRunInputSchema,
   startLive2DSeeThroughRunInputSchema
@@ -406,5 +409,85 @@ export const live2dOperations: OperationSpec[] = [
     description: '只返回图层助手优化运行产生的候选，按创建时间倒序；导入与分解候选由版本端点提供。',
     params: params({ id: id('l2ddoc') }),
     responses: { 200: json('Live2DEditRunListResponse') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-project-versions/:id/builds',
+    operationId: 'live2d.builds.create',
+    tag: 'Live2D',
+    summary: '创建模型构建任务',
+    description:
+      '只创建持久任务并冻结 PSD、图层与绑定快照后返回 202；Binder 在任务内运行，成功只进入 validation_pending。同一幂等键重放返回同一构建与任务。',
+    params: params({ id: id('l2dpv') }),
+    request: { kind: 'json', schema: startModelBuildInputSchema },
+    headers: ['idempotency-key'],
+    responseHeaders: ['location'],
+    responses: { 202: json('ModelBuildStartResult') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d-project-versions/:id/builds',
+    operationId: 'live2d.builds.list',
+    tag: 'Live2D',
+    summary: '列出 Live2D 项目版本的模型构建',
+    description: '按创建时间倒序返回该版本的冻结构建快照。',
+    params: params({ id: id('l2dpv') }),
+    responses: { 200: json('ModelBuildListResponse') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/model-builds/:id',
+    operationId: 'live2d.builds.get',
+    tag: 'Live2D',
+    summary: '获取模型构建',
+    description: '返回冻结输入、状态与已保存的验收证据；ETag 为构建行版本。',
+    params: params({ id: id('bld') }),
+    responseHeaders: ['etag'],
+    responses: { 200: json('ModelBuildDto') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/model-builds/:id/preview',
+    operationId: 'live2d.builds.preview',
+    tag: 'Live2D',
+    summary: '获取模型预览入口',
+    description:
+      '把已归档模型包安全解压到数据目录并按构建隔离，返回 agent2live-model:// 入口 URL；不存在的入口与越界条目直接拒绝。',
+    params: params({ id: id('bld') }),
+    responses: { 200: json('ModelPreviewResponse') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/model-builds/:id/stage-validation',
+    operationId: 'live2d.builds.stageValidation',
+    tag: 'Live2D',
+    summary: '记录绑定页验收证据',
+    description:
+      '保存模型加载、idle 与体验探针证据并推进构建行版本，状态保持 validation_pending；If-Match 是构建当前行版本。',
+    params: params({ id: id('bld') }),
+    request: { kind: 'json', schema: recordModelStageValidationInputSchema },
+    headers: ['if-match'],
+    responseHeaders: ['etag'],
+    responses: { 200: json('ModelBuildDto') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-project-versions/:id/handoff-ready',
+    operationId: 'live2d.builds.handoffReady',
+    tag: 'Live2D',
+    summary: '确认构建可交付',
+    description:
+      '要求构建属于该版本、仍在 validation_pending、必需探针已通过且文档输入未变化；成功后构建与版本进入 handoff_ready，不写入 handed_off。If-Match 是构建当前行版本。',
+    params: params({ id: id('l2dpv') }),
+    request: { kind: 'json', schema: markModelHandoffReadyInputSchema },
+    headers: ['if-match'],
+    responseHeaders: ['etag'],
+    responses: { 200: json('Live2DProjectVersionDto') }
   }
 ]

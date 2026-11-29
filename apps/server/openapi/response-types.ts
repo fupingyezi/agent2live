@@ -332,6 +332,40 @@ export interface Live2DDocumentDto {
   rowVersion: number
 }
 
+export interface ModelBuildDto {
+  id: string
+  live2dProjectVersionId: string
+  sourceKind: 'binder' | 'external_import'
+  bindingReadyPsdAssetId: string | null
+  preparationDocumentHash: string
+  layerState: Record<string, unknown>
+  rigState: Record<string, unknown>
+  canvasTransform: Record<string, unknown>
+  inputManifest: Record<string, unknown>
+  inputHash: string
+  binderVersion: string
+  status: 'queued' | 'running' | 'validation_pending' | 'handoff_ready' | 'failed' | 'unknown_outcome'
+  stageValidation: Record<string, unknown>
+  jobId: string
+  rowVersion: number
+  createdAt: number
+  finishedAt: number | null
+}
+
+export interface ModelBuildListResponse {
+  items: ModelBuildDto[]
+}
+
+export interface ModelBuildStartResult {
+  buildId: string
+  jobId: string
+}
+
+export interface ModelPreviewResponse {
+  modelUrl: string
+  entry: string
+}
+
 export interface Live2DEditOperationDto {
   id: string
   documentId: string
@@ -777,6 +811,10 @@ export const responseTypeNames = [
   'Live2DProjectVersionListResponse',
   'Live2DDocumentDto',
   'Live2DDocumentListResponse',
+  'ModelBuildDto',
+  'ModelBuildListResponse',
+  'ModelBuildStartResult',
+  'ModelPreviewResponse',
   'Live2DEditOperationDto',
   'Live2DEditOperationListResponse',
   'Live2DEditRunDto',

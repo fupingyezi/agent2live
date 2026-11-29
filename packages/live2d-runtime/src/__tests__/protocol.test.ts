@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { contentTypeFor, modelPathFromUrl, resolveContainedFile } from '../protocol'
+import {
+  contentTypeFor,
+  modelPathFromUrl,
+  resolveContainedFile,
+  resolveContainedFileInRoots
+} from '../protocol'
 
 function fixture(): string {
   const root = mkdtempSync(join(tmpdir(), 'agent2live-model-root-'))
@@ -75,6 +80,26 @@ describe('model protocol path containment', () => {
     const fileRoot = join(tmpdir(), `agent2live-root-file-${Date.now()}`)
     writeFileSync(fileRoot, '{}')
     expect(resolveContainedFile(fileRoot, 'Haru/Haru.model3.json')).toBeNull()
+  })
+
+  it('resolves the first trusted root containing the file', () => {
+    const primary = fixture()
+    const generated = fixture()
+    const roots = [join(primary, 'missing'), generated]
+    expect(resolveContainedFileInRoots(roots, 'Haru/Haru.model3.json')).toBe(
+      join(generated, 'Haru', 'Haru.model3.json')
+    )
+  })
+
+  it('applies traversal rules to every trusted root', () => {
+    const primary = fixture()
+    const generated = fixture()
+    const roots = [primary, generated]
+    expect(resolveContainedFileInRoots(roots, '../secret.txt')).toBeNull()
+    expect(resolveContainedFileInRoots(roots, '/etc/passwd')).toBeNull()
+    expect(resolveContainedFileInRoots(roots, 'Haru\\..\\secret.txt')).toBeNull()
+    expect(resolveContainedFileInRoots(roots, 'Haru/../Haru/Haru.model3.json')).toBeNull()
+    expect(resolveContainedFileInRoots([], 'Haru/Haru.model3.json')).toBeNull()
   })
 })
 

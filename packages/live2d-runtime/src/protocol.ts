@@ -57,6 +57,19 @@ export function modelPathFromUrl(rawUrl: string): string | null {
   return path.length > 0 ? path : null
 }
 
+/**
+ * Tries every trusted root in order. Each root applies the same containment and
+ * allowlist rules, so a path that is unsafe for one root is never resolved by a
+ * later root that happens to contain it.
+ */
+export function resolveContainedFileInRoots(roots: readonly string[], relativePath: string): string | null {
+  for (const root of roots) {
+    const file = resolveContainedFile(root, relativePath)
+    if (file !== null) return file
+  }
+  return null
+}
+
 export function resolveContainedFile(root: string, relativePath: string): string | null {
   try {
     if (!relativePath || relativePath.includes('\0') || relativePath.includes('\\')) return null

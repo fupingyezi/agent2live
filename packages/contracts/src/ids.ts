@@ -25,6 +25,7 @@ export const ID_PREFIXES = {
   live2dAuditDecision: 'l2ddec',
   live2dPsdAsset: 'psd',
   modelBuild: 'bld',
+  modelBundle: 'bnd',
   modelArtifact: 'mdl',
   job: 'job',
   jobEvent: 'jev',

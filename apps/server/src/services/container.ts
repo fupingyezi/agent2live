@@ -1,8 +1,10 @@
+import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 import {
   LIVE2D_DECOMPOSE_RUN_PROVIDER_MODES,
   LIVE2D_LAYER_DECOMPOSITION_SCHEMA,
   hashCanonical,
+  isId,
   live2dLayerDecompositionSchema,
   newId,
   targetRequirementsSchema
@@ -89,6 +91,15 @@ import { Live2DBuildService } from '../live2d/builds'
 import { Live2DDocumentService } from '../live2d/documents'
 import { Live2DEditRunService } from '../live2d/edit-runs'
 import { Live2DProjectService } from '../live2d/projects'
+import {
+  createLive2DBuildJob,
+  Live2DBuildJobService,
+  LIVE2D_MODEL_BUILD_JOB_TYPE
+} from '../live2d/rig/binder-job'
+import { createPsd2LiveBinder, type BinderAdapter } from '../live2d/rig/binder'
+import { ModelBundleStore } from '../live2d/rig/model-bundle-store'
+import { ModelPreviewService } from '../live2d/rig/preview-service'
+import { Psd2LiveWorkerManager } from '../live2d/rig/worker-manager'
 import { withEvents } from './events-buffer'
 
 export interface SeeThroughRuntimeOptions {
@@ -118,6 +129,8 @@ export interface ServiceDeps {
   sandbox?: SandboxBackend
   /** Skill 来源；测试可注入内存清单，生产读取数据目录下已安装的版本。 */
   skillStore?: SkillStore
+  /** Binder 适配器；测试注入假实现，生产按 PSD2Live 配置启动本地 worker。 */
+  binder?: BinderAdapter
 }
 
 export interface Services {
@@ -149,7 +162,9 @@ export interface Services {
   skills: DiskSkillStore
   agent: AgentRuntimeBundle
   jobs: JobEngine
+  live2dBuildJobs: Live2DBuildJobService
   live2dBuilds: Live2DBuildService
+  live2dModelPreviews: ModelPreviewService
   live2dDocuments: Live2DDocumentService
   live2dEditRuns: Live2DEditRunService
   live2dLayerImports: Live2DLayerImportService
@@ -603,7 +618,27 @@ export function createServices(deps: ServiceDeps): Services {
   void live2dReadyArt.reconcile().catch((error: unknown) => {
     console.error('live2d ready-art reconcile failed', error)
   })
-  const live2dBuilds = new Live2DBuildService({ db, clock, audit, events })
+  const modelBundles = new ModelBundleStore(deps.dataDir)
+  // 绑定构建只接受图层导入表登记的 PSD；assets 表只承载可渲染图片，不能作为构建输入。
+  const validateLive2DPsdAsset = (assetId: string): void => {
+    if (!isId('live2dPsdAsset', assetId)) {
+      throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dPsdAsset' })
+    }
+    const row = db.prepare('select id from live2d_psd_assets where id = ?').get(assetId) as
+      | { id: string }
+      | undefined
+    if (!row) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dPsdAsset' })
+  }
+  const live2dBuilds = new Live2DBuildService({
+    db,
+    clock,
+    audit,
+    events,
+    validatePsdAsset: validateLive2DPsdAsset,
+    bundles: modelBundles
+  })
+  const live2dModelPreviews = new ModelPreviewService({ db, dataDir: deps.dataDir })
+  const inProcessBinder = deps.binder ?? createPsd2LiveBinder({ workers: new Psd2LiveWorkerManager() })
   const backups = new BackupService({
     db,
     dataDir: deps.dataDir,
@@ -627,6 +662,22 @@ export function createServices(deps: ServiceDeps): Services {
     workerId: deps.workerId ?? 'sidecar',
     handlers
   })
+  // 构建任务依赖队列实例；注册发生在引擎构造之后，首次 claim 前已可见。
+  const live2dBuildJobs = new Live2DBuildJobService({
+    db,
+    clock,
+    audit,
+    events,
+    jobs,
+    idempotency,
+    builds: live2dBuilds,
+    documents: live2dDocuments,
+    psdAssets: live2dPsdAssets,
+    blobs,
+    binder: inProcessBinder,
+    workRoot: join(deps.dataDir, 'live2d-builds')
+  })
+  handlers.set(LIVE2D_MODEL_BUILD_JOB_TYPE, createLive2DBuildJob(live2dBuildJobs))
 
   return {
     blobs,
@@ -657,7 +708,9 @@ export function createServices(deps: ServiceDeps): Services {
     skills,
     agent,
     jobs,
+    live2dBuildJobs,
     live2dBuilds,
+    live2dModelPreviews,
     live2dDocuments,
     live2dEditRuns,
     live2dLayerAgent,

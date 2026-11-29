@@ -48,6 +48,42 @@ export const patchLive2DDocumentInputSchema = z
   })
   .strict()
 
+/** 构建请求只提交绑定阶段确认的 PSD 与画布映射，其余输入从冻结文档读取。 */
+export const startModelBuildInputSchema = z
+  .object({
+    bindingReadyPsdAssetId: z.string().regex(/^psd_[0-9A-HJKMNP-TV-Z]{26}$/),
+    canvasTransform: documentStateSchema
+  })
+  .strict()
+
+export type StartModelBuildInput = z.infer<typeof startModelBuildInputSchema>
+
+/** 单个体验探针以通过标记为准，其余字段作为证据原样保存。 */
+export const live2dStageProbeSchema = z
+  .object({
+    passed: z.boolean(),
+    required: z.boolean().default(false)
+  })
+  .passthrough()
+
+export const recordModelStageValidationInputSchema = z
+  .object({
+    modelLoaded: z.boolean(),
+    idlePassed: z.boolean(),
+    probes: z.record(z.string().min(1).max(64), live2dStageProbeSchema).default({})
+  })
+  .strict()
+
+export type RecordModelStageValidationInput = z.infer<typeof recordModelStageValidationInputSchema>
+
+export const markModelHandoffReadyInputSchema = z
+  .object({
+    buildId: z.string().regex(/^bld_[0-9A-HJKMNP-TV-Z]{26}$/)
+  })
+  .strict()
+
+export type MarkModelHandoffReadyInput = z.infer<typeof markModelHandoffReadyInputSchema>
+
 export interface Live2DProjectDto {
   id: string
   artProjectId: string
