@@ -4,6 +4,7 @@ import { SUITABILITY_CHECK_IDS, suitabilityCheckSchema, type Live2DDocumentDto }
 import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
 import type { Live2DDocumentService } from '../../live2d/documents'
 import type { AssetService } from '../../services/assets'
+import { MIN_IMAGE_DIMENSION } from '../../images/validate'
 
 /** 工具回调只拿到 run 标识和取消信号：证据归属由 run 承载，回调不自行读写运行表。 */
 export interface PreparationToolContext {
@@ -382,12 +383,14 @@ const PREPARATION_CROP_BANDS: Record<PreparationCropId, { start: number; end: nu
 
 /**
  * 观察结果只落可读取的局部图资产：整图先按长边降到 1024 并统一为 PNG，
- * 再按请求顺序裁出固定区域；资产归属由 run 标识记录，回调本身不持有运行状态。
+ * 再按请求顺序裁出固定区域。所有尺寸在首次落库前算好，低于资产下限的
+ * 裁剪补透明边，既保证入库通过，也不会在中途失败后留下半套资产。
  */
 export function createPreparationObserveCallback(input: {
   assets: Pick<AssetService, 'openContent' | 'ingestGenerated'>
 }): ObserveCallback {
   return async (value, context) => {
+    if (context.signal.aborted) throw new Error('aborted')
     const { bytes } = input.assets.openContent(value.subjectAssetId)
     const normalized = await sharp(bytes, { failOn: 'error' })
       .rotate()
@@ -404,16 +407,39 @@ export function createPreparationObserveCallback(input: {
         : normalized
     const width = prepared.info.width
     const height = prepared.info.height
-    const crops: VisionObserveResult['crops'] = []
-    for (const cropId of value.cropIds) {
+    const plans = value.cropIds.map((cropId) => {
       const band = PREPARATION_CROP_BANDS[cropId]
       const top = Math.min(height - 1, Math.round(height * band.start))
       const bottom = Math.max(top + 1, Math.round(height * band.end))
       const cropHeight = Math.min(height - top, bottom - top)
-      const cropBytes = await sharp(prepared.data)
-        .extract({ left: 0, top, width, height: cropHeight })
+      return {
+        cropId,
+        top,
+        cropHeight,
+        outputWidth: Math.max(width, MIN_IMAGE_DIMENSION),
+        outputHeight: Math.max(cropHeight, MIN_IMAGE_DIMENSION)
+      }
+    })
+    const crops: VisionObserveResult['crops'] = []
+    for (const plan of plans) {
+      if (context.signal.aborted) throw new Error('aborted')
+      const extracted = await sharp(prepared.data)
+        .extract({ left: 0, top: plan.top, width, height: plan.cropHeight })
         .png()
         .toBuffer()
+      const cropBytes =
+        plan.outputWidth === width && plan.outputHeight === plan.cropHeight
+          ? extracted
+          : await sharp(extracted)
+              .extend({
+                top: 0,
+                bottom: plan.outputHeight - plan.cropHeight,
+                left: 0,
+                right: plan.outputWidth - width,
+                background: { r: 0, g: 0, b: 0, alpha: 0 }
+              })
+              .png()
+              .toBuffer()
       const ingested = await input.assets.ingestGenerated({
         bytes: cropBytes,
         mimeType: 'image/png',
@@ -421,10 +447,10 @@ export function createPreparationObserveCallback(input: {
         modelRef: 'crop'
       })
       crops.push({
-        cropId,
+        cropId: plan.cropId,
         assetId: ingested.asset.id,
-        width: ingested.asset.width ?? width,
-        height: ingested.asset.height ?? cropHeight,
+        width: ingested.asset.width ?? plan.outputWidth,
+        height: ingested.asset.height ?? plan.outputHeight,
         mediaType: 'image/png'
       })
     }

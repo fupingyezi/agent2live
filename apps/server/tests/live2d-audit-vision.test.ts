@@ -132,9 +132,20 @@ describe('parseVisionProposal', () => {
     }
   })
 
-  it('keeps the audit proposal schema distinct from the definition id', () => {
-    expect(LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA).toBe('live2d-preparation-audit/1')
-    expect(LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA).not.toBe(LIVE2D_PREPARATION_AUDIT_MODEL_ID)
+  it('rejects duplicate check ids instead of keeping the first result', () => {
+    const duplicate = {
+      ...observation(),
+      checks: [
+        { id: 'pose.occlusion', status: 'pass', message: '第一次观察', confidence: 0.8 },
+        { id: 'pose.occlusion', status: 'blocker', message: '第二次观察', confidence: 0.9 }
+      ]
+    }
+    const error = appErrorOf(() =>
+      parseVisionProposal({ output: proposalOutput(duplicate), agentRunId: RUN_ID })
+    )
+    expect(error.code).toBe('LIVE2D_AUDIT_INVALID_OUTPUT')
+    expect(error.details).toMatchObject({ agentRunId: RUN_ID })
+    expect(String(error.details.reason)).toContain('duplicate')
   })
 })
 

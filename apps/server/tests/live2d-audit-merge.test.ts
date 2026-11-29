@@ -15,7 +15,15 @@ import {
 } from '../src/agent/tools/live2d-preparation'
 import { VISION_BLOCKER_CONFIDENCE, mergeAudit } from '../src/live2d/preparation/merge'
 import { createTestApp, type TestApp } from './helpers/app'
-import { transparentSingle } from './helpers/live2d-preparation-fixtures'
+import {
+  largeWide,
+  orientationJpeg,
+  transparentSingle,
+  wideShort,
+  type Live2DPreparationFixture
+} from './helpers/live2d-preparation-fixtures'
+
+const OBSERVE_RUN_ID = 'arun_observe_fixture'
 
 const TARGET: TargetRequirements = {
   schemaVersion: 'live2d-target-requirements/1',
@@ -98,19 +106,24 @@ describe('mergeAudit evidence rules', () => {
     expect(check.message).toContain('冲突')
   })
 
-  it('turns a script blocker plus a vision warning into a user decision', () => {
+  it('keeps a script blocker when vision only warns', () => {
     const report = merge(
       { 'canvas.bounds': 'blocker' },
       visionAudit([{ id: 'canvas.bounds', status: 'warning' }])
     )
-    expect(checkOf(report, 'canvas.bounds').status).toBe('needs_user')
+    expect(checkOf(report, 'canvas.bounds').status).toBe('blocker')
   })
 
-  it('keeps a script blocker when vision cannot decide or also blocks', () => {
+  it('keeps a script blocker when vision cannot decide, also blocks, or blocks with low confidence', () => {
     for (const status of ['needs_user', 'blocker'] as const) {
       const report = merge({ 'canvas.bounds': 'blocker' }, visionAudit([{ id: 'canvas.bounds', status }]))
       expect(checkOf(report, 'canvas.bounds').status).toBe('blocker')
     }
+    const lowConfidence = merge(
+      { 'canvas.bounds': 'blocker' },
+      visionAudit([{ id: 'canvas.bounds', status: 'blocker', confidence: 0.3 }])
+    )
+    expect(checkOf(lowConfidence, 'canvas.bounds').status).toBe('blocker')
   })
 
   it('downgrades a low-confidence vision blocker to a warning that names the confidence', () => {
@@ -155,6 +168,14 @@ describe('mergeAudit evidence rules', () => {
       expect(checkOf(report, id).status).toBe('needs_user')
     }
     expect(checkOf(report, 'canvas.bounds').status).toBe('pass')
+  })
+
+  it('never lets a semantic script blocker bypass missing vision', () => {
+    const disabled = merge({ 'pose.occlusion': 'blocker' }, null)
+    expect(checkOf(disabled, 'pose.occlusion').status).toBe('needs_user')
+
+    const omitted = merge({ 'pose.occlusion': 'blocker' }, visionAudit([]))
+    expect(checkOf(omitted, 'pose.occlusion').status).toBe('needs_user')
   })
 
   it('keeps a script warning when vision passes the same check', () => {
@@ -235,29 +256,43 @@ describe('createPreparationObserveCallback', () => {
     ctx = null
   })
 
-  async function observeFixture(cropIds: Array<'head' | 'hands' | 'feet'>) {
-    ctx = await createTestApp()
-    const uploaded = await ctx.services.assets.ingestUpload({
-      bytes: transparentSingle.bytes,
-      declaredMime: 'image/png',
-      originalName: 'subject.png',
+  async function uploadFixture(
+    app: TestApp,
+    input: { fixture?: Live2DPreparationFixture; declaredMime?: string } = {}
+  ) {
+    const fixture = input.fixture ?? transparentSingle
+    return app.services.assets.ingestUpload({
+      bytes: fixture.bytes,
+      declaredMime: input.declaredMime ?? 'image/png',
+      originalName: 'subject',
       requestId: 'req_observe_fixture',
       traceId: 'trace_observe_fixture'
     })
-    const observe = createPreparationObserveCallback({ assets: ctx.services.assets })
+  }
+
+  async function observeFixture(input: {
+    cropIds: Array<'head' | 'hands' | 'feet'>
+    fixture?: Live2DPreparationFixture
+    declaredMime?: string
+  }) {
+    const app = await createTestApp()
+    ctx = app
+    const uploaded = await uploadFixture(app, input)
+    const observe = createPreparationObserveCallback({ assets: app.services.assets })
     const result = await observe(
-      {
-        projectVersionId: 'l2dpv_fixture',
-        subjectAssetId: uploaded.asset.id,
-        cropIds
-      },
-      { runId: 'arun_observe_fixture', signal: new AbortController().signal }
+      { projectVersionId: 'l2dpv_fixture', subjectAssetId: uploaded.asset.id, cropIds: input.cropIds },
+      { runId: OBSERVE_RUN_ID, signal: new AbortController().signal }
     )
-    return { result, app: ctx }
+    return { result, app }
+  }
+
+  function assetCount(app: TestApp): number {
+    const row = app.db.prepare('select count(*) as count from assets').get() as { count: number }
+    return row.count
   }
 
   it('returns head, hands and feet crops in requested order as distinct PNG assets', async () => {
-    const { result, app } = await observeFixture(['head', 'hands', 'feet'])
+    const { result, app } = await observeFixture({ cropIds: ['head', 'hands', 'feet'] })
 
     expect(result.schemaVersion).toBe('live2d-vision-observe/1')
     expect(result.crops.map((crop) => crop.cropId)).toEqual(['head', 'hands', 'feet'])
@@ -277,9 +312,123 @@ describe('createPreparationObserveCallback', () => {
   })
 
   it('preserves the requested subset order', async () => {
-    const { result } = await observeFixture(['feet', 'head'])
+    const { result } = await observeFixture({ cropIds: ['feet', 'head'] })
     expect(result.crops.map((crop) => crop.cropId)).toEqual(['feet', 'head'])
     expect(result.crops.map((crop) => crop.height)).toEqual([307, 358])
+  })
+
+  it('pads bands below the asset minimum before ingesting anything', async () => {
+    const { result, app } = await observeFixture({
+      fixture: wideShort,
+      cropIds: ['head', 'hands', 'feet']
+    })
+    expect(result.crops.map((crop) => `${crop.width}x${crop.height}`)).toEqual([
+      '1024x70',
+      '1024x70',
+      '1024x64'
+    ])
+    expect(new Set(result.crops.map((crop) => crop.assetId)).size).toBe(3)
+    for (const crop of result.crops) {
+      const asset = app.services.assets.getAsset(crop.assetId)
+      expect(asset.width).toBe(crop.width)
+      expect(asset.height).toBe(crop.height)
+    }
+  })
+
+  it('downscales oversized inputs while preserving their aspect ratio', async () => {
+    const { result } = await observeFixture({
+      fixture: largeWide,
+      cropIds: ['head', 'hands', 'feet']
+    })
+    expect(result.crops.map((crop) => `${crop.width}x${crop.height}`)).toEqual([
+      '1024x179',
+      '1024x179',
+      '1024x154'
+    ])
+  })
+
+  it('records the observing run and crop model as asset provenance', async () => {
+    const { result, app } = await observeFixture({ cropIds: ['head'] })
+    const crop = result.crops[0]
+    if (!crop) throw new Error('missing head crop')
+    const row = app.db
+      .prepare(
+        `select source_kind as sourceKind, source_ref as sourceRef, model_ref as modelRef
+         from asset_provenance where asset_id = ? order by rowid desc limit 1`
+      )
+      .get(crop.assetId)
+    expect(row).toEqual({
+      sourceKind: 'ai_generated',
+      sourceRef: `live2d-observe:${OBSERVE_RUN_ID}`,
+      modelRef: 'crop'
+    })
+  })
+
+  it('reads an opaque JPEG through auto-orientation and emits PNG crops', async () => {
+    const { result, app } = await observeFixture({
+      fixture: orientationJpeg,
+      declaredMime: 'image/jpeg',
+      cropIds: ['head', 'feet']
+    })
+    expect(result.crops.map((crop) => `${crop.width}x${crop.height}`)).toEqual(['300x140', '300x120'])
+    for (const crop of result.crops) {
+      expect(crop.mediaType).toBe('image/png')
+      expect(app.services.assets.getAsset(crop.assetId).mediaType).toBe('image/png')
+    }
+  })
+
+  it('stops before reading or ingesting when the signal is already aborted', async () => {
+    const app = await createTestApp()
+    ctx = app
+    const uploaded = await uploadFixture(app)
+    const before = assetCount(app)
+    const observe = createPreparationObserveCallback({ assets: app.services.assets })
+    const controller = new AbortController()
+    controller.abort()
+    await expect(
+      observe(
+        {
+          projectVersionId: 'l2dpv_fixture',
+          subjectAssetId: uploaded.asset.id,
+          cropIds: ['head']
+        },
+        { runId: OBSERVE_RUN_ID, signal: controller.signal }
+      )
+    ).rejects.toThrow(/aborted/)
+    expect(assetCount(app)).toBe(before)
+  })
+
+  it('stops before ingesting the next crop once aborted inside the loop', async () => {
+    const app = await createTestApp()
+    ctx = app
+    const uploaded = await uploadFixture(app)
+    const before = assetCount(app)
+    const controller = new AbortController()
+    let ingests = 0
+    const assets = app.services.assets
+    const observe = createPreparationObserveCallback({
+      assets: {
+        openContent: (assetId: string) => assets.openContent(assetId),
+        ingestGenerated: async (input) => {
+          const ingested = await assets.ingestGenerated(input)
+          ingests += 1
+          controller.abort()
+          return ingested
+        }
+      }
+    })
+    await expect(
+      observe(
+        {
+          projectVersionId: 'l2dpv_fixture',
+          subjectAssetId: uploaded.asset.id,
+          cropIds: ['head', 'hands']
+        },
+        { runId: OBSERVE_RUN_ID, signal: controller.signal }
+      )
+    ).rejects.toThrow(/aborted/)
+    expect(ingests).toBe(1)
+    expect(assetCount(app)).toBe(before + 1)
   })
 
   it('rejects unknown, duplicate, empty and oversized crop lists', () => {

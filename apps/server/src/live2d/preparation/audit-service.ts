@@ -495,9 +495,16 @@ export class Live2DPreparationService {
         }
         if (isTerminalRunStatus(run.status)) {
           await this.settle(row, run, this.internalIds())
-        } else if (row.status === 'queued') {
-          this.markRunning(row.id)
+          continue
         }
+        // 运行可能由上一进程留下且在扫描后才收敛；恢复轮询直到终态，审计行不会悬空。
+        if (row.status === 'queued') this.markRunning(row.id)
+        void this.finalize(row.id).catch((error: unknown) => {
+          console.error('live2d audit reconcile finalize failed', {
+            auditId: row.id,
+            code: failureCode(error)
+          })
+        })
       } catch (error) {
         console.error('live2d audit reconcile failed', { auditId: row.id, code: failureCode(error) })
       }

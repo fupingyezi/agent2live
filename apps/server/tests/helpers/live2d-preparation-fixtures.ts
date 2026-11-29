@@ -127,3 +127,19 @@ export const largeCanvas: Live2DPreparationFixture = await render(
   { color: '#ffffff' },
   '<circle cx="512" cy="768" r="200" fill="#f0f0f0"/>'
 )
+
+/** 宽而矮的画布：脚部裁剪带低于资产下限，需要补透明边后才能入库。 */
+export const wideShort: Live2DPreparationFixture = await render(
+  1024,
+  200,
+  'transparent',
+  '<circle cx="512" cy="100" r="70" fill="#2f6fdb"/>'
+)
+
+/** 长边超过观察上限的横向画布，用于验证等比降采样与长宽比例保持。 */
+export const largeWide: Live2DPreparationFixture = await render(
+  2048,
+  1024,
+  'transparent',
+  '<circle cx="1024" cy="512" r="400" fill="#2f6fdb"/>'
+)

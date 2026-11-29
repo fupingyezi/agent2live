@@ -19,7 +19,7 @@ import {
 } from '../../agent/definitions/live2d-preparation'
 import { AppError } from '../../errors'
 
-/** 置信度不足的结构性视觉阻塞只能作为警告，用户仍可据此决定是否继续。 */
+/** 置信度不足的非结构性视觉阻塞只能作为警告，用户仍可据此决定是否继续。 */
 export const VISION_BLOCKER_CONFIDENCE = 0.75
 
 const MAX_MESSAGE_LENGTH = 500
@@ -119,6 +119,13 @@ export function parseVisionProposal(input: { output: unknown; agentRunId: string
   if (!parsed.success) {
     throw invalidOutput(input.agentRunId, issueReason(parsed.error))
   }
+  const seen = new Set<SuitabilityCheckId>()
+  for (const check of parsed.data.checks) {
+    if (seen.has(check.id)) {
+      throw invalidOutput(input.agentRunId, `duplicate vision check id ${check.id}`)
+    }
+    seen.add(check.id)
+  }
   return parsed.data
 }
 
@@ -157,7 +164,6 @@ function withoutVision(
   visionEnabled: boolean
 ): SuitabilityCheck {
   if (PIXEL_CHECKS.has(id) || !SEMANTIC_CHECKS.has(id)) return script
-  if (script.status === 'blocker') return script
   return needsUserCheck(
     id,
     visionEnabled ? `视觉检测未返回 ${id} 的结果，无法确认该项检查。` : `视觉检测未启用，无法确认 ${id}。`
@@ -186,7 +192,7 @@ function visionStatusOf(
 
 /**
  * 两路证据按严重度合并：视觉结论更强时取代脚本，脚本结论同等或更强时保留；
- * 脚本阻塞与视觉通过/警告互相矛盾，交还用户决定而不是静默采信任一方。
+ * 只有脚本阻塞与视觉通过构成直接矛盾，交还用户决定而不是静默采信任一方。
  */
 function mergeCheck(
   id: SuitabilityCheckId,
@@ -196,7 +202,7 @@ function mergeCheck(
 ): SuitabilityCheck {
   if (vision === undefined) return withoutVision(id, script, visionEnabled)
   const merged = visionStatusOf(id, vision)
-  if (script.status === 'blocker' && (merged.status === 'pass' || merged.status === 'warning')) {
+  if (script.status === 'blocker' && merged.status === 'pass') {
     return needsUserCheck(
       id,
       `脚本检查判定为阻塞，视觉检测为${STATUS_LABEL[merged.status]}，冲突需要用户确认。脚本：${script.message}；视觉：${vision.message}`
