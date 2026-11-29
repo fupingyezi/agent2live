@@ -14,6 +14,7 @@ import {
   startModelBuildInputSchema,
   startLive2DAuditInputSchema,
   startLive2DLayerAgentRunInputSchema,
+  startLive2DRigAgentRunInputSchema,
   startLive2DSeeThroughRunInputSchema
 } from '@agent2live/contracts'
 import { id, json, params, type OperationSpec } from './types'
@@ -407,6 +408,31 @@ export const live2dOperations: OperationSpec[] = [
     tag: 'Live2D',
     summary: '列出图层助手候选',
     description: '只返回图层助手优化运行产生的候选，按创建时间倒序；导入与分解候选由版本端点提供。',
+    params: params({ id: id('l2ddoc') }),
+    responses: { 200: json('Live2DEditRunListResponse') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-documents/:id/rig-agent-runs',
+    operationId: 'live2d.rig.agent.start',
+    tag: 'Live2D',
+    summary: '启动绑定助手运行',
+    description:
+      '校验绑定文档 rowVersion 与目标部件后只创建共享 Agent 编排运行并立即返回 202；候选在收尾阶段校验类型化操作、图层引用与隔离预览后写入编辑运行，接受前不改写绑定文档。',
+    params: params({ id: id('l2ddoc') }),
+    request: { kind: 'json', schema: startLive2DRigAgentRunInputSchema },
+    headers: ['idempotency-key'],
+    responses: { 202: json('Live2DRigAgentRunStartResult') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d-documents/:id/rig-agent-runs',
+    operationId: 'live2d.rig.agent.candidates.list',
+    tag: 'Live2D',
+    summary: '列出绑定助手候选',
+    description: '只返回绑定助手优化运行产生的候选，按创建时间倒序。',
     params: params({ id: id('l2ddoc') }),
     responses: { 200: json('Live2DEditRunListResponse') }
   },

@@ -11,6 +11,7 @@ import { FakeClock } from '../../src/services/clock'
 import { createServices, type Services } from '../../src/services/container'
 import type { PsdParse } from '../../src/live2d/layers/psd-assets'
 import type { BinderAdapter } from '../../src/live2d/rig/binder'
+import type { RigPreviewAdapter } from '../../src/live2d/rig/rig-agent-tools'
 import type { SeeThroughRuntimeOptions } from '../../src/services/container'
 import { StaticSecretResolver, type SecretResolver } from '../../src/services/secret-resolver'
 import { testJobHandlers } from './jobs'
@@ -43,6 +44,7 @@ export async function createTestApp(
     sandbox?: SandboxBackend
     skillStore?: SkillStore
     binder?: BinderAdapter
+    rigPreview?: RigPreviewAdapter
   } = {}
 ): Promise<
   TestDatabase & {
@@ -72,7 +74,8 @@ export async function createTestApp(
       ...(options.seeThrough === undefined ? {} : { seeThrough: options.seeThrough }),
       ...(options.sandbox === undefined ? {} : { sandbox: options.sandbox }),
       ...(options.skillStore === undefined ? {} : { skillStore: options.skillStore }),
-      ...(options.binder === undefined ? {} : { binder: options.binder })
+      ...(options.binder === undefined ? {} : { binder: options.binder }),
+      ...(options.rigPreview === undefined ? {} : { rigPreview: options.rigPreview })
     }),
     ...options.services
   }

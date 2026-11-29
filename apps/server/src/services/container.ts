@@ -62,6 +62,10 @@ import {
   type ImportPsdCallback
 } from '../agent/tools/live2d-layers'
 import { createLive2DHostDomain } from '../live2d/agent-domain'
+import { createRigAgentToolHandles } from '../agent/tools/live2d-rig'
+import { RigAgentAdapter } from '../live2d/rig/rig-agent-adapter'
+import { RigAgentService } from '../live2d/rig/rig-agent-service'
+import { createPsd2LiveRigPreview, type RigPreviewAdapter } from '../live2d/rig/rig-agent-tools'
 import { LayerAgentAdapter } from '../live2d/layers/layer-agent-adapter'
 import { LayerAgentService } from '../live2d/layers/layer-agent-service'
 import {
@@ -131,6 +135,8 @@ export interface ServiceDeps {
   skillStore?: SkillStore
   /** Binder 适配器；测试注入假实现，生产按 PSD2Live 配置启动本地 worker。 */
   binder?: BinderAdapter
+  /** 绑定预览适配器；测试注入假实现，生产使用隔离 PSD2Live 工程。 */
+  rigPreview?: RigPreviewAdapter
 }
 
 export interface Services {
@@ -169,6 +175,8 @@ export interface Services {
   live2dEditRuns: Live2DEditRunService
   live2dLayerImports: Live2DLayerImportService
   live2dLayerAgent: LayerAgentService
+  live2dRigAgent: RigAgentService
+  live2dRigPreview: RigPreviewAdapter
   live2dPreparation: Live2DPreparationService
   live2dPreparationPlanner: PreparationPlannerService
   live2dReadyArt: ReadyArtService
@@ -428,9 +436,25 @@ export function createServices(deps: ServiceDeps): Services {
     previews: live2dLayerPreviews,
     generateAsset: generateLayerAsset
   })
+  // 绑定预览在隔离 PSD2Live 工程内完成；生产与构建共用同一 worker 管理器。
+  const psd2LiveWorkers = new Psd2LiveWorkerManager()
+  const live2dRigPreview =
+    deps.rigPreview ??
+    createPsd2LiveRigPreview({
+      documents: live2dDocuments,
+      psdAssets: live2dPsdAssets,
+      blobs,
+      assets,
+      workers: psd2LiveWorkers,
+      workRoot: join(deps.dataDir, 'live2d-rig-previews')
+    })
+  const live2dRigAgentTools = createRigAgentToolHandles({
+    documents: live2dDocuments,
+    previews: live2dRigPreview
+  })
   const live2dDomain = createLive2DHostDomain({
     documents: live2dDocuments,
-    tools: [...live2dPreparationTools, ...live2dLayerTools, ...live2dLayerAgentTools]
+    tools: [...live2dPreparationTools, ...live2dLayerTools, ...live2dLayerAgentTools, ...live2dRigAgentTools]
   })
   const agent = createAgentRuntime({
     db,
@@ -545,6 +569,24 @@ export function createServices(deps: ServiceDeps): Services {
   void live2dLayerAgent.reconcile().catch((error: unknown) => {
     console.error('live2d layer agent reconcile failed', error)
   })
+  // 绑定助手候选与图层助手共用编辑运行表；收尾只在用户接受后写入绑定文档。
+  const live2dRigAgentAdapter = new RigAgentAdapter({
+    documents: live2dDocuments,
+    editRuns: live2dEditRuns,
+    previews: live2dRigPreview
+  })
+  const live2dRigAgent = new RigAgentService({
+    db,
+    documents: live2dDocuments,
+    projects: live2dProjects,
+    editRuns: live2dEditRuns,
+    connections: providerConnections,
+    agent: agent.harness,
+    adapter: live2dRigAgentAdapter
+  })
+  void live2dRigAgent.reconcile().catch((error: unknown) => {
+    console.error('live2d rig agent reconcile failed', error)
+  })
   // PSD 导入运行同样经共享 Harness 执行；候选收尾与崩溃对账在宿主侧完成。
   const live2dLayerImports = new Live2DLayerImportService({
     db,
@@ -638,7 +680,7 @@ export function createServices(deps: ServiceDeps): Services {
     bundles: modelBundles
   })
   const live2dModelPreviews = new ModelPreviewService({ db, dataDir: deps.dataDir })
-  const inProcessBinder = deps.binder ?? createPsd2LiveBinder({ workers: new Psd2LiveWorkerManager() })
+  const inProcessBinder = deps.binder ?? createPsd2LiveBinder({ workers: psd2LiveWorkers })
   const backups = new BackupService({
     db,
     dataDir: deps.dataDir,
@@ -714,6 +756,8 @@ export function createServices(deps: ServiceDeps): Services {
     live2dDocuments,
     live2dEditRuns,
     live2dLayerAgent,
+    live2dRigAgent,
+    live2dRigPreview,
     live2dLayerImports,
     live2dPreparation,
     live2dPreparationPlanner,

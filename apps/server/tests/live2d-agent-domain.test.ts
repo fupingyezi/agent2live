@@ -10,6 +10,12 @@ import {
   LIVE2D_PREPARATION_PLAN_ID,
   LIVE2D_PREPARATION_READY_ART_ID
 } from '../src/agent/definitions/live2d-preparation'
+import {
+  LIVE2D_RIG_ANALYZE_ID,
+  LIVE2D_RIG_EDIT_ID,
+  LIVE2D_RIG_OPTIMIZE_ID,
+  LIVE2D_RIG_VERIFY_ID
+} from '../src/agent/definitions/live2d-rig'
 import { createLive2DHostDomain, LIVE2D_DOCUMENT_AGENT_SCOPE } from '../src/live2d/agent-domain'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
@@ -80,7 +86,11 @@ describe('live2d agent domain', () => {
         'live2d.layers.optimize',
         'live2d.layers.analyze',
         'live2d.layers.script',
-        'live2d.layers.verify'
+        'live2d.layers.verify',
+        LIVE2D_RIG_OPTIMIZE_ID,
+        LIVE2D_RIG_ANALYZE_ID,
+        LIVE2D_RIG_EDIT_ID,
+        LIVE2D_RIG_VERIFY_ID
       ])
       expect(domain.tools).toEqual([])
 

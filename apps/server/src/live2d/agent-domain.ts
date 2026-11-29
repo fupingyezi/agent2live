@@ -1,14 +1,18 @@
 import {
   LIVE2D_DOCUMENT_KINDS,
   live2dLayerDocumentStateSchema,
+  live2dRigDocumentStateSchema,
   layerOperationsSchema,
+  rigOperationsSchema,
   type LayerOperation,
   type Live2DDocumentDto,
-  type Live2DDocumentKind
+  type Live2DDocumentKind,
+  type RigOperation
 } from '@agent2live/contracts'
 import type { AgentDefinition, ToolHandle } from '@agent2live/agent-runtime'
 import { live2dLayerDefinitions } from '../agent/definitions/live2d-layers'
 import { live2dPreparationDefinitions } from '../agent/definitions/live2d-preparation'
+import { live2dRigDefinitions } from '../agent/definitions/live2d-rig'
 import { AppError } from '../errors'
 import type { Live2DDocumentService } from './documents'
 
@@ -57,10 +61,13 @@ interface Live2DDocumentSnapshot {
   intent: string | null
   selectionMaskAssetId: string | null
   targetLayerIds: string[]
+  /** 绑定助手运行冻结的目标部件；其他运行为空。 */
+  targetPartIds: string[]
   baseRowVersion: number | null
   baseContentHash: string | null
   /** 协调者交给验证子的待审操作；只来自运行上下文，不读取存储文档。 */
   pendingOperations: LayerOperation[] | null
+  pendingRigOperations: RigOperation[] | null
   documents: Record<Live2DDocumentKind, Live2DDocumentDto>
 }
 
@@ -114,6 +121,19 @@ function optionalTargetLayerIds(context: Record<string, unknown>): string[] {
   return value as string[]
 }
 
+function optionalTargetPartIds(context: Record<string, unknown>): string[] {
+  const value = context.targetPartIds
+  if (value === undefined) return []
+  if (
+    !Array.isArray(value) ||
+    value.length > 256 ||
+    value.some((entry) => typeof entry !== 'string' || entry.length === 0)
+  ) {
+    throw invalidSnapshot('live2d snapshot context targetPartIds must be a string array')
+  }
+  return value as string[]
+}
+
 function optionalRowVersion(context: Record<string, unknown>): number | null {
   const value = context.baseRowVersion
   if (value === undefined) return null
@@ -142,6 +162,16 @@ function optionalPendingOperations(context: Record<string, unknown>): LayerOpera
   return parsed.data
 }
 
+function optionalPendingRigOperations(context: Record<string, unknown>): RigOperation[] | null {
+  const value = context.operations
+  if (value === undefined) return null
+  const parsed = rigOperationsSchema.safeParse(value)
+  if (!parsed.success) {
+    throw invalidSnapshot('live2d snapshot context operations must be valid rig operations')
+  }
+  return parsed.data
+}
+
 /**
  * Live2D 文档领域：scope 是单个文档，快照固定同一版本的准备、图层与绑定三份文档。
  * 上下文声明的文档、种类与版本必须与数据库当前行一致，基底 hash 只由服务端读取。
@@ -162,7 +192,7 @@ export function createLive2DHostDomain(input: {
 
   return {
     scopeKind: LIVE2D_DOCUMENT_AGENT_SCOPE,
-    definitions: [...live2dPreparationDefinitions, ...live2dLayerDefinitions],
+    definitions: [...live2dPreparationDefinitions, ...live2dLayerDefinitions, ...live2dRigDefinitions],
     tools: input.tools ?? [],
     async resolveSnapshot(scopeId, context) {
       const documentId = requireContextString(context, 'documentId')
@@ -182,9 +212,11 @@ export function createLive2DHostDomain(input: {
       const intent = nullableContextString(context, 'intent')
       const selectionMaskAssetId = nullableContextString(context, 'selectionMaskAssetId')
       const targetLayerIds = optionalTargetLayerIds(context)
+      const targetPartIds = optionalTargetPartIds(context)
       const baseRowVersion = optionalRowVersion(context)
       const baseContentHash = optionalContentHash(context)
-      const pendingOperations = optionalPendingOperations(context)
+      const pendingOperations = documentKind === 'rig' ? null : optionalPendingOperations(context)
+      const pendingRigOperations = documentKind === 'rig' ? optionalPendingRigOperations(context) : null
       const current = documents.get(scopeId)
       if (current.kind !== documentKind) {
         throw invalidSnapshot(
@@ -223,6 +255,21 @@ export function createLive2DHostDomain(input: {
           throw invalidSnapshot(`live2d layer agent target is not in the document: ${foreign.join(', ')}`)
         }
       }
+      // 绑定助手的目标部件同样只来自冻结绑定文档，跨版本或陈旧部件 id 在发起运行前拒绝。
+      if (targetPartIds.length > 0) {
+        if (documentKind !== 'rig') {
+          throw invalidSnapshot('live2d rig agent context requires a rig document')
+        }
+        const rigState = live2dRigDocumentStateSchema.safeParse(rig.state)
+        if (!rigState.success) {
+          throw invalidSnapshot('live2d rig agent context requires a valid rig state')
+        }
+        const known = new Set(rigState.data.parts.map((part) => part.id))
+        const foreign = targetPartIds.filter((partId) => !known.has(partId))
+        if (foreign.length > 0) {
+          throw invalidSnapshot(`live2d rig agent target is not in the document: ${foreign.join(', ')}`)
+        }
+      }
       const snapshot: Live2DDocumentSnapshot = {
         schemaVersion: SNAPSHOT_SCHEMA_VERSION,
         projectVersionId,
@@ -237,9 +284,11 @@ export function createLive2DHostDomain(input: {
         intent,
         selectionMaskAssetId,
         targetLayerIds,
+        targetPartIds,
         baseRowVersion,
         baseContentHash,
         pendingOperations,
+        pendingRigOperations,
         documents: { preparation, layers, rig }
       }
       return {

@@ -487,6 +487,10 @@ export interface Live2DLayerAgentRunStartResult {
   agentRunId: string
 }
 
+export interface Live2DRigAgentRunStartResult {
+  agentRunId: string
+}
+
 export interface GenerationCandidateDto {
   id: string
   generationId: string
@@ -833,6 +837,7 @@ export const responseTypeNames = [
   'Live2DLayerRunSummaryDto',
   'Live2DLayerRunListResponse',
   'Live2DLayerAgentRunStartResult',
+  'Live2DRigAgentRunStartResult',
   'JobDto',
   'JobEventDto',
   'JobEventListResponse',
