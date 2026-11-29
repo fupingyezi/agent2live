@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { convertMcpInputSchema } from './json-schema'
+import { convertMcpInputSchema, MAX_SCHEMA_BYTES } from './json-schema'
 
 function convert(schema: unknown) {
   const converted = convertMcpInputSchema(schema)
@@ -181,5 +181,14 @@ describe('convertMcpInputSchema', () => {
     }
 
     expect(convertMcpInputSchema(schema)).toMatchObject({ ok: false, reason: 'depth_exceeded' })
+  })
+
+  it('rejects a schema whose serialized form exceeds the byte limit', () => {
+    const schema = {
+      type: 'object',
+      properties: { query: { type: 'string', description: 'x'.repeat(MAX_SCHEMA_BYTES) } }
+    }
+
+    expect(convertMcpInputSchema(schema)).toMatchObject({ ok: false, reason: 'schema_too_large' })
   })
 })

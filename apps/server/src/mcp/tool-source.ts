@@ -1,17 +1,19 @@
 import type Database from 'better-sqlite3'
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
-import { hashCanonical, MCP_TOOL_NAME, mcpSourceIdSchema } from '@agent2live/contracts'
+import { hashCanonical, MCP_TOOL_NAME, mcpSourceIdSchema, type ToolSourceDto } from '@agent2live/contracts'
 import { AppError } from '../errors'
 import { AuditService, type AuditInput } from '../services/audit'
 import type { Clock } from '../services/clock'
 import type { SecretResolver } from '../services/secret-resolver'
-import type {
-  McpCallOptions,
-  McpClient,
-  McpClientFactory,
-  McpSourceConfig,
-  McpToolCallResult,
-  McpToolDescriptor
+import {
+  discoveryLimitOf,
+  McpDiscoveryLimitError,
+  type McpCallOptions,
+  type McpClient,
+  type McpClientFactory,
+  type McpSourceConfig,
+  type McpToolCallResult,
+  type McpToolDescriptor
 } from './client'
 
 export type ToolRisk = 'read' | 'network' | 'local_write' | 'high_risk'
@@ -76,14 +78,8 @@ export interface ToolDefinitionRecord {
   updatedAt: number
 }
 
-/** 对外暴露的来源摘要；启动参数与 env 引用不离开服务。 */
-export interface ToolSourceRecord {
-  id: string
-  kind: 'mcp-stdio'
-  status: ToolSourceStatus
-  createdAt: number
-  updatedAt: number
-}
+/** 对外暴露的来源摘要直接复用公开 DTO；启动参数与 env 引用不离开服务。 */
+export type ToolSourceRecord = ToolSourceDto
 
 /** 单源同步结果；健康失败作为结果返回，调用方仍能继续处理其他来源。 */
 export interface ToolSourceSyncResult {
@@ -104,7 +100,7 @@ export interface ApproveOptions {
 }
 
 export interface ToolSourceService {
-  /** 同一来源的并发同步合并为一次，避免重复发现交错覆盖状态。 */
+  /** 相同来源且相同启动配置的并发同步合并为一次，避免重复发现交错覆盖状态。 */
   sync(source: McpSourceConfig): Promise<ToolSourceSyncResult>
   /** 并发同步多个来源；单个来源失败只反映在对应结果里。 */
   syncAll(sources: readonly McpSourceConfig[]): Promise<ToolSourceSyncResult[]>
@@ -155,6 +151,10 @@ interface SourceRow {
   status: string
   created_at: number
   updated_at: number
+}
+
+interface SourceListRow extends SourceRow {
+  tool_count: number
 }
 
 interface DefinitionRow {
@@ -262,6 +262,11 @@ function configKeyOf(source: McpSourceConfig): string {
     args: source.args,
     env: source.env
   })
+}
+
+/** 合并键同时包含来源 id 与完整启动配置：同 id 不同配置的同步不能被丢弃。 */
+function syncKeyOf(source: McpSourceConfig): string {
+  return `${source.id} ${configKeyOf(source)}`
 }
 
 function isRequestTimeoutError(error: unknown): boolean {
@@ -511,10 +516,13 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
           unchanged += 1
           continue
         }
+        // 禁用是运营态：schema 变化只更新 hash 并撤销批准，不能把已禁用的工具重新变成待批准。
         const updated = db
           .prepare(
             `update tool_definitions
-             set schema_hash = ?, approved_schema_hash = null, status = 'pending_reapproval', updated_at = ?
+             set schema_hash = ?, approved_schema_hash = null,
+                 status = case when status = 'disabled' then status else 'pending_reapproval' end,
+                 updated_at = ?
              where id = ? and schema_hash = ?`
           )
           .run(tool.schemaHash, now, existing.id, existing.schema_hash)
@@ -552,13 +560,18 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
     const traceId = ids.next('trace')
     let client: McpClient | null = null
     let stage: 'connect' | 'discovery' = 'connect'
+    let discoveredCount = 0
     let descriptors: McpToolDescriptor[]
     try {
       const resolved = await resolveSecrets(source)
       client = await clients.connect(resolved)
       stage = 'discovery'
       descriptors = await client.listTools()
+      discoveredCount = descriptors.length
+      const limit = discoveryLimitOf(descriptors)
+      if (limit !== null) throw new McpDiscoveryLimitError(limit)
     } catch (error) {
+      const limitReason = error instanceof McpDiscoveryLimitError ? error.code : null
       writeSource(source, configJson, 'unavailable')
       appendAuditSafely({
         actor: { kind: 'system', component: AUDIT_COMPONENT },
@@ -571,13 +584,15 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
         metadata: {
           stage,
           code: 'TOOL_SOURCE_UNAVAILABLE',
-          discovered: 0
+          ...(limitReason === null ? {} : { reason: limitReason }),
+          discovered: discoveredCount
         }
       })
       logger?.warn('tool_source.unavailable', {
         sourceId: source.id,
         stage,
         code: 'TOOL_SOURCE_UNAVAILABLE',
+        ...(limitReason === null ? {} : { reason: limitReason }),
         cause: redactedCause(error, secrets)
       })
       return unavailableResult(source.id, 'TOOL_SOURCE_UNAVAILABLE')
@@ -615,14 +630,15 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
 
   async function sync(source: McpSourceConfig): Promise<ToolSourceSyncResult> {
     const config = validateSourceConfig(source)
-    const existing = inFlight.get(config.id)
+    const key = syncKeyOf(config)
+    const existing = inFlight.get(key)
     if (existing) return existing
     const run = runSync(config)
-    inFlight.set(config.id, run)
+    inFlight.set(key, run)
     try {
       return await run
     } finally {
-      if (inFlight.get(config.id) === run) inFlight.delete(config.id)
+      if (inFlight.get(key) === run) inFlight.delete(key)
     }
   }
 
@@ -676,13 +692,20 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
   }
 
   function listSources(): ToolSourceRecord[] {
-    const rows = db.prepare('select * from tool_sources order by id asc').all() as SourceRow[]
+    const rows = db
+      .prepare(
+        `select s.*,
+                (select count(*) from tool_definitions d where d.source_id = s.id) as tool_count
+         from tool_sources s
+         order by s.id asc`
+      )
+      .all() as SourceListRow[]
     return rows.map((row) => ({
       id: row.id,
       kind: 'mcp-stdio',
       status: row.status as ToolSourceStatus,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at
+      toolCount: row.tool_count,
+      createdAt: row.created_at
     }))
   }
 
@@ -717,7 +740,7 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
       .get(sourceId, modelName) as DefinitionRow | undefined
   }
 
-  function recordListToolsFailure(sourceId: string, cause: unknown): void {
+  function recordListToolsFailure(sourceId: string, cause: unknown, reason?: string): void {
     appendAuditSafely({
       actor: { kind: 'system', component: AUDIT_COMPONENT },
       action: 'tool_source.list_tools_failed',
@@ -726,11 +749,15 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
       outcome: 'failed',
       requestId: ids.next('request'),
       traceId: ids.next('trace'),
-      metadata: { code: 'TOOL_SOURCE_UNAVAILABLE' }
+      metadata: {
+        code: 'TOOL_SOURCE_UNAVAILABLE',
+        ...(reason === undefined ? {} : { reason })
+      }
     })
     logger?.warn('tool_source.list_tools_failed', {
       sourceId,
       code: 'TOOL_SOURCE_UNAVAILABLE',
+      ...(reason === undefined ? {} : { reason }),
       cause: redactedCause(cause, secrets)
     })
   }
@@ -748,11 +775,20 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
       throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
     }
     let client: McpClient | null = null
+    let recordedFailure = false
     try {
       client = await clients.connect(await resolveSecrets(config))
-      return await client.listTools()
+      const tools = await client.listTools()
+      const limit = discoveryLimitOf(tools)
+      if (limit !== null) {
+        recordedFailure = true
+        recordListToolsFailure(sourceId, new McpDiscoveryLimitError(limit), limit)
+        throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
+      }
+      return tools
     } catch (error) {
-      recordListToolsFailure(sourceId, error)
+      // 上限失败已单独记录原因；其余连接/协议错误按来源不可用统一收敛。
+      if (!recordedFailure) recordListToolsFailure(sourceId, error)
       throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
     } finally {
       if (client) await client.close().catch(() => undefined)
@@ -906,41 +942,35 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
         throw new AppError('AGENT_RUN_CANCELLED', {})
       }
       modelName = mcpModelName(sourceId, toolName)
-      const sourceRow = db.prepare('select * from tool_sources where id = ?').get(sourceId) as
-        | SourceRow
-        | undefined
-      if (!sourceRow) {
-        outcome = 'unavailable'
-        throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
+      /**
+       * 批准检查与连接分成两步：连接可能耗时，期间来源可能被标记不可用、
+       * 工具可能被禁用或撤销批准。连接完成后必须用同一逻辑重新读取数据库。
+       */
+      const approvedSourceConfig = (): McpSourceConfig => {
+        const sourceRow = db.prepare('select * from tool_sources where id = ?').get(sourceId) as
+          | SourceRow
+          | undefined
+        if (!sourceRow) throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
+        if (sourceRow.status !== 'healthy') throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
+        const parsed = parseSourceConfig(sourceRow)
+        if (!parsed) throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
+        const definition = definitionFor(sourceId, modelName)
+        if (!definition) throw new AppError('TOOL_NOT_FOUND', {})
+        definitionId = definition.id
+        if (definition.status !== 'approved' || definition.approved_schema_hash === null) {
+          throw new AppError('TOOL_DISABLED', {})
+        }
+        if (definition.approved_schema_hash !== definition.schema_hash) {
+          throw new AppError('TOOL_SCHEMA_CHANGED', {
+            sourceId,
+            toolName,
+            expectedSchemaHash: definition.approved_schema_hash,
+            actualSchemaHash: definition.schema_hash
+          })
+        }
+        return parsed
       }
-      if (sourceRow.status !== 'healthy') {
-        outcome = 'unavailable'
-        throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
-      }
-      const source = parseSourceConfig(sourceRow)
-      if (!source) {
-        outcome = 'unavailable'
-        throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
-      }
-      const definition = definitionFor(sourceId, modelName)
-      if (!definition) {
-        outcome = 'not_found'
-        throw new AppError('TOOL_NOT_FOUND', {})
-      }
-      definitionId = definition.id
-      if (definition.status !== 'approved' || definition.approved_schema_hash === null) {
-        outcome = 'disabled'
-        throw new AppError('TOOL_DISABLED', {})
-      }
-      if (definition.approved_schema_hash !== definition.schema_hash) {
-        outcome = 'schema_changed'
-        throw new AppError('TOOL_SCHEMA_CHANGED', {
-          sourceId,
-          toolName,
-          expectedSchemaHash: definition.approved_schema_hash,
-          actualSchemaHash: definition.schema_hash
-        })
-      }
+      const source = approvedSourceConfig()
       let client: McpClient
       try {
         client = await clientFor(source)
@@ -959,6 +989,8 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
         })
         throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
       }
+      // 连接成功后确认期间没有撤销批准、禁用来源或改变 schema；失败在发起外部调用前收敛。
+      approvedSourceConfig()
       // 连接期间调用方可能已经取消；不要在已中止的信号上发起请求。
       if (input.signal.aborted) {
         outcome = 'cancelled'

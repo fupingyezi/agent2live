@@ -5,11 +5,13 @@ import {
   CallToolRequestSchema,
   ErrorCode,
   ListToolsRequestSchema,
-  McpError
+  McpError,
+  type ListToolsResult
 } from '@modelcontextprotocol/sdk/types.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import {
   createStdioMcpClientFactory,
+  MAX_TOOLS_PER_SOURCE,
   type McpClient,
   type McpSourceConfig,
   type StdioTransportParams
@@ -68,6 +70,24 @@ function sourceOf(): McpSourceConfig {
     args: ['fake-server.js', '--stdio'],
     env: { API_TOKEN: 'resolved-secret' }
   }
+}
+
+/** 按游标返回下一页；记录每次请求携带的游标，用于断言分页行为。 */
+async function startPagedServer(nextPage: (cursor: string | undefined) => ListToolsResult): Promise<{
+  server: Server
+  clientTransport: InMemoryTransport
+  cursors: Array<string | undefined>
+}> {
+  const cursors: Array<string | undefined> = []
+  const server = new Server({ name: 'fake-mcp', version: '1.0.0' }, { capabilities: { tools: {} } })
+  server.setRequestHandler(ListToolsRequestSchema, async (request) => {
+    const cursor = request.params?.cursor
+    cursors.push(cursor)
+    return nextPage(cursor)
+  })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  await server.connect(serverTransport)
+  return { server, clientTransport, cursors }
 }
 
 class FailingTransport implements Transport {
@@ -171,5 +191,113 @@ describe('stdio mcp client factory', () => {
     const error = await pending
     expect(error).toBeInstanceOf(McpError)
     expect((error as McpError).code).toBe(ErrorCode.RequestTimeout)
+  })
+
+  it('accumulates tools across every page until the server stops returning a cursor', async () => {
+    const harness = await startPagedServer((cursor) =>
+      cursor === undefined
+        ? {
+            tools: [
+              {
+                name: 'first',
+                description: '',
+                inputSchema: { type: 'object' as const, properties: {} }
+              }
+            ],
+            nextCursor: 'page-2'
+          }
+        : {
+            tools: [
+              {
+                name: 'second',
+                description: '',
+                inputSchema: { type: 'object' as const, properties: {} }
+              }
+            ]
+          }
+    )
+    const factory = createStdioMcpClientFactory({
+      transportFactory: () => harness.clientTransport
+    })
+    const client = await factory.connect(sourceOf())
+    cleanups.push(async () => {
+      await client.close().catch(() => undefined)
+      await harness.server.close()
+    })
+
+    expect((await client.listTools()).map((tool) => tool.name)).toEqual(['first', 'second'])
+    expect(harness.cursors).toEqual([undefined, 'page-2'])
+  })
+
+  it('stops at maxToolPages when the server keeps returning cursors', async () => {
+    const harness = await startPagedServer((cursor) => ({
+      tools: [
+        {
+          name: 'echo',
+          description: '',
+          inputSchema: { type: 'object' as const, properties: {} }
+        }
+      ],
+      nextCursor: `${cursor ?? 'root'}-next`
+    }))
+    const factory = createStdioMcpClientFactory({
+      transportFactory: () => harness.clientTransport,
+      maxToolPages: 2
+    })
+    const client = await factory.connect(sourceOf())
+    cleanups.push(async () => {
+      await client.close().catch(() => undefined)
+      await harness.server.close()
+    })
+
+    await expect(client.listTools()).rejects.toThrow('MCP_TOOL_PAGINATION_LIMIT')
+    expect(harness.cursors).toHaveLength(2)
+  })
+
+  it('rejects a repeated cursor instead of paging forever', async () => {
+    const harness = await startPagedServer(() => ({
+      tools: [
+        {
+          name: 'echo',
+          description: '',
+          inputSchema: { type: 'object' as const, properties: {} }
+        }
+      ],
+      nextCursor: 'same-cursor'
+    }))
+    const factory = createStdioMcpClientFactory({
+      transportFactory: () => harness.clientTransport
+    })
+    const client = await factory.connect(sourceOf())
+    cleanups.push(async () => {
+      await client.close().catch(() => undefined)
+      await harness.server.close()
+    })
+
+    await expect(client.listTools()).rejects.toThrow('MCP_TOOL_PAGINATION_LOOP')
+    expect(harness.cursors).toEqual([undefined, 'same-cursor'])
+  })
+
+  it('rejects a discovery that exceeds the per-source tool count', async () => {
+    const perPage = Math.ceil(MAX_TOOLS_PER_SOURCE / 2) + 1
+    const harness = await startPagedServer(() => ({
+      tools: Array.from({ length: perPage }, (_, index) => ({
+        name: `tool_${index}`,
+        description: '',
+        inputSchema: { type: 'object' as const, properties: {} }
+      })),
+      nextCursor: 'more'
+    }))
+    const factory = createStdioMcpClientFactory({
+      transportFactory: () => harness.clientTransport,
+      maxToolPages: 5
+    })
+    const client = await factory.connect(sourceOf())
+    cleanups.push(async () => {
+      await client.close().catch(() => undefined)
+      await harness.server.close()
+    })
+
+    await expect(client.listTools()).rejects.toMatchObject({ code: 'MCP_TOOL_COUNT_LIMIT' })
   })
 })

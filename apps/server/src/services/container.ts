@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { newId } from '@agent2live/contracts'
+import { createLogger } from '@agent2live/logging'
 import type { Clock } from './clock'
 import type { EventStore } from '../events/store'
 import type { SecretResolver } from './secret-resolver'
@@ -144,12 +145,18 @@ export function createServices(deps: ServiceDeps): Services {
   const skills = createDiskSkillStore({ dataDir: deps.dataDir, db, clock, ids })
   // 外部工具来源与运行时共用同一数据库和 secret 解析器：持久化配置只保存引用，
   // 连接前才解析成子进程环境，工具调用统一经来源服务的批准与 hash 校验。
+  const toolSourceLog = createLogger({ level: process.env.LOG_LEVEL ?? 'info' })
   const toolSource = createToolSourceService({
     db,
     clock,
     ids,
     clients: createStdioMcpClientFactory(),
-    secrets
+    secrets,
+    logger: {
+      warn(event, fields) {
+        toolSourceLog.warn(fields, event)
+      }
+    }
   })
   const agent = createAgentRuntime({
     db,

@@ -6,6 +6,9 @@ const MAX_SCHEMA_DEPTH = 16
 /** 清洗阶段遍历整个 JSON 树，properties 映射等容器同样计层；放宽但仍封顶，避免栈溢出。 */
 const MAX_SANITIZE_DEPTH = MAX_SCHEMA_DEPTH * 4
 
+/** 单个 inputSchema 序列化后的字节上限；上限同时约束清洗与转换的遍历成本。 */
+export const MAX_SCHEMA_BYTES = 32_768
+
 const MAX_PROPERTIES = 512
 
 const MAX_ENUM_VALUES = 256
@@ -58,6 +61,7 @@ export type JsonSchemaUnsupportedReason =
   | 'additional_properties_invalid'
   | 'prototype_key'
   | 'depth_exceeded'
+  | 'schema_too_large'
 
 export interface JsonSchemaConversionFailure {
   ok: false
@@ -292,6 +296,10 @@ export function convertMcpInputSchema(input: unknown): McpInputSchemaConversion 
   if (!isPlainRecord(input)) return { ok: false, reason: 'not_object' }
   const sanitized = sanitizeJsonValue(input, 0, new Set())
   if (!sanitized.ok) return { ok: false, reason: sanitized.reason }
+  const serialized = JSON.stringify(sanitized.value)
+  if (typeof serialized !== 'string' || Buffer.byteLength(serialized, 'utf8') > MAX_SCHEMA_BYTES) {
+    return { ok: false, reason: 'schema_too_large' }
+  }
   const root = sanitized.value as Record<string, unknown>
   const type = root['type']
   if (

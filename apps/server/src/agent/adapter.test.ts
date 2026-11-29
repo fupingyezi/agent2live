@@ -660,6 +660,43 @@ describe('createAgentRuntime', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
 
+  it('waits for a hung background sync only until the shutdown deadline', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
+    const db = openDatabase(join(dir, 'adapter.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    let release!: (results: ToolSourceSyncResult[]) => void
+    const hung = new Promise<ToolSourceSyncResult[]>((resolve) => {
+      release = resolve
+    })
+    const toolSource = {
+      syncStored: () => hung,
+      listApproved: () => [],
+      listRemoteTools: async () => []
+    } as unknown as ToolSourceService
+    const bundle = createAgentRuntime({
+      db,
+      dataDir: dir,
+      services: {
+        providerRegistry: {} as unknown as ProviderRegistry,
+        providerConnections: {} as unknown as ProviderConnectionService,
+        providerInvocations: {} as unknown as ProviderInvocationService,
+        assets: { openContent: () => ({}) } as unknown as AssetService
+      },
+      clock: { now: () => 1000 },
+      sandbox: fakeSandbox(),
+      toolSource
+    })
+
+    bundle.startToolSourceSync()
+    const startedAt = Date.now()
+    await bundle.waitForToolSourceSync(20)
+    expect(Date.now() - startedAt).toBeLessThan(500)
+
+    release([])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+
   it('logs background registration failures without throwing', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
     const db = openDatabase(join(dir, 'adapter.sqlite'))

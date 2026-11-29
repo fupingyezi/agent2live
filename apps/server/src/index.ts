@@ -72,6 +72,8 @@ async function main(): Promise<void> {
     await services.jobs.stop()
     // Agent 循环持有存储写入：先中止并等它们退出，再关闭外部工具子进程、HTTP 与 SQLite。
     await services.agent.harness.close()
+    // 后台来源同步同样写库：限时等待其结束，避免 SQLite 在写入过程中被关闭。
+    await services.agent.waitForToolSourceSync(1_000)
     await services.agent.toolSource?.close()
     await app.close()
     db.close()

@@ -27,6 +27,9 @@ export const MCP_TOOL_CALL_TIMEOUT_MS = MCP_TOOL_TIMEOUT_MS - 1000
 /** 内联输出上限；超过后只返回 artifact 引用与摘要，不截断 JSON。 */
 export const MCP_TOOL_MAX_OUTPUT_BYTES = 32_768
 
+/** 交给模型的序列化 parametersJson 字节上限；在定义工具前再次封顶。 */
+export const MAX_PARAMETERS_JSON_BYTES = 65_536
+
 /** 远端描述是不可信文本，进入模型上下文前按字节截断，避免被单个工具撑爆预算。 */
 const MAX_DESCRIPTION_BYTES = 8192
 
@@ -90,6 +93,16 @@ function countContent(content: unknown): number {
 const UTF8_ENCODER = new TextEncoder()
 
 const UTF8_DECODER = new TextDecoder()
+
+/** 序列化 JSON 的 UTF-8 字节数；不可序列化值时返回 null，由调用方按不支持处理。 */
+function serializedJsonBytes(value: unknown): number | null {
+  try {
+    const serialized = JSON.stringify(value)
+    return typeof serialized === 'string' ? Buffer.byteLength(serialized, 'utf8') : null
+  } catch {
+    return null
+  }
+}
 
 /** 超长描述按 UTF-8 码点边界截断并追加标记，总字节数不超过上限。 */
 function boundedDescription(description: unknown): string {
@@ -278,6 +291,12 @@ export async function registerApprovedMcpTools(
         recordSkip(definition, 'remote_tool_missing')
         continue
       }
+      // 字节上限先于 hash 与清洗：超大的 schema 不应进入遍历和转换。
+      const schemaBytes = serializedJsonBytes(descriptor.inputSchema)
+      if (schemaBytes === null || schemaBytes > MAX_PARAMETERS_JSON_BYTES) {
+        recordSkip(definition, 'schema_unsupported')
+        continue
+      }
       let remoteHash: string
       try {
         remoteHash = hashCanonical(descriptor.inputSchema)
@@ -298,6 +317,12 @@ export async function registerApprovedMcpTools(
         continue
       }
       if (!converted.ok) {
+        recordSkip(definition, 'schema_unsupported')
+        continue
+      }
+      // 转换结果才是实际交给模型的 parametersJson；清洗后按最终序列化大小复核。
+      const parametersBytes = serializedJsonBytes(converted.parametersJson)
+      if (parametersBytes === null || parametersBytes > MAX_PARAMETERS_JSON_BYTES) {
         recordSkip(definition, 'schema_unsupported')
         continue
       }

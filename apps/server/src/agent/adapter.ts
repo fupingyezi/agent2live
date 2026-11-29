@@ -55,6 +55,8 @@ export interface AgentRuntimeBundle {
   syncToolSources(): Promise<ToolSourceSyncResult[]>
   /** 后台执行来源同步与注册；错误只记录不含敏感值的错误码，不阻塞服务就绪。 */
   startToolSourceSync(): void
+  /** 等待后台来源同步在截止时间内结束；超时后放弃等待，避免关闭被不可达来源拖住。 */
+  waitForToolSourceSync(timeoutMs?: number): Promise<void>
 }
 
 /** 资产内容按 id 解析为模型可消费的图片分片，hash 与存储层的 sha256 一致以便重放校验。 */
@@ -185,6 +187,7 @@ export function createAgentRuntime(input: {
     return current
   }
 
+  const TOOL_SOURCE_SYNC_SHUTDOWN_TIMEOUT_MS = 1_000
   let backgroundSync: Promise<void> | null = null
   function startToolSourceSync(): void {
     if (backgroundSync) return
@@ -196,6 +199,26 @@ export function createAgentRuntime(input: {
     backgroundSync = running
     void running.finally(() => {
       if (backgroundSync === running) backgroundSync = null
+    })
+  }
+
+  /**
+   * 关闭前给后台同步一个短暂窗口：发现与注册都会写 SQLite，未结束就关闭数据库
+   * 会让写入以未处理拒绝收场。MCP 发现没有取消通道，超时后只能放弃等待。
+   */
+  async function waitForToolSourceSync(timeoutMs = TOOL_SOURCE_SYNC_SHUTDOWN_TIMEOUT_MS): Promise<void> {
+    const pending = backgroundSync
+    if (pending === null) return
+    await new Promise<void>((resolve) => {
+      let settled = false
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(finish, Math.max(0, timeoutMs))
+      pending.then(finish, finish)
     })
   }
 
@@ -231,6 +254,7 @@ export function createAgentRuntime(input: {
     toolSource,
     syncToolSources,
     startToolSourceSync,
+    waitForToolSourceSync,
     async sweep() {
       // 启动扫描发生在任何循环之前：本进程 owner 的未过期租约只能是上次进程的残留。
       await sweepInterruptedRuns({

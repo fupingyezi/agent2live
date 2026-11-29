@@ -28,7 +28,13 @@ import type {
   McpToolCallResult,
   McpToolDescriptor
 } from './client'
-import { MCP_TOOL_CALL_TIMEOUT_MS, MCP_TOOL_MAX_OUTPUT_BYTES, registerApprovedMcpTools } from './register'
+import {
+  MAX_PARAMETERS_JSON_BYTES,
+  MCP_TOOL_CALL_TIMEOUT_MS,
+  MCP_TOOL_MAX_OUTPUT_BYTES,
+  registerApprovedMcpTools
+} from './register'
+import { MAX_SCHEMA_BYTES } from './json-schema'
 import { createToolSourceService, mcpModelName, type ToolDefinitionRecord } from './tool-source'
 
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
@@ -164,6 +170,14 @@ function descriptorOf(
   description = `${toolName} tool`
 ): McpToolDescriptor {
   return { name: toolName, description, inputSchema }
+}
+
+/** 用注释关键字撑大 schema，保持结构仍然受支持，只触发字节上限。 */
+function schemaWithDescription(descriptionBytes: number): Record<string, unknown> {
+  return {
+    type: 'object',
+    properties: { query: { type: 'string', description: 'x'.repeat(descriptionBytes) } }
+  }
 }
 
 function captureRegistry(): { handles: ToolHandle[]; registry: { register(handle: ToolHandle): void } } {
@@ -408,6 +422,66 @@ describe('registerApprovedMcpTools', () => {
     expect(result.skipped).toEqual([
       expect.objectContaining({ toolName: 'bad_tool', reason: 'schema_unsupported' })
     ])
+  })
+
+  it('skips an oversized input schema without blocking the remaining tools', async () => {
+    const oversizedSchema = schemaWithDescription(MAX_SCHEMA_BYTES + 1024)
+    const source = new FakeToolSource()
+    const good = definitionOf('good_tool')
+    const oversized = definitionOf('oversized_tool', oversizedSchema)
+    source.approved = [good, oversized]
+    source.remote.set('figma', [descriptorOf('good_tool'), descriptorOf('oversized_tool', oversizedSchema)])
+    const audit = { append: vi.fn() }
+    const { handles, registry } = captureRegistry()
+
+    const result = await registerApprovedMcpTools({
+      toolSource: source,
+      registry,
+      clock: { now: () => 1000 },
+      audit
+    })
+
+    expect(result.registered).toEqual([good.modelName])
+    expect(handles.map((handle) => handle.id)).toEqual([good.modelName])
+    expect(result.skipped).toEqual([
+      expect.objectContaining({ toolName: 'oversized_tool', reason: 'schema_unsupported' })
+    ])
+    expect(audit.append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'tool.registration_skipped',
+        outcome: 'denied',
+        metadata: { sourceId: 'figma', reason: 'schema_unsupported' }
+      })
+    )
+  })
+
+  it('skips a parameters payload that exceeds the registration byte limit', async () => {
+    const schema = schemaWithDescription(MAX_PARAMETERS_JSON_BYTES + 1024)
+    const source = new FakeToolSource()
+    const record = definitionOf('huge_parameters', schema)
+    source.approved = [record]
+    source.remote.set('figma', [descriptorOf('huge_parameters', schema)])
+    const audit = { append: vi.fn() }
+    const { handles, registry } = captureRegistry()
+
+    const result = await registerApprovedMcpTools({
+      toolSource: source,
+      registry,
+      clock: { now: () => 1000 },
+      audit
+    })
+
+    expect(result.registered).toEqual([])
+    expect(handles).toEqual([])
+    expect(result.skipped).toEqual([
+      expect.objectContaining({ toolName: 'huge_parameters', reason: 'schema_unsupported' })
+    ])
+    expect(audit.append).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'tool.registration_skipped',
+        metadata: { sourceId: 'figma', reason: 'schema_unsupported' }
+      })
+    )
   })
 
   it('skips a tool whose schema declares a prototype-named property', async () => {
