@@ -56,7 +56,7 @@ function hasPathSeparator(name: string): boolean {
 
 /**
  * 图层文档的 items 统一自下而上：索引 0 是最底层，末尾是最顶层。
- * ag-psd 的 children 是自上而下的面板顺序，因此候选在保留 PSD 原始坐标的前提上整体反转；
+ * Photoshop 的 children 是自上而下的面板顺序；See-through 已按自下而上输出，不能再次反转。
  * 角色仍按解析顺序的首次猜测分配，重复猜测不会覆盖既有角色，缺失的必需角色转为阻塞项。
  */
 export function createLayerDocumentCandidate(
@@ -106,7 +106,7 @@ export function createLayerDocumentCandidate(
     width: input.parsedPsd.width,
     height: input.parsedPsd.height,
     bindingReadyPsdAssetId: input.sourceAssetId,
-    items: [...items].reverse(),
+    items: input.sourceKind === 'see_through' ? items : [...items].reverse(),
     validation: { passed: blockers.length === 0, blockers, warnings }
   }
 }

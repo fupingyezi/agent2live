@@ -19,7 +19,8 @@ const queryApi = vi.hoisted(() => ({
   listLayerCandidates: vi.fn(),
   listLayerRuns: vi.fn(),
   getSeeThroughModes: vi.fn(),
-  getLive2DVersion: vi.fn()
+  getLive2DVersion: vi.fn(),
+  getLive2DProject: vi.fn()
 }))
 
 vi.mock('../../api/queries', () => queryApi)
@@ -36,7 +37,8 @@ const mutationApi = vi.hoisted(() => ({
 vi.mock('../../api/mutations', () => mutationApi)
 
 const studioApi = vi.hoisted(() => ({
-  listProviders: vi.fn()
+  listProviders: vi.fn(),
+  listArtVersions: vi.fn()
 }))
 
 vi.mock('@studio/api', async (importOriginal) => ({
@@ -247,7 +249,34 @@ beforeEach(() => {
   queryApi.listLayerRuns.mockReset().mockImplementation(async () => layerRuns)
   queryApi.getSeeThroughModes.mockReset().mockImplementation(async () => ({ modes: availableModes }))
   queryApi.getLive2DVersion.mockReset().mockImplementation(async () => versionOf())
+  queryApi.getLive2DProject.mockReset().mockResolvedValue({
+    id: 'l2d_1',
+    artProjectId: 'art_project_1',
+    title: 'Live2D',
+    activeVersionId: 'l2dv_1',
+    createdAt: '2026-11-29T01:00:00.000Z',
+    updatedAt: '2026-11-29T01:00:00.000Z',
+    rowVersion: 2
+  })
   studioApi.listProviders.mockReset().mockResolvedValue([])
+  studioApi.listArtVersions.mockReset().mockResolvedValue([
+    {
+      id: 'artv_1',
+      artProjectId: 'art_project_1',
+      versionNumber: 1,
+      artworkAssetId: 'ast_source',
+      promptVersionId: 'pv_1',
+      generationId: null,
+      parentVersionId: null,
+      originVersionId: null,
+      sourceKind: 'fork_seed',
+      source: {},
+      validation: {},
+      canvasTransform: {},
+      contentHash: 'a'.repeat(64),
+      createdAt: 1
+    }
+  ])
   mutationApi.acceptEditRun.mockReset().mockImplementation(async () => layersDocument())
   mutationApi.interruptAgentRun.mockReset().mockResolvedValue(undefined)
   mutationApi.rejectEditRun.mockReset().mockImplementation(async () => candidate())
@@ -278,6 +307,38 @@ async function waitForLayerPage(): Promise<void> {
 }
 
 describe('LayerView', () => {
+  it('shows the accepted layer document instead of its older candidate snapshot', async () => {
+    candidates = [
+      candidate({
+        status: 'accepted',
+        candidateState: layerState({
+          items: [{ id: 'old_candidate_layer', role: 'other', name: 'old candidate layer' }],
+          passed: false
+        })
+      })
+    ]
+    layersState = layerState({
+      items: [...REQUIRED_ITEMS, { id: 'current_front_hair', role: 'hair_front', name: 'front hair' }]
+    })
+    renderPage()
+    await waitForLayerPage()
+
+    const inventory = screen.getByTestId('layer-inventory')
+    expect(within(inventory).getByText('front hair')).toBeInTheDocument()
+    expect(within(inventory).queryByText('old candidate layer')).not.toBeInTheDocument()
+    expect(screen.getByTestId('layer-inventory-count')).toHaveTextContent('5 层')
+    expect(screen.getByTestId('layer-action-status')).not.toHaveTextContent('候选尚未就绪')
+  })
+
+  it('treats direct source use as a completed preparation source', async () => {
+    preparationState = { useSourceDirectly: true }
+    renderPage()
+    await waitForLayerPage()
+
+    expect(screen.queryByText('还没有分层用立绘')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重新分层' })).toBeEnabled()
+  })
+
   it('shows the empty state with preparation and PSD import actions when layer-ready art is missing', async () => {
     const user = userEvent.setup()
     preparationState = {}

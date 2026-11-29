@@ -99,6 +99,10 @@ export function preparationLayerReadyAssetId(preparationDoc: Live2DDocumentDto |
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 
+export function preparationUsesSourceDirectly(preparationDoc: Live2DDocumentDto | null): boolean {
+  return preparationDoc?.state.useSourceDirectly === true
+}
+
 function readLayerState(state: Record<string, unknown> | null): Live2DLayerDocumentState | null {
   if (state === null) return null
   const parsed = live2dLayerDocumentStateSchema.safeParse(state)
@@ -153,7 +157,7 @@ export function layerCandidatePreviews(candidate: Live2DEditRunDto): LayerCandid
 }
 
 function candidateStateReady(candidate: Live2DEditRunDto): boolean {
-  if (candidate.status !== 'preview_ready') return false
+  if (candidate.status !== 'preview_ready' && candidate.status !== 'accepted') return false
   const summary = layerSummary(candidate.candidateState)
   return summary !== null && summary.passed && summary.rolesMissing.length === 0
 }
@@ -394,7 +398,12 @@ export function layerPageState({
   candidates,
   activeRun
 }: LayerPageStateInput): LayerPagePhase {
-  if (preparationLayerReadyAssetId(preparationDoc) === null) return 'empty'
+  if (
+    preparationLayerReadyAssetId(preparationDoc) === null &&
+    !preparationUsesSourceDirectly(preparationDoc)
+  ) {
+    return 'empty'
+  }
   if (activeRun !== null && !isTerminalRunStatus(activeRun.status)) {
     return activeRun.kind === 'psd_import' ? 'uploading' : 'decomposing'
   }

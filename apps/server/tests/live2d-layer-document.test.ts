@@ -211,6 +211,40 @@ describe('live2d layer document candidate', () => {
     }
   })
 
+  it('preserves bottom-to-top order already emitted by See-through', () => {
+    const names = ['back hair', 'body', 'face', 'eyes', 'mouth', 'front hair']
+    const layer = (id: string, name: string, role: string): LayerCandidatePsd['layers'][number] => ({
+      id,
+      name,
+      visible: true,
+      opacity: 1,
+      blendMode: 'normal',
+      bounds: { left: 0, top: 0, right: 1280, bottom: 1280 },
+      roleGuesses: [role],
+      previewAssetId: `ast_${id}`
+    })
+    const candidate = live2dLayerDocumentStateSchema.parse(
+      createLayerDocumentCandidate({
+        parsedPsd: {
+          width: 1280,
+          height: 1280,
+          layers: [
+            layer('l1', names[0]!, 'hair_back'),
+            layer('l2', names[1]!, 'body'),
+            layer('l3', names[2]!, 'face'),
+            layer('l4', names[3]!, 'eyes'),
+            layer('l5', names[4]!, 'mouth'),
+            layer('l6', names[5]!, 'hair_front')
+          ]
+        },
+        sourceKind: 'see_through',
+        sourceAssetId: 'psd_see_through'
+      })
+    )
+
+    expect(candidate.items.map((item) => item.name)).toEqual(names)
+  })
+
   it('preserves negative layer origins instead of normalizing them', () => {
     const source: LayerCandidatePsd = {
       width: 100,

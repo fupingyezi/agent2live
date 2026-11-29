@@ -19,7 +19,13 @@ import {
   type Live2DLayerDocumentItem,
   type Live2DLayerRole
 } from '@agent2live/contracts'
-import { listProviders, queryKeys, type ProviderConnectionDto } from '@studio/api'
+import {
+  listArtVersions,
+  listProviders,
+  queryKeys,
+  type ArtVersionDto,
+  type ProviderConnectionDto
+} from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
 import { live2dKeys } from '../../api/keys'
@@ -33,6 +39,7 @@ import {
 } from '../../api/mutations'
 import {
   getLive2DDocument,
+  getLive2DProject,
   getLive2DVersion,
   getSeeThroughModes,
   listLayerCandidates,
@@ -66,6 +73,7 @@ import {
   LAYER_CANDIDATE_STATUS_LABELS,
   LAYER_PAGE_PHASE_LABELS,
   preparationLayerReadyAssetId,
+  preparationUsesSourceDirectly,
   restoredLayerRun,
   type LayerActiveRun,
   type LayerCandidateSummary,
@@ -534,6 +542,16 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     queryKey: live2dKeys.version(versionId),
     queryFn: ({ signal }) => getLive2DVersion(versionId, signal)
   })
+  const projectQuery = useQuery({
+    queryKey: live2dKeys.project(projectId),
+    queryFn: ({ signal }) => getLive2DProject(projectId, signal)
+  })
+  const artProjectId = projectQuery.data?.artProjectId ?? ''
+  const artVersionsQuery = useQuery({
+    queryKey: queryKeys.artVersions(artProjectId),
+    queryFn: ({ signal }) => listArtVersions(artProjectId, signal),
+    enabled: artProjectId.length > 0
+  })
   const providersQuery = useQuery({
     queryKey: queryKeys.providers,
     queryFn: ({ signal }) => listProviders(signal)
@@ -544,21 +562,35 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   const candidates = candidatesQuery.data ?? []
   const restoredRun = React.useMemo(() => restoredLayerRun(layerRunsQuery.data ?? []), [layerRunsQuery.data])
   const currentRun: ActiveLayerRun | null = activeRun ?? restoredRun
-  const layerReadyAssetId = preparationLayerReadyAssetId(preparationDoc)
+  const sourceArt: ArtVersionDto | null =
+    artVersionsQuery.data?.find((candidate) => candidate.id === versionQuery.data?.sourceArtVersionId) ?? null
+  const layerReadyAssetId =
+    preparationLayerReadyAssetId(preparationDoc) ??
+    (preparationUsesSourceDirectly(preparationDoc) ? (sourceArt?.artworkAssetId ?? null) : null)
   const effectiveActiveRun: LayerActiveRun | null = uploading
     ? { kind: 'psd_import', status: 'running' }
     : currentRun === null
       ? null
       : { kind: currentRun.kind, status: currentRun.status }
-  const phase = layerPageState({ preparationDoc, candidates, activeRun: effectiveActiveRun })
+  const phase = layerPageState({
+    preparationDoc,
+    candidates,
+    activeRun: effectiveActiveRun
+  })
   const selectedCandidate = React.useMemo(() => {
     const explicit = candidates.find((candidate) => candidate.id === selectedRunId)
     return explicit ?? candidates[0] ?? null
   }, [candidates, selectedRunId])
-  const selectedSummary = selectedCandidate === null ? null : layerSummary(selectedCandidate.candidateState)
-  const selectedPreviews = selectedCandidate === null ? null : layerCandidatePreviews(selectedCandidate)
+  const selectedViewCandidate = React.useMemo(() => {
+    if (selectedCandidate?.status !== 'accepted' || layersDocument === null) return selectedCandidate
+    return { ...selectedCandidate, candidateState: layersDocument.state, afterAssetIds: [] }
+  }, [layersDocument, selectedCandidate])
+  const selectedSummary =
+    selectedViewCandidate === null ? null : layerSummary(selectedViewCandidate.candidateState)
+  const selectedPreviews =
+    selectedViewCandidate === null ? null : layerCandidatePreviews(selectedViewCandidate)
   const selectedItems =
-    selectedCandidate === null ? [] : (candidateLayerState(selectedCandidate)?.items ?? [])
+    selectedViewCandidate === null ? [] : (candidateLayerState(selectedViewCandidate)?.items ?? [])
   const activeEditRun =
     currentRun === null
       ? null
@@ -566,12 +598,12 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   const controlsDisabled =
     uploading || busy !== null || (currentRun !== null && !isTerminalRunStatus(currentRun.status))
   const activeRunRunning = currentRun !== null && !isTerminalRunStatus(currentRun.status)
-  const stageFacts = layerStageFacts(layersDocument, selectedCandidate)
+  const stageFacts = layerStageFacts(layersDocument, selectedViewCandidate)
   const exceeded = compositionExceeded(stageFacts)
   const acceptBlockReason =
-    selectedCandidate === null
+    selectedViewCandidate === null
       ? '还没有可采用的候选。'
-      : candidateAcceptBlockReason(selectedCandidate, layersDocument)
+      : candidateAcceptBlockReason(selectedViewCandidate, layersDocument)
 
   React.useEffect(() => {
     if (!activeRunRunning) return
@@ -795,7 +827,9 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     baseSummary.push(`合成误差 ${percentLabel(stageFacts.compositeErrorPercent)}`)
     if (acceptBlockReason === null) baseSummary.push('采用后解锁图层工作台')
   }
-  if (acceptBlockReason !== null && phase !== 'failed') baseSummary.push(acceptBlockReason)
+  if (acceptBlockReason !== null && phase !== 'failed' && selectedCandidate?.status !== 'accepted') {
+    baseSummary.push(acceptBlockReason)
+  }
   const actionStatus =
     uploading || phase === 'uploading'
       ? '正在上传 PSD…'
@@ -829,7 +863,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
             />
             <StageGateStrip
               compact
-              items={layerGateItems(layersDocument, selectedCandidate)}
+              items={layerGateItems(layersDocument, selectedViewCandidate)}
               summary="图层验收"
             />
           </div>
@@ -943,7 +977,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
 
           <section className={styles.centerCard} aria-label="分层结果">
             <LayerReviewCanvas
-              candidate={selectedCandidate}
+              candidate={selectedViewCandidate}
               running={activeRunRunning}
               phase={phase}
               mode={previewMode}
@@ -953,7 +987,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
                 candidates.length > 0 ? (
                   <LayerCandidateControl
                     candidates={candidates}
-                    selected={selectedCandidate}
+                    selected={selectedViewCandidate}
                     currentLayerDocument={layersDocument}
                     busy={busy !== null}
                     onSelect={setSelectedRunId}
