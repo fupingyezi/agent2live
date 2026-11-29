@@ -14,8 +14,11 @@ import {
 } from '../src/live2d/preparation/audit-script'
 import {
   edgeTouching,
+  largeCanvas,
   lowResolution,
   montage,
+  orientationJpeg,
+  solidBackgroundSubject,
   transparentSingle,
   twoSubjects,
   whiteOnWhite,
@@ -116,9 +119,24 @@ describe('runScriptAudit', () => {
       name: 'white on white',
       fixture: whiteOnWhite,
       expected: [
-        ['background.separability', 'blocker'],
-        ['canvas.bounds', 'blocker']
+        ['background.separability', 'warning'],
+        ['canvas.bounds', 'pass'],
+        ['subject.count', 'pass']
       ]
+    },
+    {
+      name: 'opaque background with high-contrast subject',
+      fixture: solidBackgroundSubject,
+      expected: [
+        ['background.separability', 'pass'],
+        ['canvas.bounds', 'pass'],
+        ['subject.count', 'pass']
+      ]
+    },
+    {
+      name: 'large canvas',
+      fixture: largeCanvas,
+      expected: [['background.separability', 'warning']]
     },
     {
       name: 'two subjects',
@@ -155,6 +173,48 @@ describe('runScriptAudit', () => {
   it('counts separated subjects and montage panels', async () => {
     expect((await audit(twoSubjects)).metrics.componentCount).toBe(2)
     expect((await audit(montage)).metrics.componentCount).toBe(4)
+  })
+
+  it('reports display dimensions and display-coordinate bbox for EXIF-oriented images', async () => {
+    const result = await audit(orientationJpeg)
+    expect(result.width).toBe(300)
+    expect(result.height).toBe(400)
+    expect(result.foregroundMaskWidth).toBe(300)
+    expect(result.foregroundMaskHeight).toBe(400)
+    expect(result.foregroundMask).toHaveLength(300 * 400)
+    const [left, top, right, bottom] = result.foreground.bbox
+    expect(left).toBeGreaterThanOrEqual(0)
+    expect(top).toBeGreaterThanOrEqual(0)
+    expect(right).toBeLessThan(300)
+    expect(bottom).toBeLessThan(400)
+    expect(result.metrics.width).toBe(300)
+    expect(result.metrics.height).toBe(400)
+    expect(checkOf(result, 'canvas.bounds').status).toBe('pass')
+  })
+
+  it('downscales large images and maps the bbox back to original coordinates', async () => {
+    const result = await audit(largeCanvas)
+    expect(result.width).toBe(1024)
+    expect(result.height).toBe(1536)
+    expect(result.foregroundMaskWidth).toBe(683)
+    expect(result.foregroundMaskHeight).toBe(1024)
+    expect(result.foregroundMask).toHaveLength(683 * 1024)
+    const [left, top, right, bottom] = result.foreground.bbox
+    expect(left).toBeGreaterThanOrEqual(0)
+    expect(top).toBeGreaterThanOrEqual(0)
+    expect(right).toBeLessThan(1024)
+    expect(bottom).toBeLessThan(1536)
+    expect(result.metrics.bboxWidth).toBeGreaterThan(200)
+    expect(result.metrics.bboxWidth).toBeLessThan(600)
+    expect(checkOf(result, 'background.separability').status).toBe('warning')
+  })
+
+  it('describes montage blockers as disconnected regions rather than a grid', async () => {
+    const check = checkOf(await audit(twoSubjects), 'layout.montage')
+    expect(check.status).toBe('blocker')
+    expect(check.message).toContain('互不连通区域')
+    expect(check.message).not.toContain('行')
+    expect(check.message).not.toContain('列')
   })
 
   it('does not request user input when hands and feet are not required', async () => {
@@ -194,6 +254,7 @@ describe('runScriptAudit', () => {
       minComponentAreaRatio: 0.005,
       backgroundDistanceBlocker: 12,
       backgroundDistanceWarning: 30,
+      chromaKeyDistance: 12,
       colorQuantizeShift: 3,
       colorShareWarning: 0.98,
       canvasEdgeTolerance: 1,

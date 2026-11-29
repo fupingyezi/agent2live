@@ -19,6 +19,7 @@ export const SCRIPT_AUDIT_THRESHOLDS = Object.freeze({
   minComponentAreaRatio: 0.005,
   backgroundDistanceBlocker: 12,
   backgroundDistanceWarning: 30,
+  chromaKeyDistance: 12,
   colorQuantizeShift: 3,
   colorShareWarning: 0.98,
   canvasEdgeTolerance: 1,
@@ -204,11 +205,13 @@ function hasSeparator(mask: Uint8Array, width: number, box: ComponentBox): boole
 /**
  * 长边超过上限时等比缩小后再统计，保证大图上的检查成本有界；
  * 边界、颜色和连通域统计都在分析分辨率上完成，bbox 再换算回原始像素。
+ * 原始尺寸取自动旋转后的显示尺寸，与后续 rotate 后的像素坐标系保持一致。
+ * 边框不透明时以前景与背景色的距离代替 alpha 作为前景判据，避免整幅画布都被当成主体。
  */
 async function analyzePixels(assetBytes: Buffer): Promise<PixelAnalysis> {
   const metadata = await sharp(assetBytes, { failOn: 'error' }).metadata()
-  const originalWidth = metadata.width ?? 0
-  const originalHeight = metadata.height ?? 0
+  const originalWidth = metadata.autoOrient?.width ?? metadata.width ?? 0
+  const originalHeight = metadata.autoOrient?.height ?? metadata.height ?? 0
   if (originalWidth < 1 || originalHeight < 1) {
     throw new Error('script audit requires an image with positive dimensions')
   }
@@ -234,12 +237,36 @@ async function analyzePixels(assetBytes: Buffer): Promise<PixelAnalysis> {
   const borderGreen = new Int32Array(256)
   const borderBlue = new Int32Array(256)
   const borderAlpha = new Int32Array(256)
+  let borderCount = 0
+  for (let y = 0; y < height; y += 1) {
+    const borderRow = y < bandY || y >= height - bandY
+    for (let x = 0; x < width; x += 1) {
+      if (!borderRow && x >= bandX && x < width - bandX) continue
+      const offset = (y * width + x) * 4
+      const red = data[offset] ?? 0
+      const green = data[offset + 1] ?? 0
+      const blue = data[offset + 2] ?? 0
+      const alpha = data[offset + 3] ?? 0
+      borderRed[red] = (borderRed[red] ?? 0) + 1
+      borderGreen[green] = (borderGreen[green] ?? 0) + 1
+      borderBlue[blue] = (borderBlue[blue] ?? 0) + 1
+      borderAlpha[alpha] = (borderAlpha[alpha] ?? 0) + 1
+      borderCount += 1
+    }
+  }
+  const borderRgb: [number, number, number] = [
+    medianOf(borderRed, borderCount),
+    medianOf(borderGreen, borderCount),
+    medianOf(borderBlue, borderCount)
+  ]
+  const borderAlphaMedian = medianOf(borderAlpha, borderCount)
+  const opaqueBackground = borderAlphaMedian > SCRIPT_AUDIT_THRESHOLDS.alphaThreshold
+  const chromaKeyDistanceSquared = SCRIPT_AUDIT_THRESHOLDS.chromaKeyDistance ** 2
   const foregroundRed = new Int32Array(256)
   const foregroundGreen = new Int32Array(256)
   const foregroundBlue = new Int32Array(256)
   const quantized = new Int32Array(1 << 15)
   const mask = new Uint8Array(width * height)
-  let borderCount = 0
   let foregroundPixels = 0
   let minX = width
   let minY = height
@@ -247,22 +274,20 @@ async function analyzePixels(assetBytes: Buffer): Promise<PixelAnalysis> {
   let maxY = -1
   let largestQuantized = 0
   for (let y = 0; y < height; y += 1) {
-    const borderRow = y < bandY || y >= height - bandY
     for (let x = 0; x < width; x += 1) {
       const pixel = y * width + x
       const offset = pixel * 4
+      const alpha = data[offset + 3] ?? 0
+      if (alpha <= SCRIPT_AUDIT_THRESHOLDS.alphaThreshold) continue
       const red = data[offset] ?? 0
       const green = data[offset + 1] ?? 0
       const blue = data[offset + 2] ?? 0
-      const alpha = data[offset + 3] ?? 0
-      if (borderRow || x < bandX || x >= width - bandX) {
-        borderRed[red] = (borderRed[red] ?? 0) + 1
-        borderGreen[green] = (borderGreen[green] ?? 0) + 1
-        borderBlue[blue] = (borderBlue[blue] ?? 0) + 1
-        borderAlpha[alpha] = (borderAlpha[alpha] ?? 0) + 1
-        borderCount += 1
+      if (opaqueBackground) {
+        const dr = red - borderRgb[0]
+        const dg = green - borderRgb[1]
+        const db = blue - borderRgb[2]
+        if (dr * dr + dg * dg + db * db <= chromaKeyDistanceSquared) continue
       }
-      if (alpha <= SCRIPT_AUDIT_THRESHOLDS.alphaThreshold) continue
       mask[pixel] = 1
       foregroundPixels += 1
       if (x < minX) minX = x
@@ -293,12 +318,8 @@ async function analyzePixels(assetBytes: Buffer): Promise<PixelAnalysis> {
         ? { left: minX, top: minY, right: maxX, bottom: maxY, area: foregroundPixels }
         : null,
     components,
-    borderRgb: [
-      medianOf(borderRed, borderCount),
-      medianOf(borderGreen, borderCount),
-      medianOf(borderBlue, borderCount)
-    ],
-    borderAlpha: medianOf(borderAlpha, borderCount),
+    borderRgb,
+    borderAlpha: borderAlphaMedian,
     foregroundRgb: [
       medianOf(foregroundRed, foregroundPixels),
       medianOf(foregroundGreen, foregroundPixels),
@@ -463,11 +484,10 @@ function layoutMontageCheck(
   separator: boolean
 ): SuitabilityCheck {
   if (analysis.components.length >= 2 && (rows >= 2 || columns >= 2 || separator)) {
-    const layout = `前景按 ${rows} 行 ${columns} 列分布`
     return suitabilityCheck(
       'layout.montage',
       'blocker',
-      `${layout}，疑似多格拼贴排版，不能作为单一立绘使用。`,
+      `前景包含 ${analysis.components.length} 个互不连通区域，无法排除拼版排版，不能作为单一立绘使用。`,
       0.85
     )
   }
