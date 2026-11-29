@@ -140,12 +140,38 @@ type ZodToJsonSchema = (
 
 const convertZodSchema = zodToJsonSchema as unknown as ZodToJsonSchema
 
+/**
+ * zod-to-json-schema 把 tuple 写成数组式 items，OpenAPI 3.0 只接受单一 items schema。
+ * tuple 在契约里都是定长简单值，这里统一折叠为同构 items 并保留长度约束。
+ */
+function normalizeTupleItems(node: unknown): void {
+  if (node === null || typeof node !== 'object') return
+  if (Array.isArray(node)) {
+    for (const entry of node) normalizeTupleItems(entry)
+    return
+  }
+  const record = node as JsonSchemaObject
+  const items = record.items
+  if (Array.isArray(items)) {
+    const schemas = items as JsonSchemaObject[]
+    const first = schemas[0]
+    const homogeneous =
+      schemas.length > 0 && schemas.every((schema) => JSON.stringify(schema) === JSON.stringify(first))
+    record.items = homogeneous ? first : { anyOf: schemas }
+    record.minItems = schemas.length
+    record.maxItems = schemas.length
+    delete record.additionalItems
+  }
+  for (const value of Object.values(record)) normalizeTupleItems(value)
+}
+
 export function zodSchemaToJsonSchema(schema: z.ZodTypeAny): JsonSchemaObject {
   const result = convertZodSchema(schema, {
     target: 'openApi3',
     $refStrategy: 'none'
   })
   delete result.$schema
+  normalizeTupleItems(result)
   return result
 }
 

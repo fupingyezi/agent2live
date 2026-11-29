@@ -144,7 +144,8 @@ export const live2dOperations: OperationSpec[] = [
     operationId: 'live2d.documents.patch',
     tag: 'Live2D',
     summary: '替换 Live2D 编辑文档状态',
-    description: '内容 hash 未变化时不写操作历史，也不推进 rowVersion；响应 ETag 是新 rowVersion。',
+    description:
+      '图层文档可附带声明式 operations；服务端按当前状态重放并要求结果与 state 一致。内容 hash 未变化时不写操作历史，也不推进 rowVersion；响应 ETag 是新 rowVersion。',
     params: params({ id: id('l2ddoc') }),
     request: { kind: 'json', schema: patchLive2DDocumentInputSchema },
     headers: ['if-match'],

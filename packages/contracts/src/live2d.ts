@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { layerOperationsSchema } from './live2d-layer-operations'
 
 /** 每个 Live2D 版本固定三个可编辑文档，语义由 kind 区分而不是各自建版本。 */
 export const LIVE2D_DOCUMENT_KINDS = ['preparation', 'layers', 'rig'] as const
@@ -42,9 +43,11 @@ export const setLive2DStageInputSchema = z
   })
   .strict()
 
+/** 图层文档可随整份状态提交本批声明式操作；旧调用方只发 state 仍然有效。 */
 export const patchLive2DDocumentInputSchema = z
   .object({
-    state: documentStateSchema
+    state: documentStateSchema,
+    operations: layerOperationsSchema.optional()
   })
   .strict()
 

@@ -220,6 +220,7 @@ const budgetCoordinatorDefinition: AgentDefinition = {
   projection: null,
   orchestration: {
     name: 'test.restart.budget.workflow',
+    allowedChildDefinitionIds: ['test.restart.child'],
     nodeQuotas: { agent: 1 },
     maxDepth: 2,
     maxNodes: 2,

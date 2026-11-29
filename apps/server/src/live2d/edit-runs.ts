@@ -3,6 +3,7 @@ import type { AgentHarness } from '@agent2live/agent-runtime'
 import {
   hashCanonical,
   isId,
+  live2dLayerDocumentStateSchema,
   newId,
   type Live2DDocumentDto,
   type Live2DEditRunDto
@@ -354,6 +355,16 @@ export class Live2DEditRunService {
       })
     }
     const candidateState = parseDocumentState(run.candidate_state_json)
+    // 采用是候选进入文档的最后一道门：图层文档必须仍满足 schema 与验证结论才允许写入。
+    if (document.kind === 'layers') {
+      const parsed = live2dLayerDocumentStateSchema.safeParse(candidateState)
+      if (!parsed.success || !parsed.data.validation.passed) {
+        throw new AppError('LIVE2D_EDIT_RUN_NOT_READY', {
+          runId: run.id,
+          reason: 'layers candidate failed revalidation'
+        })
+      }
+    }
 
     return withEvents(this.deps.db, this.deps.events, (events) => {
       const updated = this.deps.documents.applyEdit(

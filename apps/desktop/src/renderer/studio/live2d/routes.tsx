@@ -62,7 +62,9 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   const [switchError, setSwitchError] = React.useState<string | null>(null)
   const [entryError, setEntryError] = React.useState<string | null>(null)
   // 导航保护读取 ref：确认放弃后只放行这一次跳转，失败时脏标记仍然有效。
+  // 准备页与 PSD 页各自维护草稿，任一未保存都不能静默切页。
   const preparationDirtyRef = React.useRef(false)
+  const psdDirtyRef = React.useRef(false)
   const allowNavigationRef = React.useRef(false)
 
   const characterQuery = useQuery({
@@ -153,9 +155,10 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     : null
   const redirectVersionId = versionContext?.kind === 'redirect' ? versionContext.versionId : null
 
-  // 切换版本后新的准备页从干净状态开始；旧页面的未保存标记不能沿用到新版本。
+  // 切换版本后新页面从干净状态开始；旧页面的未保存标记不能沿用到新版本。
   React.useEffect(() => {
     preparationDirtyRef.current = false
+    psdDirtyRef.current = false
   }, [activeVersionId])
 
   React.useEffect(() => {
@@ -166,7 +169,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   }, [id, navigate, projectId, redirectVersionId, view.stage])
 
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
-    if (!preparationDirtyRef.current) return false
+    if (!preparationDirtyRef.current && !psdDirtyRef.current) return false
     if (allowNavigationRef.current) return false
     return (
       currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search
@@ -191,9 +194,13 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     preparationDirtyRef.current = dirty
   }, [])
 
-  /** 未保存的准备规格只能由用户显式放弃，避免切页或切版本时静默丢失编辑。 */
+  const handlePsdDirtyChange = React.useCallback((dirty: boolean): void => {
+    psdDirtyRef.current = dirty
+  }, [])
+
+  /** 未保存的准备规格或 PSD 修改只能由用户显式放弃，避免切页或切版本时静默丢失编辑。 */
   const confirmDiscardPreparation = (): boolean => {
-    if (!preparationDirtyRef.current) return true
+    if (!preparationDirtyRef.current && !psdDirtyRef.current) return true
     return window.confirm(DISCARD_MESSAGE)
   }
 
@@ -707,6 +714,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
             projectId={project.id}
             versionId={version.id}
             versionNumber={version.versionNumber}
+            onDirtyChange={handlePsdDirtyChange}
           />
         ) : (
           <div className="studio-page" key={version.id} data-testid={`${view.stage}-page`}>

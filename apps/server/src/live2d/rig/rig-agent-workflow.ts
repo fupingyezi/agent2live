@@ -291,6 +291,7 @@ export const live2dRigOptimizeDefinition: AgentDefinition = {
   },
   orchestration: {
     name: LIVE2D_RIG_AGENT_WORKFLOW_NAME,
+    allowedChildDefinitionIds: [LIVE2D_RIG_ANALYZE_ID, LIVE2D_RIG_EDIT_ID, LIVE2D_RIG_VERIFY_ID],
     nodeQuotas: { agent: 4, tool: 1, validator: 2 },
     maxDepth: 2,
     maxNodes: 10,

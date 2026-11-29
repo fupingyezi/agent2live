@@ -208,6 +208,34 @@ describe('applyLayerOperations', () => {
     expect(idsOf(next)).toEqual(['l2', 'l1', 'l4'])
   })
 
+  it('replaces pixels and the preview reference together when declared', () => {
+    const replaced = applyLayerOperations(layerDocument(), [
+      {
+        type: 'replace_layer_pixels',
+        layerId: 'l1',
+        assetId: 'ast_pixels',
+        previewAssetId: 'ast_preview_pixels',
+        width: 100,
+        height: 200
+      }
+    ])
+    expect(itemById(replaced, 'l1')).toMatchObject({
+      pixelAssetId: 'ast_pixels',
+      previewAssetId: 'ast_preview_pixels'
+    })
+
+    const pixelsOnly = applyLayerOperations(layerDocument(), [
+      {
+        type: 'replace_layer_pixels',
+        layerId: 'l1',
+        assetId: 'ast_pixels',
+        width: 100,
+        height: 200
+      }
+    ])
+    expect(itemById(pixelsOnly, 'l1').previewAssetId).toBe('ast_preview_body')
+  })
+
   it('renames, toggles visibility, opacity and locking in place', () => {
     const renamed = applyLayerOperations(layerDocument(), [
       { type: 'rename_layer', layerId: 'l1', name: 'torso' }

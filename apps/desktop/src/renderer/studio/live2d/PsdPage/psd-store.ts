@@ -344,10 +344,12 @@ export const usePsdStore = create<PsdStoreState>((set, get) => {
     },
 
     replaceLayerPixels(layerId, input) {
+      // 像素与缩略图共用同一个新资产：画布与图层列表都立刻反映替换结果。
       mutate({
         type: 'replace_layer_pixels',
         layerId,
         assetId: input.assetId,
+        previewAssetId: input.assetId,
         width: input.width,
         height: input.height
       })

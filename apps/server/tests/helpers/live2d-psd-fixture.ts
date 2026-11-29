@@ -4,7 +4,7 @@ export const PSD_FIXTURE_WIDTH = 1024
 
 export const PSD_FIXTURE_HEIGHT = 1024
 
-/** 顺序即解析结果的期望顺序：PSD 面板自下而上，组条目紧跟其子图层。 */
+/** 顺序即解析结果的期望顺序：ag-psd 的 children 与面板一致自上而下，组条目紧跟其子图层。 */
 export const PSD_FIXTURE_LAYER_NAMES = [
   'body',
   'face',

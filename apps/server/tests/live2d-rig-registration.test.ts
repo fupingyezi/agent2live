@@ -141,6 +141,11 @@ describe('live2d rig agent registration', () => {
     expect(validateAgentDefinition(live2dRigOptimizeDefinition)).toEqual([])
     const orchestration = live2dRigOptimizeDefinition.orchestration
     expect(orchestration).toBeDefined()
+    expect(orchestration!.allowedChildDefinitionIds).toEqual([
+      LIVE2D_RIG_ANALYZE_ID,
+      LIVE2D_RIG_EDIT_ID,
+      LIVE2D_RIG_VERIFY_ID
+    ])
     expect(orchestration!.maxDepth).toBeLessThanOrEqual(3)
     expect(orchestration!.maxNodes).toBeLessThanOrEqual(10)
     expect(orchestration!.maxConcurrentReadOnly).toBeLessThanOrEqual(2)

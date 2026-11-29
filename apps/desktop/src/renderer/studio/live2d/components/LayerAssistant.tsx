@@ -129,7 +129,7 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
       <p className={styles.intent}>{candidate.intent}</p>
       {summary ? <p className={styles.muted}>{summary}</p> : null}
       <p className={styles.muted}>影响图层：{affected}</p>
-      <p className={styles.muted}>变化像素：{candidateState.changedPixels}</p>
+      <p className={styles.muted}>变化像素（包围盒估算）：{candidateState.changedPixels}</p>
       <div className={styles.comparison}>
         <CandidatePreview assetId={candidate.beforeAssetIds[0] ?? null} label="修改前" />
         <CandidatePreview assetId={candidate.afterAssetIds[0] ?? null} label="修改后" />

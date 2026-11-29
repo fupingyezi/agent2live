@@ -5,6 +5,7 @@ import { Live2DBuildService } from '../src/live2d/builds'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { png } from './helpers/files'
+import { validLayerDocumentState } from './helpers/layer-document-state'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'
 
 const IDS: RequestIds = { requestId: 'live2d-builds-test', traceId: 'live2d-builds-test' }
@@ -95,9 +96,10 @@ interface BuildFixture {
 /** 先改图层再写绑定依赖 hash，得到一份可直接构建的状态。 */
 async function readyFixture(): Promise<BuildFixture> {
   const { ctx, seed } = await fixture()
+  const assetId = await ingestPsdAsset(ctx)
   const layers = ctx.services.live2dDocuments.patch(
     seed.documentIds.layers,
-    { state: { layers: [{ id: 'face', visible: true }] } },
+    { state: validLayerDocumentState({ bindingReadyPsdAssetId: assetId }) },
     ctx.services.live2dDocuments.get(seed.documentIds.layers).rowVersion,
     IDS
   )
@@ -119,7 +121,7 @@ async function readyFixture(): Promise<BuildFixture> {
     ctx,
     seed,
     jobId: insertSucceededJob(ctx),
-    assetId: await ingestPsdAsset(ctx),
+    assetId,
     layers,
     rig,
     preparation
@@ -258,9 +260,15 @@ describe('live2d build service', () => {
 
       ctx.clock.advance(10_000)
       const currentLayer = ctx.services.live2dDocuments.get(fixture.layers.id)
+      const editedState = validLayerDocumentState({
+        bindingReadyPsdAssetId: fixture.assetId,
+        items: (validLayerDocumentState().items as Array<Record<string, unknown>>).map((item) =>
+          item.id === 'l_face' ? { ...item, visible: false } : item
+        )
+      })
       ctx.services.live2dDocuments.patch(
         fixture.layers.id,
-        { state: { layers: [{ id: 'face', visible: false }] } },
+        { state: editedState },
         currentLayer.rowVersion,
         IDS
       )
@@ -290,14 +298,14 @@ describe('live2d build service', () => {
   it('refuses to freeze while the rig is marked for rebinding', async () => {
     const { ctx, seed } = await fixture()
     try {
+      const jobId = insertSucceededJob(ctx)
+      const assetId = await ingestPsdAsset(ctx)
       const layers = ctx.services.live2dDocuments.patch(
         seed.documentIds.layers,
-        { state: { layers: [{ id: 'face' }] } },
+        { state: validLayerDocumentState({ bindingReadyPsdAssetId: assetId }) },
         ctx.services.live2dDocuments.get(seed.documentIds.layers).rowVersion,
         IDS
       )
-      const jobId = insertSucceededJob(ctx)
-      const assetId = await ingestPsdAsset(ctx)
       const error = thrownError(() =>
         ctx.services.live2dBuilds.freeze(
           seed.live2dProjectVersionId,
@@ -357,7 +365,7 @@ describe('live2d build service', () => {
       expect(layerAssetId).not.toBe(fixture.assetId)
       const patchedLayer = ctx.services.live2dDocuments.patch(
         layer.id,
-        { state: { ...layer.state, bindingReadyPsdAssetId: layerAssetId } },
+        { state: validLayerDocumentState({ bindingReadyPsdAssetId: layerAssetId }) },
         layer.rowVersion,
         IDS
       )
@@ -387,6 +395,26 @@ describe('live2d build service', () => {
     try {
       const seen: string[] = []
       const syntheticAssetId = newId('asset')
+      const currentLayer = ctx.services.live2dDocuments.get(fixture.layers.id)
+      const patchedLayer = ctx.services.live2dDocuments.patch(
+        fixture.layers.id,
+        { state: validLayerDocumentState({ bindingReadyPsdAssetId: syntheticAssetId }) },
+        currentLayer.rowVersion,
+        IDS
+      )
+      const currentRig = ctx.services.live2dDocuments.get(fixture.rig.id)
+      ctx.services.live2dDocuments.patch(
+        fixture.rig.id,
+        {
+          state: {
+            ...currentRig.state,
+            needsRebind: false,
+            sourceLayerContentHash: patchedLayer.contentHash
+          }
+        },
+        currentRig.rowVersion,
+        IDS
+      )
       const service = new Live2DBuildService({
         db: ctx.db,
         clock: ctx.clock,

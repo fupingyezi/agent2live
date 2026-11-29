@@ -246,6 +246,56 @@ function operationCount(ctx: TestApp, documentId: string): number {
 }
 
 describe('live2d edit run service', () => {
+  it('revalidates layer document schema and validation before accepting a candidate', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const requiredItems = ['body', 'face', 'eyes', 'mouth'].map((role) => ({
+        id: `l_${role}`,
+        name: role,
+        role,
+        bbox: [0, 0, 32, 32],
+        visible: true,
+        opacity: 1,
+        blendMode: 'normal',
+        previewAssetId: `preview_${role}`,
+        locked: false
+      }))
+      const failedValidation = {
+        schema: 'live2d-layer-document/1',
+        sourceKind: 'psd_import',
+        width: 32,
+        height: 32,
+        bindingReadyPsdAssetId: 'psd_asset',
+        items: requiredItems,
+        validation: { passed: false, blockers: ['broken'], warnings: [] }
+      }
+      const { run, document } = await recordFor(ctx, seed, {
+        documentId: seed.documentIds.layers,
+        candidateState: failedValidation
+      })
+      const error = thrownError(() =>
+        ctx.services.live2dEditRuns.accept(seed.documentIds.layers, run.id, document.rowVersion, IDS)
+      )
+      expect(error.code).toBe('LIVE2D_EDIT_RUN_NOT_READY')
+
+      const malformed = await recordFor(ctx, seed, {
+        documentId: seed.documentIds.layers,
+        candidateState: { schema: 'live2d-layer-document/1', items: [] }
+      })
+      const malformedError = thrownError(() =>
+        ctx.services.live2dEditRuns.accept(
+          seed.documentIds.layers,
+          malformed.run.id,
+          malformed.document.rowVersion,
+          IDS
+        )
+      )
+      expect(malformedError.code).toBe('LIVE2D_EDIT_RUN_NOT_READY')
+    } finally {
+      await ctx.close()
+    }
+  })
+
   it('records a completed proposal and accepts it as exactly one ai operation', async () => {
     const { ctx, seed } = await fixture()
     try {
@@ -935,7 +985,27 @@ describe('live2d edit run service', () => {
       })
       const moved = ctx.services.live2dDocuments.patch(
         staleDocument.id,
-        { state: { layers: [{ id: 'moved' }] } },
+        {
+          state: {
+            schema: 'live2d-layer-document/1',
+            sourceKind: 'psd_import',
+            width: 64,
+            height: 64,
+            bindingReadyPsdAssetId: 'psd_asset',
+            items: ['body', 'face', 'eyes', 'mouth'].map((role) => ({
+              id: `l_${role}`,
+              name: role,
+              role,
+              bbox: [0, 0, 64, 64],
+              visible: true,
+              opacity: 1,
+              blendMode: 'normal',
+              previewAssetId: `preview_${role}`,
+              locked: false
+            })),
+            validation: { passed: true, blockers: [], warnings: [] }
+          }
+        },
         staleDocument.rowVersion,
         IDS
       )

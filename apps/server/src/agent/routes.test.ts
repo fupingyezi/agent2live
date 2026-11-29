@@ -71,6 +71,7 @@ const coordinatorDefinition: AgentDefinition = {
   projection: null,
   orchestration: {
     name: 'test.coordinator',
+    allowedChildDefinitionIds: ['test.echo'],
     nodeQuotas: { agent: 1 },
     maxDepth: 2,
     maxNodes: 2,

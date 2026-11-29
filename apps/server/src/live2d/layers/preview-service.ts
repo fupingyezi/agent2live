@@ -76,7 +76,8 @@ async function opacityAdjusted(bytes: Buffer, opacity: number): Promise<Buffer> 
 
 /**
  * 预览以图层缩略图为底：画布尺寸的图层直接叠加，像素替换资产是包围盒局部图，
- * 按同一缩放贴合到原位置。图层顺序按文档顺序自下而上合成，隐藏与全透明层跳过。
+ * 按同一缩放贴合到原位置。items 自下而上，合成顺序与画布一致，隐藏与全透明层跳过；
+ * 非 normal 混合模式仍按普通 alpha 叠加，预览只表达大致覆盖关系。
  */
 export class LayerPreviewService {
   constructor(private readonly deps: LayerPreviewServiceDeps) {}
@@ -110,7 +111,7 @@ export class LayerPreviewService {
 
   private async composite(state: Live2DLayerDocumentState, geometry: PreviewGeometry): Promise<Buffer> {
     const layers: CompositeLayer[] = []
-    for (const item of [...state.items].reverse()) {
+    for (const item of state.items) {
       if (!item.visible || item.opacity <= 0) continue
       const sourceAssetId = item.pixelAssetId ?? item.previewAssetId
       const source = this.deps.assets.openContent(sourceAssetId)

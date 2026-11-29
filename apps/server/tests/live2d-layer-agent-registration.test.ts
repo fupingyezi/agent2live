@@ -119,6 +119,11 @@ describe('live2d layer agent definitions', () => {
       childFailurePolicy: 'fail_workflow',
       orchestration: {
         name: 'live2d-layer-optimize',
+        allowedChildDefinitionIds: [
+          LIVE2D_LAYERS_ANALYZE_ID,
+          LIVE2D_LAYERS_SCRIPT_ID,
+          LIVE2D_LAYERS_VERIFY_ID
+        ],
         maxDepth: 3,
         maxNodes: 10,
         maxConcurrentReadOnly: 3

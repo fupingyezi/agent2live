@@ -7,10 +7,11 @@ import type { PsdSelection } from '../PsdPage/psd-store'
 import {
   documentPointFromClient,
   documentPointToLayer,
-  layerDrawOrigin,
+  layerImageSourceRect,
   layerSelectionOrigin,
   layerSizeOf,
   maskRgba,
+  paintDocumentLayers,
   type CanvasPoint
 } from '../PsdPage/psd-view'
 import { lassoPathMask, type MaskPoint } from '../PsdPage/selection/lasso'
@@ -115,29 +116,32 @@ function tokenColor(element: HTMLElement, name: string): string {
   return value.length > 0 ? value : 'transparent'
 }
 
-function activeLayerImageData(item: Live2DLayerDocumentItem, image: HTMLImageElement): MagicWandImage | null {
+/** 魔棒读取图层局部像素：整篇文档缩略图先按包围盒裁切，像素资产已是对齐的图层图。 */
+function activeLayerImageData(
+  state: Live2DLayerDocumentState,
+  item: Live2DLayerDocumentItem,
+  image: HTMLImageElement
+): MagicWandImage | null {
   const size = layerSizeOf(item)
   if (size.width <= 0 || size.height <= 0) return null
+  const source = layerImageSourceRect(state, item, image.naturalWidth, image.naturalHeight)
+  if (source.width <= 0 || source.height <= 0) return null
   const canvas = document.createElement('canvas')
   canvas.width = size.width
   canvas.height = size.height
   const context = canvas.getContext('2d')
   if (context === null) return null
-  if (item.pixelAssetId === undefined) {
-    context.drawImage(
-      image,
-      item.bbox[0],
-      item.bbox[1],
-      size.width,
-      size.height,
-      0,
-      0,
-      size.width,
-      size.height
-    )
-  } else {
-    context.drawImage(image, 0, 0, size.width, size.height)
-  }
+  context.drawImage(
+    image,
+    source.left,
+    source.top,
+    source.width,
+    source.height,
+    0,
+    0,
+    size.width,
+    size.height
+  )
   const pixels = context.getImageData(0, 0, size.width, size.height)
   return { data: pixels.data, width: size.width, height: size.height }
 }
@@ -233,7 +237,7 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
     const assetId = activeItem.pixelAssetId ?? activeItem.previewAssetId
     const image = images.get(assetId)
     if (image === undefined) return
-    const pixels = activeLayerImageData(activeItem, image)
+    const pixels = activeLayerImageData(state, activeItem, image)
     if (pixels === null) return
     const origin = layerSelectionOrigin(activeItem)
     const local = documentPointToLayer(point, activeItem)
@@ -363,15 +367,7 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
     const context = canvas.getContext('2d')
     if (context === null) return
     context.clearRect(0, 0, state.width, state.height)
-    for (const item of state.items) {
-      if (!item.visible || item.opacity <= 0) continue
-      const image = images.get(item.pixelAssetId ?? item.previewAssetId)
-      if (image === undefined) continue
-      const origin = layerDrawOrigin(state, item)
-      context.globalAlpha = item.opacity
-      context.drawImage(image, origin.left, origin.top, origin.width, origin.height)
-    }
-    context.globalAlpha = 1
+    paintDocumentLayers(context, state, (assetId) => images.get(assetId))
     if (overlaySelection !== null) {
       drawSelectionOverlay(context, state, overlaySelection, canvas)
     }

@@ -19,6 +19,7 @@ import {
 import { createLive2DHostDomain, LIVE2D_DOCUMENT_AGENT_SCOPE } from '../src/live2d/agent-domain'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
+import { validLayerDocumentState } from './helpers/layer-document-state'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'
 
 const IDS: RequestIds = { requestId: 'live2d-agent-domain-test', traceId: 'live2d-agent-domain-test' }
@@ -213,7 +214,12 @@ describe('live2d agent domain', () => {
 
       const base = { live2dDocument: patchedPreparation.contentHash, [layers.id]: layers.contentHash }
       expect(await domain.verifyBase(preparation.id, base)).toEqual([])
-      const patchedLayers = documents.patch(layers.id, { state: { layers: [] } }, layers.rowVersion, IDS)
+      const patchedLayers = documents.patch(
+        layers.id,
+        { state: validLayerDocumentState() },
+        layers.rowVersion,
+        IDS
+      )
       expect(await domain.verifyBase(preparation.id, base)).toEqual([layers.id])
       expect(
         await domain.verifyBase(preparation.id, {

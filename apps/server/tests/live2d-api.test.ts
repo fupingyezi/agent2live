@@ -12,6 +12,7 @@ import { createAgentRuntime, type AgentRuntimeBundle } from '../src/agent/adapte
 import { createLive2DHostDomain, type AgentDomainRegistration } from '../src/live2d/agent-domain'
 import { hashLive2DDocumentState } from '../src/live2d/state'
 import { createTestApp, type TestApp } from './helpers/app'
+import { validLayerDocumentState } from './helpers/layer-document-state'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'
 
 const PROJECT_CREATE_KEY = 'live2d-api-project-1'
@@ -423,7 +424,7 @@ describe('live2d M0 API integration', () => {
     })
 
     const layers = await readDocument(ctx, seed.documentIds.layers)
-    const layerState = { layers: [{ id: 'face', visible: true }] }
+    const layerState = validLayerDocumentState()
     const patchedLayers = await patchDocumentOverHttp(ctx, layers.id, layers.rowVersion, layerState)
     expect(patchedLayers.statusCode).toBe(200)
     expect(patchedLayers.json<HttpDocument>()).toMatchObject({

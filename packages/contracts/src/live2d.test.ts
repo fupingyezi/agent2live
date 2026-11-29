@@ -130,6 +130,22 @@ describe('live2d input schemas', () => {
     expect(() => patchLive2DDocumentInputSchema.parse({ state: [] })).toThrow()
     expect(() => patchLive2DDocumentInputSchema.parse({ state: {}, kind: 'layers' })).toThrow()
   })
+
+  it('accepts an optional declared operation batch with the state', () => {
+    const operations = [{ type: 'set_opacity', layerId: 'l1', opacity: 0.5 }]
+    expect(patchLive2DDocumentInputSchema.parse({ state: {}, operations })).toEqual({
+      state: {},
+      operations
+    })
+    expect(() => patchLive2DDocumentInputSchema.parse({ state: {}, operations: [] })).toThrow()
+    expect(() =>
+      patchLive2DDocumentInputSchema.parse({
+        state: {},
+        operations: [{ type: 'set_opacity', layerId: 'l1', opacity: 2 }]
+      })
+    ).toThrow()
+    expect(() => patchLive2DDocumentInputSchema.parse({ state: {}, operations: 'x' })).toThrow()
+  })
 })
 
 describe('live2d DTO shapes', () => {

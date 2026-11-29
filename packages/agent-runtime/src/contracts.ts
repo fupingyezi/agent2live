@@ -215,9 +215,11 @@ export type DispatchNodeType =
   | 'approval'
   | 'join'
 
-/** 编排工作流的静态上限：节点类型配额、深度、节点总数与只读并发。 */
+/** 编排工作流的静态上限：节点类型配额、深度、节点总数、只读并发与可派发子定义。 */
 export interface WorkflowDefinition {
   name: string
+  /** 协调者只能派发这里列出的 definition id；空清单让编排定义在加载时即被拒绝。 */
+  allowedChildDefinitionIds?: readonly string[]
   nodeQuotas: Partial<Record<DispatchNodeType, number>>
   maxDepth: number
   maxNodes: number
@@ -377,7 +379,16 @@ export function validateAgentDefinition(definition: AgentDefinition): string[] {
     if (!limits.costBudget) {
       errors.push('ORCHESTRATION_REQUIRES_COST_BUDGET')
     }
-    const { maxDepth, maxNodes, maxConcurrentReadOnly, nodeQuotas } = definition.orchestration
+    const { maxDepth, maxNodes, maxConcurrentReadOnly, nodeQuotas, allowedChildDefinitionIds } =
+      definition.orchestration
+    // 没有子定义白名单时，任意注册定义都可能被模型派发，编排边界无法静态审计。
+    if (
+      !Array.isArray(allowedChildDefinitionIds) ||
+      allowedChildDefinitionIds.length === 0 ||
+      allowedChildDefinitionIds.some((id) => typeof id !== 'string' || id.trim().length === 0)
+    ) {
+      errors.push('ORCHESTRATION_CHILD_ALLOWLIST_REQUIRED')
+    }
     if (!Number.isInteger(maxDepth) || maxDepth < 1) {
       errors.push('ORCHESTRATION_MAX_DEPTH_INVALID')
     } else if (maxDepth > MAX_ORCHESTRATION_DEPTH) {

@@ -265,15 +265,29 @@ afterEach(() => {
   cleanup()
 })
 
-function renderPage() {
+function renderPage(props: Partial<React.ComponentProps<typeof PsdPage>> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/characters/chr_1/live2d?stage=psd']}>
-        <PsdPage characterId="chr_1" projectId="l2d_1" versionId="l2dv_1" versionNumber={1} />
+        <PsdPage characterId="chr_1" projectId="l2d_1" versionId="l2dv_1" versionNumber={1} {...props} />
       </MemoryRouter>
     </QueryClientProvider>
   )
+}
+
+/** 构造只含 PNG 签名与 IHDR 宽高的文件；服务端与客户端都只需读取这两个字段。 */
+function pngFile(width: number, height: number, type = 'image/png'): File {
+  const bytes = new Uint8Array(24)
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0)
+  const header = new DataView(bytes.buffer)
+  header.setUint32(16, width)
+  header.setUint32(20, height)
+  return new File([bytes], 'pixels.png', { type })
+}
+
+function selectFile(input: HTMLElement, file: File): void {
+  fireEvent.change(input, { target: { files: [file] } })
 }
 
 async function waitForPage(): Promise<void> {
@@ -315,6 +329,8 @@ describe('PsdPage', () => {
     expect(within(row).getByLabelText('不透明度 脸')).toBeDisabled()
     expect(within(row).getByRole('button', { name: '上移图层 脸' })).toBeDisabled()
     expect(within(row).getByRole('button', { name: '删除图层 脸' })).toBeDisabled()
+    expect(within(row).getByRole('button', { name: '隐藏图层 脸' })).toBeDisabled()
+    expect(within(row).getByTestId('layer-pixels-face')).toBeDisabled()
     expect(within(row).getByRole('button', { name: '解锁图层 脸' })).toBeEnabled()
     expect(screen.getByRole('checkbox', { name: '目标图层 脸' })).toBeDisabled()
   })
@@ -342,7 +358,7 @@ describe('PsdPage', () => {
     const card = await screen.findByTestId('layer-candidate-cand-1')
     expect(within(card).getByText('让脸更柔和')).toBeInTheDocument()
     expect(within(card).getByText(/影响图层：脸/)).toBeInTheDocument()
-    expect(within(card).getByText('变化像素：32')).toBeInTheDocument()
+    expect(within(card).getByText('变化像素（包围盒估算）：32')).toBeInTheDocument()
     expect(within(card).getByRole('img', { name: '修改前' })).toHaveAttribute('src', 'blob:asset-before')
     expect(within(card).getByRole('img', { name: '修改后' })).toHaveAttribute('src', 'blob:asset-after')
     expect(within(card).getByRole('button', { name: '接受候选' })).toBeEnabled()
@@ -422,12 +438,139 @@ describe('PsdPage', () => {
     await waitFor(() => {
       expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
     })
-    const [documentId, state, rowVersion] = mutationApi.patchLive2DDocument.mock.calls[0]!
+    const [documentId, state, rowVersion, operations] = mutationApi.patchLive2DDocument.mock.calls[0]!
     expect(documentId).toBe('doc-layers')
     expect(rowVersion).toBe(4)
+    expect(operations).toEqual([{ type: 'set_opacity', layerId: 'face', opacity: 0.3 }])
     const committedItems = (state as { items: Live2DLayerDocumentItem[] }).items
     expect(committedItems.find((item) => item.id === 'face')?.opacity).toBeCloseTo(0.3)
     expect(usePsdStore.getState().dirty).toBe(false)
+  })
+
+  it('moves layers toward the top by increasing their state index', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    const row = screen.getByTestId('layer-row-face')
+    await user.click(within(row).getByRole('button', { name: '上移图层 脸' }))
+
+    expect(usePsdStore.getState().pending).toEqual([{ type: 'reorder_layer', layerId: 'face', toIndex: 2 }])
+    expect(usePsdStore.getState().draft?.items.map((item) => item.id)).toEqual([
+      'body',
+      'eyes',
+      'face',
+      'mouth'
+    ])
+
+    fireEvent.keyDown(row, { key: 'ArrowUp', altKey: true })
+    expect(usePsdStore.getState().pending).toEqual([{ type: 'reorder_layer', layerId: 'face', toIndex: 3 }])
+
+    fireEvent.keyDown(row, { key: 'ArrowDown', altKey: true })
+    expect(usePsdStore.getState().pending).toEqual([{ type: 'reorder_layer', layerId: 'face', toIndex: 2 }])
+  })
+
+  it('creates a transparent document-sized layer through asset upload', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    await user.click(screen.getByRole('button', { name: '新增图层' }))
+
+    await waitFor(() => {
+      expect(studioApi.uploadAsset).toHaveBeenCalledTimes(1)
+    })
+    expect(studioApi.uploadAsset.mock.calls[0]![0]).toBeInstanceOf(File)
+    const draft = usePsdStore.getState().draft
+    const added = draft?.items.at(-1)
+    expect(added).toMatchObject({
+      name: '新增图层 5',
+      role: 'other',
+      bbox: [0, 0, 32, 32],
+      visible: true,
+      opacity: 1,
+      locked: false,
+      previewAssetId: 'mask-asset',
+      pixelAssetId: 'mask-asset'
+    })
+    expect(usePsdStore.getState().pending).toEqual([{ type: 'add_layer', layer: added }])
+
+    await user.click(screen.getByRole('button', { name: '提交修改' }))
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+    })
+    expect(mutationApi.patchLive2DDocument.mock.calls[0]![3]).toEqual([{ type: 'add_layer', layer: added }])
+  })
+
+  it('replaces a layer with a PNG whose dimensions match the layer bbox', async () => {
+    renderPage()
+    await waitForPage()
+
+    selectFile(screen.getByTestId('layer-pixels-face'), pngFile(8, 4))
+
+    await waitFor(() => {
+      expect(studioApi.uploadAsset).toHaveBeenCalledTimes(1)
+    })
+    expect(studioApi.uploadAsset.mock.calls[0]![0]).toBeInstanceOf(File)
+    const face = usePsdStore.getState().draft?.items.find((item) => item.id === 'face')
+    expect(face).toMatchObject({
+      pixelAssetId: 'mask-asset',
+      previewAssetId: 'mask-asset'
+    })
+    expect(usePsdStore.getState().pending).toEqual([
+      {
+        type: 'replace_layer_pixels',
+        layerId: 'face',
+        assetId: 'mask-asset',
+        previewAssetId: 'mask-asset',
+        width: 8,
+        height: 4
+      }
+    ])
+  })
+
+  it('rejects a replacement PNG whose dimensions do not match the layer bbox', async () => {
+    renderPage()
+    await waitForPage()
+
+    selectFile(screen.getByTestId('layer-pixels-face'), pngFile(7, 4))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('不一致')
+    expect(studioApi.uploadAsset).not.toHaveBeenCalled()
+    expect(usePsdStore.getState().pending).toEqual([])
+    expect(
+      usePsdStore.getState().draft?.items.find((item) => item.id === 'face')?.pixelAssetId
+    ).toBeUndefined()
+  })
+
+  it('rejects non-PNG replacement files before uploading', async () => {
+    renderPage()
+    await waitForPage()
+
+    selectFile(
+      screen.getByTestId('layer-pixels-face'),
+      new File([new Uint8Array(24)], 'pixels.jpg', {
+        type: 'image/jpeg'
+      })
+    )
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('PNG')
+    expect(studioApi.uploadAsset).not.toHaveBeenCalled()
+  })
+
+  it('reports dirty PSD drafts to the parent navigation guard', async () => {
+    const onDirtyChange = vi.fn()
+    renderPage({ onDirtyChange })
+    await waitForPage()
+    await waitFor(() => {
+      expect(onDirtyChange).toHaveBeenCalledWith(false)
+    })
+
+    fireEvent.change(screen.getByLabelText('不透明度 脸'), { target: { value: '40' } })
+
+    await waitFor(() => {
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    })
   })
 
   it('adopts an accepted candidate and refreshes document, operations and candidate queries', async () => {

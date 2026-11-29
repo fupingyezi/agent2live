@@ -62,6 +62,7 @@ const coordinatorDefinition: AgentDefinition = {
   allowedTools: ['orchestration.dispatch'],
   orchestration: {
     name: 'test.lease.flow',
+    allowedChildDefinitionIds: ['test.lease.child'],
     nodeQuotas: { agent: 2 },
     maxDepth: 2,
     maxNodes: 2,

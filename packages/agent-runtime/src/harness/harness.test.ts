@@ -2731,6 +2731,7 @@ const coordinatorDefinition: AgentDefinition = {
   allowedTools: ['orchestration.dispatch'],
   orchestration: {
     name: 'test.coordinator',
+    allowedChildDefinitionIds: ['test.model', 'test.large-child', 'test.skill', 'test.coordinator'],
     nodeQuotas: { agent: 2 },
     maxDepth: 2,
     maxNodes: 2,
@@ -2783,6 +2784,7 @@ const externalCoordinatorDefinition: AgentDefinition = {
   id: 'test.external.coordinator',
   orchestration: {
     name: 'test.external.coordinator',
+    allowedChildDefinitionIds: ['test.model'],
     nodeQuotas: { external_agent: 1 },
     maxDepth: 2,
     maxNodes: 2,
@@ -2804,6 +2806,7 @@ const recoveryCoordinatorDefinition: AgentDefinition = {
   id: 'test.recovery.coordinator',
   orchestration: {
     name: 'test.recovery.coordinator',
+    allowedChildDefinitionIds: ['test.model'],
     nodeQuotas: { agent: 1, external_agent: 1 },
     maxDepth: 2,
     maxNodes: 2,
@@ -3050,6 +3053,26 @@ describe('child run orchestration', () => {
     ).rejects.toMatchObject({ code: 'AGENT_CHILD_MUST_NOT_ORCHESTRATE' })
     await harness.interrupt(parent.id)
     await harness.awaitTerminal(parent.id)
+  })
+
+  it('rejects child definitions outside the coordinator allowlist', async () => {
+    const outsider: AgentDefinition = { ...definition, id: 'test.outsider' }
+    const { harness } = orchestrationHarness({
+      definitions: [definition, coordinatorDefinition, outsider],
+      providerGateways: blockingGateway()
+    })
+    const parent = await startCoordinator(harness)
+    await expect(
+      harness.createChildRun(childRequest(parent.id, 'call_1', { definitionId: outsider.id }))
+    ).rejects.toMatchObject({
+      code: 'AGENT_CHILD_DEFINITION_NOT_ALLOWED',
+      details: { parentDefinitionId: coordinatorDefinition.id, definitionId: outsider.id }
+    })
+    const declared = await harness.createChildRun(childRequest(parent.id, 'call_2'))
+    expect(declared.created).toBe(true)
+    await harness.interrupt(parent.id)
+    await harness.awaitTerminal(parent.id)
+    await harness.awaitTerminal(declared.runId)
   })
 
   it('rejects child creation under a parent without orchestration', async () => {

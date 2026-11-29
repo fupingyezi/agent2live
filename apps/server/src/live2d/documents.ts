@@ -2,7 +2,9 @@ import type Database from 'better-sqlite3'
 import {
   LIVE2D_EDIT_HISTORY_LIMIT,
   isId,
+  live2dLayerDocumentStateSchema,
   newId,
+  type LayerOperation,
   type Live2DDocumentDto,
   type Live2DEditOperationDto
 } from '@agent2live/contracts'
@@ -12,6 +14,7 @@ import type { AuditService } from '../services/audit'
 import type { Clock } from '../services/clock'
 import { withEvents, type EventBuffer } from '../services/events-buffer'
 import type { RequestIds } from '../services/request-ids'
+import { applyLayerOperationBatch, createLayerOperationAssetLookup } from './layers/operation-validator'
 import { parseDocumentState, toDocumentDto, type DocumentRow } from './projects'
 import { hashLive2DDocumentState } from './state'
 
@@ -108,16 +111,45 @@ export class Live2DDocumentService {
 
   patch(
     documentId: string,
-    input: { state: Record<string, unknown> },
+    input: { state: Record<string, unknown>; operations?: readonly LayerOperation[] | undefined },
     expectedRowVersion: number,
     ids: RequestIds
   ): Live2DDocumentDto {
-    return this.applyEdit(
-      documentId,
-      { state: input.state, source: 'manual', editRunId: null },
-      expectedRowVersion,
-      ids
-    )
+    const document = this.requireDocumentRow(documentId)
+    const state = this.validatedLayerPatchState(document, input)
+    return this.applyEdit(documentId, { state, source: 'manual', editRunId: null }, expectedRowVersion, ids)
+  }
+
+  /**
+   * 图层文档的手工提交必须先是合法的图层状态；携带操作批次时，服务端按当前文档重新
+   * 应用并核对结果与提交状态一致，避免客户端声明与实际状态分叉。
+   */
+  private validatedLayerPatchState(
+    document: DocumentRow,
+    input: { state: Record<string, unknown>; operations?: readonly LayerOperation[] | undefined }
+  ): Record<string, unknown> {
+    if (document.kind !== 'layers') return input.state
+    const submitted = live2dLayerDocumentStateSchema.safeParse(input.state)
+    if (!submitted.success) {
+      throw new AppError('REQUEST_INVALID', { reason: 'layer document state is invalid' })
+    }
+    if (input.operations === undefined) return submitted.data
+    const current = live2dLayerDocumentStateSchema.safeParse(parseDocumentState(document.state_json))
+    if (!current.success) {
+      throw new AppError('REQUEST_INVALID', { reason: 'stored layer document state is invalid' })
+    }
+    const derived = applyLayerOperationBatch({
+      storedState: current.data,
+      operations: input.operations,
+      actor: 'user',
+      lookupAsset: createLayerOperationAssetLookup(this.deps.db)
+    })
+    if (hashLive2DDocumentState(derived) !== hashLive2DDocumentState(submitted.data)) {
+      throw new AppError('REQUEST_INVALID', {
+        reason: 'layer document state does not match the submitted operations'
+      })
+    }
+    return derived
   }
 
   /**

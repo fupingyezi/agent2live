@@ -181,6 +181,34 @@ describe('psd store commands', () => {
     expect(state.rowVersion).toBe(3)
   })
 
+  it('replaces both pixel and preview assets in one operation', () => {
+    const { submitBatch } = installCallbacks()
+    hydrate()
+
+    usePsdStore.getState().replaceLayerPixels('face', {
+      assetId: 'ast-new-pixels',
+      width: 8,
+      height: 4
+    })
+
+    const face = usePsdStore.getState().draft?.items.find((item) => item.id === 'face')
+    expect(face).toMatchObject({
+      pixelAssetId: 'ast-new-pixels',
+      previewAssetId: 'ast-new-pixels'
+    })
+    expect(usePsdStore.getState().pending).toEqual([
+      {
+        type: 'replace_layer_pixels',
+        layerId: 'face',
+        assetId: 'ast-new-pixels',
+        previewAssetId: 'ast-new-pixels',
+        width: 8,
+        height: 4
+      }
+    ])
+    expect(submitBatch).not.toHaveBeenCalled()
+  })
+
   it('moves the selection only in preview state without a history entry', () => {
     const { submitBatch, undo } = installCallbacks()
     hydrate()

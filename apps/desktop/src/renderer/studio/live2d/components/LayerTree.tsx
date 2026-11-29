@@ -15,6 +15,8 @@ export interface LayerTreeProps {
   onOpacityChange(layerId: string, opacity: number): void
   onReorder(layerId: string, toIndex: number): void
   onRemove(layerId: string): void
+  onAddLayer(): void
+  onReplacePixels(layerId: string, file: File): void
 }
 
 interface LayerRowProps {
@@ -30,6 +32,7 @@ interface LayerRowProps {
   onOpacityChange(layerId: string, opacity: number): void
   onReorder(layerId: string, toIndex: number): void
   onRemove(layerId: string): void
+  onReplacePixels(layerId: string, file: File): void
 }
 
 const LayerRow: React.FC<LayerRowProps> = ({
@@ -44,7 +47,8 @@ const LayerRow: React.FC<LayerRowProps> = ({
   onToggleLock,
   onOpacityChange,
   onReorder,
-  onRemove
+  onRemove,
+  onReplacePixels
 }) => {
   const [name, setName] = React.useState(item.name)
 
@@ -131,11 +135,26 @@ const LayerRow: React.FC<LayerRowProps> = ({
           size="sm"
           variant="quiet"
           aria-label={`${item.visible ? '隐藏' : '显示'}图层 ${item.name}`}
-          disabled={busy}
+          disabled={editsDisabled}
           onClick={() => onToggleVisibility(item.id, !item.visible)}
         >
           {item.visible ? '隐藏' : '显示'}
         </Button>
+        <label className={styles.fileButton}>
+          <span>替换像素</span>
+          <input
+            type="file"
+            accept="image/png"
+            aria-label={`替换像素 ${item.name}`}
+            data-testid={`layer-pixels-${item.id}`}
+            disabled={editsDisabled}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0]
+              event.currentTarget.value = ''
+              if (file !== undefined) onReplacePixels(item.id, file)
+            }}
+          />
+        </label>
         <Button
           size="sm"
           variant="quiet"
@@ -177,7 +196,10 @@ const LayerRow: React.FC<LayerRowProps> = ({
   )
 }
 
-/** 列表按画面叠放顺序自上而下展示，索引仍指向文档中自下而上的原始位置。 */
+/**
+ * 列表按画面叠放顺序自上而下展示，索引仍指向文档中自下而上的原始位置：
+ * “上移”把条目移向数组末尾（更靠上），键盘方向与按钮文案保持一致。
+ */
 export const LayerTree: React.FC<LayerTreeProps> = ({
   state,
   activeLayerId,
@@ -188,7 +210,9 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
   onToggleLock,
   onOpacityChange,
   onReorder,
-  onRemove
+  onRemove,
+  onAddLayer,
+  onReplacePixels
 }) => {
   const ordered = state.items.map((item, index) => ({ item, index })).reverse()
   return (
@@ -196,6 +220,9 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
       <header className={styles.cardHeader}>
         <h2 className={styles.cardTitle}>图层</h2>
         <span className={styles.muted}>{state.items.length} 层</span>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={onAddLayer}>
+          新增图层
+        </Button>
       </header>
       <ul className={styles.layerList} aria-label="图层列表">
         {ordered.map(({ item, index }) => (
@@ -213,10 +240,13 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
             onOpacityChange={onOpacityChange}
             onReorder={onReorder}
             onRemove={onRemove}
+            onReplacePixels={onReplacePixels}
           />
         ))}
       </ul>
-      <p className={styles.muted}>Alt + ↑/↓ 可移动选中图层；锁定图层需先解锁再编辑。</p>
+      <p className={styles.muted}>
+        Alt + ↑/↓ 可移动选中图层；锁定图层需先解锁再编辑。像素替换只接受与图层包围盒同尺寸的 PNG。
+      </p>
     </section>
   )
 }

@@ -317,6 +317,8 @@ export const live2dLayerOptimizeDefinition: AgentDefinition = {
   },
   orchestration: {
     name: LIVE2D_LAYER_AGENT_WORKFLOW_NAME,
+    // 工作流只有分析、脚本与验证三种子定义；导入/分解或其它领域的定义不能经派发触达。
+    allowedChildDefinitionIds: [LIVE2D_LAYERS_ANALYZE_ID, LIVE2D_LAYERS_SCRIPT_ID, LIVE2D_LAYERS_VERIFY_ID],
     nodeQuotas: { agent: 4, validator: 2 },
     maxDepth: 3,
     maxNodes: 10,

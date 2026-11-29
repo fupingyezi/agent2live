@@ -164,6 +164,12 @@ describe('bundled skill installer', () => {
     expect(manifest.allowedTools).toEqual([...LAYER_SCRIPT_TOOL_IDS])
     expect(manifest.references).toEqual(['references/workflow-contract.md', 'references/patch-schema.md'])
 
+    // 契约必须描述当前单文档历史模型与脚本超时，不能再引导生成新的不可变图层版本。
+    const contract = readFileSync(join(target, 'references', 'workflow-contract.md'), 'utf8')
+    expect(contract).toContain('150 秒')
+    expect(contract).toContain('undo/redo')
+    expect(contract).not.toContain('创建新的不可变图层版本')
+
     const { runtime, ref } = startSkill(dataDir)
     const loaded = await runtime.load([ref])
     expect(loaded.rejected).toEqual([])

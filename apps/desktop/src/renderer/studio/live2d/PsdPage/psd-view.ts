@@ -1,7 +1,9 @@
 import {
+  REQUIRED_LAYER_ROLES,
   live2dLayerDocumentStateSchema,
   type Live2DLayerDocumentItem,
-  type Live2DLayerDocumentState
+  type Live2DLayerDocumentState,
+  type RequiredLive2DLayerRole
 } from '@agent2live/contracts'
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../api/types'
 import type { PsdSelection } from './psd-store'
@@ -54,6 +56,89 @@ export function layerDrawOrigin(state: Live2DLayerDocumentState, item: Live2DLay
 /** 选区始终使用原图层包围盒原点，像素资产与缩略图共享同一局部坐标系。 */
 export function layerSelectionOrigin(item: Live2DLayerDocumentItem): LayerOrigin {
   return { left: item.bbox[0], top: item.bbox[1], ...layerSizeOf(item) }
+}
+
+export interface ImageSourceRect {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+/**
+ * 画布尺寸预览是整篇文档的缩放图，读取魔棒像素时必须把文档坐标的包围盒按预览
+ * 实际像素尺寸缩放；像素替换资产本身已经是图层尺寸，直接取整图。
+ */
+export function layerImageSourceRect(
+  state: Live2DLayerDocumentState,
+  item: Live2DLayerDocumentItem,
+  imageWidth: number,
+  imageHeight: number
+): ImageSourceRect {
+  if (item.pixelAssetId !== undefined) {
+    return { left: 0, top: 0, width: imageWidth, height: imageHeight }
+  }
+  const scaleX = state.width > 0 ? imageWidth / state.width : 1
+  const scaleY = state.height > 0 ? imageHeight / state.height : 1
+  return {
+    left: item.bbox[0] * scaleX,
+    top: item.bbox[1] * scaleY,
+    width: (item.bbox[2] - item.bbox[0]) * scaleX,
+    height: (item.bbox[3] - item.bbox[1]) * scaleY
+  }
+}
+
+export interface LayerPaintSurface {
+  globalAlpha: number
+  drawImage(image: CanvasImageSource, left: number, top: number, width: number, height: number): void
+}
+
+/**
+ * 画布按 items 数组顺序绘制，索引 0 是最底层、末尾是最顶层；隐藏与全透明图层跳过。
+ * 抽成纯函数让合成顺序可以用记录 drawImage 调用的表面直接验证。
+ */
+export function paintDocumentLayers(
+  surface: LayerPaintSurface,
+  state: Live2DLayerDocumentState,
+  imageOf: (assetId: string) => CanvasImageSource | undefined
+): void {
+  for (const item of state.items) {
+    if (!item.visible || item.opacity <= 0) continue
+    const image = imageOf(item.pixelAssetId ?? item.previewAssetId)
+    if (image === undefined) continue
+    const origin = layerDrawOrigin(state, item)
+    surface.globalAlpha = item.opacity
+    surface.drawImage(image, origin.left, origin.top, origin.width, origin.height)
+  }
+  surface.globalAlpha = 1
+}
+
+/** 手工新增图层使用随机稳定 id，并在碰撞时重试；长度满足文档 schema 的 64 字符上限。 */
+export function manualLayerId(
+  existingIds: Iterable<string>,
+  random: () => string = () => crypto.randomUUID()
+): string {
+  const existing = new Set(existingIds)
+  for (;;) {
+    const id = `layer-${random()}`
+    if (!existing.has(id)) return id
+  }
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+
+/** 只读取 PNG 的 IHDR 宽高；用于上传前拒绝与图层包围盒不匹配的像素。 */
+export function pngDimensions(bytes: ArrayBuffer): { width: number; height: number } | null {
+  if (bytes.byteLength < 24) return null
+  const view = new Uint8Array(bytes)
+  for (const [index, byte] of PNG_SIGNATURE.entries()) {
+    if (view[index] !== byte) return null
+  }
+  const header = new DataView(bytes)
+  const width = header.getUint32(16)
+  const height = header.getUint32(20)
+  if (width <= 0 || height <= 0) return null
+  return { width, height }
 }
 
 /** 客户端坐标按画布显示矩形缩放到文档像素空间；尚未布局的画布不产生点。 */
@@ -149,8 +234,13 @@ export function readLayerDocumentState(
   return parsed.success ? parsed.data : null
 }
 
+function missingRequiredRoles(state: Live2DLayerDocumentState): RequiredLive2DLayerRole[] {
+  const present = new Set(state.items.map((item) => item.role))
+  return REQUIRED_LAYER_ROLES.filter((role) => !present.has(role))
+}
+
 /**
- * 候选只能写入它冻结的基底；状态、归属、内容 hash、row version 与候选内容
+ * 候选只能写入它冻结的基底；状态、归属、内容 hash、row version、验证结论与必需角色
  * 任何一项不符都保留候选但禁止采用。
  */
 export function layerCandidateAcceptBlockReason(
@@ -167,7 +257,11 @@ export function layerCandidateAcceptBlockReason(
   if (candidate.baseRowVersion !== document.rowVersion) {
     return '候选基于旧的图层版本，请重新运行图层助手。'
   }
-  if (readLayerDocumentState(candidate.candidateState) === null) return '候选内容无法读取。'
+  const candidateState = readLayerDocumentState(candidate.candidateState)
+  if (candidateState === null) return '候选内容无法读取。'
+  const missing = missingRequiredRoles(candidateState)
+  if (missing.length > 0) return `候选缺少必需角色：${missing.join('、')}。`
+  if (!candidateState.validation.passed) return '候选未通过图层验证，请重新运行图层助手。'
   return null
 }
 
@@ -194,18 +288,19 @@ function itemPixels(item: Live2DLayerDocumentItem): number {
   return (item.bbox[2] - item.bbox[0]) * (item.bbox[3] - item.bbox[1])
 }
 
-/** 变更按图层 id 对齐后比较，新增层与已删除层也计入被影响的像素面积。 */
+/** 变更按图层 id 对齐后比较；位置变化同样改变合成结果，因此顺序调整也计入受影响项。 */
 export function layerCandidateDiff(
   base: Live2DLayerDocumentState | null,
   candidate: Live2DLayerDocumentState | null
 ): LayerCandidateDiff {
   if (candidate === null) return { changes: [], changedPixels: 0 }
   const baseItems = new Map((base?.items ?? []).map((item) => [item.id, item]))
+  const basePositions = new Map((base?.items ?? []).map((item, index) => [item.id, index]))
   const changes: LayerCandidateChange[] = []
   let changedPixels = 0
   const candidateIds = new Set<string>()
 
-  for (const item of candidate.items) {
+  for (const [position, item] of candidate.items.entries()) {
     candidateIds.add(item.id)
     const previous = baseItems.get(item.id)
     if (previous === undefined) {
@@ -213,7 +308,8 @@ export function layerCandidateDiff(
       changedPixels += itemPixels(item)
       continue
     }
-    if (!sameItem(previous, item)) {
+    const moved = basePositions.get(item.id) !== position
+    if (moved || !sameItem(previous, item)) {
       changes.push({ layerId: item.id, name: item.name, kind: 'modified' })
       changedPixels += itemPixels(item)
     }

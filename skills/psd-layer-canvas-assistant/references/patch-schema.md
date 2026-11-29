@@ -35,41 +35,25 @@
 ```json
 {
   "intent": "修掉选区内的暗色边缘",
-  "scope": {
-    "targetLayerId": "l_face",
-    "selectionAssetId": "ast_mask_01",
-    "affectedLayerIds": ["l_face"]
-  },
-  "constraints": {
-    "pinnedIds": ["confirmed-right-edge"],
-    "lockedLayerIds": ["l_pin"],
-    "maxChangedPixels": 3000
-  },
   "operations": [
     {
       "type": "replace_layer_pixels",
       "layerId": "l_face",
       "assetId": "ast_pixels_01",
+      "previewAssetId": "ast_pixels_01",
       "width": 320,
       "height": 480
     }
   ],
   "evidence": {
-    "changedPixels": 201,
-    "bbox": [637, 301, 698, 352],
-    "checks": {
-      "inputsUnchanged": "pass",
-      "scopeRespected": "pass",
-      "pinnedUnchanged": "pass",
-      "binaryOutputValid": "pass",
-      "compositePreview": "pass",
-      "ocrStable": "not_applicable",
-      "visualRegression": "pass",
-      "noNetwork": "pass"
-    }
+    "summary": "只修补选区内的 alpha 边缘，图层顺序与锁定图层未变化",
+    "previewAssetIds": ["ast_preview_before", "ast_preview_after"],
+    "sandboxRunId": "asin_01"
   }
 }
 ```
+
+运行上下文已经冻结目标层、选区 mask 与锁定图层；提案不再重复声明 scope 或 constraints。
 
 `operations` 的每一项都是 `LayerOperation`，字段必须与下列类型逐项一致；未知字段或未知操作
 类型都会被拒绝。
@@ -84,9 +68,11 @@
 - `remove_layer`：`{ type, layerId }`，仅在用户明确授权时使用。
 - `add_layer`：`{ type, layer }`，携带完整图层条目（id、名称、角色、bbox、可见性、透明度、
   混合模式、预览资产、锁定状态）。
-- `replace_layer_pixels`：`{ type, layerId, assetId, width, height }`，资产尺寸必须等于目标
-  图层 bbox 的宽高。
-- `set_selection_result`：`{ type, layerId, maskAssetId }`，`null` 表示清除选区引用。
+- `replace_layer_pixels`：`{ type, layerId, assetId, previewAssetId?, width, height }`，资产
+  必须是 PNG，实际宽高必须同时等于声明尺寸和目标图层 bbox 的宽高；`previewAssetId` 同步替换
+  图层缩略图。
+- `set_selection_result`：`{ type, layerId, maskAssetId }`，`null` 表示清除选区引用；mask 必须
+  是用户提供的 PNG，尺寸等于目标图层 bbox。
 
 一次提案最多 100 个操作；操作按数组顺序应用，任何阻塞项都会拒绝整批候选。
 
@@ -94,9 +80,11 @@
 
 - 资产 id 是不透明标识，只能引用宿主已登记或本次沙箱产物入库后的 id。
 - 拒绝任意文件路径、URL、data URL 和可执行载荷。
-- 除非操作类型明确声明尺寸，图片尺寸和原点必须与目标图层一致。
-- 选区 mask 必须保留空洞和精确画布坐标。
-- 输入 hash 或 pinned 集合 hash 与本次运行不一致时拒绝整批操作。
+- 图层像素、缩略图和选区资产必须是 PNG；JPEG、WebP 和未知类型都会被拒绝。
+- 未在冻结基底中出现的资产必须由本次运行生成（`live2d-layer-asset:<runId>`）；普通上传和
+  其它版本的资产不能冒充运行产物。
+- 选区 mask 必须保留空洞和精确画布坐标，并且只能来自用户上传。
+- 输入 hash 与本次运行不一致时拒绝整批操作。
 
 ## 禁止项
 

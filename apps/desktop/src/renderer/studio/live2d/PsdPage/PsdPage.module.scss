@@ -185,6 +185,36 @@
   line-height: var(--a2l-text-caption-line);
 }
 
+.fileButton {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: var(--a2l-space-1) var(--a2l-space-2);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-sm);
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  cursor: pointer;
+
+  &:focus-within {
+    outline: 2px solid var(--a2l-color-focus);
+    outline-offset: 1px;
+  }
+
+  &:has(input:disabled) {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
 .toolRow {
   display: flex;
   flex-wrap: wrap;

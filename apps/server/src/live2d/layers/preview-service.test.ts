@@ -1,0 +1,116 @@
+import sharp from 'sharp'
+import { describe, expect, it } from 'vitest'
+import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
+import { LayerPreviewService, type LayerPreviewServiceDeps } from './preview-service'
+
+interface FakeAssets {
+  contents: Map<string, Buffer>
+  captured: Buffer[]
+}
+
+function fakeAssets(contents: Map<string, Buffer>): {
+  assets: LayerPreviewServiceDeps['assets']
+  state: FakeAssets
+} {
+  const state: FakeAssets = { contents, captured: [] }
+  const assets = {
+    openContent(assetId: string) {
+      const bytes = contents.get(assetId)
+      if (bytes === undefined) throw new Error(`missing fake asset ${assetId}`)
+      return { bytes }
+    },
+    async ingestGenerated(input: { bytes: Buffer }) {
+      state.captured.push(input.bytes)
+      return {
+        created: true,
+        asset: { id: `ast_preview_${String(state.captured.length)}` }
+      }
+    }
+  } as unknown as LayerPreviewServiceDeps['assets']
+  return { assets, state }
+}
+
+function layer(
+  id: string,
+  role: Live2DLayerDocumentItem['role'],
+  pixelAssetId: string
+): Live2DLayerDocumentItem {
+  return {
+    id,
+    name: id,
+    role,
+    bbox: [0, 0, 4, 4],
+    visible: true,
+    opacity: 1,
+    blendMode: 'normal',
+    previewAssetId: `${pixelAssetId}_preview`,
+    pixelAssetId,
+    locked: false
+  }
+}
+
+function stateOf(items: Live2DLayerDocumentItem[]): Live2DLayerDocumentState {
+  return {
+    schema: 'live2d-layer-document/1',
+    sourceKind: 'psd_import',
+    width: 4,
+    height: 4,
+    bindingReadyPsdAssetId: 'psd_source',
+    items,
+    validation: { passed: true, blockers: [], warnings: [] }
+  }
+}
+
+async function solidPng(color: { r: number; g: number; b: number }): Promise<Buffer> {
+  return sharp({
+    create: { width: 4, height: 4, channels: 4, background: { ...color, alpha: 1 } }
+  })
+    .png()
+    .toBuffer()
+}
+
+async function centerPixel(bytes: Buffer): Promise<{ r: number; g: number; b: number }> {
+  const { data, info } = await sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  const offset = (Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)) * 4
+  return { r: data[offset] ?? 0, g: data[offset + 1] ?? 0, b: data[offset + 2] ?? 0 }
+}
+
+describe('LayerPreviewService compositing', () => {
+  it('paints array order bottom-to-top so the last opaque layer wins', async () => {
+    const contents = new Map<string, Buffer>([
+      ['ast_red', await solidPng({ r: 220, g: 20, b: 20 })],
+      ['ast_blue', await solidPng({ r: 20, g: 20, b: 220 })]
+    ])
+    const fake = fakeAssets(contents)
+    const service = new LayerPreviewService({ assets: fake.assets })
+    const result = await service.render({
+      documentId: 'l2ddoc_preview',
+      state: stateOf([layer('bottom', 'body', 'ast_red'), layer('top', 'face', 'ast_blue')]),
+      operations: null
+    })
+    expect(result).toMatchObject({ width: 4, height: 4 })
+    expect(fake.state.captured).toHaveLength(2)
+    expect(await centerPixel(fake.state.captured[1]!)).toEqual({ r: 20, g: 20, b: 220 })
+  })
+
+  it('keeps the first array item underneath when only it is opaque', async () => {
+    const contents = new Map<string, Buffer>([
+      ['ast_red', await solidPng({ r: 220, g: 20, b: 20 })],
+      ['ast_clear', await solidPng({ r: 20, g: 20, b: 220 })]
+    ])
+    const transparent = await sharp({
+      create: { width: 4, height: 4, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } }
+    })
+      .png()
+      .toBuffer()
+    contents.set('ast_clear', transparent)
+    const fake = fakeAssets(contents)
+    const service = new LayerPreviewService({ assets: fake.assets })
+    await service.render({
+      documentId: 'l2ddoc_preview',
+      state: stateOf([layer('bottom', 'body', 'ast_red'), layer('top', 'face', 'ast_clear')]),
+      operations: null
+    })
+    expect(await centerPixel(fake.state.captured[1]!)).toEqual({ r: 220, g: 20, b: 20 })
+  })
+})

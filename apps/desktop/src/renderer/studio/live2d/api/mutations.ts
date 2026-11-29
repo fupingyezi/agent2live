@@ -3,6 +3,7 @@ import type {
   AgentAskUserAnswers,
   DecisionLive2DAuditInput,
   GenerateReadyArtInput,
+  LayerOperation,
   Live2DPreparationPlanStartResult,
   Live2DReadyArtRunsStartResult,
   Live2DReadyArtUploadResult,
@@ -99,11 +100,12 @@ export function setLive2DStage(
 export function patchLive2DDocument(
   documentId: string,
   state: Record<string, unknown>,
-  rowVersion: number
+  rowVersion: number,
+  operations?: readonly LayerOperation[]
 ): Promise<Live2DDocumentDto> {
   return live2dApi.request<Live2DDocumentDto>(`/api/v1/live2d-documents/${encodeURIComponent(documentId)}`, {
     method: 'PATCH',
-    body: { state },
+    body: operations === undefined ? { state } : { state, operations },
     ifMatch: rowVersion
   })
 }

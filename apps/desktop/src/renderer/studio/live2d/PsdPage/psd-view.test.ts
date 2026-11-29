@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../api/types'
 import type { PsdSelection } from './psd-store'
@@ -8,23 +8,29 @@ import {
   layerCandidateAcceptBlockReason,
   layerCandidateDiff,
   layerDrawOrigin,
+  layerImageSourceRect,
   layerPointToDocument,
   layerSelectionOrigin,
+  manualLayerId,
   maskPngBlob,
   maskRgba,
+  paintDocumentLayers,
+  pngDimensions,
   readLayerDocumentState,
+  type LayerPaintSurface,
   type MaskPngSurface
 } from './psd-view'
 
 function item(
   id: string,
   bbox: [number, number, number, number],
-  pixelAssetId?: string
+  pixelAssetId?: string,
+  role: Live2DLayerDocumentItem['role'] = 'other'
 ): Live2DLayerDocumentItem {
   return {
     id,
     name: id,
-    role: 'other',
+    role,
     bbox,
     visible: true,
     opacity: 1,
@@ -35,7 +41,16 @@ function item(
   }
 }
 
-function state(items: Live2DLayerDocumentItem[] = [item('body', [0, 0, 32, 32])]): Live2DLayerDocumentState {
+function requiredItems(): Live2DLayerDocumentItem[] {
+  return [
+    item('body', [0, 0, 32, 32], undefined, 'body'),
+    item('face', [0, 0, 32, 32], undefined, 'face'),
+    item('eyes', [0, 0, 32, 32], undefined, 'eyes'),
+    item('mouth', [0, 0, 32, 32], undefined, 'mouth')
+  ]
+}
+
+function state(items: Live2DLayerDocumentItem[] = requiredItems()): Live2DLayerDocumentState {
   return {
     schema: 'live2d-layer-document/1',
     sourceKind: 'psd_import',
@@ -129,6 +144,107 @@ describe('layer origins', () => {
   })
 })
 
+describe('canvas compositing', () => {
+  it('paints overlapping opaque layers in bottom-to-top array order', () => {
+    const calls: Array<{ image: string; left: number; top: number; width: number; height: number }> = []
+    const surface: LayerPaintSurface = {
+      globalAlpha: 1,
+      drawImage(image, left, top, width, height) {
+        calls.push({
+          image: (image as unknown as { id: string }).id,
+          left,
+          top,
+          width,
+          height
+        })
+        expect(this.globalAlpha).toBe(1)
+      }
+    }
+    const bottom = item('body', [0, 0, 32, 32], 'pixels-bottom', 'body')
+    const top = item('face', [0, 0, 32, 32], 'pixels-top', 'face')
+    const images = new Map<string, CanvasImageSource>([
+      ['pixels-bottom', { id: 'pixels-bottom' } as unknown as CanvasImageSource],
+      ['pixels-top', { id: 'pixels-top' } as unknown as CanvasImageSource]
+    ])
+
+    paintDocumentLayers(surface, state([bottom, top]), (assetId) => images.get(assetId))
+
+    expect(calls.map((call) => call.image)).toEqual(['pixels-bottom', 'pixels-top'])
+    expect(calls.every((call) => call.left === 0 && call.top === 0 && call.width === 32)).toBe(true)
+  })
+
+  it('skips hidden and fully transparent layers without breaking the remaining order', () => {
+    const calls: string[] = []
+    const surface: LayerPaintSurface = {
+      globalAlpha: 1,
+      drawImage(image) {
+        calls.push((image as unknown as { id: string }).id)
+      }
+    }
+    const hidden = { ...item('face', [0, 0, 32, 32], 'pixels-hidden', 'face'), visible: false }
+    const transparent = { ...item('eyes', [0, 0, 32, 32], 'pixels-clear', 'eyes'), opacity: 0 }
+    const visible = item('body', [0, 0, 32, 32], 'pixels-visible', 'body')
+    const images = new Map<string, CanvasImageSource>(
+      ['pixels-hidden', 'pixels-clear', 'pixels-visible'].map((id) => [
+        id,
+        { id } as unknown as CanvasImageSource
+      ])
+    )
+
+    paintDocumentLayers(surface, state([hidden, transparent, visible]), (assetId) => images.get(assetId))
+
+    expect(calls).toEqual(['pixels-visible'])
+  })
+})
+
+describe('layer image source rect', () => {
+  it('scales a document-space bbox into the preview asset pixel grid', () => {
+    const documentState: Live2DLayerDocumentState = {
+      ...state(),
+      width: 320,
+      height: 480
+    }
+    const face = item('face', [80, 60, 280, 420], undefined, 'face')
+    const rect = layerImageSourceRect(documentState, face, 171, 256)
+    expect(rect.left).toBeCloseTo(80 * (171 / 320), 5)
+    expect(rect.top).toBeCloseTo(60 * (256 / 480), 5)
+    expect(rect.width).toBeCloseTo(200 * (171 / 320), 5)
+    expect(rect.height).toBeCloseTo(360 * (256 / 480), 5)
+  })
+
+  it('uses the whole pixel asset for layers with replacement pixels', () => {
+    const face = item('face', [80, 60, 280, 420], 'pixels-face', 'face')
+    expect(layerImageSourceRect(state(), face, 200, 360)).toEqual({
+      left: 0,
+      top: 0,
+      width: 200,
+      height: 360
+    })
+  })
+})
+
+describe('manual layer helpers', () => {
+  it('reads PNG dimensions and rejects non-PNG buffers', () => {
+    const bytes = new ArrayBuffer(24)
+    const view = new Uint8Array(bytes)
+    view.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0)
+    const header = new DataView(bytes)
+    header.setUint32(16, 320)
+    header.setUint32(20, 480)
+    expect(pngDimensions(bytes)).toEqual({ width: 320, height: 480 })
+    expect(pngDimensions(new ArrayBuffer(10))).toBeNull()
+    const jpeg = bytes.slice(0)
+    new Uint8Array(jpeg)[0] = 0xff
+    expect(pngDimensions(jpeg)).toBeNull()
+  })
+
+  it('generates a manual layer id that avoids existing ids', () => {
+    const random = vi.fn().mockReturnValueOnce('taken').mockReturnValueOnce('fresh')
+    expect(manualLayerId(['layer-taken'], random)).toBe('layer-fresh')
+    expect(random).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('selection mask png', () => {
   it('serializes selected pixels as opaque white and others as transparent', () => {
     const rgba = maskRgba(selection([1, 0], 2, 1))
@@ -183,6 +299,20 @@ describe('layer candidate acceptance', () => {
       layerCandidateAcceptBlockReason(candidate({ candidateState: null }), documentOf(state()))
     ).toContain('无法读取')
   })
+
+  it('blocks candidates that lost a required layer role', () => {
+    const missingEyes = state(requiredItems().filter((entry) => entry.id !== 'eyes'))
+    expect(
+      layerCandidateAcceptBlockReason(candidate({ candidateState: missingEyes }), documentOf(state()))
+    ).toContain('缺少必需角色')
+  })
+
+  it('blocks candidates whose validation did not pass', () => {
+    const invalid = { ...state(), validation: { passed: false, blockers: ['broken'], warnings: [] } }
+    expect(
+      layerCandidateAcceptBlockReason(candidate({ candidateState: invalid }), documentOf(state()))
+    ).toContain('未通过图层验证')
+  })
 })
 
 describe('layer candidate diff', () => {
@@ -205,6 +335,31 @@ describe('layer candidate diff', () => {
       { layerId: 'mouth', name: 'mouth', kind: 'removed' }
     ])
     expect(diff.changedPixels).toBe(8 * 4 + 4 * 8 + 2 * 1)
+  })
+
+  it('reports order-only changes as affected layers with their bounding area', () => {
+    const bottom = item('body', [0, 0, 32, 32], undefined, 'body')
+    const middle = item('face', [10, 20, 18, 24], undefined, 'face')
+    const top = item('eyes', [13, 22, 15, 23], undefined, 'eyes')
+    const base = state([bottom, middle, top])
+    const swapped = state([bottom, top, middle])
+
+    const diff = layerCandidateDiff(base, swapped)
+    expect(diff.changes).toEqual([
+      { layerId: 'eyes', name: 'eyes', kind: 'modified' },
+      { layerId: 'face', name: 'face', kind: 'modified' }
+    ])
+    expect(diff.changedPixels).toBe(8 * 4 + 2 * 1)
+  })
+
+  it('reports opacity-only changes without touching unaffected layers', () => {
+    const base = state()
+    const faded = state(
+      requiredItems().map((entry) => (entry.id === 'face' ? { ...entry, opacity: 0.4 } : entry))
+    )
+    const diff = layerCandidateDiff(base, faded)
+    expect(diff.changes).toEqual([{ layerId: 'face', name: 'face', kind: 'modified' }])
+    expect(diff.changedPixels).toBe(32 * 32)
   })
 
   it('returns an empty diff when the candidate content cannot be read', () => {

@@ -86,12 +86,16 @@ export const addLayerOperationSchema = z
   })
   .strict()
 
-/** 像素替换声明资产尺寸，使纯函数也能核对资产与图层包围盒是否兼容。 */
+/**
+ * 像素替换声明资产尺寸，使纯函数也能核对资产与图层包围盒是否兼容。
+ * 可选的预览资产让图层缩略图与像素同步替换；缺省时保留原预览。
+ */
 export const replaceLayerPixelsOperationSchema = z
   .object({
     type: z.literal('replace_layer_pixels'),
     layerId: operationLayerIdSchema,
     assetId: operationAssetIdSchema,
+    previewAssetId: operationAssetIdSchema.optional(),
     width: z.number().int().positive(),
     height: z.number().int().positive()
   })
@@ -302,7 +306,11 @@ function simulate(
           })
           break
         }
-        items[index] = { ...current, pixelAssetId: operation.assetId }
+        items[index] = {
+          ...current,
+          pixelAssetId: operation.assetId,
+          ...(operation.previewAssetId === undefined ? {} : { previewAssetId: operation.previewAssetId })
+        }
         break
       }
       case 'set_selection_result':

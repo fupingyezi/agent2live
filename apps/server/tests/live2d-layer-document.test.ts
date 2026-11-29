@@ -37,6 +37,7 @@ import {
   buildPsdWithLayerNames,
   fixturePsdBytes
 } from './helpers/live2d-psd-fixture'
+import { jpeg, png } from './helpers/files'
 import { multipartPayload } from './helpers/seed-prompt'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'
 
@@ -170,7 +171,7 @@ function insertCompletedImportRun(ctx: TestApp, input: InsertRunInput): string {
 }
 
 describe('live2d layer document candidate', () => {
-  it('builds a validated candidate preserving order, layer facts and preview assets', async () => {
+  it('builds a validated candidate in bottom-to-top order from top-to-bottom PSD children', async () => {
     const { ctx } = await fixture()
     try {
       const asset = await ingest(ctx, fixturePsdBytes(), 'character.psd')
@@ -181,9 +182,9 @@ describe('live2d layer document candidate', () => {
       expect(candidate.width).toBe(PSD_FIXTURE_WIDTH)
       expect(candidate.height).toBe(PSD_FIXTURE_HEIGHT)
       expect(candidate.bindingReadyPsdAssetId).toBe(asset.id)
-      expect(candidate.items.map((item) => item.name)).toEqual([...PSD_FIXTURE_LAYER_NAMES])
+      expect(candidate.items.map((item) => item.name)).toEqual([...PSD_FIXTURE_LAYER_NAMES].reverse())
       expect(candidate.items.map((item) => item.previewAssetId)).toEqual(
-        asset.metadata.layers.map((layer) => layer.previewAssetId)
+        [...asset.metadata.layers].reverse().map((layer) => layer.previewAssetId)
       )
 
       const face = candidate.items.find((item) => item.name === 'face')
@@ -259,7 +260,7 @@ describe('live2d layer document candidate', () => {
       const asset = await ingest(ctx, bytes, 'duplicate.psd')
       const candidate = live2dLayerDocumentStateSchema.parse(candidateOf(asset))
       expect(candidate.items.filter((item) => item.role === 'face')).toHaveLength(1)
-      expect(candidate.items[1]).toMatchObject({ name: 'face', role: 'other' })
+      expect(candidate.items.find((item) => item.name === 'face' && item.role === 'other')).toBeDefined()
       expect(candidate.validation.warnings.join(' ')).toMatch(/duplicate.*face/i)
       expect(candidate.validation.blockers).toEqual([])
     } finally {
@@ -576,6 +577,213 @@ describe('live2d layer psd route', () => {
 
       await ctx.services.live2dLayerImports.reconcile()
       expect(ctx.services.live2dEditRuns.listForDocument(seed.documentIds.layers)).toHaveLength(1)
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('live2d layer document manual patch', () => {
+  function layerItem(id: string, role: string, opacity = 1): Record<string, unknown> {
+    return {
+      id,
+      name: id,
+      role,
+      bbox: [0, 0, 64, 64],
+      visible: true,
+      opacity,
+      blendMode: 'normal',
+      previewAssetId: `preview_${id}`,
+      locked: false
+    }
+  }
+
+  function layerState(items: Array<Record<string, unknown>>): Record<string, unknown> {
+    return {
+      schema: 'live2d-layer-document/1',
+      sourceKind: 'psd_import',
+      width: 64,
+      height: 64,
+      bindingReadyPsdAssetId: 'psd_asset',
+      items,
+      validation: { passed: true, blockers: [], warnings: [] }
+    }
+  }
+
+  const baseItems = [
+    layerItem('l_body', 'body'),
+    layerItem('l_face', 'face'),
+    layerItem('l_eyes', 'eyes'),
+    layerItem('l_mouth', 'mouth')
+  ]
+
+  async function patch(
+    ctx: TestApp,
+    documentId: string,
+    rowVersion: number,
+    body: Record<string, unknown>
+  ): Promise<{ statusCode: number; json: () => ProblemJson & { rowVersion?: number } }> {
+    const response = await ctx.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/live2d-documents/${documentId}`,
+      headers: { ...ctx.auth, 'if-match': `"${String(rowVersion)}"` },
+      payload: body
+    })
+    return { statusCode: response.statusCode, json: () => response.json() }
+  }
+
+  it('validates layer state, operation batches and their agreement', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const documentId = seed.documentIds.layers
+      const initial = await patch(ctx, documentId, 1, { state: layerState(baseItems) })
+      expect(initial.statusCode).toBe(200)
+      const rowVersion = initial.json().rowVersion!
+
+      const invalidState = await patch(ctx, documentId, rowVersion, {
+        state: { schema: 'live2d-layer-document/1', items: [] }
+      })
+      expect(invalidState.statusCode).toBe(400)
+      expect(invalidState.json().error.code).toBe('REQUEST_INVALID')
+
+      const invalidBatch = await patch(ctx, documentId, rowVersion, {
+        state: layerState(baseItems),
+        operations: [{ type: 'set_opacity', layerId: 'l_missing', opacity: 0.5 }]
+      })
+      expect(invalidBatch.statusCode).toBe(400)
+      expect(invalidBatch.json().error.details.reason).toContain('LAYER_NOT_FOUND')
+
+      const mismatched = await patch(ctx, documentId, rowVersion, {
+        state: layerState([
+          layerItem('l_body', 'body'),
+          layerItem('l_face', 'face', 0.5),
+          ...baseItems.slice(2)
+        ]),
+        operations: [{ type: 'set_opacity', layerId: 'l_face', opacity: 0.6 }]
+      })
+      expect(mismatched.statusCode).toBe(400)
+      expect(String(mismatched.json().error.details.reason)).toContain('does not match')
+
+      const applied = await patch(ctx, documentId, rowVersion, {
+        state: layerState([
+          layerItem('l_body', 'body'),
+          layerItem('l_face', 'face', 0.5),
+          ...baseItems.slice(2)
+        ]),
+        operations: [{ type: 'set_opacity', layerId: 'l_face', opacity: 0.5 }]
+      })
+      expect(applied.statusCode).toBe(200)
+      expect(applied.json().rowVersion).toBe(rowVersion + 1)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('rejects manual pixel replacements that are not PNG or do not match the layer', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const documentId = seed.documentIds.layers
+      const initial = await patch(ctx, documentId, 1, { state: layerState(baseItems) })
+      const rowVersion = initial.json().rowVersion!
+
+      const jpegAsset = (
+        await ctx.services.assets.ingestUpload({
+          bytes: await jpeg(64, 64),
+          declaredMime: 'image/jpeg',
+          originalName: 'pixels.jpg',
+          requestId: IDS.requestId,
+          traceId: IDS.traceId
+        })
+      ).asset
+      const jpegResponse = await patch(ctx, documentId, rowVersion, {
+        state: layerState(baseItems),
+        operations: [
+          {
+            type: 'replace_layer_pixels',
+            layerId: 'l_face',
+            assetId: jpegAsset.id,
+            width: 64,
+            height: 64
+          }
+        ]
+      })
+      expect(jpegResponse.statusCode).toBe(400)
+      expect(String(jpegResponse.json().error.details.reason)).toContain('image/png')
+
+      const pngAsset = (
+        await ctx.services.assets.ingestUpload({
+          bytes: await png(64, 64),
+          declaredMime: 'image/png',
+          originalName: 'pixels.png',
+          requestId: IDS.requestId,
+          traceId: IDS.traceId
+        })
+      ).asset
+      const sizeResponse = await patch(ctx, documentId, rowVersion, {
+        state: layerState(baseItems),
+        operations: [
+          {
+            type: 'replace_layer_pixels',
+            layerId: 'l_face',
+            assetId: pngAsset.id,
+            width: 32,
+            height: 32
+          }
+        ]
+      })
+      expect(sizeResponse.statusCode).toBe(400)
+      expect(String(sizeResponse.json().error.details.reason)).toContain('expected 32x32')
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('accepts a manual added layer whose uploaded PNG matches the new bbox', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const documentId = seed.documentIds.layers
+      const initial = await patch(ctx, documentId, 1, { state: layerState(baseItems) })
+      const rowVersion = initial.json().rowVersion!
+      const asset = (
+        await ctx.services.assets.ingestUpload({
+          bytes: await png(64, 64, { r: 10, g: 20, b: 30 }),
+          declaredMime: 'image/png',
+          originalName: 'manual-layer.png',
+          requestId: IDS.requestId,
+          traceId: IDS.traceId
+        })
+      ).asset
+      const added = {
+        id: 'l_manual',
+        name: 'manual',
+        role: 'other',
+        bbox: [0, 0, 64, 64],
+        visible: true,
+        opacity: 1,
+        blendMode: 'normal',
+        previewAssetId: asset.id,
+        pixelAssetId: asset.id,
+        locked: false
+      }
+      const response = await patch(ctx, documentId, rowVersion, {
+        state: {
+          ...layerState([...baseItems, added]),
+          // 服务端会按条目事实重算验证结论；other 角色只需要一致的无角色警告。
+          validation: {
+            passed: true,
+            blockers: [],
+            warnings: ['layer has no semantic role: l_manual']
+          }
+        },
+        operations: [{ type: 'add_layer', layer: added }]
+      })
+      expect(response.statusCode).toBe(200)
+      expect(response.json().rowVersion).toBe(rowVersion + 1)
+
+      const stored = ctx.services.live2dDocuments.get(documentId)
+      expect(
+        (stored.state as { items: Array<{ id: string }> }).items.some((item) => item.id === 'l_manual')
+      ).toBe(true)
     } finally {
       await ctx.close()
     }

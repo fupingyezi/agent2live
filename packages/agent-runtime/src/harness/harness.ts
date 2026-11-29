@@ -1668,6 +1668,12 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         runId: parent.id
       })
     }
+    if (!orchestration.allowedChildDefinitionIds?.includes(input.definitionId)) {
+      throw new AgentRuntimeError('AGENT_CHILD_DEFINITION_NOT_ALLOWED', {
+        parentDefinitionId: parent.definitionId,
+        definitionId: input.definitionId
+      })
+    }
     const childDefinition = findDefinition(input.definitionId, input.definitionVersion)
     if (!childDefinition) {
       throw new AgentRuntimeError('AGENT_DEFINITION_NOT_FOUND', {

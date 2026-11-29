@@ -41,7 +41,7 @@ import {
 } from '../src/live2d/layers/layer-agent-workflow'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
-import { png } from './helpers/files'
+import { jpeg, png } from './helpers/files'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'
 
 const IDS: RequestIds = { requestId: 'layer-agent-ai', traceId: 'layer-agent-ai' }
@@ -613,14 +613,15 @@ function defaultOperations(): LayerOperation[] {
 async function startViaRoute(
   fixture: Fixture,
   key: string,
-  expectedDocumentRowVersion = fixture.rowVersion
+  expectedDocumentRowVersion = fixture.rowVersion,
+  intent = fixture.intent
 ): Promise<{ statusCode: number; agentRunId: string }> {
   const response = await fixture.ctx.app.inject({
     method: 'POST',
     url: `/api/v1/live2d-documents/${fixture.documentId}/layer-agent-runs`,
     headers: { ...fixture.ctx.auth, 'idempotency-key': key },
     payload: {
-      intent: fixture.intent,
+      intent,
       selectionMaskAssetId: fixture.maskAssetId,
       targetLayerIds: fixture.targetLayerIds,
       expectedDocumentRowVersion
@@ -648,11 +649,12 @@ interface InsertRunInput {
   proposal: Record<string, unknown>
   baseContentHash?: string
   status?: 'completed' | 'unknown_outcome'
+  runId?: string
 }
 
 function insertCompletedRun(input: InsertRunInput): string {
   const { fixture } = input
-  const runId = newId('agentRun')
+  const runId = input.runId ?? newId('agentRun')
   const sessionId = newId('agentSession')
   const now = fixture.ctx.clock.now()
   const context = {
@@ -705,6 +707,47 @@ function proposal(
   evidence: Record<string, unknown> = { summary: '插入的候选', previewAssetIds: [] }
 ): Record<string, unknown> {
   return { intent: fixture.intent, operations, evidence }
+}
+
+async function generatedAsset(
+  fixture: Fixture,
+  runId: string,
+  width: number,
+  height: number
+): Promise<string> {
+  const result = await fixture.ctx.services.assets.ingestGenerated({
+    bytes: await png(width, height, { r: 10, g: 200, b: 120 }),
+    mimeType: 'image/png',
+    sourceRef: `live2d-layer-asset:${runId}`,
+    modelRef: 'test-layer-asset'
+  })
+  return result.asset.id
+}
+
+async function generatedJpegAsset(
+  fixture: Fixture,
+  runId: string,
+  width: number,
+  height: number
+): Promise<string> {
+  const result = await fixture.ctx.services.assets.ingestGenerated({
+    bytes: await jpeg(width, height),
+    mimeType: 'image/jpeg',
+    sourceRef: `live2d-layer-asset:${runId}`,
+    modelRef: 'test-layer-asset'
+  })
+  return result.asset.id
+}
+
+async function uploadedAsset(fixture: Fixture, width: number, height: number): Promise<string> {
+  const result = await fixture.ctx.services.assets.ingestUpload({
+    bytes: await png(width, height, { r: 30, g: 60, b: 90 }),
+    declaredMime: 'image/png',
+    originalName: 'user-pixels.png',
+    requestId: IDS.requestId,
+    traceId: IDS.traceId
+  })
+  return result.asset.id
 }
 
 async function rejectedCode(run: () => Promise<unknown>): Promise<string> {
@@ -845,6 +888,28 @@ describe('live2d layer optimize runtime', () => {
       expect(aiOperations[0]).toMatchObject({ status: 'applied' })
     } finally {
       await app.close()
+    }
+  })
+
+  it('rejects the same idempotency key used for a different request', async () => {
+    const ctx = await layerTestApp()
+    const seed = await seedLive2DM0(ctx)
+    const fixture = await seedLayerDocument(ctx, seed)
+    installProvider(
+      ctx,
+      routedGenerate({
+        coordinator: () => chatResult('{"intent":"hold","operations":[],"evidence":{}}')
+      })
+    )
+    try {
+      const first = await startViaRoute(fixture, 'layer-agent-reused-key')
+      expect(first.statusCode).toBe(202)
+      const reused = await startViaRoute(fixture, 'layer-agent-reused-key', fixture.rowVersion, '另一个意图')
+      expect(reused.statusCode).toBe(409)
+      await terminalRun(ctx, first.agentRunId)
+      expect(await ctx.services.live2dEditRuns.findByAgentRunId(first.agentRunId)).toBeNull()
+    } finally {
+      await ctx.close()
     }
   })
 
@@ -1174,10 +1239,25 @@ describe('live2d layer candidate finalizer', () => {
           { type: 'set_visibility', layerId: fixture.lockedLayerId, visible: false }
         ])
       })
+      const outOfScope = insertCompletedRun({
+        fixture,
+        proposal: proposal(fixture, [{ type: 'set_visibility', layerId: 'l_body', visible: false }])
+      })
+      const outOfScopeReorder = insertCompletedRun({
+        fixture,
+        proposal: proposal(fixture, [{ type: 'reorder_layer', layerId: 'l_body', toIndex: 0 }])
+      })
+      const outOfScopeRemove = insertCompletedRun({
+        fixture,
+        proposal: proposal(fixture, [{ type: 'remove_layer', layerId: 'l_mouth' }])
+      })
       await ctx.services.live2dLayerAgent.reconcile()
       await ctx.services.live2dLayerAgent.reconcile()
       expect(ctx.services.live2dEditRuns.findByAgentRunId(foreign)).toBeNull()
       expect(ctx.services.live2dEditRuns.findByAgentRunId(locked)).toBeNull()
+      expect(ctx.services.live2dEditRuns.findByAgentRunId(outOfScope)).toBeNull()
+      expect(ctx.services.live2dEditRuns.findByAgentRunId(outOfScopeReorder)).toBeNull()
+      expect(ctx.services.live2dEditRuns.findByAgentRunId(outOfScopeRemove)).toBeNull()
       expect(ctx.services.live2dEditRuns.listForDocument(fixture.documentId)).toEqual([])
     } finally {
       await ctx.close()
@@ -1203,6 +1283,185 @@ describe('live2d layer candidate finalizer', () => {
       expect(ctx.services.live2dEditRuns.findByAgentRunId(stale)).toBeNull()
       expect(candidates[0]?.beforeAssetIds).toHaveLength(1)
       expect(candidates[0]?.afterAssetIds).toHaveLength(1)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('compares the echoed intent after trimming and collapsing whitespace', async () => {
+    const ctx = await layerTestApp()
+    const seed = await seedLive2DM0(ctx)
+    const fixture = await seedLayerDocument(ctx, seed)
+    try {
+      const runId = insertCompletedRun({
+        fixture,
+        proposal: {
+          ...proposal(fixture, defaultOperations()),
+          intent: `  ${fixture.intent}  `
+        }
+      })
+      await ctx.services.live2dLayerAgent.reconcile()
+      expect(ctx.services.live2dEditRuns.findByAgentRunId(runId)).not.toBeNull()
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('refuses candidates whose resulting layer document fails validation', async () => {
+    const ctx = await layerTestApp()
+    const seed = await seedLive2DM0(ctx)
+    const fixture = await seedLayerDocument(ctx, seed)
+    try {
+      const broken = insertCompletedRun({
+        fixture,
+        proposal: proposal(fixture, [{ type: 'remove_layer', layerId: 'l_eyes' }])
+      })
+      await ctx.services.live2dLayerAgent.reconcile()
+      expect(ctx.services.live2dEditRuns.findByAgentRunId(broken)).toBeNull()
+      expect(ctx.services.live2dEditRuns.listForDocument(fixture.documentId)).toEqual([])
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('accepts run-generated replacement pixels and rejects uploads, wrong sizes and JPEG', async () => {
+    const ctx = await layerTestApp()
+    const seed = await seedLive2DM0(ctx)
+    const fixture = await seedLayerDocument(ctx, seed)
+    try {
+      const validRunId = newId('agentRun')
+      const validAssetId = await generatedAsset(fixture, validRunId, 320, 480)
+      const valid = insertCompletedRun({
+        fixture,
+        runId: validRunId,
+        proposal: proposal(fixture, [
+          {
+            type: 'replace_layer_pixels',
+            layerId: 'l_face',
+            assetId: validAssetId,
+            width: 320,
+            height: 480
+          }
+        ])
+      })
+
+      const uploadRunId = newId('agentRun')
+      const uploadAssetId = await uploadedAsset(fixture, 320, 480)
+      const upload = insertCompletedRun({
+        fixture,
+        runId: uploadRunId,
+        proposal: proposal(fixture, [
+          {
+            type: 'replace_layer_pixels',
+            layerId: 'l_face',
+            assetId: uploadAssetId,
+            width: 320,
+            height: 480
+          }
+        ])
+      })
+
+      const wrongSizeRunId = newId('agentRun')
+      const wrongSizeAssetId = await generatedAsset(fixture, wrongSizeRunId, 64, 96)
+      const wrongSize = insertCompletedRun({
+        fixture,
+        runId: wrongSizeRunId,
+        proposal: proposal(fixture, [
+          {
+            type: 'replace_layer_pixels',
+            layerId: 'l_face',
+            assetId: wrongSizeAssetId,
+            width: 64,
+            height: 96
+          }
+        ])
+      })
+
+      const jpegRunId = newId('agentRun')
+      const jpegAssetId = await generatedJpegAsset(fixture, jpegRunId, 320, 480)
+      const jpeg = insertCompletedRun({
+        fixture,
+        runId: jpegRunId,
+        proposal: proposal(fixture, [
+          {
+            type: 'replace_layer_pixels',
+            layerId: 'l_face',
+            assetId: jpegAssetId,
+            width: 320,
+            height: 480
+          }
+        ])
+      })
+
+      await ctx.services.live2dLayerAgent.reconcile()
+      const candidate = await waitFor(() => ctx.services.live2dEditRuns.findByAgentRunId(valid))
+      expect(live2dLayerDocumentStateSchema.parse(candidate.candidateState).items).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: 'l_face', pixelAssetId: validAssetId })])
+      )
+      expect(ctx.services.live2dEditRuns.findByAgentRunId(upload)).toBeNull()
+      expect(ctx.services.live2dEditRuns.findByAgentRunId(wrongSize)).toBeNull()
+      expect(ctx.services.live2dEditRuns.findByAgentRunId(jpeg)).toBeNull()
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('allows adding a layer outside the target set when its assets match the new bbox', async () => {
+    const ctx = await layerTestApp()
+    const seed = await seedLive2DM0(ctx)
+    const fixture = await seedLayerDocument(ctx, seed)
+    try {
+      const runId = newId('agentRun')
+      const previewAssetId = await generatedAsset(fixture, runId, 64, 96)
+      const pixelAssetId = await generatedAsset(fixture, runId, 64, 96)
+      const added = insertCompletedRun({
+        fixture,
+        runId,
+        proposal: proposal(fixture, [
+          {
+            type: 'add_layer',
+            layer: {
+              id: 'l_hair',
+              name: 'new hair',
+              role: 'hair_front',
+              bbox: [0, 0, 64, 96],
+              visible: true,
+              opacity: 1,
+              blendMode: 'normal',
+              previewAssetId,
+              pixelAssetId,
+              locked: false
+            }
+          }
+        ])
+      })
+      await ctx.services.live2dLayerAgent.reconcile()
+      const candidate = await waitFor(() => ctx.services.live2dEditRuns.findByAgentRunId(added))
+      const state = live2dLayerDocumentStateSchema.parse(candidate.candidateState)
+      expect(state.items.find((item) => item.id === 'l_hair')).toMatchObject({
+        previewAssetId,
+        pixelAssetId
+      })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('ignores evidence whose preview assets were not produced by this run', async () => {
+    const ctx = await layerTestApp()
+    const seed = await seedLive2DM0(ctx)
+    const fixture = await seedLayerDocument(ctx, seed)
+    try {
+      const evidenceAssetId = await uploadedAsset(fixture, 64, 96)
+      const runId = insertCompletedRun({
+        fixture,
+        proposal: proposal(fixture, defaultOperations(), {
+          summary: '未经验证的上传证据',
+          previewAssetIds: [evidenceAssetId]
+        })
+      })
+      await ctx.services.live2dLayerAgent.reconcile()
+      expect(ctx.services.live2dEditRuns.findByAgentRunId(runId)).toBeNull()
     } finally {
       await ctx.close()
     }

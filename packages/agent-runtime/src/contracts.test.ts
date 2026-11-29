@@ -283,6 +283,7 @@ describe('durable chunk classification', () => {
 describe('orchestration definition validation', () => {
   const orchestration = {
     name: 'test.workflow',
+    allowedChildDefinitionIds: ['test.child'],
     nodeQuotas: { agent: 2 },
     maxDepth: 2,
     maxNodes: 4,
@@ -386,6 +387,28 @@ describe('orchestration definition validation', () => {
         definition({ ...base, orchestration: { ...orchestration, nodeQuotas: { agent: 1.5 } } })
       )
     ).toContain('ORCHESTRATION_QUOTA_INVALID')
+  })
+
+  it('requires a non-empty child definition allowlist', () => {
+    const base = {
+      allowedTools: ['orchestration.dispatch'],
+      limits: orchestrationLimits
+    }
+    const missing = { ...orchestration } as Record<string, unknown>
+    delete missing.allowedChildDefinitionIds
+    expect(
+      validateAgentDefinition(definition({ ...base, orchestration: missing as typeof orchestration }))
+    ).toContain('ORCHESTRATION_CHILD_ALLOWLIST_REQUIRED')
+    expect(
+      validateAgentDefinition(
+        definition({ ...base, orchestration: { ...orchestration, allowedChildDefinitionIds: [] } })
+      )
+    ).toContain('ORCHESTRATION_CHILD_ALLOWLIST_REQUIRED')
+    expect(
+      validateAgentDefinition(
+        definition({ ...base, orchestration: { ...orchestration, allowedChildDefinitionIds: ['  '] } })
+      )
+    ).toContain('ORCHESTRATION_CHILD_ALLOWLIST_REQUIRED')
   })
 
   it('only allows childFailurePolicy together with orchestration', () => {

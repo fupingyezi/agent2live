@@ -13,7 +13,9 @@ import type { Live2DEditRunService } from '../edit-runs'
 import {
   applyLayerOperationBatch,
   createLayerOperationAssetLookup,
-  type LayerOperationAssetLookup
+  validateLayerEvidenceAssets,
+  type LayerOperationAssetLookup,
+  type LayerOperationRunScope
 } from './operation-validator'
 import type { LayerPreviewService } from './preview-service'
 import { LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, LIVE2D_LAYERS_OPTIMIZE_ID } from './layer-agent-workflow'
@@ -50,6 +52,11 @@ function stringsOf(value: unknown): string[] {
     : []
 }
 
+/** 意图回显比较忽略首尾与连续空白，模型复述排版差异不应让候选丢失。 */
+function normalizedIntent(value: string): string {
+  return value.trim().replace(/\s+/g, ' ')
+}
+
 /**
  * 已完成运行只在收尾阶段产生候选：基底 hash 不符、操作被拒绝或资产未登记都按跳过处理，
  * 运行终态保持完成，用户可以重新发起新的运行。
@@ -68,8 +75,7 @@ export class LayerAgentAdapter {
     if (this.deps.editRuns.findByAgentRunId(run.id) !== null) return 'skipped'
     const proposal = this.parseProposal(run)
     if (proposal === null) return 'skipped'
-    if (proposal.intent.trim() !== expected.intent) return 'skipped'
-    if (!this.evidenceAssetsRegistered(proposal)) return 'skipped'
+    if (normalizedIntent(proposal.intent) !== normalizedIntent(expected.intent)) return 'skipped'
     let document
     try {
       document = this.deps.documents.get(expected.documentId)
@@ -85,18 +91,31 @@ export class LayerAgentAdapter {
     }
     const baseState = live2dLayerDocumentStateSchema.safeParse(document.state)
     if (!baseState.success) return 'skipped'
+    const runScope: LayerOperationRunScope = {
+      id: run.id,
+      assetRunIds: this.childRunIds(run.id)
+    }
     let candidateState
     try {
+      validateLayerEvidenceAssets(proposal.evidence.previewAssetIds, this.lookupAsset, {
+        documentId: document.id,
+        run: runScope
+      })
+      // 既有图层只能改运行冻结的目标层；新增图层进入目标判定之外，但其资产仍受严格校验。
+      if (!this.operationsInTargetScope(proposal.operations, expected.targetLayerIds)) return 'skipped'
       candidateState = applyLayerOperationBatch({
         storedState: document.state,
         operations: proposal.operations,
         actor: 'ai',
+        run: runScope,
         lookupAsset: this.lookupAsset
       })
     } catch (error) {
       if (error instanceof AppError && error.code === 'REQUEST_INVALID') return 'skipped'
       throw error
     }
+    // 结果失去必需角色或带有其它阻塞项时不记录候选，避免用户面对不可采用的提案。
+    if (!candidateState.validation.passed) return 'skipped'
     const preview = await this.deps.previews.render({
       documentId: document.id,
       state: baseState.data,
@@ -197,12 +216,20 @@ export class LayerAgentAdapter {
     return parsed.data
   }
 
-  /** 证据里的每个预览资产都必须是已登记图片；外部资产或跨文档资产在这里被拒绝。 */
-  private evidenceAssetsRegistered(proposal: Live2DLayerAgentProposal): boolean {
-    for (const assetId of proposal.evidence.previewAssetIds) {
-      const facts = this.lookupAsset(assetId)
-      if (facts === null || !facts.mediaType.startsWith('image/')) return false
-    }
-    return true
+  /** 既有图层的所有操作都必须落在运行冻结的目标层集合内；新增图层不在此列。 */
+  private operationsInTargetScope(
+    operations: readonly Live2DLayerAgentProposal['operations'][number][],
+    targetLayerIds: readonly string[]
+  ): boolean {
+    const targets = new Set(targetLayerIds)
+    return operations.every((operation) => operation.type === 'add_layer' || targets.has(operation.layerId))
+  }
+
+  /** 子定义不能继续编排，因此生成资产只可能来自直接子运行；查一次库即可覆盖本轮来源。 */
+  private childRunIds(runId: string): string[] {
+    const rows = this.deps.db
+      .prepare('select id from agent_runs where parent_run_id = ?')
+      .all(runId) as Array<{ id: string }>
+    return rows.map((row) => row.id)
   }
 }

@@ -60,6 +60,29 @@ function documentOf(ctx: TestApp, documentId: string): Live2DDocumentDto {
   return ctx.services.live2dDocuments.get(documentId)
 }
 
+/** 图层文档的写入路径要求完整合法的图层状态；测试只关心内容 hash 的变化。 */
+function layerDocumentContent(): Record<string, unknown> {
+  return {
+    schema: 'live2d-layer-document/1',
+    sourceKind: 'psd_import',
+    width: 64,
+    height: 64,
+    bindingReadyPsdAssetId: 'psd_asset',
+    items: ['body', 'face', 'eyes', 'mouth'].map((role) => ({
+      id: `l_${role}`,
+      name: role,
+      role,
+      bbox: [0, 0, 64, 64],
+      visible: true,
+      opacity: 1,
+      blendMode: 'normal',
+      previewAssetId: `preview_${role}`,
+      locked: false
+    })),
+    validation: { passed: true, blockers: [], warnings: [] }
+  }
+}
+
 function operationsOf(ctx: TestApp, documentId: string): Live2DEditOperationDto[] {
   return ctx.services.live2dDocuments.listOperations(documentId)
 }
@@ -429,7 +452,7 @@ describe('live2d document service', () => {
 
       ctx.clock.advance(3_000)
       const rigOperationsBefore = operationsOf(ctx, rig.id)
-      const layerState = { layers: [{ id: 'face', visible: true }] }
+      const layerState = layerDocumentContent()
       const patched = ctx.services.live2dDocuments.patch(
         layers.id,
         { state: layerState },
@@ -533,7 +556,7 @@ describe('live2d document service', () => {
       const rig = documentOf(ctx, seed.documentIds.rig)
       expect(operationsOf(ctx, rig.id)).toHaveLength(0)
 
-      const layerState = { layers: [{ id: 'face' }] }
+      const layerState = layerDocumentContent()
       ctx.services.live2dDocuments.patch(layers.id, { state: layerState }, layers.rowVersion, IDS)
       const layerHash = hashLive2DDocumentState(layerState)
       expect(documentOf(ctx, rig.id)).toMatchObject({

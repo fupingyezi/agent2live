@@ -1,7 +1,6 @@
 import type Database from 'better-sqlite3'
 import {
   LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
-  hashCanonical,
   isTerminalRunStatus,
   live2dLayerDocumentStateSchema,
   type Live2DEditRunDto,
@@ -126,18 +125,8 @@ export class LayerAgentService {
         scope: { kind: 'live2dDocument', id: document.id },
         context,
         provider: { connectionId: selection.providerConnectionId, modelId: selection.modelId },
-        idempotencyKey: `live2d.layers.optimize:${hashCanonical({
-          projectVersionId: version.id,
-          documentId: document.id,
-          intent,
-          selectionMaskAssetId: input.selectionMaskAssetId,
-          targetLayerIds,
-          baseRowVersion: document.rowVersion,
-          baseContentHash: document.contentHash,
-          providerConnectionId: selection.providerConnectionId,
-          providerModelId: selection.modelId,
-          idempotencyKey
-        }).slice(0, 64)}`
+        // 调用方幂等键就是运行键：同键不同请求由 Harness 的输入 hash 比对收敛为 IDEMPOTENCY_KEY_REUSED。
+        idempotencyKey: `live2d.layers.optimize:${idempotencyKey}`
       })
     } catch (error) {
       if (isRecord(error) && error.code === 'IDEMPOTENCY_KEY_REUSED') {
