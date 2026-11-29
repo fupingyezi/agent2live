@@ -4,10 +4,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ActionBar,
   Button,
+  Dialog,
   ImageFrame,
   InlineNotice,
+  Select,
   StatusPill,
-  Tag,
   Thumbnail,
   WorkbenchLayout,
   type StatusTone
@@ -41,12 +42,10 @@ import {
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../../api/types'
 import {
   AgentRunPanel,
-  LayerCandidateList,
   LayerReviewCanvas,
   LayerThumbnailStrip,
   PsdImportControl,
   SeeThroughConsentDialog,
-  StageGateStrip,
   type LayerPreviewMode,
   type SeeThroughConsentInput
 } from '../../components'
@@ -58,11 +57,11 @@ import {
   candidateSourceLabel,
   layerAcceptHref,
   layerCandidatePreviews,
-  layerGateItems,
   layerPageState,
   layerRoleLabel,
   layerStageFacts,
   layerSummary,
+  LAYER_CANDIDATE_STATUS_LABELS,
   LAYER_PAGE_PHASE_LABELS,
   preparationLayerReadyAssetId,
   restoredLayerRun,
@@ -116,12 +115,38 @@ interface LayerCompositionCheckProps {
   failed: boolean
 }
 
+interface LayerCandidateRowProps {
+  candidate: Live2DEditRunDto
+  currentLayerDocument: Live2DDocumentDto | null
+  busy: boolean
+  onAccept(runId: string): void
+  onReject(runId: string): void
+}
+
+interface LayerCandidateControlProps {
+  candidates: readonly Live2DEditRunDto[]
+  selected: Live2DEditRunDto | null
+  currentLayerDocument: Live2DDocumentDto | null
+  busy: boolean
+  onSelect(runId: string): void
+  onAccept(runId: string): void
+  onReject(runId: string): void
+}
+
 const PHASE_TONES: Record<LayerPagePhase, StatusTone> = {
   empty: 'neutral',
   uploading: 'accent',
   decomposing: 'accent',
   preview_ready: 'success',
   blocked: 'warning',
+  failed: 'danger'
+}
+
+const CANDIDATE_STATUS_TONES: Record<Live2DEditRunDto['status'], StatusTone> = {
+  preview_ready: 'accent',
+  accepted: 'success',
+  rejected: 'neutral',
+  stale: 'warning',
   failed: 'danger'
 }
 
@@ -166,6 +191,102 @@ function compositionExceeded(facts: LayerStageFacts): boolean {
 
 function percentLabel(value: number): string {
   return `${String(value)}%`
+}
+
+const LayerCandidateRow: React.FC<LayerCandidateRowProps> = ({
+  candidate,
+  currentLayerDocument,
+  busy,
+  onAccept,
+  onReject
+}) => {
+  const summary = layerSummary(candidate.candidateState)
+  const blockReason = candidateAcceptBlockReason(candidate, currentLayerDocument)
+  return (
+    <div
+      className={styles.candidateRow}
+      data-testid={`layer-candidate-${candidate.id}`}
+      data-status={candidate.status}
+      data-selected="true"
+    >
+      <div className={styles.candidateInfo}>
+        <span className={styles.candidateSource}>{candidateSourceLabel(candidateSource(candidate))}</span>
+        <StatusPill
+          label={LAYER_CANDIDATE_STATUS_LABELS[candidate.status]}
+          tone={CANDIDATE_STATUS_TONES[candidate.status]}
+        />
+        <span className={styles.candidateMeta}>
+          {summary === null ? '内容无法读取' : `${String(summary.layerCount)} 层`}
+        </span>
+      </div>
+      {summary !== null && summary.rolesMissing.length > 0 ? (
+        <p className={styles.candidateReason}>
+          缺少必需角色：{summary.rolesMissing.map((role) => layerRoleLabel(role)).join('、')}
+        </p>
+      ) : null}
+      {blockReason !== null && candidate.status === 'preview_ready' ? (
+        <p className={styles.candidateReason}>{blockReason}</p>
+      ) : null}
+      <div className={styles.candidateActions}>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={busy || blockReason !== null}
+          onClick={() => onAccept(candidate.id)}
+        >
+          采用这套图层
+        </Button>
+        <Button size="sm" variant="quiet" disabled={busy} onClick={() => onReject(candidate.id)}>
+          拒绝候选
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** 候选选择压缩成中心卡头的一行控制，避免和右侧两张审查卡争夺空间。 */
+const LayerCandidateControl: React.FC<LayerCandidateControlProps> = ({
+  candidates,
+  selected,
+  currentLayerDocument,
+  busy,
+  onSelect,
+  onAccept,
+  onReject
+}) => {
+  if (candidates.length === 0) return null
+  return (
+    <section className={styles.candidateControl} aria-label="图层候选" data-testid="layer-candidate-list">
+      <div className={styles.candidateToolbar}>
+        <span className={styles.candidateLabel}>候选</span>
+        <Select
+          aria-label="选择图层候选"
+          value={selected?.id ?? ''}
+          onValueChange={(value) => onSelect(value)}
+        >
+          {candidates.map((candidate) => {
+            const summary = layerSummary(candidate.candidateState)
+            return (
+              <option key={candidate.id} value={candidate.id}>
+                {candidateSourceLabel(candidateSource(candidate))} ·{' '}
+                {LAYER_CANDIDATE_STATUS_LABELS[candidate.status]}
+                {summary === null ? '' : ` · ${String(summary.layerCount)} 层`}
+              </option>
+            )
+          })}
+        </Select>
+      </div>
+      {selected !== null ? (
+        <LayerCandidateRow
+          candidate={selected}
+          currentLayerDocument={currentLayerDocument}
+          busy={busy}
+          onAccept={onAccept}
+          onReject={onReject}
+        />
+      ) : null}
+    </section>
+  )
 }
 
 const LayerInventoryRow: React.FC<LayerInventoryRowProps> = ({ item, roleCount }) => {
@@ -371,6 +492,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   const [selectedRunId, setSelectedRunId] = React.useState<string | null>(null)
   const [previewMode, setPreviewMode] = React.useState<LayerPreviewMode>('composite')
   const [onlyVisibleLayers, setOnlyVisibleLayers] = React.useState(false)
+  const [psdDialogOpen, setPsdDialogOpen] = React.useState(false)
   const [clock, setClock] = React.useState<number>(() => Date.now())
   const [seeThroughOpen, setSeeThroughOpen] = React.useState(false)
   const [seeThroughBusy, setSeeThroughBusy] = React.useState(false)
@@ -444,10 +566,6 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   const activeRunRunning = currentRun !== null && !isTerminalRunStatus(currentRun.status)
   const stageFacts = layerStageFacts(layersDocument, selectedCandidate)
   const exceeded = compositionExceeded(stageFacts)
-  const gateItems = React.useMemo(
-    () => layerGateItems(layersDocument, selectedCandidate),
-    [layersDocument, selectedCandidate]
-  )
   const acceptBlockReason =
     selectedCandidate === null
       ? '还没有可采用的候选。'
@@ -589,7 +707,10 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
 
   const focusPsdImport = React.useCallback((): void => {
     const container = psdImportRef.current
-    if (container === null) return
+    if (container === null) {
+      setPsdDialogOpen(true)
+      return
+    }
     container.querySelector<HTMLInputElement>('input[type="file"]')?.focus()
   }, [])
 
@@ -655,6 +776,10 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
       : '—'
   const inventoryLoading = activeRunRunning && selectedItems.length === 0
   const inventoryFailed = phase === 'failed'
+  const inlinePsdImport =
+    selectedCandidate === null && (phase === 'empty' || phase === 'blocked' || phase === 'uploading')
+  const showRunPanel =
+    currentRun !== null && (currentRun.status === 'waiting_approval' || currentRun.status === 'waiting_user')
   const failureSummary =
     currentRun?.errorCode === 'LIVE2D_DECOMPOSE_UNAVAILABLE' ? '分解服务不可用' : '分解失败'
   const baseSummary: string[] = []
@@ -696,45 +821,10 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
             <LayerCompositionCheck
               facts={stageFacts}
               summary={selectedSummary}
-              hasCompositePreview={selectedPreviews?.compositeAssetId != null}
+              hasCompositePreview={selectedPreviews?.compositeAssetId != null || selectedItems.length > 0}
               loading={inventoryLoading}
               failed={inventoryFailed}
             />
-
-            <LayerCandidateList
-              candidates={candidates}
-              currentLayerDocument={layersDocument}
-              busy={busy !== null}
-              error={null}
-              selectedRunId={selectedCandidate?.id ?? null}
-              onSelect={setSelectedRunId}
-              onAccept={accept}
-              onReject={reject}
-            />
-
-            <div ref={psdImportRef}>
-              <PsdImportControl disabled={controlsDisabled} error={null} onUpload={uploadPsd} />
-            </div>
-
-            <section className={styles.card} aria-label="See-through 分解">
-              <header className={styles.cardHeader}>
-                <h2 className={styles.cardTitle}>See-through 分解</h2>
-              </header>
-              <p className={styles.muted}>
-                使用当前接受的分层用立绘生成图层候选；需要显式选择分解服务并同意发送图像。
-              </p>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={layerReadyAssetId === null || controlsDisabled}
-                onClick={openSeeThrough}
-              >
-                运行 See-through 分解
-              </Button>
-              {layerReadyAssetId === null ? (
-                <InlineNotice tone="warning">先接受一张分层用立绘。</InlineNotice>
-              ) : null}
-            </section>
           </div>
         }
         actionBar={
@@ -803,21 +893,24 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
       >
         <div className={styles.page} data-testid="layer-page" data-state={phase}>
           <div className={styles.factsRow} data-testid="layer-facts-row">
-            <Tag className={styles.factChip} data-testid="layer-fact-source">
-              来源立绘 {sourceArtVersion === null ? '—' : `第 ${String(sourceArtVersion)} 版`}
-            </Tag>
-            <Tag className={styles.factChip} data-testid="layer-fact-size">
+            <span className={styles.fact} data-testid="layer-fact-source">
+              <span className={styles.factLabel}>来源立绘</span>{' '}
+              <span className={styles.factValue}>
+                {sourceArtVersion === null ? '—' : `第 ${String(sourceArtVersion)} 版`}
+              </span>
+            </span>
+            <span className={styles.fact} data-testid="layer-fact-size">
               {canvasSize}
-            </Tag>
-            <Tag className={styles.factChip} data-testid="layer-fact-decomposer">
+            </span>
+            <span className={styles.fact} data-testid="layer-fact-decomposer">
               {decomposerLabel(stageFacts)}
-            </Tag>
-            <Tag className={styles.factChip} data-testid="layer-fact-feather">
+            </span>
+            <span className={styles.fact} data-testid="layer-fact-feather">
               {featherLabel(stageFacts)}
-            </Tag>
-            <Tag className={styles.factChip} data-testid="layer-fact-min-area">
+            </span>
+            <span className={styles.fact} data-testid="layer-fact-min-area">
               {minLayerAreaLabel(stageFacts)}
-            </Tag>
+            </span>
             <div className={styles.factActions}>
               {activeRunRunning && runElapsedLabel !== null ? (
                 <span className={styles.elapsed} data-testid="layer-fact-elapsed">
@@ -849,6 +942,19 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
               mode={previewMode}
               sourceAssetId={layerReadyAssetId}
               failureCode={currentRun?.errorCode ?? null}
+              candidateControl={
+                candidates.length > 0 ? (
+                  <LayerCandidateControl
+                    candidates={candidates}
+                    selected={selectedCandidate}
+                    currentLayerDocument={layersDocument}
+                    busy={busy !== null}
+                    onSelect={setSelectedRunId}
+                    onAccept={accept}
+                    onReject={reject}
+                  />
+                ) : null
+              }
               onModeChange={setPreviewMode}
               onOpenPreparation={() => navigate(preparationHref)}
               onImportPsd={focusPsdImport}
@@ -862,9 +968,15 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
                 flaggedRoles={stageFacts.issueLayerRoles}
               />
             ) : null}
+
+            {inlinePsdImport ? (
+              <div className={styles.centerImport} ref={psdImportRef}>
+                <PsdImportControl disabled={controlsDisabled} error={null} onUpload={uploadPsd} />
+              </div>
+            ) : null}
           </section>
 
-          {currentRun !== null ? (
+          {showRunPanel && currentRun !== null ? (
             <AgentRunPanel
               runId={currentRun.id}
               title={currentRun.label}
@@ -874,14 +986,24 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
               onRunStatusChange={(status) => handleRunStatusChange(currentRun.id, status)}
             />
           ) : null}
-
-          {activeRunRunning ? (
-            <p className={styles.muted}>运行进行中；完成后候选会自动出现在列表里。</p>
-          ) : null}
-
-          <StageGateStrip items={gateItems} summary="图层验收" />
         </div>
       </WorkbenchLayout>
+
+      <Dialog
+        open={psdDialogOpen}
+        onOpenChange={setPsdDialogOpen}
+        title="导入自己的 PSD"
+        description="PSD 在本机 worker 中解析；导入只会生成候选，不会直接改写图层文档。"
+      >
+        <PsdImportControl
+          disabled={controlsDisabled}
+          error={null}
+          onUpload={async (file, signal) => {
+            await uploadPsd(file, signal)
+            setPsdDialogOpen(false)
+          }}
+        />
+      </Dialog>
 
       <SeeThroughConsentDialog
         open={seeThroughOpen}

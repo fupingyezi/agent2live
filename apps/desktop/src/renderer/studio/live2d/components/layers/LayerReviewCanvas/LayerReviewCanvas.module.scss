@@ -6,12 +6,23 @@
 
 .cardHeader {
   display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+  padding: var(--a2l-space-3) var(--a2l-space-4);
+  border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
+}
+
+.headerMain {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--a2l-space-2);
-  padding: var(--a2l-space-3) var(--a2l-space-4);
-  border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
+}
+
+.headerCandidates {
+  display: flex;
+  min-width: 0;
 }
 
 .headerTitle {
@@ -37,6 +48,9 @@
 .modes {
   display: inline-flex;
   gap: var(--a2l-space-1);
+  padding: 2px;
+  background: var(--a2l-color-surface-subtle);
+  border-radius: var(--a2l-radius-control);
 }
 
 .status {
@@ -104,14 +118,10 @@
   align-items: center;
   justify-content: center;
   width: 100%;
-  max-height: 52vh;
+  max-height: 46vh;
   margin: var(--a2l-space-3) var(--a2l-space-4) 0;
   padding: var(--a2l-space-3);
   overflow: hidden;
-  background: var(--a2l-color-surface-subtle);
-}
-
-.frame[data-mode='transparent'] {
   background-color: var(--a2l-color-surface);
   background-image:
     linear-gradient(45deg, var(--a2l-color-surface-subtle) 25%, transparent 25%),
@@ -127,6 +137,20 @@
 }
 
 .image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.stack {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.stackImage {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;

@@ -11,16 +11,28 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--a2l-space-2);
-  padding: var(--a2l-space-2) var(--a2l-space-3);
-  background: var(--a2l-color-surface);
-  border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-sm);
+  gap: var(--a2l-space-2) var(--a2l-space-4);
+  padding: var(--a2l-space-2) 0;
+  background: transparent;
+  border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
 }
 
-.factChip {
-  background: var(--a2l-color-surface);
-  border: var(--a2l-border-width) solid var(--a2l-color-border);
+.fact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--a2l-space-1);
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+  white-space: nowrap;
+}
+
+.factLabel {
+  color: var(--a2l-color-text-muted);
+}
+
+.factValue {
+  color: var(--a2l-color-text);
 }
 
 .factActions {
@@ -45,6 +57,74 @@
   background: var(--a2l-color-surface);
   border: var(--a2l-border-width) solid var(--a2l-color-border);
   border-radius: var(--a2l-radius-lg);
+}
+
+.centerImport {
+  padding: 0 var(--a2l-space-4) var(--a2l-space-4);
+}
+
+.candidateControl {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  min-width: 0;
+}
+
+.candidateToolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  min-width: 0;
+}
+
+.candidateLabel {
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+  white-space: nowrap;
+}
+
+.candidateRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--a2l-space-2);
+}
+
+.candidateInfo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  min-width: 0;
+}
+
+.candidateSource {
+  font-size: var(--a2l-text-body-sm-size);
+  font-weight: var(--a2l-text-label-weight);
+  line-height: var(--a2l-text-body-sm-line);
+}
+
+.candidateMeta {
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+}
+
+.candidateReason {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--a2l-color-danger);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+}
+
+.candidateActions {
+  display: flex;
+  gap: var(--a2l-space-1);
+  margin-left: auto;
 }
 
 .inspector {

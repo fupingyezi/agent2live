@@ -49,6 +49,8 @@ export interface LayerCandidatePreviewLayer {
   name: string
   role: Live2DLayerRole
   previewAssetId: string
+  visible: boolean
+  opacity: number
 }
 
 export interface LayerCandidatePreviews {
@@ -143,7 +145,9 @@ export function layerCandidatePreviews(candidate: Live2DEditRunDto): LayerCandid
       id: item.id,
       name: item.name,
       role: item.role,
-      previewAssetId: item.previewAssetId
+      previewAssetId: item.previewAssetId,
+      visible: item.visible,
+      opacity: item.opacity
     }))
   }
 }

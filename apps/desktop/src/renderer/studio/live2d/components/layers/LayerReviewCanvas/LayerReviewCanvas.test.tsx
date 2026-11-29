@@ -145,6 +145,15 @@ describe('LayerReviewCanvas', () => {
     }
   )
 
+  it('composites the layer previews instead of trusting a flattened composite image', () => {
+    const { container } = render(<LayerReviewCanvas {...canvasProps()} />)
+
+    const stack = screen.getByRole('img', { name: '图层候选合成预览' })
+    expect(stack).toBeInTheDocument()
+    expect(container.querySelectorAll('img')).toHaveLength(4)
+    expect(screen.queryByAltText('图层候选合成预览')).not.toBeInTheDocument()
+  })
+
   it('keeps the selected preview mode accessible and the frame geometry stable', () => {
     const onModeChange = vi.fn()
     const props = canvasProps({ onModeChange })

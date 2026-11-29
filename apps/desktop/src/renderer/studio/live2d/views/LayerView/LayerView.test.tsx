@@ -307,7 +307,7 @@ describe('LayerView', () => {
     renderPage()
     await waitForLayerPage()
 
-    await user.click(screen.getByRole('button', { name: '运行 See-through 分解' }))
+    await user.click(screen.getByRole('button', { name: '重新分层' }))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '取消' }))
@@ -424,6 +424,7 @@ describe('LayerView', () => {
   })
 
   it('selects the newest candidate when none is explicitly chosen', async () => {
+    const user = userEvent.setup()
     candidates = [
       candidate({ id: 'edit_run_new', intent: '最新的候选', createdAt: '2026-11-29T04:00:00.000Z' }),
       candidate({ id: 'edit_run_old', intent: '较早的候选', createdAt: '2026-11-29T03:00:00.000Z' })
@@ -432,20 +433,29 @@ describe('LayerView', () => {
     await waitForLayerPage()
 
     expect(screen.getByTestId('layer-candidate-edit_run_new')).toHaveAttribute('data-selected', 'true')
-    expect(screen.getByTestId('layer-candidate-edit_run_old')).toHaveAttribute('data-selected', 'false')
-    expect(
-      within(screen.getByTestId('layer-candidate-edit_run_new')).getByRole('button', {
-        name: '查看对比'
-      })
-    ).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('layer-candidate-edit_run_old')).not.toBeInTheDocument()
+    const select = screen.getByLabelText('选择图层候选')
+    expect(select).toHaveValue('edit_run_new')
+
+    await user.selectOptions(select, 'edit_run_old')
+    expect(screen.getByTestId('layer-candidate-edit_run_old')).toHaveAttribute('data-selected', 'true')
+    expect(screen.queryByTestId('layer-candidate-edit_run_new')).not.toBeInTheDocument()
   })
 
-  it('restores a failed layer run after reload so the failure stays reachable', async () => {
+  it('restores a failed layer run without adding a run panel outside the design', async () => {
     layerRuns = [layerRun()]
     renderPage()
     await waitForLayerPage()
 
     expect(screen.getByTestId('layer-page')).toHaveAttribute('data-state', 'failed')
+    expect(screen.queryByTestId('agent-run-panel-agent_run_failed')).not.toBeInTheDocument()
+  })
+
+  it('keeps an approval-waiting run reachable without occupying the default design', async () => {
+    layerRuns = [layerRun({ status: 'waiting_approval', errorCode: null, finishedAt: null })]
+    renderPage()
+    await waitForLayerPage()
+
     expect(await screen.findByTestId('agent-run-panel-agent_run_failed')).toBeInTheDocument()
   })
 
@@ -455,7 +465,7 @@ describe('LayerView', () => {
     renderPage()
     await waitForLayerPage()
 
-    await user.click(screen.getByRole('button', { name: '运行 See-through 分解' }))
+    await user.click(screen.getByRole('button', { name: '重新分层' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).queryByRole('option', { name: '私有 Worker' })).not.toBeInTheDocument()
     expect(within(dialog).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
@@ -487,6 +497,9 @@ describe('LayerView', () => {
     expect(within(facts).getByTestId('layer-fact-feather')).toHaveTextContent('羽化 0.5')
     expect(within(facts).getByTestId('layer-fact-min-area')).toHaveTextContent('最小层面积 400px²')
     expect(screen.getByRole('button', { name: '重新分层' })).toBeInTheDocument()
+    expect(
+      within(screen.getByTestId('layer-review-header')).getByTestId('layer-candidate-list')
+    ).toBeInTheDocument()
 
     const inventory = screen.getByTestId('layer-inventory')
     expect(within(inventory).getByTestId('layer-inventory-count')).toHaveTextContent('4 层')
@@ -560,13 +573,17 @@ describe('LayerView', () => {
     expect(within(actions).queryByRole('button', { name: '采用这套图层' })).not.toBeInTheDocument()
   })
 
-  it('keeps PSD import above See-through in the inspector', async () => {
+  it('keeps the inspector to the two design cards and removes the gate strip', async () => {
     renderPage()
     await waitForLayerPage()
 
-    const importControl = screen.getByTestId('psd-import-control')
-    const seeThrough = screen.getByLabelText('See-through 分解')
-    expect(importControl.compareDocumentPosition(seeThrough) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const inspector = screen.getByRole('complementary', { name: 'Inspector' })
+    expect(within(inspector).getByTestId('layer-inventory')).toBeInTheDocument()
+    expect(within(inspector).getByTestId('layer-composition-check')).toBeInTheDocument()
+    expect(within(inspector).queryByTestId('psd-import-control')).not.toBeInTheDocument()
+    expect(within(inspector).queryByText('See-through 分解')).not.toBeInTheDocument()
+    expect(within(inspector).queryByText('图层候选')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('live2d-stage-gate-strip')).not.toBeInTheDocument()
   })
 
   it('shows the failed decomposition state with empty inventory and retry actions', async () => {
@@ -586,13 +603,14 @@ describe('LayerView', () => {
     expect(screen.getByTestId('layer-composition-status')).toHaveTextContent('没有可校验内容')
     expect(screen.getByText('没有图层缩略可以对照 先重新分层，或导入自己的 PSD。')).toBeInTheDocument()
     expect(screen.getByTestId('layer-action-status')).toHaveTextContent('已保留错误记录')
+    expect(screen.queryByTestId('psd-import-control')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('agent-run-panel-agent_run_failed')).not.toBeInTheDocument()
 
-    const fileInput = screen.getByLabelText('选择 PSD 文件')
-    expect(fileInput).toBeEnabled()
     const actions = screen.getByTestId('workbench-actions')
     expect(within(actions).getByRole('button', { name: '重新分层' })).toBeInTheDocument()
     await user.click(within(actions).getByRole('button', { name: '导入自己的 PSD' }))
-    expect(fileInput).toHaveFocus()
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('选择 PSD 文件')).toBeEnabled()
   })
 
   it('flags a composition error above the threshold while keeping adoption available with a warning', async () => {

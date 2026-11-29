@@ -14,6 +14,7 @@ import {
   candidateLayerState,
   layerCandidatePreviews,
   layerRoleLabel,
+  type LayerCandidatePreviewLayer,
   type LayerViewPhase
 } from '../../../views/LayerView/layer-view'
 import styles from './LayerReviewCanvas.module.scss'
@@ -27,6 +28,7 @@ export interface LayerReviewCanvasProps {
   mode: LayerPreviewMode
   sourceAssetId?: string | null
   failureCode?: string | null
+  candidateControl?: React.ReactNode
   onModeChange(mode: LayerPreviewMode): void
   onOpenPreparation(): void
   onImportPsd(): void
@@ -41,6 +43,15 @@ interface PreviewImageProps {
   assetId: string | null
   alt: string
   emptyLabel: string
+}
+
+interface LayerStackProps {
+  layers: readonly LayerCandidatePreviewLayer[]
+  alt: string
+}
+
+interface LayerStackImageProps {
+  layer: LayerCandidatePreviewLayer
 }
 
 const PHASE_COPY: Record<'empty' | 'blocked', PhaseCopy> = {
@@ -86,6 +97,33 @@ const PreviewImage: React.FC<PreviewImageProps> = ({ assetId, alt, emptyLabel })
   return <Thumbnail className={styles.image} src={url} alt={alt} />
 }
 
+const LayerStackImage: React.FC<LayerStackImageProps> = ({ layer }) => {
+  const { url } = useAssetUrl(layer.previewAssetId)
+  if (url === null) return null
+  return (
+    <img
+      className={styles.stackImage}
+      src={url}
+      alt=""
+      aria-hidden="true"
+      style={{ opacity: layer.opacity }}
+    />
+  )
+}
+
+/** 合成视图按图层文档顺序叠加预览，避免依赖 PSD 扁平化结果里不可靠的背景像素。 */
+const LayerStack: React.FC<LayerStackProps> = ({ layers, alt }) => {
+  return (
+    <div className={styles.stack} role="img" aria-label={alt}>
+      {layers
+        .filter((layer) => layer.visible)
+        .map((layer) => (
+          <LayerStackImage key={layer.id} layer={layer} />
+        ))}
+    </div>
+  )
+}
+
 function headerCount(phase: LayerViewPhase, layerCount: number): string {
   if (phase === 'empty') return '等待来源'
   if (phase === 'failed') return '没有产出'
@@ -102,6 +140,7 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
   mode,
   sourceAssetId = null,
   failureCode = null,
+  candidateControl = null,
   onModeChange,
   onOpenPreparation,
   onImportPsd
@@ -131,6 +170,7 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
     failureCode === null
       ? DEFAULT_FAILURE_MESSAGE
       : (FAILURE_MESSAGES[failureCode] ?? DEFAULT_FAILURE_MESSAGE)
+  const compositeMode = mode !== 'single' && !failed && layers.length > 0
 
   return (
     <section
@@ -140,26 +180,29 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
       data-phase={phase}
     >
       <header className={styles.cardHeader} data-testid="layer-review-header" data-state={phase}>
-        <div className={styles.headerTitle}>
-          <h2 className={styles.headerHeading}>分层结果</h2>
-          <span className={styles.headerCount} data-testid="layer-review-count">
-            {headerCount(phase, layers.length)}
-          </span>
+        <div className={styles.headerMain}>
+          <div className={styles.headerTitle}>
+            <h2 className={styles.headerHeading}>分层结果</h2>
+            <span className={styles.headerCount} data-testid="layer-review-count">
+              {headerCount(phase, layers.length)}
+            </span>
+          </div>
+          <div className={styles.modes} role="group" aria-label="预览方式">
+            {PREVIEW_MODES.map((entry) => (
+              <Button
+                key={entry.id}
+                size="sm"
+                variant={mode === entry.id ? 'primary' : 'secondary'}
+                aria-pressed={mode === entry.id}
+                data-testid={`layer-mode-${entry.id}`}
+                onClick={() => onModeChange(entry.id)}
+              >
+                {entry.label}
+              </Button>
+            ))}
+          </div>
         </div>
-        <div className={styles.modes} role="group" aria-label="预览方式">
-          {PREVIEW_MODES.map((entry) => (
-            <Button
-              key={entry.id}
-              size="sm"
-              variant={mode === entry.id ? 'primary' : 'secondary'}
-              aria-pressed={mode === entry.id}
-              data-testid={`layer-mode-${entry.id}`}
-              onClick={() => onModeChange(entry.id)}
-            >
-              {entry.label}
-            </Button>
-          ))}
-        </div>
+        {candidateControl !== null ? <div className={styles.headerCandidates}>{candidateControl}</div> : null}
       </header>
 
       {copy !== null ? (
@@ -201,9 +244,6 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
       {candidate !== null && previews === null ? (
         <InlineNotice tone="warning">候选内容无法读取，无法生成合成预览。</InlineNotice>
       ) : null}
-      {candidate !== null && previews !== null && mode !== 'single' && compositeAssetId === null ? (
-        <InlineNotice tone="warning">候选没有合成预览，仍可查看逐层预览。</InlineNotice>
-      ) : null}
 
       <ImageFrame
         className={styles.frame}
@@ -216,6 +256,8 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
             <InlineNotice tone="danger">{failureMessage}</InlineNotice>
             <p className={styles.failureNote}>错误证据已随任务记录保留，可在任务详情里查看最后一次请求。</p>
           </div>
+        ) : compositeMode ? (
+          <LayerStack layers={layers} alt={imageAlt} />
         ) : (
           <PreviewImage
             assetId={assetId}
