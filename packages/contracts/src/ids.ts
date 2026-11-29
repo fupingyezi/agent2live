@@ -21,6 +21,8 @@ export const ID_PREFIXES = {
   live2dDocument: 'l2ddoc',
   live2dEditOperation: 'l2dop',
   live2dEditRun: 'l2drun',
+  live2dAudit: 'l2daud',
+  live2dAuditDecision: 'l2ddec',
   modelBuild: 'bld',
   modelArtifact: 'mdl',
   job: 'job',

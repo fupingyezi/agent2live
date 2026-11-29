@@ -26,6 +26,8 @@ describe('live2d ids', () => {
       ['live2dDocument', 'l2ddoc'],
       ['live2dEditOperation', 'l2dop'],
       ['live2dEditRun', 'l2drun'],
+      ['live2dAudit', 'l2daud'],
+      ['live2dAuditDecision', 'l2ddec'],
       ['modelBuild', 'bld'],
       ['modelArtifact', 'mdl']
     ] as const) {
@@ -40,6 +42,8 @@ describe('live2d ids', () => {
     expect(isId('live2dProject', versionId)).toBe(false)
     expect(isId('live2dDocument', versionId)).toBe(false)
     expect(isId('live2dEditRun', newId('live2dEditOperation'))).toBe(false)
+    expect(isId('live2dAudit', newId('live2dAuditDecision'))).toBe(false)
+    expect(isId('live2dAuditDecision', newId('live2dAudit'))).toBe(false)
     expect(isId('modelBuild', newId('modelArtifact'))).toBe(false)
   })
 })

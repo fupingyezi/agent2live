@@ -7,6 +7,7 @@ import {
   SUITABILITY_OVERALL,
   decisionLive2DAuditInputSchema,
   generateReadyArtInputSchema,
+  markLive2DPreparationReadyInputSchema,
   startLive2DAuditInputSchema,
   suitabilityReportSchema,
   targetRequirementsSchema,
@@ -315,6 +316,18 @@ describe('Live2D audit inputs', () => {
         reason: 'x',
         extra: true
       })
+    ).toThrow()
+  })
+
+  it('marks preparation ready from one audit id only', () => {
+    expect(markLive2DPreparationReadyInputSchema.parse({ auditId: 'l2daud_01H' })).toEqual({
+      auditId: 'l2daud_01H'
+    })
+    expect(() => markLive2DPreparationReadyInputSchema.parse({})).toThrow()
+    expect(() => markLive2DPreparationReadyInputSchema.parse({ auditId: '' })).toThrow()
+    expect(() => markLive2DPreparationReadyInputSchema.parse({ auditId: 'a'.repeat(65) })).toThrow()
+    expect(() =>
+      markLive2DPreparationReadyInputSchema.parse({ auditId: 'l2daud_01H', ready: true })
     ).toThrow()
   })
 

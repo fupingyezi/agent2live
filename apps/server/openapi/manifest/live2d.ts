@@ -1,9 +1,12 @@
 import {
   createLive2DProjectInputSchema,
   createLive2DProjectVersionInputSchema,
+  decisionLive2DAuditInputSchema,
+  markLive2DPreparationReadyInputSchema,
   openLive2DProjectVersionInputSchema,
   patchLive2DDocumentInputSchema,
-  setLive2DStageInputSchema
+  setLive2DStageInputSchema,
+  startLive2DAuditInputSchema
 } from '@agent2live/contracts'
 import { id, json, params, type OperationSpec } from './types'
 
@@ -197,5 +200,68 @@ export const live2dOperations: OperationSpec[] = [
     description: '只修改候选运行状态，不改写文档内容或操作历史。',
     params: params({ id: id('l2ddoc'), runId: id('l2drun') }),
     responses: { 200: json('Live2DEditRunDto') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-project-versions/:id/preparation/audits',
+    operationId: 'live2d.preparation.audits.create',
+    tag: 'Live2D',
+    summary: '启动准备文档适用性检查',
+    description:
+      '只创建共享 Agent 运行与本地审计行并立即返回 202；报告由宿主在请求之外收尾写入。视觉检查需要显式授权与支持视觉的聊天模型。',
+    params: params({ id: id('l2dpv') }),
+    request: { kind: 'json', schema: startLive2DAuditInputSchema },
+    headers: ['idempotency-key'],
+    responseHeaders: ['location'],
+    responses: { 202: json('Live2DAuditStartResult') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d-project-versions/:id/preparation/audits',
+    operationId: 'live2d.preparation.audits.list',
+    tag: 'Live2D',
+    summary: '列出准备文档的适用性检查',
+    description: '按创建时间倒序返回，决策按决策类型归组。',
+    params: params({ id: id('l2dpv') }),
+    responses: { 200: json('Live2DAuditListResponse') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d-project-versions/:id/preparation/audits/:auditId',
+    operationId: 'live2d.preparation.audits.get',
+    tag: 'Live2D',
+    summary: '获取准备文档的适用性检查',
+    params: params({ id: id('l2dpv'), auditId: id('l2daud') }),
+    responses: { 200: json('Live2DAuditDto') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-project-versions/:id/preparation/audits/:auditId/decisions',
+    operationId: 'live2d.preparation.audits.decide',
+    tag: 'Live2D',
+    summary: '记录适用性检查风险决策',
+    description: '决策不可修改；重复提交同一决策与检查按幂等处理。',
+    params: params({ id: id('l2dpv'), auditId: id('l2daud') }),
+    request: { kind: 'json', schema: decisionLive2DAuditInputSchema },
+    responses: { 200: json('Live2DAuditDto') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-project-versions/:id/preparation/ready',
+    operationId: 'live2d.preparation.ready',
+    tag: 'Live2D',
+    summary: '完成准备并进入图层阶段',
+    description:
+      '所有阻塞、待补充与警告检查都必须已有对应决策；写入一次文档编辑并把版本阶段推进到 layers。If-Match 是准备文档的当前 rowVersion。',
+    params: params({ id: id('l2dpv') }),
+    request: { kind: 'json', schema: markLive2DPreparationReadyInputSchema },
+    headers: ['if-match'],
+    responseHeaders: ['etag'],
+    responses: { 200: json('Live2DDocumentDto') }
   }
 ]

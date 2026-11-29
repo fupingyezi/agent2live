@@ -192,6 +192,11 @@ export const decisionLive2DAuditInputSchema = z
 
 export type DecisionLive2DAuditInput = z.infer<typeof decisionLive2DAuditInputSchema>
 
+/** 完成准备只确认审计身份；文档行版本仍由 If-Match 单独传递。 */
+export const markLive2DPreparationReadyInputSchema = z.object({ auditId: entityIdSchema }).strict()
+
+export type MarkLive2DPreparationReadyInput = z.infer<typeof markLive2DPreparationReadyInputSchema>
+
 export const generateReadyArtInputSchema = z
   .object({
     planHash: hashSchema,

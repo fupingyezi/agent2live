@@ -20,6 +20,7 @@ import { registerForkRoutes } from './routes/forks'
 import { registerGenerationRoutes } from './routes/generations'
 import { registerJobRoutes } from './routes/jobs'
 import { registerLive2DRoutes } from './routes/live2d'
+import { registerLive2DPreparationRoutes } from './routes/live2d-preparation'
 import { registerMultipart } from './routes/multipart'
 import { registerProjectRoutes } from './routes/projects'
 import { registerPromptRoutes } from './routes/prompt'
@@ -221,6 +222,7 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
       live2dEditRuns: services.live2dEditRuns,
       idempotency: services.idempotency
     })
+    registerLive2DPreparationRoutes(scope, { live2dPreparation: services.live2dPreparation })
     registerForkRoutes(scope, {
       forks: services.forks,
       idempotency: services.idempotency

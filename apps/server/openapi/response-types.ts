@@ -365,6 +365,40 @@ export interface Live2DEditRunDto {
   finishedAt: number | null
 }
 
+export type Live2DAuditStatus = 'queued' | 'running' | 'preview_ready' | 'failed' | 'stale'
+
+export type SuitabilityOverall = 'pass' | 'warning' | 'blocker' | 'incomplete'
+
+export interface Live2DAuditDecisionDto {
+  id: string
+  decision: 'acknowledge_warnings' | 'accept_risk'
+  checkIds: string[]
+  reason: string
+}
+
+export interface Live2DAuditDto {
+  id: string
+  agentRunId: string
+  live2dProjectVersionId: string
+  subjectAssetId: string
+  inputHash: string
+  status: Live2DAuditStatus
+  overall: SuitabilityOverall
+  report: unknown | null
+  decisions: Live2DAuditDecisionDto[]
+  createdAt: number
+  finishedAt: number | null
+}
+
+export interface Live2DAuditStartResult {
+  auditId: string
+  agentRunId: string
+}
+
+export interface Live2DAuditListResponse {
+  items: Live2DAuditDto[]
+}
+
 export interface GenerationCandidateDto {
   id: string
   generationId: string
@@ -690,6 +724,10 @@ export const responseTypeNames = [
   'Live2DEditOperationDto',
   'Live2DEditOperationListResponse',
   'Live2DEditRunDto',
+  'Live2DAuditDecisionDto',
+  'Live2DAuditDto',
+  'Live2DAuditStartResult',
+  'Live2DAuditListResponse',
   'JobDto',
   'JobEventDto',
   'JobEventListResponse',

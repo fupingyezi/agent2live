@@ -48,6 +48,7 @@ import {
 } from '../agent/tools/live2d-preparation'
 import { createLive2DHostDomain } from '../live2d/agent-domain'
 import { runScriptAudit, toScriptAuditToolResult } from '../live2d/preparation/audit-script'
+import { Live2DPreparationService } from '../live2d/preparation/audit-service'
 import { AppError } from '../errors'
 import { Live2DBuildService } from '../live2d/builds'
 import { Live2DDocumentService } from '../live2d/documents'
@@ -98,6 +99,7 @@ export interface Services {
   live2dBuilds: Live2DBuildService
   live2dDocuments: Live2DDocumentService
   live2dEditRuns: Live2DEditRunService
+  live2dPreparation: Live2DPreparationService
   live2dProjects: Live2DProjectService
   withEvents: typeof withEvents
 }
@@ -310,6 +312,23 @@ export function createServices(deps: ServiceDeps): Services {
     documents: live2dDocuments,
     agentRuns: agent.harness
   })
+  // 审计服务只把运行创建交给共享 Harness，收尾与启动对账都在宿主侧完成。
+  const live2dPreparation = new Live2DPreparationService({
+    db,
+    clock,
+    audit,
+    events,
+    documents: live2dDocuments,
+    projects: live2dProjects,
+    assets,
+    connections: providerConnections,
+    agent: agent.harness,
+    runScriptAudit
+  })
+  // 上次进程可能在运行已结束后退出；对账在就绪前异步推进，失败不阻断服务启动。
+  void live2dPreparation.reconcile().catch((error: unknown) => {
+    console.error('live2d preparation reconcile failed', error)
+  })
   const live2dBuilds = new Live2DBuildService({ db, clock, audit, events })
   const backups = new BackupService({
     db,
@@ -367,6 +386,7 @@ export function createServices(deps: ServiceDeps): Services {
     live2dBuilds,
     live2dDocuments,
     live2dEditRuns,
+    live2dPreparation,
     live2dProjects,
     withEvents
   }
