@@ -28,6 +28,11 @@ export interface Live2DChainSeed {
   boardAssetId: string
 }
 
+export interface SeedLive2DChainOptions {
+  /** 来源立绘字节；准备页的审计状态由它决定，缺省使用固定 mock 立绘。 */
+  sourceArtPng?: Uint8Array
+}
+
 export interface PreparationPlanStartDto {
   agentRunId: string | null
   planHash: string
@@ -60,7 +65,10 @@ export const LIVE2D_TEST_TARGET: TargetRequirements = {
   background: 'transparent'
 }
 
-export async function seedLive2DChain(api: ApiClient): Promise<Live2DChainSeed> {
+export async function seedLive2DChain(
+  api: ApiClient,
+  options: SeedLive2DChainOptions = {}
+): Promise<Live2DChainSeed> {
   const character = await api.createCharacter('凛·集成', '银白长发 蓝色眼睛 全身立绘')
   const artProject = await api.createProject(character.id, '集成链造型')
   const promptInput = await api.uploadPromptInput(artProject.id, await makePng(320, 480), {
@@ -75,7 +83,11 @@ export async function seedLive2DChain(api: ApiClient): Promise<Live2DChainSeed> 
   )
   const committed = await api.commitPromptDraft(artProject.id, draft.id, draft.rowVersion)
 
-  const firstAsset = await api.uploadAsset(await makePng(512, 896, '#8fb8e8'), 'image/png', 'art-v1.png')
+  const firstAsset = await api.uploadAsset(
+    options.sourceArtPng ?? (await makePng(512, 896, '#8fb8e8')),
+    'image/png',
+    'art-v1.png'
+  )
   const beforeFirst = await api.getProject(artProject.id)
   const firstArt = await api.createManualArtVersion({
     projectId: artProject.id,
@@ -841,6 +853,42 @@ export async function waitForAgentRun(
     (run) => statuses.includes(run.status),
     { label: `agent run ${runId} reaching ${statuses.join('/')}`, timeoutMs: 120_000 }
   )
+}
+
+export interface Live2DLayerRunSummaryDto {
+  id: string
+  definitionId: string
+  status: string
+  createdAt: string
+  finishedAt: string | null
+  errorCode: string | null
+}
+
+export async function listLayerRuns(api: ApiClient, versionId: string): Promise<Live2DLayerRunSummaryDto[]> {
+  return (
+    await api.json<{ items: Live2DLayerRunSummaryDto[] }>(
+      'GET',
+      `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/layers/runs`
+    )
+  ).body.items
+}
+
+/** See-through 运行只冻结来源与授权；失败表现由共享 Harness 的运行终态提供。 */
+export async function startSeeThroughRun(
+  api: ApiClient,
+  versionId: string,
+  input: { providerMode: 'private_worker' | 'hf_space'; consentHash?: string }
+): Promise<{ agentRunId: string }> {
+  return (
+    await api.json<{ agentRunId: string }>(
+      'POST',
+      `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/layers/see-through-runs`,
+      {
+        headers: { 'idempotency-key': uniqueKey('live2d-see-through') },
+        body: input
+      }
+    )
+  ).body
 }
 
 export interface PendingApprovalDto {

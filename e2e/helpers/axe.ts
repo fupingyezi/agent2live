@@ -30,7 +30,16 @@ export interface TokenLintResult {
 export const UI_BASELINE = Object.freeze({ width: 1440, height: 900 })
 export const TOKEN_RULES = Object.freeze(['raw-color', 'arbitrary-radius', 'deep-import'])
 
-export async function resizeToBaseline(app: ElectronApplication, page: Page): Promise<void> {
+export interface ViewportSize {
+  width: number
+  height: number
+}
+
+export async function resizeToBaseline(
+  app: ElectronApplication,
+  page: Page,
+  size: ViewportSize = UI_BASELINE
+): Promise<void> {
   // The pet window is non-resizable and may come first in getAllWindows(),
   // so resolve the studio window by URL instead of picking the first window.
   const targetUrl = page.url().split('#')[0]
@@ -56,12 +65,12 @@ export async function resizeToBaseline(app: ElectronApplication, page: Page): Pr
         )
       }
     },
-    { url: targetUrl, ...UI_BASELINE }
+    { url: targetUrl, ...size }
   )
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.waitForFunction(
-    (size) => window.innerWidth === size.width && window.innerHeight === size.height,
-    { ...UI_BASELINE }
+    (expected) => window.innerWidth === expected.width && window.innerHeight === expected.height,
+    { ...size }
   )
   await page.evaluate(() => document.fonts.ready)
 }

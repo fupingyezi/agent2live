@@ -10,7 +10,7 @@ if (goldenModelDir) {
 export default defineConfig({
   testDir: './e2e',
   testMatch:
-    /(?:^|[\\/])(?:electron-shell|live2d-render|live2d-shell|live2d-workbench|packaged-data|studio-shell|workbench|providers|ui-evidence|golden-chain|sse-replay)\.spec\.ts$/,
+    /(?:^|[\\/])(?:electron-shell|live2d-render|live2d-shell|live2d-ui|live2d-workbench|packaged-data|studio-shell|workbench|providers|ui-evidence|golden-chain|sse-replay)\.spec\.ts$/,
   timeout: 90_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
@@ -19,6 +19,6 @@ export default defineConfig({
   workers: 1,
   reporter: [['list']],
   outputDir: 'test-results',
-  snapshotPathTemplate: 'e2e/visual-baselines/phase1/{arg}{ext}',
-  use: { trace: 'retain-on-failure' }
+  snapshotPathTemplate: 'e2e/visual-baselines/{arg}{ext}',
+  use: { trace: 'retain-on-failure', reducedMotion: 'reduce' }
 })

@@ -679,7 +679,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
       label="更多操作"
       placement="bottom-end"
       trigger={
-        <IconButton label="更多操作" variant="quiet">
+        <IconButton label="更多操作" variant="quiet" data-testid="preparation-overflow">
           …
         </IconButton>
       }

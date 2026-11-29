@@ -142,21 +142,40 @@ async function openLive2D(
   })
 }
 
+/** 准备页操作栏只保留主操作；审计、计划、使用原立绘与撤销重做从来源卡溢出菜单进入。 */
+async function preparationMenuAction(page: Page, name: string): Promise<void> {
+  await page.getByTestId('preparation-overflow').click()
+  await page.getByRole('group', { name: '更多准备操作' }).getByRole('button', { name, exact: true }).click()
+}
+
+async function openPreparationSettings(page: Page): Promise<void> {
+  await preparationMenuAction(page, '准备设置')
+  await expect(page.getByRole('dialog', { name: '准备设置' })).toBeVisible({ timeout: 30_000 })
+}
+
+async function closePreparationSettings(page: Page): Promise<void> {
+  const dialog = page.getByRole('dialog', { name: '准备设置' })
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(dialog).toBeHidden()
+}
+
 async function decideAllPending(
   page: Page,
   api: ApiClient,
   versionId: string,
   audit: Live2DAuditDto
 ): Promise<void> {
+  const section = page.getByTestId('suitability-report')
+  const expand = section.getByRole('button', { name: '查看完整报告' })
+  if ((await expand.count()) > 0) await expand.click()
   let current = audit
   for (let guard = 0; guard < 20; guard += 1) {
     const pending = pendingChecks(current)
     if (pending.length === 0) return
     const check = pending[0]!
-    const section = page.getByTestId('suitability-report')
-    const row = section.locator('li[data-status]').filter({ hasText: check.id }).first()
+    const row = section.locator('[data-testid="check-row"]').filter({ hasText: check.id }).first()
     await expect(row).toBeVisible({ timeout: 30_000 })
-    await row.getByLabel(`${check.id} 决策原因`).fill(`集成链确认 ${check.id}`)
+    await row.getByRole('textbox').fill(`集成链确认 ${check.id}`)
     await row.getByRole('button', { name: check.status === 'warning' ? '确认警告' : '接受风险' }).click()
     current = (await waitFor(
       async () => latestAudit(api, versionId),
@@ -179,9 +198,10 @@ async function runProbesAndHandoff(
 ): Promise<void> {
   const canvas = page.getByTestId('rig-canvas')
   await expect(canvas).toHaveAttribute('data-state', 'ready', { timeout: 90_000 })
-  await expect(page.getByTestId('handoff-ready').getByTestId('rig-probe-idle')).toBeVisible({
-    timeout: 60_000
-  })
+  const acceptance = page.getByTestId('handoff-ready')
+  await expect(acceptance).toContainText('项必需探针通过', { timeout: 60_000 })
+  await acceptance.getByText('体验探针', { exact: true }).click()
+  await expect(acceptance.getByTestId('rig-probe-idle')).toBeVisible({ timeout: 60_000 })
 
   const submit = page.getByRole('button', { name: '提交体验验收' })
   await expect(submit).toBeEnabled({ timeout: 60_000 })
@@ -197,7 +217,7 @@ async function runProbesAndHandoff(
   expect(validated?.stageValidation['modelLoaded']).toBe(true)
   expect(validated?.stageValidation['idlePassed']).toBe(true)
 
-  const handoff = page.getByRole('button', { name: '交付给桌宠' })
+  const handoff = page.getByRole('button', { name: '标记交付就绪', exact: true })
   await expect(handoff).toBeEnabled({ timeout: 60_000 })
   await handoff.click()
   await waitFor(
@@ -205,7 +225,7 @@ async function runProbesAndHandoff(
     (version) => version?.stage === 'handoff_ready',
     { label: `version ${versionId} reaching handoff_ready`, timeoutMs: 60_000 }
   )
-  await expect(page.getByTestId('handoff-ready')).toContainText('已交付就绪', { timeout: 30_000 })
+  await expect(page.getByTestId('handoff-ready')).toContainText('已标记交付就绪', { timeout: 30_000 })
 }
 
 async function completePreparationViaAudit(
@@ -311,12 +331,12 @@ test.describe('Live2D document workbench chain', () => {
       await expect(page.getByTestId('preparation-page')).toBeVisible({ timeout: 30_000 })
 
       // 2. 脚本审计 + 模拟视觉审计 + 决策。
-      await page.getByRole('button', { name: '开始脚本审计', exact: true }).click()
+      await page.getByRole('button', { name: '重新检测', exact: true }).click()
       const scriptAudit = await waitForAuditCount(api, v1, 1)
       expect(scriptAudit.report).not.toBeNull()
       await expect(page.getByTestId('suitability-report')).toBeVisible()
 
-      await page.getByRole('button', { name: '视觉审计', exact: true }).click()
+      await preparationMenuAction(page, '视觉审计')
       const consent = page.getByRole('dialog', { name: '视觉审计需要发送图像' })
       await expect(consent).toBeVisible()
       await consent.getByLabel('同意发送图像进行视觉审计').click()
@@ -329,39 +349,43 @@ test.describe('Live2D document workbench chain', () => {
       await decideAllPending(page, api, v1, visualAudit)
       await expect(page.getByTestId('suitability-report')).toContainText('待决策 0 项', { timeout: 30_000 })
 
-      // 3. 编辑准备规格并撤销/重做。
+      // 3. 在准备设置抽屉里编辑规格并撤销/重做。
       const documents = await listDocuments(api, v1)
       const preparation = assertDocument(
         documents.find((document) => document.kind === 'preparation'),
         'preparation'
       )
-      await expect(page.locator('section[aria-label="角色设定板"] img')).toBeVisible({ timeout: 30_000 })
-      const anchor = page.getByLabel('身份锚点 1', { exact: true })
+      await openPreparationSettings(page)
+      const settings = page.getByRole('dialog', { name: '准备设置' })
+      await expect(settings.getByRole('img', { name: '角色板' })).toBeVisible({ timeout: 30_000 })
+      const anchor = settings.getByLabel('身份锚点 1', { exact: true })
       await expect(anchor).toBeVisible({ timeout: 30_000 })
       const editedText = `${await anchor.inputValue()} 集成链编辑`
       await anchor.fill(editedText)
-      await page.getByRole('button', { name: '保存准备规格', exact: true }).click()
+      await settings.getByRole('button', { name: '保存准备规格', exact: true }).click()
       await waitFor(
         async () => (await listDocuments(api, v1)).find((document) => document.id === preparation.id) ?? null,
         (document) => JSON.stringify(document?.state).includes('集成链编辑'),
         { label: 'preparation prompt save', timeoutMs: 30_000 }
       )
-      await page.getByTestId('document-undo').click()
+      await closePreparationSettings(page)
+      await preparationMenuAction(page, '撤销')
       await waitFor(
         async () => (await listDocuments(api, v1)).find((document) => document.id === preparation.id) ?? null,
         (document) => !JSON.stringify(document?.state).includes('集成链编辑'),
         { label: 'preparation undo', timeoutMs: 30_000 }
       )
-      await page.getByTestId('document-redo').click()
+      await preparationMenuAction(page, '重做')
       await waitFor(
         async () => (await listDocuments(api, v1)).find((document) => document.id === preparation.id) ?? null,
         (document) => JSON.stringify(document?.state).includes('集成链编辑'),
         { label: 'preparation redo', timeoutMs: 30_000 }
       )
 
-      // 4. 生成并接受一张分层用立绘候选。
-      const generateReadyArt = page.getByRole('button', { name: '生成分层用立绘候选', exact: true })
-      await expect(generateReadyArt).toBeEnabled({ timeout: 30_000 })
+      // 4. 生成准备计划，再生成并接受一张分层用立绘候选。
+      await preparationMenuAction(page, '生成准备计划')
+      const generateReadyArt = page.getByRole('button', { name: '生成角色板', exact: true })
+      await expect(generateReadyArt).toBeEnabled({ timeout: 60_000 })
       const readyArtStart = capturePost<{ items: Array<{ agentRunId: string; candidateIndex: number }> }>(
         page,
         '/ready-art-runs',
@@ -383,23 +407,28 @@ test.describe('Live2D document workbench chain', () => {
           ).length >= readyArtRuns.items.length,
         { label: 'ready-art edit runs', timeoutMs: 120_000 }
       )
-      const cards = page.getByTestId('edit-run-card')
+      await openPreparationSettings(page)
+      const readyArtSettings = page.getByRole('dialog', { name: '准备设置' })
+      const cards = readyArtSettings.getByTestId('edit-run-card')
       await expect(cards).toHaveCount(readyArtEdits.filter((run) => run.status === 'preview_ready').length, {
         timeout: 30_000
       })
       await cards.first().getByRole('button', { name: '接受候选', exact: true }).click()
-      await expect(page.getByTestId('edit-run-card')).toHaveCount(1, { timeout: 30_000 })
+      await expect(readyArtSettings.getByTestId('edit-run-card')).toHaveCount(1, { timeout: 30_000 })
       const acceptedPrep = await waitFor(
         async () => (await listDocuments(api, v1)).find((document) => document.id === preparation.id) ?? null,
         (document) => typeof document?.state['layerReadyArtAssetId'] === 'string',
         { label: 'ready-art acceptance', timeoutMs: 60_000 }
       )
       expect(acceptedPrep?.state['layerReadyArtAssetId']).toBeTruthy()
-      const remainingCard = page.getByTestId('edit-run-card').filter({ hasText: '分层用立绘候选' })
+      const remainingCard = readyArtSettings
+        .getByTestId('edit-run-card')
+        .filter({ hasText: '分层用立绘候选' })
       if ((await remainingCard.count()) > 0) {
         await remainingCard.first().getByRole('button', { name: '拒绝候选', exact: true }).click()
       }
-      await page.getByRole('button', { name: '使用原立绘', exact: true }).click()
+      await closePreparationSettings(page)
+      await preparationMenuAction(page, '使用原立绘')
       await waitFor(
         async () => (await listDocuments(api, v1)).find((document) => document.id === preparation.id) ?? null,
         (document) => document?.state['useSourceDirectly'] === true,
@@ -526,9 +555,10 @@ test.describe('Live2D document workbench chain', () => {
         { label: 'layer AI candidate acceptance', timeoutMs: 60_000 }
       )
 
-      // 8. 编辑绑定、绑定 AI 候选并撤销/重做。
+      // 8. 编辑绑定结构、重新绑定、绑定 AI 候选并撤销/重做。
       await page.getByTestId('live2d-stage-rig').click()
       await expect(page.getByTestId('rig-page')).toBeVisible({ timeout: 30_000 })
+      await page.locator('summary').filter({ hasText: '绑定结构' }).click()
       await page.getByLabel('新参数 id', { exact: true }).fill(goldenParameter)
       await page.getByLabel('新参数最小值', { exact: true }).fill('0')
       await page.getByLabel('新参数最大值', { exact: true }).fill('2')
@@ -546,7 +576,7 @@ test.describe('Live2D document workbench chain', () => {
       await page.getByLabel(`新部件图层 ${bodyName}`, { exact: true }).check()
       await page.getByRole('button', { name: '添加部件', exact: true }).click()
       await expect(page.getByTestId('rig-part-body-part')).toBeVisible({ timeout: 30_000 })
-      await page.getByRole('button', { name: '标记绑定完成', exact: true }).click()
+      await page.getByTestId('rig-rebind-footer-action').click()
       await expect(page.getByText('绑定与当前图层内容一致')).toBeVisible({
         timeout: 30_000
       })
@@ -595,7 +625,7 @@ test.describe('Live2D document workbench chain', () => {
         { label: 'rig AI acceptance', timeoutMs: 60_000 }
       )
 
-      // 9. 构建黄金模型、Studio 验收并交付。
+      // 9. 构建黄金模型、Studio 验收并标记交付就绪。
       const startBuild = page.getByRole('button', { name: '开始构建', exact: true })
       await expect(startBuild).toBeEnabled({ timeout: 30_000 })
       await startBuild.click()
@@ -709,6 +739,7 @@ test.describe('Live2D document workbench chain', () => {
       await openLive2D(page, seed, v2.id, 'rig')
       await expect(page.getByTestId('rig-page')).toBeVisible({ timeout: 30_000 })
 
+      await page.getByText('高级预览', { exact: true }).click()
       const importSection = page.getByTestId('external-model-import')
       await page.locator('input[aria-label="选择模型包"]').setInputFiles({
         name: 'malicious.zip',

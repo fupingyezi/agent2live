@@ -90,7 +90,7 @@ test('captures axe, token lint, and 1440x900 visual baselines', async () => {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       })
       const shot = await captureVisual(studio.app, page, name, prepare)
-      await expect(page).toHaveScreenshot(`${name}-1440x900.png`, {
+      await expect(page).toHaveScreenshot(`phase1/${name}-1440x900.png`, {
         animations: 'disabled',
         scale: 'css',
         maxDiffPixelRatio: 0.01,

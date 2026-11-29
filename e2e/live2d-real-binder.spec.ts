@@ -400,7 +400,7 @@ test.describe('real PSD2Live binder gate', () => {
         }
       }
 
-      const handoff = page.getByRole('button', { name: '交付给桌宠' })
+      const handoff = page.getByRole('button', { name: '标记交付就绪', exact: true })
       await expect(handoff).toBeEnabled({ timeout: 120_000 })
       await handoff.click()
       const handedVersion = await waitFor(
@@ -412,7 +412,7 @@ test.describe('real PSD2Live binder gate', () => {
       if (handedVersion === null) throw new Error(`version ${versionId} was never observed`)
       versionStage = handedVersion.stage
       expect(handedVersion.stage).toBe('handoff_ready')
-      await expect(panel).toContainText('已交付就绪')
+      await expect(panel).toContainText('已标记交付就绪')
       const petWindows = studio.app
         .windows()
         .filter((window) => window.url().includes('#/pet') || window.url().includes('/pet'))

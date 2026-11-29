@@ -164,7 +164,9 @@ export const RigView: React.FC<RigViewProps> = ({
     ? baseGates.map((item) => ({ ...item, status: 'pending' as const, detail: '等模型就绪' }))
     : baseGates
   const passCount = gateItems.filter((item) => item.status === 'pass').length
-  const rebindState = rigRebindState(staleWarning, layerDocument)
+  // 外部模型包不经过 PSD2Live，绑定文档的图层依赖不参与这份产物的交付。
+  const externalImport = selectedBuild?.sourceKind === 'external_import'
+  const rebindState = externalImport ? null : rigRebindState(staleWarning, layerDocument)
   const delivered = acceptance.delivered || selectedBuild?.status === 'handoff_ready'
   const selectedProbe = rigProbeRecordMatchesBuild(probeRecord, selectedBuild) ? probeRecord : null
 
@@ -354,7 +356,9 @@ export const RigView: React.FC<RigViewProps> = ({
       ? { text: `图层已改${rebindSteps}`, tone: 'warning' }
       : delivered
         ? { text: '已标记交付就绪', tone: 'success' }
-        : { text: '绑定与图层同步', tone: 'success' }
+        : externalImport
+          ? { text: '外部模型包', tone: 'accent' }
+          : { text: '绑定与图层同步', tone: 'success' }
   const nonPassCount = gateItems.length - passCount
   const acceptanceCountLabel = updating
     ? '等模型就绪'
@@ -365,6 +369,20 @@ export const RigView: React.FC<RigViewProps> = ({
         : `${String(passCount)} 通过 ${String(nonPassCount)} 待修`
   const busyForActions = busy !== null || acceptance.submitting || acceptance.handingOff
   const canUndo = busy !== null || rigDocument === null
+  const acceptanceSlot = (
+    <HandoffReadyPanel
+      build={selectedBuild}
+      plan={acceptance.plan}
+      delivered={delivered}
+      submitting={acceptance.submitting}
+      handingOff={acceptance.handingOff}
+      submitBlock={acceptance.submitBlock}
+      handoffReason={acceptance.handoffReason}
+      error={acceptance.error}
+      onRunProbe={rerunProbe}
+      onSubmit={acceptance.submit}
+    />
+  )
 
   return (
     <WorkbenchLayout
@@ -393,26 +411,14 @@ export const RigView: React.FC<RigViewProps> = ({
               error={pageError}
               modelUpdating={updating}
               layersHref={layersHref}
-              acceptanceSlot={
-                <HandoffReadyPanel
-                  build={selectedBuild}
-                  plan={acceptance.plan}
-                  delivered={delivered}
-                  submitting={acceptance.submitting}
-                  handingOff={acceptance.handingOff}
-                  submitBlock={acceptance.submitBlock}
-                  handoffReason={acceptance.handoffReason}
-                  error={acceptance.error}
-                  onRunProbe={rerunProbe}
-                  onSubmit={acceptance.submit}
-                />
-              }
+              acceptanceSlot={acceptanceSlot}
               onApplyOperations={applyOperations}
               onLayerRootCauseChange={handleLayerRootCauseChange}
             />
           ) : (
             <section className={styles.card} aria-label="绑定助手">
               <p className={styles.muted}>绑定文档加载后可以编辑参数、部件与 AI 候选。</p>
+              {acceptanceSlot}
             </section>
           )}
         </div>
