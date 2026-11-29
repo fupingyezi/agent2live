@@ -92,9 +92,13 @@ export const PsdImportControl: React.FC<PsdImportControlProps> = ({
   }
 
   return (
-    <section className={styles.card} aria-label="导入 PSD" data-testid="psd-import-control">
+    <section
+      className={`${styles.card} ${styles.importCard}`}
+      aria-label="导入 PSD"
+      data-testid="psd-import-control"
+    >
       <header className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>导入 PSD</h2>
+        <h2 className={styles.cardTitle}>导入自己的 PSD</h2>
       </header>
       <p className={styles.muted}>PSD 在本机 worker 中解析；导入只会生成候选，不会直接改写图层文档。</p>
 

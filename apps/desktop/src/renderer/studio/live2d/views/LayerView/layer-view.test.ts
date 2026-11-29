@@ -8,7 +8,9 @@ import {
   LAYER_ROLE_LABELS,
   layerAcceptHref,
   layerCandidatePreviews,
+  layerGateItems,
   layerPageState,
+  layerStageFacts,
   layerSummary,
   preparationLayerReadyAssetId,
   restoredLayerRun
@@ -405,5 +407,121 @@ describe('role labels', () => {
     expect(LAYER_ROLE_LABELS.eyes).toBe('眼睛')
     expect(LAYER_ROLE_LABELS.mouth).toBe('嘴')
     expect(Object.keys(LAYER_ROLE_LABELS)).toHaveLength(10)
+  })
+})
+
+describe('layer gate items', () => {
+  function gate(items: ReturnType<typeof layerGateItems>, id: string) {
+    return items.find((item) => item.id === id)
+  }
+
+  it('passes the document and candidate gates when both are complete', () => {
+    const items = layerGateItems(layersDoc(), candidate())
+
+    expect(items.map((item) => item.id)).toEqual(['layer-document', 'layer-candidate'])
+    expect(items.every((item) => item.status === 'pass')).toBe(true)
+    expect(gate(items, 'layer-candidate')?.detail).toContain('4 层')
+  })
+
+  it('keeps both gates pending before a document and candidate exist', () => {
+    const items = layerGateItems(null, null)
+
+    expect(items.map((item) => item.status)).toEqual(['pending', 'pending'])
+    expect(gate(items, 'layer-document')?.detail).toContain('采用图层候选后写入')
+    expect(gate(items, 'layer-candidate')?.detail).toContain('还没有可审查的候选')
+  })
+
+  it('blocks a stale candidate with a readable reason', () => {
+    const item = gate(layerGateItems(layersDoc(), candidate({ status: 'stale' })), 'layer-candidate')
+
+    expect(item).toMatchObject({ status: 'blocked' })
+    expect(item?.detail).toContain('基准图层已变化')
+  })
+
+  it('blocks a candidate that is missing a required role even when validation claims to pass', () => {
+    const missingMouth = candidate({
+      candidateState: layerState({
+        items: [
+          { id: 'layer_body', role: 'body' },
+          { id: 'layer_face', role: 'face' },
+          { id: 'layer_eyes', role: 'eyes' }
+        ],
+        passed: true
+      })
+    })
+
+    const item = gate(layerGateItems(layersDoc(), missingMouth), 'layer-candidate')
+    expect(item).toMatchObject({ status: 'blocked' })
+    expect(item?.detail).toContain('缺少必需角色：嘴')
+  })
+
+  it('blocks a candidate recorded against another layer document', () => {
+    const foreign = candidate({ documentId: 'doc_other' })
+    const item = gate(layerGateItems(layersDoc(), foreign), 'layer-candidate')
+
+    expect(item).toMatchObject({ status: 'blocked' })
+    expect(item?.detail).toContain('不属于当前图层文档')
+  })
+
+  it('warns when the candidate only carries non-blocking warnings', () => {
+    const withWarnings = candidate({
+      candidateState: layerState({ warnings: ['duplicate layer role candidate ignored: eyes'] })
+    })
+
+    const item = gate(layerGateItems(layersDoc(), withWarnings), 'layer-candidate')
+    expect(item).toMatchObject({ status: 'warning' })
+    expect(item?.detail).toContain('1 条警告')
+  })
+
+  it('blocks the document gate when the document did not pass validation', () => {
+    const blockedDocument = documentOf(
+      'layers',
+      layerState({ passed: false, blockers: ['layer name contains a path separator: layer_1'] })
+    )
+
+    const item = gate(layerGateItems(blockedDocument, null), 'layer-document')
+    expect(item).toMatchObject({ status: 'blocked' })
+    expect(item?.detail).toContain('未通过验证')
+  })
+})
+
+describe('layer stage facts', () => {
+  it('reads the canvas size and decomposer identity from candidate state and evidence', () => {
+    const facts = layerStageFacts(
+      layersDoc(),
+      candidate({
+        evidence: {
+          providerMode: 'private_worker',
+          providerVersion: 'decomposer-1.2.0',
+          elapsedMs: 4200
+        }
+      })
+    )
+
+    expect(facts).toMatchObject({
+      width: 1024,
+      height: 1024,
+      providerMode: 'private_worker',
+      providerVersion: 'decomposer-1.2.0',
+      elapsedMs: 4200,
+      featherPx: null,
+      radiusPx: null
+    })
+  })
+
+  it('falls back to the accepted layer document size without a candidate', () => {
+    expect(layerStageFacts(layersDoc(), null)).toMatchObject({
+      width: 1024,
+      height: 1024,
+      providerMode: null,
+      providerVersion: null,
+      elapsedMs: null
+    })
+  })
+
+  it('reports missing processing parameters as null rather than defaults', () => {
+    const facts = layerStageFacts(layersDoc(), candidate())
+    expect(facts.featherPx).toBeNull()
+    expect(facts.radiusPx).toBeNull()
   })
 })

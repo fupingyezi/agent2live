@@ -11,9 +11,13 @@ import {
 } from '@agent2live/contracts'
 import type { Live2DDocumentDto, Live2DEditRunDto, Live2DLayerRunDto } from '../../api/types'
 import { live2dHref } from '../../view-state'
+import type { StageGateItem } from '../../components/layout/stage-gates'
 
 /** 图层页只有这六种呈现状态；任一输入组合都必须落到其中一种。 */
 export type LayerPagePhase = 'empty' | 'uploading' | 'decomposing' | 'preview_ready' | 'blocked' | 'failed'
+
+/** 中心画布与页面共用同一组阶段，别名避免对外接口出现第二套状态命名。 */
+export type LayerViewPhase = LayerPagePhase
 
 export type LayerCandidateSource = 'psd_import' | 'see_through'
 
@@ -182,6 +186,162 @@ export function candidateAcceptable(
   currentLayerDoc: Live2DDocumentDto | null
 ): boolean {
   return candidateAcceptBlockReason(candidate, currentLayerDoc) === null
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function firstString(records: ReadonlyArray<Record<string, unknown> | null>, key: string): string | null {
+  for (const record of records) {
+    const value = record?.[key]
+    if (typeof value === 'string' && value.length > 0) return value
+  }
+  return null
+}
+
+function firstNumber(records: ReadonlyArray<Record<string, unknown> | null>, key: string): number | null {
+  for (const record of records) {
+    const value = record?.[key]
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value
+  }
+  return null
+}
+
+/** 阶段信息条需要的画布与分解事实；缺字段返回 null，由视图显示“未记录”而不是补默认值。 */
+export interface LayerStageFacts {
+  width: number | null
+  height: number | null
+  providerMode: string | null
+  providerVersion: string | null
+  elapsedMs: number | null
+  featherPx: number | null
+  radiusPx: number | null
+}
+
+export function layerStageFacts(
+  document: Live2DDocumentDto | null,
+  candidate: Live2DEditRunDto | null
+): LayerStageFacts {
+  const candidateState = candidate === null ? null : candidateLayerState(candidate)
+  const documentState = document === null ? null : readLayerState(document.state)
+  const state = candidateState ?? documentState
+  const evidence = candidate === null ? null : recordOf(candidate.evidence)
+  const context = candidate === null ? null : recordOf(candidate.context)
+  const parameters = recordOf(evidence?.['parameters'])
+
+  return {
+    width: state?.width ?? null,
+    height: state?.height ?? null,
+    providerMode: firstString([evidence, context], 'providerMode'),
+    providerVersion: firstString([evidence, context], 'providerVersion'),
+    elapsedMs: firstNumber([evidence], 'elapsedMs'),
+    featherPx: firstNumber([parameters, evidence, context], 'featherPx'),
+    radiusPx: firstNumber([parameters, evidence, context], 'radiusPx')
+  }
+}
+
+function documentGate(document: Live2DDocumentDto | null): StageGateItem {
+  if (document === null) {
+    return {
+      id: 'layer-document',
+      label: '图层文档',
+      status: 'pending',
+      detail: '采用图层候选后写入图层文档。'
+    }
+  }
+  const summary = layerSummary(document.state)
+  if (summary === null) {
+    return { id: 'layer-document', label: '图层文档', status: 'blocked', detail: '图层文档内容无法读取。' }
+  }
+  if (summary.rolesMissing.length > 0) {
+    return {
+      id: 'layer-document',
+      label: '图层文档',
+      status: 'blocked',
+      detail: `缺少必需角色：${summary.rolesMissing.map(layerRoleLabel).join('、')}。`
+    }
+  }
+  if (!summary.passed) {
+    return { id: 'layer-document', label: '图层文档', status: 'blocked', detail: '图层文档未通过验证。' }
+  }
+  if (summary.warnings.length > 0) {
+    return {
+      id: 'layer-document',
+      label: '图层文档',
+      status: 'warning',
+      detail: `${summary.warnings.length} 条警告。`
+    }
+  }
+  return { id: 'layer-document', label: '图层文档', status: 'pass', detail: `${summary.layerCount} 层。` }
+}
+
+function candidateGate(
+  document: Live2DDocumentDto | null,
+  candidate: Live2DEditRunDto | null
+): StageGateItem {
+  if (candidate === null) {
+    return { id: 'layer-candidate', label: '图层候选', status: 'pending', detail: '还没有可审查的候选。' }
+  }
+  const summary = layerSummary(candidate.candidateState)
+  if (summary === null) {
+    return { id: 'layer-candidate', label: '图层候选', status: 'blocked', detail: '候选内容无法读取。' }
+  }
+  if (candidate.status === 'accepted') {
+    return { id: 'layer-candidate', label: '图层候选', status: 'pass', detail: '候选已采用。' }
+  }
+  if (candidate.status === 'stale') {
+    return {
+      id: 'layer-candidate',
+      label: '图层候选',
+      status: 'blocked',
+      detail: '基准图层已变化，请重新导入或运行分解。'
+    }
+  }
+  if (candidate.status === 'failed') {
+    return {
+      id: 'layer-candidate',
+      label: '图层候选',
+      status: 'blocked',
+      detail: '候选生成失败，请重新导入或运行分解。'
+    }
+  }
+  if (candidate.status === 'rejected') {
+    return {
+      id: 'layer-candidate',
+      label: '图层候选',
+      status: 'blocked',
+      detail: '候选已被拒绝，请重新导入或运行分解。'
+    }
+  }
+  const blockReason = candidateAcceptBlockReason(candidate, document)
+  if (blockReason !== null) {
+    return { id: 'layer-candidate', label: '图层候选', status: 'blocked', detail: blockReason }
+  }
+  if (summary.warnings.length > 0) {
+    return {
+      id: 'layer-candidate',
+      label: '图层候选',
+      status: 'warning',
+      detail: `${summary.warnings.length} 条警告。`
+    }
+  }
+  return {
+    id: 'layer-candidate',
+    label: '图层候选',
+    status: 'pass',
+    detail: `${summary.layerCount} 层候选可采用。`
+  }
+}
+
+/** 验收条同时评估已接受的图层文档和当前选中的候选；前者缺失只算待处理，不阻塞候选审查。 */
+export function layerGateItems(
+  document: Live2DDocumentDto | null,
+  candidate: Live2DEditRunDto | null
+): StageGateItem[] {
+  return [documentGate(document), candidateGate(document, candidate)]
 }
 
 export function layerPageState({

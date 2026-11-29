@@ -128,6 +128,64 @@
   border-radius: var(--a2l-radius-sm);
 }
 
+.candidateHeading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-1);
+  min-width: 0;
+}
+
+.candidateTitle {
+  margin: 0;
+  font-size: var(--a2l-text-label-size);
+  font-weight: var(--a2l-text-label-weight);
+  line-height: var(--a2l-text-label-line);
+  overflow-wrap: anywhere;
+}
+
+.candidateMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--a2l-space-2);
+  margin: 0;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+}
+
+.resultPass,
+.resultBlocked {
+  margin: 0;
+  font-size: var(--a2l-text-caption-size);
+  font-weight: var(--a2l-text-label-weight);
+  line-height: var(--a2l-text-caption-line);
+}
+
+.resultPass {
+  color: var(--a2l-color-accent-strong);
+}
+
+.resultBlocked {
+  color: var(--a2l-color-danger);
+}
+
+.warningDetails {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-1);
+}
+
+.warningSummary {
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+  cursor: pointer;
+}
+
+.importCard {
+  padding: var(--a2l-space-3);
+}
+
 .editorActions {
   display: flex;
   justify-content: flex-end;

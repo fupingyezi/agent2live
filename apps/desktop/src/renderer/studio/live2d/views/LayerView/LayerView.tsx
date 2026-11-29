@@ -4,19 +4,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ActionBar,
   Button,
-  EmptyState,
-  ImageFrame,
   InlineNotice,
-  PageHeader,
   StatusPill,
-  Thumbnail,
   WorkbenchLayout,
   type StatusTone
 } from '@agent2live/design-system'
 import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import { listProviders, queryKeys, type ProviderConnectionDto } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
-import { useAssetUrl } from '@studio/hooks'
 import { live2dKeys } from '../../api/keys'
 import {
   acceptEditRun,
@@ -37,25 +32,34 @@ import type { Live2DDocumentDto, Live2DEditRunDto } from '../../api/types'
 import {
   AgentRunPanel,
   LayerCandidateList,
+  LayerReviewCanvas,
+  LayerThumbnailStrip,
   PsdImportControl,
   SeeThroughConsentDialog,
+  StageGateStrip,
+  StageInfoBar,
+  type LayerPreviewMode,
   type SeeThroughConsentInput
 } from '../../components'
 import { live2dHref } from '../../view-state'
 import {
   candidateAcceptBlockReason,
+  candidateLayerState,
   candidateSource,
   candidateSourceLabel,
   layerAcceptHref,
   layerCandidatePreviews,
+  layerGateItems,
   layerPageState,
   layerRoleLabel,
+  layerStageFacts,
   layerSummary,
   LAYER_PAGE_PHASE_LABELS,
   preparationLayerReadyAssetId,
   restoredLayerRun,
   type LayerActiveRun,
-  type LayerPagePhase
+  type LayerPagePhase,
+  type LayerStageFacts
 } from './layer-view'
 import styles from './LayerView.module.scss'
 
@@ -66,23 +70,10 @@ export interface LayerViewProps {
   versionNumber?: number
 }
 
-interface AssetPreviewProps {
-  assetId: string | null
-  label: string
-  fallback?: string
-  large?: boolean
-}
-
-interface CandidateComparisonProps {
-  candidate: Live2DEditRunDto
-}
-
 interface ActiveLayerRun extends LayerActiveRun {
   id: string
   label: string
 }
-
-const LAYER_PREVIEW_LIMIT = 12
 
 const PHASE_TONES: Record<LayerPagePhase, StatusTone> = {
   empty: 'neutral',
@@ -93,57 +84,48 @@ const PHASE_TONES: Record<LayerPagePhase, StatusTone> = {
   failed: 'danger'
 }
 
+const DECOMPOSE_PROVIDER_LABELS: Record<string, string> = {
+  private_worker: '私有 Worker',
+  hf_space: 'Hugging Face Space',
+  manual_psd: '本机 PSD'
+}
+
 function failureText(error: unknown): string {
   if (error instanceof Error) return error.message.slice(0, 200)
   return '操作失败'
 }
 
-const AssetPreview: React.FC<AssetPreviewProps> = ({
-  assetId,
-  label,
-  fallback = '预览不可用',
-  large = false
-}) => {
-  const { url, isLoading } = useAssetUrl(assetId)
-  return (
-    <figure className={styles.preview}>
-      <ImageFrame className={large ? styles.previewFrameLarge : styles.previewFrame}>
-        {isLoading ? (
-          <span className={styles.muted}>加载中…</span>
-        ) : url ? (
-          <Thumbnail src={url} alt={label} />
-        ) : (
-          <span className={styles.muted}>{fallback}</span>
-        )}
-      </ImageFrame>
-      <figcaption className={styles.caption}>{label}</figcaption>
-    </figure>
-  )
+function formatDuration(ms: number): string {
+  const seconds = ms / 1000
+  return seconds >= 10 ? `${String(Math.round(seconds))} 秒` : `${seconds.toFixed(1)} 秒`
 }
 
-const CandidateComparison: React.FC<CandidateComparisonProps> = ({ candidate }) => {
-  const previews = layerCandidatePreviews(candidate)
-  if (previews === null) {
-    return <InlineNotice tone="warning">候选内容无法读取，不能采用。</InlineNotice>
+function decomposerLabel(facts: LayerStageFacts, candidate: Live2DEditRunDto | null): string {
+  const mode =
+    facts.providerMode === null ? null : (DECOMPOSE_PROVIDER_LABELS[facts.providerMode] ?? facts.providerMode)
+  const parts = [mode, facts.providerVersion].filter((entry): entry is string => entry !== null)
+  if (parts.length > 0) return parts.join(' · ')
+  return candidate === null ? '—' : candidateSourceLabel(candidateSource(candidate))
+}
+
+function featherRadiusLabel(facts: LayerStageFacts): string {
+  const parts: string[] = []
+  if (facts.featherPx !== null) parts.push(`羽化 ${facts.featherPx}px`)
+  if (facts.radiusPx !== null) parts.push(`半径 ${facts.radiusPx}px`)
+  return parts.length === 0 ? '未设置' : parts.join(' · ')
+}
+
+function elapsedLabel(facts: LayerStageFacts, running: boolean, candidate: Live2DEditRunDto | null): string {
+  if (running) return '运行中'
+  if (facts.elapsedMs !== null) return formatDuration(facts.elapsedMs)
+  if (candidate !== null && candidate.finishedAt !== null) {
+    const finished = Date.parse(candidate.finishedAt)
+    const started = Date.parse(candidate.createdAt)
+    if (Number.isFinite(finished) && Number.isFinite(started) && finished >= started) {
+      return formatDuration(finished - started)
+    }
   }
-  const visibleLayers = previews.layers.slice(0, LAYER_PREVIEW_LIMIT)
-  return (
-    <div className={styles.comparison}>
-      <AssetPreview assetId={previews.compositeAssetId} label="候选合成预览" fallback="没有合成预览" large />
-      <div className={styles.layerGrid}>
-        {visibleLayers.map((layer) => (
-          <AssetPreview
-            key={layer.id}
-            assetId={layer.previewAssetId}
-            label={`${layerRoleLabel(layer.role)} · ${layer.name}`}
-          />
-        ))}
-      </div>
-      {previews.layers.length > visibleLayers.length ? (
-        <p className={styles.muted}>另有 {previews.layers.length - visibleLayers.length} 层未展开。</p>
-      ) : null}
-    </div>
-  )
+  return '未记录'
 }
 
 export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, versionId, versionNumber }) => {
@@ -154,9 +136,11 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   const [uploading, setUploading] = React.useState(false)
   const [activeRun, setActiveRun] = React.useState<ActiveLayerRun | null>(null)
   const [selectedRunId, setSelectedRunId] = React.useState<string | null>(null)
+  const [previewMode, setPreviewMode] = React.useState<LayerPreviewMode>('composite')
   const [seeThroughOpen, setSeeThroughOpen] = React.useState(false)
   const [seeThroughBusy, setSeeThroughBusy] = React.useState(false)
   const [seeThroughError, setSeeThroughError] = React.useState<string | null>(null)
+  const psdImportRef = React.useRef<HTMLDivElement>(null)
 
   const documentsQuery = useQuery({
     queryKey: live2dKeys.documents(versionId),
@@ -202,7 +186,6 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   const restoredRun = React.useMemo(() => restoredLayerRun(layerRunsQuery.data ?? []), [layerRunsQuery.data])
   const currentRun: ActiveLayerRun | null = activeRun ?? restoredRun
   const layerReadyAssetId = preparationLayerReadyAssetId(preparationDoc)
-  const acceptedSummary = layersDocument === null ? null : layerSummary(layersDocument.state)
   const effectiveActiveRun: LayerActiveRun | null = uploading
     ? { kind: 'psd_import', status: 'running' }
     : currentRun === null
@@ -214,12 +197,25 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     return explicit ?? candidates[0] ?? null
   }, [candidates, selectedRunId])
   const selectedSummary = selectedCandidate === null ? null : layerSummary(selectedCandidate.candidateState)
+  const selectedPreviews = selectedCandidate === null ? null : layerCandidatePreviews(selectedCandidate)
+  const selectedItems =
+    selectedCandidate === null ? [] : (candidateLayerState(selectedCandidate)?.items ?? [])
   const activeEditRun =
     currentRun === null
       ? null
       : (candidates.find((candidate) => candidate.agentRunId === currentRun.id) ?? null)
   const controlsDisabled =
     uploading || busy !== null || (currentRun !== null && !isTerminalRunStatus(currentRun.status))
+  const activeRunRunning = currentRun !== null && !isTerminalRunStatus(currentRun.status)
+  const stageFacts = layerStageFacts(layersDocument, selectedCandidate)
+  const gateItems = React.useMemo(
+    () => layerGateItems(layersDocument, selectedCandidate),
+    [layersDocument, selectedCandidate]
+  )
+  const acceptBlockReason =
+    selectedCandidate === null
+      ? '还没有可采用的候选。'
+      : candidateAcceptBlockReason(selectedCandidate, layersDocument)
 
   const refreshLayerData = React.useCallback(async (): Promise<void> => {
     const tasks: Array<Promise<unknown>> = [
@@ -319,6 +315,11 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     })
   }
 
+  const acceptSelected = (): void => {
+    if (selectedCandidate === null) return
+    accept(selectedCandidate.id)
+  }
+
   const reject = (runId: string): void => {
     if (layersDocument === null) return
     void runAction('reject', async () => {
@@ -331,6 +332,12 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     setSeeThroughError(null)
     setSeeThroughOpen(true)
   }
+
+  const focusPsdImport = React.useCallback((): void => {
+    const container = psdImportRef.current
+    if (container === null) return
+    container.querySelector<HTMLInputElement>('input[type="file"]')?.focus()
+  }, [])
 
   if (documentsQuery.isPending || candidatesQuery.isPending) {
     return <StudioLoading label="正在加载图层工作台…" />
@@ -384,78 +391,27 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
 
   const preparationHref = live2dHref({ characterId, projectId, versionId, stage: 'prepare' })
   const providers: ProviderConnectionDto[] = providersQuery.data ?? []
-  const activeRunRunning = currentRun !== null && !isTerminalRunStatus(currentRun.status)
-  const actionStatus = uploading
-    ? '正在上传 PSD…'
-    : busy !== null
-      ? '正在处理…'
-      : LAYER_PAGE_PHASE_LABELS[phase]
+  const actionStatus =
+    uploading || phase === 'uploading'
+      ? '正在上传 PSD…'
+      : busy !== null
+        ? '正在处理…'
+        : activeRunRunning
+          ? LAYER_PAGE_PHASE_LABELS[phase]
+          : acceptBlockReason !== null
+            ? `无法采用：${acceptBlockReason}`
+            : LAYER_PAGE_PHASE_LABELS[phase]
+  const canvasSize =
+    stageFacts.width !== null && stageFacts.height !== null
+      ? `${String(stageFacts.width)} × ${String(stageFacts.height)}`
+      : '—'
 
   return (
     <>
       <WorkbenchLayout
-        contextSize={240}
         inspectorSize="var(--live2d-inspector-size, 384px)"
-        context={
-          <div className={styles.column}>
-            <section className={styles.card} aria-label="分层用立绘">
-              <header className={styles.cardHeader}>
-                <h2 className={styles.cardTitle}>分层用立绘</h2>
-                <StatusPill
-                  label={layerReadyAssetId === null ? '缺失' : '已接受'}
-                  tone={layerReadyAssetId === null ? 'warning' : 'success'}
-                />
-              </header>
-              {layerReadyAssetId === null ? (
-                <InlineNotice tone="warning">
-                  还没有接受分层用立绘；没有它就不能运行 See-through，仍可直接导入 PSD。
-                </InlineNotice>
-              ) : (
-                <AssetPreview assetId={layerReadyAssetId} label="分层用立绘" large />
-              )}
-              <p className={styles.muted}>来源立绘只用于身份参考，不会被当作分解输入。</p>
-              <div className={styles.row}>
-                <Button asChild variant="secondary" size="sm">
-                  <Link to={preparationHref}>打开立绘准备</Link>
-                </Button>
-              </div>
-            </section>
-
-            <section className={styles.card} aria-label="当前图层文档">
-              <header className={styles.cardHeader}>
-                <h2 className={styles.cardTitle}>当前图层文档</h2>
-                <StatusPill
-                  label={acceptedSummary === null ? '尚未采用' : '已采用'}
-                  tone={acceptedSummary === null ? 'neutral' : 'success'}
-                />
-              </header>
-              {acceptedSummary === null ? (
-                <p className={styles.muted}>采用候选后会写入这个版本的图层文档，并进入 PSD 页。</p>
-              ) : (
-                <dl className={styles.metaList}>
-                  <div>
-                    <dt>图层数</dt>
-                    <dd>{acceptedSummary.layerCount}</dd>
-                  </div>
-                  <div>
-                    <dt>角色</dt>
-                    <dd>{acceptedSummary.rolesPresent.map((role) => layerRoleLabel(role)).join('、')}</dd>
-                  </div>
-                  <div>
-                    <dt>缺少必需角色</dt>
-                    <dd>
-                      {acceptedSummary.rolesMissing.length === 0
-                        ? '无'
-                        : acceptedSummary.rolesMissing.map((role) => layerRoleLabel(role)).join('、')}
-                    </dd>
-                  </div>
-                </dl>
-              )}
-            </section>
-          </div>
-        }
         inspector={
-          <div className={styles.column}>
+          <div className={styles.inspector}>
             <section className={styles.card} aria-label="候选摘要">
               <header className={styles.cardHeader}>
                 <h2 className={styles.cardTitle}>候选摘要</h2>
@@ -463,6 +419,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
               </header>
               {selectedCandidate !== null && selectedSummary !== null ? (
                 <>
+                  <p className={styles.intent}>{selectedCandidate.intent}</p>
                   <dl className={styles.metaList}>
                     <div>
                       <dt>来源</dt>
@@ -473,10 +430,6 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
                       <dd>{selectedSummary.layerCount}</dd>
                     </div>
                     <div>
-                      <dt>角色</dt>
-                      <dd>{selectedSummary.rolesPresent.map((role) => layerRoleLabel(role)).join('、')}</dd>
-                    </div>
-                    <div>
                       <dt>缺少必需角色</dt>
                       <dd>
                         {selectedSummary.rolesMissing.length === 0
@@ -485,6 +438,11 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
                       </dd>
                     </div>
                   </dl>
+                  {selectedPreviews === null ? (
+                    <InlineNotice tone="warning">候选内容无法读取，无法生成合成预览。</InlineNotice>
+                  ) : selectedPreviews.compositeAssetId === null ? (
+                    <InlineNotice tone="warning">候选没有合成预览，仍可查看逐层预览。</InlineNotice>
+                  ) : null}
                   {selectedSummary.blockers.length > 0 ? (
                     <ul className={styles.validationList} aria-label="验证阻塞">
                       {selectedSummary.blockers.map((blocker) => (
@@ -516,7 +474,9 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
               onReject={reject}
             />
 
-            <PsdImportControl disabled={controlsDisabled} error={null} onUpload={uploadPsd} />
+            <div ref={psdImportRef}>
+              <PsdImportControl disabled={controlsDisabled} error={null} onUpload={uploadPsd} />
+            </div>
 
             <section className={styles.card} aria-label="See-through 分解">
               <header className={styles.cardHeader}>
@@ -540,25 +500,36 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
           </div>
         }
         actionBar={
-          <ActionBar busy={busy !== null || uploading} status={actionStatus}>
+          <ActionBar
+            busy={busy !== null || uploading}
+            status={<span data-testid="layer-action-status">{actionStatus}</span>}
+          >
             <Button asChild variant="quiet">
               <Link to={preparationHref}>返回准备</Link>
             </Button>
+            <Button variant="secondary" disabled={controlsDisabled} onClick={focusPsdImport}>
+              导入自己的 PSD
+            </Button>
             <Button
-              variant="secondary"
-              disabled={layerReadyAssetId === null || controlsDisabled}
-              onClick={openSeeThrough}
+              variant="primary"
+              disabled={controlsDisabled || acceptBlockReason !== null}
+              onClick={acceptSelected}
             >
-              See-through 分解
+              采用这套图层
             </Button>
           </ActionBar>
         }
       >
         <div className={styles.page} data-testid="layer-page" data-state={phase}>
-          <PageHeader
-            eyebrow="Live2D 图层"
+          <StageInfoBar
             title="图层"
-            description={`当前版本 第 ${versionNumber ?? '—'} 版 · 采用候选后进入 PSD 页`}
+            metadata={[
+              { label: '画布', value: canvasSize },
+              { label: '分解服务', value: decomposerLabel(stageFacts, selectedCandidate) },
+              { label: '羽化/半径', value: featherRadiusLabel(stageFacts) },
+              { label: '耗时', value: elapsedLabel(stageFacts, activeRunRunning, selectedCandidate) }
+            ]}
+            actions={<StatusPill label={LAYER_PAGE_PHASE_LABELS[phase]} tone={PHASE_TONES[phase]} />}
           />
           {pageError ? (
             <p className={styles.error} role="alert">
@@ -566,65 +537,34 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
             </p>
           ) : null}
 
-          {phase === 'empty' ? (
-            <EmptyState
-              icon="L2D"
-              title="还没有分层用立绘"
-              description="See-through 分解需要先接受一张分层用立绘；也可以直接导入已有 PSD 生成图层候选。"
-              action={
-                <Button asChild>
-                  <Link to={preparationHref}>去完成立绘准备</Link>
-                </Button>
-              }
+          <LayerReviewCanvas
+            candidate={selectedCandidate}
+            running={activeRunRunning}
+            phase={phase}
+            mode={previewMode}
+            onModeChange={setPreviewMode}
+            onOpenPreparation={() => navigate(preparationHref)}
+            onImportPsd={focusPsdImport}
+          />
+
+          {selectedItems.length > 0 ? <LayerThumbnailStrip items={selectedItems} /> : null}
+
+          {currentRun !== null ? (
+            <AgentRunPanel
+              runId={currentRun.id}
+              title={currentRun.label}
+              editRun={activeEditRun === null ? null : { id: activeEditRun.id, status: activeEditRun.status }}
+              onAcceptEditRun={accept}
+              onRejectEditRun={reject}
+              onRunStatusChange={(status) => handleRunStatusChange(currentRun.id, status)}
             />
-          ) : (
-            <>
-              {phase === 'failed' ? (
-                <InlineNotice tone="danger">
-                  最近一次运行失败，候选列表与图层文档都没有改变；可以重试或改用 PSD 导入。
-                </InlineNotice>
-              ) : null}
+          ) : null}
 
-              <section className={styles.card} aria-label="候选对比">
-                <header className={styles.cardHeader}>
-                  <h2 className={styles.cardTitle}>候选对比</h2>
-                  {selectedCandidate !== null ? (
-                    <StatusPill
-                      label={candidateSourceLabel(candidateSource(selectedCandidate))}
-                      tone="accent"
-                    />
-                  ) : null}
-                </header>
-                {selectedCandidate === null ? (
-                  <p className={styles.muted}>
-                    还没有候选；导入 PSD 或运行 See-through 后在这里比较合成结果与逐层预览。
-                  </p>
-                ) : (
-                  <>
-                    <p className={styles.muted}>{selectedCandidate.intent}</p>
-                    <CandidateComparison candidate={selectedCandidate} />
-                  </>
-                )}
-              </section>
+          {activeRunRunning ? (
+            <p className={styles.muted}>运行进行中；完成后候选会自动出现在列表里。</p>
+          ) : null}
 
-              {currentRun !== null ? (
-                <AgentRunPanel
-                  runId={currentRun.id}
-                  title={currentRun.label}
-                  editRun={
-                    activeEditRun === null ? null : { id: activeEditRun.id, status: activeEditRun.status }
-                  }
-                  onAcceptEditRun={accept}
-                  onRejectEditRun={reject}
-                  onRunStatusChange={(status) => handleRunStatusChange(currentRun.id, status)}
-                />
-              ) : null}
-
-              {activeRunRunning ? (
-                <p className={styles.muted}>运行进行中；完成后候选会自动出现在列表里。</p>
-              ) : null}
-            </>
-          )}
+          <StageGateStrip items={gateItems} summary="图层验收" />
         </div>
       </WorkbenchLayout>
 

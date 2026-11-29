@@ -30,8 +30,6 @@ const STATUS_TONES: Record<Live2DEditRunDto['status'], StatusTone> = {
   failed: 'danger'
 }
 
-const MAX_VISIBLE_WARNINGS = 3
-
 export const LayerCandidateList: React.FC<LayerCandidateListProps> = ({
   candidates,
   currentLayerDocument,
@@ -67,21 +65,27 @@ export const LayerCandidateList: React.FC<LayerCandidateListProps> = ({
               data-status={candidate.status}
             >
               <header className={styles.checkHeader}>
-                <h3 className={styles.subTitle}>{candidateSourceLabel(source)}</h3>
+                <div className={styles.candidateHeading}>
+                  <h3 className={styles.candidateTitle}>{candidate.intent}</h3>
+                  <p className={styles.candidateMeta}>
+                    <span>{candidateSourceLabel(source)}</span>
+                    <span>{summary === null ? '内容无法读取' : `${summary.layerCount} 层`}</span>
+                  </p>
+                </div>
                 <StatusPill
                   label={LAYER_CANDIDATE_STATUS_LABELS[candidate.status]}
                   tone={STATUS_TONES[candidate.status]}
                 />
               </header>
 
-              {summary ? (
-                <p className={styles.muted}>
-                  {summary.layerCount} 层 · 角色：
-                  {summary.rolesPresent.map((role) => layerRoleLabel(role)).join('、')}
-                </p>
-              ) : (
-                <p className={styles.validation}>候选内容无法读取。</p>
-              )}
+              <p
+                className={blockReason === null ? styles.resultPass : styles.resultBlocked}
+                data-testid={`layer-candidate-result-${candidate.id}`}
+              >
+                {blockReason === null ? '验证通过' : '验证阻塞'}
+              </p>
+
+              {summary === null ? <p className={styles.validation}>候选内容无法读取。</p> : null}
 
               {summary && summary.rolesMissing.length > 0 ? (
                 <p className={styles.validation}>
@@ -100,18 +104,16 @@ export const LayerCandidateList: React.FC<LayerCandidateListProps> = ({
               ) : null}
 
               {summary && summary.warnings.length > 0 ? (
-                <ul className={styles.checkList} aria-label="验证警告">
-                  {summary.warnings.slice(0, MAX_VISIBLE_WARNINGS).map((warning) => (
-                    <li key={warning} className={styles.muted}>
-                      {warning}
-                    </li>
-                  ))}
-                  {summary.warnings.length > MAX_VISIBLE_WARNINGS ? (
-                    <li className={styles.muted}>
-                      另有 {summary.warnings.length - MAX_VISIBLE_WARNINGS} 条警告
-                    </li>
-                  ) : null}
-                </ul>
+                <details className={styles.warningDetails}>
+                  <summary className={styles.warningSummary}>查看 {summary.warnings.length} 条警告</summary>
+                  <ul className={styles.checkList} aria-label="验证警告">
+                    {summary.warnings.map((warning) => (
+                      <li key={warning} className={styles.muted}>
+                        {warning}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               ) : null}
 
               {blockReason && candidate.status === 'preview_ready' ? (

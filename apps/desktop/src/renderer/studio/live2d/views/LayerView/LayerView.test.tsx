@@ -263,18 +263,27 @@ async function waitForLayerPage(): Promise<void> {
 }
 
 describe('LayerView', () => {
-  it('shows the empty state with a preparation link when layer-ready art is missing', async () => {
+  it('shows the empty state with preparation and PSD import actions when layer-ready art is missing', async () => {
+    const user = userEvent.setup()
     preparationState = {}
     renderPage()
     await waitForLayerPage()
 
     expect(screen.getByText('还没有分层用立绘')).toBeInTheDocument()
     expect(screen.getByTestId('layer-page')).toHaveAttribute('data-state', 'empty')
-    const link = screen.getByRole('link', { name: '去完成立绘准备' })
-    expect(link).toHaveAttribute(
+    const actions = screen.getByTestId('workbench-actions')
+    expect(within(actions).getByRole('link', { name: '返回准备' })).toHaveAttribute(
       'href',
       '/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=prepare'
     )
+    expect(screen.getByLabelText('选择 PSD 文件')).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: '去完成立绘准备' }))
+
+    await waitFor(() => {
+      const location = screen.getByTestId('location-display').textContent ?? ''
+      expect(location).toContain('stage=prepare')
+    })
   })
 
   it('sends no See-through request when the consent dialog is declined', async () => {
@@ -311,6 +320,10 @@ describe('LayerView', () => {
     const card = screen.getByTestId('layer-candidate-edit_run_1')
     expect(within(card).getByText('缺少必需角色：嘴')).toBeInTheDocument()
     expect(within(card).getByRole('button', { name: '采用这套图层' })).toBeDisabled()
+
+    const actions = screen.getByTestId('workbench-actions')
+    expect(within(actions).getByRole('button', { name: '采用这套图层' })).toBeDisabled()
+    expect(within(actions).getByTestId('layer-action-status')).toHaveTextContent('缺少必需角色：嘴')
   })
 
   it('keeps a stale candidate visible but refuses to adopt it', async () => {
@@ -322,6 +335,10 @@ describe('LayerView', () => {
     expect(within(card).getByText('PSD 导入')).toBeInTheDocument()
     expect(within(card).getByText('基准已变化')).toBeInTheDocument()
     expect(within(card).getByRole('button', { name: '采用这套图层' })).toBeDisabled()
+
+    const actions = screen.getByTestId('workbench-actions')
+    expect(within(actions).getByRole('button', { name: '采用这套图层' })).toBeDisabled()
+    expect(within(actions).getByTestId('layer-action-status')).toHaveTextContent('基准图层已变化')
   })
 
   it('cancels an in-flight PSD upload without writing the layer document', async () => {
@@ -360,7 +377,8 @@ describe('LayerView', () => {
     expect(mutationApi.acceptEditRun).not.toHaveBeenCalled()
     expect(mutationApi.rejectEditRun).not.toHaveBeenCalled()
     expect(mutationApi.startSeeThroughRun).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('当前图层文档')).toBeInTheDocument()
+    expect(screen.getByTestId('psd-import-control')).toBeInTheDocument()
+    expect(screen.getByTestId('layer-page')).toHaveAttribute('data-state', 'blocked')
   })
 
   it('adopts a candidate and navigates to the PSD stage for the same version', async () => {
@@ -397,8 +415,9 @@ describe('LayerView', () => {
     renderPage()
     await waitForLayerPage()
 
-    expect(await screen.findByText('最新的候选')).toBeInTheDocument()
-    expect(screen.queryByText('较早的候选')).not.toBeInTheDocument()
+    const summary = screen.getByLabelText('候选摘要')
+    expect(within(summary).getByText('最新的候选')).toBeInTheDocument()
+    expect(within(summary).queryByText('较早的候选')).not.toBeInTheDocument()
   })
 
   it('restores a failed layer run after reload so the failure stays reachable', async () => {
@@ -420,5 +439,63 @@ describe('LayerView', () => {
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).queryByRole('option', { name: '私有 Worker' })).not.toBeInTheDocument()
     expect(within(dialog).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
+  })
+
+  it('renders one workbench layout with exactly the three required bottom actions', async () => {
+    renderPage()
+    await waitForLayerPage()
+
+    expect(screen.getAllByTestId('workbench-layout')).toHaveLength(1)
+    expect(screen.getAllByTestId('workbench-actions')).toHaveLength(1)
+    const actions = screen.getByTestId('workbench-actions')
+    expect(within(actions).getByRole('link', { name: '返回准备' })).toBeInTheDocument()
+    expect(within(actions).getByRole('button', { name: '导入自己的 PSD' })).toBeInTheDocument()
+    expect(within(actions).getByRole('button', { name: '采用这套图层' })).toBeInTheDocument()
+    expect(within(actions).queryByRole('button', { name: 'See-through 分解' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: '页面上下文' })).not.toBeInTheDocument()
+  })
+
+  it('keeps PSD import above See-through in the inspector', async () => {
+    renderPage()
+    await waitForLayerPage()
+
+    const importControl = screen.getByTestId('psd-import-control')
+    const seeThrough = screen.getByLabelText('See-through 分解')
+    expect(importControl.compareDocumentPosition(seeThrough) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('keeps PSD import available after a failed decomposition run', async () => {
+    const user = userEvent.setup()
+    layerRuns = [layerRun()]
+    renderPage()
+    await waitForLayerPage()
+
+    expect(screen.getByTestId('layer-page')).toHaveAttribute('data-state', 'failed')
+    expect(screen.getByRole('heading', { level: 2, name: '最近一次运行失败' })).toBeInTheDocument()
+    const fileInput = screen.getByLabelText('选择 PSD 文件')
+    expect(fileInput).toBeEnabled()
+
+    await user.click(
+      within(screen.getByTestId('workbench-actions')).getByRole('button', { name: '导入自己的 PSD' })
+    )
+    expect(fileInput).toHaveFocus()
+  })
+
+  it('does not change stage or navigate when the accept mutation fails', async () => {
+    const user = userEvent.setup()
+    candidates = [candidate()]
+    mutationApi.acceptEditRun.mockRejectedValue(new Error('接受失败'))
+    renderPage()
+    await waitForLayerPage()
+
+    const actions = screen.getByTestId('workbench-actions')
+    await user.click(within(actions).getByRole('button', { name: '采用这套图层' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('接受失败')
+    expect(mutationApi.acceptEditRun).toHaveBeenCalledWith('doc_layers', 'edit_run_1', 4)
+    expect(mutationApi.setLive2DStage).not.toHaveBeenCalled()
+    const location = screen.getByTestId('location-display').textContent ?? ''
+    expect(location).toContain('stage=layers')
+    expect(location).not.toContain('stage=psd')
   })
 })

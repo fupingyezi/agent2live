@@ -1,0 +1,122 @@
+.canvas {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-3);
+  min-width: 0;
+}
+
+.status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-1);
+}
+
+.statusTitle {
+  margin: 0;
+  font-size: var(--a2l-text-title-sm-size);
+  font-weight: var(--a2l-text-title-sm-weight);
+  line-height: var(--a2l-text-title-sm-line);
+}
+
+.statusDescription {
+  margin: 0;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-body-sm-size);
+  line-height: var(--a2l-text-body-sm-line);
+  overflow-wrap: anywhere;
+}
+
+.statusActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--a2l-space-2);
+  padding-top: var(--a2l-space-1);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--a2l-space-2);
+}
+
+.modes {
+  display: inline-flex;
+  gap: var(--a2l-space-1);
+}
+
+.singleSelect {
+  display: flex;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  min-width: 0;
+  max-width: 260px;
+}
+
+.singleSelectLabel {
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+  white-space: nowrap;
+}
+
+.frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-height: 52vh;
+  padding: var(--a2l-space-3);
+  overflow: hidden;
+  background: var(--a2l-color-surface-subtle);
+}
+
+.frame[data-mode='transparent'] {
+  background-color: var(--a2l-color-surface);
+  background-image:
+    linear-gradient(45deg, var(--a2l-color-surface-subtle) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--a2l-color-surface-subtle) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--a2l-color-surface-subtle) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--a2l-color-surface-subtle) 75%);
+  background-position:
+    0 0,
+    0 10px,
+    10px -10px,
+    -10px 0;
+  background-size: 20px 20px;
+}
+
+.image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.placeholder {
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-body-sm-size);
+  line-height: var(--a2l-text-body-sm-line);
+  text-align: center;
+}
+
+.progressOverlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--a2l-space-2);
+  padding: var(--a2l-space-4);
+  background: var(--a2l-color-surface);
+  opacity: 0.94;
+}
+
+.progressText {
+  margin: 0;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-body-sm-size);
+  line-height: var(--a2l-text-body-sm-line);
+}
