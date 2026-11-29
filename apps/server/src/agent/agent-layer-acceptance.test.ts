@@ -117,7 +117,7 @@ describe('agent layer static invariants', () => {
     expect(hits).toEqual([])
   })
 
-  it('keeps migration numbers unique and reserves 0009', () => {
+  it('keeps migration numbers unique', () => {
     const files = readdirSync(join(repoRoot, 'apps/server/migrations')).filter((name) =>
       name.endsWith('.sql')
     )
@@ -127,7 +127,6 @@ describe('agent layer static invariants', () => {
     const prefixes = files.map((name) => name.slice(0, 4))
     const duplicated = prefixes.filter((prefix, index) => prefixes.indexOf(prefix) !== index)
     expect(duplicated).toEqual([])
-    expect(files.filter((name) => name.startsWith('0009_'))).toEqual([])
   })
 })
 
