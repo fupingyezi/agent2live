@@ -7,7 +7,8 @@ import type {
   Live2DReadyArtRunsStartResult,
   Live2DReadyArtUploadResult,
   PlanPreparationInput,
-  StartLive2DAuditInput
+  StartLive2DAuditInput,
+  StartLive2DSeeThroughRunInput
 } from '@agent2live/contracts'
 import { newIdempotencyKey } from '@studio/api'
 import { live2dApi } from './client'
@@ -18,7 +19,9 @@ import type {
   Live2DEditRunDto,
   Live2DProjectDto,
   Live2DProjectVersionDto,
-  Live2DStage
+  Live2DStage,
+  StartLayerPsdImportResult,
+  StartSeeThroughRunResult
 } from './types'
 
 export interface CreateLive2DProjectInput {
@@ -202,6 +205,39 @@ export function uploadReadyArt(
   return live2dApi.request<Live2DReadyArtUploadResult>(
     `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/ready-art-uploads`,
     { method: 'POST', body: form, ifMatch: documentRowVersion, idempotencyKey }
+  )
+}
+
+export interface StartLayerPsdImportOptions {
+  signal?: AbortSignal
+}
+
+/** PSD 导入的上传取消只中断请求；服务端最终是否记录候选由运行决定，文档在采用前不变。 */
+export function startLayerPsdImport(
+  versionId: string,
+  file: File,
+  options: StartLayerPsdImportOptions = {}
+): Promise<StartLayerPsdImportResult> {
+  const form = new FormData()
+  form.set('file', file)
+  return live2dApi.request<StartLayerPsdImportResult>(
+    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/layers/psd`,
+    {
+      method: 'POST',
+      body: form,
+      ...(options.signal === undefined ? {} : { signal: options.signal })
+    }
+  )
+}
+
+export function startSeeThroughRun(
+  versionId: string,
+  input: StartLive2DSeeThroughRunInput,
+  idempotencyKey = newIdempotencyKey()
+): Promise<StartSeeThroughRunResult> {
+  return live2dApi.request<StartSeeThroughRunResult>(
+    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/layers/see-through-runs`,
+    { method: 'POST', body: input, idempotencyKey }
   )
 }
 

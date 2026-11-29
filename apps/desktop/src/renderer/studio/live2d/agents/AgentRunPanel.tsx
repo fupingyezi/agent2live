@@ -34,6 +34,8 @@ export interface AgentRunPanelProps {
   editRun?: AgentRunPanelEditRun | null
   onAcceptEditRun?: (editRunId: string) => void
   onRejectEditRun?: (editRunId: string) => void
+  /** 父级需要按运行状态切换页面阶段时从这里取状态，避免再开一条事件流。 */
+  onRunStatusChange?: (status: AgentRunStatus) => void
 }
 
 interface AgentRunQuestion {
@@ -227,7 +229,8 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   approvals = [],
   editRun = null,
   onAcceptEditRun,
-  onRejectEditRun
+  onRejectEditRun,
+  onRunStatusChange
 }) => {
   const queryClient = useQueryClient()
   const { run, events, status: streamStatus } = useAgentRun(runId)
@@ -237,6 +240,10 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   const [answers, setAnswers] = React.useState<Record<string, string>>({})
 
   const runStatus = run?.status ?? 'queued'
+
+  React.useEffect(() => {
+    onRunStatusChange?.(runStatus)
+  }, [onRunStatusChange, runStatus])
   const terminal = TERMINAL_STATUSES.has(runStatus)
   const questions = agentRunQuestions(events)
   const hint = streamHint(streamStatus, events)

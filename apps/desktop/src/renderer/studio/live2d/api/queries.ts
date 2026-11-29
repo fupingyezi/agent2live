@@ -87,6 +87,18 @@ export async function listLive2DEditRuns(
   return response.items
 }
 
+/** 图层候选读取的是版本图层文档的编辑运行集合，PSD 导入与 See-through 共用同一列表。 */
+export async function listLayerCandidates(
+  versionId: string,
+  signal?: AbortSignal
+): Promise<Live2DEditRunDto[]> {
+  const response = await live2dApi.request<ItemsResponse<Live2DEditRunDto>>(
+    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/layers/candidates`,
+    withSignal(signal)
+  )
+  return response.items
+}
+
 export async function listLive2DAudits(versionId: string, signal?: AbortSignal): Promise<Live2DAuditDto[]> {
   const response = await live2dApi.request<ItemsResponse<Live2DAuditDto>>(
     `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/preparation/audits`,

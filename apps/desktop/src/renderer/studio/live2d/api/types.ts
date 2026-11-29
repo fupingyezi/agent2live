@@ -28,3 +28,13 @@ export type Live2DAuditDto = WithIsoTimestamps<ContractLive2DAuditDto>
 export type AgentRunDto = WithIsoTimestamps<ContractAgentRunDto>
 
 export type AgentApprovalDto = WithIsoTimestamps<ContractAgentApprovalDto>
+
+/** PSD 导入只登记内容寻址资产并创建共享运行；候选由运行收尾后进入候选列表。 */
+export interface StartLayerPsdImportResult {
+  agentRunId: string
+  psdAssetId: string
+}
+
+export interface StartSeeThroughRunResult {
+  agentRunId: string
+}

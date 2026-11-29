@@ -4,6 +4,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { Button, EmptyState, InlineNotice, type EmptyProps } from '@agent2live/design-system'
 import { getArtProject, getCharacter, listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
+import { LayerPage } from './LayerPage/LayerPage'
 import { Live2DWorkbenchShell } from './Live2DWorkbenchShell/Live2DWorkbenchShell'
 import { PreparationPage } from './PreparationPage/PreparationPage'
 import { SourceVersionDialog } from './SourceVersionDialog/SourceVersionDialog'
@@ -690,6 +691,14 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         ) : null}
         {view.stage === 'prepare' ? (
           <PreparationPage key={version.id} versionId={version.id} onDirtyChange={handleDirtyChange} />
+        ) : view.stage === 'layers' ? (
+          <LayerPage
+            key={version.id}
+            characterId={id}
+            projectId={project.id}
+            versionId={version.id}
+            versionNumber={version.versionNumber}
+          />
         ) : (
           <div className="studio-page" key={version.id} data-testid={`${view.stage}-page`}>
             <EmptyState

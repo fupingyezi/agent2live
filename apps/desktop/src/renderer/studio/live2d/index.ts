@@ -76,6 +76,7 @@ export {
   getPendingAgentApproval,
   listLive2DAudits,
   listLive2DDocuments,
+  listLayerCandidates,
   listLive2DEditRuns,
   listLive2DOperations,
   listLive2DProjects,
@@ -98,9 +99,11 @@ export {
   rejectEditRun,
   resumeAgentRun,
   setLive2DStage,
+  startLayerPsdImport,
   startLive2DAudit,
   startPreparationPlan,
   startReadyArtRuns,
+  startSeeThroughRun,
   steerAgentRun,
   undoLive2DDocument,
   uploadReadyArt
@@ -109,6 +112,7 @@ export type {
   CreateLive2DProjectInput,
   CreateLive2DProjectVersionInput,
   CreateLive2DVersionResult,
+  StartLayerPsdImportOptions,
   StartLive2DAuditResult,
   SteerAgentRunInput
 } from './api/mutations'
@@ -124,7 +128,9 @@ export type {
   Live2DEditRunDto,
   Live2DProjectDto,
   Live2DProjectVersionDto,
-  Live2DStage
+  Live2DStage,
+  StartLayerPsdImportResult,
+  StartSeeThroughRunResult
 } from './api/types'
 
 /** Agent 运行 SSE 帧解析、重放游标和单次订阅。 */
@@ -148,6 +154,39 @@ export type { AgentRunPanelApproval, AgentRunPanelEditRun, AgentRunPanelProps } 
 /** 立绘准备页：来源审计、决策、规格编辑、候选生成与完成准备。 */
 export { PreparationPage } from './PreparationPage/PreparationPage'
 export type { PreparationPageProps } from './PreparationPage/PreparationPage'
+
+/** 图层工作台：分层用立绘、PSD 导入、See-through 运行与图层候选采用。 */
+export { LayerPage } from './LayerPage/LayerPage'
+export type { LayerPageProps } from './LayerPage/LayerPage'
+
+/** 图层页状态、候选采用门禁、角色标签、候选来源与采用后的 PSD 深链。 */
+export {
+  candidateAcceptBlockReason,
+  candidateAcceptable,
+  candidateLayerState,
+  candidateSource,
+  candidateSourceLabel,
+  LAYER_CANDIDATE_STATUS_LABELS,
+  LAYER_PAGE_PHASE_LABELS,
+  LAYER_ROLE_LABELS,
+  layerAcceptHref,
+  layerCandidatePreviews,
+  layerPageState,
+  layerRoleLabel,
+  layerSummary,
+  preparationLayerReadyAssetId
+} from './LayerPage/layer-view'
+export type {
+  LayerAcceptHrefInput,
+  LayerActiveRun,
+  LayerCandidatePreviewLayer,
+  LayerCandidatePreviews,
+  LayerCandidateSource,
+  LayerCandidateSummary,
+  LayerPagePhase,
+  LayerPageStateInput,
+  LayerRunKind
+} from './LayerPage/layer-view'
 
 /** 准备页的审计排序、待决策、完成门禁、草稿脏标记与计划 hash 判定。 */
 export {
@@ -207,3 +246,18 @@ export type { ReadyArtCandidatesProps } from './components/ReadyArtCandidates'
 /** 手动上传分层用立绘：本机类型与大小校验，上传后自动开始脚本审计。 */
 export { READY_ART_MAX_BYTES, ReadyArtUpload, validateReadyArtFile } from './components/ReadyArtUpload'
 export type { ReadyArtUploadProps } from './components/ReadyArtUpload'
+
+/** 图层候选列表：来源、层数、缺失角色与验证提示，只有可采用的候选能写入文档。 */
+export { LayerCandidateList } from './components/LayerCandidateList'
+export type { LayerCandidateListProps } from './components/LayerCandidateList'
+
+/** PSD 导入控件：本机校验、取消上传与解析运行提示；取消不改动图层文档。 */
+export { PSD_IMPORT_MAX_BYTES, PsdImportControl, validatePsdFile } from './components/PsdImportControl'
+export type { PsdImportControlProps } from './components/PsdImportControl'
+
+/** See-through 授权对话框：选择分解服务并取得显式同意后才发起运行。 */
+export { newSeeThroughConsentHash, SeeThroughConsentDialog } from './components/SeeThroughConsentDialog'
+export type {
+  SeeThroughConsentDialogProps,
+  SeeThroughConsentInput
+} from './components/SeeThroughConsentDialog'

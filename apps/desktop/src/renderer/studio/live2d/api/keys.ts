@@ -11,6 +11,7 @@ export const live2dKeys = {
   document: (documentId: string) => ['live2d', 'documents', documentId] as const,
   operations: (documentId: string) => ['live2d', 'documents', documentId, 'operations'] as const,
   editRuns: (documentId: string) => ['live2d', 'documents', documentId, 'edit-runs'] as const,
+  layerCandidates: (versionId: string) => ['live2d', 'versions', versionId, 'layer-candidates'] as const,
   audits: (versionId: string) => ['live2d', 'versions', versionId, 'audits'] as const,
   audit: (versionId: string, auditId: string) =>
     ['live2d', 'versions', versionId, 'audits', auditId] as const,
