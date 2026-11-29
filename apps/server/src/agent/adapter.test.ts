@@ -3,8 +3,17 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { z } from 'zod'
 import { hashCanonical, sha256Hex, type ProviderModelSelection } from '@agent2live/contracts'
-import type { ProviderChatInput, SandboxBackend } from '@agent2live/agent-runtime'
+import {
+  defineTool,
+  type AgentBaseVerifier,
+  type AgentDefinition,
+  type ProviderChatInput,
+  type SandboxBackend,
+  type ToolHandle
+} from '@agent2live/agent-runtime'
+import type { AgentDomainRegistration } from '../live2d/agent-domain'
 import { ProviderError, type ChatProvider, type ChatRequest } from '@agent2live/providers'
 import type { AssetService } from '../services/assets'
 import { AppError } from '../errors'
@@ -52,6 +61,128 @@ function fakeSandbox(): SandboxBackend {
       }
     }
   }
+}
+
+function fakeDomainTool(id = 'test.domain.tool'): ToolHandle {
+  return defineTool(
+    {
+      id,
+      version: '1.0.0',
+      description: 'domain tool',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ ok: z.boolean() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe'
+    },
+    async () => ({ ok: true })
+  )
+}
+
+function fakeDomainDefinition(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
+  return {
+    id: 'test.domain.agent',
+    version: '1.0.0',
+    executionMode: 'tool_workflow',
+    systemPolicy: 'domain',
+    allowedTools: ['test.domain.tool'],
+    outputSchema: z.object({ ok: z.boolean() }),
+    proposalSchema: 'test-domain/1',
+    ambiguityPolicy: 'fail_with_questions',
+    projection: null,
+    limits: { maxSteps: 2, maxWallTimeMs: 60_000, maxToolCalls: 2 },
+    toolWorkflow: [{ toolId: 'test.domain.tool', input: {} }],
+    ...overrides
+  }
+}
+
+function fakeDomain(overrides: Partial<AgentDomainRegistration> = {}): AgentDomainRegistration {
+  return {
+    scopeKind: 'fakeDomain',
+    definitions: [fakeDomainDefinition()],
+    tools: [fakeDomainTool()],
+    resolveSnapshot: async (scopeId, context) => ({
+      snapshot: { scopeId, context },
+      baseHashes: { fakeDomain: 'a'.repeat(64) }
+    }),
+    verifyBase: async () => [],
+    ...overrides
+  }
+}
+
+function runtimeWithDomains(
+  options: { domains?: readonly AgentDomainRegistration[]; baseVerifier?: AgentBaseVerifier } = {}
+): ReturnType<typeof createAgentRuntime> {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
+  const db = openDatabase(join(dir, 'adapter.sqlite'))
+  migrate(db, migrations)
+  cleanups.push(() => db.close())
+  return createAgentRuntime({
+    db,
+    dataDir: dir,
+    services: {
+      providerRegistry: {} as unknown as ProviderRegistry,
+      providerConnections: {} as unknown as ProviderConnectionService,
+      providerInvocations: {} as unknown as ProviderInvocationService,
+      assets: { openContent: () => ({}) } as unknown as AssetService
+    },
+    clock: { now: () => 1000 },
+    sandbox: fakeSandbox(),
+    ...(options.domains === undefined ? {} : { domains: options.domains }),
+    ...(options.baseVerifier === undefined ? {} : { baseVerifier: options.baseVerifier })
+  })
+}
+
+/** 等待恢复测试只关心基底重验：checkpoint 的 baseHashes 是唯一被读取的记录。 */
+async function seedWaitingRun(
+  bundle: ReturnType<typeof createAgentRuntime>,
+  input: {
+    id: string
+    definitionId: string
+    scope: { kind: string; id: string }
+    baseHashes: Record<string, string>
+  }
+): Promise<void> {
+  await bundle.store.createRun({
+    id: input.id,
+    sessionId: `ases_${input.id}`,
+    parentRunId: null,
+    parentSessionId: null,
+    depth: 0,
+    definitionId: input.definitionId,
+    definitionVersion: '1.0.0',
+    scope: input.scope,
+    inputHash: 'a'.repeat(64),
+    context: {},
+    baseHashes: input.baseHashes,
+    provider: null,
+    idempotencyKey: `idem-${input.id}`,
+    createdAt: 1000
+  })
+  // 状态机不允许 queued 直达 waiting_user；先进入 running 再挂起。
+  await bundle.store.updateRun(input.id, { status: 'running' })
+  await bundle.store.updateRun(input.id, { status: 'waiting_user' })
+  await bundle.store.appendEvent({
+    schemaVersion: 'agent-chunk/1',
+    eventId: `evt_${input.id}`,
+    runId: input.id,
+    parentRunId: null,
+    seq: 1,
+    emittedAt: 1000,
+    kind: 'checkpoint',
+    payload: {
+      kind: 'checkpoint',
+      checkpointId: 'cp_1',
+      stepIndex: 1,
+      lastSeq: 0,
+      lastHash: null,
+      projection: null,
+      baseHashes: input.baseHashes
+    },
+    eventHash: hashCanonical(input.baseHashes)
+  })
 }
 
 function modelSelection(connectionId = 'conn_1'): ProviderModelSelection {
@@ -748,5 +879,138 @@ describe('createAgentRuntime', () => {
     }
     // 背景失败不影响后续同步尝试。
     await expect(bundle.syncToolSources()).rejects.toThrow('registration exploded')
+  })
+})
+
+describe('createAgentRuntime domain composition', () => {
+  it('composes domain definitions and tools onto the same harness as prompt.reverse', async () => {
+    const resolveSnapshot = vi.fn(async (scopeId: string, context: Record<string, unknown>) => ({
+      snapshot: { scopeId, context },
+      baseHashes: { fakeDomain: 'a'.repeat(64) }
+    }))
+    const bundle = runtimeWithDomains({ domains: [fakeDomain({ resolveSnapshot })] })
+
+    expect(bundle.sideEffectOf('test.domain.tool')).toBe('none')
+    expect(bundle.sideEffectOf('sandbox.execute_script')).toBe('proposal')
+
+    const run = await bundle.harness.createRun({
+      definitionId: 'test.domain.agent',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'fakeDomain', id: 'scope_1' },
+      context: { documentId: 'scope_1' },
+      provider: null,
+      idempotencyKey: 'domain-run'
+    })
+    expect(run).toMatchObject({
+      definitionId: 'test.domain.agent',
+      baseHashes: { fakeDomain: 'a'.repeat(64) }
+    })
+    expect(resolveSnapshot).toHaveBeenCalledWith('scope_1', { documentId: 'scope_1' })
+
+    await vi.waitFor(
+      async () => {
+        const settled = await bundle.harness.getRun(run.id)
+        expect(settled?.status).toBe('completed')
+      },
+      { timeout: 5_000 }
+    )
+    const completed = await bundle.harness.getRun(run.id)
+    expect(completed?.output).toMatchObject({
+      kind: 'proposal',
+      proposalSchema: 'test-domain/1',
+      payload: { ok: true }
+    })
+
+    // 内建 definition 仍在同一 harness 上：缺少 Provider 时返回 Provider 缺失而不是定义缺失。
+    await expect(
+      bundle.harness.createRun({
+        definitionId: 'prompt.reverse',
+        definitionVersion: '1.0.0',
+        scope: { kind: 'artProject', id: 'artProject_1' },
+        context: {},
+        provider: null,
+        idempotencyKey: 'prompt-run'
+      })
+    ).rejects.toMatchObject({ code: 'AGENT_PROVIDER_REQUIRED' })
+  })
+
+  it('keeps artProject snapshots on the passthrough provider', async () => {
+    const resolveSnapshot = vi.fn(async () => ({ snapshot: {}, baseHashes: {} }))
+    const bundle = runtimeWithDomains({ domains: [fakeDomain({ resolveSnapshot })] })
+
+    const run = await bundle.harness.createRun({
+      definitionId: 'prompt.reverse',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'artProject', id: 'artProject_1' },
+      context: { draftId: 'draft_1' },
+      provider: { connectionId: 'conn_1', modelId: 'm' },
+      idempotencyKey: 'art-run'
+    })
+    expect(run.baseHashes).toEqual({})
+    expect(resolveSnapshot).not.toHaveBeenCalled()
+
+    await vi.waitFor(
+      async () => {
+        const settled = await bundle.harness.getRun(run.id)
+        expect(settled?.status).toBe('failed')
+      },
+      { timeout: 5_000 }
+    )
+  })
+
+  it('dispatches base verification by scope kind and keeps artProject on the injected verifier', async () => {
+    const domainVerify = vi.fn(async () => ['scope_1'])
+    const fallbackVerify = vi.fn(async () => ['draft_1'])
+    const bundle = runtimeWithDomains({
+      domains: [fakeDomain({ verifyBase: domainVerify })],
+      baseVerifier: { verify: fallbackVerify }
+    })
+
+    const domainBase = { fakeDomain: 'a'.repeat(64) }
+    await seedWaitingRun(bundle, {
+      id: 'arun_domain_base',
+      definitionId: 'test.domain.agent',
+      scope: { kind: 'fakeDomain', id: 'scope_1' },
+      baseHashes: domainBase
+    })
+    const domainRun = await bundle.harness.resume('arun_domain_base')
+    expect(domainRun).toMatchObject({ status: 'failed', errorCode: 'AGENT_RESUME_BASE_CHANGED' })
+    expect(domainVerify).toHaveBeenCalledWith('scope_1', domainBase)
+    expect(fallbackVerify).not.toHaveBeenCalled()
+
+    const artBase = { draft_1: 'b'.repeat(64) }
+    await seedWaitingRun(bundle, {
+      id: 'arun_art_base',
+      definitionId: 'prompt.reverse',
+      scope: { kind: 'artProject', id: 'artProject_1' },
+      baseHashes: artBase
+    })
+    const artRun = await bundle.harness.resume('arun_art_base')
+    expect(artRun).toMatchObject({ status: 'failed', errorCode: 'AGENT_RESUME_BASE_CHANGED' })
+    expect(fallbackVerify).toHaveBeenCalledWith({ kind: 'artProject', id: 'artProject_1' }, artBase)
+    expect(domainVerify).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects duplicate scope kinds, definition identities and tool ids at startup', () => {
+    expect(() => runtimeWithDomains({ domains: [fakeDomain(), fakeDomain()] })).toThrow(
+      /duplicate agent scope kind: fakeDomain/
+    )
+    expect(() =>
+      runtimeWithDomains({ domains: [fakeDomain(), fakeDomain({ scopeKind: 'fakeOther' })] })
+    ).toThrow(/duplicate agent definition: test.domain.agent@1.0.0/)
+    expect(() =>
+      runtimeWithDomains({
+        domains: [fakeDomain({ definitions: [fakeDomainDefinition({ id: 'prompt.reverse' })] })]
+      })
+    ).toThrow(/duplicate agent definition: prompt.reverse@1.0.0/)
+    expect(() =>
+      runtimeWithDomains({ domains: [fakeDomain({ tools: [fakeDomainTool('sandbox.execute_script')] })] })
+    ).toThrow(/duplicate agent tool id: sandbox.execute_script/)
+  })
+
+  it('rejects domains that claim the reserved artProject scope', () => {
+    expect(() => runtimeWithDomains({ domains: [fakeDomain({ scopeKind: 'artProject' })] })).toThrow(
+      /artProject/
+    )
   })
 })

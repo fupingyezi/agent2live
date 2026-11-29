@@ -41,6 +41,7 @@ import { createPromptSuggestionJob, PROMPT_SUGGESTION_JOB_TYPE } from '../jobs/p
 import { createPromptSyncJob, PROMPT_SYNC_JOB_TYPE } from '../jobs/prompt-sync'
 import { createImageGenerationJob, IMAGE_GENERATION_JOB_TYPE } from '../jobs/image-generation'
 import { createCharacterBackupJob, BACKUP_JOB_TYPE } from '../jobs/character-backup'
+import { createLive2DHostDomain } from '../live2d/agent-domain'
 import { Live2DBuildService } from '../live2d/builds'
 import { Live2DDocumentService } from '../live2d/documents'
 import { Live2DEditRunService } from '../live2d/edit-runs'
@@ -166,6 +167,10 @@ export function createServices(deps: ServiceDeps): Services {
       }
     }
   })
+  // 文档服务只依赖库、时钟、审计和事件，先于运行时构造，让 Live2D 领域注册只读快照解析。
+  const live2dProjects = new Live2DProjectService({ db, clock, audit, events })
+  const live2dDocuments = new Live2DDocumentService({ db, clock, audit, events })
+  const live2dDomain = createLive2DHostDomain({ documents: live2dDocuments })
   const agent = createAgentRuntime({
     db,
     dataDir: deps.dataDir,
@@ -177,7 +182,8 @@ export function createServices(deps: ServiceDeps): Services {
     skillStore: skills,
     baseVerifier: createServerBaseVerifier({ drafts }),
     toolSource,
-    audit
+    audit,
+    domains: [live2dDomain]
   })
   const reverse = new PromptReverseService({
     db,
@@ -248,8 +254,6 @@ export function createServices(deps: ServiceDeps): Services {
     audit,
     events
   })
-  const live2dProjects = new Live2DProjectService({ db, clock, audit, events })
-  const live2dDocuments = new Live2DDocumentService({ db, clock, audit, events })
   // 候选接受复用文档服务的编辑链；Agent 运行只经 harness 读取，不持有第二套运行表访问。
   const live2dEditRuns = new Live2DEditRunService({
     db,

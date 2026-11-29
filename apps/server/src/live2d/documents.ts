@@ -81,6 +81,18 @@ export class Live2DDocumentService {
     return toDocumentDto(this.requireDocumentRow(documentId))
   }
 
+  /** 同一版本的三份文档按 preparation、layers、rig 固定顺序返回；快照装配按键读取。 */
+  listVersionDocuments(versionId: string): Live2DDocumentDto[] {
+    const rows = this.deps.db
+      .prepare(
+        `select * from live2d_documents
+         where live2d_project_version_id = ?
+         order by case kind when 'preparation' then 0 when 'layers' then 1 else 2 end`
+      )
+      .all(versionId) as DocumentRow[]
+    return rows.map((row) => toDocumentDto(row))
+  }
+
   listOperations(documentId: string): Live2DEditOperationDto[] {
     this.requireDocumentRow(documentId)
     const rows = this.deps.db

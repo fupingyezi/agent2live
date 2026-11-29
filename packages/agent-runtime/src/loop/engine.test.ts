@@ -6,7 +6,7 @@ import { createBudgetLedger } from '../budget/ledger'
 import { MAX_PARALLEL_SAFE_TOOLS, createRunBudget, runLoop, type LoopInput } from './engine'
 import { createToolRegistry } from '../tools/registry'
 import { assembleContext, DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/assembler'
-import { AgentRuntimeError } from '../contracts'
+import { AgentRuntimeError, validateAgentDefinition } from '../contracts'
 import type {
   AgentDefinition,
   AgentProviderGateway,
@@ -2303,6 +2303,102 @@ describe('runLoop', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('resolves tool_workflow input from the frozen snapshot exactly once', async () => {
+    const executions: Array<{ value: number }> = []
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.snapshotStep',
+          version: '1.0.0',
+          description: '快照步骤',
+          inputSchema: z.object({ value: z.number() }),
+          outputSchema: z.object({ value: z.number() }),
+          sideEffect: 'none',
+          approval: 'never',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async (input) => {
+          executions.push(input)
+          return input
+        }
+      )
+    )
+    let resolutions = 0
+    const { gateway } = gatewayOf([])
+    const workflowDefinition = definition({
+      executionMode: 'tool_workflow',
+      allowedTools: ['test.snapshotStep'],
+      toolWorkflow: [
+        {
+          toolId: 'test.snapshotStep',
+          inputFromSnapshot: (snapshot) => {
+            resolutions += 1
+            return { value: (snapshot as { value: number }).value + 1 }
+          }
+        }
+      ],
+      outputSchema: z.object({ value: z.number() })
+    })
+    const { input, durable } = baseInput({
+      registry,
+      definition: workflowDefinition,
+      snapshot: { value: 41 }
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, provider: null })
+    expect(outcome).toMatchObject({ status: 'completed', output: { payload: { value: 42 } } })
+    expect(resolutions).toBe(1)
+    expect(executions).toEqual([{ value: 42 }])
+    const requested = durable.find((event) => event.kind === 'tool.call.requested') as
+      | { payload: { call: { argumentsJson: string } } }
+      | undefined
+    expect(requested?.payload.call.argumentsJson).toBe('{"value":42}')
+    // 快照函数本身从不进入持久事件；重放只依赖解析后的 JSON。
+    expect(JSON.stringify(durable)).not.toContain('inputFromSnapshot')
+  })
+
+  it('rejects an invalid snapshot input at the normal tool schema boundary', async () => {
+    let executions = 0
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.snapshotStep',
+          version: '1.0.0',
+          description: '快照步骤',
+          inputSchema: z.object({ value: z.number() }),
+          outputSchema: z.object({ value: z.number() }),
+          sideEffect: 'none',
+          approval: 'never',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          executions += 1
+          return { value: 0 }
+        }
+      )
+    )
+    const { gateway } = gatewayOf([])
+    const workflowDefinition = definition({
+      executionMode: 'tool_workflow',
+      allowedTools: ['test.snapshotStep'],
+      toolWorkflow: [{ toolId: 'test.snapshotStep', inputFromSnapshot: () => ({ value: 'big' }) }],
+      outputSchema: z.object({ value: z.number() })
+    })
+    const { input, durable } = baseInput({ registry, definition: workflowDefinition })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, provider: null })
+    expect(outcome).toEqual({ status: 'failed', code: 'TOOL_INPUT_INVALID' })
+    expect(executions).toBe(0)
+    expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
+      result: { ok: false, code: 'TOOL_INPUT_INVALID' }
+    })
+    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
+  })
+
   it('fails tool_workflow when the final step output violates the schema', async () => {
     const registry = createToolRegistry()
     registry.register(
@@ -2511,5 +2607,51 @@ describe('child result output and completion guard', () => {
     expect(outcome.output).toMatchObject({ resultHash: hashCanonical(payload), payload })
     expect(durable.find((event) => event.kind === 'child.result')?.payload).toMatchObject({ payload })
     expect(durable.some((event) => event.kind === 'proposal')).toBe(false)
+  })
+})
+
+describe('validateAgentDefinition tool_workflow steps', () => {
+  const workflowBase = { executionMode: 'tool_workflow' as const, allowedTools: ['test.step'] }
+
+  it('accepts static and snapshot-driven step inputs', () => {
+    expect(
+      validateAgentDefinition(
+        definition({ ...workflowBase, toolWorkflow: [{ toolId: 'test.step', input: {} }] })
+      )
+    ).toEqual([])
+    expect(
+      validateAgentDefinition(
+        definition({
+          ...workflowBase,
+          toolWorkflow: [{ toolId: 'test.step', inputFromSnapshot: () => ({}) }]
+        })
+      )
+    ).toEqual([])
+  })
+
+  it('rejects steps that do not carry exactly one supported input form', () => {
+    const missingInput = validateAgentDefinition(
+      definition({ ...workflowBase, toolWorkflow: [{ toolId: 'test.step' } as never] })
+    )
+    expect(missingInput).toContain('WORKFLOW_STEP_INVALID:0')
+    const bothInputs = validateAgentDefinition(
+      definition({
+        ...workflowBase,
+        toolWorkflow: [{ toolId: 'test.step', input: {}, inputFromSnapshot: () => ({}) } as never]
+      })
+    )
+    expect(bothInputs).toContain('WORKFLOW_STEP_INVALID:0')
+    const notAFunction = validateAgentDefinition(
+      definition({
+        ...workflowBase,
+        toolWorkflow: [{ toolId: 'test.step', inputFromSnapshot: 'x' } as never]
+      })
+    )
+    expect(notAFunction).toContain('WORKFLOW_STEP_INVALID:0')
+    // 非对象步骤不能再让白名单比对抛错：校验本身必须能收敛为错误码。
+    const notAnObject = validateAgentDefinition(
+      definition({ ...workflowBase, toolWorkflow: [null as never] })
+    )
+    expect(notAnObject).toContain('WORKFLOW_STEP_INVALID:0')
   })
 })

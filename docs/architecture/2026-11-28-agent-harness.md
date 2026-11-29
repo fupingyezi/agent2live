@@ -188,6 +188,25 @@ AgentDefinition 支持两种执行模式：
 
 `tool_workflow` 不代表可以绕过统一 Harness；它是 Harness 内不需要模型调用的运行类型。
 
+#### 5.2.1 快照输入的步骤
+
+工具步骤的输入有两种形态：静态值，或从 run 固定快照派生的函数：
+
+```ts
+type ToolWorkflowStep =
+  | { toolId: string; input: unknown }
+  | { toolId: string; inputFromSnapshot: (snapshot: unknown) => unknown }
+```
+
+`inputFromSnapshot` 只对冻结的 run 快照求值一次。函数本身从不序列化或持久化：工具调用请求、
+输入 hash、事件与重放都只消费解析后的 JSON 字节。步骤因此不能从可变的业务表或工具闭包读取
+输入——需要随版本变化的输入必须先进入快照。解析结果不做预校验，仍由工具自身的输入 schema
+在正常边界拒绝不合法参数。
+
+领域接入按 `scope.kind` 注册：每个领域提供自己的 definition、工具、快照解析与基底重验，
+由唯一 Harness 在创建 run 与恢复时按 scope 分派；重复的 scope 种类、definition 身份或工具 id
+在装配阶段直接拒绝。领域注册是唯一的扩展缝，业务不得另建 Provider 循环、沙箱或运行存储。
+
 ### 5.3 OrchestrationEngine
 
 多 Agent 编排不预声明完整图拓扑。WorkflowDefinition 只约束能力与上限：

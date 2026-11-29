@@ -24,7 +24,8 @@ import {
   type PolicyEngine,
   type ProviderToolCall,
   type ScopeBinding,
-  type ToolInvocationRecorder
+  type ToolInvocationRecorder,
+  type ToolWorkflowStep
 } from '../contracts'
 import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
 import type { ChunkEmitter } from '../events/emitter'
@@ -872,6 +873,15 @@ async function evaluateCompletionGuard(
   return { ok: false, code: result.code }
 }
 
+/**
+ * 快照输入的步骤只对冻结的 run 快照求值一次：工具调用请求、输入 hash 与重放都只消费
+ * 解析后的 JSON，函数本身从不进入持久记录。解析结果不做预校验，仍由工具输入 schema
+ * 在正常边界拒绝不合法参数，工作流循环不维护第二套 schema 判断。
+ */
+function resolveWorkflowStepInput(step: ToolWorkflowStep, snapshot: unknown): unknown {
+  return 'inputFromSnapshot' in step ? step.inputFromSnapshot(snapshot) : step.input
+}
+
 /** 工作流按声明顺序串行执行，前一步失败立即终止；最终输出只由最后一步工具结果产生。 */
 async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
   const steps = input.definition.toolWorkflow ?? []
@@ -883,10 +893,11 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
     const budgetCode = input.budget.check()
     if (budgetCode) return { status: 'failed', code: budgetCode }
     await input.emitter.emit(checkpointBody(input, input.budget.snapshot().steps))
+    const stepInput = resolveWorkflowStepInput(step, input.snapshot)
     const call: ProviderToolCall = {
       id: `wf_${input.budget.snapshot().toolCalls}`,
       name: step.toolId,
-      argumentsJson: JSON.stringify(step.input)
+      argumentsJson: JSON.stringify(stepInput)
     }
     // 工作流一次只执行一步，但仍走与 model 模式相同的请求/记录 helper，策略与 proof 语义不旁落。
     const attempt = await prepareInvocation(

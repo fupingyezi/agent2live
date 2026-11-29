@@ -224,6 +224,14 @@ export interface WorkflowDefinition {
   maxConcurrentReadOnly: number
 }
 
+/**
+ * 工作流步骤的输入来源：静态值，或从 run 固定快照派生的函数。
+ * 快照函数只在循环内求值一次，函数本身从不序列化或持久化。
+ */
+export type ToolWorkflowStep =
+  | { toolId: string; input: unknown }
+  | { toolId: string; inputFromSnapshot: (snapshot: unknown) => unknown }
+
 export interface AgentDefinition {
   id: string
   version: string
@@ -246,7 +254,7 @@ export interface AgentDefinition {
     approvalTimeoutMs?: number
     costBudget?: { meter: 'usd' | 'tokens'; limit: number }
   }
-  toolWorkflow?: ReadonlyArray<{ toolId: string; input: unknown }>
+  toolWorkflow?: ReadonlyArray<ToolWorkflowStep>
   /** 声明后该 definition 是编排 Coordinator：可经 dispatch 工具创建子 run。 */
   orchestration?: WorkflowDefinition
   /** 子 run 失败时的完成策略；只有编排 definition 可以声明。 */
@@ -311,6 +319,20 @@ export interface PolicyEngine {
   decide(input: PolicyContext): PolicyDecision
 }
 
+/**
+ * 步骤结构在运行时再次校验：动态构造的定义可能同时携带两种输入，或声明的快照输入不是函数。
+ * 循环只按其中一种取值，无法判定的步骤必须在进入运行前拒绝，而不是在执行期静默退化。
+ */
+function invalidWorkflowStep(step: unknown): boolean {
+  if (step === null || typeof step !== 'object' || Array.isArray(step)) return true
+  const candidate = step as { toolId?: unknown; inputFromSnapshot?: unknown }
+  if (typeof candidate.toolId !== 'string' || candidate.toolId.length === 0) return true
+  const hasStaticInput = Object.hasOwn(step, 'input')
+  const hasSnapshotInput = Object.hasOwn(step, 'inputFromSnapshot')
+  if (hasStaticInput === hasSnapshotInput) return true
+  return hasSnapshotInput && typeof candidate.inputFromSnapshot !== 'function'
+}
+
 export function validateAgentDefinition(definition: AgentDefinition): string[] {
   const errors: string[] = []
   const { limits } = definition
@@ -331,8 +353,17 @@ export function validateAgentDefinition(definition: AgentDefinition): string[] {
   if (definition.executionMode === 'tool_workflow' && (definition.toolWorkflow?.length ?? 0) === 0) {
     errors.push('TOOL_WORKFLOW_REQUIRES_TOOLS')
   }
+  for (const [index, step] of (definition.toolWorkflow ?? []).entries()) {
+    if (invalidWorkflowStep(step)) errors.push(`WORKFLOW_STEP_INVALID:${index}`)
+  }
   if (definition.allowedTools.length > 0 && definition.executionMode === 'tool_workflow') {
-    const provided = new Set(definition.toolWorkflow?.map((step) => step.toolId) ?? [])
+    const provided = new Set(
+      (definition.toolWorkflow ?? []).flatMap((step) => {
+        if (step === null || typeof step !== 'object') return []
+        const toolId = (step as { toolId?: unknown }).toolId
+        return typeof toolId === 'string' ? [toolId] : []
+      })
+    )
     for (const toolId of definition.allowedTools) {
       if (!provided.has(toolId)) errors.push(`WORKFLOW_TOOL_UNDECLARED:${toolId}`)
     }

@@ -26,6 +26,7 @@ import type { Services } from '../services/container'
 import type { PromptDraftService } from '../services/prompt-drafts'
 import { registerApprovedMcpTools } from '../mcp/register'
 import type { ToolSourceService, ToolSourceSyncResult } from '../mcp/tool-source'
+import type { AgentDomainRegistration } from '../live2d/agent-domain'
 import { createFileArtifactStore } from './artifacts'
 import { createAgentStore } from './store'
 import { createServerProviderGateway } from './gateway-provider'
@@ -124,16 +125,50 @@ export function createAgentRuntime(input: {
   audit?: Pick<AuditService, 'append'>
   /** worker 标识；缺省按进程 pid 与随机后缀生成，测试可注入固定值。 */
   ownerId?: string
+  /** 按 scope 种类注册的领域扩展：定义、工具、快照解析与基底重验追加到同一运行时。 */
+  domains?: readonly AgentDomainRegistration[]
 }): AgentRuntimeBundle {
+  const domains = input.domains ?? []
+  const domainByScopeKind = new Map<string, AgentDomainRegistration>()
+  for (const domain of domains) {
+    // artProject 的快照与基底由宿主内建行为承担，领域不得以同名 scope 覆盖。
+    if (domain.scopeKind === 'artProject') {
+      throw new Error("agent domain scope kind 'artProject' is reserved for the host")
+    }
+    if (domainByScopeKind.has(domain.scopeKind)) {
+      throw new Error(`duplicate agent scope kind: ${domain.scopeKind}`)
+    }
+    domainByScopeKind.set(domain.scopeKind, domain)
+  }
   const store = createAgentStore({ db: input.db, clock: input.clock })
   const ownerId = input.ownerId ?? `${process.pid}:${randomUUID()}`
   const artifacts = input.artifacts ?? createFileArtifactStore({ dataDir: input.dataDir, clock: input.clock })
   const definitions: AgentDefinition[] = [promptReverseAgentDefinition]
+  const definitionKeys = new Set([
+    `${promptReverseAgentDefinition.id}@${promptReverseAgentDefinition.version}`
+  ])
+  for (const domain of domains) {
+    for (const definition of domain.definitions) {
+      const key = `${definition.id}@${definition.version}`
+      if (definitionKeys.has(key)) throw new Error(`duplicate agent definition: ${key}`)
+      definitionKeys.add(key)
+      definitions.push(definition)
+    }
+  }
   const ids = input.ids ?? { next: (kind) => newId(kind) }
   const invocationIds = new Map<string, string>()
   const toolSource = input.toolSource ?? null
   // 运行期只有宿主注册的执行工具；启动同步会替换外部工具集合，句柄始终从同一列表派生。
-  const hostToolHandles: readonly ToolHandle[] = [createSandboxExecuteTool(input.sandbox)]
+  const sandboxTool = createSandboxExecuteTool(input.sandbox)
+  const hostToolHandles: ToolHandle[] = [sandboxTool]
+  const toolIds = new Set([sandboxTool.id])
+  for (const domain of domains) {
+    for (const tool of domain.tools) {
+      if (toolIds.has(tool.id)) throw new Error(`duplicate agent tool id: ${tool.id}`)
+      toolIds.add(tool.id)
+      hostToolHandles.push(tool)
+    }
+  }
   const externalToolHandles: ToolHandle[] = []
   const listToolHandles = (): readonly ToolHandle[] => [...hostToolHandles, ...externalToolHandles]
   let initialToolSourceReady: Promise<void> | null = null
@@ -237,6 +272,26 @@ export function createAgentRuntime(input: {
     })
   }
 
+  // 领域能力按 scope.kind 分派；未注册的种类保持内联快照与宿主注入的基底验证器。
+  const fallbackSnapshots = createServerSnapshotProvider()
+  const snapshots: SnapshotProvider = {
+    resolve(scope, context) {
+      const domain = domainByScopeKind.get(scope.kind)
+      return domain === undefined
+        ? fallbackSnapshots.resolve(scope, context)
+        : domain.resolveSnapshot(scope.id, context)
+    }
+  }
+  const fallbackBaseVerifier = input.baseVerifier
+  const baseVerifier: AgentBaseVerifier = {
+    async verify(scope, recorded) {
+      const domain = domainByScopeKind.get(scope.kind)
+      if (domain) return domain.verifyBase(scope.id, recorded)
+      return fallbackBaseVerifier ? fallbackBaseVerifier.verify(scope, recorded) : []
+    }
+  }
+  const usesBaseVerifier = domains.length > 0 || fallbackBaseVerifier !== undefined
+
   const harness = createAgentHarness({
     definitions,
     providerGateways: createServerProviderGateway({
@@ -252,13 +307,13 @@ export function createAgentRuntime(input: {
     eventSink: store,
     eventBus: store,
     media: createServerMediaResolver({ assets: input.services.assets }),
-    snapshots: createServerSnapshotProvider(),
+    snapshots,
     artifacts,
     clock: input.clock,
     ids,
     toolGateway,
     ownerId,
-    ...(input.baseVerifier === undefined ? {} : { baseVerifier: input.baseVerifier }),
+    ...(usesBaseVerifier ? { baseVerifier } : {}),
     ...(input.skillStore === undefined ? {} : { skillStore: input.skillStore })
   })
   return {
