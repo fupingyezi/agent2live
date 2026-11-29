@@ -432,6 +432,23 @@ export interface Live2DSeeThroughRunStartResult {
   agentRunId: string
 }
 
+export interface Live2DSeeThroughModesResponse {
+  modes: Array<'private_worker' | 'hf_space'>
+}
+
+export interface Live2DLayerRunSummaryDto {
+  id: string
+  definitionId: string
+  status: AgentRunStatus
+  createdAt: number
+  finishedAt: number | null
+  errorCode: string | null
+}
+
+export interface Live2DLayerRunListResponse {
+  items: Live2DLayerRunSummaryDto[]
+}
+
 export interface Live2DLayerAgentRunStartResult {
   agentRunId: string
 }
@@ -774,6 +791,9 @@ export const responseTypeNames = [
   'Live2DReadyArtUploadResult',
   'Live2DLayerImportStartResult',
   'Live2DSeeThroughRunStartResult',
+  'Live2DSeeThroughModesResponse',
+  'Live2DLayerRunSummaryDto',
+  'Live2DLayerRunListResponse',
   'Live2DLayerAgentRunStartResult',
   'JobDto',
   'JobEventDto',

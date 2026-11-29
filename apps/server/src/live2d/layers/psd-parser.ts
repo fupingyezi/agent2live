@@ -9,22 +9,10 @@ import {
   type Psd
 } from 'ag-psd'
 import { PSD_IMPORT_SCHEMA_VERSION, type PsdLayerKind } from '@agent2live/contracts'
+import { PSD_LIMITS, guessLayerRoles, type PsdLimits } from './psd-limits'
 
-export interface PsdLimits {
-  maxBytes: number
-  maxLayers: number
-  maxWidth: number
-  maxHeight: number
-  maxDecodedPixels: number
-}
-
-export const PSD_LIMITS: PsdLimits = {
-  maxBytes: 209_715_200,
-  maxLayers: 256,
-  maxWidth: 8192,
-  maxHeight: 8192,
-  maxDecodedPixels: 268_435_456
-}
+export { PSD_LIMITS, guessLayerRoles } from './psd-limits'
+export type { PsdLimits } from './psd-limits'
 
 export type PsdParseErrorCode = 'LIVE2D_PSD_INVALID' | 'LIVE2D_PSD_LIMIT_EXCEEDED' | 'LIVE2D_PSD_PARSE_FAILED'
 
@@ -99,25 +87,6 @@ const LAYER_PREVIEW_MAX_EDGE = 256
 const COMPOSITE_PREVIEW_MAX_EDGE = 512
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-
-const ROLE_KEYWORDS: ReadonlyArray<{ role: string; patterns: readonly string[] }> = [
-  { role: 'hair_back', patterns: ['back hair', 'backhair', 'rear hair', 'hair-back', 'hair_back'] },
-  {
-    role: 'hair_front',
-    patterns: ['front hair', 'fronthair', 'bangs', 'fringe', 'hair-front', 'hair_front']
-  },
-  { role: 'hair', patterns: ['hair'] },
-  { role: 'face', patterns: ['face', 'cheek'] },
-  { role: 'eyes', patterns: ['eye', 'iris', 'pupil', 'eyelash', 'eyebrow', 'brow'] },
-  { role: 'mouth', patterns: ['mouth', 'lip', 'tongue', 'tooth', 'teeth'] },
-  { role: 'body', patterns: ['body', 'neck', 'torso'] },
-  { role: 'arms', patterns: ['arm', 'hand', 'shoulder'] },
-  { role: 'legs', patterns: ['leg', 'foot', 'feet', 'thigh'] },
-  {
-    role: 'clothes',
-    patterns: ['cloth', 'shirt', 'topwear', 'bottomwear', 'skirt', 'dress', 'jacket', 'shoe']
-  }
-]
 
 const CRC_TABLE = buildCrcTable()
 
@@ -342,16 +311,6 @@ function applyLayerMask(layer: Layer, pixels: PixelData): void {
       source[alphaOffset] = Math.round(((source[alphaOffset] ?? 0) * maskAlpha) / 255)
     }
   }
-}
-
-/** 角色猜测只依据图层名，按关键词优先级返回；同一名字可能命中多个候选角色。 */
-export function guessLayerRoles(name: string): string[] {
-  const normalized = name.toLowerCase()
-  const roles: string[] = []
-  for (const entry of ROLE_KEYWORDS) {
-    if (entry.patterns.some((pattern) => normalized.includes(pattern))) roles.push(entry.role)
-  }
-  return roles.slice(0, 8)
 }
 
 function normalizeLayer(

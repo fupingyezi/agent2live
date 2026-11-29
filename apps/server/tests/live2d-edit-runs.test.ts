@@ -55,6 +55,8 @@ interface RecordForOptions {
   operationSource?: 'manual' | 'ai'
   beforeAssetIds?: string[]
   afterAssetIds?: string[]
+  definitionId?: string
+  proposalSchema?: string
   overrides?: Partial<RecordCandidateInput>
 }
 
@@ -176,7 +178,8 @@ async function recordFor(
   const runId = insertAgentRun(ctx, {
     documentId,
     baseHash: document.contentHash,
-    output: proposalOutput(payload)
+    ...(options.definitionId === undefined ? {} : { definitionId: options.definitionId }),
+    output: proposalOutput(payload, options.proposalSchema ?? PROPOSAL_SCHEMA)
   })
   const input = candidateInput(ctx, {
     agentRunId: runId,
@@ -186,7 +189,11 @@ async function recordFor(
     operationSource: options.operationSource ?? 'ai',
     beforeAssetIds: options.beforeAssetIds ?? [],
     afterAssetIds: options.afterAssetIds ?? [],
-    ...(options.overrides === undefined ? {} : { overrides: options.overrides })
+    overrides: {
+      ...(options.definitionId === undefined ? {} : { definitionId: options.definitionId }),
+      ...(options.proposalSchema === undefined ? {} : { proposalSchema: options.proposalSchema }),
+      ...options.overrides
+    }
   })
   const run = await ctx.services.live2dEditRuns.recordCandidate(input)
   return { run, runId, document, candidateState, input }
@@ -547,6 +554,53 @@ describe('live2d edit run service', () => {
         expect(error.code).toBe('RESOURCE_NOT_FOUND')
         expect(error.details).toEqual({ resource: 'live2dDocument' })
       }
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('filters candidates by proposal schema and by agent run definition', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const importRun = await recordFor(ctx, seed, {
+        candidateState: { source: 'import' },
+        definitionId: 'live2d.layers.import_psd',
+        proposalSchema: 'live2d-layer-document/1'
+      })
+      ctx.clock.advance(1_000)
+      const decomposeRun = await recordFor(ctx, seed, {
+        candidateState: { source: 'decompose' },
+        definitionId: 'live2d.layers.decompose',
+        proposalSchema: 'live2d-layer-decomposition/1'
+      })
+      ctx.clock.advance(1_000)
+      const agentRun = await recordFor(ctx, seed, {
+        candidateState: { source: 'agent' },
+        definitionId: 'live2d.layers.optimize',
+        proposalSchema: 'live2d-layer-agent-proposal/1'
+      })
+
+      const documentId = importRun.document.id
+      expect(ctx.services.live2dEditRuns.listForDocument(documentId).map((run) => run.id)).toEqual([
+        agentRun.run.id,
+        decomposeRun.run.id,
+        importRun.run.id
+      ])
+      expect(
+        ctx.services.live2dEditRuns
+          .listForDocument(documentId, {
+            proposalSchemas: ['live2d-layer-document/1', 'live2d-layer-decomposition/1']
+          })
+          .map((run) => run.id)
+      ).toEqual([decomposeRun.run.id, importRun.run.id])
+      expect(
+        ctx.services.live2dEditRuns
+          .listForDocument(documentId, { definitionIds: ['live2d.layers.optimize'] })
+          .map((run) => run.id)
+      ).toEqual([agentRun.run.id])
+      expect(
+        ctx.services.live2dEditRuns.listForDocument(documentId, { proposalSchemas: [], definitionIds: [] })
+      ).toHaveLength(3)
     } finally {
       await ctx.close()
     }

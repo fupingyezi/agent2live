@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Live2DDocumentDto, Live2DEditRunDto } from '../api/types'
+import type { Live2DDocumentDto, Live2DEditRunDto, Live2DLayerRunDto } from '../api/types'
 import {
   candidateAcceptBlockReason,
   candidateAcceptable,
@@ -10,7 +10,8 @@ import {
   layerCandidatePreviews,
   layerPageState,
   layerSummary,
-  preparationLayerReadyAssetId
+  preparationLayerReadyAssetId,
+  restoredLayerRun
 } from './layer-view'
 
 interface LayerItemInput {
@@ -265,6 +266,12 @@ describe('candidateAcceptable', () => {
     expect(candidateAcceptBlockReason(candidate(), layersDoc('hash_newer_layers'))).toContain('旧的图层内容')
   })
 
+  it('refuses a candidate recorded against an older row version', () => {
+    const older = candidate({ baseRowVersion: 3 })
+    expect(candidateAcceptable(older, layersDoc())).toBe(false)
+    expect(candidateAcceptBlockReason(older, layersDoc())).toContain('旧的图层版本')
+  })
+
   it('disables adoption when a required role is missing even if validation claims to pass', () => {
     const missingMouth = candidate({
       candidateState: layerState({
@@ -341,6 +348,43 @@ describe('candidate previews', () => {
 
   it('returns null for unreadable state', () => {
     expect(layerCandidatePreviews(candidate({ candidateState: null }))).toBeNull()
+  })
+})
+
+describe('restored layer run', () => {
+  function run(overrides: Partial<Live2DLayerRunDto> = {}): Live2DLayerRunDto {
+    return {
+      id: 'agent_run_1',
+      definitionId: 'live2d.layers.decompose',
+      status: 'waiting_approval',
+      createdAt: '2026-11-29T03:00:00.000Z',
+      finishedAt: null,
+      errorCode: null,
+      ...overrides
+    }
+  }
+
+  it('restores the newest non-terminal run for either layer definition', () => {
+    expect(restoredLayerRun([run()])).toMatchObject({
+      id: 'agent_run_1',
+      kind: 'see_through',
+      status: 'waiting_approval'
+    })
+    expect(
+      restoredLayerRun([
+        run({ id: 'agent_run_psd', definitionId: 'live2d.layers.import_psd', status: 'running' })
+      ])
+    ).toMatchObject({ kind: 'psd_import' })
+  })
+
+  it('restores the latest failure but ignores completed runs and foreign definitions', () => {
+    expect(restoredLayerRun([run({ status: 'completed', finishedAt: '2026-11-29T03:05:00.000Z' })])).toBe(
+      null
+    )
+    expect(
+      restoredLayerRun([run({ status: 'failed', errorCode: 'LIVE2D_DECOMPOSE_UNAVAILABLE' })])
+    ).toMatchObject({ status: 'failed' })
+    expect(restoredLayerRun([run({ definitionId: 'live2d.layers.optimize' })])).toBeNull()
   })
 })
 

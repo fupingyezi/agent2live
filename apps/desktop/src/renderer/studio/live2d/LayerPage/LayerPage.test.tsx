@@ -6,12 +6,20 @@ import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
-import type { Live2DDocumentDto, Live2DEditRunDto } from '../api/types'
+import type {
+  Live2DDocumentDto,
+  Live2DEditRunDto,
+  Live2DLayerRunDto,
+  Live2DProjectVersionDto
+} from '../api/types'
 
 const queryApi = vi.hoisted(() => ({
   listLive2DDocuments: vi.fn(),
   getLive2DDocument: vi.fn(),
-  listLayerCandidates: vi.fn()
+  listLayerCandidates: vi.fn(),
+  listLayerRuns: vi.fn(),
+  getSeeThroughModes: vi.fn(),
+  getLive2DVersion: vi.fn()
 }))
 
 vi.mock('../api/queries', () => queryApi)
@@ -19,6 +27,7 @@ vi.mock('../api/queries', () => queryApi)
 const mutationApi = vi.hoisted(() => ({
   acceptEditRun: vi.fn(),
   rejectEditRun: vi.fn(),
+  setLive2DStage: vi.fn(),
   startLayerPsdImport: vi.fn(),
   startSeeThroughRun: vi.fn()
 }))
@@ -162,6 +171,37 @@ let layersContentHash: string
 
 let candidates: Live2DEditRunDto[]
 
+let layerRuns: Live2DLayerRunDto[]
+
+let availableModes: Array<'private_worker' | 'hf_space'>
+
+function versionOf(): Live2DProjectVersionDto {
+  return {
+    id: 'l2dv_1',
+    live2dProjectId: 'l2d_1',
+    parentVersionId: null,
+    sourceArtVersionId: 'artv_1',
+    sourceArtVersionNumber: 2,
+    versionNumber: 1,
+    stage: 'layers',
+    createdAt: '2026-11-29T01:00:00.000Z',
+    updatedAt: '2026-11-29T01:00:00.000Z',
+    rowVersion: 3
+  }
+}
+
+function layerRun(overrides: Partial<Live2DLayerRunDto> = {}): Live2DLayerRunDto {
+  return {
+    id: 'agent_run_failed',
+    definitionId: 'live2d.layers.decompose',
+    status: 'failed',
+    createdAt: '2026-11-29T03:00:00.000Z',
+    finishedAt: '2026-11-29T03:01:00.000Z',
+    errorCode: 'LIVE2D_DECOMPOSE_UNAVAILABLE',
+    ...overrides
+  }
+}
+
 function preparationDocument(): Live2DDocumentDto {
   return documentOf('doc_prep', 'preparation', preparationState, 'hash_prep', 2)
 }
@@ -175,6 +215,8 @@ function resetFixtures(): void {
   layersState = layerState()
   layersContentHash = 'hash_layers_1'
   candidates = []
+  layerRuns = []
+  availableModes = ['private_worker', 'hf_space']
 }
 
 beforeEach(() => {
@@ -188,9 +230,13 @@ beforeEach(() => {
       documentId === 'doc_prep' ? preparationDocument() : layersDocument()
     )
   queryApi.listLayerCandidates.mockReset().mockImplementation(async () => candidates)
+  queryApi.listLayerRuns.mockReset().mockImplementation(async () => layerRuns)
+  queryApi.getSeeThroughModes.mockReset().mockImplementation(async () => ({ modes: availableModes }))
+  queryApi.getLive2DVersion.mockReset().mockImplementation(async () => versionOf())
   studioApi.listProviders.mockReset().mockResolvedValue([])
   mutationApi.acceptEditRun.mockReset().mockImplementation(async () => layersDocument())
   mutationApi.rejectEditRun.mockReset().mockImplementation(async () => candidate())
+  mutationApi.setLive2DStage.mockReset().mockImplementation(async () => versionOf())
   mutationApi.startLayerPsdImport.mockReset()
   mutationApi.startSeeThroughRun.mockReset()
 })
@@ -333,10 +379,46 @@ describe('LayerPage', () => {
       expect(mutationApi.acceptEditRun).toHaveBeenCalledWith('doc_layers', 'edit_run_1', 4)
     })
     await waitFor(() => {
+      expect(mutationApi.setLive2DStage).toHaveBeenCalledWith('l2dv_1', 'psd', 3)
+    })
+    await waitFor(() => {
       const location = screen.getByTestId('location-display').textContent ?? ''
       expect(location).toContain('project=l2d_1')
       expect(location).toContain('version=l2dv_1')
       expect(location).toContain('stage=psd')
     })
+  })
+
+  it('selects the newest candidate when none is explicitly chosen', async () => {
+    candidates = [
+      candidate({ id: 'edit_run_new', intent: '最新的候选', createdAt: '2026-11-29T04:00:00.000Z' }),
+      candidate({ id: 'edit_run_old', intent: '较早的候选', createdAt: '2026-11-29T03:00:00.000Z' })
+    ]
+    renderPage()
+    await waitForLayerPage()
+
+    expect(await screen.findByText('最新的候选')).toBeInTheDocument()
+    expect(screen.queryByText('较早的候选')).not.toBeInTheDocument()
+  })
+
+  it('restores a failed layer run after reload so the failure stays reachable', async () => {
+    layerRuns = [layerRun()]
+    renderPage()
+    await waitForLayerPage()
+
+    expect(screen.getByTestId('layer-page')).toHaveAttribute('data-state', 'failed')
+    expect(await screen.findByTestId('agent-run-panel-agent_run_failed')).toBeInTheDocument()
+  })
+
+  it('offers only the See-through modes configured by the deployment', async () => {
+    const user = userEvent.setup()
+    availableModes = ['hf_space']
+    renderPage()
+    await waitForLayerPage()
+
+    await user.click(screen.getByRole('button', { name: '运行 See-through 分解' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).queryByRole('option', { name: '私有 Worker' })).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
   })
 })

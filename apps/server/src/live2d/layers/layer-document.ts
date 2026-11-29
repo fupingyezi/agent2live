@@ -8,7 +8,8 @@ import {
   type PsdAssetDto
 } from '@agent2live/contracts'
 import { AppError } from '../../errors'
-import { guessLayerRoles, type PsdBounds } from './psd-parser'
+import type { PsdBounds } from './psd-parser'
+import { guessLayerRoles } from './psd-limits'
 
 /** 候选构造只消费解析事实与已落库的预览资产引用，不在此处重新解码 PSD。 */
 export interface LayerCandidatePsdLayer {

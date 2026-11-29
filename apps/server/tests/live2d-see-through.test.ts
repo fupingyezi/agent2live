@@ -14,16 +14,24 @@ import {
 import {
   LIVE2D_LAYERS_DECOMPOSE_ID,
   LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
-  LIVE2D_LAYERS_DEFINITION_VERSION
+  LIVE2D_LAYERS_DEFINITION_VERSION,
+  LIVE2D_LAYERS_IMPORT_PSD_ID,
+  LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA
 } from '../src/agent/definitions/live2d-layers'
 import { AppError } from '../src/errors'
 import { createLayerDocumentCandidate, layerCandidatePsdFromAsset } from '../src/live2d/layers/layer-document'
 import { parsePsdBytes } from '../src/live2d/layers/psd-parser'
+import { readLimitedResponseBytes } from '../src/live2d/layers/see-through-download'
+import { sameOrigin } from '../src/live2d/layers/see-through-hf'
 import {
   createSeeThroughProvider,
+  normalizeHfSpaceUrl,
+  seeThroughProviderConfigFromEnv,
   type SeeThroughProvider,
+  type SeeThroughProviderConfig,
   type SeeThroughRemoteProviderMode
 } from '../src/live2d/layers/see-through-provider'
+import type { SeeThroughFinalizeTiming } from '../src/live2d/layers/see-through-service'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { png } from './helpers/files'
@@ -99,8 +107,12 @@ interface WorkerLog {
   downloads: number
 }
 
-/** v1 worker：上传按内容寻址，任务先排队一次再成功，结果字节带 checksum 头。 */
-function startWorkerServer(psd: Buffer): Promise<FakeServer & { log: WorkerLog }> {
+interface WorkerScript {
+  omitChecksum?: boolean
+}
+
+/** v1 worker：上传按内容寻址，任务先排队一次再成功，结果字节默认带 checksum 头。 */
+function startWorkerServer(psd: Buffer, script: WorkerScript = {}): Promise<FakeServer & { log: WorkerLog }> {
   const log: WorkerLog = { health: 0, uploads: [], jobs: [], downloads: 0 }
   const psdSha = sha256Hex(psd)
   let requestId = ''
@@ -171,7 +183,7 @@ function startWorkerServer(psd: Buffer): Promise<FakeServer & { log: WorkerLog }
       log.downloads += 1
       response.writeHead(200, {
         'content-type': 'application/octet-stream',
-        'x-content-sha256': psdSha
+        ...(script.omitChecksum === true ? {} : { 'x-content-sha256': psdSha })
       })
       response.end(psd)
       return
@@ -257,7 +269,10 @@ async function waitFor<T>(read: () => T | null | Promise<T | null>, timeoutMs = 
 }
 
 interface TestSeeThroughOptions {
-  factory: (mode: SeeThroughRemoteProviderMode) => SeeThroughProvider | Promise<SeeThroughProvider>
+  factory?: (mode: SeeThroughRemoteProviderMode) => SeeThroughProvider | Promise<SeeThroughProvider>
+  config?: SeeThroughProviderConfig
+  modes?: SeeThroughRemoteProviderMode[]
+  timing?: SeeThroughFinalizeTiming
 }
 
 async function fixture(seeThrough?: TestSeeThroughOptions): Promise<{ ctx: TestApp; seed: Live2DM0Seed }> {
@@ -381,6 +396,82 @@ function insertDecomposeRun(ctx: TestApp, input: InsertRunInput): string {
   return runId
 }
 
+interface ProposalDefinition {
+  definitionId: string
+  definitionVersion: string
+  proposalSchema: string
+}
+
+function insertCompletedProposalRun(
+  ctx: TestApp,
+  documentId: string,
+  definition: ProposalDefinition,
+  baseHash: string,
+  payload: Record<string, unknown>
+): string {
+  const runId = newId('agentRun')
+  const sessionId = newId('agentSession')
+  const now = ctx.clock.now()
+  ctx.db.prepare('insert into agent_sessions (id, created_at) values (?, ?)').run(sessionId, now)
+  ctx.db
+    .prepare(
+      `insert into agent_runs
+       (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
+        status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
+        output_json, error_code, created_at, finished_at)
+       values (?, ?, null, ?, ?, 'live2dDocument', ?, 'completed', ?, ?, null, null, ?, ?, null, ?, ?)`
+    )
+    .run(
+      runId,
+      sessionId,
+      definition.definitionId,
+      definition.definitionVersion,
+      documentId,
+      hashCanonical({ run: runId }),
+      JSON.stringify({ input: { documentId }, baseHashes: { live2dDocument: baseHash }, snapshotRef: null }),
+      `idem-${runId}`,
+      JSON.stringify({
+        kind: 'proposal',
+        proposalSchema: definition.proposalSchema,
+        proposalHash: hashCanonical(payload),
+        payload
+      }),
+      now,
+      now
+    )
+  return runId
+}
+
+async function recordProposalCandidate(
+  ctx: TestApp,
+  documentId: string,
+  definition: ProposalDefinition,
+  candidateState: Record<string, unknown>
+): Promise<string> {
+  const document = ctx.services.live2dDocuments.get(documentId)
+  const payload = { candidate: candidateState }
+  const runId = insertCompletedProposalRun(ctx, documentId, definition, document.contentHash, payload)
+  await ctx.services.live2dEditRuns.recordCandidate({
+    agentRunId: runId,
+    documentId,
+    definitionId: definition.definitionId,
+    definitionVersion: definition.definitionVersion,
+    baseRowVersion: document.rowVersion,
+    baseContentHash: document.contentHash,
+    intent: '测试候选',
+    operationSource: definition.definitionId === LIVE2D_LAYERS_IMPORT_PSD_ID ? 'manual' : 'ai',
+    proposalSchema: definition.proposalSchema,
+    proposalHash: hashCanonical(payload),
+    context: {},
+    candidateState,
+    beforeAssetIds: [],
+    afterAssetIds: [],
+    evidence: {},
+    ids: IDS
+  })
+  return runId
+}
+
 function decompositionPayload(psd: PsdAssetDto): Record<string, unknown> {
   return {
     schemaVersion: 'live2d-layer-decomposition/1',
@@ -396,6 +487,127 @@ function decompositionPayload(psd: PsdAssetDto): Record<string, unknown> {
     })
   }
 }
+
+describe('hugging face space endpoint resolution', () => {
+  it('defaults to the direct runtime host with the canonical space id', () => {
+    expect(seeThroughProviderConfigFromEnv({}).hf).toMatchObject({
+      spaceUrl: 'https://24yearsold-see-through-demo.hf.space',
+      spaceId: '24yearsold/see-through-demo',
+      revision: 'main'
+    })
+  })
+
+  it('normalizes the spaces web page and keeps direct or local hosts usable', () => {
+    expect(
+      seeThroughProviderConfigFromEnv({
+        AGENT2LIVE_SEE_THROUGH_HF_SPACE_URL: 'https://huggingface.co/spaces/acme/see-through/tree/main'
+      }).hf
+    ).toMatchObject({ spaceUrl: 'https://acme-see-through.hf.space', spaceId: 'acme/see-through' })
+
+    const direct = seeThroughProviderConfigFromEnv({
+      AGENT2LIVE_SEE_THROUGH_HF_SPACE_URL: 'http://127.0.0.1:7860/'
+    }).hf
+    expect(direct?.spaceUrl).toBe('http://127.0.0.1:7860')
+    expect(direct?.spaceId).toBeUndefined()
+
+    expect(
+      seeThroughProviderConfigFromEnv({
+        AGENT2LIVE_SEE_THROUGH_HF_SPACE_URL: 'http://127.0.0.1:7860',
+        AGENT2LIVE_SEE_THROUGH_HF_SPACE_ID: 'acme/local-space'
+      }).hf?.spaceId
+    ).toBe('acme/local-space')
+
+    expect(normalizeHfSpaceUrl('https://acme-demo.hf.space/gradio_api')).toEqual({
+      spaceUrl: 'https://acme-demo.hf.space/gradio_api',
+      spaceId: null
+    })
+  })
+
+  it('compares credential scope by origin instead of URL prefix', () => {
+    expect(sameOrigin('https://space.example/file.psd', 'https://space.example')).toBe(true)
+    expect(sameOrigin('https://space.example:8443/file.psd', 'https://space.example')).toBe(false)
+    expect(sameOrigin('https://space.example.evil/file.psd', 'https://space.example')).toBe(false)
+  })
+
+  it('rejects an oversized PSD download before reading the body', async () => {
+    const hf = await startHfServer({ stream: sseComplete('/tmp/layers.psd') })
+    try {
+      const provider = createSeeThroughProvider('hf_space', {
+        hf: {
+          spaceUrl: hf.url,
+          spaceId: HF_SPACE_ID,
+          revision: HF_REVISION,
+          timeoutMs: 2_000,
+          maxPsdBytes: 16
+        }
+      })
+      const failure = await rejectionOf(
+        provider.run(
+          {
+            imageBytes: Buffer.from([1, 2, 3]),
+            contentType: 'image/png',
+            originalName: 'layer-ready.png',
+            consentHash: CONSENT_HASH
+          },
+          new AbortController().signal
+        )
+      )
+      expect(failure).toMatchObject({
+        code: 'LIVE2D_DECOMPOSE_OUTPUT_INVALID',
+        details: { provider: 'hf_space', reason: 'psd_too_large' }
+      })
+    } finally {
+      await hf.close()
+    }
+  })
+})
+
+describe('bounded remote PSD streaming', () => {
+  function limitedError(reason: string): Error {
+    const error = new Error(reason) as Error & { code: string }
+    error.code = 'LIVE2D_DECOMPOSE_OUTPUT_INVALID'
+    return error
+  }
+
+  it('aborts a stream without content-length as soon as the cap is crossed', async () => {
+    let pulls = 0
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1
+        controller.enqueue(new Uint8Array(9))
+        if (pulls > 3) controller.close()
+      }
+    })
+    const response = new Response(stream)
+    await expect(
+      readLimitedResponseBytes(response, {
+        maxBytes: 8,
+        tooLarge: limitedError,
+        sizeMismatch: limitedError
+      })
+    ).rejects.toThrow('psd_too_large')
+    expect(pulls).toBe(1)
+  })
+
+  it('rejects a content-length above the cap before consuming the body', async () => {
+    const response = new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(4))
+          controller.close()
+        }
+      }),
+      { headers: { 'content-length': '4096' } }
+    )
+    await expect(
+      readLimitedResponseBytes(response, {
+        maxBytes: 1024,
+        tooLarge: limitedError,
+        sizeMismatch: limitedError
+      })
+    ).rejects.toThrow('psd_too_large')
+  })
+})
 
 describe('see-through worker runs', () => {
   it('decomposes the accepted layer-ready art into exactly one AI candidate', async () => {
@@ -433,6 +645,7 @@ describe('see-through worker runs', () => {
       expect(editRun.context.warnings).toEqual([])
       expect(editRun.evidence.providerVersion).toBe(WORKER_VERSION)
       expect(editRun.evidence.parametersHash).toBe(editRun.context.parametersHash)
+      expect(editRun.evidence.elapsedMs).toEqual(expect.any(Number))
 
       const candidate = live2dLayerDocumentStateSchema.parse(editRun.candidateState)
       expect(candidate.sourceKind).toBe('see_through')
@@ -463,6 +676,21 @@ describe('see-through worker runs', () => {
       expect(listed.statusCode).toBe(200)
       expect(listed.json<{ items: Array<{ id: string }> }>().items).toMatchObject([{ id: editRun.id }])
 
+      const runs = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/live2d-project-versions/${seed.live2dProjectVersionId}/layers/runs`,
+        headers: ctx.auth
+      })
+      expect(runs.statusCode).toBe(200)
+      expect(runs.json<{ items: Array<Record<string, unknown>> }>().items).toMatchObject([
+        {
+          id: started.agentRunId,
+          definitionId: LIVE2D_LAYERS_DECOMPOSE_ID,
+          status: 'completed',
+          errorCode: null
+        }
+      ])
+
       const accepted = ctx.services.live2dEditRuns.accept(
         seed.documentIds.layers,
         editRun.id,
@@ -476,6 +704,58 @@ describe('see-through worker runs', () => {
       })
     } finally {
       await ctx.close()
+      await worker.close()
+    }
+  })
+
+  it('fails closed when the worker download omits the checksum header', async () => {
+    const worker = await startWorkerServer(fixturePsdBytes(), { omitChecksum: true })
+    try {
+      const provider = createSeeThroughProvider('private_worker', {
+        worker: { baseUrl: worker.url, pollIntervalMs: 5 }
+      })
+      const failure = await rejectionOf(
+        provider.run(
+          {
+            imageBytes: Buffer.from([1, 2, 3]),
+            contentType: 'image/png',
+            originalName: 'layer-ready.png',
+            consentHash: null
+          },
+          new AbortController().signal
+        )
+      )
+      expect(failure).toMatchObject({
+        code: 'LIVE2D_DECOMPOSE_OUTPUT_INVALID',
+        details: { provider: 'private_worker', reason: 'psd_checksum_missing' }
+      })
+    } finally {
+      await worker.close()
+    }
+  })
+
+  it('rejects an oversized worker PSD download', async () => {
+    const worker = await startWorkerServer(fixturePsdBytes())
+    try {
+      const provider = createSeeThroughProvider('private_worker', {
+        worker: { baseUrl: worker.url, pollIntervalMs: 5, maxPsdBytes: 16 }
+      })
+      const failure = await rejectionOf(
+        provider.run(
+          {
+            imageBytes: Buffer.from([1, 2, 3]),
+            contentType: 'image/png',
+            originalName: 'layer-ready.png',
+            consentHash: null
+          },
+          new AbortController().signal
+        )
+      )
+      expect(failure).toMatchObject({
+        code: 'LIVE2D_DECOMPOSE_OUTPUT_INVALID',
+        details: { provider: 'private_worker', reason: 'psd_too_large' }
+      })
+    } finally {
       await worker.close()
     }
   })
@@ -499,6 +779,15 @@ describe('see-through worker runs', () => {
       await new Promise((resolve) => setTimeout(resolve, 100))
       expect(ctx.services.live2dEditRuns.listForDocument(seed.documentIds.layers)).toEqual([])
       expect(ctx.services.live2dDocuments.get(seed.documentIds.layers).state).toEqual({})
+
+      const discovered = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/live2d-project-versions/${seed.live2dProjectVersionId}/layers/runs`,
+        headers: ctx.auth
+      })
+      expect(discovered.json<{ items: Array<Record<string, unknown>> }>().items).toMatchObject([
+        { id: started.agentRunId, status: 'failed', errorCode: 'LIVE2D_DECOMPOSE_OUTPUT_INVALID' }
+      ])
     } finally {
       await ctx.close()
       await worker.close()
@@ -597,6 +886,8 @@ describe('see-through hugging face provider', () => {
       expect(editRun.context.providerVersion).toBe(`${HF_SPACE_ID}@${HF_REVISION}`)
       expect(editRun.context.providerMode).toBe('hf_space')
       expect(editRun.context.consentHash).toBe(CONSENT_HASH)
+      expect(editRun.evidence.providerRevision).toBe(HF_REVISION)
+      expect(editRun.evidence.elapsedMs).toEqual(expect.any(Number))
       expect(hf.log.info).toBe(1)
       expect(hf.log.uploads).toBe(1)
       expect(hf.log.queueCalls).toBe(1)
@@ -787,7 +1078,7 @@ describe('see-through service guards', () => {
       const failure = await rejectionOf(
         ctx.services.live2dSeeThrough.start(
           seed.live2dProjectVersionId,
-          { providerMode: 'private_worker' },
+          { providerMode: 'hf_space', consentHash: CONSENT_HASH },
           'no-art',
           IDS
         )
@@ -813,6 +1104,190 @@ describe('see-through service guards', () => {
         code: 'LIVE2D_DECOMPOSE_CONSENT_REQUIRED',
         details: { projectVersionId: seed.live2dProjectVersionId }
       })
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('see-through provider availability', () => {
+  it('rejects unconfigured remote modes before creating a run', async () => {
+    const { ctx, seed } = await fixture({ config: {} })
+    try {
+      await acceptLayerReadyArt(ctx, seed)
+      const workerFailure = await rejectionOf(
+        ctx.services.live2dSeeThrough.start(
+          seed.live2dProjectVersionId,
+          { providerMode: 'private_worker' },
+          'unconfigured-worker',
+          IDS
+        )
+      )
+      expect(workerFailure).toMatchObject({
+        code: 'LIVE2D_DECOMPOSE_UNAVAILABLE',
+        details: { provider: 'private_worker', reason: 'not_configured' }
+      })
+      const hfFailure = await rejectionOf(
+        ctx.services.live2dSeeThrough.start(
+          seed.live2dProjectVersionId,
+          { providerMode: 'hf_space', consentHash: CONSENT_HASH },
+          'unconfigured-hf',
+          IDS
+        )
+      )
+      expect(hfFailure).toMatchObject({
+        code: 'LIVE2D_DECOMPOSE_UNAVAILABLE',
+        details: { provider: 'hf_space', reason: 'not_configured' }
+      })
+      const count = ctx.db
+        .prepare('select count(*) as count from agent_runs where definition_id = ?')
+        .get(LIVE2D_LAYERS_DECOMPOSE_ID) as { count: number }
+      expect(count.count).toBe(0)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('preserves a provider configuration AppError as the run failure code', async () => {
+    const { ctx, seed } = await fixture({ config: {}, modes: ['private_worker'] })
+    try {
+      await acceptLayerReadyArt(ctx, seed)
+      const started = await startRun(ctx, seed, { providerMode: 'private_worker' })
+      await approveRun(ctx, started.agentRunId)
+      const run = await terminalRun(ctx, started.agentRunId)
+      expect(run.status).toBe('failed')
+      expect(run.errorCode).toBe('LIVE2D_DECOMPOSE_UNAVAILABLE')
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('reports the configured modes over HTTP without exposing addresses', async () => {
+    const { ctx, seed } = await fixture({ config: {} })
+    try {
+      const response = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/live2d-project-versions/${seed.live2dProjectVersionId}/layers/see-through-modes`,
+        headers: ctx.auth
+      })
+      expect(response.statusCode).toBe(200)
+      expect(response.json<{ modes: string[] }>()).toEqual({ modes: [] })
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('see-through finalizer deadline', () => {
+  it('records a late approval that arrives after the wall clock grace', async () => {
+    const psd = fixturePsdBytes()
+    let releaseRun: () => void = () => undefined
+    const released = new Promise<void>((resolve) => {
+      releaseRun = resolve
+    })
+    let markStarted: () => void = () => undefined
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    const fakeClock = { value: 1_700_000_000_000 }
+    const timing: SeeThroughFinalizeTiming = {
+      now: () => fakeClock.value,
+      delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    }
+    const { ctx, seed } = await fixture({
+      factory: () => ({
+        async run() {
+          markStarted()
+          await released
+          return { psdBytes: psd, providerVersion: 'late-worker', elapsedMs: 1, warnings: [] }
+        }
+      }),
+      timing
+    })
+    try {
+      await acceptLayerReadyArt(ctx, seed)
+      const startedRun = await startRun(ctx, seed, { providerMode: 'private_worker' })
+      await approveRun(ctx, startedRun.agentRunId)
+      await started
+      // 旧截止时间只含 maxWallTime + grace；审批等待耗尽后仍要在终态到来时收尾。
+      fakeClock.value += 900_000 + 30_000 + 1
+      releaseRun()
+      const editRun = await waitFor(
+        () => ctx.services.live2dEditRuns.listForDocument(seed.documentIds.layers)[0] ?? null
+      )
+      expect(editRun.agentRunId).toBe(startedRun.agentRunId)
+    } finally {
+      releaseRun()
+      await ctx.close()
+    }
+  })
+})
+
+describe('layer candidate scoping', () => {
+  const IMPORT_DEFINITION: ProposalDefinition = {
+    definitionId: LIVE2D_LAYERS_IMPORT_PSD_ID,
+    definitionVersion: LIVE2D_LAYERS_DEFINITION_VERSION,
+    proposalSchema: LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA
+  }
+  const DECOMPOSE_DEFINITION: ProposalDefinition = {
+    definitionId: LIVE2D_LAYERS_DECOMPOSE_ID,
+    definitionVersion: LIVE2D_LAYERS_DEFINITION_VERSION,
+    proposalSchema: LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA
+  }
+  const OPTIMIZE_DEFINITION: ProposalDefinition = {
+    definitionId: 'live2d.layers.optimize',
+    definitionVersion: '1.0.0',
+    proposalSchema: 'live2d-layer-agent-proposal/1'
+  }
+
+  it('keeps import and decompose candidates separate from layer agent candidates', async () => {
+    const { ctx, seed } = await fixture(undefined)
+    try {
+      const importRunId = await recordProposalCandidate(ctx, seed.documentIds.layers, IMPORT_DEFINITION, {
+        value: 1
+      })
+      ctx.clock.advance(1_000)
+      const decomposeRunId = await recordProposalCandidate(
+        ctx,
+        seed.documentIds.layers,
+        DECOMPOSE_DEFINITION,
+        { value: 2 }
+      )
+      ctx.clock.advance(1_000)
+      const optimizeRunId = await recordProposalCandidate(ctx, seed.documentIds.layers, OPTIMIZE_DEFINITION, {
+        value: 3
+      })
+
+      const unfiltered = ctx.services.live2dEditRuns.listForDocument(seed.documentIds.layers)
+      expect(unfiltered.map((run) => run.agentRunId)).toEqual([optimizeRunId, decomposeRunId, importRunId])
+
+      const candidates = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/live2d-project-versions/${seed.live2dProjectVersionId}/layers/candidates`,
+        headers: ctx.auth
+      })
+      expect(
+        candidates.json<{ items: Array<{ agentRunId: string }> }>().items.map((item) => item.agentRunId)
+      ).toEqual([decomposeRunId, importRunId])
+
+      const agentCandidates = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/live2d-documents/${seed.documentIds.layers}/layer-agent-runs`,
+        headers: ctx.auth
+      })
+      expect(
+        agentCandidates.json<{ items: Array<{ agentRunId: string }> }>().items.map((item) => item.agentRunId)
+      ).toEqual([optimizeRunId])
+
+      const runs = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/live2d-project-versions/${seed.live2dProjectVersionId}/layers/runs`,
+        headers: ctx.auth
+      })
+      expect(runs.json<{ items: Array<{ id: string }> }>().items.map((item) => item.id)).toEqual([
+        decomposeRunId,
+        importRunId
+      ])
     } finally {
       await ctx.close()
     }

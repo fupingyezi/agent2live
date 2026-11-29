@@ -1,11 +1,13 @@
 import { z } from 'zod'
 import { AppError } from '../../errors'
-import type {
-  SeeThroughFetch,
-  SeeThroughProvider,
-  SeeThroughProviderInput,
-  SeeThroughProviderResult,
-  SeeThroughTiming
+import { readLimitedResponseBytes } from './see-through-download'
+import {
+  normalizeHfSpaceUrl,
+  type SeeThroughFetch,
+  type SeeThroughProvider,
+  type SeeThroughProviderInput,
+  type SeeThroughProviderResult,
+  type SeeThroughTiming
 } from './see-through-provider'
 
 const DEFAULT_TIMEOUT_MS = 600_000
@@ -37,6 +39,8 @@ export interface SeeThroughHfConfig {
   revision?: string
   token?: string
   timeoutMs?: number
+  /** 下载 PSD 的硬上限；默认与 worker 契约一致。 */
+  maxPsdBytes?: number
   fetch?: SeeThroughFetch
   timing?: SeeThroughTiming
 }
@@ -103,10 +107,22 @@ function gradioApiBase(spaceUrl: string): string {
   return trimmed.endsWith('/gradio_api') ? trimmed : `${trimmed}/gradio_api`
 }
 
-function spaceIdOf(spaceUrl: string): string {
-  const url = new URL(spaceUrl)
-  const match = /^\/spaces\/([^/]+)\/([^/]+)/.exec(url.pathname)
-  return match === null ? url.host : `${match[1]}/${match[2]}`
+/** 凭据只发往同一 origin；字符串前缀比较会把扩写域名当作 Space 自身。 */
+export function sameOrigin(url: string, origin: string): boolean {
+  try {
+    return new URL(url).origin === origin
+  } catch {
+    return false
+  }
+}
+
+function canonicalSpaceIdOf(spaceUrl: string, configured: string | undefined): string {
+  if (configured !== undefined && configured.length > 0) return configured
+  try {
+    return new URL(spaceUrl).host
+  } catch {
+    return spaceUrl
+  }
 }
 
 function parameterNameOf(parameter: Record<string, unknown>): string | null {
@@ -167,12 +183,14 @@ function fileReferenceOf(value: unknown): HfFileReference | null {
  * 配额、schema 漂移与超时都直接失败；不自动重排队，也不把图层 gallery 当作语义事实源。
  */
 export function createHfSeeThroughProvider(config: SeeThroughHfConfig): SeeThroughProvider {
-  const apiBase = gradioApiBase(config.spaceUrl)
+  const target = normalizeHfSpaceUrl(config.spaceUrl)
+  const apiBase = gradioApiBase(target.spaceUrl)
   const spaceOrigin = new URL(apiBase).origin
-  const spaceId = config.spaceId ?? spaceIdOf(config.spaceUrl)
+  const spaceId = canonicalSpaceIdOf(target.spaceUrl, config.spaceId ?? target.spaceId ?? undefined)
   const revision = config.revision ?? DEFAULT_REVISION
   const providerVersion = `${spaceId}@${revision}`
   const fetchImpl: SeeThroughFetch = config.fetch ?? ((input, init) => fetch(input, init))
+  const timing = config.timing ?? defaultTiming()
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const authHeaders: Record<string, string> =
     config.token === undefined ? {} : { authorization: `Bearer ${config.token}` }
@@ -182,6 +200,7 @@ export function createHfSeeThroughProvider(config: SeeThroughHfConfig): SeeThrou
       if (input.consentHash === null || !CONSENT_HASH_PATTERN.test(input.consentHash)) {
         throw new AppError('LIVE2D_DECOMPOSE_CONSENT_REQUIRED', {})
       }
+      const startedAt = timing.now()
       const controller = new AbortController()
       let timedOut = false
       const timer = setTimeout(() => {
@@ -192,7 +211,7 @@ export function createHfSeeThroughProvider(config: SeeThroughHfConfig): SeeThrou
       const request = async (pathOrUrl: string, init: RequestInit = {}): Promise<Response> => {
         const url = /^https?:\/\//.test(pathOrUrl) ? pathOrUrl : `${apiBase}${pathOrUrl}`
         // 只有 Space 自身的请求携带凭据；结果文件若指向别的站点，token 不外发。
-        const credentials = url.startsWith(spaceOrigin) ? authHeaders : {}
+        const credentials = sameOrigin(url, spaceOrigin) ? authHeaders : {}
         try {
           return await fetchImpl(url, {
             ...init,
@@ -290,7 +309,11 @@ export function createHfSeeThroughProvider(config: SeeThroughHfConfig): SeeThrou
 
         const download = await request(target, {})
         if (!download.ok) throw unavailable(`download_http_${download.status}`)
-        const bytes = Buffer.from(await download.arrayBuffer())
+        const bytes = await readLimitedResponseBytes(download, {
+          ...(config.maxPsdBytes === undefined ? {} : { maxBytes: config.maxPsdBytes }),
+          tooLarge: outputInvalid,
+          sizeMismatch: outputInvalid
+        })
         if (bytes.length === 0) throw outputInvalid('empty_psd')
         if (bytes.subarray(0, 4).toString('ascii') !== PSD_SIGNATURE) {
           throw outputInvalid('psd_signature_missing')
@@ -298,7 +321,13 @@ export function createHfSeeThroughProvider(config: SeeThroughHfConfig): SeeThrou
         const gallery = data[1]
         const warnings =
           Array.isArray(gallery) && gallery.length === 0 ? ['provider returned an empty layer gallery'] : []
-        return { psdBytes: bytes, providerVersion, warnings }
+        return {
+          psdBytes: bytes,
+          providerVersion,
+          providerRevision: revision,
+          elapsedMs: Math.max(0, Math.round(timing.now() - startedAt)),
+          warnings
+        }
       } catch (error) {
         if (error instanceof AppError) throw error
         if (timedOut) throw unavailable('timeout')

@@ -40,7 +40,8 @@ interface RegistrationFixture {
 
 async function fixture(): Promise<RegistrationFixture> {
   const ctx = await createTestApp({
-    psdParse: async ({ bytes, limits }) => parsePsdBytes({ bytes, limits })
+    psdParse: async ({ bytes, limits }) => parsePsdBytes({ bytes, limits }),
+    seeThrough: { modes: ['private_worker', 'hf_space'] }
   })
   const seed = await seedLive2DM0(ctx)
   const bytes = await png(320, 480, { r: 30, g: 60, b: 90 })

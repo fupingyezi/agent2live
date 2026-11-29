@@ -71,6 +71,16 @@ const EDIT_RUN_COLUMNS = `id, agent_run_id, document_id, base_row_version, base_
   operation_source, proposal_schema, proposal_hash, context_json, candidate_state_json,
   before_asset_ids_json, after_asset_ids_json, evidence_json, status, created_at, finished_at`
 
+const JOINED_EDIT_RUN_COLUMNS = `e.id, e.agent_run_id, e.document_id, e.base_row_version,
+  e.base_content_hash, e.intent, e.operation_source, e.proposal_schema, e.proposal_hash,
+  e.context_json, e.candidate_state_json, e.before_asset_ids_json, e.after_asset_ids_json,
+  e.evidence_json, e.status, e.created_at, e.finished_at`
+
+export interface Live2DEditRunListFilter {
+  proposalSchemas?: string[]
+  definitionIds?: string[]
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -289,17 +299,31 @@ export class Live2DEditRunService {
     return row === undefined ? null : toEditRunDto(row)
   }
 
-  /** 文档维度的候选列表按创建时间倒序；同一游标内再按 id 倒序保持稳定分页顺序。 */
-  listForDocument(documentId: string): Live2DEditRunDto[] {
+  /**
+   * 文档维度的候选列表按创建时间倒序；同一游标内再按 id 倒序保持稳定分页顺序。
+   * 定义 id 只存在于共享运行行，筛选时按 agent_run_id 联结而不是复制到候选表。
+   */
+  listForDocument(documentId: string, filter: Live2DEditRunListFilter = {}): Live2DEditRunDto[] {
     this.deps.documents.get(documentId)
+    const conditions = ['e.document_id = ?']
+    const params: string[] = [documentId]
+    if ((filter.proposalSchemas?.length ?? 0) > 0) {
+      conditions.push(`e.proposal_schema in (${filter.proposalSchemas!.map(() => '?').join(', ')})`)
+      params.push(...filter.proposalSchemas!)
+    }
+    if ((filter.definitionIds?.length ?? 0) > 0) {
+      conditions.push(`r.definition_id in (${filter.definitionIds!.map(() => '?').join(', ')})`)
+      params.push(...filter.definitionIds!)
+    }
     const rows = this.deps.db
       .prepare(
-        `select ${EDIT_RUN_COLUMNS}
-         from live2d_edit_runs
-         where document_id = ?
-         order by created_at desc, id desc`
+        `select ${JOINED_EDIT_RUN_COLUMNS}
+         from live2d_edit_runs e
+         join agent_runs r on r.id = e.agent_run_id
+         where ${conditions.join(' and ')}
+         order by e.created_at desc, e.id desc`
       )
-      .all(documentId) as EditRunRow[]
+      .all(...params) as EditRunRow[]
     return rows.map((row) => toEditRunDto(row))
   }
 

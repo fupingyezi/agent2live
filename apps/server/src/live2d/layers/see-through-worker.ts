@@ -8,6 +8,7 @@ import {
   uploadResponseSchema
 } from '@agent2live/contracts'
 import { AppError } from '../../errors'
+import { readLimitedResponseBytes } from './see-through-download'
 import type {
   SeeThroughFetch,
   SeeThroughProvider,
@@ -28,6 +29,8 @@ export interface SeeThroughWorkerConfig {
   token?: string
   timeoutMs?: number
   pollIntervalMs?: number
+  /** 下载 PSD 的硬上限；默认与 worker 契约一致。 */
+  maxPsdBytes?: number
   fetch?: SeeThroughFetch
   timing?: SeeThroughTiming
 }
@@ -107,6 +110,7 @@ export function createWorkerSeeThroughProvider(config: SeeThroughWorkerConfig): 
 
   return {
     async run(input: SeeThroughProviderInput, signal: AbortSignal): Promise<SeeThroughProviderResult> {
+      const startedAt = timing.now()
       const controller = new AbortController()
       let timedOut = false
       const timer = setTimeout(() => {
@@ -175,10 +179,17 @@ export function createWorkerSeeThroughProvider(config: SeeThroughWorkerConfig): 
         const result = job.result
         const download = await request(result.psd.downloadPath)
         if (!download.ok) throw unavailable(`download_http_${download.status}`)
-        const bytes = Buffer.from(await download.arrayBuffer())
+        const bytes = await readLimitedResponseBytes(download, {
+          ...(config.maxPsdBytes === undefined ? {} : { maxBytes: config.maxPsdBytes }),
+          declaredBytes: result.psd.byteSize,
+          tooLarge: outputInvalid,
+          sizeMismatch: outputInvalid
+        })
         if (bytes.length !== result.psd.byteSize) throw outputInvalid('psd_size_mismatch')
         const checksum = sha256Hex(bytes)
-        const declared = download.headers.get('x-content-sha256') ?? checksum
+        // 没有声明 checksum 的下载无法证明与任务结果一致，按输出无效失败而不是信任实际字节。
+        const declared = download.headers.get('x-content-sha256')
+        if (declared === null || declared.length === 0) throw outputInvalid('psd_checksum_missing')
         if (checksum !== result.psd.sha256 || declared !== result.psd.sha256) {
           throw outputInvalid('psd_checksum_mismatch')
         }
@@ -188,7 +199,12 @@ export function createWorkerSeeThroughProvider(config: SeeThroughWorkerConfig): 
         const warnings = result.metrics.missingRequiredRoles.map(
           (role) => `provider reported missing required role: ${role}`
         )
-        return { psdBytes: bytes, providerVersion: health.workerVersion, warnings }
+        return {
+          psdBytes: bytes,
+          providerVersion: health.workerVersion,
+          elapsedMs: Math.max(0, Math.round(timing.now() - startedAt)),
+          warnings
+        }
       } catch (error) {
         if (error instanceof AppError) throw error
         if (timedOut) throw unavailable('timeout')

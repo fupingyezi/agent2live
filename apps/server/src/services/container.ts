@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import {
+  LIVE2D_DECOMPOSE_RUN_PROVIDER_MODES,
   LIVE2D_LAYER_DECOMPOSITION_SCHEMA,
   hashCanonical,
   live2dLayerDecompositionSchema,
@@ -71,11 +72,13 @@ import { LayerPreviewService } from '../live2d/layers/preview-service'
 import { PsdAssetService, type PsdParse } from '../live2d/layers/psd-assets'
 import {
   createSeeThroughProvider,
+  seeThroughConfiguredModes,
   seeThroughProviderConfigFromEnv,
   type SeeThroughProviderConfig,
-  type SeeThroughProviderFactory
+  type SeeThroughProviderFactory,
+  type SeeThroughRemoteProviderMode
 } from '../live2d/layers/see-through-provider'
-import { SeeThroughService } from '../live2d/layers/see-through-service'
+import { SeeThroughService, type SeeThroughFinalizeTiming } from '../live2d/layers/see-through-service'
 import { runScriptAudit, toScriptAuditToolResult } from '../live2d/preparation/audit-script'
 import { Live2DPreparationService } from '../live2d/preparation/audit-service'
 import { PreparationPlannerService } from '../live2d/preparation/planner'
@@ -92,6 +95,10 @@ export interface SeeThroughRuntimeOptions {
   /** 测试注入的提供方工厂；缺省按环境变量构造远程适配器。 */
   factory?: SeeThroughProviderFactory
   config?: SeeThroughProviderConfig
+  /** 可执行的远程模式；缺省从配置推导，注入工厂且无配置时视为全部可用。 */
+  modes?: SeeThroughRemoteProviderMode[]
+  /** 收尾轮询时钟；测试可注入假时钟。 */
+  timing?: SeeThroughFinalizeTiming
 }
 
 export interface ServiceDeps {
@@ -318,18 +325,23 @@ export function createServices(deps: ServiceDeps): Services {
   const seeThroughConfig = deps.seeThrough?.config ?? seeThroughProviderConfigFromEnv(process.env)
   const seeThroughProviderFactory: SeeThroughProviderFactory =
     deps.seeThrough?.factory ?? ((mode) => createSeeThroughProvider(mode, seeThroughConfig))
+  // 测试可注入只为某一种模式服务的工厂；没有显式配置时按工厂能力放行，生产始终按环境配置收窄。
+  const seeThroughModes =
+    deps.seeThrough?.modes ??
+    (deps.seeThrough?.factory !== undefined && deps.seeThrough.config === undefined
+      ? [...LIVE2D_DECOMPOSE_RUN_PROVIDER_MODES]
+      : seeThroughConfiguredModes(seeThroughConfig))
   // 分解回调只读取准备文档当前接受的分层用立绘；工具作用域已证明该资产与请求一致。
   const decomposeLayers: DecomposeCallback = async (input, context) => {
-    const preparation = live2dDocuments.get(input.preparationDocumentId)
-    const accepted = stringOf(preparation.state.layerReadyArtAssetId)
-    if (preparation.kind !== 'preparation' || accepted !== input.layerReadyArtAssetId) {
-      throw new Error('layer-ready art no longer matches the preparation document')
-    }
-    const { asset, bytes } = assets.openContent(input.layerReadyArtAssetId)
-    const provider = await seeThroughProviderFactory(input.providerMode)
-    let result
     try {
-      result = await provider.run(
+      const preparation = live2dDocuments.get(input.preparationDocumentId)
+      const accepted = stringOf(preparation.state.layerReadyArtAssetId)
+      if (preparation.kind !== 'preparation' || accepted !== input.layerReadyArtAssetId) {
+        throw new Error('layer-ready art no longer matches the preparation document')
+      }
+      const { asset, bytes } = assets.openContent(input.layerReadyArtAssetId)
+      const provider = await seeThroughProviderFactory(input.providerMode)
+      const result = await provider.run(
         {
           imageBytes: bytes,
           contentType: asset.mediaType,
@@ -338,46 +350,49 @@ export function createServices(deps: ServiceDeps): Services {
         },
         context.signal
       )
+      let psd
+      try {
+        psd = await live2dPsdAssets.ingest({
+          bytes: result.psdBytes,
+          originalName: 'see-through.psd'
+        })
+      } catch (error) {
+        // 提供方交付的字节必须先通过本地 PSD 解析，任何解析失败都归为输出无效而不是导入错误。
+        if (isPsdRejection(error)) {
+          throw new AgentRuntimeError('LIVE2D_DECOMPOSE_OUTPUT_INVALID', {
+            provider: input.providerMode,
+            reason: 'invalid_psd'
+          })
+        }
+        throw error
+      }
+      const parametersHash = hashCanonical({
+        documentId: input.documentId,
+        preparationDocumentId: input.preparationDocumentId,
+        layerReadyArtAssetId: input.layerReadyArtAssetId,
+        providerMode: input.providerMode,
+        providerVersion: result.providerVersion,
+        consentHash: input.consentHash ?? null
+      })
+      return live2dLayerDecompositionSchema.parse({
+        schemaVersion: LIVE2D_LAYER_DECOMPOSITION_SCHEMA,
+        psdAssetId: psd.id,
+        providerMode: input.providerMode,
+        providerVersion: result.providerVersion,
+        ...(result.providerRevision === undefined ? {} : { providerRevision: result.providerRevision }),
+        elapsedMs: result.elapsedMs,
+        parametersHash,
+        warnings: result.warnings,
+        candidate: createLayerDocumentCandidate({
+          parsedPsd: layerCandidatePsdFromAsset(psd),
+          sourceKind: 'see_through',
+          sourceAssetId: psd.id
+        })
+      })
     } catch (error) {
+      // 提供方配置、资产读取与入库失败都必须保留 AppError 的稳定码，否则运行只剩通用工具错误。
       throw asAgentRuntimeError(error)
     }
-    let psd
-    try {
-      psd = await live2dPsdAssets.ingest({
-        bytes: result.psdBytes,
-        originalName: 'see-through.psd'
-      })
-    } catch (error) {
-      // 提供方交付的字节必须先通过本地 PSD 解析，任何解析失败都归为输出无效而不是导入错误。
-      if (isPsdRejection(error)) {
-        throw new AgentRuntimeError('LIVE2D_DECOMPOSE_OUTPUT_INVALID', {
-          provider: input.providerMode,
-          reason: 'invalid_psd'
-        })
-      }
-      throw error
-    }
-    const parametersHash = hashCanonical({
-      documentId: input.documentId,
-      preparationDocumentId: input.preparationDocumentId,
-      layerReadyArtAssetId: input.layerReadyArtAssetId,
-      providerMode: input.providerMode,
-      providerVersion: result.providerVersion,
-      consentHash: input.consentHash ?? null
-    })
-    return live2dLayerDecompositionSchema.parse({
-      schemaVersion: LIVE2D_LAYER_DECOMPOSITION_SCHEMA,
-      psdAssetId: psd.id,
-      providerMode: input.providerMode,
-      providerVersion: result.providerVersion,
-      parametersHash,
-      warnings: result.warnings,
-      candidate: createLayerDocumentCandidate({
-        parsedPsd: layerCandidatePsdFromAsset(psd),
-        sourceKind: 'see_through',
-        sourceAssetId: psd.id
-      })
-    })
   }
   const live2dLayerTools = createLayerToolHandles({
     documents: live2dDocuments,
@@ -537,7 +552,9 @@ export function createServices(deps: ServiceDeps): Services {
     psdAssets: live2dPsdAssets,
     assets,
     agent: agent.harness,
-    providers: seeThroughProviderFactory
+    providers: seeThroughProviderFactory,
+    modes: seeThroughModes,
+    ...(deps.seeThrough?.timing === undefined ? {} : { timing: deps.seeThrough.timing })
   })
   void live2dSeeThrough.reconcile().catch((error: unknown) => {
     console.error('live2d see-through reconcile failed', error)

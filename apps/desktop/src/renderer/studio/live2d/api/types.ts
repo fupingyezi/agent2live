@@ -6,7 +6,8 @@ import type {
   Live2DEditOperationDto as ContractLive2DEditOperationDto,
   Live2DEditRunDto as ContractLive2DEditRunDto,
   Live2DProjectDto as ContractLive2DProjectDto,
-  Live2DProjectVersionDto as ContractLive2DProjectVersionDto
+  Live2DProjectVersionDto as ContractLive2DProjectVersionDto,
+  Live2DLayerRunSummary
 } from '@agent2live/contracts'
 import type { WithIsoTimestamps } from '@studio/api'
 
@@ -29,6 +30,8 @@ export type AgentRunDto = WithIsoTimestamps<ContractAgentRunDto>
 
 export type AgentApprovalDto = WithIsoTimestamps<ContractAgentApprovalDto>
 
+export type Live2DLayerRunDto = WithIsoTimestamps<Live2DLayerRunSummary>
+
 /** PSD 导入只登记内容寻址资产并创建共享运行；候选由运行收尾后进入候选列表。 */
 export interface StartLayerPsdImportResult {
   agentRunId: string
@@ -37,4 +40,9 @@ export interface StartLayerPsdImportResult {
 
 export interface StartSeeThroughRunResult {
   agentRunId: string
+}
+
+/** 部署环境实际配置的 See-through 模式；页面只显示可执行的选项。 */
+export interface SeeThroughModesResult {
+  modes: Array<'private_worker' | 'hf_space'>
 }

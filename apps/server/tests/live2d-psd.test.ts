@@ -88,7 +88,8 @@ describe('PSD parser', () => {
     const roles = new Map(parsed.layers.map((layer) => [layer.name, layer.roleGuesses]))
     expect(roles.get('body')).toContain('body')
     expect(roles.get('face')).toContain('face')
-    expect(roles.get('hair')).toContain('hair')
+    expect(roles.get('hair')).toContain('hair_front')
+    expect(roles.get('hair')).toContain('hair_back')
     expect(roles.get('eyes')).toContain('eyes')
     expect(roles.get('mouth')).toContain('mouth')
     expect(roles.get('note')).toEqual([])
@@ -412,6 +413,23 @@ describe('PsdAssetService', () => {
     const empty = await readAppError(psd.ingest({ bytes: Buffer.alloc(0), originalName: 'a.psd' }))
     expect(empty.code).toBe('LIVE2D_PSD_INVALID')
     expect(parses).toBe(0)
+  })
+
+  it('stores no blob when parsing fails', async () => {
+    const ctx = app!
+    const psd = service(ctx)
+    const broken = Buffer.concat([Buffer.from('8BPS', 'ascii'), Buffer.alloc(64, 1)])
+    const sha256 = createHash('sha256').update(broken).digest('hex')
+    const failure = await psd.ingest({ bytes: broken, originalName: 'broken.psd' }).then(
+      () => null,
+      (error: unknown) => error
+    )
+    expect(failure).toBeInstanceOf(PsdParseError)
+    expect((failure as PsdParseError).code).toBe('LIVE2D_PSD_PARSE_FAILED')
+    expect(ctx.services.blobs.listHashes()).not.toContain(sha256)
+    expect(
+      ctx.db.prepare('select count(*) as total from live2d_psd_assets where sha256 = ?').get(sha256)
+    ).toEqual({ total: 0 })
   })
 
   it('accepts uppercase .PSD names and uses the parsed layer facts for metadata', async () => {

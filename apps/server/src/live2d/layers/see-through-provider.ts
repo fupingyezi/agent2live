@@ -33,6 +33,9 @@ export interface SeeThroughProviderInput {
 export interface SeeThroughProviderResult {
   psdBytes: Buffer
   providerVersion: string
+  /** HF Space revision 等不可从版本串还原的部署标识；worker 可省略。 */
+  providerRevision?: string
+  elapsedMs: number
   warnings: string[]
 }
 
@@ -52,9 +55,46 @@ export type SeeThroughProviderFactory = (
 
 export const SEE_THROUGH_TIMEOUT_MS = 600_000
 
-const DEFAULT_HF_SPACE_URL = 'https://huggingface.co/spaces/24yearsold/see-through-demo'
+/** 已验证 Space 的运行时域是 {owner}-{repo}.hf.space；展示页不是 Gradio 入口。 */
+export const DEFAULT_HF_SPACE_ID = '24yearsold/see-through-demo'
+
+export const DEFAULT_HF_SPACE_URL = 'https://24yearsold-see-through-demo.hf.space'
 
 const DEFAULT_HF_REVISION = 'main'
+
+export interface HfSpaceTarget {
+  spaceUrl: string
+  spaceId: string | null
+}
+
+/**
+ * 展示页地址与运行时地址一一对应，接受任何一个配置值都归一化到可直接调用 Gradio 的域。
+ * 直接给出的 hf.space 或本地地址保持原样，canonical id 无法从域可靠反推时交给调用方覆盖。
+ */
+export function normalizeHfSpaceUrl(rawUrl: string): HfSpaceTarget {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '')
+  let url: URL
+  try {
+    url = new URL(trimmed)
+  } catch {
+    return { spaceUrl: trimmed, spaceId: null }
+  }
+  const match = /^\/spaces\/([^/]+)\/([^/]+)(?:\/.*)?$/.exec(url.pathname)
+  if (url.hostname === 'huggingface.co' && match !== null) {
+    const owner = match[1]!
+    const repo = match[2]!
+    return { spaceUrl: `https://${owner}-${repo}.hf.space`, spaceId: `${owner}/${repo}` }
+  }
+  return { spaceUrl: trimmed, spaceId: null }
+}
+
+/** 配置里实际可执行的远程模式；未配置的模式在运行创建前就会被拒绝。 */
+export function seeThroughConfiguredModes(config: SeeThroughProviderConfig): SeeThroughRemoteProviderMode[] {
+  const modes: SeeThroughRemoteProviderMode[] = []
+  if (config.worker !== undefined) modes.push('private_worker')
+  if (config.hf !== undefined) modes.push('hf_space')
+  return modes
+}
 
 function unavailable(mode: SeeThroughRemoteProviderMode, reason: string): AppError {
   return new AppError('LIVE2D_DECOMPOSE_UNAVAILABLE', {
@@ -82,15 +122,21 @@ export function createSeeThroughProvider(
 }
 
 /**
- * 部署地址由环境变量提供，仓库不预置 token；HF Space 默认指向已验证的公开 Space，
- * revision 缺省为 main，调用方仍必须显式携带上传授权。
+ * 部署地址由环境变量提供，仓库不预置 token；HF 默认指向已验证 Space 的直连运行时域，
+ * revision 缺省为 main，调用方仍必须显式携带上传授权。展示页地址会归一化到 hf.space，
+ * canonical Space id 可由 AGENT2LIVE_SEE_THROUGH_HF_SPACE_ID 覆盖。
  */
 export function seeThroughProviderConfigFromEnv(
   env: Record<string, string | undefined>
 ): SeeThroughProviderConfig {
   const workerUrl = env.AGENT2LIVE_SEE_THROUGH_WORKER_URL
   const workerToken = env.AGENT2LIVE_SEE_THROUGH_WORKER_TOKEN
-  const hfSpaceUrl = env.AGENT2LIVE_SEE_THROUGH_HF_SPACE_URL ?? DEFAULT_HF_SPACE_URL
+  const rawSpaceUrl = env.AGENT2LIVE_SEE_THROUGH_HF_SPACE_URL
+  const target =
+    rawSpaceUrl === undefined
+      ? { spaceUrl: DEFAULT_HF_SPACE_URL, spaceId: DEFAULT_HF_SPACE_ID }
+      : normalizeHfSpaceUrl(rawSpaceUrl)
+  const spaceId = env.AGENT2LIVE_SEE_THROUGH_HF_SPACE_ID ?? target.spaceId
   const hfRevision = env.AGENT2LIVE_SEE_THROUGH_HF_REVISION ?? DEFAULT_HF_REVISION
   const hfToken = env.AGENT2LIVE_SEE_THROUGH_HF_TOKEN
   return {
@@ -103,7 +149,8 @@ export function seeThroughProviderConfigFromEnv(
           }
         }),
     hf: {
-      spaceUrl: hfSpaceUrl,
+      spaceUrl: target.spaceUrl,
+      ...(spaceId === null ? {} : { spaceId }),
       revision: hfRevision,
       ...(hfToken === undefined ? {} : { token: hfToken })
     }

@@ -9,7 +9,7 @@ import {
   type Live2DLayerRole,
   type RequiredLive2DLayerRole
 } from '@agent2live/contracts'
-import type { Live2DDocumentDto, Live2DEditRunDto } from '../api/types'
+import type { Live2DDocumentDto, Live2DEditRunDto, Live2DLayerRunDto } from '../api/types'
 import { live2dHref } from '../view-state'
 
 /** 图层页只有这六种呈现状态；任一输入组合都必须落到其中一种。 */
@@ -165,6 +165,9 @@ export function candidateAcceptBlockReason(
   if (candidate.baseContentHash !== currentLayerDoc.contentHash) {
     return '候选基于旧的图层内容，请重新导入或运行分解。'
   }
+  if (candidate.baseRowVersion !== currentLayerDoc.rowVersion) {
+    return '候选基于旧的图层版本，请重新导入或运行分解。'
+  }
   const summary = layerSummary(candidate.candidateState)
   if (summary === null) return '候选内容无法读取。'
   if (summary.rolesMissing.length > 0) {
@@ -193,6 +196,33 @@ export function layerPageState({
   if (activeRun !== null && FAILED_RUN_STATUSES.has(activeRun.status)) return 'failed'
   if (candidates.some(candidateStateReady)) return 'preview_ready'
   return 'blocked'
+}
+
+export interface LayerRestoredRun {
+  id: string
+  kind: LayerRunKind
+  label: string
+  status: AgentRunStatus
+}
+
+const LAYER_RUN_KINDS: Record<string, { kind: LayerRunKind; label: string }> = {
+  'live2d.layers.import_psd': { kind: 'psd_import', label: 'PSD 导入' },
+  'live2d.layers.decompose': { kind: 'see_through', label: 'See-through 分解' }
+}
+
+/**
+ * 刷新后恢复的候选是最近的未终态运行，或最近一次失败/未知结果；
+ * 已完成的运行不再占用页面，候选本身已经进入候选列表。
+ */
+export function restoredLayerRun(runs: readonly Live2DLayerRunDto[]): LayerRestoredRun | null {
+  for (const run of runs) {
+    const mapping = LAYER_RUN_KINDS[run.definitionId]
+    if (mapping === undefined) continue
+    const resumable =
+      !isTerminalRunStatus(run.status) || run.status === 'failed' || run.status === 'unknown_outcome'
+    if (resumable) return { id: run.id, ...mapping, status: run.status }
+  }
+  return null
 }
 
 export interface LayerAcceptHrefInput {

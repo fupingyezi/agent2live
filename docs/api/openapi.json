@@ -18630,7 +18630,7 @@
           "Live2D"
         ],
         "summary": "列出图层文档候选",
-        "description": "返回该版本图层文档的全部编辑运行，按创建时间倒序。",
+        "description": "只返回导入 PSD 与 See-through 分解产生的候选，按创建时间倒序；图层助手候选由独立端点提供。",
         "parameters": [
           {
             "name": "id",
@@ -18650,6 +18650,274 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Live2DEditRunListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/live2d-project-versions/{id}/layers/see-through-modes": {
+      "get": {
+        "operationId": "live2d.layers.seeThrough.modes",
+        "tags": [
+          "Live2D"
+        ],
+        "summary": "列出已配置的 See-through 分解模式",
+        "description": "只返回部署环境实际配置的远程模式；地址与凭据不下发。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^l2dpv_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Live2DSeeThroughModesResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Live2DSeeThroughModesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/live2d-project-versions/{id}/layers/runs": {
+      "get": {
+        "operationId": "live2d.layers.runs.list",
+        "tags": [
+          "Live2D"
+        ],
+        "summary": "列出图层文档最近的 Agent 运行",
+        "description": "返回该版本图层文档范围内导入 PSD 与 See-through 运行的最近摘要，用于刷新后恢复进行中或失败的运行。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^l2dpv_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Live2DLayerRunListResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Live2DLayerRunListResponse"
                 }
               }
             }
@@ -18943,7 +19211,7 @@
           "Live2D"
         ],
         "summary": "列出图层助手候选",
-        "description": "返回该图层文档的全部编辑运行，按创建时间倒序。",
+        "description": "只返回图层助手优化运行产生的候选，按创建时间倒序；导入与分解候选由版本端点提供。",
         "parameters": [
           {
             "name": "id",
@@ -21404,6 +21672,90 @@
         ],
         "additionalProperties": false
       },
+      "Live2DSeeThroughModesResponse": {
+        "type": "object",
+        "properties": {
+          "modes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "private_worker",
+                "hf_space"
+              ]
+            }
+          }
+        },
+        "required": [
+          "modes"
+        ],
+        "additionalProperties": false
+      },
+      "Live2DLayerRunSummaryDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "definitionId": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AgentRunStatus"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "definitionId",
+          "status",
+          "createdAt",
+          "finishedAt",
+          "errorCode"
+        ],
+        "additionalProperties": false
+      },
+      "AgentRunStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "waiting_approval",
+          "waiting_user",
+          "waiting_child",
+          "completed",
+          "failed",
+          "cancelled",
+          "unknown_outcome"
+        ]
+      },
+      "Live2DLayerRunListResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Live2DLayerRunSummaryDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
       "Live2DLayerAgentRunStartResult": {
         "type": "object",
         "properties": {
@@ -21723,20 +22075,6 @@
           "errorCode"
         ],
         "additionalProperties": false
-      },
-      "AgentRunStatus": {
-        "type": "string",
-        "enum": [
-          "queued",
-          "running",
-          "waiting_approval",
-          "waiting_user",
-          "waiting_child",
-          "completed",
-          "failed",
-          "cancelled",
-          "unknown_outcome"
-        ]
       },
       "AgentRunResponse": {
         "type": "object",
@@ -22737,6 +23075,9 @@
           "Live2DReadyArtUploadResult",
           "Live2DLayerImportStartResult",
           "Live2DSeeThroughRunStartResult",
+          "Live2DSeeThroughModesResponse",
+          "Live2DLayerRunSummaryDto",
+          "Live2DLayerRunListResponse",
           "Live2DLayerAgentRunStartResult",
           "JobDto",
           "JobEventDto",

@@ -12,6 +12,8 @@ export interface SeeThroughConsentInput {
 export interface SeeThroughConsentDialogProps {
   open: boolean
   providers: ProviderConnectionDto[]
+  /** 部署实际配置的模式；null 表示尚未加载，按全部模式展示。 */
+  availableModes?: Array<Live2DDecomposeRunProviderMode> | null
   busy?: boolean
   error?: string | null
   onCancel: () => void
@@ -54,25 +56,40 @@ export function newSeeThroughConsentHash(): string {
 export const SeeThroughConsentDialog: React.FC<SeeThroughConsentDialogProps> = ({
   open,
   providers,
+  availableModes = null,
   busy = false,
   error = null,
   onCancel,
   onConfirm
 }) => {
-  const [providerMode, setProviderMode] = React.useState<Live2DDecomposeRunProviderMode>('private_worker')
+  const modes = React.useMemo(
+    () =>
+      availableModes === null
+        ? PROVIDER_MODES
+        : PROVIDER_MODES.filter((option) => availableModes.includes(option.id)),
+    [availableModes]
+  )
+  const [providerMode, setProviderMode] = React.useState<Live2DDecomposeRunProviderMode>(
+    modes[0]?.id ?? 'private_worker'
+  )
   const [consented, setConsented] = React.useState(false)
   const enabledProviders = providers.filter((provider) => provider.enabled).length
-  const selected = PROVIDER_MODES.find((option) => option.id === providerMode) ?? PROVIDER_MODES[0]!
+  const selected = modes.find((option) => option.id === providerMode) ?? modes[0] ?? null
+  const modeAvailable = selected !== null
 
   React.useEffect(() => {
     if (!open) {
-      setProviderMode('private_worker')
       setConsented(false)
+      setProviderMode(modes[0]?.id ?? 'private_worker')
+      return
     }
-  }, [open])
+    if (!modes.some((option) => option.id === providerMode)) {
+      setProviderMode(modes[0]?.id ?? 'private_worker')
+    }
+  }, [modes, open, providerMode])
 
   const confirm = (): void => {
-    if (busy || !consented) return
+    if (busy || !consented || !modeAvailable) return
     onConfirm({
       providerMode,
       ...(providerMode === 'hf_space' ? { consentHash: newSeeThroughConsentHash() } : {})
@@ -93,7 +110,7 @@ export const SeeThroughConsentDialog: React.FC<SeeThroughConsentDialogProps> = (
           <Button variant="quiet" disabled={busy} onClick={onCancel}>
             取消
           </Button>
-          <Button variant="primary" disabled={busy || !consented} onClick={confirm}>
+          <Button variant="primary" disabled={busy || !consented || !modeAvailable} onClick={confirm}>
             同意并开始分解
           </Button>
         </>
@@ -104,11 +121,12 @@ export const SeeThroughConsentDialog: React.FC<SeeThroughConsentDialogProps> = (
 
         <Field label="分解服务">
           <Select
-            value={providerMode}
-            disabled={busy}
+            value={modeAvailable ? providerMode : ''}
+            disabled={busy || !modeAvailable}
             onValueChange={(value) => setProviderMode(value as Live2DDecomposeRunProviderMode)}
           >
-            {PROVIDER_MODES.map((option) => (
+            {modes.length === 0 ? <option value="">没有已配置的分解服务</option> : null}
+            {modes.map((option) => (
               <option key={option.id} value={option.id}>
                 {option.label}
               </option>
@@ -119,7 +137,7 @@ export const SeeThroughConsentDialog: React.FC<SeeThroughConsentDialogProps> = (
         <dl className={styles.metaList}>
           <div>
             <dt>服务模式</dt>
-            <dd>{selected.label}</dd>
+            <dd>{selected?.label ?? '未配置'}</dd>
           </div>
           <div>
             <dt>输入</dt>
@@ -131,7 +149,11 @@ export const SeeThroughConsentDialog: React.FC<SeeThroughConsentDialogProps> = (
           </div>
         </dl>
 
-        <p className={styles.muted}>{selected.description}</p>
+        {selected === null ? (
+          <InlineNotice tone="warning">当前部署没有配置可用的分解服务；可以先导入已有 PSD。</InlineNotice>
+        ) : (
+          <p className={styles.muted}>{selected.description}</p>
+        )}
 
         {providerMode === 'hf_space' ? (
           <InlineNotice tone="warning">

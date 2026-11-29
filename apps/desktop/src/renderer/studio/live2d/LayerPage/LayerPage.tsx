@@ -19,8 +19,21 @@ import { StudioError, StudioLoading } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
 import { AgentRunPanel } from '../agents/AgentRunPanel'
 import { live2dKeys } from '../api/keys'
-import { acceptEditRun, rejectEditRun, startLayerPsdImport, startSeeThroughRun } from '../api/mutations'
-import { getLive2DDocument, listLayerCandidates, listLive2DDocuments } from '../api/queries'
+import {
+  acceptEditRun,
+  rejectEditRun,
+  setLive2DStage,
+  startLayerPsdImport,
+  startSeeThroughRun
+} from '../api/mutations'
+import {
+  getLive2DDocument,
+  getLive2DVersion,
+  getSeeThroughModes,
+  listLayerCandidates,
+  listLayerRuns,
+  listLive2DDocuments
+} from '../api/queries'
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../api/types'
 import { LayerCandidateList } from '../components/LayerCandidateList'
 import { PsdImportControl } from '../components/PsdImportControl'
@@ -37,6 +50,7 @@ import {
   layerSummary,
   LAYER_PAGE_PHASE_LABELS,
   preparationLayerReadyAssetId,
+  restoredLayerRun,
   type LayerActiveRun,
   type LayerPagePhase
 } from './layer-view'
@@ -162,6 +176,18 @@ export const LayerPage: React.FC<LayerPageProps> = ({ characterId, projectId, ve
     queryKey: live2dKeys.layerCandidates(versionId),
     queryFn: ({ signal }) => listLayerCandidates(versionId, signal)
   })
+  const layerRunsQuery = useQuery({
+    queryKey: live2dKeys.layerRuns(versionId),
+    queryFn: ({ signal }) => listLayerRuns(versionId, signal)
+  })
+  const seeThroughModesQuery = useQuery({
+    queryKey: live2dKeys.seeThroughModes(versionId),
+    queryFn: ({ signal }) => getSeeThroughModes(versionId, signal)
+  })
+  const versionQuery = useQuery({
+    queryKey: live2dKeys.version(versionId),
+    queryFn: ({ signal }) => getLive2DVersion(versionId, signal)
+  })
   const providersQuery = useQuery({
     queryKey: queryKeys.providers,
     queryFn: ({ signal }) => listProviders(signal)
@@ -170,29 +196,33 @@ export const LayerPage: React.FC<LayerPageProps> = ({ characterId, projectId, ve
   const preparationDoc: Live2DDocumentDto | null = preparationQuery.data ?? null
   const layersDocument: Live2DDocumentDto | null = layersQuery.data ?? null
   const candidates = candidatesQuery.data ?? []
+  const restoredRun = React.useMemo(() => restoredLayerRun(layerRunsQuery.data ?? []), [layerRunsQuery.data])
+  const currentRun: ActiveLayerRun | null = activeRun ?? restoredRun
   const layerReadyAssetId = preparationLayerReadyAssetId(preparationDoc)
   const acceptedSummary = layersDocument === null ? null : layerSummary(layersDocument.state)
   const effectiveActiveRun: LayerActiveRun | null = uploading
     ? { kind: 'psd_import', status: 'running' }
-    : activeRun === null
+    : currentRun === null
       ? null
-      : { kind: activeRun.kind, status: activeRun.status }
+      : { kind: currentRun.kind, status: currentRun.status }
   const phase = layerPageState({ preparationDoc, candidates, activeRun: effectiveActiveRun })
   const selectedCandidate = React.useMemo(() => {
     const explicit = candidates.find((candidate) => candidate.id === selectedRunId)
-    return explicit ?? candidates[candidates.length - 1] ?? null
+    return explicit ?? candidates[0] ?? null
   }, [candidates, selectedRunId])
   const selectedSummary = selectedCandidate === null ? null : layerSummary(selectedCandidate.candidateState)
   const activeEditRun =
-    activeRun === null
+    currentRun === null
       ? null
-      : (candidates.find((candidate) => candidate.agentRunId === activeRun.id) ?? null)
+      : (candidates.find((candidate) => candidate.agentRunId === currentRun.id) ?? null)
   const controlsDisabled =
-    uploading || busy !== null || (activeRun !== null && !isTerminalRunStatus(activeRun.status))
+    uploading || busy !== null || (currentRun !== null && !isTerminalRunStatus(currentRun.status))
 
   const refreshLayerData = React.useCallback(async (): Promise<void> => {
     const tasks: Array<Promise<unknown>> = [
       queryClient.invalidateQueries({ queryKey: live2dKeys.layerCandidates(versionId) }),
+      queryClient.invalidateQueries({ queryKey: live2dKeys.layerRuns(versionId) }),
+      queryClient.invalidateQueries({ queryKey: live2dKeys.version(versionId) }),
       queryClient.invalidateQueries({ queryKey: live2dKeys.documents(versionId) })
     ]
     if (layersDocumentId.length > 0) {
@@ -215,11 +245,19 @@ export const LayerPage: React.FC<LayerPageProps> = ({ characterId, projectId, ve
     }
   }
 
-  const handleRunStatusChange = React.useCallback((runId: string, status: AgentRunStatus): void => {
-    setActiveRun((current) =>
-      current !== null && current.id === runId && current.status !== status ? { ...current, status } : current
-    )
-  }, [])
+  const handleRunStatusChange = React.useCallback(
+    (runId: string, status: AgentRunStatus): void => {
+      setActiveRun((current) => {
+        if (current === null) {
+          const restored = restoredLayerRun(layerRunsQuery.data ?? [])
+          if (restored === null || restored.id !== runId) return current
+          return restored.status === status ? { ...restored } : { ...restored, status }
+        }
+        return current.id === runId && current.status !== status ? { ...current, status } : current
+      })
+    },
+    [layerRunsQuery.data]
+  )
 
   const uploadPsd = async (file: File, signal: AbortSignal): Promise<void> => {
     setUploading(true)
@@ -272,6 +310,8 @@ export const LayerPage: React.FC<LayerPageProps> = ({ characterId, projectId, ve
     void runAction('accept', async () => {
       await acceptEditRun(layersDocument.id, runId, layersDocument.rowVersion)
       await refreshLayerData()
+      const version = versionQuery.data ?? (await getLive2DVersion(versionId))
+      await setLive2DStage(versionId, 'psd', version.rowVersion)
       navigate(layerAcceptHref({ characterId, projectId, versionId }))
     })
   }
@@ -341,7 +381,7 @@ export const LayerPage: React.FC<LayerPageProps> = ({ characterId, projectId, ve
 
   const preparationHref = live2dHref({ characterId, projectId, versionId, stage: 'prepare' })
   const providers: ProviderConnectionDto[] = providersQuery.data ?? []
-  const activeRunRunning = activeRun !== null && !isTerminalRunStatus(activeRun.status)
+  const activeRunRunning = currentRun !== null && !isTerminalRunStatus(currentRun.status)
   const actionStatus = uploading
     ? '正在上传 PSD…'
     : busy !== null
@@ -363,7 +403,7 @@ export const LayerPage: React.FC<LayerPageProps> = ({ characterId, projectId, ve
               </header>
               {layerReadyAssetId === null ? (
                 <InlineNotice tone="warning">
-                  还没有接受分层用立绘；没有它就不能导入 PSD 或运行 See-through。
+                  还没有接受分层用立绘；没有它就不能运行 See-through，仍可直接导入 PSD。
                 </InlineNotice>
               ) : (
                 <AssetPreview assetId={layerReadyAssetId} label="分层用立绘" large />
@@ -525,7 +565,7 @@ export const LayerPage: React.FC<LayerPageProps> = ({ characterId, projectId, ve
             <EmptyState
               icon="L2D"
               title="还没有分层用立绘"
-              description="先回到立绘准备页完成准备并接受一张分层用立绘，才能导入 PSD 或运行 See-through。"
+              description="See-through 分解需要先接受一张分层用立绘；也可以直接导入已有 PSD 生成图层候选。"
               action={
                 <Button asChild>
                   <Link to={preparationHref}>去完成立绘准备</Link>
@@ -562,16 +602,16 @@ export const LayerPage: React.FC<LayerPageProps> = ({ characterId, projectId, ve
                 )}
               </section>
 
-              {activeRun !== null ? (
+              {currentRun !== null ? (
                 <AgentRunPanel
-                  runId={activeRun.id}
-                  title={activeRun.label}
+                  runId={currentRun.id}
+                  title={currentRun.label}
                   editRun={
                     activeEditRun === null ? null : { id: activeEditRun.id, status: activeEditRun.status }
                   }
                   onAcceptEditRun={accept}
                   onRejectEditRun={reject}
-                  onRunStatusChange={(status) => handleRunStatusChange(activeRun.id, status)}
+                  onRunStatusChange={(status) => handleRunStatusChange(currentRun.id, status)}
                 />
               ) : null}
 
@@ -586,6 +626,7 @@ export const LayerPage: React.FC<LayerPageProps> = ({ characterId, projectId, ve
       <SeeThroughConsentDialog
         open={seeThroughOpen}
         providers={providers}
+        availableModes={seeThroughModesQuery.data?.modes ?? null}
         busy={seeThroughBusy}
         error={seeThroughError}
         onCancel={() => setSeeThroughOpen(false)}

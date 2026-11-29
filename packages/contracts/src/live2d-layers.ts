@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { agentRunStatusSchema } from './agent'
 
 /** 单次 PSD 导入最多描述 256 个图层（含组），与解析器上限保持一致。 */
 export const PSD_IMPORT_MAX_LAYERS = 256
@@ -193,6 +194,9 @@ export const live2dLayerDecompositionSchema = z
     psdAssetId: layerDocumentIdSchema,
     providerMode: live2dDecomposeRunProviderModeSchema,
     providerVersion: z.string().min(1).max(128),
+    /** 远程提供方的具体 revision 与总耗时是证据字段；旧候选没有它们仍然有效。 */
+    providerRevision: z.string().min(1).max(128).optional(),
+    elapsedMs: z.number().int().nonnegative().optional(),
     parametersHash: z.string().regex(/^[0-9a-f]{64}$/),
     warnings: z.array(z.string().min(1).max(200)).max(50),
     candidate: live2dLayerDocumentStateSchema
@@ -200,3 +204,17 @@ export const live2dLayerDecompositionSchema = z
   .strict()
 
 export type Live2DLayerDecomposition = z.infer<typeof live2dLayerDecompositionSchema>
+
+/** 图层运行发现只暴露恢复页面所需的最小字段；完整上下文仍由运行详情接口提供。 */
+export const live2DLayerRunSummarySchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    definitionId: z.string().min(1).max(64),
+    status: agentRunStatusSchema,
+    createdAt: z.number().int().nonnegative(),
+    finishedAt: z.number().int().nonnegative().nullable(),
+    errorCode: z.string().min(1).max(80).nullable()
+  })
+  .strict()
+
+export type Live2DLayerRunSummary = z.infer<typeof live2DLayerRunSummarySchema>

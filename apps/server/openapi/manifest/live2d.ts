@@ -355,9 +355,32 @@ export const live2dOperations: OperationSpec[] = [
     operationId: 'live2d.layers.candidates.list',
     tag: 'Live2D',
     summary: '列出图层文档候选',
-    description: '返回该版本图层文档的全部编辑运行，按创建时间倒序。',
+    description: '只返回导入 PSD 与 See-through 分解产生的候选，按创建时间倒序；图层助手候选由独立端点提供。',
     params: params({ id: id('l2dpv') }),
     responses: { 200: json('Live2DEditRunListResponse') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d-project-versions/:id/layers/see-through-modes',
+    operationId: 'live2d.layers.seeThrough.modes',
+    tag: 'Live2D',
+    summary: '列出已配置的 See-through 分解模式',
+    description: '只返回部署环境实际配置的远程模式；地址与凭据不下发。',
+    params: params({ id: id('l2dpv') }),
+    responses: { 200: json('Live2DSeeThroughModesResponse') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d-project-versions/:id/layers/runs',
+    operationId: 'live2d.layers.runs.list',
+    tag: 'Live2D',
+    summary: '列出图层文档最近的 Agent 运行',
+    description:
+      '返回该版本图层文档范围内导入 PSD 与 See-through 运行的最近摘要，用于刷新后恢复进行中或失败的运行。',
+    params: params({ id: id('l2dpv') }),
+    responses: { 200: json('Live2DLayerRunListResponse') }
   },
   {
     group: 'live2d',
@@ -380,7 +403,7 @@ export const live2dOperations: OperationSpec[] = [
     operationId: 'live2d.layers.agent.candidates.list',
     tag: 'Live2D',
     summary: '列出图层助手候选',
-    description: '返回该图层文档的全部编辑运行，按创建时间倒序。',
+    description: '只返回图层助手优化运行产生的候选，按创建时间倒序；导入与分解候选由版本端点提供。',
     params: params({ id: id('l2ddoc') }),
     responses: { 200: json('Live2DEditRunListResponse') }
   }

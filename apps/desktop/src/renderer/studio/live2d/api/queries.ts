@@ -7,8 +7,10 @@ import type {
   Live2DDocumentDto,
   Live2DEditOperationDto,
   Live2DEditRunDto,
+  Live2DLayerRunDto,
   Live2DProjectDto,
-  Live2DProjectVersionDto
+  Live2DProjectVersionDto,
+  SeeThroughModesResult
 } from './types'
 
 export async function listLive2DProjects(
@@ -97,6 +99,23 @@ export async function listLayerCandidates(
     withSignal(signal)
   )
   return response.items
+}
+
+/** 图层运行发现用于刷新后恢复活动运行；列表只含最近摘要，详情仍走运行接口。 */
+export async function listLayerRuns(versionId: string, signal?: AbortSignal): Promise<Live2DLayerRunDto[]> {
+  const response = await live2dApi.request<ItemsResponse<Live2DLayerRunDto>>(
+    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/layers/runs`,
+    withSignal(signal)
+  )
+  return response.items
+}
+
+/** 可用模式来自部署配置；页面只渲染能真正执行的分解服务。 */
+export function getSeeThroughModes(versionId: string, signal?: AbortSignal): Promise<SeeThroughModesResult> {
+  return live2dApi.request<SeeThroughModesResult>(
+    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/layers/see-through-modes`,
+    withSignal(signal)
+  )
 }
 
 export async function listLive2DAudits(versionId: string, signal?: AbortSignal): Promise<Live2DAuditDto[]> {

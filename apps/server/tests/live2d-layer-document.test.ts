@@ -197,6 +197,7 @@ describe('live2d layer document candidate', () => {
       })
       const hair = candidate.items.find((item) => item.name === 'hair')
       expect(hair).toMatchObject({ visible: false, blendMode: 'multiply' })
+      expect(hair?.role).toMatch(/^hair_(front|back)$/)
       expect(hair?.opacity).toBeCloseTo(0.6, 2)
       expect(candidate.items.map((item) => item.role)).toEqual(
         expect.arrayContaining(['body', 'face', 'eyes', 'mouth'])

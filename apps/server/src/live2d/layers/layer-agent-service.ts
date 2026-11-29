@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import {
+  LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
   hashCanonical,
   isTerminalRunStatus,
   live2dLayerDocumentStateSchema,
@@ -160,7 +161,10 @@ export class LayerAgentService {
     if (document.kind !== 'layers') {
       throw new AppError('REQUEST_INVALID', { reason: 'layer candidates require a layers document' })
     }
-    return this.deps.editRuns.listForDocument(document.id)
+    return this.deps.editRuns.listForDocument(document.id, {
+      proposalSchemas: [LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA],
+      definitionIds: [LIVE2D_LAYERS_OPTIMIZE_ID]
+    })
   }
 
   /** 启动扫描补齐崩溃窗口：已完成但没有候选的运行按同一收尾逻辑补记一次。 */

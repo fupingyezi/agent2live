@@ -8,6 +8,7 @@ import {
   type Live2DDocumentDto,
   type Live2DEditRunDto,
   type Live2DLayerDecomposition,
+  type Live2DLayerRunSummary,
   type StartLive2DSeeThroughRunInput
 } from '@agent2live/contracts'
 import type { AgentHarness, AgentRunRecord } from '@agent2live/agent-runtime'
@@ -15,6 +16,8 @@ import {
   LIVE2D_LAYERS_DECOMPOSE_ID,
   LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
   LIVE2D_LAYERS_DEFINITION_VERSION,
+  LIVE2D_LAYERS_IMPORT_PSD_ID,
+  LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA,
   live2dLayerDecomposeDefinition
 } from '../../agent/definitions/live2d-layers'
 import { AppError } from '../../errors'
@@ -25,7 +28,12 @@ import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
 import { layerDocumentPreviewAssetIds } from './layer-document'
 import type { PsdAssetService } from './psd-assets'
-import type { SeeThroughProviderFactory } from './see-through-provider'
+import type { SeeThroughProviderFactory, SeeThroughRemoteProviderMode } from './see-through-provider'
+
+export interface SeeThroughFinalizeTiming {
+  now(): number
+  delay(ms: number): Promise<void>
+}
 
 export interface SeeThroughServiceDeps {
   db: Database.Database
@@ -36,6 +44,10 @@ export interface SeeThroughServiceDeps {
   assets: Pick<AssetService, 'getAsset'>
   agent: Pick<AgentHarness, 'createRun' | 'getRun'>
   providers: SeeThroughProviderFactory
+  /** 实际配置的远程模式；未列出的模式在创建运行前就被拒绝。 */
+  modes: readonly SeeThroughRemoteProviderMode[]
+  /** 收尾轮询的时钟与等待；测试可注入假时钟验证截止时间。 */
+  timing?: SeeThroughFinalizeTiming
 }
 
 interface DecomposeRunContext {
@@ -52,12 +64,25 @@ const FINALIZE_POLL_INTERVAL_MS = 100
 /** 远程提供方的墙钟结束后仍需给解析与收尾留余量，避免恰好卡在边界时永远停在运行中。 */
 const FINALIZE_GRACE_MS = 30_000
 
+const RECENT_RUN_LIMIT = 20
+
+const LAYER_CANDIDATE_PROPOSAL_SCHEMAS = [
+  LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA,
+  LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA
+]
+
+const LAYER_CANDIDATE_DEFINITION_IDS = [LIVE2D_LAYERS_IMPORT_PSD_ID, LIVE2D_LAYERS_DECOMPOSE_ID]
+
 const CONSENT_HASH_PATTERN = /^[a-f0-9]{64}$/
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
+function defaultTiming(): SeeThroughFinalizeTiming {
+  return {
+    now: () => Date.now(),
+    delay: (ms) =>
+      new Promise((resolve) => {
+        setTimeout(resolve, ms)
+      })
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -97,6 +122,12 @@ export class SeeThroughService {
     if (input.providerMode === 'manual_psd') {
       throw new AppError('REQUEST_INVALID', {
         reason: 'manual_psd is served by the PSD import route'
+      })
+    }
+    if (!this.deps.modes.includes(input.providerMode)) {
+      throw new AppError('LIVE2D_DECOMPOSE_UNAVAILABLE', {
+        provider: input.providerMode,
+        reason: 'not_configured'
       })
     }
     const consentHash = this.requireConsent(projectVersionId, input)
@@ -157,10 +188,51 @@ export class SeeThroughService {
     return { agentRunId: run.id }
   }
 
+  /** 配置中可执行的远程模式；图层页据此隐藏未配置的分解服务。 */
+  availableModes(projectVersionId: string): SeeThroughRemoteProviderMode[] {
+    this.deps.projects.getVersion(projectVersionId)
+    return [...this.deps.modes]
+  }
+
   listCandidates(projectVersionId: string): Live2DEditRunDto[] {
     this.deps.projects.getVersion(projectVersionId)
     const layers = this.versionDocument(projectVersionId, 'layers')
-    return this.deps.editRuns.listForDocument(layers.id)
+    return this.deps.editRuns.listForDocument(layers.id, {
+      proposalSchemas: [...LAYER_CANDIDATE_PROPOSAL_SCHEMAS],
+      definitionIds: [...LAYER_CANDIDATE_DEFINITION_IDS]
+    })
+  }
+
+  /**
+   * 版本维度的最近运行用于刷新后恢复进行中的分解与 PSD 导入；只覆盖图层文档范围
+   * 与两个图层定义，候选本身仍由候选列表和运行详情驱动。
+   */
+  async listRuns(projectVersionId: string): Promise<Live2DLayerRunSummary[]> {
+    this.deps.projects.getVersion(projectVersionId)
+    const layers = this.versionDocument(projectVersionId, 'layers')
+    const rows = this.deps.db
+      .prepare(
+        `select id from agent_runs
+         where scope_kind = 'live2dDocument' and scope_id = ?
+           and definition_id in (?, ?)
+         order by created_at desc, id desc
+         limit ?`
+      )
+      .all(layers.id, ...LAYER_CANDIDATE_DEFINITION_IDS, RECENT_RUN_LIMIT) as Array<{ id: string }>
+    const summaries: Live2DLayerRunSummary[] = []
+    for (const row of rows) {
+      const run = await this.deps.agent.getRun(row.id)
+      if (run === null) continue
+      summaries.push({
+        id: run.id,
+        definitionId: run.definitionId,
+        status: run.status,
+        createdAt: run.createdAt,
+        finishedAt: run.finishedAt,
+        errorCode: run.errorCode
+      })
+    }
+    return summaries
   }
 
   /** 启动扫描补齐崩溃窗口：已完成但没有候选的分解运行在这里按同一收尾逻辑补记一次。 */
@@ -201,10 +273,16 @@ export class SeeThroughService {
   private async finalizeRun(runId: string, ids: RequestIds): Promise<void> {
     let run = await this.deps.agent.getRun(runId)
     if (run === null) return
-    const deadline = Date.now() + live2dLayerDecomposeDefinition.limits.maxWallTimeMs + FINALIZE_GRACE_MS
+    const timing = this.deps.timing ?? defaultTiming()
+    // 运行可能先等待审批再执行远程工具；收尾截止时间必须覆盖审批窗口之外的完整墙钟。
+    const deadline =
+      timing.now() +
+      live2dLayerDecomposeDefinition.limits.maxWallTimeMs +
+      (live2dLayerDecomposeDefinition.limits.approvalTimeoutMs ?? 0) +
+      FINALIZE_GRACE_MS
     while (!isTerminalRunStatus(run.status)) {
-      if (Date.now() >= deadline) return
-      await delay(FINALIZE_POLL_INTERVAL_MS)
+      if (timing.now() >= deadline) return
+      await timing.delay(FINALIZE_POLL_INTERVAL_MS)
       const next = await this.deps.agent.getRun(runId)
       if (next === null) return
       run = next
@@ -304,6 +382,8 @@ export class SeeThroughService {
           psdAssetSha256: psdAsset.sha256,
           providerMode: proposal.providerMode,
           providerVersion: proposal.providerVersion,
+          ...(proposal.providerRevision === undefined ? {} : { providerRevision: proposal.providerRevision }),
+          ...(proposal.elapsedMs === undefined ? {} : { elapsedMs: proposal.elapsedMs }),
           parametersHash: proposal.parametersHash,
           warnings: proposal.warnings,
           width: psdAsset.width,

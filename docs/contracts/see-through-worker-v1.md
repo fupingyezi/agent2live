@@ -69,8 +69,23 @@ RFC 3339 UTC。
 
 ## Hugging Face Space 适配器
 
-已验证 Space：
-`https://huggingface.co/spaces/24yearsold/see-through-demo`。
+已验证 Space 的展示页为
+`https://huggingface.co/spaces/24yearsold/see-through-demo`，Gradio 实际服务在
+`https://24yearsold-see-through-demo.hf.space`。默认配置直接使用运行时域；若部署者把
+`AGENT2LIVE_SEE_THROUGH_HF_SPACE_URL` 配成 `huggingface.co/spaces/{owner}/{repo}` 展示页，
+适配器会归一化为 `https://{owner}-{repo}.hf.space`，本地或其他直连地址保持原样。
+
+| 环境变量                              | 用途                                                            |
+| ------------------------------------- | --------------------------------------------------------------- |
+| `AGENT2LIVE_SEE_THROUGH_HF_SPACE_URL` | Space 展示页或直连运行时地址；展示页自动归一化                  |
+| `AGENT2LIVE_SEE_THROUGH_HF_SPACE_ID`  | canonical `owner/repo`，用于直连地址下的 `providerVersion` 证据 |
+| `AGENT2LIVE_SEE_THROUGH_HF_REVISION`  | Space revision，缺省 `main`                                     |
+| `AGENT2LIVE_SEE_THROUGH_HF_TOKEN`     | 可选访问 token；仓库不预置共享 token                            |
+| `AGENT2LIVE_SEE_THROUGH_WORKER_URL`   | 私有 worker 地址；未设置时 `private_worker` 不可用              |
+| `AGENT2LIVE_SEE_THROUGH_WORKER_TOKEN` | 私有 worker bearer token                                        |
+
+`AGENT2LIVE_LIVE_HF_SMOKE=1` 会启用可选的联网冒烟测试，直接探测真实
+`/gradio_api/info`；默认测试保持离线。
 
 `GET /gradio_api/info` 暴露一个公开的 `/inference` 接口：
 

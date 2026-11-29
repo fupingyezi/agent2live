@@ -3,7 +3,8 @@ import { dirname, join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { z } from 'zod'
 import { AppError } from '../../errors'
-import { PSD_LIMITS, type ParsedPsd, type PsdLimits } from './psd-parser'
+import { PSD_LIMITS, type PsdLimits } from './psd-limits'
+import type { ParsedPsd } from './psd-parser'
 
 export const PSD_WORKER_TIMEOUT_MS = 60_000
 

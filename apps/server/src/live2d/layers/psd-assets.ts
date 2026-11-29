@@ -1,10 +1,17 @@
 import type Database from 'better-sqlite3'
-import { newId, psdImportMetadataSchema, type PsdAssetDto, type PsdImportLayer } from '@agent2live/contracts'
+import {
+  newId,
+  psdImportMetadataSchema,
+  sha256Hex,
+  type PsdAssetDto,
+  type PsdImportLayer
+} from '@agent2live/contracts'
 import { AppError } from '../../errors'
 import type { AssetService } from '../../services/assets'
 import type { BlobStore } from '../../services/blobs'
 import type { Clock } from '../../services/clock'
-import { PSD_LIMITS, type ParsedPsd, type PsdLimits } from './psd-parser'
+import { PSD_LIMITS, type PsdLimits } from './psd-limits'
+import type { ParsedPsd } from './psd-parser'
 import { parsePsdInWorker } from './psd-worker-client'
 
 export interface PsdParseInput {
@@ -98,10 +105,12 @@ export class PsdAssetService {
     if (bytes.subarray(0, 4).toString('ascii') !== '8BPS') {
       throw invalidPsd('missing 8BPS signature')
     }
-    const blob = this.deps.blobs.put(bytes)
-    const existing = this.findBySha256(blob.sha256)
+    // 先按内容 hash 去重再解析：解析失败不会留下只有字节没有元数据的孤儿 blob。
+    const sha256 = sha256Hex(bytes)
+    const existing = this.findBySha256(sha256)
     if (existing) return existing
     const parsed = await this.parse({ bytes, limits: PSD_LIMITS })
+    const blob = this.deps.blobs.put(bytes)
     const id = newId('live2dPsdAsset')
     const sourceRef = `live2d-psd:${id}`
     const layers: PsdImportLayer[] = []
