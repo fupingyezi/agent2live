@@ -166,6 +166,12 @@ interface PendingAsk {
   settled: boolean
 }
 
+/** 内存等待点同时保存问题原文：回答必须按同一组问题校验，resolve 返回是否真正接收了答案。 */
+interface UserWaiter {
+  input: AskUserInput
+  resolve(answers: UserAnswers): boolean
+}
+
 /** 事件负载只接受对象形态；恢复解析对损坏负载保持 fail closed。 */
 function eventRecord(event: PersistedAgentEvent): Record<string, unknown> | null {
   const payload = event.payload
@@ -246,6 +252,19 @@ function normalizedAnswers(input: AskUserInput, answers: AgentAskUserAnswers): U
   return { answers: normalized }
 }
 
+/** 每题都声明默认值时给出超时答案；缺一题就是无默认值，必须按超时失败处理。 */
+function defaultAnswersOf(input: AskUserInput): UserAnswers | null {
+  const everyDefaulted = input.questions.every((question) => typeof question.defaultValue === 'string')
+  if (!everyDefaulted) return null
+  return {
+    answers: input.questions.map((question) => ({
+      questionId: question.id,
+      value: question.defaultValue ?? null,
+      usedDefault: true
+    }))
+  }
+}
+
 export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   const controllers = new Map<string, AbortController>()
   const emitters = new Map<string, ChunkEmitter>()
@@ -262,9 +281,11 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   const suspendedLoops = new Set<string>()
   const resumeTasks = new Map<string, Promise<AgentRunRecord>>()
   const terminalWaiters = new Map<string, Set<(run: AgentRunRecord) => void>>()
-  const userWaiters = new Map<string, (answers: UserAnswers) => void>()
-  // 关闭时保留等待点的清理句柄：清掉超时并移出等待表，循环停在 await 上不再产生写入。
-  const userSuspensions = new Map<string, () => void>()
+  const userWaiters = new Map<string, UserWaiter>()
+  // 关闭时保留等待点的清理句柄：真正摘除返回 true，已经结算的等待点不能算作保留。
+  const userSuspensions = new Map<string, () => boolean>()
+  // 进行中的回答与超时提交：关闭先等它们落定，避免关闭期间再出现新的推进。
+  const askTasks = new Set<Promise<void>>()
   // 重启后重新装填的提问不绑定循环：回答或超时先补齐 durable 结果，再调度下一段循环。
   const pendingAsks = new Map<string, PendingAsk>()
   // 活跃子 run 按父 run 分组：集合清空即父 run 不再等待子级；级联中断与迟到创建都以它为准。
@@ -726,7 +747,13 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     releaseIdleEmitter(runId)
   }
 
-  /** 恢复等待：问题与超时重新计时，原始调用保持运行中，回答后由 answerUser 补齐结果。 */
+  /**
+   * 恢复等待：问题与超时重新计时，原始调用保持运行中，回答后由 answerUser 补齐结果。
+   *
+   * 预算仍从最近检查点恢复：检查点之前的步数、工具调用与用量原样保留，
+   * 检查点之后发生的调用（包括这次被补齐的提问）不会被重新计数。
+   * 这与“从检查点边界继续”的既有语义一致，宁可少算一次工具调用，也不重放已完成步骤。
+   */
   async function rearmPendingAsk(run: AgentRunRecord): Promise<void> {
     if (pendingAsks.has(run.id)) return
     const pendingCall = pendingAskCallOf(await deps.runStore.readEvents(run.id, 0))
@@ -755,9 +782,11 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     pending.timer = setTimeout(
       () => {
         if (pending.settled || closing) return
-        void expirePendingAsk(run.id).catch((error: unknown) => {
-          console.error('agent ask timeout failed', error)
-        })
+        trackAsk(
+          expirePendingAsk(run.id).catch((error: unknown) => {
+            console.error('agent ask timeout failed', error)
+          })
+        )
       },
       Math.max(0, deadline - deps.clock.now())
     )
@@ -767,27 +796,24 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   /**
    * 恢复后的提问超时：有默认值时按默认值完成调用并继续循环；
    * 缺默认值时按既有超时语义留下失败结果与错误事件，run 直接失败。
+   *
+   * 关闭只允许在提交点之前撤回：领取等待点并产生第一条写入后，
+   * completed 与 result 必须成对补齐，否则事件流会留下无法再触发的悬空调用。
    */
   async function expirePendingAsk(runId: string): Promise<void> {
+    if (closing) return
     const pending = pendingAsks.get(runId)
     if (!pending || pending.settled) return
+    const run = await deps.runStore.getRun(runId)
+    if (closing) return
+    if (!run || run.status !== 'waiting_user') return
     pending.settled = true
     pendingAsks.delete(runId)
     if (pending.timer !== null) clearTimeout(pending.timer)
-    if (closing) return
-    const run = await deps.runStore.getRun(runId)
-    if (!run || run.status !== 'waiting_user') return
-    const defaulted = pending.input.questions.every((question) => typeof question.defaultValue === 'string')
-    if (defaulted) {
-      const answers: UserAnswers = {
-        answers: pending.input.questions.map((question) => ({
-          questionId: question.id,
-          value: question.defaultValue ?? null,
-          usedDefault: true
-        }))
-      }
-      await markPendingInvocation(pending, 'succeeded', { outputHash: hashCanonical(answers) })
-      await appendAskTail(runId, pending.callId, { ok: true, output: answers })
+    const defaults = defaultAnswersOf(pending.input)
+    if (defaults) {
+      await markPendingInvocation(pending, 'succeeded', { outputHash: hashCanonical(defaults) })
+      await appendAskTail(runId, pending.callId, { ok: true, output: defaults })
       await transition(runId, 'running')
       const latest = await deps.runStore.getRun(runId)
       if (latest && latest.status === 'running') scheduleLoop(latest)
@@ -804,6 +830,37 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     await emitter.emit({ kind: 'error', code: 'AGENT_ASK_TIMED_OUT', retryable: false })
     releaseIdleEmitter(runId)
     await failRun(runId, 'AGENT_ASK_TIMED_OUT')
+  }
+
+  /** 关闭过程中的回答与超时提交统一登记：close 必须先等它们落定，再判断哪些循环可以保留。 */
+  function trackAsk(task: Promise<unknown>): void {
+    const settled = task.then(
+      () => undefined,
+      () => undefined
+    )
+    askTasks.add(settled)
+    void settled.then(() => {
+      askTasks.delete(settled)
+    })
+  }
+
+  /** 恢复等待态：并发回答可能已把状态推进到 running，关闭后必须回到可重装的等待点。 */
+  async function restoreWaiting(runId: string): Promise<void> {
+    let current: AgentRunRecord | null = null
+    try {
+      current = await deps.runStore.getRun(runId)
+    } catch {
+      return
+    }
+    if (!current || current.status !== 'running') return
+    try {
+      await transition(runId, 'waiting_user')
+    } catch (error) {
+      // 并发关闭或重复修复可能已先落库；重复等待态不是错误。
+      if (!(error instanceof AgentRuntimeError) || error.code !== 'AGENT_STATE_TRANSITION_INVALID') {
+        throw error
+      }
+    }
   }
 
   /**
@@ -831,39 +888,36 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       userWaiters.delete(run.id)
       userSuspensions.delete(run.id)
     }
-    function finish(apply: () => void): void {
-      if (settled) return
+    function finish(apply: () => void): boolean {
+      if (settled) return false
       settled = true
       detach()
       apply()
+      return true
     }
     function onAbort(): void {
       finish(() => rejectAnswer?.(new AgentRuntimeError('AGENT_RUN_CANCELLED', { runId: run.id })))
     }
-    function suspend(): void {
+    function suspend(): boolean {
       // 关闭不写取消结果：等待中的循环保留在 await 上，重启后由事件流重新装填。
-      if (settled) return
+      if (settled) return false
       settled = true
       detach()
+      return true
     }
-    userWaiters.set(run.id, (value) => finish(() => resolveAnswer?.(value)))
+    userWaiters.set(run.id, {
+      input,
+      resolve: (value) => finish(() => resolveAnswer?.(value))
+    })
     userSuspensions.set(run.id, suspend)
     timer = setTimeout(() => {
       if (settled || closing) return
-      const defaulted = input.questions.every((question) => typeof question.defaultValue === 'string')
-      if (!defaulted) {
+      const defaults = defaultAnswersOf(input)
+      if (!defaults) {
         finish(() => rejectAnswer?.(new AgentRuntimeError('AGENT_ASK_TIMED_OUT', { runId: run.id })))
         return
       }
-      finish(() =>
-        resolveAnswer?.({
-          answers: input.questions.map((question) => ({
-            questionId: question.id,
-            value: question.defaultValue ?? null,
-            usedDefault: true
-          }))
-        })
-      )
+      finish(() => resolveAnswer?.(defaults))
     }, input.timeoutMs)
     unrefTimer(timer)
     signal.addEventListener('abort', onAbort, { once: true })
@@ -963,6 +1017,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       }
       if (
         renewed ||
+        closing ||
         controller.signal.aborted ||
         !heartbeatActive ||
         leasedRuns.get(run.id) !== heldGeneration
@@ -1829,34 +1884,69 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     await deliver(runId, 'inject', text)
   }
 
+  /** 关闭已经开始的统一拒绝：客户端在重启后重新提交，而不是接受一半写入的回答。 */
+  function refuseClosing(runId: string): AgentRuntimeError {
+    return new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', { runId, reason: 'SERVICE_CLOSING' })
+  }
+
   async function answerUser(runId: string, answers: AgentAskUserAnswers): Promise<void> {
+    if (closing) throw refuseClosing(runId)
+    const task = performAnswerUser(runId, answers)
+    trackAsk(task)
+    await task
+  }
+
+  /**
+   * 回答的提交分两段：提交点之前任何一次关闭检查失败都整体拒绝；
+   * 领取等待点并产生第一条写入之后必须补齐成对事件，否则事件流无法再恢复该调用。
+   */
+  async function performAnswerUser(runId: string, answers: AgentAskUserAnswers): Promise<void> {
     const run = await requireRun(runId)
     if (isTerminalRunStatus(run.status)) {
       throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', { runId, status: run.status })
     }
+    if (closing) throw refuseClosing(runId)
     const waiter = userWaiters.get(runId)
     if (waiter) {
+      const normalized = normalizedAnswers(waiter.input, answers)
+      if (closing) throw refuseClosing(runId)
       // 等待点先于状态迁移登记：读取时状态可能仍是 running，由等待方在返回时完成迁移。
-      if (run.status === 'waiting_user') await transition(runId, 'running')
-      userWaiters.delete(runId)
-      waiter({
-        answers: answers.answers.map((answer) => ({
-          questionId: answer.questionId,
-          value: answer.value,
-          usedDefault: false
-        }))
-      })
+      if (run.status === 'waiting_user') {
+        await transition(runId, 'running')
+        if (closing) {
+          await restoreWaiting(runId)
+          throw refuseClosing(runId)
+        }
+      } else if (run.status !== 'running') {
+        throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', { runId, status: run.status })
+      }
+      if (!waiter.resolve(normalized)) {
+        // 等待点已被关闭或超时结算：本调用可能刚推进过状态，回退后再拒绝。
+        await restoreWaiting(runId)
+        throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', { runId, reason: 'NO_PENDING_QUESTION' })
+      }
       return
     }
     // 重启后的回答不唤醒内存循环：先把悬空调用补齐为成功结果，再从下一段循环继续。
     const pending = pendingAsks.get(runId)
     if (!pending) {
+      if (closing) throw refuseClosing(runId)
       throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', { runId, reason: 'NO_PENDING_QUESTION' })
     }
     const normalized = normalizedAnswers(pending.input, answers)
+    if (closing) throw refuseClosing(runId)
     pending.settled = true
     if (pending.timer !== null) clearTimeout(pending.timer)
     pendingAsks.delete(runId)
+    // 领取等待点后再确认 run 仍在等待提问：关闭或其它推进可能已越过回答窗口。
+    const current = await deps.runStore.getRun(runId)
+    if (closing) throw refuseClosing(runId)
+    if (!current || current.status !== 'waiting_user') {
+      throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', {
+        runId,
+        status: current?.status ?? 'missing'
+      })
+    }
     await markPendingInvocation(pending, 'succeeded', { outputHash: hashCanonical(normalized) })
     await appendAskTail(runId, pending.callId, { ok: true, output: normalized })
     await transition(runId, 'running')
@@ -1995,28 +2085,36 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
 
   /**
    * 关闭门面等同进程退出：普通循环按取消停止，等待用户回答的循环保留等待点。
-   * 保留的循环不写取消结果、不再续约，只停心跳并释放租约；重启后的恢复路径
-   * 会从事件流重建问题。关闭期间任何迟到的超时或心跳都不得再产生写入。
+   * 保留只能在真正摘除等待点时成立：已经结算的回答由其循环自行收敛，
+   * 否则会留下没有驱动与租约的 running run。保留的循环不写取消结果、不再续约，
+   * 只停心跳并释放租约；关闭期间任何迟到的超时或心跳都不得再产生写入。
    */
   async function close(): Promise<void> {
     closing = true
-    const suspended = new Set<string>(userWaiters.keys())
+    // 进行中的回答先落定：要么完成持久提交，要么在提交点前拒绝，关闭不与之交叉。
+    await Promise.allSettled([...askTasks])
+    const candidates = new Set<string>(userWaiters.keys())
+    for (const runId of suspendedLoops) candidates.add(runId)
     for (const runId of controllers.keys()) {
       try {
         const run = await deps.runStore.getRun(runId)
-        if (run?.status === 'waiting_user') suspended.add(runId)
+        if (run?.status === 'waiting_user') candidates.add(runId)
       } catch {
         // 状态不可读时按普通循环中止，关闭不能被单个存储错误永久阻塞。
       }
     }
-    for (const runId of suspended) {
-      suspendedLoops.add(runId)
+    const retained = new Set<string>()
+    for (const runId of candidates) {
       loopShutdowns.get(runId)?.()
-      userSuspensions.get(runId)?.()
+      const suspendedNow = userSuspensions.get(runId)?.() ?? false
+      if (suspendedNow || suspendedLoops.has(runId)) {
+        suspendedLoops.add(runId)
+        retained.add(runId)
+      }
     }
     for (const runId of [...pendingAsks.keys()]) clearPendingAsk(runId)
     for (const [runId, controller] of controllers) {
-      if (!suspended.has(runId)) controller.abort()
+      if (!retained.has(runId)) controller.abort()
     }
     const suspendedTasks = new Set<Promise<void>>()
     for (const [runId, task] of loopTaskByRun) {
@@ -2025,6 +2123,9 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     await Promise.allSettled([...loopTasks].filter((task) => !suspendedTasks.has(task)))
     // 循环在 finally 里释放自己持有的租约；保留的等待点与未进入循环的登记项在这里兜底释放。
     await Promise.allSettled([...leasedRuns.keys()].map((runId) => releaseRunLease(runId)))
+    // 并发回答可能在关闭开始后把状态推进到 running：保留的循环必须回到等待态，
+    // 重启后的 resume 才能在事件流上重新装填问题。
+    for (const runId of retained) await restoreWaiting(runId)
     activeChildren.clear()
     parentStatusLocks.clear()
     cancelledParents.clear()

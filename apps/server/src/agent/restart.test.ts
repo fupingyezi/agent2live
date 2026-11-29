@@ -9,10 +9,12 @@ import { hashCanonical, newId, type AgentRunStatus } from '@agent2live/contracts
 import {
   LEASE_TTL_MS,
   createAgentHarness,
+  createChunkEmitter,
   defineTool,
   toolSideEffects,
   verifyEventChain,
   verifyReplay,
+  type AgentChunkBody,
   type AgentDefinition,
   type AgentHarness,
   type AgentProviderGateway,
@@ -109,6 +111,60 @@ async function waitForStatus(harness: AgentHarness, runId: string, status: Agent
 
 function payloadOf(event: { payload: unknown }): Record<string, unknown> {
   return event.payload as Record<string, unknown>
+}
+
+/** 直接落一个等待中的 run 与事件链：用于构造真实网关不会产生的损坏或半截记录。 */
+async function seedWaitingRun(
+  runtime: Runtime,
+  runId: string,
+  definitionId: string,
+  bodies: AgentChunkBody[]
+): Promise<void> {
+  await runtime.store.createRun({
+    id: runId,
+    sessionId: newId('agentSession'),
+    parentRunId: null,
+    parentSessionId: null,
+    depth: 0,
+    definitionId,
+    definitionVersion: '1.0.0',
+    scope: { kind: 'testProject', id: 'project-1' },
+    inputHash: 'a'.repeat(64),
+    context: {},
+    baseHashes: {},
+    provider: { connectionId: 'conn_1', modelId: 'm' },
+    idempotencyKey: `k-${runId}`,
+    createdAt: runtime.clock.now()
+  })
+  await runtime.store.updateRun(runId, { status: 'running' })
+  await runtime.store.updateRun(runId, { status: 'waiting_user' })
+  const emitter = createChunkEmitter({
+    runId,
+    parentRunId: null,
+    clock: runtime.clock,
+    ids: { next: (kind) => newId(kind) },
+    sink: runtime.store
+  })
+  for (const body of bodies) await emitter.emit(body)
+}
+
+/** 提问调用的事件前缀；argumentsJson 由调用方决定，便于构造损坏与已完成的边界。 */
+function askEventBodies(argumentsJson: string, completed = false): AgentChunkBody[] {
+  const bodies: AgentChunkBody[] = [
+    {
+      kind: 'tool.call.requested',
+      call: { id: 'call_ask', name: 'agent.ask_user', argumentsJson }
+    },
+    {
+      kind: 'tool.call.prepared',
+      callId: 'call_ask',
+      inputHash: 'a'.repeat(64),
+      schemaHash: 'b'.repeat(64)
+    },
+    { kind: 'tool.call.started', callId: 'call_ask' }
+  ]
+  if (completed) bodies.push({ kind: 'tool.call.completed', callId: 'call_ask' })
+  return bodies
 }
 
 function runInput(
@@ -400,6 +456,262 @@ describe('waiting_user restart recovery', () => {
       harness.answerUser('arun_no_ask', { answers: [{ questionId: 'q1', value: 'yes' }] })
     ).rejects.toMatchObject({ code: 'AGENT_RUN_NOT_ACTIVE' })
     expect((await harness.getRun('arun_no_ask'))?.status).toBe('waiting_user')
+  })
+
+  it('fails the re-armed question when it times out without defaults', async () => {
+    const runtime = setup()
+    const calls: ProviderChatInput[] = []
+    const gateway = askGatewayOf(
+      calls,
+      JSON.stringify({
+        questions: [{ id: 'q1', prompt: '继续？', type: 'confirm' }],
+        timeoutMs: 1_000
+      })
+    )
+    const first = runtime.startHarness({
+      definitions: [askDefinition],
+      providerGateways: gateway,
+      ownerId: 'restart-before'
+    })
+    const run = await first.createRun(
+      runInput(askDefinition.id, 'k-restart-timeout-fail', {
+        connectionId: 'conn_1',
+        modelId: 'm'
+      })
+    )
+    await waitForStatus(first, run.id, 'waiting_user')
+    await first.close()
+
+    const second = runtime.startHarness({
+      definitions: [askDefinition],
+      providerGateways: gateway,
+      ownerId: 'restart-after'
+    })
+    await second.resume(run.id)
+    const settled = await second.awaitTerminal(run.id)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_ASK_TIMED_OUT')
+
+    const events = await runtime.store.readEvents(run.id, 0)
+    expect(verifyEventChain(events)).toEqual({ ok: true })
+    expect(verifyReplay(events)).toEqual({ ok: true })
+    const results = events.filter((event) => event.kind === 'tool.result')
+    expect(results).toHaveLength(1)
+    expect(payloadOf(results[0]!).result).toEqual({
+      ok: false,
+      code: 'AGENT_ASK_TIMED_OUT',
+      detail: null
+    })
+    const error = events.find((event) => event.kind === 'error')
+    expect(payloadOf(error!)).toMatchObject({ code: 'AGENT_ASK_TIMED_OUT', retryable: false })
+    const invocation = runtime.db
+      .prepare(
+        "select status, error_code from agent_tool_invocations where run_id = ? and tool_id = 'agent.ask_user'"
+      )
+      .get(run.id) as { status: string; error_code: string | null }
+    expect(invocation.status).toBe('failed')
+    expect(invocation.error_code).toBe('AGENT_ASK_TIMED_OUT')
+  })
+
+  it('rejects incomplete or unknown answers to a re-armed question', async () => {
+    const runtime = setup()
+    const calls: ProviderChatInput[] = []
+    const gateway = askGatewayOf(
+      calls,
+      JSON.stringify({
+        questions: [
+          { id: 'q1', prompt: '继续？', type: 'confirm' },
+          { id: 'q2', prompt: '用什么名字？', type: 'text' }
+        ],
+        timeoutMs: 600_000
+      })
+    )
+    const first = runtime.startHarness({
+      definitions: [askDefinition],
+      providerGateways: gateway,
+      ownerId: 'restart-before'
+    })
+    const run = await first.createRun(
+      runInput(askDefinition.id, 'k-restart-validate', { connectionId: 'conn_1', modelId: 'm' })
+    )
+    await waitForStatus(first, run.id, 'waiting_user')
+    await first.close()
+
+    const second = runtime.startHarness({
+      definitions: [askDefinition],
+      providerGateways: gateway,
+      ownerId: 'restart-after'
+    })
+    try {
+      await second.resume(run.id)
+      await expect(
+        second.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] })
+      ).rejects.toMatchObject({
+        code: 'TOOL_INPUT_INVALID',
+        details: { reason: 'ANSWER_INCOMPLETE' }
+      })
+      expect((await second.getRun(run.id))?.status).toBe('waiting_user')
+      await expect(
+        second.answerUser(run.id, {
+          answers: [
+            { questionId: 'q3', value: 'x' },
+            { questionId: 'q2', value: 'y' }
+          ]
+        })
+      ).rejects.toMatchObject({
+        code: 'TOOL_INPUT_INVALID',
+        details: { reason: 'ANSWER_QUESTION_MISMATCH' }
+      })
+      expect((await second.getRun(run.id))?.status).toBe('waiting_user')
+
+      await second.answerUser(run.id, {
+        answers: [
+          { questionId: 'q1', value: 'yes' },
+          { questionId: 'q2', value: 'y' }
+        ]
+      })
+      expect((await second.awaitTerminal(run.id)).status).toBe('completed')
+      const results = (await runtime.store.readEvents(run.id, 0)).filter(
+        (event) => event.kind === 'tool.result'
+      )
+      expect(results).toHaveLength(1)
+      expect(payloadOf(results[0]!).result).toEqual({
+        ok: true,
+        output: {
+          answers: [
+            { questionId: 'q1', value: 'yes', usedDefault: false },
+            { questionId: 'q2', value: 'y', usedDefault: false }
+          ]
+        }
+      })
+    } finally {
+      await second.close()
+    }
+  })
+
+  it('stays waiting when the persisted ask arguments cannot be parsed', async () => {
+    const runtime = setup()
+    const harness = runtime.startHarness({ definitions: [askDefinition], ownerId: 'broken-args' })
+    await seedWaitingRun(runtime, 'arun_bad_args', askDefinition.id, askEventBodies('{"questions": ['))
+    const before = await runtime.store.readEvents('arun_bad_args', 0)
+
+    const resumed = await harness.resume('arun_bad_args')
+    expect(resumed.status).toBe('waiting_user')
+    await expect(
+      harness.answerUser('arun_bad_args', { answers: [{ questionId: 'q1', value: 'yes' }] })
+    ).rejects.toMatchObject({
+      code: 'AGENT_RUN_NOT_ACTIVE',
+      details: { reason: 'NO_PENDING_QUESTION' }
+    })
+    expect((await harness.getRun('arun_bad_args'))?.status).toBe('waiting_user')
+    expect(await runtime.store.readEvents('arun_bad_args', 0)).toEqual(before)
+  })
+
+  it('stays waiting when the ask completed without a persisted result', async () => {
+    const runtime = setup()
+    const harness = runtime.startHarness({ definitions: [askDefinition], ownerId: 'half-ask' })
+    await seedWaitingRun(runtime, 'arun_half_ask', askDefinition.id, askEventBodies(askArgumentsJson, true))
+    const before = await runtime.store.readEvents('arun_half_ask', 0)
+
+    const resumed = await harness.resume('arun_half_ask')
+    expect(resumed.status).toBe('waiting_user')
+    await expect(
+      harness.answerUser('arun_half_ask', { answers: [{ questionId: 'q1', value: 'yes' }] })
+    ).rejects.toMatchObject({
+      code: 'AGENT_RUN_NOT_ACTIVE',
+      details: { reason: 'NO_PENDING_QUESTION' }
+    })
+    expect((await harness.getRun('arun_half_ask'))?.status).toBe('waiting_user')
+    expect(await runtime.store.readEvents('arun_half_ask', 0)).toEqual(before)
+  })
+
+  it('refuses an answer that races close on an in-memory question', async () => {
+    const runtime = setup()
+    const calls: ProviderChatInput[] = []
+    const gateway = askGatewayOf(calls)
+    const first = runtime.startHarness({
+      definitions: [askDefinition],
+      providerGateways: gateway,
+      ownerId: 'race-before'
+    })
+    const run = await first.createRun(
+      runInput(askDefinition.id, 'k-race-live', { connectionId: 'conn_1', modelId: 'm' })
+    )
+    await waitForStatus(first, run.id, 'waiting_user')
+
+    const answer = first.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] })
+    const closing = first.close()
+    const [answered] = await Promise.allSettled([answer, closing])
+    expect(answered).toMatchObject({
+      status: 'rejected',
+      reason: { code: 'AGENT_RUN_NOT_ACTIVE' }
+    })
+
+    // 关闭后 run 必须停在等待态：回答被拒绝，事件流没有结果，也没有留存的驱动。
+    const settled = await runtime.store.getRun(run.id)
+    expect(settled?.status).toBe('waiting_user')
+    expect(settled?.leaseOwner).toBeNull()
+    expect((await runtime.store.readEvents(run.id, 0)).some((event) => event.kind === 'tool.result')).toBe(
+      false
+    )
+
+    const second = runtime.startHarness({
+      definitions: [askDefinition],
+      providerGateways: gateway,
+      ownerId: 'race-after'
+    })
+    await second.resume(run.id)
+    await second.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] })
+    expect((await second.awaitTerminal(run.id)).status).toBe('completed')
+  })
+
+  it('refuses an answer that starts a microtask ahead of close on a re-armed question', async () => {
+    const runtime = setup()
+    const calls: ProviderChatInput[] = []
+    const gateway = askGatewayOf(calls)
+    const first = runtime.startHarness({
+      definitions: [askDefinition],
+      providerGateways: gateway,
+      ownerId: 'race-before'
+    })
+    const run = await first.createRun(
+      runInput(askDefinition.id, 'k-race-rearmed', { connectionId: 'conn_1', modelId: 'm' })
+    )
+    await waitForStatus(first, run.id, 'waiting_user')
+    await first.close()
+
+    const second = runtime.startHarness({
+      definitions: [askDefinition],
+      providerGateways: gateway,
+      ownerId: 'race-after'
+    })
+    await second.resume(run.id)
+    const answer = second.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] })
+    // 让回答先走过一两个微任务，再与关闭竞争：关闭必须等待它落定或拒绝。
+    await Promise.resolve()
+    await Promise.resolve()
+    const closing = second.close()
+    const [answered] = await Promise.allSettled([answer, closing])
+    expect(answered).toMatchObject({
+      status: 'rejected',
+      reason: { code: 'AGENT_RUN_NOT_ACTIVE' }
+    })
+
+    const settled = await runtime.store.getRun(run.id)
+    expect(settled?.status).toBe('waiting_user')
+    expect(settled?.leaseOwner).toBeNull()
+    expect((await runtime.store.readEvents(run.id, 0)).some((event) => event.kind === 'tool.result')).toBe(
+      false
+    )
+
+    const third = runtime.startHarness({
+      definitions: [askDefinition],
+      providerGateways: gateway,
+      ownerId: 'race-retry'
+    })
+    await third.resume(run.id)
+    await third.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] })
+    expect((await third.awaitTerminal(run.id)).status).toBe('completed')
   })
 })
 

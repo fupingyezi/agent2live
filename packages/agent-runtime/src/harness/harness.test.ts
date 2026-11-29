@@ -946,6 +946,76 @@ describe('runtime interaction', () => {
     ])
   })
 
+  it('rejects answers that do not cover the pending questions exactly', async () => {
+    const { harness, events } = harnessWith({
+      definitions: [askDefinition],
+      providerGateways: askGatewayOf({
+        questions: [
+          { id: 'q1', prompt: '继续？', type: 'confirm' },
+          { id: 'q2', prompt: '名字？', type: 'text' }
+        ],
+        timeoutMs: 600_000
+      })
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.ask',
+      idempotencyKey: 'k-answer-invalid'
+    })
+    await waitForStatus(harness, run.id, 'waiting_user')
+
+    await expect(
+      harness.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] })
+    ).rejects.toMatchObject({
+      code: 'TOOL_INPUT_INVALID',
+      details: { reason: 'ANSWER_INCOMPLETE' }
+    })
+    expect((await harness.getRun(run.id))?.status).toBe('waiting_user')
+    await expect(
+      harness.answerUser(run.id, {
+        answers: [
+          { questionId: 'q1', value: 'yes' },
+          { questionId: 'q1', value: 'no' }
+        ]
+      })
+    ).rejects.toMatchObject({
+      code: 'TOOL_INPUT_INVALID',
+      details: { reason: 'ANSWER_QUESTION_MISMATCH' }
+    })
+    await expect(
+      harness.answerUser(run.id, {
+        answers: [
+          { questionId: 'q3', value: 'x' },
+          { questionId: 'q2', value: 'y' }
+        ]
+      })
+    ).rejects.toMatchObject({
+      code: 'TOOL_INPUT_INVALID',
+      details: { reason: 'ANSWER_QUESTION_MISMATCH' }
+    })
+    expect((await harness.getRun(run.id))?.status).toBe('waiting_user')
+
+    await harness.answerUser(run.id, {
+      answers: [
+        { questionId: 'q1', value: 'yes' },
+        { questionId: 'q2', value: 'y' }
+      ]
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(toolResults(events, run.id)).toEqual([
+      {
+        ok: true,
+        output: {
+          answers: [
+            { questionId: 'q1', value: 'yes', usedDefault: false },
+            { questionId: 'q2', value: 'y', usedDefault: false }
+          ]
+        }
+      }
+    ])
+  })
+
   it('cancels a run that is waiting for an answer', async () => {
     const { harness } = harnessWith({
       definitions: [askDefinition],
