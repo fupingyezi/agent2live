@@ -19,6 +19,7 @@ import { registerCharacterRoutes } from './routes/characters'
 import { registerForkRoutes } from './routes/forks'
 import { registerGenerationRoutes } from './routes/generations'
 import { registerJobRoutes } from './routes/jobs'
+import { registerLive2DRoutes } from './routes/live2d'
 import { registerMultipart } from './routes/multipart'
 import { registerProjectRoutes } from './routes/projects'
 import { registerPromptRoutes } from './routes/prompt'
@@ -212,6 +213,10 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
     })
     registerArtVersionRoutes(scope, {
       artVersions: services.artVersions,
+      idempotency: services.idempotency
+    })
+    registerLive2DRoutes(scope, {
+      live2dProjects: services.live2dProjects,
       idempotency: services.idempotency
     })
     registerForkRoutes(scope, {

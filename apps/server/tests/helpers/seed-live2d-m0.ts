@@ -1,4 +1,5 @@
 import { hashCanonical, newId, type AssetDto } from '@agent2live/contracts'
+import { hashLive2DDocumentState } from '../../src/live2d/state'
 import type { RequestIds } from '../../src/services/request-ids'
 import type { TestApp } from './app'
 import { png } from './files'
@@ -179,15 +180,9 @@ export async function seedLive2DM0(ctx: TestApp): Promise<Live2DM0Seed> {
        (id, live2d_project_version_id, kind, state_json, content_hash, created_at, updated_at, row_version)
        values (?, ?, ?, '{}', ?, ?, ?, 1)`
     )
+    const contentHash = hashLive2DDocumentState({})
     for (const kind of DOCUMENT_KINDS) {
-      insertDocument.run(
-        documentIds[kind],
-        live2dProjectVersionId,
-        kind,
-        hashCanonical({ kind, state: {} }),
-        now,
-        now
-      )
+      insertDocument.run(documentIds[kind], live2dProjectVersionId, kind, contentHash, now, now)
     }
     ctx.db
       .prepare(
