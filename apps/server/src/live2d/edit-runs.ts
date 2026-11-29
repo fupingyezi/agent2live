@@ -115,6 +115,10 @@ export class Live2DEditRunService {
   constructor(private readonly deps: Live2DEditRunServiceDeps) {}
 
   async recordCandidate(input: RecordLive2DCandidateInput): Promise<Live2DEditRunDto> {
+    // 一个 Harness run 最多产生一个候选；重复记录返回既有行，审计与事件不再重复写入。
+    const existing =
+      typeof input.agentRunId === 'string' ? this.findRunByAgentRunId(input.agentRunId) : undefined
+    if (existing) return toEditRunDto(existing)
     const ids = input.ids ?? { requestId: newId('request'), traceId: newId('trace') }
     this.requireHash(input.baseContentHash, 'base content hash')
     this.requireHash(input.proposalHash, 'proposal hash')
@@ -341,6 +345,12 @@ export class Live2DEditRunService {
       })
       return toEditRunDto(this.requireRunRow(run.id))
     })
+  }
+
+  private findRunByAgentRunId(agentRunId: string): EditRunRow | undefined {
+    return this.deps.db
+      .prepare(`select ${EDIT_RUN_COLUMNS} from live2d_edit_runs where agent_run_id = ?`)
+      .get(agentRunId) as EditRunRow | undefined
   }
 
   private requireRunRow(runId: string): EditRunRow {

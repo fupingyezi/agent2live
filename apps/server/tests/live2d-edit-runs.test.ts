@@ -406,6 +406,34 @@ describe('live2d edit run service', () => {
     }
   })
 
+  it('returns the existing candidate when the same completed run is recorded twice', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const { run, runId, document, input } = await recordFor(ctx, seed)
+      const patched = ctx.services.live2dDocuments.patch(
+        document.id,
+        { state: { value: 2 } },
+        document.rowVersion,
+        IDS
+      )
+
+      const replay = await ctx.services.live2dEditRuns.recordCandidate({
+        ...input,
+        ids: { requestId: 'replay-request', traceId: 'replay-trace' }
+      })
+      expect(replay).toEqual(run)
+      expect(replay.id).toBe(run.id)
+      expect(ctx.services.live2dDocuments.get(document.id)).toEqual(patched)
+      expect(
+        ctx.db.prepare('select count(*) as count from live2d_edit_runs where agent_run_id = ?').get(runId)
+      ).toEqual({ count: 1 })
+      expect(auditRows(ctx, 'live2d_edit_run.recorded')).toHaveLength(1)
+      expect(eventsOf(ctx, 'live2d.edit_run.recorded')).toHaveLength(1)
+    } finally {
+      await ctx.close()
+    }
+  })
+
   it('always records one operation for a manual-source candidate even when the hash is unchanged', async () => {
     const { ctx, seed } = await fixture()
     try {

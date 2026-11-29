@@ -85,7 +85,8 @@ create table model_builds (
   id text primary key,
   live2d_project_version_id text not null references live2d_project_versions(id) on delete restrict,
   source_kind text not null check (source_kind in ('binder','external_import')),
-  binding_ready_psd_asset_id text references assets(id) on delete restrict,
+  -- PSD 文件由图层导入资产表承载（assets 只收可渲染图片），该引用由构建服务在冻结时校验。
+  binding_ready_psd_asset_id text,
   preparation_document_hash text not null check (length(preparation_document_hash) = 64),
   layer_state_json text not null,
   rig_state_json text not null,
