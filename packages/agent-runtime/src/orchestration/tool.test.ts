@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_CHILD_RESULT_PAYLOAD_LIMIT, hashCanonical } from '@agent2live/contracts'
+import { z } from 'zod'
 import { AgentRuntimeError } from '../contracts'
+import type { ExternalAgentAdapter, ExternalAgentRegistry, ExternalRunSummary } from '../external/adapter'
 import { createDispatchTool, createDispatchTracker, type ChildRunFactory, type ChildRunResult } from './tool'
 import { createToolRegistry } from '../tools/registry'
 import type { ToolHandle } from '../tools/definition'
@@ -335,5 +337,401 @@ describe('orchestration.dispatch host integration', () => {
     })
     const result = await dispatch(tool, dispatchInput)
     expect(result.novelty).toBe('duplicate')
+  })
+})
+
+const externalWorkflow: WorkflowDefinition = {
+  ...workflow,
+  nodeQuotas: { ...workflow.nodeQuotas, external_agent: 2 }
+}
+
+const externalInput = {
+  nodeType: 'external_agent' as const,
+  externalAgentId: 'codex',
+  definitionId: 'external.codex',
+  definitionVersion: '1.0.0',
+  label: 'codex',
+  task: '外部分析',
+  context: { repo: 'agent2live' },
+  writesCandidate: false
+}
+
+function unusedFactory(): ChildRunFactory {
+  return {
+    async createChildRun() {
+      throw new Error('external dispatch must not create a child run')
+    },
+    async awaitChildTerminal() {
+      throw new Error('external dispatch must not await a child run')
+    },
+    async interruptChild() {
+      throw new Error('external dispatch must not interrupt a child run')
+    }
+  }
+}
+
+function registryOf(
+  adapter: ExternalAgentAdapter,
+  options: { outputSchema?: z.ZodType<unknown>; resultSchema?: string } = {}
+): ExternalAgentRegistry {
+  return {
+    get(id) {
+      if (id !== adapter.id) return null
+      return {
+        adapter,
+        outputSchema: options.outputSchema ?? z.object({ ok: z.boolean() }),
+        resultSchema: options.resultSchema ?? 'test-external/1'
+      }
+    }
+  }
+}
+
+function externalTool(options: {
+  registry?: ExternalAgentRegistry
+  workflow?: WorkflowDefinition
+  depth?: number
+  emitSummary?: (summary: ExternalRunSummary) => Promise<void>
+  onResult?: (result: ChildRunResult) => Promise<void>
+}): ToolHandle {
+  const activeWorkflow = options.workflow ?? externalWorkflow
+  return createDispatchTool({
+    factory: unusedFactory(),
+    workflow: activeWorkflow,
+    tracker: createDispatchTracker(activeWorkflow, [], options.depth ?? 0),
+    parentRunId: 'arun_parent',
+    ...(options.registry ? { externalAgents: options.registry } : {}),
+    ...(options.emitSummary ? { emitSummary: options.emitSummary } : {}),
+    ...(options.onResult ? { onResult: options.onResult } : {})
+  })
+}
+
+function completedAdapter(
+  output: unknown,
+  options: { id?: string; costUsd?: number | null; durationMs?: number } = {}
+): ExternalAgentAdapter {
+  const id = options.id ?? 'codex'
+  return {
+    id,
+    async start() {
+      return { externalRunId: `xrun_${id}` }
+    },
+    async awaitTerminal() {
+      return {
+        status: 'completed',
+        output,
+        costUsd: options.costUsd ?? null,
+        durationMs: options.durationMs ?? 10
+      }
+    },
+    async interrupt() {
+      throw new Error('a completed external run must not be interrupted')
+    }
+  }
+}
+
+describe('orchestration.dispatch external agents', () => {
+  it('dispatches an external run and validates its output against the declared schema', async () => {
+    const summaries: ExternalRunSummary[] = []
+    const reported: ChildRunResult[] = []
+    const starts: Array<{ task: string; context: Record<string, unknown> }> = []
+    const adapter: ExternalAgentAdapter = {
+      id: 'codex',
+      async start(input) {
+        starts.push({ task: input.task, context: input.context })
+        return { externalRunId: 'xrun_completed' }
+      },
+      async awaitTerminal() {
+        return { status: 'completed', output: { ok: true }, costUsd: 0.25, durationMs: 120 }
+      },
+      async interrupt() {
+        throw new Error('a completed external run must not be interrupted')
+      }
+    }
+    const tool = externalTool({
+      registry: registryOf(adapter, { resultSchema: 'test-external/1' }),
+      emitSummary: async (summary) => {
+        summaries.push(summary)
+      },
+      onResult: async (result) => {
+        reported.push(result)
+      }
+    })
+    const result = await dispatch(tool, externalInput)
+    expect(starts).toEqual([{ task: '外部分析', context: { repo: 'agent2live' } }])
+    expect(result).toMatchObject({
+      childRunId: 'xrun_completed',
+      definitionId: 'external.codex',
+      status: 'completed',
+      output: { ok: true },
+      resultSchema: 'test-external/1',
+      errorCode: null,
+      durationMs: 120,
+      novelty: 'new'
+    })
+    expect(result.resultHash).toBe(hashCanonical({ ok: true }))
+    expect(summaries).toEqual([
+      {
+        externalRunId: 'xrun_completed',
+        status: 'completed',
+        outputHash: hashCanonical({ ok: true }),
+        costUsd: 0.25,
+        durationMs: 120
+      }
+    ])
+    // 外部 run 没有 agent_runs 行：不落 child result，也不进入子结果回调。
+    expect(reported).toEqual([])
+  })
+
+  it('passes a failed external terminal through as a child result', async () => {
+    const summaries: ExternalRunSummary[] = []
+    const adapter: ExternalAgentAdapter = {
+      id: 'codex',
+      async start() {
+        return { externalRunId: 'xrun_failed' }
+      },
+      async awaitTerminal() {
+        return { status: 'failed', output: { reason: 'crash' }, costUsd: 0.1, durationMs: 30 }
+      },
+      async interrupt() {}
+    }
+    const tool = externalTool({
+      registry: registryOf(adapter),
+      emitSummary: async (summary) => {
+        summaries.push(summary)
+      }
+    })
+    const result = await dispatch(tool, externalInput)
+    expect(result).toMatchObject({
+      childRunId: 'xrun_failed',
+      status: 'failed',
+      output: { reason: 'crash' },
+      errorCode: null,
+      durationMs: 30,
+      novelty: 'not_applicable'
+    })
+    expect(result.resultHash).toBe(hashCanonical({ reason: 'crash' }))
+    expect(summaries).toEqual([
+      {
+        externalRunId: 'xrun_failed',
+        status: 'failed',
+        outputHash: hashCanonical({ reason: 'crash' }),
+        costUsd: 0.1,
+        durationMs: 30
+      }
+    ])
+  })
+
+  it('turns a schema mismatch into AGENT_OUTPUT_SCHEMA_INVALID', async () => {
+    const summaries: ExternalRunSummary[] = []
+    const tool = externalTool({
+      registry: registryOf(completedAdapter({ ok: 'yes' }), {
+        outputSchema: z.object({ ok: z.boolean() })
+      }),
+      emitSummary: async (summary) => {
+        summaries.push(summary)
+      }
+    })
+    const result = await dispatch(tool, externalInput)
+    expect(result).toMatchObject({
+      childRunId: 'xrun_codex',
+      status: 'failed',
+      output: null,
+      resultSchema: 'test-external/1',
+      resultHash: null,
+      errorCode: 'AGENT_OUTPUT_SCHEMA_INVALID',
+      novelty: 'not_applicable'
+    })
+    expect(summaries).toEqual([
+      {
+        externalRunId: 'xrun_codex',
+        status: 'failed',
+        outputHash: null,
+        costUsd: null,
+        durationMs: 10
+      }
+    ])
+  })
+
+  it('rejects an unregistered external agent id', async () => {
+    const tool = externalTool({ registry: registryOf(completedAdapter({ ok: true })) })
+    await expect(dispatch(tool, { ...externalInput, externalAgentId: 'missing' })).rejects.toMatchObject({
+      code: 'AGENT_EXTERNAL_UNAVAILABLE'
+    })
+  })
+
+  it('maps a failed start to a failed child result without a summary', async () => {
+    const summaries: ExternalRunSummary[] = []
+    const adapter: ExternalAgentAdapter = {
+      id: 'codex',
+      async start() {
+        throw new Error('spawn failed')
+      },
+      async awaitTerminal() {
+        throw new Error('unreachable')
+      },
+      async interrupt() {
+        throw new Error('unreachable')
+      }
+    }
+    const tool = externalTool({
+      registry: registryOf(adapter),
+      emitSummary: async (summary) => {
+        summaries.push(summary)
+      }
+    })
+    const result = await dispatch(tool, externalInput)
+    expect(result).toMatchObject({
+      childRunId: 'external-unavailable:call_1',
+      status: 'failed',
+      output: null,
+      resultHash: null,
+      errorCode: 'AGENT_EXTERNAL_UNAVAILABLE',
+      novelty: 'not_applicable'
+    })
+    expect(summaries).toEqual([])
+  })
+
+  it('maps a failed await to a failed child result with the adapter error code', async () => {
+    const summaries: ExternalRunSummary[] = []
+    const adapter: ExternalAgentAdapter = {
+      id: 'codex',
+      async start() {
+        return { externalRunId: 'xrun_await' }
+      },
+      async awaitTerminal() {
+        throw new AgentRuntimeError('AGENT_EXTERNAL_TIMEOUT')
+      },
+      async interrupt() {}
+    }
+    const tool = externalTool({
+      registry: registryOf(adapter),
+      emitSummary: async (summary) => {
+        summaries.push(summary)
+      }
+    })
+    const result = await dispatch(tool, externalInput)
+    expect(result).toMatchObject({
+      childRunId: 'xrun_await',
+      status: 'failed',
+      output: null,
+      resultHash: null,
+      errorCode: 'AGENT_EXTERNAL_TIMEOUT',
+      novelty: 'not_applicable'
+    })
+    expect(summaries).toEqual([
+      {
+        externalRunId: 'xrun_await',
+        status: 'failed',
+        outputHash: null,
+        costUsd: null,
+        durationMs: 0
+      }
+    ])
+  })
+
+  it('interrupts the external run and returns cancelled when the dispatch is aborted', async () => {
+    const summaries: ExternalRunSummary[] = []
+    const interrupted: string[] = []
+    let started: () => void = () => undefined
+    const startedSignal = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    let waits = 0
+    const adapter: ExternalAgentAdapter = {
+      id: 'codex',
+      async start() {
+        started()
+        return { externalRunId: 'xrun_abort' }
+      },
+      async awaitTerminal() {
+        waits += 1
+        // 第一次永不收敛：只能由派发侧的中止结束等待；重试立即完成。
+        if (waits === 1) return new Promise(() => undefined)
+        return { status: 'completed', output: { ok: true }, costUsd: null, durationMs: 1 }
+      },
+      async interrupt(externalRunId) {
+        interrupted.push(externalRunId)
+      }
+    }
+    const narrowWorkflow: WorkflowDefinition = {
+      ...externalWorkflow,
+      maxConcurrentReadOnly: 1
+    }
+    const tool = externalTool({
+      registry: registryOf(adapter),
+      workflow: narrowWorkflow,
+      emitSummary: async (summary) => {
+        summaries.push(summary)
+      }
+    })
+    const controller = new AbortController()
+    const pending = dispatch(tool, externalInput, controller.signal)
+    await startedSignal
+    controller.abort()
+    const result = await pending
+    expect(result).toMatchObject({
+      childRunId: 'xrun_abort',
+      status: 'cancelled',
+      output: null,
+      resultHash: null,
+      errorCode: null,
+      novelty: 'not_applicable'
+    })
+    expect(interrupted).toEqual(['xrun_abort'])
+    expect(summaries).toEqual([
+      {
+        externalRunId: 'xrun_abort',
+        status: 'cancelled',
+        outputHash: null,
+        costUsd: null,
+        durationMs: 0
+      }
+    ])
+    // 取消路径也必须释放并发槽位：同一工具在只读并发上限 1 下还能继续派发。
+    const second = await dispatch(tool, externalInput)
+    expect(second.status).toBe('completed')
+  })
+
+  it('enforces the external agent quota from the workflow', async () => {
+    const limited: WorkflowDefinition = {
+      ...externalWorkflow,
+      nodeQuotas: { ...externalWorkflow.nodeQuotas, external_agent: 1 }
+    }
+    const tool = externalTool({ registry: registryOf(completedAdapter({ ok: true })), workflow: limited })
+    await dispatch(tool, externalInput)
+    await expect(dispatch(tool, externalInput)).rejects.toMatchObject({
+      code: 'AGENT_DISPATCH_QUOTA_EXCEEDED'
+    })
+  })
+
+  it('enforces the workflow depth for external nodes', async () => {
+    const tool = externalTool({
+      registry: registryOf(completedAdapter({ ok: true })),
+      depth: externalWorkflow.maxDepth
+    })
+    await expect(dispatch(tool, externalInput)).rejects.toMatchObject({
+      code: 'AGENT_DISPATCH_DEPTH_EXCEEDED'
+    })
+  })
+
+  it('requires externalAgentId for external nodes and forbids it elsewhere', () => {
+    const tool = externalTool({ registry: registryOf(completedAdapter({ ok: true })) })
+    const registry = createToolRegistry()
+    registry.register(tool)
+    const prepare = (input: unknown) =>
+      registry.prepare({
+        toolId: 'orchestration.dispatch',
+        version: '1.0.0',
+        argumentsJson: JSON.stringify(input),
+        allowedTools: ['orchestration.dispatch']
+      })
+    expect(prepare({ ...externalInput, externalAgentId: undefined })).toMatchObject({
+      ok: false,
+      code: 'TOOL_INPUT_INVALID'
+    })
+    expect(prepare({ ...dispatchInput, externalAgentId: 'codex' })).toMatchObject({
+      ok: false,
+      code: 'TOOL_INPUT_INVALID'
+    })
   })
 })

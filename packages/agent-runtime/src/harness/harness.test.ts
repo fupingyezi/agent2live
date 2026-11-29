@@ -30,6 +30,7 @@ import {
   type ToolCallRecord
 } from '../contracts'
 import { chainEventHash, type EnvelopeDraft } from '../events/emitter'
+import type { ExternalAgentAdapter, ExternalAgentRegistry } from '../external/adapter'
 import * as packageEntry from '../index'
 import type { ApprovalGate, ApprovalResult } from '../interaction/approval'
 import { verifyReplay } from '../replay/rebuild'
@@ -2670,6 +2671,18 @@ const budgetCoordinatorDefinition: AgentDefinition = {
   }
 }
 
+const externalCoordinatorDefinition: AgentDefinition = {
+  ...coordinatorDefinition,
+  id: 'test.external.coordinator',
+  orchestration: {
+    name: 'test.external.coordinator',
+    nodeQuotas: { external_agent: 1 },
+    maxDepth: 2,
+    maxNodes: 2,
+    maxConcurrentReadOnly: 2
+  }
+}
+
 function blockingGateway(): AgentProviderGateway {
   return {
     async chat(input) {
@@ -2689,6 +2702,7 @@ function orchestrationHarness(options: {
   definitions?: AgentDefinition[]
   providerGateways: AgentProviderGateway
   skillStore?: SkillStore
+  externalAgents?: ExternalAgentRegistry
 }) {
   const { store, runs, events, approvals, proofs, invocations, childResults } = memoryStore()
   const statuses = new Map<string, AgentRunStatus[]>()
@@ -2709,7 +2723,8 @@ function orchestrationHarness(options: {
       providerGateways: options.providerGateways,
       runStore: store,
       eventSink: sink,
-      ...(options.skillStore ? { skillStore: options.skillStore } : {})
+      ...(options.skillStore ? { skillStore: options.skillStore } : {}),
+      ...(options.externalAgents ? { externalAgents: options.externalAgents } : {})
     })
   )
   return { harness, store, runs, events, approvals, proofs, invocations, childResults, statuses }
@@ -2786,6 +2801,39 @@ function dispatchGateway(options: DispatchGatewayOptions = {}): AgentProviderGat
           text: '',
           toolCalls: [
             { id: 'call_dispatch_1', name: 'orchestration.dispatch', argumentsJson: dispatchArguments() }
+          ],
+          usage: null,
+          providerRequestId: null
+        }
+      }
+      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+    }
+  }
+}
+
+function externalDispatchGateway(): AgentProviderGateway {
+  let parentStep = 0
+  return {
+    async chat() {
+      parentStep += 1
+      if (parentStep === 1) {
+        return {
+          text: '',
+          toolCalls: [
+            {
+              id: 'call_external_1',
+              name: 'orchestration.dispatch',
+              argumentsJson: JSON.stringify({
+                nodeType: 'external_agent',
+                externalAgentId: 'codex',
+                definitionId: 'external.codex',
+                definitionVersion: '1.0.0',
+                label: 'codex',
+                task: '外部分析',
+                context: {},
+                writesCandidate: false
+              })
+            }
           ],
           usage: null,
           providerRequestId: null
@@ -3222,6 +3270,66 @@ describe('child run orchestration', () => {
     expect(childResults[0]!.id.startsWith('agentChildResult_')).toBe(true)
     expect(toolResults(events, run.id)).toMatchObject([
       { ok: true, output: { childRunId: child.id, status: 'completed', novelty: 'new' } }
+    ])
+  })
+
+  it('bridges an external_agent dispatch without persisting a child run or child result', async () => {
+    const adapter: ExternalAgentAdapter = {
+      id: 'codex',
+      async start() {
+        return { externalRunId: 'xrun_harness' }
+      },
+      async awaitTerminal() {
+        return { status: 'completed', output: { ok: true }, costUsd: 0.1, durationMs: 5 }
+      },
+      async interrupt() {
+        throw new Error('a completed external run must not be interrupted')
+      }
+    }
+    const externalAgents: ExternalAgentRegistry = {
+      get(id) {
+        if (id !== 'codex') return null
+        return { adapter, outputSchema: z.object({ ok: z.boolean() }), resultSchema: 'external-result/1' }
+      }
+    }
+    const { harness, store, events, childResults } = orchestrationHarness({
+      definitions: [definition, externalCoordinatorDefinition],
+      providerGateways: externalDispatchGateway(),
+      externalAgents
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.external.coordinator',
+      idempotencyKey: 'k-external-agent'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    // 外部 run 没有 agent_runs 行：既不产生子 run，也不写 child result。
+    expect(await store.listChildRuns(run.id)).toHaveLength(0)
+    expect(childResults).toHaveLength(0)
+    const durable = events.get(run.id) ?? []
+    expect(durable.some((event) => event.kind === 'child.result')).toBe(false)
+    const summary = durable.find((event) => event.kind === 'external_agent.summary')
+    expect(summary?.payload).toEqual({
+      kind: 'external_agent.summary',
+      summary: {
+        externalRunId: 'xrun_harness',
+        status: 'completed',
+        outputHash: hashCanonical({ ok: true }),
+        costUsd: 0.1,
+        durationMs: 5
+      }
+    })
+    expect(toolResults(events, run.id)).toMatchObject([
+      {
+        ok: true,
+        output: {
+          childRunId: 'xrun_harness',
+          status: 'completed',
+          resultSchema: 'external-result/1',
+          novelty: 'new'
+        }
+      }
     ])
   })
 

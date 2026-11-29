@@ -1,6 +1,12 @@
 import { AGENT_CHILD_RESULT_PAYLOAD_LIMIT, hashCanonical } from '@agent2live/contracts'
 import { z } from 'zod'
 import { AgentRuntimeError, type ChildResultNovelty } from '../contracts'
+import type {
+  ExternalAgentRegistry,
+  ExternalAgentRegistryEntry,
+  ExternalAgentTerminal,
+  ExternalRunSummary
+} from '../external/adapter'
 import { defineTool, type ToolContext, type ToolHandle } from '../tools/definition'
 import { checkDispatch, type DispatchNodeType, type DispatchState, type WorkflowDefinition } from './dispatch'
 
@@ -63,6 +69,10 @@ export interface DispatchToolConfig {
   parentRunId: string
   /** 结果回执回调：宿主持久化子结果，保证恢复时能按同一 hash/新颖度重建证据链。 */
   onResult?: (result: ChildRunResult) => Promise<void>
+  /** 外部运行器注册表；缺省时 external_agent 节点一律按不可用拒绝。 */
+  externalAgents?: ExternalAgentRegistry
+  /** 摘要出口：外部运行收敛后由宿主持久化为 external_agent.summary，工具不持有事件通道。 */
+  emitSummary?: (summary: ExternalRunSummary) => Promise<void>
 }
 
 const dispatchNodeTypes = ['agent', 'tool', 'validator', 'sandbox', 'external_agent'] as const
@@ -75,9 +85,27 @@ const dispatchInputSchema = z
     label: z.string().min(1).max(64),
     task: z.string().min(1).max(4000),
     context: z.record(z.string(), z.unknown()),
-    writesCandidate: z.boolean()
+    writesCandidate: z.boolean(),
+    // 外部节点按注册键定位运行器；其它节点不允许携带，避免同一字段被两种语义复用。
+    externalAgentId: z.string().min(1).max(128).optional()
   })
   .strict()
+  .superRefine((value, ctx) => {
+    if (value.nodeType === 'external_agent' && value.externalAgentId === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['externalAgentId'],
+        message: 'externalAgentId is required for external_agent nodes'
+      })
+    }
+    if (value.nodeType !== 'external_agent' && value.externalAgentId !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['externalAgentId'],
+        message: 'externalAgentId is only allowed for external_agent nodes'
+      })
+    }
+  })
 
 const childRunResultSchema = z
   .object({
@@ -154,17 +182,234 @@ export function createDispatchTracker(
 }
 
 /**
+ * 子结果载荷统一限额：超过上限时只回传可度量的占位对象，hash 也随之落在占位上。
+ * 子 run 与外部运行共用该上限，回执大小不随外部输出的体积膨胀。
+ */
+function cappedPayload(output: unknown): unknown {
+  const normalized = output ?? null
+  const serialized = normalized === null ? null : JSON.stringify(normalized)
+  if (typeof serialized !== 'string') return normalized
+  const bytes = Buffer.byteLength(serialized, 'utf8')
+  return bytes > AGENT_CHILD_RESULT_PAYLOAD_LIMIT ? { truncated: true, bytes } : normalized
+}
+
+/** 中止只结束等待本身；底层等待继续由适配器收敛，调用方负责中断外部运行。 */
+function awaitAbortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const finish = (apply: () => void): void => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      apply()
+    }
+    const onAbort = (): void => finish(() => reject(new AgentRuntimeError('AGENT_RUN_CANCELLED')))
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => finish(() => resolve(value)),
+      (error: unknown) => finish(() => reject(error))
+    )
+    if (signal.aborted) onAbort()
+  })
+}
+
+/** 外部运行没有启动成功时没有真实 run id，用调用 id 派生一个受长度约束的占位标识。 */
+function unstartedRunId(callId: string): string {
+  return `external-unavailable:${callId}`.slice(0, 64)
+}
+
+/** 适配器抛出的结构化错误保留 code；非结构化失败统一按外部不可用回执。 */
+function externalErrorCode(error: unknown): string {
+  if (error instanceof AgentRuntimeError && error.code.length > 0) return error.code.slice(0, 80)
+  return 'AGENT_EXTERNAL_UNAVAILABLE'
+}
+
+/** 外部计量先归一化为契约允许的有限非负整数，畸形值按 0 处理。 */
+function normalizedDuration(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0
+}
+
+/** 成本缺失或非有限时记 null，不把 NaN 写进摘要。 */
+function normalizedCost(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) ? value : null
+}
+
+/**
  * 注册编排派发工具。每次调用先由 checkDispatch 判定配额、总节点数、深度、并发与冗余，
  * 通过后把创建与等待完全委托给 ChildRunFactory；子 run 失败或取消是正常结果而非异常。
  * 子结果超过载荷上限时只回传字节数摘要并对摘要取 hash，完整内容保留在子 run 记录中。
  */
 export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
+  /**
+   * 外部派发的统一收尾：载荷限额、证据新颖度与摘要都走同一条路径。
+   * 只有真实启动的外部 run 才产生摘要，启动失败没有外部标识可记录。
+   */
+  async function settleExternal(input: {
+    externalRunId: string
+    definitionId: string
+    resultSchema: string
+    status: ChildRunStatus
+    output: unknown
+    errorCode: string | null
+    durationMs: number
+    costUsd: number | null
+    summary: boolean
+  }): Promise<ChildRunResult> {
+    const output = cappedPayload(input.output)
+    const resultHash = output === null ? null : hashCanonical(output)
+    const novelty = config.tracker.recordChildResult({
+      completed: input.status === 'completed',
+      resultHash
+    })
+    const result: ChildRunResult = {
+      childRunId: input.externalRunId,
+      definitionId: input.definitionId,
+      status: input.status,
+      output,
+      resultSchema: input.resultSchema,
+      resultHash,
+      novelty,
+      errorCode: input.errorCode,
+      durationMs: input.durationMs
+    }
+    if (input.summary) {
+      await config.emitSummary?.({
+        externalRunId: input.externalRunId,
+        status: result.status,
+        outputHash: result.resultHash,
+        costUsd: normalizedCost(input.costUsd),
+        durationMs: result.durationMs
+      })
+    }
+    return result
+  }
+
+  /**
+   * external_agent 节点：注册表定位运行器后启动并等待外部终止，完成态输出必须通过
+   * 节点声明的 schema 才作为结果，其余状态原样回执。等待被中止时先中断外部运行，
+   * 再以取消收敛；并发槽位由外层 finally 释放。
+   */
+  async function dispatchExternal(
+    input: {
+      definitionId: string
+      task: string
+      context: Record<string, unknown>
+      externalAgentId?: string
+    },
+    context: ToolContext
+  ): Promise<ChildRunResult> {
+    const entry: ExternalAgentRegistryEntry | null =
+      input.externalAgentId === undefined ? null : (config.externalAgents?.get(input.externalAgentId) ?? null)
+    if (entry === null) {
+      throw new AgentRuntimeError(
+        'AGENT_EXTERNAL_UNAVAILABLE',
+        input.externalAgentId === undefined ? {} : { externalAgentId: input.externalAgentId }
+      )
+    }
+    let externalRunId: string
+    try {
+      const started = await entry.adapter.start({
+        task: input.task,
+        context: input.context,
+        signal: context.signal
+      })
+      externalRunId = started.externalRunId
+    } catch (error) {
+      // 启动失败时外部 run 不存在：没有可中断目标与摘要，只回执失败或取消。
+      return settleExternal({
+        externalRunId: unstartedRunId(context.callId),
+        definitionId: input.definitionId,
+        resultSchema: entry.resultSchema,
+        status: context.signal.aborted ? 'cancelled' : 'failed',
+        output: null,
+        errorCode: context.signal.aborted ? null : externalErrorCode(error),
+        durationMs: 0,
+        costUsd: null,
+        summary: false
+      })
+    }
+    const startedAt = context.clock.now()
+    let terminal: ExternalAgentTerminal
+    try {
+      terminal = await awaitAbortable(
+        entry.adapter.awaitTerminal(externalRunId, context.signal),
+        context.signal
+      )
+    } catch (error) {
+      if (context.signal.aborted) {
+        // 等待被中止时外部 run 可能仍在运行：先中断，再按取消收敛。
+        await entry.adapter.interrupt(externalRunId).catch(() => undefined)
+        return settleExternal({
+          externalRunId,
+          definitionId: input.definitionId,
+          resultSchema: entry.resultSchema,
+          status: 'cancelled',
+          output: null,
+          errorCode: null,
+          durationMs: normalizedDuration(context.clock.now() - startedAt),
+          costUsd: null,
+          summary: true
+        })
+      }
+      return settleExternal({
+        externalRunId,
+        definitionId: input.definitionId,
+        resultSchema: entry.resultSchema,
+        status: 'failed',
+        output: null,
+        errorCode: externalErrorCode(error),
+        durationMs: normalizedDuration(context.clock.now() - startedAt),
+        costUsd: null,
+        summary: true
+      })
+    }
+    const durationMs = normalizedDuration(terminal.durationMs)
+    if (terminal.status !== 'completed') {
+      return settleExternal({
+        externalRunId,
+        definitionId: input.definitionId,
+        resultSchema: entry.resultSchema,
+        status: terminal.status,
+        output: terminal.output,
+        errorCode: null,
+        durationMs,
+        costUsd: terminal.costUsd,
+        summary: true
+      })
+    }
+    const validated = entry.outputSchema.safeParse(terminal.output)
+    if (!validated.success) {
+      return settleExternal({
+        externalRunId,
+        definitionId: input.definitionId,
+        resultSchema: entry.resultSchema,
+        status: 'failed',
+        output: null,
+        errorCode: 'AGENT_OUTPUT_SCHEMA_INVALID',
+        durationMs,
+        costUsd: terminal.costUsd,
+        summary: true
+      })
+    }
+    return settleExternal({
+      externalRunId,
+      definitionId: input.definitionId,
+      resultSchema: entry.resultSchema,
+      status: 'completed',
+      output: validated.data,
+      errorCode: null,
+      durationMs,
+      costUsd: terminal.costUsd,
+      summary: true
+    })
+  }
+
   return defineTool(
     {
       id: 'orchestration.dispatch',
       version: '1.0.0',
       description:
-        '向当前编排工作流派发一个子 Agent、工具、验证器、沙箱或外部 Agent 节点，等待其收敛并返回结构化结果与证据新颖度。',
+        '向当前编排工作流派发一个子 Agent、工具、验证器、沙箱或外部 Agent 节点，等待其收敛并返回结构化结果与证据新颖度。external_agent 节点必须提供 externalAgentId。',
       inputSchema: dispatchInputSchema,
       outputSchema: childRunResultSchema,
       parametersJson: {
@@ -176,7 +421,8 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
           label: { type: 'string' },
           task: { type: 'string' },
           context: { type: 'object' },
-          writesCandidate: { type: 'boolean' }
+          writesCandidate: { type: 'boolean' },
+          externalAgentId: { type: 'string' }
         },
         required: [
           'nodeType',
@@ -206,6 +452,17 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
       if (!decision.ok) throw new AgentRuntimeError(decision.code)
       config.tracker.recordStart({ type: input.nodeType, writesCandidate: input.writesCandidate })
       try {
+        if (input.nodeType === 'external_agent') {
+          return await dispatchExternal(
+            {
+              definitionId: input.definitionId,
+              task: input.task,
+              context: input.context,
+              ...(input.externalAgentId === undefined ? {} : { externalAgentId: input.externalAgentId })
+            },
+            context
+          )
+        }
         const child = await config.factory.createChildRun({
           parentRunId: config.parentRunId,
           definitionId: input.definitionId,
@@ -217,13 +474,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
           signal: context.signal
         })
         const settled = await config.factory.awaitChildTerminal(child.runId, context.signal)
-        const settledOutput = settled.output ?? null
-        const serialized = settledOutput === null ? null : JSON.stringify(settledOutput)
-        const payloadBytes = typeof serialized === 'string' ? Buffer.byteLength(serialized, 'utf8') : 0
-        const output =
-          typeof serialized === 'string' && payloadBytes > AGENT_CHILD_RESULT_PAYLOAD_LIMIT
-            ? { truncated: true, bytes: payloadBytes }
-            : settledOutput
+        const output = cappedPayload(settled.output)
         const resultHash = output === null ? null : hashCanonical(output)
         const novelty = config.tracker.recordChildResult({
           completed: settled.status === 'completed',

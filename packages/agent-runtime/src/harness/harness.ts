@@ -34,6 +34,7 @@ import { createBudgetLedger, type BudgetLedger } from '../budget/ledger'
 import { assembleContext } from '../context/assembler'
 import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
+import type { ExternalAgentRegistry } from '../external/adapter'
 import {
   askUserInputSchema,
   createAskUserTool,
@@ -119,6 +120,8 @@ export interface HarnessDeps {
   eventBus?: AgentEventBus
   /** Skill 版本来源；未提供时带 Skill 绑定的 run 在加载阶段失败并标记审计。 */
   skillStore?: SkillStore
+  /** 外部 Agent 运行器注册表；提供后 dispatch 的 external_agent 节点可桥接外部运行。 */
+  externalAgents?: ExternalAgentRegistry
 }
 
 /** 唯一 Agent 运行时门面：run 生命周期、运行中交互与事件订阅。 */
@@ -1084,7 +1087,14 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             workflow: orchestration,
             tracker: createDispatchTracker(orchestration, history, run.depth),
             parentRunId: run.id,
-            onResult: (result) => appendChildResult(run.id, result)
+            onResult: (result) => appendChildResult(run.id, result),
+            // 外部 run 不落 agent_runs 行，摘要经本 run 的事件链持久化；
+            // 工具的 onResult 只服务子 run，外部节点不写入 child_result。
+            ...(deps.externalAgents ? { externalAgents: deps.externalAgents } : {}),
+            emitSummary: async (summary) => {
+              const emitter = await emitterFor(run)
+              await emitter.emit({ kind: 'external_agent.summary', summary })
+            }
           })
         )
       }

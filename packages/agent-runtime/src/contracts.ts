@@ -1,4 +1,10 @@
-import type { AgentOutput, AgentRunStatus, CreateAgentRunRequest, SkillStatus } from '@agent2live/contracts'
+import type {
+  AgentOutput,
+  AgentRunStatus,
+  CreateAgentRunRequest,
+  ExternalRunSummary,
+  SkillStatus
+} from '@agent2live/contracts'
 import type { z } from 'zod'
 import type { LoadedSkill, SkillRef, SkillRejectionReason } from './skills/types'
 import type { ToolApproval, ToolSideEffect } from './tools/definition'
@@ -92,16 +98,7 @@ export type AgentChunkBody =
       resultHash: string
       payload: unknown
     }
-  | {
-      kind: 'external_agent.summary'
-      summary: {
-        externalRunId: string
-        status: 'completed' | 'failed' | 'cancelled' | 'unknown_outcome'
-        outputHash: string | null
-        costUsd: number | null
-        durationMs: number
-      }
-    }
+  | { kind: 'external_agent.summary'; summary: ExternalRunSummary }
   | {
       kind: 'checkpoint'
       checkpointId: string

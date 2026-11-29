@@ -43,6 +43,9 @@ export * from './orchestration/dispatch'
 /** 动态编排派发工具与证据跟踪。 */
 export * from './orchestration/tool'
 
+/** 外部 Agent 运行器适配与注册表；摘要结构沿用契约中的外部运行摘要。 */
+export * from './external/adapter'
+
 /** 运行中交互：转向、补充上下文、提问与审批挂起。 */
 export * from './interaction/inbox'
 export * from './interaction/ask-user'
