@@ -1016,6 +1016,45 @@ describe('runtime interaction', () => {
     ])
   })
 
+  it('completes once when two answers race for the same question', async () => {
+    const { harness, events } = harnessWith({
+      definitions: [askDefinition],
+      providerGateways: askGatewayOf({
+        questions: [{ id: 'q1', prompt: '继续？', type: 'confirm' }],
+        timeoutMs: 600_000
+      })
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.ask',
+      idempotencyKey: 'k-answer-race'
+    })
+    await waitForStatus(harness, run.id, 'waiting_user')
+
+    const outcomes = await Promise.allSettled([
+      harness.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] }),
+      harness.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'no' }] })
+    ])
+    expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1)
+    const rejected = outcomes.find(
+      (outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected'
+    )
+    expect(rejected?.reason).toMatchObject({
+      code: 'AGENT_RUN_NOT_ACTIVE',
+      details: { reason: 'NO_PENDING_QUESTION' }
+    })
+
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    // 只有一个赢家的回答落成结果对；输家不能把已推进的 run 拉回等待态。
+    const results = toolResults(events, run.id)
+    expect(results).toHaveLength(1)
+    expect(results[0]).toMatchObject({
+      ok: true,
+      output: { answers: [{ questionId: 'q1', usedDefault: false }] }
+    })
+  })
+
   it('cancels a run that is waiting for an answer', async () => {
     const { harness } = harnessWith({
       definitions: [askDefinition],

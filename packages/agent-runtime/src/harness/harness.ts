@@ -807,6 +807,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     const run = await deps.runStore.getRun(runId)
     if (closing) return
     if (!run || run.status !== 'waiting_user') return
+    // 状态读取期间回答可能已经领取并提交：复查后再摘除，避免追加第二对事件。
+    if (pending.settled || pendingAsks.get(runId) !== pending) return
     pending.settled = true
     pendingAsks.delete(runId)
     if (pending.timer !== null) clearTimeout(pending.timer)
@@ -860,6 +862,22 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       if (!(error instanceof AgentRuntimeError) || error.code !== 'AGENT_STATE_TRANSITION_INVALID') {
         throw error
       }
+    }
+  }
+
+  /**
+   * 关闭后的等待态修复只作用于本实例仍持有的 run：租约已转手时不能把
+   * 新持有者的 running 强行改回 waiting_user。修复失败只记录，
+   * 关闭本身必须完成，遗留状态交给重启后的 resume 与扫描收敛。
+   */
+  async function restoreRetainedAfterClose(runId: string): Promise<void> {
+    try {
+      const current = await deps.runStore.getRun(runId)
+      if (!current || current.status !== 'running') return
+      if (current.leaseOwner !== deps.ownerId) return
+      await transition(runId, 'waiting_user')
+    } catch (error) {
+      console.error('agent suspension restore failed', error)
     }
   }
 
@@ -1912,7 +1930,18 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       if (closing) throw refuseClosing(runId)
       // 等待点先于状态迁移登记：读取时状态可能仍是 running，由等待方在返回时完成迁移。
       if (run.status === 'waiting_user') {
-        await transition(runId, 'running')
+        try {
+          await transition(runId, 'running')
+        } catch (error) {
+          // 并发回答可能已经先完成迁移：本调用是输家，等待点由赢家结算。
+          if (error instanceof AgentRuntimeError && error.code === 'AGENT_STATE_TRANSITION_INVALID') {
+            throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', {
+              runId,
+              reason: 'NO_PENDING_QUESTION'
+            })
+          }
+          throw error
+        }
         if (closing) {
           await restoreWaiting(runId)
           throw refuseClosing(runId)
@@ -1921,8 +1950,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', { runId, status: run.status })
       }
       if (!waiter.resolve(normalized)) {
-        // 等待点已被关闭或超时结算：本调用可能刚推进过状态，回退后再拒绝。
-        await restoreWaiting(runId)
+        // 等待点已由赢家或超时结算；状态归等待方与循环所有，这里不能回退。
         throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', { runId, reason: 'NO_PENDING_QUESTION' })
       }
       return
@@ -1935,10 +1963,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
     const normalized = normalizedAnswers(pending.input, answers)
     if (closing) throw refuseClosing(runId)
-    pending.settled = true
-    if (pending.timer !== null) clearTimeout(pending.timer)
-    pendingAsks.delete(runId)
-    // 领取等待点后再确认 run 仍在等待提问：关闭或其它推进可能已越过回答窗口。
+    // 领取等待点前先确认 run 仍在等待提问：关闭或其它推进可能已越过回答窗口。
     const current = await deps.runStore.getRun(runId)
     if (closing) throw refuseClosing(runId)
     if (!current || current.status !== 'waiting_user') {
@@ -1947,6 +1972,13 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         status: current?.status ?? 'missing'
       })
     }
+    // 复查与摘除在同一同步段完成：并发超时已经结算时不能追加第二对事件。
+    if (pending.settled || pendingAsks.get(runId) !== pending) {
+      throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', { runId, reason: 'NO_PENDING_QUESTION' })
+    }
+    pending.settled = true
+    if (pending.timer !== null) clearTimeout(pending.timer)
+    pendingAsks.delete(runId)
     await markPendingInvocation(pending, 'succeeded', { outputHash: hashCanonical(normalized) })
     await appendAskTail(runId, pending.callId, { ok: true, output: normalized })
     await transition(runId, 'running')
@@ -2121,11 +2153,12 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       if (suspendedLoops.has(runId)) suspendedTasks.add(task)
     }
     await Promise.allSettled([...loopTasks].filter((task) => !suspendedTasks.has(task)))
+    // 并发回答可能在关闭开始后把状态推进到 running：保留的循环必须回到等待态，
+    // 重启后的 resume 才能在事件流上重新装填问题。修复早于租约释放，
+    // 以本实例仍持有租约为前提；租约已转手的 run 保持新持有者的状态。
+    for (const runId of retained) await restoreRetainedAfterClose(runId)
     // 循环在 finally 里释放自己持有的租约；保留的等待点与未进入循环的登记项在这里兜底释放。
     await Promise.allSettled([...leasedRuns.keys()].map((runId) => releaseRunLease(runId)))
-    // 并发回答可能在关闭开始后把状态推进到 running：保留的循环必须回到等待态，
-    // 重启后的 resume 才能在事件流上重新装填问题。
-    for (const runId of retained) await restoreWaiting(runId)
     activeChildren.clear()
     parentStatusLocks.clear()
     cancelledParents.clear()

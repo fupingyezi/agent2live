@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import type Database from 'better-sqlite3'
-import { hashCanonical, newId, type AgentRunStatus } from '@agent2live/contracts'
+import { hashCanonical, isTerminalRunStatus, newId, type AgentRunStatus } from '@agent2live/contracts'
 import {
   LEASE_TTL_MS,
   createAgentHarness,
@@ -712,6 +712,145 @@ describe('waiting_user restart recovery', () => {
     await third.resume(run.id)
     await third.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] })
     expect((await third.awaitTerminal(run.id)).status).toBe('completed')
+  })
+
+  it('appends one result pair when a re-armed answer races its timeout', async () => {
+    const runtime = setup()
+    const calls: ProviderChatInput[] = []
+    const gateway = askGatewayOf(
+      calls,
+      JSON.stringify({
+        questions: [{ id: 'q1', prompt: '继续？', type: 'confirm' }],
+        timeoutMs: 1_000
+      })
+    )
+    const first = runtime.startHarness({
+      definitions: [askDefinition],
+      providerGateways: gateway,
+      ownerId: 'race-timeout-before'
+    })
+    const run = await first.createRun(
+      runInput(askDefinition.id, 'k-race-ask-timeout', {
+        connectionId: 'conn_1',
+        modelId: 'm'
+      })
+    )
+    await waitForStatus(first, run.id, 'waiting_user')
+    await first.close()
+
+    const second = runtime.startHarness({
+      definitions: [askDefinition],
+      providerGateways: gateway,
+      ownerId: 'race-timeout-after'
+    })
+    await second.resume(run.id)
+
+    // 让超时路径先进入状态读取并停在那里，再从回答侧提交：两条路径在真实实现里
+    // 只有一方能领取等待点，事件流必须只出现一对 completed/result。
+    const originalGetRun = runtime.store.getRun.bind(runtime.store)
+    let holdNext = true
+    let markEntered: () => void = () => undefined
+    let releaseHold: () => void = () => undefined
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve
+    })
+    runtime.store.getRun = async (id) => {
+      if (holdNext && id === run.id) {
+        holdNext = false
+        markEntered()
+        await new Promise<void>((resolve) => {
+          releaseHold = resolve
+        })
+      }
+      return originalGetRun(id)
+    }
+    try {
+      await entered
+      await second.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] })
+    } finally {
+      runtime.store.getRun = originalGetRun
+      releaseHold()
+    }
+
+    const settled = await second.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    const events = await runtime.store.readEvents(run.id, 0)
+    expect(verifyEventChain(events)).toEqual({ ok: true })
+    const completions = events.filter(
+      (event) => event.kind === 'tool.call.completed' && payloadOf(event).callId === 'call_ask'
+    )
+    expect(completions).toHaveLength(1)
+    const results = events.filter(
+      (event) => event.kind === 'tool.result' && payloadOf(event).callId === 'call_ask'
+    )
+    expect(results).toHaveLength(1)
+    expect(payloadOf(results[0]!).result).toEqual({
+      ok: true,
+      output: { answers: [{ questionId: 'q1', value: 'yes', usedDefault: false }] }
+    })
+  })
+
+  it('aborts and awaits the loop after a successful answer transition', async () => {
+    const runtime = setup()
+    const calls: ProviderChatInput[] = []
+    const gateway = askGatewayOf(calls)
+    const harness = runtime.startHarness({
+      definitions: [askDefinition],
+      providerGateways: gateway,
+      ownerId: 'answer-then-close'
+    })
+    const run = await harness.createRun(
+      runInput(askDefinition.id, 'k-answer-then-close', {
+        connectionId: 'conn_1',
+        modelId: 'm'
+      })
+    )
+    await waitForStatus(harness, run.id, 'waiting_user')
+
+    // 回答已经交付给循环后再关闭：关闭必须中止并等待循环，而不是保留一个已推进的 run。
+    await harness.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] })
+    await expect(harness.close()).resolves.toBeUndefined()
+
+    const settled = await runtime.store.getRun(run.id)
+    expect(settled).not.toBeNull()
+    expect(isTerminalRunStatus(settled!.status)).toBe(true)
+    expect(settled?.leaseOwner).toBeNull()
+    const events = await runtime.store.readEvents(run.id, 0)
+    expect(verifyEventChain(events)).toEqual({ ok: true })
+    const completions = events.filter((event) => event.kind === 'tool.call.completed')
+    const results = events.filter((event) => event.kind === 'tool.result')
+    expect(completions).toHaveLength(1)
+    expect(results).toHaveLength(1)
+  })
+
+  it('does not revert a retained run owned by another worker', async () => {
+    const runtime = setup()
+    const calls: ProviderChatInput[] = []
+    const gateway = askGatewayOf(calls)
+    const harness = runtime.startHarness({
+      definitions: [askDefinition],
+      providerGateways: gateway,
+      ownerId: 'stale-owner'
+    })
+    const run = await harness.createRun(
+      runInput(askDefinition.id, 'k-owned-elsewhere', {
+        connectionId: 'conn_1',
+        modelId: 'm'
+      })
+    )
+    await waitForStatus(harness, run.id, 'waiting_user')
+    await harness.close()
+
+    // 另一个 worker 接管并把 run 推进到 running；旧实例再次关闭时不得强行回退。
+    expect(await runtime.store.acquireLease(run.id, 'other-owner', runtime.clock.now() + LEASE_TTL_MS)).toBe(
+      true
+    )
+    await runtime.store.updateRun(run.id, { status: 'running' })
+
+    await expect(harness.close()).resolves.toBeUndefined()
+    const settled = await runtime.store.getRun(run.id)
+    expect(settled?.status).toBe('running')
+    expect(settled?.leaseOwner).toBe('other-owner')
   })
 })
 
