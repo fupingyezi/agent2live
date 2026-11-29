@@ -20,6 +20,7 @@ import {
   type ToolCallRecord
 } from '../contracts'
 import type { ApprovalGate } from '../interaction/approval'
+import { verifyEventChain } from '../replay/rebuild'
 import { defineTool, type AgentToolGateway } from '../tools/definition'
 
 const definition: AgentDefinition = {
@@ -74,6 +75,13 @@ const coordinatorDefinition: AgentDefinition = {
   }
 }
 
+const slowWriteDefinition: AgentDefinition = {
+  ...definition,
+  id: 'test.lease.slow-write',
+  allowedTools: ['test.lease.slow'],
+  limits: { maxSteps: 3, maxWallTimeMs: 600_000, maxToolCalls: 2 }
+}
+
 const writeTool = defineTool(
   {
     id: 'test.lease.write',
@@ -89,6 +97,55 @@ const writeTool = defineTool(
   },
   async () => ({ ok: true })
 )
+
+/** 阻塞到 run 被中止的副作用工具：让 started 事件与调用行停留在执行中。 */
+function slowWriteTool(onExecute: () => void) {
+  return defineTool(
+    {
+      id: 'test.lease.slow',
+      version: '1.0.0',
+      description: '慢速副作用工具',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ ok: z.boolean() }),
+      sideEffect: 'workspace-write',
+      approval: 'never',
+      timeoutMs: 600_000,
+      maxOutputBytes: 1024,
+      concurrency: 'exclusive'
+    },
+    async (_input, context) => {
+      onExecute()
+      await new Promise<never>((_resolve, reject) => {
+        if (context.signal.aborted) {
+          reject(new AgentRuntimeError('AGENT_RUN_CANCELLED'))
+          return
+        }
+        context.signal.addEventListener('abort', () => reject(new AgentRuntimeError('AGENT_RUN_CANCELLED')), {
+          once: true
+        })
+      })
+      throw new Error('unreachable')
+    }
+  )
+}
+
+function slowWriteGateway(): AgentProviderGateway {
+  let turn = 0
+  return {
+    async chat() {
+      turn += 1
+      if (turn === 1) {
+        return {
+          text: '',
+          toolCalls: [{ id: 'call_slow', name: 'test.lease.slow', argumentsJson: '{}' }],
+          usage: null,
+          providerRequestId: null
+        }
+      }
+      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+    }
+  }
+}
 
 const modelInput = {
   definitionId: definition.id,
@@ -515,18 +572,57 @@ describe('worker lease heartbeat', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]!.signal.aborted).toBe(true)
     expect(leases.size).toBe(0)
-    // 丢失写权后不再追加任何 error 事件：租约丢失只落在终态行的错误码上，
-    // 否则本进程的追加可能与新持有者的事件 seq/hash 链冲突。
-    const errorCodes = (events.get(run.id) ?? [])
-      .filter((event) => event.kind === 'error')
-      .map((event) => (event.payload as { code?: string }).code)
-    expect(errorCodes).not.toContain('SYS_INTERNAL')
-    expect(errorCodes).not.toContain('AGENT_LEASE_LOST')
+    // 丢失写权只允许留下唯一一条终态 error；之后循环的兜底与结果路径都不得再追加事件。
+    const durable = events.get(run.id) ?? []
+    const errors = durable.filter((event) => event.kind === 'error')
+    expect(errors.map((event) => (event.payload as { code?: string }).code)).toEqual(['AGENT_LEASE_LOST'])
+    expect(durable.slice(durable.indexOf(errors[0]!) + 1)).toEqual([])
+    expect(verifyEventChain(durable)).toEqual({ ok: true })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('fences durable and invocation writes after losing the lease mid-tool', async () => {
+    let executed = 0
+    const { harness, store, events, leaseControl } = setup({
+      definitions: [slowWriteDefinition],
+      gateway: () => slowWriteGateway(),
+      toolGateway: { list: () => [slowWriteTool(() => (executed += 1))] }
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: slowWriteDefinition.id,
+      idempotencyKey: 'lease-in-flight-tool'
+    })
+    await waitForStatus(harness, run.id, 'running')
+    for (let attempt = 0; attempt < 200 && executed === 0; attempt += 1) await settle(1)
+    expect(executed).toBe(1)
+
+    leaseControl.denyRenew = true
+    await settle(LEASE_HEARTBEAT_MS)
+    // 中止后的循环还要把拒绝结果与写入尝试走完；护栏必须让这些路径全部短路。
+    for (let attempt = 0; attempt < 50; attempt += 1) await settle(1)
+
+    const settled = await harness.getRun(run.id)
+    expect(settled?.status).toBe('unknown_outcome')
+    expect(settled?.errorCode).toBe('AGENT_LEASE_LOST')
+
+    const durable = events.get(run.id) ?? []
+    const lossIndex = durable.findIndex(
+      (event) => event.kind === 'error' && (event.payload as { code?: string }).code === 'AGENT_LEASE_LOST'
+    )
+    expect(lossIndex).toBeGreaterThanOrEqual(0)
+    // 丢掉租约之后没有任何 durable 事件：completed/result 与兜底 error 都被护栏挡住。
+    expect(durable.slice(lossIndex + 1)).toEqual([])
+    expect(verifyEventChain(durable)).toEqual({ ok: true })
+    // 调用行停在 started：fenced recorder 在更新前抛错，没有 succeeded/failed 写入。
+    const invocations = await store.listToolCalls(run.id)
+    expect(invocations).toHaveLength(1)
+    expect(invocations[0]).toMatchObject({ status: 'started', finishedAt: null })
     expect(vi.getTimerCount()).toBe(0)
   })
 
   it('settles waiting_user as failed because unknown_outcome is unreachable', async () => {
-    const { harness, leaseControl } = setup({
+    const { harness, events, leaseControl } = setup({
       definitions: [askDefinition],
       gateway: () => askGateway()
     })
@@ -543,10 +639,12 @@ describe('worker lease heartbeat', () => {
     const settled = await harness.getRun(run.id)
     expect(settled?.status).toBe('failed')
     expect(settled?.errorCode).toBe('AGENT_LEASE_LOST')
+    const errors = (events.get(run.id) ?? []).filter((event) => event.kind === 'error')
+    expect(errors.map((event) => (event.payload as { code?: string }).code)).toEqual(['AGENT_LEASE_LOST'])
   })
 
   it('settles lease loss in waiting_approval as unknown_outcome', async () => {
-    const { harness, leaseControl } = setup({
+    const { harness, events, leaseControl } = setup({
       definitions: [approvalDefinition],
       gateway: () => approvalGateway(),
       toolGateway: { list: () => [writeTool] },
@@ -565,6 +663,10 @@ describe('worker lease heartbeat', () => {
     const settled = await harness.getRun(run.id)
     expect(settled?.status).toBe('unknown_outcome')
     expect(settled?.errorCode).toBe('AGENT_LEASE_LOST')
+    const durable = events.get(run.id) ?? []
+    const errors = durable.filter((event) => event.kind === 'error')
+    expect(errors.map((event) => (event.payload as { code?: string }).code)).toEqual(['AGENT_LEASE_LOST'])
+    expect(durable.slice(durable.indexOf(errors[0]!) + 1)).toEqual([])
   })
 
   it('settles a waiting_child parent as unknown_outcome when its lease is lost', async () => {

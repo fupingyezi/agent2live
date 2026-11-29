@@ -27,7 +27,8 @@ import {
   type MediaResolver,
   type PendingApproval,
   type PersistedAgentEvent,
-  type SnapshotProvider
+  type SnapshotProvider,
+  type ToolInvocationRecorder
 } from '../contracts'
 import { createBudgetLedger, type BudgetLedger } from '../budget/ledger'
 import { assembleContext } from '../context/assembler'
@@ -62,7 +63,7 @@ import type {
   SkillStore
 } from '../skills/types'
 import type { AgentToolGateway } from '../tools/definition'
-import { createToolRegistry } from '../tools/registry'
+import { createToolRegistry, type ToolRegistry } from '../tools/registry'
 import { createStoreApprovalGate, withApprovalLifecycle, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval-gate'
 import { createToolInvocationRecorder } from './invocation-recorder'
 import {
@@ -311,6 +312,40 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     createChildRun,
     awaitChildTerminal,
     interruptChild: interrupt
+  }
+
+  /** 租约丢失后本进程不再拥有事件的写权：任何持久或临时写入都必须在此处失败关闭。 */
+  function assureLeaseHeld(runId: string): void {
+    if (lostLeases.has(runId)) throw new AgentRuntimeError('AGENT_LEASE_LOST', { runId })
+  }
+
+  /** 循环拿到的是带护栏的 emitter：标记设置后连 ephemeral 通道也不再写。 */
+  function fencedEmitter(runId: string, emitter: ChunkEmitter): ChunkEmitter {
+    return {
+      async emit(body) {
+        assureLeaseHeld(runId)
+        await emitter.emit(body)
+      },
+      state: () => emitter.state()
+    }
+  }
+
+  /** 调用审计与事件链同属 run 的持久记录；丢失租约后两者必须同时停止写入。 */
+  function fencedRecorder(runId: string, recorder: ToolInvocationRecorder): ToolInvocationRecorder {
+    return {
+      async begin(record) {
+        assureLeaseHeld(runId)
+        return recorder.begin(record)
+      },
+      async mark(id, status, patch) {
+        assureLeaseHeld(runId)
+        await recorder.mark(id, status, patch)
+      },
+      async recordDenied(prepared, denial) {
+        assureLeaseHeld(runId)
+        await recorder.recordDenied(prepared, denial)
+      }
+    }
   }
 
   function findDefinition(definitionId: string, definitionVersion: string): AgentDefinition | null {
@@ -640,8 +675,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
    * unknown_outcome；waiting_user 只能 failed。两者都带 AGENT_LEASE_LOST，交由其后的
    * 业务重试因果说明为何没有结果。
    *
-   * 只写状态行、不追加 durable 事件：丢失租约后事件链的写权已不属于本进程，
-   * 继续追加可能与新持有者的事件 seq/hash 链冲突。审计以终态行的错误码为准。
+   * 只负责状态行：唯一的终态 error 已由心跳在设置护栏前入队，本函数与之后的
+   * 任何路径都不再追加事件；新持有者接管后事件链不会与旧进程的写入交叉。
    */
   async function settleLeaseLost(runId: string): Promise<void> {
     const current = await deps.runStore.getRun(runId)
@@ -1009,11 +1044,61 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     return history
   }
 
+  /**
+   * 注册本轮可调用的工具：宿主句柄、已加载 Skill 的参考读取、提问与编排派发。
+   * 恢复期的受控重放使用同一份装配；signal 为 null 时不注册提问工具，
+   * 因为重新提问需要重新进入等待态，不属于“重放已开始调用”的语义。
+   */
+  async function buildToolRegistry(
+    run: AgentRunRecord,
+    definition: AgentDefinition,
+    activeSkills: LoadedSkill[],
+    signal: AbortSignal | null
+  ): Promise<ToolRegistry> {
+    const registry = createToolRegistry()
+    const handles = deps.toolGateway.list()
+    for (const handle of handles) registry.register(handle)
+    // Skill 参考读取工具只服务本轮实际加载成功的 Skill；未声明白名单时不暴露。
+    if (
+      activeSkills.length > 0 &&
+      definition.allowedTools.includes('skill.read_reference') &&
+      !handles.some((handle) => handle.id === 'skill.read_reference')
+    ) {
+      registry.register(createSkillReadReferenceTool(skillRuntimeOf(), activeSkills))
+    }
+    const askUserProvided = handles.some((handle) => handle.id === 'agent.ask_user')
+    if (signal !== null && definition.allowedTools.includes('agent.ask_user') && !askUserProvided) {
+      registry.register(createAskUserTool((input) => waitForUserAnswer(run, input, signal)))
+    }
+    const orchestration = definition.orchestration
+    if (orchestration) {
+      const dispatchProvided = handles.some((handle) => handle.id === 'orchestration.dispatch')
+      if (!dispatchProvided) {
+        // 配额与证据链按 run 持有；恢复时只用有新证据的历史重建新颖度计数。
+        const history = (await deps.runStore.listChildResults(run.id))
+          .filter((record) => record.novelty !== 'not_applicable')
+          .map((record) => ({ resultHash: record.resultHash, definitionId: record.definitionId }))
+        registry.register(
+          createDispatchTool({
+            factory: childFactory,
+            workflow: orchestration,
+            tracker: createDispatchTracker(orchestration, history, run.depth),
+            parentRunId: run.id,
+            onResult: (result) => appendChildResult(run.id, result)
+          })
+        )
+      }
+    }
+    return registry
+  }
+
   async function startLoop(run: AgentRunRecord, registered?: AbortController): Promise<void> {
     if (!registered && controllers.has(run.id)) return
     const controller = registered ?? new AbortController()
     controllers.set(run.id, controller)
+    // emitter 从创建起就带租约护栏；lossEmitter 只保留给心跳追加唯一一条丢失事件。
     let emitter: ChunkEmitter | null = null
+    let lossEmitter: ChunkEmitter | null = null
     let heartbeat: unknown = null
     let heartbeatActive = false
     let generation: number | null = null
@@ -1042,12 +1127,18 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       ) {
         return
       }
+      // 唯一一条终态 error 先入队再设置护栏：emit 先于标记调用即可排在链尾，
+      // 同时标记在 emit 返回前设置，避免循环在等待写入期间追加下一条事件。
+      const lossEvent = lossEmitter
+        ? lossEmitter.emit({ kind: 'error', code: 'AGENT_LEASE_LOST', retryable: false })
+        : Promise.resolve()
       lostLeases.add(run.id)
       stopHeartbeat()
       // 先落终态再中止：循环收到的取消/异常不能把租约丢失覆盖成 cancelled/failed。
       // 收敛失败也必须中止循环；错误只上报，不让丢失持有权的进程继续推进。
       let settlementError: unknown = null
       try {
+        await lossEvent.catch(() => undefined)
         await settleLeaseLost(run.id)
       } catch (error) {
         settlementError = error
@@ -1090,7 +1181,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         await failRun(run.id, 'AGENT_DEFINITION_NOT_FOUND')
         return
       }
-      emitter = createChunkEmitter({
+      const rawEmitter = createChunkEmitter({
         runId: run.id,
         parentRunId: run.parentRunId,
         clock: deps.clock,
@@ -1098,6 +1189,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         sink: deps.eventSink,
         start
       })
+      lossEmitter = rawEmitter
+      emitter = fencedEmitter(run.id, rawEmitter)
       emitters.set(run.id, emitter)
       // 两种执行模式都先校验事件链：seq 缺口或 hash 不符说明记录被删除或改写，继续运行会把
       // 篡改后的历史当作事实。首个可疑 seq 随错误事件持久化，便于事后定位。
@@ -1214,40 +1307,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         }
         activeSkills = prepared.skills
       }
-      const registry = createToolRegistry()
-      const handles = deps.toolGateway.list()
-      for (const handle of handles) registry.register(handle)
-      // Skill 参考读取工具只服务本轮实际加载成功的 Skill；未声明白名单时不暴露。
-      if (
-        activeSkills.length > 0 &&
-        definition.allowedTools.includes('skill.read_reference') &&
-        !handles.some((handle) => handle.id === 'skill.read_reference')
-      ) {
-        registry.register(createSkillReadReferenceTool(skillRuntimeOf(), activeSkills))
-      }
-      const askUserProvided = handles.some((handle) => handle.id === 'agent.ask_user')
-      if (definition.allowedTools.includes('agent.ask_user') && !askUserProvided) {
-        registry.register(createAskUserTool((input) => waitForUserAnswer(run, input, controller.signal)))
-      }
+      const registry = await buildToolRegistry(run, definition, activeSkills, controller.signal)
       const orchestration = definition.orchestration
-      if (orchestration) {
-        const dispatchProvided = handles.some((handle) => handle.id === 'orchestration.dispatch')
-        if (!dispatchProvided) {
-          // 配额与证据链按 run 持有；恢复时只用有新证据的历史重建新颖度计数。
-          const history = (await deps.runStore.listChildResults(run.id))
-            .filter((record) => record.novelty !== 'not_applicable')
-            .map((record) => ({ resultHash: record.resultHash, definitionId: record.definitionId }))
-          registry.register(
-            createDispatchTool({
-              factory: childFactory,
-              workflow: orchestration,
-              tracker: createDispatchTracker(orchestration, history, run.depth),
-              parentRunId: run.id,
-              onResult: (result) => appendChildResult(run.id, result)
-            })
-          )
-        }
-      }
       const approvalGate = deps.approvalGate
         ? withApprovalLifecycle(deps.approvalGate, {
             enter: enterApprovalWait,
@@ -1263,6 +1324,15 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         ...(checkpointRecovery.budget === null ? {} : { initial: checkpointRecovery.budget }),
         startedAt: run.createdAt
       })
+      const loopInvocations = fencedRecorder(
+        run.id,
+        createToolInvocationRecorder({
+          runId: run.id,
+          runStore: deps.runStore,
+          ids: deps.ids,
+          clock: deps.clock
+        })
+      )
       const outcome = await runLoop({
         runId: run.id,
         scope: run.scope,
@@ -1284,12 +1354,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             }
           : {}),
         baseHashes: run.baseHashes,
-        invocations: createToolInvocationRecorder({
-          runId: run.id,
-          runStore: deps.runStore,
-          ids: deps.ids,
-          clock: deps.clock
-        }),
+        invocations: loopInvocations,
         policy,
         approvalGate,
         initialHistory,
@@ -1816,6 +1881,207 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     return false
   }
 
+  /**
+   * 已开始但还没有 completed/result 的调用，按开始顺序返回。调用身份来自 requested 事件；
+   * 任一 started 事件无法与 requested 配对时返回 null——没有身份的调用不能安全重放。
+   */
+  function interruptedStartedCalls(
+    events: PersistedAgentEvent[]
+  ): Array<{ callId: string; toolId: string; argumentsJson: string; inputHash: string | null }> | null {
+    const calls = new Map<
+      string,
+      {
+        toolId: string
+        argumentsJson: string
+        inputHash: string | null
+        started: boolean
+        finished: boolean
+      }
+    >()
+    let unparsedStart = false
+    for (const event of events) {
+      const payload = eventRecord(event)
+      if (event.kind === 'tool.call.requested') {
+        const rawCall = payload?.call
+        if (typeof rawCall !== 'object' || rawCall === null || Array.isArray(rawCall)) continue
+        const call = rawCall as Record<string, unknown>
+        const id = stringField(call, 'id')
+        const name = stringField(call, 'name')
+        const argumentsJson = stringField(call, 'argumentsJson')
+        if (id === null || name === null || argumentsJson === null) continue
+        calls.set(id, {
+          toolId: name,
+          argumentsJson,
+          inputHash: null,
+          started: false,
+          finished: false
+        })
+        continue
+      }
+      const callId = stringField(payload, 'callId')
+      if (callId === null) {
+        if (event.kind === 'tool.call.started') unparsedStart = true
+        continue
+      }
+      const call = calls.get(callId)
+      if (event.kind === 'tool.call.prepared' && call) {
+        const inputHash = stringField(payload, 'inputHash')
+        if (inputHash !== null) call.inputHash = inputHash
+      }
+      if (event.kind === 'tool.call.started') {
+        if (call) call.started = true
+        else unparsedStart = true
+      }
+      if (event.kind === 'tool.call.completed' || event.kind === 'tool.result') {
+        if (call) call.finished = true
+      }
+    }
+    if (unparsedStart) return null
+    const unresolved: Array<{
+      callId: string
+      toolId: string
+      argumentsJson: string
+      inputHash: string | null
+    }> = []
+    for (const [callId, call] of calls) {
+      if (!call.started || call.finished) continue
+      unresolved.push({
+        callId,
+        toolId: call.toolId,
+        argumentsJson: call.argumentsJson,
+        inputHash: call.inputHash
+      })
+    }
+    return unresolved
+  }
+
+  /** 恢复重放只需要工具集合：Skill 审计由随后的正常循环重新落一次，这里不重复写事件。 */
+  async function recoverySkills(run: AgentRunRecord, definition: AgentDefinition): Promise<LoadedSkill[]> {
+    if ((definition.skills?.length ?? 0) === 0) return []
+    const silent: ChunkEmitter = {
+      async emit() {},
+      state: () => ({ lastSeq: 0, lastHash: null })
+    }
+    try {
+      return (await prepareSkills(run.id, definition, silent)).skills
+    } catch {
+      return []
+    }
+  }
+
+  /** 恢复后的调用行按 callId 落终态；行缺失时 completed/result 仍是权威记录。 */
+  async function markRecoveredInvocation(
+    runId: string,
+    callId: string,
+    status: 'succeeded' | 'failed',
+    patch: { outputHash?: string; errorCode?: string }
+  ): Promise<void> {
+    let recordId: string | null = null
+    try {
+      for (const record of await deps.runStore.listToolCalls(runId)) {
+        if (record.callId === callId) recordId = record.id
+      }
+    } catch {
+      recordId = null
+    }
+    if (recordId === null) return
+    await deps.runStore.updateToolCallStatus(recordId, status, {
+      ...patch,
+      finishedAt: deps.clock.now()
+    })
+  }
+
+  /**
+   * 受控重放一次中断的调用：只处理已开始且没有 completed/result 的调用，
+   * 用同一份 argumentsJson 重新校验并执行，然后把 completed 与 result 追加到原事件链尾。
+   * 只读/纯计算调用与等待子级时的派发可以重放；其它副作用调用返回 false，保持原状
+   * 交给扫描收敛。执行失败也按失败结果补齐链尾，run 仍可继续下一步。
+   */
+  async function recoverInterruptedCalls(run: AgentRunRecord, definition: AgentDefinition): Promise<boolean> {
+    const events = await deps.runStore.readEvents(run.id, 0)
+    // 重放执行任何工具之前先验链：不可信的记录不能驱动副作用，也不能成为重放参数。
+    if (!verifyEventChain(events).ok) return false
+    const unresolved = interruptedStartedCalls(events)
+    if (unresolved === null || unresolved.length === 0) return false
+    const waitingChild = run.status === 'waiting_child'
+    // 只有悬空调用真的用到 Skill 参考读取时才加载 Skill，避免恢复路径重复 Skill 账本写入。
+    const activeSkills = unresolved.some((call) => call.toolId === 'skill.read_reference')
+      ? await recoverySkills(run, definition)
+      : []
+    const registry = await buildToolRegistry(run, definition, activeSkills, null)
+    const resumable = unresolved.every((call) => {
+      const spec = registry.resolve(call.toolId)
+      if (!spec) return false
+      // 派发声明 external，但子 run 以 callId 形成幂等键：等待子级的父 run 可以重放。
+      if (call.toolId === 'orchestration.dispatch') return waitingChild
+      return spec.sideEffect === 'none' || spec.sideEffect === 'read'
+    })
+    if (!resumable) return false
+    if (waitingChild && !unresolved.some((call) => call.toolId === 'orchestration.dispatch')) {
+      return false
+    }
+    // 先全部校验参数再执行：任一调用与持久化 inputHash 不一致时整体拒绝，
+    // 避免前半批已重放、后半批才发现记录不可信。
+    const attempts = unresolved.map((call) => {
+      const spec = registry.resolve(call.toolId)
+      return {
+        call,
+        prepared: registry.prepare({
+          toolId: call.toolId,
+          version: spec?.version ?? '1.0.0',
+          argumentsJson: call.argumentsJson,
+          allowedTools: definition.allowedTools
+        })
+      }
+    })
+    for (const attempt of attempts) {
+      if (
+        attempt.prepared.ok &&
+        attempt.call.inputHash !== null &&
+        attempt.prepared.call.inputHash !== attempt.call.inputHash
+      ) {
+        return false
+      }
+    }
+    const emitter = await emitterFor(run)
+    const remainingContextTokens = definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
+    try {
+      for (const { call, prepared } of attempts) {
+        let result: unknown
+        let status: 'succeeded' | 'failed'
+        let patch: { outputHash?: string; errorCode?: string }
+        if (!prepared.ok) {
+          result = { ok: false, code: prepared.code, detail: prepared.detail ?? null }
+          status = 'failed'
+          patch = { errorCode: prepared.code }
+        } else {
+          const outcome = await registry.executePrepared(prepared.call, {
+            runId: run.id,
+            callId: call.callId,
+            signal: new AbortController().signal,
+            clock: deps.clock,
+            budget: { remainingContextTokens }
+          })
+          if (outcome.ok) {
+            result = { ok: true, output: outcome.output }
+            status = 'succeeded'
+            patch = { outputHash: outcome.outputHash }
+          } else {
+            result = { ok: false, code: outcome.code, detail: outcome.detail ?? null }
+            status = 'failed'
+            patch = { errorCode: outcome.code }
+          }
+        }
+        await emitter.emit({ kind: 'tool.call.completed', callId: call.callId })
+        await emitter.emit({ kind: 'tool.result', callId: call.callId, result })
+        await markRecoveredInvocation(run.id, call.callId, status, patch)
+      }
+    } finally {
+      releaseIdleEmitter(run.id)
+    }
+    return true
+  }
+
   async function performResume(runId: string): Promise<AgentRunRecord> {
     const run = await requireRun(runId)
     // 终态 run 不再接受任何推进请求：恢复一个已经收敛的运行只会掩盖调用方的状态误判。
@@ -1825,16 +2091,25 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     // 活跃 loop 拥有该 run：恢复请求不能在中途重验基底，否则会把正在推进的运行判死。
     if (controllers.has(runId)) return requireRun(runId)
     if (!(await verifyResumeBase(run))) return requireRun(runId)
-    // 等待态没有可继续推进的步骤：问答与审批都需要外部输入，重启它们会重复副作用。
-    if (
-      run.status === 'waiting_user' ||
-      run.status === 'waiting_approval' ||
-      run.status === 'waiting_child'
-    ) {
+    // 等待外部输入的运行没有可继续推进的步骤：问答从事件流重新装填，审批保持原状。
+    if (run.status === 'waiting_user' || run.status === 'waiting_approval') {
       // 进程内等待点在重启后已丢失：从事件流重建问题并重新计时，run 保持等待中。
       if (run.status === 'waiting_user') await rearmPendingAsk(run)
       return requireRun(runId)
     }
+    // 等待子级时只有悬空的派发调用可以按 callId 幂等重放；没有可重放调用时保持等待。
+    if (run.status === 'waiting_child') {
+      const definition = findDefinition(run.definitionId, run.definitionVersion)
+      if (!definition) return requireRun(runId)
+      if (!(await recoverInterruptedCalls(run, definition))) return requireRun(runId)
+      const latest = await requireRun(runId)
+      if (latest.status === 'waiting_child') await transition(runId, 'running')
+      const current = await requireRun(runId)
+      if (current.status === 'running') scheduleLoop(current)
+      return requireRun(runId)
+    }
+    const definition = findDefinition(run.definitionId, run.definitionVersion)
+    if (definition) await recoverInterruptedCalls(run, definition)
     scheduleLoop(run)
     return requireRun(runId)
   }

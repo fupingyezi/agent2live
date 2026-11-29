@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AgentRunStatus } from '@agent2live/contracts'
 import {
+  AgentRuntimeError,
   LEASE_TTL_MS,
   createChunkEmitter,
   verifyEventChain,
@@ -82,6 +83,9 @@ function fakeStore(runs: AgentRunRecord[], events: Map<string, PersistedAgentEve
   const store: SweepStore = {
     async listNonTerminalRuns() {
       return runs
+    },
+    async getRun(id) {
+      return runs.find((run) => run.id === id) ?? null
     },
     async readEvents(runId, afterSeq) {
       return (events.get(runId) ?? []).filter((event) => event.seq > afterSeq)
@@ -452,6 +456,93 @@ describe('sweepInterruptedRuns', () => {
       { runId: 'arun_appr', decision: 'unknown_outcome' }
     ])
     expect(startup.updates).toHaveLength(2)
+  })
+
+  it('skips a run whose lease appears after the list snapshot', async () => {
+    const events = await buildEvents('arun_race_lease', [
+      { kind: 'tool.call.requested', call: { id: 'c1', name: 'psd.patch', argumentsJson: '{}' } },
+      { kind: 'tool.call.started', callId: 'c1' }
+    ])
+    const { store, appended, updates, published } = fakeStore(
+      [runRecord('arun_race_lease', 'running')],
+      new Map([['arun_race_lease', events]])
+    )
+    const readEvents = store.readEvents.bind(store)
+    store.readEvents = async (runId, afterSeq) => {
+      // 列表快照之后、读取事件之前，另一个 worker 取得了未过期租约。
+      const run = await store.getRun(runId)
+      if (run) {
+        run.leaseOwner = 'worker-b'
+        run.leaseExpiresAt = 9000
+      }
+      return readEvents(runId, afterSeq)
+    }
+
+    const results = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
+      clock,
+      ids,
+      ownerId: 'worker-a'
+    })
+
+    expect(results).toEqual([])
+    expect(appended).toEqual([])
+    expect(updates).toEqual([])
+    expect(published).toEqual([])
+  })
+
+  it('skips a run that became terminal in the same window and still processes the rest', async () => {
+    const events = await buildEvents('arun_race_terminal', [
+      { kind: 'tool.call.requested', call: { id: 'c1', name: 'psd.patch', argumentsJson: '{}' } },
+      { kind: 'tool.call.started', callId: 'c1' }
+    ])
+    const { store, appended, updates } = fakeStore(
+      [runRecord('arun_race_terminal', 'running'), runRecord('arun_race_other', 'waiting_approval')],
+      new Map([['arun_race_terminal', events]])
+    )
+    const readEvents = store.readEvents.bind(store)
+    store.readEvents = async (runId, afterSeq) => {
+      // 扫描读到的事件属于已收敛的 run：重读必须跳过它而不是重复收敛。
+      const run = await store.getRun(runId)
+      if (run && runId === 'arun_race_terminal') {
+        run.status = 'completed'
+        run.finishedAt = 6000
+      }
+      return readEvents(runId, afterSeq)
+    }
+
+    const results = await sweepInterruptedRuns({
+      store,
+      sideEffectOf: resolver({ 'psd.patch': 'workspace-write' }),
+      clock,
+      ids,
+      ownerId: 'worker-a'
+    })
+
+    expect(results).toEqual([{ runId: 'arun_race_other', decision: 'unknown_outcome' }])
+    expect(appended.map((event) => event.runId)).toEqual(['arun_race_other'])
+    expect(updates.map((update) => update.id)).toEqual(['arun_race_other'])
+  })
+
+  it('continues the sweep when a converge loses the state transition race', async () => {
+    const { store, updates } = fakeStore([
+      runRecord('arun_race_state', 'waiting_approval'),
+      runRecord('arun_race_next', 'waiting_approval')
+    ])
+    const updateRun = store.updateRun.bind(store)
+    store.updateRun = async (id, patch) => {
+      if (id === 'arun_race_state') {
+        throw new AgentRuntimeError('AGENT_STATE_TRANSITION_INVALID', { runId: id })
+      }
+      await updateRun(id, patch)
+    }
+
+    const results = await sweepInterruptedRuns({ store, sideEffectOf: () => null, clock, ids })
+
+    // 状态迁移竞态只跳过当前 run：下一个 run 仍按正常路径收敛。
+    expect(results).toEqual([{ runId: 'arun_race_next', decision: 'unknown_outcome' }])
+    expect(updates.map((update) => update.id)).toEqual(['arun_race_next'])
   })
 
   it('converges expired own leases in both sweep modes', async () => {

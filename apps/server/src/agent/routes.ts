@@ -206,7 +206,8 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     const dto: AgentSessionDto = {
       id: session.id,
       createdAt: session.createdAt,
-      runs: session.runs.slice(0, AGENT_SESSION_RUN_LIMIT).map(toRunDto)
+      // 超过窗口时保留最近的 run：创建序升序存储，取尾部并保持窗口内顺序。
+      runs: session.runs.slice(-AGENT_SESSION_RUN_LIMIT).map(toRunDto)
     }
     return dto
   })

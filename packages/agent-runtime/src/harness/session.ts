@@ -14,7 +14,10 @@ export function isSessionPrefixRun(candidate: AgentRunRecord, current: AgentRunR
 
 /**
  * 只有模型执行的完成 run 能重建成对话消息：工具工作流的事件没有 assistant 轮次，
- * 严格重建会把它的工具结果当成无主调用；定义已不可解析的前缀同样不可重放。
+ * 严格重建会把它的工具结果当成无主调用。
+ *
+ * 成员资格依赖当前活跃的定义注册表，并按失败关闭处理：定义已不可解析的前缀不进入历史，
+ * 恢复不能凭事件内容猜测它原本的执行模式。
  */
 export function isReplayableModelRun(
   candidate: AgentRunRecord,

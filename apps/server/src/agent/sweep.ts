@@ -1,5 +1,6 @@
-import type { AgentRunStatus } from '@agent2live/contracts'
+import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import {
+  AgentRuntimeError,
   canTransition,
   classifyInterruption,
   createChunkEmitter,
@@ -16,6 +17,8 @@ import {
 /** 启动扫描需要的最小存储能力；实时总线与消息表不参与中断判定。 */
 export interface SweepStore extends EventSink {
   listNonTerminalRuns(): Promise<AgentRunRecord[]>
+  /** converge 前重读运行行，关闭列表快照与收敛之间的窗口。 */
+  getRun(id: string): Promise<AgentRunRecord | null>
   readEvents(runId: string, afterSeq: number): Promise<PersistedAgentEvent[]>
   updateRun(
     id: string,
@@ -138,6 +141,24 @@ async function converge(
   input.store.publishStatus(run.id, target.status)
 }
 
+/** 收敛与并发状态推进竞争时以先落库者为准：本轮跳过该 run，不中止其余扫描。 */
+async function convergeOrSkip(
+  input: SweepInput,
+  run: AgentRunRecord,
+  events: PersistedAgentEvent[],
+  target: Convergence
+): Promise<boolean> {
+  try {
+    await converge(input, run, events, target)
+    return true
+  } catch (error) {
+    if (error instanceof AgentRuntimeError && error.code === 'AGENT_STATE_TRANSITION_INVALID') {
+      return false
+    }
+    throw error
+  }
+}
+
 /**
  * 扫描所有非终态运行，按中断位置决定能否继续。事件链先于分类校验：链损坏说明记录可能
  * 被裁剪或改写，分类不能采信事件内容。可继续与等待中的运行保持原状，恢复语义由持久
@@ -147,14 +168,19 @@ export async function sweepInterruptedRuns(input: SweepInput): Promise<SweepResu
   const results: SweepResult[] = []
   const now = input.now ?? (() => input.clock.now())
   const ownLeasePolicy = input.ownLeasePolicy ?? 'live'
-  for (const run of await input.store.listNonTerminalRuns()) {
+  for (const listed of await input.store.listNonTerminalRuns()) {
+    if (leaseBlocksSweep(listed, now(), input.ownerId, ownLeasePolicy)) continue
+    const events = await input.store.readEvents(listed.id, 0)
+    // 列表快照到读事件之间 run 可能已收敛或取得新的存活租约：重读后再决定。
+    const run = await input.store.getRun(listed.id)
+    if (!run || isTerminalRunStatus(run.status)) continue
     if (leaseBlocksSweep(run, now(), input.ownerId, ownLeasePolicy)) continue
-    const events = await input.store.readEvents(run.id, 0)
     const chain = verifyEventChain(events)
     if (!chain.ok) {
       const target = chainInvalidConvergence(run.status, chain.seq)
-      await converge(input, run, events, target)
-      results.push({ runId: run.id, decision: target.status, reason: 'EVENT_CHAIN_INVALID' })
+      if (await convergeOrSkip(input, run, events, target)) {
+        results.push({ runId: run.id, decision: target.status, reason: 'EVENT_CHAIN_INVALID' })
+      }
       continue
     }
     const expiredLease = leaseExpiredAt(run, now())
@@ -164,11 +190,15 @@ export async function sweepInterruptedRuns(input: SweepInput): Promise<SweepResu
       sideEffectOf: input.sideEffectOf
     })
     if (decision === 'unknown_outcome') {
-      await converge(input, run, events, {
+      const target: Convergence = {
         status: 'unknown_outcome',
         errorCode: 'AGENT_RUN_INTERRUPTED',
         details: { decision, ...(expiredLease ? { leaseExpired: true } : {}) }
-      })
+      }
+      if (await convergeOrSkip(input, run, events, target)) {
+        results.push({ runId: run.id, decision })
+      }
+      continue
     }
     results.push({ runId: run.id, decision })
   }

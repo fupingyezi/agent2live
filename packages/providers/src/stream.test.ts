@@ -29,6 +29,8 @@ interface SseServerOptions {
   splitAt?: number
   /** 提供时按普通 JSON 响应返回，用于验证非流式路径仍然可用。 */
   json?: unknown
+  /** 首个请求返回 400：模拟不支持 stream_options 的兼容实现。 */
+  rejectFirst?: boolean
 }
 
 interface SseServer {
@@ -39,6 +41,7 @@ interface SseServer {
 /** 局部 SSE 服务：帧按固定窗口跨边界写出，解析器必须自己按行缓冲。 */
 async function startSseServer(options: SseServerOptions): Promise<SseServer> {
   const requests: Array<Record<string, unknown>> = []
+  let attempts = 0
   const server = createServer((request, response) => {
     let raw = ''
     request.on('data', (chunk: Buffer) => {
@@ -46,6 +49,12 @@ async function startSseServer(options: SseServerOptions): Promise<SseServer> {
     })
     request.on('end', () => {
       requests.push(JSON.parse(raw) as Record<string, unknown>)
+      attempts += 1
+      if (options.rejectFirst === true && attempts === 1) {
+        response.writeHead(400, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ error: { code: 'unknown_parameter', message: 'stream_options' } }))
+        return
+      }
       if (options.json !== undefined) {
         response.writeHead(options.status ?? 200, {
           'content-type': 'application/json',
@@ -214,6 +223,7 @@ describe('openai-compatible chat streaming', () => {
     )
 
     expect(requests[0]?.stream).toBe(true)
+    expect(requests[0]?.stream_options).toEqual({ include_usage: true })
     expect(requests[0]?.model).toBe('configured-model')
     expect(deltas).toEqual(['你', '好'])
     expect(result).toMatchObject({
@@ -225,6 +235,32 @@ describe('openai-compatible chat streaming', () => {
         { id: 'call_a', name: 'test.echo', argumentsJson: '{"a":1}' },
         { id: 'call_b', name: 'test.beta', argumentsJson: '{"b":2}' }
       ]
+    })
+  })
+
+  it('retries once without stream_options when the provider rejects the field', async () => {
+    const { baseUrl, requests } = await startSseServer({
+      rejectFirst: true,
+      frames: [
+        sseFrame({ model: 'fallback-model', choices: [{ index: 0, delta: { content: 'ok' } }] }),
+        sseFrame({ choices: [], usage: { prompt_tokens: 5, completion_tokens: 3 } }),
+        sseFrame('[DONE]')
+      ]
+    })
+    const provider = providerAt(baseUrl)
+
+    const { deltas, result } = await collect(
+      streamOf(provider)({ messages: [{ role: 'user', content: 'hi' }] }, { requestId: 'r-fallback' })
+    )
+
+    expect(requests).toHaveLength(2)
+    expect(requests[0]?.stream_options).toEqual({ include_usage: true })
+    expect(requests[1]?.stream_options).toBeUndefined()
+    expect(deltas).toEqual(['ok'])
+    expect(result).toMatchObject({
+      text: 'ok',
+      model: 'fallback-model',
+      usage: { inputTokens: 5, outputTokens: 3 }
     })
   })
 

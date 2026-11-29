@@ -1,4 +1,4 @@
-import { postJson, postTextStream } from './http'
+import { postJson, postTextStream, type ProviderTextStream } from './http'
 import { ProviderError, providerCodeFromBody, type ProviderErrorCode } from './errors'
 import type {
   ChatMessage,
@@ -61,7 +61,12 @@ function toolCallsFrom(message: { tool_calls?: unknown }): ChatToolCall[] {
     .filter((call) => call.name.length > 0)
 }
 
-function requestBody(request: ChatRequest, defaultModel: string, stream: boolean): Record<string, unknown> {
+function requestBody(
+  request: ChatRequest,
+  defaultModel: string,
+  stream: boolean,
+  includeUsage = false
+): Record<string, unknown> {
   return {
     model: request.model ?? defaultModel,
     messages: request.messages.map(toOpenAIMessage),
@@ -71,7 +76,9 @@ function requestBody(request: ChatRequest, defaultModel: string, stream: boolean
     ...(request.tools && request.tools.length > 0
       ? { tools: request.tools, tool_choice: request.toolChoice ?? 'auto' }
       : {}),
-    ...(stream ? { stream: true } : {})
+    ...(stream ? { stream: true } : {}),
+    // 多数兼容实现只在显式请求时于终帧返回 usage；不支持该字段的实现由 400 回退兜底。
+    ...(stream && includeUsage ? { stream_options: { include_usage: true } } : {})
   }
 }
 
@@ -253,12 +260,25 @@ export class OpenAIChatProvider implements ChatProvider {
     context: ProviderRequestContext
   ): AsyncGenerator<ChatStreamEvent> {
     const base = this.config.baseUrl.replace(/\/+$/, '')
-    const stream = await postTextStream(
-      `${base}/chat/completions`,
-      this.config.apiKey,
-      requestBody(request, this.config.model, true),
-      context
-    )
+    const url = `${base}/chat/completions`
+    let stream: ProviderTextStream
+    try {
+      stream = await postTextStream(
+        url,
+        this.config.apiKey,
+        requestBody(request, this.config.model, true, true),
+        context
+      )
+    } catch (error) {
+      // 只对显式拒绝该字段的 400 回退一次：认证、限流与取消都不能被重试掩盖。
+      if (!(error instanceof ProviderError) || error.providerStatus !== 400) throw error
+      stream = await postTextStream(
+        url,
+        this.config.apiKey,
+        requestBody(request, this.config.model, true),
+        context
+      )
+    }
     let text = ''
     let model = request.model ?? this.config.model
     let usage: ChatUsage | null = null

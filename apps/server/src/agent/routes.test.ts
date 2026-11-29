@@ -894,7 +894,8 @@ describe('agent session routes', () => {
     expect(response.status).toBe(200)
     const dto = (await response.json()) as { runs: Array<{ id: string }> }
     expect(dto.runs).toHaveLength(100)
-    expect(dto.runs.map((run) => run.id)).toEqual(ids.slice(0, 100))
+    // 会话过长时返回最近 100 个 run，且窗口内仍按创建顺序排列。
+    expect(dto.runs.map((run) => run.id)).toEqual(ids.slice(-100))
   })
 })
 

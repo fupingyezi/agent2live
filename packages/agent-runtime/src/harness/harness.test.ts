@@ -3958,3 +3958,397 @@ describe('skill reapproval gate', () => {
     await harness.awaitTerminal(parent.id)
   })
 })
+
+describe('controlled resume of interrupted tool calls', () => {
+  const readAgentDefinition: AgentDefinition = {
+    ...definition,
+    id: 'test.read.agent',
+    allowedTools: ['test.read'],
+    limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+  }
+
+  const sideEffectAgentDefinition: AgentDefinition = {
+    ...definition,
+    id: 'test.side-effecting.agent',
+    allowedTools: ['test.side.effecting'],
+    limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+  }
+
+  function readingTool(onExecute: () => void) {
+    return defineTool(
+      {
+        id: 'test.read',
+        version: '1.0.0',
+        description: '只读工具',
+        inputSchema: z.object({ n: z.number() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'read',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async (input) => {
+        onExecute()
+        return { value: input.n }
+      }
+    )
+  }
+
+  function sideEffectingTool(onExecute: () => void) {
+    return defineTool(
+      {
+        id: 'test.side.effecting',
+        version: '1.0.0',
+        description: '有副作用工具',
+        inputSchema: z.object({ n: z.number() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'workspace-write',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async (input) => {
+        onExecute()
+        return { value: input.n }
+      }
+    )
+  }
+
+  /**
+   * 崩溃点的事件前缀：一轮已持久化的对话停在 started 调用上。
+   * requestHash 按重放规则复算，确保恢复先通过严格历史校验再进入重放。
+   */
+  function interruptedEvents(call: ProviderToolCall): EventBody[] {
+    const contextHash = 'a'.repeat(64)
+    const toolSchemaHash = hashCanonical([])
+    const request = {
+      connectionId: 'conn_1',
+      modelId: 'm',
+      maxTokens: 100,
+      responseFormat: 'json' as const,
+      systemHash: hashCanonical(definition.systemPolicy),
+      contextHash
+    }
+    const requestHash = hashCanonical({
+      ...request,
+      messages: serializableMessages([{ role: 'user', text: 'hi' }]),
+      toolSchemaHash
+    })
+    return [
+      {
+        kind: 'user.message',
+        payload: {
+          kind: 'user.message',
+          message: { text: 'hi', images: [] },
+          source: 'input',
+          contextHash
+        }
+      },
+      {
+        kind: 'assistant.message',
+        payload: {
+          kind: 'assistant.message',
+          text: 'call',
+          toolCalls: [call],
+          requestHash,
+          toolSchemaHash,
+          request
+        }
+      },
+      { kind: 'tool.call.requested', payload: { kind: 'tool.call.requested', call } },
+      {
+        kind: 'tool.call.prepared',
+        payload: {
+          kind: 'tool.call.prepared',
+          callId: call.id,
+          inputHash: hashCanonical(JSON.parse(call.argumentsJson)),
+          schemaHash: 'c'.repeat(64)
+        }
+      },
+      { kind: 'tool.call.started', payload: { kind: 'tool.call.started', callId: call.id } }
+    ]
+  }
+
+  async function seedStartedInvocation(
+    store: AgentRunStore,
+    runId: string,
+    call: ProviderToolCall,
+    input: unknown
+  ): Promise<void> {
+    await store.recordToolCall({
+      id: `inv_${call.id}`,
+      runId,
+      toolId: call.name,
+      toolVersion: '1.0.0',
+      callId: call.id,
+      inputHash: hashCanonical(input),
+      outputHash: null,
+      status: 'started',
+      errorCode: null,
+      policyRule: null,
+      startedAt: 1000,
+      finishedAt: null
+    })
+  }
+
+  it('re-executes an interrupted read-only call and continues the loop', async () => {
+    let executed = 0
+    let chatCalls = 0
+    const gateway: AgentProviderGateway = {
+      async chat() {
+        chatCalls += 1
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, runs, store, events } = harnessWith({
+      definitions: [readAgentDefinition],
+      providerGateways: gateway,
+      toolGateway: { list: () => [readingTool(() => (executed += 1))] }
+    })
+    const call: ProviderToolCall = {
+      id: 'call_read',
+      name: 'test.read',
+      argumentsJson: JSON.stringify({ n: 1 })
+    }
+    const run = runRecord({
+      id: 'arun_resume_read',
+      status: 'running',
+      definitionId: readAgentDefinition.id,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    await appendChainedEvents(store, run.id, interruptedEvents(call))
+    await seedStartedInvocation(store, run.id, call, { n: 1 })
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+
+    expect(settled.status).toBe('completed')
+    expect(executed).toBe(1)
+    expect(chatCalls).toBe(1)
+    const durable = events.get(run.id) ?? []
+    const startedIndex = durable.findIndex((event) => event.kind === 'tool.call.started')
+    const resultIndex = durable.findIndex(
+      (event) => event.kind === 'tool.result' && (event.payload as { callId?: string }).callId === 'call_read'
+    )
+    expect(startedIndex).toBeGreaterThanOrEqual(0)
+    expect(resultIndex).toBeGreaterThan(startedIndex)
+    expect(durable[resultIndex]?.payload).toMatchObject({
+      kind: 'tool.result',
+      callId: 'call_read',
+      result: { ok: true, output: { value: 1 } }
+    })
+    expect(
+      durable.some(
+        (event) =>
+          event.kind === 'tool.call.completed' &&
+          (event.payload as { callId?: string }).callId === 'call_read'
+      )
+    ).toBe(true)
+    // 重放只补链尾，不插入新的用户消息：started 到 result 之间只有调用自身的记录。
+    expect(durable.slice(startedIndex + 1, resultIndex).some((event) => event.kind === 'user.message')).toBe(
+      false
+    )
+    const rows = await store.listToolCalls(run.id)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      status: 'succeeded',
+      outputHash: hashCanonical({ value: 1 }),
+      finishedAt: 1000
+    })
+    await harness.close()
+  })
+
+  it('replays a dangling dispatch and reuses the completed child', async () => {
+    let chatCalls = 0
+    const gateway: AgentProviderGateway = {
+      async chat() {
+        chatCalls += 1
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, runs, store, events, childResults } = harnessWith({
+      definitions: [coordinatorDefinition, definition],
+      providerGateways: gateway
+    })
+    const parent = runRecord({
+      id: 'arun_resume_dispatch',
+      status: 'waiting_child',
+      definitionId: coordinatorDefinition.id,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(parent.id, parent)
+    const childContext = { task: '分析', label: 'analyst' }
+    const child = await store.createRun({
+      id: 'arun_child_completed',
+      sessionId: 'asess_child',
+      parentRunId: parent.id,
+      parentSessionId: parent.sessionId,
+      depth: 1,
+      workflowName: coordinatorDefinition.orchestration?.name ?? null,
+      definitionId: 'test.model',
+      definitionVersion: '1.0.0',
+      scope: parent.scope,
+      inputHash: hashCanonical({
+        definitionId: 'test.model',
+        definitionVersion: '1.0.0',
+        scope: parent.scope,
+        context: childContext
+      }),
+      context: childContext,
+      baseHashes: {},
+      provider: { connectionId: 'conn_1', modelId: 'm' },
+      idempotencyKey: `child:${parent.id}:call_dispatch`,
+      createdAt: 500
+    })
+    await store.updateRun(child.id, {
+      status: 'completed',
+      output: {
+        kind: 'child_result',
+        resultSchema: 'test-proposal/1',
+        resultHash: hashCanonical({ ok: true }),
+        payload: { ok: true }
+      },
+      finishedAt: 600
+    })
+    const call: ProviderToolCall = {
+      id: 'call_dispatch',
+      name: 'orchestration.dispatch',
+      argumentsJson: dispatchArguments()
+    }
+    await appendChainedEvents(store, parent.id, interruptedEvents(call))
+    await seedStartedInvocation(store, parent.id, call, JSON.parse(call.argumentsJson))
+
+    await harness.resume(parent.id)
+    const settled = await harness.awaitTerminal(parent.id)
+
+    expect(settled.status).toBe('completed')
+    // 子 run 按 callId 幂等复用：不创建第二个子 run，也不重复落子结果。
+    expect(await store.listChildRuns(parent.id)).toHaveLength(1)
+    expect(childResults).toHaveLength(0)
+    expect(chatCalls).toBe(1)
+    const durable = events.get(parent.id) ?? []
+    const result = durable.find(
+      (event) =>
+        event.kind === 'tool.result' && (event.payload as { callId?: string }).callId === 'call_dispatch'
+    )
+    expect(result?.payload).toMatchObject({
+      kind: 'tool.result',
+      callId: 'call_dispatch',
+      result: {
+        ok: true,
+        output: {
+          childRunId: child.id,
+          definitionId: 'test.model',
+          status: 'completed',
+          output: { ok: true },
+          novelty: 'new'
+        }
+      }
+    })
+    const rows = await store.listToolCalls(parent.id)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ status: 'succeeded' })
+    await harness.close()
+  })
+
+  it('does not re-execute a side-effect interruption', async () => {
+    let executed = 0
+    const { harness, runs, store, events } = harnessWith({
+      definitions: [sideEffectAgentDefinition],
+      toolGateway: { list: () => [sideEffectingTool(() => (executed += 1))] }
+    })
+    const call: ProviderToolCall = {
+      id: 'call_side',
+      name: 'test.side.effecting',
+      argumentsJson: JSON.stringify({ n: 1 })
+    }
+    const run = runRecord({
+      id: 'arun_resume_side',
+      status: 'running',
+      definitionId: sideEffectAgentDefinition.id,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    await appendChainedEvents(store, run.id, interruptedEvents(call))
+    await seedStartedInvocation(store, run.id, call, { n: 1 })
+
+    await harness.resume(run.id)
+    await waitForStatus(harness, run.id, 'failed')
+
+    // 有副作用调用不可重放：工具不执行，也没有 completed/result 被补写。
+    expect(executed).toBe(0)
+    const durable = events.get(run.id) ?? []
+    expect(durable.some((event) => event.kind === 'tool.call.completed')).toBe(false)
+    expect(durable.some((event) => event.kind === 'tool.result')).toBe(false)
+    expect((await harness.getRun(run.id))?.errorCode).toBe('AGENT_REPLAY_INVALID')
+    await harness.close()
+  })
+
+  it('continues with a failed result when re-execution fails', async () => {
+    let executed = 0
+    let chatCalls = 0
+    const failingReadTool = defineTool(
+      {
+        id: 'test.read',
+        version: '1.0.0',
+        description: '失败的只读工具',
+        inputSchema: z.object({ n: z.number() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'read',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async () => {
+        executed += 1
+        throw new AgentRuntimeError('TOOL_EXECUTION_BLOCKED')
+      }
+    )
+    const gateway: AgentProviderGateway = {
+      async chat() {
+        chatCalls += 1
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, runs, store, events } = harnessWith({
+      definitions: [readAgentDefinition],
+      providerGateways: gateway,
+      toolGateway: { list: () => [failingReadTool] }
+    })
+    const call: ProviderToolCall = {
+      id: 'call_fail',
+      name: 'test.read',
+      argumentsJson: JSON.stringify({ n: 1 })
+    }
+    const run = runRecord({
+      id: 'arun_resume_tool_failed',
+      status: 'running',
+      definitionId: readAgentDefinition.id,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    await appendChainedEvents(store, run.id, interruptedEvents(call))
+    await seedStartedInvocation(store, run.id, call, { n: 1 })
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+
+    // 工具失败只进入本次结果，不作为整轮 run 的失败原因。
+    expect(settled.status).toBe('completed')
+    expect(executed).toBe(1)
+    expect(chatCalls).toBe(1)
+    const result = (events.get(run.id) ?? []).find(
+      (event) => event.kind === 'tool.result' && (event.payload as { callId?: string }).callId === 'call_fail'
+    )
+    expect(result?.payload).toMatchObject({
+      result: { ok: false, code: 'TOOL_EXECUTION_BLOCKED', detail: null }
+    })
+    const rows = await store.listToolCalls(run.id)
+    expect(rows[0]).toMatchObject({ status: 'failed', errorCode: 'TOOL_EXECUTION_BLOCKED' })
+    await harness.close()
+  })
+})
