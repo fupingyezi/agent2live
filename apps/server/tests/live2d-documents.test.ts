@@ -428,6 +428,7 @@ describe('live2d document service', () => {
       expect(documentOf(ctx, layers.id)).toEqual(layers)
 
       ctx.clock.advance(3_000)
+      const rigOperationsBefore = operationsOf(ctx, rig.id)
       const layerState = { layers: [{ id: 'face', visible: true }] }
       const patched = ctx.services.live2dDocuments.patch(
         layers.id,
@@ -450,18 +451,52 @@ describe('live2d document service', () => {
         updatedAt: ctx.clock.now(),
         createdAt: rig.createdAt
       })
-      expect(operationsOf(ctx, rig.id)).toHaveLength(1)
+      // 失效不向绑定文档追加操作：手动绑定留下的历史保持原样。
+      expect(operationsOf(ctx, rig.id)).toEqual(rigOperationsBefore)
       expect(operationsOf(ctx, layers.id)).toHaveLength(1)
+
+      const rigAudits = auditRowsOf(ctx, 'live2d_rig.rebind_required')
+      expect(rigAudits).toHaveLength(1)
+      expect(rigAudits[0]).toMatchObject({
+        target_type: 'live2d_document',
+        target_id: rig.id,
+        before_hash: rigEdited.contentHash,
+        after_hash: invalidated.contentHash
+      })
+      expect(auditMetadata(rigAudits[0]!)).toEqual({
+        live2dProjectVersionId: seed.live2dProjectVersionId,
+        documentKind: 'rig',
+        sourceLayerContentHash: layerHash,
+        rowVersion: invalidated.rowVersion
+      })
 
       const events = documentEvents(ctx)
       expect(events.map((event) => event.payload as { documentId: string })).toMatchObject([
+        { documentId: rig.id },
         { documentId: rig.id },
         { documentId: layers.id }
       ])
       expect(events.map((event) => event.type)).toEqual([
         'live2d.document.updated',
+        'live2d.document.updated',
         'live2d.document.updated'
       ])
+      const rigInvalidationEvent = events[1]!
+      expect(rigInvalidationEvent).toMatchObject({
+        scopeKind: 'project',
+        scopeId: seed.live2dProjectId
+      })
+      expect(rigInvalidationEvent.payload).toEqual({
+        live2dProjectId: seed.live2dProjectId,
+        versionId: seed.live2dProjectVersionId,
+        documentId: rig.id,
+        documentKind: 'rig',
+        previousContentHash: rigEdited.contentHash,
+        contentHash: invalidated.contentHash,
+        rowVersion: invalidated.rowVersion,
+        needsRebind: true,
+        sourceLayerContentHash: layerHash
+      })
 
       const undone = ctx.services.live2dDocuments.undo(layers.id, patched.rowVersion, IDS)
       expect(undone.state).toEqual({})
@@ -474,7 +509,8 @@ describe('live2d document service', () => {
         },
         rowVersion: invalidated.rowVersion + 1
       })
-      expect(operationsOf(ctx, rig.id)).toHaveLength(1)
+      expect(operationsOf(ctx, rig.id)).toEqual(rigOperationsBefore)
+      expect(auditRowsOf(ctx, 'live2d_rig.rebind_required')).toHaveLength(2)
 
       const redone = ctx.services.live2dDocuments.redo(layers.id, undone.rowVersion, IDS)
       expect(redone.state).toEqual(layerState)
@@ -483,7 +519,42 @@ describe('live2d document service', () => {
         state: expectedRigState,
         rowVersion: rigAfterUndo.rowVersion + 1
       })
-      expect(operationsOf(ctx, rig.id)).toHaveLength(1)
+      expect(operationsOf(ctx, rig.id)).toEqual(rigOperationsBefore)
+      expect(auditRowsOf(ctx, 'live2d_rig.rebind_required')).toHaveLength(3)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('a layers edit invalidates a fresh rig document without adding operations', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const layers = documentOf(ctx, seed.documentIds.layers)
+      const rig = documentOf(ctx, seed.documentIds.rig)
+      expect(operationsOf(ctx, rig.id)).toHaveLength(0)
+
+      const layerState = { layers: [{ id: 'face' }] }
+      ctx.services.live2dDocuments.patch(layers.id, { state: layerState }, layers.rowVersion, IDS)
+      const layerHash = hashLive2DDocumentState(layerState)
+      expect(documentOf(ctx, rig.id)).toMatchObject({
+        state: { needsRebind: true, sourceLayerContentHash: layerHash },
+        rowVersion: 2
+      })
+      expect(operationsOf(ctx, rig.id)).toHaveLength(0)
+
+      const audits = auditRowsOf(ctx, 'live2d_rig.rebind_required')
+      expect(audits).toHaveLength(1)
+      expect(audits[0]).toMatchObject({ target_type: 'live2d_document', target_id: rig.id })
+      const rigEvents = documentEvents(ctx).filter(
+        (event) => (event.payload as { documentId: string }).documentId === rig.id
+      )
+      expect(rigEvents).toHaveLength(1)
+      expect(rigEvents[0]?.payload).toMatchObject({
+        documentKind: 'rig',
+        needsRebind: true,
+        sourceLayerContentHash: layerHash,
+        rowVersion: 2
+      })
     } finally {
       await ctx.close()
     }

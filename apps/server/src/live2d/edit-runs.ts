@@ -75,6 +75,18 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+/** 并发重复记录依赖 agent_run_id 唯一约束收敛；其他约束错误照常抛出。 */
+function isAgentRunUniqueViolation(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  const code = (error as { code?: unknown }).code
+  const message = (error as { message?: unknown }).message
+  return (
+    code === 'SQLITE_CONSTRAINT_UNIQUE' &&
+    typeof message === 'string' &&
+    message.includes('live2d_edit_runs.agent_run_id')
+  )
+}
+
 function parseAssetIds(json: string): string[] {
   let value: unknown
   try {
@@ -115,10 +127,6 @@ export class Live2DEditRunService {
   constructor(private readonly deps: Live2DEditRunServiceDeps) {}
 
   async recordCandidate(input: RecordLive2DCandidateInput): Promise<Live2DEditRunDto> {
-    // 一个 Harness run 最多产生一个候选；重复记录返回既有行，审计与事件不再重复写入。
-    const existing =
-      typeof input.agentRunId === 'string' ? this.findRunByAgentRunId(input.agentRunId) : undefined
-    if (existing) return toEditRunDto(existing)
     const ids = input.ids ?? { requestId: newId('request'), traceId: newId('trace') }
     this.requireHash(input.baseContentHash, 'base content hash')
     this.requireHash(input.proposalHash, 'proposal hash')
@@ -137,10 +145,16 @@ export class Live2DEditRunService {
     if (!isPlainObject(input.candidateState)) {
       throw new AppError('REQUEST_INVALID', { reason: 'candidate state must be a plain object' })
     }
+    if (!isPlainObject(input.context)) {
+      throw new AppError('REQUEST_INVALID', { reason: 'context must be a plain object' })
+    }
+    if (!isPlainObject(input.evidence)) {
+      throw new AppError('REQUEST_INVALID', { reason: 'evidence must be a plain object' })
+    }
     const beforeAssetIds = this.requirePreviewAssets(input.beforeAssetIds)
     const afterAssetIds = this.requirePreviewAssets(input.afterAssetIds)
 
-    const document = this.deps.documents.get(input.documentId)
+    // 运行读取是唯一异步点：候选与文档基底的一致性判断必须在它之后的事务里一次完成。
     const run = await this.deps.agentRuns.getRun(input.agentRunId)
     if (!run) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'agentRun' })
     if (run.status !== 'completed') {
@@ -153,58 +167,77 @@ export class Live2DEditRunService {
     if (run.definitionId !== input.definitionId || run.definitionVersion !== input.definitionVersion) {
       throw new AppError('REQUEST_INVALID', { reason: 'agent run definition does not match' })
     }
-    if (run.scope.kind !== 'live2dDocument' || run.scope.id !== document.id) {
-      throw new AppError('REQUEST_INVALID', { reason: 'agent run scope does not match document' })
-    }
-    if (output.proposalSchema !== input.proposalSchema) {
-      throw new AppError('REQUEST_INVALID', { reason: 'proposal schema does not match' })
-    }
-    const payloadHash = hashCanonical(output.payload)
-    if (payloadHash !== output.proposalHash || payloadHash !== input.proposalHash) {
-      throw new AppError('REQUEST_INVALID', { reason: 'proposal hash does not match' })
-    }
-    if (run.baseHashes.live2dDocument !== input.baseContentHash) {
-      throw new AppError('REQUEST_INVALID', {
-        reason: 'base content hash does not match agent run'
-      })
-    }
-    if (document.rowVersion !== input.baseRowVersion || document.contentHash !== input.baseContentHash) {
-      throw new AppError('LIVE2D_EDIT_RUN_STALE', {
-        runId: input.agentRunId,
-        baseContentHash: input.baseContentHash,
-        currentContentHash: document.contentHash
-      })
-    }
 
-    const runId = newId('live2dEditRun')
-    const now = this.deps.clock.now()
     return withEvents(this.deps.db, this.deps.events, (events) => {
-      this.deps.db
-        .prepare(
-          `insert into live2d_edit_runs
-           (id, agent_run_id, document_id, base_row_version, base_content_hash, intent,
-            operation_source, proposal_schema, proposal_hash, context_json, candidate_state_json,
-            before_asset_ids_json, after_asset_ids_json, evidence_json, status, created_at, finished_at)
-           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preview_ready', ?, ?)`
-        )
-        .run(
-          runId,
-          input.agentRunId,
-          document.id,
-          input.baseRowVersion,
-          input.baseContentHash,
-          input.intent,
-          input.operationSource,
-          input.proposalSchema,
-          input.proposalHash,
-          JSON.stringify(input.context),
-          JSON.stringify(input.candidateState),
-          JSON.stringify(beforeAssetIds),
-          JSON.stringify(afterAssetIds),
-          JSON.stringify(input.evidence),
-          now,
-          now
-        )
+      // 一个 Harness run 最多产生一个候选；重复记录返回既有行，审计与事件不再重复写入。
+      // 既有行必须属于请求的文档，否则同一个 run 会被跨文档复用。
+      const existing = this.findRunByAgentRunId(input.agentRunId)
+      if (existing) {
+        this.requireExistingDocument(existing, input.documentId)
+        return toEditRunDto(existing)
+      }
+
+      // 文档读取、基底校验与插入之间不能让出事件循环，否则并发候选会落在同一基底上。
+      const document = this.deps.documents.get(input.documentId)
+      if (run.scope.kind !== 'live2dDocument' || run.scope.id !== document.id) {
+        throw new AppError('REQUEST_INVALID', { reason: 'agent run scope does not match document' })
+      }
+      if (output.proposalSchema !== input.proposalSchema) {
+        throw new AppError('REQUEST_INVALID', { reason: 'proposal schema does not match' })
+      }
+      const payloadHash = hashCanonical(output.payload)
+      if (payloadHash !== output.proposalHash || payloadHash !== input.proposalHash) {
+        throw new AppError('REQUEST_INVALID', { reason: 'proposal hash does not match' })
+      }
+      if (run.baseHashes.live2dDocument !== input.baseContentHash) {
+        throw new AppError('REQUEST_INVALID', {
+          reason: 'base content hash does not match agent run'
+        })
+      }
+      if (document.rowVersion !== input.baseRowVersion || document.contentHash !== input.baseContentHash) {
+        throw new AppError('LIVE2D_EDIT_RUN_STALE', {
+          runId: input.agentRunId,
+          baseContentHash: input.baseContentHash,
+          currentContentHash: document.contentHash
+        })
+      }
+
+      const runId = newId('live2dEditRun')
+      const now = this.deps.clock.now()
+      try {
+        this.deps.db
+          .prepare(
+            `insert into live2d_edit_runs
+             (id, agent_run_id, document_id, base_row_version, base_content_hash, intent,
+              operation_source, proposal_schema, proposal_hash, context_json, candidate_state_json,
+              before_asset_ids_json, after_asset_ids_json, evidence_json, status, created_at, finished_at)
+             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preview_ready', ?, ?)`
+          )
+          .run(
+            runId,
+            input.agentRunId,
+            document.id,
+            input.baseRowVersion,
+            input.baseContentHash,
+            input.intent,
+            input.operationSource,
+            input.proposalSchema,
+            input.proposalHash,
+            JSON.stringify(input.context),
+            JSON.stringify(input.candidateState),
+            JSON.stringify(beforeAssetIds),
+            JSON.stringify(afterAssetIds),
+            JSON.stringify(input.evidence),
+            now,
+            now
+          )
+      } catch (error) {
+        if (!isAgentRunUniqueViolation(error)) throw error
+        const concurrent = this.findRunByAgentRunId(input.agentRunId)
+        if (!concurrent) throw error
+        this.requireExistingDocument(concurrent, input.documentId)
+        return toEditRunDto(concurrent)
+      }
       const live2dProjectId = this.requireLive2DProjectId(document.live2dProjectVersionId)
       this.recordAudit({
         action: 'live2d_edit_run.recorded',
@@ -247,6 +280,20 @@ export class Live2DEditRunService {
       })
       return toEditRunDto(this.requireRunRow(runId))
     })
+  }
+
+  /** 文档维度的候选列表按创建时间倒序；同一游标内再按 id 倒序保持稳定分页顺序。 */
+  listForDocument(documentId: string): Live2DEditRunDto[] {
+    this.deps.documents.get(documentId)
+    const rows = this.deps.db
+      .prepare(
+        `select ${EDIT_RUN_COLUMNS}
+         from live2d_edit_runs
+         where document_id = ?
+         order by created_at desc, id desc`
+      )
+      .all(documentId) as EditRunRow[]
+    return rows.map((row) => toEditRunDto(row))
   }
 
   accept(
@@ -377,6 +424,19 @@ export class Live2DEditRunService {
       throw new AppError('LIVE2D_VERSION_MISMATCH', {
         expectedProjectVersionId: document.live2dProjectVersionId,
         actualProjectVersionId: runDocument.live2dProjectVersionId
+      })
+    }
+    throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dEditRun' })
+  }
+
+  private requireExistingDocument(existing: EditRunRow, documentId: string): void {
+    if (existing.document_id === documentId) return
+    const requested = this.deps.documents.get(documentId)
+    const existingDocument = this.deps.documents.get(existing.document_id)
+    if (requested.live2dProjectVersionId !== existingDocument.live2dProjectVersionId) {
+      throw new AppError('LIVE2D_VERSION_MISMATCH', {
+        expectedProjectVersionId: requested.live2dProjectVersionId,
+        actualProjectVersionId: existingDocument.live2dProjectVersionId
       })
     }
     throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dEditRun' })

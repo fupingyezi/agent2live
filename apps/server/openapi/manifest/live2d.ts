@@ -60,11 +60,11 @@ export const live2dOperations: OperationSpec[] = [
     tag: 'Live2D',
     summary: '从来源立绘创建 Live2D 项目版本',
     description:
-      '响应体是新版本 DTO；ETag 是这次写入推进后的 Live2D 项目 rowVersion，后续 active-version 条件写继续使用该值。',
+      '响应体是新版本 DTO，ETag 与新版本 rowVersion 一致；这次写入推进后的 Live2D 项目 rowVersion 由 x-live2d-project-row-version 返回，后续 active-version 条件写继续使用该值。',
     params: params({ id: id('l2d') }),
     request: { kind: 'json', schema: createLive2DProjectVersionInputSchema },
     headers: ['if-match', 'idempotency-key'],
-    responseHeaders: ['etag', 'location'],
+    responseHeaders: ['etag', 'location', 'x-live2d-project-row-version'],
     responses: { 201: json('Live2DProjectVersionDto') }
   },
   {

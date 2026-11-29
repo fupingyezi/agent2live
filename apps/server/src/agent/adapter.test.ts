@@ -1006,6 +1006,16 @@ describe('createAgentRuntime domain composition', () => {
     expect(() =>
       runtimeWithDomains({ domains: [fakeDomain({ tools: [fakeDomainTool('sandbox.execute_script')] })] })
     ).toThrow(/duplicate agent tool id: sandbox.execute_script/)
+    for (const reserved of [
+      'artifact.read',
+      'skill.read_reference',
+      'agent.ask_user',
+      'orchestration.dispatch'
+    ]) {
+      expect(() =>
+        runtimeWithDomains({ domains: [fakeDomain({ tools: [fakeDomainTool(reserved)] })] })
+      ).toThrow(`duplicate agent tool id: ${reserved}`)
+    }
   })
 
   it('rejects domains that claim the reserved artProject scope', () => {

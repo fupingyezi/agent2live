@@ -93,6 +93,14 @@ export function createServerBaseVerifier(input: {
   }
 }
 
+// Harness 按运行注入这些工具；领域工具若复用同名 id，分派会被宿主实现遮蔽，因此在组装期拒绝。
+const HARNESS_INJECTED_TOOL_IDS = [
+  'artifact.read',
+  'skill.read_reference',
+  'agent.ask_user',
+  'orchestration.dispatch'
+] as const
+
 /** 阶段快照解析尚无业务实现：请求上下文本身即快照，基底 hash 留空。 */
 export function createServerSnapshotProvider(): SnapshotProvider {
   return {
@@ -161,7 +169,7 @@ export function createAgentRuntime(input: {
   // 运行期只有宿主注册的执行工具；启动同步会替换外部工具集合，句柄始终从同一列表派生。
   const sandboxTool = createSandboxExecuteTool(input.sandbox)
   const hostToolHandles: ToolHandle[] = [sandboxTool]
-  const toolIds = new Set([sandboxTool.id])
+  const toolIds = new Set<string>([sandboxTool.id, ...HARNESS_INJECTED_TOOL_IDS])
   for (const domain of domains) {
     for (const tool of domain.tools) {
       if (toolIds.has(tool.id)) throw new Error(`duplicate agent tool id: ${tool.id}`)

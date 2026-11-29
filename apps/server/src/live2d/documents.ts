@@ -157,7 +157,7 @@ export class Live2DDocumentService {
       this.writeDocument(document, stateJson, contentHash, rowVersion, now)
       this.trimOperations(document.id)
       if (document.kind === 'layers') {
-        this.invalidateRig(document.live2d_project_version_id, contentHash, now)
+        this.invalidateRig(document.live2d_project_version_id, contentHash, now, ids, events)
       }
       this.recordDocumentWrite({
         document,
@@ -217,7 +217,7 @@ export class Live2DDocumentService {
         .run(undoing ? 'undone' : 'applied', undoing ? now : null, operation.id, operation.status)
       if (changed.changes !== 1) throw new AppError('SYS_INTERNAL', {})
       if (document.kind === 'layers') {
-        this.invalidateRig(document.live2d_project_version_id, contentHash, now)
+        this.invalidateRig(document.live2d_project_version_id, contentHash, now, ids, events)
       }
       this.recordDocumentWrite({
         document,
@@ -360,7 +360,17 @@ export class Live2DDocumentService {
     })
   }
 
-  private invalidateRig(versionId: string, layerHash: string, now: number): void {
+  /**
+   * 图层变化只失效绑定依赖，不写入绑定操作历史；但绑定文档本身的内容仍变了，
+   * 因此要留下审计与同类型事件，让只订阅绑定文档的客户端也能看到 needsRebind。
+   */
+  private invalidateRig(
+    versionId: string,
+    layerHash: string,
+    now: number,
+    ids: RequestIds,
+    events: EventBuffer
+  ): void {
     const rig = this.deps.db
       .prepare(
         `select * from live2d_documents
@@ -375,6 +385,7 @@ export class Live2DDocumentService {
     }
     const stateJson = JSON.stringify(state)
     const contentHash = hashLive2DDocumentState(state)
+    const rowVersion = rig.row_version + 1
     const changed = this.deps.db
       .prepare(
         `update live2d_documents
@@ -383,8 +394,50 @@ export class Live2DDocumentService {
       )
       .run(stateJson, contentHash, now, rig.id, rig.row_version)
     if (changed.changes !== 1) {
-      throw new AppError('ROW_VERSION_CONFLICT', { expected: rig.row_version })
+      const actual = this.deps.db
+        .prepare('select row_version from live2d_documents where id = ?')
+        .get(rig.id) as { row_version: number } | undefined
+      throw new AppError('ROW_VERSION_CONFLICT', {
+        expected: rig.row_version,
+        actual: actual?.row_version ?? rig.row_version
+      })
     }
+    const live2dProjectId = this.requireLive2DProjectId(versionId)
+    this.deps.audit.append({
+      actor: { kind: 'local-user' },
+      action: 'live2d_rig.rebind_required',
+      targetType: 'live2d_document',
+      targetId: rig.id,
+      outcome: 'success',
+      requestId: ids.requestId,
+      traceId: ids.traceId,
+      beforeHash: rig.content_hash,
+      afterHash: contentHash,
+      metadata: {
+        live2dProjectVersionId: versionId,
+        documentKind: 'rig',
+        sourceLayerContentHash: layerHash,
+        rowVersion
+      }
+    })
+    events.append({
+      type: 'live2d.document.updated',
+      scopeKind: 'project',
+      scopeId: live2dProjectId,
+      payload: {
+        live2dProjectId,
+        versionId,
+        documentId: rig.id,
+        documentKind: 'rig',
+        previousContentHash: rig.content_hash,
+        contentHash,
+        rowVersion,
+        needsRebind: true,
+        sourceLayerContentHash: layerHash
+      },
+      requestId: ids.requestId,
+      traceId: ids.traceId
+    })
   }
 
   private discardUndoneOperations(documentId: string): void {

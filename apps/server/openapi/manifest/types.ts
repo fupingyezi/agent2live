@@ -27,7 +27,12 @@ export type Tag =
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE'
 export type RequestHeader = 'if-match' | 'idempotency-key'
-export type ResponseHeader = 'etag' | 'location' | 'retry-after' | 'content-disposition'
+export type ResponseHeader =
+  | 'etag'
+  | 'location'
+  | 'retry-after'
+  | 'content-disposition'
+  | 'x-live2d-project-row-version'
 
 export type RequestBodySpec =
   | { kind: 'json'; schema: z.ZodTypeAny }

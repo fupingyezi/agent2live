@@ -52,6 +52,8 @@ export interface Live2DBuildServiceDeps {
   clock: Clock
   audit: AuditService
   events: EventStore
+  /** PSD 资产来源校验；缺省只检查 assets 表，后续阶段可替换为 PSD 资产表。 */
+  validatePsdAsset?: (assetId: string) => void
 }
 
 const BUILD_COLUMNS = `id, live2d_project_version_id, source_kind, binding_ready_psd_asset_id,
@@ -100,10 +102,11 @@ function toBuildDto(row: BuildRow): ModelBuildDto {
 export class Live2DBuildService {
   constructor(private readonly deps: Live2DBuildServiceDeps) {}
 
+  /** 冻结只写不可变快照；调用方必须先创建 job，构建流程不在此处产生副作用队列。 */
   freeze(projectVersionId: string, input: FreezeModelBuildInput, ids: RequestIds): ModelBuildDto {
     const version = this.requireVersionSource(projectVersionId)
     this.requireJob(input.jobId)
-    this.requireAsset(input.bindingReadyPsdAssetId)
+    this.requirePsdAsset(input.bindingReadyPsdAssetId)
     if (!isPlainObject(input.canvasTransform)) {
       throw new AppError('REQUEST_INVALID', { reason: 'canvas transform must be a plain object' })
     }
@@ -115,6 +118,15 @@ export class Live2DBuildService {
       throw new AppError('REQUEST_INVALID', { reason: 'binder version must be 1..100 characters' })
     }
     const documents = this.requireVersionDocuments(projectVersionId)
+    const layerState = parseDocumentState(documents.layers.state_json)
+    if (
+      typeof layerState.bindingReadyPsdAssetId === 'string' &&
+      layerState.bindingReadyPsdAssetId !== input.bindingReadyPsdAssetId
+    ) {
+      throw new AppError('REQUEST_INVALID', {
+        reason: 'binding-ready PSD does not match layer document'
+      })
+    }
     const layerHash = documents.layers.content_hash
     const rigState = parseDocumentState(documents.rig.state_json)
     const rigLayerHash = rigState.sourceLayerContentHash
@@ -246,8 +258,13 @@ export class Live2DBuildService {
     if (!row) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'job' })
   }
 
-  private requireAsset(assetId: string): void {
+  private requirePsdAsset(assetId: string): void {
     if (!isId('asset', assetId)) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'asset' })
+    const validate = this.deps.validatePsdAsset
+    if (validate) {
+      validate(assetId)
+      return
+    }
     const row = this.deps.db.prepare('select id from assets where id = ?').get(assetId) as
       | { id: string }
       | undefined

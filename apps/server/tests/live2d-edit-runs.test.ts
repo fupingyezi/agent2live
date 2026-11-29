@@ -434,6 +434,124 @@ describe('live2d edit run service', () => {
     }
   })
 
+  it('refuses a duplicate run on another document without reusing the candidate', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const { run, runId, document } = await recordFor(ctx, seed)
+
+      const sameVersionReplay = await rejectionOf(() =>
+        ctx.services.live2dEditRuns.recordCandidate(
+          candidateInput(ctx, { agentRunId: runId, documentId: seed.documentIds.layers })
+        )
+      )
+      expect(sameVersionReplay.code).toBe('RESOURCE_NOT_FOUND')
+      expect(sameVersionReplay.details).toEqual({ resource: 'live2dEditRun' })
+
+      const secondVersion = ctx.services.live2dProjects.createVersion(
+        seed.live2dProjectId,
+        { sourceArtVersionId: seed.primaryArtVersionIds[0], allowDuplicateSource: false },
+        seed.live2dProjectRowVersion,
+        IDS
+      )
+      const secondPreparation = ctx.services.live2dProjects
+        .listDocuments(secondVersion.id)
+        .find((entry) => entry.kind === 'preparation')!
+      const crossVersionReplay = await rejectionOf(() =>
+        ctx.services.live2dEditRuns.recordCandidate(
+          candidateInput(ctx, { agentRunId: runId, documentId: secondPreparation.id })
+        )
+      )
+      expect(crossVersionReplay.code).toBe('LIVE2D_VERSION_MISMATCH')
+      expect(crossVersionReplay.details).toEqual({
+        expectedProjectVersionId: secondVersion.id,
+        actualProjectVersionId: seed.live2dProjectVersionId
+      })
+
+      expect(ctx.services.live2dEditRuns.listForDocument(document.id)).toEqual([run])
+      expect(
+        ctx.db.prepare('select count(*) as count from live2d_edit_runs where agent_run_id = ?').get(runId)
+      ).toEqual({ count: 1 })
+      expect(auditRows(ctx, 'live2d_edit_run.recorded')).toHaveLength(1)
+      expect(eventsOf(ctx, 'live2d.edit_run.recorded')).toHaveLength(1)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('rejects non-object context and evidence before serializing', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const document = ctx.services.live2dDocuments.get(seed.documentIds.preparation)
+      const contextRun = insertAgentRun(ctx, {
+        documentId: document.id,
+        baseHash: document.contentHash,
+        output: proposalOutput({ candidate: {} })
+      })
+      const badContext = await rejectionOf(() =>
+        ctx.services.live2dEditRuns.recordCandidate(
+          candidateInput(ctx, {
+            agentRunId: contextRun,
+            documentId: document.id,
+            overrides: { context: [] as unknown as Record<string, unknown> }
+          })
+        )
+      )
+      expect(badContext.code).toBe('REQUEST_INVALID')
+      expect(badContext.details).toEqual({ reason: 'context must be a plain object' })
+
+      const evidenceRun = insertAgentRun(ctx, {
+        documentId: document.id,
+        baseHash: document.contentHash,
+        output: proposalOutput({ candidate: {} })
+      })
+      const badEvidence = await rejectionOf(() =>
+        ctx.services.live2dEditRuns.recordCandidate(
+          candidateInput(ctx, {
+            agentRunId: evidenceRun,
+            documentId: document.id,
+            overrides: { evidence: ['diff'] as unknown as Record<string, unknown> }
+          })
+        )
+      )
+      expect(badEvidence.code).toBe('REQUEST_INVALID')
+      expect(badEvidence.details).toEqual({ reason: 'evidence must be a plain object' })
+      expect(ctx.db.prepare('select count(*) as count from live2d_edit_runs').get()).toEqual({ count: 0 })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('lists candidates for one document newest first', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const first = await recordFor(ctx, seed, { candidateState: { value: 1 } })
+      ctx.clock.advance(1_000)
+      const second = await recordFor(ctx, seed, { candidateState: { value: 2 } })
+      ctx.clock.advance(1_000)
+      const other = await recordFor(ctx, seed, {
+        documentId: seed.documentIds.layers,
+        candidateState: { layers: [] }
+      })
+
+      const listed = ctx.services.live2dEditRuns.listForDocument(first.document.id)
+      expect(listed.map((run) => run.id)).toEqual([second.run.id, first.run.id])
+      expect(listed.every((run) => run.documentId === first.document.id)).toBe(true)
+      expect(listed.map((run) => run.candidateState)).toEqual([{ value: 2 }, { value: 1 }])
+
+      expect(ctx.services.live2dEditRuns.listForDocument(other.document.id).map((run) => run.id)).toEqual([
+        other.run.id
+      ])
+
+      for (const documentId of [newId('live2dDocument'), 'l2ddoc_invalid']) {
+        const error = thrownError(() => ctx.services.live2dEditRuns.listForDocument(documentId))
+        expect(error.code).toBe('RESOURCE_NOT_FOUND')
+        expect(error.details).toEqual({ resource: 'live2dDocument' })
+      }
+    } finally {
+      await ctx.close()
+    }
+  })
+
   it('always records one operation for a manual-source candidate even when the hash is unchanged', async () => {
     const { ctx, seed } = await fixture()
     try {
@@ -534,10 +652,21 @@ describe('live2d edit run service', () => {
       expect(malformed.code).toBe('RESOURCE_NOT_FOUND')
       expect(malformed.details).toEqual({ resource: 'agentRun' })
 
+      const missingDocRun = insertAgentRun(ctx, {
+        documentId: document.id,
+        baseHash: document.contentHash,
+        output: proposalOutput({ candidate: {} })
+      })
       const missingDocument = await rejectionOf(() =>
-        ctx.services.live2dEditRuns.recordCandidate(
-          candidateInput(ctx, { agentRunId: newId('agentRun'), documentId: newId('live2dDocument') })
-        )
+        ctx.services.live2dEditRuns.recordCandidate({
+          ...candidateInput(ctx, {
+            agentRunId: missingDocRun,
+            documentId: document.id,
+            candidateState: {},
+            proposalPayload: { candidate: {} }
+          }),
+          documentId: newId('live2dDocument')
+        })
       )
       expect(missingDocument.code).toBe('RESOURCE_NOT_FOUND')
       expect(missingDocument.details).toEqual({ resource: 'live2dDocument' })

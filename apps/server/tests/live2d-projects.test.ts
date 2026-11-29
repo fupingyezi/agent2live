@@ -750,7 +750,8 @@ describe('live2d project routes', () => {
         rowVersion: 1
       })
       expect(created.headers.location).toBe(`/api/v1/live2d-project-versions/${version.id}`)
-      expect(created.headers.etag).toBe('"3"')
+      expect(created.headers.etag).toBe(`"${version.rowVersion}"`)
+      expect(created.headers['x-live2d-project-row-version']).toBe('3')
       expectEmptyDocuments(ctx, version.id)
       expectVersionCreatedAudit(ctx, {
         versionId: version.id,
@@ -781,7 +782,8 @@ describe('live2d project routes', () => {
       })
       expect(replay.statusCode).toBe(201)
       expect(replay.json<HttpVersion>().id).toBe(version.id)
-      expect(replay.headers.etag).toBe('"3"')
+      expect(replay.headers.etag).toBe(`"${version.rowVersion}"`)
+      expect(replay.headers['x-live2d-project-row-version']).toBe('3')
 
       const fetchedVersion = await ctx.app.inject({
         method: 'GET',

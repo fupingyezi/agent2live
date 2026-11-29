@@ -91,9 +91,11 @@ export function registerLive2DRoutes(app: FastifyInstance, deps: Live2DRouteDeps
       }
     )
     const created = result.response.body as VersionCreationResult
+    // ETag 跟随响应体中的版本 DTO；项目指针推进后的 revision 单独返回，供后续项目 CAS 使用。
     reply
       .status(result.response.status)
-      .header('etag', etagFor(created.projectRowVersion))
+      .header('etag', etagFor(created.version.rowVersion))
+      .header('x-live2d-project-row-version', String(created.projectRowVersion))
       .header('location', `/api/v1/live2d-project-versions/${created.version.id}`)
     return created.version
   })

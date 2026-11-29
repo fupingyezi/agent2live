@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { hashCanonical, newId } from '@agent2live/contracts'
-import type { AppError } from '../src/errors'
+import { AppError } from '../src/errors'
+import { Live2DBuildService } from '../src/live2d/builds'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { png } from './helpers/files'
@@ -47,9 +48,12 @@ function insertSucceededJob(ctx: TestApp): string {
   return jobId
 }
 
-async function ingestPsdAsset(ctx: TestApp): Promise<string> {
+async function ingestPsdAsset(
+  ctx: TestApp,
+  color: { r: number; g: number; b: number } = { r: 90, g: 110, b: 130 }
+): Promise<string> {
   const { asset } = await ctx.services.assets.ingestUpload({
-    bytes: await png(64, 64, { r: 90, g: 110, b: 130 }),
+    bytes: await png(64, 64, color),
     declaredMime: 'image/png',
     originalName: 'binding-ready.psd.png',
     requestId: IDS.requestId,
@@ -319,6 +323,97 @@ describe('live2d build service', () => {
       )
       expect(error.code).toBe('REQUEST_INVALID')
       expect(error.details).toEqual({ reason: 'rig document has no layer binding' })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('refuses a binding-ready PSD that differs from the layer document', async () => {
+    const fixture = await readyFixture()
+    const { ctx, seed } = fixture
+    try {
+      const layer = ctx.services.live2dDocuments.get(fixture.layers.id)
+      const layerAssetId = await ingestPsdAsset(ctx, { r: 1, g: 2, b: 3 })
+      expect(layerAssetId).not.toBe(fixture.assetId)
+      const patchedLayer = ctx.services.live2dDocuments.patch(
+        layer.id,
+        { state: { ...layer.state, bindingReadyPsdAssetId: layerAssetId } },
+        layer.rowVersion,
+        IDS
+      )
+      // 重新绑定为新图层 hash，使唯一的不一致只剩 PSD 引用。
+      const rig = ctx.services.live2dDocuments.get(fixture.rig.id)
+      ctx.services.live2dDocuments.patch(
+        rig.id,
+        { state: { ...rig.state, needsRebind: false, sourceLayerContentHash: patchedLayer.contentHash } },
+        rig.rowVersion,
+        IDS
+      )
+
+      const error = thrownError(() =>
+        ctx.services.live2dBuilds.freeze(seed.live2dProjectVersionId, freezeInput(fixture), IDS)
+      )
+      expect(error.code).toBe('REQUEST_INVALID')
+      expect(error.details).toEqual({ reason: 'binding-ready PSD does not match layer document' })
+      expect(ctx.db.prepare('select count(*) as count from model_builds').get()).toEqual({ count: 0 })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('delegates PSD validation to an injected validator', async () => {
+    const fixture = await readyFixture()
+    const { ctx, seed } = fixture
+    try {
+      const seen: string[] = []
+      const syntheticAssetId = newId('asset')
+      const service = new Live2DBuildService({
+        db: ctx.db,
+        clock: ctx.clock,
+        audit: ctx.services.audit,
+        events: ctx.eventStore,
+        validatePsdAsset: (assetId) => {
+          seen.push(assetId)
+        }
+      })
+
+      const created = service.freeze(
+        seed.live2dProjectVersionId,
+        { ...freezeInput(fixture), bindingReadyPsdAssetId: syntheticAssetId },
+        IDS
+      )
+      expect(seen).toEqual([syntheticAssetId])
+      expect(created.bindingReadyPsdAssetId).toBe(syntheticAssetId)
+      expect(
+        ctx.db.prepare('select count(*) as count from assets where id = ?').get(syntheticAssetId)
+      ).toEqual({ count: 0 })
+
+      const rejection = new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dPsdAsset' })
+      const rejecting = new Live2DBuildService({
+        db: ctx.db,
+        clock: ctx.clock,
+        audit: ctx.services.audit,
+        events: ctx.eventStore,
+        validatePsdAsset: () => {
+          throw rejection
+        }
+      })
+      const error = thrownError(() =>
+        rejecting.freeze(seed.live2dProjectVersionId, freezeInput(fixture), IDS)
+      )
+      expect(error).toBe(rejection)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('does not create a job row while freezing', async () => {
+    const fixture = await readyFixture()
+    const { ctx, seed } = fixture
+    try {
+      const jobsBefore = ctx.db.prepare('select count(*) as count from jobs').get()
+      ctx.services.live2dBuilds.freeze(seed.live2dProjectVersionId, freezeInput(fixture), IDS)
+      expect(ctx.db.prepare('select count(*) as count from jobs').get()).toEqual(jobsBefore)
     } finally {
       await ctx.close()
     }

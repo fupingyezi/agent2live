@@ -34,6 +34,25 @@ function snapshotOf(resolved: { snapshot: unknown }): Live2DDocumentSnapshot {
   return resolved.snapshot as Live2DDocumentSnapshot
 }
 
+async function expectInvalidSnapshot(promise: Promise<unknown>, pattern: RegExp): Promise<void> {
+  await expect(promise).rejects.toMatchObject({
+    name: 'AppError',
+    code: 'REQUEST_INVALID',
+    details: { reason: expect.stringMatching(pattern) }
+  })
+}
+
+async function rejectionDetails(
+  promise: Promise<unknown>
+): Promise<{ code: string; details: Record<string, unknown> }> {
+  try {
+    await promise
+  } catch (error) {
+    return error as { code: string; details: Record<string, unknown> }
+  }
+  throw new Error('expected the call to reject')
+}
+
 describe('live2d agent domain', () => {
   it('resolves the three version documents with the current document base hash', async () => {
     const { ctx, seed } = await fixture()
@@ -86,28 +105,43 @@ describe('live2d agent domain', () => {
         projectVersionId: seed.live2dProjectVersionId
       }
 
-      await expect(domain.resolveSnapshot(seed.documentIds.layers, valid)).rejects.toThrow(/documentId/)
-      await expect(
-        domain.resolveSnapshot(preparation.id, { ...valid, documentId: seed.documentIds.layers })
-      ).rejects.toThrow(/documentId/)
-      await expect(
+      await expectInvalidSnapshot(domain.resolveSnapshot(seed.documentIds.layers, valid), /documentId/)
+      await expectInvalidSnapshot(
+        domain.resolveSnapshot(preparation.id, { ...valid, documentId: seed.documentIds.layers }),
+        /documentId/
+      )
+      await expectInvalidSnapshot(
         domain.resolveSnapshot(preparation.id, {
           ...valid,
           projectVersionId: newId('live2dProjectVersion')
-        })
-      ).rejects.toThrow(/projectVersionId/)
-      await expect(
-        domain.resolveSnapshot(preparation.id, { ...valid, documentKind: 'layers' })
-      ).rejects.toThrow(/documentKind/)
-      await expect(
-        domain.resolveSnapshot(preparation.id, { ...valid, documentKind: 'unknown' })
-      ).rejects.toThrow(/documentKind/)
-      await expect(
+        }),
+        /projectVersionId/
+      )
+      await expectInvalidSnapshot(
+        domain.resolveSnapshot(preparation.id, { ...valid, documentKind: 'layers' }),
+        /documentKind/
+      )
+      await expectInvalidSnapshot(
+        domain.resolveSnapshot(preparation.id, { ...valid, documentKind: 'unknown' }),
+        /documentKind/
+      )
+      await expectInvalidSnapshot(
         domain.resolveSnapshot(preparation.id, {
           documentId: preparation.id,
           projectVersionId: seed.live2dProjectVersionId
+        }),
+        /documentKind/
+      )
+
+      const longReason = await rejectionDetails(
+        domain.resolveSnapshot(preparation.id, {
+          documentId: 'x'.repeat(500),
+          documentKind: 'preparation',
+          projectVersionId: seed.live2dProjectVersionId
         })
-      ).rejects.toThrow(/documentKind/)
+      )
+      expect(longReason.code).toBe('REQUEST_INVALID')
+      expect((longReason.details.reason as string).length).toBeLessThanOrEqual(200)
     } finally {
       await ctx.close()
     }
@@ -155,6 +189,14 @@ describe('live2d agent domain', () => {
           [missing]: 'b'.repeat(64)
         })
       ).toEqual([missing])
+
+      // 未识别的基底键不是文档 id，必须报告为变更，不能静默忽略。
+      expect(
+        await domain.verifyBase(preparation.id, {
+          live2dDocument: patchedPreparation.contentHash,
+          futureBaseKey: 'c'.repeat(64)
+        })
+      ).toEqual(['futureBaseKey'])
     } finally {
       await ctx.close()
     }

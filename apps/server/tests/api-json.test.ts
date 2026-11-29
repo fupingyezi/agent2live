@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildApp } from '../src/app'
-import { API_TIMESTAMP_KEYS, serializeApiTimestamps } from '../src/http/api-json'
+import { API_RAW_JSON_KEYS, API_TIMESTAMP_KEYS, serializeApiTimestamps } from '../src/http/api-json'
 
 const STAMP = Date.UTC(2026, 10, 9, 4, 5, 6)
 
@@ -42,6 +42,47 @@ describe('API JSON timestamp boundary', () => {
     expect(API_TIMESTAMP_KEYS.has('checkedAt')).toBe(false)
     expect(API_TIMESTAMP_KEYS.has('rowVersion')).toBe(false)
     expect(API_TIMESTAMP_KEYS.size).toBe(19)
+  })
+
+  it('passes raw business JSON through without rewriting nested timestamp-shaped keys', () => {
+    expect(API_RAW_JSON_KEYS.has('state')).toBe(true)
+    expect(API_RAW_JSON_KEYS.has('candidateState')).toBe(true)
+    expect(API_RAW_JSON_KEYS.has('createdAt')).toBe(false)
+
+    const input = {
+      createdAt: STAMP,
+      state: { createdAt: 1_700_000_000_000, nested: { updatedAt: 42, items: [{ undoneAt: 7 }] } },
+      wrapper: {
+        candidateState: { finishedAt: 1_700_000_001_000 },
+        items: [{ evidence: { createdAt: 5 } }]
+      }
+    }
+
+    expect(serializeApiTimestamps(input)).toEqual({
+      createdAt: '2026-11-09T04:05:06.000Z',
+      state: input.state,
+      wrapper: {
+        candidateState: input.wrapper.candidateState,
+        items: [{ evidence: input.wrapper.items[0]!.evidence }]
+      }
+    })
+    expect(input.state.createdAt).toBe(1_700_000_000_000)
+  })
+
+  it('still rewrites timestamp keys outside the raw business set', () => {
+    const result = serializeApiTimestamps({
+      summary: { createdAt: STAMP, updatedAt: 1_700_000_001_000 },
+      state: { createdAt: STAMP }
+    }) as {
+      summary: { createdAt: string; updatedAt: string }
+      state: { createdAt: number }
+    }
+
+    expect(result.summary).toEqual({
+      createdAt: '2026-11-09T04:05:06.000Z',
+      updatedAt: '2023-11-14T22:13:21.000Z'
+    })
+    expect(result.state.createdAt).toBe(STAMP)
   })
 
   it('serializes provider model refresh timestamps', () => {

@@ -503,6 +503,22 @@ describe('live2d M0 API integration', () => {
     }
   })
 
+  it('returns document state JSON unchanged so its hash can be recomputed', async () => {
+    const preparation = await readDocument(ctx, seed.documentIds.preparation)
+    const state = { createdAt: 1_700_000_000_000, nested: { updatedAt: 42 } }
+    const patched = await patchDocumentOverHttp(ctx, preparation.id, preparation.rowVersion, state)
+    expect(patched.statusCode).toBe(200)
+    const patchedBody = patched.json<HttpDocument>()
+    expect(patchedBody.state).toEqual(state)
+    expect(patchedBody.contentHash).toBe(hashLive2DDocumentState(state))
+
+    const fetched = await readDocument(ctx, preparation.id)
+    expect(fetched.state).toEqual(state)
+    expect(typeof (fetched.state.createdAt as unknown)).toBe('number')
+    expect(typeof ((fetched.state.nested as Record<string, unknown>).updatedAt as unknown)).toBe('number')
+    expect(hashLive2DDocumentState(fetched.state)).toBe(fetched.contentHash)
+  })
+
   it('refuses a duplicate source and creates the next version only after an explicit choice', async () => {
     const project = await readProject(ctx, seed.live2dProjectId)
     const duplicate = await createVersionOverHttp(ctx, project.id, {
@@ -523,7 +539,8 @@ describe('live2d M0 API integration', () => {
     expect(created.statusCode).toBe(201)
     const versionB = created.json<HttpVersion>()
     expect(created.headers.location).toBe(`/api/v1/live2d-project-versions/${versionB.id}`)
-    expect(created.headers.etag).toBe(`"${project.rowVersion + 1}"`)
+    expect(created.headers.etag).toBe(`"${versionB.rowVersion}"`)
+    expect(created.headers['x-live2d-project-row-version']).toBe(`${project.rowVersion + 1}`)
     expect(versionB).toMatchObject({
       live2dProjectId: project.id,
       parentVersionId: seed.live2dProjectVersionId,

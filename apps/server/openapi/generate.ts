@@ -52,6 +52,10 @@ function responseHeaders(keys: OperationSpec['responseHeaders']): Record<string,
     'content-disposition': {
       description: 'Attachment disposition',
       schema: { type: 'string' }
+    },
+    'x-live2d-project-row-version': {
+      description: 'Live2D project row version after the write, for subsequent project CAS',
+      schema: { type: 'string' }
     }
   }
   return Object.fromEntries((keys ?? []).map((key) => [key, map[key]]))

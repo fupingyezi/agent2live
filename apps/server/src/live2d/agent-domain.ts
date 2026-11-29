@@ -1,10 +1,18 @@
 import { LIVE2D_DOCUMENT_KINDS, type Live2DDocumentDto, type Live2DDocumentKind } from '@agent2live/contracts'
 import type { AgentDefinition, ToolHandle } from '@agent2live/agent-runtime'
+import { AppError } from '../errors'
 import type { Live2DDocumentService } from './documents'
 
 export const LIVE2D_DOCUMENT_AGENT_SCOPE = 'live2dDocument'
 
 const SNAPSHOT_SCHEMA_VERSION = 'live2d-document-snapshot/1'
+
+const MAX_REASON_LENGTH = 200
+
+/** 上下文不一致是调用方输入问题：返回稳定的 REQUEST_INVALID，而不是落到 500。 */
+function invalidSnapshot(reason: string): AppError {
+  return new AppError('REQUEST_INVALID', { reason: reason.slice(0, MAX_REASON_LENGTH) })
+}
 
 /**
  * 宿主按 scope 种类注册的扩展单元：definition、工具、快照解析与基底重验同属一个领域，
@@ -33,14 +41,16 @@ interface Live2DDocumentSnapshot {
 function requireContextString(context: Record<string, unknown>, key: string): string {
   const value = context[key]
   if (typeof value !== 'string' || value.length === 0) {
-    throw new Error(`live2d snapshot context ${key} must be a non-empty string`)
+    throw invalidSnapshot(`live2d snapshot context ${key} must be a non-empty string`)
   }
   return value
 }
 
 function requireDocumentKind(value: unknown): Live2DDocumentKind {
   if (typeof value !== 'string' || !LIVE2D_DOCUMENT_KINDS.includes(value as Live2DDocumentKind)) {
-    throw new Error(`live2d snapshot context documentKind must be one of ${LIVE2D_DOCUMENT_KINDS.join(', ')}`)
+    throw invalidSnapshot(
+      `live2d snapshot context documentKind must be one of ${LIVE2D_DOCUMENT_KINDS.join(', ')}`
+    )
   }
   return value as Live2DDocumentKind
 }
@@ -67,18 +77,20 @@ export function createLive2DHostDomain(input: { documents: Live2DDocumentService
     async resolveSnapshot(scopeId, context) {
       const documentId = requireContextString(context, 'documentId')
       if (documentId !== scopeId) {
-        throw new Error(`live2d snapshot context documentId ${documentId} does not match scope ${scopeId}`)
+        throw invalidSnapshot(
+          `live2d snapshot context documentId ${documentId} does not match scope ${scopeId}`
+        )
       }
       const documentKind = requireDocumentKind(context.documentKind)
       const projectVersionId = requireContextString(context, 'projectVersionId')
       const current = documents.get(scopeId)
       if (current.kind !== documentKind) {
-        throw new Error(
+        throw invalidSnapshot(
           `live2d snapshot context documentKind ${documentKind} does not match document kind ${current.kind}`
         )
       }
       if (current.live2dProjectVersionId !== projectVersionId) {
-        throw new Error(
+        throw invalidSnapshot(
           `live2d snapshot context projectVersionId ${projectVersionId} does not match document version ${current.live2dProjectVersionId}`
         )
       }
@@ -90,7 +102,7 @@ export function createLive2DHostDomain(input: { documents: Live2DDocumentService
       const rig = byKind.get('rig')
       if (!preparation || !layers || !rig) {
         const missing = LIVE2D_DOCUMENT_KINDS.filter((kind) => !byKind.has(kind))
-        throw new Error(
+        throw invalidSnapshot(
           `live2d snapshot version ${projectVersionId} is missing documents: ${missing.join(', ')}`
         )
       }
@@ -113,7 +125,8 @@ export function createLive2DHostDomain(input: { documents: Live2DDocumentService
       if (currentHash === null || recorded[LIVE2D_DOCUMENT_AGENT_SCOPE] !== currentHash) {
         changed.add(scopeId)
       }
-      // 记录项也可能按键为其它文档 id；逐项与当前内容比较，缺文档同样计入变更。
+      // 记录键只认 LIVE2D_DOCUMENT_AGENT_SCOPE 和文档 id：任何新增的基底键都必须在这里显式解析，
+      // 未识别的键按文档 id 比对并因文档缺失计为变更，保证 fail closed 而不是被静默忽略。
       for (const [documentId, hash] of Object.entries(recorded)) {
         if (documentId === LIVE2D_DOCUMENT_AGENT_SCOPE) continue
         if (contentHashOf(documentId) !== hash) changed.add(documentId)
