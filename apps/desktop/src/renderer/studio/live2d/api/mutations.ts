@@ -8,6 +8,7 @@ import type {
   Live2DReadyArtUploadResult,
   PlanPreparationInput,
   StartLive2DAuditInput,
+  StartLive2DLayerAgentRunInput,
   StartLive2DSeeThroughRunInput
 } from '@agent2live/contracts'
 import { newIdempotencyKey } from '@studio/api'
@@ -237,6 +238,18 @@ export function startSeeThroughRun(
 ): Promise<StartSeeThroughRunResult> {
   return live2dApi.request<StartSeeThroughRunResult>(
     `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/layers/see-through-runs`,
+    { method: 'POST', body: input, idempotencyKey }
+  )
+}
+
+/** 图层助手只返回运行 id；候选由运行收尾后写入文档的编辑运行集合。 */
+export function startLayerAgentRun(
+  documentId: string,
+  input: StartLive2DLayerAgentRunInput,
+  idempotencyKey = newIdempotencyKey()
+): Promise<{ agentRunId: string }> {
+  return live2dApi.request<{ agentRunId: string }>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/layer-agent-runs`,
     { method: 'POST', body: input, idempotencyKey }
   )
 }

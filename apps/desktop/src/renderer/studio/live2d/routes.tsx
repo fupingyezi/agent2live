@@ -7,6 +7,7 @@ import { StudioError, StudioLoading } from '@studio/components'
 import { LayerPage } from './LayerPage/LayerPage'
 import { Live2DWorkbenchShell } from './Live2DWorkbenchShell/Live2DWorkbenchShell'
 import { PreparationPage } from './PreparationPage/PreparationPage'
+import { PsdPage } from './PsdPage/PsdPage'
 import { SourceVersionDialog } from './SourceVersionDialog/SourceVersionDialog'
 import {
   duplicateSourceVersionId,
@@ -693,6 +694,14 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
           <PreparationPage key={version.id} versionId={version.id} onDirtyChange={handleDirtyChange} />
         ) : view.stage === 'layers' ? (
           <LayerPage
+            key={version.id}
+            characterId={id}
+            projectId={project.id}
+            versionId={version.id}
+            versionNumber={version.versionNumber}
+          />
+        ) : view.stage === 'psd' ? (
+          <PsdPage
             key={version.id}
             characterId={id}
             projectId={project.id}

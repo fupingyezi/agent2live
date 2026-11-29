@@ -101,6 +101,18 @@ export async function listLayerCandidates(
   return response.items
 }
 
+/** 图层助手候选属于单一图层文档；每个候选都冻结了它生成时的文档基底。 */
+export async function listLayerAgentRuns(
+  documentId: string,
+  signal?: AbortSignal
+): Promise<Live2DEditRunDto[]> {
+  const response = await live2dApi.request<ItemsResponse<Live2DEditRunDto>>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/layer-agent-runs`,
+    withSignal(signal)
+  )
+  return response.items
+}
+
 /** 图层运行发现用于刷新后恢复活动运行；列表只含最近摘要，详情仍走运行接口。 */
 export async function listLayerRuns(versionId: string, signal?: AbortSignal): Promise<Live2DLayerRunDto[]> {
   const response = await live2dApi.request<ItemsResponse<Live2DLayerRunDto>>(
