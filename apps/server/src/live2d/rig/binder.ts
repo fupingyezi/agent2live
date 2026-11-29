@@ -67,6 +67,8 @@ export interface BinderEvidence {
   phases: BinderEvidencePhase[]
   files: BinderFileDescriptor[]
   partialFiles: BinderFileDescriptor[]
+  /** 导出任务自报的文件列表；目录扫描仍是产物集合的权威来源。 */
+  reportedFiles: string[]
   /** 导出使用 PSD2Live 导入的工作区；本地绑定输入以 hash 保留供复核。 */
   rigStateHash: string
   binderState: unknown
@@ -194,6 +196,11 @@ function hashRigState(rigState: unknown): string {
   return sha256(Buffer.from(JSON.stringify(rigState) ?? 'null', 'utf8'))
 }
 
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
+}
+
 async function walkFiles(root: string): Promise<string[]> {
   const found: string[] = []
   const walk = async (dir: string): Promise<void> => {
@@ -312,6 +319,7 @@ export function createPsd2LiveBinder(options: Psd2LiveBinderOptions): BinderAdap
         phases: [],
         files: [],
         partialFiles: [],
+        reportedFiles: [],
         rigStateHash: hashRigState(request.rigState),
         binderState: null,
         processExited: false,
@@ -377,7 +385,7 @@ export function createPsd2LiveBinder(options: Psd2LiveBinderOptions): BinderAdap
 
         const imported = await phase('import', () =>
           connected.importPsd(
-            { path: evidence.psdPath, discardUnsaved: true, modifiers: 'recommended' },
+            { path: evidence.psdPath, discardUnsaved: true },
             {
               signal: request.signal,
               timeoutMs: callTimeoutMs,
@@ -402,7 +410,6 @@ export function createPsd2LiveBinder(options: Psd2LiveBinderOptions): BinderAdap
         const exported = await phase('export', () =>
           connected.exportTarget(
             {
-              projectId: imported.projectId,
               state: imported.state,
               target,
               outputDirectory: evidence.exportDir
@@ -412,7 +419,7 @@ export function createPsd2LiveBinder(options: Psd2LiveBinderOptions): BinderAdap
         )
         evidence.exportJobId = exported.jobId
 
-        await phase('wait', () =>
+        const exportResult = await phase('wait', () =>
           connected.waitForJob(exported.jobId, {
             signal: request.signal,
             timeoutMs: jobTimeoutMs,
@@ -423,8 +430,16 @@ export function createPsd2LiveBinder(options: Psd2LiveBinderOptions): BinderAdap
             sleep
           })
         )
+        evidence.reportedFiles = stringList(exportResult['files']).map((file) => file.replace(/\\/g, '/'))
 
-        const files = await phase('collect', () => collectFiles(evidence.exportDir))
+        const files = await phase('collect', async () => {
+          const collected = await collectFiles(evidence.exportDir)
+          const collectedPaths = new Set(collected.map((file) => file.relativePath))
+          if (evidence.reportedFiles.some((file) => !collectedPaths.has(file))) {
+            throw binderFailed('collect', 'reported_file_missing')
+          }
+          return collected
+        })
         evidence.files = files.map((file) => ({
           relativePath: file.relativePath,
           sizeBytes: file.bytes.byteLength,

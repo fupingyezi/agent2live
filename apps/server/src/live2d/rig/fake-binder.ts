@@ -191,6 +191,7 @@ function evidenceFor(input: {
     phases: input.phases,
     files: input.files.map(descriptorOf),
     partialFiles: input.partialFiles,
+    reportedFiles: [],
     rigStateHash: sha256(Buffer.from(JSON.stringify(input.rigState) ?? 'null', 'utf8')),
     binderState: null,
     processExited: false,

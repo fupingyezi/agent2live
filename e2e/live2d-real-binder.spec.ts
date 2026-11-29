@@ -91,13 +91,24 @@ function evidencePrerequisites(prerequisites: RealBinderPrerequisites): RealBind
   }
 }
 
+function timestampMs(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
 function evidenceBuild(build: ModelBuildDto): RealBinderEvidenceBuild {
+  const created = timestampMs(build.createdAt)
+  const finished = timestampMs(build.finishedAt)
   return {
     id: build.id,
     status: build.status,
     sourceKind: build.sourceKind,
     binderVersion: build.binderVersion,
-    binderDurationMs: build.finishedAt === null ? null : Math.max(0, build.finishedAt - build.createdAt),
+    binderDurationMs: created === null || finished === null ? null : Math.max(0, finished - created),
     inputHash: build.inputHash,
     inputManifest: build.inputManifest,
     createdAt: build.createdAt,

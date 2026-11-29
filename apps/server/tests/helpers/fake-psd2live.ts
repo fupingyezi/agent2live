@@ -10,25 +10,21 @@ import {
   type CallToolResult
 } from '@modelcontextprotocol/sdk/types.js'
 
-export const FAKE_PSD2LIVE_TOOLS = [
-  'project_import_psd',
-  'project_export_target',
-  'job_wait',
-  'job_get',
-  'rig.read_state',
-  'rig.preview_proposals'
-] as const
+export const FAKE_PSD2LIVE_TOOLS = ['workspace_inspect', 'workspace_call'] as const
 
 export type FakePsd2LiveTool = (typeof FAKE_PSD2LIVE_TOOLS)[number]
 
 /** 导入工作区在真实 PSD2Live 中是不透明字符串；导出必须原样回传。 */
-export const FAKE_PSD2LIVE_STATE = JSON.stringify({
-  schema: 'psd2live-state/1',
-  projectId: 'project-fake'
-})
+export const FAKE_PSD2LIVE_STATE = 'fake-state-imported'
+
+export const FAKE_PSD2LIVE_INITIAL_STATE = 'fake-state-initial'
 
 export interface FakePsd2LiveCall {
+  /** 顶层 MCP 工具名。 */
   name: string
+  /** workspace_call 的操作 ID；其他工具为 null。 */
+  operation: string | null
+  /** workspace_call 的操作 request；workspace_inspect 的 request；其他工具的参数。 */
   request: Record<string, unknown>
 }
 
@@ -65,13 +61,20 @@ export interface FakePsd2Live {
   close(): Promise<void>
   crash(): Promise<void>
   onCrash(listener: () => void): void
-  waitForCall(name: string, count?: number): Promise<FakePsd2LiveCall>
+  waitForCall(nameOrOperation: string, count?: number): Promise<FakePsd2LiveCall>
 }
 
 interface CallWaiter {
   name: string
   count: number
   resolve: (call: FakePsd2LiveCall) => void
+}
+
+interface FakeJob {
+  kind: 'import' | 'export'
+  inputState: string
+  outputDirectory: string | null
+  target: string | null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -93,6 +96,45 @@ function toolResult(outcome: FakePsd2LiveOutcome & { kind: 'payload' | 'text' })
   return result
 }
 
+function success(operation: string, data: Record<string, unknown>): FakePsd2LiveOutcome {
+  return { kind: 'payload', payload: { ok: true, operation, data } }
+}
+
+function rejection(code: string, message: string): FakePsd2LiveOutcome {
+  return { kind: 'payload', payload: { ok: false, error: { code, message } } }
+}
+
+function unknownFields(request: Record<string, unknown>, allowed: readonly string[]): string | null {
+  const permitted = new Set(allowed)
+  for (const key of Object.keys(request)) {
+    if (!permitted.has(key)) return key
+  }
+  return null
+}
+
+function jobState(
+  jobId: string,
+  job: FakeJob,
+  status: string,
+  terminal: boolean,
+  result?: Record<string, unknown>,
+  error?: Record<string, unknown>
+): Record<string, unknown> {
+  return {
+    id: jobId,
+    operation: job.kind === 'import' ? 'project_import_psd' : 'project_export_target',
+    input_state: job.inputState,
+    status,
+    terminal,
+    progress: terminal ? 1 : 0.5,
+    message: terminal ? 'Completed' : 'Running',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    ...(result === undefined ? {} : { result }),
+    ...(error === undefined ? {} : { error })
+  }
+}
+
 async function writeExportFiles(root: string, files: Record<string, Uint8Array>): Promise<void> {
   for (const [relativePath, bytes] of Object.entries(files)) {
     const target = join(root, relativePath)
@@ -102,8 +144,8 @@ async function writeExportFiles(root: string, files: Record<string, Uint8Array>)
 }
 
 /**
- * 进程内的 PSD2Live MCP 端点：真实的 Streamable HTTP 传输让测试覆盖鉴权、
- * 会话与连接中断，而不依赖外部二进制或固定端口。
+ * 进程内的 PSD2Live MCP 端点：只暴露 workspace_inspect/workspace_call 两个顶层工具，
+ * 操作请求、作业封装与错误 envelope 按真实服务形状收窄测试。
  */
 export async function startFakePsd2Live(options: FakePsd2LiveOptions = {}): Promise<FakePsd2Live> {
   const token = options.token ?? 'fake-psd2live-token'
@@ -112,18 +154,22 @@ export async function startFakePsd2Live(options: FakePsd2LiveOptions = {}): Prom
     'model/texture_00.png': new Uint8Array([1, 2, 3, 4])
   }
   const calls: FakePsd2LiveCall[] = []
-  const jobKinds = new Map<string, 'import' | 'export'>()
-  const exportDirectories = new Map<string, string>()
+  const jobs = new Map<string, FakeJob>()
   const callWaiters: CallWaiter[] = []
   const crashListeners = new Set<() => void>()
   let importSequence = 0
   let exportSequence = 0
+  let workspaceState = FAKE_PSD2LIVE_INITIAL_STATE
+  let workspaceProjectId: string | null = null
   let crashed = false
   let closed = false
 
+  const matchesWaiter = (call: FakePsd2LiveCall, name: string): boolean =>
+    call.name === name || call.operation === name
+
   const notifyCall = (call: FakePsd2LiveCall): void => {
     for (const waiter of [...callWaiters]) {
-      const matching = calls.filter((entry) => entry.name === waiter.name).length
+      const matching = calls.filter((entry) => matchesWaiter(entry, waiter.name)).length
       if (matching < waiter.count) continue
       callWaiters.splice(callWaiters.indexOf(waiter), 1)
       waiter.resolve(call)
@@ -131,75 +177,117 @@ export async function startFakePsd2Live(options: FakePsd2LiveOptions = {}): Prom
   }
 
   const defaultOutcome = async (call: FakePsd2LiveCall): Promise<FakePsd2LiveOutcome> => {
-    switch (call.name) {
-      case 'project_import_psd': {
-        importSequence += 1
-        const jobId = `import-job-${importSequence}`
-        jobKinds.set(jobId, 'import')
-        return { kind: 'payload', payload: { id: jobId } }
-      }
-      case 'project_export_target': {
-        const state = call.request['state']
-        const target = call.request['target']
-        if (typeof state !== 'string' || state.length === 0) {
-          return { kind: 'payload', payload: { ok: false, error: { code: 'STATE_INVALID' } } }
-        }
-        if (typeof target !== 'string' || target.length === 0) {
-          return { kind: 'payload', payload: { ok: false, error: { code: 'TARGET_INVALID' } } }
-        }
-        exportSequence += 1
-        const jobId = `export-job-${exportSequence}`
-        jobKinds.set(jobId, 'export')
-        const outputDirectory = call.request['output_directory']
-        if (typeof outputDirectory === 'string') exportDirectories.set(jobId, outputDirectory)
-        return { kind: 'payload', payload: { id: jobId } }
-      }
-      case 'job_wait':
-      case 'job_get': {
-        const jobId = String(call.request['job_id'] ?? call.request['jobId'] ?? '')
-        const kind = jobKinds.get(jobId)
-        if (kind === undefined) {
-          return { kind: 'payload', payload: { status: 'failed', error: { code: 'JOB_NOT_FOUND' } } }
-        }
-        if (kind === 'export' && options.exportJobStatus === 'running') {
-          return { kind: 'payload', payload: { status: 'running' } }
-        }
-        if (kind === 'export') {
-          const outputDirectory = exportDirectories.get(jobId)
-          if (outputDirectory !== undefined) await writeExportFiles(outputDirectory, exportFiles)
-          if (options.exportJobStatus === 'failed') {
-            return {
-              kind: 'payload',
-              payload: { status: 'failed', error: { code: 'PSD2LIVE_EXPORT_FAILED' } }
-            }
-          }
-          return {
-            kind: 'payload',
-            payload: { status: 'succeeded', result: { files: Object.keys(exportFiles) } }
-          }
-        }
-        return {
-          kind: 'payload',
-          payload: {
-            status: 'succeeded',
-            result: {
-              project_id: 'project-fake',
-              state: FAKE_PSD2LIVE_STATE,
-              layers: { count: 2 }
-            }
-          }
-        }
-      }
-      case 'rig.read_state':
-        return {
-          kind: 'payload',
-          payload: { project_id: 'project-fake', state: FAKE_PSD2LIVE_STATE }
-        }
-      case 'rig.preview_proposals':
-        return { kind: 'payload', payload: { proposals: [] } }
-      default:
-        return { kind: 'text', text: `unknown tool: ${call.name}`, isError: true }
+    if (call.name === 'workspace_inspect') {
+      return success('workspace_inspect', {
+        scope: 'project',
+        state: workspaceState,
+        project_id: workspaceProjectId,
+        loaded: workspaceProjectId !== null,
+        busy: false,
+        layers: workspaceProjectId === null ? 0 : 2
+      })
     }
+    if (call.name !== 'workspace_call') {
+      return { kind: 'text', text: `unknown tool: ${call.name}`, isError: true }
+    }
+    const operation = call.operation
+    const request = call.request
+    if (operation === 'project_import_psd') {
+      const extra = unknownFields(request, ['path', 'discard_unsaved', 'request_id', 'project_id', 'state'])
+      if (extra !== null) return rejection('UNKNOWN_FIELD', `unknown field ${extra}`)
+      if (typeof request['path'] !== 'string' || request['path'].length === 0) {
+        return rejection('REQUEST_INVALID', 'path is required')
+      }
+      if (typeof request['request_id'] !== 'string' || request['request_id'].length === 0) {
+        return rejection('REQUEST_INVALID', 'request_id is required')
+      }
+      if (typeof request['state'] !== 'string' || request['state'].length === 0) {
+        return rejection('STATE_INVALID', 'state is required')
+      }
+      if (!(request['project_id'] === null || typeof request['project_id'] === 'string')) {
+        return rejection('REQUEST_INVALID', 'project_id must be a string or null')
+      }
+      importSequence += 1
+      const jobId = `import-job-${importSequence}`
+      jobs.set(jobId, {
+        kind: 'import',
+        inputState: request['state'],
+        outputDirectory: null,
+        target: null
+      })
+      return success('project_import_psd', jobState(jobId, jobs.get(jobId)!, 'running', false))
+    }
+    if (operation === 'project_export_target') {
+      const extra = unknownFields(request, ['request_id', 'state', 'target', 'output_directory', 'settings'])
+      if (extra !== null) return rejection('UNKNOWN_FIELD', `unknown field ${extra}`)
+      if (typeof request['request_id'] !== 'string' || request['request_id'].length === 0) {
+        return rejection('REQUEST_INVALID', 'request_id is required')
+      }
+      if (typeof request['state'] !== 'string' || request['state'].length === 0) {
+        return rejection('STATE_INVALID', 'state is required')
+      }
+      if (typeof request['target'] !== 'string' || request['target'].length === 0) {
+        return rejection('TARGET_INVALID', 'target is required')
+      }
+      if (typeof request['output_directory'] !== 'string' || request['output_directory'].length === 0) {
+        return rejection('REQUEST_INVALID', 'output_directory is required')
+      }
+      exportSequence += 1
+      const jobId = `export-job-${exportSequence}`
+      jobs.set(jobId, {
+        kind: 'export',
+        inputState: request['state'],
+        outputDirectory: request['output_directory'],
+        target: request['target']
+      })
+      return success('project_export_target', jobState(jobId, jobs.get(jobId)!, 'running', false))
+    }
+    if (operation === 'job_wait' || operation === 'job_get') {
+      const extra = unknownFields(request, operation === 'job_wait' ? ['id', 'timeout_ms'] : ['id'])
+      if (extra !== null) return rejection('UNKNOWN_FIELD', `unknown field ${extra}`)
+      const jobId = request['id']
+      const job = typeof jobId === 'string' ? jobs.get(jobId) : undefined
+      if (typeof jobId !== 'string' || job === undefined) {
+        return rejection('JOB_NOT_FOUND', 'job not found')
+      }
+      if (job.kind === 'import') {
+        workspaceProjectId = 'project-fake'
+        workspaceState = FAKE_PSD2LIVE_STATE
+        return success(
+          operation,
+          jobState(jobId, job, 'completed', true, {
+            project_id: 'project-fake',
+            state: FAKE_PSD2LIVE_STATE,
+            layers: ['mouth#0', 'eyes#1']
+          })
+        )
+      }
+      if (options.exportJobStatus === 'running') {
+        return success(operation, jobState(jobId, job, 'running', false))
+      }
+      const outputDirectory = job.outputDirectory
+      if (outputDirectory !== null) await writeExportFiles(outputDirectory, exportFiles)
+      if (options.exportJobStatus === 'failed') {
+        return success(
+          operation,
+          jobState(jobId, job, 'failed', true, undefined, {
+            code: 'PSD2LIVE_EXPORT_FAILED',
+            message: 'export failed'
+          })
+        )
+      }
+      return success(
+        operation,
+        jobState(jobId, job, 'completed', true, {
+          state: workspaceState,
+          target: job.target,
+          directory: outputDirectory,
+          files: Object.keys(exportFiles),
+          losses: []
+        })
+      )
+    }
+    return rejection('UNKNOWN_OPERATION', `unknown operation: ${operation ?? 'missing'}`)
   }
 
   const mcpServer = new Server(
@@ -214,16 +302,22 @@ export async function startFakePsd2Live(options: FakePsd2LiveOptions = {}): Prom
     }))
   }))
   mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const args = isRecord(request.params.arguments) ? request.params.arguments : {}
+    const operation =
+      request.params.name === 'workspace_call' && typeof args['operation'] === 'string'
+        ? args['operation']
+        : null
     const call: FakePsd2LiveCall = {
       name: request.params.name,
+      operation,
       request: requestOf(request.params)
     }
     calls.push(call)
     notifyCall(call)
     const override = await options.handleCall?.({
       call,
-      jobKind: (jobId) => jobKinds.get(jobId) ?? null,
-      exportDirectory: (jobId) => exportDirectories.get(jobId) ?? null
+      jobKind: (jobId) => jobs.get(jobId)?.kind ?? null,
+      exportDirectory: (jobId) => jobs.get(jobId)?.outputDirectory ?? null
     })
     const outcome = override ?? (await defaultOutcome(call))
     if (outcome.kind === 'hang') return await new Promise<never>(() => undefined)
@@ -297,11 +391,11 @@ export async function startFakePsd2Live(options: FakePsd2LiveOptions = {}): Prom
     onCrash(listener) {
       crashListeners.add(listener)
     },
-    waitForCall(name, count = 1) {
-      const matching = calls.filter((entry) => entry.name === name)
+    waitForCall(nameOrOperation, count = 1) {
+      const matching = calls.filter((entry) => matchesWaiter(entry, nameOrOperation))
       if (matching.length >= count) return Promise.resolve(matching[count - 1]!)
       return new Promise<FakePsd2LiveCall>((resolve) => {
-        callWaiters.push({ name, count, resolve })
+        callWaiters.push({ name: nameOrOperation, count, resolve })
       })
     }
   }

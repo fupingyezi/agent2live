@@ -9,17 +9,19 @@ import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { AppError } from '../../errors'
 
-/** 绑定器只能通过这些方法操作 PSD2Live；其余 MCP 能力一律不暴露给构建流程。 */
-export const PSD2LIVE_TOOL_ALLOWLIST = [
-  'project_import_psd',
-  'project_export_target',
-  'job_wait',
-  'job_get',
-  'rig.read_state',
-  'rig.preview_proposals'
-] as const
+/** 顶层工具只暴露工作区入口；具体操作由 workspace_call 按 allowlist 执行。 */
+export const PSD2LIVE_TOOL_ALLOWLIST = ['workspace_call', 'workspace_inspect'] as const
 
 export type Psd2LiveTool = (typeof PSD2LIVE_TOOL_ALLOWLIST)[number]
+
+/** 绑定流程只允许读取、导入和导出；其余工作区操作不暴露给构建。 */
+export const PSD2LIVE_OPERATION_ALLOWLIST = [
+  'project_import_psd',
+  'project_export_target',
+  'job_wait'
+] as const
+
+export type Psd2LiveOperation = (typeof PSD2LIVE_OPERATION_ALLOWLIST)[number]
 
 /** 单次工具结果文本上限；超出说明对端在返回文件正文而不是结构化摘要。 */
 const MAX_TOOL_PAYLOAD_BYTES = 16 * 1024 * 1024
@@ -30,7 +32,12 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 30_000
 
 const DEFAULT_CALL_TIMEOUT_MS = 60_000
 
-const DEFAULT_WAIT_SLICE_MS = 10_000
+const DEFAULT_WAIT_SLICE_MS = 30_000
+
+/** job_wait 的服务端上限是 30 秒；单次调用必须留出传输余量。 */
+const MAX_JOB_WAIT_MS = 30_000
+
+const JOB_WAIT_MARGIN_MS = 10_000
 
 const DEFAULT_POLL_INTERVAL_MS = 1_000
 
@@ -38,47 +45,23 @@ const SUCCEEDED_JOB_STATUSES = new Set(['succeeded', 'completed', 'success'])
 
 const FAILED_JOB_STATUSES = new Set(['failed', 'error', 'cancelled', 'canceled'])
 
-const PENDING_JOB_STATUSES = new Set(['queued', 'pending', 'running', 'processing', 'waiting'])
-
 const REASON_PATTERN = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/
 
-const importStartSchema = z
+const inspectDataSchema = z
   .object({
-    id: z.string().min(1).max(128).optional(),
-    project_id: z.string().min(1).max(128).optional(),
-    state: z.unknown().optional(),
-    layers: z.unknown().optional()
+    state: z.string().min(1),
+    project_id: z.string().min(1).max(128).nullable().optional(),
+    loaded: z.boolean().optional()
   })
   .passthrough()
 
-const importResultSchema = z
+const jobDataSchema = z
   .object({
-    project_id: z.string().min(1).max(128),
-    state: z.unknown().optional(),
-    layers: z.unknown().optional()
-  })
-  .passthrough()
-
-const jobStartSchema = z.object({ id: z.string().min(1).max(128) }).passthrough()
-
-const jobStateSchema = z
-  .object({
+    id: z.string().min(1).max(128),
     status: z.string().min(1).max(32),
-    result: z.unknown().optional()
-  })
-  .passthrough()
-
-const readStateSchema = z
-  .object({
-    project_id: z.string().min(1).max(128).optional(),
-    state: z.unknown().refine((value) => value !== undefined, { message: 'missing state' })
-  })
-  .passthrough()
-
-const previewProposalsSchema = z
-  .object({
-    proposals: z.array(z.unknown()).optional(),
-    preview: z.unknown().optional()
+    terminal: z.boolean().optional(),
+    result: z.unknown().optional(),
+    error: z.unknown().optional()
   })
   .passthrough()
 
@@ -96,7 +79,7 @@ export interface Psd2LiveWaitOptions {
   signal: AbortSignal
   /** 整体等待上限；超过即视为构建超时。 */
   timeoutMs: number
-  /** 单次 job_wait/job_get 调用的上限。 */
+  /** 单次 job_wait 调用的上限。 */
   callTimeoutMs?: number
   maxWaitSliceMs?: number
   pollIntervalMs?: number
@@ -116,31 +99,32 @@ export interface Psd2LiveImportOptions extends Psd2LiveCallOptions {
 export interface Psd2LiveImportRequest {
   path: string
   discardUnsaved?: boolean
-  modifiers?: string
 }
 
 export interface Psd2LiveImportResult {
   projectId: string
-  /** PSD2Live 工作区状态是不透明字符串，后续导出必须原样回传。 */
+  /** 工作区状态是不透明字符串，导出必须原样回传。 */
   state: string
   layers?: unknown
   importJobId?: string
 }
 
 export interface Psd2LiveExportTargetRequest {
-  projectId: string
   state: string
   target: string
   outputDirectory: string
+  settings?: Record<string, string>
 }
 
-export interface Psd2LiveReadStateRequest {
-  projectId?: string
+export interface Psd2LiveWorkspaceInspection {
+  projectId: string | null
+  state: string
+  loaded: boolean
 }
 
 export interface Psd2LiveReadStateResult {
   projectId?: string
-  state: unknown
+  state: string
 }
 
 export interface Psd2LiveClient {
@@ -148,13 +132,20 @@ export interface Psd2LiveClient {
   hasTool(name: string): boolean
   callTool(
     name: string,
-    request: Record<string, unknown>,
+    args: Record<string, unknown>,
     options: Psd2LiveCallOptions
   ): Promise<Record<string, unknown>>
+  callOperation(
+    operation: Psd2LiveOperation,
+    request: Record<string, unknown>,
+    options: Psd2LiveCallOptions,
+    waitMs?: number
+  ): Promise<Record<string, unknown>>
+  inspectWorkspace(options: Psd2LiveCallOptions): Promise<Psd2LiveWorkspaceInspection>
   importPsd(request: Psd2LiveImportRequest, options: Psd2LiveImportOptions): Promise<Psd2LiveImportResult>
   exportTarget(request: Psd2LiveExportTargetRequest, options: Psd2LiveCallOptions): Promise<{ jobId: string }>
   waitForJob(jobId: string, options: Psd2LiveWaitOptions): Promise<Record<string, unknown>>
-  readState(request: Psd2LiveReadStateRequest, options: Psd2LiveCallOptions): Promise<Psd2LiveReadStateResult>
+  readState(request: { projectId?: string }, options: Psd2LiveCallOptions): Promise<Psd2LiveReadStateResult>
   previewProposals(
     request: Record<string, unknown>,
     options: Psd2LiveCallOptions
@@ -175,6 +166,14 @@ interface RawToolResult {
   content: unknown
   structuredContent?: unknown
   isError: boolean
+}
+
+interface ParsedJob {
+  id: string
+  status: string
+  terminal: boolean
+  result: unknown
+  errorCode: string | null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -247,10 +246,11 @@ function connectError(error: unknown): AppError {
   return unavailable('connect_failed')
 }
 
-function sanitizedJobReason(status: string): string {
-  const compact = status
+function sanitizedReason(value: string): string {
+  const compact = value
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, '_')
+    .replace(/^_+|_+$/g, '')
     .slice(0, 40)
   return compact.length === 0 ? 'job_failed' : `job_${compact}`
 }
@@ -293,15 +293,15 @@ async function raceAbort<T>(operation: Promise<T>, signal: AbortSignal, onAbort:
   }
 }
 
-function parseResult<T>(schema: z.ZodType<T>, payload: Record<string, unknown>): T {
-  const parsed = schema.safeParse(payload)
-  if (!parsed.success) throw failed('protocol', 'malformed_result')
-  return parsed.data
-}
-
-function requireAllowlisted(name: string): asserts name is Psd2LiveTool {
+function requireTool(name: string): asserts name is Psd2LiveTool {
   if (!(PSD2LIVE_TOOL_ALLOWLIST as readonly string[]).includes(name)) {
     throw failed('protocol', 'tool_not_allowed')
+  }
+}
+
+function requireOperation(name: string): asserts name is Psd2LiveOperation {
+  if (!(PSD2LIVE_OPERATION_ALLOWLIST as readonly string[]).includes(name)) {
+    throw failed('protocol', 'operation_not_allowed')
   }
 }
 
@@ -312,18 +312,26 @@ function requireWorkspaceState(value: unknown): string {
   return value
 }
 
-function directImportResult(
-  projectId: string,
-  state: string,
-  layers: unknown,
-  importJobId: string | null
-): Psd2LiveImportResult {
+function parseJob(payload: Record<string, unknown>): ParsedJob {
+  const parsed = jobDataSchema.safeParse(payload)
+  if (!parsed.success) throw failed('protocol', 'malformed_result')
+  const status = parsed.data.status.toLowerCase()
+  const errorCode =
+    isRecord(parsed.data.error) && typeof parsed.data.error['code'] === 'string'
+      ? parsed.data.error['code']
+      : null
   return {
-    projectId,
-    state,
-    ...(layers === undefined ? {} : { layers }),
-    ...(importJobId === null ? {} : { importJobId })
+    id: parsed.data.id,
+    status,
+    terminal:
+      parsed.data.terminal === true || SUCCEEDED_JOB_STATUSES.has(status) || FAILED_JOB_STATUSES.has(status),
+    result: parsed.data.result,
+    errorCode
   }
+}
+
+function failureReason(job: ParsedJob): string {
+  return sanitizedReason(job.errorCode === null ? job.status : job.errorCode)
 }
 
 class SdkPsd2LiveClient implements Psd2LiveClient {
@@ -352,133 +360,131 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
 
   async callTool(
     name: string,
-    request: Record<string, unknown>,
+    args: Record<string, unknown>,
     options: Psd2LiveCallOptions
   ): Promise<Record<string, unknown>> {
-    requireAllowlisted(name)
+    requireTool(name)
     if (!this.toolNames.has(name)) throw unavailable('tool_missing')
     const timeoutMs = positiveInt(options.timeoutMs, DEFAULT_CALL_TIMEOUT_MS)
-    const body = { request_id: this.nextRequestId(), ...request }
-    const raw = await this.invoke(name, body, options, timeoutMs)
+    const raw = await this.invoke(name, args, options, timeoutMs)
     return this.parsePayload(raw)
+  }
+
+  async callOperation(
+    operation: Psd2LiveOperation,
+    request: Record<string, unknown>,
+    options: Psd2LiveCallOptions,
+    waitMs?: number
+  ): Promise<Record<string, unknown>> {
+    requireOperation(operation)
+    const body: Record<string, unknown> =
+      operation === 'job_wait' ? { ...request } : { request_id: this.nextRequestId(), ...request }
+    const args: Record<string, unknown> = { operation, request: body }
+    if (waitMs !== undefined) args['wait_ms'] = waitMs
+    return this.callTool('workspace_call', args, options)
+  }
+
+  async inspectWorkspace(options: Psd2LiveCallOptions): Promise<Psd2LiveWorkspaceInspection> {
+    const payload = await this.callTool('workspace_inspect', { request: { scope: 'project' } }, options)
+    const parsed = inspectDataSchema.safeParse(payload)
+    if (!parsed.success) throw failed('protocol', 'workspace_state_invalid')
+    const projectId = parsed.data.project_id ?? null
+    return {
+      projectId,
+      state: parsed.data.state,
+      loaded: parsed.data.loaded ?? projectId !== null
+    }
   }
 
   async importPsd(
     request: Psd2LiveImportRequest,
     options: Psd2LiveImportOptions
   ): Promise<Psd2LiveImportResult> {
-    if (!this.toolNames.has('project_import_psd')) throw unavailable('tool_missing')
-    const start = parseResult(
-      importStartSchema,
-      await this.callTool(
-        'project_import_psd',
-        {
-          path: request.path,
-          discard_unsaved: request.discardUnsaved ?? true,
-          modifiers: request.modifiers ?? 'recommended'
-        },
-        {
-          signal: options.signal,
-          ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs })
-        }
-      )
-    )
-    let projectId = start.project_id
-    let state: unknown = start.state
-    let layers = start.layers
-    let importJobId: string | null = null
-    if (projectId === undefined || state === undefined) {
-      if (start.id === undefined) throw failed('protocol', 'malformed_result')
-      importJobId = start.id
-      const completed = parseResult(
-        importResultSchema,
-        await this.waitForJob(start.id, {
-          signal: options.signal,
-          timeoutMs: options.waitTimeoutMs ?? options.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
-          ...(options.callTimeoutMs === undefined ? {} : { callTimeoutMs: options.callTimeoutMs }),
-          ...(options.maxWaitSliceMs === undefined ? {} : { maxWaitSliceMs: options.maxWaitSliceMs }),
-          ...(options.pollIntervalMs === undefined ? {} : { pollIntervalMs: options.pollIntervalMs }),
-          ...(options.now === undefined ? {} : { now: options.now }),
-          ...(options.sleep === undefined ? {} : { sleep: options.sleep })
-        })
-      )
-      projectId = completed.project_id
-      state = completed.state ?? state
-      layers = completed.layers ?? layers
-      if (state === undefined) {
-        const read = await this.readState(
-          { projectId },
-          {
-            signal: options.signal,
-            ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs })
-          }
-        )
-        state = read.state
+    const inspected = await this.inspectWorkspace({
+      signal: options.signal,
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs })
+    })
+    const started = await this.callOperation(
+      'project_import_psd',
+      {
+        path: request.path,
+        discard_unsaved: request.discardUnsaved ?? true,
+        project_id: inspected.projectId,
+        state: inspected.state
+      },
+      {
+        signal: options.signal,
+        ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs })
       }
-    }
-    if (projectId === undefined) {
+    )
+    const job = parseJob(started)
+    const result = await this.resolveJob(job, {
+      signal: options.signal,
+      timeoutMs: options.waitTimeoutMs ?? options.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS,
+      ...(options.callTimeoutMs === undefined ? {} : { callTimeoutMs: options.callTimeoutMs }),
+      ...(options.maxWaitSliceMs === undefined ? {} : { maxWaitSliceMs: options.maxWaitSliceMs }),
+      ...(options.pollIntervalMs === undefined ? {} : { pollIntervalMs: options.pollIntervalMs }),
+      ...(options.now === undefined ? {} : { now: options.now }),
+      ...(options.sleep === undefined ? {} : { sleep: options.sleep })
+    })
+    const projectId = result['project_id']
+    if (typeof projectId !== 'string' || projectId.length === 0) {
       throw failed('protocol', 'malformed_result')
     }
-    return directImportResult(projectId, requireWorkspaceState(state), layers, importJobId)
+    const state = requireWorkspaceState(result['state'])
+    const layers = result['layers']
+    return {
+      projectId,
+      state,
+      ...(layers === undefined ? {} : { layers }),
+      importJobId: job.id
+    }
   }
 
   async exportTarget(
     request: Psd2LiveExportTargetRequest,
     options: Psd2LiveCallOptions
   ): Promise<{ jobId: string }> {
-    if (!this.toolNames.has('project_export_target')) throw unavailable('tool_missing')
-    const started = parseResult(
-      jobStartSchema,
-      await this.callTool(
-        'project_export_target',
-        {
-          project_id: request.projectId,
-          state: request.state,
-          target: request.target,
-          output_directory: request.outputDirectory
-        },
-        options
-      )
+    const started = await this.callOperation(
+      'project_export_target',
+      {
+        state: requireWorkspaceState(request.state),
+        target: request.target,
+        output_directory: request.outputDirectory,
+        ...(request.settings === undefined ? {} : { settings: request.settings })
+      },
+      options
     )
-    return { jobId: started.id }
+    return { jobId: parseJob(started).id }
   }
 
   async waitForJob(jobId: string, options: Psd2LiveWaitOptions): Promise<Record<string, unknown>> {
-    const waitTool: Psd2LiveTool | null = this.toolNames.has('job_wait')
-      ? 'job_wait'
-      : this.toolNames.has('job_get')
-        ? 'job_get'
-        : null
-    if (waitTool === null) throw unavailable('job_tool_missing')
     const now = options.now ?? Date.now
     const sleep = options.sleep ?? abortableSleep
     const totalTimeoutMs = positiveInt(options.timeoutMs, DEFAULT_CALL_TIMEOUT_MS)
     const deadline = now() + totalTimeoutMs
-    const maxSliceMs = positiveInt(options.maxWaitSliceMs, DEFAULT_WAIT_SLICE_MS)
+    const maxSliceMs = Math.min(positiveInt(options.maxWaitSliceMs, DEFAULT_WAIT_SLICE_MS), MAX_JOB_WAIT_MS)
     const pollIntervalMs = positiveInt(options.pollIntervalMs, DEFAULT_POLL_INTERVAL_MS)
     for (;;) {
       if (options.signal.aborted) throw cancelled('mcp_call')
       const remaining = deadline - now()
       if (remaining <= 0) throw timeout('mcp_call', totalTimeoutMs)
       const slice = Math.max(1, Math.min(maxSliceMs, remaining))
-      // job_wait 可能一直挂起到服务端超时；单次调用必须短于整体等待上限。
-      const callTimeoutMs =
-        options.callTimeoutMs ?? Math.max(slice + 1_000, Math.min(totalTimeoutMs + 1_000, 60_000))
-      const request = waitTool === 'job_wait' ? { job_id: jobId, wait_ms: slice } : { job_id: jobId }
-      const job = parseResult(
-        jobStateSchema,
-        await this.callTool(waitTool, request, {
-          signal: options.signal,
-          timeoutMs: callTimeoutMs
-        })
+      // job_wait 会挂起到服务端等待上限；调用超时必须长于等待切片。
+      const callTimeoutMs = positiveInt(
+        options.callTimeoutMs,
+        Math.min(totalTimeoutMs + JOB_WAIT_MARGIN_MS, slice + JOB_WAIT_MARGIN_MS)
       )
-      const status = job.status.toLowerCase()
-      if (FAILED_JOB_STATUSES.has(status)) throw failed('mcp_call', sanitizedJobReason(status))
-      if (SUCCEEDED_JOB_STATUSES.has(status)) {
-        return isRecord(job.result) ? job.result : job
-      }
-      if (!PENDING_JOB_STATUSES.has(status) && job.result !== undefined) {
-        return isRecord(job.result) ? job.result : job
+      const payload = await this.callOperation(
+        'job_wait',
+        { id: jobId, timeout_ms: slice },
+        { signal: options.signal, timeoutMs: callTimeoutMs }
+      )
+      const job = parseJob(payload)
+      if (FAILED_JOB_STATUSES.has(job.status)) throw failed('mcp_call', failureReason(job))
+      if (job.terminal) {
+        if (!isRecord(job.result)) throw failed('protocol', 'job_result_missing')
+        return job.result
       }
       const remainingAfter = deadline - now()
       if (remainingAfter <= 0) throw timeout('mcp_call', totalTimeoutMs)
@@ -492,35 +498,39 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
   }
 
   async readState(
-    request: Psd2LiveReadStateRequest,
+    _request: { projectId?: string },
     options: Psd2LiveCallOptions
   ): Promise<Psd2LiveReadStateResult> {
-    if (!this.toolNames.has('rig.read_state')) throw unavailable('tool_missing')
-    const payload = parseResult(
-      readStateSchema,
-      await this.callTool(
-        'rig.read_state',
-        request.projectId === undefined ? {} : { project_id: request.projectId },
-        options
-      )
-    )
+    const inspected = await this.inspectWorkspace(options)
     return {
-      ...(payload.project_id === undefined ? {} : { projectId: payload.project_id }),
-      state: payload.state
+      ...(inspected.projectId === null ? {} : { projectId: inspected.projectId }),
+      state: inspected.state
     }
   }
 
+  /**
+   * PSD2Live 3.4.0 的工作区操作清单没有绑定预览提案接口；真实绑定预览保持不可用，
+   * 伪预览仍覆盖 CI 中的候选流程。
+   */
   async previewProposals(
-    request: Record<string, unknown>,
-    options: Psd2LiveCallOptions
+    _request: Record<string, unknown>,
+    _options: Psd2LiveCallOptions
   ): Promise<Record<string, unknown>> {
-    if (!this.toolNames.has('rig.preview_proposals')) throw unavailable('tool_missing')
-    return parseResult(previewProposalsSchema, await this.callTool('rig.preview_proposals', request, options))
+    throw unavailable('preview_unsupported')
+  }
+
+  private async resolveJob(job: ParsedJob, options: Psd2LiveWaitOptions): Promise<Record<string, unknown>> {
+    if (FAILED_JOB_STATUSES.has(job.status)) throw failed('mcp_call', failureReason(job))
+    if (job.terminal) {
+      if (!isRecord(job.result)) throw failed('protocol', 'job_result_missing')
+      return job.result
+    }
+    return this.waitForJob(job.id, options)
   }
 
   private async invoke(
     name: Psd2LiveTool,
-    request: Record<string, unknown>,
+    args: Record<string, unknown>,
     options: Psd2LiveCallOptions,
     timeoutMs: number
   ): Promise<RawToolResult> {
@@ -532,7 +542,7 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
       timedOut = true
       controller.abort()
     }, timeoutMs)
-    const invocation = this.client.callTool({ name, arguments: { request } }, undefined, {
+    const invocation = this.client.callTool({ name, arguments: args }, undefined, {
       signal: combined,
       timeout: timeoutMs
     }) as Promise<RawToolResult>
@@ -557,20 +567,19 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
   }
 
   private parsePayload(raw: RawToolResult): Record<string, unknown> {
-    if (raw.isError) throw failed('protocol', 'tool_error')
     let payload: unknown
     if (raw.structuredContent !== undefined) {
       payload = raw.structuredContent
     } else {
       const text = textOf(raw.content)
-      if (text.length === 0) throw failed('protocol', 'empty_result')
+      if (text.length === 0) throw failed('protocol', raw.isError ? 'tool_error' : 'empty_result')
       if (Buffer.byteLength(text, 'utf8') > MAX_TOOL_PAYLOAD_BYTES) {
         throw failed('protocol', 'result_too_large')
       }
       try {
         payload = JSON.parse(text) as unknown
       } catch {
-        throw failed('protocol', 'malformed_result')
+        throw failed('protocol', raw.isError ? 'tool_error' : 'malformed_result')
       }
     }
     if (!isRecord(payload)) throw failed('protocol', 'malformed_result')
@@ -579,8 +588,10 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
       const code = isRecord(error) && typeof error['code'] === 'string' ? error['code'] : ''
       throw failed('protocol', REASON_PATTERN.test(code) ? code : 'tool_rejected')
     }
+    if (raw.isError) throw failed('protocol', 'tool_error')
     const data = payload['data']
-    return isRecord(data) ? data : payload
+    if (!isRecord(data)) throw failed('protocol', 'malformed_result')
+    return data
   }
 }
 
@@ -634,6 +645,10 @@ export async function connectPsd2Live(options: Psd2LiveConnectOptions): Promise<
   } catch (error) {
     await client.close().catch(() => undefined)
     throw connectError(error)
+  }
+  if (!toolNames.has('workspace_call') || !toolNames.has('workspace_inspect')) {
+    await client.close().catch(() => undefined)
+    throw unavailable('tool_missing')
   }
   const server = client.getServerVersion()
   const idFactory = options.idFactory ?? (() => `psd2live-${randomUUID()}`)

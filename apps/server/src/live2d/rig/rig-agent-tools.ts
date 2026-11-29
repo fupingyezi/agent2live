@@ -318,7 +318,7 @@ export function createPsd2LiveRigPreview(deps: Psd2LiveRigPreviewDeps): RigPrevi
         lease = await deps.workers.ensure({ workDir: runDir })
         client = await connect(lease)
         const imported = await client.importPsd(
-          { path: psdPath, discardUnsaved: true, modifiers: 'recommended' },
+          { path: psdPath, discardUnsaved: true },
           { signal: input.signal, timeoutMs, waitTimeoutMs: timeoutMs }
         )
         const beforeExtracted: ExtractedPreview = { images: [], urls: [] }

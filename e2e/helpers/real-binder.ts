@@ -78,8 +78,8 @@ export interface RealBinderEvidenceBuild {
   binderDurationMs: number | null
   inputHash: string
   inputManifest: Record<string, unknown>
-  createdAt: number
-  finishedAt: number | null
+  createdAt: number | string
+  finishedAt: number | string | null
 }
 
 export interface RealBinderEvidenceModel {

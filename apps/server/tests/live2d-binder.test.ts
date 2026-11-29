@@ -11,7 +11,11 @@ import {
   type BinderEvidence,
   type BinderResult
 } from '../src/live2d/rig/binder'
-import { connectPsd2Live, type Psd2LiveClient } from '../src/live2d/rig/psd2live-client'
+import {
+  connectPsd2Live,
+  type Psd2LiveClient,
+  type Psd2LiveOperation
+} from '../src/live2d/rig/psd2live-client'
 import {
   Psd2LiveWorkerManager,
   type Psd2LiveSpawnInput,
@@ -20,6 +24,7 @@ import {
   type WorkerTimers
 } from '../src/live2d/rig/worker-manager'
 import {
+  FAKE_PSD2LIVE_INITIAL_STATE,
   FAKE_PSD2LIVE_STATE,
   startFakePsd2Live,
   type FakePsd2Live,
@@ -37,6 +42,14 @@ const RIG_STATE = {
 
 function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex')
+}
+
+function callNames(server: FakePsd2Live | undefined): string[] {
+  return (server?.calls ?? []).map((call) => call.operation ?? call.name)
+}
+
+function operationCall(server: FakePsd2Live | undefined, operation: string) {
+  return server?.calls.find((call) => call.operation === operation)
 }
 
 const cleanups: Array<() => Promise<void> | void> = []
@@ -213,7 +226,7 @@ describe('psd2live binder error contracts', () => {
 })
 
 describe('psd2live client', () => {
-  it('rejects tools outside the allowlist before contacting the server', async () => {
+  it('rejects top-level tools outside the allowlist before contacting the server', async () => {
     const server = await startFakePsd2Live()
     cleanups.push(() => server.close())
     const client = await connectPsd2Live({ url: server.url, token: server.token })
@@ -221,8 +234,8 @@ describe('psd2live client', () => {
 
     await expect(
       client.callTool(
-        'project_delete_psd',
-        { request_id: 'req-1' },
+        'project_import_psd',
+        { request: {} },
         { signal: new AbortController().signal, timeoutMs: 1_000 }
       )
     ).rejects.toMatchObject({
@@ -232,10 +245,29 @@ describe('psd2live client', () => {
     expect(server.calls).toHaveLength(0)
   })
 
+  it('rejects workspace operations outside the allowlist before contacting the server', async () => {
+    const server = await startFakePsd2Live()
+    cleanups.push(() => server.close())
+    const client = await connectPsd2Live({ url: server.url, token: server.token })
+    cleanups.push(() => client.close())
+
+    await expect(
+      client.callOperation(
+        'project_delete_psd' as Psd2LiveOperation,
+        { request_id: 'req-1' },
+        { signal: new AbortController().signal, timeoutMs: 1_000 }
+      )
+    ).rejects.toMatchObject({
+      code: 'LIVE2D_BINDER_FAILED',
+      details: { step: 'protocol', reason: 'operation_not_allowed' }
+    })
+    expect(server.calls).toHaveLength(0)
+  })
+
   it('validates tool result payloads instead of trusting free-form text', async () => {
     const server = await startFakePsd2Live({
       handleCall: ({ call }) =>
-        call.name === 'rig.read_state' ? { kind: 'text', text: 'not-json' } : undefined
+        call.name === 'workspace_inspect' ? { kind: 'text', text: 'not-json' } : undefined
     })
     cleanups.push(() => server.close())
     const client = await connectPsd2Live({ url: server.url, token: server.token })
@@ -266,7 +298,8 @@ describe('psd2live binder', () => {
 
     const server = spawner.spawned[0]?.server
     expect(server).toBeDefined()
-    expect(server?.calls.map((call) => call.name)).toEqual([
+    expect(callNames(server)).toEqual([
+      'workspace_inspect',
       'project_import_psd',
       'job_wait',
       'project_export_target',
@@ -291,29 +324,42 @@ describe('psd2live binder', () => {
     expect(result.evidence.processExited).toBe(false)
     expect(spawner.spawned[0]?.input.env['PSD2LIVE_MCP_TOKEN']).toBe('token-1')
 
-    const importRequest = server?.calls[0]?.request ?? {}
+    const importRequest = operationCall(server, 'project_import_psd')?.request ?? {}
     expect(String(importRequest['path'])).toContain('input.psd')
-    expect(importRequest['modifiers']).toBe('recommended')
+    expect(importRequest['modifiers']).toBeUndefined()
     expect(importRequest['discard_unsaved']).toBe(true)
-    expect(server?.calls[1]?.request['job_id']).toBe('import-job-1')
-    const exportRequest = server?.calls[2]?.request ?? {}
+    expect(importRequest['project_id']).toBeNull()
+    expect(importRequest['state']).toBe(FAKE_PSD2LIVE_INITIAL_STATE)
+    expect(typeof importRequest['request_id']).toBe('string')
+    const jobWaits = server?.calls.filter((call) => call.operation === 'job_wait') ?? []
+    expect(jobWaits[0]?.request).toEqual({ id: 'import-job-1', timeout_ms: expect.any(Number) })
+    const exportRequest = operationCall(server, 'project_export_target')?.request ?? {}
     expect(exportRequest['state']).toBe(FAKE_PSD2LIVE_STATE)
     expect(exportRequest['target']).toBe('moc3')
-    expect(exportRequest['project_id']).toBe('project-fake')
+    expect(exportRequest['project_id']).toBeUndefined()
     expect(String(exportRequest['output_directory'])).toBe(join(result.evidence.runDir, 'export'))
-    expect(server?.calls[3]?.request['job_id']).toBe('export-job-1')
+    expect(typeof exportRequest['request_id']).toBe('string')
+    expect(jobWaits[1]?.request['id']).toBe('export-job-1')
     expect(result.evidence.rigStateHash).toBe(sha256Hex(JSON.stringify(RIG_STATE)))
+    expect(result.evidence.reportedFiles).toEqual(['model/model3.json', 'model/texture_00.png'])
+    expect(result.evidence.binderState).toBe(FAKE_PSD2LIVE_STATE)
   })
 
   it('fails closed when the imported workspace state is not a string', async () => {
     const spawner = createFakeSpawner({
       handleCall: ({ call }) => {
-        if (call.name === 'job_wait' && call.request['job_id'] === 'import-job-1') {
+        if (call.operation === 'job_wait' && call.request['id'] === 'import-job-1') {
           return {
             kind: 'payload',
             payload: {
-              status: 'succeeded',
-              result: { project_id: 'project-fake', state: { schema: 'psd2live-state/1' } }
+              ok: true,
+              operation: 'job_wait',
+              data: {
+                id: 'import-job-1',
+                status: 'completed',
+                terminal: true,
+                result: { project_id: 'project-fake', state: { schema: 'psd2live-state/1' } }
+              }
             }
           }
         }
@@ -329,23 +375,30 @@ describe('psd2live binder', () => {
     expect(error.code).toBe('LIVE2D_BINDER_FAILED')
     expect(error.details).toMatchObject({ step: 'import', reason: 'workspace_state_invalid' })
     expect(evidenceOf(error).phases.at(-1)).toMatchObject({ step: 'import', status: 'failed' })
-    expect(spawner.spawned[0]?.server.calls.map((call) => call.name)).toEqual([
+    expect(callNames(spawner.spawned[0]?.server)).toEqual([
+      'workspace_inspect',
       'project_import_psd',
       'job_wait'
     ])
   })
 
-  it('fails closed when the import job and read_state both omit the workspace state', async () => {
+  it('fails closed when the import job omits the workspace state', async () => {
     const spawner = createFakeSpawner({
       handleCall: ({ call }) => {
-        if (call.name === 'job_wait' && call.request['job_id'] === 'import-job-1') {
+        if (call.operation === 'job_wait' && call.request['id'] === 'import-job-1') {
           return {
             kind: 'payload',
-            payload: { status: 'succeeded', result: { project_id: 'project-fake' } }
+            payload: {
+              ok: true,
+              operation: 'job_wait',
+              data: {
+                id: 'import-job-1',
+                status: 'completed',
+                terminal: true,
+                result: { project_id: 'project-fake' }
+              }
+            }
           }
-        }
-        if (call.name === 'rig.read_state') {
-          return { kind: 'payload', payload: { project_id: 'project-fake' } }
         }
         return undefined
       }
@@ -357,7 +410,7 @@ describe('psd2live binder', () => {
     const error = expectBinderError(await buildAndCatch(binder, workDir, new AbortController().signal))
 
     expect(error.code).toBe('LIVE2D_BINDER_FAILED')
-    expect(error.details).toMatchObject({ step: 'import', reason: 'malformed_result' })
+    expect(error.details).toMatchObject({ step: 'import', reason: 'workspace_state_invalid' })
     expect(evidenceOf(error).phases.at(-1)).toMatchObject({ step: 'import', status: 'failed' })
   })
 
@@ -374,7 +427,7 @@ describe('psd2live binder', () => {
       signal: new AbortController().signal
     })
 
-    expect(spawner.spawned[0]?.server.calls[2]?.request['target']).toBe('cmo3')
+    expect(operationCall(spawner.spawned[0]?.server, 'project_export_target')?.request['target']).toBe('cmo3')
   })
 
   it('uses PSD2LIVE_TARGET when no explicit target is provided', async () => {
@@ -391,7 +444,7 @@ describe('psd2live binder', () => {
       signal: new AbortController().signal
     })
 
-    expect(spawner.spawned[0]?.server.calls[2]?.request['target']).toBe('web')
+    expect(operationCall(spawner.spawned[0]?.server, 'project_export_target')?.request['target']).toBe('web')
   })
 
   it('maps an export job that never finishes to LIVE2D_BINDER_TIMEOUT', async () => {
@@ -423,7 +476,7 @@ describe('psd2live binder', () => {
     let waits = 0
     const spawner = createFakeSpawner({
       handleCall: ({ call }) => {
-        if (call.name !== 'job_wait') return undefined
+        if (call.operation !== 'job_wait') return undefined
         waits += 1
         return waits === 1 ? { kind: 'hang' } : undefined
       }
@@ -472,7 +525,7 @@ describe('psd2live binder', () => {
   it('rejects malformed tool results without retrying the operation', async () => {
     const spawner = createFakeSpawner({
       handleCall: ({ call }) =>
-        call.name === 'project_import_psd' ? { kind: 'text', text: 'not-json' } : undefined
+        call.operation === 'project_import_psd' ? { kind: 'text', text: 'not-json' } : undefined
     })
     const manager = managerWith(spawner, { PSD2LIVE_DIR: '/fake/psd2live' })
     const binder = createPsd2LiveBinder({ workers: manager })
@@ -482,14 +535,14 @@ describe('psd2live binder', () => {
 
     expect(error.code).toBe('LIVE2D_BINDER_FAILED')
     expect(error.details).toMatchObject({ step: 'import', reason: 'malformed_result' })
-    expect(spawner.spawned[0]?.server.calls.map((call) => call.name)).toEqual(['project_import_psd'])
+    expect(callNames(spawner.spawned[0]?.server)).toEqual(['workspace_inspect', 'project_import_psd'])
   })
 
   it('attributes a worker process exit during the job wait to the exit, not to the request', async () => {
     let waits = 0
     const spawner = createFakeSpawner({
       handleCall: ({ call }) => {
-        if (call.name !== 'job_wait') return undefined
+        if (call.operation !== 'job_wait') return undefined
         waits += 1
         return waits === 2 ? { kind: 'crash' } : undefined
       }
@@ -514,15 +567,15 @@ describe('psd2live binder', () => {
     const error = expectBinderError(await buildAndCatch(binder, workDir, new AbortController().signal))
 
     expect(error.code).toBe('LIVE2D_BINDER_FAILED')
-    expect(error.details).toMatchObject({ step: 'wait', reason: 'job_failed' })
+    expect(error.details).toMatchObject({ step: 'wait', reason: 'job_psd2live_export_failed' })
     expect(evidenceOf(error).partialFiles.map((file) => file.relativePath)).toEqual([
       'model/model3.json',
       'model/texture_00.png'
     ])
-    const callNames = spawner.spawned[0]?.server.calls.map((call) => call.name) ?? []
-    expect(callNames.filter((name) => name === 'project_import_psd')).toHaveLength(1)
-    expect(callNames.filter((name) => name === 'project_export_target')).toHaveLength(1)
-    expect(callNames).toHaveLength(4)
+    const names = callNames(spawner.spawned[0]?.server)
+    expect(names.filter((name) => name === 'project_import_psd')).toHaveLength(1)
+    expect(names.filter((name) => name === 'project_export_target')).toHaveLength(1)
+    expect(names).toHaveLength(5)
   })
 
   it('does not poll the export job again after a terminal success', async () => {
@@ -538,7 +591,7 @@ describe('psd2live binder', () => {
       signal: new AbortController().signal
     })
 
-    const jobWaits = spawner.spawned[0]?.server.calls.filter((call) => call.name === 'job_wait') ?? []
+    const jobWaits = spawner.spawned[0]?.server.calls.filter((call) => call.operation === 'job_wait') ?? []
     expect(jobWaits).toHaveLength(2)
     expect(result.files).toHaveLength(2)
   })
