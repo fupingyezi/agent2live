@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3'
-import { newId } from '@agent2live/contracts'
+import { newId, targetRequirementsSchema } from '@agent2live/contracts'
 import { createLogger } from '@agent2live/logging'
 import type { Clock } from './clock'
 import type { EventStore } from '../events/store'
@@ -41,8 +41,10 @@ import { createPromptSuggestionJob, PROMPT_SUGGESTION_JOB_TYPE } from '../jobs/p
 import { createPromptSyncJob, PROMPT_SYNC_JOB_TYPE } from '../jobs/prompt-sync'
 import { createImageGenerationJob, IMAGE_GENERATION_JOB_TYPE } from '../jobs/image-generation'
 import { createCharacterBackupJob, BACKUP_JOB_TYPE } from '../jobs/character-backup'
-import { createPreparationToolHandles } from '../agent/tools/live2d-preparation'
+import { createPreparationToolHandles, type InspectCallback } from '../agent/tools/live2d-preparation'
 import { createLive2DHostDomain } from '../live2d/agent-domain'
+import { runScriptAudit, toScriptAuditToolResult } from '../live2d/preparation/audit-script'
+import { AppError } from '../errors'
 import { Live2DBuildService } from '../live2d/builds'
 import { Live2DDocumentService } from '../live2d/documents'
 import { Live2DEditRunService } from '../live2d/edit-runs'
@@ -187,10 +189,22 @@ export function createServices(deps: ServiceDeps): Services {
   const preparationToolNotConfigured = (): never => {
     throw new Error('live2d preparation tool callback not configured')
   }
+  // 检查回调只负责装配冻结文档的目标与主体字节；文档、版本和资产一致性已由工具作用域校验。
+  const inspectPreparation: InspectCallback = async (input) => {
+    const preparation = live2dDocuments
+      .listVersionDocuments(input.projectVersionId)
+      .find((document) => document.kind === 'preparation')
+    const target = targetRequirementsSchema.safeParse(preparation?.state.target)
+    if (!target.success) {
+      throw new AppError('REQUEST_INVALID', { reason: 'preparation target missing' })
+    }
+    const { bytes } = assets.openContent(input.subjectAssetId)
+    return toScriptAuditToolResult(await runScriptAudit({ assetBytes: bytes, target: target.data }))
+  }
   const live2dPreparationTools = createPreparationToolHandles({
     documents: live2dDocuments,
     sourceArtworkAssetId,
-    inspect: preparationToolNotConfigured,
+    inspect: inspectPreparation,
     observe: preparationToolNotConfigured,
     generate: preparationToolNotConfigured
   })
