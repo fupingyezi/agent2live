@@ -46,7 +46,11 @@ import {
   createPreparationToolHandles,
   type InspectCallback
 } from '../agent/tools/live2d-preparation'
+import { createLayerToolHandles, type ImportPsdCallback } from '../agent/tools/live2d-layers'
 import { createLive2DHostDomain } from '../live2d/agent-domain'
+import { createLayerDocumentCandidate, layerCandidatePsdFromAsset } from '../live2d/layers/layer-document'
+import { Live2DLayerImportService } from '../live2d/layers/layer-imports'
+import { PsdAssetService, type PsdParse } from '../live2d/layers/psd-assets'
 import { runScriptAudit, toScriptAuditToolResult } from '../live2d/preparation/audit-script'
 import { Live2DPreparationService } from '../live2d/preparation/audit-service'
 import { PreparationPlannerService } from '../live2d/preparation/planner'
@@ -68,6 +72,8 @@ export interface ServiceDeps {
   workerId?: string
   maxBackupBytes?: number
   jobHandlers?: ReadonlyMap<string, JobDefinition>
+  /** PSD 解析入口；生产使用隔离 worker，测试可注入进程内解析器。 */
+  psdParse?: PsdParse
 }
 
 export interface Services {
@@ -102,9 +108,11 @@ export interface Services {
   live2dBuilds: Live2DBuildService
   live2dDocuments: Live2DDocumentService
   live2dEditRuns: Live2DEditRunService
+  live2dLayerImports: Live2DLayerImportService
   live2dPreparation: Live2DPreparationService
   live2dPreparationPlanner: PreparationPlannerService
   live2dReadyArt: ReadyArtService
+  live2dPsdAssets: PsdAssetService
   live2dProjects: Live2DProjectService
   withEvents: typeof withEvents
 }
@@ -184,6 +192,14 @@ export function createServices(deps: ServiceDeps): Services {
   // 文档服务只依赖库、时钟、审计和事件，先于运行时构造，让 Live2D 领域注册只读快照解析。
   const live2dProjects = new Live2DProjectService({ db, clock, audit, events })
   const live2dDocuments = new Live2DDocumentService({ db, clock, audit, events })
+  // PSD 资产登记与解析是导入与 See-through 的共用入口；解析失败只影响本次导入。
+  const live2dPsdAssets = new PsdAssetService({
+    db,
+    blobs,
+    assets,
+    clock,
+    ...(deps.psdParse === undefined ? {} : { parse: deps.psdParse })
+  })
   // 工具允许的主体资产包含来源 ArtVersion 的 artwork；版本行由外键保证存在，缺失按作用域无效处理。
   const live2dSourceArtwork = db.prepare(
     `select av.artwork_asset_id as artworkAssetId
@@ -225,9 +241,23 @@ export function createServices(deps: ServiceDeps): Services {
     observe: observePreparation,
     generate: generatePreparation
   })
+  // PSD 导入只消费已登记的解析元数据与预览引用，重新解析或重新落预览都不在运行回调内发生。
+  const importPsd: ImportPsdCallback = (input) => {
+    const asset = live2dPsdAssets.get(input.psdAssetId)
+    return createLayerDocumentCandidate({
+      parsedPsd: layerCandidatePsdFromAsset(asset),
+      sourceKind: 'psd_import',
+      sourceAssetId: asset.id
+    })
+  }
+  const live2dLayerTools = createLayerToolHandles({
+    documents: live2dDocuments,
+    psdAssets: live2dPsdAssets,
+    importPsd
+  })
   const live2dDomain = createLive2DHostDomain({
     documents: live2dDocuments,
-    tools: live2dPreparationTools
+    tools: [...live2dPreparationTools, ...live2dLayerTools]
   })
   const agent = createAgentRuntime({
     db,
@@ -320,6 +350,19 @@ export function createServices(deps: ServiceDeps): Services {
     events,
     documents: live2dDocuments,
     agentRuns: agent.harness
+  })
+  // PSD 导入运行同样经共享 Harness 执行；候选收尾与崩溃对账在宿主侧完成。
+  const live2dLayerImports = new Live2DLayerImportService({
+    db,
+    clock,
+    documents: live2dDocuments,
+    projects: live2dProjects,
+    editRuns: live2dEditRuns,
+    psdAssets: live2dPsdAssets,
+    agent: agent.harness
+  })
+  void live2dLayerImports.reconcile().catch((error: unknown) => {
+    console.error('live2d layer import reconcile failed', error)
   })
   // 审计服务只把运行创建交给共享 Harness，收尾与启动对账都在宿主侧完成。
   const live2dPreparation = new Live2DPreparationService({
@@ -422,9 +465,11 @@ export function createServices(deps: ServiceDeps): Services {
     live2dBuilds,
     live2dDocuments,
     live2dEditRuns,
+    live2dLayerImports,
     live2dPreparation,
     live2dPreparationPlanner,
     live2dReadyArt,
+    live2dPsdAssets,
     live2dProjects,
     withEvents
   }

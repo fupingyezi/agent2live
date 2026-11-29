@@ -19,12 +19,22 @@ export interface MultipartResult {
 
 export async function readMultipart(
   request: FastifyRequest,
-  options: { maxFiles: number; maxFileBytes: number; maxFieldBytes?: number }
+  options: {
+    maxFiles: number
+    maxFileBytes: number
+    maxFieldBytes?: number
+    /** 单个路由可提高插件默认的文件上限；其余 multipart 限制仍沿用注册值。 */
+    fileSizeLimit?: number
+  }
 ): Promise<MultipartResult> {
   if (!request.isMultipart()) throw new Error('REQUEST_NOT_MULTIPART')
   const fields = new Map<string, string>()
   const files = new Map<string, UploadedPart>()
-  for await (const part of request.parts()) {
+  const parts =
+    options.fileSizeLimit === undefined
+      ? request.parts()
+      : request.parts({ limits: { fileSize: options.fileSizeLimit } })
+  for await (const part of parts) {
     if (part.type === 'field') {
       if (part.fieldname !== 'metadata') throw new Error('UNEXPECTED_FIELD')
       const value = typeof part.value === 'string' ? part.value : JSON.stringify(part.value)

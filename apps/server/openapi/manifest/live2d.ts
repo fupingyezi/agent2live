@@ -318,5 +318,18 @@ export const live2dOperations: OperationSpec[] = [
     summary: '列出 Live2D 编辑文档的 AI 候选',
     params: params({ id: id('l2ddoc') }),
     responses: { 200: json('Live2DEditRunListResponse') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-project-versions/:id/layers/psd',
+    operationId: 'live2d.layers.psd.import',
+    tag: 'Live2D',
+    summary: '导入 PSD 并启动图层文档候选构建',
+    description:
+      '上传只登记内容寻址的 PSD 资产并创建共享 Agent 运行，立即返回 202；候选在运行收尾后写入编辑运行，接受前不改写图层文档。',
+    params: params({ id: id('l2dpv') }),
+    request: { kind: 'multipart', metadata: z.object({}), files: 'single' },
+    responses: { 202: json('Live2DLayerImportStartResult') }
   }
 ]

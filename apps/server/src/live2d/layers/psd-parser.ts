@@ -344,7 +344,8 @@ function applyLayerMask(layer: Layer, pixels: PixelData): void {
   }
 }
 
-function guessRoles(name: string): string[] {
+/** 角色猜测只依据图层名，按关键词优先级返回；同一名字可能命中多个候选角色。 */
+export function guessLayerRoles(name: string): string[] {
   const normalized = name.toLowerCase()
   const roles: string[] = []
   for (const entry of ROLE_KEYWORDS) {
@@ -400,7 +401,7 @@ function normalizeLayer(
     blendMode: (layer.blendMode ?? 'normal').slice(0, 40),
     bounds,
     hasMask: layer.mask !== undefined,
-    roleGuesses: guessRoles(name),
+    roleGuesses: guessLayerRoles(name),
     preview
   }
 }

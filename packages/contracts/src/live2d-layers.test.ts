@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { buildProblem } from './errors'
 import { ID_PREFIXES, isId, newId } from './ids'
-import { PSD_IMPORT_MAX_LAYERS, PSD_IMPORT_SCHEMA_VERSION, psdImportMetadataSchema } from './live2d-layers'
+import {
+  LAYER_ROLES,
+  LIVE2D_LAYER_DOCUMENT_SCHEMA,
+  PSD_IMPORT_MAX_LAYERS,
+  PSD_IMPORT_SCHEMA_VERSION,
+  REQUIRED_LAYER_ROLES,
+  live2dLayerDocumentStateSchema,
+  psdImportMetadataSchema
+} from './live2d-layers'
 
 const layer = {
   id: 'l1',
@@ -98,6 +106,58 @@ describe('psdImportMetadataSchema', () => {
     expect(
       psdImportMetadataSchema.parse(metadata({ layers: layers.slice(0, PSD_IMPORT_MAX_LAYERS) })).layers
     ).toHaveLength(PSD_IMPORT_MAX_LAYERS)
+  })
+})
+
+const layerItem = {
+  id: 'l1',
+  name: 'body',
+  role: 'body',
+  bbox: [0, 0, 1024, 1024],
+  visible: true,
+  opacity: 1,
+  blendMode: 'normal',
+  previewAssetId: 'ast_preview',
+  locked: false
+}
+
+function layerDocument(overrides: Record<string, unknown> = {}) {
+  return {
+    schema: LIVE2D_LAYER_DOCUMENT_SCHEMA,
+    sourceKind: 'psd_import',
+    width: 1024,
+    height: 1024,
+    bindingReadyPsdAssetId: 'psd_source',
+    items: [layerItem],
+    validation: { passed: true, blockers: [], warnings: [] },
+    ...overrides
+  }
+}
+
+describe('live2dLayerDocumentStateSchema', () => {
+  it('accepts the canonical layer document and fixes the required role minimum', () => {
+    const parsed = live2dLayerDocumentStateSchema.parse(layerDocument())
+    expect(parsed.schema).toBe('live2d-layer-document/1')
+    expect(parsed.items[0]?.bbox).toEqual([0, 0, 1024, 1024])
+    expect([...REQUIRED_LAYER_ROLES]).toEqual(['body', 'face', 'eyes', 'mouth'])
+    expect(LAYER_ROLES).toContain('other')
+    expect(LAYER_ROLES).toContain('hair_front')
+  })
+
+  it('rejects unknown fields, duplicate ids and invalid layer facts', () => {
+    expect(() => live2dLayerDocumentStateSchema.parse({ ...layerDocument(), extra: true })).toThrow()
+    expect(() =>
+      live2dLayerDocumentStateSchema.parse(layerDocument({ items: [layerItem, { ...layerItem }] }))
+    ).toThrow()
+    expect(() =>
+      live2dLayerDocumentStateSchema.parse(layerDocument({ items: [{ ...layerItem, role: 'hair' }] }))
+    ).toThrow()
+    expect(() =>
+      live2dLayerDocumentStateSchema.parse(layerDocument({ items: [{ ...layerItem, bbox: [10, 0, 0, 10] }] }))
+    ).toThrow()
+    expect(() =>
+      live2dLayerDocumentStateSchema.parse(layerDocument({ items: [{ ...layerItem, opacity: 1.2 }] }))
+    ).toThrow()
   })
 })
 

@@ -18170,6 +18170,159 @@
           }
         }
       }
+    },
+    "/api/v1/live2d-project-versions/{id}/layers/psd": {
+      "post": {
+        "operationId": "live2d.layers.psd.import",
+        "tags": [
+          "Live2D"
+        ],
+        "summary": "导入 PSD 并启动图层文档候选构建",
+        "description": "上传只登记内容寻址的 PSD 资产并创建共享 Agent 运行，立即返回 202；候选在运行收尾后写入编辑运行，接受前不改写图层文档。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^l2dpv_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Live2DLayerImportStartResult response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Live2DLayerImportStartResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -20477,6 +20630,22 @@
         ],
         "additionalProperties": false
       },
+      "Live2DLayerImportStartResult": {
+        "type": "object",
+        "properties": {
+          "agentRunId": {
+            "type": "string"
+          },
+          "psdAssetId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agentRunId",
+          "psdAssetId"
+        ],
+        "additionalProperties": false
+      },
       "GenerationCandidateDto": {
         "type": "object",
         "properties": {
@@ -21792,6 +21961,7 @@
           "Live2DReadyArtRunStartResult",
           "Live2DReadyArtRunsStartResult",
           "Live2DReadyArtUploadResult",
+          "Live2DLayerImportStartResult",
           "JobDto",
           "JobEventDto",
           "JobEventListResponse",

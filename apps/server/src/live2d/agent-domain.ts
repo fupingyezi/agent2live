@@ -1,5 +1,6 @@
 import { LIVE2D_DOCUMENT_KINDS, type Live2DDocumentDto, type Live2DDocumentKind } from '@agent2live/contracts'
 import type { AgentDefinition, ToolHandle } from '@agent2live/agent-runtime'
+import { live2dLayerDefinitions } from '../agent/definitions/live2d-layers'
 import { live2dPreparationDefinitions } from '../agent/definitions/live2d-preparation'
 import { AppError } from '../errors'
 import type { Live2DDocumentService } from './documents'
@@ -38,6 +39,8 @@ interface Live2DDocumentSnapshot {
   documentKind: Live2DDocumentKind
   /** 本次运行审计或读取的主体；来自 run 上下文而不是可被后续编辑改写的文档状态。 */
   subjectAssetId: string | null
+  /** 本次运行冻结的 PSD 资产；只有图层导入运行携带。 */
+  psdAssetId: string | null
   documents: Record<Live2DDocumentKind, Live2DDocumentDto>
 }
 
@@ -88,7 +91,7 @@ export function createLive2DHostDomain(input: {
 
   return {
     scopeKind: LIVE2D_DOCUMENT_AGENT_SCOPE,
-    definitions: live2dPreparationDefinitions,
+    definitions: [...live2dPreparationDefinitions, ...live2dLayerDefinitions],
     tools: input.tools ?? [],
     async resolveSnapshot(scopeId, context) {
       const documentId = requireContextString(context, 'documentId')
@@ -100,6 +103,7 @@ export function createLive2DHostDomain(input: {
       const documentKind = requireDocumentKind(context.documentKind)
       const projectVersionId = requireContextString(context, 'projectVersionId')
       const subjectAssetId = optionalContextString(context, 'subjectAssetId')
+      const psdAssetId = optionalContextString(context, 'psdAssetId')
       const current = documents.get(scopeId)
       if (current.kind !== documentKind) {
         throw invalidSnapshot(
@@ -129,6 +133,7 @@ export function createLive2DHostDomain(input: {
         documentId: current.id,
         documentKind: current.kind,
         subjectAssetId,
+        psdAssetId,
         documents: { preparation, layers, rig }
       }
       return {

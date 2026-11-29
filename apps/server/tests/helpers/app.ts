@@ -8,6 +8,7 @@ import { migrate } from '../../src/db/migrate'
 import { EventStore } from '../../src/events/store'
 import { FakeClock } from '../../src/services/clock'
 import { createServices, type Services } from '../../src/services/container'
+import type { PsdParse } from '../../src/live2d/layers/psd-assets'
 import { StaticSecretResolver, type SecretResolver } from '../../src/services/secret-resolver'
 import { testJobHandlers } from './jobs'
 
@@ -30,7 +31,12 @@ export function createTestDatabase(): TestDatabase {
 }
 
 export async function createTestApp(
-  options: { now?: number; services?: Partial<Services>; secrets?: SecretResolver } = {}
+  options: {
+    now?: number
+    services?: Partial<Services>
+    secrets?: SecretResolver
+    psdParse?: PsdParse
+  } = {}
 ): Promise<
   TestDatabase & {
     clock: FakeClock
@@ -54,7 +60,8 @@ export async function createTestApp(
       clock,
       secrets,
       jobHandlers: testJobHandlers(),
-      workerId: 'test-worker'
+      workerId: 'test-worker',
+      ...(options.psdParse === undefined ? {} : { psdParse: options.psdParse })
     }),
     ...options.services
   }
