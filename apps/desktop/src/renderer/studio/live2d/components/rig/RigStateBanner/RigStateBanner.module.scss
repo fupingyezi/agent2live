@@ -1,0 +1,5 @@
+/* 提示条嵌在画布卡片内，保持与画布同宽并允许长描述换行。 */
+.banner {
+  display: block;
+  min-width: 0;
+}

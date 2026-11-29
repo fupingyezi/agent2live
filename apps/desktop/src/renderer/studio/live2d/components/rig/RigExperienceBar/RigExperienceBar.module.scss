@@ -1,0 +1,50 @@
+/* 体验项共享一条基线：选中、聚焦和不可用都只用现有色调与边框 token。 */
+.item {
+  display: inline-flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--a2l-space-1);
+  padding: var(--a2l-space-1) var(--a2l-space-3);
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+  white-space: nowrap;
+  background: transparent;
+  border: var(--a2l-border-width) solid transparent;
+  border-radius: var(--a2l-radius-pill);
+  cursor: pointer;
+}
+
+.item:hover:enabled {
+  color: var(--a2l-color-text);
+  background: var(--a2l-color-surface-subtle);
+}
+
+.item[aria-pressed='true'] {
+  color: var(--a2l-color-accent-strong);
+  background: var(--a2l-color-accent-soft);
+  border-color: var(--a2l-color-accent-soft);
+}
+
+.item:disabled {
+  color: var(--a2l-color-text-secondary);
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.item:focus-visible {
+  outline: 2px solid var(--a2l-color-focus);
+  outline-offset: 2px;
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.unavailable {
+  font-size: var(--a2l-text-caption-size);
+  opacity: 0.8;
+}

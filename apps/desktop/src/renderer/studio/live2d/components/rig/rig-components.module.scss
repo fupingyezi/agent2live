@@ -63,21 +63,55 @@
   gap: var(--a2l-space-2);
 }
 
-.canvasCard {
+/* 画布占满中央卡片剩余高度；棋盘底只在模型透明区域露出。 */
+.canvasStage {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.canvasHeading {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--a2l-space-2);
+  min-width: 0;
+}
+
+.canvasSubtitle {
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+}
+
+.canvasFrame {
   position: relative;
   display: flex;
-  flex-direction: column;
-  min-height: 360px;
+  flex: 1 1 auto;
+  min-height: 240px;
   overflow: hidden;
-  background: var(--a2l-color-surface-subtle);
-  border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-md);
+  background-color: var(--a2l-color-surface-subtle);
+  background-image:
+    linear-gradient(45deg, var(--a2l-color-border) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--a2l-color-border) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--a2l-color-border) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--a2l-color-border) 75%);
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+  background-size: 16px 16px;
 }
 
 .canvas {
   display: block;
+  flex: 1 1 auto;
   width: 100%;
-  height: 420px;
+  height: 100%;
+  min-height: 240px;
 }
 
 .overlay {
@@ -308,4 +342,75 @@
   margin: 0;
   text-align: right;
   word-break: break-all;
+}
+
+/* 阶段信息行里的构建选择保持单行紧凑，长阻断原因独占一行。 */
+.buildPicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  min-width: 0;
+}
+
+.buildField {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--a2l-space-1);
+  min-width: 0;
+}
+
+.buildLabel {
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+}
+
+.buildSelect {
+  min-width: 168px;
+}
+
+.buildReason {
+  flex: 1 1 100%;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+  overflow-wrap: anywhere;
+}
+
+/* 验收面板与页脚共享状态；面板只保留探针细节和重新运行入口。 */
+.acceptance {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+  min-width: 0;
+  padding-top: var(--a2l-space-3);
+  border-top: var(--a2l-border-width) solid var(--a2l-color-border);
+}
+
+.acceptanceHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--a2l-space-2);
+}
+
+/* 图层根因是候选卡中的独立结论，不改变绑定文档本身。 */
+.rootCauseCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+  padding: var(--a2l-space-2);
+  background: var(--a2l-color-danger-border);
+  border: var(--a2l-border-width) solid var(--a2l-color-danger-border);
+  border-radius: var(--a2l-radius-sm);
+}
+
+.rootCauseTitle {
+  margin: 0;
+  color: var(--a2l-color-danger);
+  font-size: var(--a2l-text-body-sm-size);
+  font-weight: var(--a2l-text-body-sm-weight);
+  line-height: var(--a2l-text-body-sm-line);
 }

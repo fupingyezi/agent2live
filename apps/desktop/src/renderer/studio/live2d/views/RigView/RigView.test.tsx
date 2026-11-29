@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -32,7 +32,8 @@ const mutationApi = vi.hoisted(() => ({
   startModelBuild: vi.fn(),
   importModelPackage: vi.fn(),
   recordModelStageValidation: vi.fn(),
-  requestModelHandoffReady: vi.fn()
+  requestModelHandoffReady: vi.fn(),
+  cancelModelBuildJob: vi.fn()
 }))
 
 vi.mock('../../api/mutations', () => mutationApi)
@@ -227,7 +228,7 @@ function loadedModel(probeValue: Live2DProbe = probe()) {
   }
 }
 
-function candidate(): Live2DEditRunDto {
+function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto {
   return {
     id: 'edit_run_1',
     agentRunId: 'agent_run_1',
@@ -245,7 +246,8 @@ function candidate(): Live2DEditRunDto {
     afterAssetIds: [],
     evidence: { summary: '调整参数范围' },
     createdAt: '2026-11-29T03:00:00.000Z',
-    finishedAt: '2026-11-29T03:01:00.000Z'
+    finishedAt: '2026-11-29T03:01:00.000Z',
+    ...overrides
   }
 }
 
@@ -289,6 +291,7 @@ beforeEach(() => {
   mutationApi.importModelPackage.mockReset()
   mutationApi.recordModelStageValidation.mockReset()
   mutationApi.requestModelHandoffReady.mockReset()
+  mutationApi.cancelModelBuildJob.mockReset().mockResolvedValue({ status: 'cancelled' })
 })
 
 function renderPage() {
@@ -365,7 +368,7 @@ describe('RigView', () => {
     expect(screen.getByTestId('rig-page')).toBeInTheDocument()
   })
 
-  it('warns when the rig binding no longer matches the layer content', async () => {
+  it('shows the rebind banner and disables build and delivery when the layer content changed', async () => {
     documents = [
       documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4),
       documentOf('doc_rig', 'rig', rigDocumentState(OTHER_LAYER_HASH, true), OTHER_LAYER_HASH, 5)
@@ -373,9 +376,18 @@ describe('RigView', () => {
     renderPage()
     await waitForPage()
 
-    expect((await screen.findAllByText(/不一致/)).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/重新标记绑定/).length).toBeGreaterThan(0)
-    expect(screen.getByRole('button', { name: '标记绑定完成' })).toBeEnabled()
+    expect(await screen.findByTestId('rig-rebind-banner')).toBeInTheDocument()
+    expect(screen.getByText('图层已改，绑定需要重做')).toBeInTheDocument()
+    expect(screen.getByText(/当前绑定按改动前的内容生成/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '开始构建' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '标记交付就绪' })).not.toBeInTheDocument()
+
+    const actions = within(screen.getByTestId('workbench-actions'))
+    expect(actions.getByRole('button', { name: '重新绑定' })).toBeEnabled()
+    expect(actions.getByRole('link', { name: '回图层工作台' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('stage=layers')
+    )
   })
 
   it('marks the rig bound to the current layer content hash', async () => {
@@ -387,7 +399,8 @@ describe('RigView', () => {
     renderPage()
     await waitForPage()
 
-    await user.click(screen.getByRole('button', { name: '标记绑定完成' }))
+    const actions = within(screen.getByTestId('workbench-actions'))
+    await user.click(actions.getByRole('button', { name: '重新绑定' }))
 
     await waitFor(() => {
       expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
@@ -431,14 +444,16 @@ describe('RigView', () => {
     )
   })
 
-  it('keeps handoff disabled from Binder success alone', async () => {
+  it('keeps delivery disabled from Binder success alone', async () => {
     renderPage()
     await waitForPage()
 
     await waitFor(() => {
       expect(runtimeApi.loadLive2DModel).toHaveBeenCalled()
     })
-    expect(screen.getByRole('button', { name: '交付给桌宠' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '标记交付就绪' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '提交体验验收' })).toBeEnabled()
+    expect(screen.queryByText(/交给桌宠|handed_off/)).not.toBeInTheDocument()
   })
 
   it('does not auto-submit stage validation when the model loads', async () => {
@@ -520,7 +535,7 @@ describe('RigView', () => {
       )
     })
     expect(screen.getByTestId('rig-page')).toHaveAttribute('data-build-id', 'bld_imported')
-    expect(screen.getByText('外部模型包')).toBeInTheDocument()
+    expect(screen.getAllByText('外部模型包').length).toBeGreaterThan(0)
 
     const submit = screen.getByRole('button', { name: '提交体验验收' })
     await waitFor(() => {
@@ -535,7 +550,7 @@ describe('RigView', () => {
       )
     })
 
-    const handoff = screen.getByRole('button', { name: '交付给桌宠' })
+    const handoff = screen.getByRole('button', { name: '标记交付就绪' })
     await waitFor(() => {
       expect(handoff).toBeEnabled()
     })
@@ -543,5 +558,141 @@ describe('RigView', () => {
     await waitFor(() => {
       expect(mutationApi.requestModelHandoffReady).toHaveBeenCalledWith(VERSION_ID, 'bld_imported', 6)
     })
+    expect((await screen.findAllByText('已标记交付就绪')).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/交给桌宠|handed_off/)).not.toBeInTheDocument()
+    expect(handoff).toBeDisabled()
+  })
+
+  it('renders one canvas-first workbench with the build identity in the stage info bar', async () => {
+    renderPage()
+    await waitForPage()
+
+    expect(screen.getAllByTestId('workbench-layout')).toHaveLength(1)
+    const layout = screen.getByTestId('workbench-layout')
+    expect(layout.querySelectorAll('main')).toHaveLength(1)
+    expect(layout.querySelector('aside[aria-label="页面上下文"]')).toBeNull()
+
+    const infoBar = screen.getByTestId('stage-info-bar')
+    expect(within(infoBar).getByText('模型 第 1 版')).toBeInTheDocument()
+    expect(within(infoBar).getByTestId('build-status')).toBeInTheDocument()
+    expect(screen.getByTestId('rig-canvas')).toBeInTheDocument()
+    expect(screen.getByTestId('rig-experience-bar')).toBeInTheDocument()
+    expect(screen.getByTestId('live2d-stage-gate-strip')).toBeInTheDocument()
+    expect(screen.getByTestId('handoff-ready')).toBeInTheDocument()
+    expect(screen.getByTestId('workbench-actions')).toBeInTheDocument()
+  })
+
+  it('maps probe capabilities onto the experience bar and selects on activation', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    const bar = await screen.findByTestId('rig-experience-bar')
+    const blink = within(bar).getByRole('button', { name: '眨眼' })
+    await waitFor(() => {
+      expect(blink).toBeEnabled()
+    })
+    expect(within(bar).getByRole('button', { name: '说话' })).toBeEnabled()
+    expect(within(bar).getByRole('button', { name: '表情' })).toBeEnabled()
+    expect(within(bar).getByRole('button', { name: '点头' })).toBeEnabled()
+    expect(within(bar).getByRole('button', { name: '挥手' })).toBeEnabled()
+
+    await user.click(blink)
+    expect(blink).toHaveAttribute('aria-pressed', 'true')
+    expect(within(bar).getByRole('button', { name: '待机' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('keeps unsupported capabilities visible but disabled in the experience bar', async () => {
+    runtimeApi.loadLive2DModel
+      .mockReset()
+      .mockImplementation(async () =>
+        loadedModel(probe({ parameterIds: ['ParamAngleX'], motionGroups: {}, expressions: [] }))
+      )
+    renderPage()
+    await waitForPage()
+
+    const bar = await screen.findByTestId('rig-experience-bar')
+    for (const label of ['眨眼', '说话', '表情', '点头', '挥手']) {
+      const row = within(bar).getByRole('button', { name: label })
+      expect(row).toBeVisible()
+      expect(row).toBeDisabled()
+    }
+    expect(within(bar).getByRole('button', { name: '待机' })).toBeEnabled()
+  })
+
+  it('renders acceptance gates with readable text for the current state', async () => {
+    renderPage()
+    await waitForPage()
+
+    const strip = screen.getByTestId('live2d-stage-gate-strip')
+    expect(within(strip).getByText('本页验收')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(within(strip).getByTestId('live2d-stage-gate-model-load')).toHaveTextContent('通过')
+    })
+    expect(within(strip).getByTestId('live2d-stage-gate-probe')).toHaveTextContent('警告')
+    expect(within(strip).getByTestId('live2d-stage-gate-probe')).toHaveTextContent('缺少体验证据')
+    expect(within(strip).getByTestId('live2d-stage-gate-files')).toHaveTextContent('通过')
+  })
+
+  it('renders a layer root-cause path only when EditRun evidence identifies a layer cause', async () => {
+    candidates = [candidate()]
+    const { client } = renderPage()
+    await waitForPage()
+    await screen.findByTestId('rig-candidate-edit_run_1')
+
+    expect(screen.queryAllByRole('link', { name: '带着定位回图层工作台' })).toHaveLength(0)
+
+    candidates = [
+      candidate({
+        evidence: {
+          summary: '袖下摆穿模',
+          rootCause: {
+            stage: 'layers',
+            layerIds: ['layer_face'],
+            summary: '袖下摆缺少 36 px 不透明像素',
+            region: '637,301–698,352'
+          }
+        }
+      })
+    ]
+    await client.invalidateQueries({ queryKey: live2dKeys.rigAgentRuns('doc_rig') })
+
+    const links = await screen.findAllByRole('link', { name: '带着定位回图层工作台' })
+    expect(links.length).toBeGreaterThan(0)
+    expect(links[0]).toHaveAttribute('href', expect.stringContaining('stage=layers'))
+    expect(screen.getByText(/根因不在绑定/)).toBeInTheDocument()
+    expect(screen.getByText(/637,301–698,352/)).toBeInTheDocument()
+  })
+
+  it('shows the updating state, disables experiences and routes cancellation through the footer', async () => {
+    const user = userEvent.setup()
+    builds = [build({ id: 'bld_running', status: 'running', jobId: 'job_update', rowVersion: 6 })]
+    renderPage()
+    await waitForPage()
+
+    expect(screen.getAllByText('正在更新模型').length).toBeGreaterThan(0)
+    expect(screen.getByText(/网格 → 变形器 → 物理/)).toBeInTheDocument()
+    expect(screen.getAllByText(/改动不用重启/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/模型更新中，暂时不接受新的绑定修改/)).toBeInTheDocument()
+    expect(screen.getByTestId('rig-experience-bar').querySelectorAll('button:disabled')).toHaveLength(6)
+
+    const actions = within(screen.getByTestId('workbench-actions'))
+    expect(actions.queryByRole('button', { name: '标记交付就绪' })).not.toBeInTheDocument()
+    await user.click(actions.getByRole('button', { name: '取消更新' }))
+    await waitFor(() => {
+      expect(mutationApi.cancelModelBuildJob).toHaveBeenCalledWith('job_update')
+    })
+  })
+
+  it('keeps the delivered summary inside Phase 2 copy without pet handoff claims', async () => {
+    builds = [build({ status: 'handoff_ready', stageValidation: stagedEvidence(), rowVersion: 6 })]
+    renderPage()
+    await waitForPage()
+
+    expect((await screen.findAllByText('已标记交付就绪')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/模型 第 1 版保留/).length).toBeGreaterThan(0)
+    const actions = within(screen.getByTestId('workbench-actions'))
+    expect(actions.getByRole('button', { name: '重新标记交付就绪' })).toBeDisabled()
+    expect(screen.queryByText(/交给桌宠|handed_off|桌宠已加载/)).not.toBeInTheDocument()
   })
 })

@@ -1,12 +1,10 @@
 import React from 'react'
 import {
   Button,
-  Field,
-  InlineNotice,
-  ProgressBar,
   Select,
   StatusPill,
-  TechnicalDetailsDisclosure
+  TechnicalDetailsDisclosure,
+  ProgressBar
 } from '@agent2live/design-system'
 import { useJob } from '@studio/hooks'
 import type { ModelBuildDto } from '../../../api/types'
@@ -22,7 +20,10 @@ export interface BuildStatusProps {
   onStart(): void
 }
 
-/** 构建进度以持久任务和构建行为准；Binder 完成只到待验收，不在这里推导交付资格。 */
+/**
+ * 构建状态收进阶段信息行：可见部分只保留选择、状态和开始构建，
+ * 阶段证据与部分产物放进技术细节，进度仍以持久任务与构建行为准。
+ */
 export const BuildStatus: React.FC<BuildStatusProps> = ({
   builds,
   selectedBuild,
@@ -39,80 +40,75 @@ export const BuildStatus: React.FC<BuildStatusProps> = ({
   const imported = selectedBuild?.sourceKind === 'external_import'
 
   return (
-    <section className={styles.card} aria-label="模型构建" data-testid="build-status">
-      <header className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>模型构建</h2>
-        <StatusPill label={progress.label} tone={progress.tone} />
-      </header>
-
-      {builds.length === 0 ? (
-        <p className={styles.muted}>还没有构建记录。绑定完成后可以生成可预览的模型。</p>
-      ) : (
-        <Field label="构建记录">
-          <Select value={selectedBuild?.id ?? ''} onValueChange={onSelect} aria-label="选择构建记录">
+    <section className={styles.buildPicker} aria-label="模型构建" data-testid="build-status">
+      <span className={styles.buildField}>
+        <span className={styles.buildLabel}>构建</span>
+        {builds.length === 0 ? (
+          <span className={styles.muted}>还没有构建记录</span>
+        ) : (
+          <Select
+            value={selectedBuild?.id ?? ''}
+            aria-label="选择构建记录"
+            className={styles.buildSelect}
+            onValueChange={onSelect}
+          >
             {builds.map((build) => (
               <option key={build.id} value={build.id}>
                 {`${build.id} · ${buildProgressState(build).label}`}
               </option>
             ))}
           </Select>
-        </Field>
-      )}
+        )}
+      </span>
 
-      <p className={styles.muted}>{progress.detail}</p>
+      <StatusPill label={progress.label} tone={progress.tone} />
 
-      {running ? (
-        <ProgressBar
-          label="构建进度"
-          {...(typeof job?.progress === 'number' ? { value: job.progress } : {})}
-        />
+      <Button variant="primary" size="sm" disabled={starting || startBlockReason !== null} onClick={onStart}>
+        开始构建
+      </Button>
+
+      {startBlockReason !== null ? (
+        <span className={styles.buildReason} title={startBlockReason}>
+          {startBlockReason}
+        </span>
       ) : null}
 
-      {progress.awaitingStageValidation ? (
-        <InlineNotice tone="warning">
-          {imported
-            ? '导入模型包只通过静态校验，仍需在下方完成体验验收后才能确认交付。'
-            : 'Binder 成功只代表产物通过静态校验，仍需在下方完成体验验收后才能确认交付。'}
-        </InlineNotice>
-      ) : null}
-
-      {progress.evidence.warnings.length > 0 ? (
-        <ul className={`${styles.validationList} ${styles.warningList}`} aria-label="构建警告">
-          {progress.evidence.warnings.map((warning) => (
-            <li key={warning}>{warning}</li>
-          ))}
-        </ul>
-      ) : null}
-
-      {progress.evidence.phases.length > 0 ? (
-        <ul className={styles.validationList} aria-label="Binder 阶段证据">
-          {progress.evidence.phases.map((phase) => (
-            <li key={phase}>{phase}</li>
-          ))}
-        </ul>
-      ) : null}
-
-      {progress.evidence.partialFiles.length > 0 ? (
-        <ul className={styles.validationList} aria-label="Binder 部分产物">
-          {progress.evidence.partialFiles.map((file) => (
-            <li key={file}>{file}</li>
-          ))}
-        </ul>
-      ) : null}
-
-      <div className={styles.row}>
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={starting || startBlockReason !== null}
-          onClick={onStart}
-        >
-          开始构建
-        </Button>
-      </div>
-      {startBlockReason !== null ? <p className={styles.muted}>{startBlockReason}</p> : null}
-
-      <TechnicalDetailsDisclosure summary="Binder 技术细节">
+      <TechnicalDetailsDisclosure summary="高级预览">
+        <p className={styles.muted}>{progress.detail}</p>
+        {running ? (
+          <ProgressBar
+            label="构建进度"
+            {...(typeof job?.progress === 'number' ? { value: job.progress } : {})}
+          />
+        ) : null}
+        {progress.awaitingStageValidation ? (
+          <p className={styles.muted}>
+            {imported
+              ? '导入模型包只通过静态校验，仍需完成体验验收。'
+              : 'Binder 成功只代表产物通过静态校验，仍需完成体验验收。'}
+          </p>
+        ) : null}
+        {progress.evidence.warnings.length > 0 ? (
+          <ul className={`${styles.validationList} ${styles.warningList}`} aria-label="构建警告">
+            {progress.evidence.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        ) : null}
+        {progress.evidence.phases.length > 0 ? (
+          <ul className={styles.validationList} aria-label="Binder 阶段证据">
+            {progress.evidence.phases.map((phase) => (
+              <li key={phase}>{phase}</li>
+            ))}
+          </ul>
+        ) : null}
+        {progress.evidence.partialFiles.length > 0 ? (
+          <ul className={styles.validationList} aria-label="Binder 部分产物">
+            {progress.evidence.partialFiles.map((file) => (
+              <li key={file}>{file}</li>
+            ))}
+          </ul>
+        ) : null}
         <dl className={styles.technicalGrid}>
           <div>
             <dt>构建</dt>

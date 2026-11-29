@@ -10,6 +10,7 @@ import {
 } from '@agent2live/contracts'
 import type { Live2DProbe } from '@agent2live/live2d-runtime'
 import type { Live2DDocumentDto, Live2DEditRunDto, ModelBuildDto } from '../../api/types'
+import type { StageGateItem } from '../../components/layout/stage-gates'
 
 export type RigProbeId = 'idle' | 'blink' | 'speaking' | 'expression' | 'motion'
 
@@ -63,6 +64,19 @@ export interface RigCandidateSummary {
   blockers: string[]
   warnings: string[]
   summary: string | null
+}
+
+/** 只有 AI 明确标注图层阶段的根因才允许把用户送回图层工作台。 */
+export interface RigLayerRootCause {
+  layerIds: string[]
+  summary: string | null
+  region: string | null
+}
+
+export interface RigRebindState {
+  visible: boolean
+  title: string
+  description: string
 }
 
 export type RigBuildPhase =
@@ -138,6 +152,21 @@ function stringList(value: unknown): string[] {
 function probePassed(value: unknown): boolean {
   if (typeof value === 'boolean') return value
   return isRecord(value) && value['passed'] === true
+}
+
+/**
+ * 根因是编辑运行证据里的显式声明，而不是从意图或验证错误里猜测；
+ * 只有 stage=layers 的根因才携带图层定位，字符串形式表示没有更细的区域。
+ */
+export function rigLayerRootCause(evidence: Record<string, unknown>): RigLayerRootCause | null {
+  const root = evidence['rootCause']
+  if (root === 'layers') return { layerIds: [], summary: null, region: null }
+  if (!isRecord(root) || root['stage'] !== 'layers') return null
+  return {
+    layerIds: stringList(root['layerIds']),
+    summary: typeof root['summary'] === 'string' && root['summary'].length > 0 ? root['summary'] : null,
+    region: typeof root['region'] === 'string' && root['region'].length > 0 ? root['region'] : null
+  }
 }
 
 function motionCount(probe: Live2DProbe): number {
@@ -311,6 +340,39 @@ export function rigStaleWarning(
     return '绑定与当前图层内容不一致，需要重新标记绑定。'
   }
   return null
+}
+
+function padClockPart(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+function rebindChangedAt(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '最近'
+  const today = new Date()
+  const clock = `${padClockPart(date.getHours())}:${padClockPart(date.getMinutes())}`
+  const sameDay =
+    date.getFullYear() === today.getFullYear() &&
+    date.getMonth() === today.getMonth() &&
+    date.getDate() === today.getDate()
+  return sameDay ? `今天 ${clock}` : `${String(date.getMonth() + 1)} 月 ${String(date.getDate())} 日 ${clock}`
+}
+
+/**
+ * 重新绑定提示只解释图层改动和后果；步数取图层文档的写入版本，
+ * 不伪造更细的编辑差异，时间按本地时区展示。
+ */
+export function rigRebindState(
+  staleWarning: string | null,
+  document: Live2DDocumentDto | null
+): RigRebindState | null {
+  if (staleWarning === null || document === null) return null
+  const steps = document.rowVersion > 1 ? `改过 ${String(document.rowVersion - 1)} 步` : '有改动'
+  return {
+    visible: true,
+    title: '图层已改，绑定需要重做',
+    description: `图层文档在 ${rebindChangedAt(document.updatedAt)} ${steps}。当前绑定按改动前的内容生成，重新绑定后才算跟上图层。`
+  }
 }
 
 /** 标记完成写入当前图层 hash，并以最新图层条目重算验证结论。 */
@@ -493,7 +555,7 @@ export function buildProgressState(build: ModelBuildDto | null): RigBuildProgres
         phase: 'handoff_ready',
         label: '已标记交付就绪',
         tone: 'success',
-        detail: '桌宠是否加载由桌宠端确认。'
+        detail: '本页只标记交付就绪；模型保留，再构建一次会新建构建。'
       }
     case 'failed':
       return {
@@ -520,6 +582,186 @@ export function buildProgressState(build: ModelBuildDto | null): RigBuildProgres
         detail: `构建状态：${build.status}`
       }
   }
+}
+
+function modelLoadGate(build: ModelBuildDto | null, plan: RigProbePlan | null): StageGateItem {
+  if (build === null) {
+    return { id: 'model-load', label: '模型加载', status: 'pending', detail: '构建完成后加载模型。' }
+  }
+  if (build.status === 'queued' || build.status === 'running') {
+    return { id: 'model-load', label: '模型加载', status: 'pending', detail: '等待构建生成可预览模型。' }
+  }
+  if (build.status === 'failed' || build.status === 'unknown_outcome') {
+    return { id: 'model-load', label: '模型加载', status: 'blocked', detail: '构建没有产出可加载的模型。' }
+  }
+  if (plan === null) {
+    return { id: 'model-load', label: '模型加载', status: 'pending', detail: '模型尚未在画布中加载。' }
+  }
+  return {
+    id: 'model-load',
+    label: '模型加载',
+    status: 'pass',
+    detail: `已加载 ${String(plan.parameterIds.length)} 个参数。`
+  }
+}
+
+function capabilityGate(plan: RigProbePlan | null): StageGateItem {
+  if (plan === null) {
+    return {
+      id: 'capability',
+      label: '参数与动作能力',
+      status: 'pending',
+      detail: '等待模型加载后读取参数与动作能力。'
+    }
+  }
+  const missing = plan.rows.filter((row) => row.id !== 'idle' && !row.supported).map((row) => row.label)
+  if (missing.length > 0) {
+    return {
+      id: 'capability',
+      label: '参数与动作能力',
+      status: 'warning',
+      detail: `缺少${missing.join('、')}能力，对应体验不可用。`
+    }
+  }
+  const motion = plan.rows.find((row) => row.id === 'motion')
+  return {
+    id: 'capability',
+    label: '参数与动作能力',
+    status: 'pass',
+    detail: motion === undefined ? '参数与动作能力可用。' : `参数与动作能力可用：${motion.detail}。`
+  }
+}
+
+function probeGate(
+  build: ModelBuildDto | null,
+  matchingRecord: RigProbeRecord | null,
+  plan: RigProbePlan | null,
+  persisted: boolean
+): StageGateItem {
+  if (build === null) {
+    return { id: 'probe', label: '体验探针', status: 'pending', detail: '构建完成后运行体验探针。' }
+  }
+  if (build.status === 'queued' || build.status === 'running') {
+    return { id: 'probe', label: '体验探针', status: 'pending', detail: '等待构建完成后再验收。' }
+  }
+  if (build.status === 'failed' || build.status === 'unknown_outcome') {
+    return { id: 'probe', label: '体验探针', status: 'pending', detail: '构建未完成，无法验收。' }
+  }
+  if (persisted) {
+    return {
+      id: 'probe',
+      label: '体验探针',
+      status: 'pass',
+      detail: '体验证据已保存到当前构建。'
+    }
+  }
+  if (matchingRecord === null || plan === null) {
+    return { id: 'probe', label: '体验探针', status: 'pending', detail: '等待当前构建的体验探针。' }
+  }
+  if (!plan.idlePassed) {
+    return {
+      id: 'probe',
+      label: '体验探针',
+      status: 'blocked',
+      detail: '体验探针未通过：待机动作没有启动。'
+    }
+  }
+  const failed = plan.rows.find((row) => row.required && !row.passed)
+  if (failed !== undefined) {
+    return {
+      id: 'probe',
+      label: '体验探针',
+      status: 'blocked',
+      detail: `体验探针未通过：${failed.label}`
+    }
+  }
+  return {
+    id: 'probe',
+    label: '体验探针',
+    status: 'warning',
+    detail: '缺少体验证据，提交后才能标记交付就绪。'
+  }
+}
+
+function filesGate(build: ModelBuildDto | null, progress: RigBuildProgress): StageGateItem {
+  if (build === null) {
+    return { id: 'files', label: '文件族完整', status: 'pending', detail: '等待构建产物。' }
+  }
+  if (build.status === 'queued' || build.status === 'running') {
+    return { id: 'files', label: '文件族完整', status: 'pending', detail: '构建进行中，文件族尚未完成。' }
+  }
+  if (build.status === 'failed' || build.status === 'unknown_outcome') {
+    return {
+      id: 'files',
+      label: '文件族完整',
+      status: 'blocked',
+      detail: `${progress.label}：${progress.detail}`
+    }
+  }
+  if (build.status === 'handoff_ready') {
+    return { id: 'files', label: '文件族完整', status: 'pass', detail: '构建已标记交付就绪。' }
+  }
+  if (progress.evidence.entry !== null) {
+    return {
+      id: 'files',
+      label: '文件族完整',
+      status: 'pass',
+      detail: `模型入口 ${progress.evidence.entry} 已记录。`
+    }
+  }
+  if (progress.evidence.mocVersion !== null) {
+    return {
+      id: 'files',
+      label: '文件族完整',
+      status: 'pass',
+      detail: `moc 版本 ${String(progress.evidence.mocVersion)} 已记录。`
+    }
+  }
+  return { id: 'files', label: '文件族完整', status: 'warning', detail: '缺少文件族证据。' }
+}
+
+function inputGate(build: ModelBuildDto | null, probeRecord: RigProbeRecord | null): StageGateItem {
+  if (build === null) {
+    return { id: 'input', label: '输入版本一致', status: 'pending', detail: '构建完成后核对输入版本。' }
+  }
+  if (probeRecord === null) {
+    return {
+      id: 'input',
+      label: '输入版本一致',
+      status: 'pending',
+      detail: '等待当前构建的体验探针核对输入。'
+    }
+  }
+  if (!rigProbeRecordMatchesBuild(probeRecord, build)) {
+    return {
+      id: 'input',
+      label: '输入版本一致',
+      status: 'blocked',
+      detail: '探针证据来自其他构建，需要重新验收。'
+    }
+  }
+  return { id: 'input', label: '输入版本一致', status: 'pass', detail: '探针与当前构建输入一致。' }
+}
+
+/**
+ * 本页验收只读取构建行与当前探针证据：模型、能力、探针、文件族与输入版本
+ * 各自给出通过、警告、阻塞或待处理结论，任何一项都不以颜色单独表达。
+ */
+export function rigGateItems(
+  build: ModelBuildDto | null,
+  probeRecord: RigProbeRecord | null
+): StageGateItem[] {
+  const progress = buildProgressState(build)
+  const matchingRecord = rigProbeRecordMatchesBuild(probeRecord, build) ? probeRecord : null
+  const plan = matchingRecord === null ? null : rigProbePlan(matchingRecord.probe)
+  const persisted = build !== null && build.stageValidation['schemaVersion'] === STAGE_VALIDATION_SCHEMA
+  return [
+    modelLoadGate(build, plan),
+    capabilityGate(plan),
+    probeGate(build, matchingRecord, plan, persisted),
+    filesGate(build, progress),
+    inputGate(build, probeRecord)
+  ]
 }
 
 export function buildCanvasTransform(layerState: Live2DLayerDocumentState): Record<string, unknown> {

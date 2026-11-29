@@ -1,6 +1,12 @@
 import React from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Button, InlineNotice, StatusPill, type StatusTone } from '@agent2live/design-system'
+import {
+  Button,
+  InlineNotice,
+  StatusPill,
+  TechnicalDetailsDisclosure,
+  type StatusTone
+} from '@agent2live/design-system'
 import type { ModelBuildDto } from '../../../api/types'
 import { live2dKeys } from '../../../api/keys'
 import { recordModelStageValidation, requestModelHandoffReady } from '../../../api/mutations'
@@ -10,16 +16,34 @@ import {
   rigProbeRecordMatchesBuild,
   stageValidationBlockReason,
   stageValidationInputFromPlan,
+  type RigProbePlan,
   type RigProbeRecord,
   type RigProbeRow
 } from '../../../views/RigView/rig-view'
 import styles from '../rig-components.module.scss'
 
 export interface HandoffReadyPanelProps {
-  versionId: string
   build: ModelBuildDto | null
-  probeRecord: RigProbeRecord | null
+  plan: RigProbePlan | null
+  delivered: boolean
+  submitting: boolean
+  handoffReason: string | null
+  error: string | null
   onRunProbe(): void
+}
+
+/** 验收状态由页面与页脚共享：探针结果决定能否提交，提交后的构建行决定能否标记交付。 */
+export interface RigAcceptance {
+  plan: RigProbePlan | null
+  submitBlock: string | null
+  handoffReason: string | null
+  ready: boolean
+  delivered: boolean
+  submitting: boolean
+  handingOff: boolean
+  error: string | null
+  submit(): void
+  deliver(): void
 }
 
 function failureText(error: unknown): string {
@@ -37,15 +61,14 @@ function probeLabel(row: RigProbeRow): string {
 }
 
 /**
- * 体验验收把模型加载与探针结果保存到构建行，再根据回读的构建决定交付按钮；
- * 交付只把版本推进到 handoff_ready，桌宠是否真正加载不在本页声明。
+ * 体验证据只接受当前构建与当前输入的探针；提交后重新读取构建行，
+ * 只有保存下来的必需探针全部通过才允许标记交付就绪。
  */
-export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
-  versionId,
-  build,
-  probeRecord,
-  onRunProbe
-}) => {
+export function useRigAcceptance(
+  versionId: string,
+  build: ModelBuildDto | null,
+  probeRecord: RigProbeRecord | null
+): RigAcceptance {
   const queryClient = useQueryClient()
   const [verifiedBuild, setVerifiedBuild] = React.useState<ModelBuildDto | null>(null)
   const [submitting, setSubmitting] = React.useState(false)
@@ -71,9 +94,12 @@ export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
   const verifiedGate = handoffGate(verifiedBuild, identity, requiredProbeIds)
   const handoffBuild = currentGate.ready ? build : verifiedGate.ready ? verifiedBuild : null
   const gateReason = verifiedBuild !== null ? (verifiedGate.reason ?? currentGate.reason) : currentGate.reason
-  const handoffReason = handoffBuild !== null ? null : (submitBlock ?? gateReason ?? '先提交体验验收证据。')
-  const isDelivered = delivered || build?.status === 'handoff_ready'
-  const busy = submitting || handingOff
+  const deliveredState = delivered || build?.status === 'handoff_ready'
+  const handoffReason = deliveredState
+    ? null
+    : handoffBuild !== null
+      ? null
+      : (submitBlock ?? gateReason ?? '先提交体验验收证据。')
 
   const submit = (): void => {
     if (build === null || plan === null || probeRecord === null || submitBlock !== null) return
@@ -95,7 +121,7 @@ export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
       })
   }
 
-  const handoff = (): void => {
+  const deliver = (): void => {
     if (build === null || handoffBuild === null) return
     setHandingOff(true)
     setError(null)
@@ -116,67 +142,94 @@ export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
       })
   }
 
+  return {
+    plan,
+    submitBlock,
+    handoffReason,
+    ready: handoffBuild !== null && !deliveredState,
+    delivered: deliveredState,
+    submitting,
+    handingOff,
+    error,
+    submit,
+    deliver
+  }
+}
+
+/**
+ * 体验验收面板只呈现探针结果与保存状态；提交和标记交付由页脚承载，
+ * 避免验收卡与操作栏各自维护一套状态。
+ */
+export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
+  build,
+  plan,
+  delivered,
+  submitting,
+  handoffReason,
+  error,
+  onRunProbe
+}) => {
+  const requiredRows = plan?.rows.filter((row) => row.required) ?? []
+  const passedRequired = requiredRows.filter((row) => row.passed)
+
   return (
     <section
-      className={styles.card}
+      className={styles.acceptance}
       aria-label="体验验收"
       data-testid="handoff-ready"
       data-build-id={build?.id ?? ''}
     >
-      <header className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>体验验收</h2>
-        {isDelivered ? (
-          <StatusPill label="已交付就绪" tone="success" />
-        ) : (
-          <StatusPill label="待验收" tone="warning" />
-        )}
+      <header className={styles.acceptanceHeader}>
+        <span className={styles.row}>
+          <h2 className={styles.subTitle}>体验验收</h2>
+          {plan !== null ? (
+            <span className={styles.muted}>
+              {`${String(passedRequired.length)}/${String(requiredRows.length)} 项必需探针通过`}
+            </span>
+          ) : null}
+        </span>
+        <span className={styles.row}>
+          <StatusPill
+            label={delivered ? '已标记交付就绪' : '待验收'}
+            tone={delivered ? 'success' : 'warning'}
+          />
+        </span>
       </header>
 
       {build === null ? (
         <p className={styles.muted}>构建完成后在这里加载模型、运行体验探针并确认交付。</p>
       ) : plan === null ? (
-        <p className={styles.muted}>模型加载完成后自动运行待机、眨眼、口型、表情与动作组探针。</p>
+        <p className={styles.muted}>模型加载完成后自动运行待机、眨眼、说话、表情与动作探针。</p>
       ) : (
-        <ul className={styles.probeList} aria-label="体验探针">
-          {plan.rows.map((row) => (
-            <li
-              key={row.id}
-              className={styles.probeRow}
-              data-testid={`rig-probe-${row.id}`}
-              data-supported={row.supported ? 'true' : 'false'}
-              aria-disabled={row.supported ? undefined : 'true'}
-            >
-              <span className={styles.probeName}>{row.label}</span>
-              <span className={styles.muted}>{row.detail}</span>
-              <StatusPill label={probeLabel(row)} tone={probeTone(row)} />
-              <span className={styles.probeRequirement}>{row.required ? '必需' : '可选'}</span>
-            </li>
-          ))}
-        </ul>
+        <TechnicalDetailsDisclosure summary="体验探针">
+          <ul className={styles.probeList} aria-label="体验探针">
+            {plan.rows.map((row) => (
+              <li
+                key={row.id}
+                className={styles.probeRow}
+                data-testid={`rig-probe-${row.id}`}
+                data-supported={row.supported ? 'true' : 'false'}
+                aria-disabled={row.supported ? undefined : 'true'}
+              >
+                <span className={styles.probeName}>{row.label}</span>
+                <span className={styles.muted}>{row.detail}</span>
+                <StatusPill label={probeLabel(row)} tone={probeTone(row)} />
+                <span className={styles.probeRequirement}>{row.required ? '必需' : '可选'}</span>
+              </li>
+            ))}
+          </ul>
+        </TechnicalDetailsDisclosure>
       )}
 
-      {isDelivered ? (
-        <InlineNotice tone="success">
-          已标记交付就绪。桌宠是否加载由桌宠端确认；本页不会把版本标记为已交付。
-        </InlineNotice>
+      {delivered ? (
+        <InlineNotice tone="success">已标记交付就绪。</InlineNotice>
       ) : handoffReason !== null ? (
         <p className={styles.muted}>{handoffReason}</p>
       ) : null}
 
       <div className={styles.row}>
-        <Button variant="secondary" size="sm" disabled={busy || build === null} onClick={onRunProbe}>
+        <Button variant="secondary" size="sm" disabled={build === null || submitting} onClick={onRunProbe}>
           重新运行体验探针
-        </Button>
-        <Button variant="primary" size="sm" disabled={submitBlock !== null || busy} onClick={submit}>
-          提交体验验收
-        </Button>
-        <Button
-          variant="primary"
-          size="sm"
-          disabled={handoffBuild === null || busy || isDelivered}
-          onClick={handoff}
-        >
-          交付给桌宠
         </Button>
       </div>
 

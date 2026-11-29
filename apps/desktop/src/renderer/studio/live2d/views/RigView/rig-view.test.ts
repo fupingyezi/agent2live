@@ -14,13 +14,17 @@ import {
   readRigDocumentState,
   rigCandidateAcceptBlockReason,
   rigCandidateSummary,
+  rigGateItems,
+  rigLayerRootCause,
   rigPartRows,
   rigProbePlan,
   rigProbeRecordMatchesBuild,
+  rigRebindState,
   rigStaleWarning,
   stageValidationBlockReason,
   stageValidationInputFromPlan
 } from './rig-view'
+import type { StageGateStatus } from '../../components/layout/stage-gates'
 
 const LAYER_HASH = 'a'.repeat(64)
 
@@ -653,5 +657,147 @@ describe('readRigDocumentState and probe identity', () => {
     expect(rigProbeRecordMatchesBuild(record, build())).toBe(true)
     expect(rigProbeRecordMatchesBuild(record, build({ inputHash: OTHER_INPUT_HASH }))).toBe(false)
     expect(rigProbeRecordMatchesBuild(record, null)).toBe(false)
+  })
+})
+
+describe('rigGateItems', () => {
+  const record = {
+    buildId: 'bld_1',
+    inputHash: BUILD_INPUT_HASH,
+    modelUrl: 'agent2live-model://models/bld_1/Haru.model3.json',
+    probe: probe()
+  }
+
+  function gateStatus(items: ReturnType<typeof rigGateItems>, id: string): StageGateStatus | undefined {
+    return items.find((item) => item.id === id)?.status
+  }
+
+  function gateDetail(items: ReturnType<typeof rigGateItems>, id: string): string | undefined {
+    return items.find((item) => item.id === id)?.detail
+  }
+
+  it('reports every acceptance item as pending with readable text before a build exists', () => {
+    const items = rigGateItems(null, null)
+
+    expect(items.map((item) => item.id)).toEqual(['model-load', 'capability', 'probe', 'files', 'input'])
+    expect(items.every((item) => item.status === 'pending')).toBe(true)
+    expect(items.every((item) => (item.detail ?? '').length > 0)).toBe(true)
+  })
+
+  it('passes the loaded model and input while warning that experience evidence is missing', () => {
+    const items = rigGateItems(build(), record)
+
+    expect(gateStatus(items, 'model-load')).toBe('pass')
+    expect(gateStatus(items, 'capability')).toBe('pass')
+    expect(gateStatus(items, 'probe')).toBe('warning')
+    expect(gateDetail(items, 'probe')).toContain('缺少体验证据')
+    expect(gateStatus(items, 'files')).toBe('pass')
+    expect(gateStatus(items, 'input')).toBe('pass')
+    expect(gateDetail(items, 'model-load')).toContain('5 个参数')
+  })
+
+  it('passes the probe gate once stage validation evidence is saved to the build', () => {
+    const items = rigGateItems(build({ stageValidation: stageEvidence(), rowVersion: 6 }), record)
+
+    expect(gateStatus(items, 'probe')).toBe('pass')
+    expect(gateDetail(items, 'probe')).toContain('体验证据')
+  })
+
+  it('blocks model and file gates when the build failed', () => {
+    const items = rigGateItems(build({ status: 'failed' }), record)
+
+    expect(gateStatus(items, 'model-load')).toBe('blocked')
+    expect(gateStatus(items, 'files')).toBe('blocked')
+    expect(gateDetail(items, 'files')).toContain('失败')
+  })
+
+  it('blocks the probe gate for a failed required experience', () => {
+    const items = rigGateItems(build(), { ...record, probe: probe({ idleStarted: false }) })
+
+    expect(gateStatus(items, 'probe')).toBe('blocked')
+    expect(gateDetail(items, 'probe')).toContain('待机')
+  })
+
+  it('blocks the input gate when probe evidence belongs to another build', () => {
+    const items = rigGateItems(build(), { ...record, buildId: 'bld_other' })
+
+    expect(gateStatus(items, 'input')).toBe('blocked')
+    expect(gateDetail(items, 'input')).toContain('其他构建')
+    expect(gateStatus(items, 'probe')).toBe('pending')
+  })
+
+  it('warns about unsupported capabilities without failing the acceptance gate', () => {
+    const limited = probe({ parameterIds: ['ParamAngleX'], motionGroups: {}, expressions: [] })
+    const items = rigGateItems(build(), { ...record, probe: limited })
+
+    expect(gateStatus(items, 'capability')).toBe('warning')
+    expect(gateDetail(items, 'capability')).toContain('缺少')
+    expect(gateStatus(items, 'probe')).toBe('warning')
+  })
+
+  it('keeps a handoff_ready build passing with its saved evidence', () => {
+    const items = rigGateItems(
+      build({ status: 'handoff_ready', stageValidation: stageEvidence(), rowVersion: 6 }),
+      record
+    )
+
+    expect(gateStatus(items, 'probe')).toBe('pass')
+    expect(gateStatus(items, 'files')).toBe('pass')
+  })
+})
+
+describe('rigRebindState', () => {
+  it('returns no banner when the binding matches the layer content', () => {
+    expect(rigRebindState(null, null)).toBeNull()
+    expect(rigRebindState(null, documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4))).toBeNull()
+  })
+
+  it('requires a readable layer document before offering a rebind', () => {
+    expect(rigRebindState('绑定与当前图层内容不一致，需要重新标记绑定。', null)).toBeNull()
+  })
+
+  it('describes the layer change and the consequence for delivery', () => {
+    const state = rigRebindState(
+      '绑定与当前图层内容不一致，需要重新标记绑定。',
+      documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4)
+    )
+
+    expect(state).not.toBeNull()
+    expect(state?.visible).toBe(true)
+    expect(state?.title).toBe('图层已改，绑定需要重做')
+    expect(state?.description).toContain('改过 3 步')
+    expect(state?.description).toContain('当前绑定按改动前的内容生成')
+    expect(state?.description).toContain('重新绑定后才算跟上图层')
+  })
+})
+
+describe('rigLayerRootCause', () => {
+  it('ignores implicit or unrelated evidence', () => {
+    expect(rigLayerRootCause({})).toBeNull()
+    expect(rigLayerRootCause({ summary: '袖下摆穿模' })).toBeNull()
+    expect(rigLayerRootCause({ rootCause: 'rig' })).toBeNull()
+    expect(rigLayerRootCause({ rootCause: { stage: 'rig' } })).toBeNull()
+  })
+
+  it('reads an explicit layer root cause with the affected layer and region', () => {
+    expect(
+      rigLayerRootCause({
+        rootCause: {
+          stage: 'layers',
+          layerIds: ['layer_sleeve'],
+          summary: '袖下摆缺少 36 px 不透明像素',
+          region: '637,301–698,352'
+        }
+      })
+    ).toEqual({
+      layerIds: ['layer_sleeve'],
+      summary: '袖下摆缺少 36 px 不透明像素',
+      region: '637,301–698,352'
+    })
+    expect(rigLayerRootCause({ rootCause: 'layers' })).toEqual({
+      layerIds: [],
+      summary: null,
+      region: null
+    })
   })
 })

@@ -1,13 +1,26 @@
+/* 中央区固定为一屏：画布吃掉剩余高度，体验条和验收条依次贴在卡片底部。 */
 .page {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: var(--a2l-space-4);
+  gap: var(--a2l-space-3);
   min-height: 0;
-  padding: var(--a2l-space-4) var(--a2l-space-6);
+  padding: var(--a2l-space-3) var(--a2l-space-4);
   overflow: auto;
 }
 
-.column {
+.previewCard {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--a2l-color-surface);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-lg);
+}
+
+.inspector {
   display: flex;
   flex-direction: column;
   gap: var(--a2l-space-3);
@@ -39,13 +52,6 @@
   line-height: var(--a2l-text-title-sm-line);
 }
 
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--a2l-space-2);
-}
-
 .muted {
   margin: 0;
   color: var(--a2l-color-text-secondary);
@@ -60,35 +66,115 @@
   line-height: var(--a2l-text-caption-line);
 }
 
-.list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--a2l-space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.previewTabs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--a2l-space-1);
+  padding: 2px;
+  background: var(--a2l-color-surface-subtle);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-pill);
 }
 
-.listItem {
+.previewTab,
+.previewTabActive {
+  padding: 2px var(--a2l-space-2);
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+  background: transparent;
+  border: 0;
+  border-radius: var(--a2l-radius-pill);
+}
+
+.previewTabActive {
+  color: var(--a2l-color-text);
+  background: var(--a2l-color-surface);
+}
+
+.previewTab:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* 更新进度占据画布与体验条之间的一行，保持画布仍在可见范围内。 */
+.updateBlock {
   display: flex;
   flex-direction: column;
   gap: var(--a2l-space-1);
-  padding: var(--a2l-space-2);
-  background: var(--a2l-color-surface-subtle);
-  border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-sm);
+  padding: var(--a2l-space-2) var(--a2l-space-3);
+  border-top: var(--a2l-border-width) solid var(--a2l-color-border);
 }
 
-.itemTitle {
+.updateHeader {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+  align-items: baseline;
   gap: var(--a2l-space-2);
 }
 
-.itemName {
+.updateTitle {
+  color: var(--a2l-color-text);
   font-size: var(--a2l-text-body-sm-size);
   font-weight: var(--a2l-text-body-sm-weight);
   line-height: var(--a2l-text-body-sm-line);
+}
+
+.updatePercent {
+  margin-left: auto;
+  color: var(--a2l-color-accent-strong);
+  font-size: var(--a2l-text-body-sm-size);
+  font-weight: var(--a2l-text-body-sm-weight);
+  line-height: var(--a2l-text-body-sm-line);
+}
+
+.experienceRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--a2l-space-2) var(--a2l-space-3);
+  padding: var(--a2l-space-2) var(--a2l-space-3);
+  border-top: var(--a2l-border-width) solid var(--a2l-color-border);
+}
+
+.dockLabel {
+  flex: 0 0 auto;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+}
+
+.experienceItems {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--a2l-space-1);
+  min-width: 0;
+}
+
+.dockCaption {
+  flex: 1 1 auto;
+  margin: 0;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+  text-align: right;
+}
+
+.acceptanceRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--a2l-space-1) var(--a2l-space-3);
+  padding: var(--a2l-space-2) var(--a2l-space-3);
+  border-top: var(--a2l-border-width) solid var(--a2l-color-border);
+}
+
+.acceptanceCount {
+  flex: 0 0 auto;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
 }

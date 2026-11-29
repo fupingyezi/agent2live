@@ -32,6 +32,9 @@ export {
   MODEL_IMPORT_MAX_ARCHIVE_BYTES,
   RigAssistant,
   RigCanvas,
+  RigExperienceBar,
+  RigStateBanner,
+  useRigAcceptance,
   validateModelArchiveFile
 } from './rig'
 
@@ -76,8 +79,11 @@ export type {
   BuildStatusProps,
   ExternalModelImportProps,
   HandoffReadyPanelProps,
+  RigAcceptance,
   RigAssistantProps,
-  RigCanvasProps
+  RigCanvasProps,
+  RigExperienceBarProps,
+  RigStateBannerProps
 } from './rig'
 export type { AgentRunPanelApproval, AgentRunPanelEditRun, AgentRunPanelProps } from './assistant'
 export type { Live2DProjectTopbarProps, Live2DSaveState } from './layout'

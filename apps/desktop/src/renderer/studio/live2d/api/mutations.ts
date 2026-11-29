@@ -3,6 +3,7 @@ import type {
   AgentAskUserAnswers,
   DecisionLive2DAuditInput,
   GenerateReadyArtInput,
+  JobDto,
   LayerOperation,
   Live2DPreparationPlanStartResult,
   Live2DReadyArtRunsStartResult,
@@ -272,6 +273,13 @@ export function startModelBuild(
     `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/builds`,
     { method: 'POST', body: input, idempotencyKey }
   )
+}
+
+/** 构建更新期间只请求任务取消；已有构建与模型保持可读，不改写版本文档。 */
+export function cancelModelBuildJob(jobId: string): Promise<JobDto> {
+  return live2dApi.request<JobDto>(`/api/v1/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: 'POST'
+  })
 }
 
 /** 外部模型包不需要 PSD 与 Binder；服务端同步解压、校验并创建待验收构建。 */

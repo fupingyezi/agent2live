@@ -15,7 +15,7 @@ const mutationApi = vi.hoisted(() => ({
 
 vi.mock('../../../api/mutations', () => mutationApi)
 
-import { HandoffReadyPanel } from './HandoffReadyPanel'
+import { HandoffReadyPanel, useRigAcceptance } from './HandoffReadyPanel'
 import type { RigProbeRecord } from '../../../views/RigView/rig-view'
 
 const BUILD_INPUT_HASH = 'c'.repeat(64)
@@ -117,19 +117,46 @@ function versionDto() {
   }
 }
 
-function renderPanel(element: React.ReactElement) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={client}>{element}</QueryClientProvider>)
+interface HarnessProps {
+  buildValue: ModelBuildDto | null
+  probeRecord: RigProbeRecord | null
 }
 
-function panel(buildValue: ModelBuildDto | null, probeRecord: RigProbeRecord | null) {
+/** 验收动作由页脚承载；测试用同一 hook 驱动面板与页脚按钮，保持行为等价。 */
+const AcceptanceHarness: React.FC<HarnessProps> = ({ buildValue, probeRecord }) => {
+  const acceptance = useRigAcceptance(VERSION_ID, buildValue, probeRecord)
+  const busy = acceptance.submitting || acceptance.handingOff
   return (
-    <HandoffReadyPanel
-      versionId={VERSION_ID}
-      build={buildValue}
-      probeRecord={probeRecord}
-      onRunProbe={vi.fn()}
-    />
+    <div>
+      <HandoffReadyPanel
+        build={buildValue}
+        plan={acceptance.plan}
+        delivered={acceptance.delivered}
+        submitting={acceptance.submitting}
+        handoffReason={acceptance.handoffReason}
+        error={acceptance.error}
+        onRunProbe={vi.fn()}
+      />
+      <button type="button" disabled={acceptance.submitBlock !== null || busy} onClick={acceptance.submit}>
+        提交体验验收
+      </button>
+      <button
+        type="button"
+        disabled={!acceptance.ready || acceptance.delivered || busy}
+        onClick={acceptance.deliver}
+      >
+        标记交付就绪
+      </button>
+    </div>
+  )
+}
+
+function renderPanel(buildValue: ModelBuildDto | null, probeRecord: RigProbeRecord | null) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <AcceptanceHarness buildValue={buildValue} probeRecord={probeRecord} />
+    </QueryClientProvider>
   )
 }
 
@@ -141,19 +168,19 @@ beforeEach(() => {
 })
 
 describe('HandoffReadyPanel', () => {
-  it('does not enable handoff from Binder success alone', () => {
-    renderPanel(panel(build(), record()))
+  it('does not enable delivery from Binder success alone', () => {
+    renderPanel(build(), record())
 
-    expect(screen.getByRole('button', { name: '交付给桌宠' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '标记交付就绪' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '提交体验验收' })).toBeEnabled()
-    expect(screen.getByText(/构建还没有通过体验验收|构建还没有.*体验验收/)).toBeInTheDocument()
+    expect(screen.getByText(/构建还没有通过体验验收/)).toBeInTheDocument()
   })
 
-  it('enables handoff only after the returned build persisted passing stage validation', async () => {
+  it('enables delivery only after the returned build persisted passing stage validation', async () => {
     const user = userEvent.setup()
-    renderPanel(panel(build(), record()))
+    renderPanel(build(), record())
 
-    const handoffButton = screen.getByRole('button', { name: '交付给桌宠' })
+    const handoffButton = screen.getByRole('button', { name: '标记交付就绪' })
     expect(handoffButton).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: '提交体验验收' }))
@@ -177,35 +204,35 @@ describe('HandoffReadyPanel', () => {
       )
     })
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: '交付给桌宠' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: '标记交付就绪' })).toBeEnabled()
     })
   })
 
-  it('keeps handoff disabled when the returned build belongs to a different input', async () => {
+  it('keeps delivery disabled when the returned build belongs to a different input', async () => {
     const user = userEvent.setup()
     mutationApi.recordModelStageValidation.mockResolvedValue(stagedBuild({ inputHash: OTHER_INPUT_HASH }))
-    renderPanel(panel(build(), record()))
+    renderPanel(build(), record())
 
     await user.click(screen.getByRole('button', { name: '提交体验验收' }))
 
     await waitFor(() => {
       expect(mutationApi.recordModelStageValidation).toHaveBeenCalledTimes(1)
     })
-    expect(screen.getByRole('button', { name: '交付给桌宠' })).toBeDisabled()
-    expect(screen.getByText(/输入已变化|输入.*变化/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '标记交付就绪' })).toBeDisabled()
+    expect(screen.getByText(/输入已变化/)).toBeInTheDocument()
   })
 
-  it('keeps handoff disabled when the returned build still only has Binder evidence', async () => {
+  it('keeps delivery disabled when the returned build still only has Binder evidence', async () => {
     const user = userEvent.setup()
     mutationApi.recordModelStageValidation.mockResolvedValue(build({ rowVersion: 6 }))
-    renderPanel(panel(build(), record()))
+    renderPanel(build(), record())
 
     await user.click(screen.getByRole('button', { name: '提交体验验收' }))
 
     await waitFor(() => {
       expect(mutationApi.recordModelStageValidation).toHaveBeenCalledTimes(1)
     })
-    expect(screen.getByRole('button', { name: '交付给桌宠' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '标记交付就绪' })).toBeDisabled()
   })
 
   it('disables missing model capabilities without blocking stage validation', async () => {
@@ -232,7 +259,7 @@ describe('HandoffReadyPanel', () => {
         }
       })
     )
-    renderPanel(panel(build(), record({ probe: limitedProbe })))
+    renderPanel(build(), record({ probe: limitedProbe }))
 
     for (const id of ['blink', 'speaking', 'expression', 'motion']) {
       const row = screen.getByTestId(`rig-probe-${id}`)
@@ -263,18 +290,19 @@ describe('HandoffReadyPanel', () => {
       )
     })
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: '交付给桌宠' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: '标记交付就绪' })).toBeEnabled()
     })
   })
 
-  it('clears stale probe evidence when the build version changes', () => {
-    const { rerender } = renderPanel(panel(build(), record()))
+  it('clears stale probe evidence when the build identity changes', () => {
+    const { rerender } = renderPanel(build(), record())
 
     expect(screen.getByTestId('rig-probe-idle')).toBeInTheDocument()
 
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     rerender(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        {panel(build({ id: 'bld_2', rowVersion: 8 }), record())}
+      <QueryClientProvider client={client}>
+        <AcceptanceHarness buildValue={build({ id: 'bld_2', rowVersion: 8 })} probeRecord={record()} />
       </QueryClientProvider>
     )
 
@@ -283,12 +311,12 @@ describe('HandoffReadyPanel', () => {
     expect(screen.getByText(/其他构建/)).toBeInTheDocument()
   })
 
-  it('calls handoff-ready once and never claims the pet loaded the model', async () => {
+  it('delivers once and never claims the pet loaded the model', async () => {
     const user = userEvent.setup()
-    renderPanel(panel(build(), record()))
+    renderPanel(build(), record())
 
     await user.click(screen.getByRole('button', { name: '提交体验验收' }))
-    const handoffButton = await screen.findByRole('button', { name: '交付给桌宠' })
+    const handoffButton = screen.getByRole('button', { name: '标记交付就绪' })
     await waitFor(() => {
       expect(handoffButton).toBeEnabled()
     })
@@ -298,9 +326,8 @@ describe('HandoffReadyPanel', () => {
     await waitFor(() => {
       expect(mutationApi.requestModelHandoffReady).toHaveBeenCalledWith(VERSION_ID, 'bld_1', 6)
     })
-    expect(await screen.findByText(/已标记交付就绪/)).toBeInTheDocument()
-    expect(screen.getByText(/桌宠是否加载由桌宠端确认/)).toBeInTheDocument()
-    expect(screen.queryByText(/桌宠已加载/)).not.toBeInTheDocument()
+    expect((await screen.findAllByText(/已标记交付就绪/)).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/桌宠已加载|交给桌宠|handed_off/)).not.toBeInTheDocument()
     expect(mutationApi.requestModelHandoffReady).toHaveBeenCalledTimes(1)
     expect(handoffButton).toBeDisabled()
   })

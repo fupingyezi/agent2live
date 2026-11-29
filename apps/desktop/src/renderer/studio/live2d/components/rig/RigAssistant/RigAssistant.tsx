@@ -1,4 +1,5 @@
 import React from 'react'
+import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
@@ -6,6 +7,7 @@ import {
   InlineNotice,
   Select,
   StatusPill,
+  TechnicalDetailsDisclosure,
   TextField,
   Textarea,
   type StatusTone
@@ -31,7 +33,13 @@ import {
 } from '../../../api/mutations'
 import { listRigAgentRuns } from '../../../api/queries'
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../../../api/types'
-import { rigCandidateAcceptBlockReason, rigCandidateSummary } from '../../../views/RigView/rig-view'
+import {
+  rigCandidateAcceptBlockReason,
+  rigCandidateSummary,
+  rigLayerRootCause,
+  rigPartRows,
+  type RigLayerRootCause
+} from '../../../views/RigView/rig-view'
 import styles from '../rig-components.module.scss'
 
 export interface RigAssistantProps {
@@ -39,11 +47,13 @@ export interface RigAssistantProps {
   document: Live2DDocumentDto
   state: Live2DRigDocumentState
   layerState: Live2DLayerDocumentState | null
-  staleWarning: string | null
   busy: boolean
   error: string | null
+  /** 新模型构建期间禁用所有绑定修改，避免候选基于即将过期的输入。 */
+  modelUpdating?: boolean
+  layersHref: string
   onApplyOperations(operations: RigOperation[]): void
-  onMarkBound(): void
+  onLayerRootCauseChange?(rootCause: RigLayerRootCause | null): void
 }
 
 interface ParameterRowProps {
@@ -90,6 +100,17 @@ function numberValue(value: string): number | null {
 
 function parameterRangeValid(min: number | null, max: number | null, defaultValue: number | null): boolean {
   return min !== null && max !== null && defaultValue !== null && min <= defaultValue && defaultValue <= max
+}
+
+function rootCauseText(cause: RigLayerRootCause, layerItems: readonly Live2DLayerDocumentItem[]): string {
+  const names = cause.layerIds.map(
+    (layerId) => layerItems.find((item) => item.id === layerId)?.name ?? layerId
+  )
+  const location: string[] = []
+  if (names.length > 0) location.push(`图层 ${names.join('、')}`)
+  if (cause.region !== null) location.push(`区域 ${cause.region}`)
+  const summary = cause.summary ?? '图层内容缺失或归属错误，绑定层无法补齐像素。'
+  return location.length === 0 ? summary : `${summary}（${location.join(' · ')}）`
 }
 
 const ParameterRow: React.FC<ParameterRowProps> = ({ parameter, disabled, onSave, onRemove }) => {
@@ -219,19 +240,20 @@ const PartRow: React.FC<PartRowProps> = ({ part, layerItems, partOptions, disabl
 }
 
 /**
- * 绑定助手只提交类型化操作：手工编辑与 AI 候选走同一文档编辑链，
- * AI 候选在用户接受前不会写入绑定文档，绑定完成始终是用户动作。
+ * 绑定助手优先承接意图和候选审查；参数、部件和文档证据收在绑定结构里，
+ * AI 候选与手工编辑走同一文档编辑链，任何候选在用户接受前都不会写入文档。
  */
 export const RigAssistant: React.FC<RigAssistantProps> = ({
   versionId,
   document,
   state,
   layerState,
-  staleWarning,
   busy,
   error,
+  modelUpdating = false,
+  layersHref,
   onApplyOperations,
-  onMarkBound
+  onLayerRootCauseChange
 }) => {
   const queryClient = useQueryClient()
   const [intent, setIntent] = React.useState('')
@@ -257,6 +279,22 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   React.useEffect(() => {
     setTargetPartIds((current) => current.filter((id) => state.parts.some((part) => part.id === id)))
   }, [state.parts])
+
+  const candidates = candidatesQuery.data ?? []
+  const layerItems = layerState?.items ?? []
+  const rootCauseKey = candidates
+    .map((candidate) => JSON.stringify(candidate.evidence['rootCause'] ?? null))
+    .join('|')
+
+  React.useEffect(() => {
+    if (onLayerRootCauseChange === undefined) return
+    const next =
+      candidates.flatMap((candidate) => {
+        const cause = rigLayerRootCause(candidate.evidence)
+        return cause === null ? [] : [cause]
+      })[0] ?? null
+    onLayerRootCauseChange(next)
+  }, [rootCauseKey, candidates, onLayerRootCauseChange])
 
   const runAction = async (action: string, operation: () => Promise<unknown>): Promise<void> => {
     setBusyAction(action)
@@ -364,205 +402,34 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     setPartParentId('')
   }
 
-  const candidates = candidatesQuery.data ?? []
-  const layerItems = layerState?.items ?? []
-  const controlsDisabled = busy || busyAction !== null
+  const controlsDisabled = busy || busyAction !== null || modelUpdating
   const startDisabled = controlsDisabled || intent.trim().length === 0 || targetPartIds.length === 0
+  const partRows = rigPartRows(state, layerItems)
+  const synced = !state.needsRebind && state.sourceLayerContentHash !== null
 
   return (
     <div className={styles.column}>
-      <section className={styles.card} aria-label="绑定结构">
+      <section className={styles.card} aria-label="AI 绑定助手" data-testid="rig-assistant">
         <header className={styles.cardHeader}>
-          <h2 className={styles.cardTitle}>绑定结构</h2>
-          <span
-            className={styles.badge}
-          >{`${state.parameters.length} 参数 · ${state.parts.length} 部件`}</span>
+          <h2 className={styles.cardTitle}>AI 绑定助手</h2>
+          <StatusPill label={synced ? '已绑定图层' : '绑定需要重做'} tone={synced ? 'success' : 'warning'} />
         </header>
-        {staleWarning !== null ? (
-          <InlineNotice tone="warning">{staleWarning}</InlineNotice>
-        ) : (
-          <p className={styles.muted}>绑定与当前图层内容一致。</p>
-        )}
-        <div className={styles.row}>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={controlsDisabled || staleWarning === null}
-            onClick={onMarkBound}
-          >
-            标记绑定完成
-          </Button>
-          <Button
-            size="sm"
-            variant="quiet"
-            data-testid="document-undo"
-            disabled={controlsDisabled}
-            onClick={undoEdit}
-          >
-            撤销上次编辑
-          </Button>
-          <Button
-            size="sm"
-            variant="quiet"
-            data-testid="document-redo"
-            disabled={controlsDisabled}
-            onClick={redoEdit}
-          >
-            重做编辑
-          </Button>
-        </div>
-        {error !== null ? (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        ) : null}
-      </section>
 
-      <section className={styles.card} aria-label="绑定参数">
-        <header className={styles.cardHeader}>
-          <h2 className={styles.cardTitle}>参数</h2>
-        </header>
-        {state.parameters.length === 0 ? (
-          <p className={styles.muted}>还没有参数；参数范围决定模型可驱动的取值。</p>
-        ) : (
-          state.parameters.map((parameter) => (
-            <ParameterRow
-              key={parameter.id}
-              parameter={parameter}
-              disabled={controlsDisabled}
-              onSave={(next) =>
-                onApplyOperations([
-                  {
-                    type: 'set_parameter',
-                    parameterId: next.id,
-                    min: next.min,
-                    max: next.max,
-                    defaultValue: next.defaultValue
-                  }
-                ])
-              }
-              onRemove={() => onApplyOperations([{ type: 'remove_parameter', parameterId: parameter.id }])}
-            />
-          ))
-        )}
-        <div className={styles.formGrid}>
-          <Field label="新参数 id">
-            <TextField value={parameterId} disabled={controlsDisabled} onValueChange={setParameterId} />
-          </Field>
-          <Field label="新参数最小值">
-            <TextField
-              inputMode="decimal"
-              value={parameterMin}
-              disabled={controlsDisabled}
-              onValueChange={setParameterMin}
-            />
-          </Field>
-          <Field label="新参数最大值">
-            <TextField
-              inputMode="decimal"
-              value={parameterMax}
-              disabled={controlsDisabled}
-              onValueChange={setParameterMax}
-            />
-          </Field>
-          <Field label="新参数默认值">
-            <TextField
-              inputMode="decimal"
-              value={parameterDefault}
-              disabled={controlsDisabled}
-              onValueChange={setParameterDefault}
-            />
-          </Field>
-        </div>
-        <div className={styles.row}>
-          <Button size="sm" variant="secondary" disabled={controlsDisabled} onClick={addParameter}>
-            添加参数
-          </Button>
-        </div>
-      </section>
+        {modelUpdating ? <InlineNotice tone="info">模型更新中，暂时不接受新的绑定修改。</InlineNotice> : null}
 
-      <section className={styles.card} aria-label="绑定部件编辑">
-        <header className={styles.cardHeader}>
-          <h2 className={styles.cardTitle}>部件</h2>
-        </header>
-        {state.parts.length === 0 ? (
-          <p className={styles.muted}>还没有绑定部件；部件把图层归入可驱动的结构。</p>
-        ) : (
-          state.parts.map((part) => (
-            <PartRow
-              key={part.id}
-              part={part}
-              layerItems={layerItems}
-              partOptions={state.parts}
-              disabled={controlsDisabled}
-              onSave={(next) =>
-                onApplyOperations([
-                  {
-                    type: 'set_part',
-                    partId: next.id,
-                    layerIds: next.layerIds,
-                    parentId: next.parentId
-                  }
-                ])
-              }
-              onRemove={() => onApplyOperations([{ type: 'remove_part', partId: part.id }])}
-            />
-          ))
-        )}
-        <Field label="新部件 id">
-          <TextField value={partId} disabled={controlsDisabled} onValueChange={setPartId} />
-        </Field>
-        <fieldset className={styles.targets}>
-          <legend className={styles.targetsLegend}>新部件图层</legend>
-          {layerItems.map((item) => (
-            <label key={item.id} className={styles.checkboxRow}>
-              <input
-                type="checkbox"
-                aria-label={`新部件图层 ${item.name}`}
-                checked={partLayerIds.includes(item.id)}
-                disabled={controlsDisabled}
-                onChange={(event) =>
-                  setPartLayerIds((current) =>
-                    event.target.checked
-                      ? [...new Set([...current, item.id])]
-                      : current.filter((layerId) => layerId !== item.id)
-                  )
-                }
-              />
-              {item.name}
-            </label>
-          ))}
-        </fieldset>
-        <Field label="新部件父部件">
-          <Select value={partParentId} disabled={controlsDisabled} onValueChange={setPartParentId}>
-            <option value="">无（根部件）</option>
-            {state.parts.map((part) => (
-              <option key={part.id} value={part.id}>
-                {part.id}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <div className={styles.row}>
-          <Button size="sm" variant="secondary" disabled={controlsDisabled} onClick={addPart}>
-            添加部件
-          </Button>
-        </div>
-      </section>
+        <p className={styles.muted}>描述绑定问题或指定目标部件；候选先进入审查，接受后才会写入当前文档。</p>
 
-      <section className={styles.card} aria-label="绑定 AI 助手">
-        <header className={styles.cardHeader}>
-          <h2 className={styles.cardTitle}>绑定 AI 助手</h2>
-        </header>
         <Field label="绑定意图">
           <Textarea
             value={intent}
             rows={3}
             maxLength={4000}
             placeholder="例如：为头部增加角度参数并校正图层归属"
+            disabled={controlsDisabled}
             onValueChange={setIntent}
           />
         </Field>
+
         <fieldset className={styles.targets}>
           <legend className={styles.targetsLegend}>目标部件</legend>
           {state.parts.length === 0 ? (
@@ -588,6 +455,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             ))
           )}
         </fieldset>
+
         <Button size="sm" variant="primary" disabled={startDisabled} onClick={startAssistant}>
           开始 AI 绑定建议
         </Button>
@@ -610,6 +478,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             candidates.map((candidate) => {
               const summary = rigCandidateSummary(candidate, layerState)
               const blockReason = rigCandidateAcceptBlockReason(candidate, document, layerState)
+              const rootCause = rigLayerRootCause(candidate.evidence)
               return (
                 <article
                   key={candidate.id}
@@ -628,7 +497,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
                   {summary?.summary ? <p className={styles.muted}>{summary.summary}</p> : null}
                   {summary !== null ? (
                     <p className={styles.muted}>
-                      {`${summary.parameterCount} 参数 · ${summary.partCount} 部件`}
+                      {`${String(summary.parameterCount)} 参数 · ${String(summary.partCount)} 部件`}
                     </p>
                   ) : null}
                   {summary !== null && summary.blockers.length > 0 ? (
@@ -637,6 +506,15 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
                         <li key={blocker}>{blocker}</li>
                       ))}
                     </ul>
+                  ) : null}
+                  {rootCause !== null ? (
+                    <div className={styles.rootCauseCard} data-testid={`rig-root-cause-${candidate.id}`}>
+                      <p className={styles.rootCauseTitle}>根因不在绑定</p>
+                      <p className={styles.muted}>{rootCauseText(rootCause, layerItems)}</p>
+                      <Button asChild size="sm" variant="secondary">
+                        <Link to={layersHref}>带着定位回图层工作台</Link>
+                      </Button>
+                    </div>
                   ) : null}
                   {blockReason !== null && candidate.status === 'preview_ready' ? (
                     <InlineNotice tone="warning">{blockReason}</InlineNotice>
@@ -670,7 +548,235 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             {actionError}
           </p>
         ) : null}
+        {error !== null ? (
+          <p className={styles.error} role="alert">
+            {error}
+          </p>
+        ) : null}
       </section>
+
+      <TechnicalDetailsDisclosure summary="绑定结构">
+        <div className={styles.stack}>
+          <p className={styles.muted}>
+            {synced
+              ? '绑定与当前图层内容一致。'
+              : '当前绑定需要重做：参数与动作保留，重绑后只重算网格与物理。'}
+          </p>
+          <header className={styles.cardHeader}>
+            <span className={styles.subTitle}>
+              {`${String(state.parameters.length)} 参数 · ${String(state.parts.length)} 部件`}
+            </span>
+            <span className={styles.row}>
+              <Button
+                size="sm"
+                variant="quiet"
+                data-testid="document-undo"
+                disabled={controlsDisabled}
+                onClick={undoEdit}
+              >
+                撤销上次编辑
+              </Button>
+              <Button
+                size="sm"
+                variant="quiet"
+                data-testid="document-redo"
+                disabled={controlsDisabled}
+                onClick={redoEdit}
+              >
+                重做编辑
+              </Button>
+            </span>
+          </header>
+
+          <section className={styles.stack} aria-label="绑定部件列表">
+            <h3 className={styles.subTitle}>绑定部件</h3>
+            {partRows.length === 0 ? (
+              <p className={styles.muted}>还没有绑定部件；可在下方添加或让 AI 生成候选。</p>
+            ) : (
+              <ul className={styles.list}>
+                {partRows.map((part) => (
+                  <li key={part.id} className={styles.listItem} data-testid={`rig-part-row-${part.id}`}>
+                    <div className={styles.itemTitle}>
+                      <span className={styles.rowId}>{part.id}</span>
+                      <span className={styles.muted}>
+                        {part.parentId === null ? '根部件' : `父级 ${part.parentId}`}
+                      </span>
+                    </div>
+                    <span className={styles.muted}>
+                      {part.layerNames.length === 0 ? '未引用图层' : part.layerNames.join('、')}
+                    </span>
+                    {part.missingLayerIds.length > 0 ? (
+                      <span className={styles.error}>缺少图层：{part.missingLayerIds.join('、')}</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className={styles.stack} aria-label="绑定参数">
+            <h3 className={styles.subTitle}>参数</h3>
+            {state.parameters.length === 0 ? (
+              <p className={styles.muted}>还没有参数；参数范围决定模型可驱动的取值。</p>
+            ) : (
+              state.parameters.map((parameter) => (
+                <ParameterRow
+                  key={parameter.id}
+                  parameter={parameter}
+                  disabled={controlsDisabled}
+                  onSave={(next) =>
+                    onApplyOperations([
+                      {
+                        type: 'set_parameter',
+                        parameterId: next.id,
+                        min: next.min,
+                        max: next.max,
+                        defaultValue: next.defaultValue
+                      }
+                    ])
+                  }
+                  onRemove={() =>
+                    onApplyOperations([{ type: 'remove_parameter', parameterId: parameter.id }])
+                  }
+                />
+              ))
+            )}
+            <div className={styles.formGrid}>
+              <Field label="新参数 id">
+                <TextField value={parameterId} disabled={controlsDisabled} onValueChange={setParameterId} />
+              </Field>
+              <Field label="新参数最小值">
+                <TextField
+                  inputMode="decimal"
+                  value={parameterMin}
+                  disabled={controlsDisabled}
+                  onValueChange={setParameterMin}
+                />
+              </Field>
+              <Field label="新参数最大值">
+                <TextField
+                  inputMode="decimal"
+                  value={parameterMax}
+                  disabled={controlsDisabled}
+                  onValueChange={setParameterMax}
+                />
+              </Field>
+              <Field label="新参数默认值">
+                <TextField
+                  inputMode="decimal"
+                  value={parameterDefault}
+                  disabled={controlsDisabled}
+                  onValueChange={setParameterDefault}
+                />
+              </Field>
+            </div>
+            <div className={styles.row}>
+              <Button size="sm" variant="secondary" disabled={controlsDisabled} onClick={addParameter}>
+                添加参数
+              </Button>
+            </div>
+          </section>
+
+          <section className={styles.stack} aria-label="绑定部件编辑">
+            <h3 className={styles.subTitle}>部件</h3>
+            {state.parts.length === 0 ? (
+              <p className={styles.muted}>还没有绑定部件；部件把图层归入可驱动的结构。</p>
+            ) : (
+              state.parts.map((part) => (
+                <PartRow
+                  key={part.id}
+                  part={part}
+                  layerItems={layerItems}
+                  partOptions={state.parts}
+                  disabled={controlsDisabled}
+                  onSave={(next) =>
+                    onApplyOperations([
+                      {
+                        type: 'set_part',
+                        partId: next.id,
+                        layerIds: next.layerIds,
+                        parentId: next.parentId
+                      }
+                    ])
+                  }
+                  onRemove={() => onApplyOperations([{ type: 'remove_part', partId: part.id }])}
+                />
+              ))
+            )}
+            <Field label="新部件 id">
+              <TextField value={partId} disabled={controlsDisabled} onValueChange={setPartId} />
+            </Field>
+            <fieldset className={styles.targets}>
+              <legend className={styles.targetsLegend}>新部件图层</legend>
+              {layerItems.map((item) => (
+                <label key={item.id} className={styles.checkboxRow}>
+                  <input
+                    type="checkbox"
+                    aria-label={`新部件图层 ${item.name}`}
+                    checked={partLayerIds.includes(item.id)}
+                    disabled={controlsDisabled}
+                    onChange={(event) =>
+                      setPartLayerIds((current) =>
+                        event.target.checked
+                          ? [...new Set([...current, item.id])]
+                          : current.filter((layerId) => layerId !== item.id)
+                      )
+                    }
+                  />
+                  {item.name}
+                </label>
+              ))}
+            </fieldset>
+            <Field label="新部件父部件">
+              <Select value={partParentId} disabled={controlsDisabled} onValueChange={setPartParentId}>
+                <option value="">无（根部件）</option>
+                {state.parts.map((part) => (
+                  <option key={part.id} value={part.id}>
+                    {part.id}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <div className={styles.row}>
+              <Button size="sm" variant="secondary" disabled={controlsDisabled} onClick={addPart}>
+                添加部件
+              </Button>
+            </div>
+          </section>
+
+          <section className={styles.stack} aria-label="绑定技术证据">
+            <h3 className={styles.subTitle}>文档证据</h3>
+            <dl className={styles.metaList}>
+              <div>
+                <dt>源图层 hash</dt>
+                <dd>{state.sourceLayerContentHash ?? '未记录'}</dd>
+              </div>
+              <div>
+                <dt>需要重新绑定</dt>
+                <dd>{state.needsRebind ? '是' : '否'}</dd>
+              </div>
+              <div>
+                <dt>结构验证</dt>
+                <dd>{state.validation.passed ? '通过' : '阻塞'}</dd>
+              </div>
+            </dl>
+            {state.validation.blockers.length > 0 ? (
+              <ul className={styles.validationList} aria-label="绑定验证阻塞">
+                {state.validation.blockers.map((blocker) => (
+                  <li key={blocker}>{blocker}</li>
+                ))}
+              </ul>
+            ) : null}
+            {state.validation.warnings.length > 0 ? (
+              <ul className={`${styles.validationList} ${styles.warningList}`} aria-label="绑定验证警告">
+                {state.validation.warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            ) : null}
+          </section>
+        </div>
+      </TechnicalDetailsDisclosure>
     </div>
   )
 }
