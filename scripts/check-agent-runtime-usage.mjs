@@ -16,15 +16,22 @@ const TEST_FILE = /\.test\.tsx?$|(?:^|\/)__tests__\//
 
 const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'coverage', '.git', '.turbo'])
 
-// Import and re-export statements are routinely split across lines, so rules
-// that look at a named binding match the whole statement instead of one line.
-// The declarations are matched separately so an unrelated top-level statement
+// A binding clause may contain comments and newlines, and `from` may follow the
+// closing brace without whitespace, so the import grammar tolerates both.
+// Imports and re-exports are matched separately so an unrelated statement
 // cannot be swallowed into the next import's `from` clause.
-const IMPORT_STATEMENT = /\bimport\s+(?:type\s+)?(?:[\w*{}\s,$]+?)\s+from\s*['"][^'"]+['"]/g
+const GAP = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*`
+const BRACED_BINDINGS = String.raw`\{(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)|[^}])*\}`
+const IMPORT_BINDINGS = String.raw`(?:type\s*)?(?:[\w$]+\s*(?:,\s*(?:${BRACED_BINDINGS}|\*\s*as\s+\w+))?|${BRACED_BINDINGS}|\*\s*as\s+\w+)`
+const IMPORT_STATEMENT = new RegExp(
+  String.raw`\bimport${GAP}${IMPORT_BINDINGS}${GAP}from${GAP}['"][^'"]+['"]`,
+  'g'
+)
 const EXPORT_FROM_STATEMENT =
   /\bexport\s+(?:type\s+)?(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s+from\s*['"][^'"]+['"]/g
 const BINDING_STATEMENTS = [IMPORT_STATEMENT, EXPORT_FROM_STATEMENT]
 const STAR_REEXPORT = /^\s*export\s+(?:type\s+)?\*(?:\s+as\s+\w+)?\s+from\s*['"]/
+const NAMESPACE_IMPORT = new RegExp(String.raw`^\s*import${GAP}(?:type${GAP})?\*${GAP}as${GAP}\w+`)
 
 // 业务侧只要拿到适配器或 mock 工厂就能自行构造 Provider，因此绑定与后续使用都要拦。
 const PROVIDER_ADAPTER_NAMES =
@@ -46,8 +53,10 @@ export const RULES = [
   {
     id: 'single-loop',
     files: ['apps/server/src/**', 'packages/**/src/**'],
-    pattern: /from\s+['"]@agent2live\/agent-runtime['"]|from\s+['"][^'"]*loop\/engine['"]/,
+    pattern: /from\s*['"]@agent2live\/agent-runtime['"]|from\s*['"][^'"]*loop\/engine['"]/,
     importPattern: /LoopEngine|runLoop|createChunkEmitter/,
+    // 命名空间导入会把整包对象交给业务代码，无法从绑定名上识别 loop 符号。
+    namespaceImports: true,
     // 动态导入整包或 loop/engine 与静态导入等价，同样不能出现在业务代码里。
     dynamicPattern: /import\s*\(\s*['"](?:@agent2live\/agent-runtime|[^'"]*loop\/engine)['"]\s*\)/,
     allow: [
@@ -77,8 +86,8 @@ export const RULES = [
   {
     id: 'provider-classes',
     files: ['apps/server/src/**'],
-    pattern: new RegExp(`from\\s+['"][^'"]*@agent2live\\/providers['"][\\s\\S]*?(${PROVIDER_ADAPTER_NAMES})`),
-    bindingPattern: /from\s+['"][^'"]*@agent2live\/providers['"]/,
+    pattern: new RegExp(`from\\s*['"][^'"]*@agent2live\\/providers['"][\\s\\S]*?(${PROVIDER_ADAPTER_NAMES})`),
+    bindingPattern: /from\s*['"][^'"]*@agent2live\/providers['"]/,
     bindingNames: new RegExp(PROVIDER_ADAPTER_NAMES),
     allow: ['apps/server/src/agent/gateway-provider.ts', 'apps/server/src/services/provider-registry.ts'],
     exemptTests: true,
@@ -225,8 +234,11 @@ function scanBindingStatements(file, source, modulePattern, namePattern, rule) {
         hits.push(toHit(rule, file, lineOf(source, match.index + name.index)))
         continue
       }
-      // 星号再导出没有具名符号，但会把被守卫的模块整体暴露给业务代码。
+      // 星号再导出与命名空间导入没有具名符号，但会把被守卫的模块整体暴露给业务代码。
       if (STAR_REEXPORT.test(statement)) hits.push(toHit(rule, file, lineOf(source, match.index)))
+      if (rule.namespaceImports === true && NAMESPACE_IMPORT.test(statement)) {
+        hits.push(toHit(rule, file, lineOf(source, match.index)))
+      }
     }
   }
   return hits

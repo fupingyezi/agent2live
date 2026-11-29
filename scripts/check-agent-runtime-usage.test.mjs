@@ -74,6 +74,33 @@ test('single-loop rejects a multi-line barrel import of createChunkEmitter', () 
   assert.equal(hits[0].line, 2)
 })
 
+test('single-loop parses a commented multiline import', () => {
+  const source = ['import {', '  // why', '  runLoop', "} from '@agent2live/agent-runtime'"].join('\n')
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+  assert.equal(hits[0].line, 3)
+})
+
+test('single-loop parses a binding comment containing a closing brace', () => {
+  const source = [
+    'import {',
+    '  // the } in this comment must not close the binding list',
+    '  createChunkEmitter',
+    "} from '@agent2live/agent-runtime'"
+  ].join('\n')
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+  assert.equal(hits[0].line, 3)
+})
+
+test('single-loop parses an import without whitespace before from', () => {
+  const hits = scanFile('apps/server/src/services/x.ts', "import{runLoop}from '@agent2live/agent-runtime'")
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+})
+
 test('single-loop rejects a deep loop engine import', () => {
   const hits = scanFile('apps/server/src/services/x.ts', "import { runLoop } from '../../loop/engine'")
 
@@ -146,6 +173,25 @@ test('single-loop rejects a dynamic loop engine import', () => {
   assert.deepEqual(ruleIds(hits), ['single-loop'])
 })
 
+test('single-loop rejects a namespace import of the runtime barrel', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "import * as runtime from '@agent2live/agent-runtime'"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+})
+
+test('single-loop rejects a namespace import of a loop engine deep path', () => {
+  const hits = scanFile('apps/server/src/services/x.ts', "import * as loop from '../loop/engine'")
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+})
+
+test('single-loop ignores namespace imports of unrelated modules', () => {
+  assert.deepEqual(scanFile('apps/server/src/services/x.ts', "import * as path from 'node:path'"), [])
+})
+
 test('single-loop exempts test files', () => {
   assert.deepEqual(
     scanFile(
@@ -159,6 +205,10 @@ test('single-loop exempts test files', () => {
       'apps/server/src/agent/restart.test.ts',
       "const runtime = await import('@agent2live/agent-runtime')"
     ),
+    []
+  )
+  assert.deepEqual(
+    scanFile('apps/server/src/agent/restart.test.ts', "import * as runtime from '@agent2live/agent-runtime'"),
     []
   )
 })
@@ -278,6 +328,23 @@ test('provider-classes rejects an aliased adapter import', () => {
   assert.equal(hits[0].line, 1)
 })
 
+test('provider-classes parses a commented multiline import', () => {
+  const source = ['import {', '  // why', '  OpenAIChatProvider', "} from '@agent2live/providers'"].join('\n')
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['provider-classes'])
+  assert.equal(hits[0].line, 3)
+})
+
+test('provider-classes parses an import without whitespace before from', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "import{OpenAIChatProvider}from '@agent2live/providers'"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['provider-classes'])
+})
+
 test('provider-classes rejects a re-exported adapter alias', () => {
   const hits = scanFile(
     'apps/server/src/services/x.ts',
@@ -328,13 +395,12 @@ test('provider-classes ignores provider type-only imports', () => {
 })
 
 test('provider-classes exempts test files', () => {
-  assert.deepEqual(
-    scanFile(
-      'apps/server/src/services/x.test.ts',
-      "import { OpenAIChatProvider } from '@agent2live/providers'"
-    ),
-    []
-  )
+  const source = [
+    "import { OpenAIChatProvider } from '@agent2live/providers'",
+    'export const create = () => new OpenAIChatProvider({})'
+  ].join('\n')
+
+  assert.deepEqual(scanFile('apps/server/src/services/x.test.ts', source), [])
 })
 
 test('provider-generate rejects a direct generate call', () => {
