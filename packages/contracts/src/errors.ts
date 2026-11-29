@@ -2007,6 +2007,52 @@ export const ERROR_REGISTRY = {
     '视觉检测输出无效',
     '视觉检测返回的结果未通过校验',
     z.object({ agentRunId: z.string().max(64), reason: z.string().max(200) }).strict()
+  ),
+  LIVE2D_PSD_INVALID: def(
+    'LIVE2D_PSD_INVALID',
+    422,
+    'validation',
+    false,
+    'warning',
+    'errors.live2dPsdInvalid',
+    'fix_input',
+    'PSD 文件无效',
+    'PSD 文件无法作为分层素材导入',
+    z
+      .object({
+        reasons: z.array(z.string().min(1).max(120)).min(1).max(20)
+      })
+      .strict()
+  ),
+  LIVE2D_PSD_LIMIT_EXCEEDED: def(
+    'LIVE2D_PSD_LIMIT_EXCEEDED',
+    413,
+    'resource',
+    false,
+    'warning',
+    'errors.live2dPsdLimitExceeded',
+    'fix_input',
+    'PSD 超出导入限制',
+    '请缩小 PSD 或减少图层后重试',
+    z
+      .object({
+        limit: z.enum(['bytes', 'layers', 'width', 'height', 'decodedPixels']),
+        value: z.number().int().nonnegative(),
+        max: z.number().int().positive()
+      })
+      .strict()
+  ),
+  LIVE2D_PSD_PARSE_FAILED: def(
+    'LIVE2D_PSD_PARSE_FAILED',
+    422,
+    'dependency',
+    false,
+    'error',
+    'errors.live2dPsdParseFailed',
+    'fix_input',
+    'PSD 解析失败',
+    'PSD 内容无法解析，请重新导出后重试',
+    z.object({ reason: z.string().min(1).max(200) }).strict()
   )
 } satisfies Record<string, ErrorDefinition>
 

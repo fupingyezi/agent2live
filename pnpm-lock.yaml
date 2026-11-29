@@ -192,6 +192,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(supports-color@8.1.1)(zod@3.25.76)
+      ag-psd:
+        specifier: ^34.1.0
+        version: 34.1.0
       archiver:
         specifier: ^7.0.1
         version: 7.0.1(bare-buffer@3.7.2)

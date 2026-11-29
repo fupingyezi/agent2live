@@ -1,0 +1,150 @@
+import { describe, expect, it } from 'vitest'
+import { buildProblem } from './errors'
+import { ID_PREFIXES, isId, newId } from './ids'
+import { PSD_IMPORT_MAX_LAYERS, PSD_IMPORT_SCHEMA_VERSION, psdImportMetadataSchema } from './live2d-layers'
+
+const layer = {
+  id: 'l1',
+  name: 'body',
+  kind: 'raster' as const,
+  visible: true,
+  opacity: 1,
+  blendMode: 'normal',
+  left: 0,
+  top: 0,
+  right: 1024,
+  bottom: 1024
+}
+
+function metadata(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: PSD_IMPORT_SCHEMA_VERSION,
+    originalName: 'character.psd',
+    layers: [layer],
+    ...overrides
+  }
+}
+
+describe('live2d PSD asset ids', () => {
+  it('reserves the psd prefix for imported PSD assets', () => {
+    expect(ID_PREFIXES.live2dPsdAsset).toBe('psd')
+    const id = newId('live2dPsdAsset')
+    expect(id).toMatch(/^psd_[0-9A-HJKMNP-TV-Z]{26}$/)
+    expect(isId('live2dPsdAsset', id)).toBe(true)
+    expect(isId('asset', id)).toBe(false)
+    expect(isId('live2dPsdAsset', newId('asset'))).toBe(false)
+  })
+})
+
+describe('psdImportMetadataSchema', () => {
+  it('accepts parsed layer facts with optional preview references', () => {
+    const parsed = psdImportMetadataSchema.parse(
+      metadata({
+        layers: [
+          { ...layer, previewAssetId: newId('asset') },
+          { ...layer, id: 'l2', kind: 'group', right: 0, bottom: 0 },
+          { ...layer, id: 'l3', kind: 'text', left: -20, top: -10, right: 300, bottom: 80 }
+        ],
+        compositePreviewAssetId: newId('asset')
+      })
+    )
+    expect(parsed.schemaVersion).toBe('live2d-psd-import/1')
+    expect(parsed.layers).toHaveLength(3)
+    expect(parsed.layers[2]).toMatchObject({ left: -20, top: -10, right: 300, bottom: 80 })
+  })
+
+  it('rejects unknown fields instead of preserving raw PSD data', () => {
+    expect(() =>
+      psdImportMetadataSchema.parse(metadata({ layers: [{ ...layer, pixels: [1, 2, 3] }] }))
+    ).toThrow()
+    expect(() => psdImportMetadataSchema.parse(metadata({ extra: true }))).toThrow()
+  })
+
+  it('rejects unknown schema versions and malformed names', () => {
+    expect(() => psdImportMetadataSchema.parse(metadata({ schemaVersion: 'live2d-psd-import/2' }))).toThrow()
+    expect(() => psdImportMetadataSchema.parse(metadata({ originalName: '' }))).toThrow()
+    expect(() => psdImportMetadataSchema.parse(metadata({ originalName: 'a'.repeat(256) }))).toThrow()
+    expect(() =>
+      psdImportMetadataSchema.parse(metadata({ layers: [{ ...layer, name: 'face/left' }] }))
+    ).toThrow()
+    expect(() =>
+      psdImportMetadataSchema.parse(metadata({ layers: [{ ...layer, name: 'face\\left' }] }))
+    ).toThrow()
+    expect(() =>
+      psdImportMetadataSchema.parse(metadata({ layers: [{ ...layer, name: 'a'.repeat(256) }] }))
+    ).toThrow()
+  })
+
+  it('bounds layer fields to values a parse can produce', () => {
+    expect(() =>
+      psdImportMetadataSchema.parse(metadata({ layers: [{ ...layer, kind: 'smart_object' }] }))
+    ).toThrow()
+    expect(() => psdImportMetadataSchema.parse(metadata({ layers: [{ ...layer, opacity: 1.2 }] }))).toThrow()
+    expect(() => psdImportMetadataSchema.parse(metadata({ layers: [{ ...layer, opacity: -0.1 }] }))).toThrow()
+    expect(() => psdImportMetadataSchema.parse(metadata({ layers: [{ ...layer, right: -1 }] }))).toThrow()
+    expect(() => psdImportMetadataSchema.parse(metadata({ layers: [{ ...layer, left: 1.5 }] }))).toThrow()
+    expect(() =>
+      psdImportMetadataSchema.parse(metadata({ layers: [{ ...layer, blendMode: 'x'.repeat(41) }] }))
+    ).toThrow()
+  })
+
+  it('caps the layer list at the parser limit', () => {
+    const layers = Array.from({ length: PSD_IMPORT_MAX_LAYERS + 1 }, (_, index) => ({
+      ...layer,
+      id: `l${index + 1}`
+    }))
+    expect(PSD_IMPORT_MAX_LAYERS).toBe(256)
+    expect(() => psdImportMetadataSchema.parse(metadata({ layers }))).toThrow()
+    expect(
+      psdImportMetadataSchema.parse(metadata({ layers: layers.slice(0, PSD_IMPORT_MAX_LAYERS) })).layers
+    ).toHaveLength(PSD_IMPORT_MAX_LAYERS)
+  })
+})
+
+const base = {
+  requestId: 'req_01J0000000000000000000000',
+  traceId: 'trc_01J0000000000000000000000',
+  instance: '/api/v1/live2d-project-versions/psd/import'
+}
+
+describe('live2d PSD error codes', () => {
+  it('maps invalid PSD input to a validation problem', () => {
+    const problem = buildProblem({ ...base, code: 'LIVE2D_PSD_INVALID', details: { reasons: ['bad'] } })
+    expect(problem.status).toBe(422)
+    expect(problem.error.category).toBe('validation')
+    expect(problem.error.userAction).toBe('fix_input')
+  })
+
+  it('maps resource guards to a 413 problem with explicit limits', () => {
+    const problem = buildProblem({
+      ...base,
+      code: 'LIVE2D_PSD_LIMIT_EXCEEDED',
+      details: { limit: 'decodedPixels', value: 400_000_000, max: 268_435_456 }
+    })
+    expect(problem.status).toBe(413)
+    expect(problem.error.category).toBe('resource')
+    expect(problem.error.details).toEqual({
+      limit: 'decodedPixels',
+      value: 400_000_000,
+      max: 268_435_456
+    })
+    expect(() =>
+      buildProblem({
+        ...base,
+        code: 'LIVE2D_PSD_LIMIT_EXCEEDED',
+        details: { limit: 'whatever', value: 1, max: 1 }
+      })
+    ).toThrow()
+  })
+
+  it('maps parser dependency failures without reusing image asset errors', () => {
+    const problem = buildProblem({
+      ...base,
+      code: 'LIVE2D_PSD_PARSE_FAILED',
+      details: { reason: 'unexpected end of file' }
+    })
+    expect(problem.status).toBe(422)
+    expect(problem.error.category).toBe('dependency')
+    expect(problem.error.code).not.toBe('ASSET_INVALID')
+  })
+})

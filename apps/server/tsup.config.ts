@@ -1,7 +1,8 @@
 import { defineConfig } from 'tsup'
 
 export default defineConfig({
-  entry: ['src/index.ts'],
+  // worker 单独入口输出为 dist/psd-worker.cjs，主进程按 sidecar 入口目录解析它。
+  entry: { index: 'src/index.ts', 'psd-worker': 'src/live2d/layers/psd-worker.ts' },
   format: ['cjs'],
   outDir: 'dist',
   outExtension: () => ({ js: '.cjs' }),

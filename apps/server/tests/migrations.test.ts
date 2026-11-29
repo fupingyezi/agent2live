@@ -52,7 +52,8 @@ describe('Phase 1 migrations', () => {
       '0015_tool_sources',
       '0016_agent_run_inputs',
       '0017_skill_approval_audit',
-      '0018_live2d_preparation'
+      '0018_live2d_preparation',
+      '0019_live2d_layers'
     ])
     expect(database.pragma('foreign_keys', { simple: true })).toBe(1)
     expect(migrate(database, migrations).applied).toEqual([])
@@ -1043,5 +1044,62 @@ describe('Live2D schema guards', () => {
         ctx.db.prepare('select status, row_version, finished_at from model_builds where id = ?').get(buildId)
       ).toEqual({ status: 'validation_pending', row_version: 2, finished_at: now + 1 })
     })
+  })
+})
+
+describe('Live2D PSD asset migration', () => {
+  const HASH = 'a'.repeat(64)
+
+  function insertPsd(
+    database: Database.Database,
+    row: {
+      id: string
+      sha256: string
+      storageKey: string
+      width?: number
+      height?: number
+      layerCount?: number
+      byteSize?: number
+    }
+  ): void {
+    database
+      .prepare(
+        `insert into live2d_psd_assets
+         (id, sha256, byte_size, storage_key, width, height, layer_count, metadata_json, created_at)
+         values (?, ?, ?, ?, ?, ?, ?, '{}', 1)`
+      )
+      .run(
+        row.id,
+        row.sha256,
+        row.byteSize ?? 16,
+        row.storageKey,
+        row.width ?? 1024,
+        row.height ?? 1024,
+        row.layerCount ?? 5
+      )
+  }
+
+  it('guards content identity and parse limits of imported PSD assets', () => {
+    const database = fresh()
+    insertPsd(database, { id: 'psd_a', sha256: HASH, storageKey: 'sha256/aa/a' })
+    expect(() => insertPsd(database, { id: 'psd_b', sha256: HASH, storageKey: 'sha256/bb/b' })).toThrow(
+      /UNIQUE/i
+    )
+    expect(() =>
+      insertPsd(database, { id: 'psd_c', sha256: 'b'.repeat(64), storageKey: 'sha256/aa/a' })
+    ).toThrow(/UNIQUE/i)
+    expect(() =>
+      insertPsd(database, { id: 'psd_d', sha256: 'c'.repeat(64), storageKey: 'x', layerCount: 0 })
+    ).toThrow(/CHECK/i)
+    expect(() =>
+      insertPsd(database, { id: 'psd_e', sha256: 'd'.repeat(64), storageKey: 'y', layerCount: 257 })
+    ).toThrow(/CHECK/i)
+    expect(() =>
+      insertPsd(database, { id: 'psd_f', sha256: 'e'.repeat(64), storageKey: 'z', width: 0 })
+    ).toThrow(/CHECK/i)
+    expect(() => insertPsd(database, { id: 'psd_g', sha256: HASH.slice(1), storageKey: 'w' })).toThrow(
+      /CHECK/i
+    )
+    expect(database.prepare('select count(*) as total from live2d_psd_assets').get()).toEqual({ total: 1 })
   })
 })
