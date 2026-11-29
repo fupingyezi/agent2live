@@ -50,7 +50,8 @@ import { createLive2DHostDomain } from '../live2d/agent-domain'
 import { runScriptAudit, toScriptAuditToolResult } from '../live2d/preparation/audit-script'
 import { Live2DPreparationService } from '../live2d/preparation/audit-service'
 import { PreparationPlannerService } from '../live2d/preparation/planner'
-import { createReadyArtGenerateCallback, ReadyArtService } from '../live2d/preparation/ready-art'
+import { ReadyArtService } from '../live2d/preparation/ready-art'
+import { createReadyArtGenerateCallback } from '../live2d/preparation/ready-art-provider'
 import { AppError } from '../errors'
 import { Live2DBuildService } from '../live2d/builds'
 import { Live2DDocumentService } from '../live2d/documents'
@@ -341,6 +342,8 @@ export function createServices(deps: ServiceDeps): Services {
   const live2dPreparationPlanner = new PreparationPlannerService({
     db,
     clock,
+    audit,
+    events,
     documents: live2dDocuments,
     projects: live2dProjects,
     connections: providerConnections,
@@ -356,6 +359,10 @@ export function createServices(deps: ServiceDeps): Services {
     connections: providerConnections,
     agent: agent.harness,
     preparation: live2dPreparation
+  })
+  // 已完成但候选未落库的生成运行在启动后补齐；失败只记录，不阻断服务启动。
+  void live2dReadyArt.reconcile().catch((error: unknown) => {
+    console.error('live2d ready-art reconcile failed', error)
   })
   const live2dBuilds = new Live2DBuildService({ db, clock, audit, events })
   const backups = new BackupService({

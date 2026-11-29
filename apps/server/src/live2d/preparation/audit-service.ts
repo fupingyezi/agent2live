@@ -246,8 +246,7 @@ export class Live2DPreparationService {
     projectVersionId: string,
     input: StartLive2DAuditInput,
     idempotencyKey: string,
-    ids: RequestIds,
-    options: { persistInput?: boolean } = {}
+    ids: RequestIds
   ): Promise<{ auditId: string; agentRunId: string }> {
     const version = this.deps.projects.getVersion(projectVersionId)
     const document = this.preparationDocument(projectVersionId)
@@ -288,8 +287,7 @@ export class Live2DPreparationService {
       runId = existingRun.id
       runDefinitionId = existingRun.definition_id
     } else {
-      // 已经由其它请求写入主体与目标的审计只读这份状态，避免重复或覆盖用户编辑。
-      if (options.persistInput !== false) this.persistAuditInput(document, input, ids)
+      this.persistAuditInput(document, input, ids)
       let run: AgentRunRecord
       try {
         run = await this.deps.agent.createRun({
@@ -747,9 +745,10 @@ export class Live2DPreparationService {
     } catch {
       return null
     }
-    // 审计主体可以来自显式主体或已上传的分层用立绘；仍绑定在文档上的原主体保持有效。
+    // 审计主体可以来自显式主体、审计主体或已上传的分层用立绘；仍绑定在文档上的原主体保持有效。
     const allowedSubjects = [
       stateAssetId(state, 'subjectAssetId'),
+      stateAssetId(state, 'auditSubjectAssetId'),
       stateAssetId(state, 'layerReadyArtAssetId')
     ].filter((assetId): assetId is string => assetId !== null)
     const subjectAssetId = allowedSubjects.includes(row.subject_asset_id)
@@ -1089,6 +1088,8 @@ export class Live2DPreparationService {
     const allowed = new Set<string>()
     const current = stateAssetId(document.state, 'subjectAssetId')
     if (current !== null) allowed.add(current)
+    const auditSubject = stateAssetId(document.state, 'auditSubjectAssetId')
+    if (auditSubject !== null) allowed.add(auditSubject)
     const layerReady = stateAssetId(document.state, 'layerReadyArtAssetId')
     if (layerReady !== null) allowed.add(layerReady)
     allowed.add(this.sourceArtworkAssetId(document.live2dProjectVersionId))
@@ -1122,20 +1123,29 @@ export class Live2DPreparationService {
     return selection
   }
 
+  /**
+   * 显式主体只由用户编辑设置；审计主体与之不同时单独记录 auditSubjectAssetId，
+   * 避免审计把来源立绘当成当前主体，也避免上传审计覆盖主体引用。
+   */
   private persistAuditInput(
     document: Live2DDocumentDto,
     input: StartLive2DAuditInput,
     ids: RequestIds
   ): void {
-    const subjectMatches = stateAssetId(document.state, 'subjectAssetId') === input.subjectAssetId
-    if (subjectMatches && sameTarget(document.state.target, input.target)) return
+    const explicitSubject = stateAssetId(document.state, 'subjectAssetId')
+    const auditSubject = stateAssetId(document.state, 'auditSubjectAssetId')
+    const subjectMatches = explicitSubject === input.subjectAssetId || auditSubject === input.subjectAssetId
+    const targetMatches = sameTarget(document.state.target, input.target)
+    if (subjectMatches && targetMatches) return
+    const state: Record<string, unknown> = { ...document.state, target: input.target }
+    if (explicitSubject === null && auditSubject === null) {
+      state.subjectAssetId = input.subjectAssetId
+    } else if (explicitSubject !== input.subjectAssetId) {
+      state.auditSubjectAssetId = input.subjectAssetId
+    }
     this.deps.documents.applyEdit(
       document.id,
-      {
-        state: { ...document.state, subjectAssetId: input.subjectAssetId, target: input.target },
-        source: 'manual',
-        editRunId: null
-      },
+      { state, source: 'manual', editRunId: null },
       document.rowVersion,
       ids
     )

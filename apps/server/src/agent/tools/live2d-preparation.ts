@@ -186,7 +186,7 @@ function stateString(state: Record<string, unknown>, key: string): string | null
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 
-/** 主体资产只能来自本文档当前主体、已接受的分层用立绘或该版本的来源 artwork。 */
+/** 主体资产只能来自当前主体、审计主体、已接受的分层用立绘或该版本的来源 artwork。 */
 function subjectAssetIdsOf(
   document: Live2DDocumentDto,
   sourceArtworkAssetId: (projectVersionId: string) => string
@@ -194,6 +194,8 @@ function subjectAssetIdsOf(
   const allowed = new Set<string>()
   const subjectAssetId = stateString(document.state, 'subjectAssetId')
   if (subjectAssetId !== null) allowed.add(subjectAssetId)
+  const auditSubjectAssetId = stateString(document.state, 'auditSubjectAssetId')
+  if (auditSubjectAssetId !== null) allowed.add(auditSubjectAssetId)
   const layerReadyArtAssetId = stateString(document.state, 'layerReadyArtAssetId')
   if (layerReadyArtAssetId !== null) allowed.add(layerReadyArtAssetId)
   allowed.add(sourceArtworkAssetId(document.live2dProjectVersionId))

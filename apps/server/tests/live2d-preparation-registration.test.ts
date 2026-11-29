@@ -44,6 +44,7 @@ import {
   live2dPreparationReadyArtDefinition,
   preparationAuditScriptInput,
   preparationPlanOutputSchema,
+  preparationSubjectAssetId,
   type Live2DPreparationSnapshot
 } from '../src/agent/definitions/live2d-preparation'
 import {
@@ -77,6 +78,7 @@ const CHANGED_HASH = 'c'.repeat(64)
 const SOURCE_ARTWORK_ASSET_ID = 'ast_source_artwork'
 const SUBJECT_ASSET_ID = 'ast_subject'
 const LAYER_READY_ASSET_ID = 'ast_layer_ready'
+const AUDIT_SUBJECT_ASSET_ID = 'ast_audit_subject'
 const PLAN_HASH = 'b'.repeat(64)
 const SENTINEL_DOCUMENT_BODY = 'SENTINEL_DOCUMENT_BODY'
 
@@ -165,6 +167,7 @@ interface FakeDocuments {
 function fakeDocuments(): FakeDocuments {
   const preparation = documentDto('l2ddoc_preparation', 'preparation', {
     subjectAssetId: SUBJECT_ASSET_ID,
+    auditSubjectAssetId: AUDIT_SUBJECT_ASSET_ID,
     layerReadyArtAssetId: LAYER_READY_ASSET_ID,
     target: TARGET,
     planHash: PLAN_HASH,
@@ -776,7 +779,7 @@ describe('live2d preparation runtime registration', () => {
     const inspectCall = inspect.mock.calls[0]
     expect(inspectCall?.[0]).toEqual({
       projectVersionId: PROJECT_VERSION_ID,
-      subjectAssetId: SUBJECT_ASSET_ID
+      subjectAssetId: AUDIT_SUBJECT_ASSET_ID
     })
     expect(inspectCall?.[1]?.runId).toBe(scriptRun.id)
     expect(inspectCall?.[1]?.signal).toBeInstanceOf(AbortSignal)
@@ -871,6 +874,32 @@ describe('live2d preparation runtime registration', () => {
       projectVersionId: PROJECT_VERSION_ID,
       subjectAssetId: 'ast_frozen'
     })
+    const auditFirst = {
+      ...snapshot,
+      documents: {
+        ...snapshot.documents,
+        preparation: {
+          ...fake.preparation,
+          state: {
+            subjectAssetId: 'ast_subject',
+            layerReadyArtAssetId: 'ast_layer',
+            auditSubjectAssetId: 'ast_audit'
+          }
+        }
+      }
+    }
+    expect(preparationSubjectAssetId(auditFirst)).toBe('ast_audit')
+    const layerFirst = {
+      ...snapshot,
+      documents: {
+        ...snapshot.documents,
+        preparation: {
+          ...fake.preparation,
+          state: { subjectAssetId: 'ast_subject', layerReadyArtAssetId: 'ast_layer' }
+        }
+      }
+    }
+    expect(preparationSubjectAssetId(layerFirst)).toBe('ast_layer')
     const missing = {
       ...snapshot,
       documents: {
@@ -978,7 +1007,12 @@ describe('live2d preparation tool scope', () => {
     const observeScope = scopeOf(handles[1]!)
     const generateScope = scopeOf(handles[2]!)
 
-    for (const subjectAssetId of [SUBJECT_ASSET_ID, LAYER_READY_ASSET_ID, SOURCE_ARTWORK_ASSET_ID]) {
+    for (const subjectAssetId of [
+      SUBJECT_ASSET_ID,
+      AUDIT_SUBJECT_ASSET_ID,
+      LAYER_READY_ASSET_ID,
+      SOURCE_ARTWORK_ASSET_ID
+    ]) {
       await expect(
         inspectScope.resolveBinding({ projectVersionId: PROJECT_VERSION_ID, subjectAssetId }, context)
       ).resolves.toMatchObject({ resource: { baseHash: CONTENT_HASH } })

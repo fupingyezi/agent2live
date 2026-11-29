@@ -19,7 +19,10 @@ import {
   type PreparationPlanOutput
 } from '../../agent/definitions/live2d-preparation'
 import { AppError } from '../../errors'
+import type { EventStore } from '../../events/store'
+import type { AuditService } from '../../services/audit'
 import type { Clock } from '../../services/clock'
+import { withEvents } from '../../services/events-buffer'
 import type { ProviderConnectionService } from '../../services/provider-connections'
 import type { RequestIds } from '../../services/request-ids'
 import type { Live2DDocumentService } from '../documents'
@@ -42,6 +45,8 @@ export interface PlanRunResult {
 export interface PreparationPlannerDeps {
   db: Database.Database
   clock: Clock
+  audit: Pick<AuditService, 'append'>
+  events: EventStore
   documents: Live2DDocumentService
   projects: Live2DProjectService
   connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
@@ -270,10 +275,32 @@ export class PreparationPlannerService {
     const document = this.preparationDocument(projectVersionId)
     const spec = buildPreparationSpec(input)
     const planHash = preparationPlanHash(spec)
+    const runKey = `live2d.plan:${hashCanonical({ projectVersionId, idempotencyKey }).slice(0, 64)}`
+    const existingRunId = input.model === undefined ? null : this.findRunIdByIdempotencyKey(runKey)
+    if (existingRunId !== null) {
+      // 重放不重新写确定性规格：已细化的计划保持原样，未收尾的运行继续按原基底收尾。
+      const run = await this.deps.agent.getRun(existingRunId)
+      if (run === null) return { agentRunId: existingRunId, planHash }
+      this.requireSamePlanRun(run, document.id, planHash)
+      const baseContentHash = stringOf(run.baseHashes.live2dDocument)
+      const runTarget = isRecord(run.context) ? run.context.target : null
+      if (baseContentHash !== null && runTarget !== null) {
+        void this.finalizePlanRun(run.id, {
+          planHash,
+          baseContentHash,
+          targetHash: hashCanonical(runTarget),
+          baseSpec: spec
+        }).catch((error: unknown) => {
+          console.error('live2d plan finalize failed', { runId: run.id, code: failureCode(error) })
+        })
+      }
+      return { agentRunId: run.id, planHash }
+    }
+
     const previousHash = preparationPlanHashOfState(document.state)
     const stored = this.storePlan(document, spec, planHash, ids)
     if (previousHash !== null && previousHash !== planHash) {
-      this.markAiCandidatesStale(stored.id)
+      this.markAiCandidatesStale(stored, planHash)
     }
     if (input.model === undefined) return { agentRunId: null, planHash }
 
@@ -293,7 +320,7 @@ export class PreparationPlannerService {
           identityAnchors: spec.identityAnchors
         },
         provider: { connectionId: selection.providerConnectionId, modelId: selection.modelId },
-        idempotencyKey: `live2d.plan:${hashCanonical({ projectVersionId, idempotencyKey }).slice(0, 64)}`
+        idempotencyKey: runKey
       })
     } catch (error) {
       mapCreateRunError(error)
@@ -303,7 +330,8 @@ export class PreparationPlannerService {
       void this.finalizePlanRun(run.id, {
         planHash,
         baseContentHash,
-        targetHash: hashCanonical(spec.target)
+        targetHash: hashCanonical(spec.target),
+        baseSpec: spec
       }).catch((error: unknown) => {
         console.error('live2d plan finalize failed', { runId: run.id, code: failureCode(error) })
       })
@@ -336,14 +364,89 @@ export class PreparationPlannerService {
   }
 
   /** 计划被替换后旧候选不再代表当前规格；候选仍保留原有基底与证据供审计核对。 */
-  private markAiCandidatesStale(documentId: string): void {
-    this.deps.db
+  private markAiCandidatesStale(document: Live2DDocumentDto, planHash: string): void {
+    const rows = this.deps.db
       .prepare(
-        `update live2d_edit_runs
-         set status = 'stale', finished_at = ?
+        `select id, agent_run_id from live2d_edit_runs
          where document_id = ? and operation_source = 'ai' and status = 'preview_ready'`
       )
-      .run(this.deps.clock.now(), documentId)
+      .all(document.id) as Array<{ id: string; agent_run_id: string }>
+    if (rows.length === 0) return
+    const now = this.deps.clock.now()
+    const live2dProjectId = this.live2dProjectIdOf(document.live2dProjectVersionId)
+    withEvents(this.deps.db, this.deps.events, (events) => {
+      this.deps.db
+        .prepare(
+          `update live2d_edit_runs
+           set status = 'stale', finished_at = ?
+           where document_id = ? and operation_source = 'ai' and status = 'preview_ready'`
+        )
+        .run(now, document.id)
+      for (const row of rows) {
+        const ids = internalIds()
+        this.deps.audit.append({
+          actor: { kind: 'local-user' },
+          action: 'live2d_edit_run.stale',
+          targetType: 'live2d_edit_run',
+          targetId: row.id,
+          outcome: 'success',
+          requestId: ids.requestId,
+          traceId: ids.traceId,
+          metadata: {
+            agentRunId: row.agent_run_id,
+            documentId: document.id,
+            live2dProjectVersionId: document.live2dProjectVersionId,
+            planHash
+          }
+        })
+        events.append({
+          type: 'live2d.edit_run.stale',
+          scopeKind: 'project',
+          scopeId: live2dProjectId,
+          payload: {
+            runId: row.id,
+            agentRunId: row.agent_run_id,
+            documentId: document.id,
+            versionId: document.live2dProjectVersionId,
+            live2dProjectId,
+            status: 'stale',
+            planHash
+          },
+          requestId: ids.requestId,
+          traceId: ids.traceId
+        })
+      }
+    })
+  }
+
+  private findRunIdByIdempotencyKey(idempotencyKey: string): string | null {
+    const row = this.deps.db
+      .prepare('select id from agent_runs where idempotency_key = ?')
+      .get(idempotencyKey) as { id: string } | undefined
+    return row?.id ?? null
+  }
+
+  /** 幂等键只复现同一份计划请求：定义、作用域或确定性 hash 不同都按键复用拒绝。 */
+  private requireSamePlanRun(run: AgentRunRecord, documentId: string, planHash: string): void {
+    const sameContext =
+      isRecord(run.context) && run.context.planHash === planHash && run.context.documentId === documentId
+    if (
+      run.definitionId !== LIVE2D_PREPARATION_PLAN_ID ||
+      run.definitionVersion !== LIVE2D_PREPARATION_DEFINITION_VERSION ||
+      run.scope.kind !== 'live2dDocument' ||
+      run.scope.id !== documentId ||
+      !sameContext
+    ) {
+      throw new AppError('IDEMPOTENCY_KEY_REUSED', { scope: 'live2dPreparationPlan' })
+    }
+  }
+
+  private live2dProjectIdOf(projectVersionId: string): string {
+    const row = this.deps.db
+      .prepare('select live2d_project_id from live2d_project_versions where id = ?')
+      .get(projectVersionId) as { live2d_project_id: string } | undefined
+    if (!row) throw new AppError('SYS_INTERNAL', { reason: 'live2d project version is missing' })
+    return row.live2d_project_id
   }
 
   private requireModelSelection(model: { connectionId: string; modelId: string }): ProviderModelSelection {
@@ -359,7 +462,12 @@ export class PreparationPlannerService {
 
   private async finalizePlanRun(
     runId: string,
-    expected: { planHash: string; baseContentHash: string; targetHash: string }
+    expected: {
+      planHash: string
+      baseContentHash: string
+      targetHash: string
+      baseSpec: PreparationSpec
+    }
   ): Promise<void> {
     const ids = internalIds()
     let run = await this.deps.agent.getRun(runId)
@@ -376,6 +484,7 @@ export class PreparationPlannerService {
     const payload = this.parsePlanProposal(run)
     if (payload === null) return
     if (hashCanonical(payload.target) !== expected.targetHash) return
+    if (!this.retainsDeterministicConstraints(payload, expected.baseSpec)) return
     if (run.scope.kind !== 'live2dDocument') return
     let current: Live2DDocumentDto
     try {
@@ -408,7 +517,22 @@ export class PreparationPlannerService {
       console.error('live2d plan apply skipped', { runId, code: failureCode(error) })
       return
     }
-    this.markAiCandidatesStale(current.id)
+    this.markAiCandidatesStale(current, planHash)
+  }
+
+  /**
+   * 模型只能细化可编辑内容：身份锚点、负向规则和确定性锁定块都必须保留，
+   * 缺失任一约束的模型输出不能替换离线规格。
+   */
+  private retainsDeterministicConstraints(payload: PreparationSpec, baseSpec: PreparationSpec): boolean {
+    if (payload.identityAnchors.length === 0 || payload.negativeRules.length === 0) return false
+    const blocks = new Map(payload.promptBlocks.map((block) => [block.id, block]))
+    for (const locked of baseSpec.promptBlocks) {
+      if (!locked.locked) continue
+      const block = blocks.get(locked.id)
+      if (block === undefined || !block.locked) return false
+    }
+    return true
   }
 
   private parsePlanProposal(run: AgentRunRecord): PreparationSpec | null {

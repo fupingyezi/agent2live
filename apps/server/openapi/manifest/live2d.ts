@@ -275,7 +275,7 @@ export const live2dOperations: OperationSpec[] = [
     tag: 'Live2D',
     summary: '写入准备规格并按需启动模型细化',
     description:
-      '确定性规格总是同步写入文档；只有显式选择聊天模型时才创建规划运行并立即返回 202。规划运行不产生可审批候选。',
+      '确定性规格总是同步写入文档；只有显式选择聊天模型时才创建规划运行。两种情况都立即返回 202；确定性模式与幂等重放的 agentRunId 为 null 或既有运行标识。规划运行不产生可审批候选。',
     params: params({ id: id('l2ddoc') }),
     request: { kind: 'json', schema: planPreparationInputSchema },
     headers: ['idempotency-key'],

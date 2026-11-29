@@ -12,23 +12,23 @@ import {
   LIVE2D_PREPARATION_DEFINITION_VERSION,
   LIVE2D_PREPARATION_READY_ART_ID,
   LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA,
-  live2dPreparationReadyArtDefinition
+  live2dPreparationReadyArtDefinition,
+  preparationPlanOutputSchema
 } from '../../agent/definitions/live2d-preparation'
 import {
   readyArtGenerationResultSchema,
-  type GenerateCallback,
   type ReadyArtGenerationResult
 } from '../../agent/tools/live2d-preparation'
 import { AppError } from '../../errors'
 import type { AssetService } from '../../services/assets'
 import type { Clock } from '../../services/clock'
 import type { ProviderConnectionService } from '../../services/provider-connections'
-import type { ProviderRegistry } from '../../services/provider-registry'
 import type { RequestIds } from '../../services/request-ids'
 import type { Live2DDocumentService } from '../documents'
 import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
 import type { Live2DPreparationService } from './audit-service'
+import { readyArtSourceRef } from './ready-art-provider'
 import {
   preparationPlanHashOfState,
   readPreparationPlan,
@@ -69,14 +69,6 @@ export interface ReadyArtUploadResult {
   auditId: string
 }
 
-export interface ReadyArtGenerateCallbackDeps {
-  documents: Pick<Live2DDocumentService, 'listVersionDocuments'>
-  assets: Pick<AssetService, 'openContent' | 'ingestGenerated'>
-  connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
-  registry: Pick<ProviderRegistry, 'image'>
-  sourceArtworkAssetId(projectVersionId: string): string
-}
-
 interface FrozenCandidateContext {
   documentId: string
   planHash: string
@@ -92,10 +84,6 @@ const FINALIZE_GRACE_MS = 60_000
 
 /** 公开请求最多四个候选；索引由宿主从零开始逐个分配。 */
 const MAX_CANDIDATE_INDEX = 3
-
-const FULL_BODY_SIZE = '1024x1792'
-
-const COMPACT_SIZE = '512x896'
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -130,97 +118,11 @@ function mapCreateRunError(error: unknown): never {
   throw error
 }
 
-function planPrompt(plan: PreparationSpec): string {
-  const blocks = plan.promptBlocks.map((block) => `${block.category}: ${block.text}`)
-  return [
-    '生成一张可直接用于 Live2D 分层的单角色立绘。',
-    `必须保持的身份特征：${plan.identityAnchors.join('、')}`,
-    ...blocks
-  ].join('\n')
-}
-
-function planNegativePrompt(plan: PreparationSpec): string {
-  return plan.negativeRules.join('; ')
-}
-
-function imageSizeFor(target: TargetRequirements): string {
-  return target.bodyRange === 'full_body' ? FULL_BODY_SIZE : COMPACT_SIZE
-}
-
-/**
- * 生成回调是 image.generate 的唯一实现：它在共享运行内解析图像 Provider，
- * 以来源立绘作为身份参考，并把返回图片按内容寻址入库后才交给模型。
- */
-export function createReadyArtGenerateCallback(input: ReadyArtGenerateCallbackDeps): GenerateCallback {
-  return async (value, context) => {
-    if (context.signal.aborted) throw new Error('aborted')
-    const document = input.documents
-      .listVersionDocuments(value.projectVersionId)
-      .find((candidate) => candidate.kind === 'preparation')
-    if (document === undefined) {
-      throw new AppError('SYS_INTERNAL', { reason: 'preparation document is missing' })
-    }
-    const planHash = preparationPlanHashOfState(document.state)
-    const plan = readPreparationPlan(document.state)
-    if (planHash === null || plan === null || planHash !== value.planHash) {
-      throw new AppError('REQUEST_INVALID', { reason: 'planHash does not match the frozen plan' })
-    }
-    const target = targetRequirementsSchema.safeParse(document.state.target)
-    if (!target.success) {
-      throw new AppError('REQUEST_INVALID', { reason: 'preparation target missing' })
-    }
-    const selection = requireImageSelection(input.connections)
-    const provider = await input.registry.image(selection.providerConnectionId, selection)
-    const artwork = input.assets.openContent(input.sourceArtworkAssetId(value.projectVersionId))
-    const result = await provider.generate(
-      {
-        prompt: planPrompt(plan),
-        negativePrompt: planNegativePrompt(plan),
-        referenceImages: [
-          {
-            mimeType: artwork.asset.mediaType,
-            data: artwork.bytes,
-            role: 'identity_reference'
-          }
-        ],
-        count: value.count ?? 1,
-        size: imageSizeFor(target.data)
-      },
-      { requestId: context.runId, signal: context.signal }
-    )
-    const candidates: ReadyArtGenerationResult['candidates'] = []
-    for (const image of result.images) {
-      const ingested = await input.assets.ingestGenerated({
-        bytes: image.data,
-        mimeType: image.mimeType,
-        sourceRef: `live2d-ready-art:${context.runId}`,
-        modelRef: result.model
-      })
-      candidates.push({
-        assetId: ingested.asset.id,
-        width: ingested.asset.width ?? image.width,
-        height: ingested.asset.height ?? image.height
-      })
-    }
-    return {
-      schemaVersion: 'live2d-ready-art-generation/1',
-      candidates,
-      providerVersion: result.model
-    }
-  }
-}
-
-/** 图像 Provider 选择与聊天 Provider 解耦：没有图能力的启用连接被跳过。 */
-function requireImageSelection(connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>) {
-  for (const connection of connections.list()) {
-    if (!connection.enabled) continue
-    try {
-      return connections.resolveModel(connection.id, 'image')
-    } catch {
-      // 没有图像模型的连接不参与选择；继续尝试下一个启用连接。
-    }
-  }
-  throw new AppError('LIVE2D_AUDIT_PROVIDER_UNAVAILABLE', { reason: 'NO_IMAGE_PROVIDER' })
+function invalidOutput(runId: string, reason: string): AppError {
+  return new AppError('LIVE2D_AUDIT_INVALID_OUTPUT', {
+    agentRunId: runId,
+    reason: reason.slice(0, 200)
+  })
 }
 
 /**
@@ -295,8 +197,34 @@ export class ReadyArtService {
     return { agentRunId: run.id, editRunId: null }
   }
 
-  listForDocument(documentId: string) {
-    return this.deps.editRuns.listForDocument(documentId)
+  /** 启动扫描补齐崩溃窗口：已完成但尚无候选的运行在这里按同一收尾逻辑补记。 */
+  async reconcile(): Promise<void> {
+    const rows = this.deps.db
+      .prepare(
+        `select id from agent_runs
+         where definition_id = ? and definition_version = ?
+           and status = 'completed' and scope_kind = 'live2dDocument'
+           and not exists (select 1 from live2d_edit_runs where agent_run_id = agent_runs.id)
+         order by created_at asc
+         limit 100`
+      )
+      .all(LIVE2D_PREPARATION_READY_ART_ID, LIVE2D_PREPARATION_DEFINITION_VERSION) as Array<{
+      id: string
+    }>
+    for (const row of rows) {
+      try {
+        const run = await this.deps.agent.getRun(row.id)
+        if (run === null) continue
+        const expected = this.candidateContext(run)
+        if (expected === null) continue
+        await this.finalizeCandidateRun(run.id, expected)
+      } catch (error) {
+        console.error('live2d ready-art reconcile failed', {
+          runId: row.id,
+          code: failureCode(error)
+        })
+      }
+    }
   }
 
   async uploadReadyArt(
@@ -330,7 +258,11 @@ export class ReadyArtService {
       this.deps.documents.applyEdit(
         document.id,
         {
-          state: { ...document.state, layerReadyArtAssetId: ingested.asset.id },
+          state: {
+            ...document.state,
+            layerReadyArtAssetId: ingested.asset.id,
+            auditSubjectAssetId: ingested.asset.id
+          },
           source: 'manual',
           editRunId: null
         },
@@ -346,8 +278,7 @@ export class ReadyArtService {
         idempotencyKey,
         assetId: ingested.asset.id
       }).slice(0, 64)}`,
-      ids,
-      { persistInput: false }
+      ids
     )
     return { assetId: ingested.asset.id, auditId: audit.auditId }
   }
@@ -367,6 +298,13 @@ export class ReadyArtService {
     if (run.status !== 'completed') return
     const proposal = this.parseReadyArtProposal(run)
     if (proposal === null) return
+    const chosen = proposal.candidates[0]
+    if (chosen === undefined) return
+    for (const candidate of proposal.candidates) {
+      if (!this.hasGeneratedProvenance(run.id, candidate.assetId)) {
+        throw invalidOutput(run.id, 'ready-art candidate is not generated by this run')
+      }
+    }
     const baseContentHash = stringOf(run.baseHashes.live2dDocument)
     if (baseContentHash === null) return
     let document: Live2DDocumentDto
@@ -376,8 +314,6 @@ export class ReadyArtService {
       return
     }
     if (document.contentHash !== baseContentHash) return
-    const chosen = proposal.candidates[0]
-    if (chosen === undefined) return
     const beforeAssetId = stringOf(document.state.layerReadyArtAssetId)
     const candidateState: Record<string, unknown> = {
       ...document.state,
@@ -408,7 +344,7 @@ export class ReadyArtService {
         },
         candidateState,
         beforeAssetIds: beforeAssetId === null ? [] : [beforeAssetId],
-        afterAssetIds: proposal.candidates.map((candidate) => candidate.assetId),
+        afterAssetIds: [chosen.assetId],
         evidence: {
           planHash: expected.planHash,
           candidateIndex: expected.candidateIndex,
@@ -423,6 +359,55 @@ export class ReadyArtService {
     }
   }
 
+  private candidateContext(run: AgentRunRecord): FrozenCandidateContext | null {
+    if (
+      run.definitionId !== LIVE2D_PREPARATION_READY_ART_ID ||
+      run.definitionVersion !== LIVE2D_PREPARATION_DEFINITION_VERSION ||
+      run.scope.kind !== 'live2dDocument'
+    ) {
+      return null
+    }
+    const context = run.context
+    if (!isRecord(context)) return null
+    const documentId = stringOf(context.documentId)
+    const planHash = stringOf(context.planHash)
+    const candidateIndex = context.candidateIndex
+    const plan = preparationPlanOutputSchema.safeParse(context.plan)
+    const target = targetRequirementsSchema.safeParse(context.target)
+    if (
+      documentId === null ||
+      documentId !== run.scope.id ||
+      planHash === null ||
+      !plan.success ||
+      hashCanonical(plan.data) !== planHash ||
+      !target.success ||
+      typeof candidateIndex !== 'number' ||
+      !Number.isInteger(candidateIndex) ||
+      candidateIndex < 0 ||
+      candidateIndex > MAX_CANDIDATE_INDEX
+    ) {
+      return null
+    }
+    return {
+      documentId,
+      planHash,
+      candidateIndex,
+      plan: plan.data,
+      target: target.data
+    }
+  }
+
+  private hasGeneratedProvenance(runId: string, assetId: string): boolean {
+    const row = this.deps.db
+      .prepare(
+        `select 1 as present from asset_provenance
+         where asset_id = ? and source_kind = 'ai_generated' and source_ref = ?
+         limit 1`
+      )
+      .get(assetId, readyArtSourceRef(runId))
+    return row !== undefined
+  }
+
   private parseReadyArtProposal(run: AgentRunRecord): ReadyArtGenerationResult | null {
     const output = run.output
     if (!isRecord(output)) return null
@@ -433,7 +418,11 @@ export class ReadyArtService {
       return null
     }
     const parsed = readyArtGenerationResultSchema.safeParse(output.payload)
-    return parsed.success ? parsed.data : null
+    if (!parsed.success) return null
+    if (parsed.data.candidates.length !== 1) {
+      throw invalidOutput(run.id, 'ready art must return exactly one candidate')
+    }
+    return parsed.data
   }
 
   private requireCandidateIndex(value: number): void {

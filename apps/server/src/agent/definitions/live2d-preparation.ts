@@ -116,11 +116,14 @@ function preparationStateOf(snapshot: unknown): Record<string, unknown> {
 
 /**
  * 工作流输入只取冻结文档里的来源资产，定义本身不携带任何动态资产 id。
- * 已上传的分层用立绘同样可以成为脚本审计主体，因此按固定优先级回退。
+ * 审计主体优先于显式主体，其次回退到已上传的分层用立绘。
  */
 export function preparationSubjectAssetId(snapshot: unknown): string {
   const state = preparationStateOf(snapshot)
-  const subjectAssetId = stringOf(state.subjectAssetId) ?? stringOf(state.layerReadyArtAssetId)
+  const subjectAssetId =
+    stringOf(state.auditSubjectAssetId) ??
+    stringOf(state.layerReadyArtAssetId) ??
+    stringOf(state.subjectAssetId)
   if (subjectAssetId === null) {
     throw new Error('live2d preparation snapshot is missing documents.preparation.state.subjectAssetId')
   }
