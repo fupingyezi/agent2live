@@ -12,8 +12,11 @@ import {
 import {
   toolSpecOfHandle,
   validateAgentDefinition,
+  type AgentDefinition,
+  type ContextSection,
   type SandboxBackend,
   type ToolHandle,
+  type ToolScope,
   type ToolSpecification
 } from '@agent2live/agent-runtime'
 import { openDatabase } from '../src/db/client'
@@ -40,7 +43,8 @@ import {
   live2dPreparationPlanDefinition,
   live2dPreparationReadyArtDefinition,
   preparationAuditScriptInput,
-  preparationPlanOutputSchema
+  preparationPlanOutputSchema,
+  type Live2DPreparationSnapshot
 } from '../src/agent/definitions/live2d-preparation'
 import {
   IMAGE_GENERATE_TOOL_ID,
@@ -69,6 +73,12 @@ const migrations = fileURLToPath(new URL('../migrations', import.meta.url))
 
 const PROJECT_VERSION_ID = 'l2dpv_registration'
 const CONTENT_HASH = 'a'.repeat(64)
+const CHANGED_HASH = 'c'.repeat(64)
+const SOURCE_ARTWORK_ASSET_ID = 'ast_source_artwork'
+const SUBJECT_ASSET_ID = 'ast_subject'
+const LAYER_READY_ASSET_ID = 'ast_layer_ready'
+const PLAN_HASH = 'b'.repeat(64)
+const SENTINEL_DOCUMENT_BODY = 'SENTINEL_DOCUMENT_BODY'
 
 const TARGET: TargetRequirements = {
   schemaVersion: 'live2d-target-requirements/1',
@@ -121,7 +131,10 @@ function observeResult(): VisionObserveResult {
 function generateResult(): ReadyArtGenerationResult {
   return {
     schemaVersion: 'live2d-ready-art-generation/1',
-    candidates: [{ assetId: 'ast_ready_art', width: 1024, height: 1536 }],
+    candidates: [
+      { assetId: 'ast_ready_art_1', width: 1024, height: 1536 },
+      { assetId: 'ast_ready_art_2', width: 1024, height: 1536 }
+    ],
     providerVersion: 'mock-image/1'
   }
 }
@@ -151,9 +164,10 @@ interface FakeDocuments {
 
 function fakeDocuments(): FakeDocuments {
   const preparation = documentDto('l2ddoc_preparation', 'preparation', {
-    subjectAssetId: 'ast_subject',
+    subjectAssetId: SUBJECT_ASSET_ID,
+    layerReadyArtAssetId: LAYER_READY_ASSET_ID,
     target: TARGET,
-    planHash: 'b'.repeat(64),
+    planHash: PLAN_HASH,
     identityAnchors: ['银色短发']
   })
   const layers = documentDto('l2ddoc_layers', 'layers', {})
@@ -180,16 +194,40 @@ function fakeDocuments(): FakeDocuments {
   }
 }
 
+/** 第一次读取构成快照基底，之后的读取模拟文档在 run 创建后被改写。 */
+function rotatingHashDocuments(): FakeDocuments {
+  const base = fakeDocuments()
+  const preparation = base.preparation
+  const layers = documentDto('l2ddoc_layers', 'layers', {})
+  const rig = documentDto('l2ddoc_rig', 'rig', {})
+  const byId = new Map([preparation, layers, rig].map((document) => [document.id, document]))
+  let reads = 0
+  const documents = {
+    get(documentId: string) {
+      const document = byId.get(documentId)
+      if (!document) throw new Error(`missing live2d document ${documentId}`)
+      reads += 1
+      return { ...document, contentHash: reads === 1 ? CONTENT_HASH : CHANGED_HASH }
+    },
+    listVersionDocuments() {
+      return [preparation, layers, rig]
+    }
+  }
+  return { ...base, documents: documents as unknown as Live2DDocumentService }
+}
+
 function fakeHandles(
   documents: Live2DDocumentService,
   callbacks?: {
     inspect?: (input: PreparationInspectInput, context: PreparationToolContext) => ScriptAuditResult
     observe?: (input: PreparationObserveInput, context: PreparationToolContext) => VisionObserveResult
     generate?: (input: PreparationGenerateInput, context: PreparationToolContext) => ReadyArtGenerationResult
-  }
+  },
+  sourceArtworkAssetId: (projectVersionId: string) => string = () => SOURCE_ARTWORK_ASSET_ID
 ): readonly ToolHandle[] {
   return createPreparationToolHandles({
     documents,
+    sourceArtworkAssetId,
     inspect: callbacks?.inspect ?? (() => scriptAuditResult()),
     observe: callbacks?.observe ?? (() => observeResult()),
     generate: callbacks?.generate ?? (() => generateResult())
@@ -200,6 +238,42 @@ function specOf(handle: ToolHandle): ToolSpecification<unknown, unknown> {
   const spec = toolSpecOfHandle(handle)
   if (!spec) throw new Error(`missing tool specification for ${handle.id}`)
   return spec
+}
+
+function scopeOf(handle: ToolHandle): ToolScope {
+  const scope = specOf(handle).scope
+  if (!scope) throw new Error(`${handle.id} must declare a scope`)
+  return scope
+}
+
+function snapshotFor(state: Record<string, unknown>): Live2DPreparationSnapshot {
+  return {
+    schemaVersion: 'live2d-document-snapshot/1',
+    projectVersionId: PROJECT_VERSION_ID,
+    documentId: 'l2ddoc_preparation',
+    documentKind: 'preparation',
+    documents: {
+      preparation: documentDto('l2ddoc_preparation', 'preparation', state),
+      layers: documentDto('l2ddoc_layers', 'layers', { body: SENTINEL_DOCUMENT_BODY }),
+      rig: documentDto('l2ddoc_rig', 'rig', { body: SENTINEL_DOCUMENT_BODY })
+    }
+  }
+}
+
+function projectSections(definition: AgentDefinition, snapshot: unknown): ContextSection[] {
+  if (!definition.projection) throw new Error(`${definition.id} has no projection`)
+  return definition.projection.project({ snapshot, steers: [], injected: [] })
+}
+
+function runContextOf(documentId = 'l2ddoc_preparation'): {
+  run: { id: string; scope: { kind: string; id: string } }
+} {
+  return {
+    run: {
+      id: newId('agentRun'),
+      scope: { kind: 'live2dDocument', id: documentId }
+    }
+  }
 }
 
 function fakeSandbox(): SandboxBackend {
@@ -309,7 +383,7 @@ describe('live2d preparation definitions', () => {
     expect(live2dPreparationAuditModelDefinition.limits).toMatchObject({
       maxSteps: 4,
       maxToolCalls: 4,
-      maxWallTimeMs: 240_000,
+      maxWallTimeMs: 600_000,
       contextBudgetTokens: 64_000
     })
     expect(live2dPreparationAuditModelDefinition.projection).not.toBeNull()
@@ -332,7 +406,8 @@ describe('live2d preparation definitions', () => {
     expect(live2dPreparationReadyArtDefinition.limits).toMatchObject({
       maxSteps: 2,
       maxToolCalls: 1,
-      maxWallTimeMs: 300_000
+      maxWallTimeMs: 900_000,
+      approvalTimeoutMs: 600_000
     })
     expect(live2dPreparationReadyArtDefinition.projection).not.toBeNull()
   })
@@ -358,6 +433,78 @@ describe('live2d preparation definitions', () => {
     expect(preparationPlanOutputSchema.safeParse(plan).success).toBe(true)
     expect(live2dPreparationPlanDefinition.outputSchema.safeParse(plan).success).toBe(true)
     expect(live2dPreparationReadyArtDefinition.outputSchema.safeParse(generateResult()).success).toBe(true)
+  })
+})
+
+describe('live2d preparation projections', () => {
+  it('summarizes the target and samples exactly one subject image for the vision audit', () => {
+    const sections = projectSections(
+      live2dPreparationAuditModelDefinition,
+      snapshotFor({
+        subjectAssetId: SUBJECT_ASSET_ID,
+        target: TARGET,
+        body: SENTINEL_DOCUMENT_BODY
+      })
+    )
+
+    expect(sections.map((section) => section.id)).toEqual(['target', 'preparation', 'subject'])
+    expect(sections.find((section) => section.id === 'target')?.text).toContain('bodyRange=full_body')
+    const sampled = sections.filter((section) => section.kind === 'sampled')
+    expect(sampled).toHaveLength(1)
+    expect(sampled[0]?.media).toEqual([{ assetId: SUBJECT_ASSET_ID, mimeType: 'image/png' }])
+    expect(JSON.stringify(sections)).not.toContain(SENTINEL_DOCUMENT_BODY)
+  })
+
+  it('carries the latest audit summary into the plan projection', () => {
+    const sections = projectSections(
+      live2dPreparationPlanDefinition,
+      snapshotFor({
+        target: TARGET,
+        audit: {
+          auditId: 'l2da_1',
+          status: 'preview_ready',
+          overall: 'warning',
+          summary: '白色背景风险'
+        },
+        body: SENTINEL_DOCUMENT_BODY
+      })
+    )
+
+    expect(sections.map((section) => section.id)).toEqual(['target', 'preparation', 'audit'])
+    const audit = sections.find((section) => section.id === 'audit')?.text ?? ''
+    expect(audit).toContain('l2da_1')
+    expect(audit).toContain('preview_ready')
+    expect(audit).toContain('warning')
+    expect(audit).toContain('白色背景风险')
+    expect(JSON.stringify(sections)).not.toContain(SENTINEL_DOCUMENT_BODY)
+  })
+
+  it('carries the frozen plan hash and identity anchors into the ready-art projection', () => {
+    const sections = projectSections(
+      live2dPreparationReadyArtDefinition,
+      snapshotFor({
+        subjectAssetId: SUBJECT_ASSET_ID,
+        planHash: PLAN_HASH,
+        identityAnchors: ['银色短发', '红色围巾']
+      })
+    )
+
+    const plan = sections.find((section) => section.id === 'plan')?.text ?? ''
+    expect(plan).toContain(PLAN_HASH)
+    expect(plan).toContain('银色短发')
+    expect(plan).toContain('红色围巾')
+    expect(sections.filter((section) => section.kind === 'sampled')).toHaveLength(1)
+  })
+
+  it('fails clearly for malformed snapshots', () => {
+    expect(() => projectSections(live2dPreparationAuditModelDefinition, {})).toThrow(/documents\.preparation/)
+    expect(() =>
+      projectSections(live2dPreparationPlanDefinition, {
+        projectVersionId: PROJECT_VERSION_ID,
+        documents: { preparation: null }
+      })
+    ).toThrow(/documents\.preparation/)
+    expect(() => projectSections(live2dPreparationReadyArtDefinition, null)).toThrow(/documents\.preparation/)
   })
 })
 
@@ -552,11 +699,23 @@ describe('live2d preparation tools', () => {
     expect(
       readyArtGenerationResultSchema.safeParse({
         ...generation,
+        candidates: generation.candidates.slice(0, 1)
+      }).success
+    ).toBe(false)
+    expect(
+      readyArtGenerationResultSchema.safeParse({
+        ...generation,
         candidates: Array.from({ length: 5 }, (_, index) => ({
           assetId: `ast_candidate_${index}`,
           width: 512,
           height: 512
         }))
+      }).success
+    ).toBe(false)
+    expect(
+      readyArtGenerationResultSchema.safeParse({
+        ...generation,
+        providerVersion: ''
       }).success
     ).toBe(false)
     expect(
@@ -608,10 +767,13 @@ describe('live2d preparation runtime registration', () => {
       proposalSchema: LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
       payload: { schemaVersion: 'live2d-script-audit/1' }
     })
-    expect(inspect).toHaveBeenCalledWith(
-      { projectVersionId: PROJECT_VERSION_ID, subjectAssetId: 'ast_subject' },
-      { runId: scriptRun.id }
-    )
+    const inspectCall = inspect.mock.calls[0]
+    expect(inspectCall?.[0]).toEqual({
+      projectVersionId: PROJECT_VERSION_ID,
+      subjectAssetId: SUBJECT_ASSET_ID
+    })
+    expect(inspectCall?.[1]?.runId).toBe(scriptRun.id)
+    expect(inspectCall?.[1]?.signal).toBeInstanceOf(AbortSignal)
 
     const modelRuns = []
     for (const definitionId of [
@@ -643,6 +805,26 @@ describe('live2d preparation runtime registration', () => {
     })
     expect(reverseRun.definitionId).toBe('prompt.reverse')
     await bundle.harness.interrupt(reverseRun.id)
+  })
+
+  it('denies a tool when the bound document hash changes after run creation', async () => {
+    const fake = rotatingHashDocuments()
+    const inspect = vi.fn(() => scriptAuditResult())
+    const bundle = runtimeWithDomains([domainWith(fake, fakeHandles(fake.documents, { inspect }))])
+
+    const run = await bundle.harness.createRun({
+      definitionId: LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
+      definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
+      scope: { kind: 'live2dDocument', id: fake.preparation.id },
+      context: fake.context,
+      provider: null,
+      idempotencyKey: 'preparation-base-mismatch'
+    })
+    const settled = await bundle.harness.awaitTerminal(run.id)
+
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('TOOL_BASE_MISMATCH')
+    expect(inspect).not.toHaveBeenCalled()
   })
 
   it('rejects a definition identity registered twice at assembly', () => {
@@ -690,7 +872,9 @@ describe('live2d preparation runtime registration', () => {
         preparation: { ...fake.preparation, state: {} }
       }
     }
-    expect(() => preparationAuditScriptInput(missing)).toThrow(/subjectAssetId/)
+    expect(() => preparationAuditScriptInput(missing)).toThrow(
+      'live2d preparation snapshot is missing documents.preparation.state.subjectAssetId'
+    )
   })
 })
 
@@ -700,27 +884,36 @@ describe('live2d preparation tool scope', () => {
     try {
       const seed = await seedLive2DM0(ctx)
       const documents = ctx.services.live2dDocuments
-      const handles = fakeHandles(documents, {
-        inspect: () => {
-          throw new Error('inspect is not used by scope resolution')
+      const sourceArtworkAssetId = seed.primaryArtworkAssetId
+      const handles = fakeHandles(
+        documents,
+        {
+          inspect: () => {
+            throw new Error('inspect is not used by scope resolution')
+          },
+          observe: () => {
+            throw new Error('observe is not used by scope resolution')
+          },
+          generate: () => {
+            throw new Error('generate is not used by scope resolution')
+          }
         },
-        observe: () => {
-          throw new Error('observe is not used by scope resolution')
-        },
-        generate: () => {
-          throw new Error('generate is not used by scope resolution')
-        }
-      })
+        () => sourceArtworkAssetId
+      )
       const preparation = documents.get(seed.documentIds.preparation)
       const runScope = { kind: 'live2dDocument', id: preparation.id }
+      const context = { run: { id: newId('agentRun'), scope: runScope } }
 
-      for (const handle of handles) {
-        const scope = specOf(handle).scope
-        if (!scope) throw new Error(`${handle.id} must declare a scope`)
-        const binding = await scope.resolveBinding(
-          { projectVersionId: seed.live2dProjectVersionId, subjectAssetId: 'ast_subject' },
-          { run: { id: newId('agentRun'), scope: runScope } }
-        )
+      for (const handle of [handles[0]!, handles[1]!]) {
+        const input =
+          handle.id === IMAGE_INSPECT_TOOL_ID
+            ? { projectVersionId: seed.live2dProjectVersionId, subjectAssetId: sourceArtworkAssetId }
+            : {
+                projectVersionId: seed.live2dProjectVersionId,
+                subjectAssetId: sourceArtworkAssetId,
+                cropIds: ['head']
+              }
+        const binding = await scopeOf(handle).resolveBinding(input, context)
         expect(binding.rootScope).toEqual(runScope)
         expect(binding.resource).toEqual({
           kind: 'live2dDocument',
@@ -729,18 +922,29 @@ describe('live2d preparation tool scope', () => {
         })
         expect(binding.resource.baseHash).toBe(documents.get(preparation.id).contentHash)
       }
+      const generateBinding = await scopeOf(handles[2]!).resolveBinding(
+        { projectVersionId: seed.live2dProjectVersionId, planHash: 'a'.repeat(64), count: 2 },
+        context
+      )
+      expect(generateBinding.rootScope).toEqual(runScope)
+      expect(generateBinding.resource.baseHash).toBe(documents.get(preparation.id).contentHash)
 
-      const scope = specOf(handles[0]!).scope
-      if (!scope) throw new Error('inspect must declare a scope')
+      const inspectScope = scopeOf(handles[0]!)
       await expect(
-        scope.resolveBinding(
-          {},
+        inspectScope.resolveBinding(
+          { projectVersionId: seed.live2dProjectVersionId, subjectAssetId: 'ast_foreign' },
+          context
+        )
+      ).rejects.toThrow(/subjectAssetId/)
+      await expect(
+        inspectScope.resolveBinding(
+          { projectVersionId: seed.live2dProjectVersionId, subjectAssetId: sourceArtworkAssetId },
           { run: { id: 'arun_scope', scope: { kind: 'artProject', id: 'artProject_1' } } }
         )
       ).rejects.toThrow(/live2dDocument/)
       await expect(
-        scope.resolveBinding(
-          {},
+        inspectScope.resolveBinding(
+          { projectVersionId: seed.live2dProjectVersionId, subjectAssetId: sourceArtworkAssetId },
           {
             run: {
               id: 'arun_scope',
@@ -751,6 +955,95 @@ describe('live2d preparation tool scope', () => {
       ).rejects.toThrow()
     } finally {
       await ctx.close()
+    }
+  })
+
+  it('rejects model-supplied ids outside the bound preparation document', async () => {
+    const fake = fakeDocuments()
+    const handles = fakeHandles(fake.documents)
+    const context = runContextOf(fake.preparation.id)
+    const inspectScope = scopeOf(handles[0]!)
+    const observeScope = scopeOf(handles[1]!)
+    const generateScope = scopeOf(handles[2]!)
+
+    for (const subjectAssetId of [SUBJECT_ASSET_ID, LAYER_READY_ASSET_ID, SOURCE_ARTWORK_ASSET_ID]) {
+      await expect(
+        inspectScope.resolveBinding({ projectVersionId: PROJECT_VERSION_ID, subjectAssetId }, context)
+      ).resolves.toMatchObject({ resource: { baseHash: CONTENT_HASH } })
+      await expect(
+        observeScope.resolveBinding(
+          { projectVersionId: PROJECT_VERSION_ID, subjectAssetId, cropIds: ['head'] },
+          context
+        )
+      ).resolves.toMatchObject({ resource: { baseHash: CONTENT_HASH } })
+    }
+    await expect(
+      inspectScope.resolveBinding(
+        { projectVersionId: PROJECT_VERSION_ID, subjectAssetId: 'ast_foreign' },
+        context
+      )
+    ).rejects.toThrow(/subjectAssetId/)
+    await expect(
+      observeScope.resolveBinding(
+        { projectVersionId: PROJECT_VERSION_ID, subjectAssetId: 'ast_foreign', cropIds: ['head'] },
+        context
+      )
+    ).rejects.toThrow(/subjectAssetId/)
+    await expect(
+      inspectScope.resolveBinding(
+        { projectVersionId: 'l2dpv_other', subjectAssetId: SUBJECT_ASSET_ID },
+        context
+      )
+    ).rejects.toThrow(/projectVersionId/)
+    await expect(
+      generateScope.resolveBinding(
+        { projectVersionId: PROJECT_VERSION_ID, planHash: 'c'.repeat(64), count: 2 },
+        context
+      )
+    ).rejects.toThrow(/planHash/)
+    await expect(
+      generateScope.resolveBinding(
+        { projectVersionId: PROJECT_VERSION_ID, planHash: PLAN_HASH, count: 2 },
+        context
+      )
+    ).resolves.toMatchObject({ rootScope: context.run.scope })
+
+    const noPlanDocument = documentDto('l2ddoc_no_plan', 'preparation', {
+      subjectAssetId: SUBJECT_ASSET_ID
+    })
+    const noPlanDocuments = {
+      get() {
+        return noPlanDocument
+      },
+      listVersionDocuments() {
+        return [noPlanDocument]
+      }
+    } as unknown as Live2DDocumentService
+    await expect(
+      scopeOf(fakeHandles(noPlanDocuments)[2]!).resolveBinding(
+        { projectVersionId: PROJECT_VERSION_ID, planHash: 'd'.repeat(64), count: 2 },
+        runContextOf(noPlanDocument.id)
+      )
+    ).resolves.toMatchObject({ rootScope: { id: noPlanDocument.id } })
+
+    for (const kind of ['layers', 'rig'] as const) {
+      const document = documentDto(`l2ddoc_wrong_${kind}`, kind, {
+        subjectAssetId: SUBJECT_ASSET_ID
+      })
+      const wrongDocuments = {
+        get() {
+          return document
+        },
+        listVersionDocuments() {
+          return [fake.preparation, document, document]
+        }
+      } as unknown as Live2DDocumentService
+      await expect(
+        scopeOf(fakeHandles(wrongDocuments)[0]!).resolveBinding(
+          { projectVersionId: PROJECT_VERSION_ID, subjectAssetId: SUBJECT_ASSET_ID },
+          runContextOf(document.id)
+        )
+      ).rejects.toThrow(/preparation document/)
     }
   })
 })

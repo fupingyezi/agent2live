@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { newId, type Live2DDocumentKind } from '@agent2live/contracts'
+import {
+  LIVE2D_PREPARATION_AUDIT_MODEL_ID,
+  LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
+  LIVE2D_PREPARATION_PLAN_ID,
+  LIVE2D_PREPARATION_READY_ART_ID
+} from '../src/agent/definitions/live2d-preparation'
 import { createLive2DHostDomain, LIVE2D_DOCUMENT_AGENT_SCOPE } from '../src/live2d/agent-domain'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
@@ -61,10 +67,10 @@ describe('live2d agent domain', () => {
       const domain = createLive2DHostDomain({ documents })
       expect(domain.scopeKind).toBe(LIVE2D_DOCUMENT_AGENT_SCOPE)
       expect(domain.definitions.map((definition) => definition.id)).toEqual([
-        'live2d.preparation.audit.script',
-        'live2d.preparation.audit.model',
-        'live2d.preparation.plan',
-        'live2d.preparation.ready_art'
+        LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
+        LIVE2D_PREPARATION_AUDIT_MODEL_ID,
+        LIVE2D_PREPARATION_PLAN_ID,
+        LIVE2D_PREPARATION_READY_ART_ID
       ])
       expect(domain.tools).toEqual([])
 

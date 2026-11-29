@@ -344,7 +344,7 @@ export const live2dPreparationAuditModelDefinition: AgentDefinition = {
   },
   limits: {
     maxSteps: 4,
-    maxWallTimeMs: 240_000,
+    maxWallTimeMs: 600_000,
     maxToolCalls: 4,
     contextBudgetTokens: 64_000
   }
@@ -389,8 +389,9 @@ export const live2dPreparationReadyArtDefinition: AgentDefinition = {
   },
   limits: {
     maxSteps: 2,
-    maxWallTimeMs: 300_000,
-    maxToolCalls: 1
+    maxWallTimeMs: 900_000,
+    maxToolCalls: 1,
+    approvalTimeoutMs: 600_000
   }
 }
 

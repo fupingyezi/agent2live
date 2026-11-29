@@ -1,11 +1,12 @@
 import { z } from 'zod'
-import { SUITABILITY_CHECK_IDS, suitabilityCheckSchema } from '@agent2live/contracts'
+import { SUITABILITY_CHECK_IDS, suitabilityCheckSchema, type Live2DDocumentDto } from '@agent2live/contracts'
 import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
 import type { Live2DDocumentService } from '../../live2d/documents'
 
-/** 工具回调只拿到 run 标识：证据归属由 run 承载，回调实现不自行读写运行表。 */
+/** 工具回调只拿到 run 标识和取消信号：证据归属由 run 承载，回调不自行读写运行表。 */
 export interface PreparationToolContext {
   runId: string
+  signal: AbortSignal
 }
 
 /** 三个工具都只在 run 固定的 Live2D 文档上工作。 */
@@ -127,8 +128,8 @@ const candidateSchema = z
 export const readyArtGenerationResultSchema = z
   .object({
     schemaVersion: z.literal('live2d-ready-art-generation/1'),
-    candidates: z.array(candidateSchema).min(1).max(4),
-    providerVersion: z.string().max(100)
+    candidates: z.array(candidateSchema).min(2).max(4),
+    providerVersion: z.string().min(1).max(100)
   })
   .strict()
 
@@ -154,21 +155,59 @@ export interface PreparationToolHandlesInput {
   observe: ObserveCallback
   generate: GenerateCallback
   documents: Pick<Live2DDocumentService, 'get'>
+  /** 来源 ArtVersion 的 artwork 资产；它既是允许的主体资产，也是身份参考。 */
+  sourceArtworkAssetId(projectVersionId: string): string
+}
+
+function stateString(state: Record<string, unknown>, key: string): string | null {
+  const value = state[key]
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+/** 主体资产只能来自本文档当前主体、已接受的分层用立绘或该版本的来源 artwork。 */
+function subjectAssetIdsOf(
+  document: Live2DDocumentDto,
+  sourceArtworkAssetId: (projectVersionId: string) => string
+): Set<string> {
+  const allowed = new Set<string>()
+  const subjectAssetId = stateString(document.state, 'subjectAssetId')
+  if (subjectAssetId !== null) allowed.add(subjectAssetId)
+  const layerReadyArtAssetId = stateString(document.state, 'layerReadyArtAssetId')
+  if (layerReadyArtAssetId !== null) allowed.add(layerReadyArtAssetId)
+  allowed.add(sourceArtworkAssetId(document.live2dProjectVersionId))
+  return allowed
+}
+
+function requirePreparationDocument(document: Live2DDocumentDto, projectVersionId: string): void {
+  if (document.kind !== 'preparation') {
+    throw new Error(`live2d preparation tools require a preparation document, got ${document.kind}`)
+  }
+  if (projectVersionId !== document.live2dProjectVersionId) {
+    throw new Error('live2d preparation tool projectVersionId does not match the bound document')
+  }
+}
+
+interface PreparationScopeInput {
+  toolId: string
+  documents: Pick<Live2DDocumentService, 'get'>
+  sourceArtworkAssetId: (projectVersionId: string) => string
+  validate(value: unknown, document: Live2DDocumentDto): void
 }
 
 /**
- * 绑定只由宿主按 run 的 scope 与文档当前 hash 解析：工具输入里的资产引用不能改变作用域，
- * 文档被改写后基底比对会先于审批拒绝调用。
+ * 绑定只由宿主按 run 的 scope 与工具输入共同解析：模型给的版本、主体资产和计划 hash
+ * 都必须命中当前文档，文档被改写后基底比对会先于审批拒绝调用。
  */
-function preparationScope(documents: Pick<Live2DDocumentService, 'get'>): ToolScope {
+function preparationScope(input: PreparationScopeInput): ToolScope {
   return {
     kinds: [LIVE2D_PREPARATION_SCOPE_KIND],
     requiresBase: true,
-    async resolveBinding(_input, context) {
+    async resolveBinding(value, context) {
       if (context.run.scope.kind !== LIVE2D_PREPARATION_SCOPE_KIND) {
-        throw new Error('live2d preparation tools require a live2dDocument run scope')
+        throw new Error(`${input.toolId} requires a live2dDocument run scope`)
       }
-      const document = documents.get(context.run.scope.id)
+      const document = input.documents.get(context.run.scope.id)
+      input.validate(value, document)
       return {
         rootScope: context.run.scope,
         resource: {
@@ -181,6 +220,14 @@ function preparationScope(documents: Pick<Live2DDocumentService, 'get'>): ToolSc
   }
 }
 
+function parseScopeInput<T>(schema: z.ZodType<T>, value: unknown, toolId: string): T {
+  const parsed = schema.safeParse(value)
+  if (!parsed.success) {
+    throw new Error(`${toolId} input is invalid for scope binding`)
+  }
+  return parsed.data
+}
+
 function toolParameters(properties: Record<string, unknown>, required: string[]): Record<string, unknown> {
   return { type: 'object', properties, required }
 }
@@ -190,7 +237,43 @@ function toolParameters(properties: Record<string, unknown>, required: string[])
  * 领域代码只负责输入校验、作用域绑定和输出边界，不在这里接触 Provider。
  */
 export function createPreparationToolHandles(input: PreparationToolHandlesInput): readonly ToolHandle[] {
-  const scope = preparationScope(input.documents)
+  const inspectScope = preparationScope({
+    toolId: IMAGE_INSPECT_TOOL_ID,
+    documents: input.documents,
+    sourceArtworkAssetId: input.sourceArtworkAssetId,
+    validate(value, document) {
+      const parsed = parseScopeInput(preparationInspectInputSchema, value, IMAGE_INSPECT_TOOL_ID)
+      requirePreparationDocument(document, parsed.projectVersionId)
+      if (!subjectAssetIdsOf(document, input.sourceArtworkAssetId).has(parsed.subjectAssetId)) {
+        throw new Error(`${IMAGE_INSPECT_TOOL_ID} subjectAssetId is not bound to the document`)
+      }
+    }
+  })
+  const observeScope = preparationScope({
+    toolId: IMAGE_OBSERVE_TOOL_ID,
+    documents: input.documents,
+    sourceArtworkAssetId: input.sourceArtworkAssetId,
+    validate(value, document) {
+      const parsed = parseScopeInput(preparationObserveInputSchema, value, IMAGE_OBSERVE_TOOL_ID)
+      requirePreparationDocument(document, parsed.projectVersionId)
+      if (!subjectAssetIdsOf(document, input.sourceArtworkAssetId).has(parsed.subjectAssetId)) {
+        throw new Error(`${IMAGE_OBSERVE_TOOL_ID} subjectAssetId is not bound to the document`)
+      }
+    }
+  })
+  const generateScope = preparationScope({
+    toolId: IMAGE_GENERATE_TOOL_ID,
+    documents: input.documents,
+    sourceArtworkAssetId: input.sourceArtworkAssetId,
+    validate(value, document) {
+      const parsed = parseScopeInput(preparationGenerateInputSchema, value, IMAGE_GENERATE_TOOL_ID)
+      requirePreparationDocument(document, parsed.projectVersionId)
+      const planHash = stateString(document.state, 'planHash')
+      if (planHash !== null && parsed.planHash !== planHash) {
+        throw new Error(`${IMAGE_GENERATE_TOOL_ID} planHash does not match the frozen document plan`)
+      }
+    }
+  })
   const inspect = defineTool(
     {
       id: IMAGE_INSPECT_TOOL_ID,
@@ -207,12 +290,12 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
       ),
       sideEffect: 'read',
       approval: 'never',
-      scope,
+      scope: inspectScope,
       timeoutMs: READ_TIMEOUT_MS,
       maxOutputBytes: READ_MAX_OUTPUT_BYTES,
       concurrency: 'safe'
     },
-    async (value, context) => input.inspect(value, { runId: context.runId })
+    async (value, context) => input.inspect(value, { runId: context.runId, signal: context.signal })
   )
   const observe = defineTool(
     {
@@ -231,12 +314,12 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
       ),
       sideEffect: 'read',
       approval: 'never',
-      scope,
+      scope: observeScope,
       timeoutMs: READ_TIMEOUT_MS,
       maxOutputBytes: READ_MAX_OUTPUT_BYTES,
       concurrency: 'safe'
     },
-    async (value, context) => input.observe(value, { runId: context.runId })
+    async (value, context) => input.observe(value, { runId: context.runId, signal: context.signal })
   )
   const generate = defineTool(
     {
@@ -255,12 +338,12 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
       ),
       sideEffect: 'external',
       approval: 'always',
-      scope,
+      scope: generateScope,
       timeoutMs: GENERATE_TIMEOUT_MS,
       maxOutputBytes: GENERATE_MAX_OUTPUT_BYTES,
       concurrency: 'exclusive'
     },
-    async (value, context) => input.generate(value, { runId: context.runId })
+    async (value, context) => input.generate(value, { runId: context.runId, signal: context.signal })
   )
   return [inspect, observe, generate]
 }

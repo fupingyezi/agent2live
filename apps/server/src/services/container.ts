@@ -171,12 +171,25 @@ export function createServices(deps: ServiceDeps): Services {
   // 文档服务只依赖库、时钟、审计和事件，先于运行时构造，让 Live2D 领域注册只读快照解析。
   const live2dProjects = new Live2DProjectService({ db, clock, audit, events })
   const live2dDocuments = new Live2DDocumentService({ db, clock, audit, events })
+  // 工具允许的主体资产包含来源 ArtVersion 的 artwork；版本行由外键保证存在，缺失按作用域无效处理。
+  const live2dSourceArtwork = db.prepare(
+    `select av.artwork_asset_id as artworkAssetId
+     from live2d_project_versions lpv
+     join art_versions av on av.id = lpv.source_art_version_id
+     where lpv.id = ?`
+  )
+  const sourceArtworkAssetId = (projectVersionId: string): string => {
+    const row = live2dSourceArtwork.get(projectVersionId) as { artworkAssetId: string } | undefined
+    if (!row) throw new Error(`live2d project version ${projectVersionId} has no source artwork`)
+    return row.artworkAssetId
+  }
   // 确定性检查、视觉裁剪和生成实现由准备服务注入；未注入时回调显式失败，避免静默空结果。
   const preparationToolNotConfigured = (): never => {
     throw new Error('live2d preparation tool callback not configured')
   }
   const live2dPreparationTools = createPreparationToolHandles({
     documents: live2dDocuments,
+    sourceArtworkAssetId,
     inspect: preparationToolNotConfigured,
     observe: preparationToolNotConfigured,
     generate: preparationToolNotConfigured
