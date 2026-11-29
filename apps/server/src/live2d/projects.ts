@@ -4,6 +4,7 @@ import {
   LIVE2D_DOCUMENT_KINDS,
   createLive2DProjectInputSchema,
   createLive2DProjectVersionInputSchema,
+  isId,
   newId,
   type Live2DDocumentDto,
   type Live2DDocumentKind,
@@ -133,6 +134,7 @@ export class Live2DProjectService {
   constructor(private readonly deps: Live2DProjectServiceDeps) {}
 
   getProject(projectId: string): Live2DProjectDto {
+    this.requireWellFormed('live2dProject', projectId)
     const row = this.deps.db.prepare('select * from live2d_projects where id = ?').get(projectId) as
       | ProjectRow
       | undefined
@@ -141,6 +143,7 @@ export class Live2DProjectService {
   }
 
   listProjects(artProjectId: string): Live2DProjectDto[] {
+    this.requireWellFormed('artProject', artProjectId)
     const artProject = this.deps.db
       .prepare('select id, active_version_id, deleted_at from art_projects where id = ?')
       .get(artProjectId) as ArtProjectSourceRow | undefined
@@ -320,10 +323,7 @@ export class Live2DProjectService {
       const project = this.requireProjectRow(projectId, expectedRowVersion)
       const version = this.requireVersionRow(versionId)
       if (version.live2d_project_id !== projectId) {
-        throw new AppError('LIVE2D_VERSION_MISMATCH', {
-          expectedProjectVersionId: projectId,
-          actualProjectVersionId: version.live2d_project_id
-        })
+        throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dProjectVersion' })
       }
       if (project.active_version_id === versionId) return this.getProject(projectId)
       const now = this.deps.clock.now()
@@ -416,7 +416,17 @@ export class Live2DProjectService {
     })
   }
 
+  private requireWellFormed(
+    kind: 'artProject' | 'live2dProject' | 'live2dProjectVersion',
+    value: string
+  ): void {
+    if (!isId(kind, value)) {
+      throw new AppError('RESOURCE_NOT_FOUND', { resource: kind })
+    }
+  }
+
   private requireArtProjectSource(artProjectId: string): { id: string } {
+    this.requireWellFormed('artProject', artProjectId)
     const artProject = this.deps.db
       .prepare('select id, active_version_id, deleted_at from art_projects where id = ?')
       .get(artProjectId) as ArtProjectSourceRow | undefined
@@ -443,6 +453,7 @@ export class Live2DProjectService {
   }
 
   private requireProjectRow(projectId: string, expectedRowVersion?: number): ProjectRow {
+    this.requireWellFormed('live2dProject', projectId)
     const row = this.deps.db.prepare('select * from live2d_projects where id = ?').get(projectId) as
       | ProjectRow
       | undefined
@@ -457,6 +468,7 @@ export class Live2DProjectService {
   }
 
   private requireVersionRow(versionId: string): VersionRow {
+    this.requireWellFormed('live2dProjectVersion', versionId)
     const row = this.deps.db
       .prepare(
         `select ${VERSION_COLUMNS}

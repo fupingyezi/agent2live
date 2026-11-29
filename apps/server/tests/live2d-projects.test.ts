@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Live2DProjectDto, Live2DProjectVersionDto } from '@agent2live/contracts'
+import { newId, type Live2DProjectDto, type Live2DProjectVersionDto } from '@agent2live/contracts'
 import type { AppError } from '../src/errors'
 import { hashLive2DDocumentState } from '../src/live2d/state'
 import type { RequestIds } from '../src/services/request-ids'
@@ -37,6 +37,12 @@ interface ProblemJson {
   error: { code: string; details: Record<string, unknown> }
 }
 
+interface AuditRow {
+  target_type: string
+  target_id: string
+  metadata_json: string
+}
+
 function thrownError(run: () => unknown): AppError {
   try {
     run()
@@ -58,6 +64,52 @@ function projectOf(ctx: TestApp, projectId: string): Live2DProjectDto {
 
 function versionOf(ctx: TestApp, versionId: string): Live2DProjectVersionDto {
   return ctx.services.live2dProjects.getVersion(versionId)
+}
+
+function auditRowsOf(ctx: TestApp, action: string): AuditRow[] {
+  return ctx.db
+    .prepare('select target_type, target_id, metadata_json from audit_events where action = ? order by seq')
+    .all(action) as AuditRow[]
+}
+
+function auditMetadata(row: AuditRow): Record<string, unknown> {
+  return JSON.parse(row.metadata_json) as Record<string, unknown>
+}
+
+function expectEmptyDocuments(ctx: TestApp, versionId: string): void {
+  const documents = ctx.services.live2dProjects.listDocuments(versionId)
+  expect(documents.map((document) => document.kind)).toEqual(['preparation', 'layers', 'rig'])
+  for (const document of documents) {
+    expect(document.state).toEqual({})
+    expect(document.contentHash).toBe(hashLive2DDocumentState({}))
+    expect(document.rowVersion).toBe(1)
+  }
+}
+
+function expectVersionCreatedAudit(
+  ctx: TestApp,
+  input: {
+    versionId: string
+    projectId: string
+    sourceArtVersionId: string
+    parentVersionId: string | null
+    versionNumber: number
+  }
+): void {
+  const rows = auditRowsOf(ctx, 'live2d_version.created').filter((row) => row.target_id === input.versionId)
+  expect(rows).toHaveLength(1)
+  expect(rows[0]).toMatchObject({ target_type: 'live2d_project_version' })
+  expect(auditMetadata(rows[0]!)).toEqual({
+    live2dProjectId: input.projectId,
+    sourceArtVersionId: input.sourceArtVersionId,
+    parentVersionId: input.parentVersionId,
+    versionNumber: input.versionNumber,
+    documentCount: 3
+  })
+}
+
+function live2dEvents(ctx: TestApp) {
+  return ctx.eventStore.listAfter(0).filter((event) => event.type.startsWith('live2d.'))
 }
 
 describe('live2d projects', () => {
@@ -85,13 +137,7 @@ describe('live2d projects', () => {
         stage: 'preparation',
         rowVersion: 1
       })
-      const documents = ctx.services.live2dProjects.listDocuments(version.id)
-      expect(documents.map((document) => document.kind)).toEqual(['preparation', 'layers', 'rig'])
-      for (const document of documents) {
-        expect(document.state).toEqual({})
-        expect(document.contentHash).toBe(hashLive2DDocumentState({}))
-        expect(document.rowVersion).toBe(1)
-      }
+      expectEmptyDocuments(ctx, version.id)
     } finally {
       await ctx.close()
     }
@@ -105,9 +151,18 @@ describe('live2d projects', () => {
       expect(withoutArt.code).toBe('LIVE2D_SOURCE_UNAVAILABLE')
       expect(withoutArt.details).toEqual({ artProjectId: empty.id })
 
-      const missing = thrownError(() => ctx.services.live2dProjects.createProject('artp_missing', {}, IDS))
+      const absentArtProjectId = newId('artProject')
+      const missing = thrownError(() =>
+        ctx.services.live2dProjects.createProject(absentArtProjectId, {}, IDS)
+      )
       expect(missing.code).toBe('LIVE2D_SOURCE_UNAVAILABLE')
-      expect(missing.details).toEqual({ artProjectId: 'artp_missing' })
+      expect(missing.details).toEqual({ artProjectId: absentArtProjectId })
+
+      const malformed = thrownError(() =>
+        ctx.services.live2dProjects.createProject('artp_' + 'A'.repeat(70), {}, IDS)
+      )
+      expect(malformed.code).toBe('RESOURCE_NOT_FOUND')
+      expect(malformed.details).toEqual({ resource: 'artProject' })
     } finally {
       await ctx.close()
     }
@@ -176,6 +231,14 @@ describe('live2d projects', () => {
       expect(branch.versionNumber).toBe(2)
       expect(branch.parentVersionId).toBe(seed.live2dProjectVersionId)
       expect(projectOf(ctx, seed.live2dProjectId).activeVersionId).toBe(branch.id)
+      expectEmptyDocuments(ctx, branch.id)
+      expectVersionCreatedAudit(ctx, {
+        versionId: branch.id,
+        projectId: seed.live2dProjectId,
+        sourceArtVersionId: seed.primaryArtVersionIds[1],
+        parentVersionId: seed.live2dProjectVersionId,
+        versionNumber: 2
+      })
     } finally {
       await ctx.close()
     }
@@ -195,6 +258,14 @@ describe('live2d projects', () => {
       )
       const afterCreate = projectOf(ctx, seed.live2dProjectId)
       expect(afterCreate.activeVersionId).toBe(branch.id)
+      expectEmptyDocuments(ctx, branch.id)
+      expectVersionCreatedAudit(ctx, {
+        versionId: branch.id,
+        projectId: seed.live2dProjectId,
+        sourceArtVersionId: seed.primaryArtVersionIds[0],
+        parentVersionId: seed.live2dProjectVersionId,
+        versionNumber: 2
+      })
 
       const reopened = ctx.services.live2dProjects.openVersion(
         seed.live2dProjectId,
@@ -242,6 +313,19 @@ describe('live2d projects', () => {
       )
       expect(third.parentVersionId).toBe(seed.live2dProjectVersionId)
       expect(projectOf(ctx, seed.live2dProjectId).activeVersionId).toBe(third.id)
+      for (const [created, versionNumber] of [
+        [second, 2],
+        [third, 3]
+      ] as const) {
+        expectEmptyDocuments(ctx, created.id)
+        expectVersionCreatedAudit(ctx, {
+          versionId: created.id,
+          projectId: seed.live2dProjectId,
+          sourceArtVersionId: seed.primaryArtVersionIds[0],
+          parentVersionId: seed.live2dProjectVersionId,
+          versionNumber
+        })
+      }
       const history = ctx.services.live2dProjects.listVersions(seed.live2dProjectId)
       expect(history.map((version) => version.versionNumber)).toEqual([3, 2, 1])
       expect(history.map((version) => version.id)).toEqual([third.id, second.id, seed.live2dProjectVersionId])
@@ -273,14 +357,12 @@ describe('live2d projects', () => {
           IDS
         )
       )
-      expect(mismatch.code).toBe('LIVE2D_VERSION_MISMATCH')
-      expect(mismatch.details).toEqual({
-        expectedProjectVersionId: seed.live2dProjectId,
-        actualProjectVersionId: other.id
-      })
+      expect(mismatch.code).toBe('RESOURCE_NOT_FOUND')
+      expect(mismatch.details).toEqual({ resource: 'live2dProjectVersion' })
 
       const unknown = thrownError(() => versionOf(ctx, 'l2dpv_missing'))
       expect(unknown.code).toBe('RESOURCE_NOT_FOUND')
+      expect(unknown.details).toEqual({ resource: 'live2dProjectVersion' })
     } finally {
       await ctx.close()
     }
@@ -308,6 +390,14 @@ describe('live2d projects', () => {
         initial.rowVersion,
         IDS
       )
+      expectEmptyDocuments(ctx, branch.id)
+      expectVersionCreatedAudit(ctx, {
+        versionId: branch.id,
+        projectId: seed.live2dProjectId,
+        sourceArtVersionId: seed.primaryArtVersionIds[0],
+        parentVersionId: seed.live2dProjectVersionId,
+        versionNumber: 2
+      })
       const advanced = ctx.services.live2dProjects.setStage(branch.id, 'layers', branch.rowVersion, IDS)
       const advancedAgain = ctx.services.live2dProjects.setStage(advanced.id, 'psd', advanced.rowVersion, IDS)
       const corrected = ctx.services.live2dProjects.setStage(
@@ -327,6 +417,138 @@ describe('live2d projects', () => {
         ctx.services.live2dProjects.setStage(corrected.id, 'layers', corrected.rowVersion + 1, IDS)
       )
       expect(stale.code).toBe('ROW_VERSION_CONFLICT')
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('keeps revisions and events unchanged for no-op open and stage writes', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const project = ctx.services.live2dProjects.createProject(
+        seed.primaryProjectId,
+        { title: '无操作项目' },
+        IDS
+      )
+      const version = versionOf(ctx, project.activeVersionId!)
+      const baselineEvents = live2dEvents(ctx)
+
+      const opened = ctx.services.live2dProjects.openVersion(
+        project.id,
+        project.activeVersionId!,
+        project.rowVersion,
+        IDS
+      )
+      expect(opened.rowVersion).toBe(project.rowVersion)
+      expect(opened.activeVersionId).toBe(project.activeVersionId)
+
+      const staged = ctx.services.live2dProjects.setStage(version.id, version.stage, version.rowVersion, IDS)
+      expect(staged.rowVersion).toBe(version.rowVersion)
+      expect(staged.stage).toBe(version.stage)
+
+      expect(projectOf(ctx, project.id)).toEqual(project)
+      expect(versionOf(ctx, version.id)).toEqual(version)
+      expect(live2dEvents(ctx)).toEqual(baselineEvents)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('records ID-and-count audit metadata for every write command', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const project = ctx.services.live2dProjects.createProject(
+        seed.primaryProjectId,
+        { title: '审计项目' },
+        IDS
+      )
+      const version = ctx.services.live2dProjects.createVersion(
+        project.id,
+        { sourceArtVersionId: seed.primaryArtVersionIds[0], allowDuplicateSource: false },
+        project.rowVersion,
+        IDS
+      )
+      ctx.services.live2dProjects.openVersion(
+        project.id,
+        project.activeVersionId!,
+        projectOf(ctx, project.id).rowVersion,
+        IDS
+      )
+      ctx.services.live2dProjects.setStage(version.id, 'layers', version.rowVersion, IDS)
+
+      const projectRows = auditRowsOf(ctx, 'live2d_project.created')
+      expect(projectRows).toHaveLength(1)
+      expect(projectRows[0]).toMatchObject({
+        target_type: 'live2d_project',
+        target_id: project.id
+      })
+      expect(Object.keys(auditMetadata(projectRows[0]!)).sort()).toEqual([
+        'artProjectId',
+        'documentCount',
+        'sourceArtVersionId',
+        'versionId'
+      ])
+      expect(auditMetadata(projectRows[0]!)).toMatchObject({
+        artProjectId: seed.primaryProjectId,
+        versionId: project.activeVersionId,
+        sourceArtVersionId: seed.primaryArtVersionIds[1],
+        documentCount: 3
+      })
+
+      const versionRows = auditRowsOf(ctx, 'live2d_version.created')
+      expect(versionRows).toHaveLength(1)
+      expect(versionRows[0]).toMatchObject({
+        target_type: 'live2d_project_version',
+        target_id: version.id
+      })
+      expect(Object.keys(auditMetadata(versionRows[0]!)).sort()).toEqual([
+        'documentCount',
+        'live2dProjectId',
+        'parentVersionId',
+        'sourceArtVersionId',
+        'versionNumber'
+      ])
+      expect(auditMetadata(versionRows[0]!)).toMatchObject({
+        live2dProjectId: project.id,
+        sourceArtVersionId: seed.primaryArtVersionIds[0],
+        parentVersionId: project.activeVersionId,
+        versionNumber: 2,
+        documentCount: 3
+      })
+
+      const openedRows = auditRowsOf(ctx, 'live2d_version.opened')
+      expect(openedRows).toHaveLength(1)
+      expect(openedRows[0]).toMatchObject({
+        target_type: 'live2d_project',
+        target_id: project.id
+      })
+      expect(Object.keys(auditMetadata(openedRows[0]!)).sort()).toEqual(['previousVersionId', 'versionId'])
+      expect(auditMetadata(openedRows[0]!)).toEqual({
+        versionId: project.activeVersionId,
+        previousVersionId: version.id
+      })
+
+      const stageRows = auditRowsOf(ctx, 'live2d_stage.changed')
+      expect(stageRows).toHaveLength(1)
+      expect(stageRows[0]).toMatchObject({
+        target_type: 'live2d_project_version',
+        target_id: version.id
+      })
+      expect(Object.keys(auditMetadata(stageRows[0]!)).sort()).toEqual([
+        'fromStage',
+        'live2dProjectId',
+        'toStage'
+      ])
+      expect(auditMetadata(stageRows[0]!)).toEqual({
+        live2dProjectId: project.id,
+        fromStage: 'preparation',
+        toStage: 'layers'
+      })
+
+      for (const row of [...projectRows, ...versionRows, ...openedRows, ...stageRows]) {
+        expect(row.metadata_json).not.toContain('"state"')
+        expect(row.metadata_json).not.toContain('documentIds')
+      }
     } finally {
       await ctx.close()
     }
@@ -467,6 +689,26 @@ describe('live2d project routes', () => {
     }
   })
 
+  it('returns a controlled not-found for a malformed art-project path id', async () => {
+    const ctx = await createTestApp()
+    try {
+      const oversized = 'artp_' + 'A'.repeat(70)
+      const response = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/v1/art-projects/${oversized}/live2d-projects`,
+        headers: { ...ctx.auth, 'idempotency-key': 'live2d-malformed-path' },
+        payload: {}
+      })
+      expect(response.statusCode).toBe(404)
+      expect(response.json<ProblemJson>().error).toMatchObject({
+        code: 'RESOURCE_NOT_FOUND',
+        details: { resource: 'artProject' }
+      })
+    } finally {
+      await ctx.close()
+    }
+  })
+
   it('creates versions, opens history and advances stages over HTTP', async () => {
     const { ctx, seed } = await fixture()
     try {
@@ -509,6 +751,23 @@ describe('live2d project routes', () => {
       })
       expect(created.headers.location).toBe(`/api/v1/live2d-project-versions/${version.id}`)
       expect(created.headers.etag).toBe('"3"')
+      expectEmptyDocuments(ctx, version.id)
+      expectVersionCreatedAudit(ctx, {
+        versionId: version.id,
+        projectId: seed.live2dProjectId,
+        sourceArtVersionId: seed.primaryArtVersionIds[0],
+        parentVersionId: seed.live2dProjectVersionId,
+        versionNumber: 2
+      })
+      const createdDocuments = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/live2d-project-versions/${version.id}/documents`,
+        headers: ctx.auth
+      })
+      expect(createdDocuments.statusCode).toBe(200)
+      expect(
+        createdDocuments.json<{ items: HttpDocument[] }>().items.map((document) => document.kind)
+      ).toEqual(['preparation', 'layers', 'rig'])
 
       const replay = await ctx.app.inject({
         method: 'POST',
