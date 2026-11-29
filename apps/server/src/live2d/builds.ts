@@ -181,7 +181,7 @@ function requiredProbeNames(capabilities: unknown, probes: Record<string, unknow
   return [...required]
 }
 
-function buildValidationSummary(validation: ModelValidation): Record<string, unknown> {
+export function buildValidationSummary(validation: ModelValidation): Record<string, unknown> {
   return {
     schemaVersion: BUILD_VALIDATION_SCHEMA,
     entry: validation.entry,
@@ -838,6 +838,10 @@ export class Live2DBuildService {
   }
 
   private computeCurrentInputHash(projectVersionId: string, row: BuildRow): string {
+    if (row.source_kind === 'external_import') {
+      // 外部导入不跟随文档编辑；冻结清单本身就是唯一输入，重新规范化可复核快照未被篡改。
+      return hashCanonical(parseJsonObject(row.input_manifest_json, 'build input manifest is not an object'))
+    }
     const version = this.requireVersionSource(projectVersionId)
     const documents = this.requireVersionDocuments(projectVersionId)
     return hashCanonical({

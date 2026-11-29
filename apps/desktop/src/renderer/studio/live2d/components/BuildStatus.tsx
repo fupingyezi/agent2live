@@ -10,7 +10,7 @@ import {
 } from '@agent2live/design-system'
 import { useJob } from '@studio/hooks'
 import type { ModelBuildDto } from '../api/types'
-import { buildProgressState } from '../RigPage/rig-view'
+import { buildProgressState, buildSourceLabel } from '../RigPage/rig-view'
 import styles from './rig-components.module.scss'
 
 export interface BuildStatusProps {
@@ -41,6 +41,7 @@ export const BuildStatus: React.FC<BuildStatusProps> = ({
   const job = jobQuery.data ?? null
   const running = progress.phase === 'queued' || progress.phase === 'running'
   const mocVersion = mocVersionOf(selectedBuild)
+  const imported = selectedBuild?.sourceKind === 'external_import'
 
   return (
     <section className={styles.card} aria-label="模型构建" data-testid="build-status">
@@ -74,7 +75,9 @@ export const BuildStatus: React.FC<BuildStatusProps> = ({
 
       {progress.awaitingStageValidation ? (
         <InlineNotice tone="warning">
-          Binder 成功只代表产物通过静态校验，仍需在下方完成体验验收后才能确认交付。
+          {imported
+            ? '导入模型包只通过静态校验，仍需在下方完成体验验收后才能确认交付。'
+            : 'Binder 成功只代表产物通过静态校验，仍需在下方完成体验验收后才能确认交付。'}
         </InlineNotice>
       ) : null}
 
@@ -131,6 +134,10 @@ export const BuildStatus: React.FC<BuildStatusProps> = ({
           <div>
             <dt>输入 hash</dt>
             <dd>{selectedBuild?.inputHash ?? '—'}</dd>
+          </div>
+          <div>
+            <dt>构建来源</dt>
+            <dd>{selectedBuild === null ? '—' : buildSourceLabel(selectedBuild)}</dd>
           </div>
           <div>
             <dt>Binder 版本</dt>

@@ -20276,6 +20276,187 @@
         }
       }
     },
+    "/api/v1/live2d-project-versions/{id}/model-imports": {
+      "post": {
+        "operationId": "live2d.modelImports.create",
+        "tags": [
+          "Live2D"
+        ],
+        "summary": "导入外部 Live2D 模型包",
+        "description": "归档在请求内按固定上限解压到按构建隔离的目录并做静态文件族校验，不执行归档内容；成功后创建一行 external_import 构建与唯一产物，状态停在 validation_pending。同一幂等键与同一归档重放返回 200 与既有构建，不同归档复用同一键返回冲突。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^l2dpv_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "ModelImportStartResult response",
+            "headers": {
+              "location": {
+                "description": "Created resource location",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelImportStartResult"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "ModelImportStartResult response",
+            "headers": {
+              "location": {
+                "description": "Created resource location",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelImportStartResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/model-builds/{id}": {
       "get": {
         "operationId": "live2d.builds.get",
@@ -22958,6 +23139,26 @@
         ],
         "additionalProperties": false
       },
+      "ModelImportStartResult": {
+        "type": "object",
+        "properties": {
+          "buildId": {
+            "type": "string"
+          },
+          "artifactId": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "buildId",
+          "artifactId",
+          "jobId"
+        ],
+        "additionalProperties": false
+      },
       "ModelPreviewResponse": {
         "type": "object",
         "properties": {
@@ -24784,6 +24985,7 @@
           "ModelBuildDto",
           "ModelBuildListResponse",
           "ModelBuildStartResult",
+          "ModelImportStartResult",
           "ModelPreviewResponse",
           "Live2DEditOperationDto",
           "Live2DEditOperationListResponse",

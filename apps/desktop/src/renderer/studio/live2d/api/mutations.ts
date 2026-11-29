@@ -26,6 +26,7 @@ import type {
   Live2DProjectVersionDto,
   Live2DStage,
   ModelBuildDto,
+  ModelImportStartResult,
   StartLayerPsdImportResult,
   StartModelBuildResult,
   StartSeeThroughRunResult
@@ -270,6 +271,20 @@ export function startModelBuild(
   return live2dApi.request<StartModelBuildResult>(
     `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/builds`,
     { method: 'POST', body: input, idempotencyKey }
+  )
+}
+
+/** 外部模型包不需要 PSD 与 Binder；服务端同步解压、校验并创建待验收构建。 */
+export function importModelPackage(
+  versionId: string,
+  file: File,
+  idempotencyKey = newIdempotencyKey()
+): Promise<ModelImportStartResult> {
+  const form = new FormData()
+  form.set('file', file)
+  return live2dApi.request<ModelImportStartResult>(
+    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/model-imports`,
+    { method: 'POST', body: form, idempotencyKey }
   )
 }
 

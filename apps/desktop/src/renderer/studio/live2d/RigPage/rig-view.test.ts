@@ -6,9 +6,11 @@ import {
   boundRigState,
   buildCanvasTransform,
   buildProgressState,
+  buildSourceLabel,
   buildStartBlockReason,
   defaultBuildId,
   handoffGate,
+  isPreviewableBuild,
   readRigDocumentState,
   rigCandidateAcceptBlockReason,
   rigCandidateSummary,
@@ -551,6 +553,49 @@ describe('defaultBuildId', () => {
   it('falls back to the newest record and handles emptiness', () => {
     expect(defaultBuildId([])).toBeNull()
     expect(defaultBuildId([build({ id: 'bld_failed', status: 'failed' })])).toBe('bld_failed')
+  })
+})
+
+describe('external import builds', () => {
+  const identity = { buildId: 'bld_1', inputHash: BUILD_INPUT_HASH }
+
+  function importedBuild(overrides: Partial<ModelBuildDto> = {}): ModelBuildDto {
+    return build({
+      sourceKind: 'external_import',
+      bindingReadyPsdAssetId: null,
+      binderVersion: 'external-import',
+      ...overrides
+    })
+  }
+
+  it('labels the build source without equating static validation with Binder success', () => {
+    expect(buildSourceLabel(build())).toBe('PSD2Live Binder')
+    expect(buildSourceLabel(importedBuild())).toBe('外部模型包')
+
+    const progress = buildProgressState(importedBuild())
+    expect(progress).toMatchObject({
+      phase: 'validation_pending',
+      awaitingStageValidation: true,
+      isBinderSuccess: false
+    })
+    expect(progress.detail).toContain('导入模型')
+    expect(progress.detail).toContain('体验验收')
+  })
+
+  it('routes the imported build into preview and the shared handoff gate', () => {
+    const imported = importedBuild()
+    expect(isPreviewableBuild(imported)).toBe(true)
+    expect(defaultBuildId([build({ id: 'bld_failed', status: 'failed' }), imported])).toBe(imported.id)
+
+    const beforeValidation = handoffGate(imported, identity, ['idle', 'motion', 'expression'])
+    expect(beforeValidation.ready).toBe(false)
+    expect(beforeValidation.reason).toContain('体验验收')
+
+    const validated = importedBuild({ stageValidation: stageEvidence(), rowVersion: 6 })
+    expect(handoffGate(validated, identity, ['idle', 'motion', 'expression'])).toEqual({
+      ready: true,
+      reason: null
+    })
   })
 })
 

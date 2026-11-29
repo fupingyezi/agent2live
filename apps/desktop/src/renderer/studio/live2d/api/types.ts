@@ -46,6 +46,13 @@ export interface StartModelBuildResult {
   jobId: string
 }
 
+/** 外部模型包导入同步完成解压与静态校验；返回构建、唯一产物与审计任务。 */
+export interface ModelImportStartResult {
+  buildId: string
+  artifactId: string
+  jobId: string
+}
+
 /** PSD 导入只登记内容寻址资产并创建共享运行；候选由运行收尾后进入候选列表。 */
 export interface StartLayerPsdImportResult {
   agentRunId: string

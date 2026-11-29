@@ -102,6 +102,7 @@ import {
 } from '../live2d/rig/binder-job'
 import { createPsd2LiveBinder, type BinderAdapter } from '../live2d/rig/binder'
 import { ModelBundleStore } from '../live2d/rig/model-bundle-store'
+import { ExternalModelImportService } from '../live2d/rig/model-import'
 import { ModelPreviewService } from '../live2d/rig/preview-service'
 import { Psd2LiveWorkerManager } from '../live2d/rig/worker-manager'
 import { withEvents } from './events-buffer'
@@ -170,6 +171,7 @@ export interface Services {
   jobs: JobEngine
   live2dBuildJobs: Live2DBuildJobService
   live2dBuilds: Live2DBuildService
+  live2dModelImports: ExternalModelImportService
   live2dModelPreviews: ModelPreviewService
   live2dDocuments: Live2DDocumentService
   live2dEditRuns: Live2DEditRunService
@@ -679,6 +681,15 @@ export function createServices(deps: ServiceDeps): Services {
     validatePsdAsset: validateLive2DPsdAsset,
     bundles: modelBundles
   })
+  const live2dModelImports = new ExternalModelImportService({
+    db,
+    clock,
+    audit,
+    events,
+    idempotency,
+    bundles: modelBundles,
+    importRoot: join(deps.dataDir, 'live2d-imports')
+  })
   const live2dModelPreviews = new ModelPreviewService({ db, dataDir: deps.dataDir })
   const inProcessBinder = deps.binder ?? createPsd2LiveBinder({ workers: psd2LiveWorkers })
   const backups = new BackupService({
@@ -752,6 +763,7 @@ export function createServices(deps: ServiceDeps): Services {
     jobs,
     live2dBuildJobs,
     live2dBuilds,
+    live2dModelImports,
     live2dModelPreviews,
     live2dDocuments,
     live2dEditRuns,

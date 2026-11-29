@@ -30,6 +30,7 @@ const mutationApi = vi.hoisted(() => ({
   acceptEditRun: vi.fn(),
   rejectEditRun: vi.fn(),
   startModelBuild: vi.fn(),
+  importModelPackage: vi.fn(),
   recordModelStageValidation: vi.fn(),
   requestModelHandoffReady: vi.fn()
 }))
@@ -175,6 +176,34 @@ function build(overrides: Partial<ModelBuildDto> = {}): ModelBuildDto {
   }
 }
 
+function importedBuild(overrides: Partial<ModelBuildDto> = {}): ModelBuildDto {
+  return build({
+    id: 'bld_imported',
+    sourceKind: 'external_import',
+    bindingReadyPsdAssetId: null,
+    binderVersion: 'external-import',
+    rowVersion: 5,
+    ...overrides
+  })
+}
+
+function stagedEvidence(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 'live2d-stage-validation/1',
+    modelLoaded: true,
+    idlePassed: true,
+    probes: {
+      idle: { passed: true, required: true },
+      blink: { passed: true, required: true },
+      speaking: { passed: true, required: true },
+      expression: { passed: true, required: true },
+      motion: { passed: true, required: true }
+    },
+    recordedAt: 1_000,
+    ...overrides
+  }
+}
+
 function probe(overrides: Partial<Live2DProbe> = {}): Live2DProbe {
   return {
     parameterIds: ['ParamAngleX', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamMouthOpenY', 'ParamBreath'],
@@ -257,6 +286,7 @@ beforeEach(() => {
     .mockImplementation(async () => documents.find((document) => document.kind === 'rig'))
   mutationApi.rejectEditRun.mockReset().mockResolvedValue(candidate())
   mutationApi.startModelBuild.mockReset().mockResolvedValue({ buildId: 'bld_new', jobId: 'job_new' })
+  mutationApi.importModelPackage.mockReset()
   mutationApi.recordModelStageValidation.mockReset()
   mutationApi.requestModelHandoffReady.mockReset()
 })
@@ -439,6 +469,79 @@ describe('RigPage', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '提交体验验收' })).toBeDisabled()
+    })
+  })
+
+  it('rejects non-zip files before uploading a model package', async () => {
+    // accept 过滤会阻止 userEvent 选择非 zip；关闭过滤才能覆盖组件内的扩展名校验。
+    const user = userEvent.setup({ applyAccept: false })
+    renderPage()
+    await waitForPage()
+
+    await user.upload(screen.getByLabelText('选择模型包'), new File(['psd'], 'model.psd'))
+
+    expect(await screen.findByText('仅支持 .zip 模型包。')).toBeInTheDocument()
+    expect(mutationApi.importModelPackage).not.toHaveBeenCalled()
+  })
+
+  it('imports a model package and drives the imported build through preview and validation', async () => {
+    const user = userEvent.setup()
+    builds = []
+    const staged = importedBuild({ rowVersion: 6, stageValidation: stagedEvidence() })
+    mutationApi.importModelPackage.mockImplementation(async () => {
+      builds = [importedBuild()]
+      return { buildId: 'bld_imported', artifactId: 'mdl_imported', jobId: 'job_imported' }
+    })
+    mutationApi.recordModelStageValidation.mockImplementation(async () => {
+      builds = [staged]
+      return staged
+    })
+    mutationApi.requestModelHandoffReady.mockResolvedValue(version('handoff_ready'))
+    renderPage()
+    await waitForPage()
+
+    const file = new File([new Uint8Array([1, 2, 3])], 'Haru.zip', { type: 'application/zip' })
+    await user.upload(screen.getByLabelText('选择模型包'), file)
+    await user.click(screen.getByRole('button', { name: '导入模型包' }))
+
+    await waitFor(() => {
+      expect(mutationApi.importModelPackage).toHaveBeenCalledTimes(1)
+    })
+    expect(mutationApi.importModelPackage).toHaveBeenCalledWith(VERSION_ID, expect.any(File))
+    expect(await screen.findByText(/模型包已导入/)).toBeInTheDocument()
+
+    await waitFor(() => {
+      expect(queryApi.getModelPreview).toHaveBeenCalledWith('bld_imported', expect.anything())
+    })
+    await waitFor(() => {
+      expect(runtimeApi.loadLive2DModel).toHaveBeenCalledWith(
+        expect.any(HTMLCanvasElement),
+        'agent2live-model://models/bld_imported/Haru.model3.json'
+      )
+    })
+    expect(screen.getByTestId('rig-page')).toHaveAttribute('data-build-id', 'bld_imported')
+    expect(screen.getByText('外部模型包')).toBeInTheDocument()
+
+    const submit = screen.getByRole('button', { name: '提交体验验收' })
+    await waitFor(() => {
+      expect(submit).toBeEnabled()
+    })
+    await user.click(submit)
+    await waitFor(() => {
+      expect(mutationApi.recordModelStageValidation).toHaveBeenCalledWith(
+        'bld_imported',
+        expect.objectContaining({ modelLoaded: true, idlePassed: true }),
+        5
+      )
+    })
+
+    const handoff = screen.getByRole('button', { name: '交付给桌宠' })
+    await waitFor(() => {
+      expect(handoff).toBeEnabled()
+    })
+    await user.click(handoff)
+    await waitFor(() => {
+      expect(mutationApi.requestModelHandoffReady).toHaveBeenCalledWith(VERSION_ID, 'bld_imported', 6)
     })
   })
 })

@@ -361,6 +361,12 @@ export interface ModelBuildStartResult {
   jobId: string
 }
 
+export interface ModelImportStartResult {
+  buildId: string
+  artifactId: string
+  jobId: string
+}
+
 export interface ModelPreviewResponse {
   modelUrl: string
   entry: string
@@ -818,6 +824,7 @@ export const responseTypeNames = [
   'ModelBuildDto',
   'ModelBuildListResponse',
   'ModelBuildStartResult',
+  'ModelImportStartResult',
   'ModelPreviewResponse',
   'Live2DEditOperationDto',
   'Live2DEditOperationListResponse',

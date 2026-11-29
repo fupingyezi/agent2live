@@ -240,6 +240,7 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
     registerLive2DRigRoutes(scope, {
       live2dBuildJobs: services.live2dBuildJobs,
       live2dBuilds: services.live2dBuilds,
+      live2dModelImports: services.live2dModelImports,
       live2dModelPreviews: services.live2dModelPreviews,
       live2dRigAgent: services.live2dRigAgent
     })

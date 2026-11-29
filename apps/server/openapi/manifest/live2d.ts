@@ -454,6 +454,24 @@ export const live2dOperations: OperationSpec[] = [
   },
   {
     group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-project-versions/:id/model-imports',
+    operationId: 'live2d.modelImports.create',
+    tag: 'Live2D',
+    summary: '导入外部 Live2D 模型包',
+    description:
+      '归档在请求内按固定上限解压到按构建隔离的目录并做静态文件族校验，不执行归档内容；成功后创建一行 external_import 构建与唯一产物，状态停在 validation_pending。同一幂等键与同一归档重放返回 200 与既有构建，不同归档复用同一键返回冲突。',
+    params: params({ id: id('l2dpv') }),
+    request: { kind: 'multipart', metadata: z.object({}), files: 'single' },
+    headers: ['idempotency-key'],
+    responseHeaders: ['location'],
+    responses: {
+      200: json('ModelImportStartResult'),
+      201: json('ModelImportStartResult')
+    }
+  },
+  {
+    group: 'live2d',
     method: 'GET',
     path: '/api/v1/live2d-project-versions/:id/builds',
     operationId: 'live2d.builds.list',

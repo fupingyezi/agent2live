@@ -13,13 +13,14 @@ import { applyRigOperations, type RigOperation } from '@agent2live/contracts'
 import { newIdempotencyKey } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
 import { BuildStatus } from '../components/BuildStatus'
+import { ExternalModelImport } from '../components/ExternalModelImport'
 import { HandoffReadyPanel } from '../components/HandoffReadyPanel'
 import { RigAssistant } from '../components/RigAssistant'
 import { RigCanvas } from '../components/RigCanvas'
 import { live2dKeys } from '../api/keys'
 import { patchLive2DDocument, startModelBuild } from '../api/mutations'
 import { getModelPreview, listLive2DDocuments, listModelBuilds } from '../api/queries'
-import type { ModelBuildDto } from '../api/types'
+import type { ModelBuildDto, ModelImportStartResult } from '../api/types'
 import { live2dHref } from '../view-state'
 import {
   boundRigState,
@@ -170,6 +171,16 @@ export const RigPage: React.FC<RigPageProps> = ({
     })
   }
 
+  // 导入完成后直接选中新构建；版本文档不变，预览与验收仍由构建列表驱动。
+  const handleImported = React.useCallback(
+    async (result: ModelImportStartResult): Promise<void> => {
+      setSelectedBuildId(result.buildId)
+      setPageError(null)
+      await queryClient.invalidateQueries({ queryKey: live2dKeys.builds(versionId) })
+    },
+    [queryClient, versionId]
+  )
+
   const startBuild = (): void => {
     if (layerState === null) return
     const blockReason = buildStartBlockReason({
@@ -278,6 +289,8 @@ export const RigPage: React.FC<RigPageProps> = ({
             onSelect={setSelectedBuildId}
             onStart={startBuild}
           />
+
+          <ExternalModelImport versionId={versionId} disabled={busy !== null} onImported={handleImported} />
         </div>
       }
       inspector={

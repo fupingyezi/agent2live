@@ -418,6 +418,7 @@ function buildEvidence(build: ModelBuildDto | null): RigBuildEvidence {
  */
 export function buildProgressState(build: ModelBuildDto | null): RigBuildProgress {
   const evidence = buildEvidence(build)
+  const imported = build?.sourceKind === 'external_import'
   const base = {
     awaitingStageValidation: false,
     isBinderSuccess: false,
@@ -458,9 +459,11 @@ export function buildProgressState(build: ModelBuildDto | null): RigBuildProgres
         phase: 'validation_pending',
         label: '模型已生成，等待体验验收',
         tone: 'warning',
-        detail: 'Binder 成功只代表产物通过静态校验，不等于可以交付。',
+        detail: imported
+          ? '导入模型已通过静态校验，完成体验验收后才能确认交付。'
+          : 'Binder 成功只代表产物通过静态校验，不等于可以交付。',
         awaitingStageValidation: true,
-        isBinderSuccess: evidence.schemaVersion === BUILD_VALIDATION_SCHEMA
+        isBinderSuccess: !imported && evidence.schemaVersion === BUILD_VALIDATION_SCHEMA
       }
     case 'handoff_ready':
       return {
@@ -531,6 +534,11 @@ export function buildStartBlockReason(input: RigBuildStartInput): string | null 
 
 export function isPreviewableBuild(build: ModelBuildDto | null): build is ModelBuildDto {
   return build !== null && PREVIEWABLE_STATUSES.has(build.status)
+}
+
+/** 外部导入与 Binder 构建共用状态机，界面只按来源区分产物说明。 */
+export function buildSourceLabel(build: ModelBuildDto): string {
+  return build.sourceKind === 'external_import' ? '外部模型包' : 'PSD2Live Binder'
 }
 
 /** 默认展示仍待验收的构建；没有待验收记录时退回最新构建或已标记交付的构建。 */
