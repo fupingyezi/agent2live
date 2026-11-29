@@ -1,0 +1,79 @@
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+  min-width: 0;
+}
+
+.viewport {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: clamp(320px, 52vh, 680px);
+  overflow: hidden;
+  background-color: var(--a2l-color-surface);
+  background-image: repeating-conic-gradient(
+    var(--a2l-color-surface-subtle) 0% 25%,
+    var(--a2l-color-surface) 0% 50%
+  );
+  background-size: var(--a2l-space-4) var(--a2l-space-4);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-md);
+}
+
+.image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.placeholder {
+  max-width: 80%;
+  margin: 0;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-body-sm-size);
+  line-height: var(--a2l-text-body-sm-line);
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.overlay {
+  position: absolute;
+  min-width: var(--a2l-space-2);
+  min-height: var(--a2l-space-2);
+  background: color-mix(in srgb, var(--a2l-color-accent-soft) 45%, transparent);
+  border: var(--a2l-border-width) solid var(--a2l-color-accent);
+  border-radius: var(--a2l-radius-xs);
+  pointer-events: none;
+}
+
+.overlay[data-status='blocker'] {
+  background: color-mix(in srgb, var(--a2l-color-danger-border) 55%, transparent);
+  border-color: var(--a2l-color-danger);
+}
+
+.overlay[data-status='warning'],
+.overlay[data-status='needs_user'] {
+  background: color-mix(in srgb, var(--a2l-color-warning-bg) 45%, transparent);
+  border-color: var(--a2l-color-warning);
+}
+
+.overlay[data-status='not_applicable'] {
+  background: transparent;
+  border-color: var(--a2l-color-border);
+}
+
+.overlayLabel {
+  display: inline-block;
+  max-width: 100%;
+  padding: var(--a2l-space-1) var(--a2l-space-2);
+  overflow-wrap: anywhere;
+  background: var(--a2l-color-surface);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-xs);
+  color: var(--a2l-color-text);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+}

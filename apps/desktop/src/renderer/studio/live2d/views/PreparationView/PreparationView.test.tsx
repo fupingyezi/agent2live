@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import {
   SUITABILITY_CHECK_IDS,
   type SuitabilityCheck,
@@ -62,9 +63,15 @@ vi.mock('@studio/api', async (importOriginal) => ({
 }))
 
 vi.mock('@studio/hooks', () => ({
-  useAssetUrl: () => ({ url: null, mediaType: null, isLoading: false, error: null })
+  useAssetUrl: () => ({
+    url: 'blob:subject',
+    mediaType: 'image/png',
+    isLoading: false,
+    error: null
+  })
 }))
 
+import preparationStyles from '../../components/preparation/preparation-components.module.scss'
 import { PreparationView } from './PreparationView'
 
 afterEach(() => {
@@ -202,12 +209,14 @@ function makeDocument(): Live2DDocumentDto {
 
 function reportWith(
   statuses: Partial<Record<SuitabilityCheckId, SuitabilityCheckStatus>>,
-  messages: Partial<Record<SuitabilityCheckId, string>> = {}
+  messages: Partial<Record<SuitabilityCheckId, string>> = {},
+  evidence: Partial<Record<SuitabilityCheckId, Record<string, unknown>>> = {}
 ) {
   const checks: SuitabilityCheck[] = SUITABILITY_CHECK_IDS.map((id) => ({
     id,
     status: statuses[id] ?? 'pass',
-    message: messages[id] ?? `检查 ${id}`
+    message: messages[id] ?? `检查 ${id}`,
+    ...(evidence[id] === undefined ? {} : { evidence: evidence[id] })
   }))
   const overall = checks.some((check) => check.status === 'blocker')
     ? 'blocker'
@@ -327,7 +336,18 @@ function renderPage(props: Partial<React.ComponentProps<typeof PreparationView>>
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <PreparationView versionId="l2dv_1" {...props} />
+      <MemoryRouter initialEntries={['/characters/char_1/live2d/prepare']}>
+        <Routes>
+          <Route
+            path="/characters/:characterId/live2d/*"
+            element={<PreparationView versionId="l2dv_1" {...props} />}
+          />
+          <Route
+            path="/characters/:characterId/art"
+            element={<div data-testid="art-workbench-probe">art workbench</div>}
+          />
+        </Routes>
+      </MemoryRouter>
     </QueryClientProvider>
   )
 }
@@ -342,16 +362,26 @@ describe('PreparationView', () => {
     audits = [
       makeAudit({
         overall: 'blocker',
-        report: reportWith({ 'props.risk': 'blocker' }, { 'props.risk': '存在无法拆分的复杂道具' })
+        report: reportWith(
+          { 'props.risk': 'blocker' },
+          { 'props.risk': '存在无法拆分的复杂道具' },
+          { 'props.risk': { bbox: { x: 12, y: 18, width: 24, height: 30 } } }
+        )
       })
     ]
     renderPage()
     await waitForPage()
 
-    expect(screen.getByText('存在无法拆分的复杂道具')).toBeInTheDocument()
+    expect((await screen.findAllByText('存在无法拆分的复杂道具')).length).toBeGreaterThan(0)
     expect(screen.getAllByText('阻塞').length).toBeGreaterThan(0)
+    expect(screen.getByTestId('detection-overlay-props.risk')).toHaveStyle({
+      left: '12%',
+      top: '18%',
+      width: '24%',
+      height: '30%'
+    })
 
-    await user.type(screen.getByLabelText('props.risk 决策原因'), '用户明确接受风险')
+    await user.type(screen.getByLabelText('道具风险 决策原因'), '用户明确接受风险')
     await user.click(screen.getByRole('button', { name: '接受风险' }))
 
     await waitFor(() => {
@@ -362,12 +392,13 @@ describe('PreparationView', () => {
       })
     })
     await waitFor(() => {
-      expect(screen.getByText('存在无法拆分的复杂道具')).toBeInTheDocument()
+      expect(screen.getAllByText('存在无法拆分的复杂道具').length).toBeGreaterThan(0)
       expect(screen.getAllByText(/已接受风险/).length).toBeGreaterThan(0)
     })
   })
 
   it('shows needs_user checks for a script-only audit and locks generation until decisions', async () => {
+    const user = userEvent.setup()
     audits = [
       makeAudit({
         overall: 'incomplete',
@@ -380,11 +411,13 @@ describe('PreparationView', () => {
     renderPage()
     await waitForPage()
 
-    expect(screen.getByText('脚本无法判断表情信息，请确认')).toBeInTheDocument()
-    expect(screen.getAllByText('需补充信息').length).toBeGreaterThan(0)
-    expect(screen.getByRole('button', { name: '生成准备计划' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '生成分层用立绘候选' })).toBeDisabled()
+    expect((await screen.findAllByText('脚本无法判断表情信息，请确认')).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('需处理').length).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: '生成角色板' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '保存准备规格' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: '更多操作' }))
+    expect(screen.getByRole('button', { name: '生成准备计划' })).toBeDisabled()
   })
 
   it('enables plan generation after a pending warning is decided', async () => {
@@ -398,12 +431,13 @@ describe('PreparationView', () => {
     renderPage()
     await waitForPage()
 
-    const planButton = screen.getByRole('button', { name: '生成准备计划' })
-    expect(planButton).toBeDisabled()
-
-    await user.type(screen.getByLabelText('color.separation 决策原因'), '已确认可接受')
+    await user.type(screen.getByLabelText('色彩区分 决策原因'), '已确认可接受')
     await user.click(screen.getByRole('button', { name: '确认警告' }))
 
+    await waitFor(() => {
+      expect(mutationApi.decideLive2DAudit).toHaveBeenCalled()
+    })
+    await user.click(screen.getByRole('button', { name: '更多操作' }))
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '生成准备计划' })).toBeEnabled()
     })
@@ -423,14 +457,15 @@ describe('PreparationView', () => {
     await waitForPage()
 
     expect(screen.queryByText('保持身份')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '生成分层用立绘候选' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '生成角色板' })).toBeDisabled()
 
+    await user.click(screen.getByRole('button', { name: '更多操作' }))
     await user.click(screen.getByRole('button', { name: '生成准备计划' }))
 
     await waitFor(() => {
       expect(screen.getByText('保持身份')).toBeInTheDocument()
       expect(screen.queryByText('有未保存的修改')).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: '生成分层用立绘候选' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: '生成角色板' })).toBeEnabled()
     })
     expect(mutationApi.startReadyArtRuns).not.toHaveBeenCalled()
   })
@@ -454,16 +489,19 @@ describe('PreparationView', () => {
     await waitForPage()
 
     expect(screen.getByRole('button', { name: '完成准备' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '撤销' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: '更多操作' }))
+    expect(screen.getByTestId('document-undo')).toBeEnabled()
+    expect(screen.getByTestId('document-redo')).toBeDisabled()
 
     await user.type(screen.getByLabelText('source.notes 提示块'), '补充说明')
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '完成准备' })).toBeDisabled()
-      expect(screen.getByRole('button', { name: '撤销' })).toBeDisabled()
-      expect(screen.getByRole('button', { name: '重做' })).toBeDisabled()
       expect(screen.getByText(/有未保存的准备规格修改/)).toBeInTheDocument()
     })
+    await user.click(screen.getByRole('button', { name: '更多操作' }))
+    expect(screen.getByTestId('document-undo')).toBeDisabled()
+    expect(screen.getByTestId('document-redo')).toBeDisabled()
   })
 
   it('never treats the character reference board as layer-ready artwork', async () => {
@@ -474,7 +512,9 @@ describe('PreparationView', () => {
     renderPage()
     await waitForPage()
 
-    expect(screen.getByRole('heading', { name: '角色设定板' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '角色板' })).toBeInTheDocument()
+    expect(screen.getByText('角色板只用来对照修层与绑定，不进入分层器。')).toBeInTheDocument()
+    expect(screen.getByText('不进入分层器，分层只读来源立绘')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '完成准备' })).toBeDisabled()
   })
 
@@ -500,6 +540,7 @@ describe('PreparationView', () => {
 
     expect(screen.getByRole('button', { name: '完成准备' })).toBeDisabled()
 
+    await user.click(screen.getByRole('button', { name: '更多操作' }))
     await user.click(screen.getByRole('button', { name: '使用原立绘' }))
 
     await waitFor(() => {
@@ -558,6 +599,7 @@ describe('PreparationView', () => {
     renderPage()
     await waitForPage()
 
+    await user.click(screen.getByRole('button', { name: '更多操作' }))
     await user.click(screen.getByRole('button', { name: '视觉审计' }))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
 
@@ -565,5 +607,264 @@ describe('PreparationView', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(mutationApi.startLive2DAudit).not.toHaveBeenCalled()
+  })
+
+  it('renders a single workbench canvas, inspector and action bar with one stage info bar', async () => {
+    renderPage()
+    await waitForPage()
+
+    const layouts = screen.getAllByTestId('workbench-layout')
+    expect(layouts).toHaveLength(1)
+    const layout = layouts[0]!
+    expect(layout.querySelectorAll('main')).toHaveLength(1)
+    expect(layout.querySelectorAll('aside')).toHaveLength(1)
+    expect(within(layout).getByRole('complementary', { name: '识别与建议' })).toBeInTheDocument()
+    expect(within(layout).getByTestId('workbench-actions')).toBeInTheDocument()
+    expect(screen.getAllByTestId('stage-info-bar')).toHaveLength(1)
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(screen.getByTestId('preparation-page')).toBeInTheDocument()
+    expect(within(layout).getByTestId('source-art-card')).toBeInTheDocument()
+    expect(screen.getByTestId('suitability-report')).toBeInTheDocument()
+    expect(screen.getByTestId('detection-preview')).toBeInTheDocument()
+    expect(
+      within(screen.getByTestId('detection-card')).getByTestId('live2d-stage-gate-strip')
+    ).toBeInTheDocument()
+    expect(within(layout).getByTestId('workbench-actions')).not.toContainElement(
+      screen.getByTestId('live2d-stage-gate-strip')
+    )
+    expect(screen.getByTestId('preparation-editor')).toBeInTheDocument()
+    expect(screen.getByTestId('ready-art-candidates')).toBeInTheDocument()
+    expect(screen.getByTestId('ready-art-upload')).toBeInTheDocument()
+    expect(screen.queryByText('图像对比')).not.toBeInTheDocument()
+    expect(screen.queryByText('审计进度')).not.toBeInTheDocument()
+  })
+
+  it('keeps the source identity bar above the canvas and the inspector actionable', async () => {
+    const user = userEvent.setup()
+    audits = [makeAudit({ report: reportWith({ 'body.range': 'warning' }) })]
+    renderPage()
+    await waitForPage()
+
+    const sourceBar = screen.getByTestId('source-art-card')
+    expect(within(sourceBar).getByText('来源立绘')).toBeInTheDocument()
+    expect(within(sourceBar).getByText('第 1 版')).toBeInTheDocument()
+    expect(await within(sourceBar).findByText(/依据提示词 第 3 版/)).toBeInTheDocument()
+    expect(within(sourceBar).getByText(/2048 × 2048/)).toBeInTheDocument()
+    expect(within(sourceBar).getByText('检测只读原图，不改变来源立绘')).toBeInTheDocument()
+
+    await user.click(within(sourceBar).getByRole('button', { name: '查看原图' }))
+    expect(screen.getByTestId('detection-preview')).toHaveAttribute('data-mode', 'original')
+
+    const report = screen.getByTestId('suitability-report')
+    expect(within(report).getByText('识别与建议')).toBeInTheDocument()
+    expect(within(report).getByText('本机检测')).toBeInTheDocument()
+    expect(within(report).getByText('检出画面元素')).toBeInTheDocument()
+    expect(within(report).getByText('所需立绘的建议')).toBeInTheDocument()
+    expect(within(report).getByText('做法')).toBeInTheDocument()
+    expect(within(report).getByText('建议只影响分层与绑定，不改动来源立绘。')).toBeInTheDocument()
+    expect(within(report).getByRole('button', { name: '查看完整报告' })).toBeInTheDocument()
+  })
+
+  it('stages source, canvas, prompt and audit metadata in the info bar', async () => {
+    renderPage()
+    await waitForPage()
+
+    const bar = screen.getByTestId('stage-info-bar')
+    expect(within(bar).getByText('来源立绘')).toBeInTheDocument()
+    expect(within(bar).getByText('第 1 版')).toBeInTheDocument()
+    expect(within(bar).getByText('2048 × 2048')).toBeInTheDocument()
+    expect(await within(bar).findByText('第 3 版')).toBeInTheDocument()
+    expect(await within(bar).findByText('审计报告就绪')).toBeInTheDocument()
+  })
+
+  it('toggles detection boxes without replacing the original image', async () => {
+    const user = userEvent.setup()
+    audits = [
+      makeAudit({
+        report: reportWith({}, {}, { 'identity.anchors': { bbox: { x: 10, y: 12, width: 20, height: 24 } } })
+      })
+    ]
+    renderPage()
+    await waitForPage()
+
+    expect(await screen.findByTestId('detection-overlay-identity.anchors')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '原图' }))
+
+    expect(screen.queryByTestId('detection-overlay-identity.anchors')).not.toBeInTheDocument()
+    expect(screen.getByAltText('待检测主体图')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '检测框' }))
+
+    expect(screen.getByTestId('detection-overlay-identity.anchors')).toBeInTheDocument()
+  })
+
+  it('hides raw check ids until the full check list is opened', async () => {
+    const user = userEvent.setup()
+    audits = [makeAudit({ report: reportWith({ 'props.risk': 'blocker' }) })]
+    renderPage()
+    await waitForPage()
+
+    expect((await screen.findAllByText('道具风险')).length).toBeGreaterThan(0)
+    expect(screen.queryByText('props.risk')).not.toBeInTheDocument()
+    expect(screen.queryByText('canvas.bounds')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '查看完整报告' }))
+
+    expect(screen.getByText('canvas.bounds')).toBeInTheDocument()
+  })
+
+  it('keeps long suggestion text in its own wrapping element beside the status pill', async () => {
+    const longMessage = '袖口挡住整只右手，绑定后只能整体摆动，做不了手势。'.repeat(8)
+    audits = [
+      makeAudit({
+        report: reportWith({ 'body.range': 'warning' }, { 'body.range': longMessage })
+      })
+    ]
+    renderPage()
+    await waitForPage()
+
+    const title = await screen.findByTestId('suggestion-title')
+    expect(title).toHaveTextContent('身体范围')
+    expect(title).toHaveClass(preparationStyles.suggestionTitle!)
+    expect(screen.getByTestId('suggestion-status')).not.toContainElement(title)
+    expect(screen.getByTestId('suggestion-message')).toHaveTextContent(longMessage)
+  })
+
+  it('shows the four acceptance gate facts inside the detection card', async () => {
+    audits = [
+      makeAudit({
+        report: reportWith({
+          'background.separability': 'blocker',
+          'body.range': 'warning'
+        })
+      })
+    ]
+    renderPage()
+    await waitForPage()
+
+    const card = screen.getByTestId('detection-card')
+    const strip = within(card).getByTestId('live2d-stage-gate-strip')
+    expect(within(strip).getAllByRole('listitem')).toHaveLength(4)
+    expect(within(strip).getByText('主体唯一')).toBeInTheDocument()
+    expect(within(strip).getByText('背景纯色')).toBeInTheDocument()
+    expect(within(strip).getByText('全身入画')).toBeInTheDocument()
+    expect(within(strip).getByText('双手可见')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByTestId('live2d-stage-gate-background.separability')).toHaveAttribute(
+        'data-status',
+        'blocked'
+      )
+    })
+    expect(screen.getByTestId('live2d-stage-gate-body.range')).toHaveAttribute('data-status', 'warning')
+    expect(screen.getByTestId('live2d-stage-gate-canvas.bounds')).toHaveAttribute('data-status', 'pass')
+    expect(screen.getByTestId('live2d-stage-gate-identity.anchors')).toHaveAttribute('data-status', 'pass')
+    expect(screen.getByTestId('live2d-stage-gate-background.separability')).toHaveTextContent(
+      '检查 background.separability'
+    )
+  })
+
+  it('keeps advanced actions in a keyboard reachable overflow menu', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    const actions = screen.getByTestId('workbench-actions')
+    expect(within(actions).getByRole('button', { name: '重新检测' })).toBeInTheDocument()
+    expect(within(actions).getByRole('button', { name: '生成角色板' })).toBeInTheDocument()
+    expect(within(actions).queryByRole('button', { name: '撤销' })).not.toBeInTheDocument()
+
+    const trigger = screen.getByRole('button', { name: '更多操作' })
+    trigger.focus()
+    await user.keyboard('{Enter}')
+
+    expect(screen.getByRole('button', { name: '生成准备计划' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '上传分层用立绘' })).toBeInTheDocument()
+    expect(screen.getByTestId('document-undo')).toBeInTheDocument()
+    expect(screen.getByTestId('document-redo')).toBeInTheDocument()
+
+    await user.tab()
+    expect(screen.getByRole('button', { name: '视觉审计' })).toHaveFocus()
+  })
+
+  it('re-runs detection through the primary action', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    await user.click(screen.getByRole('button', { name: '重新检测' }))
+
+    await waitFor(() => {
+      expect(mutationApi.startLive2DAudit).toHaveBeenCalledWith('l2dv_1', {
+        subjectAssetId: 'asset_art_1',
+        target
+      })
+    })
+  })
+
+  it('offers risk-aware actions when an unresolved blocker remains', async () => {
+    const user = userEvent.setup()
+    audits = [
+      makeAudit({
+        overall: 'blocker',
+        report: reportWith(
+          { 'background.separability': 'blocker' },
+          { 'background.separability': '背景不可分离' }
+        )
+      })
+    ]
+    renderPage()
+    await waitForPage()
+
+    expect(screen.queryByRole('button', { name: '生成角色板' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '仍然生成角色板' })).toBeDisabled()
+    expect(screen.getAllByText(/1 项阻塞/).length).toBeGreaterThan(0)
+    expect(screen.getByText('生成角色板会带着这个风险')).toBeInTheDocument()
+    const regenerate = await screen.findByRole('button', { name: '按建议重新生成立绘' })
+    await waitFor(() => {
+      expect(regenerate).toBeEnabled()
+    })
+
+    await user.click(regenerate)
+
+    expect(await screen.findByTestId('art-workbench-probe')).toBeInTheDocument()
+  })
+
+  it('shows a centered empty state when no source artwork is confirmed', async () => {
+    const user = userEvent.setup()
+    studioApi.listArtVersions.mockResolvedValue([])
+    renderPage()
+
+    expect(await screen.findByRole('heading', { name: '先在立绘工作台确认一版立绘' })).toBeInTheDocument()
+    expect(
+      screen.getByText('立绘准备只接已采纳、已形成记录的当前立绘。生成候选和编辑器草稿不能作为输入。')
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('workbench-layout')).toBeInTheDocument()
+    expect(screen.getByTestId('workbench-actions')).toBeInTheDocument()
+    expect(screen.getByText('还没有可用的来源立绘')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '上传自己的立绘' })).toBeInTheDocument()
+
+    const ready = new File([new Uint8Array([137, 80, 78, 71])], 'source.png', {
+      type: 'image/png'
+    })
+    fireEvent.change(screen.getByLabelText('上传自己的立绘文件'), { target: { files: [ready] } })
+
+    await waitFor(() => {
+      expect(mutationApi.uploadReadyArt).toHaveBeenCalledWith('doc_prep', ready, 3)
+    })
+
+    await user.click(screen.getByRole('button', { name: '去立绘工作台' }))
+
+    expect(await screen.findByTestId('art-workbench-probe')).toBeInTheDocument()
+  })
+
+  it('warns when the layer-ready art is outside the audit subject', async () => {
+    documentState = { ...documentState, layerReadyArtAssetId: 'asset_other' }
+    audits = [makeAudit({ subjectAssetId: 'asset_audited' })]
+    renderPage()
+    await waitForPage()
+
+    expect(await screen.findByTestId('context-banner')).toHaveTextContent('分层用立绘不在本次审计范围')
+    expect(screen.getByRole('button', { name: '完成准备' })).toBeDisabled()
   })
 })

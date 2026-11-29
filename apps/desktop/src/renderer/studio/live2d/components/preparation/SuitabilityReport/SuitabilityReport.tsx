@@ -3,13 +3,16 @@ import { Button, InlineNotice, StatusPill, TextField, type StatusTone } from '@a
 import type {
   DecisionLive2DAuditInput,
   SuitabilityCheck,
+  SuitabilityCheckId,
   SuitabilityCheckStatus
 } from '@agent2live/contracts'
 import type { Live2DAuditDto } from '../../../api/types'
 import {
   auditChecks,
   decisionsForCheck,
-  pendingCheckIds
+  pendingCheckIds,
+  preparationCheckLabel,
+  preparationSuggestions
 } from '../../../views/PreparationView/preparation-view'
 import styles from '../preparation-components.module.scss'
 
@@ -18,6 +21,28 @@ export interface SuitabilityReportProps {
   busy?: boolean
   error?: string | null
   onDecide: (input: DecisionLive2DAuditInput) => void
+}
+
+interface DecisionControlsProps {
+  check: SuitabilityCheck
+  label: string
+  pending: boolean
+  decidable: boolean
+  busy: boolean
+  reason: string
+  onReasonChange(value: string): void
+  onDecide(check: SuitabilityCheck): void
+}
+
+interface CheckRowProps {
+  audit: Live2DAuditDto
+  check: SuitabilityCheck
+  pending: boolean
+  decidable: boolean
+  busy: boolean
+  reason: string
+  onReasonChange(value: string): void
+  onDecide(check: SuitabilityCheck): void
 }
 
 const STATUS_LABELS: Record<SuitabilityCheckStatus, string> = {
@@ -36,6 +61,34 @@ const STATUS_TONES: Record<SuitabilityCheckStatus, StatusTone> = {
   not_applicable: 'neutral'
 }
 
+/** 建议卡用制作动作描述状态；阻塞保持最高严重度，警告归入规格提醒。 */
+const SUGGESTION_STATUS_LABELS: Record<'blocker' | 'warning' | 'needs_user', string> = {
+  blocker: '阻塞',
+  warning: '规格提醒',
+  needs_user: '需处理'
+}
+
+const SUGGESTION_STATUS_TONES: Record<'blocker' | 'warning' | 'needs_user', StatusTone> = {
+  blocker: 'danger',
+  warning: 'warning',
+  needs_user: 'warning'
+}
+
+const PREPARATION_GUIDANCE: Record<SuitabilityCheckId, string> = {
+  'canvas.bounds': '保留主体与画布边缘的留白，避免裁切。',
+  'resolution.min': '导出长边至少 1024 像素的原图。',
+  'background.separability': '换成纯色背景重新出图。',
+  'color.separation': '在相近色之间补一圈描边再分层。',
+  'subject.count': '只保留单个主体，避免拼版。',
+  'layout.montage': '拆掉拼版，按单张立绘重新出图。',
+  'pose.occlusion': '调整姿势，避免肢体互相遮挡。',
+  'body.range': '补全头顶到脚底的完整身体。',
+  'expression.info': '补充闭眼、张嘴等表情参考。',
+  'text.presence': '去掉画面内的文字与水印。',
+  'props.risk': '拆分或移除会挡住身体的复杂道具。',
+  'identity.anchors': '露出双手与发饰等身份特征。'
+}
+
 const OVERALL_LABELS: Record<Live2DAuditDto['overall'], string> = {
   pass: '通过',
   warning: '有警告',
@@ -50,6 +103,10 @@ const AUDIT_STATUS_LABELS: Record<Live2DAuditDto['status'], string> = {
   failed: '审计失败',
   stale: '审计已过期'
 }
+
+const SUGGESTION_LIMIT = 3
+
+const RECOGNITION_ROW_LIMIT = 5
 
 function decisionFor(check: SuitabilityCheck): {
   decision: DecisionLive2DAuditInput['decision']
@@ -68,6 +125,92 @@ function decidedLabel(check: SuitabilityCheck): string | null {
   return null
 }
 
+function durationLabel(audit: Live2DAuditDto): string {
+  const started = Date.parse(audit.createdAt)
+  const finished = audit.finishedAt === null ? Number.NaN : Date.parse(audit.finishedAt)
+  if (!Number.isFinite(started) || !Number.isFinite(finished) || finished < started) {
+    return AUDIT_STATUS_LABELS[audit.status]
+  }
+  return `检测用时 ${Math.max(1, Math.round((finished - started) / 1000))} 秒`
+}
+
+const DecisionControls: React.FC<DecisionControlsProps> = ({
+  check,
+  label,
+  pending,
+  decidable,
+  busy,
+  reason,
+  onReasonChange,
+  onDecide
+}) => {
+  const action = decisionFor(check)
+  if (!pending || !action || !decidable) return null
+  return (
+    <div className={styles.decisionRow}>
+      <TextField
+        aria-label={`${label} 决策原因`}
+        placeholder="说明接受或确认的原因"
+        value={reason}
+        onValueChange={onReasonChange}
+      />
+      <Button
+        size="sm"
+        variant={check.status === 'warning' ? 'secondary' : 'danger'}
+        disabled={busy || reason.trim().length === 0}
+        onClick={() => onDecide(check)}
+      >
+        {action.label}
+      </Button>
+    </div>
+  )
+}
+
+const CheckRow: React.FC<CheckRowProps> = ({
+  audit,
+  check,
+  pending,
+  decidable,
+  busy,
+  reason,
+  onReasonChange,
+  onDecide
+}) => {
+  const label = preparationCheckLabel(check.id)
+  const decisions = decisionsForCheck(audit, check.id)
+  return (
+    <li className={styles.checkRow} data-status={check.status} data-testid="check-row">
+      <div className={styles.suggestionHeader}>
+        <span className={styles.suggestionTitle} data-testid="check-title" title={check.id}>
+          {label}
+          <span className={styles.checkId}>{check.id}</span>
+        </span>
+        <span className={styles.suggestionStatus} data-testid="check-status">
+          <StatusPill label={STATUS_LABELS[check.status]} tone={STATUS_TONES[check.status]} />
+        </span>
+      </div>
+      <p className={styles.checkMessage} data-testid="check-message">
+        {check.message}
+      </p>
+      {decisions.length > 0 ? (
+        <p className={styles.decided}>
+          {decidedLabel(check)}：{decisions.map((decision) => decision.reason).join('；')}
+        </p>
+      ) : null}
+      <DecisionControls
+        check={check}
+        label={label}
+        pending={pending}
+        decidable={decidable}
+        busy={busy}
+        reason={reason}
+        onReasonChange={onReasonChange}
+        onDecide={onDecide}
+      />
+    </li>
+  )
+}
+
 export const SuitabilityReport: React.FC<SuitabilityReportProps> = ({
   audit,
   busy = false,
@@ -75,9 +218,13 @@ export const SuitabilityReport: React.FC<SuitabilityReportProps> = ({
   onDecide
 }) => {
   const [reasons, setReasons] = React.useState<Record<string, string>>({})
+  const [showAll, setShowAll] = React.useState(false)
   const checks = auditChecks(audit?.report ?? null)
+  const suggestions = preparationSuggestions(audit).slice(0, SUGGESTION_LIMIT)
   const pending = new Set(pendingCheckIds(audit))
   const decidable = audit?.status === 'preview_ready'
+  const blockerCount = suggestions.filter((check) => check.status === 'blocker').length
+  const badgeLabel = blockerCount > 0 ? `${blockerCount} 项阻塞` : `${suggestions.length} 条建议`
 
   const decide = (check: SuitabilityCheck): void => {
     const action = decisionFor(check)
@@ -87,15 +234,21 @@ export const SuitabilityReport: React.FC<SuitabilityReportProps> = ({
     onDecide({ decision: action.decision, checkIds: [check.id], reason })
   }
 
+  const reasonFor = (check: SuitabilityCheck): string => reasons[check.id] ?? ''
+
+  const changeReason = (check: SuitabilityCheck, value: string): void => {
+    setReasons((current) => ({ ...current, [check.id]: value }))
+  }
+
   return (
-    <section className={styles.card} aria-label="适用性检查" data-testid="suitability-report">
-      <header className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>适用性检查</h2>
+    <section className={styles.card} aria-label="识别与建议" data-testid="suitability-report">
+      <header className={styles.inspectorHeader}>
+        <div className={styles.inspectorHeading}>
+          <h2 className={styles.cardTitle}>识别与建议</h2>
+          <span className={styles.modelBadge}>本机检测</span>
+        </div>
         {audit?.report ? (
-          <StatusPill
-            label={OVERALL_LABELS[audit.overall]}
-            tone={audit.overall === 'pass' ? 'success' : audit.overall === 'warning' ? 'warning' : 'danger'}
-          />
+          <StatusPill label={badgeLabel} tone={blockerCount > 0 ? 'danger' : 'warning'} />
         ) : null}
       </header>
 
@@ -115,47 +268,132 @@ export const SuitabilityReport: React.FC<SuitabilityReportProps> = ({
           {!decidable && pending.size > 0 ? (
             <InlineNotice tone="warning">这份审计已不可决策，请重新运行审计后再确认检查项。</InlineNotice>
           ) : null}
-          <ul className={styles.checkList}>
-            {checks.map((check) => {
-              const decisions = decisionsForCheck(audit, check.id)
-              const action = decisionFor(check)
-              const isPending = pending.has(check.id)
-              return (
-                <li key={check.id} className={styles.checkRow} data-status={check.status}>
-                  <div className={styles.checkHeader}>
-                    <span className={styles.checkId}>{check.id}</span>
-                    <StatusPill label={STATUS_LABELS[check.status]} tone={STATUS_TONES[check.status]} />
-                  </div>
-                  <p className={styles.checkMessage}>{check.message}</p>
-                  {decisions.length > 0 ? (
-                    <p className={styles.decided}>
-                      {decidedLabel(check)}：{decisions.map((decision) => decision.reason).join('；')}
-                    </p>
-                  ) : null}
-                  {isPending && action && decidable ? (
-                    <div className={styles.decisionRow}>
-                      <TextField
-                        aria-label={`${check.id} 决策原因`}
-                        placeholder="说明接受或确认的原因"
-                        value={reasons[check.id] ?? ''}
-                        onValueChange={(value) =>
-                          setReasons((current) => ({ ...current, [check.id]: value }))
-                        }
+
+          <div className={styles.reportSection}>
+            <header className={styles.reportSectionHeader}>
+              <h3 className={styles.subTitle}>检出画面元素</h3>
+              <span className={styles.meta}>{checks.length} 项</span>
+            </header>
+            <ul className={styles.recognitionList}>
+              {checks.slice(0, RECOGNITION_ROW_LIMIT).map((check) => {
+                const label = preparationCheckLabel(check.id)
+                return (
+                  <li
+                    key={check.id}
+                    className={styles.recognitionRow}
+                    data-status={check.status}
+                    data-testid="recognition-row"
+                    aria-label={`${label}：${STATUS_LABELS[check.status]}，${check.message}`}
+                  >
+                    <span className={styles.recognitionLabel}>{label}</span>
+                    <span className={styles.recognitionValue}>{check.message}</span>
+                    <span className={styles.recognitionDot} data-status={check.status} aria-hidden="true" />
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+
+          <div className={styles.reportSection}>
+            <header className={styles.reportSectionHeader}>
+              <h3 className={styles.subTitle}>所需立绘的建议</h3>
+              <span className={styles.meta}>{suggestions.length} 条</span>
+            </header>
+            {suggestions.length === 0 ? (
+              <p className={styles.muted}>没有需要处理的阻塞或警告。</p>
+            ) : (
+              <ol className={styles.suggestionList}>
+                {suggestions.map((check, index) => {
+                  const label = preparationCheckLabel(check.id)
+                  const decisions = decisionsForCheck(audit, check.id)
+                  return (
+                    <li
+                      key={check.id}
+                      className={styles.suggestionCard}
+                      data-status={check.status}
+                      data-testid="suggestion-row"
+                    >
+                      <div className={styles.suggestionHeader}>
+                        <span className={styles.suggestionIndex} aria-hidden="true">
+                          {index + 1}
+                        </span>
+                        <span
+                          className={styles.suggestionTitle}
+                          data-testid="suggestion-title"
+                          title={check.id}
+                        >
+                          {label}
+                        </span>
+                        <span className={styles.suggestionStatus} data-testid="suggestion-status">
+                          <StatusPill
+                            label={
+                              SUGGESTION_STATUS_LABELS[check.status as 'blocker' | 'warning' | 'needs_user']
+                            }
+                            tone={
+                              SUGGESTION_STATUS_TONES[check.status as 'blocker' | 'warning' | 'needs_user']
+                            }
+                          />
+                        </span>
+                      </div>
+                      <p className={styles.checkMessage} data-testid="suggestion-message">
+                        {check.message}
+                      </p>
+                      <p className={styles.guidance}>
+                        <span className={styles.guidanceKey}>做法</span>
+                        {PREPARATION_GUIDANCE[check.id]}
+                      </p>
+                      {decisions.length > 0 ? (
+                        <p className={styles.decided}>
+                          {decidedLabel(check)}：{decisions.map((decision) => decision.reason).join('；')}
+                        </p>
+                      ) : null}
+                      <DecisionControls
+                        check={check}
+                        label={label}
+                        pending={pending.has(check.id)}
+                        decidable={decidable}
+                        busy={busy}
+                        reason={reasonFor(check)}
+                        onReasonChange={(value) => changeReason(check, value)}
+                        onDecide={decide}
                       />
-                      <Button
-                        size="sm"
-                        variant={check.status === 'warning' ? 'secondary' : 'danger'}
-                        disabled={busy || (reasons[check.id] ?? '').trim().length === 0}
-                        onClick={() => decide(check)}
-                      >
-                        {action.label}
-                      </Button>
-                    </div>
-                  ) : null}
-                </li>
-              )
-            })}
-          </ul>
+                    </li>
+                  )
+                })}
+              </ol>
+            )}
+            <p className={styles.reportNote}>建议只影响分层与绑定，不改动来源立绘。</p>
+          </div>
+
+          <footer className={styles.reportFooter}>
+            <span className={styles.muted}>{durationLabel(audit)}</span>
+            <Button
+              size="sm"
+              variant="quiet"
+              aria-expanded={showAll}
+              onClick={() => setShowAll((current) => !current)}
+            >
+              {showAll ? '收起完整报告' : '查看完整报告'}
+            </Button>
+          </footer>
+
+          {showAll ? (
+            <ul className={styles.checkList}>
+              {checks.map((check) => (
+                <CheckRow
+                  key={check.id}
+                  audit={audit}
+                  check={check}
+                  pending={pending.has(check.id)}
+                  decidable={decidable}
+                  busy={busy}
+                  reason={reasonFor(check)}
+                  onReasonChange={(value) => changeReason(check, value)}
+                  onDecide={decide}
+                />
+              ))}
+            </ul>
+          ) : null}
         </>
       ) : null}
     </section>

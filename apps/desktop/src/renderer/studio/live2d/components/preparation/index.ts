@@ -1,3 +1,7 @@
+/** 检测预览：棋盘底画布、百分比检测框与原图切换。 */
+export { DetectionPreview } from './DetectionPreview'
+export type { DetectionPreviewProps } from './DetectionPreview'
+
 /** 立绘准备阶段的来源卡、适用性报告、规格编辑器与分层用立绘候选。 */
 export { PreparationEditor } from './PreparationEditor'
 

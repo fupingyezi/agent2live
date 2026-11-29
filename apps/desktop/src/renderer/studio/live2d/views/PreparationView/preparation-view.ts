@@ -8,6 +8,7 @@ import {
   type TargetRequirements
 } from '@agent2live/contracts'
 import type { Live2DAuditDto, Live2DEditRunDto } from '../../api/types'
+import type { StageGateItem } from '../../components'
 
 /** 计划输出的 schemaVersion 同时是规划运行提案的标识。 */
 export const PREPARATION_PLAN_SCHEMA = 'live2d-preparation-plan/1'
@@ -227,6 +228,177 @@ export function auditChecks(report: SuitabilityReport | null): SuitabilityCheck[
     const statusDelta = CHECK_STATUS_ORDER[left.status] - CHECK_STATUS_ORDER[right.status]
     if (statusDelta !== 0) return statusDelta
     return (CHECK_ID_ORDER.get(left.id) ?? 0) - (CHECK_ID_ORDER.get(right.id) ?? 0)
+  })
+}
+
+export type PreparationPreviewMode = 'detection' | 'original'
+
+export interface PreparationOverlayBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** 检测框只承载已经验证过的百分比几何；没有证据时 bounds 为 null，由渲染层跳过。 */
+export interface PreparationOverlayBox {
+  id: SuitabilityCheckId
+  label: string
+  status: SuitabilityCheckStatus
+  bounds: PreparationOverlayBounds | null
+}
+
+export const PREPARATION_CHECK_LABELS: Record<SuitabilityCheckId, string> = {
+  'canvas.bounds': '画布边界',
+  'resolution.min': '分辨率',
+  'background.separability': '背景可分性',
+  'color.separation': '色彩区分',
+  'subject.count': '主体数量',
+  'layout.montage': '版面拼接',
+  'pose.occlusion': '姿势遮挡',
+  'body.range': '身体范围',
+  'expression.info': '表情信息',
+  'text.presence': '文字与水印',
+  'props.risk': '道具风险',
+  'identity.anchors': '身份锚点'
+}
+
+export function preparationCheckLabel(id: SuitabilityCheckId): string {
+  return PREPARATION_CHECK_LABELS[id]
+}
+
+const SUGGESTION_STATUS_ORDER: Record<'blocker' | 'warning' | 'needs_user', number> = {
+  blocker: 0,
+  warning: 1,
+  needs_user: 2
+}
+
+/** 建议只保留需要处理的检查；阻塞、警告、待补充依次排列，同一状态按固定检查顺序。 */
+export function preparationSuggestions(audit: Live2DAuditDto | null): SuitabilityCheck[] {
+  const actionable = auditChecks(audit?.report ?? null).filter(
+    (check) => check.status === 'blocker' || check.status === 'warning' || check.status === 'needs_user'
+  )
+  return actionable.sort((left, right) => {
+    const leftStatus = left.status as 'blocker' | 'warning' | 'needs_user'
+    const rightStatus = right.status as 'blocker' | 'warning' | 'needs_user'
+    const statusDelta = SUGGESTION_STATUS_ORDER[leftStatus] - SUGGESTION_STATUS_ORDER[rightStatus]
+    if (statusDelta !== 0) return statusDelta
+    return (CHECK_ID_ORDER.get(left.id) ?? 0) - (CHECK_ID_ORDER.get(right.id) ?? 0)
+  })
+}
+
+function percentValue(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return value >= 0 && value <= 100 ? value : null
+}
+
+/**
+ * 证据里的检测框是相对画布的百分比。数组按 [x, y, width, height] 读取；
+ * 坐标非有限、为负、零尺寸或越过画布边界时返回 null，绝不用默认几何补位。
+ */
+function overlayBoundsOf(evidence: Record<string, unknown> | undefined): PreparationOverlayBounds | null {
+  const raw = evidence?.['bbox']
+  let x: unknown
+  let y: unknown
+  let width: unknown
+  let height: unknown
+  if (Array.isArray(raw) && raw.length === 4) {
+    x = raw[0]
+    y = raw[1]
+    width = raw[2]
+    height = raw[3]
+  } else if (isRecord(raw)) {
+    x = raw['x']
+    y = raw['y']
+    width = raw['width']
+    height = raw['height']
+  } else {
+    return null
+  }
+  const left = percentValue(x)
+  const top = percentValue(y)
+  const boxWidth = percentValue(width)
+  const boxHeight = percentValue(height)
+  if (left === null || top === null || boxWidth === null || boxHeight === null) return null
+  if (boxWidth <= 0 || boxHeight <= 0) return null
+  if (left + boxWidth > 100 || top + boxHeight > 100) return null
+  return { x: left, y: top, width: boxWidth, height: boxHeight }
+}
+
+/** 十二项检查都保留展示标签；只有证据完整的检查携带可渲染的检测框。 */
+export function preparationOverlayBoxes(audit: Live2DAuditDto | null): PreparationOverlayBox[] {
+  return auditChecks(audit?.report ?? null).map((check) => ({
+    id: check.id,
+    label: preparationCheckLabel(check.id),
+    status: check.status,
+    bounds: overlayBoundsOf(check.evidence)
+  }))
+}
+
+const GATE_CHECK_IDS = ['canvas.bounds', 'background.separability', 'body.range', 'identity.anchors'] as const
+
+/** 验收条用制作语言描述四项结论；检查 id 仍决定读取哪条审计结果。 */
+const GATE_LABELS: Record<(typeof GATE_CHECK_IDS)[number], string> = {
+  'canvas.bounds': '主体唯一',
+  'background.separability': '背景纯色',
+  'body.range': '全身入画',
+  'identity.anchors': '双手可见'
+}
+
+const GATE_STATUS: Record<SuitabilityCheckStatus, StageGateItem['status']> = {
+  blocker: 'blocked',
+  warning: 'warning',
+  needs_user: 'pending',
+  pass: 'pass',
+  not_applicable: 'pass'
+}
+
+function auditGateDetail(audit: Live2DAuditDto | null): string {
+  if (!audit) return '尚未检测'
+  switch (audit.status) {
+    case 'queued':
+      return '审计排队中'
+    case 'running':
+      return '审计运行中'
+    case 'preview_ready':
+      return '报告缺少该项'
+    case 'failed':
+      return '审计失败，请重新检测'
+    case 'stale':
+      return '审计已过期，请重新检测'
+  }
+}
+
+/**
+ * 验收条只汇总决定后续分层能否开始的四项检查。已决策的阻塞与警告不再继续显示为
+ * 阻塞，改用“已接受风险/已确认警告”说明风险已被用户显式承担。
+ */
+export function preparationGateItems(audit: Live2DAuditDto | null): StageGateItem[] {
+  const report = audit?.report ?? null
+  return GATE_CHECK_IDS.map((id) => {
+    const label = GATE_LABELS[id]
+    const check = report?.checks.find((candidate) => candidate.id === id) ?? null
+    if (!check) {
+      return { id, label, status: 'pending', detail: auditGateDetail(audit) }
+    }
+    const decisions = decisionsForCheck(audit, id)
+    if (
+      (check.status === 'blocker' || check.status === 'needs_user') &&
+      decisions.some((decision) => decision.decision === 'accept_risk')
+    ) {
+      return { id, label, status: 'pass', detail: '已接受风险' }
+    }
+    if (
+      check.status === 'warning' &&
+      decisions.some((decision) => decision.decision === 'acknowledge_warnings')
+    ) {
+      return { id, label, status: 'pass', detail: '已确认警告' }
+    }
+    const status = GATE_STATUS[check.status]
+    if (status === 'pass' && check.status === 'not_applicable') {
+      return { id, label, status, detail: '不适用' }
+    }
+    return { id, label, status, detail: check.message }
   })
 }
 

@@ -1,5 +1,5 @@
 import React from 'react'
-import { ImageFrame, InlineNotice, Thumbnail } from '@agent2live/design-system'
+import { Button, ImageFrame, InlineNotice, Thumbnail } from '@agent2live/design-system'
 import { useAssetUrl } from '@studio/hooks'
 import { formatDateTime } from '@studio/format'
 import type { ArtVersionDto } from '@studio/api'
@@ -10,6 +10,7 @@ export interface SourceArtCardProps {
   promptVersionNumber: number | null
   loading?: boolean
   error?: string | null
+  onViewOriginal?: () => void
 }
 
 function positiveNumber(value: unknown): number | null {
@@ -22,54 +23,65 @@ function canvasSizeOf(artVersion: ArtVersionDto): string | null {
   return width !== null && height !== null ? `${width} × ${height}` : null
 }
 
+/** 来源条是横向身份行：缩略图、版本、确认时间、提示词与画布信息保持在一行内可换行。 */
 export const SourceArtCard: React.FC<SourceArtCardProps> = ({
   artVersion,
   promptVersionNumber,
   loading = false,
-  error = null
+  error = null,
+  onViewOriginal
 }) => {
   const { url, isLoading } = useAssetUrl(artVersion?.artworkAssetId ?? null)
   const canvasSize = artVersion ? canvasSizeOf(artVersion) : null
+  const promptLabel = promptVersionNumber !== null ? `第 ${promptVersionNumber} 版` : '不可用'
 
   return (
-    <section className={styles.card} aria-label="来源立绘" data-testid="source-art-card">
-      <header className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>来源立绘</h2>
-        {artVersion ? <span className={styles.meta}>第 {artVersion.versionNumber} 版</span> : null}
-      </header>
-
-      {loading ? <p className={styles.muted}>正在读取来源立绘…</p> : null}
-      {error ? <InlineNotice tone="danger">{error}</InlineNotice> : null}
-      {!loading && !error && !artVersion ? (
-        <InlineNotice tone="warning">还没有确认的来源立绘，请先回立绘工作台确认立绘。</InlineNotice>
+    <section className={styles.identityRow} aria-label="来源立绘" data-testid="source-art-card">
+      <ImageFrame className={styles.identityThumb}>
+        {isLoading ? (
+          <span className={styles.muted}>…</span>
+        ) : url ? (
+          <Thumbnail src={url} alt={`来源立绘第 ${artVersion?.versionNumber ?? '—'} 版`} />
+        ) : (
+          <span className={styles.muted}>—</span>
+        )}
+      </ImageFrame>
+      <div className={styles.identityBody}>
+        <h2 className={styles.identityTitle}>
+          <span>来源立绘</span>
+          {artVersion ? <span className={styles.meta}>第 {artVersion.versionNumber} 版</span> : null}
+        </h2>
+        {artVersion ? (
+          <p className={styles.identityMeta}>
+            确认 {formatDateTime(artVersion.createdAt)} · 依据提示词 {promptLabel} ·{' '}
+            {canvasSize ?? '尺寸未知'}
+          </p>
+        ) : (
+          <p className={styles.identityMeta}>还没有可用于检测的来源立绘。</p>
+        )}
+      </div>
+      <p className={styles.identityHint}>检测只读原图，不改变来源立绘</p>
+      {onViewOriginal && artVersion ? (
+        <div className={styles.identityActions}>
+          <Button variant="quiet" size="sm" onClick={onViewOriginal}>
+            查看原图
+          </Button>
+        </div>
       ) : null}
-
-      {artVersion ? (
-        <>
-          <ImageFrame className={styles.thumbnailFrame}>
-            {isLoading ? (
-              <span className={styles.muted}>正在加载缩略图…</span>
-            ) : url ? (
-              <Thumbnail src={url} alt={`来源立绘第 ${artVersion.versionNumber} 版`} />
-            ) : (
-              <span className={styles.muted}>缩略图不可用</span>
-            )}
-          </ImageFrame>
-          <dl className={styles.metaList}>
-            <div>
-              <dt>确认时间</dt>
-              <dd>{formatDateTime(artVersion.createdAt)}</dd>
-            </div>
-            <div>
-              <dt>来源提示词版本</dt>
-              <dd>{promptVersionNumber !== null ? `第 ${promptVersionNumber} 版` : '不可用'}</dd>
-            </div>
-            <div>
-              <dt>画布尺寸</dt>
-              <dd>{canvasSize ?? '未知'}</dd>
-            </div>
-          </dl>
-        </>
+      {loading ? (
+        <div className={styles.identityNotice}>
+          <p className={styles.muted}>正在读取来源立绘…</p>
+        </div>
+      ) : null}
+      {error ? (
+        <div className={styles.identityNotice}>
+          <InlineNotice tone="danger">{error}</InlineNotice>
+        </div>
+      ) : null}
+      {!loading && !error && !artVersion ? (
+        <div className={styles.identityNotice}>
+          <InlineNotice tone="warning">还没有确认的来源立绘，请先回立绘工作台确认立绘。</InlineNotice>
+        </div>
       ) : null}
     </section>
   )

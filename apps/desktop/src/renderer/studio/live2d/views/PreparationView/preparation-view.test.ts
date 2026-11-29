@@ -16,9 +16,13 @@ import {
   pendingCheckIds,
   planRefinementCandidates,
   preparationAuditSubject,
+  preparationCheckLabel,
   preparationDecisionsComplete,
   preparationDirty,
+  preparationGateItems,
+  preparationOverlayBoxes,
   preparationPlanHash,
+  preparationSuggestions,
   readPreparationPlan,
   readyArtCandidates,
   sourceIsLayerReadyInput,
@@ -62,12 +66,15 @@ function makeDraft(overrides: Partial<PreparationDraft> = {}): PreparationDraft 
 }
 
 function reportWith(
-  statuses: Partial<Record<SuitabilityCheckId, SuitabilityCheckStatus>> = {}
+  statuses: Partial<Record<SuitabilityCheckId, SuitabilityCheckStatus>> = {},
+  messages: Partial<Record<SuitabilityCheckId, string>> = {},
+  evidence: Partial<Record<SuitabilityCheckId, unknown>> = {}
 ): SuitabilityReport {
   const checks: SuitabilityCheck[] = SUITABILITY_CHECK_IDS.map((id) => ({
     id,
     status: statuses[id] ?? 'pass',
-    message: `检查 ${id}`
+    message: messages[id] ?? `检查 ${id}`,
+    ...(evidence[id] === undefined ? {} : { evidence: evidence[id] as Record<string, unknown> })
   }))
   const overall = checks.some((check) => check.status === 'blocker')
     ? 'blocker'
@@ -172,6 +179,156 @@ describe('auditChecks', () => {
       'text.presence'
     ])
     expect(auditChecks(null)).toEqual([])
+  })
+})
+
+describe('preparationOverlayBoxes', () => {
+  it('maps valid evidence bbox percentages into labeled overlays', () => {
+    const audit = makeAudit({
+      report: reportWith(
+        { 'identity.anchors': 'warning' },
+        {},
+        {
+          'identity.anchors': { bbox: { x: 10, y: 20, width: 30, height: 40 } },
+          'canvas.bounds': { bbox: [5, 6, 7, 8] }
+        }
+      )
+    })
+
+    const boxes = preparationOverlayBoxes(audit)
+
+    expect(boxes.find((box) => box.id === 'identity.anchors')).toEqual({
+      id: 'identity.anchors',
+      label: '身份锚点',
+      status: 'warning',
+      bounds: { x: 10, y: 20, width: 30, height: 40 }
+    })
+    expect(boxes.find((box) => box.id === 'canvas.bounds')?.bounds).toEqual({
+      x: 5,
+      y: 6,
+      width: 7,
+      height: 8
+    })
+    expect(preparationCheckLabel('background.separability')).toBe('背景可分性')
+  })
+
+  it('returns no boxes without a completed report', () => {
+    expect(preparationOverlayBoxes(null)).toEqual([])
+    expect(preparationOverlayBoxes(makeAudit({ report: null }))).toEqual([])
+  })
+
+  it('keeps bounds null for missing, negative, non-finite, malformed and out-of-range evidence', () => {
+    const invalidEvidence: unknown[] = [
+      undefined,
+      { bbox: null },
+      { bbox: [] },
+      { bbox: [10, 10, 20] },
+      { bbox: [10, 10, -20, 30] },
+      { bbox: [Number.NaN, 10, 20, 30] },
+      { bbox: [10, 10, Number.POSITIVE_INFINITY, 30] },
+      { bbox: { x: 101, y: 10, width: 20, height: 30 } },
+      { bbox: { x: 10, y: 10, width: 0, height: 30 } },
+      { bbox: { x: 90, y: 10, width: 20, height: 30 } },
+      { bbox: { x: 10, y: 10, width: 20, height: 95 } },
+      { bbox: { x: '10', y: 10, width: 20, height: 30 } },
+      { bbox: { y: 10, width: 20, height: 30 } }
+    ]
+
+    for (const evidence of invalidEvidence) {
+      const audit = makeAudit({ report: reportWith({}, {}, { 'props.risk': evidence }) })
+      const box = preparationOverlayBoxes(audit).find((candidate) => candidate.id === 'props.risk')
+      expect(box?.bounds, JSON.stringify(evidence)).toBeNull()
+    }
+  })
+})
+
+describe('preparationSuggestions', () => {
+  it('orders blockers before warnings and needs-user checks and drops resolved items', () => {
+    const audit = makeAudit({
+      report: reportWith({
+        'identity.anchors': 'warning',
+        'props.risk': 'blocker',
+        'expression.info': 'needs_user',
+        'color.separation': 'warning'
+      })
+    })
+
+    expect(preparationSuggestions(audit).map((check) => check.id)).toEqual([
+      'props.risk',
+      'color.separation',
+      'identity.anchors',
+      'expression.info'
+    ])
+    expect(preparationSuggestions(null)).toEqual([])
+    expect(preparationSuggestions(makeAudit({ report: null }))).toEqual([])
+  })
+})
+
+describe('preparationGateItems', () => {
+  it('maps the four acceptance checks to gate states with human labels', () => {
+    const audit = makeAudit({
+      report: reportWith(
+        {
+          'canvas.bounds': 'pass',
+          'background.separability': 'blocker',
+          'body.range': 'warning',
+          'identity.anchors': 'needs_user'
+        },
+        { 'background.separability': '背景是渐变并带地面投影' }
+      )
+    })
+
+    const gates = preparationGateItems(audit)
+
+    expect(gates.map((gate) => [gate.id, gate.label, gate.status])).toEqual([
+      ['canvas.bounds', '主体唯一', 'pass'],
+      ['background.separability', '背景纯色', 'blocked'],
+      ['body.range', '全身入画', 'warning'],
+      ['identity.anchors', '双手可见', 'pending']
+    ])
+    expect(gates.find((gate) => gate.id === 'background.separability')?.detail).toBe('背景是渐变并带地面投影')
+    expect(gates.find((gate) => gate.id === 'canvas.bounds')?.detail).toBe('检查 canvas.bounds')
+  })
+
+  it('turns decided risks into passed gates instead of leaving a stale blocker', () => {
+    const audit = makeAudit({
+      report: reportWith({ 'background.separability': 'blocker', 'body.range': 'warning' }),
+      decisions: [
+        {
+          id: 'decision_1',
+          decision: 'accept_risk',
+          checkIds: ['background.separability'],
+          reason: '接受'
+        },
+        {
+          id: 'decision_2',
+          decision: 'acknowledge_warnings',
+          checkIds: ['body.range'],
+          reason: '已确认'
+        }
+      ]
+    })
+
+    const gates = preparationGateItems(audit)
+
+    expect(gates.find((gate) => gate.id === 'background.separability')).toMatchObject({
+      status: 'pass',
+      detail: '已接受风险'
+    })
+    expect(gates.find((gate) => gate.id === 'body.range')).toMatchObject({
+      status: 'pass',
+      detail: '已确认警告'
+    })
+  })
+
+  it('reports every gate as pending before a report exists', () => {
+    expect(preparationGateItems(null).map((gate) => gate.status)).toEqual([
+      'pending',
+      'pending',
+      'pending',
+      'pending'
+    ])
+    expect(preparationGateItems(makeAudit({ report: null, status: 'running' }))[0]?.detail).toBe('审计运行中')
   })
 })
 
