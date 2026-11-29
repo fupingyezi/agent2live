@@ -26,6 +26,7 @@
   color: var(--a2l-color-warning);
 }
 .toneDanger {
-  background: var(--a2l-color-danger-border);
+  background: var(--a2l-color-surface);
+  border: var(--a2l-border-width) solid var(--a2l-color-danger-border);
   color: var(--a2l-color-danger);
 }
