@@ -265,6 +265,276 @@ export function layerCandidateAcceptBlockReason(
   return null
 }
 
+/** 画布视图：当前文档、AI 候选或差异对照。 */
+export type PsdViewMode = 'current' | 'candidate' | 'diff'
+
+export interface PsdViewModeOption {
+  id: PsdViewMode
+  label: string
+  disabled: boolean
+}
+
+/** 候选和差异视图只在存在候选时可用，当前视图永远可选。 */
+export function psdViewModes(hasCandidate: boolean): PsdViewModeOption[] {
+  return [
+    { id: 'current', label: '当前候选', disabled: false },
+    { id: 'candidate', label: 'AI 候选', disabled: !hasCandidate },
+    { id: 'diff', label: '差异', disabled: !hasCandidate }
+  ]
+}
+
+export interface SelectionBounds {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+export interface SelectionSummary {
+  pixels: number
+  /** 图层局部坐标的闭区间包围盒；没有选中像素时为 null。 */
+  bounds: SelectionBounds | null
+}
+
+export function selectionSummary(selection: PsdSelection | null): SelectionSummary {
+  if (selection === null) return { pixels: 0, bounds: null }
+  let pixels = 0
+  let left = Number.POSITIVE_INFINITY
+  let top = Number.POSITIVE_INFINITY
+  let right = Number.NEGATIVE_INFINITY
+  let bottom = Number.NEGATIVE_INFINITY
+  for (let row = 0; row < selection.height; row += 1) {
+    for (let column = 0; column < selection.width; column += 1) {
+      if ((selection.mask[row * selection.width + column] ?? 0) === 0) continue
+      pixels += 1
+      left = Math.min(left, column)
+      top = Math.min(top, row)
+      right = Math.max(right, column)
+      bottom = Math.max(bottom, row)
+    }
+  }
+  if (pixels === 0) return { pixels: 0, bounds: null }
+  return { pixels, bounds: { left, top, right, bottom } }
+}
+
+/** 状态条上的像素数按千位分组，与画布 chip 和候选摘要保持一致。 */
+export function formatPixelCount(count: number): string {
+  const value = Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0
+  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+}
+
+function candidateTargetLayerIds(candidate: Live2DEditRunDto): string[] {
+  const value = candidate.context['targetLayerIds']
+  if (!Array.isArray(value)) return []
+  return value.filter((entry): entry is string => typeof entry === 'string')
+}
+
+export type LayerCandidateCheckId = 'input' | 'targets' | 'locked' | 'composite'
+
+export interface LayerCandidateCheck {
+  id: LayerCandidateCheckId
+  label: string
+  passed: boolean
+}
+
+export interface LayerCandidateReview {
+  checks: LayerCandidateCheck[]
+  blockReason: string | null
+  blocked: boolean
+  stale: boolean
+  /** 落在目标层集合之外、且不是新增图层的改动；新增图层由服务端显式允许。 */
+  outOfTargetChanges: LayerCandidateChange[]
+}
+
+/**
+ * 候选审查把接受条件拆成四个可见结论：基底未变、改动范围受限、锁定层未动、
+ * 预览资产已生成。目标范围按服务端的“既有图层必须落在目标集合内”规则判断。
+ */
+export function layerCandidateReview(
+  candidate: Live2DEditRunDto,
+  document: Live2DDocumentDto | null,
+  currentState: Live2DLayerDocumentState
+): LayerCandidateReview {
+  const candidateState = readLayerDocumentState(candidate.candidateState)
+  const diff = layerCandidateDiff(currentState, candidateState)
+  const targets = new Set(candidateTargetLayerIds(candidate))
+  const outOfTargetChanges = diff.changes.filter(
+    (change) => change.kind !== 'added' && !targets.has(change.layerId)
+  )
+  const locked = new Set(currentState.items.filter((item) => item.locked).map((item) => item.id))
+  const checks: LayerCandidateCheck[] = [
+    {
+      id: 'input',
+      label: '输入未改动',
+      passed:
+        candidate.status === 'preview_ready' &&
+        document !== null &&
+        candidate.documentId === document.id &&
+        candidate.baseContentHash === document.contentHash &&
+        candidate.baseRowVersion === document.rowVersion
+    },
+    {
+      id: 'targets',
+      label: '只改目标选区',
+      passed: candidateState !== null && targets.size > 0 && outOfTargetChanges.length === 0
+    },
+    {
+      id: 'locked',
+      label: '锁定层未改动',
+      passed: candidateState !== null && diff.changes.every((change) => !locked.has(change.layerId))
+    },
+    {
+      id: 'composite',
+      label: '合成预览已生成',
+      passed: candidateState !== null && candidate.afterAssetIds.length > 0
+    }
+  ]
+  const blockReason = layerCandidateAcceptBlockReason(candidate, document)
+  return {
+    checks,
+    blockReason,
+    blocked:
+      candidate.status === 'preview_ready' && (blockReason !== null || checks.some((check) => !check.passed)),
+    stale: candidate.status === 'stale',
+    outOfTargetChanges
+  }
+}
+
+export interface LayerCandidateDiffCounts {
+  addedPixels: number
+  removedPixels: number
+  modifiedPixels: number
+  /** 文档坐标的闭区间包围盒；所有改动层的包围盒并集。 */
+  bbox: SelectionBounds | null
+}
+
+/** 差异视图按图层包围盒估算新增、删除和修改面积，不伪造像素级噪声。 */
+export function layerCandidateDiffCounts(
+  base: Live2DLayerDocumentState | null,
+  candidate: Live2DLayerDocumentState | null
+): LayerCandidateDiffCounts {
+  const counts: LayerCandidateDiffCounts = {
+    addedPixels: 0,
+    removedPixels: 0,
+    modifiedPixels: 0,
+    bbox: null
+  }
+  if (candidate === null) return counts
+  const baseItems = new Map((base?.items ?? []).map((item) => [item.id, item]))
+  const candidateItems = new Map(candidate.items.map((item) => [item.id, item]))
+  for (const change of layerCandidateDiff(base, candidate).changes) {
+    const item =
+      change.kind === 'removed' ? baseItems.get(change.layerId) : candidateItems.get(change.layerId)
+    if (item === undefined) continue
+    const pixels = (item.bbox[2] - item.bbox[0]) * (item.bbox[3] - item.bbox[1])
+    if (change.kind === 'added') counts.addedPixels += pixels
+    else if (change.kind === 'removed') counts.removedPixels += pixels
+    else counts.modifiedPixels += pixels
+    const bbox = counts.bbox
+    counts.bbox = {
+      left: bbox === null ? item.bbox[0] : Math.min(bbox.left, item.bbox[0]),
+      top: bbox === null ? item.bbox[1] : Math.min(bbox.top, item.bbox[1]),
+      right: bbox === null ? item.bbox[2] - 1 : Math.max(bbox.right, item.bbox[2] - 1),
+      bottom: bbox === null ? item.bbox[3] - 1 : Math.max(bbox.bottom, item.bbox[3] - 1)
+    }
+  }
+  return counts
+}
+
+/** 选区之外的图层按文档包围盒相交计数，作为助手上下文里的“相交 N 层”。 */
+export function layerSelectionIntersectionCount(
+  state: Live2DLayerDocumentState,
+  selection: PsdSelection | null
+): number {
+  if (selection === null) return 0
+  const summary = selectionSummary(selection)
+  const layer = state.items.find((item) => item.id === selection.layerId)
+  if (summary.bounds === null || layer === undefined) return 0
+  const left = layer.bbox[0] + summary.bounds.left
+  const top = layer.bbox[1] + summary.bounds.top
+  const right = layer.bbox[0] + summary.bounds.right
+  const bottom = layer.bbox[1] + summary.bounds.bottom
+  let count = 0
+  for (const item of state.items) {
+    if (item.id === selection.layerId) continue
+    if (item.bbox[0] > right || item.bbox[2] - 1 < left) continue
+    if (item.bbox[1] > bottom || item.bbox[3] - 1 < top) continue
+    count += 1
+  }
+  return count
+}
+
+export type PsdGateStatus = 'pass' | 'warning' | 'blocked' | 'pending'
+
+export interface PsdGateItem {
+  id: string
+  label: string
+  status: PsdGateStatus
+  detail?: string
+}
+
+/** 阶段验收条只汇总可被当前数据证明的结论，不用颜色替代文字。 */
+export function psdGateItems(
+  state: Live2DLayerDocumentState,
+  selection: PsdSelection | null,
+  dirty: boolean,
+  candidate: Live2DEditRunDto | null
+): PsdGateItem[] {
+  return [
+    {
+      id: 'layer-document',
+      label: '图层文档',
+      status: state.validation.passed ? 'pass' : 'blocked',
+      ...(state.validation.passed ? {} : { detail: '图层文档验证未通过' })
+    },
+    {
+      id: 'required-roles',
+      label: '必需角色',
+      status: state.validation.blockers.length === 0 ? 'pass' : 'blocked',
+      ...(state.validation.blockers.length === 0 ? {} : { detail: state.validation.blockers.join('、') })
+    },
+    {
+      id: 'selection',
+      label: '选区',
+      status: selection === null ? 'warning' : 'pass',
+      ...(selection === null ? { detail: '还没有选区' } : {})
+    },
+    {
+      id: 'saved',
+      label: '保存状态',
+      status: dirty ? 'warning' : 'pass',
+      ...(dirty ? { detail: '有未保存的修改' } : {})
+    },
+    {
+      id: 'ai-candidate',
+      label: 'AI 候选',
+      status:
+        candidate === null
+          ? 'pending'
+          : candidate.status === 'preview_ready'
+            ? 'pass'
+            : candidate.status === 'stale'
+              ? 'warning'
+              : 'blocked'
+    }
+  ]
+}
+
+export function psdGateSummaryLabel(items: readonly PsdGateItem[]): string {
+  let pass = 0
+  let warning = 0
+  let blocked = 0
+  for (const item of items) {
+    if (item.status === 'pass') pass += 1
+    else if (item.status === 'warning') warning += 1
+    else if (item.status === 'blocked') blocked += 1
+  }
+  let label = `本页验收 ${String(pass)} 通过`
+  if (warning > 0) label += ` ${String(warning)} 提示`
+  if (blocked > 0) label += ` ${String(blocked)} 阻塞`
+  return label
+}
+
 function sameItem(left: Live2DLayerDocumentItem, right: Live2DLayerDocumentItem): boolean {
   return (
     left.id === right.id &&

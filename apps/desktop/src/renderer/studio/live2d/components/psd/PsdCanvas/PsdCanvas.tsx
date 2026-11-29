@@ -7,18 +7,21 @@ import type { PsdSelection } from '../../../views/PsdView/psd-store'
 import {
   documentPointFromClient,
   documentPointToLayer,
+  formatPixelCount,
   layerImageSourceRect,
   layerSelectionOrigin,
   layerSizeOf,
   maskRgba,
   paintDocumentLayers,
+  selectionSummary,
   type CanvasPoint
 } from '../../../views/PsdView/psd-view'
 import { lassoPathMask, type MaskPoint } from '../../../views/PsdView/selection/lasso'
 import { magicWandMask, type MagicWandImage } from '../../../views/PsdView/selection/magic-wand'
+import { rectangleMask } from '../../../views/PsdView/selection/rectangle'
 import styles from '../../../views/PsdView/PsdView.module.scss'
 
-export type SelectionTool = 'wand' | 'lasso' | 'polygon'
+export type SelectionTool = 'wand' | 'lasso' | 'polygon' | 'rect'
 
 export interface PsdCanvasProps {
   state: Live2DLayerDocumentState
@@ -28,6 +31,10 @@ export interface PsdCanvasProps {
   tool: SelectionTool
   tolerance: number
   contiguous: boolean
+  /** 对比视图只读展示候选合成，禁用指针手势与键盘选区操作。 */
+  readOnly?: boolean
+  ariaLabel?: string
+  testId?: string
   onMaskResult(selection: PsdSelection): void
   onNudgeSelection(deltaX: number, deltaY: number): void
   onCommitSelectionMove(): void
@@ -188,6 +195,23 @@ function drawPendingPath(
   context.stroke()
 }
 
+function drawPendingRect(
+  context: CanvasRenderingContext2D,
+  rect: { start: CanvasPoint; end: CanvasPoint } | null,
+  element: HTMLElement
+): void {
+  if (rect === null) return
+  context.strokeStyle = tokenColor(element, '--a2l-color-focus')
+  context.lineWidth = 1
+  context.beginPath()
+  context.moveTo(rect.start.x, rect.start.y)
+  context.lineTo(rect.end.x, rect.start.y)
+  context.lineTo(rect.end.x, rect.end.y)
+  context.lineTo(rect.start.x, rect.end.y)
+  context.closePath()
+  context.stroke()
+}
+
 export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   state,
   activeLayerId,
@@ -196,6 +220,9 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   tool,
   tolerance,
   contiguous,
+  readOnly = false,
+  ariaLabel,
+  testId,
   onMaskResult,
   onNudgeSelection,
   onCommitSelectionMove,
@@ -203,17 +230,21 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
 }) => {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null)
   const lassoRef = React.useRef<MaskPoint[]>([])
+  const rectRef = React.useRef<{ start: CanvasPoint; end: CanvasPoint } | null>(null)
   const drawingRef = React.useRef(false)
   const [lassoPoints, setLassoPoints] = React.useState<MaskPoint[]>([])
   const [polygonPoints, setPolygonPoints] = React.useState<MaskPoint[]>([])
+  const [rectPoints, setRectPoints] = React.useState<{ start: CanvasPoint; end: CanvasPoint } | null>(null)
   const images = useLayerImages(state)
   const activeItem = state.items.find((item) => item.id === activeLayerId) ?? null
 
   const clearGesture = (): void => {
     drawingRef.current = false
     lassoRef.current = []
+    rectRef.current = null
     setLassoPoints([])
     setPolygonPoints([])
+    setRectPoints(null)
   }
 
   React.useEffect(() => {
@@ -229,6 +260,24 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
       width: origin.width,
       height: origin.height,
       mask: lassoPathMask(local, origin.width, origin.height)
+    })
+  }
+
+  const emitRectangle = (start: CanvasPoint, end: CanvasPoint): void => {
+    if (activeItem === null) return
+    if (start.x === end.x && start.y === end.y) return
+    const origin = layerSelectionOrigin(activeItem)
+    const mask = rectangleMask(
+      documentPointToLayer(start, activeItem),
+      documentPointToLayer(end, activeItem),
+      origin.width,
+      origin.height
+    )
+    onMaskResult({
+      layerId: activeItem.id,
+      width: origin.width,
+      height: origin.height,
+      mask
     })
   }
 
@@ -269,6 +318,7 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   }
 
   const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>): void => {
+    if (readOnly) return
     event.currentTarget.focus()
     if (event.button !== 0 || activeItem === null || tool === 'polygon') return
     const point = pointFromEvent(event)
@@ -278,17 +328,31 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
       return
     }
     drawingRef.current = true
-    lassoRef.current = [point]
-    setLassoPoints([point])
+    if (tool === 'rect') {
+      const rect = { start: point, end: point }
+      rectRef.current = rect
+      setRectPoints(rect)
+    } else {
+      lassoRef.current = [point]
+      setLassoPoints([point])
+    }
     if (typeof event.currentTarget.setPointerCapture === 'function') {
       event.currentTarget.setPointerCapture(event.pointerId)
     }
   }
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>): void => {
-    if (!drawingRef.current) return
+    if (readOnly || !drawingRef.current) return
     const point = pointFromEvent(event)
     if (point === null) return
+    if (tool === 'rect') {
+      const current = rectRef.current
+      if (current === null) return
+      const rect = { start: current.start, end: point }
+      rectRef.current = rect
+      setRectPoints(rect)
+      return
+    }
     const previous = lassoRef.current[lassoRef.current.length - 1]
     if (previous !== undefined && previous.x === point.x && previous.y === point.y) return
     const next = [...lassoRef.current, point]
@@ -297,8 +361,15 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   }
 
   const handlePointerUp = (): void => {
-    if (!drawingRef.current) return
+    if (readOnly || !drawingRef.current) return
     drawingRef.current = false
+    if (tool === 'rect') {
+      const rect = rectRef.current
+      rectRef.current = null
+      setRectPoints(null)
+      if (rect !== null) emitRectangle(rect.start, rect.end)
+      return
+    }
     const points = lassoRef.current
     lassoRef.current = []
     setLassoPoints([])
@@ -306,6 +377,7 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   }
 
   const handleClick = (event: React.MouseEvent<HTMLCanvasElement>): void => {
+    if (readOnly) return
     if (tool !== 'polygon' || event.detail > 1 || activeItem === null) return
     const canvas = canvasRef.current
     if (canvas === null) return
@@ -321,11 +393,12 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   }
 
   const handleDoubleClick = (): void => {
-    if (tool !== 'polygon') return
+    if (readOnly || tool !== 'polygon') return
     closePolygon()
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLCanvasElement>): void => {
+    if (readOnly) return
     const step = event.shiftKey ? 10 : 1
     switch (event.key) {
       case 'ArrowLeft':
@@ -359,7 +432,8 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
     }
   }
 
-  const overlaySelection = selectionPreview ?? selection
+  const overlaySelection = readOnly ? null : (selectionPreview ?? selection)
+  const selectionPixels = selectionSummary(overlaySelection).pixels
 
   React.useEffect(() => {
     const canvas = canvasRef.current
@@ -372,27 +446,33 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
       drawSelectionOverlay(context, state, overlaySelection, canvas)
     }
     drawPendingPath(context, tool === 'polygon' ? polygonPoints : lassoPoints, canvas)
-  }, [state, images, overlaySelection, tool, polygonPoints, lassoPoints])
+    drawPendingRect(context, rectPoints, canvas)
+  }, [state, images, overlaySelection, tool, polygonPoints, lassoPoints, rectPoints])
 
   return (
-    <div className={styles.canvasStage}>
+    <div className={styles.canvasStage} data-read-only={readOnly ? 'true' : 'false'}>
       <canvas
         ref={canvasRef}
         className={styles.canvasSurface}
         width={state.width}
         height={state.height}
-        tabIndex={0}
-        role="application"
-        aria-label="PSD 图层画布"
-        data-testid="psd-canvas"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onClick={handleClick}
-        onDoubleClick={handleDoubleClick}
-        onKeyDown={handleKeyDown}
+        tabIndex={readOnly ? -1 : 0}
+        role={readOnly ? 'img' : 'application'}
+        aria-label={ariaLabel ?? (readOnly ? 'AI 候选预览' : 'PSD 图层画布')}
+        data-testid={testId ?? (readOnly ? 'psd-candidate-canvas' : 'psd-canvas')}
+        onPointerDown={readOnly ? undefined : handlePointerDown}
+        onPointerMove={readOnly ? undefined : handlePointerMove}
+        onPointerUp={readOnly ? undefined : handlePointerUp}
+        onClick={readOnly ? undefined : handleClick}
+        onDoubleClick={readOnly ? undefined : handleDoubleClick}
+        onKeyDown={readOnly ? undefined : handleKeyDown}
       />
-      {tool === 'polygon' && polygonPoints.length > 0 ? (
+      {!readOnly && overlaySelection !== null && selectionPixels > 0 ? (
+        <div className={styles.selectionChip} data-testid="psd-selection-chip">
+          选区 {formatPixelCount(selectionPixels)} px
+        </div>
+      ) : null}
+      {!readOnly && tool === 'polygon' && polygonPoints.length > 0 ? (
         <div className={styles.canvasTools}>
           <span className={styles.muted}>多边形 {polygonPoints.length} 个顶点</span>
           <Button size="sm" variant="secondary" disabled={polygonPoints.length < 3} onClick={closePolygon}>

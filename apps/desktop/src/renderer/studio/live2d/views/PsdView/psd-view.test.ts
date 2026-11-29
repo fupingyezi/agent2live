@@ -5,18 +5,26 @@ import type { PsdSelection } from './psd-store'
 import {
   documentPointFromClient,
   documentPointToLayer,
+  formatPixelCount,
   layerCandidateAcceptBlockReason,
   layerCandidateDiff,
+  layerCandidateDiffCounts,
+  layerCandidateReview,
   layerDrawOrigin,
   layerImageSourceRect,
   layerPointToDocument,
+  layerSelectionIntersectionCount,
   layerSelectionOrigin,
   manualLayerId,
   maskPngBlob,
   maskRgba,
   paintDocumentLayers,
   pngDimensions,
+  psdGateItems,
+  psdGateSummaryLabel,
+  psdViewModes,
   readLayerDocumentState,
+  selectionSummary,
   type LayerPaintSurface,
   type MaskPngSurface
 } from './psd-view'
@@ -364,6 +372,163 @@ describe('layer candidate diff', () => {
 
   it('returns an empty diff when the candidate content cannot be read', () => {
     expect(layerCandidateDiff(state(), null)).toEqual({ changes: [], changedPixels: 0 })
+  })
+})
+
+describe('selection summary', () => {
+  it('counts selected pixels and reports an inclusive layer-local bbox', () => {
+    const mask = Uint8Array.from([0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0])
+    expect(selectionSummary(selection(Array.from(mask), 4, 3))).toEqual({
+      pixels: 3,
+      bounds: { left: 1, top: 0, right: 3, bottom: 1 }
+    })
+  })
+
+  it('reports no bounds for missing or empty selections', () => {
+    expect(selectionSummary(null)).toEqual({ pixels: 0, bounds: null })
+    expect(selectionSummary(selection([0, 0, 0, 0], 2, 2))).toEqual({ pixels: 0, bounds: null })
+  })
+
+  it('groups pixel counts for the status strip and canvas chip', () => {
+    expect(formatPixelCount(12480)).toBe('12,480')
+    expect(formatPixelCount(0)).toBe('0')
+  })
+})
+
+describe('psd view modes', () => {
+  it('enables candidate and diff views only when a candidate exists', () => {
+    expect(psdViewModes(false).map((mode) => [mode.label, mode.disabled])).toEqual([
+      ['当前候选', false],
+      ['AI 候选', true],
+      ['差异', true]
+    ])
+    expect(psdViewModes(true).every((mode) => !mode.disabled)).toBe(true)
+  })
+})
+
+describe('layer candidate review', () => {
+  const targets = { targetLayerIds: ['face'] }
+
+  it('passes all four review checks for a scoped candidate with preview assets', () => {
+    const review = layerCandidateReview(
+      candidate({ context: targets, afterAssetIds: ['asset-after'] }),
+      documentOf(state()),
+      state()
+    )
+    expect(review.checks.map((check) => [check.label, check.passed])).toEqual([
+      ['输入未改动', true],
+      ['只改目标选区', true],
+      ['锁定层未改动', true],
+      ['合成预览已生成', true]
+    ])
+    expect(review.blocked).toBe(false)
+    expect(review.stale).toBe(false)
+    expect(review.outOfTargetChanges).toEqual([])
+  })
+
+  it('blocks a candidate that changes layers outside its target set', () => {
+    const changed = state(
+      requiredItems().map((entry) => (entry.id === 'body' ? { ...entry, opacity: 0.5 } : entry))
+    )
+    const review = layerCandidateReview(
+      candidate({ context: targets, candidateState: changed }),
+      documentOf(state()),
+      state()
+    )
+    expect(review.checks.find((check) => check.id === 'targets')?.passed).toBe(false)
+    expect(review.outOfTargetChanges.map((change) => change.name)).toEqual(['body'])
+    expect(review.blocked).toBe(true)
+  })
+
+  it('blocks candidates that touch a layer locked in the current document', () => {
+    const locked = state(
+      requiredItems().map((entry) => (entry.id === 'face' ? { ...entry, locked: true } : entry))
+    )
+    const review = layerCandidateReview(candidate({ context: targets }), documentOf(locked), locked)
+    expect(review.checks.find((check) => check.id === 'locked')?.passed).toBe(false)
+    expect(review.blocked).toBe(true)
+  })
+
+  it('blocks candidates without generated preview assets', () => {
+    const review = layerCandidateReview(
+      candidate({ context: targets, afterAssetIds: [] }),
+      documentOf(state()),
+      state()
+    )
+    expect(review.checks.find((check) => check.id === 'composite')?.passed).toBe(false)
+    expect(review.blocked).toBe(true)
+  })
+
+  it('marks stale candidates separately from blocked candidates', () => {
+    const review = layerCandidateReview(
+      candidate({ status: 'stale', context: targets }),
+      documentOf(state()),
+      state()
+    )
+    expect(review.stale).toBe(true)
+    expect(review.blocked).toBe(false)
+    expect(review.checks.find((check) => check.id === 'input')?.passed).toBe(false)
+  })
+})
+
+describe('layer candidate diff counts', () => {
+  it('splits changed areas into added, removed and modified pixel estimates with a document bbox', () => {
+    const base = state([
+      item('body', [0, 0, 32, 32]),
+      item('face', [10, 20, 18, 24]),
+      item('mouth', [13, 22, 15, 23])
+    ])
+    const next = state([
+      item('body', [0, 0, 32, 32]),
+      { ...item('face', [10, 20, 18, 24]), opacity: 0.5 },
+      item('hair', [0, 0, 4, 8])
+    ])
+    const counts = layerCandidateDiffCounts(base, next)
+    expect(counts).toEqual({
+      addedPixels: 32,
+      removedPixels: 2,
+      modifiedPixels: 32,
+      bbox: { left: 0, top: 0, right: 17, bottom: 23 }
+    })
+  })
+
+  it('returns empty counts when the candidate cannot be read', () => {
+    expect(layerCandidateDiffCounts(state(), null)).toEqual({
+      addedPixels: 0,
+      removedPixels: 0,
+      modifiedPixels: 0,
+      bbox: null
+    })
+  })
+})
+
+describe('selection intersections', () => {
+  it('counts other layers whose document bbox overlaps the selection bbox', () => {
+    const selectionMask = new Uint8Array(8 * 4).fill(1)
+    expect(layerSelectionIntersectionCount(state(), selection(Array.from(selectionMask), 8, 4))).toBe(3)
+  })
+})
+
+describe('psd gate items', () => {
+  it('summarises saved, selection, validation and candidate gates', () => {
+    const items = psdGateItems(state(), null, true, null)
+    expect(items.map((entry) => [entry.id, entry.status])).toEqual([
+      ['layer-document', 'pass'],
+      ['required-roles', 'pass'],
+      ['selection', 'warning'],
+      ['saved', 'warning'],
+      ['ai-candidate', 'pending']
+    ])
+    expect(psdGateSummaryLabel(items)).toBe('本页验收 2 通过 2 提示')
+  })
+
+  it('counts blocked roles and blocked candidates as blockers', () => {
+    const invalid = {
+      ...state(),
+      validation: { passed: false, blockers: ['broken'], warnings: [] }
+    }
+    const items = psdGateItems(invalid, selection([1, 0, 0, 0], 2, 2), false, candidate({ status: 'stale' }))
+    expect(psdGateSummaryLabel(items)).toBe('本页验收 2 通过 1 提示 2 阻塞')
   })
 })
 

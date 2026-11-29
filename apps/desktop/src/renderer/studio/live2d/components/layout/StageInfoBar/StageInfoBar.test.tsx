@@ -32,6 +32,13 @@ describe('StageInfoBar', () => {
     expect(screen.getByTestId('stage-info-bar').tagName).toBe('HEADER')
   })
 
+  it('can render as a div inside an existing page header', () => {
+    render(<StageInfoBar as="div" title="图层文档" metadata={[{ label: '画布', value: '32 × 32' }]} />)
+
+    expect(screen.getByTestId('stage-info-bar').tagName).toBe('DIV')
+    expect(screen.getByRole('heading', { level: 1, name: '图层文档' })).toBeInTheDocument()
+  })
+
   it('omits the action region when no actions are supplied', () => {
     render(<StageInfoBar title="图层" metadata={[{ label: '模式', value: '候选审查' }]} />)
 

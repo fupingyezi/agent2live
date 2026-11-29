@@ -6,12 +6,19 @@ export interface StageInfoBarProps {
   title: React.ReactNode
   metadata: Array<{ label: string; value: React.ReactNode }>
   actions?: React.ReactNode
+  /** 嵌入已有的页头容器时改用 div，避免出现嵌套的 banner 地标。 */
+  as?: 'header' | 'div'
 }
 
 /** 阶段页的标题行：轻分隔线承载标题、标签值元信息和右侧操作，不占用卡片层级。 */
-export const StageInfoBar: React.FC<StageInfoBarProps> = ({ title, metadata, actions }) => {
+export const StageInfoBar: React.FC<StageInfoBarProps> = ({
+  title,
+  metadata,
+  actions,
+  as: Tag = 'header'
+}) => {
   return (
-    <header className={`${shared.dividerRow} ${styles.bar}`} data-testid="stage-info-bar">
+    <Tag className={`${shared.dividerRow} ${styles.bar}`} data-testid="stage-info-bar">
       <h1 className={styles.title}>{title}</h1>
       <dl className={styles.metadata}>
         {metadata.map((entry) => (
@@ -22,6 +29,6 @@ export const StageInfoBar: React.FC<StageInfoBarProps> = ({ title, metadata, act
         ))}
       </dl>
       {actions ? <div className={styles.actions}>{actions}</div> : null}
-    </header>
+    </Tag>
   )
 }

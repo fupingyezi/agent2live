@@ -5,24 +5,52 @@ import {
   ActionBar,
   Button,
   EmptyState,
+  ImageFrame,
   InlineNotice,
   PageHeader,
-  WorkbenchLayout
+  StatusPill,
+  Thumbnail,
+  WorkbenchLayout,
+  type StatusTone
 } from '@agent2live/design-system'
+import type { Live2DLayerDocumentState } from '@agent2live/contracts'
 import { uploadAsset } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
-import { LayerAssistant, LayerTree, PsdCanvas, SelectionTools, type SelectionTool } from '../../components'
+import { useAssetUrl } from '@studio/hooks'
+import { StageInfoBar } from '../../components'
+import {
+  LayerAssistant,
+  LayerTree,
+  PsdCanvas,
+  PsdViewToolbar,
+  type SelectionTool
+} from '../../components/psd'
 import { live2dKeys } from '../../api/keys'
-import { patchLive2DDocument, redoLive2DDocument, undoLive2DDocument } from '../../api/mutations'
+import {
+  acceptEditRun,
+  patchLive2DDocument,
+  redoLive2DDocument,
+  rejectEditRun,
+  undoLive2DDocument
+} from '../../api/mutations'
 import { getLive2DDocument, listLive2DDocuments, listLive2DOperations } from '../../api/queries'
-import type { Live2DDocumentDto, Live2DEditOperationDto } from '../../api/types'
+import type { Live2DDocumentDto, Live2DEditOperationDto, Live2DEditRunDto } from '../../api/types'
 import { live2dHref } from '../../view-state'
 import {
+  formatPixelCount,
+  layerCandidateDiff,
+  layerCandidateDiffCounts,
+  layerCandidateReview,
   layerSelectionOrigin,
   layerSizeOf,
   manualLayerId,
   pngDimensions,
-  readLayerDocumentState
+  psdGateItems,
+  psdGateSummaryLabel,
+  psdViewModes,
+  readLayerDocumentState,
+  selectionSummary,
+  type PsdViewMode
 } from './psd-view'
 import {
   usePsdStore,
@@ -42,6 +70,22 @@ export interface PsdViewProps {
   versionNumber?: number
   onDirtyChange?: (dirty: boolean) => void
 }
+
+interface DiffImageProps {
+  assetId: string | null
+  label: string
+}
+
+interface PsdDiffViewProps {
+  candidate: Live2DEditRunDto
+  base: Live2DLayerDocumentState
+}
+
+const CHANGE_LABELS = {
+  added: '新增',
+  removed: '删除',
+  modified: '修改'
+} as const
 
 function failureText(error: unknown): string {
   if (error instanceof Error) return error.message.slice(0, 200)
@@ -86,6 +130,61 @@ function snapshotFromDocument(document: Live2DDocumentDto): PsdDocumentSnapshot 
   }
 }
 
+function boundLabel(left: number, top: number, right: number, bottom: number): string {
+  return `${String(left)},${String(top)}–${String(right)},${String(bottom)}`
+}
+
+const DiffImage: React.FC<DiffImageProps> = ({ assetId, label }) => {
+  const { url } = useAssetUrl(assetId)
+  return (
+    <figure className={styles.preview}>
+      <ImageFrame className={styles.diffFrame}>
+        {url !== null ? <Thumbnail src={url} alt={label} /> : <span className={styles.muted}>无预览</span>}
+      </ImageFrame>
+      <figcaption className={styles.caption}>{label}</figcaption>
+    </figure>
+  )
+}
+
+/** 差异视图用候选冻结的前后证据做双栏对照；统计按图层包围盒估算，不伪造像素噪声。 */
+const PsdDiffView: React.FC<PsdDiffViewProps> = ({ candidate, base }) => {
+  const candidateState = readLayerDocumentState(candidate.candidateState)
+  const changes = layerCandidateDiff(base, candidateState).changes
+  const counts = layerCandidateDiffCounts(base, candidateState)
+  const bbox =
+    counts.bbox === null
+      ? '变化 bbox —'
+      : `变化 bbox ${boundLabel(counts.bbox.left, counts.bbox.top, counts.bbox.right, counts.bbox.bottom)}`
+
+  return (
+    <section className={styles.diffView} aria-label="差异预览" data-testid="psd-diff-view">
+      <div className={styles.diffStage}>
+        <span className={styles.selectionChip}>{bbox}</span>
+        <div className={styles.comparison}>
+          <DiffImage assetId={candidate.beforeAssetIds[0] ?? null} label="修改前" />
+          <DiffImage assetId={candidate.afterAssetIds[0] ?? null} label="修改后" />
+        </div>
+      </div>
+      <p className={styles.diffSummary} data-testid="psd-diff-summary">
+        差异 新增 {String(counts.addedPixels)} px 删除 {String(counts.removedPixels)} px 修改{' '}
+        {String(counts.modifiedPixels)} px
+      </p>
+      {changes.length > 0 ? (
+        <ul className={styles.diffChangeList} aria-label="图层差异">
+          {changes.map((change) => (
+            <li key={`${change.kind}:${change.layerId}`}>
+              {change.name}（{CHANGE_LABELS[change.kind]}）
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className={styles.muted}>没有可展示的图层差异。</p>
+      )}
+      <p className={styles.muted}>统计按图层包围盒估算。</p>
+    </section>
+  )
+}
+
 export const PsdView: React.FC<PsdViewProps> = ({
   characterId,
   projectId,
@@ -102,6 +201,8 @@ export const PsdView: React.FC<PsdViewProps> = ({
   const [activeLayerId, setActiveLayerId] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState<string | null>(null)
   const [pageError, setPageError] = React.useState<string | null>(null)
+  const [viewMode, setViewMode] = React.useState<PsdViewMode>('current')
+  const [activeCandidate, setActiveCandidate] = React.useState<Live2DEditRunDto | null>(null)
   const moveRef = React.useRef({ x: 0, y: 0 })
 
   const documentsQuery = useQuery({
@@ -183,6 +284,19 @@ export const PsdView: React.FC<PsdViewProps> = ({
     return () => window.removeEventListener('beforeunload', handler)
   }, [store.dirty])
 
+  React.useEffect(() => {
+    if (activeCandidate === null) setViewMode('current')
+  }, [activeCandidate])
+
+  const handleActiveCandidateChange = React.useCallback((candidate: Live2DEditRunDto | null): void => {
+    setActiveCandidate(candidate)
+  }, [])
+
+  const handlePreviewCandidate = React.useCallback((candidate: Live2DEditRunDto): void => {
+    setActiveCandidate(candidate)
+    setViewMode('candidate')
+  }, [])
+
   const parsedState = React.useMemo(() => readLayerDocumentState(document?.state ?? null), [document])
   const state = store.draft !== null && store.documentId === document?.id ? store.draft : parsedState
   const selection = store.selection
@@ -208,6 +322,10 @@ export const PsdView: React.FC<PsdViewProps> = ({
       queryClient.invalidateQueries({ queryKey: live2dKeys.document(documentId) }),
       queryClient.invalidateQueries({ queryKey: live2dKeys.operations(documentId) })
     ])
+  }
+
+  const invalidateCandidates = async (): Promise<void> => {
+    await queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(documentId) })
   }
 
   const runAction = async (action: string, operation: () => Promise<void>): Promise<void> => {
@@ -240,6 +358,23 @@ export const PsdView: React.FC<PsdViewProps> = ({
     void runAction('redo', async () => {
       const changed = await store.redo()
       if (changed) await invalidateDocument()
+    })
+  }
+
+  const acceptCandidate = (candidateId: string): void => {
+    if (document === null) return
+    void runAction('accept', async () => {
+      await acceptEditRun(document.id, candidateId, document.rowVersion)
+      setViewMode('current')
+      await Promise.all([invalidateDocument(), invalidateCandidates()])
+    })
+  }
+
+  const rejectCandidate = (candidateId: string): void => {
+    if (document === null) return
+    void runAction('reject', async () => {
+      await rejectEditRun(document.id, candidateId)
+      await invalidateCandidates()
     })
   }
 
@@ -420,31 +555,225 @@ export const PsdView: React.FC<PsdViewProps> = ({
     )
   }
 
-  const actionStatus = busy !== null ? '正在处理…' : store.dirty ? '有未保存的修改' : '图层操作已同步'
+  const selectionSummaryValue = selectionSummary(selection)
+  const selectionDocBounds =
+    selectionSummaryValue.bounds === null || activeLayer === null
+      ? null
+      : {
+          left: activeLayer.bbox[0] + selectionSummaryValue.bounds.left,
+          top: activeLayer.bbox[1] + selectionSummaryValue.bounds.top,
+          right: activeLayer.bbox[0] + selectionSummaryValue.bounds.right,
+          bottom: activeLayer.bbox[1] + selectionSummaryValue.bounds.bottom
+        }
+  const candidateState =
+    activeCandidate === null ? null : readLayerDocumentState(activeCandidate.candidateState)
+  const candidateReview =
+    activeCandidate === null ? null : layerCandidateReview(activeCandidate, document, state)
+  const candidateChanges =
+    activeCandidate === null ? 0 : layerCandidateDiff(state, candidateState).changes.length
+  const candidateCounts = activeCandidate === null ? null : layerCandidateDiffCounts(state, candidateState)
+  const gateItems = psdGateItems(state, selection, store.dirty, activeCandidate)
+  const gateLabel = psdGateSummaryLabel(gateItems)
+  const gateTone: StatusTone = gateItems.some((item) => item.status === 'blocked')
+    ? 'danger'
+    : gateItems.some((item) => item.status === 'warning')
+      ? 'warning'
+      : 'success'
+  const candidatePill =
+    activeCandidate === null
+      ? null
+      : activeCandidate.status === 'stale'
+        ? { label: 'AI 候选已过期', tone: 'warning' as StatusTone }
+        : candidateReview?.blocked === true
+          ? { label: 'AI 候选被校验阻断', tone: 'danger' as StatusTone }
+          : activeCandidate.status === 'preview_ready'
+            ? { label: 'AI 候选待接受', tone: 'accent' as StatusTone }
+            : activeCandidate.status === 'accepted'
+              ? { label: 'AI 候选已采用', tone: 'success' as StatusTone }
+              : activeCandidate.status === 'rejected'
+                ? { label: 'AI 候选已拒绝', tone: 'neutral' as StatusTone }
+                : { label: 'AI 候选生成失败', tone: 'danger' as StatusTone }
+  const acceptDisabled =
+    actionBusy ||
+    store.dirty ||
+    candidateReview === null ||
+    candidateReview.blocked ||
+    candidateReview.stale ||
+    activeCandidate?.status !== 'preview_ready'
+  const actionStatus =
+    viewMode === 'diff' && activeCandidate !== null && candidateCounts !== null
+      ? `差异视图 新增 ${String(candidateCounts.addedPixels)} px 删除 ${String(
+          candidateCounts.removedPixels
+        )} px 修改 ${String(candidateCounts.modifiedPixels)} px`
+      : activeCandidate !== null && candidateReview !== null
+        ? candidateReview.stale
+          ? 'AI 候选已过期 重新生成候选后才能接受'
+          : candidateReview.blocked
+            ? candidateReview.outOfTargetChanges.length > 0
+              ? 'AI 候选被校验阻断 越界改动没有写入图层文档'
+              : `AI 候选被校验阻断 ${candidateReview.blockReason ?? '候选未通过校验'}`
+            : `AI 候选待接受 改动 ${String(candidateChanges)} 处 接受后写进同一条撤销链`
+        : `最近编辑 ${String(operations.length)} 步 ${store.dirty ? '图层文档有未保存修改' : '图层文档已保存'} 图层 ${String(
+            state.items.length
+          )}${selection === null ? '' : ` 选区 ${formatPixelCount(selectionSummaryValue.pixels)} px`}`
+  const modeOptions = psdViewModes(activeCandidate !== null)
+  const pageState = store.dirty ? 'dirty' : 'clean'
 
   return (
     <WorkbenchLayout
-      contextSize={240}
+      contextSize={280}
       inspectorSize="var(--live2d-inspector-size, 384px)"
+      topbar={
+        <StageInfoBar
+          as="div"
+          title="图层文档"
+          metadata={[
+            { label: '最近编辑', value: `${String(operations.length)} 步` },
+            {
+              label: 'AI 候选',
+              value: activeCandidate === null ? '暂无' : (candidatePill?.label ?? '待审查')
+            },
+            { label: '画布', value: `${String(state.width)} × ${String(state.height)}` },
+            { label: '缩放', value: '100%' }
+          ]}
+          actions={
+            <>
+              <Button
+                size="sm"
+                variant="quiet"
+                aria-label="撤销"
+                data-testid="document-undo"
+                disabled={!canUndo}
+                onClick={undo}
+              >
+                ↶
+              </Button>
+              <Button
+                size="sm"
+                variant="quiet"
+                aria-label="重做"
+                data-testid="document-redo"
+                disabled={!canRedo}
+                onClick={redo}
+              >
+                ↷
+              </Button>
+              <span data-testid="psd-candidate-status">
+                <StatusPill
+                  label={candidatePill?.label ?? gateLabel}
+                  tone={candidatePill?.tone ?? gateTone}
+                />
+              </span>
+              <div className={styles.modeSwitch} role="group" aria-label="画布视图">
+                {modeOptions.map((option) => (
+                  <Button
+                    key={option.id}
+                    size="sm"
+                    variant={viewMode === option.id ? 'secondary' : 'quiet'}
+                    aria-pressed={viewMode === option.id}
+                    data-testid={`psd-mode-${option.id}`}
+                    disabled={option.disabled}
+                    onClick={() => setViewMode(option.id)}
+                  >
+                    {option.label}
+                  </Button>
+                ))}
+              </div>
+              <Button size="sm" variant="quiet" disabled title="当前阶段暂不支持导出 PSD">
+                导出 PSD
+              </Button>
+            </>
+          }
+        />
+      }
       context={
-        <div className={styles.column}>
-          <LayerTree
-            state={state}
-            activeLayerId={activeLayerId}
-            busy={actionBusy}
-            onSelect={setActiveLayerId}
-            onRename={(layerId, name) => layerAction(() => store.renameLayer(layerId, name))}
-            onToggleVisibility={(layerId, visible) =>
-              layerAction(() => store.setVisibility(layerId, visible))
-            }
-            onToggleLock={(layerId, locked) => layerAction(() => store.setLocked(layerId, locked))}
-            onOpacityChange={(layerId, opacity) => layerAction(() => store.setOpacity(layerId, opacity))}
-            onReorder={(layerId, toIndex) => layerAction(() => store.reorderLayer(layerId, toIndex))}
-            onRemove={(layerId) => layerAction(() => store.removeLayer(layerId))}
-            onAddLayer={addLayer}
-            onReplacePixels={replacePixels}
-          />
-          <SelectionTools
+        <LayerTree
+          state={state}
+          activeLayerId={activeLayerId}
+          busy={actionBusy}
+          onSelect={setActiveLayerId}
+          onRename={(layerId, name) => layerAction(() => store.renameLayer(layerId, name))}
+          onToggleVisibility={(layerId, visible) => layerAction(() => store.setVisibility(layerId, visible))}
+          onToggleLock={(layerId, locked) => layerAction(() => store.setLocked(layerId, locked))}
+          onOpacityChange={(layerId, opacity) => layerAction(() => store.setOpacity(layerId, opacity))}
+          onReorder={(layerId, toIndex) => layerAction(() => store.reorderLayer(layerId, toIndex))}
+          onRemove={(layerId) => layerAction(() => store.removeLayer(layerId))}
+          onAddLayer={addLayer}
+          onReplacePixels={replacePixels}
+        />
+      }
+      inspector={
+        <LayerAssistant
+          document={document}
+          state={state}
+          activeLayerId={activeLayerId}
+          selection={selection}
+          dirty={store.dirty}
+          busy={actionBusy}
+          onPreviewCandidate={handlePreviewCandidate}
+          onAcceptCandidate={acceptCandidate}
+          onRejectCandidate={rejectCandidate}
+          onActiveCandidateChange={handleActiveCandidateChange}
+          onClearSelection={() => applySelection(null)}
+        />
+      }
+      actionBar={
+        <ActionBar
+          busy={actionBusy}
+          status={<span data-testid="psd-action-status">{actionStatus}</span>}
+          testId="psd-action-bar"
+        >
+          <Button asChild variant="quiet">
+            <Link to={layersHref}>返回图层</Link>
+          </Button>
+          <Button
+            variant={activeCandidate === null ? 'primary' : 'secondary'}
+            aria-label="提交修改"
+            disabled={!store.dirty || actionBusy}
+            onClick={commit}
+          >
+            完成修层
+          </Button>
+          {activeCandidate === null ? (
+            <Button variant="secondary" disabled={!canUndo || actionBusy} onClick={undo}>
+              撤销一步
+            </Button>
+          ) : (
+            <>
+              {viewMode !== 'current' ? (
+                <Button variant="secondary" disabled={actionBusy} onClick={() => setViewMode('current')}>
+                  返回当前
+                </Button>
+              ) : null}
+              <Button
+                variant="secondary"
+                disabled={actionBusy}
+                onClick={() => rejectCandidate(activeCandidate.id)}
+              >
+                丢弃候选
+              </Button>
+              <Button
+                variant="primary"
+                aria-label="接受候选"
+                data-testid="psd-action-accept"
+                disabled={acceptDisabled}
+                onClick={() => acceptCandidate(activeCandidate.id)}
+              >
+                接受候选
+              </Button>
+            </>
+          )}
+        </ActionBar>
+      }
+    >
+      <div className={styles.page} data-testid="psd-page" data-state={pageState}>
+        {pageError ? (
+          <p className={styles.error} role="alert">
+            {pageError}
+          </p>
+        ) : null}
+        <div className={styles.canvasCard}>
+          <PsdViewToolbar
             tool={tool}
             onToolChange={setTool}
             booleanOp={booleanOp}
@@ -465,67 +794,80 @@ export const PsdView: React.FC<PsdViewProps> = ({
             onCommitMove={commitSelectionMove}
             onCancelMove={cancelSelectionMove}
           />
+          {viewMode === 'current' ? (
+            <PsdCanvas
+              state={state}
+              activeLayerId={activeLayerId}
+              selection={selection}
+              selectionPreview={selectionPreview}
+              tool={tool}
+              tolerance={tolerance}
+              contiguous={contiguous}
+              onMaskResult={mergeMask}
+              onNudgeSelection={nudgeSelection}
+              onCommitSelectionMove={commitSelectionMove}
+              onCancel={cancelSelectionMove}
+            />
+          ) : viewMode === 'candidate' && activeCandidate !== null && candidateState !== null ? (
+            <PsdCanvas
+              state={candidateState}
+              activeLayerId={null}
+              selection={null}
+              selectionPreview={null}
+              tool={tool}
+              tolerance={tolerance}
+              contiguous={contiguous}
+              readOnly
+              ariaLabel="AI 候选预览"
+              testId="psd-candidate-canvas"
+              onMaskResult={() => undefined}
+              onNudgeSelection={() => undefined}
+              onCommitSelectionMove={() => undefined}
+              onCancel={() => undefined}
+            />
+          ) : viewMode === 'diff' && activeCandidate !== null ? (
+            <PsdDiffView candidate={activeCandidate} base={state} />
+          ) : (
+            <InlineNotice tone="warning">候选内容无法读取，无法生成预览。</InlineNotice>
+          )}
+          <footer className={styles.selectionStatus} data-testid="psd-selection-status">
+            <span className={styles.selectionStatusText}>
+              {viewMode === 'diff' && candidateCounts !== null ? (
+                <>
+                  <span>差异 新增 {String(candidateCounts.addedPixels)} px</span>
+                  <span>删除 {String(candidateCounts.removedPixels)} px</span>
+                  <span>修改 {String(candidateCounts.modifiedPixels)} px</span>
+                  <span>按包围盒估算</span>
+                </>
+              ) : selection === null ? (
+                <span>未建立选区</span>
+              ) : (
+                <>
+                  <span>选区 {formatPixelCount(selectionSummaryValue.pixels)} px</span>
+                  {selectionDocBounds !== null ? (
+                    <span>
+                      bbox{' '}
+                      {boundLabel(
+                        selectionDocBounds.left,
+                        selectionDocBounds.top,
+                        selectionDocBounds.right,
+                        selectionDocBounds.bottom
+                      )}
+                    </span>
+                  ) : null}
+                  <span>羽化 0</span>
+                  <span>抗锯齿关</span>
+                </>
+              )}
+            </span>
+            <span className={styles.selectionStatusText}>
+              <span>当前层 {activeLayer?.name ?? '—'}</span>
+              {viewMode !== 'current' ? (
+                <span>{modeOptions.find((option) => option.id === viewMode)?.label}</span>
+              ) : null}
+            </span>
+          </footer>
         </div>
-      }
-      inspector={
-        <div className={styles.column}>
-          <LayerAssistant
-            document={document}
-            state={state}
-            activeLayerId={activeLayerId}
-            selection={selection}
-            dirty={store.dirty}
-            busy={actionBusy}
-          />
-        </div>
-      }
-      actionBar={
-        <ActionBar busy={actionBusy} status={actionStatus}>
-          <Button variant="quiet" data-testid="document-undo" disabled={!canUndo} onClick={undo}>
-            撤销
-          </Button>
-          <Button variant="quiet" data-testid="document-redo" disabled={!canRedo} onClick={redo}>
-            重做
-          </Button>
-          <Button variant="primary" disabled={!store.dirty || actionBusy} onClick={commit}>
-            提交修改
-          </Button>
-          <Button asChild variant="secondary">
-            <Link to={layersHref}>返回图层</Link>
-          </Button>
-        </ActionBar>
-      }
-    >
-      <div className={styles.page} data-testid="psd-page" data-state={store.dirty ? 'dirty' : 'clean'}>
-        <PageHeader
-          eyebrow="Live2D PSD"
-          title="PSD 图层"
-          description={`当前版本 第 ${versionNumber ?? '—'} 版 · ${state.items.length} 层 · ${
-            state.width
-          }×${state.height}`}
-        />
-        {pageError ? (
-          <p className={styles.error} role="alert">
-            {pageError}
-          </p>
-        ) : null}
-        <PsdCanvas
-          state={state}
-          activeLayerId={activeLayerId}
-          selection={selection}
-          selectionPreview={selectionPreview}
-          tool={tool}
-          tolerance={tolerance}
-          contiguous={contiguous}
-          onMaskResult={mergeMask}
-          onNudgeSelection={nudgeSelection}
-          onCommitSelectionMove={commitSelectionMove}
-          onCancel={cancelSelectionMove}
-        />
-        <p className={styles.muted}>
-          画布自下而上绘制图层的可见内容；选区坐标始终对应当前图层的原始包围盒。锁定图层保留给 AI
-          的只读约束。预览按普通 alpha 叠加合成，非 normal 混合模式只作近似展示。
-        </p>
       </div>
     </WorkbenchLayout>
   )

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { magicWandMask, type MagicWandImage } from './magic-wand'
 import { lassoPathMask, polygonMask } from './lasso'
 import { applyMaskOp, contractMask, expandMask, MASK_RADIUS_LIMIT } from './mask-ops'
+import { rectangleMask } from './rectangle'
 
 type Rgba = readonly [number, number, number, number]
 
@@ -283,6 +284,68 @@ describe('lassoPathMask', () => {
 
   it('returns an empty mask when the path has fewer than three points', () => {
     expect(countSelected(lassoPathMask([{ x: 0, y: 0 }], 8, 8))).toBe(0)
+  })
+})
+
+describe('rectangleMask', () => {
+  it('fills the pixels whose centres fall inside the dragged rectangle', () => {
+    const mask = rectangleMask({ x: 2, y: 1 }, { x: 6, y: 4 }, 8, 6)
+    expect(mask).toHaveLength(48)
+    expect(countSelected(mask)).toBe(12)
+    expect(mask[1 * 8 + 2]).toBe(1)
+    expect(mask[3 * 8 + 5]).toBe(1)
+    expect(mask[1 * 8 + 1]).toBe(0)
+    expect(mask[4 * 8 + 2]).toBe(0)
+  })
+
+  it('produces the same mask for reversed drag directions', () => {
+    const forward = rectangleMask({ x: 2, y: 1 }, { x: 6, y: 4 }, 8, 6)
+    const reversed = rectangleMask({ x: 6, y: 4 }, { x: 2, y: 1 }, 8, 6)
+    expect(reversed).toEqual(forward)
+    expect(rectangleMask({ x: 6, y: 1 }, { x: 2, y: 4 }, 8, 6)).toEqual(forward)
+  })
+
+  it('clamps rectangles to the layer bounds without wrapping', () => {
+    const outside = rectangleMask({ x: -4, y: -4 }, { x: 4, y: 4 }, 8, 8)
+    expect(countSelected(outside)).toBe(16)
+    expect(outside[0]).toBe(1)
+    expect(outside[3 * 8 + 3]).toBe(1)
+    expect(outside[4 * 8 + 4]).toBe(0)
+
+    const bottomRight = rectangleMask({ x: 6, y: 6 }, { x: 20, y: 20 }, 8, 8)
+    expect(countSelected(bottomRight)).toBe(4)
+    expect(bottomRight[6 * 8 + 6]).toBe(1)
+    expect(bottomRight[7 * 8 + 7]).toBe(1)
+  })
+
+  it('returns an empty mask for degenerate, fully outside or non-finite rectangles', () => {
+    expect(countSelected(rectangleMask({ x: 2, y: 2 }, { x: 2, y: 2 }, 8, 8))).toBe(0)
+    expect(countSelected(rectangleMask({ x: 9, y: 0 }, { x: 12, y: 2 }, 8, 8))).toBe(0)
+    expect(countSelected(rectangleMask({ x: 0, y: 9 }, { x: 2, y: 12 }, 8, 8))).toBe(0)
+    expect(countSelected(rectangleMask({ x: Number.NaN, y: 0 }, { x: 2, y: 2 }, 8, 8))).toBe(0)
+    expect(countSelected(rectangleMask({ x: 0, y: 0 }, { x: 2, y: Number.POSITIVE_INFINITY }, 8, 8))).toBe(0)
+  })
+
+  it('rejects inconsistent mask dimensions', () => {
+    expect(() => rectangleMask({ x: 0, y: 0 }, { x: 1, y: 1 }, -1, 2)).toThrow(RangeError)
+    expect(() => rectangleMask({ x: 0, y: 0 }, { x: 1, y: 1 }, 2, 1.5)).toThrow(RangeError)
+  })
+
+  it('combines with replace, add, subtract and intersect mask operations', () => {
+    const left = rectangleMask({ x: 0, y: 0 }, { x: 4, y: 4 }, 8, 8)
+    const right = rectangleMask({ x: 2, y: 0 }, { x: 6, y: 4 }, 8, 8)
+    expect(countSelected(applyMaskOp(left, right, 'replace'))).toBe(16)
+    expect(countSelected(applyMaskOp(left, right, 'add'))).toBe(24)
+    expect(countSelected(applyMaskOp(left, right, 'subtract'))).toBe(8)
+    expect(countSelected(applyMaskOp(left, right, 'intersect'))).toBe(8)
+  })
+
+  it('is deterministic and does not mutate its inputs', () => {
+    const start = { x: 1.5, y: 2.5 }
+    const end = { x: 6.5, y: 5.5 }
+    expect(rectangleMask(start, end, 8, 8)).toEqual(rectangleMask(start, end, 8, 8))
+    expect(start).toEqual({ x: 1.5, y: 2.5 })
+    expect(end).toEqual({ x: 6.5, y: 5.5 })
   })
 })
 

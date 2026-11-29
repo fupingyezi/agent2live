@@ -99,6 +99,36 @@ Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', {
   }
 })
 
+/** jsdom 的 Event 构造器不保留 pointer 字段；用 MouseEvent 派生一个可派发的 PointerEvent。 */
+class FakePointerEvent extends MouseEvent {
+  readonly pointerId: number
+
+  constructor(type: string, init: PointerEventInit = {}) {
+    super(type, init)
+    this.pointerId = init.pointerId ?? 0
+  }
+}
+
+Object.defineProperty(window, 'PointerEvent', {
+  configurable: true,
+  value: FakePointerEvent
+})
+
+Object.defineProperty(HTMLCanvasElement.prototype, 'getBoundingClientRect', {
+  configurable: true,
+  value: () => ({
+    left: 0,
+    top: 0,
+    width: 32,
+    height: 32,
+    right: 32,
+    bottom: 32,
+    x: 0,
+    y: 0,
+    toJSON: () => ({})
+  })
+})
+
 interface LayerSeed {
   id: string
   role: Live2DLayerDocumentItem['role']
@@ -335,17 +365,18 @@ describe('PsdView', () => {
     expect(screen.getByRole('checkbox', { name: '目标图层 脸' })).toBeDisabled()
   })
 
-  it('refuses to accept a candidate whose base document version moved on', async () => {
+  it('blocks a candidate whose base document version moved on and explains why', async () => {
     layerCandidates = [candidate({ baseRowVersion: 3 })]
     renderPage()
     await waitForPage()
 
     const card = await screen.findByTestId('layer-candidate-cand-1')
-    expect(within(card).getByRole('button', { name: '接受候选' })).toBeDisabled()
+    expect(within(card).queryByRole('button', { name: '接受候选' })).not.toBeInTheDocument()
     expect(within(card).getByText(/旧的图层版本/)).toBeInTheDocument()
+    expect(within(card).getByText('校验未通过')).toBeInTheDocument()
   })
 
-  it('renders intent, affected layers, changed pixels and the before/after comparison', async () => {
+  it('renders intent, review checks, before/after evidence and the candidate actions', async () => {
     layerCandidates = [
       candidate({
         candidateState: candidateState({ faceOpacity: 0.5 }),
@@ -361,7 +392,14 @@ describe('PsdView', () => {
     expect(within(card).getByText('变化像素（包围盒估算）：32')).toBeInTheDocument()
     expect(within(card).getByRole('img', { name: '修改前' })).toHaveAttribute('src', 'blob:asset-before')
     expect(within(card).getByRole('img', { name: '修改后' })).toHaveAttribute('src', 'blob:asset-after')
+    expect(within(card).getByText('校验通过')).toBeInTheDocument()
+    for (const label of ['输入未改动', '只改目标选区', '锁定层未改动', '合成预览已生成']) {
+      expect(within(card).getByText(label)).toBeInTheDocument()
+    }
+    expect(within(card).getByRole('button', { name: '预览' })).toBeEnabled()
     expect(within(card).getByRole('button', { name: '接受候选' })).toBeEnabled()
+    expect(within(card).getByRole('button', { name: '微调' })).toBeEnabled()
+    expect(within(card).getByRole('button', { name: '拒绝候选' })).toBeEnabled()
   })
 
   it('uploads the current selection mask and starts a layer agent run for the chosen targets', async () => {
@@ -393,33 +431,39 @@ describe('PsdView', () => {
     expect(await screen.findByTestId('agent-run-panel-run-mask-1')).toBeInTheDocument()
   })
 
-  it('moves the selection preview with arrow keys and cancels it with Escape', async () => {
+  it('draws a rectangle selection and moves its preview with arrow keys', async () => {
     const user = userEvent.setup()
     renderPage()
     await waitForPage()
 
     await user.click(screen.getByRole('button', { name: '选择图层 脸' }))
-    await user.click(screen.getByRole('button', { name: '全选' }))
-    await user.click(screen.getByRole('button', { name: '收缩选区' }))
-    const contracted = usePsdStore.getState().selection
-    expect(contracted?.mask[0]).toBe(0)
+    await user.click(screen.getByRole('button', { name: '矩形 M' }))
 
     const canvas = screen.getByTestId('psd-canvas')
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 12, clientY: 21, pointerId: 1 })
+    fireEvent.pointerMove(canvas, { clientX: 16, clientY: 23, pointerId: 1 })
+    fireEvent.pointerUp(canvas, { pointerId: 1 })
+
+    const selection = usePsdStore.getState().selection
+    expect(selection).toMatchObject({ layerId: 'face', width: 8, height: 4 })
+    expect(selection?.mask[1 * 8 + 2]).toBe(1)
+    expect(selection?.mask[6]).toBe(0)
+
     canvas.focus()
     expect(document.activeElement).toBe(canvas)
 
     fireEvent.keyDown(canvas, { key: 'ArrowRight' })
-    expect(usePsdStore.getState().selectionPreview?.mask[1 * 8 + 7]).toBe(1)
-    expect(usePsdStore.getState().selection?.mask[1 * 8 + 7]).toBe(0)
+    expect(usePsdStore.getState().selectionPreview?.mask[1 * 8 + 6]).toBe(1)
+    expect(usePsdStore.getState().selection?.mask[1 * 8 + 6]).toBe(0)
 
     fireEvent.keyDown(canvas, { key: 'Escape' })
     expect(usePsdStore.getState().selectionPreview).toBeNull()
-    expect(usePsdStore.getState().selection?.mask[1 * 8 + 7]).toBe(0)
+    expect(usePsdStore.getState().selection?.mask[1 * 8 + 6]).toBe(0)
 
     fireEvent.keyDown(canvas, { key: 'ArrowRight' })
     fireEvent.keyDown(canvas, { key: 'Enter' })
     expect(usePsdStore.getState().selectionPreview).toBeNull()
-    expect(usePsdStore.getState().selection?.mask[1 * 8 + 7]).toBe(1)
+    expect(usePsdStore.getState().selection?.mask[1 * 8 + 6]).toBe(1)
   })
 
   it('submits one patch per committed drag', async () => {
@@ -571,6 +615,159 @@ describe('PsdView', () => {
     await waitFor(() => {
       expect(onDirtyChange).toHaveBeenLastCalledWith(true)
     })
+  })
+
+  it('recomposes the page into a layer tree, compact toolbar, canvas and assistant inspector', async () => {
+    renderPage()
+    await waitForPage()
+
+    expect(screen.getByTestId('workbench-layout')).toHaveAttribute('data-context', 'open')
+    expect(screen.getByTestId('workbench-layout')).toHaveAttribute('data-inspector', 'open')
+    expect(screen.getByRole('heading', { level: 1, name: '图层文档' })).toBeInTheDocument()
+    const stageBar = screen.getByTestId('stage-info-bar')
+    expect(within(stageBar).getByText('最近编辑')).toBeInTheDocument()
+    expect(within(stageBar).getByText('1 步')).toBeInTheDocument()
+    expect(within(stageBar).getByText('32 × 32')).toBeInTheDocument()
+
+    const context = screen.getByRole('complementary', { name: '页面上下文' })
+    expect(within(context).getByTestId('layer-row-face')).toBeInTheDocument()
+
+    const canvasCenter = screen.getByRole('main')
+    expect(within(canvasCenter).getByTestId('psd-view-toolbar')).toBeInTheDocument()
+    expect(within(canvasCenter).getByTestId('psd-canvas')).toBeInTheDocument()
+    expect(within(canvasCenter).getByTestId('psd-selection-status')).toHaveTextContent('未建立选区')
+
+    const inspector = screen.getByRole('complementary', { name: 'Inspector' })
+    expect(within(inspector).getByRole('region', { name: 'AI 图层助手' })).toBeInTheDocument()
+    expect(screen.getByTestId('psd-mode-candidate')).toBeDisabled()
+    expect(screen.getByTestId('psd-mode-diff')).toBeDisabled()
+  })
+
+  it('filters the layer tree and keeps thumbnails and footer actions compact', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    expect(screen.getByRole('img', { name: '图层缩略图 脸' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '新增图层' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '新建' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '导入' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '替换' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '筛选' }))
+    await user.type(screen.getByLabelText('筛选图层'), '脸')
+
+    expect(screen.getByTestId('layer-row-face')).toBeInTheDocument()
+    expect(screen.queryByTestId('layer-row-body')).not.toBeInTheDocument()
+  })
+
+  it('renders the compact selection toolbar labels and switches tools with the M shortcut', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    for (const name of ['魔棒 W', '套索 L', '多边形 P', '矩形 M', '加选', '减选', '交集', '反选']) {
+      expect(screen.getByRole('button', { name })).toBeInTheDocument()
+    }
+    expect(screen.getByLabelText('容差')).toHaveValue(24)
+    expect(screen.getByRole('checkbox', { name: '连续' })).toBeChecked()
+    expect(screen.getByRole('button', { name: '扩边 2px' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '收边 2px' })).toBeInTheDocument()
+
+    const wand = screen.getByRole('button', { name: '魔棒 W' })
+    wand.focus()
+    fireEvent.keyDown(wand, { key: 'm' })
+    expect(screen.getByRole('button', { name: '矩形 M' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: '套索 L' }))
+    expect(screen.getByRole('button', { name: '套索 L' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('switches between current, candidate and diff canvas views', async () => {
+    const user = userEvent.setup()
+    layerCandidates = [candidate({ candidateState: candidateState({ faceOpacity: 0.5 }) })]
+    renderPage()
+    await waitForPage()
+
+    await screen.findByTestId('layer-candidate-cand-1')
+    const candidateTab = screen.getByTestId('psd-mode-candidate')
+    await waitFor(() => {
+      expect(candidateTab).toBeEnabled()
+    })
+
+    await user.click(candidateTab)
+    expect(screen.getByTestId('psd-candidate-canvas')).toBeInTheDocument()
+    expect(screen.queryByTestId('psd-canvas')).not.toBeInTheDocument()
+
+    await user.click(screen.getByTestId('psd-mode-diff'))
+    const diff = screen.getByTestId('psd-diff-view')
+    expect(within(diff).getByRole('img', { name: '修改前' })).toHaveAttribute('src', 'blob:asset-before')
+    expect(within(diff).getByRole('img', { name: '修改后' })).toHaveAttribute('src', 'blob:asset-after')
+    expect(screen.getByTestId('psd-diff-summary')).toHaveTextContent('差异 新增 0 px 删除 0 px 修改 32 px')
+    expect(screen.getByTestId('psd-action-status')).toHaveTextContent('差异视图')
+    expect(screen.getByRole('button', { name: '返回当前' })).toBeInTheDocument()
+
+    await user.click(screen.getByTestId('psd-mode-current'))
+    expect(screen.getByTestId('psd-canvas')).toBeInTheDocument()
+  })
+
+  it('previews a candidate from its review card', async () => {
+    const user = userEvent.setup()
+    layerCandidates = [candidate()]
+    renderPage()
+    await waitForPage()
+
+    const card = await screen.findByTestId('layer-candidate-cand-1')
+    await user.click(within(card).getByRole('button', { name: '预览' }))
+    expect(screen.getByTestId('psd-candidate-canvas')).toBeInTheDocument()
+  })
+
+  it('keeps stale evidence visible and replaces accept with regenerate guidance', async () => {
+    layerCandidates = [candidate({ status: 'stale' })]
+    renderPage()
+    await waitForPage()
+
+    const card = await screen.findByTestId('layer-candidate-cand-1')
+    expect(within(card).getByRole('img', { name: '修改前' })).toBeInTheDocument()
+    expect(within(card).getByRole('img', { name: '修改后' })).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: '接受候选' })).not.toBeInTheDocument()
+    expect(within(card).getByText(/重新生成候选/)).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '继续微调' })).toBeEnabled()
+    expect(within(card).getByRole('button', { name: '拒绝候选' })).toBeEnabled()
+  })
+
+  it('writes the candidate intent back into the assistant textarea when refining', async () => {
+    const user = userEvent.setup()
+    layerCandidates = [candidate({ intent: '只修眼白边缘' })]
+    renderPage()
+    await waitForPage()
+
+    const card = await screen.findByTestId('layer-candidate-cand-1')
+    await user.click(within(card).getByRole('button', { name: '微调' }))
+
+    expect(screen.getByLabelText('优化意图')).toHaveValue('只修眼白边缘')
+    expect(mutationApi.startLayerAgentRun).not.toHaveBeenCalled()
+    expect(mutationApi.acceptEditRun).not.toHaveBeenCalled()
+  })
+
+  it('blocks a candidate with out-of-target changes and disables the bottom accept', async () => {
+    layerCandidates = [
+      candidate({
+        context: { targetLayerIds: ['eyes'] },
+        candidateState: candidateState({ faceOpacity: 0.5 }),
+        afterAssetIds: []
+      })
+    ]
+    renderPage()
+    await waitForPage()
+
+    const card = await screen.findByTestId('layer-candidate-cand-1')
+    expect(screen.getByTestId('psd-candidate-status')).toHaveTextContent('AI 候选被校验阻断')
+    expect(within(card).getByText('校验未通过')).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: '接受候选' })).not.toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '继续微调' })).toBeEnabled()
+    expect(within(card).getByText(/越界改动/)).toBeInTheDocument()
+    expect(screen.getByTestId('psd-action-accept')).toBeDisabled()
+    expect(screen.getByTestId('psd-action-status')).toHaveTextContent('越界改动没有写入图层文档')
   })
 
   it('adopts an accepted candidate and refreshes document, operations and candidate queries', async () => {

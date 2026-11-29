@@ -1,5 +1,6 @@
 import React from 'react'
-import { Button, TextField } from '@agent2live/design-system'
+import { Button, TextField, Thumbnail } from '@agent2live/design-system'
+import { useAssetUrl } from '@studio/hooks'
 import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
 import { layerRoleLabel } from '../../../views/LayerView/layer-view'
 import styles from '../../../views/PsdView/PsdView.module.scss'
@@ -51,6 +52,7 @@ const LayerRow: React.FC<LayerRowProps> = ({
   onReplacePixels
 }) => {
   const [name, setName] = React.useState(item.name)
+  const { url } = useAssetUrl(item.previewAssetId)
 
   React.useEffect(() => {
     setName(item.name)
@@ -94,16 +96,35 @@ const LayerRow: React.FC<LayerRowProps> = ({
       onKeyDown={handleKeyDown}
     >
       <div className={styles.layerHeading}>
-        <button
-          type="button"
-          className={styles.layerNameButton}
-          aria-pressed={active}
-          aria-label={`选择图层 ${item.name}`}
-          onClick={() => onSelect(item.id)}
-        >
-          {item.name}
-        </button>
-        <span className={styles.layerRole}>{layerRoleLabel(item.role)}</span>
+        <div className={styles.layerHeadingMain}>
+          {url !== null ? (
+            <Thumbnail className={styles.layerThumb} src={url} alt={`图层缩略图 ${item.name}`} />
+          ) : (
+            <span className={styles.layerThumb} aria-hidden="true" />
+          )}
+          <button
+            type="button"
+            className={styles.layerNameButton}
+            aria-pressed={active}
+            aria-label={`选择图层 ${item.name}`}
+            onClick={() => onSelect(item.id)}
+          >
+            {item.name}
+          </button>
+          <span className={styles.layerRole}>{layerRoleLabel(item.role)}</span>
+        </div>
+        <div className={styles.layerHeadingMeta}>
+          <span className={styles.layerRole}>{Math.round(item.opacity * 100)}%</span>
+          <Button
+            size="icon"
+            variant="quiet"
+            aria-label={`${item.visible ? '隐藏' : '显示'}图层 ${item.name}`}
+            disabled={editsDisabled}
+            onClick={() => onToggleVisibility(item.id, !item.visible)}
+          >
+            {item.visible ? '◉' : '○'}
+          </Button>
+        </div>
       </div>
 
       <div className={styles.layerControls}>
@@ -130,16 +151,6 @@ const LayerRow: React.FC<LayerRowProps> = ({
           disabled={editsDisabled}
           onChange={(event) => onOpacityChange(item.id, Number(event.target.value) / 100)}
         />
-        <span className={styles.opacityValue}>{Math.round(item.opacity * 100)}%</span>
-        <Button
-          size="sm"
-          variant="quiet"
-          aria-label={`${item.visible ? '隐藏' : '显示'}图层 ${item.name}`}
-          disabled={editsDisabled}
-          onClick={() => onToggleVisibility(item.id, !item.visible)}
-        >
-          {item.visible ? '隐藏' : '显示'}
-        </Button>
         <label className={styles.fileButton}>
           <span>替换像素</span>
           <input
@@ -184,7 +195,7 @@ const LayerRow: React.FC<LayerRowProps> = ({
         </Button>
         <Button
           size="sm"
-          variant="danger"
+          variant="quiet"
           aria-label={`删除图层 ${item.name}`}
           disabled={editsDisabled || layerCount <= 1}
           onClick={() => onRemove(item.id)}
@@ -214,39 +225,108 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
   onAddLayer,
   onReplacePixels
 }) => {
-  const ordered = state.items.map((item, index) => ({ item, index })).reverse()
+  const [filterOpen, setFilterOpen] = React.useState(false)
+  const [filter, setFilter] = React.useState('')
+  const replaceInputRef = React.useRef<HTMLInputElement | null>(null)
+  const activeLayer = state.items.find((item) => item.id === activeLayerId) ?? null
+  const query = filter.trim().toLowerCase()
+  const ordered = state.items
+    .map((item, index) => ({ item, index }))
+    .reverse()
+    .filter(({ item }) => !filterOpen || query.length === 0 || item.name.toLowerCase().includes(query))
+  const replaceDisabled = busy || activeLayer === null || activeLayer.locked
+
+  const pickReplacement = (file: File | undefined): void => {
+    if (file === undefined || activeLayer === null) return
+    onReplacePixels(activeLayer.id, file)
+  }
+
   return (
     <section className={styles.card} aria-label="图层">
       <header className={styles.cardHeader}>
         <h2 className={styles.cardTitle}>图层</h2>
         <span className={styles.muted}>{state.items.length} 层</span>
-        <Button size="sm" variant="secondary" disabled={busy} onClick={onAddLayer}>
-          新增图层
-        </Button>
+        <div className={styles.layerHeaderActions}>
+          <Button size="icon" variant="quiet" aria-label="新增图层" disabled={busy} onClick={onAddLayer}>
+            +
+          </Button>
+          <Button
+            size="sm"
+            variant={filterOpen ? 'secondary' : 'quiet'}
+            aria-pressed={filterOpen}
+            onClick={() => setFilterOpen((current) => !current)}
+          >
+            筛选
+          </Button>
+        </div>
       </header>
-      <ul className={styles.layerList} aria-label="图层列表">
-        {ordered.map(({ item, index }) => (
-          <LayerRow
-            key={item.id}
-            item={item}
-            index={index}
-            layerCount={state.items.length}
-            active={item.id === activeLayerId}
-            busy={busy}
-            onSelect={onSelect}
-            onRename={onRename}
-            onToggleVisibility={onToggleVisibility}
-            onToggleLock={onToggleLock}
-            onOpacityChange={onOpacityChange}
-            onReorder={onReorder}
-            onRemove={onRemove}
-            onReplacePixels={onReplacePixels}
-          />
-        ))}
-      </ul>
-      <p className={styles.muted}>
-        Alt + ↑/↓ 可移动选中图层；锁定图层需先解锁再编辑。像素替换只接受与图层包围盒同尺寸的 PNG。
-      </p>
+      {filterOpen ? (
+        <TextField
+          className={styles.layerFilter}
+          aria-label="筛选图层"
+          placeholder="搜索图层名称"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+        />
+      ) : null}
+      {ordered.length === 0 ? (
+        <p className={styles.muted}>没有匹配的图层。</p>
+      ) : (
+        <ul className={styles.layerList} aria-label="图层列表">
+          {ordered.map(({ item, index }) => (
+            <LayerRow
+              key={item.id}
+              item={item}
+              index={index}
+              layerCount={state.items.length}
+              active={item.id === activeLayerId}
+              busy={busy}
+              onSelect={onSelect}
+              onRename={onRename}
+              onToggleVisibility={onToggleVisibility}
+              onToggleLock={onToggleLock}
+              onOpacityChange={onOpacityChange}
+              onReorder={onReorder}
+              onRemove={onRemove}
+              onReplacePixels={onReplacePixels}
+            />
+          ))}
+        </ul>
+      )}
+      <div className={styles.layerFooter}>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={onAddLayer}>
+          新建
+        </Button>
+        <Button
+          size="sm"
+          variant="quiet"
+          disabled={replaceDisabled}
+          onClick={() => replaceInputRef.current?.click()}
+        >
+          导入
+        </Button>
+        <Button
+          size="sm"
+          variant="quiet"
+          disabled={replaceDisabled}
+          onClick={() => replaceInputRef.current?.click()}
+        >
+          替换
+        </Button>
+        <input
+          ref={replaceInputRef}
+          className={styles.visuallyHidden}
+          type="file"
+          accept="image/png"
+          aria-label="导入或替换当前图层像素"
+          disabled={replaceDisabled}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0]
+            event.currentTarget.value = ''
+            pickReplacement(file)
+          }}
+        />
+      </div>
     </section>
   )
 }

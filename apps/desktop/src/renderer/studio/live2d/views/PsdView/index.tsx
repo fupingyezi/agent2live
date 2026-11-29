@@ -2,3 +2,5 @@
 export { PsdView } from './PsdView'
 
 export type { PsdViewProps } from './PsdView'
+
+export type { PsdViewMode } from './psd-view'
