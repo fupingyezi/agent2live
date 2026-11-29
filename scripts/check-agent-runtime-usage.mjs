@@ -162,7 +162,13 @@ export const RULES = [
     id: 'provider-fetch',
     files: ['apps/server/src/**'],
     pattern: /\bfetch\s*\(/,
-    allow: ['apps/server/src/http/**', 'apps/server/src/agent/gateway-provider.ts'],
+    allow: [
+      'apps/server/src/http/**',
+      'apps/server/src/agent/gateway-provider.ts',
+      // See-through 适配器与 Provider 适配器同级，直接访问 worker/Space 端点，只由工具运行调用。
+      'apps/server/src/live2d/layers/see-through-hf.ts',
+      'apps/server/src/live2d/layers/see-through-worker.ts'
+    ],
     exemptTests: true,
     hint: '业务代码不得直接 fetch Provider 端点'
   },
