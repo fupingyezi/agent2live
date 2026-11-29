@@ -1,82 +1,337 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { findStaleAllowlist, scanSource } from './check-agent-runtime-usage.mjs'
+import { RULES, scanAll, scanFile, validateAllowlist } from './check-agent-runtime-usage.mjs'
 
-test('flags a direct provider registry import outside the allowlist', () => {
-  const violations = scanSource(
-    'apps/server/src/services/new-thing.ts',
-    "import type { ProviderRegistry } from './provider-registry'"
-  )
-  assert.equal(violations.length, 1)
-  assert.match(violations[0].file, /new-thing\.ts/)
+function ruleIds(hits) {
+  return hits.map((hit) => hit.rule)
+}
+
+function demoRule(allow) {
+  return { id: 'demo', files: ['apps/server/src/**'], allow }
+}
+
+test('single-harness rejects a second construction point', () => {
+  const hits = scanFile('apps/server/src/services/evil.ts', 'const h = createAgentHarness({})')
+
+  assert.deepEqual(ruleIds(hits), ['single-harness'])
 })
 
-test('allows the registry implementation itself', () => {
-  assert.deepEqual(
-    scanSource('apps/server/src/services/provider-registry.ts', 'export class ProviderRegistry {}'),
-    []
-  )
+test('single-harness allows the harness adapter', () => {
+  assert.deepEqual(scanFile('apps/server/src/agent/adapter.ts', 'createAgentHarness({})'), [])
 })
 
-test('allows the harness provider gateway', () => {
+test('single-harness exempts test files', () => {
+  assert.deepEqual(scanFile('apps/server/src/agent/routes.test.ts', 'createAgentHarness({})'), [])
+  assert.deepEqual(scanFile('apps/server/src/agent/__tests__/helpers.ts', 'createAgentHarness({})'), [])
+})
+
+test('single-loop rejects a business import of runLoop from the barrel', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "import { runLoop } from '@agent2live/agent-runtime'"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+})
+
+test('single-loop rejects a multi-line barrel import of createChunkEmitter', () => {
+  const source = [
+    'import {',
+    '  createChunkEmitter,',
+    '  type Clock',
+    "} from '@agent2live/agent-runtime'"
+  ].join('\n')
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+  assert.equal(hits[0].line, 2)
+})
+
+test('single-loop rejects a deep loop engine import', () => {
+  const hits = scanFile('apps/server/src/services/x.ts', "import { runLoop } from '../../loop/engine'")
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+})
+
+test('single-loop does not flag other agent-runtime imports', () => {
   assert.deepEqual(
-    scanSource(
-      'apps/server/src/agent/gateway-provider.ts',
-      "import type { ProviderRegistry } from '../services/provider-registry'"
+    scanFile(
+      'apps/server/src/services/x.ts',
+      "import { AgentRuntimeError, type Clock } from '@agent2live/agent-runtime'"
     ),
     []
   )
 })
 
-test('ignores files without provider references', () => {
-  assert.deepEqual(scanSource('apps/server/src/services/projects.ts', 'export const x = 1'), [])
-})
-
-test('reports the line number and trimmed text of each reference', () => {
+test('single-loop allows the startup sweep that appends through the chained emitter', () => {
   const source = [
-    'export const x = 1',
-    "  import type { ProviderRegistry } from './provider-registry'",
-    'const y = 2'
+    'import {',
+    '  AgentRuntimeError,',
+    '  createChunkEmitter,',
+    "} from '@agent2live/agent-runtime'"
   ].join('\n')
 
-  assert.deepEqual(scanSource('apps/server/src/services/new-thing.ts', source), [
-    {
-      file: 'apps/server/src/services/new-thing.ts',
-      line: 2,
-      text: "import type { ProviderRegistry } from './provider-registry'"
-    }
-  ])
+  assert.deepEqual(scanFile('apps/server/src/agent/sweep.ts', source), [])
 })
 
-test('flags a bare provider registry type reference', () => {
-  const violations = scanSource(
-    'apps/server/src/services/new-thing.ts',
-    'type Surface = Pick<ProviderRegistry, "chat">'
+test('single-loop allows the agent-runtime implementation package', () => {
+  assert.deepEqual(
+    scanFile('packages/agent-runtime/src/harness/harness.ts', "import { runLoop } from '../loop/engine'"),
+    []
+  )
+})
+
+test('single-loop exempts test files', () => {
+  assert.deepEqual(
+    scanFile(
+      'apps/server/src/agent/restart.test.ts',
+      "import { createChunkEmitter } from '@agent2live/agent-runtime'"
+    ),
+    []
+  )
+})
+
+test('package-deep-import rejects an agent-runtime src import', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "import { runLoop } from '@agent2live/agent-runtime/src/loop/engine'"
   )
 
-  assert.equal(violations.length, 1)
+  assert.deepEqual(ruleIds(hits), ['package-deep-import', 'single-loop'])
 })
 
-test('flags a provider registry import whose binding never names ProviderRegistry', () => {
-  const violations = scanSource(
+test('package-deep-import allows the package root', () => {
+  assert.deepEqual(
+    scanFile(
+      'apps/server/src/services/x.ts',
+      "import { AgentRuntimeError } from '@agent2live/agent-runtime'"
+    ),
+    []
+  )
+})
+
+test('package-deep-import exempts test files', () => {
+  assert.deepEqual(
+    scanFile(
+      'apps/server/src/services/x.test.ts',
+      "import { x } from '@agent2live/agent-runtime/src/harness/harness'"
+    ),
+    []
+  )
+})
+
+test('registry-internal rejects tool registry construction in business code', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "import { createToolRegistry } from '@agent2live/agent-runtime'"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['registry-internal'])
+})
+
+test('registry-internal rejects a tools/registry deep import in business code', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "import type { ToolRegistry } from '../../tools/registry'"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['registry-internal'])
+})
+
+test('registry-internal scans every package source tree', () => {
+  const hits = scanFile(
+    'packages/contracts/src/x.ts',
+    "import { createToolRegistry } from '@agent2live/agent-runtime'"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['registry-internal'])
+})
+
+test('registry-internal allows the agent-runtime implementation package', () => {
+  assert.deepEqual(
+    scanFile(
+      'packages/agent-runtime/src/harness/harness.ts',
+      "import { createToolRegistry } from '../tools/registry'"
+    ),
+    []
+  )
+})
+
+test('registry-internal exempts test files', () => {
+  assert.deepEqual(
+    scanFile(
+      'packages/agent-runtime/src/tools/registry.test.ts',
+      "import { createToolRegistry } from './registry'"
+    ),
+    []
+  )
+})
+
+test('provider-classes rejects adapter construction after an import', () => {
+  const source = [
+    "import { OpenAIChatProvider } from '@agent2live/providers'",
+    '',
+    'export const create = () => new OpenAIChatProvider({})'
+  ].join('\n')
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['provider-classes'])
+  assert.equal(hits[0].line, 3)
+})
+
+test('provider-classes rejects adapter construction after a multi-line import', () => {
+  const source = [
+    'import {',
+    '  SeedreamImageProvider,',
+    "} from '@agent2live/providers'",
+    '',
+    'export const create = () => new SeedreamImageProvider({})'
+  ].join('\n')
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['provider-classes'])
+  assert.equal(hits[0].line, 5)
+})
+
+test('provider-classes allows the provider registry itself', () => {
+  const source = [
+    'import {',
+    '  OpenAIChatProvider,',
+    '  type ChatProvider',
+    "} from '@agent2live/providers'",
+    '',
+    'export function make(): ChatProvider {',
+    '  return new OpenAIChatProvider({})',
+    '}'
+  ].join('\n')
+
+  assert.deepEqual(scanFile('apps/server/src/services/provider-registry.ts', source), [])
+})
+
+test('provider-classes ignores provider type-only imports', () => {
+  assert.deepEqual(
+    scanFile('apps/server/src/services/x.ts', "import type { ChatProvider } from '@agent2live/providers'"),
+    []
+  )
+})
+
+test('provider-classes exempts test files', () => {
+  assert.deepEqual(
+    scanFile(
+      'apps/server/src/services/x.test.ts',
+      "import { OpenAIChatProvider } from '@agent2live/providers'"
+    ),
+    []
+  )
+})
+
+test('provider-generate rejects a direct generate call', () => {
+  const hits = scanFile('apps/server/src/services/x.ts', 'const r = await provider.generate(input, ctx)')
+
+  assert.deepEqual(ruleIds(hits), ['provider-generate'])
+})
+
+test('provider-generate allows the gateway, probes and legacy services', () => {
+  const files = [
+    'apps/server/src/agent/gateway-provider.ts',
+    'apps/server/src/services/provider-probes.ts',
+    'apps/server/src/services/generations.ts',
+    'apps/server/src/services/prompt-suggestions.ts',
+    'apps/server/src/services/prompt-sync.ts'
+  ]
+
+  for (const file of files) {
+    assert.deepEqual(scanFile(file, 'provider.generate(input, ctx)'), [], file)
+  }
+})
+
+test('provider-generate exempts test files', () => {
+  assert.deepEqual(scanFile('apps/server/src/services/x.test.ts', 'provider.generate(input, ctx)'), [])
+})
+
+test('dynamic-import rejects a provider package import', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "const providers = await import('@agent2live/providers')"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['dynamic-import'])
+})
+
+test('dynamic-import rejects a provider registry import', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "const registry = await import('./services/provider-registry')"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['dynamic-import'])
+})
+
+test('dynamic-import exempts test files', () => {
+  assert.deepEqual(
+    scanFile('apps/server/src/services/x.test.ts', "const providers = await import('@agent2live/providers')"),
+    []
+  )
+})
+
+test('provider-fetch rejects a direct fetch in business code', () => {
+  const hits = scanFile('apps/server/src/services/x.ts', "const r = await fetch('https://api.example.com')")
+
+  assert.deepEqual(ruleIds(hits), ['provider-fetch'])
+})
+
+test('provider-fetch allows the http helpers and the gateway', () => {
+  assert.deepEqual(
+    scanFile('apps/server/src/http/origin.ts', "const r = await fetch('https://api.example.com')"),
+    []
+  )
+  assert.deepEqual(
+    scanFile('apps/server/src/agent/gateway-provider.ts', "const r = await fetch('https://api.example.com')"),
+    []
+  )
+})
+
+test('provider-fetch exempts test files', () => {
+  assert.deepEqual(
+    scanFile('apps/server/src/agent/routes.test.ts', "const r = await fetch('http://127.0.0.1')"),
+    []
+  )
+})
+
+test('provider-boundary rejects an unlisted file', () => {
+  const hits = scanFile(
+    'apps/server/src/services/new-thing.ts',
+    "import type { ProviderRegistry } from './provider-registry'"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['provider-boundary'])
+})
+
+test('provider-boundary rejects an aliased registry import', () => {
+  const hits = scanFile(
     'apps/server/src/services/new-thing.ts',
     "import type { ProviderSurface } from '../../services/provider-registry'"
   )
 
-  assert.equal(violations.length, 1)
+  assert.deepEqual(ruleIds(hits), ['provider-boundary'])
 })
 
-test('does not map a path outside the scan root onto an allowlist entry', () => {
-  const violations = scanSource(
-    'packages/other/apps/server/src/services/provider-registry.ts',
-    'export class ProviderRegistry {}'
-  )
+test('provider-boundary allows the registry, probes, diagnostics and composition root', () => {
+  const files = [
+    'apps/server/src/services/provider-registry.ts',
+    'apps/server/src/services/provider-probes.ts',
+    'apps/server/src/services/provider-diagnostics.ts',
+    'apps/server/src/services/container.ts',
+    'apps/server/src/agent/gateway-provider.ts'
+  ]
 
-  assert.equal(violations.length, 1)
+  for (const file of files) {
+    assert.deepEqual(scanFile(file, 'ProviderRegistry'), [], file)
+  }
 })
 
-test('allows the legacy services that still call providers directly', () => {
+test('provider-boundary allows the legacy services pending migration', () => {
   const files = [
     'apps/server/src/services/prompt-suggestions.ts',
     'apps/server/src/services/prompt-sync.ts',
@@ -84,39 +339,109 @@ test('allows the legacy services that still call providers directly', () => {
   ]
 
   for (const file of files) {
+    assert.deepEqual(scanFile(file, 'ProviderRegistry'), [], file)
+  }
+})
+
+test('provider-boundary allows the adapter and sweep tests to type their mocks', () => {
+  for (const file of ['apps/server/src/agent/adapter.test.ts', 'apps/server/src/agent/sweep.test.ts']) {
     assert.deepEqual(
-      scanSource(file, "import type { ProviderRegistry } from './provider-registry'"),
+      scanFile(file, "import type { ProviderRegistry } from '../services/provider-registry'"),
       [],
       file
     )
   }
 })
 
-test('allows the harness adapter test to type its mocked registry', () => {
-  assert.deepEqual(
-    scanSource(
-      'apps/server/src/agent/adapter.test.ts',
-      "import type { ProviderRegistry } from '../services/provider-registry'"
-    ),
-    []
-  )
+test('provider-boundary still applies to unlisted test files', () => {
+  const hits = scanFile('apps/server/src/services/evil.test.ts', 'type X = ProviderRegistry')
+
+  assert.deepEqual(ruleIds(hits), ['provider-boundary'])
 })
 
-test('allows the sweep test to type its mocked registry', () => {
-  assert.deepEqual(
-    scanSource(
-      'apps/server/src/agent/sweep.test.ts',
-      "import type { ProviderRegistry } from '../services/provider-registry'"
-    ),
-    []
-  )
+test('scanFile ignores files outside every rule scope', () => {
+  assert.deepEqual(scanFile('packages/other/src/x.ts', 'ProviderRegistry'), [])
+  assert.deepEqual(scanFile('apps/desktop/src/main/index.ts', 'createAgentHarness({})'), [])
 })
 
-test('reports allowlist entries whose files are absent from the scan', () => {
-  const stale = findStaleAllowlist(
+test('scanFile reports the line and hint of each hit', () => {
+  const source = ['const a = 1', 'const h = createAgentHarness({})'].join('\n')
+  const hits = scanFile('apps/server/src/services/evil.ts', source)
+
+  assert.deepEqual(hits, [
+    {
+      rule: 'single-harness',
+      file: 'apps/server/src/services/evil.ts',
+      line: 2,
+      hint: 'AgentHarness 只能在 agent/adapter.ts 构造一次'
+    }
+  ])
+})
+
+test('scanAll aggregates hits across files and rules', () => {
+  const hits = scanAll([
+    {
+      file: 'apps/server/src/services/evil.ts',
+      source: 'const h = createAgentHarness({})\nconst x = await fetch(url)'
+    },
+    {
+      file: 'apps/server/src/services/other.ts',
+      source: 'type X = ProviderRegistry'
+    }
+  ])
+
+  assert.deepEqual(ruleIds(hits), ['single-harness', 'provider-fetch', 'provider-boundary'])
+})
+
+test('validateAllowlist reports an entry whose exact file is not scanned', () => {
+  const stale = validateAllowlist(
     ['apps/server/src/services/provider-registry.ts'],
-    ['services/provider-registry.ts', 'services/removed-service.ts']
+    [
+      demoRule([
+        'apps/server/src/services/provider-registry.ts',
+        'apps/server/src/services/removed-service.ts'
+      ])
+    ]
   )
 
-  assert.deepEqual(stale, ['services/removed-service.ts'])
+  assert.equal(stale.length, 1)
+  assert.equal(stale[0].rule, 'stale-allowlist')
+  assert.equal(stale[0].file, 'apps/server/src/services/removed-service.ts')
+})
+
+test('validateAllowlist keeps a /** entry when any scanned file lives below it', () => {
+  assert.deepEqual(
+    validateAllowlist(['apps/server/src/http/origin.ts'], [demoRule(['apps/server/src/http/**'])]),
+    []
+  )
+})
+
+test('validateAllowlist reports a /** entry with no scanned file below it', () => {
+  const stale = validateAllowlist(['apps/server/src/services/x.ts'], [demoRule(['apps/server/src/http/**'])])
+
+  assert.equal(stale.length, 1)
+  assert.equal(stale[0].file, 'apps/server/src/http/**')
+})
+
+test('validateAllowlist reports an entry outside the rule file scope as not scanned', () => {
+  const stale = validateAllowlist(
+    ['apps/server/src/agent/adapter.ts'],
+    [
+      {
+        id: 'demo',
+        files: ['apps/server/src/agent/**'],
+        allow: ['apps/server/src/services/provider-registry.ts']
+      }
+    ]
+  )
+
+  assert.equal(stale.length, 1)
+})
+
+test('the shipped allowlists are internally consistent', () => {
+  const scanned = RULES.flatMap((rule) =>
+    rule.allow.map((entry) => (entry.endsWith('/**') ? `${entry.slice(0, -3)}/file.ts` : entry))
+  )
+
+  assert.deepEqual(validateAllowlist(scanned), [])
 })

@@ -3,61 +3,293 @@ import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const SCAN_ROOT = 'apps/server/src'
-
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
-// Files allowed to name ProviderRegistry directly: the registry, its probes and
-// diagnostics, the harness gateway, the composition root, and the services that
-// still call providers themselves. The adapter and sweep tests only type a
-// mocked registry.
-const ALLOWLIST = new Set([
-  'services/provider-registry.ts',
-  'services/provider-probes.ts',
-  'services/provider-diagnostics.ts',
-  'agent/gateway-provider.ts',
-  'services/container.ts',
-  'services/prompt-suggestions.ts',
-  'services/prompt-sync.ts',
-  'services/generations.ts',
-  'agent/adapter.test.ts',
-  'agent/sweep.test.ts'
-])
+// Only TypeScript sources participate; the rendered desktop bundles and build
+// output never carry these boundaries.
+const SCANNED_EXTENSIONS = /\.(?:ts|tsx|mts|cts)$/
 
-const PATTERN = /from\s+['"][^'"]*services\/provider-registry['"]|ProviderRegistry/
+// Tests construct harnesses, drive the loop and fake providers; the boundary
+// rules describe production wiring, so every rule except provider-boundary
+// skips them.
+const TEST_FILE = /\.test\.tsx?$|(?:^|\/)__tests__\//
 
-// Allowlist keys are relative to the scan root, so strip that prefix from
-// repo-relative paths. Paths outside the scan root keep their prefix and never
-// match an entry.
-function scanRelativePath(file) {
-  const normalized = file.replaceAll('\\', '/')
-  const prefix = `${SCAN_ROOT}/`
-  return normalized.startsWith(prefix) ? normalized.slice(prefix.length) : normalized
+const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'coverage', '.git', '.turbo'])
+
+// Import statements are routinely split across lines, so rules that look at a
+// named import match the whole statement instead of a single line.
+const IMPORT_STATEMENT = /\bimport\b[\s\S]*?from\s*['"][^'"]+['"]/g
+
+// Each rule's `allow` names production files that legitimately cross the
+// boundary. Entries are exact paths or `/**` directory prefixes and are stale
+// when no scanned file sits under them.
+export const RULES = [
+  {
+    id: 'single-harness',
+    files: ['apps/server/src/**'],
+    pattern: /createAgentHarness\s*\(/,
+    allow: ['apps/server/src/agent/adapter.ts'],
+    exemptTests: true,
+    hint: 'AgentHarness 只能在 agent/adapter.ts 构造一次'
+  },
+  {
+    id: 'single-loop',
+    files: ['apps/server/src/**', 'packages/**/src/**'],
+    pattern: /from\s+['"]@agent2live\/agent-runtime['"]|from\s+['"][^'"]*loop\/engine['"]/,
+    importPattern: /LoopEngine|runLoop|createChunkEmitter/,
+    allow: [
+      'packages/agent-runtime/src/**',
+      // 启动扫描需要把审计错误追加到已有事件链，由共享的 chained emitter 承担。
+      'apps/server/src/agent/sweep.ts'
+    ],
+    exemptTests: true,
+    hint: 'loop 只能在 agent-runtime 包内使用；业务通过 AgentHarness 运行'
+  },
+  {
+    id: 'package-deep-import',
+    files: ['apps/server/src/**'],
+    pattern: /@agent2live\/agent-runtime\/src\//,
+    allow: [],
+    exemptTests: true,
+    hint: '不得深路径导入 agent-runtime 内部模块；只用包根公开导出'
+  },
+  {
+    id: 'registry-internal',
+    files: ['apps/server/src/**', 'packages/**/src/**'],
+    pattern: /tools\/registry|createToolRegistry/,
+    allow: ['packages/agent-runtime/src/**'],
+    exemptTests: true,
+    hint: 'ToolRegistry 只能在 agent-runtime 内部使用；业务通过 AgentHarness 执行工具'
+  },
+  {
+    id: 'provider-classes',
+    files: ['apps/server/src/**'],
+    pattern:
+      /from\s+['"][^'"]*@agent2live\/providers['"][\s\S]*?(OpenAIChatProvider|SeedreamImageProvider|createMockChatProvider)/,
+    allow: ['apps/server/src/agent/gateway-provider.ts', 'apps/server/src/services/provider-registry.ts'],
+    exemptTests: true,
+    spanLines: true,
+    hint: '业务代码不得直接实例化 Provider 适配器'
+  },
+  {
+    id: 'provider-generate',
+    files: ['apps/server/src/**'],
+    pattern: /\b(provider|chatProvider|imageProvider)\.generate\s*\(/,
+    allow: [
+      'apps/server/src/agent/gateway-provider.ts',
+      // 健康探针必须直接调用 provider，它们是 Provider 可用性的唯一观测点。
+      'apps/server/src/services/provider-probes.ts',
+      // 以下为尚未迁移的遗留业务服务，A7b-2 前必须清零：
+      'apps/server/src/services/generations.ts',
+      'apps/server/src/services/prompt-suggestions.ts',
+      'apps/server/src/services/prompt-sync.ts'
+    ],
+    exemptTests: true,
+    hint: '业务代码不得直接调用 provider.generate；经 Agent 工具执行'
+  },
+  {
+    id: 'dynamic-import',
+    files: ['apps/server/src/**'],
+    pattern: /import\(\s*['"][^'"]*(@agent2live\/providers|services\/provider-registry)/,
+    allow: [],
+    exemptTests: true,
+    hint: '不得用动态 import 绕过 Provider 边界'
+  },
+  {
+    id: 'provider-fetch',
+    files: ['apps/server/src/**'],
+    pattern: /\bfetch\s*\(/,
+    allow: ['apps/server/src/http/**', 'apps/server/src/agent/gateway-provider.ts'],
+    exemptTests: true,
+    hint: '业务代码不得直接 fetch Provider 端点'
+  },
+  {
+    id: 'provider-boundary',
+    files: ['apps/server/src/**'],
+    // 同时匹配 registry 导入，避免用别名绑定绕过类型引用检查。
+    pattern: /from\s+['"][^'"]*services\/provider-registry['"]|ProviderRegistry/,
+    allow: [
+      'apps/server/src/services/provider-registry.ts',
+      'apps/server/src/services/provider-probes.ts',
+      'apps/server/src/services/provider-diagnostics.ts',
+      'apps/server/src/services/container.ts',
+      'apps/server/src/agent/gateway-provider.ts',
+      'apps/server/src/agent/adapter.test.ts',
+      'apps/server/src/agent/sweep.test.ts',
+      // 以下为尚未迁移的遗留业务服务，A7b-2 前必须清零：
+      'apps/server/src/services/prompt-suggestions.ts',
+      'apps/server/src/services/prompt-sync.ts',
+      'apps/server/src/services/generations.ts'
+    ],
+    exemptTests: false,
+    hint: '业务代码不得直接调用 Provider；通过 AgentDefinition 与工具执行'
+  }
+]
+
+const globCache = new Map()
+
+// Rule file scopes use `/**` and `*` globs; allow entries use exact paths or a
+// trailing `/**` only, so the two semantics stay separate.
+function globToRegExp(glob) {
+  const cached = globCache.get(glob)
+  if (cached !== undefined) return cached
+  let source = '^'
+  for (let index = 0; index < glob.length; index += 1) {
+    const char = glob[index]
+    if (char === '*') {
+      if (glob[index + 1] === '*') {
+        index += 1
+        if (glob[index + 1] === '/') {
+          index += 1
+          source += '(?:.*/)?'
+        } else {
+          source += '.*'
+        }
+      } else {
+        source += '[^/]*'
+      }
+    } else if (/[\\^$.+|()[\]{}?]/.test(char)) {
+      source += `\\${char}`
+    } else {
+      source += char
+    }
+  }
+  const regexp = new RegExp(`${source}$`)
+  globCache.set(glob, regexp)
+  return regexp
 }
 
-export function scanSource(file, source) {
-  if (ALLOWLIST.has(scanRelativePath(file))) return []
-  const violations = []
-  source.split('\n').forEach((line, index) => {
-    if (PATTERN.test(line)) violations.push({ file, line: index + 1, text: line.trim() })
+function normalizePath(file) {
+  return file.replaceAll('\\', '/').replace(/^\.\//, '')
+}
+
+function isTestFile(file) {
+  return TEST_FILE.test(file)
+}
+
+function matchesAnyGlob(file, globs) {
+  return globs.some((glob) => globToRegExp(glob).test(file))
+}
+
+function matchesAllowEntry(file, entry) {
+  if (!entry.endsWith('/**')) return file === entry
+  const base = entry.slice(0, -3)
+  return file === base || file.startsWith(`${base}/`)
+}
+
+function lineOf(source, offset) {
+  let line = 1
+  for (let index = 0; index < offset && index < source.length; index += 1) {
+    if (source.charCodeAt(index) === 10) line += 1
+  }
+  return line
+}
+
+function toHit(rule, file, line) {
+  return { rule: rule.id, file, line, hint: rule.hint }
+}
+
+function scanLines(file, source, rule) {
+  const hits = []
+  source.split(/\r?\n/).forEach((line, index) => {
+    if (!rule.pattern.test(line)) return
+    if (rule.importPattern !== undefined && !rule.importPattern.test(line)) return
+    hits.push(toHit(rule, file, index + 1))
   })
-  return violations
+  return hits
 }
 
-// An allowlist entry is stale when the scanned tree no longer contains the file
-// it names, so renames and deletions cannot leave silent permissions behind.
-export function findStaleAllowlist(scannedFiles, allowlist = ALLOWLIST) {
-  const present = new Set(scannedFiles.map(scanRelativePath))
-  return [...allowlist].filter((entry) => !present.has(entry))
+function scanImportStatements(file, source, rule) {
+  const hits = []
+  for (const match of source.matchAll(IMPORT_STATEMENT)) {
+    const statement = match[0]
+    if (!rule.pattern.test(statement)) continue
+    const symbol = rule.importPattern.exec(statement)
+    if (symbol === null) continue
+    hits.push(toHit(rule, file, lineOf(source, match.index + symbol.index)))
+  }
+  return hits
+}
+
+function scanSpanning(file, source, rule) {
+  const flags = rule.pattern.flags.includes('g') ? rule.pattern.flags : `${rule.pattern.flags}g`
+  const pattern = new RegExp(rule.pattern.source, flags)
+  const hits = []
+  for (const match of source.matchAll(pattern)) {
+    const captured = match[1]
+    const offset = captured === undefined ? match.index : match.index + match[0].lastIndexOf(captured)
+    hits.push(toHit(rule, file, lineOf(source, offset)))
+  }
+  return hits
+}
+
+function sortAndDedupe(hits) {
+  const seen = new Set()
+  const unique = hits.filter((hit) => {
+    const key = `${hit.rule} ${hit.line}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return unique.sort((left, right) => left.line - right.line || left.rule.localeCompare(right.rule))
+}
+
+export function scanFile(file, source, rules = RULES) {
+  const normalized = normalizePath(file)
+  const hits = []
+  for (const rule of rules) {
+    if (!matchesAnyGlob(normalized, rule.files)) continue
+    if (rule.exemptTests === true && isTestFile(normalized)) continue
+    if (rule.allow.some((entry) => matchesAllowEntry(normalized, entry))) continue
+    if (rule.spanLines === true) hits.push(...scanSpanning(normalized, source, rule))
+    else if (rule.importPattern !== undefined) {
+      hits.push(...scanImportStatements(normalized, source, rule))
+    } else hits.push(...scanLines(normalized, source, rule))
+  }
+  return sortAndDedupe(hits)
+}
+
+export function scanAll(files, rules = RULES) {
+  return files.flatMap(({ file, source }) => scanFile(file, source, rules))
+}
+
+// A stale entry is one that no scanned file can ever unlock: the named file is
+// missing, or it falls outside the rule's own file scope. Pattern hits are not
+// required, so an allowlist entry stays valid while its file exists.
+export function validateAllowlist(scannedFiles, rules = RULES) {
+  const normalized = scannedFiles.map(normalizePath)
+  const hits = []
+  for (const rule of rules) {
+    const scoped = normalized.filter((file) => matchesAnyGlob(file, rule.files))
+    for (const entry of rule.allow) {
+      if (scoped.some((file) => matchesAllowEntry(file, entry))) continue
+      hits.push({
+        rule: 'stale-allowlist',
+        file: entry,
+        line: 0,
+        hint: `${rule.id} 的 allowlist 条目已过期：文件不存在或未纳入扫描`
+      })
+    }
+  }
+  return hits
 }
 
 function walk(directory, files = []) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const full = join(directory, entry.name)
-    if (entry.isDirectory()) walk(full, files)
-    else if (entry.isFile() && entry.name.endsWith('.ts')) files.push(full)
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRECTORIES.has(entry.name)) walk(full, files)
+    } else if (entry.isFile() && SCANNED_EXTENSIONS.test(entry.name)) {
+      files.push(full)
+    }
   }
   return files
+}
+
+function globRoot(glob) {
+  const wildcard = glob.indexOf('*')
+  if (wildcard === -1) return glob
+  return glob.slice(0, wildcard).replace(/\/+$/, '')
 }
 
 // Compare physical paths so a symlinked checkout cannot turn the gate into a no-op.
@@ -72,32 +304,24 @@ function isDirectRun() {
 }
 
 function runCli() {
-  const files = walk(join(REPO_ROOT, SCAN_ROOT)).sort()
-  const repoFiles = files.map((file) => relative(REPO_ROOT, file).replaceAll('\\', '/'))
-  const violations = files.flatMap((file, index) => scanSource(repoFiles[index], readFileSync(file, 'utf8')))
-  const staleEntries = findStaleAllowlist(repoFiles)
-  let failed = false
+  const roots = [...new Set(RULES.flatMap((rule) => rule.files.map(globRoot)))]
+  const files = roots.flatMap((root) => walk(join(REPO_ROOT, root))).sort()
+  const scanned = files.map((file) => ({
+    file: relative(REPO_ROOT, file).replaceAll('\\', '/'),
+    source: readFileSync(file, 'utf8')
+  }))
+  const violations = [...scanAll(scanned), ...validateAllowlist(scanned.map((entry) => entry.file))]
 
-  if (staleEntries.length > 0) {
-    for (const entry of staleEntries) {
-      console.error(`过期白名单条目：${SCAN_ROOT}/${entry}（文件不存在或未纳入扫描）`)
-    }
-    console.error(`\n共 ${staleEntries.length} 个过期白名单条目，请删除不再需要的条目。`)
-    failed = true
+  if (violations.length === 0) {
+    console.log('Agent runtime usage gate passed')
+    return
   }
 
-  if (violations.length > 0) {
-    for (const violation of violations) {
-      console.error(`${violation.file}:${violation.line} 直接引用 ProviderRegistry：${violation.text}`)
-    }
-    console.error(
-      `\n共 ${violations.length} 处违规。业务代码只能通过 @agent2live/agent-runtime 的 AgentDefinition 调用模型。`
-    )
-    failed = true
+  for (const violation of violations) {
+    console.error(`${violation.rule} ${violation.file}:${violation.line} ${violation.hint}`)
   }
-
-  if (failed) process.exitCode = 1
-  else console.log('Agent runtime usage gate passed')
+  console.error(`\n共 ${violations.length} 处 agent-runtime 使用违规。`)
+  process.exitCode = 1
 }
 
 if (isDirectRun()) runCli()
