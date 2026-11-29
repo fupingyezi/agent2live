@@ -21,8 +21,11 @@ import {
   type ToolSideEffect
 } from '@agent2live/agent-runtime'
 import type { AssetService } from '../services/assets'
+import type { AuditService } from '../services/audit'
 import type { Services } from '../services/container'
 import type { PromptDraftService } from '../services/prompt-drafts'
+import { registerApprovedMcpTools } from '../mcp/register'
+import type { ToolSourceService, ToolSourceSyncResult } from '../mcp/tool-source'
 import { createFileArtifactStore } from './artifacts'
 import { createAgentStore } from './store'
 import { createServerProviderGateway } from './gateway-provider'
@@ -46,6 +49,10 @@ export interface AgentRuntimeBundle {
   startLeaseSweep(): () => void
   /** 按工具 id 查声明的副作用；未注册的 id 返回 null，调用方必须按 fail closed 处理。 */
   sideEffectOf(toolId: string): ToolSideEffect | null
+  /** 外部 MCP 工具来源；未配置来源时为空。 */
+  toolSource: ToolSourceService | null
+  /** 重新同步持久化来源并注册已批准工具；启动时先于中断扫描调用。 */
+  syncToolSources(): Promise<ToolSourceSyncResult[]>
 }
 
 /** 资产内容按 id 解析为模型可消费的图片分片，hash 与存储层的 sha256 一致以便重放校验。 */
@@ -107,6 +114,10 @@ export function createAgentRuntime(input: {
   baseVerifier?: AgentBaseVerifier
   /** Skill 版本来源；缺省时绑定 Skill 的 run 在加载阶段按 SKILL_INVALID 审计。 */
   skillStore?: SkillStore
+  /** 外部 MCP 工具来源；缺省时运行期没有外部工具。 */
+  toolSource?: ToolSourceService
+  /** 注册阶段跳过事件的目标；缺省时只通过同步/注册结果暴露。 */
+  audit?: Pick<AuditService, 'append'>
   /** worker 标识；缺省按进程 pid 与随机后缀生成，测试可注入固定值。 */
   ownerId?: string
 }): AgentRuntimeBundle {
@@ -116,10 +127,54 @@ export function createAgentRuntime(input: {
   const definitions: AgentDefinition[] = [promptReverseAgentDefinition]
   const ids = input.ids ?? { next: (kind) => newId(kind) }
   const invocationIds = new Map<string, string>()
-  // 运行期只有宿主注册的执行工具；重启扫描按同一份句柄解析已发生调用的副作用。
-  const toolHandles: readonly ToolHandle[] = [createSandboxExecuteTool(input.sandbox)]
-  const toolGateway: AgentToolGateway = { list: () => toolHandles }
-  const sideEffectOf = toolSideEffects(toolHandles)
+  const toolSource = input.toolSource ?? null
+  // 运行期只有宿主注册的执行工具；启动同步会替换外部工具集合，句柄始终从同一列表派生。
+  const hostToolHandles: readonly ToolHandle[] = [createSandboxExecuteTool(input.sandbox)]
+  const externalToolHandles: ToolHandle[] = []
+  const listToolHandles = (): readonly ToolHandle[] => [...hostToolHandles, ...externalToolHandles]
+  const toolGateway: AgentToolGateway = { list: listToolHandles }
+  // 扫描发生在启动同步之后，但仍按当前列表即时解析，避免注册后沿用旧的副作用快照。
+  const sideEffectOf = (toolId: string): ToolSideEffect | null => toolSideEffects(listToolHandles())(toolId)
+  /**
+   * 同步持久化来源并重建外部工具集合。同步失败仍按数据库中的已批准记录注册，
+   * 让上次进程留下的批准在来源暂时不可用时保持可解析；下一次同步再收敛状态。
+   */
+  async function runToolSourceSync(): Promise<ToolSourceSyncResult[]> {
+    if (!toolSource) return []
+    let results: ToolSourceSyncResult[]
+    try {
+      results = await toolSource.syncStored()
+    } catch (error) {
+      console.error('mcp tool source sync failed', error)
+      results = []
+    }
+    externalToolHandles.length = 0
+    await registerApprovedMcpTools({
+      toolSource,
+      registry: {
+        register: (handle) => {
+          externalToolHandles.push(handle)
+        }
+      },
+      clock: input.clock,
+      artifacts,
+      ...(input.audit === undefined ? {} : { audit: input.audit })
+    })
+    return results
+  }
+
+  let pendingSync: Promise<ToolSourceSyncResult[]> | null = null
+  function syncToolSources(): Promise<ToolSourceSyncResult[]> {
+    if (pendingSync) return pendingSync
+    const current = runToolSourceSync()
+    pendingSync = current
+    const clear = (): void => {
+      if (pendingSync === current) pendingSync = null
+    }
+    current.then(clear, clear)
+    return current
+  }
+
   const harness = createAgentHarness({
     definitions,
     providerGateways: createServerProviderGateway({
@@ -149,6 +204,8 @@ export function createAgentRuntime(input: {
     store,
     sandbox: input.sandbox,
     sideEffectOf,
+    toolSource,
+    syncToolSources,
     async sweep() {
       // 启动扫描发生在任何循环之前：本进程 owner 的未过期租约只能是上次进程的残留。
       await sweepInterruptedRuns({

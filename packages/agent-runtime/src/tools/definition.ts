@@ -71,6 +71,11 @@ export function defineTool<Input, Output>(
   return handle
 }
 
+/** 读取注册句柄的只读规格；执行闭包仍只存在于 registry 私有的映射中。 */
+export function toolSpecOfHandle(handle: ToolHandle): ToolSpecification<unknown, unknown> | null {
+  return internals.get(handle)?.spec ?? null
+}
+
 export function toolSpecOf(spec: ToolSpecification<unknown, unknown>): {
   name: string
   description: string

@@ -8,7 +8,7 @@ export * from './context/assembler'
 export * from './events/emitter'
 
 /** 工具规格、注册句柄与宿主 hook 契约；registry 仅供 Harness 内部使用。 */
-export { defineTool, toolSpecOf } from './tools/definition'
+export { defineTool, toolSpecOf, toolSpecOfHandle } from './tools/definition'
 export type {
   AgentToolGateway,
   ToolApproval,
@@ -21,6 +21,9 @@ export type {
   ToolSpecification
 } from './tools/definition'
 export type { PreparedToolCall } from './tools/registry'
+
+/** 按 artifactId 读取文本产物的只读内置工具；是否可见仍由定义白名单决定。 */
+export { createArtifactReadTool } from './tools/artifact'
 
 /** 单 Agent 循环与执行预算。 */
 export * from './loop/engine'

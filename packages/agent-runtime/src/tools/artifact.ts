@@ -1,0 +1,95 @@
+import { z } from 'zod'
+import { AgentRuntimeError, type ArtifactStore } from '../contracts'
+import { defineTool, type ToolContext, type ToolHandle } from './definition'
+
+/** 单次读取的字节上限：更大的对象只能经摘要引用，不能整块进入模型上下文。 */
+const MAX_ARTIFACT_BYTES = 262_144
+
+const artifactReadInputSchema = z
+  .object({
+    artifactId: z.string().min(1).max(64)
+  })
+  .strict()
+
+const artifactReadOutputSchema = z
+  .object({
+    mediaType: z.string(),
+    text: z.string()
+  })
+  .strict()
+
+type ArtifactReadInput = z.infer<typeof artifactReadInputSchema>
+
+type ArtifactReadOutput = z.infer<typeof artifactReadOutputSchema>
+
+/**
+ * 只有可解码为 UTF-8 文本的媒体类型才允许进入模型上下文；
+ * 图片、音频等二进制对象必须走专门的媒体解析，而不是把字节当字符串。
+ */
+function isTextMediaType(mediaType: string): boolean {
+  const normalized = mediaType.split(';', 1)[0]!.trim().toLowerCase()
+  if (normalized.startsWith('text/')) return true
+  if (normalized === 'application/json' || normalized.endsWith('+json')) return true
+  if (normalized === 'application/xml' || normalized.endsWith('+xml')) return true
+  if (normalized === 'application/yaml' || normalized === 'application/x-yaml') return true
+  if (normalized === 'application/javascript' || normalized === 'application/typescript') return true
+  return false
+}
+
+/**
+ * 读取内容寻址 artifact 的文本内容。工具本身不限制 artifact 属于哪个 run：
+ * 存储 id 是不可猜测的内容 hash，调用方拿到引用即代表已被授权的上下文投影。
+ */
+export function createArtifactReadTool(artifacts: ArtifactStore): ToolHandle {
+  return defineTool(
+    {
+      id: 'artifact.read',
+      version: '1.0.0',
+      description: '按 artifactId 读取 staging/证据产物的文本内容；超过上限或二进制类型会被拒绝。',
+      inputSchema: artifactReadInputSchema,
+      outputSchema: artifactReadOutputSchema,
+      parametersJson: {
+        type: 'object',
+        properties: {
+          artifactId: { type: 'string', description: 'artifact 的 sha256 内容 id' }
+        },
+        required: ['artifactId'],
+        additionalProperties: false
+      },
+      sideEffect: 'read',
+      approval: 'never',
+      proof: 'none',
+      timeoutMs: 5000,
+      maxOutputBytes: MAX_ARTIFACT_BYTES,
+      concurrency: 'safe'
+    },
+    async (input: ArtifactReadInput, _context: ToolContext): Promise<ArtifactReadOutput> => {
+      const artifact = await artifacts.get(input.artifactId)
+      if (artifact === null) {
+        throw new AgentRuntimeError('TOOL_NOT_FOUND', { artifactId: input.artifactId })
+      }
+      if (artifact.bytes.byteLength > MAX_ARTIFACT_BYTES) {
+        throw new AgentRuntimeError('TOOL_OUTPUT_INVALID', {
+          reason: 'artifact_too_large',
+          bytes: artifact.bytes.byteLength
+        })
+      }
+      if (!isTextMediaType(artifact.mediaType)) {
+        throw new AgentRuntimeError('TOOL_OUTPUT_INVALID', {
+          reason: 'artifact_not_text',
+          mediaType: artifact.mediaType
+        })
+      }
+      let text: string
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(artifact.bytes)
+      } catch {
+        throw new AgentRuntimeError('TOOL_OUTPUT_INVALID', {
+          reason: 'artifact_not_utf8',
+          mediaType: artifact.mediaType
+        })
+      }
+      return { mediaType: artifact.mediaType, text }
+    }
+  )
+}

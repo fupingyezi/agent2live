@@ -20,6 +20,7 @@ import {
   type AgentStreamItem,
   type ApprovalProofBindings,
   type ApprovalProofRecord,
+  type ArtifactStore,
   type EventSink,
   type NewAgentRunRecord,
   type PendingApproval,
@@ -4750,6 +4751,87 @@ describe('controlled resume of interrupted tool calls', () => {
     })
     const rows = await store.listToolCalls(run.id)
     expect(rows[0]).toMatchObject({ status: 'failed', errorCode: 'TOOL_EXECUTION_BLOCKED' })
+    await harness.close()
+  })
+})
+
+describe('artifact.read builtin', () => {
+  const ARTIFACT_ID = 'a'.repeat(64)
+
+  function artifactDefinition(allowedTools: string[]): AgentDefinition {
+    return {
+      ...definition,
+      id: 'test.artifact',
+      executionMode: 'tool_workflow',
+      allowedTools,
+      outputSchema: z.unknown(),
+      toolWorkflow: [{ toolId: 'artifact.read', input: { artifactId: ARTIFACT_ID } }],
+      limits: { maxSteps: 1, maxWallTimeMs: 30_000, maxToolCalls: 1 }
+    }
+  }
+
+  function artifactStore(entries: Map<string, { mediaType: string; bytes: Uint8Array }>): ArtifactStore {
+    return {
+      async put() {
+        throw new Error('put is not used by artifact.read tests')
+      },
+      async get(artifactId) {
+        return entries.get(artifactId) ?? null
+      }
+    }
+  }
+
+  async function runArtifact(harness: AgentHarness, key: string): Promise<AgentRunRecord> {
+    const run = await harness.createRun({
+      definitionId: 'test.artifact',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'test', id: 't1' },
+      context: {},
+      provider: null,
+      idempotencyKey: key
+    })
+    return harness.awaitTerminal(run.id)
+  }
+
+  it('returns text when the definition whitelists the tool', async () => {
+    const artifacts = artifactStore(
+      new Map([[ARTIFACT_ID, { mediaType: 'text/plain', bytes: new TextEncoder().encode('hello') }]])
+    )
+    const harness = createAgentHarness(
+      deps({ definitions: [artifactDefinition(['artifact.read'])], artifacts })
+    )
+
+    const settled = await runArtifact(harness, 'artifact-read-ok')
+
+    expect(settled.status).toBe('completed')
+    expect(settled.output?.kind).toBe('proposal')
+    expect(settled.output?.kind === 'proposal' ? settled.output.payload : null).toEqual({
+      mediaType: 'text/plain',
+      text: 'hello'
+    })
+    await harness.close()
+  })
+
+  it('is not callable when the definition omits it from the whitelist', async () => {
+    const artifacts = artifactStore(
+      new Map([[ARTIFACT_ID, { mediaType: 'text/plain', bytes: new TextEncoder().encode('hello') }]])
+    )
+    const harness = createAgentHarness(deps({ definitions: [artifactDefinition([])], artifacts }))
+
+    const settled = await runArtifact(harness, 'artifact-read-not-allowed')
+
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_TOOL_NOT_ALLOWED')
+    await harness.close()
+  })
+
+  it('is not registered when the harness has no artifact store', async () => {
+    const harness = createAgentHarness(deps({ definitions: [artifactDefinition(['artifact.read'])] }))
+
+    const settled = await runArtifact(harness, 'artifact-read-no-store')
+
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('TOOL_NOT_FOUND')
     await harness.close()
   })
 })

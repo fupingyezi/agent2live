@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { sha256Hex, type ProviderModelSelection } from '@agent2live/contracts'
+import { hashCanonical, sha256Hex, type ProviderModelSelection } from '@agent2live/contracts'
 import type { ProviderChatInput, SandboxBackend } from '@agent2live/agent-runtime'
 import { ProviderError, type ChatProvider, type ChatRequest } from '@agent2live/providers'
 import type { AssetService } from '../services/assets'
@@ -13,6 +13,8 @@ import { migrate } from '../db/migrate'
 import type { ProviderConnectionService } from '../services/provider-connections'
 import type { ProviderInvocationService } from '../services/provider-invocations'
 import type { ProviderRegistry } from '../services/provider-registry'
+import type { McpToolDescriptor } from '../mcp/client'
+import type { ToolDefinitionRecord, ToolSourceService, ToolSourceSyncResult } from '../mcp/tool-source'
 import { createAgentRuntime, createServerMediaResolver } from './adapter'
 import { createServerProviderGateway } from './gateway-provider'
 
@@ -435,6 +437,40 @@ describe('createServerMediaResolver', () => {
   })
 })
 
+function fakeToolSource(options: {
+  syncResults?: ToolSourceSyncResult[]
+  approved?: ToolDefinitionRecord[]
+  remote?: McpToolDescriptor[]
+}): ToolSourceService {
+  return {
+    async syncStored() {
+      return options.syncResults ?? []
+    },
+    listApproved() {
+      return options.approved ?? []
+    },
+    async listRemoteTools() {
+      return options.remote ?? []
+    }
+  } as unknown as ToolSourceService
+}
+
+function approvedRecord(inputSchema: Record<string, unknown>): ToolDefinitionRecord {
+  const schemaHash = hashCanonical(inputSchema)
+  return {
+    id: 'tdef_1',
+    sourceId: 'figma',
+    toolName: 'export_psd',
+    modelName: 'mcp.figma.export_psd@1',
+    schemaHash,
+    approvedSchemaHash: schemaHash,
+    risk: 'network',
+    status: 'approved',
+    createdAt: 1000,
+    updatedAt: 1000
+  }
+}
+
 describe('createAgentRuntime', () => {
   it('wires a harness that rejects unknown definitions', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
@@ -475,5 +511,115 @@ describe('createAgentRuntime', () => {
         idempotencyKey: 'key-1'
       })
     ).rejects.toMatchObject({ code: 'AGENT_DEFINITION_NOT_FOUND' })
+  })
+
+  it('syncs stored sources and registers approved mcp tools on the bundle', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
+    const db = openDatabase(join(dir, 'adapter.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const schema = {
+      type: 'object',
+      properties: { query: { type: 'string' } },
+      required: ['query']
+    }
+    const syncResults: ToolSourceSyncResult[] = [
+      {
+        sourceId: 'figma',
+        status: 'healthy',
+        discovered: 1,
+        created: 0,
+        changed: 0,
+        unchanged: 1,
+        disabled: 0,
+        rejected: []
+      }
+    ]
+    const approved: ToolDefinitionRecord[] = [approvedRecord(schema)]
+    const toolSource = fakeToolSource({
+      syncResults,
+      approved,
+      remote: [{ name: 'export_psd', description: 'export tool', inputSchema: schema }]
+    })
+    const bundle = createAgentRuntime({
+      db,
+      dataDir: dir,
+      services: {
+        providerRegistry: {} as unknown as ProviderRegistry,
+        providerConnections: {} as unknown as ProviderConnectionService,
+        providerInvocations: {} as unknown as ProviderInvocationService,
+        assets: { openContent: () => ({}) } as unknown as AssetService
+      },
+      clock: { now: () => 1000 },
+      sandbox: fakeSandbox(),
+      toolSource
+    })
+
+    expect(bundle.toolSource).toBe(toolSource)
+    expect(bundle.sideEffectOf('mcp.figma.export_psd@1')).toBeNull()
+    await expect(bundle.syncToolSources()).resolves.toEqual(syncResults)
+    expect(bundle.sideEffectOf('mcp.figma.export_psd@1')).toBe('external')
+
+    approved.length = 0
+    await bundle.syncToolSources()
+    expect(bundle.sideEffectOf('mcp.figma.export_psd@1')).toBeNull()
+    expect(bundle.sideEffectOf('sandbox.execute_script')).toBe('proposal')
+  })
+
+  it('surfaces unavailable sources without failing and treats zero sources as a no-op', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
+    const db = openDatabase(join(dir, 'adapter.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const unavailable: ToolSourceSyncResult = {
+      sourceId: 'broken',
+      status: 'unavailable',
+      discovered: 0,
+      created: 0,
+      changed: 0,
+      unchanged: 0,
+      disabled: 0,
+      rejected: [],
+      errorCode: 'TOOL_SOURCE_CONFIG_INVALID'
+    }
+    const toolSource = fakeToolSource({ syncResults: [unavailable] })
+    const bundle = createAgentRuntime({
+      db,
+      dataDir: dir,
+      services: {
+        providerRegistry: {} as unknown as ProviderRegistry,
+        providerConnections: {} as unknown as ProviderConnectionService,
+        providerInvocations: {} as unknown as ProviderInvocationService,
+        assets: { openContent: () => ({}) } as unknown as AssetService
+      },
+      clock: { now: () => 1000 },
+      sandbox: fakeSandbox(),
+      toolSource
+    })
+
+    await expect(bundle.syncToolSources()).resolves.toEqual([unavailable])
+    await expect(bundle.syncToolSources()).resolves.toEqual([unavailable])
+  })
+
+  it('does not require a tool source', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
+    const db = openDatabase(join(dir, 'adapter.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const bundle = createAgentRuntime({
+      db,
+      dataDir: dir,
+      services: {
+        providerRegistry: {} as unknown as ProviderRegistry,
+        providerConnections: {} as unknown as ProviderConnectionService,
+        providerInvocations: {} as unknown as ProviderInvocationService,
+        assets: { openContent: () => ({}) } as unknown as AssetService
+      },
+      clock: { now: () => 1000 },
+      sandbox: fakeSandbox()
+    })
+
+    expect(bundle.toolSource).toBeNull()
+    await expect(bundle.syncToolSources()).resolves.toEqual([])
   })
 })

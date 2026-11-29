@@ -36,6 +36,13 @@ async function main(): Promise<void> {
     secrets,
     workerId: 'sidecar'
   })
+  // 外部工具来源先同步并注册，中断扫描才能按真实工具副作用分类；
+  // 单个来源的配置或连接问题已收敛为 unavailable 结果，不应阻断启动。
+  try {
+    await services.agent.syncToolSources()
+  } catch (error) {
+    console.error('mcp tool source sync failed', error)
+  }
   // 监听前完成中断扫描：不可安全恢复的运行必须在服务接受请求前收敛，扫描失败直接终止启动。
   await services.agent.sweep()
   // 崩溃后租约可能仍显示存活：首次扫描跳过它们，由 TTL 周期的补扫在过期后收敛。
@@ -68,8 +75,9 @@ async function main(): Promise<void> {
     removeEndpointFile(endpointFile)
     stopLeaseSweep()
     await services.jobs.stop()
-    // Agent 循环持有存储写入：先中止并等它们退出，再关闭 HTTP 与 SQLite。
+    // Agent 循环持有存储写入：先中止并等它们退出，再关闭外部工具子进程、HTTP 与 SQLite。
     await services.agent.harness.close()
+    await services.agent.toolSource?.close()
     await app.close()
     db.close()
     process.exit(0)

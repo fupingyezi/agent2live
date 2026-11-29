@@ -1,0 +1,296 @@
+import { z } from 'zod'
+
+/** 递归上限防止畸形 schema 在注册阶段耗尽栈；超过上限按不支持处理。 */
+const MAX_SCHEMA_DEPTH = 16
+
+const MAX_PROPERTIES = 512
+
+const MAX_ENUM_VALUES = 256
+
+const MAX_PROPERTY_NAME_LENGTH = 128
+
+/**
+ * 只放行能完整映射到 zod 的关键字与无校验语义的注释关键字。
+ * 其余关键字（$ref/oneOf/allOf/patternProperties 等）无法保证等价校验，必须 fail closed。
+ */
+const ALLOWED_KEYWORDS = new Set([
+  'type',
+  'enum',
+  'properties',
+  'required',
+  'items',
+  'additionalProperties',
+  'title',
+  'description',
+  'default',
+  'examples',
+  'deprecated',
+  'readOnly',
+  'writeOnly',
+  'format',
+  '$schema',
+  '$comment'
+])
+
+const STRUCTURAL_KEYWORDS = ['properties', 'required', 'items', 'additionalProperties'] as const
+
+export type JsonSchemaUnsupportedReason =
+  | 'not_object'
+  | 'non_json_value'
+  | 'root_not_object'
+  | 'unsupported_keyword'
+  | 'type_missing'
+  | 'type_unsupported'
+  | 'properties_invalid'
+  | 'required_invalid'
+  | 'items_missing'
+  | 'items_invalid'
+  | 'enum_invalid'
+  | 'additional_properties_invalid'
+  | 'depth_exceeded'
+
+export interface JsonSchemaConversionFailure {
+  ok: false
+  reason: JsonSchemaUnsupportedReason
+  keyword?: string
+}
+
+export interface ConvertedMcpInputSchema {
+  ok: true
+  schema: z.ZodType<Record<string, unknown>>
+  /** 供模型读取的原始 schema 的 JSON 副本；与注册校验使用同一份结构。 */
+  parametersJson: Record<string, unknown>
+}
+
+export type McpInputSchemaConversion = ConvertedMcpInputSchema | JsonSchemaConversionFailure
+
+type SanitizeResult = { ok: true; value: unknown } | { ok: false }
+
+type NodeResult = { ok: true; schema: z.ZodTypeAny } | JsonSchemaConversionFailure
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+/** 只接受 JSON 可表达的值，并生成与远端对象脱钩的深拷贝；undefined/函数/循环引用一律拒绝。 */
+function sanitizeJsonValue(value: unknown, seen: Set<object>): SanitizeResult {
+  if (value === null) return { ok: true, value }
+  switch (typeof value) {
+    case 'string':
+    case 'boolean':
+      return { ok: true, value }
+    case 'number':
+      return Number.isFinite(value) ? { ok: true, value } : { ok: false }
+    case 'object':
+      break
+    default:
+      return { ok: false }
+  }
+  if (seen.has(value)) return { ok: false }
+  seen.add(value)
+  try {
+    if (Array.isArray(value)) {
+      const out: unknown[] = []
+      for (const item of value) {
+        const child = sanitizeJsonValue(item, seen)
+        if (!child.ok) return { ok: false }
+        out.push(child.value)
+      }
+      return { ok: true, value: out }
+    }
+    if (!isPlainRecord(value)) return { ok: false }
+    const out: Record<string, unknown> = {}
+    for (const key of Object.keys(value)) {
+      // `__proto__` 是赋值会改写原型的唯一键名；JSON 里的同名键一律按不支持处理。
+      if (key === '__proto__') return { ok: false }
+      const child = sanitizeJsonValue(value[key], seen)
+      if (!child.ok) return { ok: false }
+      out[key] = child.value
+    }
+    return { ok: true, value: out }
+  } finally {
+    seen.delete(value)
+  }
+}
+
+function unsupportedKeyword(keyword: string): JsonSchemaConversionFailure {
+  return { ok: false, reason: 'unsupported_keyword', keyword: keyword.slice(0, 64) }
+}
+
+/** 每个节点只允许与自身类型相符的结构关键字；错位的关键字说明 schema 语义不可安全等价。 */
+function misplacedKeyword(node: Record<string, unknown>, allowed: ReadonlySet<string>): string | null {
+  for (const keyword of STRUCTURAL_KEYWORDS) {
+    if (allowed.has(keyword)) continue
+    if (node[keyword] !== undefined) return keyword
+  }
+  return null
+}
+
+function matchesType(value: unknown, type: string): boolean {
+  switch (type) {
+    case 'string':
+      return typeof value === 'string'
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value)
+    case 'integer':
+      return typeof value === 'number' && Number.isInteger(value)
+    case 'boolean':
+      return typeof value === 'boolean'
+    default:
+      return false
+  }
+}
+
+function convertEnum(node: Record<string, unknown>, raw: unknown): NodeResult {
+  const misplaced = misplacedKeyword(node, new Set())
+  if (misplaced !== null) return unsupportedKeyword(misplaced)
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_ENUM_VALUES) {
+    return { ok: false, reason: 'enum_invalid' }
+  }
+  const type = node['type']
+  if (type !== undefined && typeof type !== 'string') {
+    return { ok: false, reason: 'type_unsupported' }
+  }
+  const values: Array<string | number | boolean> = []
+  const seen = new Set<string>()
+  for (const value of raw) {
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
+      return { ok: false, reason: 'enum_invalid' }
+    }
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      return { ok: false, reason: 'enum_invalid' }
+    }
+    if (typeof type === 'string' && !matchesType(value, type)) {
+      return { ok: false, reason: 'enum_invalid' }
+    }
+    const key = `${typeof value}:${String(value)}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    values.push(value)
+  }
+  if (values.length === 1) return { ok: true, schema: z.literal(values[0]!) }
+  const literals = values.map((value) => z.literal(value))
+  return { ok: true, schema: z.union([literals[0]!, literals[1]!, ...literals.slice(2)]) }
+}
+
+function convertObject(node: Record<string, unknown>, depth: number): NodeResult {
+  if (node['items'] !== undefined) return unsupportedKeyword('items')
+  const rawProperties = node['properties']
+  const shape: Record<string, z.ZodTypeAny> = {}
+  if (rawProperties !== undefined) {
+    if (!isPlainRecord(rawProperties)) return { ok: false, reason: 'properties_invalid' }
+    const entries = Object.entries(rawProperties)
+    if (entries.length > MAX_PROPERTIES) return { ok: false, reason: 'properties_invalid' }
+    for (const [name, child] of entries) {
+      if (name.length === 0 || name.length > MAX_PROPERTY_NAME_LENGTH) {
+        return { ok: false, reason: 'properties_invalid' }
+      }
+      const converted = convertNode(child, depth + 1)
+      if (!converted.ok) return converted
+      shape[name] = converted.schema
+    }
+  }
+  const requiredNames = new Set<string>()
+  const rawRequired = node['required']
+  if (rawRequired !== undefined) {
+    if (!Array.isArray(rawRequired) || !rawRequired.every((name) => typeof name === 'string')) {
+      return { ok: false, reason: 'required_invalid' }
+    }
+    for (const name of rawRequired) {
+      if (!(name in shape)) return { ok: false, reason: 'required_invalid' }
+      requiredNames.add(name)
+    }
+  }
+  const wrapped: Record<string, z.ZodTypeAny> = {}
+  for (const [name, schema] of Object.entries(shape)) {
+    wrapped[name] = requiredNames.has(name) ? schema : schema.optional()
+  }
+  const object = z.object(wrapped)
+  const additional = node['additionalProperties']
+  if (additional !== undefined && typeof additional !== 'boolean') {
+    return { ok: false, reason: 'additional_properties_invalid' }
+  }
+  // JSON Schema 的默认 additionalProperties 是 true：未声明时保留未知键，而不是静默剥离。
+  if (additional === false) return { ok: true, schema: object.strict() }
+  return { ok: true, schema: object.passthrough() }
+}
+
+function convertArray(node: Record<string, unknown>, depth: number): NodeResult {
+  const misplaced = misplacedKeyword(node, new Set(['items']))
+  if (misplaced !== null) return unsupportedKeyword(misplaced)
+  const items = node['items']
+  if (items === undefined) return { ok: false, reason: 'items_missing' }
+  if (!isPlainRecord(items)) return { ok: false, reason: 'items_invalid' }
+  const converted = convertNode(items, depth + 1)
+  if (!converted.ok) return converted
+  return { ok: true, schema: z.array(converted.schema) }
+}
+
+function convertPrimitive(node: Record<string, unknown>, type: string): NodeResult {
+  const misplaced = misplacedKeyword(node, new Set())
+  if (misplaced !== null) return unsupportedKeyword(misplaced)
+  switch (type) {
+    case 'string':
+      return { ok: true, schema: z.string() }
+    case 'number':
+      return { ok: true, schema: z.number() }
+    case 'integer':
+      return { ok: true, schema: z.number().int() }
+    case 'boolean':
+      return { ok: true, schema: z.boolean() }
+    default:
+      return { ok: false, reason: 'type_unsupported' }
+  }
+}
+
+function convertNode(value: unknown, depth: number): NodeResult {
+  if (depth > MAX_SCHEMA_DEPTH) return { ok: false, reason: 'depth_exceeded' }
+  if (!isPlainRecord(value)) return { ok: false, reason: 'not_object' }
+  for (const key of Object.keys(value)) {
+    if (!ALLOWED_KEYWORDS.has(key)) return unsupportedKeyword(key)
+  }
+  if (value['enum'] !== undefined) return convertEnum(value, value['enum'])
+  const type = value['type']
+  if (type === undefined) {
+    const objectLike =
+      value['properties'] !== undefined ||
+      value['required'] !== undefined ||
+      value['additionalProperties'] !== undefined
+    return objectLike ? convertObject(value, depth) : { ok: false, reason: 'type_missing' }
+  }
+  if (typeof type !== 'string') return { ok: false, reason: 'type_unsupported' }
+  if (type === 'object') return convertObject(value, depth)
+  if (type === 'array') return convertArray(value, depth)
+  return convertPrimitive(value, type)
+}
+
+/**
+ * 把 MCP inputSchema 的受支持子集转换为 zod。调用方必须先完成 schema hash 校验；
+ * 转换失败返回稳定 reason，注册阶段据此跳过工具而不是退化为任意输入。
+ */
+export function convertMcpInputSchema(input: unknown): McpInputSchemaConversion {
+  if (!isPlainRecord(input)) return { ok: false, reason: 'not_object' }
+  const sanitized = sanitizeJsonValue(input, new Set())
+  if (!sanitized.ok) return { ok: false, reason: 'non_json_value' }
+  const root = sanitized.value as Record<string, unknown>
+  const type = root['type']
+  if (
+    type !== undefined ||
+    root['properties'] !== undefined ||
+    root['required'] !== undefined ||
+    root['additionalProperties'] !== undefined
+  ) {
+    if (type !== undefined && type !== 'object') return { ok: false, reason: 'root_not_object' }
+  } else {
+    return { ok: false, reason: 'root_not_object' }
+  }
+  const converted = convertNode(root, 0)
+  if (!converted.ok) return converted
+  return {
+    ok: true,
+    schema: converted.schema as z.ZodType<Record<string, unknown>>,
+    parametersJson: root
+  }
+}

@@ -64,6 +64,7 @@ import type {
   SkillRejection,
   SkillStore
 } from '../skills/types'
+import { createArtifactReadTool } from '../tools/artifact'
 import type { AgentToolGateway } from '../tools/definition'
 import { createToolRegistry, type ToolRegistry } from '../tools/registry'
 import { createStoreApprovalGate, withApprovalLifecycle, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval-gate'
@@ -1062,6 +1063,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     const registry = createToolRegistry()
     const handles = deps.toolGateway.list()
     for (const handle of handles) registry.register(handle)
+    // artifact 读取依赖内容寻址存储；注册不代表可见，模型仍需定义白名单授权。
+    if (deps.artifacts && !handles.some((handle) => handle.id === 'artifact.read')) {
+      registry.register(createArtifactReadTool(deps.artifacts))
+    }
     // Skill 参考读取工具只服务本轮实际加载成功的 Skill；未声明白名单时不暴露。
     if (
       activeSkills.length > 0 &&

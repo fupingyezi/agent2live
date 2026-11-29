@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest'
+import type { ArtifactStore } from '../contracts'
+import { createArtifactReadTool } from './artifact'
+import { toolInternalsOf } from './definition'
+
+const ARTIFACT_ID = 'a'.repeat(64)
+
+function storeOf(entries: Map<string, { mediaType: string; bytes: Uint8Array }>): ArtifactStore {
+  return {
+    async put() {
+      throw new Error('put is not used by read tests')
+    },
+    async get(artifactId) {
+      return entries.get(artifactId) ?? null
+    }
+  }
+}
+
+function internalsOf(artifacts: ArtifactStore) {
+  const internals = toolInternalsOf(createArtifactReadTool(artifacts))
+  if (!internals) throw new Error('artifact.read was not registered')
+  return internals
+}
+
+const context = {
+  runId: 'arun_1',
+  callId: 'call_1',
+  signal: new AbortController().signal,
+  clock: { now: () => 1000 },
+  budget: { remainingContextTokens: 1000 }
+}
+
+describe('artifact.read', () => {
+  it('declares a read-only, never-approved tool with a bounded payload', () => {
+    const internals = internalsOf(storeOf(new Map()))
+
+    expect(internals.spec).toMatchObject({
+      id: 'artifact.read',
+      version: '1.0.0',
+      sideEffect: 'read',
+      approval: 'never',
+      proof: 'none',
+      timeoutMs: 5000,
+      maxOutputBytes: 262_144,
+      concurrency: 'safe'
+    })
+    expect(internals.spec.scope).toBeUndefined()
+    expect(internals.spec.inputSchema.safeParse({ artifactId: ARTIFACT_ID }).success).toBe(true)
+    expect(internals.spec.inputSchema.safeParse({ artifactId: '' }).success).toBe(false)
+    expect(internals.spec.inputSchema.safeParse({ artifactId: 'a'.repeat(65) }).success).toBe(false)
+    expect(internals.spec.inputSchema.safeParse({}).success).toBe(false)
+  })
+
+  it('returns UTF-8 text with the stored media type', async () => {
+    const bytes = new TextEncoder().encode('你好, artifact')
+    const internals = internalsOf(storeOf(new Map([[ARTIFACT_ID, { mediaType: 'text/plain', bytes }]])))
+
+    const output = await internals.execute({ artifactId: ARTIFACT_ID }, context)
+
+    expect(output).toEqual({ mediaType: 'text/plain', text: '你好, artifact' })
+  })
+
+  it('accepts structured JSON media types', async () => {
+    const bytes = new TextEncoder().encode('{"ok":true}')
+    const internals = internalsOf(storeOf(new Map([[ARTIFACT_ID, { mediaType: 'application/json', bytes }]])))
+
+    await expect(internals.execute({ artifactId: ARTIFACT_ID }, context)).resolves.toEqual({
+      mediaType: 'application/json',
+      text: '{"ok":true}'
+    })
+  })
+
+  it('rejects invalid utf-8 bytes', async () => {
+    const internals = internalsOf(
+      storeOf(new Map([[ARTIFACT_ID, { mediaType: 'text/plain', bytes: Uint8Array.from([0xff, 0xfe]) }]]))
+    )
+
+    await expect(internals.execute({ artifactId: ARTIFACT_ID }, context)).rejects.toMatchObject({
+      code: 'TOOL_OUTPUT_INVALID',
+      details: { reason: 'artifact_not_utf8' }
+    })
+  })
+
+  it('rejects binary media types', async () => {
+    const internals = internalsOf(
+      storeOf(new Map([[ARTIFACT_ID, { mediaType: 'image/png', bytes: Uint8Array.from([1, 2, 3]) }]]))
+    )
+
+    await expect(internals.execute({ artifactId: ARTIFACT_ID }, context)).rejects.toMatchObject({
+      code: 'TOOL_OUTPUT_INVALID',
+      details: { reason: 'artifact_not_text' }
+    })
+  })
+
+  it('rejects artifacts above the byte limit', async () => {
+    const internals = internalsOf(
+      storeOf(new Map([[ARTIFACT_ID, { mediaType: 'text/plain', bytes: new Uint8Array(262_145) }]]))
+    )
+
+    await expect(internals.execute({ artifactId: ARTIFACT_ID }, context)).rejects.toMatchObject({
+      code: 'TOOL_OUTPUT_INVALID',
+      details: { reason: 'artifact_too_large' }
+    })
+  })
+
+  it('reports a missing artifact as TOOL_NOT_FOUND', async () => {
+    const internals = internalsOf(storeOf(new Map()))
+
+    await expect(internals.execute({ artifactId: ARTIFACT_ID }, context)).rejects.toMatchObject({
+      code: 'TOOL_NOT_FOUND'
+    })
+  })
+})
