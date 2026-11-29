@@ -210,13 +210,36 @@ function firstNumber(records: ReadonlyArray<Record<string, unknown> | null>, key
   return null
 }
 
-/** 阶段信息条需要的画布与分解事实；缺字段返回 null，由视图显示“未记录”而不是补默认值。 */
+function firstLayerRoles(
+  records: ReadonlyArray<Record<string, unknown> | null>,
+  key: string
+): Live2DLayerRole[] {
+  for (const record of records) {
+    const value = record?.[key]
+    if (!Array.isArray(value)) continue
+    const roles = value.filter(
+      (entry): entry is Live2DLayerRole =>
+        typeof entry === 'string' && (LAYER_ROLES as readonly string[]).includes(entry)
+    )
+    if (roles.length > 0) return roles
+  }
+  return []
+}
+
+/** 阶段事实条与合成检查需要的画布、分解参数；缺字段返回 null，由视图显示“未记录”而不是补默认值。 */
 export interface LayerStageFacts {
   width: number | null
   height: number | null
   providerMode: string | null
   providerVersion: string | null
   elapsedMs: number | null
+  feather: number | null
+  minLayerAreaPx2: number | null
+  compositeErrorPercent: number | null
+  occludedRegions: number | null
+  missingRiskRegions: number | null
+  compositionNote: string | null
+  issueLayerRoles: Live2DLayerRole[]
   featherPx: number | null
   radiusPx: number | null
 }
@@ -238,6 +261,24 @@ export function layerStageFacts(
     providerMode: firstString([evidence, context], 'providerMode'),
     providerVersion: firstString([evidence, context], 'providerVersion'),
     elapsedMs: firstNumber([evidence], 'elapsedMs'),
+    feather:
+      firstNumber([parameters, evidence, context], 'feather') ??
+      firstNumber([parameters, evidence, context], 'featherPx'),
+    minLayerAreaPx2:
+      firstNumber([parameters, evidence, context], 'minLayerAreaPx2') ??
+      firstNumber([parameters, evidence, context], 'minLayerArea'),
+    compositeErrorPercent:
+      firstNumber([parameters, evidence, context], 'compositeErrorPercent') ??
+      firstNumber([parameters, evidence, context], 'compositeError'),
+    occludedRegions:
+      firstNumber([parameters, evidence, context], 'occludedRegions') ??
+      firstNumber([parameters, evidence, context], 'occludedRegionCount') ??
+      firstNumber([parameters, evidence, context], 'occlusionCount'),
+    missingRiskRegions:
+      firstNumber([parameters, evidence, context], 'missingRiskRegions') ??
+      firstNumber([parameters, evidence, context], 'missingRiskCount'),
+    compositionNote: firstString([parameters, evidence, context], 'compositionNote'),
+    issueLayerRoles: firstLayerRoles([parameters, evidence, context], 'issueLayerRoles'),
     featherPx: firstNumber([parameters, evidence, context], 'featherPx'),
     radiusPx: firstNumber([parameters, evidence, context], 'radiusPx')
   }
@@ -363,6 +404,8 @@ export interface LayerRestoredRun {
   kind: LayerRunKind
   label: string
   status: AgentRunStatus
+  createdAt: string
+  errorCode: string | null
 }
 
 const LAYER_RUN_KINDS: Record<string, { kind: LayerRunKind; label: string }> = {
@@ -380,7 +423,15 @@ export function restoredLayerRun(runs: readonly Live2DLayerRunDto[]): LayerResto
     if (mapping === undefined) continue
     const resumable =
       !isTerminalRunStatus(run.status) || run.status === 'failed' || run.status === 'unknown_outcome'
-    if (resumable) return { id: run.id, ...mapping, status: run.status }
+    if (resumable) {
+      return {
+        id: run.id,
+        ...mapping,
+        status: run.status,
+        createdAt: run.createdAt,
+        errorCode: run.errorCode
+      }
+    }
   }
   return null
 }

@@ -25,6 +25,8 @@ export interface LayerReviewCanvasProps {
   running: boolean
   phase: LayerViewPhase
   mode: LayerPreviewMode
+  sourceAssetId?: string | null
+  failureCode?: string | null
   onModeChange(mode: LayerPreviewMode): void
   onOpenPreparation(): void
   onImportPsd(): void
@@ -41,30 +43,14 @@ interface PreviewImageProps {
   emptyLabel: string
 }
 
-const PHASE_COPY: Record<LayerViewPhase, PhaseCopy> = {
+const PHASE_COPY: Record<'empty' | 'blocked', PhaseCopy> = {
   empty: {
     title: '还没有分层用立绘',
     description: 'See-through 分解需要先接受一张分层用立绘；也可以直接导入已有 PSD 生成图层候选。'
   },
-  uploading: {
-    title: '正在解析你的 PSD',
-    description: 'PSD 已上传，本机 worker 正在解析图层；完成后候选会出现在右侧。'
-  },
-  decomposing: {
-    title: '正在生成图层候选',
-    description: 'See-through 分解正在运行；可以继续查看已有候选，完成后自动刷新。'
-  },
-  preview_ready: {
-    title: '图层候选可以审查',
-    description: '在右侧选择候选，检查必需角色和验证结果；确认后采用这套图层。'
-  },
   blocked: {
     title: '还没有可采用的图层候选',
     description: '候选可能缺少必需角色、已过期或验证未通过；请查看右侧原因并重新生成。'
-  },
-  failed: {
-    title: '最近一次运行失败',
-    description: '候选列表与图层文档都没有改变；可以重试 See-through 或直接导入自己的 PSD。'
   }
 }
 
@@ -73,6 +59,19 @@ const PREVIEW_MODES: ReadonlyArray<{ id: LayerPreviewMode; label: string }> = [
   { id: 'single', label: '单层' },
   { id: 'transparent', label: '透明底' }
 ]
+
+const DECOMPOSE_STEPS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'split', label: '切分图层' },
+  { id: 'alpha', label: '估计 alpha' },
+  { id: 'composite', label: '合成校验' },
+  { id: 'review', label: '等待审查' }
+]
+
+const FAILURE_MESSAGES: Record<string, string> = {
+  LIVE2D_DECOMPOSE_UNAVAILABLE: '分解服务不可用：连接超时，没有返回任何图层。可以重试，或直接导入自己的 PSD。'
+}
+
+const DEFAULT_FAILURE_MESSAGE = '分解失败，没有返回任何图层。可以重试，或直接导入自己的 PSD。'
 
 const PreviewImage: React.FC<PreviewImageProps> = ({ assetId, alt, emptyLabel }) => {
   const { url, isLoading } = useAssetUrl(assetId)
@@ -87,12 +86,22 @@ const PreviewImage: React.FC<PreviewImageProps> = ({ assetId, alt, emptyLabel })
   return <Thumbnail className={styles.image} src={url} alt={alt} />
 }
 
+function headerCount(phase: LayerViewPhase, layerCount: number): string {
+  if (phase === 'empty') return '等待来源'
+  if (phase === 'failed') return '没有产出'
+  if (phase === 'uploading' || phase === 'decomposing') return '处理中'
+  if (phase === 'blocked' && layerCount === 0) return '待生成'
+  return `${String(layerCount)} 层`
+}
+
 /** 中心画布只投影当前候选；阶段文案、进度和缺省操作都在同一视口内，避免布局跳动。 */
 export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
   candidate,
   running,
   phase,
   mode,
+  sourceAssetId = null,
+  failureCode = null,
   onModeChange,
   onOpenPreparation,
   onImportPsd
@@ -102,18 +111,26 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
   const previews = candidate === null ? null : layerCandidatePreviews(candidate)
   const layers = previews?.layers ?? []
   const singleLayer = layers.find((layer) => layer.id === singleLayerId) ?? layers[0] ?? null
-  const copy = PHASE_COPY[phase]
   const active = running || phase === 'uploading' || phase === 'decomposing'
   const aspectRatio = state === null ? '4 / 3' : `${String(state.width)} / ${String(state.height)}`
   const compositeAssetId = previews?.compositeAssetId ?? null
-  const assetId = mode === 'single' ? (singleLayer?.previewAssetId ?? null) : compositeAssetId
+  const failed = phase === 'failed'
+  const fallbackAssetId = compositeAssetId ?? (!failed && sourceAssetId !== null ? sourceAssetId : null)
+  const usingSourceArt = mode !== 'single' && compositeAssetId === null && fallbackAssetId !== null
+  const assetId = mode === 'single' ? (singleLayer?.previewAssetId ?? null) : fallbackAssetId
   const imageAlt =
     mode === 'single'
       ? `单层预览：${singleLayer === null ? '不可用' : `${layerRoleLabel(singleLayer.role)} · ${singleLayer.name}`}`
-      : mode === 'transparent'
-        ? '图层候选透明底预览'
-        : '图层候选合成预览'
-  const progressText = phase === 'uploading' ? '正在解析 PSD…' : '正在分解图层…'
+      : usingSourceArt
+        ? '来源立绘预览'
+        : mode === 'transparent'
+          ? '图层候选透明底预览'
+          : '图层候选合成预览'
+  const copy = phase === 'empty' || phase === 'blocked' ? PHASE_COPY[phase] : null
+  const failureMessage =
+    failureCode === null
+      ? DEFAULT_FAILURE_MESSAGE
+      : (FAILURE_MESSAGES[failureCode] ?? DEFAULT_FAILURE_MESSAGE)
 
   return (
     <section
@@ -122,29 +139,13 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
       data-testid="layer-review-canvas"
       data-phase={phase}
     >
-      <div className={styles.status}>
-        <h2 className={styles.statusTitle}>{copy.title}</h2>
-        <p className={styles.statusDescription}>{copy.description}</p>
-        {phase === 'empty' ? (
-          <div className={styles.statusActions}>
-            <Button size="sm" onClick={onOpenPreparation}>
-              去完成立绘准备
-            </Button>
-            <Button size="sm" variant="secondary" onClick={onImportPsd}>
-              导入 PSD
-            </Button>
-          </div>
-        ) : null}
-        {phase === 'failed' || (phase === 'blocked' && candidate === null) ? (
-          <div className={styles.statusActions}>
-            <Button size="sm" variant="secondary" onClick={onImportPsd}>
-              导入 PSD
-            </Button>
-          </div>
-        ) : null}
-      </div>
-
-      <div className={styles.toolbar}>
+      <header className={styles.cardHeader} data-testid="layer-review-header" data-state={phase}>
+        <div className={styles.headerTitle}>
+          <h2 className={styles.headerHeading}>分层结果</h2>
+          <span className={styles.headerCount} data-testid="layer-review-count">
+            {headerCount(phase, layers.length)}
+          </span>
+        </div>
         <div className={styles.modes} role="group" aria-label="预览方式">
           {PREVIEW_MODES.map((entry) => (
             <Button
@@ -159,23 +160,43 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
             </Button>
           ))}
         </div>
-        {mode === 'single' && layers.length > 0 ? (
-          <div className={styles.singleSelect}>
-            <span className={styles.singleSelectLabel}>单层</span>
-            <Select
-              aria-label="选择单层预览"
-              value={singleLayer?.id ?? ''}
-              onValueChange={(value) => setSingleLayerId(value)}
-            >
-              {layers.map((layer) => (
-                <option key={layer.id} value={layer.id}>
-                  {layerRoleLabel(layer.role)} · {layer.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-        ) : null}
-      </div>
+      </header>
+
+      {copy !== null ? (
+        <div className={styles.status}>
+          <h3 className={styles.statusTitle}>{copy.title}</h3>
+          <p className={styles.statusDescription}>{copy.description}</p>
+          {phase === 'empty' || (phase === 'blocked' && candidate === null) ? (
+            <div className={styles.statusActions}>
+              {phase === 'empty' ? (
+                <Button size="sm" onClick={onOpenPreparation}>
+                  去完成立绘准备
+                </Button>
+              ) : null}
+              <Button size="sm" variant="secondary" onClick={onImportPsd}>
+                导入 PSD
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {mode === 'single' && layers.length > 0 ? (
+        <div className={styles.singleSelect}>
+          <span className={styles.singleSelectLabel}>单层</span>
+          <Select
+            aria-label="选择单层预览"
+            value={singleLayer?.id ?? ''}
+            onValueChange={(value) => setSingleLayerId(value)}
+          >
+            {layers.map((layer) => (
+              <option key={layer.id} value={layer.id}>
+                {layerRoleLabel(layer.role)} · {layer.name}
+              </option>
+            ))}
+          </Select>
+        </div>
+      ) : null}
 
       {candidate !== null && previews === null ? (
         <InlineNotice tone="warning">候选内容无法读取，无法生成合成预览。</InlineNotice>
@@ -190,19 +211,36 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
         data-mode={mode}
         style={{ aspectRatio }}
       >
-        <PreviewImage
-          assetId={assetId}
-          alt={imageAlt}
-          emptyLabel={mode === 'single' ? '没有单层预览' : '暂无可预览的图层'}
-        />
-        {active ? (
-          <div className={styles.progressOverlay} data-testid="layer-review-progress" role="status">
-            <Spinner label="图层分解中" />
-            <p className={styles.progressText}>{progressText}</p>
-            <ProgressBar label="图层分解进度" />
+        {failed ? (
+          <div className={styles.failureOverlay}>
+            <InlineNotice tone="danger">{failureMessage}</InlineNotice>
+            <p className={styles.failureNote}>错误证据已随任务记录保留，可在任务详情里查看最后一次请求。</p>
           </div>
-        ) : null}
+        ) : (
+          <PreviewImage
+            assetId={assetId}
+            alt={imageAlt}
+            emptyLabel={mode === 'single' ? '没有单层预览' : '暂无可预览的图层'}
+          />
+        )}
       </ImageFrame>
+
+      {active ? (
+        <div className={styles.progressPanel} data-testid="layer-review-progress" role="status">
+          <div className={styles.progressHeader}>
+            <Spinner label="图层分解中" size="sm" />
+            <p className={styles.progressText}>正在自动分解</p>
+          </div>
+          <ProgressBar label="正在自动分解" />
+          <ol className={styles.steps} aria-label="分解步骤">
+            {DECOMPOSE_STEPS.map((step) => (
+              <li key={step.id} className={styles.step} data-testid={`layer-decompose-step-${step.id}`}>
+                {step.label}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
     </section>
   )
 }

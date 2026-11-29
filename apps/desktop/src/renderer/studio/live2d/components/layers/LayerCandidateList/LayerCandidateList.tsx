@@ -63,6 +63,7 @@ export const LayerCandidateList: React.FC<LayerCandidateListProps> = ({
               className={styles.candidateCard}
               data-testid={`layer-candidate-${candidate.id}`}
               data-status={candidate.status}
+              data-selected={selectedRunId === candidate.id ? 'true' : 'false'}
             >
               <header className={styles.checkHeader}>
                 <div className={styles.candidateHeading}>

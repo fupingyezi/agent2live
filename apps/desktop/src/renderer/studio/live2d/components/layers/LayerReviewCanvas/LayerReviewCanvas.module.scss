@@ -1,21 +1,56 @@
 .canvas {
   display: flex;
   flex-direction: column;
-  gap: var(--a2l-space-3);
   min-width: 0;
+}
+
+.cardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--a2l-space-2);
+  padding: var(--a2l-space-3) var(--a2l-space-4);
+  border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
+}
+
+.headerTitle {
+  display: flex;
+  align-items: baseline;
+  gap: var(--a2l-space-2);
+  min-width: 0;
+}
+
+.headerHeading {
+  margin: 0;
+  font-size: var(--a2l-text-title-sm-size);
+  font-weight: var(--a2l-text-title-sm-weight);
+  line-height: var(--a2l-text-title-sm-line);
+}
+
+.headerCount {
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+}
+
+.modes {
+  display: inline-flex;
+  gap: var(--a2l-space-1);
 }
 
 .status {
   display: flex;
   flex-direction: column;
   gap: var(--a2l-space-1);
+  padding: var(--a2l-space-3) var(--a2l-space-4) 0;
 }
 
 .statusTitle {
   margin: 0;
-  font-size: var(--a2l-text-title-sm-size);
-  font-weight: var(--a2l-text-title-sm-weight);
-  line-height: var(--a2l-text-title-sm-line);
+  font-size: var(--a2l-text-label-size);
+  font-weight: var(--a2l-text-label-weight);
+  line-height: var(--a2l-text-label-line);
 }
 
 .statusDescription {
@@ -33,17 +68,19 @@
   padding-top: var(--a2l-space-1);
 }
 
-.toolbar {
+.failureOverlay {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: var(--a2l-space-2);
+  width: min(100%, 560px);
 }
 
-.modes {
-  display: inline-flex;
-  gap: var(--a2l-space-1);
+.failureNote {
+  margin: 0;
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+  text-align: center;
 }
 
 .singleSelect {
@@ -52,6 +89,7 @@
   gap: var(--a2l-space-2);
   min-width: 0;
   max-width: 260px;
+  padding: var(--a2l-space-2) var(--a2l-space-4) 0;
 }
 
 .singleSelectLabel {
@@ -62,12 +100,12 @@
 }
 
 .frame {
-  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
   max-height: 52vh;
+  margin: var(--a2l-space-3) var(--a2l-space-4) 0;
   padding: var(--a2l-space-3);
   overflow: hidden;
   background: var(--a2l-color-surface-subtle);
@@ -101,22 +139,39 @@
   text-align: center;
 }
 
-.progressOverlay {
-  position: absolute;
-  inset: 0;
+.progressPanel {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
   gap: var(--a2l-space-2);
-  padding: var(--a2l-space-4);
-  background: var(--a2l-color-surface);
-  opacity: 0.94;
+  margin: 0 var(--a2l-space-4);
+  padding: var(--a2l-space-3) 0;
+  border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
+}
+
+.progressHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--a2l-space-2);
 }
 
 .progressText {
   margin: 0;
-  color: var(--a2l-color-text-secondary);
   font-size: var(--a2l-text-body-sm-size);
+  font-weight: var(--a2l-text-label-weight);
   line-height: var(--a2l-text-body-sm-line);
+}
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--a2l-space-2) var(--a2l-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
 }

@@ -108,22 +108,42 @@ function canvasProps(overrides: Partial<LayerReviewCanvasProps> = {}): LayerRevi
 }
 
 describe('LayerReviewCanvas', () => {
-  const phases: Array<[LayerViewPhase, string, string]> = [
+  it('uses 分层结果 with a phase-aware count instead of a separate page title', () => {
+    const props = canvasProps()
+    const { rerender } = render(<LayerReviewCanvas {...props} />)
+
+    expect(screen.getByTestId('layer-review-header')).toHaveAttribute('data-state', 'preview_ready')
+    expect(screen.getByRole('heading', { level: 2, name: '分层结果' })).toBeInTheDocument()
+    expect(screen.getByTestId('layer-review-count')).toHaveTextContent('4 层')
+
+    rerender(<LayerReviewCanvas {...props} phase="decomposing" candidate={null} running />)
+    expect(screen.getByTestId('layer-review-count')).toHaveTextContent('处理中')
+
+    rerender(<LayerReviewCanvas {...props} phase="empty" candidate={null} />)
+    expect(screen.getByTestId('layer-review-count')).toHaveTextContent('等待来源')
+
+    rerender(<LayerReviewCanvas {...props} phase="failed" candidate={null} />)
+    expect(screen.getByTestId('layer-review-count')).toHaveTextContent('没有产出')
+
+    rerender(<LayerReviewCanvas {...props} phase="blocked" candidate={null} />)
+    expect(screen.getByTestId('layer-review-count')).toHaveTextContent('待生成')
+  })
+
+  const copyPhases: Array<[LayerViewPhase, string, string]> = [
     ['empty', '还没有分层用立绘', 'See-through 分解需要先接受一张分层用立绘'],
-    ['uploading', '正在解析你的 PSD', '本机 worker 正在解析图层'],
-    ['decomposing', '正在生成图层候选', 'See-through 分解正在运行'],
-    ['preview_ready', '图层候选可以审查', '在右侧选择候选'],
-    ['blocked', '还没有可采用的图层候选', '查看右侧原因'],
-    ['failed', '最近一次运行失败', '直接导入自己的 PSD']
+    ['blocked', '还没有可采用的图层候选', '查看右侧原因']
   ]
 
-  it.each(phases)('renders the %s phase with its own title and description', (phase, title, description) => {
-    render(<LayerReviewCanvas {...canvasProps({ phase, candidate: null })} />)
+  it.each(copyPhases)(
+    'renders the %s phase with its own title and description',
+    (phase, title, description) => {
+      render(<LayerReviewCanvas {...canvasProps({ phase, candidate: null })} />)
 
-    expect(screen.getByTestId('layer-review-canvas')).toHaveAttribute('data-phase', phase)
-    expect(screen.getByRole('heading', { level: 2, name: title })).toBeInTheDocument()
-    expect(screen.getByText(new RegExp(description))).toBeInTheDocument()
-  })
+      expect(screen.getByTestId('layer-review-canvas')).toHaveAttribute('data-phase', phase)
+      expect(screen.getByRole('heading', { level: 3, name: title })).toBeInTheDocument()
+      expect(screen.getByText(new RegExp(description))).toBeInTheDocument()
+    }
+  )
 
   it('keeps the selected preview mode accessible and the frame geometry stable', () => {
     const onModeChange = vi.fn()
@@ -170,20 +190,44 @@ describe('LayerReviewCanvas', () => {
     expect(onImportPsd).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps PSD import reachable after a failed run', () => {
-    const onImportPsd = vi.fn()
-    render(<LayerReviewCanvas {...canvasProps({ phase: 'failed', candidate: null, onImportPsd })} />)
+  it('explains a failed decomposition without offering a canvas action', () => {
+    render(
+      <LayerReviewCanvas
+        {...canvasProps({
+          phase: 'failed',
+          candidate: null,
+          failureCode: 'LIVE2D_DECOMPOSE_UNAVAILABLE'
+        })}
+      />
+    )
 
-    fireEvent.click(screen.getByRole('button', { name: '导入 PSD' }))
-    expect(onImportPsd).toHaveBeenCalledTimes(1)
+    expect(
+      screen.getByText('分解服务不可用：连接超时，没有返回任何图层。可以重试，或直接导入自己的 PSD。')
+    ).toBeInTheDocument()
+    expect(screen.getByText('错误证据已随任务记录保留，可在任务详情里查看最后一次请求。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '导入 PSD' })).not.toBeInTheDocument()
   })
 
-  it('overlays decomposition progress while the run is active', () => {
-    render(<LayerReviewCanvas {...canvasProps({ phase: 'decomposing', candidate: null, running: true })} />)
+  it('shows an indeterminate progress panel with decomposition steps instead of a fake percentage', () => {
+    render(
+      <LayerReviewCanvas
+        {...canvasProps({
+          phase: 'decomposing',
+          candidate: null,
+          running: true,
+          sourceAssetId: 'asset_source'
+        })}
+      />
+    )
 
     expect(screen.getByTestId('layer-review-progress')).toBeInTheDocument()
-    expect(screen.getByRole('progressbar', { name: '图层分解进度' })).toBeInTheDocument()
-    expect(screen.getByText('正在分解图层…')).toBeInTheDocument()
+    const bar = screen.getByRole('progressbar', { name: '正在自动分解' })
+    expect(bar).toHaveAttribute('data-state', 'indeterminate')
+    expect(screen.queryByText(/62%/)).not.toBeInTheDocument()
+    for (const step of ['切分图层', '估计 alpha', '合成校验', '等待审查']) {
+      expect(screen.getByText(step)).toBeInTheDocument()
+    }
+    expect(screen.getByAltText('来源立绘预览')).toBeInTheDocument()
   })
 
   it('reports unreadable candidate content instead of guessing a preview', () => {

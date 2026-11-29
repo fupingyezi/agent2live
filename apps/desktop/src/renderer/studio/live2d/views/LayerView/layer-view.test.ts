@@ -370,7 +370,9 @@ describe('restored layer run', () => {
     expect(restoredLayerRun([run()])).toMatchObject({
       id: 'agent_run_1',
       kind: 'see_through',
-      status: 'waiting_approval'
+      status: 'waiting_approval',
+      createdAt: '2026-11-29T03:00:00.000Z',
+      errorCode: null
     })
     expect(
       restoredLayerRun([
@@ -493,7 +495,14 @@ describe('layer stage facts', () => {
         evidence: {
           providerMode: 'private_worker',
           providerVersion: 'decomposer-1.2.0',
-          elapsedMs: 4200
+          elapsedMs: 4200,
+          feather: 0.5,
+          minLayerAreaPx2: 400,
+          compositeErrorPercent: 0.8,
+          occludedRegions: 2,
+          missingRiskRegions: 3,
+          compositionNote: '脸层与服装层边界错位 2px',
+          issueLayerRoles: ['face', 'clothes']
         }
       })
     )
@@ -504,6 +513,13 @@ describe('layer stage facts', () => {
       providerMode: 'private_worker',
       providerVersion: 'decomposer-1.2.0',
       elapsedMs: 4200,
+      feather: 0.5,
+      minLayerAreaPx2: 400,
+      compositeErrorPercent: 0.8,
+      occludedRegions: 2,
+      missingRiskRegions: 3,
+      compositionNote: '脸层与服装层边界错位 2px',
+      issueLayerRoles: ['face', 'clothes'],
       featherPx: null,
       radiusPx: null
     })
@@ -523,5 +539,12 @@ describe('layer stage facts', () => {
     const facts = layerStageFacts(layersDoc(), candidate())
     expect(facts.featherPx).toBeNull()
     expect(facts.radiusPx).toBeNull()
+    expect(facts.feather).toBeNull()
+    expect(facts.minLayerAreaPx2).toBeNull()
+    expect(facts.compositeErrorPercent).toBeNull()
+    expect(facts.occludedRegions).toBeNull()
+    expect(facts.missingRiskRegions).toBeNull()
+    expect(facts.compositionNote).toBeNull()
+    expect(facts.issueLayerRoles).toEqual([])
   })
 })
