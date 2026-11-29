@@ -1,0 +1,394 @@
+import type Database from 'better-sqlite3'
+import {
+  LIVE2D_EDIT_HISTORY_LIMIT,
+  isId,
+  newId,
+  type Live2DDocumentDto,
+  type Live2DEditOperationDto
+} from '@agent2live/contracts'
+import { AppError } from '../errors'
+import type { EventStore } from '../events/store'
+import type { AuditService } from '../services/audit'
+import type { Clock } from '../services/clock'
+import { withEvents, type EventBuffer } from '../services/events-buffer'
+import type { RequestIds } from '../services/request-ids'
+import { parseDocumentState, toDocumentDto, type DocumentRow } from './projects'
+import { hashLive2DDocumentState } from './state'
+
+export interface Live2DDocumentServiceDeps {
+  db: Database.Database
+  clock: Clock
+  audit: AuditService
+  events: EventStore
+}
+
+interface EditOperationRow {
+  id: string
+  document_id: string
+  sequence: number
+  before_state_json: string
+  after_state_json: string
+  before_hash: string
+  after_hash: string
+  source: 'manual' | 'ai'
+  status: 'applied' | 'undone' | 'discarded'
+  result_row_version: number
+  created_at: number
+  undone_at: number | null
+}
+
+type HistoryDirection = 'undo' | 'redo'
+
+const OPERATION_COLUMNS = `id, document_id, sequence, before_state_json, after_state_json,
+  before_hash, after_hash, source, status, result_row_version, created_at, undone_at`
+
+function toOperationDto(row: EditOperationRow): Live2DEditOperationDto {
+  return {
+    id: row.id,
+    documentId: row.document_id,
+    sequence: row.sequence,
+    source: row.source,
+    status: row.status,
+    resultRowVersion: row.result_row_version,
+    createdAt: row.created_at,
+    undoneAt: row.undone_at
+  }
+}
+
+export class Live2DDocumentService {
+  constructor(private readonly deps: Live2DDocumentServiceDeps) {}
+
+  get(documentId: string): Live2DDocumentDto {
+    return toDocumentDto(this.requireDocumentRow(documentId))
+  }
+
+  listOperations(documentId: string): Live2DEditOperationDto[] {
+    this.requireDocumentRow(documentId)
+    const rows = this.deps.db
+      .prepare(
+        `select ${OPERATION_COLUMNS}
+         from live2d_edit_operations
+         where document_id = ?
+         order by sequence asc`
+      )
+      .all(documentId) as EditOperationRow[]
+    return rows.map((row) => toOperationDto(row))
+  }
+
+  patch(
+    documentId: string,
+    input: { state: Record<string, unknown> },
+    expectedRowVersion: number,
+    ids: RequestIds
+  ): Live2DDocumentDto {
+    const document = this.requireDocumentRow(documentId)
+    this.requireRowVersion(document, expectedRowVersion)
+    const stateJson = JSON.stringify(input.state)
+    const contentHash = hashLive2DDocumentState(input.state)
+    if (contentHash === document.content_hash) return toDocumentDto(document)
+    return withEvents(this.deps.db, this.deps.events, (events) => {
+      const now = this.deps.clock.now()
+      const rowVersion = document.row_version + 1
+      this.discardUndoneOperations(document.id)
+      const sequence = this.nextSequence(document.id)
+      this.insertOperation({
+        document,
+        sequence,
+        stateJson,
+        contentHash,
+        rowVersion,
+        now
+      })
+      this.writeDocument(document, stateJson, contentHash, rowVersion, now)
+      this.trimOperations(document.id)
+      if (document.kind === 'layers') {
+        this.invalidateRig(document.live2d_project_version_id, contentHash, now)
+      }
+      this.recordDocumentWrite({
+        document,
+        previousHash: document.content_hash,
+        contentHash,
+        rowVersion,
+        operationSequence: sequence,
+        operationCount: this.operationCount(document.id),
+        action: 'live2d_document.updated',
+        eventType: 'live2d.document.updated',
+        ids,
+        events
+      })
+      return this.get(document.id)
+    })
+  }
+
+  undo(documentId: string, expectedRowVersion: number, ids: RequestIds): Live2DDocumentDto {
+    return this.moveHistory('undo', documentId, expectedRowVersion, ids)
+  }
+
+  redo(documentId: string, expectedRowVersion: number, ids: RequestIds): Live2DDocumentDto {
+    return this.moveHistory('redo', documentId, expectedRowVersion, ids)
+  }
+
+  private moveHistory(
+    direction: HistoryDirection,
+    documentId: string,
+    expectedRowVersion: number,
+    ids: RequestIds
+  ): Live2DDocumentDto {
+    const document = this.requireDocumentRow(documentId)
+    this.requireRowVersion(document, expectedRowVersion)
+    return withEvents(this.deps.db, this.deps.events, (events) => {
+      const now = this.deps.clock.now()
+      const operation = this.selectHistoryOperation(document.id, direction)
+      if (!operation) {
+        throw new AppError('REQUEST_INVALID', {
+          reason: direction === 'undo' ? 'nothing to undo' : 'nothing to redo'
+        })
+      }
+      const undoing = direction === 'undo'
+      const stateJson = undoing ? operation.before_state_json : operation.after_state_json
+      const contentHash = undoing ? operation.before_hash : operation.after_hash
+      const rowVersion = document.row_version + 1
+      this.writeDocument(document, stateJson, contentHash, rowVersion, now)
+      const changed = this.deps.db
+        .prepare(
+          `update live2d_edit_operations
+           set status = ?, undone_at = ?
+           where id = ? and status = ?`
+        )
+        .run(undoing ? 'undone' : 'applied', undoing ? now : null, operation.id, operation.status)
+      if (changed.changes !== 1) throw new AppError('SYS_INTERNAL', {})
+      if (document.kind === 'layers') {
+        this.invalidateRig(document.live2d_project_version_id, contentHash, now)
+      }
+      this.recordDocumentWrite({
+        document,
+        previousHash: document.content_hash,
+        contentHash,
+        rowVersion,
+        operationSequence: operation.sequence,
+        operationCount: this.operationCount(document.id),
+        action: undoing ? 'live2d_document.undone' : 'live2d_document.redone',
+        eventType: undoing ? 'live2d.document.undone' : 'live2d.document.redone',
+        ids,
+        events
+      })
+      return this.get(document.id)
+    })
+  }
+
+  private selectHistoryOperation(
+    documentId: string,
+    direction: HistoryDirection
+  ): EditOperationRow | undefined {
+    const order = direction === 'undo' ? 'desc' : 'asc'
+    const status = direction === 'undo' ? 'applied' : 'undone'
+    return this.deps.db
+      .prepare(
+        `select ${OPERATION_COLUMNS}
+         from live2d_edit_operations
+         where document_id = ? and status = ?
+         order by sequence ${order}
+         limit 1`
+      )
+      .get(documentId, status) as EditOperationRow | undefined
+  }
+
+  private recordDocumentWrite(input: {
+    document: DocumentRow
+    previousHash: string
+    contentHash: string
+    rowVersion: number
+    operationSequence: number
+    operationCount: number
+    action: string
+    eventType: string
+    ids: RequestIds
+    events: EventBuffer
+  }): void {
+    const live2dProjectId = this.requireLive2DProjectId(input.document.live2d_project_version_id)
+    this.deps.audit.append({
+      actor: { kind: 'local-user' },
+      action: input.action,
+      targetType: 'live2d_document',
+      targetId: input.document.id,
+      outcome: 'success',
+      requestId: input.ids.requestId,
+      traceId: input.ids.traceId,
+      beforeHash: input.previousHash,
+      afterHash: input.contentHash,
+      metadata: {
+        live2dProjectVersionId: input.document.live2d_project_version_id,
+        documentKind: input.document.kind,
+        operationSequence: input.operationSequence,
+        operationCount: input.operationCount,
+        rowVersion: input.rowVersion
+      }
+    })
+    input.events.append({
+      type: input.eventType,
+      scopeKind: 'project',
+      scopeId: live2dProjectId,
+      payload: {
+        live2dProjectId,
+        versionId: input.document.live2d_project_version_id,
+        documentId: input.document.id,
+        documentKind: input.document.kind,
+        previousContentHash: input.previousHash,
+        contentHash: input.contentHash,
+        rowVersion: input.rowVersion,
+        operationSequence: input.operationSequence,
+        operationCount: input.operationCount
+      },
+      requestId: input.ids.requestId,
+      traceId: input.ids.traceId
+    })
+  }
+
+  private requireDocumentRow(documentId: string): DocumentRow {
+    if (!isId('live2dDocument', documentId)) {
+      throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dDocument' })
+    }
+    const row = this.deps.db.prepare('select * from live2d_documents where id = ?').get(documentId) as
+      | DocumentRow
+      | undefined
+    if (!row) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dDocument' })
+    return row
+  }
+
+  private requireRowVersion(document: DocumentRow, expected: number): void {
+    if (document.row_version !== expected) {
+      throw new AppError('ROW_VERSION_CONFLICT', { expected, actual: document.row_version })
+    }
+  }
+
+  private requireLive2DProjectId(versionId: string): string {
+    const row = this.deps.db
+      .prepare('select live2d_project_id from live2d_project_versions where id = ?')
+      .get(versionId) as { live2d_project_id: string } | undefined
+    if (!row) throw new AppError('SYS_INTERNAL', {})
+    return row.live2d_project_id
+  }
+
+  private writeDocument(
+    document: DocumentRow,
+    stateJson: string,
+    contentHash: string,
+    rowVersion: number,
+    now: number
+  ): void {
+    const changed = this.deps.db
+      .prepare(
+        `update live2d_documents
+         set state_json = ?, content_hash = ?, updated_at = ?, row_version = ?
+         where id = ? and row_version = ?`
+      )
+      .run(stateJson, contentHash, now, rowVersion, document.id, document.row_version)
+    if (changed.changes === 1) return
+    const actual = this.deps.db
+      .prepare('select row_version from live2d_documents where id = ?')
+      .get(document.id) as { row_version: number } | undefined
+    throw new AppError('ROW_VERSION_CONFLICT', {
+      expected: document.row_version,
+      actual: actual?.row_version ?? document.row_version
+    })
+  }
+
+  private invalidateRig(versionId: string, layerHash: string, now: number): void {
+    const rig = this.deps.db
+      .prepare(
+        `select * from live2d_documents
+         where live2d_project_version_id = ? and kind = 'rig'`
+      )
+      .get(versionId) as DocumentRow | undefined
+    if (!rig) return
+    const state = {
+      ...parseDocumentState(rig.state_json),
+      needsRebind: true,
+      sourceLayerContentHash: layerHash
+    }
+    const stateJson = JSON.stringify(state)
+    const contentHash = hashLive2DDocumentState(state)
+    const changed = this.deps.db
+      .prepare(
+        `update live2d_documents
+         set state_json = ?, content_hash = ?, updated_at = ?, row_version = row_version + 1
+         where id = ? and row_version = ?`
+      )
+      .run(stateJson, contentHash, now, rig.id, rig.row_version)
+    if (changed.changes !== 1) {
+      throw new AppError('ROW_VERSION_CONFLICT', { expected: rig.row_version })
+    }
+  }
+
+  private discardUndoneOperations(documentId: string): void {
+    this.deps.db
+      .prepare(
+        `update live2d_edit_operations
+         set status = 'discarded', undone_at = null
+         where document_id = ? and status = 'undone'`
+      )
+      .run(documentId)
+  }
+
+  private insertOperation(input: {
+    document: DocumentRow
+    sequence: number
+    stateJson: string
+    contentHash: string
+    rowVersion: number
+    now: number
+  }): void {
+    this.deps.db
+      .prepare(
+        `insert into live2d_edit_operations
+         (id, document_id, sequence, before_state_json, after_state_json, before_hash, after_hash,
+          source, status, result_row_version, created_at, undone_at)
+         values (?, ?, ?, ?, ?, ?, ?, 'manual', 'applied', ?, ?, null)`
+      )
+      .run(
+        newId('live2dEditOperation'),
+        input.document.id,
+        input.sequence,
+        input.document.state_json,
+        input.stateJson,
+        input.document.content_hash,
+        input.contentHash,
+        input.rowVersion,
+        input.now
+      )
+  }
+
+  private nextSequence(documentId: string): number {
+    const row = this.deps.db
+      .prepare(
+        `select coalesce(max(sequence), 0) + 1 as next
+         from live2d_edit_operations
+         where document_id = ?`
+      )
+      .get(documentId) as { next: number }
+    return row.next
+  }
+
+  private operationCount(documentId: string): number {
+    const row = this.deps.db
+      .prepare('select count(*) as count from live2d_edit_operations where document_id = ?')
+      .get(documentId) as { count: number }
+    return row.count
+  }
+
+  private trimOperations(documentId: string): void {
+    const excess = this.operationCount(documentId) - LIVE2D_EDIT_HISTORY_LIMIT
+    if (excess <= 0) return
+    this.deps.db
+      .prepare(
+        `delete from live2d_edit_operations
+         where document_id = ? and sequence in (
+           select sequence from live2d_edit_operations
+           where document_id = ?
+           order by sequence asc
+           limit ?
+         )`
+      )
+      .run(documentId, documentId, excess)
+  }
+}

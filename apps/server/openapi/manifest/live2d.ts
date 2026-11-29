@@ -2,6 +2,7 @@ import {
   createLive2DProjectInputSchema,
   createLive2DProjectVersionInputSchema,
   openLive2DProjectVersionInputSchema,
+  patchLive2DDocumentInputSchema,
   setLive2DStageInputSchema
 } from '@agent2live/contracts'
 import { id, json, params, type OperationSpec } from './types'
@@ -112,5 +113,64 @@ export const live2dOperations: OperationSpec[] = [
     headers: ['if-match'],
     responseHeaders: ['etag'],
     responses: { 200: json('Live2DProjectVersionDto') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d-documents/:id',
+    operationId: 'live2d.documents.get',
+    tag: 'Live2D',
+    summary: '获取 Live2D 编辑文档',
+    params: params({ id: id('l2ddoc') }),
+    responseHeaders: ['etag'],
+    responses: { 200: json('Live2DDocumentDto') }
+  },
+  {
+    group: 'live2d',
+    method: 'PATCH',
+    path: '/api/v1/live2d-documents/:id',
+    operationId: 'live2d.documents.patch',
+    tag: 'Live2D',
+    summary: '替换 Live2D 编辑文档状态',
+    description: '内容 hash 未变化时不写操作历史，也不推进 rowVersion；响应 ETag 是新 rowVersion。',
+    params: params({ id: id('l2ddoc') }),
+    request: { kind: 'json', schema: patchLive2DDocumentInputSchema },
+    headers: ['if-match'],
+    responseHeaders: ['etag'],
+    responses: { 200: json('Live2DDocumentDto') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-documents/:id/undo',
+    operationId: 'live2d.documents.undo',
+    tag: 'Live2D',
+    summary: '撤销最近一次文档编辑',
+    params: params({ id: id('l2ddoc') }),
+    headers: ['if-match'],
+    responseHeaders: ['etag'],
+    responses: { 200: json('Live2DDocumentDto') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-documents/:id/redo',
+    operationId: 'live2d.documents.redo',
+    tag: 'Live2D',
+    summary: '重做最近一次撤销的文档编辑',
+    params: params({ id: id('l2ddoc') }),
+    headers: ['if-match'],
+    responseHeaders: ['etag'],
+    responses: { 200: json('Live2DDocumentDto') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d-documents/:id/operations',
+    operationId: 'live2d.documents.operations.list',
+    tag: 'Live2D',
+    summary: '列出 Live2D 编辑文档的操作历史',
+    params: params({ id: id('l2ddoc') }),
+    responses: { 200: json('Live2DEditOperationListResponse') }
   }
 ]

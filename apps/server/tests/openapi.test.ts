@@ -13,7 +13,7 @@ describe('openapi route coverage', () => {
     const routes = await collectRegisteredRoutes()
     const keys = routes.map((route) => `${route.method} ${route.path}`).sort()
 
-    expect(keys).toHaveLength(85)
+    expect(keys).toHaveLength(90)
     expect(keys).toContain('GET /health')
     expect(keys).toContain('GET /api/v1/events')
     expect(keys).toContain('GET /api/v1/agent-runtime/capabilities')
@@ -125,7 +125,7 @@ describe('openapi manifest groups', () => {
 
   it('covers Live2D projects, versions, and editable documents', () => {
     const group = manifest.filter((operation) => operation.group === 'live2d')
-    expect(group).toHaveLength(9)
+    expect(group).toHaveLength(14)
     expect(group.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
       expect.arrayContaining([
         'POST /api/v1/art-projects/:id/live2d-projects',
@@ -136,7 +136,12 @@ describe('openapi manifest groups', () => {
         'PATCH /api/v1/live2d-projects/:id/active-version',
         'GET /api/v1/live2d-project-versions/:id',
         'GET /api/v1/live2d-project-versions/:id/documents',
-        'PATCH /api/v1/live2d-project-versions/:id/stage'
+        'PATCH /api/v1/live2d-project-versions/:id/stage',
+        'GET /api/v1/live2d-documents/:id',
+        'PATCH /api/v1/live2d-documents/:id',
+        'POST /api/v1/live2d-documents/:id/undo',
+        'POST /api/v1/live2d-documents/:id/redo',
+        'GET /api/v1/live2d-documents/:id/operations'
       ])
     )
   })
@@ -175,10 +180,10 @@ describe('openapi document', () => {
     const operations = Object.values(doc.paths as Record<string, Record<string, unknown>>).flatMap((path) =>
       Object.entries(path).filter(([method]) => methods.has(method))
     )
-    expect(operations).toHaveLength(85)
+    expect(operations).toHaveLength(90)
     expect(
       new Set(operations.map(([, operation]) => (operation as { operationId: string }).operationId)).size
-    ).toBe(85)
+    ).toBe(90)
     await expect(validateOpenApi(doc)).resolves.toBeUndefined()
   })
 

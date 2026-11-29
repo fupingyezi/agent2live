@@ -55,7 +55,7 @@ interface VersionRow {
   row_version: number
 }
 
-interface DocumentRow {
+export interface DocumentRow {
   id: string
   live2d_project_version_id: string
   kind: Live2DDocumentKind
@@ -70,7 +70,7 @@ const VERSION_COLUMNS = `v.id, v.live2d_project_id, v.parent_version_id, v.sourc
   v.version_number, v.stage, v.created_at, v.updated_at, v.row_version,
   a.version_number as source_art_version_number`
 
-function parseDocumentState(json: string): Record<string, unknown> {
+export function parseDocumentState(json: string): Record<string, unknown> {
   let value: unknown
   try {
     value = JSON.parse(json)
@@ -110,7 +110,7 @@ function toVersionDto(row: VersionRow): Live2DProjectVersionDto {
   }
 }
 
-function toDocumentDto(row: DocumentRow): Live2DDocumentDto {
+export function toDocumentDto(row: DocumentRow): Live2DDocumentDto {
   return {
     id: row.id,
     live2dProjectVersionId: row.live2d_project_version_id,

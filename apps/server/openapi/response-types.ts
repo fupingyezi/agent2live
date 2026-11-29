@@ -332,6 +332,17 @@ export interface Live2DDocumentDto {
   rowVersion: number
 }
 
+export interface Live2DEditOperationDto {
+  id: string
+  documentId: string
+  sequence: number
+  source: 'manual' | 'ai'
+  status: 'applied' | 'undone' | 'discarded'
+  resultRowVersion: number
+  createdAt: number
+  undoneAt: number | null
+}
+
 export interface GenerationCandidateDto {
   id: string
   generationId: string
@@ -609,6 +620,9 @@ export interface Live2DProjectVersionListResponse {
 export interface Live2DDocumentListResponse {
   items: Live2DDocumentDto[]
 }
+export interface Live2DEditOperationListResponse {
+  items: Live2DEditOperationDto[]
+}
 
 export const responseTypeNames = [
   'HealthResponse',
@@ -651,6 +665,8 @@ export const responseTypeNames = [
   'Live2DProjectVersionListResponse',
   'Live2DDocumentDto',
   'Live2DDocumentListResponse',
+  'Live2DEditOperationDto',
+  'Live2DEditOperationListResponse',
   'JobDto',
   'JobEventDto',
   'JobEventListResponse',

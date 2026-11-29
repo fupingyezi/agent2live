@@ -38,9 +38,10 @@ describe('API JSON timestamp boundary', () => {
   it('exports the timestamp whitelist used by the reply serializer', () => {
     expect(API_TIMESTAMP_KEYS.has('createdAt')).toBe(true)
     expect(API_TIMESTAMP_KEYS.has('modelsRefreshedAt')).toBe(true)
+    expect(API_TIMESTAMP_KEYS.has('undoneAt')).toBe(true)
     expect(API_TIMESTAMP_KEYS.has('checkedAt')).toBe(false)
     expect(API_TIMESTAMP_KEYS.has('rowVersion')).toBe(false)
-    expect(API_TIMESTAMP_KEYS.size).toBe(18)
+    expect(API_TIMESTAMP_KEYS.size).toBe(19)
   })
 
   it('serializes provider model refresh timestamps', () => {

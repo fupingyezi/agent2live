@@ -41,6 +41,7 @@ import { createPromptSuggestionJob, PROMPT_SUGGESTION_JOB_TYPE } from '../jobs/p
 import { createPromptSyncJob, PROMPT_SYNC_JOB_TYPE } from '../jobs/prompt-sync'
 import { createImageGenerationJob, IMAGE_GENERATION_JOB_TYPE } from '../jobs/image-generation'
 import { createCharacterBackupJob, BACKUP_JOB_TYPE } from '../jobs/character-backup'
+import { Live2DDocumentService } from '../live2d/documents'
 import { Live2DProjectService } from '../live2d/projects'
 import { withEvents } from './events-buffer'
 
@@ -84,6 +85,7 @@ export interface Services {
   skills: DiskSkillStore
   agent: AgentRuntimeBundle
   jobs: JobEngine
+  live2dDocuments: Live2DDocumentService
   live2dProjects: Live2DProjectService
   withEvents: typeof withEvents
 }
@@ -243,6 +245,7 @@ export function createServices(deps: ServiceDeps): Services {
     events
   })
   const live2dProjects = new Live2DProjectService({ db, clock, audit, events })
+  const live2dDocuments = new Live2DDocumentService({ db, clock, audit, events })
   const backups = new BackupService({
     db,
     dataDir: deps.dataDir,
@@ -296,6 +299,7 @@ export function createServices(deps: ServiceDeps): Services {
     skills,
     agent,
     jobs,
+    live2dDocuments,
     live2dProjects,
     withEvents
   }

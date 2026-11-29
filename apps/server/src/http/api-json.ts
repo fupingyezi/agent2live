@@ -13,6 +13,7 @@ export const API_TIMESTAMP_KEYS: ReadonlySet<string> = new Set([
   'activatedAt',
   'appliedAt',
   'resolvedAt',
+  'undoneAt',
   'discardedAt',
   'publishedAt',
   'lastSeenAt',

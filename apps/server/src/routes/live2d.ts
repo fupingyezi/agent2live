@@ -4,17 +4,20 @@ import {
   createLive2DProjectVersionInputSchema,
   hashCanonical,
   openLive2DProjectVersionInputSchema,
+  patchLive2DDocumentInputSchema,
   setLive2DStageInputSchema,
   type Live2DProjectDto,
   type Live2DProjectVersionDto
 } from '@agent2live/contracts'
 import { etagFor, parseIfMatch } from '../http/conditional'
+import type { Live2DDocumentService } from '../live2d/documents'
 import type { Live2DProjectService } from '../live2d/projects'
 import type { IdempotencyService } from '../services/idempotency'
 import { idsOf, requireIdempotencyKey } from './helpers'
 
 export interface Live2DRouteDeps {
   live2dProjects: Live2DProjectService
+  live2dDocuments: Live2DDocumentService
   idempotency: IdempotencyService
 }
 
@@ -121,5 +124,42 @@ export function registerLive2DRoutes(app: FastifyInstance, deps: Live2DRouteDeps
     const body = deps.live2dProjects.setStage(id, input.stage, expected, idsOf(request))
     reply.header('etag', etagFor(body.rowVersion))
     return body
+  })
+
+  app.get('/api/v1/live2d-documents/:id', async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const body = deps.live2dDocuments.get(id)
+    reply.header('etag', etagFor(body.rowVersion))
+    return body
+  })
+
+  app.patch('/api/v1/live2d-documents/:id', async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const expected = ifMatch(request)
+    const input = patchLive2DDocumentInputSchema.parse(request.body)
+    const body = deps.live2dDocuments.patch(id, input, expected, idsOf(request))
+    reply.header('etag', etagFor(body.rowVersion))
+    return body
+  })
+
+  app.post('/api/v1/live2d-documents/:id/undo', async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const expected = ifMatch(request)
+    const body = deps.live2dDocuments.undo(id, expected, idsOf(request))
+    reply.header('etag', etagFor(body.rowVersion))
+    return body
+  })
+
+  app.post('/api/v1/live2d-documents/:id/redo', async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const expected = ifMatch(request)
+    const body = deps.live2dDocuments.redo(id, expected, idsOf(request))
+    reply.header('etag', etagFor(body.rowVersion))
+    return body
+  })
+
+  app.get('/api/v1/live2d-documents/:id/operations', async (request) => {
+    const { id } = request.params as { id: string }
+    return { items: deps.live2dDocuments.listOperations(id) }
   })
 }
