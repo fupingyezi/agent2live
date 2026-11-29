@@ -1,0 +1,221 @@
+import { z } from 'zod'
+
+/** 适用性检查固定十二项，报告、视觉观察和风险决策都用这些稳定 id 对齐。 */
+export const SUITABILITY_CHECK_IDS = [
+  'canvas.bounds',
+  'resolution.min',
+  'background.separability',
+  'color.separation',
+  'subject.count',
+  'layout.montage',
+  'pose.occlusion',
+  'body.range',
+  'expression.info',
+  'text.presence',
+  'props.risk',
+  'identity.anchors'
+] as const
+
+export type SuitabilityCheckId = (typeof SUITABILITY_CHECK_IDS)[number]
+
+/** not_applicable 只由本地报告使用；视觉观察只回答可检测的四种状态。 */
+export const SUITABILITY_CHECK_STATUSES = [
+  'pass',
+  'warning',
+  'blocker',
+  'needs_user',
+  'not_applicable'
+] as const
+
+export type SuitabilityCheckStatus = (typeof SUITABILITY_CHECK_STATUSES)[number]
+
+/** incomplete 表示仍有检查等待用户补充信息，不是最终通过状态。 */
+export const SUITABILITY_OVERALL = ['pass', 'warning', 'blocker', 'incomplete'] as const
+
+export type SuitabilityOverall = (typeof SUITABILITY_OVERALL)[number]
+
+/** 用户只能确认警告或明确接受阻塞风险，不存在静默放行。 */
+export const LIVE2D_AUDIT_DECISIONS = ['acknowledge_warnings', 'accept_risk'] as const
+
+export type Live2DAuditDecision = (typeof LIVE2D_AUDIT_DECISIONS)[number]
+
+/** 一次性审计的生命周期；只有 preview_ready 与 stale 携带报告。 */
+export const LIVE2D_AUDIT_STATUSES = ['queued', 'running', 'preview_ready', 'failed', 'stale'] as const
+
+export type Live2DAuditStatus = (typeof LIVE2D_AUDIT_STATUSES)[number]
+
+const entityIdSchema = z.string().min(1).max(64)
+const hashSchema = z.string().regex(/^[0-9a-f]{64}$/)
+const evidenceSchema = z.record(z.string(), z.unknown())
+
+export const targetRequirementsSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-target-requirements/1'),
+    bodyRange: z.enum(['full_body', 'half_body', 'bust']),
+    requireHands: z.boolean(),
+    requireFeet: z.boolean(),
+    expressions: z.array(z.string().min(1).max(40)).max(20).default([]),
+    mouthShapes: z.enum(['none', 'basic', 'full']).default('basic'),
+    motionRange: z.enum(['low', 'medium', 'high']).default('medium'),
+    background: z.enum(['transparent', 'solid']).default('transparent'),
+    notes: z.string().max(2000).optional()
+  })
+  .strict()
+
+export type TargetRequirements = z.infer<typeof targetRequirementsSchema>
+
+export const suitabilityCheckSchema = z
+  .object({
+    id: z.enum(SUITABILITY_CHECK_IDS),
+    status: z.enum(SUITABILITY_CHECK_STATUSES),
+    message: z.string().min(1).max(500),
+    confidence: z.number().min(0).max(1).optional(),
+    evidence: evidenceSchema.optional()
+  })
+  .strict()
+
+export type SuitabilityCheck = z.infer<typeof suitabilityCheckSchema>
+
+/** 总体状态只由最坏检查推导：blocker 压过需要用户补充，再压过警告。 */
+function overallFor(checks: readonly SuitabilityCheck[]): SuitabilityOverall {
+  if (checks.some((check) => check.status === 'blocker')) return 'blocker'
+  if (checks.some((check) => check.status === 'needs_user')) return 'incomplete'
+  if (checks.some((check) => check.status === 'warning')) return 'warning'
+  return 'pass'
+}
+
+function refineSuitabilityReport(
+  value: { overall: SuitabilityOverall; checks: SuitabilityCheck[] },
+  ctx: z.RefinementCtx
+): void {
+  const seen = new Set<SuitabilityCheckId>()
+  for (const [index, check] of value.checks.entries()) {
+    if (seen.has(check.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'duplicate suitability check id',
+        path: ['checks', index, 'id']
+      })
+    }
+    seen.add(check.id)
+  }
+  const missing = SUITABILITY_CHECK_IDS.filter((id) => !seen.has(id))
+  if (missing.length > 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `missing suitability checks: ${missing.join(', ')}`,
+      path: ['checks']
+    })
+  }
+  const expected = overallFor(value.checks)
+  if (value.overall !== expected) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `overall must be ${expected} for the reported checks`,
+      path: ['overall']
+    })
+  }
+}
+
+export const suitabilityReportSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-suitability-report/1'),
+    target: targetRequirementsSchema,
+    overall: z.enum(SUITABILITY_OVERALL),
+    checks: z.array(suitabilityCheckSchema).length(SUITABILITY_CHECK_IDS.length),
+    summary: z.string().max(2000)
+  })
+  .strict()
+  .superRefine(refineSuitabilityReport)
+
+export type SuitabilityReport = z.infer<typeof suitabilityReportSchema>
+
+export const visionObservationSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-vision-observation/1'),
+    checks: z
+      .array(
+        z
+          .object({
+            id: z.enum(SUITABILITY_CHECK_IDS),
+            status: z.enum(['pass', 'warning', 'blocker', 'needs_user']),
+            message: z.string().min(1).max(500),
+            confidence: z.number().min(0).max(1),
+            evidence: evidenceSchema.optional()
+          })
+          .strict()
+      )
+      .max(SUITABILITY_CHECK_IDS.length),
+    identityAnchors: z.array(z.string().min(1).max(200)).max(20).optional(),
+    summary: z.string().max(2000).optional()
+  })
+  .strict()
+
+export type VisionObservation = z.infer<typeof visionObservationSchema>
+
+export const live2DAuditVisionInputSchema = z
+  .object({
+    connectionId: entityIdSchema,
+    modelId: z.string().min(1).max(128),
+    consentToken: z.string().min(1).max(200)
+  })
+  .strict()
+
+export type Live2DAuditVisionInput = z.infer<typeof live2DAuditVisionInputSchema>
+
+export const startLive2DAuditInputSchema = z
+  .object({
+    subjectAssetId: entityIdSchema,
+    target: targetRequirementsSchema,
+    vision: live2DAuditVisionInputSchema.optional()
+  })
+  .strict()
+
+export type StartLive2DAuditInput = z.infer<typeof startLive2DAuditInputSchema>
+
+export const decisionLive2DAuditInputSchema = z
+  .object({
+    decision: z.enum(LIVE2D_AUDIT_DECISIONS),
+    checkIds: z.array(z.enum(SUITABILITY_CHECK_IDS)).min(1).max(SUITABILITY_CHECK_IDS.length),
+    reason: z.string().trim().min(1).max(1000)
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (new Set(value.checkIds).size !== value.checkIds.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'checkIds must be unique',
+        path: ['checkIds']
+      })
+    }
+  })
+
+export type DecisionLive2DAuditInput = z.infer<typeof decisionLive2DAuditInputSchema>
+
+export const generateReadyArtInputSchema = z
+  .object({
+    planHash: hashSchema,
+    count: z.number().int().min(2).max(4)
+  })
+  .strict()
+
+export type GenerateReadyArtInput = z.infer<typeof generateReadyArtInputSchema>
+
+export interface Live2DAuditDto {
+  id: string
+  agentRunId: string
+  live2dProjectVersionId: string
+  subjectAssetId: string
+  inputHash: string
+  status: Live2DAuditStatus
+  overall: SuitabilityOverall
+  report: SuitabilityReport | null
+  decisions: Array<{
+    id: string
+    decision: Live2DAuditDecision
+    checkIds: SuitabilityCheckId[]
+    reason: string
+  }>
+  createdAt: number
+  finishedAt: number | null
+}

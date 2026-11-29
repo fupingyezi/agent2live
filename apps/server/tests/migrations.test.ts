@@ -51,7 +51,8 @@ describe('Phase 1 migrations', () => {
       '0014_agent_persistence',
       '0015_tool_sources',
       '0016_agent_run_inputs',
-      '0017_skill_approval_audit'
+      '0017_skill_approval_audit',
+      '0018_live2d_preparation'
     ])
     expect(database.pragma('foreign_keys', { simple: true })).toBe(1)
     expect(migrate(database, migrations).applied).toEqual([])
@@ -712,6 +713,234 @@ describe('prompt suggestions migration', () => {
     )
     expect(() => insert.run('psg_1', null, null, null, 'a'.repeat(64), now)).toThrow()
     expect(() => insert.run('psg_2', 'missing-draft', 1, 1, 'a'.repeat(64), now)).toThrow()
+  })
+})
+
+describe('Live2D preparation migration', () => {
+  async function withSeed(run: (ctx: TestApp, seed: Live2DM0Seed) => void | Promise<void>): Promise<void> {
+    const ctx = await createTestApp()
+    try {
+      const seed = await seedLive2DM0(ctx)
+      await run(ctx, seed)
+    } finally {
+      await ctx.close()
+    }
+  }
+
+  const AUDIT_HASH = 'd'.repeat(64)
+
+  function insertScopedRun(
+    ctx: TestApp,
+    options: { scopeKind?: string; scopeId: string; status?: string }
+  ): string {
+    const runId = newId('agentRun')
+    const sessionId = newId('agentSession')
+    const now = ctx.clock.now()
+    const status = options.status ?? 'queued'
+    ctx.db.prepare('insert into agent_sessions (id, created_at) values (?, ?)').run(sessionId, now)
+    ctx.db
+      .prepare(
+        `insert into agent_runs
+         (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
+          status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
+          output_json, error_code, created_at, finished_at)
+         values (?, ?, null, 'live2d.preparation.audit', '1.0.0', ?, ?, ?, ?, ?, null, null, ?, null, null, ?, ?)`
+      )
+      .run(
+        runId,
+        sessionId,
+        options.scopeKind ?? 'live2dDocument',
+        options.scopeId,
+        status,
+        'a'.repeat(64),
+        JSON.stringify({
+          input: { documentId: options.scopeId },
+          baseHashes: { live2dDocument: 'b'.repeat(64) },
+          snapshotRef: null
+        }),
+        `idem-${runId}`,
+        now,
+        status === 'completed' ? now : null
+      )
+    return runId
+  }
+
+  function insertAudit(
+    ctx: TestApp,
+    seed: Live2DM0Seed,
+    options: {
+      id: string
+      runId: string
+      status?: string
+      overall?: string
+      reportJson?: string | null
+      finishedAt?: number | null
+    }
+  ): void {
+    const now = ctx.clock.now()
+    ctx.db
+      .prepare(
+        `insert into live2d_suitability_audits
+         (id, live2d_project_version_id, agent_run_id, subject_asset_id, input_hash,
+          status, overall, report_json, created_at, finished_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        options.id,
+        seed.live2dProjectVersionId,
+        options.runId,
+        seed.primaryArtworkAssetId,
+        AUDIT_HASH,
+        options.status ?? 'queued',
+        options.overall ?? 'incomplete',
+        options.reportJson ?? null,
+        now,
+        options.finishedAt ?? null
+      )
+  }
+
+  function insertDecision(ctx: TestApp, auditId: string, decision: string, checkId: string): void {
+    ctx.db
+      .prepare(
+        `insert into live2d_audit_decisions
+         (id, audit_id, decision, check_id, reason, created_at)
+         values (?, ?, ?, ?, '确认风险', ?)`
+      )
+      .run(newId('request'), auditId, decision, checkId, ctx.clock.now())
+  }
+
+  it('records audits scoped to the preparation document of the version', async () => {
+    await withSeed((ctx, seed) => {
+      const runId = insertScopedRun(ctx, { scopeId: seed.documentIds.preparation })
+      insertAudit(ctx, seed, { id: 'l2da_ok', runId })
+      expect(
+        ctx.db
+          .prepare(
+            'select live2d_project_version_id, status, overall, report_json, finished_at from live2d_suitability_audits where id = ?'
+          )
+          .get('l2da_ok')
+      ).toEqual({
+        live2d_project_version_id: seed.live2dProjectVersionId,
+        status: 'queued',
+        overall: 'incomplete',
+        report_json: null,
+        finished_at: null
+      })
+    })
+  })
+
+  it('rejects audits whose agent run is not scoped to the preparation document', async () => {
+    await withSeed((ctx, seed) => {
+      const layersRun = insertScopedRun(ctx, { scopeId: seed.documentIds.layers })
+      expect(() => insertAudit(ctx, seed, { id: 'l2da_layers', runId: layersRun })).toThrow(
+        /LIVE2D_AUDIT_AGENT_RUN_SCOPE_MISMATCH/
+      )
+      const projectRun = insertScopedRun(ctx, {
+        scopeKind: 'artProject',
+        scopeId: seed.documentIds.preparation
+      })
+      expect(() => insertAudit(ctx, seed, { id: 'l2da_project', runId: projectRun })).toThrow(
+        /LIVE2D_AUDIT_AGENT_RUN_SCOPE_MISMATCH/
+      )
+    })
+  })
+
+  it('prevents duplicate decisions for one check while allowing distinct decision kinds', async () => {
+    await withSeed((ctx, seed) => {
+      const runId = insertScopedRun(ctx, { scopeId: seed.documentIds.preparation })
+      insertAudit(ctx, seed, { id: 'l2da_dup', runId })
+      insertDecision(ctx, 'l2da_dup', 'accept_risk', 'props.risk')
+      expect(() => insertDecision(ctx, 'l2da_dup', 'accept_risk', 'props.risk')).toThrow(/UNIQUE/i)
+      insertDecision(ctx, 'l2da_dup', 'acknowledge_warnings', 'props.risk')
+      expect(
+        ctx.db
+          .prepare('select count(*) as total from live2d_audit_decisions where audit_id = ?')
+          .get('l2da_dup')
+      ).toEqual({ total: 2 })
+    })
+  })
+
+  it('keeps audit decisions immutable', async () => {
+    await withSeed((ctx, seed) => {
+      const runId = insertScopedRun(ctx, { scopeId: seed.documentIds.preparation })
+      insertAudit(ctx, seed, { id: 'l2da_immutable', runId })
+      insertDecision(ctx, 'l2da_immutable', 'accept_risk', 'background.separability')
+      expect(() =>
+        ctx.db
+          .prepare('update live2d_audit_decisions set reason = ? where audit_id = ?')
+          .run('改口', 'l2da_immutable')
+      ).toThrow(/LIVE2D_AUDIT_DECISION_IMMUTABLE/)
+      expect(() =>
+        ctx.db.prepare('delete from live2d_audit_decisions where audit_id = ?').run('l2da_immutable')
+      ).toThrow(/LIVE2D_AUDIT_DECISION_IMMUTABLE/)
+    })
+  })
+
+  it('freezes audit identity columns while allowing status progress', async () => {
+    await withSeed((ctx, seed) => {
+      const runId = insertScopedRun(ctx, { scopeId: seed.documentIds.preparation })
+      insertAudit(ctx, seed, { id: 'l2da_frozen', runId })
+      for (const [column, value] of [
+        ['input_hash', 'e'.repeat(64)],
+        ['subject_asset_id', seed.secondaryArtworkAssetId],
+        ['live2d_project_version_id', seed.live2dProjectVersionId],
+        ['agent_run_id', runId],
+        ['created_at', 1]
+      ] as const) {
+        expect(() =>
+          ctx.db
+            .prepare(`update live2d_suitability_audits set ${column} = ? where id = ?`)
+            .run(value, 'l2da_frozen')
+        ).toThrow(/LIVE2D_AUDIT_IMMUTABLE/)
+      }
+      ctx.db
+        .prepare('update live2d_suitability_audits set status = ? where id = ?')
+        .run('running', 'l2da_frozen')
+      expect(
+        ctx.db.prepare('select status from live2d_suitability_audits where id = ?').get('l2da_frozen')
+      ).toEqual({ status: 'running' })
+    })
+  })
+
+  it('ties report and finish time to the audit lifecycle', async () => {
+    await withSeed((ctx, seed) => {
+      const previewRun = insertScopedRun(ctx, { scopeId: seed.documentIds.preparation })
+      expect(() =>
+        insertAudit(ctx, seed, {
+          id: 'l2da_no_report',
+          runId: previewRun,
+          status: 'preview_ready',
+          overall: 'pass',
+          reportJson: null,
+          finishedAt: ctx.clock.now()
+        })
+      ).toThrow(/CHECK/i)
+
+      const queuedRun = insertScopedRun(ctx, { scopeId: seed.documentIds.preparation })
+      expect(() =>
+        insertAudit(ctx, seed, {
+          id: 'l2da_queued_finished',
+          runId: queuedRun,
+          status: 'queued',
+          finishedAt: ctx.clock.now()
+        })
+      ).toThrow(/CHECK/i)
+
+      const readyRun = insertScopedRun(ctx, { scopeId: seed.documentIds.preparation })
+      insertAudit(ctx, seed, {
+        id: 'l2da_ready',
+        runId: readyRun,
+        status: 'preview_ready',
+        overall: 'pass',
+        reportJson: JSON.stringify({ schemaVersion: 'live2d-suitability-report/1' }),
+        finishedAt: ctx.clock.now()
+      })
+      expect(
+        ctx.db
+          .prepare('select status, overall, finished_at from live2d_suitability_audits where id = ?')
+          .get('l2da_ready')
+      ).toEqual({ status: 'preview_ready', overall: 'pass', finished_at: ctx.clock.now() })
+    })
   })
 })
 

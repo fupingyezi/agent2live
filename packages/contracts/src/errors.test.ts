@@ -389,6 +389,167 @@ describe('live2d error codes', () => {
   })
 })
 
+describe('live2d audit error codes', () => {
+  const hashA = 'a'.repeat(64)
+  const hashB = 'b'.repeat(64)
+
+  it('registers preparation audit conflicts and provider failures', () => {
+    expect(getErrorDefinition('LIVE2D_AUDIT_INCOMPLETE')).toMatchObject({
+      code: 'LIVE2D_AUDIT_INCOMPLETE',
+      httpStatus: 409,
+      category: 'conflict',
+      retryable: false,
+      severity: 'warning',
+      messageKey: 'errors.live2dAuditIncomplete',
+      userAction: 'fix_input',
+      title: '适用性检查未完成'
+    })
+    expect(getErrorDefinition('LIVE2D_AUDIT_STALE')).toMatchObject({
+      code: 'LIVE2D_AUDIT_STALE',
+      httpStatus: 409,
+      category: 'conflict',
+      retryable: false,
+      severity: 'warning',
+      messageKey: 'errors.live2dAuditStale',
+      userAction: 'refresh_resource',
+      title: '适用性检查已过期'
+    })
+    expect(getErrorDefinition('LIVE2D_AUDIT_CONSENT_REQUIRED')).toMatchObject({
+      code: 'LIVE2D_AUDIT_CONSENT_REQUIRED',
+      httpStatus: 409,
+      category: 'conflict',
+      retryable: false,
+      severity: 'warning',
+      messageKey: 'errors.live2dAuditConsentRequired',
+      userAction: 'fix_input',
+      title: '需要视觉检测授权'
+    })
+    expect(getErrorDefinition('LIVE2D_AUDIT_PROVIDER_UNAVAILABLE')).toMatchObject({
+      code: 'LIVE2D_AUDIT_PROVIDER_UNAVAILABLE',
+      httpStatus: 503,
+      category: 'dependency',
+      retryable: true,
+      severity: 'error',
+      messageKey: 'errors.live2dAuditProviderUnavailable',
+      userAction: 'open_settings',
+      title: '视觉检测服务不可用'
+    })
+    expect(getErrorDefinition('LIVE2D_AUDIT_INVALID_OUTPUT')).toMatchObject({
+      code: 'LIVE2D_AUDIT_INVALID_OUTPUT',
+      httpStatus: 502,
+      category: 'dependency',
+      retryable: false,
+      severity: 'error',
+      messageKey: 'errors.live2dAuditInvalidOutput',
+      userAction: 'retry',
+      title: '视觉检测输出无效'
+    })
+  })
+
+  it('scopes incomplete audits to the pending check ids', () => {
+    const problem = buildProblem({
+      ...base,
+      code: 'LIVE2D_AUDIT_INCOMPLETE',
+      details: { auditId: 'l2da_01H', pendingCheckIds: ['canvas.bounds', 'identity.anchors'] }
+    })
+    expect(problem.status).toBe(409)
+    expect(problem.error.details).toEqual({
+      auditId: 'l2da_01H',
+      pendingCheckIds: ['canvas.bounds', 'identity.anchors']
+    })
+    expect(() =>
+      buildProblem({
+        ...base,
+        code: 'LIVE2D_AUDIT_INCOMPLETE',
+        details: { auditId: 'l2da_01H' }
+      })
+    ).toThrow(/details/i)
+    expect(() =>
+      buildProblem({
+        ...base,
+        code: 'LIVE2D_AUDIT_INCOMPLETE',
+        details: { auditId: 'l2da_01H', pendingCheckIds: ['unknown.check'] }
+      })
+    ).toThrow(/details/i)
+    expect(() =>
+      buildProblem({
+        ...base,
+        code: 'LIVE2D_AUDIT_INCOMPLETE',
+        details: { auditId: 'l2da_01H', pendingCheckIds: [], extra: true }
+      })
+    ).toThrow(/details/i)
+  })
+
+  it('requires 64-hex hashes when an audit goes stale', () => {
+    const problem = buildProblem({
+      ...base,
+      code: 'LIVE2D_AUDIT_STALE',
+      details: { auditId: 'l2da_01H', inputHash: hashA, currentInputHash: hashB }
+    })
+    expect(problem.status).toBe(409)
+    expect(problem.error.details).toEqual({
+      auditId: 'l2da_01H',
+      inputHash: hashA,
+      currentInputHash: hashB
+    })
+    expect(() =>
+      buildProblem({
+        ...base,
+        code: 'LIVE2D_AUDIT_STALE',
+        details: { auditId: 'l2da_01H', inputHash: 'not-a-hash', currentInputHash: hashB }
+      })
+    ).toThrow(/details/i)
+  })
+
+  it('requires consent and scopes provider availability to the connection', () => {
+    const consent = buildProblem({
+      ...base,
+      code: 'LIVE2D_AUDIT_CONSENT_REQUIRED',
+      details: { projectVersionId: 'l2dpv_01H' }
+    })
+    expect(consent.status).toBe(409)
+    expect(consent.error.details).toEqual({ projectVersionId: 'l2dpv_01H' })
+
+    const unavailable = buildProblem({
+      ...base,
+      code: 'LIVE2D_AUDIT_PROVIDER_UNAVAILABLE',
+      details: { connectionId: 'conn_01H' }
+    })
+    expect(unavailable.status).toBe(503)
+    expect(unavailable.retryable).toBe(true)
+    expect(unavailable.error.details).toEqual({ connectionId: 'conn_01H' })
+    expect(() =>
+      buildProblem({
+        ...base,
+        code: 'LIVE2D_AUDIT_PROVIDER_UNAVAILABLE',
+        details: { connectionId: 'conn_01H', reason: 'a'.repeat(201) }
+      })
+    ).toThrow(/details/i)
+  })
+
+  it('reports invalid vision output with the run id and a reason', () => {
+    const problem = buildProblem({
+      ...base,
+      code: 'LIVE2D_AUDIT_INVALID_OUTPUT',
+      details: { agentRunId: 'arun_01H', reason: '缺少 identity.anchors 检查' }
+    })
+    expect(problem.status).toBe(502)
+    expect(problem.retryable).toBe(false)
+    expect(problem.error.userAction).toBe('retry')
+    expect(problem.error.details).toEqual({
+      agentRunId: 'arun_01H',
+      reason: '缺少 identity.anchors 检查'
+    })
+    expect(() =>
+      buildProblem({
+        ...base,
+        code: 'LIVE2D_AUDIT_INVALID_OUTPUT',
+        details: { agentRunId: 'arun_01H' }
+      })
+    ).toThrow(/details/i)
+  })
+})
+
 describe('sandbox error codes', () => {
   it('registers sandbox codes with stable http statuses', () => {
     expect(ERROR_REGISTRY.SANDBOX_UNAVAILABLE.httpStatus).toBe(503)

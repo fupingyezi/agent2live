@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { SUITABILITY_CHECK_IDS } from './live2d-preparation'
 
 export const ERROR_CATEGORIES = [
   'validation',
@@ -1930,6 +1931,82 @@ export const ERROR_REGISTRY = {
         rigLayerContentHash: z.string().regex(/^[0-9a-f]{64}$/)
       })
       .strict()
+  ),
+  LIVE2D_AUDIT_INCOMPLETE: def(
+    'LIVE2D_AUDIT_INCOMPLETE',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.live2dAuditIncomplete',
+    'fix_input',
+    '适用性检查未完成',
+    '部分适用性检查仍在等待结果',
+    z
+      .object({
+        auditId: z.string().max(64),
+        pendingCheckIds: z.array(z.enum(SUITABILITY_CHECK_IDS)).max(SUITABILITY_CHECK_IDS.length)
+      })
+      .strict()
+  ),
+  LIVE2D_AUDIT_STALE: def(
+    'LIVE2D_AUDIT_STALE',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.live2dAuditStale',
+    'refresh_resource',
+    '适用性检查已过期',
+    '来源输入已变化，请重新检查来源立绘',
+    z
+      .object({
+        auditId: z.string().max(64),
+        inputHash: z.string().regex(/^[0-9a-f]{64}$/),
+        currentInputHash: z.string().regex(/^[0-9a-f]{64}$/)
+      })
+      .strict()
+  ),
+  LIVE2D_AUDIT_CONSENT_REQUIRED: def(
+    'LIVE2D_AUDIT_CONSENT_REQUIRED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.live2dAuditConsentRequired',
+    'fix_input',
+    '需要视觉检测授权',
+    '调用视觉检测前需要用户明确授权',
+    z.object({ projectVersionId: z.string().max(64) }).strict()
+  ),
+  LIVE2D_AUDIT_PROVIDER_UNAVAILABLE: def(
+    'LIVE2D_AUDIT_PROVIDER_UNAVAILABLE',
+    503,
+    'dependency',
+    true,
+    'error',
+    'errors.live2dAuditProviderUnavailable',
+    'open_settings',
+    '视觉检测服务不可用',
+    '视觉检测服务暂时不可用，请检查模型服务配置',
+    z
+      .object({
+        connectionId: z.string().max(64),
+        reason: z.string().max(200).optional()
+      })
+      .strict()
+  ),
+  LIVE2D_AUDIT_INVALID_OUTPUT: def(
+    'LIVE2D_AUDIT_INVALID_OUTPUT',
+    502,
+    'dependency',
+    false,
+    'error',
+    'errors.live2dAuditInvalidOutput',
+    'retry',
+    '视觉检测输出无效',
+    '视觉检测返回的结果未通过校验',
+    z.object({ agentRunId: z.string().max(64), reason: z.string().max(200) }).strict()
   )
 } satisfies Record<string, ErrorDefinition>
 

@@ -94,7 +94,7 @@ it('reports db, migration, wal, and vector metadata when a database is configure
   expect(body.data).toEqual({ db: true, events: true })
   expect(body.db).toEqual({
     schemaVersion: 'sqlite/1',
-    migration: '0017_skill_approval_audit',
+    migration: '0018_live2d_preparation',
     wal: true,
     vectorDim: 768
   })
