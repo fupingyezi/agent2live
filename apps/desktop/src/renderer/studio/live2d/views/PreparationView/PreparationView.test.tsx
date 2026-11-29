@@ -353,7 +353,18 @@ function renderPage(props: Partial<React.ComponentProps<typeof PreparationView>>
 }
 
 async function waitForPage(): Promise<void> {
-  await screen.findByRole('heading', { name: '立绘准备' })
+  await screen.findByRole('heading', { name: '检测视图' })
+}
+
+type User = ReturnType<typeof userEvent.setup>
+
+async function openSettings(user: User): Promise<void> {
+  await user.click(screen.getByRole('button', { name: '更多操作' }))
+  await user.click(screen.getByRole('button', { name: '准备设置' }))
+}
+
+async function closeSettings(user: User): Promise<void> {
+  await user.click(screen.getByRole('button', { name: '关闭' }))
 }
 
 describe('PreparationView', () => {
@@ -414,7 +425,10 @@ describe('PreparationView', () => {
     expect((await screen.findAllByText('脚本无法判断表情信息，请确认')).length).toBeGreaterThan(0)
     expect(screen.getAllByText('需处理').length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: '生成角色板' })).toBeDisabled()
+
+    await openSettings(user)
     expect(screen.getByRole('button', { name: '保存准备规格' })).toBeDisabled()
+    await closeSettings(user)
 
     await user.click(screen.getByRole('button', { name: '更多操作' }))
     expect(screen.getByRole('button', { name: '生成准备计划' })).toBeDisabled()
@@ -463,9 +477,12 @@ describe('PreparationView', () => {
     await user.click(screen.getByRole('button', { name: '生成准备计划' }))
 
     await waitFor(() => {
+      expect(screen.getByRole('button', { name: '生成角色板' })).toBeEnabled()
+    })
+    await openSettings(user)
+    await waitFor(() => {
       expect(screen.getByText('保持身份')).toBeInTheDocument()
       expect(screen.queryByText('有未保存的修改')).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: '生成角色板' })).toBeEnabled()
     })
     expect(mutationApi.startReadyArtRuns).not.toHaveBeenCalled()
   })
@@ -492,11 +509,14 @@ describe('PreparationView', () => {
     await user.click(screen.getByRole('button', { name: '更多操作' }))
     expect(screen.getByTestId('document-undo')).toBeEnabled()
     expect(screen.getByTestId('document-redo')).toBeDisabled()
+    await user.keyboard('{Escape}')
 
+    await openSettings(user)
     await user.type(screen.getByLabelText('source.notes 提示块'), '补充说明')
+    await closeSettings(user)
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: '完成准备' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: '完成准备' })).not.toBeInTheDocument()
       expect(screen.getByText(/有未保存的准备规格修改/)).toBeInTheDocument()
     })
     await user.click(screen.getByRole('button', { name: '更多操作' }))
@@ -505,6 +525,7 @@ describe('PreparationView', () => {
   })
 
   it('never treats the character reference board as layer-ready artwork', async () => {
+    const user = userEvent.setup()
     documentState = {
       ...documentState,
       characterReferenceBoardAssetId: 'asset_board'
@@ -512,17 +533,20 @@ describe('PreparationView', () => {
     renderPage()
     await waitForPage()
 
+    await openSettings(user)
     expect(screen.getByRole('heading', { name: '角色板' })).toBeInTheDocument()
     expect(screen.getByText('角色板只用来对照修层与绑定，不进入分层器。')).toBeInTheDocument()
     expect(screen.getByText('不进入分层器，分层只读来源立绘')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '完成准备' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '完成准备' })).not.toBeInTheDocument()
   })
 
   it('warns before discarding unsaved editor changes', async () => {
+    const user = userEvent.setup()
     const onDirtyChange = vi.fn()
     renderPage({ onDirtyChange })
     await waitForPage()
 
+    await openSettings(user)
     fireEvent.change(screen.getByLabelText('source.notes 提示块'), { target: { value: '新的补充说明' } })
 
     await waitFor(() => {
@@ -533,12 +557,12 @@ describe('PreparationView', () => {
     expect(event.defaultPrevented).toBe(true)
   })
 
-  it('keeps completion disabled without layer-ready art and enables it after choosing the source artwork', async () => {
+  it('hides completion without layer-ready art and shows it after choosing the source artwork', async () => {
     const user = userEvent.setup()
     renderPage()
     await waitForPage()
 
-    expect(screen.getByRole('button', { name: '完成准备' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '完成准备' })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '更多操作' }))
     await user.click(screen.getByRole('button', { name: '使用原立绘' }))
@@ -572,8 +596,10 @@ describe('PreparationView', () => {
   })
 
   it('offers validated manual upload without any provider configuration', async () => {
+    const user = userEvent.setup()
     renderPage()
     await waitForPage()
+    await openSettings(user)
 
     expect(providers).toEqual([])
     const input = screen.getByLabelText('上传分层用立绘')
@@ -609,19 +635,26 @@ describe('PreparationView', () => {
     expect(mutationApi.startLive2DAudit).not.toHaveBeenCalled()
   })
 
-  it('renders a single workbench canvas, inspector and action bar with one stage info bar', async () => {
+  it('renders a single workbench canvas, inspector and action bar without page-level rows', async () => {
+    const user = userEvent.setup()
     renderPage()
     await waitForPage()
 
     const layouts = screen.getAllByTestId('workbench-layout')
     expect(layouts).toHaveLength(1)
     const layout = layouts[0]!
-    expect(layout.querySelectorAll('main')).toHaveLength(1)
+    const main = layout.querySelector('main')
+    expect(main).not.toBeNull()
+    const page = screen.getByTestId('preparation-page')
+    expect([...page.children].filter((element) => element.tagName === 'SECTION')).toHaveLength(1)
     expect(layout.querySelectorAll('aside')).toHaveLength(1)
     expect(within(layout).getByRole('complementary', { name: '识别与建议' })).toBeInTheDocument()
     expect(within(layout).getByTestId('workbench-actions')).toBeInTheDocument()
-    expect(screen.getAllByTestId('stage-info-bar')).toHaveLength(1)
-    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(within(layout).getByTestId('workbench-actions')).not.toContainElement(
+      screen.getByRole('button', { name: '更多操作' })
+    )
+    expect(screen.queryByTestId('stage-info-bar')).not.toBeInTheDocument()
+    expect(screen.queryByText('准备规格与提示词')).not.toBeInTheDocument()
     expect(screen.getByTestId('preparation-page')).toBeInTheDocument()
     expect(within(layout).getByTestId('source-art-card')).toBeInTheDocument()
     expect(screen.getByTestId('suitability-report')).toBeInTheDocument()
@@ -632,22 +665,30 @@ describe('PreparationView', () => {
     expect(within(layout).getByTestId('workbench-actions')).not.toContainElement(
       screen.getByTestId('live2d-stage-gate-strip')
     )
+    expect(screen.queryByText('图像对比')).not.toBeInTheDocument()
+    expect(screen.queryByText('审计进度')).not.toBeInTheDocument()
+
+    await openSettings(user)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(screen.getByTestId('preparation-editor')).toBeInTheDocument()
     expect(screen.getByTestId('ready-art-candidates')).toBeInTheDocument()
     expect(screen.getByTestId('ready-art-upload')).toBeInTheDocument()
-    expect(screen.queryByText('图像对比')).not.toBeInTheDocument()
-    expect(screen.queryByText('审计进度')).not.toBeInTheDocument()
   })
 
   it('keeps the source identity bar above the canvas and the inspector actionable', async () => {
     const user = userEvent.setup()
-    audits = [makeAudit({ report: reportWith({ 'body.range': 'warning' }) })]
+    audits = [
+      makeAudit({
+        report: reportWith({ 'body.range': 'warning' }, { 'body.range': '无法确认 body.range。' })
+      })
+    ]
     renderPage()
     await waitForPage()
 
     const sourceBar = screen.getByTestId('source-art-card')
     expect(within(sourceBar).getByText('来源立绘')).toBeInTheDocument()
-    expect(within(sourceBar).getByText('第 1 版')).toBeInTheDocument()
+    expect(await within(sourceBar).findByText('第 1 版')).toBeInTheDocument()
+    expect(within(sourceBar).getByText(/^确认 /)).toBeInTheDocument()
     expect(await within(sourceBar).findByText(/依据提示词 第 3 版/)).toBeInTheDocument()
     expect(within(sourceBar).getByText(/2048 × 2048/)).toBeInTheDocument()
     expect(within(sourceBar).getByText('检测只读原图，不改变来源立绘')).toBeInTheDocument()
@@ -660,21 +701,25 @@ describe('PreparationView', () => {
     expect(within(report).getByText('本机检测')).toBeInTheDocument()
     expect(within(report).getByText('检出画面元素')).toBeInTheDocument()
     expect(within(report).getByText('所需立绘的建议')).toBeInTheDocument()
+    for (const category of ['主体', '头发', '双手', '背景', '文字']) {
+      expect(within(report).getByText(category)).toBeInTheDocument()
+    }
+    expect(within(report).queryByText('subject.count')).not.toBeInTheDocument()
+    expect(within(report).getByText('无法确认 身体范围。')).toBeInTheDocument()
+    expect(within(report).queryByText(/body\.range/)).not.toBeInTheDocument()
     expect(within(report).getByText('做法')).toBeInTheDocument()
     expect(within(report).getByText('建议只影响分层与绑定，不改动来源立绘。')).toBeInTheDocument()
     expect(within(report).getByRole('button', { name: '查看完整报告' })).toBeInTheDocument()
   })
 
-  it('stages source, canvas, prompt and audit metadata in the info bar', async () => {
+  it('shows the audit count in the detection card header without a page header row', async () => {
     renderPage()
     await waitForPage()
 
-    const bar = screen.getByTestId('stage-info-bar')
-    expect(within(bar).getByText('来源立绘')).toBeInTheDocument()
-    expect(within(bar).getByText('第 1 版')).toBeInTheDocument()
-    expect(within(bar).getByText('2048 × 2048')).toBeInTheDocument()
-    expect(await within(bar).findByText('第 3 版')).toBeInTheDocument()
-    expect(await within(bar).findByText('审计报告就绪')).toBeInTheDocument()
+    const card = screen.getByTestId('detection-card')
+    expect(within(card).getByText('第 1 次')).toBeInTheDocument()
+    expect(screen.queryByTestId('stage-info-bar')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '立绘准备' })).not.toBeInTheDocument()
   })
 
   it('toggles detection boxes without replacing the original image', async () => {
@@ -759,9 +804,7 @@ describe('PreparationView', () => {
     expect(screen.getByTestId('live2d-stage-gate-body.range')).toHaveAttribute('data-status', 'warning')
     expect(screen.getByTestId('live2d-stage-gate-canvas.bounds')).toHaveAttribute('data-status', 'pass')
     expect(screen.getByTestId('live2d-stage-gate-identity.anchors')).toHaveAttribute('data-status', 'pass')
-    expect(screen.getByTestId('live2d-stage-gate-background.separability')).toHaveTextContent(
-      '检查 background.separability'
-    )
+    expect(screen.getByTestId('live2d-stage-gate-background.separability')).toHaveTextContent('检查 背景纯色')
   })
 
   it('keeps advanced actions in a keyboard reachable overflow menu', async () => {
@@ -770,9 +813,14 @@ describe('PreparationView', () => {
     await waitForPage()
 
     const actions = screen.getByTestId('workbench-actions')
-    expect(within(actions).getByRole('button', { name: '重新检测' })).toBeInTheDocument()
-    expect(within(actions).getByRole('button', { name: '生成角色板' })).toBeInTheDocument()
+    expect(
+      within(actions)
+        .getAllByRole('button')
+        .map((button) => button.textContent)
+    ).toEqual(['重新检测', '生成角色板'])
     expect(within(actions).queryByRole('button', { name: '撤销' })).not.toBeInTheDocument()
+    expect(within(actions).queryByRole('button', { name: '完成准备' })).not.toBeInTheDocument()
+    expect(within(actions).queryByRole('button', { name: '更多操作' })).not.toBeInTheDocument()
 
     const trigger = screen.getByRole('button', { name: '更多操作' })
     trigger.focus()
@@ -784,7 +832,7 @@ describe('PreparationView', () => {
     expect(screen.getByTestId('document-redo')).toBeInTheDocument()
 
     await user.tab()
-    expect(screen.getByRole('button', { name: '视觉审计' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: '准备设置' })).toHaveFocus()
   })
 
   it('re-runs detection through the primary action', async () => {
@@ -865,6 +913,6 @@ describe('PreparationView', () => {
     await waitForPage()
 
     expect(await screen.findByTestId('context-banner')).toHaveTextContent('分层用立绘不在本次审计范围')
-    expect(screen.getByRole('button', { name: '完成准备' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '完成准备' })).not.toBeInTheDocument()
   })
 })

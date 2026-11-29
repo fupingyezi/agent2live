@@ -1,10 +1,11 @@
 import React from 'react'
 import { Button, InlineNotice, StatusPill, TextField, type StatusTone } from '@agent2live/design-system'
-import type {
-  DecisionLive2DAuditInput,
-  SuitabilityCheck,
-  SuitabilityCheckId,
-  SuitabilityCheckStatus
+import {
+  SUITABILITY_CHECK_IDS,
+  type DecisionLive2DAuditInput,
+  type SuitabilityCheck,
+  type SuitabilityCheckId,
+  type SuitabilityCheckStatus
 } from '@agent2live/contracts'
 import type { Live2DAuditDto } from '../../../api/types'
 import {
@@ -106,7 +107,14 @@ const AUDIT_STATUS_LABELS: Record<Live2DAuditDto['status'], string> = {
 
 const SUGGESTION_LIMIT = 3
 
-const RECOGNITION_ROW_LIMIT = 5
+/** 识别清单用画面类别组织；原始检查 id 只保留在标题提示和完整报告里。 */
+const RECOGNITION_CATEGORIES: Array<{ label: string; checkId: SuitabilityCheckId }> = [
+  { label: '主体', checkId: 'subject.count' },
+  { label: '头发', checkId: 'identity.anchors' },
+  { label: '双手', checkId: 'pose.occlusion' },
+  { label: '背景', checkId: 'background.separability' },
+  { label: '文字', checkId: 'text.presence' }
+]
 
 function decisionFor(check: SuitabilityCheck): {
   decision: DecisionLive2DAuditInput['decision']
@@ -123,6 +131,14 @@ function decidedLabel(check: SuitabilityCheck): string | null {
   if (check.status === 'warning') return '已确认警告'
   if (check.status === 'blocker' || check.status === 'needs_user') return '已接受风险'
   return null
+}
+
+/** 审计消息可能包含稳定检查 id；默认投影换成人类标签，原始 id 只留在完整报告里。 */
+function displayMessage(check: SuitabilityCheck): string {
+  return SUITABILITY_CHECK_IDS.reduce(
+    (text, id) => text.replaceAll(id, preparationCheckLabel(id)),
+    check.message
+  )
 }
 
 function durationLabel(audit: Live2DAuditDto): string {
@@ -272,21 +288,23 @@ export const SuitabilityReport: React.FC<SuitabilityReportProps> = ({
           <div className={styles.reportSection}>
             <header className={styles.reportSectionHeader}>
               <h3 className={styles.subTitle}>检出画面元素</h3>
-              <span className={styles.meta}>{checks.length} 项</span>
+              <span className={styles.meta}>{RECOGNITION_CATEGORIES.length} 项</span>
             </header>
             <ul className={styles.recognitionList}>
-              {checks.slice(0, RECOGNITION_ROW_LIMIT).map((check) => {
-                const label = preparationCheckLabel(check.id)
+              {RECOGNITION_CATEGORIES.map(({ label, checkId }) => {
+                const check = checks.find((candidate) => candidate.id === checkId)
+                if (!check) return null
                 return (
                   <li
                     key={check.id}
                     className={styles.recognitionRow}
                     data-status={check.status}
                     data-testid="recognition-row"
-                    aria-label={`${label}：${STATUS_LABELS[check.status]}，${check.message}`}
+                    title={check.id}
+                    aria-label={`${label}：${STATUS_LABELS[check.status]}，${displayMessage(check)}`}
                   >
                     <span className={styles.recognitionLabel}>{label}</span>
-                    <span className={styles.recognitionValue}>{check.message}</span>
+                    <span className={styles.recognitionValue}>{displayMessage(check)}</span>
                     <span className={styles.recognitionDot} data-status={check.status} aria-hidden="true" />
                   </li>
                 )
@@ -336,7 +354,7 @@ export const SuitabilityReport: React.FC<SuitabilityReportProps> = ({
                         </span>
                       </div>
                       <p className={styles.checkMessage} data-testid="suggestion-message">
-                        {check.message}
+                        {displayMessage(check)}
                       </p>
                       <p className={styles.guidance}>
                         <span className={styles.guidanceKey}>做法</span>

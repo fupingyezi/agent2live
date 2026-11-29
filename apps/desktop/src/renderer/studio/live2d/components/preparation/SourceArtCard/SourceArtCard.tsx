@@ -11,6 +11,7 @@ export interface SourceArtCardProps {
   loading?: boolean
   error?: string | null
   onViewOriginal?: () => void
+  trailing?: React.ReactNode
 }
 
 function positiveNumber(value: unknown): number | null {
@@ -29,7 +30,8 @@ export const SourceArtCard: React.FC<SourceArtCardProps> = ({
   promptVersionNumber,
   loading = false,
   error = null,
-  onViewOriginal
+  onViewOriginal,
+  trailing
 }) => {
   const { url, isLoading } = useAssetUrl(artVersion?.artworkAssetId ?? null)
   const canvasSize = artVersion ? canvasSizeOf(artVersion) : null
@@ -53,19 +55,24 @@ export const SourceArtCard: React.FC<SourceArtCardProps> = ({
         </h2>
         {artVersion ? (
           <p className={styles.identityMeta}>
-            确认 {formatDateTime(artVersion.createdAt)} · 依据提示词 {promptLabel} ·{' '}
-            {canvasSize ?? '尺寸未知'}
+            <span className={styles.identityTime}>确认 {formatDateTime(artVersion.createdAt)} · </span>
+            <span>依据提示词 {promptLabel}</span>
+            <span aria-hidden="true"> · </span>
+            <span>{canvasSize ?? '尺寸未知'}</span>
           </p>
         ) : (
           <p className={styles.identityMeta}>还没有可用于检测的来源立绘。</p>
         )}
       </div>
       <p className={styles.identityHint}>检测只读原图，不改变来源立绘</p>
-      {onViewOriginal && artVersion ? (
+      {(onViewOriginal && artVersion) || trailing ? (
         <div className={styles.identityActions}>
-          <Button variant="quiet" size="sm" onClick={onViewOriginal}>
-            查看原图
-          </Button>
+          {onViewOriginal && artVersion ? (
+            <Button variant="quiet" size="sm" onClick={onViewOriginal}>
+              查看原图
+            </Button>
+          ) : null}
+          {trailing}
         </div>
       ) : null}
       {loading ? (

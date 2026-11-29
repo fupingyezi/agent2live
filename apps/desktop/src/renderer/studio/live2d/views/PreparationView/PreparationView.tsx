@@ -5,6 +5,8 @@ import {
   ActionBar,
   Button,
   ChipGroup,
+  Drawer,
+  IconButton,
   ImageFrame,
   InlineNotice,
   Popover,
@@ -59,7 +61,6 @@ import {
   ReadyArtCandidates,
   ReadyArtUpload,
   SourceArtCard,
-  StageInfoBar,
   SuitabilityReport,
   VisionConsentDialog,
   stageGatePresentation,
@@ -120,15 +121,6 @@ function failureText(error: unknown): string {
   return '操作失败'
 }
 
-function canvasSizeOf(artVersion: ArtVersionDto | null): string | null {
-  if (!artVersion) return null
-  const width = artVersion.validation.width
-  const height = artVersion.validation.height
-  if (typeof width !== 'number' || !Number.isFinite(width) || width <= 0) return null
-  if (typeof height !== 'number' || !Number.isFinite(height) || height <= 0) return null
-  return `${width} × ${height}`
-}
-
 function firstChatModel(
   providers: ProviderConnectionDto[]
 ): { connectionId: string; modelId: string } | null {
@@ -177,6 +169,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
   const [readyArtCount, setReadyArtCount] = React.useState('2')
   const [previewMode, setPreviewMode] = React.useState<PreparationPreviewMode>('detection')
   const [menuOpen, setMenuOpen] = React.useState(false)
+  const [settingsOpen, setSettingsOpen] = React.useState(false)
   const uploadSectionRef = React.useRef<HTMLDivElement>(null)
   const emptyUploadRef = React.useRef<HTMLInputElement>(null)
 
@@ -327,7 +320,6 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
   if (!document) {
     return (
       <div className={styles.page} data-testid="preparation-page">
-        <StageInfoBar title="立绘准备" metadata={[{ label: '准备文档', value: '不可用' }]} />
         <InlineNotice tone="warning">准备文档不可用，请刷新或切回其他版本。</InlineNotice>
       </div>
     )
@@ -342,11 +334,9 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
   const chatModel = firstChatModel(providersQuery.data ?? [])
   const planHash = view.planHash
   const dirty = editorDirty
-  const completeEnabled =
-    canCompletePreparation(document.state, audit) &&
-    preparationSubjectMatchesAudit(document.state, audit) &&
-    !dirty &&
-    busy === null
+  const completionAvailable =
+    canCompletePreparation(document.state, audit) && preparationSubjectMatchesAudit(document.state, audit)
+  const completeEnabled = completionAvailable && !dirty && busy === null
   const layerReadyMismatch =
     view.layerReadyArtAssetId !== null &&
     !view.useSourceDirectly &&
@@ -378,6 +368,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
   )
   const blockerState = unresolvedBlockers.length > 0
   const blockerLabel = blockerState ? preparationCheckLabel(unresolvedBlockers[0]!.id) : null
+  const readyAudit = audit?.status === 'preview_ready'
   const actionStatus =
     busy !== null ? (
       '正在处理…'
@@ -388,10 +379,16 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
         <span>
           {blockerState
             ? `${unresolvedBlockers.length} 项阻塞 · ${blockerLabel ?? ''}`
-            : `检测完成 · ${suggestions.length} 条建议`}
+            : readyAudit
+              ? `检测完成 · ${suggestions.length} 条建议`
+              : auditStatusText}
         </span>
         <span className={styles.actionHint}>
-          {blockerState ? '生成角色板会带着这个风险' : '建议只影响分层与绑定，不改动来源立绘'}
+          {blockerState
+            ? '生成角色板会带着这个风险'
+            : readyAudit
+              ? '建议只影响分层与绑定，不改动来源立绘'
+              : '检测只读原图，不改变来源立绘'}
         </span>
       </span>
     )
@@ -598,9 +595,17 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
   const linkedEditRun = (runId: string): Live2DEditRunDto | null =>
     allEditRuns.find((candidate) => candidate.agentRunId === runId) ?? null
 
-  const openUploadPicker = (): void => {
+  const openSettings = (): void => {
     setMenuOpen(false)
-    uploadSectionRef.current?.querySelector<HTMLInputElement>('input[type="file"]')?.click()
+    setSettingsOpen(true)
+  }
+
+  const openSettingsForUpload = (): void => {
+    setMenuOpen(false)
+    setSettingsOpen(true)
+    window.setTimeout(() => {
+      uploadSectionRef.current?.querySelector<HTMLInputElement>('input[type="file"]')?.click()
+    }, 0)
   }
 
   const selectEmptyUpload = (files: FileList | null): void => {
@@ -667,6 +672,100 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
     )
   }
 
+  const overflowMenu = (
+    <Popover
+      open={menuOpen}
+      onOpenChange={setMenuOpen}
+      label="更多操作"
+      placement="bottom-end"
+      trigger={
+        <IconButton label="更多操作" variant="quiet">
+          …
+        </IconButton>
+      }
+    >
+      <div className={styles.menu} role="group" aria-label="更多准备操作">
+        <Button variant="quiet" size="sm" onClick={openSettings}>
+          准备设置
+        </Button>
+        {blockerState ? (
+          <Button
+            variant="quiet"
+            size="sm"
+            disabled={busy !== null || !subjectAssetId}
+            onClick={() => {
+              setMenuOpen(false)
+              startScriptAudit()
+            }}
+          >
+            重新检测
+          </Button>
+        ) : null}
+        <Button
+          variant="quiet"
+          size="sm"
+          disabled={busy !== null || !subjectAssetId}
+          onClick={() => {
+            setMenuOpen(false)
+            setVisionError(null)
+            setVisionOpen(true)
+          }}
+        >
+          视觉审计
+        </Button>
+        <Button
+          variant="quiet"
+          size="sm"
+          disabled={!decisionsComplete || dirty || busy !== null}
+          onClick={() => {
+            setMenuOpen(false)
+            generatePlan()
+          }}
+        >
+          生成准备计划
+        </Button>
+        <Button
+          variant="quiet"
+          size="sm"
+          disabled={busy !== null || view.useSourceDirectly}
+          onClick={() => {
+            setMenuOpen(false)
+            chooseSourceDirectly()
+          }}
+        >
+          使用原立绘
+        </Button>
+        <Button variant="quiet" size="sm" disabled={busy !== null} onClick={openSettingsForUpload}>
+          上传分层用立绘
+        </Button>
+        <Button
+          variant="quiet"
+          size="sm"
+          data-testid="document-undo"
+          disabled={!canUndo}
+          onClick={() => {
+            setMenuOpen(false)
+            undo()
+          }}
+        >
+          撤销
+        </Button>
+        <Button
+          variant="quiet"
+          size="sm"
+          data-testid="document-redo"
+          disabled={!canRedo}
+          onClick={() => {
+            setMenuOpen(false)
+            redo()
+          }}
+        >
+          重做
+        </Button>
+      </div>
+    </Popover>
+  )
+
   return (
     <>
       <WorkbenchLayout
@@ -677,6 +776,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
             loading={artVersionsQuery.isPending && artProjectId.length > 0}
             error={artVersionsQuery.isError ? '来源立绘读取失败。' : null}
             onViewOriginal={() => setPreviewMode('original')}
+            trailing={overflowMenu}
           />
         }
         inspectorLabel="识别与建议"
@@ -688,25 +788,24 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
         }
         actionBar={
           <ActionBar busy={busy !== null} status={actionStatus}>
-            <Button
-              variant="secondary"
-              disabled={busy !== null || !subjectAssetId}
-              onClick={startScriptAudit}
-            >
-              重新检测
-            </Button>
             {blockerState ? (
               <Button variant="secondary" disabled={!candidateEnabled} onClick={generateReadyArt}>
                 仍然生成角色板
               </Button>
             ) : (
-              <Button variant="primary" disabled={!candidateEnabled} onClick={generateReadyArt}>
-                生成角色板
-              </Button>
+              <>
+                <Button
+                  variant="secondary"
+                  disabled={busy !== null || !subjectAssetId}
+                  onClick={startScriptAudit}
+                >
+                  重新检测
+                </Button>
+                <Button variant="primary" disabled={!candidateEnabled} onClick={generateReadyArt}>
+                  生成角色板
+                </Button>
+              </>
             )}
-            <Button variant="secondary" disabled={!completeEnabled} onClick={complete}>
-              完成准备
-            </Button>
             {blockerState ? (
               <Button
                 variant="primary"
@@ -718,117 +817,23 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
                 按建议重新生成立绘
               </Button>
             ) : null}
-            <Popover
-              open={menuOpen}
-              onOpenChange={setMenuOpen}
-              label="更多操作"
-              placement="bottom-end"
-              className={styles['overflowMenu']!}
-              trigger={<Button variant="quiet">更多操作</Button>}
-            >
-              <div className={styles.menu} role="group" aria-label="更多准备操作">
-                <Button
-                  variant="quiet"
-                  size="sm"
-                  disabled={busy !== null || !subjectAssetId}
-                  onClick={() => {
-                    setMenuOpen(false)
-                    setVisionError(null)
-                    setVisionOpen(true)
-                  }}
-                >
-                  视觉审计
-                </Button>
-                <Button
-                  variant="quiet"
-                  size="sm"
-                  disabled={!decisionsComplete || dirty || busy !== null}
-                  onClick={() => {
-                    setMenuOpen(false)
-                    generatePlan()
-                  }}
-                >
-                  生成准备计划
-                </Button>
-                <Button
-                  variant="quiet"
-                  size="sm"
-                  disabled={busy !== null || view.useSourceDirectly}
-                  onClick={() => {
-                    setMenuOpen(false)
-                    chooseSourceDirectly()
-                  }}
-                >
-                  使用原立绘
-                </Button>
-                <Button variant="quiet" size="sm" disabled={busy !== null} onClick={openUploadPicker}>
-                  上传分层用立绘
-                </Button>
-                <Button
-                  variant="quiet"
-                  size="sm"
-                  data-testid="document-undo"
-                  disabled={!canUndo}
-                  onClick={() => {
-                    setMenuOpen(false)
-                    undo()
-                  }}
-                >
-                  撤销
-                </Button>
-                <Button
-                  variant="quiet"
-                  size="sm"
-                  data-testid="document-redo"
-                  disabled={!canRedo}
-                  onClick={() => {
-                    setMenuOpen(false)
-                    redo()
-                  }}
-                >
-                  重做
-                </Button>
-              </div>
-            </Popover>
+            {completeEnabled ? (
+              <Button variant="secondary" onClick={complete}>
+                完成准备
+              </Button>
+            ) : null}
           </ActionBar>
         }
       >
         <div className={styles.page} data-testid="preparation-page">
-          <StageInfoBar
-            title="立绘准备"
-            metadata={[
-              { label: '来源立绘', value: sourceVersionLabel },
-              { label: '画布尺寸', value: canvasSizeOf(sourceArt) ?? '未知' },
-              { label: '提示词版本', value: promptVersionLabel },
-              { label: '当前审计', value: auditStatusText }
-            ]}
-            actions={view.ready ? <StatusPill label="准备已完成" tone="success" /> : null}
-          />
-          {pageError ? (
-            <p className={styles.error} role="alert">
-              {pageError}
-            </p>
-          ) : null}
-          {dirty ? (
-            <InlineNotice tone="warning">
-              有未保存的准备规格修改；保存后才能完成准备或使用撤销/重做。
-            </InlineNotice>
-          ) : null}
-          {layerReadyMismatch ? (
-            <ContextBanner
-              tone="warning"
-              title="分层用立绘不在本次审计范围"
-              description="请重新检测当前分层用立绘，或改用审计过的主体图，再完成准备。"
-            />
-          ) : null}
-
           <section className={styles.viewportCard} aria-label="检测视图" data-testid="detection-card">
             <header className={styles.viewportHeader}>
-              <div className={styles.viewportHeading}>
+              <div className={styles.viewportTitleRow}>
                 <h2 className={styles.sectionTitle}>检测视图</h2>
-                <p className={styles.muted}>
+                <span className={styles.muted}>
                   {audit ? `第 ${auditsQuery.data?.length ?? 0} 次` : '尚未检测'}
-                </p>
+                </span>
+                {view.ready ? <StatusPill label="准备已完成" tone="success" /> : null}
               </div>
               <ChipGroup
                 ariaLabel="预览模式"
@@ -841,6 +846,23 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
                 disabled={busy !== null}
               />
             </header>
+            {pageError ? (
+              <p className={styles.error} role="alert">
+                {pageError}
+              </p>
+            ) : null}
+            {dirty ? (
+              <InlineNotice tone="warning">
+                有未保存的准备规格修改；保存后才能完成准备或使用撤销/重做。
+              </InlineNotice>
+            ) : null}
+            {layerReadyMismatch ? (
+              <ContextBanner
+                tone="warning"
+                title="分层用立绘不在本次审计范围"
+                description="请重新检测当前分层用立绘，或改用审计过的主体图，再完成准备。"
+              />
+            ) : null}
             <DetectionPreview
               assetId={subjectAssetId}
               overlays={overlays}
@@ -851,7 +873,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
             <ul className={styles.gateFacts} aria-label={gateSummary} data-testid="live2d-stage-gate-strip">
               {gateItems.map((item) => {
                 const presentation = stageGatePresentation(item.status)
-                const value = item.detail ?? presentation.label
+                const value = (item.detail ?? presentation.label).replaceAll(item.id, item.label)
                 return (
                   <li
                     key={item.id}
@@ -873,133 +895,135 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
               })}
             </ul>
           </section>
-
-          <div className={styles.secondary}>
-            <section className={styles.secondarySection} aria-label="准备规格与提示词">
-              <h2 className={styles.secondaryTitle}>准备规格与提示词</h2>
-              <PreparationEditor
-                savedState={document.state}
-                savedContentHash={document.contentHash}
-                busy={busy !== null}
-                error={null}
-                onDirtyChange={setEditorDirty}
-                onSave={saveDraft}
-              />
-            </section>
-
-            <section className={styles.secondarySection} aria-label="角色板">
-              <h2 className={styles.secondaryTitle}>角色板</h2>
-              <p className={styles.muted}>角色板只用来对照修层与绑定，不进入分层器。</p>
-              {view.characterReferenceBoardAssetId ? (
-                <AssetPreview
-                  assetId={view.characterReferenceBoardAssetId}
-                  label="角色板"
-                  fallback="角色板预览不可用"
-                />
-              ) : (
-                <p className={styles.muted}>尚未设置角色板。</p>
-              )}
-              <dl className={styles.boardFacts}>
-                <div>
-                  <dt>生成</dt>
-                  <dd>{view.characterReferenceBoardAssetId ? '已生成' : '尚未生成'}</dd>
-                </div>
-                <div>
-                  <dt>依据</dt>
-                  <dd>
-                    {sourceVersionLabel} · {promptVersionLabel}
-                  </dd>
-                </div>
-                <div>
-                  <dt>组成</dt>
-                  <dd>{view.characterReferenceBoardAssetId ? '主视图 1 张' : '无'}</dd>
-                </div>
-                <div>
-                  <dt>用途</dt>
-                  <dd>对照修层、绑定参考</dd>
-                </div>
-                <div>
-                  <dt>输入</dt>
-                  <dd>不进入分层器，分层只读来源立绘</dd>
-                </div>
-                <div>
-                  <dt>检测摘要</dt>
-                  <dd>
-                    {audit?.report
-                      ? `${audit.report.checks.length} 项检查 · ${suggestions.length} 条建议`
-                      : '尚未检测'}
-                  </dd>
-                </div>
-                <div>
-                  <dt>检测记录</dt>
-                  <dd>{auditStatusText}</dd>
-                </div>
-                <div>
-                  <dt>待处理</dt>
-                  <dd>{suggestions[0]?.message ?? '无'}</dd>
-                </div>
-              </dl>
-              <div className={styles.subSection}>
-                <h3 className={styles.secondaryTitle}>接下来</h3>
-                <ul className={styles.boardNext}>
-                  <li>带着来源立绘进入分层，自动分解初始图层。</li>
-                  <li>绑定页把角色板放在副屏对照五官与配色。</li>
-                </ul>
-              </div>
-            </section>
-
-            <section className={styles.secondarySection} aria-label="生成与候选">
-              <h2 className={styles.secondaryTitle}>生成与候选</h2>
-              <ChipGroup
-                ariaLabel="候选数量"
-                options={[
-                  { id: '2', label: '2 张' },
-                  { id: '3', label: '3 张' },
-                  { id: '4', label: '4 张' }
-                ]}
-                value={readyArtCount}
-                onValueChange={setReadyArtCount}
-                disabled={busy !== null}
-              />
-              {!chatModel ? (
-                <InlineNotice tone="warning">
-                  需要启用的对话模型才能生成候选；手动上传不需要 Provider。
-                </InlineNotice>
-              ) : null}
-              {!planHash ? <p className={styles.muted}>先生成准备计划，才能按计划生成候选。</p> : null}
-              <div ref={uploadSectionRef}>
-                <ReadyArtUpload
-                  busy={busy === 'upload'}
-                  error={view.target === null ? '先保存准备目标，再上传分层用立绘。' : null}
-                  auditPending={audit?.status === 'queued' || audit?.status === 'running'}
-                  disabled={busy !== null || view.target === null}
-                  onUpload={upload}
-                />
-              </div>
-              <ReadyArtCandidates
-                editRuns={allEditRuns}
-                busy={busy === 'accept' || busy === 'reject'}
-                error={null}
-                onAccept={accept}
-                onReject={reject}
-              />
-              {runs.map((entry) => {
-                const editRun = linkedEditRun(entry.id)
-                return (
-                  <AgentRunPanel
-                    key={entry.id}
-                    runId={entry.id}
-                    title={entry.label}
-                    editRun={editRun ? { id: editRun.id, status: editRun.status } : null}
-                    onAcceptEditRun={accept}
-                    onRejectEditRun={reject}
-                  />
-                )
-              })}
-            </section>
-          </div>
         </div>
       </WorkbenchLayout>
+
+      <Drawer open={settingsOpen} onOpenChange={setSettingsOpen} title="准备设置" side="right">
+        <div className={styles.settings}>
+          <section className={styles.secondarySection} aria-label="准备规格与提示词">
+            <h2 className={styles.secondaryTitle}>准备规格与提示词</h2>
+            <PreparationEditor
+              savedState={document.state}
+              savedContentHash={document.contentHash}
+              busy={busy !== null}
+              error={null}
+              onDirtyChange={setEditorDirty}
+              onSave={saveDraft}
+            />
+          </section>
+
+          <section className={styles.secondarySection} aria-label="角色板">
+            <h2 className={styles.secondaryTitle}>角色板</h2>
+            <p className={styles.muted}>角色板只用来对照修层与绑定，不进入分层器。</p>
+            {view.characterReferenceBoardAssetId ? (
+              <AssetPreview
+                assetId={view.characterReferenceBoardAssetId}
+                label="角色板"
+                fallback="角色板预览不可用"
+              />
+            ) : (
+              <p className={styles.muted}>尚未设置角色板。</p>
+            )}
+            <dl className={styles.boardFacts}>
+              <div>
+                <dt>生成</dt>
+                <dd>{view.characterReferenceBoardAssetId ? '已生成' : '尚未生成'}</dd>
+              </div>
+              <div>
+                <dt>依据</dt>
+                <dd>
+                  {sourceVersionLabel} · {promptVersionLabel}
+                </dd>
+              </div>
+              <div>
+                <dt>组成</dt>
+                <dd>{view.characterReferenceBoardAssetId ? '主视图 1 张' : '无'}</dd>
+              </div>
+              <div>
+                <dt>用途</dt>
+                <dd>对照修层、绑定参考</dd>
+              </div>
+              <div>
+                <dt>输入</dt>
+                <dd>不进入分层器，分层只读来源立绘</dd>
+              </div>
+              <div>
+                <dt>检测摘要</dt>
+                <dd>
+                  {audit?.report
+                    ? `${audit.report.checks.length} 项检查 · ${suggestions.length} 条建议`
+                    : '尚未检测'}
+                </dd>
+              </div>
+              <div>
+                <dt>检测记录</dt>
+                <dd>{auditStatusText}</dd>
+              </div>
+              <div>
+                <dt>待处理</dt>
+                <dd>{suggestions[0]?.message ?? '无'}</dd>
+              </div>
+            </dl>
+            <div className={styles.subSection}>
+              <h3 className={styles.secondaryTitle}>接下来</h3>
+              <ul className={styles.boardNext}>
+                <li>带着来源立绘进入分层，自动分解初始图层。</li>
+                <li>绑定页把角色板放在副屏对照五官与配色。</li>
+              </ul>
+            </div>
+          </section>
+
+          <section className={styles.secondarySection} aria-label="生成与候选">
+            <h2 className={styles.secondaryTitle}>生成与候选</h2>
+            <ChipGroup
+              ariaLabel="候选数量"
+              options={[
+                { id: '2', label: '2 张' },
+                { id: '3', label: '3 张' },
+                { id: '4', label: '4 张' }
+              ]}
+              value={readyArtCount}
+              onValueChange={setReadyArtCount}
+              disabled={busy !== null}
+            />
+            {!chatModel ? (
+              <InlineNotice tone="warning">
+                需要启用的对话模型才能生成候选；手动上传不需要 Provider。
+              </InlineNotice>
+            ) : null}
+            {!planHash ? <p className={styles.muted}>先生成准备计划，才能按计划生成候选。</p> : null}
+            <div ref={uploadSectionRef}>
+              <ReadyArtUpload
+                busy={busy === 'upload'}
+                error={view.target === null ? '先保存准备目标，再上传分层用立绘。' : null}
+                auditPending={audit?.status === 'queued' || audit?.status === 'running'}
+                disabled={busy !== null || view.target === null}
+                onUpload={upload}
+              />
+            </div>
+            <ReadyArtCandidates
+              editRuns={allEditRuns}
+              busy={busy === 'accept' || busy === 'reject'}
+              error={null}
+              onAccept={accept}
+              onReject={reject}
+            />
+            {runs.map((entry) => {
+              const editRun = linkedEditRun(entry.id)
+              return (
+                <AgentRunPanel
+                  key={entry.id}
+                  runId={entry.id}
+                  title={entry.label}
+                  editRun={editRun ? { id: editRun.id, status: editRun.status } : null}
+                  onAcceptEditRun={accept}
+                  onRejectEditRun={reject}
+                />
+              )
+            })}
+          </section>
+        </div>
+      </Drawer>
 
       <VisionConsentDialog
         open={visionOpen}

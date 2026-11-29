@@ -365,15 +365,19 @@
 }
 
 .identityHint {
-  flex: 1 1 200px;
-  margin: 0;
+  flex: 0 0 auto;
+  margin: 0 0 0 auto;
   color: var(--a2l-color-text-secondary);
   font-size: var(--a2l-text-caption-size);
   line-height: var(--a2l-text-caption-line);
 }
 
 .identityActions {
+  display: flex;
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--a2l-space-2);
 }
 
 .identityNotice {
