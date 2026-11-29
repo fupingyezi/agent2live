@@ -135,7 +135,7 @@ export function createAgentRuntime(input: {
   const externalToolHandles: ToolHandle[] = []
   const listToolHandles = (): readonly ToolHandle[] => [...hostToolHandles, ...externalToolHandles]
   const toolGateway: AgentToolGateway = { list: listToolHandles }
-  // 扫描发生在启动同步之后，但仍按当前列表即时解析，避免注册后沿用旧的副作用快照。
+  // 中断扫描可能先于后台来源同步完成；每次按当前列表解析，注册后的调用即可按外部副作用分类。
   const sideEffectOf = (toolId: string): ToolSideEffect | null => toolSideEffects(listToolHandles())(toolId)
   // 外部错误可能携带连接参数；日志只保留稳定错误码，不写出原始 message。
   const failureCode = (error: unknown): string => {

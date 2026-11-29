@@ -171,7 +171,11 @@ export function createToolRegistry(): ToolRegistry {
           output = await tool.execute(call.parsedInput, toolContext)
         } catch (error) {
           if (timedOut) return timeoutOutcome()
-          if (error instanceof AgentRuntimeError) return { ok: false, code: error.code }
+          if (error instanceof AgentRuntimeError) {
+            // 工具自身（如外部来源）报超时时，副作用可能已经发生；与 registry 计时器超时同等处理。
+            if (error.code === 'TOOL_TIMEOUT' && uncertain) return timeoutOutcome()
+            return { ok: false, code: error.code }
+          }
           return { ok: false, code: 'TOOL_EXECUTION_BLOCKED' }
         }
         if (timedOut) return timeoutOutcome()

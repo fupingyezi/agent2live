@@ -1529,6 +1529,49 @@ describe('loop outcome mapping', () => {
     expect(settled.status).toBe('unknown_outcome')
     expect(settled.errorCode).toBe('TOOL_TIMEOUT')
   })
+
+  it('maps a tool-reported timeout on an external effect to unknown_outcome', async () => {
+    const timingOut = defineTool(
+      {
+        id: 'test.tool_timeout',
+        version: '1.0.0',
+        description: 'tool reports its own timeout',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'external',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async () => {
+        throw new AgentRuntimeError('TOOL_TIMEOUT')
+      }
+    )
+    const workflow: AgentDefinition = {
+      ...definition,
+      id: 'test.timeout_workflow',
+      executionMode: 'tool_workflow',
+      allowedTools: ['test.tool_timeout'],
+      outputSchema: z.unknown(),
+      toolWorkflow: [{ toolId: 'test.tool_timeout', input: {} }],
+      limits: { maxSteps: 1, maxWallTimeMs: 30_000, maxToolCalls: 1 }
+    }
+    const { harness } = harnessWith({
+      definitions: [workflow],
+      toolGateway: { list: () => [timingOut] }
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.timeout_workflow',
+      provider: null,
+      idempotencyKey: 'k-tool-reported-timeout'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+
+    expect(settled.status).toBe('unknown_outcome')
+    expect(settled.errorCode).toBe('TOOL_TIMEOUT')
+  })
 })
 
 describe('run streaming and resume verification', () => {

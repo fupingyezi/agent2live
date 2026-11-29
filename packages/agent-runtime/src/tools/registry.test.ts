@@ -356,6 +356,71 @@ describe('ToolRegistry', () => {
     expect(outcome).toMatchObject({ ok: false, code: 'AGENT_ASK_TIMED_OUT' })
   })
 
+  it('treats TOOL_TIMEOUT from external or workspace-write tool bodies as an unknown outcome', async () => {
+    for (const sideEffect of ['external', 'workspace-write'] as const) {
+      const timingOut = defineTool(
+        {
+          id: `test.timeout_${sideEffect}`,
+          version: '1.0.0',
+          description: 'tool body reports its own timeout',
+          inputSchema: z.object({}),
+          outputSchema: z.object({}),
+          sideEffect,
+          approval: 'never',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          throw new AgentRuntimeError('TOOL_TIMEOUT')
+        }
+      )
+      const registry = registryWith(timingOut)
+      const outcome = await run(registry, {
+        toolId: `test.timeout_${sideEffect}`,
+        version: '1.0.0',
+        argumentsJson: '{}',
+        allowedTools: [`test.timeout_${sideEffect}`]
+      })
+      expect(outcome, sideEffect).toMatchObject({
+        ok: false,
+        code: 'TOOL_TIMEOUT',
+        unknownOutcome: true
+      })
+    }
+  })
+
+  it('keeps plain TOOL_TIMEOUT for read-only tool bodies', async () => {
+    const timingOut = defineTool(
+      {
+        id: 'test.timeout_read',
+        version: '1.0.0',
+        description: 'read tool reports its own timeout',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'read',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async () => {
+        throw new AgentRuntimeError('TOOL_TIMEOUT')
+      }
+    )
+    const registry = registryWith(timingOut)
+
+    const outcome = await run(registry, {
+      toolId: 'test.timeout_read',
+      version: '1.0.0',
+      argumentsJson: '{}',
+      allowedTools: ['test.timeout_read']
+    })
+
+    expect(outcome).toMatchObject({ ok: false, code: 'TOOL_TIMEOUT' })
+    expect((outcome as { unknownOutcome?: boolean }).unknownOutcome).toBeUndefined()
+  })
+
   it('aborts the tool signal on timeout and flags side-effect uncertainty', async () => {
     let observed: AbortSignal | null = null
     const slow = defineTool(

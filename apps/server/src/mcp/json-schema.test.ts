@@ -169,4 +169,17 @@ describe('convertMcpInputSchema', () => {
     expect(convertMcpInputSchema(nest(16)).ok).toBe(true)
     expect(convertMcpInputSchema(nest(20))).toMatchObject({ ok: false, reason: 'depth_exceeded' })
   })
+
+  it('bounds sanitization depth for deeply nested annotation values', () => {
+    let nested: unknown = 'leaf'
+    for (let index = 0; index < 80; index += 1) {
+      nested = { child: nested }
+    }
+    const schema = {
+      type: 'object',
+      properties: { a: { type: 'string', default: nested } }
+    }
+
+    expect(convertMcpInputSchema(schema)).toMatchObject({ ok: false, reason: 'depth_exceeded' })
+  })
 })
