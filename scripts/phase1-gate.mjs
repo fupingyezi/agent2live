@@ -131,7 +131,7 @@ export const PHASE1_GATES = Object.freeze({
       'e2e/studio-shell.spec.ts',
       'e2e/workbench.spec.ts',
       'e2e/providers.spec.ts',
-      'e2e/live2d-placeholder.spec.ts',
+      'e2e/live2d-workbench.spec.ts',
       'e2e/ui-evidence.spec.ts'
     ]
   ),
