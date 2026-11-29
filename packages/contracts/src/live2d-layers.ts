@@ -112,7 +112,10 @@ export const live2dLayerDocumentItemSchema = z
     opacity: z.number().min(0).max(1),
     blendMode: z.string().min(1).max(40),
     previewAssetId: layerDocumentIdSchema,
-    locked: z.boolean()
+    locked: z.boolean(),
+    /** 像素替换与选区结果是可选编辑产物；旧文档没有这两个字段仍然有效。 */
+    pixelAssetId: layerDocumentIdSchema.optional(),
+    selectionMaskAssetId: layerDocumentIdSchema.nullable().optional()
   })
   .strict()
 
