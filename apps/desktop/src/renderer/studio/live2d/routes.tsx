@@ -692,6 +692,12 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         onBack={() => {
           navigate(`/characters/${encodeURIComponent(id)}`)
         }}
+        onSelectStage={(stage) => {
+          if (stage === view.stage) return
+          if (!confirmDiscardPreparation()) return
+          allowNavigationRef.current = true
+          navigate(live2dHref({ characterId: id, projectId: project.id, versionId: version.id, stage }))
+        }}
         onOpenVersion={openVersion}
         onSwitchSource={openSourceDialog}
       >

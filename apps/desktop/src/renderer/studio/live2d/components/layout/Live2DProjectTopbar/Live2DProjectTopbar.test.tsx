@@ -30,6 +30,7 @@ function renderTopbar(overrides: Partial<Live2DProjectTopbarProps> = {}): Live2D
     stage: 'layers',
     saveState: 'saved',
     onBack: vi.fn(),
+    onSelectStage: vi.fn(),
     onOpenHistory: vi.fn(),
     onSwitchSource: vi.fn(),
     ...overrides
@@ -69,6 +70,22 @@ describe('Live2DProjectTopbar', () => {
       'upcoming'
     ])
     expect(within(rails[0]!).getByText('PSD')).toBeInTheDocument()
+    expect(within(rails[0]!).getAllByRole('button')).toHaveLength(4)
+    expect(screen.getByTestId('live2d-stage-psd')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByTestId('live2d-stage-prepare')).not.toHaveAttribute('aria-current')
+  })
+
+  it('selects a stage from the rail by click and keyboard', async () => {
+    const user = userEvent.setup()
+    const props = renderTopbar({ stage: 'prepare' })
+
+    await user.click(screen.getByTestId('live2d-stage-layers'))
+    expect(props.onSelectStage).toHaveBeenCalledWith('layers')
+
+    screen.getByTestId('live2d-stage-rig').focus()
+    await user.keyboard('{Enter}')
+    expect(props.onSelectStage).toHaveBeenCalledWith('rig')
+    expect(props.onSelectStage).toHaveBeenCalledTimes(2)
   })
 
   describe.each(SAVE_STATES)('save state $state', ({ state, label }) => {

@@ -8,7 +8,12 @@ import {
   type StageStep,
   type StatusTone
 } from '@agent2live/design-system'
-import { LIVE2D_UI_STAGES, LIVE2D_UI_STAGE_LABELS, type Live2DUIStage } from '../../../view-state'
+import {
+  LIVE2D_UI_STAGES,
+  LIVE2D_UI_STAGE_LABELS,
+  isLive2DUIStage,
+  type Live2DUIStage
+} from '../../../view-state'
 import styles from './Live2DProjectTopbar.module.scss'
 
 export type Live2DSaveState = 'saved' | 'dirty' | 'busy'
@@ -22,6 +27,7 @@ export interface Live2DProjectTopbarProps {
   stage: Live2DUIStage
   saveState: Live2DSaveState
   onBack(): void
+  onSelectStage(stage: Live2DUIStage): void
   onOpenHistory(): void
   onSwitchSource(): void
 }
@@ -56,6 +62,7 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
   stage,
   saveState,
   onBack,
+  onSelectStage,
   onOpenHistory,
   onSwitchSource
 }) => {
@@ -82,7 +89,15 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
           当前版本 第 {versionNumber} 版 · 来源立绘 第 {sourceArtVersionNumber} 版
         </p>
       </div>
-      <StageRail className={styles['rail']!} steps={topbarRailSteps(stage)} label="制作阶段进度" />
+      <StageRail
+        className={styles['rail']!}
+        steps={topbarRailSteps(stage)}
+        label="制作阶段进度"
+        stepTestIdPrefix="live2d-stage-"
+        onSelectStep={(id) => {
+          if (isLive2DUIStage(id)) onSelectStage(id)
+        }}
+      />
       <div className={styles['saveState']!} role="status" aria-live="polite">
         <StatusPill label={save.label} tone={save.tone} />
       </div>

@@ -14,6 +14,8 @@ export interface StageRailProps {
   steps: StageStep[]
   label?: string
   className?: string
+  onSelectStep?: (id: string) => void
+  stepTestIdPrefix?: string
 }
 
 const MARKERS: Record<StageStatus, string> = {
@@ -23,23 +25,49 @@ const MARKERS: Record<StageStatus, string> = {
   upcoming: '○'
 }
 
-export const StageRail: React.FC<StageRailProps> = ({ steps, label = '阶段进度', className }) => {
+export const StageRail: React.FC<StageRailProps> = ({
+  steps,
+  label = '阶段进度',
+  className,
+  onSelectStep,
+  stepTestIdPrefix
+}) => {
   return (
     <nav className={cx(styles.stageRail, className)} aria-label={label}>
       <ol>
-        {steps.map((step) => (
-          <li
-            key={step.id}
-            className={styles.stageStep}
-            data-state={step.status}
-            aria-current={step.status === 'current' ? 'step' : undefined}
-          >
-            <span className={styles.stageMarker} aria-hidden="true">
-              {MARKERS[step.status]}
-            </span>
-            <span className={styles.stageLabel}>{step.label}</span>
-          </li>
-        ))}
+        {steps.map((step) => {
+          const current = step.status === 'current'
+          const content = (
+            <>
+              <span className={styles.stageMarker} aria-hidden="true">
+                {MARKERS[step.status]}
+              </span>
+              <span className={styles.stageLabel}>{step.label}</span>
+            </>
+          )
+          return (
+            <li
+              key={step.id}
+              className={styles.stageStep}
+              data-state={step.status}
+              aria-current={!onSelectStep && current ? 'step' : undefined}
+            >
+              {onSelectStep ? (
+                <button
+                  type="button"
+                  className={styles.stageButton}
+                  data-testid={stepTestIdPrefix ? `${stepTestIdPrefix}${step.id}` : undefined}
+                  aria-current={current ? 'page' : undefined}
+                  onClick={() => onSelectStep(step.id)}
+                >
+                  {content}
+                </button>
+              ) : (
+                content
+              )}
+            </li>
+          )
+        })}
       </ol>
     </nav>
   )

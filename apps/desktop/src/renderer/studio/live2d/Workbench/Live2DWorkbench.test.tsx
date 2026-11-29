@@ -47,6 +47,7 @@ function renderShell(overrides: Partial<ShellProps> = {}): ShellProps {
     versions: [version],
     saveState: 'saved',
     onBack: vi.fn(),
+    onSelectStage: vi.fn(),
     onOpenVersion: vi.fn(),
     onSwitchSource: vi.fn(),
     ...overrides
@@ -72,6 +73,19 @@ describe('Live2DWorkbench', () => {
     expect(screen.queryByRole('navigation', { name: '切换制作页面' })).not.toBeInTheDocument()
     expect(screen.getByTestId('live2d-shell')).toHaveAttribute('data-stage', 'layers')
     expect(screen.getByTestId('stage-canvas')).toBeInTheDocument()
+    for (const stage of ['prepare', 'layers', 'psd', 'rig']) {
+      expect(screen.getByTestId(`live2d-stage-${stage}`)).toBeInTheDocument()
+    }
+  })
+
+  it('forwards stage selection from the rail without changing the shell stage itself', async () => {
+    const user = userEvent.setup()
+    const props = renderShell()
+
+    await user.click(screen.getByTestId('live2d-stage-rig'))
+
+    expect(props.onSelectStage).toHaveBeenCalledWith('rig')
+    expect(screen.getByTestId('live2d-shell')).toHaveAttribute('data-stage', 'layers')
   })
 
   it('opens the version history drawer and closes it with Escape without changing stage', async () => {

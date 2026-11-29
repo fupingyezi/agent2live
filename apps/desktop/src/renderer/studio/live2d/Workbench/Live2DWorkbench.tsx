@@ -14,6 +14,7 @@ export interface Live2DWorkbenchProps {
   versions: Live2DProjectVersionDto[]
   saveState: Live2DSaveState
   onBack(): void
+  onSelectStage(stage: Live2DUIStage): void
   onOpenVersion(versionId: string): void
   onSwitchSource(): void
   children: React.ReactNode
@@ -29,6 +30,7 @@ export const Live2DWorkbench: React.FC<Live2DWorkbenchProps> = ({
   versions,
   saveState,
   onBack,
+  onSelectStage,
   onOpenVersion,
   onSwitchSource,
   children
@@ -55,6 +57,7 @@ export const Live2DWorkbench: React.FC<Live2DWorkbenchProps> = ({
         stage={stage}
         saveState={saveState}
         onBack={onBack}
+        onSelectStage={onSelectStage}
         onOpenHistory={() => setHistoryOpen(true)}
         onSwitchSource={onSwitchSource}
       />

@@ -33,7 +33,8 @@ const queryApi = vi.hoisted(() => ({
   listLive2DDocuments: vi.fn(),
   listLive2DAudits: vi.fn(),
   listLive2DEditRuns: vi.fn(),
-  listLive2DOperations: vi.fn()
+  listLive2DOperations: vi.fn(),
+  listModelBuilds: vi.fn()
 }))
 
 vi.mock('./api/queries', () => queryApi)
@@ -74,7 +75,8 @@ vi.mock('./views', async (importOriginal) => {
   return { ...actual, PreparationView: PreviewPreparationView }
 })
 
-vi.mock('@studio/hooks', () => ({
+vi.mock('@studio/hooks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@studio/hooks')>()),
   useAssetUrl: () => ({ url: null, mediaType: null, isLoading: false, error: null })
 }))
 
@@ -164,6 +166,7 @@ function resetMocks(): void {
   queryApi.listLive2DAudits.mockReset().mockResolvedValue([])
   queryApi.listLive2DEditRuns.mockReset().mockResolvedValue([])
   queryApi.listLive2DOperations.mockReset().mockResolvedValue([])
+  queryApi.listModelBuilds.mockReset().mockResolvedValue([])
 
   mutationApi.createLive2DProject.mockReset().mockResolvedValue(project)
 }
@@ -202,6 +205,20 @@ describe('Live2DRoutes project chrome', () => {
 
     expect(await screen.findByText('有未保存修改')).toBeInTheDocument()
     expect(screen.getByTestId('live2d-project-topbar')).toHaveTextContent('有未保存修改')
+  })
+
+  it('navigates between stages from the rail without reloading the shell', async () => {
+    const user = userEvent.setup()
+    renderRoute('/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=prepare')
+    await screen.findByTestId('live2d-project-topbar')
+
+    await user.click(screen.getByTestId('live2d-stage-rig'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('live2d-shell')).toHaveAttribute('data-stage', 'rig')
+    })
+    expect(screen.getAllByTestId('live2d-shell')).toHaveLength(1)
+    expect(screen.getByTestId('live2d-stage-rig')).toHaveAttribute('aria-current', 'page')
   })
 })
 
