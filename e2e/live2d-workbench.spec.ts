@@ -452,6 +452,7 @@ test.describe('Live2D document workbench chain', () => {
         await expect(page.getByText('已建立选区', { exact: true })).toBeVisible({ timeout: 2_000 })
       }).toPass({ timeout: 30_000 })
 
+      await page.getByRole('button', { name: '选择图层 face', exact: true }).click()
       const renameFace = page.getByLabel('重命名图层 face', { exact: true })
       await renameFace.fill('face-renamed')
       await renameFace.press('Enter')
@@ -485,6 +486,7 @@ test.describe('Live2D document workbench chain', () => {
       await waitForAgentCompleted(api, firstLayerRun.agentRunId)
       const firstLayerEdit = await waitForEditRun(api, layerDocument.id, firstLayerRun.agentRunId)
 
+      await page.getByRole('button', { name: '选择图层 mouth', exact: true }).click()
       const renameMouth = page.getByLabel('重命名图层 mouth', { exact: true })
       await renameMouth.fill('mouth-renamed')
       await renameMouth.press('Enter')
