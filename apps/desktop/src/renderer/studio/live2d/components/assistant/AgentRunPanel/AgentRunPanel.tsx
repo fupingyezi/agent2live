@@ -1,6 +1,15 @@
 import React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Field, Select, StatusPill, TextField, type StatusTone } from '@agent2live/design-system'
+import {
+  Button,
+  Field,
+  ProgressBar,
+  Select,
+  StatusPill,
+  TechnicalDetailsDisclosure,
+  TextField,
+  type StatusTone
+} from '@agent2live/design-system'
 import type { AgentRunStatus } from '@agent2live/contracts'
 import { live2dKeys } from '../../../api/keys'
 import {
@@ -93,6 +102,50 @@ const EVENT_LABELS: Record<string, string> = {
   checkpoint: '检查点',
   usage: '用量',
   error: '错误'
+}
+
+const RUN_PROGRESS_LABELS: Record<string, string> = {
+  'tool.call.requested': '正在准备工具调用',
+  'tool.call.prepared': '正在校验工具参数',
+  'tool.call.decided': '已决定工具调用',
+  'tool.call.started': '正在执行工具',
+  'tool.call.completed': '工具执行完成',
+  'tool.result': '已收到工具结果',
+  'user.message': '已收到你的输入',
+  'assistant.message': '已生成模型回复',
+  'message.delta': '模型正在输出',
+  proposal: '已生成候选结果',
+  'child.result': '子任务已返回',
+  checkpoint: '已保存运行检查点',
+  error: '运行出错'
+}
+
+const STATUS_PHASE_LABELS: Record<string, string> = {
+  thinking: '模型正在思考'
+}
+
+const ACTIVE_STATUS_PROGRESS: Partial<Record<AgentRunStatus, string>> = {
+  queued: '运行已排队，等待开始',
+  running: '运行进行中，等待下一步事件',
+  waiting_approval: '等待你批准工具调用',
+  waiting_user: '等待你回答运行提问',
+  waiting_child: '等待子任务完成'
+}
+
+const EDIT_RUN_STATUS_LABELS: Record<Live2DEditRunDto['status'], string> = {
+  preview_ready: '待审查',
+  accepted: '已采用',
+  rejected: '已拒绝',
+  stale: '基准已变化',
+  failed: '失败'
+}
+
+const EDIT_RUN_STATUS_TONES: Record<Live2DEditRunDto['status'], StatusTone> = {
+  preview_ready: 'accent',
+  accepted: 'success',
+  rejected: 'neutral',
+  stale: 'warning',
+  failed: 'danger'
 }
 
 const TERMINAL_STATUSES = new Set<AgentRunStatus>(['completed', 'failed', 'cancelled', 'unknown_outcome'])
@@ -223,6 +276,55 @@ function streamHint(status: AgentRunStreamStatus, events: readonly AgentRunStrea
   return null
 }
 
+function streamPayload(item: AgentRunStreamItem): Record<string, unknown> | null {
+  if (item.kind === 'finished') return null
+  return isRecord(item.event.payload) ? item.event.payload : null
+}
+
+/** 默认视图只取最近一条可读进度；原始 kind、工具名和载荷细节留给运行记录。 */
+function latestRunProgress(events: readonly AgentRunStreamItem[]): string | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const item = events[index]
+    if (item === undefined || item.kind === 'finished') continue
+    const kind = item.event.kind
+    if (kind === 'status') {
+      const phase = streamPayload(item)?.['phase']
+      return typeof phase === 'string' ? (STATUS_PHASE_LABELS[phase] ?? '运行中') : '运行中'
+    }
+    const label = RUN_PROGRESS_LABELS[kind]
+    if (label !== undefined) return label
+  }
+  return null
+}
+
+/** 运行时没有统一的百分比字段；只有事件载荷显式给出数值时才渲染确定进度条。 */
+function runtimeProgressValue(events: readonly AgentRunStreamItem[]): number | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const item = events[index]
+    if (item === undefined || item.kind === 'finished') continue
+    const value = streamPayload(item)?.['progress']
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return Math.min(100, Math.max(0, value))
+    }
+  }
+  return undefined
+}
+
+function editRunBlockReason(status: Live2DEditRunDto['status']): string {
+  switch (status) {
+    case 'stale':
+      return '候选基于旧内容，需要重新生成后才能接受。'
+    case 'failed':
+      return '候选生成失败，需要重新运行。'
+    case 'accepted':
+      return '候选已采用。'
+    case 'rejected':
+      return '候选已被拒绝。'
+    case 'preview_ready':
+      return '当前页面没有接收候选的操作。'
+  }
+}
+
 export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   runId,
   title = 'Agent 运行',
@@ -248,6 +350,8 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   const questions = agentRunQuestions(events)
   const hint = streamHint(streamStatus, events)
   const eventViews = agentRunEventViews(events).slice(-12)
+  const progressLine = latestRunProgress(events) ?? ACTIVE_STATUS_PROGRESS[runStatus] ?? null
+  const progressValue = runtimeProgressValue(events)
   const canAccept = editRun?.status === 'preview_ready' && typeof onAcceptEditRun === 'function'
 
   // 运行只暴露审批 id 之外的进度字段；挂起审批按 run 查询，按钮出现前无需理解工具绑定。
@@ -313,21 +417,29 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
         </div>
       </header>
 
-      {eventViews.length > 0 ? (
-        <ol className={styles.events} aria-label="运行事件">
-          {eventViews.map((view) => (
-            <li key={view.key} className={styles.event}>
-              <span className={styles.eventLabel}>
-                {view.seq !== null ? `#${view.seq} ` : ''}
-                {view.label}
-              </span>
-              {view.detail ? <span className={styles.eventDetail}>{view.detail}</span> : null}
-            </li>
-          ))}
-        </ol>
+      {progressLine !== null ? (
+        <p className={styles.progressLine}>{progressLine}</p>
       ) : (
         <p className={styles.empty}>还没有运行事件。</p>
       )}
+
+      {progressValue !== undefined ? <ProgressBar label="运行进度" value={progressValue} /> : null}
+
+      {eventViews.length > 0 ? (
+        <TechnicalDetailsDisclosure summary="运行记录">
+          <ol className={styles.events} aria-label="运行事件">
+            {eventViews.map((view) => (
+              <li key={view.key} className={styles.event}>
+                <span className={styles.eventLabel}>
+                  {view.seq !== null ? `#${view.seq} ` : ''}
+                  {view.label}
+                </span>
+                {view.detail ? <span className={styles.eventDetail}>{view.detail}</span> : null}
+              </li>
+            ))}
+          </ol>
+        </TechnicalDetailsDisclosure>
+      ) : null}
 
       {pendingApprovals.length > 0 ? (
         <div className={styles.block}>
@@ -432,20 +544,28 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
       {editRun ? (
         <div className={styles.block}>
           <h4 className={styles.blockTitle}>候选</h4>
-          {canAccept ? (
-            <div className={styles.row}>
-              <Button size="sm" variant="primary" onClick={() => onAcceptEditRun?.(editRun.id)}>
-                接受候选
+          <div className={styles.row}>
+            <StatusPill
+              label={EDIT_RUN_STATUS_LABELS[editRun.status]}
+              tone={EDIT_RUN_STATUS_TONES[editRun.status]}
+            />
+          </div>
+          <div className={styles.row}>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!canAccept}
+              onClick={() => onAcceptEditRun?.(editRun.id)}
+            >
+              接受候选
+            </Button>
+            {canAccept && onRejectEditRun ? (
+              <Button size="sm" variant="quiet" onClick={() => onRejectEditRun(editRun.id)}>
+                拒绝候选
               </Button>
-              {onRejectEditRun ? (
-                <Button size="sm" variant="quiet" onClick={() => onRejectEditRun(editRun.id)}>
-                  拒绝候选
-                </Button>
-              ) : null}
-            </div>
-          ) : (
-            <p className={styles.empty}>候选状态：{editRun.status}</p>
-          )}
+            ) : null}
+          </div>
+          {canAccept ? null : <p className={styles.empty}>{editRunBlockReason(editRun.status)}</p>}
         </div>
       ) : null}
 

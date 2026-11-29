@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -79,6 +79,14 @@ function durableEvent(seq: number, kind: string, payload: unknown): AgentRunStre
   }
 }
 
+function statusEvent(seq: number, phase: string, progress?: number): AgentRunStreamItem {
+  return durableEvent(seq, 'status', {
+    kind: 'status',
+    phase,
+    ...(progress === undefined ? {} : { progress })
+  })
+}
+
 function askUserEvent(): AgentRunStreamItem {
   return durableEvent(4, 'tool.call.requested', {
     kind: 'tool.call.requested',
@@ -134,16 +142,91 @@ describe('AgentRunPanel', () => {
     renderPanel()
 
     expect(screen.getByRole('status')).toHaveTextContent('正在从第 3 条事件继续重连')
-    expect(screen.getByText(/#3 工具开始/)).toBeInTheDocument()
+    expect(screen.getByText(/#3 工具开始/).closest('details')).not.toBeNull()
   })
 
-  it('maps approval controls to the shared approval endpoint', async () => {
+  it('keeps raw event names, tool invocations and hashes inside the collapsed run log', () => {
+    setHook({
+      run: makeRun({ inputHash: 'a'.repeat(64) }),
+      events: [
+        durableEvent(1, 'tool.call.requested', {
+          kind: 'tool.call.requested',
+          call: { id: 'call_1', name: 'image.generate', argumentsJson: '{}' }
+        })
+      ]
+    })
+
+    renderPanel()
+
+    expect(screen.getByText('正在准备工具调用')).toBeInTheDocument()
+    expect(screen.queryByText('tool.call.requested')).not.toBeInTheDocument()
+    expect(screen.queryByText('a'.repeat(64))).not.toBeInTheDocument()
+
+    const toolDetail = screen.getByText('image.generate')
+    const disclosure = toolDetail.closest('details')
+    expect(screen.getByText('运行记录')).toBeInTheDocument()
+    expect(disclosure).not.toBeNull()
+    expect(disclosure).not.toHaveAttribute('open')
+  })
+
+  it('expands the run log to the last 12 events', async () => {
     const user = userEvent.setup()
-    setHook({ run: makeRun({ status: 'waiting_approval' }) })
+    const events = Array.from({ length: 14 }, (_, index) =>
+      durableEvent(index + 1, 'tool.call.started', { kind: 'tool.call.started', callId: `call_${index}` })
+    )
+    setHook({ events })
+
+    renderPanel()
+
+    const summary = screen.getByText('运行记录')
+    const disclosure = summary.closest('details')
+    expect(disclosure).not.toHaveAttribute('open')
+
+    await user.click(summary)
+
+    expect(disclosure).toHaveAttribute('open')
+    const log = screen.getByRole('list', { name: '运行事件' })
+    expect(within(log).getAllByRole('listitem')).toHaveLength(12)
+    expect(within(log).queryByText(/#2 工具开始/)).not.toBeInTheDocument()
+    expect(within(log).getByText(/#3 工具开始/)).toBeInTheDocument()
+    expect(within(log).getByText(/#14 工具开始/)).toBeInTheDocument()
+  })
+
+  it('shows a determinate progress bar only when the runtime exposes a numeric value', () => {
+    setHook({ events: [statusEvent(1, 'thinking', 42)] })
+
+    renderPanel()
+
+    const progress = screen.getByRole('progressbar', { name: '运行进度' })
+    expect(progress).toHaveAttribute('aria-valuenow', '42')
+    expect(screen.getByText('模型正在思考')).toBeInTheDocument()
+  })
+
+  it('does not invent a progress percentage when no numeric value is exposed', () => {
+    setHook({ events: [statusEvent(1, 'thinking')] })
+
+    renderPanel()
+
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.getByText('模型正在思考')).toBeInTheDocument()
+  })
+
+  it('maps approval controls to the shared approval endpoint without opening the run log', async () => {
+    const user = userEvent.setup()
+    setHook({
+      run: makeRun({ status: 'waiting_approval' }),
+      events: [
+        durableEvent(2, 'tool.call.requested', {
+          kind: 'tool.call.requested',
+          call: { id: 'call_approval', name: 'image.generate', argumentsJson: '{}' }
+        })
+      ]
+    })
 
     renderPanel({ approvals: [{ id: 'approval_1', toolId: 'image.generate' }] })
 
-    expect(screen.getByText('image.generate')).toBeInTheDocument()
+    expect(screen.getByText('运行记录').closest('details')).not.toHaveAttribute('open')
+    expect(screen.getByRole('button', { name: '批准' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '批准' }))
 
     await waitFor(() => {
@@ -194,6 +277,7 @@ describe('AgentRunPanel', () => {
 
     renderPanel()
 
+    expect(screen.getByText('运行记录').closest('details')).not.toHaveAttribute('open')
     expect(screen.getByText('希望使用哪种身体范围？')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '提交回答' }))
 
@@ -250,6 +334,23 @@ describe('AgentRunPanel', () => {
     await user.click(screen.getByRole('button', { name: '接受候选' }))
 
     expect(onAccept).toHaveBeenCalledWith('edit_1')
+  })
+
+  it('never enables accept for a stale edit run', async () => {
+    const user = userEvent.setup()
+    const onAccept = vi.fn()
+    setHook({ run: makeRun({ status: 'completed', finishedAt: '2026-11-27T08:02:00.000Z' }) })
+
+    renderPanel({ editRun: { id: 'edit_stale', status: 'stale' }, onAcceptEditRun: onAccept })
+
+    expect(screen.getByText('基准已变化')).toBeInTheDocument()
+    expect(screen.getByText(/重新生成/)).toBeInTheDocument()
+    const accept = screen.getByRole('button', { name: '接受候选' })
+    expect(accept).toBeDisabled()
+
+    await user.click(accept)
+
+    expect(onAccept).not.toHaveBeenCalled()
   })
 
   it('sends steering and resume requests through the shared run endpoints', async () => {

@@ -1,0 +1,22 @@
+/* 阶段页共用：分隔行把标题区与内容分开，长文本在自己的元素内换行。 */
+.dividerRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--a2l-space-2) var(--a2l-space-4);
+  min-width: 0;
+  padding-block: var(--a2l-space-2);
+  border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
+}
+
+.metaLabel {
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+}
+
+.wrappingText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}

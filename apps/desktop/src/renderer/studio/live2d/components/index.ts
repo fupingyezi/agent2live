@@ -39,6 +39,15 @@ export { AgentRunPanel } from './assistant'
 /** 项目级布局：单一项目顶栏承载身份、阶段导轨、保存状态与版本/来源操作。 */
 export { Live2DProjectTopbar } from './layout'
 
+/** 阶段页的标题行、验收条、上下文提示与验收状态映射。 */
+export {
+  ContextBanner,
+  STAGE_GATE_PRESENTATION,
+  StageGateStrip,
+  StageInfoBar,
+  stageGatePresentation
+} from './layout'
+
 /** 来源立绘与视觉审计的授权对话框，以及来源切换决策。 */
 export {
   cancelSourceSwitch,
@@ -68,6 +77,8 @@ export type {
 } from './rig'
 export type { AgentRunPanelApproval, AgentRunPanelEditRun, AgentRunPanelProps } from './assistant'
 export type { Live2DProjectTopbarProps, Live2DSaveState } from './layout'
+export type { ContextBannerProps, StageGateStripProps, StageInfoBarProps } from './layout'
+export type { StageGateItem, StageGatePresentation, StageGateStatus } from './layout'
 export type {
   SourceSwitchCreatePayload,
   SourceSwitchDecision,
