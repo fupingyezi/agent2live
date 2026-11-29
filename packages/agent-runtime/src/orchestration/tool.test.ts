@@ -734,4 +734,227 @@ describe('orchestration.dispatch external agents', () => {
       code: 'TOOL_INPUT_INVALID'
     })
   })
+
+  it('passes cancelled and unknown_outcome terminals through as child results', async () => {
+    for (const status of ['cancelled', 'unknown_outcome'] as const) {
+      const summaries: ExternalRunSummary[] = []
+      let interrupts = 0
+      const adapter: ExternalAgentAdapter = {
+        id: 'codex',
+        async start() {
+          return { externalRunId: `xrun_${status}` }
+        },
+        async awaitTerminal() {
+          return { status, output: null, costUsd: 0.5, durationMs: 7 }
+        },
+        async interrupt() {
+          interrupts += 1
+        }
+      }
+      const tool = externalTool({
+        registry: registryOf(adapter),
+        emitSummary: async (summary) => {
+          summaries.push(summary)
+        }
+      })
+      const result = await dispatch(tool, externalInput)
+      expect(result).toMatchObject({
+        childRunId: `xrun_${status}`,
+        status,
+        output: null,
+        resultHash: null,
+        errorCode: null,
+        durationMs: 7,
+        novelty: 'not_applicable'
+      })
+      expect(summaries).toEqual([
+        {
+          externalRunId: `xrun_${status}`,
+          status,
+          outputHash: null,
+          costUsd: 0.5,
+          durationMs: 7
+        }
+      ])
+      expect(interrupts).toBe(0)
+    }
+  })
+
+  it('truncates an oversized external payload and hashes the placeholder', async () => {
+    const summaries: ExternalRunSummary[] = []
+    const output = { blob: 'x'.repeat(AGENT_CHILD_RESULT_PAYLOAD_LIMIT + 1) }
+    const tool = externalTool({
+      registry: registryOf(completedAdapter(output), { outputSchema: z.object({ blob: z.string() }) }),
+      emitSummary: async (summary) => {
+        summaries.push(summary)
+      }
+    })
+    const result = await dispatch(tool, externalInput)
+    expect(result.status).toBe('completed')
+    expect(result.output).toEqual({ truncated: true, bytes: expect.any(Number) })
+    expect(result.resultHash).toBe(hashCanonical(result.output))
+    expect(summaries).toHaveLength(1)
+    expect(summaries[0]?.outputHash).toBe(result.resultHash)
+  })
+
+  it('rejects external run ids outside the dispatch contract before waiting', async () => {
+    for (const externalRunId of ['', 'a'.repeat(65), 'a'.repeat(128)]) {
+      const summaries: ExternalRunSummary[] = []
+      let waits = 0
+      const adapter: ExternalAgentAdapter = {
+        id: 'codex',
+        async start() {
+          return { externalRunId }
+        },
+        async awaitTerminal() {
+          waits += 1
+          return { status: 'completed', output: { ok: true }, costUsd: null, durationMs: 1 }
+        },
+        async interrupt() {}
+      }
+      const tool = externalTool({
+        registry: registryOf(adapter),
+        emitSummary: async (summary) => {
+          summaries.push(summary)
+        }
+      })
+      const result = await dispatch(tool, externalInput)
+      expect(result).toMatchObject({
+        childRunId: 'external-unavailable:call_1',
+        status: 'failed',
+        output: null,
+        resultHash: null,
+        errorCode: 'AGENT_EXTERNAL_UNAVAILABLE',
+        novelty: 'not_applicable'
+      })
+      expect(waits).toBe(0)
+      expect(summaries).toEqual([])
+    }
+    const validRunId = 'b'.repeat(64)
+    const summaries: ExternalRunSummary[] = []
+    const validResult = await dispatch(
+      externalTool({
+        registry: registryOf({
+          id: 'codex',
+          async start() {
+            return { externalRunId: validRunId }
+          },
+          async awaitTerminal() {
+            return { status: 'completed', output: { ok: true }, costUsd: null, durationMs: 1 }
+          },
+          async interrupt() {}
+        }),
+        emitSummary: async (summary) => {
+          summaries.push(summary)
+        }
+      }),
+      externalInput
+    )
+    expect(validResult).toMatchObject({ childRunId: validRunId, status: 'completed' })
+    expect(summaries).toHaveLength(1)
+    expect(summaries[0]?.externalRunId).toBe(validRunId)
+  })
+
+  it('settles non-serializable external outputs as AGENT_OUTPUT_SCHEMA_INVALID without a summary', async () => {
+    const cyclic: Record<string, unknown> = {}
+    cyclic.self = cyclic
+    for (const output of [cyclic, 1n]) {
+      const summaries: ExternalRunSummary[] = []
+      const tool = externalTool({
+        registry: registryOf(completedAdapter(output), { outputSchema: z.unknown() }),
+        emitSummary: async (summary) => {
+          summaries.push(summary)
+        }
+      })
+      const result = await dispatch(tool, externalInput)
+      expect(result).toMatchObject({
+        status: 'failed',
+        output: null,
+        resultHash: null,
+        errorCode: 'AGENT_OUTPUT_SCHEMA_INVALID',
+        novelty: 'not_applicable'
+      })
+      expect(summaries).toEqual([])
+    }
+  })
+
+  it('interrupts a late external run id discovered after the dispatch was aborted', async () => {
+    const summaries: ExternalRunSummary[] = []
+    const interrupted: string[] = []
+    let started: () => void = () => undefined
+    const startedSignal = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    let releaseStart: (value: { externalRunId: string }) => void = () => undefined
+    const adapter: ExternalAgentAdapter = {
+      id: 'codex',
+      start() {
+        started()
+        return new Promise((resolve) => {
+          releaseStart = resolve
+        })
+      },
+      async awaitTerminal() {
+        throw new Error('an aborted dispatch must not wait for the external run')
+      },
+      async interrupt(externalRunId) {
+        interrupted.push(externalRunId)
+      }
+    }
+    const tool = externalTool({
+      registry: registryOf(adapter),
+      emitSummary: async (summary) => {
+        summaries.push(summary)
+      }
+    })
+    const controller = new AbortController()
+    const pending = dispatch(tool, externalInput, controller.signal)
+    await startedSignal
+    controller.abort()
+    releaseStart({ externalRunId: 'xrun_late' })
+    const result = await pending
+    expect(result).toMatchObject({
+      childRunId: 'xrun_late',
+      status: 'cancelled',
+      output: null,
+      errorCode: null
+    })
+    expect(interrupted).toEqual(['xrun_late'])
+    expect(summaries).toEqual([
+      {
+        externalRunId: 'xrun_late',
+        status: 'cancelled',
+        outputHash: null,
+        costUsd: null,
+        durationMs: 0
+      }
+    ])
+  })
+
+  it('keeps the cancelled result when interrupt throws synchronously', async () => {
+    let started: () => void = () => undefined
+    const startedSignal = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const adapter: ExternalAgentAdapter = {
+      id: 'codex',
+      async start() {
+        started()
+        return { externalRunId: 'xrun_sync_interrupt' }
+      },
+      async awaitTerminal() {
+        return new Promise(() => undefined)
+      },
+      interrupt() {
+        throw new Error('interrupt failed')
+      }
+    }
+    const tool = externalTool({ registry: registryOf(adapter), emitSummary: async () => undefined })
+    const controller = new AbortController()
+    const pending = dispatch(tool, externalInput, controller.signal)
+    await startedSignal
+    controller.abort()
+    const result = await pending
+    expect(result).toMatchObject({ status: 'cancelled', childRunId: 'xrun_sync_interrupt' })
+  })
 })

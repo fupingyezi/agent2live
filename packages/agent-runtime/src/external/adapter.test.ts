@@ -39,11 +39,19 @@ describe('createExternalAgentRegistry', () => {
     expect(registry.get('claude')).toBeNull()
   })
 
-  it('keeps the last entry when the same adapter id is registered twice', () => {
+  it('rejects a duplicate adapter id as a configuration error', () => {
     const first = entryOf(fakeAdapter('codex'), 'external-result/1')
     const second = entryOf(fakeAdapter('codex'), 'external-result/2')
-    const registry = createExternalAgentRegistry([first, second])
-    expect(registry.get('codex')?.resultSchema).toBe('external-result/2')
+    let caught: unknown
+    try {
+      createExternalAgentRegistry([first, second])
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({
+      code: 'SYS_INTERNAL',
+      details: { reason: 'EXTERNAL_AGENT_DUPLICATE', externalAgentId: 'codex' }
+    })
   })
 })
 

@@ -1,5 +1,6 @@
 import type { ExternalRunSummary } from '@agent2live/contracts'
 import type { z } from 'zod'
+import { AgentRuntimeError } from '../contracts'
 
 export type { ExternalRunSummary } from '@agent2live/contracts'
 
@@ -46,12 +47,20 @@ export interface ExternalAgentRegistry {
   get(id: string): ExternalAgentRegistryEntry | null
 }
 
-/** 按 adapter.id 建索引的注册表；重复 id 以最后一次登记为准。 */
+/** 按 adapter.id 建索引的注册表；重复 id 是配置错误，静默覆盖会让部分节点路由到意外运行器。 */
 export function createExternalAgentRegistry(
   entries: readonly ExternalAgentRegistryEntry[]
 ): ExternalAgentRegistry {
   const byId = new Map<string, ExternalAgentRegistryEntry>()
-  for (const entry of entries) byId.set(entry.adapter.id, entry)
+  for (const entry of entries) {
+    if (byId.has(entry.adapter.id)) {
+      throw new AgentRuntimeError('SYS_INTERNAL', {
+        reason: 'EXTERNAL_AGENT_DUPLICATE',
+        externalAgentId: entry.adapter.id
+      })
+    }
+    byId.set(entry.adapter.id, entry)
+  }
   return {
     get(id) {
       return byId.get(id) ?? null

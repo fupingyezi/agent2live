@@ -1,4 +1,8 @@
-import { AGENT_CHILD_RESULT_PAYLOAD_LIMIT, hashCanonical } from '@agent2live/contracts'
+import {
+  AGENT_CHILD_RESULT_PAYLOAD_LIMIT,
+  externalRunSummarySchema,
+  hashCanonical
+} from '@agent2live/contracts'
 import { z } from 'zod'
 import { AgentRuntimeError, type ChildResultNovelty } from '../contracts'
 import type {
@@ -218,6 +222,21 @@ function unstartedRunId(callId: string): string {
   return `external-unavailable:${callId}`.slice(0, 64)
 }
 
+/**
+ * 外部输出必须先能进入 JSON 事件链：环、BigInt 等不可序列化值不以异常冒泡，
+ * 而是按输出契约失败收敛，避免整个工具以通用执行错误结束。
+ */
+function serializablePayload(
+  output: unknown
+): { ok: true; payload: unknown; hash: string | null } | { ok: false } {
+  try {
+    const payload = cappedPayload(output)
+    return { ok: true, payload, hash: payload === null ? null : hashCanonical(payload) }
+  } catch {
+    return { ok: false }
+  }
+}
+
 /** 适配器抛出的结构化错误保留 code；非结构化失败统一按外部不可用回执。 */
 function externalErrorCode(error: unknown): string {
   if (error instanceof AgentRuntimeError && error.code.length > 0) return error.code.slice(0, 80)
@@ -255,31 +274,39 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
     costUsd: number | null
     summary: boolean
   }): Promise<ChildRunResult> {
-    const output = cappedPayload(input.output)
-    const resultHash = output === null ? null : hashCanonical(output)
+    const settledOutput = serializablePayload(input.output)
+    const status: ChildRunStatus = settledOutput.ok ? input.status : 'failed'
+    const resultHash = settledOutput.ok ? settledOutput.hash : null
     const novelty = config.tracker.recordChildResult({
-      completed: input.status === 'completed',
+      completed: status === 'completed',
       resultHash
     })
     const result: ChildRunResult = {
       childRunId: input.externalRunId,
       definitionId: input.definitionId,
-      status: input.status,
-      output,
+      status,
+      output: settledOutput.ok ? settledOutput.payload : null,
       resultSchema: input.resultSchema,
       resultHash,
       novelty,
-      errorCode: input.errorCode,
+      errorCode: settledOutput.ok ? input.errorCode : 'AGENT_OUTPUT_SCHEMA_INVALID',
       durationMs: input.durationMs
     }
-    if (input.summary) {
-      await config.emitSummary?.({
+    if (input.summary && settledOutput.ok) {
+      const summary: ExternalRunSummary = {
         externalRunId: input.externalRunId,
         status: result.status,
         outputHash: result.resultHash,
         costUsd: normalizedCost(input.costUsd),
         durationMs: result.durationMs
-      })
+      }
+      const validated = externalRunSummarySchema.safeParse(summary)
+      if (validated.success) {
+        await config.emitSummary?.(validated.data)
+      } else {
+        // 摘要结构不合法时宁可不写：durable 事件链不接受无法复算的审计记录。
+        console.error('agent external summary invalid', validated.error.message)
+      }
     }
     return result
   }
@@ -328,6 +355,20 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
         summary: false
       })
     }
+    // 派发回执的 childRunId 上限为 64；越界的运行句柄不可等待也不可中断。
+    if (typeof externalRunId !== 'string' || externalRunId.length === 0 || externalRunId.length > 64) {
+      return settleExternal({
+        externalRunId: unstartedRunId(context.callId),
+        definitionId: input.definitionId,
+        resultSchema: entry.resultSchema,
+        status: 'failed',
+        output: null,
+        errorCode: 'AGENT_EXTERNAL_UNAVAILABLE',
+        durationMs: 0,
+        costUsd: null,
+        summary: false
+      })
+    }
     const startedAt = context.clock.now()
     let terminal: ExternalAgentTerminal
     try {
@@ -337,8 +378,13 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
       )
     } catch (error) {
       if (context.signal.aborted) {
-        // 等待被中止时外部 run 可能仍在运行：先中断，再按取消收敛。
-        await entry.adapter.interrupt(externalRunId).catch(() => undefined)
+        // 等待被中止时外部 run 可能仍在运行：先中断，再按取消收敛；
+        // 中断的同步抛错或拒绝都不能把取消结果变成工具执行失败。
+        try {
+          await entry.adapter.interrupt(externalRunId)
+        } catch {
+          // 外部进程清理失败由适配器自行收尾，本次派发仍返回取消回执。
+        }
         return settleExternal({
           externalRunId,
           definitionId: input.definitionId,

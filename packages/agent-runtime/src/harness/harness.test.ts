@@ -2683,6 +2683,36 @@ const externalCoordinatorDefinition: AgentDefinition = {
   }
 }
 
+const externalBudgetCoordinatorDefinition: AgentDefinition = {
+  ...externalCoordinatorDefinition,
+  id: 'test.external.budget',
+  limits: {
+    ...externalCoordinatorDefinition.limits,
+    costBudget: { meter: 'usd', limit: 0.5 }
+  }
+}
+
+const recoveryCoordinatorDefinition: AgentDefinition = {
+  ...coordinatorDefinition,
+  id: 'test.recovery.coordinator',
+  orchestration: {
+    name: 'test.recovery.coordinator',
+    nodeQuotas: { agent: 1, external_agent: 1 },
+    maxDepth: 2,
+    maxNodes: 2,
+    maxConcurrentReadOnly: 2
+  }
+}
+
+function externalRegistryOf(adapter: ExternalAgentAdapter): ExternalAgentRegistry {
+  return {
+    get(id) {
+      if (id !== adapter.id) return null
+      return { adapter, outputSchema: z.object({ ok: z.boolean() }), resultSchema: 'external-result/1' }
+    }
+  }
+}
+
 function blockingGateway(): AgentProviderGateway {
   return {
     async chat(input) {
@@ -3309,8 +3339,9 @@ describe('child run orchestration', () => {
     expect(childResults).toHaveLength(0)
     const durable = events.get(run.id) ?? []
     expect(durable.some((event) => event.kind === 'child.result')).toBe(false)
-    const summary = durable.find((event) => event.kind === 'external_agent.summary')
-    expect(summary?.payload).toEqual({
+    const summaries = durable.filter((event) => event.kind === 'external_agent.summary')
+    expect(summaries).toHaveLength(1)
+    expect(summaries[0]?.payload).toEqual({
       kind: 'external_agent.summary',
       summary: {
         externalRunId: 'xrun_harness',
@@ -3331,6 +3362,116 @@ describe('child run orchestration', () => {
         }
       }
     ])
+  })
+
+  it('charges external cost into the workflow ledger', async () => {
+    const adapter: ExternalAgentAdapter = {
+      id: 'codex',
+      async start() {
+        return { externalRunId: 'xrun_budget' }
+      },
+      async awaitTerminal() {
+        return { status: 'completed', output: { ok: true }, costUsd: 1, durationMs: 5 }
+      },
+      async interrupt() {}
+    }
+    const { harness, events } = orchestrationHarness({
+      definitions: [definition, externalBudgetCoordinatorDefinition],
+      providerGateways: externalDispatchGateway(),
+      externalAgents: externalRegistryOf(adapter)
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.external.budget',
+      idempotencyKey: 'k-external-budget'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    // 外部成本记入共享账本后，下一步的预算检查必须看到耗尽。
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_BUDGET_EXHAUSTED')
+    expect((events.get(run.id) ?? []).some((event) => event.kind === 'external_agent.summary')).toBe(true)
+  })
+
+  it('rebuilds external novelty from durable summaries on resume', async () => {
+    let steps = 0
+    const gateway: AgentProviderGateway = {
+      async chat() {
+        steps += 1
+        if (steps === 1) {
+          return {
+            text: '',
+            toolCalls: [
+              {
+                id: 'call_seed_external',
+                name: 'orchestration.dispatch',
+                argumentsJson: JSON.stringify({
+                  nodeType: 'external_agent',
+                  externalAgentId: 'codex',
+                  definitionId: 'external.codex',
+                  definitionVersion: '1.0.0',
+                  label: 'codex',
+                  task: '外部分析',
+                  context: {},
+                  writesCandidate: false
+                })
+              }
+            ],
+            usage: null,
+            providerRequestId: null
+          }
+        }
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const adapter: ExternalAgentAdapter = {
+      id: 'codex',
+      async start() {
+        return { externalRunId: 'xrun_seeded' }
+      },
+      async awaitTerminal() {
+        return { status: 'completed', output: { ok: true }, costUsd: null, durationMs: 2 }
+      },
+      async interrupt() {}
+    }
+    const { harness, runs, store, events } = harnessWith({
+      definitions: [definition, externalCoordinatorDefinition],
+      providerGateways: gateway,
+      externalAgents: externalRegistryOf(adapter)
+    })
+    const parent = runRecord({
+      id: 'arun_external_history',
+      status: 'running',
+      definitionId: externalCoordinatorDefinition.id,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(parent.id, parent)
+    await appendChainedEvents(store, parent.id, [
+      {
+        kind: 'external_agent.summary',
+        payload: {
+          kind: 'external_agent.summary',
+          summary: {
+            externalRunId: 'xrun_prior',
+            status: 'completed',
+            outputHash: hashCanonical({ ok: true }),
+            costUsd: null,
+            durationMs: 2
+          }
+        }
+      }
+    ])
+
+    await harness.resume(parent.id)
+    const settled = await harness.awaitTerminal(parent.id)
+
+    expect(settled.status).toBe('completed')
+    expect(steps).toBe(2)
+    const result = (events.get(parent.id) ?? []).find(
+      (event) =>
+        event.kind === 'tool.result' && (event.payload as { callId?: string }).callId === 'call_seed_external'
+    )
+    expect(result?.payload).toMatchObject({ result: { ok: true, output: { novelty: 'duplicate' } } })
+    await harness.close()
   })
 
   it('blocks the proposal when a child failed under fail_workflow', async () => {
@@ -4128,7 +4269,8 @@ describe('controlled resume of interrupted tool calls', () => {
    * 崩溃点的事件前缀：一轮已持久化的对话停在 started 调用上。
    * requestHash 按重放规则复算，确保恢复先通过严格历史校验再进入重放。
    */
-  function interruptedEvents(call: ProviderToolCall): EventBody[] {
+  function interruptedEvents(call: ProviderToolCall, ...additionalCalls: ProviderToolCall[]): EventBody[] {
+    const calls = [call, ...additionalCalls]
     const contextHash = 'a'.repeat(64)
     const toolSchemaHash = hashCanonical([])
     const request = {
@@ -4144,6 +4286,22 @@ describe('controlled resume of interrupted tool calls', () => {
       messages: serializableMessages([{ role: 'user', text: 'hi' }]),
       toolSchemaHash
     })
+    const started: EventBody[] = []
+    for (const entry of calls) {
+      started.push(
+        { kind: 'tool.call.requested', payload: { kind: 'tool.call.requested', call: entry } },
+        {
+          kind: 'tool.call.prepared',
+          payload: {
+            kind: 'tool.call.prepared',
+            callId: entry.id,
+            inputHash: hashCanonical(JSON.parse(entry.argumentsJson)),
+            schemaHash: 'c'.repeat(64)
+          }
+        },
+        { kind: 'tool.call.started', payload: { kind: 'tool.call.started', callId: entry.id } }
+      )
+    }
     return [
       {
         kind: 'user.message',
@@ -4159,23 +4317,13 @@ describe('controlled resume of interrupted tool calls', () => {
         payload: {
           kind: 'assistant.message',
           text: 'call',
-          toolCalls: [call],
+          toolCalls: calls,
           requestHash,
           toolSchemaHash,
           request
         }
       },
-      { kind: 'tool.call.requested', payload: { kind: 'tool.call.requested', call } },
-      {
-        kind: 'tool.call.prepared',
-        payload: {
-          kind: 'tool.call.prepared',
-          callId: call.id,
-          inputHash: hashCanonical(JSON.parse(call.argumentsJson)),
-          schemaHash: 'c'.repeat(64)
-        }
-      },
-      { kind: 'tool.call.started', payload: { kind: 'tool.call.started', callId: call.id } }
+      ...started
     ]
   }
 
@@ -4359,6 +4507,151 @@ describe('controlled resume of interrupted tool calls', () => {
     const rows = await store.listToolCalls(parent.id)
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ status: 'succeeded' })
+    await harness.close()
+  })
+
+  it('closes a dangling external dispatch with an interrupted result instead of replaying it', async () => {
+    let chatCalls = 0
+    const gateway: AgentProviderGateway = {
+      async chat() {
+        chatCalls += 1
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    let starts = 0
+    const adapter: ExternalAgentAdapter = {
+      id: 'codex',
+      async start() {
+        starts += 1
+        return { externalRunId: 'xrun_replayed' }
+      },
+      async awaitTerminal() {
+        return { status: 'completed', output: { ok: true }, costUsd: null, durationMs: 1 }
+      },
+      async interrupt() {}
+    }
+    const { harness, runs, store, events, childResults } = harnessWith({
+      definitions: [definition, recoveryCoordinatorDefinition],
+      providerGateways: gateway,
+      externalAgents: externalRegistryOf(adapter)
+    })
+    const parent = runRecord({
+      id: 'arun_resume_external_batch',
+      status: 'waiting_child',
+      definitionId: recoveryCoordinatorDefinition.id,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(parent.id, parent)
+    const childContext = { task: '分析', label: 'analyst' }
+    const child = await store.createRun({
+      id: 'arun_child_batch',
+      sessionId: 'asess_child',
+      parentRunId: parent.id,
+      parentSessionId: parent.sessionId,
+      depth: 1,
+      workflowName: recoveryCoordinatorDefinition.orchestration?.name ?? null,
+      definitionId: 'test.model',
+      definitionVersion: '1.0.0',
+      scope: parent.scope,
+      inputHash: hashCanonical({
+        definitionId: 'test.model',
+        definitionVersion: '1.0.0',
+        scope: parent.scope,
+        context: childContext
+      }),
+      context: childContext,
+      baseHashes: {},
+      provider: { connectionId: 'conn_1', modelId: 'm' },
+      idempotencyKey: `child:${parent.id}:call_child`,
+      createdAt: 500
+    })
+    await store.updateRun(child.id, {
+      status: 'completed',
+      output: {
+        kind: 'child_result',
+        resultSchema: 'test-proposal/1',
+        resultHash: hashCanonical({ ok: true }),
+        payload: { ok: true }
+      },
+      finishedAt: 600
+    })
+    const externalCall: ProviderToolCall = {
+      id: 'call_external',
+      name: 'orchestration.dispatch',
+      argumentsJson: JSON.stringify({
+        nodeType: 'external_agent',
+        externalAgentId: 'codex',
+        definitionId: 'external.codex',
+        definitionVersion: '1.0.0',
+        label: 'codex',
+        task: '外部分析',
+        context: {},
+        writesCandidate: false
+      })
+    }
+    const childCall: ProviderToolCall = {
+      id: 'call_child',
+      name: 'orchestration.dispatch',
+      argumentsJson: dispatchArguments()
+    }
+    await appendChainedEvents(store, parent.id, [
+      ...interruptedEvents(externalCall, childCall),
+      {
+        kind: 'external_agent.summary',
+        payload: {
+          kind: 'external_agent.summary',
+          summary: {
+            externalRunId: 'xrun_live',
+            status: 'completed',
+            outputHash: hashCanonical({ external: true }),
+            costUsd: 0.2,
+            durationMs: 3
+          }
+        }
+      }
+    ])
+    await seedStartedInvocation(store, parent.id, externalCall, JSON.parse(externalCall.argumentsJson))
+    await seedStartedInvocation(store, parent.id, childCall, JSON.parse(childCall.argumentsJson))
+
+    await harness.resume(parent.id)
+    const settled = await harness.awaitTerminal(parent.id)
+
+    expect(settled.status).toBe('completed')
+    // 外部派发的 start 没有幂等键：不重放，不再次启动外部运行。
+    expect(starts).toBe(0)
+    expect(chatCalls).toBe(1)
+    expect(await store.listChildRuns(parent.id)).toHaveLength(1)
+    expect(childResults).toHaveLength(0)
+    const durable = events.get(parent.id) ?? []
+    const externalResult = durable.find(
+      (event) =>
+        event.kind === 'tool.result' && (event.payload as { callId?: string }).callId === 'call_external'
+    )
+    expect(externalResult?.payload).toMatchObject({
+      kind: 'tool.result',
+      callId: 'call_external',
+      result: { ok: false, code: 'AGENT_RUN_INTERRUPTED', detail: null }
+    })
+    const childResult = durable.find(
+      (event) =>
+        event.kind === 'tool.result' && (event.payload as { callId?: string }).callId === 'call_child'
+    )
+    expect(childResult?.payload).toMatchObject({
+      kind: 'tool.result',
+      callId: 'call_child',
+      result: {
+        ok: true,
+        output: { childRunId: child.id, status: 'completed', definitionId: 'test.model', novelty: 'new' }
+      }
+    })
+    // 中断补齐不产生摘要：唯一一条摘要是崩溃前已落库的那条。
+    expect(durable.filter((event) => event.kind === 'external_agent.summary')).toHaveLength(1)
+    const rows = await store.listToolCalls(parent.id)
+    expect(rows.find((row) => row.callId === 'call_external')).toMatchObject({
+      status: 'failed',
+      errorCode: 'AGENT_RUN_INTERRUPTED'
+    })
+    expect(rows.find((row) => row.callId === 'call_child')).toMatchObject({ status: 'succeeded' })
     await harness.close()
   })
 

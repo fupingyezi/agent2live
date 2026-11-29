@@ -1,4 +1,5 @@
 import {
+  externalRunSummarySchema,
   hashCanonical,
   isTerminalRunStatus,
   type AgentAskUserAnswers,
@@ -1078,9 +1079,20 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       const dispatchProvided = handles.some((handle) => handle.id === 'orchestration.dispatch')
       if (!dispatchProvided) {
         // 配额与证据链按 run 持有；恢复时只用有新证据的历史重建新颖度计数。
-        const history = (await deps.runStore.listChildResults(run.id))
-          .filter((record) => record.novelty !== 'not_applicable')
-          .map((record) => ({ resultHash: record.resultHash, definitionId: record.definitionId }))
+        const history = [
+          ...(await deps.runStore.listChildResults(run.id))
+            .filter((record) => record.novelty !== 'not_applicable')
+            .map((record) => ({ resultHash: record.resultHash, definitionId: record.definitionId })),
+          // 外部 run 不落 child result，完成态摘要的 outputHash 是它唯一的持久证据；
+          // 跟踪器只消费 hash，外部 run id 作为该证据的稳定来源标识。
+          ...(await deps.runStore.readEvents(run.id, 0)).flatMap((event) => {
+            if (event.kind !== 'external_agent.summary') return []
+            const summary = externalRunSummarySchema.safeParse(eventRecord(event)?.summary)
+            if (!summary.success || summary.data.status !== 'completed') return []
+            if (summary.data.outputHash === null) return []
+            return [{ resultHash: summary.data.outputHash, definitionId: summary.data.externalRunId }]
+          })
+        ]
         registry.register(
           createDispatchTool({
             factory: childFactory,
@@ -1092,6 +1104,11 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             // 工具的 onResult 只服务子 run，外部节点不写入 child_result。
             ...(deps.externalAgents ? { externalAgents: deps.externalAgents } : {}),
             emitSummary: async (summary) => {
+              // 外部成本不经过模型用量事件，必须在这里记入共享账本才会参与预算上限。
+              if (summary.costUsd !== null && Number.isFinite(summary.costUsd) && summary.costUsd >= 0) {
+                const ledger = await budgetLedgerFor(run, definition)
+                ledger?.charge({ inputTokens: 0, outputTokens: 0, costUsd: summary.costUsd })
+              }
               const emitter = await emitterFor(run)
               await emitter.emit({ kind: 'external_agent.summary', summary })
             }
@@ -2004,8 +2021,9 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   /**
    * 受控重放一次中断的调用：只处理已开始且没有 completed/result 的调用，
    * 用同一份 argumentsJson 重新校验并执行，然后把 completed 与 result 追加到原事件链尾。
-   * 只读/纯计算调用与等待子级时的派发可以重放；其它副作用调用返回 false，保持原状
-   * 交给扫描收敛。执行失败也按失败结果补齐链尾，run 仍可继续下一步。
+   * 只读/纯计算调用与等待子级时的派发可以重放；external_agent 派发的 start 没有幂等键，
+   * 崩溃后只补一条中断失败结果，绝不再次启动外部运行。其它副作用调用返回 false，
+   * 保持原状交给扫描收敛。执行失败也按失败结果补齐链尾，run 仍可继续下一步。
    */
   async function recoverInterruptedCalls(run: AgentRunRecord, definition: AgentDefinition): Promise<boolean> {
     const events = await deps.runStore.readEvents(run.id, 0)
@@ -2019,19 +2037,6 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       ? await recoverySkills(run, definition)
       : []
     const registry = await buildToolRegistry(run, definition, activeSkills, null)
-    const resumable = unresolved.every((call) => {
-      const spec = registry.resolve(call.toolId)
-      if (!spec) return false
-      // 派发声明 external，但子 run 以 callId 形成幂等键：等待子级的父 run 可以重放。
-      if (call.toolId === 'orchestration.dispatch') return waitingChild
-      return spec.sideEffect === 'none' || spec.sideEffect === 'read'
-    })
-    if (!resumable) return false
-    if (waitingChild && !unresolved.some((call) => call.toolId === 'orchestration.dispatch')) {
-      return false
-    }
-    // 先全部校验参数再执行：任一调用与持久化 inputHash 不一致时整体拒绝，
-    // 避免前半批已重放、后半批才发现记录不可信。
     const attempts = unresolved.map((call) => {
       const spec = registry.resolve(call.toolId)
       return {
@@ -2044,7 +2049,30 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         })
       }
     })
-    for (const attempt of attempts) {
+    const isExternalDispatch = (attempt: (typeof attempts)[number]): boolean => {
+      if (attempt.call.toolId !== 'orchestration.dispatch' || !attempt.prepared.ok) return false
+      const input = attempt.prepared.call.parsedInput
+      return (
+        typeof input === 'object' &&
+        input !== null &&
+        (input as { nodeType?: unknown }).nodeType === 'external_agent'
+      )
+    }
+    const replayable = attempts.filter((attempt) => !isExternalDispatch(attempt))
+    const resumable = replayable.every((attempt) => {
+      const spec = registry.resolve(attempt.call.toolId)
+      if (!spec) return false
+      // 派发声明 external，但子 run 以 callId 形成幂等键：等待子级的父 run 可以重放。
+      if (attempt.call.toolId === 'orchestration.dispatch') return waitingChild
+      return spec.sideEffect === 'none' || spec.sideEffect === 'read'
+    })
+    if (!resumable) return false
+    if (waitingChild && !unresolved.some((call) => call.toolId === 'orchestration.dispatch')) {
+      return false
+    }
+    // 先全部校验参数再执行：任一可重放调用与持久化 inputHash 不一致时整体拒绝，
+    // 避免前半批已重放、后半批才发现记录不可信；不重放的外部调用不参与该校验。
+    for (const attempt of replayable) {
       if (
         attempt.prepared.ok &&
         attempt.call.inputHash !== null &&
@@ -2056,7 +2084,18 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     const emitter = await emitterFor(run)
     const remainingContextTokens = definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
     try {
-      for (const { call, prepared } of attempts) {
+      for (const attempt of attempts) {
+        if (isExternalDispatch(attempt)) {
+          // 外部 run 已经在崩溃前启动过：补一条失败结果让事件链闭合，模型据此继续。
+          const result = { ok: false, code: 'AGENT_RUN_INTERRUPTED', detail: null }
+          await emitter.emit({ kind: 'tool.call.completed', callId: attempt.call.callId })
+          await emitter.emit({ kind: 'tool.result', callId: attempt.call.callId, result })
+          await markRecoveredInvocation(run.id, attempt.call.callId, 'failed', {
+            errorCode: 'AGENT_RUN_INTERRUPTED'
+          })
+          continue
+        }
+        const { call, prepared } = attempt
         let result: unknown
         let status: 'succeeded' | 'failed'
         let patch: { outputHash?: string; errorCode?: string }
