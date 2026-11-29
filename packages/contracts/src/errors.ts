@@ -1343,6 +1343,18 @@ export const ERROR_REGISTRY = {
     '模型调用失败',
     'Provider 调用在运行中失败'
   ),
+  AGENT_EXTERNAL_UNAVAILABLE: def(
+    'AGENT_EXTERNAL_UNAVAILABLE',
+    502,
+    'dependency',
+    true,
+    'error',
+    'errors.agentExternalUnavailable',
+    'retry',
+    '外部智能体不可用',
+    '外部 Agent 运行器未配置或不可达',
+    z.object({ externalAgentId: z.string().max(128).optional() }).strict()
+  ),
   AGENT_DISPATCH_NODE_NOT_ALLOWED: def(
     'AGENT_DISPATCH_NODE_NOT_ALLOWED',
     409,
@@ -1584,6 +1596,43 @@ export const ERROR_REGISTRY = {
     'contact_support',
     '工具重复注册',
     '同一 id@version 被注册两次'
+  ),
+  TOOL_SOURCE_UNAVAILABLE: def(
+    'TOOL_SOURCE_UNAVAILABLE',
+    503,
+    'dependency',
+    true,
+    'error',
+    'errors.toolSourceUnavailable',
+    'retry',
+    '工具来源不可用',
+    '外部工具来源未连接或握手失败',
+    z.object({ sourceId: z.string().max(32).optional() }).strict()
+  ),
+  TOOL_SCHEMA_CHANGED: def(
+    'TOOL_SCHEMA_CHANGED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.toolSchemaChanged',
+    'refresh_resource',
+    '工具 schema 已变化',
+    '外部工具 schema 与已批准版本不一致，需要重新审批',
+    z
+      .object({
+        sourceId: z.string().max(32).optional(),
+        toolName: z.string().max(128).optional(),
+        expectedSchemaHash: z
+          .string()
+          .regex(/^[0-9a-f]{64}$/)
+          .optional(),
+        actualSchemaHash: z
+          .string()
+          .regex(/^[0-9a-f]{64}$/)
+          .optional()
+      })
+      .strict()
   ),
   SANDBOX_UNAVAILABLE: def(
     'SANDBOX_UNAVAILABLE',
