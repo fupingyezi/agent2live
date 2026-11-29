@@ -266,7 +266,7 @@ function configKeyOf(source: McpSourceConfig): string {
 
 /** 合并键同时包含来源 id 与完整启动配置：同 id 不同配置的同步不能被丢弃。 */
 function syncKeyOf(source: McpSourceConfig): string {
-  return `${source.id} ${configKeyOf(source)}`
+  return `${source.id}\0${configKeyOf(source)}`
 }
 
 function isRequestTimeoutError(error: unknown): boolean {
