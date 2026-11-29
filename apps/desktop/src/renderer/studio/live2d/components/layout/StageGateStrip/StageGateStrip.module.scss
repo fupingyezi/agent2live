@@ -51,3 +51,49 @@
   font-size: var(--a2l-text-caption-size);
   line-height: var(--a2l-text-caption-line);
 }
+
+/* 紧凑验收行以符号和名称并排，避免逐项说明把画布底部撑开。 */
+.compactStrip {
+  flex-wrap: wrap;
+  gap: var(--a2l-space-1) var(--a2l-space-2);
+}
+
+.compactGates {
+  flex-wrap: wrap;
+  gap: var(--a2l-space-1) var(--a2l-space-3);
+}
+
+.compactGate {
+  gap: var(--a2l-space-1);
+}
+
+.compactMarker {
+  flex: 0 0 auto;
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+}
+
+.compactGate[data-status='pass'] .compactMarker {
+  color: var(--a2l-color-accent-strong);
+}
+
+.compactGate[data-status='warning'] .compactMarker {
+  color: var(--a2l-color-warning);
+}
+
+.compactGate[data-status='blocked'] .compactMarker {
+  color: var(--a2l-color-danger);
+}
+
+.compactGate[data-status='pending'] .compactMarker {
+  color: var(--a2l-color-text-secondary);
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

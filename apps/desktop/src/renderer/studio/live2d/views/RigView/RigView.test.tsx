@@ -613,7 +613,7 @@ describe('RigView', () => {
 
     const bar = await screen.findByTestId('rig-experience-bar')
     for (const label of ['眨眼', '说话', '表情', '点头', '挥手']) {
-      const row = within(bar).getByRole('button', { name: label })
+      const row = within(bar).getByRole('button', { name: `${label} 不可用` })
       expect(row).toBeVisible()
       expect(row).toBeDisabled()
     }
@@ -630,8 +630,12 @@ describe('RigView', () => {
       expect(within(strip).getByTestId('live2d-stage-gate-model-load')).toHaveTextContent('通过')
     })
     expect(within(strip).getByTestId('live2d-stage-gate-probe')).toHaveTextContent('警告')
-    expect(within(strip).getByTestId('live2d-stage-gate-probe')).toHaveTextContent('缺少体验证据')
     expect(within(strip).getByTestId('live2d-stage-gate-files')).toHaveTextContent('通过')
+    expect(screen.getByTestId('rig-acceptance-count')).toHaveTextContent('4 通过 1 待修')
+    expect(screen.queryByText('体验验收')).not.toBeInTheDocument()
+    expect(
+      within(screen.getByTestId('workbench-actions')).queryByRole('button', { name: '提交体验验收' })
+    ).not.toBeInTheDocument()
   })
 
   it('renders a layer root-cause path only when EditRun evidence identifies a layer cause', async () => {

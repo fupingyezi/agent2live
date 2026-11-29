@@ -27,11 +27,14 @@ async function mocUrlFor(modelUrl: string): Promise<string> {
 }
 
 function fitModel(app: Application, model: Live2DModel): void {
-  const scale = Math.min(app.renderer.width / model.width, app.renderer.height / model.height) * 0.9
+  // renderer.width 是设备像素；居中与缩放必须使用逻辑视口，否则高 DPI 下模型会偏到右侧。
+  const width = app.screen.width
+  const height = app.screen.height
+  const scale = Math.min(width / model.width, height / model.height) * 0.9
   model.scale.set(Number.isFinite(scale) && scale > 0 ? scale : 1)
   model.anchor.set(0.5, 1)
-  model.x = app.renderer.width / 2
-  model.y = app.renderer.height
+  model.x = width / 2
+  model.y = height
 }
 
 export async function loadLive2DModel(canvas: HTMLCanvasElement, url: string): Promise<LoadedLive2D> {

@@ -4,15 +4,18 @@
   flex: 1 1 auto;
   flex-direction: column;
   gap: var(--a2l-space-3);
+  min-width: 0;
   min-height: 0;
   padding: var(--a2l-space-3) var(--a2l-space-4);
   overflow: auto;
+  overflow-x: hidden;
 }
 
 .previewCard {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
   background: var(--a2l-color-surface);
@@ -24,7 +27,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--a2l-space-3);
+  min-width: 0;
   padding: var(--a2l-space-3);
+  overflow-x: hidden;
 }
 
 .card {
@@ -177,4 +182,90 @@
   color: var(--a2l-color-text-secondary);
   font-size: var(--a2l-text-caption-size);
   line-height: var(--a2l-text-caption-line);
+}
+
+/* 事实行的状态点沿用通过/警告/强调三种色调。 */
+.factDot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  background: var(--a2l-color-text-secondary);
+  border-radius: 50%;
+}
+
+.factDot[data-tone='success'] {
+  background: var(--a2l-color-accent);
+}
+
+.factDot[data-tone='warning'] {
+  background: var(--a2l-color-warning);
+}
+
+.factDot[data-tone='accent'] {
+  background: var(--a2l-color-accent-strong);
+}
+
+/* 高级入口保持一枚轻按钮，展开后才显示构建选择与导入。 */
+.advancedPreview {
+  flex: 0 0 auto;
+  border: 0;
+}
+
+.advancedPreview > summary {
+  min-height: auto;
+  padding: var(--a2l-space-1) var(--a2l-space-2);
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+  white-space: nowrap;
+  background: var(--a2l-color-surface);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-pill);
+}
+
+.advancedPreview[open] > summary {
+  background: var(--a2l-color-surface-subtle);
+}
+
+.advancedPreview > div {
+  width: min(420px, 80vw);
+  margin-top: var(--a2l-space-2);
+  padding: var(--a2l-space-3);
+  text-align: left;
+  background: var(--a2l-color-surface);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-md);
+}
+
+/* 空画布的开始构建只占一个紧凑按钮，原因跟在旁边。 */
+.emptyBuild {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--a2l-space-2);
+}
+
+.emptyReason {
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+}
+
+/* 体验与验收行不参与画布高度分配，也不把卡片撑出横向滚动。 */
+.experienceRow,
+.acceptanceRow {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.acceptanceRow > section {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.experienceRow > .dockCaption {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

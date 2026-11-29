@@ -68,8 +68,10 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
+  width: 100%;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .canvasHeading {
@@ -90,6 +92,9 @@
   position: relative;
   display: flex;
   flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 240px;
   overflow: hidden;
   background-color: var(--a2l-color-surface-subtle);
@@ -110,7 +115,9 @@
   display: block;
   flex: 1 1 auto;
   width: 100%;
+  max-width: 100%;
   height: 100%;
+  min-width: 0;
   min-height: 240px;
 }
 
@@ -413,4 +420,64 @@
   font-size: var(--a2l-text-body-sm-size);
   font-weight: var(--a2l-text-body-sm-weight);
   line-height: var(--a2l-text-body-sm-line);
+}
+
+/* 空画布只保留下一步动作和原因，不引入第二张卡片。 */
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  max-width: 320px;
+  text-align: center;
+}
+
+/* 高级预览里的导入只保留控件，不再重复整卡内边距。 */
+.importBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+  min-width: 0;
+  padding-top: var(--a2l-space-3);
+  border-top: var(--a2l-border-width) solid var(--a2l-color-border);
+}
+
+/* 体验控件嵌在助手里时只占一条摘要和一行动作。 */
+.probePanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+  min-width: 0;
+  padding-top: var(--a2l-space-3);
+  border-top: var(--a2l-border-width) solid var(--a2l-color-border);
+}
+
+.probeSummary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--a2l-space-2);
+  min-width: 0;
+}
+
+/* 助手以对话开场；候选保持可见，输入区收在卡片底部。 */
+.chatBubble {
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 0;
+  padding: var(--a2l-space-2) var(--a2l-space-3);
+  color: var(--a2l-color-text);
+  font-size: var(--a2l-text-body-sm-size);
+  line-height: var(--a2l-text-body-sm-line);
+  background: var(--a2l-color-accent-soft);
+  border-radius: var(--a2l-radius-md);
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+  min-width: 0;
+  padding-top: var(--a2l-space-3);
+  border-top: var(--a2l-border-width) solid var(--a2l-color-border);
 }

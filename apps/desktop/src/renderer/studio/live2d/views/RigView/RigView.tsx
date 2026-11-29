@@ -1,7 +1,14 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ActionBar, Button, ProgressBar, StatusPill, WorkbenchLayout } from '@agent2live/design-system'
+import {
+  ActionBar,
+  Button,
+  ProgressBar,
+  StatusPill,
+  TechnicalDetailsDisclosure,
+  WorkbenchLayout
+} from '@agent2live/design-system'
 import { applyRigOperations, type RigOperation } from '@agent2live/contracts'
 import { newIdempotencyKey } from '@studio/api'
 import { useJob } from '@studio/hooks'
@@ -32,8 +39,6 @@ import { live2dHref } from '../../view-state'
 import {
   boundRigState,
   buildCanvasTransform,
-  buildProgressState,
-  buildSourceLabel,
   buildStartBlockReason,
   defaultBuildId,
   isPreviewableBuild,
@@ -79,6 +84,12 @@ function failureText(error: unknown): string {
 function motionCountLabel(record: RigProbeRecord | null): string {
   if (record === null) return '—'
   return String(Object.values(record.probe.motionGroups).reduce((total, count) => total + count, 0))
+}
+
+function formatBuildTime(build: ModelBuildDto): string {
+  const date = new Date(build.finishedAt ?? build.createdAt)
+  if (Number.isNaN(date.getTime())) return '—'
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
 /**
@@ -333,15 +344,25 @@ export const RigView: React.FC<RigViewProps> = ({
               : acceptance.ready
                 ? `本页验收 ${String(passCount)} 项通过 · 可以标记交付就绪`
                 : `本页验收 ${String(passCount)} 项通过 · ${acceptance.handoffReason ?? '等待验收'}`
-  const statusBadge = updating ? (
-    <StatusPill label="正在更新模型" tone="accent" />
-  ) : rebindState !== null ? (
-    <StatusPill label="需要重新绑定" tone="warning" />
-  ) : delivered ? (
-    <StatusPill label="已标记交付就绪" tone="success" />
-  ) : (
-    <StatusPill label="绑定与图层同步" tone="success" />
-  )
+  const rebindSteps =
+    layerDocument !== null && layerDocument.rowVersion > 1
+      ? ` ${String(layerDocument.rowVersion - 1)} 步`
+      : ''
+  const statusFact = updating
+    ? { text: '正在更新模型', tone: 'accent' }
+    : rebindState !== null
+      ? { text: `图层已改${rebindSteps}`, tone: 'warning' }
+      : delivered
+        ? { text: '已标记交付就绪', tone: 'success' }
+        : { text: '绑定与图层同步', tone: 'success' }
+  const nonPassCount = gateItems.length - passCount
+  const acceptanceCountLabel = updating
+    ? '等模型就绪'
+    : rebindState !== null
+      ? '绑定已失效'
+      : nonPassCount === 0
+        ? `${String(passCount)} 项通过`
+        : `${String(passCount)} 通过 ${String(nonPassCount)} 待修`
   const busyForActions = busy !== null || acceptance.submitting || acceptance.handingOff
   const canUndo = busy !== null || rigDocument === null
 
@@ -372,6 +393,20 @@ export const RigView: React.FC<RigViewProps> = ({
               error={pageError}
               modelUpdating={updating}
               layersHref={layersHref}
+              acceptanceSlot={
+                <HandoffReadyPanel
+                  build={selectedBuild}
+                  plan={acceptance.plan}
+                  delivered={delivered}
+                  submitting={acceptance.submitting}
+                  handingOff={acceptance.handingOff}
+                  submitBlock={acceptance.submitBlock}
+                  handoffReason={acceptance.handoffReason}
+                  error={acceptance.error}
+                  onRunProbe={rerunProbe}
+                  onSubmit={acceptance.submit}
+                />
+              }
               onApplyOperations={applyOperations}
               onLayerRootCauseChange={handleLayerRootCauseChange}
             />
@@ -380,12 +415,6 @@ export const RigView: React.FC<RigViewProps> = ({
               <p className={styles.muted}>绑定文档加载后可以编辑参数、部件与 AI 候选。</p>
             </section>
           )}
-
-          <ExternalModelImport
-            versionId={versionId}
-            disabled={busy !== null || updating}
-            onImported={handleImported}
-          />
         </div>
       }
       actionBar={
@@ -436,14 +465,6 @@ export const RigView: React.FC<RigViewProps> = ({
                 撤销修改
               </Button>
               <Button
-                variant="secondary"
-                size="sm"
-                disabled={acceptance.submitBlock !== null || busyForActions}
-                onClick={acceptance.submit}
-              >
-                提交体验验收
-              </Button>
-              <Button
                 variant="primary"
                 size="sm"
                 disabled={!acceptance.ready || busyForActions}
@@ -465,29 +486,42 @@ export const RigView: React.FC<RigViewProps> = ({
         }
       >
         <StageInfoBar
+          variant="facts"
           title={`模型 第 ${String(versionNumber ?? '—')} 版`}
           metadata={[
-            { label: '状态', value: statusBadge },
             {
-              label: '构建',
-              value: selectedBuild === null ? '还没有构建' : buildProgressState(selectedBuild).label
+              value: (
+                <>
+                  <span className={styles.factDot} data-tone={statusFact.tone} aria-hidden="true" />
+                  {statusFact.text}
+                </>
+              )
             },
             {
-              label: '来源',
-              value: selectedBuild === null ? '—' : buildSourceLabel(selectedBuild)
+              label: '构建',
+              value: selectedBuild === null ? '—' : formatBuildTime(selectedBuild)
             },
             { label: '参数', value: String(rigState?.parameters.length ?? 0) },
             { label: '动作', value: motionCountLabel(selectedProbe) }
           ]}
           actions={
-            <BuildStatus
-              builds={builds}
-              selectedBuild={selectedBuild}
-              starting={busy === 'build'}
-              startBlockReason={startBlockReason}
-              onSelect={setSelectedBuildId}
-              onStart={startBuild}
-            />
+            <TechnicalDetailsDisclosure className={styles.advancedPreview ?? ''} summary="高级预览">
+              <BuildStatus
+                builds={builds}
+                selectedBuild={selectedBuild}
+                starting={busy === 'build'}
+                startBlockReason={startBlockReason}
+                showStart={builds.length > 0}
+                onSelect={setSelectedBuildId}
+                onStart={startBuild}
+              />
+              <ExternalModelImport
+                versionId={versionId}
+                disabled={busy !== null || updating}
+                compact
+                onImported={handleImported}
+              />
+            </TechnicalDetailsDisclosure>
           }
         />
         {pageError !== null ? (
@@ -505,6 +539,21 @@ export const RigView: React.FC<RigViewProps> = ({
             probeNonce={probeNonce}
             title="实时预览"
             subtitle={updating ? '恢复中' : `${activeExperienceLabel} + 自动眨眼`}
+            emptyAction={
+              <span className={styles.emptyBuild}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={busy !== null || startBlockReason !== null}
+                  onClick={startBuild}
+                >
+                  开始构建
+                </Button>
+                {startBlockReason !== null ? (
+                  <span className={styles.emptyReason}>{startBlockReason}</span>
+                ) : null}
+              </span>
+            }
             tools={
               <span className={styles.previewTabs} role="group" aria-label="预览视图">
                 <button
@@ -586,21 +635,11 @@ export const RigView: React.FC<RigViewProps> = ({
           </div>
 
           <div className={styles.acceptanceRow}>
-            <StageGateStrip items={gateItems} summary="本页验收" />
+            <StageGateStrip compact items={gateItems} summary="本页验收" />
             <span className={styles.acceptanceCount} data-testid="rig-acceptance-count">
-              {updating ? '等模型就绪' : `${String(passCount)} 项通过`}
+              {acceptanceCountLabel}
             </span>
           </div>
-
-          <HandoffReadyPanel
-            build={selectedBuild}
-            plan={acceptance.plan}
-            delivered={delivered}
-            submitting={acceptance.submitting}
-            handoffReason={acceptance.handoffReason}
-            error={acceptance.error}
-            onRunProbe={rerunProbe}
-          />
         </section>
       </div>
     </WorkbenchLayout>

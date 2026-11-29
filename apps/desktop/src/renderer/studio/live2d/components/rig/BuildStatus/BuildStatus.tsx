@@ -16,6 +16,8 @@ export interface BuildStatusProps {
   selectedBuild: ModelBuildDto | null
   starting: boolean
   startBlockReason: string | null
+  /** 空画布承载开始构建时，高级预览里只保留构建选择与证据。 */
+  showStart?: boolean
   onSelect(buildId: string): void
   onStart(): void
 }
@@ -29,6 +31,7 @@ export const BuildStatus: React.FC<BuildStatusProps> = ({
   selectedBuild,
   starting,
   startBlockReason,
+  showStart = true,
   onSelect,
   onStart
 }) => {
@@ -63,17 +66,24 @@ export const BuildStatus: React.FC<BuildStatusProps> = ({
 
       <StatusPill label={progress.label} tone={progress.tone} />
 
-      <Button variant="primary" size="sm" disabled={starting || startBlockReason !== null} onClick={onStart}>
-        开始构建
-      </Button>
+      {showStart ? (
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={starting || startBlockReason !== null}
+          onClick={onStart}
+        >
+          开始构建
+        </Button>
+      ) : null}
 
-      {startBlockReason !== null ? (
+      {showStart && startBlockReason !== null ? (
         <span className={styles.buildReason} title={startBlockReason}>
           {startBlockReason}
         </span>
       ) : null}
 
-      <TechnicalDetailsDisclosure summary="高级预览">
+      <TechnicalDetailsDisclosure summary="构建证据">
         <p className={styles.muted}>{progress.detail}</p>
         {running ? (
           <ProgressBar

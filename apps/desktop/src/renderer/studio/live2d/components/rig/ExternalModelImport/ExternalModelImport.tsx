@@ -8,6 +8,8 @@ import styles from '../rig-components.module.scss'
 export interface ExternalModelImportProps {
   versionId: string
   disabled?: boolean
+  /** 收进高级预览时不再使用整卡边框，只保留导入控件。 */
+  compact?: boolean
   onImported: (result: ModelImportStartResult) => void | Promise<void>
 }
 
@@ -35,6 +37,7 @@ function failureText(error: unknown): string {
 export const ExternalModelImport: React.FC<ExternalModelImportProps> = ({
   versionId,
   disabled = false,
+  compact = false,
   onImported
 }) => {
   const [file, setFile] = React.useState<File | null>(null)
@@ -78,9 +81,13 @@ export const ExternalModelImport: React.FC<ExternalModelImportProps> = ({
   }
 
   return (
-    <section className={styles.card} aria-label="导入模型包" data-testid="external-model-import">
+    <section
+      className={compact ? styles.importBlock : styles.card}
+      aria-label="导入模型包"
+      data-testid="external-model-import"
+    >
       <header className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>导入模型包</h2>
+        <h2 className={compact ? styles.subTitle : styles.cardTitle}>导入模型包</h2>
       </header>
       <p className={styles.muted}>
         导入已导出的 .zip 模型包，不需要 PSD 与 Binder；导入只新增待验收构建，不改动版本文档。

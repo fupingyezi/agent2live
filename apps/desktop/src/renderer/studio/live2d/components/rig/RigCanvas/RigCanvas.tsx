@@ -15,6 +15,8 @@ export interface RigCanvasProps {
   title?: string
   subtitle?: string
   tools?: React.ReactNode
+  /** 空画布里的下一步动作，让开始构建留在预览卡内。 */
+  emptyAction?: React.ReactNode
   onProbeRecord(record: RigProbeRecord | null): void
 }
 
@@ -53,6 +55,7 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
   title = '实时预览',
   subtitle,
   tools,
+  emptyAction,
   onProbeRecord
 }) => {
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
@@ -141,7 +144,10 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
         <canvas ref={canvasRef} className={styles.canvas} aria-label="Live2D 模型预览" />
         {buildId === null ? (
           <div className={styles.overlay}>
-            <p className={styles.muted}>构建完成后在这里加载待验收的模型。</p>
+            <div className={styles.emptyState}>
+              <p className={styles.muted}>构建完成后在这里加载待验收的模型。</p>
+              {emptyAction ?? null}
+            </div>
           </div>
         ) : null}
         {loading || status === 'loading' ? (

@@ -122,7 +122,7 @@ interface HarnessProps {
   probeRecord: RigProbeRecord | null
 }
 
-/** 验收动作由页脚承载；测试用同一 hook 驱动面板与页脚按钮，保持行为等价。 */
+/** 测试用同一 hook 驱动探针面板与交付按钮，保持页面行为等价。 */
 const AcceptanceHarness: React.FC<HarnessProps> = ({ buildValue, probeRecord }) => {
   const acceptance = useRigAcceptance(VERSION_ID, buildValue, probeRecord)
   const busy = acceptance.submitting || acceptance.handingOff
@@ -133,13 +133,13 @@ const AcceptanceHarness: React.FC<HarnessProps> = ({ buildValue, probeRecord }) 
         plan={acceptance.plan}
         delivered={acceptance.delivered}
         submitting={acceptance.submitting}
+        handingOff={acceptance.handingOff}
+        submitBlock={acceptance.submitBlock}
         handoffReason={acceptance.handoffReason}
         error={acceptance.error}
         onRunProbe={vi.fn()}
+        onSubmit={acceptance.submit}
       />
-      <button type="button" disabled={acceptance.submitBlock !== null || busy} onClick={acceptance.submit}>
-        提交体验验收
-      </button>
       <button
         type="button"
         disabled={!acceptance.ready || acceptance.delivered || busy}

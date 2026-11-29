@@ -11,6 +11,59 @@
   line-height: var(--a2l-text-title-line);
 }
 
+/* 事实行把模型身份与运行数字压成一行徽标，右侧留给高级入口。 */
+.factsBar {
+  flex-wrap: nowrap;
+  gap: var(--a2l-space-2);
+  align-items: center;
+}
+
+.factsBar .title {
+  font-size: var(--a2l-text-title-sm-size);
+  font-weight: var(--a2l-text-title-sm-weight);
+  line-height: var(--a2l-text-title-sm-line);
+  white-space: nowrap;
+}
+
+.facts {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--a2l-space-1) var(--a2l-space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--a2l-space-1);
+  max-width: 100%;
+  padding: 2px var(--a2l-space-2);
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-meta-size);
+  line-height: var(--a2l-text-meta-line);
+  white-space: nowrap;
+  background: var(--a2l-color-surface-subtle);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-pill);
+}
+
+.factLabel {
+  flex: 0 0 auto;
+}
+
+.factValue {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--a2l-space-1);
+  min-width: 0;
+  color: var(--a2l-color-text);
+}
+
 .metadata {
   display: flex;
   flex: 1 1 auto;

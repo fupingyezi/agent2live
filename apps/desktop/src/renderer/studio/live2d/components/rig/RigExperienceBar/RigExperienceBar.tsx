@@ -38,7 +38,6 @@ export const RigExperienceBar: React.FC<RigExperienceBarProps> = ({
       data-experience-item="true"
       data-capability={id}
       data-supported={supported ? 'true' : 'false'}
-      aria-label={label}
       aria-pressed={active}
       disabled={!supported}
       onClick={() => onSelect(id)}
@@ -53,11 +52,7 @@ export const RigExperienceBar: React.FC<RigExperienceBarProps> = ({
       }}
     >
       <span className={styles.label}>{label}</span>
-      {!supported ? (
-        <span className={styles.unavailable} aria-hidden="true">
-          不可用
-        </span>
-      ) : null}
+      {!supported ? <span className={styles.unavailable}>{' 不可用'}</span> : null}
     </button>
   )
 }

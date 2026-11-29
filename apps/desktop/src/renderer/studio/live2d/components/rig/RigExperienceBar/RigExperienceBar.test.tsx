@@ -42,7 +42,7 @@ describe('RigExperienceBar', () => {
       <RigExperienceBar id="expression" label="表情" active={false} supported={false} onSelect={onSelect} />
     )
 
-    const row = screen.getByRole('button', { name: '表情' })
+    const row = screen.getByRole('button', { name: '表情 不可用' })
     expect(row).toBeVisible()
     expect(row).toBeDisabled()
     expect(row).toHaveAttribute('data-supported', 'false')
@@ -77,7 +77,7 @@ describe('RigExperienceBar', () => {
     const onSelect = vi.fn()
     render(<RigExperienceBar id="wave" label="挥手" active={false} supported={false} onSelect={onSelect} />)
 
-    const row = screen.getByRole('button', { name: '挥手' })
+    const row = screen.getByRole('button', { name: '挥手 不可用' })
     row.focus()
     await user.keyboard('{Enter}')
     expect(onSelect).not.toHaveBeenCalled()

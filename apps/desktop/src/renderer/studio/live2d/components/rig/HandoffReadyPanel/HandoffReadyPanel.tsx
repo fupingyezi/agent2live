@@ -27,9 +27,12 @@ export interface HandoffReadyPanelProps {
   plan: RigProbePlan | null
   delivered: boolean
   submitting: boolean
+  handingOff: boolean
+  submitBlock: string | null
   handoffReason: string | null
   error: string | null
   onRunProbe(): void
+  onSubmit(): void
 }
 
 /** 验收状态由页面与页脚共享：探针结果决定能否提交，提交后的构建行决定能否标记交付。 */
@@ -157,51 +160,51 @@ export function useRigAcceptance(
 }
 
 /**
- * 体验验收面板只呈现探针结果与保存状态；提交和标记交付由页脚承载，
- * 避免验收卡与操作栏各自维护一套状态。
+ * 体验控件的默认投影只有一行摘要、探针详情和两个动作；
+ * 面板嵌在绑定助手里，不再单独占一张验收卡。
  */
 export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
   build,
   plan,
   delivered,
   submitting,
+  handingOff,
+  submitBlock,
   handoffReason,
   error,
-  onRunProbe
+  onRunProbe,
+  onSubmit
 }) => {
   const requiredRows = plan?.rows.filter((row) => row.required) ?? []
   const passedRequired = requiredRows.filter((row) => row.passed)
+  const busy = submitting || handingOff
 
   return (
     <section
-      className={styles.acceptance}
-      aria-label="体验验收"
+      className={styles.probePanel}
+      aria-label="体验探针"
       data-testid="handoff-ready"
       data-build-id={build?.id ?? ''}
     >
-      <header className={styles.acceptanceHeader}>
-        <span className={styles.row}>
-          <h2 className={styles.subTitle}>体验验收</h2>
-          {plan !== null ? (
+      <TechnicalDetailsDisclosure
+        summary={
+          <span className={styles.probeSummary}>
+            <span>体验探针</span>
             <span className={styles.muted}>
-              {`${String(passedRequired.length)}/${String(requiredRows.length)} 项必需探针通过`}
+              {plan === null
+                ? '等待模型加载'
+                : `${String(passedRequired.length)}/${String(requiredRows.length)} 项必需探针通过`}
             </span>
-          ) : null}
-        </span>
-        <span className={styles.row}>
-          <StatusPill
-            label={delivered ? '已标记交付就绪' : '待验收'}
-            tone={delivered ? 'success' : 'warning'}
-          />
-        </span>
-      </header>
-
-      {build === null ? (
-        <p className={styles.muted}>构建完成后在这里加载模型、运行体验探针并确认交付。</p>
-      ) : plan === null ? (
-        <p className={styles.muted}>模型加载完成后自动运行待机、眨眼、说话、表情与动作探针。</p>
-      ) : (
-        <TechnicalDetailsDisclosure summary="体验探针">
+          </span>
+        }
+      >
+        {plan === null ? (
+          <p className={styles.muted}>
+            {build === null
+              ? '构建完成后自动运行体验探针。'
+              : '模型加载完成后自动运行待机、眨眼、说话、表情与动作探针。'}
+          </p>
+        ) : (
           <ul className={styles.probeList} aria-label="体验探针">
             {plan.rows.map((row) => (
               <li
@@ -218,8 +221,8 @@ export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
               </li>
             ))}
           </ul>
-        </TechnicalDetailsDisclosure>
-      )}
+        )}
+      </TechnicalDetailsDisclosure>
 
       {delivered ? (
         <InlineNotice tone="success">已标记交付就绪。</InlineNotice>
@@ -228,8 +231,16 @@ export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
       ) : null}
 
       <div className={styles.row}>
-        <Button variant="secondary" size="sm" disabled={build === null || submitting} onClick={onRunProbe}>
+        <Button variant="quiet" size="sm" disabled={build === null || busy} onClick={onRunProbe}>
           重新运行体验探针
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={submitBlock !== null || busy || delivered}
+          onClick={onSubmit}
+        >
+          提交体验验收
         </Button>
       </div>
 

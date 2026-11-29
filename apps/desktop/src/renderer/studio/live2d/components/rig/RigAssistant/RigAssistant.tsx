@@ -52,6 +52,8 @@ export interface RigAssistantProps {
   /** 新模型构建期间禁用所有绑定修改，避免候选基于即将过期的输入。 */
   modelUpdating?: boolean
   layersHref: string
+  /** 体验探针与提交动作嵌在助手卡内，保持右栏只有一张主卡。 */
+  acceptanceSlot?: React.ReactNode
   onApplyOperations(operations: RigOperation[]): void
   onLayerRootCauseChange?(rootCause: RigLayerRootCause | null): void
 }
@@ -252,6 +254,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   error,
   modelUpdating = false,
   layersHref,
+  acceptanceSlot,
   onApplyOperations,
   onLayerRootCauseChange
 }) => {
@@ -417,48 +420,9 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
 
         {modelUpdating ? <InlineNotice tone="info">模型更新中，暂时不接受新的绑定修改。</InlineNotice> : null}
 
-        <p className={styles.muted}>描述绑定问题或指定目标部件；候选先进入审查，接受后才会写入当前文档。</p>
-
-        <Field label="绑定意图">
-          <Textarea
-            value={intent}
-            rows={3}
-            maxLength={4000}
-            placeholder="例如：为头部增加角度参数并校正图层归属"
-            disabled={controlsDisabled}
-            onValueChange={setIntent}
-          />
-        </Field>
-
-        <fieldset className={styles.targets}>
-          <legend className={styles.targetsLegend}>目标部件</legend>
-          {state.parts.length === 0 ? (
-            <span className={styles.muted}>先添加绑定部件。</span>
-          ) : (
-            state.parts.map((part) => (
-              <label key={part.id} className={styles.checkboxRow}>
-                <input
-                  type="checkbox"
-                  aria-label={`目标部件 ${part.id}`}
-                  checked={targetPartIds.includes(part.id)}
-                  disabled={controlsDisabled}
-                  onChange={(event) =>
-                    setTargetPartIds((current) =>
-                      event.target.checked
-                        ? [...new Set([...current, part.id])]
-                        : current.filter((id) => id !== part.id)
-                    )
-                  }
-                />
-                {part.id}
-              </label>
-            ))
-          )}
-        </fieldset>
-
-        <Button size="sm" variant="primary" disabled={startDisabled} onClick={startAssistant}>
-          开始 AI 绑定建议
-        </Button>
+        <p className={styles.chatBubble}>
+          告诉我哪里不对，或者先选一个体验动作；候选会先进入审查，不会直接写入文档。
+        </p>
 
         {runId !== null ? (
           <AgentRunPanel runId={runId} title="绑定 AI 运行" onRunStatusChange={handleRunStatusChange} />
@@ -543,6 +507,47 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           )}
         </div>
 
+        <div className={styles.composer}>
+          <Field label="绑定意图">
+            <Textarea
+              value={intent}
+              rows={2}
+              maxLength={4000}
+              placeholder="例如：为头部增加角度参数并校正图层归属"
+              disabled={controlsDisabled}
+              onValueChange={setIntent}
+            />
+          </Field>
+          <fieldset className={styles.targets}>
+            <legend className={styles.targetsLegend}>目标部件</legend>
+            {state.parts.length === 0 ? (
+              <span className={styles.muted}>先添加绑定部件。</span>
+            ) : (
+              state.parts.map((part) => (
+                <label key={part.id} className={styles.checkboxRow}>
+                  <input
+                    type="checkbox"
+                    aria-label={`目标部件 ${part.id}`}
+                    checked={targetPartIds.includes(part.id)}
+                    disabled={controlsDisabled}
+                    onChange={(event) =>
+                      setTargetPartIds((current) =>
+                        event.target.checked
+                          ? [...new Set([...current, part.id])]
+                          : current.filter((id) => id !== part.id)
+                      )
+                    }
+                  />
+                  {part.id}
+                </label>
+              ))
+            )}
+          </fieldset>
+          <Button size="sm" variant="primary" disabled={startDisabled} onClick={startAssistant}>
+            开始 AI 绑定建议
+          </Button>
+        </div>
+
         {actionError !== null ? (
           <p className={styles.error} role="alert">
             {actionError}
@@ -553,6 +558,8 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             {error}
           </p>
         ) : null}
+
+        {acceptanceSlot ?? null}
       </section>
 
       <TechnicalDetailsDisclosure summary="绑定结构">
