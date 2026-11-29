@@ -46,6 +46,45 @@
 .stageButton:hover {
   color: var(--a2l-color-accent-strong);
 }
+.stageRailCompact ol {
+  gap: var(--a2l-space-1);
+}
+.stageRailCompact .stageStep {
+  min-height: 0;
+  padding: var(--a2l-space-1);
+  background: transparent;
+}
+.stageRailCompact .stageStep[data-state='current'] {
+  background: transparent;
+}
+.stageRailCompact .stageLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.stageDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: var(--a2l-color-border-strong);
+  border-radius: var(--a2l-radius-pill);
+}
+.stageStep[data-state='complete'] .stageDot {
+  background: var(--a2l-color-accent);
+}
+.stageStep[data-state='current'] .stageDot {
+  background: var(--a2l-color-accent-strong);
+  box-shadow: 0 0 0 3px var(--a2l-color-accent-soft);
+}
+.stageStep[data-state='blocked'] .stageDot {
+  background: var(--a2l-color-danger);
+}
 .stageMarker {
   font-size: var(--a2l-text-body-sm-size);
   font-weight: 500;

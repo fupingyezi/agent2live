@@ -14,6 +14,7 @@ export interface StageRailProps {
   steps: StageStep[]
   label?: string
   className?: string
+  compact?: boolean
   onSelectStep?: (id: string) => void
   stepTestIdPrefix?: string
 }
@@ -29,19 +30,24 @@ export const StageRail: React.FC<StageRailProps> = ({
   steps,
   label = '阶段进度',
   className,
+  compact = false,
   onSelectStep,
   stepTestIdPrefix
 }) => {
   return (
-    <nav className={cx(styles.stageRail, className)} aria-label={label}>
+    <nav className={cx(styles.stageRail, compact && styles.stageRailCompact, className)} aria-label={label}>
       <ol>
         {steps.map((step) => {
           const current = step.status === 'current'
           const content = (
             <>
-              <span className={styles.stageMarker} aria-hidden="true">
-                {MARKERS[step.status]}
-              </span>
+              {compact ? (
+                <span className={styles.stageDot} aria-hidden="true" />
+              ) : (
+                <span className={styles.stageMarker} aria-hidden="true">
+                  {MARKERS[step.status]}
+                </span>
+              )}
               <span className={styles.stageLabel}>{step.label}</span>
             </>
           )

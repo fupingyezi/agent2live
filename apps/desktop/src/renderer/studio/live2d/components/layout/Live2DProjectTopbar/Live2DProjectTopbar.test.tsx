@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
+import type { Live2DUIStage } from '../../../view-state'
 import {
   Live2DProjectTopbar,
   type Live2DProjectTopbarProps,
@@ -14,10 +15,14 @@ afterEach(() => {
   cleanup()
 })
 
-const SAVE_STATES: Array<{ state: Live2DSaveState; label: string }> = [
-  { state: 'saved', label: '已保存' },
-  { state: 'dirty', label: '有未保存修改' },
-  { state: 'busy', label: '正在处理' }
+const SAVE_STATES: Array<{ stage: Live2DUIStage; state: Live2DSaveState; label: string }> = [
+  { stage: 'prepare', state: 'saved', label: '准备文档已保存' },
+  { stage: 'layers', state: 'saved', label: '图层文档已保存' },
+  { stage: 'psd', state: 'saved', label: '图层文档已保存' },
+  { stage: 'rig', state: 'saved', label: '绑定文档已保存' },
+  { stage: 'prepare', state: 'dirty', label: '准备文档有未保存修改' },
+  { stage: 'rig', state: 'dirty', label: '绑定需要重做' },
+  { stage: 'psd', state: 'busy', label: '正在处理' }
 ]
 
 function renderTopbar(overrides: Partial<Live2DProjectTopbarProps> = {}): Live2DProjectTopbarProps {
@@ -40,24 +45,27 @@ function renderTopbar(overrides: Partial<Live2DProjectTopbarProps> = {}): Live2D
 }
 
 describe('Live2DProjectTopbar', () => {
-  it('shows the back entry and project, version and source identity', () => {
+  it('shows the back entry, character and project identity, source and version', () => {
     renderTopbar()
 
     const topbar = screen.getByTestId('live2d-project-topbar')
     expect(topbar).toHaveAttribute('data-character-id', 'chr_1')
     expect(within(topbar).getByRole('button', { name: '返回角色驾驶舱' })).toBeInTheDocument()
-    expect(within(topbar).getByText('角色 · 凛')).toBeInTheDocument()
+    expect(within(topbar).getByText('凛')).toBeInTheDocument()
     expect(within(topbar).getByText('Live2D 制作')).toBeInTheDocument()
-    expect(within(topbar).getByText('当前版本 第 2 版 · 来源立绘 第 3 版')).toBeInTheDocument()
+    expect(within(topbar).getByText('来源立绘 第 3 版')).toBeInTheDocument()
+    expect(screen.getByTestId('live2d-toggle-history')).toHaveTextContent('Live2D 第 2 版')
   })
 
-  it('falls back to the Live2D workbench identity without a character title', () => {
+  it('renders only the project identity when the character title is missing', () => {
     renderTopbar({ characterTitle: null })
 
-    expect(screen.getByText('Live2D 工作台')).toBeInTheDocument()
+    expect(screen.getByText('Live2D 制作')).toBeInTheDocument()
+    expect(screen.getByText('来源立绘 第 3 版')).toBeInTheDocument()
+    expect(screen.getByTestId('live2d-project-topbar')).not.toHaveTextContent('角色 ·')
   })
 
-  it('renders exactly one stage rail anchored on the current page', () => {
+  it('renders exactly one compact stage rail anchored on the current page', () => {
     renderTopbar({ stage: 'psd' })
 
     const rails = screen.getAllByRole('navigation', { name: '制作阶段进度' })
@@ -69,8 +77,9 @@ describe('Live2DProjectTopbar', () => {
       'current',
       'upcoming'
     ])
-    expect(within(rails[0]!).getByText('PSD')).toBeInTheDocument()
     expect(within(rails[0]!).getAllByRole('button')).toHaveLength(4)
+    expect(screen.getByTestId('live2d-stage-psd')).toHaveTextContent('图层工作台')
+    expect(screen.getByText('3/4 图层工作台')).toBeInTheDocument()
     expect(screen.getByTestId('live2d-stage-psd')).toHaveAttribute('aria-current', 'page')
     expect(screen.getByTestId('live2d-stage-prepare')).not.toHaveAttribute('aria-current')
   })
@@ -88,10 +97,11 @@ describe('Live2DProjectTopbar', () => {
     expect(props.onSelectStage).toHaveBeenCalledTimes(2)
   })
 
-  describe.each(SAVE_STATES)('save state $state', ({ state, label }) => {
-    it(`labels the save state as ${label}`, () => {
-      renderTopbar({ saveState: state })
+  describe.each(SAVE_STATES)('$stage $state', ({ stage, state, label }) => {
+    it(`labels the ${stage} save state as ${label}`, () => {
+      renderTopbar({ stage, saveState: state })
 
+      expect(screen.getByTestId('live2d-project-topbar')).toHaveAttribute('data-save-state', state)
       expect(screen.getByText(label)).toBeInTheDocument()
     })
   })
@@ -101,8 +111,8 @@ describe('Live2DProjectTopbar', () => {
     const props = renderTopbar()
 
     await user.click(screen.getByRole('button', { name: '返回角色驾驶舱' }))
-    await user.click(screen.getByRole('button', { name: '版本历史' }))
-    await user.click(screen.getByRole('button', { name: '切换来源立绘' }))
+    await user.click(screen.getByTestId('live2d-toggle-history'))
+    await user.click(screen.getByTestId('live2d-switch-source'))
 
     expect(props.onBack).toHaveBeenCalledTimes(1)
     expect(props.onOpenHistory).toHaveBeenCalledTimes(1)

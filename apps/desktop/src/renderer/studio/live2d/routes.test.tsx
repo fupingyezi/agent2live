@@ -203,8 +203,8 @@ describe('Live2DRoutes project chrome', () => {
     viewsMock.preparationDirty = true
     renderRoute('/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=prepare')
 
-    expect(await screen.findByText('有未保存修改')).toBeInTheDocument()
-    expect(screen.getByTestId('live2d-project-topbar')).toHaveTextContent('有未保存修改')
+    expect(await screen.findByText('准备文档有未保存修改')).toBeInTheDocument()
+    expect(screen.getByTestId('live2d-project-topbar')).toHaveTextContent('准备文档有未保存修改')
   })
 
   it('navigates between stages from the rail without reloading the shell', async () => {

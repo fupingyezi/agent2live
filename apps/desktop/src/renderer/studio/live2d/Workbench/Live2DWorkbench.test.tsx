@@ -104,7 +104,8 @@ describe('Live2DWorkbench', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     })
     expect(screen.getByTestId('live2d-shell')).toHaveAttribute('data-stage', 'layers')
-    expect(screen.getByTestId('live2d-project-topbar')).toHaveTextContent('当前版本 第 2 版')
+    expect(screen.getByTestId('live2d-project-topbar')).toHaveTextContent('来源立绘 第 3 版')
+    expect(screen.getByTestId('live2d-toggle-history')).toHaveTextContent('Live2D 第 2 版')
     expect(props.onOpenVersion).not.toHaveBeenCalled()
   })
 
