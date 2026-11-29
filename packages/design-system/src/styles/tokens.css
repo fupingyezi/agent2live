@@ -67,6 +67,7 @@
   --a2l-radius-control: 11px;
   --a2l-radius-lg: 14px;
   --a2l-radius-xl: 18px;
+  --a2l-radius-pill: 999px;
 
   --a2l-motion-fast: 120ms;
   --a2l-motion-base: 180ms;

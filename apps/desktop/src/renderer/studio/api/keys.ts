@@ -25,5 +25,6 @@ export const queryKeys = {
   providers: ['providers'] as const,
   provider: (id: string) => ['providers', id] as const,
   assetContent: (id: string) => ['asset-content', id] as const,
-  backups: (characterId: string) => ['characters', characterId, 'backups'] as const
+  backups: (characterId: string) => ['characters', characterId, 'backups'] as const,
+  live2dRoot: ['live2d'] as const
 }

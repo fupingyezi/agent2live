@@ -3,6 +3,11 @@ import { queryKeys } from './keys'
 import type { ServerEvent } from './sse'
 
 export function invalidateForEvent(client: QueryClient, event: ServerEvent): void {
+  // Live2D 事件沿用项目 scope；按类型前缀额外失效专用根，既保留通用项目刷新也不泄漏缓存。
+  if (event.type.startsWith('live2d.')) {
+    void client.invalidateQueries({ queryKey: queryKeys.live2dRoot })
+  }
+
   const { kind, id } = event.scope
 
   if (kind === 'character') {

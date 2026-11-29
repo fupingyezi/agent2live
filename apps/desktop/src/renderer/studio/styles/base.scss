@@ -12,7 +12,7 @@
 *::-webkit-scrollbar-thumb {
   background-color: var(--a2l-color-scrollbar-thumb);
   border: 2px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--a2l-radius-pill);
   background-clip: padding-box;
 }
 *::-webkit-scrollbar-thumb:hover {

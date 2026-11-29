@@ -5,6 +5,7 @@ import { compareViolations, isDirectRun, lineNumber, runCheck, scriptKindFor } f
 
 const COMPONENT_BARRELS = new Set([
   'apps/desktop/src/renderer/studio/components/index.ts',
+  'apps/desktop/src/renderer/studio/live2d/index.ts',
   'apps/desktop/src/renderer/studio/workbench/components/index.ts',
   'packages/design-system/src/patterns/index.ts'
 ])
@@ -15,6 +16,7 @@ const PUBLIC_MODULE_ALIASES = [
   '@studio/api',
   '@studio/components',
   '@studio/hooks',
+  '@studio/live2d',
   '@studio/providers',
   '@studio/routes',
   '@studio/workbench/components',
@@ -22,7 +24,7 @@ const PUBLIC_MODULE_ALIASES = [
 ].sort((left, right) => right.length - left.length)
 
 const RENDERER_ALIASES = ['@renderer/', '@studio/']
-const STUDIO_MODULES = new Set(['api', 'components', 'hooks', 'providers', 'routes', 'workbench'])
+const STUDIO_MODULES = new Set(['api', 'components', 'hooks', 'live2d', 'providers', 'routes', 'workbench'])
 const STUDIO_PREFIX = 'apps/desktop/src/renderer/studio/'
 
 function isComponentBarrel(path) {

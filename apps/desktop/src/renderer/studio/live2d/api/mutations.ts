@@ -1,0 +1,242 @@
+import type {
+  AgentApprovalDecision,
+  AgentAskUserAnswers,
+  DecisionLive2DAuditInput,
+  GenerateReadyArtInput,
+  Live2DPreparationPlanStartResult,
+  Live2DReadyArtRunsStartResult,
+  Live2DReadyArtUploadResult,
+  PlanPreparationInput,
+  StartLive2DAuditInput
+} from '@agent2live/contracts'
+import { newIdempotencyKey } from '@studio/api'
+import { live2dApi } from './client'
+import { getLive2DProject } from './queries'
+import type {
+  Live2DAuditDto,
+  Live2DDocumentDto,
+  Live2DEditRunDto,
+  Live2DProjectDto,
+  Live2DProjectVersionDto,
+  Live2DStage
+} from './types'
+
+export interface CreateLive2DProjectInput {
+  title?: string
+}
+
+export interface CreateLive2DProjectVersionInput {
+  sourceArtVersionId: string
+  allowDuplicateSource: boolean
+}
+
+export interface CreateLive2DVersionResult {
+  version: Live2DProjectVersionDto
+  project: Live2DProjectDto
+}
+
+export interface StartLive2DAuditResult {
+  auditId: string
+  agentRunId: string
+}
+
+export interface SteerAgentRunInput {
+  text: string
+}
+
+export function createLive2DProject(
+  artProjectId: string,
+  input: CreateLive2DProjectInput,
+  idempotencyKey = newIdempotencyKey()
+): Promise<Live2DProjectDto> {
+  return live2dApi.request<Live2DProjectDto>(
+    `/api/v1/art-projects/${encodeURIComponent(artProjectId)}/live2d-projects`,
+    { method: 'POST', body: input, idempotencyKey }
+  )
+}
+
+/** 版本创建会推进项目的活动指针；创建后重取项目，调用方拿到的 revision 可直接用于条件写。 */
+export async function createLive2DVersion(
+  projectId: string,
+  input: CreateLive2DProjectVersionInput,
+  projectRowVersion: number,
+  idempotencyKey = newIdempotencyKey()
+): Promise<CreateLive2DVersionResult> {
+  const version = await live2dApi.request<Live2DProjectVersionDto>(
+    `/api/v1/live2d-projects/${encodeURIComponent(projectId)}/versions`,
+    { method: 'POST', body: input, ifMatch: projectRowVersion, idempotencyKey }
+  )
+  const project = await getLive2DProject(projectId)
+  return { version, project }
+}
+
+export function openLive2DVersion(
+  projectId: string,
+  versionId: string,
+  projectRowVersion: number
+): Promise<Live2DProjectDto> {
+  return live2dApi.request<Live2DProjectDto>(
+    `/api/v1/live2d-projects/${encodeURIComponent(projectId)}/active-version`,
+    { method: 'PATCH', body: { versionId }, ifMatch: projectRowVersion }
+  )
+}
+
+export function setLive2DStage(
+  versionId: string,
+  stage: Live2DStage,
+  versionRowVersion: number
+): Promise<Live2DProjectVersionDto> {
+  return live2dApi.request<Live2DProjectVersionDto>(
+    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/stage`,
+    { method: 'PATCH', body: { stage }, ifMatch: versionRowVersion }
+  )
+}
+
+export function patchLive2DDocument(
+  documentId: string,
+  state: Record<string, unknown>,
+  rowVersion: number
+): Promise<Live2DDocumentDto> {
+  return live2dApi.request<Live2DDocumentDto>(`/api/v1/live2d-documents/${encodeURIComponent(documentId)}`, {
+    method: 'PATCH',
+    body: { state },
+    ifMatch: rowVersion
+  })
+}
+
+export function undoLive2DDocument(documentId: string, rowVersion: number): Promise<Live2DDocumentDto> {
+  return live2dApi.request<Live2DDocumentDto>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/undo`,
+    { method: 'POST', ifMatch: rowVersion }
+  )
+}
+
+export function redoLive2DDocument(documentId: string, rowVersion: number): Promise<Live2DDocumentDto> {
+  return live2dApi.request<Live2DDocumentDto>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/redo`,
+    { method: 'POST', ifMatch: rowVersion }
+  )
+}
+
+export function acceptEditRun(
+  documentId: string,
+  runId: string,
+  documentRowVersion: number
+): Promise<Live2DDocumentDto> {
+  return live2dApi.request<Live2DDocumentDto>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/edit-runs/${encodeURIComponent(runId)}/accept`,
+    { method: 'POST', ifMatch: documentRowVersion }
+  )
+}
+
+export function rejectEditRun(documentId: string, runId: string): Promise<Live2DEditRunDto> {
+  return live2dApi.request<Live2DEditRunDto>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/edit-runs/${encodeURIComponent(runId)}/reject`,
+    { method: 'POST' }
+  )
+}
+
+export function startLive2DAudit(
+  versionId: string,
+  input: StartLive2DAuditInput,
+  idempotencyKey = newIdempotencyKey()
+): Promise<StartLive2DAuditResult> {
+  return live2dApi.request<StartLive2DAuditResult>(
+    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/preparation/audits`,
+    { method: 'POST', body: input, idempotencyKey }
+  )
+}
+
+export function decideLive2DAudit(
+  versionId: string,
+  auditId: string,
+  input: DecisionLive2DAuditInput
+): Promise<Live2DAuditDto> {
+  return live2dApi.request<Live2DAuditDto>(
+    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/preparation/audits/${encodeURIComponent(auditId)}/decisions`,
+    { method: 'POST', body: input }
+  )
+}
+
+export function markLive2DPreparationReady(
+  versionId: string,
+  auditId: string,
+  documentRowVersion: number
+): Promise<Live2DDocumentDto> {
+  return live2dApi.request<Live2DDocumentDto>(
+    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/preparation/ready`,
+    { method: 'POST', body: { auditId }, ifMatch: documentRowVersion }
+  )
+}
+
+export function startPreparationPlan(
+  documentId: string,
+  input: PlanPreparationInput,
+  idempotencyKey = newIdempotencyKey()
+): Promise<Live2DPreparationPlanStartResult> {
+  return live2dApi.request<Live2DPreparationPlanStartResult>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/preparation-plan-runs`,
+    { method: 'POST', body: input, idempotencyKey }
+  )
+}
+
+export function startReadyArtRuns(
+  documentId: string,
+  input: GenerateReadyArtInput,
+  idempotencyKey = newIdempotencyKey()
+): Promise<Live2DReadyArtRunsStartResult> {
+  return live2dApi.request<Live2DReadyArtRunsStartResult>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/ready-art-runs`,
+    { method: 'POST', body: input, idempotencyKey }
+  )
+}
+
+export function uploadReadyArt(
+  documentId: string,
+  file: File,
+  documentRowVersion: number,
+  idempotencyKey = newIdempotencyKey()
+): Promise<Live2DReadyArtUploadResult> {
+  const form = new FormData()
+  form.set('file', file)
+  return live2dApi.request<Live2DReadyArtUploadResult>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/ready-art-uploads`,
+    { method: 'POST', body: form, ifMatch: documentRowVersion, idempotencyKey }
+  )
+}
+
+export function interruptAgentRun(runId: string): Promise<void> {
+  return live2dApi.request<void>(`/api/v1/agent-runs/${encodeURIComponent(runId)}/interrupt`, {
+    method: 'POST'
+  })
+}
+
+export function resumeAgentRun(runId: string): Promise<{ runId: string }> {
+  return live2dApi.request<{ runId: string }>(`/api/v1/agent-runs/${encodeURIComponent(runId)}/resume`, {
+    method: 'POST'
+  })
+}
+
+export function steerAgentRun(runId: string, input: SteerAgentRunInput): Promise<void> {
+  return live2dApi.request<void>(`/api/v1/agent-runs/${encodeURIComponent(runId)}/steer`, {
+    method: 'POST',
+    body: input
+  })
+}
+
+export function answerAgentRun(runId: string, input: AgentAskUserAnswers): Promise<void> {
+  return live2dApi.request<void>(`/api/v1/agent-runs/${encodeURIComponent(runId)}/answers`, {
+    method: 'POST',
+    body: input
+  })
+}
+
+export function decideAgentApproval(
+  approvalId: string,
+  decision: AgentApprovalDecision
+): Promise<{ proofId: string }> {
+  return live2dApi.request<{ proofId: string }>(
+    `/api/v1/agent-approvals/${encodeURIComponent(approvalId)}/decide`,
+    { method: 'POST', body: decision }
+  )
+}

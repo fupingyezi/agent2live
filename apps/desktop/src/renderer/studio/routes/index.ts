@@ -16,5 +16,5 @@ export { ArtWorkbenchPage } from './ArtWorkbenchPage'
 /** 模型连接设置页，管理 Provider 预设、凭据和启用状态。 */
 export { ProvidersPage } from './ProvidersPage'
 
-/** Live2D 流程占位页，展示后续绑定制作入口。 */
-export { Live2DPlaceholderPage } from './Live2DPlaceholderPage'
+/** Live2D 工作台路由入口，按项目、版本和阶段解析页面。 */
+export { Live2DRoutes } from '@studio/live2d'

@@ -1,0 +1,27 @@
+import type {
+  AgentRunDto as ContractAgentRunDto,
+  Live2DAuditDto as ContractLive2DAuditDto,
+  Live2DDocumentDto as ContractLive2DDocumentDto,
+  Live2DEditOperationDto as ContractLive2DEditOperationDto,
+  Live2DEditRunDto as ContractLive2DEditRunDto,
+  Live2DProjectDto as ContractLive2DProjectDto,
+  Live2DProjectVersionDto as ContractLive2DProjectVersionDto
+} from '@agent2live/contracts'
+import type { WithIsoTimestamps } from '@studio/api'
+
+export type { Live2DDocumentKind, Live2DStage } from '@agent2live/contracts'
+
+/** 接口层把毫秒时间戳序列化为 RFC 3339；视图类型跟随响应内容而不是存储值。 */
+export type Live2DProjectDto = WithIsoTimestamps<ContractLive2DProjectDto>
+
+export type Live2DProjectVersionDto = WithIsoTimestamps<ContractLive2DProjectVersionDto>
+
+export type Live2DDocumentDto = WithIsoTimestamps<ContractLive2DDocumentDto>
+
+export type Live2DEditOperationDto = WithIsoTimestamps<ContractLive2DEditOperationDto>
+
+export type Live2DEditRunDto = WithIsoTimestamps<ContractLive2DEditRunDto>
+
+export type Live2DAuditDto = WithIsoTimestamps<ContractLive2DAuditDto>
+
+export type AgentRunDto = WithIsoTimestamps<ContractAgentRunDto>

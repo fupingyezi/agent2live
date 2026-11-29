@@ -7,7 +7,7 @@ import {
   CharacterCreatedPage,
   CharacterCockpitPage,
   CharactersPage,
-  Live2DPlaceholderPage,
+  Live2DRoutes,
   NewCharacterPage,
   ProvidersPage
 } from '@studio/routes'
@@ -22,7 +22,7 @@ export const App: React.FC<EmptyProps> = () => {
         <Route path="characters/:characterId" element={<CharacterCockpitPage />} />
         <Route path="characters/:characterId/art" element={<ArtWorkbenchPage />} />
         <Route path="settings/providers" element={<ProvidersPage />} />
-        <Route path="characters/:characterId/live2d" element={<Live2DPlaceholderPage />} />
+        <Route path="characters/:characterId/live2d/*" element={<Live2DRoutes />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
