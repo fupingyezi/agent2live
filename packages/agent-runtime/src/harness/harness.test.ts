@@ -156,6 +156,9 @@ function memoryStore(now: () => number = () => 1000) {
     async recordDeniedToolCall(record) {
       invocations.push(record)
     },
+    async listToolCalls(runId) {
+      return invocations.filter((record) => record.runId === runId)
+    },
     async createApproval(record) {
       approvals.push(record)
     },
@@ -960,6 +963,60 @@ describe('runtime interaction', () => {
     await harness.interrupt(run.id)
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('cancelled')
+  })
+
+  it('re-arms a persisted question when a new harness resumes after close', async () => {
+    const calls: ProviderChatInput[] = []
+    const gateway = askGatewayOf(
+      { questions: [{ id: 'q1', prompt: '继续？', type: 'confirm' }], timeoutMs: 600_000 },
+      calls
+    )
+    const { store, events } = memoryStore()
+    const sink: EventSink = {
+      async appendDurable(event) {
+        await store.appendEvent(event)
+      },
+      appendLive() {},
+      publishStatus() {}
+    }
+    const first = createAgentHarness(
+      deps({ definitions: [askDefinition], providerGateways: gateway, runStore: store, eventSink: sink })
+    )
+    const run = await first.createRun({
+      ...modelInput,
+      definitionId: 'test.ask',
+      idempotencyKey: 'k-ask-restart'
+    })
+    await waitForStatus(first, run.id, 'waiting_user')
+
+    // 关闭保留等待点：不写取消结果，调用仍停在 started。
+    await first.close()
+    expect((await first.getRun(run.id))?.status).toBe('waiting_user')
+    expect(toolResults(events, run.id)).toEqual([])
+
+    const second = createAgentHarness(
+      deps({
+        definitions: [askDefinition],
+        providerGateways: gateway,
+        runStore: store,
+        eventSink: sink,
+        ownerId: 'test-owner-2'
+      })
+    )
+    try {
+      const resumed = await second.resume(run.id)
+      expect(resumed.status).toBe('waiting_user')
+      await second.answerUser(run.id, { answers: [{ questionId: 'q1', value: 'yes' }] })
+      const settled = await second.awaitTerminal(run.id)
+      expect(settled.status).toBe('completed')
+      // 回答只补齐一次工具结果；重启前没有写入任何结果。
+      expect(toolResults(events, run.id)).toEqual([
+        { ok: true, output: { answers: [{ questionId: 'q1', value: 'yes', usedDefault: false }] } }
+      ])
+      expect(calls).toHaveLength(2)
+    } finally {
+      await second.close()
+    }
   })
 
   it('answers with defaults when the ask times out', async () => {

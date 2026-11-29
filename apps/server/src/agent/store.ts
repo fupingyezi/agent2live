@@ -133,6 +133,21 @@ interface ToolInvocationRow {
   finished_at: number | null
 }
 
+interface ToolCallRow {
+  id: string
+  run_id: string
+  tool_id: string
+  tool_version: string
+  call_id: string
+  input_hash: string
+  output_hash: string | null
+  status: ToolCallRecord['status']
+  error_code: string | null
+  policy_rule: string | null
+  started_at: number
+  finished_at: number | null
+}
+
 /** 终态调用不再接受状态推进；重复写入保持原行，避免重试覆盖已完成的审计结果。 */
 const TERMINAL_TOOL_STATUSES: readonly ToolCallRecord['status'][] = ['succeeded', 'failed', 'denied']
 
@@ -340,6 +355,23 @@ function toProof(row: ApprovalProofRow): ApprovalProofRecord {
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     consumedAt: row.consumed_at
+  }
+}
+
+function toToolCall(row: ToolCallRow): ToolCallRecord {
+  return {
+    id: row.id,
+    runId: row.run_id,
+    toolId: row.tool_id,
+    toolVersion: row.tool_version,
+    callId: row.call_id,
+    inputHash: row.input_hash,
+    outputHash: row.output_hash,
+    status: row.status,
+    errorCode: row.error_code,
+    policyRule: row.policy_rule,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at
   }
 }
 
@@ -780,6 +812,14 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     )
   }
 
+  /** 按开始时间返回 run 的全部调用行；同一时刻开始的调用用 id 兜底，读取次序稳定。 */
+  async function listToolCalls(runId: string): Promise<ToolCallRecord[]> {
+    const rows = db
+      .prepare('select * from agent_tool_invocations where run_id = ? order by started_at asc, id asc')
+      .all(runId) as ToolCallRow[]
+    return rows.map(toToolCall)
+  }
+
   /** 策略拒绝不经过执行生命周期，落一行带规则与结束时间的终态记录。 */
   async function recordDeniedToolCall(record: ToolCallRecord): Promise<void> {
     db.prepare(
@@ -951,7 +991,14 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
 
   function appendLive(event: LiveAgentEvent): void {
     const text = deltaTextOf(event)
-    if (text !== null) mergeMessageDelta(event.runId, text)
+    if (text !== null) {
+      try {
+        mergeMessageDelta(event.runId, text)
+      } catch {
+        // 实时投影写入失败（未知 run、数据库错误）不能吞掉广播本身；
+        // 持久 assistant.message 仍是事实来源，缺失的合并行不影响重放。
+      }
+    }
     broadcast(event.runId, { kind: 'live', event })
   }
 
@@ -1001,6 +1048,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     listMessages,
     recordToolCall,
     updateToolCallStatus,
+    listToolCalls,
     recordDeniedToolCall,
     createApproval,
     getApproval,

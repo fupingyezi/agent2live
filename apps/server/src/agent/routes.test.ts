@@ -866,6 +866,21 @@ describe('agent session routes', () => {
     expect(unauthorized.status).toBe(401)
   })
 
+  it('returns a plain 404 for an overlong session id instead of failing problem rendering', async () => {
+    const { base } = await startApp()
+    // 80 字符足以越过 details 的 64 字符上限，又不会触发服务器的 URI 长度限制。
+    const response = await fetch(`${base}/api/v1/agent-sessions/${'a'.repeat(80)}`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(response.status).toBe(404)
+    const problem = (await response.json()) as {
+      error: { code: string; details: Record<string, unknown> }
+    }
+    expect(problem.error.code).toBe('AGENT_SESSION_NOT_FOUND')
+    // details.sessionId 有长度上限：无法命中已落库会话的标识不写入细节。
+    expect(problem.error.details).not.toHaveProperty('sessionId')
+  })
+
   it('caps the projected runs at the session limit', async () => {
     const { base, store } = await startApp()
     const sessionId = newId('agentSession')

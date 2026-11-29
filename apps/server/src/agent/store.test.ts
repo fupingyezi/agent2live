@@ -3,7 +3,12 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { LiveAgentEvent, NewAgentRunRecord, PersistedAgentEvent } from '@agent2live/agent-runtime'
+import type {
+  AgentStreamItem,
+  LiveAgentEvent,
+  NewAgentRunRecord,
+  PersistedAgentEvent
+} from '@agent2live/agent-runtime'
 import { openDatabase } from '../db/client'
 import { migrate } from '../db/migrate'
 import { createAgentStore } from './store'
@@ -1221,6 +1226,25 @@ describe('agent message delta merging', () => {
     expect(await store.listMessages(runRecord.id)).toEqual([
       { role: 'assistant', content: { text: 'first' } },
       { role: 'assistant', content: { text: 'second' } }
+    ])
+  })
+
+  it('broadcasts a delta even when the merge target run is unknown', async () => {
+    const store = setup()
+    const items: AgentStreamItem[] = []
+    const collected = (async () => {
+      for await (const item of store.subscribe('arun_missing')) {
+        items.push(item)
+        break
+      }
+    })()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    // 未知 run 的合并写入被外键拒绝：实时投影失败不能吞掉广播本身。
+    expect(() => store.appendLive(liveDelta('arun_missing', 'x'))).not.toThrow()
+    await collected
+    expect(items).toEqual([
+      { kind: 'live', event: expect.objectContaining({ runId: 'arun_missing', kind: 'message.delta' }) }
     ])
   })
 })

@@ -7,6 +7,7 @@ import {
   agentInjectContextInputSchema,
   agentSteerInputSchema,
   createAgentRunRequestSchema,
+  isId,
   type AgentApprovalDto,
   type AgentRunDto,
   type AgentRunStatus,
@@ -197,6 +198,9 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
   // 会话查询先判定会话行：存在但没有任何 run 与不存在必须给出不同结果。
   app.get('/api/v1/agent-sessions/:id', async (request) => {
     const sessionId = (request.params as { id: string }).id
+    // 非法标识不可能命中已落库会话；它也不满足 ProblemDetails 的 details 约束，
+    // 因此按无细节的 404 返回，避免超长 id 把错误渲染本身变成 500。
+    if (!isId('agentSession', sessionId)) throw new AppError('AGENT_SESSION_NOT_FOUND')
     const session = await callHarness(() => deps.harness.getSession(sessionId))
     if (!session) throw new AppError('AGENT_SESSION_NOT_FOUND', { sessionId })
     const dto: AgentSessionDto = {

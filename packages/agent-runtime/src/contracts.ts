@@ -740,6 +740,8 @@ export interface AgentRunStore extends LeaseStore {
     patch?: { outputHash?: string | null; errorCode?: string | null; finishedAt?: number }
   ): Promise<void>
   recordDeniedToolCall(record: ToolCallRecord): Promise<void>
+  /** 按开始时间列出 run 的工具调用行；恢复挂起提问时据此定位原调用的审计记录。 */
+  listToolCalls(runId: string): Promise<ToolCallRecord[]>
   createApproval(record: PendingApproval): Promise<void>
   getApproval(id: string): Promise<PendingApproval | null>
   /**

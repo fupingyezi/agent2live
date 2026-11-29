@@ -153,6 +153,9 @@ function memoryStore() {
     async recordDeniedToolCall(record) {
       invocations.push(record)
     },
+    async listToolCalls(runId) {
+      return invocations.filter((record) => record.runId === runId)
+    },
     async createApproval(record) {
       approvals.push(record)
     },
