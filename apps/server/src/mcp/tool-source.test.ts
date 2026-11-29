@@ -1,14 +1,16 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type Database from 'better-sqlite3'
+import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
 import { hashCanonical } from '@agent2live/contracts'
 import { openDatabase } from '../db/client'
 import { migrate } from '../db/migrate'
 import { AppError } from '../errors'
 import { FakeClock } from '../services/clock'
+import type { SecretResolver } from '../services/secret-resolver'
 import type {
   McpCallOptions,
   McpClient,
@@ -19,8 +21,10 @@ import type {
 } from './client'
 import {
   createToolSourceService,
+  isSecretEnvRef,
   mcpModelName,
   type ToolSourceIds,
+  type ToolSourceLogger,
   type ToolSourceService
 } from './tool-source'
 
@@ -83,6 +87,7 @@ class FakeMcpClientFactory implements McpClientFactory {
   readonly behaviours = new Map<string, SourceBehaviour>()
   readonly connections: McpSourceConfig[] = []
   readonly calls: RecordedCall[] = []
+  readonly clients: FakeMcpClient[] = []
 
   behaviour(sourceId: string): SourceBehaviour {
     const existing = this.behaviours.get(sourceId)
@@ -96,8 +101,36 @@ class FakeMcpClientFactory implements McpClientFactory {
     this.connections.push(source)
     const behaviour = this.behaviour(source.id)
     if (behaviour.connectError) throw behaviour.connectError
-    return new FakeMcpClient(source.id, behaviour, this.calls)
+    const client = new FakeMcpClient(source.id, behaviour, this.calls)
+    this.clients.push(client)
+    return client
   }
+}
+
+class FakeSecretResolver implements SecretResolver {
+  readonly resolved: string[] = []
+
+  constructor(private readonly values: Map<string, string>) {}
+
+  async resolve(secretRef: string): Promise<string> {
+    this.resolved.push(secretRef)
+    const value = this.values.get(secretRef)
+    if (value === undefined) throw new AppError('PROVIDER_NOT_CONFIGURED', {})
+    return value
+  }
+
+  redact(value: string): string {
+    let out = value
+    for (const secret of this.values.values()) {
+      out = out.split(secret).join('[REDACTED]')
+    }
+    return out
+  }
+}
+
+interface SetupOptions {
+  secrets?: SecretResolver
+  logger?: ToolSourceLogger
 }
 
 interface Setup {
@@ -105,9 +138,10 @@ interface Setup {
   clock: FakeClock
   clients: FakeMcpClientFactory
   service: ToolSourceService
+  logger?: ToolSourceLogger
 }
 
-function setup(): Setup {
+function setup(options: SetupOptions = {}): Setup {
   const dir = mkdtempSync(join(tmpdir(), 'tool-source-'))
   const db = openDatabase(join(dir, 'app.sqlite'))
   migrate(db, migrations)
@@ -115,17 +149,30 @@ function setup(): Setup {
   const clients = new FakeMcpClientFactory()
   let sequence = 0
   const ids: ToolSourceIds = { next: (kind) => `${kind}_${++sequence}` }
-  const service = createToolSourceService({ db, clock, ids, clients })
+  const service = createToolSourceService({
+    db,
+    clock,
+    ids,
+    clients,
+    ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
+    ...(options.logger === undefined ? {} : { logger: options.logger })
+  })
   cleanups.push(async () => {
     await service.close()
     db.close()
     rmSync(dir, { recursive: true, force: true })
   })
-  return { db, clock, clients, service }
+  return {
+    db,
+    clock,
+    clients,
+    service,
+    ...(options.logger === undefined ? {} : { logger: options.logger })
+  }
 }
 
 function sourceOf(id = 'figma'): McpSourceConfig {
-  return { id, command: 'fake-mcp', args: ['--stdio'], env: { MCP_LOG: 'debug' } }
+  return { id, command: 'fake-mcp', args: ['--stdio'], env: {} }
 }
 
 function toolOf(
@@ -157,6 +204,22 @@ function expectAppError(run: () => unknown): AppError {
   throw new Error('expected AppError')
 }
 
+interface AuditRow {
+  action: string
+  actor_json: string
+  target_id: string
+  outcome: string
+  metadata_json: string
+}
+
+function auditRows(db: Database.Database, action: string): AuditRow[] {
+  return db
+    .prepare(
+      'select action, actor_json, target_id, outcome, metadata_json from audit_events where action = ? order by seq'
+    )
+    .all(action) as AuditRow[]
+}
+
 describe('tool source discovery', () => {
   it('records new tools as pending with a stable model name and network risk', async () => {
     const { service, clients } = setup()
@@ -171,6 +234,7 @@ describe('tool source discovery', () => {
       created: 2,
       changed: 0,
       unchanged: 0,
+      disabled: 0,
       rejected: []
     })
     const definitions = service.listDefinitions()
@@ -187,13 +251,11 @@ describe('tool source discovery', () => {
     expect(definitions[0]!.schemaHash).toBe(hashCanonical(schemaOf('query')))
     expect(mcpModelName('figma', 'export_psd')).toBe('mcp.figma.export_psd@1')
 
-    const sources = service.listSources()
-    expect(sources).toEqual([
+    expect(service.listSources()).toEqual([
       {
         id: 'figma',
         kind: 'mcp-stdio',
         status: 'healthy',
-        config: sourceOf(),
         createdAt: 1000,
         updatedAt: 1000
       }
@@ -291,6 +353,18 @@ describe('tool source discovery', () => {
     })
   })
 
+  it('rejects raw environment values instead of persisting them', async () => {
+    const { service, clients, db } = setup()
+    await expect(
+      service.sync({ ...sourceOf(), env: { API_TOKEN: 'raw-secret-value' } })
+    ).rejects.toMatchObject({
+      code: 'REQUEST_INVALID',
+      details: { reason: 'env_not_secret_ref' }
+    })
+    expect(clients.connections).toEqual([])
+    expect(db.prepare('select count(*) as n from tool_sources').get()).toEqual({ n: 0 })
+  })
+
   it('marks only the failed source unavailable and keeps other sources healthy', async () => {
     const { service, clients } = setup()
     clients.behaviour('broken').connectError = new Error('spawn failed')
@@ -327,6 +401,139 @@ describe('tool source discovery', () => {
     expect(service.listSources()[0]!.status).toBe('unavailable')
     expect(service.listApproved().map((item) => item.toolName)).toEqual(['export_psd'])
   })
+
+  it('disables tools the server no longer returns and keeps them disabled when rediscovered', async () => {
+    const { service, clients } = setup()
+    clients.behaviour('figma').tools = [toolOf('tool_a'), toolOf('tool_b')]
+    await service.sync(sourceOf())
+    for (const definition of service.listDefinitions()) {
+      service.approve('figma', definition.toolName, definition.schemaHash)
+    }
+
+    clients.behaviour('figma').tools = [toolOf('tool_a')]
+    const removed = await service.sync(sourceOf())
+    expect(removed).toMatchObject({ status: 'healthy', unchanged: 1, disabled: 1 })
+    const toolB = service.listDefinitions().find((definition) => definition.toolName === 'tool_b')!
+    expect(toolB.status).toBe('disabled')
+    expect(service.listApproved().map((item) => item.toolName)).toEqual(['tool_a'])
+
+    clients.behaviour('figma').tools = [toolOf('tool_a'), toolOf('tool_b')]
+    const rediscovered = await service.sync(sourceOf())
+    expect(rediscovered).toMatchObject({ status: 'healthy', disabled: 0 })
+    expect(service.listDefinitions().find((definition) => definition.toolName === 'tool_b')!.status).toBe(
+      'disabled'
+    )
+  })
+
+  it('serializes concurrent syncs for the same source', async () => {
+    const { service, clients } = setup()
+    clients.behaviour('figma').tools = [toolOf('export_psd')]
+
+    const [first, second] = await Promise.all([service.sync(sourceOf()), service.sync(sourceOf())])
+
+    expect(first).toEqual(second)
+    expect(clients.connections.filter((source) => source.id === 'figma')).toHaveLength(1)
+    expect(service.listDefinitions()).toHaveLength(1)
+  })
+
+  it('writes success and failure discovery audits and logs a redacted cause', async () => {
+    const logger = { warn: vi.fn() }
+    const secrets = new FakeSecretResolver(new Map([['sec_env_1', 's3cr3t-value']]))
+    const { service, clients, db } = setup({ secrets, logger })
+    clients.behaviour('figma').tools = [toolOf('export_psd')]
+
+    await service.sync(sourceOf())
+    const synced = auditRows(db, 'tool_source.synced')
+    expect(synced).toHaveLength(1)
+    expect(synced[0]!.outcome).toBe('success')
+    expect(synced[0]!.target_id).toBe('figma')
+    expect(JSON.parse(synced[0]!.metadata_json)).toMatchObject({
+      status: 'healthy',
+      discovered: 1,
+      created: 1,
+      rejected: 0
+    })
+
+    clients.behaviour('figma').connectError = new Error('spawn failed with s3cr3t-value')
+    const failed = await service.sync({ ...sourceOf(), env: { API_TOKEN: 'secret:sec_env_1' } })
+
+    expect(failed.status).toBe('unavailable')
+    const unavailable = auditRows(db, 'tool_source.unavailable')
+    expect(unavailable).toHaveLength(1)
+    expect(unavailable[0]!.outcome).toBe('failed')
+    expect(JSON.parse(unavailable[0]!.metadata_json)).toEqual({
+      stage: 'connect',
+      code: 'TOOL_SOURCE_UNAVAILABLE',
+      discovered: 0
+    })
+    expect(logger.warn).toHaveBeenCalledWith(
+      'tool_source.unavailable',
+      expect.objectContaining({
+        sourceId: 'figma',
+        stage: 'connect',
+        code: 'TOOL_SOURCE_UNAVAILABLE',
+        cause: 'spawn failed with [REDACTED]'
+      })
+    )
+  })
+})
+
+describe('tool source secrets', () => {
+  it('persists only secret references, resolves them for connect and keeps them out of listSources', async () => {
+    const secrets = new FakeSecretResolver(new Map([['sec_env_1', 's3cr3t-value']]))
+    const { service, clients, db } = setup({ secrets })
+    clients.behaviour('figma').tools = [toolOf('export_psd')]
+    const source = { ...sourceOf(), env: { API_TOKEN: 'secret:sec_env_1' } }
+
+    await service.sync(source)
+    const row = db.prepare('select config_json from tool_sources where id = ?').get('figma') as {
+      config_json: string
+    }
+    expect(row.config_json).toContain('secret:sec_env_1')
+    expect(row.config_json).not.toContain('s3cr3t-value')
+    expect(clients.connections[0]!.env).toEqual({ API_TOKEN: 's3cr3t-value' })
+    expect(JSON.stringify(service.listSources())).not.toContain('s3cr3t-value')
+    expect(JSON.stringify(service.listSources())).not.toContain('secret:sec_env_1')
+    expect(secrets.resolved).toEqual(['sec_env_1'])
+
+    const definition = service.listDefinitions()[0]!
+    service.approve('figma', 'export_psd', definition.schemaHash)
+    await service.call('figma', 'export_psd', {}, { signal: new AbortController().signal, timeoutMs: 1000 })
+    expect(clients.connections.at(-1)!.env).toEqual({ API_TOKEN: 's3cr3t-value' })
+    expect(secrets.resolved).toEqual(['sec_env_1', 'sec_env_1'])
+    expect(isSecretEnvRef('secret:sec_env_1')).toBe(true)
+    expect(isSecretEnvRef('plain')).toBe(false)
+  })
+
+  it('marks a source unavailable when secret references cannot be resolved', async () => {
+    const secrets = new FakeSecretResolver(new Map())
+    const { service } = setup({ secrets })
+    const result = await service.sync({ ...sourceOf(), env: { API_TOKEN: 'secret:missing' } })
+    expect(result).toMatchObject({ status: 'unavailable', errorCode: 'TOOL_SOURCE_UNAVAILABLE' })
+  })
+
+  it('treats missing resolver wiring as an unavailable source rather than a config error', async () => {
+    const { service } = setup()
+    const result = await service.sync({ ...sourceOf(), env: { API_TOKEN: 'secret:sec_env_1' } })
+    expect(result).toMatchObject({ status: 'unavailable', errorCode: 'TOOL_SOURCE_UNAVAILABLE' })
+  })
+
+  it('re-syncs persisted sources through syncStored', async () => {
+    const secrets = new FakeSecretResolver(new Map([['sec_env_1', 's3cr3t-value']]))
+    const { service, clients } = setup({ secrets })
+    clients.behaviour('figma').tools = [toolOf('export_psd')]
+    await service.sync({ ...sourceOf(), env: { API_TOKEN: 'secret:sec_env_1' } })
+
+    clients.behaviour('figma').tools = [toolOf('export_psd'), toolOf('refresh')]
+    const results = await service.syncStored()
+
+    expect(results).toHaveLength(1)
+    expect(results[0]).toMatchObject({ sourceId: 'figma', status: 'healthy', created: 1 })
+    expect(service.listDefinitions().map((definition) => definition.toolName)).toEqual([
+      'export_psd',
+      'refresh'
+    ])
+  })
 })
 
 describe('tool approval', () => {
@@ -358,6 +565,23 @@ describe('tool approval', () => {
     expect(service.approve('figma', 'export_psd', definition.schemaHash).status).toBe('approved')
   })
 
+  it('does not re-enable a disabled tool unless explicitly allowed', async () => {
+    const { service, clients } = setup()
+    clients.behaviour('figma').tools = [toolOf('tool_a'), toolOf('tool_b')]
+    await service.sync(sourceOf())
+    const toolB = service.listDefinitions().find((definition) => definition.toolName === 'tool_b')!
+    service.approve('figma', 'tool_b', toolB.schemaHash)
+
+    clients.behaviour('figma').tools = [toolOf('tool_a')]
+    await service.sync(sourceOf())
+
+    const refused = expectAppError(() => service.approve('figma', 'tool_b', toolB.schemaHash))
+    expect(refused.code).toBe('TOOL_DISABLED')
+    const allowed = service.approve('figma', 'tool_b', toolB.schemaHash, { allowDisabled: true })
+    expect(allowed.status).toBe('approved')
+    expect(allowed.approvedSchemaHash).toBe(toolB.schemaHash)
+  })
+
   it('returns only approved definitions whose hash still equals the approved hash', async () => {
     const { service, clients, db } = setup()
     clients.behaviour('figma').tools = [
@@ -378,6 +602,20 @@ describe('tool approval', () => {
 
     expect(service.listApproved().map((item) => item.toolName)).toEqual(['tool_a'])
   })
+
+  it('audits approvals as the local user', async () => {
+    const { service, clients, db } = setup()
+    clients.behaviour('figma').tools = [toolOf('export_psd')]
+    await service.sync(sourceOf())
+    const definition = service.listDefinitions()[0]!
+
+    service.approve('figma', 'export_psd', definition.schemaHash)
+
+    const approved = auditRows(db, 'tool.approved')
+    expect(approved).toHaveLength(1)
+    expect(JSON.parse(approved[0]!.actor_json)).toEqual({ kind: 'local-user' })
+    expect(approved[0]!.outcome).toBe('success')
+  })
 })
 
 describe('tool invocation', () => {
@@ -393,13 +631,13 @@ describe('tool invocation', () => {
     return { setup: value, definition }
   }
 
-  it('proxies approved calls with the caller arguments and reuses the connection', async () => {
+  it('proxies approved calls with the caller arguments, reuses the connection and audits without payloads', async () => {
     const { setup: value } = await approvedSource()
 
     const first = await value.service.call(
       'figma',
       'export_psd',
-      { query: 'layers' },
+      { query: 'top-secret-arg' },
       { signal: new AbortController().signal, timeoutMs: 1000 }
     )
     expect(first).toEqual({ content: [{ type: 'text', text: 'export_psd' }], isError: false })
@@ -414,32 +652,70 @@ describe('tool invocation', () => {
     expect(value.clients.calls[0]).toMatchObject({
       sourceId: 'figma',
       name: 'export_psd',
-      args: { query: 'layers' }
+      args: { query: 'top-secret-arg' }
     })
     expect(value.clients.calls[0]!.input.timeoutMs).toBe(1000)
     expect(value.clients.connections.filter((source) => source.id === 'figma')).toHaveLength(2)
+
+    const calls = auditRows(value.db, 'tool.call')
+    expect(calls).toHaveLength(2)
+    const metadata = JSON.parse(calls[0]!.metadata_json) as Record<string, unknown>
+    expect(metadata).toMatchObject({
+      sourceId: 'figma',
+      toolName: 'export_psd',
+      modelName: 'mcp.figma.export_psd@1',
+      outcome: 'completed'
+    })
+    expect(metadata['durationMs']).toBeGreaterThanOrEqual(0)
+    expect(metadata).not.toHaveProperty('args')
+    expect(JSON.stringify(metadata)).not.toContain('top-secret-arg')
+    expect(calls[0]!.outcome).toBe('success')
   })
 
-  it('refuses unapproved tools, unknown tools and unavailable sources', async () => {
-    const { service, clients } = setup()
-    clients.behaviour('figma').tools = [toolOf('export_psd')]
+  it('keeps call audits writable when a tool name contains reserved keywords', async () => {
+    const { service, clients, db } = setup()
+    clients.behaviour('figma').tools = [toolOf('send_message')]
     await service.sync(sourceOf())
+    const definition = service.listDefinitions()[0]!
+    service.approve('figma', 'send_message', definition.schemaHash)
+
+    await service.call('figma', 'send_message', {}, { signal: new AbortController().signal, timeoutMs: 1000 })
+
+    const calls = auditRows(db, 'tool.call')
+    expect(calls).toHaveLength(1)
+    expect(JSON.parse(calls[0]!.metadata_json)).toMatchObject({ outcome: 'completed' })
+    expect(JSON.parse(calls[0]!.metadata_json)).not.toHaveProperty('toolName')
+  })
+
+  it('refuses pending, disabled, stale and unknown tools with stable codes', async () => {
+    const { setup: value, definition } = await approvedSource()
     const input = { signal: new AbortController().signal, timeoutMs: 1000 }
 
-    const unapproved = await service.call('figma', 'export_psd', {}, input).catch((error: unknown) => error)
-    expect(unapproved).toBeInstanceOf(AppError)
-    expect((unapproved as AppError).code).toBe('TOOL_SCHEMA_CHANGED')
+    value.db
+      .prepare("update tool_definitions set status = 'pending_reapproval' where id = ?")
+      .run(definition.id)
+    await expect(value.service.call('figma', 'export_psd', {}, input)).rejects.toMatchObject({
+      code: 'TOOL_DISABLED'
+    })
 
-    await expect(service.call('figma', 'missing_tool', {}, input)).rejects.toMatchObject({
+    value.db.prepare("update tool_definitions set status = 'disabled' where id = ?").run(definition.id)
+    await expect(value.service.call('figma', 'export_psd', {}, input)).rejects.toMatchObject({
+      code: 'TOOL_DISABLED'
+    })
+
+    value.db
+      .prepare("update tool_definitions set status = 'approved', approved_schema_hash = ? where id = ?")
+      .run('e'.repeat(64), definition.id)
+    await expect(value.service.call('figma', 'export_psd', {}, input)).rejects.toMatchObject({
+      code: 'TOOL_SCHEMA_CHANGED'
+    })
+
+    await expect(value.service.call('figma', 'missing_tool', {}, input)).rejects.toMatchObject({
       code: 'TOOL_NOT_FOUND'
     })
-    await expect(service.call('other', 'export_psd', {}, input)).rejects.toMatchObject({
+    await expect(value.service.call('other', 'export_psd', {}, input)).rejects.toMatchObject({
       code: 'TOOL_SOURCE_UNAVAILABLE'
     })
-
-    const definition = service.listDefinitions()[0]!
-    service.approve('figma', 'export_psd', definition.schemaHash)
-    expect(service.listApproved()).toHaveLength(1)
   })
 
   it('aborts an invocation that exceeds its timeout', async () => {
@@ -462,6 +738,115 @@ describe('tool invocation', () => {
       value.service.call('figma', 'export_psd', {}, { signal: new AbortController().signal, timeoutMs: 20 })
     ).rejects.toMatchObject({ code: 'TOOL_TIMEOUT' })
     expect(aborted).toBe(true)
+    const calls = auditRows(value.db, 'tool.call')
+    expect(JSON.parse(calls.at(-1)!.metadata_json)).toMatchObject({ outcome: 'timeout' })
+  })
+
+  it('maps a client-enforced SDK request timeout to TOOL_TIMEOUT and aborts the service deadline', async () => {
+    const { setup: value } = await approvedSource()
+    const behaviour = value.clients.behaviour('figma')
+    let aborted = false
+    behaviour.callTool = (_name, _args, input) =>
+      new Promise<never>((_resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new McpError(ErrorCode.RequestTimeout, 'Request timed out')),
+          10
+        )
+        input.signal.addEventListener(
+          'abort',
+          () => {
+            aborted = true
+            clearTimeout(timer)
+          },
+          { once: true }
+        )
+      })
+
+    await expect(
+      value.service.call('figma', 'export_psd', {}, { signal: new AbortController().signal, timeoutMs: 500 })
+    ).rejects.toMatchObject({ code: 'TOOL_TIMEOUT' })
+    expect(aborted).toBe(true)
+  })
+
+  it('maps caller aborts to AGENT_RUN_CANCELLED instead of a source failure', async () => {
+    const { setup: value } = await approvedSource()
+    value.clients.behaviour('figma').callTool = (_name, _args, input) =>
+      new Promise<never>((_resolve, reject) => {
+        input.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+    const controller = new AbortController()
+
+    const pending = expect(
+      value.service.call('figma', 'export_psd', {}, { signal: controller.signal, timeoutMs: 5000 })
+    ).rejects.toMatchObject({ code: 'AGENT_RUN_CANCELLED' })
+    controller.abort()
+    await pending
+    const calls = auditRows(value.db, 'tool.call')
+    expect(JSON.parse(calls.at(-1)!.metadata_json)).toMatchObject({ outcome: 'cancelled' })
+  })
+
+  it('rejects a timeout above the sane maximum before connecting', async () => {
+    const { setup: value } = await approvedSource()
+    const connections = value.clients.connections.length
+
+    await expect(
+      value.service.call(
+        'figma',
+        'export_psd',
+        {},
+        { signal: new AbortController().signal, timeoutMs: 600_001 }
+      )
+    ).rejects.toMatchObject({
+      code: 'REQUEST_INVALID',
+      details: { reason: 'timeout_too_large' }
+    })
+    expect(value.clients.connections).toHaveLength(connections)
+  })
+
+  it('closes pooled clients and reconnects after close or failure', async () => {
+    const { setup: value } = await approvedSource()
+    const input = { signal: new AbortController().signal, timeoutMs: 1000 }
+    await value.service.call('figma', 'export_psd', {}, input)
+    const pooled = value.clients.clients.at(-1)!
+
+    await value.service.close()
+    expect(pooled.closeCount).toBe(1)
+    await value.service.call('figma', 'export_psd', {}, input)
+    expect(value.clients.connections.filter((source) => source.id === 'figma')).toHaveLength(3)
+
+    value.clients.behaviour('figma').callTool = async () => {
+      throw new Error('transport closed')
+    }
+    await expect(value.service.call('figma', 'export_psd', {}, input)).rejects.toMatchObject({
+      code: 'TOOL_SOURCE_UNAVAILABLE'
+    })
+    delete value.clients.behaviour('figma').callTool
+    await expect(value.service.call('figma', 'export_psd', {}, input)).resolves.toMatchObject({
+      isError: false
+    })
+    expect(value.clients.connections.filter((source) => source.id === 'figma')).toHaveLength(4)
+  })
+
+  it('reconnects when the persisted source config changes', async () => {
+    const { setup: value } = await approvedSource()
+    const input = { signal: new AbortController().signal, timeoutMs: 1000 }
+    await value.service.call('figma', 'export_psd', {}, input)
+    const pooled = value.clients.clients.at(-1)!
+
+    await value.service.sync({ ...sourceOf(), command: 'fake-mcp-next' })
+    await value.service.call('figma', 'export_psd', {}, input)
+
+    expect(pooled.closeCount).toBe(1)
+    expect(value.clients.connections.at(-1)!.command).toBe('fake-mcp-next')
+  })
+
+  it('re-fetches remote tools for registration without exposing persisted config', async () => {
+    const { setup: value } = await approvedSource()
+    const tools = await value.service.listRemoteTools('figma')
+    expect(tools.map((tool) => tool.name)).toEqual(['export_psd'])
+    await expect(value.service.listRemoteTools('other')).rejects.toMatchObject({
+      code: 'TOOL_SOURCE_UNAVAILABLE'
+    })
   })
 })
 

@@ -1,7 +1,11 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 
-/** 外部工具来源的启动参数；env 是完整的子进程环境，不由宿主隐式继承。 */
+/**
+ * 外部工具来源的启动参数。env 是已解析的具体环境变量值，子进程不会隐式继承宿主环境；
+ * secret 引用只存在于持久化配置里，连接前必须由调用方解析成这里的实际值。
+ */
 export interface McpSourceConfig {
   id: string
   command: string
@@ -37,6 +41,12 @@ export interface McpClientFactory {
   connect(source: McpSourceConfig): Promise<McpClient>
 }
 
+export interface StdioTransportParams {
+  command: string
+  args: string[]
+  env: Record<string, string>
+}
+
 export interface StdioMcpClientFactoryOptions {
   clientName?: string
   clientVersion?: string
@@ -44,6 +54,8 @@ export interface StdioMcpClientFactoryOptions {
   requestTimeoutMs?: number
   /** 工具列表分页上限，防止异常服务端无限翻页。 */
   maxToolPages?: number
+  /** 测试或宿主自定义传输的注入点；默认拉起 stdio 子进程。 */
+  transportFactory?: (params: StdioTransportParams) => Transport
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
@@ -99,19 +111,22 @@ class SdkMcpClient implements McpClient {
 
 /**
  * stdio 传输的生产实现：每次 connect 拉起一个独立子进程。
- * 来源未显式给出环境变量时退回 SDK 的安全默认集合，否则只使用配置声明的变量，
- * 避免宿主进程的密钥被无意带进外部工具。
+ * 传入 env 非空时子进程只拿到这些已解析的值；为空时退回 SDK 的安全默认集合
+ * （PATH 等运行必需变量），不会把宿主进程的完整环境带进外部工具。
  */
 export function createStdioMcpClientFactory(options: StdioMcpClientFactoryOptions = {}): McpClientFactory {
   const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
   const maxToolPages = options.maxToolPages ?? DEFAULT_MAX_TOOL_PAGES
   return {
     async connect(source) {
-      const transport = new StdioClientTransport({
+      const params: StdioTransportParams = {
         command: source.command,
         args: [...source.args],
         env: Object.keys(source.env).length === 0 ? getDefaultEnvironment() : { ...source.env }
-      })
+      }
+      const transport = options.transportFactory
+        ? options.transportFactory(params)
+        : new StdioClientTransport(params)
       const client = new Client(
         {
           name: options.clientName ?? 'agent2live',

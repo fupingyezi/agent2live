@@ -161,6 +161,21 @@ describe('external integration error codes', () => {
     })
   })
 
+  it('treats pending or disabled tools as a non-retryable conflict', () => {
+    expect(ERROR_REGISTRY.TOOL_DISABLED).toMatchObject({
+      code: 'TOOL_DISABLED',
+      httpStatus: 409,
+      category: 'conflict',
+      retryable: false,
+      severity: 'warning',
+      userAction: 'none',
+      messageKey: 'errors.toolDisabled'
+    })
+    expect(() =>
+      buildProblem({ ...baseProblem, code: 'TOOL_DISABLED', details: { sourceId: 'figma-designer' } })
+    ).toThrow(/details/i)
+  })
+
   it('treats unconfigured or unreachable external agents as a dependency failure', () => {
     expect(ERROR_REGISTRY.AGENT_EXTERNAL_UNAVAILABLE).toMatchObject({
       code: 'AGENT_EXTERNAL_UNAVAILABLE',

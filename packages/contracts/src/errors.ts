@@ -1634,6 +1634,17 @@ export const ERROR_REGISTRY = {
       })
       .strict()
   ),
+  TOOL_DISABLED: def(
+    'TOOL_DISABLED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.toolDisabled',
+    'none',
+    '工具不可调用',
+    '工具尚未批准、已被禁用或缺少有效批准，不能调用'
+  ),
   SANDBOX_UNAVAILABLE: def(
     'SANDBOX_UNAVAILABLE',
     503,
