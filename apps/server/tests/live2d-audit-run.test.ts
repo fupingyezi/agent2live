@@ -6,6 +6,7 @@ import {
   newId,
   type Live2DAuditDto,
   type StartLive2DAuditInput,
+  type SuitabilityCheckId,
   type TargetRequirements
 } from '@agent2live/contracts'
 import type { AgentHarness } from '@agent2live/agent-runtime'
@@ -13,8 +14,10 @@ import type { AppError } from '../src/errors'
 import {
   LIVE2D_PREPARATION_AUDIT_MODEL_ID,
   LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
-  LIVE2D_PREPARATION_DEFINITION_VERSION
+  LIVE2D_PREPARATION_DEFINITION_VERSION,
+  live2dPreparationAuditModelDefinition
 } from '../src/agent/definitions/live2d-preparation'
+import { createLive2DHostDomain } from '../src/live2d/agent-domain'
 import { Live2DPreparationService } from '../src/live2d/preparation/audit-service'
 import {
   runScriptAudit,
@@ -268,7 +271,7 @@ function visionObservation() {
 }
 
 describe('live2d preparation audit runs', () => {
-  it('finalizes a script-only audit through the harness and records the current audit pointer', async () => {
+  it('finalizes a script-only audit through the harness without touching the preparation document', async () => {
     const { ctx, seed } = await fixture()
     try {
       const subjectAssetId = await ingest(ctx, transparentSingle.bytes, 'transparent-subject.png')
@@ -297,7 +300,13 @@ describe('live2d preparation audit runs', () => {
       })
 
       const persisted = preparationDocument(ctx, seed)
-      expect(persisted.state).toMatchObject({ subjectAssetId, target: TARGET })
+      expect(persisted.state).toMatchObject({
+        subjectAssetId,
+        auditSubjectAssetId: subjectAssetId,
+        target: TARGET
+      })
+      // 审计启动只写主体与目标；收尾不得推进文档版本或改写内容。
+      expect(ctx.services.live2dDocuments.listOperations(persisted.id)).toHaveLength(2)
 
       const ready = await waitForReady(ctx, seed.live2dProjectVersionId, started.auditId)
       expect(ready.status).toBe('preview_ready')
@@ -320,14 +329,9 @@ describe('live2d preparation audit runs', () => {
       })
 
       const after = preparationDocument(ctx, seed)
-      expect(after.state.audit).toEqual({
-        auditId: started.auditId,
-        status: 'preview_ready',
-        overall: 'incomplete',
-        summary: ready.report?.summary
-      })
-      expect(after.rowVersion).toBeGreaterThan(persisted.rowVersion)
-      // 两笔手工编辑分别写入主体和目标；审计指针只推进行版本，从不追加操作。
+      expect(after.rowVersion).toBe(persisted.rowVersion)
+      expect(after.contentHash).toBe(persisted.contentHash)
+      expect(after.state.audit).toBeUndefined()
       expect(ctx.services.live2dDocuments.listOperations(after.id)).toHaveLength(2)
 
       const event = ctx.db
@@ -338,11 +342,52 @@ describe('live2d preparation audit runs', () => {
         auditId: started.auditId,
         agentRunId: started.agentRunId,
         versionId: seed.live2dProjectVersionId,
+        subjectAssetId,
         status: 'preview_ready',
         overall: 'incomplete',
         checkCount: 12,
-        needUserCount: SEMANTIC_CHECKS.length
+        needUserCount: SEMANTIC_CHECKS.length,
+        visionFailure: null
       })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('audits an explicit source even after a ready-art upload pinned another subject', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const initial = preparationDocument(ctx, seed)
+      const prepared = ctx.services.live2dDocuments.patch(
+        initial.id,
+        { state: { ...initial.state, target: TARGET } },
+        initial.rowVersion,
+        IDS
+      )
+      const uploaded = await ctx.services.live2dReadyArt.uploadReadyArt(
+        prepared.id,
+        { bytes: transparentSingle.bytes, mediaType: 'image/png', originalName: 'ready-art.png' },
+        prepared.rowVersion,
+        'pin-upload',
+        IDS
+      )
+      await waitForReady(ctx, seed.live2dProjectVersionId, uploaded.auditId)
+      expect(preparationDocument(ctx, seed).state.auditSubjectAssetId).toBe(uploaded.assetId)
+
+      const sourceAssetId = seed.primaryArtworkAssetId
+      const started = await startScriptAudit(
+        ctx,
+        seed,
+        { subjectAssetId: sourceAssetId, target: TARGET },
+        'pin-source-audit'
+      )
+      const ready = await waitForReady(ctx, seed.live2dProjectVersionId, started.auditId)
+      expect(ready.status).toBe('preview_ready')
+      expect(ready.subjectAssetId).toBe(sourceAssetId)
+      const resolution = ready.report?.checks.find((check) => check.id === 'resolution.min')
+      expect(resolution?.message).toContain('320x480')
+      expect(resolution?.message).not.toContain('1024x1024')
+      expect(preparationDocument(ctx, seed).state.auditSubjectAssetId).toBe(sourceAssetId)
     } finally {
       await ctx.close()
     }
@@ -495,7 +540,7 @@ describe('live2d preparation audit runs', () => {
     }
   })
 
-  it('marks an audit stale when the preparation subject or target changes after it ran', async () => {
+  it('marks an audit stale when the target changes and keeps it pinned to its own subject', async () => {
     const { ctx, seed } = await fixture()
     try {
       const subjectAssetId = await ingest(ctx, transparentSingle.bytes, 'stale-subject.png')
@@ -528,12 +573,16 @@ describe('live2d preparation audit runs', () => {
         ctx,
         seed,
         { subjectAssetId, target: { ...TARGET, bodyRange: 'bust' } },
-        'audit-stale-asset'
+        'audit-pinned-asset'
       )
       await waitForReady(ctx, seed.live2dProjectVersionId, second.auditId)
       patchPreparation(ctx, seed, { subjectAssetId: replacement })
+      // 显式主体变化不改变审计行指向的图；它仍然是关于原主体的有效报告。
+      expect(
+        ctx.services.live2dPreparation.getAudit(seed.live2dProjectVersionId, second.auditId).status
+      ).toBe('preview_ready')
       const document = preparationDocument(ctx, seed)
-      const assetStale = thrownError(() =>
+      const blocked = thrownError(() =>
         ctx.services.live2dPreparation.markReady(
           seed.live2dProjectVersionId,
           document.rowVersion,
@@ -541,10 +590,8 @@ describe('live2d preparation audit runs', () => {
           IDS
         )
       )
-      expect(assetStale.code).toBe('LIVE2D_AUDIT_STALE')
-      expect(
-        ctx.services.live2dPreparation.getAudit(seed.live2dProjectVersionId, second.auditId).status
-      ).toBe('stale')
+      // 审计没有因显式主体变化而失效；完成仍被未决策的语义检查拦住。
+      expect(blocked.code).toBe('LIVE2D_AUDIT_INCOMPLETE')
     } finally {
       await ctx.close()
     }
@@ -592,12 +639,7 @@ describe('live2d preparation audit runs', () => {
       expect(audit.agentRunId).toBe(runId)
       expect(audit.report?.checks).toHaveLength(12)
       expect(audit.overall).toBe(audit.report?.overall)
-      expect(preparationDocument(ctx, seed).state.audit).toEqual({
-        auditId,
-        status: 'preview_ready',
-        overall: audit.overall,
-        summary: audit.report?.summary
-      })
+      expect(preparationDocument(ctx, seed).state.audit).toBeUndefined()
     } finally {
       await ctx.close()
     }
@@ -644,6 +686,7 @@ describe('live2d preparation audit runs', () => {
 
       const audit = ctx.services.live2dPreparation.getAudit(seed.live2dProjectVersionId, auditId)
       expect(audit.status).toBe('preview_ready')
+      expect(preparationDocument(ctx, seed).state.audit).toBeUndefined()
       const checks = new Map(audit.report?.checks.map((check) => [check.id, check]) ?? [])
       expect(checks.get('text.presence')).toMatchObject({ status: 'pass' })
       expect(checks.get('identity.anchors')).toMatchObject({ status: 'pass' })
@@ -729,12 +772,7 @@ describe('live2d preparation audit runs', () => {
         expect(audit.overall).toBe('incomplete')
         expect(audit.report).toBeNull()
         expect(audit.finishedAt).not.toBeNull()
-        expect(preparationDocument(ctx, seed).state.audit).toEqual({
-          auditId,
-          status: 'failed',
-          overall: 'incomplete',
-          summary: ''
-        })
+        expect(preparationDocument(ctx, seed).state.audit).toBeUndefined()
       }
       const failedEvents = ctx.db
         .prepare("select payload_json from event_log where type = 'live2d.audit.failed' order by seq asc")
@@ -794,12 +832,7 @@ describe('live2d preparation audit runs', () => {
 
       const audit = orphaned.getAudit(seed.live2dProjectVersionId, auditId)
       expect(audit.status).toBe('failed')
-      expect(preparationDocument(ctx, seed).state.audit).toEqual({
-        auditId,
-        status: 'failed',
-        overall: 'incomplete',
-        summary: ''
-      })
+      expect(preparationDocument(ctx, seed).state.audit).toBeUndefined()
       const event = ctx.db
         .prepare("select payload_json from event_log where type = 'live2d.audit.failed'")
         .get() as { payload_json: string }
@@ -856,12 +889,7 @@ describe('live2d preparation audit runs', () => {
       const audit = await waitForReady(ctx, seed.live2dProjectVersionId, auditId)
       expect(audit.status).toBe('preview_ready')
       expect(audit.report?.checks).toHaveLength(12)
-      expect(preparationDocument(ctx, seed).state.audit).toEqual({
-        auditId,
-        status: 'preview_ready',
-        overall: audit.overall,
-        summary: audit.report?.summary
-      })
+      expect(preparationDocument(ctx, seed).state.audit).toBeUndefined()
     } finally {
       await ctx.close()
     }
@@ -907,12 +935,7 @@ describe('live2d preparation audit runs', () => {
       const audit = ctx.services.live2dPreparation.getAudit(seed.live2dProjectVersionId, auditId)
       expect(audit.status).toBe('stale')
       expect(audit.report).not.toBeNull()
-      expect(preparationDocument(ctx, seed).state.audit).toEqual({
-        auditId,
-        status: 'stale',
-        overall: audit.overall,
-        summary: audit.report?.summary
-      })
+      expect(preparationDocument(ctx, seed).state.audit).toBeUndefined()
       const event = ctx.db
         .prepare("select payload_json from event_log where type = 'live2d.audit.stale'")
         .get() as { payload_json: string }
@@ -930,7 +953,11 @@ describe('live2d preparation audit runs', () => {
     const { ctx, seed } = await fixture()
     try {
       const subjectAssetId = await ingest(ctx, transparentSingle.bytes, 'vision-start-subject.png')
-      patchPreparation(ctx, seed, { subjectAssetId })
+      // 文档的显式主体保持来源立绘；审计主体来自本次运行，投影必须采样后者。
+      patchPreparation(ctx, seed, {
+        subjectAssetId: seed.primaryArtworkAssetId,
+        layerReadyArtAssetId: subjectAssetId
+      })
       const connection = ctx.services.providerConnections.create(
         {
           label: 'Vision chat',
@@ -966,20 +993,119 @@ describe('live2d preparation audit runs', () => {
         provider_connection_id: connection.id,
         provider_model_id: 'mock-chat'
       })
-      expect(preparationDocument(ctx, seed).state).toMatchObject({ subjectAssetId, target: TARGET })
+      const startedAudit = ctx.db
+        .prepare("select metadata_json from audit_events where action = 'live2d_audit.started'")
+        .get() as { metadata_json: string }
+      expect(JSON.parse(startedAudit.metadata_json)).toMatchObject({
+        visionConsent: true,
+        visionConnectionId: connection.id,
+        visionModelId: 'mock-chat'
+      })
+      expect(preparationDocument(ctx, seed).state).toMatchObject({
+        subjectAssetId: seed.primaryArtworkAssetId,
+        auditSubjectAssetId: subjectAssetId,
+        target: TARGET
+      })
+
+      const run = await ctx.services.agent.harness.getRun(started.agentRunId)
+      expect(run).not.toBeNull()
+      const domain = createLive2DHostDomain({ documents: ctx.services.live2dDocuments })
+      const resolved = await domain.resolveSnapshot(
+        seed.documentIds.preparation,
+        run!.context as Record<string, unknown>
+      )
+      expect(resolved.snapshot).toMatchObject({ subjectAssetId })
+      const sections = live2dPreparationAuditModelDefinition.projection!.project({
+        snapshot: resolved.snapshot,
+        steers: [],
+        injected: []
+      })
+      const sampled = sections.filter((section) => section.kind === 'sampled')
+      expect(sampled).toHaveLength(1)
+      expect(sampled[0]?.media).toEqual([{ assetId: subjectAssetId, mimeType: 'image/png' }])
 
       const settled = await waitForReady(ctx, seed.live2dProjectVersionId, started.auditId)
-      expect(settled.status).toBe('failed')
-      expect(preparationDocument(ctx, seed).state.audit).toEqual({
-        auditId: started.auditId,
-        status: 'failed',
-        overall: 'incomplete',
-        summary: ''
-      })
+      expect(settled.status).toBe('preview_ready')
+      expect(settled.overall).toBe('incomplete')
+      expect(
+        settled.report?.checks
+          .filter((check) => SEMANTIC_CHECKS.includes(check.id))
+          .every((check) => check.status === 'needs_user')
+      ).toBe(true)
       const event = ctx.db
-        .prepare("select payload_json from event_log where type = 'live2d.audit.failed'")
+        .prepare("select payload_json from event_log where type = 'live2d.audit.ready'")
         .get() as { payload_json: string }
-      expect(String(JSON.parse(event.payload_json).reason).length).toBeGreaterThan(0)
+      expect(String(JSON.parse(event.payload_json).visionFailure).length).toBeGreaterThan(0)
+      expect(preparationDocument(ctx, seed).state.audit).toBeUndefined()
+      const failedEvents = ctx.db
+        .prepare("select count(*) as count from event_log where type = 'live2d.audit.failed'")
+        .get() as { count: number }
+      expect(failedEvents.count).toBe(0)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('degrades a failed vision run to a deterministic preview that still accepts decisions', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const subjectAssetId = await ingest(ctx, transparentSingle.bytes, 'vision-failed-subject.png')
+      patchPreparation(ctx, seed, { subjectAssetId, target: TARGET })
+      const document = preparationDocument(ctx, seed)
+      const asset = ctx.services.assets.getAsset(subjectAssetId)
+      const provider = { connectionId: newId('providerConnection'), modelId: 'vision-model' }
+      const inputHash = hashCanonical({
+        subjectAssetId,
+        subjectSha256: asset.sha256,
+        target: TARGET,
+        vision: provider
+      })
+      const runId = insertRun(ctx, {
+        documentId: document.id,
+        baseHash: document.contentHash,
+        definitionId: LIVE2D_PREPARATION_AUDIT_MODEL_ID,
+        definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
+        subjectAssetId,
+        target: TARGET,
+        status: 'failed',
+        errorCode: 'PROVIDER_TIMEOUT',
+        provider
+      })
+      const auditId = insertQueuedAudit(ctx, {
+        versionId: seed.live2dProjectVersionId,
+        agentRunId: runId,
+        subjectAssetId,
+        inputHash
+      })
+
+      await ctx.services.live2dPreparation.reconcile()
+
+      const audit = ctx.services.live2dPreparation.getAudit(seed.live2dProjectVersionId, auditId)
+      expect(audit.status).toBe('preview_ready')
+      expect(audit.overall).toBe('incomplete')
+      expect(audit.report?.checks.filter((check) => check.status === 'needs_user')).toHaveLength(
+        SEMANTIC_CHECKS.length
+      )
+      const event = ctx.db
+        .prepare("select payload_json from event_log where type = 'live2d.audit.ready'")
+        .get() as { payload_json: string }
+      expect(JSON.parse(event.payload_json)).toMatchObject({
+        auditId,
+        visionFailure: 'PROVIDER_TIMEOUT'
+      })
+
+      // 语义检查都是 needs_user，用户接受风险后仍可完成准备（这里只验证决策入口可用）。
+      const decided = ctx.services.live2dPreparation.decide(
+        seed.live2dProjectVersionId,
+        auditId,
+        {
+          decision: 'accept_risk',
+          checkIds: [...SEMANTIC_CHECKS] as SuitabilityCheckId[],
+          reason: '接受视觉失败风险'
+        },
+        IDS
+      )
+      expect(decided.decisions).toHaveLength(1)
     } finally {
       await ctx.close()
     }

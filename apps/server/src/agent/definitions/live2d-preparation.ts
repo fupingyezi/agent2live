@@ -10,7 +10,6 @@ import { normalizeText } from '../../prompt/normalize'
 import {
   IMAGE_GENERATE_TOOL_ID,
   IMAGE_INSPECT_TOOL_ID,
-  IMAGE_OBSERVE_TOOL_ID,
   readyArtGenerationResultSchema,
   scriptAuditResultSchema,
   visionObserveResultSchema
@@ -42,10 +41,27 @@ export interface Live2DPreparationSnapshot {
   projectVersionId: string
   documentId: string
   documentKind: string
+  /** 运行创建时冻结的审计主体；生成运行没有主体，因此允许为 null。 */
+  subjectAssetId: string | null
   documents: {
     preparation: Live2DDocumentDto
     layers: Live2DDocumentDto
     rig: Live2DDocumentDto
+  }
+}
+
+/** prompt block 由 id 引用，重复 id 会让锁定约束与候选合并指向不确定的文本。 */
+function refineUniquePromptBlockIds(blocks: readonly { id: string }[], ctx: z.RefinementCtx): void {
+  const seen = new Set<string>()
+  for (const [index, block] of blocks.entries()) {
+    if (seen.has(block.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'duplicate prompt block id',
+        path: ['promptBlocks', index, 'id']
+      })
+    }
+    seen.add(block.id)
   }
 }
 
@@ -70,6 +86,7 @@ export const preparationPlanOutputSchema = z
     summary: z.string().max(2000)
   })
   .strict()
+  .superRefine((value, ctx) => refineUniquePromptBlockIds(value.promptBlocks, ctx))
 
 export type PreparationPlanOutput = z.infer<typeof preparationPlanOutputSchema>
 
@@ -115,17 +132,14 @@ function preparationStateOf(snapshot: unknown): Record<string, unknown> {
 }
 
 /**
- * 工作流输入只取冻结文档里的来源资产，定义本身不携带任何动态资产 id。
- * 审计主体优先于显式主体，其次回退到已上传的分层用立绘。
+ * 工作流输入只取运行创建时冻结的主体，定义本身不携带任何动态资产 id。
+ * 文档状态在运行开始后仍可被编辑，因此不能作为审计主体的来源。
  */
 export function preparationSubjectAssetId(snapshot: unknown): string {
-  const state = preparationStateOf(snapshot)
-  const subjectAssetId =
-    stringOf(state.auditSubjectAssetId) ??
-    stringOf(state.layerReadyArtAssetId) ??
-    stringOf(state.subjectAssetId)
+  const view = snapshotOf(snapshot)
+  const subjectAssetId = stringOf(view.subjectAssetId)
   if (subjectAssetId === null) {
-    throw new Error('live2d preparation snapshot is missing documents.preparation.state.subjectAssetId')
+    throw new Error('live2d preparation snapshot is missing subjectAssetId')
   }
   return subjectAssetId
 }
@@ -141,24 +155,6 @@ export function preparationAuditScriptInput(snapshot: unknown): PreparationAudit
 function targetOf(state: Record<string, unknown>): TargetRequirements | null {
   const parsed = targetRequirementsSchema.safeParse(state.target)
   return parsed.success ? parsed.data : null
-}
-
-interface PreparationAuditView {
-  auditId: string | null
-  status: string | null
-  overall: string | null
-  summary: string | null
-}
-
-function auditOf(state: Record<string, unknown>): PreparationAuditView | null {
-  const audit = recordOf(state.audit)
-  if (audit === null) return null
-  return {
-    auditId: stringOf(audit.auditId),
-    status: stringOf(audit.status),
-    overall: stringOf(audit.overall),
-    summary: stringOf(audit.summary)
-  }
 }
 
 interface PreparationPlanView {
@@ -189,17 +185,13 @@ function targetLines(target: TargetRequirements): string[] {
 }
 
 function preparationLines(view: Live2DPreparationSnapshot, state: Record<string, unknown>): string[] {
-  const audit = auditOf(state)
   return [
     `projectVersionId=${view.projectVersionId}`,
     `documentId=${view.documentId} kind=${view.documentKind}`,
     `subjectAssetId=${stringOf(state.subjectAssetId) ?? NOT_AVAILABLE}`,
     `sourceArtVersionId=${stringOf(state.sourceArtVersionId) ?? NOT_AVAILABLE}`,
     `layerReadyArtAssetId=${stringOf(state.layerReadyArtAssetId) ?? NOT_AVAILABLE}`,
-    `characterReferenceBoardAssetId=${stringOf(state.characterReferenceBoardAssetId) ?? NOT_AVAILABLE}`,
-    audit === null
-      ? `audit=${NOT_AVAILABLE}`
-      : `audit status=${audit.status ?? NOT_AVAILABLE} overall=${audit.overall ?? NOT_AVAILABLE}`
+    `characterReferenceBoardAssetId=${stringOf(state.characterReferenceBoardAssetId) ?? NOT_AVAILABLE}`
   ]
 }
 
@@ -220,23 +212,6 @@ function preparationSection(view: Live2DPreparationSnapshot, state: Record<strin
   }
 }
 
-function auditSection(state: Record<string, unknown>): ContextSection {
-  const audit = auditOf(state)
-  return {
-    id: 'audit',
-    kind: 'summary',
-    text:
-      audit === null
-        ? NOT_AVAILABLE
-        : [
-            `auditId=${audit.auditId ?? NOT_AVAILABLE}`,
-            `status=${audit.status ?? NOT_AVAILABLE}`,
-            `overall=${audit.overall ?? NOT_AVAILABLE}`,
-            `summary=${audit.summary === null ? NOT_AVAILABLE : normalizeText(audit.summary)}`
-          ].join('\n')
-  }
-}
-
 function planSection(state: Record<string, unknown>): ContextSection {
   const plan = planOf(state)
   return {
@@ -252,8 +227,7 @@ function planSection(state: Record<string, unknown>): ContextSection {
   }
 }
 
-function subjectSection(state: Record<string, unknown>): ContextSection {
-  const assetId = stringOf(state.subjectAssetId)
+function subjectSection(assetId: string | null): ContextSection {
   if (assetId === null) {
     return { id: 'subject', kind: 'sampled', text: NOT_AVAILABLE }
   }
@@ -268,27 +242,31 @@ function subjectSection(state: Record<string, unknown>): ContextSection {
 function auditProjection(snapshot: unknown): ContextSection[] {
   const view = snapshotOf(snapshot)
   const state = preparationStateOf(view)
-  return [targetSection(state), preparationSection(view, state), subjectSection(state)]
+  return [
+    targetSection(state),
+    preparationSection(view, state),
+    subjectSection(stringOf(view.subjectAssetId))
+  ]
 }
 
 function planProjection(snapshot: unknown): ContextSection[] {
   const view = snapshotOf(snapshot)
   const state = preparationStateOf(view)
-  return [targetSection(state), preparationSection(view, state), auditSection(state)]
+  return [targetSection(state), preparationSection(view, state)]
 }
 
 function readyArtProjection(snapshot: unknown): ContextSection[] {
   const view = snapshotOf(snapshot)
   const state = preparationStateOf(view)
-  return [planSection(state), preparationSection(view, state), subjectSection(state)]
+  return [planSection(state), preparationSection(view, state), subjectSection(stringOf(state.subjectAssetId))]
 }
 
 const AUDIT_SCRIPT_SYSTEM_POLICY = '在冻结的 Live2D 准备文档上运行确定性适用性检查，不生成额外文本。'
 
 const AUDIT_MODEL_SYSTEM_POLICY = [
   'You review the frozen Live2D preparation artwork and report visual evidence the deterministic checks cannot decide.',
-  'Call image.inspect once for the deterministic report, then call image.observe with cropIds chosen from head, hands, feet; each call returns bounded crops as asset references.',
-  'Report only the visual checks you can verify from the supplied image and its bounded crops.',
+  'Call image.inspect once for the deterministic report.',
+  'Report only the visual checks you can verify from the single supplied subject image.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-vision-observation/1","checks":[...],"identityAnchors":[...],"summary":"..."}.',
   'Each check uses exactly these keys: id, status, message, confidence, and optional evidence. Status is pass, warning, blocker, or needs_user.',
   'Report checks using only the twelve fixed ids: canvas.bounds, resolution.min, background.separability, color.separation, subject.count, layout.montage, pose.occlusion, body.range, expression.info, text.presence, props.risk, identity.anchors.',
@@ -336,13 +314,13 @@ export const live2dPreparationAuditScriptDefinition: AgentDefinition = {
   ]
 }
 
-/** 视觉审计和最少的确定性读取共享同一快照；生成能力不在白名单内。 */
+/** 视觉审计只读取确定性检查报告；生成与额外裁剪都不在白名单内。 */
 export const live2dPreparationAuditModelDefinition: AgentDefinition = {
   id: LIVE2D_PREPARATION_AUDIT_MODEL_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   executionMode: 'model',
   systemPolicy: AUDIT_MODEL_SYSTEM_POLICY,
-  allowedTools: [IMAGE_INSPECT_TOOL_ID, IMAGE_OBSERVE_TOOL_ID],
+  allowedTools: [IMAGE_INSPECT_TOOL_ID],
   outputSchema: visionObservationSchema,
   proposalSchema: LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
   ambiguityPolicy: 'fail_with_questions',
@@ -352,9 +330,9 @@ export const live2dPreparationAuditModelDefinition: AgentDefinition = {
     project: ({ snapshot }) => auditProjection(snapshot)
   },
   limits: {
-    maxSteps: 4,
+    maxSteps: 2,
     maxWallTimeMs: 600_000,
-    maxToolCalls: 4,
+    maxToolCalls: 1,
     contextBudgetTokens: 64_000
   }
 }

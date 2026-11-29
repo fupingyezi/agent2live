@@ -160,7 +160,12 @@ function documentDto(
 
 interface FakeDocuments {
   documents: Live2DDocumentService
-  context: { documentId: string; documentKind: string; projectVersionId: string }
+  context: {
+    documentId: string
+    documentKind: string
+    projectVersionId: string
+    subjectAssetId: string
+  }
   preparation: Live2DDocumentDto
 }
 
@@ -191,7 +196,8 @@ function fakeDocuments(): FakeDocuments {
     context: {
       documentId: preparation.id,
       documentKind: 'preparation',
-      projectVersionId: PROJECT_VERSION_ID
+      projectVersionId: PROJECT_VERSION_ID,
+      subjectAssetId: AUDIT_SUBJECT_ASSET_ID
     },
     preparation
   }
@@ -249,12 +255,16 @@ function scopeOf(handle: ToolHandle): ToolScope {
   return scope
 }
 
-function snapshotFor(state: Record<string, unknown>): Live2DPreparationSnapshot {
+function snapshotFor(
+  state: Record<string, unknown>,
+  subjectAssetId: string | null = null
+): Live2DPreparationSnapshot {
   return {
     schemaVersion: 'live2d-document-snapshot/1',
     projectVersionId: PROJECT_VERSION_ID,
     documentId: 'l2ddoc_preparation',
     documentKind: 'preparation',
+    subjectAssetId,
     documents: {
       preparation: documentDto('l2ddoc_preparation', 'preparation', state),
       layers: documentDto('l2ddoc_layers', 'layers', { body: SENTINEL_DOCUMENT_BODY }),
@@ -375,17 +385,14 @@ describe('live2d preparation definitions', () => {
     })
 
     expect(live2dPreparationAuditModelDefinition.executionMode).toBe('model')
-    expect(live2dPreparationAuditModelDefinition.allowedTools).toEqual([
-      IMAGE_INSPECT_TOOL_ID,
-      IMAGE_OBSERVE_TOOL_ID
-    ])
+    expect(live2dPreparationAuditModelDefinition.allowedTools).toEqual([IMAGE_INSPECT_TOOL_ID])
     expect(live2dPreparationAuditModelDefinition.proposalSchema).toBe(
       LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA
     )
     expect(live2dPreparationAuditModelDefinition.ambiguityPolicy).toBe('fail_with_questions')
     expect(live2dPreparationAuditModelDefinition.limits).toMatchObject({
-      maxSteps: 4,
-      maxToolCalls: 4,
+      maxSteps: 2,
+      maxToolCalls: 1,
       maxWallTimeMs: 600_000,
       contextBudgetTokens: 64_000
     })
@@ -435,30 +442,41 @@ describe('live2d preparation definitions', () => {
     }
     expect(preparationPlanOutputSchema.safeParse(plan).success).toBe(true)
     expect(live2dPreparationPlanDefinition.outputSchema.safeParse(plan).success).toBe(true)
+    const duplicateBlocks = {
+      ...plan,
+      promptBlocks: [
+        { id: 'hair.silver', category: 'hair', text: '保持银白短发', locked: true },
+        { id: 'hair.silver', category: 'hair', text: '改成金色短发', locked: false }
+      ]
+    }
+    expect(preparationPlanOutputSchema.safeParse(duplicateBlocks).success).toBe(false)
     expect(live2dPreparationReadyArtDefinition.outputSchema.safeParse(generateResult()).success).toBe(true)
   })
 })
 
 describe('live2d preparation projections', () => {
-  it('summarizes the target and samples exactly one subject image for the vision audit', () => {
+  it('samples the run subject image instead of the mutable document subject', () => {
     const sections = projectSections(
       live2dPreparationAuditModelDefinition,
-      snapshotFor({
-        subjectAssetId: SUBJECT_ASSET_ID,
-        target: TARGET,
-        body: SENTINEL_DOCUMENT_BODY
-      })
+      snapshotFor(
+        {
+          subjectAssetId: SUBJECT_ASSET_ID,
+          target: TARGET,
+          body: SENTINEL_DOCUMENT_BODY
+        },
+        AUDIT_SUBJECT_ASSET_ID
+      )
     )
 
     expect(sections.map((section) => section.id)).toEqual(['target', 'preparation', 'subject'])
     expect(sections.find((section) => section.id === 'target')?.text).toContain('bodyRange=full_body')
     const sampled = sections.filter((section) => section.kind === 'sampled')
     expect(sampled).toHaveLength(1)
-    expect(sampled[0]?.media).toEqual([{ assetId: SUBJECT_ASSET_ID, mimeType: 'image/png' }])
+    expect(sampled[0]?.media).toEqual([{ assetId: AUDIT_SUBJECT_ASSET_ID, mimeType: 'image/png' }])
     expect(JSON.stringify(sections)).not.toContain(SENTINEL_DOCUMENT_BODY)
   })
 
-  it('carries the latest audit summary into the plan projection', () => {
+  it('keeps the plan projection on target and preparation summaries without audit pointer state', () => {
     const sections = projectSections(
       live2dPreparationPlanDefinition,
       snapshotFor({
@@ -473,13 +491,11 @@ describe('live2d preparation projections', () => {
       })
     )
 
-    expect(sections.map((section) => section.id)).toEqual(['target', 'preparation', 'audit'])
-    const audit = sections.find((section) => section.id === 'audit')?.text ?? ''
-    expect(audit).toContain('l2da_1')
-    expect(audit).toContain('preview_ready')
-    expect(audit).toContain('warning')
-    expect(audit).toContain('白色背景风险')
-    expect(JSON.stringify(sections)).not.toContain(SENTINEL_DOCUMENT_BODY)
+    expect(sections.map((section) => section.id)).toEqual(['target', 'preparation'])
+    const serialized = JSON.stringify(sections)
+    expect(serialized).not.toContain('l2da_1')
+    expect(serialized).not.toContain('白色背景风险')
+    expect(serialized).not.toContain(SENTINEL_DOCUMENT_BODY)
   })
 
   it('carries the frozen plan hash and identity anchors into the ready-art projection', () => {
@@ -848,22 +864,30 @@ describe('live2d preparation runtime registration', () => {
     )
   })
 
-  it('derives the script workflow input from the frozen preparation document', () => {
+  it('derives the script workflow input from the run subject, not the mutable document state', () => {
     const fake = fakeDocuments()
     const snapshot = {
       schemaVersion: 'live2d-document-snapshot/1',
       projectVersionId: PROJECT_VERSION_ID,
       documentId: fake.preparation.id,
       documentKind: 'preparation',
+      subjectAssetId: 'ast_run_subject',
       documents: {
-        preparation: { ...fake.preparation, state: { subjectAssetId: 'ast_frozen' } },
+        preparation: {
+          ...fake.preparation,
+          state: {
+            subjectAssetId: 'ast_state_subject',
+            auditSubjectAssetId: 'ast_state_audit',
+            layerReadyArtAssetId: 'ast_state_layer'
+          }
+        },
         layers: documentDto('l2ddoc_layers', 'layers', {}),
         rig: documentDto('l2ddoc_rig', 'rig', {})
       }
     }
     expect(preparationAuditScriptInput(snapshot)).toEqual({
       projectVersionId: PROJECT_VERSION_ID,
-      subjectAssetId: 'ast_frozen'
+      subjectAssetId: 'ast_run_subject'
     })
     const step = live2dPreparationAuditScriptDefinition.toolWorkflow?.[0]
     expect(step?.toolId).toBe(IMAGE_INSPECT_TOOL_ID)
@@ -872,43 +896,12 @@ describe('live2d preparation runtime registration', () => {
     }
     expect(step.inputFromSnapshot(snapshot)).toEqual({
       projectVersionId: PROJECT_VERSION_ID,
-      subjectAssetId: 'ast_frozen'
+      subjectAssetId: 'ast_run_subject'
     })
-    const auditFirst = {
-      ...snapshot,
-      documents: {
-        ...snapshot.documents,
-        preparation: {
-          ...fake.preparation,
-          state: {
-            subjectAssetId: 'ast_subject',
-            layerReadyArtAssetId: 'ast_layer',
-            auditSubjectAssetId: 'ast_audit'
-          }
-        }
-      }
-    }
-    expect(preparationSubjectAssetId(auditFirst)).toBe('ast_audit')
-    const layerFirst = {
-      ...snapshot,
-      documents: {
-        ...snapshot.documents,
-        preparation: {
-          ...fake.preparation,
-          state: { subjectAssetId: 'ast_subject', layerReadyArtAssetId: 'ast_layer' }
-        }
-      }
-    }
-    expect(preparationSubjectAssetId(layerFirst)).toBe('ast_layer')
-    const missing = {
-      ...snapshot,
-      documents: {
-        ...snapshot.documents,
-        preparation: { ...fake.preparation, state: {} }
-      }
-    }
+    expect(preparationSubjectAssetId(snapshot)).toBe('ast_run_subject')
+    const missing = { ...snapshot, subjectAssetId: null }
     expect(() => preparationAuditScriptInput(missing)).toThrow(
-      'live2d preparation snapshot is missing documents.preparation.state.subjectAssetId'
+      'live2d preparation snapshot is missing subjectAssetId'
     )
   })
 })

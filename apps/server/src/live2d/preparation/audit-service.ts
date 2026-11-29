@@ -38,7 +38,6 @@ import type { ProviderConnectionService } from '../../services/provider-connecti
 import type { RequestIds } from '../../services/request-ids'
 import type { Live2DDocumentService } from '../documents'
 import type { Live2DProjectService } from '../projects'
-import { hashLive2DDocumentState } from '../state'
 import { mergeAudit, visionInputFromAgentRun } from './merge'
 
 /** 确定性检查的宿主实现；最终报告始终在这里重新装配，审计运行只提供证据。 */
@@ -109,6 +108,8 @@ interface AuditEventFields {
   blockerCount: number
   warningCount: number
   needUserCount: number
+  /** 视觉运行失败时的降级原因；纯脚本审计为 null。 */
+  visionFailure: string | null
 }
 
 const AUDIT_COLUMNS = `id, live2d_project_version_id, agent_run_id, subject_asset_id, input_hash,
@@ -333,6 +334,9 @@ export class Live2DPreparationService {
             subjectAssetId: input.subjectAssetId,
             inputHash,
             vision: vision !== null,
+            visionConnectionId: vision?.connectionId ?? null,
+            visionModelId: vision?.modelId ?? null,
+            visionConsent: vision !== null,
             definitionId: runDefinitionId
           }
         })
@@ -347,7 +351,10 @@ export class Live2DPreparationService {
             live2dProjectId: version.live2dProjectId,
             subjectAssetId: input.subjectAssetId,
             inputHash,
-            vision: vision !== null
+            vision: vision !== null,
+            visionConnectionId: vision?.connectionId ?? null,
+            visionModelId: vision?.modelId ?? null,
+            visionConsent: vision !== null
           },
           requestId: ids.requestId,
           traceId: ids.traceId
@@ -502,6 +509,20 @@ export class Live2DPreparationService {
         actual: document.rowVersion
       })
     }
+    // 完成准备必须绑定到将要进入分层的那张图：审计主体即用户即将接受的图，
+    // 或者用户显式声明直接使用来源立绘，二者之外不能越过审计语义。
+    const layerReadyArt = stateAssetId(document.state, 'layerReadyArtAssetId')
+    const useSourceDirectly = document.state.useSourceDirectly === true
+    if (!useSourceDirectly && (layerReadyArt === null || layerReadyArt !== row.subject_asset_id)) {
+      throw new AppError('REQUEST_INVALID', {
+        reason: 'preparation ready art must match the approved audit subject or set state.useSourceDirectly'
+      })
+    }
+    // 重复提交且文档已是该审计的完成态时不再写操作或事件；阶段可能已推进，返回即保持幂等。
+    const alreadyReady =
+      version.stage === 'layers' && document.state.ready === true && document.state.auditId === row.id
+    if (alreadyReady) return document
+
     // 文档就绪与阶段推进必须同成同败：任何一步失败都回滚，避免文档已 ready 而阶段停在 preparation。
     const updated = this.deps.db.transaction(() => {
       const edited = this.deps.documents.applyEdit(
@@ -592,21 +613,76 @@ export class Live2DPreparationService {
     await this.settle(row, run, ids)
   }
 
-  /** 终态运行先装配报告再一次性写入；报告或证据不完整时只把审计收敛为失败。 */
+  /** 终态运行先装配报告再一次性写入；视觉失败时降级为确定性报告而不是整审计失败。 */
   private async settle(row: AuditRow, run: AgentRunRecord, ids: RequestIds): Promise<void> {
+    if (run.definitionId === LIVE2D_PREPARATION_AUDIT_MODEL_ID) {
+      if (run.status !== 'completed') {
+        await this.degradeVisionAudit(row, run, ids, (run.errorCode ?? run.status).slice(0, 200))
+        return
+      }
+      try {
+        const report = await this.buildVisionReport(row, run)
+        this.storeReport(row, report, ids, null)
+      } catch (error) {
+        // 视觉输出不可用时仍保留确定性证据：语义检查回到待用户确认，决策与完成继续可用。
+        await this.degradeVisionAudit(row, run, ids, failureCode(error))
+      }
+      return
+    }
     if (run.status !== 'completed') {
       this.failAudit(row, ids, (run.errorCode ?? run.status).slice(0, 200))
       return
     }
+    if (run.definitionId !== LIVE2D_PREPARATION_AUDIT_SCRIPT_ID) {
+      this.failAudit(row, ids, 'AUDIT_DEFINITION_UNSUPPORTED')
+      return
+    }
     try {
-      const report = await this.buildReport(row, run)
-      this.storeReport(row, report, ids)
+      this.storeReport(row, this.buildScriptReport(row, run), ids, null)
     } catch (error) {
       this.failAudit(row, ids, failureCode(error))
     }
   }
 
-  private async buildReport(row: AuditRow, run: AgentRunRecord): Promise<SuitabilityReport> {
+  private async buildVisionReport(row: AuditRow, run: AgentRunRecord): Promise<SuitabilityReport> {
+    const target = this.requireAuditTarget(run)
+    const vision = visionInputFromAgentRun(run, run.id)
+    const { bytes } = this.deps.assets.openContent(row.subject_asset_id)
+    const script = await this.deps.runScriptAudit({ assetBytes: bytes, target })
+    return mergeAudit({ script: { checks: script.checks }, vision: vision.observation, target })
+  }
+
+  private buildScriptReport(row: AuditRow, run: AgentRunRecord): SuitabilityReport {
+    const target = this.requireAuditTarget(run)
+    return mergeAudit({ script: { checks: parseScriptProposal(run) }, vision: null, target })
+  }
+
+  /**
+   * 视觉证据缺失只影响语义检查：用同一主体与目标的确定性审计重新装配报告，
+   * 原因写入审计事件，审计状态仍为 preview_ready，用户可以继续决策或完成准备。
+   */
+  private async degradeVisionAudit(
+    row: AuditRow,
+    run: AgentRunRecord,
+    ids: RequestIds,
+    reason: string
+  ): Promise<void> {
+    const target = targetOfContext(run.context)
+    if (target === null) {
+      this.failAudit(row, ids, reason)
+      return
+    }
+    try {
+      const { bytes } = this.deps.assets.openContent(row.subject_asset_id)
+      const script = await this.deps.runScriptAudit({ assetBytes: bytes, target })
+      const report = mergeAudit({ script: { checks: script.checks }, vision: null, target })
+      this.storeReport(row, report, ids, reason.slice(0, 200))
+    } catch (error) {
+      this.failAudit(row, ids, failureCode(error))
+    }
+  }
+
+  private requireAuditTarget(run: AgentRunRecord): TargetRequirements {
     const target = targetOfContext(run.context)
     if (target === null) {
       throw new AppError('LIVE2D_AUDIT_INVALID_OUTPUT', {
@@ -614,22 +690,15 @@ export class Live2DPreparationService {
         reason: 'audit run context has no valid target'
       })
     }
-    if (run.definitionId === LIVE2D_PREPARATION_AUDIT_MODEL_ID) {
-      const vision = visionInputFromAgentRun(run, run.id)
-      const { bytes } = this.deps.assets.openContent(row.subject_asset_id)
-      const script = await this.deps.runScriptAudit({ assetBytes: bytes, target })
-      return mergeAudit({ script: { checks: script.checks }, vision: vision.observation, target })
-    }
-    if (run.definitionId !== LIVE2D_PREPARATION_AUDIT_SCRIPT_ID) {
-      throw new AppError('LIVE2D_AUDIT_INVALID_OUTPUT', {
-        agentRunId: run.id,
-        reason: 'audit run definition is not a preparation audit'
-      })
-    }
-    return mergeAudit({ script: { checks: parseScriptProposal(run) }, vision: null, target })
+    return target
   }
 
-  private storeReport(row: AuditRow, report: SuitabilityReport, ids: RequestIds): void {
+  private storeReport(
+    row: AuditRow,
+    report: SuitabilityReport,
+    ids: RequestIds,
+    visionFailure: string | null
+  ): void {
     const currentInputHash = this.currentInputHash(row)
     const status: Live2DAuditStatus = currentInputHash === row.input_hash ? 'preview_ready' : 'stale'
     const now = this.deps.clock.now()
@@ -654,9 +723,9 @@ export class Live2DPreparationService {
       report,
       ids,
       ready ? 'live2d.audit.ready' : 'live2d.audit.stale',
-      ready ? 'live2d_audit.ready' : 'live2d_audit.stale'
+      ready ? 'live2d_audit.ready' : 'live2d_audit.stale',
+      visionFailure
     )
-    this.updatePreparationPointer(settled, ids, report)
   }
 
   private failAudit(row: AuditRow, ids: RequestIds, reason: string): void {
@@ -669,13 +738,6 @@ export class Live2DPreparationService {
       )
       .run(now, row.id)
     if (changed.changes !== 1) return
-    const failed: AuditRow = {
-      ...row,
-      status: 'failed',
-      overall: 'incomplete',
-      report_json: null,
-      finished_at: now
-    }
     this.recordLifecycleEvent(
       {
         versionId: row.live2d_project_version_id,
@@ -690,7 +752,6 @@ export class Live2DPreparationService {
       ids,
       reason.slice(0, 200)
     )
-    this.updatePreparationPointer(failed, ids, null)
   }
 
   private markRunning(auditId: string): void {
@@ -720,20 +781,11 @@ export class Live2DPreparationService {
       ids,
       'INPUT_CHANGED'
     )
-    let report: SuitabilityReport | null = null
-    if (row.report_json !== null) {
-      try {
-        report = parseReportJson(row.report_json)
-      } catch {
-        report = null
-      }
-    }
-    this.updatePreparationPointer({ ...row, status: 'stale' }, ids, report)
   }
 
   /**
-   * 当前输入 hash 与创建时完全同构：文档主体、目标与主体字节都取自当前存储，
-   * 任一维度变化都会得到不同 hash，过期判断不依赖时间或编辑历史。
+   * 当前输入 hash 与创建时完全同构：主体固定取审计行记录的那张图，
+   * 目标取当前文档；显式主体或分层用立绘的后续变化不会把审计偷换成另一张图。
    */
   private currentInputHash(row: AuditRow): string | null {
     const run = this.agentRunSnapshot(row.agent_run_id)
@@ -745,24 +797,20 @@ export class Live2DPreparationService {
     } catch {
       return null
     }
-    // 审计主体可以来自显式主体、审计主体或已上传的分层用立绘；仍绑定在文档上的原主体保持有效。
-    const allowedSubjects = [
-      stateAssetId(state, 'subjectAssetId'),
-      stateAssetId(state, 'auditSubjectAssetId'),
-      stateAssetId(state, 'layerReadyArtAssetId')
-    ].filter((assetId): assetId is string => assetId !== null)
-    const subjectAssetId = allowedSubjects.includes(row.subject_asset_id)
-      ? row.subject_asset_id
-      : (allowedSubjects[0] ?? null)
     const target = targetRequirementsSchema.safeParse(state.target)
-    if (subjectAssetId === null || !target.success) return null
+    if (!target.success) return null
     let subjectSha256: string
     try {
-      subjectSha256 = this.deps.assets.getAsset(subjectAssetId).sha256
+      subjectSha256 = this.deps.assets.getAsset(row.subject_asset_id).sha256
     } catch {
       return null
     }
-    return hashCanonical({ subjectAssetId, subjectSha256, target: target.data, vision })
+    return hashCanonical({
+      subjectAssetId: row.subject_asset_id,
+      subjectSha256,
+      target: target.data,
+      vision
+    })
   }
 
   private staleError(row: AuditRow, currentInputHash?: string | null): AppError {
@@ -880,7 +928,8 @@ export class Live2DPreparationService {
     report: SuitabilityReport,
     ids: RequestIds,
     eventType: string,
-    action: string
+    action: string,
+    visionFailure: string | null
   ): void {
     const live2dProjectId = this.live2dProjectIdOf(row.live2d_project_version_id)
     const counts = statusCounts(report)
@@ -894,6 +943,7 @@ export class Live2DPreparationService {
       status: row.status,
       overall: report.overall,
       checkCount: report.checks.length,
+      visionFailure,
       ...counts
     }
     this.deps.audit.append({
@@ -913,7 +963,8 @@ export class Live2DPreparationService {
         checkCount: fields.checkCount,
         blockerCount: fields.blockerCount,
         warningCount: fields.warningCount,
-        needUserCount: fields.needUserCount
+        needUserCount: fields.needUserCount,
+        visionFailure: fields.visionFailure
       }
     })
     this.deps.events.append({
@@ -970,90 +1021,6 @@ export class Live2DPreparationService {
         inputHash: input.inputHash,
         status: input.status,
         reason
-      },
-      requestId: ids.requestId,
-      traceId: ids.traceId
-    })
-  }
-
-  /**
-   * 当前审计指针是派生元数据：它更新状态却不产生编辑操作，历史与撤销仍只覆盖用户编辑。
-   * 文档行版本被并发编辑推进时最多重试一次，仍冲突就放弃；审计行本身仍是权威状态。
-   */
-  private updatePreparationPointer(row: AuditRow, ids: RequestIds, report: SuitabilityReport | null): void {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      let document: Live2DDocumentDto
-      try {
-        document = this.preparationDocument(row.live2d_project_version_id)
-      } catch {
-        return
-      }
-      // 投影读取 auditId 与 summary；失败或过期审计没有报告时摘要保持空串而不是缺项。
-      const state = {
-        ...document.state,
-        audit: {
-          auditId: row.id,
-          status: row.status,
-          overall: row.overall,
-          summary: report?.summary ?? ''
-        }
-      }
-      const contentHash = hashLive2DDocumentState(state)
-      const now = this.deps.clock.now()
-      const changed = this.deps.db
-        .prepare(
-          `update live2d_documents
-           set state_json = ?, content_hash = ?, updated_at = ?, row_version = row_version + 1
-           where id = ? and row_version = ?`
-        )
-        .run(JSON.stringify(state), contentHash, now, document.id, document.rowVersion)
-      if (changed.changes !== 1) continue
-      this.recordPointerWrite(row, document, contentHash, document.rowVersion + 1, ids)
-      return
-    }
-  }
-
-  private recordPointerWrite(
-    row: AuditRow,
-    document: Live2DDocumentDto,
-    contentHash: string,
-    rowVersion: number,
-    ids: RequestIds
-  ): void {
-    const live2dProjectId = this.live2dProjectIdOf(row.live2d_project_version_id)
-    this.deps.audit.append({
-      actor: { kind: 'local-user' },
-      action: 'live2d_document.audit_recorded',
-      targetType: 'live2d_document',
-      targetId: document.id,
-      outcome: 'success',
-      requestId: ids.requestId,
-      traceId: ids.traceId,
-      beforeHash: document.contentHash,
-      afterHash: contentHash,
-      metadata: {
-        live2dProjectVersionId: row.live2d_project_version_id,
-        auditId: row.id,
-        auditStatus: row.status,
-        overall: row.overall,
-        rowVersion
-      }
-    })
-    this.deps.events.append({
-      type: 'live2d.document.updated',
-      scopeKind: 'project',
-      scopeId: live2dProjectId,
-      payload: {
-        live2dProjectId,
-        versionId: row.live2d_project_version_id,
-        documentId: document.id,
-        documentKind: 'preparation',
-        previousContentHash: document.contentHash,
-        contentHash,
-        rowVersion,
-        auditId: row.id,
-        auditStatus: row.status,
-        overall: row.overall
       },
       requestId: ids.requestId,
       traceId: ids.traceId
@@ -1124,28 +1091,28 @@ export class Live2DPreparationService {
   }
 
   /**
-   * 显式主体只由用户编辑设置；审计主体与之不同时单独记录 auditSubjectAssetId，
-   * 避免审计把来源立绘当成当前主体，也避免上传审计覆盖主体引用。
+   * 显式主体只由用户编辑设置；每次启动审计都把该次输入主体写为 auditSubjectAssetId，
+   * 重审计另一个主体时不会被旧的审计主体覆盖，来源立绘也不会冒充当前主体。
    */
   private persistAuditInput(
     document: Live2DDocumentDto,
     input: StartLive2DAuditInput,
     ids: RequestIds
   ): void {
-    const explicitSubject = stateAssetId(document.state, 'subjectAssetId')
     const auditSubject = stateAssetId(document.state, 'auditSubjectAssetId')
-    const subjectMatches = explicitSubject === input.subjectAssetId || auditSubject === input.subjectAssetId
     const targetMatches = sameTarget(document.state.target, input.target)
-    if (subjectMatches && targetMatches) return
-    const state: Record<string, unknown> = { ...document.state, target: input.target }
-    if (explicitSubject === null && auditSubject === null) {
-      state.subjectAssetId = input.subjectAssetId
-    } else if (explicitSubject !== input.subjectAssetId) {
-      state.auditSubjectAssetId = input.subjectAssetId
-    }
+    if (auditSubject === input.subjectAssetId && targetMatches) return
     this.deps.documents.applyEdit(
       document.id,
-      { state, source: 'manual', editRunId: null },
+      {
+        state: {
+          ...document.state,
+          target: input.target,
+          auditSubjectAssetId: input.subjectAssetId
+        },
+        source: 'manual',
+        editRunId: null
+      },
       document.rowVersion,
       ids
     )

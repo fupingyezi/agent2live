@@ -36,11 +36,23 @@ interface Live2DDocumentSnapshot {
   projectVersionId: string
   documentId: string
   documentKind: Live2DDocumentKind
+  /** 本次运行审计或读取的主体；来自 run 上下文而不是可被后续编辑改写的文档状态。 */
+  subjectAssetId: string | null
   documents: Record<Live2DDocumentKind, Live2DDocumentDto>
 }
 
 function requireContextString(context: Record<string, unknown>, key: string): string {
   const value = context[key]
+  if (typeof value !== 'string' || value.length === 0) {
+    throw invalidSnapshot(`live2d snapshot context ${key} must be a non-empty string`)
+  }
+  return value
+}
+
+/** 主体只由审计运行显式携带；其余运行为 null，出现即校验，避免空串被当作主体。 */
+function optionalContextString(context: Record<string, unknown>, key: string): string | null {
+  const value = context[key]
+  if (value === undefined) return null
   if (typeof value !== 'string' || value.length === 0) {
     throw invalidSnapshot(`live2d snapshot context ${key} must be a non-empty string`)
   }
@@ -87,6 +99,7 @@ export function createLive2DHostDomain(input: {
       }
       const documentKind = requireDocumentKind(context.documentKind)
       const projectVersionId = requireContextString(context, 'projectVersionId')
+      const subjectAssetId = optionalContextString(context, 'subjectAssetId')
       const current = documents.get(scopeId)
       if (current.kind !== documentKind) {
         throw invalidSnapshot(
@@ -115,6 +128,7 @@ export function createLive2DHostDomain(input: {
         projectVersionId,
         documentId: current.id,
         documentKind: current.kind,
+        subjectAssetId,
         documents: { preparation, layers, rig }
       }
       return {

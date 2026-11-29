@@ -145,7 +145,6 @@ describe('live2d preparation completion', () => {
       expect(needsUser.length).toBeGreaterThan(0)
 
       const document = preparationDocument(ctx, seed)
-      const operationsBefore = ctx.services.live2dDocuments.listOperations(document.id).length
       const pending = thrownError(() =>
         ctx.services.live2dPreparation.markReady(
           seed.live2dProjectVersionId,
@@ -178,10 +177,13 @@ describe('live2d preparation completion', () => {
       decideAll(ctx, seed, started.auditId, 'acknowledge_warnings', warnings)
       decideAll(ctx, seed, started.auditId, 'accept_risk', needsUser)
 
+      // 来源立绘审计缺少分层用立绘，用户显式选择直接使用来源立绘后才能完成准备。
+      const direct = patchPreparation(ctx, seed, { useSourceDirectly: true })
+      const operationsBefore = ctx.services.live2dDocuments.listOperations(direct.id).length
       const conflict = thrownError(() =>
         ctx.services.live2dPreparation.markReady(
           seed.live2dProjectVersionId,
-          document.rowVersion - 1,
+          direct.rowVersion - 1,
           started.auditId,
           IDS
         )
@@ -190,12 +192,12 @@ describe('live2d preparation completion', () => {
 
       const ready = ctx.services.live2dPreparation.markReady(
         seed.live2dProjectVersionId,
-        document.rowVersion,
+        direct.rowVersion,
         started.auditId,
         IDS
       )
       expect(ready.state).toMatchObject({ ready: true, auditId: started.auditId })
-      expect(ready.rowVersion).toBe(document.rowVersion + 1)
+      expect(ready.rowVersion).toBe(direct.rowVersion + 1)
       const operationsAfter = ctx.services.live2dDocuments.listOperations(ready.id)
       expect(operationsAfter).toHaveLength(operationsBefore + 1)
       expect(operationsAfter.at(-1)?.source).toBe('manual')
@@ -220,6 +222,73 @@ describe('live2d preparation completion', () => {
     }
   })
 
+  it('binds completion to the audited ready art unless source-direct is explicit', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const subjectAssetId = seed.primaryArtworkAssetId
+      const started = await startAudit(ctx, seed, subjectAssetId, 'prep-layer-ready-1')
+      const audit = await waitForReady(ctx, seed.live2dProjectVersionId, started.auditId)
+      decideAll(ctx, seed, started.auditId, 'accept_risk', checksWithStatus(audit, ['blocker']))
+      decideAll(ctx, seed, started.auditId, 'acknowledge_warnings', checksWithStatus(audit, ['warning']))
+      decideAll(ctx, seed, started.auditId, 'accept_risk', checksWithStatus(audit, ['needs_user']))
+
+      const noArt = preparationDocument(ctx, seed)
+      const missing = thrownError(() =>
+        ctx.services.live2dPreparation.markReady(
+          seed.live2dProjectVersionId,
+          noArt.rowVersion,
+          started.auditId,
+          IDS
+        )
+      )
+      expect(missing.code).toBe('REQUEST_INVALID')
+      expect(String(missing.details.reason)).toContain('useSourceDirectly')
+
+      const otherAssetId = await ingest(ctx, twoSubjects.bytes, 'other-ready-art.png')
+      const mismatched = patchPreparation(ctx, seed, { layerReadyArtAssetId: otherAssetId })
+      const mismatch = thrownError(() =>
+        ctx.services.live2dPreparation.markReady(
+          seed.live2dProjectVersionId,
+          mismatched.rowVersion,
+          started.auditId,
+          IDS
+        )
+      )
+      expect(mismatch.code).toBe('REQUEST_INVALID')
+      expect(String(mismatch.details.reason)).toContain('useSourceDirectly')
+
+      const direct = patchPreparation(ctx, seed, { useSourceDirectly: true })
+      const ready = ctx.services.live2dPreparation.markReady(
+        seed.live2dProjectVersionId,
+        direct.rowVersion,
+        started.auditId,
+        IDS
+      )
+      expect(ready.state).toMatchObject({ ready: true, auditId: started.auditId })
+      expect(ctx.services.live2dProjects.getVersion(seed.live2dProjectVersionId).stage).toBe('layers')
+
+      const operationCount = ctx.services.live2dDocuments.listOperations(ready.id).length
+      const eventCount = ctx.db
+        .prepare("select count(*) as count from event_log where type = 'live2d.preparation.ready'")
+        .get() as { count: number }
+      expect(eventCount.count).toBe(1)
+      const repeated = ctx.services.live2dPreparation.markReady(
+        seed.live2dProjectVersionId,
+        ready.rowVersion,
+        started.auditId,
+        IDS
+      )
+      expect(repeated.rowVersion).toBe(ready.rowVersion)
+      expect(ctx.services.live2dDocuments.listOperations(ready.id)).toHaveLength(operationCount)
+      const repeatedEvents = ctx.db
+        .prepare("select count(*) as count from event_log where type = 'live2d.preparation.ready'")
+        .get() as { count: number }
+      expect(repeatedEvents.count).toBe(1)
+    } finally {
+      await ctx.close()
+    }
+  })
+
   it('rolls back the document edit when the stage move fails', async () => {
     const { ctx, seed } = await fixture()
     try {
@@ -230,7 +299,7 @@ describe('live2d preparation completion', () => {
       decideAll(ctx, seed, started.auditId, 'acknowledge_warnings', checksWithStatus(audit, ['warning']))
       decideAll(ctx, seed, started.auditId, 'accept_risk', checksWithStatus(audit, ['needs_user']))
 
-      const document = preparationDocument(ctx, seed)
+      const document = patchPreparation(ctx, seed, { useSourceDirectly: true })
       const operationsBefore = ctx.services.live2dDocuments.listOperations(document.id).length
       const failingProjects = Object.create(ctx.services.live2dProjects) as Live2DProjectService
       failingProjects.setStage = () => {
@@ -272,7 +341,10 @@ describe('live2d preparation completion', () => {
       await waitForReady(ctx, seed.live2dProjectVersionId, started.auditId)
 
       const replacement = await ingest(ctx, twoSubjects.bytes, 'stale-ready-other.png')
-      patchPreparation(ctx, seed, { subjectAssetId: replacement })
+      patchPreparation(ctx, seed, {
+        subjectAssetId: replacement,
+        target: { ...TARGET, bodyRange: 'bust' }
+      })
       const document = preparationDocument(ctx, seed)
       const operationsBefore = ctx.services.live2dDocuments.listOperations(document.id).length
       const stale = thrownError(() =>
@@ -407,7 +479,7 @@ describe('live2d preparation routes', () => {
       expect(decisions.map((decision) => decision.decision)).toEqual(['acknowledge_warnings', 'accept_risk'])
       expect(decisions[1]?.checkIds).toEqual(needsUser)
 
-      const document = preparationDocument(ctx, seed)
+      const document = patchPreparation(ctx, seed, { useSourceDirectly: true })
       const readyUrl = `/api/v1/live2d-project-versions/${seed.live2dProjectVersionId}/preparation/ready`
       const noMatch = await ctx.app.inject({
         method: 'POST',

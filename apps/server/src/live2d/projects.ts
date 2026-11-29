@@ -374,6 +374,12 @@ export class Live2DProjectService {
           reason: `invalid stage transition from ${version.stage} to ${to}`
         })
       }
+      // 通用阶段推进不能绕过准备完成：只有 markReady 先写入 ready 的文档才允许进入分层。
+      if (version.stage === 'preparation' && to === 'layers' && !this.preparationIsReady(versionId)) {
+        throw new AppError('REQUEST_INVALID', {
+          reason: 'preparation must be ready before advancing to layers'
+        })
+      }
       const now = this.deps.clock.now()
       const changed = this.deps.db
         .prepare(
@@ -414,6 +420,22 @@ export class Live2DProjectService {
       })
       return this.getVersion(versionId)
     })
+  }
+
+  /** 准备文档的 ready 标记是阶段推进的唯一凭据；缺失文档按未完成处理。 */
+  private preparationIsReady(versionId: string): boolean {
+    const row = this.deps.db
+      .prepare(
+        `select state_json from live2d_documents
+         where live2d_project_version_id = ? and kind = 'preparation'`
+      )
+      .get(versionId) as { state_json: string } | undefined
+    if (!row) return false
+    try {
+      return parseDocumentState(row.state_json).ready === true
+    } catch {
+      return false
+    }
   }
 
   private requireWellFormed(

@@ -345,6 +345,7 @@ export function createServices(deps: ServiceDeps): Services {
     audit,
     events,
     documents: live2dDocuments,
+    editRuns: live2dEditRuns,
     projects: live2dProjects,
     connections: providerConnections,
     agent: agent.harness

@@ -78,7 +78,8 @@ describe('live2d agent domain', () => {
       const resolved = await domain.resolveSnapshot(preparation.id, {
         documentId: preparation.id,
         documentKind: preparation.kind,
-        projectVersionId: seed.live2dProjectVersionId
+        projectVersionId: seed.live2dProjectVersionId,
+        subjectAssetId: 'ast_run_subject'
       })
 
       expect(resolved.baseHashes).toEqual({ [LIVE2D_DOCUMENT_AGENT_SCOPE]: preparation.contentHash })
@@ -87,7 +88,8 @@ describe('live2d agent domain', () => {
         schemaVersion: 'live2d-document-snapshot/1',
         projectVersionId: seed.live2dProjectVersionId,
         documentId: preparation.id,
-        documentKind: 'preparation'
+        documentKind: 'preparation',
+        subjectAssetId: 'ast_run_subject'
       })
       expect(Object.keys(snapshot.documents).sort()).toEqual([...DOCUMENT_KINDS].sort())
       for (const kind of DOCUMENT_KINDS) {
@@ -142,6 +144,14 @@ describe('live2d agent domain', () => {
           projectVersionId: seed.live2dProjectVersionId
         }),
         /documentKind/
+      )
+      await expectInvalidSnapshot(
+        domain.resolveSnapshot(preparation.id, { ...valid, subjectAssetId: '' }),
+        /subjectAssetId/
+      )
+      await expectInvalidSnapshot(
+        domain.resolveSnapshot(preparation.id, { ...valid, subjectAssetId: 42 }),
+        /subjectAssetId/
       )
 
       const longReason = await rejectionDetails(

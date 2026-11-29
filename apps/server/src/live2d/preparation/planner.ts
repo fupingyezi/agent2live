@@ -26,6 +26,7 @@ import { withEvents } from '../../services/events-buffer'
 import type { ProviderConnectionService } from '../../services/provider-connections'
 import type { RequestIds } from '../../services/request-ids'
 import type { Live2DDocumentService } from '../documents'
+import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
 
 /** 规划输出即准备规格：文档状态、生成运行与候选快照都引用同一份结构。 */
@@ -48,6 +49,7 @@ export interface PreparationPlannerDeps {
   audit: Pick<AuditService, 'append'>
   events: EventStore
   documents: Live2DDocumentService
+  editRuns: Live2DEditRunService
   projects: Live2DProjectService
   connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
   agent: Pick<AgentHarness, 'createRun' | 'getRun'>
@@ -221,6 +223,10 @@ export function buildPreparationSpec(input: PreparationSpecInput): PreparationSp
 /** 规格 hash 是文档 planHash 的唯一来源，模型输出也按同一 canonical hash 冻结。 */
 export function preparationPlanHash(spec: PreparationSpec): string {
   return hashCanonical(spec)
+}
+
+function lockedBlocksOf(spec: PreparationSpec): PreparationSpec['promptBlocks'] {
+  return spec.promptBlocks.filter((block) => block.locked)
 }
 
 /** 只有通过输出 schema 校验的计划才能参与生成与候选快照。 */
@@ -460,6 +466,10 @@ export class PreparationPlannerService {
     }
   }
 
+  /**
+   * 模型细化只写入编辑候选：文档保留确定性规格，用户接受后才更新计划。
+   * 锁定块、负向规则与身份锚点必须逐 hash 保留，任何漂移都只记拒绝事件。
+   */
   private async finalizePlanRun(
     runId: string,
     expected: {
@@ -472,6 +482,7 @@ export class PreparationPlannerService {
     const ids = internalIds()
     let run = await this.deps.agent.getRun(runId)
     if (run === null) return
+    if (this.deps.editRuns.findByAgentRunId(runId) !== null) return
     const deadline = Date.now() + live2dPreparationPlanDefinition.limits.maxWallTimeMs + FINALIZE_GRACE_MS
     while (!isTerminalRunStatus(run.status)) {
       if (Date.now() >= deadline) return
@@ -481,58 +492,101 @@ export class PreparationPlannerService {
       run = next
     }
     if (run.status !== 'completed') return
+    if (run.scope.kind !== 'live2dDocument') return
     const payload = this.parsePlanProposal(run)
     if (payload === null) return
-    if (hashCanonical(payload.target) !== expected.targetHash) return
-    if (!this.retainsDeterministicConstraints(payload, expected.baseSpec)) return
-    if (run.scope.kind !== 'live2dDocument') return
+    const rejection = this.refinementRejection(payload, expected)
+    if (rejection !== null) {
+      this.recordRefinementRejected(runId, run.scope.id, rejection)
+      return
+    }
     let current: Live2DDocumentDto
     try {
       current = this.deps.documents.get(run.scope.id)
     } catch {
       return
     }
+    // 文档在运行期间被编辑时，模型输出不再代表当前基底，也不应成为可接受候选。
     if (current.contentHash !== expected.baseContentHash) return
-    const planHash = preparationPlanHash(payload)
-    if (planHash === expected.planHash) return
-    try {
-      this.deps.documents.applyEdit(
-        current.id,
-        {
-          state: {
-            ...current.state,
-            target: payload.target,
-            identityAnchors: payload.identityAnchors,
-            plan: payload,
-            planHash
-          },
-          source: 'manual',
-          editRunId: null
-        },
-        current.rowVersion,
-        ids
-      )
-    } catch (error) {
-      // 基底在收尾期间被并发编辑推进时保留现有规格；模型输出不能覆盖更新的文档。
-      console.error('live2d plan apply skipped', { runId, code: failureCode(error) })
-      return
+    const refinedHash = preparationPlanHash(payload)
+    if (refinedHash === expected.planHash) return
+    const candidateState: Record<string, unknown> = {
+      ...current.state,
+      target: payload.target,
+      identityAnchors: payload.identityAnchors,
+      plan: payload,
+      planHash: refinedHash
     }
-    this.markAiCandidatesStale(current, planHash)
+    try {
+      await this.deps.editRuns.recordCandidate({
+        agentRunId: run.id,
+        documentId: current.id,
+        definitionId: LIVE2D_PREPARATION_PLAN_ID,
+        definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
+        baseRowVersion: current.rowVersion,
+        baseContentHash: expected.baseContentHash,
+        intent: '将模型细化的准备规格预览为待接受的编辑候选',
+        operationSource: 'ai',
+        proposalSchema: LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA,
+        proposalHash: refinedHash,
+        context: {
+          planHash: expected.planHash,
+          refinedPlanHash: refinedHash,
+          target: payload.target
+        },
+        candidateState,
+        beforeAssetIds: [],
+        afterAssetIds: [],
+        evidence: {
+          planHash: expected.planHash,
+          refinedPlanHash: refinedHash,
+          lockedBlockHash: hashCanonical(lockedBlocksOf(payload)),
+          negativeRulesHash: hashCanonical(payload.negativeRules),
+          identityAnchorsHash: hashCanonical(payload.identityAnchors)
+        },
+        ids
+      })
+    } catch (error) {
+      const code = failureCode(error)
+      if (code === 'LIVE2D_EDIT_RUN_STALE' || code === 'RESOURCE_NOT_FOUND') return
+      throw error
+    }
   }
 
-  /**
-   * 模型只能细化可编辑内容：身份锚点、负向规则和确定性锁定块都必须保留，
-   * 缺失任一约束的模型输出不能替换离线规格。
-   */
-  private retainsDeterministicConstraints(payload: PreparationSpec, baseSpec: PreparationSpec): boolean {
-    if (payload.identityAnchors.length === 0 || payload.negativeRules.length === 0) return false
-    const blocks = new Map(payload.promptBlocks.map((block) => [block.id, block]))
-    for (const locked of baseSpec.promptBlocks) {
-      if (!locked.locked) continue
-      const block = blocks.get(locked.id)
-      if (block === undefined || !block.locked) return false
+  /** 确定性约束以 canonical hash 比较，避免模型只改空白或顺序就绕过锁定语义。 */
+  private refinementRejection(
+    payload: PreparationSpec,
+    expected: {
+      targetHash: string
+      baseSpec: PreparationSpec
     }
-    return true
+  ): string | null {
+    if (hashCanonical(payload.target) !== expected.targetHash) return 'TARGET_CHANGED'
+    if (hashCanonical(lockedBlocksOf(payload)) !== hashCanonical(lockedBlocksOf(expected.baseSpec))) {
+      return 'LOCKED_BLOCKS_CHANGED'
+    }
+    if (hashCanonical(payload.negativeRules) !== hashCanonical(expected.baseSpec.negativeRules)) {
+      return 'NEGATIVE_RULES_CHANGED'
+    }
+    if (hashCanonical(payload.identityAnchors) !== hashCanonical(expected.baseSpec.identityAnchors)) {
+      return 'IDENTITY_ANCHORS_CHANGED'
+    }
+    return null
+  }
+
+  private recordRefinementRejected(runId: string, documentId: string, reason: string): void {
+    const ids = internalIds()
+    this.deps.audit.append({
+      actor: { kind: 'local-user' },
+      action: 'live2d_plan.refinement_rejected',
+      targetType: 'agent_run',
+      targetId: runId,
+      outcome: 'failed',
+      requestId: ids.requestId,
+      traceId: ids.traceId,
+      metadata: { documentId, reason }
+    })
+    console.error('live2d plan refinement rejected', { runId, reason })
   }
 
   private parsePlanProposal(run: AgentRunRecord): PreparationSpec | null {

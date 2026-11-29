@@ -173,6 +173,7 @@ function plannerWith(ctx: TestApp, agent: Pick<AgentHarness, 'createRun' | 'getR
     audit: ctx.services.audit,
     events: ctx.eventStore,
     documents: ctx.services.live2dDocuments,
+    editRuns: ctx.services.live2dEditRuns,
     projects: ctx.services.live2dProjects,
     connections: ctx.services.providerConnections,
     agent
@@ -365,14 +366,12 @@ describe('preparation spec planning', () => {
     }
   })
 
-  it('replaces the deterministic plan with a completed model plan and never records it as a candidate', async () => {
+  it('previews a model-refined plan as an edit run and writes the document only after acceptance', async () => {
     const { ctx, seed } = await fixture()
     try {
       const connection = chatConnection(ctx)
-      const modelPlan = modelPlanPayload('模型细化的规格', {
-        identityAnchors: ['银色短发', '红色围巾']
-      })
-      const agent = fakeAgent(ctx, () => proposalOutput(LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA, modelPlan))
+      const refined = modelPlanPayload('模型细化的规格')
+      const agent = fakeAgent(ctx, () => proposalOutput(LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA, refined))
       const planner = plannerWith(ctx, agent)
       const started = await planner.plan(
         seed.live2dProjectVersionId,
@@ -383,98 +382,165 @@ describe('preparation spec planning', () => {
       expect(started.agentRunId).toMatch(/^arun_/)
       expect(agent.calls[0]?.context).toMatchObject({ planHash: started.planHash })
 
-      const applied = await waitFor(() =>
-        readPreparationPlan(preparationDocument(ctx, seed).state)?.summary === '模型细化的规格'
-          ? preparationDocument(ctx, seed)
-          : null
-      )
-      expect(applied.state.planHash).toBe(hashCanonical(modelPlan))
-      expect(applied.state.identityAnchors).toEqual(['银色短发', '红色围巾'])
-      expect(operationRows(ctx, applied.id)).toHaveLength(2)
+      const base = preparationDocument(ctx, seed)
+      expect(base.state.planHash).toBe(started.planHash)
+      expect(readPreparationPlan(base.state)?.summary).not.toBe('模型细化的规格')
 
-      expect(ctx.services.live2dEditRuns.findByAgentRunId(started.agentRunId!)).toBeNull()
-      expect(ctx.services.live2dEditRuns.listForDocument(applied.id)).toEqual([])
-      const acceptPlan = thrownError(() =>
-        ctx.services.live2dEditRuns.accept(applied.id, started.agentRunId!, applied.rowVersion, IDS)
+      const runs = await waitForEditRuns(ctx, base.id, 1)
+      expect(runs).toHaveLength(1)
+      const candidate = runs[0]!
+      expect(candidate).toMatchObject({
+        agentRunId: started.agentRunId,
+        documentId: base.id,
+        operationSource: 'ai',
+        status: 'preview_ready',
+        proposalSchema: LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA,
+        baseContentHash: base.contentHash
+      })
+      const candidateState = candidate.candidateState as {
+        plan?: PreparationSpec
+        planHash?: string
+        identityAnchors?: string[]
+      } | null
+      expect(candidateState?.plan?.summary).toBe('模型细化的规格')
+      expect(candidateState?.planHash).toBe(hashCanonical(refined))
+      expect(candidateState?.identityAnchors).toEqual(refined.identityAnchors)
+
+      const unchanged = preparationDocument(ctx, seed)
+      expect(unchanged.contentHash).toBe(base.contentHash)
+      expect(unchanged.rowVersion).toBe(base.rowVersion)
+      expect(operationRows(ctx, unchanged.id)).toHaveLength(1)
+
+      const accepted = ctx.services.live2dEditRuns.accept(
+        unchanged.id,
+        candidate.id,
+        unchanged.rowVersion,
+        IDS
       )
-      expect(acceptPlan.code).toBe('RESOURCE_NOT_FOUND')
+      expect(accepted.state.planHash).toBe(hashCanonical(refined))
+      expect(readPreparationPlan(accepted.state)?.summary).toBe('模型细化的规格')
+      const operations = operationRows(ctx, accepted.id)
+      expect(operations).toHaveLength(2)
+      expect(operations.at(-1)).toMatchObject({ source: 'ai', edit_run_id: candidate.id })
     } finally {
       await ctx.close()
     }
   })
 
-  it('does not overwrite a refined plan when the same plan request is replayed', async () => {
+  it('records only one refinement candidate when the same plan request is replayed', async () => {
     const { ctx, seed } = await fixture()
     try {
       const connection = chatConnection(ctx)
-      const modelPlan = modelPlanPayload('模型细化的规格')
       const planner = plannerWith(
         ctx,
-        fakeAgent(ctx, () => proposalOutput(LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA, modelPlan))
+        fakeAgent(ctx, () =>
+          proposalOutput(LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA, modelPlanPayload('模型细化的规格'))
+        )
       )
       const input = { target: TARGET, identityAnchors: ['银色短发'], model: connection }
       const first = await planner.plan(seed.live2dProjectVersionId, input, 'plan-replay-1', IDS)
-      const refined = await waitFor(() =>
-        readPreparationPlan(preparationDocument(ctx, seed).state)?.summary === '模型细化的规格'
-          ? preparationDocument(ctx, seed)
-          : null
-      )
-      expect(refined.state.planHash).toBe(hashCanonical(modelPlan))
+      const [candidate] = await waitForEditRuns(ctx, seed.documentIds.preparation, 1)
+      const unchanged = preparationDocument(ctx, seed)
 
       const replay = await planner.plan(seed.live2dProjectVersionId, input, 'plan-replay-1', IDS)
       expect(replay.agentRunId).toBe(first.agentRunId)
       expect(replay.planHash).toBe(first.planHash)
-      const after = preparationDocument(ctx, seed)
-      expect(after).toEqual(refined)
-      expect(readPreparationPlan(after.state)?.summary).toBe('模型细化的规格')
-      expect(operationRows(ctx, after.id)).toHaveLength(2)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(ctx.services.live2dEditRuns.listForDocument(unchanged.id)).toHaveLength(1)
+      expect(ctx.services.live2dEditRuns.listForDocument(unchanged.id)[0]?.id).toBe(candidate?.id)
+      expect(preparationDocument(ctx, seed).contentHash).toBe(unchanged.contentHash)
     } finally {
       await ctx.close()
     }
   })
 
-  it('rejects model plans that drop identity anchors or deterministic locked blocks', async () => {
+  it('rejects refined plans that change locked blocks, negative rules or identity anchors', async () => {
     const { ctx, seed } = await fixture()
     try {
       const connection = chatConnection(ctx)
-      const droppedRules = modelPlanPayload('缺少负向规则', { negativeRules: [] })
-      const planner = plannerWith(
-        ctx,
-        fakeAgent(ctx, () => proposalOutput(LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA, droppedRules))
-      )
-      await planner.plan(
-        seed.live2dProjectVersionId,
-        { target: TARGET, model: connection },
-        'plan-drop-rules',
-        IDS
-      )
-      await new Promise((resolve) => setTimeout(resolve, 250))
-      const unchanged = preparationDocument(ctx, seed)
-      expect(readPreparationPlan(unchanged.state)?.summary).not.toBe('缺少负向规则')
-      expect(readPreparationPlan(unchanged.state)?.negativeRules.length).toBeGreaterThan(0)
+      const baseSpec = buildPreparationSpec({ target: TARGET })
+      const cases = [
+        {
+          key: 'plan-drop-block',
+          reason: 'LOCKED_BLOCKS_CHANGED',
+          plan: {
+            ...baseSpec,
+            summary: '删除了锁定块',
+            promptBlocks: baseSpec.promptBlocks.filter((block) => block.id !== 'layout.single_subject')
+          }
+        },
+        {
+          key: 'plan-change-block-text',
+          reason: 'LOCKED_BLOCKS_CHANGED',
+          plan: {
+            ...baseSpec,
+            summary: '改写了锁定块文本',
+            promptBlocks: baseSpec.promptBlocks.map((block) =>
+              block.id === 'pose.body_range' ? { ...block, text: '改成侧身构图' } : block
+            )
+          }
+        },
+        {
+          key: 'plan-drop-rules',
+          reason: 'NEGATIVE_RULES_CHANGED',
+          plan: { ...baseSpec, summary: '缺少负向规则', negativeRules: [] }
+        },
+        {
+          key: 'plan-change-anchors',
+          reason: 'IDENTITY_ANCHORS_CHANGED',
+          plan: {
+            ...baseSpec,
+            summary: '改写了身份锚点',
+            identityAnchors: [...baseSpec.identityAnchors, '红色围巾']
+          }
+        }
+      ]
+      for (const entry of cases) {
+        const planner = plannerWith(
+          ctx,
+          fakeAgent(ctx, () => proposalOutput(LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA, entry.plan))
+        )
+        const started = await planner.plan(
+          seed.live2dProjectVersionId,
+          { target: TARGET, model: connection },
+          entry.key,
+          IDS
+        )
+        await waitFor(() => {
+          const row = ctx.db
+            .prepare(
+              `select metadata_json from audit_events
+               where action = 'live2d_plan.refinement_rejected' and target_id = ?`
+            )
+            .get(started.agentRunId) as { metadata_json: string } | undefined
+          if (row === undefined) return null
+          const metadata = JSON.parse(row.metadata_json) as { reason?: string }
+          return metadata.reason === entry.reason ? true : null
+        })
+        expect(ctx.services.live2dEditRuns.listForDocument(seed.documentIds.preparation)).toEqual([])
+        expect(readPreparationPlan(preparationDocument(ctx, seed).state)?.summary).not.toBe(
+          entry.plan.summary
+        )
+      }
 
-      const missingBlock = modelPlanPayload('缺少锁定块', {
-        promptBlocks: modelPlanPayload('ignored').promptBlocks.filter(
-          (block) => block.id !== 'layout.single_subject'
-        )
-      })
-      const second = plannerWith(
+      const duplicateBlocks = {
+        ...baseSpec,
+        summary: '重复的块 id',
+        promptBlocks: [...baseSpec.promptBlocks, { ...baseSpec.promptBlocks[0]!, locked: false }]
+      }
+      const duplicatePlanner = plannerWith(
         ctx,
-        fakeAgent(ctx, () => proposalOutput(LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA, missingBlock))
+        fakeAgent(ctx, () => proposalOutput(LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA, duplicateBlocks))
       )
-      await second.plan(
+      await duplicatePlanner.plan(
         seed.live2dProjectVersionId,
         { target: TARGET, model: connection },
-        'plan-missing-block',
+        'plan-duplicate-blocks',
         IDS
       )
-      await new Promise((resolve) => setTimeout(resolve, 250))
-      expect(readPreparationPlan(preparationDocument(ctx, seed).state)?.summary).not.toBe('缺少锁定块')
-      expect(
-        readPreparationPlan(preparationDocument(ctx, seed).state)?.promptBlocks.some(
-          (block) => block.id === 'layout.single_subject'
-        )
-      ).toBe(true)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(ctx.services.live2dEditRuns.listForDocument(seed.documentIds.preparation)).toEqual([])
+      expect(readPreparationPlan(preparationDocument(ctx, seed).state)?.summary).not.toBe('重复的块 id')
     } finally {
       await ctx.close()
     }
@@ -485,7 +551,7 @@ describe('ready-art candidates', () => {
   it('records every generated candidate as its own edit run with before and after assets', async () => {
     const { ctx, seed } = await fixture()
     try {
-      chatConnection(ctx)
+      const connection = chatConnection(ctx)
       const deterministic = await plannerWith(ctx, unusedAgent()).plan(
         seed.live2dProjectVersionId,
         { target: TARGET, identityAnchors: ['银色短发'] },
@@ -559,6 +625,11 @@ describe('ready-art candidates', () => {
           target: TARGET,
           layerReadyArtAssetId: assetId
         })
+        expect(run.evidence).toMatchObject({
+          planHash: deterministic.planHash,
+          providerConnectionId: connection.connectionId,
+          providerModelId: connection.modelId
+        })
         expect(run.context.candidateIndex).toBe(candidateIndex)
         const runRow = ctx.db
           .prepare('select definition_id from agent_runs where id = ?')
@@ -589,6 +660,40 @@ describe('ready-art candidates', () => {
       const third = candidateOf(withFollowUp, 3)
       expect(third.beforeAssetIds).toEqual([generatedAssets[0]])
       expect(third.afterAssetIds).toEqual([generatedAssets[3]])
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('rejects generation when the stored plan does not hash to its planHash', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const deterministic = await plannerWith(ctx, unusedAgent()).plan(
+        seed.live2dProjectVersionId,
+        { target: TARGET, identityAnchors: ['银色短发'] },
+        'ready-tampered-plan',
+        IDS
+      )
+      const document = preparationDocument(ctx, seed)
+      const plan = readPreparationPlan(document.state)!
+      const tampered = ctx.services.live2dDocuments.patch(
+        document.id,
+        { state: { ...document.state, plan: { ...plan, summary: '未同步 hash 的规格' } } },
+        document.rowVersion,
+        IDS
+      )
+      const readyArt = readyArtWith(ctx, unusedAgent())
+      const rejected = await rejectionOf(() =>
+        readyArt.generateCandidate(
+          seed.live2dProjectVersionId,
+          { planHash: deterministic.planHash, candidateIndex: 0 },
+          'ready-tampered-plan-run',
+          IDS
+        )
+      )
+      expect(rejected.code).toBe('REQUEST_INVALID')
+      expect(String(rejected.details.reason)).toContain('plan hash')
+      expect(ctx.services.live2dEditRuns.listForDocument(tampered.id)).toEqual([])
     } finally {
       await ctx.close()
     }

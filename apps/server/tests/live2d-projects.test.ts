@@ -66,6 +66,21 @@ function versionOf(ctx: TestApp, versionId: string): Live2DProjectVersionDto {
   return ctx.services.live2dProjects.getVersion(versionId)
 }
 
+/** 通用阶段推进要求准备文档已就绪；测试在这里直接写 ready 以模拟准备完成的产物。 */
+function markPreparationReady(ctx: TestApp, versionId: string): void {
+  const preparation = ctx.services.live2dProjects
+    .listDocuments(versionId)
+    .find((document) => document.kind === 'preparation')
+  if (!preparation) throw new Error(`missing preparation document for ${versionId}`)
+  if (preparation.state.ready === true) return
+  ctx.services.live2dDocuments.patch(
+    preparation.id,
+    { state: { ...preparation.state, ready: true } },
+    preparation.rowVersion,
+    IDS
+  )
+}
+
 function auditRowsOf(ctx: TestApp, action: string): AuditRow[] {
   return ctx.db
     .prepare('select target_type, target_id, metadata_json from audit_events where action = ? order by seq')
@@ -372,6 +387,7 @@ describe('live2d projects', () => {
     const { ctx, seed } = await fixture()
     try {
       let current = versionOf(ctx, seed.live2dProjectVersionId)
+      markPreparationReady(ctx, current.id)
       for (const stage of ['layers', 'psd', 'rig', 'handoff_ready', 'handed_off'] as const) {
         current = ctx.services.live2dProjects.setStage(current.id, stage, current.rowVersion, IDS)
         expect(current.stage).toBe(stage)
@@ -398,6 +414,7 @@ describe('live2d projects', () => {
         parentVersionId: seed.live2dProjectVersionId,
         versionNumber: 2
       })
+      markPreparationReady(ctx, branch.id)
       const advanced = ctx.services.live2dProjects.setStage(branch.id, 'layers', branch.rowVersion, IDS)
       const advancedAgain = ctx.services.live2dProjects.setStage(advanced.id, 'psd', advanced.rowVersion, IDS)
       const corrected = ctx.services.live2dProjects.setStage(
@@ -417,6 +434,25 @@ describe('live2d projects', () => {
         ctx.services.live2dProjects.setStage(corrected.id, 'layers', corrected.rowVersion + 1, IDS)
       )
       expect(stale.code).toBe('ROW_VERSION_CONFLICT')
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('rejects a generic preparation-to-layers move until the preparation document is ready', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const version = versionOf(ctx, seed.live2dProjectVersionId)
+      const blocked = thrownError(() =>
+        ctx.services.live2dProjects.setStage(version.id, 'layers', version.rowVersion, IDS)
+      )
+      expect(blocked.code).toBe('REQUEST_INVALID')
+      expect(String(blocked.details.reason)).toContain('ready')
+      expect(versionOf(ctx, version.id).stage).toBe('preparation')
+
+      markPreparationReady(ctx, version.id)
+      const advanced = ctx.services.live2dProjects.setStage(version.id, 'layers', version.rowVersion, IDS)
+      expect(advanced.stage).toBe('layers')
     } finally {
       await ctx.close()
     }
@@ -474,6 +510,7 @@ describe('live2d projects', () => {
         projectOf(ctx, project.id).rowVersion,
         IDS
       )
+      markPreparationReady(ctx, version.id)
       ctx.services.live2dProjects.setStage(version.id, 'layers', version.rowVersion, IDS)
 
       const projectRows = auditRowsOf(ctx, 'live2d_project.created')
@@ -574,6 +611,7 @@ describe('live2d projects', () => {
         projectOf(ctx, project.id).rowVersion,
         IDS
       )
+      markPreparationReady(ctx, version.id)
       ctx.services.live2dProjects.setStage(version.id, 'layers', version.rowVersion, IDS)
 
       const events = ctx.eventStore.listAfter(0).filter((event) => event.type.startsWith('live2d.'))
@@ -581,11 +619,23 @@ describe('live2d projects', () => {
         'live2d.project.created',
         'live2d.version.created',
         'live2d.version.opened',
+        'live2d.document.updated',
         'live2d.stage.changed'
       ])
-      expect(events.map((event) => event.scopeKind)).toEqual(['project', 'project', 'project', 'project'])
+      expect(events.map((event) => event.scopeKind)).toEqual([
+        'project',
+        'project',
+        'project',
+        'project',
+        'project'
+      ])
       expect(events[0]?.scopeId).toBe(seed.primaryProjectId)
-      expect(events.slice(1).map((event) => event.scopeId)).toEqual([project.id, project.id, project.id])
+      expect(events.slice(1).map((event) => event.scopeId)).toEqual([
+        project.id,
+        project.id,
+        project.id,
+        project.id
+      ])
       expect(events[0]?.payload).toMatchObject({
         live2dProjectId: project.id,
         versionId: project.activeVersionId,
@@ -598,6 +648,11 @@ describe('live2d projects', () => {
         versionNumber: 2
       })
       expect(events[3]?.payload).toMatchObject({
+        live2dProjectId: project.id,
+        versionId: version.id,
+        documentKind: 'preparation'
+      })
+      expect(events[4]?.payload).toMatchObject({
         live2dProjectId: project.id,
         versionId: version.id,
         fromStage: 'preparation',
@@ -831,6 +886,16 @@ describe('live2d project routes', () => {
       expect(opened.json<HttpProject>().activeVersionId).toBe(seed.live2dProjectVersionId)
       expect(opened.headers.etag).toBe('"4"')
 
+      const blockedStage = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/live2d-project-versions/${version.id}/stage`,
+        headers: { ...ctx.auth, 'if-match': '"1"' },
+        payload: { stage: 'layers' }
+      })
+      expect(blockedStage.statusCode).toBe(400)
+      expect(blockedStage.json<ProblemJson>().error.code).toBe('REQUEST_INVALID')
+
+      markPreparationReady(ctx, version.id)
       const staged = await ctx.app.inject({
         method: 'PATCH',
         url: `/api/v1/live2d-project-versions/${version.id}/stage`,

@@ -146,6 +146,10 @@ export class ReadyArtService {
     if (plan === null || planHash === null || planHash !== input.planHash) {
       throw new AppError('REQUEST_INVALID', { reason: 'planHash does not match the frozen plan' })
     }
+    // 文档里的 plan 与 planHash 可能被并发编辑拆开；生成前必须证明二者仍是同一份规格。
+    if (hashCanonical(plan) !== planHash) {
+      throw new AppError('REQUEST_INVALID', { reason: 'plan hash does not match the frozen plan content' })
+    }
     const target = targetRequirementsSchema.safeParse(document.state.target)
     if (!target.success) {
       throw new AppError('REQUEST_INVALID', { reason: 'preparation target missing' })
@@ -348,7 +352,9 @@ export class ReadyArtService {
         evidence: {
           planHash: expected.planHash,
           candidateIndex: expected.candidateIndex,
-          providerVersion: proposal.providerVersion
+          providerVersion: proposal.providerVersion,
+          providerConnectionId: run.provider?.connectionId ?? null,
+          providerModelId: run.provider?.modelId ?? null
         },
         ids
       })
