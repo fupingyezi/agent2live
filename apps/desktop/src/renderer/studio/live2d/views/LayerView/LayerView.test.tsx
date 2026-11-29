@@ -573,7 +573,7 @@ describe('LayerView', () => {
     expect(within(actions).queryByRole('button', { name: '采用这套图层' })).not.toBeInTheDocument()
   })
 
-  it('keeps the inspector to the two design cards and removes the gate strip', async () => {
+  it('keeps the inspector to the two design cards plus the compact acceptance strip', async () => {
     renderPage()
     await waitForLayerPage()
 
@@ -582,8 +582,10 @@ describe('LayerView', () => {
     expect(within(inspector).getByTestId('layer-composition-check')).toBeInTheDocument()
     expect(within(inspector).queryByTestId('psd-import-control')).not.toBeInTheDocument()
     expect(within(inspector).queryByText('See-through 分解')).not.toBeInTheDocument()
-    expect(within(inspector).queryByText('图层候选')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('live2d-stage-gate-strip')).not.toBeInTheDocument()
+    expect(within(inspector).queryByTestId('layer-candidate-list')).not.toBeInTheDocument()
+    const strip = within(inspector).getByTestId('live2d-stage-gate-strip')
+    expect(strip).toHaveTextContent('图层验收')
+    expect(strip).toHaveTextContent('图层候选')
   })
 
   it('shows the failed decomposition state with empty inventory and retry actions', async () => {

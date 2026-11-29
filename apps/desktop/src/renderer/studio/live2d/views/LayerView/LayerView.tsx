@@ -46,6 +46,7 @@ import {
   LayerThumbnailStrip,
   PsdImportControl,
   SeeThroughConsentDialog,
+  StageGateStrip,
   type LayerPreviewMode,
   type SeeThroughConsentInput
 } from '../../components'
@@ -57,6 +58,7 @@ import {
   candidateSourceLabel,
   layerAcceptHref,
   layerCandidatePreviews,
+  layerGateItems,
   layerPageState,
   layerRoleLabel,
   layerStageFacts,
@@ -824,6 +826,11 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
               hasCompositePreview={selectedPreviews?.compositeAssetId != null || selectedItems.length > 0}
               loading={inventoryLoading}
               failed={inventoryFailed}
+            />
+            <StageGateStrip
+              compact
+              items={layerGateItems(layersDocument, selectedCandidate)}
+              summary="图层验收"
             />
           </div>
         }
