@@ -17,12 +17,12 @@ import {
 } from '@agent2live/contracts'
 import { uploadAsset } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
+import { Send } from 'lucide-react'
 import { AgentRunPanel } from '../../assistant'
 import { live2dKeys } from '../../../api/keys'
 import { startLayerAgentRun } from '../../../api/mutations'
 import { listLayerAgentRuns } from '../../../api/queries'
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../../../api/types'
-import { LAYER_CANDIDATE_STATUS_LABELS } from '../../../views/LayerView/layer-view'
 import type { PsdSelection } from '../../../views/PsdView/psd-store'
 import {
   formatPixelCount,
@@ -241,10 +241,6 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
           拒绝
         </Button>
       </div>
-      <p className={styles.candidateStatusLine}>
-        {LAYER_CANDIDATE_STATUS_LABELS[candidate.status]}
-        {selected ? ' · 当前候选' : ''}
-      </p>
     </article>
   )
 }
@@ -400,73 +396,6 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
         </p>
       ) : null}
 
-      <Field label="优化意图">
-        <Textarea
-          ref={intentRef}
-          value={intent}
-          rows={3}
-          maxLength={4000}
-          placeholder="说明要改哪里，或者直接圈一块"
-          onValueChange={setIntent}
-        />
-      </Field>
-
-      <fieldset className={styles.targets}>
-        <legend className={styles.targetsLegend}>目标图层</legend>
-        {state.items.map((item) => (
-          <label key={item.id} className={styles.checkboxRow}>
-            <input
-              type="checkbox"
-              aria-label={`目标图层 ${item.name}`}
-              checked={targetLayerIds.includes(item.id)}
-              disabled={busy || busyAction !== null || item.locked}
-              onChange={(event) =>
-                setTargetLayerIds((current) =>
-                  event.target.checked
-                    ? [...new Set([...current, item.id])]
-                    : current.filter((layerId) => layerId !== item.id)
-                )
-              }
-            />
-            {item.name}
-            {item.locked ? '（锁定）' : ''}
-          </label>
-        ))}
-      </fieldset>
-
-      {selection === null || selectionLayer === undefined ? (
-        <InlineNotice tone="warning">先在画布上建立选区，再启动图层助手。</InlineNotice>
-      ) : (
-        <p className={styles.muted}>
-          选区：{selectionLayer.name} · {selection.width}×{selection.height} ·{' '}
-          {formatPixelCount(selectionSummaryValue.pixels)} px
-        </p>
-      )}
-      {dirty ? <InlineNotice tone="warning">先提交本地修改，AI 才能在稳定基底上运行。</InlineNotice> : null}
-
-      <div className={styles.sendRow}>
-        <span className={styles.muted}>发送后进入同一运行队列。</span>
-        <Button
-          size="icon"
-          variant="primary"
-          aria-label="开始 AI 优化"
-          disabled={startDisabled}
-          onClick={start}
-        >
-          ↑
-        </Button>
-      </div>
-
-      {actionError ? (
-        <p className={styles.error} role="alert">
-          {actionError}
-        </p>
-      ) : null}
-
-      {runId !== null ? (
-        <AgentRunPanel runId={runId} title="图层 AI 运行" onRunStatusChange={handleRunStatusChange} />
-      ) : null}
-
       <section aria-label="图层优化候选">
         <header className={styles.cardHeader}>
           <h3 className={styles.subTitle}>候选审查</h3>
@@ -529,6 +458,46 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
         ) : null}
         {selection !== null ? <span className={styles.contextChip}>相交 {intersectionCount} 层</span> : null}
       </div>
+
+      <Field label="优化意图">
+        <Textarea
+          ref={intentRef}
+          value={intent}
+          rows={2}
+          maxLength={4000}
+          placeholder="说明要改哪里，或者直接圈一块"
+          onValueChange={setIntent}
+        />
+      </Field>
+
+      <div className={styles.sendRow}>
+        <span className={styles.muted} data-testid="layer-assistant-hint">
+          {selection === null || selectionLayer === undefined
+            ? '先在画布圈选一块区域'
+            : dirty
+              ? '有未保存修改，提交后才能运行'
+              : `选区：${selectionLayer.name} · ${formatPixelCount(selectionSummaryValue.pixels)} px`}
+        </span>
+        <Button
+          size="icon"
+          variant="primary"
+          aria-label="开始 AI 优化"
+          disabled={startDisabled}
+          onClick={start}
+        >
+          <Send size={16} aria-hidden="true" />
+        </Button>
+      </div>
+
+      {actionError ? (
+        <p className={styles.error} role="alert">
+          {actionError}
+        </p>
+      ) : null}
+
+      {runId !== null ? (
+        <AgentRunPanel runId={runId} title="图层 AI 运行" onRunStatusChange={handleRunStatusChange} />
+      ) : null}
     </section>
   )
 }

@@ -30,6 +30,7 @@ export interface SelectionToolsProps {
 
 export interface SelectionToolsComponentProps extends SelectionToolsProps {
   layout?: SelectionToolsLayout
+  disabled?: boolean
 }
 
 interface ToolGroupProps {
@@ -122,6 +123,7 @@ const ToolGroup: React.FC<ToolGroupProps> = ({ tool, onToolChange }) => {
       {TOOL_ENTRIES.map((entry) => (
         <Button
           key={entry.tool}
+          className={styles.toolbarButton}
           size="sm"
           variant={tool === entry.tool ? 'secondary' : 'quiet'}
           aria-pressed={tool === entry.tool}
@@ -145,6 +147,7 @@ const BooleanGroup: React.FC<BooleanGroupProps> = ({
       {BOOLEAN_ENTRIES.map((entry) => (
         <Button
           key={entry.op}
+          className={styles.toolbarButton}
           size="sm"
           variant={booleanOp === entry.op ? 'secondary' : 'quiet'}
           aria-pressed={booleanOp === entry.op}
@@ -153,7 +156,13 @@ const BooleanGroup: React.FC<BooleanGroupProps> = ({
           {entry.label}
         </Button>
       ))}
-      <Button size="sm" variant="quiet" disabled={!hasSelection} onClick={onInvert}>
+      <Button
+        className={styles.toolbarButton}
+        size="sm"
+        variant="quiet"
+        disabled={!hasSelection}
+        onClick={onInvert}
+      >
         反选
       </Button>
     </div>
@@ -202,6 +211,7 @@ const EdgeGroup: React.FC<EdgeGroupProps> = ({ hasSelection, onExpand, onContrac
   return (
     <div className={styles.controlGroup}>
       <Button
+        className={styles.toolbarButton}
         size="sm"
         variant="quiet"
         disabled={!hasSelection}
@@ -210,6 +220,7 @@ const EdgeGroup: React.FC<EdgeGroupProps> = ({ hasSelection, onExpand, onContrac
         扩边 2px
       </Button>
       <Button
+        className={styles.toolbarButton}
         size="sm"
         variant="quiet"
         disabled={!hasSelection}
@@ -265,7 +276,11 @@ const SelectionActions: React.FC<SelectionActionsProps> = ({
   )
 }
 
-export const SelectionTools: React.FC<SelectionToolsComponentProps> = ({ layout = 'toolbar', ...props }) => {
+export const SelectionTools: React.FC<SelectionToolsComponentProps> = ({
+  layout = 'toolbar',
+  disabled = false,
+  ...props
+}) => {
   const [radiusText, setRadiusText] = React.useState('1')
   const radius = Math.max(0, Math.trunc(Number(radiusText)) || 0)
 
@@ -299,57 +314,64 @@ export const SelectionTools: React.FC<SelectionToolsComponentProps> = ({ layout 
         onContiguousChange={props.onContiguousChange}
       />
       <EdgeGroup hasSelection={props.hasSelection} onExpand={props.onExpand} onContract={props.onContract} />
-      <SelectionActions
-        hasSelection={props.hasSelection}
-        canSelect={props.canSelect}
-        moving={props.moving}
-        onSelectAll={props.onSelectAll}
-        onClear={props.onClear}
-        onNudge={props.onNudge}
-        onCommitMove={props.onCommitMove}
-        onCancelMove={props.onCancelMove}
-      />
     </section>
   )
 
-  if (layout === 'toolbar') return toolbar
+  const content =
+    layout === 'toolbar' ? (
+      toolbar
+    ) : (
+      <section className={styles.card} aria-label="选区工具">
+        <header className={styles.cardHeader}>
+          <h2 className={styles.cardTitle}>选区工具</h2>
+        </header>
+        {toolbar}
+        <SelectionActions
+          hasSelection={props.hasSelection}
+          canSelect={props.canSelect}
+          moving={props.moving}
+          onSelectAll={props.onSelectAll}
+          onClear={props.onClear}
+          onNudge={props.onNudge}
+          onCommitMove={props.onCommitMove}
+          onCancelMove={props.onCancelMove}
+        />
+        <div className={styles.toolRow}>
+          <TextField
+            className={styles.compactInput}
+            aria-label="半径"
+            type="number"
+            min={0}
+            max={64}
+            value={radiusText}
+            onChange={(event) => setRadiusText(event.target.value)}
+          />
+          <Button
+            size="sm"
+            variant="quiet"
+            disabled={!props.hasSelection}
+            onClick={() => props.onExpand(radius)}
+          >
+            扩展选区
+          </Button>
+          <Button
+            size="sm"
+            variant="quiet"
+            disabled={!props.hasSelection}
+            onClick={() => props.onContract(radius)}
+          >
+            收缩选区
+          </Button>
+        </div>
+        <p className={styles.muted}>
+          画布获得焦点后，方向键微调选区（Shift 为 10 像素），Enter 应用，Esc 取消；多边形套索双击闭合。
+        </p>
+      </section>
+    )
 
   return (
-    <section className={styles.card} aria-label="选区工具">
-      <header className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>选区工具</h2>
-      </header>
-      {toolbar}
-      <div className={styles.toolRow}>
-        <TextField
-          className={styles.compactInput}
-          aria-label="半径"
-          type="number"
-          min={0}
-          max={64}
-          value={radiusText}
-          onChange={(event) => setRadiusText(event.target.value)}
-        />
-        <Button
-          size="sm"
-          variant="quiet"
-          disabled={!props.hasSelection}
-          onClick={() => props.onExpand(radius)}
-        >
-          扩展选区
-        </Button>
-        <Button
-          size="sm"
-          variant="quiet"
-          disabled={!props.hasSelection}
-          onClick={() => props.onContract(radius)}
-        >
-          收缩选区
-        </Button>
-      </div>
-      <p className={styles.muted}>
-        画布获得焦点后，方向键微调选区（Shift 为 10 像素），Enter 应用，Esc 取消；多边形套索双击闭合。
-      </p>
-    </section>
+    <fieldset className={styles.selectionFieldset} disabled={disabled} aria-disabled={disabled || undefined}>
+      {content}
+    </fieldset>
   )
 }

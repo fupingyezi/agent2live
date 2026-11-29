@@ -5,6 +5,8 @@ import styles from './PsdViewToolbar.module.scss'
 export interface PsdViewToolbarProps extends SelectionToolsComponentProps {
   /** 选区摘要；状态徽标由工具栏根据 hasSelection 生成，保证窄宽度下仍然可读。 */
   status?: React.ReactNode
+  /** 页面把选区状态放在画布下方时关闭工具条内的重复状态。 */
+  showStatus?: boolean
 }
 
 /**
@@ -13,6 +15,7 @@ export interface PsdViewToolbarProps extends SelectionToolsComponentProps {
  */
 export const PsdViewToolbar: React.FC<PsdViewToolbarProps> = ({
   status = null,
+  showStatus = true,
   layout = 'toolbar',
   ...selection
 }) => {
@@ -22,16 +25,18 @@ export const PsdViewToolbar: React.FC<PsdViewToolbarProps> = ({
         <div className={styles.controls}>
           <SelectionTools {...selection} layout={layout} />
         </div>
-        <div className={styles.status} role="status" data-testid="psd-toolbar-status">
-          <span
-            className={styles.badge}
-            data-testid="psd-selection-state"
-            data-active={selection.hasSelection ? 'true' : 'false'}
-          >
-            {selection.hasSelection ? '已建立选区' : '未建立选区'}
-          </span>
-          {status !== null ? <span className={styles.summary}>{status}</span> : null}
-        </div>
+        {showStatus ? (
+          <div className={styles.status} role="status" data-testid="psd-toolbar-status">
+            <span
+              className={styles.badge}
+              data-testid="psd-selection-state"
+              data-active={selection.hasSelection ? 'true' : 'false'}
+            >
+              {selection.hasSelection ? '已建立选区' : '未建立选区'}
+            </span>
+            {status !== null ? <span className={styles.summary}>{status}</span> : null}
+          </div>
+        ) : null}
       </div>
     </div>
   )

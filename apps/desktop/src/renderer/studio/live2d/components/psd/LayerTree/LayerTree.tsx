@@ -1,6 +1,7 @@
 import React from 'react'
 import { Button, TextField, Thumbnail } from '@agent2live/design-system'
 import { useAssetUrl } from '@studio/hooks'
+import { Eye, EyeOff, Lock, Unlock } from 'lucide-react'
 import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
 import { layerRoleLabel } from '../../../views/LayerView/layer-view'
 import styles from '../../../views/PsdView/PsdView.module.scss'
@@ -27,13 +28,9 @@ interface LayerRowProps {
   active: boolean
   busy: boolean
   onSelect(layerId: string): void
-  onRename(layerId: string, name: string): void
   onToggleVisibility(layerId: string, visible: boolean): void
   onToggleLock(layerId: string, locked: boolean): void
-  onOpacityChange(layerId: string, opacity: number): void
   onReorder(layerId: string, toIndex: number): void
-  onRemove(layerId: string): void
-  onReplacePixels(layerId: string, file: File): void
 }
 
 const LayerRow: React.FC<LayerRowProps> = ({
@@ -43,29 +40,12 @@ const LayerRow: React.FC<LayerRowProps> = ({
   active,
   busy,
   onSelect,
-  onRename,
   onToggleVisibility,
   onToggleLock,
-  onOpacityChange,
-  onReorder,
-  onRemove,
-  onReplacePixels
+  onReorder
 }) => {
-  const [name, setName] = React.useState(item.name)
   const { url } = useAssetUrl(item.previewAssetId)
-
-  React.useEffect(() => {
-    setName(item.name)
-  }, [item.name])
-
-  const commitName = (): void => {
-    const next = name.trim()
-    if (next.length === 0 || next === item.name) {
-      setName(item.name)
-      return
-    }
-    onRename(item.id, next)
-  }
+  const editsDisabled = busy || item.locked
 
   const move = (toIndex: number): void => {
     if (item.locked || busy || toIndex < 0 || toIndex >= layerCount || toIndex === index) return
@@ -85,8 +65,6 @@ const LayerRow: React.FC<LayerRowProps> = ({
     }
   }
 
-  const editsDisabled = busy || item.locked
-
   return (
     <li
       className={styles.layerRow}
@@ -96,25 +74,25 @@ const LayerRow: React.FC<LayerRowProps> = ({
       onKeyDown={handleKeyDown}
     >
       <div className={styles.layerHeading}>
-        <div className={styles.layerHeadingMain}>
-          {url !== null ? (
-            <Thumbnail className={styles.layerThumb} src={url} alt={`图层缩略图 ${item.name}`} />
-          ) : (
-            <span className={styles.layerThumb} aria-hidden="true" />
-          )}
-          <button
-            type="button"
-            className={styles.layerNameButton}
-            aria-pressed={active}
-            aria-label={`选择图层 ${item.name}`}
-            onClick={() => onSelect(item.id)}
-          >
-            {item.name}
-          </button>
-          <span className={styles.layerRole}>{layerRoleLabel(item.role)}</span>
-        </div>
-        <div className={styles.layerHeadingMeta}>
-          <span className={styles.layerRole}>{Math.round(item.opacity * 100)}%</span>
+        {url !== null ? (
+          <Thumbnail className={styles.layerThumb} src={url} alt={`图层缩略图 ${item.name}`} />
+        ) : (
+          <span className={styles.layerThumb} aria-hidden="true" />
+        )}
+        <button
+          type="button"
+          className={styles.layerNameButton}
+          aria-pressed={active}
+          aria-label={`选择图层 ${item.name}`}
+          title={layerRoleLabel(item.role)}
+          onClick={() => onSelect(item.id)}
+        >
+          {item.name}
+        </button>
+        {Math.round(item.opacity * 100) < 100 ? (
+          <span className={styles.layerCount}>{Math.round(item.opacity * 100)}%</span>
+        ) : null}
+        <div className={styles.layerRowActions}>
           <Button
             size="icon"
             variant="quiet"
@@ -122,11 +100,77 @@ const LayerRow: React.FC<LayerRowProps> = ({
             disabled={editsDisabled}
             onClick={() => onToggleVisibility(item.id, !item.visible)}
           >
-            {item.visible ? '◉' : '○'}
+            {item.visible ? <Eye size={16} aria-hidden="true" /> : <EyeOff size={16} aria-hidden="true" />}
+          </Button>
+          <Button
+            size="icon"
+            variant="quiet"
+            aria-label={`${item.locked ? '解锁' : '锁定'}图层 ${item.name}`}
+            disabled={busy}
+            onClick={() => onToggleLock(item.id, !item.locked)}
+          >
+            {item.locked ? <Lock size={16} aria-hidden="true" /> : <Unlock size={16} aria-hidden="true" />}
           </Button>
         </div>
       </div>
+    </li>
+  )
+}
 
+interface LayerInspectorProps {
+  item: Live2DLayerDocumentItem | null
+  index: number
+  layerCount: number
+  busy: boolean
+  onRename(layerId: string, name: string): void
+  onOpacityChange(layerId: string, opacity: number): void
+  onReorder(layerId: string, toIndex: number): void
+  onRemove(layerId: string): void
+  onReplacePixels(layerId: string, file: File): void
+}
+
+const LayerInspector: React.FC<LayerInspectorProps> = ({
+  item,
+  index,
+  layerCount,
+  busy,
+  onRename,
+  onOpacityChange,
+  onReorder,
+  onRemove,
+  onReplacePixels
+}) => {
+  const [name, setName] = React.useState(item?.name ?? '')
+
+  React.useEffect(() => {
+    setName(item?.name ?? '')
+  }, [item?.name])
+
+  if (item === null) {
+    return (
+      <section className={styles.layerInspector} aria-label="当前图层编辑" data-testid="layer-inspector">
+        <p className={styles.muted}>选择一个图层进行编辑。</p>
+      </section>
+    )
+  }
+
+  const editsDisabled = busy || item.locked
+
+  const commitName = (): void => {
+    const next = name.trim()
+    if (next.length === 0 || next === item.name) {
+      setName(item.name)
+      return
+    }
+    onRename(item.id, next)
+  }
+
+  return (
+    <section className={styles.layerInspector} aria-label="当前图层编辑" data-testid="layer-inspector">
+      <header className={styles.layerInspectorHeader}>
+        <h3 className={styles.subTitle}>当前图层</h3>
+        <span className={styles.muted}>{item.name}</span>
+      </header>
       <div className={styles.layerControls}>
         <TextField
           className={styles.layerNameInput}
@@ -151,6 +195,9 @@ const LayerRow: React.FC<LayerRowProps> = ({
           disabled={editsDisabled}
           onChange={(event) => onOpacityChange(item.id, Number(event.target.value) / 100)}
         />
+        <span className={styles.opacityValue}>{Math.round(item.opacity * 100)}%</span>
+      </div>
+      <div className={styles.layerControls}>
         <label className={styles.fileButton}>
           <span>替换像素</span>
           <input
@@ -169,18 +216,9 @@ const LayerRow: React.FC<LayerRowProps> = ({
         <Button
           size="sm"
           variant="quiet"
-          aria-label={`${item.locked ? '解锁' : '锁定'}图层 ${item.name}`}
-          disabled={busy}
-          onClick={() => onToggleLock(item.id, !item.locked)}
-        >
-          {item.locked ? '解锁' : '锁定'}
-        </Button>
-        <Button
-          size="sm"
-          variant="quiet"
           aria-label={`上移图层 ${item.name}`}
           disabled={editsDisabled || index >= layerCount - 1}
-          onClick={() => move(index + 1)}
+          onClick={() => onReorder(item.id, index + 1)}
         >
           上移
         </Button>
@@ -189,7 +227,7 @@ const LayerRow: React.FC<LayerRowProps> = ({
           variant="quiet"
           aria-label={`下移图层 ${item.name}`}
           disabled={editsDisabled || index <= 0}
-          onClick={() => move(index - 1)}
+          onClick={() => onReorder(item.id, index - 1)}
         >
           下移
         </Button>
@@ -203,13 +241,13 @@ const LayerRow: React.FC<LayerRowProps> = ({
           删除
         </Button>
       </div>
-    </li>
+    </section>
   )
 }
 
 /**
  * 列表按画面叠放顺序自上而下展示，索引仍指向文档中自下而上的原始位置：
- * “上移”把条目移向数组末尾（更靠上），键盘方向与按钮文案保持一致。
+ * 行内只保留缩略图、名称、角色、透明度与可见/锁定开关，详细编辑收进当前图层检查器。
  */
 export const LayerTree: React.FC<LayerTreeProps> = ({
   state,
@@ -229,6 +267,7 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
   const [filter, setFilter] = React.useState('')
   const replaceInputRef = React.useRef<HTMLInputElement | null>(null)
   const activeLayer = state.items.find((item) => item.id === activeLayerId) ?? null
+  const activeIndex = activeLayer === null ? -1 : state.items.findIndex((item) => item.id === activeLayer.id)
   const query = filter.trim().toLowerCase()
   const ordered = state.items
     .map((item, index) => ({ item, index }))
@@ -242,7 +281,7 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
   }
 
   return (
-    <section className={styles.card} aria-label="图层">
+    <section className={`${styles.card} ${styles.layerPanel}`} aria-label="图层">
       <header className={styles.cardHeader}>
         <h2 className={styles.cardTitle}>图层</h2>
         <span className={styles.muted}>{state.items.length} 层</span>
@@ -282,17 +321,24 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
               active={item.id === activeLayerId}
               busy={busy}
               onSelect={onSelect}
-              onRename={onRename}
               onToggleVisibility={onToggleVisibility}
               onToggleLock={onToggleLock}
-              onOpacityChange={onOpacityChange}
               onReorder={onReorder}
-              onRemove={onRemove}
-              onReplacePixels={onReplacePixels}
             />
           ))}
         </ul>
       )}
+      <LayerInspector
+        item={activeLayer}
+        index={activeIndex}
+        layerCount={state.items.length}
+        busy={busy}
+        onRename={onRename}
+        onOpacityChange={onOpacityChange}
+        onReorder={onReorder}
+        onRemove={onRemove}
+        onReplacePixels={onReplacePixels}
+      />
       <div className={styles.layerFooter}>
         <Button size="sm" variant="secondary" disabled={busy} onClick={onAddLayer}>
           新建

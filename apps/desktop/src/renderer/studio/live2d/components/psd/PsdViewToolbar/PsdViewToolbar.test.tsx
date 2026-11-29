@@ -96,7 +96,7 @@ describe('PsdViewToolbar', () => {
     expect(onBooleanOpChange).toHaveBeenLastCalledWith('intersect')
   })
 
-  it('changes tolerance, contiguous mode and forwards selection actions', async () => {
+  it('changes tolerance, contiguous mode and forwards edge operations from the single toolbar row', async () => {
     const user = userEvent.setup()
     const props = toolbarProps({ hasSelection: true, moving: true })
     render(<PsdViewToolbar {...props} />)
@@ -111,13 +111,22 @@ describe('PsdViewToolbar', () => {
     expect(props.onExpand).toHaveBeenCalledWith(2)
     await user.click(screen.getByRole('button', { name: '收边 2px' }))
     expect(props.onContract).toHaveBeenCalledWith(2)
-
     await user.click(screen.getByRole('button', { name: '反选' }))
+    expect(props.onInvert).toHaveBeenCalledTimes(1)
+
+    expect(screen.queryByRole('button', { name: '全选' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '应用选区移动' })).not.toBeInTheDocument()
+  })
+
+  it('keeps secondary selection actions in the panel layout', async () => {
+    const user = userEvent.setup()
+    const props = toolbarProps({ hasSelection: true, moving: true, layout: 'panel' })
+    render(<PsdViewToolbar {...props} />)
+
     await user.click(screen.getByRole('button', { name: '全选' }))
     await user.click(screen.getByRole('button', { name: '清除选区' }))
     await user.click(screen.getByRole('button', { name: '应用选区移动' }))
     await user.click(screen.getByRole('button', { name: '取消选区移动' }))
-    expect(props.onInvert).toHaveBeenCalledTimes(1)
     expect(props.onSelectAll).toHaveBeenCalledTimes(1)
     expect(props.onClear).toHaveBeenCalledTimes(1)
     expect(props.onCommitMove).toHaveBeenCalledTimes(1)

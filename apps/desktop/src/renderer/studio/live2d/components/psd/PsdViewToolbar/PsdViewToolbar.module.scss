@@ -1,6 +1,5 @@
 .root {
   min-width: 0;
-  container-type: inline-size;
 }
 
 .row {
@@ -46,7 +45,7 @@
   overflow-wrap: anywhere;
 }
 
-@container (max-width: 1080px) {
+@media (max-width: 1080px) {
   .row {
     flex-wrap: wrap;
     align-items: flex-start;

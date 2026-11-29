@@ -4,10 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ActionBar,
   Button,
-  EmptyState,
   ImageFrame,
   InlineNotice,
-  PageHeader,
   StatusPill,
   Thumbnail,
   WorkbenchLayout,
@@ -17,7 +15,8 @@ import type { Live2DLayerDocumentState } from '@agent2live/contracts'
 import { uploadAsset } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
-import { StageInfoBar } from '../../components'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Redo2, Undo2 } from 'lucide-react'
+import { StageGateStrip, StageInfoBar } from '../../components'
 import {
   LayerAssistant,
   LayerTree,
@@ -185,13 +184,181 @@ const PsdDiffView: React.FC<PsdDiffViewProps> = ({ candidate, base }) => {
   )
 }
 
-export const PsdView: React.FC<PsdViewProps> = ({
-  characterId,
-  projectId,
-  versionId,
-  versionNumber,
-  onDirtyChange
+interface PsdUnavailableWorkbenchProps {
+  kind: 'empty' | 'invalid'
+  layersHref: string
+  message?: string
+  onRetry?(): void
+}
+
+/**
+ * 图层文档缺失或不可读时仍渲染完整工作台框架：阶段行、空图层栏、禁用工具条、
+ * 中央可操作说明与助手占位，避免页面退回旧的全宽标题和孤立提示条。
+ */
+const PsdUnavailableWorkbench: React.FC<PsdUnavailableWorkbenchProps> = ({
+  kind,
+  layersHref,
+  message,
+  onRetry
 }) => {
+  const empty = kind === 'empty'
+  const title = empty ? '图层文档为空' : '图层文档不可用'
+  const description = empty
+    ? '当前版本还没有可编辑的图层文档，回到图层工作台重新采用候选。'
+    : '图层文档内容无法读取，回到图层工作台重新采用候选。'
+  const statusLabel = empty ? '图层文档为空' : '图层文档不可用'
+  const modes = psdViewModes(false)
+  const gates = [
+    {
+      id: 'layer-document',
+      label: '图层文档',
+      status: empty ? ('pending' as const) : ('blocked' as const)
+    }
+  ]
+  const gateSummary = empty ? '本页验收 0 通过 0 提示' : '本页验收 0 通过 1 阻塞'
+
+  return (
+    <WorkbenchLayout
+      contextSize={240}
+      inspectorSize="var(--live2d-inspector-size, 384px)"
+      topbar={
+        <div className={styles.stageChrome}>
+          <StageInfoBar
+            as="div"
+            variant="facts"
+            title="图层文档"
+            metadata={[
+              { label: '最近编辑', value: '0 步' },
+              { label: '画布', value: '—' },
+              { label: '缩放', value: '100%' }
+            ]}
+            actions={
+              <>
+                <Button size="icon" variant="quiet" aria-label="撤销" data-testid="document-undo" disabled>
+                  <Undo2 size={16} aria-hidden="true" />
+                </Button>
+                <Button size="icon" variant="quiet" aria-label="重做" data-testid="document-redo" disabled>
+                  <Redo2 size={16} aria-hidden="true" />
+                </Button>
+                <StatusPill label={statusLabel} tone={empty ? 'warning' : 'danger'} />
+                <div className={styles.modeSwitch} role="group" aria-label="画布视图">
+                  {modes.map((option) => (
+                    <Button
+                      key={option.id}
+                      size="sm"
+                      variant="quiet"
+                      aria-pressed={option.id === 'current'}
+                      data-testid={`psd-mode-${option.id}`}
+                      disabled
+                    >
+                      {option.label}
+                    </Button>
+                  ))}
+                </div>
+                <Button size="sm" variant="quiet" disabled title="当前阶段暂不支持导出 PSD">
+                  导出 PSD
+                </Button>
+              </>
+            }
+          />
+          <StageGateStrip items={gates} summary={gateSummary} compact />
+        </div>
+      }
+      context={
+        <section className={`${styles.card} ${styles.unavailablePanel}`} aria-label="图层">
+          <header className={styles.cardHeader}>
+            <h2 className={styles.cardTitle}>图层</h2>
+            <span className={styles.muted}>0 层</span>
+            <div className={styles.layerHeaderActions}>
+              <Button size="icon" variant="quiet" aria-label="新增图层" disabled>
+                +
+              </Button>
+              <Button size="sm" variant="quiet" disabled>
+                筛选
+              </Button>
+            </div>
+          </header>
+          <p className={styles.muted}>{empty ? '还没有图层文档。' : '图层文档不可读，无法加载图层。'}</p>
+          <div className={styles.layerFooter}>
+            <Button size="sm" variant="secondary" disabled>
+              新建
+            </Button>
+            <Button size="sm" variant="quiet" disabled>
+              导入
+            </Button>
+            <Button size="sm" variant="quiet" disabled>
+              替换
+            </Button>
+          </div>
+        </section>
+      }
+      inspector={
+        <section className={`${styles.card} ${styles.unavailablePanel}`} aria-label="AI 图层助手">
+          <header className={styles.cardHeader}>
+            <h2 className={styles.cardTitle}>AI 图层助手</h2>
+            <span className={styles.badge}>上下文 0 项</span>
+          </header>
+          <InlineNotice tone="warning">先恢复图层文档，图层助手暂不可用。</InlineNotice>
+        </section>
+      }
+      actionBar={
+        <ActionBar
+          status={<span data-testid="psd-action-status">{statusLabel}</span>}
+          testId="psd-action-bar"
+        >
+          <Button asChild variant="secondary">
+            <Link to={layersHref}>返回图层工作台</Link>
+          </Button>
+        </ActionBar>
+      }
+    >
+      <div className={styles.page} data-testid="psd-page" data-state={kind}>
+        <div className={styles.canvasCard}>
+          <PsdViewToolbar
+            tool="wand"
+            onToolChange={() => undefined}
+            booleanOp="replace"
+            onBooleanOpChange={() => undefined}
+            tolerance={24}
+            onToleranceChange={() => undefined}
+            contiguous
+            onContiguousChange={() => undefined}
+            hasSelection={false}
+            canSelect={false}
+            moving={false}
+            onSelectAll={() => undefined}
+            onClear={() => undefined}
+            onInvert={() => undefined}
+            onExpand={() => undefined}
+            onContract={() => undefined}
+            onNudge={() => undefined}
+            onCommitMove={() => undefined}
+            onCancelMove={() => undefined}
+            disabled
+          />
+          <div className={styles.unavailableStage}>
+            <div className={styles.unavailableCard} role="status" data-testid="psd-empty-card">
+              <h2 className={styles.unavailableTitle}>{title}</h2>
+              <p className={styles.unavailableText}>{message ?? description}</p>
+              <div className={styles.unavailableActions}>
+                <Button asChild variant="primary">
+                  <Link to={layersHref}>回到图层工作台</Link>
+                </Button>
+                {onRetry !== undefined ? (
+                  <Button variant="quiet" onClick={onRetry}>
+                    重试读取
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </WorkbenchLayout>
+  )
+}
+
+export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versionId, onDirtyChange }) => {
   const queryClient = useQueryClient()
   const store = usePsdStore()
   const [tool, setTool] = React.useState<SelectionTool>('wand')
@@ -509,32 +676,16 @@ export const PsdView: React.FC<PsdViewProps> = ({
   const layersHref = live2dHref({ characterId, projectId, versionId, stage: 'layers' })
 
   if (documentId.length === 0) {
-    return (
-      <div className={styles.page} data-testid="psd-page" data-state="empty">
-        <PageHeader
-          eyebrow="Live2D PSD"
-          title="PSD 图层"
-          description={`当前版本 第 ${versionNumber ?? '—'} 版`}
-        />
-        <EmptyState
-          icon="L2D"
-          title="还没有图层文档"
-          description="先在图层页采用一套图层候选，再回到这里进行手工修层与局部替换。"
-          action={
-            <Button asChild>
-              <Link to={layersHref}>前往图层页</Link>
-            </Button>
-          }
-        />
-      </div>
-    )
+    return <PsdUnavailableWorkbench kind="empty" layersHref={layersHref} />
   }
 
   if (documentQuery.isPending) return <StudioLoading label="正在打开图层文档…" />
   if (documentQuery.isError) {
     return (
-      <StudioError
-        error={documentQuery.error}
+      <PsdUnavailableWorkbench
+        kind="invalid"
+        layersHref={layersHref}
+        message={`图层文档读取失败：${failureText(documentQuery.error)}`}
         onRetry={() => {
           void documentQuery.refetch()
         }}
@@ -543,16 +694,7 @@ export const PsdView: React.FC<PsdViewProps> = ({
   }
 
   if (document === null || state === null) {
-    return (
-      <div className={styles.page} data-testid="psd-page" data-state="invalid">
-        <PageHeader
-          eyebrow="Live2D PSD"
-          title="PSD 图层"
-          description={`当前版本 第 ${versionNumber ?? '—'} 版`}
-        />
-        <InlineNotice tone="warning">图层文档内容无法读取，请回到图层页重新采用候选。</InlineNotice>
-      </div>
-    )
+    return <PsdUnavailableWorkbench kind="invalid" layersHref={layersHref} />
   }
 
   const selectionSummaryValue = selectionSummary(selection)
@@ -574,11 +716,9 @@ export const PsdView: React.FC<PsdViewProps> = ({
   const candidateCounts = activeCandidate === null ? null : layerCandidateDiffCounts(state, candidateState)
   const gateItems = psdGateItems(state, selection, store.dirty, activeCandidate)
   const gateLabel = psdGateSummaryLabel(gateItems)
-  const gateTone: StatusTone = gateItems.some((item) => item.status === 'blocked')
-    ? 'danger'
-    : gateItems.some((item) => item.status === 'warning')
-      ? 'warning'
-      : 'success'
+  const documentPill: { label: string; tone: StatusTone } = store.dirty
+    ? { label: '图层文档有未保存修改', tone: 'warning' }
+    : { label: '图层文档已保存', tone: 'success' }
   const candidatePill =
     activeCandidate === null
       ? null
@@ -621,70 +761,70 @@ export const PsdView: React.FC<PsdViewProps> = ({
 
   return (
     <WorkbenchLayout
-      contextSize={280}
+      contextSize={240}
       inspectorSize="var(--live2d-inspector-size, 384px)"
       topbar={
-        <StageInfoBar
-          as="div"
-          title="图层文档"
-          metadata={[
-            { label: '最近编辑', value: `${String(operations.length)} 步` },
-            {
-              label: 'AI 候选',
-              value: activeCandidate === null ? '暂无' : (candidatePill?.label ?? '待审查')
-            },
-            { label: '画布', value: `${String(state.width)} × ${String(state.height)}` },
-            { label: '缩放', value: '100%' }
-          ]}
-          actions={
-            <>
-              <Button
-                size="sm"
-                variant="quiet"
-                aria-label="撤销"
-                data-testid="document-undo"
-                disabled={!canUndo}
-                onClick={undo}
-              >
-                ↶
-              </Button>
-              <Button
-                size="sm"
-                variant="quiet"
-                aria-label="重做"
-                data-testid="document-redo"
-                disabled={!canRedo}
-                onClick={redo}
-              >
-                ↷
-              </Button>
-              <span data-testid="psd-candidate-status">
-                <StatusPill
-                  label={candidatePill?.label ?? gateLabel}
-                  tone={candidatePill?.tone ?? gateTone}
-                />
-              </span>
-              <div className={styles.modeSwitch} role="group" aria-label="画布视图">
-                {modeOptions.map((option) => (
-                  <Button
-                    key={option.id}
-                    size="sm"
-                    variant={viewMode === option.id ? 'secondary' : 'quiet'}
-                    aria-pressed={viewMode === option.id}
-                    data-testid={`psd-mode-${option.id}`}
-                    disabled={option.disabled}
-                    onClick={() => setViewMode(option.id)}
-                  >
-                    {option.label}
-                  </Button>
-                ))}
-              </div>
-              <Button size="sm" variant="quiet" disabled title="当前阶段暂不支持导出 PSD">
-                导出 PSD
-              </Button>
-            </>
-          }
-        />
+        <div className={styles.stageChrome}>
+          <StageInfoBar
+            as="div"
+            variant="facts"
+            title="图层文档"
+            metadata={[
+              { label: '最近编辑', value: `${String(operations.length)} 步` },
+              { label: '画布', value: `${String(state.width)} × ${String(state.height)}` },
+              { label: '缩放', value: '100%' }
+            ]}
+            actions={
+              <>
+                <Button
+                  size="icon"
+                  variant="quiet"
+                  aria-label="撤销"
+                  data-testid="document-undo"
+                  disabled={!canUndo}
+                  onClick={undo}
+                >
+                  <Undo2 size={16} aria-hidden="true" />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="quiet"
+                  aria-label="重做"
+                  data-testid="document-redo"
+                  disabled={!canRedo}
+                  onClick={redo}
+                >
+                  <Redo2 size={16} aria-hidden="true" />
+                </Button>
+                <span data-testid="psd-candidate-status">
+                  <StatusPill
+                    label={candidatePill?.label ?? documentPill.label}
+                    tone={candidatePill?.tone ?? documentPill.tone}
+                  />
+                </span>
+                <div className={styles.modeSwitch} role="group" aria-label="画布视图">
+                  {modeOptions.map((option) => (
+                    <Button
+                      key={option.id}
+                      size="sm"
+                      variant={viewMode === option.id ? 'secondary' : 'quiet'}
+                      aria-pressed={viewMode === option.id}
+                      data-testid={`psd-mode-${option.id}`}
+                      disabled={option.disabled}
+                      onClick={() => setViewMode(option.id)}
+                    >
+                      {option.label}
+                    </Button>
+                  ))}
+                </div>
+                <Button size="sm" variant="quiet" disabled title="当前阶段暂不支持导出 PSD">
+                  导出 PSD
+                </Button>
+              </>
+            }
+          />
+          <StageGateStrip items={gateItems} summary={gateLabel} compact />
+        </div>
       }
       context={
         <LayerTree
@@ -723,38 +863,40 @@ export const PsdView: React.FC<PsdViewProps> = ({
           status={<span data-testid="psd-action-status">{actionStatus}</span>}
           testId="psd-action-bar"
         >
-          <Button asChild variant="quiet">
-            <Link to={layersHref}>返回图层</Link>
-          </Button>
-          <Button
-            variant={activeCandidate === null ? 'primary' : 'secondary'}
-            aria-label="提交修改"
-            disabled={!store.dirty || actionBusy}
-            onClick={commit}
-          >
-            完成修层
-          </Button>
           {activeCandidate === null ? (
-            <Button variant="secondary" disabled={!canUndo || actionBusy} onClick={undo}>
-              撤销一步
-            </Button>
+            <>
+              <Button asChild variant="quiet">
+                <Link to={layersHref}>返回图层</Link>
+              </Button>
+              <Button variant="secondary" disabled={!canUndo || actionBusy} onClick={undo}>
+                撤销一步
+              </Button>
+              <Button variant="primary" disabled={!store.dirty || actionBusy} onClick={commit}>
+                提交修改
+              </Button>
+            </>
           ) : (
             <>
               {viewMode !== 'current' ? (
                 <Button variant="secondary" disabled={actionBusy} onClick={() => setViewMode('current')}>
                   返回当前
                 </Button>
+              ) : (
+                <Button
+                  variant="secondary"
+                  disabled={actionBusy}
+                  onClick={() => rejectCandidate(activeCandidate.id)}
+                >
+                  丢弃候选
+                </Button>
+              )}
+              {store.dirty ? (
+                <Button variant="secondary" disabled={actionBusy} onClick={commit}>
+                  提交修改
+                </Button>
               ) : null}
               <Button
-                variant="secondary"
-                disabled={actionBusy}
-                onClick={() => rejectCandidate(activeCandidate.id)}
-              >
-                丢弃候选
-              </Button>
-              <Button
                 variant="primary"
-                aria-label="接受候选"
                 data-testid="psd-action-accept"
                 disabled={acceptDisabled}
                 onClick={() => acceptCandidate(activeCandidate.id)}
@@ -793,6 +935,7 @@ export const PsdView: React.FC<PsdViewProps> = ({
             onNudge={nudgeSelection}
             onCommitMove={commitSelectionMove}
             onCancelMove={cancelSelectionMove}
+            showStatus={false}
           />
           {viewMode === 'current' ? (
             <PsdCanvas
@@ -839,27 +982,103 @@ export const PsdView: React.FC<PsdViewProps> = ({
                   <span>修改 {String(candidateCounts.modifiedPixels)} px</span>
                   <span>按包围盒估算</span>
                 </>
-              ) : selection === null ? (
-                <span>未建立选区</span>
               ) : (
                 <>
-                  <span>选区 {formatPixelCount(selectionSummaryValue.pixels)} px</span>
-                  {selectionDocBounds !== null ? (
-                    <span>
-                      bbox{' '}
-                      {boundLabel(
-                        selectionDocBounds.left,
-                        selectionDocBounds.top,
-                        selectionDocBounds.right,
-                        selectionDocBounds.bottom
-                      )}
-                    </span>
+                  <span
+                    className={styles.selectionBadge}
+                    data-testid="psd-selection-state"
+                    data-active={selection !== null ? 'true' : 'false'}
+                  >
+                    {selection !== null ? '已建立选区' : '未建立选区'}
+                  </span>
+                  {selection !== null ? (
+                    <>
+                      <span>选区 {formatPixelCount(selectionSummaryValue.pixels)} px</span>
+                      {selectionDocBounds !== null ? (
+                        <span>
+                          bbox{' '}
+                          {boundLabel(
+                            selectionDocBounds.left,
+                            selectionDocBounds.top,
+                            selectionDocBounds.right,
+                            selectionDocBounds.bottom
+                          )}
+                        </span>
+                      ) : null}
+                      <span>羽化 0</span>
+                      <span>抗锯齿关</span>
+                    </>
                   ) : null}
-                  <span>羽化 0</span>
-                  <span>抗锯齿关</span>
                 </>
               )}
             </span>
+            {viewMode === 'current' ? (
+              <span className={styles.selectionStatusActions}>
+                <Button size="sm" variant="quiet" disabled={activeLayer === null} onClick={selectAll}>
+                  全选
+                </Button>
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  disabled={selection === null}
+                  onClick={() => applySelection(null)}
+                >
+                  清除选区
+                </Button>
+                {selection !== null ? (
+                  <>
+                    <Button
+                      size="icon"
+                      variant="quiet"
+                      aria-label="选区左移"
+                      onClick={() => nudgeSelection(-1, 0)}
+                    >
+                      <ArrowLeft size={16} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="quiet"
+                      aria-label="选区右移"
+                      onClick={() => nudgeSelection(1, 0)}
+                    >
+                      <ArrowRight size={16} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="quiet"
+                      aria-label="选区上移"
+                      onClick={() => nudgeSelection(0, -1)}
+                    >
+                      <ArrowUp size={16} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="quiet"
+                      aria-label="选区下移"
+                      onClick={() => nudgeSelection(0, 1)}
+                    >
+                      <ArrowDown size={16} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={selectionPreview === null}
+                      onClick={commitSelectionMove}
+                    >
+                      应用选区移动
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      disabled={selectionPreview === null}
+                      onClick={cancelSelectionMove}
+                    >
+                      取消选区移动
+                    </Button>
+                  </>
+                ) : null}
+              </span>
+            ) : null}
             <span className={styles.selectionStatusText}>
               <span>当前层 {activeLayer?.name ?? '—'}</span>
               {viewMode !== 'current' ? (
