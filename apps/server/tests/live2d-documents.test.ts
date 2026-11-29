@@ -446,7 +446,17 @@ describe('live2d document service', () => {
     try {
       const layers = documentOf(ctx, seed.documentIds.layers)
       const rig = documentOf(ctx, seed.documentIds.rig)
-      const rigState = { parameters: [{ id: 'ParamAngleX' }] }
+      const rigState = {
+        schema: 'live2d-rig-document/1',
+        sourceLayerContentHash: null,
+        needsRebind: true,
+        binderStateAssetId: null,
+        parameters: [{ id: 'ParamAngleX', min: -30, max: 30, defaultValue: 0 }],
+        parts: [],
+        deformers: [],
+        physics: null,
+        validation: { passed: true, blockers: [], warnings: [] }
+      }
       const rigEdited = ctx.services.live2dDocuments.patch(rig.id, { state: rigState }, 1, IDS)
       expect(documentOf(ctx, layers.id)).toEqual(layers)
 

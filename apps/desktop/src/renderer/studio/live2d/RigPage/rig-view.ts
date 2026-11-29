@@ -25,6 +25,8 @@ export interface RigProbeRow {
 export interface RigProbePlan {
   modelLoaded: boolean
   idlePassed: boolean
+  /** 运行时读到的参数集合；服务端交付门禁按它与静态必需参数核对。 */
+  parameterIds: string[]
   rows: RigProbeRow[]
 }
 
@@ -77,6 +79,7 @@ export type RigBuildTone = 'neutral' | 'accent' | 'success' | 'warning' | 'dange
 export interface RigBuildEvidence {
   schemaVersion: string | null
   entry: string | null
+  mocVersion: number | null
   code: string | null
   warnings: string[]
   phases: string[]
@@ -193,7 +196,7 @@ export function rigProbePlan(probe: Live2DProbe): RigProbePlan {
       detail: motions > 0 ? `${Object.keys(probe.motionGroups).length} 个动作组` : '模型没有动作组'
     }
   ]
-  return { modelLoaded: true, idlePassed: probe.idleStarted, rows }
+  return { modelLoaded: true, idlePassed: probe.idleStarted, parameterIds: [...probe.parameterIds], rows }
 }
 
 /** 提交给服务端的证据只保留每项探针的通过标记与是否必需，避免夹带无法复核的字段。 */
@@ -202,7 +205,12 @@ export function stageValidationInputFromPlan(plan: RigProbePlan): RecordModelSta
   for (const row of plan.rows) {
     probes[row.id] = { passed: row.passed, required: row.required }
   }
-  return { modelLoaded: plan.modelLoaded, idlePassed: plan.idlePassed, probes }
+  return {
+    modelLoaded: plan.modelLoaded,
+    idlePassed: plan.idlePassed,
+    probes,
+    parameterIds: [...plan.parameterIds]
+  }
 }
 
 export function rigProbeRecordMatchesBuild(
@@ -398,12 +406,26 @@ function failureFiles(value: unknown): string[] {
 
 function buildEvidence(build: ModelBuildDto | null): RigBuildEvidence {
   const evidence = build?.stageValidation ?? {}
+  const staticEvidence = isRecord(evidence['staticValidation']) ? evidence['staticValidation'] : {}
+  const staticSchema = staticEvidence['schemaVersion'] === BUILD_VALIDATION_SCHEMA ? staticEvidence : {}
   const schemaVersion = typeof evidence['schemaVersion'] === 'string' ? evidence['schemaVersion'] : null
+  const warnings = new Set([...stringList(evidence['warnings']), ...stringList(staticSchema['warnings'])])
   return {
     schemaVersion,
-    entry: typeof evidence['entry'] === 'string' ? evidence['entry'] : null,
+    entry:
+      typeof evidence['entry'] === 'string'
+        ? evidence['entry']
+        : typeof staticSchema['entry'] === 'string'
+          ? staticSchema['entry']
+          : null,
+    mocVersion:
+      typeof evidence['mocVersion'] === 'number'
+        ? evidence['mocVersion']
+        : typeof staticSchema['mocVersion'] === 'number'
+          ? staticSchema['mocVersion']
+          : null,
     code: typeof evidence['code'] === 'string' ? evidence['code'] : null,
-    warnings: stringList(evidence['warnings']),
+    warnings: [...warnings],
     phases: failurePhases(evidence['phases']),
     partialFiles: failureFiles(evidence['partialFiles']),
     processExited: typeof evidence['processExited'] === 'boolean' ? evidence['processExited'] : null,

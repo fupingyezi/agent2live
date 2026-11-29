@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { createLive2DRigDocumentState, type Live2DRigDocumentState } from './live2d-rig'
+import {
+  LIVE2D_RIG_MAX_DEFORMERS,
+  createLive2DRigDocumentState,
+  type Live2DRigDocumentState
+} from './live2d-rig'
 import {
   RigOperationError,
   applyRigOperations,
@@ -98,6 +102,34 @@ describe('applyRigOperations', () => {
     ])
     expect(next.physics).toEqual({ hair: { length: 2 } })
     expect(applyRigOperations(next, [{ type: 'set_physics', physics: null }]).physics).toBeNull()
+  })
+
+  it('rejects appending deformers beyond the document cap', () => {
+    const deformers = Array.from({ length: LIVE2D_RIG_MAX_DEFORMERS }, (_, index) => ({
+      id: `d_${index}`
+    }))
+    const base = { ...state(), deformers }
+    const overflow = validateRigOperations(base, [
+      {
+        type: 'set_deformer',
+        deformerIndex: LIVE2D_RIG_MAX_DEFORMERS,
+        deformer: { id: 'd_overflow' }
+      }
+    ])
+    expect(overflow.valid).toBe(false)
+    expect(overflow.blockers.map((blocker) => blocker.message).join(' ')).toMatch(
+      /cannot exceed 128 deformers/
+    )
+
+    const replaced = applyRigOperations(base, [
+      {
+        type: 'set_deformer',
+        deformerIndex: LIVE2D_RIG_MAX_DEFORMERS - 1,
+        deformer: { id: 'd_replaced' }
+      }
+    ])
+    expect(replaced.deformers).toHaveLength(LIVE2D_RIG_MAX_DEFORMERS)
+    expect(replaced.deformers[LIVE2D_RIG_MAX_DEFORMERS - 1]).toEqual({ id: 'd_replaced' })
   })
 
   it('lets the user complete a binding and recomputes validation', () => {

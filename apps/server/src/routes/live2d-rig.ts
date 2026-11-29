@@ -91,7 +91,7 @@ export function registerLive2DRigRoutes(app: FastifyInstance, deps: Live2DRigRou
     const { id } = request.params as { id: string }
     const expected = ifMatch(request)
     const input = recordModelStageValidationInputSchema.parse(request.body ?? {})
-    const body = deps.live2dBuilds.recordStageValidation(id, input, expected)
+    const body = deps.live2dBuilds.recordStageValidation(id, input, expected, idsOf(request))
     reply.header('etag', etagFor(body.rowVersion))
     return body
   })

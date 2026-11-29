@@ -132,6 +132,23 @@ describe('createFakeBinder', () => {
     expect(workDir).toBe(result.evidence.runDir)
   })
 
+  it('copies only runtime model-family files from the golden directory', async () => {
+    const golden = tempDir('fake-binder-golden-')
+    writeGoldenFamily(golden)
+    writeFileSync(join(golden, 'notes.txt'), 'notes')
+    writeFileSync(join(golden, 'textures', '.DS_Store'), 'metadata')
+    const workDir = tempDir('fake-binder-work-')
+    const binder = createFakeBinder({ goldenDir: golden, now: () => 1000 })
+    const result = await binder.build(request(workDir))
+
+    expect(result.files.map((file) => file.relativePath)).toEqual([
+      'model.moc3',
+      'model.model3.json',
+      'motions/idle.motion3.json',
+      'textures/texture_00.png'
+    ])
+  })
+
   it('rejects symbolic links inside the golden family', async () => {
     const golden = tempDir('fake-binder-golden-')
     writeGoldenFamily(golden)

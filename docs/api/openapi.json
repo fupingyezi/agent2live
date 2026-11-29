@@ -20770,22 +20770,45 @@
                   "probes": {
                     "type": "object",
                     "additionalProperties": {
-                      "type": "object",
-                      "properties": {
-                        "passed": {
-                          "type": "boolean"
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "passed": {
+                              "type": "boolean"
+                            },
+                            "required": {
+                              "type": "boolean",
+                              "default": false
+                            }
+                          },
+                          "required": [
+                            "passed"
+                          ],
+                          "additionalProperties": true
                         },
-                        "required": {
-                          "type": "boolean",
-                          "default": false
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "maxItems": 2048
                         }
-                      },
-                      "required": [
-                        "passed"
-                      ],
-                      "additionalProperties": true
+                      ]
                     },
                     "default": {}
+                  },
+                  "parameterIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "maxItems": 2048,
+                    "default": []
                   }
                 },
                 "required": [

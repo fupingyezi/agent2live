@@ -1,5 +1,6 @@
+import { posix } from 'node:path'
 import { AppError } from '../../errors'
-import { ModelArchiveError, normalizeModelPath } from './model-archive'
+import { MODEL_ARCHIVE_EXTENSIONS, ModelArchiveError, normalizeModelPath } from './model-archive'
 
 /** Cubism 4.2 是当前导出基线；产物记录该版本字符串而不是运行时的真实 Core 版本。 */
 export const MODEL_CUBISM_CORE_VERSION = 'cubism-4.2'
@@ -14,7 +15,14 @@ export const MODEL_MAX_TOTAL_BYTES = 256 * 1024 * 1024
 
 export const MODEL_MAX_TEXTURE_EDGE = 8192
 
-export const SUPPORTED_MOC_VERSIONS: readonly number[] = [3, 4, 5]
+/** Cubism Core 能加载的 moc3 覆盖 1..6；4.2 导出基线是版本 4，更高版本只提示不阻断。 */
+export const MODEL_MOC_BASELINE_VERSION = 4
+
+export const MODEL_MOC_MIN_VERSION = 1
+
+export const MODEL_MOC_MAX_VERSION = 6
+
+export const SUPPORTED_MOC_VERSIONS: readonly number[] = [1, 2, 3, 4, 5, 6]
 
 /** 没有绑定参数时按 Cubism 模型的最低控制集合检查，确保运行时能驱动基本动作。 */
 export const LIVE2D_STANDARD_PARAMETERS = [
@@ -43,6 +51,8 @@ export interface ModelValidation {
   entry: string | null
   mocVersion: number
   capabilities: ModelCapabilities
+  /** 模型入口声明的参数组；真实导出通常只有眨眼与口型组，不代表完整参数目录。 */
+  parameters: string[]
   requiredParameters: string[]
   blockers: string[]
   warnings: string[]
@@ -221,12 +231,16 @@ function declaredParameters(model: Record<string, unknown>): string[] {
   const ids = new Set<string>()
   for (const group of groups) {
     if (!isPlainObject(group)) continue
+    const target = group['Target']
+    // Part 组的 Ids 是部件而不是参数；缺省 Target 的旧导出按参数组处理。
+    if (typeof target === 'string' && target !== 'Parameter') continue
     for (const id of stringArray(group['Ids'])) ids.add(id)
   }
   return [...ids]
 }
 
-function requiredParameters(rigState: Record<string, unknown>): string[] {
+/** 绑定文档声明的参数组就是构建的必需控制集；未声明时退回标准最低控制集。 */
+export function requiredParameterIds(rigState: Record<string, unknown>): string[] {
   const parameters = rigState['parameters']
   if (Array.isArray(parameters)) {
     const ids = parameters.flatMap((parameter) =>
@@ -235,6 +249,47 @@ function requiredParameters(rigState: Record<string, unknown>): string[] {
     if (ids.length > 0) return [...new Set(ids)]
   }
   return [...LIVE2D_STANDARD_PARAMETERS]
+}
+
+/**
+ * 旧版 Cubism 导出的参数名是大写常量（PARAM_ANGLE_X），新版导出使用驼峰
+ * （ParamAngleX）。交付核对按字母数字归一，避免只因命名风格拒绝同一控制。
+ */
+export function canonicalParameterId(id: string): string {
+  return id.toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+export function missingParameterIds(required: readonly string[], available: readonly string[]): string[] {
+  const present = new Set(available.map(canonicalParameterId))
+  const seen = new Set<string>()
+  const missing: string[] = []
+  for (const parameter of required) {
+    const canonical = canonicalParameterId(parameter)
+    if (canonical.length === 0 || present.has(canonical) || seen.has(canonical)) continue
+    seen.add(canonical)
+    missing.push(parameter)
+  }
+  return missing
+}
+
+function extensionOf(name: string): string {
+  const index = name.lastIndexOf('.')
+  return index < 0 ? '' : name.slice(index).toLowerCase()
+}
+
+function hasAllowedExtension(path: string): boolean {
+  return MODEL_ARCHIVE_EXTENSIONS.has(extensionOf(path))
+}
+
+/**
+ * Cubism 引用是相对模型入口文件的路径；嵌套模型包的全部引用都以入口目录为基准，
+ * 与预览协议 URL 的相对解析保持一致。
+ */
+function resolveModelReference(entry: string, reference: string): string {
+  const normalized = normalizeModelPath(reference)
+  const entryDir = posix.dirname(entry)
+  if (entryDir === '.' || entryDir.length === 0) return normalized
+  return normalizeModelPath(posix.join(entryDir, normalized))
 }
 
 function writeTextureBlocker(info: TextureInfo | null, path: string, blockers: string[]): void {
@@ -278,6 +333,9 @@ export function validateModelBundle(
       blockers.push(`duplicate bundle path: ${path}`)
       continue
     }
+    if (!hasAllowedExtension(path)) {
+      blockers.push(`unsupported model file type: ${path}`)
+    }
     if (file.bytes.byteLength > MODEL_MAX_FILE_BYTES) {
       blockers.push(`file is too large: ${path}`)
     }
@@ -296,6 +354,7 @@ export function validateModelBundle(
     pose: false
   }
   let required: string[] = []
+  let parameters: string[] = []
 
   if (entries.length === 0) {
     blockers.push('model entry is missing')
@@ -322,13 +381,16 @@ export function validateModelBundle(
           : 0
         capabilities.physics = typeof references['Physics'] === 'string'
         capabilities.pose = typeof references['Pose'] === 'string'
+        if (!capabilities.motions.includes('Idle')) {
+          blockers.push('model has no Idle motion group')
+        }
       }
 
       const referenced = new Set<string>()
       for (const reference of referenceList(model)) {
         let path: string
         try {
-          path = normalizeModelPath(reference)
+          path = resolveModelReference(entry, reference)
         } catch {
           blockers.push(`reference path escapes the bundle: ${reference}`)
           continue
@@ -347,7 +409,7 @@ export function validateModelBundle(
       for (const texture of texturePaths) {
         let path: string
         try {
-          path = normalizeModelPath(texture)
+          path = resolveModelReference(entry, texture)
         } catch {
           continue
         }
@@ -359,7 +421,7 @@ export function validateModelBundle(
       for (const reference of referenceList(model).filter((item) => item.toLowerCase().endsWith('.json'))) {
         let path: string
         try {
-          path = normalizeModelPath(reference)
+          path = resolveModelReference(entry, reference)
         } catch {
           continue
         }
@@ -369,11 +431,9 @@ export function validateModelBundle(
         }
       }
 
-      required = requiredParameters(rigState)
-      const available = new Set(declaredParameters(model))
-      for (const parameter of required) {
-        if (!available.has(parameter)) blockers.push(`missing required parameter: ${parameter}`)
-      }
+      // Groups 只说明模型主动分组的部分参数，不能当作完整参数目录；必需参数在交付验收时核对。
+      parameters = declaredParameters(model)
+      required = requiredParameterIds(rigState)
     }
   }
 
@@ -388,8 +448,10 @@ export function validateModelBundle(
       blockers.push('moc3 magic is invalid')
     } else {
       mocVersion = byteAt(mocBytes, 4)
-      if (!SUPPORTED_MOC_VERSIONS.includes(mocVersion)) {
+      if (mocVersion < MODEL_MOC_MIN_VERSION || mocVersion > MODEL_MOC_MAX_VERSION) {
         blockers.push(`unsupported moc version: ${mocVersion}`)
+      } else if (mocVersion > MODEL_MOC_BASELINE_VERSION) {
+        warnings.push(`moc version is newer than the Cubism 4.2 baseline: ${mocVersion}`)
       }
     }
   }
@@ -398,6 +460,7 @@ export function validateModelBundle(
     entry,
     mocVersion,
     capabilities,
+    parameters,
     requiredParameters: required,
     blockers,
     warnings
@@ -410,7 +473,8 @@ function firstReferenceBlocker(blockers: readonly string[]): string | null {
       blocker.startsWith('missing reference:') || blocker.startsWith('reference is not valid JSON:')
     const texture = blocker.startsWith('texture format') || blocker.startsWith('texture size')
     const escape = blocker.startsWith('reference path escapes') || blocker.startsWith('archive path')
-    if (prefix || texture || escape) {
+    const unsupported = blocker.startsWith('unsupported model file type:')
+    if (prefix || texture || escape || unsupported) {
       const separator = blocker.lastIndexOf(': ')
       return separator < 0 ? blocker : blocker.slice(separator + 2)
     }

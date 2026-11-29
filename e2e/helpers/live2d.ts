@@ -327,41 +327,10 @@ const STANDARD_PARAMETERS = [
   'ParamBreath'
 ] as const
 
-/** 与服务端静态校验同构：补齐标准控制参数组声明，只改模型入口 JSON。 */
-function normalizeModelEntry(bytes: Buffer): Buffer {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(bytes.toString('utf8'))
-  } catch {
-    return bytes
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return bytes
-  const model = parsed as Record<string, unknown>
-  const groups = Array.isArray(model['Groups']) ? model['Groups'] : []
-  const existing = new Set<string>()
-  for (const group of groups) {
-    if (typeof group !== 'object' || group === null) continue
-    const ids = (group as Record<string, unknown>)['Ids']
-    if (!Array.isArray(ids)) continue
-    for (const id of ids) if (typeof id === 'string') existing.add(id)
-  }
-  const missing = STANDARD_PARAMETERS.filter((id) => !existing.has(id))
-  if (missing.length === 0) return bytes
-  return Buffer.from(
-    JSON.stringify({
-      ...model,
-      Groups: [...groups, { Target: 'Parameter', Name: 'StandardControls', Ids: missing }]
-    }),
-    'utf8'
-  )
-}
-
 export function buildGoldenModelZip(goldenDir: string): Buffer {
   const entries = walkFiles(goldenDir).map((file) => ({
     path: relative(goldenDir, file).split(sep).join('/'),
-    bytes: file.toLowerCase().endsWith('.model3.json')
-      ? normalizeModelEntry(readFileSync(file))
-      : readFileSync(file)
+    bytes: readFileSync(file)
   }))
   if (!entries.some((entry) => entry.path.toLowerCase().endsWith('.model3.json'))) {
     throw new Error(`AGENT2LIVE_GOLDEN_MODEL_DIR has no .model3.json: ${goldenDir}`)

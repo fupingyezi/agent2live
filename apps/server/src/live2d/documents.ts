@@ -3,7 +3,9 @@ import {
   LIVE2D_EDIT_HISTORY_LIMIT,
   isId,
   live2dLayerDocumentStateSchema,
+  live2dRigDocumentStateSchema,
   newId,
+  validateRigDocument,
   type LayerOperation,
   type Live2DDocumentDto,
   type Live2DEditOperationDto
@@ -116,19 +118,31 @@ export class Live2DDocumentService {
     ids: RequestIds
   ): Live2DDocumentDto {
     const document = this.requireDocumentRow(documentId)
-    const state = this.validatedLayerPatchState(document, input)
+    const state = this.validatedPatchState(document, input)
     return this.applyEdit(documentId, { state, source: 'manual', editRunId: null }, expectedRowVersion, ids)
   }
 
   /**
-   * 图层文档的手工提交必须先是合法的图层状态；携带操作批次时，服务端按当前文档重新
-   * 应用并核对结果与提交状态一致，避免客户端声明与实际状态分叉。
+   * 图层与绑定文档的手工提交都必须先是合法结构。绑定文档还依赖当前图层内容：
+   * 已绑定的状态必须指向当前图层 hash，部件引用要能在当前图层条目中核对。
    */
+  private validatedPatchState(
+    document: DocumentRow,
+    input: { state: Record<string, unknown>; operations?: readonly LayerOperation[] | undefined }
+  ): Record<string, unknown> {
+    if (document.kind === 'layers') {
+      return this.validatedLayerPatchState(document, input)
+    }
+    if (document.kind === 'rig') {
+      return this.validatedRigPatchState(document, input.state)
+    }
+    return input.state
+  }
+
   private validatedLayerPatchState(
     document: DocumentRow,
     input: { state: Record<string, unknown>; operations?: readonly LayerOperation[] | undefined }
   ): Record<string, unknown> {
-    if (document.kind !== 'layers') return input.state
     const submitted = live2dLayerDocumentStateSchema.safeParse(input.state)
     if (!submitted.success) {
       throw new AppError('REQUEST_INVALID', { reason: 'layer document state is invalid' })
@@ -150,6 +164,37 @@ export class Live2DDocumentService {
       })
     }
     return derived
+  }
+
+  private validatedRigPatchState(
+    document: DocumentRow,
+    state: Record<string, unknown>
+  ): Record<string, unknown> {
+    const submitted = live2dRigDocumentStateSchema.safeParse(state)
+    if (!submitted.success) {
+      throw new AppError('REQUEST_INVALID', { reason: 'rig document state is invalid' })
+    }
+    const layers = this.deps.db
+      .prepare(
+        `select state_json, content_hash from live2d_documents
+         where live2d_project_version_id = ? and kind = 'layers'`
+      )
+      .get(document.live2d_project_version_id) as { state_json: string; content_hash: string } | undefined
+    if (!layers) {
+      throw new AppError('REQUEST_INVALID', { reason: 'layer document is missing' })
+    }
+    if (!submitted.data.needsRebind && submitted.data.sourceLayerContentHash !== layers.content_hash) {
+      throw new AppError('REQUEST_INVALID', {
+        reason: 'rig document is not bound to the current layer content'
+      })
+    }
+    // 新版本的图层文档可能仍是空状态；此时只能核对绑定结构，图层引用在图层成形后重新判定。
+    const layerState = live2dLayerDocumentStateSchema.safeParse(parseDocumentState(layers.state_json))
+    const validation = validateRigDocument(submitted.data, layerState.success ? layerState.data.items : null)
+    if (!validation.passed) {
+      throw new AppError('REQUEST_INVALID', { reason: 'rig document validation failed' })
+    }
+    return { ...submitted.data, validation }
   }
 
   /**

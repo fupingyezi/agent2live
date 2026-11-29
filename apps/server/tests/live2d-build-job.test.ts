@@ -16,7 +16,7 @@ import { BinderBuildError } from '../src/live2d/rig/binder'
 import { ModelBundleStore } from '../src/live2d/rig/model-bundle-store'
 import { buildZipArchive } from '../src/live2d/rig/model-archive'
 import { ModelPreviewService } from '../src/live2d/rig/preview-service'
-import { validateModelBundle } from '../src/live2d/rig/validation'
+import { LIVE2D_STANDARD_PARAMETERS, validateModelBundle } from '../src/live2d/rig/validation'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { png } from './helpers/files'
@@ -61,22 +61,25 @@ interface ModelFilesOptions {
   mocVersion?: number
   mocMagic?: string
   groups?: string[]
+  groupEntries?: Array<Record<string, unknown>>
+  motions?: Record<string, Array<{ File: string }>>
   omitTexture?: boolean
   extraFiles?: Array<{ relativePath: string; bytes: Uint8Array }>
 }
 
 function model3Json(options: ModelFilesOptions = {}): Uint8Array {
   const groups = options.groups ?? ['ParamAngleX', 'ParamMouthOpenY']
+  const motions = options.motions ?? { Idle: [{ File: 'motions/idle.motion3.json' }] }
   const json = {
     Version: 3,
     FileReferences: {
       Moc: 'Haru.moc3',
       Textures: options.omitTexture === true ? ['textures/missing.png'] : ['textures/texture_00.png'],
       Physics: 'Haru.physics3.json',
-      Motions: { Idle: [{ File: 'motions/idle.motion3.json' }] },
+      Motions: motions,
       Expressions: [{ Name: 'smile', File: 'expressions/smile.exp3.json' }]
     },
-    Groups: [{ Name: 'Param', Ids: groups }]
+    Groups: options.groupEntries ?? [{ Name: 'Param', Ids: groups }]
   }
   return ENCODER.encode(JSON.stringify(json))
 }
@@ -100,6 +103,27 @@ async function modelFiles(options: ModelFilesOptions = {}): Promise<BinderFile[]
     entries[1] = { relativePath: 'Haru.moc3', bytes: moc }
   }
   return entries.map((entry) => ({ ...entry, sha256: sha256Hex(entry.bytes) }))
+}
+
+/** 嵌套包的全部引用相对模型入口目录，ZIP 根目录不参与解析。 */
+async function nestedModelFiles(): Promise<BinderFile[]> {
+  const entry = 'Folder/model.model3.json'
+  const json = {
+    Version: 3,
+    FileReferences: {
+      Moc: 'model.moc3',
+      Textures: ['textures/texture_00.png'],
+      Motions: { Idle: [{ File: 'motions/idle.motion3.json' }] }
+    },
+    Groups: [{ Name: 'LipSync', Ids: ['PARAM_MOUTH_OPEN_Y'] }]
+  }
+  const entries: Array<{ relativePath: string; bytes: Uint8Array }> = [
+    { relativePath: entry, bytes: ENCODER.encode(JSON.stringify(json)) },
+    { relativePath: 'Folder/model.moc3', bytes: moc3Bytes(4) },
+    { relativePath: 'Folder/textures/texture_00.png', bytes: new Uint8Array(await png(64, 64)) },
+    { relativePath: 'Folder/motions/idle.motion3.json', bytes: ENCODER.encode('{"Version":3}') }
+  ]
+  return entries.map((value) => ({ ...value, sha256: sha256Hex(value.bytes) }))
 }
 
 function binderResult(files: BinderFile[], runDir = '/tmp/binder-run'): BinderResult {
@@ -473,6 +497,23 @@ describe('live2d model build job', () => {
     }
   })
 
+  it('accepts a real export that only declares EyeBlink and LipSync groups', async () => {
+    const files = await modelFiles({ groups: ['PARAM_EYE_L_OPEN', 'PARAM_EYE_R_OPEN', 'PARAM_MOUTH_OPEN_Y'] })
+    const fixture = await buildFixture({ files })
+    const { ctx } = fixture
+    try {
+      const build = await completeBuild(fixture)
+      expect(build.status).toBe('validation_pending')
+      expect(stageValidationOf(build)).toMatchObject({
+        schemaVersion: 'live2d-build-validation/1',
+        parameters: ['PARAM_EYE_L_OPEN', 'PARAM_EYE_R_OPEN', 'PARAM_MOUTH_OPEN_Y']
+      })
+      expect(countRows(ctx, 'model_artifacts')).toBe(1)
+    } finally {
+      await ctx.close()
+    }
+  })
+
   it('keeps partial evidence and never retries a failed Binder run', async () => {
     const fixture = await buildFixture()
     const { ctx } = fixture
@@ -561,7 +602,17 @@ describe('live2d model build job', () => {
       { extraFiles: [{ relativePath: '../escape.json', bytes: ENCODER.encode('{}') }] },
       'MODEL_REFERENCE_INVALID'
     ],
-    ['missing required parameter', { groups: ['ParamAngleX'] }, 'MODEL_QC_FAILED']
+    [
+      'unsupported output file',
+      { extraFiles: [{ relativePath: 'notes.txt', bytes: ENCODER.encode('notes') }] },
+      'MODEL_REFERENCE_INVALID'
+    ],
+    [
+      'editor metadata',
+      { extraFiles: [{ relativePath: 'textures/.DS_Store', bytes: ENCODER.encode('metadata') }] },
+      'MODEL_REFERENCE_INVALID'
+    ],
+    ['missing Idle motion', { motions: {} }, 'MODEL_QC_FAILED']
   ]
 
   it.each(invalidBundles)('rejects a bundle with %s', async (_name, options, expectedCode) => {
@@ -625,6 +676,7 @@ describe('stage validation and handoff ready', () => {
     motion: { passed: true },
     expression: { passed: true }
   }
+  const parameterIds = [...LIVE2D_STANDARD_PARAMETERS]
 
   async function readyBuild(): Promise<{ fixture: JobFixture; build: ModelBuildDto }> {
     const fixture = await buildFixture()
@@ -639,17 +691,20 @@ describe('stage validation and handoff ready', () => {
       const stale = thrownError(() =>
         ctx.services.live2dBuilds.recordStageValidation(
           build.id,
-          { modelLoaded: true, idlePassed: true, probes },
-          build.rowVersion + 1
+          { modelLoaded: true, idlePassed: true, probes, parameterIds },
+          build.rowVersion + 1,
+          IDS
         )
       )
       expect(stale.code).toBe('ROW_VERSION_CONFLICT')
 
+      const staticValidation = build.stageValidation
       const recordedAt = ctx.clock.now()
       const recorded = ctx.services.live2dBuilds.recordStageValidation(
         build.id,
-        { modelLoaded: true, idlePassed: true, probes },
-        build.rowVersion
+        { modelLoaded: true, idlePassed: true, probes, parameterIds },
+        build.rowVersion,
+        IDS
       )
       expect(recorded.status).toBe('validation_pending')
       expect(recorded.rowVersion).toBe(build.rowVersion + 1)
@@ -658,6 +713,8 @@ describe('stage validation and handoff ready', () => {
         modelLoaded: true,
         idlePassed: true,
         probes,
+        parameterIds,
+        staticValidation,
         recordedAt
       })
     } finally {
@@ -679,8 +736,9 @@ describe('stage validation and handoff ready', () => {
       ctx.db.prepare("update live2d_project_versions set stage = 'rig' where id = ?").run(otherVersion.id)
       ctx.services.live2dBuilds.recordStageValidation(
         build.id,
-        { modelLoaded: true, idlePassed: true, probes },
-        build.rowVersion
+        { modelLoaded: true, idlePassed: true, probes, parameterIds },
+        build.rowVersion,
+        IDS
       )
       const current = ctx.services.live2dBuilds.get(build.id)
       const error = thrownError(() =>
@@ -707,14 +765,43 @@ describe('stage validation and handoff ready', () => {
         {
           modelLoaded: true,
           idlePassed: true,
-          probes: { ...probes, motion: { passed: false } }
+          probes: { ...probes, motion: { passed: false } },
+          parameterIds
         },
-        build.rowVersion
+        build.rowVersion,
+        IDS
       )
       const blocked = thrownError(() =>
         ctx.services.live2dBuilds.markHandoffReady(fixture.versionId, build.id, failing.rowVersion, IDS)
       )
       expect(blocked.code).toBe('REQUEST_INVALID')
+      expect(ctx.services.live2dBuilds.get(build.id).status).toBe('validation_pending')
+      expect(ctx.services.live2dProjects.getVersion(fixture.versionId).stage).toBe('rig')
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('rejects stage evidence that does not include the required parameter set', async () => {
+    const { fixture, build } = await readyBuild()
+    const { ctx } = fixture
+    try {
+      const recorded = ctx.services.live2dBuilds.recordStageValidation(
+        build.id,
+        {
+          modelLoaded: true,
+          idlePassed: true,
+          probes,
+          parameterIds: ['ParamAngleX']
+        },
+        build.rowVersion,
+        IDS
+      )
+      const error = thrownError(() =>
+        ctx.services.live2dBuilds.markHandoffReady(fixture.versionId, build.id, recorded.rowVersion, IDS)
+      )
+      expect(error.code).toBe('REQUEST_INVALID')
+      expect(String(error.details['reason'])).toMatch(/missing required parameters/)
       expect(ctx.services.live2dBuilds.get(build.id).status).toBe('validation_pending')
       expect(ctx.services.live2dProjects.getVersion(fixture.versionId).stage).toBe('rig')
     } finally {
@@ -728,8 +815,9 @@ describe('stage validation and handoff ready', () => {
     try {
       const recorded = ctx.services.live2dBuilds.recordStageValidation(
         build.id,
-        { modelLoaded: true, idlePassed: true, probes },
-        build.rowVersion
+        { modelLoaded: true, idlePassed: true, probes, parameterIds },
+        build.rowVersion,
+        IDS
       )
       const rig = ctx.services.live2dDocuments.get(fixture.seed.documentIds.rig)
       ctx.services.live2dDocuments.patch(
@@ -786,8 +874,9 @@ describe('stage validation and handoff ready', () => {
     try {
       const recorded = ctx.services.live2dBuilds.recordStageValidation(
         build.id,
-        { modelLoaded: true, idlePassed: true, probes },
-        build.rowVersion
+        { modelLoaded: true, idlePassed: true, probes, parameterIds },
+        build.rowVersion,
+        IDS
       )
       const version = ctx.services.live2dBuilds.markHandoffReady(
         fixture.versionId,
@@ -913,7 +1002,7 @@ describe('model preview service', () => {
 })
 
 describe('model bundle validation', () => {
-  it('reports capabilities, moc version and blockes for unsafe references', async () => {
+  it('reports capabilities, declared parameters and blockers for unsafe references', async () => {
     const valid = await validateModelBundle(await modelFiles(), {
       parameters: [{ id: 'ParamAngleX' }]
     })
@@ -926,11 +1015,86 @@ describe('model bundle validation', () => {
       physics: true,
       pose: false
     })
+    expect(valid.parameters).toEqual(['ParamAngleX', 'ParamMouthOpenY'])
+    expect(valid.requiredParameters).toEqual(['ParamAngleX'])
+    expect(valid.warnings).toEqual([])
 
     const escaped = await validateModelBundle(
       await modelFiles({ extraFiles: [{ relativePath: 'a/../b.json', bytes: ENCODER.encode('{}') }] }),
       {}
     )
     expect(escaped.blockers.some((blocker) => blocker.includes('path'))).toBe(true)
+  })
+
+  it('does not require model3 groups to mirror the full standard parameter set', async () => {
+    const validation = await validateModelBundle(
+      await modelFiles({ groups: ['PARAM_EYE_L_OPEN', 'PARAM_EYE_R_OPEN', 'PARAM_MOUTH_OPEN_Y'] }),
+      {}
+    )
+    expect(validation.blockers).toEqual([])
+    expect(validation.parameters).toEqual(['PARAM_EYE_L_OPEN', 'PARAM_EYE_R_OPEN', 'PARAM_MOUTH_OPEN_Y'])
+    expect(validation.requiredParameters).toEqual([...LIVE2D_STANDARD_PARAMETERS])
+  })
+
+  it('reports only parameter groups and ignores part groups', async () => {
+    const validation = await validateModelBundle(
+      await modelFiles({
+        groupEntries: [
+          { Target: 'Parameter', Name: 'Param', Ids: ['ParamAngleX'] },
+          { Target: 'Part', Name: 'Parts', Ids: ['part_head'] }
+        ]
+      }),
+      {}
+    )
+    expect(validation.parameters).toEqual(['ParamAngleX'])
+  })
+
+  it('accepts moc versions 1 through 6 and warns above the 4.2 baseline', async () => {
+    const v1 = await validateModelBundle(await modelFiles({ mocVersion: 1 }), {})
+    expect(v1.blockers).toEqual([])
+    expect(v1.mocVersion).toBe(1)
+    expect(v1.warnings).toEqual([])
+
+    const v6 = await validateModelBundle(await modelFiles({ mocVersion: 6 }), {})
+    expect(v6.blockers).toEqual([])
+    expect(v6.mocVersion).toBe(6)
+    expect(v6.warnings.join(' ')).toMatch(/newer than the Cubism 4.2 baseline: 6/)
+
+    const v9 = await validateModelBundle(await modelFiles({ mocVersion: 9 }), {})
+    expect(v9.blockers).toContain('unsupported moc version: 9')
+  })
+
+  it('resolves references relative to a nested model entry', async () => {
+    const nested = await validateModelBundle(await nestedModelFiles(), {})
+    expect(nested.blockers).toEqual([])
+    expect(nested.entry).toBe('Folder/model.model3.json')
+    expect(nested.mocVersion).toBe(4)
+    expect(nested.capabilities.motions).toEqual(['Idle'])
+  })
+
+  it('requires an Idle motion group at static validation', async () => {
+    const validation = await validateModelBundle(
+      await modelFiles({ motions: { Tap: [{ File: 'motions/idle.motion3.json' }] } }),
+      {}
+    )
+    expect(validation.blockers).toContain('model has no Idle motion group')
+  })
+
+  it('rejects files outside the runtime model family', async () => {
+    const validation = await validateModelBundle(
+      await modelFiles({
+        extraFiles: [
+          { relativePath: 'notes.txt', bytes: ENCODER.encode('notes') },
+          { relativePath: 'textures/.DS_Store', bytes: ENCODER.encode('metadata') }
+        ]
+      }),
+      {}
+    )
+    expect(validation.blockers).toEqual(
+      expect.arrayContaining([
+        'unsupported model file type: notes.txt',
+        'unsupported model file type: textures/.DS_Store'
+      ])
+    )
   })
 })

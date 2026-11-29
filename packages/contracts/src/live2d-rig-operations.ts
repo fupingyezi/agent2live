@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import {
+  LIVE2D_RIG_MAX_DEFORMERS,
   LIVE2D_RIG_MAX_PARAMETERS,
   LIVE2D_RIG_MAX_PARTS,
   live2dRigParameterSchema,
@@ -453,6 +454,10 @@ function simulate(
       case 'set_deformer': {
         if (operation.deformerIndex > deformers.length) {
           blockers.push(invalidRange(`rig deformer index is outside the list: ${operation.deformerIndex}`))
+          break
+        }
+        if (operation.deformerIndex === deformers.length && deformers.length >= LIVE2D_RIG_MAX_DEFORMERS) {
+          blockers.push(invalidRange(`rig document cannot exceed ${LIVE2D_RIG_MAX_DEFORMERS} deformers`))
           break
         }
         const deformer = { ...operation.deformer }

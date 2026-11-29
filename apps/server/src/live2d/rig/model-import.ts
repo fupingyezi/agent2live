@@ -53,6 +53,7 @@ export interface ModelImportValidationEvidence {
   entry: string
   mocVersion: number
   capabilities: ModelCapabilities
+  parameters: string[]
   requiredParameters: string[]
   warnings: string[]
 }
@@ -182,6 +183,7 @@ function importValidationEvidence(validation: ModelValidation, entry: string): M
     entry,
     mocVersion: validation.mocVersion,
     capabilities: validation.capabilities,
+    parameters: validation.parameters,
     requiredParameters: validation.requiredParameters,
     warnings: validation.warnings
   }

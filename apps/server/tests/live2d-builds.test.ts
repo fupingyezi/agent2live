@@ -108,9 +108,15 @@ async function readyFixture(): Promise<BuildFixture> {
     rigBefore.id,
     {
       state: {
-        parameters: [{ id: 'ParamAngleX' }],
+        schema: 'live2d-rig-document/1',
+        sourceLayerContentHash: layers.contentHash,
         needsRebind: false,
-        sourceLayerContentHash: layers.contentHash
+        binderStateAssetId: null,
+        parameters: [{ id: 'ParamAngleX', min: -30, max: 30, defaultValue: 0 }],
+        parts: [],
+        deformers: [],
+        physics: null,
+        validation: { passed: true, blockers: [], warnings: [] }
       }
     },
     rigBefore.rowVersion,

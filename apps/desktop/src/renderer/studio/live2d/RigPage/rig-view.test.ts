@@ -192,6 +192,7 @@ describe('rigProbePlan', () => {
 
     expect(plan.modelLoaded).toBe(true)
     expect(plan.idlePassed).toBe(true)
+    expect(plan.parameterIds).toEqual(probe().parameterIds)
     expect(plan.rows.map((row) => row.id)).toEqual(['idle', 'blink', 'speaking', 'expression', 'motion'])
     expect(plan.rows.find((row) => row.id === 'idle')).toMatchObject({ required: true, passed: true })
     expect(plan.rows.every((row) => row.supported)).toBe(true)
@@ -239,6 +240,7 @@ describe('stageValidationInputFromPlan', () => {
     expect(stageValidationInputFromPlan(rigProbePlan(probe()))).toEqual({
       modelLoaded: true,
       idlePassed: true,
+      parameterIds: probe().parameterIds,
       probes: {
         idle: { passed: true, required: true },
         blink: { passed: true, required: true },

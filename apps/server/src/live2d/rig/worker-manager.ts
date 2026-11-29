@@ -18,10 +18,10 @@ const KILL_GRACE_MS = 2_000
 export interface BinderWorkerConfig {
   /** 覆盖 PSD2LIVE_DIR；设置后总是由应用启动并管理进程。 */
   psd2liveDir?: string | null
-  /** 仅开发环境使用的显式外部 MCP 端点。 */
+  /** 仅显式允许时使用的显式外部 MCP 端点。 */
   externalMcpUrl?: string | null
   externalMcpToken?: string | null
-  /** 生产环境使用显式外部端点所需的显式开关。 */
+  /** 调用方显式允许外部端点（例如隔离测试装配）；打包模式仍然拒绝。 */
   allowExternalMcp?: boolean
   /** 本次构建的父目录；管理器在其中创建唯一运行目录。 */
   workDir: string
@@ -278,7 +278,7 @@ export class Psd2LiveWorkerManager {
     )
     if (dir !== null) return { kind: 'managed', dir: resolve(dir) }
     if (externalUrl !== null && externalToken !== null) {
-      if (!this.externalAllowed(config)) throw unavailable('external_mcp_requires_development')
+      if (!this.externalAllowed(config)) throw unavailable('external_mcp_not_allowed')
       let url: URL
       try {
         url = new URL(externalUrl)
@@ -294,10 +294,14 @@ export class Psd2LiveWorkerManager {
     throw unavailable('psd2live_dir_missing')
   }
 
+  /**
+   * 外部端点会绕过应用托管的进程生命周期，必须由显式开关启用；
+   * 打包应用始终拒绝，避免用户环境里的残留变量把构建指向外部服务。
+   */
   private externalAllowed(config: BinderWorkerConfig): boolean {
+    if (this.env['AGENT2LIVE_PACKAGED'] === '1') return false
     if (config.allowExternalMcp === true) return true
-    if (this.env['AGENT2LIVE_ALLOW_EXTERNAL_BINDER'] === '1') return true
-    return this.env['NODE_ENV'] !== 'production'
+    return this.env['AGENT2LIVE_ALLOW_EXTERNAL_MCP'] === '1'
   }
 
   private async createRunDir(workDir: string): Promise<string> {

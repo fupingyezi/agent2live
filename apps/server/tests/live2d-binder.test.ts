@@ -345,7 +345,7 @@ describe('psd2live binder', () => {
     cleanups.push(() => server.close())
     let spawnCalls = 0
     const manager = new Psd2LiveWorkerManager({
-      env: { NODE_ENV: 'development' },
+      env: { NODE_ENV: 'development', AGENT2LIVE_ALLOW_EXTERNAL_MCP: '1' },
       spawn: async () => {
         spawnCalls += 1
         throw new Error('unexpected spawn')
@@ -496,7 +496,7 @@ describe('psd2live worker manager', () => {
     await lease.release()
   })
 
-  it('uses an explicit external endpoint only in development or with the dev flag', async () => {
+  it('uses an explicit external endpoint only with the explicit flag', async () => {
     const workDir = await tempWorkDir()
     const external = {
       externalMcpUrl: 'http://127.0.0.1:23871/mcp',
@@ -507,25 +507,68 @@ describe('psd2live worker manager', () => {
       throw new Error('unexpected spawn')
     }
 
-    const development = new Psd2LiveWorkerManager({ env: { NODE_ENV: 'development' }, spawn: spawning })
+    const development = new Psd2LiveWorkerManager({
+      env: { NODE_ENV: 'development' },
+      spawn: spawning
+    })
     cleanups.push(() => development.close())
-    const devLease = await development.ensure(external)
-    expect(devLease.url).toBe(external.externalMcpUrl)
-    expect(devLease.token).toBe('external-token')
-    await devLease.release()
-
-    const production = new Psd2LiveWorkerManager({ env: { NODE_ENV: 'production' }, spawn: spawning })
-    cleanups.push(() => production.close())
-    await expect(production.ensure(external)).rejects.toMatchObject({
+    await expect(development.ensure(external)).rejects.toMatchObject({
       code: 'LIVE2D_BINDER_UNAVAILABLE',
-      details: { reason: 'external_mcp_requires_development' }
+      details: { reason: 'external_mcp_not_allowed' }
     })
 
-    const flagged = new Psd2LiveWorkerManager({ env: { NODE_ENV: 'production' }, spawn: spawning })
+    const unset = new Psd2LiveWorkerManager({ env: {}, spawn: spawning })
+    cleanups.push(() => unset.close())
+    await expect(unset.ensure(external)).rejects.toMatchObject({
+      code: 'LIVE2D_BINDER_UNAVAILABLE',
+      details: { reason: 'external_mcp_not_allowed' }
+    })
+
+    const flagged = new Psd2LiveWorkerManager({
+      env: { NODE_ENV: 'development', AGENT2LIVE_ALLOW_EXTERNAL_MCP: '1' },
+      spawn: spawning
+    })
     cleanups.push(() => flagged.close())
-    const flaggedLease = await flagged.ensure({ ...external, allowExternalMcp: true })
+    const flaggedLease = await flagged.ensure(external)
     expect(flaggedLease.url).toBe(external.externalMcpUrl)
     await flaggedLease.release()
+
+    const injected = new Psd2LiveWorkerManager({ env: { NODE_ENV: 'production' }, spawn: spawning })
+    cleanups.push(() => injected.close())
+    const injectedLease = await injected.ensure({ ...external, allowExternalMcp: true })
+    expect(injectedLease.url).toBe(external.externalMcpUrl)
+    await injectedLease.release()
+
+    const packaged = new Psd2LiveWorkerManager({
+      env: {
+        NODE_ENV: 'development',
+        AGENT2LIVE_PACKAGED: '1',
+        AGENT2LIVE_ALLOW_EXTERNAL_MCP: '1'
+      },
+      spawn: spawning
+    })
+    cleanups.push(() => packaged.close())
+    await expect(packaged.ensure({ ...external, allowExternalMcp: true })).rejects.toMatchObject({
+      code: 'LIVE2D_BINDER_UNAVAILABLE',
+      details: { reason: 'external_mcp_not_allowed' }
+    })
+  })
+
+  it('closes every managed worker and allows a fresh worker after shutdown', async () => {
+    const spawner = createFakeSpawner()
+    const manager = managerWith(spawner, { PSD2LIVE_DIR: '/fake/psd2live' }, { idleTimeoutMs: 60_000 })
+    const workDir = await tempWorkDir()
+    const config = { psd2liveDir: '/fake/psd2live', workDir }
+
+    const first = await manager.ensure(config)
+    await manager.close()
+    expect(spawner.spawned[0]?.child.killed).toBe(true)
+
+    const second = await manager.ensure(config)
+    expect(spawner.spawned).toHaveLength(2)
+    expect(second.runDir).not.toBe(first.runDir)
+    await manager.close()
+    expect(spawner.spawned[1]?.child.killed).toBe(true)
   })
 
   it('reports LIVE2D_BINDER_UNAVAILABLE when no binder is configured', async () => {

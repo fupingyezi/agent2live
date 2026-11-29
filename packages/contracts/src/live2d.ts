@@ -69,11 +69,21 @@ export const live2dStageProbeSchema = z
   })
   .passthrough()
 
+/** 运行时读到的参数集合是交付门禁的证据：静态导出只声明部分组，真实参数以 moc 为准。 */
+export const LIVE2D_STAGE_PARAMETER_ID_LIMIT = 2048
+
+/** 参数证据既可以作为独立探针数组，也可以与探针同级的显式字段提交。 */
+const stageProbeValueSchema = z.union([
+  live2dStageProbeSchema,
+  z.array(z.string().min(1).max(64)).max(LIVE2D_STAGE_PARAMETER_ID_LIMIT)
+])
+
 export const recordModelStageValidationInputSchema = z
   .object({
     modelLoaded: z.boolean(),
     idlePassed: z.boolean(),
-    probes: z.record(z.string().min(1).max(64), live2dStageProbeSchema).default({})
+    probes: z.record(z.string().min(1).max(64), stageProbeValueSchema).default({}),
+    parameterIds: z.array(z.string().min(1).max(64)).max(LIVE2D_STAGE_PARAMETER_ID_LIMIT).default([])
   })
   .strict()
 

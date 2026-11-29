@@ -206,80 +206,114 @@ describe('live2d rig document dependencies', () => {
     }
   })
 
-  it('rejects a rig bound to a different layer content hash', async () => {
+  it('rejects a dynamic PATCH that clears needsRebind without the current layer hash', async () => {
     const { ctx, seed } = await fixture()
     try {
       const layers = patchLayerDocument(ctx, seed)
       const view = readVersionRigDocument(ctx.services.live2dDocuments, seed.live2dProjectVersionId)
       const otherHash = '0'.repeat(64)
-      patchRigDocument(ctx, seed, {
+      const stale = thrownError(() =>
+        patchRigDocument(ctx, seed, {
+          ...view.state,
+          needsRebind: false,
+          sourceLayerContentHash: otherHash
+        })
+      )
+      expect(stale.code).toBe('REQUEST_INVALID')
+      expect(stale.details).toEqual({ reason: 'rig document is not bound to the current layer content' })
+
+      const unbound = thrownError(() =>
+        patchRigDocument(ctx, seed, {
+          ...view.state,
+          needsRebind: false,
+          sourceLayerContentHash: null
+        })
+      )
+      expect(unbound.code).toBe('REQUEST_INVALID')
+
+      const bound = patchRigDocument(ctx, seed, {
         ...view.state,
         needsRebind: false,
-        sourceLayerContentHash: otherHash
+        sourceLayerContentHash: layers.contentHash
       })
-
-      const error = thrownError(() =>
-        assertVersionRigReadyForBuild(ctx.services.live2dDocuments, seed.live2dProjectVersionId)
-      )
-      expect(error.code).toBe('LIVE2D_RIG_REBIND_REQUIRED')
-      expect(error.details).toEqual({
-        projectVersionId: seed.live2dProjectVersionId,
-        layerContentHash: layers.contentHash,
-        rigLayerContentHash: otherHash
-      })
+      expect(bound.state.needsRebind).toBe(false)
     } finally {
       await ctx.close()
     }
   })
 
-  it('rejects parts that reference layers outside the layer document', async () => {
+  it('rejects parts that reference layers outside the layer document on PATCH', async () => {
     const { ctx, seed } = await fixture()
     try {
       const layers = patchLayerDocument(ctx, seed)
       const view = readVersionRigDocument(ctx.services.live2dDocuments, seed.live2dProjectVersionId)
-      patchRigDocument(ctx, seed, {
-        ...view.state,
-        needsRebind: false,
-        sourceLayerContentHash: layers.contentHash,
-        parts: [
-          { id: 'part_face', layerIds: ['layer_face'], parentId: null },
-          { id: 'part_ghost', layerIds: ['layer_missing'], parentId: 'part_face' }
-        ]
-      })
+      const error = thrownError(() =>
+        patchRigDocument(ctx, seed, {
+          ...view.state,
+          needsRebind: false,
+          sourceLayerContentHash: layers.contentHash,
+          parts: [
+            { id: 'part_face', layerIds: ['layer_face'], parentId: null },
+            { id: 'part_ghost', layerIds: ['layer_missing'], parentId: 'part_face' }
+          ]
+        })
+      )
+      expect(error.code).toBe('REQUEST_INVALID')
+      expect(error.details).toEqual({ reason: 'rig document validation failed' })
 
+      // 旧数据可能绕过了写入校验：读取与构建仍按当前图层重新判定，而不是信任持久化结论。
+      ctx.db.prepare('update live2d_documents set state_json = ? where id = ?').run(
+        JSON.stringify({
+          ...view.state,
+          needsRebind: false,
+          sourceLayerContentHash: layers.contentHash,
+          parts: [
+            { id: 'part_face', layerIds: ['layer_face'], parentId: null },
+            { id: 'part_ghost', layerIds: ['layer_missing'], parentId: 'part_face' }
+          ]
+        }),
+        seed.documentIds.rig
+      )
       const validation = validateVersionRigDocument(ctx.services.live2dDocuments, seed.live2dProjectVersionId)
       expect(validation.passed).toBe(false)
       expect(validation.blockers.join(' ')).toMatch(
         /rig part references unknown layer: part_ghost\/layer_missing/
       )
-
-      const error = thrownError(() =>
+      const readiness = thrownError(() =>
         assertVersionRigReadyForBuild(ctx.services.live2dDocuments, seed.live2dProjectVersionId)
       )
-      expect(error.code).toBe('REQUEST_INVALID')
-      expect(error.details).toEqual({ reason: 'rig document validation failed' })
+      expect(readiness.code).toBe('REQUEST_INVALID')
+      expect(readiness.details).toEqual({ reason: 'rig document validation failed' })
     } finally {
       await ctx.close()
     }
   })
 
-  it('reports malformed stored rig state instead of guessing a binding', async () => {
+  it('rejects malformed rig state on PATCH and still reports malformed stored state', async () => {
     const { ctx, seed } = await fixture()
     try {
       patchLayerDocument(ctx, seed)
       const current = ctx.services.live2dDocuments.get(seed.documentIds.rig)
-      ctx.services.live2dDocuments.patch(
-        seed.documentIds.rig,
-        { state: { schema: LIVE2D_RIG_DOCUMENT_SCHEMA } },
-        current.rowVersion,
-        IDS
-      )
-
       const error = thrownError(() =>
+        ctx.services.live2dDocuments.patch(
+          seed.documentIds.rig,
+          { state: { schema: LIVE2D_RIG_DOCUMENT_SCHEMA } },
+          current.rowVersion,
+          IDS
+        )
+      )
+      expect(error.code).toBe('REQUEST_INVALID')
+      expect(error.details).toEqual({ reason: 'rig document state is invalid' })
+
+      // 兼容旧数据：读取端不能把缺字段的状态猜成已绑定。
+      ctx.db
+        .prepare('update live2d_documents set state_json = ? where id = ?')
+        .run(JSON.stringify({ schema: LIVE2D_RIG_DOCUMENT_SCHEMA }), seed.documentIds.rig)
+      const readError = thrownError(() =>
         readVersionRigDocument(ctx.services.live2dDocuments, seed.live2dProjectVersionId)
       )
-      expect(error.code).toBe('SYS_INTERNAL')
-      expect(error.details).toEqual({ reason: 'rig document state is malformed' })
+      expect(readError.code).toBe('SYS_INTERNAL')
+      expect(readError.details).toEqual({ reason: 'rig document state is malformed' })
     } finally {
       await ctx.close()
     }

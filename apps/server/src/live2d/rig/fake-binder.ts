@@ -11,7 +11,7 @@ import {
   type BinderFileDescriptor,
   type BinderResult
 } from './binder'
-import { LIVE2D_STANDARD_PARAMETERS } from './validation'
+import { MODEL_ARCHIVE_EXTENSIONS } from './model-archive'
 
 /** 伪 Binder 复制的模型家族固定标记；构建行与证据据此区分真实 PSD2Live 产物。 */
 export const FAKE_BINDER_VERSION = 'fake-binder@1.0.0'
@@ -112,38 +112,11 @@ async function containsMoc3(root: string): Promise<boolean> {
   return found
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-/**
- * 集成链的模型家族来自通用 Cubism 导出，参数组通常只声明眨眼与口型。
- * 静态校验要求标准控制参数可被证明，因此在伪 Binder 的副本里补齐缺失的组 ID；
- * 只改声明元数据，不触碰 moc3、纹理或动作。
- */
-export function ensureStandardParameterGroups(bytes: Uint8Array): Uint8Array {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(Buffer.from(bytes).toString('utf8'))
-  } catch {
-    return bytes
-  }
-  if (!isPlainObject(parsed)) return bytes
-  const groups = Array.isArray(parsed['Groups']) ? parsed['Groups'] : []
-  const existing = new Set<string>()
-  for (const group of groups) {
-    if (!isPlainObject(group)) continue
-    const ids = group['Ids']
-    if (!Array.isArray(ids)) continue
-    for (const id of ids) if (typeof id === 'string') existing.add(id)
-  }
-  const missing = LIVE2D_STANDARD_PARAMETERS.filter((id) => !existing.has(id))
-  if (missing.length === 0) return bytes
-  const next = {
-    ...parsed,
-    Groups: [...groups, { Target: 'Parameter', Name: 'StandardControls', Ids: missing }]
-  }
-  return new Uint8Array(Buffer.from(JSON.stringify(next), 'utf8'))
+/** 黄金目录可能带有编辑器元数据；只有运行时可加载的文件类型进入产物。 */
+function isModelFamilyFile(name: string): boolean {
+  const index = name.lastIndexOf('.')
+  const extension = index < 0 ? '' : name.slice(index).toLowerCase()
+  return MODEL_ARCHIVE_EXTENSIONS.has(extension)
 }
 
 /** 读取 golden 目录时逐个核对链接目标；不跟随任何符号链接，避免把仓库外文件打包。 */
@@ -172,6 +145,7 @@ async function copyGoldenFamily(root: string, exportDir: string, signal: AbortSi
           reason: `golden model contains an unsupported entry: ${relative(root, full)}`
         })
       }
+      if (!isModelFamilyFile(child.name)) continue
       const real = await realpath(full)
       if (!contained(root, real)) {
         throw new AppError('LIVE2D_BINDER_FAILED', {
@@ -179,8 +153,7 @@ async function copyGoldenFamily(root: string, exportDir: string, signal: AbortSi
           reason: `golden model path escapes its root: ${relative(root, full)}`
         })
       }
-      const raw = new Uint8Array(await readFile(real))
-      const bytes = full.toLowerCase().endsWith('.model3.json') ? ensureStandardParameterGroups(raw) : raw
+      const bytes = new Uint8Array(await readFile(real))
       const relativePath = relative(root, full).split(sep).join('/')
       const target = join(exportDir, ...relativePath.split('/'))
       await mkdir(dirname(target), { recursive: true, mode: 0o700 })

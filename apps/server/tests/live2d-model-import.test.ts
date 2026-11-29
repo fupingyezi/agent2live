@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { hashCanonical, sha256Hex } from '@agent2live/contracts'
 import { AppError } from '../src/errors'
 import { ModelBundleStore } from '../src/live2d/rig/model-bundle-store'
+import { buildZipArchive } from '../src/live2d/rig/model-archive'
 import {
   ExternalModelImportService,
   MODEL_IMPORT_SCHEMA_VERSION,
@@ -13,6 +14,7 @@ import type { ModelArchiveLimits } from '../src/live2d/rig/model-archive'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import {
+  moc3Bytes,
   modelPackageBytes,
   modelPackageEntries,
   pngHeader,
@@ -407,9 +409,19 @@ describe('live2d external model import', () => {
             idle: { passed: true, required: true },
             motion: { passed: true, required: true },
             expression: { passed: true, required: true }
-          }
+          },
+          parameterIds: [
+            'ParamAngleX',
+            'ParamAngleY',
+            'ParamAngleZ',
+            'ParamEyeLOpen',
+            'ParamEyeROpen',
+            'ParamMouthOpenY',
+            'ParamBreath'
+          ]
         },
-        imported.rowVersion
+        imported.rowVersion,
+        IDS
       )
       expect(staged.status).toBe('validation_pending')
 
@@ -421,6 +433,121 @@ describe('live2d external model import', () => {
       )
       expect(version.stage).toBe('handoff_ready')
       expect(ctx.services.live2dBuilds.get(result.buildId).status).toBe('handoff_ready')
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('hands off an import from the preparation stage without PSD or rig documents', async () => {
+    const fixture = await importFixture()
+    const { ctx, seed, service } = fixture
+    try {
+      ctx.db
+        .prepare(`update live2d_project_versions set stage = 'preparation' where id = ?`)
+        .run(seed.live2dProjectVersionId)
+      const result = await service.importZip(
+        seed.live2dProjectVersionId,
+        modelPackageBytes(),
+        'model-import-preparation-0001',
+        IDS
+      )
+      const imported = ctx.services.live2dBuilds.get(result.buildId)
+      const staged = ctx.services.live2dBuilds.recordStageValidation(
+        result.buildId,
+        {
+          modelLoaded: true,
+          idlePassed: true,
+          probes: {
+            idle: { passed: true, required: true },
+            motion: { passed: true, required: true },
+            expression: { passed: true, required: true }
+          },
+          parameterIds: [
+            'ParamAngleX',
+            'ParamAngleY',
+            'ParamAngleZ',
+            'ParamEyeLOpen',
+            'ParamEyeROpen',
+            'ParamMouthOpenY',
+            'ParamBreath'
+          ]
+        },
+        imported.rowVersion,
+        IDS
+      )
+      const version = ctx.services.live2dBuilds.markHandoffReady(
+        seed.live2dProjectVersionId,
+        staged.id,
+        staged.rowVersion,
+        IDS
+      )
+      expect(version.stage).toBe('handoff_ready')
+      expect(ctx.services.live2dBuilds.get(result.buildId).status).toBe('handoff_ready')
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('imports a nested model package and previews its entry under the same folder', async () => {
+    const fixture = await importFixture()
+    const { ctx, seed, service } = fixture
+    try {
+      const entry = 'Folder/Haru.model3.json'
+      const entries = [
+        { relativePath: 'Folder/Haru.moc3', bytes: moc3Bytes(4) },
+        { relativePath: 'Folder/textures/texture_00.png', bytes: pngHeader(64, 64) },
+        {
+          relativePath: 'Folder/motions/idle.motion3.json',
+          bytes: Buffer.from('{"Version":3}', 'utf8')
+        },
+        {
+          relativePath: entry,
+          bytes: Buffer.from(
+            JSON.stringify({
+              Version: 3,
+              FileReferences: {
+                Moc: 'Haru.moc3',
+                Textures: ['textures/texture_00.png'],
+                Motions: { Idle: [{ File: 'motions/idle.motion3.json' }] }
+              },
+              Groups: [{ Name: 'LipSync', Ids: ['PARAM_MOUTH_OPEN_Y'] }]
+            }),
+            'utf8'
+          )
+        }
+      ]
+      const result = await service.importZip(
+        seed.live2dProjectVersionId,
+        buildZipArchive(entries),
+        'model-import-nested-0001',
+        IDS
+      )
+      const build = ctx.services.live2dBuilds.get(result.buildId)
+      expect(build.status).toBe('validation_pending')
+      const preview = await ctx.services.live2dModelPreviews.get(result.buildId)
+      expect(preview).toEqual({
+        modelUrl: `agent2live-model://models/${result.buildId}/Folder/Haru.model3.json`,
+        entry
+      })
+      expect(existsSync(join(ctx.dataDir, 'live2d-models', result.buildId, entry))).toBe(true)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('accepts a legacy v1 moc package', async () => {
+    const fixture = await importFixture()
+    const { ctx, seed, service } = fixture
+    try {
+      const v1 = await service.importZip(
+        seed.live2dProjectVersionId,
+        modelPackageBytes({ mocVersion: 1 }),
+        'model-import-moc-v1',
+        IDS
+      )
+      const build = ctx.services.live2dBuilds.get(v1.buildId)
+      expect(build.status).toBe('validation_pending')
+      expect(build.stageValidation['mocVersion']).toBe(1)
     } finally {
       await ctx.close()
     }

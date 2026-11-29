@@ -36,6 +36,7 @@ const SERVICE_KEYS = [
   'live2dRigAgent',
   'live2dRigPreview',
   'live2dSeeThrough',
+  'live2dWorkers',
   'projectTree',
   'projects',
   'promptSync',

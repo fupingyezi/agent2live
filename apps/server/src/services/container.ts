@@ -183,6 +183,8 @@ export interface Services {
   live2dLayerAgent: LayerAgentService
   live2dRigAgent: RigAgentService
   live2dRigPreview: RigPreviewAdapter
+  /** 绑定与预览共享的 PSD2Live 进程管理器；关闭时由宿主编排统一回收。 */
+  live2dWorkers: Psd2LiveWorkerManager
   live2dPreparation: Live2DPreparationService
   live2dPreparationPlanner: PreparationPlannerService
   live2dReadyArt: ReadyArtService
@@ -784,6 +786,7 @@ export function createServices(deps: ServiceDeps): Services {
     live2dLayerAgent,
     live2dRigAgent,
     live2dRigPreview,
+    live2dWorkers: psd2LiveWorkers,
     live2dLayerImports,
     live2dPreparation,
     live2dPreparationPlanner,

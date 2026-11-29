@@ -30,13 +30,7 @@ afterEach(() => {
 
 function probe(overrides: Partial<Live2DProbe> = {}): Live2DProbe {
   return {
-    parameterIds: [
-      'ParamAngleX',
-      'ParamEyeLOpen',
-      'ParamEyeROpen',
-      'ParamMouthOpenY',
-      'ParamBreath'
-    ],
+    parameterIds: ['ParamAngleX', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamMouthOpenY', 'ParamBreath'],
     partIds: ['part_head'],
     drawableCount: 12,
     canvasWidth: 1024,
@@ -170,6 +164,7 @@ describe('HandoffReadyPanel', () => {
         {
           modelLoaded: true,
           idlePassed: true,
+          parameterIds: probe().parameterIds,
           probes: {
             idle: { passed: true, required: true },
             blink: { passed: true, required: true },
@@ -188,9 +183,7 @@ describe('HandoffReadyPanel', () => {
 
   it('keeps handoff disabled when the returned build belongs to a different input', async () => {
     const user = userEvent.setup()
-    mutationApi.recordModelStageValidation.mockResolvedValue(
-      stagedBuild({ inputHash: OTHER_INPUT_HASH })
-    )
+    mutationApi.recordModelStageValidation.mockResolvedValue(stagedBuild({ inputHash: OTHER_INPUT_HASH }))
     renderPanel(panel(build(), record()))
 
     await user.click(screen.getByRole('button', { name: '提交体验验收' }))
@@ -257,6 +250,7 @@ describe('HandoffReadyPanel', () => {
         {
           modelLoaded: true,
           idlePassed: true,
+          parameterIds: limitedProbe.parameterIds,
           probes: {
             idle: { passed: true, required: true },
             blink: { passed: false, required: false },
@@ -279,9 +273,7 @@ describe('HandoffReadyPanel', () => {
     expect(screen.getByTestId('rig-probe-idle')).toBeInTheDocument()
 
     rerender(
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         {panel(build({ id: 'bld_2', rowVersion: 8 }), record())}
       </QueryClientProvider>
     )

@@ -83,6 +83,8 @@ export async function startSidecar(): Promise<LocalServiceInfo> {
   }
   if (app.isPackaged) {
     env.AGENT2LIVE_MIGRATIONS_DIR = join(process.resourcesPath, 'server', 'migrations')
+    // Sidecar 无法读取 Electron 的打包状态；显式标记让仅开发使用的能力在打包后关闭。
+    env.AGENT2LIVE_PACKAGED = '1'
   }
   const bundledSkillsDir = resolveBundledSkillsDir({
     packaged: app.isPackaged,

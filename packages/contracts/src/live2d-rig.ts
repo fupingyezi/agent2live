@@ -10,13 +10,15 @@ export const LIVE2D_RIG_MAX_PARTS = 256
 
 export const LIVE2D_RIG_MAX_DEFORMERS = 128
 
-const RIG_VALIDATION_MESSAGE_LIMIT = 512
+export const LIVE2D_RIG_MAX_VALIDATION_MESSAGES = 512
+
+export const LIVE2D_RIG_VALIDATION_MESSAGE_LENGTH = 200
 
 const rigEntityIdSchema = z.string().min(1).max(64)
 
 const rigHashSchema = z.string().regex(/^[0-9a-f]{64}$/)
 
-const rigValidationMessageSchema = z.string().min(1).max(200)
+const rigValidationMessageSchema = z.string().min(1).max(LIVE2D_RIG_VALIDATION_MESSAGE_LENGTH)
 
 /** 参数范围来自编辑器；min/max/default 三者关系由文档级校验判断，schema 只约束结构。 */
 export const live2dRigParameterSchema = z
@@ -44,8 +46,8 @@ export type Live2DRigPart = z.infer<typeof live2dRigPartSchema>
 export const live2dRigValidationSchema = z
   .object({
     passed: z.boolean(),
-    blockers: z.array(rigValidationMessageSchema).max(RIG_VALIDATION_MESSAGE_LIMIT),
-    warnings: z.array(rigValidationMessageSchema).max(RIG_VALIDATION_MESSAGE_LIMIT)
+    blockers: z.array(rigValidationMessageSchema).max(LIVE2D_RIG_MAX_VALIDATION_MESSAGES),
+    warnings: z.array(rigValidationMessageSchema).max(LIVE2D_RIG_MAX_VALIDATION_MESSAGES)
   })
   .strict()
 
@@ -133,29 +135,37 @@ export function validateRigDocument(
 ): Live2DRigDocumentValidation {
   const blockers: string[] = []
   const warnings: string[] = []
+  const pushBlocker = (message: string): void => {
+    if (blockers.length >= LIVE2D_RIG_MAX_VALIDATION_MESSAGES) return
+    blockers.push(message.slice(0, LIVE2D_RIG_VALIDATION_MESSAGE_LENGTH))
+  }
+  const pushWarning = (message: string): void => {
+    if (warnings.length >= LIVE2D_RIG_MAX_VALIDATION_MESSAGES) return
+    warnings.push(message.slice(0, LIVE2D_RIG_VALIDATION_MESSAGE_LENGTH))
+  }
   const parameterIds = new Set<string>()
   for (const parameter of state.parameters) {
     if (parameterIds.has(parameter.id)) {
-      blockers.push(`duplicate rig parameter id: ${parameter.id}`)
+      pushBlocker(`duplicate rig parameter id: ${parameter.id}`)
     }
     parameterIds.add(parameter.id)
     if (!hasValidRange(parameter)) {
-      blockers.push(`rig parameter range is invalid: ${parameter.id}`)
+      pushBlocker(`rig parameter range is invalid: ${parameter.id}`)
     }
   }
 
   const partsById = new Map<string, Live2DRigPart>()
   for (const part of state.parts) {
     if (partsById.has(part.id)) {
-      blockers.push(`duplicate rig part id: ${part.id}`)
+      pushBlocker(`duplicate rig part id: ${part.id}`)
     } else {
       partsById.set(part.id, part)
     }
-    if (part.layerIds.length === 0) warnings.push(`rig part has no layers: ${part.id}`)
+    if (part.layerIds.length === 0) pushWarning(`rig part has no layers: ${part.id}`)
     const referencedLayers = new Set<string>()
     for (const layerId of part.layerIds) {
       if (referencedLayers.has(layerId)) {
-        blockers.push(`duplicate layer reference in rig part: ${part.id}/${layerId}`)
+        pushBlocker(`duplicate layer reference in rig part: ${part.id}/${layerId}`)
       }
       referencedLayers.add(layerId)
     }
@@ -166,7 +176,7 @@ export function validateRigDocument(
     for (const part of state.parts) {
       for (const layerId of part.layerIds) {
         if (!knownLayers.has(layerId)) {
-          blockers.push(`rig part references unknown layer: ${part.id}/${layerId}`)
+          pushBlocker(`rig part references unknown layer: ${part.id}/${layerId}`)
         }
       }
     }
@@ -174,7 +184,7 @@ export function validateRigDocument(
 
   for (const part of state.parts) {
     if (part.parentId !== null && !partsById.has(part.parentId)) {
-      blockers.push(`rig part parent does not exist: ${part.id}/${part.parentId}`)
+      pushBlocker(`rig part parent does not exist: ${part.id}/${part.parentId}`)
     }
   }
 
@@ -183,7 +193,7 @@ export function validateRigDocument(
     let parentId = part.parentId
     while (parentId !== null) {
       if (chain.has(parentId)) {
-        blockers.push(`rig part parent cycle: ${part.id}`)
+        pushBlocker(`rig part parent cycle: ${part.id}`)
         break
       }
       chain.add(parentId)
@@ -194,10 +204,10 @@ export function validateRigDocument(
   }
 
   for (const [index, deformer] of state.deformers.entries()) {
-    if (!isPlainObject(deformer)) blockers.push(`rig deformer is not an object: ${index}`)
+    if (!isPlainObject(deformer)) pushBlocker(`rig deformer is not an object: ${index}`)
   }
   if (state.physics !== null && !isPlainObject(state.physics)) {
-    blockers.push('rig physics must be an object or null')
+    pushBlocker('rig physics must be an object or null')
   }
 
   return { passed: blockers.length === 0, blockers, warnings }

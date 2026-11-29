@@ -22,11 +22,6 @@ export interface BuildStatusProps {
   onStart(): void
 }
 
-function mocVersionOf(build: ModelBuildDto | null): number | null {
-  const value = build?.stageValidation['mocVersion']
-  return typeof value === 'number' ? value : null
-}
-
 /** 构建进度以持久任务和构建行为准；Binder 完成只到待验收，不在这里推导交付资格。 */
 export const BuildStatus: React.FC<BuildStatusProps> = ({
   builds,
@@ -40,7 +35,7 @@ export const BuildStatus: React.FC<BuildStatusProps> = ({
   const jobQuery = useJob(selectedBuild?.jobId ?? null)
   const job = jobQuery.data ?? null
   const running = progress.phase === 'queued' || progress.phase === 'running'
-  const mocVersion = mocVersionOf(selectedBuild)
+  const mocVersion = progress.evidence.mocVersion
   const imported = selectedBuild?.sourceKind === 'external_import'
 
   return (

@@ -438,7 +438,17 @@ describe('live2d M0 API integration', () => {
       rowVersion: 2,
       state: { needsRebind: true, sourceLayerContentHash: hashLive2DDocumentState(layerState) }
     })
-    const rigState = { parameters: [{ id: 'ParamAngleX' }] }
+    const rigState = {
+      schema: 'live2d-rig-document/1',
+      sourceLayerContentHash: hashLive2DDocumentState(layerState),
+      needsRebind: true,
+      binderStateAssetId: null,
+      parameters: [{ id: 'ParamAngleX', min: -30, max: 30, defaultValue: 0 }],
+      parts: [],
+      deformers: [],
+      physics: null,
+      validation: { passed: true, blockers: [], warnings: [] }
+    }
     const patchedRig = await patchDocumentOverHttp(
       ctx,
       invalidatedRig.id,

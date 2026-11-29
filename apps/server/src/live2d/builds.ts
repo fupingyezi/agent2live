@@ -17,9 +17,12 @@ import type { BinderEvidence, BinderResult } from './rig/binder'
 import { buildZipArchive } from './rig/model-archive'
 import type { ModelBundleStore } from './rig/model-bundle-store'
 import {
+  LIVE2D_STANDARD_PARAMETERS,
   MODEL_CUBISM_CORE_VERSION,
   MODEL_RUNTIME_VERSION,
+  missingParameterIds,
   modelBundleError,
+  requiredParameterIds,
   validateModelBundle,
   type ModelValidation
 } from './rig/validation'
@@ -118,7 +121,12 @@ export interface RecordStageValidationInput {
   modelLoaded: boolean
   idlePassed: boolean
   probes: Record<string, unknown>
+  /** 运行时读到的参数集合；省略时交付门禁会因缺少必需参数而拒绝。 */
+  parameterIds?: string[]
 }
+
+/** 验收证据在阶段证据之上保留静态摘要，构建警告与入口信息不会因页面验收而丢失。 */
+const STATIC_VALIDATION_KEY = 'staticValidation'
 
 const BUILD_COLUMNS = `id, live2d_project_version_id, source_kind, binding_ready_psd_asset_id,
   preparation_document_hash, layer_state_json, rig_state_json, canvas_transform_json,
@@ -167,6 +175,37 @@ function probePassed(value: unknown): boolean {
   return isPlainObject(value) && value['passed'] === true
 }
 
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((entry): entry is string => typeof entry === 'string')
+}
+
+/**
+ * 参数证据优先取阶段输入的显式列表；探针对象里的同名数组作为兼容路径，
+ * 让旧客户端或只上报探针的对象仍能通过同一门禁。
+ */
+function stageParameterIds(evidence: Record<string, unknown>, probes: Record<string, unknown>): string[] {
+  const direct = stringList(evidence['parameterIds'])
+  if (direct.length > 0) return direct
+  for (const name of ['parameterIds', 'parameters']) {
+    const probe = probes[name]
+    if (Array.isArray(probe)) {
+      const ids = stringList(probe)
+      if (ids.length > 0) return ids
+      continue
+    }
+    if (isPlainObject(probe)) {
+      const ids = stringList(probe['parameterIds'])
+      if (ids.length > 0) return ids
+    }
+  }
+  return []
+}
+
+function staticDeclaredParameters(value: unknown): string[] {
+  return isPlainObject(value) ? stringList(value['parameters']) : []
+}
+
 function requiredProbeNames(capabilities: unknown, probes: Record<string, unknown>): string[] {
   const required = new Set<string>(STAGE_REQUIRED_PROBES)
   if (isPlainObject(capabilities)) {
@@ -187,6 +226,8 @@ export function buildValidationSummary(validation: ModelValidation): Record<stri
     entry: validation.entry,
     mocVersion: validation.mocVersion,
     capabilities: validation.capabilities,
+    parameters: validation.parameters,
+    requiredParameters: validation.requiredParameters,
     warnings: validation.warnings
   }
 }
@@ -585,7 +626,8 @@ export class Live2DBuildService {
   recordStageValidation(
     buildId: string,
     input: RecordStageValidationInput,
-    expectedBuildRowVersion: number
+    expectedBuildRowVersion: number,
+    ids: RequestIds
   ): ModelBuildDto {
     return withEvents(this.deps.db, this.deps.events, (events) => {
       const row = this.requireBuildRow(buildId)
@@ -602,11 +644,20 @@ export class Live2DBuildService {
       }
       const version = this.requireVersionSource(row.live2d_project_version_id)
       const now = this.deps.clock.now()
+      const existing = parseJsonObject(row.stage_validation_json, 'build validation is not an object')
+      const staticValidation =
+        existing['schemaVersion'] === BUILD_VALIDATION_SCHEMA
+          ? existing
+          : isPlainObject(existing[STATIC_VALIDATION_KEY])
+            ? existing[STATIC_VALIDATION_KEY]
+            : null
       const evidence = {
         schemaVersion: STAGE_VALIDATION_SCHEMA,
         modelLoaded: input.modelLoaded,
         idlePassed: input.idlePassed,
         probes: input.probes,
+        parameterIds: input.parameterIds ?? [],
+        ...(staticValidation === null ? {} : { [STATIC_VALIDATION_KEY]: staticValidation }),
         recordedAt: now
       }
       const changed = this.deps.db
@@ -625,13 +676,14 @@ export class Live2DBuildService {
         targetType: 'model_build',
         targetId: buildId,
         outcome: 'success',
-        requestId: row.job_id,
-        traceId: row.job_id,
+        requestId: ids.requestId,
+        traceId: ids.traceId,
         metadata: {
           live2dProjectVersionId: row.live2d_project_version_id,
           modelLoaded: input.modelLoaded,
           idlePassed: input.idlePassed,
-          probeCount: Object.keys(input.probes).length
+          probeCount: Object.keys(input.probes).length,
+          parameterCount: evidence.parameterIds.length
         }
       })
       events.append({
@@ -646,8 +698,8 @@ export class Live2DBuildService {
           modelLoaded: input.modelLoaded,
           idlePassed: input.idlePassed
         },
-        requestId: row.job_id,
-        traceId: row.job_id
+        requestId: ids.requestId,
+        traceId: ids.traceId
       })
       return this.get(buildId)
     })
@@ -667,14 +719,20 @@ export class Live2DBuildService {
     if (version.stage === 'handed_off') {
       throw new AppError('REQUEST_INVALID', { reason: 'version has already been handed off' })
     }
-    if (version.stage !== 'psd' && version.stage !== 'rig' && version.stage !== 'handoff_ready') {
-      throw new AppError('REQUEST_INVALID', {
-        reason: `version stage does not allow handoff: ${version.stage}`
-      })
-    }
     const row = this.requireBuildRow(buildId)
     if (row.live2d_project_version_id !== projectVersionId) {
       throw new AppError('RESOURCE_NOT_FOUND', { resource: 'modelBuild' })
+    }
+    // 外部导入不经过 PSD/绑定文档，可以从任意未交付阶段直接进入交付就绪。
+    if (
+      row.source_kind !== 'external_import' &&
+      version.stage !== 'psd' &&
+      version.stage !== 'rig' &&
+      version.stage !== 'handoff_ready'
+    ) {
+      throw new AppError('REQUEST_INVALID', {
+        reason: `version stage does not allow handoff: ${version.stage}`
+      })
     }
     if (row.row_version !== expectedBuildRowVersion) {
       throw new AppError('ROW_VERSION_CONFLICT', {
@@ -708,6 +766,29 @@ export class Live2DBuildService {
         throw new AppError('REQUEST_INVALID', { reason: `required probe did not pass: ${probe}` })
       }
     }
+    const staticValidation = isPlainObject(evidence[STATIC_VALIDATION_KEY])
+      ? evidence[STATIC_VALIDATION_KEY]
+      : null
+    const requiredParameters = new Set<string>(LIVE2D_STANDARD_PARAMETERS)
+    if (row.source_kind === 'binder') {
+      for (const parameter of requiredParameterIds(
+        parseJsonObject(row.rig_state_json, 'build rig state is not an object')
+      )) {
+        requiredParameters.add(parameter)
+      }
+    }
+    for (const parameter of staticDeclaredParameters(staticValidation)) {
+      requiredParameters.add(parameter)
+    }
+    const missing = missingParameterIds([...requiredParameters], stageParameterIds(evidence, probes))
+    if (missing.length > 0) {
+      throw new AppError('REQUEST_INVALID', {
+        reason: `stage validation is missing required parameters: ${missing.slice(0, 5).join(', ')}`.slice(
+          0,
+          200
+        )
+      })
+    }
     if (this.computeCurrentInputHash(projectVersionId, row) !== row.input_hash) {
       throw new AppError('REQUEST_INVALID', { reason: 'build inputs changed since snapshot' })
     }
@@ -725,13 +806,16 @@ export class Live2DBuildService {
         throw new AppError('ROW_VERSION_CONFLICT', { expected: expectedBuildRowVersion })
       }
       if (version.stage !== 'handoff_ready') {
-        this.deps.db
+        const versionChanged = this.deps.db
           .prepare(
             `update live2d_project_versions
              set stage = 'handoff_ready', updated_at = ?, row_version = row_version + 1
              where id = ? and row_version = ?`
           )
           .run(now, projectVersionId, version.row_version)
+        if (versionChanged.changes !== 1) {
+          throw new AppError('ROW_VERSION_CONFLICT', { expected: version.row_version })
+        }
       }
       this.deps.audit.append({
         actor: { kind: 'local-user' },
