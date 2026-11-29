@@ -1,6 +1,5 @@
 import type Database from 'better-sqlite3'
 import {
-  SUITABILITY_CHECK_IDS,
   hashCanonical,
   isId,
   isTerminalRunStatus,
@@ -85,9 +84,16 @@ interface DecisionRow {
 
 interface AgentRunSnapshotRow {
   definition_id: string
-  context_json: string
   provider_connection_id: string | null
   provider_model_id: string | null
+}
+
+interface AgentRunKeyRow extends AgentRunSnapshotRow {
+  id: string
+  definition_version: string
+  scope_kind: string
+  scope_id: string
+  input_hash: string
 }
 
 interface AuditEventFields {
@@ -188,30 +194,33 @@ function targetOfContext(context: unknown): TargetRequirements | null {
 }
 
 /**
- * 决策按决策类型归组：每种类型只暴露一个条目，检查顺序跟随报告固定顺序，
+ * 决策按决策类型归组：每种类型只暴露一个条目，检查保持首次写入顺序，
  * 条目 id 与理由取自该类型最早写入的记录。
  */
 function groupDecisions(rows: readonly DecisionRow[]): Live2DAuditDto['decisions'] {
   const groups = new Map<
     Live2DAuditDecision,
-    { id: string; checkIds: Set<SuitabilityCheckId>; reason: string }
+    { id: string; checkIds: SuitabilityCheckId[]; seen: Set<SuitabilityCheckId>; reason: string }
   >()
   for (const row of rows) {
-    const group = groups.get(row.decision) ?? { id: row.id, checkIds: new Set(), reason: row.reason }
-    group.checkIds.add(row.check_id)
+    const group = groups.get(row.decision) ?? {
+      id: row.id,
+      checkIds: [],
+      seen: new Set(),
+      reason: row.reason
+    }
+    if (!group.seen.has(row.check_id)) {
+      group.seen.add(row.check_id)
+      group.checkIds.push(row.check_id)
+    }
     groups.set(row.decision, group)
   }
   return [...groups.entries()].map(([decision, group]) => ({
     id: group.id,
     decision,
-    checkIds: [...group.checkIds].sort((left, right) => checkOrder(left) - checkOrder(right)),
+    checkIds: group.checkIds,
     reason: group.reason
   }))
-}
-
-function checkOrder(id: SuitabilityCheckId): number {
-  const index = SUITABILITY_CHECK_IDS.indexOf(id)
-  return index === -1 ? SUITABILITY_CHECK_IDS.length : index
 }
 
 function statusCounts(report: SuitabilityReport): {
@@ -245,9 +254,6 @@ export class Live2DPreparationService {
     const asset = this.requireSubjectAsset(input.subjectAssetId)
     this.requireAllowedSubject(document, input.subjectAssetId)
     const vision = this.requireVisionSelection(projectVersionId, input)
-    // 已经由其它请求写入主体与目标的审计只读这份状态，避免重复或覆盖用户编辑。
-    if (options.persistInput !== false) this.persistAuditInput(document, input, ids)
-
     const inputHash = hashCanonical({
       subjectAssetId: input.subjectAssetId,
       subjectSha256: asset.sha256,
@@ -261,23 +267,47 @@ export class Live2DPreparationService {
       subjectAssetId: input.subjectAssetId,
       target: input.target
     }
-    let run: AgentRunRecord
-    try {
-      run = await this.deps.agent.createRun({
-        definitionId:
-          vision === null ? LIVE2D_PREPARATION_AUDIT_SCRIPT_ID : LIVE2D_PREPARATION_AUDIT_MODEL_ID,
+    const definitionId =
+      vision === null ? LIVE2D_PREPARATION_AUDIT_SCRIPT_ID : LIVE2D_PREPARATION_AUDIT_MODEL_ID
+    const scope = { kind: 'live2dDocument', id: document.id }
+    const runKey = `live2d.audit:${hashCanonical({ projectVersionId, idempotencyKey }).slice(0, 64)}`
+    let runId: string
+    let runDefinitionId: string
+    const existingRun = this.findRunByIdempotencyKey(runKey)
+    if (existingRun !== null) {
+      // 重放先按运行职责核对请求：一致的键直接复用，不一致的键在文档写入前就拒绝。
+      this.requireSameRunRequest(existingRun, {
+        definitionId,
         definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
-        scope: { kind: 'live2dDocument', id: document.id },
+        scope,
         context,
-        provider: vision,
-        idempotencyKey: `live2d.audit:${hashCanonical({ projectVersionId, idempotencyKey }).slice(0, 64)}`
+        provider: vision
       })
-    } catch (error) {
-      mapCreateRunError(error)
+      const existingAudit = this.findAuditByAgentRunId(existingRun.id)
+      if (existingAudit !== null) return { auditId: existingAudit.id, agentRunId: existingRun.id }
+      runId = existingRun.id
+      runDefinitionId = existingRun.definition_id
+    } else {
+      // 已经由其它请求写入主体与目标的审计只读这份状态，避免重复或覆盖用户编辑。
+      if (options.persistInput !== false) this.persistAuditInput(document, input, ids)
+      let run: AgentRunRecord
+      try {
+        run = await this.deps.agent.createRun({
+          definitionId,
+          definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
+          scope,
+          context,
+          provider: vision,
+          idempotencyKey: runKey
+        })
+      } catch (error) {
+        mapCreateRunError(error)
+      }
+      const existing = this.findAuditByAgentRunId(run.id)
+      if (existing) return { auditId: existing.id, agentRunId: run.id }
+      runId = run.id
+      runDefinitionId = run.definitionId
     }
-
-    const existing = this.findAuditByAgentRunId(run.id)
-    if (existing) return { auditId: existing.id, agentRunId: existing.agent_run_id }
 
     const auditId = newId('live2dAudit')
     const now = this.deps.clock.now()
@@ -290,7 +320,7 @@ export class Live2DPreparationService {
               overall, report_json, created_at, finished_at)
              values (?, ?, ?, ?, ?, 'queued', 'incomplete', null, ?, null)`
           )
-          .run(auditId, projectVersionId, run.id, input.subjectAssetId, inputHash, now)
+          .run(auditId, projectVersionId, runId, input.subjectAssetId, inputHash, now)
         this.deps.audit.append({
           actor: { kind: 'local-user' },
           action: 'live2d_audit.started',
@@ -301,11 +331,11 @@ export class Live2DPreparationService {
           traceId: ids.traceId,
           metadata: {
             live2dProjectVersionId: projectVersionId,
-            agentRunId: run.id,
+            agentRunId: runId,
             subjectAssetId: input.subjectAssetId,
             inputHash,
             vision: vision !== null,
-            definitionId: run.definitionId
+            definitionId: runDefinitionId
           }
         })
         events.append({
@@ -314,7 +344,7 @@ export class Live2DPreparationService {
           scopeId: version.live2dProjectId,
           payload: {
             auditId,
-            agentRunId: run.id,
+            agentRunId: runId,
             versionId: projectVersionId,
             live2dProjectId: version.live2dProjectId,
             subjectAssetId: input.subjectAssetId,
@@ -327,7 +357,7 @@ export class Live2DPreparationService {
       })
     } catch (error) {
       if (!isAgentRunUniqueViolation(error)) throw error
-      const concurrent = this.findAuditByAgentRunId(run.id)
+      const concurrent = this.findAuditByAgentRunId(runId)
       if (!concurrent) throw error
       return { auditId: concurrent.id, agentRunId: concurrent.agent_run_id }
     }
@@ -335,7 +365,7 @@ export class Live2DPreparationService {
     void this.finalize(auditId).catch((error: unknown) => {
       console.error('live2d audit finalize failed', { auditId, code: failureCode(error) })
     })
-    return { auditId, agentRunId: run.id }
+    return { auditId, agentRunId: runId }
   }
 
   getAudit(projectVersionId: string, auditId: string): Live2DAuditDto {
@@ -394,12 +424,25 @@ export class Live2DPreparationService {
     if (open.length !== input.checkIds.length) {
       const closed = input.checkIds.filter((checkId) => !open.includes(checkId))
       throw new AppError('REQUEST_INVALID', {
-        reason: `checks are not open for decisions: ${closed.join(', ')}`
+        reason: `checks are not open for decisions: ${closed.join(', ')}`.slice(0, 200)
+      })
+    }
+    // 警告只能被确认，阻塞与待补充只能被接受风险；类型不匹配会掩盖用户真实意图。
+    const mismatched = input.checkIds.filter((checkId) => {
+      const status = byId.get(checkId)?.status
+      return (status === 'warning') !== (input.decision === 'acknowledge_warnings')
+    })
+    if (mismatched.length > 0) {
+      throw new AppError('REQUEST_INVALID', {
+        reason: `decision ${input.decision} does not match check status: ${mismatched.join(', ')}`.slice(
+          0,
+          200
+        )
       })
     }
     const reason = input.reason.trim()
-    if (reason.length === 0) {
-      throw new AppError('REQUEST_INVALID', { reason: 'decision reason must not be blank' })
+    if (reason.length === 0 || reason.length > 1000) {
+      throw new AppError('REQUEST_INVALID', { reason: 'decision reason must be 1..1000 characters' })
     }
     const now = this.deps.clock.now()
     withEvents(this.deps.db, this.deps.events, (events) => {
@@ -461,19 +504,23 @@ export class Live2DPreparationService {
         actual: document.rowVersion
       })
     }
-    const updated = this.deps.documents.applyEdit(
-      document.id,
-      {
-        state: { ...document.state, ready: true, auditId: row.id },
-        source: 'manual',
-        editRunId: null
-      },
-      expectedDocumentRowVersion,
-      ids
-    )
-    if (version.stage === 'preparation') {
-      this.deps.projects.setStage(projectVersionId, 'layers', version.rowVersion, ids)
-    }
+    // 文档就绪与阶段推进必须同成同败：任何一步失败都回滚，避免文档已 ready 而阶段停在 preparation。
+    const updated = this.deps.db.transaction(() => {
+      const edited = this.deps.documents.applyEdit(
+        document.id,
+        {
+          state: { ...document.state, ready: true, auditId: row.id },
+          source: 'manual',
+          editRunId: null
+        },
+        expectedDocumentRowVersion,
+        ids
+      )
+      if (version.stage === 'preparation') {
+        this.deps.projects.setStage(projectVersionId, 'layers', version.rowVersion, ids)
+      }
+      return edited
+    })()
     this.recordReadyEvent(row, report, document, updated, decidedChecks, version.live2dProjectId, ids)
     return updated
   }
@@ -492,7 +539,7 @@ export class Live2DPreparationService {
       try {
         const run = await this.deps.agent.getRun(row.agent_run_id)
         if (run === null) {
-          this.failAudit(row, this.internalIds())
+          this.failAudit(row, this.internalIds(), 'AGENT_RUN_NOT_FOUND')
           continue
         }
         if (isTerminalRunStatus(run.status)) {
@@ -519,7 +566,7 @@ export class Live2DPreparationService {
     const ids = this.internalIds()
     let run = await this.deps.agent.getRun(row.agent_run_id)
     if (run === null) {
-      this.failAudit(row, ids)
+      this.failAudit(row, ids, 'AGENT_RUN_NOT_FOUND')
       return
     }
     const deadline =
@@ -533,13 +580,13 @@ export class Live2DPreparationService {
         markedRunning = true
       }
       if (Date.now() >= deadline) {
-        this.failAudit(row, ids)
+        this.failAudit(row, ids, 'AUDIT_DEADLINE_EXCEEDED')
         return
       }
       await delay(FINALIZE_POLL_INTERVAL_MS)
       const next = await this.deps.agent.getRun(row.agent_run_id)
       if (next === null) {
-        this.failAudit(row, ids)
+        this.failAudit(row, ids, 'AGENT_RUN_NOT_FOUND')
         return
       }
       run = next
@@ -550,14 +597,14 @@ export class Live2DPreparationService {
   /** 终态运行先装配报告再一次性写入；报告或证据不完整时只把审计收敛为失败。 */
   private async settle(row: AuditRow, run: AgentRunRecord, ids: RequestIds): Promise<void> {
     if (run.status !== 'completed') {
-      this.failAudit(row, ids)
+      this.failAudit(row, ids, (run.errorCode ?? run.status).slice(0, 200))
       return
     }
     try {
       const report = await this.buildReport(row, run)
       this.storeReport(row, report, ids)
-    } catch {
-      this.failAudit(row, ids)
+    } catch (error) {
+      this.failAudit(row, ids, failureCode(error))
     }
   }
 
@@ -603,11 +650,18 @@ export class Live2DPreparationService {
       report_json: JSON.stringify(report),
       finished_at: now
     }
-    this.recordAuditEvent(settled, report, ids, 'live2d.audit.ready', 'live2d_audit.ready')
-    this.updatePreparationPointer(settled, ids)
+    const ready = status === 'preview_ready'
+    this.recordAuditEvent(
+      settled,
+      report,
+      ids,
+      ready ? 'live2d.audit.ready' : 'live2d.audit.stale',
+      ready ? 'live2d_audit.ready' : 'live2d_audit.stale'
+    )
+    this.updatePreparationPointer(settled, ids, report)
   }
 
-  private failAudit(row: AuditRow, ids: RequestIds): void {
+  private failAudit(row: AuditRow, ids: RequestIds, reason: string): void {
     const now = this.deps.clock.now()
     const changed = this.deps.db
       .prepare(
@@ -617,6 +671,13 @@ export class Live2DPreparationService {
       )
       .run(now, row.id)
     if (changed.changes !== 1) return
+    const failed: AuditRow = {
+      ...row,
+      status: 'failed',
+      overall: 'incomplete',
+      report_json: null,
+      finished_at: now
+    }
     this.recordLifecycleEvent(
       {
         versionId: row.live2d_project_version_id,
@@ -628,8 +689,10 @@ export class Live2DPreparationService {
       },
       'live2d.audit.failed',
       'live2d_audit.failed',
-      ids
+      ids,
+      reason.slice(0, 200)
     )
+    this.updatePreparationPointer(failed, ids, null)
   }
 
   private markRunning(auditId: string): void {
@@ -656,8 +719,18 @@ export class Live2DPreparationService {
       },
       'live2d.audit.stale',
       'live2d_audit.stale',
-      ids
+      ids,
+      'INPUT_CHANGED'
     )
+    let report: SuitabilityReport | null = null
+    if (row.report_json !== null) {
+      try {
+        report = parseReportJson(row.report_json)
+      } catch {
+        report = null
+      }
+    }
+    this.updatePreparationPointer({ ...row, status: 'stale' }, ids, report)
   }
 
   /**
@@ -865,7 +938,8 @@ export class Live2DPreparationService {
     },
     eventType: string,
     action: string,
-    ids: RequestIds
+    ids: RequestIds,
+    reason: string | null = null
   ): void {
     const live2dProjectId = this.live2dProjectIdOf(input.versionId)
     this.deps.audit.append({
@@ -880,7 +954,8 @@ export class Live2DPreparationService {
         live2dProjectVersionId: input.versionId,
         agentRunId: input.agentRunId,
         inputHash: input.inputHash,
-        status: input.status
+        status: input.status,
+        reason
       }
     })
     this.deps.events.append({
@@ -894,7 +969,8 @@ export class Live2DPreparationService {
         live2dProjectId,
         subjectAssetId: input.subjectAssetId,
         inputHash: input.inputHash,
-        status: input.status
+        status: input.status,
+        reason
       },
       requestId: ids.requestId,
       traceId: ids.traceId
@@ -905,7 +981,7 @@ export class Live2DPreparationService {
    * 当前审计指针是派生元数据：它更新状态却不产生编辑操作，历史与撤销仍只覆盖用户编辑。
    * 文档行版本被并发编辑推进时最多重试一次，仍冲突就放弃；审计行本身仍是权威状态。
    */
-  private updatePreparationPointer(row: AuditRow, ids: RequestIds): void {
+  private updatePreparationPointer(row: AuditRow, ids: RequestIds, report: SuitabilityReport | null): void {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       let document: Live2DDocumentDto
       try {
@@ -913,9 +989,15 @@ export class Live2DPreparationService {
       } catch {
         return
       }
+      // 投影读取 auditId 与 summary；失败或过期审计没有报告时摘要保持空串而不是缺项。
       const state = {
         ...document.state,
-        audit: { id: row.id, status: row.status, overall: row.overall }
+        audit: {
+          auditId: row.id,
+          status: row.status,
+          overall: row.overall,
+          summary: report?.summary ?? ''
+        }
       }
       const contentHash = hashLive2DDocumentState(state)
       const now = this.deps.clock.now()
@@ -1090,14 +1172,57 @@ export class Live2DPreparationService {
     return row.live2d_project_id
   }
 
+  /** markReady 是同步接口，无法等待 Harness；运行身份与 provider 创建后冻结，直接读一行完成同构校验。 */
   private agentRunSnapshot(agentRunId: string): AgentRunSnapshotRow | null {
     const row = this.deps.db
       .prepare(
-        `select definition_id, context_json, provider_connection_id, provider_model_id
+        `select definition_id, provider_connection_id, provider_model_id
          from agent_runs where id = ?`
       )
       .get(agentRunId) as AgentRunSnapshotRow | undefined
     return row ?? null
+  }
+
+  private findRunByIdempotencyKey(idempotencyKey: string): AgentRunKeyRow | null {
+    const row = this.deps.db
+      .prepare(
+        `select id, definition_id, definition_version, scope_kind, scope_id, input_hash,
+                provider_connection_id, provider_model_id
+         from agent_runs where idempotency_key = ?`
+      )
+      .get(idempotencyKey) as AgentRunKeyRow | undefined
+    return row ?? null
+  }
+
+  private requireSameRunRequest(
+    run: AgentRunKeyRow,
+    request: {
+      definitionId: string
+      definitionVersion: string
+      scope: { kind: string; id: string }
+      context: Record<string, unknown>
+      provider: { connectionId: string; modelId: string } | null
+    }
+  ): void {
+    const inputHash = hashCanonical({
+      definitionId: request.definitionId,
+      definitionVersion: request.definitionVersion,
+      scope: request.scope,
+      context: request.context
+    })
+    const sameProvider =
+      run.provider_connection_id === null || request.provider === null
+        ? run.provider_connection_id === null && request.provider === null
+        : run.provider_connection_id === request.provider.connectionId &&
+          run.provider_model_id === request.provider.modelId
+    const matches =
+      run.definition_id === request.definitionId &&
+      run.definition_version === request.definitionVersion &&
+      run.scope_kind === request.scope.kind &&
+      run.scope_id === request.scope.id &&
+      run.input_hash === inputHash &&
+      sameProvider
+    if (!matches) throw new AppError('IDEMPOTENCY_KEY_REUSED', { scope: 'live2dAudit' })
   }
 
   private findAuditRow(auditId: string): AuditRow | null {

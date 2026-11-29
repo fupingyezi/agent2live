@@ -5,7 +5,10 @@ import {
   type SuitabilityCheckId,
   type TargetRequirements
 } from '@agent2live/contracts'
-import type { AppError } from '../src/errors'
+import { AppError } from '../src/errors'
+import { Live2DPreparationService } from '../src/live2d/preparation/audit-service'
+import { runScriptAudit } from '../src/live2d/preparation/audit-script'
+import type { Live2DProjectService } from '../src/live2d/projects'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { transparentSingle, twoSubjects } from './helpers/live2d-preparation-fixtures'
@@ -212,6 +215,49 @@ describe('live2d preparation completion', () => {
       expect(
         ctx.services.live2dPreparation.getAudit(seed.live2dProjectVersionId, started.auditId).status
       ).toBe('preview_ready')
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('rolls back the document edit when the stage move fails', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const subjectAssetId = seed.primaryArtworkAssetId
+      const started = await startAudit(ctx, seed, subjectAssetId, 'prep-atomic-1')
+      const audit = await waitForReady(ctx, seed.live2dProjectVersionId, started.auditId)
+      decideAll(ctx, seed, started.auditId, 'accept_risk', checksWithStatus(audit, ['blocker']))
+      decideAll(ctx, seed, started.auditId, 'acknowledge_warnings', checksWithStatus(audit, ['warning']))
+      decideAll(ctx, seed, started.auditId, 'accept_risk', checksWithStatus(audit, ['needs_user']))
+
+      const document = preparationDocument(ctx, seed)
+      const operationsBefore = ctx.services.live2dDocuments.listOperations(document.id).length
+      const failingProjects = Object.create(ctx.services.live2dProjects) as Live2DProjectService
+      failingProjects.setStage = () => {
+        throw new AppError('ROW_VERSION_CONFLICT', { expected: 1, actual: 2 })
+      }
+      const failing = new Live2DPreparationService({
+        db: ctx.db,
+        clock: ctx.clock,
+        audit: ctx.services.audit,
+        events: ctx.eventStore,
+        documents: ctx.services.live2dDocuments,
+        projects: failingProjects,
+        assets: ctx.services.assets,
+        connections: ctx.services.providerConnections,
+        agent: ctx.services.agent.harness,
+        runScriptAudit
+      })
+      const failure = thrownError(() =>
+        failing.markReady(seed.live2dProjectVersionId, document.rowVersion, started.auditId, IDS)
+      )
+      expect(failure.code).toBe('ROW_VERSION_CONFLICT')
+
+      const after = preparationDocument(ctx, seed)
+      expect(after.rowVersion).toBe(document.rowVersion)
+      expect(after.state.ready).toBeUndefined()
+      expect(ctx.services.live2dDocuments.listOperations(after.id)).toHaveLength(operationsBefore)
+      expect(ctx.services.live2dProjects.getVersion(seed.live2dProjectVersionId).stage).toBe('preparation')
     } finally {
       await ctx.close()
     }

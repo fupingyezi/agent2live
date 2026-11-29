@@ -8,12 +8,14 @@ import {
   type StartLive2DAuditInput,
   type TargetRequirements
 } from '@agent2live/contracts'
+import type { AgentHarness } from '@agent2live/agent-runtime'
 import type { AppError } from '../src/errors'
 import {
   LIVE2D_PREPARATION_AUDIT_MODEL_ID,
   LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
   LIVE2D_PREPARATION_DEFINITION_VERSION
 } from '../src/agent/definitions/live2d-preparation'
+import { Live2DPreparationService } from '../src/live2d/preparation/audit-service'
 import {
   runScriptAudit,
   toScriptAuditToolResult,
@@ -155,21 +157,26 @@ async function runScriptFixtureAudit(
   return runScriptAudit({ assetBytes: bytes, target })
 }
 
-interface CompletedRunInput {
+type InsertedRunStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'unknown_outcome'
+
+interface RunInput {
   documentId: string
   baseHash: string
   definitionId: string
   definitionVersion: string
   subjectAssetId: string
   target: TargetRequirements
-  output: unknown
+  status?: InsertedRunStatus
+  output?: unknown
+  errorCode?: string | null
   provider?: { connectionId: string; modelId: string } | null
 }
 
-function insertCompletedRun(ctx: TestApp, input: CompletedRunInput): string {
+function insertRun(ctx: TestApp, input: RunInput): string {
   const runId = newId('agentRun')
   const sessionId = newId('agentSession')
   const now = ctx.clock.now()
+  const status = input.status ?? 'completed'
   ctx.db.prepare('insert into agent_sessions (id, created_at) values (?, ?)').run(sessionId, now)
   const context: Record<string, unknown> = {
     documentId: input.documentId,
@@ -183,7 +190,7 @@ function insertCompletedRun(ctx: TestApp, input: CompletedRunInput): string {
        (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
         status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
         output_json, error_code, created_at, finished_at)
-       values (?, ?, null, ?, ?, 'live2dDocument', ?, 'completed', ?, ?, ?, ?, ?, ?, null, ?, ?)`
+       values (?, ?, null, ?, ?, 'live2dDocument', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       runId,
@@ -191,7 +198,8 @@ function insertCompletedRun(ctx: TestApp, input: CompletedRunInput): string {
       input.definitionId,
       input.definitionVersion,
       input.documentId,
-      hashCanonical({ completedRun: runId }),
+      status,
+      hashCanonical({ insertedRun: runId }),
       JSON.stringify({
         input: context,
         baseHashes: { live2dDocument: input.baseHash },
@@ -200,9 +208,10 @@ function insertCompletedRun(ctx: TestApp, input: CompletedRunInput): string {
       input.provider?.connectionId ?? null,
       input.provider?.modelId ?? null,
       `idem-${runId}`,
-      JSON.stringify(input.output),
+      input.output === undefined ? null : JSON.stringify(input.output),
+      input.errorCode ?? null,
       now,
-      now
+      status === 'running' ? null : now
     )
   return runId
 }
@@ -226,6 +235,24 @@ function insertQueuedAudit(
     )
     .run(auditId, input.versionId, input.agentRunId, input.subjectAssetId, input.inputHash, ctx.clock.now())
   return auditId
+}
+
+function serviceWith(
+  ctx: TestApp,
+  agent: Pick<AgentHarness, 'createRun' | 'getRun'>
+): Live2DPreparationService {
+  return new Live2DPreparationService({
+    db: ctx.db,
+    clock: ctx.clock,
+    audit: ctx.services.audit,
+    events: ctx.eventStore,
+    documents: ctx.services.live2dDocuments,
+    projects: ctx.services.live2dProjects,
+    assets: ctx.services.assets,
+    connections: ctx.services.providerConnections,
+    agent,
+    runScriptAudit
+  })
 }
 
 function visionObservation() {
@@ -294,9 +321,10 @@ describe('live2d preparation audit runs', () => {
 
       const after = preparationDocument(ctx, seed)
       expect(after.state.audit).toEqual({
-        id: started.auditId,
+        auditId: started.auditId,
         status: 'preview_ready',
-        overall: 'incomplete'
+        overall: 'incomplete',
+        summary: ready.report?.summary
       })
       expect(after.rowVersion).toBeGreaterThan(persisted.rowVersion)
       // 两笔手工编辑分别写入主体和目标；审计指针只推进行版本，从不追加操作。
@@ -409,6 +437,18 @@ describe('live2d preparation audit runs', () => {
       )
       expect(passed.code).toBe('REQUEST_INVALID')
 
+      const wrongType = thrownError(() =>
+        ctx.services.live2dPreparation.decide(
+          seed.live2dProjectVersionId,
+          started.auditId,
+          { decision: 'acknowledge_warnings', checkIds: ['pose.occlusion'], reason: '类型不匹配' },
+          IDS
+        )
+      )
+      expect(wrongType.code).toBe('REQUEST_INVALID')
+      expect(String(wrongType.details.reason)).toContain('acknowledge_warnings')
+      expect(String(wrongType.details.reason).length).toBeLessThanOrEqual(200)
+
       const risk = {
         decision: 'accept_risk' as const,
         checkIds: ['identity.anchors', 'pose.occlusion'] as const,
@@ -423,7 +463,7 @@ describe('live2d preparation audit runs', () => {
       expect(first.decisions).toHaveLength(1)
       expect(first.decisions[0]).toMatchObject({
         decision: 'accept_risk',
-        checkIds: ['pose.occlusion', 'identity.anchors'],
+        checkIds: ['identity.anchors', 'pose.occlusion'],
         reason: '接受语义检查的未知风险'
       })
 
@@ -524,7 +564,7 @@ describe('live2d preparation audit runs', () => {
         target: TARGET,
         vision: null
       })
-      const runId = insertCompletedRun(ctx, {
+      const runId = insertRun(ctx, {
         documentId: document.id,
         baseHash: document.contentHash,
         definitionId: 'live2d.preparation.audit.script',
@@ -553,9 +593,10 @@ describe('live2d preparation audit runs', () => {
       expect(audit.report?.checks).toHaveLength(12)
       expect(audit.overall).toBe(audit.report?.overall)
       expect(preparationDocument(ctx, seed).state.audit).toEqual({
-        id: auditId,
+        auditId,
         status: 'preview_ready',
-        overall: audit.overall
+        overall: audit.overall,
+        summary: audit.report?.summary
       })
     } finally {
       await ctx.close()
@@ -577,7 +618,7 @@ describe('live2d preparation audit runs', () => {
         vision: provider
       })
       const payload = visionObservation()
-      const runId = insertCompletedRun(ctx, {
+      const runId = insertRun(ctx, {
         documentId: document.id,
         baseHash: document.contentHash,
         definitionId: LIVE2D_PREPARATION_AUDIT_MODEL_ID,
@@ -609,6 +650,336 @@ describe('live2d preparation audit runs', () => {
       expect(checks.get('canvas.bounds')).toMatchObject({ status: 'pass' })
       expect(checks.get('pose.occlusion')).toMatchObject({ status: 'needs_user' })
       expect(audit.overall).toBe('incomplete')
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('rejects a reused idempotency key before mutating the preparation document', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const subjectAssetId = await ingest(ctx, transparentSingle.bytes, 'replay-subject.png')
+      patchPreparation(ctx, seed, { subjectAssetId })
+      const first = await startScriptAudit(ctx, seed, { subjectAssetId, target: TARGET }, 'audit-replay')
+      await waitForReady(ctx, seed.live2dProjectVersionId, first.auditId)
+      const before = preparationDocument(ctx, seed)
+      expect(before.state.target).toEqual(TARGET)
+
+      const replay = await startScriptAudit(ctx, seed, { subjectAssetId, target: TARGET }, 'audit-replay')
+      expect(replay).toEqual(first)
+      expect(preparationDocument(ctx, seed).rowVersion).toBe(before.rowVersion)
+
+      const reused = await rejectionOf(() =>
+        startScriptAudit(
+          ctx,
+          seed,
+          { subjectAssetId, target: { ...TARGET, bodyRange: 'bust' } },
+          'audit-replay'
+        )
+      )
+      expect(reused.code).toBe('IDEMPOTENCY_KEY_REUSED')
+      expect(reused.details).toEqual({ scope: 'live2dAudit' })
+      const after = preparationDocument(ctx, seed)
+      expect(after.rowVersion).toBe(before.rowVersion)
+      expect(after.state.target).toEqual(TARGET)
+      expect(auditCount(ctx)).toBe(1)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('finalizes non-completed terminal runs as failed with a failed pointer and reason', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const subjectAssetId = seed.primaryArtworkAssetId
+      patchPreparation(ctx, seed, { subjectAssetId, target: TARGET })
+      const document = preparationDocument(ctx, seed)
+      const asset = ctx.services.assets.getAsset(subjectAssetId)
+      const inputHash = hashCanonical({
+        subjectAssetId,
+        subjectSha256: asset.sha256,
+        target: TARGET,
+        vision: null
+      })
+      const cases = [
+        { status: 'failed' as const, errorCode: 'PROVIDER_TIMEOUT' },
+        { status: 'cancelled' as const, errorCode: null },
+        { status: 'unknown_outcome' as const, errorCode: null }
+      ]
+      for (const entry of cases) {
+        const runId = insertRun(ctx, {
+          documentId: document.id,
+          baseHash: document.contentHash,
+          definitionId: 'live2d.preparation.audit.script',
+          definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
+          subjectAssetId,
+          target: TARGET,
+          status: entry.status,
+          errorCode: entry.errorCode
+        })
+        const auditId = insertQueuedAudit(ctx, {
+          versionId: seed.live2dProjectVersionId,
+          agentRunId: runId,
+          subjectAssetId,
+          inputHash
+        })
+        await ctx.services.live2dPreparation.reconcile()
+        const audit = ctx.services.live2dPreparation.getAudit(seed.live2dProjectVersionId, auditId)
+        expect(audit.status).toBe('failed')
+        expect(audit.overall).toBe('incomplete')
+        expect(audit.report).toBeNull()
+        expect(audit.finishedAt).not.toBeNull()
+        expect(preparationDocument(ctx, seed).state.audit).toEqual({
+          auditId,
+          status: 'failed',
+          overall: 'incomplete',
+          summary: ''
+        })
+      }
+      const failedEvents = ctx.db
+        .prepare("select payload_json from event_log where type = 'live2d.audit.failed' order by seq asc")
+        .all() as Array<{ payload_json: string }>
+      expect(failedEvents).toHaveLength(3)
+      expect(failedEvents.map((event) => JSON.parse(event.payload_json).reason)).toEqual([
+        'PROVIDER_TIMEOUT',
+        'cancelled',
+        'unknown_outcome'
+      ])
+      const readyEvents = ctx.db
+        .prepare("select count(*) as count from event_log where type = 'live2d.audit.ready'")
+        .get() as { count: number }
+      expect(readyEvents.count).toBe(0)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('fails an audit whose agent run is missing', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const subjectAssetId = seed.primaryArtworkAssetId
+      patchPreparation(ctx, seed, { subjectAssetId, target: TARGET })
+      const document = preparationDocument(ctx, seed)
+      const asset = ctx.services.assets.getAsset(subjectAssetId)
+      const inputHash = hashCanonical({
+        subjectAssetId,
+        subjectSha256: asset.sha256,
+        target: TARGET,
+        vision: null
+      })
+      const runId = insertRun(ctx, {
+        documentId: document.id,
+        baseHash: document.contentHash,
+        definitionId: 'live2d.preparation.audit.script',
+        definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
+        subjectAssetId,
+        target: TARGET,
+        status: 'running'
+      })
+      const auditId = insertQueuedAudit(ctx, {
+        versionId: seed.live2dProjectVersionId,
+        agentRunId: runId,
+        subjectAssetId,
+        inputHash
+      })
+      const orphaned = serviceWith(ctx, {
+        async createRun() {
+          throw new Error('unexpected agent run')
+        },
+        async getRun() {
+          return null
+        }
+      })
+      await orphaned.reconcile()
+
+      const audit = orphaned.getAudit(seed.live2dProjectVersionId, auditId)
+      expect(audit.status).toBe('failed')
+      expect(preparationDocument(ctx, seed).state.audit).toEqual({
+        auditId,
+        status: 'failed',
+        overall: 'incomplete',
+        summary: ''
+      })
+      const event = ctx.db
+        .prepare("select payload_json from event_log where type = 'live2d.audit.failed'")
+        .get() as { payload_json: string }
+      expect(JSON.parse(event.payload_json)).toMatchObject({ reason: 'AGENT_RUN_NOT_FOUND' })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('resumes polling a non-terminal run discovered during reconcile', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const subjectAssetId = seed.primaryArtworkAssetId
+      patchPreparation(ctx, seed, { subjectAssetId, target: TARGET })
+      const document = preparationDocument(ctx, seed)
+      const asset = ctx.services.assets.getAsset(subjectAssetId)
+      const inputHash = hashCanonical({
+        subjectAssetId,
+        subjectSha256: asset.sha256,
+        target: TARGET,
+        vision: null
+      })
+      const runId = insertRun(ctx, {
+        documentId: document.id,
+        baseHash: document.contentHash,
+        definitionId: 'live2d.preparation.audit.script',
+        definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
+        subjectAssetId,
+        target: TARGET,
+        status: 'running'
+      })
+      const auditId = insertQueuedAudit(ctx, {
+        versionId: seed.live2dProjectVersionId,
+        agentRunId: runId,
+        subjectAssetId,
+        inputHash
+      })
+      const script = await runScriptFixtureAudit(ctx, subjectAssetId, TARGET)
+      const output = {
+        kind: 'proposal',
+        proposalSchema: LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
+        proposalHash: hashCanonical(toScriptAuditToolResult(script)),
+        payload: toScriptAuditToolResult(script)
+      }
+
+      await ctx.services.live2dPreparation.reconcile()
+      expect(ctx.services.live2dPreparation.getAudit(seed.live2dProjectVersionId, auditId).status).toBe(
+        'running'
+      )
+      ctx.db
+        .prepare("update agent_runs set status = 'completed', output_json = ?, finished_at = ? where id = ?")
+        .run(JSON.stringify(output), ctx.clock.now(), runId)
+
+      const audit = await waitForReady(ctx, seed.live2dProjectVersionId, auditId)
+      expect(audit.status).toBe('preview_ready')
+      expect(audit.report?.checks).toHaveLength(12)
+      expect(preparationDocument(ctx, seed).state.audit).toEqual({
+        auditId,
+        status: 'preview_ready',
+        overall: audit.overall,
+        summary: audit.report?.summary
+      })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('settles a drifted completed run as stale and emits the stale event', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const subjectAssetId = seed.primaryArtworkAssetId
+      patchPreparation(ctx, seed, { subjectAssetId, target: TARGET })
+      const document = preparationDocument(ctx, seed)
+      const script = await runScriptFixtureAudit(ctx, subjectAssetId, TARGET)
+      const asset = ctx.services.assets.getAsset(subjectAssetId)
+      const inputHash = hashCanonical({
+        subjectAssetId,
+        subjectSha256: asset.sha256,
+        target: { ...TARGET, bodyRange: 'bust' },
+        vision: null
+      })
+      const runId = insertRun(ctx, {
+        documentId: document.id,
+        baseHash: document.contentHash,
+        definitionId: 'live2d.preparation.audit.script',
+        definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
+        subjectAssetId,
+        target: TARGET,
+        output: {
+          kind: 'proposal',
+          proposalSchema: LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
+          proposalHash: hashCanonical(toScriptAuditToolResult(script)),
+          payload: toScriptAuditToolResult(script)
+        }
+      })
+      const auditId = insertQueuedAudit(ctx, {
+        versionId: seed.live2dProjectVersionId,
+        agentRunId: runId,
+        subjectAssetId,
+        inputHash
+      })
+
+      await ctx.services.live2dPreparation.reconcile()
+
+      const audit = ctx.services.live2dPreparation.getAudit(seed.live2dProjectVersionId, auditId)
+      expect(audit.status).toBe('stale')
+      expect(audit.report).not.toBeNull()
+      expect(preparationDocument(ctx, seed).state.audit).toEqual({
+        auditId,
+        status: 'stale',
+        overall: audit.overall,
+        summary: audit.report?.summary
+      })
+      const event = ctx.db
+        .prepare("select payload_json from event_log where type = 'live2d.audit.stale'")
+        .get() as { payload_json: string }
+      expect(JSON.parse(event.payload_json)).toMatchObject({
+        auditId,
+        status: 'stale',
+        overall: audit.overall
+      })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('starts a vision audit through a vision-capable mock provider', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const subjectAssetId = await ingest(ctx, transparentSingle.bytes, 'vision-start-subject.png')
+      patchPreparation(ctx, seed, { subjectAssetId })
+      const connection = ctx.services.providerConnections.create(
+        {
+          label: 'Vision chat',
+          kind: 'chat',
+          adapter: 'mock',
+          enabled: true,
+          capabilities: {
+            schemaVersion: 'provider-capabilities/1',
+            chat: { maxImages: 6, maxPromptChars: 20_000, supportsVision: true }
+          }
+        },
+        IDS
+      )
+      const started = await startScriptAudit(
+        ctx,
+        seed,
+        {
+          subjectAssetId,
+          target: TARGET,
+          vision: { connectionId: connection.id, modelId: 'mock-chat', consentToken: 'consent-1' }
+        },
+        'audit-vision-start'
+      )
+      const initial = ctx.services.live2dPreparation.getAudit(seed.live2dProjectVersionId, started.auditId)
+      expect(['queued', 'running']).toContain(initial.status)
+      const runRow = ctx.db
+        .prepare(
+          'select definition_id, provider_connection_id, provider_model_id from agent_runs where id = ?'
+        )
+        .get(started.agentRunId) as Record<string, unknown>
+      expect(runRow).toMatchObject({
+        definition_id: LIVE2D_PREPARATION_AUDIT_MODEL_ID,
+        provider_connection_id: connection.id,
+        provider_model_id: 'mock-chat'
+      })
+      expect(preparationDocument(ctx, seed).state).toMatchObject({ subjectAssetId, target: TARGET })
+
+      const settled = await waitForReady(ctx, seed.live2dProjectVersionId, started.auditId)
+      expect(settled.status).toBe('failed')
+      expect(preparationDocument(ctx, seed).state.audit).toEqual({
+        auditId: started.auditId,
+        status: 'failed',
+        overall: 'incomplete',
+        summary: ''
+      })
+      const event = ctx.db
+        .prepare("select payload_json from event_log where type = 'live2d.audit.failed'")
+        .get() as { payload_json: string }
+      expect(String(JSON.parse(event.payload_json).reason).length).toBeGreaterThan(0)
     } finally {
       await ctx.close()
     }
