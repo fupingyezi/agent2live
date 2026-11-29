@@ -41,7 +41,11 @@ import { createPromptSuggestionJob, PROMPT_SUGGESTION_JOB_TYPE } from '../jobs/p
 import { createPromptSyncJob, PROMPT_SYNC_JOB_TYPE } from '../jobs/prompt-sync'
 import { createImageGenerationJob, IMAGE_GENERATION_JOB_TYPE } from '../jobs/image-generation'
 import { createCharacterBackupJob, BACKUP_JOB_TYPE } from '../jobs/character-backup'
-import { createPreparationToolHandles, type InspectCallback } from '../agent/tools/live2d-preparation'
+import {
+  createPreparationObserveCallback,
+  createPreparationToolHandles,
+  type InspectCallback
+} from '../agent/tools/live2d-preparation'
 import { createLive2DHostDomain } from '../live2d/agent-domain'
 import { runScriptAudit, toScriptAuditToolResult } from '../live2d/preparation/audit-script'
 import { AppError } from '../errors'
@@ -185,7 +189,7 @@ export function createServices(deps: ServiceDeps): Services {
     if (!row) throw new Error(`live2d project version ${projectVersionId} has no source artwork`)
     return row.artworkAssetId
   }
-  // 确定性检查、视觉裁剪和生成实现由准备服务注入；未注入时回调显式失败，避免静默空结果。
+  // 生成实现尚未接入时显式失败，避免静默返回空候选。
   const preparationToolNotConfigured = (): never => {
     throw new Error('live2d preparation tool callback not configured')
   }
@@ -201,11 +205,13 @@ export function createServices(deps: ServiceDeps): Services {
     const { bytes } = assets.openContent(input.subjectAssetId)
     return toScriptAuditToolResult(await runScriptAudit({ assetBytes: bytes, target: target.data }))
   }
+  // 视觉裁剪只读取已上传主体并落有界局部图资产，不经过任何模型调用。
+  const observePreparation = createPreparationObserveCallback({ assets })
   const live2dPreparationTools = createPreparationToolHandles({
     documents: live2dDocuments,
     sourceArtworkAssetId,
     inspect: inspectPreparation,
-    observe: preparationToolNotConfigured,
+    observe: observePreparation,
     generate: preparationToolNotConfigured
   })
   const live2dDomain = createLive2DHostDomain({

@@ -1,7 +1,9 @@
+import sharp from 'sharp'
 import { z } from 'zod'
 import { SUITABILITY_CHECK_IDS, suitabilityCheckSchema, type Live2DDocumentDto } from '@agent2live/contracts'
 import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
 import type { Live2DDocumentService } from '../../live2d/documents'
+import type { AssetService } from '../../services/assets'
 
 /** 工具回调只拿到 run 标识和取消信号：证据归属由 run 承载，回调不自行读写运行表。 */
 export interface PreparationToolContext {
@@ -20,6 +22,11 @@ export const IMAGE_OBSERVE_TOOL_ID = 'image.observe'
 
 export const IMAGE_GENERATE_TOOL_ID = 'image.generate'
 
+/** 视觉裁剪只暴露固定三段身体区域，模型不能请求任意像素范围。 */
+export const PREPARATION_CROP_IDS = ['head', 'hands', 'feet'] as const
+
+export type PreparationCropId = (typeof PREPARATION_CROP_IDS)[number]
+
 const READ_TIMEOUT_MS = 120_000
 
 const READ_MAX_OUTPUT_BYTES = 1024 * 1024
@@ -27,6 +34,8 @@ const READ_MAX_OUTPUT_BYTES = 1024 * 1024
 const GENERATE_TIMEOUT_MS = 300_000
 
 const GENERATE_MAX_OUTPUT_BYTES = 64 * 1024
+
+const OBSERVE_MAX_EDGE = 1024
 
 const entityIdSchema = z.string().min(1).max(64)
 
@@ -41,11 +50,22 @@ export const preparationInspectInputSchema = z
 
 export type PreparationInspectInput = z.infer<typeof preparationInspectInputSchema>
 
+/** 每个裁剪区域只出现一次；固定三段是模型可读取的全部视觉证据范围。 */
+const preparationCropIdsSchema = z
+  .array(z.enum(PREPARATION_CROP_IDS))
+  .min(1)
+  .max(PREPARATION_CROP_IDS.length)
+  .superRefine((value, ctx) => {
+    if (new Set(value).size !== value.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'cropIds must be unique', path: [] })
+    }
+  })
+
 export const preparationObserveInputSchema = z
   .object({
     projectVersionId: entityIdSchema,
     subjectAssetId: entityIdSchema,
-    cropIds: z.array(entityIdSchema).min(1).max(8)
+    cropIds: preparationCropIdsSchema
   })
   .strict()
 
@@ -308,7 +328,12 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
         {
           projectVersionId: { type: 'string' },
           subjectAssetId: { type: 'string' },
-          cropIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 8 }
+          cropIds: {
+            type: 'array',
+            items: { type: 'string', enum: [...PREPARATION_CROP_IDS] },
+            minItems: 1,
+            maxItems: PREPARATION_CROP_IDS.length
+          }
         },
         ['projectVersionId', 'subjectAssetId', 'cropIds']
       ),
@@ -346,4 +371,63 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
     async (value, context) => input.generate(value, { runId: context.runId, signal: context.signal })
   )
   return [inspect, observe, generate]
+}
+
+/** 三段固定比例覆盖头、手、脚；坐标基于长边受限后的图像，裁剪成本始终有界。 */
+const PREPARATION_CROP_BANDS: Record<PreparationCropId, { start: number; end: number }> = {
+  head: { start: 0, end: 0.35 },
+  hands: { start: 0.35, end: 0.7 },
+  feet: { start: 0.7, end: 1 }
+}
+
+/**
+ * 观察结果只落可读取的局部图资产：整图先按长边降到 1024 并统一为 PNG，
+ * 再按请求顺序裁出固定区域；资产归属由 run 标识记录，回调本身不持有运行状态。
+ */
+export function createPreparationObserveCallback(input: {
+  assets: Pick<AssetService, 'openContent' | 'ingestGenerated'>
+}): ObserveCallback {
+  return async (value, context) => {
+    const { bytes } = input.assets.openContent(value.subjectAssetId)
+    const normalized = await sharp(bytes, { failOn: 'error' })
+      .rotate()
+      .ensureAlpha()
+      .png()
+      .toBuffer({ resolveWithObject: true })
+    const longEdge = Math.max(normalized.info.width, normalized.info.height)
+    const prepared =
+      longEdge > OBSERVE_MAX_EDGE
+        ? await sharp(normalized.data)
+            .resize({ width: OBSERVE_MAX_EDGE, height: OBSERVE_MAX_EDGE, fit: 'inside' })
+            .png()
+            .toBuffer({ resolveWithObject: true })
+        : normalized
+    const width = prepared.info.width
+    const height = prepared.info.height
+    const crops: VisionObserveResult['crops'] = []
+    for (const cropId of value.cropIds) {
+      const band = PREPARATION_CROP_BANDS[cropId]
+      const top = Math.min(height - 1, Math.round(height * band.start))
+      const bottom = Math.max(top + 1, Math.round(height * band.end))
+      const cropHeight = Math.min(height - top, bottom - top)
+      const cropBytes = await sharp(prepared.data)
+        .extract({ left: 0, top, width, height: cropHeight })
+        .png()
+        .toBuffer()
+      const ingested = await input.assets.ingestGenerated({
+        bytes: cropBytes,
+        mimeType: 'image/png',
+        sourceRef: `live2d-observe:${context.runId}`,
+        modelRef: 'crop'
+      })
+      crops.push({
+        cropId,
+        assetId: ingested.asset.id,
+        width: ingested.asset.width ?? width,
+        height: ingested.asset.height ?? cropHeight,
+        mediaType: 'image/png'
+      })
+    }
+    return { schemaVersion: 'live2d-vision-observe/1', crops }
+  }
 }

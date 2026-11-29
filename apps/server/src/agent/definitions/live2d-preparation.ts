@@ -280,11 +280,12 @@ const AUDIT_SCRIPT_SYSTEM_POLICY = '在冻结的 Live2D 准备文档上运行确
 
 const AUDIT_MODEL_SYSTEM_POLICY = [
   'You review the frozen Live2D preparation artwork and report visual evidence the deterministic checks cannot decide.',
-  'Call image.inspect once for the deterministic report, then call image.observe for the crops you still need.',
-  'Report only the visual checks you can verify from the supplied image.',
+  'Call image.inspect once for the deterministic report, then call image.observe with cropIds chosen from head, hands, feet; each call returns bounded crops as asset references.',
+  'Report only the visual checks you can verify from the supplied image and its bounded crops.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-vision-observation/1","checks":[...],"identityAnchors":[...],"summary":"..."}.',
   'Each check uses exactly these keys: id, status, message, confidence, and optional evidence. Status is pass, warning, blocker, or needs_user.',
-  'Use only the supplied suitability check ids. Do not repeat an id, and do not report checks absent from the image.',
+  'Report checks using only the twelve fixed ids: canvas.bounds, resolution.min, background.separability, color.separation, subject.count, layout.montage, pose.occlusion, body.range, expression.info, text.presence, props.risk, identity.anchors.',
+  'Do not repeat an id, and do not report checks absent from the image.',
   'identityAnchors are short visual traits that must survive layer preparation. Never invent traits absent from the image.'
 ].join('\n')
 
