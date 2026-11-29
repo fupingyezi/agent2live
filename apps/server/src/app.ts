@@ -218,6 +218,7 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
     registerLive2DRoutes(scope, {
       live2dProjects: services.live2dProjects,
       live2dDocuments: services.live2dDocuments,
+      live2dEditRuns: services.live2dEditRuns,
       idempotency: services.idempotency
     })
     registerForkRoutes(scope, {

@@ -172,5 +172,30 @@ export const live2dOperations: OperationSpec[] = [
     summary: '列出 Live2D 编辑文档的操作历史',
     params: params({ id: id('l2ddoc') }),
     responses: { 200: json('Live2DEditOperationListResponse') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-documents/:id/edit-runs/:runId/accept',
+    operationId: 'live2d.editRuns.accept',
+    tag: 'Live2D',
+    summary: '应用 Live2D AI 编辑候选',
+    description:
+      '候选的 base hash 或行版本已变化时返回 LIVE2D_EDIT_RUN_STALE；接受与文档操作写入在同一事务内完成。',
+    params: params({ id: id('l2ddoc'), runId: id('l2drun') }),
+    headers: ['if-match'],
+    responseHeaders: ['etag'],
+    responses: { 200: json('Live2DDocumentDto') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-documents/:id/edit-runs/:runId/reject',
+    operationId: 'live2d.editRuns.reject',
+    tag: 'Live2D',
+    summary: '拒绝 Live2D AI 编辑候选',
+    description: '只修改候选运行状态，不改写文档内容或操作历史。',
+    params: params({ id: id('l2ddoc'), runId: id('l2drun') }),
+    responses: { 200: json('Live2DEditRunDto') }
   }
 ]

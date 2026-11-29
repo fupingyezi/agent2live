@@ -41,7 +41,9 @@ import { createPromptSuggestionJob, PROMPT_SUGGESTION_JOB_TYPE } from '../jobs/p
 import { createPromptSyncJob, PROMPT_SYNC_JOB_TYPE } from '../jobs/prompt-sync'
 import { createImageGenerationJob, IMAGE_GENERATION_JOB_TYPE } from '../jobs/image-generation'
 import { createCharacterBackupJob, BACKUP_JOB_TYPE } from '../jobs/character-backup'
+import { Live2DBuildService } from '../live2d/builds'
 import { Live2DDocumentService } from '../live2d/documents'
+import { Live2DEditRunService } from '../live2d/edit-runs'
 import { Live2DProjectService } from '../live2d/projects'
 import { withEvents } from './events-buffer'
 
@@ -85,7 +87,9 @@ export interface Services {
   skills: DiskSkillStore
   agent: AgentRuntimeBundle
   jobs: JobEngine
+  live2dBuilds: Live2DBuildService
   live2dDocuments: Live2DDocumentService
+  live2dEditRuns: Live2DEditRunService
   live2dProjects: Live2DProjectService
   withEvents: typeof withEvents
 }
@@ -246,6 +250,16 @@ export function createServices(deps: ServiceDeps): Services {
   })
   const live2dProjects = new Live2DProjectService({ db, clock, audit, events })
   const live2dDocuments = new Live2DDocumentService({ db, clock, audit, events })
+  // 候选接受复用文档服务的编辑链；Agent 运行只经 harness 读取，不持有第二套运行表访问。
+  const live2dEditRuns = new Live2DEditRunService({
+    db,
+    clock,
+    audit,
+    events,
+    documents: live2dDocuments,
+    agentRuns: agent.harness
+  })
+  const live2dBuilds = new Live2DBuildService({ db, clock, audit, events })
   const backups = new BackupService({
     db,
     dataDir: deps.dataDir,
@@ -299,7 +313,9 @@ export function createServices(deps: ServiceDeps): Services {
     skills,
     agent,
     jobs,
+    live2dBuilds,
     live2dDocuments,
+    live2dEditRuns,
     live2dProjects,
     withEvents
   }

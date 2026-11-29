@@ -1,0 +1,396 @@
+import { describe, expect, it } from 'vitest'
+import { hashCanonical, newId } from '@agent2live/contracts'
+import type { AppError } from '../src/errors'
+import type { RequestIds } from '../src/services/request-ids'
+import { createTestApp, type TestApp } from './helpers/app'
+import { png } from './helpers/files'
+import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'
+
+const IDS: RequestIds = { requestId: 'live2d-builds-test', traceId: 'live2d-builds-test' }
+
+const CANVAS_TRANSFORM = { scale: 1.25, offsetX: 12, offsetY: -4, rotationDeg: 0 }
+
+const BINDER_VERSION = 'binder-0.1.0'
+
+interface FreezeInput {
+  bindingReadyPsdAssetId: string
+  canvasTransform: Record<string, unknown>
+  binderVersion: string
+  jobId: string
+}
+
+function thrownError(run: () => unknown): AppError {
+  try {
+    run()
+  } catch (error) {
+    return error as AppError
+  }
+  throw new Error('expected the call to throw')
+}
+
+async function fixture(): Promise<{ ctx: TestApp; seed: Live2DM0Seed }> {
+  const ctx = await createTestApp()
+  const seed = await seedLive2DM0(ctx)
+  return { ctx, seed }
+}
+
+function insertSucceededJob(ctx: TestApp): string {
+  const jobId = newId('job')
+  const now = ctx.clock.now()
+  ctx.db
+    .prepare(
+      `insert into jobs
+       (id, type, status, payload_json, payload_hash, attempts, max_attempts, side_effect, created_at, updated_at)
+       values (?, 'live2d.build', 'succeeded', '{}', ?, 1, 1, 'idempotent', ?, ?)`
+    )
+    .run(jobId, hashCanonical({ job: jobId }), now, now)
+  return jobId
+}
+
+async function ingestPsdAsset(ctx: TestApp): Promise<string> {
+  const { asset } = await ctx.services.assets.ingestUpload({
+    bytes: await png(64, 64, { r: 90, g: 110, b: 130 }),
+    declaredMime: 'image/png',
+    originalName: 'binding-ready.psd.png',
+    requestId: IDS.requestId,
+    traceId: IDS.traceId
+  })
+  return asset.id
+}
+
+interface BuildFixture {
+  ctx: TestApp
+  seed: Live2DM0Seed
+  jobId: string
+  assetId: string
+  layers: ReturnType<TestApp['services']['live2dDocuments']['get']>
+  rig: ReturnType<TestApp['services']['live2dDocuments']['get']>
+  preparation: ReturnType<TestApp['services']['live2dDocuments']['get']>
+}
+
+/** 先改图层再写绑定依赖 hash，得到一份可直接构建的状态。 */
+async function readyFixture(): Promise<BuildFixture> {
+  const { ctx, seed } = await fixture()
+  const layers = ctx.services.live2dDocuments.patch(
+    seed.documentIds.layers,
+    { state: { layers: [{ id: 'face', visible: true }] } },
+    ctx.services.live2dDocuments.get(seed.documentIds.layers).rowVersion,
+    IDS
+  )
+  const rigBefore = ctx.services.live2dDocuments.get(seed.documentIds.rig)
+  const rig = ctx.services.live2dDocuments.patch(
+    rigBefore.id,
+    {
+      state: {
+        parameters: [{ id: 'ParamAngleX' }],
+        needsRebind: false,
+        sourceLayerContentHash: layers.contentHash
+      }
+    },
+    rigBefore.rowVersion,
+    IDS
+  )
+  const preparation = ctx.services.live2dDocuments.get(seed.documentIds.preparation)
+  return {
+    ctx,
+    seed,
+    jobId: insertSucceededJob(ctx),
+    assetId: await ingestPsdAsset(ctx),
+    layers,
+    rig,
+    preparation
+  }
+}
+
+function freezeInput(fixture: BuildFixture): FreezeInput {
+  return {
+    bindingReadyPsdAssetId: fixture.assetId,
+    canvasTransform: { ...CANVAS_TRANSFORM },
+    binderVersion: BINDER_VERSION,
+    jobId: fixture.jobId
+  }
+}
+
+describe('live2d build service', () => {
+  it('freezes document states and inputs into a queued binder build', async () => {
+    const fixture = await readyFixture()
+    const { ctx, seed } = fixture
+    try {
+      const createdAt = ctx.clock.now()
+      const created = ctx.services.live2dBuilds.freeze(seed.live2dProjectVersionId, freezeInput(fixture), IDS)
+      expect(created).toEqual({
+        id: created.id,
+        live2dProjectVersionId: seed.live2dProjectVersionId,
+        sourceKind: 'binder',
+        bindingReadyPsdAssetId: fixture.assetId,
+        preparationDocumentHash: fixture.preparation.contentHash,
+        layerState: fixture.layers.state,
+        rigState: fixture.rig.state,
+        canvasTransform: CANVAS_TRANSFORM,
+        inputManifest: {
+          schemaVersion: 'live2d-build-input/1',
+          sourceKind: 'binder',
+          live2dProjectVersionId: seed.live2dProjectVersionId,
+          sourceArtVersionId: seed.primaryArtVersionIds[1],
+          preparationDocumentHash: fixture.preparation.contentHash,
+          layerContentHash: fixture.layers.contentHash,
+          rigContentHash: fixture.rig.contentHash,
+          bindingReadyPsdAssetId: fixture.assetId,
+          canvasTransform: CANVAS_TRANSFORM,
+          binderVersion: BINDER_VERSION,
+          jobId: fixture.jobId
+        },
+        inputHash: hashCanonical({
+          schemaVersion: 'live2d-build-input/1',
+          sourceKind: 'binder',
+          live2dProjectVersionId: seed.live2dProjectVersionId,
+          sourceArtVersionId: seed.primaryArtVersionIds[1],
+          preparationDocumentHash: fixture.preparation.contentHash,
+          layerContentHash: fixture.layers.contentHash,
+          rigContentHash: fixture.rig.contentHash,
+          bindingReadyPsdAssetId: fixture.assetId,
+          canvasTransform: CANVAS_TRANSFORM,
+          binderVersion: BINDER_VERSION,
+          jobId: fixture.jobId
+        }),
+        binderVersion: BINDER_VERSION,
+        status: 'queued',
+        stageValidation: {},
+        jobId: fixture.jobId,
+        rowVersion: 1,
+        createdAt,
+        finishedAt: null
+      })
+
+      const row = ctx.db
+        .prepare(
+          `select live2d_project_version_id, source_kind, binding_ready_psd_asset_id,
+                  preparation_document_hash, input_hash, model_manifest_hash, status, job_id,
+                  row_version, created_at, finished_at
+           from model_builds where id = ?`
+        )
+        .get(created.id) as Record<string, unknown>
+      expect(row).toMatchObject({
+        live2d_project_version_id: seed.live2dProjectVersionId,
+        source_kind: 'binder',
+        binding_ready_psd_asset_id: fixture.assetId,
+        preparation_document_hash: fixture.preparation.contentHash,
+        input_hash: created.inputHash,
+        model_manifest_hash: null,
+        status: 'queued',
+        job_id: fixture.jobId,
+        row_version: 1,
+        created_at: createdAt,
+        finished_at: null
+      })
+
+      const audit = ctx.db
+        .prepare(
+          `select target_type, target_id, metadata_json from audit_events
+           where action = 'model_build.created'`
+        )
+        .all() as Array<{ target_type: string; target_id: string; metadata_json: string }>
+      expect(audit).toHaveLength(1)
+      expect(audit[0]).toMatchObject({ target_type: 'model_build', target_id: created.id })
+      const metadata = JSON.parse(audit[0]!.metadata_json) as Record<string, unknown>
+      expect(metadata).toMatchObject({
+        live2dProjectVersionId: seed.live2dProjectVersionId,
+        sourceKind: 'binder',
+        status: 'queued',
+        jobId: fixture.jobId,
+        inputHash: created.inputHash,
+        preparationDocumentHash: fixture.preparation.contentHash,
+        layerContentHash: fixture.layers.contentHash,
+        rigContentHash: fixture.rig.contentHash
+      })
+      expect(audit[0]!.metadata_json).not.toContain('layers')
+      expect(audit[0]!.metadata_json).not.toContain('parameters')
+
+      const events = ctx.eventStore
+        .listAfter(0)
+        .filter((event) => event.type === 'live2d.model_build.created')
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject({
+        scopeKind: 'project',
+        scopeId: seed.live2dProjectId
+      })
+      expect(events[0]?.payload).toMatchObject({
+        buildId: created.id,
+        status: 'queued',
+        inputHash: created.inputHash
+      })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('keeps the frozen snapshot after later document edits', async () => {
+    const fixture = await readyFixture()
+    const { ctx, seed } = fixture
+    try {
+      const created = ctx.services.live2dBuilds.freeze(seed.live2dProjectVersionId, freezeInput(fixture), IDS)
+      const frozen = ctx.services.live2dBuilds.get(created.id)
+      expect(frozen).toEqual(created)
+
+      ctx.clock.advance(10_000)
+      const currentLayer = ctx.services.live2dDocuments.get(fixture.layers.id)
+      ctx.services.live2dDocuments.patch(
+        fixture.layers.id,
+        { state: { layers: [{ id: 'face', visible: false }] } },
+        currentLayer.rowVersion,
+        IDS
+      )
+      const currentPreparation = ctx.services.live2dDocuments.get(fixture.preparation.id)
+      ctx.services.live2dDocuments.patch(
+        fixture.preparation.id,
+        { state: { acceptance: { passed: false } } },
+        currentPreparation.rowVersion,
+        IDS
+      )
+
+      expect(ctx.services.live2dBuilds.get(created.id)).toEqual({
+        ...created,
+        layerState: frozen.layerState,
+        rigState: frozen.rigState,
+        preparationDocumentHash: frozen.preparationDocumentHash,
+        inputHash: frozen.inputHash
+      })
+      expect(ctx.services.live2dBuilds.get(created.id).layerState).not.toEqual(
+        ctx.services.live2dDocuments.get(fixture.layers.id).state
+      )
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('refuses to freeze while the rig is marked for rebinding', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const layers = ctx.services.live2dDocuments.patch(
+        seed.documentIds.layers,
+        { state: { layers: [{ id: 'face' }] } },
+        ctx.services.live2dDocuments.get(seed.documentIds.layers).rowVersion,
+        IDS
+      )
+      const jobId = insertSucceededJob(ctx)
+      const assetId = await ingestPsdAsset(ctx)
+      const error = thrownError(() =>
+        ctx.services.live2dBuilds.freeze(
+          seed.live2dProjectVersionId,
+          {
+            bindingReadyPsdAssetId: assetId,
+            canvasTransform: { ...CANVAS_TRANSFORM },
+            binderVersion: BINDER_VERSION,
+            jobId
+          },
+          IDS
+        )
+      )
+      expect(error.code).toBe('LIVE2D_RIG_REBIND_REQUIRED')
+      expect(error.details).toEqual({
+        projectVersionId: seed.live2dProjectVersionId,
+        layerContentHash: layers.contentHash,
+        rigLayerContentHash: layers.contentHash
+      })
+      expect(ctx.db.prepare('select count(*) as count from model_builds').get() as { count: number }).toEqual(
+        { count: 0 }
+      )
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('requires the rig document to record a layer binding', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const jobId = insertSucceededJob(ctx)
+      const assetId = await ingestPsdAsset(ctx)
+      const error = thrownError(() =>
+        ctx.services.live2dBuilds.freeze(
+          seed.live2dProjectVersionId,
+          {
+            bindingReadyPsdAssetId: assetId,
+            canvasTransform: { ...CANVAS_TRANSFORM },
+            binderVersion: BINDER_VERSION,
+            jobId
+          },
+          IDS
+        )
+      )
+      expect(error.code).toBe('REQUEST_INVALID')
+      expect(error.details).toEqual({ reason: 'rig document has no layer binding' })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('requires the project version, documents, job and PSD asset', async () => {
+    const fixture = await readyFixture()
+    const { ctx, seed } = fixture
+    try {
+      const input = freezeInput(fixture)
+      const unknownVersion = thrownError(() =>
+        ctx.services.live2dBuilds.freeze(newId('live2dProjectVersion'), input, IDS)
+      )
+      expect(unknownVersion.code).toBe('RESOURCE_NOT_FOUND')
+      expect(unknownVersion.details).toEqual({ resource: 'live2dProjectVersion' })
+
+      const malformedVersion = thrownError(() =>
+        ctx.services.live2dBuilds.freeze('l2dpv_invalid', input, IDS)
+      )
+      expect(malformedVersion.code).toBe('RESOURCE_NOT_FOUND')
+      expect(malformedVersion.details).toEqual({ resource: 'live2dProjectVersion' })
+
+      for (const jobId of [newId('job'), 'job_invalid']) {
+        const error = thrownError(() =>
+          ctx.services.live2dBuilds.freeze(seed.live2dProjectVersionId, { ...input, jobId }, IDS)
+        )
+        expect(error.code).toBe('RESOURCE_NOT_FOUND')
+        expect(error.details).toEqual({ resource: 'job' })
+      }
+
+      for (const bindingReadyPsdAssetId of [newId('asset'), 'ast_invalid']) {
+        const error = thrownError(() =>
+          ctx.services.live2dBuilds.freeze(
+            seed.live2dProjectVersionId,
+            { ...input, bindingReadyPsdAssetId },
+            IDS
+          )
+        )
+        expect(error.code).toBe('RESOURCE_NOT_FOUND')
+        expect(error.details).toEqual({ resource: 'asset' })
+      }
+
+      // 文档编辑操作外键会拦住删除；这里直接清空该文档历史以构造缺失文档。
+      ctx.db.prepare('delete from live2d_edit_operations where document_id = ?').run(seed.documentIds.rig)
+      ctx.db.prepare('delete from live2d_documents where id = ?').run(seed.documentIds.rig)
+      const missingDocument = thrownError(() =>
+        ctx.services.live2dBuilds.freeze(seed.live2dProjectVersionId, input, IDS)
+      )
+      expect(missingDocument.code).toBe('RESOURCE_NOT_FOUND')
+      expect(missingDocument.details).toEqual({ resource: 'live2dDocument' })
+
+      const invalidTransform = thrownError(() =>
+        ctx.services.live2dBuilds.freeze(
+          seed.live2dProjectVersionId,
+          { ...input, canvasTransform: [] as unknown as Record<string, unknown> },
+          IDS
+        )
+      )
+      expect(invalidTransform.code).toBe('REQUEST_INVALID')
+
+      const invalidBinder = thrownError(() =>
+        ctx.services.live2dBuilds.freeze(seed.live2dProjectVersionId, { ...input, binderVersion: '' }, IDS)
+      )
+      expect(invalidBinder.code).toBe('REQUEST_INVALID')
+
+      for (const buildId of [newId('modelBuild'), 'bld_invalid', newId('modelArtifact')]) {
+        const error = thrownError(() => ctx.services.live2dBuilds.get(buildId))
+        expect(error.code).toBe('RESOURCE_NOT_FOUND')
+        expect(error.details).toEqual({ resource: 'modelBuild' })
+      }
+    } finally {
+      await ctx.close()
+    }
+  })
+})

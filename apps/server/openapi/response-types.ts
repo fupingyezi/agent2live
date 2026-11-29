@@ -343,6 +343,28 @@ export interface Live2DEditOperationDto {
   undoneAt: number | null
 }
 
+export type Live2DEditRunStatus = 'preview_ready' | 'accepted' | 'rejected' | 'stale' | 'failed'
+
+export interface Live2DEditRunDto {
+  id: string
+  agentRunId: string
+  documentId: string
+  intent: string
+  operationSource: 'manual' | 'ai'
+  status: Live2DEditRunStatus
+  proposalSchema: string
+  proposalHash: string
+  baseRowVersion: number
+  baseContentHash: string
+  context: Record<string, unknown>
+  candidateState: Record<string, unknown> | null
+  beforeAssetIds: string[]
+  afterAssetIds: string[]
+  evidence: Record<string, unknown>
+  createdAt: number
+  finishedAt: number | null
+}
+
 export interface GenerationCandidateDto {
   id: string
   generationId: string
@@ -667,6 +689,7 @@ export const responseTypeNames = [
   'Live2DDocumentListResponse',
   'Live2DEditOperationDto',
   'Live2DEditOperationListResponse',
+  'Live2DEditRunDto',
   'JobDto',
   'JobEventDto',
   'JobEventListResponse',

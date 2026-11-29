@@ -11,6 +11,7 @@ import {
 } from '@agent2live/contracts'
 import { etagFor, parseIfMatch } from '../http/conditional'
 import type { Live2DDocumentService } from '../live2d/documents'
+import type { Live2DEditRunService } from '../live2d/edit-runs'
 import type { Live2DProjectService } from '../live2d/projects'
 import type { IdempotencyService } from '../services/idempotency'
 import { idsOf, requireIdempotencyKey } from './helpers'
@@ -18,6 +19,7 @@ import { idsOf, requireIdempotencyKey } from './helpers'
 export interface Live2DRouteDeps {
   live2dProjects: Live2DProjectService
   live2dDocuments: Live2DDocumentService
+  live2dEditRuns: Live2DEditRunService
   idempotency: IdempotencyService
 }
 
@@ -161,5 +163,18 @@ export function registerLive2DRoutes(app: FastifyInstance, deps: Live2DRouteDeps
   app.get('/api/v1/live2d-documents/:id/operations', async (request) => {
     const { id } = request.params as { id: string }
     return { items: deps.live2dDocuments.listOperations(id) }
+  })
+
+  app.post('/api/v1/live2d-documents/:id/edit-runs/:runId/accept', async (request, reply) => {
+    const { id, runId } = request.params as { id: string; runId: string }
+    const expected = ifMatch(request)
+    const body = deps.live2dEditRuns.accept(id, runId, expected, idsOf(request))
+    reply.header('etag', etagFor(body.rowVersion))
+    return body
+  })
+
+  app.post('/api/v1/live2d-documents/:id/edit-runs/:runId/reject', async (request) => {
+    const { id, runId } = request.params as { id: string; runId: string }
+    return deps.live2dEditRuns.reject(id, runId, idsOf(request))
   })
 }

@@ -39,8 +39,27 @@ interface EditOperationRow {
 
 type HistoryDirection = 'undo' | 'redo'
 
+export interface Live2DEditSource {
+  state: Record<string, unknown>
+  source: 'manual' | 'ai'
+  editRunId: string | null
+}
+
+export interface ApplyEditOptions {
+  /** 接受候选时即使 hash 相等也写入操作，保证每次接受都有一条可撤销记录。 */
+  alwaysRecord?: boolean
+  /** 调用方已开启事务时复用它的事件缓冲，避免嵌套提交提前发出通知。 */
+  events?: EventBuffer
+}
+
 const OPERATION_COLUMNS = `id, document_id, sequence, before_state_json, after_state_json,
   before_hash, after_hash, source, status, result_row_version, created_at, undone_at`
+
+function requirePlainState(state: unknown): asserts state is Record<string, unknown> {
+  if (state === null || typeof state !== 'object' || Array.isArray(state)) {
+    throw new AppError('REQUEST_INVALID', { reason: 'document state must be a plain object' })
+  }
+}
 
 function toOperationDto(row: EditOperationRow): Live2DEditOperationDto {
   return {
@@ -81,12 +100,34 @@ export class Live2DDocumentService {
     expectedRowVersion: number,
     ids: RequestIds
   ): Live2DDocumentDto {
+    return this.applyEdit(
+      documentId,
+      { state: input.state, source: 'manual', editRunId: null },
+      expectedRowVersion,
+      ids
+    )
+  }
+
+  /**
+   * 手工编辑与已接受候选共用的写入路径：两者产生同样的操作、CAS、历史裁剪与图层失效。
+   * `alwaysRecord` 供候选接受使用，使内容未变的候选仍留下恰好一条操作。
+   */
+  applyEdit(
+    documentId: string,
+    edit: Live2DEditSource,
+    expectedRowVersion: number,
+    ids: RequestIds,
+    options: ApplyEditOptions = {}
+  ): Live2DDocumentDto {
+    requirePlainState(edit.state)
     const document = this.requireDocumentRow(documentId)
     this.requireRowVersion(document, expectedRowVersion)
-    const stateJson = JSON.stringify(input.state)
-    const contentHash = hashLive2DDocumentState(input.state)
-    if (contentHash === document.content_hash) return toDocumentDto(document)
-    return withEvents(this.deps.db, this.deps.events, (events) => {
+    const stateJson = JSON.stringify(edit.state)
+    const contentHash = hashLive2DDocumentState(edit.state)
+    if (contentHash === document.content_hash && options.alwaysRecord !== true) {
+      return toDocumentDto(document)
+    }
+    const write = (events: EventBuffer): Live2DDocumentDto => {
       const now = this.deps.clock.now()
       const rowVersion = document.row_version + 1
       this.discardUndoneOperations(document.id)
@@ -97,7 +138,9 @@ export class Live2DDocumentService {
         stateJson,
         contentHash,
         rowVersion,
-        now
+        now,
+        source: edit.source,
+        editRunId: edit.editRunId
       })
       this.writeDocument(document, stateJson, contentHash, rowVersion, now)
       this.trimOperations(document.id)
@@ -111,13 +154,17 @@ export class Live2DDocumentService {
         rowVersion,
         operationSequence: sequence,
         operationCount: this.operationCount(document.id),
+        operationSource: edit.source,
+        editRunId: edit.editRunId,
         action: 'live2d_document.updated',
         eventType: 'live2d.document.updated',
         ids,
         events
       })
       return this.get(document.id)
-    })
+    }
+    if (options.events) return write(options.events)
+    return withEvents(this.deps.db, this.deps.events, write)
   }
 
   undo(documentId: string, expectedRowVersion: number, ids: RequestIds): Live2DDocumentDto {
@@ -167,6 +214,8 @@ export class Live2DDocumentService {
         rowVersion,
         operationSequence: operation.sequence,
         operationCount: this.operationCount(document.id),
+        operationSource: operation.source,
+        editRunId: null,
         action: undoing ? 'live2d_document.undone' : 'live2d_document.redone',
         eventType: undoing ? 'live2d.document.undone' : 'live2d.document.redone',
         ids,
@@ -200,12 +249,16 @@ export class Live2DDocumentService {
     rowVersion: number
     operationSequence: number
     operationCount: number
+    operationSource: 'manual' | 'ai'
+    editRunId: string | null
     action: string
     eventType: string
     ids: RequestIds
     events: EventBuffer
   }): void {
     const live2dProjectId = this.requireLive2DProjectId(input.document.live2d_project_version_id)
+    const candidateMetadata =
+      input.editRunId === null ? {} : { operationSource: input.operationSource, editRunId: input.editRunId }
     this.deps.audit.append({
       actor: { kind: 'local-user' },
       action: input.action,
@@ -221,7 +274,8 @@ export class Live2DDocumentService {
         documentKind: input.document.kind,
         operationSequence: input.operationSequence,
         operationCount: input.operationCount,
-        rowVersion: input.rowVersion
+        rowVersion: input.rowVersion,
+        ...candidateMetadata
       }
     })
     input.events.append({
@@ -237,7 +291,8 @@ export class Live2DDocumentService {
         contentHash: input.contentHash,
         rowVersion: input.rowVersion,
         operationSequence: input.operationSequence,
-        operationCount: input.operationCount
+        operationCount: input.operationCount,
+        ...candidateMetadata
       },
       requestId: input.ids.requestId,
       traceId: input.ids.traceId
@@ -337,13 +392,15 @@ export class Live2DDocumentService {
     contentHash: string
     rowVersion: number
     now: number
+    source: 'manual' | 'ai'
+    editRunId: string | null
   }): void {
     this.deps.db
       .prepare(
         `insert into live2d_edit_operations
          (id, document_id, sequence, before_state_json, after_state_json, before_hash, after_hash,
-          source, status, result_row_version, created_at, undone_at)
-         values (?, ?, ?, ?, ?, ?, ?, 'manual', 'applied', ?, ?, null)`
+          source, edit_run_id, status, result_row_version, created_at, undone_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'applied', ?, ?, null)`
       )
       .run(
         newId('live2dEditOperation'),
@@ -353,6 +410,8 @@ export class Live2DDocumentService {
         input.stateJson,
         input.document.content_hash,
         input.contentHash,
+        input.source,
+        input.editRunId,
         input.rowVersion,
         input.now
       )
