@@ -1,12 +1,28 @@
 /** 四个工作台页面和深链状态解析；持久化阶段在这里收敛为用户导航。 */
 export {
   LIVE2D_UI_STAGES,
+  LIVE2D_UI_STAGE_LABELS,
   isLive2DUIStage,
   live2dHref,
+  live2dStageLabel,
+  live2dVersionSwitchTarget,
   parseLive2DViewState,
-  stageForProjectStage
+  stageForProjectStage,
+  stageRailSteps
 } from './view-state'
-export type { Live2DHrefInput, Live2DUIStage, Live2DViewState } from './view-state'
+export type {
+  Live2DHrefInput,
+  Live2DStageRailStatus,
+  Live2DStageRailStep,
+  Live2DUIStage,
+  Live2DVersionSwitchInput,
+  Live2DVersionSwitchTarget,
+  Live2DViewState
+} from './view-state'
+
+/** Live2D 工作台外壳：项目与版本上下文、四阶段导轨和版本历史入口。 */
+export { Live2DWorkbenchShell } from './Live2DWorkbenchShell/Live2DWorkbenchShell'
+export type { Live2DWorkbenchShellProps } from './Live2DWorkbenchShell/Live2DWorkbenchShell'
 
 /** Live2D 工作台路由入口，承接项目、版本和阶段查询参数。 */
 export { Live2DRoutes } from './routes'

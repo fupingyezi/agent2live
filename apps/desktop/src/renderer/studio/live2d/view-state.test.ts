@@ -3,8 +3,11 @@ import {
   LIVE2D_UI_STAGES,
   isLive2DUIStage,
   live2dHref,
+  live2dStageLabel,
+  live2dVersionSwitchTarget,
   parseLive2DViewState,
-  stageForProjectStage
+  stageForProjectStage,
+  stageRailSteps
 } from './view-state'
 
 describe('stageForProjectStage', () => {
@@ -22,6 +25,80 @@ describe('stageForProjectStage', () => {
     expect(stageForProjectStage(null)).toBe('prepare')
     expect(stageForProjectStage(undefined)).toBe('prepare')
     expect(stageForProjectStage('')).toBe('prepare')
+  })
+})
+
+describe('stageRailSteps', () => {
+  it('marks earlier pages complete and later pages upcoming from the persisted stage', () => {
+    expect(stageRailSteps('psd')).toEqual([
+      { id: 'prepare', label: '准备', status: 'complete' },
+      { id: 'layers', label: '图层', status: 'complete' },
+      { id: 'psd', label: 'PSD', status: 'current' },
+      { id: 'rig', label: '绑定', status: 'upcoming' }
+    ])
+  })
+
+  it('keeps the rig page current for handoff stages and prepare for unknown ones', () => {
+    expect(stageRailSteps('handed_off').map((step) => step.status)).toEqual([
+      'complete',
+      'complete',
+      'complete',
+      'current'
+    ])
+    expect(stageRailSteps(null)[0]).toMatchObject({ id: 'prepare', status: 'current' })
+  })
+})
+
+describe('live2dStageLabel', () => {
+  it('labels every persisted stage for the history list', () => {
+    expect(live2dStageLabel('preparation')).toBe('准备')
+    expect(live2dStageLabel('layers')).toBe('图层')
+    expect(live2dStageLabel('psd')).toBe('PSD')
+    expect(live2dStageLabel('rig')).toBe('绑定')
+    expect(live2dStageLabel('handoff_ready')).toBe('待交付')
+    expect(live2dStageLabel('handed_off')).toBe('已交付')
+  })
+
+  it('falls back without breaking rows for unknown or missing stages', () => {
+    expect(live2dStageLabel('separation')).toBe('separation')
+    expect(live2dStageLabel(null)).toBe('未知阶段')
+  })
+})
+
+describe('live2dVersionSwitchTarget', () => {
+  it('lands on the stage persisted by the selected version', () => {
+    const target = live2dVersionSwitchTarget({
+      characterId: 'chr_1',
+      projectId: 'lp_1',
+      versionId: 'l2dv_9',
+      versionStage: 'psd'
+    })
+
+    expect(target).toMatchObject({ versionId: 'l2dv_9', stage: 'psd' })
+    const url = new URL(target.href, 'http://studio.local')
+    expect(url.pathname).toBe('/characters/chr_1/live2d')
+    expect(url.searchParams.get('project')).toBe('lp_1')
+    expect(url.searchParams.get('version')).toBe('l2dv_9')
+    expect(url.searchParams.get('stage')).toBe('psd')
+  })
+
+  it('maps handoff stages to the rig page and unknown stages to prepare', () => {
+    expect(
+      live2dVersionSwitchTarget({
+        characterId: 'chr_1',
+        projectId: 'lp_1',
+        versionId: 'l2dv_10',
+        versionStage: 'handoff_ready'
+      }).stage
+    ).toBe('rig')
+    expect(
+      live2dVersionSwitchTarget({
+        characterId: 'chr_1',
+        projectId: 'lp_1',
+        versionId: 'l2dv_11',
+        versionStage: null
+      }).stage
+    ).toBe('prepare')
   })
 })
 
