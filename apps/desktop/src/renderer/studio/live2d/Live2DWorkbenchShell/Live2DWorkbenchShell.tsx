@@ -14,6 +14,7 @@ export interface Live2DWorkbenchShellProps {
   versions: Live2DProjectVersionDto[]
   onSelectStage(stage: Live2DUIStage): void
   onOpenVersion(versionId: string): void
+  onSwitchSource(): void
   busy?: boolean
   children: React.ReactNode
 }
@@ -29,6 +30,7 @@ export const Live2DWorkbenchShell: React.FC<Live2DWorkbenchShellProps> = ({
   versions,
   onSelectStage,
   onOpenVersion,
+  onSwitchSource,
   busy = false,
   children
 }) => {
@@ -52,15 +54,25 @@ export const Live2DWorkbenchShell: React.FC<Live2DWorkbenchShellProps> = ({
               title={project.title}
               description={`当前版本 第 ${version.versionNumber} 版 · 来源立绘 第 ${version.sourceArtVersionNumber} 版`}
               actions={
-                <Button
-                  variant="secondary"
-                  aria-expanded={historyOpen}
-                  aria-controls={historyOpen ? HISTORY_PANEL_ID : undefined}
-                  data-testid="live2d-toggle-history"
-                  onClick={() => setHistoryOpen((open) => !open)}
-                >
-                  版本历史
-                </Button>
+                <>
+                  <Button
+                    variant="secondary"
+                    data-testid="live2d-switch-source"
+                    disabled={busy}
+                    onClick={onSwitchSource}
+                  >
+                    切换来源立绘
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    aria-expanded={historyOpen}
+                    aria-controls={historyOpen ? HISTORY_PANEL_ID : undefined}
+                    data-testid="live2d-toggle-history"
+                    onClick={() => setHistoryOpen((open) => !open)}
+                  >
+                    版本历史
+                  </Button>
+                </>
               }
             />
             <div className={styles['rail']!}>

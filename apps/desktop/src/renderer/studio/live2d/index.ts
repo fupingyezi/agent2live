@@ -27,6 +27,29 @@ export type { Live2DWorkbenchShellProps } from './Live2DWorkbenchShell/Live2DWor
 /** Live2D 工作台路由入口，承接项目、版本和阶段查询参数。 */
 export { Live2DRoutes } from './routes'
 
+/** 切换来源立绘的决策、请求映射、错误归一化和准备页深链。 */
+export {
+  cancelSourceSwitch,
+  duplicateSourceVersionId,
+  resolveSourceSwitch,
+  sourceSwitchErrorMessage,
+  sourceSwitchRequest,
+  sourceSwitchTarget,
+  sourceVersionCreatePayload
+} from './SourceVersionDialog/source-switch'
+export type {
+  SourceSwitchCreatePayload,
+  SourceSwitchDecision,
+  SourceSwitchHistoricalVersion,
+  SourceSwitchInput,
+  SourceSwitchRequest,
+  SourceSwitchTarget
+} from './SourceVersionDialog/source-switch'
+
+/** 来源立绘切换的确认对话框，区分打开已有版本与创建新版本。 */
+export { SourceVersionDialog } from './SourceVersionDialog/SourceVersionDialog'
+export type { SourceVersionDialogProps } from './SourceVersionDialog/SourceVersionDialog'
+
 /** Live2D 工作台查询缓存 key 工厂，所有条目共享 live2d 根。 */
 export { live2dKeys } from './api/keys'
 

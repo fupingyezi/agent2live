@@ -2,24 +2,37 @@ import React from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, EmptyState, type EmptyProps } from '@agent2live/design-system'
-import { getCharacter, queryKeys } from '@studio/api'
+import { getArtProject, getCharacter, listArtVersions, queryKeys } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
 import { Live2DWorkbenchShell } from './Live2DWorkbenchShell/Live2DWorkbenchShell'
+import { SourceVersionDialog } from './SourceVersionDialog/SourceVersionDialog'
+import {
+  duplicateSourceVersionId,
+  sourceSwitchErrorMessage,
+  sourceSwitchTarget
+} from './SourceVersionDialog/source-switch'
 import { live2dKeys } from './api/keys'
-import { openLive2DVersion } from './api/mutations'
+import { createLive2DVersion, openLive2DVersion } from './api/mutations'
 import { getLive2DProject, getLive2DVersion, listLive2DVersions } from './api/queries'
 import type { Live2DProjectDto } from './api/types'
 import {
   LIVE2D_UI_STAGE_LABELS,
   live2dHref,
-  live2dVersionSwitchTarget,
-  parseLive2DViewState
+  parseLive2DViewState,
+  stageForProjectStage,
+  type Live2DUIStage
 } from './view-state'
 
 interface OpenVersionInput {
   project: Live2DProjectDto
   versionId: string
-  versionStage: string | null
+  targetStage: Live2DUIStage
+}
+
+interface CreateSourceVersionInput {
+  project: Live2DProjectDto
+  artVersionId: string
+  allowDuplicateSource: boolean
 }
 
 /** 工作台入口：先稳定深链上的项目、版本和阶段，再按阶段渲染对应页面。 */
@@ -31,6 +44,10 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   const view = parseLive2DViewState(searchParams)
   const projectId = view.projectId
   const id = characterId ?? ''
+
+  const [sourceDialogOpen, setSourceDialogOpen] = React.useState(false)
+  const [sourceDialogError, setSourceDialogError] = React.useState<string | null>(null)
+  const [existingSourceVersionId, setExistingSourceVersionId] = React.useState<string | null>(null)
 
   const characterQuery = useQuery({
     queryKey: queryKeys.character(id),
@@ -56,6 +73,21 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     enabled: Boolean(projectId)
   })
 
+  const artProjectId = projectQuery.data?.artProjectId ?? ''
+  const sourceDialogEnabled = sourceDialogOpen && artProjectId.length > 0
+
+  const artProjectQuery = useQuery({
+    queryKey: queryKeys.project(artProjectId),
+    queryFn: ({ signal }) => getArtProject(artProjectId, signal),
+    enabled: sourceDialogEnabled
+  })
+
+  const artVersionsQuery = useQuery({
+    queryKey: queryKeys.artVersions(artProjectId),
+    queryFn: ({ signal }) => listArtVersions(artProjectId, signal),
+    enabled: sourceDialogEnabled
+  })
+
   const activeVersionId = view.versionId ?? projectQuery.data?.activeVersionId ?? null
 
   const versionQuery = useQuery({
@@ -67,26 +99,68 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     enabled: Boolean(activeVersionId)
   })
 
+  const resetSourceDialog = () => {
+    setSourceDialogOpen(false)
+    setSourceDialogError(null)
+    setExistingSourceVersionId(null)
+  }
+
   const openVersionMutation = useMutation({
     mutationFn: (input: OpenVersionInput) =>
       openLive2DVersion(input.project.id, input.versionId, input.project.rowVersion),
     onSuccess: (project, input) => {
       queryClient.setQueryData(live2dKeys.project(project.id), project)
+      void queryClient.invalidateQueries({ queryKey: live2dKeys.project(project.id) })
       void queryClient.invalidateQueries({ queryKey: live2dKeys.versions(project.id) })
-      const href = input.versionStage
-        ? live2dVersionSwitchTarget({
-            characterId: id,
-            projectId: project.id,
-            versionId: input.versionId,
-            versionStage: input.versionStage
-          }).href
-        : live2dHref({
-            characterId: id,
-            projectId: project.id,
-            versionId: input.versionId,
-            stage: view.stage
-          })
-      navigate(href)
+      void queryClient.invalidateQueries({ queryKey: live2dKeys.version(input.versionId) })
+      resetSourceDialog()
+      navigate(
+        live2dHref({
+          characterId: id,
+          projectId: project.id,
+          versionId: input.versionId,
+          stage: input.targetStage
+        })
+      )
+    },
+    onError: (error) => {
+      setSourceDialogError(sourceSwitchErrorMessage(error))
+    }
+  })
+
+  const createSourceVersionMutation = useMutation({
+    mutationFn: (input: CreateSourceVersionInput) =>
+      createLive2DVersion(
+        input.project.id,
+        {
+          sourceArtVersionId: input.artVersionId,
+          allowDuplicateSource: input.allowDuplicateSource
+        },
+        input.project.rowVersion
+      ),
+    onSuccess: (result) => {
+      queryClient.setQueryData(live2dKeys.project(result.project.id), result.project)
+      queryClient.setQueryData(live2dKeys.version(result.version.id), result.version)
+      void queryClient.invalidateQueries({ queryKey: live2dKeys.project(result.project.id) })
+      void queryClient.invalidateQueries({ queryKey: live2dKeys.versions(result.project.id) })
+      resetSourceDialog()
+      navigate(
+        sourceSwitchTarget({
+          characterId: id,
+          projectId: result.project.id,
+          versionId: result.version.id
+        }).href
+      )
+    },
+    onError: (error, input) => {
+      const existingVersionId = duplicateSourceVersionId(error)
+      if (existingVersionId) {
+        setExistingSourceVersionId(existingVersionId)
+        setSourceDialogError(null)
+        void queryClient.invalidateQueries({ queryKey: live2dKeys.versions(input.project.id) })
+        return
+      }
+      setSourceDialogError(sourceSwitchErrorMessage(error))
     }
   })
 
@@ -199,37 +273,78 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   const version = versionQuery.data
   const versions = versionsQuery.data
 
+  const activeArtVersion =
+    artVersionsQuery.data?.find((candidate) => candidate.id === artProjectQuery.data?.activeVersionId) ?? null
+
+  const sourceDialogLoading = sourceDialogOpen && (artProjectQuery.isPending || artVersionsQuery.isPending)
+  const sourceDialogQueryError =
+    artProjectQuery.isError || artVersionsQuery.isError
+      ? sourceSwitchErrorMessage(artProjectQuery.error ?? artVersionsQuery.error)
+      : null
+  const sourceDialogBusy = openVersionMutation.isPending || createSourceVersionMutation.isPending
+
   const openVersion = (versionId: string) => {
     if (versionId === version.id) return
     const target = versions.find((candidate) => candidate.id === versionId)
     openVersionMutation.mutate({
       project,
       versionId,
-      versionStage: target?.stage ?? null
+      targetStage: stageForProjectStage(target?.stage)
     })
   }
 
+  const openSourceDialog = () => {
+    setSourceDialogError(null)
+    setExistingSourceVersionId(null)
+    setSourceDialogOpen(true)
+  }
+
+  const openSourceVersion = (versionId: string) => {
+    openVersionMutation.mutate({ project, versionId, targetStage: 'prepare' })
+  }
+
+  const createSourceVersion = (artVersionId: string, allowDuplicateSource: boolean) => {
+    createSourceVersionMutation.mutate({ project, artVersionId, allowDuplicateSource })
+  }
+
   return (
-    <Live2DWorkbenchShell
-      characterId={id}
-      characterTitle={characterQuery.data?.title ?? null}
-      project={project}
-      version={version}
-      stage={view.stage}
-      versions={versions}
-      onSelectStage={(stage) => {
-        navigate(live2dHref({ characterId: id, projectId: project.id, versionId: version.id, stage }))
-      }}
-      onOpenVersion={openVersion}
-      busy={openVersionMutation.isPending}
-    >
-      <div className="studio-page" key={version.id} data-testid={`${view.stage}-page`}>
-        <EmptyState
-          icon="L2D"
-          title={`${LIVE2D_UI_STAGE_LABELS[view.stage]}页`}
-          description={`当前版本 第 ${version.versionNumber} 版`}
-        />
-      </div>
-    </Live2DWorkbenchShell>
+    <>
+      <Live2DWorkbenchShell
+        characterId={id}
+        characterTitle={characterQuery.data?.title ?? null}
+        project={project}
+        version={version}
+        stage={view.stage}
+        versions={versions}
+        onSelectStage={(stage) => {
+          navigate(live2dHref({ characterId: id, projectId: project.id, versionId: version.id, stage }))
+        }}
+        onOpenVersion={openVersion}
+        onSwitchSource={openSourceDialog}
+        busy={sourceDialogBusy}
+      >
+        <div className="studio-page" key={version.id} data-testid={`${view.stage}-page`}>
+          <EmptyState
+            icon="L2D"
+            title={`${LIVE2D_UI_STAGE_LABELS[view.stage]}页`}
+            description={`当前版本 第 ${version.versionNumber} 版`}
+          />
+        </div>
+      </Live2DWorkbenchShell>
+      <SourceVersionDialog
+        open={sourceDialogOpen}
+        currentSourceArtVersionId={version.sourceArtVersionId}
+        activeArtVersion={activeArtVersion}
+        historicalVersions={versions}
+        projectRowVersion={project.rowVersion}
+        loading={sourceDialogLoading}
+        busy={sourceDialogBusy}
+        error={sourceDialogError ?? sourceDialogQueryError}
+        existingVersionId={existingSourceVersionId}
+        onCancel={resetSourceDialog}
+        onOpenExisting={openSourceVersion}
+        onCreate={createSourceVersion}
+      />
+    </>
   )
 }
