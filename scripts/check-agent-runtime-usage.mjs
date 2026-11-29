@@ -22,6 +22,53 @@ const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'coverage', '.git', '.
 const IDENT_START = /[A-Za-z_$]/
 const IDENT_CHAR = /[\w$]/
 
+// A slash starts a regex literal when the previous significant token expects an
+// operand; otherwise it is division or the start of a comment. Keeping regex
+// literals opaque prevents a quote or slash inside them from desyncing the
+// scanner and hiding later imports.
+const REGEX_PREFIX_PUNCT = new Set([
+  '(',
+  '[',
+  '{',
+  ',',
+  ';',
+  ':',
+  '=',
+  '!',
+  '&',
+  '|',
+  '?',
+  '+',
+  '-',
+  '*',
+  '%',
+  '^',
+  '~',
+  '<',
+  '>'
+])
+const REGEX_PREFIX_KEYWORDS = new Set([
+  'return',
+  'typeof',
+  'instanceof',
+  'in',
+  'of',
+  'new',
+  'delete',
+  'void',
+  'throw',
+  'case',
+  'do',
+  'else',
+  'yield',
+  'await'
+])
+
+function canStartRegex(lastToken) {
+  if (lastToken === null) return true
+  return REGEX_PREFIX_PUNCT.has(lastToken) || REGEX_PREFIX_KEYWORDS.has(lastToken)
+}
+
 // 业务侧只要拿到适配器或 mock 工厂就能自行构造 Provider，因此绑定与后续使用都要拦。
 const PROVIDER_ADAPTER_NAMES =
   'OpenAIChatProvider|SeedreamImageProvider|createMockChatProvider|createMockImageProvider|createMockArtProvider'
@@ -241,6 +288,36 @@ function skipString(source, index) {
   return cursor
 }
 
+function skipRegex(source, index) {
+  let cursor = index + 1
+  let inClass = false
+  while (cursor < source.length) {
+    const char = source[cursor]
+    if (char === '\\') {
+      cursor += 2
+      continue
+    }
+    if (char === '\n') return -1
+    if (char === '[') {
+      inClass = true
+      cursor += 1
+      continue
+    }
+    if (char === ']') {
+      inClass = false
+      cursor += 1
+      continue
+    }
+    if (char === '/' && !inClass) {
+      cursor += 1
+      while (cursor < source.length && IDENT_CHAR.test(source[cursor])) cursor += 1
+      return cursor
+    }
+    cursor += 1
+  }
+  return -1
+}
+
 function skipTrivia(source, index) {
   let cursor = index
   while (cursor < source.length) {
@@ -295,33 +372,11 @@ function parseModuleString(source, index) {
 }
 
 function parseBracedBindings(source, index, context) {
-  // An earlier scan that reached EOF proved there is no closing brace after it,
-  // so later candidates can fail immediately instead of rescanning the tail.
-  if (index >= context.unclosedBraceFrom) return -1
-  let depth = 0
-  let cursor = index
-  while (cursor < source.length) {
-    const char = source[cursor]
-    if (char === '/') {
-      const commentEnd = skipComment(source, cursor)
-      if (commentEnd !== -1) {
-        cursor = commentEnd
-        continue
-      }
-    }
-    if (char === "'" || char === '"' || char === '`') {
-      cursor = skipString(source, cursor)
-      continue
-    }
-    if (char === '{') depth += 1
-    else if (char === '}') {
-      depth -= 1
-      if (depth === 0) return cursor + 1
-    }
-    cursor += 1
-  }
-  context.unclosedBraceFrom = Math.min(context.unclosedBraceFrom, index)
-  return -1
+  // Brace pairs are matched once per file, so a candidate resolves its close in
+  // O(1). Opens past the last '}' can never close and fail immediately.
+  if (index > context.lastBraceClose) return -1
+  const close = context.braceCloses.get(index)
+  return close === undefined ? -1 : close + 1
 }
 
 function parseNamespaceBinding(source, index) {
@@ -439,10 +494,9 @@ function parseExportStatement(source, start, keywordEnd, context) {
   }
 }
 
-function scanModuleBindings(source) {
-  const statements = []
-  const context = { unclosedBraceFrom: Infinity }
+function* lexTokens(source) {
   let cursor = 0
+  let lastToken = null
   while (cursor < source.length) {
     const char = source[cursor]
     if (char === '/') {
@@ -451,34 +505,93 @@ function scanModuleBindings(source) {
         cursor = commentEnd
         continue
       }
+      if (canStartRegex(lastToken)) {
+        const regexEnd = skipRegex(source, cursor)
+        if (regexEnd !== -1) {
+          yield { type: 'other', start: cursor, end: regexEnd }
+          cursor = regexEnd
+          lastToken = 'value'
+          continue
+        }
+      }
+      yield { type: 'punct', value: '/', start: cursor, end: cursor + 1 }
       cursor += 1
+      lastToken = 'value'
       continue
     }
     if (char === "'" || char === '"' || char === '`') {
-      cursor = skipString(source, cursor)
+      const end = skipString(source, cursor)
+      yield { type: 'other', start: cursor, end }
+      cursor = end
+      lastToken = 'value'
       continue
     }
-    if (!IDENT_START.test(char)) {
+    if (/\s/.test(char)) {
       cursor += 1
       continue
     }
-    const { word, end } = readWord(source, cursor)
-    if (word === 'import') {
-      const statement = parseImportStatement(source, cursor, end, context)
+    if (IDENT_START.test(char)) {
+      const { word, end } = readWord(source, cursor)
+      yield { type: 'word', value: word, start: cursor, end }
+      cursor = end
+      lastToken = word
+      continue
+    }
+    if (/[0-9]/.test(char)) {
+      let end = cursor + 1
+      while (end < source.length && /[0-9A-Za-z_.]/.test(source[end])) end += 1
+      yield { type: 'other', start: cursor, end }
+      cursor = end
+      lastToken = 'value'
+      continue
+    }
+    if ((char === '+' || char === '-') && source[cursor + 1] === char) {
+      yield { type: 'other', start: cursor, end: cursor + 2 }
+      cursor += 2
+      lastToken = 'value'
+      continue
+    }
+    yield { type: 'punct', value: char, start: cursor, end: cursor + 1 }
+    cursor += 1
+    lastToken = char
+  }
+}
+
+function buildBraceMap(source) {
+  const braceCloses = new Map()
+  const stack = []
+  let lastBraceClose = -1
+  for (const token of lexTokens(source)) {
+    if (token.type !== 'punct') continue
+    if (token.value === '{') stack.push(token.start)
+    else if (token.value === '}') {
+      lastBraceClose = token.start
+      const open = stack.pop()
+      if (open !== undefined) braceCloses.set(open, token.start)
+    }
+  }
+  return { braceCloses, lastBraceClose }
+}
+
+function scanModuleBindings(source) {
+  const statements = []
+  const context = buildBraceMap(source)
+  let coveredUntil = -1
+  for (const token of lexTokens(source)) {
+    if (token.start < coveredUntil || token.type !== 'word') continue
+    if (token.value === 'import') {
+      const statement = parseImportStatement(source, token.start, token.end, context)
       if (statement !== null) {
         statements.push(statement)
-        cursor = statement.end
-        continue
+        coveredUntil = statement.end
       }
-    } else if (word === 'export') {
-      const statement = parseExportStatement(source, cursor, end, context)
+    } else if (token.value === 'export') {
+      const statement = parseExportStatement(source, token.start, token.end, context)
       if (statement !== null) {
         statements.push(statement)
-        cursor = statement.end
-        continue
+        coveredUntil = statement.end
       }
     }
-    cursor = end
   }
   return statements
 }
@@ -490,6 +603,11 @@ function scanBindings(file, source, modulePattern, namePattern, rule) {
     namePattern.source,
     namePattern.flags.includes('g') ? namePattern.flags : `${namePattern.flags}g`
   )
+  // A single match list serves every statement; ends increase in source order,
+  // so one forward pointer finds the first usage after each binding without
+  // rescanning the tail.
+  const usageMatches = rule.usageAfterBinding === true ? [...source.matchAll(usagePattern)] : []
+  let usagePointer = 0
   for (const statement of scanModuleBindings(source)) {
     if (!modulePattern.test(statement.module)) continue
     const bindings = source.slice(statement.bindingsStart, statement.bindingsEnd)
@@ -502,9 +620,12 @@ function scanBindings(file, source, modulePattern, namePattern, rule) {
       hits.push(toHit(rule, file, lineOf(source, statement.start)))
     }
     if (rule.usageAfterBinding === true) {
-      usagePattern.lastIndex = statement.end
-      const usage = usagePattern.exec(source)
-      if (usage !== null) hits.push(toHit(rule, file, lineOf(source, usage.index)))
+      while (usagePointer < usageMatches.length && usageMatches[usagePointer].index < statement.end) {
+        usagePointer += 1
+      }
+      if (usagePointer < usageMatches.length) {
+        hits.push(toHit(rule, file, lineOf(source, usageMatches[usagePointer].index)))
+      }
     }
   }
   return hits

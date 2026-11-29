@@ -227,6 +227,76 @@ test('single-loop rejects a star-as re-export of the runtime barrel', () => {
   assert.deepEqual(ruleIds(hits), ['single-loop'])
 })
 
+test('single-loop sees imports after quote and slash-star regex literals', () => {
+  for (const literal of [`/['"]/`, `/[/*]/`]) {
+    const source = `const q = ${literal}\nimport { runLoop } from '@agent2live/agent-runtime'`
+    const hits = scanFile('apps/server/src/services/x.ts', source)
+
+    assert.deepEqual(ruleIds(hits), ['single-loop'], literal)
+    assert.equal(hits[0].line, 2)
+  }
+})
+
+test('single-loop sees a re-export after a regex literal', () => {
+  const source = `const q = /['"]/\nexport { runLoop } from '@agent2live/agent-runtime'`
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+  assert.equal(hits[0].line, 2)
+})
+
+test('single-loop sees a namespace import after a regex literal', () => {
+  const source = `const q = /[/*]/\nimport * as runtime from '@agent2live/agent-runtime'`
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+  assert.equal(hits[0].line, 2)
+})
+
+test('single-loop sees a dynamic import after a regex literal', () => {
+  const source = `const q = /['"]/\nconst runtime = await import('@agent2live/agent-runtime')`
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+  assert.equal(hits[0].line, 2)
+})
+
+test('provider-classes sees an import after a regex literal', () => {
+  const source = `const q = /['"]/\nimport { OpenAIChatProvider } from '@agent2live/providers'`
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['provider-classes'])
+  assert.equal(hits[0].line, 2)
+})
+
+test('comments containing regex-like quotes are still skipped as comments', () => {
+  const source = `/* /['"]/ */\nimport { runLoop } from '@agent2live/agent-runtime'`
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+  assert.equal(hits[0].line, 2)
+})
+
+test('division does not hide a later loop import', () => {
+  const source = `const ratio = a / b\nimport { runLoop } from '@agent2live/agent-runtime'`
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+  assert.equal(hits[0].line, 2)
+})
+
+test('balanced brace lookalikes scan near-linearly', () => {
+  const small = timedScan('import {'.repeat(5_000) + '}'.repeat(5_000))
+  const large = timedScan('import {'.repeat(20_000) + '}'.repeat(20_000))
+
+  assert.deepEqual(small.hits, [])
+  assert.deepEqual(large.hits, [])
+  assert.ok(
+    large.elapsed < small.elapsed * 8 + 500,
+    `small=${small.elapsed.toFixed(1)}ms large=${large.elapsed.toFixed(1)}ms`
+  )
+})
+
 test('pathological unclosed line comments scan in bounded time', () => {
   const source = `import {\n${'//x\n'.repeat(20_000)}`
   const { hits, elapsed } = timedScan(source)
