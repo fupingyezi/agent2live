@@ -184,6 +184,7 @@ describe('psd2live binder error contracts', () => {
     expect(getErrorDefinition('LIVE2D_BINDER_FAILED').httpStatus).toBe(502)
     expect(getErrorDefinition('LIVE2D_BINDER_FAILED').retryable).toBe(false)
     expect(getErrorDefinition('LIVE2D_BINDER_TIMEOUT').httpStatus).toBe(504)
+    expect(getErrorDefinition('LIVE2D_BINDER_TIMEOUT').retryable).toBe(false)
     expect(getErrorDefinition('LIVE2D_BINDER_CANCELLED').category).toBe('cancelled')
     expect(getErrorDefinition('LIVE2D_BINDER_CANCELLED').httpStatus).toBe(499)
     expect(getErrorDefinition('LIVE2D_CORE_MISSING').httpStatus).toBe(503)

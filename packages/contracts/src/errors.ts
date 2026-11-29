@@ -303,12 +303,12 @@ export const ERROR_REGISTRY = {
     'LIVE2D_BINDER_TIMEOUT',
     504,
     'dependency',
-    true,
+    false,
     'error',
     'errors.live2dBinderTimeout',
     'retry',
     '绑定构建超时',
-    '等待绑定器完成超时',
+    '等待绑定器完成超时，可手动重试',
     z
       .object({
         step: z.string().min(1).max(32).optional(),
