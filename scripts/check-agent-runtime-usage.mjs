@@ -138,6 +138,8 @@ export const RULES = [
       'apps/server/src/agent/gateway-provider.ts',
       // 健康探针必须直接调用 provider，它们是 Provider 可用性的唯一观测点。
       'apps/server/src/services/provider-probes.ts',
+      // image.generate 工具的宿主实现只在共享运行的工具执行内调用图像 Provider。
+      'apps/server/src/live2d/preparation/ready-art.ts',
       // 以下服务仍在直接调用 Provider，迁移到 Agent 工具后必须移除豁免：
       'apps/server/src/services/generations.ts',
       'apps/server/src/services/prompt-suggestions.ts',
@@ -175,6 +177,8 @@ export const RULES = [
       'apps/server/src/agent/gateway-provider.ts',
       'apps/server/src/agent/adapter.test.ts',
       'apps/server/src/agent/sweep.test.ts',
+      // image.generate 工具的宿主实现经共享运行执行，不构成第二套 Provider 调用循环。
+      'apps/server/src/live2d/preparation/ready-art.ts',
       // 验收测试把该标识当作扫描词，断言运行时包内部零引用，不构成 Provider 依赖。
       'apps/server/src/agent/agent-layer-acceptance.test.ts',
       // 以下服务仍在直接调用 Provider，迁移到 Agent 工具后必须移除豁免：

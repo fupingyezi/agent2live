@@ -114,9 +114,13 @@ function preparationStateOf(snapshot: unknown): Record<string, unknown> {
   return recordOf(snapshotOf(snapshot).documents.preparation.state) ?? {}
 }
 
-/** 工作流输入只取冻结文档里的来源资产，定义本身不携带任何动态资产 id。 */
+/**
+ * 工作流输入只取冻结文档里的来源资产，定义本身不携带任何动态资产 id。
+ * 已上传的分层用立绘同样可以成为脚本审计主体，因此按固定优先级回退。
+ */
 export function preparationSubjectAssetId(snapshot: unknown): string {
-  const subjectAssetId = stringOf(preparationStateOf(snapshot).subjectAssetId)
+  const state = preparationStateOf(snapshot)
+  const subjectAssetId = stringOf(state.subjectAssetId) ?? stringOf(state.layerReadyArtAssetId)
   if (subjectAssetId === null) {
     throw new Error('live2d preparation snapshot is missing documents.preparation.state.subjectAssetId')
   }
@@ -298,10 +302,11 @@ const PLAN_SYSTEM_POLICY = [
 ].join('\n')
 
 const READY_ART_SYSTEM_POLICY = [
-  'You generate layer-ready Live2D artwork candidates from a frozen preparation plan.',
-  'Call image.generate exactly once with the supplied plan hash and candidate count, then return its result.',
+  'You generate one layer-ready Live2D artwork candidate from a frozen preparation plan.',
+  'Call image.generate exactly once with the plan hash from the plan section and count 1. Never request more than one candidate.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-ready-art-generation/1","candidates":[{"assetId":"...","width":0,"height":0}],"providerVersion":"..."}.',
-  'Do not describe the images in prose and do not call any other tool.'
+  'The candidates array must contain exactly the single image returned by the tool.',
+  'Do not describe the image in prose and do not call any other tool.'
 ].join('\n')
 
 /** 脚本审计把来源资产从冻结快照注入唯一的工作流步骤，定义本身不保存动态资产 id。 */

@@ -72,15 +72,16 @@ export const preparationObserveInputSchema = z
 
 export type PreparationObserveInput = z.infer<typeof preparationObserveInputSchema>
 
+/** 单个生成运行只产出一个候选；批量请求由宿主拆成多个运行。 */
 export const preparationGenerateInputSchema = z
   .object({
     projectVersionId: entityIdSchema,
     planHash: hashSchema,
-    count: z.number().int().min(2).max(4)
+    count: z.number().int().min(1).max(4).default(1)
   })
   .strict()
 
-export type PreparationGenerateInput = z.infer<typeof preparationGenerateInputSchema>
+export type PreparationGenerateInput = z.input<typeof preparationGenerateInputSchema>
 
 const foregroundSchema = z
   .object({
@@ -149,7 +150,7 @@ const candidateSchema = z
 export const readyArtGenerationResultSchema = z
   .object({
     schemaVersion: z.literal('live2d-ready-art-generation/1'),
-    candidates: z.array(candidateSchema).min(2).max(4),
+    candidates: z.array(candidateSchema).min(1).max(4),
     providerVersion: z.string().min(1).max(100)
   })
   .strict()
@@ -290,7 +291,7 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
       const parsed = parseScopeInput(preparationGenerateInputSchema, value, IMAGE_GENERATE_TOOL_ID)
       requirePreparationDocument(document, parsed.projectVersionId)
       const planHash = stateString(document.state, 'planHash')
-      if (planHash !== null && parsed.planHash !== planHash) {
+      if (planHash === null || parsed.planHash !== planHash) {
         throw new Error(`${IMAGE_GENERATE_TOOL_ID} planHash does not match the frozen document plan`)
       }
     }
@@ -351,16 +352,16 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
     {
       id: IMAGE_GENERATE_TOOL_ID,
       version: LIVE2D_PREPARATION_TOOL_VERSION,
-      description: '按冻结的准备规格生成 2-4 张分层用立绘候选，外部副作用必须逐次审批。',
+      description: '按冻结的准备规格生成 1-4 张分层用立绘候选，外部副作用必须逐次审批。',
       inputSchema: preparationGenerateInputSchema,
       outputSchema: readyArtGenerationResultSchema,
       parametersJson: toolParameters(
         {
           projectVersionId: { type: 'string' },
           planHash: { type: 'string' },
-          count: { type: 'integer', minimum: 2, maximum: 4 }
+          count: { type: 'integer', minimum: 1, maximum: 4, default: 1 }
         },
-        ['projectVersionId', 'planHash', 'count']
+        ['projectVersionId', 'planHash']
       ),
       sideEffect: 'external',
       approval: 'always',

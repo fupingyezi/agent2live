@@ -49,6 +49,8 @@ import {
 import { createLive2DHostDomain } from '../live2d/agent-domain'
 import { runScriptAudit, toScriptAuditToolResult } from '../live2d/preparation/audit-script'
 import { Live2DPreparationService } from '../live2d/preparation/audit-service'
+import { PreparationPlannerService } from '../live2d/preparation/planner'
+import { createReadyArtGenerateCallback, ReadyArtService } from '../live2d/preparation/ready-art'
 import { AppError } from '../errors'
 import { Live2DBuildService } from '../live2d/builds'
 import { Live2DDocumentService } from '../live2d/documents'
@@ -100,6 +102,8 @@ export interface Services {
   live2dDocuments: Live2DDocumentService
   live2dEditRuns: Live2DEditRunService
   live2dPreparation: Live2DPreparationService
+  live2dPreparationPlanner: PreparationPlannerService
+  live2dReadyArt: ReadyArtService
   live2dProjects: Live2DProjectService
   withEvents: typeof withEvents
 }
@@ -191,10 +195,6 @@ export function createServices(deps: ServiceDeps): Services {
     if (!row) throw new Error(`live2d project version ${projectVersionId} has no source artwork`)
     return row.artworkAssetId
   }
-  // 生成实现尚未接入时显式失败，避免静默返回空候选。
-  const preparationToolNotConfigured = (): never => {
-    throw new Error('live2d preparation tool callback not configured')
-  }
   // 检查回调只负责装配冻结文档的目标与主体字节；文档、版本和资产一致性已由工具作用域校验。
   const inspectPreparation: InspectCallback = async (input) => {
     const preparation = live2dDocuments
@@ -209,12 +209,20 @@ export function createServices(deps: ServiceDeps): Services {
   }
   // 视觉裁剪只读取已上传主体并落有界局部图资产，不经过任何模型调用。
   const observePreparation = createPreparationObserveCallback({ assets })
+  // 图像生成在运行内解析启用的图像连接，并以来源立绘作为身份参考入库。
+  const generatePreparation = createReadyArtGenerateCallback({
+    documents: live2dDocuments,
+    assets,
+    connections: providerConnections,
+    registry: providerRegistry,
+    sourceArtworkAssetId
+  })
   const live2dPreparationTools = createPreparationToolHandles({
     documents: live2dDocuments,
     sourceArtworkAssetId,
     inspect: inspectPreparation,
     observe: observePreparation,
-    generate: preparationToolNotConfigured
+    generate: generatePreparation
   })
   const live2dDomain = createLive2DHostDomain({
     documents: live2dDocuments,
@@ -329,6 +337,26 @@ export function createServices(deps: ServiceDeps): Services {
   void live2dPreparation.reconcile().catch((error: unknown) => {
     console.error('live2d preparation reconcile failed', error)
   })
+  // 规划与生成都只经共享 Harness 创建运行；服务本身不接触 Provider 调用循环。
+  const live2dPreparationPlanner = new PreparationPlannerService({
+    db,
+    clock,
+    documents: live2dDocuments,
+    projects: live2dProjects,
+    connections: providerConnections,
+    agent: agent.harness
+  })
+  const live2dReadyArt = new ReadyArtService({
+    db,
+    clock,
+    documents: live2dDocuments,
+    projects: live2dProjects,
+    editRuns: live2dEditRuns,
+    assets,
+    connections: providerConnections,
+    agent: agent.harness,
+    preparation: live2dPreparation
+  })
   const live2dBuilds = new Live2DBuildService({ db, clock, audit, events })
   const backups = new BackupService({
     db,
@@ -387,6 +415,8 @@ export function createServices(deps: ServiceDeps): Services {
     live2dDocuments,
     live2dEditRuns,
     live2dPreparation,
+    live2dPreparationPlanner,
+    live2dReadyArt,
     live2dProjects,
     withEvents
   }

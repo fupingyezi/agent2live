@@ -197,6 +197,25 @@ export const markLive2DPreparationReadyInputSchema = z.object({ auditId: entityI
 
 export type MarkLive2DPreparationReadyInput = z.infer<typeof markLive2DPreparationReadyInputSchema>
 
+/** 规划请求可显式指定模型；省略时只写确定性规格，不创建 Agent 运行。 */
+export const planPreparationInputSchema = z
+  .object({
+    target: targetRequirementsSchema,
+    identityAnchors: z.array(z.string().min(1).max(200)).max(20).optional(),
+    notes: z.string().max(2000).optional(),
+    model: z
+      .object({
+        connectionId: entityIdSchema,
+        modelId: z.string().min(1).max(128)
+      })
+      .strict()
+      .optional()
+  })
+  .strict()
+
+export type PlanPreparationInput = z.infer<typeof planPreparationInputSchema>
+
+/** 公开生成请求是候选总数；每个候选仍由独立的生成运行承载。 */
 export const generateReadyArtInputSchema = z
   .object({
     planHash: hashSchema,
@@ -205,6 +224,27 @@ export const generateReadyArtInputSchema = z
   .strict()
 
 export type GenerateReadyArtInput = z.infer<typeof generateReadyArtInputSchema>
+
+export interface Live2DPreparationPlanStartResult {
+  agentRunId: string | null
+  planHash: string
+}
+
+export interface Live2DReadyArtRunStartResult {
+  candidateIndex: number
+  agentRunId: string
+  /** 候选记录在运行收尾后写入；首次响应时通常为空。 */
+  editRunId: string | null
+}
+
+export interface Live2DReadyArtRunsStartResult {
+  items: Live2DReadyArtRunStartResult[]
+}
+
+export interface Live2DReadyArtUploadResult {
+  assetId: string
+  auditId: string
+}
 
 export interface Live2DAuditDto {
   id: string

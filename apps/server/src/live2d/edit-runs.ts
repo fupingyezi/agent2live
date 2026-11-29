@@ -282,6 +282,13 @@ export class Live2DEditRunService {
     })
   }
 
+  /** 运行与候选一一对应；重复请求据此返回已记录的候选标识。 */
+  findByAgentRunId(agentRunId: string): Live2DEditRunDto | null {
+    if (!isId('agentRun', agentRunId)) return null
+    const row = this.findRunByAgentRunId(agentRunId)
+    return row === undefined ? null : toEditRunDto(row)
+  }
+
   /** 文档维度的候选列表按创建时间倒序；同一游标内再按 id 倒序保持稳定分页顺序。 */
   listForDocument(documentId: string): Live2DEditRunDto[] {
     this.deps.documents.get(documentId)

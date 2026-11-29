@@ -1,15 +1,27 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import {
   decisionLive2DAuditInputSchema,
+  generateReadyArtInputSchema,
   markLive2DPreparationReadyInputSchema,
+  planPreparationInputSchema,
   startLive2DAuditInputSchema
 } from '@agent2live/contracts'
+import { AppError } from '../errors'
 import { etagFor, parseIfMatch } from '../http/conditional'
+import type { Live2DDocumentService } from '../live2d/documents'
+import type { Live2DEditRunService } from '../live2d/edit-runs'
 import type { Live2DPreparationService } from '../live2d/preparation/audit-service'
+import type { PreparationPlannerService } from '../live2d/preparation/planner'
+import type { ReadyArtService } from '../live2d/preparation/ready-art'
 import { idsOf, requireIdempotencyKey } from './helpers'
+import { mapMultipartError, readMultipart, UPLOAD_FILE_LIMIT } from './multipart'
 
 export interface Live2DPreparationRouteDeps {
   live2dPreparation: Live2DPreparationService
+  live2dPreparationPlanner: PreparationPlannerService
+  live2dReadyArt: ReadyArtService
+  live2dDocuments: Live2DDocumentService
+  live2dEditRuns: Live2DEditRunService
 }
 
 function ifMatch(request: FastifyRequest): number {
@@ -17,9 +29,17 @@ function ifMatch(request: FastifyRequest): number {
   return parseIfMatch(Array.isArray(value) ? value[0] : value)
 }
 
+function requirePreparationDocument(documents: Live2DDocumentService, documentId: string) {
+  const document = documents.get(documentId)
+  if (document.kind !== 'preparation') {
+    throw new AppError('REQUEST_INVALID', { reason: 'route requires a preparation document' })
+  }
+  return document
+}
+
 /**
- * 审计与完成准备的路由只做校验和转发：耗时发生在共享运行里，请求内不等 Provider。
- * 同一幂等键的重复创建由运行存储收敛，响应始终返回同一组审计与运行标识。
+ * 审计、规划与生成的路由只做校验和转发：耗时发生在共享运行里，请求内不等 Provider。
+ * 同一幂等键的重复创建由运行存储收敛，响应始终返回同一组运行标识。
  */
 export function registerLive2DPreparationRoutes(
   app: FastifyInstance,
@@ -27,6 +47,10 @@ export function registerLive2DPreparationRoutes(
 ): void {
   const audits = '/api/v1/live2d-project-versions/:id/preparation/audits'
   const ready = '/api/v1/live2d-project-versions/:id/preparation/ready'
+  const planRuns = '/api/v1/live2d-documents/:id/preparation-plan-runs'
+  const readyArtRuns = '/api/v1/live2d-documents/:id/ready-art-runs'
+  const readyArtUploads = '/api/v1/live2d-documents/:id/ready-art-uploads'
+  const editRuns = '/api/v1/live2d-documents/:id/edit-runs'
 
   app.post(audits, async (request, reply) => {
     const { id } = request.params as { id: string }
@@ -60,5 +84,70 @@ export function registerLive2DPreparationRoutes(
     const body = deps.live2dPreparation.markReady(id, expected, input.auditId, idsOf(request))
     reply.header('etag', etagFor(body.rowVersion))
     return body
+  })
+
+  app.post(planRuns, async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const key = requireIdempotencyKey(request)
+    const input = planPreparationInputSchema.parse(request.body)
+    const document = requirePreparationDocument(deps.live2dDocuments, id)
+    const body = await deps.live2dPreparationPlanner.plan(
+      document.live2dProjectVersionId,
+      input,
+      key,
+      idsOf(request)
+    )
+    reply.status(202)
+    return body
+  })
+
+  app.post(readyArtRuns, async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const key = requireIdempotencyKey(request)
+    const input = generateReadyArtInputSchema.parse(request.body)
+    const document = requirePreparationDocument(deps.live2dDocuments, id)
+    const items = []
+    for (let candidateIndex = 0; candidateIndex < input.count; candidateIndex += 1) {
+      const started = await deps.live2dReadyArt.generateCandidate(
+        document.live2dProjectVersionId,
+        { planHash: input.planHash, candidateIndex },
+        `${key}:${candidateIndex}`,
+        idsOf(request)
+      )
+      items.push({ candidateIndex, ...started })
+    }
+    reply.status(202)
+    return { items }
+  })
+
+  app.post(readyArtUploads, async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const expected = ifMatch(request)
+    const key = requireIdempotencyKey(request)
+    let parsed: Awaited<ReturnType<typeof readMultipart>>
+    try {
+      parsed = await readMultipart(request, { maxFiles: 1, maxFileBytes: UPLOAD_FILE_LIMIT })
+    } catch (error) {
+      mapMultipartError(error)
+    }
+    const part = parsed.files.get('file')
+    if (!part) throw new AppError('REQUEST_INVALID', { reason: 'expected field file' })
+    if (part.mimeType !== 'image/png' && part.mimeType !== 'image/jpeg') {
+      throw new AppError('REQUEST_INVALID', { reason: 'ready art must be a PNG or JPEG image' })
+    }
+    const body = await deps.live2dReadyArt.uploadReadyArt(
+      id,
+      { bytes: part.bytes, mediaType: part.mimeType, originalName: part.filename },
+      expected,
+      key,
+      idsOf(request)
+    )
+    reply.status(202).header('location', `/api/v1/assets/${body.assetId}`)
+    return body
+  })
+
+  app.get(editRuns, async (request) => {
+    const { id } = request.params as { id: string }
+    return { items: deps.live2dEditRuns.listForDocument(id) }
   })
 }

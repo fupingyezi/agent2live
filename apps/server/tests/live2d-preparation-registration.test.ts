@@ -632,10 +632,16 @@ describe('live2d preparation tools', () => {
     expect(
       preparationGenerateInputSchema.safeParse({
         projectVersionId: PROJECT_VERSION_ID,
+        planHash: 'a'.repeat(64)
+      })
+    ).toMatchObject({ success: true, data: { count: 1 } })
+    expect(
+      preparationGenerateInputSchema.safeParse({
+        projectVersionId: PROJECT_VERSION_ID,
         planHash: 'a'.repeat(64),
         count: 1
       }).success
-    ).toBe(false)
+    ).toBe(true)
     expect(
       preparationGenerateInputSchema.safeParse({
         projectVersionId: PROJECT_VERSION_ID,
@@ -701,7 +707,7 @@ describe('live2d preparation tools', () => {
         ...generation,
         candidates: generation.candidates.slice(0, 1)
       }).success
-    ).toBe(false)
+    ).toBe(true)
     expect(
       readyArtGenerationResultSchema.safeParse({
         ...generation,
@@ -922,12 +928,18 @@ describe('live2d preparation tool scope', () => {
         })
         expect(binding.resource.baseHash).toBe(documents.get(preparation.id).contentHash)
       }
+      const withPlan = documents.patch(
+        preparation.id,
+        { state: { ...preparation.state, planHash: PLAN_HASH } },
+        preparation.rowVersion,
+        { requestId: 'scope-plan', traceId: 'scope-plan' }
+      )
       const generateBinding = await scopeOf(handles[2]!).resolveBinding(
-        { projectVersionId: seed.live2dProjectVersionId, planHash: 'a'.repeat(64), count: 2 },
+        { projectVersionId: seed.live2dProjectVersionId, planHash: PLAN_HASH, count: 2 },
         context
       )
       expect(generateBinding.rootScope).toEqual(runScope)
-      expect(generateBinding.resource.baseHash).toBe(documents.get(preparation.id).contentHash)
+      expect(generateBinding.resource.baseHash).toBe(withPlan.contentHash)
 
       const inspectScope = scopeOf(handles[0]!)
       await expect(
@@ -1024,7 +1036,7 @@ describe('live2d preparation tool scope', () => {
         { projectVersionId: PROJECT_VERSION_ID, planHash: 'd'.repeat(64), count: 2 },
         runContextOf(noPlanDocument.id)
       )
-    ).resolves.toMatchObject({ rootScope: { id: noPlanDocument.id } })
+    ).rejects.toThrow(/planHash/)
 
     for (const kind of ['layers', 'rig'] as const) {
       const document = documentDto(`l2ddoc_wrong_${kind}`, kind, {

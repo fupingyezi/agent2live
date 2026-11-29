@@ -222,7 +222,13 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
       live2dEditRuns: services.live2dEditRuns,
       idempotency: services.idempotency
     })
-    registerLive2DPreparationRoutes(scope, { live2dPreparation: services.live2dPreparation })
+    registerLive2DPreparationRoutes(scope, {
+      live2dPreparation: services.live2dPreparation,
+      live2dPreparationPlanner: services.live2dPreparationPlanner,
+      live2dReadyArt: services.live2dReadyArt,
+      live2dDocuments: services.live2dDocuments,
+      live2dEditRuns: services.live2dEditRuns
+    })
     registerForkRoutes(scope, {
       forks: services.forks,
       idempotency: services.idempotency

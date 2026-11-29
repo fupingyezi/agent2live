@@ -237,14 +237,16 @@ export class Live2DPreparationService {
     projectVersionId: string,
     input: StartLive2DAuditInput,
     idempotencyKey: string,
-    ids: RequestIds
+    ids: RequestIds,
+    options: { persistInput?: boolean } = {}
   ): Promise<{ auditId: string; agentRunId: string }> {
     const version = this.deps.projects.getVersion(projectVersionId)
     const document = this.preparationDocument(projectVersionId)
     const asset = this.requireSubjectAsset(input.subjectAssetId)
     this.requireAllowedSubject(document, input.subjectAssetId)
     const vision = this.requireVisionSelection(projectVersionId, input)
-    this.persistAuditInput(document, input, ids)
+    // 已经由其它请求写入主体与目标的审计只读这份状态，避免重复或覆盖用户编辑。
+    if (options.persistInput !== false) this.persistAuditInput(document, input, ids)
 
     const inputHash = hashCanonical({
       subjectAssetId: input.subjectAssetId,
@@ -672,7 +674,14 @@ export class Live2DPreparationService {
     } catch {
       return null
     }
-    const subjectAssetId = stateAssetId(state, 'subjectAssetId')
+    // 审计主体可以来自显式主体或已上传的分层用立绘；仍绑定在文档上的原主体保持有效。
+    const allowedSubjects = [
+      stateAssetId(state, 'subjectAssetId'),
+      stateAssetId(state, 'layerReadyArtAssetId')
+    ].filter((assetId): assetId is string => assetId !== null)
+    const subjectAssetId = allowedSubjects.includes(row.subject_asset_id)
+      ? row.subject_asset_id
+      : (allowedSubjects[0] ?? null)
     const target = targetRequirementsSchema.safeParse(state.target)
     if (subjectAssetId === null || !target.success) return null
     let subjectSha256: string

@@ -399,6 +399,30 @@ export interface Live2DAuditListResponse {
   items: Live2DAuditDto[]
 }
 
+export interface Live2DEditRunListResponse {
+  items: Live2DEditRunDto[]
+}
+
+export interface Live2DPreparationPlanStartResult {
+  agentRunId: string | null
+  planHash: string
+}
+
+export interface Live2DReadyArtRunStartResult {
+  candidateIndex: number
+  agentRunId: string
+  editRunId: string | null
+}
+
+export interface Live2DReadyArtRunsStartResult {
+  items: Live2DReadyArtRunStartResult[]
+}
+
+export interface Live2DReadyArtUploadResult {
+  assetId: string
+  auditId: string
+}
+
 export interface GenerationCandidateDto {
   id: string
   generationId: string
@@ -724,10 +748,15 @@ export const responseTypeNames = [
   'Live2DEditOperationDto',
   'Live2DEditOperationListResponse',
   'Live2DEditRunDto',
+  'Live2DEditRunListResponse',
   'Live2DAuditDecisionDto',
   'Live2DAuditDto',
   'Live2DAuditStartResult',
   'Live2DAuditListResponse',
+  'Live2DPreparationPlanStartResult',
+  'Live2DReadyArtRunStartResult',
+  'Live2DReadyArtRunsStartResult',
+  'Live2DReadyArtUploadResult',
   'JobDto',
   'JobEventDto',
   'JobEventListResponse',

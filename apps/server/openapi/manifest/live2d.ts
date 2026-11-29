@@ -1,10 +1,13 @@
+import { z } from 'zod'
 import {
   createLive2DProjectInputSchema,
   createLive2DProjectVersionInputSchema,
   decisionLive2DAuditInputSchema,
+  generateReadyArtInputSchema,
   markLive2DPreparationReadyInputSchema,
   openLive2DProjectVersionInputSchema,
   patchLive2DDocumentInputSchema,
+  planPreparationInputSchema,
   setLive2DStageInputSchema,
   startLive2DAuditInputSchema
 } from '@agent2live/contracts'
@@ -263,5 +266,57 @@ export const live2dOperations: OperationSpec[] = [
     headers: ['if-match'],
     responseHeaders: ['etag'],
     responses: { 200: json('Live2DDocumentDto') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-documents/:id/preparation-plan-runs',
+    operationId: 'live2d.preparation.plan',
+    tag: 'Live2D',
+    summary: '写入准备规格并按需启动模型细化',
+    description:
+      '确定性规格总是同步写入文档；只有显式选择聊天模型时才创建规划运行并立即返回 202。规划运行不产生可审批候选。',
+    params: params({ id: id('l2ddoc') }),
+    request: { kind: 'json', schema: planPreparationInputSchema },
+    headers: ['idempotency-key'],
+    responses: { 202: json('Live2DPreparationPlanStartResult') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-documents/:id/ready-art-runs',
+    operationId: 'live2d.preparation.readyArt.generate',
+    tag: 'Live2D',
+    summary: '启动分层用立绘候选生成',
+    description:
+      '每个候选由独立的 ready_art 运行承载并立即返回 202；候选在运行收尾后写入编辑运行，图片生成不在请求内等待。',
+    params: params({ id: id('l2ddoc') }),
+    request: { kind: 'json', schema: generateReadyArtInputSchema },
+    headers: ['idempotency-key'],
+    responses: { 202: json('Live2DReadyArtRunsStartResult') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-documents/:id/ready-art-uploads',
+    operationId: 'live2d.preparation.readyArt.upload',
+    tag: 'Live2D',
+    summary: '上传分层用立绘并启动确定性审计',
+    description:
+      '上传只写一次手工文档编辑并启动脚本审计，不创建 AI 候选。If-Match 是准备文档的当前 rowVersion。',
+    params: params({ id: id('l2ddoc') }),
+    request: { kind: 'multipart', metadata: z.object({}), files: 'single' },
+    headers: ['if-match', 'idempotency-key'],
+    responses: { 202: json('Live2DReadyArtUploadResult') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d-documents/:id/edit-runs',
+    operationId: 'live2d.documents.editRuns.list',
+    tag: 'Live2D',
+    summary: '列出 Live2D 编辑文档的 AI 候选',
+    params: params({ id: id('l2ddoc') }),
+    responses: { 200: json('Live2DEditRunListResponse') }
   }
 ]
