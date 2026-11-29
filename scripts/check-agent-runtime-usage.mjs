@@ -16,22 +16,11 @@ const TEST_FILE = /\.test\.tsx?$|(?:^|\/)__tests__\//
 
 const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'coverage', '.git', '.turbo'])
 
-// A binding clause may contain comments and newlines, and `from` may follow the
-// closing brace without whitespace, so the import grammar tolerates both.
-// Imports and re-exports are matched separately so an unrelated statement
-// cannot be swallowed into the next import's `from` clause.
-const GAP = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))*`
-const BRACED_BINDINGS = String.raw`\{(?:(?:\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)|[^}])*\}`
-const IMPORT_BINDINGS = String.raw`(?:type\s*)?(?:[\w$]+\s*(?:,\s*(?:${BRACED_BINDINGS}|\*\s*as\s+\w+))?|${BRACED_BINDINGS}|\*\s*as\s+\w+)`
-const IMPORT_STATEMENT = new RegExp(
-  String.raw`\bimport${GAP}${IMPORT_BINDINGS}${GAP}from${GAP}['"][^'"]+['"]`,
-  'g'
-)
-const EXPORT_FROM_STATEMENT =
-  /\bexport\s+(?:type\s+)?(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s+from\s*['"][^'"]+['"]/g
-const BINDING_STATEMENTS = [IMPORT_STATEMENT, EXPORT_FROM_STATEMENT]
-const STAR_REEXPORT = /^\s*export\s+(?:type\s+)?\*(?:\s+as\s+\w+)?\s+from\s*['"]/
-const NAMESPACE_IMPORT = new RegExp(String.raw`^\s*import${GAP}(?:type${GAP})?\*${GAP}as${GAP}\w+`)
+// Import/export statements are parsed character by character: comments and
+// strings inside a binding clause make a backtracking regex exponential, while
+// a single pass keeps every input linear.
+const IDENT_START = /[A-Za-z_$]/
+const IDENT_CHAR = /[\w$]/
 
 // 业务侧只要拿到适配器或 mock 工厂就能自行构造 Provider，因此绑定与后续使用都要拦。
 const PROVIDER_ADAPTER_NAMES =
@@ -53,8 +42,8 @@ export const RULES = [
   {
     id: 'single-loop',
     files: ['apps/server/src/**', 'packages/**/src/**'],
-    pattern: /from\s*['"]@agent2live\/agent-runtime['"]|from\s*['"][^'"]*loop\/engine['"]/,
-    importPattern: /LoopEngine|runLoop|createChunkEmitter/,
+    bindingModule: /^@agent2live\/agent-runtime$|loop\/engine$/,
+    bindingNames: /LoopEngine|runLoop|createChunkEmitter/,
     // 命名空间导入会把整包对象交给业务代码，无法从绑定名上识别 loop 符号。
     namespaceImports: true,
     // 动态导入整包或 loop/engine 与静态导入等价，同样不能出现在业务代码里。
@@ -86,12 +75,12 @@ export const RULES = [
   {
     id: 'provider-classes',
     files: ['apps/server/src/**'],
-    pattern: new RegExp(`from\\s*['"][^'"]*@agent2live\\/providers['"][\\s\\S]*?(${PROVIDER_ADAPTER_NAMES})`),
-    bindingPattern: /from\s*['"][^'"]*@agent2live\/providers['"]/,
+    bindingModule: /@agent2live\/providers$/,
     bindingNames: new RegExp(PROVIDER_ADAPTER_NAMES),
+    // 命名空间导入可能不出现类名，需在使用处继续追踪。
+    usageAfterBinding: true,
     allow: ['apps/server/src/agent/gateway-provider.ts', 'apps/server/src/services/provider-registry.ts'],
     exemptTests: true,
-    spanLines: true,
     hint: '业务代码不得直接实例化 Provider 适配器'
   },
   {
@@ -223,22 +212,299 @@ function scanLines(file, source, rule) {
   return hits
 }
 
-function scanBindingStatements(file, source, modulePattern, namePattern, rule) {
-  const hits = []
-  for (const statementPattern of BINDING_STATEMENTS) {
-    for (const match of source.matchAll(statementPattern)) {
-      const statement = match[0]
-      if (!modulePattern.test(statement)) continue
-      const name = namePattern.exec(statement)
-      if (name !== null) {
-        hits.push(toHit(rule, file, lineOf(source, match.index + name.index)))
+function skipComment(source, index) {
+  if (source[index] !== '/') return -1
+  const next = source[index + 1]
+  if (next === '/') {
+    let cursor = index + 2
+    while (cursor < source.length && source[cursor] !== '\n') cursor += 1
+    return cursor
+  }
+  if (next === '*') {
+    const close = source.indexOf('*/', index + 2)
+    return close === -1 ? source.length : close + 2
+  }
+  return -1
+}
+
+function skipString(source, index) {
+  const quote = source[index]
+  let cursor = index + 1
+  while (cursor < source.length) {
+    if (source[cursor] === '\\') {
+      cursor += 2
+      continue
+    }
+    if (source[cursor] === quote) return cursor + 1
+    cursor += 1
+  }
+  return cursor
+}
+
+function skipTrivia(source, index) {
+  let cursor = index
+  while (cursor < source.length) {
+    const char = source[cursor]
+    if (/\s/.test(char)) {
+      cursor += 1
+      continue
+    }
+    if (char === '/') {
+      const commentEnd = skipComment(source, cursor)
+      if (commentEnd !== -1) {
+        cursor = commentEnd
         continue
       }
-      // 星号再导出与命名空间导入没有具名符号，但会把被守卫的模块整体暴露给业务代码。
-      if (STAR_REEXPORT.test(statement)) hits.push(toHit(rule, file, lineOf(source, match.index)))
-      if (rule.namespaceImports === true && NAMESPACE_IMPORT.test(statement)) {
-        hits.push(toHit(rule, file, lineOf(source, match.index)))
+    }
+    break
+  }
+  return cursor
+}
+
+function readWord(source, index) {
+  let cursor = index
+  while (cursor < source.length && IDENT_CHAR.test(source[cursor])) cursor += 1
+  return { word: source.slice(index, cursor), end: cursor }
+}
+
+function startsWithKeyword(source, index, word) {
+  return (
+    source.startsWith(word, index) &&
+    !IDENT_CHAR.test(source[index - 1] ?? '') &&
+    !IDENT_CHAR.test(source[index + word.length] ?? '')
+  )
+}
+
+function parseModuleString(source, index) {
+  const quote = source[index]
+  if (quote !== "'" && quote !== '"') return null
+  let cursor = index + 1
+  let value = ''
+  while (cursor < source.length) {
+    const char = source[cursor]
+    if (char === '\\') {
+      value += source[cursor + 1] ?? ''
+      cursor += 2
+      continue
+    }
+    if (char === quote) return { value, end: cursor + 1 }
+    value += char
+    cursor += 1
+  }
+  return null
+}
+
+function parseBracedBindings(source, index, context) {
+  // An earlier scan that reached EOF proved there is no closing brace after it,
+  // so later candidates can fail immediately instead of rescanning the tail.
+  if (index >= context.unclosedBraceFrom) return -1
+  let depth = 0
+  let cursor = index
+  while (cursor < source.length) {
+    const char = source[cursor]
+    if (char === '/') {
+      const commentEnd = skipComment(source, cursor)
+      if (commentEnd !== -1) {
+        cursor = commentEnd
+        continue
       }
+    }
+    if (char === "'" || char === '"' || char === '`') {
+      cursor = skipString(source, cursor)
+      continue
+    }
+    if (char === '{') depth += 1
+    else if (char === '}') {
+      depth -= 1
+      if (depth === 0) return cursor + 1
+    }
+    cursor += 1
+  }
+  context.unclosedBraceFrom = Math.min(context.unclosedBraceFrom, index)
+  return -1
+}
+
+function parseNamespaceBinding(source, index) {
+  let cursor = skipTrivia(source, index + 1)
+  if (!startsWithKeyword(source, cursor, 'as')) return -1
+  cursor = skipTrivia(source, cursor + 2)
+  if (cursor >= source.length || !IDENT_START.test(source[cursor])) return -1
+  return readWord(source, cursor).end
+}
+
+function parseImportStatement(source, start, keywordEnd, context) {
+  let cursor = skipTrivia(source, keywordEnd)
+  const first = source[cursor]
+  if (first === '(' || first === '.') return null
+  if (startsWithKeyword(source, cursor, 'type')) {
+    const afterType = skipTrivia(source, cursor + 4)
+    const next = source[afterType]
+    if (next === '{' || next === '*' || (next !== undefined && IDENT_START.test(next))) {
+      cursor = afterType
+    }
+  }
+  const bindingsStart = cursor
+  let bindingsEnd = cursor
+  let namespace = false
+  const binding = source[cursor]
+  if (binding === '{') {
+    const end = parseBracedBindings(source, cursor, context)
+    if (end === -1) return null
+    bindingsEnd = end
+    cursor = end
+  } else if (binding === '*') {
+    const end = parseNamespaceBinding(source, cursor)
+    if (end === -1) return null
+    namespace = true
+    bindingsEnd = end
+    cursor = end
+  } else if (binding !== undefined && IDENT_START.test(binding)) {
+    const identifier = readWord(source, cursor)
+    bindingsEnd = identifier.end
+    cursor = skipTrivia(source, identifier.end)
+    if (source[cursor] === ',') {
+      const afterComma = skipTrivia(source, cursor + 1)
+      if (source[afterComma] === '{') {
+        const end = parseBracedBindings(source, afterComma, context)
+        if (end === -1) return null
+        bindingsEnd = end
+        cursor = end
+      } else if (source[afterComma] === '*') {
+        const end = parseNamespaceBinding(source, afterComma)
+        if (end === -1) return null
+        namespace = true
+        bindingsEnd = end
+        cursor = end
+      } else return null
+    }
+  } else return null
+  cursor = skipTrivia(source, cursor)
+  if (!startsWithKeyword(source, cursor, 'from')) return null
+  cursor = skipTrivia(source, cursor + 4)
+  const specifier = parseModuleString(source, cursor)
+  if (specifier === null) return null
+  return {
+    kind: 'import',
+    start,
+    end: specifier.end,
+    module: specifier.value,
+    namespace,
+    bindingsStart,
+    bindingsEnd
+  }
+}
+
+function parseExportStatement(source, start, keywordEnd, context) {
+  let cursor = skipTrivia(source, keywordEnd)
+  if (startsWithKeyword(source, cursor, 'type')) {
+    const afterType = skipTrivia(source, cursor + 4)
+    if (source[afterType] === '{' || source[afterType] === '*') cursor = afterType
+  }
+  const bindingsStart = cursor
+  let bindingsEnd = cursor
+  let star = false
+  const binding = source[cursor]
+  if (binding === '{') {
+    const end = parseBracedBindings(source, cursor, context)
+    if (end === -1) return null
+    bindingsEnd = end
+    cursor = end
+  } else if (binding === '*') {
+    star = true
+    let afterStar = skipTrivia(source, cursor + 1)
+    if (startsWithKeyword(source, afterStar, 'as')) {
+      afterStar = skipTrivia(source, afterStar + 2)
+      if (afterStar >= source.length || !IDENT_START.test(source[afterStar])) return null
+      const identifier = readWord(source, afterStar)
+      bindingsEnd = identifier.end
+      cursor = identifier.end
+    } else {
+      bindingsEnd = cursor + 1
+      cursor += 1
+    }
+  } else return null
+  cursor = skipTrivia(source, cursor)
+  if (!startsWithKeyword(source, cursor, 'from')) return null
+  cursor = skipTrivia(source, cursor + 4)
+  const specifier = parseModuleString(source, cursor)
+  if (specifier === null) return null
+  return {
+    kind: 'export',
+    start,
+    end: specifier.end,
+    module: specifier.value,
+    star,
+    bindingsStart,
+    bindingsEnd
+  }
+}
+
+function scanModuleBindings(source) {
+  const statements = []
+  const context = { unclosedBraceFrom: Infinity }
+  let cursor = 0
+  while (cursor < source.length) {
+    const char = source[cursor]
+    if (char === '/') {
+      const commentEnd = skipComment(source, cursor)
+      if (commentEnd !== -1) {
+        cursor = commentEnd
+        continue
+      }
+      cursor += 1
+      continue
+    }
+    if (char === "'" || char === '"' || char === '`') {
+      cursor = skipString(source, cursor)
+      continue
+    }
+    if (!IDENT_START.test(char)) {
+      cursor += 1
+      continue
+    }
+    const { word, end } = readWord(source, cursor)
+    if (word === 'import') {
+      const statement = parseImportStatement(source, cursor, end, context)
+      if (statement !== null) {
+        statements.push(statement)
+        cursor = statement.end
+        continue
+      }
+    } else if (word === 'export') {
+      const statement = parseExportStatement(source, cursor, end, context)
+      if (statement !== null) {
+        statements.push(statement)
+        cursor = statement.end
+        continue
+      }
+    }
+    cursor = end
+  }
+  return statements
+}
+
+function scanBindings(file, source, modulePattern, namePattern, rule) {
+  const hits = []
+  const bindingPattern = new RegExp(namePattern.source, namePattern.flags.replace('g', ''))
+  const usagePattern = new RegExp(
+    namePattern.source,
+    namePattern.flags.includes('g') ? namePattern.flags : `${namePattern.flags}g`
+  )
+  for (const statement of scanModuleBindings(source)) {
+    if (!modulePattern.test(statement.module)) continue
+    const bindings = source.slice(statement.bindingsStart, statement.bindingsEnd)
+    const name = bindingPattern.exec(bindings)
+    if (name !== null) {
+      hits.push(toHit(rule, file, lineOf(source, statement.bindingsStart + name.index)))
+    } else if (statement.kind === 'export' && statement.star) {
+      hits.push(toHit(rule, file, lineOf(source, statement.start)))
+    } else if (statement.kind === 'import' && rule.namespaceImports === true && statement.namespace) {
+      hits.push(toHit(rule, file, lineOf(source, statement.start)))
+    }
+    if (rule.usageAfterBinding === true) {
+      usagePattern.lastIndex = statement.end
+      const usage = usagePattern.exec(source)
+      if (usage !== null) hits.push(toHit(rule, file, lineOf(source, usage.index)))
     }
   }
   return hits
@@ -250,18 +516,6 @@ function scanSourceMatches(file, source, pattern, rule) {
   const hits = []
   for (const match of source.matchAll(regexp)) {
     hits.push(toHit(rule, file, lineOf(source, match.index)))
-  }
-  return hits
-}
-
-function scanSpanning(file, source, rule) {
-  const flags = rule.pattern.flags.includes('g') ? rule.pattern.flags : `${rule.pattern.flags}g`
-  const pattern = new RegExp(rule.pattern.source, flags)
-  const hits = []
-  for (const match of source.matchAll(pattern)) {
-    const captured = match[1]
-    const offset = captured === undefined ? match.index : match.index + match[0].lastIndexOf(captured)
-    hits.push(toHit(rule, file, lineOf(source, offset)))
   }
   return hits
 }
@@ -292,21 +546,13 @@ export function scanFile(file, source, rules = RULES) {
     if (rule.exemptTests === true && isTestFile(normalized)) continue
     if (rule.allow.some((entry) => matchesAllowEntry(normalized, entry))) continue
     let specialized = false
-    if (rule.importPattern !== undefined) {
-      specialized = true
-      hits.push(...scanBindingStatements(normalized, source, rule.pattern, rule.importPattern, rule))
-    }
     if (rule.bindingNames !== undefined) {
       specialized = true
-      hits.push(...scanBindingStatements(normalized, source, rule.bindingPattern, rule.bindingNames, rule))
+      hits.push(...scanBindings(normalized, source, rule.bindingModule, rule.bindingNames, rule))
     }
     if (rule.dynamicPattern !== undefined) {
       specialized = true
       hits.push(...scanSourceMatches(normalized, source, rule.dynamicPattern, rule))
-    }
-    if (rule.spanLines === true) {
-      specialized = true
-      hits.push(...scanSpanning(normalized, source, rule))
     }
     if (!specialized) hits.push(...scanLines(normalized, source, rule))
   }

@@ -18,6 +18,14 @@ function demoRule(allow) {
   return { id: 'demo', files: ['apps/server/src/**'], allow }
 }
 
+const SLOW_SCAN_MS = 2_000
+
+function timedScan(source) {
+  const started = performance.now()
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+  return { hits, elapsed: performance.now() - started }
+}
+
 test('single-harness rejects a second construction point', () => {
   const hits = scanFile('apps/server/src/services/evil.ts', 'const h = createAgentHarness({})')
 
@@ -190,6 +198,73 @@ test('single-loop rejects a namespace import of a loop engine deep path', () => 
 
 test('single-loop ignores namespace imports of unrelated modules', () => {
   assert.deepEqual(scanFile('apps/server/src/services/x.ts', "import * as path from 'node:path'"), [])
+})
+
+test('single-loop rejects a default plus namespace import', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "import runtime, * as ns from '@agent2live/agent-runtime'"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+})
+
+test('single-loop parses a comment between from and the module specifier', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "import { runLoop } from /*c*/ '@agent2live/agent-runtime'"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+})
+
+test('single-loop rejects a star-as re-export of the runtime barrel', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "export * as runtime from '@agent2live/agent-runtime'"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+})
+
+test('pathological unclosed line comments scan in bounded time', () => {
+  const source = `import {\n${'//x\n'.repeat(20_000)}`
+  const { hits, elapsed } = timedScan(source)
+
+  assert.deepEqual(hits, [])
+  assert.ok(elapsed < SLOW_SCAN_MS, `scan took ${elapsed}ms`)
+})
+
+test('pathological unclosed block comments scan in bounded time', () => {
+  const source = `import {${'/* } */'.repeat(20_000)}`
+  const { hits, elapsed } = timedScan(source)
+
+  assert.deepEqual(hits, [])
+  assert.ok(elapsed < SLOW_SCAN_MS, `scan took ${elapsed}ms`)
+})
+
+test('pathological unclosed brace declarations scan in bounded time', () => {
+  const source = 'import {'.repeat(5_000)
+  const { hits, elapsed } = timedScan(source)
+
+  assert.deepEqual(hits, [])
+  assert.ok(elapsed < SLOW_SCAN_MS, `scan took ${elapsed}ms`)
+})
+
+test('pathological unterminated strings scan in bounded time', () => {
+  const source = `import { ${'"'.repeat(20_000)}`
+  const { hits, elapsed } = timedScan(source)
+
+  assert.deepEqual(hits, [])
+  assert.ok(elapsed < SLOW_SCAN_MS, `scan took ${elapsed}ms`)
+})
+
+test('pathological commented bindings still detect the loop import', () => {
+  const source = `import {\n${'//x\n'.repeat(20_000)}runLoop\n} from '@agent2live/agent-runtime'`
+  const { hits, elapsed } = timedScan(source)
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+  assert.ok(elapsed < SLOW_SCAN_MS, `scan took ${elapsed}ms`)
 })
 
 test('single-loop exempts test files', () => {
@@ -370,6 +445,16 @@ test('provider-classes rejects exported mock image and art factories', () => {
 
     assert.deepEqual(ruleIds(hits), ['provider-classes'], name)
   }
+})
+
+test('provider-classes rejects namespace adapter construction after an import', () => {
+  const source = [
+    "import * as providers from '@agent2live/providers'",
+    'export const create = () => new providers.OpenAIChatProvider({})'
+  ].join('\n')
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.ok(hits.some((hit) => hit.rule === 'provider-classes' && hit.line === 2))
 })
 
 test('provider-classes allows the provider registry itself', () => {
