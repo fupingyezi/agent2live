@@ -57,6 +57,23 @@ const mutationApi = vi.hoisted(() => ({
 
 vi.mock('./api/mutations', () => mutationApi)
 
+const viewsMock = vi.hoisted(() => ({ preparationDirty: false }))
+
+interface DirtyPreparationViewProps {
+  onDirtyChange?: (dirty: boolean) => void
+}
+
+vi.mock('./views', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./views')>()
+  const PreviewPreparationView: React.FC<DirtyPreparationViewProps> = ({ onDirtyChange }) => {
+    React.useEffect(() => {
+      if (viewsMock.preparationDirty) onDirtyChange?.(true)
+    }, [onDirtyChange])
+    return <div data-testid="preparation-page">立绘准备</div>
+  }
+  return { ...actual, PreparationView: PreviewPreparationView }
+})
+
 vi.mock('@studio/hooks', () => ({
   useAssetUrl: () => ({ url: null, mediaType: null, isLoading: false, error: null })
 }))
@@ -152,6 +169,7 @@ function resetMocks(): void {
 }
 
 beforeEach(() => {
+  viewsMock.preparationDirty = false
   resetMocks()
 })
 
@@ -167,6 +185,25 @@ function renderRoute(path: string) {
     </QueryClientProvider>
   )
 }
+
+describe('Live2DRoutes project chrome', () => {
+  it('renders one project topbar in the saved state for a clean version', async () => {
+    renderRoute('/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=prepare')
+
+    expect(await screen.findByTestId('live2d-project-topbar')).toBeInTheDocument()
+    expect(screen.getAllByTestId('live2d-project-topbar')).toHaveLength(1)
+    expect(screen.getByTestId('live2d-project-topbar')).toHaveTextContent('已保存')
+    expect(screen.queryByRole('navigation', { name: '切换制作页面' })).not.toBeInTheDocument()
+  })
+
+  it('reflects the dirty preparation callback in the topbar save state', async () => {
+    viewsMock.preparationDirty = true
+    renderRoute('/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=prepare')
+
+    expect(await screen.findByText('有未保存修改')).toBeInTheDocument()
+    expect(screen.getByTestId('live2d-project-topbar')).toHaveTextContent('有未保存修改')
+  })
+})
 
 describe('Live2DRoutes entry resolution', () => {
   it('shows the unselected state without any art or Live2D project parameter', async () => {

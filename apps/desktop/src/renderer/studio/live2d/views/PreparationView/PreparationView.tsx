@@ -536,6 +536,8 @@ export const PreparationView: React.FC<PreparationViewProps> = ({ versionId, onD
   return (
     <>
       <WorkbenchLayout
+        contextSize={240}
+        inspectorSize="var(--live2d-inspector-size, 384px)"
         context={
           <div className={styles.column}>
             <SourceArtCard

@@ -19,7 +19,7 @@
   min-height: 0;
 }
 .workbenchContext {
-  flex: 0 0 var(--a2l-layout-context);
+  flex: 0 0 var(--a2l-workbench-context-size, var(--a2l-layout-context));
   min-width: var(--a2l-layout-context-min);
   min-height: 0;
   overflow: auto;
@@ -35,7 +35,7 @@
   overflow: auto;
 }
 .workbenchInspector {
-  flex: 0 0 var(--a2l-layout-inspector);
+  flex: 0 0 var(--a2l-workbench-inspector-size, var(--a2l-layout-inspector));
   min-height: 0;
   overflow: auto;
   background: var(--a2l-color-surface);

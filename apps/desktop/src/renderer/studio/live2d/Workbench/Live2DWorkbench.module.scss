@@ -3,39 +3,26 @@
   height: 100%;
   min-height: 0;
   flex-direction: column;
+
+  /* 右栏以 384 为设计基线；窄窗口收敛到 340，页面通过继承变量取值，不做窗口测量。 */
+  --live2d-inspector-size: 384px;
 }
-.shell > * {
+
+.region {
+  display: flex;
   flex: 1 1 auto;
-  min-height: 0;
-}
-.topbar {
-  display: flex;
-  padding: 0 var(--a2l-space-6);
   flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
 }
-.rail {
-  padding-bottom: var(--a2l-space-2);
-}
-.history {
-  height: 100%;
+
+.region > * {
+  flex: 0 1 auto;
   min-height: 0;
 }
-.actionbar {
-  display: flex;
-  min-height: var(--a2l-layout-actionbar);
-  padding: var(--a2l-space-2) var(--a2l-space-6);
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--a2l-space-4);
-}
-.actionbar-status {
-  color: var(--a2l-color-text-secondary);
-  font-size: var(--a2l-text-body-sm-size);
-  line-height: var(--a2l-text-body-sm-line);
-}
-.stage-switch {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--a2l-space-1);
+
+@media (max-width: 1280px) {
+  .shell {
+    --live2d-inspector-size: 340px;
+  }
 }

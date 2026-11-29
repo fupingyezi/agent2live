@@ -394,6 +394,8 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   return (
     <>
       <WorkbenchLayout
+        contextSize={240}
+        inspectorSize="var(--live2d-inspector-size, 384px)"
         context={
           <div className={styles.column}>
             <section className={styles.card} aria-label="分层用立绘">

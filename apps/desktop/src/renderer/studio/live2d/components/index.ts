@@ -36,6 +36,9 @@ export {
 /** Agent 运行面板。 */
 export { AgentRunPanel } from './assistant'
 
+/** 项目级布局：单一项目顶栏承载身份、阶段导轨、保存状态与版本/来源操作。 */
+export { Live2DProjectTopbar } from './layout'
+
 /** 来源立绘与视觉审计的授权对话框，以及来源切换决策。 */
 export {
   cancelSourceSwitch,
@@ -64,6 +67,7 @@ export type {
   RigCanvasProps
 } from './rig'
 export type { AgentRunPanelApproval, AgentRunPanelEditRun, AgentRunPanelProps } from './assistant'
+export type { Live2DProjectTopbarProps, Live2DSaveState } from './layout'
 export type {
   SourceSwitchCreatePayload,
   SourceSwitchDecision,

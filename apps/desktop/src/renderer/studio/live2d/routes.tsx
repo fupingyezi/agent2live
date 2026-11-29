@@ -8,7 +8,8 @@ import {
   duplicateSourceVersionId,
   SourceVersionDialog,
   sourceSwitchErrorMessage,
-  sourceSwitchTarget
+  sourceSwitchTarget,
+  type Live2DSaveState
 } from './components'
 import { Live2DWorkbench } from './Workbench'
 import { LayerView, PreparationView, PsdView, RigView } from './views'
@@ -58,6 +59,9 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   const preparationDirtyRef = React.useRef(false)
   const psdDirtyRef = React.useRef(false)
   const allowNavigationRef = React.useRef(false)
+  // 顶栏保存状态由渲染态驱动；ref 只用于同步导航拦截，不能触发重绘。
+  const [preparationDirty, setPreparationDirty] = React.useState(false)
+  const [psdDirty, setPsdDirty] = React.useState(false)
 
   const characterQuery = useQuery({
     queryKey: queryKeys.character(id),
@@ -151,6 +155,8 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   React.useEffect(() => {
     preparationDirtyRef.current = false
     psdDirtyRef.current = false
+    setPreparationDirty(false)
+    setPsdDirty(false)
   }, [activeVersionId])
 
   React.useEffect(() => {
@@ -184,10 +190,12 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
 
   const handleDirtyChange = React.useCallback((dirty: boolean): void => {
     preparationDirtyRef.current = dirty
+    setPreparationDirty(dirty)
   }, [])
 
   const handlePsdDirtyChange = React.useCallback((dirty: boolean): void => {
     psdDirtyRef.current = dirty
+    setPsdDirty(dirty)
   }, [])
 
   /** 未保存的准备规格或 PSD 修改只能由用户显式放弃，避免切页或切版本时静默丢失编辑。 */
@@ -632,6 +640,12 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       ? sourceSwitchErrorMessage(artProjectQuery.error ?? artVersionsQuery.error)
       : null
   const sourceDialogBusy = openVersionMutation.isPending || createSourceVersionMutation.isPending
+  // 版本切换是跨页写入，顶栏优先表达处理中；草稿脏标记只在浏览当前版本时生效。
+  const saveState: Live2DSaveState = sourceDialogBusy
+    ? 'busy'
+    : preparationDirty || psdDirty
+      ? 'dirty'
+      : 'saved'
 
   const openVersion = (versionId: string) => {
     if (versionId === version.id) return
@@ -674,15 +688,12 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         version={version}
         stage={view.stage}
         versions={versions}
-        onSelectStage={(stage) => {
-          if (stage === view.stage) return
-          if (!confirmDiscardPreparation()) return
-          allowNavigationRef.current = true
-          navigate(live2dHref({ characterId: id, projectId: project.id, versionId: version.id, stage }))
+        saveState={saveState}
+        onBack={() => {
+          navigate(`/characters/${encodeURIComponent(id)}`)
         }}
         onOpenVersion={openVersion}
         onSwitchSource={openSourceDialog}
-        busy={sourceDialogBusy}
       >
         {switchError ? (
           <div role="alert">

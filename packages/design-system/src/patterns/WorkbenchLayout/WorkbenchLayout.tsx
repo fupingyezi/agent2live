@@ -11,8 +11,28 @@ export interface WorkbenchLayoutProps {
   inspectorCollapsed?: boolean
   contextLabel?: string
   inspectorLabel?: string
+  contextSize?: number | string
+  inspectorSize?: number | string
   children: React.ReactNode
   className?: string
+}
+
+/** 数字按像素写入变量，字符串原样保留，让页面用 var() 绑定响应式宽度。 */
+function cssSize(value: number | string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  return typeof value === 'number' ? `${String(value)}px` : value
+}
+
+function sizeStyle(
+  contextSize: number | string | undefined,
+  inspectorSize: number | string | undefined
+): React.CSSProperties {
+  const style: Record<string, string> = {}
+  const context = cssSize(contextSize)
+  const inspector = cssSize(inspectorSize)
+  if (context !== undefined) style['--a2l-workbench-context-size'] = context
+  if (inspector !== undefined) style['--a2l-workbench-inspector-size'] = inspector
+  return style as React.CSSProperties
 }
 
 export const WorkbenchLayout: React.FC<WorkbenchLayoutProps> = ({
@@ -24,12 +44,16 @@ export const WorkbenchLayout: React.FC<WorkbenchLayoutProps> = ({
   inspectorCollapsed = false,
   contextLabel = '页面上下文',
   inspectorLabel = 'Inspector',
+  contextSize,
+  inspectorSize,
   children,
   className
 }) => {
   return (
     <div
       className={cx(styles.workbench, className)}
+      style={sizeStyle(contextSize, inspectorSize)}
+      data-testid="workbench-layout"
       data-context={contextCollapsed ? 'collapsed' : 'open'}
       data-inspector={inspectorCollapsed ? 'collapsed' : 'open'}
     >
@@ -47,7 +71,11 @@ export const WorkbenchLayout: React.FC<WorkbenchLayoutProps> = ({
           </aside>
         ) : null}
       </div>
-      {actionBar ? <div className={styles.workbenchActions}>{actionBar}</div> : null}
+      {actionBar ? (
+        <div className={styles.workbenchActions} data-testid="workbench-actions">
+          {actionBar}
+        </div>
+      ) : null}
     </div>
   )
 }
