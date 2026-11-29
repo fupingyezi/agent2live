@@ -37,7 +37,10 @@
 - 默认 `ON DELETE RESTRICT`，避免误级联删除创作历史。
 - 纯组成数据可 `ON DELETE CASCADE`，例如 `memory_vectors → memory_items`。
 - `project_forks` 不随父项目级联删除；父子关系保留 provenance。
-- `art_versions`、`prompt_versions`、`live2d_preparation_prompt_versions`、`live2d_ready_art_versions`、`layer_spec_versions`、`rig_plan_versions`、`model_builds`、`model_artifacts` 的内容都是不可变快照；`label/change_summary` 只作为可修订注记。
+- `live2d_project_versions` 的项目归属、父版本、来源 ArtVersion、版本号和创建时间不可变；阶段与活动指针属于该历史分支的当前状态。
+- `art_versions`、`prompt_versions`、`model_builds`、`model_artifacts` 的内容都是不可变快照。
+- Live2D 的立绘准备、图层和绑定改用可编辑文档与操作历史，完整定义见
+  [Live2D 可编辑文档数据模型](2026-11-27-live2d-document-model.md)。
 - Blob GC 根据 `assets`、`asset_links`、版本快照和模型 artifact 的总引用决定，不按单个项目目录删除。
 
 ### 1.3 通用审计字段
@@ -129,24 +132,31 @@ PromptDraft、GenerationCandidate、ProjectFork 状态和 active 指针仍由对
 
 ```mermaid
 erDiagram
-  ART_VERSIONS ||--o{ LIVE2D_PROJECTS : "作为制作输入"
+  LIVE2D_PROJECTS }o--|| ART_PROJECTS : "属于"
+  LIVE2D_PROJECTS ||--o{ LIVE2D_PROJECT_VERSIONS : "包含历史版本"
+  LIVE2D_PROJECTS ||--o| LIVE2D_PROJECT_VERSIONS : "当前活动版本"
+  ART_VERSIONS ||--o{ LIVE2D_PROJECT_VERSIONS : "固定来源"
+  LIVE2D_PROJECT_VERSIONS ||--o{ LIVE2D_PREPARATION_PROMPT_VERSIONS : "包含准备规格"
+  LIVE2D_PROJECT_VERSIONS ||--o{ LIVE2D_READY_ART_VERSIONS : "包含分层用立绘"
+  LIVE2D_PROJECT_VERSIONS ||--o{ LAYER_SPEC_VERSIONS : "包含图层方案"
+  LIVE2D_PROJECT_VERSIONS ||--o{ RIG_PLAN_VERSIONS : "包含绑定方案"
+  LIVE2D_PROJECT_VERSIONS ||--o{ MODEL_BUILDS : "发起构建"
   LIVE2D_PREPARATION_PROMPT_VERSIONS }o--|| ART_VERSIONS : "固定来源"
   LIVE2D_PREPARATION_PROMPT_VERSIONS ||--o{ LIVE2D_READY_ART_VERSIONS : "生成"
-  LIVE2D_READY_ART_VERSIONS ||--o{ LIVE2D_PROJECTS : "属于"
   LIVE2D_READY_ART_VERSIONS ||--o{ LAYER_SPEC_VERSIONS : "作为自动分层输入"
-  LIVE2D_PROJECTS ||--o{ LIVE2D_READY_ART_VERSIONS : "包含"
-  LIVE2D_PROJECTS ||--o{ LAYER_SPEC_VERSIONS : "包含图层方案"
-  LIVE2D_PROJECTS ||--o{ RIG_PLAN_VERSIONS : "包含绑定方案"
   LAYER_SPEC_VERSIONS ||--o{ RIG_PLAN_VERSIONS : "作为绑定基线"
+  LAYER_SPEC_VERSIONS ||--o| LAYER_RIG_PLAN_HEADS : "当前绑定"
+  LAYER_RIG_PLAN_HEADS }o--o| RIG_PLAN_VERSIONS : "指向"
   LAYER_SPEC_VERSIONS ||--o{ MODEL_BUILDS : "提供图层与 PSD"
   RIG_PLAN_VERSIONS ||--o{ MODEL_BUILDS : "配置绑定"
-  LIVE2D_PROJECTS ||--o{ MODEL_BUILDS : "发起构建"
   MODEL_BUILDS ||--o| MODEL_ARTIFACTS : "生成模型产物"
 ```
 
-LayerSpecVersion 固定分层用立绘或导入 PSD 来源、BindingReadyPsd 和本页验收；RigPlanVersion
-固定来源 LayerSpec 和 BindingReadyPsd；ModelBuild 固化完整输入并对绑定页验收与 ModelArtifact
-负责。`qc_reports` 仅作为旧库迁移别名，不进入新关系主链。
+Live2DProject 是稳定生产项目，Live2DProjectVersion 固定一张来源 ArtVersion 并承载自己的链路。
+切换来源立绘时创建或打开另一个 Live2DProjectVersion，不修改旧版本。LayerSpecVersion 固定分层用立绘
+或导入 PSD 来源、BindingReadyPsd 和本页验收；RigPlanVersion 固定来源 LayerSpec 和
+BindingReadyPsd；ModelBuild 固化完整输入并对绑定页验收与 ModelArtifact 负责。`qc_reports`
+仅作为旧库迁移别名，不进入新关系主链。
 
 ### 2.4 桌宠、聊天与记忆
 
@@ -656,33 +666,65 @@ PromptVersion 的有序参考图使用 `asset_links(owner_type='prompt_version')
 
 ## 7. Live2D 与绑定
 
+> 当前数据模型已改为“Live2DProjectVersion + 三个可编辑文档 + 模型构建快照”，见
+> [Live2D 可编辑文档数据模型](2026-11-27-live2d-document-model.md)。本节 7.1.2–7.13 的
+> PreparationPrompt/ReadyArt/LayerSpec/RigPlan 版本表仅作为旧设计记录，不得按其创建新表。
+
 ### 7.1 `live2d_projects`
 
-| 字段                                   | 类型         | 必填 | 约束                                  | 说明                   |
-| -------------------------------------- | ------------ | ---- | ------------------------------------- | ---------------------- |
-| `id`                                   | TEXT         | 是   | PK                                    |                        |
-| `art_project_id`                       | TEXT         | 是   | FK art_projects                       | 一个项目可有多次构建线 |
-| `base_art_version_id`                  | TEXT         | 是   | FK art_versions                       | 用户最终确认的来源立绘 |
-| `active_preparation_prompt_version_id` | TEXT NULL    | 否   | FK live2d_preparation_prompt_versions | 当前立绘准备提示词     |
-| `active_live2d_ready_art_version_id`   | TEXT NULL    | 否   | FK live2d_ready_art_versions          | 当前分层用立绘         |
-| `active_layer_spec_version_id`         | TEXT NULL    | 否   | FK layer_spec_versions RESTRICT       | 当前图层方案           |
-| `active_rig_plan_version_id`           | TEXT NULL    | 否   | FK rig_plan_versions RESTRICT         | 当前绑定方案           |
-| `stage`                                | TEXT         | 是   | enum                                  | §12 状态枚举           |
-| `created_at`                           | INTEGER      | 是   |                                       |                        |
-| `updated_at`                           | INTEGER      | 是   |                                       |                        |
-| `deleted_at`                           | INTEGER NULL | 否   |                                       |                        |
-| `row_version`                          | INTEGER      | 是   | ≥1                                    |                        |
+| 字段                | 类型         | 必填 | 约束                       | 说明                            |
+| ------------------- | ------------ | ---- | -------------------------- | ------------------------------- |
+| `id`                | TEXT         | 是   | PK                         | 稳定 Live2D 生产项目            |
+| `art_project_id`    | TEXT         | 是   | FK art_projects            | 所属美术项目                    |
+| `title`             | TEXT         | 是   | 1..200                     | 用户可读项目名                  |
+| `active_version_id` | TEXT NULL    | 否   | FK live2d_project_versions | 当前打开的 Live2DProjectVersion |
+| `created_at`        | INTEGER      | 是   |                            |                                 |
+| `updated_at`        | INTEGER      | 是   |                            |                                 |
+| `deleted_at`        | INTEGER NULL | 否   |                            | 软删除                          |
+| `row_version`       | INTEGER      | 是   | ≥1                         |                                 |
 
-`active_preparation_prompt_version_id` 和 `active_live2d_ready_art_version_id` 必须引用同一
-Live2DProject 的版本，并且最终来源等于 `base_art_version_id`。切换来源立绘时，两者与下游
-LayerSpec/RigPlan/交付资格必须在同一事务中失效。
+Live2DProject 不保存任何一张立绘、阶段或下游活动指针。来源立绘和阶段都属于
+Live2DProjectVersion。`active_version_id` 只决定用户当前打开的历史分支，不改变历史版本内容。
 
-### 7.1.1 `live2d_preparation_prompt_versions`
+### 7.1.1 `live2d_project_versions`
+
+| 字段                                   | 类型      | 必填 | 约束                                  | 说明                   |
+| -------------------------------------- | --------- | ---- | ------------------------------------- | ---------------------- |
+| `id`                                   | TEXT      | 是   | PK                                    | 项目版本               |
+| `live2d_project_id`                    | TEXT      | 是   | FK live2d_projects                    | 所属稳定项目           |
+| `parent_version_id`                    | TEXT NULL | 否   | FK live2d_project_versions            | 分支来源               |
+| `source_art_version_id`                | TEXT      | 是   | FK art_versions                       | 固定的来源立绘         |
+| `version_number`                       | INTEGER   | 是   | ≥1                                    | 项目内递增，创建后不变 |
+| `active_preparation_prompt_version_id` | TEXT NULL | 否   | FK live2d_preparation_prompt_versions | 本版本当前准备提示词   |
+| `active_live2d_ready_art_version_id`   | TEXT NULL | 否   | FK live2d_ready_art_versions          | 本版本当前分层用立绘   |
+| `active_layer_spec_version_id`         | TEXT NULL | 否   | FK layer_spec_versions                | 本版本当前图层方案     |
+| `stage`                                | TEXT      | 是   | enum                                  | 本版本阶段，见 §12     |
+| `created_at`                           | INTEGER   | 是   |                                       |                        |
+| `updated_at`                           | INTEGER   | 是   |                                       |                        |
+| `row_version`                          | INTEGER   | 是   | ≥1                                    |                        |
+
+- `UNIQUE(live2d_project_id, version_number)`；父版本必须属于同一 Live2DProject。
+- `live2d_project_id`、`parent_version_id`、`source_art_version_id`、`version_number` 和
+  `created_at` 创建后不可修改。
+- `source_art_version_id` 必须属于 Live2DProject 所在的 ArtProject。
+- 准备提示词、分层用立绘和 LayerSpec 活动指针必须属于当前 Live2DProjectVersion，且最终来源
+  等于该版本的 `source_art_version_id`。
+- RigPlanVersion 不挂在 Live2DProjectVersion 的独立活动指针上。当前 RigPlan 由
+  `active_layer_spec_version_id` 对应的 `layer_rig_plan_heads` 提供；切换 LayerSpec 时绑定链
+  直接跟随目标 LayerSpec。
+- 用户切换与当前版本不同的 ArtVersion 时，系统先询问是否创建新的 Live2DProjectVersion。
+  取消时不写入任何数据；确认后才创建版本并切换 `live2d_projects.active_version_id`。
+- 如果目标 ArtVersion 已有时可打开的 Live2DProjectVersion，优先打开已有版本；用户明确选择另建分支时
+  才创建新版本。
+- 来源立绘切换不会使旧 Live2DProjectVersion stale。旧版本及其活动 LayerSpec/RigPlan/ModelBuild
+  通过 Live2DProjectVersion 历史列表继续可读。
+
+### 7.1.2 `live2d_preparation_prompt_versions`
 
 | 字段                           | 类型      | 必填 | 约束                        | 说明                      |
 | ------------------------------ | --------- | ---- | --------------------------- | ------------------------- |
 | `id`                           | TEXT      | 是   | PK                          |                           |
-| `art_project_id`               | TEXT      | 是   | FK art_projects             | 来源美术项目              |
+| `live2d_project_version_id`    | TEXT      | 是   | FK live2d_project_versions  | 所属项目版本              |
 | `source_art_version_id`        | TEXT      | 是   | FK art_versions             | 用户最终确认的 ArtVersion |
 | `source_prompt_version_id`     | TEXT      | 是   | FK prompt_versions          | 原始提示词，不被覆盖      |
 | `character_brief_version_id`   | TEXT NULL | 否   | FK character_brief_versions | 身份与设定来源            |
@@ -692,12 +734,12 @@ LayerSpec/RigPlan/交付资格必须在同一事务中失效。
 | `content_hash`                 | TEXT      | 是   | 64 hex                      |                           |
 | `created_at`                   | INTEGER   | 是   |                             |                           |
 
-### 7.1.2 `live2d_ready_art_versions`
+### 7.1.3 `live2d_ready_art_versions`
 
 | 字段                                   | 类型      | 必填 | 约束                                  | 说明                     |
 | -------------------------------------- | --------- | ---- | ------------------------------------- | ------------------------ |
 | `id`                                   | TEXT      | 是   | PK                                    |                          |
-| `live2d_project_id`                    | TEXT      | 是   | FK live2d_projects                    | 所属项目                 |
+| `live2d_project_version_id`            | TEXT      | 是   | FK live2d_project_versions            | 所属项目版本             |
 | `parent_version_id`                    | TEXT NULL | 否   | FK live2d_ready_art_versions          | 版本链                   |
 | `live2d_preparation_prompt_version_id` | TEXT      | 是   | FK live2d_preparation_prompt_versions | 生成规格                 |
 | `source_art_version_id`                | TEXT      | 是   | FK art_versions                       | 来源最终立绘             |
@@ -716,7 +758,7 @@ LayerSpec/RigPlan/交付资格必须在同一事务中失效。
 | 字段                                 | 类型      | 必填 | 约束                         | 说明                                               |
 | ------------------------------------ | --------- | ---- | ---------------------------- | -------------------------------------------------- |
 | `id`                                 | TEXT      | 是   | PK                           |                                                    |
-| `live2d_project_id`                  | TEXT      | 是   | FK live2d_projects           |                                                    |
+| `live2d_project_version_id`          | TEXT      | 是   | FK live2d_project_versions   | 所属项目版本                                       |
 | `parent_version_id`                  | TEXT NULL | 否   | FK layer_spec_versions       |                                                    |
 | `source_art_version_id`              | TEXT      | 是   | FK art_versions              | 来源立绘，用于身份追溯                             |
 | `source_live2d_ready_art_version_id` | TEXT NULL | 否   | FK live2d_ready_art_versions | 自动分层输入；导入 PSD 时可为空                    |
@@ -734,26 +776,25 @@ LayerSpec/RigPlan/交付资格必须在同一事务中失效。
 
 ### 7.3 `semantic_patch_candidates`
 
-| 字段                             | 类型      | 必填 | 约束                   | 说明                                   |
-| -------------------------------- | --------- | ---- | ---------------------- | -------------------------------------- |
-| `id`                             | TEXT      | 是   | PK                     |                                        |
-| `live2d_project_id`              | TEXT      | 是   | FK live2d_projects     |                                        |
-| `layer_spec_version_id`          | TEXT      | 是   | FK layer_spec_versions |                                        |
-| `role`                           | TEXT      | 是   | enum                   | `eyes_closed/mouth_open/svg_patch/...` |
-| `asset_id`                       | TEXT      | 是   | FK assets              | 候选                                   |
-| `provider`                       | TEXT      | 是   |                        |                                        |
-| `confidence`                     | REAL NULL | 否   | 0..1                   |                                        |
-| `validation_json`                | TEXT      | 是   | JSON                   | 对齐、尺寸、清洗                       |
-| `status`                         | TEXT      | 是   | enum                   | `ready/accepted/rejected`              |
-| `accepted_layer_spec_version_id` | TEXT NULL | 否   | FK layer_spec_versions | 采纳后生成的图层方案版本               |
-| `created_at`                     | INTEGER   | 是   |                        |                                        |
+| 字段                             | 类型      | 必填 | 约束                       | 说明                                   |
+| -------------------------------- | --------- | ---- | -------------------------- | -------------------------------------- |
+| `id`                             | TEXT      | 是   | PK                         |                                        |
+| `live2d_project_version_id`      | TEXT      | 是   | FK live2d_project_versions | 所属项目版本                           |
+| `layer_spec_version_id`          | TEXT      | 是   | FK layer_spec_versions     |                                        |
+| `role`                           | TEXT      | 是   | enum                       | `eyes_closed/mouth_open/svg_patch/...` |
+| `asset_id`                       | TEXT      | 是   | FK assets                  | 候选                                   |
+| `provider`                       | TEXT      | 是   |                            |                                        |
+| `confidence`                     | REAL NULL | 否   | 0..1                       |                                        |
+| `validation_json`                | TEXT      | 是   | JSON                       | 对齐、尺寸、清洗                       |
+| `status`                         | TEXT      | 是   | enum                       | `ready/accepted/rejected`              |
+| `accepted_layer_spec_version_id` | TEXT NULL | 否   | FK layer_spec_versions     | 采纳后生成的图层方案版本               |
+| `created_at`                     | INTEGER   | 是   |                            |                                        |
 
 ### 7.4 `rig_plan_versions`
 
 | 字段                           | 类型      | 必填 | 约束                   | 说明                                                        |
 | ------------------------------ | --------- | ---- | ---------------------- | ----------------------------------------------------------- |
 | `id`                           | TEXT      | 是   | PK                     |                                                             |
-| `live2d_project_id`            | TEXT      | 是   | FK live2d_projects     |                                                             |
 | `parent_version_id`            | TEXT NULL | 否   | FK rig_plan_versions   |                                                             |
 | `label`                        | TEXT NULL | 否   | ≤100                   | 用户可读版本名，不进入 content hash                         |
 | `change_summary`               | TEXT NULL | 否   | ≤2000                  | 相对父版本的变更说明，不进入 content hash                   |
@@ -766,18 +807,34 @@ LayerSpec/RigPlan/交付资格必须在同一事务中失效。
 | `content_hash`                 | TEXT      | 是   | 64 hex                 |                                                             |
 | `created_at`                   | INTEGER   | 是   |                        |                                                             |
 
+### 7.4.1 `layer_rig_plan_heads`
+
+| 字段                         | 类型      | 必填 | 约束                       | 说明                        |
+| ---------------------------- | --------- | ---- | -------------------------- | --------------------------- |
+| `layer_spec_version_id`      | TEXT      | 是   | PK, FK layer_spec_versions | 每个 LayerSpec 只有一条状态 |
+| `active_rig_plan_version_id` | TEXT NULL | 否   | FK rig_plan_versions       | 该 LayerSpec 当前绑定方案   |
+| `updated_at`                 | INTEGER   | 是   |                            |                             |
+| `row_version`                | INTEGER   | 是   | ≥1                         |                             |
+
+- 每个 LayerSpecVersion 最多有一条 head；没有 head 或指针为空表示尚未完成绑定。
+- 保存新 RigPlanVersion 时，同事务插入版本并移动该 LayerSpec 的 head。
+- 切换 Live2DProjectVersion 的 active LayerSpec 不修改任何 RigPlan head。目标 LayerSpec 自己的 head
+  决定当前 RigPlan；因此旧 LayerSpec 及其 RigPlan 可原样恢复查看。
+- `active_rig_plan_version_id.source_layer_spec_version_id` 必须等于
+  `layer_spec_version_id`。
+
 ### 7.5 `rig_copilot_sessions`
 
-| 字段                | 类型      | 必填 | 约束               | 说明                            |
-| ------------------- | --------- | ---- | ------------------ | ------------------------------- |
-| `id`                | TEXT      | 是   | PK                 |                                 |
-| `live2d_project_id` | TEXT      | 是   | FK live2d_projects |                                 |
-| `model_build_id`    | TEXT NULL | 否   | FK model_builds    | 当前预览构建                    |
-| `selection_json`    | TEXT      | 是   | JSON               | 选区、参数、动作                |
-| `mode`              | TEXT      | 是   | enum               | `explain/co-drive/sandbox-auto` |
-| `status`            | TEXT      | 是   | enum               | `active/closed`                 |
-| `created_at`        | INTEGER   | 是   |                    |                                 |
-| `updated_at`        | INTEGER   | 是   |                    |                                 |
+| 字段                        | 类型      | 必填 | 约束                       | 说明                            |
+| --------------------------- | --------- | ---- | -------------------------- | ------------------------------- |
+| `id`                        | TEXT      | 是   | PK                         |                                 |
+| `live2d_project_version_id` | TEXT      | 是   | FK live2d_project_versions | 所属项目版本                    |
+| `model_build_id`            | TEXT NULL | 否   | FK model_builds            | 当前预览构建                    |
+| `selection_json`            | TEXT      | 是   | JSON                       | 选区、参数、动作                |
+| `mode`                      | TEXT      | 是   | enum                       | `explain/co-drive/sandbox-auto` |
+| `status`                    | TEXT      | 是   | enum                       | `active/closed`                 |
+| `created_at`                | INTEGER   | 是   |                            |                                 |
+| `updated_at`                | INTEGER   | 是   |                            |                                 |
 
 ### 7.6 `rig_copilot_messages`
 
@@ -822,35 +879,38 @@ LayerSpec/RigPlan/交付资格必须在同一事务中失效。
 
 ### 7.9 `model_builds`
 
-| 字段                         | 类型         | 必填 | 约束                   | 说明                                                                     |
-| ---------------------------- | ------------ | ---- | ---------------------- | ------------------------------------------------------------------------ |
-| `id`                         | TEXT         | 是   | PK                     |                                                                          |
-| `live2d_project_id`          | TEXT         | 是   | FK live2d_projects     |                                                                          |
-| `art_version_id`             | TEXT         | 是   | FK art_versions        | 固定输入                                                                 |
-| `layer_spec_version_id`      | TEXT         | 是   | FK layer_spec_versions | 固定图层方案                                                             |
-| `binding_ready_psd_asset_id` | TEXT         | 是   | FK assets              | 固定 Binder 实际读取的 PSD                                               |
-| `rig_plan_version_id`        | TEXT         | 是   | FK rig_plan_versions   | 固定绑定                                                                 |
-| `label`                      | TEXT NULL    | 否   | ≤100                   | 用户可读构建名，不进入 content hash                                      |
-| `change_summary`             | TEXT NULL    | 否   | ≤2000                  | 本次构建说明，不进入 content hash                                        |
-| `canvas_transform_json`      | TEXT         | 是   | JSON                   | 本次构建固定使用的画布映射                                               |
-| `target_cubism_version`      | TEXT         | 是   |                        | 目标 Cubism / moc3 版本                                                  |
-| `required_capabilities_json` | TEXT         | 是   | JSON                   | 本次构建要求产物具备的参数、动作和运行能力                               |
-| `binder_connection_id`       | TEXT NULL    | 否   |                        | Binder ID                                                                |
-| `binder_version`             | TEXT         | 是   |                        | 版本                                                                     |
-| `status`                     | TEXT         | 是   | enum                   | `queued/running/validation_pending/handoff_ready/failed/unknown_outcome` |
-| `job_id`                     | TEXT         | 是   | FK jobs                |                                                                          |
-| `work_asset_id`              | TEXT NULL    | 否   | FK assets              | 工程快照                                                                 |
-| `stage_validation_json`      | TEXT         | 是   | JSON                   | 绑定页验收结果                                                           |
-| `input_hash`                 | TEXT         | 是   | 64 hex                 | 构建请求、全部输入引用和配置的 canonical hash                            |
-| `created_at`                 | INTEGER      | 是   |                        |                                                                          |
-| `finished_at`                | INTEGER NULL | 否   |                        |                                                                          |
+| 字段                         | 类型         | 必填 | 约束                       | 说明                                                                     |
+| ---------------------------- | ------------ | ---- | -------------------------- | ------------------------------------------------------------------------ |
+| `id`                         | TEXT         | 是   | PK                         |                                                                          |
+| `live2d_project_version_id`  | TEXT         | 是   | FK live2d_project_versions | 所属项目版本                                                             |
+| `art_version_id`             | TEXT         | 是   | FK art_versions            | 固定输入                                                                 |
+| `layer_spec_version_id`      | TEXT         | 是   | FK layer_spec_versions     | 固定图层方案                                                             |
+| `binding_ready_psd_asset_id` | TEXT         | 是   | FK assets                  | 固定 Binder 实际读取的 PSD                                               |
+| `rig_plan_version_id`        | TEXT         | 是   | FK rig_plan_versions       | 固定绑定                                                                 |
+| `label`                      | TEXT NULL    | 否   | ≤100                       | 用户可读构建名，不进入 content hash                                      |
+| `change_summary`             | TEXT NULL    | 否   | ≤2000                      | 本次构建说明，不进入 content hash                                        |
+| `canvas_transform_json`      | TEXT         | 是   | JSON                       | 本次构建固定使用的画布映射                                               |
+| `target_cubism_version`      | TEXT         | 是   |                            | 目标 Cubism / moc3 版本                                                  |
+| `required_capabilities_json` | TEXT         | 是   | JSON                       | 本次构建要求产物具备的参数、动作和运行能力                               |
+| `binder_connection_id`       | TEXT NULL    | 否   |                            | Binder ID                                                                |
+| `binder_version`             | TEXT         | 是   |                            | 版本                                                                     |
+| `status`                     | TEXT         | 是   | enum                       | `queued/running/validation_pending/handoff_ready/failed/unknown_outcome` |
+| `job_id`                     | TEXT         | 是   | FK jobs                    |                                                                          |
+| `work_asset_id`              | TEXT NULL    | 否   | FK assets                  | 工程快照                                                                 |
+| `stage_validation_json`      | TEXT         | 是   | JSON                       | 绑定页验收结果                                                           |
+| `input_hash`                 | TEXT         | 是   | 64 hex                     | 构建请求、全部输入引用和配置的 canonical hash                            |
+| `created_at`                 | INTEGER      | 是   |                            |                                                                          |
+| `finished_at`                | INTEGER NULL | 否   |                            |                                                                          |
 
 版本引用约束：
 
-- `source_live2d_ready_art_version_id` 非空时必须属于当前 Live2DProject，且来源 ArtVersion
-  等于项目 `base_art_version_id`；导入 PSD 时改为记录 PSD provenance。
-- `active_layer_spec_version_id`、`active_rig_plan_version_id` 及其版本链必须属于当前 Live2DProject。
-- `active_rig_plan_version_id` 非空时，其 `source_layer_spec_version_id` 必须等于 `active_layer_spec_version_id`；切换 LayerSpec 后，不兼容的 RigPlan pointer 必须清空或在同一事务中替换。
+- `source_live2d_ready_art_version_id` 非空时必须属于当前 Live2DProjectVersion，且来源
+  ArtVersion 等于该 Live2DProjectVersion 的 `source_art_version_id`；导入 PSD 时改为记录 PSD
+  provenance。
+- `active_layer_spec_version_id` 及其版本链必须属于当前 Live2DProjectVersion。
+- 当前 RigPlan 不存放在 Live2DProjectVersion 上。它通过
+  `active_layer_spec_version_id → layer_rig_plan_heads.active_rig_plan_version_id` 取得；切换
+  LayerSpec 后自然切换到目标 LayerSpec 的绑定历史。
 - `rig_plan_versions.binding_ready_psd_asset_id` 必须等于 `source_layer_spec_version_id.binding_ready_psd_asset_id`。
 - `model_builds.binding_ready_psd_asset_id` 必须同时等于 `layer_spec_version_id.binding_ready_psd_asset_id` 和 `rig_plan_version_id.binding_ready_psd_asset_id`。
 - LayerSpecVersion、RigPlanVersion 和 ModelBuild 的 `label/change_summary` 是版本注记，可独立修订并写审计，不进入 LayerSpec/RigPlan 的 `content_hash` 或 ModelBuild 的 `input_hash`。
@@ -893,15 +953,15 @@ LayerSpec/RigPlan/交付资格必须在同一事务中失效。
 
 ### 7.12 `layer_canvas_sessions`
 
-| 字段                         | 类型    | 必填 | 约束                   | 说明                   |
-| ---------------------------- | ------- | ---- | ---------------------- | ---------------------- |
-| `id`                         | TEXT    | 是   | PK                     |                        |
-| `live2d_project_id`          | TEXT    | 是   | FK live2d_projects     | 所属项目               |
-| `base_layer_spec_version_id` | TEXT    | 是   | FK layer_spec_versions | 会话冻结起点           |
-| `selection_json`             | TEXT    | 是   | JSON                   | 选区、当前层和锁定约束 |
-| `status`                     | TEXT    | 是   | enum                   | `active/closed`        |
-| `created_at`                 | INTEGER | 是   |                        |                        |
-| `updated_at`                 | INTEGER | 是   |                        |                        |
+| 字段                         | 类型    | 必填 | 约束                       | 说明                   |
+| ---------------------------- | ------- | ---- | -------------------------- | ---------------------- |
+| `id`                         | TEXT    | 是   | PK                         |                        |
+| `live2d_project_version_id`  | TEXT    | 是   | FK live2d_project_versions | 所属项目版本           |
+| `base_layer_spec_version_id` | TEXT    | 是   | FK layer_spec_versions     | 会话冻结起点           |
+| `selection_json`             | TEXT    | 是   | JSON                       | 选区、当前层和锁定约束 |
+| `status`                     | TEXT    | 是   | enum                       | `active/closed`        |
+| `created_at`                 | INTEGER | 是   |                            |                        |
+| `updated_at`                 | INTEGER | 是   |                            |                        |
 
 ### 7.13 `layer_edit_runs`
 
@@ -1309,16 +1369,18 @@ CREATE INDEX ix_prompt_versions_project
   ON prompt_versions(art_project_id, created_at DESC);
 CREATE INDEX ix_live2d_project
   ON live2d_projects(art_project_id, updated_at DESC);
+CREATE INDEX ix_live2d_project_versions_project
+  ON live2d_project_versions(live2d_project_id, version_number DESC);
 CREATE INDEX ix_live2d_preparation_prompts_source
   ON live2d_preparation_prompt_versions(source_art_version_id, created_at DESC);
 CREATE INDEX ix_live2d_ready_art_project
-  ON live2d_ready_art_versions(live2d_project_id, created_at DESC);
+  ON live2d_ready_art_versions(live2d_project_version_id, created_at DESC);
 CREATE INDEX ix_layer_specs_project
-  ON layer_spec_versions(live2d_project_id, created_at DESC);
-CREATE INDEX ix_rig_plans_project
-  ON rig_plan_versions(live2d_project_id, created_at DESC);
+  ON layer_spec_versions(live2d_project_version_id, created_at DESC);
+CREATE INDEX ix_rig_plans_layer_spec
+  ON rig_plan_versions(source_layer_spec_version_id, created_at DESC);
 CREATE INDEX ix_model_builds_project
-  ON model_builds(live2d_project_id, status);
+  ON model_builds(live2d_project_version_id, status);
 CREATE INDEX ix_jobs_claim
   ON jobs(status, lease_until, created_at);
 CREATE INDEX ix_job_events_cursor
@@ -1357,59 +1419,60 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(
 
 ## 12. 状态枚举
 
-| 域                   | 枚举                                                                                                                                                                                                                                                                                                      |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PromptDraft          | `active, committed, superseded`                                                                                                                                                                                                                                                                           |
-| PromptSuggestion     | `proposed, accepted, rejected, stale`                                                                                                                                                                                                                                                                     |
-| GenerationCandidate  | `ready, accepted, rejected, expired`                                                                                                                                                                                                                                                                      |
-| ArtVersionSourceKind | `generated, manual_upload, fork_seed`                                                                                                                                                                                                                                                                     |
-| Live2DProject        | `created, image_ready, live2d_preparation_prompting, live2d_ready_art_generating, live2d_preparation_review, live2d_ready_art_ready, decomposing, layer_review, psd_composed, psd_editing, rig_planning, rigging, rig_review, motion_review, handoff_ready, handed_off, externally_edited, failed, stale` |
-| RigProposal          | `draft, preview_ready, approved, applied, rejected, stale, failed`                                                                                                                                                                                                                                        |
-| ModelBuild           | `queued, running, validation_pending, handoff_ready, failed, unknown_outcome`                                                                                                                                                                                                                             |
-| Job                  | `queued, leased, running, waiting_user, succeeded, failed, retrying, cancelled, unknown_outcome`                                                                                                                                                                                                          |
-| AgentApproval        | `pending, accepted, declined, expired, cancelled`                                                                                                                                                                                                                                                         |
-| ToolSource           | `unknown, ready, degraded, offline, auth_required`                                                                                                                                                                                                                                                        |
-| ToolReview           | `approved, pending_reapproval, blocked`                                                                                                                                                                                                                                                                   |
-| ToolInvocation       | `requested, waiting_approval, running, succeeded, failed, cancelled`                                                                                                                                                                                                                                      |
-| ToolApproval         | `pending, allowed_once, allowed_session, denied, expired`                                                                                                                                                                                                                                                 |
-| Fork                 | `active, detached`                                                                                                                                                                                                                                                                                        |
+| 域                   | 枚举                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------ |
+| PromptDraft          | `active, committed, superseded`                                                                  |
+| PromptSuggestion     | `proposed, accepted, rejected, stale`                                                            |
+| GenerationCandidate  | `ready, accepted, rejected, expired`                                                             |
+| ArtVersionSourceKind | `generated, manual_upload, fork_seed`                                                            |
+| Live2DProjectVersion | `preparation, layers, psd, rig, handoff_ready, handed_off`                                       |
+| RigProposal          | `draft, preview_ready, approved, applied, rejected, stale, failed`                               |
+| ModelBuild           | `queued, running, validation_pending, handoff_ready, failed, unknown_outcome`                    |
+| Job                  | `queued, leased, running, waiting_user, succeeded, failed, retrying, cancelled, unknown_outcome` |
+| AgentApproval        | `pending, accepted, declined, expired, cancelled`                                                |
+| ToolSource           | `unknown, ready, degraded, offline, auth_required`                                               |
+| ToolReview           | `approved, pending_reapproval, blocked`                                                          |
+| ToolInvocation       | `requested, waiting_approval, running, succeeded, failed, cancelled`                             |
+| ToolApproval         | `pending, allowed_once, allowed_session, denied, expired`                                        |
+| Fork                 | `active, detached`                                                                               |
 
 ## 13. 事务边界
 
-| 操作                          | 必须同事务写入                                                                             |
-| ----------------------------- | ------------------------------------------------------------------------------------------ |
-| 修改角色设定                  | 新 CharacterBriefVersion + characters.active_brief_version_id + audit                      |
-| 保存 PromptInput              | Submission + asset_links + draft revision                                                  |
-| 提交 PromptVersion            | Version + 有序 prompt_version asset_links + input snapshot + active prompt pointer + audit |
-| 采纳候选                      | Candidate status + ArtVersion(artwork asset/generation source) + active pointer + audit    |
-| 手工上传立绘                  | ArtVersion(artwork asset/manual source) + active pointer + audit                           |
-| Fork                          | Child project + seed versions + fork relation + audit                                      |
-| 接受立绘准备提示词            | PreparationPromptVersion + active preparation prompt pointer + audit                       |
-| 接受分层用立绘                | Live2DReadyArtVersion + active ready-art pointer + audit                                   |
-| 接受 PSD 图层候选             | BindingReadyPsd + layer manifest + LayerSpecVersion + active pointer + audit               |
-| 保存 RigPlanVersion           | RigPlanVersion + 固定 source LayerSpec/PSD 引用 + audit                                    |
-| 切换 active LayerSpec/RigPlan | 两个 active pointer + 兼容性校验 + audit                                                   |
-| 创建 ModelBuild               | 固定 ArtVersion/LayerSpec/PSD/RigPlan/CanvasTransform 引用 + Job + audit                   |
-| 应用 RigProposal              | Proposal status + RigPlanVersion + audit                                                   |
-| 交给桌宠                      | ModelArtifact `handed_off_at` + Pet active_model_id + runtime binding + handoff audit      |
-| 安装 MCP 工具源               | Source + discovered tool definitions + schema hashes + audit                               |
-| 修改 Tools/Skills 权限        | Grant/binding + approved schema/manifest hash + audit                                      |
-| 删除角色/项目                 | 软删除 + audit；不做级联物理删除                                                           |
+| 操作                           | 必须同事务写入                                                                                 |
+| ------------------------------ | ---------------------------------------------------------------------------------------------- |
+| 修改角色设定                   | 新 CharacterBriefVersion + characters.active_brief_version_id + audit                          |
+| 保存 PromptInput               | Submission + asset_links + draft revision                                                      |
+| 提交 PromptVersion             | Version + 有序 prompt_version asset_links + input snapshot + active prompt pointer + audit     |
+| 采纳候选                       | Candidate status + ArtVersion(artwork asset/generation source) + active pointer + audit        |
+| 手工上传立绘                   | ArtVersion(artwork asset/manual source) + active pointer + audit                               |
+| Fork                           | Child project + seed versions + fork relation + audit                                          |
+| 基于新 ArtVersion 创建项目版本 | Live2DProjectVersion(parent/source/version number) + live2d_projects.active_version_id + audit |
+| 接受立绘准备提示词             | PreparationPromptVersion + active preparation prompt pointer + audit                           |
+| 接受分层用立绘                 | Live2DReadyArtVersion + active ready-art pointer + audit                                       |
+| 接受 PSD 图层候选              | BindingReadyPsd + layer manifest + LayerSpecVersion + active pointer + audit                   |
+| 保存 RigPlanVersion            | RigPlanVersion + 对应 LayerSpec 的 rig head + audit                                            |
+| 切换 active LayerSpec          | Live2DProjectVersion layer pointer + 读取目标 LayerSpec 的 rig head + audit                    |
+| 创建 ModelBuild                | 固定 ArtVersion/LayerSpec/PSD/RigPlan/CanvasTransform 引用 + Job + audit                       |
+| 应用 RigProposal               | Proposal status + RigPlanVersion + audit                                                       |
+| 交给桌宠                       | ModelArtifact `handed_off_at` + Pet active_model_id + runtime binding + handoff audit          |
+| 安装 MCP 工具源                | Source + discovered tool definitions + schema hashes + audit                                   |
+| 修改 Tools/Skills 权限         | Grant/binding + approved schema/manifest hash + audit                                          |
+| 删除角色/项目                  | 软删除 + audit；不做级联物理删除                                                               |
 
 ## 14. 保留与删除
 
-| 数据                        | 默认策略                                  |
-| --------------------------- | ----------------------------------------- |
-| 版本、模型、Fork provenance | 随项目保留，用户明确删除后才进入可回收区  |
-| Direct messages             | 默认 90 天可配置；长期记忆独立            |
-| Forward 内容                | 不落库                                    |
-| Agent transcript            | 不存在本地表；归 Codex/Claude             |
-| Agent task projection       | 随任务或用户显式清理                      |
-| Rig Copilot 会话            | 默认保留到 Live2DProject 删除，可单独清理 |
-| Job events                  | 最近 7 天或项目删除                       |
-| Audit                       | 180 天或随项目导出；安全 tombstone 保留   |
-| Provider invocation         | 90 天，只保留元数据                       |
-| Tool invocation             | 90 天；只保存 hash、状态、耗时和错误码    |
-| Tool/Skill 安装内容         | 用户卸载前保留；升级保留旧版本 hash       |
+| 数据                        | 默认策略                                         |
+| --------------------------- | ------------------------------------------------ |
+| 版本、模型、Fork provenance | 随项目保留，用户明确删除后才进入可回收区         |
+| Direct messages             | 默认 90 天可配置；长期记忆独立                   |
+| Forward 内容                | 不落库                                           |
+| Agent transcript            | 不存在本地表；归 Codex/Claude                    |
+| Agent task projection       | 随任务或用户显式清理                             |
+| Rig Copilot 会话            | 默认保留到 Live2DProjectVersion 删除，可单独清理 |
+| Job events                  | 最近 7 天或项目删除                              |
+| Audit                       | 180 天或随项目导出；安全 tombstone 保留          |
+| Provider invocation         | 90 天，只保留元数据                              |
+| Tool invocation             | 90 天；只保存 hash、状态、耗时和错误码           |
+| Tool/Skill 安装内容         | 用户卸载前保留；升级保留旧版本 hash              |
 
 删除 Blob 前必须重新计算所有引用。任何仍被父版本、Fork seed、模型或导出快照引用的内容不能物理删除。

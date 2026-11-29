@@ -1,0 +1,940 @@
+# 全项目统一 Agent Harness 设计
+
+> 状态：已批准（2026-11-28）
+> 日期：2026-11-27
+> 包名：`@agent2live/agent-runtime`
+> 核心实现名：`AgentHarness`
+
+## 1. 背景与目标
+
+当前应用中的 AI 调用分散在提示词反转、建议、同步、立绘准备、图层修改和绑定修改中。阶段各自
+管理 Provider、Job、上下文和候选生成，会产生不一致的超时、审计、工具权限、沙箱和恢复行为。
+
+目标是在整个项目中只维护一个 Agent Harness：
+
+- 提供唯一 Agent Loop、运行图、恢复、中断和事件流。
+- 支持单 Agent、Coordinator 动态编排的多 Agent 工作流和受控并行子任务。
+- 约束模型文本、工具调用、候选、checkpoint 和审计 chunk。
+- 支持版本化 Skill、工具白名单、预算和审批。
+- 管理动态生成脚本的沙箱执行。
+- 为立绘工作台、Live2D 四页和后续桌宠 AI 提供同一套运行语义。
+
+## 2. 非目标
+
+- 不把 PromptVersion、ArtVersion、Live2DDocument 等业务规则搬进 Harness。
+- 不允许 Harness 直接写业务数据库或直接采用候选。
+- 不允许模型递归创建无上限的子 Agent。
+- 不以 monkey patch、模块替换或“模型承诺不联网”代替真实沙箱。
+- 不在 Phase 2 支持所有平台的动态脚本。非 macOS 平台先阻止执行。
+- 不要求 Phase 2 的每个简单任务都启动多个 Agent。
+
+## 3. 反目标
+
+- 每个工作台各有一个 Provider 循环。
+- 每个页面单独实现超时、重试、取消、审计和候选校验。
+- 模型返回自由文本后，由业务代码猜它想修改什么。
+- 工具调用参数未完成时直接执行。
+- AI 生成脚本在 sidecar 或 Electron renderer 中直接运行。
+- Skill 改写后自动继承旧权限。
+- 某个子 Agent 直接接受产物或修改正式文档。
+
+## 4. 已选择方案
+
+### 4.1 包结构
+
+采用一个公共包，内部模块化：
+
+```text
+packages/agent-runtime/
+  src/
+    harness/
+    loop/
+    orchestration/
+    providers/
+    tools/
+    skills/
+    sandbox/
+    events/
+    audit/
+    policy/
+    artifacts/
+    approvals/
+    budget/
+    checkpoints/
+```
+
+公开包名保持 `@agent2live/agent-runtime`。业务依赖 `AgentHarness`，不直接依赖内部模块。
+
+Harness 不依赖 Fastify、SQLite、Electron 或具体业务包。Sidecar 通过以下 Host Adapter 注入：
+
+- `ProviderGateway`
+- `ToolGateway`
+- `SkillStore`
+- `RunStore`
+- `EventSink`
+- `ArtifactStore`
+- `SandboxBackend`
+- `Clock`
+- `IdGenerator`
+
+### 4.2 沙箱方案
+
+动态脚本使用操作系统沙箱：
+
+- Phase 2 默认后端：macOS `/usr/bin/sandbox-exec` + Node `--permission`。
+- 脚本运行时：由宿主持有的 Node（桌面内为 Electron Node）运行；profile id 按实际运行时派生（`node<major>-typescript/1` 或 `electron-node<major>-typescript/1`），并记录实际 Node 版本。
+- 不安装新依赖，不访问网络，不启动子进程。
+- 输入只读，只有 `output` 与 `evidence` 可写（两者都计入输出限额）。
+- 缺少或无法验证原生后端时 fail closed。
+- 后续提供 Linux `bubblewrap` 和 Windows AppContainer 后端。
+- 容器后端只作为 CI/高级模式，不作为桌面默认依赖。
+
+## 5. Agent Harness 分层
+
+```text
+AgentHarness
+├── RunCoordinator
+├── LoopEngine
+├── OrchestrationEngine
+├── ContextAssembler
+├── ProviderGateway
+├── ToolRegistry
+├── SkillRuntime
+├── SandboxManager
+├── EventStore
+├── AuditCollector
+├── PolicyEngine
+├── ApprovalService
+├── CheckpointStore
+├── BudgetController
+└── ArtifactManager
+```
+
+### 5.1 RunCoordinator
+
+负责创建运行、加载定义、恢复 checkpoint、请求取消、接收用户转向与上下文补充、关闭运行和调度
+运行图。运行状态为：
+
+```text
+queued
+running
+waiting_approval
+waiting_user
+waiting_child
+completed
+failed
+cancelled
+unknown_outcome
+```
+
+`waiting_approval` 与 `waiting_user` 分别等待审批决定与用户对运行中提问的回答；两者都持久化，
+进程重启后按事件日志恢复。排队中的转向与补充上下文不改变运行状态，在步骤边界领取。
+
+`waiting_child` 表示 run 有活跃子 run：Coordinator 派发后状态转为 `waiting_child`，最后一个子
+run 收敛后回到 `running`。即使 caller 交付模式下父 run 阻塞在 dispatch 工具调用内，状态仍须
+如实反映等待子级，供 UI 呈现与崩溃恢复识别。
+
+每个步骤边界写入 checkpoint，内容至少包括：最近的 durable seq 与事件链 hash、投影 ID 与版本、
+base 状态 hash 集合、当前步骤序号。checkpoint 是恢复的唯一入口，恢复不按消息内容猜断点。
+
+终态不可自动重试。需要重试时由业务创建新 run，并显式记录因果关系。
+
+进程重启后对待非终态 run 按中断位置分类：
+
+| 中断位置                                 | 处理                                                   |
+| ---------------------------------------- | ------------------------------------------------------ |
+| `waiting_user`                           | 从事件日志重建问题，恢复等待                           |
+| `waiting_child`                          | 子 run 先恢复或收敛，父 run 从最后一个 checkpoint 继续 |
+| 只读工具执行中（`sideEffect=none/read`） | 可重新执行该工具后继续                                 |
+| 有副作用工具执行中                       | 标 `unknown_outcome`，不重放                           |
+| 受控重放越过可判定边界                   | 标 `unknown_outcome`，保留真实超时/未知副作用错误码    |
+| `waiting_approval`                       | 审批结果不可判定，标 `unknown_outcome`                 |
+| 模型调用中（无副作用）                   | 从最后一个 checkpoint 重试该步                         |
+
+resume(runId, checkpointId) 恢复前必须重验 checkpoint 记录的 base 状态 hash 集合：
+
+- 全部一致：按原计划继续执行。
+- 任一不一致（期间用户或另一 run 修改了 scope 文档）：run 转为 failed，错误码
+  `AGENT_RESUME_BASE_CHANGED`，附变更对象清单。
+- 不自动 rebase，不重放旧工具结果：工具结果与 base 状态强耦合，跨 base 重放会制造不一致
+  候选。是否基于新 base 重新发起 run 由业务决定，并按上述因果关系规则记录。
+- resume 后的 run 对用户锁定块仍然只能建议，不能覆盖。
+
+### 5.2 LoopEngine
+
+单 Agent 循环：
+
+```text
+加载 AgentDefinition
+→ 加载 Skill 和上下文投影
+→ 领取步骤边界输入（转向指示、补充上下文）
+→ 调用 Provider
+→ 解析完整 tool call
+→ 策略/预算/工具 schema 校验
+→ 执行工具
+→ 记录 tool result
+→ 继续下一轮
+→ 校验最终 structured output
+→ 产生 proposal/child result/message/checkpoint（子 run 只产生 child result）
+```
+
+停止条件包括正常输出、最大步数、最大工具调用、超时、预算耗尽、用户取消、策略拒绝和未知副作用。
+
+AgentDefinition 支持两种执行模式：
+
+- `model`：需要 Chat/Vision Provider，由 LoopEngine 驱动。
+- `tool_workflow`：由固定工具 DAG 执行，不要求语言模型；See-through、确定性审计和模型验证使用该
+  模式。它仍共享 AgentRun、事件、审计、预算和取消机制。
+
+`tool_workflow` 不代表可以绕过统一 Harness；它是 Harness 内不需要模型调用的运行类型。
+
+### 5.3 OrchestrationEngine
+
+多 Agent 编排不预声明完整图拓扑。WorkflowDefinition 只约束能力与上限：
+
+```text
+WorkflowDefinition
+├── nodeTypes[]（允许的节点类型与各类型配额）
+├── maxDepth / maxNodes
+├── fanOut 策略（每层并发上限）
+├── shared budget
+└── final aggregator（唯一产出 proposal 的角色）
+```
+
+图形状由 Coordinator 在运行中决定：它按意图发起子 Agent，阅读 child result，再决定是否继续分析、
+补充不同视角的分析、还是进入编辑与验证。发起通过唯一的结构化编排工具
+`orchestration.dispatch`，每次 dispatch 是一个 schema 校验的 tool call；Harness 校验节点类型、
+配额、深度、预算与并发后放行或拒绝。模型不能绕过该工具直接创建子 Agent，也不能修改已收敛的
+节点。
+
+节点类型：
+
+- `agent`（模型子 Agent，child result 回传）
+- `external_agent`
+- `tool`（无模型参与的确定性工具）
+- `sandbox`
+- `validator`
+- `approval`
+- `join`
+
+`external_agent` 通过 AgentSupervisor 桥接外部 Agent 运行器（后续 Codex/Claude Adapter）。
+对 DAG 它是黑盒节点：输入序列化传递，输出必须通过节点声明的 output schema 校验后才能进入
+后续节点。外部 runner 内部的逐工具调用不进本 Harness 审计，只记录外部 run 的摘要事件：开始、
+结束、结果 hash、成本与退出状态。它受同样的深度、预算与并发限制，外部副作用按 external
+类别计量，`unknown_outcome` 规则同样适用。
+
+子 Agent 不能直接修改业务文档，也不能自动接受 proposal。协调 Agent 负责组合结果，但最终仍需
+业务服务和用户接受。
+
+子 run 语义：
+
+- 子 run 由 dispatch 工具经 Harness 内部创建，`parent_run_id` 与 `depth` 持久化；创建幂等键为
+  `child:<parentRunId>:<callId>`，同一调用重试返回同一子 run。
+- 子 run 的最终输出是 child result（`AgentOutput.kind = 'child_result'`），不是 proposal。只有 depth 0
+  的 Coordinator 能产生 proposal，结构上保证最终候选只有一个来源。
+- 子 run 继承父 run 的 scope 与 Provider 配置；`tool_workflow` 子 run 的 Provider 为 null。
+  子 run 使用**独立 Session**：`parent_run_id` 连接父子、`parent_session_id` 记录父会话用于
+  追踪，子 run 的消息不写入父会话历史。子 definition 不得声明 `orchestration`。
+- 子失败语义由 Coordinator definition 声明：`childFailurePolicy: 'fail_workflow'`（默认）时任一
+  子 run 失败即整个工作流失败；`continue_degraded` 时允许继续，但最终 proposal 必须携带
+  `degradedBy`（失败子 run 列表），业务据此要求额外复核。
+- 取消与中断级联：中断父 run 先取消活跃子 run，再终止父 run 自身的工具与沙箱进程树。
+
+### 5.4 ContextAssembler
+
+负责把 run 的领域输入装配为每一步的模型上下文。领域文档可达数 MB，而模型上下文必须有限、
+可重放，并与运行中的用户编辑隔离。
+
+输入快照与投影：
+
+- 业务在 createRun 时固定输入快照：scope 对象、版本 ID 与状态 hash。run 期间投影只读该快照；
+  运行中的用户编辑不改变已固定快照，resume 时按 5.1 的 base 重验规则处理。
+- 投影是纯函数 `ContextProjection(snapshot, runContext) -> ContextSection`，带投影 ID 与版本；
+  同版本投影对同一快照产出相同 hash。
+- AgentDefinition 声明所需投影及顺序。业务不能绕过投影直接把自由文本塞进模型上下文；领域
+  信息只能来自投影、工具结果或结构化用户输入。
+
+投影视图分三类：
+
+| 视图        | 内容                                         | 进入方式                |
+| ----------- | -------------------------------------------- | ----------------------- |
+| `summary`   | 图层树概要、参数表范围、诊断列表等结构化摘要 | 组装时内联，各带 schema |
+| `sampled`   | 裁剪图、预览图等采样媒体                     | 组装时内联，张数受预算  |
+| `on-demand` | 其余一切领域细节                             | 不预装，由只读工具现查  |
+
+结构文档（准备、图层、绑定）不得整份序列化进上下文；sampled 视图只引用资产 ID 与 hash，
+媒体本体不进入事件流。
+
+上下文预算：
+
+- AgentDefinition.limits 增加 `contextBudgetTokens`。
+- 预算分层：system 与 Skill 指令、领域投影、消息与工具结果各占份额，并保留 headroom。
+- 超预算处理顺序：先减少 sampled 张数，再按引用优先级截断 Skill 参考；结构化摘要不截断，
+  仍超限则步骤失败，错误码 `CONTEXT_BUDGET_EXCEEDED`。
+- 每次截断记录审计事件：section、原因与前后字节数。
+
+多 Agent 聚合：
+
+- 子 Agent 向 Coordinator 回传 child result，不回传 transcript；child result 有独立 schema 与单条大小
+  上限。
+- 同一工作流的只读分析节点共享同一份投影快照（同 hash），不各自重新装配全量投影。
+- 每个节点的上下文预算是工作流总预算的份额；Coordinator 的聚合输入有硬上限，超限时要求
+  子 Agent 先收敛为 top-k child results，不允许无界传递。
+
+### 5.5 PolicyEngine
+
+策略引擎是工具执行的唯一权限判定者，业务工具不得自行决定权限。
+
+决策输入：run 的 definition、scope、工具白名单、`ToolDefinition.sideEffect` 与 `approval`
+声明、风险等级、run 当前状态。决策输出只有三种：`allow`、`deny`、`require_approval`。
+
+固定规则：
+
+- 白名单外工具一律 deny（`AGENT_TOOL_NOT_ALLOWED`），不进入审批流程。
+- `sideEffect=read/none/proposal` 默认 allow。
+- `sideEffect=workspace-write` 默认 require_approval；`external` 按 definition 的策略，默认
+  require_approval。
+- 写工具必须携带 base hash，且其 scope 必须属于 run 的 scope；不满足即 deny。
+- `user-only` 级动作只由本地 UI 执行，不注册给任何 definition。
+- 策略判定结果与其依据（规则 id）进入审计；策略拒绝不消耗工具预算之外的资源。
+
+### 5.6 持久执行与会话
+
+Agent 层同时支持任务型 run 与会话型长运行，两者共享同一套持久执行语义：
+
+- Session 与 run 为一对多：一个 session 可以有多个 run；run 记录 `session_id`。会话历史只包含
+  该 session 内的顶层 run（`depth = 0`）；子 run 使用独立 session，不进入父会话历史。
+- 终态不可重入；重试必须创建新 run，并通过因果关系字段（`caused_by_run_id`）显式记录。
+- 事件恢复：按 §5.1 的中断分类表处理；`waiting_user`、`waiting_child` 与只读工具中断可恢复，
+  有副作用中断与 `waiting_approval` 标 `unknown_outcome`。
+- 启动扫描：进程启动时扫描非终态 run，按中断分类表恢复或收敛。审计事件与终态在同一事务提交，
+  并以扫描时的状态和事件尾 hash 作为 CAS 前提，竞争失败不得留下孤儿事件。
+- worker lease 与 heartbeat 由宿主调度器提供，lease 丢失的 run 不得继续写入事件。
+- `message.delta` 与 `status` 只服务实时推送；模型可见历史以合并后的消息与 durable 事件为准，
+  delta 合并规则固定且可重放。
+- SSE 支持 `after=<seq>` 断线重连，重放跨度不受内存限制（以持久事件为准）。
+- 历史压缩：消息历史按 checkpoint 分段落库；压缩不得改变模型可见请求的重建结果。
+
+### 5.7 ArtifactStore
+
+大结果与产物不进入事件流，经 ArtifactStore 管理：
+
+- 接口覆盖：staging artifact（工具/沙箱候选）、evidence（沙箱结果清单）、child-result artifact。
+- 每个 artifact 带内容 hash、media type 与生产者 run id；引用一律用 ID + hash。
+- 读取必须绑定已授权的 run id；内容 hash 不是访问凭证，父/子 run 需要读取共享产物时显式授权。
+- 子结果超过载荷上限时必须写入 `child_result` artifact，并在写入时授权子 run 与父 run；缺少
+  存储或写入失败按失败结果收敛，不得返回不可读占位对象。
+- 沙箱 evidence 默认随 run-root 删除，只保留 manifest 与 hash；调试保留由显式开关控制。
+- 正式资产（Asset/Blob）由业务服务持久化并建立 provenance；Harness 不直接写业务资产表。
+
+## 6. 结构化 Chunk 与 Tool Schema
+
+所有会改变状态的信息必须来自 typed event/tool call。自由文本只能用于用户展示，不能驱动业务。
+所有 chunk 共享同一事件信封：
+
+```ts
+interface AgentChunkEnvelope {
+  schemaVersion: 'agent-chunk/1'
+  eventId: string
+  runId: string
+  parentRunId: string | null
+  seq: number
+  emittedAt: number
+  eventHash: string
+}
+```
+
+`eventId` 用于去重，`seq` 用于恢复和重放，`eventHash` 用于审计链校验。
+
+### 6.1 AgentChunk
+
+```ts
+type AgentChunk =
+  | { kind: 'message.delta'; runId: string; seq: number; text: string }
+  | { kind: 'status'; runId: string; seq: number; phase: string }
+  | { kind: 'tool.call.requested'; runId: string; seq: number; call: ProviderToolCall }
+  | {
+      kind: 'tool.call.prepared'
+      runId: string
+      seq: number
+      callId: string
+      inputHash: string
+      schemaHash: string
+    }
+  | {
+      kind: 'tool.call.decided'
+      runId: string
+      seq: number
+      callId: string
+      outcome: 'allow' | 'require_approval' | 'deny'
+      rule: string
+    }
+  | { kind: 'tool.call.started'; runId: string; seq: number; callId: string }
+  | { kind: 'tool.call.completed'; runId: string; seq: number; callId: string }
+  | { kind: 'tool.result'; runId: string; seq: number; callId: string; result: unknown }
+  | {
+      kind: 'user.message'
+      runId: string
+      seq: number
+      message: {
+        text: string
+        images: Array<{ assetId: string; mimeType: string; hash: string }>
+      }
+      source: 'input' | 'steer' | 'inject'
+      contextHash: string
+    }
+  | {
+      kind: 'assistant.message'
+      runId: string
+      seq: number
+      text: string
+      toolCalls: ProviderToolCall[]
+      requestHash: string
+      toolSchemaHash: string
+      request: {
+        connectionId: string
+        modelId: string
+        maxTokens: number
+        responseFormat: 'json' | null
+        systemHash: string
+        contextHash: string
+      }
+    }
+  | {
+      kind: 'proposal'
+      runId: string
+      seq: number
+      proposalSchema: string
+      proposalHash: string
+      payload: unknown
+    }
+  | { kind: 'external_agent.summary'; runId: string; seq: number; summary: ExternalRunSummary }
+  | {
+      kind: 'child.result'
+      runId: string
+      seq: number
+      resultSchema: string
+      resultHash: string
+      payload: unknown
+    }
+  | {
+      kind: 'checkpoint'
+      runId: string
+      seq: number
+      checkpointId: string
+      stepIndex: number
+      lastSeq: number
+      lastHash: string | null
+      projection: { id: string; version: string } | null
+      baseHashes: Record<string, string>
+    }
+  | {
+      kind: 'context.truncated'
+      runId: string
+      seq: number
+      sections: Array<{
+        sectionId: string
+        reason: string
+        dropped: number
+        beforeBytes: number
+        afterBytes: number
+      }>
+    }
+  | {
+      kind: 'context.compacted'
+      runId: string
+      seq: number
+      fromSeq: number
+      toSeq: number
+      replacedToolResults: number
+      replacedCallIds: string[]
+    }
+  | { kind: 'usage'; runId: string; seq: number; usage: AgentUsage }
+  | { kind: 'error'; runId: string; seq: number; code: string; retryable: boolean; details?: unknown }
+```
+
+工具调用生命周期：`requested`（模型发起）→ `prepared`（参数通过 schema，带 inputHash/schemaHash）→ `decided`（策略 allow/require_approval/deny，带规则 id）→ 审批（如有）→ `started`（真正进入执行）→ `completed` + `result`。等待审批期间不产生 `started`。
+
+流式 tool arguments 在完成前只进入缓冲区。只有完整 JSON 通过工具 schema 后才允许执行。
+涉及像素、图层、绑定或文件变更的 chunk 必须是 schema 校验后的 tool result/proposal/child result；
+`message.delta` 和 `status` 永远不能直接触发领域写入。
+
+持久性分级由 chunk kind 静态决定，信封不携带持久性字段：
+
+| 分级      | kinds                                                                                                                                                                                                                                                                                            | 存储                                               |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| durable   | `tool.call.requested`、`tool.call.prepared`、`tool.call.decided`、`tool.call.started`、`tool.call.completed`、`tool.result`、`user.message`、`assistant.message`、`proposal`、`child.result`、`external_agent.summary`、`checkpoint`、`context.truncated`、`context.compacted`、`usage`、`error` | 逐条追加到 `agent_events`                          |
+| ephemeral | `message.delta`、`status`                                                                                                                                                                                                                                                                        | 合并后落 `agent_messages`，原始 delta 不单独持久化 |
+
+durable chunk 是审计链与恢复依据，不可丢弃；ephemeral chunk 只服务实时 UI 与流式渲染。
+
+`user.message` 与 `assistant.message` 是模型可见历史的事实来源：前者记录被接纳的输入、转向与
+补充上下文（含渲染后的文本、图片资产引用与投影 hash），后者记录每次模型响应的文本、工具调用、
+请求 hash 与 Provider 请求快照（连接、模型、maxTokens、responseFormat、system 与投影的 hash）。
+`systemHash` 与 `contextHash` 参与 `requestHash`；其中 `contextHash` 覆盖最终选中的媒体、
+图片内容 hash、Skill 指令、steer 与 injected context。恢复时分别与当前定义策略、前一条
+`user.message` 的投影承诺交叉校验。`message.delta` 只用于
+实时渲染，不承担重放职责。
+
+事件信封固定为 `{ schemaVersion, eventId, runId, parentRunId, seq, emittedAt, eventHash }`；
+`eventHash` 覆盖信封中除自身外的全部字段与 chunk 内容，链式接续前一条 durable 事件的 hash。
+
+### 6.2 ToolDefinition
+
+```ts
+interface ToolSpecification<Input, Output> {
+  id: string
+  version: string
+  description: string
+  inputSchema: z.ZodType<Input>
+  outputSchema: z.ZodType<Output>
+  sideEffect: 'none' | 'read' | 'proposal' | 'workspace-write' | 'external'
+  approval: 'never' | 'policy' | 'always'
+  timeoutMs: number
+  maxOutputBytes: number
+  concurrency: 'safe' | 'exclusive'
+}
+```
+
+业务通过 `defineTool(spec, execute)` 注册实现，得到不含 `execute` 的不透明句柄，只能交给 Harness；
+执行函数由 Registry 私有持有，业务与模型都不能直接调用。业务工具不能接受任意路径、shell 命令或
+未登记资产 ID。工具输出视为不可信数据。
+
+### 6.3 Proposal Schema
+
+每个 AgentDefinition 固定 proposal schema：
+
+- Prompt reverse：`prompt-reverse-proposal/1`
+- Prompt suggestion：`prompt-suggestion-proposal/1`
+- Preparation audit：`live2d-suitability-proposal/1`
+- Layer edit：`live2d-layer-proposal/1`
+- Rig edit：`live2d-rig-proposal/1`
+
+业务服务先把 proposal 转换为领域候选，例如 `Live2DEditRun`，再等待用户接受。
+
+### 6.4 工具流水线扩展点
+
+固定校验顺序保持不变（版本、schema、权限、作用域、base、approval proof）。Harness 在流水线
+两处提供宿主级 hook：
+
+- `onPreExecute`：校验通过之后、执行之前。用于指标采集、输入脱敏与调用快照。
+- `onPostExecute`：执行完成之后、结果返回模型之前。用于结果裁剪、追加警告与审计摘要。
+
+约束：
+
+- hook 由 sidecar 装配时注册，不进入 AgentDefinition，不暴露给模型。
+- hook 异常按 fail closed 处理：本次工具调用失败并使用稳定错误码，不吞错继续。
+- hook 不得改变工具类别、审批等级或副作用声明。
+
+流水线各阶段的归属固定：权限与作用域由 PolicyEngine 判定（§5.5），需要人工确认时由
+ApprovalService 挂起（§10.4），工具调用记录由 AuditCollector 写入（§11）。工具实现只负责
+业务执行，不得内联自己的权限判断或审批 UI。
+
+图片生成（`art.generate_candidates` 等）属于业务工具：由 ToolGateway 内的工具实现调用图片
+Provider，Harness 不直接调用图片 Provider，也不为其建立第二套运行循环。
+
+## 7. Skill Runtime
+
+Skill 是版本化知识包，不是第二套 Agent。
+
+```ts
+interface SkillPackage {
+  id: string
+  version: string
+  hash: string
+  instructions: string
+  references: string[]
+  resources: string[]
+  allowedTools: string[]
+  limits: SkillLimits
+}
+```
+
+规则：
+
+- 加载前校验 manifest、文件数、大小、编码和路径。
+- Skill 的 `allowedTools` 只是依赖声明，必须 ⊆ definition 的 allowedTools；有效工具集始终等于 definition 白名单，绑定 Skill 不能扩大或缩小权限。
+- Skill hash 或允许工具变化后重新审批。
+- Skill 审批记录独立保存 `approved_at` 与 `approval_source`，进入待重审时清空。
+- 只加载启用版本的指令与参考资源。
+- Skill 可包含脚本示例，但示例默认不执行。
+- 动态脚本由当前 run 生成，保存脚本 hash，不保存源码到业务版本。
+- 上下文预算不足时按引用优先级截断并记录审计。
+
+## 8. 动态脚本沙箱
+
+### 8.1 工作目录
+
+```text
+run-root/
+  input/       只读
+  output/      可写
+  script/      只读，运行后删除
+  runtime/     只读宿主依赖
+  evidence/    可写，仅 runner 结果，计入输出限额
+```
+
+### 8.2 执行契约
+
+- 运行时 profile：按宿主运行时派生（`node<major>-typescript/1` 或 `electron-node<major>-typescript/1`），审计记录实际 Node 版本。
+- 脚本入口固定为 `main(ctx)`。
+- A2 只保证 Node 内建能力；宿主图像、PSD 与几何库在产品阶段以受控、版本化的 runtime 依赖接入，A2 不预装。
+- 禁止网络、子进程、shell、动态安装依赖和写入 input。
+- 最大 CPU/墙钟时间、内存、输出文件数、输出字节和日志字节。
+- 进程树整体终止，不能只杀父进程。
+- 输出 manifest 与资产经过 schema 校验后才可离开沙箱。
+- 脚本源码不写入业务库或 run-root 清单；但 `tool.call.requested` 属于重放事实，其 argumentsJson 保留源码。宿主侧对 `output/` 与 `evidence/` 的实际文件树执行文件数与字节限额，不信任 manifest 自报。
+
+### 8.3 审计
+
+记录：
+
+- 沙箱 backend/profile 版本。
+- 脚本 hash 和输入 hash。
+- 工具和库版本。
+- 退出码、信号、耗时、峰值资源。
+- stdout/stderr 的脱敏摘要。
+- 输出 manifest 和产物 hash。
+
+沙箱后端不可用时不允许直接执行。
+
+## 9. 多 Agent 编排
+
+### 9.1 图层优化工作流
+
+图形状由 Coordinator 决定，以下是典型形态而非固定拓扑：
+
+```text
+Coordinator（唯一持有 orchestration.dispatch 与最终 proposal 角色）
+  dispatch: LayerAnalyst / VisualAnalyst / SelectionAnalyst（并行只读，任选、可重复）
+        ↓ 阅读 child result，决定是否补发不同视角的分析
+ScriptAuthor（生成一次性图层脚本）
+        ↓
+Sandbox（只读输入，输出候选）
+        ↓
+DeterministicValidator + VisualVerifier
+        ↓
+Coordinator 汇总为一个 LayerProposal
+        ↓
+用户审批 → Live2DEditRun → 文档操作
+```
+
+小改动可以只发一个分析 Agent 就进入脚本；复杂选区可以补发。Coordinator 也可以在 child result
+矛盾时终止冗余分析并直接报告不可行。
+
+### 9.2 绑定优化工作流
+
+同图层工作流，典型形态：
+
+```text
+Coordinator
+  dispatch: RigAnalyst / VisualAnalyst / LayerCompatibilityAnalyst（并行只读，任选、可重复）
+        ↓
+RigEditor（结构化 rig.* 调用）
+        ↓
+PSD2Live Preview（隔离工程）
+        ↓
+ProbeValidator + VisualVerifier
+        ↓
+Coordinator 汇总为一个 RigProposal
+        ↓
+用户审批 → Live2DEditRun → Live2DRigDocument 操作
+```
+
+### 9.3 编排限制
+
+- Phase 2 最大图深度 2。
+- WorkflowDefinition 声明配额上限，典型上限：4 个分析 Agent、1 个编辑 Agent、2 个验证 Agent；
+  Coordinator 可在配额内自由决定数量与顺序。
+- 子 Agent 共享总预算，不能各自获得完整预算。
+- 同一步骤的只读分析可以并行；写候选的节点串行。
+- 子 Agent 不能创建新子 Agent；只有 Coordinator 持有 `orchestration.dispatch`。
+- 最终 proposal 只能由 Coordinator 生成。
+- 连续两个子 Agent 没有新证据时 Harness 拒绝新的分析 dispatch，Coordinator 必须收敛。
+
+## 10. 运行中的人机交互
+
+Harness 不把 run 当作发起后只能等待的黑盒。run 期间存在三类用户输入：运行中提问（Harness 主动
+发起）、转向（用户改变进行中 run 的指示）与上下文补充（用户补充领域事实）。
+
+### 10.1 `agent.ask_user`
+
+- 内置工具，AgentDefinition 显式加入 `allowedTools` 才可用。
+- 输入：questions 列表（问题文本、类型 choice/text/confirm、选项与默认值）与 timeoutMs。
+- 调用时 run 进入 `waiting_user`；用户回答后继续。超时且存在默认值时按默认值继续，结果标记
+  `usedDefault=true`；无默认值则步骤失败，错误码 `AGENT_ASK_TIMED_OUT`。
+- 问答与答案都是持久结构化事件。答案作为用户上下文参与后续步骤，不作为系统指令。
+- ask_user 不替代审批：L3/L4 动作仍走 approval 流程，问答结果不能充当 approval proof。
+
+### 10.2 转向与上下文补充
+
+`AgentHarness` 公开两个方法：
+
+- `steer(runId, message)`：新指示，在下一个步骤边界领取，不打断当前工具调用。
+- `injectContext(runId, context)`：补充上下文，在同一边界并入投影区，不改变目标。
+
+规则：
+
+- 两者进入 run 的 inbox；inbox 有界（默认 16 条），满则拒绝，错误码 `AGENT_INBOX_FULL`。
+- 输入在接受时持久化为 `queued`，步骤边界原子领取为 `claimed`，`user.message` 落库后确认
+  `consumed`。重启只会重新领取尚未被消息事件消费的输入。
+- run 处于 `waiting_approval` 或 `waiting_user` 时同样可投递；审批与问答结果优先领取，其后
+  领取转向与补充上下文。
+- run 已到终态时两者都拒绝，错误码 `AGENT_RUN_NOT_ACTIVE`。
+- 输入走同样的长度与媒体引用校验；不提升权限、不扩大作用域、不改变 allowedTools 与审批
+  等级。
+
+### 10.3 歧义输入策略
+
+AgentDefinition 声明 `ambiguityPolicy`：
+
+- `fail_with_questions`（默认）：输入歧义且无法用只读工具消除时，run 失败，proposal 或错误
+  携带 `openQuestions`，业务把问题展示给用户后重新发起。
+- `ask`：definition 已启用 `agent.ask_user` 时改为运行中提问。
+
+### 10.4 审批决策与 proof
+
+审批是工具执行流水线中的挂起点（§6.4），不是模型可以绕过的建议。
+
+审批请求生命周期：
+
+```text
+create(pending) → approved | denied | expired
+```
+
+- 请求绑定：runId、tool call id、toolId、input hash、base hash、scope 与策略依据（规则 id）。
+- `approved`：工具执行；`denied`：工具不执行，结果为结构化 denial，loop 继续（模型可换策略）。
+- `expired`：超过 definition 的 `approvalTimeoutMs` 未决即视为拒绝，错误码
+  `TOOL_APPROVAL_DENIED`；不得无限期阻塞 run。
+- 审批与问答分离：`agent.ask_user` 的答案不能充当 approval；审批 proof 不能被模型生成或代签。
+
+L4 级动作（提交正式版本、桌宠交付等）要求一次性 proof：
+
+- proof 的 `stateHash` 与候选内容 hash 由**服务端**在审批请求时计算并落库，客户端只提交
+  approve/deny 决定，不提交任何权威 hash。
+- proof 由服务端铸造，绑定 toolCall、stateHash 与候选内容 hash；单次消费，消费后写审计；重放或
+  改绑即失败。
+- 审批结果、proof id、决策者与时间进入 `agent_approvals` 与审计事件；不记录 proof 明文。
+
+## 11. 审计模型
+
+审计按 append-only 事件记录：
+
+- run/session/parent run。
+- AgentDefinition 和 Skill 版本/hash。
+- Provider/model/adapter 版本。
+- 输入上下文 hash。
+- 每次模型调用、工具调用、沙箱运行。
+- 每个结构化 chunk 的 schema 和 hash。
+- proposal、checkpoint、approval、取消和错误。
+- token、耗时、外部调用和可计量成本。
+
+UI 文本 token delta 可以合并保存，避免无意义碎片；任何能驱动状态的信息必须保存完整结构化事件。
+
+审计归属：AuditCollector 是唯一的审计写入者。durable chunk 落 `agent_events`，工具调用落
+`agent_tool_invocations`，沙箱运行落 `agent_sandbox_runs`，审批落 `agent_approvals`；业务
+`audit_events` 只记录业务动作，不复述 Agent 内部事件。
+
+事件全序：单一调度器为每个 run 分配单调 `seq` 并写入事件表；跨 run 的全序由事件表的插入顺序
+（SQLite rowid）提供，父 run 与所有子 run 的事件都经同一调度器写入。读取方可以按 `seq` 在单
+run 内重放，但不得假设不同 run 的 `seq` 可比。
+
+重放不变量：每一次 Provider 请求都能从持久事件完整重建，包括 system、投影 hash、已接纳的
+用户消息与转向指示、工具结果，以及当次生效的工具 schema 集（schemaHash）。给定 `agent_events`
+与输入快照引用，必须能离线重建发送给模型的请求并比对 hash。
+
+脱敏：审计与日志不记录 secret、approval proof 明文、完整 Prompt、工具大输出或文件内容；
+需要追踪时记录 hash、字节数与摘要。
+
+## 12. 数据归属
+
+Harness 包只定义接口，Sidecar 实现：
+
+- `agent_sessions`
+- `agent_runs`（含 `parent_run_id`、`depth`、`workflow_name`）
+- `agent_messages`（合并后的消息）
+- `agent_events`（append-only，单调度器写入）
+- `agent_tool_invocations`
+- `agent_sandbox_runs`
+- `agent_skill_bindings`
+- `agent_run_inputs`（durable steer/inject inbox）
+- `agent_approvals`
+- `agent_child_results`（workflow run、child run、result schema/hash、payload、novelty）
+
+实现迁移编号预留为 `0008_agent_runtime.sql`。Phase 2 M0 使用
+`0009_live2d_documents.sql`，因此 Harness 实施计划不得占用后续编号或把 M0 的迁移向前重排。
+
+业务候选仍由领域表保存，例如 `Live2DEditRun`。Agent proposal 与业务候选通过 run ID 关联。
+
+## 13. 业务接入
+
+所有阶段只注册定义：
+
+- 立绘工作台：prompt reverse/suggestion/sync、art generation。
+- Live2D 立绘准备：script audit、visual analysis、ready-art generation。
+- Live2D 分层：See-through decomposition。
+- Live2D PSD：layer analysis/edit、sandbox、validation。
+- Live2D 绑定：rig analysis、PSD2Live preview、verification。
+- 桌宠：Direct Chat、工具调用和后续 Multi-Agent。
+
+业务服务负责固定输入快照、把 proposal 转成领域候选、校验版本和最终写文档，并把 staging
+artifact 转为正式资产。图片生成属于业务工具（§6.4），经 ToolGateway 执行。
+
+### 13.1 Phase 2 接线契约
+
+Harness 必须提供以下稳定接口：
+
+```text
+POST /api/v1/agent-runs
+GET  /api/v1/agent-runs/:id
+POST /api/v1/agent-runs/:id/interrupt
+POST /api/v1/agent-runs/:id/resume
+GET  /api/v1/agent-runs/:id/events
+```
+
+创建运行：
+
+```ts
+interface CreateAgentRunRequest {
+  definitionId: string
+  definitionVersion: string
+  scope: { kind: string; id: string }
+  context: Record<string, unknown>
+  provider: {
+    connectionId: string
+    modelId: string
+  } | null
+  idempotencyKey: string
+}
+```
+
+`tool_workflow` 的 `provider` 为 `null`。返回 `AgentRunDto` 至少包含：
+
+```ts
+interface AgentRunDto {
+  id: string
+  definitionId: string
+  definitionVersion: string
+  scope: { kind: string; id: string }
+  status:
+    | 'queued'
+    | 'running'
+    | 'waiting_approval'
+    | 'waiting_user'
+    | 'waiting_child'
+    | 'completed'
+    | 'failed'
+    | 'cancelled'
+    | 'unknown_outcome'
+  inputHash: string
+  output: AgentOutput | null
+  errorCode: string | null
+  createdAt: number
+  finishedAt: number | null
+  parentRunId?: string | null
+  depth?: number
+}
+
+interface AgentProposalOutput {
+  kind: 'proposal'
+  proposalSchema: string
+  proposalHash: string
+  payload: unknown
+  degradedBy?: string[]
+}
+
+interface AgentChildResultOutput {
+  kind: 'child_result'
+  resultSchema: string
+  resultHash: string
+  payload: unknown
+}
+```
+
+子 run（`parentRunId` 非空）的 output 只能是 `kind='child_result'`，不能是 `proposal`。
+`child_result` 是 `AgentOutput` 判别值；durable 事件 kind 使用带命名空间的
+`child.result`。`resultSchema` 标识 payload 结构，`resultHash` 只用于完整性与精确去重；
+`novelty` 由父 Coordinator 在接收结果时判定为 `new`、`duplicate` 或 `not_applicable`。
+
+业务适配器只有在 `AgentRun.status='completed'` 且 output 为 `proposal` 时，校验 scope 和
+proposal schema，再创建 `Live2DEditRun`。`Live2DEditRun.agent_run_id` 必须指向该运行。
+
+以下字段是 Phase 2 计划的硬依赖，Harness 实施计划不得改名或省略：
+
+- `agentRunId`
+- `proposalSchema`
+- `proposalHash`
+- `tool_workflow`
+- `sandbox.execute_script`
+- AgentRun SSE after-sequence replay
+
+## 14. 安全与失败策略
+
+- Provider、工具和 Skill 输出均视为不可信。
+- 工具执行前检查 schema、权限、作用域和预算。
+- 动态脚本 fail closed。
+- 取消和超时先取消 Agent run，再终止工具和沙箱进程树。
+- Binder、Provider 和沙箱产生未知副作用时标为 `unknown_outcome`，不自动重试。
+- 不允许子 Agent 提升权限或读取未分配的上下文。
+- 用户回答、转向指示与注入上下文都是数据：按用户上下文处理，不改变 system policy、工具
+  白名单或审批等级。
+- 日志和审计脱敏，不保存 secret。
+
+## 15. 测试策略
+
+- Loop：单步、多步、tool call、非法参数、预算、取消、恢复。
+- Chunk：顺序、schema、重复 seq、断线重放和合并保存；单调度器跨 run 全序。
+- Orchestration：并行 fan-out、预算共享、深度限制、最终聚合、`waiting_child` 转换、子 run 幂等、
+  child result 去重、子失败策略、取消级联。
+- Policy / Approval：白名单外拒绝、sideEffect 决策、scope/base 校验、拒绝与超时、proof 绑定与
+  单次消费、proof 不可由模型生成。
+- Skill：hash 变化、越界文件、超大上下文、未授权工具。
+- Sandbox：网络、越界读写、子进程、超时、内存、输出炸弹和进程树终止；sandbox evidence 归属。
+- Context：投影 hash 稳定、快照冻结、预算截断顺序、超预算失败、多 Agent child result 上界。
+- 交互：ask_user 超时与默认值、waiting_user 重启恢复、转向在步骤边界生效、补充上下文不
+  唤醒、inbox 上界、终态拒绝。
+- 持久执行：非终态扫描按中断分类表收敛、等待子级的父 run 恢复、SSE 断线重连、delta 合并、
+  终态不可重入、重试新建 run 与因果记录。
+- Resume：base 变化转 failed、锁定块 resume 后仍受保护。
+- Audit：每个关键状态转换都有事件，敏感信息不落库；Provider 请求可离线重建并比对 hash。
+- Integration：立绘工作台与 Live2D 三阶段实际使用同一个 Harness 实例与定义注册表。
+
+## 16. 分阶段落地
+
+1. Harness 核心、Provider tool protocol、Chunk/Event、ContextAssembler 与上下文预算、单 Agent Loop。
+2. SQLite/Job/SSE Host Adapter、审计、恢复与 base 重验、ask_user / steer / injectContext、
+   checkpoint 发射与重放验证。
+3. 策略与审批核心：PolicyEngine、sideEffect/scope/base 决策、approval 生命周期与 proof、
+   脱敏；在此之前沙箱、编排与 Skill 不得自行发明权限逻辑。
+4. macOS 动态脚本沙箱（消费策略与审批契约）。
+5. 多 Agent 编排运行时（dispatch、子 run、child result、共享预算、级联取消）。
+6. Skill Runtime 与持久执行（会话、恢复、lease、SSE 重连）。
+7. Artwork 工作台迁移到 Harness。
+8. Live2D 单 Agent 定义迁移。
+9. 图层与绑定 Coordinator 工作流与动态 dispatch。
+10. 统一门禁：禁止第二个运行循环和业务直接 Provider 调用。
+
+## 17. 验收标准
+
+- 项目中只有一个 `AgentHarness` 实现和一个生产实例。
+- 所有 AI 阶段通过 AgentDefinition 注册。
+- 工具参数、proposal 和 checkpoint 都由 schema 约束。
+- 所有关键运行都有可重放审计事件。
+- Skill 版本和权限变化会重新校验。
+- macOS 动态脚本在 OS 沙箱中执行，离开输入输出边界、联网或启动子进程均失败。
+- 图层和绑定优化由 Coordinator 动态编排，配额、深度与预算由 WorkflowDefinition 约束，模型不能
+  递归扩增 Agent 或绕过 `orchestration.dispatch`。
+- 任一子 Agent 失败或输出不合格时，不能产生可直接应用的正式候选。
+- 每次 Provider 请求可从持久事件离线重建并比对 hash，工具 schema 集以 schemaHash 记录。
+- 上下文投影有版本与 hash；截断与超预算失败都有审计事件。
+- ask_user、转向与补充上下文有界、可恢复且不能提升权限；问答结果不能充当 approval proof。
+- 工具执行前由 PolicyEngine 统一判定权限；需要确认的动作挂起为 `waiting_approval`，拒绝与超时
+  都有稳定错误码与审计记录。
+- L4 级 proof 由服务端铸造、单次消费、不可由模型代签、单次消费、不可由模型代签；审计不记录 proof 明文。
+- checkpoint 在每一步边界落库；进程重启后按中断分类表恢复或收敛，有副作用中断标
+  `unknown_outcome`，不自动重放。
+- 父 run 有活跃子 run 时状态为 `waiting_child`；子 run 输出只能是 child result，proposal 只由
+  depth 0 的 Coordinator 产生。
+- 子失败按 `childFailurePolicy` 处理；`continue_degraded` 的 proposal 必须携带 `degradedBy`。
+- 图片生成经 ToolGateway 的业务工具调用图片 Provider，Harness 不直接调用图片 Provider。
+- resume 遇 base 变化转 failed，绝不跨 base 重放工具结果或产出可应用候选。

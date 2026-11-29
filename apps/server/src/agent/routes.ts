@@ -227,6 +227,14 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     return reply.status(202).send()
   })
 
+  app.post('/api/v1/agent-runs/:id/resume', async (request, reply) => {
+    const runId = runIdOf(request)
+    const run = await callHarness(() => deps.harness.resume(runId))
+    reply.status(202)
+    reply.header('location', `/api/v1/agent-runs/${run.id}`)
+    return { runId: run.id }
+  })
+
   app.post('/api/v1/agent-runs/:id/steer', async (request, reply) => {
     const runId = runIdOf(request)
     const input = agentSteerInputSchema.parse(request.body ?? {})

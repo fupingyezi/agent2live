@@ -33,6 +33,7 @@ export const ID_PREFIXES = {
   agentApprovalProof: 'aprf',
   agentSandboxRun: 'asin',
   agentChildResult: 'acrs',
+  agentRunInput: 'ainp',
   toolSource: 'tsrc',
   externalRun: 'xrun',
   skill: 'skil',

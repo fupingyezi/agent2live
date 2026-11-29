@@ -20,10 +20,19 @@ export interface SweepStore extends EventSink {
   /** converge 前重读运行行，关闭列表快照与收敛之间的窗口。 */
   getRun(id: string): Promise<AgentRunRecord | null>
   readEvents(runId: string, afterSeq: number): Promise<PersistedAgentEvent[]>
-  updateRun(
-    id: string,
-    patch: { status?: AgentRunStatus; errorCode?: string | null; finishedAt?: number | null }
-  ): Promise<void>
+  /** 审计事件与终态在同一事务中提交；CAS 失败返回 false 且不产生孤儿事件。 */
+  commitInterruption(input: InterruptionCommit): Promise<boolean>
+}
+
+export interface InterruptionCommit {
+  runId: string
+  expectedStatus: AgentRunStatus
+  expectedLastSeq: number
+  expectedLastHash: string | null
+  event: PersistedAgentEvent
+  status: 'unknown_outcome' | 'failed'
+  errorCode: string
+  finishedAt: number
 }
 
 /**
@@ -108,8 +117,8 @@ function chainInvalidConvergence(status: AgentRunStatus, seq: number): Convergen
 }
 
 /**
- * 审计事件先于状态写入：状态一旦收敛到终态就不再变化，事件写入失败必须让启动失败，
- * 而不是留下一个无法从事件流解释的终态。存储自身即事件接收方，状态发布单独进行。
+ * 审计事件与终态必须原子提交：任何一方单独落库都会留下无法解释的状态或孤儿事件。
+ * 提交使用扫描读到的状态与事件尾作为 CAS 前提，并发推进时只跳过当前 run。
  */
 async function converge(
   input: SweepInput,
@@ -118,12 +127,19 @@ async function converge(
   target: Convergence
 ): Promise<void> {
   const last = events[events.length - 1]
+  let auditEvent: PersistedAgentEvent | null = null
   const emitter = createChunkEmitter({
     runId: run.id,
     parentRunId: run.parentRunId,
     clock: input.clock,
     ids: input.ids,
-    sink: input.store,
+    sink: {
+      async appendDurable(event) {
+        auditEvent = event
+      },
+      appendLive: () => undefined,
+      publishStatus: () => undefined
+    },
     start: { lastSeq: last?.seq ?? 0, lastHash: last?.eventHash ?? null }
   })
   await emitter.emit({
@@ -132,12 +148,21 @@ async function converge(
     retryable: false,
     details: target.details
   })
+  if (auditEvent === null) throw new AgentRuntimeError('SYS_INTERNAL')
   const now = input.now ?? (() => input.clock.now())
-  await input.store.updateRun(run.id, {
+  const committed = await input.store.commitInterruption({
+    runId: run.id,
+    expectedStatus: run.status,
+    expectedLastSeq: last?.seq ?? 0,
+    expectedLastHash: last?.eventHash ?? null,
+    event: auditEvent,
     status: target.status,
     errorCode: target.errorCode,
     finishedAt: now()
   })
+  if (!committed) {
+    throw new AgentRuntimeError('AGENT_STATE_TRANSITION_INVALID', { runId: run.id })
+  }
   input.store.publishStatus(run.id, target.status)
 }
 

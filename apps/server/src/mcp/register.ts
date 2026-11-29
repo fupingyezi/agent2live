@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { hashCanonical, MCP_TOOL_NAME, newId } from '@agent2live/contracts'
+import { MCP_TOOL_NAME, newId } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
   defineTool,
@@ -11,7 +11,7 @@ import { AppError } from '../errors'
 import type { AuditService } from '../services/audit'
 import type { McpToolCallResult, McpToolDescriptor } from './client'
 import { convertMcpInputSchema, type ConvertedMcpInputSchema } from './json-schema'
-import type { ToolDefinitionRecord, ToolSourceService } from './tool-source'
+import { mcpContractHash, type ToolDefinitionRecord, type ToolSourceService } from './tool-source'
 
 export const MCP_TOOL_VERSION = '1.0.0'
 
@@ -299,7 +299,11 @@ export async function registerApprovedMcpTools(
       }
       let remoteHash: string
       try {
-        remoteHash = hashCanonical(descriptor.inputSchema)
+        remoteHash = mcpContractHash({
+          name: descriptor.name,
+          description: descriptor.description,
+          inputSchema: descriptor.inputSchema
+        })
       } catch {
         recordSkip(definition, 'remote_schema_mismatch')
         continue

@@ -1421,6 +1421,28 @@ export const ERROR_REGISTRY = {
     '输出不符合约定',
     '模型最终输出未通过 definition 的输出 schema'
   ),
+  AGENT_RESULT_ARTIFACT_REQUIRED: def(
+    'AGENT_RESULT_ARTIFACT_REQUIRED',
+    500,
+    'internal',
+    false,
+    'error',
+    'errors.agentResultArtifactRequired',
+    'contact_support',
+    '大结果存储未配置',
+    '子结果超过载荷上限，但 Harness 没有可用的 ArtifactStore'
+  ),
+  AGENT_RESULT_ARTIFACT_WRITE_FAILED: def(
+    'AGENT_RESULT_ARTIFACT_WRITE_FAILED',
+    500,
+    'internal',
+    true,
+    'error',
+    'errors.agentResultArtifactWriteFailed',
+    'retry',
+    '大结果保存失败',
+    '子结果已超限但无法完整写入 ArtifactStore'
+  ),
   AGENT_RUN_INTERRUPTED: def(
     'AGENT_RUN_INTERRUPTED',
     409,

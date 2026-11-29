@@ -705,7 +705,43 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   function inboxOf(runId: string): RunInbox {
     const existing = inboxes.get(runId)
     if (existing) return existing
-    const inbox = createRunInbox()
+    const enqueue = deps.runStore.enqueueRunInput
+    const claim = deps.runStore.claimRunInputs
+    const consume = deps.runStore.consumeRunInputs
+    const count = deps.runStore.countQueuedRunInputs
+    const inbox: RunInbox =
+      enqueue && claim && consume && count
+        ? {
+            async pushSteer(text) {
+              await enqueue.call(deps.runStore, {
+                id: deps.ids.next('agentRunInput'),
+                runId,
+                kind: 'steer',
+                text,
+                createdAt: deps.clock.now()
+              })
+            },
+            async pushInject(text) {
+              await enqueue.call(deps.runStore, {
+                id: deps.ids.next('agentRunInput'),
+                runId,
+                kind: 'inject',
+                text,
+                createdAt: deps.clock.now()
+              })
+            },
+            async claim() {
+              const records = await claim.call(deps.runStore, runId)
+              return {
+                steers: records.filter((record) => record.kind === 'steer').map((record) => record.text),
+                injected: records.filter((record) => record.kind === 'inject').map((record) => record.text),
+                inputIds: records.map((record) => record.id)
+              }
+            },
+            consume: (inputIds) => consume.call(deps.runStore, runId, inputIds),
+            size: () => count.call(deps.runStore, runId)
+          }
+        : createRunInbox()
     inboxes.set(runId, inbox)
     return inbox
   }
@@ -1060,6 +1096,9 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     activeSkills: LoadedSkill[],
     signal: AbortSignal | null
   ): Promise<ToolRegistry> {
+    if (definition.allowedTools.some((toolId) => toolId.startsWith('mcp.')) && deps.toolGateway.ready) {
+      await deps.toolGateway.ready()
+    }
     const registry = createToolRegistry()
     const handles = deps.toolGateway.list()
     for (const handle of handles) registry.register(handle)
@@ -1105,6 +1144,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             tracker: createDispatchTracker(orchestration, history, run.depth),
             parentRunId: run.id,
             onResult: (result) => appendChildResult(run.id, result),
+            ...(deps.artifacts ? { artifacts: deps.artifacts } : {}),
             // 外部 run 不落 agent_runs 行，摘要经本 run 的事件链持久化；
             // 工具的 onResult 只服务子 run，外部节点不写入 child_result。
             ...(deps.externalAgents ? { externalAgents: deps.externalAgents } : {}),
@@ -1261,7 +1301,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       // 快照在每次循环启动时解析一次，后续步骤复用同一份对象；引用损坏时不退回内联输入。
       let loopSnapshot: unknown = run.context
       if (run.snapshotRef) {
-        const loaded = await loadLoopSnapshot(run.snapshotRef, deps.artifacts)
+        const loaded = await loadLoopSnapshot(run.snapshotRef, run.id, deps.artifacts)
         if (!loaded.ok) {
           try {
             await emitter.emit({
@@ -1453,9 +1493,48 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     })
   }
 
+  /** 汇总一个 run 子树的已持久化用量；重复恢复不能重置工作流总预算。 */
+  async function workflowUsageOf(rootRunId: string): Promise<{ usd: number; tokens: number }> {
+    const pending = [rootRunId]
+    const seen = new Set<string>()
+    let usd = 0
+    let tokens = 0
+    while (pending.length > 0) {
+      const runId = pending.pop()!
+      if (seen.has(runId)) continue
+      seen.add(runId)
+      for (const event of await deps.runStore.readEvents(runId, 0)) {
+        const payload = eventRecord(event)
+        if (!payload) continue
+        if (event.kind === 'usage') {
+          const usage = payload.usage
+          if (typeof usage === 'object' && usage !== null && !Array.isArray(usage)) {
+            const source = usage as Record<string, unknown>
+            if (typeof source.costUsd === 'number' && Number.isFinite(source.costUsd)) usd += source.costUsd
+            if (typeof source.inputTokens === 'number' && Number.isFinite(source.inputTokens)) {
+              tokens += source.inputTokens
+            }
+            if (typeof source.outputTokens === 'number' && Number.isFinite(source.outputTokens)) {
+              tokens += source.outputTokens
+            }
+          }
+        }
+        if (event.kind === 'external_agent.summary') {
+          const summary = payload.summary
+          if (typeof summary === 'object' && summary !== null && !Array.isArray(summary)) {
+            const cost = (summary as Record<string, unknown>).costUsd
+            if (typeof cost === 'number' && Number.isFinite(cost)) usd += cost
+          }
+        }
+      }
+      pending.push(...(await deps.runStore.listChildRuns(runId)).map((child) => child.id))
+    }
+    return { usd, tokens }
+  }
+
   /**
    * 共享预算账本：Coordinator 按自身 costBudget 建立一个实例，子 run 沿父链继承同一实例。
-   * 账本只由引擎的 usage 记账写入，同一笔消耗不会被重复计入。
+   * 启动/恢复时从父 run 和全部子 run 的持久 usage 回填，避免重启重置工作流上限。
    */
   async function budgetLedgerFor(
     run: AgentRunRecord,
@@ -1465,18 +1544,22 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       const existing = workflowLedgers.get(run.id)
       if (existing) return existing
       const { meter, limit } = definition.limits.costBudget
-      const ledger = createBudgetLedger(meter === 'usd' ? { usd: limit } : { tokens: limit })
+      const used = await workflowUsageOf(run.id)
+      const ledger = createBudgetLedger(meter === 'usd' ? { usd: limit } : { tokens: limit }, used)
       workflowLedgers.set(run.id, ledger)
       return ledger
     }
-    let parentRunId = run.parentRunId
-    while (parentRunId) {
-      const ledger = workflowLedgers.get(parentRunId)
+    let root = run
+    while (root.parentRunId !== null) {
+      const ledger = workflowLedgers.get(root.parentRunId)
       if (ledger) return ledger
-      const parent = await deps.runStore.getRun(parentRunId)
-      parentRunId = parent?.parentRunId ?? null
+      const parent = await deps.runStore.getRun(root.parentRunId)
+      if (!parent) return undefined
+      root = parent
     }
-    return undefined
+    const rootDefinition = findDefinition(root.definitionId, root.definitionVersion)
+    if (!rootDefinition?.orchestration || !rootDefinition.limits.costBudget) return undefined
+    return budgetLedgerFor(root, rootDefinition)
   }
 
   /** 完成守卫按子 run 终态判定：fail_workflow 拒绝产出，continue_degraded 返回失败清单。 */
@@ -2120,6 +2203,14 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             result = { ok: true, output: outcome.output }
             status = 'succeeded'
             patch = { outputHash: outcome.outputHash }
+          } else if (outcome.unknownOutcome) {
+            // 受控重放已经越过可判定边界（例如超时），不能把未知副作用伪装成普通失败后继续。
+            await emitter.emit({ kind: 'error', code: outcome.code, retryable: false })
+            await markRecoveredInvocation(run.id, call.callId, 'failed', {
+              errorCode: outcome.code
+            })
+            await settle(run.id, { status: 'unknown_outcome', errorCode: outcome.code })
+            return true
           } else {
             result = { ok: false, code: outcome.code, detail: outcome.detail ?? null }
             status = 'failed'
@@ -2219,8 +2310,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', { runId, status: run.status })
     }
     const inbox = inboxOf(runId)
-    if (kind === 'steer') inbox.pushSteer(text)
-    else inbox.pushInject(text)
+    if (kind === 'steer') await inbox.pushSteer(text)
+    else await inbox.pushInject(text)
   }
 
   async function steer(runId: string, text: string): Promise<void> {

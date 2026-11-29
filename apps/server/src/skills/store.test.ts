@@ -269,7 +269,7 @@ describe('disk skill store', () => {
 
 describe('disk skill management', () => {
   it('approves a skill, stores the canonical hash and exposes SkillDto rows', async () => {
-    const { dataDir, store } = setup()
+    const { dataDir, db, store } = setup()
     writeSkill(dataDir)
     const loaded = await createSkillRuntime({ store }).load([ref])
     const dto = await store.approveSkill(ref.id, ref.version)
@@ -285,6 +285,11 @@ describe('disk skill management', () => {
     await expect(store.getSkill(ref.id, ref.version)).resolves.toEqual(dto)
     await expect(store.listSkills()).resolves.toEqual([dto])
     await expect(store.getSkill('../outside', ref.version)).resolves.toBeNull()
+    expect(
+      db
+        .prepare('select approved_at, approval_source from agent_skills where id = ? and version = ?')
+        .get(ref.id, ref.version)
+    ).toEqual({ approved_at: 1234, approval_source: 'manual' })
   })
 
   it('refuses approval when the disk hash no longer matches the reviewed hash', async () => {
@@ -322,6 +327,11 @@ describe('disk skill management', () => {
       hash: changed.skills[0]!.hash,
       createdAt: 1000
     })
+    expect(
+      db
+        .prepare('select approved_at, approval_source from agent_skills where id = ? and version = ?')
+        .get(ref.id, ref.version)
+    ).toEqual({ approved_at: null, approval_source: null })
   })
 
   it('inserts a pending row when content changes before the first approval', async () => {

@@ -35,7 +35,12 @@ import {
   registerApprovedMcpTools
 } from './register'
 import { MAX_SCHEMA_BYTES } from './json-schema'
-import { createToolSourceService, mcpModelName, type ToolDefinitionRecord } from './tool-source'
+import {
+  createToolSourceService,
+  mcpContractHash,
+  mcpModelName,
+  type ToolDefinitionRecord
+} from './tool-source'
 
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
 
@@ -144,10 +149,11 @@ let definitionSequence = 0
 function definitionOf(
   toolName: string,
   inputSchema: Record<string, unknown> = querySchema,
-  overrides: Partial<ToolDefinitionRecord> = {}
+  overrides: Partial<ToolDefinitionRecord> = {},
+  description = `${toolName} tool`
 ): ToolDefinitionRecord {
   const sourceId = overrides.sourceId ?? 'figma'
-  const schemaHash = hashCanonical(inputSchema)
+  const schemaHash = mcpContractHash({ name: toolName, description, inputSchema })
   definitionSequence += 1
   return {
     id: `tdef_${definitionSequence}`,
@@ -508,12 +514,13 @@ describe('registerApprovedMcpTools', () => {
 
   it('bounds the untrusted remote description', async () => {
     const source = new FakeToolSource()
-    const record = definitionOf('export_psd')
+    const description = 'x'.repeat(20_000)
+    const record = definitionOf('export_psd', querySchema, {}, description)
     source.approved = [record]
     source.remote.set('figma', [
       {
         name: 'export_psd',
-        description: 'x'.repeat(20_000),
+        description,
         inputSchema: querySchema
       }
     ])

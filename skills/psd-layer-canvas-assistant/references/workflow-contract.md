@@ -16,14 +16,14 @@ queued -> running -> preview_ready -> accepted | rejected
 
 每次运行都要冻结：
 
-- 基线 LayerSpecVersion ID 和 hash；
+- 基线 Live2DLayerDocument ID、row version 和 content hash；
 - 当前目标层及所有相交层 ID；
 - 选区 mask 和多边形几何；
 - pinned 约束和锁定图层 ID；
 - 相关的历史接受/拒绝修正；
 - skill 版本和 runner 版本。
 
-如果运行期间基线 LayerSpecVersion 发生变化，把结果标记为 stale，不得应用。
+如果运行期间基线 Live2DLayerDocument 发生变化，把结果标记为 stale，不得应用。
 
 ## 脚本生命周期
 

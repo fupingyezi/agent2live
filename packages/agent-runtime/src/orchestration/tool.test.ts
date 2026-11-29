@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_CHILD_RESULT_PAYLOAD_LIMIT, hashCanonical } from '@agent2live/contracts'
 import { z } from 'zod'
-import { AgentRuntimeError } from '../contracts'
+import { AgentRuntimeError, type ArtifactStore } from '../contracts'
 import type { ExternalAgentAdapter, ExternalAgentRegistry, ExternalRunSummary } from '../external/adapter'
 import { createDispatchTool, createDispatchTracker, type ChildRunFactory, type ChildRunResult } from './tool'
 import { createToolRegistry } from '../tools/registry'
@@ -282,12 +282,79 @@ describe('orchestration.dispatch host integration', () => {
     expect(childResult.novelty).toBe('not_applicable')
   })
 
-  it('replaces oversized child payloads with a measurable placeholder', async () => {
+  it('fails an oversized child payload when no artifact store is available', async () => {
     const output = { blob: 'x'.repeat(AGENT_CHILD_RESULT_PAYLOAD_LIMIT + 1) }
     const tool = toolOf(factory([{ status: 'completed', output }]))
     const childResult = await dispatch(tool, dispatchInput)
-    expect(childResult.output).toEqual({ truncated: true, bytes: expect.any(Number) })
-    expect(childResult.resultHash).toBe(hashCanonical(childResult.output))
+    expect(childResult).toMatchObject({
+      status: 'failed',
+      output: null,
+      resultHash: null,
+      errorCode: 'AGENT_RESULT_ARTIFACT_REQUIRED'
+    })
+  })
+
+  it('stores an oversized child payload and grants the parent access', async () => {
+    const output = { blob: 'x'.repeat(AGENT_CHILD_RESULT_PAYLOAD_LIMIT + 1) }
+    const writes: Array<Parameters<ArtifactStore['put']>[0]> = []
+    const artifacts: ArtifactStore = {
+      async put(record) {
+        writes.push(record)
+        return { artifactId: 'a'.repeat(64), hash: 'a'.repeat(64) }
+      },
+      async get() {
+        return null
+      }
+    }
+    const activeWorkflow = workflow
+    const tool = createDispatchTool({
+      factory: factory([{ status: 'completed', output }]),
+      workflow: activeWorkflow,
+      tracker: createDispatchTracker(activeWorkflow),
+      parentRunId: 'arun_parent',
+      artifacts
+    })
+
+    const childResult = await dispatch(tool, dispatchInput)
+
+    expect(childResult.output).toMatchObject({
+      truncated: true,
+      artifactId: 'a'.repeat(64)
+    })
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).toMatchObject({
+      runId: 'arun_child_0',
+      kind: 'child_result',
+      grantRunIds: expect.arrayContaining(['arun_child_0', 'arun_parent'])
+    })
+  })
+
+  it('fails closed when storing an oversized child payload fails', async () => {
+    const output = { blob: 'x'.repeat(AGENT_CHILD_RESULT_PAYLOAD_LIMIT + 1) }
+    const artifacts: ArtifactStore = {
+      async put() {
+        throw new Error('disk full')
+      },
+      async get() {
+        return null
+      }
+    }
+    const tool = createDispatchTool({
+      factory: factory([{ status: 'completed', output }]),
+      workflow,
+      tracker: createDispatchTracker(workflow),
+      parentRunId: 'arun_parent',
+      artifacts
+    })
+
+    const childResult = await dispatch(tool, dispatchInput)
+
+    expect(childResult).toMatchObject({
+      status: 'failed',
+      output: null,
+      resultHash: null,
+      errorCode: 'AGENT_RESULT_ARTIFACT_WRITE_FAILED'
+    })
   })
 
   it('releases the active slot when the factory throws', async () => {
@@ -390,6 +457,7 @@ function externalTool(options: {
   registry?: ExternalAgentRegistry
   workflow?: WorkflowDefinition
   depth?: number
+  artifacts?: ArtifactStore
   emitSummary?: (summary: ExternalRunSummary) => Promise<void>
   onResult?: (result: ChildRunResult) => Promise<void>
 }): ToolHandle {
@@ -400,6 +468,7 @@ function externalTool(options: {
     tracker: createDispatchTracker(activeWorkflow, [], options.depth ?? 0),
     parentRunId: 'arun_parent',
     ...(options.registry ? { externalAgents: options.registry } : {}),
+    ...(options.artifacts ? { artifacts: options.artifacts } : {}),
     ...(options.emitSummary ? { emitSummary: options.emitSummary } : {}),
     ...(options.onResult ? { onResult: options.onResult } : {})
   })
@@ -780,7 +849,7 @@ describe('orchestration.dispatch external agents', () => {
     }
   })
 
-  it('truncates an oversized external payload and hashes the placeholder', async () => {
+  it('fails an oversized external payload when no artifact store is available', async () => {
     const summaries: ExternalRunSummary[] = []
     const output = { blob: 'x'.repeat(AGENT_CHILD_RESULT_PAYLOAD_LIMIT + 1) }
     const tool = externalTool({
@@ -790,10 +859,52 @@ describe('orchestration.dispatch external agents', () => {
       }
     })
     const result = await dispatch(tool, externalInput)
-    expect(result.status).toBe('completed')
-    expect(result.output).toEqual({ truncated: true, bytes: expect.any(Number) })
-    expect(result.resultHash).toBe(hashCanonical(result.output))
+    expect(result).toMatchObject({
+      status: 'failed',
+      output: null,
+      resultHash: null,
+      errorCode: 'AGENT_RESULT_ARTIFACT_REQUIRED'
+    })
     expect(summaries).toHaveLength(1)
+    expect(summaries[0]?.status).toBe('failed')
+    expect(summaries[0]?.outputHash).toBeNull()
+  })
+
+  it('stores an oversized external payload for the parent run', async () => {
+    const summaries: ExternalRunSummary[] = []
+    const writes: Array<Parameters<ArtifactStore['put']>[0]> = []
+    const output = { blob: 'x'.repeat(AGENT_CHILD_RESULT_PAYLOAD_LIMIT + 1) }
+    const artifacts: ArtifactStore = {
+      async put(record) {
+        writes.push(record)
+        return { artifactId: 'b'.repeat(64), hash: 'b'.repeat(64) }
+      },
+      async get() {
+        return null
+      }
+    }
+    const tool = externalTool({
+      registry: registryOf(completedAdapter(output), { outputSchema: z.object({ blob: z.string() }) }),
+      artifacts,
+      emitSummary: async (summary) => {
+        summaries.push(summary)
+      }
+    })
+    const result = await dispatch(tool, externalInput)
+    expect(result).toMatchObject({
+      status: 'completed',
+      output: {
+        truncated: true,
+        artifactId: 'b'.repeat(64),
+        hash: 'b'.repeat(64)
+      }
+    })
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).toMatchObject({
+      runId: 'arun_parent',
+      kind: 'child_result',
+      grantRunIds: ['arun_parent']
+    })
     expect(summaries[0]?.outputHash).toBe(result.resultHash)
   })
 

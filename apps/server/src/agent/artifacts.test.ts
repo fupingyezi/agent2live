@@ -33,7 +33,7 @@ describe('createFileArtifactStore', () => {
     })
 
     expect(stored).toEqual({ artifactId: sha256Hex(bytes), hash: sha256Hex(bytes) })
-    expect(await store.get(stored.artifactId)).toEqual({
+    expect(await store.get(stored.artifactId, 'arun_1')).toEqual({
       mediaType: 'application/json',
       bytes
     })
@@ -65,8 +65,35 @@ describe('createFileArtifactStore', () => {
     })
 
     expect(second).toEqual(first)
-    expect(readdirSync(root).sort()).toEqual([first.artifactId, `${first.artifactId}.json`].sort())
-    expect(await store.get(first.artifactId)).toMatchObject({ mediaType: 'application/json' })
+    expect(
+      readdirSync(root)
+        .filter((name) => name !== '.access')
+        .sort()
+    ).toEqual([first.artifactId, `${first.artifactId}.json`].sort())
+    expect(await store.get(first.artifactId, 'arun_first')).toMatchObject({
+      mediaType: 'application/json'
+    })
+    expect(await store.get(first.artifactId, 'arun_second')).toMatchObject({
+      mediaType: 'application/json'
+    })
+    expect(await store.get(first.artifactId, 'arun_other')).toBeNull()
+  })
+
+  it('grants reads to every run explicitly attached to a write', async () => {
+    const { store } = setup()
+    const bytes = Buffer.from('shared-child-result', 'utf8')
+
+    const stored = await store.put({
+      runId: 'arun_child',
+      grantRunIds: ['arun_parent'],
+      kind: 'child_result',
+      mediaType: 'application/json',
+      bytes
+    })
+
+    expect(await store.get(stored.artifactId, 'arun_child')).not.toBeNull()
+    expect(await store.get(stored.artifactId, 'arun_parent')).not.toBeNull()
+    expect(await store.get(stored.artifactId, 'arun_unrelated')).toBeNull()
   })
 
   it('returns null when bytes or metadata are missing', async () => {
@@ -80,17 +107,17 @@ describe('createFileArtifactStore', () => {
     }
     const stored = await store.put(record)
 
-    expect(await store.get(stored.artifactId)).not.toBeNull()
-    expect(await store.get('f'.repeat(64))).toBeNull()
-    expect(await store.get('not-a-hash')).toBeNull()
-    expect(await store.get('../escape')).toBeNull()
+    expect(await store.get(stored.artifactId, 'arun_1')).not.toBeNull()
+    expect(await store.get('f'.repeat(64), 'arun_1')).toBeNull()
+    expect(await store.get('not-a-hash', 'arun_1')).toBeNull()
+    expect(await store.get('../escape', 'arun_1')).toBeNull()
 
     rmSync(join(root, stored.artifactId))
-    expect(await store.get(stored.artifactId)).toBeNull()
+    expect(await store.get(stored.artifactId, 'arun_1')).toBeNull()
 
     await store.put(record)
     rmSync(join(root, `${stored.artifactId}.json`))
-    expect(await store.get(stored.artifactId)).toBeNull()
+    expect(await store.get(stored.artifactId, 'arun_1')).toBeNull()
   })
 
   it('rejects reusing a corrupted content file of the wrong size', async () => {
@@ -120,7 +147,7 @@ describe('createFileArtifactStore', () => {
     })
     writeFileSync(join(root, stored.artifactId), 'tampered')
 
-    expect(await store.get(stored.artifactId)).toBeNull()
+    expect(await store.get(stored.artifactId, 'arun_1')).toBeNull()
   })
 
   it('returns null when the metadata file is malformed', async () => {
@@ -134,6 +161,6 @@ describe('createFileArtifactStore', () => {
     })
     writeFileSync(join(root, `${stored.artifactId}.json`), '{"mediaType":42}')
 
-    expect(await store.get(stored.artifactId)).toBeNull()
+    expect(await store.get(stored.artifactId, 'arun_1')).toBeNull()
   })
 })

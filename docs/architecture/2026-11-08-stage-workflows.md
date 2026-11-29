@@ -1,5 +1,6 @@
 # agent2live 各阶段完整工作流
 
+> 状态：当前工作流基线
 > 日期：2026-11-26
 > 对应架构：[agent2live 技术方案 v1.7](./2026-11-06-idea-to-desktop-pet.md)
 > Live2D 主规格：[四段工作台架构](./2026-11-26-live2d-four-stage-workbench.md)
@@ -158,16 +159,21 @@ flowchart TD
   L1 --> J
   L -->|成功| M["创建不可变 ArtVersion<br/>artwork asset + 生成来源"]
   M --> N["原子移动 active 指针"]
-  N --> O["已有 Live2DProject 标记 stale"]
+  N --> O{"所选 ArtVersion 与<br/>当前 Live2DProjectVersion 相同？"}
+  O -->|相同| P["继续保持当前 Live2DProjectVersion"]
+  O -->|不同且已有对应版本| Q["打开已有 Live2DProjectVersion"]
+  O -->|不同且没有对应版本| R["询问是否创建新的<br/>Live2DProjectVersion"]
+  R -->|取消| S["保持当前 Live2DProjectVersion 和下游不变"]
+  R -->|确认| T["创建 Live2DProjectVersion<br/>固定 source ArtVersion 与 parent<br/>切换项目 active_version_id"]
 
-  P["历史 ArtVersion"] --> Q{"用户切换 active"}
-  Q -->|回退| R["移动 active 指针<br/>记录 rolled_back"]
-  R --> S["不修改当前 PromptVersion"]
+  U["历史 ArtVersion"] --> V{"用户切换 active"}
+  V -->|回退| W["移动 active 指针<br/>记录 rolled_back"]
+  W --> X["不修改当前 PromptVersion"]
 
   classDef gate fill:#8d6a36,color:#fff,stroke:#6d4f24;
   classDef artifact fill:#286a63,color:#fff,stroke:#1d514b;
-  class J,L,Q gate;
-  class M artifact;
+  class J,L,O,R,V gate;
+  class M,T artifact;
 ```
 
 ### 3.1 PromptVersion 参考图管理
@@ -235,23 +241,24 @@ flowchart TD
 
 ## 4. Live2D 立绘准备
 
-| 项目     | 定义                                                                                        |
-| -------- | ------------------------------------------------------------------------------------------- |
-| 输入     | 用户在立绘工作台最终确认的 ArtVersion、原始 PromptVersion、角色设定、目标身体范围和动作能力 |
-| 持久输出 | `Live2DPreparationPromptVersion`、`Live2DReadyArtVersion`、主立绘和可选角色设定板           |
-| 人工门禁 | 来源 ArtVersion 必须已确认；用户接受制作立绘候选后才能进入分层                              |
-| 失败出口 | 背景、相近色或身体范围不合格时留在本页；允许上传已有分层用立绘                              |
+| 项目      | 定义                                                             |
+| --------- | ---------------------------------------------------------------- |
+| 输入      | Live2DProjectVersion 固定的 ArtVersion、PromptVersion 和制作目标 |
+| 持久输出  | `Live2DPreparationDocument` 当前状态、审计记录和 AI 候选         |
+| AI 运行时 | 共享 AgentHarness 上的准备审计、提示词规划和分层用立绘生成       |
+| 人工门禁  | 审计风险已决策，用户接受分层用立绘后才能进入分层                 |
+| 失败出口  | 留在准备页调整、重新生成或上传已有分层用立绘                     |
 
 ```mermaid
 flowchart TD
-  A["用户最终确认的 ArtVersion"] --> B["展示来源版本和确认信息"]
-  B --> C["适用性检查<br/>背景 / 相近色 / 姿态 / 手脚 / 画布"]
-  C --> D["生成 Live2DPreparationPromptVersion"]
-  D --> E["生成分层用立绘候选和可选角色设定板"]
+  A["Live2DProjectVersion 固定 ArtVersion"] --> B["读取 Live2DPreparationDocument"]
+  B --> C["AgentHarness 运行脚本 + 视觉审计"]
+  C --> D["用户确认风险"]
+  D --> E["AgentHarness 生成提示词和立绘候选"]
   E --> F{"身份 / 背景 / 主体完整度验收"}
-  F -->|不通过| D
+  F -->|不通过| E
   F -->|通过| G["用户接受"]
-  G --> H["Live2DReadyArtVersion"]
+  G --> H["写入 Live2DPreparationDocument 和 undo/redo"]
   H --> I["解锁 Live2D 分层"]
 
   classDef gate fill:#8d6a36,color:#fff,stroke:#6d4f24;
@@ -260,7 +267,7 @@ flowchart TD
   class H artifact;
 ```
 
-See-through 只读取 `Live2DReadyArtVersion.layerReadyArt`。Provider 顺序为生产默认的
+See-through 只读取 `Live2DPreparationDocument` 当前接受的分层用立绘。Provider 顺序为生产默认的
 `private_worker`、用户自带额度的 `hf_space`、以及无 GPU/无额度时的 `manual_psd`。公共 HF Space
 的 ZeroGPU 配额错误必须停止重试，不能通过 Playwright 反复打开浏览器绕过。
 
@@ -268,14 +275,14 @@ See-through 只读取 `Live2DReadyArtVersion.layerReadyArt`。Provider 顺序为
 
 | 项目     | 定义                                                          |
 | -------- | ------------------------------------------------------------- |
-| 输入     | `Live2DReadyArtVersion`，或用户直接提供 PSD                   |
-| 持久输出 | `LayerSpecCandidate`；采纳后形成初始 `LayerSpecVersion`       |
-| 默认实现 | See-through 私有 worker；可选 HF Space adapter；PSD 导入旁路  |
+| 输入     | Live2DPreparationDocument 当前立绘，或用户直接提供 PSD        |
+| 持久输出 | Live2DEditRun 候选；接受后写入 `Live2DLayerDocument`          |
+| 默认实现 | See-through 私有 worker；可选 HF Space；manual PSD 导入       |
 | 本页验收 | 单主体、必需语义、坐标、alpha、合成误差和 provider 结果一致性 |
 
 ```mermaid
 flowchart TD
-  A["Live2DReadyArtVersion"] --> B{"用户已有 PSD？"}
+  A["当前分层用立绘"] --> B{"用户已有 PSD？"}
   B -->|是| C["PSD 导入与安全检查"]
   B -->|否| D{"选择 See-through Provider"}
   D -->|private_worker| E["异步 worker"]
@@ -288,42 +295,43 @@ flowchart TD
   G --> I
   I --> J{"本页验收"}
   J -->|不通过| K["留在 Live2D 分层<br/>重分层或返回立绘准备"]
-  J -->|通过| L["用户采用初始 LayerSpecVersion"]
-  L --> M["进入 PSD 图层工作台"]
+  J -->|通过| L["用户接受 Live2DEditRun 候选"]
+  L --> N["写入 Live2DLayerDocument 和 undo/redo"]
+  N --> M["进入 PSD 图层工作台"]
 
 
   classDef gate fill:#8d6a36,color:#fff,stroke:#6d4f24;
   classDef artifact fill:#286a63,color:#fff,stroke:#1d514b;
   class B,D,J gate;
-  class G,L artifact;
+  class G,N artifact;
 ```
 
 ## 6. Live2D PSD 图层工作台
 
-| 项目     | 定义                                                              |
-| -------- | ----------------------------------------------------------------- |
-| 输入     | 当前 `LayerSpecVersion`、PSD、图层栈、像素选区、可选 AI 会话      |
-| 人工能力 | 套索、魔棒、选区布尔、图层导入/替换/排序、合成与差异预览          |
-| AI 能力  | 选区上下文 + 一次性脚本 + 沙箱执行 + OCR/视觉/像素断言 + 候选预览 |
-| 持久输出 | 新 `LayerSpecVersion`、PSD、图层映射和本页验收结果                |
-| 本页验收 | 像素/图层合法、pinned 未变、合成预演通过、PSD 可被 Binder 读取    |
+| 项目     | 定义                                                                |
+| -------- | ------------------------------------------------------------------- |
+| 输入     | 当前 `Live2DLayerDocument`、PSD、图层栈、像素选区和 AI 会话         |
+| 人工能力 | 套索、魔棒、选区布尔、图层导入/替换/排序、合成与差异预览            |
+| AI 能力  | AgentHarness 多 Agent 分析、脚本撰写、OS 沙箱和确定性/视觉验证      |
+| 持久输出 | `Live2DEditRun` 候选；接受后写入当前图层文档和 50 条 undo/redo 历史 |
+| 本页验收 | 像素/图层合法、pinned 未变、合成预演通过、PSD 可被 Binder 读取      |
 
 ```mermaid
 flowchart TD
-  A["当前 PSD 和 LayerSpecVersion"] --> B["用户在画布选区或调整图层"]
+  A["当前 PSD 和 Live2DLayerDocument"] --> B["用户在画布选区或调整图层"]
   B --> C{"需要 AI？"}
   C -->|否| D["本地 PSD 操作与撤销"]
   C -->|是| E["携带选区、图层、pinned 和对话"]
-  E --> F["OCR / 视觉分析"]
-  F --> G["任务临时区生成一次性脚本"]
-  G --> H["隔离沙箱执行"]
+  E --> F["AgentHarness 多 Agent 分析"]
+  F --> G["ScriptAuthor 生成一次性脚本"]
+  G --> H["SandboxManager 在 OS 沙箱执行"]
   H --> I["OCR / 像素 / 合成断言"]
   I -->|失败一次| G
   I -->|通过| J["前后预览和修改卡片"]
   D --> K["本页验收"]
-  J -->|用户接受| K
+  J -->|用户接受 Live2DEditRun| K
   K -->|不通过| B
-  K -->|通过| L["新 LayerSpecVersion"]
+  K -->|通过| L["写入 Live2DLayerDocument 和 undo/redo"]
   L --> M["Live2D 绑定与交付"]
 
   classDef gate fill:#8d6a36,color:#fff,stroke:#6d4f24;
@@ -332,35 +340,37 @@ flowchart TD
   class L artifact;
 ```
 
-AI 脚本只存在应用任务临时目录。仓库、LayerSpecVersion 和桌宠交付包只保存结构化 manifest、
-输入 hash 与验收证据。
+AI 脚本只存在 AgentHarness 的任务临时目录。仓库、Live2DLayerDocument 和交付包只保存结构化
+manifest、输入 hash 与验收证据。
 
 ## 7. Live2D 绑定与交付
 
-| 项目        | 定义                                                           |
-| ----------- | -------------------------------------------------------------- |
-| 输入        | `LayerSpecVersion`、BindingReadyPsd、RigPlan、目标 Cubism 版本 |
-| 默认 Binder | PSD2Live，应用管理的隔离进程/MCP                               |
-| 持久输出    | Binder 工程快照、模型文件族、新 `RigPlanVersion`、预览验收     |
-| 默认模式    | `co-drive`：AI 先做可见效果预览，用户采用后才提交              |
-| 安全边界    | 受控 `rig.*` 工具、approval proof、CAS                         |
+| 项目        | 定义                                                                  |
+| ----------- | --------------------------------------------------------------------- |
+| 输入        | `Live2DLayerDocument`、`Live2DRigDocument`、BindingReadyPsd、目标版本 |
+| 默认 Binder | PSD2Live，应用管理的隔离进程/MCP                                      |
+| 持久输出    | 当前绑定文档、Binder 快照、ModelBuild 和 ModelArtifact                |
+| 默认模式    | AgentHarness 多 Agent：AI 先预览，用户采用后写入绑定文档              |
+| 安全边界    | 受控 `rig.*` 工具、approval proof、CAS                                |
 
 ```mermaid
 sequenceDiagram
   actor U as 用户
   participant UI as Rig Workbench
-  participant API as RigCopilotService
-  participant AI as Studio Agent
+  participant API as Live2DRigService
+  participant Harness as AgentHarness
   participant MCP as PSD2Live MCP
   participant QA as 本页验收
 
   U->>UI: 选中图层/参数并输入“闭眼穿模，帮我修”
-  UI->>API: 创建 copilot session + selection
-  API->>MCP: get_context / inspect_objects
-  MCP-->>API: stateHash、对象、参数、诊断
-  API->>AI: 请求结构化修绑提案
-  AI-->>API: RigEditProposal
+  UI->>API: 创建 AgentRun + selection
+  API->>Harness: live2d.rig.optimize
+  Harness->>Harness: 绑定/视觉/图层兼容子 Agent
+  Harness->>MCP: rig.read_state / preview
+  MCP-->>Harness: stateHash、对象、参数、诊断
+  Harness-->>API: RigProposal
   API->>API: Schema / 对象范围 / 锁定规则校验
+  API->>API: 创建 Live2DEditRun
   API->>MCP: preview_proposal
   MCP-->>API: 候选状态 + 诊断
   API->>API: 渲染标准参数探针
@@ -369,13 +379,13 @@ sequenceDiagram
   alt 用户要求继续修改
     U->>UI: “闭眼幅度再小一点”
     UI->>API: refine proposal
-    API->>AI: 基于诊断重新提案
+    API->>Harness: 基于诊断创建新 AgentRun
   else 用户采用
     U->>UI: 点击“采用这个效果”
     UI->>API: approvalProof + proposalId
     API->>MCP: CAS apply atomic edits
     MCP-->>API: new state + history node
-    API->>API: 保存 Binder snapshot + RigPlanVersion
+    API->>API: 保存 Binder snapshot + Live2DRigDocument 编辑操作
     API->>QA: rebuild + 本页验收
     QA-->>API: pass / fail
     API-->>UI: applied + “撤销这次修改”
@@ -391,22 +401,22 @@ AI 预览失败最多自动修正 3 次；应用阶段不允许模型自行追�
 采用后的回退：
 
 ```text
-新 RigPlanVersion
+Live2DRigDocument undo/redo
   → 重建 ModelBuild
   → 本页验收
   → 用户点击“撤销这次 AI 修改”
-  → active RigPlan/ModelArtifact 指回上一个版本
-  → 旧版本仍可查看和再次采用
+  → 当前绑定恢复为编辑前状态
+  → 旧 ModelBuild 和 ModelArtifact 仍可查看和复用
 ```
 
 ## 8. 阶段验收与桌宠交付
 
-| 项目     | 定义                                                               |
-| -------- | ------------------------------------------------------------------ |
-| 输入     | 当前阶段候选、本页验收结果、来源版本和用户确认                     |
-| 持久输出 | 阶段验收记录、新版本、最终 `ModelArtifact`                         |
-| 阻塞规则 | 当前页阻塞项未清空时禁止进入下一步                                 |
-| 交付规则 | 只有 `handoff_ready` 的绑定产物可以交给桌宠，状态转为 `handed_off` |
+| 项目     | 定义                                                                  |
+| -------- | --------------------------------------------------------------------- |
+| 输入     | 当前阶段候选、本页验收结果、来源版本和用户确认                        |
+| 持久输出 | 文档或 ModelBuild 中的本页验收、最终 `ModelArtifact`                  |
+| 阻塞规则 | 当前页阻塞项未清空时禁止进入下一步                                    |
+| 交付规则 | Phase 2 只到 `handoff_ready`；Phase 3 桌宠真正接手后才到 `handed_off` |
 
 ```mermaid
 flowchart TD
@@ -414,19 +424,19 @@ flowchart TD
   B --> C{"阻塞项已清空？"}
   C -->|否| D["留在当前页<br/>定位图层/参数/选区"]
   D --> A
-  C -->|通过立绘准备| E["创建 Live2DReadyArtVersion"]
-  C -->|通过分层| F["创建初始 LayerSpecVersion"]
+  C -->|通过立绘准备| E["写入 Live2DPreparationDocument"]
+  C -->|通过分层| F["写入 Live2DLayerDocument"]
   C -->|通过 PSD 图层| G["进入 Live2D 绑定与交付"]
   C -->|通过绑定| H["ModelBuild + handoff_ready"]
-  H --> I{"用户点击“交给桌宠”"}
-  I -->|否| J["保留当前版本，不上报全局返工"]
-  I -->|是| K["事务绑定 Pet.active_model_id"]
+  H --> I["Phase 2 出口：handoff_ready"]
+  I --> J["Phase 3 用户选择桌宠并绑定 artifact"]
+  J --> K["事务绑定 Pet.active_model_id"]
   K --> L["handed_off"]
   L --> M["桌宠热加载 / 提示重启"]
 
   classDef gate fill:#8d6a36,color:#fff,stroke:#6d4f24;
   classDef artifact fill:#286a63,color:#fff,stroke:#1d514b;
-  class C,B,I gate;
+  class C,B,J gate;
   class H,L artifact;
 ```
 
@@ -781,19 +791,19 @@ flowchart TD
 
 ## 16. 各阶段必须留下的可审计产物
 
-| 阶段             | 必须持久化                                                                                                        |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------- |
-| 想法与提示词     | PromptInputSubmission、PromptSpec、PromptVersion references、锁定状态、CharacterBriefVersion（如有）、AI 建议     |
-| Fork             | child/parent/root project、source version + hash、branchLabel、seed Prompt/ArtVersion、审计事件                   |
-| 生图             | PromptVersion、可选 base ArtVersion、编译 Prompt、references hash、Provider 请求摘要、候选、active 指针           |
-| 立绘准备         | 已确认 ArtVersion、Live2DPreparationPromptVersion、主立绘、角色设定板、适用性检查和验收                           |
-| 分层             | Live2DReadyArtVersion、See-through provider/版本/参数、PSD/manifest、LayerSpecVersion、本页验收                   |
-| PSD 图层         | 输入图层、选区、pinned、AI manifest、前后预览、BindingReadyPsd assetId/hash、本页验收                             |
-| 绑定             | ArtVersion、LayerSpecVersion、BindingReadyPsd、RigPlanVersion、CanvasTransform、Binder 版本、工程快照、ModelBuild |
-| AI 修绑          | 选区、proposal、baseStateHash、preview、approval proof、apply 结果                                                |
-| 桌宠交付         | Core/runtime 版本、ModelArtifact、`handed_off_at`、`handoff_target=pet`、交付审计                                 |
-| Direct           | Messages、记忆抽取状态、MemoryItem                                                                                |
-| Forward          | 仅 transport metrics 和错误码；不保存正文                                                                         |
-| Agent            | native session ref、状态、任务投影摘要、审批审计                                                                  |
-| Tools/MCP/Skills | source、tool schema hash、grant、invocation hash、来源与检索时间                                                  |
-| 错误与恢复       | requestId/traceId、错误码、attempt、checkpoint、unknown_outcome 结论                                              |
+| 阶段             | 必须持久化                                                                                                    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------- |
+| 想法与提示词     | PromptInputSubmission、PromptSpec、PromptVersion references、锁定状态、CharacterBriefVersion（如有）、AI 建议 |
+| Fork             | child/parent/root project、source version + hash、branchLabel、seed Prompt/ArtVersion、审计事件               |
+| 生图             | PromptVersion、可选 base ArtVersion、编译 Prompt、references hash、Provider 请求摘要、候选、active 指针       |
+| 立绘准备         | ArtVersion、agentRunId、审计证据、Live2DPreparationDocument 编辑操作和本页验收                                |
+| 分层             | agentRunId、See-through provider/参数、PSD asset、Live2DEditRun、Live2DLayerDocument 编辑操作                 |
+| PSD 图层         | 输入图层、选区、pinned、sandbox script hash/manifest、前后预览、BindingReadyPsd hash、编辑历史和本页验收      |
+| 绑定             | ArtVersion、Live2DLayerDocument、BindingReadyPsd、Live2DRigDocument、CanvasTransform、Binder 版本、ModelBuild |
+| AI 修绑          | agentRunId、proposal schema/hash、baseStateHash、preview、approval proof、编辑操作和 apply 结果               |
+| 桌宠交付         | Phase 3：Core/runtime 版本、ModelArtifact、`handed_off_at`、`handoff_target=pet`、交付审计                    |
+| Direct           | Messages、记忆抽取状态、MemoryItem                                                                            |
+| Forward          | 仅 transport metrics 和错误码；不保存正文                                                                     |
+| Agent            | native session ref、状态、任务投影摘要、审批审计                                                              |
+| Tools/MCP/Skills | source、tool schema hash、grant、invocation hash、来源与检索时间                                              |
+| 错误与恢复       | requestId/traceId、错误码、attempt、checkpoint、unknown_outcome 结论                                          |

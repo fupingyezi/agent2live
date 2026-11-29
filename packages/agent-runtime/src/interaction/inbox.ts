@@ -3,13 +3,15 @@ import { AgentRuntimeError } from '../contracts'
 export interface StepInputs {
   steers: string[]
   injected: string[]
+  inputIds?: string[]
 }
 
 export interface RunInbox {
-  pushSteer(text: string): void
-  pushInject(text: string): void
-  claim(): StepInputs
-  size(): number
+  pushSteer(text: string): void | Promise<void>
+  pushInject(text: string): void | Promise<void>
+  claim(): StepInputs | Promise<StepInputs>
+  consume?(inputIds: readonly string[]): void | Promise<void>
+  size(): number | Promise<number>
 }
 
 export function createRunInbox(capacity = 16): RunInbox {

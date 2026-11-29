@@ -74,6 +74,8 @@ interface SkillRow {
   manifest_json: string
   status: SkillStatus
   created_at: number
+  approved_at: number | null
+  approval_source: 'manual' | 'auto_activation' | null
 }
 
 interface ManifestSource {
@@ -375,17 +377,21 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
     hash: string
     manifestJson: string
     createdAt: number
+    approvalSource: 'manual' | 'auto_activation'
   }): void {
     input.db
       .prepare(
-        `insert into agent_skills (id, version, hash, manifest_json, status, created_at)
-         values (?, ?, ?, ?, 'active', ?)
+        `insert into agent_skills
+           (id, version, hash, manifest_json, status, created_at, approved_at, approval_source)
+         values (?, ?, ?, ?, 'active', ?, ?, ?)
          on conflict(id, version) do update set
            hash = excluded.hash,
            manifest_json = excluded.manifest_json,
-           status = 'active'`
+           status = 'active',
+           approved_at = excluded.approved_at,
+           approval_source = excluded.approval_source`
       )
-      .run(row.id, row.version, row.hash, row.manifestJson, row.createdAt)
+      .run(row.id, row.version, row.hash, row.manifestJson, row.createdAt, row.createdAt, row.approvalSource)
   }
 
   /**
@@ -400,11 +406,12 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
   }): void {
     input.db
       .prepare(
-        `insert into agent_skills (id, version, hash, manifest_json, status, created_at)
-         values (?, ?, ?, ?, 'active', ?)
+        `insert into agent_skills
+           (id, version, hash, manifest_json, status, created_at, approved_at, approval_source)
+         values (?, ?, ?, ?, 'active', ?, ?, 'auto_activation')
          on conflict(id, version) do nothing`
       )
-      .run(row.id, row.version, row.hash, row.manifestJson, row.createdAt)
+      .run(row.id, row.version, row.hash, row.manifestJson, row.createdAt, row.createdAt)
   }
 
   /**
@@ -421,12 +428,15 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
   }): void {
     input.db
       .prepare(
-        `insert into agent_skills (id, version, hash, manifest_json, status, created_at)
-         values (?, ?, ?, ?, 'pending_reapproval', ?)
+        `insert into agent_skills
+           (id, version, hash, manifest_json, status, created_at, approved_at, approval_source)
+         values (?, ?, ?, ?, 'pending_reapproval', ?, null, null)
          on conflict(id, version) do update set
            hash = excluded.hash,
            manifest_json = excluded.manifest_json,
-           status = excluded.status
+           status = excluded.status,
+           approved_at = excluded.approved_at,
+           approval_source = excluded.approval_source
          where not (agent_skills.status = 'active' and agent_skills.hash = excluded.hash)`
       )
       .run(row.id, row.version, row.hash, row.manifestJson, row.createdAt)
@@ -501,7 +511,8 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
       version,
       hash: pinned.skill.hash,
       manifestJson: JSON.stringify(pinned.manifest),
-      createdAt: input.clock.now()
+      createdAt: input.clock.now(),
+      approvalSource: 'manual'
     })
     return getSkill(id, version)
   }

@@ -98,6 +98,19 @@ export const agentOperations: OperationSpec[] = [
   {
     group: 'agent',
     method: 'POST',
+    path: '/api/v1/agent-runs/:id/resume',
+    operationId: 'agent.run.resume',
+    tag: '智能体',
+    summary: '恢复等待中的 Agent 运行',
+    description:
+      '进程重启后显式恢复 waiting_user 或可安全恢复的非终态 run；终态 run 以 AGENT_RUN_NOT_ACTIVE 拒绝。',
+    params: runParams,
+    responseHeaders: ['location'],
+    responses: { 202: json('AgentRunStartResult') }
+  },
+  {
+    group: 'agent',
+    method: 'POST',
     path: '/api/v1/agent-runs/:id/steer',
     operationId: 'agent.run.steer',
     tag: '智能体',

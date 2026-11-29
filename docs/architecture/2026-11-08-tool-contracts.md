@@ -1,5 +1,6 @@
 # agent2live 工具初步定义 v1
 
+> 状态：当前工具契约基线
 > 日期：2026-11-26
 > 对应架构：[agent2live 技术方案 v1.7](./2026-11-06-idea-to-desktop-pet.md)
 > 数据模型：[数据模型 v1](./2026-11-08-data-model.md)  
@@ -117,16 +118,16 @@ agent:approve
 admin:extensions
 ```
 
-### 3.2 Approval Levels
+### 3.2 Approval Levels（L0–L5，与实施计划的 A1–A7 编号无关）
 
 | 等级 | 含义                                              |
 | ---- | ------------------------------------------------- |
-| `A0` | 只读，无确认                                      |
-| `A1` | 生成本地计算结果或候选，无正式修改                |
-| `A2` | 创建 Job/临时 Artifact，消耗本地或外部资源        |
-| `A3` | 用户点击确认后提交正式版本                        |
-| `A4` | 必须由 UI 生成一次性 approval proof，模型不可代签 |
-| `A5` | 仅本地操作者/UI 可执行的动作，不注册给编码 Agent  |
+| `L0` | 只读，无确认                                      |
+| `L1` | 生成本地计算结果或候选，无正式修改                |
+| `L2` | 创建 Job/临时 Artifact，消耗本地或外部资源        |
+| `L3` | 用户点击确认后提交正式版本                        |
+| `L4` | 必须由 UI 生成一次性 approval proof，模型不可代签 |
+| `L5` | 仅本地操作者/UI 可执行的动作，不注册给编码 Agent  |
 
 ### 3.3 Risk Classes
 
@@ -143,18 +144,18 @@ admin:extensions
 
 | 工具                           | 类别          | 主要输入                                  | 输出                                | 副作用         | 审批 |
 | ------------------------------ | ------------- | ----------------------------------------- | ----------------------------------- | -------------- | ---- |
-| `project.get_context@1.0`      | query         | `characterId/artProjectId`                | 项目阶段、active versions、分支摘要 | 无             | A0   |
-| `project.get_lineage@1.0`      | query         | `rootProjectId`                           | 谱系节点和来源版本                  | 无             | A0   |
-| `project.propose_fork@1.0`     | proposal      | `sourceVersionId`, `title`, `branchLabel` | Fork 预览和冲突项                   | 无             | A1   |
-| `project.fork@1.0`             | commit        | proposalId, Idempotency-Key               | childProject、seed versions         | 新建项目/关系  | A3   |
-| `prompt.get_input@1.0`         | query         | `inputSubmissionId`                       | 要求、素材角色与 hash               | 无             | A0   |
-| `prompt.analyze_input@1.0`     | compute       | inputSubmissionId                         | 素材用途、要求冲突、缺失项          | 无             | A1   |
-| `prompt.reverse@1.0`           | artifact      | draftId, provider/model, providerPolicy   | PromptReverseResult + state         | Job/候选       | A2   |
-| `prompt.suggest_changes@1.0`   | proposal      | basePromptVersionId, intent               | operations、locked 命中、风险       | 无             | A1   |
-| `prompt.accept_suggestion@1.0` | commit        | suggestionId, baseHash                    | 新 DraftRevision                    | 修改草稿       | A3   |
-| `prompt.save_version@1.0`      | commit        | draftId, rowVersion                       | PromptVersion + 有序 references     | 新增不可变版本 | A3   |
-| `prompt.compile@1.0`           | compute       | promptVersionId, providerConnectionId     | CompiledGenerationRequest + hash    | 无             | A1   |
-| `prompt.explain_block@1.0`     | query/compute | blockId, context                          | 解释、证据、建议                    | 无             | A0   |
+| `project.get_context@1.0`      | query         | `characterId/artProjectId`                | 项目阶段、active versions、分支摘要 | 无             | L0   |
+| `project.get_lineage@1.0`      | query         | `rootProjectId`                           | 谱系节点和来源版本                  | 无             | L0   |
+| `project.propose_fork@1.0`     | proposal      | `sourceVersionId`, `title`, `branchLabel` | Fork 预览和冲突项                   | 无             | L1   |
+| `project.fork@1.0`             | commit        | proposalId, Idempotency-Key               | childProject、seed versions         | 新建项目/关系  | L3   |
+| `prompt.get_input@1.0`         | query         | `inputSubmissionId`                       | 要求、素材角色与 hash               | 无             | L0   |
+| `prompt.analyze_input@1.0`     | compute       | inputSubmissionId                         | 素材用途、要求冲突、缺失项          | 无             | L1   |
+| `prompt.reverse@1.0`           | artifact      | draftId, provider/model, providerPolicy   | PromptReverseResult + state         | Job/候选       | L2   |
+| `prompt.suggest_changes@1.0`   | proposal      | basePromptVersionId, intent               | operations、locked 命中、风险       | 无             | L1   |
+| `prompt.accept_suggestion@1.0` | commit        | suggestionId, baseHash                    | 新 DraftRevision                    | 修改草稿       | L3   |
+| `prompt.save_version@1.0`      | commit        | draftId, rowVersion                       | PromptVersion + 有序 references     | 新增不可变版本 | L3   |
+| `prompt.compile@1.0`           | compute       | promptVersionId, providerConnectionId     | CompiledGenerationRequest + hash    | 无             | L1   |
+| `prompt.explain_block@1.0`     | query/compute | blockId, context                          | 解释、证据、建议                    | 无             | L0   |
 
 ### 4.1 `prompt.reverse@1.0`
 
@@ -227,12 +228,12 @@ admin:extensions
 
 | 工具                          | 类别              | 主要输入                                                                     | 输出                                       | 副作用        | 审批 |
 | ----------------------------- | ----------------- | ---------------------------------------------------------------------------- | ------------------------------------------ | ------------- | ---- |
-| `art.get_versions@1.0`        | query             | artProjectId                                                                 | 版本 DAG、active                           | 无            | A0   |
-| `art.generate_candidates@1.0` | external/artifact | promptVersionId, provider/model, count, size, seed, optional base ArtVersion | Generation + candidates                    | 生成费用/Blob | A2   |
-| `art.validate_candidate@1.0`  | compute           | candidateId                                                                  | 构图、尺寸、安全、hash                     | 无            | A1   |
-| `art.compare_candidates@1.0`  | compute           | candidateIds                                                                 | 感知差异和指标                             | 无            | A1   |
-| `art.accept_candidate@1.0`    | commit            | candidateId, expectedActiveVersionId                                         | ArtVersion(artwork asset) + active pointer | 版本切换      | A3   |
-| `art.activate_version@1.0`    | commit            | artVersionId, reason                                                         | active pointer + audit                     | 版本切换      | A3   |
+| `art.get_versions@1.0`        | query             | artProjectId                                                                 | 版本 DAG、active                           | 无            | L0   |
+| `art.generate_candidates@1.0` | external/artifact | promptVersionId, provider/model, count, size, seed, optional base ArtVersion | Generation + candidates                    | 生成费用/Blob | L2   |
+| `art.validate_candidate@1.0`  | compute           | candidateId                                                                  | 构图、尺寸、安全、hash                     | 无            | L1   |
+| `art.compare_candidates@1.0`  | compute           | candidateIds                                                                 | 感知差异和指标                             | 无            | L1   |
+| `art.accept_candidate@1.0`    | commit            | candidateId, expectedActiveVersionId                                         | ArtVersion(artwork asset) + active pointer | 版本切换      | L3   |
+| `art.activate_version@1.0`    | commit            | artVersionId, reason                                                         | active pointer + audit                     | 版本切换      | L3   |
 
 约束：
 
@@ -244,23 +245,30 @@ admin:extensions
 
 ## 6. 资产与分层工具
 
-| 工具                          | 类别              | 主要输入                                                                   | 输出                                                  | 副作用       | 审批 |
-| ----------------------------- | ----------------- | -------------------------------------------------------------------------- | ----------------------------------------------------- | ------------ | ---- |
-| `asset.inspect@1.0`           | query             | assetId                                                                    | MIME、尺寸、hash、provenance                          | 无           | A0   |
-| `asset.link@1.0`              | commit            | assetId, owner(prompt_input/prompt_version/layer_spec/model), role, weight | asset link                                            | 关联资产     | A3   |
-| `l2d.prepare_prompt@1.0`      | proposal          | confirmedArtVersionId, characterBriefVersionId, targetCapabilities         | Live2DPreparationPromptVersion candidate              | 无           | A1   |
-| `l2d.generate_ready_art@1.0`  | external/artifact | live2dPreparationPromptVersionId, count, provider/model                    | Live2DReadyArt candidates + character reference board | 生成费用     | A2   |
-| `l2d.accept_ready_art@1.0`    | commit            | candidateId, expectedSourceArtVersionId                                    | Live2DReadyArtVersion + active pointer                | 版本切换     | A3   |
-| `l2d.decompose_image@1.0`     | external/artifact | live2dReadyArtVersionId, providerMode, qualityProfile                      | LayerSpec candidate + PSD preview                     | GPU/外部任务 | A2   |
-| `l2d.audit_layers@1.0`        | compute           | layerSpecCandidateId                                                       | 必需角色、误差、坐标问题                              | 无           | A1   |
-| `l2d.propose_layer_patch@1.0` | proposal          | layerSpecVersionId, layerIds, selectionMask, intent, pinned                | LayerPatchManifest + preview                          | 临时沙箱     | A2   |
-| `l2d.accept_layer_patch@1.0`  | commit            | layerPatchManifestId, baseLayerSpecId                                      | 新 LayerSpecVersion + BindingReadyPsd                 | 正式图层版本 | A3   |
-| `l2d.inspect_psd@1.0`         | compute           | psdAssetId                                                                 | 图层树、不支持特性、bbox                              | 无           | A0   |
+> Live2D 实现以
+> [Live2D 可编辑文档数据模型](2026-11-27-live2d-document-model.md) 为准。工具输出候选，
+> 接受后写入 `Live2DPreparationDocument`、`Live2DLayerDocument` 或 `Live2DRigDocument` 的
+> undo/redo 历史。
+
+| 工具                              | 类别              | 主要输入                                                                   | 输出                                         | 副作用       | 审批 |
+| --------------------------------- | ----------------- | -------------------------------------------------------------------------- | -------------------------------------------- | ------------ | ---- |
+| `asset.inspect@1.0`               | query             | assetId                                                                    | MIME、尺寸、hash、provenance                 | 无           | L0   |
+| `asset.link@1.0`                  | commit            | assetId, owner(prompt_input/prompt_version/model), role, weight            | asset link                                   | 关联资产     | L3   |
+| `l2d.edit_preparation@1.0`        | proposal          | live2dProjectVersionId, intent, targetChanges                              | Live2DEditRun + preparation preview          | 无           | L1   |
+| `l2d.generate_ready_art@1.0`      | external/artifact | live2dProjectVersionId, count, provider/model                              | candidate assets + character reference board | 生成费用     | L2   |
+| `l2d.accept_preparation_edit@1.0` | commit            | runId, expectedDocumentRowVersion                                          | preparation document + edit operation        | 工作文档修改 | L3   |
+| `l2d.decompose_image@1.0`         | external/artifact | live2dProjectVersionId, layerReadyArtAssetId, providerMode, qualityProfile | PSD candidate + preview                      | GPU/外部任务 | L2   |
+| `l2d.audit_layers@1.0`            | compute           | live2dProjectVersionId, candidateAssetId                                   | 必需角色、误差、坐标问题                     | 无           | L1   |
+| `l2d.edit_layers@1.0`             | proposal          | live2dProjectVersionId, layerIds, selectionMask, intent, pinned            | Layer operation preview                      | 临时沙箱     | L2   |
+| `l2d.accept_layer_edit@1.0`       | commit            | runId, expectedDocumentRowVersion                                          | live2d layer document + edit operation       | 工作文档修改 | L3   |
+| `l2d.inspect_psd@1.0`             | compute           | psdAssetId                                                                 | 图层树、不支持特性、bbox                     | 无           | L0   |
+| `l2d.undo_document@1.0`           | commit            | documentId, expectedRowVersion                                             | 前一文档状态                                 | undo         | L3   |
+| `l2d.redo_document@1.0`           | commit            | documentId, expectedRowVersion                                             | 后一文档状态                                 | redo         | L3   |
 
 `asset.link` 不能修改已提交 PromptVersion 或 ArtVersion。`l2d.prepare_prompt` 只接受用户在立绘
-工作台最终确认的 ArtVersion，并生成新的提示词版本。`l2d.decompose_image` 只接受
-`live2dReadyArtVersionId`，不会直接读取原 ArtVersion，也不会把 PromptVersion references 自动
-并入 See-through 输入。
+工作台最终确认的 ArtVersion，并更新 `Live2DPreparationDocument`。`l2d.decompose_image` 只接受
+当前准备好的分层用立绘，不会直接读取原 ArtVersion，也不会把 PromptVersion references 自动并入
+See-through 输入。
 
 `providerMode` 允许：
 
@@ -269,10 +277,15 @@ admin:extensions
 - `manual_psd`：跳过自动分解，改为用户上传 PSD。
 
 `hf_space` 的 `ZeroGPU quota exceeded` 映射为稳定错误并停止重试。浏览器自动化不属于该工具契约。
-`LayerSpecVersion` 必须保留来源 `live2dReadyArtVersionId` 或导入 PSD 的 provenance；构建阶段从
-LayerSpec 解析冻结 PSD，不重新读取当前 active ArtVersion。
+`Live2DLayerDocument` 必须保留分层用立绘或导入 PSD 的 provenance；构建阶段只读取
+ModelBuild 冻结的 PSD 和图层状态，不重新读取当前文档或 active ArtVersion。
 
-### 6.1 `l2d.propose_layer_patch@1.0`
+### 6.1 `live2d.layers.optimize` AgentWorkflow
+
+该工作流由唯一 `@agent2live/agent-runtime` Harness 执行。图形状由 Coordinator 通过
+`orchestration.dispatch` 动态决定，典型节点包括图层、视觉和选区分析，ScriptAuthor、
+`sandbox.execute_script`、确定性验证与视觉验证；节点类型、配额与深度由 WorkflowDefinition
+约束。所有 chunk、tool call 和最终 proposal 受 schema 约束；自由文本不能驱动文档变更。
 
 输入的画布选区必须保留不规则轮廓和 holes。允许的 patch 类型：
 
@@ -299,20 +312,21 @@ replace_layer_pixels, add_layer, remove_layer, rename_layer, reorder_layer, set_
 }
 ```
 
-一次性脚本在应用任务目录运行，不写入仓库或版本记录。HF Space 的图片分解与图层 AI 沙箱是两个
-独立 tool path，不能把远程 Space 的浏览器页面当作 PSD 编辑器。
+一次性脚本只在 `SandboxManager` 的任务目录运行：输入只读、禁网、禁止子进程、输出目录可写。
+脚本不写入仓库或版本记录。HF Space 的图片分解与动态脚本沙箱是两个独立工具，不能把远程 Space
+的浏览器页面当作 PSD 编辑器。
 
 ## 7. Binding / Model 工具
 
-| 工具                     | 类别              | 主要输入                                                                                                                       | 输出                                 | 副作用      | 审批 |
-| ------------------------ | ----------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ | ----------- | ---- |
-| `l2d.plan_rig@1.0`       | proposal          | psdAssetId, template, rigOptions                                                                                               | RigPlan draft + risks                | 无          | A1   |
-| `l2d.save_rig_plan@1.0`  | commit            | plan, basePlanId, sourceLayerSpecVersionId                                                                                     | RigPlanVersion                       | 新增版本    | A3   |
-| `l2d.build_model@1.0`    | artifact/external | baseArtVersionId, layerSpecVersionId, bindingReadyPsdAssetId, rigPlanVersionId, canvasTransform, targetCubismVersion, binderId | ModelBuild Job                       | 启动 Binder | A2   |
-| `l2d.inspect_model@1.0`  | query/compute     | modelBuildId                                                                                                                   | 文件树、参数、动作、诊断             | 无          | A0   |
-| `l2d.validate_stage@1.0` | compute           | stage, subjectVersionId                                                                                                        | StageValidationReport                | 无          | A1   |
-| `l2d.handoff_to_pet@1.0` | commit            | artifactId, petId, personaVersionId                                                                                            | active model binding + handed_off_at | 交付桌宠    | A4   |
-| `l2d.compare_builds@1.0` | compute           | buildIds                                                                                                                       | 参数、动作、视觉差异                 | 无          | A1   |
+| 工具                      | 类别              | 主要输入                                                                                                    | 输出                                 | 副作用       | 审批 |
+| ------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------ | ------------ | ---- |
+| `l2d.edit_rig@1.0`        | proposal          | live2dProjectVersionId, intent, targetParts, probes                                                         | Live2DEditRun + binding preview      | 无           | L1   |
+| `l2d.accept_rig_edit@1.0` | commit            | runId, expectedDocumentRowVersion                                                                           | live2d rig document + edit operation | 工作文档修改 | L3   |
+| `l2d.build_model@1.0`     | artifact/external | live2dProjectVersionId, bindingReadyPsdAssetId, layerStateHash, rigStateHash, targetCubismVersion, binderId | ModelBuild Job                       | 启动 Binder  | L2   |
+| `l2d.inspect_model@1.0`   | query/compute     | modelBuildId                                                                                                | 文件树、参数、动作、诊断             | 无           | L0   |
+| `l2d.validate_stage@1.0`  | compute           | stage, subjectVersionId                                                                                     | StageValidationReport                | 无           | L1   |
+| `l2d.handoff_to_pet@1.0`  | commit            | artifactId, petId, personaVersionId                                                                         | active model binding + handed_off_at | 交付桌宠     | L4   |
+| `l2d.compare_builds@1.0`  | compute           | buildIds                                                                                                    | 参数、动作、视觉差异                 | 无           | L1   |
 
 绑定器内部操作不直接暴露给 Studio Agent。Agent 只调用 `l2d.*` 语义工具，由 `BinderAdapter` 映射到当前 PSD2Live 版本的具体操作。
 
@@ -321,17 +335,17 @@ replace_layer_pixels, add_layer, remove_layer, rename_layer, reorder_layer, set_
 
 ## 8. Rig Copilot 工具
 
-| 工具                       | 类别             | 主要输入                         | 输出                        | 副作用    | 审批 |
-| -------------------------- | ---------------- | -------------------------------- | --------------------------- | --------- | ---- |
-| `rig.get_context@1.0`      | query            | sessionId, selection             | stateHash、对象、参数、诊断 | 无        | A0   |
-| `rig.inspect_objects@1.0`  | query            | objectIds, depth                 | 对象图、父子关系、bbox      | 无        | A0   |
-| `rig.list_parameters@1.0`  | query            | filter                           | 参数、范围、当前值          | 无        | A0   |
-| `rig.sample_preview@1.0`   | compute/artifact | probes, quality                  | 渲染图、metrics             | 临时 Blob | A1   |
-| `rig.compile_proposal@1.0` | proposal         | intent, targetIds, constraints   | RigEditProposal             | 无        | A1   |
-| `rig.preview_proposal@1.0` | compute/artifact | proposalId                       | dry-run 诊断 + before/after | 临时预览  | A1   |
-| `rig.compare_render@1.0`   | compute          | beforeAssetId, afterAssetId      | 像素差、区域差、警告        | 无        | A0   |
-| `rig.apply_proposal@1.0`   | commit           | proposalId, approvalProof        | new state + RigPlanVersion  | 正式修改  | A4   |
-| `rig.undo@1.0`             | commit           | live2dProjectId, targetVersionId | 回滚版本                    | 正式回滚  | A4   |
+| 工具                       | 类别             | 主要输入                          | 输出                               | 副作用    | 审批 |
+| -------------------------- | ---------------- | --------------------------------- | ---------------------------------- | --------- | ---- |
+| `rig.get_context@1.0`      | query            | rigDocumentId, selection          | stateHash、对象、参数、诊断        | 无        | L0   |
+| `rig.inspect_objects@1.0`  | query            | objectIds, depth                  | 对象图、父子关系、bbox             | 无        | L0   |
+| `rig.list_parameters@1.0`  | query            | filter                            | 参数、范围、当前值                 | 无        | L0   |
+| `rig.sample_preview@1.0`   | compute/artifact | probes, quality                   | 渲染图、metrics                    | 临时 Blob | L1   |
+| `rig.compile_proposal@1.0` | proposal         | intent, targetIds, constraints    | Live2DEditRun candidate            | 无        | L1   |
+| `rig.preview_proposal@1.0` | compute/artifact | editRunId                         | dry-run 诊断 + before/after        | 临时预览  | L1   |
+| `rig.compare_render@1.0`   | compute          | beforeAssetId, afterAssetId       | 像素差、区域差、警告               | 无        | L0   |
+| `rig.apply_proposal@1.0`   | commit           | editRunId, approvalProof          | Live2DRigDocument + edit operation | 正式修改  | L4   |
+| `rig.undo@1.0`             | commit           | rigDocumentId, expectedRowVersion | 回滚绑定编辑操作                   | undo      | L3   |
 
 ### 8.1 `rig.compile_proposal@1.0`
 
@@ -403,9 +417,9 @@ UI 必须先渲染 `headline / visibleChanges / beforeAfter`，`technicalDetails
 约束：
 
 - `approvalProof` 只能由用户查看预览后点击“采用这个效果”生成。
-- proof 绑定 proposalId、stateHash、edits hash，单次使用。
+- proof 绑定 editRunId、stateHash、候选内容 hash，单次使用。
 - CAS 失败返回 `RIG_STATE_CHANGED`。
-- 成功后写 Binder snapshot、RigPlanVersion 和 audit。
+- 成功后写 Binder snapshot、Live2DRigDocument 编辑操作和 audit。
 
 ## 9. 桌宠内置工具、MCP 与 Skills
 
@@ -458,14 +472,14 @@ MCP 工具调用前必须验证：
 
 | 工具                    | 类别        | 说明                       | 审批 |
 | ----------------------- | ----------- | -------------------------- | ---- |
-| `tool_sources.list@1.0` | query       | 列出内置/MCP 源与健康      | A0   |
-| `tool_sources.test@1.0` | external    | MCP 握手、鉴权、tools/list | A2   |
-| `tool_sources.sync@1.0` | system-only | 重新发现工具和 schema hash | A5   |
-| `tools.get@1.0`         | query       | 查看 schema、风险、变更    | A0   |
-| `tools.set_grant@1.0`   | user-only   | 设置宠物级权限             | A5   |
-| `skills.preview@1.0`    | user-only   | 解包、扫描、展示 manifest  | A5   |
-| `skills.install@1.0`    | user-only   | 安装新版本                 | A5   |
-| `skills.bind@1.0`       | user-only   | 给 Pet 启用并确认 scopes   | A5   |
+| `tool_sources.list@1.0` | query       | 列出内置/MCP 源与健康      | L0   |
+| `tool_sources.test@1.0` | external    | MCP 握手、鉴权、tools/list | L2   |
+| `tool_sources.sync@1.0` | system-only | 重新发现工具和 schema hash | L5   |
+| `tools.get@1.0`         | query       | 查看 schema、风险、变更    | L0   |
+| `tools.set_grant@1.0`   | user-only   | 设置宠物级权限             | L5   |
+| `skills.preview@1.0`    | user-only   | 解包、扫描、展示 manifest  | L5   |
+| `skills.install@1.0`    | user-only   | 安装新版本                 | L5   |
+| `skills.bind@1.0`       | user-only   | 给 Pet 启用并确认 scopes   | L5   |
 
 ### 9.4 Skills 加载
 
@@ -515,29 +529,39 @@ skill.read_reference
 
 | 工具                        | 类别        | 输入                                        | 输出                  | 副作用           | 审批 |
 | --------------------------- | ----------- | ------------------------------------------- | --------------------- | ---------------- | ---- |
-| `memory.search@1.0`         | query       | petId, modelArtifactId, query, allowedKinds | 排序记忆摘要          | 无               | A0   |
-| `memory.get@1.0`            | query       | memoryId                                    | 记忆详情和来源        | 无               | A0   |
-| `memory.propose_update@1.0` | proposal    | candidates                                  | 去重/冲突后的变更提案 | 无               | A1   |
-| `memory.commit_direct@1.0`  | system-only | conversationId                              | MemoryItem updates    | 写 Direct Memory | A5   |
-| `memory.pin@1.0`            | commit      | memoryId                                    | pinned status         | 修改记忆         | A3   |
-| `memory.delete@1.0`         | user-only   | memoryIds                                   | deleted status        | 删除记忆         | A5   |
-| `memory.export@1.0`         | user-only   | scope                                       | export job            | 数据导出         | A5   |
+| `memory.search@1.0`         | query       | petId, modelArtifactId, query, allowedKinds | 排序记忆摘要          | 无               | L0   |
+| `memory.get@1.0`            | query       | memoryId                                    | 记忆详情和来源        | 无               | L0   |
+| `memory.propose_update@1.0` | proposal    | candidates                                  | 去重/冲突后的变更提案 | 无               | L1   |
+| `memory.commit_direct@1.0`  | system-only | conversationId                              | MemoryItem updates    | 写 Direct Memory | L5   |
+| `memory.pin@1.0`            | commit      | memoryId                                    | pinned status         | 修改记忆         | L3   |
+| `memory.delete@1.0`         | user-only   | memoryIds                                   | deleted status        | 删除记忆         | L5   |
+| `memory.export@1.0`         | user-only   | scope                                       | export job            | 数据导出         | L5   |
 
 Forward 模式不得注册或调用任何 Memory 工具。Agent 模式只允许 `task_summary` projection，不能使用 `memory.commit_direct`。
 
 ## 11. Agent 控制工具
 
-| 工具                         | 类别     | 输入                                     | 输出                   | 副作用       | 审批 |
-| ---------------------------- | -------- | ---------------------------------------- | ---------------------- | ------------ | ---- |
-| `agent.start_task@1.0`       | external | provider, cwd, objective, permissionMode | AgentTask、session ref | 启动子进程   | A2   |
-| `agent.send@1.0`             | external | agentTaskId, text                        | accepted               | 新 turn/输入 | A3   |
-| `agent.interrupt@1.0`        | external | agentTaskId, turnId?                     | interrupted            | 停止执行     | A2   |
-| `agent.resolve_approval@1.0` | commit   | approvalId, decision, scopeHash          | resolved               | 授权工具执行 | A4   |
-| `agent.get_task@1.0`         | query    | agentTaskId                              | 状态、任务投影摘要     | 无           | A0   |
-| `agent.resume@1.0`           | external | nativeSessionRef                         | resumed task           | 继续外部会话 | A3   |
-| `agent.close@1.0`            | external | agentTaskId                              | closed                 | 回收进程     | A2   |
+| 工具                         | 类别     | 输入                                     | 输出                    | 副作用            | 审批 |
+| ---------------------------- | -------- | ---------------------------------------- | ----------------------- | ----------------- | ---- |
+| `agent.start_task@1.0`       | external | provider, cwd, objective, permissionMode | AgentTask、session ref  | 启动子进程        | L2   |
+| `agent.send@1.0`             | external | agentTaskId, text                        | accepted                | 新 turn/输入      | L3   |
+| `agent.interrupt@1.0`        | external | agentTaskId, turnId?                     | interrupted             | 停止执行          | L2   |
+| `agent.resolve_approval@1.0` | commit   | approvalId, decision, scopeHash          | resolved                | 授权工具执行      | L4   |
+| `agent.ask_user@1.0`         | query    | questions[], timeoutMs                   | answers（或默认值标记） | 暂停 run 等待用户 | L1   |
+| `agent.get_task@1.0`         | query    | agentTaskId                              | 状态、任务投影摘要      | 无                | L0   |
+| `agent.resume@1.0`           | external | nativeSessionRef                         | resumed task            | 继续外部会话      | L3   |
+| `agent.close@1.0`            | external | agentTaskId                              | closed                  | 回收进程          | L2   |
 
 Agent 工具只能由 `AgentSupervisor` 执行，不能把 provider 原始 token 暴露给 renderer 或工作流模型。
+
+### 11.1 `agent.ask_user@1.0`
+
+Agent 在 run 内向本地操作者提问。约束：
+
+- 问题必须是结构化列表：单选、确认或短文本，带可选默认值；不接收自由大段输入。
+- run 进入 `waiting_user`，用户回答后继续。超时且存在默认值时按默认值继续，结果标记
+  `usedDefault=true`；无默认值则步骤失败，错误码 `AGENT_ASK_TIMED_OUT`。
+- 答案进入 run 上下文，不写任何文档；不能替代 approval proof，也不能改变工具授权。
 
 ## 12. Binder Adapter 工具
 
@@ -596,19 +620,19 @@ call envelope
 
 ## 15. 首批错误码映射
 
-| 工具域             | 错误码                                                                                                                                                                                             |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Project/Fork       | `FORK_SOURCE_NOT_FOUND`, `FORK_SOURCE_UNCOMMITTED`, `FORK_CHARACTER_MISMATCH`, `FORK_RELATION_INVALID`                                                                                             |
-| Prompt             | `PROMPT_INPUT_INVALID`, `PROMPT_INPUT_STALE`, `PROMPT_BASE_STALE`, `PROMPT_BLOCK_LOCKED`                                                                                                           |
-| Art                | `ART_ACTIVE_VERSION_CHANGED`, `ART_CANDIDATE_INVALID`, `ART_PROVIDER_UNAVAILABLE`                                                                                                                  |
-| Asset/Layer        | `ASSET_HASH_MISMATCH`, `PSD_UNSUPPORTED_FEATURE`, `LAYER_REQUIRED_ROLE_MISSING`                                                                                                                    |
-| Binder/Model       | `BINDER_UNAVAILABLE`, `BINDER_TIMEOUT`, `BINDER_OUTPUT_INVALID`, `MODEL_QC_FAILED`                                                                                                                 |
-| Rig                | `RIG_STATE_CHANGED`, `RIG_PROPOSAL_INVALID`, `RIG_SCOPE_DENIED`, `RIG_PREVIEW_FAILED`, `RIG_APPLY_FAILED`                                                                                          |
-| Pet/Model          | `MODEL_RUNTIME_INCOMPATIBLE`, `RESOURCE_NOT_FOUND`                                                                                                                                                 |
-| Memory             | `MEMORY_SCOPE_DENIED`                                                                                                                                                                              |
-| Agent              | `AGENT_UNAVAILABLE`, `AGENT_AUTH_REQUIRED`, `AGENT_PROTOCOL_MISMATCH`, `AGENT_TURN_IN_PROGRESS`, `AGENT_APPROVAL_EXPIRED`, `AGENT_APPROVAL_SCOPE_MISMATCH`                                         |
-| Built-in/MCP Tools | `TOOL_NOT_FOUND`, `TOOL_DISABLED`, `TOOL_PERMISSION_DENIED`, `TOOL_APPROVAL_REQUIRED`, `TOOL_SCHEMA_CHANGED`, `TOOL_SOURCE_UNAVAILABLE`, `TOOL_TIMEOUT`, `TOOL_OUTPUT_INVALID`, `NETWORK_DISABLED` |
-| Skills             | `SKILL_INVALID`, `SKILL_SCOPE_DENIED`, `SKILL_BUDGET_EXCEEDED`                                                                                                                                     |
+| 工具域             | 错误码                                                                                                                                                                                                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Project/Fork       | `FORK_SOURCE_NOT_FOUND`, `FORK_SOURCE_UNCOMMITTED`, `FORK_CHARACTER_MISMATCH`, `FORK_RELATION_INVALID`                                                                                                                                                                                |
+| Prompt             | `PROMPT_INPUT_INVALID`, `PROMPT_INPUT_STALE`, `PROMPT_BASE_STALE`, `PROMPT_BLOCK_LOCKED`                                                                                                                                                                                              |
+| Art                | `ART_ACTIVE_VERSION_CHANGED`, `ART_CANDIDATE_INVALID`, `ART_PROVIDER_UNAVAILABLE`                                                                                                                                                                                                     |
+| Asset/Layer        | `ASSET_HASH_MISMATCH`, `PSD_UNSUPPORTED_FEATURE`, `LAYER_REQUIRED_ROLE_MISSING`                                                                                                                                                                                                       |
+| Binder/Model       | `BINDER_UNAVAILABLE`, `BINDER_TIMEOUT`, `BINDER_OUTPUT_INVALID`, `MODEL_QC_FAILED`                                                                                                                                                                                                    |
+| Rig                | `RIG_STATE_CHANGED`, `RIG_PROPOSAL_INVALID`, `RIG_SCOPE_DENIED`, `RIG_PREVIEW_FAILED`, `RIG_APPLY_FAILED`                                                                                                                                                                             |
+| Pet/Model          | `MODEL_RUNTIME_INCOMPATIBLE`, `RESOURCE_NOT_FOUND`                                                                                                                                                                                                                                    |
+| Memory             | `MEMORY_SCOPE_DENIED`                                                                                                                                                                                                                                                                 |
+| Agent              | `AGENT_UNAVAILABLE`, `AGENT_AUTH_REQUIRED`, `AGENT_PROTOCOL_MISMATCH`, `AGENT_TURN_IN_PROGRESS`, `AGENT_APPROVAL_EXPIRED`, `AGENT_APPROVAL_SCOPE_MISMATCH`, `AGENT_ASK_TIMED_OUT`, `AGENT_INBOX_FULL`, `AGENT_RUN_NOT_ACTIVE`, `AGENT_RESUME_BASE_CHANGED`, `CONTEXT_BUDGET_EXCEEDED` |
+| Built-in/MCP Tools | `TOOL_NOT_FOUND`, `TOOL_DISABLED`, `TOOL_PERMISSION_DENIED`, `TOOL_APPROVAL_REQUIRED`, `TOOL_SCHEMA_CHANGED`, `TOOL_SOURCE_UNAVAILABLE`, `TOOL_TIMEOUT`, `TOOL_OUTPUT_INVALID`, `NETWORK_DISABLED`                                                                                    |
+| Skills             | `SKILL_INVALID`, `SKILL_SCOPE_DENIED`, `SKILL_BUDGET_EXCEEDED`                                                                                                                                                                                                                        |
 
 ## 16. 工具审计字段
 

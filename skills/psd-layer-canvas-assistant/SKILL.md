@@ -22,17 +22,19 @@ skill。
    不得盲猜。
 4. 选择最小的可逆修改。优先使用空操作、图层排序、alpha mask 或纯选区变化，之后再考虑生成新
    像素。外部图片生成是单独可见的候选路径，必须取得授权。
-5. 为本次任务生成一次性脚本，只保存在任务临时目录。不得写入仓库、项目源码、
-   LayerSpecVersion 或桌宠交付包。
-6. 在隔离 runner 中执行脚本：输入只读、禁网、只能写任务目录。脚本返回 manifest 和资产，
-   不得直接写 PSD 或调用 PSD2Live。
+5. 为本次任务生成一次性脚本，只保存在任务临时目录。不得写入仓库、项目源码、Live2DLayerDocument
+   正式状态或桌宠交付包。
+6. 通过 Agent Harness 的 `sandbox.execute_script` 在隔离环境中执行脚本：输入只读、禁网、禁止
+   子进程、只能写任务输出目录。脚本返回 schema 校验后的 manifest 和资产，不得直接写 PSD 或
+   调用 PSD2Live。
 7. 脚本执行后重新做 OCR 与视觉校验，并对照基线和授权范围检查结果。除 OCR 外，必须使用 mask、
    alpha、尺寸和合成差异等确定性检查；OCR 相同不能单独证明像素正确。
 8. 校验失败时，在同一意图下最多做一次有证据的脚本修订。第二次失败或输入版本失效时停止，并
    报告具体阻塞项。
 9. 返回修改卡片，包含用户意图、变化的图层、前后证据、变化像素数、校验结果，以及是否使用了
    新生成内容。
-10. 只有用户接受后才能应用。应用时创建新候选版本，保留旧版本，并删除临时脚本和工作目录。
+10. 只有用户接受后才能应用。应用时写入当前 Live2DLayerDocument 的 undo/redo 历史，删除临时
+    脚本和工作目录；已生成的模型由 ModelBuild 保留。
 
 任务状态和停止条件见 [references/workflow-contract.md](references/workflow-contract.md)。构造
 manifest 前阅读 [references/patch-schema.md](references/patch-schema.md)。

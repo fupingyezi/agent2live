@@ -1,0 +1,207 @@
+# Live2D 可编辑文档数据模型
+
+> 状态：当前方案。取代 `2026-11-08-data-model.md` 第 7 节中的
+> PreparationPromptVersion、ReadyArtVersion、LayerSpecVersion、RigPlanVersion 及相关 head 设计。
+> 版本来源与历史分支决策见 ADR 0007；编辑和 undo/redo 决策见 ADR 0008。
+> 日期：2026-11-27
+
+## 1. 层级
+
+```text
+ArtProject
+└── Live2DProject
+    └── Live2DProjectVersion
+        ├── Live2DPreparationDocument
+        ├── Live2DLayerDocument
+        ├── Live2DRigDocument
+        ├── Live2DEditRun
+        ├── Live2DEditOperation
+        ├── ModelBuild
+        └── ModelArtifact
+```
+
+- `Live2DProject` 是稳定生产项目。
+- `Live2DProjectVersion` 固定一张来源 ArtVersion，并保存自己的历史编辑状态。
+- 三个编辑文档每个最多一条，按 `(live2d_project_version_id, kind)` 唯一。
+- `ModelBuild` 是不可变构建快照，`ModelArtifact` 是可运行模型产物。
+
+所有会调用 AI Provider 或受控 AI 工具的流程都通过唯一共享包
+`@agent2live/agent-runtime`。Live2D 只注册 `live2d.preparation.*`、`live2d.layers.*` 和
+`live2d.rig.*` AgentDefinition；`Live2DEditRun` 是业务层对 Agent proposal 的审批记录，不是第二套
+Agent 运行循环。
+
+## 2. `live2d_project_versions`
+
+| 字段                       | 类型      | 必填 | 约束                       | 说明                      |
+| -------------------------- | --------- | ---- | -------------------------- | ------------------------- |
+| `id`                       | TEXT      | 是   | PK                         | 项目版本                  |
+| `live2d_project_id`        | TEXT      | 是   | FK live2d_projects         | 所属稳定项目              |
+| `parent_version_id`        | TEXT NULL | 否   | FK live2d_project_versions | 分支来源                  |
+| `source_art_version_id`    | TEXT      | 是   | FK art_versions            | 固定来源立绘              |
+| `version_number`           | INTEGER   | 是   | ≥1                         | 项目内唯一                |
+| `stage`                    | TEXT      | 是   | enum                       | 当前制作阶段              |
+| `created_at`, `updated_at` | INTEGER   | 是   |                            |                           |
+| `row_version`              | INTEGER   | 是   | ≥1                         | 当前 Live2DProjectVersion |
+
+`live2d_project_id`、`parent_version_id`、`source_art_version_id`、`version_number` 和
+`created_at` 创建后不可修改。来源 ArtVersion 必须属于 Live2DProject 所在的 ArtProject。
+
+阶段固定为
+`preparation, layers, psd, rig, handoff_ready, handed_off`。允许为修正问题返回较早阶段；
+`handed_off` 为终点。
+
+## 3. `live2d_documents`
+
+| 字段                        | 类型    | 必填 | 约束                       | 说明                      |
+| --------------------------- | ------- | ---- | -------------------------- | ------------------------- |
+| `id`                        | TEXT    | 是   | PK                         | 编辑文档                  |
+| `live2d_project_version_id` | TEXT    | 是   | FK live2d_project_versions | 所属 Live2DProjectVersion |
+| `kind`                      | TEXT    | 是   | enum                       | `preparation/layers/rig`  |
+| `state_json`                | TEXT    | 是   | JSON                       | 当前文档状态              |
+| `content_hash`              | TEXT    | 是   | 64 hex                     | 当前状态的 canonical hash |
+| `created_at`, `updated_at`  | INTEGER | 是   |                            |                           |
+| `row_version`               | INTEGER | 是   | ≥1                         | CAS 与 undo/redo 基线     |
+
+唯一约束：`UNIQUE(live2d_project_version_id, kind)`。
+
+### 3.1 `Live2DPreparationDocument`
+
+`kind='preparation'`，状态至少包含：
+
+- 来源 ArtVersion 与来源 PromptVersion。
+- 准备提示词规格和制作目标。
+- 当前分层用立绘资产。
+- 当前角色设定板资产。
+- 适用性检测、用户风险决策和本页验收。
+- AI 候选及操作历史引用。
+
+准备提示词和角色设定板不再各自生成版本；用户修改、AI 候选和撤销都在该文档内完成。
+
+### 3.2 `Live2DLayerDocument`
+
+`kind='layers'`，状态至少包含：
+
+- 当前图层树、layer role、可见性、锁定、顺序、透明度和混合模式。
+- 每层像素或 preview asset 引用、选区 mask、当前合成 PSD。
+- 本页验收、缺失层和改动区域。
+- AI 候选及操作历史引用。
+
+### 3.3 `Live2DRigDocument`
+
+`kind='rig'`，状态至少包含：
+
+- 参数、网格、deformer、物理和动作配置。
+- PSD2Live 工程状态资产。
+- 所依赖的 `Live2DLayerDocument` content hash。
+- AI 优化候选和操作历史引用。
+
+图层文档 hash 与绑定文档记录值不同时，绑定文档标记为需要重新绑定。重新绑定不会创建
+`RigPlanVersion`，而是更新同一个 `Live2DRigDocument`。
+
+## 4. `live2d_edit_operations`
+
+| 字段                 | 类型         | 必填 | 约束                | 说明                       |
+| -------------------- | ------------ | ---- | ------------------- | -------------------------- |
+| `id`                 | TEXT         | 是   | PK                  | 编辑操作                   |
+| `document_id`        | TEXT         | 是   | FK live2d_documents | 作用文档                   |
+| `sequence`           | INTEGER      | 是   | ≥1                  | 文档内顺序                 |
+| `before_state_json`  | TEXT         | 是   | JSON                | 编辑前文档状态             |
+| `after_state_json`   | TEXT         | 是   | JSON                | 编辑后文档状态             |
+| `before_hash`        | TEXT         | 是   | 64 hex              | 编辑前内容 hash            |
+| `after_hash`         | TEXT         | 是   | 64 hex              | 编辑后内容 hash            |
+| `source`             | TEXT         | 是   | enum                | `manual/ai`                |
+| `edit_run_id`        | TEXT NULL    | 否   | FK live2d_edit_runs | 来自 AI 时引用候选         |
+| `result_row_version` | INTEGER      | 是   | ≥1                  | 应用后的文档 revision      |
+| `status`             | TEXT         | 是   | enum                | `applied/undone/discarded` |
+| `created_at`         | INTEGER      | 是   |                     |                            |
+| `undone_at`          | INTEGER NULL | 否   |                     | 非空表示当前处于撤销状态   |
+
+手工编辑和已接受的 AI 编辑进入同一条操作链。undo/redo 只移动操作状态并更新文档，不产生用户可见
+版本。undo 恢复 `before_state_json`，redo 恢复 `after_state_json`。新操作写入后，尚未重做的
+后续操作状态改为 `discarded`。
+
+每个 `live2d_documents` 持久化最近 50 条 `live2d_edit_operations`。写入第 51 条时淘汰最旧操作，
+undo/redo 不再作用于已淘汰范围。
+
+## 5. `live2d_edit_runs`
+
+| 字段                        | 类型      | 必填 | 约束                | 说明                                           |
+| --------------------------- | --------- | ---- | ------------------- | ---------------------------------------------- |
+| `id`                        | TEXT      | 是   | PK                  | AI 修改运行                                    |
+| `agent_run_id`              | TEXT      | 是   | FK agent_runs       | 共享 AgentHarness 的源运行                     |
+| `document_id`               | TEXT      | 是   | FK live2d_documents | 作用文档                                       |
+| `base_row_version`          | INTEGER   | 是   | ≥1                  | 请求时文档 revision                            |
+| `base_content_hash`         | TEXT      | 是   | 64 hex              | 防止过期候选被应用                             |
+| `intent`                    | TEXT      | 是   | 1..4000             | 用户目标                                       |
+| `proposal_schema`           | TEXT      | 是   |                     | 领域 proposal schema                           |
+| `proposal_hash`             | TEXT      | 是   | 64 hex              | proposal canonical hash                        |
+| `context_json`              | TEXT      | 是   | JSON                | 选区、相关层、约束和证据                       |
+| `candidate_state_json`      | TEXT NULL | 否   | JSON                | 候选完成后应写入的文档状态                     |
+| `before_asset_ids_json`     | TEXT      | 是   | JSON                | 前后对比资产                                   |
+| `after_asset_ids_json`      | TEXT      | 是   | JSON                | 前后对比资产                                   |
+| `evidence_json`             | TEXT      | 是   | JSON                | 校验、差异和错误摘要                           |
+| `status`                    | TEXT      | 是   | enum                | `preview_ready/accepted/rejected/stale/failed` |
+| `created_at`, `finished_at` | INTEGER   | 是   |                     |                                                |
+
+`UNIQUE(agent_run_id)`：一次 AgentHarness run 最多产生一个可审批的领域候选。
+
+接受 AI 候选时必须验证：
+
+- 文档属于当前 `Live2DProjectVersion`。
+- `base_row_version` 与 `base_content_hash` 仍匹配当前文档。
+- 候选没有被拒绝或标记为 stale。
+- 用户已明确选择该候选。
+
+AI 不会直接修改 `live2d_documents`。接受后由宿主生成一个 `source='ai'` 编辑操作，立即支持
+undo/redo；操作反向引用 `edit_run_id`，运行记录不反向指向操作，避免循环外键。
+
+## 6. `model_builds`
+
+| 字段                         | 类型    | 必填 | 约束                       | 说明                                                                     |
+| ---------------------------- | ------- | ---- | -------------------------- | ------------------------------------------------------------------------ |
+| `id`                         | TEXT    | 是   | PK                         | 构建                                                                     |
+| `live2d_project_version_id`  | TEXT    | 是   | FK live2d_project_versions | 所属 Live2DProjectVersion                                                |
+| `binding_ready_psd_asset_id` | TEXT    | 是   | FK assets                  | 构建使用的冻结 PSD                                                       |
+| `layer_state_json`           | TEXT    | 是   | JSON                       | 冻结的图层结构与画布映射                                                 |
+| `rig_state_json`             | TEXT    | 是   | JSON                       | 冻结的绑定状态                                                           |
+| `input_manifest_json`        | TEXT    | 是   | JSON                       | 三个文档 hash、资产引用、版本和能力配置                                  |
+| `input_hash`                 | TEXT    | 是   | 64 hex                     | 完整输入 canonical hash                                                  |
+| `binder_version`             | TEXT    | 是   |                            | Binder 版本                                                              |
+| `status`                     | TEXT    | 是   | enum                       | `queued/running/validation_pending/handoff_ready/failed/unknown_outcome` |
+| `stage_validation_json`      | TEXT    | 是   | JSON                       | 本页验收                                                                 |
+| `job_id`                     | TEXT    | 是   | FK jobs                    | 构建任务                                                                 |
+| `created_at`, `finished_at`  | INTEGER | 是   |                            |                                                                          |
+
+`ModelBuild` 一旦创建，冻结字段不可修改。它是旧模型可复现的唯一依据，不依赖当前可编辑文档。
+
+## 7. 删除的版本对象
+
+以下表不再创建：
+
+- `live2d_preparation_prompt_versions`
+- `live2d_ready_art_versions`
+- `layer_spec_versions`
+- `rig_plan_versions`
+- `layer_rig_plan_heads`
+- `semantic_patch_candidates`
+- `layer_canvas_sessions`
+- `layer_edit_runs`
+- `rig_copilot_sessions`
+- `rig_copilot_messages`
+- `rig_edit_proposals`
+- `rig_preview_renders`
+
+其中仍需要保留的 AI 分析、前后对比、问答摘要和预览资产，统一由 `live2d_edit_runs` 及其上下文、
+候选和证据承载。
+
+## 8. 事务边界
+
+| 操作            | 同一事务                                                             |
+| --------------- | -------------------------------------------------------------------- |
+| 手工编辑文档    | document state + content hash + row version + edit operation + audit |
+| 接受 AI 候选    | run status + operation + document state + row version + audit        |
+| undo/redo       | document state + operation status + row version + audit              |
+| 图层改变        | layer document + 绑定需重做标记 + audit                              |
+| 保存绑定        | rig document + layer dependency hash + row version + audit           |
+| 创建 ModelBuild | 冻结 PSD/layer state/rig state/input manifest + Job + audit          |
+| 交付模型        | ModelArtifact + 桌宠绑定 + handoff audit                             |

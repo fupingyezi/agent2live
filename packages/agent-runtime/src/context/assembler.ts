@@ -105,10 +105,13 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
   }
 
   const images: AgentImagePart[] = []
+  const resolvedImages = new Map<string, AgentImagePart>()
   for (const section of mediaSections) {
     const keep = kept.get(section.id) ?? 0
     for (const reference of (section.media ?? []).slice(0, keep)) {
-      images.push(await input.media.resolve(reference.assetId))
+      const image = await input.media.resolve(reference.assetId)
+      images.push(image)
+      resolvedImages.set(`${reference.assetId}:${reference.mimeType}`, image)
     }
   }
 
@@ -122,7 +125,11 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
       id: section.id,
       kind: section.kind,
       text: section.text,
-      media: (section.media ?? []).map((reference) => reference.assetId)
+      media: (section.media ?? []).slice(0, kept.get(section.id) ?? 0).map((reference) => ({
+        assetId: reference.assetId,
+        mimeType: reference.mimeType,
+        hash: resolvedImages.get(`${reference.assetId}:${reference.mimeType}`)?.hash ?? null
+      }))
     })),
     injected: input.injected,
     steers: input.steers

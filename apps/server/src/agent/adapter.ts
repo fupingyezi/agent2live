@@ -136,7 +136,7 @@ export function createAgentRuntime(input: {
   const hostToolHandles: readonly ToolHandle[] = [createSandboxExecuteTool(input.sandbox)]
   const externalToolHandles: ToolHandle[] = []
   const listToolHandles = (): readonly ToolHandle[] => [...hostToolHandles, ...externalToolHandles]
-  const toolGateway: AgentToolGateway = { list: listToolHandles }
+  let initialToolSourceReady: Promise<void> | null = null
   // 中断扫描可能先于后台来源同步完成；每次按当前列表解析，注册后的调用即可按外部副作用分类。
   const sideEffectOf = (toolId: string): ToolSideEffect | null => toolSideEffects(listToolHandles())(toolId)
   // 外部错误可能携带连接参数；日志只保留稳定错误码，不写出原始 message。
@@ -187,15 +187,30 @@ export function createAgentRuntime(input: {
     return current
   }
 
+  /** 首次动态来源装载信号；只由实际引用 MCP 工具的 run 等待。 */
+  function ensureToolSourcesReady(): Promise<void> {
+    if (!toolSource) return Promise.resolve()
+    initialToolSourceReady ??= syncToolSources()
+      .then(() => undefined)
+      .catch((error: unknown) => {
+        // 初次注册失败不能永久污染 ready；下次引用 MCP 的 run 可重试同步。
+        initialToolSourceReady = null
+        throw error
+      })
+    return initialToolSourceReady
+  }
+  const toolGateway: AgentToolGateway = {
+    list: listToolHandles,
+    ready: ensureToolSourcesReady
+  }
+
   const TOOL_SOURCE_SYNC_SHUTDOWN_TIMEOUT_MS = 1_000
   let backgroundSync: Promise<void> | null = null
   function startToolSourceSync(): void {
     if (backgroundSync) return
-    const running = syncToolSources()
-      .then(() => undefined)
-      .catch((error: unknown) => {
-        console.error('mcp tool source background sync failed', { code: failureCode(error) })
-      })
+    const running = ensureToolSourcesReady().catch((error: unknown) => {
+      console.error('mcp tool source background sync failed', { code: failureCode(error) })
+    })
     backgroundSync = running
     void running.finally(() => {
       if (backgroundSync === running) backgroundSync = null

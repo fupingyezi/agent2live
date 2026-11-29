@@ -51,10 +51,10 @@ Live2D 制作链路收敛为四个用户可理解的工作台，每段自带验�
 
 | 工作台         | 用户问题                             | 出口                                        |
 | -------------- | ------------------------------------ | ------------------------------------------- |
-| 立绘准备       | 最终立绘能否稳定地变成可分层输入？   | 生成 `Live2DReadyArtVersion`                |
-| 分层           | 分层用立绘是否已变成合格的初始图层？ | 图层完整、合成通过，生成 `LayerSpecVersion` |
-| PSD 图层工作台 | 图层归属和局部画面是否正确？         | PSD 与局部修改验收通过，进入绑定            |
-| 绑定与交付     | 动起来是否成立、是否像这个角色？     | 体验验收通过，交给桌宠系统                  |
+| 立绘准备       | 最终立绘能否稳定地变成可分层输入？   | `Live2DPreparationDocument` 验收通过        |
+| 分层           | 分层用立绘是否已变成合格的初始图层？ | 使用 `Live2DLayerDocument` 建立图层         |
+| PSD 图层工作台 | 图层归属和局部画面是否正确？         | 图层文档与局部修改验收通过                  |
+| 绑定与交付     | 动起来是否成立、是否像这个角色？     | `Live2DRigDocument` 验收并生成 `ModelBuild` |
 
 工作台规范见 [Live2D 四段工作台架构](docs/architecture/2026-11-26-live2d-four-stage-workbench.md)。
 
@@ -172,8 +172,11 @@ pnpm api:openapi       # 生成 / 校验 OpenAPI 文档
 
 ## 文档
 
+- [文档总览](docs/README.md)
 - [技术方案总览（架构基线）](docs/architecture/2026-11-06-idea-to-desktop-pet.md)
 - [Live2D 四段工作台架构](docs/architecture/2026-11-26-live2d-four-stage-workbench.md)
+- [Live2D 可编辑文档数据模型](docs/architecture/2026-11-27-live2d-document-model.md)
+- [全项目统一 Agent Harness 设计](docs/architecture/2026-11-28-agent-harness.md)
 - [UI 系统与通用组件库](docs/architecture/2026-11-12-ui-system.md)
 - [数据模型](docs/architecture/2026-11-08-data-model.md) · [阶段工作流](docs/architecture/2026-11-08-stage-workflows.md) · [工具契约](docs/architecture/2026-11-08-tool-contracts.md)
 - [ADR 决策记录](docs/decisions/)

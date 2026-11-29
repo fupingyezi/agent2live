@@ -605,6 +605,41 @@ describe('createAgentStore', () => {
     expect((await store.getApproval('aapr_01A'))?.status).toBe('approved')
   })
 
+  it('persists and claims bounded run inputs in submission order', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    for (let index = 0; index < 16; index += 1) {
+      await store.enqueueRunInput({
+        id: `ainp_${index}`,
+        runId: runRecord.id,
+        kind: index % 2 === 0 ? 'steer' : 'inject',
+        text: `input-${index}`,
+        createdAt: 1000 + index
+      })
+    }
+    await expect(
+      store.enqueueRunInput({
+        id: 'ainp_overflow',
+        runId: runRecord.id,
+        kind: 'steer',
+        text: 'overflow',
+        createdAt: 2000
+      })
+    ).rejects.toMatchObject({ code: 'AGENT_INBOX_FULL' })
+
+    const claimed = await store.claimRunInputs(runRecord.id)
+    expect(claimed.map((entry) => entry.text)).toEqual(
+      Array.from({ length: 16 }, (_, index) => `input-${index}`)
+    )
+    await expect(store.claimRunInputs(runRecord.id)).resolves.toEqual(claimed)
+    await store.consumeRunInputs(
+      runRecord.id,
+      claimed.map((entry) => entry.id)
+    )
+    await expect(store.claimRunInputs(runRecord.id)).resolves.toEqual([])
+    await expect(store.countQueuedRunInputs(runRecord.id)).resolves.toBe(0)
+  })
+
   it('expires a pending approval without touching a decided one', async () => {
     const store = setup()
     await store.createRun(runRecord)

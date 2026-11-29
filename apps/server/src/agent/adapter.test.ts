@@ -14,7 +14,12 @@ import type { ProviderConnectionService } from '../services/provider-connections
 import type { ProviderInvocationService } from '../services/provider-invocations'
 import type { ProviderRegistry } from '../services/provider-registry'
 import type { McpToolDescriptor } from '../mcp/client'
-import type { ToolDefinitionRecord, ToolSourceService, ToolSourceSyncResult } from '../mcp/tool-source'
+import {
+  mcpContractHash,
+  type ToolDefinitionRecord,
+  type ToolSourceService,
+  type ToolSourceSyncResult
+} from '../mcp/tool-source'
 import { createAgentRuntime, createServerMediaResolver } from './adapter'
 import { createServerProviderGateway } from './gateway-provider'
 
@@ -456,7 +461,11 @@ function fakeToolSource(options: {
 }
 
 function approvedRecord(inputSchema: Record<string, unknown>): ToolDefinitionRecord {
-  const schemaHash = hashCanonical(inputSchema)
+  const schemaHash = mcpContractHash({
+    name: 'export_psd',
+    description: 'export tool',
+    inputSchema
+  })
   return {
     id: 'tdef_1',
     sourceId: 'figma',

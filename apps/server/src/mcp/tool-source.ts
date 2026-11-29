@@ -50,6 +50,19 @@ export function mcpModelName(sourceId: string, toolName: string): string {
   return `mcp.${sourceId}.${toolName}@${MCP_SCHEMA_MAJOR}`
 }
 
+/** 审批指纹覆盖模型实际看到的完整工具契约，描述变化同样视为权限变化。 */
+export function mcpContractHash(input: {
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+}): string {
+  return hashCanonical({
+    name: input.name,
+    description: input.description,
+    inputSchema: input.inputSchema
+  })
+}
+
 /** 判断持久化 env 值是否为允许入库的 secret 引用。 */
 export function isSecretEnvRef(value: string): boolean {
   return ENV_SECRET_REF.test(value)
@@ -352,7 +365,11 @@ function collectTools(sourceId: string, tools: McpToolDescriptor[]): CollectResu
     }
     let schemaHash: string
     try {
-      schemaHash = hashCanonical(tool.inputSchema)
+      schemaHash = mcpContractHash({
+        name: toolName,
+        description: tool.description,
+        inputSchema: tool.inputSchema
+      })
     } catch {
       reject(label)
       continue

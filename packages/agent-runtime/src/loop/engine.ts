@@ -37,7 +37,10 @@ import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/re
 export const MAX_PARALLEL_SAFE_TOOLS = 4
 
 export interface StepInbox {
-  claim(): { steers: string[]; injected: string[] }
+  claim():
+    | { steers: string[]; injected: string[]; inputIds?: string[] }
+    | Promise<{ steers: string[]; injected: string[]; inputIds?: string[] }>
+  consume?(inputIds: readonly string[]): void | Promise<void>
 }
 
 /** 预算计数由循环显式推进；check 只读取当前计数，重复判定不会改变结果。 */
@@ -957,7 +960,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     await compactHistoryAtStep(input, history, toolResultSeqs, historyBaseLength)
     await input.emitter.emit(checkpointBody(input, input.budget.snapshot().steps))
 
-    const stepInput = input.inbox.claim()
+    const stepInput = await input.inbox.claim()
     await input.emitter.emit({ kind: 'status', phase: 'thinking' })
     let assembled: {
       messages: AgentMessage[]
@@ -1012,8 +1015,12 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         }))
       },
       source: messageSource(stepInput),
-      contextHash: assembled.contextHash
+      contextHash: assembled.contextHash,
+      ...(stepInput.inputIds && stepInput.inputIds.length > 0 ? { inputIds: [...stepInput.inputIds] } : {})
     })
+    if (stepInput.inputIds && stepInput.inputIds.length > 0) {
+      await input.inbox.consume?.(stepInput.inputIds)
+    }
 
     let response
     try {

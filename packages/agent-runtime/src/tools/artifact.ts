@@ -45,8 +45,8 @@ function isTextMediaType(mediaType: string): boolean {
 }
 
 /**
- * 读取内容寻址 artifact 的文本内容。工具本身不限制 artifact 属于哪个 run：
- * 存储 id 是不可猜测的内容 hash，调用方拿到引用即代表已被授权的上下文投影。
+ * 读取内容寻址 artifact 的文本内容。内容 hash 不是访问凭证；
+ * 存储层按当前 ToolContext.runId 校验读取授权，未授权对象与不存在对象同样返回空。
  */
 export function createArtifactReadTool(artifacts: ArtifactStore): ToolHandle {
   return defineTool(
@@ -71,8 +71,8 @@ export function createArtifactReadTool(artifacts: ArtifactStore): ToolHandle {
       maxOutputBytes: MAX_ARTIFACT_BYTES,
       concurrency: 'safe'
     },
-    async (input: ArtifactReadInput, _context: ToolContext): Promise<ArtifactReadOutput> => {
-      const artifact = await artifacts.get(input.artifactId)
+    async (input: ArtifactReadInput, context: ToolContext): Promise<ArtifactReadOutput> => {
+      const artifact = await artifacts.get(input.artifactId, context.runId)
       if (artifact === null) {
         throw new AgentRuntimeError('TOOL_NOT_FOUND', { artifactId: input.artifactId })
       }

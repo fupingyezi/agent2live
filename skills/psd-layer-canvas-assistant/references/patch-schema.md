@@ -1,11 +1,13 @@
 # 图层修改 Manifest
 
-初始 schema 为 `layer-patch/1`。sandbox 只通过该 manifest 提出写入请求。
+当前 schema 为 `layer-patch/2`。sandbox 只通过该 manifest 提出写入请求。
 
 ```json
 {
-  "schema": "layer-patch/1",
-  "baseVersionId": "layer-spec-id",
+  "schema": "layer-patch/2",
+  "live2dDocumentId": "l2ddoc_...",
+  "baseRowVersion": 12,
+  "baseContentHash": "sha256:...",
   "intent": "修掉选区内的暗色边缘",
   "scope": {
     "targetLayerId": "layer-hand-skin",

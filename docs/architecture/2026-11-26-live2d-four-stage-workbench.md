@@ -6,6 +6,10 @@
 > `docs/architecture/2026-11-08-stage-workflows.md` 中旧的“语义补层、差分与 PSD 合成”阶段定义。
 > 参考实现：`../live2d-keysheet-demo` 的真实立绘准备、PSD、PSD2Live、Cubism 运行证据。
 
+> AI 运行时：立绘工作台、Live2D 立绘准备、图层和绑定助手全部使用唯一共享包
+> `@agent2live/agent-runtime`。阶段只注册 AgentDefinition、工具白名单、Skill 和输出 schema；
+> Harness 通过固定 DAG 编排分析、脚本、验证子 Agent，所有动态脚本必须在操作系统沙箱中运行。
+
 ## 1. 要解决的问题
 
 原有产线是：
@@ -55,7 +59,7 @@ PSD2Live 的工具模式、MCP 会话和服务启停。
   生成分层用立绘，图层 AI 修改像素，绑定 AI 修改绑定；后两者使用不同的工具边界。
 - PSD 图层和绑定的 AI 修改必须经过“分析 -> 一次性脚本或受控工具 -> 隔离运行 -> 校验 ->
   候选预览 -> 用户接受”。
-- 一次性脚本和中间运行文件不进入代码仓库、LayerSpecVersion、RigPlanVersion 或桌宠交付包。
+- 一次性脚本和中间运行文件不进入代码仓库、Live2D 编辑文档或桌宠交付包。
 - 修改失败不污染当前工程；用户可以从任意候选版本继续或回退。
 - 第 4 页隐藏 PSD2Live 的运行细节，用户只看到更新进度、实时效果和可撤销结果。
 - 每页都有本阶段的验收结果和放行条件；不设置独立的全局 QC 页面，也不把正常阶段检查表现成
@@ -98,20 +102,22 @@ PSD2Live 的工具模式、MCP 会话和服务启停。
 ```text
 /characters/:characterId/live2d
   ?project=<artProjectId>
+  &version=<live2dProjectVersionId>
   &stage=prepare | layers | psd | rig
 ```
 
-使用 `stage` 查询参数而不是四套互不相连的路由，原因是它们共享同一个 Live2DProject、当前活动
-版本、后台任务和 AI 会话。每个 stage 都可深链、刷新恢复和从角色驾驶舱直接打开。
+使用查询参数而不是四套互不相连的路由，原因是它们共享同一个 Live2DProjectVersion、后台任务
+和 AI 会话。`version` 为空时打开项目当前活动版本；选择历史 `version` 时可以查看那一版完整
+的准备、图层、绑定和模型产物。每个 stage 都可深链、刷新恢复和从角色驾驶舱直接打开。
 
 顶部只保留四项进度：
 
-| 页面                  | 用户问题                               | 本页验收与出口                                     |
-| --------------------- | -------------------------------------- | -------------------------------------------------- |
-| Live2D 立绘准备       | 最终立绘能否稳定地变成可分层输入？     | 身份、背景和主体完整，生成 `Live2DReadyArtVersion` |
-| Live2D 分层           | 分层用立绘是否已经变成合格的初始图层？ | 图层完整、合成通过，生成 `LayerSpecVersion`        |
-| Live2D PSD 图层工作台 | 图层归属和局部画面是否正确？           | PSD 与局部修改验收通过，进入绑定                   |
-| Live2D 绑定与交付     | 它动起来是否成立、是否像这个角色？     | 体验和运行时验收通过，交给桌宠系统                 |
+| 页面                  | 用户问题                               | 本页验收与出口                                         |
+| --------------------- | -------------------------------------- | ------------------------------------------------------ |
+| Live2D 立绘准备       | 最终立绘能否稳定地变成可分层输入？     | 身份、背景和主体完整，`Live2DPreparationDocument` 验收 |
+| Live2D 分层           | 分层用立绘是否已经变成合格的初始图层？ | 图层完整、合成通过，`Live2DLayerDocument` 建立         |
+| Live2D PSD 图层工作台 | 图层归属和局部画面是否正确？           | PSD 与局部修改验收通过，进入绑定                       |
+| Live2D 绑定与交付     | 它动起来是否成立、是否像这个角色？     | 体验和运行时验收通过，交给桌宠系统                     |
 
 页面之间的导航不应自动替用户提交版本。离开脏编辑时保存草稿并提示“有未提交修改”，但不能
 把 AI 候选或未接受的选区状态写成正式版本。
@@ -134,24 +140,19 @@ flowchart LR
 
 ### 4.1 状态机映射
 
-不要求首版立即删除数据库旧状态。UI 将内部状态映射到四段，新增状态只补必要部分：
+`Live2DProjectVersion.stage` 只表示用户当前工作位置和页面出口：
 
-| 内部状态                                                           | 用户页面              | 说明                                |
-| ------------------------------------------------------------------ | --------------------- | ----------------------------------- |
-| `created`, `image_ready`                                           | Live2D 立绘准备       | 已有最终 ArtVersion，等待适用性检查 |
-| 新增 `live2d_preparation_prompting`, `live2d_ready_art_generating` | Live2D 立绘准备       | 提示词优化或分层用立绘生成中        |
-| 新增 `live2d_preparation_review`, `live2d_ready_art_ready`         | Live2D 立绘准备       | 候选审查或已接受分层用立绘          |
-| `decomposing`                                                      | Live2D 分层           | 自动分解/候选生成中                 |
-| `layer_review`                                                     | Live2D 分层           | 用户选择初始图层候选                |
-| `psd_composed`                                                     | Live2D PSD 图层工作台 | 已有可编辑 PSD，进入正式修层        |
-| 新增 `psd_editing`                                                 | Live2D PSD 图层工作台 | 有未提交的图层编辑或 AI 候选        |
-| `rig_planning`, `rigging`                                          | Live2D 绑定与交付     | 绑定点检、构建和后台更新            |
-| `rig_review`, `motion_review`                                      | Live2D 绑定与交付     | 实时预体验与 AI 修绑                |
-| 新增 `handoff_ready`                                               | Live2D 绑定与交付     | 本页验收通过，可交给桌宠系统        |
-| 新增 `handed_off`                                                  | Live2D 绑定与交付     | 桌宠已接手当前模型                  |
+| 阶段            | 用户页面              | 说明                         |
+| --------------- | --------------------- | ---------------------------- |
+| `preparation`   | Live2D 立绘准备       | 来源检查与准备文档           |
+| `layers`        | Live2D 分层           | See-through 或 PSD 导入      |
+| `psd`           | Live2D PSD 图层工作台 | 像素、选区和图层编辑         |
+| `rig`           | Live2D 绑定与交付     | 绑定编辑、构建和本页验收     |
+| `handoff_ready` | Live2D 绑定与交付     | 本页验收通过                 |
+| `handed_off`    | Live2D 绑定与交付     | Phase 3 中桌宠真正接手后使用 |
 
-若数据库迁移成本需要更小，可暂时由已有状态推导 `psd_editing`、`handoff_ready` 和
-`handed_off`；旧 `qc` / `published` 只能作为迁移别名，不能出现在界面、文案或新 API 契约里。
+模型调用进度、等待审批、构建中、失败和取消属于 AgentRun / ModelBuild / Job 状态，不写回页面阶段。
+允许为修正问题返回较早页面；`handed_off` 为终点。
 
 ## 5. 页面一：Live2D 立绘准备
 
@@ -171,7 +172,8 @@ Live2D 分层的立绘输入”。该阶段解决的是输入质量，不解决�
 
 页面顶部固定展示“来源立绘”卡片：缩略图、版本号、确认时间、来源 PromptVersion 和画布尺寸。
 若用户尚未在立绘工作台确认任何 ArtVersion，本页显示“先回立绘工作台确认立绘”，不提供生成。
-进入立绘准备后再切换当前立绘，已有的准备候选和验收结果标记 stale。
+进入立绘准备后再选择其他立绘，系统询问是否打开已有或创建新的
+`Live2DProjectVersion`；取消时保持当前版本不变，旧版本始终可查看。
 
 输出：
 
@@ -180,8 +182,8 @@ Live2D 分层的立绘输入”。该阶段解决的是输入质量，不解决�
 - `characterReferenceBoard` 角色设定板：可选的多视图、表情、局部细节和遮挡说明，用于指导修层
   与绑定，不进入 See-through。
 - `live2d-ready-art.json`：画布、身体范围、关键部位、表情需求、背景策略、身份锚点和制作约束。
-- `Live2DReadyArtVersion`：用户接受的不可变设计版本，绑定来源 ArtVersion 和
-  `Live2DPreparationPromptVersion`。
+- `Live2DPreparationDocument` 的当前接受状态：绑定来源 ArtVersion、准备规格、分层用立绘和角色
+  设定板；修改和 AI 候选通过 undo/redo 管理。
 
 ### 5.2 原图适用性检查
 
@@ -228,7 +230,7 @@ ArtPromptVersion。
 | 背景   | 单色无场景背景或透明前景制作目标                         |
 | 负向   | 侧身、抱臂、手脚裁切、白底白衣、文字标签、拼版、复杂背景 |
 
-用户可以在生成前编辑和锁定 block。每次修改形成新的 `Live2DPreparationPromptVersion`，并展示
+用户可以在生成前编辑和锁定 block。每次修改更新 `Live2DPreparationDocument` 并进入 undo/redo，同时展示
 “为什么加了这条、它保护了哪个制作问题”。
 
 ### 5.4 生成与审查
@@ -255,7 +257,7 @@ ArtPromptVersion。
 - `生成准备提示词`：从已确认立绘的原提示词、角色设定和适用性报告生成结构化制作规格。
 - `生成分层用立绘`：生成候选，默认分离背景并校验前景边界。
 - `生成角色设定板`：生成表情、局部和遮挡说明，不影响分层用立绘。
-- `采用这版分层用立绘`：创建 `Live2DReadyArtVersion`，解锁分层。
+- `采用这版分层用立绘`：写入 `Live2DPreparationDocument` 的当前分层用立绘，解锁分层。
 - `上传已有分层用立绘`：走同一阶段验收，不复用自动生成的结论。
 - `原图满足要求，直接使用`：仅在适用性检查通过且已完成背景清理/规范化时可用。
 
@@ -271,7 +273,7 @@ ArtPromptVersion。
 
 ## 6. 页面二：Live2D 分层
 
-这一页只消费已接受的 `Live2DReadyArtVersion.layerReadyArt`。它不再处理普通背景、身份提示词或
+这一页只消费 `Live2DPreparationDocument` 当前接受的分层用立绘。它不再处理普通背景、身份提示词或
 表情差分，这些属于立绘准备阶段。
 
 ### 6.1 主体内容
@@ -284,7 +286,7 @@ ArtPromptVersion。
 
 ### 6.2 主操作
 
-- `采用这套图层`：创建初始 `LayerSpecVersion`，进入 PSD 工作台。
+- `采用这套图层`：写入当前 `Live2DLayerDocument`，进入 PSD 工作台。
 - `导入自己的 PSD`：验证尺寸、普通图层、alpha、混合模式和遮罩兼容性后进入 PSD 工作台。
 - `重新分层`：生成新候选，不覆盖已有版本。
 - `返回 Live2D 立绘准备`：当根因是背景、姿势、身体范围或相近色时，回去修改分层用立绘。
@@ -394,10 +396,15 @@ AI 返回一张修改卡片：
 - 是否需要生成外部新素材。
 - `预览`、`作为候选接受`、`继续微调`、`拒绝`。
 
-“接受”只创建新的 LayerSpecVersion 候选或成为当前活动版本；旧版本永远保留。AI 不能自己
+“接受”只把 AI 候选操作写入当前 `Live2DLayerDocument` 的 undo/redo 历史。AI 不能自己
 替用户接受。
 
 ## 9. 图层 AI 的完整 skill
+
+> 当前图层助手以 `@agent2live/agent-runtime` 的 `live2d.layers.optimize` 工作流运行。固定 DAG
+> 先并行分析图层、视觉差异和选区，再由 ScriptAuthor 生成一次性脚本，经 SandboxManager 执行，
+> 最后由确定性验证和视觉验证 Agent 复核。以下流程图是简化版本；实际 chunk、工具参数和 manifest
+> 均受 schema 约束。
 
 仓库内的 skill 是固定流程和约束，不是某个案例的脚本。实现放在
 `skills/psd-layer-canvas-assistant/`。
@@ -464,7 +471,7 @@ flowchart TD
 | 文件位置 | 应用临时目录中的随机任务目录；任务结束即清理                                  |
 
 脚本不是项目资产。可以记录 skill 版本、输入 hash、manifest 和断言结果用于追溯，但不把原始
-脚本放进 LayerSpecVersion、构建产物或仓库。
+脚本放进编辑文档、构建产物或仓库。
 
 ### 9.5 `LayerPatchManifest`
 
@@ -602,7 +609,7 @@ sequenceDiagram
 ```
 
 PSD2Live 优先运行在应用管理的本地隔离进程中。若平台已有沙箱机制，则运行在每次任务创建的
-临时工作目录，输入从 LayerSpecVersion 冻结快照恢复，输出仅能写任务目录。退出页面后进程可
+临时工作目录，输入从当前 `Live2DLayerDocument` 的冻结副本恢复，输出仅能写任务目录。退出页面后进程可
 保留短期可恢复 checkpoint，闲置后回收；用户无需手动启停。
 
 AI 只通过受控工具调用，不获得任意 shell 或任意 MCP 方法。工具至少包括：
@@ -627,8 +634,8 @@ AI 只通过受控工具调用，不获得任意 shell 或任意 MCP 方法。�
 ### 10.6 候选与回退
 
 - 每次 AI 修改从当前 checkpoint 创建隔离分支。
-- 预览可以多次快速试错，不生成正式 RigPlanVersion。
-- 用户接受后创建新 `RigPlanVersion`，保存新的 Binder checkpoint 和 edit log。
+- 预览可以多次快速试错，直接保存为 `Live2DEditRun` 候选。
+- 用户接受后写入当前 `Live2DRigDocument` 和 undo/redo 历史，保存新的 Binder checkpoint。
 - 用户拒绝则丢弃分支；失败不得留下半完成工程。
 - 修改当前 PSD 来源后，旧 RigPlan 标记 stale，不继续假装兼容。
 
@@ -637,12 +644,12 @@ AI 只通过受控工具调用，不获得任意 shell 或任意 MCP 方法。�
 验收不是单独页面或全流程末尾的“大考”，而是每页保存候选前的本页放行条件。未通过时停留在
 当前页、定位到具体问题并继续修改；不会跳到 QC 页面，也不会把局部失败渲染成整条流程返工。
 
-| 页面                  | 本页验收                                                      | 放行后                                       |
-| --------------------- | ------------------------------------------------------------- | -------------------------------------------- |
-| Live2D 立绘准备       | 来源立绘已确认、身份锚点、主体完整度、背景分离、两类产物隔离  | 创建 `Live2DReadyArtVersion`，解锁分层       |
-| Live2D 分层           | 主体识别、必需图层、合成误差、被遮挡区域风险                  | 创建初始 `LayerSpecVersion`，解锁 PSD 工作台 |
-| Live2D PSD 图层工作台 | 图层/像素合法性、局部候选断言、合成预演、PSD 可导入性         | 标记当前 LayerSpec 可进入绑定                |
-| Live2D 绑定与交付     | 模型加载、参数/动作能力、体验探针、文件族完整性、输入版本一致 | 标记 `handoff_ready`，允许交给桌宠           |
+| 页面                  | 本页验收                                                      | 放行后                                      |
+| --------------------- | ------------------------------------------------------------- | ------------------------------------------- |
+| Live2D 立绘准备       | 来源立绘已确认、身份锚点、主体完整度、背景分离、两类产物隔离  | `Live2DPreparationDocument` 通过，解锁分层  |
+| Live2D 分层           | 主体识别、必需图层、合成误差、被遮挡区域风险                  | 建立 `Live2DLayerDocument`，解锁 PSD 工作台 |
+| Live2D PSD 图层工作台 | 图层/像素合法性、局部候选断言、合成预演、PSD 可导入性         | 标记当前 LayerSpec 可进入绑定               |
+| Live2D 绑定与交付     | 模型加载、参数/动作能力、体验探针、文件族完整性、输入版本一致 | 标记 `handoff_ready`，允许交给桌宠          |
 
 ### 11.1 验收展示
 
@@ -670,13 +677,13 @@ AI 只通过受控工具调用，不获得任意 shell 或任意 MCP 方法。�
 | -------------- | ----------------------------------- | --------------------------------- |
 | 编辑单位       | 像素、mask、图层                    | 模型、参数、变形器、动作          |
 | 套索对象       | 像素区域                            | 部位/对象范围                     |
-| 主输出         | 新 PSD / LayerSpecVersion           | 新绑定状态 / RigPlanVersion       |
+| 主输出         | 当前 PSD / Live2DLayerDocument      | 当前绑定 / Live2DRigDocument      |
 | AI 手段        | 一次性图像脚本 + PSD patch manifest | 受控 MCP 提案 + 真实渲染探针      |
 | 沙箱产物       | mask PNG、候选图层、前后预览        | 工程分支、探针图、候选 checkpoint |
 | 主要问题       | 缺失、归属、局部违和、交叉覆盖      | 穿模、变形、口型、动作与实时体验  |
 | 不能越界做的事 | 共享拓扑拆分、绑定结构写入          | PSD 像素修复、直接改图层归属      |
 
-中间交接必须是冻结的 PSD asset 和来源 LayerSpecVersion。工作台与绑定器不能各自维护一份
+中间交接必须是冻结的 PSD asset、图层状态 hash 和绑定状态 hash。工作台与绑定器不能各自维护一份
 隐式可变 PSD。
 
 ## 13. 沙箱、任务和数据生命周期
@@ -711,104 +718,32 @@ SSE 或等价事件通道推送阶段，不只发送百分比。阶段至少区�
 ### 13.3 版本一致性
 
 - 每个任务记录输入版本 hash。
+- 每张来源 ArtVersion 对应独立的 Live2DProjectVersion；切换来源立绘时由用户确认创建或打开
+  Live2DProjectVersion，旧 Live2DProjectVersion 保持完整可读。
 - AI 预览开始后若用户切换当前版本，旧预览标记 stale，不允许盲目应用。
 - 接受候选使用 CAS；目标版本已变化则回到预览并说明冲突。
-- LayerSpec 改变后失效的下游绑定、本页验收和桌宠交付资格明确标记，而不是静默复用。
+- LayerSpec、ModelBuild 和模型产物归属于明确的 Live2DProjectVersion；RigPlan 强依赖 LayerSpec，
+  通过当前 LayerSpec 的绑定 head 跟随，不跨 LayerSpec 静默复用。
 
 ## 14. 数据与持久化
 
 优先复用现有领域表：
 
 - `live2d_projects`
-- `layer_spec_versions`
-- `rig_plan_versions`
-- `rig_copilot_sessions`
-- `rig_edit_proposals`
+- `live2d_project_versions`
+- `live2d_documents`
+- `live2d_edit_operations`
+- `live2d_edit_runs`
 - `model_builds`
 - `model_artifacts`
 
 现有 `qc_reports` 只作为迁移期表名使用；新实现把验收结果写入各自的版本或本阶段验证记录，
 不建设一个跨阶段共享的 QC 状态中心。
 
-建议新增四类表，分别承载立绘准备提示词、分层用立绘版本、图层画布会话和一次性运行记录：
-
-### 14.1 `live2d_preparation_prompt_versions`
-
-| 字段                           | 说明                                 |
-| ------------------------------ | ------------------------------------ |
-| `id`                           | 主键                                 |
-| `art_project_id`               | 来源美术项目                         |
-| `source_art_version_id`        | 固定来源立绘                         |
-| `source_prompt_version_id`     | 原始 PromptVersion，不被覆盖         |
-| `character_brief_version_id`   | 身份与设定来源，可为空               |
-| `spec_json`                    | 结构化立绘准备 PromptSpec            |
-| `production_requirements_json` | 身体范围、手脚、表情、画布和背景策略 |
-| `audit_json`                   | 原图适用性检查                       |
-| `content_hash`                 | spec 与生产要求的 canonical hash     |
-| `created_at`                   | 时间                                 |
-
-### 14.2 `live2d_ready_art_versions`
-
-| 字段                                   | 说明                                  |
-| -------------------------------------- | ------------------------------------- |
-| `id`                                   | 主键                                  |
-| `live2d_project_id`                    | 所属项目                              |
-| `parent_version_id`                    | 分层用立绘版本链                      |
-| `live2d_preparation_prompt_version_id` | 生成规格                              |
-| `source_art_version_id`                | 用户在立绘工作台最终确认的 ArtVersion |
-| `live2d_ready_art_asset_id`            | 直接送入分层器的单角色立绘            |
-| `character_reference_asset_id`         | 可选角色设定板                        |
-| `manifest_json`                        | 画布、身体范围、表情和语义结构        |
-| `validation_json`                      | 身份、背景、完整度与分层适用性        |
-| `content_hash`                         | 固定全部产物引用与验证结果            |
-| `created_at`                           | 时间                                  |
-
-分层用立绘候选可以是临时生成资产，只有用户接受后才创建 `Live2DReadyArtVersion`。
-`layerReadyArt` 和 `characterReferenceBoard` 必须分开存储；See-through 只能读取
-`layerReadyArt`。
-
-### 14.3 `layer_canvas_sessions`
-
-| 字段                         | 说明                       |
-| ---------------------------- | -------------------------- |
-| `id`                         | 主键                       |
-| `live2d_project_id`          | 所属项目                   |
-| `base_layer_spec_version_id` | 会话起点                   |
-| `selection_json`             | 画布选区、当前层和锁定约束 |
-| `status`                     | `active/closed`            |
-| `created_at`, `updated_at`   | 时间                       |
-
-### 14.4 `layer_edit_runs`
-
-| 字段                             | 说明                   |
-| -------------------------------- | ---------------------- |
-| `id`                             | 主键                   |
-| `session_id`                     | 所属会话               |
-| `base_layer_spec_version_id`     | 冻结输入               |
-| `skill_id`, `skill_hash`         | 使用的 skill 版本      |
-| `intent`                         | 用户目标               |
-| `input_hash`                     | 快照 hash              |
-| `manifest_asset_id`              | 结构化修改候选         |
-| `evidence_json`                  | OCR/视觉/差异/断言摘要 |
-| `status`                         | 任务状态               |
-| `accepted_layer_spec_version_id` | 接受后生成版本         |
-| `created_at`, `finished_at`      | 时间                   |
-
-不存原始脚本源码。为调试只保留脚本 hash、运行器版本、错误码和结构化日志；需要复现时重新
-生成脚本并对照 manifest 与 fixture。
-
-### 14.5 已有表的增量字段
-
-| 表                    | 增量                                                          | 用途                               |
-| --------------------- | ------------------------------------------------------------- | ---------------------------------- |
-| `live2d_projects`     | `active_live2d_ready_art_version_id`                          | 当前分层用立绘，未接受前为空       |
-| `layer_spec_versions` | `source_live2d_ready_art_version_id`、`stage_validation_json` | 固定分层输入和 PSD 阶段验收        |
-| `rig_plan_versions`   | `stage_validation_json`                                       | 记录绑定阶段的参数、体验与文件检查 |
-| `model_builds`        | `stage_validation_json`                                       | 固定本次构建的页内验收结果         |
-| `model_artifacts`     | `handed_off_at`、`handoff_target`                             | 桌宠交付时间与目标，默认不交付     |
-
-`stage_validation_json` 只属于某个具体版本，不向上汇总成一个永久“QC 通过”标志。来源版本变化
-时旧验收自然失效。桌宠交付读取 `handoff_ready` 和当前 artifact，不读取独立的 QC 页状态。
+当前字段和表关系以
+[Live2D 可编辑文档数据模型](2026-11-27-live2d-document-model.md) 是唯一字段定义。各页验收写在该
+页面所属文档或不可变 ModelBuild 中，不创建独立 QC 页面或 PreparationPrompt/ReadyArt/
+LayerSpec/RigPlan 版本表。
 
 ## 15. 组件和服务拆分
 
@@ -906,7 +841,7 @@ apps/server
 使用 `../live2d-keysheet-demo/runs/latest` 与
 `../live2d-keysheet-demo/runs/see-through-1280` 的真实产物建立回归夹具：
 
-- 用户最终确认的 ArtVersion、Live2DPreparationPromptVersion、分层用立绘和角色设定板的引用链完整。
+- 用户最终确认的 ArtVersion、准备规格、分层用立绘和角色设定板的引用链完整。
 - 来源立绘与分层用立绘尺寸/对齐不被意外改变；拼版设定图不会进入 See-through 输入。
 - 手部遮挡修复能在 PSD 工作台通过局部选区和候选修改表达。
 - 修改后的 PSD 可经 PSD2Live 真实导入、绑定、导出。
@@ -925,9 +860,9 @@ apps/server
 
 - 锁定并展示用户在立绘工作台最终确认的 ArtVersion。
 - 实现该立绘的适用性检查、背景/相近色/完整度报告。
-- 从 PromptVersion、CharacterBrief 和制作要求生成 `Live2DPreparationPromptVersion`。
+- 从 PromptVersion、CharacterBrief 和制作要求生成当前准备文档状态。
 - 生成分层用立绘候选和可选角色设定板，完成身份、主体完整性、背景分离和画布验收。
-- 支持上传分层用立绘、直接采用合格原图和创建 `Live2DReadyArtVersion`。
+- 支持上传分层用立绘、直接采用合格原图并更新 `Live2DPreparationDocument`。
 - 接入 See-through provider 选择、上传授权和配额错误映射。
 
 ### 阶段 C：Live2D PSD 图层画布最小闭环
@@ -935,7 +870,7 @@ apps/server
 - 加载 PSD、图层栈、合成预览。
 - 魔棒、自由套索、多边形套索和 mask 叠加。
 - 图层替换/上传、排序、显隐、撤销。
-- 保存候选 LayerSpecVersion。
+- 保存 `Live2DLayerDocument` 和对应 undo/redo 操作。
 
 ### 阶段 D：图层 AI skill 与沙箱
 
@@ -949,7 +884,7 @@ apps/server
 - 接入 Cubism 实时渲染。
 - 接入 Idle、眨眼、口型和动作预览。
 - 后台管理 PSD2Live worker 与 MCP 临时 token。
-- 实现 AI 提案、探针渲染和 RigPlanVersion。
+- 实现 AI 绑定候选、探针渲染和 `Live2DRigDocument` 编辑历史。
 
 ### 阶段 F：阶段验收、桌宠交付与回归
 
@@ -976,11 +911,11 @@ apps/server
 
 ### 18.2 Provider 顺序
 
-| 模式             | 默认           | 输入                                  | 用途                             |
-| ---------------- | -------------- | ------------------------------------- | -------------------------------- |
-| `private_worker` | 是             | `Live2DReadyArtVersion.layerReadyArt` | 生产首选，沿用 worker v1         |
-| `hf_space`       | 否，需用户开启 | 用户提供 Space URL + 可选 HF token    | 开发体验、少量任务、用户自带额度 |
-| `manual_psd`     | 兜底           | 用户上传 PSD                          | 无 GPU、无额度或远程不可用       |
+| 模式             | 默认           | 输入                                       | 用途                             |
+| ---------------- | -------------- | ------------------------------------------ | -------------------------------- |
+| `private_worker` | 是             | `Live2DPreparationDocument` 当前分层用立绘 | 生产首选，沿用 worker v1         |
+| `hf_space`       | 否，需用户开启 | 用户提供 Space URL + 可选 HF token         | 开发体验、少量任务、用户自带额度 |
+| `manual_psd`     | 兜底           | 用户上传 PSD                               | 无 GPU、无额度或远程不可用       |
 
 公共匿名 `hf_space` 必须在 UI 中标记为实验路径。调用前明确提示图片会上传到 Hugging Face，
 并使用用户账号或共享匿名额度。应用不得内置共享 HF token，也不得默认替用户上传原图。

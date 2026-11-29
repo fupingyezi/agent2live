@@ -63,6 +63,28 @@ describe('artifact.read', () => {
     expect(output).toEqual({ mediaType: 'text/plain', text: '你好, artifact' })
   })
 
+  it('only reads artifacts granted to the current run', async () => {
+    const bytes = new TextEncoder().encode('private evidence')
+    const artifacts: ArtifactStore = {
+      async put() {
+        throw new Error('put is not used by read tests')
+      },
+      async get(artifactId, runId) {
+        return artifactId === ARTIFACT_ID && runId === 'arun_owner'
+          ? { mediaType: 'text/plain', bytes }
+          : null
+      }
+    }
+    const internals = internalsOf(artifacts)
+
+    await expect(
+      internals.execute({ artifactId: ARTIFACT_ID }, { ...context, runId: 'arun_owner' })
+    ).resolves.toEqual({ mediaType: 'text/plain', text: 'private evidence' })
+    await expect(
+      internals.execute({ artifactId: ARTIFACT_ID }, { ...context, runId: 'arun_other' })
+    ).rejects.toMatchObject({ code: 'TOOL_NOT_FOUND' })
+  })
+
   it('accepts structured JSON media types', async () => {
     const bytes = new TextEncoder().encode('{"ok":true}')
     const internals = internalsOf(storeOf(new Map([[ARTIFACT_ID, { mediaType: 'application/json', bytes }]])))

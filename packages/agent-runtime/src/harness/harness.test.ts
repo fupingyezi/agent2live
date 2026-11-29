@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { hashCanonical, isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
+import { hashCanonical, isTerminalRunStatus, sha256Hex, type AgentRunStatus } from '@agent2live/contracts'
 import { withApprovalLifecycle } from './approval-gate'
 import { createAgentHarness, createStoreApprovalGate, type AgentHarness, type HarnessDeps } from './harness'
 import {
@@ -328,6 +328,55 @@ describe('createAgentHarness', () => {
     await harness.awaitTerminal(first.id)
     const second = await harness.createRun(modelInput)
     expect(second.id).toBe(first.id)
+  })
+
+  it('waits for tool source readiness before building an MCP workflow registry', async () => {
+    let release!: () => void
+    const ready = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const mcpTool = defineTool(
+      {
+        id: 'mcp.test.echo@1',
+        version: '1.0.0',
+        description: 'mcp echo',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ ok: z.boolean() }).strict(),
+        sideEffect: 'external',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'exclusive'
+      },
+      async () => ({ ok: true })
+    )
+    const mcpDefinition: AgentDefinition = {
+      ...workflowDefinition,
+      id: 'test.mcp.workflow',
+      allowedTools: [mcpTool.id],
+      toolWorkflow: [{ toolId: mcpTool.id, input: {} }],
+      limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 1 }
+    }
+    const harness = createAgentHarness(
+      deps({
+        definitions: [mcpDefinition],
+        toolGateway: { list: () => [mcpTool], ready: () => ready }
+      })
+    )
+
+    const run = await harness.createRun({
+      definitionId: mcpDefinition.id,
+      definitionVersion: mcpDefinition.version,
+      scope: { kind: 'test', id: 'mcp' },
+      context: {},
+      provider: null,
+      idempotencyKey: 'mcp-ready'
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect((await harness.getRun(run.id))?.status).not.toBe('completed')
+
+    release()
+    await expect(harness.awaitTerminal(run.id)).resolves.toMatchObject({ status: 'completed' })
   })
 
   it('rejects a reused idempotency key with a different request', async () => {
@@ -2705,6 +2754,20 @@ const degradedCoordinatorDefinition: AgentDefinition = {
   childFailurePolicy: 'continue_degraded'
 }
 
+const artifactCoordinatorDefinition: AgentDefinition = {
+  ...coordinatorDefinition,
+  id: 'test.artifact.coordinator',
+  allowedTools: ['orchestration.dispatch', 'artifact.read']
+}
+
+const largeChildDefinition: AgentDefinition = {
+  ...definition,
+  id: 'test.large-child',
+  outputSchema: z.object({ blob: z.string() }),
+  proposalSchema: 'test-large-proposal/1',
+  limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0 }
+}
+
 const budgetCoordinatorDefinition: AgentDefinition = {
   ...coordinatorDefinition,
   limits: {
@@ -2777,6 +2840,7 @@ function orchestrationHarness(options: {
   providerGateways: AgentProviderGateway
   skillStore?: SkillStore
   externalAgents?: ExternalAgentRegistry
+  artifacts?: ArtifactStore
 }) {
   const { store, runs, events, approvals, proofs, invocations, childResults } = memoryStore()
   const statuses = new Map<string, AgentRunStatus[]>()
@@ -2798,7 +2862,8 @@ function orchestrationHarness(options: {
       runStore: store,
       eventSink: sink,
       ...(options.skillStore ? { skillStore: options.skillStore } : {}),
-      ...(options.externalAgents ? { externalAgents: options.externalAgents } : {})
+      ...(options.externalAgents ? { externalAgents: options.externalAgents } : {}),
+      ...(options.artifacts ? { artifacts: options.artifacts } : {})
     })
   )
   return { harness, store, runs, events, approvals, proofs, invocations, childResults, statuses }
@@ -2875,6 +2940,49 @@ function dispatchGateway(options: DispatchGatewayOptions = {}): AgentProviderGat
           text: '',
           toolCalls: [
             { id: 'call_dispatch_1', name: 'orchestration.dispatch', argumentsJson: dispatchArguments() }
+          ],
+          usage: null,
+          providerRequestId: null
+        }
+      }
+      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+    }
+  }
+}
+
+function artifactDispatchGateway(input: { childText: string; artifactId: string }): AgentProviderGateway {
+  let parentStep = 0
+  return {
+    async chat(chatInput) {
+      if (chatInput.definitionId === largeChildDefinition.id) {
+        return { text: input.childText, toolCalls: [], usage: null, providerRequestId: null }
+      }
+      parentStep += 1
+      if (parentStep === 1) {
+        return {
+          text: '',
+          toolCalls: [
+            {
+              id: 'call_large_child',
+              name: 'orchestration.dispatch',
+              argumentsJson: dispatchArguments({
+                definitionId: largeChildDefinition.id
+              })
+            }
+          ],
+          usage: null,
+          providerRequestId: null
+        }
+      }
+      if (parentStep === 2) {
+        return {
+          text: '',
+          toolCalls: [
+            {
+              id: 'call_read_child_result',
+              name: 'artifact.read',
+              argumentsJson: JSON.stringify({ artifactId: input.artifactId })
+            }
           ],
           usage: null,
           providerRequestId: null
@@ -3344,6 +3452,63 @@ describe('child run orchestration', () => {
     expect(childResults[0]!.id.startsWith('agentChildResult_')).toBe(true)
     expect(toolResults(events, run.id)).toMatchObject([
       { ok: true, output: { childRunId: child.id, status: 'completed', novelty: 'new' } }
+    ])
+  })
+
+  it('lets the parent read an oversized child result through artifact.read', async () => {
+    const output = { blob: 'x'.repeat(33_000) }
+    const childText = JSON.stringify(output)
+    const artifactId = sha256Hex(Buffer.from(childText, 'utf8'))
+    const stored = new Map<string, { mediaType: string; bytes: Uint8Array; grants: Set<string> }>()
+    const artifacts: ArtifactStore = {
+      async put(record) {
+        const id = sha256Hex(record.bytes)
+        const existing = stored.get(id)
+        stored.set(id, {
+          mediaType: existing?.mediaType ?? record.mediaType,
+          bytes: existing?.bytes ?? record.bytes,
+          grants: new Set([...(existing?.grants ?? []), record.runId, ...(record.grantRunIds ?? [])])
+        })
+        return { artifactId: id, hash: id }
+      },
+      async get(id, runId) {
+        const entry = stored.get(id)
+        if (!entry?.grants.has(runId)) return null
+        return { mediaType: entry.mediaType, bytes: entry.bytes }
+      }
+    }
+    const { harness, events } = orchestrationHarness({
+      definitions: [largeChildDefinition, artifactCoordinatorDefinition],
+      providerGateways: artifactDispatchGateway({ childText, artifactId }),
+      artifacts
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: artifactCoordinatorDefinition.id,
+      idempotencyKey: 'k-artifact-child-result'
+    })
+
+    const settled = await harness.awaitTerminal(run.id)
+
+    expect(settled.status).toBe('completed')
+    expect(toolResults(events, run.id)).toMatchObject([
+      {
+        ok: true,
+        output: {
+          status: 'completed',
+          output: {
+            truncated: true,
+            artifactId
+          }
+        }
+      },
+      {
+        ok: true,
+        output: {
+          mediaType: 'application/json',
+          text: childText
+        }
+      }
     ])
   })
 
@@ -4777,6 +4942,68 @@ describe('controlled resume of interrupted tool calls', () => {
     expect(durable.some((event) => event.kind === 'tool.call.completed')).toBe(false)
     expect(durable.some((event) => event.kind === 'tool.result')).toBe(false)
     expect((await harness.getRun(run.id))?.errorCode).toBe('AGENT_REPLAY_INVALID')
+    await harness.close()
+  })
+
+  it('moves the run to unknown_outcome when a recovered dispatch times out', async () => {
+    const dispatchTool = defineTool(
+      {
+        id: 'orchestration.dispatch',
+        version: '1.0.0',
+        description: 'times out during controlled replay',
+        inputSchema: z.unknown(),
+        outputSchema: z.unknown(),
+        sideEffect: 'external',
+        approval: 'never',
+        timeoutMs: 5,
+        maxOutputBytes: 65_536,
+        concurrency: 'safe'
+      },
+      async () => new Promise<never>(() => undefined)
+    )
+    const gateway: AgentProviderGateway = {
+      async chat() {
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, runs, store, events } = harnessWith({
+      definitions: [coordinatorDefinition, definition],
+      providerGateways: gateway,
+      toolGateway: { list: () => [dispatchTool] }
+    })
+    const parent = runRecord({
+      id: 'arun_resume_dispatch_timeout',
+      status: 'waiting_child',
+      definitionId: coordinatorDefinition.id,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(parent.id, parent)
+    const call: ProviderToolCall = {
+      id: 'call_dispatch_timeout',
+      name: 'orchestration.dispatch',
+      argumentsJson: dispatchArguments()
+    }
+    await appendChainedEvents(store, parent.id, interruptedEvents(call))
+    await seedStartedInvocation(store, parent.id, call, JSON.parse(call.argumentsJson))
+
+    await harness.resume(parent.id)
+    const settled = await harness.awaitTerminal(parent.id)
+
+    expect(settled).toMatchObject({
+      status: 'unknown_outcome',
+      errorCode: 'TOOL_TIMEOUT'
+    })
+    const durable = events.get(parent.id) ?? []
+    expect(durable.some((event) => event.kind === 'tool.result')).toBe(false)
+    expect(
+      durable.some(
+        (event) => event.kind === 'error' && (event.payload as { code?: unknown }).code === 'TOOL_TIMEOUT'
+      )
+    ).toBe(true)
+    expect((await store.listToolCalls(parent.id))[0]).toMatchObject({
+      status: 'failed',
+      errorCode: 'TOOL_TIMEOUT'
+    })
     await harness.close()
   })
 

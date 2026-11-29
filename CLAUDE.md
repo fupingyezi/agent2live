@@ -8,6 +8,8 @@ agent2live 是本地优先的"角色创作与运行套件"：提示词 → 立�
 
 产品与技术文档全部使用中文（`docs/architecture/`、`docs/decisions/`），用户可见文案为 zh-CN。提交信息使用 Conventional Commits 带 scope（如 `feat(workbench): ...`、`fix(prompt): ...`）。
 
+文档统一入口是 `docs/README.md`；当前事实、ADR、实施计划和证据的职责以该索引为准。
+
 ## 常用命令
 
 ```bash
@@ -86,9 +88,16 @@ zod schema + DTO 唯一事实源。包 `exports` **直接指向 TS 源码**（`.
 
 `packages/design-system` 是无业务语义的组件库：不依赖 contracts、Electron、TanStack Query、Zustand；不含领域类型（ArtVersion 等）。业务组合组件放 `apps/desktop`。只允许从包名根导入（`@agent2live/design-system`），禁止深路径导入。
 
+### agent-runtime
+
+全项目唯一 AI Harness 位于 `packages/agent-runtime`（`@agent2live/agent-runtime`），负责 Agent Loop、多 Agent DAG、结构化 Chunk、Tool Gateway、Skill Runtime、审计和动态脚本沙箱。立绘工作台、Live2D 四页、桌宠和后续 Agent 只能注册 `AgentDefinition` / `AgentWorkflow`、工具与输出 schema，不得在业务服务中自行调用 `ProviderRegistry.chat` / `ProviderRegistry.image` 或维护第二套工具循环。Provider 健康探针和底层 Adapter 适配代码不在此限制内。
+
 ### live2d-runtime
 
 Cubism 运行时唯一封装（pixi-live2d-display-lipsyncpatch + PixiJS 7），Cubism 4.2 为导出基线（ADR 0001）。`live2dcubismcore.min.js` 用户本地提供，永不提交或再分发。
+
+Live2D 当前数据模型见 `docs/architecture/2026-11-27-live2d-document-model.md`。三个可编辑文档、
+操作历史和模型构建快照优先于旧数据模型 §7 的版本表设计。
 
 ## 强制代码风格（pnpm check:code-style，AST 级自研检查）
 
@@ -107,9 +116,11 @@ Cubism 运行时唯一封装（pixi-live2d-display-lipsyncpatch + PixiJS 7），
 - `*.moc3` / `*.cmo3` / `*.psd` / `*.psb` / `*.safetensors` / `*.ckpt` / `*.onnx`、`weights/` 目录
 - `apps/desktop/src/renderer/public/golden|live2d/`
 
-## 领域不变量（ADR 0005 / 0006）
+## 领域不变量（ADR 0005 / 0006 / 0007）
 
 - **版本不可变**：PromptVersion / ArtVersion 提交后不可修改；修正是创建新版本。PromptDraft 是单行可变草稿（revision 递增），历史由版本承载；提交后无 active draft，继续编辑需显式新建。
+- **Live2D 项目版本**：Live2DProject 是稳定生产项目；每张来源 ArtVersion 通过用户确认创建或打开独立的 Live2DProjectVersion。每个 Live2DProjectVersion 只保留立绘准备、图层和绑定三个可编辑文档，AI 与手工修改共用 undo/redo。只有 ModelBuild 冻结完整输入快照，旧模型保持可运行。
+- **统一 AI 运行时**：所有业务 AI 通过 `@agent2live/agent-runtime` 运行；阶段模块只提供上下文、工具白名单、Skill 版本和输出 schema，不能直接调用 AI Provider。
 - **AI 输出永不直写草稿**：reverse/suggestion 结果先进专用结果表，用户显式应用/接受，且校验 base-hash、锁定块与版本所有权。用户锁定的颗粒块 AI 只能建议不能覆盖。
 - **Jobs 是唯一副作用入口**（见上）。
 - 单用户：无 user_id/tenant_id 字式占位；bearer token 只是本机回环保护，不是身份。
@@ -126,3 +137,11 @@ Cubism 运行时唯一封装（pixi-live2d-display-lipsyncpatch + PixiJS 7），
 - 在仓库内直接开分支开发，不要自动创建 worktree。
 - 用户手动删除或修改过的内容，不要擅自加回或还原。
 - 架构文档是权威：改行为前先对照 `docs/architecture/` 相应文档；重大设计变化应更新文档并按需写 ADR（`docs/decisions/`）。
+
+## SDD 执行硬规则
+
+以下三条是硬约束，与 SDD 模板或子 Agent 默认流程冲突时以本节为准：
+
+1. **禁止长 sleep 轮询**：等待子 Agent、后台命令或异步任务时，不得使用 `sleep 300`、`sleep 240` 这类长阻塞；优先由任务完成通知驱动，收到通知立即处理。必须轮询时，单次等待不超过 15 秒，退避上限 30 秒，且不得用 sleep 结果代替事件状态判断。
+2. **修复按级别合并**：每个 Task 实现后保留一次审查；修复轮次只处理 Critical/High、行为回归和测试未覆盖的风险。Low/Medium 必须合并到同一轮 fix，禁止一个 finding 开一个 Agent、再为每条 finding 单独复审。
+3. **复审只在里程碑**：每个 Task 不做多轮 re-review；每个计划只在计划末尾执行一次 final review。final review 发现 Critical/High 时，允许一轮 fix + 一次针对性复审收口，之后直接进入下一计划。

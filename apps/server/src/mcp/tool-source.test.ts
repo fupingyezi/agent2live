@@ -32,6 +32,7 @@ import {
 import {
   createToolSourceService,
   isSecretEnvRef,
+  mcpContractHash,
   mcpModelName,
   type ToolSourceIds,
   type ToolSourceLogger,
@@ -319,7 +320,13 @@ describe('tool source discovery', () => {
       expect(definition.risk).toBe('network')
       expect(definition.createdAt).toBe(1000)
     }
-    expect(definitions[0]!.schemaHash).toBe(hashCanonical(schemaOf('query')))
+    expect(definitions[0]!.schemaHash).toBe(
+      mcpContractHash({
+        name: 'export_psd',
+        description: 'export_psd tool',
+        inputSchema: schemaOf('query')
+      })
+    )
     expect(mcpModelName('figma', 'export_psd')).toBe('mcp.figma.export_psd@1')
 
     expect(service.listSources()).toEqual([
@@ -357,6 +364,28 @@ describe('tool source discovery', () => {
     expect(service.listApproved().map((item) => item.toolName)).toEqual(['export_psd'])
   })
 
+  it('requires reapproval when only the tool description changes', async () => {
+    const { service, clients } = setup()
+    const schema = schemaOf('one')
+    clients.behaviour('figma').tools = [
+      { name: 'export_psd', description: 'original description', inputSchema: schema }
+    ]
+    await service.sync(sourceOf())
+    const before = service.listDefinitions()[0]!
+    service.approve('figma', 'export_psd', before.schemaHash)
+
+    clients.behaviour('figma').tools = [
+      { name: 'export_psd', description: 'changed description', inputSchema: schema }
+    ]
+    const result = await service.sync(sourceOf())
+
+    expect(result).toMatchObject({ status: 'healthy', created: 0, changed: 1, unchanged: 0 })
+    const after = service.listDefinitions()[0]!
+    expect(after.status).toBe('pending_reapproval')
+    expect(after.approvedSchemaHash).toBeNull()
+    expect(after.schemaHash).not.toBe(before.schemaHash)
+  })
+
   it('requires reapproval and writes an audit row when the schema hash changes', async () => {
     const { service, clients, db, clock } = setup()
     clients.behaviour('figma').tools = [toolOf('export_psd', schemaOf('one'))]
@@ -373,7 +402,13 @@ describe('tool source discovery', () => {
     const after = service.listDefinitions()[0]!
     expect(after.status).toBe('pending_reapproval')
     expect(after.approvedSchemaHash).toBeNull()
-    expect(after.schemaHash).toBe(hashCanonical(nextSchema))
+    expect(after.schemaHash).toBe(
+      mcpContractHash({
+        name: 'export_psd',
+        description: 'export_psd tool',
+        inputSchema: nextSchema
+      })
+    )
     expect(after.schemaHash).not.toBe(before.schemaHash)
     expect(after.updatedAt).toBe(1500)
     expect(service.listApproved()).toEqual([])
@@ -562,7 +597,13 @@ describe('tool source discovery', () => {
     const toolA = service.listDefinitions().find((definition) => definition.toolName === 'tool_a')!
     expect(toolA.status).toBe('disabled')
     expect(toolA.approvedSchemaHash).toBeNull()
-    expect(toolA.schemaHash).toBe(hashCanonical(schemaOf('two')))
+    expect(toolA.schemaHash).toBe(
+      mcpContractHash({
+        name: 'tool_a',
+        description: 'tool_a tool',
+        inputSchema: schemaOf('two')
+      })
+    )
   })
 
   it('serializes concurrent syncs for the same source', async () => {

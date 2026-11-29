@@ -13,6 +13,7 @@ import {
   type AgentMessage,
   type AgentRunRecord,
   type AgentRunStore,
+  type AgentRunInputRecord,
   type AgentSessionRecord,
   type AgentSkillBindingRecord,
   type AgentStreamItem,
@@ -28,6 +29,7 @@ import {
   type SnapshotRef,
   type ToolCallRecord
 } from '@agent2live/agent-runtime'
+import type { InterruptionCommit } from './sweep'
 
 interface RunRow {
   id: string
@@ -79,6 +81,14 @@ interface SkillBindingRow {
   skill_version: string
   skill_hash: string
   status: AgentSkillBindingRecord['status']
+  created_at: number
+}
+
+interface RunInputRow {
+  id: string
+  run_id: string
+  kind: AgentRunInputRecord['kind']
+  text: string
   created_at: number
 }
 
@@ -183,8 +193,13 @@ interface SubscriberQueue extends Subscriber {
 }
 
 export interface AgentStore extends AgentRunStore, EventSink, AgentEventBus {
+  enqueueRunInput(record: AgentRunInputRecord): Promise<void>
+  claimRunInputs(runId: string): Promise<AgentRunInputRecord[]>
+  consumeRunInputs(runId: string, inputIds: readonly string[]): Promise<void>
+  countQueuedRunInputs(runId: string): Promise<number>
   /** 启动扫描的输入：所有仍可能推进的 run，按创建时间升序排列。 */
   listNonTerminalRuns(): Promise<AgentRunRecord[]>
+  commitInterruption(input: InterruptionCommit): Promise<boolean>
 }
 
 /** JSON 列统一走这里，undefined 落成 null 字面量而不是让 SQLite 收到 undefined。 */
@@ -309,6 +324,16 @@ function toSkillBinding(row: SkillBindingRow): AgentSkillBindingRecord {
     skillVersion: row.skill_version,
     skillHash: row.skill_hash,
     status: row.status,
+    createdAt: row.created_at
+  }
+}
+
+function toRunInput(row: RunInputRow): AgentRunInputRecord {
+  return {
+    id: row.id,
+    runId: row.run_id,
+    kind: row.kind,
+    text: row.text,
     createdAt: row.created_at
   }
 }
@@ -636,6 +661,96 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
   }
 
   /**
+   * 转向与补充上下文在 API 成功前先落库。容量检查、终态检查和插入共用事务，
+   * 避免并发投递绕过 16 条上限或给已结束 run 留下不可消费输入。
+   */
+  async function enqueueRunInput(record: AgentRunInputRecord): Promise<void> {
+    const write = db.transaction(() => {
+      const run = db.prepare('select status from agent_runs where id = ?').get(record.runId) as
+        | { status: AgentRunStatus }
+        | undefined
+      if (!run) throw new AgentRuntimeError('AGENT_RUN_NOT_FOUND', { runId: record.runId })
+      if (isTerminalRunStatus(run.status)) {
+        throw new AgentRuntimeError('AGENT_RUN_NOT_ACTIVE', {
+          runId: record.runId,
+          status: run.status
+        })
+      }
+      const queued = db
+        .prepare("select count(*) as count from agent_run_inputs where run_id = ? and status <> 'consumed'")
+        .get(record.runId) as { count: number }
+      if (queued.count >= 16) {
+        throw new AgentRuntimeError('AGENT_INBOX_FULL', { capacity: 16 })
+      }
+      db.prepare(
+        `insert into agent_run_inputs
+         (id, run_id, kind, text, status, created_at, claimed_at)
+         values (?, ?, ?, ?, 'queued', ?, null)`
+      ).run(record.id, record.runId, record.kind, record.text, record.createdAt)
+    })
+    write()
+  }
+
+  /** 单事务领取全部 queued 输入；仅一个持有 run 租约的循环能够消费。 */
+  async function claimRunInputs(runId: string): Promise<AgentRunInputRecord[]> {
+    const claim = db.transaction(() => {
+      // 崩溃可能落在 user.message 已落库、consume 尚未执行的窗口。
+      // 消息事件携带的 inputIds 是提交事实，重放前据此补齐 consumed 状态。
+      const messageRows = db
+        .prepare("select payload_json from agent_events where run_id = ? and kind = 'user.message'")
+        .all(runId) as Array<{ payload_json: string }>
+      const committed = new Set<string>()
+      for (const row of messageRows) {
+        try {
+          const payload = JSON.parse(row.payload_json) as { inputIds?: unknown }
+          if (Array.isArray(payload.inputIds)) {
+            for (const id of payload.inputIds) if (typeof id === 'string') committed.add(id)
+          }
+        } catch {
+          // 损坏 payload 由 replay 校验处理；输入恢复不能把无法核实的 id 当已消费。
+        }
+      }
+      if (committed.size > 0) {
+        const markConsumed = db.prepare(
+          "update agent_run_inputs set status = 'consumed' where id = ? and run_id = ? and status <> 'consumed'"
+        )
+        for (const id of committed) markConsumed.run(id, runId)
+      }
+      const rows = db
+        .prepare(
+          "select * from agent_run_inputs where run_id = ? and status in ('queued','claimed') order by rowid asc"
+        )
+        .all(runId) as RunInputRow[]
+      if (rows.length === 0) return []
+      const update = db.prepare(
+        "update agent_run_inputs set status = 'claimed', claimed_at = ? where id = ? and status = 'queued'"
+      )
+      const now = clock.now()
+      for (const row of rows) update.run(now, row.id)
+      return rows.map(toRunInput)
+    })
+    return claim()
+  }
+
+  async function consumeRunInputs(runId: string, inputIds: readonly string[]): Promise<void> {
+    if (inputIds.length === 0) return
+    const update = db.prepare(
+      "update agent_run_inputs set status = 'consumed' where run_id = ? and id = ? and status <> 'consumed'"
+    )
+    const write = db.transaction(() => {
+      for (const id of inputIds) update.run(runId, id)
+    })
+    write()
+  }
+
+  async function countQueuedRunInputs(runId: string): Promise<number> {
+    const row = db
+      .prepare("select count(*) as count from agent_run_inputs where run_id = ? and status <> 'consumed'")
+      .get(runId) as { count: number }
+    return row.count
+  }
+
+  /**
    * 租约获取是单条条件更新：无租约、租约已到期或持有者就是本进程时才命中。
    * 到期判断取存储的当前时钟，调用方传入的 expiresAt 只决定新租约何时失效。
    */
@@ -710,6 +825,71 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       id
     )
     if (patch.status !== undefined && isTerminalRunStatus(patch.status)) closeAssistantTurn(id)
+  }
+
+  /**
+   * 中断扫描的审计事件与终态在同一事务提交，并以扫描时的状态、事件尾作为 CAS 前提。
+   * 竞争失败返回 false，事务内不留下孤儿事件。
+   */
+  async function commitInterruption(input: {
+    runId: string
+    expectedStatus: AgentRunStatus
+    expectedLastSeq: number
+    expectedLastHash: string | null
+    event: PersistedAgentEvent
+    status: 'unknown_outcome' | 'failed'
+    errorCode: string
+    finishedAt: number
+  }): Promise<boolean> {
+    const write = db.transaction(() => {
+      const current = db.prepare('select status from agent_runs where id = ?').get(input.runId) as
+        | { status: AgentRunStatus }
+        | undefined
+      if (
+        !current ||
+        current.status !== input.expectedStatus ||
+        !canTransition(current.status, input.status)
+      ) {
+        return false
+      }
+      const last = db
+        .prepare('select seq, event_hash from agent_events where run_id = ? order by seq desc limit 1')
+        .get(input.runId) as { seq: number; event_hash: string } | undefined
+      if (
+        (last?.seq ?? 0) !== input.expectedLastSeq ||
+        (last?.event_hash ?? null) !== input.expectedLastHash
+      ) {
+        return false
+      }
+      db.prepare(
+        `insert into agent_events
+         (run_id, seq, event_id, parent_run_id, schema_version, event_hash, kind, payload_json, emitted_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        input.event.runId,
+        input.event.seq,
+        input.event.eventId,
+        input.event.parentRunId,
+        input.event.schemaVersion,
+        input.event.eventHash,
+        input.event.kind,
+        toJson(input.event.payload),
+        input.event.emittedAt
+      )
+      const changes = db
+        .prepare(
+          `update agent_runs
+           set status = ?, error_code = ?, finished_at = ?
+           where id = ? and status = ?`
+        )
+        .run(input.status, input.errorCode, input.finishedAt, input.runId, input.expectedStatus).changes
+      if (changes !== 1) throw new AgentRuntimeError('AGENT_STATE_TRANSITION_INVALID', { runId: input.runId })
+      closeAssistantTurn(input.runId)
+      return true
+    })
+    const committed = write()
+    if (committed) broadcast(input.runId, { kind: 'durable', event: input.event })
+    return committed
   }
 
   async function appendDurable(event: PersistedAgentEvent): Promise<void> {
@@ -1037,10 +1217,15 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     listChildResults,
     recordSkillBinding,
     listSkillBindings,
+    enqueueRunInput,
+    claimRunInputs,
+    consumeRunInputs,
+    countQueuedRunInputs,
     acquireLease,
     renewLease,
     releaseLease,
     updateRun,
+    commitInterruption,
     appendEvent: appendDurable,
     appendDurable,
     readEvents,

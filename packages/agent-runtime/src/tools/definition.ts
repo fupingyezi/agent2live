@@ -44,6 +44,8 @@ export interface ToolHandle {
 /** 宿主提供的工具来源；Harness 启动时读取一次并注册。 */
 export interface AgentToolGateway {
   list(): readonly ToolHandle[]
+  /** 动态来源首次装载完成信号；仅引用外部工具的定义需要在构建 registry 前等待。 */
+  ready?(): Promise<void>
 }
 
 interface ToolInternals {

@@ -195,6 +195,45 @@ const askDefinition: AgentDefinition = {
   limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 4 }
 }
 
+const steerDefinition: AgentDefinition = {
+  id: 'test.restart.steer',
+  version: '1.0.0',
+  executionMode: 'model',
+  systemPolicy: 'follow the latest operator direction',
+  allowedTools: [],
+  outputSchema: z.object({ ok: z.boolean() }).strict(),
+  proposalSchema: 'test-restart-steer/1',
+  ambiguityPolicy: 'fail_with_questions',
+  projection: null,
+  limits: { maxSteps: 2, maxWallTimeMs: 60_000, maxToolCalls: 0 }
+}
+
+const budgetCoordinatorDefinition: AgentDefinition = {
+  id: 'test.restart.budget',
+  version: '1.0.0',
+  executionMode: 'model',
+  systemPolicy: 'coordinate within the workflow budget',
+  allowedTools: ['orchestration.dispatch'],
+  outputSchema: z.object({ ok: z.boolean() }).strict(),
+  proposalSchema: 'test-restart-budget/1',
+  ambiguityPolicy: 'fail_with_questions',
+  projection: null,
+  orchestration: {
+    name: 'test.restart.budget.workflow',
+    nodeQuotas: { agent: 1 },
+    maxDepth: 2,
+    maxNodes: 2,
+    maxConcurrentReadOnly: 1
+  },
+  childFailurePolicy: 'fail_workflow',
+  limits: {
+    maxSteps: 4,
+    maxWallTimeMs: 60_000,
+    maxToolCalls: 4,
+    costBudget: { meter: 'tokens', limit: 5 }
+  }
+}
+
 const askArgumentsJson = JSON.stringify({
   questions: [{ id: 'q1', prompt: '继续？', type: 'confirm' }],
   timeoutMs: 600_000
@@ -220,6 +259,150 @@ function askGatewayOf(calls: ProviderChatInput[], argumentsJson = askArgumentsJs
     }
   }
 }
+
+describe('durable operator input restart recovery', () => {
+  it('delivers a persisted steer accepted before a harness restart', async () => {
+    const runtime = setup()
+    const runId = 'arun_durable_steer'
+    const request = runInput(steerDefinition.id, 'k-durable-steer', {
+      connectionId: 'conn_1',
+      modelId: 'm'
+    })
+    await runtime.store.createRun({
+      id: runId,
+      sessionId: newId('agentSession'),
+      parentRunId: null,
+      parentSessionId: null,
+      depth: 0,
+      definitionId: request.definitionId,
+      definitionVersion: request.definitionVersion,
+      scope: request.scope,
+      inputHash: 'c'.repeat(64),
+      context: {},
+      baseHashes: {},
+      provider: request.provider,
+      idempotencyKey: request.idempotencyKey,
+      createdAt: runtime.clock.now()
+    })
+
+    const first = runtime.startHarness({
+      definitions: [steerDefinition],
+      ownerId: 'steer-before-restart'
+    })
+    await first.steer(runId, '只修左上发梢')
+    await first.close()
+
+    const calls: ProviderChatInput[] = []
+    const second = runtime.startHarness({
+      definitions: [steerDefinition],
+      providerGateways: {
+        async chat(input) {
+          calls.push(input)
+          return {
+            text: '{"ok":true}',
+            toolCalls: [],
+            usage: null,
+            providerRequestId: null
+          }
+        }
+      },
+      ownerId: 'steer-after-restart'
+    })
+    await second.resume(runId)
+    const settled = await second.awaitTerminal(runId)
+
+    expect(settled.status).toBe('completed')
+    expect(
+      calls[0]?.messages.some((message) => message.role === 'user' && message.text.includes('只修左上发梢'))
+    ).toBe(true)
+    const userEvent = (await runtime.store.readEvents(runId, 0)).find(
+      (event) => event.kind === 'user.message'
+    )
+    expect(payloadOf(userEvent!).source).toBe('steer')
+  })
+})
+
+describe('workflow budget restart recovery', () => {
+  it('reconstructs child usage before resuming a coordinator', async () => {
+    const runtime = setup()
+    const parentId = 'arun_budget_parent'
+    const childId = 'arun_budget_child'
+    const request = runInput(budgetCoordinatorDefinition.id, 'k-budget-restart', {
+      connectionId: 'conn_1',
+      modelId: 'm'
+    })
+    await runtime.store.createRun({
+      id: parentId,
+      sessionId: newId('agentSession'),
+      parentRunId: null,
+      parentSessionId: null,
+      depth: 0,
+      workflowName: 'test.restart.budget.workflow',
+      definitionId: request.definitionId,
+      definitionVersion: request.definitionVersion,
+      scope: request.scope,
+      inputHash: 'd'.repeat(64),
+      context: {},
+      baseHashes: {},
+      provider: request.provider,
+      idempotencyKey: request.idempotencyKey,
+      createdAt: runtime.clock.now()
+    })
+    await runtime.store.createRun({
+      id: childId,
+      sessionId: newId('agentSession'),
+      parentRunId: parentId,
+      parentSessionId: null,
+      depth: 1,
+      workflowName: 'test.restart.budget.workflow',
+      definitionId: 'test.restart.child',
+      definitionVersion: '1.0.0',
+      scope: request.scope,
+      inputHash: 'e'.repeat(64),
+      context: {},
+      baseHashes: {},
+      provider: null,
+      idempotencyKey: 'k-budget-child',
+      createdAt: runtime.clock.now()
+    })
+    await runtime.store.updateRun(childId, { status: 'running' })
+    await runtime.store.updateRun(childId, { status: 'completed', finishedAt: runtime.clock.now() })
+    const emitter = createChunkEmitter({
+      runId: childId,
+      parentRunId: parentId,
+      clock: runtime.clock,
+      ids: { next: (kind) => newId(kind) },
+      sink: runtime.store
+    })
+    await emitter.emit({
+      kind: 'usage',
+      usage: { inputTokens: 4, outputTokens: 2, costUsd: null }
+    })
+
+    let providerCalls = 0
+    const harness = runtime.startHarness({
+      definitions: [budgetCoordinatorDefinition],
+      providerGateways: {
+        async chat() {
+          providerCalls += 1
+          return {
+            text: '{"ok":true}',
+            toolCalls: [],
+            usage: null,
+            providerRequestId: null
+          }
+        }
+      },
+      ownerId: 'budget-after-restart'
+    })
+
+    await harness.resume(parentId)
+    const settled = await harness.awaitTerminal(parentId)
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_BUDGET_EXHAUSTED')
+    expect(providerCalls).toBe(0)
+  })
+})
 
 function workflowDefinition(id: string, toolId: string): AgentDefinition {
   return {

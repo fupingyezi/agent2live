@@ -24,7 +24,7 @@ import type { ProviderInvocationService } from '../services/provider-invocations
 import type { ProviderRegistry } from '../services/provider-registry'
 import { createAgentRuntime } from './adapter'
 import { createAgentStore } from './store'
-import { sweepInterruptedRuns, type SweepStore } from './sweep'
+import { sweepInterruptedRuns, type InterruptionCommit, type SweepStore } from './sweep'
 
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
 
@@ -90,18 +90,34 @@ function fakeStore(runs: AgentRunRecord[], events: Map<string, PersistedAgentEve
     async readEvents(runId, afterSeq) {
       return (events.get(runId) ?? []).filter((event) => event.seq > afterSeq)
     },
+    async commitInterruption(commit: InterruptionCommit) {
+      const run = runs.find((candidate) => candidate.id === commit.runId)
+      if (!run || run.status !== commit.expectedStatus) return false
+      const current = events.get(run.id) ?? []
+      const last = current[current.length - 1]
+      if ((last?.seq ?? 0) !== commit.expectedLastSeq) return false
+      if ((last?.eventHash ?? null) !== commit.expectedLastHash) return false
+      ops.push('append')
+      appended.push(commit.event)
+      events.set(run.id, [...current, commit.event])
+      ops.push('update')
+      updates.push({
+        id: run.id,
+        patch: {
+          status: commit.status,
+          errorCode: commit.errorCode,
+          finishedAt: commit.finishedAt
+        }
+      })
+      run.status = commit.status
+      return true
+    },
     async appendDurable(event) {
       ops.push('append')
       appended.push(event)
       events.set(event.runId, [...(events.get(event.runId) ?? []), event])
     },
     appendLive: () => undefined,
-    async updateRun(id, patch) {
-      ops.push('update')
-      updates.push({ id, patch })
-      const run = runs.find((candidate) => candidate.id === id)
-      if (run && patch.status !== undefined) run.status = patch.status
-    },
     publishStatus(runId, status) {
       ops.push('publish')
       published.push({ runId, status })
@@ -292,7 +308,7 @@ describe('sweepInterruptedRuns', () => {
 
   it('propagates audit write failures before any status change', async () => {
     const { store, updates, published } = fakeStore([runRecord('arun_appr', 'waiting_approval')])
-    store.appendDurable = async () => {
+    store.commitInterruption = async () => {
       throw new Error('disk full')
     }
 
@@ -526,22 +542,21 @@ describe('sweepInterruptedRuns', () => {
   })
 
   it('continues the sweep when a converge loses the state transition race', async () => {
-    const { store, updates } = fakeStore([
+    const { store, appended, updates } = fakeStore([
       runRecord('arun_race_state', 'waiting_approval'),
       runRecord('arun_race_next', 'waiting_approval')
     ])
-    const updateRun = store.updateRun.bind(store)
-    store.updateRun = async (id, patch) => {
-      if (id === 'arun_race_state') {
-        throw new AgentRuntimeError('AGENT_STATE_TRANSITION_INVALID', { runId: id })
-      }
-      await updateRun(id, patch)
+    const commitInterruption = store.commitInterruption.bind(store)
+    store.commitInterruption = async (commit) => {
+      if (commit.runId === 'arun_race_state') return false
+      return commitInterruption(commit)
     }
 
     const results = await sweepInterruptedRuns({ store, sideEffectOf: () => null, clock, ids })
 
     // 状态迁移竞态只跳过当前 run：下一个 run 仍按正常路径收敛。
     expect(results).toEqual([{ runId: 'arun_race_next', decision: 'unknown_outcome' }])
+    expect(appended.map((event) => event.runId)).toEqual(['arun_race_next'])
     expect(updates.map((update) => update.id)).toEqual(['arun_race_next'])
   })
 
@@ -572,6 +587,54 @@ describe('sweepInterruptedRuns', () => {
 })
 
 describe('sweepInterruptedRuns with the real store', () => {
+  it('does not persist an interruption event when the CAS event tail is stale', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-sweep-cas-'))
+    const db = openDatabase(join(dir, 'sweep-cas.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const store = createAgentStore({ db, clock })
+    await store.createRun({
+      id: 'arun_cas',
+      sessionId: 'ases_cas',
+      parentRunId: null,
+      parentSessionId: null,
+      depth: 0,
+      definitionId: 'prompt.reverse',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'artProject', id: 'artp_1' },
+      inputHash: 'a'.repeat(64),
+      context: {},
+      baseHashes: {},
+      provider: null,
+      idempotencyKey: 'sweep-cas',
+      createdAt: 1000
+    })
+    await store.updateRun('arun_cas', { status: 'running' })
+    const [event] = await buildEvents('arun_cas', [
+      {
+        kind: 'error',
+        code: 'AGENT_RUN_INTERRUPTED',
+        retryable: false,
+        details: { decision: 'unknown_outcome' }
+      }
+    ])
+
+    const committed = await store.commitInterruption({
+      runId: 'arun_cas',
+      expectedStatus: 'running',
+      expectedLastSeq: 0,
+      expectedLastHash: 'f'.repeat(64),
+      event: event!,
+      status: 'unknown_outcome',
+      errorCode: 'AGENT_RUN_INTERRUPTED',
+      finishedAt: 5000
+    })
+
+    expect(committed).toBe(false)
+    expect(await store.readEvents('arun_cas', 0)).toEqual([])
+    expect(await store.getRun('arun_cas')).toMatchObject({ status: 'running', errorCode: null })
+  })
+
   it('fails a chain-invalid waiting_user run once instead of retrying every startup', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'agent-sweep-store-'))
     const db = openDatabase(join(dir, 'sweep-store.sqlite'))

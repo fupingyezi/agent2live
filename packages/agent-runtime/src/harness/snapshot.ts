@@ -15,10 +15,11 @@ type SnapshotLoadFailure = 'SNAPSHOT_MISSING' | 'SNAPSHOT_HASH_MISMATCH' | 'SNAP
  */
 export async function loadLoopSnapshot(
   ref: SnapshotRef,
+  runId: string,
   artifacts: ArtifactStore | undefined
 ): Promise<{ ok: true; snapshot: unknown } | { ok: false; reason: SnapshotLoadFailure }> {
   if (!artifacts) return { ok: false, reason: 'SNAPSHOT_MISSING' }
-  const stored = await artifacts.get(ref.artifactId)
+  const stored = await artifacts.get(ref.artifactId, runId)
   if (!stored) return { ok: false, reason: 'SNAPSHOT_MISSING' }
   if (sha256Hex(stored.bytes) !== ref.hash) return { ok: false, reason: 'SNAPSHOT_HASH_MISMATCH' }
   try {

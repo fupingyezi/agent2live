@@ -75,6 +75,8 @@ export type AgentChunkBody =
       message: { text: string; images: Array<{ assetId: string; mimeType: string; hash: string }> }
       source: 'input' | 'steer' | 'inject'
       contextHash: string
+      /** 持久 inbox 中被这条消息消费的输入；用于崩溃后对账去重。 */
+      inputIds?: string[]
     }
   | {
       kind: 'assistant.message'
@@ -409,6 +411,7 @@ export interface IdGenerator {
       | 'agentApprovalProof'
       | 'agentSandboxRun'
       | 'agentChildResult'
+      | 'agentRunInput'
       | 'skillBinding'
   ): string
 }
@@ -471,12 +474,15 @@ export interface SnapshotProvider {
 export interface ArtifactStore {
   put(input: {
     runId: string
+    /** 额外授权读取该对象的 Run；用于父 Run 读取子 Run 产生的大结果。 */
+    grantRunIds?: readonly string[]
     kind: 'snapshot' | 'staging' | 'evidence' | 'child_result'
     mediaType: string
     bytes: Uint8Array
     meta?: Record<string, unknown>
   }): Promise<{ artifactId: string; hash: string }>
-  get(artifactId: string): Promise<{ mediaType: string; bytes: Uint8Array } | null>
+  /** 读取必须同时给出 runId；未授予该 run 时按不存在返回，避免跨 Run 读取内容 hash。 */
+  get(artifactId: string, runId: string): Promise<{ mediaType: string; bytes: Uint8Array } | null>
 }
 
 export interface AgentChunkEnvelope {
@@ -709,6 +715,15 @@ export interface AgentSkillBindingRecord {
   createdAt: number
 }
 
+/** 运行中接受的转向或补充上下文；queued 后即使进程重启也必须可领取。 */
+export interface AgentRunInputRecord {
+  id: string
+  runId: string
+  kind: 'steer' | 'inject'
+  text: string
+  createdAt: number
+}
+
 export interface AgentRunStore extends LeaseStore {
   createRun(record: NewAgentRunRecord): Promise<AgentRunRecord>
   getRun(id: string): Promise<AgentRunRecord | null>
@@ -769,4 +784,12 @@ export interface AgentRunStore extends LeaseStore {
   recordSkillBinding(record: AgentSkillBindingRecord): Promise<void>
   /** 按创建顺序列出 run 的 Skill 绑定；同一时刻写入的行由 id 兜底排序。 */
   listSkillBindings(runId: string): Promise<AgentSkillBindingRecord[]>
+  /** 持久化运行中输入；实现方同时负责有界容量与终态拒绝。 */
+  enqueueRunInput?(record: AgentRunInputRecord): Promise<void>
+  /** 原子领取全部排队输入，返回后这些行不再被其它循环重复领取。 */
+  claimRunInputs?(runId: string): Promise<AgentRunInputRecord[]>
+  /** 消息事件落库后确认输入已消费；崩溃恢复可据此避免重复交付。 */
+  consumeRunInputs?(runId: string, inputIds: readonly string[]): Promise<void>
+  /** 当前 queued 数量，用于有界队列的诊断和测试。 */
+  countQueuedRunInputs?(runId: string): Promise<number>
 }

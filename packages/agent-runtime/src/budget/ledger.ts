@@ -10,10 +10,13 @@ export interface BudgetLedger {
   snapshot(): { usd: number; tokens: number }
 }
 
-/** 未配置限额的账本永远可用；token 数按输入与输出之和计。 */
-export function createBudgetLedger(limits?: { usd?: number; tokens?: number }): BudgetLedger {
-  let usd = 0
-  let tokens = 0
+/** 未配置限额的账本永远可用；初始值来自恢复前的持久 usage。 */
+export function createBudgetLedger(
+  limits?: { usd?: number; tokens?: number },
+  initial: { usd?: number; tokens?: number } = {}
+): BudgetLedger {
+  let usd = initial.usd ?? 0
+  let tokens = initial.tokens ?? 0
   return {
     charge(usage) {
       if (!usage) return

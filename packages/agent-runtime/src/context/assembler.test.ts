@@ -88,6 +88,53 @@ describe('assembleContext', () => {
     expect(userMessage.images?.length).toBe(3)
   })
 
+  it('hashes the materialized media selection and image content', async () => {
+    const projection: ContextProjection = {
+      id: 'media.projection',
+      version: '1',
+      project: () => [
+        {
+          id: 'materials',
+          kind: 'sampled',
+          text: 'materials',
+          media: [
+            { assetId: 'ast_1', mimeType: 'image/png' },
+            { assetId: 'ast_2', mimeType: 'image/png' }
+          ]
+        }
+      ]
+    }
+    const assemble = (contentHash: string, budgetTokens: number) =>
+      assembleContext({
+        systemPolicy: 'sys',
+        projection,
+        snapshot: {},
+        steers: [],
+        injected: [],
+        history: [],
+        budgetTokens,
+        media: {
+          async resolve(assetId) {
+            return {
+              assetId,
+              mimeType: 'image/png',
+              data: Buffer.from(contentHash),
+              hash: contentHash
+            }
+          }
+        }
+      })
+
+    const first = await assemble('a'.repeat(64), 4_000)
+    const changedMedia = await assemble('b'.repeat(64), 4_000)
+    const truncated = await assemble('a'.repeat(64), 900)
+
+    expect(changedMedia.contextHash).not.toBe(first.contextHash)
+    expect(truncated.contextHash).not.toBe(first.contextHash)
+    expect(first.messages[1]!.images).toHaveLength(2)
+    expect(truncated.messages[1]!.images).toHaveLength(1)
+  })
+
   it('throws CONTEXT_BUDGET_EXCEEDED when summaries alone exceed the budget', async () => {
     await expect(
       assembleContext({
