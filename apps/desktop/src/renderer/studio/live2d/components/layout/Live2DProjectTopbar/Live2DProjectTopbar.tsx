@@ -1,6 +1,13 @@
 import React from 'react'
-import { ChevronDown, ChevronLeft } from 'lucide-react'
-import { Button, IconButton, StageRail, type StageStep, type StatusTone } from '@agent2live/design-system'
+import { ChevronDown, ChevronLeft, Ellipsis } from 'lucide-react'
+import {
+  Button,
+  IconButton,
+  Popover,
+  StageRail,
+  type StageStep,
+  type StatusTone
+} from '@agent2live/design-system'
 import { LIVE2D_UI_STAGES, isLive2DUIStage, type Live2DUIStage } from '../../../view-state'
 import styles from './Live2DProjectTopbar.module.scss'
 
@@ -73,9 +80,11 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
   onOpenHistory,
   onSwitchSource
 }) => {
+  const [overflowOpen, setOverflowOpen] = React.useState(false)
   const save = saveStatePresentation(stage, saveState)
   const busy = saveState === 'busy'
   const stageNumber = LIVE2D_UI_STAGES.indexOf(stage) + 1
+  const closeOverflow = (): void => setOverflowOpen(false)
 
   return (
     <header
@@ -102,20 +111,10 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
         <span className={styles['source']!}>来源立绘 第 {sourceArtVersionNumber} 版</span>
       </div>
       <div className={styles['trailing']!}>
-        <Button
-          variant="quiet"
-          size="sm"
-          className={styles['version']!}
-          aria-haspopup="dialog"
-          data-testid="live2d-toggle-history"
-          disabled={busy}
-          onClick={onOpenHistory}
-        >
-          <span className={styles['versionLabel']!}>
-            Live2D 第 {versionNumber} 版
-            <ChevronDown size={14} aria-hidden="true" />
-          </span>
-        </Button>
+        <span className={styles['version']!}>
+          Live2D 第 {versionNumber} 版
+          <ChevronDown size={14} aria-hidden="true" />
+        </span>
         <div className={styles['stage']!}>
           <StageRail
             compact
@@ -134,16 +133,46 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
           <span className={styles['statusDot']!} data-tone={save.tone} aria-hidden="true" />
           <span className={styles['statusText']!}>{save.label}</span>
         </div>
-        <Button
-          variant="quiet"
-          size="sm"
-          aria-haspopup="dialog"
-          data-testid="live2d-switch-source"
-          disabled={busy}
-          onClick={onSwitchSource}
+        <Popover
+          label="更多操作"
+          placement="bottom-end"
+          open={overflowOpen}
+          onOpenChange={setOverflowOpen}
+          trigger={
+            <IconButton label="更多操作" variant="quiet" data-testid="live2d-topbar-overflow" disabled={busy}>
+              <Ellipsis size={16} aria-hidden="true" />
+            </IconButton>
+          }
         >
-          切换来源立绘
-        </Button>
+          <div className={styles['menu']!}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className={styles['menuItem']!}
+              data-testid="live2d-toggle-history"
+              disabled={busy}
+              onClick={() => {
+                closeOverflow()
+                onOpenHistory()
+              }}
+            >
+              版本历史
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className={styles['menuItem']!}
+              data-testid="live2d-switch-source"
+              disabled={busy}
+              onClick={() => {
+                closeOverflow()
+                onSwitchSource()
+              }}
+            >
+              切换来源立绘
+            </Button>
+          </div>
+        </Popover>
       </div>
     </header>
   )

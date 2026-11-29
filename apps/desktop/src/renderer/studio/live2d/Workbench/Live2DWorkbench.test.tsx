@@ -93,6 +93,7 @@ describe('Live2DWorkbench', () => {
     const props = renderShell()
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('live2d-topbar-overflow'))
     await user.click(screen.getByTestId('live2d-toggle-history'))
 
     const dialog = await screen.findByRole('dialog', { name: '版本历史' })
@@ -105,7 +106,7 @@ describe('Live2DWorkbench', () => {
     })
     expect(screen.getByTestId('live2d-shell')).toHaveAttribute('data-stage', 'layers')
     expect(screen.getByTestId('live2d-project-topbar')).toHaveTextContent('来源立绘 第 3 版')
-    expect(screen.getByTestId('live2d-toggle-history')).toHaveTextContent('Live2D 第 2 版')
+    expect(screen.getByText('Live2D 第 2 版')).toBeInTheDocument()
     expect(props.onOpenVersion).not.toHaveBeenCalled()
   })
 
@@ -114,6 +115,7 @@ describe('Live2DWorkbench', () => {
     const older = { ...version, id: 'l2dv_0', versionNumber: 1, stage: 'preparation' as const }
     const props = renderShell({ versions: [version, older] })
 
+    await user.click(screen.getByTestId('live2d-topbar-overflow'))
     await user.click(screen.getByTestId('live2d-toggle-history'))
     const olderRow = (await screen.findAllByTestId('version-history-row')).find(
       (row) => row.getAttribute('data-version-id') === 'l2dv_0'

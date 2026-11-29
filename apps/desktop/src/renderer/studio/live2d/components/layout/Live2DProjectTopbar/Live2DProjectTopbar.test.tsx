@@ -54,7 +54,7 @@ describe('Live2DProjectTopbar', () => {
     expect(within(topbar).getByText('凛')).toBeInTheDocument()
     expect(within(topbar).getByText('Live2D 制作')).toBeInTheDocument()
     expect(within(topbar).getByText('来源立绘 第 3 版')).toBeInTheDocument()
-    expect(screen.getByTestId('live2d-toggle-history')).toHaveTextContent('Live2D 第 2 版')
+    expect(within(topbar).getByText('Live2D 第 2 版')).toBeInTheDocument()
   })
 
   it('renders only the project identity when the character title is missing', () => {
@@ -106,12 +106,23 @@ describe('Live2DProjectTopbar', () => {
     })
   })
 
-  it('invokes the back, history and source callbacks', async () => {
+  it('keeps history and source actions in the overflow menu and invokes them', async () => {
     const user = userEvent.setup()
     const props = renderTopbar()
 
+    expect(screen.queryByTestId('live2d-toggle-history')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('live2d-switch-source')).not.toBeInTheDocument()
+
     await user.click(screen.getByRole('button', { name: '返回角色驾驶舱' }))
+    await user.click(screen.getByTestId('live2d-topbar-overflow'))
+    expect(await screen.findByRole('dialog', { name: '更多操作' })).toBeInTheDocument()
+    expect(screen.getByTestId('live2d-toggle-history')).toHaveTextContent('版本历史')
+    expect(screen.getByTestId('live2d-switch-source')).toHaveTextContent('切换来源立绘')
+
     await user.click(screen.getByTestId('live2d-toggle-history'))
+    expect(screen.queryByRole('dialog', { name: '更多操作' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByTestId('live2d-topbar-overflow'))
     await user.click(screen.getByTestId('live2d-switch-source'))
 
     expect(props.onBack).toHaveBeenCalledTimes(1)

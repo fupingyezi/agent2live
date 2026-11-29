@@ -60,13 +60,28 @@
 }
 
 .version {
-  border-radius: var(--a2l-radius-pill);
-}
-
-.versionLabel {
   display: inline-flex;
   gap: var(--a2l-space-1);
   align-items: center;
+  padding: var(--a2l-space-1) var(--a2l-space-3);
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-meta-size);
+  line-height: var(--a2l-text-meta-line);
+  white-space: nowrap;
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-pill);
+}
+
+.menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-1);
+  min-width: 160px;
+}
+
+.menuItem {
+  width: 100%;
+  justify-content: flex-start;
 }
 
 .stage {

@@ -68,6 +68,11 @@
   white-space: nowrap;
   border: 0;
 }
+.stageRailCompact .stageButton {
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
 .stageDot {
   display: inline-block;
   width: 8px;
