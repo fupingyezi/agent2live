@@ -19,11 +19,29 @@ import type { Services } from '../services/container'
 import { createAgentStore, type AgentStore } from './store'
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
+
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
+
+const sourceExtension = /\.(?:ts|tsx|mts|cts)$/
+
 const cleanups: Array<() => Promise<void> | void> = []
 
+interface ScannedSource {
+  path: string
+  source: string
+}
+
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0)) await cleanup()
+  const pending = cleanups.splice(0)
+  const failures: unknown[] = []
+  for (const cleanup of pending) {
+    try {
+      await cleanup()
+    } catch (error) {
+      failures.push(error)
+    }
+  }
+  if (failures.length > 0) throw failures[0]
 })
 
 function toPosix(path: string): string {
@@ -36,7 +54,7 @@ function collectTypeScriptFiles(dir: string): string[] {
     const fullPath = join(dir, entry.name)
     if (entry.isDirectory()) {
       files.push(...collectTypeScriptFiles(fullPath))
-    } else if (entry.isFile() && entry.name.endsWith('.ts')) {
+    } else if (entry.isFile() && sourceExtension.test(entry.name)) {
       files.push(fullPath)
     }
   }
@@ -58,25 +76,42 @@ function productionSourceRoots(): string[] {
   return roots
 }
 
-describe('agent layer static invariants', () => {
-  it('assembles the harness in adapter.ts only', () => {
-    const hits: string[] = []
-    for (const root of productionSourceRoots()) {
-      for (const file of collectTypeScriptFiles(root)) {
-        const path = toPosix(relative(repoRoot, file))
-        if (isTestPath(path)) continue
-        const source = readFileSync(file, 'utf8')
-        if (!/createAgentHarness\s*\(/.test(source)) continue
-        // 运行时包内的同名函数声明是被调用的定义本身，不是装配点。
-        if (/function\s+createAgentHarness\s*\(/.test(source)) continue
-        hits.push(path)
-      }
+// 一次性读取生产扫描面，供各静态不变量复用；测试文件保留在集合中，由各断言排除。
+function collectProductionSources(): ScannedSource[] {
+  const sources: ScannedSource[] = []
+  for (const root of productionSourceRoots()) {
+    for (const file of collectTypeScriptFiles(root)) {
+      sources.push({
+        path: toPosix(relative(repoRoot, file)),
+        source: readFileSync(file, 'utf8')
+      })
     }
+  }
+  return sources
+}
+
+describe('agent layer static invariants', () => {
+  const sources = collectProductionSources()
+
+  it('collects a non-empty scan set that includes the runtime harness', () => {
+    expect(sources.length).toBeGreaterThan(0)
+    expect(sources.map((entry) => entry.path)).toContain('packages/agent-runtime/src/harness/harness.ts')
+  })
+
+  it('assembles the harness in adapter.ts only', () => {
+    const hits = sources
+      .filter(({ path }) => !isTestPath(path))
+      // 运行时包内的同名标识是定义与包根导出本身，装配点规则不扫描该包。
+      .filter(({ path }) => !path.startsWith('packages/agent-runtime/src/'))
+      .filter(({ source }) => /\bcreateAgentHarness\b/.test(source))
+      .map(({ path }) => path)
     expect(hits).toEqual(['apps/server/src/agent/adapter.ts'])
   })
 
   it('keeps ProviderRegistry out of the agent runtime package', () => {
-    const hits = collectTypeScriptFiles(join(repoRoot, 'packages/agent-runtime/src'))
+    const files = collectTypeScriptFiles(join(repoRoot, 'packages/agent-runtime/src'))
+    expect(files.length).toBeGreaterThan(0)
+    const hits = files
       .filter((file) => readFileSync(file, 'utf8').includes('ProviderRegistry'))
       .map((file) => toPosix(relative(repoRoot, file)))
     expect(hits).toEqual([])
@@ -86,6 +121,8 @@ describe('agent layer static invariants', () => {
     const files = readdirSync(join(repoRoot, 'apps/server/migrations')).filter((name) =>
       name.endsWith('.sql')
     )
+    expect(files.length).toBeGreaterThan(0)
+    expect(files).toContain('0008_agent_runtime.sql')
     expect(files.filter((name) => !/^\d{4}_/.test(name))).toEqual([])
     const prefixes = files.map((name) => name.slice(0, 4))
     const duplicated = prefixes.filter((prefix, index) => prefixes.indexOf(prefix) !== index)
@@ -196,10 +233,19 @@ async function startApp(): Promise<TestRuntime> {
     services: { agent: { harness, store, sandbox } } as unknown as Services
   })
   cleanups.push(async () => {
-    await app.close()
-    await harness.close()
-    db.close()
-    rmSync(dir, { recursive: true, force: true })
+    try {
+      await app.close()
+    } finally {
+      try {
+        await harness.close()
+      } finally {
+        try {
+          db.close()
+        } finally {
+          rmSync(dir, { recursive: true, force: true })
+        }
+      }
+    }
   })
   await app.listen({ host: '127.0.0.1', port: 0 })
   const address = app.server.address()
@@ -281,7 +327,10 @@ describe('agent layer runtime smoke', () => {
       idempotencyKey: 'acceptance-workflow'
     })
     expect(await waitForTerminal(base, runId)).toBe('completed')
-    expect(await readEventKinds(store, runId)).toContain('checkpoint')
+    const kinds = await readEventKinds(store, runId)
+    expect(kinds).toContain('checkpoint')
+    // tool_workflow 不调用 Provider，因此不应出现用量事件。
+    expect(kinds).not.toContain('usage')
 
     const children = await fetch(`${base}/api/v1/agent-runs/${runId}/children`, {
       headers: { authorization: 'Bearer acceptance-token' }
@@ -298,8 +347,17 @@ describe('agent layer runtime smoke', () => {
       idempotencyKey: 'acceptance-model'
     })
     expect(await waitForTerminal(base, runId)).toBe('completed')
-    const kinds = await readEventKinds(store, runId)
+    const events = await store.readEvents(runId, 0)
+    const kinds = events.map((event) => event.kind)
     expect(kinds).toContain('checkpoint')
     expect(kinds).toContain('usage')
+    const usage = events.find((event) => event.kind === 'usage')
+    if (usage === undefined) throw new Error('model run did not persist a usage event')
+    const payload = usage.payload as {
+      kind: string
+      usage: { inputTokens: number; outputTokens: number }
+    }
+    expect(payload.usage.inputTokens).toBeGreaterThan(0)
+    expect(payload.usage.outputTokens).toBeGreaterThan(0)
   })
 })

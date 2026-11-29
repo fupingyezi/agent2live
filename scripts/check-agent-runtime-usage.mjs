@@ -16,9 +16,19 @@ const TEST_FILE = /\.test\.tsx?$|(?:^|\/)__tests__\//
 
 const SKIP_DIRECTORIES = new Set(['node_modules', 'dist', 'coverage', '.git', '.turbo'])
 
-// Import statements are routinely split across lines, so rules that look at a
-// named import match the whole statement instead of a single line.
-const IMPORT_STATEMENT = /\bimport\b[\s\S]*?from\s*['"][^'"]+['"]/g
+// Import and re-export statements are routinely split across lines, so rules
+// that look at a named binding match the whole statement instead of one line.
+// The declarations are matched separately so an unrelated top-level statement
+// cannot be swallowed into the next import's `from` clause.
+const IMPORT_STATEMENT = /\bimport\s+(?:type\s+)?(?:[\w*{}\s,$]+?)\s+from\s*['"][^'"]+['"]/g
+const EXPORT_FROM_STATEMENT =
+  /\bexport\s+(?:type\s+)?(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s+from\s*['"][^'"]+['"]/g
+const BINDING_STATEMENTS = [IMPORT_STATEMENT, EXPORT_FROM_STATEMENT]
+const STAR_REEXPORT = /^\s*export\s+(?:type\s+)?\*(?:\s+as\s+\w+)?\s+from\s*['"]/
+
+// 业务侧只要拿到适配器或 mock 工厂就能自行构造 Provider，因此绑定与后续使用都要拦。
+const PROVIDER_ADAPTER_NAMES =
+  'OpenAIChatProvider|SeedreamImageProvider|createMockChatProvider|createMockImageProvider|createMockArtProvider'
 
 // Each rule's `allow` names production files that legitimately cross the
 // boundary. Entries are exact paths or `/**` directory prefixes and are stale
@@ -27,7 +37,8 @@ export const RULES = [
   {
     id: 'single-harness',
     files: ['apps/server/src/**'],
-    pattern: /createAgentHarness\s*\(/,
+    // 匹配标识符本身，别名导入和重新绑定都无法绕过装配点检查。
+    pattern: /\bcreateAgentHarness\b/,
     allow: ['apps/server/src/agent/adapter.ts'],
     exemptTests: true,
     hint: 'AgentHarness 只能在 agent/adapter.ts 构造一次'
@@ -37,6 +48,8 @@ export const RULES = [
     files: ['apps/server/src/**', 'packages/**/src/**'],
     pattern: /from\s+['"]@agent2live\/agent-runtime['"]|from\s+['"][^'"]*loop\/engine['"]/,
     importPattern: /LoopEngine|runLoop|createChunkEmitter/,
+    // 动态导入整包或 loop/engine 与静态导入等价，同样不能出现在业务代码里。
+    dynamicPattern: /import\s*\(\s*['"](?:@agent2live\/agent-runtime|[^'"]*loop\/engine)['"]\s*\)/,
     allow: [
       'packages/agent-runtime/src/**',
       // 启动扫描需要把审计错误追加到已有事件链，由共享的 chained emitter 承担。
@@ -64,8 +77,9 @@ export const RULES = [
   {
     id: 'provider-classes',
     files: ['apps/server/src/**'],
-    pattern:
-      /from\s+['"][^'"]*@agent2live\/providers['"][\s\S]*?(OpenAIChatProvider|SeedreamImageProvider|createMockChatProvider)/,
+    pattern: new RegExp(`from\\s+['"][^'"]*@agent2live\\/providers['"][\\s\\S]*?(${PROVIDER_ADAPTER_NAMES})`),
+    bindingPattern: /from\s+['"][^'"]*@agent2live\/providers['"]/,
+    bindingNames: new RegExp(PROVIDER_ADAPTER_NAMES),
     allow: ['apps/server/src/agent/gateway-provider.ts', 'apps/server/src/services/provider-registry.ts'],
     exemptTests: true,
     spanLines: true,
@@ -79,7 +93,7 @@ export const RULES = [
       'apps/server/src/agent/gateway-provider.ts',
       // 健康探针必须直接调用 provider，它们是 Provider 可用性的唯一观测点。
       'apps/server/src/services/provider-probes.ts',
-      // 以下为尚未迁移的遗留业务服务，A7b-2 前必须清零：
+      // 以下服务仍在直接调用 Provider，迁移到 Agent 工具后必须移除豁免：
       'apps/server/src/services/generations.ts',
       'apps/server/src/services/prompt-suggestions.ts',
       'apps/server/src/services/prompt-sync.ts'
@@ -118,7 +132,7 @@ export const RULES = [
       'apps/server/src/agent/sweep.test.ts',
       // 验收测试把该标识当作扫描词，断言运行时包内部零引用，不构成 Provider 依赖。
       'apps/server/src/agent/agent-layer-acceptance.test.ts',
-      // 以下为尚未迁移的遗留业务服务，A7b-2 前必须清零：
+      // 以下服务仍在直接调用 Provider，迁移到 Agent 工具后必须移除豁免：
       'apps/server/src/services/prompt-suggestions.ts',
       'apps/server/src/services/prompt-sync.ts',
       'apps/server/src/services/generations.ts'
@@ -195,20 +209,35 @@ function scanLines(file, source, rule) {
   const hits = []
   source.split(/\r?\n/).forEach((line, index) => {
     if (!rule.pattern.test(line)) return
-    if (rule.importPattern !== undefined && !rule.importPattern.test(line)) return
     hits.push(toHit(rule, file, index + 1))
   })
   return hits
 }
 
-function scanImportStatements(file, source, rule) {
+function scanBindingStatements(file, source, modulePattern, namePattern, rule) {
   const hits = []
-  for (const match of source.matchAll(IMPORT_STATEMENT)) {
-    const statement = match[0]
-    if (!rule.pattern.test(statement)) continue
-    const symbol = rule.importPattern.exec(statement)
-    if (symbol === null) continue
-    hits.push(toHit(rule, file, lineOf(source, match.index + symbol.index)))
+  for (const statementPattern of BINDING_STATEMENTS) {
+    for (const match of source.matchAll(statementPattern)) {
+      const statement = match[0]
+      if (!modulePattern.test(statement)) continue
+      const name = namePattern.exec(statement)
+      if (name !== null) {
+        hits.push(toHit(rule, file, lineOf(source, match.index + name.index)))
+        continue
+      }
+      // 星号再导出没有具名符号，但会把被守卫的模块整体暴露给业务代码。
+      if (STAR_REEXPORT.test(statement)) hits.push(toHit(rule, file, lineOf(source, match.index)))
+    }
+  }
+  return hits
+}
+
+function scanSourceMatches(file, source, pattern, rule) {
+  const flags = pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`
+  const regexp = new RegExp(pattern.source, flags)
+  const hits = []
+  for (const match of source.matchAll(regexp)) {
+    hits.push(toHit(rule, file, lineOf(source, match.index)))
   }
   return hits
 }
@@ -228,12 +257,19 @@ function scanSpanning(file, source, rule) {
 function sortAndDedupe(hits) {
   const seen = new Set()
   const unique = hits.filter((hit) => {
-    const key = `${hit.rule} ${hit.line}`
+    const key = `${hit.rule}:${hit.line}`
     if (seen.has(key)) return false
     seen.add(key)
     return true
   })
   return unique.sort((left, right) => left.line - right.line || left.rule.localeCompare(right.rule))
+}
+
+// A null line means the hit is not anchored to source (a stale allowlist entry),
+// so it is printed without a fabricated line number.
+export function formatViolation(violation) {
+  if (violation.line === null) return `${violation.rule} ${violation.file} ${violation.hint}`
+  return `${violation.rule} ${violation.file}:${violation.line} ${violation.hint}`
 }
 
 export function scanFile(file, source, rules = RULES) {
@@ -243,10 +279,24 @@ export function scanFile(file, source, rules = RULES) {
     if (!matchesAnyGlob(normalized, rule.files)) continue
     if (rule.exemptTests === true && isTestFile(normalized)) continue
     if (rule.allow.some((entry) => matchesAllowEntry(normalized, entry))) continue
-    if (rule.spanLines === true) hits.push(...scanSpanning(normalized, source, rule))
-    else if (rule.importPattern !== undefined) {
-      hits.push(...scanImportStatements(normalized, source, rule))
-    } else hits.push(...scanLines(normalized, source, rule))
+    let specialized = false
+    if (rule.importPattern !== undefined) {
+      specialized = true
+      hits.push(...scanBindingStatements(normalized, source, rule.pattern, rule.importPattern, rule))
+    }
+    if (rule.bindingNames !== undefined) {
+      specialized = true
+      hits.push(...scanBindingStatements(normalized, source, rule.bindingPattern, rule.bindingNames, rule))
+    }
+    if (rule.dynamicPattern !== undefined) {
+      specialized = true
+      hits.push(...scanSourceMatches(normalized, source, rule.dynamicPattern, rule))
+    }
+    if (rule.spanLines === true) {
+      specialized = true
+      hits.push(...scanSpanning(normalized, source, rule))
+    }
+    if (!specialized) hits.push(...scanLines(normalized, source, rule))
   }
   return sortAndDedupe(hits)
 }
@@ -268,7 +318,7 @@ export function validateAllowlist(scannedFiles, rules = RULES) {
       hits.push({
         rule: 'stale-allowlist',
         file: entry,
-        line: 0,
+        line: null,
         hint: `${rule.id} 的 allowlist 条目已过期：文件不存在或未纳入扫描`
       })
     }
@@ -320,7 +370,7 @@ function runCli() {
   }
 
   for (const violation of violations) {
-    console.error(`${violation.rule} ${violation.file}:${violation.line} ${violation.hint}`)
+    console.error(formatViolation(violation))
   }
   console.error(`\n共 ${violations.length} 处 agent-runtime 使用违规。`)
   process.exitCode = 1

@@ -1,7 +1,14 @@
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 
-import { RULES, scanAll, scanFile, validateAllowlist } from './check-agent-runtime-usage.mjs'
+import { RULES, formatViolation, scanAll, scanFile, validateAllowlist } from './check-agent-runtime-usage.mjs'
+
+const scriptPath = fileURLToPath(new URL('./check-agent-runtime-usage.mjs', import.meta.url))
 
 function ruleIds(hits) {
   return hits.map((hit) => hit.rule)
@@ -19,6 +26,25 @@ test('single-harness rejects a second construction point', () => {
 
 test('single-harness allows the harness adapter', () => {
   assert.deepEqual(scanFile('apps/server/src/agent/adapter.ts', 'createAgentHarness({})'), [])
+})
+
+test('single-harness rejects an aliased harness binding', () => {
+  const source = [
+    "import { createAgentHarness as make } from '@agent2live/agent-runtime'",
+    'const harness = make({})'
+  ].join('\n')
+  const hits = scanFile('apps/server/src/services/evil.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['single-harness'])
+  assert.equal(hits[0].line, 1)
+})
+
+test('single-harness rejects a rebound harness reference', () => {
+  const source = ['const make = createAgentHarness', 'const harness = make({})'].join('\n')
+  const hits = scanFile('apps/server/src/services/evil.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['single-harness'])
+  assert.equal(hits[0].line, 1)
 })
 
 test('single-harness exempts test files', () => {
@@ -82,11 +108,56 @@ test('single-loop allows the agent-runtime implementation package', () => {
   )
 })
 
+test('single-loop rejects a re-export of runLoop', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "export { runLoop } from '@agent2live/agent-runtime'"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+})
+
+test('single-loop rejects a multi-line type re-export of LoopEngine', () => {
+  const source = ['export type {', '  LoopEngine', "} from '@agent2live/agent-runtime'"].join('\n')
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+  assert.equal(hits[0].line, 2)
+})
+
+test('single-loop rejects a star re-export of the runtime barrel', () => {
+  const hits = scanFile('apps/server/src/services/x.ts', "export * from '@agent2live/agent-runtime'")
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+})
+
+test('single-loop rejects a dynamic agent-runtime import', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "const runtime = await import('@agent2live/agent-runtime')"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+})
+
+test('single-loop rejects a dynamic loop engine import', () => {
+  const hits = scanFile('apps/server/src/services/x.ts', "const loop = await import('../loop/engine')")
+
+  assert.deepEqual(ruleIds(hits), ['single-loop'])
+})
+
 test('single-loop exempts test files', () => {
   assert.deepEqual(
     scanFile(
       'apps/server/src/agent/restart.test.ts',
       "import { createChunkEmitter } from '@agent2live/agent-runtime'"
+    ),
+    []
+  )
+  assert.deepEqual(
+    scanFile(
+      'apps/server/src/agent/restart.test.ts',
+      "const runtime = await import('@agent2live/agent-runtime')"
     ),
     []
   )
@@ -176,8 +247,9 @@ test('provider-classes rejects adapter construction after an import', () => {
   ].join('\n')
   const hits = scanFile('apps/server/src/services/x.ts', source)
 
-  assert.deepEqual(ruleIds(hits), ['provider-classes'])
-  assert.equal(hits[0].line, 3)
+  assert.ok(hits.length > 0)
+  assert.ok(hits.every((hit) => hit.rule === 'provider-classes'))
+  assert.ok(hits.some((hit) => hit.line === 3))
 })
 
 test('provider-classes rejects adapter construction after a multi-line import', () => {
@@ -190,8 +262,47 @@ test('provider-classes rejects adapter construction after a multi-line import', 
   ].join('\n')
   const hits = scanFile('apps/server/src/services/x.ts', source)
 
+  assert.ok(hits.length > 0)
+  assert.ok(hits.every((hit) => hit.rule === 'provider-classes'))
+  assert.ok(hits.some((hit) => hit.line === 5))
+})
+
+test('provider-classes rejects an aliased adapter import', () => {
+  const source = [
+    "import { OpenAIChatProvider as provider } from '@agent2live/providers'",
+    'const instance = new provider({})'
+  ].join('\n')
+  const hits = scanFile('apps/server/src/services/x.ts', source)
+
   assert.deepEqual(ruleIds(hits), ['provider-classes'])
-  assert.equal(hits[0].line, 5)
+  assert.equal(hits[0].line, 1)
+})
+
+test('provider-classes rejects a re-exported adapter alias', () => {
+  const hits = scanFile(
+    'apps/server/src/services/x.ts',
+    "export { SeedreamImageProvider as ImageProvider } from '@agent2live/providers'"
+  )
+
+  assert.deepEqual(ruleIds(hits), ['provider-classes'])
+})
+
+test('provider-classes rejects a star re-export of the providers package', () => {
+  const hits = scanFile('apps/server/src/services/x.ts', "export * from '@agent2live/providers'")
+
+  assert.deepEqual(ruleIds(hits), ['provider-classes'])
+})
+
+test('binding rules ignore star re-exports of unrelated modules', () => {
+  assert.deepEqual(scanFile('apps/server/src/services/x.ts', "export * from './local'"), [])
+})
+
+test('provider-classes rejects exported mock image and art factories', () => {
+  for (const name of ['createMockImageProvider', 'createMockArtProvider']) {
+    const hits = scanFile('apps/server/src/services/x.ts', `import { ${name} } from '@agent2live/providers'`)
+
+    assert.deepEqual(ruleIds(hits), ['provider-classes'], name)
+  }
 })
 
 test('provider-classes allows the provider registry itself', () => {
@@ -444,4 +555,58 @@ test('the shipped allowlists are internally consistent', () => {
   )
 
   assert.deepEqual(validateAllowlist(scanned), [])
+})
+
+test('formatViolation prints rule, file:line and hint for source hits', () => {
+  const [hit] = scanFile('apps/server/src/services/evil.ts', 'const h = createAgentHarness({})')
+
+  assert.equal(
+    formatViolation(hit),
+    'single-harness apps/server/src/services/evil.ts:1 AgentHarness 只能在 agent/adapter.ts 构造一次'
+  )
+})
+
+test('formatViolation omits a fabricated line for stale entries', () => {
+  const [stale] = validateAllowlist(
+    ['apps/server/src/services/x.ts'],
+    [demoRule(['apps/server/src/http/**'])]
+  )
+
+  assert.equal(
+    formatViolation(stale),
+    'stale-allowlist apps/server/src/http/** demo 的 allowlist 条目已过期：文件不存在或未纳入扫描'
+  )
+  assert.doesNotMatch(formatViolation(stale), /:0/)
+})
+
+test('CLI reports a rule hit and a stale entry with a non-zero exit', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agent-runtime-gate-'))
+  try {
+    const copy = join(root, 'scripts', 'check-agent-runtime-usage.mjs')
+    mkdirSync(dirname(copy), { recursive: true })
+    writeFileSync(copy, readFileSync(scriptPath, 'utf8'))
+
+    const missingEntry = 'apps/server/src/services/provider-diagnostics.ts'
+    for (const rule of RULES) {
+      for (const entry of rule.allow) {
+        if (entry === missingEntry) continue
+        const file = entry.endsWith('/**') ? `${entry.slice(0, -3)}/fixture.ts` : entry
+        mkdirSync(dirname(join(root, file)), { recursive: true })
+        writeFileSync(join(root, file), '')
+      }
+    }
+    const violationPath = 'apps/server/src/services/gate-probe.ts'
+    mkdirSync(dirname(join(root, violationPath)), { recursive: true })
+    writeFileSync(join(root, violationPath), 'type X = ProviderRegistry\n')
+
+    const result = spawnSync(process.execPath, [copy], { encoding: 'utf8' })
+
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /^provider-boundary apps\/server\/src\/services\/gate-probe\.ts:1 /m)
+    assert.match(result.stderr, /^stale-allowlist apps\/server\/src\/services\/provider-diagnostics\.ts /m)
+    assert.doesNotMatch(result.stderr, /:0/)
+    assert.match(result.stderr, /共 2 处 agent-runtime 使用违规/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
