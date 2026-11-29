@@ -1,6 +1,10 @@
 import type { FastifyInstance } from 'fastify'
-import { startLive2DSeeThroughRunInputSchema } from '@agent2live/contracts'
+import {
+  startLive2DLayerAgentRunInputSchema,
+  startLive2DSeeThroughRunInputSchema
+} from '@agent2live/contracts'
 import { AppError } from '../errors'
+import type { LayerAgentService } from '../live2d/layers/layer-agent-service'
 import { PSD_LIMITS } from '../live2d/layers/psd-parser'
 import type { Live2DLayerImportService } from '../live2d/layers/layer-imports'
 import type { SeeThroughService } from '../live2d/layers/see-through-service'
@@ -9,6 +13,7 @@ import { mapMultipartError, readMultipart } from './multipart'
 
 export interface Live2DLayerRouteDeps {
   live2dLayerImports: Pick<Live2DLayerImportService, 'startPsdImport'>
+  live2dLayerAgent: Pick<LayerAgentService, 'start' | 'listCandidates'>
   live2dSeeThrough: Pick<SeeThroughService, 'start' | 'listCandidates'>
 }
 
@@ -72,5 +77,20 @@ export function registerLive2DLayerRoutes(app: FastifyInstance, deps: Live2DLaye
   app.get(candidates, async (request) => {
     const { id } = request.params as { id: string }
     return { items: deps.live2dSeeThrough.listCandidates(id) }
+  })
+
+  // 图层助手按文档启动：用户意图、选区与目标层随运行冻结，UI 之后只消费通用运行事件。
+  app.post('/api/v1/live2d-documents/:id/layer-agent-runs', async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const key = requireIdempotencyKey(request)
+    const input = startLive2DLayerAgentRunInputSchema.parse(request.body ?? {})
+    const body = await deps.live2dLayerAgent.start(id, input, key)
+    reply.status(202)
+    return body
+  })
+
+  app.get('/api/v1/live2d-documents/:id/layer-agent-runs', async (request) => {
+    const { id } = request.params as { id: string }
+    return { items: deps.live2dLayerAgent.listCandidates(id) }
   })
 }

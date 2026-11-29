@@ -170,10 +170,12 @@ describe('live2d layers decomposition registration', () => {
       limits: { maxSteps: 1, maxToolCalls: 1 }
     })
     expect(validateAgentDefinition(live2dLayerDecomposeDefinition)).toEqual([])
-    expect(live2dLayerDefinitions.map((definition) => definition.id)).toEqual([
-      LIVE2D_LAYERS_IMPORT_PSD_ID,
-      LIVE2D_LAYERS_DECOMPOSE_ID
-    ])
+    expect(live2dLayerDefinitions.map((definition) => definition.id)).toEqual(
+      expect.arrayContaining([LIVE2D_LAYERS_IMPORT_PSD_ID, LIVE2D_LAYERS_DECOMPOSE_ID])
+    )
+    expect(new Set(live2dLayerDefinitions.map((definition) => definition.id)).size).toBe(
+      live2dLayerDefinitions.length
+    )
     expect(live2dLayerDecomposeDefinition.toolWorkflow?.[0]).toMatchObject({
       toolId: LAYERS_DECOMPOSE_TOOL_ID
     })

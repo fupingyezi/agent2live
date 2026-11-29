@@ -1,0 +1,208 @@
+import type Database from 'better-sqlite3'
+import {
+  hashCanonical,
+  isTerminalRunStatus,
+  live2dLayerDocumentStateSchema,
+  type Live2DEditRunDto,
+  type StartLive2DLayerAgentRunInput
+} from '@agent2live/contracts'
+import type { AgentHarness, AgentRunRecord } from '@agent2live/agent-runtime'
+import {
+  LIVE2D_LAYERS_OPTIMIZE_ID,
+  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+  live2dLayerOptimizeDefinition
+} from './layer-agent-workflow'
+import { AppError } from '../../errors'
+import type { AssetService } from '../../services/assets'
+import type { ProviderConnectionService } from '../../services/provider-connections'
+import { resolveChatSelection } from '../preparation/planner'
+import type { Live2DDocumentService } from '../documents'
+import type { Live2DEditRunService } from '../edit-runs'
+import type { Live2DProjectService } from '../projects'
+import type { LayerAgentAdapter } from './layer-agent-adapter'
+
+const FINALIZE_POLL_INTERVAL_MS = 100
+
+/** 收尾在定义墙钟之外只留短暂余量，避免卡在边界的运行永远停在运行中。 */
+const FINALIZE_GRACE_MS = 30_000
+
+const RECONCILE_LIMIT = 100
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function failureCode(error: unknown): string {
+  if (isRecord(error)) {
+    const code = error.code
+    if (typeof code === 'string' && code.length > 0) return code.slice(0, 64)
+  }
+  return error instanceof Error ? error.name : 'UNKNOWN'
+}
+
+export interface LayerAgentServiceDeps {
+  db: Database.Database
+  documents: Live2DDocumentService
+  projects: Live2DProjectService
+  editRuns: Live2DEditRunService
+  assets: Pick<AssetService, 'getAsset'>
+  connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
+  agent: Pick<AgentHarness, 'createRun' | 'getRun'>
+  adapter: LayerAgentAdapter
+}
+
+/**
+ * 图层助手运行只创建共享 Harness 的编排运行并立即返回；候选由适配器在请求之外
+ * 校验提案与基底后写入编辑运行，接受前不改写图层文档。
+ */
+export class LayerAgentService {
+  constructor(private readonly deps: LayerAgentServiceDeps) {}
+
+  async start(
+    documentId: string,
+    input: StartLive2DLayerAgentRunInput,
+    idempotencyKey: string
+  ): Promise<{ agentRunId: string }> {
+    const intent = input.intent.trim()
+    if (intent.length === 0) {
+      throw new AppError('REQUEST_INVALID', { reason: 'intent must not be blank' })
+    }
+    const document = this.deps.documents.get(documentId)
+    if (document.kind !== 'layers') {
+      throw new AppError('REQUEST_INVALID', { reason: 'layer agent runs require a layers document' })
+    }
+    const version = this.deps.projects.getVersion(document.live2dProjectVersionId)
+    if (document.rowVersion !== input.expectedDocumentRowVersion) {
+      throw new AppError('ROW_VERSION_CONFLICT', {
+        expected: input.expectedDocumentRowVersion,
+        actual: document.rowVersion
+      })
+    }
+    const state = live2dLayerDocumentStateSchema.safeParse(document.state)
+    if (!state.success) {
+      throw new AppError('REQUEST_INVALID', { reason: 'layers document has no valid layer state' })
+    }
+    const targetLayerIds = [...new Set(input.targetLayerIds)]
+    if (targetLayerIds.length !== input.targetLayerIds.length) {
+      throw new AppError('REQUEST_INVALID', { reason: 'target layer ids must be unique' })
+    }
+    const knownLayerIds = new Set(state.data.items.map((item) => item.id))
+    const foreign = targetLayerIds.filter((layerId) => !knownLayerIds.has(layerId))
+    if (foreign.length > 0) {
+      throw new AppError('REQUEST_INVALID', {
+        reason: `target layers are not in the document: ${foreign.join(', ')}`.slice(0, 200)
+      })
+    }
+    const mask = this.deps.assets.getAsset(input.selectionMaskAssetId)
+    if (!mask.mediaType.startsWith('image/')) {
+      throw new AppError('REQUEST_INVALID', { reason: 'selection mask must be an image asset' })
+    }
+    const selection = resolveChatSelection(this.deps.connections)
+    if (selection === null) {
+      throw new AppError('PROVIDER_NOT_CONFIGURED', {})
+    }
+    const context: Record<string, unknown> = {
+      projectVersionId: version.id,
+      documentId: document.id,
+      documentKind: 'layers',
+      intent,
+      selectionMaskAssetId: input.selectionMaskAssetId,
+      targetLayerIds,
+      baseRowVersion: document.rowVersion,
+      baseContentHash: document.contentHash
+    }
+    let run: AgentRunRecord
+    try {
+      run = await this.deps.agent.createRun({
+        definitionId: LIVE2D_LAYERS_OPTIMIZE_ID,
+        definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+        scope: { kind: 'live2dDocument', id: document.id },
+        context,
+        provider: { connectionId: selection.providerConnectionId, modelId: selection.modelId },
+        idempotencyKey: `live2d.layers.optimize:${hashCanonical({
+          projectVersionId: version.id,
+          documentId: document.id,
+          intent,
+          selectionMaskAssetId: input.selectionMaskAssetId,
+          targetLayerIds,
+          baseRowVersion: document.rowVersion,
+          baseContentHash: document.contentHash,
+          providerConnectionId: selection.providerConnectionId,
+          providerModelId: selection.modelId,
+          idempotencyKey
+        }).slice(0, 64)}`
+      })
+    } catch (error) {
+      if (isRecord(error) && error.code === 'IDEMPOTENCY_KEY_REUSED') {
+        throw new AppError('IDEMPOTENCY_KEY_REUSED', { scope: 'live2dLayerAgent' })
+      }
+      throw error
+    }
+    if (this.deps.editRuns.findByAgentRunId(run.id) === null) {
+      void this.finalizeRun(run.id).catch((error: unknown) => {
+        console.error('live2d layer agent finalize failed', {
+          runId: run.id,
+          code: failureCode(error)
+        })
+      })
+    }
+    return { agentRunId: run.id }
+  }
+
+  listCandidates(documentId: string): Live2DEditRunDto[] {
+    const document = this.deps.documents.get(documentId)
+    if (document.kind !== 'layers') {
+      throw new AppError('REQUEST_INVALID', { reason: 'layer candidates require a layers document' })
+    }
+    return this.deps.editRuns.listForDocument(document.id)
+  }
+
+  /** 启动扫描补齐崩溃窗口：已完成但没有候选的运行按同一收尾逻辑补记一次。 */
+  async reconcile(): Promise<void> {
+    const rows = this.deps.db
+      .prepare(
+        `select id from agent_runs
+         where definition_id = ? and definition_version = ?
+           and status = 'completed' and scope_kind = 'live2dDocument'
+           and not exists (select 1 from live2d_edit_runs where agent_run_id = agent_runs.id)
+         order by created_at asc
+         limit ?`
+      )
+      .all(LIVE2D_LAYERS_OPTIMIZE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, RECONCILE_LIMIT) as Array<{
+      id: string
+    }>
+    for (const row of rows) {
+      try {
+        const run = await this.deps.agent.getRun(row.id)
+        if (run === null) continue
+        await this.deps.adapter.finalizeCompletedRun(run)
+      } catch (error) {
+        console.error('live2d layer agent reconcile failed', {
+          runId: row.id,
+          code: failureCode(error)
+        })
+      }
+    }
+  }
+
+  private async finalizeRun(runId: string): Promise<void> {
+    let run = await this.deps.agent.getRun(runId)
+    if (run === null) return
+    const deadline = Date.now() + live2dLayerOptimizeDefinition.limits.maxWallTimeMs + FINALIZE_GRACE_MS
+    while (!isTerminalRunStatus(run.status)) {
+      if (Date.now() >= deadline) return
+      await delay(FINALIZE_POLL_INTERVAL_MS)
+      const next = await this.deps.agent.getRun(runId)
+      if (next === null) return
+      run = next
+    }
+    if (run.status !== 'completed') return
+    await this.deps.adapter.finalizeCompletedRun(run)
+  }
+}

@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { SandboxBackend, SkillStore } from '@agent2live/agent-runtime'
 import { buildApp } from '../../src/app'
 import { openDatabase } from '../../src/db/client'
 import { migrate } from '../../src/db/migrate'
@@ -38,6 +39,8 @@ export async function createTestApp(
     secrets?: SecretResolver
     psdParse?: PsdParse
     seeThrough?: SeeThroughRuntimeOptions
+    sandbox?: SandboxBackend
+    skillStore?: SkillStore
   } = {}
 ): Promise<
   TestDatabase & {
@@ -64,7 +67,9 @@ export async function createTestApp(
       jobHandlers: testJobHandlers(),
       workerId: 'test-worker',
       ...(options.psdParse === undefined ? {} : { psdParse: options.psdParse }),
-      ...(options.seeThrough === undefined ? {} : { seeThrough: options.seeThrough })
+      ...(options.seeThrough === undefined ? {} : { seeThrough: options.seeThrough }),
+      ...(options.sandbox === undefined ? {} : { sandbox: options.sandbox }),
+      ...(options.skillStore === undefined ? {} : { skillStore: options.skillStore })
     }),
     ...options.services
   }

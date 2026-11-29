@@ -233,6 +233,7 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
     })
     registerLive2DLayerRoutes(scope, {
       live2dLayerImports: services.live2dLayerImports,
+      live2dLayerAgent: services.live2dLayerAgent,
       live2dSeeThrough: services.live2dSeeThrough
     })
     registerForkRoutes(scope, {

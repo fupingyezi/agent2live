@@ -1,0 +1,561 @@
+import sharp from 'sharp'
+import { z } from 'zod'
+import {
+  layerOperationsSchema,
+  live2dLayerDocumentStateSchema,
+  validateLayerOperations,
+  type LayerOperation,
+  type Live2DLayerDocumentItem,
+  type Live2DLayerDocumentState,
+  type ProviderModelSelection
+} from '@agent2live/contracts'
+import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
+import { AppError } from '../../errors'
+import type { AssetService } from '../../services/assets'
+import type { ProviderConnectionService } from '../../services/provider-connections'
+import type { ProviderRegistry } from '../../services/provider-registry'
+import type { Live2DDocumentService } from '../documents'
+import type { LayerPreviewService } from './preview-service'
+
+export const LIVE2D_LAYER_DOCUMENT_SCOPE_KIND = 'live2dDocument'
+
+export const LIVE2D_LAYER_AGENT_TOOL_VERSION = '1.0.0'
+
+export const LAYER_DOCUMENT_READ_TOOL_ID = 'document.read'
+
+export const LAYER_SELECTION_INSPECT_TOOL_ID = 'selection.inspect'
+
+export const LAYER_PREVIEW_TOOL_ID = 'layer.preview'
+
+export const LAYER_ASSET_GENERATE_TOOL_ID = 'asset.generate'
+
+const entityIdSchema = z.string().min(1).max(64)
+
+const readTimeoutMs = 10_000
+
+const inspectTimeoutMs = 20_000
+
+const previewTimeoutMs = 60_000
+
+const GENERATE_TIMEOUT_MS = 300_000
+
+const READ_MAX_OUTPUT_BYTES = 64 * 1024
+
+const INSPECT_MAX_OUTPUT_BYTES = 16 * 1024
+
+const PREVIEW_MAX_OUTPUT_BYTES = 16 * 1024
+
+const GENERATE_MAX_OUTPUT_BYTES = 8 * 1024
+
+/** 单次生成只接受一张图片，尺寸与目标图层包围盒的常见上限一致。 */
+const GENERATE_MAX_EDGE = 2048
+
+/** 选区 mask 与 PSD 画布同界；4096² 已覆盖常见立绘尺寸，更大的资产不进入逐像素扫描。 */
+const MAX_MASK_PIXELS = 16_777_216
+
+export const layerDocumentReadInputSchema = z.object({ documentId: entityIdSchema }).strict()
+
+export type LayerDocumentReadInput = z.infer<typeof layerDocumentReadInputSchema>
+
+export const layerSelectionInspectInputSchema = z
+  .object({ documentId: entityIdSchema, maskAssetId: entityIdSchema })
+  .strict()
+
+export type LayerSelectionInspectInput = z.infer<typeof layerSelectionInspectInputSchema>
+
+export const layerPreviewInputSchema = z
+  .object({ documentId: entityIdSchema, operations: layerOperationsSchema.optional() })
+  .strict()
+
+export type LayerPreviewInput = z.infer<typeof layerPreviewInputSchema>
+
+export const layerAssetGenerateInputSchema = z
+  .object({
+    documentId: entityIdSchema,
+    prompt: z.string().min(1).max(4000),
+    width: z.number().int().min(1).max(GENERATE_MAX_EDGE),
+    height: z.number().int().min(1).max(GENERATE_MAX_EDGE),
+    layerId: entityIdSchema.optional(),
+    referenceAssetIds: z.array(entityIdSchema).max(4).optional()
+  })
+  .strict()
+
+export type LayerAssetGenerateInput = z.infer<typeof layerAssetGenerateInputSchema>
+
+export interface LayerDocumentSummaryItem {
+  id: string
+  name: string
+  role: Live2DLayerDocumentItem['role']
+  bbox: [number, number, number, number]
+  visible: boolean
+  opacity: number
+  locked: boolean
+  hasPixelAsset: boolean
+}
+
+/** 摘要只暴露索引与目标层缩略图，不携带完整状态或原始 PSD 引用。 */
+export const layerDocumentSummarySchema = z
+  .object({
+    schemaVersion: z.literal('live2d-layer-summary/1'),
+    documentId: entityIdSchema,
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    layerCount: z.number().int().positive(),
+    items: z
+      .array(
+        z
+          .object({
+            id: entityIdSchema,
+            name: z.string().min(1).max(255),
+            role: z.string().min(1).max(40),
+            bbox: z.tuple([z.number().int(), z.number().int(), z.number().int(), z.number().int()]),
+            visible: z.boolean(),
+            opacity: z.number().min(0).max(1),
+            locked: z.boolean(),
+            hasPixelAsset: z.boolean()
+          })
+          .strict()
+      )
+      .max(256),
+    samples: z
+      .array(
+        z
+          .object({
+            layerId: entityIdSchema,
+            previewAssetId: entityIdSchema
+          })
+          .strict()
+      )
+      .max(16),
+    validation: z
+      .object({
+        passed: z.boolean(),
+        blockers: z.array(z.string().max(200)).max(512),
+        warnings: z.array(z.string().max(200)).max(512)
+      })
+      .strict()
+  })
+  .strict()
+
+export type LayerDocumentSummary = z.infer<typeof layerDocumentSummarySchema>
+
+export const layerSelectionInspectionSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-selection-inspection/1'),
+    assetId: entityIdSchema,
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    bbox: z.tuple([z.number().int(), z.number().int(), z.number().int(), z.number().int()]).nullable(),
+    pixelCount: z.number().int().nonnegative(),
+    coverage: z.number().min(0).max(1)
+  })
+  .strict()
+
+export type LayerSelectionInspection = z.infer<typeof layerSelectionInspectionSchema>
+
+export const layerPreviewResultSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-layer-preview/1'),
+    documentId: entityIdSchema,
+    beforeAssetId: entityIdSchema,
+    afterAssetId: entityIdSchema,
+    width: z.number().int().positive(),
+    height: z.number().int().positive()
+  })
+  .strict()
+
+export type LayerPreviewToolResult = z.infer<typeof layerPreviewResultSchema>
+
+export const layerGeneratedAssetSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-layer-generated-asset/1'),
+    assetId: entityIdSchema,
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    providerVersion: z.string().min(1).max(128)
+  })
+  .strict()
+
+export type LayerGeneratedAsset = z.infer<typeof layerGeneratedAssetSchema>
+
+export type LayerAssetGenerateCallback = (
+  input: LayerAssetGenerateInput,
+  context: { runId: string; signal: AbortSignal }
+) => Promise<LayerGeneratedAsset>
+
+export interface LayerAgentToolDeps {
+  documents: Pick<Live2DDocumentService, 'get'>
+  assets: Pick<AssetService, 'getAsset' | 'openContent'>
+  previews: Pick<LayerPreviewService, 'render'>
+  generateAsset: LayerAssetGenerateCallback
+}
+
+export interface LayerAssetGenerateCallbackDeps {
+  assets: Pick<AssetService, 'openContent' | 'ingestGenerated'>
+  connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
+  registry: Pick<ProviderRegistry, 'image'>
+}
+
+function parseLayersState(value: Record<string, unknown>): Live2DLayerDocumentState {
+  const parsed = live2dLayerDocumentStateSchema.safeParse(value)
+  if (!parsed.success) {
+    throw new AppError('REQUEST_INVALID', { reason: 'layers document has no valid layer state' })
+  }
+  return parsed.data
+}
+
+/**
+ * 工具只能绑定到运行自身的图层文档：文档种类由宿主解析，模型提供的文档 id
+ * 必须与 run scope 一致，基底 hash 取当前文档以便策略层拒绝运行中途的改动。
+ */
+function layersDocumentScope(
+  documents: Pick<Live2DDocumentService, 'get'>,
+  toolId: string,
+  options: { validate?: (state: Live2DLayerDocumentState, input: unknown) => void } = {}
+): ToolScope {
+  return {
+    kinds: [LIVE2D_LAYER_DOCUMENT_SCOPE_KIND],
+    requiresBase: true,
+    async resolveBinding(value, context) {
+      if (context.run.scope.kind !== LIVE2D_LAYER_DOCUMENT_SCOPE_KIND) {
+        throw new Error(`${toolId} requires a live2dDocument run scope`)
+      }
+      const documentId =
+        value !== null && typeof value === 'object' && 'documentId' in value
+          ? (value as { documentId?: unknown }).documentId
+          : undefined
+      if (documentId !== context.run.scope.id) {
+        throw new Error(`${toolId} documentId does not match the run scope`)
+      }
+      const document = documents.get(context.run.scope.id)
+      if (document.kind !== 'layers') {
+        throw new Error(`${toolId} requires a layers document`)
+      }
+      if (options.validate !== undefined) {
+        options.validate(parseLayersState(document.state), value)
+      }
+      return {
+        rootScope: context.run.scope,
+        resource: {
+          kind: LIVE2D_LAYER_DOCUMENT_SCOPE_KIND,
+          id: document.id,
+          baseHash: document.contentHash
+        }
+      }
+    }
+  }
+}
+
+function layerIdsIn(state: Live2DLayerDocumentState): Set<string> {
+  return new Set(state.items.map((item) => item.id))
+}
+
+function requireKnownLayerIds(
+  state: Live2DLayerDocumentState,
+  layerIds: readonly string[],
+  toolId: string
+): void {
+  const known = layerIdsIn(state)
+  for (const layerId of layerIds) {
+    if (!known.has(layerId)) {
+      throw new Error(`${toolId} layer id is not in the document: ${layerId}`)
+    }
+  }
+}
+
+function operationsLayerIds(operations: readonly LayerOperation[]): string[] {
+  return operations.flatMap((operation) =>
+    operation.type === 'add_layer' ? [operation.layer.id] : [operation.layerId]
+  )
+}
+
+/** 预览与生成的作用域额外拒绝未知图层与不可执行的操作批次，避免先渲染再失败。 */
+function validatePreviewInput(state: Live2DLayerDocumentState, value: unknown): void {
+  const parsed = layerPreviewInputSchema.safeParse(value)
+  if (!parsed.success || parsed.data.operations === undefined) return
+  requireKnownLayerIds(state, operationsLayerIds(parsed.data.operations), LAYER_PREVIEW_TOOL_ID)
+  const validation = validateLayerOperations(state, parsed.data.operations, { actor: 'ai' })
+  if (!validation.valid) {
+    throw new Error(`${LAYER_PREVIEW_TOOL_ID} cannot render invalid operations`)
+  }
+}
+
+function validateGenerateInput(
+  assets: Pick<AssetService, 'getAsset'>,
+  state: Live2DLayerDocumentState,
+  value: unknown
+): void {
+  const parsed = layerAssetGenerateInputSchema.safeParse(value)
+  if (!parsed.success) return
+  if (parsed.data.layerId !== undefined) {
+    requireKnownLayerIds(state, [parsed.data.layerId], LAYER_ASSET_GENERATE_TOOL_ID)
+  }
+  for (const assetId of parsed.data.referenceAssetIds ?? []) {
+    if (!assets.getAsset(assetId).mediaType.startsWith('image/')) {
+      throw new Error(`${LAYER_ASSET_GENERATE_TOOL_ID} reference asset is not an image`)
+    }
+  }
+}
+
+/** 摘要覆盖全部图层的索引事实，缩略图样本单独列出，调用方无需读取完整状态。 */
+export function readLayerDocumentSummary(
+  documents: Pick<Live2DDocumentService, 'get'>,
+  input: LayerDocumentReadInput
+): LayerDocumentSummary {
+  const document = documents.get(input.documentId)
+  if (document.kind !== 'layers') {
+    throw new AppError('REQUEST_INVALID', { reason: 'document.read requires a layers document' })
+  }
+  const state = parseLayersState(document.state)
+  const items: LayerDocumentSummaryItem[] = state.items.map((item) => ({
+    id: item.id,
+    name: item.name,
+    role: item.role,
+    bbox: [item.bbox[0], item.bbox[1], item.bbox[2], item.bbox[3]],
+    visible: item.visible,
+    opacity: item.opacity,
+    locked: item.locked,
+    hasPixelAsset: item.pixelAssetId !== undefined
+  }))
+  return {
+    schemaVersion: 'live2d-layer-summary/1',
+    documentId: document.id,
+    width: state.width,
+    height: state.height,
+    layerCount: state.items.length,
+    items,
+    samples: state.items.slice(0, 16).map((item) => ({
+      layerId: item.id,
+      previewAssetId: item.previewAssetId
+    })),
+    validation: state.validation
+  }
+}
+
+/** 选区只返回包围盒与覆盖率；完整 mask 字节留在资产存储中，按选区裁剪由调用方完成。 */
+export async function inspectSelectionMask(
+  deps: Pick<LayerAgentToolDeps, 'assets'>,
+  input: LayerSelectionInspectInput
+): Promise<LayerSelectionInspection> {
+  const asset = deps.assets.getAsset(input.maskAssetId)
+  if (!asset.mediaType.startsWith('image/')) {
+    throw new AppError('REQUEST_INVALID', { reason: 'selection mask must be an image asset' })
+  }
+  // mask 会按 RGBA 全量解码；超过画布上限的资产在读取前拒绝，避免一次检查占用数百 MB。
+  if (asset.width !== null && asset.height !== null && asset.width * asset.height > MAX_MASK_PIXELS) {
+    throw new AppError('REQUEST_INVALID', { reason: 'selection mask is too large' })
+  }
+  const { data, info } = await sharp(deps.assets.openContent(input.maskAssetId).bytes)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+  let minX = info.width
+  let minY = info.height
+  let maxX = -1
+  let maxY = -1
+  let pixelCount = 0
+  for (let y = 0; y < info.height; y += 1) {
+    for (let x = 0; x < info.width; x += 1) {
+      const alpha = data[(y * info.width + x) * 4 + 3] ?? 0
+      if (alpha === 0) continue
+      pixelCount += 1
+      if (x < minX) minX = x
+      if (y < minY) minY = y
+      if (x > maxX) maxX = x
+      if (y > maxY) maxY = y
+    }
+  }
+  const empty = pixelCount === 0
+  return {
+    schemaVersion: 'live2d-selection-inspection/1',
+    assetId: input.maskAssetId,
+    width: info.width,
+    height: info.height,
+    bbox: empty ? null : [minX, minY, maxX + 1, maxY + 1],
+    pixelCount,
+    coverage: Number((pixelCount / (info.width * info.height)).toFixed(6))
+  }
+}
+
+function toolParameters(properties: Record<string, unknown>, required: string[]): Record<string, unknown> {
+  return { type: 'object', properties, required }
+}
+
+/**
+ * 图层助手的宿主工具：读取与选区检查只读，预览只登记内容寻址的对比图，
+ * 新像素生成属于外部副作用因此每次都需要审批。任何工具都不写图层文档；
+ * 候选写入只发生在运行收尾阶段，由编辑运行服务统一记录。
+ */
+export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly ToolHandle[] {
+  const readDocument = defineTool(
+    {
+      id: LAYER_DOCUMENT_READ_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description: '读取当前图层文档的图层索引、包围盒、锁定与可见性摘要，以及少量缩略图引用。',
+      inputSchema: layerDocumentReadInputSchema,
+      outputSchema: layerDocumentSummarySchema,
+      parametersJson: toolParameters({ documentId: { type: 'string' } }, ['documentId']),
+      sideEffect: 'read',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, LAYER_DOCUMENT_READ_TOOL_ID),
+      timeoutMs: readTimeoutMs,
+      maxOutputBytes: READ_MAX_OUTPUT_BYTES,
+      concurrency: 'safe'
+    },
+    async (value) => readLayerDocumentSummary(input.documents, value)
+  )
+
+  const inspectSelection = defineTool(
+    {
+      id: LAYER_SELECTION_INSPECT_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description: '检查选区 mask 的尺寸、包围盒与覆盖率；不返回完整 mask 字节。',
+      inputSchema: layerSelectionInspectInputSchema,
+      outputSchema: layerSelectionInspectionSchema,
+      parametersJson: toolParameters({ documentId: { type: 'string' }, maskAssetId: { type: 'string' } }, [
+        'documentId',
+        'maskAssetId'
+      ]),
+      sideEffect: 'read',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, LAYER_SELECTION_INSPECT_TOOL_ID),
+      timeoutMs: inspectTimeoutMs,
+      maxOutputBytes: INSPECT_MAX_OUTPUT_BYTES,
+      concurrency: 'safe'
+    },
+    async (value) => inspectSelectionMask(input, value)
+  )
+
+  const previewLayer = defineTool(
+    {
+      id: LAYER_PREVIEW_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description: '按声明式操作渲染修改前后的合成预览并登记为内容寻址资产。',
+      inputSchema: layerPreviewInputSchema,
+      outputSchema: layerPreviewResultSchema,
+      parametersJson: toolParameters(
+        { documentId: { type: 'string' }, operations: { type: 'array', items: { type: 'object' } } },
+        ['documentId']
+      ),
+      sideEffect: 'proposal',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, LAYER_PREVIEW_TOOL_ID, {
+        validate: validatePreviewInput
+      }),
+      timeoutMs: previewTimeoutMs,
+      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+      concurrency: 'safe'
+    },
+    async (value) => {
+      const document = input.documents.get(value.documentId)
+      if (document.kind !== 'layers') {
+        throw new AppError('REQUEST_INVALID', { reason: 'layer.preview requires a layers document' })
+      }
+      const state = parseLayersState(document.state)
+      const rendered = await input.previews.render({
+        documentId: document.id,
+        state,
+        operations: value.operations ?? null
+      })
+      return {
+        schemaVersion: 'live2d-layer-preview/1' as const,
+        documentId: document.id,
+        beforeAssetId: rendered.beforeAssetId,
+        afterAssetId: rendered.afterAssetId,
+        width: rendered.width,
+        height: rendered.height
+      }
+    }
+  )
+
+  const generateAsset = defineTool(
+    {
+      id: LAYER_ASSET_GENERATE_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description: '为局部修补生成新的像素资产；外部生成需要用户逐次批准。',
+      inputSchema: layerAssetGenerateInputSchema,
+      outputSchema: layerGeneratedAssetSchema,
+      parametersJson: toolParameters(
+        {
+          documentId: { type: 'string' },
+          prompt: { type: 'string' },
+          width: { type: 'integer' },
+          height: { type: 'integer' },
+          layerId: { type: 'string' },
+          referenceAssetIds: { type: 'array', items: { type: 'string' } }
+        },
+        ['documentId', 'prompt', 'width', 'height']
+      ),
+      sideEffect: 'external',
+      approval: 'always',
+      scope: layersDocumentScope(input.documents, LAYER_ASSET_GENERATE_TOOL_ID, {
+        validate: (state, value) => validateGenerateInput(input.assets, state, value)
+      }),
+      timeoutMs: GENERATE_TIMEOUT_MS,
+      maxOutputBytes: GENERATE_MAX_OUTPUT_BYTES,
+      concurrency: 'exclusive'
+    },
+    async (value, context) => input.generateAsset(value, { runId: context.runId, signal: context.signal })
+  )
+
+  return [readDocument, inspectSelection, previewLayer, generateAsset]
+}
+
+/** 图像 Provider 选择与聊天 Provider 解耦：第一个启用且带图像模型的连接参与生成。 */
+function requireImageSelection(
+  connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
+): ProviderModelSelection {
+  for (const connection of connections.list()) {
+    if (!connection.enabled) continue
+    try {
+      return connections.resolveModel(connection.id, 'image')
+    } catch {
+      // 没有图像模型的连接不参与选择；继续尝试下一个启用连接。
+    }
+  }
+  throw new AppError('PROVIDER_NOT_CONFIGURED', { reason: 'NO_IMAGE_PROVIDER' })
+}
+
+/**
+ * asset.generate 的宿主实现：在共享运行的工具执行内解析图像 Provider，
+ * 把参考资产作为只读输入送出，生成结果只有入库成资产后才会交给模型。
+ */
+export function createLayerAssetGenerateCallback(
+  input: LayerAssetGenerateCallbackDeps
+): LayerAssetGenerateCallback {
+  return async (value, context) => {
+    if (context.signal.aborted) throw new Error('aborted')
+    const selection = requireImageSelection(input.connections)
+    const provider = await input.registry.image(selection.providerConnectionId, selection)
+    const referenceImages = (value.referenceAssetIds ?? []).map((assetId) => {
+      const reference = input.assets.openContent(assetId)
+      return { mimeType: reference.asset.mediaType, data: reference.bytes, role: 'reference' as const }
+    })
+    const result = await provider.generate(
+      {
+        prompt: value.prompt,
+        referenceImages,
+        count: 1,
+        size: `${value.width}x${value.height}`
+      },
+      { requestId: context.runId, signal: context.signal }
+    )
+    const image = result.images[0]
+    if (!image) {
+      throw new AppError('PROVIDER_INVALID_RESPONSE', { reason: 'image provider returned no image' })
+    }
+    const ingested = await input.assets.ingestGenerated({
+      bytes: image.data,
+      mimeType: image.mimeType,
+      sourceRef: `live2d-layer-asset:${context.runId}`,
+      modelRef: result.model
+    })
+    return {
+      schemaVersion: 'live2d-layer-generated-asset/1',
+      assetId: ingested.asset.id,
+      width: ingested.asset.width ?? image.width,
+      height: ingested.asset.height ?? image.height,
+      providerVersion: result.model
+    }
+  }
+}

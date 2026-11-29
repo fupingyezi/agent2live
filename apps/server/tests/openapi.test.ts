@@ -125,7 +125,7 @@ describe('openapi manifest groups', () => {
 
   it('covers Live2D projects, versions, editable documents and candidate decisions', () => {
     const group = manifest.filter((operation) => operation.group === 'live2d')
-    expect(group).toHaveLength(28)
+    expect(group).toHaveLength(30)
     expect(group.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
       expect.arrayContaining([
         'POST /api/v1/art-projects/:id/live2d-projects',
@@ -149,6 +149,8 @@ describe('openapi manifest groups', () => {
         'GET /api/v1/live2d-project-versions/:id/preparation/audits/:auditId',
         'POST /api/v1/live2d-project-versions/:id/preparation/audits/:auditId/decisions',
         'POST /api/v1/live2d-project-versions/:id/preparation/ready',
+        'POST /api/v1/live2d-documents/:id/layer-agent-runs',
+        'GET /api/v1/live2d-documents/:id/layer-agent-runs',
         'POST /api/v1/live2d-documents/:id/preparation-plan-runs',
         'POST /api/v1/live2d-documents/:id/ready-art-runs',
         'POST /api/v1/live2d-documents/:id/ready-art-uploads',

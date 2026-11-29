@@ -10,6 +10,7 @@ import {
   planPreparationInputSchema,
   setLive2DStageInputSchema,
   startLive2DAuditInputSchema,
+  startLive2DLayerAgentRunInputSchema,
   startLive2DSeeThroughRunInputSchema
 } from '@agent2live/contracts'
 import { id, json, params, type OperationSpec } from './types'
@@ -356,6 +357,31 @@ export const live2dOperations: OperationSpec[] = [
     summary: '列出图层文档候选',
     description: '返回该版本图层文档的全部编辑运行，按创建时间倒序。',
     params: params({ id: id('l2dpv') }),
+    responses: { 200: json('Live2DEditRunListResponse') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-documents/:id/layer-agent-runs',
+    operationId: 'live2d.layers.agent.start',
+    tag: 'Live2D',
+    summary: '启动图层助手运行',
+    description:
+      '校验图层文档 rowVersion、选区与目标层后只创建共享 Agent 编排运行并立即返回 202；候选在收尾阶段校验操作与预览后写入编辑运行，接受前不改写图层文档。',
+    params: params({ id: id('l2ddoc') }),
+    request: { kind: 'json', schema: startLive2DLayerAgentRunInputSchema },
+    headers: ['idempotency-key'],
+    responses: { 202: json('Live2DLayerAgentRunStartResult') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d-documents/:id/layer-agent-runs',
+    operationId: 'live2d.layers.agent.candidates.list',
+    tag: 'Live2D',
+    summary: '列出图层助手候选',
+    description: '返回该图层文档的全部编辑运行，按创建时间倒序。',
+    params: params({ id: id('l2ddoc') }),
     responses: { 200: json('Live2DEditRunListResponse') }
   }
 ]

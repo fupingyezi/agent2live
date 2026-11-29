@@ -1,4 +1,11 @@
-import { LIVE2D_DOCUMENT_KINDS, type Live2DDocumentDto, type Live2DDocumentKind } from '@agent2live/contracts'
+import {
+  LIVE2D_DOCUMENT_KINDS,
+  live2dLayerDocumentStateSchema,
+  layerOperationsSchema,
+  type LayerOperation,
+  type Live2DDocumentDto,
+  type Live2DDocumentKind
+} from '@agent2live/contracts'
 import type { AgentDefinition, ToolHandle } from '@agent2live/agent-runtime'
 import { live2dLayerDefinitions } from '../agent/definitions/live2d-layers'
 import { live2dPreparationDefinitions } from '../agent/definitions/live2d-preparation'
@@ -46,6 +53,14 @@ interface Live2DDocumentSnapshot {
   layerReadyArtAssetId: string | null
   providerMode: string | null
   consentHash: string | null
+  /** 图层助手运行冻结的用户意图、选区与目标层；非图层助手运行为空。 */
+  intent: string | null
+  selectionMaskAssetId: string | null
+  targetLayerIds: string[]
+  baseRowVersion: number | null
+  baseContentHash: string | null
+  /** 协调者交给验证子的待审操作；只来自运行上下文，不读取存储文档。 */
+  pendingOperations: LayerOperation[] | null
   documents: Record<Live2DDocumentKind, Live2DDocumentDto>
 }
 
@@ -86,6 +101,47 @@ function requireDocumentKind(value: unknown): Live2DDocumentKind {
   return value as Live2DDocumentKind
 }
 
+function optionalTargetLayerIds(context: Record<string, unknown>): string[] {
+  const value = context.targetLayerIds
+  if (value === undefined) return []
+  if (
+    !Array.isArray(value) ||
+    value.length > 256 ||
+    value.some((entry) => typeof entry !== 'string' || entry.length === 0)
+  ) {
+    throw invalidSnapshot('live2d snapshot context targetLayerIds must be a string array')
+  }
+  return value as string[]
+}
+
+function optionalRowVersion(context: Record<string, unknown>): number | null {
+  const value = context.baseRowVersion
+  if (value === undefined) return null
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw invalidSnapshot('live2d snapshot context baseRowVersion must be a positive integer')
+  }
+  return value
+}
+
+function optionalContentHash(context: Record<string, unknown>): string | null {
+  const value = context.baseContentHash
+  if (value === undefined) return null
+  if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value)) {
+    throw invalidSnapshot('live2d snapshot context baseContentHash must be a sha256 hash')
+  }
+  return value
+}
+
+function optionalPendingOperations(context: Record<string, unknown>): LayerOperation[] | null {
+  const value = context.operations
+  if (value === undefined) return null
+  const parsed = layerOperationsSchema.safeParse(value)
+  if (!parsed.success) {
+    throw invalidSnapshot('live2d snapshot context operations must be valid layer operations')
+  }
+  return parsed.data
+}
+
 /**
  * Live2D 文档领域：scope 是单个文档，快照固定同一版本的准备、图层与绑定三份文档。
  * 上下文声明的文档、种类与版本必须与数据库当前行一致，基底 hash 只由服务端读取。
@@ -123,6 +179,12 @@ export function createLive2DHostDomain(input: {
       const layerReadyArtAssetId = nullableContextString(context, 'layerReadyArtAssetId')
       const providerMode = nullableContextString(context, 'providerMode')
       const consentHash = nullableContextString(context, 'consentHash')
+      const intent = nullableContextString(context, 'intent')
+      const selectionMaskAssetId = nullableContextString(context, 'selectionMaskAssetId')
+      const targetLayerIds = optionalTargetLayerIds(context)
+      const baseRowVersion = optionalRowVersion(context)
+      const baseContentHash = optionalContentHash(context)
+      const pendingOperations = optionalPendingOperations(context)
       const current = documents.get(scopeId)
       if (current.kind !== documentKind) {
         throw invalidSnapshot(
@@ -146,6 +208,21 @@ export function createLive2DHostDomain(input: {
           `live2d snapshot version ${projectVersionId} is missing documents: ${missing.join(', ')}`
         )
       }
+      // 图层助手的目标层只能来自冻结文档；跨文档或陈旧的图层 id 在创建运行前即拒绝。
+      if (targetLayerIds.length > 0) {
+        if (documentKind !== 'layers') {
+          throw invalidSnapshot('live2d layer agent context requires a layers document')
+        }
+        const layerState = live2dLayerDocumentStateSchema.safeParse(layers.state)
+        if (!layerState.success) {
+          throw invalidSnapshot('live2d layer agent context requires a valid layer state')
+        }
+        const known = new Set(layerState.data.items.map((item) => item.id))
+        const foreign = targetLayerIds.filter((layerId) => !known.has(layerId))
+        if (foreign.length > 0) {
+          throw invalidSnapshot(`live2d layer agent target is not in the document: ${foreign.join(', ')}`)
+        }
+      }
       const snapshot: Live2DDocumentSnapshot = {
         schemaVersion: SNAPSHOT_SCHEMA_VERSION,
         projectVersionId,
@@ -157,6 +234,12 @@ export function createLive2DHostDomain(input: {
         layerReadyArtAssetId,
         providerMode,
         consentHash,
+        intent,
+        selectionMaskAssetId,
+        targetLayerIds,
+        baseRowVersion,
+        baseContentHash,
+        pendingOperations,
         documents: { preparation, layers, rig }
       }
       return {

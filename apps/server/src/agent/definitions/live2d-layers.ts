@@ -6,6 +6,7 @@ import {
   live2dLayerDocumentStateSchema
 } from '@agent2live/contracts'
 import type { AgentDefinition } from '@agent2live/agent-runtime'
+import { live2dLayerAgentDefinitions } from '../../live2d/layers/layer-agent-workflow'
 import {
   LAYERS_DECOMPOSE_TOOL_ID,
   LAYERS_IMPORT_PSD_TOOL_ID,
@@ -150,5 +151,6 @@ export const live2dLayerDecomposeDefinition: AgentDefinition = {
 
 export const live2dLayerDefinitions: readonly AgentDefinition[] = [
   live2dLayerImportPsdDefinition,
-  live2dLayerDecomposeDefinition
+  live2dLayerDecomposeDefinition,
+  ...live2dLayerAgentDefinitions
 ]

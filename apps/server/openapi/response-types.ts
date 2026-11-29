@@ -432,6 +432,10 @@ export interface Live2DSeeThroughRunStartResult {
   agentRunId: string
 }
 
+export interface Live2DLayerAgentRunStartResult {
+  agentRunId: string
+}
+
 export interface GenerationCandidateDto {
   id: string
   generationId: string
@@ -770,6 +774,7 @@ export const responseTypeNames = [
   'Live2DReadyArtUploadResult',
   'Live2DLayerImportStartResult',
   'Live2DSeeThroughRunStartResult',
+  'Live2DLayerAgentRunStartResult',
   'JobDto',
   'JobEventDto',
   'JobEventListResponse',

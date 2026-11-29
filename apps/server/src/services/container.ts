@@ -6,7 +6,7 @@ import {
   newId,
   targetRequirementsSchema
 } from '@agent2live/contracts'
-import { AgentRuntimeError } from '@agent2live/agent-runtime'
+import { AgentRuntimeError, type SandboxBackend, type SkillStore } from '@agent2live/agent-runtime'
 import { createLogger } from '@agent2live/logging'
 import type { Clock } from './clock'
 import type { EventStore } from '../events/store'
@@ -59,8 +59,15 @@ import {
   type ImportPsdCallback
 } from '../agent/tools/live2d-layers'
 import { createLive2DHostDomain } from '../live2d/agent-domain'
+import { LayerAgentAdapter } from '../live2d/layers/layer-agent-adapter'
+import { LayerAgentService } from '../live2d/layers/layer-agent-service'
+import {
+  createLayerAgentToolHandles,
+  createLayerAssetGenerateCallback
+} from '../live2d/layers/layer-agent-tools'
 import { createLayerDocumentCandidate, layerCandidatePsdFromAsset } from '../live2d/layers/layer-document'
 import { Live2DLayerImportService } from '../live2d/layers/layer-imports'
+import { LayerPreviewService } from '../live2d/layers/preview-service'
 import { PsdAssetService, type PsdParse } from '../live2d/layers/psd-assets'
 import {
   createSeeThroughProvider,
@@ -100,6 +107,10 @@ export interface ServiceDeps {
   psdParse?: PsdParse
   /** See-through 运行时可替换提供方与远程配置；token 只来自部署环境。 */
   seeThrough?: SeeThroughRuntimeOptions
+  /** 沙箱后端；测试可注入脚本化实现，生产使用平台隔离管理器。 */
+  sandbox?: SandboxBackend
+  /** Skill 来源；测试可注入内存清单，生产读取数据目录下已安装的版本。 */
+  skillStore?: SkillStore
 }
 
 export interface Services {
@@ -135,6 +146,7 @@ export interface Services {
   live2dDocuments: Live2DDocumentService
   live2dEditRuns: Live2DEditRunService
   live2dLayerImports: Live2DLayerImportService
+  live2dLayerAgent: LayerAgentService
   live2dPreparation: Live2DPreparationService
   live2dPreparationPlanner: PreparationPlannerService
   live2dReadyArt: ReadyArtService
@@ -214,15 +226,19 @@ export function createServices(deps: ServiceDeps): Services {
   const artifacts = createFileArtifactStore({ dataDir: deps.dataDir, clock })
   const ids = { next: (kind: Parameters<typeof newId>[0]) => newId(kind) }
   // 沙箱管理器与运行时共享同一 artifact 存储：证据 artifact 与运行快照落在同一内容寻址空间。
-  const sandbox = createMacSandboxManager({
-    dataDir: deps.dataDir,
-    db,
-    clock,
-    assets,
-    ids,
-    artifacts
-  })
+  const sandbox =
+    deps.sandbox ??
+    createMacSandboxManager({
+      dataDir: deps.dataDir,
+      db,
+      clock,
+      assets,
+      ids,
+      artifacts
+    })
   const skills = createDiskSkillStore({ dataDir: deps.dataDir, db, clock, ids })
+  // 运行期 Skill 来源可与审批账本解耦：测试注入只覆盖加载路径，管理端点仍读数据目录。
+  const agentSkillStore = deps.skillStore ?? skills
   // 外部工具来源与运行时共用同一数据库和 secret 解析器：持久化配置只保存引用，
   // 连接前才解析成子进程环境，工具调用统一经来源服务的批准与 hash 校验。
   const toolSourceLog = createLogger({ level: process.env.LOG_LEVEL ?? 'info' })
@@ -369,9 +385,22 @@ export function createServices(deps: ServiceDeps): Services {
     importPsd,
     decompose: decomposeLayers
   })
+  // 图层助手的预览与新像素生成都是宿主能力：工具只声明输入，Provider 与入库在回调内完成。
+  const live2dLayerPreviews = new LayerPreviewService({ assets })
+  const generateLayerAsset = createLayerAssetGenerateCallback({
+    assets,
+    connections: providerConnections,
+    registry: providerRegistry
+  })
+  const live2dLayerAgentTools = createLayerAgentToolHandles({
+    documents: live2dDocuments,
+    assets,
+    previews: live2dLayerPreviews,
+    generateAsset: generateLayerAsset
+  })
   const live2dDomain = createLive2DHostDomain({
     documents: live2dDocuments,
-    tools: [...live2dPreparationTools, ...live2dLayerTools]
+    tools: [...live2dPreparationTools, ...live2dLayerTools, ...live2dLayerAgentTools]
   })
   const agent = createAgentRuntime({
     db,
@@ -381,7 +410,7 @@ export function createServices(deps: ServiceDeps): Services {
     sandbox,
     artifacts,
     ids,
-    skillStore: skills,
+    skillStore: agentSkillStore,
     baseVerifier: createServerBaseVerifier({ drafts }),
     toolSource,
     audit,
@@ -464,6 +493,27 @@ export function createServices(deps: ServiceDeps): Services {
     events,
     documents: live2dDocuments,
     agentRuns: agent.harness
+  })
+  // 图层助手运行只经共享 Harness 执行；候选由适配器校验提案后写入编辑运行。
+  const live2dLayerAgentAdapter = new LayerAgentAdapter({
+    db,
+    documents: live2dDocuments,
+    editRuns: live2dEditRuns,
+    previews: live2dLayerPreviews
+  })
+  const live2dLayerAgent = new LayerAgentService({
+    db,
+    documents: live2dDocuments,
+    projects: live2dProjects,
+    editRuns: live2dEditRuns,
+    assets,
+    connections: providerConnections,
+    agent: agent.harness,
+    adapter: live2dLayerAgentAdapter
+  })
+  // 已完成但候选未落库的助手运行在启动后补齐；失败只记录，不阻断服务启动。
+  void live2dLayerAgent.reconcile().catch((error: unknown) => {
+    console.error('live2d layer agent reconcile failed', error)
   })
   // PSD 导入运行同样经共享 Harness 执行；候选收尾与崩溃对账在宿主侧完成。
   const live2dLayerImports = new Live2DLayerImportService({
@@ -593,6 +643,7 @@ export function createServices(deps: ServiceDeps): Services {
     live2dBuilds,
     live2dDocuments,
     live2dEditRuns,
+    live2dLayerAgent,
     live2dLayerImports,
     live2dPreparation,
     live2dPreparationPlanner,

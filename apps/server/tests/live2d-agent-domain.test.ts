@@ -76,7 +76,11 @@ describe('live2d agent domain', () => {
         LIVE2D_PREPARATION_PLAN_ID,
         LIVE2D_PREPARATION_READY_ART_ID,
         LIVE2D_LAYERS_IMPORT_PSD_ID,
-        LIVE2D_LAYERS_DECOMPOSE_ID
+        LIVE2D_LAYERS_DECOMPOSE_ID,
+        'live2d.layers.optimize',
+        'live2d.layers.analyze',
+        'live2d.layers.script',
+        'live2d.layers.verify'
       ])
       expect(domain.tools).toEqual([])
 
