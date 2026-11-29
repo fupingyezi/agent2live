@@ -392,10 +392,22 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           >
             标记绑定完成
           </Button>
-          <Button size="sm" variant="quiet" disabled={controlsDisabled} onClick={undoEdit}>
+          <Button
+            size="sm"
+            variant="quiet"
+            data-testid="document-undo"
+            disabled={controlsDisabled}
+            onClick={undoEdit}
+          >
             撤销上次编辑
           </Button>
-          <Button size="sm" variant="quiet" disabled={controlsDisabled} onClick={redoEdit}>
+          <Button
+            size="sm"
+            variant="quiet"
+            data-testid="document-redo"
+            disabled={controlsDisabled}
+            onClick={redoEdit}
+          >
             重做编辑
           </Button>
         </div>
@@ -605,7 +617,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
                   data-testid={`rig-candidate-${candidate.id}`}
                   data-status={candidate.status}
                 >
-                  <header className={styles.cardHeader}>
+                  <header className={styles.cardHeader} data-testid="edit-run-card">
                     <h4 className={styles.subTitle}>绑定候选</h4>
                     <StatusPill
                       label={CANDIDATE_STATUS_LABELS[candidate.status]}

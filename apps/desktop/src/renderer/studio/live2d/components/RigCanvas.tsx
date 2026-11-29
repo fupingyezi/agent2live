@@ -72,7 +72,11 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
       try {
         const loaded = await loadLive2DModel(canvas, modelUrl)
         if (cancelled) {
-          loaded.model.destroy()
+          try {
+            loaded.model.destroy()
+          } catch (reason) {
+            console.warn('discarded Live2D model could not be released', reason)
+          }
           return
         }
         loadedRef.current = loaded
@@ -92,9 +96,18 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
     void load()
     return () => {
       cancelled = true
-      loadedRef.current?.model.destroy()
+      try {
+        loadedRef.current?.model.destroy()
+      } catch (reason) {
+        // Cubism 释放顺序在路由切换时可能已失效；清理失败不能把页面推进错误边界。
+        console.warn('Live2D model could not be released', reason)
+      }
       loadedRef.current = null
-      destroyStage()
+      try {
+        destroyStage()
+      } catch (reason) {
+        console.warn('Live2D stage could not be released', reason)
+      }
     }
   }, [buildId, inputHash, modelUrl, onProbeRecord, probeNonce])
 

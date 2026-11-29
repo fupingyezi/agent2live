@@ -131,7 +131,7 @@ export const SourceVersionDialog: React.FC<SourceVersionDialogProps> = ({
       showClose={false}
       footer={footer}
     >
-      <div className={styles['content']!} data-testid="source-version-dialog">
+      <div className={styles['content']!} data-testid="source-switch-dialog">
         {loading ? (
           <p role="status" className={styles['status']!}>
             正在读取来源立绘…

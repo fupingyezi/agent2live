@@ -9,7 +9,7 @@ import type {
   ProviderRequestContext
 } from './types'
 import { ProviderError } from './errors'
-import { chatPromptText, structuredMockResponse } from './mock'
+import { chatPromptText, live2dMockResponse, structuredMockResponse } from './mock'
 
 const CHAT_JSON = JSON.stringify({
   operations: [
@@ -59,6 +59,8 @@ export function createMockArtProvider(options: MockArtProviderOptions = {}): {
     kind: 'chat',
     async generate(request, context: ProviderRequestContext): Promise<ChatResult> {
       await sleep(context, delayMs)
+      const live2d = live2dMockResponse(request)
+      if (live2d) return live2d
       const text = chatPromptText(request)
       const structured = structuredMockResponse(text)
       return {

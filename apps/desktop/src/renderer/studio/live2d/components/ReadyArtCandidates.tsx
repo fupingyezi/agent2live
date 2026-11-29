@@ -77,7 +77,12 @@ export const ReadyArtCandidates: React.FC<ReadyArtCandidatesProps> = ({
           const before = run.beforeAssetIds[0] ?? null
           const after = run.afterAssetIds[0] ?? null
           return (
-            <article key={run.id} className={styles.candidateCard} data-kind="ready-art">
+            <article
+              key={run.id}
+              className={styles.candidateCard}
+              data-kind="ready-art"
+              data-testid="edit-run-card"
+            >
               <header className={styles.checkHeader}>
                 <h3 className={styles.subTitle}>分层用立绘候选{index === null ? '' : ` ${index + 1}`}</h3>
                 <StatusPill label="待接受" tone="accent" />
@@ -103,7 +108,12 @@ export const ReadyArtCandidates: React.FC<ReadyArtCandidatesProps> = ({
         })}
 
         {planChanges.map((run) => (
-          <article key={run.id} className={styles.candidateCard} data-kind="plan-change">
+          <article
+            key={run.id}
+            className={styles.candidateCard}
+            data-kind="plan-change"
+            data-testid="edit-run-card"
+          >
             <header className={styles.checkHeader}>
               <h3 className={styles.subTitle}>计划变更</h3>
               <StatusPill label="模型细化" tone="warning" />

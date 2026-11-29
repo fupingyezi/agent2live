@@ -119,7 +119,7 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
       data-testid={`layer-candidate-${candidate.id}`}
       data-status={candidate.status}
     >
-      <header className={styles.cardHeader}>
+      <header className={styles.cardHeader} data-testid="edit-run-card">
         <h3 className={styles.subTitle}>图层优化候选</h3>
         <StatusPill
           label={LAYER_CANDIDATE_STATUS_LABELS[candidate.status]}

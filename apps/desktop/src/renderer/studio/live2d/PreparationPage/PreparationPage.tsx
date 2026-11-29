@@ -647,10 +647,10 @@ export const PreparationPage: React.FC<PreparationPageProps> = ({ versionId, onD
             >
               使用原立绘
             </Button>
-            <Button variant="quiet" disabled={!canUndo} onClick={undo}>
+            <Button variant="quiet" data-testid="document-undo" disabled={!canUndo} onClick={undo}>
               撤销
             </Button>
-            <Button variant="quiet" disabled={!canRedo} onClick={redo}>
+            <Button variant="quiet" data-testid="document-redo" disabled={!canRedo} onClick={redo}>
               重做
             </Button>
             <Button variant="primary" disabled={!completeEnabled} onClick={complete}>

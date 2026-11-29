@@ -120,7 +120,7 @@ export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
     <section
       className={styles.card}
       aria-label="体验验收"
-      data-testid="handoff-ready-panel"
+      data-testid="handoff-ready"
       data-build-id={build?.id ?? ''}
     >
       <header className={styles.cardHeader}>

@@ -1027,15 +1027,17 @@ describe('live2d preparation audit runs', () => {
       const settled = await waitForReady(ctx, seed.live2dProjectVersionId, started.auditId)
       expect(settled.status).toBe('preview_ready')
       expect(settled.overall).toBe('incomplete')
+      // 模拟视觉只对无法从单张图证明的遮挡关系返回 needs_user，其余语义检查带证据通过。
+      expect(settled.report?.checks.find((check) => check.id === 'pose.occlusion')?.status).toBe('needs_user')
       expect(
         settled.report?.checks
-          .filter((check) => SEMANTIC_CHECKS.includes(check.id))
-          .every((check) => check.status === 'needs_user')
+          .filter((check) => SEMANTIC_CHECKS.includes(check.id) && check.id !== 'pose.occlusion')
+          .every((check) => check.status !== 'needs_user')
       ).toBe(true)
       const event = ctx.db
         .prepare("select payload_json from event_log where type = 'live2d.audit.ready'")
         .get() as { payload_json: string }
-      expect(String(JSON.parse(event.payload_json).visionFailure).length).toBeGreaterThan(0)
+      expect(JSON.parse(event.payload_json).visionFailure).toBeNull()
       expect(preparationDocument(ctx, seed).state.audit).toBeUndefined()
       const failedEvents = ctx.db
         .prepare("select count(*) as count from event_log where type = 'live2d.audit.failed'")

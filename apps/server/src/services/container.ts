@@ -101,6 +101,8 @@ import {
   LIVE2D_MODEL_BUILD_JOB_TYPE
 } from '../live2d/rig/binder-job'
 import { createPsd2LiveBinder, type BinderAdapter } from '../live2d/rig/binder'
+import { createFakeBinder, resolveFakeBinderConfig } from '../live2d/rig/fake-binder'
+import { createFakeRigPreview } from '../live2d/rig/fake-rig-preview'
 import { ModelBundleStore } from '../live2d/rig/model-bundle-store'
 import { ExternalModelImportService } from '../live2d/rig/model-import'
 import { ModelPreviewService } from '../live2d/rig/preview-service'
@@ -128,6 +130,8 @@ export interface ServiceDeps {
   jobHandlers?: ReadonlyMap<string, JobDefinition>
   /** PSD 解析入口；生产使用隔离 worker，测试可注入进程内解析器。 */
   psdParse?: PsdParse
+  /** 伪 Binder 只用于确定性集成链；默认不读环境，保持生产装配不变。 */
+  fakeBinder?: boolean
   /** See-through 运行时可替换提供方与远程配置；token 只来自部署环境。 */
   seeThrough?: SeeThroughRuntimeOptions
   /** 沙箱后端；测试可注入脚本化实现，生产使用平台隔离管理器。 */
@@ -212,6 +216,10 @@ function isPsdRejection(error: unknown): boolean {
 
 export function createServices(deps: ServiceDeps): Services {
   const { db, clock, events, secrets } = deps
+  // 伪 Binder 与伪预览共享同一开关：两者都在构建/绑定执行时读取黄金模型与本地图片。
+  const fakeBinderConfig = resolveFakeBinderConfig(
+    deps.fakeBinder === true ? { ...process.env, AGENT2LIVE_FAKE_BINDER: '1' } : process.env
+  )
   const blobs = new BlobStore(deps.dataDir)
   const audit = new AuditService(db, clock)
   const idempotency = new IdempotencyService(db, clock)
@@ -442,14 +450,16 @@ export function createServices(deps: ServiceDeps): Services {
   const psd2LiveWorkers = new Psd2LiveWorkerManager()
   const live2dRigPreview =
     deps.rigPreview ??
-    createPsd2LiveRigPreview({
-      documents: live2dDocuments,
-      psdAssets: live2dPsdAssets,
-      blobs,
-      assets,
-      workers: psd2LiveWorkers,
-      workRoot: join(deps.dataDir, 'live2d-rig-previews')
-    })
+    (fakeBinderConfig === null
+      ? createPsd2LiveRigPreview({
+          documents: live2dDocuments,
+          psdAssets: live2dPsdAssets,
+          blobs,
+          assets,
+          workers: psd2LiveWorkers,
+          workRoot: join(deps.dataDir, 'live2d-rig-previews')
+        })
+      : createFakeRigPreview({ assets }))
   const live2dRigAgentTools = createRigAgentToolHandles({
     documents: live2dDocuments,
     previews: live2dRigPreview
@@ -691,7 +701,11 @@ export function createServices(deps: ServiceDeps): Services {
     importRoot: join(deps.dataDir, 'live2d-imports')
   })
   const live2dModelPreviews = new ModelPreviewService({ db, dataDir: deps.dataDir })
-  const inProcessBinder = deps.binder ?? createPsd2LiveBinder({ workers: psd2LiveWorkers })
+  const inProcessBinder =
+    deps.binder ??
+    (fakeBinderConfig === null
+      ? createPsd2LiveBinder({ workers: psd2LiveWorkers })
+      : createFakeBinder({ goldenDir: fakeBinderConfig.goldenDir }))
   const backups = new BackupService({
     db,
     dataDir: deps.dataDir,

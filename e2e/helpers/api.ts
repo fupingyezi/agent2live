@@ -333,6 +333,43 @@ export class ApiClient {
     }
   }
 
+  /** 已带授权头的原始请求；SSE 与流式读取需要调用方自行控制读取与取消。 */
+  async fetchWithAuth(path: string, init: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(init.headers)
+    headers.set('authorization', `Bearer ${this.endpoint.token}`)
+    return fetch(this.url(path), { ...init, headers })
+  }
+
+  /** 单文件 multipart 上传；服务端按字段 file 读取并保留文件名与媒体类型。 */
+  async uploadFile<T>(
+    path: string,
+    bytes: Uint8Array,
+    mediaType = 'application/octet-stream',
+    filename = 'upload.bin',
+    headers: Record<string, string> = {}
+  ): Promise<JsonResponse<T>> {
+    const form = new FormData()
+    form.append('file', new Blob([toArrayBuffer(bytes)], { type: mediaType }), filename)
+    const requestHeaders = new Headers(headers)
+    requestHeaders.set('authorization', `Bearer ${this.endpoint.token}`)
+    requestHeaders.set('accept', 'application/json')
+    const response = await fetch(this.url(path), {
+      method: 'POST',
+      headers: requestHeaders,
+      body: form
+    })
+    const text = await response.text()
+    if (!response.ok) {
+      const decoded = decodeProblem(text, response.status)
+      throw new ApiError(response.status, decoded.code, decoded.problem)
+    }
+    return {
+      status: response.status,
+      headers: response.headers,
+      body: (text ? JSON.parse(text) : undefined) as T
+    }
+  }
+
   async uploadAsset(bytes: Uint8Array, mediaType = 'image/png', filename = 'asset.png'): Promise<AssetDto> {
     const form = new FormData()
     form.append('file', new Blob([toArrayBuffer(bytes)], { type: mediaType }), filename)
