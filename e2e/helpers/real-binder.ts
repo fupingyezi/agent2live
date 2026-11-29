@@ -167,8 +167,10 @@ function inspectBinderSource(
     })
     return null
   }
+  let usable = true
   if (url === null) {
     missing.push({ input: 'PSD2LIVE_MCP_URL', reason: 'required together with PSD2LIVE_MCP_TOKEN' })
+    usable = false
   } else {
     let parsed: URL | null = null
     try {
@@ -178,18 +180,21 @@ function inspectBinderSource(
     }
     if (parsed === null || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
       missing.push({ input: 'PSD2LIVE_MCP_URL', reason: 'must be an http(s) MCP endpoint URL' })
+      usable = false
     }
   }
   if (token === null) {
     missing.push({ input: 'PSD2LIVE_MCP_TOKEN', reason: 'required together with PSD2LIVE_MCP_URL' })
+    usable = false
   }
   if (env['AGENT2LIVE_ALLOW_EXTERNAL_MCP']?.trim() !== '1') {
     missing.push({
       input: 'AGENT2LIVE_ALLOW_EXTERNAL_MCP=1',
       reason: 'the sidecar refuses external MCP endpoints without the explicit development switch'
     })
+    usable = false
   }
-  if (url === null || token === null) return null
+  if (!usable || url === null || token === null) return null
   return { mode: 'external', url, token }
 }
 
