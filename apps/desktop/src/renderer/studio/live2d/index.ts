@@ -33,12 +33,16 @@ export type {
   Live2DVersionContextResolution
 } from './entry-resolution'
 
-/** Live2D 工作台外壳：项目与版本上下文、四阶段导轨和版本历史入口。 */
-export { Live2DWorkbenchShell } from './Live2DWorkbenchShell/Live2DWorkbenchShell'
-export type { Live2DWorkbenchShellProps } from './Live2DWorkbenchShell/Live2DWorkbenchShell'
+/** Live2D 工作台壳层：项目与版本上下文、四阶段导轨、版本历史入口和统一动作栏。 */
+export { Live2DWorkbench } from './Workbench'
+export type { Live2DWorkbenchProps } from './Workbench'
 
 /** Live2D 工作台路由入口，承接项目、版本和阶段查询参数。 */
 export { Live2DRoutes } from './routes'
+
+/** 立绘准备、图层、PSD 和绑定四个阶段页面。 */
+export { LayerView, PreparationView, PsdView, RigView } from './views'
+export type { LayerViewProps, PreparationViewProps, PsdViewProps, RigViewProps } from './views'
 
 /** 切换来源立绘的决策、请求映射、错误归一化和准备页深链。 */
 export {
@@ -49,7 +53,7 @@ export {
   sourceSwitchRequest,
   sourceSwitchTarget,
   sourceVersionCreatePayload
-} from './SourceVersionDialog/source-switch'
+} from './components'
 export type {
   SourceSwitchCreatePayload,
   SourceSwitchDecision,
@@ -57,11 +61,11 @@ export type {
   SourceSwitchInput,
   SourceSwitchRequest,
   SourceSwitchTarget
-} from './SourceVersionDialog/source-switch'
+} from './components'
 
 /** 来源立绘切换的确认对话框，区分打开已有版本与创建新版本。 */
-export { SourceVersionDialog } from './SourceVersionDialog/SourceVersionDialog'
-export type { SourceVersionDialogProps } from './SourceVersionDialog/SourceVersionDialog'
+export { SourceVersionDialog } from './components'
+export type { SourceVersionDialogProps } from './components'
 
 /** Live2D 工作台查询缓存 key 工厂，所有条目共享 live2d 根。 */
 export { live2dKeys } from './api/keys'
@@ -159,16 +163,8 @@ export { useAgentRun } from './agents/useAgentRun'
 export type { AgentRunStreamStatus, UseAgentRunResult } from './agents/useAgentRun'
 
 /** Agent 运行面板：事件、问答、审批与运行控制；不会自行创建运行。 */
-export { AgentRunPanel } from './agents/AgentRunPanel'
-export type { AgentRunPanelApproval, AgentRunPanelEditRun, AgentRunPanelProps } from './agents/AgentRunPanel'
-
-/** 立绘准备页：来源审计、决策、规格编辑、候选生成与完成准备。 */
-export { PreparationPage } from './PreparationPage/PreparationPage'
-export type { PreparationPageProps } from './PreparationPage/PreparationPage'
-
-/** 图层工作台：分层用立绘、PSD 导入、See-through 运行与图层候选采用。 */
-export { LayerPage } from './LayerPage/LayerPage'
-export type { LayerPageProps } from './LayerPage/LayerPage'
+export { AgentRunPanel } from './components'
+export type { AgentRunPanelApproval, AgentRunPanelEditRun, AgentRunPanelProps } from './components'
 
 /** 图层页状态、候选采用门禁、角色标签、候选来源与采用后的 PSD 深链。 */
 export {
@@ -186,7 +182,7 @@ export {
   layerRoleLabel,
   layerSummary,
   preparationLayerReadyAssetId
-} from './LayerPage/layer-view'
+} from './views/LayerView/layer-view'
 export type {
   LayerAcceptHrefInput,
   LayerActiveRun,
@@ -197,11 +193,7 @@ export type {
   LayerPagePhase,
   LayerPageStateInput,
   LayerRunKind
-} from './LayerPage/layer-view'
-
-/** 绑定工作台：结构编辑、AI 候选、构建进度、体验验收与交付门禁。 */
-export { RigPage } from './RigPage/RigPage'
-export type { RigPageProps } from './RigPage/RigPage'
+} from './views/LayerView/layer-view'
 
 /** 绑定页状态：探针能力映射、交付门禁、重绑警告、构建进度与启动条件。 */
 export {
@@ -223,7 +215,7 @@ export {
   RIG_PROBE_LABELS,
   stageValidationBlockReason,
   stageValidationInputFromPlan
-} from './RigPage/rig-view'
+} from './views/RigView/rig-view'
 export type {
   RigBuildEvidence,
   RigBuildPhase,
@@ -237,7 +229,7 @@ export type {
   RigProbePlan,
   RigProbeRecord,
   RigProbeRow
-} from './RigPage/rig-view'
+} from './views/RigView/rig-view'
 
 /** 准备页的审计排序、待决策、完成门禁、草稿脏标记与计划 hash 判定。 */
 export {
@@ -262,53 +254,46 @@ export {
   readPreparationTarget,
   readyArtCandidates,
   sourceIsLayerReadyInput
-} from './PreparationPage/preparation-view'
+} from './views/PreparationView/preparation-view'
 export type {
   PreparationDocumentView,
   PreparationDraft,
   PreparationPlan,
   PreparationPromptBlock
-} from './PreparationPage/preparation-view'
+} from './views/PreparationView/preparation-view'
 
 /** 立绘准备的来源立绘卡：缩略图、版本、确认时间、提示词版本与画布尺寸。 */
-export { SourceArtCard } from './components/SourceArtCard'
-export type { SourceArtCardProps } from './components/SourceArtCard'
+export { SourceArtCard } from './components'
+export type { SourceArtCardProps } from './components'
 
 /** 十二项适用性检查按严重度展示，并为警告、阻塞与待补充提供决策入口。 */
-export { SuitabilityReport } from './components/SuitabilityReport'
-export type { SuitabilityReportProps } from './components/SuitabilityReport'
+export { SuitabilityReport } from './components'
+export type { SuitabilityReportProps } from './components'
 
 /** 视觉审计授权对话框：披露服务、模型、主机与图像数量后取得明确同意。 */
-export { VisionConsentDialog } from './components/VisionConsentDialog'
-export type {
-  VisionConsentDialogProps,
-  VisionConsentInput,
-  VisionModelOption
-} from './components/VisionConsentDialog'
+export { VisionConsentDialog } from './components'
+export type { VisionConsentDialogProps, VisionConsentInput, VisionModelOption } from './components'
 
 /** 准备规格编辑器：目标、身份锚点、锁定提示块与负向规则的本地草稿。 */
-export { PreparationEditor } from './components/PreparationEditor'
-export type { PreparationEditorProps } from './components/PreparationEditor'
+export { PreparationEditor } from './components'
+export type { PreparationEditorProps } from './components'
 
 /** 编辑运行候选卡：分层用立绘前后对比与计划变更，仅预览就绪时可接受。 */
-export { ReadyArtCandidates } from './components/ReadyArtCandidates'
-export type { ReadyArtCandidatesProps } from './components/ReadyArtCandidates'
+export { ReadyArtCandidates } from './components'
+export type { ReadyArtCandidatesProps } from './components'
 
 /** 手动上传分层用立绘：本机类型与大小校验，上传后自动开始脚本审计。 */
-export { READY_ART_MAX_BYTES, ReadyArtUpload, validateReadyArtFile } from './components/ReadyArtUpload'
-export type { ReadyArtUploadProps } from './components/ReadyArtUpload'
+export { READY_ART_MAX_BYTES, ReadyArtUpload, validateReadyArtFile } from './components'
+export type { ReadyArtUploadProps } from './components'
 
 /** 图层候选列表：来源、层数、缺失角色与验证提示，只有可采用的候选能写入文档。 */
-export { LayerCandidateList } from './components/LayerCandidateList'
-export type { LayerCandidateListProps } from './components/LayerCandidateList'
+export { LayerCandidateList } from './components'
+export type { LayerCandidateListProps } from './components'
 
 /** PSD 导入控件：本机校验、取消上传与解析运行提示；取消不改动图层文档。 */
-export { PSD_IMPORT_MAX_BYTES, PsdImportControl, validatePsdFile } from './components/PsdImportControl'
-export type { PsdImportControlProps } from './components/PsdImportControl'
+export { PSD_IMPORT_MAX_BYTES, PsdImportControl, validatePsdFile } from './components'
+export type { PsdImportControlProps } from './components'
 
 /** See-through 授权对话框：选择分解服务并取得显式同意后才发起运行。 */
-export { newSeeThroughConsentHash, SeeThroughConsentDialog } from './components/SeeThroughConsentDialog'
-export type {
-  SeeThroughConsentDialogProps,
-  SeeThroughConsentInput
-} from './components/SeeThroughConsentDialog'
+export { newSeeThroughConsentHash, SeeThroughConsentDialog } from './components'
+export type { SeeThroughConsentDialogProps, SeeThroughConsentInput } from './components'

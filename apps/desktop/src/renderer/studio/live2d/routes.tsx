@@ -4,17 +4,14 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import { Button, EmptyState, InlineNotice, type EmptyProps } from '@agent2live/design-system'
 import { getArtProject, getCharacter, listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
-import { LayerPage } from './LayerPage/LayerPage'
-import { Live2DWorkbenchShell } from './Live2DWorkbenchShell/Live2DWorkbenchShell'
-import { PreparationPage } from './PreparationPage/PreparationPage'
-import { PsdPage } from './PsdPage/PsdPage'
-import { RigPage } from './RigPage/RigPage'
-import { SourceVersionDialog } from './SourceVersionDialog/SourceVersionDialog'
 import {
   duplicateSourceVersionId,
+  SourceVersionDialog,
   sourceSwitchErrorMessage,
   sourceSwitchTarget
-} from './SourceVersionDialog/source-switch'
+} from './components'
+import { Live2DWorkbench } from './Workbench'
+import { LayerView, PreparationView, PsdView, RigView } from './views'
 import { resolveLive2DEntry, resolveLive2DVersionContext } from './entry-resolution'
 import { live2dKeys } from './api/keys'
 import { createLive2DProject, createLive2DVersion, openLive2DVersion } from './api/mutations'
@@ -670,7 +667,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
 
   return (
     <>
-      <Live2DWorkbenchShell
+      <Live2DWorkbench
         characterId={id}
         characterTitle={characterQuery.data?.title ?? null}
         project={project}
@@ -693,9 +690,9 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
           </div>
         ) : null}
         {view.stage === 'prepare' ? (
-          <PreparationPage key={version.id} versionId={version.id} onDirtyChange={handleDirtyChange} />
+          <PreparationView key={version.id} versionId={version.id} onDirtyChange={handleDirtyChange} />
         ) : view.stage === 'layers' ? (
-          <LayerPage
+          <LayerView
             key={version.id}
             characterId={id}
             projectId={project.id}
@@ -703,7 +700,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
             versionNumber={version.versionNumber}
           />
         ) : view.stage === 'psd' ? (
-          <PsdPage
+          <PsdView
             key={version.id}
             characterId={id}
             projectId={project.id}
@@ -712,7 +709,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
             onDirtyChange={handlePsdDirtyChange}
           />
         ) : (
-          <RigPage
+          <RigView
             key={version.id}
             characterId={id}
             projectId={project.id}
@@ -721,7 +718,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
             versionStage={version.stage}
           />
         )}
-      </Live2DWorkbenchShell>
+      </Live2DWorkbench>
       <SourceVersionDialog
         open={sourceDialogOpen}
         currentSourceArtVersionId={version.sourceArtVersionId}

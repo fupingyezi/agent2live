@@ -1,0 +1,315 @@
+import {
+  SUITABILITY_CHECK_IDS,
+  targetRequirementsSchema,
+  type SuitabilityCheck,
+  type SuitabilityCheckId,
+  type SuitabilityCheckStatus,
+  type SuitabilityReport,
+  type TargetRequirements
+} from '@agent2live/contracts'
+import type { Live2DAuditDto, Live2DEditRunDto } from '../../api/types'
+
+/** 计划输出的 schemaVersion 同时是规划运行提案的标识。 */
+export const PREPARATION_PLAN_SCHEMA = 'live2d-preparation-plan/1'
+
+/** 分层用立绘运行使用独立提案标识，候选卡片据此区分计划变更与图片。 */
+export const PREPARATION_READY_ART_SCHEMA = 'live2d-preparation-ready-art/1'
+
+/** 目标尚未确定时提供可编辑起点；审计与规划都要求完整目标。 */
+export const DEFAULT_PREPARATION_TARGET: TargetRequirements = {
+  schemaVersion: 'live2d-target-requirements/1',
+  bodyRange: 'full_body',
+  requireHands: true,
+  requireFeet: true,
+  expressions: [],
+  mouthShapes: 'basic',
+  motionRange: 'medium',
+  background: 'transparent'
+}
+
+export interface PreparationPromptBlock {
+  id: string
+  category: string
+  text: string
+  locked: boolean
+}
+
+export interface PreparationPlan {
+  schemaVersion: typeof PREPARATION_PLAN_SCHEMA
+  target: TargetRequirements
+  identityAnchors: string[]
+  promptBlocks: PreparationPromptBlock[]
+  negativeRules: string[]
+  summary: string
+}
+
+/** 编辑器与已保存状态比较的最小结构；摘要由服务端规格维护，不参与手工编辑。 */
+export interface PreparationDraft {
+  target: TargetRequirements
+  identityAnchors: string[]
+  promptBlocks: PreparationPromptBlock[]
+  negativeRules: string[]
+}
+
+export interface PreparationDocumentView {
+  target: TargetRequirements | null
+  plan: PreparationPlan | null
+  planHash: string | null
+  identityAnchors: string[]
+  layerReadyArtAssetId: string | null
+  characterReferenceBoardAssetId: string | null
+  useSourceDirectly: boolean
+  ready: boolean
+}
+
+const CHECK_STATUS_ORDER: Record<SuitabilityCheckStatus, number> = {
+  blocker: 0,
+  needs_user: 1,
+  warning: 2,
+  pass: 3,
+  not_applicable: 4
+}
+
+const CHECK_ID_ORDER = new Map(SUITABILITY_CHECK_IDS.map((id, index) => [id, index]))
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function stringOf(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function stringList(value: unknown, maxLength: number): string[] | null {
+  if (!Array.isArray(value)) return null
+  const result: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string' || item.length === 0 || item.length > maxLength) return null
+    result.push(item)
+  }
+  return result
+}
+
+function promptBlocksOf(value: unknown): PreparationPromptBlock[] | null {
+  if (!Array.isArray(value)) return null
+  const blocks: PreparationPromptBlock[] = []
+  for (const item of value) {
+    if (!isRecord(item)) return null
+    if (typeof item.id !== 'string' || item.id.length === 0) return null
+    if (typeof item.category !== 'string' || item.category.length === 0) return null
+    if (typeof item.text !== 'string' || item.text.length === 0 || item.text.length > 4000) return null
+    if (typeof item.locked !== 'boolean') return null
+    blocks.push({ id: item.id, category: item.category, text: item.text, locked: item.locked })
+  }
+  return blocks
+}
+
+/** 计划来自文档状态，无法通过契约 schema 校验时按未生成处理。 */
+export function readPreparationPlan(state: Record<string, unknown>): PreparationPlan | null {
+  const candidate = state.plan
+  if (!isRecord(candidate)) return null
+  if (candidate.schemaVersion !== PREPARATION_PLAN_SCHEMA) return null
+  const target = targetRequirementsSchema.safeParse(candidate.target)
+  if (!target.success) return null
+  const identityAnchors = stringList(candidate.identityAnchors, 200)
+  const promptBlocks = promptBlocksOf(candidate.promptBlocks)
+  const negativeRules = stringList(candidate.negativeRules, 500)
+  if (identityAnchors === null || promptBlocks === null || negativeRules === null) return null
+  if (typeof candidate.summary !== 'string' || candidate.summary.length > 2000) return null
+  return {
+    schemaVersion: PREPARATION_PLAN_SCHEMA,
+    target: target.data,
+    identityAnchors,
+    promptBlocks,
+    negativeRules,
+    summary: candidate.summary
+  }
+}
+
+/** 目标可能先于计划保存；两者都缺失时返回默认目标供编辑器展示。 */
+export function readPreparationTarget(state: Record<string, unknown>): TargetRequirements {
+  const direct = targetRequirementsSchema.safeParse(state.target)
+  if (direct.success) return direct.data
+  return readPreparationPlan(state)?.target ?? DEFAULT_PREPARATION_TARGET
+}
+
+export function readPreparationDocumentView(state: Record<string, unknown>): PreparationDocumentView {
+  const plan = readPreparationPlan(state)
+  const directTarget = targetRequirementsSchema.safeParse(state.target)
+  return {
+    target: directTarget.success ? directTarget.data : (plan?.target ?? null),
+    plan,
+    planHash: stringOf(state.planHash),
+    identityAnchors: plan?.identityAnchors ?? stringList(state.identityAnchors, 200) ?? [],
+    layerReadyArtAssetId: stringOf(state.layerReadyArtAssetId),
+    characterReferenceBoardAssetId: stringOf(state.characterReferenceBoardAssetId),
+    useSourceDirectly: state.useSourceDirectly === true,
+    ready: state.ready === true
+  }
+}
+
+/** 编辑器起点：计划存在时完整取计划，否则只保留已经保存的目标与锚点。 */
+export function preparationDraftFromState(state: Record<string, unknown>): PreparationDraft {
+  const plan = readPreparationPlan(state)
+  return {
+    target: readPreparationTarget(state),
+    identityAnchors: plan?.identityAnchors ?? stringList(state.identityAnchors, 200) ?? [],
+    promptBlocks: plan?.promptBlocks ?? [],
+    negativeRules: plan?.negativeRules ?? []
+  }
+}
+
+function draftKey(draft: PreparationDraft): unknown {
+  return {
+    target: draft.target,
+    identityAnchors: draft.identityAnchors,
+    promptBlocks: draft.promptBlocks,
+    negativeRules: draft.negativeRules
+  }
+}
+
+function sortValue(value: unknown, seen: WeakSet<object>): unknown {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new TypeError('non-finite number is not JSON')
+    return value
+  }
+  if (value === undefined) return undefined
+  if (typeof value !== 'object') throw new TypeError('unsupported value')
+  if (seen.has(value)) throw new TypeError('cyclic structure')
+  seen.add(value)
+  try {
+    if (Array.isArray(value)) return value.map((item) => sortValue(item, seen))
+    const source = value as Record<string, unknown>
+    const out: Record<string, unknown> = {}
+    for (const key of Object.keys(source).sort()) {
+      const item = sortValue(source[key], seen)
+      if (item !== undefined) out[key] = item
+    }
+    return out
+  } finally {
+    seen.delete(value)
+  }
+}
+
+/** 与服务端 canonical hash 相同的键排序，保证同一份计划得到同一份字节。 */
+export function canonicalPreparationJson(value: unknown): string {
+  return JSON.stringify(sortValue(value, new WeakSet()))
+}
+
+/** 计划 hash 由内容派生；手动编辑计划后必须同步刷新，生成运行才会接受。 */
+export async function preparationPlanHash(plan: PreparationPlan): Promise<string> {
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) throw new Error('Web Crypto is unavailable for hashing the preparation plan')
+  const bytes = new TextEncoder().encode(canonicalPreparationJson(plan))
+  const digest = await subtle.digest('SHA-256', bytes)
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+export function latestAudit(audits: readonly Live2DAuditDto[]): Live2DAuditDto | null {
+  let latest: Live2DAuditDto | null = null
+  let latestTime = Number.NEGATIVE_INFINITY
+  for (const audit of audits) {
+    const time = Date.parse(audit.createdAt)
+    const comparable = Number.isNaN(time) ? 0 : time
+    if (comparable > latestTime) {
+      latest = audit
+      latestTime = comparable
+    }
+  }
+  return latest
+}
+
+/** 报告固定十二项；展示顺序让阻塞与待补充先于普通警告。 */
+export function auditChecks(report: SuitabilityReport | null): SuitabilityCheck[] {
+  if (!report) return []
+  return [...report.checks].sort((left, right) => {
+    const statusDelta = CHECK_STATUS_ORDER[left.status] - CHECK_STATUS_ORDER[right.status]
+    if (statusDelta !== 0) return statusDelta
+    return (CHECK_ID_ORDER.get(left.id) ?? 0) - (CHECK_ID_ORDER.get(right.id) ?? 0)
+  })
+}
+
+export function decisionsForCheck(
+  audit: Live2DAuditDto | null,
+  checkId: SuitabilityCheckId
+): Live2DAuditDto['decisions'] {
+  return audit?.decisions.filter((decision) => decision.checkIds.includes(checkId)) ?? []
+}
+
+/**
+ * 警告需要确认、阻塞与需补充需要接受风险；两种决策不能互相覆盖，
+ * 与服务端完成校验使用同一判定。
+ */
+export function pendingCheckIds(audit: Live2DAuditDto | null): SuitabilityCheckId[] {
+  if (!audit?.report) return []
+  const covered = new Set<string>()
+  for (const decision of audit.decisions) {
+    for (const checkId of decision.checkIds) covered.add(`${decision.decision}:${checkId}`)
+  }
+  return audit.report.checks
+    .filter((check) => {
+      if (check.status === 'warning') return !covered.has(`acknowledge_warnings:${check.id}`)
+      if (check.status === 'blocker' || check.status === 'needs_user') {
+        return !covered.has(`accept_risk:${check.id}`)
+      }
+      return false
+    })
+    .map((check) => check.id)
+}
+
+export function preparationDecisionsComplete(audit: Live2DAuditDto | null): boolean {
+  return audit?.status === 'preview_ready' && audit.report !== null && pendingCheckIds(audit).length === 0
+}
+
+export function canCompletePreparation(
+  state: Record<string, unknown>,
+  audit: Live2DAuditDto | null
+): boolean {
+  if (!preparationDecisionsComplete(audit)) return false
+  return stringOf(state.layerReadyArtAssetId) !== null || state.useSourceDirectly === true
+}
+
+/** 完成准备要求审计主体就是要进入分层的那张图，除非用户显式声明直接使用来源立绘。 */
+export function preparationSubjectMatchesAudit(
+  state: Record<string, unknown>,
+  audit: Live2DAuditDto | null
+): boolean {
+  if (state.useSourceDirectly === true) return true
+  const layerReady = stringOf(state.layerReadyArtAssetId)
+  return layerReady !== null && layerReady === audit?.subjectAssetId
+}
+
+export function preparationDirty(draft: PreparationDraft, savedState: Record<string, unknown>): boolean {
+  const saved = preparationDraftFromState(savedState)
+  return canonicalPreparationJson(draftKey(draft)) !== canonicalPreparationJson(draftKey(saved))
+}
+
+/**
+ * 来源立绘与角色参考板都只提供身份信息；分层输入只能来自显式的分层用立绘，
+ * 或用户单独确认直接使用来源立绘。
+ */
+export function sourceIsLayerReadyInput(_state: Record<string, unknown>): boolean {
+  return false
+}
+
+/** 计划细化与分层用立绘共用编辑运行表，提案标识决定候选卡片语义。 */
+export function planRefinementCandidates(editRuns: readonly Live2DEditRunDto[]): Live2DEditRunDto[] {
+  return editRuns.filter(
+    (run) => run.status === 'preview_ready' && run.proposalSchema === PREPARATION_PLAN_SCHEMA
+  )
+}
+
+export function readyArtCandidates(editRuns: readonly Live2DEditRunDto[]): Live2DEditRunDto[] {
+  return editRuns.filter(
+    (run) => run.status === 'preview_ready' && run.proposalSchema === PREPARATION_READY_ART_SCHEMA
+  )
+}
+
+/** 审计主体优先取用户接受的分层用立绘，否则回退到来源立绘。 */
+export function preparationAuditSubject(
+  state: Record<string, unknown>,
+  sourceArtworkAssetId: string | null
+): string | null {
+  return stringOf(state.layerReadyArtAssetId) ?? stringOf(sourceArtworkAssetId)
+}
