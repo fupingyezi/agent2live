@@ -1,5 +1,6 @@
 import { LIVE2D_DOCUMENT_KINDS, type Live2DDocumentDto, type Live2DDocumentKind } from '@agent2live/contracts'
 import type { AgentDefinition, ToolHandle } from '@agent2live/agent-runtime'
+import { live2dPreparationDefinitions } from '../agent/definitions/live2d-preparation'
 import { AppError } from '../errors'
 import type { Live2DDocumentService } from './documents'
 
@@ -59,7 +60,10 @@ function requireDocumentKind(value: unknown): Live2DDocumentKind {
  * Live2D 文档领域：scope 是单个文档，快照固定同一版本的准备、图层与绑定三份文档。
  * 上下文声明的文档、种类与版本必须与数据库当前行一致，基底 hash 只由服务端读取。
  */
-export function createLive2DHostDomain(input: { documents: Live2DDocumentService }): AgentDomainRegistration {
+export function createLive2DHostDomain(input: {
+  documents: Live2DDocumentService
+  tools?: readonly ToolHandle[]
+}): AgentDomainRegistration {
   const { documents } = input
 
   function contentHashOf(documentId: string): string | null {
@@ -72,8 +76,8 @@ export function createLive2DHostDomain(input: { documents: Live2DDocumentService
 
   return {
     scopeKind: LIVE2D_DOCUMENT_AGENT_SCOPE,
-    definitions: [],
-    tools: [],
+    definitions: live2dPreparationDefinitions,
+    tools: input.tools ?? [],
     async resolveSnapshot(scopeId, context) {
       const documentId = requireContextString(context, 'documentId')
       if (documentId !== scopeId) {

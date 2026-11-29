@@ -41,6 +41,7 @@ import { createPromptSuggestionJob, PROMPT_SUGGESTION_JOB_TYPE } from '../jobs/p
 import { createPromptSyncJob, PROMPT_SYNC_JOB_TYPE } from '../jobs/prompt-sync'
 import { createImageGenerationJob, IMAGE_GENERATION_JOB_TYPE } from '../jobs/image-generation'
 import { createCharacterBackupJob, BACKUP_JOB_TYPE } from '../jobs/character-backup'
+import { createPreparationToolHandles } from '../agent/tools/live2d-preparation'
 import { createLive2DHostDomain } from '../live2d/agent-domain'
 import { Live2DBuildService } from '../live2d/builds'
 import { Live2DDocumentService } from '../live2d/documents'
@@ -170,7 +171,20 @@ export function createServices(deps: ServiceDeps): Services {
   // 文档服务只依赖库、时钟、审计和事件，先于运行时构造，让 Live2D 领域注册只读快照解析。
   const live2dProjects = new Live2DProjectService({ db, clock, audit, events })
   const live2dDocuments = new Live2DDocumentService({ db, clock, audit, events })
-  const live2dDomain = createLive2DHostDomain({ documents: live2dDocuments })
+  // 确定性检查、视觉裁剪和生成实现由准备服务注入；未注入时回调显式失败，避免静默空结果。
+  const preparationToolNotConfigured = (): never => {
+    throw new Error('live2d preparation tool callback not configured')
+  }
+  const live2dPreparationTools = createPreparationToolHandles({
+    documents: live2dDocuments,
+    inspect: preparationToolNotConfigured,
+    observe: preparationToolNotConfigured,
+    generate: preparationToolNotConfigured
+  })
+  const live2dDomain = createLive2DHostDomain({
+    documents: live2dDocuments,
+    tools: live2dPreparationTools
+  })
   const agent = createAgentRuntime({
     db,
     dataDir: deps.dataDir,

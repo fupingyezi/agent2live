@@ -60,7 +60,12 @@ describe('live2d agent domain', () => {
       const documents = ctx.services.live2dDocuments
       const domain = createLive2DHostDomain({ documents })
       expect(domain.scopeKind).toBe(LIVE2D_DOCUMENT_AGENT_SCOPE)
-      expect(domain.definitions).toEqual([])
+      expect(domain.definitions.map((definition) => definition.id)).toEqual([
+        'live2d.preparation.audit.script',
+        'live2d.preparation.audit.model',
+        'live2d.preparation.plan',
+        'live2d.preparation.ready_art'
+      ])
       expect(domain.tools).toEqual([])
 
       const preparation = documents.get(seed.documentIds.preparation)
