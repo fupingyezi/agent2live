@@ -10,6 +10,8 @@ import type {
   Live2DLayerRunDto,
   Live2DProjectDto,
   Live2DProjectVersionDto,
+  ModelBuildDto,
+  ModelPreviewDto,
   SeeThroughModesResult
 } from './types'
 
@@ -111,6 +113,42 @@ export async function listLayerAgentRuns(
     withSignal(signal)
   )
   return response.items
+}
+
+/** 绑定助手候选与图层候选共用编辑运行形状，差异由提案 schema 表达。 */
+export async function listRigAgentRuns(
+  documentId: string,
+  signal?: AbortSignal
+): Promise<Live2DEditRunDto[]> {
+  const response = await live2dApi.request<ItemsResponse<Live2DEditRunDto>>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/rig-agent-runs`,
+    withSignal(signal)
+  )
+  return response.items
+}
+
+/** 构建记录按版本读取；最新一条决定画布默认展示的模型。 */
+export async function listModelBuilds(versionId: string, signal?: AbortSignal): Promise<ModelBuildDto[]> {
+  const response = await live2dApi.request<ItemsResponse<ModelBuildDto>>(
+    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/builds`,
+    withSignal(signal)
+  )
+  return response.items
+}
+
+export function getModelBuild(buildId: string, signal?: AbortSignal): Promise<ModelBuildDto> {
+  return live2dApi.request<ModelBuildDto>(
+    `/api/v1/model-builds/${encodeURIComponent(buildId)}`,
+    withSignal(signal)
+  )
+}
+
+/** 预览地址只在构建进入待验收或待交付后可读；读取同时触发按构建解压。 */
+export function getModelPreview(buildId: string, signal?: AbortSignal): Promise<ModelPreviewDto> {
+  return live2dApi.request<ModelPreviewDto>(
+    `/api/v1/model-builds/${encodeURIComponent(buildId)}/preview`,
+    withSignal(signal)
+  )
 }
 
 /** 图层运行发现用于刷新后恢复活动运行；列表只含最近摘要，详情仍走运行接口。 */

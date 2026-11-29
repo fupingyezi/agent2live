@@ -8,9 +8,12 @@ import type {
   Live2DReadyArtRunsStartResult,
   Live2DReadyArtUploadResult,
   PlanPreparationInput,
+  RecordModelStageValidationInput,
   StartLive2DAuditInput,
   StartLive2DLayerAgentRunInput,
-  StartLive2DSeeThroughRunInput
+  StartLive2DRigAgentRunInput,
+  StartLive2DSeeThroughRunInput,
+  StartModelBuildInput
 } from '@agent2live/contracts'
 import { newIdempotencyKey } from '@studio/api'
 import { live2dApi } from './client'
@@ -22,7 +25,9 @@ import type {
   Live2DProjectDto,
   Live2DProjectVersionDto,
   Live2DStage,
+  ModelBuildDto,
   StartLayerPsdImportResult,
+  StartModelBuildResult,
   StartSeeThroughRunResult
 } from './types'
 
@@ -241,6 +246,54 @@ export function startSeeThroughRun(
   return live2dApi.request<StartSeeThroughRunResult>(
     `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/layers/see-through-runs`,
     { method: 'POST', body: input, idempotencyKey }
+  )
+}
+
+/** 绑定助手冻结意图、目标部件与发起时的文档版本；候选由运行收尾后写入编辑运行集合。 */
+export function startRigAgentRun(
+  documentId: string,
+  input: StartLive2DRigAgentRunInput,
+  idempotencyKey = newIdempotencyKey()
+): Promise<{ agentRunId: string }> {
+  return live2dApi.request<{ agentRunId: string }>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/rig-agent-runs`,
+    { method: 'POST', body: input, idempotencyKey }
+  )
+}
+
+/** 构建请求只提交绑定确认的 PSD 与画布映射；Binder 版本与其余输入由服务端冻结。 */
+export function startModelBuild(
+  versionId: string,
+  input: StartModelBuildInput,
+  idempotencyKey = newIdempotencyKey()
+): Promise<StartModelBuildResult> {
+  return live2dApi.request<StartModelBuildResult>(
+    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/builds`,
+    { method: 'POST', body: input, idempotencyKey }
+  )
+}
+
+/** 页面验收证据按构建行版本条件写入；服务端只保存证据，不推进交付状态。 */
+export function recordModelStageValidation(
+  buildId: string,
+  input: RecordModelStageValidationInput,
+  buildRowVersion: number
+): Promise<ModelBuildDto> {
+  return live2dApi.request<ModelBuildDto>(
+    `/api/v1/model-builds/${encodeURIComponent(buildId)}/stage-validation`,
+    { method: 'POST', body: input, ifMatch: buildRowVersion }
+  )
+}
+
+/** 交付就绪是项目版本级动作，要求同一构建的已保存验收证据仍然有效。 */
+export function requestModelHandoffReady(
+  versionId: string,
+  buildId: string,
+  buildRowVersion: number
+): Promise<Live2DProjectVersionDto> {
+  return live2dApi.request<Live2DProjectVersionDto>(
+    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/handoff-ready`,
+    { method: 'POST', body: { buildId }, ifMatch: buildRowVersion }
   )
 }
 

@@ -7,7 +7,8 @@ import type {
   Live2DEditRunDto as ContractLive2DEditRunDto,
   Live2DProjectDto as ContractLive2DProjectDto,
   Live2DProjectVersionDto as ContractLive2DProjectVersionDto,
-  Live2DLayerRunSummary
+  Live2DLayerRunSummary,
+  ModelBuildDto as ContractModelBuildDto
 } from '@agent2live/contracts'
 import type { WithIsoTimestamps } from '@studio/api'
 
@@ -31,6 +32,19 @@ export type AgentRunDto = WithIsoTimestamps<ContractAgentRunDto>
 export type AgentApprovalDto = WithIsoTimestamps<ContractAgentApprovalDto>
 
 export type Live2DLayerRunDto = WithIsoTimestamps<Live2DLayerRunSummary>
+
+export type ModelBuildDto = WithIsoTimestamps<ContractModelBuildDto>
+
+/** 预览服务返回已解压模型的协议 URL；页面直接交给运行时加载。 */
+export interface ModelPreviewDto {
+  modelUrl: string
+  entry: string
+}
+
+export interface StartModelBuildResult {
+  buildId: string
+  jobId: string
+}
 
 /** PSD 导入只登记内容寻址资产并创建共享运行；候选由运行收尾后进入候选列表。 */
 export interface StartLayerPsdImportResult {

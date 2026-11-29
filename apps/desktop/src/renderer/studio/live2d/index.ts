@@ -73,6 +73,8 @@ export {
   getLive2DDocument,
   getLive2DProject,
   getLive2DVersion,
+  getModelBuild,
+  getModelPreview,
   getPendingAgentApproval,
   listLive2DAudits,
   listLive2DDocuments,
@@ -80,7 +82,9 @@ export {
   listLive2DEditRuns,
   listLive2DOperations,
   listLive2DProjects,
-  listLive2DVersions
+  listLive2DVersions,
+  listModelBuilds,
+  listRigAgentRuns
 } from './api/queries'
 
 /** Live2D 项目、版本、文档、准备流程和 Agent 运行的写入端点。 */
@@ -95,14 +99,18 @@ export {
   markLive2DPreparationReady,
   openLive2DVersion,
   patchLive2DDocument,
+  recordModelStageValidation,
   redoLive2DDocument,
   rejectEditRun,
+  requestModelHandoffReady,
   resumeAgentRun,
   setLive2DStage,
   startLayerPsdImport,
   startLive2DAudit,
+  startModelBuild,
   startPreparationPlan,
   startReadyArtRuns,
+  startRigAgentRun,
   startSeeThroughRun,
   steerAgentRun,
   undoLive2DDocument,
@@ -129,7 +137,10 @@ export type {
   Live2DProjectDto,
   Live2DProjectVersionDto,
   Live2DStage,
+  ModelBuildDto,
+  ModelPreviewDto,
   StartLayerPsdImportResult,
+  StartModelBuildResult,
   StartSeeThroughRunResult
 } from './api/types'
 
@@ -187,6 +198,46 @@ export type {
   LayerPageStateInput,
   LayerRunKind
 } from './LayerPage/layer-view'
+
+/** 绑定工作台：结构编辑、AI 候选、构建进度、体验验收与交付门禁。 */
+export { RigPage } from './RigPage/RigPage'
+export type { RigPageProps } from './RigPage/RigPage'
+
+/** 绑定页状态：探针能力映射、交付门禁、重绑警告、构建进度与启动条件。 */
+export {
+  boundRigState,
+  buildCanvasTransform,
+  buildProgressState,
+  buildStartBlockReason,
+  defaultBuildId,
+  handoffGate,
+  isPreviewableBuild,
+  readRigDocumentState,
+  readRigLayerState,
+  rigCandidateAcceptBlockReason,
+  rigCandidateSummary,
+  rigPartRows,
+  rigProbePlan,
+  rigProbeRecordMatchesBuild,
+  rigStaleWarning,
+  RIG_PROBE_LABELS,
+  stageValidationBlockReason,
+  stageValidationInputFromPlan
+} from './RigPage/rig-view'
+export type {
+  RigBuildEvidence,
+  RigBuildPhase,
+  RigBuildProgress,
+  RigBuildStartInput,
+  RigBuildTone,
+  RigCandidateSummary,
+  RigHandoffGate,
+  RigPartRow,
+  RigProbeIdentity,
+  RigProbePlan,
+  RigProbeRecord,
+  RigProbeRow
+} from './RigPage/rig-view'
 
 /** 准备页的审计排序、待决策、完成门禁、草稿脏标记与计划 hash 判定。 */
 export {

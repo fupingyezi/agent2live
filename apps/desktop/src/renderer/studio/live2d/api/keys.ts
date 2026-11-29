@@ -15,6 +15,10 @@ export const live2dKeys = {
   layerCandidates: (versionId: string) => ['live2d', 'versions', versionId, 'layer-candidates'] as const,
   layerRuns: (versionId: string) => ['live2d', 'versions', versionId, 'layer-runs'] as const,
   seeThroughModes: (versionId: string) => ['live2d', 'versions', versionId, 'see-through-modes'] as const,
+  builds: (versionId: string) => ['live2d', 'versions', versionId, 'model-builds'] as const,
+  build: (buildId: string) => ['live2d', 'model-builds', buildId] as const,
+  buildPreview: (buildId: string) => ['live2d', 'model-builds', buildId, 'preview'] as const,
+  rigAgentRuns: (documentId: string) => ['live2d', 'documents', documentId, 'rig-agent-runs'] as const,
   audits: (versionId: string) => ['live2d', 'versions', versionId, 'audits'] as const,
   audit: (versionId: string, auditId: string) =>
     ['live2d', 'versions', versionId, 'audits', auditId] as const,

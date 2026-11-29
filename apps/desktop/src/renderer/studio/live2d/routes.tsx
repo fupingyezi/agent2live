@@ -8,6 +8,7 @@ import { LayerPage } from './LayerPage/LayerPage'
 import { Live2DWorkbenchShell } from './Live2DWorkbenchShell/Live2DWorkbenchShell'
 import { PreparationPage } from './PreparationPage/PreparationPage'
 import { PsdPage } from './PsdPage/PsdPage'
+import { RigPage } from './RigPage/RigPage'
 import { SourceVersionDialog } from './SourceVersionDialog/SourceVersionDialog'
 import {
   duplicateSourceVersionId,
@@ -19,13 +20,7 @@ import { live2dKeys } from './api/keys'
 import { createLive2DProject, createLive2DVersion, openLive2DVersion } from './api/mutations'
 import { getLive2DProject, getLive2DVersion, listLive2DProjects, listLive2DVersions } from './api/queries'
 import type { Live2DProjectDto } from './api/types'
-import {
-  LIVE2D_UI_STAGE_LABELS,
-  live2dHref,
-  parseLive2DViewState,
-  stageForProjectStage,
-  type Live2DUIStage
-} from './view-state'
+import { live2dHref, parseLive2DViewState, stageForProjectStage, type Live2DUIStage } from './view-state'
 
 interface OpenVersionInput {
   project: Live2DProjectDto
@@ -717,13 +712,14 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
             onDirtyChange={handlePsdDirtyChange}
           />
         ) : (
-          <div className="studio-page" key={version.id} data-testid={`${view.stage}-page`}>
-            <EmptyState
-              icon="L2D"
-              title={`${LIVE2D_UI_STAGE_LABELS[view.stage]}页`}
-              description={`当前版本 第 ${version.versionNumber} 版`}
-            />
-          </div>
+          <RigPage
+            key={version.id}
+            characterId={id}
+            projectId={project.id}
+            versionId={version.id}
+            versionNumber={version.versionNumber}
+            versionStage={version.stage}
+          />
         )}
       </Live2DWorkbenchShell>
       <SourceVersionDialog
