@@ -1,12 +1,15 @@
 import type { FastifyInstance } from 'fastify'
+import { startLive2DSeeThroughRunInputSchema } from '@agent2live/contracts'
 import { AppError } from '../errors'
 import { PSD_LIMITS } from '../live2d/layers/psd-parser'
 import type { Live2DLayerImportService } from '../live2d/layers/layer-imports'
-import { idsOf } from './helpers'
+import type { SeeThroughService } from '../live2d/layers/see-through-service'
+import { idsOf, requireIdempotencyKey } from './helpers'
 import { mapMultipartError, readMultipart } from './multipart'
 
 export interface Live2DLayerRouteDeps {
   live2dLayerImports: Pick<Live2DLayerImportService, 'startPsdImport'>
+  live2dSeeThrough: Pick<SeeThroughService, 'start' | 'listCandidates'>
 }
 
 /** 读取上限略高于解析上限，让超限字节数能在服务层得到精确报告而不是被静默截断。 */
@@ -30,6 +33,9 @@ function mapPsdUploadError(error: unknown): never {
 }
 
 export function registerLive2DLayerRoutes(app: FastifyInstance, deps: Live2DLayerRouteDeps): void {
+  const seeThroughRuns = '/api/v1/live2d-project-versions/:id/layers/see-through-runs'
+  const candidates = '/api/v1/live2d-project-versions/:id/layers/candidates'
+
   app.post('/api/v1/live2d-project-versions/:id/layers/psd', async (request, reply) => {
     const { id } = request.params as { id: string }
     let parsed: Awaited<ReturnType<typeof readMultipart>>
@@ -51,5 +57,20 @@ export function registerLive2DLayerRoutes(app: FastifyInstance, deps: Live2DLaye
     )
     reply.status(202)
     return body
+  })
+
+  // 远程分解不阻塞请求：只创建共享运行并立即返回，候选与审批状态由运行事件驱动。
+  app.post(seeThroughRuns, async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const key = requireIdempotencyKey(request)
+    const input = startLive2DSeeThroughRunInputSchema.parse(request.body ?? {})
+    const body = await deps.live2dSeeThrough.start(id, input, key, idsOf(request))
+    reply.status(202)
+    return body
+  })
+
+  app.get(candidates, async (request) => {
+    const { id } = request.params as { id: string }
+    return { items: deps.live2dSeeThrough.listCandidates(id) }
   })
 }

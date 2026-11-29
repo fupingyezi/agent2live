@@ -1,12 +1,27 @@
-import { LIVE2D_LAYER_DOCUMENT_SCHEMA, live2dLayerDocumentStateSchema } from '@agent2live/contracts'
+import {
+  LIVE2D_LAYER_DECOMPOSITION_SCHEMA,
+  LIVE2D_LAYER_DOCUMENT_SCHEMA,
+  live2dDecomposeRunProviderModeSchema,
+  live2dLayerDecompositionSchema,
+  live2dLayerDocumentStateSchema
+} from '@agent2live/contracts'
 import type { AgentDefinition } from '@agent2live/agent-runtime'
-import { LAYERS_IMPORT_PSD_TOOL_ID, type LayersImportPsdInput } from '../tools/live2d-layers'
+import {
+  LAYERS_DECOMPOSE_TOOL_ID,
+  LAYERS_IMPORT_PSD_TOOL_ID,
+  type LayersDecomposeInput,
+  type LayersImportPsdInput
+} from '../tools/live2d-layers'
 
 export const LIVE2D_LAYERS_IMPORT_PSD_ID = 'live2d.layers.import_psd'
+
+export const LIVE2D_LAYERS_DECOMPOSE_ID = 'live2d.layers.decompose'
 
 export const LIVE2D_LAYERS_DEFINITION_VERSION = '1.0.0'
 
 export const LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA = LIVE2D_LAYER_DOCUMENT_SCHEMA
+
+export const LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA = LIVE2D_LAYER_DECOMPOSITION_SCHEMA
 
 export interface Live2DLayersSnapshot {
   schemaVersion: string
@@ -15,6 +30,11 @@ export interface Live2DLayersSnapshot {
   documentKind: string
   /** 运行创建时冻结的 PSD 资产；只有图层导入运行携带。 */
   psdAssetId: string | null
+  /** 运行创建时冻结的准备文档与已接受的分层用立绘；只有分解运行携带。 */
+  preparationDocumentId: string | null
+  layerReadyArtAssetId: string | null
+  providerMode: string | null
+  consentHash: string | null
 }
 
 function recordOf(value: unknown): Record<string, unknown> | null {
@@ -41,8 +61,43 @@ export function layersImportPsdInput(snapshot: unknown): LayersImportPsdInput {
   return { documentId, psdAssetId }
 }
 
+/**
+ * 分解步骤的输入全部来自运行创建时的冻结上下文：准备文档、已接受立绘、提供方模式
+ * 与上传授权都不从当前文档状态重新推导，避免运行中途被另一张图替换。
+ */
+export function layersDecomposeInput(snapshot: unknown): LayersDecomposeInput {
+  const record = recordOf(snapshot)
+  const documentId = record === null ? null : nonEmptyStringOf(record.documentId)
+  const preparationDocumentId = record === null ? null : nonEmptyStringOf(record.preparationDocumentId)
+  const layerReadyArtAssetId = record === null ? null : nonEmptyStringOf(record.layerReadyArtAssetId)
+  const providerMode = live2dDecomposeRunProviderModeSchema.safeParse(record?.providerMode)
+  const consentHash = record === null ? null : nonEmptyStringOf(record.consentHash)
+  if (documentId === null) {
+    throw new Error('live2d layers snapshot is missing documentId')
+  }
+  if (preparationDocumentId === null) {
+    throw new Error('live2d layers snapshot is missing preparationDocumentId')
+  }
+  if (layerReadyArtAssetId === null) {
+    throw new Error('live2d layers snapshot is missing layerReadyArtAssetId')
+  }
+  if (!providerMode.success) {
+    throw new Error('live2d layers snapshot is missing a remote providerMode')
+  }
+  return {
+    documentId,
+    preparationDocumentId,
+    layerReadyArtAssetId,
+    providerMode: providerMode.data,
+    ...(consentHash === null ? {} : { consentHash })
+  }
+}
+
 const IMPORT_PSD_SYSTEM_POLICY =
   'Import the frozen PSD asset into a normalized layer document candidate without editing any stored document.'
+
+const DECOMPOSE_SYSTEM_POLICY =
+  'Decompose the frozen layer-ready artwork into a PSD candidate through the chosen external provider without editing any stored document.'
 
 /** PSD 导入是单步读取工具：输出即候选，接受仍由用户经编辑运行完成。 */
 export const live2dLayerImportPsdDefinition: AgentDefinition = {
@@ -68,4 +123,32 @@ export const live2dLayerImportPsdDefinition: AgentDefinition = {
   ]
 }
 
-export const live2dLayerDefinitions: readonly AgentDefinition[] = [live2dLayerImportPsdDefinition]
+/** 远程分解每次执行都需要审批，因此墙钟与审批等待分开计时，收尾仍由宿主轮询终态。 */
+export const live2dLayerDecomposeDefinition: AgentDefinition = {
+  id: LIVE2D_LAYERS_DECOMPOSE_ID,
+  version: LIVE2D_LAYERS_DEFINITION_VERSION,
+  executionMode: 'tool_workflow',
+  systemPolicy: DECOMPOSE_SYSTEM_POLICY,
+  allowedTools: [LAYERS_DECOMPOSE_TOOL_ID],
+  outputSchema: live2dLayerDecompositionSchema,
+  proposalSchema: LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
+  ambiguityPolicy: 'fail_with_questions',
+  projection: null,
+  limits: {
+    maxSteps: 1,
+    maxWallTimeMs: 900_000,
+    maxToolCalls: 1,
+    approvalTimeoutMs: 600_000
+  },
+  toolWorkflow: [
+    {
+      toolId: LAYERS_DECOMPOSE_TOOL_ID,
+      inputFromSnapshot: (snapshot) => layersDecomposeInput(snapshot)
+    }
+  ]
+}
+
+export const live2dLayerDefinitions: readonly AgentDefinition[] = [
+  live2dLayerImportPsdDefinition,
+  live2dLayerDecomposeDefinition
+]

@@ -1,5 +1,11 @@
 import { z } from 'zod'
-import { live2dLayerDocumentStateSchema, type Live2DLayerDocumentState } from '@agent2live/contracts'
+import {
+  live2dDecomposeRunProviderModeSchema,
+  live2dLayerDecompositionSchema,
+  live2dLayerDocumentStateSchema,
+  type Live2DLayerDecomposition,
+  type Live2DLayerDocumentState
+} from '@agent2live/contracts'
 import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
 import type { Live2DDocumentService } from '../../live2d/documents'
 import type { PsdAssetService } from '../../live2d/layers/psd-assets'
@@ -16,9 +22,16 @@ export const LAYERS_TOOL_VERSION = '1.0.0'
 
 export const LAYERS_IMPORT_PSD_TOOL_ID = 'layers.import_psd'
 
+export const LAYERS_DECOMPOSE_TOOL_ID = 'layers.decompose'
+
 const IMPORT_TIMEOUT_MS = 120_000
 
+/** 远程分解包含排队与下载，工具超时覆盖提供方总超时并留给本地 PSD 解析一段余量。 */
+const DECOMPOSE_TIMEOUT_MS = 660_000
+
 const IMPORT_MAX_OUTPUT_BYTES = 1024 * 1024
+
+const DECOMPOSE_MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 
 const entityIdSchema = z.string().min(1).max(64)
 
@@ -31,15 +44,36 @@ export const layersImportPsdInputSchema = z
 
 export type LayersImportPsdInput = z.infer<typeof layersImportPsdInputSchema>
 
+export const layersDecomposeInputSchema = z
+  .object({
+    documentId: entityIdSchema,
+    preparationDocumentId: entityIdSchema,
+    layerReadyArtAssetId: entityIdSchema,
+    providerMode: live2dDecomposeRunProviderModeSchema,
+    consentHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional()
+  })
+  .strict()
+
+export type LayersDecomposeInput = z.infer<typeof layersDecomposeInputSchema>
+
 export type ImportPsdCallback = (
   input: LayersImportPsdInput,
   context: LayerToolContext
 ) => Record<string, unknown> | Promise<Record<string, unknown>>
 
+export type DecomposeCallback = (
+  input: LayersDecomposeInput,
+  context: LayerToolContext
+) => Live2DLayerDecomposition | Promise<Live2DLayerDecomposition>
+
 export interface LayerToolHandlesInput {
   documents: Pick<Live2DDocumentService, 'get'>
   psdAssets: Pick<PsdAssetService, 'get'>
   importPsd: ImportPsdCallback
+  decompose: DecomposeCallback
 }
 
 function parseScopeInput<T>(schema: z.ZodType<T>, value: unknown, toolId: string): T {
@@ -71,6 +105,53 @@ function layersImportScope(input: LayerToolHandlesInput): ToolScope {
         throw new Error(`${LAYERS_IMPORT_PSD_TOOL_ID} requires a layers document`)
       }
       input.psdAssets.get(parsed.psdAssetId)
+      return {
+        rootScope: context.run.scope,
+        resource: {
+          kind: LIVE2D_LAYER_SCOPE_KIND,
+          id: document.id,
+          baseHash: document.contentHash
+        }
+      }
+    }
+  }
+}
+
+/**
+ * 分解只读取准备文档当前接受的分层用立绘：同一版本的准备文档、资产 id 与请求三者
+ * 必须一致，准备文档被替换后旧运行在远程调用前即失去绑定。
+ */
+function layersDecomposeScope(input: LayerToolHandlesInput): ToolScope {
+  return {
+    kinds: [LIVE2D_LAYER_SCOPE_KIND],
+    requiresBase: true,
+    async resolveBinding(value, context) {
+      if (context.run.scope.kind !== LIVE2D_LAYER_SCOPE_KIND) {
+        throw new Error(`${LAYERS_DECOMPOSE_TOOL_ID} requires a live2dDocument run scope`)
+      }
+      const parsed = parseScopeInput(layersDecomposeInputSchema, value, LAYERS_DECOMPOSE_TOOL_ID)
+      if (parsed.documentId !== context.run.scope.id) {
+        throw new Error(`${LAYERS_DECOMPOSE_TOOL_ID} documentId does not match the run scope`)
+      }
+      const document = input.documents.get(context.run.scope.id)
+      if (document.kind !== 'layers') {
+        throw new Error(`${LAYERS_DECOMPOSE_TOOL_ID} requires a layers document`)
+      }
+      const preparation = input.documents.get(parsed.preparationDocumentId)
+      if (preparation.kind !== 'preparation') {
+        throw new Error(`${LAYERS_DECOMPOSE_TOOL_ID} requires a preparation document`)
+      }
+      if (preparation.live2dProjectVersionId !== document.live2dProjectVersionId) {
+        throw new Error(`${LAYERS_DECOMPOSE_TOOL_ID} preparation document belongs to another version`)
+      }
+      const acceptedLayerReadyArt = preparation.state.layerReadyArtAssetId
+      if (
+        typeof acceptedLayerReadyArt !== 'string' ||
+        acceptedLayerReadyArt.length === 0 ||
+        acceptedLayerReadyArt !== parsed.layerReadyArtAssetId
+      ) {
+        throw new Error(`${LAYERS_DECOMPOSE_TOOL_ID} layer-ready art does not match the preparation document`)
+      }
       return {
         rootScope: context.run.scope,
         resource: {
@@ -115,5 +196,36 @@ export function createLayerToolHandles(input: LayerToolHandlesInput): readonly T
         signal: context.signal
       })) as unknown as Live2DLayerDocumentState
   )
-  return [importPsd]
+  // 远程分解改变外部状态（上传、排队、下载），因此每次执行都必须先经用户批准。
+  const decompose = defineTool(
+    {
+      id: LAYERS_DECOMPOSE_TOOL_ID,
+      version: LAYERS_TOOL_VERSION,
+      description: '调用外部 See-through 分解接受的分层用立绘并登记返回的 PSD。',
+      inputSchema: layersDecomposeInputSchema,
+      outputSchema: live2dLayerDecompositionSchema,
+      parametersJson: toolParameters(
+        {
+          documentId: { type: 'string' },
+          preparationDocumentId: { type: 'string' },
+          layerReadyArtAssetId: { type: 'string' },
+          providerMode: { type: 'string', enum: ['private_worker', 'hf_space'] },
+          consentHash: { type: 'string' }
+        },
+        ['documentId', 'preparationDocumentId', 'layerReadyArtAssetId', 'providerMode']
+      ),
+      sideEffect: 'external',
+      approval: 'always',
+      scope: layersDecomposeScope(input),
+      timeoutMs: DECOMPOSE_TIMEOUT_MS,
+      maxOutputBytes: DECOMPOSE_MAX_OUTPUT_BYTES,
+      concurrency: 'exclusive'
+    },
+    async (value, context) =>
+      (await input.decompose(value, {
+        runId: context.runId,
+        signal: context.signal
+      })) as unknown as Live2DLayerDecomposition
+  )
+  return [importPsd, decompose]
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { live2dDecomposeRunProviderModeSchema } from './live2d-layers'
 import { SUITABILITY_CHECK_IDS } from './live2d-preparation'
 
 export const ERROR_CATEGORIES = [
@@ -2007,6 +2008,64 @@ export const ERROR_REGISTRY = {
     '视觉检测输出无效',
     '视觉检测返回的结果未通过校验',
     z.object({ agentRunId: z.string().max(64), reason: z.string().max(200) }).strict()
+  ),
+  LIVE2D_DECOMPOSE_QUOTA: def(
+    'LIVE2D_DECOMPOSE_QUOTA',
+    429,
+    'rate_limit',
+    false,
+    'warning',
+    'errors.live2dDecomposeQuota',
+    'choose_other',
+    '分层服务配额已用尽',
+    '请切换分解提供方或改用上传 PSD',
+    z.object({ provider: live2dDecomposeRunProviderModeSchema }).strict()
+  ),
+  LIVE2D_DECOMPOSE_UNAVAILABLE: def(
+    'LIVE2D_DECOMPOSE_UNAVAILABLE',
+    503,
+    'dependency',
+    true,
+    'error',
+    'errors.live2dDecomposeUnavailable',
+    'retry',
+    '分层服务不可用',
+    '分解服务暂时不可用，请稍后重试或改用上传 PSD',
+    z
+      .object({
+        provider: live2dDecomposeRunProviderModeSchema,
+        reason: z.string().min(1).max(200).optional()
+      })
+      .strict()
+  ),
+  LIVE2D_DECOMPOSE_OUTPUT_INVALID: def(
+    'LIVE2D_DECOMPOSE_OUTPUT_INVALID',
+    502,
+    'dependency',
+    false,
+    'error',
+    'errors.live2dDecomposeOutputInvalid',
+    'choose_other',
+    '分层输出无效',
+    '分解服务返回的 PSD 或图层结果未通过校验',
+    z
+      .object({
+        provider: live2dDecomposeRunProviderModeSchema,
+        reason: z.string().min(1).max(200)
+      })
+      .strict()
+  ),
+  LIVE2D_DECOMPOSE_CONSENT_REQUIRED: def(
+    'LIVE2D_DECOMPOSE_CONSENT_REQUIRED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.live2dDecomposeConsentRequired',
+    'fix_input',
+    '需要上传授权',
+    '调用 Hugging Face Space 前需要用户明确授权上传分层用立绘',
+    z.object({ projectVersionId: z.string().max(64).optional() }).strict()
   ),
   LIVE2D_PSD_INVALID: def(
     'LIVE2D_PSD_INVALID',

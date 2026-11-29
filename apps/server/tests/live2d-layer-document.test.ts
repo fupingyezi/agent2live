@@ -114,7 +114,10 @@ function layerTool(ctx: TestApp, importPsd = vi.fn()): ToolHandle {
   const handle = createLayerToolHandles({
     documents: ctx.services.live2dDocuments,
     psdAssets: ctx.services.live2dPsdAssets,
-    importPsd
+    importPsd,
+    decompose: async () => {
+      throw new Error('layers.decompose is not used by this test')
+    }
   }).find((candidate) => candidate.id === LAYERS_IMPORT_PSD_TOOL_ID)
   if (!handle) throw new Error('layers.import_psd tool is not registered')
   return handle

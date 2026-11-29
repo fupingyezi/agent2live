@@ -9,7 +9,8 @@ import {
   patchLive2DDocumentInputSchema,
   planPreparationInputSchema,
   setLive2DStageInputSchema,
-  startLive2DAuditInputSchema
+  startLive2DAuditInputSchema,
+  startLive2DSeeThroughRunInputSchema
 } from '@agent2live/contracts'
 import { id, json, params, type OperationSpec } from './types'
 
@@ -331,5 +332,30 @@ export const live2dOperations: OperationSpec[] = [
     params: params({ id: id('l2dpv') }),
     request: { kind: 'multipart', metadata: z.object({}), files: 'single' },
     responses: { 202: json('Live2DLayerImportStartResult') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-project-versions/:id/layers/see-through-runs',
+    operationId: 'live2d.layers.seeThrough.start',
+    tag: 'Live2D',
+    summary: '启动 See-through 分层运行',
+    description:
+      '只创建共享 Agent 运行并立即返回 202；远程分解在审批后的工具执行中完成，候选在收尾阶段写入编辑运行，接受前不改写图层文档。',
+    params: params({ id: id('l2dpv') }),
+    request: { kind: 'json', schema: startLive2DSeeThroughRunInputSchema },
+    headers: ['idempotency-key'],
+    responses: { 202: json('Live2DSeeThroughRunStartResult') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d-project-versions/:id/layers/candidates',
+    operationId: 'live2d.layers.candidates.list',
+    tag: 'Live2D',
+    summary: '列出图层文档候选',
+    description: '返回该版本图层文档的全部编辑运行，按创建时间倒序。',
+    params: params({ id: id('l2dpv') }),
+    responses: { 200: json('Live2DEditRunListResponse') }
   }
 ]

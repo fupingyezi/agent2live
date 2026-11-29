@@ -13,7 +13,7 @@ describe('openapi route coverage', () => {
     const routes = await collectRegisteredRoutes()
     const keys = routes.map((route) => `${route.method} ${route.path}`).sort()
 
-    expect(keys).toHaveLength(102)
+    expect(keys).toHaveLength(104)
     expect(keys).toContain('GET /health')
     expect(keys).toContain('GET /api/v1/events')
     expect(keys).toContain('GET /api/v1/agent-runtime/capabilities')
@@ -125,7 +125,7 @@ describe('openapi manifest groups', () => {
 
   it('covers Live2D projects, versions, editable documents and candidate decisions', () => {
     const group = manifest.filter((operation) => operation.group === 'live2d')
-    expect(group).toHaveLength(26)
+    expect(group).toHaveLength(28)
     expect(group.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
       expect.arrayContaining([
         'POST /api/v1/art-projects/:id/live2d-projects',
@@ -153,7 +153,9 @@ describe('openapi manifest groups', () => {
         'POST /api/v1/live2d-documents/:id/ready-art-runs',
         'POST /api/v1/live2d-documents/:id/ready-art-uploads',
         'GET /api/v1/live2d-documents/:id/edit-runs',
-        'POST /api/v1/live2d-project-versions/:id/layers/psd'
+        'POST /api/v1/live2d-project-versions/:id/layers/psd',
+        'POST /api/v1/live2d-project-versions/:id/layers/see-through-runs',
+        'GET /api/v1/live2d-project-versions/:id/layers/candidates'
       ])
     )
   })
@@ -192,10 +194,10 @@ describe('openapi document', () => {
     const operations = Object.values(doc.paths as Record<string, Record<string, unknown>>).flatMap((path) =>
       Object.entries(path).filter(([method]) => methods.has(method))
     )
-    expect(operations).toHaveLength(102)
+    expect(operations).toHaveLength(104)
     expect(
       new Set(operations.map(([, operation]) => (operation as { operationId: string }).operationId)).size
-    ).toBe(102)
+    ).toBe(104)
     await expect(validateOpenApi(doc)).resolves.toBeUndefined()
   })
 

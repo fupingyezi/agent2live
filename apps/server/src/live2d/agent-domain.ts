@@ -41,6 +41,11 @@ interface Live2DDocumentSnapshot {
   subjectAssetId: string | null
   /** 本次运行冻结的 PSD 资产；只有图层导入运行携带。 */
   psdAssetId: string | null
+  /** 分解运行冻结的准备文档、已接受立绘与提供方选择；其余运行为 null。 */
+  preparationDocumentId: string | null
+  layerReadyArtAssetId: string | null
+  providerMode: string | null
+  consentHash: string | null
   documents: Record<Live2DDocumentKind, Live2DDocumentDto>
 }
 
@@ -56,6 +61,16 @@ function requireContextString(context: Record<string, unknown>, key: string): st
 function optionalContextString(context: Record<string, unknown>, key: string): string | null {
   const value = context[key]
   if (value === undefined) return null
+  if (typeof value !== 'string' || value.length === 0) {
+    throw invalidSnapshot(`live2d snapshot context ${key} must be a non-empty string`)
+  }
+  return value
+}
+
+/** 分解上下文由调用方决定是否携带；显式 null 表示本条运行不适用，空串仍视为输入错误。 */
+function nullableContextString(context: Record<string, unknown>, key: string): string | null {
+  const value = context[key]
+  if (value === undefined || value === null) return null
   if (typeof value !== 'string' || value.length === 0) {
     throw invalidSnapshot(`live2d snapshot context ${key} must be a non-empty string`)
   }
@@ -104,6 +119,10 @@ export function createLive2DHostDomain(input: {
       const projectVersionId = requireContextString(context, 'projectVersionId')
       const subjectAssetId = optionalContextString(context, 'subjectAssetId')
       const psdAssetId = optionalContextString(context, 'psdAssetId')
+      const preparationDocumentId = nullableContextString(context, 'preparationDocumentId')
+      const layerReadyArtAssetId = nullableContextString(context, 'layerReadyArtAssetId')
+      const providerMode = nullableContextString(context, 'providerMode')
+      const consentHash = nullableContextString(context, 'consentHash')
       const current = documents.get(scopeId)
       if (current.kind !== documentKind) {
         throw invalidSnapshot(
@@ -134,6 +153,10 @@ export function createLive2DHostDomain(input: {
         documentKind: current.kind,
         subjectAssetId,
         psdAssetId,
+        preparationDocumentId,
+        layerReadyArtAssetId,
+        providerMode,
+        consentHash,
         documents: { preparation, layers, rig }
       }
       return {

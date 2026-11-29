@@ -155,3 +155,45 @@ export const live2dLayerDocumentStateSchema = z
   .superRefine((value, ctx) => refineUniqueLayerIds(value.items, ctx))
 
 export type Live2DLayerDocumentState = z.infer<typeof live2dLayerDocumentStateSchema>
+
+export const LIVE2D_LAYER_DECOMPOSITION_SCHEMA = 'live2d-layer-decomposition/1' as const
+
+/** 分解提供方模式：manual_psd 由 PSD 上传入口承担，分解运行只执行两种远程模式。 */
+export const LIVE2D_DECOMPOSE_PROVIDER_MODES = ['private_worker', 'hf_space', 'manual_psd'] as const
+
+export type Live2DDecomposeProviderMode = (typeof LIVE2D_DECOMPOSE_PROVIDER_MODES)[number]
+
+export const live2dDecomposeProviderModeSchema = z.enum(LIVE2D_DECOMPOSE_PROVIDER_MODES)
+
+export const LIVE2D_DECOMPOSE_RUN_PROVIDER_MODES = ['private_worker', 'hf_space'] as const
+
+export type Live2DDecomposeRunProviderMode = (typeof LIVE2D_DECOMPOSE_RUN_PROVIDER_MODES)[number]
+
+export const live2dDecomposeRunProviderModeSchema = z.enum(LIVE2D_DECOMPOSE_RUN_PROVIDER_MODES)
+
+const consentHashSchema = z.string().regex(/^[a-f0-9]{64}$/)
+
+/** 分解请求只冻结提供方与上传授权；图层文档与立绘资产由版本与准备文档在服务端解析。 */
+export const startLive2DSeeThroughRunInputSchema = z
+  .object({
+    providerMode: live2dDecomposeProviderModeSchema,
+    consentHash: consentHashSchema.optional()
+  })
+  .strict()
+
+export type StartLive2DSeeThroughRunInput = z.infer<typeof startLive2DSeeThroughRunInputSchema>
+
+/** 分解候选携带 PSD 资产、提供方版本与参数 hash；图层候选本身仍是未接受的文档状态。 */
+export const live2dLayerDecompositionSchema = z
+  .object({
+    schemaVersion: z.literal(LIVE2D_LAYER_DECOMPOSITION_SCHEMA),
+    psdAssetId: layerDocumentIdSchema,
+    providerMode: live2dDecomposeRunProviderModeSchema,
+    providerVersion: z.string().min(1).max(128),
+    parametersHash: z.string().regex(/^[0-9a-f]{64}$/),
+    warnings: z.array(z.string().min(1).max(200)).max(50),
+    candidate: live2dLayerDocumentStateSchema
+  })
+  .strict()
+
+export type Live2DLayerDecomposition = z.infer<typeof live2dLayerDecompositionSchema>
