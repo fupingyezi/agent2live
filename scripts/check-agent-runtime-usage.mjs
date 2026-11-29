@@ -116,6 +116,8 @@ export const RULES = [
       'apps/server/src/agent/gateway-provider.ts',
       'apps/server/src/agent/adapter.test.ts',
       'apps/server/src/agent/sweep.test.ts',
+      // 验收测试把该标识当作扫描词，断言运行时包内部零引用，不构成 Provider 依赖。
+      'apps/server/src/agent/agent-layer-acceptance.test.ts',
       // 以下为尚未迁移的遗留业务服务，A7b-2 前必须清零：
       'apps/server/src/services/prompt-suggestions.ts',
       'apps/server/src/services/prompt-sync.ts',
