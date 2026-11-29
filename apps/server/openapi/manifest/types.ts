@@ -9,6 +9,7 @@ export type ManifestGroup =
   | 'generations'
   | 'resources'
   | 'agent'
+  | 'live2d'
 
 export type Tag =
   | '系统'
@@ -22,6 +23,7 @@ export type Tag =
   | '资产'
   | '备份'
   | '智能体'
+  | 'Live2D'
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE'
 export type RequestHeader = 'if-match' | 'idempotency-key'

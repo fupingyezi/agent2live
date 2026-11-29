@@ -294,6 +294,44 @@ export interface ArtVersionMutationDto {
   artProject: ArtProjectDto
 }
 
+export type Live2DStage = 'preparation' | 'layers' | 'psd' | 'rig' | 'handoff_ready' | 'handed_off'
+
+export type Live2DDocumentKind = 'preparation' | 'layers' | 'rig'
+
+export interface Live2DProjectDto {
+  id: string
+  artProjectId: string
+  title: string
+  activeVersionId: string | null
+  createdAt: number
+  updatedAt: number
+  rowVersion: number
+}
+
+export interface Live2DProjectVersionDto {
+  id: string
+  live2dProjectId: string
+  parentVersionId: string | null
+  sourceArtVersionId: string
+  sourceArtVersionNumber: number
+  versionNumber: number
+  stage: Live2DStage
+  createdAt: number
+  updatedAt: number
+  rowVersion: number
+}
+
+export interface Live2DDocumentDto {
+  id: string
+  live2dProjectVersionId: string
+  kind: Live2DDocumentKind
+  state: Record<string, unknown>
+  contentHash: string
+  createdAt: number
+  updatedAt: number
+  rowVersion: number
+}
+
 export interface GenerationCandidateDto {
   id: string
   generationId: string
@@ -562,6 +600,15 @@ export interface ProviderListResponse {
 export interface CharacterBackupListResponse {
   items: CharacterBackupDto[]
 }
+export interface Live2DProjectListResponse {
+  items: Live2DProjectDto[]
+}
+export interface Live2DProjectVersionListResponse {
+  items: Live2DProjectVersionDto[]
+}
+export interface Live2DDocumentListResponse {
+  items: Live2DDocumentDto[]
+}
 
 export const responseTypeNames = [
   'HealthResponse',
@@ -598,6 +645,12 @@ export const responseTypeNames = [
   'ArtVersionDto',
   'ArtVersionListDto',
   'ArtVersionMutationDto',
+  'Live2DProjectDto',
+  'Live2DProjectListResponse',
+  'Live2DProjectVersionDto',
+  'Live2DProjectVersionListResponse',
+  'Live2DDocumentDto',
+  'Live2DDocumentListResponse',
   'JobDto',
   'JobEventDto',
   'JobEventListResponse',

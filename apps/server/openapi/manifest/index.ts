@@ -1,6 +1,7 @@
 import { agentOperations } from './agent'
 import { characterProjectOperations } from './characters'
 import { generationOperations } from './generations'
+import { live2dOperations } from './live2d'
 import { promptOperations } from './prompt'
 import { resourceOperations } from './resources'
 import { systemOperations } from './system'
@@ -12,5 +13,6 @@ export const manifest: OperationSpec[] = [
   ...promptOperations,
   ...generationOperations,
   ...resourceOperations,
-  ...agentOperations
+  ...agentOperations,
+  ...live2dOperations
 ]

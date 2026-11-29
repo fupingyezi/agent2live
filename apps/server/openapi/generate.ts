@@ -18,7 +18,8 @@ const TAGS = [
   ['资产', '上传与资产内容'],
   ['任务', '后台任务'],
   ['备份', '角色备份'],
-  ['智能体', 'Agent 运行与事件']
+  ['智能体', 'Agent 运行与事件'],
+  ['Live2D', 'Live2D 项目、版本与编辑文档']
 ].map(([name, description]) => ({ name, description }))
 
 const HEADER_PARAMS = {
