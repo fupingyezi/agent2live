@@ -24,9 +24,14 @@ afterEach(async () => {
 interface ServerHarness {
   server: Server
   clientTransport: InMemoryTransport
+  slowStarted: Promise<void>
 }
 
 async function startServer(): Promise<ServerHarness> {
+  let slowStartedResolve!: () => void
+  const slowStarted = new Promise<void>((resolve) => {
+    slowStartedResolve = resolve
+  })
   const server = new Server({ name: 'fake-mcp', version: '1.0.0' }, { capabilities: { tools: {} } })
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [
@@ -42,6 +47,7 @@ async function startServer(): Promise<ServerHarness> {
   }))
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     if (request.params.name === 'slow') {
+      slowStartedResolve()
       await new Promise<never>(() => undefined)
     }
     const args = request.params.arguments as { text?: string } | undefined
@@ -52,7 +58,7 @@ async function startServer(): Promise<ServerHarness> {
   })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   await server.connect(serverTransport)
-  return { server, clientTransport }
+  return { server, clientTransport, slowStarted }
 }
 
 function sourceOf(): McpSourceConfig {
@@ -140,6 +146,29 @@ describe('stdio mcp client factory', () => {
       .callTool('slow', {}, { signal: new AbortController().signal, timeoutMs: 20 })
       .catch((failure: unknown) => failure)
 
+    expect(error).toBeInstanceOf(McpError)
+    expect((error as McpError).code).toBe(ErrorCode.RequestTimeout)
+  })
+
+  it('wraps a mid-call caller abort as the same RequestTimeout code', async () => {
+    const harness = await startServer()
+    const factory = createStdioMcpClientFactory({
+      transportFactory: () => harness.clientTransport
+    })
+    const client = await factory.connect(sourceOf())
+    cleanups.push(async () => {
+      await client.close()
+      await harness.server.close()
+    })
+    const controller = new AbortController()
+
+    const pending = client
+      .callTool('slow', {}, { signal: controller.signal, timeoutMs: 5000 })
+      .catch((failure: unknown) => failure)
+    await harness.slowStarted
+    controller.abort()
+
+    const error = await pending
     expect(error).toBeInstanceOf(McpError)
     expect((error as McpError).code).toBe(ErrorCode.RequestTimeout)
   })

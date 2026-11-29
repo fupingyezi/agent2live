@@ -4,20 +4,28 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type Database from 'better-sqlite3'
-import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { Server } from '@modelcontextprotocol/sdk/server/index.js'
+import {
+  CallToolRequestSchema,
+  ErrorCode,
+  ListToolsRequestSchema,
+  McpError
+} from '@modelcontextprotocol/sdk/types.js'
 import { hashCanonical } from '@agent2live/contracts'
 import { openDatabase } from '../db/client'
 import { migrate } from '../db/migrate'
 import { AppError } from '../errors'
 import { FakeClock } from '../services/clock'
 import type { SecretResolver } from '../services/secret-resolver'
-import type {
-  McpCallOptions,
-  McpClient,
-  McpClientFactory,
-  McpSourceConfig,
-  McpToolCallResult,
-  McpToolDescriptor
+import {
+  createStdioMcpClientFactory,
+  type McpCallOptions,
+  type McpClient,
+  type McpClientFactory,
+  type McpSourceConfig,
+  type McpToolCallResult,
+  type McpToolDescriptor
 } from './client'
 import {
   createToolSourceService,
@@ -133,20 +141,22 @@ interface SetupOptions {
   logger?: ToolSourceLogger
 }
 
-interface Setup {
+interface BaseSetup {
   db: Database.Database
   clock: FakeClock
-  clients: FakeMcpClientFactory
   service: ToolSourceService
   logger?: ToolSourceLogger
 }
 
-function setup(options: SetupOptions = {}): Setup {
+interface Setup extends BaseSetup {
+  clients: FakeMcpClientFactory
+}
+
+function baseSetup(clients: McpClientFactory, options: SetupOptions = {}): BaseSetup {
   const dir = mkdtempSync(join(tmpdir(), 'tool-source-'))
   const db = openDatabase(join(dir, 'app.sqlite'))
   migrate(db, migrations)
   const clock = new FakeClock(1000)
-  const clients = new FakeMcpClientFactory()
   let sequence = 0
   const ids: ToolSourceIds = { next: (kind) => `${kind}_${++sequence}` }
   const service = createToolSourceService({
@@ -165,9 +175,68 @@ function setup(options: SetupOptions = {}): Setup {
   return {
     db,
     clock,
-    clients,
     service,
     ...(options.logger === undefined ? {} : { logger: options.logger })
+  }
+}
+
+function setup(options: SetupOptions = {}): Setup {
+  const clients = new FakeMcpClientFactory()
+  return { ...baseSetup(clients, options), clients }
+}
+
+interface Deferred {
+  promise: Promise<void>
+  resolve: () => void
+}
+
+function deferred(): Deferred {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+/**
+ * 每个 connect 拉起一对新的内存传输与真实 SDK Server。同步阶段只列工具，
+ * 调用阶段的工具处理函数会一直挂起，直到调用方 abort。
+ */
+function inMemoryMcpFactory(): {
+  factory: McpClientFactory
+  callStarted: Promise<void>
+  closeAll: () => Promise<void>
+} {
+  const servers: Server[] = []
+  const started = deferred()
+  return {
+    factory: {
+      async connect(source) {
+        const server = new Server({ name: 'fake-mcp', version: '1.0.0' }, { capabilities: { tools: {} } })
+        server.setRequestHandler(ListToolsRequestSchema, async () => ({
+          tools: [
+            {
+              name: 'export_psd',
+              description: 'export tool',
+              inputSchema: { type: 'object' as const, properties: {} }
+            }
+          ]
+        }))
+        server.setRequestHandler(CallToolRequestSchema, async () => {
+          started.resolve()
+          await new Promise<void>(() => undefined)
+          return { content: [] }
+        })
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+        await server.connect(serverTransport)
+        servers.push(server)
+        return createStdioMcpClientFactory({ transportFactory: () => clientTransport }).connect(source)
+      }
+    },
+    callStarted: started.promise,
+    async closeAll() {
+      await Promise.all(servers.map(async (server) => server.close().catch(() => undefined)))
+    }
   }
 }
 
@@ -534,6 +603,29 @@ describe('tool source secrets', () => {
       'refresh'
     ])
   })
+
+  it('surfaces invalid stored configs during startup sync', async () => {
+    const { service, clients, db } = setup()
+    clients.behaviour('figma').tools = [toolOf('export_psd')]
+    await service.sync(sourceOf())
+    db.prepare("update tool_sources set config_json = ? where id = 'figma'").run(
+      JSON.stringify({ command: 'fake-mcp', args: [], env: { API_TOKEN: 'raw-secret' } })
+    )
+
+    const results = await service.syncStored()
+
+    expect(results).toEqual([
+      expect.objectContaining({
+        sourceId: 'figma',
+        status: 'unavailable',
+        errorCode: 'TOOL_SOURCE_CONFIG_INVALID'
+      })
+    ])
+    const unavailable = auditRows(db, 'tool_source.unavailable')
+    expect(
+      unavailable.some((row) => (JSON.parse(row.metadata_json) as { stage?: string }).stage === 'config')
+    ).toBe(true)
+  })
 })
 
 describe('tool approval', () => {
@@ -698,6 +790,13 @@ describe('tool invocation', () => {
       code: 'TOOL_DISABLED'
     })
 
+    value.db
+      .prepare("update tool_definitions set status = 'approved', approved_schema_hash = null where id = ?")
+      .run(definition.id)
+    await expect(value.service.call('figma', 'export_psd', {}, input)).rejects.toMatchObject({
+      code: 'TOOL_DISABLED'
+    })
+
     value.db.prepare("update tool_definitions set status = 'disabled' where id = ?").run(definition.id)
     await expect(value.service.call('figma', 'export_psd', {}, input)).rejects.toMatchObject({
       code: 'TOOL_DISABLED'
@@ -768,21 +867,71 @@ describe('tool invocation', () => {
     expect(aborted).toBe(true)
   })
 
-  it('maps caller aborts to AGENT_RUN_CANCELLED instead of a source failure', async () => {
+  it('prefers a mid-call caller abort over the SDK RequestTimeout rejection it causes', async () => {
     const { setup: value } = await approvedSource()
     value.clients.behaviour('figma').callTool = (_name, _args, input) =>
       new Promise<never>((_resolve, reject) => {
-        input.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        input.signal.addEventListener(
+          'abort',
+          () => reject(new McpError(ErrorCode.RequestTimeout, 'Request timed out')),
+          { once: true }
+        )
       })
     const controller = new AbortController()
 
     const pending = expect(
       value.service.call('figma', 'export_psd', {}, { signal: controller.signal, timeoutMs: 5000 })
     ).rejects.toMatchObject({ code: 'AGENT_RUN_CANCELLED' })
+    await vi.waitFor(() => expect(value.clients.calls).toHaveLength(1))
     controller.abort()
     await pending
     const calls = auditRows(value.db, 'tool.call')
     expect(JSON.parse(calls.at(-1)!.metadata_json)).toMatchObject({ outcome: 'cancelled' })
+    expect(calls.at(-1)!.outcome).toBe('denied')
+  })
+
+  it('classifies a real-SDK mid-call abort as cancellation', async () => {
+    const harness = inMemoryMcpFactory()
+    const { service, db } = baseSetup(harness.factory)
+    cleanups.push(harness.closeAll)
+    await service.sync(sourceOf())
+    const definition = service.listDefinitions()[0]!
+    service.approve('figma', 'export_psd', definition.schemaHash)
+
+    const controller = new AbortController()
+    const pending = expect(
+      service.call('figma', 'export_psd', {}, { signal: controller.signal, timeoutMs: 5000 })
+    ).rejects.toMatchObject({ code: 'AGENT_RUN_CANCELLED' })
+    await harness.callStarted
+    controller.abort()
+    await pending
+
+    const calls = auditRows(db, 'tool.call')
+    expect(JSON.parse(calls.at(-1)!.metadata_json)).toMatchObject({ outcome: 'cancelled' })
+    expect(calls.at(-1)!.outcome).toBe('denied')
+  })
+
+  it('keeps timeout classification when the caller aborts after the deadline fires', async () => {
+    const { setup: value } = await approvedSource()
+    const caller = new AbortController()
+    value.clients.behaviour('figma').callTool = (_name, _args, input) =>
+      new Promise<never>((_resolve, reject) => {
+        input.signal.addEventListener(
+          'abort',
+          () => {
+            caller.abort()
+            reject(new Error('aborted'))
+          },
+          { once: true }
+        )
+      })
+
+    await expect(
+      value.service.call('figma', 'export_psd', {}, { signal: caller.signal, timeoutMs: 20 })
+    ).rejects.toMatchObject({ code: 'TOOL_TIMEOUT' })
+    const calls = auditRows(value.db, 'tool.call')
+    expect(JSON.parse(calls.at(-1)!.metadata_json)).toMatchObject({ outcome: 'timeout' })
+    expect(calls.at(-1)!.outcome).toBe('failed')
   })
 
   it('rejects a timeout above the sane maximum before connecting', async () => {
@@ -844,6 +993,15 @@ describe('tool invocation', () => {
     const { setup: value } = await approvedSource()
     const tools = await value.service.listRemoteTools('figma')
     expect(tools.map((tool) => tool.name)).toEqual(['export_psd'])
+
+    value.clients.behaviour('figma').listError = new Error('protocol broken')
+    await expect(value.service.listRemoteTools('figma')).rejects.toMatchObject({
+      code: 'TOOL_SOURCE_UNAVAILABLE'
+    })
+    const failures = auditRows(value.db, 'tool_source.list_tools_failed')
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toMatchObject({ outcome: 'failed', target_id: 'figma' })
+
     await expect(value.service.listRemoteTools('other')).rejects.toMatchObject({
       code: 'TOOL_SOURCE_UNAVAILABLE'
     })

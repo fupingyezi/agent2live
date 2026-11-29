@@ -636,18 +636,43 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
     })
   }
 
-  function storedSources(): McpSourceConfig[] {
-    const rows = db.prepare('select * from tool_sources order by id asc').all() as SourceRow[]
-    const sources: McpSourceConfig[] = []
-    for (const row of rows) {
-      const config = parseSourceConfig(row)
-      if (config) sources.push(config)
-    }
-    return sources
+  function recordStoredConfigInvalid(row: SourceRow): void {
+    appendAuditSafely({
+      actor: { kind: 'system', component: AUDIT_COMPONENT },
+      action: 'tool_source.unavailable',
+      targetType: 'tool_source',
+      targetId: row.id,
+      outcome: 'failed',
+      requestId: ids.next('request'),
+      traceId: ids.next('trace'),
+      metadata: {
+        stage: 'config',
+        code: 'TOOL_SOURCE_CONFIG_INVALID',
+        discovered: 0
+      }
+    })
+    logger?.warn('tool_source.unavailable', {
+      sourceId: row.id,
+      stage: 'config',
+      code: 'TOOL_SOURCE_CONFIG_INVALID',
+      cause: 'stored source config is invalid'
+    })
   }
 
   async function syncStored(): Promise<ToolSourceSyncResult[]> {
-    return syncAll(storedSources())
+    const rows = db.prepare('select * from tool_sources order by id asc').all() as SourceRow[]
+    const configs: McpSourceConfig[] = []
+    for (const row of rows) {
+      const config = parseSourceConfig(row)
+      if (config) configs.push(config)
+    }
+    const byId = new Map((await syncAll(configs)).map((result) => [result.sourceId, result]))
+    return rows.map((row) => {
+      const result = byId.get(row.id)
+      if (result) return result
+      recordStoredConfigInvalid(row)
+      return unavailableResult(row.id, 'TOOL_SOURCE_CONFIG_INVALID')
+    })
   }
 
   function listSources(): ToolSourceRecord[] {
@@ -692,22 +717,42 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
       .get(sourceId, modelName) as DefinitionRow | undefined
   }
 
+  function recordListToolsFailure(sourceId: string, cause: unknown): void {
+    appendAuditSafely({
+      actor: { kind: 'system', component: AUDIT_COMPONENT },
+      action: 'tool_source.list_tools_failed',
+      targetType: 'tool_source',
+      targetId: sourceId,
+      outcome: 'failed',
+      requestId: ids.next('request'),
+      traceId: ids.next('trace'),
+      metadata: { code: 'TOOL_SOURCE_UNAVAILABLE' }
+    })
+    logger?.warn('tool_source.list_tools_failed', {
+      sourceId,
+      code: 'TOOL_SOURCE_UNAVAILABLE',
+      cause: redactedCause(cause, secrets)
+    })
+  }
+
   async function listRemoteTools(sourceId: string): Promise<McpToolDescriptor[]> {
     assertSourceId(sourceId)
     const row = db.prepare('select * from tool_sources where id = ?').get(sourceId) as SourceRow | undefined
-    if (!row) throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
+    if (!row) {
+      recordListToolsFailure(sourceId, 'source_not_found')
+      throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
+    }
     const config = parseSourceConfig(row)
-    if (!config) throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
+    if (!config) {
+      recordListToolsFailure(sourceId, 'stored_config_invalid')
+      throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
+    }
     let client: McpClient | null = null
     try {
       client = await clients.connect(await resolveSecrets(config))
       return await client.listTools()
     } catch (error) {
-      logger?.warn('tool_source.list_tools_failed', {
-        sourceId,
-        code: 'TOOL_SOURCE_UNAVAILABLE',
-        cause: redactedCause(error, secrets)
-      })
+      recordListToolsFailure(sourceId, error)
       throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
     } finally {
       if (client) await client.close().catch(() => undefined)
@@ -901,6 +946,10 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
         client = await clientFor(source)
       } catch (error) {
         discardClient(sourceId)
+        if (input.signal.aborted) {
+          outcome = 'cancelled'
+          throw new AppError('AGENT_RUN_CANCELLED', {})
+        }
         outcome = 'unavailable'
         logger?.warn('tool.call.failed', {
           sourceId,
@@ -937,6 +986,12 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
         outcome = result.isError ? 'tool_error' : 'completed'
         return result
       } catch (error) {
+        // SDK 会把调用方 abort 也包装成 RequestTimeout(-32001)；必须先看调用方信号。
+        // timedOut 只由服务自己的计时器置位，超时后到达的取消不能改写已判定的超时。
+        if (input.signal.aborted && !timedOut) {
+          outcome = 'cancelled'
+          throw new AppError('AGENT_RUN_CANCELLED', {})
+        }
         if (
           timedOut ||
           isRequestTimeoutError(error) ||
@@ -946,10 +1001,6 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
           discardClient(sourceId)
           outcome = 'timeout'
           throw new AppError('TOOL_TIMEOUT', {})
-        }
-        if (input.signal.aborted) {
-          outcome = 'cancelled'
-          throw new AppError('AGENT_RUN_CANCELLED', {})
         }
         if (error instanceof AppError) {
           outcome = failureOutcome(error)
