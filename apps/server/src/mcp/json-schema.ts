@@ -1,13 +1,22 @@
 import { z } from 'zod'
 
-/** 递归上限防止畸形 schema 在注册阶段耗尽栈；超过上限按不支持处理。 */
+/** 结构递归上限防止畸形 schema 在注册阶段耗尽栈；超过上限按不支持处理。 */
 const MAX_SCHEMA_DEPTH = 16
+
+/** 清洗阶段遍历整个 JSON 树，properties 映射等容器同样计层；放宽但仍封顶，避免栈溢出。 */
+const MAX_SANITIZE_DEPTH = MAX_SCHEMA_DEPTH * 4
 
 const MAX_PROPERTIES = 512
 
 const MAX_ENUM_VALUES = 256
 
 const MAX_PROPERTY_NAME_LENGTH = 128
+
+/**
+ * 这些名字也是 Object.prototype 的自有键。把它们用作属性名会让继承成员参与存在性判断，
+ * 既可能绕过 required 校验，也可能让空对象解析出函数值，因此一律按不支持处理。
+ */
+const PROTOTYPE_NAMES = new Set(Object.getOwnPropertyNames(Object.prototype))
 
 /**
  * 只放行能完整映射到 zod 的关键字与无校验语义的注释关键字。
@@ -47,6 +56,7 @@ export type JsonSchemaUnsupportedReason =
   | 'items_invalid'
   | 'enum_invalid'
   | 'additional_properties_invalid'
+  | 'prototype_key'
   | 'depth_exceeded'
 
 export interface JsonSchemaConversionFailure {
@@ -64,7 +74,9 @@ export interface ConvertedMcpInputSchema {
 
 export type McpInputSchemaConversion = ConvertedMcpInputSchema | JsonSchemaConversionFailure
 
-type SanitizeResult = { ok: true; value: unknown } | { ok: false }
+type SanitizeResult =
+  | { ok: true; value: unknown }
+  | { ok: false; reason: 'non_json_value' | 'depth_exceeded' }
 
 type NodeResult = { ok: true; schema: z.ZodTypeAny } | JsonSchemaConversionFailure
 
@@ -74,39 +86,42 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null
 }
 
-/** 只接受 JSON 可表达的值，并生成与远端对象脱钩的深拷贝；undefined/函数/循环引用一律拒绝。 */
-function sanitizeJsonValue(value: unknown, seen: Set<object>): SanitizeResult {
+/**
+ * 只接受 JSON 可表达的值，并生成与远端对象脱钩的深拷贝；undefined/函数/循环引用一律拒绝。
+ * 深度在拷贝阶段先收敛，避免超深 schema 在递归下降前就把栈耗尽为 RangeError。
+ */
+function sanitizeJsonValue(value: unknown, depth: number, seen: Set<object>): SanitizeResult {
+  if (depth > MAX_SANITIZE_DEPTH) return { ok: false, reason: 'depth_exceeded' }
   if (value === null) return { ok: true, value }
   switch (typeof value) {
     case 'string':
     case 'boolean':
       return { ok: true, value }
     case 'number':
-      return Number.isFinite(value) ? { ok: true, value } : { ok: false }
+      return Number.isFinite(value) ? { ok: true, value } : { ok: false, reason: 'non_json_value' }
     case 'object':
       break
     default:
-      return { ok: false }
+      return { ok: false, reason: 'non_json_value' }
   }
-  if (seen.has(value)) return { ok: false }
+  if (seen.has(value)) return { ok: false, reason: 'non_json_value' }
   seen.add(value)
   try {
     if (Array.isArray(value)) {
       const out: unknown[] = []
       for (const item of value) {
-        const child = sanitizeJsonValue(item, seen)
-        if (!child.ok) return { ok: false }
+        const child = sanitizeJsonValue(item, depth + 1, seen)
+        if (!child.ok) return child
         out.push(child.value)
       }
       return { ok: true, value: out }
     }
-    if (!isPlainRecord(value)) return { ok: false }
-    const out: Record<string, unknown> = {}
+    if (!isPlainRecord(value)) return { ok: false, reason: 'non_json_value' }
+    // 空原型对象让 `__proto__` 成为普通自有键，而不是改写拷贝的原型；转换阶段再拒绝该名字。
+    const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>
     for (const key of Object.keys(value)) {
-      // `__proto__` 是赋值会改写原型的唯一键名；JSON 里的同名键一律按不支持处理。
-      if (key === '__proto__') return { ok: false }
-      const child = sanitizeJsonValue(value[key], seen)
-      if (!child.ok) return { ok: false }
+      const child = sanitizeJsonValue(value[key], depth + 1, seen)
+      if (!child.ok) return child
       out[key] = child.value
     }
     return { ok: true, value: out }
@@ -184,6 +199,7 @@ function convertObject(node: Record<string, unknown>, depth: number): NodeResult
     const entries = Object.entries(rawProperties)
     if (entries.length > MAX_PROPERTIES) return { ok: false, reason: 'properties_invalid' }
     for (const [name, child] of entries) {
+      if (PROTOTYPE_NAMES.has(name)) return { ok: false, reason: 'prototype_key' }
       if (name.length === 0 || name.length > MAX_PROPERTY_NAME_LENGTH) {
         return { ok: false, reason: 'properties_invalid' }
       }
@@ -199,7 +215,9 @@ function convertObject(node: Record<string, unknown>, depth: number): NodeResult
       return { ok: false, reason: 'required_invalid' }
     }
     for (const name of rawRequired) {
-      if (!(name in shape)) return { ok: false, reason: 'required_invalid' }
+      if (PROTOTYPE_NAMES.has(name)) return { ok: false, reason: 'prototype_key' }
+      // 只认已声明的自有属性：继承成员不算属性，也不能借此绕过 required。
+      if (!Object.hasOwn(shape, name)) return { ok: false, reason: 'required_invalid' }
       requiredNames.add(name)
     }
   }
@@ -272,8 +290,8 @@ function convertNode(value: unknown, depth: number): NodeResult {
  */
 export function convertMcpInputSchema(input: unknown): McpInputSchemaConversion {
   if (!isPlainRecord(input)) return { ok: false, reason: 'not_object' }
-  const sanitized = sanitizeJsonValue(input, new Set())
-  if (!sanitized.ok) return { ok: false, reason: 'non_json_value' }
+  const sanitized = sanitizeJsonValue(input, 0, new Set())
+  if (!sanitized.ok) return { ok: false, reason: sanitized.reason }
   const root = sanitized.value as Record<string, unknown>
   const type = root['type']
   if (

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -621,5 +621,86 @@ describe('createAgentRuntime', () => {
 
     expect(bundle.toolSource).toBeNull()
     await expect(bundle.syncToolSources()).resolves.toEqual([])
+  })
+
+  it('keeps readiness independent from a hung tool source', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
+    const db = openDatabase(join(dir, 'adapter.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    let release!: (results: ToolSourceSyncResult[]) => void
+    const hung = new Promise<ToolSourceSyncResult[]>((resolve) => {
+      release = resolve
+    })
+    const toolSource = {
+      syncStored: () => hung,
+      listApproved: () => [],
+      listRemoteTools: async () => []
+    } as unknown as ToolSourceService
+    const bundle = createAgentRuntime({
+      db,
+      dataDir: dir,
+      services: {
+        providerRegistry: {} as unknown as ProviderRegistry,
+        providerConnections: {} as unknown as ProviderConnectionService,
+        providerInvocations: {} as unknown as ProviderInvocationService,
+        assets: { openContent: () => ({}) } as unknown as AssetService
+      },
+      clock: { now: () => 1000 },
+      sandbox: fakeSandbox(),
+      toolSource
+    })
+
+    const startedAt = Date.now()
+    expect(bundle.startToolSourceSync()).toBeUndefined()
+    await expect(bundle.harness.getRun('arun_missing')).resolves.toBeNull()
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
+
+    release([])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+
+  it('logs background registration failures without throwing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
+    const db = openDatabase(join(dir, 'adapter.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const toolSource = {
+      async syncStored() {
+        return []
+      },
+      listApproved() {
+        throw new Error('registration exploded')
+      },
+      async listRemoteTools() {
+        return []
+      }
+    } as unknown as ToolSourceService
+    const bundle = createAgentRuntime({
+      db,
+      dataDir: dir,
+      services: {
+        providerRegistry: {} as unknown as ProviderRegistry,
+        providerConnections: {} as unknown as ProviderConnectionService,
+        providerInvocations: {} as unknown as ProviderInvocationService,
+        assets: { openContent: () => ({}) } as unknown as AssetService
+      },
+      clock: { now: () => 1000 },
+      sandbox: fakeSandbox(),
+      toolSource
+    })
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      expect(bundle.startToolSourceSync()).toBeUndefined()
+      await vi.waitFor(() => {
+        expect(errorSpy).toHaveBeenCalledWith('mcp tool source background sync failed', {
+          code: 'Error'
+        })
+      })
+    } finally {
+      errorSpy.mockRestore()
+    }
+    // 背景失败不影响后续同步尝试。
+    await expect(bundle.syncToolSources()).rejects.toThrow('registration exploded')
   })
 })

@@ -51,8 +51,10 @@ export interface AgentRuntimeBundle {
   sideEffectOf(toolId: string): ToolSideEffect | null
   /** 外部 MCP 工具来源；未配置来源时为空。 */
   toolSource: ToolSourceService | null
-  /** 重新同步持久化来源并注册已批准工具；启动时先于中断扫描调用。 */
+  /** 重新同步持久化来源并注册已批准工具；调用方负责决定等待策略。 */
   syncToolSources(): Promise<ToolSourceSyncResult[]>
+  /** 后台执行来源同步与注册；错误只记录不含敏感值的错误码，不阻塞服务就绪。 */
+  startToolSourceSync(): void
 }
 
 /** 资产内容按 id 解析为模型可消费的图片分片，hash 与存储层的 sha256 一致以便重放校验。 */
@@ -135,6 +137,14 @@ export function createAgentRuntime(input: {
   const toolGateway: AgentToolGateway = { list: listToolHandles }
   // 扫描发生在启动同步之后，但仍按当前列表即时解析，避免注册后沿用旧的副作用快照。
   const sideEffectOf = (toolId: string): ToolSideEffect | null => toolSideEffects(listToolHandles())(toolId)
+  // 外部错误可能携带连接参数；日志只保留稳定错误码，不写出原始 message。
+  const failureCode = (error: unknown): string => {
+    if (typeof error === 'object' && error !== null) {
+      const code = (error as { code?: unknown }).code
+      if (typeof code === 'string') return code.slice(0, 64)
+    }
+    return error instanceof Error ? error.name : 'UNKNOWN'
+  }
   /**
    * 同步持久化来源并重建外部工具集合。同步失败仍按数据库中的已批准记录注册，
    * 让上次进程留下的批准在来源暂时不可用时保持可解析；下一次同步再收敛状态。
@@ -145,7 +155,7 @@ export function createAgentRuntime(input: {
     try {
       results = await toolSource.syncStored()
     } catch (error) {
-      console.error('mcp tool source sync failed', error)
+      console.error('mcp tool source sync failed', { code: failureCode(error) })
       results = []
     }
     externalToolHandles.length = 0
@@ -173,6 +183,20 @@ export function createAgentRuntime(input: {
     }
     current.then(clear, clear)
     return current
+  }
+
+  let backgroundSync: Promise<void> | null = null
+  function startToolSourceSync(): void {
+    if (backgroundSync) return
+    const running = syncToolSources()
+      .then(() => undefined)
+      .catch((error: unknown) => {
+        console.error('mcp tool source background sync failed', { code: failureCode(error) })
+      })
+    backgroundSync = running
+    void running.finally(() => {
+      if (backgroundSync === running) backgroundSync = null
+    })
   }
 
   const harness = createAgentHarness({
@@ -206,6 +230,7 @@ export function createAgentRuntime(input: {
     sideEffectOf,
     toolSource,
     syncToolSources,
+    startToolSourceSync,
     async sweep() {
       // 启动扫描发生在任何循环之前：本进程 owner 的未过期租约只能是上次进程的残留。
       await sweepInterruptedRuns({

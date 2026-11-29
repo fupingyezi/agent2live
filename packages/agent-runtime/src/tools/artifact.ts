@@ -5,9 +5,11 @@ import { defineTool, type ToolContext, type ToolHandle } from './definition'
 /** 单次读取的字节上限：更大的对象只能经摘要引用，不能整块进入模型上下文。 */
 const MAX_ARTIFACT_BYTES = 262_144
 
+const ARTIFACT_ID = /^[0-9a-f]{64}$/
+
 const artifactReadInputSchema = z
   .object({
-    artifactId: z.string().min(1).max(64)
+    artifactId: z.string().regex(ARTIFACT_ID)
   })
   .strict()
 
@@ -21,6 +23,12 @@ const artifactReadOutputSchema = z
 type ArtifactReadInput = z.infer<typeof artifactReadInputSchema>
 
 type ArtifactReadOutput = z.infer<typeof artifactReadOutputSchema>
+
+const utf8Encoder = new TextEncoder()
+
+function utf8Bytes(text: string): number {
+  return utf8Encoder.encode(text).byteLength
+}
 
 /**
  * 只有可解码为 UTF-8 文本的媒体类型才允许进入模型上下文；
@@ -89,7 +97,15 @@ export function createArtifactReadTool(artifacts: ArtifactStore): ToolHandle {
           mediaType: artifact.mediaType
         })
       }
-      return { mediaType: artifact.mediaType, text }
+      const output = { mediaType: artifact.mediaType, text }
+      // 模型看到的是 JSON 信封；转义会放大正文，必须按信封字节数而不是原始字节数收敛。
+      if (utf8Bytes(JSON.stringify(output)) > MAX_ARTIFACT_BYTES) {
+        throw new AgentRuntimeError('TOOL_OUTPUT_INVALID', {
+          reason: 'artifact_envelope_too_large',
+          bytes: artifact.bytes.byteLength
+        })
+      }
+      return output
     }
   )
 }

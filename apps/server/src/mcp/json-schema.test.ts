@@ -72,13 +72,38 @@ describe('convertMcpInputSchema', () => {
     expect(parsed.success && parsed.data).toEqual({ query: 'x', extra: 1 })
   })
 
-  it('rejects a schema that declares a __proto__ property', () => {
-    const schema = JSON.parse('{"type":"object","properties":{"__proto__":{"type":"string"}}}') as Record<
-      string,
-      unknown
-    >
+  it('rejects prototype-named properties in optional and required positions', () => {
+    for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf']) {
+      const label = JSON.stringify(name)
+      const optional = JSON.parse(`{"type":"object","properties":{${label}:{"type":"string"}}}`) as Record<
+        string,
+        unknown
+      >
+      const required = JSON.parse(`{"type":"object","properties":{},"required":[${label}]}`) as Record<
+        string,
+        unknown
+      >
 
-    expect(convertMcpInputSchema(schema)).toMatchObject({ ok: false, reason: 'non_json_value' })
+      expect(convertMcpInputSchema(optional), `${name} optional`).toMatchObject({
+        ok: false,
+        reason: 'prototype_key'
+      })
+      expect(convertMcpInputSchema(required), `${name} required`).toMatchObject({
+        ok: false,
+        reason: 'prototype_key'
+      })
+    }
+  })
+
+  it('checks required names against own properties only', () => {
+    const converted = convert({
+      type: 'object',
+      properties: { query: { type: 'string' } },
+      required: ['query']
+    })
+
+    expect(converted.schema.safeParse({}).success).toBe(false)
+    expect(converted.schema.safeParse({ query: 'x' }).success).toBe(true)
   })
 
   it('allows an empty object schema without properties', () => {
@@ -132,12 +157,16 @@ describe('convertMcpInputSchema', () => {
     }
   })
 
-  it('limits recursion depth', () => {
-    let schema: Record<string, unknown> = { type: 'string' }
-    for (let index = 0; index < 20; index += 1) {
-      schema = { type: 'object', properties: { child: schema } }
+  it('limits recursion depth with depth_exceeded instead of a stack overflow', () => {
+    const nest = (levels: number): Record<string, unknown> => {
+      let schema: Record<string, unknown> = { type: 'string' }
+      for (let index = 0; index < levels; index += 1) {
+        schema = { type: 'object', properties: { child: schema } }
+      }
+      return schema
     }
 
-    expect(convertMcpInputSchema(schema)).toMatchObject({ ok: false, reason: 'depth_exceeded' })
+    expect(convertMcpInputSchema(nest(16)).ok).toBe(true)
+    expect(convertMcpInputSchema(nest(20))).toMatchObject({ ok: false, reason: 'depth_exceeded' })
   })
 })

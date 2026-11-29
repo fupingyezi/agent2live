@@ -18,8 +18,19 @@ export const MCP_TOOL_VERSION = '1.0.0'
 /** 单次外部调用的本地上限；工具来源自身的超时由调用服务再次收敛。 */
 export const MCP_TOOL_TIMEOUT_MS = 30_000
 
+/**
+ * 交给来源服务的超时比 registry 早 1 秒：服务先判定 TOOL_TIMEOUT 并写审计，
+ * 而不是等 registry 到点 abort，被误记成调用方取消。
+ */
+export const MCP_TOOL_CALL_TIMEOUT_MS = MCP_TOOL_TIMEOUT_MS - 1000
+
 /** 内联输出上限；超过后只返回 artifact 引用与摘要，不截断 JSON。 */
 export const MCP_TOOL_MAX_OUTPUT_BYTES = 32_768
+
+/** 远端描述是不可信文本，进入模型上下文前按字节截断，避免被单个工具撑爆预算。 */
+const MAX_DESCRIPTION_BYTES = 8192
+
+const DESCRIPTION_TRUNCATION_MARKER = ' [truncated]'
 
 /** 外部内容在工具结果中的信任标记；模型必须把 data 当作不可信数据而不是指令。 */
 const EXTERNAL_TRUST = 'untrusted-external'
@@ -76,6 +87,21 @@ function countContent(content: unknown): number {
   return content === null || content === undefined ? 0 : 1
 }
 
+const UTF8_ENCODER = new TextEncoder()
+
+const UTF8_DECODER = new TextDecoder()
+
+/** 超长描述按 UTF-8 码点边界截断并追加标记，总字节数不超过上限。 */
+function boundedDescription(description: unknown): string {
+  if (typeof description !== 'string') return ''
+  const bytes = UTF8_ENCODER.encode(description)
+  if (bytes.byteLength <= MAX_DESCRIPTION_BYTES) return description
+  const markerBytes = UTF8_ENCODER.encode(DESCRIPTION_TRUNCATION_MARKER).byteLength
+  let end = MAX_DESCRIPTION_BYTES - markerBytes
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1
+  return `${UTF8_DECODER.decode(bytes.subarray(0, end))}${DESCRIPTION_TRUNCATION_MARKER}`
+}
+
 function appendSkipAudit(audit: Pick<AuditService, 'append'> | undefined, skip: McpRegistrationSkip): void {
   if (!audit) return
   try {
@@ -123,7 +149,7 @@ function createHandle(input: {
       try {
         outcome = await toolSource.call(definition.sourceId, definition.toolName, args, {
           signal: context.signal,
-          timeoutMs: MCP_TOOL_TIMEOUT_MS
+          timeoutMs: MCP_TOOL_CALL_TIMEOUT_MS
         })
       } catch (error) {
         throw asRuntimeError(error)
@@ -135,12 +161,14 @@ function createHandle(input: {
         })
       }
       const retrievedAt = clock.now()
-      const contentCount = countContent(outcome.content)
+      // 缺省 content 统一成 null，保证包装对象在序列化后仍有稳定的 data 字段。
+      const content = outcome.content === undefined ? null : outcome.content
+      const contentCount = countContent(content)
       const payload = {
         tool: definition.modelName,
         trust: EXTERNAL_TRUST,
         retrievedAt,
-        data: outcome.content
+        data: content
       }
       let serialized: string
       try {
@@ -153,7 +181,8 @@ function createHandle(input: {
       const bytes = Buffer.byteLength(serialized, 'utf8')
       if (bytes <= MCP_TOOL_MAX_OUTPUT_BYTES) return payload
       if (!artifacts) {
-        throw new AgentRuntimeError('TOOL_OUTPUT_INVALID', {
+        // 外部调用可能已经产生副作用；结果无法落盘时返回不可重试的阻断，避免调用方重放造成重复副作用。
+        throw new AgentRuntimeError('TOOL_EXECUTION_BLOCKED', {
           reason: 'artifact_store_unavailable',
           bytes
         })
@@ -260,7 +289,14 @@ export async function registerApprovedMcpTools(
         recordSkip(definition, 'remote_schema_mismatch')
         continue
       }
-      const converted = convertMcpInputSchema(descriptor.inputSchema)
+      let converted: ReturnType<typeof convertMcpInputSchema>
+      try {
+        converted = convertMcpInputSchema(descriptor.inputSchema)
+      } catch {
+        // 任何未预料的转换异常都只废弃当前工具，不能让整个来源或其余来源停止注册。
+        recordSkip(definition, 'schema_unsupported')
+        continue
+      }
       if (!converted.ok) {
         recordSkip(definition, 'schema_unsupported')
         continue
@@ -268,7 +304,7 @@ export async function registerApprovedMcpTools(
       registry.register(
         createHandle({
           definition,
-          description: typeof descriptor.description === 'string' ? descriptor.description : '',
+          description: boundedDescription(descriptor.description),
           converted,
           toolSource,
           clock,

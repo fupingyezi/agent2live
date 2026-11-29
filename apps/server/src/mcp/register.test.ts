@@ -28,7 +28,7 @@ import type {
   McpToolCallResult,
   McpToolDescriptor
 } from './client'
-import { MCP_TOOL_MAX_OUTPUT_BYTES, MCP_TOOL_TIMEOUT_MS, registerApprovedMcpTools } from './register'
+import { MCP_TOOL_CALL_TIMEOUT_MS, MCP_TOOL_MAX_OUTPUT_BYTES, registerApprovedMcpTools } from './register'
 import { createToolSourceService, mcpModelName, type ToolDefinitionRecord } from './tool-source'
 
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
@@ -385,6 +385,74 @@ describe('registerApprovedMcpTools', () => {
     expect(result.skipped).toEqual([expect.objectContaining({ reason: 'schema_unsupported' })])
   })
 
+  it('keeps registering other tools when one schema is unsupported', async () => {
+    const badSchema = {
+      type: 'object',
+      properties: { query: { oneOf: [{ type: 'string' }, { type: 'number' }] } }
+    }
+    const source = new FakeToolSource()
+    const good = definitionOf('good_tool')
+    const bad = definitionOf('bad_tool', badSchema)
+    source.approved = [good, bad]
+    source.remote.set('figma', [descriptorOf('good_tool'), descriptorOf('bad_tool', badSchema)])
+    const { handles, registry } = captureRegistry()
+
+    const result = await registerApprovedMcpTools({
+      toolSource: source,
+      registry,
+      clock: { now: () => 1000 }
+    })
+
+    expect(result.registered).toEqual([good.modelName])
+    expect(handles.map((handle) => handle.id)).toEqual([good.modelName])
+    expect(result.skipped).toEqual([
+      expect.objectContaining({ toolName: 'bad_tool', reason: 'schema_unsupported' })
+    ])
+  })
+
+  it('skips a tool whose schema declares a prototype-named property', async () => {
+    const schema = JSON.parse('{"type":"object","properties":{"toString":{"type":"string"}}}') as Record<
+      string,
+      unknown
+    >
+    const source = new FakeToolSource()
+    const record = definitionOf('prototype_tool', schema)
+    source.approved = [record]
+    source.remote.set('figma', [descriptorOf('prototype_tool', schema)])
+    const { handles, registry } = captureRegistry()
+
+    const result = await registerApprovedMcpTools({
+      toolSource: source,
+      registry,
+      clock: { now: () => 1000 }
+    })
+
+    expect(result.registered).toEqual([])
+    expect(handles).toEqual([])
+    expect(result.skipped).toEqual([expect.objectContaining({ reason: 'schema_unsupported' })])
+  })
+
+  it('bounds the untrusted remote description', async () => {
+    const source = new FakeToolSource()
+    const record = definitionOf('export_psd')
+    source.approved = [record]
+    source.remote.set('figma', [
+      {
+        name: 'export_psd',
+        description: 'x'.repeat(20_000),
+        inputSchema: querySchema
+      }
+    ])
+    const { handles, registry } = captureRegistry()
+
+    await registerApprovedMcpTools({ toolSource: source, registry, clock: { now: () => 1000 } })
+
+    const spec = toolSpecOfHandle(handles[0]!)
+    expect(spec?.description).toBeDefined()
+    expect(Buffer.byteLength(spec!.description, 'utf8')).toBeLessThanOrEqual(8192)
+    expect(spec?.description.endsWith('[truncated]')).toBe(true)
+  })
+
   it('skips tools missing from the remote source', async () => {
     const source = new FakeToolSource()
     const record = definitionOf('export_psd')
@@ -471,8 +539,31 @@ describe('registerApprovedMcpTools', () => {
     expect(source.calls[0]?.sourceId).toBe('figma')
     expect(source.calls[0]?.toolName).toBe('export_psd')
     expect(source.calls[0]?.args).toEqual({ query: 'hello' })
-    expect(source.calls[0]?.input.timeoutMs).toBe(MCP_TOOL_TIMEOUT_MS)
+    expect(source.calls[0]?.input.timeoutMs).toBe(MCP_TOOL_CALL_TIMEOUT_MS)
+    expect(MCP_TOOL_CALL_TIMEOUT_MS).toBe(29_000)
     expect(runtime.approvals).toEqual([record.modelName])
+  })
+
+  it('normalizes undefined content to a null data field', async () => {
+    const source = new FakeToolSource()
+    const record = prepareApproved(source)
+    source.callImpl = async () => ({ content: undefined, isError: false })
+    const runtime = executionRuntime(mcpDefinition(record.modelName, { query: 'hello' }))
+    await registerApprovedMcpTools({
+      toolSource: source,
+      registry: { register: (handle) => runtime.handles.push(handle) },
+      clock: { now: () => 1000 }
+    })
+
+    const settled = await runDefinition(runtime.harness, 'undefined-content')
+
+    expect(settled.status).toBe('completed')
+    expect(proposalPayloadOf(settled)).toEqual({
+      tool: record.modelName,
+      trust: 'untrusted-external',
+      retrievedAt: 1000,
+      data: null
+    })
   })
 
   it('maps isError results to TOOL_EXECUTION_BLOCKED', async () => {
@@ -595,7 +686,7 @@ describe('registerApprovedMcpTools', () => {
     })
   })
 
-  it('fails oversized output with TOOL_OUTPUT_INVALID when no artifact store is available', async () => {
+  it('fails oversized output with non-retryable TOOL_EXECUTION_BLOCKED when no artifact store is available', async () => {
     const source = new FakeToolSource()
     const record = prepareApproved(source)
     source.callImpl = async () => ({
@@ -612,7 +703,36 @@ describe('registerApprovedMcpTools', () => {
     const settled = await runDefinition(runtime.harness, 'large-output-no-store')
 
     expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('TOOL_OUTPUT_INVALID')
+    expect(settled.errorCode).toBe('TOOL_EXECUTION_BLOCKED')
+  })
+
+  it('maps artifact staging failures to non-retryable TOOL_EXECUTION_BLOCKED', async () => {
+    const source = new FakeToolSource()
+    const record = prepareApproved(source)
+    source.callImpl = async () => ({
+      content: [{ type: 'text', text: 'x'.repeat(MCP_TOOL_MAX_OUTPUT_BYTES * 2) }],
+      isError: false
+    })
+    const artifacts: ArtifactStore = {
+      async put() {
+        throw new Error('disk full')
+      },
+      async get() {
+        return null
+      }
+    }
+    const runtime = executionRuntime(mcpDefinition(record.modelName, { query: 'hello' }), artifacts)
+    await registerApprovedMcpTools({
+      toolSource: source,
+      registry: { register: (handle) => runtime.handles.push(handle) },
+      clock: { now: () => 1000 },
+      artifacts
+    })
+
+    const settled = await runDefinition(runtime.harness, 'artifact-put-failed')
+
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('TOOL_EXECUTION_BLOCKED')
   })
 
   it('executes an approved tool through the real tool source service', async () => {
@@ -642,5 +762,38 @@ describe('registerApprovedMcpTools', () => {
     })
     // 同步、注册前复核、正式调用分别建立连接，都复用来源服务的连接池与批准校验。
     expect(clients.connects).toBeGreaterThanOrEqual(3)
+  })
+
+  it('returns TOOL_DISABLED when a registered tool is revoked by a later sync', async () => {
+    const clients = new FakeMcpClientFactory()
+    clients.behaviours.set('figma', { tools: [descriptorOf('export_psd')] })
+    const toolSource = realToolSource(clients)
+    await toolSource.sync({ id: 'figma', command: 'fake-mcp', args: [], env: {} })
+    const definition = toolSource.listDefinitions()[0]!
+    toolSource.approve('figma', 'export_psd', definition.schemaHash)
+    const runtime = executionRuntime(mcpDefinition(definition.modelName, { query: 'hello' }))
+    await registerApprovedMcpTools({
+      toolSource,
+      registry: { register: (handle) => runtime.handles.push(handle) },
+      clock: { now: () => 1000 }
+    })
+
+    // 远端 schema 变化会在下一次同步时撤销批准；已注册句柄仍在，但调用必须被来源服务拒绝。
+    clients.behaviours.set('figma', {
+      tools: [
+        descriptorOf('export_psd', {
+          type: 'object',
+          properties: { query: { type: 'string' }, extra: { type: 'string' } },
+          required: ['query']
+        })
+      ]
+    })
+    await toolSource.sync({ id: 'figma', command: 'fake-mcp', args: [], env: {} })
+    expect(toolSource.listApproved()).toEqual([])
+
+    const settled = await runDefinition(runtime.harness, 'revoked')
+
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('TOOL_DISABLED')
   })
 })

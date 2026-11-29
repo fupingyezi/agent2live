@@ -47,7 +47,10 @@ describe('artifact.read', () => {
     expect(internals.spec.scope).toBeUndefined()
     expect(internals.spec.inputSchema.safeParse({ artifactId: ARTIFACT_ID }).success).toBe(true)
     expect(internals.spec.inputSchema.safeParse({ artifactId: '' }).success).toBe(false)
+    expect(internals.spec.inputSchema.safeParse({ artifactId: 'a'.repeat(63) }).success).toBe(false)
     expect(internals.spec.inputSchema.safeParse({ artifactId: 'a'.repeat(65) }).success).toBe(false)
+    expect(internals.spec.inputSchema.safeParse({ artifactId: 'A'.repeat(64) }).success).toBe(false)
+    expect(internals.spec.inputSchema.safeParse({ artifactId: 'g'.repeat(64) }).success).toBe(false)
     expect(internals.spec.inputSchema.safeParse({}).success).toBe(false)
   })
 
@@ -100,6 +103,26 @@ describe('artifact.read', () => {
     await expect(internals.execute({ artifactId: ARTIFACT_ID }, context)).rejects.toMatchObject({
       code: 'TOOL_OUTPUT_INVALID',
       details: { reason: 'artifact_too_large' }
+    })
+  })
+
+  it('accepts text near the byte limit while the JSON envelope still fits', async () => {
+    const bytes = new TextEncoder().encode('x'.repeat(250_000))
+    const internals = internalsOf(storeOf(new Map([[ARTIFACT_ID, { mediaType: 'text/plain', bytes }]])))
+
+    const output = await internals.execute({ artifactId: ARTIFACT_ID }, context)
+
+    expect((output as { text: string }).text).toHaveLength(250_000)
+  })
+
+  it('rejects output whose JSON envelope exceeds the byte limit through escaping', async () => {
+    // 换行在 JSON 中会转义成两个字符；原始字节远低于上限，但模型看到的信封超限。
+    const bytes = new TextEncoder().encode('\n'.repeat(150_000))
+    const internals = internalsOf(storeOf(new Map([[ARTIFACT_ID, { mediaType: 'text/plain', bytes }]])))
+
+    await expect(internals.execute({ artifactId: ARTIFACT_ID }, context)).rejects.toMatchObject({
+      code: 'TOOL_OUTPUT_INVALID',
+      details: { reason: 'artifact_envelope_too_large' }
     })
   })
 
