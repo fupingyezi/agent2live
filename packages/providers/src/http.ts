@@ -133,6 +133,24 @@ function timedSignal(context: ProviderRequestContext, fallbackMs: number): Timed
   }
 }
 
+/** 网络失败统一映射：调用方取消优先于超时，其余按不可用处理并保留上游错误码。 */
+function networkFailure(error: unknown, context: ProviderRequestContext, timed: TimedSignal): ProviderError {
+  if (context.signal?.aborted) {
+    return new ProviderError('PROVIDER_CANCELLED', 'provider request cancelled')
+  }
+  if (timed.didTimeout()) {
+    return new ProviderError('PROVIDER_TIMEOUT', 'provider request timed out')
+  }
+  const cause = typeof error === 'object' && error !== null ? (error as { cause?: unknown }).cause : null
+  const causeCode =
+    typeof cause === 'object' && cause !== null ? safeProviderCode((cause as { code?: unknown }).code) : null
+  return new ProviderError(
+    'PROVIDER_UNAVAILABLE',
+    error instanceof Error ? `provider request failed: ${error.name}` : 'provider request failed',
+    { providerCode: causeCode }
+  )
+}
+
 async function fetchChecked(
   url: string,
   init: RequestInit,
@@ -143,22 +161,7 @@ async function fetchChecked(
   try {
     return await fetch(url, { ...init, signal: timed.signal })
   } catch (error) {
-    if (context.signal?.aborted) {
-      throw new ProviderError('PROVIDER_CANCELLED', 'provider request cancelled')
-    }
-    if (timed.didTimeout()) {
-      throw new ProviderError('PROVIDER_TIMEOUT', 'provider request timed out')
-    }
-    const cause = typeof error === 'object' && error !== null ? (error as { cause?: unknown }).cause : null
-    const causeCode =
-      typeof cause === 'object' && cause !== null
-        ? safeProviderCode((cause as { code?: unknown }).code)
-        : null
-    throw new ProviderError(
-      'PROVIDER_UNAVAILABLE',
-      error instanceof Error ? `provider request failed: ${error.name}` : 'provider request failed',
-      { providerCode: causeCode }
-    )
+    throw networkFailure(error, context, timed)
   } finally {
     timed.cleanup()
   }
@@ -235,6 +238,68 @@ export async function getJson(
   )
   if (!response.ok) throw await errorFromResponse(response)
   return readJsonResponse(response)
+}
+
+export interface ProviderTextStream {
+  headers: Headers
+  chunks: AsyncIterable<string>
+}
+
+/**
+ * 流式 POST：await 完成时已确认 2xx，正文按解码后的文本块异步产出。
+ * 超时计时覆盖整个读取过程；消费方提前结束迭代时由生成器清理计时器与读锁。
+ */
+export async function postTextStream(
+  url: string,
+  apiKey: string,
+  body: unknown,
+  context: ProviderRequestContext,
+  timeoutMs = 60_000
+): Promise<ProviderTextStream> {
+  const timed = timedSignal(context, timeoutMs)
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { ...authHeaders(apiKey, 'application/json'), accept: 'text/event-stream' },
+      body: JSON.stringify(body),
+      signal: timed.signal
+    })
+  } catch (error) {
+    timed.cleanup()
+    throw networkFailure(error, context, timed)
+  }
+  if (!response.ok) {
+    timed.cleanup()
+    throw await errorFromResponse(response)
+  }
+  const readable = response.body
+  if (!readable) {
+    timed.cleanup()
+    throw new ProviderError('PROVIDER_INVALID_RESPONSE', 'provider returned an empty stream')
+  }
+  const reader = readable.getReader()
+  const decoder = new TextDecoder()
+  async function* chunks(): AsyncGenerator<string> {
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        const text = decoder.decode(value, { stream: true })
+        if (text.length > 0) yield text
+      }
+      const tail = decoder.decode()
+      if (tail.length > 0) yield tail
+    } catch (error) {
+      throw networkFailure(error, context, timed)
+    } finally {
+      timed.cleanup()
+      // 消费方提前断开（取消或解析失败）时释放底层连接，避免服务端一直写下去。
+      await reader.cancel().catch(() => undefined)
+      reader.releaseLock()
+    }
+  }
+  return { headers: response.headers, chunks: chunks() }
 }
 
 export function assertSafeImageUrl(value: string): void {

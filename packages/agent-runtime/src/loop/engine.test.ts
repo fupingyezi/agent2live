@@ -282,6 +282,85 @@ describe('runLoop', () => {
     expect(calls[0]?.definitionId).toBe('test.loop')
   })
 
+  it('forwards stream deltas as ephemeral message.delta events', async () => {
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        input.onDelta?.('{"ans')
+        input.onDelta?.('wer":1}')
+        return { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { input, durable, live } = baseInput()
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    const deltas = live.filter((event) => event.kind === 'message.delta')
+    expect(deltas.map((event) => (event.payload as { text: string }).text)).toEqual(['{"ans', 'wer":1}'])
+    expect(durable.filter((event) => event.kind === 'message.delta')).toHaveLength(0)
+    const assistant = durable.filter((event) => event.kind === 'assistant.message')
+    expect(assistant).toHaveLength(1)
+    expect(assistant[0]?.payload).toMatchObject({ text: '{"answer":1}' })
+  })
+
+  it('never executes a tool call from partial streamed arguments', async () => {
+    let executions = 0
+    const registry = createToolRegistry()
+    registry.register(
+      defineTool(
+        {
+          id: 'test.stream',
+          version: '1.0.0',
+          description: '流式工具',
+          inputSchema: z.object({ value: z.number() }),
+          outputSchema: z.object({}),
+          sideEffect: 'read',
+          approval: 'never',
+          timeoutMs: 1000,
+          maxOutputBytes: 1024,
+          concurrency: 'safe'
+        },
+        async () => {
+          executions += 1
+          return {}
+        }
+      )
+    )
+    const responses: ProviderChatResult[] = [
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.stream', argumentsJson: '{"value":' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ]
+    let step = 0
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        step += 1
+        if (step === 1) input.onDelta?.('{"value":')
+        return responses[step - 1]!
+      }
+    }
+    const { input, durable, live } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.stream'] })
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(executions).toBe(0)
+    expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
+      callId: 'c1',
+      result: { ok: false, code: 'TOOL_INPUT_INVALID' }
+    })
+    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
+    // 流式片段只有文本帧：工具调用只能来自完整结果，不能从增量里出现。
+    expect(live.every((event) => event.kind === 'message.delta' || event.kind === 'status')).toBe(true)
+    expect(durable.find((event) => event.kind === 'assistant.message')?.payload).toMatchObject({
+      text: '',
+      toolCalls: [{ id: 'c1', name: 'test.stream', argumentsJson: '{"value":' }]
+    })
+  })
+
   it('emits start and completion checkpoints with base hashes', async () => {
     const { gateway } = gatewayOf([
       { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }

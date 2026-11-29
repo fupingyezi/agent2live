@@ -5,6 +5,7 @@ import type {
   ChatProvider,
   ChatRequest,
   ChatResult,
+  ChatStreamEvent,
   GeneratedImage,
   ImageProvider,
   ImageRequest,
@@ -243,22 +244,46 @@ function mockToolResponse(request: ChatRequest): ChatResult | null {
   }
 }
 
+/** 流式固定窗口：同一条 mock 响应按 4 字符切分，保证增量数量可预期。 */
+const MOCK_STREAM_WINDOW = 4
+
+async function mockChatResult(
+  request: ChatRequest,
+  context: ProviderRequestContext,
+  options: MockOptions
+): Promise<ChatResult> {
+  await sleep(options.delayMs ?? 0, context.signal)
+  maybeFail(options)
+  const toolResponse = mockToolResponse(request)
+  if (toolResponse) return toolResponse
+  const text = chatPromptText(request)
+  const structured = structuredMockResponse(text)
+  return {
+    text: structured ?? `mock:${text}`,
+    model: request.model ?? 'mock-chat',
+    providerRequestId: `mock-${context.requestId}`,
+    usage: { inputTokens: text.length, outputTokens: (structured ?? text).length + 5 }
+  }
+}
+
 export function createMockChatProvider(options: MockOptions = {}): ChatProvider {
   return {
     kind: 'chat',
     async generate(request: ChatRequest, context: ProviderRequestContext): Promise<ChatResult> {
-      await sleep(options.delayMs ?? 0, context.signal)
-      maybeFail(options)
-      const toolResponse = mockToolResponse(request)
-      if (toolResponse) return toolResponse
-      const text = chatPromptText(request)
-      const structured = structuredMockResponse(text)
-      return {
-        text: structured ?? `mock:${text}`,
-        model: request.model ?? 'mock-chat',
-        providerRequestId: `mock-${context.requestId}`,
-        usage: { inputTokens: text.length, outputTokens: (structured ?? text).length + 5 }
+      return mockChatResult(request, context, options)
+    },
+    async *generateStream(
+      request: ChatRequest,
+      context: ProviderRequestContext
+    ): AsyncGenerator<ChatStreamEvent> {
+      const result = await mockChatResult(request, context, options)
+      for (let offset = 0; offset < result.text.length; offset += MOCK_STREAM_WINDOW) {
+        if (context.signal?.aborted) {
+          throw new ProviderError('PROVIDER_CANCELLED', 'mock request cancelled')
+        }
+        yield { type: 'text_delta', text: result.text.slice(offset, offset + MOCK_STREAM_WINDOW) }
       }
+      yield { type: 'completed', result }
     }
   }
 }

@@ -433,6 +433,8 @@ export interface ProviderChatInput {
   maxTokens: number
   responseFormat: 'json' | null
   signal: AbortSignal
+  /** 流式期间逐段回调展示文本；无流式能力时只在完成后回调一次完整文本。 */
+  onDelta?: (text: string) => void
 }
 
 export interface ProviderChatResult {

@@ -1027,7 +1027,12 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         tools: toolSpecs,
         maxTokens: 12_000,
         responseFormat: 'json',
-        signal: input.signal
+        signal: input.signal,
+        onDelta: (text) => {
+          // 实时片段只走 live 通道，投递失败或 run 中断都不影响持久消息。
+          if (cancelled(input.signal)) return
+          void input.emitter.emit({ kind: 'message.delta', text }).catch(() => undefined)
+        }
       })
     } catch (error) {
       if (cancelled(input.signal)) return { status: 'cancelled' }
@@ -1047,9 +1052,6 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       toolSchemaHash,
       request
     })
-    if (response.text.length > 0) {
-      await input.emitter.emit({ kind: 'message.delta', text: response.text })
-    }
 
     if (response.toolCalls.length > 0) {
       if (userMessage) history.push(userMessage)

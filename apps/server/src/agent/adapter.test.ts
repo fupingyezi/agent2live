@@ -272,6 +272,119 @@ describe('createServerProviderGateway', () => {
     expect(log.failures).toEqual([{ code: 'PROVIDER_AUTH_FAILED', latencyMs: 0 }])
   })
 
+  it('forwards provider stream deltas to onDelta and records the completed result', async () => {
+    const { service, log } = fakeInvocations()
+    const deltas: string[] = []
+    const provider: ChatProvider = {
+      kind: 'chat',
+      async generate() {
+        throw new ProviderError('PROVIDER_INVALID_RESPONSE', 'generate must not be called')
+      },
+      async *generateStream() {
+        yield { type: 'text_delta', text: 'he' }
+        yield { type: 'text_delta', text: 'llo' }
+        yield {
+          type: 'completed',
+          result: {
+            text: 'hello',
+            model: 'm',
+            providerRequestId: 'req_stream',
+            usage: { inputTokens: 4, outputTokens: 1 }
+          }
+        }
+      }
+    }
+    const registry = {
+      async chat() {
+        return provider
+      }
+    } as unknown as ProviderRegistry
+    const gateway = createServerProviderGateway({
+      registry,
+      connections: fakeConnections({ selections: [] }),
+      invocations: service,
+      clock: { now: () => 7000 }
+    })
+
+    const result = await gateway.chat({ ...baseRequest(), onDelta: (text) => deltas.push(text) })
+
+    expect(deltas).toEqual(['he', 'llo'])
+    expect(result).toEqual({
+      text: 'hello',
+      toolCalls: [],
+      usage: { inputTokens: 4, outputTokens: 1, costUsd: null },
+      providerRequestId: 'req_stream'
+    })
+    expect(log.successes).toEqual([{ latencyMs: 0, inputUnits: 4, outputUnits: 1 }])
+  })
+
+  it('falls back to a single full-text onDelta call for non-streaming providers', async () => {
+    const { service } = fakeInvocations()
+    const deltas: string[] = []
+    const provider: ChatProvider = {
+      kind: 'chat',
+      async generate() {
+        return { text: 'whole', model: 'm', providerRequestId: null, usage: null }
+      }
+    }
+    const registry = {
+      async chat() {
+        return provider
+      }
+    } as unknown as ProviderRegistry
+    const gateway = createServerProviderGateway({
+      registry,
+      connections: fakeConnections({ selections: [] }),
+      invocations: service,
+      clock: { now: () => 7000 }
+    })
+
+    const result = await gateway.chat({ ...baseRequest(), onDelta: (text) => deltas.push(text) })
+
+    expect(deltas).toEqual(['whole'])
+    expect(result.text).toBe('whole')
+  })
+
+  it('stops forwarding deltas once the request is aborted', async () => {
+    const { service } = fakeInvocations()
+    const controller = new AbortController()
+    const deltas: string[] = []
+    const provider: ChatProvider = {
+      kind: 'chat',
+      async generate() {
+        return { text: 'unused', model: 'm', providerRequestId: null, usage: null }
+      },
+      async *generateStream() {
+        controller.abort()
+        yield { type: 'text_delta', text: 'after abort' }
+        yield {
+          type: 'completed',
+          result: { text: 'after abort', model: 'm', providerRequestId: null, usage: null }
+        }
+      }
+    }
+    const registry = {
+      async chat() {
+        return provider
+      }
+    } as unknown as ProviderRegistry
+    const gateway = createServerProviderGateway({
+      registry,
+      connections: fakeConnections({ selections: [] }),
+      invocations: service,
+      clock: { now: () => 7000 }
+    })
+
+    const result = await gateway.chat({
+      ...baseRequest(),
+      signal: controller.signal,
+      onDelta: (text) => deltas.push(text)
+    })
+
+    expect(deltas).toEqual([])
+    expect(result.text).toBe('after abort')
+  })
+
   it('records a failed invocation and rethrows', async () => {
     const { service, log } = fakeInvocations()
     const provider: ChatProvider = {

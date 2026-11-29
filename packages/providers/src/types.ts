@@ -86,9 +86,14 @@ export interface ProviderRequestContext {
   timeoutMs?: number
 }
 
+/** 流式聊天只暴露文本增量和最终结果：工具调用只随最终结果出现，不在增量里。 */
+export type ChatStreamEvent = { type: 'text_delta'; text: string } | { type: 'completed'; result: ChatResult }
+
 export interface ChatProvider {
   readonly kind: 'chat'
   generate(request: ChatRequest, context: ProviderRequestContext): Promise<ChatResult>
+  /** 可选流式能力；未实现时调用方回退到 generate 并在完成后一次性拿到全文。 */
+  generateStream?(request: ChatRequest, context: ProviderRequestContext): AsyncIterable<ChatStreamEvent>
 }
 
 export interface ImageProvider {

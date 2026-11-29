@@ -7,7 +7,7 @@ import {
   type ProviderChatInput,
   type ProviderChatResult
 } from '@agent2live/agent-runtime'
-import { ProviderError, type ChatMessage, type ChatToolSpec } from '@agent2live/providers'
+import { ProviderError, type ChatMessage, type ChatResult, type ChatToolSpec } from '@agent2live/providers'
 import { AppError } from '../errors'
 import type { ProviderConnectionService } from '../services/provider-connections'
 import type { ProviderInvocationService } from '../services/provider-invocations'
@@ -85,19 +85,40 @@ export function createServerProviderGateway(input: {
           model: request.modelId
         })
         input.onInvocation?.({ runId: request.runId, invocationId })
-        const result = await provider.generate(
-          {
-            messages,
-            maxTokens: request.maxTokens,
-            ...(request.responseFormat ? { responseFormat: request.responseFormat } : {}),
-            ...(tools.length > 0 ? { tools } : {})
-          },
-          {
-            requestId: `${request.runId}:${request.stepIndex}`,
-            signal: request.signal,
-            timeoutMs: 180_000
+        const providerRequest = {
+          messages,
+          maxTokens: request.maxTokens,
+          ...(request.responseFormat ? { responseFormat: request.responseFormat } : {}),
+          ...(tools.length > 0 ? { tools } : {})
+        }
+        const providerContext = {
+          requestId: `${request.runId}:${request.stepIndex}`,
+          signal: request.signal,
+          timeoutMs: 180_000
+        }
+        let result: ChatResult
+        if (provider.generateStream) {
+          let completed: ChatResult | null = null
+          for await (const event of provider.generateStream(providerRequest, providerContext)) {
+            if (event.type === 'text_delta') {
+              // 中断后不再推送展示片段；最终结果仍以 completed 为准。
+              if (!request.signal.aborted) request.onDelta?.(event.text)
+              continue
+            }
+            completed = event.result
           }
-        )
+          if (completed === null) {
+            throw new ProviderError(
+              'PROVIDER_INVALID_RESPONSE',
+              'provider stream ended without a completed result'
+            )
+          }
+          result = completed
+        } else {
+          result = await provider.generate(providerRequest, providerContext)
+          // 无流式能力时只在完成后回调一次全文，调用方无需区分来源。
+          if (result.text.length > 0 && !request.signal.aborted) request.onDelta?.(result.text)
+        }
         input.invocations.succeed(invocationId, {
           latencyMs: input.clock.now() - startedAt,
           inputUnits: result.usage?.inputTokens ?? null,
