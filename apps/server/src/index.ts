@@ -9,6 +9,7 @@ import { BrokerSecretResolver, type BrokerPort } from './services/broker-resolve
 import { systemClock } from './services/clock'
 import { createServices } from './services/container'
 import { StaticSecretResolver, type SecretResolver } from './services/secret-resolver'
+import { installBundledSkills } from './skills/bundled'
 
 interface ParentPort {
   postMessage(message: unknown): void
@@ -25,6 +26,10 @@ const secrets: SecretResolver = parentPort
 
 async function main(): Promise<void> {
   const config = loadConfig()
+  // 随包 Skill 在构造磁盘来源和运行时定义前落盘；安装失败按 SKILL_INVALID 终止启动。
+  if (config.bundledSkillsDir !== null) {
+    await installBundledSkills({ sourceDir: config.bundledSkillsDir, dataDir: config.dataDir })
+  }
   const db = openDatabase(join(config.dataDir, 'app.sqlite'))
   migrate(db, config.migrationsDir)
   const eventStore = new EventStore(db)

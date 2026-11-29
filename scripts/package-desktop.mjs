@@ -1,6 +1,7 @@
 import { cpSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { assertBundledSkillFiles } from './package-desktop-checks.mjs'
 
 function run(command, args) {
   const result = spawnSync(command, args, { stdio: 'inherit' })
@@ -45,6 +46,9 @@ rmSync(dist, { recursive: true, force: true })
 for (const entry of ['src', 'scripts', 'tsconfig.json', 'tsup.config.ts']) {
   rmSync(join(staging, entry), { recursive: true, force: true })
 }
+// 随包 Skill 源保持仓库布局；sidecar 首次启动时再安装到数据目录的版本化路径。
+cpSync(resolve('skills'), join(staging, 'skills'), { recursive: true, force: true })
+assertBundledSkillFiles(join(staging, 'skills'))
 // Legacy deploy leaves a self-alias to the workspace root; it dangles once packaged.
 rmSync(join(staging, 'node_modules', '.pnpm', 'node_modules', '@agent2live', 'server'), {
   force: true
@@ -73,6 +77,8 @@ if (!existsSync(join(server, 'index.cjs'))) throw new Error(`PACKAGED_SERVER_ENT
 if (!existsSync(join(server, 'migrations', '0001_init.sql'))) {
   throw new Error(`PACKAGED_SERVER_MIGRATIONS_MISSING:${server}`)
 }
+const packagedSkill = assertBundledSkillFiles(join(server, 'skills'))
+console.log(`packaged bundled skill: ${packagedSkill}`)
 const native = walk(server, (file) => file.endsWith('.node') || file.endsWith('.dylib'))
 const hasSqlite =
   native.some((file) => file.endsWith('darwin-arm64.node') || file.includes('better_sqlite3.node')) &&

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "skill-manifest/1",
+  "id": "psd-layer-canvas-assistant",
+  "version": "1.0.0",
+  "title": "PSD 图层画布助手",
+  "instructions": "instructions.md",
+  "references": ["references/workflow-contract.md", "references/patch-schema.md"],
+  "resources": [],
+  "allowedTools": [
+    "skill.read_reference",
+    "document.read",
+    "selection.inspect",
+    "layer.preview",
+    "asset.generate",
+    "sandbox.execute_script"
+  ],
+  "limits": {
+    "maxReferenceBytes": 262144,
+    "maxTotalBytes": 1048576
+  }
+}

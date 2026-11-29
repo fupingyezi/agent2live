@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync, watch, type FSWatcher } from 'node:fs
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseLocalServiceEndpoint, type LocalServiceInfo } from '@agent2live/contracts'
+import { resolveBundledSkillsDir } from './bundled-skills'
 import { resolveEnvValue } from './env-file'
 import { getSecretVault } from './secrets'
 
@@ -83,6 +84,13 @@ export async function startSidecar(): Promise<LocalServiceInfo> {
   if (app.isPackaged) {
     env.AGENT2LIVE_MIGRATIONS_DIR = join(process.resourcesPath, 'server', 'migrations')
   }
+  const bundledSkillsDir = resolveBundledSkillsDir({
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    appPath: app.getAppPath(),
+    dirname: __dirname
+  })
+  if (bundledSkillsDir !== null) env.AGENT2LIVE_BUNDLED_SKILLS_DIR = bundledSkillsDir
 
   const proc = utilityProcess.fork(entry, [], { env, stdio: 'pipe' })
   child = proc
