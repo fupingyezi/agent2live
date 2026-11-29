@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
+import { newId } from '@agent2live/contracts'
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase } from '../src/db/client'
 import { migrate } from '../src/db/migrate'
 import { fileURLToPath } from 'node:url'
-import { createTestDatabase } from './helpers/app'
+import { createTestApp, createTestDatabase, type TestApp } from './helpers/app'
+import { png } from './helpers/files'
+import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'
 
 const migrations = fileURLToPath(new URL('../migrations', import.meta.url))
 let db: Database.Database | null = null
@@ -40,6 +43,7 @@ describe('Phase 1 migrations', () => {
       '0006_generation_failure_diagnostics',
       '0007_repair_stuck_generating_projects',
       '0008_agent_runtime',
+      '0009_live2d_documents',
       '0010_agent_sandbox_runs',
       '0011_agent_orchestration',
       '0012_agent_approval_proofs',
@@ -708,5 +712,107 @@ describe('prompt suggestions migration', () => {
     )
     expect(() => insert.run('psg_1', null, null, null, 'a'.repeat(64), now)).toThrow()
     expect(() => insert.run('psg_2', 'missing-draft', 1, 1, 'a'.repeat(64), now)).toThrow()
+  })
+})
+
+describe('Live2D schema guards', () => {
+  async function withSeed(run: (ctx: TestApp, seed: Live2DM0Seed) => void | Promise<void>): Promise<void> {
+    const ctx = await createTestApp()
+    try {
+      const seed = await seedLive2DM0(ctx)
+      await run(ctx, seed)
+    } finally {
+      await ctx.close()
+    }
+  }
+
+  it('applies the reserved 0009 migration between runtime and sandbox migrations', () => {
+    const database = fresh()
+    const names = (
+      database.prepare('select version from schema_migrations order by version').all() as Array<{
+        version: string
+      }>
+    ).map((row) => row.version)
+    expect(names.slice(7, 10)).toEqual([
+      '0008_agent_runtime',
+      '0009_live2d_documents',
+      '0010_agent_sandbox_runs'
+    ])
+  })
+
+  it('rejects a version whose source ArtVersion belongs to another ArtProject', async () => {
+    await withSeed((ctx, seed) => {
+      const now = ctx.clock.now()
+      expect(() =>
+        ctx.db
+          .prepare(
+            `insert into live2d_project_versions
+             (id, live2d_project_id, parent_version_id, source_art_version_id, version_number, stage,
+              created_at, updated_at, row_version)
+             values (?, ?, null, ?, 2, 'preparation', ?, ?, 1)`
+          )
+          .run(newId('live2dProjectVersion'), seed.live2dProjectId, seed.secondaryArtVersionId, now, now)
+      ).toThrow(/LIVE2D_SOURCE_MISMATCH/)
+    })
+  })
+
+  it('rejects a second document with the same kind in one version', async () => {
+    await withSeed((ctx, seed) => {
+      const now = ctx.clock.now()
+      expect(() =>
+        ctx.db
+          .prepare(
+            `insert into live2d_documents
+             (id, live2d_project_version_id, kind, state_json, content_hash, created_at, updated_at, row_version)
+             values (?, ?, 'preparation', '{}', ?, ?, ?, 1)`
+          )
+          .run(newId('live2dDocument'), seed.live2dProjectVersionId, 'a'.repeat(64), now, now)
+      ).toThrow(/UNIQUE/)
+    })
+  })
+
+  it('freezes ModelBuild inputs while allowing status transitions', async () => {
+    await withSeed(async (ctx, seed) => {
+      const now = ctx.clock.now()
+      const psd = await ctx.services.assets.ingestUpload({
+        bytes: await png(320, 480),
+        declaredMime: 'image/png',
+        originalName: 'binding-ready.png',
+        requestId: 'migration-test',
+        traceId: 'migration-test'
+      })
+      const jobId = newId('job')
+      ctx.db
+        .prepare(
+          `insert into jobs (id, type, status, payload_json, payload_hash, created_at, updated_at)
+           values (?, 'model.build', 'succeeded', '{}', ?, ?, ?)`
+        )
+        .run(jobId, 'c'.repeat(64), now, now)
+      const buildId = newId('modelBuild')
+      ctx.db
+        .prepare(
+          `insert into model_builds
+           (id, live2d_project_version_id, source_kind, binding_ready_psd_asset_id,
+            preparation_document_hash, layer_state_json, rig_state_json, canvas_transform_json,
+            input_manifest_json, input_hash, binder_version, status, stage_validation_json,
+            job_id, created_at)
+           values (?, ?, 'binder', ?, ?, '{}', '{}', '{}', '{}', ?, 'binder-1.0.0', 'queued', '{}', ?, ?)`
+        )
+        .run(buildId, seed.live2dProjectVersionId, psd.asset.id, 'd'.repeat(64), 'a'.repeat(64), jobId, now)
+      expect(() =>
+        ctx.db.prepare('update model_builds set input_hash = ? where id = ?').run('b'.repeat(64), buildId)
+      ).toThrow(/MODEL_BUILD_IMMUTABLE/)
+      ctx.db
+        .prepare(
+          `update model_builds
+           set status = 'validation_pending', stage_validation_json = '{"passed":true}',
+               row_version = row_version + 1, finished_at = ?
+           where id = ?`
+        )
+        .run(now + 1, buildId)
+      expect(
+        ctx.db.prepare('select status, row_version, finished_at from model_builds where id = ?').get(buildId)
+      ).toEqual({ status: 'validation_pending', row_version: 2, finished_at: now + 1 })
+    })
   })
 })
