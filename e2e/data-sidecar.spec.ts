@@ -40,7 +40,7 @@ test('sidecar opens SQLite inside Electron and reports db/events ready', async (
     expect(body.data.events).toBe(true)
     expect(body.db.wal).toBe(true)
     expect(body.db.vectorDim).toBe(768)
-    expect(body.db.migration).toBe('0014_agent_persistence')
+    expect(body.db.migration).toBe('0015_tool_sources')
     expect(body.runtime.modules).toBe(electronAbi)
     const evidence = {
       electronAbi,
