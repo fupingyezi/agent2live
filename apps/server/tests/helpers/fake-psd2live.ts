@@ -21,6 +21,12 @@ export const FAKE_PSD2LIVE_TOOLS = [
 
 export type FakePsd2LiveTool = (typeof FAKE_PSD2LIVE_TOOLS)[number]
 
+/** 导入工作区在真实 PSD2Live 中是不透明字符串；导出必须原样回传。 */
+export const FAKE_PSD2LIVE_STATE = JSON.stringify({
+  schema: 'psd2live-state/1',
+  projectId: 'project-fake'
+})
+
 export interface FakePsd2LiveCall {
   name: string
   request: Record<string, unknown>
@@ -133,6 +139,14 @@ export async function startFakePsd2Live(options: FakePsd2LiveOptions = {}): Prom
         return { kind: 'payload', payload: { id: jobId } }
       }
       case 'project_export_target': {
+        const state = call.request['state']
+        const target = call.request['target']
+        if (typeof state !== 'string' || state.length === 0) {
+          return { kind: 'payload', payload: { ok: false, error: { code: 'STATE_INVALID' } } }
+        }
+        if (typeof target !== 'string' || target.length === 0) {
+          return { kind: 'payload', payload: { ok: false, error: { code: 'TARGET_INVALID' } } }
+        }
         exportSequence += 1
         const jobId = `export-job-${exportSequence}`
         jobKinds.set(jobId, 'export')
@@ -170,7 +184,7 @@ export async function startFakePsd2Live(options: FakePsd2LiveOptions = {}): Prom
             status: 'succeeded',
             result: {
               project_id: 'project-fake',
-              state: { schema: 'psd2live-state/1', projectId: 'project-fake' },
+              state: FAKE_PSD2LIVE_STATE,
               layers: { count: 2 }
             }
           }
@@ -179,7 +193,7 @@ export async function startFakePsd2Live(options: FakePsd2LiveOptions = {}): Prom
       case 'rig.read_state':
         return {
           kind: 'payload',
-          payload: { project_id: 'project-fake', state: { schema: 'psd2live-state/1' } }
+          payload: { project_id: 'project-fake', state: FAKE_PSD2LIVE_STATE }
         }
       case 'rig.preview_proposals':
         return { kind: 'payload', payload: { proposals: [] } }

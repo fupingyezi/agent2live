@@ -16,7 +16,7 @@ import { MODEL_ARCHIVE_EXTENSIONS } from './model-archive'
 /** 伪 Binder 复制的模型家族固定标记；构建行与证据据此区分真实 PSD2Live 产物。 */
 export const FAKE_BINDER_VERSION = 'fake-binder@1.0.0'
 
-export const FAKE_BINDER_TARGET = 'Cubism 4.2'
+export const FAKE_BINDER_TARGET = 'moc3'
 
 export interface FakeBinderConfig {
   goldenDir: string
@@ -173,6 +173,7 @@ function evidenceFor(input: {
   exportDir: string
   files: BinderFile[]
   partialFiles: BinderFileDescriptor[]
+  rigState: Record<string, unknown>
   startedAt: number
   finishedAt: number | null
   phases: BinderEvidence['phases']
@@ -190,6 +191,7 @@ function evidenceFor(input: {
     phases: input.phases,
     files: input.files.map(descriptorOf),
     partialFiles: input.partialFiles,
+    rigStateHash: sha256(Buffer.from(JSON.stringify(input.rigState) ?? 'null', 'utf8')),
     binderState: null,
     processExited: false,
     startedAt: input.startedAt,
@@ -258,6 +260,7 @@ export function createFakeBinder(options: { goldenDir: string; now?: () => numbe
           exportDir,
           files,
           partialFiles: [],
+          rigState: request.rigState,
           startedAt,
           finishedAt,
           phases
@@ -288,6 +291,7 @@ export function createFakeBinder(options: { goldenDir: string; now?: () => numbe
             exportDir,
             files,
             partialFiles: files.map(descriptorOf),
+            rigState: request.rigState,
             startedAt,
             finishedAt,
             phases

@@ -121,14 +121,15 @@ export interface Psd2LiveImportRequest {
 
 export interface Psd2LiveImportResult {
   projectId: string
-  state: unknown
+  /** PSD2Live 工作区状态是不透明字符串，后续导出必须原样回传。 */
+  state: string
   layers?: unknown
   importJobId?: string
 }
 
 export interface Psd2LiveExportTargetRequest {
   projectId: string
-  state: Record<string, unknown>
+  state: string
   target: string
   outputDirectory: string
 }
@@ -304,9 +305,16 @@ function requireAllowlisted(name: string): asserts name is Psd2LiveTool {
   }
 }
 
+function requireWorkspaceState(value: unknown): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw failed('protocol', 'workspace_state_invalid')
+  }
+  return value
+}
+
 function directImportResult(
   projectId: string,
-  state: unknown,
+  state: string,
   layers: unknown,
   importJobId: string | null
 ): Psd2LiveImportResult {
@@ -376,7 +384,7 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
       )
     )
     let projectId = start.project_id
-    let state = start.state
+    let state: unknown = start.state
     let layers = start.layers
     let importJobId: string | null = null
     if (projectId === undefined || state === undefined) {
@@ -408,10 +416,10 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
         state = read.state
       }
     }
-    if (projectId === undefined || state === undefined) {
+    if (projectId === undefined) {
       throw failed('protocol', 'malformed_result')
     }
-    return directImportResult(projectId, state, layers, importJobId)
+    return directImportResult(projectId, requireWorkspaceState(state), layers, importJobId)
   }
 
   async exportTarget(

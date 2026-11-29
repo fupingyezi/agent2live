@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getErrorDefinition } from '@agent2live/contracts'
 import { FakeClock } from '../src/services/clock'
 import {
@@ -18,7 +19,12 @@ import {
   type Psd2LiveWorkerProcess,
   type WorkerTimers
 } from '../src/live2d/rig/worker-manager'
-import { startFakePsd2Live, type FakePsd2Live, type FakePsd2LiveOptions } from './helpers/fake-psd2live'
+import {
+  FAKE_PSD2LIVE_STATE,
+  startFakePsd2Live,
+  type FakePsd2Live,
+  type FakePsd2LiveOptions
+} from './helpers/fake-psd2live'
 
 const encoder = new TextEncoder()
 
@@ -29,11 +35,16 @@ const RIG_STATE = {
   parts: [{ id: 'face', layerIds: ['layer-face'] }]
 }
 
+function sha256Hex(value: string): string {
+  return createHash('sha256').update(value).digest('hex')
+}
+
 const cleanups: Array<() => Promise<void> | void> = []
 
 const tempDirs: string[] = []
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
   for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true })
 })
@@ -286,10 +297,101 @@ describe('psd2live binder', () => {
     expect(importRequest['discard_unsaved']).toBe(true)
     expect(server?.calls[1]?.request['job_id']).toBe('import-job-1')
     const exportRequest = server?.calls[2]?.request ?? {}
-    expect(exportRequest['state']).toEqual(RIG_STATE)
+    expect(exportRequest['state']).toBe(FAKE_PSD2LIVE_STATE)
+    expect(exportRequest['target']).toBe('moc3')
     expect(exportRequest['project_id']).toBe('project-fake')
     expect(String(exportRequest['output_directory'])).toBe(join(result.evidence.runDir, 'export'))
     expect(server?.calls[3]?.request['job_id']).toBe('export-job-1')
+    expect(result.evidence.rigStateHash).toBe(sha256Hex(JSON.stringify(RIG_STATE)))
+  })
+
+  it('fails closed when the imported workspace state is not a string', async () => {
+    const spawner = createFakeSpawner({
+      handleCall: ({ call }) => {
+        if (call.name === 'job_wait' && call.request['job_id'] === 'import-job-1') {
+          return {
+            kind: 'payload',
+            payload: {
+              status: 'succeeded',
+              result: { project_id: 'project-fake', state: { schema: 'psd2live-state/1' } }
+            }
+          }
+        }
+        return undefined
+      }
+    })
+    const manager = managerWith(spawner, { PSD2LIVE_DIR: '/fake/psd2live' })
+    const binder = createPsd2LiveBinder({ workers: manager })
+    const workDir = await tempWorkDir()
+
+    const error = expectBinderError(await buildAndCatch(binder, workDir, new AbortController().signal))
+
+    expect(error.code).toBe('LIVE2D_BINDER_FAILED')
+    expect(error.details).toMatchObject({ step: 'import', reason: 'workspace_state_invalid' })
+    expect(evidenceOf(error).phases.at(-1)).toMatchObject({ step: 'import', status: 'failed' })
+    expect(spawner.spawned[0]?.server.calls.map((call) => call.name)).toEqual([
+      'project_import_psd',
+      'job_wait'
+    ])
+  })
+
+  it('fails closed when the import job and read_state both omit the workspace state', async () => {
+    const spawner = createFakeSpawner({
+      handleCall: ({ call }) => {
+        if (call.name === 'job_wait' && call.request['job_id'] === 'import-job-1') {
+          return {
+            kind: 'payload',
+            payload: { status: 'succeeded', result: { project_id: 'project-fake' } }
+          }
+        }
+        if (call.name === 'rig.read_state') {
+          return { kind: 'payload', payload: { project_id: 'project-fake' } }
+        }
+        return undefined
+      }
+    })
+    const manager = managerWith(spawner, { PSD2LIVE_DIR: '/fake/psd2live' })
+    const binder = createPsd2LiveBinder({ workers: manager })
+    const workDir = await tempWorkDir()
+
+    const error = expectBinderError(await buildAndCatch(binder, workDir, new AbortController().signal))
+
+    expect(error.code).toBe('LIVE2D_BINDER_FAILED')
+    expect(error.details).toMatchObject({ step: 'import', reason: 'malformed_result' })
+    expect(evidenceOf(error).phases.at(-1)).toMatchObject({ step: 'import', status: 'failed' })
+  })
+
+  it('honors an explicit export target override', async () => {
+    const spawner = createFakeSpawner()
+    const manager = managerWith(spawner, { PSD2LIVE_DIR: '/fake/psd2live' })
+    const binder = createPsd2LiveBinder({ workers: manager, target: 'cmo3' })
+    const workDir = await tempWorkDir()
+
+    await binder.build({
+      psdBytes: PSD_BYTES,
+      rigState: RIG_STATE,
+      workDir,
+      signal: new AbortController().signal
+    })
+
+    expect(spawner.spawned[0]?.server.calls[2]?.request['target']).toBe('cmo3')
+  })
+
+  it('uses PSD2LIVE_TARGET when no explicit target is provided', async () => {
+    vi.stubEnv('PSD2LIVE_TARGET', 'web')
+    const spawner = createFakeSpawner()
+    const manager = managerWith(spawner, { PSD2LIVE_DIR: '/fake/psd2live' })
+    const binder = createPsd2LiveBinder({ workers: manager })
+    const workDir = await tempWorkDir()
+
+    await binder.build({
+      psdBytes: PSD_BYTES,
+      rigState: RIG_STATE,
+      workDir,
+      signal: new AbortController().signal
+    })
+
+    expect(spawner.spawned[0]?.server.calls[2]?.request['target']).toBe('web')
   })
 
   it('maps an export job that never finishes to LIVE2D_BINDER_TIMEOUT', async () => {

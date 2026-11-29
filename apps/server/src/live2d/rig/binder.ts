@@ -6,8 +6,15 @@ import { systemClock, type Clock } from '../../services/clock'
 import { connectPsd2Live, type Psd2LiveClient } from './psd2live-client'
 import type { BinderWorkerConfig, BinderWorkerLease } from './worker-manager'
 
-/** Cubism 4.2 是当前运行时的导出基线；其他目标必须在调用方显式覆盖。 */
-export const PSD2LIVE_DEFAULT_TARGET = 'Cubism 4.2'
+/** PSD2Live 的 Cubism 运行时导出目标；目标只决定产物格式，不携带 Cubism 版本。 */
+export const PSD2LIVE_DEFAULT_TARGET = 'moc3'
+
+const PSD2LIVE_TARGET_ENV = 'PSD2LIVE_TARGET'
+
+function targetFromEnv(env: NodeJS.ProcessEnv): string | undefined {
+  const value = env[PSD2LIVE_TARGET_ENV]?.trim()
+  return value === undefined || value.length === 0 ? undefined : value
+}
 
 const DEFAULT_CALL_TIMEOUT_MS = 60_000
 
@@ -60,6 +67,8 @@ export interface BinderEvidence {
   phases: BinderEvidencePhase[]
   files: BinderFileDescriptor[]
   partialFiles: BinderFileDescriptor[]
+  /** 导出使用 PSD2Live 导入的工作区；本地绑定输入以 hash 保留供复核。 */
+  rigStateHash: string
   binderState: unknown
   processExited: boolean
   startedAt: number
@@ -181,6 +190,10 @@ function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
+function hashRigState(rigState: unknown): string {
+  return sha256(Buffer.from(JSON.stringify(rigState) ?? 'null', 'utf8'))
+}
+
 async function walkFiles(root: string): Promise<string[]> {
   const found: string[] = []
   const walk = async (dir: string): Promise<void> => {
@@ -273,7 +286,7 @@ export function createPsd2LiveBinder(options: Psd2LiveBinderOptions): BinderAdap
   const jobTimeoutMs = positiveInt(options.jobTimeoutMs, DEFAULT_JOB_TIMEOUT_MS)
   const maxWaitSliceMs = positiveInt(options.maxWaitSliceMs, DEFAULT_MAX_WAIT_SLICE_MS)
   const pollIntervalMs = positiveInt(options.pollIntervalMs, DEFAULT_POLL_INTERVAL_MS)
-  const target = options.target ?? PSD2LIVE_DEFAULT_TARGET
+  const target = options.target ?? targetFromEnv(process.env) ?? PSD2LIVE_DEFAULT_TARGET
   const connect =
     options.connect ??
     ((lease: BinderWorkerLease) =>
@@ -299,6 +312,7 @@ export function createPsd2LiveBinder(options: Psd2LiveBinderOptions): BinderAdap
         phases: [],
         files: [],
         partialFiles: [],
+        rigStateHash: hashRigState(request.rigState),
         binderState: null,
         processExited: false,
         startedAt,
@@ -376,15 +390,20 @@ export function createPsd2LiveBinder(options: Psd2LiveBinderOptions): BinderAdap
             }
           )
         )
+        if (typeof imported.state !== 'string' || imported.state.length === 0) {
+          throw binderFailed('import', 'workspace_state_invalid')
+        }
         evidence.importJobId = imported.importJobId ?? null
         evidence.projectId = imported.projectId
         evidence.binderState = imported.state
 
+        // PSD2Live 导出的是它自己导入工作区的结果；allowlist 没有把本地绑定文档
+        // 应用到该工作区的工具，因此本地 rigState 只以 hash 进入证据，不改变导出语义。
         const exported = await phase('export', () =>
           connected.exportTarget(
             {
               projectId: imported.projectId,
-              state: request.rigState,
+              state: imported.state,
               target,
               outputDirectory: evidence.exportDir
             },
