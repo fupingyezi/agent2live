@@ -142,10 +142,8 @@ export const RULES = [
       'apps/server/src/live2d/preparation/ready-art-provider.ts',
       // asset.generate 工具的宿主实现同样只在共享运行的工具执行内调用图像 Provider。
       'apps/server/src/live2d/layers/layer-agent-tools.ts',
-      // 以下服务仍在直接调用 Provider，迁移到 Agent 工具后必须移除豁免：
-      'apps/server/src/services/generations.ts',
-      'apps/server/src/services/prompt-suggestions.ts',
-      'apps/server/src/services/prompt-sync.ts'
+      // artwork.image.generate 工具是立绘生成唯一的 Provider 调用边界。
+      'apps/server/src/artwork/image-generation-tool.ts'
     ],
     exemptTests: true,
     hint: '业务代码不得直接调用 provider.generate；经 Agent 工具执行'
@@ -189,12 +187,10 @@ export const RULES = [
       'apps/server/src/live2d/preparation/ready-art-provider.ts',
       // asset.generate 工具与 image.generate 同属宿主注入的生成回调。
       'apps/server/src/live2d/layers/layer-agent-tools.ts',
+      // artwork.image.generate 工具只从宿主取得已组装的 Provider 能力。
+      'apps/server/src/artwork/image-generation-tool.ts',
       // 验收测试把该标识当作扫描词，断言运行时包内部零引用，不构成 Provider 依赖。
-      'apps/server/src/agent/agent-layer-acceptance.test.ts',
-      // 以下服务仍在直接调用 Provider，迁移到 Agent 工具后必须移除豁免：
-      'apps/server/src/services/prompt-suggestions.ts',
-      'apps/server/src/services/prompt-sync.ts',
-      'apps/server/src/services/generations.ts'
+      'apps/server/src/agent/agent-layer-acceptance.test.ts'
     ],
     exemptTests: false,
     hint: '业务代码不得直接调用 Provider；通过 AgentDefinition 与工具执行'

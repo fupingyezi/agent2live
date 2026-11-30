@@ -60,6 +60,7 @@ const propertyPatches: Array<{
     path: ['properties', 'operations'],
     schema: { type: 'array', items: ref('PromptOperation') }
   },
+  { type: 'PromptSyncResultDto', path: ['properties', 'state'], schema: ref('PromptSpecV2') },
   {
     type: 'PromptInputSubmissionDto',
     path: ['properties', 'requirements'],
@@ -70,7 +71,6 @@ const propertyPatches: Array<{
     path: ['properties', 'request'],
     schema: { anyOf: [ref('GenerationRequestDisplay'), { type: 'null' }] }
   },
-  { type: 'GenerationCreateResult', path: ['properties', 'references'], schema: ref('ReferencePlan') },
   {
     type: 'ProviderConnectionDto',
     path: ['properties', 'models'],

@@ -6,9 +6,6 @@ import {
   emptyBodySchema,
   listPromptReverseResultsQuerySchema,
   promptInputMultipartMetadataSchema,
-  promptReverseInputSchema,
-  promptSuggestionInputSchema,
-  promptSyncInputSchema,
   savePromptDraftInputSchema
 } from '@agent2live/contracts'
 import { id, json, params, type OperationSpec } from './types'
@@ -100,29 +97,13 @@ export const promptOperations: OperationSpec[] = [
   },
   {
     group: 'prompt',
-    method: 'POST',
-    path: '/api/v1/art-projects/:id/prompt-drafts/:draftId/sync',
-    operationId: 'prompt.sync.start',
+    method: 'GET',
+    path: '/api/v1/prompt-sync-results/by-agent-run/:agentRunId',
+    operationId: 'prompt.syncResults.getByAgentRun',
     tag: '提示词',
-    summary: '启动提示词同步任务',
-    params: params({ id: id('artp'), draftId: id('pd') }),
-    request: { kind: 'json', schema: promptSyncInputSchema },
-    headers: ['idempotency-key', 'if-match'],
-    responseHeaders: ['location'],
-    responses: { 202: json('PromptSyncStartResult') }
-  },
-  {
-    group: 'prompt',
-    method: 'POST',
-    path: '/api/v1/art-projects/:id/prompt-reverse',
-    operationId: 'prompt.reverse.start',
-    tag: '提示词',
-    summary: '启动提示词反推任务',
-    params: params({ id: id('artp') }),
-    request: { kind: 'json', schema: promptReverseInputSchema },
-    headers: ['idempotency-key'],
-    responseHeaders: ['location'],
-    responses: { 202: json('PromptReverseStartResult') }
+    summary: '按 AgentRun 获取提示词同步结果',
+    params: params({ agentRunId: id('arun') }),
+    responses: { 200: json('PromptSyncResultDto') }
   },
   {
     group: 'prompt',
@@ -143,6 +124,16 @@ export const promptOperations: OperationSpec[] = [
     tag: '提示词',
     summary: '获取提示词反推结果',
     params: params({ resultId: id('prv') }),
+    responses: { 200: json('PromptReverseResultDto') }
+  },
+  {
+    group: 'prompt',
+    method: 'GET',
+    path: '/api/v1/prompt-reverse-results/by-agent-run/:agentRunId',
+    operationId: 'prompt.reverseResults.getByAgentRun',
+    tag: '提示词',
+    summary: '按 AgentRun 获取提示词反推结果',
+    params: params({ agentRunId: id('arun') }),
     responses: { 200: json('PromptReverseResultDto') }
   },
   {
@@ -170,38 +161,22 @@ export const promptOperations: OperationSpec[] = [
   },
   {
     group: 'prompt',
-    method: 'POST',
-    path: '/api/v1/prompt-versions/:versionId/suggestions',
-    operationId: 'prompt.suggestions.startFromVersion',
-    tag: '提示词',
-    summary: '从提示词版本启动改写建议',
-    params: params({ versionId: id('pv') }),
-    request: { kind: 'json', schema: promptSuggestionInputSchema },
-    headers: ['idempotency-key'],
-    responseHeaders: ['location'],
-    responses: { 202: json('PromptSuggestionStartResult') }
-  },
-  {
-    group: 'prompt',
-    method: 'POST',
-    path: '/api/v1/art-projects/:id/prompt-drafts/:draftId/suggestions',
-    operationId: 'prompt.suggestions.startFromDraft',
-    tag: '提示词',
-    summary: '从提示词草稿启动改写建议',
-    params: params({ id: id('artp'), draftId: id('pd') }),
-    request: { kind: 'json', schema: promptSuggestionInputSchema },
-    headers: ['idempotency-key'],
-    responseHeaders: ['location'],
-    responses: { 202: json('PromptSuggestionStartResult') }
-  },
-  {
-    group: 'prompt',
     method: 'GET',
     path: '/api/v1/prompt-suggestions/:suggestionId',
     operationId: 'prompt.suggestions.get',
     tag: '提示词',
     summary: '获取提示词改写建议',
     params: params({ suggestionId: id('psg') }),
+    responses: { 200: json('PromptSuggestionDto') }
+  },
+  {
+    group: 'prompt',
+    method: 'GET',
+    path: '/api/v1/prompt-suggestions/by-agent-run/:agentRunId',
+    operationId: 'prompt.suggestions.getByAgentRun',
+    tag: '提示词',
+    summary: '按 AgentRun 获取提示词改写建议',
+    params: params({ agentRunId: id('arun') }),
     responses: { 200: json('PromptSuggestionDto') }
   },
   {

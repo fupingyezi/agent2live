@@ -564,17 +564,27 @@ test('provider-generate rejects a direct generate call', () => {
   assert.deepEqual(ruleIds(hits), ['provider-generate'])
 })
 
-test('provider-generate allows the gateway, probes and legacy services', () => {
+test('provider-generate allows only the gateway, probes and Agent tool hosts', () => {
   const files = [
     'apps/server/src/agent/gateway-provider.ts',
     'apps/server/src/services/provider-probes.ts',
-    'apps/server/src/services/generations.ts',
-    'apps/server/src/services/prompt-suggestions.ts',
-    'apps/server/src/services/prompt-sync.ts'
+    'apps/server/src/artwork/image-generation-tool.ts',
+    'apps/server/src/live2d/preparation/ready-art-provider.ts',
+    'apps/server/src/live2d/layers/layer-agent-tools.ts'
   ]
 
   for (const file of files) {
     assert.deepEqual(scanFile(file, 'provider.generate(input, ctx)'), [], file)
+  }
+})
+
+test('provider-generate rejects migrated artwork business services', () => {
+  for (const file of [
+    'apps/server/src/services/generations.ts',
+    'apps/server/src/services/prompt-suggestions.ts',
+    'apps/server/src/services/prompt-sync.ts'
+  ]) {
+    assert.deepEqual(ruleIds(scanFile(file, 'provider.generate(input, ctx)')), ['provider-generate'], file)
   }
 })
 
@@ -670,7 +680,8 @@ test('provider-boundary allows the registry, probes, diagnostics and composition
     'apps/server/src/services/provider-probes.ts',
     'apps/server/src/services/provider-diagnostics.ts',
     'apps/server/src/services/container.ts',
-    'apps/server/src/agent/gateway-provider.ts'
+    'apps/server/src/agent/gateway-provider.ts',
+    'apps/server/src/artwork/image-generation-tool.ts'
   ]
 
   for (const file of files) {
@@ -678,15 +689,13 @@ test('provider-boundary allows the registry, probes, diagnostics and composition
   }
 })
 
-test('provider-boundary allows the legacy services pending migration', () => {
-  const files = [
+test('provider-boundary rejects migrated artwork business services', () => {
+  for (const file of [
     'apps/server/src/services/prompt-suggestions.ts',
     'apps/server/src/services/prompt-sync.ts',
     'apps/server/src/services/generations.ts'
-  ]
-
-  for (const file of files) {
-    assert.deepEqual(scanFile(file, 'ProviderRegistry'), [], file)
+  ]) {
+    assert.deepEqual(ruleIds(scanFile(file, 'ProviderRegistry')), ['provider-boundary'], file)
   }
 })
 

@@ -25,7 +25,7 @@ export const generationOperations: OperationSpec[] = [
     request: { kind: 'json', schema: createGenerationInputSchema },
     headers: ['idempotency-key'],
     responseHeaders: ['location'],
-    responses: { 202: json('GenerationCreateResult') }
+    responses: { 202: json('AgentRunStartResult') }
   },
   {
     group: 'generations',
@@ -35,6 +35,16 @@ export const generationOperations: OperationSpec[] = [
     tag: '生成',
     summary: '获取生成任务',
     params: params({ generationId: id('gen') }),
+    responses: { 200: json('GenerationDto') }
+  },
+  {
+    group: 'generations',
+    method: 'GET',
+    path: '/api/v1/generations/by-agent-run/:agentRunId',
+    operationId: 'generations.getByAgentRun',
+    tag: '生成',
+    summary: '按 AgentRun 获取生成结果',
+    params: params({ agentRunId: id('arun') }),
     responses: { 200: json('GenerationDto') }
   },
   {

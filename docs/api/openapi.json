@@ -5423,774 +5423,32 @@
         }
       }
     },
-    "/api/v1/art-projects/{id}/prompt-drafts/{draftId}/sync": {
-      "post": {
-        "operationId": "prompt.sync.start",
+    "/api/v1/prompt-sync-results/by-agent-run/{agentRunId}": {
+      "get": {
+        "operationId": "prompt.syncResults.getByAgentRun",
         "tags": [
           "提示词"
         ],
-        "summary": "启动提示词同步任务",
+        "summary": "按 AgentRun 获取提示词同步结果",
         "parameters": [
           {
-            "name": "id",
+            "name": "agentRunId",
             "in": "path",
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^artp_[0-9A-HJKMNP-TV-Z]{26}$"
+              "pattern": "^arun_[0-9A-HJKMNP-TV-Z]{26}$"
             }
-          },
-          {
-            "name": "draftId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^pd_[0-9A-HJKMNP-TV-Z]{26}$"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          },
-          {
-            "$ref": "#/components/parameters/IfMatch"
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "providerConnectionId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
-                  },
-                  "modelId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "source": {
-                    "type": "string",
-                    "enum": [
-                      "full",
-                      "blocks"
-                    ]
-                  },
-                  "mode": {
-                    "type": "string",
-                    "enum": [
-                      "sync",
-                      "optimize"
-                    ],
-                    "default": "sync"
-                  },
-                  "state": {
-                    "type": "object",
-                    "properties": {
-                      "schemaVersion": {
-                        "type": "string",
-                        "enum": [
-                          "prompt-spec/2"
-                        ]
-                      },
-                      "fullPrompt": {
-                        "type": "string",
-                        "maxLength": 20000,
-                        "default": ""
-                      },
-                      "lockAll": {
-                        "type": "boolean"
-                      },
-                      "sourceRequirements": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "id": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 80
-                            },
-                            "text": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 500
-                            },
-                            "strength": {
-                              "type": "string",
-                              "enum": [
-                                "must",
-                                "prefer",
-                                "avoid"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "id",
-                            "text",
-                            "strength"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "maxItems": 200
-                      },
-                      "materialRefs": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "assetId": {
-                              "type": "string",
-                              "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
-                            },
-                            "role": {
-                              "type": "string",
-                              "enum": [
-                                "identity_reference",
-                                "style_reference",
-                                "outfit_reference",
-                                "color_reference",
-                                "background_reference",
-                                "pose_reference",
-                                "sketch",
-                                "texture",
-                                "other"
-                              ]
-                            },
-                            "note": {
-                              "type": "string",
-                              "maxLength": 1000,
-                              "default": ""
-                            },
-                            "weight": {
-                              "type": "number",
-                              "minimum": 0.1,
-                              "maximum": 2,
-                              "default": 1
-                            },
-                            "locked": {
-                              "type": "boolean",
-                              "default": false
-                            }
-                          },
-                          "required": [
-                            "assetId",
-                            "role"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "maxItems": 14
-                      },
-                      "blocks": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "id": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 100,
-                              "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"
-                            },
-                            "category": {
-                              "type": "string",
-                              "enum": [
-                                "subject",
-                                "face",
-                                "hair",
-                                "outfit",
-                                "pose",
-                                "composition",
-                                "style",
-                                "lighting",
-                                "background",
-                                "safety",
-                                "negative",
-                                "other"
-                              ]
-                            },
-                            "label": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 100
-                            },
-                            "text": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 4000
-                            },
-                            "weight": {
-                              "type": "number",
-                              "minimum": 0.1,
-                              "maximum": 2
-                            },
-                            "locked": {
-                              "type": "boolean"
-                            },
-                            "strength": {
-                              "type": "string",
-                              "enum": [
-                                "must",
-                                "prefer",
-                                "avoid"
-                              ]
-                            },
-                            "confidence": {
-                              "type": "number",
-                              "minimum": 0,
-                              "maximum": 1
-                            },
-                            "evidence": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "assetId": {
-                                    "type": "string",
-                                    "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
-                                  },
-                                  "region": {
-                                    "type": "object",
-                                    "properties": {
-                                      "x": {
-                                        "type": "number",
-                                        "minimum": 0
-                                      },
-                                      "y": {
-                                        "type": "number",
-                                        "minimum": 0
-                                      },
-                                      "width": {
-                                        "type": "number",
-                                        "exclusiveMinimum": true,
-                                        "minimum": 0
-                                      },
-                                      "height": {
-                                        "type": "number",
-                                        "exclusiveMinimum": true,
-                                        "minimum": 0
-                                      }
-                                    },
-                                    "required": [
-                                      "x",
-                                      "y",
-                                      "width",
-                                      "height"
-                                    ],
-                                    "additionalProperties": false
-                                  }
-                                },
-                                "required": [
-                                  "assetId"
-                                ],
-                                "additionalProperties": false
-                              },
-                              "maxItems": 20
-                            },
-                            "source": {
-                              "type": "string",
-                              "enum": [
-                                "user",
-                                "vision-model",
-                                "template",
-                                "ai-suggestion",
-                                "import",
-                                "character-brief"
-                              ]
-                            },
-                            "priority": {
-                              "type": "integer",
-                              "minimum": -1000,
-                              "maximum": 1000
-                            },
-                            "requirementRefs": {
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 80
-                              },
-                              "maxItems": 50
-                            },
-                            "materialRefs": {
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
-                              },
-                              "maxItems": 20
-                            }
-                          },
-                          "required": [
-                            "id",
-                            "category",
-                            "label",
-                            "text",
-                            "weight",
-                            "locked",
-                            "confidence",
-                            "evidence",
-                            "source",
-                            "priority",
-                            "requirementRefs",
-                            "materialRefs"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "maxItems": 200
-                      },
-                      "negativeBlocks": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "id": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 100,
-                              "pattern": "^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$"
-                            },
-                            "category": {
-                              "type": "string",
-                              "enum": [
-                                "subject",
-                                "face",
-                                "hair",
-                                "outfit",
-                                "pose",
-                                "composition",
-                                "style",
-                                "lighting",
-                                "background",
-                                "safety",
-                                "negative",
-                                "other"
-                              ]
-                            },
-                            "label": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 100
-                            },
-                            "text": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 4000
-                            },
-                            "weight": {
-                              "type": "number",
-                              "minimum": 0.1,
-                              "maximum": 2
-                            },
-                            "locked": {
-                              "type": "boolean"
-                            },
-                            "strength": {
-                              "type": "string",
-                              "enum": [
-                                "must",
-                                "prefer",
-                                "avoid"
-                              ]
-                            },
-                            "confidence": {
-                              "type": "number",
-                              "minimum": 0,
-                              "maximum": 1
-                            },
-                            "evidence": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "assetId": {
-                                    "type": "string",
-                                    "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
-                                  },
-                                  "region": {
-                                    "type": "object",
-                                    "properties": {
-                                      "x": {
-                                        "type": "number",
-                                        "minimum": 0
-                                      },
-                                      "y": {
-                                        "type": "number",
-                                        "minimum": 0
-                                      },
-                                      "width": {
-                                        "type": "number",
-                                        "exclusiveMinimum": true,
-                                        "minimum": 0
-                                      },
-                                      "height": {
-                                        "type": "number",
-                                        "exclusiveMinimum": true,
-                                        "minimum": 0
-                                      }
-                                    },
-                                    "required": [
-                                      "x",
-                                      "y",
-                                      "width",
-                                      "height"
-                                    ],
-                                    "additionalProperties": false
-                                  }
-                                },
-                                "required": [
-                                  "assetId"
-                                ],
-                                "additionalProperties": false
-                              },
-                              "maxItems": 20
-                            },
-                            "source": {
-                              "type": "string",
-                              "enum": [
-                                "user",
-                                "vision-model",
-                                "template",
-                                "ai-suggestion",
-                                "import",
-                                "character-brief"
-                              ]
-                            },
-                            "priority": {
-                              "type": "integer",
-                              "minimum": -1000,
-                              "maximum": 1000
-                            },
-                            "requirementRefs": {
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 80
-                              },
-                              "maxItems": 50
-                            },
-                            "materialRefs": {
-                              "type": "array",
-                              "items": {
-                                "type": "string",
-                                "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
-                              },
-                              "maxItems": 20
-                            }
-                          },
-                          "required": [
-                            "id",
-                            "category",
-                            "label",
-                            "text",
-                            "weight",
-                            "locked",
-                            "confidence",
-                            "evidence",
-                            "source",
-                            "priority",
-                            "requirementRefs",
-                            "materialRefs"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "maxItems": 50
-                      },
-                      "constraints": {
-                        "type": "object",
-                        "properties": {
-                          "canvas": {
-                            "type": "object",
-                            "properties": {
-                              "width": {
-                                "type": "integer",
-                                "minimum": 256,
-                                "maximum": 8192
-                              },
-                              "height": {
-                                "type": "integer",
-                                "minimum": 256,
-                                "maximum": 8192
-                              }
-                            },
-                            "required": [
-                              "width",
-                              "height"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "background": {
-                            "type": "string",
-                            "enum": [
-                              "transparent",
-                              "solid",
-                              "scene",
-                              "unspecified"
-                            ]
-                          },
-                          "aspect": {
-                            "type": "string",
-                            "enum": [
-                              "portrait",
-                              "square",
-                              "landscape"
-                            ]
-                          }
-                        },
-                        "required": [
-                          "canvas",
-                          "background",
-                          "aspect"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "promptVersionId": {
-                        "type": "string",
-                        "maxLength": 64
-                      },
-                      "artProjectId": {
-                        "type": "string",
-                        "maxLength": 64
-                      },
-                      "characterId": {
-                        "type": "string",
-                        "maxLength": 64
-                      },
-                      "parentVersionId": {
-                        "type": "string",
-                        "maxLength": 64,
-                        "nullable": true
-                      },
-                      "inputSubmissionId": {
-                        "type": "string",
-                        "maxLength": 64
-                      },
-                      "characterBriefVersionId": {
-                        "type": "string",
-                        "pattern": "^cbv_[0-9A-HJKMNP-TV-Z]{26}$",
-                        "nullable": true
-                      },
-                      "contentHash": {
-                        "type": "string",
-                        "pattern": "^[0-9a-f]{64}$"
-                      }
-                    },
-                    "required": [
-                      "schemaVersion",
-                      "lockAll",
-                      "sourceRequirements",
-                      "materialRefs",
-                      "blocks",
-                      "negativeBlocks",
-                      "constraints"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "required": [
-                  "providerConnectionId",
-                  "source",
-                  "state"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
         "responses": {
-          "202": {
-            "description": "PromptSyncStartResult response",
-            "headers": {
-              "location": {
-                "description": "Created resource location",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
+          "200": {
+            "description": "PromptSyncResultDto response",
+            "headers": {},
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PromptSyncStartResult"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/art-projects/{id}/prompt-reverse": {
-      "post": {
-        "operationId": "prompt.reverse.start",
-        "tags": [
-          "提示词"
-        ],
-        "summary": "启动提示词反推任务",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^artp_[0-9A-HJKMNP-TV-Z]{26}$"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "providerConnectionId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
-                  },
-                  "modelId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "inputSubmissionId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
-                  }
-                },
-                "required": [
-                  "providerConnectionId"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "PromptReverseStartResult response",
-            "headers": {
-              "location": {
-                "description": "Created resource location",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PromptReverseStartResult"
+                  "$ref": "#/components/schemas/PromptSyncResultDto"
                 }
               }
             }
@@ -6477,6 +5735,139 @@
             "schema": {
               "type": "string",
               "pattern": "^prv_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PromptReverseResultDto response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptReverseResultDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/prompt-reverse-results/by-agent-run/{agentRunId}": {
+      "get": {
+        "operationId": "prompt.reverseResults.getByAgentRun",
+        "tags": [
+          "提示词"
+        ],
+        "summary": "按 AgentRun 获取提示词反推结果",
+        "parameters": [
+          {
+            "name": "agentRunId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^arun_[0-9A-HJKMNP-TV-Z]{26}$"
             }
           }
         ],
@@ -6894,365 +6285,6 @@
         }
       }
     },
-    "/api/v1/prompt-versions/{versionId}/suggestions": {
-      "post": {
-        "operationId": "prompt.suggestions.startFromVersion",
-        "tags": [
-          "提示词"
-        ],
-        "summary": "从提示词版本启动改写建议",
-        "parameters": [
-          {
-            "name": "versionId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^pv_[0-9A-HJKMNP-TV-Z]{26}$"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "providerConnectionId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
-                  },
-                  "modelId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "intent": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 2000
-                  }
-                },
-                "required": [
-                  "providerConnectionId",
-                  "intent"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "PromptSuggestionStartResult response",
-            "headers": {
-              "location": {
-                "description": "Created resource location",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PromptSuggestionStartResult"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/art-projects/{id}/prompt-drafts/{draftId}/suggestions": {
-      "post": {
-        "operationId": "prompt.suggestions.startFromDraft",
-        "tags": [
-          "提示词"
-        ],
-        "summary": "从提示词草稿启动改写建议",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^artp_[0-9A-HJKMNP-TV-Z]{26}$"
-            }
-          },
-          {
-            "name": "draftId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^pd_[0-9A-HJKMNP-TV-Z]{26}$"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "providerConnectionId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
-                  },
-                  "modelId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "intent": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 2000
-                  }
-                },
-                "required": [
-                  "providerConnectionId",
-                  "intent"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "PromptSuggestionStartResult response",
-            "headers": {
-              "location": {
-                "description": "Created resource location",
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PromptSuggestionStartResult"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Problem details",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/prompt-suggestions/{suggestionId}": {
       "get": {
         "operationId": "prompt.suggestions.get",
@@ -7268,6 +6300,139 @@
             "schema": {
               "type": "string",
               "pattern": "^psg_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PromptSuggestionDto response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptSuggestionDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/prompt-suggestions/by-agent-run/{agentRunId}": {
+      "get": {
+        "operationId": "prompt.suggestions.getByAgentRun",
+        "tags": [
+          "提示词"
+        ],
+        "summary": "按 AgentRun 获取提示词改写建议",
+        "parameters": [
+          {
+            "name": "agentRunId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^arun_[0-9A-HJKMNP-TV-Z]{26}$"
             }
           }
         ],
@@ -7776,7 +6941,7 @@
         },
         "responses": {
           "202": {
-            "description": "GenerationCreateResult response",
+            "description": "AgentRunStartResult response",
             "headers": {
               "location": {
                 "description": "Created resource location",
@@ -7788,7 +6953,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GenerationCreateResult"
+                  "$ref": "#/components/schemas/AgentRunStartResult"
                 }
               }
             }
@@ -8053,6 +7218,139 @@
             "schema": {
               "type": "string",
               "pattern": "^gen_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "GenerationDto response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerationDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/generations/by-agent-run/{agentRunId}": {
+      "get": {
+        "operationId": "generations.getByAgentRun",
+        "tags": [
+          "生成"
+        ],
+        "summary": "按 AgentRun 获取生成结果",
+        "parameters": [
+          {
+            "name": "agentRunId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^arun_[0-9A-HJKMNP-TV-Z]{26}$"
             }
           }
         ],
@@ -22621,7 +21919,7 @@
           "id": {
             "type": "string"
           },
-          "jobId": {
+          "agentRunId": {
             "type": "string"
           },
           "artProjectId": {
@@ -22664,7 +21962,7 @@
         },
         "required": [
           "id",
-          "jobId",
+          "agentRunId",
           "artProjectId",
           "inputSubmissionId",
           "baseDraftId",
@@ -22687,7 +21985,7 @@
           "artProjectId": {
             "type": "string"
           },
-          "jobId": {
+          "agentRunId": {
             "type": "string"
           },
           "baseKind": {
@@ -22761,7 +22059,7 @@
         "required": [
           "id",
           "artProjectId",
-          "jobId",
+          "agentRunId",
           "baseKind",
           "baseVersionId",
           "baseDraftId",
@@ -23783,7 +23081,7 @@
             "type": "string",
             "nullable": true
           },
-          "jobId": {
+          "agentRunId": {
             "type": "string"
           },
           "status": {
@@ -23855,7 +23153,7 @@
           "baseArtVersionId",
           "providerConnectionId",
           "modelId",
-          "jobId",
+          "agentRunId",
           "status",
           "attempts",
           "errorCode",
@@ -23871,49 +23169,6 @@
           "candidates",
           "createdAt",
           "updatedAt"
-        ],
-        "additionalProperties": false
-      },
-      "GenerationCreateResult": {
-        "type": "object",
-        "properties": {
-          "generationId": {
-            "type": "string"
-          },
-          "jobId": {
-            "type": "string"
-          },
-          "requestHash": {
-            "type": "string"
-          },
-          "baseArtVersionId": {
-            "type": "string",
-            "nullable": true
-          },
-          "referenceAssetIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "references": {
-            "$ref": "#/components/schemas/ReferencePlan"
-          },
-          "warnings": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "generationId",
-          "jobId",
-          "requestHash",
-          "baseArtVersionId",
-          "referenceAssetIds",
-          "references",
-          "warnings"
         ],
         "additionalProperties": false
       },
@@ -24747,35 +24002,45 @@
         ],
         "additionalProperties": false
       },
-      "PromptSyncStartResult": {
+      "PromptSyncConflict": {
         "type": "object",
         "properties": {
-          "jobId": {
+          "blockId": {
+            "type": "string"
+          },
+          "message": {
             "type": "string"
           }
         },
         "required": [
-          "jobId"
+          "blockId",
+          "message"
         ],
         "additionalProperties": false
       },
-      "PromptReverseStartResult": {
+      "PromptSyncResultDto": {
         "type": "object",
         "properties": {
-          "jobId": {
-            "type": "string"
+          "state": {
+            "$ref": "#/components/schemas/PromptSpecV2"
           },
-          "baseDraftRevision": {
-            "type": "number"
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PromptSyncConflict"
+            }
           },
-          "baseDraftRowVersion": {
-            "type": "number"
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
-          "jobId",
-          "baseDraftRevision",
-          "baseDraftRowVersion"
+          "state",
+          "conflicts",
+          "warnings"
         ],
         "additionalProperties": false
       },
@@ -24807,22 +24072,6 @@
         "required": [
           "result",
           "draft"
-        ],
-        "additionalProperties": false
-      },
-      "PromptSuggestionStartResult": {
-        "type": "object",
-        "properties": {
-          "jobId": {
-            "type": "string"
-          },
-          "baseContentHash": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "jobId",
-          "baseContentHash"
         ],
         "additionalProperties": false
       },
@@ -24984,15 +24233,13 @@
           "PromptVersionSummary",
           "PromptVersionListResponse",
           "PromptVersionDto",
-          "PromptSyncStartResult",
-          "PromptReverseStartResult",
+          "PromptSyncConflict",
+          "PromptSyncResultDto",
           "PromptReverseResultDto",
           "PromptReverseResultListResponse",
           "PromptReverseApplyResult",
-          "PromptSuggestionStartResult",
           "PromptSuggestionDto",
           "PromptSuggestionAcceptResult",
-          "GenerationCreateResult",
           "GenerationDto",
           "GenerationCandidateDto",
           "GenerationListResponse",

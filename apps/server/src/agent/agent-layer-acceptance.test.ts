@@ -17,6 +17,7 @@ import { migrate } from '../db/migrate'
 import { systemClock } from '../services/clock'
 import type { Services } from '../services/container'
 import { createAgentStore, type AgentStore } from './store'
+import { artworkAgentDefinitions } from './definitions/artwork'
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 
@@ -177,6 +178,7 @@ const modelDefinition: AgentDefinition = {
 interface TestRuntime {
   base: string
   store: AgentStore
+  db: ReturnType<typeof openDatabase>
 }
 
 async function startApp(): Promise<TestRuntime> {
@@ -229,7 +231,10 @@ async function startApp(): Promise<TestRuntime> {
   const app = buildApp({
     token: 'acceptance-token',
     db,
-    services: { agent: { harness, store, sandbox } } as unknown as Services
+    services: {
+      agent: { harness, store, sandbox },
+      artworkAgent: { watch: () => undefined }
+    } as unknown as Services
   })
   cleanups.push(async () => {
     try {
@@ -249,7 +254,7 @@ async function startApp(): Promise<TestRuntime> {
   await app.listen({ host: '127.0.0.1', port: 0 })
   const address = app.server.address()
   if (!address || typeof address === 'string') throw new Error('server did not expose a port')
-  return { base: `http://127.0.0.1:${address.port}`, store }
+  return { base: `http://127.0.0.1:${address.port}`, store, db }
 }
 
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'unknown_outcome'])
@@ -301,6 +306,40 @@ async function readEventKinds(store: AgentStore, runId: string): Promise<string[
 }
 
 describe('agent layer runtime smoke', () => {
+  it('registers all artwork workbench definitions for the shared run surface', () => {
+    expect(artworkAgentDefinitions.map((definition) => definition.id)).toEqual([
+      'artwork.prompt.reverse',
+      'artwork.prompt.suggestion',
+      'artwork.prompt.sync',
+      'artwork.image.generate'
+    ])
+
+    const adapter = readFileSync(join(repoRoot, 'apps/server/src/agent/adapter.ts'), 'utf8')
+    expect(adapter).toContain('const definitions: AgentDefinition[] = [...artworkAgentDefinitions]')
+    expect(adapter.match(/\bcreateAgentHarness\s*\(/g)).toHaveLength(1)
+  })
+
+  it('stores artwork workbench results by agent run instead of creating jobs', async () => {
+    const { db } = await startApp()
+
+    for (const table of [
+      'prompt_reverse_results',
+      'prompt_suggestions',
+      'prompt_sync_results',
+      'generation_jobs'
+    ]) {
+      const columns = db.prepare(`pragma table_info("${table}")`).all() as Array<{ name: string }>
+      expect(columns.map((column) => column.name), table).toContain('agent_run_id')
+      expect(columns.map((column) => column.name), table).not.toContain('job_id')
+    }
+    const candidateColumns = db
+      .prepare('pragma table_info("generation_candidates")')
+      .all() as Array<{ name: string }>
+    expect(candidateColumns.map((column) => column.name)).toContain('generation_job_id')
+    expect(candidateColumns.map((column) => column.name)).not.toContain('job_id')
+    expect(db.prepare('select count(*) as count from jobs').get()).toEqual({ count: 0 })
+  })
+
   it('reports sandbox capabilities over HTTP', async () => {
     const { base } = await startApp()
     const response = await fetch(`${base}/api/v1/agent-runtime/capabilities`, {

@@ -84,25 +84,33 @@ describe('openapi manifest groups', () => {
 
   it('covers all prompt routes', () => {
     const group = manifest.filter((operation) => operation.group === 'prompt')
-    expect(group).toHaveLength(18)
+    expect(group).toHaveLength(17)
     expect(group.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
       expect.arrayContaining([
         'POST /api/v1/art-projects/:id/prompt-inputs',
         'POST /api/v1/art-projects/:id/prompt-drafts/:draftId/commit',
-        'POST /api/v1/art-projects/:id/prompt-reverse',
-        'POST /api/v1/prompt-versions/:versionId/suggestions',
+        'GET /api/v1/prompt-sync-results/by-agent-run/:agentRunId',
+        'GET /api/v1/prompt-reverse-results/by-agent-run/:agentRunId',
+        'GET /api/v1/prompt-suggestions/by-agent-run/:agentRunId',
         'POST /api/v1/prompt-suggestions/:suggestionId/reject'
+      ])
+    )
+    expect(group.map((operation) => `${operation.method} ${operation.path}`)).not.toEqual(
+      expect.arrayContaining([
+        'POST /api/v1/art-projects/:id/prompt-reverse',
+        'POST /api/v1/prompt-versions/:versionId/suggestions'
       ])
     )
   })
 
   it('covers generations, art versions, and jobs', () => {
     const group = manifest.filter((operation) => operation.group === 'generations')
-    expect(group).toHaveLength(12)
+    expect(group).toHaveLength(13)
     expect(group.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
       expect.arrayContaining([
         'POST /api/v1/art-projects/:id/generations',
         'GET /api/v1/generations/:generationId',
+        'GET /api/v1/generations/by-agent-run/:agentRunId',
         'POST /api/v1/generation-candidates/:candidateId/accept',
         'GET /api/v1/jobs/:id/events',
         'POST /api/v1/jobs/:id/cancel'

@@ -234,7 +234,7 @@ export interface PromptInputResult {
 
 export interface PromptReverseResultDto {
   id: string
-  jobId: string
+  agentRunId: string
   artProjectId: string
   inputSubmissionId: string
   baseDraftId: string
@@ -250,7 +250,7 @@ export interface PromptReverseResultDto {
 export interface PromptSuggestionDto {
   id: string
   artProjectId: string
-  jobId: string
+  agentRunId: string
   baseKind: 'prompt_version' | 'prompt_draft'
   baseVersionId: string | null
   baseDraftId: string | null
@@ -515,7 +515,7 @@ export interface GenerationDto {
   baseArtVersionId: string | null
   providerConnectionId: string | null
   modelId: string | null
-  jobId: string
+  agentRunId: string
   status: JobStatus
   attempts: number
   errorCode: string | null
@@ -531,16 +531,6 @@ export interface GenerationDto {
   candidates: GenerationCandidateDto[]
   createdAt: number
   updatedAt: number
-}
-
-export interface GenerationCreateResult {
-  generationId: string
-  jobId: string
-  requestHash: string
-  baseArtVersionId: string | null
-  referenceAssetIds: string[]
-  references: unknown
-  warnings: string[]
 }
 
 export interface ForkResultDto {
@@ -732,13 +722,14 @@ export interface PromptCommitResult {
 export interface PromptVersionListResponse {
   items: PromptVersionSummary[]
 }
-export interface PromptSyncStartResult {
-  jobId: string
+export interface PromptSyncConflict {
+  blockId: string
+  message: string
 }
-export interface PromptReverseStartResult {
-  jobId: string
-  baseDraftRevision: number
-  baseDraftRowVersion: number
+export interface PromptSyncResultDto {
+  state: unknown
+  conflicts: PromptSyncConflict[]
+  warnings: string[]
 }
 export interface PromptReverseResultListResponse {
   items: PromptReverseResultDto[]
@@ -746,10 +737,6 @@ export interface PromptReverseResultListResponse {
 export interface PromptReverseApplyResult {
   result: PromptReverseResultDto
   draft: PromptDraftDto
-}
-export interface PromptSuggestionStartResult {
-  jobId: string
-  baseContentHash: string
 }
 export interface PromptSuggestionAcceptResult {
   suggestion: PromptSuggestionDto
@@ -800,15 +787,13 @@ export const responseTypeNames = [
   'PromptVersionSummary',
   'PromptVersionListResponse',
   'PromptVersionDto',
-  'PromptSyncStartResult',
-  'PromptReverseStartResult',
+  'PromptSyncConflict',
+  'PromptSyncResultDto',
   'PromptReverseResultDto',
   'PromptReverseResultListResponse',
   'PromptReverseApplyResult',
-  'PromptSuggestionStartResult',
   'PromptSuggestionDto',
   'PromptSuggestionAcceptResult',
-  'GenerationCreateResult',
   'GenerationDto',
   'GenerationCandidateDto',
   'GenerationListResponse',
