@@ -83,6 +83,19 @@ export const agentChildResultOutputSchema = z
   })
   .strict()
 
+/** 图片生成工具的无模型工作流结果；候选资产已由工具写入领域表。 */
+export const artworkGenerationResultSchema = z
+  .object({
+    generationId: z.string().min(1).max(64),
+    candidateIds: z.array(z.string().min(1).max(64)).min(1).max(8),
+    requestHash: sha256Hex,
+    baseArtVersionId: z.string().min(1).max(64).nullable(),
+    referenceAssetIds: z.array(z.string().min(1).max(64)).max(14)
+  })
+  .strict()
+
+export type ArtworkGenerationResult = z.infer<typeof artworkGenerationResultSchema>
+
 export const agentOutputSchema = z.discriminatedUnion('kind', [
   agentProposalOutputSchema,
   agentMessageOutputSchema,

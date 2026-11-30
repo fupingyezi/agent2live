@@ -921,10 +921,10 @@ describe('createAgentRuntime domain composition', () => {
       payload: { ok: true }
     })
 
-    // 内建 definition 仍在同一 harness 上：缺少 Provider 时返回 Provider 缺失而不是定义缺失。
+    // 立绘 definition 在同一 harness 上：缺少 Provider 时返回 Provider 缺失而不是定义缺失。
     await expect(
       bundle.harness.createRun({
-        definitionId: 'prompt.reverse',
+        definitionId: 'artwork.prompt.reverse',
         definitionVersion: '1.0.0',
         scope: { kind: 'artProject', id: 'artProject_1' },
         context: {},
@@ -939,7 +939,7 @@ describe('createAgentRuntime domain composition', () => {
     const bundle = runtimeWithDomains({ domains: [fakeDomain({ resolveSnapshot })] })
 
     const run = await bundle.harness.createRun({
-      definitionId: 'prompt.reverse',
+      definitionId: 'artwork.prompt.reverse',
       definitionVersion: '1.0.0',
       scope: { kind: 'artProject', id: 'artProject_1' },
       context: { draftId: 'draft_1' },
@@ -981,7 +981,7 @@ describe('createAgentRuntime domain composition', () => {
     const artBase = { draft_1: 'b'.repeat(64) }
     await seedWaitingRun(bundle, {
       id: 'arun_art_base',
-      definitionId: 'prompt.reverse',
+      definitionId: 'artwork.prompt.reverse',
       scope: { kind: 'artProject', id: 'artProject_1' },
       baseHashes: artBase
     })
@@ -1000,9 +1000,9 @@ describe('createAgentRuntime domain composition', () => {
     ).toThrow(/duplicate agent definition: test.domain.agent@1.0.0/)
     expect(() =>
       runtimeWithDomains({
-        domains: [fakeDomain({ definitions: [fakeDomainDefinition({ id: 'prompt.reverse' })] })]
+        domains: [fakeDomain({ definitions: [fakeDomainDefinition({ id: 'artwork.prompt.reverse' })] })]
       })
-    ).toThrow(/duplicate agent definition: prompt.reverse@1.0.0/)
+    ).toThrow(/duplicate agent definition: artwork.prompt.reverse@1.0.0/)
     expect(() =>
       runtimeWithDomains({ domains: [fakeDomain({ tools: [fakeDomainTool('sandbox.execute_script')] })] })
     ).toThrow(/duplicate agent tool id: sandbox.execute_script/)
@@ -1018,9 +1018,19 @@ describe('createAgentRuntime domain composition', () => {
     }
   })
 
-  it('rejects domains that claim the reserved artProject scope', () => {
-    expect(() => runtimeWithDomains({ domains: [fakeDomain({ scopeKind: 'artProject' })] })).toThrow(
-      /artProject/
-    )
+  it('allows one explicit domain to own the artProject scope', async () => {
+    const resolveSnapshot = vi.fn(async () => ({ snapshot: {}, baseHashes: {} }))
+    const bundle = runtimeWithDomains({
+      domains: [fakeDomain({ scopeKind: 'artProject', resolveSnapshot })]
+    })
+    await bundle.harness.createRun({
+      definitionId: 'test.domain.agent',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'artProject', id: 'artProject_1' },
+      context: {},
+      provider: null,
+      idempotencyKey: 'art-domain-owned'
+    })
+    expect(resolveSnapshot).toHaveBeenCalledWith('artProject_1', {})
   })
 })

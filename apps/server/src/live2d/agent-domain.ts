@@ -9,7 +9,9 @@ import {
   type Live2DDocumentKind,
   type RigOperation
 } from '@agent2live/contracts'
-import type { AgentDefinition, ToolHandle } from '@agent2live/agent-runtime'
+import type { ToolHandle } from '@agent2live/agent-runtime'
+import type { AgentDomainRegistration } from '../agent/domain'
+export type { AgentDomainRegistration } from '../agent/domain'
 import { live2dLayerDefinitions } from '../agent/definitions/live2d-layers'
 import { live2dPreparationDefinitions } from '../agent/definitions/live2d-preparation'
 import { live2dRigDefinitions } from '../agent/definitions/live2d-rig'
@@ -25,21 +27,6 @@ const MAX_REASON_LENGTH = 200
 /** 上下文不一致是调用方输入问题：返回稳定的 REQUEST_INVALID，而不是落到 500。 */
 function invalidSnapshot(reason: string): AppError {
   return new AppError('REQUEST_INVALID', { reason: reason.slice(0, MAX_REASON_LENGTH) })
-}
-
-/**
- * 宿主按 scope 种类注册的扩展单元：definition、工具、快照解析与基底重验同属一个领域，
- * 由统一 Harness 在创建 run 时按 scope.kind 分派，不另建运行时或工具循环。
- */
-export interface AgentDomainRegistration {
-  scopeKind: string
-  definitions: readonly AgentDefinition[]
-  tools: readonly ToolHandle[]
-  resolveSnapshot(
-    scopeId: string,
-    context: Record<string, unknown>
-  ): Promise<{ snapshot: unknown; baseHashes: Record<string, string> }>
-  verifyBase(scopeId: string, recorded: Record<string, string>): Promise<string[]>
 }
 
 /** 模型可见的文档快照：三份文档都来自同一版本，且已与存储状态隔离。 */

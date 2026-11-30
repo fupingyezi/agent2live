@@ -1,0 +1,176 @@
+import { describe, expect, it } from 'vitest'
+import { validateAgentDefinition } from '@agent2live/agent-runtime'
+import { createArtworkHostDomain } from '../../artwork/agent-domain'
+import { AppError } from '../../errors'
+import { specFixture } from '../../../tests/fixtures/spec'
+import {
+  ARTWORK_IMAGE_GENERATE_ID,
+  ARTWORK_PROMPT_REVERSE_ID,
+  ARTWORK_PROMPT_SUGGESTION_ID,
+  ARTWORK_PROMPT_SYNC_ID,
+  artworkAgentDefinitions
+} from './artwork'
+
+describe('artwork agent definitions', () => {
+  it('registers the four artwork definitions on the shared scope', () => {
+    expect(artworkAgentDefinitions.map((definition) => definition.id)).toEqual([
+      ARTWORK_PROMPT_REVERSE_ID,
+      ARTWORK_PROMPT_SUGGESTION_ID,
+      ARTWORK_PROMPT_SYNC_ID,
+      ARTWORK_IMAGE_GENERATE_ID
+    ])
+    expect(
+      artworkAgentDefinitions.every((definition) => validateAgentDefinition(definition).length === 0)
+    ).toBe(true)
+  })
+
+  it('reports an unknown requirement ref as a model-repairable issue', async () => {
+    const suggestion = artworkAgentDefinitions.find(
+      (definition) => definition.id === ARTWORK_PROMPT_SUGGESTION_ID
+    )!
+    const result = await suggestion.outputGuard!({
+      snapshot: {
+        operation: 'prompt.suggestion',
+        base: specFixture(),
+        intent: 'add shoes',
+        brief: null,
+        baseKind: 'prompt_draft',
+        baseDraftId: 'pd_1',
+        baseVersionId: null,
+        baseContentHash: 'a'.repeat(64)
+      },
+      value: {
+        operations: [
+          {
+            op: 'add',
+            block: {
+              id: 'outfit.shoes',
+              category: 'outfit',
+              label: 'shoes',
+              text: 'red shoes',
+              weight: 1,
+              locked: false,
+              confidence: 0.8,
+              evidence: [],
+              source: 'ai-suggestion',
+              priority: 0,
+              requirementRefs: ['missing.requirement'],
+              materialRefs: []
+            }
+          }
+        ],
+        warnings: []
+      }
+    })
+    expect(result).toMatchObject({
+      ok: false,
+      issues: [
+        expect.objectContaining({
+          code: 'UNKNOWN_REQUIREMENT_REF',
+          path: 'operations.0.block.requirementRefs.0'
+        })
+      ]
+    })
+  })
+})
+
+describe('artwork agent domain', () => {
+  const base = specFixture()
+  const draft = {
+    id: 'pd_1',
+    art_project_id: 'artp_1',
+    input_submission_id: 'pin_1',
+    revision: 2,
+    row_version: 3,
+    status: 'active',
+    content_hash: 'a'.repeat(64),
+    state_json: JSON.stringify(base)
+  }
+  const submission = {
+    id: 'pin_1',
+    characterBriefVersionId: null
+  }
+
+  function domain(overrides: Record<string, unknown> = {}) {
+    return createArtworkHostDomain({
+      drafts: {
+        getActiveRow: () => draft,
+        getRow: () => draft,
+        requireActiveDraft: (_projectId: string, _draftId: string, expected: number) => {
+          if (expected !== draft.row_version) {
+            throw new AppError('ROW_VERSION_CONFLICT', {
+              expected,
+              actual: draft.row_version
+            })
+          }
+          return draft
+        },
+        ...(overrides.drafts as object | undefined)
+      },
+      versions: {
+        get: () => ({ inputSubmissionId: 'pin_1', state: base, contentHash: 'a'.repeat(64) }),
+        ...(overrides.versions as object | undefined)
+      },
+      submissions: {
+        get: () => submission,
+        ...(overrides.submissions as object | undefined)
+      },
+      briefs: {
+        get: () => null,
+        ...(overrides.briefs as object | undefined)
+      },
+      generations: {
+        prepare: () => ({}),
+        ...(overrides.generations as object | undefined)
+      }
+    } as never)
+  }
+
+  it('freezes the active draft and its local base hash for a suggestion', async () => {
+    const resolved = await domain().resolveSnapshot('artp_1', {
+      operation: 'prompt.suggestion',
+      base: { kind: 'draft', draftId: 'pd_1' },
+      intent: 'add shoes'
+    })
+    expect(resolved.baseHashes).toEqual({ pd_1: 'a'.repeat(64) })
+    expect(resolved.snapshot).toMatchObject({
+      operation: 'prompt.suggestion',
+      baseDraftId: 'pd_1',
+      baseContentHash: 'a'.repeat(64)
+    })
+  })
+
+  it('rejects a stale sync row version before creating a run', async () => {
+    await expect(
+      domain().resolveSnapshot('artp_1', {
+        operation: 'prompt.sync',
+        draftId: 'pd_1',
+        expectedDraftRowVersion: 2,
+        source: 'blocks',
+        mode: 'sync',
+        state: base
+      })
+    ).rejects.toBeInstanceOf(AppError)
+  })
+
+  it('rejects a generation snapshot prepared for another project', async () => {
+    const isolated = domain({
+      generations: {
+        prepare: () => {
+          throw new AppError('ART_ACTIVE_VERSION_CHANGED', { expected: null, actual: 'av_other' })
+        }
+      }
+    })
+    await expect(
+      isolated.resolveSnapshot('artp_1', {
+        operation: 'art.generate',
+        input: {
+          promptVersionId: 'pv_1',
+          providerConnectionId: 'conn_1',
+          count: 1,
+          includeBaseArtworkReference: false
+        }
+      })
+    ).rejects.toMatchObject({ code: 'ART_ACTIVE_VERSION_CHANGED' })
+  })
+})

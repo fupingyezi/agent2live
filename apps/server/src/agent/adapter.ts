@@ -30,7 +30,7 @@ import type { AgentDomainRegistration } from '../live2d/agent-domain'
 import { createFileArtifactStore } from './artifacts'
 import { createAgentStore } from './store'
 import { createServerProviderGateway } from './gateway-provider'
-import { promptReverseAgentDefinition } from './definitions/prompt-reverse'
+import { artworkAgentDefinitions } from './definitions/artwork'
 import { sweepInterruptedRuns } from './sweep'
 
 /** 业务结果表需要单列引用产生它的 Provider 调用；读取即消费，避免失败运行长期占位。 */
@@ -139,10 +139,6 @@ export function createAgentRuntime(input: {
   const domains = input.domains ?? []
   const domainByScopeKind = new Map<string, AgentDomainRegistration>()
   for (const domain of domains) {
-    // artProject 的快照与基底由宿主内建行为承担，领域不得以同名 scope 覆盖。
-    if (domain.scopeKind === 'artProject') {
-      throw new Error("agent domain scope kind 'artProject' is reserved for the host")
-    }
     if (domainByScopeKind.has(domain.scopeKind)) {
       throw new Error(`duplicate agent scope kind: ${domain.scopeKind}`)
     }
@@ -151,10 +147,10 @@ export function createAgentRuntime(input: {
   const store = createAgentStore({ db: input.db, clock: input.clock })
   const ownerId = input.ownerId ?? `${process.pid}:${randomUUID()}`
   const artifacts = input.artifacts ?? createFileArtifactStore({ dataDir: input.dataDir, clock: input.clock })
-  const definitions: AgentDefinition[] = [promptReverseAgentDefinition]
-  const definitionKeys = new Set([
-    `${promptReverseAgentDefinition.id}@${promptReverseAgentDefinition.version}`
-  ])
+  const definitions: AgentDefinition[] = [...artworkAgentDefinitions]
+  const definitionKeys = new Set(
+    artworkAgentDefinitions.map((definition) => `${definition.id}@${definition.version}`)
+  )
   for (const domain of domains) {
     for (const definition of domain.definitions) {
       const key = `${definition.id}@${definition.version}`
