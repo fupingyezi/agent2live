@@ -1,6 +1,6 @@
 # agent2live Phase 2–5 Roadmap
 
-> **状态：** 架构路线图（2026-11-28 整理；Phase 2 计划重排中）
+> **状态：** 架构路线图（2026-11-29 整理；Phase 2 M0–M6 详细计划已补齐，待实施）
 > **上游规格：** [`2026-11-06-idea-to-desktop-pet.md`](./2026-11-06-idea-to-desktop-pet.md)（v1.4）、[`2026-11-08-data-model.md`](./2026-11-08-data-model.md)、[`2026-11-08-stage-workflows.md`](./2026-11-08-stage-workflows.md)、[`2026-11-28-agent-harness.md`](./2026-11-28-agent-harness.md)
 > **同级计划：** `2026-11-09-phase0-implementation.md`、`2026-11-12-phase0.5-refactor.md`、`2026-11-09-phase1-implementation.md`
 

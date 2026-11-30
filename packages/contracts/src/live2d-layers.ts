@@ -33,7 +33,9 @@ export const psdImportLayerSchema = z
     top: z.number().int(),
     right: z.number().int(),
     bottom: z.number().int(),
-    previewAssetId: entityIdSchema.optional()
+    previewAssetId: entityIdSchema.optional(),
+    /** 解析时按图层包围盒尺寸落库的原生像素；空图层没有像素资产。 */
+    pixelAssetId: entityIdSchema.optional()
   })
   .strict()
   .refine((layer) => layer.right >= layer.left && layer.bottom >= layer.top, {
@@ -48,7 +50,9 @@ export const psdImportMetadataSchema = z
     schemaVersion: z.literal(PSD_IMPORT_SCHEMA_VERSION),
     originalName: z.string().min(1).max(255),
     layers: z.array(psdImportLayerSchema).min(1).max(PSD_IMPORT_MAX_LAYERS),
-    compositePreviewAssetId: entityIdSchema.optional()
+    compositePreviewAssetId: entityIdSchema.optional(),
+    /** 产出这份元数据的解析器版本；缺省表示初版解析器，重新导入时按新版本重建。 */
+    parserVersion: z.number().int().positive().max(1000).optional()
   })
   .strict()
 
@@ -102,6 +106,11 @@ const layerBboxSchema = z
     message: 'layer bbox must be ordered'
   })
 
+/** 预览资产的坐标空间：layer 表示按图层包围盒尺寸存储，缺省表示整篇文档尺寸。 */
+export const LIVE2D_LAYER_PREVIEW_SPACES = ['document', 'layer'] as const
+
+export type Live2DLayerPreviewSpace = (typeof LIVE2D_LAYER_PREVIEW_SPACES)[number]
+
 /** 单个图层条目来自解析结果；坐标保留 PSD 原点和负偏移，不做画布归一化。 */
 export const live2dLayerDocumentItemSchema = z
   .object({
@@ -152,6 +161,8 @@ export const live2dLayerDocumentStateSchema = z
     width: z.number().int().positive(),
     height: z.number().int().positive(),
     bindingReadyPsdAssetId: layerDocumentIdSchema,
+    /** 旧文档没有该字段：它们的预览资产覆盖整篇文档，不能按图层原点裁切。 */
+    previewSpace: z.enum(LIVE2D_LAYER_PREVIEW_SPACES).optional(),
     items: z.array(live2dLayerDocumentItemSchema).min(1).max(PSD_IMPORT_MAX_LAYERS),
     validation: live2dLayerDocumentValidationSchema
   })

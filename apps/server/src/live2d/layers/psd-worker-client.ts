@@ -6,7 +6,8 @@ import { AppError } from '../../errors'
 import { PSD_LIMITS, type PsdLimits } from './psd-limits'
 import type { ParsedPsd } from './psd-parser'
 
-export const PSD_WORKER_TIMEOUT_MS = 60_000
+/** 解析包含逐层原生像素编码，超时同时覆盖解码与编码，只负责回收卡死的 worker。 */
+export const PSD_WORKER_TIMEOUT_MS = 120_000
 
 export interface PsdWorkerParseRequest {
   type: 'parse'
@@ -59,7 +60,8 @@ const parsedLayerSchema = z
     bounds: boundsSchema,
     hasMask: z.boolean(),
     roleGuesses: z.array(z.string().min(1).max(40)).max(16),
-    preview: previewBytesSchema
+    preview: previewBytesSchema,
+    pixel: previewBytesSchema.nullable()
   })
   .strict()
 
@@ -105,7 +107,11 @@ function normalizeParsedPsd(result: z.infer<typeof parsedPsdSchema>): ParsedPsd 
     layerCount: result.layerCount,
     compositePreview: toBuffer(result.compositePreview),
     metadata: result.metadata,
-    layers: result.layers.map((layer) => ({ ...layer, preview: toBuffer(layer.preview) }))
+    layers: result.layers.map((layer) => ({
+      ...layer,
+      preview: toBuffer(layer.preview),
+      pixel: layer.pixel === null ? null : toBuffer(layer.pixel)
+    }))
   }
 }
 

@@ -591,6 +591,8 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     selectedViewCandidate === null ? null : layerCandidatePreviews(selectedViewCandidate)
   const selectedItems =
     selectedViewCandidate === null ? [] : (candidateLayerState(selectedViewCandidate)?.items ?? [])
+  // 文档自下而上保存，清单与缩略条按画面叠放顺序自上而下展示，与 PSD 工作台保持一致。
+  const displayItems = React.useMemo(() => [...selectedItems].reverse(), [selectedItems])
   const activeEditRun =
     currentRun === null
       ? null
@@ -848,7 +850,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
         inspector={
           <div className={styles.inspector}>
             <LayerInventoryCard
-              items={selectedItems}
+              items={displayItems}
               loading={inventoryLoading}
               failed={inventoryFailed}
               onlyVisible={onlyVisibleLayers}
@@ -1003,7 +1005,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
 
             {activeRunRunning || phase === 'failed' || selectedItems.length > 0 ? (
               <LayerThumbnailStrip
-                items={selectedItems}
+                items={displayItems}
                 loading={inventoryLoading}
                 failed={inventoryFailed}
                 flaggedRoles={stageFacts.issueLayerRoles}

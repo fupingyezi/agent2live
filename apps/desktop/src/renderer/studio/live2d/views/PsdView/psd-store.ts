@@ -133,7 +133,11 @@ function operationKey(operation: LayerOperation): string {
     : `${operation.type}:${operation.layerId}`
 }
 
-/** 同一图层同一属性的连续修改保留最后一个值，一次拖动只留下一个操作。 */
+/**
+ * 同一图层同一属性的连续修改保留最后一个值，一次拖动只留下一个操作。
+ * 重排的 toIndex 指向提交该操作时的图层顺序，只有位于队尾时才能被后续重排替换；
+ * 一旦中间插入其它图层改动，提前折叠会把旧索引套到不同顺序上，必须保留原序列。
+ */
 function withCoalescedOperation(
   pending: readonly LayerOperation[],
   operation: LayerOperation
@@ -141,6 +145,9 @@ function withCoalescedOperation(
   const key = operationKey(operation)
   const index = pending.findIndex((candidate) => operationKey(candidate) === key)
   if (index === -1) return [...pending, operation]
+  if (operation.type === 'reorder_layer' && index !== pending.length - 1) {
+    return [...pending, operation]
+  }
   const next = [...pending]
   next[index] = operation
   return next

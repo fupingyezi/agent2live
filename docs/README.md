@@ -35,19 +35,20 @@
 - [M4：PSD 图层 AI](./superpowers/plans/2026-11-27-phase2-m4-psd-layer-ai.md)
 - [M5：绑定与构建](./superpowers/plans/2026-11-27-phase2-m5-rig-build.md)
 - [M6：集成与门禁](./superpowers/plans/2026-11-27-phase2-m6-integration-gate.md)
+- [Phase 2 Live2D UI 优化](./superpowers/plans/2026-11-29-phase2-live2d-ui-optimization.md)
 
-Agent Harness 的旧简化实施计划已经删除。
-[Agent Harness 设计](./architecture/2026-11-28-agent-harness.md) 已批准，详细实施计划在其他任务中维护。
+Agent Harness 已按 [统一 Agent Harness 设计](./architecture/2026-11-28-agent-harness.md)
+完成核心实现。旧简化实施计划已经删除，Phase 2 M0–M6 已按实际运行时接口重新对齐，计划状态为
+“待实施”而不是“已完成”。
 
 ### 实施顺序
 
-1. 执行已经批准的 [Agent Harness 设计](./architecture/2026-11-28-agent-harness.md) 对应实施计划。
-2. 完成 Harness 基础包、事件、审计、Skill 和沙箱。
-3. 执行 Phase 2 M0：Live2D 项目版本、可编辑文档和构建快照。
-4. 按顺序执行 M1–M6。
+1. 执行 Phase 2 M0：Live2D 项目版本、可编辑文档、构建快照和 Live2D Harness 域注册。
+2. 按顺序执行 M1–M6。
+3. 每完成一个 M 计划执行一次审查；最终以 `phase2:gate` 和 `handoff_ready` 证据结束。
 
-M0 本身不依赖模型调用，但项目选择先把统一 Harness 落地，避免 M1 或现有立绘工作台再次形成
-临时 Provider 调用。
+M0 不依赖模型调用；后续阶段只向同一个 Harness 追加定义、工具、快照解析和 base 校验，禁止
+再建运行循环。
 
 ## 3. 目录职责
 

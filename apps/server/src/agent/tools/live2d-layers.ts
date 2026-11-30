@@ -24,7 +24,8 @@ export const LAYERS_IMPORT_PSD_TOOL_ID = 'layers.import_psd'
 
 export const LAYERS_DECOMPOSE_TOOL_ID = 'layers.decompose'
 
-const IMPORT_TIMEOUT_MS = 120_000
+/** 导入包含逐层原生像素编码，超时留出与本机大 PSD 解析相当的余量。 */
+const IMPORT_TIMEOUT_MS = 180_000
 
 /** 远程分解包含排队与下载，工具超时覆盖提供方总超时并留给本地 PSD 解析一段余量。 */
 const DECOMPOSE_TIMEOUT_MS = 660_000

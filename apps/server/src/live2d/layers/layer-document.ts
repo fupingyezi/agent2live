@@ -21,6 +21,7 @@ export interface LayerCandidatePsdLayer {
   bounds: PsdBounds
   roleGuesses: readonly string[]
   previewAssetId: string
+  pixelAssetId?: string
 }
 
 export interface LayerCandidatePsd {
@@ -56,7 +57,8 @@ function hasPathSeparator(name: string): boolean {
 
 /**
  * 图层文档的 items 统一自下而上：索引 0 是最底层，末尾是最顶层。
- * Photoshop 的 children 是自上而下的面板顺序；See-through 已按自下而上输出，不能再次反转。
+ * PSD 存储与 ag-psd 的 children 都按自下而上排列，See-through 输出同样自下而上，
+ * 因此解析结果原样进入文档，任何再次反转都会把底面与顶面调换。
  * 角色仍按解析顺序的首次猜测分配，重复猜测不会覆盖既有角色，缺失的必需角色转为阻塞项。
  */
 export function createLayerDocumentCandidate(
@@ -66,6 +68,9 @@ export function createLayerDocumentCandidate(
   const blockers: string[] = []
   const warnings: string[] = []
   const duplicateWarned = new Set<Live2DLayerRole>()
+  // 原生像素是解析版本标记：只有新解析链路才同时产出包围盒尺寸的预览；
+  // 旧资产仍按整篇文档尺寸的预览处理，避免按包围盒裁切后错位。
+  const layerSpacePreviews = input.parsedPsd.layers.some((layer) => layer.pixelAssetId !== undefined)
   const items = input.parsedPsd.layers.map((layer) => {
     if (hasPathSeparator(layer.name)) {
       blockers.push(`layer name contains a path separator: ${layer.id}`)
@@ -94,6 +99,7 @@ export function createLayerDocumentCandidate(
       opacity: layer.opacity,
       blendMode: layer.blendMode,
       previewAssetId: layer.previewAssetId,
+      ...(layer.pixelAssetId === undefined ? {} : { pixelAssetId: layer.pixelAssetId }),
       locked: false
     }
   })
@@ -106,7 +112,8 @@ export function createLayerDocumentCandidate(
     width: input.parsedPsd.width,
     height: input.parsedPsd.height,
     bindingReadyPsdAssetId: input.sourceAssetId,
-    items: input.sourceKind === 'see_through' ? items : [...items].reverse(),
+    ...(layerSpacePreviews ? { previewSpace: 'layer' } : {}),
+    items,
     validation: { passed: blockers.length === 0, blockers, warnings }
   }
 }
@@ -135,7 +142,8 @@ export function layerCandidatePsdFromAsset(asset: PsdAssetDto): LayerCandidatePs
           bottom: layer.bottom
         },
         roleGuesses: guessLayerRoles(layer.name),
-        previewAssetId: layer.previewAssetId
+        previewAssetId: layer.previewAssetId,
+        ...(layer.pixelAssetId === undefined ? {} : { pixelAssetId: layer.pixelAssetId })
       }
     })
   }

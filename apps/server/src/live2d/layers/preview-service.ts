@@ -75,9 +75,9 @@ async function opacityAdjusted(bytes: Buffer, opacity: number): Promise<Buffer> 
 }
 
 /**
- * 预览以图层缩略图为底：画布尺寸的图层直接叠加，像素替换资产是包围盒局部图，
- * 按同一缩放贴合到原位置。items 自下而上，合成顺序与画布一致，隐藏与全透明层跳过；
- * 非 normal 混合模式仍按普通 alpha 叠加，预览只表达大致覆盖关系。
+ * 预览以图层素材合成：图层空间（自身像素资产或包围盒尺寸预览）按缩放贴合到原位置，
+ * 只有旧文档的整篇文档尺寸预览才铺满画布。items 自下而上，合成顺序与画布一致，
+ * 隐藏与全透明层跳过；非 normal 混合模式仍按普通 alpha 叠加，预览只表达大致覆盖关系。
  */
 export class LayerPreviewService {
   constructor(private readonly deps: LayerPreviewServiceDeps) {}
@@ -113,9 +113,10 @@ export class LayerPreviewService {
     const layers: CompositeLayer[] = []
     for (const item of state.items) {
       if (!item.visible || item.opacity <= 0) continue
+      const layerSized = item.pixelAssetId !== undefined || state.previewSpace === 'layer'
       const sourceAssetId = item.pixelAssetId ?? item.previewAssetId
       const source = this.deps.assets.openContent(sourceAssetId)
-      if (item.pixelAssetId === undefined) {
+      if (!layerSized) {
         const resized = await sharp(source.bytes)
           .resize(geometry.width, geometry.height, { fit: 'fill' })
           .ensureAlpha()

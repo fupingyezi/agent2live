@@ -339,6 +339,21 @@ describe('candidate previews', () => {
       'ast_layer_mouth'
     ])
     expect(previews?.layers.map((layer) => layer.role)).toEqual(['body', 'face', 'eyes', 'mouth'])
+    expect(previews?.layers.map((layer) => layer.frame)).toEqual(
+      Array.from({ length: 4 }, () => ({ left: 0, top: 0, width: 1, height: 1 }))
+    )
+  })
+
+  it('positions layer-space previews by their bbox', () => {
+    const base = layerState()
+    const items = (base.items as Array<Record<string, unknown>>).map((item) => ({
+      ...item,
+      bbox: [256, 128, 768, 640]
+    }))
+    const previews = layerCandidatePreviews(
+      candidate({ candidateState: { ...base, previewSpace: 'layer', items } })
+    )
+    expect(previews?.layers[0]?.frame).toEqual({ left: 0.25, top: 0.125, width: 0.5, height: 0.5 })
   })
 
   it('omits the composite preview when every candidate asset belongs to a layer', () => {

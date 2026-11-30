@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  applyLayerOperations,
   LAYER_OPERATION_BATCH_LIMIT,
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState,
@@ -179,6 +180,59 @@ describe('psd store commands', () => {
     expect(state.dirty).toBe(true)
     expect(state.pending).toHaveLength(1)
     expect(state.rowVersion).toBe(3)
+  })
+
+  it('keeps reorder operations that follow other layer moves', () => {
+    installCallbacks()
+    hydrate()
+
+    usePsdStore.getState().reorderLayer('body', 3)
+    usePsdStore.getState().reorderLayer('face', 3)
+    usePsdStore.getState().reorderLayer('body', 1)
+
+    const state = usePsdStore.getState()
+    expect(state.pending).toEqual([
+      { type: 'reorder_layer', layerId: 'body', toIndex: 3 },
+      { type: 'reorder_layer', layerId: 'face', toIndex: 3 },
+      { type: 'reorder_layer', layerId: 'body', toIndex: 1 }
+    ])
+    expect(state.draft?.items.map((item) => item.id)).toEqual(['eyes', 'body', 'mouth', 'face'])
+  })
+
+  it('coalesces consecutive reorders of the same layer into the last target', () => {
+    installCallbacks()
+    hydrate()
+
+    usePsdStore.getState().reorderLayer('body', 1)
+    usePsdStore.getState().reorderLayer('body', 2)
+
+    expect(usePsdStore.getState().pending).toEqual([
+      { type: 'reorder_layer', layerId: 'body', toIndex: 2 }
+    ])
+    expect(usePsdStore.getState().draft?.items.map((item) => item.id)).toEqual([
+      'face',
+      'eyes',
+      'body',
+      'mouth'
+    ])
+  })
+
+  it('applies the submitted operations to the committed state into the current draft', () => {
+    installCallbacks()
+    hydrate()
+
+    const commands = usePsdStore.getState()
+    commands.renameLayer('face', 'face-edited')
+    commands.reorderLayer('body', 1)
+    commands.setOpacity('eyes', 0.5)
+    commands.reorderLayer('face', 1)
+    commands.reorderLayer('body', 3)
+    commands.removeLayer('mouth')
+    commands.addLayer(extraLayer(1))
+
+    const state = usePsdStore.getState()
+    const derived = applyLayerOperations(state.committed!, state.pending, { actor: 'user' })
+    expect(derived).toEqual(state.draft)
   })
 
   it('replaces both pixel and preview assets in one operation', () => {

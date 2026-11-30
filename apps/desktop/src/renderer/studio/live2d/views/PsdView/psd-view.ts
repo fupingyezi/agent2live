@@ -45,9 +45,12 @@ export function layerSizeOf(item: Live2DLayerDocumentItem): { width: number; hei
   return { width: item.bbox[2] - item.bbox[0], height: item.bbox[3] - item.bbox[1] }
 }
 
-/** 画布尺寸的缩略图铺满文档，像素替换资产只覆盖图层包围盒。 */
+/**
+ * 图层空间的素材（像素资产、或按包围盒生成的预览）只覆盖图层包围盒；
+ * 旧文档的整篇文档尺寸预览才铺满画布。
+ */
 export function layerDrawOrigin(state: Live2DLayerDocumentState, item: Live2DLayerDocumentItem): LayerOrigin {
-  if (item.pixelAssetId === undefined) {
+  if (item.pixelAssetId === undefined && state.previewSpace !== 'layer') {
     return { left: 0, top: 0, width: state.width, height: state.height }
   }
   return { left: item.bbox[0], top: item.bbox[1], ...layerSizeOf(item) }
@@ -66,8 +69,8 @@ export interface ImageSourceRect {
 }
 
 /**
- * 画布尺寸预览是整篇文档的缩放图，读取魔棒像素时必须把文档坐标的包围盒按预览
- * 实际像素尺寸缩放；像素替换资产本身已经是图层尺寸，直接取整图。
+ * 图层空间的素材本身已经是图层尺寸，读取魔棒像素时直接取整图；只有整篇文档尺寸
+ * 的预览才需要把文档坐标的包围盒按预览实际像素尺寸缩放。
  */
 export function layerImageSourceRect(
   state: Live2DLayerDocumentState,
@@ -75,7 +78,7 @@ export function layerImageSourceRect(
   imageWidth: number,
   imageHeight: number
 ): ImageSourceRect {
-  if (item.pixelAssetId !== undefined) {
+  if (item.pixelAssetId !== undefined || state.previewSpace === 'layer') {
     return { left: 0, top: 0, width: imageWidth, height: imageHeight }
   }
   const scaleX = state.width > 0 ? imageWidth / state.width : 1
@@ -90,6 +93,7 @@ export function layerImageSourceRect(
 
 export interface LayerPaintSurface {
   globalAlpha: number
+  imageSmoothingQuality?: ImageSmoothingQuality
   drawImage(image: CanvasImageSource, left: number, top: number, width: number, height: number): void
 }
 
@@ -102,6 +106,7 @@ export function paintDocumentLayers(
   state: Live2DLayerDocumentState,
   imageOf: (assetId: string) => CanvasImageSource | undefined
 ): void {
+  surface.imageSmoothingQuality = 'high'
   for (const item of state.items) {
     if (!item.visible || item.opacity <= 0) continue
     const image = imageOf(item.pixelAssetId ?? item.previewAssetId)

@@ -113,7 +113,7 @@ export const live2dLayerImportPsdDefinition: AgentDefinition = {
   projection: null,
   limits: {
     maxSteps: 1,
-    maxWallTimeMs: 120_000,
+    maxWallTimeMs: 180_000,
     maxToolCalls: 1
   },
   toolWorkflow: [

@@ -134,12 +134,16 @@ describe('canvas coordinate mapping', () => {
 })
 
 describe('layer origins', () => {
-  it('draws canvas-sized previews at the document origin and pixel assets at their bbox', () => {
+  it('draws document-space previews at the document origin and layer-space assets at their bbox', () => {
     const preview = item('face', [10, 20, 18, 24])
     expect(layerDrawOrigin(state(), preview)).toEqual({ left: 0, top: 0, width: 32, height: 32 })
 
     const pixels = item('face', [10, 20, 18, 24], 'pixels-face')
     expect(layerDrawOrigin(state(), pixels)).toEqual({ left: 10, top: 20, width: 8, height: 4 })
+
+    const layerPreview = item('face', [10, 20, 18, 24])
+    const layerState = { ...state(), previewSpace: 'layer' as const }
+    expect(layerDrawOrigin(layerState, layerPreview)).toEqual({ left: 10, top: 20, width: 8, height: 4 })
   })
 
   it('keeps selection masks in the original layer bbox even for canvas-sized previews', () => {
@@ -227,6 +231,17 @@ describe('layer image source rect', () => {
       top: 0,
       width: 200,
       height: 360
+    })
+  })
+
+  it('uses the whole layer-space preview instead of cropping the document grid', () => {
+    const face = item('face', [80, 60, 280, 420], undefined, 'face')
+    const layerState = { ...state(), width: 320, height: 480, previewSpace: 'layer' as const }
+    expect(layerImageSourceRect(layerState, face, 171, 256)).toEqual({
+      left: 0,
+      top: 0,
+      width: 171,
+      height: 256
     })
   })
 })

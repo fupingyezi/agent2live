@@ -5,7 +5,9 @@ import {
   REQUIRED_LAYER_ROLES,
   live2dLayerDocumentStateSchema,
   type AgentRunStatus,
+  type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState,
+  type Live2DLayerPreviewSpace,
   type Live2DLayerRole,
   type RequiredLive2DLayerRole
 } from '@agent2live/contracts'
@@ -44,6 +46,14 @@ export interface LayerCandidateSummary {
   passed: boolean
 }
 
+/** 预览图在画布中的相对位置（0..1），供叠层合成按百分比定位。 */
+export interface LayerPreviewFrame {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
 export interface LayerCandidatePreviewLayer {
   id: string
   name: string
@@ -51,6 +61,7 @@ export interface LayerCandidatePreviewLayer {
   previewAssetId: string
   visible: boolean
   opacity: number
+  frame: LayerPreviewFrame
 }
 
 export interface LayerCandidatePreviews {
@@ -138,10 +149,29 @@ export function candidateSourceLabel(source: LayerCandidateSource): string {
   return source === 'psd_import' ? 'PSD 导入' : 'See-through 分解'
 }
 
+/**
+ * 图层空间预览只覆盖图层包围盒，叠层预览必须按文档比例把每一层放回原位置；
+ * 旧文档的整篇文档尺寸预览仍铺满画布。
+ */
+export function layerPreviewFrame(
+  state: Live2DLayerDocumentState,
+  item: Live2DLayerDocumentItem,
+  previewSpace: Live2DLayerPreviewSpace
+): LayerPreviewFrame {
+  if (previewSpace !== 'layer') return { left: 0, top: 0, width: 1, height: 1 }
+  return {
+    left: item.bbox[0] / state.width,
+    top: item.bbox[1] / state.height,
+    width: (item.bbox[2] - item.bbox[0]) / state.width,
+    height: (item.bbox[3] - item.bbox[1]) / state.height
+  }
+}
+
 /** 合成预览由候选后置资产中不属于任一层预览的 id 推断，缺省时只展示逐层预览。 */
 export function layerCandidatePreviews(candidate: Live2DEditRunDto): LayerCandidatePreviews | null {
   const state = candidateLayerState(candidate)
   if (state === null) return null
+  const previewSpace = state.previewSpace ?? 'document'
   const layerPreviewIds = new Set(state.items.map((item) => item.previewAssetId))
   return {
     compositeAssetId: candidate.afterAssetIds.find((assetId) => !layerPreviewIds.has(assetId)) ?? null,
@@ -151,7 +181,8 @@ export function layerCandidatePreviews(candidate: Live2DEditRunDto): LayerCandid
       role: item.role,
       previewAssetId: item.previewAssetId,
       visible: item.visible,
-      opacity: item.opacity
+      opacity: item.opacity,
+      frame: layerPreviewFrame(state, item, previewSpace)
     }))
   }
 }

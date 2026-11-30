@@ -46,6 +46,8 @@ export interface ParsedPsdLayer {
   hasMask: boolean
   roleGuesses: string[]
   preview: Buffer
+  /** 按图层包围盒尺寸编码的原生像素；组与无像素的调整层为 null。 */
+  pixel: Buffer | null
 }
 
 export interface ParsedPsd {
@@ -84,7 +86,12 @@ const MIN_PREVIEW_EDGE = 64
 
 const LAYER_PREVIEW_MAX_EDGE = 256
 
+const LAYER_PIXEL_MAX_EDGE = 2048
+
 const COMPOSITE_PREVIEW_MAX_EDGE = 512
+
+/** 图层像素 PNG 是导入耗时热点，降低 deflate 级别换取更短的导入等待，代价是 blob 略大。 */
+const PIXEL_PNG_DEFLATE_LEVEL = 4
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
@@ -130,7 +137,7 @@ function pngChunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([length, typeBytes, data, crc])
 }
 
-function encodePng(width: number, height: number, rgba: Uint8ClampedArray): Buffer {
+function encodePng(width: number, height: number, rgba: Uint8ClampedArray, level = 6): Buffer {
   const header = Buffer.alloc(13)
   header.writeUInt32BE(width, 0)
   header.writeUInt32BE(height, 4)
@@ -146,9 +153,92 @@ function encodePng(width: number, height: number, rgba: Uint8ClampedArray): Buff
   return Buffer.concat([
     PNG_SIGNATURE,
     pngChunk('IHDR', header),
-    pngChunk('IDAT', deflateSync(raw)),
+    pngChunk('IDAT', deflateSync(raw, { level })),
     pngChunk('IEND', Buffer.alloc(0))
   ])
+}
+
+/** 只缩小不放大：最长边超过上限时等比缩到上限，否则保持原像素。 */
+function fitEdge(width: number, height: number, maxEdge: number): { width: number; height: number } {
+  const fit = Math.min(1, maxEdge / Math.max(width, height))
+  return {
+    width: Math.max(1, Math.round(width * fit)),
+    height: Math.max(1, Math.round(height * fit))
+  }
+}
+
+/**
+ * 按目标像素覆盖的源矩形做面积平均；颜色先按 alpha 预乘再平均、最后还原，
+ * 避免透明边缘缩小时出现暗边。
+ */
+function resampleRgba(pixels: PixelData, targetWidth: number, targetHeight: number): Uint8ClampedArray {
+  const source = pixels.data as Uint8ClampedArray
+  const sourceWidth = pixels.width
+  const sourceHeight = pixels.height
+  if (targetWidth === sourceWidth && targetHeight === sourceHeight) return source
+  const target = new Uint8ClampedArray(targetWidth * targetHeight * 4)
+  for (let y = 0; y < targetHeight; y++) {
+    const sourceTop = Math.floor((y * sourceHeight) / targetHeight)
+    const sourceBottom = Math.max(sourceTop + 1, Math.floor(((y + 1) * sourceHeight) / targetHeight))
+    for (let x = 0; x < targetWidth; x++) {
+      const sourceLeft = Math.floor((x * sourceWidth) / targetWidth)
+      const sourceRight = Math.max(sourceLeft + 1, Math.floor(((x + 1) * sourceWidth) / targetWidth))
+      let red = 0
+      let green = 0
+      let blue = 0
+      let alpha = 0
+      let samples = 0
+      for (let sourceY = sourceTop; sourceY < sourceBottom; sourceY++) {
+        for (let sourceX = sourceLeft; sourceX < sourceRight; sourceX++) {
+          const offset = (sourceY * sourceWidth + sourceX) * 4
+          const sampleAlpha = source[offset + 3] ?? 0
+          red += (source[offset] ?? 0) * sampleAlpha
+          green += (source[offset + 1] ?? 0) * sampleAlpha
+          blue += (source[offset + 2] ?? 0) * sampleAlpha
+          alpha += sampleAlpha
+          samples += 1
+        }
+      }
+      if (samples === 0 || alpha === 0) continue
+      const targetOffset = (y * targetWidth + x) * 4
+      target[targetOffset] = Math.round(red / alpha)
+      target[targetOffset + 1] = Math.round(green / alpha)
+      target[targetOffset + 2] = Math.round(blue / alpha)
+      target[targetOffset + 3] = Math.round(alpha / samples)
+    }
+  }
+  return target
+}
+
+/**
+ * 图层预览与像素资产使用同一坐标空间：都只覆盖图层包围盒，整图缩略图里小图层
+ * 只剩几十像素的问题因此消失。素材服务要求预览满足最小边长，细长图层按需放大；
+ * 空图层保留最小尺寸的透明图占位。
+ */
+function renderLayerPreview(pixels: PixelData | undefined): Buffer {
+  if (pixels === undefined || pixels.width <= 0 || pixels.height <= 0) {
+    return encodePng(
+      MIN_PREVIEW_EDGE,
+      MIN_PREVIEW_EDGE,
+      new Uint8ClampedArray(MIN_PREVIEW_EDGE * MIN_PREVIEW_EDGE * 4)
+    )
+  }
+  const size = fitEdge(pixels.width, pixels.height, LAYER_PREVIEW_MAX_EDGE)
+  const width = Math.max(MIN_PREVIEW_EDGE, size.width)
+  const height = Math.max(MIN_PREVIEW_EDGE, size.height)
+  return encodePng(width, height, resampleRgba(pixels, width, height))
+}
+
+/** 像素资产保留图层原生分辨率，仅在超过单层边长上限时等比缩小。 */
+function renderLayerPixels(pixels: PixelData | undefined): Buffer | null {
+  if (pixels === undefined || pixels.width <= 0 || pixels.height <= 0) return null
+  const size = fitEdge(pixels.width, pixels.height, LAYER_PIXEL_MAX_EDGE)
+  return encodePng(
+    size.width,
+    size.height,
+    resampleRgba(pixels, size.width, size.height),
+    PIXEL_PNG_DEFLATE_LEVEL
+  )
 }
 
 function errorMessage(error: unknown): string {
@@ -316,8 +406,6 @@ function applyLayerMask(layer: Layer, pixels: PixelData): void {
 function normalizeLayer(
   entry: RawLayerEntry,
   index: number,
-  documentWidth: number,
-  documentHeight: number,
   limits: PsdLimits,
   budget: DecodeBudget
 ): ParsedPsdLayer {
@@ -346,7 +434,8 @@ function normalizeLayer(
     if (pixels && layer.mask) applyLayerMask(layer, pixels)
   }
   budget.decodedPixels = projected
-  const preview = renderPreview(pixels, bounds, documentWidth, documentHeight, LAYER_PREVIEW_MAX_EDGE)
+  const preview = renderLayerPreview(pixels)
+  const pixel = renderLayerPixels(pixels)
   delete layer.rawData
   delete layer.imageData
   if (layer.mask) delete layer.mask.imageData
@@ -361,7 +450,8 @@ function normalizeLayer(
     bounds,
     hasMask: layer.mask !== undefined,
     roleGuesses: guessLayerRoles(name),
-    preview
+    preview,
+    pixel
   }
 }
 
@@ -425,9 +515,7 @@ export function parsePsdBytes(input: ParsePsdInput): ParsedPsd {
     throw limitExceeded('layers', flattened.length, limits.maxLayers)
   }
   const budget: DecodeBudget = { decodedPixels: 0 }
-  const layers = flattened.map((entry, index) =>
-    normalizeLayer(entry, index, psd.width, psd.height, limits, budget)
-  )
+  const layers = flattened.map((entry, index) => normalizeLayer(entry, index, limits, budget))
   const composite = compositePreview(psd, limits, budget)
   return {
     width: psd.width,

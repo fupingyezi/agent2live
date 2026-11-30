@@ -23,6 +23,9 @@ import styles from '../../../views/PsdView/PsdView.module.scss'
 
 export type SelectionTool = 'wand' | 'lasso' | 'polygon' | 'rect'
 
+/** 离屏合成缓存的像素上限：超过 4096² 时直接逐层绘制，避免同时持有两份大画布。 */
+const COMPOSITE_CACHE_MAX_PIXELS = 16_777_216
+
 export interface PsdCanvasProps {
   state: Live2DLayerDocumentState
   activeLayerId: string | null
@@ -229,6 +232,7 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   onCancel
 }) => {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null)
+  const compositeRef = React.useRef<HTMLCanvasElement | null>(null)
   const lassoRef = React.useRef<MaskPoint[]>([])
   const rectRef = React.useRef<{ start: CanvasPoint; end: CanvasPoint } | null>(null)
   const drawingRef = React.useRef(false)
@@ -434,6 +438,27 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
 
   const overlaySelection = readOnly ? null : (selectionPreview ?? selection)
   const selectionPixels = selectionSummary(overlaySelection).pixels
+  const cacheComposite = state.width * state.height <= COMPOSITE_CACHE_MAX_PIXELS
+
+  // 图层合成只在文档或素材变化时重画；指针拖动只重绘选区叠加，避免逐层放大图。
+  React.useEffect(() => {
+    if (!cacheComposite) {
+      compositeRef.current = null
+      return
+    }
+    let canvas = compositeRef.current
+    if (canvas === null) canvas = document.createElement('canvas')
+    if (canvas.width !== state.width) canvas.width = state.width
+    if (canvas.height !== state.height) canvas.height = state.height
+    const context = canvas.getContext('2d')
+    if (context === null) {
+      compositeRef.current = null
+      return
+    }
+    compositeRef.current = canvas
+    context.clearRect(0, 0, state.width, state.height)
+    paintDocumentLayers(context, state, (assetId) => images.get(assetId))
+  }, [state, images, cacheComposite])
 
   React.useEffect(() => {
     const canvas = canvasRef.current
@@ -441,13 +466,19 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
     const context = canvas.getContext('2d')
     if (context === null) return
     context.clearRect(0, 0, state.width, state.height)
-    paintDocumentLayers(context, state, (assetId) => images.get(assetId))
+    const composite = cacheComposite ? compositeRef.current : null
+    if (composite === null) {
+      paintDocumentLayers(context, state, (assetId) => images.get(assetId))
+    } else {
+      context.imageSmoothingQuality = 'high'
+      context.drawImage(composite, 0, 0)
+    }
     if (overlaySelection !== null) {
       drawSelectionOverlay(context, state, overlaySelection, canvas)
     }
     drawPendingPath(context, tool === 'polygon' ? polygonPoints : lassoPoints, canvas)
     drawPendingRect(context, rectPoints, canvas)
-  }, [state, images, overlaySelection, tool, polygonPoints, lassoPoints, rectPoints])
+  }, [state, images, overlaySelection, tool, polygonPoints, lassoPoints, rectPoints, cacheComposite])
 
   return (
     <div className={styles.canvasStage} data-read-only={readOnly ? 'true' : 'false'}>

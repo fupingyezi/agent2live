@@ -171,7 +171,7 @@ function insertCompletedImportRun(ctx: TestApp, input: InsertRunInput): string {
 }
 
 describe('live2d layer document candidate', () => {
-  it('builds a validated candidate in bottom-to-top order from top-to-bottom PSD children', async () => {
+  it('preserves the bottom-to-top order of PSD layer records', async () => {
     const { ctx } = await fixture()
     try {
       const asset = await ingest(ctx, fixturePsdBytes(), 'character.psd')
@@ -182,9 +182,13 @@ describe('live2d layer document candidate', () => {
       expect(candidate.width).toBe(PSD_FIXTURE_WIDTH)
       expect(candidate.height).toBe(PSD_FIXTURE_HEIGHT)
       expect(candidate.bindingReadyPsdAssetId).toBe(asset.id)
-      expect(candidate.items.map((item) => item.name)).toEqual([...PSD_FIXTURE_LAYER_NAMES].reverse())
+      expect(candidate.items.map((item) => item.name)).toEqual([...PSD_FIXTURE_LAYER_NAMES])
       expect(candidate.items.map((item) => item.previewAssetId)).toEqual(
-        [...asset.metadata.layers].reverse().map((layer) => layer.previewAssetId)
+        asset.metadata.layers.map((layer) => layer.previewAssetId)
+      )
+      expect(candidate.previewSpace).toBe('layer')
+      expect(candidate.items.map((item) => item.pixelAssetId)).toEqual(
+        asset.metadata.layers.map((layer) => layer.pixelAssetId)
       )
 
       const face = candidate.items.find((item) => item.name === 'face')
@@ -243,6 +247,8 @@ describe('live2d layer document candidate', () => {
     )
 
     expect(candidate.items.map((item) => item.name)).toEqual(names)
+    // 没有原生像素的旧候选仍按整篇文档尺寸的预览处理。
+    expect(candidate.previewSpace).toBeUndefined()
   })
 
   it('preserves negative layer origins instead of normalizing them', () => {

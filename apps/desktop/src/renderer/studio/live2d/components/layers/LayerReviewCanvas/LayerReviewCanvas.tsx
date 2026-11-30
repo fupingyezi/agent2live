@@ -106,7 +106,13 @@ const LayerStackImage: React.FC<LayerStackImageProps> = ({ layer }) => {
       src={url}
       alt=""
       aria-hidden="true"
-      style={{ opacity: layer.opacity }}
+      style={{
+        opacity: layer.opacity,
+        left: `${String(layer.frame.left * 100)}%`,
+        top: `${String(layer.frame.top * 100)}%`,
+        width: `${String(layer.frame.width * 100)}%`,
+        height: `${String(layer.frame.height * 100)}%`
+      }}
     />
   )
 }

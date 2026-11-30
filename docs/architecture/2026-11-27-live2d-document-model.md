@@ -82,7 +82,9 @@ Agent 运行循环。
 `kind='layers'`，状态至少包含：
 
 - 当前图层树、layer role、可见性、锁定、顺序、透明度和混合模式。
-- 每层像素或 preview asset 引用、选区 mask、当前合成 PSD。
+- 每层原生像素资产与 preview asset 引用、选区 mask、当前合成 PSD。像素资产按图层包围盒尺寸
+  保存，画布按原生分辨率合成；preview 只承担缩略图职责，其坐标空间由文档级 `previewSpace`
+  标记，旧文档缺省表示预览覆盖整篇文档。
 - 本页验收、缺失层和改动区域。
 - AI 候选及操作历史引用。
 

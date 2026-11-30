@@ -28,6 +28,11 @@ function expectPng(bytes: Buffer | Uint8Array): void {
   expect(Buffer.from(bytes).subarray(0, 8)).toEqual(PNG_SIGNATURE)
 }
 
+function pngSize(bytes: Buffer | Uint8Array): { width: number; height: number } {
+  const view = Buffer.from(bytes).subarray(0, 24)
+  return { width: view.readUInt32BE(16), height: view.readUInt32BE(20) }
+}
+
 function readParseError(run: () => unknown): PsdParseError {
   try {
     run()
@@ -100,6 +105,26 @@ describe('PSD parser', () => {
     for (const layer of parsed.layers) expectPng(layer.preview)
   })
 
+  it('keeps native layer pixels and bbox-sized previews', () => {
+    const byName = new Map(parsed.layers.map((layer) => [layer.name, layer]))
+    const face = byName.get('face')!
+    expect(face.pixel).not.toBeNull()
+    expect(pngSize(face.pixel!)).toEqual({ width: 520, height: 560 })
+    expect(pngSize(face.preview)).toEqual({ width: 238, height: 256 })
+
+    // 细长图层：像素资产保持原生尺寸，预览为满足素材服务最小边长而放大到 64。
+    const eyebrows = byName.get('eyebrows')!
+    expect(pngSize(eyebrows.pixel!)).toEqual({ width: 320, height: 36 })
+    expect(pngSize(eyebrows.preview)).toEqual({ width: 256, height: 64 })
+
+    // 组与无像素的调整层只保留透明预览占位。
+    for (const name of ['extras', 'adjust']) {
+      const layer = byName.get(name)!
+      expect(layer.pixel).toBeNull()
+      expect(pngSize(layer.preview)).toEqual({ width: 64, height: 64 })
+    }
+  })
+
   it('is deterministic for identical bytes', () => {
     const bytes = tinyPsdBytes()
     const first = parsePsdBytes({ bytes })
@@ -110,6 +135,7 @@ describe('PSD parser', () => {
       for (const layer of result.layers) {
         hash.update(layer.name)
         hash.update(layer.preview)
+        if (layer.pixel !== null) hash.update(layer.pixel)
       }
       return hash.digest('hex')
     }
@@ -230,6 +256,7 @@ describe('PSD worker client', () => {
     expect(result.layers.map((layer) => layer.name)).toEqual(['body', 'face'])
     expect(Buffer.isBuffer(result.compositePreview)).toBe(true)
     expect(Buffer.isBuffer(result.layers[0]!.preview)).toBe(true)
+    expect(Buffer.isBuffer(result.layers[0]!.pixel)).toBe(true)
   })
 
   it('terminates a worker that exceeds the timeout', async () => {
@@ -370,9 +397,21 @@ describe('PsdAssetService', () => {
       layer.previewAssetId ? [layer.previewAssetId] : []
     )
     expect(previewIds).toHaveLength(PSD_FIXTURE_LAYER_NAMES.length)
+    const pixelIds = first.metadata.layers.flatMap((layer) =>
+      layer.pixelAssetId ? [layer.pixelAssetId] : []
+    )
+    expect(pixelIds).toHaveLength(PSD_FIXTURE_LAYER_NAMES.length - 2)
     const compositeId = first.metadata.compositePreviewAssetId
     expect(compositeId).toBeDefined()
-    expect(ctx.services.assets.listByIds([...previewIds, compositeId!])).toHaveLength(previewIds.length + 1)
+    const referenced = [...new Set([...previewIds, ...pixelIds, compositeId!])]
+    expect(ctx.services.assets.listByIds(referenced)).toHaveLength(referenced.length)
+    const bodyPixelId = first.metadata.layers.find((layer) => layer.name === 'body')?.pixelAssetId
+    expect(bodyPixelId).toBeDefined()
+    const bodyPixel = ctx.services.assets.getAsset(bodyPixelId!)
+    expect({ width: bodyPixel.width, height: bodyPixel.height }).toEqual({
+      width: PSD_FIXTURE_WIDTH,
+      height: PSD_FIXTURE_HEIGHT
+    })
     expect(first.sha256).toMatch(/^[0-9a-f]{64}$/)
     expect(ctx.services.blobs.listHashes()).toContain(first.sha256)
     const row = ctx.db
@@ -382,6 +421,33 @@ describe('PsdAssetService', () => {
     expect(row.storage_key).toContain(first.sha256)
     expect(row.metadata_json.length).toBeLessThan(65_536)
     expect(row.metadata_json).not.toContain('8BPS')
+  })
+
+  it('reparses assets whose stored metadata predates the current parser version', async () => {
+    const ctx = app!
+    let parses = 0
+    const psd = service(ctx, async (input) => {
+      parses += 1
+      return parsePsdBytes(input)
+    })
+    const bytes = buildPsdWithLayerNames(['body', 'face', 'eyes', 'mouth'])
+    const first = await psd.ingest({ bytes, originalName: 'legacy.psd' })
+    const legacy: Record<string, unknown> = { ...first.metadata }
+    delete legacy.parserVersion
+    legacy.layers = first.metadata.layers.map((layer) => {
+      const copy: Record<string, unknown> = { ...layer }
+      delete copy.pixelAssetId
+      return copy
+    })
+    ctx.db
+      .prepare('update live2d_psd_assets set metadata_json = ? where id = ?')
+      .run(JSON.stringify(legacy), first.id)
+
+    const reparsed = await psd.ingest({ bytes, originalName: 'legacy.psd' })
+    expect(reparsed.id).toBe(first.id)
+    expect(reparsed.metadata.parserVersion).toBe(2)
+    expect(reparsed.metadata.layers.some((layer) => layer.pixelAssetId !== undefined)).toBe(true)
+    expect(parses).toBe(2)
   })
 
   it('rejects extension mismatches and bad magic before parsing', async () => {

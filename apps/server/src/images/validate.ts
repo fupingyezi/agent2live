@@ -19,7 +19,16 @@ export class ImageValidationError extends Error {
   }
 }
 
-export async function inspectImage(bytes: Buffer, declaredMime?: string): Promise<ImageInspection> {
+/** 最小边长默认用于上传守卫；内部按图层包围盒生成的像素可能窄于 64，由调用方显式放宽。 */
+export interface InspectImageOptions {
+  minimumDimension?: number
+}
+
+export async function inspectImage(
+  bytes: Buffer,
+  declaredMime?: string,
+  options: InspectImageOptions = {}
+): Promise<ImageInspection> {
   if (bytes.length === 0) throw new ImageValidationError(['empty file'])
   if (bytes.length > MAX_IMAGE_BYTES) throw new ImageValidationError(['file exceeds 20 MiB'])
   let metadata: Metadata
@@ -39,8 +48,11 @@ export async function inspectImage(bytes: Buffer, declaredMime?: string): Promis
   }
   const width = metadata.width ?? 0
   const height = metadata.height ?? 0
-  if (width < MIN_IMAGE_DIMENSION || height < MIN_IMAGE_DIMENSION) {
-    throw new ImageValidationError(['image is smaller than 64x64'])
+  const minimumDimension = options.minimumDimension ?? MIN_IMAGE_DIMENSION
+  if (width < minimumDimension || height < minimumDimension) {
+    throw new ImageValidationError([
+      `image is smaller than ${String(minimumDimension)}x${String(minimumDimension)}`
+    ])
   }
   if (width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION) {
     throw new ImageValidationError(['image exceeds 8192 pixels'])

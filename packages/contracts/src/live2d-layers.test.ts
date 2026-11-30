@@ -45,11 +45,12 @@ describe('live2d PSD asset ids', () => {
 })
 
 describe('psdImportMetadataSchema', () => {
-  it('accepts parsed layer facts with optional preview references', () => {
+  it('accepts parsed layer facts with optional preview and pixel references', () => {
+    const pixelAssetId = newId('asset')
     const parsed = psdImportMetadataSchema.parse(
       metadata({
         layers: [
-          { ...layer, previewAssetId: newId('asset') },
+          { ...layer, previewAssetId: newId('asset'), pixelAssetId },
           { ...layer, id: 'l2', kind: 'group', right: 0, bottom: 0 },
           { ...layer, id: 'l3', kind: 'text', left: -20, top: -10, right: 300, bottom: 80 }
         ],
@@ -58,6 +59,7 @@ describe('psdImportMetadataSchema', () => {
     )
     expect(parsed.schemaVersion).toBe('live2d-psd-import/1')
     expect(parsed.layers).toHaveLength(3)
+    expect(parsed.layers[0]?.pixelAssetId).toBe(pixelAssetId)
     expect(parsed.layers[2]).toMatchObject({ left: -20, top: -10, right: 300, bottom: 80 })
   })
 
@@ -139,9 +141,16 @@ describe('live2dLayerDocumentStateSchema', () => {
     const parsed = live2dLayerDocumentStateSchema.parse(layerDocument())
     expect(parsed.schema).toBe('live2d-layer-document/1')
     expect(parsed.items[0]?.bbox).toEqual([0, 0, 1024, 1024])
+    expect(parsed.previewSpace).toBeUndefined()
     expect([...REQUIRED_LAYER_ROLES]).toEqual(['body', 'face', 'eyes', 'mouth'])
     expect(LAYER_ROLES).toContain('other')
     expect(LAYER_ROLES).toContain('hair_front')
+  })
+
+  it('records the preview coordinate space and rejects unknown spaces', () => {
+    const parsed = live2dLayerDocumentStateSchema.parse(layerDocument({ previewSpace: 'layer' }))
+    expect(parsed.previewSpace).toBe('layer')
+    expect(() => live2dLayerDocumentStateSchema.parse(layerDocument({ previewSpace: 'tile' }))).toThrow()
   })
 
   it('rejects unknown fields, duplicate ids and invalid layer facts', () => {

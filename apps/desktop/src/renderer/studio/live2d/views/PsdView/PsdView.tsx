@@ -474,7 +474,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     if (state === null) return
     setActiveLayerId((current) => {
       if (current !== null && state.items.some((item) => item.id === current)) return current
-      return state.items[0]?.id ?? null
+      return state.items[state.items.length - 1]?.id ?? null
     })
   }, [state])
 

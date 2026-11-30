@@ -63,6 +63,8 @@ export class AssetService {
     mimeType: string
     sourceRef: string
     modelRef: string
+    /** 内部生成物可能窄于上传守卫的 64px；默认仍按上传标准校验。 */
+    minimumDimension?: number
     requestId?: string
     traceId?: string
   }): Promise<AssetIngestResult> {
@@ -75,6 +77,7 @@ export class AssetService {
       modelRef: input.modelRef,
       license: null,
       consent: null,
+      ...(input.minimumDimension === undefined ? {} : { minimumDimension: input.minimumDimension }),
       requestId: input.requestId ?? 'system',
       traceId: input.traceId ?? 'system'
     })
@@ -89,6 +92,7 @@ export class AssetService {
     modelRef: string | null
     license: string | null
     consent: string | null
+    minimumDimension?: number
     requestId: string
     traceId: string
   }): Promise<AssetIngestResult> {
@@ -99,7 +103,9 @@ export class AssetService {
     }
     let inspection: ImageInspection
     try {
-      inspection = await inspectImage(input.bytes, input.declaredMime)
+      inspection = await inspectImage(input.bytes, input.declaredMime, {
+        ...(input.minimumDimension === undefined ? {} : { minimumDimension: input.minimumDimension })
+      })
     } catch (error) {
       if (error instanceof ImageValidationError) {
         if (input.bytes.length > MAX_IMAGE_BYTES) {

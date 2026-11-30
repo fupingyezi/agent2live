@@ -43,7 +43,12 @@ interface PsdAssetRow {
 
 const MAX_ORIGINAL_NAME_LENGTH = 255
 
-const PREVIEW_MODEL_REF = 'psd-parser@1'
+const PREVIEW_MODEL_REF = 'psd-parser@2'
+
+const PIXEL_MODEL_REF = 'psd-parser-pixels@1'
+
+/** 解析结果的结构版本：旧版本元数据在下次导入时重建预览与像素资产。 */
+const PARSED_METADATA_VERSION = 2
 
 function invalidPsd(reason: string): AppError {
   return new AppError('LIVE2D_PSD_INVALID', { reasons: [reason.slice(0, 120)] })
@@ -82,7 +87,8 @@ function toPsdAssetDto(row: PsdAssetRow): PsdAssetDto {
 
 /**
  * PSD 资产以 sha256 去重：原始字节只进内容寻址存储，SQLite 保存解析后的图层描述。
- * 预览资产通过既有素材服务落库，并带上回到 PSD 资产的 sourceRef 作为来源证据。
+ * 每层预览与原生像素资产都通过既有素材服务落库，并带上回到 PSD 资产的 sourceRef
+ * 作为来源证据；像素资产让画布按原生分辨率合成，预览只承担缩略图职责。
  */
 export class PsdAssetService {
   private readonly parse: PsdParse
@@ -106,12 +112,13 @@ export class PsdAssetService {
       throw invalidPsd('missing 8BPS signature')
     }
     // 先按内容 hash 去重再解析：解析失败不会留下只有字节没有元数据的孤儿 blob。
+    // 只有解析版本一致才算命中；旧版本元数据保留 id，但重建预览与像素资产。
     const sha256 = sha256Hex(bytes)
     const existing = this.findBySha256(sha256)
-    if (existing) return existing
+    if (existing !== null && existing.metadata.parserVersion === PARSED_METADATA_VERSION) return existing
     const parsed = await this.parse({ bytes, limits: PSD_LIMITS })
     const blob = this.deps.blobs.put(bytes)
-    const id = newId('live2dPsdAsset')
+    const id = existing?.id ?? newId('live2dPsdAsset')
     const sourceRef = `live2d-psd:${id}`
     const layers: PsdImportLayer[] = []
     for (const layer of parsed.layers) {
@@ -121,6 +128,17 @@ export class PsdAssetService {
         sourceRef,
         modelRef: PREVIEW_MODEL_REF
       })
+      let pixelAssetId: string | undefined
+      if (layer.pixel !== null) {
+        const pixel = await this.deps.assets.ingestGenerated({
+          bytes: layer.pixel,
+          mimeType: 'image/png',
+          sourceRef,
+          modelRef: PIXEL_MODEL_REF,
+          minimumDimension: 1
+        })
+        pixelAssetId = pixel.asset.id
+      }
       layers.push({
         id: layer.id,
         name: layer.name,
@@ -132,7 +150,8 @@ export class PsdAssetService {
         top: layer.bounds.top,
         right: layer.bounds.right,
         bottom: layer.bounds.bottom,
-        previewAssetId: preview.asset.id
+        previewAssetId: preview.asset.id,
+        ...(pixelAssetId === undefined ? {} : { pixelAssetId })
       })
     }
     const composite = await this.deps.assets.ingestGenerated({
@@ -145,9 +164,23 @@ export class PsdAssetService {
       schemaVersion: parsed.metadata.schemaVersion,
       originalName,
       layers,
-      compositePreviewAssetId: composite.asset.id
+      compositePreviewAssetId: composite.asset.id,
+      parserVersion: PARSED_METADATA_VERSION
     })
     const now = this.deps.clock.now()
+    if (existing !== null) {
+      // 字节没有变化，只刷新解析事实；旧预览资产仍留在内容寻址存储里供历史候选引用。
+      this.deps.db
+        .prepare('update live2d_psd_assets set metadata_json = ? where id = ?')
+        .run(JSON.stringify(metadata), existing.id)
+      return {
+        ...existing,
+        width: parsed.width,
+        height: parsed.height,
+        layerCount: parsed.layerCount,
+        metadata
+      }
+    }
     try {
       this.deps.db
         .prepare(
