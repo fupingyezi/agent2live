@@ -23,6 +23,9 @@ export { FullPromptDialog } from './FullPromptDialog'
 
 /** 角色板对比对话框：并排查看当前与候选角色板。 */
 export { BoardCompareDialog } from './BoardCompareDialog'
+
+/** 角色板生图对话框：选择图像供应商、模型与尺寸后启动生成。 */
+export { BoardGenerationDialog } from './BoardGenerationDialog'
 export type {
   SourceSwitchCreatePayload,
   SourceSwitchDecision,
@@ -36,3 +39,4 @@ export type { VisionConsentDialogProps, VisionConsentInput, VisionModelOption } 
 export type { ProposalDialogProps } from './ProposalDialog'
 export type { FullPromptDialogProps } from './FullPromptDialog'
 export type { BoardCompareDialogProps } from './BoardCompareDialog'
+export type { BoardGenerationDialogProps } from './BoardGenerationDialog'

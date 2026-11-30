@@ -1,6 +1,7 @@
 import { targetRequirementsSchema, type TargetRequirements } from '@agent2live/contracts'
 import type { GenerateCallback, ReadyArtGenerationResult } from '../../agent/tools/live2d-preparation'
 import { AppError } from '../../errors'
+import { requireImageSelection, portraitImageSize } from '../image-selection'
 import type { AssetService } from '../../services/assets'
 import type { ProviderConnectionService } from '../../services/provider-connections'
 import type { ProviderRegistry } from '../../services/provider-registry'
@@ -22,10 +23,6 @@ export interface ReadyArtGenerateCallbackDeps {
   sourceArtworkAssetId(projectVersionId: string): string
 }
 
-const FULL_BODY_SIZE = '1024x1792'
-
-const COMPACT_SIZE = '512x896'
-
 function planPrompt(plan: PreparationSpec, target: TargetRequirements): string {
   const blocks = plan.promptBlocks.map((block) => `${block.category}: ${block.text}`)
   const lines = [
@@ -40,23 +37,6 @@ function planPrompt(plan: PreparationSpec, target: TargetRequirements): string {
 
 function planNegativePrompt(plan: PreparationSpec): string {
   return plan.negativeRules.join('; ')
-}
-
-function imageSizeFor(target: TargetRequirements): string {
-  return target.bodyRange === 'full_body' ? FULL_BODY_SIZE : COMPACT_SIZE
-}
-
-/** 图像 Provider 选择与聊天 Provider 解耦：没有图能力的启用连接被跳过。 */
-function requireImageSelection(connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>) {
-  for (const connection of connections.list()) {
-    if (!connection.enabled) continue
-    try {
-      return connections.resolveModel(connection.id, 'image')
-    } catch {
-      // 没有图像模型的连接不参与选择；继续尝试下一个启用连接。
-    }
-  }
-  throw new AppError('LIVE2D_AUDIT_PROVIDER_UNAVAILABLE', { reason: 'NO_IMAGE_PROVIDER' })
 }
 
 /**
@@ -101,7 +81,7 @@ export function createReadyArtGenerateCallback(input: ReadyArtGenerateCallbackDe
           }
         ],
         count: 1,
-        size: imageSizeFor(target.data)
+        size: portraitImageSize(selection, target.data.bodyRange === 'full_body' ? 'full_body' : 'other')
       },
       { requestId: context.runId, signal: context.signal }
     )

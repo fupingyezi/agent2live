@@ -50,6 +50,20 @@ describe('Live2D character board preparation routes', () => {
     expect(response.json()).toEqual({ agentRunId: expect.any(String) })
   })
 
+  it('starts a prompt proposal without feedback', async () => {
+    const { ctx, seed } = await fixture()
+    visionConnection(ctx)
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/live2d-documents/${seed.documentIds.preparation}/preparation/prompt-proposals`,
+      headers: { ...ctx.auth, 'idempotency-key': 'prompt-route-empty' },
+      payload: { feedback: '' }
+    })
+
+    expect(response.statusCode).toBe(202)
+    expect(response.json()).toEqual({ agentRunId: expect.any(String) })
+  })
+
   it('replaces the full board prompt with If-Match', async () => {
     const { ctx, seed } = await fixture()
     const document = ctx.services.live2dDocuments.get(seed.documentIds.preparation)

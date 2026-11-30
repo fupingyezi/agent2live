@@ -41,6 +41,10 @@ interface Live2DDocumentSnapshot {
   feedback: string | null
   boardPromptHash: string | null
   generationSeq: number | null
+  /** 角色板生图选定的供应商模型与尺寸；由宿主写入，工具不得自行漂移。 */
+  imageProviderConnectionId: string | null
+  imageModelId: string | null
+  imageSize: string | null
   /** 本次运行冻结的 PSD 资产；只有图层导入运行携带。 */
   psdAssetId: string | null
   /** 分解运行冻结的准备文档、已接受立绘与提供方选择；其余运行为 null。 */
@@ -208,6 +212,9 @@ export function createLive2DHostDomain(input: {
       const feedback = nullableContextString(context, 'feedback')
       const boardPromptHash = nullableContextString(context, 'boardPromptHash')
       const generationSeq = optionalPositiveInteger(context, 'generationSeq')
+      const imageProviderConnectionId = nullableContextString(context, 'imageProviderConnectionId')
+      const imageModelId = nullableContextString(context, 'imageModelId')
+      const imageSize = nullableContextString(context, 'imageSize')
       const psdAssetId = optionalContextString(context, 'psdAssetId')
       const preparationDocumentId = nullableContextString(context, 'preparationDocumentId')
       const layerReadyArtAssetId = nullableContextString(context, 'layerReadyArtAssetId')
@@ -284,6 +291,9 @@ export function createLive2DHostDomain(input: {
         feedback,
         boardPromptHash,
         generationSeq,
+        imageProviderConnectionId,
+        imageModelId,
+        imageSize,
         psdAssetId,
         preparationDocumentId,
         layerReadyArtAssetId,

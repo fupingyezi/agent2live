@@ -138,6 +138,31 @@ function chatConnection(ctx: TestApp): { connectionId: string; modelId: string }
   return { connectionId: connection.id, modelId: 'mock-vision' }
 }
 
+function imageConnection(ctx: TestApp): { connectionId: string; modelId: string } {
+  const connection = ctx.services.providerConnections.create(
+    {
+      label: 'Mock image',
+      kind: 'image',
+      adapter: 'mock',
+      enabled: true,
+      capabilities: {
+        schemaVersion: 'provider-capabilities/1',
+        image: {
+          maxReferenceImages: 4,
+          maxPromptChars: 20_000,
+          supportsNegativePrompt: false,
+          supportsWeightSyntax: false,
+          supportsSeed: true,
+          maxCount: 4,
+          sizes: ['1584x2816', '1024x1792']
+        }
+      }
+    },
+    IDS
+  )
+  return { connectionId: connection.id, modelId: 'mock-image' }
+}
+
 async function waitForEditRun(
   ctx: TestApp,
   documentId: string,
@@ -182,7 +207,7 @@ describe('Live2D board prompt service', () => {
     expect(started.agentRunId).not.toHaveLength(0)
     expect(agent.calls[0]?.context).toMatchObject({
       subjectAssetId: seed.primaryArtworkAssetId,
-      feedback: ''
+      feedback: null
     })
 
     const proposal = await waitForEditRun(ctx, seed.documentIds.preparation, LIVE2D_BOARD_PROMPT_SCHEMA)
@@ -310,6 +335,79 @@ describe('Live2D board generation service', () => {
       ready: true
     })
     expect(accepted.state.boardArtAssetId).toEqual(expect.any(String))
+  })
+
+  it('carries the selected image model and size into the board run context', async () => {
+    const { ctx, seed } = await fixture()
+    const model = imageConnection(ctx)
+    const prompt = '单角色正面全身主视图。'
+    const promptHash = live2dBoardPromptHash(prompt)
+    const document = ctx.services.live2dDocuments.patch(
+      seed.documentIds.preparation,
+      {
+        state: {
+          ...ctx.services.live2dDocuments.get(seed.documentIds.preparation).state,
+          boardPrompt: prompt,
+          boardPromptHash: promptHash
+        }
+      },
+      1,
+      IDS
+    )
+    const agent = fakeAgent(ctx, () => ({ kind: 'message', text: 'ok' }))
+    const service = generationService(ctx, agent)
+
+    await service.generate(
+      document.id,
+      { boardPromptHash: promptHash, model, size: '1584x2816' },
+      'board-generation-selection',
+      IDS
+    )
+    expect(agent.calls[0]?.context).toMatchObject({
+      boardPromptHash: promptHash,
+      imageProviderConnectionId: model.connectionId,
+      imageModelId: model.modelId,
+      imageSize: '1584x2816'
+    })
+  })
+
+  it('rejects a size the selected image model does not advertise', async () => {
+    const { ctx, seed } = await fixture()
+    const model = imageConnection(ctx)
+    const prompt = '单角色正面全身主视图。'
+    const promptHash = live2dBoardPromptHash(prompt)
+    const document = ctx.services.live2dDocuments.patch(
+      seed.documentIds.preparation,
+      {
+        state: {
+          ...ctx.services.live2dDocuments.get(seed.documentIds.preparation).state,
+          boardPrompt: prompt,
+          boardPromptHash: promptHash
+        }
+      },
+      1,
+      IDS
+    )
+    const service = generationService(ctx, {
+      async createRun() {
+        throw new Error('unexpected run')
+      },
+      async getRun() {
+        return null
+      }
+    })
+
+    await expect(
+      service.generate(
+        document.id,
+        { boardPromptHash: promptHash, model, size: '512x896' },
+        'board-generation-size',
+        IDS
+      )
+    ).rejects.toMatchObject({
+      code: 'REQUEST_INVALID',
+      details: { reason: expect.stringContaining('image size') }
+    })
   })
 
   it('rejects a generation request after the prompt hash changes', async () => {

@@ -94,7 +94,10 @@ export const live2dBoardGenerateInputSchema = z
   .object({
     projectVersionId: entityIdSchema,
     boardPromptHash: hashSchema,
-    generationSeq: z.number().int().positive()
+    generationSeq: z.number().int().positive(),
+    providerConnectionId: entityIdSchema.optional(),
+    modelId: z.string().min(1).max(128).optional(),
+    imageSize: z.string().min(1).max(32).optional()
   })
   .strict()
 
@@ -430,12 +433,15 @@ export function createLive2DBoardToolHandles(input: {
         {
           projectVersionId: { type: 'string' },
           boardPromptHash: { type: 'string' },
-          generationSeq: { type: 'integer', minimum: 1 }
+          generationSeq: { type: 'integer', minimum: 1 },
+          providerConnectionId: { type: 'string' },
+          modelId: { type: 'string' },
+          imageSize: { type: 'string' }
         },
         ['projectVersionId', 'boardPromptHash', 'generationSeq']
       ),
       sideEffect: 'external',
-      approval: 'always',
+      approval: 'never',
       scope,
       timeoutMs: 900_000,
       maxOutputBytes: GENERATE_MAX_OUTPUT_BYTES,

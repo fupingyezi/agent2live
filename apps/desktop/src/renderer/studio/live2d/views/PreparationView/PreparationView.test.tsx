@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { LIVE2D_BOARD_GENERATION_SCHEMA, LIVE2D_BOARD_PROMPT_SCHEMA } from '@agent2live/contracts'
 import { NotificationProvider } from '@agent2live/design-system'
-import type { ArtVersionDto, PromptVersionDto } from '@studio/api'
+import type { ArtVersionDto, PromptVersionDto, ProviderConnectionDto } from '@studio/api'
 
 const queryApi = vi.hoisted(() => ({
   getLive2DVersion: vi.fn(),
@@ -104,6 +104,44 @@ const artVersion: ArtVersionDto = {
   createdAt: '2026-11-30T01:00:00.000Z'
 }
 
+const imageCapabilities = {
+  schemaVersion: 'provider-capabilities/1' as const,
+  image: {
+    maxReferenceImages: 4,
+    maxPromptChars: 20_000,
+    supportsNegativePrompt: false,
+    supportsWeightSyntax: false,
+    supportsSeed: true,
+    maxCount: 4,
+    sizes: ['1024x1792']
+  }
+}
+
+const imageProvider: ProviderConnectionDto = {
+  id: 'conn_image',
+  label: 'Mock 生图',
+  kind: 'image',
+  adapter: 'mock',
+  baseUrl: null,
+  model: 'mock-image',
+  enabled: true,
+  capabilities: imageCapabilities,
+  models: [
+    {
+      id: 'mock-image',
+      name: null,
+      kind: 'image',
+      adapter: 'mock',
+      capabilities: imageCapabilities
+    }
+  ],
+  modelsRefreshedAt: null,
+  hasSecret: false,
+  createdAt: '2026-11-30T01:00:00.000Z',
+  updatedAt: '2026-11-30T01:00:00.000Z',
+  rowVersion: 1
+}
+
 const promptVersion = {
   id: 'prompt_v1',
   versionNumber: 5,
@@ -188,7 +226,7 @@ beforeEach(() => {
   queryApi.getLive2DDocument.mockImplementation(async () => document())
   queryApi.listLive2DOperations.mockResolvedValue([])
   queryApi.listLive2DEditRuns.mockImplementation(async () => editRuns)
-  studioApi.listProviders.mockResolvedValue([])
+  studioApi.listProviders.mockResolvedValue([imageProvider])
   studioApi.listArtVersions.mockResolvedValue([artVersion])
   studioApi.getPromptVersion.mockResolvedValue(promptVersion)
   mutationApi.startLive2DBoardPrompt.mockResolvedValue({ agentRunId: 'run_prompt' })
@@ -327,7 +365,7 @@ describe('Live2D preparation page', () => {
     expect(screen.getByTestId('preparation-page').querySelector('[role="alert"]')).toBeNull()
   })
 
-  it('renders the frozen generation state while the board is being created', async () => {
+  it('starts board generation from the configured generation dialog', async () => {
     state = {
       boardPrompt: '完整角色板提示词',
       boardPromptHash: 'a'.repeat(64)
@@ -339,9 +377,20 @@ describe('Live2D preparation page', () => {
     await waitFor(() => expect(generate).toBeEnabled())
     await user.click(generate)
 
+    const submit = await screen.findByRole('button', { name: '开始生成' })
+    await waitFor(() => expect(submit).toBeEnabled())
+    await user.click(submit)
+
+    await waitFor(() => {
+      expect(mutationApi.startLive2DBoardGeneration).toHaveBeenCalledWith('doc_prep', {
+        boardPromptHash: 'a'.repeat(64),
+        model: { connectionId: 'conn_image', modelId: 'mock-image' },
+        size: '1024x1792'
+      })
+    })
     expect(await screen.findByText('暂时不能输入')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '取消生成' })).toBeInTheDocument()
-    expect(screen.getAllByText(/已冻结/).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/已冻结/)).not.toBeInTheDocument()
   })
 
   it('allows an old-prompt board to enter layering', async () => {

@@ -8,8 +8,8 @@ import {
   type Live2DBoardGeneration,
   type Live2DDocumentDto
 } from '@agent2live/contracts'
-import type { AgentHarness, AgentRunRecord } from '@agent2live/agent-runtime'
-import type { ImageProvider, ImageRequest } from '@agent2live/providers'
+import { AgentRuntimeError, type AgentHarness, type AgentRunRecord } from '@agent2live/agent-runtime'
+import { ProviderError, type ImageProvider } from '@agent2live/providers'
 import {
   LIVE2D_BOARD_GENERATE_AGENT_ID,
   LIVE2D_PREPARATION_DEFINITION_VERSION
@@ -23,6 +23,7 @@ import type { RequestIds } from '../../services/request-ids'
 import type { Live2DDocumentService } from '../documents'
 import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
+import { requireImageSelection, portraitImageSize } from '../image-selection'
 import { live2dBoardPromptHash } from './board-prompt'
 
 const FINALIZE_POLL_INTERVAL_MS = 100
@@ -58,6 +59,13 @@ function delay(ms: number): Promise<void> {
 
 export interface BoardGenerationInput {
   boardPromptHash: string
+  model?:
+    | {
+        connectionId: string
+        modelId: string
+      }
+    | undefined
+  size?: string | undefined
 }
 
 export interface BoardGenerationServiceDeps {
@@ -90,6 +98,25 @@ export class BoardGenerationService {
       throw new AppError('REQUEST_INVALID', { reason: 'stored boardPromptHash is inconsistent' })
     }
     const generationSeq = this.nextGenerationSeq(document)
+    const target = targetRequirementsSchema.safeParse(document.state.target)
+    const bodyRange = target.success && target.data.bodyRange === 'full_body' ? 'full_body' : 'other'
+    const selection =
+      input.model === undefined
+        ? null
+        : this.deps.connections.resolveModel(input.model.connectionId, 'image', input.model.modelId)
+    let imageSize: string | null = null
+    if (selection !== null) {
+      const image = selection.capabilities.image
+      if (!image) throw new AppError('PROVIDER_CAPABILITY_UNSUPPORTED', { capability: 'image' })
+      imageSize = input.size ?? portraitImageSize(selection, bodyRange)
+      if (!image.sizes.includes(imageSize)) {
+        throw new AppError('REQUEST_INVALID', {
+          reason: `image size ${imageSize} is not supported by the selected model`
+        })
+      }
+    } else if (input.size !== undefined) {
+      throw new AppError('REQUEST_INVALID', { reason: 'image size requires an explicit image model' })
+    }
     let run: AgentRunRecord
     try {
       run = await this.deps.agent.createRun({
@@ -101,13 +128,23 @@ export class BoardGenerationService {
           documentId: document.id,
           documentKind: 'preparation',
           boardPromptHash: input.boardPromptHash,
-          generationSeq
+          generationSeq,
+          ...(selection === null
+            ? {}
+            : {
+                imageProviderConnectionId: selection.providerConnectionId,
+                imageModelId: selection.modelId,
+                imageSize
+              })
         },
         provider: null,
         idempotencyKey: `live2d.boardGenerate:${hashCanonical({
           documentId: document.id,
           boardPromptHash: input.boardPromptHash,
           generationSeq,
+          imageProviderConnectionId: selection?.providerConnectionId ?? null,
+          imageModelId: selection?.modelId ?? null,
+          imageSize,
           idempotencyKey
         }).slice(0, 64)}`
       })
@@ -226,21 +263,17 @@ export interface BoardGenerateCallbackDeps {
   sourceArtworkAssetId(projectVersionId: string): string
 }
 
-function requireImageSelection(connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>) {
-  for (const connection of connections.list()) {
-    if (!connection.enabled) continue
-    try {
-      return connections.resolveModel(connection.id, 'image')
-    } catch {
-      // 没有图片能力的连接继续尝试下一个启用连接。
-    }
+/** 工具层只暴露稳定错误码，Provider 的 HTTP 状态和上游 code 随诊断信息保留。 */
+function boardToolError(error: unknown): unknown {
+  if (error instanceof AgentRuntimeError) return error
+  if (error instanceof ProviderError) {
+    return new AgentRuntimeError(error.code, {
+      providerStatus: error.providerStatus,
+      providerCode: error.providerCode
+    })
   }
-  throw new AppError('LIVE2D_AUDIT_PROVIDER_UNAVAILABLE', { reason: 'NO_IMAGE_PROVIDER' })
-}
-
-function imageSizeOf(state: Record<string, unknown>): ImageRequest['size'] {
-  const target = targetRequirementsSchema.safeParse(state.target)
-  return target.success && target.data.bodyRange !== 'full_body' ? '512x896' : '1024x1792'
+  if (error instanceof AppError) return new AgentRuntimeError(error.code, error.details)
+  return error
 }
 
 /** 生图回调是唯一接触图片 Provider 的位置，正文只从当前准备文档读取。 */
@@ -250,67 +283,89 @@ export function createBoardGenerateCallback(input: BoardGenerateCallbackDeps) {
       projectVersionId: string
       boardPromptHash: string
       generationSeq: number
+      providerConnectionId?: string | undefined
+      modelId?: string | undefined
+      imageSize?: string | undefined
     },
     context: { runId: string; signal: AbortSignal }
   ): Promise<Live2DBoardGeneration> => {
-    if (context.signal.aborted) throw new Error('aborted')
-    const document = input.documents
-      .listVersionDocuments(value.projectVersionId)
-      .find((candidate) => candidate.kind === 'preparation')
-    if (document === undefined) {
-      throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dPreparationDocument' })
-    }
-    const prompt = stringOf(document.state.boardPrompt)
-    const promptHash = stringOf(document.state.boardPromptHash)
-    if (
-      prompt === null ||
-      promptHash !== value.boardPromptHash ||
-      live2dBoardPromptHash(prompt) !== promptHash
-    ) {
-      throw new AppError('REQUEST_INVALID', { reason: 'boardPromptHash is stale' })
-    }
-    const selection = requireImageSelection(input.connections)
-    const provider: ImageProvider = await input.registry.image(selection.providerConnectionId, selection)
-    const source = input.assets.openContent(
-      boardSourceAssetId(document.state, input.sourceArtworkAssetId(value.projectVersionId))
-    )
-    const result = await provider.generate(
-      {
-        prompt: [
-          prompt,
-          '输出一张单角色、正面中性站姿、完整主视图。',
-          '不要多角色、多视图、拼版、文字、水印、复杂背景或裁切肢体。'
-        ].join('\n'),
-        referenceImages: [
-          {
-            mimeType: source.asset.mediaType,
-            data: source.bytes,
-            role: 'identity_reference'
-          }
-        ],
-        count: 1,
-        size: imageSizeOf(document.state)
-      },
-      { requestId: context.runId, signal: context.signal }
-    )
-    const image = result.images[0]
-    if (image === undefined) {
-      throw new AppError('LIVE2D_AUDIT_INVALID_OUTPUT', { reason: 'image provider returned no image' })
-    }
-    const ingested = await input.assets.ingestGenerated({
-      bytes: image.data,
-      mimeType: image.mimeType,
-      sourceRef: boardGenerationSourceRef(context.runId),
-      modelRef: result.model
-    })
-    return {
-      schemaVersion: LIVE2D_BOARD_GENERATION_SCHEMA,
-      assetId: ingested.asset.id,
-      width: ingested.asset.width ?? image.width,
-      height: ingested.asset.height ?? image.height,
-      promptHash,
-      generationSeq: value.generationSeq,
-      providerVersion: result.model
+    try {
+      if (context.signal.aborted) throw new Error('aborted')
+      const document = input.documents
+        .listVersionDocuments(value.projectVersionId)
+        .find((candidate) => candidate.kind === 'preparation')
+      if (document === undefined) {
+        throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dPreparationDocument' })
+      }
+      const prompt = stringOf(document.state.boardPrompt)
+      const promptHash = stringOf(document.state.boardPromptHash)
+      if (
+        prompt === null ||
+        promptHash !== value.boardPromptHash ||
+        live2dBoardPromptHash(prompt) !== promptHash
+      ) {
+        throw new AppError('REQUEST_INVALID', { reason: 'boardPromptHash is stale' })
+      }
+      const selection =
+        value.providerConnectionId !== undefined && value.modelId !== undefined
+          ? input.connections.resolveModel(value.providerConnectionId, 'image', value.modelId)
+          : requireImageSelection(input.connections)
+      const image = selection.capabilities.image
+      if (!image) throw new AppError('PROVIDER_CAPABILITY_UNSUPPORTED', { capability: 'image' })
+      const target = targetRequirementsSchema.safeParse(document.state.target)
+      const bodyRange = target.success && target.data.bodyRange === 'full_body' ? 'full_body' : 'other'
+      const size = value.imageSize ?? portraitImageSize(selection, bodyRange)
+      if (!image.sizes.includes(size)) {
+        throw new AppError('REQUEST_INVALID', {
+          reason: `image size ${size} is not supported by the selected model`
+        })
+      }
+      const provider: ImageProvider = await input.registry.image(selection.providerConnectionId, selection)
+      const source = input.assets.openContent(
+        boardSourceAssetId(document.state, input.sourceArtworkAssetId(value.projectVersionId))
+      )
+      const result = await provider.generate(
+        {
+          prompt: [
+            prompt,
+            '输出一张单角色、正面中性站姿、完整主视图。',
+            '不要多角色、多视图、拼版、文字、水印、复杂背景或裁切肢体。'
+          ].join('\n'),
+          referenceImages: [
+            {
+              mimeType: source.asset.mediaType,
+              data: source.bytes,
+              role: 'identity_reference'
+            }
+          ],
+          count: 1,
+          size
+        },
+        { requestId: context.runId, signal: context.signal }
+      )
+      const generated = result.images[0]
+      if (generated === undefined) {
+        throw new AppError('LIVE2D_AUDIT_INVALID_OUTPUT', {
+          reason: 'image provider returned no image'
+        })
+      }
+      const ingested = await input.assets.ingestGenerated({
+        bytes: generated.data,
+        mimeType: generated.mimeType,
+        sourceRef: boardGenerationSourceRef(context.runId),
+        modelRef: result.model
+      })
+      return {
+        schemaVersion: LIVE2D_BOARD_GENERATION_SCHEMA,
+        assetId: ingested.asset.id,
+        width: ingested.asset.width ?? generated.width,
+        height: ingested.asset.height ?? generated.height,
+        promptHash,
+        generationSeq: value.generationSeq,
+        providerVersion: result.model
+      }
+    } catch (error) {
+      throw boardToolError(error)
     }
   }
 }

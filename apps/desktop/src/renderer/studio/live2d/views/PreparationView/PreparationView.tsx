@@ -18,7 +18,7 @@ import {
   isTerminalRunStatus,
   type AgentRunStatus
 } from '@agent2live/contracts'
-import { listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
+import { listArtVersions, listProviders, queryKeys, type ArtVersionDto } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
 import { live2dKeys } from '../../api/keys'
@@ -28,7 +28,6 @@ import {
   interruptAgentRun,
   rejectEditRun,
   replaceLive2DBoardPrompt,
-  startLive2DBoardGeneration,
   startLive2DBoardPrompt,
   uploadLive2DPreparationSource
 } from '../../api/mutations'
@@ -40,7 +39,12 @@ import {
   listLive2DEditRuns
 } from '../../api/queries'
 import { AgentRunPanel } from '../../components/assistant'
-import { BoardCompareDialog, FullPromptDialog, ProposalDialog } from '../../components/dialogs'
+import {
+  BoardCompareDialog,
+  BoardGenerationDialog,
+  FullPromptDialog,
+  ProposalDialog
+} from '../../components/dialogs'
 import { AssetCanvas } from '../../components/preparation'
 import { live2dHref } from '../../view-state'
 import {
@@ -102,7 +106,6 @@ interface TypingMessageProps {
 
 interface GeneratingCardProps {
   progress: number | null
-  promptHash: string
 }
 
 interface ViewTabsProps {
@@ -168,10 +171,6 @@ function formatArtworkTime(value: string): string {
   return `${date.getMonth() + 1}月${date.getDate()}日 ${time}`
 }
 
-function promptHashLabel(value: string | null): string {
-  return value === null ? '未生成' : value.slice(0, 6)
-}
-
 function proposalPrompt(run: Live2DEditRunDto | null): string | null {
   const value = run?.candidateState?.boardPrompt
   return typeof value === 'string' && value.length > 0 ? value : null
@@ -226,13 +225,11 @@ const TypingMessage: React.FC<TypingMessageProps> = ({ label }) => (
   </div>
 )
 
-const GeneratingCard: React.FC<GeneratingCardProps> = ({ progress, promptHash }) => (
+const GeneratingCard: React.FC<GeneratingCardProps> = ({ progress }) => (
   <div className={styles.generatingCard} aria-label="正在生成角色板">
     <div className={styles.generatingSkeleton} />
     <strong>正在生成角色板</strong>
-    <span>
-      {progress === null ? '' : `${progress}%　`}提示词 {promptHash} 已冻结
-    </span>
+    {progress === null ? null : <span>{progress}%</span>}
   </div>
 )
 
@@ -291,6 +288,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   const [promptEditing, setPromptEditing] = React.useState(false)
   const [promptDraft, setPromptDraft] = React.useState('')
   const [compareOpen, setCompareOpen] = React.useState(false)
+  const [boardDialogOpen, setBoardDialogOpen] = React.useState(false)
   const uploadRef = React.useRef<HTMLInputElement>(null)
   const composerRef = React.useRef<HTMLTextAreaElement>(null)
   const editorRef = React.useRef<HTMLTextAreaElement>(null)
@@ -328,6 +326,10 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     queryFn: ({ signal }) => listLive2DEditRuns(documentId, signal),
     enabled: documentId.length > 0
   })
+  const providersQuery = useQuery({
+    queryKey: queryKeys.providers,
+    queryFn: ({ signal }) => listProviders(signal)
+  })
 
   const preparationDocument = documentQuery.data
   const view = readLive2DPreparationV2(preparationDocument?.state ?? {})
@@ -357,8 +359,6 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   const promptSections = boardPromptSections(view.boardPrompt)
   const promptStats = boardPromptStats(view.boardPrompt)
   const previewSections = promptSections.slice(0, 2)
-  const promptHashShort = promptHashLabel(view.boardPromptHash)
-  const generationHashShort = promptHashLabel(view.boardPromptHashAtGeneration)
   const promptProposalId = promptProposal?.id ?? null
   const activeProposal =
     editRunsQuery.data?.find(
@@ -475,15 +475,9 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     })
   }
 
-  const generateBoard = (): void => {
-    if (preparationDocument === undefined || view.boardPromptHash === null) return
-    void runAction('board', async () => {
-      setBoardProgress(null)
-      const started = await startLive2DBoardGeneration(preparationDocument.id, {
-        boardPromptHash: view.boardPromptHash!
-      })
-      setActiveRuns((current) => [...current, { id: started.agentRunId, label: '角色板生成' }])
-    })
+  const openBoardGeneration = (): void => {
+    if (view.boardPromptHash === null) return
+    setBoardDialogOpen(true)
   }
 
   const accept = (run: Live2DEditRunDto): void => {
@@ -722,7 +716,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   } else if (boardGenerating) {
     bar = {
       status: boardProgress === null ? '正在生成角色板' : `正在生成角色板 ${String(boardProgress)}%`,
-      meta: `提示词 ${promptHashShort} 已冻结`,
+      meta: null,
       actions: [{ label: '取消生成', variant: 'secondary', disabled: busyNow, onClick: cancelGeneration }]
     }
   } else if (promptFailed) {
@@ -742,7 +736,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   } else if (boardCandidate !== null) {
     bar = {
       status: '角色板候选待接受',
-      meta: `提示词 ${promptHashShort}`,
+      meta: '接受后替换当前角色板',
       actions: [
         {
           label: '放弃候选',
@@ -780,10 +774,10 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   } else if (promptStale) {
     bar = {
       status: '角色板对应的提示词已过期',
-      meta: `提示词 ${promptHashShort}`,
+      meta: '当前角色板仍可进入分层',
       actions: [
         { label: '进入分层', variant: 'secondary', disabled: busyNow, onClick: enterLayers },
-        { label: '重新生成角色板', variant: 'primary', disabled: busyNow, onClick: generateBoard }
+        { label: '重新生成角色板', variant: 'primary', disabled: busyNow, onClick: openBoardGeneration }
       ]
     }
   } else if (view.boardPrompt === null) {
@@ -802,23 +796,23 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   } else if (view.boardArtAssetId === null) {
     bar = {
       status: '提示词已应用　角色板未生成',
-      meta: `提示词 ${promptHashShort}`,
+      meta: '生成角色板后可进入分层',
       actions: [
         { label: '查看提示词', variant: 'secondary', disabled: busyNow, onClick: openPromptDialog },
         {
           label: '生成角色板',
           variant: 'primary',
           disabled: busyNow || view.boardPromptHash === null,
-          onClick: generateBoard
+          onClick: openBoardGeneration
         }
       ]
     }
   } else {
     bar = {
       status: '当前角色板',
-      meta: `提示词 ${promptHashShort}`,
+      meta: null,
       actions: [
-        { label: '生成角色板', variant: 'secondary', disabled: busyNow, onClick: generateBoard },
+        { label: '生成角色板', variant: 'secondary', disabled: busyNow, onClick: openBoardGeneration },
         { label: '进入分层', variant: 'primary', disabled: busyNow, onClick: enterLayers }
       ]
     }
@@ -839,16 +833,16 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   let footer: FooterModel
   if (assetMode === 'board') {
     if (boardGenerating) {
-      footer = { text: `正在生成　提示词 ${promptHashShort}`, link: null }
+      footer = { text: '正在生成', link: null }
     } else if (boardCandidate !== null && boardAssetId !== null) {
       footer = {
-        text: `候选角色板　提示词 ${promptHashShort}`,
+        text: '候选角色板',
         link:
           view.boardArtAssetId === null ? null : { label: '对比当前', onClick: () => setCompareOpen(true) }
       }
     } else if (view.boardArtAssetId !== null) {
       footer = {
-        text: `当前角色板　提示词 ${promptStale ? generationHashShort : promptHashShort}`,
+        text: '当前角色板',
         link: { label: '下载', onClick: downloadShown, disabled: shownAssetUrl.url === null }
       }
     } else if (view.boardPrompt !== null) {
@@ -875,12 +869,8 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   let promptMeta: string
   if (view.boardPrompt === null) {
     promptMeta = promptRunning ? '正在写' : promptFailed ? '生成失败' : '未设定'
-  } else if (promptStale) {
-    promptMeta = `当前 ${promptHashShort}　生成用 ${generationHashShort}`
   } else {
-    promptMeta = `${String(promptStats.chars)} 字　${String(promptStats.sections)} 段　${promptHashShort}${
-      boardGenerating ? '　已冻结' : ''
-    }`
+    promptMeta = `${String(promptStats.chars)} 字　${String(promptStats.sections)} 段`
   }
 
   const showFeedbackBubble =
@@ -1128,7 +1118,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
               aria-label={assetMode === 'board' ? '角色板' : '来源立绘'}
             >
               {boardGenerating ? (
-                <GeneratingCard progress={boardProgress} promptHash={promptHashShort} />
+                <GeneratingCard progress={boardProgress} />
               ) : assetMode === 'board' && boardAssetId === null ? (
                 <div className={styles.emptyCard}>
                   <span className={styles.emptyIcon} aria-hidden="true" />
@@ -1230,6 +1220,19 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
         currentAssetId={view.boardArtAssetId}
         candidateAssetId={boardCandidate?.afterAssetIds[0] ?? null}
         onClose={() => setCompareOpen(false)}
+      />
+      <BoardGenerationDialog
+        open={boardDialogOpen}
+        documentId={documentId}
+        boardPromptHash={view.boardPromptHash}
+        providers={providersQuery.data ?? []}
+        providersLoading={providersQuery.isPending}
+        providersError={providersQuery.isError ? failureText(providersQuery.error) : null}
+        onClose={() => setBoardDialogOpen(false)}
+        onStarted={(agentRunId) => {
+          setBoardProgress(null)
+          setActiveRuns((current) => [...current, { id: agentRunId, label: '角色板生成' }])
+        }}
       />
     </>
   )

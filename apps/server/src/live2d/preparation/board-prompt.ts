@@ -110,7 +110,7 @@ export class BoardPromptService {
           documentKind: 'preparation',
           subjectAssetId: source.artwork_asset_id,
           sourcePromptText: fullPromptOf(source.content_json),
-          feedback
+          feedback: feedback.length > 0 ? feedback : null
         },
         provider: {
           connectionId: providerConnectionId,
@@ -265,7 +265,7 @@ export class BoardPromptService {
         (candidate) => candidate.kind === 'chat' && candidate.capabilities.chat?.supportsVision === true
       )
       if (model === undefined) continue
-      return this.deps.connections.resolveModel(connection.id, 'chat')
+      return this.deps.connections.resolveModel(connection.id, 'chat', model.id)
     }
     throw new AppError('LIVE2D_AUDIT_PROVIDER_UNAVAILABLE', { reason: 'NO_VISION_CHAT_PROVIDER' })
   }

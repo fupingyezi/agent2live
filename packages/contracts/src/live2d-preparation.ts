@@ -320,7 +320,9 @@ export type Live2DBoardPromptReplaceInput = z.infer<typeof live2dBoardPromptRepl
 
 export const live2dBoardGenerateInputSchema = z
   .object({
-    boardPromptHash: hashSchema
+    boardPromptHash: hashSchema,
+    model: boardModelSelectionSchema.optional(),
+    size: z.string().min(1).max(32).optional()
   })
   .strict()
 

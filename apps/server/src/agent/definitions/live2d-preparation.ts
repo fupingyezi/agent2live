@@ -345,6 +345,8 @@ const READY_ART_SYSTEM_POLICY = [
 const BOARD_PROMPT_SYSTEM_POLICY = [
   'You write one complete production prompt for a single-character Live2D reference artwork.',
   'Return ONLY JSON: {"schemaVersion":"live2d-board-prompt/1","prompt":"..."}.',
+  'The JSON prompt value must be written entirely in Simplified Chinese (zh-CN).',
+  'The JSON prompt value must be written entirely in Simplified Chinese (zh-CN). Preserve an original-language proper noun only when the source artwork or source prompt explicitly establishes it.',
   'Use the supplied source artwork and source prompt as the identity authority. Do not invent character biography or world settings.',
   'The prompt must describe one neutral front-facing character, transparent or separable background, clear limb separation, and all requested expression and mouth semantics as text only.',
   'Do not create or describe a multi-panel sheet. The generated image must remain one layer-ready main view.',
@@ -496,6 +498,9 @@ export const live2dBoardGenerateDefinition: AgentDefinition = {
         const projectVersionId = stringOf(view?.projectVersionId)
         const boardPromptHash = stringOf(view?.boardPromptHash)
         const generationSeq = view?.generationSeq
+        const providerConnectionId = stringOf(view?.imageProviderConnectionId)
+        const modelId = stringOf(view?.imageModelId)
+        const imageSize = stringOf(view?.imageSize)
         if (
           projectVersionId === null ||
           boardPromptHash === null ||
@@ -508,7 +513,10 @@ export const live2dBoardGenerateDefinition: AgentDefinition = {
         return {
           projectVersionId,
           boardPromptHash,
-          generationSeq
+          generationSeq,
+          ...(providerConnectionId === null ? {} : { providerConnectionId }),
+          ...(modelId === null ? {} : { modelId }),
+          ...(imageSize === null ? {} : { imageSize })
         }
       }
     }
