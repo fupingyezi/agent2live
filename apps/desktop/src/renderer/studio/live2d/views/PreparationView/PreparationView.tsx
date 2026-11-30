@@ -5,7 +5,6 @@ import { ChevronRight, Ellipsis, Plus, Send } from 'lucide-react'
 import {
   ActionBar,
   Button,
-  Dialog,
   IconButton,
   InlineNotice,
   Popover,
@@ -41,16 +40,15 @@ import {
   listLive2DEditRuns
 } from '../../api/queries'
 import { AgentRunPanel } from '../../components/assistant'
+import { BoardCompareDialog, FullPromptDialog, ProposalDialog } from '../../components/dialogs'
+import { AssetCanvas } from '../../components/preparation'
 import { live2dHref } from '../../view-state'
 import {
   boardPromptDiff,
   boardPromptSections,
   boardPromptStats,
   live2dPreparationPromptIsStale,
-  readLive2DPreparationV2,
-  type BoardPromptDiff,
-  type BoardPromptSection,
-  type BoardPromptStats
+  readLive2DPreparationV2
 } from './preparation-view'
 import styles from './PreparationView.module.scss'
 
@@ -89,12 +87,6 @@ interface FooterModel {
   link: FooterLink | null
 }
 
-interface AssetCanvasProps {
-  assetId: string | null
-  label: string
-  empty: string
-}
-
 interface AgentMessageProps {
   text: string
   tone?: 'normal' | 'error'
@@ -121,45 +113,6 @@ interface ViewTabsProps {
 interface BadgeProps {
   tone: BadgeTone
   children: React.ReactNode
-}
-
-interface ProposalDialogProps {
-  open: boolean
-  prompt: string | null
-  feedback: string
-  refinement: boolean
-  diff: BoardPromptDiff
-  promptNumber: number
-  expired: boolean
-  busy: boolean
-  onClose(): void
-  onApply(): void
-  onReject(): void
-  onRetry(): void
-}
-
-interface FullPromptDialogProps {
-  open: boolean
-  sections: BoardPromptSection[]
-  stats: BoardPromptStats
-  editing: boolean
-  draft: string
-  proposalNumber: number | null
-  sourceVersionNumber: number
-  busy: boolean
-  editorRef: React.RefObject<HTMLTextAreaElement>
-  onClose(): void
-  onBeginEdit(): void
-  onCancelEdit(): void
-  onDraftChange(value: string): void
-  onConfirm(): void
-}
-
-interface BoardCompareDialogProps {
-  open: boolean
-  currentAssetId: string | null
-  candidateAssetId: string | null
-  onClose(): void
 }
 
 const PROMPT_PROPOSAL_SCHEMAS = [LIVE2D_BOARD_PROMPT_SCHEMA]
@@ -239,29 +192,13 @@ function proposalOrdinal(runs: readonly Live2DEditRunDto[], id: string | null): 
   return index >= 0 ? index + 1 : Math.max(1, proposals.length)
 }
 
-function diffStatsText(diff: BoardPromptDiff): string {
-  if (diff.addedCount === 0 && diff.removedCount === 0) return '无改动'
-  if (diff.removedCount === 0 && diff.unchangedCount === 0) return `整段 +${diff.addedCount} 段`
-  const parts: string[] = []
-  if (diff.addedCount > 0) parts.push(`+${diff.addedCount} 段`)
-  if (diff.removedCount > 0) parts.push(`−${diff.removedCount} 段`)
-  return parts.join('　')
-}
-
-const AssetCanvas: React.FC<AssetCanvasProps> = ({ assetId, label, empty }) => {
-  const { url, isLoading } = useAssetUrl(assetId)
-  if (isLoading) return <p className={styles.muted}>加载中…</p>
-  if (url === null) return <p className={styles.muted}>{empty}</p>
-  return <img className={styles.canvasImage} src={url} alt={label} />
-}
-
 const AgentMessage: React.FC<AgentMessageProps> = ({ text, tone = 'normal' }) => (
   <div className={styles.messageRow}>
     <span className={styles.agentAvatar} aria-hidden="true">
       A
     </span>
     <div className={styles.agentColumn}>
-      <span className={styles.agentName}>Agent</span>
+      <span className={styles.agentName}>助手</span>
       <p className={tone === 'error' ? styles.errorBubble : styles.agentBubble}>{text}</p>
     </div>
   </div>
@@ -279,7 +216,7 @@ const TypingMessage: React.FC<TypingMessageProps> = ({ label }) => (
       A
     </span>
     <div className={styles.agentColumn}>
-      <span className={styles.agentName}>Agent　正在写</span>
+      <span className={styles.agentName}>正在写</span>
       <div className={styles.typingBubble} aria-label={label}>
         <span />
         <span />
@@ -328,243 +265,6 @@ const Badge: React.FC<BadgeProps> = ({ tone, children }) => (
   <span className={styles.badge} data-tone={tone}>
     {children}
   </span>
-)
-
-const ProposalDialog: React.FC<ProposalDialogProps> = ({
-  open,
-  prompt,
-  feedback,
-  refinement,
-  diff,
-  promptNumber,
-  expired,
-  busy,
-  onClose,
-  onApply,
-  onReject,
-  onRetry
-}) => (
-  <Dialog
-    open={open}
-    onOpenChange={(next) => {
-      if (!next && !busy) onClose()
-    }}
-    title="提示词提案"
-    description={
-      <>
-        <span>{`第 ${promptNumber} 次　${refinement ? '按你的反馈改' : '按来源立绘来写'}`}</span>
-        <span className={styles.dialogStat}>{diffStatsText(diff)}</span>
-      </>
-    }
-    busy={busy}
-    className={styles.proposalDialog ?? ''}
-    footer={
-      <div className={styles.dialogFooterRow}>
-        <p className={styles.dialogNote}>应用只更新这份提示词，不会开始生图</p>
-        <Button variant="quiet" className={styles.dialogSecondary ?? ''} disabled={busy} onClick={onReject}>
-          放弃
-        </Button>
-        <Button
-          variant="primary"
-          className={styles.dialogPrimary ?? ''}
-          disabled={busy || expired || prompt === null}
-          onClick={onApply}
-        >
-          应用全部
-        </Button>
-      </div>
-    }
-  >
-    <div className={styles.proposalBody}>
-      {refinement && feedback.length > 0 ? (
-        <div className={styles.quoteRow}>
-          <span className={styles.quoteKey}>你的反馈</span>
-          <span className={styles.quoteValue}>{feedback}</span>
-        </div>
-      ) : null}
-      {expired ? (
-        <div className={styles.expiredBar}>
-          <span className={styles.expiredText}>提示词已经被别的操作改过，这份提案不能应用。</span>
-          <button type="button" className={styles.expiredAction} onClick={onRetry}>
-            重新让 AI 改一次
-          </button>
-        </div>
-      ) : null}
-      <div className={styles.diffScroll}>
-        {diff.blocks.length === 0 ? (
-          <InlineNotice tone="info">这段提示词没有改动。</InlineNotice>
-        ) : (
-          diff.blocks.map((block, index) => (
-            <section
-              key={`${block.kind}-${String(index)}`}
-              className={styles.diffBlock}
-              data-kind={block.kind}
-            >
-              <div className={styles.diffHead}>
-                <span className={styles.diffSymbol}>{block.kind === 'added' ? '+' : '−'}</span>
-                <span className={styles.diffTitle}>{block.title ?? `第 ${String(index + 1)} 段`}</span>
-                <span className={styles.diffBadge}>{block.kind === 'added' ? '新增' : '删除'}</span>
-              </div>
-              <p className={styles.diffText}>{block.text}</p>
-            </section>
-          ))
-        )}
-        {diff.unchangedCount > 0 ? (
-          <p className={styles.foldedNote}>另外 {diff.unchangedCount} 段保持原样，已折叠</p>
-        ) : null}
-      </div>
-    </div>
-  </Dialog>
-)
-
-const FullPromptDialog: React.FC<FullPromptDialogProps> = ({
-  open,
-  sections,
-  stats,
-  editing,
-  draft,
-  proposalNumber,
-  sourceVersionNumber,
-  busy,
-  editorRef,
-  onClose,
-  onBeginEdit,
-  onCancelEdit,
-  onDraftChange,
-  onConfirm
-}) => (
-  <Dialog
-    open={open}
-    onOpenChange={(next) => {
-      if (!next && !busy) onClose()
-    }}
-    title="角色板提示词"
-    description={
-      <>
-        <span>
-          {stats.chars} 字　{stats.sections} 段
-        </span>
-        <span className={styles.dialogBadge} data-tone={editing ? 'warning' : 'accent'}>
-          {editing ? '编辑中' : '当前'}
-        </span>
-      </>
-    }
-    busy={busy}
-    className={styles.promptDialog ?? ''}
-    footer={
-      editing ? (
-        <div className={styles.dialogFooterRow}>
-          <p className={styles.dialogNote}>确认后直接替换当前提示词，不产生版本</p>
-          <Button
-            variant="quiet"
-            className={styles.dialogSecondary ?? ''}
-            disabled={busy}
-            onClick={onCancelEdit}
-          >
-            取消
-          </Button>
-          <Button
-            variant="primary"
-            className={styles.dialogPrimary ?? ''}
-            disabled={busy}
-            onClick={onConfirm}
-          >
-            确认替换
-          </Button>
-        </div>
-      ) : (
-        <div className={styles.dialogFooterRow}>
-          <p className={styles.dialogNote}>
-            {proposalNumber === null
-              ? `来源立绘 第 ${sourceVersionNumber} 版`
-              : `第 ${proposalNumber} 次提案　来源立绘 第 ${sourceVersionNumber} 版`}
-          </p>
-          <Button variant="quiet" className={styles.dialogSecondary ?? ''} disabled={busy} onClick={onClose}>
-            关闭
-          </Button>
-          <Button
-            variant="primary"
-            className={styles.dialogPrimary ?? ''}
-            disabled={busy}
-            onClick={onBeginEdit}
-          >
-            编辑提示词
-          </Button>
-        </div>
-      )
-    }
-  >
-    <div className={styles.promptBody}>
-      {editing ? (
-        <div className={styles.editorShell}>
-          <Textarea
-            ref={editorRef}
-            aria-label="角色板提示词"
-            className={styles.promptEditor ?? ''}
-            rows={18}
-            maxLength={30_000}
-            value={draft}
-            onValueChange={onDraftChange}
-          />
-        </div>
-      ) : sections.length === 0 ? (
-        <p className={styles.muted}>还没有角色板提示词。</p>
-      ) : (
-        <div className={styles.fullPromptBlocks}>
-          {sections.map((section, index) => (
-            <section
-              key={`${section.title ?? 'paragraph'}-${String(index)}`}
-              className={styles.promptSection}
-            >
-              {section.title !== null ? (
-                <h3 className={styles.promptSectionTitle}>【{section.title}】</h3>
-              ) : null}
-              <p className={section.title !== null ? styles.promptSectionText : styles.promptParagraph}>
-                {section.text}
-              </p>
-            </section>
-          ))}
-        </div>
-      )}
-    </div>
-  </Dialog>
-)
-
-const BoardCompareDialog: React.FC<BoardCompareDialogProps> = ({
-  open,
-  currentAssetId,
-  candidateAssetId,
-  onClose
-}) => (
-  <Dialog
-    open={open}
-    onOpenChange={(next) => {
-      if (!next) onClose()
-    }}
-    title="对比角色板"
-    description="候选接受后才会替换当前角色板"
-    className={styles.compareDialog ?? ''}
-    footer={
-      <Button variant="quiet" className={styles.dialogSecondary ?? ''} onClick={onClose}>
-        关闭
-      </Button>
-    }
-  >
-    <div className={styles.compareGrid}>
-      <figure className={styles.compareFigure}>
-        <figcaption>当前角色板</figcaption>
-        <div className={styles.compareViewport}>
-          <AssetCanvas assetId={currentAssetId} label="当前角色板" empty="还没有当前角色板" />
-        </div>
-      </figure>
-      <figure className={styles.compareFigure}>
-        <figcaption>候选角色板</figcaption>
-        <div className={styles.compareViewport}>
-          <AssetCanvas assetId={candidateAssetId} label="候选角色板" empty="候选角色板不可用" />
-        </div>
-      </figure>
-    </div>
-  </Dialog>
 )
 
 export const PreparationView: React.FC<PreparationViewProps> = ({
@@ -676,15 +376,15 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   const statusLabel = (() => {
     if (promptEditing) return '编辑中　未保存'
     if (activeProposal !== null) {
-      if (activeProposalExpired) return '提示词已改'
+      if (activeProposalExpired) return '提示词已更新'
       return view.boardPrompt === null ? '提案待应用' : '准备文档已保存'
     }
     if (promptRunning) return '正在写提示词'
     if (boardGenerating) return '正在生成角色板'
     if (boardCandidate !== null) return '角色板候选待接受'
-    if (promptFailed) return '写提示词失败'
+    if (promptFailed) return '提示词生成失败'
     if (sourceMissing) return '准备文档未建立'
-    if (promptStale) return '提示词已改'
+    if (promptStale) return '提示词已更新'
     if (promptProposal !== null) {
       return view.boardPrompt === null ? '提案待应用' : '准备文档已保存'
     }
@@ -855,7 +555,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
       notify({
         tone: 'danger',
         title: '角色板生成未完成',
-        message: `Agent 运行状态：${status}`
+        message: `运行状态：${status}`
       })
     }
     void invalidate()
@@ -960,7 +660,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
           meta: '提示词已被改动',
           actions: [
             { label: '关闭', variant: 'secondary', disabled: busyNow, onClick: () => setProposalRunId(null) },
-            { label: '重新让 AI 改', variant: 'primary', disabled: busyNow, onClick: retryExpiredProposal }
+            { label: '重新生成提案', variant: 'primary', disabled: busyNow, onClick: retryExpiredProposal }
           ]
         }
       : {
@@ -980,7 +680,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     bar = promptEditing
       ? {
           status: '编辑中　未保存',
-          meta: '改动直接替换当前提示词',
+          meta: '改动替换当前提示词',
           actions: [
             { label: '取消', variant: 'secondary', disabled: busyNow, onClick: cancelPromptEdit },
             { label: '确认替换', variant: 'primary', disabled: busyNow, onClick: confirmPromptEdit }
@@ -996,8 +696,8 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
         }
   } else if (sourceMissing) {
     bar = {
-      status: '还没有来源立绘',
-      meta: '准备只接确认过的一版',
+      status: '来源立绘未确认',
+      meta: '选择已确认的来源立绘',
       actions: [
         {
           label: '上传本地图片',
@@ -1006,7 +706,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
           onClick: () => uploadRef.current?.click()
         },
         {
-          label: '从立绘工作台选一版',
+          label: '从立绘工作台选择',
           variant: 'primary',
           disabled: busyNow || artProjectId.length === 0,
           onClick: chooseSource
@@ -1016,7 +716,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   } else if (promptRunning) {
     bar = {
       status: '正在写提示词',
-      meta: `已跑 ${String(promptElapsedSeconds)} 秒`,
+      meta: `已用时 ${String(promptElapsedSeconds)} 秒`,
       actions: [{ label: '取消', variant: 'secondary', disabled: busyNow, onClick: cancelPrompt }]
     }
   } else if (boardGenerating) {
@@ -1027,10 +727,10 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     }
   } else if (promptFailed) {
     bar = {
-      status: '提示词没有写出来',
-      meta: '输入还在',
+      status: '提示词生成失败',
+      meta: '输入已保留',
       actions: [
-        { label: '改输入', variant: 'secondary', disabled: busyNow, onClick: changeInput },
+        { label: '修改输入', variant: 'secondary', disabled: busyNow, onClick: changeInput },
         {
           label: '重试',
           variant: 'primary',
@@ -1041,7 +741,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     }
   } else if (boardCandidate !== null) {
     bar = {
-      status: '新角色板待接受　当前角色板还在',
+      status: '角色板候选待接受',
       meta: `提示词 ${promptHashShort}`,
       actions: [
         {
@@ -1079,7 +779,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     }
   } else if (promptStale) {
     bar = {
-      status: '提示词改过　当前角色板来自旧提示词',
+      status: '角色板对应的提示词已过期',
       meta: `提示词 ${promptHashShort}`,
       actions: [
         { label: '进入分层', variant: 'secondary', disabled: busyNow, onClick: enterLayers },
@@ -1088,11 +788,11 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     }
   } else if (view.boardPrompt === null) {
     bar = {
-      status: '还没有角色板提示词',
-      meta: '在下面说一段',
+      status: '角色板提示词未生成',
+      meta: '在下方描述角色板',
       actions: [
         {
-          label: '让 Agent 写提示词',
+          label: '写提示词',
           variant: 'primary',
           disabled: busyNow || sourceMissing,
           onClick: () => startPrompt()
@@ -1101,7 +801,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     }
   } else if (view.boardArtAssetId === null) {
     bar = {
-      status: '提示词已应用　还没生成角色板',
+      status: '提示词已应用　角色板未生成',
       meta: `提示词 ${promptHashShort}`,
       actions: [
         { label: '查看提示词', variant: 'secondary', disabled: busyNow, onClick: openPromptDialog },
@@ -1115,7 +815,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     }
   } else {
     bar = {
-      status: `当前角色板　第 ${String(view.boardGenerationCount)} 次生成`,
+      status: '当前角色板',
       meta: `提示词 ${promptHashShort}`,
       actions: [
         { label: '生成角色板', variant: 'secondary', disabled: busyNow, onClick: generateBoard },
@@ -1128,7 +828,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   if (assetMode === 'board') {
     if (boardCandidate !== null) headerBadge = { tone: 'warning', label: '候选' }
     else if (view.boardArtAssetId !== null && promptStale) {
-      headerBadge = { tone: 'warning', label: '来自旧提示词' }
+      headerBadge = { tone: 'warning', label: '提示词已过期' }
     } else if (view.boardArtAssetId !== null) headerBadge = { tone: 'accent', label: '当前' }
   } else if (sourceArt !== null) {
     headerBadge = { tone: 'neutral', label: `第 ${String(sourceArt.versionNumber)} 版` }
@@ -1139,24 +839,22 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   let footer: FooterModel
   if (assetMode === 'board') {
     if (boardGenerating) {
-      footer = { text: `生成中　使用 提示词 ${promptHashShort}`, link: null }
+      footer = { text: `正在生成　提示词 ${promptHashShort}`, link: null }
     } else if (boardCandidate !== null && boardAssetId !== null) {
       footer = {
-        text: `候选　第 ${String(view.boardGenerationCount + 1)} 次生成　提示词 ${promptHashShort}`,
+        text: `候选角色板　提示词 ${promptHashShort}`,
         link:
           view.boardArtAssetId === null ? null : { label: '对比当前', onClick: () => setCompareOpen(true) }
       }
     } else if (view.boardArtAssetId !== null) {
       footer = {
-        text: `当前　第 ${String(view.boardGenerationCount)} 次生成　提示词 ${
-          promptStale ? generationHashShort : promptHashShort
-        }`,
+        text: `当前角色板　提示词 ${promptStale ? generationHashShort : promptHashShort}`,
         link: { label: '下载', onClick: downloadShown, disabled: shownAssetUrl.url === null }
       }
     } else if (view.boardPrompt !== null) {
-      footer = { text: '还没生成角色板', link: { label: '看提示词', onClick: openPromptDialog } }
+      footer = { text: '角色板待生成', link: { label: '看提示词', onClick: openPromptDialog } }
     } else {
-      footer = { text: '还没生成角色板', link: null }
+      footer = { text: '角色板待生成', link: null }
     }
   } else if (sourceArt !== null) {
     const parts = [`第 ${String(sourceArt.versionNumber)} 版`]
@@ -1169,14 +867,14 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     }
   } else {
     footer = {
-      text: '还没有来源立绘',
+      text: '来源立绘未确认',
       link: artProjectId.length > 0 ? { label: '去立绘工作台', onClick: chooseSource } : null
     }
   }
 
   let promptMeta: string
   if (view.boardPrompt === null) {
-    promptMeta = promptRunning ? '正在写' : promptFailed ? '没有写出来' : '未设定'
+    promptMeta = promptRunning ? '正在写' : promptFailed ? '生成失败' : '未设定'
   } else if (promptStale) {
     promptMeta = `当前 ${promptHashShort}　生成用 ${generationHashShort}`
   } else {
@@ -1217,12 +915,13 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     <>
       <WorkbenchLayout
         className={styles.workbench ?? ''}
-        inspectorLabel="与 Agent 对话"
+        layout="cards"
+        inspectorLabel="提示词对话"
         inspectorSize="384px"
         inspector={
           <div className={styles.chatCard}>
             <header className={styles.chatHeader}>
-              <h2>与 Agent 对话</h2>
+              <h2>提示词对话</h2>
               <button
                 type="button"
                 className={styles.clearButton}
@@ -1252,7 +951,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
               </div>
               <div className={styles.promptText}>
                 {view.boardPrompt === null ? (
-                  <p className={styles.promptPlaceholder}>在下面说一段，Agent 写成完整提示词。</p>
+                  <p className={styles.promptPlaceholder}>描述角色板，整理成完整提示词。</p>
                 ) : previewSections.length === 0 ? (
                   <p className={styles.promptPreview}>{view.boardPrompt}</p>
                 ) : (
@@ -1266,47 +965,47 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                   ))
                 )}
               </div>
-              {promptStale ? <p className={styles.oldPromptNote}>当前角色板仍是按旧提示词生成的</p> : null}
+              {promptStale ? <p className={styles.oldPromptNote}>当前角色板对应的提示词已过期</p> : null}
               <span className={styles.promptMeta}>{promptMeta}</span>
             </section>
             <div className={styles.conversation}>
               {stalePromptProposal !== null && activeProposal === null ? (
                 <div role="alert">
-                  <InlineNotice tone="warning">提示词提案已过期，请重新让 AI 修改。</InlineNotice>
+                  <InlineNotice tone="warning">提示词提案已过期，请重新生成。</InlineNotice>
                 </div>
               ) : null}
               <div className={styles.conversationSpacer} aria-hidden="true" />
               {promptRunning ? (
                 <>
                   {lastPromptFeedback.length > 0 ? <UserMessage text={lastPromptFeedback} /> : null}
-                  <TypingMessage label="Agent 正在写提示词" />
+                  <TypingMessage label="正在写提示词" />
                 </>
               ) : boardGenerating ? (
-                <AgentMessage text="正在生成角色板，提示词已经冻结。" />
+                <AgentMessage text="正在生成角色板。" />
               ) : promptFailed ? (
                 <>
-                  <AgentMessage text="说说想要的角色板，我读来源立绘写成完整提示词。" />
+                  <AgentMessage text="描述想要的角色板，参考来源立绘写成提示词。" />
                   {lastPromptFeedback.length > 0 ? <UserMessage text={lastPromptFeedback} /> : null}
-                  <AgentMessage text="请求超时，输入还在。改一下再发一次。" tone="error" />
+                  <AgentMessage text="请求超时，输入已保留，重新发送即可。" tone="error" />
                 </>
               ) : promptStale ? (
-                <AgentMessage text="改好了，重新生成会按新提示词出图。" />
+                <AgentMessage text="提示词已更新，可重新生成角色板。" />
               ) : view.boardPrompt !== null ? (
                 <>
-                  <AgentMessage text="提示词应用好了。底栏生成角色板时按这一版出图。" />
+                  <AgentMessage text="提示词已应用，底栏可生成角色板。" />
                   {showFeedbackBubble ? <UserMessage text={lastPromptFeedback} /> : null}
                   <AgentMessage
                     text={
                       boardCandidate === null
-                        ? '想改哪里直接说，我改好整段先给你看差异。'
-                        : '新角色板出来了，接受之后才替换当前。'
+                        ? '说明需要修改的地方，先看整段差异。'
+                        : '角色板候选已生成，接受后替换当前角色板。'
                     }
                   />
                 </>
               ) : sourceMissing ? (
-                <AgentMessage text="还没有来源立绘。去立绘工作台确认一版，回来就能写提示词。" />
+                <AgentMessage text="来源立绘未确认，请先在立绘工作台选择。" />
               ) : (
-                <AgentMessage text="说说想要的角色板，我读来源立绘写成完整提示词。" />
+                <AgentMessage text="描述想要的角色板，参考来源立绘写成提示词。" />
               )}
               {activeRuns
                 .filter((run) => run.label === '角色板提示词')
@@ -1332,7 +1031,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                     className={styles.composerInput ?? ''}
                     rows={1}
                     maxLength={4_000}
-                    placeholder="描述角色板，或说哪里不满意"
+                    placeholder="描述角色板的具体需求"
                     disabled={interactionLocked}
                     value={feedback}
                     onValueChange={setFeedback}
@@ -1346,7 +1045,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                     type="button"
                     className={styles.sendButton}
                     data-active={!composerFrozen && canSend ? 'true' : 'false'}
-                    aria-label="发送给 Agent"
+                    aria-label="发送"
                     disabled={composerFrozen || !canSend}
                     onClick={() => startPrompt()}
                   >
@@ -1433,18 +1132,18 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
               ) : assetMode === 'board' && boardAssetId === null ? (
                 <div className={styles.emptyCard}>
                   <span className={styles.emptyIcon} aria-hidden="true" />
-                  <strong>还没有角色板</strong>
+                  <strong>角色板未生成</strong>
                   <span>
                     {view.boardPrompt === null
-                      ? '先让 Agent 写提示词，再用它生成一版'
-                      : '点底栏的生成按钮，会用当前提示词出一版'}
+                      ? '先写提示词，再生成角色板'
+                      : '点击底栏的生成按钮，用当前提示词生成角色板'}
                   </span>
                 </div>
               ) : shownAssetId === null ? (
                 <div className={styles.emptyCard}>
                   <span className={styles.emptyIcon} aria-hidden="true" />
-                  <strong>还没有来源立绘</strong>
-                  <span>准备只接已经确认的一版立绘</span>
+                  <strong>来源立绘未确认</strong>
+                  <span>准备阶段接受已确认的来源立绘</span>
                 </div>
               ) : (
                 <AssetCanvas

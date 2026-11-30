@@ -220,6 +220,7 @@ const PsdUnavailableWorkbench: React.FC<PsdUnavailableWorkbenchProps> = ({
 
   return (
     <WorkbenchLayout
+      layout="cards"
       contextSize={240}
       inspectorSize="var(--live2d-inspector-size, 384px)"
       topbar={
@@ -772,6 +773,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
 
   return (
     <WorkbenchLayout
+      layout="cards"
       contextSize={240}
       inspectorSize="var(--live2d-inspector-size, 384px)"
       topbar={

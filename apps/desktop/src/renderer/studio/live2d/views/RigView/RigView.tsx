@@ -388,6 +388,7 @@ export const RigView: React.FC<RigViewProps> = ({
 
   return (
     <WorkbenchLayout
+      layout="cards"
       inspectorSize="var(--live2d-inspector-size, 384px)"
       inspector={
         <div className={styles.inspector}>

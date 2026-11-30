@@ -118,4 +118,13 @@ describe('layout primitives', () => {
     )
     expect(screen.queryByText('Inspector')).not.toBeInTheDocument()
   })
+
+  it('marks the workbench layout variant for the shell styles', () => {
+    render(
+      <WorkbenchLayout layout="cards">
+        <p>画布</p>
+      </WorkbenchLayout>
+    )
+    expect(screen.getByTestId('workbench-layout')).toHaveAttribute('data-layout', 'cards')
+  })
 })

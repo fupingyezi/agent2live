@@ -849,6 +849,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   return (
     <>
       <WorkbenchLayout
+        layout="cards"
         inspectorSize="var(--live2d-inspector-size, 384px)"
         inspector={
           <div className={styles.inspector}>

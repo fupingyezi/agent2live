@@ -47,3 +47,38 @@
   background: var(--a2l-color-surface);
   border-top: var(--a2l-border-width) solid var(--a2l-color-border);
 }
+
+/* 卡片布局把背景让给壳层，侧栏与操作条只负责定位，内部内容自带卡片底色。 */
+.workbench[data-layout='cards'] .workbenchBody {
+  gap: var(--a2l-space-4);
+  padding: var(--a2l-space-4) var(--a2l-space-8);
+}
+
+.workbench[data-layout='cards'] .workbenchContext,
+.workbench[data-layout='cards'] .workbenchInspector {
+  background: transparent;
+  border: 0;
+}
+
+.workbench[data-layout='cards'] .workbenchContext > *,
+.workbench[data-layout='cards'] .workbenchInspector > * {
+  min-height: 100%;
+}
+
+.workbench[data-layout='cards'] .workbenchTopbar {
+  padding: 0 var(--a2l-space-8);
+  background: transparent;
+  border-bottom: 0;
+}
+
+.workbench[data-layout='cards'] .workbenchActions {
+  padding: 0 var(--a2l-space-8);
+  background: transparent;
+  border-top: 0;
+}
+
+.workbench[data-layout='cards'] .workbenchActions > * {
+  padding-inline: 0;
+  background: transparent;
+  border-top: 0;
+}

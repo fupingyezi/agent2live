@@ -9,6 +9,8 @@ export interface WorkbenchLayoutProps {
   actionBar?: React.ReactNode
   contextCollapsed?: boolean
   inspectorCollapsed?: boolean
+  /** 面板贴边使用整块底色；卡片模式让侧栏与操作条透出页面背景，内容按卡片浮层排布。 */
+  layout?: 'panels' | 'cards'
   contextLabel?: string
   inspectorLabel?: string
   contextSize?: number | string
@@ -42,6 +44,7 @@ export const WorkbenchLayout: React.FC<WorkbenchLayoutProps> = ({
   actionBar,
   contextCollapsed = false,
   inspectorCollapsed = false,
+  layout = 'panels',
   contextLabel = '页面上下文',
   inspectorLabel = 'Inspector',
   contextSize,
@@ -54,6 +57,7 @@ export const WorkbenchLayout: React.FC<WorkbenchLayoutProps> = ({
       className={cx(styles.workbench, className)}
       style={sizeStyle(contextSize, inspectorSize)}
       data-testid="workbench-layout"
+      data-layout={layout}
       data-context={contextCollapsed ? 'collapsed' : 'open'}
       data-inspector={inspectorCollapsed ? 'collapsed' : 'open'}
     >

@@ -204,11 +204,11 @@ describe('Live2D preparation page', () => {
   it('starts prompt writing from the page without a confirmation dialog', async () => {
     const user = userEvent.setup()
     renderPage()
-    const input = await screen.findByPlaceholderText('描述角色板，或说哪里不满意')
+    const input = await screen.findByPlaceholderText('描述角色板的具体需求')
     await waitFor(() => expect(input).toBeEnabled())
     await user.type(input, '全身站姿，双手露出来')
     await user.click(
-      within(screen.getByTestId('workbench-actions')).getByRole('button', { name: '让 Agent 写提示词' })
+      within(screen.getByTestId('workbench-actions')).getByRole('button', { name: '写提示词' })
     )
 
     expect(mutationApi.startLive2DBoardPrompt).toHaveBeenCalledWith(
@@ -216,7 +216,7 @@ describe('Live2D preparation page', () => {
       expect.objectContaining({ feedback: '全身站姿，双手露出来' })
     )
     expect(await screen.findByText('全身站姿，双手露出来')).toBeInTheDocument()
-    expect(screen.getByLabelText('Agent 正在写提示词')).toBeInTheDocument()
+    expect(screen.getByLabelText('正在写提示词')).toBeInTheDocument()
   })
 
   it('shows the applied full prompt and board generation action', async () => {
@@ -227,7 +227,7 @@ describe('Live2D preparation page', () => {
     renderPage()
 
     expect(await screen.findByText('完整角色板提示词')).toBeInTheDocument()
-    expect(screen.getByText('还没有角色板')).toBeInTheDocument()
+    expect(screen.getByText('角色板未生成')).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '生成角色板' })).toBeEnabled()
     })
@@ -273,7 +273,7 @@ describe('Live2D preparation page', () => {
     editRuns = [editRun({ status: 'stale', candidateState: { boardPrompt: '过期提案' } })]
     renderPage()
 
-    expect(await screen.findByText('提示词提案已过期，请重新让 AI 修改。')).toBeInTheDocument()
+    expect(await screen.findByText('提示词提案已过期，请重新生成。')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '应用全部' })).not.toBeInTheDocument()
   })
 
@@ -355,8 +355,8 @@ describe('Live2D preparation page', () => {
     }
     renderPage()
 
-    expect((await screen.findAllByText('来自旧提示词')).length).toBeGreaterThan(0)
-    expect(screen.getByText('当前角色板仍是按旧提示词生成的')).toBeInTheDocument()
+    expect((await screen.findAllByText('提示词已过期')).length).toBeGreaterThan(0)
+    expect(screen.getByText('当前角色板对应的提示词已过期')).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: '进入分层' })).toBeEnabled()
   })
 
