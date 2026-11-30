@@ -1,4 +1,4 @@
-/** 立绘准备页：来源审计、决策、规格编辑、候选生成与完成准备。 */
+/** 立绘准备页：来源图片、角色板提示词、生图候选与分层入口。 */
 export { PreparationView } from './PreparationView'
 
 /** 图层工作台：分层用立绘、PSD 导入、See-through 运行与图层候选采用。 */

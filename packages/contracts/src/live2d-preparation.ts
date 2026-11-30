@@ -264,3 +264,74 @@ export interface Live2DAuditDto {
   createdAt: number
   finishedAt: number | null
 }
+
+export const LIVE2D_BOARD_PROMPT_SCHEMA = 'live2d-board-prompt/1'
+
+export const LIVE2D_BOARD_GENERATION_SCHEMA = 'live2d-board-generation/1'
+
+/** 角色板提示词始终是一份完整文本，界面上的段落差异只是展示层拆分。 */
+export const live2dBoardPromptSchema = z
+  .object({
+    schemaVersion: z.literal(LIVE2D_BOARD_PROMPT_SCHEMA),
+    prompt: z.string().trim().min(1).max(30_000)
+  })
+  .strict()
+
+export type Live2DBoardPrompt = z.infer<typeof live2dBoardPromptSchema>
+
+/** 单个生成运行只产出一张主视图，并冻结生成时的提示词 hash。 */
+export const live2dBoardGenerationSchema = z
+  .object({
+    schemaVersion: z.literal(LIVE2D_BOARD_GENERATION_SCHEMA),
+    assetId: entityIdSchema,
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    promptHash: hashSchema,
+    generationSeq: z.number().int().positive(),
+    providerVersion: z.string().min(1).max(100)
+  })
+  .strict()
+
+export type Live2DBoardGeneration = z.infer<typeof live2dBoardGenerationSchema>
+
+const boardModelSelectionSchema = z
+  .object({
+    connectionId: entityIdSchema,
+    modelId: z.string().min(1).max(128)
+  })
+  .strict()
+
+export const live2dBoardPromptInputSchema = z
+  .object({
+    feedback: z.string().max(4_000).default(''),
+    model: boardModelSelectionSchema.optional()
+  })
+  .strict()
+
+export type Live2DBoardPromptInput = z.infer<typeof live2dBoardPromptInputSchema>
+
+export const live2dBoardPromptReplaceInputSchema = z
+  .object({
+    prompt: z.string().trim().min(1).max(30_000)
+  })
+  .strict()
+
+export type Live2DBoardPromptReplaceInput = z.infer<typeof live2dBoardPromptReplaceInputSchema>
+
+export const live2dBoardGenerateInputSchema = z
+  .object({
+    boardPromptHash: hashSchema
+  })
+  .strict()
+
+export type Live2DBoardGenerateInput = z.infer<typeof live2dBoardGenerateInputSchema>
+
+export interface Live2DBoardSourceUploadResult {
+  assetId: string
+  document: {
+    id: string
+    rowVersion: number
+    contentHash: string
+    state: Record<string, unknown>
+  }
+}

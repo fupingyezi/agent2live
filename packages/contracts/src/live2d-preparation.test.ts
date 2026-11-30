@@ -2,11 +2,18 @@ import { describe, expect, it } from 'vitest'
 import {
   LIVE2D_AUDIT_DECISIONS,
   LIVE2D_AUDIT_STATUSES,
+  LIVE2D_BOARD_GENERATION_SCHEMA,
+  LIVE2D_BOARD_PROMPT_SCHEMA,
   SUITABILITY_CHECK_IDS,
   SUITABILITY_CHECK_STATUSES,
   SUITABILITY_OVERALL,
   decisionLive2DAuditInputSchema,
   generateReadyArtInputSchema,
+  live2dBoardGenerateInputSchema,
+  live2dBoardPromptInputSchema,
+  live2dBoardPromptReplaceInputSchema,
+  live2dBoardGenerationSchema,
+  live2dBoardPromptSchema,
   markLive2DPreparationReadyInputSchema,
   startLive2DAuditInputSchema,
   suitabilityReportSchema,
@@ -375,5 +382,76 @@ describe('Live2D audit DTO', () => {
     } satisfies Live2DAuditDto
     expect(audit.report?.overall).toBe('warning')
     expect(audit.decisions[0]?.checkIds).toEqual(['color.separation'])
+  })
+})
+
+describe('Live2D character board contracts', () => {
+  it('accepts one complete prompt and rejects an empty prompt', () => {
+    expect(LIVE2D_BOARD_PROMPT_SCHEMA).toBe('live2d-board-prompt/1')
+    expect(
+      live2dBoardPromptSchema.parse({
+        schemaVersion: LIVE2D_BOARD_PROMPT_SCHEMA,
+        prompt: '单角色正面主视图，透明背景，双手完整可见。'
+      })
+    ).toEqual({
+      schemaVersion: LIVE2D_BOARD_PROMPT_SCHEMA,
+      prompt: '单角色正面主视图，透明背景，双手完整可见。'
+    })
+    expect(() =>
+      live2dBoardPromptSchema.parse({ schemaVersion: LIVE2D_BOARD_PROMPT_SCHEMA, prompt: '   ' })
+    ).toThrow()
+    expect(() =>
+      live2dBoardPromptSchema.parse({
+        schemaVersion: LIVE2D_BOARD_PROMPT_SCHEMA,
+        prompt: 'a'.repeat(30_001)
+      })
+    ).toThrow()
+  })
+
+  it('accepts exactly one generated board image with frozen prompt provenance', () => {
+    expect(LIVE2D_BOARD_GENERATION_SCHEMA).toBe('live2d-board-generation/1')
+    expect(
+      live2dBoardGenerationSchema.parse({
+        schemaVersion: LIVE2D_BOARD_GENERATION_SCHEMA,
+        assetId: 'ast_board',
+        width: 2048,
+        height: 3072,
+        promptHash: 'a'.repeat(64),
+        generationSeq: 3,
+        providerVersion: 'image-model-1'
+      })
+    ).toMatchObject({ assetId: 'ast_board', generationSeq: 3 })
+    expect(() =>
+      live2dBoardGenerationSchema.parse({
+        schemaVersion: LIVE2D_BOARD_GENERATION_SCHEMA,
+        assetId: 'ast_board',
+        width: 2048,
+        height: 3072,
+        promptHash: 'a'.repeat(64),
+        generationSeq: 0,
+        providerVersion: 'image-model-1',
+        extra: true
+      })
+    ).toThrow()
+  })
+
+  it('validates board prompt creation, manual replacement and generation inputs', () => {
+    expect(
+      live2dBoardPromptInputSchema.parse({
+        feedback: '让手露出来',
+        model: { connectionId: 'conn_vision', modelId: 'vision-1' }
+      })
+    ).toEqual({
+      feedback: '让手露出来',
+      model: { connectionId: 'conn_vision', modelId: 'vision-1' }
+    })
+    expect(live2dBoardPromptReplaceInputSchema.parse({ prompt: '完整提示词' })).toEqual({
+      prompt: '完整提示词'
+    })
+    expect(live2dBoardGenerateInputSchema.parse({ boardPromptHash: 'b'.repeat(64) })).toEqual({
+      boardPromptHash: 'b'.repeat(64)
+    })
+    expect(() => live2dBoardPromptReplaceInputSchema.parse({ prompt: '  ' })).toThrow()
+    expect(() => live2dBoardGenerateInputSchema.parse({ boardPromptHash: 'B'.repeat(64) })).toThrow()
   })
 })

@@ -74,7 +74,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
         callback(new Error('origin not allowed'), false)
       }
     },
-    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['authorization', 'content-type', 'if-match', 'idempotency-key', 'last-event-id'],
     maxAge: 600
   })
@@ -222,6 +222,8 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
       live2dPreparation: services.live2dPreparation,
       live2dPreparationPlanner: services.live2dPreparationPlanner,
       live2dReadyArt: services.live2dReadyArt,
+      live2dBoardPrompt: services.live2dBoardPrompt,
+      live2dBoardGeneration: services.live2dBoardGeneration,
       live2dDocuments: services.live2dDocuments,
       live2dEditRuns: services.live2dEditRuns
     })

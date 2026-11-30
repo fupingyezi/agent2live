@@ -106,7 +106,7 @@ export function layerRoleLabel(role: Live2DLayerRole): string {
 }
 
 export function preparationLayerReadyAssetId(preparationDoc: Live2DDocumentDto | null): string | null {
-  const value = preparationDoc?.state.layerReadyArtAssetId
+  const value = preparationDoc?.state.boardArtAssetId ?? preparationDoc?.state.layerReadyArtAssetId
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 

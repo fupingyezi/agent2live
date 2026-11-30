@@ -9,6 +9,7 @@ import {
   StatusPill,
   Thumbnail,
   WorkbenchLayout,
+  useNotification,
   type StatusTone
 } from '@agent2live/design-system'
 import type { Live2DLayerDocumentState } from '@agent2live/contracts'
@@ -361,13 +362,13 @@ const PsdUnavailableWorkbench: React.FC<PsdUnavailableWorkbenchProps> = ({
 export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versionId, onDirtyChange }) => {
   const queryClient = useQueryClient()
   const store = usePsdStore()
+  const { notify } = useNotification()
   const [tool, setTool] = React.useState<SelectionTool>('wand')
   const [booleanOp, setBooleanOp] = React.useState<MaskBooleanOperation>('replace')
   const [tolerance, setTolerance] = React.useState(24)
   const [contiguous, setContiguous] = React.useState(true)
   const [activeLayerId, setActiveLayerId] = React.useState<string | null>(null)
   const [busy, setBusy] = React.useState<string | null>(null)
-  const [pageError, setPageError] = React.useState<string | null>(null)
   const [viewMode, setViewMode] = React.useState<PsdViewMode>('current')
   const [activeCandidate, setActiveCandidate] = React.useState<Live2DEditRunDto | null>(null)
   const moveRef = React.useRef({ x: 0, y: 0 })
@@ -497,11 +498,21 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
 
   const runAction = async (action: string, operation: () => Promise<void>): Promise<void> => {
     setBusy(action)
-    setPageError(null)
     try {
       await operation()
     } catch (error) {
-      setPageError(failureText(error))
+      notify({
+        tone: 'danger',
+        title:
+          action === 'commit'
+            ? '提交图层修改失败'
+            : action === 'accept'
+              ? '采用 AI 候选失败'
+              : action === 'reject'
+                ? '拒绝 AI 候选失败'
+                : '图层操作失败',
+        message: failureText(error)
+      })
     } finally {
       setBusy(null)
     }
@@ -550,7 +561,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     try {
       store.setSelection(next)
     } catch (error) {
-      setPageError(failureText(error))
+      notify({ tone: 'danger', title: '选区操作失败', message: failureText(error) })
     }
   }
 
@@ -610,7 +621,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     try {
       operation()
     } catch (error) {
-      setPageError(failureText(error))
+      notify({ tone: 'danger', title: '图层操作失败', message: failureText(error) })
     }
   }
 
@@ -909,11 +920,6 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
       }
     >
       <div className={styles.page} data-testid="psd-page" data-state={pageState}>
-        {pageError ? (
-          <p className={styles.error} role="alert">
-            {pageError}
-          </p>
-        ) : null}
         <div className={styles.canvasCard}>
           <PsdViewToolbar
             tool={tool}

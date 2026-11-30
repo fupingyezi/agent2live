@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
+import { NotificationProvider } from '@agent2live/design-system'
 import type { Live2DProbe } from '@agent2live/live2d-runtime'
 import type {
   Live2DDocumentDto,
@@ -297,17 +298,19 @@ beforeEach(() => {
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const result = render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <RigView
-          characterId="chr_1"
-          projectId="l2d_1"
-          versionId={VERSION_ID}
-          versionNumber={1}
-          versionStage="rig"
-        />
-      </MemoryRouter>
-    </QueryClientProvider>
+    <NotificationProvider>
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <RigView
+            characterId="chr_1"
+            projectId="l2d_1"
+            versionId={VERSION_ID}
+            versionNumber={1}
+            versionStage="rig"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </NotificationProvider>
   )
   return { ...result, client }
 }
@@ -419,6 +422,24 @@ describe('RigView', () => {
     })
   })
 
+  it('shows a failed rebind in the global notification region', async () => {
+    const user = userEvent.setup()
+    documents = [
+      documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4),
+      documentOf('doc_rig', 'rig', rigDocumentState(OTHER_LAYER_HASH, true), OTHER_LAYER_HASH, 5)
+    ]
+    mutationApi.patchLive2DDocument.mockRejectedValueOnce(new Error('重新绑定失败'))
+    renderPage()
+    await waitForPage()
+
+    const actions = within(screen.getByTestId('workbench-actions'))
+    await user.click(actions.getByRole('button', { name: '重新绑定' }))
+
+    const region = await screen.findByRole('region', { name: '通知' })
+    expect(within(region).getByRole('alert')).toHaveTextContent('重新绑定失败')
+    expect(screen.getByTestId('rig-page').querySelector('[role="alert"]')).toBeNull()
+  })
+
   it('starts a build with the binding-ready PSD and the frozen canvas transform', async () => {
     const user = userEvent.setup()
     builds = []
@@ -468,6 +489,21 @@ describe('RigView', () => {
     expect(mutationApi.requestModelHandoffReady).not.toHaveBeenCalled()
   })
 
+  it('shows failed acceptance submission in the global notification region', async () => {
+    const user = userEvent.setup()
+    mutationApi.recordModelStageValidation.mockRejectedValueOnce(new Error('提交体验验收失败'))
+    renderPage()
+    await waitForPage()
+
+    const submit = screen.getByRole('button', { name: '提交体验验收' })
+    await waitFor(() => expect(submit).toBeEnabled())
+    await user.click(submit)
+
+    const region = await screen.findByRole('region', { name: '通知' })
+    expect(within(region).getByRole('alert')).toHaveTextContent('提交体验验收失败')
+    expect(screen.getByTestId('handoff-ready').querySelector('[role="alert"]')).toBeNull()
+  })
+
   it('clears probe evidence when the rig document version changes', async () => {
     const { client } = renderPage()
     await waitForPage()
@@ -497,6 +533,21 @@ describe('RigView', () => {
 
     expect(await screen.findByText('仅支持 .zip 模型包。')).toBeInTheDocument()
     expect(mutationApi.importModelPackage).not.toHaveBeenCalled()
+  })
+
+  it('shows a failed model package import in the global notification region', async () => {
+    const user = userEvent.setup()
+    mutationApi.importModelPackage.mockRejectedValueOnce(new Error('模型包校验失败'))
+    renderPage()
+    await waitForPage()
+
+    const file = new File([new Uint8Array([1, 2, 3])], 'Haru.zip', { type: 'application/zip' })
+    await user.upload(screen.getByLabelText('选择模型包'), file)
+    await user.click(screen.getByRole('button', { name: '导入模型包' }))
+
+    const region = await screen.findByRole('region', { name: '通知' })
+    expect(within(region).getByRole('alert')).toHaveTextContent('模型包校验失败')
+    expect(screen.getByLabelText('导入模型包').querySelector('[role="alert"]')).toBeNull()
   })
 
   it('imports a model package and drives the imported build through preview and validation', async () => {

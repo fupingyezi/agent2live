@@ -1,0 +1,316 @@
+import type Database from 'better-sqlite3'
+import {
+  LIVE2D_BOARD_GENERATION_SCHEMA,
+  hashCanonical,
+  isTerminalRunStatus,
+  live2dBoardGenerationSchema,
+  targetRequirementsSchema,
+  type Live2DBoardGeneration,
+  type Live2DDocumentDto
+} from '@agent2live/contracts'
+import type { AgentHarness, AgentRunRecord } from '@agent2live/agent-runtime'
+import type { ImageProvider, ImageRequest } from '@agent2live/providers'
+import {
+  LIVE2D_BOARD_GENERATE_AGENT_ID,
+  LIVE2D_PREPARATION_DEFINITION_VERSION
+} from '../../agent/definitions/live2d-preparation'
+import { AppError } from '../../errors'
+import type { AssetService } from '../../services/assets'
+import type { Clock } from '../../services/clock'
+import type { ProviderConnectionService } from '../../services/provider-connections'
+import type { ProviderRegistry } from '../../services/provider-registry'
+import type { RequestIds } from '../../services/request-ids'
+import type { Live2DDocumentService } from '../documents'
+import type { Live2DEditRunService } from '../edit-runs'
+import type { Live2DProjectService } from '../projects'
+import { live2dBoardPromptHash } from './board-prompt'
+
+const FINALIZE_POLL_INTERVAL_MS = 100
+
+const FINALIZE_GRACE_MS = 30_000
+
+export function boardGenerationSourceRef(runId: string): string {
+  return `live2d-board:${runId}`
+}
+
+/** 手工上传的来源只存在于准备文档，生成时必须优先于版本固定来源。 */
+export function boardSourceAssetId(state: Record<string, unknown>, fallback: string): string {
+  const source = state.source
+  if (source !== null && typeof source === 'object' && !Array.isArray(source)) {
+    const uploaded = source as Record<string, unknown>
+    if (uploaded.kind === 'uploaded_asset') {
+      const assetId = stringOf(uploaded.assetId)
+      if (assetId !== null) return assetId
+    }
+  }
+  return fallback
+}
+
+function stringOf(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
+}
+
+export interface BoardGenerationInput {
+  boardPromptHash: string
+}
+
+export interface BoardGenerationServiceDeps {
+  db: Database.Database
+  clock: Clock
+  projects: Live2DProjectService
+  documents: Live2DDocumentService
+  editRuns: Pick<Live2DEditRunService, 'recordCandidate'>
+  connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
+  agent: Pick<AgentHarness, 'createRun' | 'getRun'>
+}
+
+/** 每个运行只产出一张角色板候选，图片接受后才替换当前主图。 */
+export class BoardGenerationService {
+  constructor(private readonly deps: BoardGenerationServiceDeps) {}
+
+  async generate(
+    documentId: string,
+    input: BoardGenerationInput,
+    idempotencyKey: string,
+    ids: RequestIds = { requestId: 'board-generation', traceId: 'board-generation' }
+  ): Promise<{ agentRunId: string }> {
+    const document = this.requirePreparationDocument(documentId)
+    const currentHash = stringOf(document.state.boardPromptHash)
+    if (currentHash === null || currentHash !== input.boardPromptHash) {
+      throw new AppError('REQUEST_INVALID', { reason: 'boardPromptHash does not match current prompt' })
+    }
+    const prompt = stringOf(document.state.boardPrompt)
+    if (prompt === null || live2dBoardPromptHash(prompt) !== input.boardPromptHash) {
+      throw new AppError('REQUEST_INVALID', { reason: 'stored boardPromptHash is inconsistent' })
+    }
+    const generationSeq = this.nextGenerationSeq(document)
+    let run: AgentRunRecord
+    try {
+      run = await this.deps.agent.createRun({
+        definitionId: LIVE2D_BOARD_GENERATE_AGENT_ID,
+        definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
+        scope: { kind: 'live2dDocument', id: document.id },
+        context: {
+          projectVersionId: document.live2dProjectVersionId,
+          documentId: document.id,
+          documentKind: 'preparation',
+          boardPromptHash: input.boardPromptHash,
+          generationSeq
+        },
+        provider: null,
+        idempotencyKey: `live2d.boardGenerate:${hashCanonical({
+          documentId: document.id,
+          boardPromptHash: input.boardPromptHash,
+          generationSeq,
+          idempotencyKey
+        }).slice(0, 64)}`
+      })
+    } catch (error) {
+      if (
+        error !== null &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'IDEMPOTENCY_KEY_REUSED'
+      ) {
+        throw new AppError('IDEMPOTENCY_KEY_REUSED', { scope: 'live2dBoardGeneration' })
+      }
+      throw error
+    }
+    void this.finalize(run.id, {
+      documentId: document.id,
+      boardPromptHash: input.boardPromptHash,
+      generationSeq,
+      ids
+    }).catch((error: unknown) => {
+      console.error('live2d board generation finalize failed', {
+        runId: run.id,
+        code: error instanceof Error ? error.name : 'UNKNOWN',
+        detail: error instanceof Error ? error.message.slice(0, 200) : 'unknown'
+      })
+    })
+    return { agentRunId: run.id }
+  }
+
+  private requirePreparationDocument(documentId: string): Live2DDocumentDto {
+    const document = this.deps.documents.get(documentId)
+    if (document.kind !== 'preparation') {
+      throw new AppError('REQUEST_INVALID', { reason: 'board generation requires a preparation document' })
+    }
+    this.deps.projects.getVersion(document.live2dProjectVersionId)
+    return document
+  }
+
+  private nextGenerationSeq(document: Live2DDocumentDto): number {
+    const current = document.state.boardGenerationCount
+    return typeof current === 'number' && Number.isSafeInteger(current) && current > 0 ? current + 1 : 1
+  }
+
+  private async finalize(
+    runId: string,
+    expected: {
+      documentId: string
+      boardPromptHash: string
+      generationSeq: number
+      ids: RequestIds
+    }
+  ): Promise<void> {
+    let run = await this.deps.agent.getRun(runId)
+    if (run === null) return
+    const deadline = Date.now() + 900_000 + FINALIZE_GRACE_MS
+    while (!isTerminalRunStatus(run.status)) {
+      if (Date.now() >= deadline) return
+      await delay(FINALIZE_POLL_INTERVAL_MS)
+      const next = await this.deps.agent.getRun(runId)
+      if (next === null) return
+      run = next
+    }
+    if (run.status !== 'completed' || run.output?.kind !== 'proposal') return
+    if (run.output.proposalSchema !== LIVE2D_BOARD_GENERATION_SCHEMA) return
+    const output = live2dBoardGenerationSchema.parse(run.output.payload)
+    if (output.promptHash !== expected.boardPromptHash || output.generationSeq !== expected.generationSeq) {
+      return
+    }
+    const document = this.deps.documents.get(expected.documentId)
+    if (document.contentHash !== run.baseHashes.live2dDocument) {
+      return
+    }
+    const currentArt = stringOf(document.state.boardArtAssetId)
+    await this.deps.editRuns.recordCandidate({
+      agentRunId: run.id,
+      documentId: document.id,
+      definitionId: LIVE2D_BOARD_GENERATE_AGENT_ID,
+      definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
+      baseRowVersion: document.rowVersion,
+      baseContentHash: document.contentHash,
+      intent: `生成角色板第 ${output.generationSeq} 次`,
+      operationSource: 'ai',
+      proposalSchema: LIVE2D_BOARD_GENERATION_SCHEMA,
+      proposalHash: hashCanonical(output),
+      context: {
+        generationSeq: output.generationSeq,
+        boardPromptHash: output.promptHash,
+        providerVersion: output.providerVersion
+      },
+      candidateState: {
+        ...document.state,
+        boardArtAssetId: output.assetId,
+        boardPromptHashAtGeneration: output.promptHash,
+        boardGenerationCount: output.generationSeq,
+        ready: true
+      },
+      beforeAssetIds: currentArt === null ? [] : [currentArt],
+      afterAssetIds: [output.assetId],
+      evidence: {
+        promptHash: output.promptHash,
+        generationSeq: output.generationSeq,
+        width: output.width,
+        height: output.height,
+        providerVersion: output.providerVersion
+      },
+      ids: expected.ids
+    })
+  }
+}
+
+export interface BoardGenerateCallbackDeps {
+  documents: Pick<Live2DDocumentService, 'listVersionDocuments'>
+  assets: Pick<AssetService, 'openContent' | 'ingestGenerated'>
+  connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
+  registry: Pick<ProviderRegistry, 'image'>
+  sourceArtworkAssetId(projectVersionId: string): string
+}
+
+function requireImageSelection(connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>) {
+  for (const connection of connections.list()) {
+    if (!connection.enabled) continue
+    try {
+      return connections.resolveModel(connection.id, 'image')
+    } catch {
+      // 没有图片能力的连接继续尝试下一个启用连接。
+    }
+  }
+  throw new AppError('LIVE2D_AUDIT_PROVIDER_UNAVAILABLE', { reason: 'NO_IMAGE_PROVIDER' })
+}
+
+function imageSizeOf(state: Record<string, unknown>): ImageRequest['size'] {
+  const target = targetRequirementsSchema.safeParse(state.target)
+  return target.success && target.data.bodyRange !== 'full_body' ? '512x896' : '1024x1792'
+}
+
+/** 生图回调是唯一接触图片 Provider 的位置，正文只从当前准备文档读取。 */
+export function createBoardGenerateCallback(input: BoardGenerateCallbackDeps) {
+  return async (
+    value: {
+      projectVersionId: string
+      boardPromptHash: string
+      generationSeq: number
+    },
+    context: { runId: string; signal: AbortSignal }
+  ): Promise<Live2DBoardGeneration> => {
+    if (context.signal.aborted) throw new Error('aborted')
+    const document = input.documents
+      .listVersionDocuments(value.projectVersionId)
+      .find((candidate) => candidate.kind === 'preparation')
+    if (document === undefined) {
+      throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dPreparationDocument' })
+    }
+    const prompt = stringOf(document.state.boardPrompt)
+    const promptHash = stringOf(document.state.boardPromptHash)
+    if (
+      prompt === null ||
+      promptHash !== value.boardPromptHash ||
+      live2dBoardPromptHash(prompt) !== promptHash
+    ) {
+      throw new AppError('REQUEST_INVALID', { reason: 'boardPromptHash is stale' })
+    }
+    const selection = requireImageSelection(input.connections)
+    const provider: ImageProvider = await input.registry.image(selection.providerConnectionId, selection)
+    const source = input.assets.openContent(
+      boardSourceAssetId(document.state, input.sourceArtworkAssetId(value.projectVersionId))
+    )
+    const result = await provider.generate(
+      {
+        prompt: [
+          prompt,
+          '输出一张单角色、正面中性站姿、完整主视图。',
+          '不要多角色、多视图、拼版、文字、水印、复杂背景或裁切肢体。'
+        ].join('\n'),
+        referenceImages: [
+          {
+            mimeType: source.asset.mediaType,
+            data: source.bytes,
+            role: 'identity_reference'
+          }
+        ],
+        count: 1,
+        size: imageSizeOf(document.state)
+      },
+      { requestId: context.runId, signal: context.signal }
+    )
+    const image = result.images[0]
+    if (image === undefined) {
+      throw new AppError('LIVE2D_AUDIT_INVALID_OUTPUT', { reason: 'image provider returned no image' })
+    }
+    const ingested = await input.assets.ingestGenerated({
+      bytes: image.data,
+      mimeType: image.mimeType,
+      sourceRef: boardGenerationSourceRef(context.runId),
+      modelRef: result.model
+    })
+    return {
+      schemaVersion: LIVE2D_BOARD_GENERATION_SCHEMA,
+      assetId: ingested.asset.id,
+      width: ingested.asset.width ?? image.width,
+      height: ingested.asset.height ?? image.height,
+      promptHash,
+      generationSeq: value.generationSeq,
+      providerVersion: result.model
+    }
+  }
+}

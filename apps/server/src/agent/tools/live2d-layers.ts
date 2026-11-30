@@ -8,6 +8,7 @@ import {
 } from '@agent2live/contracts'
 import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
 import type { Live2DDocumentService } from '../../live2d/documents'
+import { preparationLayerArtAssetId } from '../../live2d/preparation/layer-art'
 import type { PsdAssetService } from '../../live2d/layers/psd-assets'
 
 /** 导入回调只拿到运行标识与取消信号；解析器与资产读取由宿主注入。 */
@@ -145,7 +146,7 @@ function layersDecomposeScope(input: LayerToolHandlesInput): ToolScope {
       if (preparation.live2dProjectVersionId !== document.live2dProjectVersionId) {
         throw new Error(`${LAYERS_DECOMPOSE_TOOL_ID} preparation document belongs to another version`)
       }
-      const acceptedLayerReadyArt = preparation.state.layerReadyArtAssetId
+      const acceptedLayerReadyArt = preparationLayerArtAssetId(preparation.state)
       if (
         typeof acceptedLayerReadyArt !== 'string' ||
         acceptedLayerReadyArt.length === 0 ||

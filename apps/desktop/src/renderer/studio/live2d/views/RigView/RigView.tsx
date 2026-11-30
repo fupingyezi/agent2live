@@ -7,6 +7,7 @@ import {
   ProgressBar,
   StatusPill,
   TechnicalDetailsDisclosure,
+  useNotification,
   WorkbenchLayout
 } from '@agent2live/design-system'
 import { applyRigOperations, type RigOperation } from '@agent2live/contracts'
@@ -104,11 +105,11 @@ export const RigView: React.FC<RigViewProps> = ({
   versionStage = null
 }) => {
   const queryClient = useQueryClient()
+  const { notify } = useNotification()
   const [selectedBuildId, setSelectedBuildId] = React.useState<string | null>(null)
   const [probeRecord, setProbeRecord] = React.useState<RigProbeRecord | null>(null)
   const [probeNonce, setProbeNonce] = React.useState(0)
   const [busy, setBusy] = React.useState<string | null>(null)
-  const [pageError, setPageError] = React.useState<string | null>(null)
   const [activeExperience, setActiveExperience] = React.useState<RigExperienceBarProps['id']>('idle')
   const [layerRootCause, setLayerRootCause] = React.useState<RigLayerRootCause | null>(null)
 
@@ -206,11 +207,14 @@ export const RigView: React.FC<RigViewProps> = ({
 
   const runAction = async (action: string, operation: () => Promise<unknown>): Promise<void> => {
     setBusy(action)
-    setPageError(null)
     try {
       await operation()
     } catch (error) {
-      setPageError(failureText(error))
+      notify({
+        tone: 'danger',
+        title: action === 'bind' ? '重新绑定失败' : action === 'build' ? '模型构建启动失败' : '模型操作失败',
+        message: failureText(error)
+      })
     } finally {
       setBusy(null)
     }
@@ -242,7 +246,7 @@ export const RigView: React.FC<RigViewProps> = ({
         layerItems: layerState?.items ?? null
       })
     } catch (error) {
-      setPageError(failureText(error))
+      notify({ tone: 'danger', title: '绑定修改失败', message: failureText(error) })
       return
     }
     void runAction('rig-edit', async () => {
@@ -255,7 +259,6 @@ export const RigView: React.FC<RigViewProps> = ({
   const handleImported = React.useCallback(
     async (result: ModelImportStartResult): Promise<void> => {
       setSelectedBuildId(result.buildId)
-      setPageError(null)
       await queryClient.invalidateQueries({ queryKey: live2dKeys.builds(versionId) })
     },
     [queryClient, versionId]
@@ -271,7 +274,7 @@ export const RigView: React.FC<RigViewProps> = ({
       starting: busy === 'build'
     })
     if (blockReason !== null) {
-      setPageError(blockReason)
+      notify({ tone: 'warning', title: '还不能开始构建', message: blockReason })
       return
     }
     void runAction('build', async () => {
@@ -378,7 +381,6 @@ export const RigView: React.FC<RigViewProps> = ({
       handingOff={acceptance.handingOff}
       submitBlock={acceptance.submitBlock}
       handoffReason={acceptance.handoffReason}
-      error={acceptance.error}
       onRunProbe={rerunProbe}
       onSubmit={acceptance.submit}
     />
@@ -408,7 +410,6 @@ export const RigView: React.FC<RigViewProps> = ({
               state={rigState}
               layerState={layerState}
               busy={busy !== null || updating}
-              error={pageError}
               modelUpdating={updating}
               layersHref={layersHref}
               acceptanceSlot={acceptanceSlot}
@@ -530,12 +531,6 @@ export const RigView: React.FC<RigViewProps> = ({
             </TechnicalDetailsDisclosure>
           }
         />
-        {pageError !== null ? (
-          <p className={styles.error} role="alert" data-testid="rig-page-error">
-            {pageError}
-          </p>
-        ) : null}
-
         <section className={styles.previewCard} data-testid="rig-preview-card">
           <RigCanvas
             build={previewBuild}

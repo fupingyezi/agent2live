@@ -10,6 +10,7 @@ import {
   TechnicalDetailsDisclosure,
   TextField,
   Textarea,
+  useNotification,
   type StatusTone
 } from '@agent2live/design-system'
 import {
@@ -48,7 +49,6 @@ export interface RigAssistantProps {
   state: Live2DRigDocumentState
   layerState: Live2DLayerDocumentState | null
   busy: boolean
-  error: string | null
   /** 新模型构建期间禁用所有绑定修改，避免候选基于即将过期的输入。 */
   modelUpdating?: boolean
   layersHref: string
@@ -251,7 +251,6 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   state,
   layerState,
   busy,
-  error,
   modelUpdating = false,
   layersHref,
   acceptanceSlot,
@@ -259,12 +258,12 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   onLayerRootCauseChange
 }) => {
   const queryClient = useQueryClient()
+  const { notify } = useNotification()
   const [intent, setIntent] = React.useState('')
   const [targetPartIds, setTargetPartIds] = React.useState<string[]>([])
   const [runId, setRunId] = React.useState<string | null>(null)
   const [runStatus, setRunStatus] = React.useState<AgentRunStatus | null>(null)
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
-  const [actionError, setActionError] = React.useState<string | null>(null)
   const [parameterId, setParameterId] = React.useState('')
   const [parameterMin, setParameterMin] = React.useState('0')
   const [parameterMax, setParameterMax] = React.useState('1')
@@ -301,11 +300,10 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
 
   const runAction = async (action: string, operation: () => Promise<unknown>): Promise<void> => {
     setBusyAction(action)
-    setActionError(null)
     try {
       await operation()
     } catch (reason) {
-      setActionError(failureText(reason))
+      notify({ tone: 'danger', title: '绑定操作失败', message: failureText(reason) })
     } finally {
       setBusyAction(null)
     }
@@ -346,7 +344,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   const acceptCandidate = (candidate: Live2DEditRunDto): void => {
     const blockReason = rigCandidateAcceptBlockReason(candidate, document, layerState)
     if (blockReason !== null) {
-      setActionError(blockReason)
+      notify({ tone: 'warning', title: '还不能采用绑定候选', message: blockReason })
       return
     }
     void runAction(`accept:${candidate.id}`, async () => {
@@ -547,17 +545,6 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             开始 AI 绑定建议
           </Button>
         </div>
-
-        {actionError !== null ? (
-          <p className={styles.error} role="alert">
-            {actionError}
-          </p>
-        ) : null}
-        {error !== null ? (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        ) : null}
 
         {acceptanceSlot ?? null}
       </section>

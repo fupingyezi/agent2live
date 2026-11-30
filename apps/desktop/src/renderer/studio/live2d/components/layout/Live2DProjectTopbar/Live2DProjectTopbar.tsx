@@ -11,7 +11,7 @@ import {
 import { LIVE2D_UI_STAGES, isLive2DUIStage, type Live2DUIStage } from '../../../view-state'
 import styles from './Live2DProjectTopbar.module.scss'
 
-export type Live2DSaveState = 'saved' | 'dirty' | 'busy'
+export type Live2DSaveState = 'saved' | 'dirty' | 'busy' | 'running'
 
 export interface Live2DProjectTopbarProps {
   characterId: string
@@ -21,6 +21,8 @@ export interface Live2DProjectTopbarProps {
   sourceArtVersionNumber: number
   stage: Live2DUIStage
   saveState: Live2DSaveState
+  /** 阶段页提供的状态文案优先于通用保存态，用来表达写提示词、提案和生图等瞬时状态。 */
+  statusLabel?: string | null
   onBack(): void
   onSelectStage(stage: Live2DUIStage): void
   onOpenHistory(): void
@@ -58,6 +60,7 @@ function topbarRailSteps(stage: Live2DUIStage): StageStep[] {
 
 function saveStatePresentation(stage: Live2DUIStage, saveState: Live2DSaveState): SaveStatePresentation {
   if (saveState === 'busy') return { label: '正在处理', tone: 'accent' }
+  if (saveState === 'running') return { label: '正在生成角色板', tone: 'accent' }
   if (saveState === 'dirty') {
     return {
       label: stage === 'rig' ? '绑定需要重做' : `${STAGE_DOCUMENTS[stage]}有未保存修改`,
@@ -75,6 +78,7 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
   sourceArtVersionNumber,
   stage,
   saveState,
+  statusLabel = null,
   onBack,
   onSelectStage,
   onOpenHistory,
@@ -82,7 +86,7 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
 }) => {
   const [overflowOpen, setOverflowOpen] = React.useState(false)
   const save = saveStatePresentation(stage, saveState)
-  const busy = saveState === 'busy'
+  const busy = saveState === 'busy' || saveState === 'running'
   const stageNumber = LIVE2D_UI_STAGES.indexOf(stage) + 1
   const closeOverflow = (): void => setOverflowOpen(false)
 
@@ -126,12 +130,12 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
             }}
           />
           <span className={styles['stageCaption']!}>
-            {stageNumber}/4 {STAGE_NAMES[stage]}
+            {stageNumber} / 4　{STAGE_NAMES[stage]}
           </span>
+          <ChevronDown className={styles['stageChevron']!} size={14} aria-hidden="true" />
         </div>
-        <div className={styles['saveState']!} role="status" aria-live="polite">
-          <span className={styles['statusDot']!} data-tone={save.tone} aria-hidden="true" />
-          <span className={styles['statusText']!}>{save.label}</span>
+        <div className={styles['saveState']!} role="status" aria-live="polite" data-tone={save.tone}>
+          <span className={styles['statusText']!}>{statusLabel ?? save.label}</span>
         </div>
         <Popover
           label="更多操作"
@@ -139,7 +143,13 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
           open={overflowOpen}
           onOpenChange={setOverflowOpen}
           trigger={
-            <IconButton label="更多操作" variant="quiet" data-testid="live2d-topbar-overflow" disabled={busy}>
+            <IconButton
+              label="更多操作"
+              variant="quiet"
+              className={styles['more']!}
+              data-testid="live2d-topbar-overflow"
+              disabled={busy}
+            >
               <Ellipsis size={16} aria-hidden="true" />
             </IconButton>
           }

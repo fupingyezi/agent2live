@@ -51,6 +51,7 @@ import { createMacSandboxManager } from '../sandbox/manager'
 import { JobEngine } from '../jobs/engine'
 import { createCharacterBackupJob, BACKUP_JOB_TYPE } from '../jobs/character-backup'
 import {
+  createLive2DBoardToolHandles,
   createPreparationObserveCallback,
   createPreparationToolHandles,
   type InspectCallback
@@ -89,6 +90,9 @@ import { Live2DPreparationService } from '../live2d/preparation/audit-service'
 import { PreparationPlannerService } from '../live2d/preparation/planner'
 import { ReadyArtService } from '../live2d/preparation/ready-art'
 import { createReadyArtGenerateCallback } from '../live2d/preparation/ready-art-provider'
+import { preparationLayerArtAssetId } from '../live2d/preparation/layer-art'
+import { BoardGenerationService, createBoardGenerateCallback } from '../live2d/preparation/board-generation'
+import { BoardPromptService } from '../live2d/preparation/board-prompt'
 import { AppError } from '../errors'
 import { Live2DBuildService } from '../live2d/builds'
 import { Live2DDocumentService } from '../live2d/documents'
@@ -188,6 +192,8 @@ export interface Services {
   live2dPreparation: Live2DPreparationService
   live2dPreparationPlanner: PreparationPlannerService
   live2dReadyArt: ReadyArtService
+  live2dBoardPrompt: BoardPromptService
+  live2dBoardGeneration: BoardGenerationService
   live2dPsdAssets: PsdAssetService
   live2dProjects: Live2DProjectService
   live2dSeeThrough: SeeThroughService
@@ -348,6 +354,17 @@ export function createServices(deps: ServiceDeps): Services {
     observe: observePreparation,
     generate: generatePreparation
   })
+  const generateBoard = createBoardGenerateCallback({
+    documents: live2dDocuments,
+    assets,
+    connections: providerConnections,
+    registry: providerRegistry,
+    sourceArtworkAssetId
+  })
+  const live2dBoardTools = createLive2DBoardToolHandles({
+    documents: live2dDocuments,
+    generate: generateBoard
+  })
   // PSD 导入只消费已登记的解析元数据与预览引用，重新解析或重新落预览都不在运行回调内发生。
   const importPsd: ImportPsdCallback = (input) => {
     const asset = live2dPsdAssets.get(input.psdAssetId)
@@ -370,7 +387,7 @@ export function createServices(deps: ServiceDeps): Services {
   const decomposeLayers: DecomposeCallback = async (input, context) => {
     try {
       const preparation = live2dDocuments.get(input.preparationDocumentId)
-      const accepted = stringOf(preparation.state.layerReadyArtAssetId)
+      const accepted = preparationLayerArtAssetId(preparation.state)
       if (preparation.kind !== 'preparation' || accepted !== input.layerReadyArtAssetId) {
         throw new Error('layer-ready art no longer matches the preparation document')
       }
@@ -468,7 +485,13 @@ export function createServices(deps: ServiceDeps): Services {
   })
   const live2dDomain = createLive2DHostDomain({
     documents: live2dDocuments,
-    tools: [...live2dPreparationTools, ...live2dLayerTools, ...live2dLayerAgentTools, ...live2dRigAgentTools]
+    tools: [
+      ...live2dPreparationTools,
+      ...live2dBoardTools,
+      ...live2dLayerTools,
+      ...live2dLayerAgentTools,
+      ...live2dRigAgentTools
+    ]
   })
   let generations: GenerationService
   const artworkImageTool = createArtworkImageGenerationTool({
@@ -583,6 +606,25 @@ export function createServices(deps: ServiceDeps): Services {
     events,
     documents: live2dDocuments,
     agentRuns: agent.harness
+  })
+  const live2dBoardPrompt = new BoardPromptService({
+    db,
+    clock,
+    projects: live2dProjects,
+    documents: live2dDocuments,
+    editRuns: live2dEditRuns,
+    connections: providerConnections,
+    assets,
+    agent: agent.harness
+  })
+  const live2dBoardGeneration = new BoardGenerationService({
+    db,
+    clock,
+    projects: live2dProjects,
+    documents: live2dDocuments,
+    editRuns: live2dEditRuns,
+    connections: providerConnections,
+    agent: agent.harness
   })
   // 图层助手运行只经共享 Harness 执行；候选由适配器校验提案后写入编辑运行。
   const live2dLayerAgentAdapter = new LayerAgentAdapter({
@@ -810,6 +852,8 @@ export function createServices(deps: ServiceDeps): Services {
     live2dPreparation,
     live2dPreparationPlanner,
     live2dReadyArt,
+    live2dBoardPrompt,
+    live2dBoardGeneration,
     live2dPsdAssets,
     live2dProjects,
     live2dSeeThrough,

@@ -37,6 +37,10 @@ interface Live2DDocumentSnapshot {
   documentKind: Live2DDocumentKind
   /** 本次运行审计或读取的主体；来自 run 上下文而不是可被后续编辑改写的文档状态。 */
   subjectAssetId: string | null
+  sourcePromptText: string | null
+  feedback: string | null
+  boardPromptHash: string | null
+  generationSeq: number | null
   /** 本次运行冻结的 PSD 资产；只有图层导入运行携带。 */
   psdAssetId: string | null
   /** 分解运行冻结的准备文档、已接受立绘与提供方选择；其余运行为 null。 */
@@ -139,6 +143,15 @@ function optionalContentHash(context: Record<string, unknown>): string | null {
   return value
 }
 
+function optionalPositiveInteger(context: Record<string, unknown>, key: string): number | null {
+  const value = context[key]
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw invalidSnapshot(`live2d snapshot context ${key} must be a positive integer`)
+  }
+  return value
+}
+
 function optionalPendingOperations(context: Record<string, unknown>): LayerOperation[] | null {
   const value = context.operations
   if (value === undefined) return null
@@ -191,6 +204,10 @@ export function createLive2DHostDomain(input: {
       const documentKind = requireDocumentKind(context.documentKind)
       const projectVersionId = requireContextString(context, 'projectVersionId')
       const subjectAssetId = optionalContextString(context, 'subjectAssetId')
+      const sourcePromptText = nullableContextString(context, 'sourcePromptText')
+      const feedback = nullableContextString(context, 'feedback')
+      const boardPromptHash = nullableContextString(context, 'boardPromptHash')
+      const generationSeq = optionalPositiveInteger(context, 'generationSeq')
       const psdAssetId = optionalContextString(context, 'psdAssetId')
       const preparationDocumentId = nullableContextString(context, 'preparationDocumentId')
       const layerReadyArtAssetId = nullableContextString(context, 'layerReadyArtAssetId')
@@ -263,6 +280,10 @@ export function createLive2DHostDomain(input: {
         documentId: current.id,
         documentKind: current.kind,
         subjectAssetId,
+        sourcePromptText,
+        feedback,
+        boardPromptHash,
+        generationSeq,
         psdAssetId,
         preparationDocumentId,
         layerReadyArtAssetId,

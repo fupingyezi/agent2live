@@ -1,5 +1,9 @@
 import { z } from 'zod'
 import {
+  LIVE2D_BOARD_GENERATION_SCHEMA,
+  LIVE2D_BOARD_PROMPT_SCHEMA,
+  live2dBoardGenerationSchema,
+  live2dBoardPromptSchema,
   targetRequirementsSchema,
   visionObservationSchema,
   type Live2DDocumentDto,
@@ -8,6 +12,7 @@ import {
 import type { AgentDefinition, ContextSection } from '@agent2live/agent-runtime'
 import { normalizeText } from '../../prompt/normalize'
 import {
+  LIVE2D_BOARD_GENERATE_TOOL_ID,
   IMAGE_GENERATE_TOOL_ID,
   IMAGE_INSPECT_TOOL_ID,
   readyArtGenerationResultSchema,
@@ -22,6 +27,10 @@ export const LIVE2D_PREPARATION_AUDIT_MODEL_ID = 'live2d.preparation.audit.model
 export const LIVE2D_PREPARATION_PLAN_ID = 'live2d.preparation.plan'
 
 export const LIVE2D_PREPARATION_READY_ART_ID = 'live2d.preparation.ready_art'
+
+export const LIVE2D_BOARD_PROMPT_AGENT_ID = 'live2d.preparation.board_prompt'
+
+export const LIVE2D_BOARD_GENERATE_AGENT_ID = 'live2d.preparation.board_generate'
 
 export const LIVE2D_PREPARATION_DEFINITION_VERSION = '1.0.0'
 
@@ -43,6 +52,10 @@ export interface Live2DPreparationSnapshot {
   documentKind: string
   /** 运行创建时冻结的审计主体；生成运行没有主体，因此允许为 null。 */
   subjectAssetId: string | null
+  sourcePromptText?: string | null
+  feedback?: string | null
+  boardPromptHash?: string | null
+  generationSeq?: number | null
   documents: {
     preparation: Live2DDocumentDto
     layers: Live2DDocumentDto
@@ -227,12 +240,12 @@ function planSection(state: Record<string, unknown>): ContextSection {
   }
 }
 
-function subjectSection(assetId: string | null): ContextSection {
+function subjectSection(assetId: string | null, id = 'subject'): ContextSection {
   if (assetId === null) {
-    return { id: 'subject', kind: 'sampled', text: NOT_AVAILABLE }
+    return { id, kind: 'sampled', text: NOT_AVAILABLE }
   }
   return {
-    id: 'subject',
+    id,
     kind: 'sampled',
     text: `- assetId=${assetId} role=subject`,
     media: [{ assetId, mimeType: 'image/png' }]
@@ -259,6 +272,45 @@ function readyArtProjection(snapshot: unknown): ContextSection[] {
   const view = snapshotOf(snapshot)
   const state = preparationStateOf(view)
   return [planSection(state), preparationSection(view, state), subjectSection(stringOf(state.subjectAssetId))]
+}
+
+function textSection(id: string, text: string | null): ContextSection {
+  return {
+    id,
+    kind: 'summary',
+    text: text === null || text.trim().length === 0 ? NOT_AVAILABLE : normalizeText(text)
+  }
+}
+
+function boardSourceAssetId(view: Live2DPreparationSnapshot, state: Record<string, unknown>): string | null {
+  const source = recordOf(state.source)
+  return stringOf(view.subjectAssetId) ?? stringOf(source?.assetId) ?? stringOf(state.sourceArtworkAssetId)
+}
+
+function boardPromptProjection(snapshot: unknown): ContextSection[] {
+  const view = snapshotOf(snapshot)
+  const state = preparationStateOf(view)
+  const sourceAssetId = boardSourceAssetId(view, state)
+  const boardAssetId = stringOf(state.boardArtAssetId)
+  return [
+    targetSection(state),
+    preparationSection(view, state),
+    textSection('source-prompt', view.sourcePromptText ?? null),
+    textSection('current-board-prompt', stringOf(state.boardPrompt)),
+    textSection('feedback', view.feedback ?? null),
+    subjectSection(sourceAssetId, 'source-subject'),
+    subjectSection(boardAssetId, 'board-subject')
+  ]
+}
+
+function boardGenerationProjection(snapshot: unknown): ContextSection[] {
+  const view = snapshotOf(snapshot)
+  const state = preparationStateOf(view)
+  return [
+    preparationSection(view, state),
+    textSection('board-prompt-hash', view.boardPromptHash ?? null),
+    subjectSection(boardSourceAssetId(view, state))
+  ]
 }
 
 const AUDIT_SCRIPT_SYSTEM_POLICY = '在冻结的 Live2D 准备文档上运行确定性适用性检查，不生成额外文本。'
@@ -288,6 +340,16 @@ const READY_ART_SYSTEM_POLICY = [
   'Return ONLY a JSON object: {"schemaVersion":"live2d-ready-art-generation/1","candidates":[{"assetId":"...","width":0,"height":0}],"providerVersion":"..."}.',
   'The candidates array must contain exactly the single image returned by the tool.',
   'Do not describe the image in prose and do not call any other tool.'
+].join('\n')
+
+const BOARD_PROMPT_SYSTEM_POLICY = [
+  'You write one complete production prompt for a single-character Live2D reference artwork.',
+  'Return ONLY JSON: {"schemaVersion":"live2d-board-prompt/1","prompt":"..."}.',
+  'Use the supplied source artwork and source prompt as the identity authority. Do not invent character biography or world settings.',
+  'The prompt must describe one neutral front-facing character, transparent or separable background, clear limb separation, and all requested expression and mouth semantics as text only.',
+  'Do not create or describe a multi-panel sheet. The generated image must remain one layer-ready main view.',
+  'When a current prompt exists, revise that complete prompt according to the user feedback and preserve unrelated facts.',
+  'Never return prompt blocks, operations, markdown fences or commentary.'
 ].join('\n')
 
 /** 脚本审计把来源资产从冻结快照注入唯一的工作流步骤，定义本身不保存动态资产 id。 */
@@ -382,9 +444,82 @@ export const live2dPreparationReadyArtDefinition: AgentDefinition = {
   }
 }
 
+/** 提示词 Agent 只返回整段全文，角色板与原提示词都作为身份证据读取。 */
+export const live2dBoardPromptDefinition: AgentDefinition = {
+  id: LIVE2D_BOARD_PROMPT_AGENT_ID,
+  version: LIVE2D_PREPARATION_DEFINITION_VERSION,
+  executionMode: 'model',
+  systemPolicy: BOARD_PROMPT_SYSTEM_POLICY,
+  allowedTools: [],
+  outputSchema: live2dBoardPromptSchema,
+  proposalSchema: LIVE2D_BOARD_PROMPT_SCHEMA,
+  ambiguityPolicy: 'fail_with_questions',
+  projection: {
+    id: LIVE2D_BOARD_PROMPT_AGENT_ID,
+    version: LIVE2D_PREPARATION_DEFINITION_VERSION,
+    project: ({ snapshot }) => boardPromptProjection(snapshot)
+  },
+  limits: {
+    maxSteps: 2,
+    maxWallTimeMs: 300_000,
+    maxToolCalls: 0,
+    contextBudgetTokens: 64_000
+  }
+}
+
+/** 生图工作流只执行一次固定工具调用，提示词正文与序号来自冻结快照。 */
+export const live2dBoardGenerateDefinition: AgentDefinition = {
+  id: LIVE2D_BOARD_GENERATE_AGENT_ID,
+  version: LIVE2D_PREPARATION_DEFINITION_VERSION,
+  executionMode: 'tool_workflow',
+  systemPolicy: 'Generate one single-character Live2D board image from the frozen prompt.',
+  allowedTools: [LIVE2D_BOARD_GENERATE_TOOL_ID],
+  outputSchema: live2dBoardGenerationSchema,
+  proposalSchema: LIVE2D_BOARD_GENERATION_SCHEMA,
+  ambiguityPolicy: 'fail_with_questions',
+  projection: {
+    id: LIVE2D_BOARD_GENERATE_AGENT_ID,
+    version: LIVE2D_PREPARATION_DEFINITION_VERSION,
+    project: ({ snapshot }) => boardGenerationProjection(snapshot)
+  },
+  limits: {
+    maxSteps: 1,
+    maxWallTimeMs: 900_000,
+    maxToolCalls: 1,
+    approvalTimeoutMs: 600_000
+  },
+  toolWorkflow: [
+    {
+      toolId: LIVE2D_BOARD_GENERATE_TOOL_ID,
+      inputFromSnapshot: (snapshot) => {
+        const view = recordOf(snapshot)
+        const projectVersionId = stringOf(view?.projectVersionId)
+        const boardPromptHash = stringOf(view?.boardPromptHash)
+        const generationSeq = view?.generationSeq
+        if (
+          projectVersionId === null ||
+          boardPromptHash === null ||
+          typeof generationSeq !== 'number' ||
+          !Number.isSafeInteger(generationSeq) ||
+          generationSeq < 1
+        ) {
+          throw new Error('live2d board generation snapshot is missing frozen prompt hash or sequence')
+        }
+        return {
+          projectVersionId,
+          boardPromptHash,
+          generationSeq
+        }
+      }
+    }
+  ]
+}
+
 export const live2dPreparationDefinitions: readonly AgentDefinition[] = [
   live2dPreparationAuditScriptDefinition,
   live2dPreparationAuditModelDefinition,
   live2dPreparationPlanDefinition,
-  live2dPreparationReadyArtDefinition
+  live2dPreparationReadyArtDefinition,
+  live2dBoardPromptDefinition,
+  live2dBoardGenerateDefinition
 ]

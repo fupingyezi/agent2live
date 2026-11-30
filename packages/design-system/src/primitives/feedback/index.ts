@@ -12,6 +12,15 @@ export { ErrorState } from './ErrorState'
 /** 页面或表单内的内联提示条。 */
 export { InlineNotice } from './InlineNotice'
 
+/** 管理顶部全局通知队列、关闭与无障碍播报。 */
+export { NotificationProvider, useNotification } from './Notification'
+export type {
+  NotificationContextValue,
+  NotificationInput,
+  NotificationProviderProps,
+  NotificationTone
+} from './Notification'
+
 /** 显示确定或不确定进度的横向进度条。 */
 export { ProgressBar } from './ProgressBar'
 

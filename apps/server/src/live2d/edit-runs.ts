@@ -111,14 +111,20 @@ function parseAssetIds(json: string): string[] {
   return value
 }
 
-function toEditRunDto(row: EditRunRow): Live2DEditRunDto {
+function toEditRunDto(row: EditRunRow, currentContentHash?: string): Live2DEditRunDto {
+  const status =
+    row.status === 'preview_ready' &&
+    currentContentHash !== undefined &&
+    row.base_content_hash !== currentContentHash
+      ? 'stale'
+      : row.status
   return {
     id: row.id,
     agentRunId: row.agent_run_id,
     documentId: row.document_id,
     intent: row.intent,
     operationSource: row.operation_source,
-    status: row.status,
+    status,
     proposalSchema: row.proposal_schema,
     proposalHash: row.proposal_hash,
     baseRowVersion: row.base_row_version,
@@ -305,7 +311,7 @@ export class Live2DEditRunService {
    * 定义 id 只存在于共享运行行，筛选时按 agent_run_id 联结而不是复制到候选表。
    */
   listForDocument(documentId: string, filter: Live2DEditRunListFilter = {}): Live2DEditRunDto[] {
-    this.deps.documents.get(documentId)
+    const document = this.deps.documents.get(documentId)
     const conditions = ['e.document_id = ?']
     const params: string[] = [documentId]
     if ((filter.proposalSchemas?.length ?? 0) > 0) {
@@ -325,7 +331,7 @@ export class Live2DEditRunService {
          order by e.created_at desc, e.id desc`
       )
       .all(...params) as EditRunRow[]
-    return rows.map((row) => toEditRunDto(row))
+    return rows.map((row) => toEditRunDto(row, document.contentHash))
   }
 
   accept(

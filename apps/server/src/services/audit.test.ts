@@ -103,6 +103,20 @@ it('still rejects prompt, message and absolute path metadata', () => {
   expect(count.n).toBe(0)
 })
 
+it('allows structural proposal schema and prompt hash values without prompt bodies', () => {
+  const { db, audit } = setup()
+  audit.append(
+    input({
+      proposalSchema: 'live2d-board-prompt/1',
+      promptHash: 'a'.repeat(64)
+    })
+  )
+  expect(storedMetadata(db)).toEqual({
+    proposalSchema: 'live2d-board-prompt/1',
+    promptHash: 'a'.repeat(64)
+  })
+})
+
 it('applies the size limit to the redacted serialization', () => {
   const { db, audit } = setup()
   audit.append(input({ token: 'x'.repeat(30_000) }))

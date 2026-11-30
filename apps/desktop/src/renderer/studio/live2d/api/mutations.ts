@@ -6,6 +6,10 @@ import type {
   JobDto,
   LayerOperation,
   Live2DPreparationPlanStartResult,
+  Live2DBoardGenerateInput,
+  Live2DBoardPromptInput,
+  Live2DBoardPromptReplaceInput,
+  Live2DBoardSourceUploadResult,
   Live2DReadyArtRunsStartResult,
   Live2DReadyArtUploadResult,
   PlanPreparationInput,
@@ -54,6 +58,14 @@ export interface StartLive2DAuditResult {
 
 export interface SteerAgentRunInput {
   text: string
+}
+
+export interface StartLive2DBoardPromptResult {
+  agentRunId: string
+}
+
+export interface StartLive2DBoardGenerationResult {
+  agentRunId: string
 }
 
 export function createLive2DProject(
@@ -215,6 +227,52 @@ export function uploadReadyArt(
   return live2dApi.request<Live2DReadyArtUploadResult>(
     `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/ready-art-uploads`,
     { method: 'POST', body: form, ifMatch: documentRowVersion, idempotencyKey }
+  )
+}
+
+export function startLive2DBoardPrompt(
+  documentId: string,
+  input: Live2DBoardPromptInput,
+  idempotencyKey = newIdempotencyKey()
+): Promise<StartLive2DBoardPromptResult> {
+  return live2dApi.request<StartLive2DBoardPromptResult>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/preparation/prompt-proposals`,
+    { method: 'POST', body: input, idempotencyKey }
+  )
+}
+
+export function replaceLive2DBoardPrompt(
+  documentId: string,
+  input: Live2DBoardPromptReplaceInput,
+  documentRowVersion: number
+): Promise<Live2DDocumentDto> {
+  return live2dApi.request<Live2DDocumentDto>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/preparation/board-prompt`,
+    { method: 'PUT', body: input, ifMatch: documentRowVersion }
+  )
+}
+
+export function startLive2DBoardGeneration(
+  documentId: string,
+  input: Live2DBoardGenerateInput,
+  idempotencyKey = newIdempotencyKey()
+): Promise<StartLive2DBoardGenerationResult> {
+  return live2dApi.request<StartLive2DBoardGenerationResult>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/preparation/board-generations`,
+    { method: 'POST', body: input, idempotencyKey }
+  )
+}
+
+export function uploadLive2DPreparationSource(
+  documentId: string,
+  file: File,
+  documentRowVersion: number
+): Promise<Live2DBoardSourceUploadResult> {
+  const form = new FormData()
+  form.set('file', file)
+  return live2dApi.request<Live2DBoardSourceUploadResult>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/preparation/source-uploads`,
+    { method: 'POST', body: form, ifMatch: documentRowVersion }
   )
 }
 

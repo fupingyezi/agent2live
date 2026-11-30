@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryRouter } from 'react-router-dom'
+import { NotificationProvider } from '@agent2live/design-system'
 import type { ArtProjectDto, ArtVersionDto, CharacterDto } from '@studio/api'
 import type { Live2DProjectDto, Live2DProjectVersionDto } from './api/types'
 
@@ -183,9 +184,11 @@ function renderRoute(path: string) {
     { initialEntries: [path] }
   )
   return render(
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
+    <NotificationProvider>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </NotificationProvider>
   )
 }
 

@@ -290,6 +290,54 @@ const VISION_POLICY = 'You review the frozen Live2D preparation artwork'
 
 const READY_ART_POLICY = 'You generate one layer-ready Live2D artwork candidate'
 
+const BOARD_PROMPT_POLICY =
+  'You write one complete production prompt for a single-character Live2D reference artwork'
+
+const BOARD_PROMPT_BASE = [
+  '【角色与气质】',
+  '霜，二十岁上下的少女，身形偏瘦，肩线窄，站在画面正中偏前。银白长发及腰，发梢压着一层冷灰渐变，颜色从发根到发尾由亮转暗。神情安静克制，眼神略微下垂，嘴角平直，不做笑。整体气质清冷、干净，不用夸张的表情和动作。',
+  '',
+  '【画面构成】',
+  '正面全身，站姿，双脚并拢，双臂自然垂在身侧，双手完整露在画面里。人物居中，头顶留出约八分之一空白，脚底留出约三十分之一。构图画成平视，肩线与地面保持平行，左右尽量对称，方便后面翻转复用。',
+  '',
+  '【面部与五官】',
+  '脸型偏窄，下颌线清晰但不锐利。眼睛为浅灰绿色，上眼睑线条略重，双眼皮浅；眉毛细而平，眉尾略微下压。鼻梁窄挺，鼻头小。唇薄，唇色接近肤色，只比皮肤深一点。面部不施浓妆，腮红压在颧骨下方。',
+  '',
+  '【发丝与服装】',
+  '头发拆成前发、后发与两侧侧发三组，前发盖住额头约三分之一，留出眉毛；侧发垂到锁骨；后发铺满背部到腰。发饰是一枚深绿色发夹，别在左侧鬓角。上身为米白立领衬衫，外搭深墨绿短外套，袖口挽到小臂；下身为深灰百褶裙，长度到膝；鞋为黑色皮鞋。',
+  '',
+  '【表情与口型】',
+  '需要闭眼、张嘴两张参考，画在同一姿态下，只改眼睛与嘴。闭眼时上眼睑压到睫毛根，不要整块涂黑；张嘴时上下唇分开约两指宽，露出一点牙齿与舌头。两版之间只差这一处，其余部分完全对齐。',
+  '',
+  '【背景与输出】',
+  '透明背景，不画地面与投影，人物边缘留一圈干净的过渡。输出单张主视图，长边不小于 2048 像素，人物完整不出血。手部与袖口的关系要画清楚，手腕与小臂的转折看得见，方便后面单独拆层。'
+].join('\n')
+
+const BOARD_PROMPT_HANDS = BOARD_PROMPT_BASE.replace(
+  '正面全身，站姿，双脚并拢，双臂自然垂在身侧，双手完整露在画面里。人物居中，头顶留出约八分之一空白，脚底留出约三十分之一。构图画成平视，肩线与地面保持平行，左右尽量对称，方便后面翻转复用。',
+  '正面全身，站姿，双脚并拢。双臂自然垂在身侧，双手完整露出并放在身体两侧空处，手腕与袖口之间留出一段空隙，不被袖子盖住。人物居中，头顶留出约八分之一空白，脚底留出约三十分之一。平视构图，肩线与地面保持平行。'
+).replace(
+  '上身为米白立领衬衫，外搭深墨绿短外套，袖口挽到小臂；下身为深灰百褶裙，长度到膝；鞋为黑色皮鞋。',
+  '上身为米白立领衬衫，外搭深墨绿短外套，袖口挽到小臂上端，露出整段手腕与前臂的转折；下身为深灰百褶裙，长度到膝；鞋为黑色皮鞋。'
+)
+
+function contextSection(text: string, id: string): string | null {
+  const match = new RegExp(`^## ${id}\\n([\\s\\S]*?)(?=\\n\\n## |$)`, 'm').exec(text)
+  const value = match?.[1]?.trim() ?? ''
+  return value.length === 0 || value === '(none)' ? null : value
+}
+
+/** 角色板提示词只对遮挡反馈改两节，其余分节保持原样以便差异折叠。 */
+function boardPromptMock(request: ChatRequest): ChatResult | null {
+  if (!systemText(request).includes(BOARD_PROMPT_POLICY)) return null
+  const feedback = contextSection(chatPromptText(request), 'feedback') ?? ''
+  const occluded = feedback.includes('挡住') || feedback.includes('遮挡') || feedback.includes('袖子')
+  return finalMockResult(request, {
+    schemaVersion: 'live2d-board-prompt/1',
+    prompt: occluded ? BOARD_PROMPT_HANDS : BOARD_PROMPT_BASE
+  })
+}
+
 const LAYER_COORDINATOR_POLICY = 'You are the Live2D layer optimization coordinator'
 
 const RIG_COORDINATOR_POLICY = 'You are the Live2D rig optimization coordinator'
@@ -456,6 +504,7 @@ export function live2dMockResponse(request: ChatRequest): ChatResult | null {
   const policy = systemText(request)
   if (policy.includes(VISION_POLICY)) return visionAuditMock(request)
   if (policy.includes(READY_ART_POLICY)) return readyArtMock(request)
+  if (policy.includes(BOARD_PROMPT_POLICY)) return boardPromptMock(request)
   if (policy.includes(LAYER_COORDINATOR_POLICY)) return layerOptimizeMock(request)
   if (policy.includes(RIG_COORDINATOR_POLICY)) return rigOptimizeMock(request)
   return null

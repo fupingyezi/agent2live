@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  LIVE2D_BOARD_PROMPT_SCHEMA,
   SUITABILITY_CHECK_IDS,
   newId,
   type Live2DDocumentDto,
@@ -29,6 +30,8 @@ import type { ProviderInvocationService } from '../src/services/provider-invocat
 import type { ProviderRegistry } from '../src/services/provider-registry'
 import { createAgentRuntime } from '../src/agent/adapter'
 import {
+  LIVE2D_BOARD_GENERATE_AGENT_ID,
+  LIVE2D_BOARD_PROMPT_AGENT_ID,
   LIVE2D_PREPARATION_AUDIT_MODEL_ID,
   LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
   LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
@@ -37,6 +40,8 @@ import {
   LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA,
   LIVE2D_PREPARATION_READY_ART_ID,
   LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA,
+  live2dBoardGenerateDefinition,
+  live2dBoardPromptDefinition,
   live2dPreparationAuditModelDefinition,
   live2dPreparationAuditScriptDefinition,
   live2dPreparationDefinitions,
@@ -48,11 +53,14 @@ import {
   type Live2DPreparationSnapshot
 } from '../src/agent/definitions/live2d-preparation'
 import {
+  LIVE2D_BOARD_GENERATE_TOOL_ID,
   IMAGE_GENERATE_TOOL_ID,
   IMAGE_INSPECT_TOOL_ID,
   IMAGE_OBSERVE_TOOL_ID,
   LIVE2D_PREPARATION_TOOL_VERSION,
+  createLive2DBoardToolHandles,
   createPreparationToolHandles,
+  live2dBoardGenerateInputSchema,
   preparationGenerateInputSchema,
   preparationInspectInputSchema,
   preparationObserveInputSchema,
@@ -356,19 +364,53 @@ function domainWith(fake: FakeDocuments, handles: readonly ToolHandle[]): AgentD
 }
 
 describe('live2d preparation definitions', () => {
-  it('validates four uniquely identified definitions', () => {
+  it('validates the active and legacy definitions with unique identities', () => {
     const ids = live2dPreparationDefinitions.map((definition) => definition.id)
     expect(ids).toEqual([
       LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
       LIVE2D_PREPARATION_AUDIT_MODEL_ID,
       LIVE2D_PREPARATION_PLAN_ID,
-      LIVE2D_PREPARATION_READY_ART_ID
+      LIVE2D_PREPARATION_READY_ART_ID,
+      LIVE2D_BOARD_PROMPT_AGENT_ID,
+      LIVE2D_BOARD_GENERATE_AGENT_ID
     ])
     expect(new Set(ids).size).toBe(live2dPreparationDefinitions.length)
     for (const definition of live2dPreparationDefinitions) {
       expect(definition.version).toBe(LIVE2D_PREPARATION_DEFINITION_VERSION)
       expect(validateAgentDefinition(definition)).toEqual([])
     }
+  })
+
+  it('registers a full-prompt model agent and a one-image generation workflow', () => {
+    expect(live2dBoardPromptDefinition.executionMode).toBe('model')
+    expect(live2dBoardPromptDefinition.allowedTools).toEqual([])
+    expect(live2dBoardPromptDefinition.proposalSchema).toBe(LIVE2D_BOARD_PROMPT_SCHEMA)
+    expect(live2dBoardPromptDefinition.projection).not.toBeNull()
+
+    expect(live2dBoardGenerateDefinition.executionMode).toBe('tool_workflow')
+    expect(live2dBoardGenerateDefinition.allowedTools).toEqual([LIVE2D_BOARD_GENERATE_TOOL_ID])
+    expect(live2dBoardGenerateDefinition.projection).not.toBeNull()
+    expect(live2dBoardGenerateDefinition.toolWorkflow).toHaveLength(1)
+    const step = live2dBoardGenerateDefinition.toolWorkflow?.[0]
+    expect(step && 'inputFromSnapshot' in step).toBe(true)
+    if (!step || !('inputFromSnapshot' in step)) throw new Error('expected snapshot input')
+    expect(
+      step.inputFromSnapshot({
+        projectVersionId: PROJECT_VERSION_ID,
+        boardPromptHash: PLAN_HASH,
+        generationSeq: 7
+      })
+    ).toEqual({
+      projectVersionId: PROJECT_VERSION_ID,
+      boardPromptHash: PLAN_HASH,
+      generationSeq: 7
+    })
+    expect(
+      live2dBoardPromptDefinition.outputSchema.safeParse({
+        schemaVersion: 'live2d-board-prompt/1',
+        prompt: '单角色正面主视图'
+      }).success
+    ).toBe(true)
   })
 
   it('keeps least-privilege tools, proposal schemas and bounded limits', () => {
@@ -821,14 +863,14 @@ describe('live2d preparation runtime registration', () => {
     for (const run of modelRuns) await bundle.harness.interrupt(run.id)
 
     const reverseRun = await bundle.harness.createRun({
-      definitionId: 'prompt.reverse',
+      definitionId: 'artwork.prompt.reverse',
       definitionVersion: '1.0.0',
       scope: { kind: 'artProject', id: 'artProject_registration' },
       context: {},
       provider: { connectionId: 'conn_test', modelId: 'model_test' },
       idempotencyKey: 'prompt-reverse-registration'
     })
-    expect(reverseRun.definitionId).toBe('prompt.reverse')
+    expect(reverseRun.definitionId).toBe('artwork.prompt.reverse')
     await bundle.harness.interrupt(reverseRun.id)
   })
 
@@ -903,6 +945,85 @@ describe('live2d preparation runtime registration', () => {
     expect(() => preparationAuditScriptInput(missing)).toThrow(
       'live2d preparation snapshot is missing subjectAssetId'
     )
+  })
+})
+
+describe('live2d character board generation tool', () => {
+  it('binds the current frozen prompt hash and rejects stale or foreign documents', async () => {
+    const preparation = documentDto('l2ddoc_board', 'preparation', {
+      boardPrompt: '单角色正面主视图',
+      boardPromptHash: PLAN_HASH,
+      source: { kind: 'art_version', assetId: SOURCE_ARTWORK_ASSET_ID }
+    })
+    const documents = {
+      get() {
+        return preparation
+      },
+      listVersionDocuments() {
+        return [preparation]
+      }
+    } as unknown as Live2DDocumentService
+    const handle = createLive2DBoardToolHandles({
+      documents,
+      generate: async () => ({
+        schemaVersion: 'live2d-board-generation/1',
+        assetId: 'ast_board',
+        width: 1024,
+        height: 1536,
+        promptHash: PLAN_HASH,
+        generationSeq: 4,
+        providerVersion: 'mock-image/1'
+      })
+    })[0]!
+
+    expect(toolSpecOfHandle(handle)).toMatchObject({
+      id: LIVE2D_BOARD_GENERATE_TOOL_ID,
+      sideEffect: 'external'
+    })
+    const scope = scopeOf(handle)
+    const context = {
+      run: { id: 'arun_board', scope: { kind: 'live2dDocument', id: preparation.id } }
+    }
+    await expect(
+      scope.resolveBinding(
+        {
+          projectVersionId: PROJECT_VERSION_ID,
+          boardPromptHash: PLAN_HASH,
+          generationSeq: 4
+        },
+        context
+      )
+    ).resolves.toMatchObject({
+      rootScope: context.run.scope,
+      resource: { kind: 'live2dDocument', id: preparation.id }
+    })
+    await expect(
+      scope.resolveBinding(
+        {
+          projectVersionId: PROJECT_VERSION_ID,
+          boardPromptHash: CHANGED_HASH,
+          generationSeq: 4
+        },
+        context
+      )
+    ).rejects.toThrow(/boardPromptHash/)
+    await expect(
+      scope.resolveBinding(
+        {
+          projectVersionId: 'l2dpv_other',
+          boardPromptHash: PLAN_HASH,
+          generationSeq: 4
+        },
+        context
+      )
+    ).rejects.toThrow(/projectVersionId/)
+    expect(
+      live2dBoardGenerateInputSchema.safeParse({
+        projectVersionId: PROJECT_VERSION_ID,
+        boardPromptHash: PLAN_HASH,
+        generationSeq: 0
+      }).success
+    ).toBe(false)
   })
 })
 

@@ -1,4 +1,4 @@
-/** 立绘准备页面：按版本读取准备文档、审计报告与分层用立绘候选。 */
+/** 立绘准备页面：角色板提示词提案、主图生成与当前角色板确认。 */
 export { PreparationView } from './PreparationView'
 
 export type { PreparationViewProps } from './PreparationView'

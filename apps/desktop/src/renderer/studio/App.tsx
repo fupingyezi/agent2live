@@ -1,6 +1,6 @@
 import React from 'react'
 import { Navigate, Route, RouterProvider, createHashRouter, createRoutesFromElements } from 'react-router-dom'
-import type { EmptyProps } from '@agent2live/design-system'
+import { NotificationProvider, type EmptyProps } from '@agent2live/design-system'
 import { StudioAppShell } from '@studio/components'
 import {
   ArtWorkbenchPage,
@@ -29,4 +29,8 @@ const router = createHashRouter(
   )
 )
 
-export const App: React.FC<EmptyProps> = () => <RouterProvider router={router} />
+export const App: React.FC<EmptyProps> = () => (
+  <NotificationProvider>
+    <RouterProvider router={router} />
+  </NotificationProvider>
+)

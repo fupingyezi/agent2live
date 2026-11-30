@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { NotificationProvider } from '@agent2live/design-system'
 import type {
   Live2DDocumentDto,
   Live2DEditRunDto,
@@ -288,17 +289,21 @@ beforeEach(() => {
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=layers']}>
-        <LocationView />
-        <Routes>
-          <Route
-            path="/characters/:characterId/live2d"
-            element={<LayerView characterId="chr_1" projectId="l2d_1" versionId="l2dv_1" versionNumber={1} />}
-          />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>
+    <NotificationProvider>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=layers']}>
+          <LocationView />
+          <Routes>
+            <Route
+              path="/characters/:characterId/live2d"
+              element={
+                <LayerView characterId="chr_1" projectId="l2d_1" versionId="l2dv_1" versionNumber={1} />
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </NotificationProvider>
   )
 }
 
@@ -729,7 +734,9 @@ describe('LayerView', () => {
     const actions = screen.getByTestId('workbench-actions')
     await user.click(within(actions).getByRole('button', { name: '采用这套图层' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('接受失败')
+    const region = await screen.findByRole('region', { name: '通知' })
+    expect(within(region).getByRole('alert')).toHaveTextContent('接受失败')
+    expect(screen.getByTestId('layer-page').querySelector('[role="alert"]')).toBeNull()
     expect(mutationApi.acceptEditRun).toHaveBeenCalledWith('doc_layers', 'edit_run_1', 4)
     expect(mutationApi.setLive2DStage).not.toHaveBeenCalled()
     const location = screen.getByTestId('location-display').textContent ?? ''

@@ -443,6 +443,19 @@ export interface Live2DEditRunListResponse {
   items: Live2DEditRunDto[]
 }
 
+export interface Live2DBoardPromptStartResult {
+  agentRunId: string
+}
+
+export interface Live2DBoardGenerationStartResult {
+  agentRunId: string
+}
+
+export interface Live2DBoardSourceUploadResult {
+  assetId: string
+  document: Live2DDocumentDto
+}
+
 export interface Live2DPreparationPlanStartResult {
   agentRunId: string | null
   planHash: string
@@ -815,6 +828,9 @@ export const responseTypeNames = [
   'Live2DEditOperationListResponse',
   'Live2DEditRunDto',
   'Live2DEditRunListResponse',
+  'Live2DBoardPromptStartResult',
+  'Live2DBoardGenerationStartResult',
+  'Live2DBoardSourceUploadResult',
   'Live2DAuditDecisionDto',
   'Live2DAuditDto',
   'Live2DAuditStartResult',

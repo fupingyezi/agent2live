@@ -609,6 +609,24 @@ describe('live2d edit run service', () => {
     }
   })
 
+  it('projects a preview candidate as stale after the document base changes', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const recorded = await recordFor(ctx, seed, { candidateState: { boardPrompt: '新提示词' } })
+      const current = ctx.services.live2dDocuments.get(recorded.document.id)
+      ctx.services.live2dDocuments.patch(
+        current.id,
+        { state: { ...current.state, boardPrompt: '手工修改后的提示词' } },
+        current.rowVersion,
+        IDS
+      )
+
+      expect(ctx.services.live2dEditRuns.listForDocument(current.id)[0]?.status).toBe('stale')
+    } finally {
+      await ctx.close()
+    }
+  })
+
   it('filters candidates by proposal schema and by agent run definition', async () => {
     const { ctx, seed } = await fixture()
     try {

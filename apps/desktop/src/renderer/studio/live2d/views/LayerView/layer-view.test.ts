@@ -250,6 +250,16 @@ describe('layerSummary', () => {
   })
 })
 
+describe('preparationLayerReadyAssetId', () => {
+  it('uses the accepted character board and falls back to the legacy layer-ready asset', () => {
+    expect(
+      preparationLayerReadyAssetId(documentOf('preparation', { boardArtAssetId: 'asset_board' }, 'hash'))
+    ).toBe('asset_board')
+    expect(preparationLayerReadyAssetId(preparationDoc('asset_legacy'))).toBe('asset_legacy')
+    expect(preparationLayerReadyAssetId(preparationDoc(null))).toBeNull()
+  })
+})
+
 describe('candidateAcceptable', () => {
   it('accepts a preview-ready candidate whose validation passed on the current base', () => {
     expect(candidateAcceptable(candidate(), layersDoc())).toBe(true)

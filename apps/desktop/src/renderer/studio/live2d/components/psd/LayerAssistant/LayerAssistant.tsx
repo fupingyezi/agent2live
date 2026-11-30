@@ -8,6 +8,7 @@ import {
   StatusPill,
   Textarea,
   Thumbnail,
+  useNotification,
   type StatusTone
 } from '@agent2live/design-system'
 import {
@@ -259,13 +260,13 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   onClearSelection
 }) => {
   const queryClient = useQueryClient()
+  const { notify } = useNotification()
   const [intent, setIntent] = React.useState('')
   const [submittedIntent, setSubmittedIntent] = React.useState<string | null>(null)
   const [targetLayerIds, setTargetLayerIds] = React.useState<string[]>([])
   const [runId, setRunId] = React.useState<string | null>(null)
   const [runStatus, setRunStatus] = React.useState<AgentRunStatus | null>(null)
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
-  const [actionError, setActionError] = React.useState<string | null>(null)
   const [selectedCandidateId, setSelectedCandidateId] = React.useState<string | null>(null)
   const intentRef = React.useRef<HTMLTextAreaElement | null>(null)
 
@@ -306,11 +307,10 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
 
   const runAction = async (action: string, operation: () => Promise<void>): Promise<void> => {
     setBusyAction(action)
-    setActionError(null)
     try {
       await operation()
     } catch (error) {
-      setActionError(failureText(error))
+      notify({ tone: 'danger', title: 'AI 图层助手启动失败', message: failureText(error) })
     } finally {
       setBusyAction(null)
     }
@@ -488,12 +488,6 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
           <Send size={16} aria-hidden="true" />
         </Button>
       </div>
-
-      {actionError ? (
-        <p className={styles.error} role="alert">
-          {actionError}
-        </p>
-      ) : null}
 
       {runId !== null ? (
         <AgentRunPanel runId={runId} title="图层 AI 运行" onRunStatusChange={handleRunStatusChange} />

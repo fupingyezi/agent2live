@@ -1,6 +1,11 @@
 import sharp from 'sharp'
 import { z } from 'zod'
-import { SUITABILITY_CHECK_IDS, suitabilityCheckSchema, type Live2DDocumentDto } from '@agent2live/contracts'
+import {
+  SUITABILITY_CHECK_IDS,
+  live2dBoardGenerationSchema,
+  suitabilityCheckSchema,
+  type Live2DDocumentDto
+} from '@agent2live/contracts'
 import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
 import type { Live2DDocumentService } from '../../live2d/documents'
 import type { AssetService } from '../../services/assets'
@@ -22,6 +27,8 @@ export const IMAGE_INSPECT_TOOL_ID = 'image.inspect'
 export const IMAGE_OBSERVE_TOOL_ID = 'image.observe'
 
 export const IMAGE_GENERATE_TOOL_ID = 'image.generate'
+
+export const LIVE2D_BOARD_GENERATE_TOOL_ID = 'live2d.board.generate'
 
 /** 视觉裁剪只暴露固定三段身体区域，模型不能请求任意像素范围。 */
 export const PREPARATION_CROP_IDS = ['head', 'hands', 'feet'] as const
@@ -82,6 +89,16 @@ export const preparationGenerateInputSchema = z
   .strict()
 
 export type PreparationGenerateInput = z.input<typeof preparationGenerateInputSchema>
+
+export const live2dBoardGenerateInputSchema = z
+  .object({
+    projectVersionId: entityIdSchema,
+    boardPromptHash: hashSchema,
+    generationSeq: z.number().int().positive()
+  })
+  .strict()
+
+export type Live2DBoardGenerateInput = z.infer<typeof live2dBoardGenerateInputSchema>
 
 const foregroundSchema = z
   .object({
@@ -171,6 +188,13 @@ export type GenerateCallback = (
   input: PreparationGenerateInput,
   context: PreparationToolContext
 ) => ReadyArtGenerationResult | Promise<ReadyArtGenerationResult>
+
+export type BoardGenerateCallback = (
+  input: Live2DBoardGenerateInput,
+  context: PreparationToolContext
+) =>
+  | ReturnType<typeof live2dBoardGenerationSchema.parse>
+  | Promise<ReturnType<typeof live2dBoardGenerationSchema.parse>>
 
 export interface PreparationToolHandlesInput {
   inspect: InspectCallback
@@ -375,6 +399,51 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
     async (value, context) => input.generate(value, { runId: context.runId, signal: context.signal })
   )
   return [inspect, observe, generate]
+}
+
+/** 角色板生成只读取文档中已经应用的提示词 hash，模型无法替换正文或伪造序号。 */
+export function createLive2DBoardToolHandles(input: {
+  documents: Pick<Live2DDocumentService, 'get'>
+  generate: BoardGenerateCallback
+}): readonly ToolHandle[] {
+  const scope = preparationScope({
+    toolId: LIVE2D_BOARD_GENERATE_TOOL_ID,
+    documents: input.documents,
+    sourceArtworkAssetId: () => '',
+    validate(value, document) {
+      const parsed = parseScopeInput(live2dBoardGenerateInputSchema, value, LIVE2D_BOARD_GENERATE_TOOL_ID)
+      requirePreparationDocument(document, parsed.projectVersionId)
+      const currentHash = stateString(document.state, 'boardPromptHash')
+      if (currentHash === null || currentHash !== parsed.boardPromptHash) {
+        throw new Error(`${LIVE2D_BOARD_GENERATE_TOOL_ID} boardPromptHash is stale`)
+      }
+    }
+  })
+  const generate = defineTool(
+    {
+      id: LIVE2D_BOARD_GENERATE_TOOL_ID,
+      version: LIVE2D_PREPARATION_TOOL_VERSION,
+      description: '按冻结的角色板提示词生成一张单角色主视图。',
+      inputSchema: live2dBoardGenerateInputSchema,
+      outputSchema: live2dBoardGenerationSchema,
+      parametersJson: toolParameters(
+        {
+          projectVersionId: { type: 'string' },
+          boardPromptHash: { type: 'string' },
+          generationSeq: { type: 'integer', minimum: 1 }
+        },
+        ['projectVersionId', 'boardPromptHash', 'generationSeq']
+      ),
+      sideEffect: 'external',
+      approval: 'always',
+      scope,
+      timeoutMs: 900_000,
+      maxOutputBytes: GENERATE_MAX_OUTPUT_BYTES,
+      concurrency: 'exclusive'
+    },
+    async (value, context) => input.generate(value, { runId: context.runId, signal: context.signal })
+  )
+  return [generate]
 }
 
 /** 三段固定比例覆盖头、手、脚；坐标基于长边受限后的图像，裁剪成本始终有界。 */

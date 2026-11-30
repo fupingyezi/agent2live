@@ -8,6 +8,7 @@ import {
   StatusPill,
   TechnicalDetailsDisclosure,
   TextField,
+  useNotification,
   type StatusTone
 } from '@agent2live/design-system'
 import type { AgentRunStatus } from '@agent2live/contracts'
@@ -45,6 +46,8 @@ export interface AgentRunPanelProps {
   onRejectEditRun?: (editRunId: string) => void
   /** 父级需要按运行状态切换页面阶段时从这里取状态，避免再开一条事件流。 */
   onRunStatusChange?: (status: AgentRunStatus) => void
+  /** 父级页面复用同一事件流展示流程进度，不重复订阅运行。 */
+  onProgressChange?: (progress: number | null) => void
 }
 
 interface AgentRunQuestion {
@@ -332,12 +335,13 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   editRun = null,
   onAcceptEditRun,
   onRejectEditRun,
-  onRunStatusChange
+  onRunStatusChange,
+  onProgressChange
 }) => {
   const queryClient = useQueryClient()
+  const { notify } = useNotification()
   const { run, events, status: streamStatus } = useAgentRun(runId)
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
-  const [actionError, setActionError] = React.useState<string | null>(null)
   const [steerText, setSteerText] = React.useState('')
   const [answers, setAnswers] = React.useState<Record<string, string>>({})
 
@@ -352,6 +356,9 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   const eventViews = agentRunEventViews(events).slice(-12)
   const progressLine = latestRunProgress(events) ?? ACTIVE_STATUS_PROGRESS[runStatus] ?? null
   const progressValue = runtimeProgressValue(events)
+  React.useEffect(() => {
+    onProgressChange?.(progressValue ?? null)
+  }, [onProgressChange, progressValue])
   const canAccept = editRun?.status === 'preview_ready' && typeof onAcceptEditRun === 'function'
 
   // 运行只暴露审批 id 之外的进度字段；挂起审批按 run 查询，按钮出现前无需理解工具绑定。
@@ -372,7 +379,6 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
 
   const runAction = async (action: string, operation: () => Promise<unknown>): Promise<void> => {
     setBusyAction(action)
-    setActionError(null)
     try {
       await operation()
       await Promise.all([
@@ -380,7 +386,11 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
         queryClient.invalidateQueries({ queryKey: live2dKeys.pendingApproval(runId) })
       ])
     } catch (error) {
-      setActionError(error instanceof Error ? error.message.slice(0, 200) : '操作失败')
+      notify({
+        tone: 'danger',
+        title: 'Agent 运行操作失败',
+        message: error instanceof Error ? error.message.slice(0, 200) : '操作失败'
+      })
     } finally {
       setBusyAction(null)
     }
@@ -567,12 +577,6 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
           </div>
           {canAccept ? null : <p className={styles.empty}>{editRunBlockReason(editRun.status)}</p>}
         </div>
-      ) : null}
-
-      {actionError ? (
-        <p className={styles.error} role="alert">
-          {actionError}
-        </p>
       ) : null}
     </section>
   )

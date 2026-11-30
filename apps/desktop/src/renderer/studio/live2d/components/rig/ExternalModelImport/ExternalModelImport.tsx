@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, FileDropZone, InlineNotice, ProgressBar } from '@agent2live/design-system'
+import { Button, FileDropZone, InlineNotice, ProgressBar, useNotification } from '@agent2live/design-system'
 import { formatBytes } from '@studio/format'
 import { importModelPackage } from '../../../api/mutations'
 import type { ModelImportStartResult } from '../../../api/types'
@@ -40,10 +40,10 @@ export const ExternalModelImport: React.FC<ExternalModelImportProps> = ({
   compact = false,
   onImported
 }) => {
+  const { notify } = useNotification()
   const [file, setFile] = React.useState<File | null>(null)
   const [validation, setValidation] = React.useState<string | null>(null)
   const [importing, setImporting] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
   const [imported, setImported] = React.useState<ModelImportStartResult | null>(null)
 
   const selectFiles = (files: File[]): void => {
@@ -51,7 +51,6 @@ export const ExternalModelImport: React.FC<ExternalModelImportProps> = ({
     if (!candidate) return
     const problem = validateModelArchiveFile(candidate)
     setImported(null)
-    setError(null)
     if (problem !== null) {
       setFile(null)
       setValidation(problem)
@@ -64,7 +63,6 @@ export const ExternalModelImport: React.FC<ExternalModelImportProps> = ({
   const startImport = (): void => {
     if (file === null || importing || disabled) return
     setImporting(true)
-    setError(null)
     setImported(null)
     void importModelPackage(versionId, file)
       .then(async (result) => {
@@ -73,7 +71,7 @@ export const ExternalModelImport: React.FC<ExternalModelImportProps> = ({
         await onImported(result)
       })
       .catch((reason: unknown) => {
-        setError(failureText(reason))
+        notify({ tone: 'danger', title: '模型包导入失败', message: failureText(reason) })
       })
       .finally(() => {
         setImporting(false)
@@ -107,7 +105,6 @@ export const ExternalModelImport: React.FC<ExternalModelImportProps> = ({
           {validation}
         </p>
       ) : null}
-      {error !== null ? <InlineNotice tone="danger">{error}</InlineNotice> : null}
       {file !== null ? (
         <p className={styles.muted}>
           已选择：{file.name}（{formatBytes(file.size)}）

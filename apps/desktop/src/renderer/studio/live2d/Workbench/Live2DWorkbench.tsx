@@ -13,6 +13,7 @@ export interface Live2DWorkbenchProps {
   stage: Live2DUIStage
   versions: Live2DProjectVersionDto[]
   saveState: Live2DSaveState
+  statusLabel?: string | null
   onBack(): void
   onSelectStage(stage: Live2DUIStage): void
   onOpenVersion(versionId: string): void
@@ -29,6 +30,7 @@ export const Live2DWorkbench: React.FC<Live2DWorkbenchProps> = ({
   stage,
   versions,
   saveState,
+  statusLabel = null,
   onBack,
   onSelectStage,
   onOpenVersion,
@@ -56,6 +58,7 @@ export const Live2DWorkbench: React.FC<Live2DWorkbenchProps> = ({
         sourceArtVersionNumber={version.sourceArtVersionNumber}
         stage={stage}
         saveState={saveState}
+        statusLabel={statusLabel}
         onBack={onBack}
         onSelectStage={onSelectStage}
         onOpenHistory={() => setHistoryOpen(true)}

@@ -5,6 +5,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { NotificationProvider } from '@agent2live/design-system'
 import type { AgentRunDto } from '../../../api/types'
 import type { AgentRunStreamItem } from '@studio/api'
 
@@ -126,9 +127,11 @@ function setHook(input: {
 function renderPanel(props: Partial<React.ComponentProps<typeof AgentRunPanel>> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
-    <QueryClientProvider client={client}>
-      <AgentRunPanel runId="run_1" title="审计运行" {...props} />
-    </QueryClientProvider>
+    <NotificationProvider>
+      <QueryClientProvider client={client}>
+        <AgentRunPanel runId="run_1" title="审计运行" {...props} />
+      </QueryClientProvider>
+    </NotificationProvider>
   )
 }
 
@@ -371,5 +374,18 @@ describe('AgentRunPanel', () => {
     await waitFor(() => {
       expect(agentApi.resumeAgentRun).toHaveBeenCalledWith('run_1')
     })
+  })
+
+  it('shows an operation failure in the global notification region', async () => {
+    const user = userEvent.setup()
+    agentApi.interruptAgentRun.mockRejectedValueOnce(new Error('中断失败'))
+    setHook({ run: makeRun({ status: 'running' }) })
+    renderPanel()
+
+    await user.click(screen.getByRole('button', { name: '中断' }))
+
+    const region = await screen.findByRole('region', { name: '通知' })
+    expect(within(region).getByRole('alert')).toHaveTextContent('中断失败')
+    expect(screen.getByTestId('agent-run-panel-run_1').querySelector('[role="alert"]')).toBeNull()
   })
 })

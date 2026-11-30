@@ -21,6 +21,7 @@ import {
   live2dLayerDecomposeDefinition
 } from '../../agent/definitions/live2d-layers'
 import { AppError } from '../../errors'
+import { preparationLayerArtAssetId } from '../preparation/layer-art'
 import type { AssetService } from '../../services/assets'
 import type { RequestIds } from '../../services/request-ids'
 import type { Live2DDocumentService } from '../documents'
@@ -133,7 +134,7 @@ export class SeeThroughService {
     const consentHash = this.requireConsent(projectVersionId, input)
     const preparation = this.versionDocument(version.id, 'preparation')
     const layers = this.versionDocument(version.id, 'layers')
-    const layerReadyArtAssetId = stringOf(preparation.state.layerReadyArtAssetId)
+    const layerReadyArtAssetId = preparationLayerArtAssetId(preparation.state)
     if (layerReadyArtAssetId === null) {
       throw new AppError('REQUEST_INVALID', {
         reason: 'preparation layer-ready art is required before See-through'
@@ -318,7 +319,7 @@ export class SeeThroughService {
     if (
       preparation.kind !== 'preparation' ||
       preparation.live2dProjectVersionId !== expected.projectVersionId ||
-      stringOf(preparation.state.layerReadyArtAssetId) !== expected.layerReadyArtAssetId
+      preparationLayerArtAssetId(preparation.state) !== expected.layerReadyArtAssetId
     ) {
       return
     }

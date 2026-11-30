@@ -26,6 +26,38 @@ const envelope = {
   finalOutput: { answer: 2 }
 }
 
+const BOARD_PROMPT_SYSTEM =
+  'You write one complete production prompt for a single-character Live2D reference artwork.'
+
+function boardPromptRequest(feedback: string): ChatRequest {
+  return {
+    messages: [
+      { role: 'system', content: BOARD_PROMPT_SYSTEM },
+      { role: 'user', content: `## source-prompt\n(none)\n\n## feedback\n${feedback}` }
+    ]
+  }
+}
+
+describe('mock board prompt', () => {
+  it('returns the six-section prompt and exposes hand feedback as a two-section revision', async () => {
+    const provider = createMockChatProvider()
+    const base = await provider.generate(boardPromptRequest('(none)'), { requestId: 'b1' })
+    const basePrompt = (JSON.parse(base.text) as { schemaVersion: string; prompt: string }).prompt
+
+    expect(JSON.parse(base.text)).toMatchObject({ schemaVersion: 'live2d-board-prompt/1' })
+    expect(basePrompt).toContain('【角色与气质】')
+    expect(basePrompt).toContain('【背景与输出】')
+
+    const revised = await provider.generate(boardPromptRequest('手被袖子挡住了，让它露出来'), {
+      requestId: 'b2'
+    })
+    const revisedPrompt = (JSON.parse(revised.text) as { prompt: string }).prompt
+
+    expect(revisedPrompt).toContain('露出整段手腕与前臂的转折')
+    expect(revisedPrompt).not.toBe(basePrompt)
+  })
+})
+
 describe('mock chat tool round-trip', () => {
   it('emits the first pending tool call', async () => {
     const provider = createMockChatProvider()

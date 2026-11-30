@@ -5,6 +5,7 @@ import {
   InlineNotice,
   StatusPill,
   TechnicalDetailsDisclosure,
+  useNotification,
   type StatusTone
 } from '@agent2live/design-system'
 import type { ModelBuildDto } from '../../../api/types'
@@ -30,7 +31,6 @@ export interface HandoffReadyPanelProps {
   handingOff: boolean
   submitBlock: string | null
   handoffReason: string | null
-  error: string | null
   onRunProbe(): void
   onSubmit(): void
 }
@@ -44,7 +44,6 @@ export interface RigAcceptance {
   delivered: boolean
   submitting: boolean
   handingOff: boolean
-  error: string | null
   submit(): void
   deliver(): void
 }
@@ -73,16 +72,15 @@ export function useRigAcceptance(
   probeRecord: RigProbeRecord | null
 ): RigAcceptance {
   const queryClient = useQueryClient()
+  const { notify } = useNotification()
   const [verifiedBuild, setVerifiedBuild] = React.useState<ModelBuildDto | null>(null)
   const [submitting, setSubmitting] = React.useState(false)
   const [handingOff, setHandingOff] = React.useState(false)
   const [delivered, setDelivered] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
 
   React.useEffect(() => {
     setVerifiedBuild(null)
     setDelivered(false)
-    setError(null)
   }, [build?.id, build?.inputHash, probeRecord?.buildId, probeRecord?.inputHash])
 
   const recordMatches = rigProbeRecordMatchesBuild(probeRecord, build)
@@ -107,7 +105,6 @@ export function useRigAcceptance(
   const submit = (): void => {
     if (build === null || plan === null || probeRecord === null || submitBlock !== null) return
     setSubmitting(true)
-    setError(null)
     void recordModelStageValidation(build.id, stageValidationInputFromPlan(plan), build.rowVersion)
       .then(async (returned) => {
         setVerifiedBuild(returned)
@@ -117,7 +114,7 @@ export function useRigAcceptance(
         ])
       })
       .catch((reason: unknown) => {
-        setError(failureText(reason))
+        notify({ tone: 'danger', title: '提交体验验收失败', message: failureText(reason) })
       })
       .finally(() => {
         setSubmitting(false)
@@ -127,7 +124,6 @@ export function useRigAcceptance(
   const deliver = (): void => {
     if (build === null || handoffBuild === null) return
     setHandingOff(true)
-    setError(null)
     void requestModelHandoffReady(build.live2dProjectVersionId, handoffBuild.id, handoffBuild.rowVersion)
       .then(async () => {
         setDelivered(true)
@@ -138,7 +134,7 @@ export function useRigAcceptance(
         ])
       })
       .catch((reason: unknown) => {
-        setError(failureText(reason))
+        notify({ tone: 'danger', title: '标记交付就绪失败', message: failureText(reason) })
       })
       .finally(() => {
         setHandingOff(false)
@@ -153,7 +149,6 @@ export function useRigAcceptance(
     delivered: deliveredState,
     submitting,
     handingOff,
-    error,
     submit,
     deliver
   }
@@ -171,7 +166,6 @@ export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
   handingOff,
   submitBlock,
   handoffReason,
-  error,
   onRunProbe,
   onSubmit
 }) => {
@@ -243,12 +237,6 @@ export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
           提交体验验收
         </Button>
       </div>
-
-      {error !== null ? (
-        <p className={styles.error} role="alert">
-          {error}
-        </p>
-      ) : null}
     </section>
   )
 }

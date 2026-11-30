@@ -11,6 +11,7 @@ import {
   StatusPill,
   Thumbnail,
   WorkbenchLayout,
+  useNotification,
   type StatusTone
 } from '@agent2live/design-system'
 import {
@@ -495,8 +496,8 @@ const LayerCompositionCheck: React.FC<LayerCompositionCheckProps> = ({
 export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, versionId, versionNumber }) => {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const { notify } = useNotification()
   const [busy, setBusy] = React.useState<string | null>(null)
-  const [pageError, setPageError] = React.useState<string | null>(null)
   const [uploading, setUploading] = React.useState(false)
   const [activeRun, setActiveRun] = React.useState<ActiveLayerRun | null>(null)
   const [selectedRunId, setSelectedRunId] = React.useState<string | null>(null)
@@ -628,12 +629,15 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
 
   const runAction = async (action: string, operation: () => Promise<void>): Promise<boolean> => {
     setBusy(action)
-    setPageError(null)
     try {
       await operation()
       return true
     } catch (error) {
-      setPageError(failureText(error))
+      notify({
+        tone: 'danger',
+        title: action === 'accept' ? '采用候选失败' : action === 'reject' ? '拒绝候选失败' : '操作失败',
+        message: failureText(error)
+      })
       return false
     } finally {
       setBusy(null)
@@ -656,7 +660,6 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
 
   const uploadPsd = async (file: File, signal: AbortSignal): Promise<void> => {
     setUploading(true)
-    setPageError(null)
     try {
       const started = await startLayerPsdImport(versionId, file, { signal })
       setActiveRun({
@@ -703,7 +706,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     if (candidate === undefined) return
     const blockReason = candidateAcceptBlockReason(candidate, layersDocument)
     if (blockReason !== null) {
-      setPageError(blockReason)
+      notify({ tone: 'warning', title: '还不能采用候选', message: blockReason })
       return
     }
     void runAction('accept', async () => {
@@ -970,12 +973,6 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
               </Button>
             </div>
           </div>
-
-          {pageError ? (
-            <p className={styles.error} role="alert">
-              {pageError}
-            </p>
-          ) : null}
 
           <section className={styles.centerCard} aria-label="分层结果">
             <LayerReviewCanvas

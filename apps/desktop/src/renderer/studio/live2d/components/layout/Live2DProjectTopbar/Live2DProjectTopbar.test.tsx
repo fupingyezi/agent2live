@@ -22,7 +22,8 @@ const SAVE_STATES: Array<{ stage: Live2DUIStage; state: Live2DSaveState; label: 
   { stage: 'rig', state: 'saved', label: '绑定文档已保存' },
   { stage: 'prepare', state: 'dirty', label: '准备文档有未保存修改' },
   { stage: 'rig', state: 'dirty', label: '绑定需要重做' },
-  { stage: 'psd', state: 'busy', label: '正在处理' }
+  { stage: 'psd', state: 'busy', label: '正在处理' },
+  { stage: 'prepare', state: 'running', label: '正在生成角色板' }
 ]
 
 function renderTopbar(overrides: Partial<Live2DProjectTopbarProps> = {}): Live2DProjectTopbarProps {
@@ -79,7 +80,7 @@ describe('Live2DProjectTopbar', () => {
     ])
     expect(within(rails[0]!).getAllByRole('button')).toHaveLength(4)
     expect(screen.getByTestId('live2d-stage-psd')).toHaveTextContent('图层工作台')
-    expect(screen.getByText('3/4 图层工作台')).toBeInTheDocument()
+    expect(screen.getByText(/3 \/ 4\s*图层工作台/)).toBeInTheDocument()
     expect(screen.getByTestId('live2d-stage-psd')).toHaveAttribute('aria-current', 'page')
     expect(screen.getByTestId('live2d-stage-prepare')).not.toHaveAttribute('aria-current')
   })
@@ -104,6 +105,13 @@ describe('Live2DProjectTopbar', () => {
       expect(screen.getByTestId('live2d-project-topbar')).toHaveAttribute('data-save-state', state)
       expect(screen.getByText(label)).toBeInTheDocument()
     })
+  })
+
+  it('prefers the stage-provided status label over the generic save state', () => {
+    renderTopbar({ stage: 'prepare', saveState: 'saved', statusLabel: '提案待应用' })
+
+    expect(screen.getByText('提案待应用')).toBeInTheDocument()
+    expect(screen.queryByText('准备文档已保存')).not.toBeInTheDocument()
   })
 
   it('keeps history and source actions in the overflow menu and invokes them', async () => {

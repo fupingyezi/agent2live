@@ -2,10 +2,10 @@
   display: flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
-  gap: var(--a2l-space-3);
+  gap: var(--a2l-space-2) var(--a2l-space-3);
   align-items: center;
   min-height: var(--a2l-layout-topbar);
-  padding: var(--a2l-space-2) var(--a2l-space-4);
+  padding: 0 var(--a2l-space-8);
   background: var(--a2l-color-surface);
   border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
 }
@@ -13,63 +13,137 @@
 .identity {
   display: flex;
   flex: 1 1 auto;
-  gap: var(--a2l-space-2);
+  gap: 10px;
   align-items: center;
   min-width: 0;
 }
 
-.back {
+.topbar .back {
   flex: 0 0 auto;
-  border-radius: var(--a2l-radius-pill);
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  color: var(--a2l-color-text-secondary);
+  background: var(--a2l-color-surface);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-sm);
 }
 
 .character {
   overflow: hidden;
   color: var(--a2l-color-text);
-  font-size: var(--a2l-text-body-sm-size);
+  font-size: 13px;
   font-weight: 600;
-  line-height: var(--a2l-text-body-sm-line);
+  line-height: normal;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .project {
   overflow: hidden;
-  color: var(--a2l-color-text);
-  font-size: var(--a2l-text-body-sm-size);
-  line-height: var(--a2l-text-body-sm-line);
+  color: var(--a2l-color-text-muted);
+  font-size: 11.5px;
+  line-height: normal;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .source {
+  flex: 0 0 auto;
+  height: 18px;
+  padding: 0 7px;
   overflow: hidden;
   color: var(--a2l-color-text-muted);
-  font-size: var(--a2l-text-meta-size);
-  line-height: var(--a2l-text-meta-line);
+  font-size: 9.5px;
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
+  background: var(--a2l-color-surface-chip);
+  border-radius: var(--a2l-radius-xs);
 }
 
 .trailing {
   display: flex;
   flex: 0 1 auto;
   flex-wrap: wrap;
-  gap: var(--a2l-space-3);
+  gap: 10px;
   align-items: center;
 }
 
-.version {
+.topbar .version {
   display: inline-flex;
-  gap: var(--a2l-space-1);
+  gap: 6px;
   align-items: center;
-  padding: var(--a2l-space-1) var(--a2l-space-3);
-  color: var(--a2l-color-text-secondary);
-  font-size: var(--a2l-text-meta-size);
-  line-height: var(--a2l-text-meta-line);
+  height: 24px;
+  padding: 0 9px;
+  color: var(--a2l-color-text);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: normal;
   white-space: nowrap;
-  border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-pill);
+  border: var(--a2l-border-width) solid var(--a2l-color-border-separator);
+  border-radius: var(--a2l-radius-sm);
+}
+
+.stage {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  white-space: nowrap;
+  background: var(--a2l-color-surface-chip);
+  border-radius: var(--a2l-radius-sm);
+}
+
+/* 紧凑导轨在顶栏里只保留圆点，缩放为设计稿的 5px 标记并去掉光晕。 */
+.topbar .stage nav ol {
+  gap: 0;
+}
+
+.topbar .stage nav button[type='button'] {
+  justify-content: center;
+  min-width: 12px;
+  min-height: 24px;
+  padding: 0;
+}
+
+.topbar .stage nav button[type='button'] > span:first-child {
+  width: 5px;
+  height: 5px;
+  box-shadow: none;
+  border-radius: 50%;
+}
+
+.topbar .stage nav li[data-state='complete'] button[type='button'] > span:first-child {
+  background: var(--a2l-color-accent);
+}
+
+.topbar .stage nav li[data-state='current'] button[type='button'] > span:first-child {
+  background: var(--a2l-color-text-secondary);
+  box-shadow: none;
+}
+
+.topbar .stage nav li[data-state='upcoming'] button[type='button'] > span:first-child {
+  background: var(--a2l-color-border-separator);
+}
+
+.topbar .stage nav li[data-state='blocked'] button[type='button'] > span:first-child {
+  background: var(--a2l-color-danger);
+}
+
+.stageCaption {
+  color: var(--a2l-color-text);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: normal;
+  white-space: nowrap;
+}
+
+.stageChevron {
+  flex: 0 0 auto;
+  color: var(--a2l-color-text-secondary);
 }
 
 .menu {
@@ -84,48 +158,23 @@
   justify-content: flex-start;
 }
 
-.stage {
-  display: inline-flex;
-  gap: var(--a2l-space-2);
-  align-items: center;
-  white-space: nowrap;
-}
-
-.stageCaption {
-  color: var(--a2l-color-text);
-  font-size: var(--a2l-text-meta-size);
-  line-height: var(--a2l-text-meta-line);
-}
-
 .saveState {
   display: inline-flex;
-  gap: var(--a2l-space-1);
   align-items: center;
   white-space: nowrap;
-}
-
-.statusDot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--a2l-radius-pill);
-  background: var(--a2l-color-border-strong);
-}
-
-.statusDot[data-tone='success'] {
-  background: var(--a2l-color-accent);
-}
-
-.statusDot[data-tone='warning'] {
-  background: var(--a2l-color-warning);
-}
-
-.statusDot[data-tone='accent'] {
-  background: var(--a2l-color-accent-strong);
 }
 
 .statusText {
-  color: var(--a2l-color-text-secondary);
-  font-size: var(--a2l-text-meta-size);
-  line-height: var(--a2l-text-meta-line);
+  color: var(--a2l-color-text-muted);
+  font-size: 10.5px;
+  line-height: normal;
+}
+
+.topbar .more {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  color: var(--a2l-color-text-muted);
+  border-radius: var(--a2l-radius-sm);
 }

@@ -7,6 +7,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import type { Live2DLayerDocumentItem } from '@agent2live/contracts'
+import { NotificationProvider } from '@agent2live/design-system'
 import type { Live2DDocumentDto, Live2DEditOperationDto, Live2DEditRunDto } from '../../api/types'
 
 const queryApi = vi.hoisted(() => ({
@@ -298,11 +299,13 @@ afterEach(() => {
 function renderPage(props: Partial<React.ComponentProps<typeof PsdView>> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/characters/chr_1/live2d?stage=psd']}>
-        <PsdView characterId="chr_1" projectId="l2d_1" versionId="l2dv_1" versionNumber={1} {...props} />
-      </MemoryRouter>
-    </QueryClientProvider>
+    <NotificationProvider>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/characters/chr_1/live2d?stage=psd']}>
+          <PsdView characterId="chr_1" projectId="l2d_1" versionId="l2dv_1" versionNumber={1} {...props} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </NotificationProvider>
   )
 }
 
@@ -439,6 +442,22 @@ describe('PsdView', () => {
       })
     })
     expect(await screen.findByTestId('agent-run-panel-run-mask-1')).toBeInTheDocument()
+  })
+
+  it('shows a failed layer assistant start in the global notification region', async () => {
+    const user = userEvent.setup()
+    mutationApi.startLayerAgentRun.mockRejectedValueOnce(new Error('图层助手启动失败'))
+    renderPage()
+    await waitForPage()
+
+    await user.click(screen.getByRole('button', { name: '选择图层 脸' }))
+    await user.click(screen.getByRole('button', { name: '全选' }))
+    fireEvent.change(screen.getByLabelText('优化意图'), { target: { value: '让脸更柔和' } })
+    await user.click(screen.getByRole('button', { name: '开始 AI 优化' }))
+
+    const region = await screen.findByRole('region', { name: '通知' })
+    expect(within(region).getByRole('alert')).toHaveTextContent('图层助手启动失败')
+    expect(screen.getByLabelText('AI 图层助手').querySelector('[role="alert"]')).toBeNull()
   })
 
   it('draws a rectangle selection and moves its preview with arrow keys', async () => {
@@ -594,7 +613,8 @@ describe('PsdView', () => {
 
     selectFile(screen.getByTestId('layer-pixels-face'), pngFile(7, 4))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('不一致')
+    const region = await screen.findByRole('region', { name: '通知' })
+    expect(within(region).getByRole('alert')).toHaveTextContent('不一致')
     expect(studioApi.uploadAsset).not.toHaveBeenCalled()
     expect(usePsdStore.getState().pending).toEqual([])
     expect(
@@ -614,7 +634,8 @@ describe('PsdView', () => {
       })
     )
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('PNG')
+    const region = await screen.findByRole('region', { name: '通知' })
+    expect(within(region).getByRole('alert')).toHaveTextContent('PNG')
     expect(studioApi.uploadAsset).not.toHaveBeenCalled()
   })
 

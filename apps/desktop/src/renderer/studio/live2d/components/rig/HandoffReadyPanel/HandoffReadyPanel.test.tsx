@@ -5,6 +5,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { NotificationProvider } from '@agent2live/design-system'
 import type { Live2DProbe } from '@agent2live/live2d-runtime'
 import type { ModelBuildDto } from '../../../api/types'
 
@@ -136,7 +137,6 @@ const AcceptanceHarness: React.FC<HarnessProps> = ({ buildValue, probeRecord }) 
         handingOff={acceptance.handingOff}
         submitBlock={acceptance.submitBlock}
         handoffReason={acceptance.handoffReason}
-        error={acceptance.error}
         onRunProbe={vi.fn()}
         onSubmit={acceptance.submit}
       />
@@ -154,9 +154,11 @@ const AcceptanceHarness: React.FC<HarnessProps> = ({ buildValue, probeRecord }) 
 function renderPanel(buildValue: ModelBuildDto | null, probeRecord: RigProbeRecord | null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
-    <QueryClientProvider client={client}>
-      <AcceptanceHarness buildValue={buildValue} probeRecord={probeRecord} />
-    </QueryClientProvider>
+    <NotificationProvider>
+      <QueryClientProvider client={client}>
+        <AcceptanceHarness buildValue={buildValue} probeRecord={probeRecord} />
+      </QueryClientProvider>
+    </NotificationProvider>
   )
 }
 
@@ -301,9 +303,11 @@ describe('HandoffReadyPanel', () => {
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     rerender(
-      <QueryClientProvider client={client}>
-        <AcceptanceHarness buildValue={build({ id: 'bld_2', rowVersion: 8 })} probeRecord={record()} />
-      </QueryClientProvider>
+      <NotificationProvider>
+        <QueryClientProvider client={client}>
+          <AcceptanceHarness buildValue={build({ id: 'bld_2', rowVersion: 8 })} probeRecord={record()} />
+        </QueryClientProvider>
+      </NotificationProvider>
     )
 
     expect(screen.queryByTestId('rig-probe-idle')).not.toBeInTheDocument()

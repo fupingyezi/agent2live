@@ -61,6 +61,10 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   const allowNavigationRef = React.useRef(false)
   // 顶栏保存状态由渲染态驱动；ref 只用于同步导航拦截，不能触发重绘。
   const [preparationDirty, setPreparationDirty] = React.useState(false)
+  const [preparationActivity, setPreparationActivity] = React.useState<
+    'idle' | 'writing_prompt' | 'generating_board'
+  >('idle')
+  const [preparationStatusLabel, setPreparationStatusLabel] = React.useState<string | null>(null)
   const [psdDirty, setPsdDirty] = React.useState(false)
 
   const characterQuery = useQuery({
@@ -156,6 +160,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     preparationDirtyRef.current = false
     psdDirtyRef.current = false
     setPreparationDirty(false)
+    setPreparationStatusLabel(null)
     setPsdDirty(false)
   }, [activeVersionId])
 
@@ -643,9 +648,11 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   // 版本切换是跨页写入，顶栏优先表达处理中；草稿脏标记只在浏览当前版本时生效。
   const saveState: Live2DSaveState = sourceDialogBusy
     ? 'busy'
-    : preparationDirty || psdDirty
-      ? 'dirty'
-      : 'saved'
+    : preparationActivity === 'generating_board'
+      ? 'running'
+      : preparationDirty || psdDirty
+        ? 'dirty'
+        : 'saved'
 
   const openVersion = (versionId: string) => {
     if (versionId === version.id) return
@@ -689,6 +696,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         stage={view.stage}
         versions={versions}
         saveState={saveState}
+        statusLabel={view.stage === 'prepare' ? preparationStatusLabel : null}
         onBack={() => {
           navigate(`/characters/${encodeURIComponent(id)}`)
         }}
@@ -707,7 +715,13 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
           </div>
         ) : null}
         {view.stage === 'prepare' ? (
-          <PreparationView key={version.id} versionId={version.id} onDirtyChange={handleDirtyChange} />
+          <PreparationView
+            key={version.id}
+            versionId={version.id}
+            onDirtyChange={handleDirtyChange}
+            onActivityChange={setPreparationActivity}
+            onStatusChange={setPreparationStatusLabel}
+          />
         ) : view.stage === 'layers' ? (
           <LayerView
             key={version.id}

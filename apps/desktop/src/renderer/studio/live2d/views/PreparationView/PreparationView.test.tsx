@@ -6,22 +6,9 @@ import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import {
-  SUITABILITY_CHECK_IDS,
-  type SuitabilityCheck,
-  type SuitabilityCheckId,
-  type SuitabilityCheckStatus,
-  type TargetRequirements
-} from '@agent2live/contracts'
-import type { ArtVersionDto, PromptVersionDto, ProviderConnectionDto } from '@studio/api'
-import type {
-  Live2DAuditDto,
-  Live2DDocumentDto,
-  Live2DEditOperationDto,
-  Live2DEditRunDto,
-  Live2DProjectDto,
-  Live2DProjectVersionDto
-} from '../../api/types'
+import { LIVE2D_BOARD_GENERATION_SCHEMA, LIVE2D_BOARD_PROMPT_SCHEMA } from '@agent2live/contracts'
+import { NotificationProvider } from '@agent2live/design-system'
+import type { ArtVersionDto, PromptVersionDto } from '@studio/api'
 
 const queryApi = vi.hoisted(() => ({
   getLive2DVersion: vi.fn(),
@@ -29,7 +16,6 @@ const queryApi = vi.hoisted(() => ({
   listLive2DDocuments: vi.fn(),
   getLive2DDocument: vi.fn(),
   listLive2DOperations: vi.fn(),
-  listLive2DAudits: vi.fn(),
   listLive2DEditRuns: vi.fn()
 }))
 
@@ -39,14 +25,13 @@ const mutationApi = vi.hoisted(() => ({
   patchLive2DDocument: vi.fn(),
   undoLive2DDocument: vi.fn(),
   redoLive2DDocument: vi.fn(),
-  startLive2DAudit: vi.fn(),
-  decideLive2DAudit: vi.fn(),
-  markLive2DPreparationReady: vi.fn(),
-  startPreparationPlan: vi.fn(),
-  startReadyArtRuns: vi.fn(),
-  uploadReadyArt: vi.fn(),
+  startLive2DBoardPrompt: vi.fn(),
+  replaceLive2DBoardPrompt: vi.fn(),
+  startLive2DBoardGeneration: vi.fn(),
+  uploadLive2DPreparationSource: vi.fn(),
   acceptEditRun: vi.fn(),
-  rejectEditRun: vi.fn()
+  rejectEditRun: vi.fn(),
+  interruptAgentRun: vi.fn()
 }))
 
 vi.mock('../../api/mutations', () => mutationApi)
@@ -64,855 +49,337 @@ vi.mock('@studio/api', async (importOriginal) => ({
 
 vi.mock('@studio/hooks', () => ({
   useAssetUrl: () => ({
-    url: 'blob:subject',
+    url: 'blob:preparation',
     mediaType: 'image/png',
     isLoading: false,
     error: null
   })
 }))
 
-import preparationStyles from '../../components/preparation/preparation-components.module.scss'
 import { PreparationView } from './PreparationView'
-
-afterEach(() => {
-  cleanup()
-})
-
-const target: TargetRequirements = {
-  schemaVersion: 'live2d-target-requirements/1',
-  bodyRange: 'full_body',
-  requireHands: true,
-  requireFeet: true,
-  expressions: ['smile'],
-  mouthShapes: 'basic',
-  motionRange: 'medium',
-  background: 'transparent'
-}
-
-const plan = {
-  schemaVersion: 'live2d-preparation-plan/1' as const,
-  target,
-  identityAnchors: ['保持发色'],
-  promptBlocks: [
-    { id: 'identity.preserve', category: 'identity', text: '保持身份', locked: true },
-    { id: 'source.notes', category: 'notes', text: '补充说明', locked: false }
-  ],
-  negativeRules: ['禁止文字'],
-  summary: '测试计划'
-}
+import type {
+  Live2DDocumentDto,
+  Live2DEditRunDto,
+  Live2DProjectDto,
+  Live2DProjectVersionDto
+} from '../../api/types'
 
 const version: Live2DProjectVersionDto = {
   id: 'l2dv_1',
   live2dProjectId: 'l2d_1',
   parentVersionId: null,
   sourceArtVersionId: 'art_1',
-  sourceArtVersionNumber: 1,
+  sourceArtVersionNumber: 4,
   versionNumber: 1,
   stage: 'preparation',
-  createdAt: '2026-11-20T01:00:00.000Z',
-  updatedAt: '2026-11-20T01:00:00.000Z',
+  createdAt: '2026-11-30T01:00:00.000Z',
+  updatedAt: '2026-11-30T01:00:00.000Z',
   rowVersion: 1
 }
 
 const project: Live2DProjectDto = {
   id: 'l2d_1',
   artProjectId: 'artp_1',
-  title: '测试 Live2D 项目',
+  title: 'Live2D 制作',
   activeVersionId: 'l2dv_1',
-  createdAt: '2026-11-20T01:00:00.000Z',
-  updatedAt: '2026-11-20T01:00:00.000Z',
+  createdAt: '2026-11-30T01:00:00.000Z',
+  updatedAt: '2026-11-30T01:00:00.000Z',
   rowVersion: 1
 }
 
 const artVersion: ArtVersionDto = {
   id: 'art_1',
   artProjectId: 'artp_1',
-  versionNumber: 1,
-  artworkAssetId: 'asset_art_1',
+  versionNumber: 4,
+  artworkAssetId: 'asset_source',
   promptVersionId: 'prompt_v1',
   generationId: null,
   parentVersionId: null,
   originVersionId: null,
   sourceKind: 'generated',
   source: {},
-  validation: { width: 2048, height: 2048 },
+  validation: { width: 2048, height: 3072 },
   canvasTransform: {},
   contentHash: 'f'.repeat(64),
-  createdAt: '2026-11-18T09:00:00.000Z'
+  createdAt: '2026-11-30T01:00:00.000Z'
 }
 
-const promptVersion: PromptVersionDto = {
+const promptVersion = {
   id: 'prompt_v1',
-  versionNumber: 3,
+  versionNumber: 5,
   parentVersionId: null,
   contentHash: 'e'.repeat(64),
-  createdAt: '2026-11-18T08:00:00.000Z',
+  createdAt: '2026-11-30T01:00:00.000Z',
   artProjectId: 'artp_1',
   inputSubmissionId: 'submission_1',
   characterBriefVersionId: null,
-  state: {} as PromptVersionDto['state'],
+  state: { fullPrompt: '来源立绘提示词' },
   references: []
-}
+} as unknown as PromptVersionDto
 
-let documentState: Record<string, unknown>
-
-let documentRowVersion: number
-
-let audits: Live2DAuditDto[]
+let state: Record<string, unknown>
 
 let editRuns: Live2DEditRunDto[]
 
-let operations: Live2DEditOperationDto[]
+let rowVersion: number
 
-let providers: ProviderConnectionDto[]
-
-const chatProvider: ProviderConnectionDto = {
-  id: 'conn_1',
-  label: '测试对话',
-  kind: 'chat',
-  adapter: 'openai-compatible',
-  baseUrl: null,
-  model: 'chat-a',
-  enabled: true,
-  capabilities: {},
-  models: [
-    {
-      id: 'chat-a',
-      name: null,
-      kind: 'chat',
-      adapter: 'openai-compatible',
-      capabilities: {
-        schemaVersion: 'provider-capabilities/1',
-        chat: { maxImages: 0, maxPromptChars: 20_000, supportsVision: false }
-      }
-    }
-  ],
-  modelsRefreshedAt: null,
-  hasSecret: true,
-  createdAt: '2026-11-20T01:00:00.000Z',
-  updatedAt: '2026-11-20T01:00:00.000Z',
-  rowVersion: 1
-}
-
-function makeDocument(): Live2DDocumentDto {
+function document(): Live2DDocumentDto {
   return {
     id: 'doc_prep',
     live2dProjectVersionId: 'l2dv_1',
     kind: 'preparation',
-    state: documentState,
-    contentHash: `hash_v${documentRowVersion}`,
-    createdAt: '2026-11-20T01:00:00.000Z',
-    updatedAt: '2026-11-20T01:00:00.000Z',
-    rowVersion: documentRowVersion
+    state,
+    contentHash: `hash_${rowVersion}`,
+    createdAt: '2026-11-30T01:00:00.000Z',
+    updatedAt: '2026-11-30T01:00:00.000Z',
+    rowVersion
   }
 }
 
-function reportWith(
-  statuses: Partial<Record<SuitabilityCheckId, SuitabilityCheckStatus>>,
-  messages: Partial<Record<SuitabilityCheckId, string>> = {},
-  evidence: Partial<Record<SuitabilityCheckId, Record<string, unknown>>> = {}
-) {
-  const checks: SuitabilityCheck[] = SUITABILITY_CHECK_IDS.map((id) => ({
-    id,
-    status: statuses[id] ?? 'pass',
-    message: messages[id] ?? `检查 ${id}`,
-    ...(evidence[id] === undefined ? {} : { evidence: evidence[id] })
-  }))
-  const overall = checks.some((check) => check.status === 'blocker')
-    ? 'blocker'
-    : checks.some((check) => check.status === 'needs_user')
-      ? 'incomplete'
-      : checks.some((check) => check.status === 'warning')
-        ? 'warning'
-        : 'pass'
+function editRun(overrides: Partial<Live2DEditRunDto>): Live2DEditRunDto {
   return {
-    schemaVersion: 'live2d-suitability-report/1' as const,
-    target,
-    overall: overall as 'pass' | 'warning' | 'blocker' | 'incomplete',
-    checks,
-    summary: '报告'
-  }
-}
-
-function makeAudit(overrides: Partial<Live2DAuditDto> = {}): Live2DAuditDto {
-  return {
-    id: 'audit_1',
-    agentRunId: 'run_audit',
-    live2dProjectVersionId: 'l2dv_1',
-    subjectAssetId: 'asset_art_1',
-    inputHash: 'b'.repeat(64),
+    id: 'edit_1',
+    agentRunId: 'run_1',
+    documentId: 'doc_prep',
+    intent: '调整提示词',
+    operationSource: 'ai',
     status: 'preview_ready',
-    overall: 'pass',
-    report: reportWith({}),
-    decisions: [],
-    createdAt: '2026-11-27T08:00:00.000Z',
-    finishedAt: '2026-11-27T08:01:00.000Z',
+    proposalSchema: LIVE2D_BOARD_PROMPT_SCHEMA,
+    proposalHash: 'a'.repeat(64),
+    baseRowVersion: 1,
+    baseContentHash: 'hash_1',
+    context: {},
+    candidateState: null,
+    beforeAssetIds: [],
+    afterAssetIds: [],
+    evidence: {},
+    createdAt: '2026-11-30T01:00:00.000Z',
+    finishedAt: '2026-11-30T01:00:01.000Z',
     ...overrides
   }
 }
 
-function resetFixtures(): void {
-  documentState = {
-    target,
-    identityAnchors: ['保持发色'],
-    plan,
-    planHash: 'a'.repeat(64)
-  }
-  documentRowVersion = 3
-  audits = [makeAudit()]
-  editRuns = []
-  operations = []
-  providers = []
-}
-
-beforeEach(() => {
-  resetFixtures()
-  queryApi.getLive2DVersion.mockReset().mockResolvedValue(version)
-  queryApi.getLive2DProject.mockReset().mockResolvedValue(project)
-  queryApi.listLive2DDocuments
-    .mockReset()
-    .mockResolvedValue([
-      makeDocument(),
-      { ...makeDocument(), id: 'doc_layers', kind: 'layers' },
-      { ...makeDocument(), id: 'doc_rig', kind: 'rig' }
-    ])
-  queryApi.getLive2DDocument.mockReset().mockImplementation(async () => makeDocument())
-  queryApi.listLive2DOperations.mockReset().mockImplementation(async () => operations)
-  queryApi.listLive2DAudits.mockReset().mockImplementation(async () => audits)
-  queryApi.listLive2DEditRuns.mockReset().mockImplementation(async () => editRuns)
-  studioApi.listProviders.mockReset().mockImplementation(async () => providers)
-  studioApi.listArtVersions.mockReset().mockResolvedValue([artVersion])
-  studioApi.getPromptVersion.mockReset().mockResolvedValue(promptVersion)
-
-  mutationApi.patchLive2DDocument
-    .mockReset()
-    .mockImplementation(async (_id: string, state: Record<string, unknown>, rowVersion: number) => {
-      documentState = { ...documentState, ...state }
-      documentRowVersion = rowVersion + 1
-      return makeDocument()
-    })
-  mutationApi.undoLive2DDocument.mockReset()
-  mutationApi.redoLive2DDocument.mockReset()
-  mutationApi.startLive2DAudit
-    .mockReset()
-    .mockResolvedValue({ auditId: 'audit_2', agentRunId: 'run_audit_2' })
-  mutationApi.decideLive2DAudit
-    .mockReset()
-    .mockImplementation(
-      async (
-        _versionId: string,
-        _auditId: string,
-        input: { decision: string; checkIds: string[]; reason: string }
-      ) => {
-        const base = audits[0] ?? makeAudit()
-        audits = [
-          {
-            ...base,
-            decisions: [
-              ...base.decisions,
-              {
-                id: `decision_${base.decisions.length + 1}`,
-                decision: input.decision as Live2DAuditDto['decisions'][number]['decision'],
-                checkIds: input.checkIds as SuitabilityCheckId[],
-                reason: input.reason
-              }
-            ]
-          }
-        ]
-        return audits[0]!
-      }
-    )
-  mutationApi.markLive2DPreparationReady.mockReset().mockResolvedValue(makeDocument())
-  mutationApi.startPreparationPlan
-    .mockReset()
-    .mockResolvedValue({ agentRunId: null, planHash: 'a'.repeat(64) })
-  mutationApi.startReadyArtRuns.mockReset().mockResolvedValue({ items: [] })
-  mutationApi.uploadReadyArt.mockReset().mockResolvedValue({ assetId: 'asset_upload', auditId: 'audit_3' })
-  mutationApi.acceptEditRun.mockReset()
-  mutationApi.rejectEditRun.mockReset()
-})
-
-function renderPage(props: Partial<React.ComponentProps<typeof PreparationView>> = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderPage(): ReturnType<typeof render> {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
+  })
   return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/characters/char_1/live2d/prepare']}>
-        <Routes>
-          <Route
-            path="/characters/:characterId/live2d/*"
-            element={<PreparationView versionId="l2dv_1" {...props} />}
-          />
-          <Route
-            path="/characters/:characterId/art"
-            element={<div data-testid="art-workbench-probe">art workbench</div>}
-          />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>
+    <NotificationProvider>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter
+          initialEntries={['/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=prepare']}
+        >
+          <Routes>
+            <Route path="/characters/:characterId/live2d" element={<PreparationView versionId="l2dv_1" />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </NotificationProvider>
   )
 }
 
-async function waitForPage(): Promise<void> {
-  await screen.findByRole('heading', { name: '检测视图' })
-}
+beforeEach(() => {
+  state = {}
+  editRuns = []
+  rowVersion = 1
+  queryApi.getLive2DVersion.mockResolvedValue(version)
+  queryApi.getLive2DProject.mockResolvedValue(project)
+  queryApi.listLive2DDocuments.mockResolvedValue([document()])
+  queryApi.getLive2DDocument.mockImplementation(async () => document())
+  queryApi.listLive2DOperations.mockResolvedValue([])
+  queryApi.listLive2DEditRuns.mockImplementation(async () => editRuns)
+  studioApi.listProviders.mockResolvedValue([])
+  studioApi.listArtVersions.mockResolvedValue([artVersion])
+  studioApi.getPromptVersion.mockResolvedValue(promptVersion)
+  mutationApi.startLive2DBoardPrompt.mockResolvedValue({ agentRunId: 'run_prompt' })
+  mutationApi.startLive2DBoardGeneration.mockResolvedValue({ agentRunId: 'run_board' })
+})
 
-type User = ReturnType<typeof userEvent.setup>
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+})
 
-async function openSettings(user: User): Promise<void> {
-  await user.click(screen.getByRole('button', { name: '更多操作' }))
-  await user.click(screen.getByRole('button', { name: '准备设置' }))
-}
-
-async function closeSettings(user: User): Promise<void> {
-  await user.click(screen.getByRole('button', { name: '关闭' }))
-}
-
-describe('PreparationView', () => {
-  it('keeps blocker checks visible and maps a decision to the audit endpoint', async () => {
+describe('Live2D preparation page', () => {
+  it('starts prompt writing from the page without a confirmation dialog', async () => {
     const user = userEvent.setup()
-    audits = [
-      makeAudit({
-        overall: 'blocker',
-        report: reportWith(
-          { 'props.risk': 'blocker' },
-          { 'props.risk': '存在无法拆分的复杂道具' },
-          { 'props.risk': { bbox: { x: 12, y: 18, width: 24, height: 30 } } }
-        )
-      })
-    ]
     renderPage()
-    await waitForPage()
+    const input = await screen.findByPlaceholderText('描述角色板，或说哪里不满意')
+    await waitFor(() => expect(input).toBeEnabled())
+    await user.type(input, '全身站姿，双手露出来')
+    await user.click(
+      within(screen.getByTestId('workbench-actions')).getByRole('button', { name: '让 Agent 写提示词' })
+    )
 
-    expect((await screen.findAllByText('存在无法拆分的复杂道具')).length).toBeGreaterThan(0)
-    expect(screen.getAllByText('阻塞').length).toBeGreaterThan(0)
-    expect(screen.getByTestId('detection-overlay-props.risk')).toHaveStyle({
-      left: '12%',
-      top: '18%',
-      width: '24%',
-      height: '30%'
-    })
-
-    await user.type(screen.getByLabelText('道具风险 决策原因'), '用户明确接受风险')
-    await user.click(screen.getByRole('button', { name: '接受风险' }))
-
-    await waitFor(() => {
-      expect(mutationApi.decideLive2DAudit).toHaveBeenCalledWith('l2dv_1', 'audit_1', {
-        decision: 'accept_risk',
-        checkIds: ['props.risk'],
-        reason: '用户明确接受风险'
-      })
-    })
-    await waitFor(() => {
-      expect(screen.getAllByText('存在无法拆分的复杂道具').length).toBeGreaterThan(0)
-      expect(screen.getAllByText(/已接受风险/).length).toBeGreaterThan(0)
-    })
+    expect(mutationApi.startLive2DBoardPrompt).toHaveBeenCalledWith(
+      'doc_prep',
+      expect.objectContaining({ feedback: '全身站姿，双手露出来' })
+    )
+    expect(await screen.findByText('全身站姿，双手露出来')).toBeInTheDocument()
+    expect(screen.getByLabelText('Agent 正在写提示词')).toBeInTheDocument()
   })
 
-  it('shows needs_user checks for a script-only audit and locks generation until decisions', async () => {
-    const user = userEvent.setup()
-    audits = [
-      makeAudit({
-        overall: 'incomplete',
-        report: reportWith(
-          { 'expression.info': 'needs_user' },
-          { 'expression.info': '脚本无法判断表情信息，请确认' }
-        )
-      })
-    ]
+  it('shows the applied full prompt and board generation action', async () => {
+    state = {
+      boardPrompt: '完整角色板提示词',
+      boardPromptHash: 'a'.repeat(64)
+    }
     renderPage()
-    await waitForPage()
 
-    expect((await screen.findAllByText('脚本无法判断表情信息，请确认')).length).toBeGreaterThan(0)
-    expect(screen.getAllByText('需处理').length).toBeGreaterThan(0)
-    expect(screen.getByRole('button', { name: '生成角色板' })).toBeDisabled()
-
-    await openSettings(user)
-    expect(screen.getByRole('button', { name: '保存准备规格' })).toBeDisabled()
-    await closeSettings(user)
-
-    await user.click(screen.getByRole('button', { name: '更多操作' }))
-    expect(screen.getByRole('button', { name: '生成准备计划' })).toBeDisabled()
-  })
-
-  it('enables plan generation after a pending warning is decided', async () => {
-    const user = userEvent.setup()
-    audits = [
-      makeAudit({
-        overall: 'warning',
-        report: reportWith({ 'color.separation': 'warning' }, { 'color.separation': '相近色需要确认' })
-      })
-    ]
-    renderPage()
-    await waitForPage()
-
-    await user.type(screen.getByLabelText('色彩区分 决策原因'), '已确认可接受')
-    await user.click(screen.getByRole('button', { name: '确认警告' }))
-
-    await waitFor(() => {
-      expect(mutationApi.decideLive2DAudit).toHaveBeenCalled()
-    })
-    await user.click(screen.getByRole('button', { name: '更多操作' }))
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: '生成准备计划' })).toBeEnabled()
-    })
-  })
-
-  it('re-syncs the editor after plan generation and enables candidate generation', async () => {
-    const user = userEvent.setup()
-    documentState = { target, identityAnchors: ['保持发色'] }
-    providers = [chatProvider]
-    mutationApi.startPreparationPlan.mockImplementation(async () => {
-      documentState = { ...documentState, plan, planHash: 'a'.repeat(64) }
-      documentRowVersion += 1
-      return { agentRunId: null, planHash: 'a'.repeat(64) }
-    })
-
-    renderPage()
-    await waitForPage()
-
-    expect(screen.queryByText('保持身份')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '生成角色板' })).toBeDisabled()
-
-    await user.click(screen.getByRole('button', { name: '更多操作' }))
-    await user.click(screen.getByRole('button', { name: '生成准备计划' }))
-
+    expect(await screen.findByText('完整角色板提示词')).toBeInTheDocument()
+    expect(screen.getByText('还没有角色板')).toBeInTheDocument()
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '生成角色板' })).toBeEnabled()
     })
-    await openSettings(user)
-    await waitFor(() => {
-      expect(screen.getByText('保持身份')).toBeInTheDocument()
-      expect(screen.queryByText('有未保存的修改')).not.toBeInTheDocument()
-    })
-    expect(mutationApi.startReadyArtRuns).not.toHaveBeenCalled()
   })
 
-  it('blocks completion and undo/redo while the editor draft is dirty', async () => {
-    const user = userEvent.setup()
-    documentState = { ...documentState, useSourceDirectly: true }
-    operations = [
-      {
-        id: 'op_1',
-        documentId: 'doc_prep',
-        sequence: 1,
-        source: 'manual',
-        status: 'applied',
-        resultRowVersion: 2,
-        createdAt: '2026-11-27T08:00:00.000Z',
-        undoneAt: null
-      }
+  it('shows a prompt proposal diff and applies the whole proposal', async () => {
+    editRuns = [
+      editRun({
+        candidateState: {
+          boardPrompt: '新的完整角色板提示词',
+          boardPromptHash: 'b'.repeat(64)
+        }
+      })
     ]
+    const user = userEvent.setup()
     renderPage()
-    await waitForPage()
 
-    expect(screen.getByRole('button', { name: '完成准备' })).toBeEnabled()
-    await user.click(screen.getByRole('button', { name: '更多操作' }))
-    expect(screen.getByTestId('document-undo')).toBeEnabled()
-    expect(screen.getByTestId('document-redo')).toBeDisabled()
-    await user.keyboard('{Escape}')
-
-    await openSettings(user)
-    await user.type(screen.getByLabelText('source.notes 提示块'), '补充说明')
-    await closeSettings(user)
-
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: '完成准备' })).not.toBeInTheDocument()
-      expect(screen.getByText(/有未保存的准备规格修改/)).toBeInTheDocument()
-    })
-    await user.click(screen.getByRole('button', { name: '更多操作' }))
-    expect(screen.getByTestId('document-undo')).toBeDisabled()
-    expect(screen.getByTestId('document-redo')).toBeDisabled()
+    const dialog = await screen.findByRole('dialog', { name: '提示词提案' })
+    expect(within(dialog).getByText('新的完整角色板提示词')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: '应用全部' }))
+    expect(mutationApi.acceptEditRun).toHaveBeenCalledWith('doc_prep', 'edit_1', 1)
   })
 
-  it('never treats the character reference board as layer-ready artwork', async () => {
+  it('keeps a pending prompt proposal reachable after closing its dialog', async () => {
+    editRuns = [
+      editRun({
+        candidateState: {
+          boardPrompt: '新的完整角色板提示词',
+          boardPromptHash: 'b'.repeat(64)
+        }
+      })
+    ]
     const user = userEvent.setup()
-    documentState = {
-      ...documentState,
-      characterReferenceBoardAssetId: 'asset_board'
+    renderPage()
+
+    const dialog = await screen.findByRole('dialog', { name: '提示词提案' })
+    await user.click(within(dialog).getByRole('button', { name: '关闭' }))
+    await user.click(await screen.findByRole('button', { name: '查看提案' }))
+    expect(await screen.findByRole('dialog', { name: '提示词提案' })).toBeInTheDocument()
+  })
+
+  it('explains an expired prompt proposal without allowing it to be applied', async () => {
+    editRuns = [editRun({ status: 'stale', candidateState: { boardPrompt: '过期提案' } })]
+    renderPage()
+
+    expect(await screen.findByText('提示词提案已过期，请重新让 AI 修改。')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '应用全部' })).not.toBeInTheDocument()
+  })
+
+  it('accepts a generated board candidate', async () => {
+    state = {
+      boardPrompt: '完整角色板提示词',
+      boardPromptHash: 'a'.repeat(64)
+    }
+    editRuns = [
+      editRun({
+        proposalSchema: LIVE2D_BOARD_GENERATION_SCHEMA,
+        candidateState: {
+          boardArtAssetId: 'asset_candidate',
+          boardPromptHashAtGeneration: 'a'.repeat(64),
+          boardGenerationCount: 1,
+          ready: true
+        }
+      })
+    ]
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: '接受角色板' }))
+    expect(mutationApi.acceptEditRun).toHaveBeenCalledWith('doc_prep', 'edit_1', 1)
+  })
+
+  it('moves an action failure from the page body into the global notification region', async () => {
+    state = {
+      boardPrompt: '完整角色板提示词',
+      boardPromptHash: 'a'.repeat(64)
+    }
+    editRuns = [
+      editRun({
+        proposalSchema: LIVE2D_BOARD_GENERATION_SCHEMA,
+        candidateState: {
+          boardArtAssetId: 'asset_candidate',
+          boardPromptHashAtGeneration: 'a'.repeat(64),
+          boardGenerationCount: 1,
+          ready: true
+        }
+      })
+    ]
+    mutationApi.acceptEditRun.mockRejectedValueOnce(new Error('接受失败'))
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: '接受角色板' }))
+
+    const region = await screen.findByRole('region', { name: '通知' })
+    expect(within(region).getByRole('alert')).toHaveTextContent('接受失败')
+    expect(screen.getByTestId('preparation-page').querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('renders the frozen generation state while the board is being created', async () => {
+    state = {
+      boardPrompt: '完整角色板提示词',
+      boardPromptHash: 'a'.repeat(64)
+    }
+    const user = userEvent.setup()
+    renderPage()
+
+    const generate = await screen.findByRole('button', { name: '生成角色板' })
+    await waitFor(() => expect(generate).toBeEnabled())
+    await user.click(generate)
+
+    expect(await screen.findByText('暂时不能输入')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '取消生成' })).toBeInTheDocument()
+    expect(screen.getAllByText(/已冻结/).length).toBeGreaterThan(0)
+  })
+
+  it('allows an old-prompt board to enter layering', async () => {
+    state = {
+      boardPrompt: '新的提示词',
+      boardPromptHash: 'b'.repeat(64),
+      boardArtAssetId: 'asset_board',
+      boardPromptHashAtGeneration: 'a'.repeat(64),
+      boardGenerationCount: 3,
+      ready: true
     }
     renderPage()
-    await waitForPage()
 
-    await openSettings(user)
-    expect(screen.getByRole('heading', { name: '角色板' })).toBeInTheDocument()
-    expect(screen.getByText('角色板只用来对照修层与绑定，不进入分层器。')).toBeInTheDocument()
-    expect(screen.getByText('不进入分层器，分层只读来源立绘')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '完成准备' })).not.toBeInTheDocument()
+    expect((await screen.findAllByText('来自旧提示词')).length).toBeGreaterThan(0)
+    expect(screen.getByText('当前角色板仍是按旧提示词生成的')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '进入分层' })).toBeEnabled()
   })
 
-  it('warns before discarding unsaved editor changes', async () => {
-    const user = userEvent.setup()
-    const onDirtyChange = vi.fn()
-    renderPage({ onDirtyChange })
-    await waitForPage()
-
-    await openSettings(user)
-    fireEvent.change(screen.getByLabelText('source.notes 提示块'), { target: { value: '新的补充说明' } })
-
-    await waitFor(() => {
-      expect(onDirtyChange).toHaveBeenCalledWith(true)
-    })
-    const event = new Event('beforeunload', { cancelable: true })
-    window.dispatchEvent(event)
-    expect(event.defaultPrevented).toBe(true)
-  })
-
-  it('hides completion without layer-ready art and shows it after choosing the source artwork', async () => {
+  it('replaces the current full prompt from the editor', async () => {
+    state = {
+      boardPrompt: '旧完整提示词',
+      boardPromptHash: 'a'.repeat(64)
+    }
     const user = userEvent.setup()
     renderPage()
-    await waitForPage()
-
-    expect(screen.queryByRole('button', { name: '完成准备' })).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: '更多操作' }))
-    await user.click(screen.getByRole('button', { name: '使用原立绘' }))
+    await user.click(await screen.findByRole('button', { name: '查看完整提示词' }))
+    const dialog = await screen.findByRole('dialog', { name: '角色板提示词' })
+    await user.click(within(dialog).getByRole('button', { name: '编辑提示词' }))
+    const editor = screen.getByRole('textbox', { name: '角色板提示词' })
+    fireEvent.change(editor, { target: { value: '手工修改后的完整提示词' } })
+    await user.click(within(dialog).getByRole('button', { name: '确认替换' }))
 
     await waitFor(() => {
-      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledWith(
+      expect(mutationApi.replaceLive2DBoardPrompt).toHaveBeenCalledWith(
         'doc_prep',
-        expect.objectContaining({ useSourceDirectly: true }),
-        3
-      )
-      expect(screen.getByRole('button', { name: '完成准备' })).toBeEnabled()
-    })
-
-    await user.click(screen.getByRole('button', { name: '完成准备' }))
-
-    await waitFor(() => {
-      expect(mutationApi.markLive2DPreparationReady).toHaveBeenCalledWith('l2dv_1', 'audit_1', 4)
-    })
-  })
-
-  it('enables completion when a layer-ready asset covers the audited subject', async () => {
-    documentState = {
-      ...documentState,
-      layerReadyArtAssetId: 'asset_ready'
-    }
-    audits = [makeAudit({ subjectAssetId: 'asset_ready' })]
-    renderPage()
-    await waitForPage()
-
-    expect(screen.getByRole('button', { name: '完成准备' })).toBeEnabled()
-  })
-
-  it('offers validated manual upload without any provider configuration', async () => {
-    const user = userEvent.setup()
-    renderPage()
-    await waitForPage()
-    await openSettings(user)
-
-    expect(providers).toEqual([])
-    const input = screen.getByLabelText('上传分层用立绘')
-    const invalid = new File(['text'], 'notes.txt', { type: 'text/plain' })
-    fireEvent.change(input, { target: { files: [invalid] } })
-
-    expect(screen.getByRole('alert')).toHaveTextContent('仅支持 PNG 或 JPEG 图片。')
-    expect(mutationApi.uploadReadyArt).not.toHaveBeenCalled()
-
-    const valid = new File([new Uint8Array([137, 80, 78, 71])], 'ready.png', { type: 'image/png' })
-    fireEvent.change(input, { target: { files: [valid] } })
-    expect(screen.getByText(/ready\.png/)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: '上传并审计' }))
-
-    await waitFor(() => {
-      expect(mutationApi.uploadReadyArt).toHaveBeenCalledWith('doc_prep', valid, 3)
-    })
-  })
-
-  it('cancels the vision consent dialog without starting a request', async () => {
-    const user = userEvent.setup()
-    renderPage()
-    await waitForPage()
-
-    await user.click(screen.getByRole('button', { name: '更多操作' }))
-    await user.click(screen.getByRole('button', { name: '视觉审计' }))
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: '取消' }))
-
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(mutationApi.startLive2DAudit).not.toHaveBeenCalled()
-  })
-
-  it('renders a single workbench canvas, inspector and action bar without page-level rows', async () => {
-    const user = userEvent.setup()
-    renderPage()
-    await waitForPage()
-
-    const layouts = screen.getAllByTestId('workbench-layout')
-    expect(layouts).toHaveLength(1)
-    const layout = layouts[0]!
-    const main = layout.querySelector('main')
-    expect(main).not.toBeNull()
-    const page = screen.getByTestId('preparation-page')
-    expect([...page.children].filter((element) => element.tagName === 'SECTION')).toHaveLength(1)
-    expect(layout.querySelectorAll('aside')).toHaveLength(1)
-    expect(within(layout).getByRole('complementary', { name: '识别与建议' })).toBeInTheDocument()
-    expect(within(layout).getByTestId('workbench-actions')).toBeInTheDocument()
-    expect(within(layout).getByTestId('workbench-actions')).not.toContainElement(
-      screen.getByRole('button', { name: '更多操作' })
-    )
-    expect(screen.queryByTestId('stage-info-bar')).not.toBeInTheDocument()
-    expect(screen.queryByText('准备规格与提示词')).not.toBeInTheDocument()
-    expect(screen.getByTestId('preparation-page')).toBeInTheDocument()
-    expect(within(layout).getByTestId('source-art-card')).toBeInTheDocument()
-    expect(screen.getByTestId('suitability-report')).toBeInTheDocument()
-    expect(screen.getByTestId('detection-preview')).toBeInTheDocument()
-    expect(
-      within(screen.getByTestId('detection-card')).getByTestId('live2d-stage-gate-strip')
-    ).toBeInTheDocument()
-    expect(within(layout).getByTestId('workbench-actions')).not.toContainElement(
-      screen.getByTestId('live2d-stage-gate-strip')
-    )
-    expect(screen.queryByText('图像对比')).not.toBeInTheDocument()
-    expect(screen.queryByText('审计进度')).not.toBeInTheDocument()
-
-    await openSettings(user)
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByTestId('preparation-editor')).toBeInTheDocument()
-    expect(screen.getByTestId('ready-art-candidates')).toBeInTheDocument()
-    expect(screen.getByTestId('ready-art-upload')).toBeInTheDocument()
-  })
-
-  it('keeps the source identity bar above the canvas and the inspector actionable', async () => {
-    const user = userEvent.setup()
-    audits = [
-      makeAudit({
-        report: reportWith({ 'body.range': 'warning' }, { 'body.range': '无法确认 body.range。' })
-      })
-    ]
-    renderPage()
-    await waitForPage()
-
-    const sourceBar = screen.getByTestId('source-art-card')
-    expect(within(sourceBar).getByText('来源立绘')).toBeInTheDocument()
-    expect(await within(sourceBar).findByText('第 1 版')).toBeInTheDocument()
-    expect(within(sourceBar).getByText(/^确认 /)).toBeInTheDocument()
-    expect(await within(sourceBar).findByText(/依据提示词 第 3 版/)).toBeInTheDocument()
-    expect(within(sourceBar).getByText(/2048 × 2048/)).toBeInTheDocument()
-    expect(within(sourceBar).getByText('检测只读原图，不改变来源立绘')).toBeInTheDocument()
-
-    await user.click(within(sourceBar).getByRole('button', { name: '查看原图' }))
-    expect(screen.getByTestId('detection-preview')).toHaveAttribute('data-mode', 'original')
-
-    const report = screen.getByTestId('suitability-report')
-    expect(within(report).getByText('识别与建议')).toBeInTheDocument()
-    expect(within(report).getByText('本机检测')).toBeInTheDocument()
-    expect(within(report).getByText('检出画面元素')).toBeInTheDocument()
-    expect(within(report).getByText('所需立绘的建议')).toBeInTheDocument()
-    for (const category of ['主体', '头发', '双手', '背景', '文字']) {
-      expect(within(report).getByText(category)).toBeInTheDocument()
-    }
-    expect(within(report).queryByText('subject.count')).not.toBeInTheDocument()
-    expect(within(report).getByText('无法确认 身体范围。')).toBeInTheDocument()
-    expect(within(report).queryByText(/body\.range/)).not.toBeInTheDocument()
-    expect(within(report).getByText('做法')).toBeInTheDocument()
-    expect(within(report).getByText('建议只影响分层与绑定，不改动来源立绘。')).toBeInTheDocument()
-    expect(within(report).getByRole('button', { name: '查看完整报告' })).toBeInTheDocument()
-  })
-
-  it('shows the audit count in the detection card header without a page header row', async () => {
-    renderPage()
-    await waitForPage()
-
-    const card = screen.getByTestId('detection-card')
-    expect(within(card).getByText('第 1 次')).toBeInTheDocument()
-    expect(screen.queryByTestId('stage-info-bar')).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: '立绘准备' })).not.toBeInTheDocument()
-  })
-
-  it('toggles detection boxes without replacing the original image', async () => {
-    const user = userEvent.setup()
-    audits = [
-      makeAudit({
-        report: reportWith({}, {}, { 'identity.anchors': { bbox: { x: 10, y: 12, width: 20, height: 24 } } })
-      })
-    ]
-    renderPage()
-    await waitForPage()
-
-    expect(await screen.findByTestId('detection-overlay-identity.anchors')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: '原图' }))
-
-    expect(screen.queryByTestId('detection-overlay-identity.anchors')).not.toBeInTheDocument()
-    expect(screen.getByAltText('待检测主体图')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: '检测框' }))
-
-    expect(screen.getByTestId('detection-overlay-identity.anchors')).toBeInTheDocument()
-  })
-
-  it('hides raw check ids until the full check list is opened', async () => {
-    const user = userEvent.setup()
-    audits = [makeAudit({ report: reportWith({ 'props.risk': 'blocker' }) })]
-    renderPage()
-    await waitForPage()
-
-    expect((await screen.findAllByText('道具风险')).length).toBeGreaterThan(0)
-    expect(screen.queryByText('props.risk')).not.toBeInTheDocument()
-    expect(screen.queryByText('canvas.bounds')).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: '查看完整报告' }))
-
-    expect(screen.getByText('canvas.bounds')).toBeInTheDocument()
-  })
-
-  it('keeps long suggestion text in its own wrapping element beside the status pill', async () => {
-    const longMessage = '袖口挡住整只右手，绑定后只能整体摆动，做不了手势。'.repeat(8)
-    audits = [
-      makeAudit({
-        report: reportWith({ 'body.range': 'warning' }, { 'body.range': longMessage })
-      })
-    ]
-    renderPage()
-    await waitForPage()
-
-    const title = await screen.findByTestId('suggestion-title')
-    expect(title).toHaveTextContent('身体范围')
-    expect(title).toHaveClass(preparationStyles.suggestionTitle!)
-    expect(screen.getByTestId('suggestion-status')).not.toContainElement(title)
-    expect(screen.getByTestId('suggestion-message')).toHaveTextContent(longMessage)
-  })
-
-  it('shows the four acceptance gate facts inside the detection card', async () => {
-    audits = [
-      makeAudit({
-        report: reportWith({
-          'background.separability': 'blocker',
-          'body.range': 'warning'
-        })
-      })
-    ]
-    renderPage()
-    await waitForPage()
-
-    const card = screen.getByTestId('detection-card')
-    const strip = within(card).getByTestId('live2d-stage-gate-strip')
-    expect(within(strip).getAllByRole('listitem')).toHaveLength(4)
-    expect(within(strip).getByText('主体唯一')).toBeInTheDocument()
-    expect(within(strip).getByText('背景纯色')).toBeInTheDocument()
-    expect(within(strip).getByText('全身入画')).toBeInTheDocument()
-    expect(within(strip).getByText('双手可见')).toBeInTheDocument()
-    await waitFor(() => {
-      expect(screen.getByTestId('live2d-stage-gate-background.separability')).toHaveAttribute(
-        'data-status',
-        'blocked'
+        { prompt: '手工修改后的完整提示词' },
+        1
       )
     })
-    expect(screen.getByTestId('live2d-stage-gate-body.range')).toHaveAttribute('data-status', 'warning')
-    expect(screen.getByTestId('live2d-stage-gate-canvas.bounds')).toHaveAttribute('data-status', 'pass')
-    expect(screen.getByTestId('live2d-stage-gate-identity.anchors')).toHaveAttribute('data-status', 'pass')
-    expect(screen.getByTestId('live2d-stage-gate-background.separability')).toHaveTextContent('检查 背景纯色')
-  })
-
-  it('keeps advanced actions in a keyboard reachable overflow menu', async () => {
-    const user = userEvent.setup()
-    renderPage()
-    await waitForPage()
-
-    const actions = screen.getByTestId('workbench-actions')
-    expect(
-      within(actions)
-        .getAllByRole('button')
-        .map((button) => button.textContent)
-    ).toEqual(['重新检测', '生成角色板'])
-    expect(within(actions).queryByRole('button', { name: '撤销' })).not.toBeInTheDocument()
-    expect(within(actions).queryByRole('button', { name: '完成准备' })).not.toBeInTheDocument()
-    expect(within(actions).queryByRole('button', { name: '更多操作' })).not.toBeInTheDocument()
-
-    const trigger = screen.getByRole('button', { name: '更多操作' })
-    trigger.focus()
-    await user.keyboard('{Enter}')
-
-    expect(screen.getByRole('button', { name: '生成准备计划' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '上传分层用立绘' })).toBeInTheDocument()
-    expect(screen.getByTestId('document-undo')).toBeInTheDocument()
-    expect(screen.getByTestId('document-redo')).toBeInTheDocument()
-
-    await user.tab()
-    expect(screen.getByRole('button', { name: '准备设置' })).toHaveFocus()
-  })
-
-  it('re-runs detection through the primary action', async () => {
-    const user = userEvent.setup()
-    renderPage()
-    await waitForPage()
-
-    await user.click(screen.getByRole('button', { name: '重新检测' }))
-
-    await waitFor(() => {
-      expect(mutationApi.startLive2DAudit).toHaveBeenCalledWith('l2dv_1', {
-        subjectAssetId: 'asset_art_1',
-        target
-      })
-    })
-  })
-
-  it('offers risk-aware actions when an unresolved blocker remains', async () => {
-    const user = userEvent.setup()
-    audits = [
-      makeAudit({
-        overall: 'blocker',
-        report: reportWith(
-          { 'background.separability': 'blocker' },
-          { 'background.separability': '背景不可分离' }
-        )
-      })
-    ]
-    renderPage()
-    await waitForPage()
-
-    expect(screen.queryByRole('button', { name: '生成角色板' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '仍然生成角色板' })).toBeDisabled()
-    expect(screen.getAllByText(/1 项阻塞/).length).toBeGreaterThan(0)
-    expect(screen.getByText('生成角色板会带着这个风险')).toBeInTheDocument()
-    const regenerate = await screen.findByRole('button', { name: '按建议重新生成立绘' })
-    await waitFor(() => {
-      expect(regenerate).toBeEnabled()
-    })
-
-    await user.click(regenerate)
-
-    expect(await screen.findByTestId('art-workbench-probe')).toBeInTheDocument()
-  })
-
-  it('shows a centered empty state when no source artwork is confirmed', async () => {
-    const user = userEvent.setup()
-    studioApi.listArtVersions.mockResolvedValue([])
-    renderPage()
-
-    expect(await screen.findByRole('heading', { name: '先在立绘工作台确认一版立绘' })).toBeInTheDocument()
-    expect(
-      screen.getByText('立绘准备只接已采纳、已形成记录的当前立绘。生成候选和编辑器草稿不能作为输入。')
-    ).toBeInTheDocument()
-    expect(screen.getByTestId('workbench-layout')).toBeInTheDocument()
-    expect(screen.getByTestId('workbench-actions')).toBeInTheDocument()
-    expect(screen.getByText('还没有可用的来源立绘')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '上传自己的立绘' })).toBeInTheDocument()
-
-    const ready = new File([new Uint8Array([137, 80, 78, 71])], 'source.png', {
-      type: 'image/png'
-    })
-    fireEvent.change(screen.getByLabelText('上传自己的立绘文件'), { target: { files: [ready] } })
-
-    await waitFor(() => {
-      expect(mutationApi.uploadReadyArt).toHaveBeenCalledWith('doc_prep', ready, 3)
-    })
-
-    await user.click(screen.getByRole('button', { name: '去立绘工作台' }))
-
-    expect(await screen.findByTestId('art-workbench-probe')).toBeInTheDocument()
-  })
-
-  it('warns when the layer-ready art is outside the audit subject', async () => {
-    documentState = { ...documentState, layerReadyArtAssetId: 'asset_other' }
-    audits = [makeAudit({ subjectAssetId: 'asset_audited' })]
-    renderPage()
-    await waitForPage()
-
-    expect(await screen.findByTestId('context-banner')).toHaveTextContent('分层用立绘不在本次审计范围')
-    expect(screen.queryByRole('button', { name: '完成准备' })).not.toBeInTheDocument()
   })
 })
