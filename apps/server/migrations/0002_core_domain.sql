@@ -131,7 +131,7 @@ CREATE TABLE provider_connections (
 CREATE TABLE provider_invocations (
   id TEXT PRIMARY KEY,
   connection_id TEXT NOT NULL REFERENCES provider_connections(id) ON DELETE RESTRICT,
-  purpose TEXT NOT NULL CHECK (purpose IN ('prompt.reverse','prompt.suggestion','image.generate')),
+  purpose TEXT NOT NULL CHECK (purpose IN ('prompt.reverse','prompt.suggestion','prompt.sync','image.generate')),
   request_hash TEXT NOT NULL CHECK (length(request_hash) = 64),
   status TEXT NOT NULL CHECK (status IN ('running','succeeded','failed','cancelled')),
   model TEXT,

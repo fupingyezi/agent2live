@@ -6,6 +6,12 @@ import { specFixture } from './fixtures/spec'
 
 type Ctx = Awaited<ReturnType<typeof createTestApp>>
 
+interface SyncResult {
+  state: { fullPrompt: string; blocks: Array<{ id: string; text: string }> }
+  conflicts: unknown[]
+  warnings: string[]
+}
+
 function syncSpec() {
   const spec = specFixture()
   spec.fullPrompt = '用户写好的完整角色提示词。'
@@ -137,37 +143,61 @@ async function enqueue(
 ) {
   return ctx.app.inject({
     method: 'POST',
-    url: `/api/v1/art-projects/${prepared.project.id}/prompt-drafts/${prepared.draft.id}/sync`,
+    url: '/api/v1/agent-runs',
     headers: {
       ...ctx.auth,
-      'if-match': `"${prepared.draft.rowVersion}"`,
       'idempotency-key': `prompt-sync-${source}-0001`
     },
     payload: {
-      providerConnectionId: providerId,
-      source,
-      state: prepared.state
+      definitionId: 'artwork.prompt.sync',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'artProject', id: prepared.project.id },
+      context: {
+        operation: 'prompt.sync',
+        draftId: prepared.draft.id,
+        expectedDraftRowVersion: prepared.draft.rowVersion,
+        source,
+        mode: 'sync',
+        state: prepared.state,
+        mockProtocol: true
+      },
+      provider: { connectionId: providerId, modelId: 'mock-chat' },
+      idempotencyKey: `prompt-sync-${source}-0001`
     }
   })
 }
 
-async function completedResult(ctx: Ctx, jobId: string) {
-  await ctx.services.jobs.tick()
-  const response = await ctx.app.inject({
-    method: 'GET',
-    url: `/api/v1/jobs/${jobId}`,
-    headers: ctx.auth
-  })
-  const body = response.json<{
-    status: string
-    errorCode: string | null
-    result: {
-      state: { fullPrompt: string; blocks: Array<{ id: string; text: string }> }
-      conflicts: unknown[]
-      warnings: string[]
+async function completedResult(
+  ctx: Ctx,
+  runId: string
+): Promise<
+  | { status: 'succeeded'; errorCode: null; result: SyncResult }
+  | { status: 'failed'; errorCode: string | null; result: null }
+> {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const runResponse = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent-runs/${runId}`,
+      headers: ctx.auth
+    })
+    const run = runResponse.json<{ status: string; errorCode: string | null }>()
+    if (run.status === 'failed') {
+      return { status: 'failed', errorCode: run.errorCode, result: null }
     }
-  }>()
-  return body
+    if (run.status === 'completed') {
+      const response = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/prompt-sync-results/by-agent-run/${runId}`,
+        headers: ctx.auth
+      })
+      if (response.statusCode === 200) {
+        return { status: 'succeeded', errorCode: null, result: response.json<SyncResult>() }
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error('prompt sync run did not settle')
 }
 
 describe('prompt sync API', () => {
@@ -194,8 +224,9 @@ describe('prompt sync API', () => {
 
       const response = await enqueue(ctx, prepared, provider.id, 'full')
       expect(response.statusCode).toBe(202)
-      const result = await completedResult(ctx, response.json<{ jobId: string }>().jobId)
+      const result = await completedResult(ctx, response.json<{ runId: string }>().runId)
       expect(result.status).toBe('succeeded')
+      if (result.status !== 'succeeded') throw new Error(result.errorCode ?? 'prompt sync failed')
       expect(result.result.state.fullPrompt).toBe(prepared.state.fullPrompt)
       expect(result.result.state.blocks.find((block) => block.id === 'style.rendering')?.text).toBe(
         '干净的厚涂插画'
@@ -226,8 +257,9 @@ describe('prompt sync API', () => {
       )
 
       const response = await enqueue(ctx, prepared, provider.id, 'blocks')
-      const result = await completedResult(ctx, response.json<{ jobId: string }>().jobId)
+      const result = await completedResult(ctx, response.json<{ runId: string }>().runId)
       expect(result.status).toBe('succeeded')
+      if (result.status !== 'succeeded') throw new Error(result.errorCode ?? 'prompt sync failed')
       expect(result.result.state.fullPrompt).toBe('由颗粒块重新写成的连贯完整提示词。')
       expect(result.result.state.blocks).toEqual(prepared.state.blocks)
       expect(result.result.warnings).toContain('operations_ignored_for_blocks_source')
@@ -243,16 +275,26 @@ describe('prompt sync API', () => {
       const provider = await createChat(ctx)
       const response = await ctx.app.inject({
         method: 'POST',
-        url: `/api/v1/art-projects/${prepared.project.id}/prompt-drafts/${prepared.draft.id}/sync`,
+        url: '/api/v1/agent-runs',
         headers: {
           ...ctx.auth,
-          'if-match': `"${prepared.draft.rowVersion + 1}"`,
           'idempotency-key': 'prompt-sync-stale-0001'
         },
         payload: {
-          providerConnectionId: provider.id,
-          source: 'full',
-          state: prepared.state
+          definitionId: 'artwork.prompt.sync',
+          definitionVersion: '1.0.0',
+          scope: { kind: 'artProject', id: prepared.project.id },
+          context: {
+            operation: 'prompt.sync',
+            draftId: prepared.draft.id,
+            expectedDraftRowVersion: prepared.draft.rowVersion + 1,
+            source: 'full',
+            mode: 'sync',
+            state: prepared.state,
+            mockProtocol: true
+          },
+          provider: { connectionId: provider.id, modelId: 'mock-chat' },
+          idempotencyKey: 'prompt-sync-stale-0001'
         }
       })
       expect(response.statusCode).toBe(409)
@@ -262,7 +304,7 @@ describe('prompt sync API', () => {
     }
   })
 
-  it('records the requested chat model in the job payload and invocation', async () => {
+  it('records the requested chat model in the agent run and invocation', async () => {
     const ctx = await createTestApp()
     try {
       const prepared = await prepareDraft(ctx)
@@ -277,28 +319,34 @@ describe('prompt sync API', () => {
       )
       const created = await ctx.app.inject({
         method: 'POST',
-        url: `/api/v1/art-projects/${prepared.project.id}/prompt-drafts/${prepared.draft.id}/sync`,
+        url: '/api/v1/agent-runs',
         headers: {
           ...ctx.auth,
-          'if-match': `"${prepared.draft.rowVersion}"`,
           'idempotency-key': 'prompt-sync-model-0001'
         },
         payload: {
-          providerConnectionId: connection.id,
-          modelId: 'sync-chat-b',
-          source: 'full',
-          state: prepared.state
+          definitionId: 'artwork.prompt.sync',
+          definitionVersion: '1.0.0',
+          scope: { kind: 'artProject', id: prepared.project.id },
+          context: {
+            operation: 'prompt.sync',
+            draftId: prepared.draft.id,
+            expectedDraftRowVersion: prepared.draft.rowVersion,
+            source: 'full',
+            mode: 'sync',
+            state: prepared.state,
+            mockProtocol: true
+          },
+          provider: { connectionId: connection.id, modelId: 'sync-chat-b' },
+          idempotencyKey: 'prompt-sync-model-0001'
         }
       })
       expect(created.statusCode).toBe(202)
-      const jobId = created.json<{ jobId: string }>().jobId
-      const job = ctx.db.prepare('select payload_json from jobs where id = ?').get(jobId) as {
-        payload_json: string
-      }
-      expect(JSON.parse(job.payload_json)).toMatchObject({
-        model: { providerConnectionId: connection.id, modelId: 'sync-chat-b', adapter: 'mock' }
+      const runId = created.json<{ runId: string }>().runId
+      await completedResult(ctx, runId)
+      expect(ctx.db.prepare('select provider_model_id from agent_runs where id = ?').get(runId)).toEqual({
+        provider_model_id: 'sync-chat-b'
       })
-      await ctx.services.jobs.tick()
       expect(
         ctx.db.prepare('select model from provider_invocations order by started_at desc limit 1').get()
       ).toEqual({ model: 'sync-chat-b' })

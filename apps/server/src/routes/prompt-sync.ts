@@ -1,32 +1,12 @@
-import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { promptSyncInputSchema } from '@agent2live/contracts'
-import type { JobEngine } from '../jobs/engine'
-import { PROMPT_SYNC_JOB_TYPE } from '../jobs/prompt-sync'
+import type { FastifyInstance } from 'fastify'
 import type { PromptSyncService } from '../services/prompt-sync'
-import { parseIfMatch } from '../http/conditional'
-import { requireIdempotencyKey } from './helpers'
 
-function ifMatchValue(request: FastifyRequest): string | undefined {
-  const raw = request.headers['if-match']
-  return Array.isArray(raw) ? raw[0] : raw
-}
-
+/** 同步运行的进度走通用 AgentRun SSE；读取时只暴露收尾后的业务结果。 */
 export function registerPromptSyncRoutes(
   app: FastifyInstance,
-  services: { promptSync: PromptSyncService; jobs: JobEngine }
+  services: { promptSync: PromptSyncService }
 ): void {
-  app.post('/api/v1/art-projects/:id/prompt-drafts/:draftId/sync', async (request, reply) => {
-    const { id, draftId } = request.params as { id: string; draftId: string }
-    const key = requireIdempotencyKey(request)
-    const input = promptSyncInputSchema.parse(request.body ?? {})
-    const payload = services.promptSync.prepare(id, draftId, parseIfMatch(ifMatchValue(request)), input)
-    const job = services.jobs.enqueue({
-      type: PROMPT_SYNC_JOB_TYPE,
-      payload,
-      idempotencyKey: `prompt.sync:${draftId}:${key}`
-    })
-    reply.status(202)
-    reply.header('location', `/api/v1/jobs/${job.id}`)
-    return { jobId: job.id }
+  app.get('/api/v1/prompt-sync-results/by-agent-run/:agentRunId', async (request) => {
+    return services.promptSync.getByAgentRunId((request.params as { agentRunId: string }).agentRunId)
   })
 }

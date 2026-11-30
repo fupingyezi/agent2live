@@ -48,7 +48,6 @@ import { createToolSourceService } from '../mcp/tool-source'
 import { createDiskSkillStore, type DiskSkillStore } from '../skills/store'
 import { createMacSandboxManager } from '../sandbox/manager'
 import { JobEngine } from '../jobs/engine'
-import { createPromptSyncJob, PROMPT_SYNC_JOB_TYPE } from '../jobs/prompt-sync'
 import { createImageGenerationJob, IMAGE_GENERATION_JOB_TYPE } from '../jobs/image-generation'
 import { createCharacterBackupJob, BACKUP_JOB_TYPE } from '../jobs/character-backup'
 import {
@@ -532,18 +531,7 @@ export function createServices(deps: ServiceDeps): Services {
     audit,
     events
   })
-  const promptSync = new PromptSyncService({
-    db,
-    clock,
-    projects,
-    drafts,
-    submissions,
-    briefs,
-    connections: providerConnections,
-    registry: providerRegistry,
-    invocations: providerInvocations,
-    audit
-  })
+  const promptSync = new PromptSyncService(db)
   const artVersions = new ArtVersionService({
     db,
     clock,
@@ -742,7 +730,6 @@ export function createServices(deps: ServiceDeps): Services {
   })
 
   const handlers = new Map<string, JobDefinition>(deps.jobHandlers ?? [])
-  handlers.set(PROMPT_SYNC_JOB_TYPE, createPromptSyncJob(promptSync))
   handlers.set(IMAGE_GENERATION_JOB_TYPE, createImageGenerationJob(generations))
   handlers.set(BACKUP_JOB_TYPE, createCharacterBackupJob(backups))
   const jobs = new JobEngine({

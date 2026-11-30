@@ -13,7 +13,7 @@ import type { ProviderConnectionService } from '../services/provider-connections
 import type { ProviderInvocationService } from '../services/provider-invocations'
 import { providerFailureDetail } from '../services/provider-diagnostics'
 import type { ProviderRegistry } from '../services/provider-registry'
-import { PROMPT_REVERSE_DEFINITION_ID } from './definitions/prompt-reverse'
+import { ARTWORK_PROMPT_REVERSE_ID, ARTWORK_PROMPT_SYNC_ID } from './definitions/artwork'
 
 function toChatMessage(message: ProviderChatInput['messages'][number]): ChatMessage {
   if (message.role === 'tool') {
@@ -71,7 +71,11 @@ export function createServerProviderGateway(input: {
           connectionId: request.connectionId,
           // 归集表只接受既有业务用途；已知 definition 归入其业务用途，其余按通用聊天记录。
           purpose:
-            request.definitionId === PROMPT_REVERSE_DEFINITION_ID ? 'prompt.reverse' : 'prompt.suggestion',
+            request.definitionId === ARTWORK_PROMPT_REVERSE_ID
+              ? 'prompt.reverse'
+              : request.definitionId === ARTWORK_PROMPT_SYNC_ID
+                ? 'prompt.sync'
+                : 'prompt.suggestion',
           requestHash: hashCanonical({
             runId: request.runId,
             stepIndex: request.stepIndex,

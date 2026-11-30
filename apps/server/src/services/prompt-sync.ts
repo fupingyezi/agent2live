@@ -1,164 +1,23 @@
 import type Database from 'better-sqlite3'
-import { hashCanonical, type PromptSyncInput, type PromptSyncResultDto } from '@agent2live/contracts'
+import { promptSyncResultSchema, type PromptSyncResultDto } from '@agent2live/contracts'
 import { AppError } from '../errors'
-import { parsePromptSyncOutput, applyPromptSyncOutput, buildPromptSyncMessages } from '../prompt/sync'
-import type { JobHandlerContext } from '../jobs/types'
-import type { PromptSyncPayload } from '../jobs/prompt-sync'
-import type { Clock } from './clock'
-import type { AuditService } from './audit'
-import type { CharacterBriefService } from './character-briefs'
-import type { PromptDraftService } from './prompt-drafts'
-import type { PromptSubmissionRepository } from './prompt-submissions'
-import type { ProviderConnectionService } from './provider-connections'
-import type { ProviderInvocationService } from './provider-invocations'
-import type { ProviderRegistry } from './provider-registry'
-import type { ProjectService } from './projects'
-import { providerFailureAppError, providerFailureDetail } from './provider-diagnostics'
 
-export interface PromptSyncDeps {
-  db: Database.Database
-  clock: Clock
-  projects: ProjectService
-  drafts: PromptDraftService
-  submissions: PromptSubmissionRepository
-  briefs: CharacterBriefService
-  connections: ProviderConnectionService
-  registry: ProviderRegistry
-  invocations: ProviderInvocationService
-  audit: AuditService
+interface PromptSyncResultRow {
+  result_json: string
 }
 
 export class PromptSyncService {
-  constructor(private readonly deps: PromptSyncDeps) {}
+  constructor(private readonly db: Database.Database) {}
 
-  prepare(
-    projectId: string,
-    draftId: string,
-    expectedRowVersion: number,
-    input: PromptSyncInput
-  ): PromptSyncPayload {
-    this.deps.projects.getWritable(projectId)
-    const draft = this.deps.drafts.requireActiveDraft(projectId, draftId, expectedRowVersion)
-    if (!draft.input_submission_id) {
-      throw new AppError('PROMPT_INPUT_REQUIRED', { artProjectId: projectId })
-    }
-    const submission = this.deps.submissions.get(projectId, draft.input_submission_id)
-    const selection = this.deps.connections.resolveModel(input.providerConnectionId, 'chat', input.modelId)
-    return {
-      artProjectId: projectId,
-      draftId,
-      providerConnectionId: selection.providerConnectionId,
-      model: selection,
-      characterBriefVersionId: submission.characterBriefVersionId,
-      source: input.source,
-      mode: input.mode,
-      state: input.state,
-      baseDraftRevision: draft.revision,
-      baseDraftRowVersion: draft.row_version,
-      baseContentHash: draft.content_hash,
-      mockProtocol: selection.adapter === 'mock'
-    }
-  }
-
-  async run(context: JobHandlerContext<PromptSyncPayload>): Promise<PromptSyncResultDto> {
-    const payload = context.payload
-    const draft = this.deps.drafts.getRow(payload.artProjectId, payload.draftId)
-    if (
-      draft.status !== 'active' ||
-      draft.revision !== payload.baseDraftRevision ||
-      draft.content_hash !== payload.baseContentHash
-    ) {
-      throw new AppError('PROMPT_SYNC_STALE', {
-        baseDraftRowVersion: payload.baseDraftRowVersion,
-        currentDraftRowVersion: draft.status === 'active' ? draft.row_version : null
-      })
-    }
-    const submission = this.deps.submissions.get(payload.artProjectId, draft.input_submission_id!)
-    if (submission.characterBriefVersionId !== payload.characterBriefVersionId) {
-      throw new AppError('PROMPT_SYNC_STALE', {
-        baseDraftRowVersion: payload.baseDraftRowVersion,
-        currentDraftRowVersion: draft.row_version
-      })
-    }
-    const brief = submission.characterBriefVersionId
-      ? this.deps.briefs.get(submission.characterBriefVersionId)
-      : null
-    const capabilities = payload.model.capabilities
-    if (!capabilities.chat) {
-      throw new AppError('PROVIDER_CAPABILITY_UNSUPPORTED', { capability: 'chat' })
-    }
-    const provider = await this.deps.registry.chat(payload.providerConnectionId, payload.model)
-    const { messages } = buildPromptSyncMessages(
-      {
-        providerConnectionId: payload.providerConnectionId,
-        source: payload.source,
-        mode: payload.mode,
-        state: payload.state
-      },
-      brief
-    )
-    const requestHash = hashCanonical({
-      purpose: 'prompt.sync',
-      artProjectId: payload.artProjectId,
-      draftId: payload.draftId,
-      source: payload.source,
-      mode: payload.mode,
-      fullPrompt: payload.state.fullPrompt,
-      blocks: payload.state.blocks,
-      providerConnectionId: payload.providerConnectionId,
-      modelId: payload.model.modelId,
-      schema: 'prompt-sync/1'
-    })
-    const startedAt = this.deps.clock.now()
-    const invocationId = this.deps.invocations.start({
-      connectionId: payload.providerConnectionId,
-      purpose: 'prompt.suggestion',
-      requestHash,
-      model: payload.model.modelId
-    })
-    context.progress(20, 'calling provider')
-    let responseText: string
+  getByAgentRunId(agentRunId: string): PromptSyncResultDto {
+    const row = this.db
+      .prepare('select result_json from prompt_sync_results where agent_run_id = ?')
+      .get(agentRunId) as PromptSyncResultRow | undefined
+    if (!row) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'promptSyncResult' })
     try {
-      const response = await provider.generate(
-        { messages, maxTokens: 12_000, responseFormat: 'json' },
-        { requestId: context.jobId, signal: context.signal, timeoutMs: 90_000 }
-      )
-      responseText = response.text
-      this.deps.invocations.succeed(invocationId, {
-        latencyMs: this.deps.clock.now() - startedAt,
-        inputUnits: response.usage?.inputTokens ?? null,
-        outputUnits: response.usage?.outputTokens ?? null
-      })
-    } catch (error) {
-      this.deps.invocations.fail(
-        invocationId,
-        (error as { code?: string }).code ?? 'SYS_INTERNAL',
-        this.deps.clock.now() - startedAt,
-        providerFailureDetail(error)
-      )
-      throw providerFailureAppError(error) ?? error
+      return promptSyncResultSchema.parse(JSON.parse(row.result_json))
+    } catch {
+      throw new AppError('SYS_INTERNAL', {})
     }
-    context.progress(70, 'validating output')
-    const output = parsePromptSyncOutput(responseText)
-    const result = applyPromptSyncOutput(
-      {
-        providerConnectionId: payload.providerConnectionId,
-        source: payload.source,
-        mode: payload.mode,
-        state: payload.state
-      },
-      output
-    )
-    this.deps.audit.append({
-      actor: { kind: 'local-user' },
-      action: 'prompt.sync.completed',
-      targetType: 'prompt_draft',
-      targetId: payload.draftId,
-      outcome: 'success',
-      requestId: context.jobId,
-      traceId: context.jobId,
-      metadata: { source: payload.source, conflicts: result.conflicts.length }
-    })
-    return result
   }
 }

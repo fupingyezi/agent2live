@@ -201,10 +201,7 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
     registerJobRoutes(scope, services.jobs)
     registerPromptReverseRoutes(scope, { promptReverse: services.reverse })
     registerPromptSuggestionRoutes(scope, { promptSuggestions: services.suggestions })
-    registerPromptSyncRoutes(scope, {
-      promptSync: services.promptSync,
-      jobs: services.jobs
-    })
+    registerPromptSyncRoutes(scope, { promptSync: services.promptSync })
     registerGenerationRoutes(scope, {
       generations: services.generations,
       jobs: services.jobs,
