@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { getErrorDefinition } from '@agent2live/contracts'
 import { createMockChatProvider, ProviderError } from '@agent2live/providers'
 import { AppError } from '../src/errors'
-import { createPromptReverseJob } from '../src/jobs/prompt-reverse'
 import { createTestApp } from './helpers/app'
 import { multipartPayload, postMetadataOnlyInput, seedProject, specWithAsset } from './helpers/seed-prompt'
 import { png } from './helpers/files'
@@ -92,13 +91,51 @@ async function enqueueReverse(
 ) {
   return ctx.app.inject({
     method: 'POST',
-    url: `/api/v1/art-projects/${projectId}/prompt-reverse`,
+    url: '/api/v1/agent-runs',
     headers: { ...ctx.auth, 'idempotency-key': key },
     payload: {
-      providerConnectionId: connectionId,
-      ...(modelId === undefined ? {} : { modelId })
+      definitionId: 'artwork.prompt.reverse',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'artProject', id: projectId },
+      context: { operation: 'prompt.reverse', mockProtocol: true },
+      provider: { connectionId, modelId: modelId ?? 'mock-chat' },
+      idempotencyKey: key
     }
   })
+}
+
+async function waitForRun(ctx: Awaited<ReturnType<typeof createTestApp>>, runId: string) {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent-runs/${runId}`,
+      headers: ctx.auth
+    })
+    const run = response.json<{ status: string; errorCode: string | null }>()
+    if (['completed', 'failed', 'cancelled', 'unknown_outcome'].includes(run.status)) return run
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error('agent run did not settle')
+}
+
+async function resultFromRun(
+  ctx: Awaited<ReturnType<typeof createTestApp>>,
+  runId: string
+): Promise<{ reverseResultId: string }> {
+  const deadline = Date.now() + 5_000
+  while (Date.now() < deadline) {
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/prompt-reverse-results/by-agent-run/${runId}`,
+      headers: ctx.auth
+    })
+    if (response.statusCode === 200) {
+      return { reverseResultId: response.json<{ id: string }>().id }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error('reverse result was not materialized')
 }
 
 async function createReverseChat(
@@ -143,12 +180,10 @@ async function readyResult(ctx: Awaited<ReturnType<typeof createTestApp>>, key: 
   const connection = await createMockChat(ctx)
   const created = await enqueueReverse(ctx, project.id, connection.id, key)
   expect(created.statusCode).toBe(202)
-  const jobId = created.json<{ jobId: string }>().jobId
-  await ctx.services.jobs.tick()
-  const job = await ctx.app.inject({ method: 'GET', url: `/api/v1/jobs/${jobId}`, headers: ctx.auth })
-  expect(job.json()).toMatchObject({ status: 'succeeded' })
-  const reverseResultId = job.json<{ result: { reverseResultId: string } }>().result.reverseResultId
-  return { project, draft, assetId, connection, jobId, reverseResultId }
+  const runId = created.json<{ runId: string }>().runId
+  expect(await waitForRun(ctx, runId)).toMatchObject({ status: 'completed' })
+  const { reverseResultId } = await resultFromRun(ctx, runId)
+  return { project, draft, assetId, connection, runId, reverseResultId }
 }
 
 describe('prompt reverse', () => {
@@ -160,7 +195,6 @@ describe('prompt reverse', () => {
       let timeoutMs: number | undefined
       let maxTokens: number | undefined
       const mock = createMockChatProvider()
-      expect(createPromptReverseJob(ctx.services.reverse).timeoutMs).toBeGreaterThanOrEqual(240_000)
       vi.spyOn(ctx.services.providerRegistry, 'chat').mockResolvedValue({
         kind: 'chat',
         generate: (request, context) => {
@@ -171,7 +205,7 @@ describe('prompt reverse', () => {
       })
 
       const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-timeout-0001')
-      await ctx.services.jobs.tick()
+      await waitForRun(ctx, created.json<{ runId: string }>().runId)
 
       expect(timeoutMs).toBeGreaterThanOrEqual(180_000)
       expect(maxTokens).toBeGreaterThanOrEqual(12_000)
@@ -194,13 +228,10 @@ describe('prompt reverse', () => {
       })
 
       const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-auth-0001')
-      const jobId = created.json<{ jobId: string }>().jobId
-      await ctx.services.jobs.tick()
-      const job = await ctx.app.inject({ method: 'GET', url: `/api/v1/jobs/${jobId}`, headers: ctx.auth })
-
-      expect(job.json()).toMatchObject({ status: 'failed', errorCode: 'PROVIDER_AUTH_FAILED' })
+      const run = await waitForRun(ctx, created.json<{ runId: string }>().runId)
+      expect(run).toMatchObject({ status: 'failed', errorCode: 'PROVIDER_AUTH_FAILED' })
       expect(getErrorDefinition('PROVIDER_AUTH_FAILED').httpStatus).toBe(401)
-      expect(job.json<{ errorCode: string }>().errorCode).not.toBe('PROVIDER_UNAVAILABLE')
+      expect(run.errorCode).not.toBe('PROVIDER_UNAVAILABLE')
     } finally {
       await ctx.close()
     }
@@ -211,66 +242,32 @@ describe('prompt reverse', () => {
     try {
       const { project } = await prepareDraft(ctx)
       const connection = await createMockChat(ctx)
-      const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-resolve-0001')
-      const jobId = created.json<{ jobId: string }>().jobId
       vi.spyOn(ctx.services.providerConnections, 'resolveModel').mockImplementation(() => {
         throw new AppError('PROVIDER_NOT_CONFIGURED', {})
       })
+      const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-resolve-0001')
 
-      await ctx.services.jobs.tick()
-      const job = await ctx.app.inject({ method: 'GET', url: `/api/v1/jobs/${jobId}`, headers: ctx.auth })
-
-      expect(job.json()).toMatchObject({ status: 'failed', errorCode: 'PROVIDER_NOT_CONFIGURED' })
-      expect(job.json<{ errorCode: string }>().errorCode).not.toBe('PROVIDER_UNAVAILABLE')
+      const run = await waitForRun(ctx, created.json<{ runId: string }>().runId)
+      expect(run).toMatchObject({ status: 'failed', errorCode: 'PROVIDER_NOT_CONFIGURED' })
+      expect(run.errorCode).not.toBe('PROVIDER_UNAVAILABLE')
     } finally {
       await ctx.close()
     }
   })
 
-  it('creates a new agent run for each job attempt', async () => {
+  it('returns the same agent run for a replayed idempotency key', async () => {
     const ctx = await createTestApp()
     try {
       const { project } = await prepareDraft(ctx)
       const connection = await createMockChat(ctx)
       const mock = createMockChatProvider()
-      let calls = 0
-      vi.spyOn(ctx.services.providerRegistry, 'chat').mockResolvedValue({
-        kind: 'chat',
-        generate: (request, context) => {
-          calls += 1
-          if (calls === 1) {
-            return Promise.reject(new ProviderError('PROVIDER_TIMEOUT', 'first attempt timed out'))
-          }
-          return mock.generate(request, context)
-        }
-      })
+      vi.spyOn(ctx.services.providerRegistry, 'chat').mockResolvedValue(mock)
 
       const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-retry-0001')
-      const jobId = created.json<{ jobId: string }>().jobId
-      await ctx.services.jobs.tick()
-      const firstAttempt = await ctx.app.inject({
-        method: 'GET',
-        url: `/api/v1/jobs/${jobId}`,
-        headers: ctx.auth
-      })
-      expect(firstAttempt.json()).toMatchObject({ status: 'retrying', errorCode: 'PROVIDER_TIMEOUT' })
-
-      ctx.clock.advance(1000)
-      await ctx.services.jobs.tick()
-      const secondAttempt = await ctx.app.inject({
-        method: 'GET',
-        url: `/api/v1/jobs/${jobId}`,
-        headers: ctx.auth
-      })
-      expect(secondAttempt.json()).toMatchObject({ status: 'succeeded' })
-
-      const runs = ctx.db
-        .prepare('select id, idempotency_key from agent_runs order by created_at asc, id asc')
-        .all() as Array<{ id: string; idempotency_key: string }>
-      expect(runs).toHaveLength(2)
-      expect(new Set(runs.map((run) => run.id)).size).toBe(2)
-      expect(runs[0]?.idempotency_key).toBe(`prompt.reverse:${jobId}:1`)
-      expect(runs[1]?.idempotency_key).toBe(`prompt.reverse:${jobId}:2`)
+      const replay = await enqueueReverse(ctx, project.id, connection.id, 'reverse-retry-0001')
+      const runId = created.json<{ runId: string }>().runId
+      expect(replay.json<{ runId: string }>().runId).toBe(runId)
+      expect(await waitForRun(ctx, runId)).toMatchObject({ status: 'completed' })
     } finally {
       await ctx.close()
     }
@@ -289,17 +286,8 @@ describe('prompt reverse', () => {
       })
 
       const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-empty-0001')
-      const jobId = created.json<{ jobId: string }>().jobId
-      await ctx.services.jobs.tick()
-      ctx.clock.advance(1000)
-      await ctx.services.jobs.tick()
-      const job = await ctx.app.inject({ method: 'GET', url: `/api/v1/jobs/${jobId}`, headers: ctx.auth })
-
-      expect(job.json()).toMatchObject({
-        status: 'failed',
-        errorCode: 'PROMPT_REVERSE_INVALID_OUTPUT'
-      })
-      expect(getErrorDefinition('PROMPT_REVERSE_INVALID_OUTPUT').retryable).toBe(true)
+      const run = await waitForRun(ctx, created.json<{ runId: string }>().runId)
+      expect(run).toMatchObject({ status: 'failed', errorCode: 'AGENT_OUTPUT_SCHEMA_INVALID' })
     } finally {
       await ctx.close()
     }
@@ -336,10 +324,9 @@ describe('prompt reverse', () => {
       const connection = await createMockChat(ctx)
       const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-draft-refs-0001')
       expect(created.statusCode).toBe(202)
-      const jobId = created.json<{ jobId: string }>().jobId
-      await ctx.services.jobs.tick()
-      const job = await ctx.app.inject({ method: 'GET', url: `/api/v1/jobs/${jobId}`, headers: ctx.auth })
-      const reverseResultId = job.json<{ result: { reverseResultId: string } }>().result.reverseResultId
+      const runId = created.json<{ runId: string }>().runId
+      expect(await waitForRun(ctx, runId)).toMatchObject({ status: 'completed' })
+      const { reverseResultId } = await resultFromRun(ctx, runId)
       const applied = await ctx.app.inject({
         method: 'POST',
         url: `/api/v1/prompt-reverse-results/${reverseResultId}/apply`,
@@ -366,27 +353,17 @@ describe('prompt reverse', () => {
     }
   })
 
-  it('runs a mock reverse job, stores a ready candidate, and applies it with If-Match', async () => {
+  it('runs a mock reverse agent, stores a ready candidate, and applies it with If-Match', async () => {
     const ctx = await createTestApp()
     try {
       const { project, draft } = await prepareDraft(ctx)
       const connection = await createMockChat(ctx)
       const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-key-0001')
       expect(created.statusCode).toBe(202)
-      const createdBody = created.json<{
-        jobId: string
-        baseDraftRevision: number
-        baseDraftRowVersion: number
-      }>()
-      expect(createdBody.baseDraftRevision).toBe(draft.revision)
-      expect(createdBody.baseDraftRowVersion).toBe(draft.rowVersion)
-      expect(created.headers.location).toBe(`/api/v1/jobs/${createdBody.jobId}`)
-      const jobId = createdBody.jobId
-
-      await ctx.services.jobs.tick()
-      const job = await ctx.app.inject({ method: 'GET', url: `/api/v1/jobs/${jobId}`, headers: ctx.auth })
-      expect(job.json()).toMatchObject({ status: 'succeeded' })
-      const reverseResultId = job.json<{ result: { reverseResultId: string } }>().result.reverseResultId
+      const runId = created.json<{ runId: string }>().runId
+      expect(created.headers.location).toBe(`/api/v1/agent-runs/${runId}`)
+      expect(await waitForRun(ctx, runId)).toMatchObject({ status: 'completed' })
+      const { reverseResultId } = await resultFromRun(ctx, runId)
 
       const detail = await ctx.app.inject({
         method: 'GET',
@@ -527,11 +504,9 @@ describe('prompt reverse', () => {
       const body = input.json<{ submission: { characterBriefVersionId: string } }>()
       const connection = await createMockChat(ctx)
       const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-key-brief-0001')
-      const jobId = created.json<{ jobId: string }>().jobId
-      await ctx.services.jobs.tick()
-      const job = await ctx.app.inject({ method: 'GET', url: `/api/v1/jobs/${jobId}`, headers: ctx.auth })
-      expect(job.json()).toMatchObject({ status: 'succeeded' })
-      const resultId = job.json<{ result: { reverseResultId: string } }>().result.reverseResultId
+      const runId = created.json<{ runId: string }>().runId
+      expect(await waitForRun(ctx, runId)).toMatchObject({ status: 'completed' })
+      const { reverseResultId: resultId } = await resultFromRun(ctx, runId)
       const detail = await ctx.app.inject({
         method: 'GET',
         url: `/api/v1/prompt-reverse-results/${resultId}`,
@@ -554,7 +529,7 @@ describe('prompt reverse', () => {
     }
   })
 
-  it('is idempotent for the same key and payload and returns the same job', async () => {
+  it('is idempotent for the same key and payload and returns the same run', async () => {
     const ctx = await createTestApp()
     try {
       const { project } = await prepareDraft(ctx)
@@ -563,7 +538,7 @@ describe('prompt reverse', () => {
       const second = await enqueueReverse(ctx, project.id, connection.id, 'reverse-key-0002')
       expect(first.statusCode).toBe(202)
       expect(second.statusCode).toBe(202)
-      expect(second.json<{ jobId: string }>().jobId).toBe(first.json<{ jobId: string }>().jobId)
+      expect(second.json<{ runId: string }>().runId).toBe(first.json<{ runId: string }>().runId)
     } finally {
       await ctx.close()
     }
@@ -625,12 +600,18 @@ describe('prompt reverse', () => {
 
       const missingKey = await ctx.app.inject({
         method: 'POST',
-        url: `/api/v1/art-projects/${project.id}/prompt-reverse`,
+        url: '/api/v1/agent-runs',
         headers: ctx.auth,
-        payload: { providerConnectionId: connection.id }
+        payload: {
+          definitionId: 'artwork.prompt.reverse',
+          definitionVersion: '1.0.0',
+          scope: { kind: 'artProject', id: project.id },
+          context: { operation: 'prompt.reverse', mockProtocol: true },
+          provider: { connectionId: connection.id, modelId: 'mock-chat' }
+        }
       })
-      expect(missingKey.statusCode).toBe(428)
-      expect(missingKey.json()).toMatchObject({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' } })
+      expect(missingKey.statusCode).toBe(400)
+      expect(missingKey.json()).toMatchObject({ error: { code: 'REQUEST_INVALID' } })
 
       const locked = specWithAsset(assetId) as { lockAll: boolean }
       locked.lockAll = true
@@ -704,14 +685,17 @@ describe('prompt reverse', () => {
         { id: 'text-only', supportsVision: false }
       ])
       const rejected = await enqueueReverse(ctx, project.id, provider.id, 'reverse-no-vision-0001')
-      expect(rejected.statusCode).toBe(422)
-      expect(rejected.json()).toMatchObject({ error: { code: 'PROVIDER_MODEL_NOT_AVAILABLE' } })
+      expect(rejected.statusCode).toBe(202)
+      expect(await waitForRun(ctx, rejected.json<{ runId: string }>().runId)).toMatchObject({
+        status: 'failed',
+        errorCode: 'PROVIDER_MODEL_NOT_AVAILABLE'
+      })
     } finally {
       await ctx.close()
     }
   })
 
-  it('records the requested vision model in the reverse job payload', async () => {
+  it('records the requested vision model in the agent run', async () => {
     const ctx = await createTestApp()
     try {
       const { project } = await prepareDraft(ctx)
@@ -727,13 +711,11 @@ describe('prompt reverse', () => {
         'vision-model'
       )
       expect(created.statusCode).toBe(202)
-      const jobId = created.json<{ jobId: string }>().jobId
-      const job = ctx.db.prepare('select payload_json from jobs where id = ?').get(jobId) as {
-        payload_json: string
+      const runId = created.json<{ runId: string }>().runId
+      const run = ctx.db.prepare('select provider_model_id from agent_runs where id = ?').get(runId) as {
+        provider_model_id: string
       }
-      expect(JSON.parse(job.payload_json)).toMatchObject({
-        model: { providerConnectionId: provider.id, modelId: 'vision-model', adapter: 'mock' }
-      })
+      expect(run.provider_model_id).toBe('vision-model')
     } finally {
       await ctx.close()
     }

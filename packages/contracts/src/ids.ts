@@ -13,6 +13,7 @@ export const ID_PREFIXES = {
   promptSuggestion: 'psg',
   characterBrief: 'cbv',
   promptReverse: 'prv',
+  promptSync: 'psy',
   generation: 'gen',
   generationCandidate: 'cand',
   artVersion: 'av',

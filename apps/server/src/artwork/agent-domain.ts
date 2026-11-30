@@ -8,7 +8,6 @@ import {
 import type { AgentDomainRegistration } from '../agent/domain'
 import {
   ARTWORK_AGENT_SCOPE,
-  artworkAgentDefinitions,
   type ArtworkAgentSnapshot,
   type ArtworkImageGenerationSnapshot,
   type ArtworkPromptReverseSnapshot,
@@ -27,7 +26,8 @@ const artworkRunContextSchema = z.discriminatedUnion('operation', [
   z
     .object({
       operation: z.literal('prompt.reverse'),
-      inputSubmissionId: z.string().min(1).max(64).optional()
+      inputSubmissionId: z.string().min(1).max(64).optional(),
+      mockProtocol: z.boolean().optional()
     })
     .strict(),
   z
@@ -37,7 +37,8 @@ const artworkRunContextSchema = z.discriminatedUnion('operation', [
         z.object({ kind: z.literal('version'), versionId: z.string().min(1).max(64) }).strict(),
         z.object({ kind: z.literal('draft'), draftId: z.string().min(1).max(64) }).strict()
       ]),
-      intent: z.string().trim().min(1).max(2000)
+      intent: z.string().trim().min(1).max(2000),
+      mockProtocol: z.boolean().optional()
     })
     .strict(),
   z
@@ -47,7 +48,8 @@ const artworkRunContextSchema = z.discriminatedUnion('operation', [
       expectedDraftRowVersion: z.number().int().positive(),
       source: z.enum(['full', 'blocks']),
       mode: z.enum(['sync', 'optimize']),
-      state: promptSpecSchema
+      state: promptSpecSchema,
+      mockProtocol: z.boolean().optional()
     })
     .strict(),
   z
@@ -106,7 +108,7 @@ export function createArtworkHostDomain(input: ArtworkHostDomainDeps): AgentDoma
 
   return {
     scopeKind: ARTWORK_AGENT_SCOPE,
-    definitions: artworkAgentDefinitions,
+    definitions: [],
     tools: [],
     async resolveSnapshot(scopeId, rawContext) {
       const context = parseContext(rawContext)
@@ -122,14 +124,20 @@ export function createArtworkHostDomain(input: ArtworkHostDomainDeps): AgentDoma
           throw invalidContext('inputSubmissionId does not match the active draft')
         }
         const { submission, brief } = briefForSubmission(draft.input_submission_id, scopeId)
+        const base = stateOf(draft.state_json)
+        if (base.lockAll) throw new AppError('PROMPT_BLOCK_LOCKED', { blockId: '*' })
         snapshot = {
           operation: 'prompt.reverse',
-          base: stateOf(draft.state_json),
+          base,
           submission,
           brief,
           maxImages: 6,
           maxPromptChars: 20_000,
-          mockProtocol: false
+          mockProtocol: context.mockProtocol ?? false,
+          baseDraftId: draft.id,
+          baseDraftRevision: draft.revision,
+          baseDraftRowVersion: draft.row_version,
+          baseContentHash: draft.content_hash
         } satisfies ArtworkPromptReverseSnapshot
         baseHashes = { [draft.id]: draft.content_hash }
       } else if (context.operation === 'prompt.suggestion') {
@@ -142,14 +150,19 @@ export function createArtworkHostDomain(input: ArtworkHostDomainDeps): AgentDoma
             throw new AppError('PROMPT_INPUT_REQUIRED', { artProjectId: scopeId })
           }
           const { brief } = briefForSubmission(draft.input_submission_id, scopeId)
+          const base = stateOf(draft.state_json)
+          if (base.lockAll) throw new AppError('PROMPT_BLOCK_LOCKED', { blockId: '*' })
           snapshot = {
             operation: 'prompt.suggestion',
-            base: stateOf(draft.state_json),
+            base,
             brief,
             intent: context.intent,
+            mockProtocol: context.mockProtocol ?? false,
             baseKind: 'prompt_draft',
             baseDraftId: draft.id,
             baseVersionId: null,
+            baseRevision: draft.revision,
+            baseDraftRowVersion: draft.row_version,
             baseContentHash: draft.content_hash
           } satisfies ArtworkPromptSuggestionSnapshot
           baseHashes = { [draft.id]: draft.content_hash }
@@ -163,9 +176,12 @@ export function createArtworkHostDomain(input: ArtworkHostDomainDeps): AgentDoma
             base: version.state,
             brief,
             intent: context.intent,
+            mockProtocol: context.mockProtocol ?? false,
             baseKind: 'prompt_version',
             baseDraftId: null,
             baseVersionId: version.id,
+            baseRevision: null,
+            baseDraftRowVersion: null,
             baseContentHash: version.contentHash
           } satisfies ArtworkPromptSuggestionSnapshot
           baseHashes = { [version.id]: version.contentHash }
@@ -186,7 +202,9 @@ export function createArtworkHostDomain(input: ArtworkHostDomainDeps): AgentDoma
           brief,
           source: context.source,
           mode: context.mode,
+          mockProtocol: context.mockProtocol ?? false,
           draftId: draft.id,
+          baseRevision: draft.revision,
           baseDraftRowVersion: draft.row_version,
           baseContentHash: draft.content_hash
         } satisfies ArtworkPromptSyncSnapshot

@@ -54,6 +54,7 @@ interface GenerationRow {
   request_json: string
   request_hash: string
   job_id: string
+  agent_run_id?: string
   stage_before: string | null
   created_at: number
 }
@@ -329,7 +330,7 @@ export class GenerationService {
       baseArtVersionId: row.base_art_version_id,
       providerConnectionId: row.provider_connection_id,
       modelId: request?.model?.modelId ?? null,
-      jobId: row.job_id,
+      agentRunId: row.agent_run_id ?? row.job_id,
       status: job.status as JobStatus,
       attempts: job.attempts,
       errorCode: parseErrorCode(job.error_json),

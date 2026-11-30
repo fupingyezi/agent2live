@@ -102,15 +102,58 @@ async function enqueueDraftSuggestion(
 ) {
   return ctx.app.inject({
     method: 'POST',
-    url: `/api/v1/art-projects/${projectId}/prompt-drafts/${draftId}/suggestions`,
+    url: '/api/v1/agent-runs',
     headers: { ...ctx.auth, 'idempotency-key': key },
-    payload: { providerConnectionId: connectionId, intent: '增加柔和逆光' }
+    payload: {
+      definitionId: 'artwork.prompt.suggestion',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'artProject', id: projectId },
+      context: {
+        operation: 'prompt.suggestion',
+        base: { kind: 'draft', draftId },
+        intent: '增加柔和逆光',
+        mockProtocol: true
+      },
+      provider: { connectionId, modelId: 'mock-chat' },
+      idempotencyKey: key
+    }
   })
 }
 
-async function suggestionFromJob(ctx: Ctx, jobId: string) {
-  const job = await ctx.app.inject({ method: 'GET', url: `/api/v1/jobs/${jobId}`, headers: ctx.auth })
-  return job.json<{ status: string; result: { suggestionId: string } }>()
+async function waitForRun(ctx: Ctx, runId: string) {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent-runs/${runId}`,
+      headers: ctx.auth
+    })
+    const run = response.json<{ status: string; errorCode: string | null }>()
+    if (['completed', 'failed', 'cancelled', 'unknown_outcome'].includes(run.status)) return run
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error('agent run did not settle')
+}
+
+async function suggestionFromJob(ctx: Ctx, runId: string) {
+  const run = await waitForRun(ctx, runId)
+  if (run.status !== 'completed') throw new Error(`agent run failed: ${run.errorCode}`)
+  const deadline = Date.now() + 5_000
+  while (Date.now() < deadline) {
+    const response = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/prompt-suggestions/by-agent-run/${runId}`,
+      headers: ctx.auth
+    })
+    if (response.statusCode === 200) {
+      return {
+        status: 'succeeded',
+        result: { suggestionId: response.json<{ id: string }>().id }
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error('suggestion was not materialized')
 }
 
 async function suggestionOperations(ctx: Ctx, suggestionId: string): Promise<PromptOperation[]> {
@@ -171,7 +214,7 @@ describe('prompt suggestions', () => {
         'suggest-key-0001'
       )
       expect(created.statusCode).toBe(202)
-      const jobId = created.json<{ jobId: string }>().jobId
+      const jobId = created.json<{ runId: string }>().runId
       await ctx.services.jobs.tick()
       const job = await suggestionFromJob(ctx, jobId)
       expect(job.status).toBe('succeeded')
@@ -231,7 +274,7 @@ describe('prompt suggestions', () => {
         'suggest-key-full-prompt'
       )
       expect(created.statusCode).toBe(202)
-      const jobId = created.json<{ jobId: string }>().jobId
+      const jobId = created.json<{ runId: string }>().runId
       await ctx.services.jobs.tick()
       const job = await suggestionFromJob(ctx, jobId)
       expect(job.status).toBe('succeeded')
@@ -278,13 +321,25 @@ describe('prompt suggestions', () => {
       const connection = await createMockChat(ctx)
       const created = await ctx.app.inject({
         method: 'POST',
-        url: `/api/v1/prompt-versions/${version.id}/suggestions`,
+        url: '/api/v1/agent-runs',
         headers: { ...ctx.auth, 'idempotency-key': 'suggest-key-0002' },
-        payload: { providerConnectionId: connection.id, intent: '让构图更居中' }
+        payload: {
+          definitionId: 'artwork.prompt.suggestion',
+          definitionVersion: '1.0.0',
+          scope: { kind: 'artProject', id: prepared.project.id },
+          context: {
+            operation: 'prompt.suggestion',
+            base: { kind: 'version', versionId: version.id },
+            intent: '让构图更居中',
+            mockProtocol: true
+          },
+          provider: { connectionId: connection.id, modelId: 'mock-chat' },
+          idempotencyKey: 'suggest-key-0002'
+        }
       })
       expect(created.statusCode).toBe(202)
       await ctx.services.jobs.tick()
-      const completed = await suggestionFromJob(ctx, created.json<{ jobId: string }>().jobId)
+      const completed = await suggestionFromJob(ctx, created.json<{ runId: string }>().runId)
       expect(completed.status).toBe('succeeded')
 
       const accepted = await ctx.app.inject({
@@ -320,7 +375,7 @@ describe('prompt suggestions', () => {
         connection.id,
         'suggest-key-0003'
       )
-      const jobId = created.json<{ jobId: string }>().jobId
+      const jobId = created.json<{ runId: string }>().runId
       await ctx.services.jobs.tick()
       const completed = await suggestionFromJob(ctx, jobId)
       expect(completed.status).toBe('succeeded')
@@ -370,7 +425,7 @@ describe('prompt suggestions', () => {
         connection.id,
         'suggest-key-0004'
       )
-      const jobId = created.json<{ jobId: string }>().jobId
+      const jobId = created.json<{ runId: string }>().runId
       await ctx.services.jobs.tick()
       const completed = await suggestionFromJob(ctx, jobId)
       expect(completed.status).toBe('succeeded')
@@ -410,7 +465,7 @@ describe('prompt suggestions', () => {
         'suggest-key-partial-0001'
       )
       await ctx.services.jobs.tick()
-      const completed = await suggestionFromJob(ctx, created.json<{ jobId: string }>().jobId)
+      const completed = await suggestionFromJob(ctx, created.json<{ runId: string }>().runId)
       expect(completed.status).toBe('succeeded')
       const operations = await suggestionOperations(ctx, completed.result.suggestionId)
       const setWeightIndex = operations.findIndex((operation) => operation.op === 'setWeight')
@@ -450,7 +505,7 @@ describe('prompt suggestions', () => {
         'suggest-key-partial-0002'
       )
       await ctx.services.jobs.tick()
-      const completed = await suggestionFromJob(ctx, created.json<{ jobId: string }>().jobId)
+      const completed = await suggestionFromJob(ctx, created.json<{ runId: string }>().runId)
       expect(completed.status).toBe('succeeded')
 
       const accepted = await ctx.app.inject({
@@ -478,7 +533,7 @@ describe('prompt suggestions', () => {
         'suggest-key-partial-0003'
       )
       await ctx.services.jobs.tick()
-      const completed = await suggestionFromJob(ctx, created.json<{ jobId: string }>().jobId)
+      const completed = await suggestionFromJob(ctx, created.json<{ runId: string }>().runId)
       expect(completed.status).toBe('succeeded')
       const operations = dependentSuggestionOperations()
       setSuggestionOperations(ctx, completed.result.suggestionId, operations)
@@ -522,7 +577,7 @@ describe('prompt suggestions', () => {
         'suggest-key-partial-0004'
       )
       await ctx.services.jobs.tick()
-      const completed = await suggestionFromJob(ctx, created.json<{ jobId: string }>().jobId)
+      const completed = await suggestionFromJob(ctx, created.json<{ runId: string }>().runId)
       expect(completed.status).toBe('succeeded')
       const operations = dependentSuggestionOperations()
       setSuggestionOperations(ctx, completed.result.suggestionId, operations)

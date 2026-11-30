@@ -29,6 +29,7 @@ export interface AgentRunRouteDeps {
   harness: AgentHarness
   sandbox: SandboxBackend
   store: AgentStore
+  onRunCreated?: (run: AgentRunRecord) => void
 }
 
 /** 运行时错误只保留错误码：ProblemDetails 的 details schema 未开放内部诊断字段。 */
@@ -186,6 +187,7 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
   app.post('/api/v1/agent-runs', async (request, reply) => {
     const input = createAgentRunRequestSchema.parse(request.body ?? {})
     const run = await callHarness(() => deps.harness.createRun(input))
+    deps.onRunCreated?.(run)
     reply.status(202)
     reply.header('location', `/api/v1/agent-runs/${run.id}`)
     return { runId: run.id }

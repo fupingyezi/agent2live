@@ -16,7 +16,6 @@ import { withEvents } from './events-buffer'
 import type { EventStore } from '../events/store'
 import type { Clock } from './clock'
 import type { JobHandlerContext } from '../jobs/types'
-import type { PromptReversePayload } from '../jobs/prompt-reverse'
 import { buildReverseState, mergeReverseBlocks, reverseContentHash } from '../prompt/reverse'
 import { assertBriefProjection } from '../prompt/brief-projection'
 import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
@@ -29,9 +28,29 @@ import type { RequestIds } from './request-ids'
 
 export type { PromptReverseResultDto, PromptReverseResultStatus }
 
+interface PromptReversePayload {
+  artProjectId: string
+  inputSubmissionId: string
+  characterBriefVersionId: string | null
+  baseDraftId: string
+  baseDraftRevision: number
+  baseDraftRowVersion: number
+  baseContentHash: string
+  providerConnectionId: string
+  model: {
+    providerConnectionId: string
+    modelId: string
+    adapter: 'openai-compatible' | 'seedream' | 'mock'
+    capabilities: {
+      chat?: { maxImages: number; maxPromptChars: number; supportsVision: boolean } | undefined
+    }
+  }
+  mockProtocol: boolean
+}
+
 interface PromptReverseResultRow {
   id: string
-  job_id: string
+  agent_run_id: string
   art_project_id: string
   input_submission_id: string
   base_draft_id: string
@@ -139,11 +158,6 @@ export class PromptReverseService {
 
   async run(context: JobHandlerContext<PromptReversePayload>): Promise<{ reverseResultId: string }> {
     const payload = context.payload
-    const existing = this.deps.db
-      .prepare('select id from prompt_reverse_results where job_id = ?')
-      .get(context.jobId) as { id: string } | undefined
-    if (existing) return { reverseResultId: existing.id }
-
     const draft = this.deps.drafts.getRow(payload.artProjectId, payload.baseDraftId)
     if (
       draft.status !== 'active' ||
@@ -219,13 +233,13 @@ export class PromptReverseService {
       this.deps.db
         .prepare(
           `insert into prompt_reverse_results
-           (id, job_id, art_project_id, input_submission_id, base_draft_id, base_draft_revision, base_draft_row_version,
+           (id, agent_run_id, art_project_id, input_submission_id, base_draft_id, base_draft_revision, base_draft_row_version,
             base_content_hash, state_json, content_hash, status, provider_invocation_id, created_at)
            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)`
         )
         .run(
           id,
-          context.jobId,
+          run.id,
           payload.artProjectId,
           payload.inputSubmissionId,
           payload.baseDraftId,
@@ -382,6 +396,14 @@ export class PromptReverseService {
     return this.toDto(this.requireRow(resultId), true)
   }
 
+  getByAgentRunId(agentRunId: string): PromptReverseResultDto {
+    const row = this.deps.db
+      .prepare('select * from prompt_reverse_results where agent_run_id = ?')
+      .get(agentRunId) as PromptReverseResultRow | undefined
+    if (!row) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'promptReverseResult' })
+    return this.toDto(row, true)
+  }
+
   list(
     projectId: string,
     query: { status?: PromptReverseResultStatus | undefined; limit: number }
@@ -413,7 +435,7 @@ export class PromptReverseService {
   private toDto(row: PromptReverseResultRow, includeState: boolean): PromptReverseResultDto {
     return {
       id: row.id,
-      jobId: row.job_id,
+      agentRunId: row.agent_run_id,
       artProjectId: row.art_project_id,
       inputSubmissionId: row.input_submission_id,
       baseDraftId: row.base_draft_id,

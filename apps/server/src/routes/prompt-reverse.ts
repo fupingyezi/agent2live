@@ -1,15 +1,9 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import {
-  applyPromptReverseInputSchema,
-  listPromptReverseResultsQuerySchema,
-  promptReverseInputSchema
-} from '@agent2live/contracts'
+import { applyPromptReverseInputSchema, listPromptReverseResultsQuerySchema } from '@agent2live/contracts'
 import { AppError } from '../errors'
 import { parseIfMatch } from '../http/conditional'
-import type { JobEngine } from '../jobs/engine'
-import { PROMPT_REVERSE_JOB_TYPE } from '../jobs/prompt-reverse'
 import type { PromptReverseService } from '../services/prompt-reverse'
-import { idsOf, requireIdempotencyKey } from './helpers'
+import { idsOf } from './helpers'
 
 function ifMatchValue(request: FastifyRequest): string | undefined {
   const raw = request.headers['if-match']
@@ -22,27 +16,8 @@ function ifMatchValue(request: FastifyRequest): string | undefined {
 
 export function registerPromptReverseRoutes(
   app: FastifyInstance,
-  services: { promptReverse: PromptReverseService; jobs: JobEngine }
+  services: { promptReverse: PromptReverseService }
 ): void {
-  app.post('/api/v1/art-projects/:id/prompt-reverse', async (request, reply) => {
-    const projectId = (request.params as { id: string }).id
-    const key = requireIdempotencyKey(request)
-    const input = promptReverseInputSchema.parse(request.body ?? {})
-    const prepared = services.promptReverse.prepare(projectId, input, key)
-    const job = services.jobs.enqueue({
-      type: PROMPT_REVERSE_JOB_TYPE,
-      payload: prepared.payload,
-      idempotencyKey: `prompt.reverse:${projectId}:${key}`
-    })
-    reply.status(202)
-    reply.header('location', `/api/v1/jobs/${job.id}`)
-    return {
-      jobId: job.id,
-      baseDraftRevision: prepared.base.revision,
-      baseDraftRowVersion: prepared.base.rowVersion
-    }
-  })
-
   app.get('/api/v1/art-projects/:id/prompt-reverse-results', async (request) => {
     const projectId = (request.params as { id: string }).id
     const query = listPromptReverseResultsQuerySchema.parse(request.query)
@@ -51,6 +26,10 @@ export function registerPromptReverseRoutes(
 
   app.get('/api/v1/prompt-reverse-results/:resultId', async (request) => {
     return services.promptReverse.get((request.params as { resultId: string }).resultId)
+  })
+
+  app.get('/api/v1/prompt-reverse-results/by-agent-run/:agentRunId', async (request) => {
+    return services.promptReverse.getByAgentRunId((request.params as { agentRunId: string }).agentRunId)
   })
 
   app.post('/api/v1/prompt-reverse-results/:resultId/apply', async (request, reply) => {

@@ -24,11 +24,16 @@ export const ARTWORK_IMAGE_GENERATE_ID = 'artwork.image.generate'
 export const ARTWORK_AGENT_DEFINITION_VERSION = '1.0.0'
 
 export type ArtworkRunContext =
-  | { operation: 'prompt.reverse'; inputSubmissionId?: string | undefined }
+  | {
+      operation: 'prompt.reverse'
+      inputSubmissionId?: string | undefined
+      mockProtocol?: boolean | undefined
+    }
   | {
       operation: 'prompt.suggestion'
       base: { kind: 'version'; versionId: string } | { kind: 'draft'; draftId: string }
       intent: string
+      mockProtocol?: boolean | undefined
     }
   | {
       operation: 'prompt.sync'
@@ -37,6 +42,7 @@ export type ArtworkRunContext =
       source: 'full' | 'blocks'
       mode: 'sync' | 'optimize'
       state: PromptSpecV2
+      mockProtocol?: boolean | undefined
     }
   | { operation: 'art.generate'; input: CreateGenerationInput }
 
@@ -45,14 +51,21 @@ export interface ArtworkPromptSuggestionSnapshot {
   base: PromptSpecV2
   brief: CharacterBriefVersion | null
   intent: string
+  mockProtocol: boolean
   baseKind: 'prompt_draft' | 'prompt_version'
   baseDraftId: string | null
   baseVersionId: string | null
+  baseRevision: number | null
+  baseDraftRowVersion: number | null
   baseContentHash: string
 }
 
 export interface ArtworkPromptReverseSnapshot extends PromptReverseSnapshot {
   operation: 'prompt.reverse'
+  baseDraftId: string
+  baseDraftRevision: number
+  baseDraftRowVersion: number
+  baseContentHash: string
 }
 
 export interface ArtworkPromptSyncSnapshot {
@@ -61,7 +74,9 @@ export interface ArtworkPromptSyncSnapshot {
   brief: CharacterBriefVersion | null
   source: 'full' | 'blocks'
   mode: 'sync' | 'optimize'
+  mockProtocol: boolean
   draftId: string
+  baseRevision: number
   baseDraftRowVersion: number
   baseContentHash: string
 }
@@ -231,7 +246,9 @@ const suggestionDefinition: AgentDefinition = {
       return [
         summary(
           'suggestion',
-          userTextOf(buildSuggestionPrompt(input.base, input.brief, input.intent, false, 20_000).messages)
+          userTextOf(
+            buildSuggestionPrompt(input.base, input.brief, input.intent, input.mockProtocol, 20_000).messages
+          )
         )
       ]
     }

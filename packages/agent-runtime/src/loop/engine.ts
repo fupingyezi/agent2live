@@ -808,7 +808,9 @@ async function parseFinalOutput(
   | { ok: false; code: string; issues: AgentOutputIssue[] }
 > {
   const trimmed = text.trim()
-  if (trimmed.length === 0) return { ok: true, output: null }
+  if (trimmed.length === 0) {
+    return { ok: false, code: 'AGENT_OUTPUT_SCHEMA_INVALID', issues: [invalidJsonIssue()] }
+  }
   let lastIssues: AgentOutputIssue[] = []
   for (const candidate of outputCandidates(trimmed)) {
     let value: unknown

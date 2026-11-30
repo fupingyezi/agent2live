@@ -171,7 +171,8 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
     registerAgentRunRoutes(scope, {
       harness: services.agent.harness,
       sandbox: services.agent.sandbox,
-      store: services.agent.store
+      store: services.agent.store,
+      onRunCreated: (run) => services.artworkAgent.watch(run.id)
     })
     registerSkillRoutes(scope, { skills: services.skills })
     registerAssetRoutes(scope, services.assets)
@@ -198,14 +199,8 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
       idempotency: services.idempotency
     })
     registerJobRoutes(scope, services.jobs)
-    registerPromptReverseRoutes(scope, {
-      promptReverse: services.reverse,
-      jobs: services.jobs
-    })
-    registerPromptSuggestionRoutes(scope, {
-      promptSuggestions: services.suggestions,
-      jobs: services.jobs
-    })
+    registerPromptReverseRoutes(scope, { promptReverse: services.reverse })
+    registerPromptSuggestionRoutes(scope, { promptSuggestions: services.suggestions })
     registerPromptSyncRoutes(scope, {
       promptSync: services.promptSync,
       jobs: services.jobs

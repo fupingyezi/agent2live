@@ -594,7 +594,7 @@ export type PromptReverseResultStatus = 'ready' | 'applied' | 'discarded'
 
 export interface PromptReverseResultDto {
   id: string
-  jobId: string
+  agentRunId: string
   artProjectId: string
   inputSubmissionId: string
   baseDraftId: string
@@ -612,7 +612,7 @@ export type PromptSuggestionStatus = 'proposed' | 'accepted' | 'rejected' | 'sta
 export interface PromptSuggestionDto {
   id: string
   artProjectId: string
-  jobId: string
+  agentRunId: string
   baseKind: 'prompt_version' | 'prompt_draft'
   baseVersionId: string | null
   baseDraftId: string | null
@@ -674,7 +674,7 @@ export interface GenerationDto {
   baseArtVersionId: string | null
   providerConnectionId: string | null
   modelId: string | null
-  jobId: string
+  agentRunId: string
   status: JobStatus
   attempts: number
   errorCode: string | null
@@ -694,7 +694,7 @@ export interface GenerationDto {
 
 export interface CreateGenerationResultDto {
   generationId: string
-  jobId: string
+  runId: string
   requestHash: string
   baseArtVersionId: string | null
   referenceAssetIds: string[]

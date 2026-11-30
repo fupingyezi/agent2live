@@ -19,7 +19,6 @@ WHERE stage = 'generating'
   AND NOT EXISTS (
     SELECT 1
     FROM generation_jobs gj
-    JOIN jobs j ON j.id = gj.job_id
     WHERE gj.art_project_id = art_projects.id
-      AND j.status IN ('queued', 'leased', 'running', 'waiting_user', 'retrying')
+      AND gj.status IN ('queued', 'running')
   );

@@ -41,13 +41,13 @@ import { ForkService } from './forks'
 import { BackupService } from './backups'
 import { createAgentRuntime, createServerBaseVerifier, type AgentRuntimeBundle } from '../agent/adapter'
 import { createFileArtifactStore } from '../agent/artifacts'
+import { createArtworkHostDomain } from '../artwork/agent-domain'
+import { ArtworkAgentService } from '../artwork/agent-service'
 import { createStdioMcpClientFactory } from '../mcp/client'
 import { createToolSourceService } from '../mcp/tool-source'
 import { createDiskSkillStore, type DiskSkillStore } from '../skills/store'
 import { createMacSandboxManager } from '../sandbox/manager'
 import { JobEngine } from '../jobs/engine'
-import { createPromptReverseJob, PROMPT_REVERSE_JOB_TYPE } from '../jobs/prompt-reverse'
-import { createPromptSuggestionJob, PROMPT_SUGGESTION_JOB_TYPE } from '../jobs/prompt-suggestion'
 import { createPromptSyncJob, PROMPT_SYNC_JOB_TYPE } from '../jobs/prompt-sync'
 import { createImageGenerationJob, IMAGE_GENERATION_JOB_TYPE } from '../jobs/image-generation'
 import { createCharacterBackupJob, BACKUP_JOB_TYPE } from '../jobs/character-backup'
@@ -172,6 +172,7 @@ export interface Services {
   backups: BackupService
   skills: DiskSkillStore
   agent: AgentRuntimeBundle
+  artworkAgent: ArtworkAgentService
   jobs: JobEngine
   live2dBuildJobs: Live2DBuildJobService
   live2dBuilds: Live2DBuildService
@@ -470,6 +471,16 @@ export function createServices(deps: ServiceDeps): Services {
     documents: live2dDocuments,
     tools: [...live2dPreparationTools, ...live2dLayerTools, ...live2dLayerAgentTools, ...live2dRigAgentTools]
   })
+  let generations: GenerationService
+  const artworkDomain = createArtworkHostDomain({
+    drafts,
+    versions,
+    submissions,
+    briefs,
+    generations: {
+      prepare: (projectId, generationInput) => generations.prepare(projectId, generationInput)
+    }
+  })
   const agent = createAgentRuntime({
     db,
     dataDir: deps.dataDir,
@@ -482,7 +493,22 @@ export function createServices(deps: ServiceDeps): Services {
     baseVerifier: createServerBaseVerifier({ drafts }),
     toolSource,
     audit,
-    domains: [live2dDomain]
+    domains: [artworkDomain, live2dDomain]
+  })
+  const artworkAgent = new ArtworkAgentService({
+    db,
+    clock,
+    harness: agent.harness,
+    invocations: agent.invocations,
+    domain: artworkDomain,
+    audit,
+    events
+  })
+  void artworkAgent.reconcileCompletedRuns().catch((error: unknown) => {
+    console.error('artwork agent reconcile failed', {
+      code:
+        error && typeof error === 'object' && 'code' in error ? String(error.code).slice(0, 64) : 'UNKNOWN'
+    })
   })
   const reverse = new PromptReverseService({
     db,
@@ -503,9 +529,6 @@ export function createServices(deps: ServiceDeps): Services {
     drafts,
     submissions,
     briefs,
-    connections: providerConnections,
-    registry: providerRegistry,
-    invocations: providerInvocations,
     audit,
     events
   })
@@ -530,7 +553,7 @@ export function createServices(deps: ServiceDeps): Services {
     audit,
     events
   })
-  const generations = new GenerationService({
+  generations = new GenerationService({
     db,
     clock,
     projects,
@@ -719,8 +742,6 @@ export function createServices(deps: ServiceDeps): Services {
   })
 
   const handlers = new Map<string, JobDefinition>(deps.jobHandlers ?? [])
-  handlers.set(PROMPT_REVERSE_JOB_TYPE, createPromptReverseJob(reverse))
-  handlers.set(PROMPT_SUGGESTION_JOB_TYPE, createPromptSuggestionJob(suggestions))
   handlers.set(PROMPT_SYNC_JOB_TYPE, createPromptSyncJob(promptSync))
   handlers.set(IMAGE_GENERATION_JOB_TYPE, createImageGenerationJob(generations))
   handlers.set(BACKUP_JOB_TYPE, createCharacterBackupJob(backups))
@@ -776,6 +797,7 @@ export function createServices(deps: ServiceDeps): Services {
     backups,
     skills,
     agent,
+    artworkAgent,
     jobs,
     live2dBuildJobs,
     live2dBuilds,

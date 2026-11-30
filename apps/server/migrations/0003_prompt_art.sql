@@ -47,7 +47,7 @@ CREATE INDEX ix_prompt_versions_parent ON prompt_versions(parent_version_id);
 
 CREATE TABLE prompt_reverse_results (
   id TEXT PRIMARY KEY,
-  job_id TEXT NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE RESTRICT,
+  agent_run_id TEXT NOT NULL UNIQUE REFERENCES agent_runs(id) ON DELETE RESTRICT,
   art_project_id TEXT NOT NULL REFERENCES art_projects(id) ON DELETE RESTRICT,
   input_submission_id TEXT NOT NULL REFERENCES prompt_input_submissions(id) ON DELETE RESTRICT,
   base_draft_id TEXT NOT NULL REFERENCES prompt_drafts(id) ON DELETE RESTRICT,
@@ -67,7 +67,7 @@ CREATE INDEX ix_prompt_reverse_draft ON prompt_reverse_results(base_draft_id, cr
 
 CREATE TABLE prompt_suggestions (
   id TEXT PRIMARY KEY,
-  job_id TEXT NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE RESTRICT,
+  agent_run_id TEXT NOT NULL UNIQUE REFERENCES agent_runs(id) ON DELETE RESTRICT,
   base_kind TEXT NOT NULL CHECK (base_kind IN ('prompt_version','prompt_draft')),
   base_version_id TEXT REFERENCES prompt_versions(id) ON DELETE RESTRICT,
   base_draft_id TEXT REFERENCES prompt_drafts(id) ON DELETE RESTRICT,
@@ -110,10 +110,32 @@ CREATE TABLE generation_jobs (
   provider_connection_id TEXT REFERENCES provider_connections(id) ON DELETE RESTRICT,
   request_json TEXT NOT NULL,
   request_hash TEXT NOT NULL CHECK (length(request_hash) = 64),
-  job_id TEXT NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE RESTRICT,
+  agent_run_id TEXT NOT NULL UNIQUE REFERENCES agent_runs(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL CHECK (status IN ('queued','running','succeeded','failed','cancelled','unknown_outcome')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error_json TEXT,
+  checkpoint_json TEXT,
+  updated_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX ix_generation_jobs_project ON generation_jobs(art_project_id, created_at);
+
+CREATE TABLE prompt_sync_results (
+  id TEXT PRIMARY KEY,
+  agent_run_id TEXT NOT NULL UNIQUE REFERENCES agent_runs(id) ON DELETE RESTRICT,
+  art_project_id TEXT NOT NULL REFERENCES art_projects(id) ON DELETE RESTRICT,
+  draft_id TEXT NOT NULL REFERENCES prompt_drafts(id) ON DELETE RESTRICT,
+  base_draft_revision INTEGER NOT NULL CHECK (base_draft_revision >= 1),
+  base_draft_row_version INTEGER NOT NULL CHECK (base_draft_row_version >= 1),
+  base_content_hash TEXT NOT NULL CHECK (length(base_content_hash) = 64),
+  result_json TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('ready','applied','stale')),
+  created_at INTEGER NOT NULL,
+  resolved_at INTEGER,
+  CHECK ((status = 'ready' AND resolved_at IS NULL) OR (status <> 'ready' AND resolved_at IS NOT NULL))
+);
+CREATE INDEX ix_prompt_sync_results_project ON prompt_sync_results(art_project_id, status, created_at);
+CREATE INDEX ix_prompt_sync_results_draft ON prompt_sync_results(draft_id, created_at);
 
 CREATE TABLE generation_candidates (
   id TEXT PRIMARY KEY,

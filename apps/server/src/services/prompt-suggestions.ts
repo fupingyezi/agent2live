@@ -1,11 +1,8 @@
 import type Database from 'better-sqlite3'
 import {
-  getErrorDefinition,
-  hashCanonical,
   newId,
   promptSpecSchema,
   promptSuggestionOutputSchema,
-  type CharacterBriefVersion,
   type PromptSpecV2,
   type PromptSuggestionDto,
   type PromptSuggestionOutput,
@@ -15,35 +12,22 @@ import { AppError } from '../errors'
 import { withEvents } from './events-buffer'
 import type { EventStore } from '../events/store'
 import type { Clock } from './clock'
-import type { JobHandlerContext } from '../jobs/types'
-import type { PromptSuggestionPayload } from '../jobs/prompt-suggestion'
 import type { AuditService } from './audit'
 import type { CharacterBriefService } from './character-briefs'
 import type { ProjectService } from './projects'
 import { normalizeSpecForSubmission, type PromptDraftDto, type PromptDraftService } from './prompt-drafts'
 import type { PromptVersionDto, PromptVersionService } from './prompt-versions'
 import type { PromptSubmissionRepository } from './prompt-submissions'
-import type { ProviderConnectionService } from './provider-connections'
-import type { ProviderInvocationService } from './provider-invocations'
-import type { ProviderRegistry } from './provider-registry'
 import type { RequestIds } from './request-ids'
 import { specContentHash } from '../prompt/compile'
 import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
 import { applyPromptOperations } from '../prompt/apply-operations'
-import { buildSuggestionPrompt, parseSuggestionOutput, validateSuggestionOutput } from '../prompt/suggestion'
-import { providerFailureAppError, providerFailureDetail } from './provider-diagnostics'
-
-export interface PromptSuggestionInput {
-  providerConnectionId: string
-  modelId?: string | undefined
-  intent: string
-}
 
 export type { PromptSuggestionDto, PromptSuggestionStatus }
 
 interface PromptSuggestionRow {
   id: string
-  job_id: string
+  agent_run_id: string
   art_project_id: string
   base_kind: 'prompt_version' | 'prompt_draft'
   base_version_id: string | null
@@ -69,24 +53,8 @@ export interface PromptSuggestionDeps {
   drafts: PromptDraftService
   submissions: PromptSubmissionRepository
   briefs: CharacterBriefService
-  connections: ProviderConnectionService
-  registry: ProviderRegistry
-  invocations: ProviderInvocationService
   audit: AuditService
   events: EventStore
-}
-
-/** Provider failures must never spill raw messages into persisted rows. */
-function invocationErrorCode(error: unknown): string {
-  const candidate = (error as { code?: unknown }).code
-  if (
-    typeof candidate === 'string' &&
-    candidate.length <= 80 &&
-    getErrorDefinition(candidate).code === candidate
-  ) {
-    return candidate
-  }
-  return 'SYS_INTERNAL'
 }
 
 function baseLabel(kind: PromptSuggestionRow['base_kind']): 'draft' | 'version' {
@@ -95,164 +63,6 @@ function baseLabel(kind: PromptSuggestionRow['base_kind']): 'draft' | 'version' 
 
 export class PromptSuggestionService {
   constructor(private readonly deps: PromptSuggestionDeps) {}
-
-  prepareFromVersion(versionId: string, input: PromptSuggestionInput): PromptSuggestionPayload {
-    const version = this.requireVersion(versionId)
-    this.deps.projects.getWritable(version.artProjectId)
-    if (version.state.lockAll) throw new AppError('PROMPT_BLOCK_LOCKED', { blockId: '*' })
-    const submission = this.deps.submissions.get(version.artProjectId, version.inputSubmissionId)
-    const selection = this.deps.connections.resolveModel(input.providerConnectionId, 'chat', input.modelId)
-    return {
-      baseKind: 'prompt_version',
-      baseVersionId: version.id,
-      artProjectId: version.artProjectId,
-      providerConnectionId: selection.providerConnectionId,
-      model: selection,
-      characterBriefVersionId: submission.characterBriefVersionId,
-      intent: input.intent,
-      baseContentHash: version.contentHash,
-      mockProtocol: selection.adapter === 'mock'
-    }
-  }
-
-  prepareFromDraft(
-    projectId: string,
-    draftId: string,
-    input: PromptSuggestionInput
-  ): PromptSuggestionPayload {
-    this.deps.projects.getWritable(projectId)
-    const draft = this.deps.drafts.getRow(projectId, draftId)
-    if (draft.status !== 'active') {
-      throw new AppError('PROMPT_DRAFT_REQUIRED', { artProjectId: projectId })
-    }
-    if (!draft.input_submission_id) {
-      throw new AppError('PROMPT_INPUT_REQUIRED', { artProjectId: projectId })
-    }
-    const submission = this.deps.submissions.get(projectId, draft.input_submission_id)
-    const state = this.parseStoredState(draft.state_json)
-    if (state.lockAll) throw new AppError('PROMPT_BLOCK_LOCKED', { blockId: '*' })
-    const selection = this.deps.connections.resolveModel(input.providerConnectionId, 'chat', input.modelId)
-    return {
-      baseKind: 'prompt_draft',
-      baseDraftId: draft.id,
-      baseDraftRevision: draft.revision,
-      baseDraftRowVersion: draft.row_version,
-      artProjectId: projectId,
-      providerConnectionId: selection.providerConnectionId,
-      model: selection,
-      characterBriefVersionId: submission.characterBriefVersionId,
-      intent: input.intent,
-      baseContentHash: draft.content_hash,
-      mockProtocol: selection.adapter === 'mock'
-    }
-  }
-
-  async run(context: JobHandlerContext<PromptSuggestionPayload>): Promise<{ suggestionId: string }> {
-    const existing = this.deps.db
-      .prepare('select id from prompt_suggestions where job_id = ?')
-      .get(context.jobId) as { id: string } | undefined
-    if (existing) return { suggestionId: existing.id }
-
-    const payload = context.payload
-    const base = this.loadFreshBase(payload)
-    const brief = this.loadPinnedBrief(payload)
-    const capabilities = payload.model.capabilities
-    if (!capabilities.chat) {
-      throw new AppError('PROVIDER_CAPABILITY_UNSUPPORTED', { capability: 'chat' })
-    }
-    const prompt = buildSuggestionPrompt(
-      base,
-      brief,
-      payload.intent,
-      payload.mockProtocol,
-      capabilities.chat.maxPromptChars
-    )
-    const provider = await this.deps.registry.chat(payload.providerConnectionId, payload.model)
-    const startedAt = this.deps.clock.now()
-    const invocationId = this.deps.invocations.start({
-      connectionId: payload.providerConnectionId,
-      purpose: 'prompt.suggestion',
-      requestHash: hashCanonical({
-        purpose: 'prompt.suggestion',
-        baseHash: payload.baseContentHash,
-        intent: payload.intent,
-        connectionId: payload.providerConnectionId,
-        modelId: payload.model.modelId,
-        schema: 'prompt-suggestion/1'
-      }),
-      model: payload.model.modelId
-    })
-    context.progress(20, 'calling provider')
-    let responseText: string
-    try {
-      const response = await provider.generate(
-        { messages: prompt.messages, maxTokens: 4000 },
-        { requestId: context.jobId, signal: context.signal, timeoutMs: 60_000 }
-      )
-      responseText = response.text
-      this.deps.invocations.succeed(invocationId, {
-        latencyMs: this.deps.clock.now() - startedAt,
-        inputUnits: response.usage?.inputTokens ?? null,
-        outputUnits: response.usage?.outputTokens ?? null
-      })
-    } catch (error) {
-      this.deps.invocations.fail(
-        invocationId,
-        invocationErrorCode(error),
-        this.deps.clock.now() - startedAt,
-        providerFailureDetail(error)
-      )
-      throw providerFailureAppError(error) ?? error
-    }
-    context.progress(70, 'validating output')
-    const output = parseSuggestionOutput(responseText)
-    validateSuggestionOutput(base, output)
-
-    const now = this.deps.clock.now()
-    const id = newId('promptSuggestion')
-    withEvents(this.deps.db, this.deps.events, (events) => {
-      this.deps.db
-        .prepare(
-          `insert into prompt_suggestions
-           (id, job_id, base_kind, base_version_id, base_draft_id, base_draft_revision, base_draft_row_version,
-            base_content_hash, operations_json, warnings_json, intent, status, provider_invocation_id, created_at)
-           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?)`
-        )
-        .run(
-          id,
-          context.jobId,
-          payload.baseKind,
-          payload.baseKind === 'prompt_version' ? payload.baseVersionId : null,
-          payload.baseKind === 'prompt_draft' ? payload.baseDraftId : null,
-          payload.baseKind === 'prompt_draft' ? payload.baseDraftRevision : null,
-          payload.baseKind === 'prompt_draft' ? payload.baseDraftRowVersion : null,
-          payload.baseContentHash,
-          JSON.stringify(output.operations),
-          JSON.stringify(output.warnings),
-          payload.intent,
-          invocationId,
-          now
-        )
-      this.deps.audit.append({
-        actor: { kind: 'local-user' },
-        action: 'prompt.suggestion.proposed',
-        targetType: 'prompt_suggestion',
-        targetId: id,
-        outcome: 'success',
-        requestId: context.jobId,
-        traceId: context.jobId,
-        metadata: { base: baseLabel(payload.baseKind), operations: output.operations.length }
-      })
-      events.append({
-        type: 'prompt.suggestion.proposed',
-        scopeKind: 'project',
-        scopeId: payload.artProjectId,
-        payload: { suggestionId: id }
-      })
-    })
-    context.progress(100, 'ready')
-    return { suggestionId: id }
-  }
 
   accept(
     suggestionId: string,
@@ -467,6 +277,39 @@ export class PromptSuggestionService {
     return this.requireRow(suggestionId)
   }
 
+  getByAgentRunId(agentRunId: string): PromptSuggestionDto {
+    const row = this.deps.db
+      .prepare(
+        `select s.*, coalesce(d.art_project_id, v.art_project_id) as art_project_id
+         from prompt_suggestions s
+         left join prompt_drafts d on d.id = s.base_draft_id
+         left join prompt_versions v on v.id = s.base_version_id
+         where s.agent_run_id = ?`
+      )
+      .get(agentRunId) as PromptSuggestionRow | undefined
+    if (!row) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'promptSuggestion' })
+    const stored = this.parseStoredOutput(row)
+    return {
+      id: row.id,
+      artProjectId: row.art_project_id,
+      agentRunId: row.agent_run_id,
+      baseKind: row.base_kind,
+      baseVersionId: row.base_version_id,
+      baseDraftId: row.base_draft_id,
+      baseDraftRevision: row.base_draft_revision,
+      baseDraftRowVersion: row.base_draft_row_version,
+      baseContentHash: row.base_content_hash,
+      operations: stored.operations,
+      warnings: stored.warnings,
+      intent: row.intent,
+      status: row.status,
+      acceptedDraftId: row.accepted_draft_id,
+      acceptedDraftRevision: row.accepted_draft_revision,
+      createdAt: row.created_at,
+      resolvedAt: row.resolved_at
+    }
+  }
+
   private markStale(suggestionId: string, ids: RequestIds): never {
     const now = this.deps.clock.now()
     withEvents(this.deps.db, this.deps.events, (events) => {
@@ -521,7 +364,7 @@ export class PromptSuggestionService {
     return {
       id: row.id,
       artProjectId: row.art_project_id,
-      jobId: row.job_id,
+      agentRunId: row.agent_run_id,
       baseKind: row.base_kind,
       baseVersionId: row.base_version_id,
       baseDraftId: row.base_draft_id,
@@ -537,52 +380,6 @@ export class PromptSuggestionService {
       createdAt: row.created_at,
       resolvedAt: row.resolved_at
     }
-  }
-
-  private loadFreshBase(payload: PromptSuggestionPayload): PromptSpecV2 {
-    if (payload.baseKind === 'prompt_version') {
-      const version = this.requireVersion(payload.baseVersionId)
-      if (version.contentHash !== payload.baseContentHash) {
-        throw new AppError('PROMPT_BASE_STALE', {
-          expectedHash: payload.baseContentHash,
-          actualHash: version.contentHash
-        })
-      }
-      return version.state
-    }
-    const draft = this.deps.drafts.getRow(payload.artProjectId, payload.baseDraftId)
-    if (
-      draft.status !== 'active' ||
-      draft.revision !== payload.baseDraftRevision ||
-      draft.content_hash !== payload.baseContentHash
-    ) {
-      throw new AppError('PROMPT_BASE_STALE', {
-        expectedHash: payload.baseContentHash,
-        actualHash: draft.content_hash
-      })
-    }
-    return this.parseStoredState(draft.state_json)
-  }
-
-  private loadPinnedBrief(payload: PromptSuggestionPayload): CharacterBriefVersion | null {
-    const submissionId = this.baseSubmissionId(payload)
-    if (!submissionId) {
-      throw new AppError('PROMPT_INPUT_REQUIRED', { artProjectId: payload.artProjectId })
-    }
-    const submission = this.deps.submissions.get(payload.artProjectId, submissionId)
-    if (submission.characterBriefVersionId !== payload.characterBriefVersionId) {
-      throw new AppError('PROMPT_BRIEF_PROJECTION_STALE', {})
-    }
-    return submission.characterBriefVersionId
-      ? this.deps.briefs.get(submission.characterBriefVersionId)
-      : null
-  }
-
-  private baseSubmissionId(payload: PromptSuggestionPayload): string | null {
-    if (payload.baseKind === 'prompt_version') {
-      return this.requireVersion(payload.baseVersionId).inputSubmissionId
-    }
-    return this.deps.drafts.getRow(payload.artProjectId, payload.baseDraftId).input_submission_id
   }
 
   private currentHash(row: PromptSuggestionDto): string {
