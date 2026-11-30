@@ -6,6 +6,7 @@ import {
   type PromptSpecV2
 } from '@agent2live/contracts'
 import type { AgentDomainRegistration } from '../agent/domain'
+import type { ToolHandle } from '@agent2live/agent-runtime'
 import {
   ARTWORK_AGENT_SCOPE,
   type ArtworkAgentSnapshot,
@@ -66,6 +67,7 @@ export interface ArtworkHostDomainDeps {
   submissions: Pick<PromptSubmissionRepository, 'get'>
   briefs: Pick<CharacterBriefService, 'get'>
   generations: Pick<GenerationService, 'prepare'>
+  tools?: readonly ToolHandle[]
 }
 
 function invalidContext(reason: string): AppError {
@@ -109,7 +111,7 @@ export function createArtworkHostDomain(input: ArtworkHostDomainDeps): AgentDoma
   return {
     scopeKind: ARTWORK_AGENT_SCOPE,
     definitions: [],
-    tools: [],
+    tools: input.tools ?? [],
     async resolveSnapshot(scopeId, rawContext) {
       const context = parseContext(rawContext)
       let snapshot: ArtworkAgentSnapshot

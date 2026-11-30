@@ -26,6 +26,23 @@ function fresh() {
   return db
 }
 
+function seedAgentRun(
+  database: Database.Database,
+  runId: string,
+  scopeId = 'artp_01J00000000000000000000000'
+) {
+  const sessionId = `${runId}_session`
+  database.prepare('insert into agent_sessions (id, created_at) values (?, 1)').run(sessionId)
+  database
+    .prepare(
+      `insert into agent_runs
+       (id, session_id, definition_id, definition_version, scope_kind, scope_id, status,
+        input_hash, context_json, idempotency_key, created_at)
+       values (?, ?, 'test.agent', '1.0.0', 'artProject', ?, 'completed', ?, '{}', ?, 1)`
+    )
+    .run(runId, sessionId, scopeId, 'd'.repeat(64), runId)
+}
+
 describe('Phase 1 migrations', () => {
   it('applies migrations in version order', () => {
     const database = fresh()
@@ -368,14 +385,13 @@ describe('Phase 1 migrations', () => {
         )
         .run(id, id.slice(-1).repeat(64), 'image/png', 1, `blobs/${id}`, '{}', 1)
     }
+    seedAgentRun(database, 'arun_01J00000000000000000000000')
     database
       .prepare(
-        'insert into jobs (id,type,status,payload_json,payload_hash,created_at,updated_at) values (?,?,?,?,?,?,?)'
-      )
-      .run('job_01J00000000000000000000000', 'image.generate', 'queued', '{}', 'b'.repeat(64), 1, 1)
-    database
-      .prepare(
-        'insert into generation_jobs (id,art_project_id,prompt_version_id,request_json,request_hash,job_id,created_at) values (?,?,?,?,?,?,?)'
+        `insert into generation_jobs
+         (id,art_project_id,prompt_version_id,request_json,request_hash,agent_run_id,
+          status,attempts,updated_at,created_at)
+         values (?,?,?,?,?,?,'succeeded',1,1,1)`
       )
       .run(
         'gen_01J00000000000000000000000',
@@ -383,8 +399,7 @@ describe('Phase 1 migrations', () => {
         'pv_01J00000000000000000000000',
         '{}',
         'c'.repeat(64),
-        'job_01J00000000000000000000000',
-        1
+        'arun_01J00000000000000000000000'
       )
     const insert = database.prepare(
       `insert into art_versions
@@ -680,19 +695,14 @@ describe('prompt reverse migration', () => {
     const fixture = createTestDatabase()
     try {
       const now = fixture.clock.now()
-      fixture.db
-        .prepare(
-          `insert into jobs (id, type, status, payload_json, payload_hash, created_at, updated_at, side_effect)
-           values ('job_rev_1', 'prompt.reverse', 'succeeded', '{}', ?, ?, ?, 'idempotent')`
-        )
-        .run('a'.repeat(64), now, now)
+      seedAgentRun(fixture.db, 'arun_rev_1')
       expect(() =>
         fixture.db
           .prepare(
             `insert into prompt_reverse_results
-             (id, job_id, art_project_id, input_submission_id, base_draft_id, base_draft_revision, base_draft_row_version,
+             (id, agent_run_id, art_project_id, input_submission_id, base_draft_id, base_draft_revision, base_draft_row_version,
               base_content_hash, state_json, content_hash, status, provider_invocation_id, created_at)
-             values ('prv_01J00000000000000000000000', 'job_rev_1', 'missing', 'missing', 'missing', 1, 1, ?, '{}', ?, 'ready', 'missing', ?)`
+             values ('prv_01J00000000000000000000000', 'arun_rev_1', 'missing', 'missing', 'missing', 1, 1, ?, '{}', ?, 'ready', 'missing', ?)`
           )
           .run('a'.repeat(64), 'b'.repeat(64), now)
       ).toThrow()
@@ -706,11 +716,12 @@ describe('prompt suggestions migration', () => {
   it('rejects suggestion rows with mismatched base or resolution fields', () => {
     const database = fresh()
     const now = Date.now()
+    seedAgentRun(database, 'arun_psg_01J00000000000000000000')
     const insert = database.prepare(
       `insert into prompt_suggestions
-       (id, job_id, base_kind, base_version_id, base_draft_id, base_draft_revision, base_draft_row_version,
+       (id, agent_run_id, base_kind, base_version_id, base_draft_id, base_draft_revision, base_draft_row_version,
         base_content_hash, operations_json, intent, status, provider_invocation_id, created_at)
-       values (?, 'missing-job', 'prompt_version', 'missing-version', ?, ?, ?, ?, '[]', 'test', 'proposed', 'missing', ?)`
+       values (?, 'arun_psg_01J00000000000000000000', 'prompt_version', 'missing-version', ?, ?, ?, ?, '[]', 'test', 'proposed', 'missing', ?)`
     )
     expect(() => insert.run('psg_1', null, null, null, 'a'.repeat(64), now)).toThrow()
     expect(() => insert.run('psg_2', 'missing-draft', 1, 1, 'a'.repeat(64), now)).toThrow()

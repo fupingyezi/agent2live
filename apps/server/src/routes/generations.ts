@@ -1,13 +1,9 @@
 import type { FastifyInstance } from 'fastify'
-import {
-  createGenerationInputSchema,
-  generationListQuerySchema,
-  hashCanonical,
-  newId
-} from '@agent2live/contracts'
-import { buildGenerationRequest } from '../generation/request'
-import { IMAGE_GENERATION_JOB_TYPE } from '../jobs/image-generation'
-import type { JobEngine } from '../jobs/engine'
+import { createGenerationInputSchema, generationListQuerySchema, hashCanonical } from '@agent2live/contracts'
+import { AgentRuntimeError, type AgentHarness } from '@agent2live/agent-runtime'
+import { ARTWORK_IMAGE_GENERATE_ID } from '../agent/definitions/artwork'
+import type { ArtworkAgentService } from '../artwork/agent-service'
+import { AppError } from '../errors'
 import type { GenerationService } from '../services/generations'
 import type { IdempotencyService } from '../services/idempotency'
 import { idsOf, requireIdempotencyKey } from './helpers'
@@ -16,45 +12,43 @@ export function registerGenerationRoutes(
   app: FastifyInstance,
   deps: {
     generations: GenerationService
-    jobs: JobEngine
     idempotency: IdempotencyService
+    agent: Pick<AgentHarness, 'createRun'>
+    artworkAgent: Pick<ArtworkAgentService, 'watch'>
   }
 ): void {
   app.post('/api/v1/art-projects/:id/generations', async (request, reply) => {
     const projectId = (request.params as { id: string }).id
     const key = requireIdempotencyKey(request)
     const input = createGenerationInputSchema.parse(request.body ?? {})
-    const requestHash = hashCanonical({ projectId, input })
-    const result = deps.idempotency.run(`generation.create:${projectId}`, key, requestHash, () => {
-      const prepared = deps.generations.prepare(projectId, input)
-      const generationId = newId('generation')
-      const generationRequest = buildGenerationRequest(prepared, generationId)
-      const job = deps.jobs.enqueue({
-        type: IMAGE_GENERATION_JOB_TYPE,
-        payload: generationRequest,
-        idempotencyKey: `image.generate:${generationId}`
+    let run
+    try {
+      run = await deps.agent.createRun({
+        definitionId: ARTWORK_IMAGE_GENERATE_ID,
+        definitionVersion: '1.0.0',
+        scope: { kind: 'artProject', id: projectId },
+        context: { operation: 'art.generate', input },
+        provider: null,
+        idempotencyKey: `image.generate:${projectId}:${key}`
       })
-      deps.generations.createRecord(generationRequest, job.id, idsOf(request))
-      return {
-        status: 202,
-        body: {
-          generationId,
-          jobId: job.id,
-          requestHash: generationRequest.requestHash,
-          baseArtVersionId: generationRequest.baseArtVersionId,
-          referenceAssetIds: generationRequest.referenceAssetIds,
-          references: generationRequest.references,
-          warnings: generationRequest.compiled.warnings
-        }
+    } catch (error) {
+      if (error instanceof AgentRuntimeError && error.code === 'IDEMPOTENCY_KEY_REUSED') {
+        throw new AppError('IDEMPOTENCY_KEY_REUSED', { scope: `generation.create:${projectId}` })
       }
-    })
-    const body = result.response.body as { jobId: string }
-    reply.status(result.response.status).header('location', `/api/v1/jobs/${body.jobId}`)
-    return result.response.body
+      throw error
+    }
+    deps.artworkAgent.watch(run.id)
+    reply.status(202)
+    reply.header('location', `/api/v1/agent-runs/${run.id}`)
+    return { runId: run.id }
   })
 
   app.get('/api/v1/generations/:generationId', async (request) =>
     deps.generations.get((request.params as { generationId: string }).generationId)
+  )
+
+  app.get('/api/v1/generations/by-agent-run/:agentRunId', async (request) =>
+    deps.generations.getByAgentRunId((request.params as { agentRunId: string }).agentRunId)
   )
 
   app.get('/api/v1/art-projects/:id/generations', async (request) => {

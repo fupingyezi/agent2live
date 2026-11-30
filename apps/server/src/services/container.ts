@@ -43,12 +43,12 @@ import { createAgentRuntime, createServerBaseVerifier, type AgentRuntimeBundle }
 import { createFileArtifactStore } from '../agent/artifacts'
 import { createArtworkHostDomain } from '../artwork/agent-domain'
 import { ArtworkAgentService } from '../artwork/agent-service'
+import { createArtworkImageGenerationTool } from '../artwork/image-generation-tool'
 import { createStdioMcpClientFactory } from '../mcp/client'
 import { createToolSourceService } from '../mcp/tool-source'
 import { createDiskSkillStore, type DiskSkillStore } from '../skills/store'
 import { createMacSandboxManager } from '../sandbox/manager'
 import { JobEngine } from '../jobs/engine'
-import { createImageGenerationJob, IMAGE_GENERATION_JOB_TYPE } from '../jobs/image-generation'
 import { createCharacterBackupJob, BACKUP_JOB_TYPE } from '../jobs/character-backup'
 import {
   createPreparationObserveCallback,
@@ -471,6 +471,18 @@ export function createServices(deps: ServiceDeps): Services {
     tools: [...live2dPreparationTools, ...live2dLayerTools, ...live2dLayerAgentTools, ...live2dRigAgentTools]
   })
   let generations: GenerationService
+  const artworkImageTool = createArtworkImageGenerationTool({
+    assets,
+    connections: providerConnections,
+    registry: providerRegistry,
+    invocations: providerInvocations,
+    clock,
+    generations: {
+      createAgentRecord: (...args) => generations.createAgentRecord(...args),
+      completeAgentGeneration: (...args) => generations.completeAgentGeneration(...args),
+      failAgentGeneration: (...args) => generations.failAgentGeneration(...args)
+    }
+  })
   const artworkDomain = createArtworkHostDomain({
     drafts,
     versions,
@@ -478,7 +490,8 @@ export function createServices(deps: ServiceDeps): Services {
     briefs,
     generations: {
       prepare: (projectId, generationInput) => generations.prepare(projectId, generationInput)
-    }
+    },
+    tools: [artworkImageTool]
   })
   const agent = createAgentRuntime({
     db,
@@ -549,8 +562,6 @@ export function createServices(deps: ServiceDeps): Services {
     artVersions,
     assets,
     connections: providerConnections,
-    registry: providerRegistry,
-    invocations: providerInvocations,
     audit,
     events
   })
@@ -730,7 +741,6 @@ export function createServices(deps: ServiceDeps): Services {
   })
 
   const handlers = new Map<string, JobDefinition>(deps.jobHandlers ?? [])
-  handlers.set(IMAGE_GENERATION_JOB_TYPE, createImageGenerationJob(generations))
   handlers.set(BACKUP_JOB_TYPE, createCharacterBackupJob(backups))
   const jobs = new JobEngine({
     db,

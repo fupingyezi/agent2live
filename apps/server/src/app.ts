@@ -204,8 +204,9 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
     registerPromptSyncRoutes(scope, { promptSync: services.promptSync })
     registerGenerationRoutes(scope, {
       generations: services.generations,
-      jobs: services.jobs,
-      idempotency: services.idempotency
+      idempotency: services.idempotency,
+      agent: services.agent.harness,
+      artworkAgent: services.artworkAgent
     })
     registerArtVersionRoutes(scope, {
       artVersions: services.artVersions,

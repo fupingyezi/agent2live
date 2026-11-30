@@ -1,19 +1,15 @@
 import { createHash } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import {
-  getErrorDefinition,
   newId,
   type ArtProjectStage,
+  type ArtworkGenerationResult,
   type CreateGenerationInput,
   type GenerationCandidateDto,
   type GenerationDto as ContractGenerationDto
 } from '@agent2live/contracts'
+import type { ImageProvider } from '@agent2live/providers'
 import { AppError } from '../errors'
-import {
-  providerFailureAppError,
-  providerFailureDetail,
-  providerFailureMessage
-} from './provider-diagnostics'
 import { withEvents } from './events-buffer'
 import { compilePrompt } from '../prompt/compile'
 import { generationRequestDisplaySchema, planReferences } from '../generation/request'
@@ -23,13 +19,11 @@ import type { AuditService } from './audit'
 import type { Clock } from './clock'
 import type { EventStore } from '../events/store'
 import type { ProviderConnectionService } from './provider-connections'
-import type { ProviderInvocationService } from './provider-invocations'
-import type { ProviderRegistry } from './provider-registry'
 import type { ProjectService } from './projects'
 import type { PromptVersionService } from './prompt-versions'
 import type { RequestIds } from './request-ids'
 import type { ArtVersionService } from './art-versions'
-import type { JobHandlerContext, JobStatus, JobTerminalOutcome } from '../jobs/types'
+import type { JobStatus } from '../jobs/types'
 
 export interface GenerationServiceDeps {
   db: Database.Database
@@ -39,8 +33,6 @@ export interface GenerationServiceDeps {
   artVersions: ArtVersionService
   assets: AssetService
   connections: ProviderConnectionService
-  registry: ProviderRegistry
-  invocations: ProviderInvocationService
   audit: AuditService
   events: EventStore
 }
@@ -53,8 +45,12 @@ interface GenerationRow {
   provider_connection_id: string | null
   request_json: string
   request_hash: string
-  job_id: string
-  agent_run_id?: string
+  agent_run_id: string
+  status: JobStatus
+  attempts: number
+  error_json: string | null
+  checkpoint_json: string | null
+  updated_at: number
   stage_before: string | null
   created_at: number
 }
@@ -67,15 +63,6 @@ interface CandidateRow {
   status: 'ready' | 'accepted' | 'rejected' | 'expired'
   accepted_art_version_id: string | null
   created_at: number
-}
-
-interface JobRow {
-  id: string
-  status: string
-  attempts: number
-  error_json: string | null
-  checkpoint_json: string | null
-  updated_at: number
 }
 
 export type { GenerationCandidateDto }
@@ -139,18 +126,6 @@ function parseStoredObject(json: string, field: string): Record<string, unknown>
 }
 
 /** Provider failures must never spill raw messages into persisted rows. */
-function invocationErrorCode(error: unknown): string {
-  const candidate = (error as { code?: unknown }).code
-  if (
-    typeof candidate === 'string' &&
-    candidate.length <= 80 &&
-    getErrorDefinition(candidate).code === candidate
-  ) {
-    return candidate
-  }
-  return 'SYS_INTERNAL'
-}
-
 export class GenerationService {
   constructor(private readonly deps: GenerationServiceDeps) {}
 
@@ -241,7 +216,7 @@ export class GenerationService {
     }
   }
 
-  createRecord(request: GenerationRequest, jobId: string, ids: RequestIds): GenerationDto {
+  createAgentRecord(request: GenerationRequest, agentRunId: string, ids: RequestIds): GenerationDto {
     const now = this.deps.clock.now()
     return withEvents(this.deps.db, this.deps.events, (events) => {
       const project = this.deps.db
@@ -253,8 +228,9 @@ export class GenerationService {
         .prepare(
           `insert into generation_jobs
            (id, art_project_id, prompt_version_id, base_art_version_id, provider_connection_id,
-            request_json, request_hash, job_id, stage_before, created_at)
-           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            request_json, request_hash, agent_run_id, status, attempts, updated_at,
+            stage_before, created_at)
+           values (?, ?, ?, ?, ?, ?, ?, ?, 'running', 1, ?, ?, ?)`
         )
         .run(
           request.generationJobId,
@@ -264,7 +240,8 @@ export class GenerationService {
           request.providerConnectionId,
           JSON.stringify(request),
           request.requestHash,
-          jobId,
+          agentRunId,
+          now,
           stageBefore,
           now
         )
@@ -295,7 +272,7 @@ export class GenerationService {
         type: 'generation.created',
         scopeKind: 'project',
         scopeId: request.artProjectId,
-        payload: { generationId: request.generationJobId, jobId },
+        payload: { generationId: request.generationJobId, agentRunId },
         requestId: ids.requestId,
         traceId: ids.traceId
       })
@@ -308,14 +285,12 @@ export class GenerationService {
       | GenerationRow
       | undefined
     if (!row) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'generation' })
-    const job = this.deps.db.prepare('select * from jobs where id = ?').get(row.job_id) as JobRow | undefined
-    if (!job) throw new AppError('SYS_INTERNAL', { reason: 'generation job missing' })
     const candidateRows = this.deps.db
       .prepare('select * from generation_candidates where generation_job_id = ? order by created_at, id')
       .all(generationId) as CandidateRow[]
     const assets = this.deps.assets.listByIds(candidateRows.map((candidate) => candidate.asset_id))
     const byId = new Map(assets.map((asset) => [asset.id, asset]))
-    const checkpoint = parseCheckpoint(job.checkpoint_json)
+    const checkpoint = parseCheckpoint(row.checkpoint_json)
     let request: GenerationRequestDisplay | null = null
     try {
       // 展示用 schema 容忍升级前没有 model 的历史行；入队/执行仍用严格 schema。
@@ -330,11 +305,11 @@ export class GenerationService {
       baseArtVersionId: row.base_art_version_id,
       providerConnectionId: row.provider_connection_id,
       modelId: request?.model?.modelId ?? null,
-      agentRunId: row.agent_run_id ?? row.job_id,
-      status: job.status as JobStatus,
-      attempts: job.attempts,
-      errorCode: parseErrorCode(job.error_json),
-      errorMessage: parseErrorMessage(job.error_json),
+      agentRunId: row.agent_run_id,
+      status: row.status,
+      attempts: row.attempts,
+      errorCode: parseErrorCode(row.error_json),
+      errorMessage: parseErrorMessage(row.error_json),
       progress: checkpoint.progress,
       count: request?.count ?? 1,
       size: request?.size ?? '',
@@ -354,8 +329,16 @@ export class GenerationService {
         createdAt: candidate.created_at
       })),
       createdAt: row.created_at,
-      updatedAt: job.updated_at
+      updatedAt: row.updated_at
     }
+  }
+
+  getByAgentRunId(agentRunId: string): GenerationDto {
+    const row = this.deps.db
+      .prepare('select id from generation_jobs where agent_run_id = ?')
+      .get(agentRunId) as { id: string } | undefined
+    if (!row) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'generation' })
+    return this.get(row.id)
   }
 
   list(projectId: string, limit: number): { items: GenerationDto[] } {
@@ -404,85 +387,34 @@ export class GenerationService {
     return this.get(generationId)
   }
 
-  async run(
-    context: JobHandlerContext<GenerationRequest>
-  ): Promise<{ generationId: string; candidateIds: string[] }> {
-    const request = context.payload
+  async completeAgentGeneration(
+    request: GenerationRequest,
+    providerResult: Awaited<ReturnType<ImageProvider['generate']>>,
+    agentRunId: string
+  ): Promise<ArtworkGenerationResult> {
     const row = this.deps.db
       .prepare('select * from generation_jobs where id = ?')
       .get(request.generationJobId) as GenerationRow | undefined
     if (!row) throw new AppError('SYS_INTERNAL', { reason: 'generation row missing' })
-    if (row.job_id !== context.jobId || row.request_hash !== request.requestHash) {
+    if (row.agent_run_id !== agentRunId || row.request_hash !== request.requestHash) {
       throw new AppError('SYS_INTERNAL', { reason: 'generation snapshot mismatch' })
     }
     const existing = this.deps.db
       .prepare('select id from generation_candidates where generation_job_id = ? order by created_at, id')
       .all(request.generationJobId) as Array<{ id: string }>
     if (existing.length > 0) {
-      return { generationId: request.generationJobId, candidateIds: existing.map((item) => item.id) }
-    }
-
-    const connection = this.deps.connections.getRow(request.providerConnectionId)
-    if (!connection.enabled) {
-      throw new AppError('PROVIDER_NOT_CONFIGURED', { connectionId: connection.id })
-    }
-    const provider = await this.deps.registry.image(connection.id, request.model)
-    const planned = new Map(request.references.requested.map((reference) => [reference.assetId, reference]))
-    const references = request.referenceAssetIds.map((assetId) => {
-      const opened = this.deps.assets.openContent(assetId)
-      const reference = planned.get(assetId)
-      if (!reference) {
-        throw new AppError('SYS_INTERNAL', { reason: 'sent reference missing from plan' })
-      }
       return {
-        mimeType: opened.asset.mediaType,
-        data: opened.bytes,
-        role: reference.role,
-        weight: reference.weight,
-        note: reference.note
+        generationId: request.generationJobId,
+        candidateIds: existing.map((item) => item.id),
+        requestHash: request.requestHash,
+        baseArtVersionId: request.baseArtVersionId,
+        referenceAssetIds: request.referenceAssetIds
       }
-    })
-    context.progress(10, 'references loaded')
-    const invocationId = this.deps.invocations.start({
-      connectionId: connection.id,
-      purpose: 'image.generate',
-      requestHash: request.requestHash,
-      model: request.model.modelId
-    })
-    const startedAt = this.deps.clock.now()
-    let providerResult: Awaited<ReturnType<typeof provider.generate>>
-    try {
-      providerResult = await provider.generate(
-        {
-          prompt: request.compiled.prompt,
-          ...(request.compiled.negativePrompt ? { negativePrompt: request.compiled.negativePrompt } : {}),
-          referenceImages: references,
-          count: request.count,
-          size: request.size,
-          ...(request.seed === null ? {} : { seed: request.seed })
-        },
-        { requestId: context.jobId, signal: context.signal, timeoutMs: 120_000 }
-      )
-      this.deps.invocations.succeed(invocationId, {
-        latencyMs: this.deps.clock.now() - startedAt
-      })
-    } catch (error) {
-      const code = invocationErrorCode(error)
-      this.deps.invocations.fail(
-        invocationId,
-        code,
-        this.deps.clock.now() - startedAt,
-        providerFailureDetail(error)
-      )
-      // Rethrow a diagnostic-only error so provider response bodies never reach error_json or logs.
-      throw providerFailureAppError(error) ?? new AppError(code, {}, providerFailureMessage(error, code))
     }
     const images = providerResult.images.slice(0, request.count)
     if (images.length === 0) {
       throw new AppError('ART_IMAGE_INVALID', { reasons: ['provider returned no images'] })
     }
-    context.progress(60, 'images received')
-
     const ingested: Array<{
       candidateId: string
       assetId: string
@@ -503,8 +435,8 @@ export class GenerationService {
           mimeType: image.mimeType,
           sourceRef: `${request.generationJobId}:${index}`,
           modelRef: providerResult.model,
-          requestId: context.jobId,
-          traceId: context.jobId
+          requestId: agentRunId,
+          traceId: agentRunId
         })
       } catch (error) {
         if (error instanceof AppError && error.code.startsWith('ASSET_')) {
@@ -549,14 +481,21 @@ export class GenerationService {
           `update art_projects set stage = 'candidate_review', updated_at = ?, row_version = row_version + 1 where id = ?`
         )
         .run(now, request.artProjectId)
+      this.deps.db
+        .prepare(
+          `update generation_jobs
+           set status = 'succeeded', checkpoint_json = ?, updated_at = ?
+           where id = ?`
+        )
+        .run(JSON.stringify({ progress: 100 }), now, request.generationJobId)
       this.deps.audit.append({
         actor: { kind: 'system', component: 'image-generation' },
         action: 'generation.succeeded',
         targetType: 'generation_job',
         targetId: request.generationJobId,
         outcome: 'success',
-        requestId: context.jobId,
-        traceId: context.jobId,
+        requestId: agentRunId,
+        traceId: agentRunId,
         metadata: { candidateCount: ingested.length }
       })
       events.append({
@@ -567,35 +506,46 @@ export class GenerationService {
           generationId: request.generationJobId,
           candidateIds: ingested.map((candidate) => candidate.candidateId)
         },
-        requestId: context.jobId,
-        traceId: context.jobId
+        requestId: agentRunId,
+        traceId: agentRunId
       })
     })
     return {
       generationId: request.generationJobId,
-      candidateIds: ingested.map((candidate) => candidate.candidateId)
+      candidateIds: ingested.map((candidate) => candidate.candidateId),
+      requestHash: request.requestHash,
+      baseArtVersionId: request.baseArtVersionId,
+      referenceAssetIds: request.referenceAssetIds
     }
   }
 
-  /**
-   * Restores a truthful project stage when a generation ends without candidates.
-   * Runs as a best-effort observer after job settlement; it must never throw.
-   */
-  onTerminal(outcome: JobTerminalOutcome): void {
+  /** 工具失败时把生成记录和项目阶段收敛到可重试状态。 */
+  failAgentGeneration(
+    generationId: string,
+    errorCode: string,
+    errorMessage = errorCode,
+    errorDetail: { status: number | null; providerCode: string | null } | null = null
+  ): void {
     const generation = this.deps.db
-      .prepare('select * from generation_jobs where job_id = ?')
-      .get(outcome.jobId) as GenerationRow | undefined
+      .prepare('select * from generation_jobs where id = ?')
+      .get(generationId) as GenerationRow | undefined
     if (!generation) return
     const now = this.deps.clock.now()
-    if (outcome.status === 'succeeded') {
-      this.deps.db
-        .prepare(
-          `update art_projects set stage = 'candidate_review', updated_at = ?, row_version = row_version + 1
-           where id = ? and stage = 'generating'`
-        )
-        .run(now, generation.art_project_id)
-      return
-    }
+    this.deps.db
+      .prepare(
+        `update generation_jobs
+         set status = 'failed', error_json = ?, updated_at = ?
+         where id = ? and status = 'running'`
+      )
+      .run(
+        JSON.stringify({
+          code: errorCode.slice(0, 80),
+          message: errorMessage.slice(0, 1000),
+          ...(errorDetail ? { status: errorDetail.status, providerCode: errorDetail.providerCode } : {})
+        }),
+        now,
+        generationId
+      )
     const project = this.deps.db
       .prepare('select id, stage, active_version_id, active_prompt_version_id from art_projects where id = ?')
       .get(generation.art_project_id) as
@@ -611,9 +561,8 @@ export class GenerationService {
       .prepare(
         `select 1
          from generation_jobs gj
-         join jobs j on j.id = gj.job_id
          where gj.art_project_id = ? and gj.id <> ?
-           and j.status in ('queued', 'leased', 'running', 'waiting_user', 'retrying')
+           and gj.status in ('queued', 'running')
          limit 1`
       )
       .get(project.id, generation.id)

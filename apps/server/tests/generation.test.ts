@@ -1,13 +1,52 @@
-import { describe, expect, it } from 'vitest'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { hashCanonical, newId, SEEDREAM_CAPABILITIES } from '@agent2live/contracts'
+import { describe, expect, it, vi } from 'vitest'
+import { hashCanonical, newId } from '@agent2live/contracts'
+import { ProviderError } from '@agent2live/providers'
 import { createTestApp } from './helpers/app'
-import { StaticSecretResolver } from '../src/services/secret-resolver'
 import { multipartPayload, seedProject, specWithAsset } from './helpers/seed-prompt'
 import { png } from './helpers/files'
 
 type Ctx = Awaited<ReturnType<typeof createTestApp>>
+
+async function startGeneration(ctx: Ctx, projectId: string, key: string, input: Record<string, unknown>) {
+  return ctx.app.inject({
+    method: 'POST',
+    url: '/api/v1/agent-runs',
+    headers: { ...ctx.auth, 'idempotency-key': key },
+    payload: {
+      definitionId: 'artwork.image.generate',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'artProject', id: projectId },
+      context: { operation: 'art.generate', input },
+      provider: null,
+      idempotencyKey: key
+    }
+  })
+}
+
+async function waitForGeneration(ctx: Ctx, runId: string) {
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) {
+    const runResponse = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent-runs/${runId}`,
+      headers: ctx.auth
+    })
+    const run = runResponse.json<{ status: string; errorCode: string | null }>()
+    if (['completed', 'failed', 'cancelled', 'unknown_outcome'].includes(run.status)) {
+      const response = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/generations/by-agent-run/${runId}`,
+        headers: ctx.auth
+      })
+      if (response.statusCode === 200) {
+        return { run, generation: response.json<Record<string, unknown>>() }
+      }
+      if (run.status !== 'completed') return { run, generation: null }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error('generation run did not settle')
+}
 
 async function committedPrompt(ctx: Ctx, options: { materials?: number } = {}) {
   const { project } = await seedProject(ctx)
@@ -248,7 +287,8 @@ describe('generation jobs', () => {
         payload
       })
       expect(created.statusCode).toBe(202)
-      expect(created.json<{ baseArtVersionId: string | null }>().baseArtVersionId).toBe(currentArtVersionId)
+      const settled = await waitForGeneration(ctx, created.json<{ runId: string }>().runId)
+      expect(settled.generation).toMatchObject({ baseArtVersionId: currentArtVersionId })
 
       const stale = await ctx.app.inject({
         method: 'POST',
@@ -281,26 +321,37 @@ describe('generation jobs', () => {
         }
       })
       expect(created.statusCode).toBe(202)
-      const createdBody = created.json<{
-        generationId: string
-        jobId: string
-        referenceAssetIds: string[]
-        references: {
-          mode: string
-          requested: Array<{ source: string }>
-          fingerprint: string
+      const runId = created.json<{ runId: string }>().runId
+      const settled = await waitForGeneration(ctx, runId)
+      expect(settled.run.status).toBe('completed')
+      const settledGeneration = settled.generation as {
+        id: string
+        status: string
+        baseArtVersionId: string | null
+        request: {
+          referenceAssetIds: string[]
+          references: {
+            mode: string
+            requested: Array<{ source: string }>
+            fingerprint: string
+          }
         }
-      }>()
-      expect(createdBody.referenceAssetIds).toHaveLength(1)
-      expect(createdBody.references.mode).toBe('full')
-      expect(createdBody.references.requested).toHaveLength(1)
-      expect(createdBody.references.requested[0]!.source).toBe('prompt_version')
-      expect(createdBody.references.fingerprint).toHaveLength(64)
-      await ctx.services.jobs.tick()
+        candidates: Array<{
+          status: string
+          assetId: string
+          validation: { width: number; height: number; sha256: string }
+          asset: { id: string; mediaType: string }
+        }>
+      }
+      expect(settledGeneration.request.referenceAssetIds).toHaveLength(1)
+      expect(settledGeneration.request.references.mode).toBe('full')
+      expect(settledGeneration.request.references.requested).toHaveLength(1)
+      expect(settledGeneration.request.references.requested[0]!.source).toBe('prompt_version')
+      expect(settledGeneration.request.references.fingerprint).toHaveLength(64)
 
       const generation = await ctx.app.inject({
         method: 'GET',
-        url: `/api/v1/generations/${createdBody.generationId}`,
+        url: `/api/v1/generations/${settledGeneration.id}`,
         headers: ctx.auth
       })
       expect(generation.statusCode).toBe(200)
@@ -342,10 +393,7 @@ describe('generation jobs', () => {
         }
       })
       expect(replay.statusCode).toBe(202)
-      expect(replay.json()).toMatchObject({
-        generationId: createdBody.generationId,
-        jobId: createdBody.jobId
-      })
+      expect(replay.json<{ runId: string }>().runId).toBe(runId)
 
       const reused = await ctx.app.inject({
         method: 'POST',
@@ -443,13 +491,8 @@ describe('generation jobs', () => {
         }
       })
       expect(created.statusCode).toBe(202)
-      const body = created.json<{ generationId: string }>()
-      const detail = await ctx.app.inject({
-        method: 'GET',
-        url: `/api/v1/generations/${body.generationId}`,
-        headers: ctx.auth
-      })
-      expect(detail.json()).toMatchObject({
+      const settled = await waitForGeneration(ctx, created.json<{ runId: string }>().runId)
+      expect(settled.generation).toMatchObject({
         modelId: 'mock-image-b',
         request: {
           model: {
@@ -462,7 +505,6 @@ describe('generation jobs', () => {
           }
         }
       })
-      await ctx.services.jobs.tick()
       const invocation = ctx.db
         .prepare('select model from provider_invocations order by started_at desc limit 1')
         .get() as { model: string } | undefined
@@ -514,39 +556,35 @@ describe('generation jobs', () => {
         }
       })
       expect(created.statusCode).toBe(202)
-      const body = created.json<{
-        generationId: string
+      const settled = await waitForGeneration(ctx, created.json<{ runId: string }>().runId)
+      const body = settled.generation as {
+        id: string
         baseArtVersionId: string
-        referenceAssetIds: string[]
-        references: {
-          mode: string
-          requested: Array<{ assetId: string; source: string; sortOrder: number }>
-          sentAssetIds: string[]
-          droppedAssetIds: string[]
-          warnings: string[]
-          fingerprint: string
+        request: {
+          referenceAssetIds: string[]
+          references: {
+            mode: string
+            requested: Array<{ assetId: string; source: string; sortOrder: number }>
+            sentAssetIds: string[]
+            droppedAssetIds: string[]
+            warnings: string[]
+            fingerprint: string
+          }
         }
-      }>()
+      }
       expect(body.baseArtVersionId).toBe(baseArtVersionId)
-      expect(body.referenceAssetIds).toEqual(materialAssetIds.slice(0, 2))
-      expect(body.references.mode).toBe('truncated')
-      expect(body.references.requested.map((reference) => reference.assetId)).toEqual(materialAssetIds)
-      expect(body.references.requested.every((reference) => reference.source === 'prompt_version')).toBe(true)
-      expect(body.references.sentAssetIds).toEqual(materialAssetIds.slice(0, 2))
-      expect(body.references.droppedAssetIds).toEqual([materialAssetIds[2]])
-      expect(body.references.warnings).toContain('reference_budget_exceeded')
-      expect(body.references.fingerprint).toHaveLength(64)
-
-      const generation = await ctx.app.inject({
-        method: 'GET',
-        url: `/api/v1/generations/${body.generationId}`,
-        headers: ctx.auth
-      })
-      const snapshot = generation.json<{
-        request: { references: { requested: unknown[]; droppedAssetIds: string[] } }
-      }>()
-      expect(snapshot.request.references.requested).toHaveLength(3)
-      expect(snapshot.request.references.droppedAssetIds).toEqual([materialAssetIds[2]])
+      expect(body.request.referenceAssetIds).toEqual(materialAssetIds.slice(0, 2))
+      expect(body.request.references.mode).toBe('truncated')
+      expect(body.request.references.requested.map((reference) => reference.assetId)).toEqual(
+        materialAssetIds
+      )
+      expect(
+        body.request.references.requested.every((reference) => reference.source === 'prompt_version')
+      ).toBe(true)
+      expect(body.request.references.sentAssetIds).toEqual(materialAssetIds.slice(0, 2))
+      expect(body.request.references.droppedAssetIds).toEqual([materialAssetIds[2]])
+      expect(body.request.references.warnings).toContain('reference_budget_exceeded')
+      expect(body.request.references.fingerprint).toHaveLength(64)
     } finally {
       await ctx.close()
     }
@@ -580,14 +618,18 @@ describe('generation jobs', () => {
         }
       })
       expect(created.statusCode).toBe(202)
-      const body = created.json<{
-        referenceAssetIds: string[]
-        references: { mode: string; requested: Array<{ assetId: string; note: string }> }
-      }>()
-      expect(body.referenceAssetIds).toEqual([materialAssetIds[0], baseAsset.asset.id])
-      expect(body.references.mode).toBe('full')
-      expect(body.references.requested).toHaveLength(2)
-      expect(body.references.requested[1]).toMatchObject({
+      const settled = await waitForGeneration(ctx, created.json<{ runId: string }>().runId)
+      const body = settled.generation as {
+        id: string
+        request: {
+          referenceAssetIds: string[]
+          references: { mode: string; requested: Array<{ assetId: string; note: string }> }
+        }
+      }
+      expect(body.request.referenceAssetIds).toEqual([materialAssetIds[0], baseAsset.asset.id])
+      expect(body.request.references.mode).toBe('full')
+      expect(body.request.references.requested).toHaveLength(2)
+      expect(body.request.references.requested[1]).toMatchObject({
         assetId: baseAsset.asset.id,
         note: '当前立绘'
       })
@@ -616,7 +658,10 @@ describe('generation jobs', () => {
         }
       })
       expect(created.statusCode).toBe(202)
-      expect(created.json<{ referenceAssetIds: string[] }>().referenceAssetIds).toEqual([materialAssetIds[0]])
+      const settled = await waitForGeneration(ctx, created.json<{ runId: string }>().runId)
+      expect(settled.generation).toMatchObject({
+        request: { referenceAssetIds: [materialAssetIds[0]] }
+      })
     } finally {
       await ctx.close()
     }
@@ -639,83 +684,48 @@ describe('generation jobs', () => {
         }
       })
       expect(created.statusCode).toBe(202)
-      const body = created.json<{
-        generationId: string
-        referenceAssetIds: string[]
-        references: {
-          mode: string
-          sentAssetIds: string[]
-          droppedAssetIds: string[]
-          warnings: string[]
-        }
-      }>()
-      expect(body.referenceAssetIds).toEqual([materialAssetIds[0]])
-      expect(body.references.mode).toBe('truncated')
-      expect(body.references.sentAssetIds).toEqual([materialAssetIds[0]])
-      expect(body.references.droppedAssetIds).toEqual([materialAssetIds[1]])
-      expect(body.references.warnings).toContain('reference_budget_exceeded')
-
-      const generation = await ctx.app.inject({
-        method: 'GET',
-        url: `/api/v1/generations/${body.generationId}`,
-        headers: ctx.auth
-      })
-      const snapshot = generation.json<{
+      const settled = await waitForGeneration(ctx, created.json<{ runId: string }>().runId)
+      const body = settled.generation as {
+        id: string
         request: {
+          referenceAssetIds: string[]
           compiled: { prompt: string; warnings: string[] }
-          references: { requested: unknown[]; droppedAssetIds: string[] }
+          references: {
+            mode: string
+            requested: unknown[]
+            sentAssetIds: string[]
+            droppedAssetIds: string[]
+            warnings: string[]
+          }
         }
-      }>()
-      expect(snapshot.request.references.requested).toHaveLength(2)
-      expect(snapshot.request.references.droppedAssetIds).toEqual([materialAssetIds[1]])
-      expect(snapshot.request.compiled.prompt).not.toContain('were not sent to the image model')
-      expect(snapshot.request.compiled.warnings).toContain('reference_budget_exceeded')
-
-      await ctx.services.jobs.tick()
-      const finished = await ctx.app.inject({
-        method: 'GET',
-        url: `/api/v1/generations/${body.generationId}`,
-        headers: ctx.auth
-      })
-      expect(finished.json<{ status: string }>().status).toBe('succeeded')
+      }
+      expect(body.request.referenceAssetIds).toEqual([materialAssetIds[0]])
+      expect(body.request.references.mode).toBe('truncated')
+      expect(body.request.references.sentAssetIds).toEqual([materialAssetIds[0]])
+      expect(body.request.references.droppedAssetIds).toEqual([materialAssetIds[1]])
+      expect(body.request.references.warnings).toContain('reference_budget_exceeded')
+      expect(body.request.references.requested).toHaveLength(2)
+      expect(body.request.compiled.prompt).not.toContain('were not sent to the image model')
+      expect(body.request.compiled.warnings).toContain('reference_budget_exceeded')
     } finally {
       await ctx.close()
     }
   })
 
   it('records safe provider diagnostics and restores the previous stage when generation fails', async () => {
-    const upstream = createServer((_request, response) => {
-      response.writeHead(503, { 'content-type': 'application/json' })
-      response.end(
-        JSON.stringify({
-          error: { code: 'InternalServiceError', message: 'upstream body must not leak' }
-        })
-      )
-    })
-    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
-    const port = (upstream.address() as AddressInfo).port
-    const ctx = await createTestApp({
-      secrets: new StaticSecretResolver(new Map([['sec_01J00000000000000000000000', 'sk-test-value']]))
-    })
+    const ctx = await createTestApp()
     try {
       const { project, version } = await committedPrompt(ctx)
-      const provider = await ctx.app.inject({
-        method: 'POST',
-        url: '/api/v1/providers',
-        headers: { ...ctx.auth, 'idempotency-key': 'provider-seedream-failure' },
-        payload: {
-          label: 'Seedream',
-          kind: 'image',
-          adapter: 'seedream',
-          baseUrl: `http://127.0.0.1:${port}/v1`,
-          model: 'test-seedream-model',
-          secretRef: 'sec_01J00000000000000000000000',
-          enabled: true,
-          capabilities: SEEDREAM_CAPABILITIES
+      const connection = await mockImageConnection(ctx, { sizes: ['1024x1024'] })
+      vi.spyOn(ctx.services.providerRegistry, 'image').mockResolvedValue({
+        kind: 'image',
+        async generate() {
+          throw new ProviderError('PROVIDER_UNAVAILABLE', 'upstream body must not leak', {
+            providerStatus: 503,
+            providerCode: 'InternalServiceError'
+          })
         }
       })
-      expect(provider.statusCode).toBe(201)
-      const connection = provider.json<{ id: string }>()
       const created = await ctx.app.inject({
         method: 'POST',
         url: `/api/v1/art-projects/${project.id}/generations`,
@@ -728,48 +738,19 @@ describe('generation jobs', () => {
         }
       })
       expect(created.statusCode).toBe(202)
-      const createdBody = created.json<{ generationId: string; jobId: string }>()
-      expect(ctx.db.prepare('select stage from art_projects where id = ?').get(project.id)).toEqual({
-        stage: 'generating'
-      })
-      expect(
-        ctx.db.prepare('select stage_before from generation_jobs where id = ?').get(createdBody.generationId)
-      ).toEqual({ stage_before: 'prompt_ready' })
-
-      await ctx.services.jobs.tick()
-
-      const generation = await ctx.app.inject({
-        method: 'GET',
-        url: `/api/v1/generations/${createdBody.generationId}`,
-        headers: ctx.auth
-      })
-      const body = generation.json<{
+      const runId = created.json<{ runId: string }>().runId
+      const settled = await waitForGeneration(ctx, runId)
+      const body = settled.generation as {
         status: string
         errorCode: string | null
         errorMessage: string | null
-      }>()
+      }
       expect(body.status).toBe('failed')
       expect(body.errorCode).toBe('PROVIDER_UNAVAILABLE')
       expect(body.errorMessage).toContain('模型服务暂时不可用')
       expect(body.errorMessage).toContain('HTTP 503')
       expect(body.errorMessage).toContain('InternalServiceError')
       expect(JSON.stringify(body)).not.toContain('upstream body must not leak')
-
-      const job = await ctx.app.inject({
-        method: 'GET',
-        url: `/api/v1/jobs/${createdBody.jobId}`,
-        headers: ctx.auth
-      })
-      expect(job.json()).toMatchObject({
-        status: 'failed',
-        errorCode: 'PROVIDER_UNAVAILABLE',
-        errorMessage: expect.stringContaining('HTTP 503')
-      })
-      const jobRow = ctx.db.prepare('select error_json from jobs where id = ?').get(createdBody.jobId) as {
-        error_json: string
-      }
-      expect(jobRow.error_json).toContain('InternalServiceError')
-      expect(jobRow.error_json).not.toContain('upstream body must not leak')
 
       const invocation = ctx.db
         .prepare(
@@ -790,9 +771,6 @@ describe('generation jobs', () => {
       })
     } finally {
       await ctx.close()
-      await new Promise<void>((resolve, reject) =>
-        upstream.close((error) => (error ? reject(error) : resolve()))
-      )
     }
   })
 
@@ -801,6 +779,21 @@ describe('generation jobs', () => {
     try {
       const { project, version } = await committedPrompt(ctx)
       const connection = await mockImageConnection(ctx)
+      vi.spyOn(ctx.services.providerRegistry, 'image').mockResolvedValue({
+        kind: 'image',
+        generate: (_request, requestContext) =>
+          new Promise((_resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('late provider result')), 500)
+            requestContext.signal?.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(timer)
+                reject(new Error('provider cancelled'))
+              },
+              { once: true }
+            )
+          })
+      })
       const created = await ctx.app.inject({
         method: 'POST',
         url: `/api/v1/art-projects/${project.id}/generations`,
@@ -813,56 +806,25 @@ describe('generation jobs', () => {
         }
       })
       expect(created.statusCode).toBe(202)
-      const createdBody = created.json<{ jobId: string }>()
+      const runId = created.json<{ runId: string }>().runId
       expect(ctx.db.prepare('select stage from art_projects where id = ?').get(project.id)).toEqual({
         stage: 'generating'
       })
 
       const cancelled = await ctx.app.inject({
         method: 'POST',
-        url: `/api/v1/jobs/${createdBody.jobId}/cancel`,
+        url: `/api/v1/agent-runs/${runId}/interrupt`,
         headers: ctx.auth
       })
-      expect(cancelled.statusCode).toBe(200)
-      expect(cancelled.json()).toMatchObject({ status: 'cancelled' })
-      expect(ctx.db.prepare('select stage from art_projects where id = ?').get(project.id)).toEqual({
-        stage: 'prompt_ready'
-      })
-    } finally {
-      await ctx.close()
-    }
-  })
-
-  it('restores the previous stage when lease recovery marks a generation unknown', async () => {
-    const ctx = await createTestApp()
-    try {
-      const { project, version } = await committedPrompt(ctx)
-      const connection = await mockImageConnection(ctx)
-      const created = await ctx.app.inject({
-        method: 'POST',
-        url: `/api/v1/art-projects/${project.id}/generations`,
-        headers: { ...ctx.auth, 'idempotency-key': 'generation-key-unknown' },
-        payload: {
-          promptVersionId: version.id,
-          providerConnectionId: connection.id,
-          count: 1,
-          size: '512x896'
+      expect(cancelled.statusCode).toBe(202)
+      const deadline = Date.now() + 3_000
+      while (Date.now() < deadline) {
+        const stage = ctx.db.prepare('select stage from art_projects where id = ?').get(project.id) as {
+          stage: string
         }
-      })
-      expect(created.statusCode).toBe(202)
-      const createdBody = created.json<{ jobId: string }>()
-      ctx.db
-        .prepare(
-          `update jobs set status = 'running', lease_owner = 'dead', lease_until = 1, attempts = 1
-           where id = ?`
-        )
-        .run(createdBody.jobId)
-
-      expect(ctx.services.jobs.recoverExpiredLeases()).toBe(1)
-      expect(ctx.services.jobs.get(createdBody.jobId)).toMatchObject({
-        status: 'unknown_outcome',
-        errorCode: 'UNKNOWN_OUTCOME'
-      })
+        if (stage.stage === 'prompt_ready') break
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
       expect(ctx.db.prepare('select stage from art_projects where id = ?').get(project.id)).toEqual({
         stage: 'prompt_ready'
       })
@@ -889,8 +851,8 @@ describe('generation jobs', () => {
         }
       })
       expect(created.statusCode).toBe(202)
-      const generationId = created.json<{ generationId: string }>().generationId
-      await ctx.services.jobs.tick()
+      const settled = await waitForGeneration(ctx, created.json<{ runId: string }>().runId)
+      const generationId = String((settled.generation as { id: string }).id)
       const detail = await ctx.app.inject({
         method: 'GET',
         url: `/api/v1/generations/${generationId}`,
@@ -940,7 +902,8 @@ describe('generation jobs', () => {
         }
       })
       expect(created.statusCode).toBe(202)
-      const generationId = created.json<{ generationId: string }>().generationId
+      const settled = await waitForGeneration(ctx, created.json<{ runId: string }>().runId)
+      const generationId = String((settled.generation as { id: string }).id)
       const row = ctx.db
         .prepare('select request_json from generation_jobs where id = ?')
         .get(generationId) as {
@@ -996,8 +959,8 @@ describe('generation jobs', () => {
           size: '512x896'
         }
       })
-      const generationId = created.json<{ generationId: string }>().generationId
-      await ctx.services.jobs.tick()
+      const settled = await waitForGeneration(ctx, created.json<{ runId: string }>().runId)
+      const generationId = String((settled.generation as { id: string }).id)
 
       const first = await ctx.app.inject({
         method: 'POST',
