@@ -4,7 +4,8 @@ import {
   type AgentRunStatus,
   type LocalServiceInfo
 } from '@agent2live/contracts'
-import { SseParser, type FetchLike, type SseFrame } from '@studio/api'
+import type { FetchLike } from './client'
+import { SseParser, type SseFrame } from './sse'
 
 export interface AgentRunEventEnvelope {
   schemaVersion: 'agent-chunk/1'

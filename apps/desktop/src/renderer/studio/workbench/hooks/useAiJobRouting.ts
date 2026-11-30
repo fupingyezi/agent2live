@@ -3,11 +3,13 @@ import type { SetURLSearchParams } from 'react-router-dom'
 
 export type AiJobKind = 'reverse' | 'suggest'
 
-export type InitialPromptJob = { kind: 'suggest'; jobId: string } | { kind: 'reverse'; jobId: string }
+export type InitialPromptJob =
+  | { kind: 'suggest'; runId: string }
+  | { kind: 'reverse'; runId: string }
 
 export interface ActiveAiJob {
   kind: AiJobKind
-  jobId: string
+  runId: string
 }
 
 export interface UseAiJobRoutingOptions {
@@ -23,8 +25,8 @@ export function useAiJobRouting({ searchParams, setSearchParams }: UseAiJobRouti
   const aiKind = searchParams.get('aiKind')
   const aiJob = searchParams.get('aiJob')
   const initialJob: InitialPromptJob | null =
-    (aiKind === 'reverse' || aiKind === 'suggest') && aiJob?.startsWith('job_')
-      ? { kind: aiKind, jobId: aiJob }
+    (aiKind === 'reverse' || aiKind === 'suggest') && aiJob?.startsWith('arun_')
+      ? { kind: aiKind, runId: aiJob }
       : null
 
   const setActiveAiJob = useCallback(
@@ -34,7 +36,7 @@ export function useAiJobRouting({ searchParams, setSearchParams }: UseAiJobRouti
           const next = new URLSearchParams(current)
           if (job) {
             next.set('aiKind', job.kind)
-            next.set('aiJob', job.jobId)
+            next.set('aiJob', job.runId)
           } else {
             next.delete('aiKind')
             next.delete('aiJob')
@@ -48,14 +50,14 @@ export function useAiJobRouting({ searchParams, setSearchParams }: UseAiJobRouti
   )
 
   useEffect(() => {
-    if (!initialJob || initializedJob.current === initialJob.jobId) return
-    initializedJob.current = initialJob.jobId
+    if (!initialJob || initializedJob.current === initialJob.runId) return
+    initializedJob.current = initialJob.runId
     if (initialJob.kind === 'suggest') {
       setAiRewrite((current) => current ?? { intent: '', autoStart: false })
     } else {
       setReverseOpen(true)
     }
-  }, [initialJob?.jobId])
+  }, [initialJob?.runId])
 
   const openAiRewrite = (): void => {
     setActiveAiJob(null)

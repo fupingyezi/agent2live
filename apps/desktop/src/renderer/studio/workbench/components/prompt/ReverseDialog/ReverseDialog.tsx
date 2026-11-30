@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { isTerminalRunStatus } from '@agent2live/contracts'
 import type { PromptDraftDto, PromptWorkspaceDto, ProviderConnectionDto } from '@studio/api'
-import { getPromptReverseResult, isTerminalJobStatus, queryKeys, requestPromptReverse } from '@studio/api'
-import { useJob } from '@studio/hooks'
+import {
+  getPromptReverseResultByAgentRun,
+  queryKeys,
+  requestPromptReverse
+} from '@studio/api'
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
 import {
   AsyncButton,
@@ -17,8 +21,9 @@ import {
 } from '@agent2live/design-system'
 import { ReverseReview } from '../../ReverseReview'
 import styles from './ReverseDialog.module.scss'
+import { useWorkbenchAgentRun } from '../../../hooks/useWorkbenchAgentRun'
 
-type ReverseJob = { kind: 'reverse'; jobId: string }
+type ReverseJob = { kind: 'reverse'; runId: string }
 
 export interface ReverseDialogProps {
   open: boolean
@@ -84,7 +89,7 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
     if (!open) return
     setActiveJob(initialJob)
     setError(null)
-  }, [open, initialJob?.jobId])
+  }, [open, initialJob?.runId])
 
   useEffect(() => {
     if (!available.some((entry) => entry.provider.id === providerId)) {
@@ -103,21 +108,18 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
     setModelId(preferred?.model.id ?? '')
   }, [modelOptions, modelId])
 
-  const jobQuery = useJob(activeJob?.jobId ?? null)
-  const job = jobQuery.data ?? null
-  const terminal = job ? isTerminalJobStatus(job.status) : false
-  const resultId =
-    terminal && job?.status === 'succeeded' && job.result && typeof job.result === 'object'
-      ? (((job.result as { reverseResultId?: unknown }).reverseResultId as string | undefined) ?? null)
-      : null
+  const { run, progress } = useWorkbenchAgentRun(activeJob?.runId)
+  const terminal = run ? isTerminalRunStatus(run.status) : false
+  const resultId = run?.status === 'completed' ? run.id : null
   const resultQuery = useQuery({
     queryKey: queryKeys.reverseResult(projectId, resultId ?? 'none'),
-    queryFn: ({ signal }) => getPromptReverseResult(resultId!, signal),
+    queryFn: ({ signal }) => getPromptReverseResultByAgentRun(resultId!, signal),
     enabled: Boolean(resultId)
   })
 
-  const failed = job?.status === 'failed' || job?.status === 'cancelled' || job?.status === 'unknown_outcome'
-  const noResult = terminal && job?.status === 'succeeded' && !resultId
+  const failed =
+    run?.status === 'failed' || run?.status === 'cancelled' || run?.status === 'unknown_outcome'
+  const noResult = run?.status === 'completed' && resultQuery.isError
   const needsRetry = failed || noResult
 
   const start = (): void => {
@@ -130,7 +132,7 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
     setError(null)
     requestPromptReverse(projectId, { providerConnectionId: providerId, modelId })
       .then((created) => {
-        const next = { kind: 'reverse' as const, jobId: created.jobId }
+        const next = { kind: 'reverse' as const, runId: created.runId }
         setActiveJob(next)
         onJobStarted(next)
       })
@@ -228,11 +230,11 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
         {activeJob ? (
           <div className={styles['job-banner']!}>
             <StatusPill
-              label={job?.status ?? 'queued'}
-              tone={job?.status === 'failed' ? 'danger' : job?.status === 'succeeded' ? 'success' : 'accent'}
+              label={run?.status === 'completed' ? 'succeeded' : (run?.status ?? 'queued')}
+              tone={failed ? 'danger' : run?.status === 'completed' ? 'success' : 'accent'}
             />
-            {job?.progress !== null && job?.progress !== undefined ? (
-              <ProgressBar label="反推进度" value={job.progress} />
+            {progress !== null ? (
+              <ProgressBar label="反推进度" value={progress} />
             ) : null}
           </div>
         ) : null}
@@ -240,7 +242,7 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
         {failed ? (
           <div role="alert">
             <InlineNotice tone="danger">
-              反推失败：{job?.errorMessage ?? job?.errorCode ?? '未知错误'}
+              反推失败：{run?.errorCode ?? '未知错误'}
             </InlineNotice>
           </div>
         ) : null}
@@ -265,7 +267,7 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
           />
         ) : null}
 
-        {resultQuery.isError ? (
+        {resultQuery.isError && !noResult ? (
           <div role="alert">
             <InlineNotice tone="danger">反推结果加载失败，请关闭后重试。</InlineNotice>
           </div>

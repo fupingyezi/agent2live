@@ -3,11 +3,11 @@ import type {
   ArtVersionDto as ContractArtVersionDto,
   ArtVersionListDto as ContractArtVersionListDto,
   ArtVersionMutationDto as ContractArtVersionMutationDto,
+  AgentRunDto as ContractAgentRunDto,
   AssetDto as ContractAssetDto,
   CharacterBackupDto as ContractCharacterBackupDto,
   CharacterDto as ContractCharacterDto,
   CharacterLineageDto as ContractCharacterLineageDto,
-  CreateGenerationResultDto as ContractCreateGenerationResultDto,
   ForkLinkDto as ContractForkLinkDto,
   ForkLinkMutationDto as ContractForkLinkMutationDto,
   ForkResultDto as ContractForkResultDto,
@@ -99,6 +99,7 @@ export type ArtProjectDto = WithIsoTimestamps<ContractArtProjectDto>
 export type ForkLinkDto = WithIsoTimestamps<ContractForkLinkDto>
 export type JobDto = WithIsoTimestamps<ContractJobDto>
 export type JobEventDto = WithIsoTimestamps<ContractJobEventDto>
+export type AgentRunDto = WithIsoTimestamps<ContractAgentRunDto>
 export type AssetDto = WithIsoTimestamps<ContractAssetDto>
 export type ProviderConnectionDto = WithIsoTimestamps<ContractProviderConnectionDto>
 export type ProviderProbeDto = WithIsoTimestamps<ContractProviderProbeDto>
@@ -123,7 +124,6 @@ export type ArtVersionListDto = WithIsoTimestamps<ContractArtVersionListDto>
 export type ArtVersionMutationDto = WithIsoTimestamps<ContractArtVersionMutationDto>
 export type GenerationCandidateDto = WithIsoTimestamps<ContractGenerationCandidateDto>
 export type GenerationDto = WithIsoTimestamps<ContractGenerationDto>
-export type CreateGenerationResultDto = WithIsoTimestamps<ContractCreateGenerationResultDto>
 export type ForkResultDto = WithIsoTimestamps<ContractForkResultDto>
 export type ForkLinkMutationDto = WithIsoTimestamps<ContractForkLinkMutationDto>
 

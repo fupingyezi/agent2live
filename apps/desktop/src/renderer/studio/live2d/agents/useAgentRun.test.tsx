@@ -12,8 +12,9 @@ const queryApi = vi.hoisted(() => ({
 
 vi.mock('../api/queries', () => queryApi)
 
-vi.mock('./agent-run-events', () => ({
-  streamAgentRun: vi.fn(() => new Promise<void>(() => undefined))
+vi.mock('@studio/api', () => ({
+  streamAgentRun: vi.fn(() => new Promise<void>(() => undefined)),
+  queryKeys: { live2dRoot: 'live2d' }
 }))
 
 afterEach(() => {

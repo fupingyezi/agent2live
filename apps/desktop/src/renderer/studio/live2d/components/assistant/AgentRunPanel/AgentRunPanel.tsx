@@ -21,7 +21,7 @@ import {
 } from '../../../api/mutations'
 import { getPendingAgentApproval } from '../../../api/queries'
 import type { AgentApprovalDto, Live2DEditRunDto } from '../../../api/types'
-import type { AgentRunStreamItem } from '../../../agents/agent-run-events'
+import type { AgentRunStreamItem } from '@studio/api'
 import { useAgentRun, type AgentRunStreamStatus } from '../../../agents/useAgentRun'
 import styles from './AgentRunPanel.module.scss'
 

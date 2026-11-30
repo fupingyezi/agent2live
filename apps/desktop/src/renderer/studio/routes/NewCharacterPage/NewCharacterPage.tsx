@@ -24,8 +24,6 @@ import {
   createArtProject,
   createCharacter,
   createPromptDraft,
-  getJob,
-  isTerminalJobStatus,
   listProviders,
   requestPromptReverse,
   requestPromptSync,
@@ -48,6 +46,7 @@ import {
   strengthToWeight,
   type CharacterReferenceDraft
 } from '../new-character/reference-draft'
+import { waitForPromptSync } from '../../workbench/workbench-helpers'
 import styles from './NewCharacterPage.module.scss'
 
 const DRAFT_KEY = 'agent2live:new-character-draft'
@@ -71,7 +70,7 @@ interface CharacterBootstrapResult {
   draftId: string
   textWarning: PromptProvisionResult['textWarning']
   aiWarning: 'no-vision-provider' | 'vision-start-failed' | null
-  initialReverseJobId: string | null
+  initialReverseRunId: string | null
 }
 
 interface PromptProvisionResult {
@@ -80,31 +79,10 @@ interface PromptProvisionResult {
   draft: PromptDraftDto
   textWarning: 'no-text-provider' | 'text-optimize-failed' | null
   aiWarning: CharacterBootstrapResult['aiWarning']
-  initialReverseJobId: string | null
+  initialReverseRunId: string | null
 }
 
 const EMPTY_DRAFT: CharacterDraft = { title: '', summary: '', supplement: '' }
-
-const PROMPT_SYNC_POLL_INTERVAL_MS = 250
-
-const PROMPT_SYNC_WAIT_MS = 135_000
-
-async function waitForPromptSync(jobId: string) {
-  const deadline = Date.now() + PROMPT_SYNC_WAIT_MS
-  while (Date.now() < deadline) {
-    const job = await getJob(jobId)
-    if (job.status === 'succeeded') return job
-    if (isTerminalJobStatus(job.status)) {
-      throw new Error(
-        `提示词优化任务结束于 ${job.status}${job.errorMessage ? `：${job.errorMessage}` : ''}${
-          job.errorCode ? ` (${job.errorCode})` : ''
-        }`
-      )
-    }
-    await new Promise((resolve) => window.setTimeout(resolve, PROMPT_SYNC_POLL_INTERVAL_MS))
-  }
-  throw new Error('提示词优化超时')
-}
 
 const REFERENCE_ROLE_LABELS: Record<MaterialRole, string> = {
   identity_reference: '身份',
@@ -361,7 +339,7 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
     let provisionedDraft = submitted.draft
     let textWarning: PromptProvisionResult['textWarning'] = null
     let aiWarning: PromptProvisionResult['aiWarning'] = null
-    let initialReverseJobId: string | null = null
+    let initialReverseRunId: string | null = null
     let providers: Awaited<ReturnType<typeof listProviders>> = []
     let providersFailed = false
     try {
@@ -389,12 +367,8 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
           },
           submitted.draft.rowVersion
         )
-        const job = await waitForPromptSync(sync.jobId)
-        const result = job.result as {
-          state?: PromptDraftDto['state']
-          conflicts?: unknown[]
-        } | null
-        if (!result?.state || (result.conflicts?.length ?? 0) > 0) {
+        const result = await waitForPromptSync(sync.runId)
+        if (!result.state || result.conflicts.length > 0) {
           throw new Error('提示词优化结果不可用')
         }
         provisionedDraft = await savePromptDraft(
@@ -432,7 +406,7 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
               providerConnectionId: visionSelection.connection.id,
               modelId: visionSelection.model.id
             })
-            initialReverseJobId = reverse.jobId
+            initialReverseRunId = reverse.runId
           } catch {
             aiWarning = 'vision-start-failed'
           }
@@ -445,7 +419,7 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
       draft: provisionedDraft,
       textWarning,
       aiWarning,
-      initialReverseJobId
+      initialReverseRunId
     }
   }
 
@@ -469,7 +443,7 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
         throw new CharacterProvisioningError(message, character.id, project?.id ?? null, error)
       }
     },
-    onSuccess: ({ character, project, textWarning, aiWarning, initialReverseJobId }) => {
+    onSuccess: ({ character, project, textWarning, aiWarning, initialReverseRunId }) => {
       clearDraft()
       void queryClient.invalidateQueries({ queryKey: queryKeys.characters })
       void queryClient.invalidateQueries({ queryKey: queryKeys.lineage(character.id) })
@@ -478,9 +452,9 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
       const query = new URLSearchParams({ project: project.id })
       if (textWarning) query.set('textWarning', textWarning)
       if (aiWarning) query.set('aiWarning', aiWarning)
-      if (initialReverseJobId) {
+      if (initialReverseRunId) {
         query.set('aiKind', 'reverse')
-        query.set('aiJob', initialReverseJobId)
+        query.set('aiJob', initialReverseRunId)
       }
       navigate(`/characters/${encodeURIComponent(character.id)}/created?${query.toString()}`)
     }
@@ -502,9 +476,9 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
       const query = new URLSearchParams({ project: provisioning.projectId })
       if (submitted.textWarning) query.set('textWarning', submitted.textWarning)
       if (submitted.aiWarning) query.set('aiWarning', submitted.aiWarning)
-      if (submitted.initialReverseJobId) {
+      if (submitted.initialReverseRunId) {
         query.set('aiKind', 'reverse')
-        query.set('aiJob', submitted.initialReverseJobId)
+        query.set('aiJob', submitted.initialReverseRunId)
       }
       navigate(`/characters/${encodeURIComponent(provisioning.characterId)}/created?${query.toString()}`)
     }

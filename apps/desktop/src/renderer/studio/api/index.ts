@@ -12,5 +12,18 @@ export * from './queries'
 /** 本地服务 SSE 协议解析、连接状态和断线重连流。 */
 export * from './sse'
 
+/** 统一 AgentRun 查询、durable/live SSE 帧与断线续读。 */
+export {
+  AgentRunEventReader,
+  streamAgentRun
+} from './agent-run-events'
+export type {
+  AgentRunEventEnvelope,
+  AgentRunLiveEvent,
+  AgentRunStreamItem,
+  AgentRunTerminal,
+  StreamAgentRunOptions
+} from './agent-run-events'
+
 /** 本地服务 DTO 在 renderer 时间与视图层中的类型。 */
 export type * from './types'

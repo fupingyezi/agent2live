@@ -1,17 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { isTerminalRunStatus } from '@agent2live/contracts'
 import type { PromptDraftDto, PromptOperation, PromptWorkspaceDto, ProviderConnectionDto } from '@studio/api'
 import {
   acceptPromptSuggestion,
-  getPromptSuggestion,
-  isTerminalJobStatus,
+  getPromptSuggestionByAgentRun,
   queryKeys,
   rejectPromptSuggestion,
   requestPromptSuggestionFromDraft,
   requestPromptSuggestionFromVersion
 } from '@studio/api'
 import type { PromptSpecV2 } from '@studio/api'
-import { useJob } from '@studio/hooks'
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
 import {
   AsyncButton,
@@ -27,8 +26,9 @@ import {
 } from '@agent2live/design-system'
 import { blockLabelById } from '../../../prompt-diagnostics'
 import styles from './AiRewriteDialog.module.scss'
+import { useWorkbenchAgentRun } from '../../../hooks/useWorkbenchAgentRun'
 
-type SuggestJob = { kind: 'suggest'; jobId: string }
+type SuggestJob = { kind: 'suggest'; runId: string }
 
 export interface AiRewriteDialogProps {
   open: boolean
@@ -180,7 +180,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
   useEffect(() => {
     if (!open) return
     setActiveJob(initialJob)
-  }, [open, initialJob?.jobId])
+  }, [open, initialJob?.runId])
 
   useEffect(() => {
     if (!chatProviders.some((provider) => provider.id === providerId)) {
@@ -196,17 +196,14 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
     }
   }, [chatModels, modelId, selectedProvider?.model])
 
-  const jobQuery = useJob(activeJob?.jobId ?? null)
-  const job = jobQuery.data ?? null
-  const terminal = job ? isTerminalJobStatus(job.status) : false
-  const failed = job?.status === 'failed' || job?.status === 'cancelled' || job?.status === 'unknown_outcome'
-  const suggestionId =
-    terminal && job?.status === 'succeeded' && job.result && typeof job.result === 'object'
-      ? (((job.result as { suggestionId?: unknown }).suggestionId as string | undefined) ?? null)
-      : null
+  const { run, progress: runProgress } = useWorkbenchAgentRun(activeJob?.runId)
+  const terminal = run ? isTerminalRunStatus(run.status) : false
+  const failed =
+    run?.status === 'failed' || run?.status === 'cancelled' || run?.status === 'unknown_outcome'
+  const suggestionId = run?.status === 'completed' ? run.id : null
   const suggestionQuery = useQuery({
     queryKey: queryKeys.suggestion(projectId, suggestionId ?? 'none'),
-    queryFn: ({ signal }) => getPromptSuggestion(suggestionId!, signal),
+    queryFn: ({ signal }) => getPromptSuggestionByAgentRun(suggestionId!, signal),
     enabled: Boolean(suggestionId)
   })
   const suggestion = suggestionQuery.data ?? null
@@ -230,7 +227,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
         })
       }
       if (workspace.activePromptVersion) {
-        return requestPromptSuggestionFromVersion(workspace.activePromptVersion.id, {
+        return requestPromptSuggestionFromVersion(projectId, workspace.activePromptVersion.id, {
           providerConnectionId: providerId,
           modelId,
           intent: intent.trim()
@@ -243,7 +240,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
       setSelected(new Set())
     },
     onSuccess: (created) => {
-      const next = { kind: 'suggest' as const, jobId: created.jobId }
+      const next = { kind: 'suggest' as const, runId: created.runId }
       setActiveJob(next)
       onJobStarted(next)
     },
@@ -270,7 +267,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
   }, [
     open,
     autoStart,
-    initialJob?.jobId,
+    initialJob?.runId,
     intent,
     initialIntent,
     providersLoading,
@@ -323,8 +320,8 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
     onClose()
   }
 
-  const progress = job?.progress ?? 0
-  const noResult = terminal && job?.status === 'succeeded' && !suggestionId
+  const progress = runProgress ?? (terminal ? 100 : 0)
+  const noResult = run?.status === 'completed' && suggestionQuery.isError
   const needsRetry = failed || noResult
   const jobRunning = activeJob !== null && !terminal && !failed
   const canStart =
@@ -471,7 +468,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
         {failed ? (
           <div role="alert">
             <InlineNotice tone="danger">
-              模型这次没有返回：{job?.errorMessage ?? job?.errorCode ?? '连接超时'}。没有写入任何改动。
+              模型这次没有返回：{run?.errorCode ?? '连接超时'}。没有写入任何改动。
             </InlineNotice>
           </div>
         ) : null}
@@ -524,7 +521,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
           </section>
         ) : null}
 
-        {suggestionQuery.isError ? (
+        {suggestionQuery.isError && !noResult ? (
           <div role="alert">
             <InlineNotice tone="danger">建议加载失败，请关闭后重试。</InlineNotice>
           </div>

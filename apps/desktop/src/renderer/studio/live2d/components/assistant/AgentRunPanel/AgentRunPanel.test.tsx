@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { AgentRunDto } from '../../../api/types'
-import type { AgentRunStreamItem } from '../../../agents/agent-run-events'
+import type { AgentRunStreamItem } from '@studio/api'
 
 const hookState = vi.hoisted(() => ({
   useAgentRun: vi.fn()

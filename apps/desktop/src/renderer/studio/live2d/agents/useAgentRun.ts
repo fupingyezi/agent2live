@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { SSE_BACKOFF_MS } from '@studio/api'
+import { SSE_BACKOFF_MS, streamAgentRun, type AgentRunStreamItem } from '@studio/api'
 import { live2dKeys } from '../api/keys'
 import { getAgentRun } from '../api/queries'
 import type { AgentRunDto } from '../api/types'
-import { streamAgentRun, type AgentRunStreamItem } from './agent-run-events'
 
 export type AgentRunStreamStatus = 'idle' | 'connecting' | 'streaming' | 'reconnecting' | 'finished' | 'error'
 

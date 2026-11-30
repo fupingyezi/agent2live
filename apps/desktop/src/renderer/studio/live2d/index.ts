@@ -149,14 +149,14 @@ export type {
 } from './api/types'
 
 /** Agent 运行 SSE 帧解析、重放游标和单次订阅。 */
-export { AgentRunEventReader, streamAgentRun } from './agents/agent-run-events'
+export { AgentRunEventReader, streamAgentRun } from '@studio/api'
 export type {
   AgentRunEventEnvelope,
   AgentRunLiveEvent,
   AgentRunStreamItem,
   AgentRunTerminal,
   StreamAgentRunOptions
-} from './agents/agent-run-events'
+} from '@studio/api'
 
 /** Agent 运行详情查询与事件订阅，断线后从最后 durable seq 续读。 */
 export { useAgentRun } from './agents/useAgentRun'

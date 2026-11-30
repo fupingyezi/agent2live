@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
-import type { ArtProjectDto, CreateGenerationResultDto, GenerationDto, PromptVersionDto } from '@studio/api'
+import type { ArtProjectDto, GenerationDto, PromptVersionDto } from '@studio/api'
 import { acceptGenerationCandidate, discardGeneration, queryKeys } from '@studio/api'
 import type { GenerationDefaults } from '../components/generation/GenerationDialog'
 import type { WorkbenchViewState } from '../view-state'
@@ -99,9 +99,9 @@ export function useGenerationWorkflow({
     setGenerationDefaults(null)
   }
 
-  const handleGenerationCreated = (created: CreateGenerationResultDto): void => {
+  const handleGenerationCreated = (created: GenerationDto): void => {
     closeGenerationDialog()
-    setView({ view: 'candidates', generationId: created.generationId })
+    setView({ view: 'candidates', generationId: created.id })
   }
 
   const saveCandidate = (candidateId: string): void => {

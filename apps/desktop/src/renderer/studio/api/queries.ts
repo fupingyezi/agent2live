@@ -1,4 +1,5 @@
 import { ApiClient, newIdempotencyKey } from './client'
+import type { CreateAgentRunRequest } from '@agent2live/contracts'
 import type { ProviderModelsPreviewInput } from '@agent2live/contracts/provider-catalog'
 import type {
   CreateProviderConnectionInput,
@@ -8,6 +9,7 @@ import type {
 } from '@agent2live/contracts/api'
 import type {
   ArtProjectDto,
+  AgentRunDto,
   ArtVersionDto,
   ArtVersionListDto,
   ArtVersionMutationDto,
@@ -18,7 +20,6 @@ import type {
   CreateArtProjectInput,
   CreateCharacterInput,
   CreateForkInput,
-  CreateGenerationResultDto,
   ForkLinkMutationDto,
   ForkResultDto,
   GenerationDto,
@@ -32,6 +33,7 @@ import type {
   PromptSuggestionDto,
   PromptSpecV2,
   PromptSyncInput,
+  PromptSyncResultDto,
   PromptVersionDto,
   PromptVersionSummaryDto,
   PromptWorkspaceDto,
@@ -40,6 +42,7 @@ import type {
   ProviderProbeDto,
   SubmitPromptInputResult
 } from './types'
+import { streamAgentRun } from './agent-run-events'
 
 function getLocalServiceInfo(): ReturnType<NonNullable<Window['agent2live']>['getLocalServiceInfo']> {
   const bridge = window.agent2live
@@ -246,14 +249,98 @@ export function getPromptVersion(
   )
 }
 
+export function createArtworkAgentRun(input: CreateAgentRunRequest): Promise<{ runId: string }> {
+  return api.request<{ runId: string }>('/api/v1/agent-runs', {
+    method: 'POST',
+    body: input,
+    idempotencyKey: input.idempotencyKey
+  })
+}
+
+export function getAgentRun(runId: string, signal?: AbortSignal): Promise<AgentRunDto> {
+  return api.request<AgentRunDto>(
+    `/api/v1/agent-runs/${encodeURIComponent(runId)}`,
+    withSignal(signal)
+  )
+}
+
+/** 查询是事实来源，SSE 只负责等待终态；断线续读由共享订阅器处理。 */
+export async function waitForAgentRun(
+  runId: string,
+  signal?: AbortSignal
+): Promise<AgentRunDto> {
+  let terminalStatus: AgentRunDto['status'] | null = null
+  await streamAgentRun(
+    runId,
+    0,
+    (item) => {
+      if (item.kind === 'finished') terminalStatus = item.status
+    },
+    signal ?? new AbortController().signal
+  )
+  const run = await getAgentRun(runId, signal)
+  if (terminalStatus !== 'completed' || run.status !== 'completed') {
+    throw new Error(
+      `AgentRun ${runId} ended in ${terminalStatus ?? run.status}${run.errorCode ? ` (${run.errorCode})` : ''}`
+    )
+  }
+  return run
+}
+
+export function getPromptReverseResultByAgentRun(
+  runId: string,
+  signal?: AbortSignal
+): Promise<PromptReverseResultDto> {
+  return api.request<PromptReverseResultDto>(
+    `/api/v1/prompt-reverse-results/by-agent-run/${encodeURIComponent(runId)}`,
+    withSignal(signal)
+  )
+}
+
+export function getPromptSuggestionByAgentRun(
+  runId: string,
+  signal?: AbortSignal
+): Promise<PromptSuggestionDto> {
+  return api.request<PromptSuggestionDto>(
+    `/api/v1/prompt-suggestions/by-agent-run/${encodeURIComponent(runId)}`,
+    withSignal(signal)
+  )
+}
+
+export function getPromptSyncResultByAgentRun(
+  runId: string,
+  signal?: AbortSignal
+): Promise<PromptSyncResultDto> {
+  return api.request<PromptSyncResultDto>(
+    `/api/v1/prompt-sync-results/by-agent-run/${encodeURIComponent(runId)}`,
+    withSignal(signal)
+  )
+}
+
+export function getGenerationByAgentRun(
+  runId: string,
+  signal?: AbortSignal
+): Promise<GenerationDto> {
+  return api.request<GenerationDto>(
+    `/api/v1/generations/by-agent-run/${encodeURIComponent(runId)}`,
+    withSignal(signal)
+  )
+}
+
 export function requestPromptReverse(
   projectId: string,
   input: { providerConnectionId: string; modelId?: string },
   idempotencyKey = newIdempotencyKey()
-): Promise<{ jobId: string; baseDraftRevision: number; baseDraftRowVersion: number }> {
-  return api.request(`/api/v1/art-projects/${encodeURIComponent(projectId)}/prompt-reverse`, {
-    method: 'POST',
-    body: input,
+): Promise<{ runId: string }> {
+  return createArtworkAgentRun({
+    definitionId: 'artwork.prompt.reverse',
+    definitionVersion: '1.0.0',
+    scope: { kind: 'artProject', id: projectId },
+    context: { operation: 'prompt.reverse' },
+    provider: {
+      connectionId: input.providerConnectionId,
+      modelId: input.modelId ?? 'mock-chat'
+    },
     idempotencyKey
   })
 }
@@ -264,11 +351,25 @@ export function requestPromptSync(
   input: PromptSyncInput,
   ifMatch: number,
   idempotencyKey = newIdempotencyKey()
-): Promise<{ jobId: string }> {
-  return api.request<{ jobId: string }>(
-    `/api/v1/art-projects/${encodeURIComponent(projectId)}/prompt-drafts/${encodeURIComponent(draftId)}/sync`,
-    { method: 'POST', body: input, ifMatch, idempotencyKey }
-  )
+): Promise<{ runId: string }> {
+  return createArtworkAgentRun({
+    definitionId: 'artwork.prompt.sync',
+    definitionVersion: '1.0.0',
+    scope: { kind: 'artProject', id: projectId },
+    context: {
+      operation: 'prompt.sync',
+      draftId,
+      expectedDraftRowVersion: ifMatch,
+      source: input.source,
+      mode: input.mode,
+      state: input.state
+    },
+    provider: {
+      connectionId: input.providerConnectionId,
+      modelId: input.modelId ?? 'mock-chat'
+    },
+    idempotencyKey
+  })
 }
 
 export async function listPromptReverseResults(
@@ -316,21 +417,43 @@ export function requestPromptSuggestionFromDraft(
   draftId: string,
   input: { providerConnectionId: string; intent: string; modelId?: string },
   idempotencyKey = newIdempotencyKey()
-): Promise<{ jobId: string; baseContentHash: string }> {
-  return api.request(
-    `/api/v1/art-projects/${encodeURIComponent(projectId)}/prompt-drafts/${encodeURIComponent(draftId)}/suggestions`,
-    { method: 'POST', body: input, idempotencyKey }
-  )
+): Promise<{ runId: string }> {
+  return createArtworkAgentRun({
+    definitionId: 'artwork.prompt.suggestion',
+    definitionVersion: '1.0.0',
+    scope: { kind: 'artProject', id: projectId },
+    context: {
+      operation: 'prompt.suggestion',
+      base: { kind: 'draft', draftId },
+      intent: input.intent
+    },
+    provider: {
+      connectionId: input.providerConnectionId,
+      modelId: input.modelId ?? 'mock-chat'
+    },
+    idempotencyKey
+  })
 }
 
 export function requestPromptSuggestionFromVersion(
+  projectId: string,
   versionId: string,
   input: { providerConnectionId: string; intent: string; modelId?: string },
   idempotencyKey = newIdempotencyKey()
-): Promise<{ jobId: string; baseContentHash: string }> {
-  return api.request(`/api/v1/prompt-versions/${encodeURIComponent(versionId)}/suggestions`, {
-    method: 'POST',
-    body: input,
+): Promise<{ runId: string }> {
+  return createArtworkAgentRun({
+    definitionId: 'artwork.prompt.suggestion',
+    definitionVersion: '1.0.0',
+    scope: { kind: 'artProject', id: projectId },
+    context: {
+      operation: 'prompt.suggestion',
+      base: { kind: 'version', versionId },
+      intent: input.intent
+    },
+    provider: {
+      connectionId: input.providerConnectionId,
+      modelId: input.modelId ?? 'mock-chat'
+    },
     idempotencyKey
   })
 }
@@ -407,8 +530,8 @@ export function createGeneration(
     includeBaseArtworkReference?: boolean
   },
   idempotencyKey = newIdempotencyKey()
-): Promise<CreateGenerationResultDto> {
-  return api.request<CreateGenerationResultDto>(
+): Promise<{ runId: string }> {
+  return api.request<{ runId: string }>(
     `/api/v1/art-projects/${encodeURIComponent(projectId)}/generations`,
     { method: 'POST', body: input, idempotencyKey }
   )

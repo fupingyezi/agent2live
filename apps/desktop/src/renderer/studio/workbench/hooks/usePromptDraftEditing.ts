@@ -90,13 +90,8 @@ export function usePromptDraftEditing({
           },
           expectedRowVersion
         )
-        const job = await waitForPromptSync(sync.jobId)
-        const result = job.result as {
-          state?: typeof liveDraft
-          conflicts?: Array<{ blockId: string; message: string }>
-        } | null
-        if (!result?.state) throw new Error('提示词同步没有返回可保存的内容。')
-        if (result.conflicts && result.conflicts.length > 0) {
+        const result = await waitForPromptSync(sync.runId)
+        if (result.conflicts.length > 0) {
           throw new Error(`锁定块冲突：${result.conflicts.map((conflict) => conflict.blockId).join('、')}`)
         }
         nextState = result.state

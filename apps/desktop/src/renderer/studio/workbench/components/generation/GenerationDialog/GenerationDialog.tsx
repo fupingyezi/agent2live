@@ -3,11 +3,18 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
   ArtProjectDto,
-  CreateGenerationResultDto,
+  GenerationDto,
   PromptVersionSummaryDto,
   ProviderConnectionDto
 } from '@studio/api'
-import { ApiError, createGeneration, getPromptVersion, queryKeys } from '@studio/api'
+import {
+  ApiError,
+  createGeneration,
+  getGenerationByAgentRun,
+  getPromptVersion,
+  queryKeys,
+  waitForAgentRun
+} from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
 import {
@@ -94,7 +101,7 @@ export interface GenerationDialogProps {
   providersLoading: boolean
   providersError: string | null
   onClose(): void
-  onCreated(created: CreateGenerationResultDto): void
+  onCreated(created: GenerationDto): void
 }
 
 export const GenerationDialog: React.FC<GenerationDialogProps> = ({
@@ -238,7 +245,7 @@ export const GenerationDialog: React.FC<GenerationDialogProps> = ({
         }
         parsedSeed = value
       }
-      return createGeneration(project.id, {
+      const created = await createGeneration(project.id, {
         promptVersionId,
         providerConnectionId: selectedProvider.id,
         modelId: selectedModel.id,
@@ -247,13 +254,15 @@ export const GenerationDialog: React.FC<GenerationDialogProps> = ({
         ...(parsedSeed !== undefined ? { seed: parsedSeed } : {}),
         ...(includeCurrentArtwork && canIncludeCurrentArtwork ? { includeBaseArtworkReference: true } : {})
       })
+      await waitForAgentRun(created.runId)
+      return getGenerationByAgentRun(created.runId)
     },
     onMutate: () => setLocalError(null),
     onSuccess: (created) => {
-      storeGeneration(project.id, created.generationId)
+      storeGeneration(project.id, created.id)
       void queryClient.invalidateQueries({ queryKey: queryKeys.generations(project.id) })
       void queryClient.invalidateQueries({
-        queryKey: queryKeys.generation(project.id, created.generationId)
+        queryKey: queryKeys.generation(project.id, created.id)
       })
       onCreated(created)
       onClose()
