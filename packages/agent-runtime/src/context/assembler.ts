@@ -8,6 +8,7 @@ import {
   type ContextTruncation,
   type MediaResolver
 } from '../contracts'
+import type { CompiledOutputContract } from '../output/contract'
 import { estimateHistoryTokens, estimateTokens, MEDIA_TOKEN_ESTIMATE } from './tokens'
 
 export {
@@ -30,6 +31,8 @@ export interface AssembleInput {
   media: MediaResolver
   /** 绑定 Skill 的指令摘要；排在投影节之后，参与渲染与上下文 hash，但不参与截断。 */
   skillSections?: ContextSection[]
+  /** 模型输出契约是运行规则：始终追加，且不参与采样截断。 */
+  outputContract?: CompiledOutputContract
 }
 
 export interface AssembledContext {
@@ -58,7 +61,13 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
       })
     : []
   // Skill 指令是运行规则，不进入采样：预算不足时只丢媒体，仍不够就整体失败。
-  const sections = [...projected, ...(input.skillSections ?? [])]
+  const sections = [
+    ...projected,
+    ...(input.skillSections ?? []),
+    ...(input.outputContract
+      ? [{ id: 'output-contract', kind: 'summary' as const, text: input.outputContract.promptText }]
+      : [])
+  ]
   const parts = [renderSections(sections)]
   if (input.injected.length > 0) {
     parts.push(`## 用户补充上下文\n${input.injected.map((text) => `- ${text}`).join('\n')}`)
@@ -120,6 +129,7 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
 
   const contextHash = hashCanonical({
     system: input.systemPolicy,
+    outputContractHash: input.outputContract?.schemaHash ?? null,
     projection: input.projection ? `${input.projection.id}@${input.projection.version}` : null,
     sections: sections.map((section) => ({
       id: section.id,

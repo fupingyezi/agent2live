@@ -11,6 +11,7 @@ import {
   type AgentChunkBody,
   type AgentDefinition,
   type AgentMessage,
+  type AgentOutputIssue,
   type AgentProviderGateway,
   type AgentUsage,
   type ApprovalProofBindings,
@@ -30,6 +31,7 @@ import {
 import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
 import type { ChunkEmitter } from '../events/emitter'
 import type { ApprovalGate, ApprovalResult } from '../interaction/approval'
+import { compileOutputContract, type CompiledOutputContract } from '../output/contract'
 import { compactHistory } from '../persistence/compaction'
 import { toolSpecOf } from '../tools/definition'
 import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/registry'
@@ -150,6 +152,8 @@ export interface LoopInput {
   snapshotRefHash?: string | null
   /** 绑定 Skill 的指令摘要；每步装配都原样附加，本身不参与预算截断。 */
   skillSections?: ContextSection[]
+  /** 本次定义的结构化输出契约；由 harness 从 outputSchema 预先编译。 */
+  outputContract?: CompiledOutputContract
   assemble: (input: {
     definition: AgentDefinition
     snapshot: unknown
@@ -157,6 +161,7 @@ export interface LoopInput {
     injected: readonly string[]
     history: AgentMessage[]
     skillSections?: ContextSection[]
+    outputContract?: CompiledOutputContract
   }) => Promise<{
     messages: AgentMessage[]
     contextHash: string
@@ -767,23 +772,68 @@ function outputCandidates(text: string): string[] {
   return candidates
 }
 
-function parseFinalOutput(
+function issueList(
+  issues: readonly { path: PropertyKey[]; code: string; message: string }[]
+): AgentOutputIssue[] {
+  return issues.slice(0, 20).map((issue) => ({
+    path: issue.path.length > 0 ? issue.path.map(String).join('.') : '$',
+    code: issue.code,
+    message: issue.message.slice(0, 500)
+  }))
+}
+
+function invalidJsonIssue(): AgentOutputIssue {
+  return {
+    path: '$',
+    code: 'invalid_json',
+    message: 'Return one complete JSON object without markdown or surrounding text.'
+  }
+}
+
+function repairMessage(issues: readonly AgentOutputIssue[]): string {
+  return [
+    'Your previous response did not satisfy the required output contract.',
+    'Return ONLY one corrected JSON object. Do not include reasoning, markdown, or commentary.',
+    `Issues: ${JSON.stringify(issues)}`
+  ].join('\n')
+}
+
+async function parseFinalOutput(
   definition: AgentDefinition,
   text: string,
-  isChild: boolean
-): { ok: true; output: AgentProposalOutput | AgentChildResultOutput | null } | { ok: false; code: string } {
+  isChild: boolean,
+  snapshot: unknown
+): Promise<
+  | { ok: true; output: AgentProposalOutput | AgentChildResultOutput | null }
+  | { ok: false; code: string; issues: AgentOutputIssue[] }
+> {
   const trimmed = text.trim()
   if (trimmed.length === 0) return { ok: true, output: null }
+  let lastIssues: AgentOutputIssue[] = []
   for (const candidate of outputCandidates(trimmed)) {
     let value: unknown
     try {
       value = JSON.parse(candidate)
     } catch {
-      // 候选解析失败不代表整段没有 JSON；继续尝试更小的切片。
+      lastIssues = [invalidJsonIssue()]
       continue
     }
     const validated = definition.outputSchema.safeParse(value)
-    if (!validated.success) continue
+    if (!validated.success) {
+      lastIssues = issueList(validated.error.issues)
+      continue
+    }
+    if (definition.outputGuard) {
+      const guarded = await definition.outputGuard({ snapshot, value: validated.data })
+      if (!guarded.ok) {
+        lastIssues = guarded.issues.slice(0, 20).map((issue) => ({
+          path: issue.path || '$',
+          code: issue.code,
+          message: issue.message.slice(0, 500)
+        }))
+        continue
+      }
+    }
     const payload = validated.data
     if (isChild) {
       return {
@@ -806,7 +856,11 @@ function parseFinalOutput(
       }
     }
   }
-  return { ok: false, code: 'AGENT_OUTPUT_SCHEMA_INVALID' }
+  return {
+    ok: false,
+    code: 'AGENT_OUTPUT_SCHEMA_INVALID',
+    issues: lastIssues.length > 0 ? lastIssues : [invalidJsonIssue()]
+  }
 }
 
 /**
@@ -957,6 +1011,11 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
   }
   if (!input.provider) return { status: 'failed', code: 'AGENT_PROVIDER_REQUIRED' }
 
+  const outputContract =
+    input.outputContract ??
+    compileOutputContract(input.definition.outputSchema, input.definition.proposalSchema)
+  const maxOutputRepairs = input.definition.outputRepairAttempts ?? 1
+  let outputRepairs = 0
   const history: AgentMessage[] = [...(input.initialHistory ?? [])]
   // 工具结果的持久 seq 在恢复时从既有事件继续填充；压缩只按这份映射认定可折叠的调用。
   const toolResultSeqs = new Map(input.initialToolResultSeqs ?? [])
@@ -986,6 +1045,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         steers: stepInput.steers,
         injected: stepInput.injected,
         history,
+        outputContract,
         ...(input.skillSections ? { skillSections: input.skillSections } : {})
       })
     } catch (error) {
@@ -1007,7 +1067,8 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       maxTokens: 12_000,
       responseFormat: 'json' as const,
       systemHash: hashCanonical(input.definition.systemPolicy),
-      contextHash: assembled.contextHash
+      contextHash: assembled.contextHash,
+      outputContractHash: outputContract.schemaHash
     }
     const requestHash = hashCanonical({
       ...request,
@@ -1090,14 +1151,34 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       continue
     }
 
-    // 守卫先于输出：拒绝时本 run 不产生 proposal/child result，也不返回可应用输出。
+    const parsed = await parseFinalOutput(input.definition, response.text, input.isChild, input.snapshot)
+    if (!parsed.ok) {
+      await input.emitter.emit({
+        kind: 'output.rejected',
+        schemaHash: outputContract.schemaHash,
+        attempt: outputRepairs + 1,
+        issues: parsed.issues
+      })
+      if (outputRepairs >= maxOutputRepairs) {
+        await input.emitter.emit({ kind: 'error', code: parsed.code, retryable: false })
+        return { status: 'failed', code: parsed.code }
+      }
+      outputRepairs += 1
+      if (userMessage) history.push(userMessage)
+      history.push({ role: 'assistant', text: response.text })
+      const repair = { role: 'user' as const, text: repairMessage(parsed.issues) }
+      history.push(repair)
+      await input.emitter.emit({
+        kind: 'user.message',
+        message: { text: repair.text, images: [] },
+        source: 'repair',
+        contextHash: assembled.contextHash
+      })
+      continue
+    }
+    // 守卫只在 schema/动态 guard 已通过后运行：拒绝时不产生 proposal/child result。
     const guard = await evaluateCompletionGuard(input)
     if (!guard.ok) return { status: 'failed', code: guard.code }
-    const parsed = parseFinalOutput(input.definition, response.text, input.isChild)
-    if (!parsed.ok) {
-      await input.emitter.emit({ kind: 'error', code: parsed.code, retryable: false })
-      return { status: 'failed', code: parsed.code }
-    }
     const output = parsed.output === null ? null : applyDegradedBy(parsed.output, guard.degradedBy)
     if (output !== null) {
       await emitFinalChunk(input, output)

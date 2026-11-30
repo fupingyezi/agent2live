@@ -45,6 +45,7 @@ import {
 import type { ApprovalGate } from '../interaction/approval'
 import { createRunInbox, type RunInbox } from '../interaction/inbox'
 import { createRunBudget, runLoop, type CompletionGuardResult, type LoopOutcome } from '../loop/engine'
+import { compileOutputContract } from '../output/contract'
 import {
   createDispatchTool,
   createDispatchTracker,
@@ -1434,6 +1435,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         initialToolResultSeqs: toolResultSeqsOf(existing),
         snapshotRefHash: run.snapshotRef?.hash ?? null,
         ...(skillSections.length > 0 ? { skillSections } : {}),
+        outputContract: compileOutputContract(definition.outputSchema, definition.proposalSchema),
         assemble: async (input) => {
           const assembled = await assembleContext({
             systemPolicy: definition.systemPolicy,
@@ -1444,6 +1446,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             history: input.history,
             budgetTokens: definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS,
             media: deps.media,
+            ...(input.outputContract ? { outputContract: input.outputContract } : {}),
             ...(input.skillSections ? { skillSections: input.skillSections } : {})
           })
           return {

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { hashCanonical } from '@agent2live/contracts'
+import { z } from 'zod'
 import { assembleContext, estimateTokens } from './assembler'
 import type { ContextProjection } from '../contracts'
+import { compileOutputContract } from '../output/contract'
 
 const projection: ContextProjection = {
   id: 'test.projection',
@@ -171,6 +173,31 @@ describe('assembleContext', () => {
     expect(userText).toContain('## skill:layer-helper@1.0.0\n# 图层助手')
     expect(userText.indexOf('# 图层助手')).toBeGreaterThan(userText.indexOf('蓝发少女'))
     expect(withSkills.contextHash).not.toBe(withoutSkills.contextHash)
+  })
+
+  it('appends and hashes the model output contract after all projected sections', async () => {
+    const outputContract = compileOutputContract(
+      z.object({ answer: z.number().int(), evidence: z.array(z.object({ assetId: z.string() })) }).strict(),
+      'test-output/1'
+    )
+    const base = {
+      systemPolicy: 'sys',
+      projection,
+      snapshot,
+      steers: [],
+      injected: [],
+      history: [],
+      budgetTokens: 100_000,
+      media
+    }
+    const withoutContract = await assembleContext(base)
+    const withContract = await assembleContext({ ...base, outputContract })
+    expect(withContract.messages[1]!.text).toContain('## output-contract')
+    expect(withContract.messages[1]!.text).toContain('"assetId"')
+    expect(withContract.messages[1]!.text.indexOf('output-contract')).toBeGreaterThan(
+      withContract.messages[1]!.text.indexOf('蓝发少女')
+    )
+    expect(withContract.contextHash).not.toBe(withoutContract.contextHash)
   })
 
   it('drops sampled media before failing budget while keeping skill text intact', async () => {

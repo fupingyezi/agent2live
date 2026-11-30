@@ -20,6 +20,7 @@ interface ReplayRequest {
   responseFormat: 'json' | null
   systemHash: string
   contextHash: string
+  outputContractHash?: string
 }
 
 interface ReplayState {
@@ -238,7 +239,10 @@ function readRequest(value: unknown, seq: number): ReplayRequest {
     maxTokens,
     responseFormat,
     systemHash: stringOf(body, 'systemHash', seq),
-    contextHash: stringOf(body, 'contextHash', seq)
+    contextHash: stringOf(body, 'contextHash', seq),
+    ...(body.outputContractHash === undefined
+      ? {}
+      : { outputContractHash: stringOf(body, 'outputContractHash', seq) })
   }
 }
 

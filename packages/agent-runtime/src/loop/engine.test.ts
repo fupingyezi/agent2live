@@ -7,6 +7,7 @@ import { MAX_PARALLEL_SAFE_TOOLS, createRunBudget, runLoop, type LoopInput } fro
 import { createToolRegistry } from '../tools/registry'
 import { assembleContext, DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/assembler'
 import { AgentRuntimeError, validateAgentDefinition } from '../contracts'
+import { compileOutputContract } from '../output/contract'
 import type {
   AgentDefinition,
   AgentProviderGateway,
@@ -144,7 +145,8 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
           injected,
           history,
           budgetTokens: active.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS,
-          media
+          media,
+          outputContract: compileOutputContract(active.outputSchema, active.proposalSchema)
         })
         return {
           messages: assembled.messages,
@@ -2083,11 +2085,59 @@ describe('runLoop', () => {
 
   it('fails when the final output violates the schema', async () => {
     const { gateway } = gatewayOf([
+      { text: '{"nope":true}', toolCalls: [], usage: null, providerRequestId: null },
       { text: '{"nope":true}', toolCalls: [], usage: null, providerRequestId: null }
     ])
     const { input } = baseInput()
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
     expect(outcome).toEqual({ status: 'failed', code: 'AGENT_OUTPUT_SCHEMA_INVALID' })
+  })
+
+  it('repairs a schema-invalid output with precise issues', async () => {
+    const { gateway, calls } = gatewayOf([
+      { text: '{"answer":"wrong"}', toolCalls: [], usage: null, providerRequestId: null },
+      { text: '{"answer":42}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      definition: definition({ outputRepairAttempts: 1 })
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome).toMatchObject({ status: 'completed', output: { payload: { answer: 42 } } })
+    expect(calls).toHaveLength(2)
+    expect(
+      calls[1]?.messages.some(
+        (message) =>
+          message.role === 'user' && message.text.includes('answer') && message.text.includes('invalid_type')
+      )
+    ).toBe(true)
+    expect(durable.find((event) => event.kind === 'output.rejected')?.payload).toMatchObject({
+      attempt: 1,
+      issues: [expect.objectContaining({ path: 'answer', code: 'invalid_type' })]
+    })
+    expect(verifyReplay(durable as PersistedAgentEvent[], [])).toEqual({ ok: true })
+  })
+
+  it('lets outputGuard reject dynamic invalid output and repair it', async () => {
+    const { gateway } = gatewayOf([
+      { text: '{"answer":0}', toolCalls: [], usage: null, providerRequestId: null },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input } = baseInput({
+      definition: definition({
+        outputRepairAttempts: 1,
+        outputGuard: async ({ value }) => {
+          const answer = (value as { answer: number }).answer
+          return answer > 0
+            ? { ok: true, issues: [] }
+            : {
+                ok: false,
+                issues: [{ path: 'answer', code: 'MUST_BE_POSITIVE', message: 'answer must be positive' }]
+              }
+        }
+      })
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome).toMatchObject({ status: 'completed', output: { payload: { answer: 1 } } })
   })
 
   it('records a failed tool result but keeps looping when the tool rejects', async () => {

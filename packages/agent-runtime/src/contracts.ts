@@ -47,6 +47,22 @@ export interface AgentUsage {
   costUsd: number | null
 }
 
+export interface AgentOutputIssue {
+  path: string
+  code: string
+  message: string
+}
+
+export interface AgentOutputGuardInput {
+  snapshot: unknown
+  value: unknown
+}
+
+export interface AgentOutputGuardResult {
+  ok: boolean
+  issues: AgentOutputIssue[]
+}
+
 /** 步骤边界的累计消耗：检查点携带它，恢复从最近一条继续而不是重新计数。 */
 export interface CheckpointBudget {
   steps: number
@@ -73,7 +89,7 @@ export type AgentChunkBody =
   | {
       kind: 'user.message'
       message: { text: string; images: Array<{ assetId: string; mimeType: string; hash: string }> }
-      source: 'input' | 'steer' | 'inject'
+      source: 'input' | 'steer' | 'inject' | 'repair'
       contextHash: string
       /** 持久 inbox 中被这条消息消费的输入；用于崩溃后对账去重。 */
       inputIds?: string[]
@@ -91,7 +107,14 @@ export type AgentChunkBody =
         responseFormat: 'json' | null
         systemHash: string
         contextHash: string
+        outputContractHash?: string
       }
+    }
+  | {
+      kind: 'output.rejected'
+      schemaHash: string
+      attempt: number
+      issues: AgentOutputIssue[]
     }
   | { kind: 'proposal'; proposalSchema: string; proposalHash: string; payload: unknown }
   | {
@@ -163,6 +186,7 @@ const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
   'tool.result': true,
   'user.message': true,
   'assistant.message': true,
+  'output.rejected': true,
   proposal: true,
   'child.result': true,
   'external_agent.summary': true,
@@ -241,6 +265,10 @@ export interface AgentDefinition {
   systemPolicy: string
   allowedTools: readonly string[]
   outputSchema: z.ZodType<unknown>
+  /** 模型输出不符合契约时允许的修复轮数；未声明时允许 1 次。 */
+  outputRepairAttempts?: number
+  /** 在静态 schema 之后执行依赖冻结快照的业务校验，issue 会进入模型修复反馈。 */
+  outputGuard?: (input: AgentOutputGuardInput) => Promise<AgentOutputGuardResult>
   proposalSchema: string
   ambiguityPolicy: 'fail_with_questions' | 'ask'
   projection: ContextProjection | null
@@ -345,6 +373,14 @@ export function validateAgentDefinition(definition: AgentDefinition): string[] {
   }
   if (definition.proposalSchema.trim().length === 0) {
     errors.push('PROPOSAL_SCHEMA_REQUIRED')
+  }
+  if (
+    definition.outputRepairAttempts !== undefined &&
+    (!Number.isInteger(definition.outputRepairAttempts) ||
+      definition.outputRepairAttempts < 0 ||
+      definition.outputRepairAttempts > 3)
+  ) {
+    errors.push('OUTPUT_REPAIR_ATTEMPTS_INVALID')
   }
   if (definition.skillsRequired === true && (definition.skills?.length ?? 0) === 0) {
     errors.push('SKILLS_REQUIRED_WITHOUT_SKILLS')
