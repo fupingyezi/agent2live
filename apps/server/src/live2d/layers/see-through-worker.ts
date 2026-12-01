@@ -147,6 +147,7 @@ export function createWorkerSeeThroughProvider(config: SeeThroughWorkerConfig): 
           uploadResponseSchema,
           'upload'
         )
+        // worker protocol v1 没有可调参数；分辨率/种子/拆分只作用于支持它们的远程服务。
         const jobRequest = createJobRequestSchema.parse({
           protocolVersion: SEE_THROUGH_PROTOCOL_VERSION,
           requestId: imageSha256,

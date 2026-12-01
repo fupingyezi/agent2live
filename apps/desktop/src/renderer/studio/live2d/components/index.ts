@@ -9,15 +9,14 @@ export {
   validateReadyArtFile
 } from './preparation'
 
-/** 图层阶段的审查画布、候选列表、缩略图、PSD 导入与 See-through 授权。 */
+/** 图层阶段的审查画布、候选列表、缩略图、PSD 导入与分解方式选择。 */
 export {
   LayerCandidateList,
+  LayerMethodDialog,
   LayerReviewCanvas,
   LayerThumbnailStrip,
-  newSeeThroughConsentHash,
   PSD_IMPORT_MAX_BYTES,
   PsdImportControl,
-  SeeThroughConsentDialog,
   validatePsdFile
 } from './layers'
 
@@ -73,7 +72,7 @@ export type { SourceArtCardProps, SuitabilityReportProps } from './preparation'
 export type { LayerCandidateListProps, PsdImportControlProps } from './layers'
 export type { LayerPreviewMode, LayerReviewCanvasProps } from './layers'
 export type { LayerThumbnailStripProps } from './layers'
-export type { SeeThroughConsentDialogProps, SeeThroughConsentInput } from './layers'
+export type { LayerMethodDialogProps, LayerMethodInput } from './layers'
 export type { LayerAssistantProps, LayerTreeProps, PsdCanvasProps, SelectionToolsProps } from './psd'
 export type {
   BuildStatusProps,

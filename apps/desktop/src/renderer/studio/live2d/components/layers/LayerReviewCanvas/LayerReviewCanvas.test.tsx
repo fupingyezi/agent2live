@@ -129,21 +129,17 @@ describe('LayerReviewCanvas', () => {
     expect(screen.getByTestId('layer-review-count')).toHaveTextContent('待生成')
   })
 
-  const copyPhases: Array<[LayerViewPhase, string, string]> = [
-    ['empty', '还没有分层用立绘', 'See-through 分解需要先接受一张分层用立绘'],
-    ['blocked', '还没有可采用的图层候选', '查看右侧原因']
+  const statusPhases: Array<[LayerViewPhase, string]> = [
+    ['empty', '还没有分层用立绘'],
+    ['blocked', '候选不可用']
   ]
 
-  it.each(copyPhases)(
-    'renders the %s phase with its own title and description',
-    (phase, title, description) => {
-      render(<LayerReviewCanvas {...canvasProps({ phase, candidate: null })} />)
+  it.each(statusPhases)('renders the %s phase with a short status title', (phase, title) => {
+    render(<LayerReviewCanvas {...canvasProps({ phase, candidate: null })} />)
 
-      expect(screen.getByTestId('layer-review-canvas')).toHaveAttribute('data-phase', phase)
-      expect(screen.getByRole('heading', { level: 3, name: title })).toBeInTheDocument()
-      expect(screen.getByText(new RegExp(description))).toBeInTheDocument()
-    }
-  )
+    expect(screen.getByTestId('layer-review-canvas')).toHaveAttribute('data-phase', phase)
+    expect(screen.getByRole('heading', { level: 3, name: title })).toBeInTheDocument()
+  })
 
   it('composites the layer previews instead of trusting a flattened composite image', () => {
     const { container } = render(<LayerReviewCanvas {...canvasProps()} />)

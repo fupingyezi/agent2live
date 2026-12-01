@@ -68,14 +68,6 @@
   line-height: var(--a2l-text-label-line);
 }
 
-.statusDescription {
-  margin: 0;
-  color: var(--a2l-color-text-secondary);
-  font-size: var(--a2l-text-body-sm-size);
-  line-height: var(--a2l-text-body-sm-line);
-  overflow-wrap: anywhere;
-}
-
 .statusActions {
   display: flex;
   flex-wrap: wrap;

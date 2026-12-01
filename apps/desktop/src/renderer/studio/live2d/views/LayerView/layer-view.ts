@@ -2,6 +2,7 @@ import {
   isTerminalRunStatus,
   LAYER_ROLES,
   LIVE2D_LAYER_DECOMPOSITION_SCHEMA,
+  LIVE2D_LAYER_DOCUMENT_SCHEMA,
   REQUIRED_LAYER_ROLES,
   live2dLayerDocumentStateSchema,
   type AgentRunStatus,
@@ -35,6 +36,8 @@ export interface LayerPageStateInput {
   preparationDoc: Live2DDocumentDto | null
   candidates: readonly Live2DEditRunDto[]
   activeRun: LayerActiveRun | null
+  /** 图层文档本身有效即视为已有图层；导入路径直接写文档，不依赖候选行。 */
+  layersDocument?: Live2DDocumentDto | null
 }
 
 export interface LayerCandidateSummary {
@@ -123,6 +126,12 @@ function readLayerState(state: Record<string, unknown> | null): Live2DLayerDocum
 /** 候选状态来自运行输出；无法通过文档 schema 校验时按不可读处理，不推断部分字段。 */
 export function candidateLayerState(candidate: Live2DEditRunDto): Live2DLayerDocumentState | null {
   return readLayerState(candidate.candidateState)
+}
+
+/** 只接受通过文档 schema 的图层内容；新版本的初始文档是空对象，不算已有图层。 */
+export function layerDocumentState(document: Live2DDocumentDto | null): Live2DLayerDocumentState | null {
+  if (document === null || document.kind !== 'layers') return null
+  return readLayerState(document.state)
 }
 
 export function layerSummary(candidateState: Record<string, unknown> | null): LayerCandidateSummary | null {
@@ -427,7 +436,8 @@ export function layerGateItems(
 export function layerPageState({
   preparationDoc,
   candidates,
-  activeRun
+  activeRun,
+  layersDocument = null
 }: LayerPageStateInput): LayerPagePhase {
   if (
     preparationLayerReadyAssetId(preparationDoc) === null &&
@@ -440,7 +450,37 @@ export function layerPageState({
   }
   if (activeRun !== null && FAILED_RUN_STATUSES.has(activeRun.status)) return 'failed'
   if (candidates.some(candidateStateReady)) return 'preview_ready'
+  if (layerDocumentState(layersDocument) !== null) return 'preview_ready'
   return 'blocked'
+}
+
+/**
+ * 把已写入的图层文档投影成候选视图，让画布与清单在不依赖候选行时也能展示当前图层。
+ * 文档没有后置合成资产，合成视图按同一份图层状态叠层生成。
+ */
+export function layerDocumentView(
+  document: Live2DDocumentDto,
+  state: Live2DLayerDocumentState
+): Live2DEditRunDto {
+  return {
+    id: `document-${document.id}`,
+    agentRunId: '',
+    documentId: document.id,
+    intent: '当前图层文档',
+    operationSource: 'manual',
+    status: 'accepted',
+    proposalSchema: LIVE2D_LAYER_DOCUMENT_SCHEMA,
+    proposalHash: document.contentHash,
+    baseRowVersion: document.rowVersion,
+    baseContentHash: document.contentHash,
+    context: {},
+    candidateState: document.state,
+    beforeAssetIds: [],
+    afterAssetIds: [],
+    evidence: {},
+    createdAt: document.updatedAt,
+    finishedAt: document.updatedAt
+  }
 }
 
 export interface LayerRestoredRun {

@@ -6,6 +6,7 @@ import {
   hashCanonical,
   isId,
   live2dLayerDecompositionSchema,
+  live2dLayerDocumentStateSchema,
   newId,
   targetRequirementsSchema
 } from '@agent2live/contracts'
@@ -78,6 +79,8 @@ import { LayerPreviewService } from '../live2d/layers/preview-service'
 import { PsdAssetService, type PsdParse } from '../live2d/layers/psd-assets'
 import {
   createSeeThroughProvider,
+  resolveSeeThroughProviderConfig,
+  resolveSeeThroughParameters,
   seeThroughConfiguredModes,
   seeThroughProviderConfigFromEnv,
   type SeeThroughProviderConfig,
@@ -111,6 +114,23 @@ import { ExternalModelImportService } from '../live2d/rig/model-import'
 import { ModelPreviewService } from '../live2d/rig/preview-service'
 import { Psd2LiveWorkerManager } from '../live2d/rig/worker-manager'
 import { withEvents } from './events-buffer'
+
+/** 单机钥匙串只在真正调用远程服务前解析，避免把凭据值写入运行上下文。 */
+async function resolveSeeThroughToken(
+  secrets: SecretResolver,
+  mode: SeeThroughRemoteProviderMode,
+  tokenRef: string | undefined
+): Promise<string | undefined> {
+  if (tokenRef === undefined) return undefined
+  try {
+    return await secrets.resolve(tokenRef)
+  } catch {
+    throw new AppError('LIVE2D_DECOMPOSE_UNAVAILABLE', {
+      provider: mode,
+      reason: 'credential_unavailable'
+    })
+  }
+}
 
 export interface SeeThroughRuntimeOptions {
   /** 测试注入的提供方工厂；缺省按环境变量构造远程适配器。 */
@@ -365,18 +385,33 @@ export function createServices(deps: ServiceDeps): Services {
     documents: live2dDocuments,
     generate: generateBoard
   })
-  // PSD 导入只消费已登记的解析元数据与预览引用，重新解析或重新落预览都不在运行回调内发生。
+  // 导入是确定的本地转换：工具执行时直接写图层文档（一条可撤销的手工编辑），不产出候选。
+  // 写前按当前基底做 CAS，文档在运行期间被改写时整个运行失败而不是覆盖他人编辑。
   const importPsd: ImportPsdCallback = (input) => {
     const asset = live2dPsdAssets.get(input.psdAssetId)
-    return createLayerDocumentCandidate({
+    const state = createLayerDocumentCandidate({
       parsedPsd: layerCandidatePsdFromAsset(asset),
       sourceKind: 'psd_import',
       sourceAssetId: asset.id
     })
+    if (!live2dLayerDocumentStateSchema.safeParse(state).success) {
+      throw new Error('imported layer document does not match the layer document schema')
+    }
+    const document = live2dDocuments.get(input.documentId)
+    if (document.kind !== 'layers') {
+      throw new Error('layers.import_psd requires a layers document')
+    }
+    live2dDocuments.applyEdit(
+      document.id,
+      { state, source: 'manual', editRunId: null },
+      document.rowVersion,
+      { requestId: newId('request'), traceId: newId('trace') }
+    )
+    return state
   }
   const seeThroughConfig = deps.seeThrough?.config ?? seeThroughProviderConfigFromEnv(process.env)
   const seeThroughProviderFactory: SeeThroughProviderFactory =
-    deps.seeThrough?.factory ?? ((mode) => createSeeThroughProvider(mode, seeThroughConfig))
+    deps.seeThrough?.factory ?? ((mode, config) => createSeeThroughProvider(mode, config ?? seeThroughConfig))
   // 测试可注入只为某一种模式服务的工厂；没有显式配置时按工厂能力放行，生产始终按环境配置收窄。
   const seeThroughModes =
     deps.seeThrough?.modes ??
@@ -392,12 +427,26 @@ export function createServices(deps: ServiceDeps): Services {
         throw new Error('layer-ready art no longer matches the preparation document')
       }
       const { asset, bytes } = assets.openContent(input.layerReadyArtAssetId)
-      const provider = await seeThroughProviderFactory(input.providerMode)
+      const resolvedConfig =
+        input.providerConfig === undefined
+          ? undefined
+          : resolveSeeThroughProviderConfig(
+              seeThroughConfig,
+              input.providerMode,
+              input.providerConfig,
+              await resolveSeeThroughToken(deps.secrets, input.providerMode, input.providerConfig.tokenRef)
+            )
+      const provider =
+        resolvedConfig === undefined
+          ? await seeThroughProviderFactory(input.providerMode)
+          : await seeThroughProviderFactory(input.providerMode, resolvedConfig)
+      const parameters = resolveSeeThroughParameters(input.parameters)
       const result = await provider.run(
         {
           imageBytes: bytes,
           contentType: asset.mediaType,
           originalName: 'layer-ready-art',
+          parameters,
           consentHash: input.consentHash ?? null
         },
         context.signal
@@ -424,6 +473,16 @@ export function createServices(deps: ServiceDeps): Services {
         layerReadyArtAssetId: input.layerReadyArtAssetId,
         providerMode: input.providerMode,
         providerVersion: result.providerVersion,
+        ...(resolvedConfig === undefined
+          ? {}
+          : {
+              providerEndpoint:
+                (resolvedConfig.worker?.baseUrl ?? resolvedConfig.hf?.spaceUrl ?? null)?.replace(
+                  /\/+$/,
+                  ''
+                ) ?? null
+            }),
+        parameters,
         consentHash: input.consentHash ?? null
       })
       return live2dLayerDecompositionSchema.parse({
@@ -665,18 +724,12 @@ export function createServices(deps: ServiceDeps): Services {
   void live2dRigAgent.reconcile().catch((error: unknown) => {
     console.error('live2d rig agent reconcile failed', error)
   })
-  // PSD 导入运行同样经共享 Harness 执行；候选收尾与崩溃对账在宿主侧完成。
+  // PSD 导入运行同样经共享 Harness 执行，图层文档在导入工具内直接写入。
   const live2dLayerImports = new Live2DLayerImportService({
-    db,
-    clock,
     documents: live2dDocuments,
     projects: live2dProjects,
-    editRuns: live2dEditRuns,
     psdAssets: live2dPsdAssets,
     agent: agent.harness
-  })
-  void live2dLayerImports.reconcile().catch((error: unknown) => {
-    console.error('live2d layer import reconcile failed', error)
   })
   // See-through 也只经共享 Harness 创建运行；远程调用发生在审批之后的工具执行里。
   const live2dSeeThrough = new SeeThroughService({

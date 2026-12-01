@@ -20,13 +20,7 @@ import {
   type Live2DLayerDocumentItem,
   type Live2DLayerRole
 } from '@agent2live/contracts'
-import {
-  listArtVersions,
-  listProviders,
-  queryKeys,
-  type ArtVersionDto,
-  type ProviderConnectionDto
-} from '@studio/api'
+import { listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
 import { live2dKeys } from '../../api/keys'
@@ -39,23 +33,24 @@ import {
   startSeeThroughRun
 } from '../../api/mutations'
 import {
+  getAgentRun,
   getLive2DDocument,
   getLive2DProject,
   getLive2DVersion,
-  getSeeThroughModes,
   listLayerCandidates,
   listLayerRuns,
   listLive2DDocuments
 } from '../../api/queries'
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../../api/types'
+import { agentRunRefetchInterval } from '../../agents/useAgentRun'
 import {
   AgentRunPanel,
+  LayerMethodDialog,
   LayerReviewCanvas,
   LayerThumbnailStrip,
   PsdImportControl,
-  SeeThroughConsentDialog,
-  type LayerPreviewMode,
-  type SeeThroughConsentInput
+  type LayerMethodInput,
+  type LayerPreviewMode
 } from '../../components'
 import { live2dHref } from '../../view-state'
 import {
@@ -65,6 +60,8 @@ import {
   candidateSourceLabel,
   layerAcceptHref,
   layerCandidatePreviews,
+  layerDocumentState,
+  layerDocumentView,
   layerPageState,
   layerRoleLabel,
   layerStageFacts,
@@ -141,6 +138,9 @@ interface LayerCandidateBarProps {
   onSelect(runId: string): void
   onReject(runId: string): void
 }
+
+/** 服务端收尾在一百毫秒级轮询内写入候选；给收尾留出时间再判定“完成但没有候选”。 */
+const CANDIDATE_SETTLE_DELAY_MS = 1_500
 
 const PHASE_TONES: Record<LayerPagePhase, StatusTone> = {
   empty: 'neutral',
@@ -534,10 +534,9 @@ export const LayerView: React.FC<LayerViewProps> = ({
   const [onlyVisibleLayers, setOnlyVisibleLayers] = React.useState(false)
   const [psdDialogOpen, setPsdDialogOpen] = React.useState(false)
   const [clock, setClock] = React.useState<number>(() => Date.now())
-  const [seeThroughOpen, setSeeThroughOpen] = React.useState(false)
-  const [seeThroughBusy, setSeeThroughBusy] = React.useState(false)
-  const [seeThroughError, setSeeThroughError] = React.useState<string | null>(null)
-  const psdImportRef = React.useRef<HTMLDivElement>(null)
+  const [methodOpen, setMethodOpen] = React.useState(false)
+  const [methodBusy, setMethodBusy] = React.useState(false)
+  const [methodError, setMethodError] = React.useState<string | null>(null)
 
   const documentsQuery = useQuery({
     queryKey: live2dKeys.documents(versionId),
@@ -564,10 +563,6 @@ export const LayerView: React.FC<LayerViewProps> = ({
     queryKey: live2dKeys.layerRuns(versionId),
     queryFn: ({ signal }) => listLayerRuns(versionId, signal)
   })
-  const seeThroughModesQuery = useQuery({
-    queryKey: live2dKeys.seeThroughModes(versionId),
-    queryFn: ({ signal }) => getSeeThroughModes(versionId, signal)
-  })
   const versionQuery = useQuery({
     queryKey: live2dKeys.version(versionId),
     queryFn: ({ signal }) => getLive2DVersion(versionId, signal)
@@ -582,16 +577,20 @@ export const LayerView: React.FC<LayerViewProps> = ({
     queryFn: ({ signal }) => listArtVersions(artProjectId, signal),
     enabled: artProjectId.length > 0
   })
-  const providersQuery = useQuery({
-    queryKey: queryKeys.providers,
-    queryFn: ({ signal }) => listProviders(signal)
-  })
 
   const preparationDoc: Live2DDocumentDto | null = preparationQuery.data ?? null
   const layersDocument: Live2DDocumentDto | null = layersQuery.data ?? null
   const candidates = candidatesQuery.data ?? []
   const restoredRun = React.useMemo(() => restoredLayerRun(layerRunsQuery.data ?? []), [layerRunsQuery.data])
   const currentRun: ActiveLayerRun | null = activeRun ?? restoredRun
+  // 上传后本地状态只有 queued；运行面板只在等待态挂载，页面必须自己按运行 id 对账终态。
+  const observedRunId = activeRun?.id ?? restoredRun?.id ?? null
+  const observedRunQuery = useQuery({
+    queryKey: live2dKeys.agentRun(observedRunId ?? ''),
+    queryFn: ({ signal }) => getAgentRun(observedRunId ?? '', signal),
+    enabled: observedRunId !== null,
+    refetchInterval: (query) => agentRunRefetchInterval(query.state.data?.status)
+  })
   const sourceArt: ArtVersionDto | null =
     artVersionsQuery.data?.find((candidate) => candidate.id === versionQuery.data?.sourceArtVersionId) ?? null
   const layerReadyAssetId =
@@ -602,10 +601,12 @@ export const LayerView: React.FC<LayerViewProps> = ({
     : currentRun === null
       ? null
       : { kind: currentRun.kind, status: currentRun.status }
+  const documentLayerState = React.useMemo(() => layerDocumentState(layersDocument), [layersDocument])
   const phase = layerPageState({
     preparationDoc,
     candidates,
-    activeRun: effectiveActiveRun
+    activeRun: effectiveActiveRun,
+    layersDocument
   })
   const topbarStatus = uploading
     ? '导入中'
@@ -626,10 +627,19 @@ export const LayerView: React.FC<LayerViewProps> = ({
     const explicit = candidates.find((candidate) => candidate.id === selectedRunId)
     return explicit ?? candidates[0] ?? null
   }, [candidates, selectedRunId])
+  // 直接写入的文档没有候选行；画布直接投影当前文档内容，页面不再依赖候选来表达“已有图层”。
+  const documentView = React.useMemo(
+    () =>
+      layersDocument === null || documentLayerState === null
+        ? null
+        : layerDocumentView(layersDocument, documentLayerState),
+    [documentLayerState, layersDocument]
+  )
   const selectedViewCandidate = React.useMemo(() => {
-    if (selectedCandidate?.status !== 'accepted' || layersDocument === null) return selectedCandidate
+    if (selectedCandidate === null) return documentView
+    if (selectedCandidate.status !== 'accepted' || layersDocument === null) return selectedCandidate
     return { ...selectedCandidate, candidateState: layersDocument.state, afterAssetIds: [] }
-  }, [layersDocument, selectedCandidate])
+  }, [documentView, layersDocument, selectedCandidate])
   const selectedSummary =
     selectedViewCandidate === null ? null : layerSummary(selectedViewCandidate.candidateState)
   const selectedPreviews =
@@ -647,10 +657,9 @@ export const LayerView: React.FC<LayerViewProps> = ({
   const activeRunRunning = currentRun !== null && !isTerminalRunStatus(currentRun.status)
   const stageFacts = layerStageFacts(layersDocument, selectedViewCandidate)
   const exceeded = compositionExceeded(stageFacts)
+  // 采用只针对候选；直接写入的文档已经生效，没有需要审查的候选。
   const acceptBlockReason =
-    selectedViewCandidate === null
-      ? '还没有可采用的候选。'
-      : candidateAcceptBlockReason(selectedViewCandidate, layersDocument)
+    selectedCandidate === null ? null : candidateAcceptBlockReason(selectedCandidate, layersDocument)
   const candidateReady =
     selectedCandidate !== null &&
     (selectedCandidate.status === 'accepted' ||
@@ -675,6 +684,15 @@ export const LayerView: React.FC<LayerViewProps> = ({
     }
     await Promise.all(tasks)
   }, [layersDocumentId, queryClient, versionId])
+
+  /** 图层写入后的共同落点：推进版本阶段并打开 PSD 修层页；直接导入与采用候选共用。 */
+  const openPsdStage = React.useCallback(async (): Promise<void> => {
+    await queryClient.invalidateQueries({ queryKey: live2dKeys.documents(versionId) })
+    await queryClient.invalidateQueries({ queryKey: live2dKeys.version(versionId) })
+    const version = await getLive2DVersion(versionId)
+    await setLive2DStage(versionId, 'psd', version.rowVersion)
+    navigate(layerAcceptHref({ characterId, projectId, versionId }))
+  }, [characterId, navigate, projectId, queryClient, versionId])
 
   const runAction = async (action: string, operation: () => Promise<void>): Promise<boolean> => {
     setBusy(action)
@@ -707,6 +725,60 @@ export const LayerView: React.FC<LayerViewProps> = ({
     [layerRunsQuery.data]
   )
 
+  const observedRunStatus = observedRunQuery.data?.status
+  const observedRunKind = currentRun?.kind ?? null
+  const reportedRunRef = React.useRef<string | null>(null)
+
+  React.useEffect(() => {
+    if (observedRunId === null || observedRunStatus === undefined) return
+    handleRunStatusChange(observedRunId, observedRunStatus)
+  }, [observedRunId, observedRunStatus, handleRunStatusChange])
+
+  const continueToPsd = (): void => {
+    void runAction('open-psd', openPsdStage)
+  }
+
+  // 导入直接写文档，运行完成即进入修层页；分解候选由服务端收尾写入，留出收尾时间再判定是否真的没有候选。
+  React.useEffect(() => {
+    if (observedRunId === null || observedRunStatus === undefined || observedRunKind === null) return
+    if (!isTerminalRunStatus(observedRunStatus)) return
+    const reportKey = `${observedRunId}:${observedRunStatus}`
+    if (reportedRunRef.current === reportKey) return
+    reportedRunRef.current = reportKey
+    void queryClient.invalidateQueries({ queryKey: live2dKeys.layerCandidates(versionId) })
+    void queryClient.invalidateQueries({ queryKey: live2dKeys.layerRuns(versionId) })
+    if (observedRunStatus !== 'completed') return
+    if (observedRunKind === 'psd_import') {
+      void openPsdStage().catch((error: unknown) => {
+        notify({
+          tone: 'danger',
+          title: 'PSD 已导入，但进入修层页失败',
+          message: failureText(error)
+        })
+      })
+      return
+    }
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const items = await queryClient.fetchQuery({
+            queryKey: live2dKeys.layerCandidates(versionId),
+            queryFn: ({ signal }) => listLayerCandidates(versionId, signal)
+          })
+          if (items.some((item) => item.agentRunId === observedRunId)) return
+          notify({
+            tone: 'warning',
+            title: '自动分解完成但没有生成候选',
+            message: '运行结果没有写进候选列表；请重试或查看运行记录。'
+          })
+        } catch {
+          // 候选刷新失败由查询自身的重试与错误提示承担，这里不叠加第二条提示。
+        }
+      })()
+    }, CANDIDATE_SETTLE_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [observedRunId, observedRunStatus, observedRunKind, queryClient, versionId, notify, openPsdStage])
+
   const uploadPsd = async (file: File, signal: AbortSignal): Promise<void> => {
     setUploading(true)
     try {
@@ -725,9 +797,9 @@ export const LayerView: React.FC<LayerViewProps> = ({
     }
   }
 
-  const startSeeThrough = (input: SeeThroughConsentInput): void => {
-    setSeeThroughBusy(true)
-    setSeeThroughError(null)
+  const startSeeThrough = (input: LayerMethodInput): void => {
+    setMethodBusy(true)
+    setMethodError(null)
     void startSeeThroughRun(versionId, input)
       .then(async (started) => {
         setActiveRun({
@@ -738,14 +810,16 @@ export const LayerView: React.FC<LayerViewProps> = ({
           createdAt: new Date().toISOString(),
           errorCode: null
         })
-        setSeeThroughOpen(false)
+        setMethodOpen(false)
         await queryClient.invalidateQueries({ queryKey: live2dKeys.layerCandidates(versionId) })
       })
       .catch((error: unknown) => {
-        setSeeThroughError(failureText(error))
+        const message = failureText(error)
+        setMethodError(message)
+        if (!methodOpen) notify({ tone: 'danger', title: '自动分解启动失败', message })
       })
       .finally(() => {
-        setSeeThroughBusy(false)
+        setMethodBusy(false)
       })
   }
 
@@ -761,9 +835,7 @@ export const LayerView: React.FC<LayerViewProps> = ({
     void runAction('accept', async () => {
       await acceptEditRun(layersDocument.id, runId, layersDocument.rowVersion)
       await refreshLayerData()
-      const version = versionQuery.data ?? (await getLive2DVersion(versionId))
-      await setLive2DStage(versionId, 'psd', version.rowVersion)
-      navigate(layerAcceptHref({ characterId, projectId, versionId }))
+      await openPsdStage()
     })
   }
 
@@ -788,19 +860,14 @@ export const LayerView: React.FC<LayerViewProps> = ({
     })
   }
 
-  const openSeeThrough = (): void => {
-    setSeeThroughError(null)
-    setSeeThroughOpen(true)
+  const openMethodDialog = (): void => {
+    setMethodError(null)
+    setMethodOpen(true)
   }
 
-  const focusPsdImport = React.useCallback((): void => {
-    const container = psdImportRef.current
-    if (container === null) {
-      setPsdDialogOpen(true)
-      return
-    }
-    container.querySelector<HTMLInputElement>('input[type="file"]')?.focus()
-  }, [])
+  const focusPsdImport = (): void => {
+    setPsdDialogOpen(true)
+  }
 
   if (documentsQuery.isPending || candidatesQuery.isPending) {
     return <StudioLoading label="正在加载图层工作台…" />
@@ -853,7 +920,6 @@ export const LayerView: React.FC<LayerViewProps> = ({
   }
 
   const preparationHref = live2dHref({ characterId, projectId, versionId, stage: 'prepare' })
-  const providers: ProviderConnectionDto[] = providersQuery.data ?? []
   const runStartedAt = currentRun === null ? Number.NaN : Date.parse(currentRun.createdAt)
   const runElapsedMs = Number.isFinite(runStartedAt) ? Math.max(0, clock - runStartedAt) : null
   const runElapsedLabel = runElapsedMs === null ? null : formatDuration(runElapsedMs)
@@ -864,8 +930,10 @@ export const LayerView: React.FC<LayerViewProps> = ({
       : '—'
   const inventoryLoading = activeRunRunning && selectedItems.length === 0
   const inventoryFailed = phase === 'failed'
-  const inlinePsdImport =
-    selectedCandidate === null && (phase === 'empty' || phase === 'blocked' || phase === 'uploading')
+  // 中间卡片同一时刻只呈现一个状态：分解方式入口，或候选/进度画布。
+  const showMethodEntry =
+    documentView === null && selectedCandidate === null && (phase === 'empty' || phase === 'blocked')
+  const documentOnly = selectedCandidate === null && documentView !== null
   const showRunPanel =
     currentRun !== null && (currentRun.status === 'waiting_approval' || currentRun.status === 'waiting_user')
   const failureSummary =
@@ -873,7 +941,7 @@ export const LayerView: React.FC<LayerViewProps> = ({
   const baseSummary: string[] = []
   if (selectedSummary !== null) baseSummary.push(`${String(selectedSummary.layerCount)} 层`)
   else if (selectedCandidate !== null) baseSummary.push('候选内容无法读取')
-  else baseSummary.push('还没有候选')
+  else baseSummary.push('还没有图层文档')
   if (exceeded && stageFacts.compositeErrorPercent !== null) {
     baseSummary.push(`合成误差 ${percentLabel(stageFacts.compositeErrorPercent)}`)
     baseSummary.push('采用后仍需在图层工作台修层')
@@ -937,7 +1005,7 @@ export const LayerView: React.FC<LayerViewProps> = ({
                 <Button
                   variant="secondary"
                   disabled={layerReadyAssetId === null || controlsDisabled}
-                  onClick={openSeeThrough}
+                  onClick={openMethodDialog}
                 >
                   重新分层
                 </Button>
@@ -945,12 +1013,24 @@ export const LayerView: React.FC<LayerViewProps> = ({
                   导入自己的 PSD
                 </Button>
               </>
+            ) : documentOnly ? (
+              <>
+                <Button asChild variant="quiet">
+                  <Link to={preparationHref}>返回立绘准备</Link>
+                </Button>
+                <Button variant="secondary" disabled={controlsDisabled} onClick={focusPsdImport}>
+                  导入自己的 PSD
+                </Button>
+                <Button variant="primary" disabled={controlsDisabled} onClick={continueToPsd}>
+                  进入图层修层
+                </Button>
+              </>
             ) : exceeded ? (
               <>
                 <Button
                   variant="secondary"
                   disabled={layerReadyAssetId === null || controlsDisabled}
-                  onClick={openSeeThrough}
+                  onClick={openMethodDialog}
                 >
                   重新分层
                 </Button>
@@ -984,12 +1064,6 @@ export const LayerView: React.FC<LayerViewProps> = ({
       >
         <div className={styles.page} data-testid="layer-page" data-state={phase}>
           <div className={styles.factsRow} data-testid="layer-facts-row">
-            <span className={styles.fact} data-testid="layer-fact-source">
-              <span className={styles.factLabel}>来源立绘</span>{' '}
-              <span className={styles.factValue}>
-                {sourceArtVersion === null ? '—' : `第 ${String(sourceArtVersion)} 版`}
-              </span>
-            </span>
             <span className={`${styles.fact} ${styles.factTag}`} data-testid="layer-fact-size">
               {canvasSize}
             </span>
@@ -1012,7 +1086,7 @@ export const LayerView: React.FC<LayerViewProps> = ({
                 size="sm"
                 variant="secondary"
                 disabled={layerReadyAssetId === null || controlsDisabled}
-                onClick={openSeeThrough}
+                onClick={openMethodDialog}
               >
                 重新分层
               </Button>
@@ -1030,33 +1104,47 @@ export const LayerView: React.FC<LayerViewProps> = ({
             />
           ) : null}
 
-          <section className={styles.centerCard} aria-label="分层结果">
-            <LayerReviewCanvas
-              candidate={selectedViewCandidate}
-              running={activeRunRunning}
-              phase={phase}
-              mode={previewMode}
-              sourceAssetId={layerReadyAssetId}
-              failureCode={currentRun?.errorCode ?? null}
-              onModeChange={setPreviewMode}
-              onOpenPreparation={() => navigate(preparationHref)}
-              onImportPsd={focusPsdImport}
-            />
-
-            {activeRunRunning || phase === 'failed' || selectedItems.length > 0 ? (
-              <LayerThumbnailStrip
-                items={displayItems}
-                loading={inventoryLoading}
-                failed={inventoryFailed}
-                flaggedRoles={stageFacts.issueLayerRoles}
-              />
-            ) : null}
-
-            {inlinePsdImport ? (
-              <div className={styles.centerImport} ref={psdImportRef}>
-                <PsdImportControl disabled={controlsDisabled} error={null} onUpload={uploadPsd} />
+          <section className={styles.centerCard} aria-label="图层工作区">
+            {showMethodEntry ? (
+              <div className={styles.centerImport}>
+                {phase === 'empty' ? (
+                  <div className={styles.emptyPreparation}>
+                    <InlineNotice tone="info">还没有分层用立绘。</InlineNotice>
+                    <Button size="sm" onClick={() => navigate(preparationHref)}>
+                      去完成立绘准备
+                    </Button>
+                  </div>
+                ) : null}
+                <section className={styles.pathBlock} aria-label="生成图层文档">
+                  <h2 className={styles.pathTitle}>生成图层文档</h2>
+                  <Button size="sm" variant="primary" disabled={controlsDisabled} onClick={openMethodDialog}>
+                    选择分解方式
+                  </Button>
+                </section>
               </div>
-            ) : null}
+            ) : (
+              <>
+                <LayerReviewCanvas
+                  candidate={selectedViewCandidate}
+                  running={activeRunRunning}
+                  phase={phase}
+                  mode={previewMode}
+                  sourceAssetId={layerReadyAssetId}
+                  failureCode={currentRun?.errorCode ?? null}
+                  onModeChange={setPreviewMode}
+                  onOpenPreparation={() => navigate(preparationHref)}
+                  onImportPsd={focusPsdImport}
+                />
+                {activeRunRunning || phase === 'failed' || selectedItems.length > 0 ? (
+                  <LayerThumbnailStrip
+                    items={displayItems}
+                    loading={inventoryLoading}
+                    failed={inventoryFailed}
+                    flaggedRoles={stageFacts.issueLayerRoles}
+                  />
+                ) : null}
+              </>
+            )}
           </section>
 
           {showRunPanel && currentRun !== null ? (
@@ -1076,9 +1164,11 @@ export const LayerView: React.FC<LayerViewProps> = ({
         open={psdDialogOpen}
         onOpenChange={setPsdDialogOpen}
         title="导入自己的 PSD"
-        description="PSD 在本机 worker 中解析；导入只会生成候选，不会直接改写图层文档。"
+        description="导入会直接写入图层文档，可撤销。"
       >
         <PsdImportControl
+          variant="plain"
+          showHeading={false}
           disabled={controlsDisabled}
           error={null}
           onUpload={async (file, signal) => {
@@ -1088,14 +1178,16 @@ export const LayerView: React.FC<LayerViewProps> = ({
         />
       </Dialog>
 
-      <SeeThroughConsentDialog
-        open={seeThroughOpen}
-        providers={providers}
-        availableModes={seeThroughModesQuery.data?.modes ?? null}
-        busy={seeThroughBusy}
-        error={seeThroughError}
-        onCancel={() => setSeeThroughOpen(false)}
-        onConfirm={startSeeThrough}
+      <LayerMethodDialog
+        open={methodOpen}
+        busy={methodBusy}
+        error={methodError}
+        onCancel={() => setMethodOpen(false)}
+        onImportPsd={() => {
+          setMethodOpen(false)
+          setPsdDialogOpen(true)
+        }}
+        onStart={startSeeThrough}
       />
     </>
   )

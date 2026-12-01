@@ -1,6 +1,8 @@
 import {
   LIVE2D_DECOMPOSE_PROVIDER_MODES,
   LIVE2D_DECOMPOSE_RUN_PROVIDER_MODES,
+  type Live2DDecomposeProviderConfig,
+  type Live2DDecomposeParameters,
   type Live2DDecomposeProviderMode,
   type Live2DDecomposeRunProviderMode
 } from '@agent2live/contracts'
@@ -22,11 +24,37 @@ export interface SeeThroughTiming {
   sleep(ms: number, signal: AbortSignal): Promise<void>
 }
 
-/** 分解输入只携带当前接受的分层用立绘字节与上传授权；资产与版本由宿主解析。 */
+/** 远程分解的完整参数；运行上下文里的可选字段在进入提供方前补成确定值。 */
+export interface SeeThroughRunParameters {
+  resolution: number
+  seed: number
+  split: boolean
+}
+
+export const DEFAULT_SEE_THROUGH_PARAMETERS: SeeThroughRunParameters = {
+  resolution: 1280,
+  seed: 0,
+  split: false
+}
+
+/** 缺省参数沿用适配器一直以来的行为；只有显式传入的字段才覆盖缺省值。 */
+export function resolveSeeThroughParameters(
+  parameters: Live2DDecomposeParameters | null | undefined
+): SeeThroughRunParameters {
+  return {
+    resolution: parameters?.resolution ?? DEFAULT_SEE_THROUGH_PARAMETERS.resolution,
+    seed: parameters?.seed ?? DEFAULT_SEE_THROUGH_PARAMETERS.seed,
+    split: parameters?.split ?? DEFAULT_SEE_THROUGH_PARAMETERS.split
+  }
+}
+
+/** 分解输入只携带当前接受的分层用立绘字节、运行参数与上传授权；资产与版本由宿主解析。 */
 export interface SeeThroughProviderInput {
   imageBytes: Buffer
   contentType: 'image/png' | 'image/jpeg' | 'image/webp'
   originalName: string
+  /** 运行路径传入冻结后的确定值；直接调用适配器时按缺省参数补齐。 */
+  parameters?: Live2DDecomposeParameters
   consentHash: string | null
 }
 
@@ -50,7 +78,8 @@ export interface SeeThroughProviderConfig {
 }
 
 export type SeeThroughProviderFactory = (
-  mode: SeeThroughRemoteProviderMode
+  mode: SeeThroughRemoteProviderMode,
+  config?: SeeThroughProviderConfig
 ) => SeeThroughProvider | Promise<SeeThroughProvider>
 
 export const SEE_THROUGH_TIMEOUT_MS = 600_000
@@ -60,7 +89,7 @@ export const DEFAULT_HF_SPACE_ID = '24yearsold/see-through-demo'
 
 export const DEFAULT_HF_SPACE_URL = 'https://24yearsold-see-through-demo.hf.space'
 
-const DEFAULT_HF_REVISION = 'main'
+export const DEFAULT_HF_REVISION = 'main'
 
 export interface HfSpaceTarget {
   spaceUrl: string
@@ -94,6 +123,56 @@ export function seeThroughConfiguredModes(config: SeeThroughProviderConfig): See
   if (config.worker !== undefined) modes.push('private_worker')
   if (config.hf !== undefined) modes.push('hf_space')
   return modes
+}
+
+/** 单次运行覆盖只替换地址与 Token，保留原配置中的超时、revision 和证据字段。 */
+export function resolveSeeThroughProviderConfig(
+  base: SeeThroughProviderConfig,
+  mode: SeeThroughRemoteProviderMode,
+  override: Live2DDecomposeProviderConfig | undefined,
+  token: string | undefined
+): SeeThroughProviderConfig {
+  if (override === undefined) return base
+  if (mode === 'private_worker') {
+    const baseUrl = override.baseUrl ?? base.worker?.baseUrl
+    if (baseUrl === undefined) return base
+    const sameAddress = base.worker?.baseUrl?.replace(/\/+$/, '') === baseUrl.replace(/\/+$/, '')
+    const resolvedToken = token ?? (sameAddress ? base.worker?.token : undefined)
+    const worker = { ...base.worker, baseUrl }
+    if (resolvedToken === undefined) {
+      delete worker.token
+    } else {
+      worker.token = resolvedToken
+    }
+    return {
+      ...base,
+      worker
+    }
+  }
+  const target =
+    override.baseUrl === undefined
+      ? {
+          spaceUrl: base.hf?.spaceUrl ?? DEFAULT_HF_SPACE_URL,
+          spaceId: base.hf?.spaceId ?? DEFAULT_HF_SPACE_ID
+        }
+      : normalizeHfSpaceUrl(override.baseUrl)
+  const baseTarget = base.hf === undefined ? null : normalizeHfSpaceUrl(base.hf.spaceUrl)
+  const sameAddress = baseTarget?.spaceUrl === target.spaceUrl
+  const resolvedToken = token ?? (sameAddress ? base.hf?.token : undefined)
+  const hf = {
+    ...base.hf,
+    spaceUrl: target.spaceUrl,
+    revision: base.hf?.revision ?? DEFAULT_HF_REVISION
+  }
+  delete hf.token
+  delete hf.spaceId
+  const spaceId = target.spaceId ?? (sameAddress ? base.hf?.spaceId : undefined)
+  if (spaceId !== undefined) hf.spaceId = spaceId
+  if (resolvedToken !== undefined) hf.token = resolvedToken
+  return {
+    ...base,
+    hf
+  }
 }
 
 function unavailable(mode: SeeThroughRemoteProviderMode, reason: string): AppError {

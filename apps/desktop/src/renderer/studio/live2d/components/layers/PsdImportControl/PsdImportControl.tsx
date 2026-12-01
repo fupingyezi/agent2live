@@ -6,6 +6,10 @@ import styles from '../layer-components.module.scss'
 export interface PsdImportControlProps {
   disabled?: boolean
   error?: string | null
+  /** 嵌入已有卡片或弹窗表面时用 plain 关闭自身卡片外观，避免卡片套卡片。 */
+  variant?: 'card' | 'plain'
+  /** 外层已经提供标题与说明时关闭组件自带头部，避免重复文案。 */
+  showHeading?: boolean
   onUpload: (file: File, signal: AbortSignal) => Promise<void>
 }
 
@@ -29,6 +33,8 @@ function failureText(error: unknown): string {
 export const PsdImportControl: React.FC<PsdImportControlProps> = ({
   disabled = false,
   error = null,
+  variant = 'card',
+  showHeading = true,
   onUpload
 }) => {
   const [file, setFile] = React.useState<File | null>(null)
@@ -93,16 +99,20 @@ export const PsdImportControl: React.FC<PsdImportControlProps> = ({
 
   return (
     <section
-      className={`${styles.card} ${styles.importCard}`}
+      className={variant === 'plain' ? styles.plain : `${styles.card} ${styles.importCard}`}
       aria-label="导入 PSD"
       data-testid="psd-import-control"
     >
-      <header className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>导入自己的 PSD</h2>
-      </header>
-      <p className={styles.muted}>PSD 在本机 worker 中解析；导入只会生成候选，不会直接改写图层文档。</p>
+      {showHeading ? (
+        <>
+          <header className={styles.cardHeader}>
+            <h2 className={styles.cardTitle}>导入自己的 PSD</h2>
+          </header>
+        </>
+      ) : null}
 
       <FileDropZone
+        className={styles.importDropZone}
         label="选择 PSD 文件"
         accept=".psd"
         disabled={disabled || uploading}
@@ -140,7 +150,7 @@ export const PsdImportControl: React.FC<PsdImportControlProps> = ({
 
       {canceled ? <InlineNotice tone="info">上传已取消，文档未发生变化。</InlineNotice> : null}
       {started ? (
-        <InlineNotice tone="info">PSD 已上传，解析运行已开始；候选完成后在这里审查。</InlineNotice>
+        <InlineNotice tone="info">PSD 已上传，解析完成后会直接写入图层文档并进入修层页。</InlineNotice>
       ) : null}
 
       <div className={styles.editorActions}>

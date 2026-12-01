@@ -273,12 +273,12 @@ See-through 只读取 `Live2DPreparationDocument` 当前接受的分层用立绘
 
 ## 5. Live2D 分层
 
-| 项目     | 定义                                                          |
-| -------- | ------------------------------------------------------------- |
-| 输入     | Live2DPreparationDocument 当前立绘，或用户直接提供 PSD        |
-| 持久输出 | Live2DEditRun 候选；接受后写入 `Live2DLayerDocument`          |
-| 默认实现 | See-through 私有 worker；可选 HF Space；manual PSD 导入       |
-| 本页验收 | 单主体、必需语义、坐标、alpha、合成误差和 provider 结果一致性 |
+| 项目     | 定义                                                                                                                       |
+| -------- | -------------------------------------------------------------------------------------------------------------------------- |
+| 输入     | Live2DPreparationDocument 当前立绘，或用户直接提供 PSD                                                                     |
+| 持久输出 | See-through 产出 Live2DEditRun 候选，接受后写入 `Live2DLayerDocument`；PSD 导入直接写入 `Live2DLayerDocument` 并记手工编辑 |
+| 默认实现 | See-through 私有 worker；可选 HF Space；manual PSD 导入                                                                    |
+| 本页验收 | 单主体、必需语义、坐标、alpha、合成误差和 provider 结果一致性                                                              |
 
 ```mermaid
 flowchart TD
@@ -291,8 +291,8 @@ flowchart TD
   E --> G["PSD + manifest 规范化"]
   F --> G
   F -->|quota / schema / timeout| H["保留当前版本<br/>提供 worker / PSD 回退"]
-  C --> I["图层树与合成预检"]
-  G --> I
+  C -->|"确定性本地转换"| N
+  G --> I["图层树与合成预检"]
   I --> J{"本页验收"}
   J -->|不通过| K["留在 Live2D 分层<br/>重分层或返回立绘准备"]
   J -->|通过| L["用户接受 Live2DEditRun 候选"]

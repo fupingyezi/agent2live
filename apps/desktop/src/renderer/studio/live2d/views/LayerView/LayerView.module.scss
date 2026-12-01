@@ -130,8 +130,34 @@
 }
 
 .centerImport {
-  flex: 0 0 auto;
-  padding: 0 var(--a2l-space-4) var(--a2l-space-4);
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--a2l-space-3);
+  min-height: 0;
+  padding: var(--a2l-space-4);
+}
+
+.emptyPreparation {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--a2l-space-2);
+}
+
+.pathBlock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--a2l-space-3);
+}
+
+.pathTitle {
+  margin: 0;
+  font-size: var(--a2l-text-title-sm-size);
+  font-weight: var(--a2l-text-title-sm-weight);
+  line-height: var(--a2l-text-title-sm-line);
 }
 
 .inspector {

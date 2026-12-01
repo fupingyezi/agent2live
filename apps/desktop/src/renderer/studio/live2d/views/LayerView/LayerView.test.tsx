@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { NotificationProvider } from '@agent2live/design-system'
 import type {
+  AgentRunDto,
   Live2DDocumentDto,
   Live2DEditRunDto,
   Live2DLayerRunDto,
@@ -21,7 +22,8 @@ const queryApi = vi.hoisted(() => ({
   listLayerRuns: vi.fn(),
   getSeeThroughModes: vi.fn(),
   getLive2DVersion: vi.fn(),
-  getLive2DProject: vi.fn()
+  getLive2DProject: vi.fn(),
+  getAgentRun: vi.fn()
 }))
 
 vi.mock('../../api/queries', () => queryApi)
@@ -36,6 +38,8 @@ const mutationApi = vi.hoisted(() => ({
 }))
 
 vi.mock('../../api/mutations', () => mutationApi)
+
+const secretStore = vi.hoisted(() => vi.fn())
 
 const studioApi = vi.hoisted(() => ({
   listProviders: vi.fn(),
@@ -68,6 +72,7 @@ import { LayerView } from './LayerView'
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
 })
 
 interface LayerItemInput {
@@ -220,6 +225,21 @@ function layerRun(overrides: Partial<Live2DLayerRunDto> = {}): Live2DLayerRunDto
   }
 }
 
+function agentRunDtoOf(run: Live2DLayerRunDto): AgentRunDto {
+  return {
+    id: run.id,
+    definitionId: run.definitionId,
+    definitionVersion: '1.0.0',
+    scope: { kind: 'live2dDocument', id: 'doc_layers' },
+    status: run.status,
+    inputHash: 'b'.repeat(64),
+    output: null,
+    errorCode: run.errorCode,
+    createdAt: run.createdAt,
+    finishedAt: run.finishedAt
+  }
+}
+
 function preparationDocument(): Live2DDocumentDto {
   return documentOf('doc_prep', 'preparation', preparationState, 'hash_prep', 2)
 }
@@ -238,6 +258,13 @@ function resetFixtures(): void {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
+  vi.stubGlobal('agent2live', {
+    secrets: {
+      store: secretStore
+    }
+  })
+  secretStore.mockReset().mockResolvedValue({ secretRef: `sec_${'0'.repeat(26)}` })
   resetFixtures()
   queryApi.listLive2DDocuments
     .mockReset()
@@ -249,6 +276,11 @@ beforeEach(() => {
     )
   queryApi.listLayerCandidates.mockReset().mockImplementation(async () => candidates)
   queryApi.listLayerRuns.mockReset().mockImplementation(async () => layerRuns)
+  queryApi.getAgentRun.mockReset().mockImplementation(async (runId: string) => {
+    const run = layerRuns.find((item) => item.id === runId)
+    if (run === undefined) throw new Error(`unexpected agent run ${runId}`)
+    return agentRunDtoOf(run)
+  })
   queryApi.getSeeThroughModes.mockReset().mockImplementation(async () => ({ modes: availableModes }))
   queryApi.getLive2DVersion.mockReset().mockImplementation(async () => versionOf())
   queryApi.getLive2DProject.mockReset().mockResolvedValue({
@@ -312,6 +344,14 @@ async function waitForLayerPage(): Promise<void> {
   await screen.findByTestId('layer-page')
 }
 
+/** 没有图层文档时，PSD 上传入口在“选择分解方式”对话框里。 */
+async function openPsdImportDialog(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(screen.getByRole('button', { name: '选择分解方式' }))
+  const methodDialog = await screen.findByRole('dialog')
+  await user.click(within(methodDialog).getByRole('button', { name: '选择 PSD 文件' }))
+  await screen.findByTestId('psd-import-control')
+}
+
 describe('LayerView', () => {
   it('shows the accepted layer document instead of its older candidate snapshot', async () => {
     candidates = [
@@ -348,17 +388,18 @@ describe('LayerView', () => {
   it('shows the empty state with preparation and PSD import actions when layer-ready art is missing', async () => {
     const user = userEvent.setup()
     preparationState = {}
+    layersState = {}
     renderPage()
     await waitForLayerPage()
 
-    expect(screen.getByText('还没有分层用立绘')).toBeInTheDocument()
+    expect(screen.getByText(/还没有分层用立绘/)).toBeInTheDocument()
     expect(screen.getByTestId('layer-page')).toHaveAttribute('data-state', 'empty')
     const actions = screen.getByTestId('workbench-actions')
     expect(within(actions).getByRole('link', { name: '返回立绘准备' })).toHaveAttribute(
       'href',
       '/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=prepare'
     )
-    expect(screen.getByLabelText('选择 PSD 文件')).toBeEnabled()
+    expect(screen.getByRole('button', { name: '选择分解方式' })).toBeInTheDocument()
     expect(screen.getByTestId('layer-facts-row')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '去完成立绘准备' }))
@@ -369,7 +410,7 @@ describe('LayerView', () => {
     })
   })
 
-  it('sends no See-through request when the consent dialog is declined', async () => {
+  it('sends no See-through request when the service dialog is cancelled', async () => {
     const user = userEvent.setup()
     renderPage()
     await waitForLayerPage()
@@ -428,6 +469,7 @@ describe('LayerView', () => {
 
   it('cancels an in-flight PSD upload without writing the layer document', async () => {
     const user = userEvent.setup()
+    layersState = {}
     const uploadSignal: { current: AbortSignal | null } = { current: null }
     mutationApi.startLayerPsdImport.mockImplementation(
       (_versionId: string, _file: File, options: { signal?: AbortSignal }) =>
@@ -440,6 +482,7 @@ describe('LayerView', () => {
     )
     renderPage()
     await waitForLayerPage()
+    await openPsdImportDialog(user)
 
     const input = screen.getByLabelText('选择 PSD 文件')
     const file = new File([new Uint8Array([56, 66, 80, 83])], 'layers.psd', {
@@ -464,6 +507,100 @@ describe('LayerView', () => {
     expect(mutationApi.startSeeThroughRun).not.toHaveBeenCalled()
     expect(screen.getByTestId('psd-import-control')).toBeInTheDocument()
     expect(screen.getByTestId('layer-page')).toHaveAttribute('data-state', 'blocked')
+  })
+
+  it('offers every layer generation path before any layers exist', async () => {
+    const user = userEvent.setup()
+    layersState = {}
+    renderPage()
+    await waitForLayerPage()
+
+    expect(screen.getByRole('heading', { name: '生成图层文档' })).toBeInTheDocument()
+    expect(screen.queryByTestId('layer-review-canvas')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '选择分解方式' }))
+    const dialog = await screen.findByRole('dialog')
+    const method = within(dialog).getByLabelText('分解方式')
+    expect(within(method).getByRole('option', { name: '导入自己的 PSD' })).toBeInTheDocument()
+    expect(within(method).getByRole('option', { name: '私有 See-through Worker' })).toBeInTheDocument()
+    expect(within(method).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
+
+    await user.selectOptions(method, 'hf_space')
+    expect(within(dialog).getByLabelText('分辨率')).toHaveValue('1280')
+    expect(
+      Array.from(within(dialog).getByLabelText('分辨率').querySelectorAll('option')).map(
+        (option) => option.value
+      )
+    ).toEqual(['768', '832', '896', '960', '1024', '1088', '1152', '1216', '1280'])
+    expect(
+      within(dialog).getByRole('switch', {
+        name: '拆分手臂、眼睛和耳朵的左右层'
+      })
+    ).not.toBeChecked()
+    const seed = within(dialog).getByLabelText('种子')
+    expect(seed).toHaveValue('')
+    await user.type(seed, '10000')
+    expect(within(dialog).getByRole('button', { name: '开始分解' })).toBeDisabled()
+  })
+
+  it('opens the PSD stage when a direct import run completes', async () => {
+    const user = userEvent.setup()
+    layersState = {}
+    mutationApi.startLayerPsdImport.mockResolvedValue({
+      agentRunId: 'agent_run_import',
+      psdAssetId: 'psd_imported'
+    })
+    queryApi.getAgentRun.mockImplementation(async () =>
+      agentRunDtoOf(
+        layerRun({
+          id: 'agent_run_import',
+          definitionId: 'live2d.layers.import_psd',
+          status: 'completed',
+          errorCode: null,
+          finishedAt: '2026-11-29T03:00:10.000Z'
+        })
+      )
+    )
+    renderPage()
+    await waitForLayerPage()
+    await openPsdImportDialog(user)
+
+    const input = screen.getByLabelText('选择 PSD 文件')
+    const file = new File([new Uint8Array([56, 66, 80, 83])], 'layers.psd', {
+      type: 'image/vnd.adobe.photoshop'
+    })
+    fireEvent.change(input, { target: { files: [file] } })
+    await user.click(screen.getByRole('button', { name: '上传并解析 PSD' }))
+
+    await waitFor(() => {
+      expect(queryApi.getAgentRun).toHaveBeenCalledWith('agent_run_import', expect.anything())
+    })
+    await waitFor(() => {
+      expect(mutationApi.setLive2DStage).toHaveBeenCalledWith('l2dv_1', 'psd', 3)
+    })
+    await waitFor(() => {
+      const location = screen.getByTestId('location-display').textContent ?? ''
+      expect(location).toContain('stage=psd')
+    })
+  })
+
+  it('renders a directly written layer document without requiring a candidate', async () => {
+    const user = userEvent.setup()
+    layersState = layerState({
+      items: [{ id: 'imported_hair', role: 'hair_front', name: 'imported hair' }]
+    })
+    renderPage()
+    await waitForLayerPage()
+
+    expect(screen.getByTestId('layer-page')).toHaveAttribute('data-state', 'preview_ready')
+    expect(screen.getByTestId('layer-inventory-count')).toHaveTextContent('1 层')
+    expect(screen.queryByTestId('layer-candidate-bar')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '进入图层修层' }))
+    await waitFor(() => {
+      const location = screen.getByTestId('location-display').textContent ?? ''
+      expect(location).toContain('stage=psd')
+    })
   })
 
   it('adopts a candidate and navigates to the PSD stage for the same version', async () => {
@@ -528,19 +665,150 @@ describe('LayerView', () => {
     expect(await screen.findByTestId('agent-run-panel-agent_run_failed')).toBeInTheDocument()
   })
 
-  it('offers only the See-through modes configured by the deployment', async () => {
+  it('starts See-through with the configured parameters from the method dialog', async () => {
     const user = userEvent.setup()
     availableModes = ['hf_space']
+    mutationApi.startSeeThroughRun.mockResolvedValue({ agentRunId: 'agent_run_see_through' })
+    queryApi.getAgentRun.mockImplementation(async () =>
+      agentRunDtoOf(
+        layerRun({
+          id: 'agent_run_see_through',
+          definitionId: 'live2d.layers.decompose',
+          status: 'running',
+          errorCode: null,
+          finishedAt: null
+        })
+      )
+    )
     renderPage()
     await waitForLayerPage()
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).queryByRole('option', { name: '私有 Worker' })).not.toBeInTheDocument()
-    expect(within(dialog).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
+    await user.selectOptions(within(dialog).getByLabelText('分解方式'), 'hf_space')
+    await user.selectOptions(within(dialog).getByLabelText('分辨率'), '1024')
+    await user.type(within(dialog).getByLabelText('种子'), '42')
+    await user.click(within(dialog).getByRole('button', { name: '开始分解' }))
+
+    expect(mutationApi.startSeeThroughRun).toHaveBeenCalledWith('l2dv_1', {
+      providerMode: 'hf_space',
+      parameters: { resolution: 1024, seed: 42, split: false }
+    })
+  })
+
+  it('shows settings for both remote services even without environment modes', async () => {
+    const user = userEvent.setup()
+    availableModes = []
+    renderPage()
+    await waitForLayerPage()
+
+    await user.click(screen.getByRole('button', { name: '重新分层' }))
+    const dialog = await screen.findByRole('dialog')
+    const method = within(dialog).getByLabelText('分解方式')
+    expect(within(method).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
+    expect(within(method).getByRole('option', { name: '私有 See-through Worker' })).toBeInTheDocument()
+
+    await user.selectOptions(method, 'private_worker')
+    expect(within(dialog).getByLabelText('服务地址')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Token')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: '保存' })).toBeInTheDocument()
+
+    await user.selectOptions(method, 'hf_space')
+    expect(within(dialog).getByLabelText('Space 地址')).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Token')).toBeInTheDocument()
+  })
+
+  it('saves independent service settings and reopens their addresses', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForLayerPage()
+
+    await user.click(screen.getByRole('button', { name: '重新分层' }))
+    const dialog = await screen.findByRole('dialog')
+    const method = within(dialog).getByLabelText('分解方式')
+    await user.selectOptions(method, 'private_worker')
+    await user.type(within(dialog).getByLabelText('服务地址'), 'http://127.0.0.1:8080')
+    await user.type(within(dialog).getByLabelText('Token'), 'worker-secret')
+    await user.click(within(dialog).getByRole('button', { name: '保存' }))
+
+    expect(secretStore).toHaveBeenCalledWith({
+      label: 'see-through-token:private_worker',
+      value: 'worker-secret'
+    })
+
+    await user.selectOptions(method, 'hf_space')
+    await user.type(
+      within(dialog).getByLabelText('Space 地址'),
+      'https://huggingface.co/spaces/acme/see-through'
+    )
+    await user.click(within(dialog).getByRole('button', { name: '保存' }))
+
+    await user.click(within(dialog).getByRole('button', { name: '取消' }))
+    await user.click(screen.getByRole('button', { name: '重新分层' }))
+    const reopened = await screen.findByRole('dialog')
+    const reopenedMethod = within(reopened).getByLabelText('分解方式')
+    await user.selectOptions(reopenedMethod, 'private_worker')
+    expect(within(reopened).getByLabelText('服务地址')).toHaveValue('http://127.0.0.1:8080')
+    expect(within(reopened).getByLabelText('Token')).toHaveValue('••••••••')
+    await user.selectOptions(reopenedMethod, 'hf_space')
+    expect(within(reopened).getByLabelText('Space 地址')).toHaveValue(
+      'https://huggingface.co/spaces/acme/see-through'
+    )
+    expect(secretStore).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts worker with a saved per-run provider config', async () => {
+    const user = userEvent.setup()
+    mutationApi.startSeeThroughRun.mockResolvedValue({ agentRunId: 'agent_run_worker' })
+    queryApi.getAgentRun.mockImplementation(async () =>
+      agentRunDtoOf(
+        layerRun({
+          id: 'agent_run_worker',
+          definitionId: 'live2d.layers.decompose',
+          status: 'running',
+          errorCode: null,
+          finishedAt: null
+        })
+      )
+    )
+    renderPage()
+    await waitForLayerPage()
+
+    await user.click(screen.getByRole('button', { name: '重新分层' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.selectOptions(within(dialog).getByLabelText('分解方式'), 'private_worker')
+    await user.type(within(dialog).getByLabelText('服务地址'), 'http://127.0.0.1:8080')
+    await user.type(within(dialog).getByLabelText('Token'), 'worker-secret')
+    await user.click(within(dialog).getByRole('button', { name: '开始分解' }))
+
+    expect(mutationApi.startSeeThroughRun).toHaveBeenCalledWith('l2dv_1', {
+      providerMode: 'private_worker',
+      providerConfig: {
+        baseUrl: 'http://127.0.0.1:8080',
+        tokenRef: `sec_${'0'.repeat(26)}`
+      }
+    })
+    expect(JSON.stringify(mutationApi.startSeeThroughRun.mock.calls)).not.toContain('worker-secret')
+  })
+
+  it('shows concise copy when saving the service token fails', async () => {
+    const user = userEvent.setup()
+    secretStore.mockRejectedValue(new Error('vault write failed'))
+    renderPage()
+    await waitForLayerPage()
+
+    await user.click(screen.getByRole('button', { name: '重新分层' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.selectOptions(within(dialog).getByLabelText('分解方式'), 'private_worker')
+    await user.type(within(dialog).getByLabelText('Token'), 'worker-secret')
+    await user.click(within(dialog).getByRole('button', { name: '保存' }))
+
+    expect(await within(dialog).findByText('保存失败')).toBeInTheDocument()
+    expect(within(dialog).queryByText('vault write failed')).not.toBeInTheDocument()
   })
 
   it('renders one workbench layout with exactly the three required bottom actions', async () => {
+    layersState = {}
     renderPage()
     await waitForLayerPage()
 
@@ -560,7 +828,6 @@ describe('LayerView', () => {
     await waitForLayerPage()
 
     const facts = screen.getByTestId('layer-facts-row')
-    expect(within(facts).getByTestId('layer-fact-source')).toHaveTextContent('来源立绘 第 2 版')
     expect(within(facts).getByTestId('layer-fact-size')).toHaveTextContent('1024 × 1024')
     expect(within(facts).getByTestId('layer-fact-decomposer')).toHaveTextContent('分解器 第 3 版')
     expect(within(facts).getByTestId('layer-fact-feather')).toHaveTextContent('羽化 0.5')
@@ -655,6 +922,7 @@ describe('LayerView', () => {
 
   it('shows running progress, skeleton strips and cancel actions while decomposing', async () => {
     const user = userEvent.setup()
+    layersState = {}
     layerRuns = [
       layerRun({
         id: 'agent_run_running',
@@ -701,6 +969,7 @@ describe('LayerView', () => {
 
   it('shows the failed decomposition state with empty inventory and retry actions', async () => {
     const user = userEvent.setup()
+    layersState = {}
     layerRuns = [layerRun()]
     renderPage()
     await waitForLayerPage()

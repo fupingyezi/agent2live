@@ -147,6 +147,9 @@ undo/redo 不再作用于已淘汰范围。
 
 `UNIQUE(agent_run_id)`：一次 AgentHarness run 最多产生一个可审批的领域候选。
 
+PSD 导入是确定性的本地转换：导入运行在工具执行时直接写入一条 `source='manual'` 的图层文档编辑，
+不产生 `live2d_edit_runs` 行。`edit_run` 只承载需要人工审查的 AI 产出（See-through、图层助手）。
+
 接受 AI 候选时必须验证：
 
 - 文档属于当前 `Live2DProjectVersion`。

@@ -18804,6 +18804,40 @@
                       "manual_psd"
                     ]
                   },
+                  "providerConfig": {
+                    "type": "object",
+                    "properties": {
+                      "baseUrl": {
+                        "type": "string",
+                        "format": "uri",
+                        "maxLength": 500
+                      },
+                      "tokenRef": {
+                        "type": "string",
+                        "pattern": "^sec_[0-9A-HJKMNP-TV-Z]{26}$"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "parameters": {
+                    "type": "object",
+                    "properties": {
+                      "resolution": {
+                        "type": "integer",
+                        "minimum": 256,
+                        "maximum": 4096
+                      },
+                      "seed": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483647
+                      },
+                      "split": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
                   "consentHash": {
                     "type": "string",
                     "pattern": "^[a-f0-9]{64}$"

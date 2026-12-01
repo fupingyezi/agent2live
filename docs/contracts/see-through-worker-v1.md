@@ -84,6 +84,10 @@ RFC 3339 UTC。
 | `AGENT2LIVE_SEE_THROUGH_WORKER_URL`   | 私有 worker 地址；未设置时 `private_worker` 不可用              |
 | `AGENT2LIVE_SEE_THROUGH_WORKER_TOKEN` | 私有 worker bearer token                                        |
 
+单机应用也支持在「生成图层文档」弹窗中分别保存 Hugging Face Space 与私有 See-through Worker
+的地址和 Token。运行请求只携带地址与 `tokenRef`；sidecar 在调用远程服务前从 Electron
+钥匙串解析 Token，并与上述环境变量中的未覆盖字段合并。
+
 `AGENT2LIVE_LIVE_HF_SMOKE=1` 会启用可选的联网冒烟测试，直接探测真实
 `/gradio_api/info`；默认测试保持离线。
 
@@ -95,6 +99,8 @@ resolution: 768..1280
 seed: 0..9999
 tblr_split: boolean
 ```
+
+`tblr_split` 开启时会把手臂、眼睛和耳朵拆成左右层。
 
 适配器提交 `POST /gradio_api/call/inference`，读取
 `GET /gradio_api/call/inference/{event_id}` 的 SSE 事件，下载返回的 PSD，然后在本地解析 PSD，

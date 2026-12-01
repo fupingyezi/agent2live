@@ -8,6 +8,19 @@
   border-radius: var(--a2l-radius-md);
 }
 
+.plain {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--a2l-space-3);
+  min-height: 0;
+}
+
+/** 导入面板里的拖放区承担卡片的剩余高度，避免出现半屏空白。 */
+.importDropZone {
+  flex: 1 1 auto;
+}
+
 .cardHeader {
   display: flex;
   flex-wrap: wrap;
@@ -43,30 +56,6 @@
   line-height: var(--a2l-text-caption-line);
 }
 
-.metaList {
-  display: flex;
-  flex-direction: column;
-  gap: var(--a2l-space-1);
-  margin: 0;
-}
-
-.metaList div {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--a2l-space-2);
-  font-size: var(--a2l-text-caption-size);
-  line-height: var(--a2l-text-caption-line);
-}
-
-.metaList dt {
-  color: var(--a2l-color-text-secondary);
-}
-
-.metaList dd {
-  margin: 0;
-  text-align: right;
-}
-
 .checkList {
   display: flex;
   flex-direction: column;
@@ -94,14 +83,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--a2l-space-3);
-}
-
-.consentRow {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--a2l-space-2);
-  font-size: var(--a2l-text-body-sm-size);
-  line-height: var(--a2l-text-body-sm-line);
 }
 
 .subSection {

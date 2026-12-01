@@ -1190,22 +1190,40 @@ describe('live2d edit run service', () => {
     const { ctx, seed } = await fixture()
     try {
       const document = ctx.services.live2dDocuments.get(seed.documentIds.preparation)
-      const missingAssetRun = insertAgentRun(ctx, {
+      // 候选之前的资产只作审计留痕：文档引用已被清理的历史资产时，新候选仍必须能记录。
+      const staleAssetRun = insertAgentRun(ctx, {
         documentId: document.id,
         baseHash: document.contentHash,
         output: proposalOutput({ candidate: {} })
       })
-      const missingAsset = await rejectionOf(() =>
+      const staleBeforeAssetId = newId('asset')
+      const recorded = await ctx.services.live2dEditRuns.recordCandidate(
+        candidateInput(ctx, {
+          agentRunId: staleAssetRun,
+          documentId: document.id,
+          candidateState: {},
+          proposalPayload: { candidate: {} },
+          beforeAssetIds: [staleBeforeAssetId]
+        })
+      )
+      expect(recorded).toMatchObject({ status: 'preview_ready', beforeAssetIds: [staleBeforeAssetId] })
+
+      const missingAfterRun = insertAgentRun(ctx, {
+        documentId: document.id,
+        baseHash: document.contentHash,
+        output: proposalOutput({ candidate: {} })
+      })
+      const missingAfter = await rejectionOf(() =>
         ctx.services.live2dEditRuns.recordCandidate(
           candidateInput(ctx, {
-            agentRunId: missingAssetRun,
+            agentRunId: missingAfterRun,
             documentId: document.id,
-            beforeAssetIds: [newId('asset')]
+            afterAssetIds: [newId('asset')]
           })
         )
       )
-      expect(missingAsset.code).toBe('RESOURCE_NOT_FOUND')
-      expect(missingAsset.details).toEqual({ resource: 'asset' })
+      expect(missingAfter.code).toBe('RESOURCE_NOT_FOUND')
+      expect(missingAfter.details).toEqual({ resource: 'asset' })
 
       const malformedAssetRun = insertAgentRun(ctx, {
         documentId: document.id,

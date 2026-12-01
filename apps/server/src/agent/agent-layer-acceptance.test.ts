@@ -329,12 +329,18 @@ describe('agent layer runtime smoke', () => {
       'generation_jobs'
     ]) {
       const columns = db.prepare(`pragma table_info("${table}")`).all() as Array<{ name: string }>
-      expect(columns.map((column) => column.name), table).toContain('agent_run_id')
-      expect(columns.map((column) => column.name), table).not.toContain('job_id')
+      expect(
+        columns.map((column) => column.name),
+        table
+      ).toContain('agent_run_id')
+      expect(
+        columns.map((column) => column.name),
+        table
+      ).not.toContain('job_id')
     }
-    const candidateColumns = db
-      .prepare('pragma table_info("generation_candidates")')
-      .all() as Array<{ name: string }>
+    const candidateColumns = db.prepare('pragma table_info("generation_candidates")').all() as Array<{
+      name: string
+    }>
     expect(candidateColumns.map((column) => column.name)).toContain('generation_job_id')
     expect(candidateColumns.map((column) => column.name)).not.toContain('job_id')
     expect(db.prepare('select count(*) as count from jobs').get()).toEqual({ count: 0 })

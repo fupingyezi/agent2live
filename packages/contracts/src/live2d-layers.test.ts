@@ -8,7 +8,8 @@ import {
   PSD_IMPORT_SCHEMA_VERSION,
   REQUIRED_LAYER_ROLES,
   live2dLayerDocumentStateSchema,
-  psdImportMetadataSchema
+  psdImportMetadataSchema,
+  startLive2DSeeThroughRunInputSchema
 } from './live2d-layers'
 
 const layer = {
@@ -166,6 +167,47 @@ describe('live2dLayerDocumentStateSchema', () => {
     ).toThrow()
     expect(() =>
       live2dLayerDocumentStateSchema.parse(layerDocument({ items: [{ ...layerItem, opacity: 1.2 }] }))
+    ).toThrow()
+  })
+})
+
+describe('startLive2DSeeThroughRunInputSchema', () => {
+  it('accepts a partial per-run provider config without plaintext secrets', () => {
+    expect(
+      startLive2DSeeThroughRunInputSchema.parse({
+        providerMode: 'private_worker',
+        providerConfig: { baseUrl: 'http://127.0.0.1:8080' }
+      })
+    ).toEqual({
+      providerMode: 'private_worker',
+      providerConfig: { baseUrl: 'http://127.0.0.1:8080' }
+    })
+  })
+
+  it('rejects insecure provider URLs and plaintext tokens', () => {
+    expect(() =>
+      startLive2DSeeThroughRunInputSchema.parse({
+        providerMode: 'hf_space',
+        providerConfig: { token: 'hf_secret' }
+      })
+    ).toThrow()
+    expect(() =>
+      startLive2DSeeThroughRunInputSchema.parse({
+        providerMode: 'hf_space',
+        providerConfig: { baseUrl: 'ftp://example.com' }
+      })
+    ).toThrow()
+    expect(() =>
+      startLive2DSeeThroughRunInputSchema.parse({
+        providerMode: 'hf_space',
+        providerConfig: { baseUrl: 'https://example.com/\nspace' }
+      })
+    ).toThrow()
+    expect(() =>
+      startLive2DSeeThroughRunInputSchema.parse({
+        providerMode: 'hf_space',
+        providerConfig: {}
+      })
     ).toThrow()
   })
 })

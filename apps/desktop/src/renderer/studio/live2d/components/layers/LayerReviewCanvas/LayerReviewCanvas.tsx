@@ -33,11 +33,6 @@ export interface LayerReviewCanvasProps {
   onImportPsd(): void
 }
 
-interface PhaseCopy {
-  title: string
-  description: string
-}
-
 interface PreviewImageProps {
   assetId: string | null
   alt: string
@@ -53,15 +48,9 @@ interface LayerStackImageProps {
   layer: LayerCandidatePreviewLayer
 }
 
-const PHASE_COPY: Record<'empty' | 'blocked', PhaseCopy> = {
-  empty: {
-    title: '还没有分层用立绘',
-    description: 'See-through 分解需要先接受一张分层用立绘；也可以直接导入已有 PSD 生成图层候选。'
-  },
-  blocked: {
-    title: '还没有可采用的图层候选',
-    description: '候选可能缺少必需角色、已过期或验证未通过；请查看右侧原因并重新生成。'
-  }
+const PHASE_TITLES: Record<'empty' | 'blocked', string> = {
+  empty: '还没有分层用立绘',
+  blocked: '候选不可用'
 }
 
 const PREVIEW_MODES: ReadonlyArray<{ id: LayerPreviewMode; label: string }> = [
@@ -169,7 +158,7 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
         : mode === 'transparent'
           ? '图层候选透明底预览'
           : '图层候选合成预览'
-  const copy = phase === 'empty' || phase === 'blocked' ? PHASE_COPY[phase] : null
+  const statusTitle = phase === 'empty' || phase === 'blocked' ? PHASE_TITLES[phase] : null
   const failureMessage =
     failureCode === null
       ? DEFAULT_FAILURE_MESSAGE
@@ -208,10 +197,9 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
         </div>
       </header>
 
-      {copy !== null ? (
+      {statusTitle !== null ? (
         <div className={styles.status}>
-          <h3 className={styles.statusTitle}>{copy.title}</h3>
-          <p className={styles.statusDescription}>{copy.description}</p>
+          <h3 className={styles.statusTitle}>{statusTitle}</h3>
           {phase === 'empty' || (phase === 'blocked' && candidate === null) ? (
             <div className={styles.statusActions}>
               {phase === 'empty' ? (

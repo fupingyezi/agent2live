@@ -294,6 +294,6 @@ export type { LayerCandidateListProps } from './components'
 export { PSD_IMPORT_MAX_BYTES, PsdImportControl, validatePsdFile } from './components'
 export type { PsdImportControlProps } from './components'
 
-/** See-through 授权对话框：选择分解服务并取得显式同意后才发起运行。 */
-export { newSeeThroughConsentHash, SeeThroughConsentDialog } from './components'
-export type { SeeThroughConsentDialogProps, SeeThroughConsentInput } from './components'
+/** 图层分解方式选择：导入 PSD 或配置并运行远程分解服务。 */
+export { LayerMethodDialog } from './components'
+export type { LayerMethodDialogProps, LayerMethodInput } from './components'

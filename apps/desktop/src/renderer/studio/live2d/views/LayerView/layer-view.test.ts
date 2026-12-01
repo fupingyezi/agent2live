@@ -187,6 +187,25 @@ describe('layerPageState', () => {
     ).toBe('blocked')
   })
 
+  it('is preview_ready once the layer document itself holds layers', () => {
+    expect(
+      layerPageState({
+        preparationDoc: preparationDoc('asset_ready'),
+        candidates: [],
+        activeRun: null,
+        layersDocument: layersDoc()
+      })
+    ).toBe('preview_ready')
+    expect(
+      layerPageState({
+        preparationDoc: preparationDoc('asset_ready'),
+        candidates: [],
+        activeRun: null,
+        layersDocument: documentOf('layers', {})
+      })
+    ).toBe('blocked')
+  })
+
   it('is failed when the latest active run ended in failure', () => {
     expect(
       layerPageState({

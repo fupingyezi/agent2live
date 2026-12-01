@@ -1,9 +1,13 @@
 import {
   LIVE2D_LAYER_DECOMPOSITION_SCHEMA,
   LIVE2D_LAYER_DOCUMENT_SCHEMA,
+  live2dDecomposeProviderConfigSchema,
+  live2dDecomposeParametersSchema,
   live2dDecomposeRunProviderModeSchema,
   live2dLayerDecompositionSchema,
-  live2dLayerDocumentStateSchema
+  live2dLayerDocumentStateSchema,
+  type Live2DDecomposeParameters,
+  type Live2DDecomposeProviderConfig
 } from '@agent2live/contracts'
 import type { AgentDefinition } from '@agent2live/agent-runtime'
 import { live2dLayerAgentDefinitions } from '../../live2d/layers/layer-agent-workflow'
@@ -35,6 +39,10 @@ export interface Live2DLayersSnapshot {
   preparationDocumentId: string | null
   layerReadyArtAssetId: string | null
   providerMode: string | null
+  /** 本次运行覆盖的服务地址与钥匙串引用；缺省字段回落到宿主配置。 */
+  providerConfig: Live2DDecomposeProviderConfig | null
+  /** 运行创建时冻结的分解参数；缺省参数由提供方适配器补齐。 */
+  parameters: Live2DDecomposeParameters | null
   consentHash: string | null
 }
 
@@ -72,6 +80,16 @@ export function layersDecomposeInput(snapshot: unknown): LayersDecomposeInput {
   const preparationDocumentId = record === null ? null : nonEmptyStringOf(record.preparationDocumentId)
   const layerReadyArtAssetId = record === null ? null : nonEmptyStringOf(record.layerReadyArtAssetId)
   const providerMode = live2dDecomposeRunProviderModeSchema.safeParse(record?.providerMode)
+  const rawProviderConfig = record === null ? undefined : record.providerConfig
+  const providerConfig =
+    rawProviderConfig === undefined || rawProviderConfig === null
+      ? null
+      : live2dDecomposeProviderConfigSchema.safeParse(rawProviderConfig)
+  const rawParameters = record === null ? undefined : record.parameters
+  const parameters =
+    rawParameters === undefined || rawParameters === null
+      ? null
+      : live2dDecomposeParametersSchema.safeParse(rawParameters)
   const consentHash = record === null ? null : nonEmptyStringOf(record.consentHash)
   if (documentId === null) {
     throw new Error('live2d layers snapshot is missing documentId')
@@ -85,11 +103,19 @@ export function layersDecomposeInput(snapshot: unknown): LayersDecomposeInput {
   if (!providerMode.success) {
     throw new Error('live2d layers snapshot is missing a remote providerMode')
   }
+  if (providerConfig !== null && !providerConfig.success) {
+    throw new Error('live2d layers snapshot has invalid providerConfig')
+  }
+  if (parameters !== null && !parameters.success) {
+    throw new Error('live2d layers snapshot has invalid decompose parameters')
+  }
   return {
     documentId,
     preparationDocumentId,
     layerReadyArtAssetId,
     providerMode: providerMode.data,
+    ...(providerConfig === null ? {} : { providerConfig: providerConfig.data }),
+    ...(parameters === null ? {} : { parameters: parameters.data }),
     ...(consentHash === null ? {} : { consentHash })
   }
 }
@@ -124,7 +150,7 @@ export const live2dLayerImportPsdDefinition: AgentDefinition = {
   ]
 }
 
-/** 远程分解每次执行都需要审批，因此墙钟与审批等待分开计时，收尾仍由宿主轮询终态。 */
+/** 远程分解的墙钟覆盖排队与下载；发起运行即授权，没有审批等待窗口。 */
 export const live2dLayerDecomposeDefinition: AgentDefinition = {
   id: LIVE2D_LAYERS_DECOMPOSE_ID,
   version: LIVE2D_LAYERS_DEFINITION_VERSION,
@@ -138,8 +164,7 @@ export const live2dLayerDecomposeDefinition: AgentDefinition = {
   limits: {
     maxSteps: 1,
     maxWallTimeMs: 900_000,
-    maxToolCalls: 1,
-    approvalTimeoutMs: 600_000
+    maxToolCalls: 1
   },
   toolWorkflow: [
     {

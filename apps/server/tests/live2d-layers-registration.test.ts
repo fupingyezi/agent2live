@@ -107,7 +107,7 @@ async function rejectionMessage(run: Promise<unknown>): Promise<string> {
 }
 
 describe('live2d layers decomposition registration', () => {
-  it('registers the external decompose tool with mandatory approval', async () => {
+  it('registers the external decompose tool without per-call approval', async () => {
     const { ctx, seed, preparationId, layerReadyArtAssetId } = await fixture()
     try {
       const tool = decomposeTool(ctx)
@@ -116,7 +116,7 @@ describe('live2d layers decomposition registration', () => {
         id: LAYERS_DECOMPOSE_TOOL_ID,
         version: '1.0.0',
         sideEffect: 'external',
-        approval: 'always',
+        approval: 'never',
         concurrency: 'exclusive',
         scope: { kinds: ['live2dDocument'], requiresBase: true }
       })
@@ -150,11 +150,7 @@ describe('live2d layers decomposition registration', () => {
         binding,
         definition: live2dLayerDecomposeDefinition
       })
-      expect(decision).toEqual({
-        outcome: 'require_approval',
-        rule: 'APPROVAL_ALWAYS',
-        requiresProof: false
-      })
+      expect(decision).toEqual({ outcome: 'allow', rule: 'DEFAULT_ALLOW' })
     } finally {
       await ctx.close()
     }

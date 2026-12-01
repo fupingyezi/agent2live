@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import {
+  live2dDecomposeProviderConfigSchema,
+  live2dDecomposeParametersSchema,
   live2dDecomposeRunProviderModeSchema,
   live2dLayerDecompositionSchema,
   live2dLayerDocumentStateSchema,
@@ -52,6 +54,8 @@ export const layersDecomposeInputSchema = z
     preparationDocumentId: entityIdSchema,
     layerReadyArtAssetId: entityIdSchema,
     providerMode: live2dDecomposeRunProviderModeSchema,
+    providerConfig: live2dDecomposeProviderConfigSchema.optional(),
+    parameters: live2dDecomposeParametersSchema.optional(),
     consentHash: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
@@ -198,7 +202,7 @@ export function createLayerToolHandles(input: LayerToolHandlesInput): readonly T
         signal: context.signal
       })) as unknown as Live2DLayerDocumentState
   )
-  // 远程分解改变外部状态（上传、排队、下载），因此每次执行都必须先经用户批准。
+  // 发起运行即授权：远程分解不再逐次审批，失败由运行终态与错误码表达。
   const decompose = defineTool(
     {
       id: LAYERS_DECOMPOSE_TOOL_ID,
@@ -212,12 +216,14 @@ export function createLayerToolHandles(input: LayerToolHandlesInput): readonly T
           preparationDocumentId: { type: 'string' },
           layerReadyArtAssetId: { type: 'string' },
           providerMode: { type: 'string', enum: ['private_worker', 'hf_space'] },
+          providerConfig: { type: 'object' },
+          parameters: { type: 'object' },
           consentHash: { type: 'string' }
         },
         ['documentId', 'preparationDocumentId', 'layerReadyArtAssetId', 'providerMode']
       ),
       sideEffect: 'external',
-      approval: 'always',
+      approval: 'never',
       scope: layersDecomposeScope(input),
       timeoutMs: DECOMPOSE_TIMEOUT_MS,
       maxOutputBytes: DECOMPOSE_MAX_OUTPUT_BYTES,

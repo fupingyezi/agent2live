@@ -10,10 +10,10 @@ export { LayerThumbnailStrip } from './LayerThumbnailStrip'
 /** PSD 导入控件及本机文件校验。 */
 export { PSD_IMPORT_MAX_BYTES, PsdImportControl, validatePsdFile } from './PsdImportControl'
 
-/** See-through 授权对话框与一次性授权 hash。 */
-export { newSeeThroughConsentHash, SeeThroughConsentDialog } from './SeeThroughConsentDialog'
+/** 图层分解方式选择：导入 PSD 或配置并运行远程分解服务。 */
+export { LayerMethodDialog } from './LayerMethodDialog'
 export type { LayerCandidateListProps } from './LayerCandidateList'
+export type { LayerMethodDialogProps, LayerMethodInput } from './LayerMethodDialog'
 export type { LayerPreviewMode, LayerReviewCanvasProps } from './LayerReviewCanvas'
 export type { LayerThumbnailStripProps } from './LayerThumbnailStrip'
 export type { PsdImportControlProps } from './PsdImportControl'
-export type { SeeThroughConsentDialogProps, SeeThroughConsentInput } from './SeeThroughConsentDialog'

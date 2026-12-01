@@ -1,10 +1,14 @@
 import {
   LIVE2D_DOCUMENT_KINDS,
+  live2dDecomposeProviderConfigSchema,
+  live2dDecomposeParametersSchema,
   live2dLayerDocumentStateSchema,
   live2dRigDocumentStateSchema,
   layerOperationsSchema,
   rigOperationsSchema,
   type LayerOperation,
+  type Live2DDecomposeParameters,
+  type Live2DDecomposeProviderConfig,
   type Live2DDocumentDto,
   type Live2DDocumentKind,
   type RigOperation
@@ -47,10 +51,12 @@ interface Live2DDocumentSnapshot {
   imageSize: string | null
   /** 本次运行冻结的 PSD 资产；只有图层导入运行携带。 */
   psdAssetId: string | null
-  /** 分解运行冻结的准备文档、已接受立绘与提供方选择；其余运行为 null。 */
+  /** 分解运行冻结的准备文档、已接受立绘、提供方选择与分解参数；其余运行为 null。 */
   preparationDocumentId: string | null
   layerReadyArtAssetId: string | null
   providerMode: string | null
+  providerConfig: Live2DDecomposeProviderConfig | null
+  parameters: Live2DDecomposeParameters | null
   consentHash: string | null
   /** 图层助手运行冻结的用户意图、选区与目标层；非图层助手运行为空。 */
   intent: string | null
@@ -92,6 +98,24 @@ function nullableContextString(context: Record<string, unknown>, key: string): s
     throw invalidSnapshot(`live2d snapshot context ${key} must be a non-empty string`)
   }
   return value
+}
+
+/** 分解参数只来自运行上下文；出现但不符合 schema 说明快照被改写，不能退回缺省值。 */
+function optionalDecomposeParameters(context: Record<string, unknown>): Live2DDecomposeParameters | null {
+  const value = context.parameters
+  if (value === undefined || value === null) return null
+  const parsed = live2dDecomposeParametersSchema.safeParse(value)
+  if (!parsed.success) throw invalidSnapshot('live2d see-through parameters are invalid')
+  return parsed.data
+}
+
+/** 单次提供方覆盖来自冻结上下文；Token 引用与地址在运行后续阶段只读。 */
+function optionalProviderConfig(context: Record<string, unknown>): Live2DDecomposeProviderConfig | null {
+  const value = context.providerConfig
+  if (value === undefined || value === null) return null
+  const parsed = live2dDecomposeProviderConfigSchema.safeParse(value)
+  if (!parsed.success) throw invalidSnapshot('live2d see-through providerConfig is invalid')
+  return parsed.data
 }
 
 function requireDocumentKind(value: unknown): Live2DDocumentKind {
@@ -219,6 +243,8 @@ export function createLive2DHostDomain(input: {
       const preparationDocumentId = nullableContextString(context, 'preparationDocumentId')
       const layerReadyArtAssetId = nullableContextString(context, 'layerReadyArtAssetId')
       const providerMode = nullableContextString(context, 'providerMode')
+      const providerConfig = optionalProviderConfig(context)
+      const parameters = optionalDecomposeParameters(context)
       const consentHash = nullableContextString(context, 'consentHash')
       const intent = nullableContextString(context, 'intent')
       const selectionMaskAssetId = nullableContextString(context, 'selectionMaskAssetId')
@@ -298,6 +324,8 @@ export function createLive2DHostDomain(input: {
         preparationDocumentId,
         layerReadyArtAssetId,
         providerMode,
+        providerConfig,
+        parameters,
         consentHash,
         intent,
         selectionMaskAssetId,

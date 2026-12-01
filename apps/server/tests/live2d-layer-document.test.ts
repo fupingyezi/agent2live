@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   LIVE2D_LAYER_DOCUMENT_SCHEMA,
-  hashCanonical,
   live2dLayerDocumentStateSchema,
   newId,
   type PsdAssetDto
@@ -42,8 +41,6 @@ import { multipartPayload } from './helpers/seed-prompt'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'
 
 const IDS: RequestIds = { requestId: 'live2d-layer-document-test', traceId: 'live2d-layer-document-test' }
-
-const PROPOSAL_SCHEMA = 'live2d-layer-document/1'
 
 interface ProblemJson {
   error: { code: string; details: Record<string, unknown> }
@@ -122,52 +119,6 @@ function layerTool(ctx: TestApp, importPsd = vi.fn()): ToolHandle {
   }).find((candidate) => candidate.id === LAYERS_IMPORT_PSD_TOOL_ID)
   if (!handle) throw new Error('layers.import_psd tool is not registered')
   return handle
-}
-
-interface InsertRunInput {
-  documentId: string
-  projectVersionId: string
-  psdAssetId: string
-  baseHash: string
-  output: unknown
-}
-
-function insertCompletedImportRun(ctx: TestApp, input: InsertRunInput): string {
-  const runId = newId('agentRun')
-  const sessionId = newId('agentSession')
-  const now = ctx.clock.now()
-  ctx.db.prepare('insert into agent_sessions (id, created_at) values (?, ?)').run(sessionId, now)
-  ctx.db
-    .prepare(
-      `insert into agent_runs
-       (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
-        status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
-        output_json, error_code, created_at, finished_at)
-       values (?, ?, null, ?, ?, 'live2dDocument', ?, 'completed', ?, ?, null, null, ?, ?, null, ?, ?)`
-    )
-    .run(
-      runId,
-      sessionId,
-      LIVE2D_LAYERS_IMPORT_PSD_ID,
-      LIVE2D_LAYERS_DEFINITION_VERSION,
-      input.documentId,
-      hashCanonical({ run: runId }),
-      JSON.stringify({
-        input: {
-          projectVersionId: input.projectVersionId,
-          documentId: input.documentId,
-          documentKind: 'layers',
-          psdAssetId: input.psdAssetId
-        },
-        baseHashes: { live2dDocument: input.baseHash },
-        snapshotRef: null
-      }),
-      `idem-${runId}`,
-      JSON.stringify(input.output),
-      now,
-      now
-    )
-  return runId
 }
 
 describe('live2d layer document candidate', () => {
@@ -497,9 +448,10 @@ describe('live2d layer agent registration', () => {
 })
 
 describe('live2d layer psd route', () => {
-  it('starts one run and finalizes it into a manual candidate that can be accepted and undone', async () => {
+  it('starts one run that writes the layer document directly as a manual edit', async () => {
     const { ctx, seed } = await fixture()
     try {
+      const before = ctx.services.live2dDocuments.get(seed.documentIds.layers)
       const response = await uploadPsd(ctx, seed.live2dProjectVersionId, fixturePsdBytes(), 'character.psd')
       expect(response.statusCode).toBe(202)
       const started = response.json<ImportStartResult>()
@@ -507,51 +459,25 @@ describe('live2d layer psd route', () => {
       expect(started.psdAssetId).toMatch(/^psd_/)
       expect(agentRunsFor(ctx, seed.documentIds.layers)).toBe(1)
 
-      const runs = await waitFor(() => {
-        const items = ctx.services.live2dEditRuns.listForDocument(seed.documentIds.layers)
-        return items.length >= 1 ? items : null
+      // 运行可能在响应返回前就写完文档；等图层文档第一次变成合法图层状态即可。
+      const imported = await waitFor(() => {
+        const document = ctx.services.live2dDocuments.get(seed.documentIds.layers)
+        return live2dLayerDocumentStateSchema.safeParse(document.state).success ? document : null
       })
-      expect(runs).toHaveLength(1)
-      const run = runs[0]!
-      expect(run).toMatchObject({
-        agentRunId: started.agentRunId,
-        documentId: seed.documentIds.layers,
-        operationSource: 'manual',
-        status: 'preview_ready',
-        proposalSchema: LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA,
-        baseRowVersion: 1
-      })
-      const candidate = live2dLayerDocumentStateSchema.parse(run.candidateState)
-      expect(candidate.items).toHaveLength(PSD_FIXTURE_LAYER_NAMES.length)
-      expect(candidate.validation.passed).toBe(true)
-      expect(run.beforeAssetIds).toEqual([])
-      const psd = ctx.services.live2dPsdAssets.get(started.psdAssetId)
-      const expectedAfter = [
-        ...new Set([
-          ...candidate.items.map((item) => item.previewAssetId),
-          ...(psd.metadata.compositePreviewAssetId === undefined
-            ? []
-            : [psd.metadata.compositePreviewAssetId])
-        ])
-      ]
-      expect(run.afterAssetIds).toEqual(expectedAfter)
-      expect(new Set(run.afterAssetIds).size).toBe(run.afterAssetIds.length)
-      expect(run.context).toMatchObject({ psdAssetId: started.psdAssetId, sourceKind: 'psd_import' })
-      expect(agentRunsFor(ctx, seed.documentIds.layers)).toBe(1)
-
-      const before = ctx.services.live2dDocuments.get(seed.documentIds.layers)
-      const accepted = ctx.services.live2dEditRuns.accept(
-        seed.documentIds.layers,
-        run.id,
-        before.rowVersion,
-        IDS
+      const expected = live2dLayerDocumentStateSchema.parse(
+        candidateOf(ctx.services.live2dPsdAssets.get(started.psdAssetId))
       )
-      expect(accepted.state).toEqual(run.candidateState)
+      expect(imported.state).toEqual(expected)
+      expect(expected.items).toHaveLength(PSD_FIXTURE_LAYER_NAMES.length)
+      expect(expected.validation.passed).toBe(true)
+
       const operations = ctx.services.live2dDocuments.listOperations(seed.documentIds.layers)
       expect(operations).toHaveLength(1)
       expect(operations[0]).toMatchObject({ source: 'manual', status: 'applied', resultRowVersion: 2 })
+      // 导入路径直接写文档，不再产生候选。
+      expect(ctx.services.live2dEditRuns.listForDocument(seed.documentIds.layers)).toEqual([])
 
-      const undone = ctx.services.live2dDocuments.undo(seed.documentIds.layers, accepted.rowVersion, IDS)
+      const undone = ctx.services.live2dDocuments.undo(seed.documentIds.layers, imported.rowVersion, IDS)
       expect(undone.state).toEqual(before.state)
       expect(ctx.services.live2dDocuments.listOperations(seed.documentIds.layers)[0]).toMatchObject({
         source: 'manual',
@@ -582,41 +508,6 @@ describe('live2d layer psd route', () => {
       expect(badExtension.json<ProblemJson>().error.code).toBe('LIVE2D_PSD_INVALID')
       expect(agentRunsFor(ctx, seed.documentIds.layers)).toBe(0)
       expect(ctx.services.live2dEditRuns.listForDocument(seed.documentIds.layers)).toEqual([])
-    } finally {
-      await ctx.close()
-    }
-  })
-
-  it('reconciles a completed import whose edit run insert was interrupted exactly once', async () => {
-    const { ctx, seed } = await fixture()
-    try {
-      const asset = await ingest(ctx, fixturePsdBytes(), 'character.psd')
-      const candidate = live2dLayerDocumentStateSchema.parse(candidateOf(asset))
-      const document = ctx.services.live2dDocuments.get(seed.documentIds.layers)
-      const runId = insertCompletedImportRun(ctx, {
-        documentId: seed.documentIds.layers,
-        projectVersionId: seed.live2dProjectVersionId,
-        psdAssetId: asset.id,
-        baseHash: document.contentHash,
-        output: {
-          kind: 'proposal',
-          proposalSchema: PROPOSAL_SCHEMA,
-          proposalHash: hashCanonical(candidate),
-          payload: candidate
-        }
-      })
-
-      await ctx.services.live2dLayerImports.reconcile()
-      const runs = ctx.services.live2dEditRuns.listForDocument(seed.documentIds.layers)
-      expect(runs).toHaveLength(1)
-      expect(runs[0]).toMatchObject({
-        agentRunId: runId,
-        operationSource: 'manual',
-        status: 'preview_ready'
-      })
-
-      await ctx.services.live2dLayerImports.reconcile()
-      expect(ctx.services.live2dEditRuns.listForDocument(seed.documentIds.layers)).toHaveLength(1)
     } finally {
       await ctx.close()
     }

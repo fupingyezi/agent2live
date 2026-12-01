@@ -168,7 +168,7 @@ export class Live2DEditRunService {
     if (!isPlainObject(input.evidence)) {
       throw new AppError('REQUEST_INVALID', { reason: 'evidence must be a plain object' })
     }
-    const beforeAssetIds = this.requirePreviewAssets(input.beforeAssetIds)
+    const beforeAssetIds = this.requireAssetIdList(input.beforeAssetIds)
     const afterAssetIds = this.requirePreviewAssets(input.afterAssetIds)
 
     // 运行读取是唯一异步点：候选与文档基底的一致性判断必须在它之后的事务里一次完成。
@@ -490,6 +490,18 @@ export class Live2DEditRunService {
     throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dEditRun' })
   }
 
+  /**
+   * 候选之前的资产只是审计留痕：历史文档可能引用已被清理的资产，校验其存在性
+   * 会让新候选永远无法记录，因此这里只要求是字符串数组。
+   */
+  private requireAssetIdList(assetIds: string[]): string[] {
+    if (!Array.isArray(assetIds) || assetIds.some((assetId) => typeof assetId !== 'string')) {
+      throw new AppError('REQUEST_INVALID', { reason: 'asset ids must be a string array' })
+    }
+    return [...assetIds]
+  }
+
+  /** 候选自己的预览资产要真正可读：它们随后进入文档，必须存在于资产库且是图片。 */
   private requirePreviewAssets(assetIds: string[]): string[] {
     if (!Array.isArray(assetIds)) {
       throw new AppError('REQUEST_INVALID', { reason: 'preview asset ids must be arrays' })

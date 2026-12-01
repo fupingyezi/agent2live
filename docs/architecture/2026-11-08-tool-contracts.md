@@ -273,7 +273,8 @@ See-through 输入。
 `providerMode` 允许：
 
 - `private_worker`：生产默认，调用 worker v1。
-- `hf_space`：调用用户显式配置的 Hugging Face Gradio Space；调用前必须记录上传授权。
+- `hf_space`：调用用户显式配置的 Hugging Face Gradio Space；本地单机部署中发起运行即视为授权，
+  历史调用携带的 `consentHash` 只作审计备注。
 - `manual_psd`：跳过自动分解，改为用户上传 PSD。
 
 `hf_space` 的 `ZeroGPU quota exceeded` 映射为稳定错误并停止重试。浏览器自动化不属于该工具契约。

@@ -19,7 +19,6 @@ import {
   listDocuments,
   listEditRuns,
   listLayerAgentRuns,
-  listLayerCandidates,
   listVersions,
   readAgentEvents,
   decideAudit,
@@ -439,7 +438,7 @@ test.describe('Live2D document workbench chain', () => {
       await complete.click()
       await expectVersionStage(api, seed.live2dProjectId, v1, 'layers')
 
-      // 5. 导入固定 PSD 并采用图层候选。
+      // 5. 导入固定 PSD：直接写入图层文档并自动进入修层页。
       await page.getByTestId('live2d-stage-layers').click()
       await expect(page.getByTestId('layer-page')).toBeVisible({ timeout: 30_000 })
       await page.locator('input[aria-label="选择 PSD 文件"]').setInputFiles({
@@ -448,23 +447,9 @@ test.describe('Live2D document workbench chain', () => {
         buffer: psd.bytes
       })
       await page.getByRole('button', { name: '上传并解析 PSD', exact: true }).click()
-      const psdImport = await waitFor(
-        async () => listLayerCandidates(api, v1),
-        (items) =>
-          items.filter(
-            (item) => item.proposalSchema === 'live2d-layer-document/1' && item.status === 'preview_ready'
-          ).length === 1,
-        { label: 'PSD import candidate', timeoutMs: 120_000 }
-      )
-      expect(psdImport.length).toBeGreaterThan(0)
-      await page
-        .locator('[data-testid^="layer-candidate-"]')
-        .filter({ hasText: '采用这套图层' })
-        .first()
-        .getByRole('button', { name: '采用这套图层', exact: true })
-        .click()
-      await expect(page.getByTestId('psd-page')).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByTestId('psd-page')).toBeVisible({ timeout: 120_000 })
       await expect(page.getByTestId('psd-page')).toHaveAttribute('data-state', /clean|dirty/)
+      await expectVersionStage(api, seed.live2dProjectId, v1, 'psd')
 
       const layerDocument = assertDocument(
         (await listDocuments(api, v1)).find((document) => document.kind === 'layers'),

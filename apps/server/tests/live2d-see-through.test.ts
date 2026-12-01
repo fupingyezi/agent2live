@@ -26,13 +26,14 @@ import { sameOrigin } from '../src/live2d/layers/see-through-hf'
 import {
   createSeeThroughProvider,
   normalizeHfSpaceUrl,
+  resolveSeeThroughProviderConfig,
   seeThroughProviderConfigFromEnv,
   type SeeThroughProvider,
   type SeeThroughProviderConfig,
   type SeeThroughRemoteProviderMode
 } from '../src/live2d/layers/see-through-provider'
-import type { SeeThroughFinalizeTiming } from '../src/live2d/layers/see-through-service'
 import type { RequestIds } from '../src/services/request-ids'
+import type { SecretResolver } from '../src/services/secret-resolver'
 import { createTestApp, type TestApp } from './helpers/app'
 import { png } from './helpers/files'
 import { PSD_FIXTURE_HEIGHT, PSD_FIXTURE_WIDTH, fixturePsdBytes } from './helpers/live2d-psd-fixture'
@@ -269,15 +270,19 @@ async function waitFor<T>(read: () => T | null | Promise<T | null>, timeoutMs = 
 }
 
 interface TestSeeThroughOptions {
-  factory?: (mode: SeeThroughRemoteProviderMode) => SeeThroughProvider | Promise<SeeThroughProvider>
+  factory?: (
+    mode: SeeThroughRemoteProviderMode,
+    config?: SeeThroughProviderConfig
+  ) => SeeThroughProvider | Promise<SeeThroughProvider>
   config?: SeeThroughProviderConfig
   modes?: SeeThroughRemoteProviderMode[]
-  timing?: SeeThroughFinalizeTiming
+  secrets?: SecretResolver
 }
 
 async function fixture(seeThrough?: TestSeeThroughOptions): Promise<{ ctx: TestApp; seed: Live2DM0Seed }> {
   const ctx = await createTestApp({
     psdParse: async ({ bytes, limits }) => parsePsdBytes({ bytes, limits }),
+    ...(seeThrough?.secrets === undefined ? {} : { secrets: seeThrough.secrets }),
     ...(seeThrough === undefined ? {} : { seeThrough })
   })
   const seed = await seedLive2DM0(ctx)
@@ -324,16 +329,6 @@ async function startRun(
   })
   expect(response.statusCode).toBe(202)
   return response.json<StartResult>()
-}
-
-async function approveRun(ctx: TestApp, runId: string): Promise<void> {
-  await waitFor(async () => {
-    const run = await ctx.services.agent.harness.getRun(runId)
-    return run !== null && run.status === 'waiting_approval' ? run : null
-  })
-  const approval = await ctx.services.agent.store.findPendingApproval(runId)
-  if (approval === null) throw new Error('pending approval was not persisted')
-  await ctx.services.agent.harness.decideApproval(approval.id, 'approved')
 }
 
 async function terminalRun(ctx: TestApp, runId: string) {
@@ -529,6 +524,29 @@ describe('hugging face space endpoint resolution', () => {
     expect(sameOrigin('https://space.example.evil/file.psd', 'https://space.example')).toBe(false)
   })
 
+  it('does not reuse environment credentials with a different per-run address', () => {
+    const base: SeeThroughProviderConfig = {
+      worker: { baseUrl: 'http://127.0.0.1:8080', token: 'environment-worker-secret' },
+      hf: {
+        spaceUrl: 'https://trusted-space.hf.space',
+        token: 'environment-hf-secret',
+        revision: 'main'
+      }
+    }
+    expect(
+      resolveSeeThroughProviderConfig(base, 'private_worker', { baseUrl: 'http://127.0.0.1:9090' }, undefined)
+        .worker?.token
+    ).toBeUndefined()
+    expect(
+      resolveSeeThroughProviderConfig(
+        base,
+        'hf_space',
+        { baseUrl: 'https://untrusted-space.hf.space' },
+        undefined
+      ).hf?.token
+    ).toBeUndefined()
+  })
+
   it('rejects an oversized PSD download before reading the body', async () => {
     const hf = await startHfServer({ stream: sseComplete('/tmp/layers.psd') })
     try {
@@ -625,7 +643,6 @@ describe('see-through worker runs', () => {
       const replay = await startRun(ctx, seed, { providerMode: 'private_worker' })
       expect(replay.agentRunId).toBe(started.agentRunId)
 
-      await approveRun(ctx, started.agentRunId)
       const run = await terminalRun(ctx, started.agentRunId)
       expect(run.status).toBe('completed')
 
@@ -772,7 +789,6 @@ describe('see-through worker runs', () => {
     try {
       await acceptLayerReadyArt(ctx, seed)
       const started = await startRun(ctx, seed, { providerMode: 'private_worker' })
-      await approveRun(ctx, started.agentRunId)
       const run = await terminalRun(ctx, started.agentRunId)
       expect(run.status).toBe('failed')
       expect(run.errorCode).toBe('LIVE2D_DECOMPOSE_OUTPUT_INVALID')
@@ -877,7 +893,6 @@ describe('see-through hugging face provider', () => {
         providerMode: 'hf_space',
         consentHash: CONSENT_HASH
       })
-      await approveRun(ctx, started.agentRunId)
       const run = await terminalRun(ctx, started.agentRunId)
       expect(run.status).toBe('completed')
       const editRun = await waitFor(
@@ -1015,35 +1030,21 @@ describe('see-through hugging face provider', () => {
 })
 
 describe('see-through service guards', () => {
-  it('requires an explicit upload consent hash for the hugging face space', async () => {
+  it('starts a hugging face run without an upload consent hash', async () => {
     const { ctx, seed } = await fixture(undefined)
     try {
       await acceptLayerReadyArt(ctx, seed)
-      const missing = await rejectionOf(
-        ctx.services.live2dSeeThrough.start(
-          seed.live2dProjectVersionId,
-          { providerMode: 'hf_space' },
-          'consent-missing',
-          IDS
-        )
+      const started = await ctx.services.live2dSeeThrough.start(
+        seed.live2dProjectVersionId,
+        { providerMode: 'hf_space' },
+        'consent-absent',
+        IDS
       )
-      expect(missing).toMatchObject({
-        code: 'LIVE2D_DECOMPOSE_CONSENT_REQUIRED',
-        details: { projectVersionId: seed.live2dProjectVersionId }
-      })
-      const invalid = await rejectionOf(
-        ctx.services.live2dSeeThrough.start(
-          seed.live2dProjectVersionId,
-          { providerMode: 'hf_space', consentHash: 'not-a-hash' },
-          'consent-invalid',
-          IDS
-        )
-      )
-      expect(invalid.code).toBe('LIVE2D_DECOMPOSE_CONSENT_REQUIRED')
-      const count = ctx.db
-        .prepare('select count(*) as count from agent_runs where definition_id = ?')
-        .get(LIVE2D_LAYERS_DECOMPOSE_ID) as { count: number }
-      expect(count.count).toBe(0)
+      expect(started.agentRunId).toMatch(/^arun_/)
+      const row = ctx.db
+        .prepare('select context_json from agent_runs where id = ?')
+        .get(started.agentRunId) as { context_json: string }
+      expect(JSON.parse(row.context_json).input).not.toHaveProperty('consentHash')
     } finally {
       await ctx.close()
     }
@@ -1089,7 +1090,7 @@ describe('see-through service guards', () => {
     }
   })
 
-  it('returns the stable consent problem over HTTP for the see-through run route', async () => {
+  it('starts a see-through run over HTTP without an upload consent', async () => {
     const { ctx, seed } = await fixture(undefined)
     try {
       await acceptLayerReadyArt(ctx, seed)
@@ -1099,11 +1100,16 @@ describe('see-through service guards', () => {
         headers: { ...ctx.auth, 'idempotency-key': 'consent-route' },
         payload: { providerMode: 'hf_space' }
       })
-      expect(response.statusCode).toBe(409)
-      expect(response.json<ProblemJson>().error).toMatchObject({
-        code: 'LIVE2D_DECOMPOSE_CONSENT_REQUIRED',
-        details: { projectVersionId: seed.live2dProjectVersionId }
+      expect(response.statusCode).toBe(202)
+      expect(response.json<StartResult>().agentRunId).toMatch(/^arun_/)
+      const invalid = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/v1/live2d-project-versions/${seed.live2dProjectVersionId}/layers/see-through-runs`,
+        headers: { ...ctx.auth, 'idempotency-key': 'consent-invalid-route' },
+        payload: { providerMode: 'hf_space', consentHash: 'not-a-hash' }
       })
+      expect(invalid.statusCode).toBe(400)
+      expect(invalid.json<ProblemJson>().error.code).toBe('REQUEST_INVALID')
     } finally {
       await ctx.close()
     }
@@ -1111,6 +1117,116 @@ describe('see-through service guards', () => {
 })
 
 describe('see-through provider availability', () => {
+  it('uses a per-run worker URL and resolves its token reference', async () => {
+    const worker = await startWorkerServer(fixturePsdBytes())
+    const tokenRef = newId('secretRef')
+    const providerConfigs: Array<SeeThroughProviderConfig | undefined> = []
+    const { ctx, seed } = await fixture({
+      config: {},
+      factory: (mode, config) => {
+        providerConfigs.push(config)
+        return createSeeThroughProvider(mode, config ?? {})
+      },
+      secrets: {
+        resolve: async (value) => {
+          expect(value).toBe(tokenRef)
+          return 'per-run-worker-secret'
+        },
+        redact: (value) => value
+      }
+    })
+    try {
+      await acceptLayerReadyArt(ctx, seed)
+      const started = await startRun(
+        ctx,
+        seed,
+        {
+          providerMode: 'private_worker',
+          providerConfig: { baseUrl: worker.url, tokenRef }
+        },
+        'per-run-worker'
+      )
+      const run = await terminalRun(ctx, started.agentRunId)
+      expect(run.status).toBe('completed')
+      expect(providerConfigs).toEqual([{ worker: { baseUrl: worker.url, token: 'per-run-worker-secret' } }])
+    } finally {
+      await worker.close()
+      await ctx.close()
+    }
+  })
+
+  it('preserves environment configuration when provider overrides are partial', async () => {
+    const worker = await startWorkerServer(fixturePsdBytes())
+    const tokenRef = newId('secretRef')
+    let providerConfig: SeeThroughProviderConfig | undefined
+    const { ctx, seed } = await fixture({
+      config: {
+        worker: { baseUrl: worker.url, token: 'environment-worker-secret' }
+      },
+      modes: ['private_worker'],
+      factory: (mode, config) => {
+        providerConfig = config
+        return createSeeThroughProvider(mode, config ?? {})
+      },
+      secrets: {
+        resolve: async () => 'per-run-worker-secret',
+        redact: (value) => value
+      }
+    })
+    try {
+      await acceptLayerReadyArt(ctx, seed)
+      const started = await startRun(
+        ctx,
+        seed,
+        { providerMode: 'private_worker', providerConfig: { tokenRef } },
+        'partial-worker-config'
+      )
+      const run = await terminalRun(ctx, started.agentRunId)
+      expect(run.status).toBe('completed')
+      expect(providerConfig).toEqual({
+        worker: { baseUrl: worker.url, token: 'per-run-worker-secret' }
+      })
+    } finally {
+      await worker.close()
+      await ctx.close()
+    }
+  })
+
+  it('fails closed when a per-run token reference is missing', async () => {
+    const worker = await startWorkerServer(fixturePsdBytes())
+    const missingRef = newId('secretRef')
+    const { ctx, seed } = await fixture({
+      config: {},
+      factory: (mode, config) =>
+        createSeeThroughProvider(mode, config ?? { worker: { baseUrl: worker.url } }),
+      secrets: {
+        resolve: async () => {
+          throw new AppError('PROVIDER_NOT_CONFIGURED', {})
+        },
+        redact: (value) => value
+      }
+    })
+    try {
+      await acceptLayerReadyArt(ctx, seed)
+      const started = await startRun(
+        ctx,
+        seed,
+        {
+          providerMode: 'private_worker',
+          providerConfig: { baseUrl: worker.url, tokenRef: missingRef }
+        },
+        'missing-worker-secret'
+      )
+      const run = await terminalRun(ctx, started.agentRunId)
+      expect(run.status).toBe('failed')
+      expect(run.errorCode).toBe('LIVE2D_DECOMPOSE_UNAVAILABLE')
+      expect(worker.log.health).toBe(0)
+    } finally {
+      await worker.close()
+      await ctx.close()
+    }
+  })
+
   it('rejects unconfigured remote modes before creating a run', async () => {
     const { ctx, seed } = await fixture({ config: {} })
     try {
@@ -1153,7 +1269,6 @@ describe('see-through provider availability', () => {
     try {
       await acceptLayerReadyArt(ctx, seed)
       const started = await startRun(ctx, seed, { providerMode: 'private_worker' })
-      await approveRun(ctx, started.agentRunId)
       const run = await terminalRun(ctx, started.agentRunId)
       expect(run.status).toBe('failed')
       expect(run.errorCode).toBe('LIVE2D_DECOMPOSE_UNAVAILABLE')
@@ -1178,51 +1293,6 @@ describe('see-through provider availability', () => {
   })
 })
 
-describe('see-through finalizer deadline', () => {
-  it('records a late approval that arrives after the wall clock grace', async () => {
-    const psd = fixturePsdBytes()
-    let releaseRun: () => void = () => undefined
-    const released = new Promise<void>((resolve) => {
-      releaseRun = resolve
-    })
-    let markStarted: () => void = () => undefined
-    const started = new Promise<void>((resolve) => {
-      markStarted = resolve
-    })
-    const fakeClock = { value: 1_700_000_000_000 }
-    const timing: SeeThroughFinalizeTiming = {
-      now: () => fakeClock.value,
-      delay: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-    }
-    const { ctx, seed } = await fixture({
-      factory: () => ({
-        async run() {
-          markStarted()
-          await released
-          return { psdBytes: psd, providerVersion: 'late-worker', elapsedMs: 1, warnings: [] }
-        }
-      }),
-      timing
-    })
-    try {
-      await acceptLayerReadyArt(ctx, seed)
-      const startedRun = await startRun(ctx, seed, { providerMode: 'private_worker' })
-      await approveRun(ctx, startedRun.agentRunId)
-      await started
-      // 旧截止时间只含 maxWallTime + grace；审批等待耗尽后仍要在终态到来时收尾。
-      fakeClock.value += 900_000 + 30_000 + 1
-      releaseRun()
-      const editRun = await waitFor(
-        () => ctx.services.live2dEditRuns.listForDocument(seed.documentIds.layers)[0] ?? null
-      )
-      expect(editRun.agentRunId).toBe(startedRun.agentRunId)
-    } finally {
-      releaseRun()
-      await ctx.close()
-    }
-  })
-})
-
 describe('layer candidate scoping', () => {
   const IMPORT_DEFINITION: ProposalDefinition = {
     definitionId: LIVE2D_LAYERS_IMPORT_PSD_ID,
@@ -1240,7 +1310,7 @@ describe('layer candidate scoping', () => {
     proposalSchema: 'live2d-layer-agent-proposal/1'
   }
 
-  it('keeps import and decompose candidates separate from layer agent candidates', async () => {
+  it('keeps decompose candidates separate from layer agent candidates and still discovers import runs', async () => {
     const { ctx, seed } = await fixture(undefined)
     try {
       const importRunId = await recordProposalCandidate(ctx, seed.documentIds.layers, IMPORT_DEFINITION, {
@@ -1266,9 +1336,10 @@ describe('layer candidate scoping', () => {
         url: `/api/v1/live2d-project-versions/${seed.live2dProjectVersionId}/layers/candidates`,
         headers: ctx.auth
       })
+      // 导入直接写文档，候选列表只保留分解结果；历史导入候选不再混入。
       expect(
         candidates.json<{ items: Array<{ agentRunId: string }> }>().items.map((item) => item.agentRunId)
-      ).toEqual([decomposeRunId, importRunId])
+      ).toEqual([decomposeRunId])
 
       const agentCandidates = await ctx.app.inject({
         method: 'GET',

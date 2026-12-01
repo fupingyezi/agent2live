@@ -3,6 +3,7 @@ import { AppError } from '../../errors'
 import { readLimitedResponseBytes } from './see-through-download'
 import {
   normalizeHfSpaceUrl,
+  resolveSeeThroughParameters,
   type SeeThroughFetch,
   type SeeThroughProvider,
   type SeeThroughProviderInput,
@@ -15,8 +16,6 @@ const DEFAULT_TIMEOUT_MS = 600_000
 const DEFAULT_REVISION = 'main'
 
 const PSD_SIGNATURE = '8BPS'
-
-const CONSENT_HASH_PATTERN = /^[a-f0-9]{64}$/
 
 const QUOTA_PATTERN = /zero\s*gpu.*quota|quota\s+exceeded/i
 
@@ -197,9 +196,7 @@ export function createHfSeeThroughProvider(config: SeeThroughHfConfig): SeeThrou
 
   return {
     async run(input: SeeThroughProviderInput, signal: AbortSignal): Promise<SeeThroughProviderResult> {
-      if (input.consentHash === null || !CONSENT_HASH_PATTERN.test(input.consentHash)) {
-        throw new AppError('LIVE2D_DECOMPOSE_CONSENT_REQUIRED', {})
-      }
+      const parameters = resolveSeeThroughParameters(input.parameters)
       const startedAt = timing.now()
       const controller = new AbortController()
       let timedOut = false
@@ -265,9 +262,9 @@ export function createHfSeeThroughProvider(config: SeeThroughHfConfig): SeeThrou
                 orig_name: input.originalName,
                 mime_type: input.contentType
               },
-              1280,
-              0,
-              false
+              parameters.resolution,
+              parameters.seed,
+              parameters.split
             ]
           })
         })

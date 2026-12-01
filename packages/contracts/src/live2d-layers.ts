@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { agentRunStatusSchema } from './agent'
+import { providerBaseUrlSchema, providerSecretRefSchema } from './provider-shared'
 
 /** 单次 PSD 导入最多描述 256 个图层（含组），与解析器上限保持一致。 */
 export const PSD_IMPORT_MAX_LAYERS = 256
@@ -188,10 +189,40 @@ export const live2dDecomposeRunProviderModeSchema = z.enum(LIVE2D_DECOMPOSE_RUN_
 
 const consentHashSchema = z.string().regex(/^[a-f0-9]{64}$/)
 
-/** 分解请求只冻结提供方与上传授权；图层文档与立绘资产由版本与准备文档在服务端解析。 */
+/** 远程分解的可调参数；缺省值由提供方适配器补齐（分辨率 1280、种子 0、不拆分）。 */
+export const live2dDecomposeParametersSchema = z
+  .object({
+    resolution: z.number().int().min(256).max(4096).optional(),
+    seed: z.number().int().min(0).max(2_147_483_647).optional(),
+    split: z.boolean().optional()
+  })
+  .strict()
+
+export type Live2DDecomposeParameters = z.infer<typeof live2dDecomposeParametersSchema>
+
+/** 单次分解的服务覆盖只携带地址引用与钥匙串引用；Token 值始终由本机宿主解析。 */
+export const live2dDecomposeProviderConfigSchema = z
+  .object({
+    baseUrl: providerBaseUrlSchema
+      .refine((value) => !/\s/.test(value), {
+        message: 'provider URL must not contain whitespace'
+      })
+      .optional(),
+    tokenRef: providerSecretRefSchema.optional()
+  })
+  .strict()
+  .refine((value) => value.baseUrl !== undefined || value.tokenRef !== undefined, {
+    message: 'provider config must contain baseUrl or tokenRef'
+  })
+
+export type Live2DDecomposeProviderConfig = z.infer<typeof live2dDecomposeProviderConfigSchema>
+
+/** 分解请求冻结提供方、参数与上传授权；图层文档与立绘资产由版本与准备文档在服务端解析。 */
 export const startLive2DSeeThroughRunInputSchema = z
   .object({
     providerMode: live2dDecomposeProviderModeSchema,
+    providerConfig: live2dDecomposeProviderConfigSchema.optional(),
+    parameters: live2dDecomposeParametersSchema.optional(),
     consentHash: consentHashSchema.optional()
   })
   .strict()
