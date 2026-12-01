@@ -49,33 +49,30 @@ describe('LayerThumbnailStrip', () => {
     expect(screen.getByRole('heading', { level: 3, name: '图层缩略' })).toBeInTheDocument()
     expect(screen.getByText('按图层顺序排列')).toBeInTheDocument()
     expect(screen.getAllByTestId('layer-thumbnail')).toHaveLength(8)
-    expect(screen.getByTestId('layer-thumbnail-count')).toHaveTextContent('共 10 层')
     expect(screen.getByTestId('layer-thumbnail-more')).toHaveTextContent('还有 2 层')
   })
 
-  it('keeps the total count stable when the visible list is rerendered', () => {
+  it('keeps the remaining count stable when the visible list is rerendered', () => {
     const items = Array.from({ length: 9 }, (_, index) => layerItem(index))
     const { rerender } = render(<LayerThumbnailStrip items={items} />)
 
-    expect(screen.getByTestId('layer-thumbnail-count')).toHaveTextContent('共 9 层')
     rerender(<LayerThumbnailStrip items={items} />)
     expect(screen.getAllByTestId('layer-thumbnail')).toHaveLength(8)
-    expect(screen.getByTestId('layer-thumbnail-count')).toHaveTextContent('共 9 层')
     expect(screen.getByTestId('layer-thumbnail-more')).toHaveTextContent('还有 1 层')
   })
 
-  it('renders every layer when the candidate has fewer than eight entries', () => {
+  it('renders every layer with its own name when the candidate has fewer than eight entries', () => {
     render(<LayerThumbnailStrip items={[layerItem(0), layerItem(1), layerItem(2)]} />)
 
     expect(screen.getAllByTestId('layer-thumbnail')).toHaveLength(3)
-    expect(screen.getByTestId('layer-thumbnail-count')).toHaveTextContent('共 3 层')
+    expect(screen.getByText('图层 0')).toBeInTheDocument()
+    expect(screen.getByText('图层 1')).toBeInTheDocument()
     expect(screen.queryByTestId('layer-thumbnail-more')).not.toBeInTheDocument()
   })
 
   it('states that no preview is available for an empty layer list', () => {
     render(<LayerThumbnailStrip items={[]} />)
 
-    expect(screen.getByTestId('layer-thumbnail-count')).toHaveTextContent('共 0 层')
     expect(screen.getByText('没有可展示的图层预览。')).toBeInTheDocument()
   })
 
@@ -83,7 +80,6 @@ describe('LayerThumbnailStrip', () => {
     render(<LayerThumbnailStrip items={[]} loading />)
 
     expect(screen.getAllByTestId('layer-thumbnail-skeleton')).toHaveLength(8)
-    expect(screen.getByTestId('layer-thumbnail-count')).toHaveTextContent('计算中')
     expect(screen.getByText('分解完成后生成')).toBeInTheDocument()
     expect(screen.queryByText('没有可展示的图层预览。')).not.toBeInTheDocument()
   })

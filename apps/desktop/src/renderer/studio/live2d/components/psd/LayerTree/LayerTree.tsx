@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, TextField, Thumbnail } from '@agent2live/design-system'
+import { Button, TechnicalDetailsDisclosure, TextField, Thumbnail } from '@agent2live/design-system'
 import { useAssetUrl } from '@studio/hooks'
 import { Eye, EyeOff, Lock, Unlock } from 'lucide-react'
 import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
@@ -89,9 +89,6 @@ const LayerRow: React.FC<LayerRowProps> = ({
         >
           {item.name}
         </button>
-        {Math.round(item.opacity * 100) < 100 ? (
-          <span className={styles.layerCount}>{Math.round(item.opacity * 100)}%</span>
-        ) : null}
         <div className={styles.layerRowActions}>
           <Button
             size="icon"
@@ -167,10 +164,6 @@ const LayerInspector: React.FC<LayerInspectorProps> = ({
 
   return (
     <section className={styles.layerInspector} aria-label="当前图层编辑" data-testid="layer-inspector">
-      <header className={styles.layerInspectorHeader}>
-        <h3 className={styles.subTitle}>当前图层</h3>
-        <span className={styles.muted}>{item.name}</span>
-      </header>
       <div className={styles.layerControls}>
         <TextField
           className={styles.layerNameInput}
@@ -328,17 +321,24 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
           ))}
         </ul>
       )}
-      <LayerInspector
-        item={activeLayer}
-        index={activeIndex}
-        layerCount={state.items.length}
-        busy={busy}
-        onRename={onRename}
-        onOpacityChange={onOpacityChange}
-        onReorder={onReorder}
-        onRemove={onRemove}
-        onReplacePixels={onReplacePixels}
-      />
+      {activeLayer !== null ? (
+        <TechnicalDetailsDisclosure
+          className={styles.layerInspectorDisclosure ?? ''}
+          summary={<span className={styles.layerInspectorSummary}>当前图层 {activeLayer.name}</span>}
+        >
+          <LayerInspector
+            item={activeLayer}
+            index={activeIndex}
+            layerCount={state.items.length}
+            busy={busy}
+            onRename={onRename}
+            onOpacityChange={onOpacityChange}
+            onReorder={onReorder}
+            onRemove={onRemove}
+            onReplacePixels={onReplacePixels}
+          />
+        </TechnicalDetailsDisclosure>
+      ) : null}
       <div className={styles.layerFooter}>
         <Button size="sm" variant="secondary" disabled={busy} onClick={onAddLayer}>
           新建

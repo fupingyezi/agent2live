@@ -1,13 +1,11 @@
 import React from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ActionBar,
   Button,
-  ImageFrame,
   InlineNotice,
   StatusPill,
-  Thumbnail,
   WorkbenchLayout,
   useNotification,
   type StatusTone
@@ -15,9 +13,8 @@ import {
 import type { Live2DLayerDocumentState } from '@agent2live/contracts'
 import { uploadAsset } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
-import { useAssetUrl } from '@studio/hooks'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Redo2, Undo2 } from 'lucide-react'
-import { StageGateStrip, StageInfoBar } from '../../components'
+import { Redo2, Undo2 } from 'lucide-react'
+import { StageInfoBar } from '../../components'
 import {
   LayerAssistant,
   LayerTree,
@@ -31,9 +28,15 @@ import {
   patchLive2DDocument,
   redoLive2DDocument,
   rejectEditRun,
+  setLive2DStage,
   undoLive2DDocument
 } from '../../api/mutations'
-import { getLive2DDocument, listLive2DDocuments, listLive2DOperations } from '../../api/queries'
+import {
+  getLive2DDocument,
+  getLive2DVersion,
+  listLive2DDocuments,
+  listLive2DOperations
+} from '../../api/queries'
 import type { Live2DDocumentDto, Live2DEditOperationDto, Live2DEditRunDto } from '../../api/types'
 import { live2dHref } from '../../view-state'
 import {
@@ -50,6 +53,7 @@ import {
   psdViewModes,
   readLayerDocumentState,
   selectionSummary,
+  type PsdGateStatus,
   type PsdViewMode
 } from './psd-view'
 import {
@@ -71,14 +75,11 @@ export interface PsdViewProps {
   onDirtyChange?: (dirty: boolean) => void
 }
 
-interface DiffImageProps {
-  assetId: string | null
-  label: string
-}
-
 interface PsdDiffViewProps {
   candidate: Live2DEditRunDto
   base: Live2DLayerDocumentState
+  width: number
+  height: number
 }
 
 const CHANGE_LABELS = {
@@ -86,6 +87,13 @@ const CHANGE_LABELS = {
   removed: '删除',
   modified: '修改'
 } as const
+
+const GATE_STATUS_LABELS: Record<PsdGateStatus, string> = {
+  pass: '通过',
+  warning: '提示',
+  blocked: '阻塞',
+  pending: '待处理'
+}
 
 function failureText(error: unknown): string {
   if (error instanceof Error) return error.message.slice(0, 200)
@@ -134,53 +142,105 @@ function boundLabel(left: number, top: number, right: number, bottom: number): s
   return `${String(left)},${String(top)}–${String(right)},${String(bottom)}`
 }
 
-const DiffImage: React.FC<DiffImageProps> = ({ assetId, label }) => {
-  const { url } = useAssetUrl(assetId)
-  return (
-    <figure className={styles.preview}>
-      <ImageFrame className={styles.diffFrame}>
-        {url !== null ? <Thumbnail src={url} alt={label} /> : <span className={styles.muted}>无预览</span>}
-      </ImageFrame>
-      <figcaption className={styles.caption}>{label}</figcaption>
-    </figure>
-  )
+interface DiffBox {
+  key: string
+  kind: 'added' | 'removed' | 'modified'
+  left: string
+  top: string
+  width: string
+  height: string
 }
 
-/** 差异视图用候选冻结的前后证据做双栏对照；统计按图层包围盒估算，不伪造像素噪声。 */
-const PsdDiffView: React.FC<PsdDiffViewProps> = ({ candidate, base }) => {
+/**
+ * 差异视图把候选合成直接铺在画布上，再按图层包围盒叠加变化框；
+ * 统计仍按包围盒估算，不把预览尺寸当成像素级差异。
+ */
+const PsdDiffView: React.FC<PsdDiffViewProps> = ({ candidate, base, width, height }) => {
   const candidateState = readLayerDocumentState(candidate.candidateState)
+  const previewState = candidateState ?? base
   const changes = layerCandidateDiff(base, candidateState).changes
   const counts = layerCandidateDiffCounts(base, candidateState)
+  const candidateItems = new Map((candidateState?.items ?? []).map((item) => [item.id, item]))
+  const baseItems = new Map(base.items.map((item) => [item.id, item]))
+  const boxes: DiffBox[] = changes.flatMap((change) => {
+    const item =
+      change.kind === 'removed'
+        ? baseItems.get(change.layerId)
+        : (candidateItems.get(change.layerId) ?? baseItems.get(change.layerId))
+    if (item === undefined || width <= 0 || height <= 0) return []
+    const [left, top, right, bottom] = item.bbox
+    if (right <= left || bottom <= top) return []
+    return [
+      {
+        key: `${change.kind}:${change.layerId}`,
+        kind: change.kind,
+        left: `${String((left / width) * 100)}%`,
+        top: `${String((top / height) * 100)}%`,
+        width: `${String(((right - left) / width) * 100)}%`,
+        height: `${String(((bottom - top) / height) * 100)}%`
+      }
+    ]
+  })
   const bbox =
     counts.bbox === null
-      ? '变化 bbox —'
+      ? null
       : `变化 bbox ${boundLabel(counts.bbox.left, counts.bbox.top, counts.bbox.right, counts.bbox.bottom)}`
 
   return (
     <section className={styles.diffView} aria-label="差异预览" data-testid="psd-diff-view">
       <div className={styles.diffStage}>
-        <span className={styles.selectionChip}>{bbox}</span>
-        <div className={styles.comparison}>
-          <DiffImage assetId={candidate.beforeAssetIds[0] ?? null} label="修改前" />
-          <DiffImage assetId={candidate.afterAssetIds[0] ?? null} label="修改后" />
+        <div
+          className={styles.diffArtboard}
+          style={{ aspectRatio: `${String(width)} / ${String(height)}` }}
+          data-testid="psd-diff-artboard"
+        >
+          <PsdCanvas
+            state={previewState}
+            activeLayerId={null}
+            selection={null}
+            selectionPreview={null}
+            tool="wand"
+            tolerance={24}
+            contiguous
+            readOnly
+            ariaLabel="AI 候选差异预览"
+            testId="psd-diff-canvas"
+            onMaskResult={() => undefined}
+            onNudgeSelection={() => undefined}
+            onCommitSelectionMove={() => undefined}
+            onCancel={() => undefined}
+          />
+          {boxes.map((box) => (
+            <span
+              key={box.key}
+              className={styles.diffBox}
+              data-kind={box.kind}
+              data-testid="psd-diff-change"
+              style={{
+                left: box.left,
+                top: box.top,
+                width: box.width,
+                height: box.height
+              }}
+            />
+          ))}
+          {bbox !== null ? <span className={styles.diffChip}>{bbox}</span> : null}
         </div>
       </div>
-      <p className={styles.diffSummary} data-testid="psd-diff-summary">
-        差异 新增 {String(counts.addedPixels)} px 删除 {String(counts.removedPixels)} px 修改{' '}
-        {String(counts.modifiedPixels)} px
-      </p>
-      {changes.length > 0 ? (
-        <ul className={styles.diffChangeList} aria-label="图层差异">
-          {changes.map((change) => (
-            <li key={`${change.kind}:${change.layerId}`}>
-              {change.name}（{CHANGE_LABELS[change.kind]}）
-            </li>
+      <div className={styles.diffFooter}>
+        <p className={styles.diffSummary} data-testid="psd-diff-summary">
+          差异 新增 {String(counts.addedPixels)} px 删除 {String(counts.removedPixels)} px 修改{' '}
+          {String(counts.modifiedPixels)} px
+        </p>
+        <div className={styles.diffLegend} aria-label="差异图例">
+          {(['added', 'removed', 'modified'] as const).map((kind) => (
+            <span key={kind} data-kind={kind}>
+              {CHANGE_LABELS[kind]}
+            </span>
           ))}
-        </ul>
-      ) : (
-        <p className={styles.muted}>没有可展示的图层差异。</p>
-      )}
-      <p className={styles.muted}>统计按图层包围盒估算。</p>
+          <span className={styles.muted}>亚像素噪声已隐藏</span>
+        </div>
+      </div>
     </section>
   )
 }
@@ -209,20 +269,13 @@ const PsdUnavailableWorkbench: React.FC<PsdUnavailableWorkbenchProps> = ({
     : '图层文档内容无法读取，回到图层工作台重新采用候选。'
   const statusLabel = empty ? '图层文档为空' : '图层文档不可用'
   const modes = psdViewModes(false)
-  const gates = [
-    {
-      id: 'layer-document',
-      label: '图层文档',
-      status: empty ? ('pending' as const) : ('blocked' as const)
-    }
-  ]
   const gateSummary = empty ? '本页验收 0 通过 0 提示' : '本页验收 0 通过 1 阻塞'
 
   return (
     <WorkbenchLayout
       layout="cards"
-      contextSize={240}
-      inspectorSize="var(--live2d-inspector-size, 384px)"
+      contextSize={264}
+      inspectorSize="344px"
       topbar={
         <div className={styles.stageChrome}>
           <StageInfoBar
@@ -242,7 +295,9 @@ const PsdUnavailableWorkbench: React.FC<PsdUnavailableWorkbenchProps> = ({
                 <Button size="icon" variant="quiet" aria-label="重做" data-testid="document-redo" disabled>
                   <Redo2 size={16} aria-hidden="true" />
                 </Button>
-                <StatusPill label={statusLabel} tone={empty ? 'warning' : 'danger'} />
+                <span className={styles.gateBadge} data-testid="psd-gate-summary" title={gateSummary}>
+                  {gateSummary}
+                </span>
                 <div className={styles.modeSwitch} role="group" aria-label="画布视图">
                   {modes.map((option) => (
                     <Button
@@ -263,7 +318,6 @@ const PsdUnavailableWorkbench: React.FC<PsdUnavailableWorkbenchProps> = ({
               </>
             }
           />
-          <StageGateStrip items={gates} summary={gateSummary} compact />
         </div>
       }
       context={
@@ -361,6 +415,7 @@ const PsdUnavailableWorkbench: React.FC<PsdUnavailableWorkbenchProps> = ({
 }
 
 export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versionId, onDirtyChange }) => {
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const store = usePsdStore()
   const { notify } = useNotification()
@@ -519,10 +574,17 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     }
   }
 
-  const commit = (): void => {
-    void runAction('commit', async () => {
-      const committed = await store.commitBatch()
-      if (committed) await invalidateDocument()
+  /** 完成修层先提交未保存草稿，再推进版本阶段并打开绑定页。 */
+  const complete = (): void => {
+    void runAction('complete', async () => {
+      if (store.dirty) {
+        const committed = await store.commitBatch()
+        if (!committed) return
+      }
+      await invalidateDocument()
+      const version = await getLive2DVersion(versionId)
+      await setLive2DStage(versionId, 'rig', version.rowVersion)
+      navigate(live2dHref({ characterId, projectId, versionId, stage: 'rig' }))
     })
   }
 
@@ -728,10 +790,13 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const candidateCounts = activeCandidate === null ? null : layerCandidateDiffCounts(state, candidateState)
   const gateItems = psdGateItems(state, selection, store.dirty, activeCandidate)
   const gateLabel = psdGateSummaryLabel(gateItems)
-  const documentPill: { label: string; tone: StatusTone } = store.dirty
-    ? { label: '图层文档有未保存修改', tone: 'warning' }
-    : { label: '图层文档已保存', tone: 'success' }
-  const candidatePill =
+  const gateDetails = gateItems
+    .map(
+      (item) =>
+        `${item.label}：${GATE_STATUS_LABELS[item.status]}${item.detail === undefined ? '' : `（${item.detail}）`}`
+    )
+    .join('\n')
+  const candidateBadge =
     activeCandidate === null
       ? null
       : activeCandidate.status === 'stale'
@@ -774,8 +839,8 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   return (
     <WorkbenchLayout
       layout="cards"
-      contextSize={240}
-      inspectorSize="var(--live2d-inspector-size, 384px)"
+      contextSize={264}
+      inspectorSize="344px"
       topbar={
         <div className={styles.stageChrome}>
           <StageInfoBar
@@ -809,12 +874,19 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
                 >
                   <Redo2 size={16} aria-hidden="true" />
                 </Button>
-                <span data-testid="psd-candidate-status">
-                  <StatusPill
-                    label={candidatePill?.label ?? documentPill.label}
-                    tone={candidatePill?.tone ?? documentPill.tone}
-                  />
-                </span>
+                {viewMode === 'diff' ? (
+                  <span data-testid="psd-diff-badge">
+                    <StatusPill label="差异视图" tone="neutral" />
+                  </span>
+                ) : candidateBadge !== null ? (
+                  <span data-testid="psd-candidate-badge">
+                    <StatusPill label={candidateBadge.label} tone={candidateBadge.tone} />
+                  </span>
+                ) : (
+                  <span className={styles.gateBadge} data-testid="psd-gate-summary" title={gateDetails}>
+                    {gateLabel}
+                  </span>
+                )}
                 <div className={styles.modeSwitch} role="group" aria-label="画布视图">
                   {modeOptions.map((option) => (
                     <Button
@@ -836,7 +908,6 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
               </>
             }
           />
-          <StageGateStrip items={gateItems} summary={gateLabel} compact />
         </div>
       }
       context={
@@ -873,19 +944,20 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
       actionBar={
         <ActionBar
           busy={actionBusy}
-          status={<span data-testid="psd-action-status">{actionStatus}</span>}
+          status={
+            <span data-testid="psd-action-status">
+              <span data-testid="psd-candidate-status">{actionStatus}</span>
+            </span>
+          }
           testId="psd-action-bar"
         >
           {activeCandidate === null ? (
             <>
-              <Button asChild variant="quiet">
-                <Link to={layersHref}>返回图层</Link>
-              </Button>
               <Button variant="secondary" disabled={!canUndo || actionBusy} onClick={undo}>
                 撤销一步
               </Button>
-              <Button variant="primary" disabled={!store.dirty || actionBusy} onClick={commit}>
-                提交修改
+              <Button variant="primary" disabled={actionBusy} onClick={complete}>
+                完成修层
               </Button>
             </>
           ) : (
@@ -903,11 +975,6 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
                   丢弃候选
                 </Button>
               )}
-              {store.dirty ? (
-                <Button variant="secondary" disabled={actionBusy} onClick={commit}>
-                  提交修改
-                </Button>
-              ) : null}
               <Button
                 variant="primary"
                 data-testid="psd-action-accept"
@@ -977,7 +1044,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
               onCancel={() => undefined}
             />
           ) : viewMode === 'diff' && activeCandidate !== null ? (
-            <PsdDiffView candidate={activeCandidate} base={state} />
+            <PsdDiffView candidate={activeCandidate} base={state} width={state.width} height={state.height} />
           ) : (
             <InlineNotice tone="warning">候选内容无法读取，无法生成预览。</InlineNotice>
           )}
@@ -992,13 +1059,15 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
                 </>
               ) : (
                 <>
-                  <span
-                    className={styles.selectionBadge}
-                    data-testid="psd-selection-state"
-                    data-active={selection !== null ? 'true' : 'false'}
-                  >
-                    {selection !== null ? '已建立选区' : '未建立选区'}
-                  </span>
+                  {selection === null ? (
+                    <span
+                      className={styles.selectionBadge}
+                      data-testid="psd-selection-state"
+                      data-active="false"
+                    >
+                      未建立选区
+                    </span>
+                  ) : null}
                   {selection !== null ? (
                     <>
                       <span>选区 {formatPixelCount(selectionSummaryValue.pixels)} px</span>
@@ -1020,6 +1089,12 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
                 </>
               )}
             </span>
+            <span className={styles.selectionStatusText}>
+              <span>当前层 {activeLayer?.name ?? '—'}</span>
+              {viewMode !== 'current' ? (
+                <span>{modeOptions.find((option) => option.id === viewMode)?.label}</span>
+              ) : null}
+            </span>
             {viewMode === 'current' ? (
               <span className={styles.selectionStatusActions}>
                 <Button size="sm" variant="quiet" disabled={activeLayer === null} onClick={selectAll}>
@@ -1033,66 +1108,8 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
                 >
                   清除选区
                 </Button>
-                {selection !== null ? (
-                  <>
-                    <Button
-                      size="icon"
-                      variant="quiet"
-                      aria-label="选区左移"
-                      onClick={() => nudgeSelection(-1, 0)}
-                    >
-                      <ArrowLeft size={16} aria-hidden="true" />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="quiet"
-                      aria-label="选区右移"
-                      onClick={() => nudgeSelection(1, 0)}
-                    >
-                      <ArrowRight size={16} aria-hidden="true" />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="quiet"
-                      aria-label="选区上移"
-                      onClick={() => nudgeSelection(0, -1)}
-                    >
-                      <ArrowUp size={16} aria-hidden="true" />
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="quiet"
-                      aria-label="选区下移"
-                      onClick={() => nudgeSelection(0, 1)}
-                    >
-                      <ArrowDown size={16} aria-hidden="true" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={selectionPreview === null}
-                      onClick={commitSelectionMove}
-                    >
-                      应用选区移动
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="quiet"
-                      disabled={selectionPreview === null}
-                      onClick={cancelSelectionMove}
-                    >
-                      取消选区移动
-                    </Button>
-                  </>
-                ) : null}
               </span>
             ) : null}
-            <span className={styles.selectionStatusText}>
-              <span>当前层 {activeLayer?.name ?? '—'}</span>
-              {viewMode !== 'current' ? (
-                <span>{modeOptions.find((option) => option.id === viewMode)?.label}</span>
-              ) : null}
-            </span>
           </footer>
         </div>
       </div>

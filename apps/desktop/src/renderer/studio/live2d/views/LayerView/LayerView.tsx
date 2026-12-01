@@ -54,7 +54,6 @@ import {
   LayerThumbnailStrip,
   PsdImportControl,
   SeeThroughConsentDialog,
-  StageGateStrip,
   type LayerPreviewMode,
   type SeeThroughConsentInput
 } from '../../components'
@@ -66,7 +65,6 @@ import {
   candidateSourceLabel,
   layerAcceptHref,
   layerCandidatePreviews,
-  layerGateItems,
   layerPageState,
   layerRoleLabel,
   layerStageFacts,
@@ -88,6 +86,8 @@ export interface LayerViewProps {
   projectId: string
   versionId: string
   versionNumber?: number
+  /** 顶栏状态跟随分解/失败切换，未运行时回落到图层文档的通用保存态。 */
+  onStatusChange?: (label: string | null) => void
 }
 
 interface ActiveLayerRun extends LayerActiveRun {
@@ -130,17 +130,15 @@ interface LayerCandidateRowProps {
   candidate: Live2DEditRunDto
   currentLayerDocument: Live2DDocumentDto | null
   busy: boolean
-  onAccept(runId: string): void
   onReject(runId: string): void
 }
 
-interface LayerCandidateControlProps {
+interface LayerCandidateBarProps {
   candidates: readonly Live2DEditRunDto[]
-  selected: Live2DEditRunDto | null
+  selected: Live2DEditRunDto
   currentLayerDocument: Live2DDocumentDto | null
   busy: boolean
   onSelect(runId: string): void
-  onAccept(runId: string): void
   onReject(runId: string): void
 }
 
@@ -208,11 +206,11 @@ const LayerCandidateRow: React.FC<LayerCandidateRowProps> = ({
   candidate,
   currentLayerDocument,
   busy,
-  onAccept,
   onReject
 }) => {
   const summary = layerSummary(candidate.candidateState)
-  const blockReason = candidateAcceptBlockReason(candidate, currentLayerDocument)
+  const blockReason =
+    candidate.status === 'preview_ready' ? candidateAcceptBlockReason(candidate, currentLayerDocument) : null
   return (
     <div
       className={styles.candidateRow}
@@ -220,82 +218,64 @@ const LayerCandidateRow: React.FC<LayerCandidateRowProps> = ({
       data-status={candidate.status}
       data-selected="true"
     >
-      <div className={styles.candidateInfo}>
-        <span className={styles.candidateSource}>{candidateSourceLabel(candidateSource(candidate))}</span>
-        <StatusPill
-          label={LAYER_CANDIDATE_STATUS_LABELS[candidate.status]}
-          tone={CANDIDATE_STATUS_TONES[candidate.status]}
-        />
-        <span className={styles.candidateMeta}>
-          {summary === null ? '内容无法读取' : `${String(summary.layerCount)} 层`}
-        </span>
-      </div>
+      <span className={styles.candidateSource}>{candidateSourceLabel(candidateSource(candidate))}</span>
+      <StatusPill
+        label={LAYER_CANDIDATE_STATUS_LABELS[candidate.status]}
+        tone={CANDIDATE_STATUS_TONES[candidate.status]}
+      />
+      <span className={styles.candidateMeta}>
+        {summary === null ? '内容无法读取' : `${String(summary.layerCount)} 层`}
+      </span>
+      <Button size="sm" variant="quiet" disabled={busy} onClick={() => onReject(candidate.id)}>
+        拒绝候选
+      </Button>
       {summary !== null && summary.rolesMissing.length > 0 ? (
         <p className={styles.candidateReason}>
           缺少必需角色：{summary.rolesMissing.map((role) => layerRoleLabel(role)).join('、')}
         </p>
       ) : null}
-      {blockReason !== null && candidate.status === 'preview_ready' ? (
-        <p className={styles.candidateReason}>{blockReason}</p>
-      ) : null}
-      <div className={styles.candidateActions}>
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={busy || blockReason !== null}
-          onClick={() => onAccept(candidate.id)}
-        >
-          采用这套图层
-        </Button>
-        <Button size="sm" variant="quiet" disabled={busy} onClick={() => onReject(candidate.id)}>
-          拒绝候选
-        </Button>
-      </div>
+      {blockReason !== null ? <p className={styles.candidateReason}>{blockReason}</p> : null}
     </div>
   )
 }
 
-/** 候选选择压缩成中心卡头的一行控制，避免和右侧两张审查卡争夺空间。 */
-const LayerCandidateControl: React.FC<LayerCandidateControlProps> = ({
+/**
+ * 候选条只在多候选或当前候选不可采用时出现；设计稿的常规单候选状态
+ * 不显示候选选择，采用动作只保留下方操作条一处。
+ */
+const LayerCandidateBar: React.FC<LayerCandidateBarProps> = ({
   candidates,
   selected,
   currentLayerDocument,
   busy,
   onSelect,
-  onAccept,
   onReject
 }) => {
-  if (candidates.length === 0) return null
   return (
-    <section className={styles.candidateControl} aria-label="图层候选" data-testid="layer-candidate-list">
-      <div className={styles.candidateToolbar}>
-        <span className={styles.candidateLabel}>候选</span>
-        <Select
-          aria-label="选择图层候选"
-          value={selected?.id ?? ''}
-          onValueChange={(value) => onSelect(value)}
-        >
-          {candidates.map((candidate) => {
-            const summary = layerSummary(candidate.candidateState)
-            return (
-              <option key={candidate.id} value={candidate.id}>
-                {candidateSourceLabel(candidateSource(candidate))} ·{' '}
-                {LAYER_CANDIDATE_STATUS_LABELS[candidate.status]}
-                {summary === null ? '' : ` · ${String(summary.layerCount)} 层`}
-              </option>
-            )
-          })}
-        </Select>
-      </div>
-      {selected !== null ? (
-        <LayerCandidateRow
-          candidate={selected}
-          currentLayerDocument={currentLayerDocument}
-          busy={busy}
-          onAccept={onAccept}
-          onReject={onReject}
-        />
+    <section className={styles.candidateBar} aria-label="图层候选" data-testid="layer-candidate-bar">
+      {candidates.length > 1 ? (
+        <div className={styles.candidateToolbar} data-testid="layer-candidate-list">
+          <span className={styles.candidateLabel}>候选</span>
+          <Select aria-label="选择图层候选" value={selected.id} onValueChange={(value) => onSelect(value)}>
+            {candidates.map((candidate) => {
+              const summary = layerSummary(candidate.candidateState)
+              return (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidateSourceLabel(candidateSource(candidate))} ·{' '}
+                  {LAYER_CANDIDATE_STATUS_LABELS[candidate.status]}
+                  {summary === null ? '' : ` · ${String(summary.layerCount)} 层`}
+                </option>
+              )
+            })}
+          </Select>
+        </div>
       ) : null}
+      <LayerCandidateRow
+        candidate={selected}
+        currentLayerDocument={currentLayerDocument}
+        busy={busy}
+        onReject={onReject}
+      />
     </section>
   )
 }
@@ -316,20 +296,43 @@ const LayerInventoryRow: React.FC<LayerInventoryRowProps> = ({ item, roleCount }
       <span className={styles.layerName} title={item.name}>
         {item.name}
       </span>
-      <span className={styles.layerRole}>{layerRoleLabel(item.role)}</span>
-      <span className={styles.layerCount} title={`同角色 ${String(roleCount)} 层`}>
-        {roleCount}
-      </span>
-      <span className={styles.eye} role="img" aria-label={item.visible ? '可见' : '隐藏'}>
+      {roleCount > 1 ? (
+        <span className={styles.layerCount} title={`同角色 ${String(roleCount)} 层`}>
+          {roleCount}
+        </span>
+      ) : null}
+      <span
+        className={styles.stateDot}
+        data-visible={item.visible ? 'true' : 'false'}
+        data-testid="layer-inventory-visibility"
+        role="img"
+        aria-label={item.visible ? '可见' : '隐藏'}
+      />
+      <span
+        className={styles.lockIcon}
+        data-locked={item.locked ? 'true' : 'false'}
+        data-testid="layer-inventory-lock"
+        role="img"
+        aria-label={item.locked ? '已锁定' : '未锁定'}
+      >
         <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path
-            d="M1.5 8s2.4-4.2 6.5-4.2S14.5 8 14.5 8s-2.4 4.2-6.5 4.2S1.5 8 1.5 8Z"
-            fill="none"
+          <rect
+            x="3"
+            y="7"
+            width="10"
+            height="7"
+            rx="1.5"
+            fill={item.locked ? 'currentColor' : 'none'}
             stroke="currentColor"
             strokeWidth="1.2"
           />
-          <circle cx="8" cy="8" r="1.9" fill="none" stroke="currentColor" strokeWidth="1.2" />
-          {item.visible ? null : <path d="M3 13 13 3" fill="none" stroke="currentColor" strokeWidth="1.2" />}
+          <path
+            d="M5 7V5a3 3 0 0 1 6 0v2"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+          />
         </svg>
       </span>
     </li>
@@ -361,7 +364,11 @@ const LayerInventoryCard: React.FC<LayerInventoryCardProps> = ({
       : `图层 ${String(items.length)} · 文件夹 — · 空白层 ${String(blankLayers)}`
 
   return (
-    <section className={styles.card} aria-label="图层清单" data-testid="layer-inventory">
+    <section
+      className={`${styles.card} ${styles.inventoryCard}`}
+      aria-label="图层清单"
+      data-testid="layer-inventory"
+    >
       <header className={styles.cardHeader}>
         <div className={styles.cardHeading}>
           <h2 className={styles.cardTitle}>图层清单</h2>
@@ -386,12 +393,16 @@ const LayerInventoryCard: React.FC<LayerInventoryCardProps> = ({
           ))}
         </ul>
       ) : failed ? (
-        <div className={styles.emptyBlock}>
-          <p className={styles.emptyTitle}>分解没有返回图层</p>
-          <p className={styles.muted}>清单为空时不能采用，也不能进图层工作台。</p>
+        <div className={styles.cardBody}>
+          <div className={styles.emptyBlock}>
+            <p className={styles.emptyTitle}>分解没有返回图层</p>
+            <p className={styles.muted}>清单为空时不能采用，也不能进图层工作台。</p>
+          </div>
         </div>
       ) : visibleItems.length === 0 ? (
-        <p className={styles.muted}>还没有图层清单。</p>
+        <div className={styles.cardBody}>
+          <p className={styles.muted}>还没有图层清单。</p>
+        </div>
       ) : (
         <ul className={styles.layerRows}>
           {visibleItems.map((item) => (
@@ -450,50 +461,68 @@ const LayerCompositionCheck: React.FC<LayerCompositionCheckProps> = ({
         : '被遮挡的后层不用在这一页补，进图层工作台用选区补更快。'
 
   return (
-    <section className={styles.card} aria-label="合成检查" data-testid="layer-composition-check">
+    <section
+      className={`${styles.card} ${styles.checkCard}`}
+      aria-label="合成检查"
+      data-testid="layer-composition-check"
+    >
       <header className={styles.cardHeader}>
         <h2 className={styles.cardTitle}>合成检查</h2>
         <span data-testid="layer-composition-status">
           <StatusPill label={badge.label} tone={badge.tone} />
         </span>
       </header>
-      {loading || noContent ? (
-        <InlineNotice tone="info">{note}</InlineNotice>
-      ) : (
-        <>
-          <div className={styles.checkRows}>
-            <LayerCompositionRow
-              id="composite"
-              label="合成误差"
-              value={compositeValue}
-              status={facts.compositeErrorPercent === null ? '待测' : exceeded ? '超阈值' : '通过'}
-              tone={facts.compositeErrorPercent === null ? 'neutral' : exceeded ? 'danger' : 'success'}
-            />
-            <LayerCompositionRow
-              id="missing"
-              label="缺失风险"
-              value={missingRisk === null ? '—' : `${String(missingRisk)} 处`}
-              status={missingRisk === null ? '待测' : missingRisk > 0 ? '需修层' : '通过'}
-              tone={missingRisk === null ? 'neutral' : missingRisk > 0 ? 'warning' : 'success'}
-            />
-            <LayerCompositionRow
-              id="occluded"
-              label="被遮挡区域"
-              value={facts.occludedRegions === null ? '—' : `${String(facts.occludedRegions)} 处`}
-              status={facts.occludedRegions === null ? '待测' : facts.occludedRegions > 0 ? '需修层' : '通过'}
-              tone={
-                facts.occludedRegions === null ? 'neutral' : facts.occludedRegions > 0 ? 'warning' : 'success'
-              }
-            />
-          </div>
-          <InlineNotice tone={exceeded ? 'danger' : 'info'}>{note}</InlineNotice>
-        </>
-      )}
+      <div className={styles.cardBody}>
+        {loading || noContent ? (
+          <InlineNotice tone="info">{note}</InlineNotice>
+        ) : (
+          <>
+            <div className={styles.checkRows}>
+              <LayerCompositionRow
+                id="composite"
+                label="合成误差"
+                value={compositeValue}
+                status={facts.compositeErrorPercent === null ? '待测' : exceeded ? '超阈值' : '通过'}
+                tone={facts.compositeErrorPercent === null ? 'neutral' : exceeded ? 'danger' : 'success'}
+              />
+              <LayerCompositionRow
+                id="missing"
+                label="缺失风险"
+                value={missingRisk === null ? '—' : `${String(missingRisk)} 处`}
+                status={missingRisk === null ? '待测' : missingRisk > 0 ? '需修层' : '通过'}
+                tone={missingRisk === null ? 'neutral' : missingRisk > 0 ? 'warning' : 'success'}
+              />
+              <LayerCompositionRow
+                id="occluded"
+                label="被遮挡区域"
+                value={facts.occludedRegions === null ? '—' : `${String(facts.occludedRegions)} 处`}
+                status={
+                  facts.occludedRegions === null ? '待测' : facts.occludedRegions > 0 ? '需修层' : '通过'
+                }
+                tone={
+                  facts.occludedRegions === null
+                    ? 'neutral'
+                    : facts.occludedRegions > 0
+                      ? 'warning'
+                      : 'success'
+                }
+              />
+            </div>
+            <InlineNotice tone={exceeded ? 'danger' : 'info'}>{note}</InlineNotice>
+          </>
+        )}
+      </div>
     </section>
   )
 }
 
-export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, versionId, versionNumber }) => {
+export const LayerView: React.FC<LayerViewProps> = ({
+  characterId,
+  projectId,
+  versionId,
+  versionNumber,
+  onStatusChange
+}) => {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { notify } = useNotification()
@@ -578,6 +607,21 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     candidates,
     activeRun: effectiveActiveRun
   })
+  const topbarStatus = uploading
+    ? '导入中'
+    : phase === 'decomposing'
+      ? '分解中'
+      : phase === 'failed'
+        ? '图层文档未建立'
+        : null
+
+  React.useEffect(() => {
+    onStatusChange?.(topbarStatus)
+  }, [onStatusChange, topbarStatus])
+
+  React.useEffect(() => {
+    return () => onStatusChange?.(null)
+  }, [onStatusChange])
   const selectedCandidate = React.useMemo(() => {
     const explicit = candidates.find((candidate) => candidate.id === selectedRunId)
     return explicit ?? candidates[0] ?? null
@@ -607,6 +651,11 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     selectedViewCandidate === null
       ? '还没有可采用的候选。'
       : candidateAcceptBlockReason(selectedViewCandidate, layersDocument)
+  const candidateReady =
+    selectedCandidate !== null &&
+    (selectedCandidate.status === 'accepted' ||
+      (selectedCandidate.status === 'preview_ready' && acceptBlockReason === null))
+  const showCandidateBar = selectedCandidate !== null && (candidates.length > 1 || !candidateReady)
 
   React.useEffect(() => {
     if (!activeRunRunning) return
@@ -850,7 +899,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     <>
       <WorkbenchLayout
         layout="cards"
-        inspectorSize="var(--live2d-inspector-size, 384px)"
+        inspectorSize="336px"
         inspector={
           <div className={styles.inspector}>
             <LayerInventoryCard
@@ -866,11 +915,6 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
               hasCompositePreview={selectedPreviews?.compositeAssetId != null || selectedItems.length > 0}
               loading={inventoryLoading}
               failed={inventoryFailed}
-            />
-            <StageGateStrip
-              compact
-              items={layerGateItems(layersDocument, selectedViewCandidate)}
-              summary="图层验收"
             />
           </div>
         }
@@ -946,16 +990,16 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
                 {sourceArtVersion === null ? '—' : `第 ${String(sourceArtVersion)} 版`}
               </span>
             </span>
-            <span className={styles.fact} data-testid="layer-fact-size">
+            <span className={`${styles.fact} ${styles.factTag}`} data-testid="layer-fact-size">
               {canvasSize}
             </span>
-            <span className={styles.fact} data-testid="layer-fact-decomposer">
+            <span className={`${styles.fact} ${styles.factTag}`} data-testid="layer-fact-decomposer">
               {decomposerLabel(stageFacts)}
             </span>
-            <span className={styles.fact} data-testid="layer-fact-feather">
+            <span className={`${styles.fact} ${styles.factTag}`} data-testid="layer-fact-feather">
               {featherLabel(stageFacts)}
             </span>
-            <span className={styles.fact} data-testid="layer-fact-min-area">
+            <span className={`${styles.fact} ${styles.factTag}`} data-testid="layer-fact-min-area">
               {minLayerAreaLabel(stageFacts)}
             </span>
             <div className={styles.factActions}>
@@ -975,6 +1019,17 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
             </div>
           </div>
 
+          {showCandidateBar && selectedCandidate !== null ? (
+            <LayerCandidateBar
+              candidates={candidates}
+              selected={selectedCandidate}
+              currentLayerDocument={layersDocument}
+              busy={busy !== null}
+              onSelect={setSelectedRunId}
+              onReject={reject}
+            />
+          ) : null}
+
           <section className={styles.centerCard} aria-label="分层结果">
             <LayerReviewCanvas
               candidate={selectedViewCandidate}
@@ -983,19 +1038,6 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
               mode={previewMode}
               sourceAssetId={layerReadyAssetId}
               failureCode={currentRun?.errorCode ?? null}
-              candidateControl={
-                candidates.length > 0 ? (
-                  <LayerCandidateControl
-                    candidates={candidates}
-                    selected={selectedViewCandidate}
-                    currentLayerDocument={layersDocument}
-                    busy={busy !== null}
-                    onSelect={setSelectedRunId}
-                    onAccept={accept}
-                    onReject={reject}
-                  />
-                ) : null
-              }
               onModeChange={setPreviewMode}
               onOpenPreparation={() => navigate(preparationHref)}
               onImportPsd={focusPsdImport}

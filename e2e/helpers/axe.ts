@@ -10,6 +10,7 @@ export interface AxeViolationSummary {
   impact: string | null
   help: string
   nodes: number
+  targets: string[]
 }
 
 export interface AxePageResult {
@@ -89,7 +90,8 @@ export async function scanAxe(page: Page, name: string): Promise<AxePageResult> 
       id: violation.id,
       impact: violation.impact ?? null,
       help: violation.help,
-      nodes: violation.nodes.length
+      nodes: violation.nodes.length,
+      targets: violation.nodes.map((node) => node.target.join(' '))
     }))
   }
 }

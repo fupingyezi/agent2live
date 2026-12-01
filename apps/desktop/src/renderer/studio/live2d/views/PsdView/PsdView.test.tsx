@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import type { Live2DLayerDocumentItem } from '@agent2live/contracts'
 import { NotificationProvider } from '@agent2live/design-system'
 import type { Live2DDocumentDto, Live2DEditOperationDto, Live2DEditRunDto } from '../../api/types'
@@ -13,6 +13,7 @@ import type { Live2DDocumentDto, Live2DEditOperationDto, Live2DEditRunDto } from
 const queryApi = vi.hoisted(() => ({
   listLive2DDocuments: vi.fn(),
   getLive2DDocument: vi.fn(),
+  getLive2DVersion: vi.fn(),
   listLive2DOperations: vi.fn(),
   listLayerAgentRuns: vi.fn()
 }))
@@ -25,6 +26,7 @@ const mutationApi = vi.hoisted(() => ({
   redoLive2DDocument: vi.fn(),
   acceptEditRun: vi.fn(),
   rejectEditRun: vi.fn(),
+  setLive2DStage: vi.fn(),
   startLayerAgentRun: vi.fn()
 }))
 
@@ -257,6 +259,18 @@ beforeEach(() => {
 
   queryApi.listLive2DDocuments.mockReset().mockResolvedValue([layersDocument()])
   queryApi.getLive2DDocument.mockReset().mockImplementation(async () => layersDocument())
+  queryApi.getLive2DVersion.mockReset().mockResolvedValue({
+    id: 'l2dv_1',
+    live2dProjectId: 'l2d_1',
+    parentVersionId: null,
+    sourceArtVersionId: 'artv_1',
+    sourceArtVersionNumber: 1,
+    versionNumber: 1,
+    stage: 'psd',
+    createdAt: '2026-11-29T01:00:00.000Z',
+    updatedAt: '2026-11-29T01:00:00.000Z',
+    rowVersion: 3
+  })
   queryApi.listLive2DOperations.mockReset().mockImplementation(async () => operationList)
   queryApi.listLayerAgentRuns.mockReset().mockImplementation(async () => layerCandidates)
   studioApi.uploadAsset.mockReset().mockResolvedValue({ id: 'mask-asset' })
@@ -289,6 +303,18 @@ beforeEach(() => {
     return layersDocument()
   })
   mutationApi.rejectEditRun.mockReset().mockImplementation(async () => candidate())
+  mutationApi.setLive2DStage.mockReset().mockImplementation(async () => ({
+    id: 'l2dv_1',
+    live2dProjectId: 'l2d_1',
+    parentVersionId: null,
+    sourceArtVersionId: 'artv_1',
+    sourceArtVersionNumber: 1,
+    versionNumber: 1,
+    stage: 'rig',
+    createdAt: '2026-11-29T01:00:00.000Z',
+    updatedAt: '2026-11-29T01:00:00.000Z',
+    rowVersion: 4
+  }))
   mutationApi.startLayerAgentRun.mockReset().mockResolvedValue({ agentRunId: 'run-mask-1' })
 })
 
@@ -296,12 +322,18 @@ afterEach(() => {
   cleanup()
 })
 
+const LocationView: React.FC = () => {
+  const location = useLocation()
+  return <div data-testid="location-display">{`${location.pathname}${location.search}`}</div>
+}
+
 function renderPage(props: Partial<React.ComponentProps<typeof PsdView>> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <NotificationProvider>
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/characters/chr_1/live2d?stage=psd']}>
+          <LocationView />
           <PsdView characterId="chr_1" projectId="l2d_1" versionId="l2dv_1" versionNumber={1} {...props} />
         </MemoryRouter>
       </QueryClientProvider>
@@ -325,6 +357,11 @@ function selectFile(input: HTMLElement, file: File): void {
 
 function selectLayer(name = '脸'): void {
   fireEvent.click(screen.getByRole('button', { name: `选择图层 ${name}` }))
+}
+
+/** 当前图层编辑收在折叠区，交互前先展开它。 */
+function openLayerInspector(): void {
+  fireEvent.click(screen.getByText(/^当前图层/))
 }
 
 async function waitForPage(): Promise<void> {
@@ -362,6 +399,7 @@ describe('PsdView', () => {
     await waitForPage()
 
     selectLayer()
+    openLayerInspector()
     const row = screen.getByTestId('layer-row-face')
     const inspector = screen.getByTestId('layer-inspector')
     expect(within(inspector).getByLabelText('重命名图层 脸')).toBeDisabled()
@@ -395,9 +433,10 @@ describe('PsdView', () => {
     await waitForPage()
 
     const card = await screen.findByTestId('layer-candidate-cand-1')
-    expect(within(card).getByText('让脸更柔和')).toBeInTheDocument()
-    expect(within(card).getByText(/影响图层：脸/)).toBeInTheDocument()
-    expect(within(card).getByText('变化像素（包围盒估算）：32')).toBeInTheDocument()
+    expect(screen.getByTestId('psd-candidate-badge')).toHaveTextContent('AI 候选待接受')
+    expect(screen.queryByTestId('psd-gate-summary')).not.toBeInTheDocument()
+    expect(screen.getByTestId('psd-chat-intent')).toHaveTextContent('让脸更柔和')
+    expect(within(card).getByText('柔化脸部叠层')).toBeInTheDocument()
     expect(within(card).getByRole('img', { name: '修改前' })).toHaveAttribute('src', 'blob:asset-before')
     expect(within(card).getByRole('img', { name: '修改后' })).toHaveAttribute('src', 'blob:asset-after')
     expect(within(card).getByText('校验通过')).toBeInTheDocument()
@@ -500,6 +539,7 @@ describe('PsdView', () => {
     renderPage()
     await waitForPage()
     selectLayer()
+    openLayerInspector()
 
     const opacity = screen.getByLabelText('不透明度 脸')
     fireEvent.change(opacity, { target: { value: '20' } })
@@ -507,7 +547,7 @@ describe('PsdView', () => {
     fireEvent.change(opacity, { target: { value: '30' } })
     expect(usePsdStore.getState().pending).toHaveLength(1)
 
-    await user.click(screen.getByRole('button', { name: '提交修改' }))
+    await user.click(screen.getByRole('button', { name: '完成修层' }))
 
     await waitFor(() => {
       expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
@@ -519,6 +559,10 @@ describe('PsdView', () => {
     const committedItems = (state as { items: Live2DLayerDocumentItem[] }).items
     expect(committedItems.find((item) => item.id === 'face')?.opacity).toBeCloseTo(0.3)
     expect(usePsdStore.getState().dirty).toBe(false)
+    await waitFor(() => {
+      expect(mutationApi.setLive2DStage).toHaveBeenCalledWith('l2dv_1', 'rig', 3)
+      expect(screen.getByTestId('location-display')).toHaveTextContent('stage=rig')
+    })
   })
 
   it('moves layers toward the top by increasing their state index', async () => {
@@ -526,6 +570,7 @@ describe('PsdView', () => {
     renderPage()
     await waitForPage()
     selectLayer()
+    openLayerInspector()
 
     const row = screen.getByTestId('layer-row-face')
     const inspector = screen.getByTestId('layer-inspector')
@@ -571,7 +616,7 @@ describe('PsdView', () => {
     })
     expect(usePsdStore.getState().pending).toEqual([{ type: 'add_layer', layer: added }])
 
-    await user.click(screen.getByRole('button', { name: '提交修改' }))
+    await user.click(screen.getByRole('button', { name: '完成修层' }))
     await waitFor(() => {
       expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
     })
@@ -582,6 +627,7 @@ describe('PsdView', () => {
     renderPage()
     await waitForPage()
     selectLayer()
+    openLayerInspector()
 
     selectFile(screen.getByTestId('layer-pixels-face'), pngFile(8, 4))
 
@@ -610,6 +656,7 @@ describe('PsdView', () => {
     renderPage()
     await waitForPage()
     selectLayer()
+    openLayerInspector()
 
     selectFile(screen.getByTestId('layer-pixels-face'), pngFile(7, 4))
 
@@ -626,6 +673,7 @@ describe('PsdView', () => {
     renderPage()
     await waitForPage()
     selectLayer()
+    openLayerInspector()
 
     selectFile(
       screen.getByTestId('layer-pixels-face'),
@@ -647,6 +695,7 @@ describe('PsdView', () => {
       expect(onDirtyChange).toHaveBeenCalledWith(false)
     })
     selectLayer()
+    openLayerInspector()
 
     fireEvent.change(screen.getByLabelText('不透明度 脸'), { target: { value: '40' } })
 
@@ -666,6 +715,7 @@ describe('PsdView', () => {
     expect(within(stageBar).getByText('最近编辑')).toBeInTheDocument()
     expect(within(stageBar).getByText('1 步')).toBeInTheDocument()
     expect(within(stageBar).getByText('32 × 32')).toBeInTheDocument()
+    expect(within(stageBar).getByTestId('psd-gate-summary')).toHaveTextContent('本页验收')
 
     const context = screen.getByRole('complementary', { name: '页面上下文' })
     expect(within(context).getByTestId('layer-row-face')).toBeInTheDocument()
@@ -693,7 +743,7 @@ describe('PsdView', () => {
     expect(screen.getByTestId('workbench-layout')).toHaveAttribute('data-context', 'open')
     expect(screen.getByRole('region', { name: '图层' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'AI 图层助手' })).toBeInTheDocument()
-    expect(screen.getByTestId('live2d-stage-gate-strip')).toBeInTheDocument()
+    expect(screen.getByTestId('psd-gate-summary')).toHaveTextContent('本页验收')
     expect(screen.getByRole('button', { name: '魔棒 W' })).toBeDisabled()
 
     const card = screen.getByTestId('psd-empty-card')
@@ -778,9 +828,11 @@ describe('PsdView', () => {
     expect(screen.queryByTestId('psd-canvas')).not.toBeInTheDocument()
 
     await user.click(screen.getByTestId('psd-mode-diff'))
+    expect(screen.getByTestId('psd-diff-badge')).toHaveTextContent('差异视图')
     const diff = screen.getByTestId('psd-diff-view')
-    expect(within(diff).getByRole('img', { name: '修改前' })).toHaveAttribute('src', 'blob:asset-before')
-    expect(within(diff).getByRole('img', { name: '修改后' })).toHaveAttribute('src', 'blob:asset-after')
+    expect(within(diff).getByTestId('psd-diff-canvas')).toBeInTheDocument()
+    expect(within(diff).getAllByTestId('psd-diff-change').length).toBeGreaterThan(0)
+    expect(within(diff).getByText('亚像素噪声已隐藏')).toBeInTheDocument()
     expect(screen.getByTestId('psd-diff-summary')).toHaveTextContent('差异 新增 0 px 删除 0 px 修改 32 px')
     expect(screen.getByTestId('psd-action-status')).toHaveTextContent('差异视图')
     expect(screen.getByRole('button', { name: '返回当前' })).toBeInTheDocument()

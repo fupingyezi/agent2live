@@ -21,6 +21,7 @@ const MAX_VISIBLE_THUMBNAILS = 8
 
 const LayerThumbnail: React.FC<LayerThumbnailProps> = ({ item, flagged }) => {
   const { url, isLoading } = useAssetUrl(item.previewAssetId)
+  const title = `${layerRoleLabel(item.role)} · ${item.name}`
   return (
     <figure
       className={flagged ? `${styles.thumbnail} ${styles.thumbnailFlagged}` : styles.thumbnail}
@@ -31,19 +32,22 @@ const LayerThumbnail: React.FC<LayerThumbnailProps> = ({ item, flagged }) => {
         {isLoading ? (
           <span className={styles.placeholder}>加载中…</span>
         ) : url !== null ? (
-          <Thumbnail className={styles.image} src={url} alt={`${layerRoleLabel(item.role)} · ${item.name}`} />
+          <Thumbnail className={styles.image} src={url} alt={title} />
         ) : (
           <span className={styles.placeholder}>预览不可用</span>
         )}
       </ImageFrame>
-      <figcaption className={styles.caption} title={`${layerRoleLabel(item.role)} · ${item.name}`}>
-        {layerRoleLabel(item.role)} · {item.name}
+      <figcaption className={styles.caption} title={title}>
+        {item.name}
       </figcaption>
     </figure>
   )
 }
 
-/** 缩略图条只展开前八层，剩余数量用稳定文本说明；总数始终来自完整图层列表。 */
+/**
+ * 缩略条只展开前八层，剩余数量贴在缩略行尾部；行名只显示图层名，
+ * 角色说明保留在提示里，避免每个缩略图下方出现两段文本。
+ */
 export const LayerThumbnailStrip: React.FC<LayerThumbnailStripProps> = ({
   items,
   loading = false,
@@ -53,16 +57,12 @@ export const LayerThumbnailStrip: React.FC<LayerThumbnailStripProps> = ({
   const visible = items.slice(0, MAX_VISIBLE_THUMBNAILS)
   const remaining = items.length - visible.length
   const flagged = new Set(flaggedRoles)
+  const subtitle = loading ? '分解完成后生成' : failed ? '分解失败，没有缩略' : '按图层顺序排列'
   return (
     <section className={styles.strip} aria-label="图层缩略图" data-testid="layer-thumbnail-strip">
       <header className={styles.header}>
-        <div className={styles.heading}>
-          <h3 className={styles.title}>图层缩略</h3>
-          <p className={styles.count} data-testid="layer-thumbnail-count">
-            {loading ? '计算中' : `共 ${String(items.length)} 层`}
-          </p>
-        </div>
-        <p className={styles.subtitle}>{failed ? '分解失败，没有缩略' : '按图层顺序排列'}</p>
+        <h3 className={styles.title}>图层缩略</h3>
+        <p className={styles.subtitle}>{subtitle}</p>
       </header>
       {loading ? (
         <div className={styles.items} aria-hidden="true">
@@ -79,15 +79,13 @@ export const LayerThumbnailStrip: React.FC<LayerThumbnailStripProps> = ({
           {visible.map((item) => (
             <LayerThumbnail key={item.id} item={item} flagged={flagged.has(item.role)} />
           ))}
+          {remaining > 0 ? (
+            <p className={styles.remaining} data-testid="layer-thumbnail-more">
+              还有 {remaining} 层
+            </p>
+          ) : null}
         </div>
       )}
-      {loading ? (
-        <p className={styles.remaining}>分解完成后生成</p>
-      ) : !failed && remaining > 0 ? (
-        <p className={styles.remaining} data-testid="layer-thumbnail-more">
-          还有 {remaining} 层
-        </p>
-      ) : null}
     </section>
   )
 }

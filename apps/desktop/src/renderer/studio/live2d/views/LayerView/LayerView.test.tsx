@@ -76,6 +76,7 @@ interface LayerItemInput {
   name?: string
   previewAssetId?: string
   visible?: boolean
+  locked?: boolean
 }
 
 function layerItems(items: LayerItemInput[]) {
@@ -88,7 +89,7 @@ function layerItems(items: LayerItemInput[]) {
     opacity: 1,
     blendMode: 'normal',
     previewAssetId: item.previewAssetId ?? `ast_${item.id}`,
-    locked: false
+    locked: item.locked ?? false
   }))
 }
 
@@ -399,9 +400,10 @@ describe('LayerView', () => {
     renderPage()
     await waitForLayerPage()
 
-    const card = screen.getByTestId('layer-candidate-edit_run_1')
+    const bar = screen.getByTestId('layer-candidate-bar')
+    const card = within(bar).getByTestId('layer-candidate-edit_run_1')
     expect(within(card).getByText('缺少必需角色：嘴')).toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: '采用这套图层' })).toBeDisabled()
+    expect(within(card).queryByRole('button', { name: '采用这套图层' })).not.toBeInTheDocument()
 
     const actions = screen.getByTestId('workbench-actions')
     expect(within(actions).getByRole('button', { name: '采用这套图层' })).toBeDisabled()
@@ -413,10 +415,11 @@ describe('LayerView', () => {
     renderPage()
     await waitForLayerPage()
 
-    const card = screen.getByTestId('layer-candidate-edit_run_1')
+    const bar = screen.getByTestId('layer-candidate-bar')
+    const card = within(bar).getByTestId('layer-candidate-edit_run_1')
     expect(within(card).getByText('PSD 导入')).toBeInTheDocument()
     expect(within(card).getByText('基准已变化')).toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: '采用这套图层' })).toBeDisabled()
+    expect(within(card).queryByRole('button', { name: '采用这套图层' })).not.toBeInTheDocument()
 
     const actions = screen.getByTestId('workbench-actions')
     expect(within(actions).getByRole('button', { name: '采用这套图层' })).toBeDisabled()
@@ -469,8 +472,8 @@ describe('LayerView', () => {
     renderPage()
     await waitForLayerPage()
 
-    const card = screen.getByTestId('layer-candidate-edit_run_1')
-    const acceptButton = within(card).getByRole('button', { name: '采用这套图层' })
+    const actions = screen.getByTestId('workbench-actions')
+    const acceptButton = within(actions).getByRole('button', { name: '采用这套图层' })
     expect(acceptButton).toBeEnabled()
 
     await user.click(acceptButton)
@@ -564,8 +567,9 @@ describe('LayerView', () => {
     expect(within(facts).getByTestId('layer-fact-min-area')).toHaveTextContent('最小层面积 400px²')
     expect(screen.getByRole('button', { name: '重新分层' })).toBeInTheDocument()
     expect(
-      within(screen.getByTestId('layer-review-header')).getByTestId('layer-candidate-list')
-    ).toBeInTheDocument()
+      within(screen.getByTestId('layer-review-header')).queryByTestId('layer-candidate-list')
+    ).not.toBeInTheDocument()
+    expect(screen.queryByTestId('layer-candidate-bar')).not.toBeInTheDocument()
 
     const inventory = screen.getByTestId('layer-inventory')
     expect(within(inventory).getByTestId('layer-inventory-count')).toHaveTextContent('4 层')
@@ -584,6 +588,49 @@ describe('LayerView', () => {
     expect(
       within(check).getByText('被遮挡的后层不用在这一页补，进图层工作台用选区补更快。')
     ).toBeInTheDocument()
+  })
+
+  it('shows eight thumbnails in the preview strip and counts the remaining layers', async () => {
+    const extraLayers: LayerItemInput[] = Array.from({ length: 6 }, (_, index) => ({
+      id: `layer_extra_${String(index)}`,
+      role: 'other',
+      name: `extra ${String(index)}`
+    }))
+    candidates = [candidate({ candidateState: layerState({ items: [...REQUIRED_ITEMS, ...extraLayers] }) })]
+    renderPage()
+    await waitForLayerPage()
+
+    expect(screen.getAllByTestId('layer-thumbnail')).toHaveLength(8)
+    expect(screen.getByTestId('layer-thumbnail-more')).toHaveTextContent('还有 2 层')
+  })
+
+  it('marks visibility and lock state directly on inventory rows', async () => {
+    candidates = [
+      candidate({
+        candidateState: layerState({
+          items: [
+            ...REQUIRED_ITEMS,
+            { id: 'layer_hidden', role: 'other', name: 'hidden layer', visible: false },
+            { id: 'layer_locked', role: 'other', name: 'locked layer', locked: true }
+          ]
+        })
+      })
+    ]
+    renderPage()
+    await waitForLayerPage()
+
+    const inventory = screen.getByTestId('layer-inventory')
+    const allRows = within(inventory).getAllByTestId('layer-inventory-row')
+    const hidden = allRows.find((row) => row.textContent?.includes('hidden layer'))
+    const locked = allRows.find((row) => row.textContent?.includes('locked layer'))
+    expect(hidden?.querySelector('[data-testid="layer-inventory-visibility"]')).toHaveAttribute(
+      'aria-label',
+      '隐藏'
+    )
+    expect(locked?.querySelector('[data-testid="layer-inventory-lock"]')).toHaveAttribute(
+      'aria-label',
+      '已锁定'
+    )
   })
 
   it('filters the layer inventory to visible layers', async () => {
@@ -639,7 +686,7 @@ describe('LayerView', () => {
     expect(within(actions).queryByRole('button', { name: '采用这套图层' })).not.toBeInTheDocument()
   })
 
-  it('keeps the inspector to the two design cards plus the compact acceptance strip', async () => {
+  it('keeps the inspector to the two design cards', async () => {
     renderPage()
     await waitForLayerPage()
 
@@ -649,9 +696,7 @@ describe('LayerView', () => {
     expect(within(inspector).queryByTestId('psd-import-control')).not.toBeInTheDocument()
     expect(within(inspector).queryByText('See-through 分解')).not.toBeInTheDocument()
     expect(within(inspector).queryByTestId('layer-candidate-list')).not.toBeInTheDocument()
-    const strip = within(inspector).getByTestId('live2d-stage-gate-strip')
-    expect(strip).toHaveTextContent('图层验收')
-    expect(strip).toHaveTextContent('图层候选')
+    expect(within(inspector).queryByTestId('live2d-stage-gate-strip')).not.toBeInTheDocument()
   })
 
   it('shows the failed decomposition state with empty inventory and retry actions', async () => {

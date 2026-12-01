@@ -30,6 +30,7 @@ import {
   listEditRuns,
   listLayerCandidates,
   listLayerRuns,
+  listRigAgentRuns,
   listVersions,
   markPreparationReady,
   patchDocument,
@@ -38,6 +39,7 @@ import {
   startAudit,
   startLayerAgentRun,
   startModelBuild,
+  startRigAgentRun,
   startSeeThroughRun,
   waitFor,
   waitForAgentRun,
@@ -53,6 +55,7 @@ export type Live2DUiStateId =
   | 'preparation-blocker'
   | 'layer-preview'
   | 'layer-failed'
+  | 'psd-normal'
   | 'psd-candidate'
   | 'rig-acceptance'
   | 'rig-rebind'
@@ -348,6 +351,13 @@ async function seedLayerFailed(api: ApiClient): Promise<Live2DUiState> {
   return asState(seed, 'layer-failed', 'layers')
 }
 
+async function seedPsdNormal(api: ApiClient): Promise<Live2DUiState> {
+  const seed = await seedLayeredBase(api)
+  await acceptPsdCandidate(api, seed.versionId)
+  await advanceStage(api, seed, 'psd')
+  return asState(seed, 'psd-normal', 'psd')
+}
+
 async function seedPsdCandidate(api: ApiClient): Promise<Live2DUiState> {
   const seed = await seedLayeredBase(api)
   const layers = await acceptPsdCandidate(api, seed.versionId)
@@ -436,8 +446,33 @@ async function seedBoundRig(api: ApiClient): Promise<RigSeed> {
   return { seed, rig: saved, rigState: bound }
 }
 
+/** 验收态的助手带上一条绑定候选，截图才能覆盖设计里的候选对话。 */
+async function seedRigCandidate(api: ApiClient, rigDocument: Live2DDocumentDto): Promise<void> {
+  const started = await startRigAgentRun(api, rigDocument.id, {
+    intent: '眨眼时左眼闭得比右眼慢一点',
+    targetPartIds: ['body-part'],
+    expectedDocumentRowVersion: rigDocument.rowVersion
+  })
+  await approveIfRequested(api, started.agentRunId)
+  const run = await waitForAgentRun(api, started.agentRunId, [
+    'completed',
+    'failed',
+    'cancelled',
+    'unknown_outcome'
+  ])
+  if (run.status !== 'completed') {
+    throw new Error(`rig agent run ${started.agentRunId} ended as ${run.status}`)
+  }
+  await waitFor(
+    () => listRigAgentRuns(api, rigDocument.id),
+    (runs) => runs.some((entry) => entry.status === 'preview_ready'),
+    { label: 'rig agent candidate', timeoutMs: 60_000 }
+  )
+}
+
 async function seedRigStates(api: ApiClient): Promise<Live2DUiState[]> {
   const acceptance = await seedBoundRig(api)
+  await seedRigCandidate(api, acceptance.rig)
   const acceptanceState = asState(acceptance.seed, 'rig-acceptance', 'rig')
   const rebindSeed = await seedBoundRig(api)
   const unbound = await patchDocument(api, rebindSeed.rig.id, rebindSeed.rig.rowVersion, {
@@ -451,14 +486,37 @@ async function seedRigStates(api: ApiClient): Promise<Live2DUiState[]> {
   return [acceptanceState, rebindState]
 }
 
-export async function seedLive2DUiStates(api: ApiClient): Promise<Live2DUiState[]> {
+/**
+ * 状态按阶段独立播种：视觉核对可以只请求当前阶段的截图，
+ * 避免无关阶段的前置数据或模型构建阻塞对齐。
+ */
+export async function seedLive2DUiStates(
+  api: ApiClient,
+  requested?: readonly Live2DUiStateId[]
+): Promise<Live2DUiState[]> {
+  const wanted = new Set<Live2DUiStateId>(
+    requested ?? [
+      'preparation-preview',
+      'preparation-blocker',
+      'layer-preview',
+      'layer-failed',
+      'psd-normal',
+      'psd-candidate',
+      'rig-acceptance',
+      'rig-rebind'
+    ]
+  )
   const states: Live2DUiState[] = []
-  states.push(await seedPreparationPreview(api))
-  states.push(await seedPreparationBlocker(api))
-  states.push(await seedLayerPreview(api))
-  states.push(await seedLayerFailed(api))
-  states.push(await seedPsdCandidate(api))
-  states.push(...(await seedRigStates(api)))
+  if (wanted.has('preparation-preview')) states.push(await seedPreparationPreview(api))
+  if (wanted.has('preparation-blocker')) states.push(await seedPreparationBlocker(api))
+  if (wanted.has('layer-preview')) states.push(await seedLayerPreview(api))
+  if (wanted.has('layer-failed')) states.push(await seedLayerFailed(api))
+  if (wanted.has('psd-normal')) states.push(await seedPsdNormal(api))
+  if (wanted.has('psd-candidate')) states.push(await seedPsdCandidate(api))
+  if (wanted.has('rig-acceptance') || wanted.has('rig-rebind')) {
+    const rigStates = await seedRigStates(api)
+    states.push(...rigStates.filter((state) => wanted.has(state.id)))
+  }
   return states
 }
 
@@ -488,7 +546,9 @@ export async function waitForLive2DUiState(page: Page, state: Live2DUiState): Pr
       await expect(page.getByTestId('layer-inventory-count')).toContainText('5 层', {
         timeout: 30_000
       })
-      await expect(page.getByTestId('layer-candidate-list')).toBeVisible()
+      await expect(page.getByTestId('layer-review-count')).toContainText('5 层', {
+        timeout: 30_000
+      })
       return
     case 'layer-failed':
       await expect(page.getByTestId('layer-page')).toHaveAttribute('data-state', 'failed', {
@@ -497,6 +557,13 @@ export async function waitForLive2DUiState(page: Page, state: Live2DUiState): Pr
       await expect(page.getByTestId('layer-page')).toContainText('分解服务不可用', {
         timeout: 30_000
       })
+      return
+    case 'psd-normal':
+      await expect(page.getByTestId('psd-page')).toHaveAttribute('data-state', 'clean', {
+        timeout: 30_000
+      })
+      await expect(page.getByTestId('psd-canvas')).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByTestId('psd-action-accept')).toHaveCount(0)
       return
     case 'psd-candidate':
       await expect(page.getByTestId('psd-page')).toHaveAttribute('data-state', 'clean', {
@@ -516,6 +583,9 @@ export async function waitForLive2DUiState(page: Page, state: Live2DUiState): Pr
       })
       await expect(page.getByTestId('handoff-ready')).toContainText('项必需探针通过', {
         timeout: 60_000
+      })
+      await expect(page.locator('[data-testid^="rig-candidate-"]').first()).toBeVisible({
+        timeout: 30_000
       })
       return
     case 'rig-rebind':

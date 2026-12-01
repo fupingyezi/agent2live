@@ -1,6 +1,6 @@
 import React from 'react'
 import { destroyStage, loadLive2DModel, type LoadedLive2D } from '@agent2live/live2d-runtime'
-import { InlineNotice, Spinner, StatusPill, type StatusTone } from '@agent2live/design-system'
+import { InlineNotice, Spinner } from '@agent2live/design-system'
 import type { ModelBuildDto } from '../../../api/types'
 import type { RigProbeRecord } from '../../../views/RigView/rig-view'
 import styles from '../rig-components.module.scss'
@@ -21,22 +21,6 @@ export interface RigCanvasProps {
 }
 
 type CanvasStatus = 'empty' | 'loading' | 'ready' | 'missing_core' | 'error'
-
-const STATUS_LABELS: Record<CanvasStatus, string> = {
-  empty: '等待构建',
-  loading: '加载中',
-  ready: '已加载',
-  missing_core: 'Core 缺失',
-  error: '加载失败'
-}
-
-const STATUS_TONES: Record<CanvasStatus, StatusTone> = {
-  empty: 'neutral',
-  loading: 'accent',
-  ready: 'success',
-  missing_core: 'warning',
-  error: 'danger'
-}
 
 function errorMessageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -135,10 +119,7 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
           <span className={styles.subTitle}>{title}</span>
           {subtitle ? <span className={styles.canvasSubtitle}>{subtitle}</span> : null}
         </span>
-        <span className={styles.row}>
-          {tools}
-          <StatusPill label={STATUS_LABELS[status]} tone={STATUS_TONES[status]} />
-        </span>
+        <span className={styles.row}>{tools}</span>
       </header>
       <div className={styles.canvasFrame}>
         <canvas ref={canvasRef} className={styles.canvas} aria-label="Live2D 模型预览" />

@@ -1,27 +1,26 @@
 .canvas {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
 }
 
 .cardHeader {
   display: flex;
-  flex-direction: column;
-  gap: var(--a2l-space-2);
-  padding: var(--a2l-space-3) var(--a2l-space-4);
+  flex: 0 0 auto;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--a2l-space-4);
   border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
 }
 
 .headerMain {
   display: flex;
-  flex-wrap: wrap;
+  flex: 1 1 auto;
   align-items: center;
   justify-content: space-between;
   gap: var(--a2l-space-2);
-}
-
-.headerCandidates {
-  display: flex;
   min-width: 0;
 }
 
@@ -47,6 +46,7 @@
 
 .modes {
   display: inline-flex;
+  flex: 0 0 auto;
   gap: var(--a2l-space-1);
   padding: 2px;
   background: var(--a2l-color-surface-subtle);
@@ -55,6 +55,7 @@
 
 .status {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: var(--a2l-space-1);
   padding: var(--a2l-space-3) var(--a2l-space-4) 0;
@@ -115,10 +116,11 @@
 
 .frame {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
   justify-content: center;
   width: 100%;
-  max-height: 46vh;
+  min-height: 240px;
   margin: var(--a2l-space-3) var(--a2l-space-4) 0;
   padding: var(--a2l-space-3);
   overflow: hidden;
@@ -134,6 +136,15 @@
     10px -10px,
     -10px 0;
   background-size: 20px 20px;
+}
+
+.artboard {
+  position: relative;
+  height: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  background: var(--a2l-color-surface);
+  border-radius: var(--a2l-radius-sm);
 }
 
 .image {
@@ -163,11 +174,12 @@
 
 .progressPanel {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: var(--a2l-space-2);
-  margin: 0 var(--a2l-space-4);
+  margin: var(--a2l-space-3) var(--a2l-space-4) 0;
   padding: var(--a2l-space-3) 0;
-  border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-top: var(--a2l-border-width) solid var(--a2l-color-border);
 }
 
 .progressHeader {

@@ -61,6 +61,8 @@ export interface RigViewProps {
   versionId: string
   versionNumber?: number
   versionStage?: string | null
+  /** 顶栏保存态由绑定页状态驱动：更新中、待重绑和交付就绪都不能只显示“已保存”。 */
+  onStatusChange?: (label: string | null) => void
 }
 
 interface RigExperienceRow {
@@ -102,7 +104,8 @@ export const RigView: React.FC<RigViewProps> = ({
   projectId,
   versionId,
   versionNumber,
-  versionStage = null
+  versionStage = null,
+  onStatusChange
 }) => {
   const queryClient = useQueryClient()
   const { notify } = useNotification()
@@ -170,6 +173,30 @@ export const RigView: React.FC<RigViewProps> = ({
   const rebindState = externalImport ? null : rigRebindState(staleWarning, layerDocument)
   const delivered = acceptance.delivered || selectedBuild?.status === 'handoff_ready'
   const selectedProbe = rigProbeRecordMatchesBuild(probeRecord, selectedBuild) ? probeRecord : null
+  const rebindSteps =
+    layerDocument !== null && layerDocument.rowVersion > 1
+      ? ` ${String(layerDocument.rowVersion - 1)} 步`
+      : ''
+  const topbarStatus = updating
+    ? '正在更新模型'
+    : rebindState !== null
+      ? '绑定需要重做'
+      : delivered
+        ? '交付就绪'
+        : null
+  const deliveredAt = selectedBuild === null ? null : (selectedBuild.finishedAt ?? selectedBuild.createdAt)
+  const rebindAssistantText =
+    rebindState === null
+      ? null
+      : `图层文档改过${rebindSteps}，绑定用的是改动前的内容。重新绑定沿用参数和动作配置，只重算网格与物理；模型 第 ${String(versionNumber ?? '—')} 版照常跑，重绑完再构建一次就有第 ${String((versionNumber ?? 0) + 1)} 版。`
+
+  React.useEffect(() => {
+    onStatusChange?.(topbarStatus)
+  }, [onStatusChange, topbarStatus])
+
+  React.useEffect(() => {
+    return () => onStatusChange?.(null)
+  }, [onStatusChange])
 
   const selectedBuildIdentity =
     selectedBuild === null ? null : `${selectedBuild.id}:${selectedBuild.inputHash}`
@@ -331,7 +358,6 @@ export const RigView: React.FC<RigViewProps> = ({
     starting: busy === 'build'
   })
   const canRebind = rigDocument !== null && rigState !== null && layerDocument !== null && busy === null
-  const psdHref = live2dHref({ characterId, projectId, versionId, stage: 'psd' })
   const layersHref = live2dHref({ characterId, projectId, versionId, stage: 'layers' })
   const activeExperienceLabel = EXPERIENCE_ROWS.find((row) => row.id === activeExperience)?.label ?? '待机'
   const progressSuffix = updateProgress === null ? '' : ` ${String(Math.round(updateProgress))}%`
@@ -347,18 +373,14 @@ export const RigView: React.FC<RigViewProps> = ({
             : delivered
               ? `已标记交付就绪 · 模型 第 ${String(versionNumber ?? '—')} 版保留，再构建一次会新建构建`
               : acceptance.ready
-                ? `本页验收 ${String(passCount)} 项通过 · 可以标记交付就绪`
+                ? `本页验收 ${String(passCount)} 项通过 · 可以交付`
                 : `本页验收 ${String(passCount)} 项通过 · ${acceptance.handoffReason ?? '等待验收'}`
-  const rebindSteps =
-    layerDocument !== null && layerDocument.rowVersion > 1
-      ? ` ${String(layerDocument.rowVersion - 1)} 步`
-      : ''
   const statusFact = updating
     ? { text: '正在更新模型', tone: 'accent' }
     : rebindState !== null
       ? { text: `图层已改${rebindSteps}`, tone: 'warning' }
       : delivered
-        ? { text: '已标记交付就绪', tone: 'success' }
+        ? { text: '交付就绪', tone: 'success' }
         : externalImport
           ? { text: '外部模型包', tone: 'accent' }
           : { text: '绑定与图层同步', tone: 'success' }
@@ -389,29 +411,22 @@ export const RigView: React.FC<RigViewProps> = ({
   return (
     <WorkbenchLayout
       layout="cards"
-      inspectorSize="var(--live2d-inspector-size, 384px)"
+      inspectorSize="344px"
       inspector={
         <div className={styles.inspector}>
-          {delivered ? (
-            <section className={styles.card} aria-label="交付状态" data-testid="rig-delivered-summary">
-              <header className={styles.cardHeader}>
-                <h2 className={styles.cardTitle}>已标记交付就绪</h2>
-                <StatusPill label="已标记交付就绪" tone="success" />
-              </header>
-              <p className={styles.muted}>
-                {`模型 第 ${String(versionNumber ?? '—')} 版保留。再构建一次会新建构建，可以重新标记交付就绪。`}
-              </p>
-            </section>
-          ) : null}
-
           {rigDocument !== null && rigState !== null ? (
             <RigAssistant
               versionId={versionId}
+              versionNumber={versionNumber ?? null}
               document={rigDocument}
               state={rigState}
               layerState={layerState}
               busy={busy !== null || updating}
               modelUpdating={updating}
+              delivered={delivered}
+              deliveredAt={deliveredAt}
+              activeExperienceLabel={activeExperienceLabel}
+              rebindAssistantText={rebindAssistantText}
               layersHref={layersHref}
               acceptanceSlot={acceptanceSlot}
               onApplyOperations={applyOperations}
@@ -466,9 +481,6 @@ export const RigView: React.FC<RigViewProps> = ({
             </>
           ) : (
             <>
-              <Button asChild variant="quiet" size="sm">
-                <Link to={psdHref}>返回 PSD</Link>
-              </Button>
               <Button variant="secondary" size="sm" disabled={canUndo} onClick={undoEdit}>
                 撤销修改
               </Button>
@@ -505,10 +517,12 @@ export const RigView: React.FC<RigViewProps> = ({
                 </>
               )
             },
-            {
-              label: '构建',
-              value: selectedBuild === null ? '—' : formatBuildTime(selectedBuild)
-            },
+            rebindState !== null
+              ? { label: '绑定', value: '基于编辑前' }
+              : {
+                  label: '构建',
+                  value: selectedBuild === null ? '—' : formatBuildTime(selectedBuild)
+                },
             { label: '参数', value: String(rigState?.parameters.length ?? 0) },
             { label: '动作', value: motionCountLabel(selectedProbe) }
           ]}
@@ -608,7 +622,6 @@ export const RigView: React.FC<RigViewProps> = ({
 
           <RigStateBanner
             state={rebindState}
-            layersHref={layersHref}
             canRebind={canRebind}
             busy={busy !== null}
             onRebind={markBound}

@@ -28,7 +28,6 @@ export interface LayerReviewCanvasProps {
   mode: LayerPreviewMode
   sourceAssetId?: string | null
   failureCode?: string | null
-  candidateControl?: React.ReactNode
   onModeChange(mode: LayerPreviewMode): void
   onOpenPreparation(): void
   onImportPsd(): void
@@ -146,7 +145,6 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
   mode,
   sourceAssetId = null,
   failureCode = null,
-  candidateControl = null,
   onModeChange,
   onOpenPreparation,
   onImportPsd
@@ -198,7 +196,7 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
               <Button
                 key={entry.id}
                 size="sm"
-                variant={mode === entry.id ? 'primary' : 'secondary'}
+                variant={mode === entry.id ? 'secondary' : 'quiet'}
                 aria-pressed={mode === entry.id}
                 data-testid={`layer-mode-${entry.id}`}
                 onClick={() => onModeChange(entry.id)}
@@ -208,7 +206,6 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
             ))}
           </div>
         </div>
-        {candidateControl !== null ? <div className={styles.headerCandidates}>{candidateControl}</div> : null}
       </header>
 
       {copy !== null ? (
@@ -251,25 +248,24 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
         <InlineNotice tone="warning">候选内容无法读取，无法生成合成预览。</InlineNotice>
       ) : null}
 
-      <ImageFrame
-        className={styles.frame}
-        data-testid="layer-review-frame"
-        data-mode={mode}
-        style={{ aspectRatio }}
-      >
+      <ImageFrame className={styles.frame} data-testid="layer-review-frame" data-mode={mode}>
         {failed ? (
           <div className={styles.failureOverlay}>
             <InlineNotice tone="danger">{failureMessage}</InlineNotice>
             <p className={styles.failureNote}>错误证据已随任务记录保留，可在任务详情里查看最后一次请求。</p>
           </div>
-        ) : compositeMode ? (
-          <LayerStack layers={layers} alt={imageAlt} />
         ) : (
-          <PreviewImage
-            assetId={assetId}
-            alt={imageAlt}
-            emptyLabel={mode === 'single' ? '没有单层预览' : '暂无可预览的图层'}
-          />
+          <div className={styles.artboard} style={{ aspectRatio }} data-testid="layer-review-artboard">
+            {compositeMode ? (
+              <LayerStack layers={layers} alt={imageAlt} />
+            ) : (
+              <PreviewImage
+                assetId={assetId}
+                alt={imageAlt}
+                emptyLabel={mode === 'single' ? '没有单层预览' : '暂无可预览的图层'}
+              />
+            )}
+          </div>
         )}
       </ImageFrame>
 

@@ -2,11 +2,9 @@ import React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
-  Field,
   ImageFrame,
   InlineNotice,
   StatusPill,
-  Textarea,
   Thumbnail,
   useNotification,
   type StatusTone
@@ -27,13 +25,11 @@ import type { Live2DDocumentDto, Live2DEditRunDto } from '../../../api/types'
 import type { PsdSelection } from '../../../views/PsdView/psd-store'
 import {
   formatPixelCount,
-  layerCandidateDiff,
   layerCandidateReview,
   layerSelectionIntersectionCount,
   maskPngBlob,
   readLayerDocumentState,
   selectionSummary,
-  type LayerCandidateChangeKind,
   type LayerCandidateReview
 } from '../../../views/PsdView/psd-view'
 import styles from '../../../views/PsdView/PsdView.module.scss'
@@ -76,12 +72,6 @@ const STATUS_TONES: Record<Live2DEditRunDto['status'], StatusTone> = {
   rejected: 'neutral',
   stale: 'warning',
   failed: 'danger'
-}
-
-const CHANGE_LABELS: Record<LayerCandidateChangeKind, string> = {
-  added: '新增',
-  removed: '删除',
-  modified: '修改'
 }
 
 function failureText(error: unknown): string {
@@ -153,20 +143,12 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
   onReject,
   onRefine
 }) => {
-  const diff = React.useMemo(
-    () => layerCandidateDiff(currentState, readLayerDocumentState(candidate.candidateState)),
-    [candidate, currentState]
-  )
   const review = React.useMemo(
     () => layerCandidateReview(candidate, document, currentState),
     [candidate, document, currentState]
   )
   const summary = evidenceSummary(candidate)
   const notice = reviewNotice(candidate, currentState, review)
-  const affected =
-    diff.changes.length === 0
-      ? '无'
-      : diff.changes.map((change) => `${change.name}（${CHANGE_LABELS[change.kind]}）`).join('、')
   const checksPassed = review.checks.every((check) => check.passed)
   const acceptsDirectly = !review.stale && !review.blocked && candidate.status === 'preview_ready'
   const acceptDisabled = busy || dirty || !acceptsDirectly
@@ -185,10 +167,7 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
           tone={checksPassed ? 'success' : 'danger'}
         />
       </header>
-      <p className={styles.intent}>{candidate.intent}</p>
-      {summary ? <p className={styles.muted}>{summary}</p> : null}
-      <p className={styles.muted}>影响图层：{affected}</p>
-      <p className={styles.muted}>变化像素（包围盒估算）：{diff.changedPixels}</p>
+      <p className={styles.candidateSummary}>{summary ?? candidate.intent}</p>
       <div className={styles.comparison}>
         <CandidatePreview assetId={candidate.beforeAssetIds[0] ?? null} label="修改前" />
         <CandidatePreview assetId={candidate.afterAssetIds[0] ?? null} label="修改后" />
@@ -380,113 +359,130 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
         ? `选区带进来了：${targetLayers.map((item) => item.name).join(' / ') || selectionLayer?.name || '—'} 共 ${formatPixelCount(selectionSummaryValue.pixels)} px，其他 ${String(
             Math.max(0, state.items.length - targetLayers.length)
           )} 层未选中。`
-        : null
+        : '在画布上圈选一块区域，或直接说明要改哪里；候选会先进入审查，不会直接写入图层文档。'
+
+  const chatIntent = selectedCandidate?.intent ?? submittedIntent
 
   return (
-    <section className={styles.card} aria-label="AI 图层助手">
+    <section className={styles.card} aria-label="AI 图层助手" data-testid="psd-assistant">
       <header className={styles.cardHeader}>
         <h2 className={styles.cardTitle}>AI 图层助手</h2>
         <span className={styles.badge}>上下文 {contextCount} 项</span>
       </header>
 
-      {submittedIntent !== null ? <p className={styles.chatBubble}>{submittedIntent}</p> : null}
-      {assistantLine !== null ? (
-        <p className={styles.assistantLine} data-testid="layer-assistant-line">
-          {assistantLine}
-        </p>
-      ) : null}
-
-      <section aria-label="图层优化候选">
-        <header className={styles.cardHeader}>
-          <h3 className={styles.subTitle}>候选审查</h3>
-          <span className={styles.muted}>{candidates.length} 项</span>
-        </header>
+      <div className={styles.chatFlow} role="log" aria-label="图层助手对话">
+        {chatIntent !== null && chatIntent.length > 0 ? (
+          <div className={styles.chatUserRow}>
+            <p className={styles.chatBubble} data-testid="psd-chat-intent">
+              {chatIntent}
+            </p>
+          </div>
+        ) : null}
+        {assistantLine !== null ? (
+          <div className={styles.chatAssistant}>
+            <div className={styles.chatAssistantMeta}>
+              <span className={styles.chatAvatar} aria-hidden="true">
+                AI
+              </span>
+              <span>图层助手</span>
+            </div>
+            <p className={styles.chatAssistantText} data-testid="layer-assistant-line">
+              {assistantLine}
+            </p>
+          </div>
+        ) : null}
         {candidatesQuery.isError ? (
           <InlineNotice tone="danger">候选读取失败，请稍后重试。</InlineNotice>
         ) : null}
-        {candidates.length === 0 ? (
-          <p className={styles.muted}>还没有候选；启动一次图层助手后在这里审查。</p>
-        ) : (
-          candidates.map((candidate) => (
-            <LayerCandidateCard
-              key={candidate.id}
-              candidate={candidate}
-              document={document}
-              currentState={state}
-              busy={busy || busyAction !== null}
-              dirty={dirty}
-              selected={selectedCandidate?.id === candidate.id}
-              onPreview={preview}
-              onAccept={onAcceptCandidate}
-              onReject={onRejectCandidate}
-              onRefine={refine}
-            />
-          ))
-        )}
-      </section>
+        {candidates.map((candidate) => (
+          <LayerCandidateCard
+            key={candidate.id}
+            candidate={candidate}
+            document={document}
+            currentState={state}
+            busy={busy || busyAction !== null}
+            dirty={dirty}
+            selected={selectedCandidate?.id === candidate.id}
+            onPreview={preview}
+            onAccept={onAcceptCandidate}
+            onReject={onRejectCandidate}
+            onRefine={refine}
+          />
+        ))}
+      </div>
 
-      <div className={styles.contextChips} aria-label="助手上下文">
-        {targetLayers.length > 0 ? (
-          <span className={styles.contextChip}>
-            图层 {targetLayers.map((item) => item.name).join(' / ')}
-            <button
-              type="button"
-              className={styles.contextChipRemove}
-              aria-label="移除图层上下文"
-              onClick={() => setTargetLayerIds([])}
-            >
-              ×
-            </button>
-          </span>
-        ) : activeLayer !== null ? (
-          <span className={styles.contextChip}>图层 {activeLayer.name}</span>
-        ) : null}
-        {selection !== null ? (
-          <span className={styles.contextChip}>
-            选区 {formatPixelCount(selectionSummaryValue.pixels)} px
-            {onClearSelection !== undefined ? (
+      <div className={styles.composer}>
+        <div className={styles.contextChips} aria-label="助手上下文">
+          {targetLayers.length > 0 ? (
+            <span className={styles.contextChip}>
+              图层 {targetLayers.map((item) => item.name).join(' / ')}
               <button
                 type="button"
                 className={styles.contextChipRemove}
-                aria-label="清空选区上下文"
-                onClick={onClearSelection}
+                aria-label="移除图层上下文"
+                onClick={() => setTargetLayerIds([])}
               >
                 ×
               </button>
-            ) : null}
-          </span>
-        ) : null}
-        {selection !== null ? <span className={styles.contextChip}>相交 {intersectionCount} 层</span> : null}
-      </div>
-
-      <Field label="优化意图">
-        <Textarea
+            </span>
+          ) : activeLayer !== null ? (
+            <span className={styles.contextChip}>图层 {activeLayer.name}</span>
+          ) : null}
+          {selection !== null ? (
+            <span className={styles.contextChip}>
+              选区 {formatPixelCount(selectionSummaryValue.pixels)} px
+              {onClearSelection !== undefined ? (
+                <button
+                  type="button"
+                  className={styles.contextChipRemove}
+                  aria-label="清空选区上下文"
+                  onClick={onClearSelection}
+                >
+                  ×
+                </button>
+              ) : null}
+            </span>
+          ) : null}
+          {selection !== null ? (
+            <span className={styles.contextChip}>相交 {intersectionCount} 层</span>
+          ) : null}
+        </div>
+        <textarea
           ref={intentRef}
+          className={styles.composerInput}
+          aria-label="优化意图"
           value={intent}
           rows={2}
           maxLength={4000}
           placeholder="说明要改哪里，或者直接圈一块"
-          onValueChange={setIntent}
+          onChange={(event) => setIntent(event.target.value)}
         />
-      </Field>
-
-      <div className={styles.sendRow}>
-        <span className={styles.muted} data-testid="layer-assistant-hint">
-          {selection === null || selectionLayer === undefined
-            ? '先在画布圈选一块区域'
-            : dirty
-              ? '有未保存修改，提交后才能运行'
-              : `选区：${selectionLayer.name} · ${formatPixelCount(selectionSummaryValue.pixels)} px`}
-        </span>
-        <Button
-          size="icon"
-          variant="primary"
-          aria-label="开始 AI 优化"
-          disabled={startDisabled}
-          onClick={start}
-        >
-          <Send size={16} aria-hidden="true" />
-        </Button>
+        <div className={styles.composerTools}>
+          <Button
+            size="icon"
+            variant="quiet"
+            aria-label="补充优化意图"
+            onClick={() => intentRef.current?.focus()}
+          >
+            +
+          </Button>
+          <span className={styles.muted} data-testid="layer-assistant-hint">
+            {selection === null || selectionLayer === undefined
+              ? '先在画布圈选一块区域'
+              : dirty
+                ? '有未保存修改，提交后才能运行'
+                : `选区：${selectionLayer.name} · ${formatPixelCount(selectionSummaryValue.pixels)} px`}
+          </span>
+          <Button
+            size="icon"
+            variant="primary"
+            aria-label="开始 AI 优化"
+            disabled={startDisabled}
+            onClick={start}
+          >
+            <Send size={16} aria-hidden="true" />
+          </Button>
+        </div>
       </div>
 
       {runId !== null ? (

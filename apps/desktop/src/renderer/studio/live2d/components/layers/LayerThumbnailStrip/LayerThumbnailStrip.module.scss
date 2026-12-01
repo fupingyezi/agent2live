@@ -3,21 +3,16 @@
   flex-direction: column;
   gap: var(--a2l-space-2);
   min-width: 0;
-  padding: var(--a2l-space-3) var(--a2l-space-4) var(--a2l-space-4);
+  padding: var(--a2l-space-3) var(--a2l-space-4);
+  border-top: var(--a2l-border-width) solid var(--a2l-color-border);
 }
 
 .header {
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--a2l-space-2);
-}
-
-.heading {
-  display: flex;
-  align-items: baseline;
-  gap: var(--a2l-space-2);
+  min-width: 0;
 }
 
 .title {
@@ -27,30 +22,27 @@
   line-height: var(--a2l-text-label-line);
 }
 
-.count {
-  margin: 0;
-  color: var(--a2l-color-text-secondary);
-  font-size: var(--a2l-text-caption-size);
-  line-height: var(--a2l-text-caption-line);
-}
-
 .subtitle {
   margin: 0;
   color: var(--a2l-color-text-muted);
   font-size: var(--a2l-text-caption-size);
   line-height: var(--a2l-text-caption-line);
+  white-space: nowrap;
 }
 
 .items {
   display: flex;
+  align-items: flex-start;
   gap: var(--a2l-space-2);
+  min-width: 0;
   overflow-x: auto;
   padding-bottom: var(--a2l-space-1);
 }
 
 .skeleton {
-  flex: 0 0 104px;
-  height: 72px;
+  flex: 0 0 54px;
+  width: 54px;
+  height: 54px;
   background: var(--a2l-color-surface-subtle);
   border: var(--a2l-border-width) solid var(--a2l-color-border);
   border-radius: var(--a2l-radius-sm);
@@ -58,21 +50,25 @@
 
 .thumbnail {
   display: flex;
-  flex: 0 0 104px;
+  flex: 0 0 54px;
   flex-direction: column;
   gap: var(--a2l-space-1);
   margin: 0;
   min-width: 0;
+  width: 54px;
 }
 
 .frame {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 72px;
-  padding: var(--a2l-space-1);
+  width: 54px;
+  height: 54px;
+  padding: 2px;
   overflow: hidden;
   background: var(--a2l-color-surface-subtle);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-sm);
 }
 
 .thumbnailFlagged .frame {
@@ -98,13 +94,17 @@
   color: var(--a2l-color-text-secondary);
   font-size: var(--a2l-text-caption-size);
   line-height: var(--a2l-text-caption-line);
+  text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .remaining {
-  margin: 0;
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0 0 0 auto;
   color: var(--a2l-color-text-secondary);
   font-size: var(--a2l-text-caption-size);
   line-height: var(--a2l-text-caption-line);
+  white-space: nowrap;
 }

@@ -154,14 +154,15 @@ describe('LayerReviewCanvas', () => {
     expect(screen.queryByAltText('图层候选合成预览')).not.toBeInTheDocument()
   })
 
-  it('keeps the selected preview mode accessible and the frame geometry stable', () => {
+  it('keeps the selected preview mode accessible and the artboard geometry stable', () => {
     const onModeChange = vi.fn()
     const props = canvasProps({ onModeChange })
     const { rerender } = render(<LayerReviewCanvas {...props} />)
 
     const compositeFrame = screen.getByTestId('layer-review-frame')
     expect(compositeFrame).toHaveAttribute('data-mode', 'composite')
-    expect(compositeFrame.style.aspectRatio).toBe('1024 / 1024')
+    const compositeArtboard = screen.getByTestId('layer-review-artboard')
+    expect(compositeArtboard.style.aspectRatio).toBe('1024 / 1024')
     expect(screen.getByTestId('layer-mode-composite')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('layer-mode-single')).toHaveAttribute('aria-pressed', 'false')
     expect(screen.getByTestId('layer-mode-transparent')).toHaveAttribute('aria-pressed', 'false')
@@ -169,14 +170,18 @@ describe('LayerReviewCanvas', () => {
     rerender(<LayerReviewCanvas {...props} mode="single" />)
     const singleFrame = screen.getByTestId('layer-review-frame')
     expect(singleFrame).toHaveAttribute('data-mode', 'single')
-    expect(singleFrame.style.aspectRatio).toBe(compositeFrame.style.aspectRatio)
+    expect(screen.getByTestId('layer-review-artboard').style.aspectRatio).toBe(
+      compositeArtboard.style.aspectRatio
+    )
     expect(screen.getByTestId('layer-mode-single')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByLabelText('选择单层预览')).toBeInTheDocument()
 
     rerender(<LayerReviewCanvas {...props} mode="transparent" />)
     const transparentFrame = screen.getByTestId('layer-review-frame')
     expect(transparentFrame).toHaveAttribute('data-mode', 'transparent')
-    expect(transparentFrame.style.aspectRatio).toBe(compositeFrame.style.aspectRatio)
+    expect(screen.getByTestId('layer-review-artboard').style.aspectRatio).toBe(
+      compositeArtboard.style.aspectRatio
+    )
     expect(screen.getByTestId('layer-mode-transparent')).toHaveAttribute('aria-pressed', 'true')
 
     fireEvent.click(screen.getByTestId('layer-mode-transparent'))

@@ -65,6 +65,8 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     'idle' | 'writing_prompt' | 'generating_board'
   >('idle')
   const [preparationStatusLabel, setPreparationStatusLabel] = React.useState<string | null>(null)
+  const [layersStatusLabel, setLayersStatusLabel] = React.useState<string | null>(null)
+  const [rigStatusLabel, setRigStatusLabel] = React.useState<string | null>(null)
   const [psdDirty, setPsdDirty] = React.useState(false)
 
   const characterQuery = useQuery({
@@ -161,6 +163,8 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     psdDirtyRef.current = false
     setPreparationDirty(false)
     setPreparationStatusLabel(null)
+    setLayersStatusLabel(null)
+    setRigStatusLabel(null)
     setPsdDirty(false)
   }, [activeVersionId])
 
@@ -696,7 +700,15 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         stage={view.stage}
         versions={versions}
         saveState={saveState}
-        statusLabel={view.stage === 'prepare' ? preparationStatusLabel : null}
+        statusLabel={
+          view.stage === 'prepare'
+            ? preparationStatusLabel
+            : view.stage === 'layers'
+              ? layersStatusLabel
+              : view.stage === 'rig'
+                ? rigStatusLabel
+                : null
+        }
         onBack={() => {
           navigate(`/characters/${encodeURIComponent(id)}`)
         }}
@@ -729,6 +741,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
             projectId={project.id}
             versionId={version.id}
             versionNumber={version.versionNumber}
+            onStatusChange={setLayersStatusLabel}
           />
         ) : view.stage === 'psd' ? (
           <PsdView
@@ -747,6 +760,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
             versionId={version.id}
             versionNumber={version.versionNumber}
             versionStage={version.stage}
+            onStatusChange={setRigStatusLabel}
           />
         )}
       </Live2DWorkbench>
