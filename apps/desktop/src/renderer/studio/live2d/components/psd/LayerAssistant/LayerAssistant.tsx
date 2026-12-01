@@ -2,7 +2,6 @@ import React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
-  ImageFrame,
   InlineNotice,
   StatusPill,
   Thumbnail,
@@ -16,8 +15,15 @@ import {
 } from '@agent2live/contracts'
 import { uploadAsset } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
-import { Send } from 'lucide-react'
-import { AgentRunPanel } from '../../assistant'
+import { Image as ImageIcon, Layers } from 'lucide-react'
+import {
+  AgentRunPanel,
+  AssistantAgentMessage,
+  AssistantChip,
+  AssistantComposer,
+  AssistantPanel,
+  AssistantUserMessage
+} from '../../assistant'
 import { live2dKeys } from '../../../api/keys'
 import { startLayerAgentRun } from '../../../api/mutations'
 import { listLayerAgentRuns } from '../../../api/queries'
@@ -26,7 +32,6 @@ import type { PsdSelection } from '../../../views/PsdView/psd-store'
 import {
   formatPixelCount,
   layerCandidateReview,
-  layerSelectionIntersectionCount,
   maskPngBlob,
   readLayerDocumentState,
   selectionSummary,
@@ -123,9 +128,9 @@ const CandidatePreview: React.FC<CandidatePreviewProps> = ({ assetId, label }) =
   const { url } = useAssetUrl(assetId)
   return (
     <figure className={styles.preview}>
-      <ImageFrame className={styles.previewFrame}>
+      <span className={styles.previewFrame}>
         {url ? <Thumbnail src={url} alt={label} /> : <span className={styles.muted}>无预览</span>}
-      </ImageFrame>
+      </span>
       <figcaption className={styles.caption}>{label}</figcaption>
     </figure>
   )
@@ -340,9 +345,6 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   const targetLayers = targetLayerIds
     .map((layerId) => state.items.find((item) => item.id === layerId))
     .filter((item): item is Live2DLayerDocumentState['items'][number] => item !== undefined)
-  const intersectionCount = layerSelectionIntersectionCount(state, selection)
-  const contextCount =
-    (targetLayers.length > 0 || activeLayer !== null ? 1 : 0) + (selection === null ? 0 : 2)
   const startDisabled =
     busy ||
     busyAction !== null ||
@@ -363,131 +365,89 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
 
   const chatIntent = selectedCandidate?.intent ?? submittedIntent
 
+  const chips = (
+    <>
+      {targetLayers.length > 0 ? (
+        <AssistantChip
+          icon={<Layers size={12} aria-hidden="true" />}
+          removeLabel="移除图层上下文"
+          onRemove={() => setTargetLayerIds([])}
+        >
+          图层 {targetLayers.map((item) => item.name).join(' / ')}
+        </AssistantChip>
+      ) : activeLayer !== null ? (
+        <AssistantChip icon={<Layers size={12} aria-hidden="true" />}>图层 {activeLayer.name}</AssistantChip>
+      ) : null}
+      {selection !== null ? (
+        <AssistantChip
+          icon={<ImageIcon size={12} aria-hidden="true" />}
+          {...(onClearSelection === undefined
+            ? {}
+            : { onRemove: onClearSelection, removeLabel: '清空选区上下文' })}
+        >
+          选区 {formatPixelCount(selectionSummaryValue.pixels)} px
+        </AssistantChip>
+      ) : null}
+    </>
+  )
+
   return (
-    <section className={styles.card} aria-label="AI 图层助手" data-testid="psd-assistant">
-      <header className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>AI 图层助手</h2>
-        <span className={styles.badge}>上下文 {contextCount} 项</span>
-      </header>
-
-      <div className={styles.chatFlow} role="log" aria-label="图层助手对话">
-        {chatIntent !== null && chatIntent.length > 0 ? (
-          <div className={styles.chatUserRow}>
-            <p className={styles.chatBubble} data-testid="psd-chat-intent">
-              {chatIntent}
-            </p>
-          </div>
-        ) : null}
-        {assistantLine !== null ? (
-          <div className={styles.chatAssistant}>
-            <div className={styles.chatAssistantMeta}>
-              <span className={styles.chatAvatar} aria-hidden="true">
-                AI
-              </span>
-              <span>图层助手</span>
-            </div>
-            <p className={styles.chatAssistantText} data-testid="layer-assistant-line">
-              {assistantLine}
-            </p>
-          </div>
-        ) : null}
-        {candidatesQuery.isError ? (
-          <InlineNotice tone="danger">候选读取失败，请稍后重试。</InlineNotice>
-        ) : null}
-        {candidates.map((candidate) => (
-          <LayerCandidateCard
-            key={candidate.id}
-            candidate={candidate}
-            document={document}
-            currentState={state}
-            busy={busy || busyAction !== null}
-            dirty={dirty}
-            selected={selectedCandidate?.id === candidate.id}
-            onPreview={preview}
-            onAccept={onAcceptCandidate}
-            onReject={onRejectCandidate}
-            onRefine={refine}
-          />
-        ))}
-      </div>
-
-      <div className={styles.composer}>
-        <div className={styles.contextChips} aria-label="助手上下文">
-          {targetLayers.length > 0 ? (
-            <span className={styles.contextChip}>
-              图层 {targetLayers.map((item) => item.name).join(' / ')}
-              <button
-                type="button"
-                className={styles.contextChipRemove}
-                aria-label="移除图层上下文"
-                onClick={() => setTargetLayerIds([])}
-              >
-                ×
-              </button>
-            </span>
-          ) : activeLayer !== null ? (
-            <span className={styles.contextChip}>图层 {activeLayer.name}</span>
-          ) : null}
-          {selection !== null ? (
-            <span className={styles.contextChip}>
-              选区 {formatPixelCount(selectionSummaryValue.pixels)} px
-              {onClearSelection !== undefined ? (
-                <button
-                  type="button"
-                  className={styles.contextChipRemove}
-                  aria-label="清空选区上下文"
-                  onClick={onClearSelection}
-                >
-                  ×
-                </button>
-              ) : null}
-            </span>
-          ) : null}
-          {selection !== null ? (
-            <span className={styles.contextChip}>相交 {intersectionCount} 层</span>
-          ) : null}
-        </div>
-        <textarea
-          ref={intentRef}
-          className={styles.composerInput}
-          aria-label="优化意图"
+    <AssistantPanel
+      title="AI 图层助手"
+      testId="psd-assistant"
+      className={styles.assistantPanel ?? ''}
+      flowLabel="图层助手对话"
+      composer={
+        <AssistantComposer
+          chips={chips}
+          chipsLabel="助手上下文"
           value={intent}
-          rows={2}
-          maxLength={4000}
+          onValueChange={setIntent}
+          inputLabel="优化意图"
           placeholder="说明要改哪里，或者直接圈一块"
-          onChange={(event) => setIntent(event.target.value)}
-        />
-        <div className={styles.composerTools}>
-          <Button
-            size="icon"
-            variant="quiet"
-            aria-label="补充优化意图"
-            onClick={() => intentRef.current?.focus()}
-          >
-            +
-          </Button>
-          <span className={styles.muted} data-testid="layer-assistant-hint">
-            {selection === null || selectionLayer === undefined
+          inputRef={intentRef}
+          hint={
+            selection === null || selectionLayer === undefined
               ? '先在画布圈选一块区域'
               : dirty
                 ? '有未保存修改，提交后才能运行'
-                : `选区：${selectionLayer.name} · ${formatPixelCount(selectionSummaryValue.pixels)} px`}
-          </span>
-          <Button
-            size="icon"
-            variant="primary"
-            aria-label="开始 AI 优化"
-            disabled={startDisabled}
-            onClick={start}
-          >
-            <Send size={16} aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
-
+                : `选区：${selectionLayer.name} · ${formatPixelCount(selectionSummaryValue.pixels)} px`
+          }
+          hintTestId="layer-assistant-hint"
+          plusLabel="补充优化意图"
+          sendLabel="开始 AI 优化"
+          sendDisabled={startDisabled}
+          onSend={start}
+        />
+      }
+    >
+      {chatIntent !== null && chatIntent.length > 0 ? (
+        <AssistantUserMessage testId="psd-chat-intent">{chatIntent}</AssistantUserMessage>
+      ) : null}
+      {assistantLine !== null ? (
+        <AssistantAgentMessage name="图层助手" avatar="AI" textTestId="layer-assistant-line">
+          {assistantLine}
+        </AssistantAgentMessage>
+      ) : null}
+      {candidatesQuery.isError ? <InlineNotice tone="danger">候选读取失败，请稍后重试。</InlineNotice> : null}
+      {candidates.map((candidate) => (
+        <LayerCandidateCard
+          key={candidate.id}
+          candidate={candidate}
+          document={document}
+          currentState={state}
+          busy={busy || busyAction !== null}
+          dirty={dirty}
+          selected={selectedCandidate?.id === candidate.id}
+          onPreview={preview}
+          onAccept={onAcceptCandidate}
+          onReject={onRejectCandidate}
+          onRefine={refine}
+        />
+      ))}
       {runId !== null ? (
         <AgentRunPanel runId={runId} title="图层 AI 运行" onRunStatusChange={handleRunStatusChange} />
       ) : null}
-    </section>
+    </AssistantPanel>
   )
 }

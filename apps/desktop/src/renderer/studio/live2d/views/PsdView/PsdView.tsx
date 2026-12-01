@@ -300,16 +300,17 @@ const PsdUnavailableWorkbench: React.FC<PsdUnavailableWorkbenchProps> = ({
                 </span>
                 <div className={styles.modeSwitch} role="group" aria-label="画布视图">
                   {modes.map((option) => (
-                    <Button
+                    <button
                       key={option.id}
-                      size="sm"
-                      variant="quiet"
+                      type="button"
+                      className={styles.modeItem}
+                      data-active={option.id === 'current' ? 'true' : 'false'}
                       aria-pressed={option.id === 'current'}
                       data-testid={`psd-mode-${option.id}`}
                       disabled
                     >
                       {option.label}
-                    </Button>
+                    </button>
                   ))}
                 </div>
                 <Button size="sm" variant="quiet" disabled title="当前阶段暂不支持导出 PSD">
@@ -352,7 +353,6 @@ const PsdUnavailableWorkbench: React.FC<PsdUnavailableWorkbenchProps> = ({
         <section className={`${styles.card} ${styles.unavailablePanel}`} aria-label="AI 图层助手">
           <header className={styles.cardHeader}>
             <h2 className={styles.cardTitle}>AI 图层助手</h2>
-            <span className={styles.badge}>上下文 0 项</span>
           </header>
           <InlineNotice tone="warning">先恢复图层文档，图层助手暂不可用。</InlineNotice>
         </section>
@@ -889,17 +889,18 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
                 )}
                 <div className={styles.modeSwitch} role="group" aria-label="画布视图">
                   {modeOptions.map((option) => (
-                    <Button
+                    <button
                       key={option.id}
-                      size="sm"
-                      variant={viewMode === option.id ? 'secondary' : 'quiet'}
+                      type="button"
+                      className={styles.modeItem}
+                      data-active={viewMode === option.id ? 'true' : 'false'}
                       aria-pressed={viewMode === option.id}
                       data-testid={`psd-mode-${option.id}`}
                       disabled={option.disabled}
                       onClick={() => setViewMode(option.id)}
                     >
                       {option.label}
-                    </Button>
+                    </button>
                   ))}
                 </div>
                 <Button size="sm" variant="quiet" disabled title="当前阶段暂不支持导出 PSD">
@@ -916,12 +917,9 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
           activeLayerId={activeLayerId}
           busy={actionBusy}
           onSelect={setActiveLayerId}
-          onRename={(layerId, name) => layerAction(() => store.renameLayer(layerId, name))}
           onToggleVisibility={(layerId, visible) => layerAction(() => store.setVisibility(layerId, visible))}
           onToggleLock={(layerId, locked) => layerAction(() => store.setLocked(layerId, locked))}
-          onOpacityChange={(layerId, opacity) => layerAction(() => store.setOpacity(layerId, opacity))}
           onReorder={(layerId, toIndex) => layerAction(() => store.reorderLayer(layerId, toIndex))}
-          onRemove={(layerId) => layerAction(() => store.removeLayer(layerId))}
           onAddLayer={addLayer}
           onReplacePixels={replacePixels}
         />

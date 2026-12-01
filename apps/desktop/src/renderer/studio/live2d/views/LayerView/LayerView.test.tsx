@@ -400,7 +400,6 @@ describe('LayerView', () => {
       '/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=prepare'
     )
     expect(screen.getByRole('button', { name: '选择分解方式' })).toBeInTheDocument()
-    expect(screen.getByTestId('layer-facts-row')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '去完成立绘准备' }))
 
@@ -816,23 +815,20 @@ describe('LayerView', () => {
     expect(screen.getAllByTestId('workbench-actions')).toHaveLength(1)
     const actions = screen.getByTestId('workbench-actions')
     expect(within(actions).getByRole('link', { name: '返回立绘准备' })).toBeInTheDocument()
-    expect(within(actions).getByRole('button', { name: '导入自己的 PSD' })).toBeInTheDocument()
+    expect(within(actions).getByRole('button', { name: '重新分层' })).toBeInTheDocument()
     expect(within(actions).getByRole('button', { name: '采用这套图层' })).toBeInTheDocument()
     expect(within(actions).queryByRole('button', { name: 'See-through 分解' })).not.toBeInTheDocument()
     expect(screen.queryByRole('complementary', { name: '页面上下文' })).not.toBeInTheDocument()
   })
 
-  it('renders the design facts row and the layer inventory and composition check cards', async () => {
+  it('renders the re-decompose action in the bottom bar with the layer inventory card', async () => {
     candidates = [candidate()]
     renderPage()
     await waitForLayerPage()
 
-    const facts = screen.getByTestId('layer-facts-row')
-    expect(within(facts).getByTestId('layer-fact-size')).toHaveTextContent('1024 × 1024')
-    expect(within(facts).getByTestId('layer-fact-decomposer')).toHaveTextContent('分解器 第 3 版')
-    expect(within(facts).getByTestId('layer-fact-feather')).toHaveTextContent('羽化 0.5')
-    expect(within(facts).getByTestId('layer-fact-min-area')).toHaveTextContent('最小层面积 400px²')
-    expect(screen.getByRole('button', { name: '重新分层' })).toBeInTheDocument()
+    expect(
+      within(screen.getByTestId('workbench-actions')).getByRole('button', { name: '重新分层' })
+    ).toBeInTheDocument()
     expect(
       within(screen.getByTestId('layer-review-header')).queryByTestId('layer-candidate-list')
     ).not.toBeInTheDocument()
@@ -841,34 +837,35 @@ describe('LayerView', () => {
     const inventory = screen.getByTestId('layer-inventory')
     expect(within(inventory).getByTestId('layer-inventory-count')).toHaveTextContent('4 层')
     expect(within(inventory).getAllByTestId('layer-inventory-row')).toHaveLength(4)
-    expect(within(inventory).getByTestId('layer-inventory-footer')).toHaveTextContent(
-      '图层 4 · 文件夹 — · 空白层 0'
-    )
-
-    const check = screen.getByTestId('layer-composition-check')
-    expect(within(check).getByTestId('layer-composition-status')).toHaveTextContent('通过')
-    expect(within(check).getByTestId('layer-composition-row-composite')).toHaveTextContent('合成误差')
-    expect(within(check).getByTestId('layer-composition-row-composite')).toHaveTextContent('0.8%')
-    expect(within(check).getByTestId('layer-composition-row-missing')).toHaveTextContent('缺失风险')
-    expect(within(check).getByTestId('layer-composition-row-occluded')).toHaveTextContent('被遮挡区域')
-    expect(within(check).getByTestId('layer-composition-row-occluded')).toHaveTextContent('2 处')
-    expect(
-      within(check).getByText('被遮挡的后层不用在这一页补，进图层工作台用选区补更快。')
-    ).toBeInTheDocument()
   })
 
-  it('shows eight thumbnails in the preview strip and counts the remaining layers', async () => {
-    const extraLayers: LayerItemInput[] = Array.from({ length: 6 }, (_, index) => ({
-      id: `layer_extra_${String(index)}`,
-      role: 'other',
-      name: `extra ${String(index)}`
-    }))
-    candidates = [candidate({ candidateState: layerState({ items: [...REQUIRED_ITEMS, ...extraLayers] }) })]
+  it('switches the preview to the single layer picked from the inventory', async () => {
+    const user = userEvent.setup()
+    candidates = [candidate()]
     renderPage()
     await waitForLayerPage()
 
-    expect(screen.getAllByTestId('layer-thumbnail')).toHaveLength(8)
-    expect(screen.getByTestId('layer-thumbnail-more')).toHaveTextContent('还有 2 层')
+    const inventory = screen.getByTestId('layer-inventory')
+    const rows = within(inventory).getAllByTestId('layer-inventory-row')
+    const bodyRow = rows.find((row) => row.textContent?.includes('layer_body'))
+    const faceRow = rows.find((row) => row.textContent?.includes('layer_face'))
+    expect(bodyRow).toBeDefined()
+    expect(faceRow).toBeDefined()
+
+    await user.click(bodyRow!)
+    expect(bodyRow).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('layer-mode-single')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('layer-review-frame')).toHaveAttribute('data-mode', 'single')
+    expect(screen.getByAltText('单层预览：身体 · layer_body')).toBeInTheDocument()
+
+    await user.click(faceRow!)
+    expect(faceRow).toHaveAttribute('aria-pressed', 'true')
+    expect(bodyRow).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByAltText('单层预览：脸 · layer_face')).toBeInTheDocument()
+
+    await user.click(screen.getByTestId('layer-mode-composite'))
+    expect(screen.getByTestId('layer-mode-composite')).toHaveAttribute('aria-pressed', 'true')
+    expect(faceRow).not.toHaveAttribute('aria-pressed', 'true')
   })
 
   it('marks visibility and lock state directly on inventory rows', async () => {
@@ -900,26 +897,6 @@ describe('LayerView', () => {
     )
   })
 
-  it('filters the layer inventory to visible layers', async () => {
-    const user = userEvent.setup()
-    candidates = [
-      candidate({
-        candidateState: layerState({
-          items: [...REQUIRED_ITEMS, { id: 'layer_hidden', role: 'other', visible: false }]
-        })
-      })
-    ]
-    renderPage()
-    await waitForLayerPage()
-
-    const inventory = screen.getByTestId('layer-inventory')
-    expect(within(inventory).getAllByTestId('layer-inventory-row')).toHaveLength(5)
-    const filter = within(inventory).getByRole('button', { name: '筛选' })
-    await user.click(filter)
-    expect(filter).toHaveAttribute('aria-pressed', 'true')
-    expect(within(inventory).getAllByTestId('layer-inventory-row')).toHaveLength(4)
-  })
-
   it('shows running progress, skeleton strips and cancel actions while decomposing', async () => {
     const user = userEvent.setup()
     layersState = {}
@@ -935,16 +912,12 @@ describe('LayerView', () => {
     renderPage()
     await waitForLayerPage()
 
-    expect(screen.getByTestId('layer-review-count')).toHaveTextContent('处理中')
     expect(screen.getByRole('progressbar', { name: '正在自动分解' })).toBeInTheDocument()
     for (const step of ['切分图层', '估计 alpha', '合成校验', '等待审查']) {
       expect(screen.getByText(step)).toBeInTheDocument()
     }
-    expect(screen.getAllByTestId('layer-thumbnail-skeleton')).toHaveLength(8)
-    expect(screen.getByText('分解完成后生成')).toBeInTheDocument()
     expect(screen.getByTestId('layer-inventory-count')).toHaveTextContent('计算中')
-    expect(screen.getByTestId('layer-composition-status')).toHaveTextContent('等待分解')
-    expect(screen.getByTestId('layer-fact-elapsed')).toHaveTextContent('已用时')
+    expect(screen.getByTestId('layer-action-status')).toHaveTextContent('已用时')
     expect(screen.getByTestId('layer-action-status')).toHaveTextContent('可以离开，任务在后台继续')
 
     const actions = screen.getByTestId('workbench-actions')
@@ -954,13 +927,12 @@ describe('LayerView', () => {
     expect(within(actions).queryByRole('button', { name: '采用这套图层' })).not.toBeInTheDocument()
   })
 
-  it('keeps the inspector to the two design cards', async () => {
+  it('keeps the layer inventory as the only inspector card', async () => {
     renderPage()
     await waitForLayerPage()
 
     const inspector = screen.getByRole('complementary', { name: 'Inspector' })
     expect(within(inspector).getByTestId('layer-inventory')).toBeInTheDocument()
-    expect(within(inspector).getByTestId('layer-composition-check')).toBeInTheDocument()
     expect(within(inspector).queryByTestId('psd-import-control')).not.toBeInTheDocument()
     expect(within(inspector).queryByText('See-through 分解')).not.toBeInTheDocument()
     expect(within(inspector).queryByTestId('layer-candidate-list')).not.toBeInTheDocument()
@@ -975,67 +947,20 @@ describe('LayerView', () => {
     await waitForLayerPage()
 
     expect(screen.getByTestId('layer-page')).toHaveAttribute('data-state', 'failed')
-    expect(screen.getByTestId('layer-review-count')).toHaveTextContent('没有产出')
     expect(
       screen.getByText('分解服务不可用：连接超时，没有返回任何图层。可以重试，或直接导入自己的 PSD。')
     ).toBeInTheDocument()
     expect(screen.getByTestId('layer-inventory-count')).toHaveTextContent('0 层')
     expect(screen.getByText('分解没有返回图层')).toBeInTheDocument()
-    expect(screen.getByTestId('layer-inventory-footer')).toHaveTextContent('图层 0 · 文件夹 0 · 空白层 0')
-    expect(screen.getByTestId('layer-composition-status')).toHaveTextContent('没有可校验内容')
-    expect(screen.getByText('没有图层缩略可以对照 先重新分层，或导入自己的 PSD。')).toBeInTheDocument()
     expect(screen.getByTestId('layer-action-status')).toHaveTextContent('已保留错误记录')
     expect(screen.queryByTestId('psd-import-control')).not.toBeInTheDocument()
     expect(screen.queryByTestId('agent-run-panel-agent_run_failed')).not.toBeInTheDocument()
 
     const actions = screen.getByTestId('workbench-actions')
-    expect(within(actions).getByRole('button', { name: '重新分层' })).toBeInTheDocument()
-    await user.click(within(actions).getByRole('button', { name: '导入自己的 PSD' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByLabelText('选择 PSD 文件')).toBeEnabled()
-  })
-
-  it('flags a composition error above the threshold while keeping adoption available with a warning', async () => {
-    candidates = [
-      candidate({
-        candidateState: layerState({
-          items: [...REQUIRED_ITEMS, { id: 'layer_clothes', role: 'clothes' }]
-        }),
-        evidence: {
-          providerMode: 'private_worker',
-          providerVersion: '3',
-          feather: 0.5,
-          minLayerAreaPx2: 400,
-          compositeErrorPercent: 4.2,
-          missingRiskRegions: 3,
-          occludedRegions: 2,
-          issueLayerRoles: ['face', 'clothes'],
-          compositionNote: '先看候选，但这一版进图层工作台后必须修：脸层与服装层边界错位 2px。'
-        }
-      })
-    ]
-    renderPage()
-    await waitForLayerPage()
-
-    expect(screen.getByTestId('layer-composition-status')).toHaveTextContent('误差超阈值')
-    const compositeRow = screen.getByTestId('layer-composition-row-composite')
-    expect(compositeRow).toHaveTextContent('4.2%（阈值 2%）')
-    expect(compositeRow).toHaveTextContent('超阈值')
-    expect(screen.getByTestId('layer-composition-row-missing')).toHaveTextContent('3 处')
-    expect(
-      screen.getByText('先看候选，但这一版进图层工作台后必须修：脸层与服装层边界错位 2px。')
-    ).toBeInTheDocument()
-    expect(
-      within(screen.getByTestId('layer-thumbnail-strip'))
-        .getAllByTestId('layer-thumbnail')
-        .filter((entry) => entry.getAttribute('data-flagged') === 'true')
-    ).toHaveLength(2)
-    expect(screen.getByTestId('layer-action-status')).toHaveTextContent('采用后仍需在图层工作台修层')
-
-    const actions = screen.getByTestId('workbench-actions')
-    expect(within(actions).getByRole('button', { name: '重新分层' })).toBeInTheDocument()
-    expect(within(actions).getByRole('button', { name: '采用这套图层' })).toBeEnabled()
-    expect(within(actions).queryByRole('link', { name: '返回立绘准备' })).not.toBeInTheDocument()
+    await user.click(within(actions).getByRole('button', { name: '重新分层' }))
+    const method = await screen.findByRole('dialog')
+    await user.click(within(method).getByRole('button', { name: '选择 PSD 文件' }))
+    expect(await screen.findByLabelText('选择 PSD 文件')).toBeEnabled()
   })
 
   it('does not change stage or navigate when the accept mutation fails', async () => {

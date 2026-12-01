@@ -10,7 +10,6 @@ import {
   layerCandidatePreviews,
   layerGateItems,
   layerPageState,
-  layerStageFacts,
   layerSummary,
   preparationLayerReadyAssetId,
   restoredLayerRun
@@ -528,67 +527,5 @@ describe('layer gate items', () => {
     const item = gate(layerGateItems(blockedDocument, null), 'layer-document')
     expect(item).toMatchObject({ status: 'blocked' })
     expect(item?.detail).toContain('未通过验证')
-  })
-})
-
-describe('layer stage facts', () => {
-  it('reads the canvas size and decomposer identity from candidate state and evidence', () => {
-    const facts = layerStageFacts(
-      layersDoc(),
-      candidate({
-        evidence: {
-          providerMode: 'private_worker',
-          providerVersion: 'decomposer-1.2.0',
-          elapsedMs: 4200,
-          feather: 0.5,
-          minLayerAreaPx2: 400,
-          compositeErrorPercent: 0.8,
-          occludedRegions: 2,
-          missingRiskRegions: 3,
-          compositionNote: '脸层与服装层边界错位 2px',
-          issueLayerRoles: ['face', 'clothes']
-        }
-      })
-    )
-
-    expect(facts).toMatchObject({
-      width: 1024,
-      height: 1024,
-      providerMode: 'private_worker',
-      providerVersion: 'decomposer-1.2.0',
-      elapsedMs: 4200,
-      feather: 0.5,
-      minLayerAreaPx2: 400,
-      compositeErrorPercent: 0.8,
-      occludedRegions: 2,
-      missingRiskRegions: 3,
-      compositionNote: '脸层与服装层边界错位 2px',
-      issueLayerRoles: ['face', 'clothes'],
-      featherPx: null,
-      radiusPx: null
-    })
-  })
-
-  it('falls back to the accepted layer document size without a candidate', () => {
-    expect(layerStageFacts(layersDoc(), null)).toMatchObject({
-      width: 1024,
-      height: 1024,
-      providerMode: null,
-      providerVersion: null,
-      elapsedMs: null
-    })
-  })
-
-  it('reports missing processing parameters as null rather than defaults', () => {
-    const facts = layerStageFacts(layersDoc(), candidate())
-    expect(facts.featherPx).toBeNull()
-    expect(facts.radiusPx).toBeNull()
-    expect(facts.feather).toBeNull()
-    expect(facts.minLayerAreaPx2).toBeNull()
-    expect(facts.compositeErrorPercent).toBeNull()
-    expect(facts.occludedRegions).toBeNull()
-    expect(facts.missingRiskRegions).toBeNull()
-    expect(facts.compositionNote).toBeNull()
-    expect(facts.issueLayerRoles).toEqual([])
   })
 })

@@ -1,14 +1,13 @@
 import React from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, Ellipsis, Plus, Send } from 'lucide-react'
+import { ChevronRight, Ellipsis } from 'lucide-react'
 import {
   ActionBar,
   Button,
   IconButton,
   InlineNotice,
   Popover,
-  Textarea,
   useNotification,
   WorkbenchLayout
 } from '@agent2live/design-system'
@@ -38,7 +37,14 @@ import {
   listLive2DDocuments,
   listLive2DEditRuns
 } from '../../api/queries'
-import { AgentRunPanel } from '../../components/assistant'
+import {
+  AgentRunPanel,
+  AssistantAgentMessage,
+  AssistantComposer,
+  AssistantPanel,
+  AssistantTypingMessage,
+  AssistantUserMessage
+} from '../../components/assistant'
 import {
   BoardCompareDialog,
   BoardGenerationDialog,
@@ -60,7 +66,6 @@ export interface PreparationViewProps {
   versionId: string
   onDirtyChange?: (dirty: boolean) => void
   onActivityChange?: (activity: 'idle' | 'writing_prompt' | 'generating_board') => void
-  onStatusChange?: (label: string | null) => void
 }
 
 type AssetMode = 'source' | 'board'
@@ -89,19 +94,6 @@ interface FooterLink {
 interface FooterModel {
   text: string
   link: FooterLink | null
-}
-
-interface AgentMessageProps {
-  text: string
-  tone?: 'normal' | 'error'
-}
-
-interface UserMessageProps {
-  text: string
-}
-
-interface TypingMessageProps {
-  label: string
 }
 
 interface GeneratingCardProps {
@@ -191,40 +183,6 @@ function proposalOrdinal(runs: readonly Live2DEditRunDto[], id: string | null): 
   return index >= 0 ? index + 1 : Math.max(1, proposals.length)
 }
 
-const AgentMessage: React.FC<AgentMessageProps> = ({ text, tone = 'normal' }) => (
-  <div className={styles.messageRow}>
-    <span className={styles.agentAvatar} aria-hidden="true">
-      A
-    </span>
-    <div className={styles.agentColumn}>
-      <span className={styles.agentName}>助手</span>
-      <p className={tone === 'error' ? styles.errorBubble : styles.agentBubble}>{text}</p>
-    </div>
-  </div>
-)
-
-const UserMessage: React.FC<UserMessageProps> = ({ text }) => (
-  <div className={styles.userRow}>
-    <p className={styles.userBubble}>{text}</p>
-  </div>
-)
-
-const TypingMessage: React.FC<TypingMessageProps> = ({ label }) => (
-  <div className={styles.messageRow}>
-    <span className={styles.agentAvatar} aria-hidden="true">
-      A
-    </span>
-    <div className={styles.agentColumn}>
-      <span className={styles.agentName}>正在写</span>
-      <div className={styles.typingBubble} aria-label={label}>
-        <span />
-        <span />
-        <span />
-      </div>
-    </div>
-  </div>
-)
-
 const GeneratingCard: React.FC<GeneratingCardProps> = ({ progress }) => (
   <div className={styles.generatingCard} aria-label="正在生成角色板">
     <div className={styles.generatingSkeleton} />
@@ -267,8 +225,7 @@ const Badge: React.FC<BadgeProps> = ({ tone, children }) => (
 export const PreparationView: React.FC<PreparationViewProps> = ({
   versionId,
   onDirtyChange,
-  onActivityChange,
-  onStatusChange
+  onActivityChange
 }) => {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -373,25 +330,6 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     editRunsQuery.data?.filter((run) => PROMPT_PROPOSAL_SCHEMAS.includes(run.proposalSchema)).length ?? 0
   const promptDirty = promptEditing && promptDraft !== (view.boardPrompt ?? '')
 
-  const statusLabel = (() => {
-    if (promptEditing) return '编辑中　未保存'
-    if (activeProposal !== null) {
-      if (activeProposalExpired) return '提示词已更新'
-      return view.boardPrompt === null ? '提案待应用' : '准备文档已保存'
-    }
-    if (promptRunning) return '正在写提示词'
-    if (boardGenerating) return '正在生成角色板'
-    if (boardCandidate !== null) return '角色板候选待接受'
-    if (promptFailed) return '提示词生成失败'
-    if (sourceMissing) return '准备文档未建立'
-    if (promptStale) return '提示词已更新'
-    if (promptProposal !== null) {
-      return view.boardPrompt === null ? '提案待应用' : '准备文档已保存'
-    }
-    if (view.boardPrompt !== null && view.boardArtAssetId === null) return '提示词已应用'
-    return '准备文档已保存'
-  })()
-
   React.useEffect(() => {
     onDirtyChange?.(promptDirty)
   }, [onDirtyChange, promptDirty])
@@ -403,14 +341,6 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   React.useEffect(() => {
     return () => onActivityChange?.('idle')
   }, [onActivityChange])
-
-  React.useEffect(() => {
-    onStatusChange?.(statusLabel)
-  }, [onStatusChange, statusLabel])
-
-  React.useEffect(() => {
-    return () => onStatusChange?.(null)
-  }, [onStatusChange])
 
   React.useEffect(() => {
     if (promptProposalId === null) return
@@ -909,9 +839,10 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
         inspectorLabel="提示词对话"
         inspectorSize="384px"
         inspector={
-          <div className={styles.chatCard}>
-            <header className={styles.chatHeader}>
-              <h2>提示词对话</h2>
+          <AssistantPanel
+            title="提示词对话"
+            className={styles.chatPanel ?? ''}
+            headerTrailing={
               <button
                 type="button"
                 className={styles.clearButton}
@@ -920,131 +851,134 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
               >
                 清空
               </button>
-            </header>
-            <section
-              className={styles.promptCard}
-              aria-label="角色板提示词"
-              data-state={boardGenerating ? 'frozen' : promptStale ? 'old' : 'default'}
-            >
-              <div className={styles.promptCardHead}>
-                <span className={styles.promptMarker} aria-hidden="true" />
-                <strong className={styles.promptTitle}>角色板提示词</strong>
-                <button
-                  type="button"
-                  className={styles.promptLink}
-                  disabled={view.boardPrompt === null}
-                  onClick={openPromptDialog}
-                >
-                  查看完整提示词
-                  <ChevronRight size={14} aria-hidden="true" />
-                </button>
-              </div>
-              <div className={styles.promptText}>
-                {view.boardPrompt === null ? (
-                  <p className={styles.promptPlaceholder}>描述角色板，整理成完整提示词。</p>
-                ) : previewSections.length === 0 ? (
-                  <p className={styles.promptPreview}>{view.boardPrompt}</p>
-                ) : (
-                  previewSections.map((section, index) => (
-                    <p
-                      key={`${section.title ?? 'paragraph'}-${String(index)}`}
-                      className={styles.promptPreview}
-                    >
-                      {section.text}
-                    </p>
-                  ))
-                )}
-              </div>
-              {promptStale ? <p className={styles.oldPromptNote}>当前角色板对应的提示词已过期</p> : null}
-              <span className={styles.promptMeta}>{promptMeta}</span>
-            </section>
-            <div className={styles.conversation}>
-              {stalePromptProposal !== null && activeProposal === null ? (
-                <div role="alert">
-                  <InlineNotice tone="warning">提示词提案已过期，请重新生成。</InlineNotice>
-                </div>
-              ) : null}
-              <div className={styles.conversationSpacer} aria-hidden="true" />
-              {promptRunning ? (
-                <>
-                  {lastPromptFeedback.length > 0 ? <UserMessage text={lastPromptFeedback} /> : null}
-                  <TypingMessage label="正在写提示词" />
-                </>
-              ) : boardGenerating ? (
-                <AgentMessage text="正在生成角色板。" />
-              ) : promptFailed ? (
-                <>
-                  <AgentMessage text="描述想要的角色板，参考来源立绘写成提示词。" />
-                  {lastPromptFeedback.length > 0 ? <UserMessage text={lastPromptFeedback} /> : null}
-                  <AgentMessage text="请求超时，输入已保留，重新发送即可。" tone="error" />
-                </>
-              ) : promptStale ? (
-                <AgentMessage text="提示词已更新，可重新生成角色板。" />
-              ) : view.boardPrompt !== null ? (
-                <>
-                  <AgentMessage text="提示词已应用，底栏可生成角色板。" />
-                  {showFeedbackBubble ? <UserMessage text={lastPromptFeedback} /> : null}
-                  <AgentMessage
-                    text={
-                      boardCandidate === null
-                        ? '说明需要修改的地方，先看整段差异。'
-                        : '角色板候选已生成，接受后替换当前角色板。'
-                    }
-                  />
-                </>
-              ) : sourceMissing ? (
-                <AgentMessage text="来源立绘未确认，请先在立绘工作台选择。" />
-              ) : (
-                <AgentMessage text="描述想要的角色板，参考来源立绘写成提示词。" />
-              )}
-              {activeRuns
-                .filter((run) => run.label === '角色板提示词')
-                .map((run) => (
-                  <span key={run.id} className={styles.runMonitor}>
-                    <AgentRunPanel
-                      runId={run.id}
-                      title="正在写角色板提示词"
-                      editRun={null}
-                      onRunStatusChange={(status) => settleRun(run.id, status)}
-                    />
-                  </span>
-                ))}
-            </div>
-            <div className={styles.composer}>
-              <div className={styles.composerBox} data-state={composerFrozen ? 'frozen' : 'idle'}>
-                {composerFrozen ? (
-                  <span className={styles.composerPlaceholder}>暂时不能输入</span>
-                ) : (
-                  <Textarea
-                    ref={composerRef}
-                    aria-label="描述角色板"
-                    className={styles.composerInput ?? ''}
-                    rows={1}
-                    maxLength={4_000}
-                    placeholder="描述角色板的具体需求"
-                    disabled={interactionLocked}
-                    value={feedback}
-                    onValueChange={setFeedback}
-                  />
-                )}
-                <div className={styles.composerTools}>
-                  <span className={styles.composerPlus} aria-hidden="true">
-                    <Plus size={14} />
-                  </span>
+            }
+            flowLabel="提示词对话"
+            subheader={
+              <section
+                className={styles.promptCard}
+                aria-label="角色板提示词"
+                data-state={boardGenerating ? 'frozen' : promptStale ? 'old' : 'default'}
+              >
+                <div className={styles.promptCardHead}>
+                  <span className={styles.promptMarker} aria-hidden="true" />
+                  <strong className={styles.promptTitle}>角色板提示词</strong>
                   <button
                     type="button"
-                    className={styles.sendButton}
-                    data-active={!composerFrozen && canSend ? 'true' : 'false'}
-                    aria-label="发送"
-                    disabled={composerFrozen || !canSend}
-                    onClick={() => startPrompt()}
+                    className={styles.promptLink}
+                    disabled={view.boardPrompt === null}
+                    onClick={openPromptDialog}
                   >
-                    <Send size={15} aria-hidden="true" />
+                    查看完整提示词
+                    <ChevronRight size={14} aria-hidden="true" />
                   </button>
                 </div>
+                <div className={styles.promptText}>
+                  {view.boardPrompt === null ? (
+                    <p className={styles.promptPlaceholder}>描述角色板，整理成完整提示词。</p>
+                  ) : previewSections.length === 0 ? (
+                    <p className={styles.promptPreview}>{view.boardPrompt}</p>
+                  ) : (
+                    previewSections.map((section, index) => (
+                      <p
+                        key={`${section.title ?? 'paragraph'}-${String(index)}`}
+                        className={styles.promptPreview}
+                      >
+                        {section.text}
+                      </p>
+                    ))
+                  )}
+                </div>
+                {promptStale ? <p className={styles.oldPromptNote}>当前角色板对应的提示词已过期</p> : null}
+                <span className={styles.promptMeta}>{promptMeta}</span>
+              </section>
+            }
+            composer={
+              <AssistantComposer
+                value={feedback}
+                onValueChange={setFeedback}
+                inputLabel="描述角色板"
+                placeholder="描述角色板的具体需求"
+                rows={1}
+                disabled={interactionLocked}
+                frozen={composerFrozen}
+                frozenText="暂时不能输入"
+                plusLabel="补充提示词"
+                sendLabel="发送"
+                sendDisabled={composerFrozen || !canSend}
+                inputRef={composerRef}
+                onSend={() => startPrompt()}
+              />
+            }
+          >
+            {stalePromptProposal !== null && activeProposal === null ? (
+              <div role="alert">
+                <InlineNotice tone="warning">提示词提案已过期，请重新生成。</InlineNotice>
               </div>
-            </div>
-          </div>
+            ) : null}
+            <div className={styles.conversationSpacer} aria-hidden="true" />
+            {promptRunning ? (
+              <>
+                {lastPromptFeedback.length > 0 ? (
+                  <AssistantUserMessage>{lastPromptFeedback}</AssistantUserMessage>
+                ) : null}
+                <AssistantTypingMessage label="正在写提示词" />
+              </>
+            ) : boardGenerating ? (
+              <AssistantAgentMessage name="助手" avatar="A">
+                正在生成角色板。
+              </AssistantAgentMessage>
+            ) : promptFailed ? (
+              <>
+                <AssistantAgentMessage name="助手" avatar="A">
+                  描述想要的角色板，参考来源立绘写成提示词。
+                </AssistantAgentMessage>
+                {lastPromptFeedback.length > 0 ? (
+                  <AssistantUserMessage>{lastPromptFeedback}</AssistantUserMessage>
+                ) : null}
+                <AssistantAgentMessage name="助手" avatar="A" tone="error">
+                  请求超时，输入已保留，重新发送即可。
+                </AssistantAgentMessage>
+              </>
+            ) : promptStale ? (
+              <AssistantAgentMessage name="助手" avatar="A">
+                提示词已更新，可重新生成角色板。
+              </AssistantAgentMessage>
+            ) : view.boardPrompt !== null ? (
+              <>
+                <AssistantAgentMessage name="助手" avatar="A">
+                  提示词已应用，底栏可生成角色板。
+                </AssistantAgentMessage>
+                {showFeedbackBubble ? (
+                  <AssistantUserMessage>{lastPromptFeedback}</AssistantUserMessage>
+                ) : null}
+                <AssistantAgentMessage name="助手" avatar="A">
+                  {boardCandidate === null
+                    ? '说明需要修改的地方，先看整段差异。'
+                    : '角色板候选已生成，接受后替换当前角色板。'}
+                </AssistantAgentMessage>
+              </>
+            ) : sourceMissing ? (
+              <AssistantAgentMessage name="助手" avatar="A">
+                来源立绘未确认，请先在立绘工作台选择。
+              </AssistantAgentMessage>
+            ) : (
+              <AssistantAgentMessage name="助手" avatar="A">
+                描述想要的角色板，参考来源立绘写成提示词。
+              </AssistantAgentMessage>
+            )}
+            {activeRuns
+              .filter((run) => run.label === '角色板提示词')
+              .map((run) => (
+                <span key={run.id} className={styles.runMonitor}>
+                  <AgentRunPanel
+                    runId={run.id}
+                    title="正在写角色板提示词"
+                    editRun={null}
+                    onRunStatusChange={(status) => settleRun(run.id, status)}
+                  />
+                </span>
+              ))}
+          </AssistantPanel>
         }
         actionBar={
           <ActionBar

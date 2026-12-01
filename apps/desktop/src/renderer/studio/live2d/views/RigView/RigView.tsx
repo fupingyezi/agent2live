@@ -61,8 +61,6 @@ export interface RigViewProps {
   versionId: string
   versionNumber?: number
   versionStage?: string | null
-  /** 顶栏保存态由绑定页状态驱动：更新中、待重绑和交付就绪都不能只显示“已保存”。 */
-  onStatusChange?: (label: string | null) => void
 }
 
 interface RigExperienceRow {
@@ -104,8 +102,7 @@ export const RigView: React.FC<RigViewProps> = ({
   projectId,
   versionId,
   versionNumber,
-  versionStage = null,
-  onStatusChange
+  versionStage = null
 }) => {
   const queryClient = useQueryClient()
   const { notify } = useNotification()
@@ -177,26 +174,11 @@ export const RigView: React.FC<RigViewProps> = ({
     layerDocument !== null && layerDocument.rowVersion > 1
       ? ` ${String(layerDocument.rowVersion - 1)} 步`
       : ''
-  const topbarStatus = updating
-    ? '正在更新模型'
-    : rebindState !== null
-      ? '绑定需要重做'
-      : delivered
-        ? '交付就绪'
-        : null
   const deliveredAt = selectedBuild === null ? null : (selectedBuild.finishedAt ?? selectedBuild.createdAt)
   const rebindAssistantText =
     rebindState === null
       ? null
       : `图层文档改过${rebindSteps}，绑定用的是改动前的内容。重新绑定沿用参数和动作配置，只重算网格与物理；模型 第 ${String(versionNumber ?? '—')} 版照常跑，重绑完再构建一次就有第 ${String((versionNumber ?? 0) + 1)} 版。`
-
-  React.useEffect(() => {
-    onStatusChange?.(topbarStatus)
-  }, [onStatusChange, topbarStatus])
-
-  React.useEffect(() => {
-    return () => onStatusChange?.(null)
-  }, [onStatusChange])
 
   const selectedBuildIdentity =
     selectedBuild === null ? null : `${selectedBuild.id}:${selectedBuild.inputHash}`

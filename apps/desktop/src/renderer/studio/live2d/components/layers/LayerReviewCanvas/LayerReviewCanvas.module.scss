@@ -38,19 +38,38 @@
   line-height: var(--a2l-text-title-sm-line);
 }
 
-.headerCount {
-  color: var(--a2l-color-text-secondary);
-  font-size: var(--a2l-text-caption-size);
-  line-height: var(--a2l-text-caption-line);
-}
-
 .modes {
   display: inline-flex;
   flex: 0 0 auto;
-  gap: var(--a2l-space-1);
+  gap: 2px;
   padding: 2px;
   background: var(--a2l-color-surface-subtle);
-  border-radius: var(--a2l-radius-control);
+  border-radius: var(--a2l-radius-sm);
+}
+
+.modeItem {
+  height: 20px;
+  padding: 0 9px;
+  color: var(--a2l-color-text-secondary);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: normal;
+  white-space: nowrap;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--a2l-radius-xs);
+}
+
+.modeItem[data-active='true'] {
+  color: var(--a2l-color-text);
+  font-weight: 500;
+  background: var(--a2l-color-surface);
+}
+
+.modeItem:focus-visible {
+  outline: 2px solid var(--a2l-color-focus);
+  outline-offset: -2px;
 }
 
 .status {
@@ -90,22 +109,7 @@
   text-align: center;
 }
 
-.singleSelect {
-  display: flex;
-  align-items: center;
-  gap: var(--a2l-space-2);
-  min-width: 0;
-  max-width: 260px;
-  padding: var(--a2l-space-2) var(--a2l-space-4) 0;
-}
-
-.singleSelectLabel {
-  color: var(--a2l-color-text-secondary);
-  font-size: var(--a2l-text-caption-size);
-  line-height: var(--a2l-text-caption-line);
-  white-space: nowrap;
-}
-
+/* 棋盘铺满整个预览区，画板透明叠在上面，避免两侧出现第二层底色。 */
 .frame {
   display: flex;
   flex: 1 1 auto;
@@ -113,20 +117,13 @@
   justify-content: center;
   width: 100%;
   min-height: 240px;
-  margin: var(--a2l-space-3) var(--a2l-space-4) 0;
-  padding: var(--a2l-space-3);
   overflow: hidden;
   background-color: var(--a2l-color-surface);
-  background-image:
-    linear-gradient(45deg, var(--a2l-color-surface-subtle) 25%, transparent 25%),
-    linear-gradient(-45deg, var(--a2l-color-surface-subtle) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, var(--a2l-color-surface-subtle) 75%),
-    linear-gradient(-45deg, transparent 75%, var(--a2l-color-surface-subtle) 75%);
-  background-position:
-    0 0,
-    0 10px,
-    10px -10px,
-    -10px 0;
+  background-image: repeating-conic-gradient(
+    var(--a2l-color-checker) 0% 25%,
+    var(--a2l-color-surface) 0% 50%
+  );
+  background-position: 50% 50%;
   background-size: 20px 20px;
 }
 
@@ -135,14 +132,13 @@
   height: 100%;
   max-width: 100%;
   overflow: hidden;
-  background: var(--a2l-color-surface);
-  border-radius: var(--a2l-radius-sm);
 }
 
 .image {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  border-radius: 0;
 }
 
 .stack {

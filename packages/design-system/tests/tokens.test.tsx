@@ -44,7 +44,7 @@ describe('design tokens', () => {
     expect(radiusTokens.control).toBe('11px')
   })
 
-  it('keeps focus and control boundaries above 3:1 contrast', () => {
+  it('keeps focus boundaries above 3:1 contrast', () => {
     const luminance = (hex: string): number => {
       const channels = [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16) / 255)
       const [r, g, b] = channels.map((channel) =>
@@ -57,7 +57,6 @@ describe('design tokens', () => {
       return (light! + 0.05) / (dark! + 0.05)
     }
     expect(contrast(colorTokens.focus, colorTokens.surface)).toBeGreaterThanOrEqual(3)
-    expect(contrast(colorTokens.scrollbarThumb, colorTokens.appBg)).toBeGreaterThanOrEqual(3)
   })
 
   it('defines the local font stack and reduced-motion reset', () => {

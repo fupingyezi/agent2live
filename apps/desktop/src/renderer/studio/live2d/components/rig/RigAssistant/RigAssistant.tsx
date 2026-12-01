@@ -22,8 +22,15 @@ import {
   type Live2DRigPart,
   type RigOperation
 } from '@agent2live/contracts'
-import { Send } from 'lucide-react'
-import { AgentRunPanel } from '../../assistant'
+import { Box, Boxes, Play } from 'lucide-react'
+import {
+  AgentRunPanel,
+  AssistantAgentMessage,
+  AssistantChip,
+  AssistantComposer,
+  AssistantPanel,
+  AssistantUserMessage
+} from '../../assistant'
 import { live2dKeys } from '../../../api/keys'
 import {
   acceptEditRun,
@@ -459,186 +466,164 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
 
   return (
     <div className={styles.column}>
-      <section className={styles.assistantCard} aria-label="AI 绑定助手" data-testid="rig-assistant">
-        <header className={styles.assistantHeader}>
-          <h2 className={styles.cardTitle}>AI 绑定助手</h2>
-          <StatusPill label={statusBadge.label} tone={statusBadge.tone} />
-        </header>
-
-        <div className={styles.chatFlow} role="log" aria-label="绑定助手对话">
-          {chatIntent !== null && chatIntent.length > 0 ? (
-            <div className={styles.chatUserRow}>
-              <p className={styles.chatBubble}>{chatIntent}</p>
-            </div>
-          ) : null}
-          <div className={styles.chatAssistant}>
-            <div className={styles.chatAssistantMeta}>
-              <span className={styles.chatAvatar} aria-hidden="true">
-                AI
-              </span>
-              <span>绑定助手</span>
-            </div>
-            <p className={styles.chatAssistantText} data-testid="rig-assistant-line">
-              {assistantLine}
-            </p>
-          </div>
-          {delivered ? (
-            <article className={styles.deliveryCard} data-testid="rig-delivered-summary">
-              <header className={styles.deliveryHeader}>
-                <span className={styles.deliveryTitle}>已标记交付就绪</span>
-                <StatusPill label="交付就绪" tone="success" />
-              </header>
-              <p className={styles.muted}>
-                {`模型 第 ${String(versionNumber ?? '—')} 版保留。再构建一次会新建构建，可以重新标记交付就绪。`}
-              </p>
-              {deliveredTime !== null ? <p className={styles.muted}>构建完成于 {deliveredTime}</p> : null}
-            </article>
-          ) : null}
-          {runId !== null ? (
-            <AgentRunPanel runId={runId} title="绑定 AI 运行" onRunStatusChange={handleRunStatusChange} />
-          ) : null}
-          {candidatesQuery.isError ? (
-            <InlineNotice tone="danger">候选读取失败，请稍后重试。</InlineNotice>
-          ) : null}
-          {candidates.map((candidate) => {
-            const summary = rigCandidateSummary(candidate, layerState)
-            const blockReason = rigCandidateAcceptBlockReason(candidate, document, layerState)
-            const rootCause = rigLayerRootCause(candidate.evidence)
-            return (
-              <article
-                key={candidate.id}
-                className={styles.candidateCard}
-                data-testid={`rig-candidate-${candidate.id}`}
-                data-status={candidate.status}
-              >
-                <header className={styles.cardHeader} data-testid="edit-run-card">
-                  <h4 className={styles.subTitle}>绑定候选</h4>
-                  <StatusPill
-                    label={CANDIDATE_STATUS_LABELS[candidate.status]}
-                    tone={CANDIDATE_STATUS_TONES[candidate.status]}
-                  />
-                </header>
-                <p className={styles.candidateSummary}>{summary?.summary ?? candidate.intent}</p>
-                {summary !== null ? (
-                  <p className={styles.muted}>
-                    {`${String(summary.parameterCount)} 参数 · ${String(summary.partCount)} 部件`}
-                  </p>
-                ) : null}
-                {summary !== null && summary.blockers.length > 0 ? (
-                  <ul className={styles.validationList} aria-label="候选验证阻塞">
-                    {summary.blockers.map((blocker) => (
-                      <li key={blocker}>{blocker}</li>
-                    ))}
-                  </ul>
-                ) : null}
-                {rootCause !== null ? (
-                  <div className={styles.rootCauseCard} data-testid={`rig-root-cause-${candidate.id}`}>
-                    <p className={styles.rootCauseTitle}>根因不在绑定</p>
-                    <p className={styles.muted}>{rootCauseText(rootCause, layerItems)}</p>
-                    <Button asChild size="sm" variant="secondary">
-                      <Link to={layersHref}>带着定位回图层工作台</Link>
-                    </Button>
-                  </div>
-                ) : null}
-                {blockReason !== null && candidate.status === 'preview_ready' ? (
-                  <InlineNotice tone="warning">{blockReason}</InlineNotice>
-                ) : null}
-                <div className={styles.row}>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={controlsDisabled || blockReason !== null}
-                    onClick={() => acceptCandidate(candidate)}
-                  >
-                    接受候选
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="quiet"
-                    disabled={controlsDisabled}
-                    onClick={() => rejectCandidate(candidate)}
-                  >
-                    拒绝候选
-                  </Button>
-                </div>
-              </article>
-            )
-          })}
-        </div>
-
-        {acceptanceSlot ?? null}
-
-        <div className={styles.composer}>
-          <div className={styles.contextChips} aria-label="绑定助手上下文">
-            <span className={styles.contextChip}>模型 第 {String(versionNumber ?? '—')} 版</span>
-            <span className={styles.contextChip}>体验 {activeExperienceLabel}</span>
-            <span className={styles.contextChip}>部件 {String(targetPartIds.length)} 项</span>
-          </div>
-          <textarea
-            ref={intentRef}
-            className={styles.composerInput}
-            aria-label="绑定意图"
+      <AssistantPanel
+        title="AI 绑定助手"
+        testId="rig-assistant"
+        className={styles.assistantPanel ?? ''}
+        headerTrailing={<StatusPill label={statusBadge.label} tone={statusBadge.tone} />}
+        flowLabel="绑定助手对话"
+        composer={
+          <AssistantComposer
+            chips={
+              <>
+                <AssistantChip icon={<Box size={12} aria-hidden="true" />}>
+                  模型 第 {String(versionNumber ?? '—')} 版
+                </AssistantChip>
+                <AssistantChip icon={<Play size={12} aria-hidden="true" />}>
+                  体验 {activeExperienceLabel}
+                </AssistantChip>
+                <AssistantChip icon={<Boxes size={12} aria-hidden="true" />}>
+                  部件 {String(targetPartIds.length)} 项
+                </AssistantChip>
+              </>
+            }
+            chipsLabel="绑定助手上下文"
             value={intent}
-            rows={2}
-            maxLength={4000}
+            onValueChange={setIntent}
+            inputLabel="绑定意图"
             placeholder="说哪里不对，或者先播一个动作"
             disabled={controlsDisabled}
-            onChange={(event) => setIntent(event.target.value)}
+            inputRef={intentRef}
+            hint={targetPartIds.length === 0 ? '先选择目标部件' : '候选会先进入审查'}
+            plusLabel="补充绑定意图"
+            sendLabel="开始 AI 绑定建议"
+            sendDisabled={startDisabled}
+            onSend={startAssistant}
+            extra={
+              <TechnicalDetailsDisclosure
+                className={styles.targetDisclosure ?? ''}
+                summary={`目标部件 ${String(targetPartIds.length)} 项`}
+              >
+                <fieldset className={styles.targets} disabled={controlsDisabled}>
+                  <legend className={styles.targetsLegend}>目标部件</legend>
+                  {state.parts.length === 0 ? (
+                    <span className={styles.muted}>先添加绑定部件。</span>
+                  ) : (
+                    state.parts.map((part) => (
+                      <label key={part.id} className={styles.checkboxRow}>
+                        <input
+                          type="checkbox"
+                          aria-label={`目标部件 ${part.id}`}
+                          checked={targetPartIds.includes(part.id)}
+                          disabled={controlsDisabled}
+                          onChange={(event) =>
+                            setTargetPartIds((current) =>
+                              event.target.checked
+                                ? [...new Set([...current, part.id])]
+                                : current.filter((id) => id !== part.id)
+                            )
+                          }
+                        />
+                        {part.id}
+                      </label>
+                    ))
+                  )}
+                </fieldset>
+              </TechnicalDetailsDisclosure>
+            }
           />
-          <TechnicalDetailsDisclosure
-            className={styles.targetDisclosure ?? ''}
-            summary={`目标部件 ${String(targetPartIds.length)} 项`}
-          >
-            <fieldset className={styles.targets} disabled={controlsDisabled}>
-              <legend className={styles.targetsLegend}>目标部件</legend>
-              {state.parts.length === 0 ? (
-                <span className={styles.muted}>先添加绑定部件。</span>
-              ) : (
-                state.parts.map((part) => (
-                  <label key={part.id} className={styles.checkboxRow}>
-                    <input
-                      type="checkbox"
-                      aria-label={`目标部件 ${part.id}`}
-                      checked={targetPartIds.includes(part.id)}
-                      disabled={controlsDisabled}
-                      onChange={(event) =>
-                        setTargetPartIds((current) =>
-                          event.target.checked
-                            ? [...new Set([...current, part.id])]
-                            : current.filter((id) => id !== part.id)
-                        )
-                      }
-                    />
-                    {part.id}
-                  </label>
-                ))
-              )}
-            </fieldset>
-          </TechnicalDetailsDisclosure>
-          <div className={styles.composerTools}>
-            <Button
-              size="icon"
-              variant="quiet"
-              aria-label="补充绑定意图"
-              onClick={() => intentRef.current?.focus()}
+        }
+      >
+        {chatIntent !== null && chatIntent.length > 0 ? (
+          <AssistantUserMessage>{chatIntent}</AssistantUserMessage>
+        ) : null}
+        <AssistantAgentMessage name="绑定助手" avatar="AI" textTestId="rig-assistant-line">
+          {assistantLine}
+        </AssistantAgentMessage>
+        {delivered ? (
+          <article className={styles.deliveryCard} data-testid="rig-delivered-summary">
+            <header className={styles.deliveryHeader}>
+              <span className={styles.deliveryTitle}>已标记交付就绪</span>
+              <StatusPill label="交付就绪" tone="success" />
+            </header>
+            <p className={styles.muted}>
+              {`模型 第 ${String(versionNumber ?? '—')} 版保留。再构建一次会新建构建，可以重新标记交付就绪。`}
+            </p>
+            {deliveredTime !== null ? <p className={styles.muted}>构建完成于 {deliveredTime}</p> : null}
+          </article>
+        ) : null}
+        {runId !== null ? (
+          <AgentRunPanel runId={runId} title="绑定 AI 运行" onRunStatusChange={handleRunStatusChange} />
+        ) : null}
+        {candidatesQuery.isError ? (
+          <InlineNotice tone="danger">候选读取失败，请稍后重试。</InlineNotice>
+        ) : null}
+        {candidates.map((candidate) => {
+          const summary = rigCandidateSummary(candidate, layerState)
+          const blockReason = rigCandidateAcceptBlockReason(candidate, document, layerState)
+          const rootCause = rigLayerRootCause(candidate.evidence)
+          return (
+            <article
+              key={candidate.id}
+              className={styles.candidateCard}
+              data-testid={`rig-candidate-${candidate.id}`}
+              data-status={candidate.status}
             >
-              +
-            </Button>
-            <span className={styles.muted}>
-              {targetPartIds.length === 0 ? '先选择目标部件' : '候选会先进入审查'}
-            </span>
-            <Button
-              size="icon"
-              variant="primary"
-              aria-label="开始 AI 绑定建议"
-              disabled={startDisabled}
-              onClick={startAssistant}
-            >
-              <Send size={16} aria-hidden="true" />
-            </Button>
-          </div>
-        </div>
-      </section>
+              <header className={styles.cardHeader} data-testid="edit-run-card">
+                <h4 className={styles.subTitle}>绑定候选</h4>
+                <StatusPill
+                  label={CANDIDATE_STATUS_LABELS[candidate.status]}
+                  tone={CANDIDATE_STATUS_TONES[candidate.status]}
+                />
+              </header>
+              <p className={styles.candidateSummary}>{summary?.summary ?? candidate.intent}</p>
+              {summary !== null ? (
+                <p className={styles.muted}>
+                  {`${String(summary.parameterCount)} 参数 · ${String(summary.partCount)} 部件`}
+                </p>
+              ) : null}
+              {summary !== null && summary.blockers.length > 0 ? (
+                <ul className={styles.validationList} aria-label="候选验证阻塞">
+                  {summary.blockers.map((blocker) => (
+                    <li key={blocker}>{blocker}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {rootCause !== null ? (
+                <div className={styles.rootCauseCard} data-testid={`rig-root-cause-${candidate.id}`}>
+                  <p className={styles.rootCauseTitle}>根因不在绑定</p>
+                  <p className={styles.muted}>{rootCauseText(rootCause, layerItems)}</p>
+                  <Button asChild size="sm" variant="secondary">
+                    <Link to={layersHref}>带着定位回图层工作台</Link>
+                  </Button>
+                </div>
+              ) : null}
+              {blockReason !== null && candidate.status === 'preview_ready' ? (
+                <InlineNotice tone="warning">{blockReason}</InlineNotice>
+              ) : null}
+              <div className={styles.row}>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={controlsDisabled || blockReason !== null}
+                  onClick={() => acceptCandidate(candidate)}
+                >
+                  接受候选
+                </Button>
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  disabled={controlsDisabled}
+                  onClick={() => rejectCandidate(candidate)}
+                >
+                  拒绝候选
+                </Button>
+              </div>
+            </article>
+          )
+        })}
+        {acceptanceSlot ?? null}
+      </AssistantPanel>
 
       <TechnicalDetailsDisclosure summary="绑定结构">
         <div className={styles.stack}>

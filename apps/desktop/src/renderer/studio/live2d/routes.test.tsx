@@ -193,24 +193,15 @@ function renderRoute(path: string) {
 }
 
 describe('Live2DRoutes project chrome', () => {
-  it('renders one project topbar in the saved state for a clean version', async () => {
+  it('renders one project topbar for a clean version', async () => {
     renderRoute('/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=prepare')
 
     expect(await screen.findByTestId('live2d-project-topbar')).toBeInTheDocument()
     expect(screen.getAllByTestId('live2d-project-topbar')).toHaveLength(1)
-    expect(screen.getByTestId('live2d-project-topbar')).toHaveTextContent('已保存')
     expect(screen.queryByRole('navigation', { name: '切换制作页面' })).not.toBeInTheDocument()
   })
 
-  it('reflects the dirty preparation callback in the topbar save state', async () => {
-    viewsMock.preparationDirty = true
-    renderRoute('/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=prepare')
-
-    expect(await screen.findByText('准备文档有未保存修改')).toBeInTheDocument()
-    expect(screen.getByTestId('live2d-project-topbar')).toHaveTextContent('准备文档有未保存修改')
-  })
-
-  it('navigates between stages from the rail without reloading the shell', async () => {
+  it('navigates between stages from the topbar without reloading the shell', async () => {
     const user = userEvent.setup()
     renderRoute('/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=prepare')
     await screen.findByTestId('live2d-project-topbar')

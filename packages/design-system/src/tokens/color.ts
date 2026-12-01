@@ -35,8 +35,8 @@ export const colorTokens = {
   focus: '#1F826F',
   onAccent: '#FFFFFF',
   overlay: 'rgba(11, 21, 18, 0.34)',
-  scrollbarThumb: '#7A8580',
-  scrollbarThumbHover: '#626C78',
+  scrollbarThumb: '#C8D2CE',
+  scrollbarThumbHover: '#AEBBB6',
   petGradient: 'linear-gradient(135deg, #EBF6F2 0%, #F0F5FA 27.5%, #FCF0F5 50%)'
 } as const
 

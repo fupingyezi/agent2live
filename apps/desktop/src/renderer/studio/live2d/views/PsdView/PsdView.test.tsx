@@ -359,11 +359,6 @@ function selectLayer(name = '脸'): void {
   fireEvent.click(screen.getByRole('button', { name: `选择图层 ${name}` }))
 }
 
-/** 当前图层编辑收在折叠区，交互前先展开它。 */
-function openLayerInspector(): void {
-  fireEvent.click(screen.getByText(/^当前图层/))
-}
-
 async function waitForPage(): Promise<void> {
   await screen.findByTestId('psd-page')
   await waitFor(() => {
@@ -399,16 +394,10 @@ describe('PsdView', () => {
     await waitForPage()
 
     selectLayer()
-    openLayerInspector()
     const row = screen.getByTestId('layer-row-face')
-    const inspector = screen.getByTestId('layer-inspector')
-    expect(within(inspector).getByLabelText('重命名图层 脸')).toBeDisabled()
-    expect(within(inspector).getByLabelText('不透明度 脸')).toBeDisabled()
-    expect(within(inspector).getByRole('button', { name: '上移图层 脸' })).toBeDisabled()
-    expect(within(inspector).getByRole('button', { name: '删除图层 脸' })).toBeDisabled()
     expect(within(row).getByRole('button', { name: '隐藏图层 脸' })).toBeDisabled()
-    expect(within(inspector).getByTestId('layer-pixels-face')).toBeDisabled()
     expect(within(row).getByRole('button', { name: '解锁图层 脸' })).toBeEnabled()
+    expect(screen.getByLabelText('导入或替换当前图层像素')).toBeDisabled()
   })
 
   it('blocks a candidate whose base document version moved on and explains why', async () => {
@@ -534,49 +523,15 @@ describe('PsdView', () => {
     expect(usePsdStore.getState().selection?.mask[1 * 8 + 6]).toBe(1)
   })
 
-  it('submits one patch per committed drag', async () => {
-    const user = userEvent.setup()
-    renderPage()
-    await waitForPage()
-    selectLayer()
-    openLayerInspector()
-
-    const opacity = screen.getByLabelText('不透明度 脸')
-    fireEvent.change(opacity, { target: { value: '20' } })
-    fireEvent.change(opacity, { target: { value: '40' } })
-    fireEvent.change(opacity, { target: { value: '30' } })
-    expect(usePsdStore.getState().pending).toHaveLength(1)
-
-    await user.click(screen.getByRole('button', { name: '完成修层' }))
-
-    await waitFor(() => {
-      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
-    })
-    const [documentId, state, rowVersion, operations] = mutationApi.patchLive2DDocument.mock.calls[0]!
-    expect(documentId).toBe('doc-layers')
-    expect(rowVersion).toBe(4)
-    expect(operations).toEqual([{ type: 'set_opacity', layerId: 'face', opacity: 0.3 }])
-    const committedItems = (state as { items: Live2DLayerDocumentItem[] }).items
-    expect(committedItems.find((item) => item.id === 'face')?.opacity).toBeCloseTo(0.3)
-    expect(usePsdStore.getState().dirty).toBe(false)
-    await waitFor(() => {
-      expect(mutationApi.setLive2DStage).toHaveBeenCalledWith('l2dv_1', 'rig', 3)
-      expect(screen.getByTestId('location-display')).toHaveTextContent('stage=rig')
-    })
-  })
-
   it('moves layers toward the top by increasing their state index', async () => {
-    const user = userEvent.setup()
     renderPage()
     await waitForPage()
-    selectLayer()
-    openLayerInspector()
 
     const row = screen.getByTestId('layer-row-face')
-    const inspector = screen.getByTestId('layer-inspector')
-    await user.click(within(inspector).getByRole('button', { name: '上移图层 脸' }))
 
+    fireEvent.keyDown(row, { key: 'ArrowUp', altKey: true })
     expect(usePsdStore.getState().pending).toEqual([{ type: 'reorder_layer', layerId: 'face', toIndex: 2 }])
+
     expect(usePsdStore.getState().draft?.items.map((item) => item.id)).toEqual([
       'body',
       'eyes',
@@ -584,11 +539,9 @@ describe('PsdView', () => {
       'mouth'
     ])
 
-    fireEvent.keyDown(row, { key: 'ArrowUp', altKey: true })
-    expect(usePsdStore.getState().pending).toEqual([{ type: 'reorder_layer', layerId: 'face', toIndex: 3 }])
-
+    // 移回原始位置时未提交的重排操作被撤销，pending 清空。
     fireEvent.keyDown(row, { key: 'ArrowDown', altKey: true })
-    expect(usePsdStore.getState().pending).toEqual([{ type: 'reorder_layer', layerId: 'face', toIndex: 2 }])
+    expect(usePsdStore.getState().pending).toEqual([])
   })
 
   it('creates a transparent document-sized layer through asset upload', async () => {
@@ -627,9 +580,8 @@ describe('PsdView', () => {
     renderPage()
     await waitForPage()
     selectLayer()
-    openLayerInspector()
 
-    selectFile(screen.getByTestId('layer-pixels-face'), pngFile(8, 4))
+    selectFile(screen.getByLabelText('导入或替换当前图层像素'), pngFile(8, 4))
 
     await waitFor(() => {
       expect(studioApi.uploadAsset).toHaveBeenCalledTimes(1)
@@ -656,9 +608,8 @@ describe('PsdView', () => {
     renderPage()
     await waitForPage()
     selectLayer()
-    openLayerInspector()
 
-    selectFile(screen.getByTestId('layer-pixels-face'), pngFile(7, 4))
+    selectFile(screen.getByLabelText('导入或替换当前图层像素'), pngFile(7, 4))
 
     const region = await screen.findByRole('region', { name: '通知' })
     expect(within(region).getByRole('alert')).toHaveTextContent('不一致')
@@ -673,10 +624,9 @@ describe('PsdView', () => {
     renderPage()
     await waitForPage()
     selectLayer()
-    openLayerInspector()
 
     selectFile(
-      screen.getByTestId('layer-pixels-face'),
+      screen.getByLabelText('导入或替换当前图层像素'),
       new File([new Uint8Array(24)], 'pixels.jpg', {
         type: 'image/jpeg'
       })
@@ -695,9 +645,8 @@ describe('PsdView', () => {
       expect(onDirtyChange).toHaveBeenCalledWith(false)
     })
     selectLayer()
-    openLayerInspector()
 
-    fireEvent.change(screen.getByLabelText('不透明度 脸'), { target: { value: '40' } })
+    fireEvent.click(screen.getByRole('button', { name: '隐藏图层 脸' }))
 
     await waitFor(() => {
       expect(onDirtyChange).toHaveBeenLastCalledWith(true)

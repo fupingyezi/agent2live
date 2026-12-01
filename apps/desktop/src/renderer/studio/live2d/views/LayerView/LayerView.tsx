@@ -47,7 +47,6 @@ import {
   AgentRunPanel,
   LayerMethodDialog,
   LayerReviewCanvas,
-  LayerThumbnailStrip,
   PsdImportControl,
   type LayerMethodInput,
   type LayerPreviewMode
@@ -59,12 +58,10 @@ import {
   candidateSource,
   candidateSourceLabel,
   layerAcceptHref,
-  layerCandidatePreviews,
   layerDocumentState,
   layerDocumentView,
   layerPageState,
   layerRoleLabel,
-  layerStageFacts,
   layerSummary,
   LAYER_CANDIDATE_STATUS_LABELS,
   LAYER_PAGE_PHASE_LABELS,
@@ -72,9 +69,7 @@ import {
   preparationUsesSourceDirectly,
   restoredLayerRun,
   type LayerActiveRun,
-  type LayerCandidateSummary,
-  type LayerPagePhase,
-  type LayerStageFacts
+  type LayerPagePhase
 } from './layer-view'
 import styles from './LayerView.module.scss'
 
@@ -83,8 +78,6 @@ export interface LayerViewProps {
   projectId: string
   versionId: string
   versionNumber?: number
-  /** 顶栏状态跟随分解/失败切换，未运行时回落到图层文档的通用保存态。 */
-  onStatusChange?: (label: string | null) => void
 }
 
 interface ActiveLayerRun extends LayerActiveRun {
@@ -97,30 +90,16 @@ interface ActiveLayerRun extends LayerActiveRun {
 interface LayerInventoryRowProps {
   item: Live2DLayerDocumentItem
   roleCount: number
+  selected: boolean
+  onSelect(layerId: string): void
 }
 
 interface LayerInventoryCardProps {
   items: readonly Live2DLayerDocumentItem[]
   loading: boolean
   failed: boolean
-  onlyVisible: boolean
-  onToggleFilter(): void
-}
-
-interface LayerCompositionRowProps {
-  id: string
-  label: string
-  value: string
-  status: string
-  tone: StatusTone
-}
-
-interface LayerCompositionCheckProps {
-  facts: LayerStageFacts
-  summary: LayerCandidateSummary | null
-  hasCompositePreview: boolean
-  loading: boolean
-  failed: boolean
+  selectedLayerId: string | null
+  onSelectLayer(layerId: string): void
 }
 
 interface LayerCandidateRowProps {
@@ -159,8 +138,6 @@ const CANDIDATE_STATUS_TONES: Record<Live2DEditRunDto['status'], StatusTone> = {
   failed: 'danger'
 }
 
-const COMPOSITE_ERROR_THRESHOLD_PERCENT = 2
-
 const INVENTORY_SKELETON_COUNT = 8
 
 function failureText(error: unknown): string {
@@ -171,35 +148,6 @@ function failureText(error: unknown): string {
 function formatDuration(ms: number): string {
   const seconds = ms / 1000
   return seconds >= 10 ? `${String(Math.round(seconds))} 秒` : `${seconds.toFixed(1)} 秒`
-}
-
-function versionLabel(version: string | null): string {
-  if (version === null) return '—'
-  return /^\d+$/.test(version) ? `第 ${version} 版` : version
-}
-
-function decomposerLabel(facts: LayerStageFacts): string {
-  return `分解器 ${versionLabel(facts.providerVersion)}`
-}
-
-function featherLabel(facts: LayerStageFacts): string {
-  if (facts.feather !== null) return `羽化 ${String(facts.feather)}`
-  if (facts.featherPx !== null) return `羽化 ${String(facts.featherPx)}px`
-  return '羽化 —'
-}
-
-function minLayerAreaLabel(facts: LayerStageFacts): string {
-  return facts.minLayerAreaPx2 === null ? '最小层面积 —' : `最小层面积 ${String(facts.minLayerAreaPx2)}px²`
-}
-
-function compositionExceeded(facts: LayerStageFacts): boolean {
-  return (
-    facts.compositeErrorPercent !== null && facts.compositeErrorPercent > COMPOSITE_ERROR_THRESHOLD_PERCENT
-  )
-}
-
-function percentLabel(value: number): string {
-  return `${String(value)}%`
 }
 
 const LayerCandidateRow: React.FC<LayerCandidateRowProps> = ({
@@ -280,88 +228,88 @@ const LayerCandidateBar: React.FC<LayerCandidateBarProps> = ({
   )
 }
 
-const LayerInventoryRow: React.FC<LayerInventoryRowProps> = ({ item, roleCount }) => {
+const LayerInventoryRow: React.FC<LayerInventoryRowProps> = ({ item, roleCount, selected, onSelect }) => {
   const { url, isLoading } = useAssetUrl(item.previewAssetId)
   return (
-    <li className={styles.layerRow} data-testid="layer-inventory-row">
-      <ImageFrame className={styles.layerThumb}>
-        {isLoading ? (
-          <span className={styles.layerThumbPlaceholder}>…</span>
-        ) : url !== null ? (
-          <Thumbnail className={styles.layerThumbImage} src={url} alt={item.name} />
-        ) : (
-          <span className={styles.layerThumbPlaceholder}>—</span>
-        )}
-      </ImageFrame>
-      <span className={styles.layerName} title={item.name}>
-        {item.name}
-      </span>
-      {roleCount > 1 ? (
-        <span className={styles.layerCount} title={`同角色 ${String(roleCount)} 层`}>
-          {roleCount}
-        </span>
-      ) : null}
-      <span
-        className={styles.stateDot}
-        data-visible={item.visible ? 'true' : 'false'}
-        data-testid="layer-inventory-visibility"
-        role="img"
-        aria-label={item.visible ? '可见' : '隐藏'}
-      />
-      <span
-        className={styles.lockIcon}
-        data-locked={item.locked ? 'true' : 'false'}
-        data-testid="layer-inventory-lock"
-        role="img"
-        aria-label={item.locked ? '已锁定' : '未锁定'}
+    <li>
+      <button
+        type="button"
+        className={styles.layerRow}
+        data-testid="layer-inventory-row"
+        data-active={selected ? 'true' : 'false'}
+        aria-pressed={selected}
+        onClick={() => onSelect(item.id)}
       >
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <rect
-            x="3"
-            y="7"
-            width="10"
-            height="7"
-            rx="1.5"
-            fill={item.locked ? 'currentColor' : 'none'}
-            stroke="currentColor"
-            strokeWidth="1.2"
-          />
-          <path
-            d="M5 7V5a3 3 0 0 1 6 0v2"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.2"
-            strokeLinecap="round"
-          />
-        </svg>
-      </span>
+        <ImageFrame className={styles.layerThumb}>
+          {isLoading ? (
+            <span className={styles.layerThumbPlaceholder}>…</span>
+          ) : url !== null ? (
+            <Thumbnail className={styles.layerThumbImage} src={url} alt="" />
+          ) : (
+            <span className={styles.layerThumbPlaceholder}>—</span>
+          )}
+        </ImageFrame>
+        <span className={styles.layerName} title={item.name}>
+          {item.name}
+        </span>
+        {roleCount > 1 ? (
+          <span className={styles.layerCount} title={`同角色 ${String(roleCount)} 层`}>
+            {roleCount}
+          </span>
+        ) : null}
+        <span
+          className={styles.stateDot}
+          data-visible={item.visible ? 'true' : 'false'}
+          data-testid="layer-inventory-visibility"
+          role="img"
+          aria-label={item.visible ? '可见' : '隐藏'}
+        />
+        <span
+          className={styles.lockIcon}
+          data-locked={item.locked ? 'true' : 'false'}
+          data-testid="layer-inventory-lock"
+          role="img"
+          aria-label={item.locked ? '已锁定' : '未锁定'}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <rect
+              x="3"
+              y="7"
+              width="10"
+              height="7"
+              rx="1.5"
+              fill={item.locked ? 'currentColor' : 'none'}
+              stroke="currentColor"
+              strokeWidth="1.2"
+            />
+            <path
+              d="M5 7V5a3 3 0 0 1 6 0v2"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.2"
+              strokeLinecap="round"
+            />
+          </svg>
+        </span>
+      </button>
     </li>
   )
 }
 
-/** 图层清单来自当前候选的文档条目；文件夹层级不在图层文档中，因此只展示可证明的计数。 */
+/** 图层清单来自当前候选的文档条目，计数只保留卡片头部一处。 */
 const LayerInventoryCard: React.FC<LayerInventoryCardProps> = ({
   items,
   loading,
   failed,
-  onlyVisible,
-  onToggleFilter
+  selectedLayerId,
+  onSelectLayer
 }) => {
   const roleCounts = React.useMemo(() => {
     const counts = new Map<Live2DLayerRole, number>()
     for (const item of items) counts.set(item.role, (counts.get(item.role) ?? 0) + 1)
     return counts
   }, [items])
-  const blankLayers = items.filter(
-    (item) => item.bbox[2] <= item.bbox[0] || item.bbox[3] <= item.bbox[1]
-  ).length
-  const visibleItems = onlyVisible ? items.filter((item) => item.visible) : items
   const countLabel = loading ? '计算中' : `${String(items.length)} 层`
-  const footer = loading
-    ? '图层 — · 文件夹 — · 空白层 —'
-    : failed
-      ? '图层 0 · 文件夹 0 · 空白层 0'
-      : `图层 ${String(items.length)} · 文件夹 — · 空白层 ${String(blankLayers)}`
 
   return (
     <section
@@ -376,15 +324,6 @@ const LayerInventoryCard: React.FC<LayerInventoryCardProps> = ({
             {countLabel}
           </span>
         </div>
-        <Button
-          size="sm"
-          variant="secondary"
-          aria-pressed={onlyVisible}
-          disabled={loading || failed || items.length === 0}
-          onClick={onToggleFilter}
-        >
-          筛选
-        </Button>
       </header>
       {loading ? (
         <ul className={styles.layerRows} aria-hidden="true">
@@ -399,130 +338,28 @@ const LayerInventoryCard: React.FC<LayerInventoryCardProps> = ({
             <p className={styles.muted}>清单为空时不能采用，也不能进图层工作台。</p>
           </div>
         </div>
-      ) : visibleItems.length === 0 ? (
+      ) : items.length === 0 ? (
         <div className={styles.cardBody}>
           <p className={styles.muted}>还没有图层清单。</p>
         </div>
       ) : (
         <ul className={styles.layerRows}>
-          {visibleItems.map((item) => (
-            <LayerInventoryRow key={item.id} item={item} roleCount={roleCounts.get(item.role) ?? 1} />
+          {items.map((item) => (
+            <LayerInventoryRow
+              key={item.id}
+              item={item}
+              roleCount={roleCounts.get(item.role) ?? 1}
+              selected={item.id === selectedLayerId}
+              onSelect={onSelectLayer}
+            />
           ))}
         </ul>
       )}
-      <p className={styles.inventoryFooter} data-testid="layer-inventory-footer">
-        {footer}
-      </p>
     </section>
   )
 }
 
-const LayerCompositionRow: React.FC<LayerCompositionRowProps> = ({ id, label, value, status, tone }) => {
-  return (
-    <div className={styles.checkRow} data-testid={`layer-composition-row-${id}`}>
-      <span className={styles.checkLabel}>{label}</span>
-      <span className={styles.checkValue}>{value}</span>
-      <StatusPill label={status} tone={tone} />
-    </div>
-  )
-}
-
-const LayerCompositionCheck: React.FC<LayerCompositionCheckProps> = ({
-  facts,
-  summary,
-  hasCompositePreview,
-  loading,
-  failed
-}) => {
-  const noContent = failed || (!loading && summary === null)
-  const exceeded = compositionExceeded(facts)
-  const missingRisk = facts.missingRiskRegions ?? summary?.rolesMissing.length ?? null
-  const badge = loading
-    ? { label: '等待分解', tone: 'neutral' as StatusTone }
-    : noContent
-      ? { label: '没有可校验内容', tone: 'neutral' as StatusTone }
-      : exceeded
-        ? { label: '误差超阈值', tone: 'danger' as StatusTone }
-        : hasCompositePreview
-          ? { label: '通过', tone: 'success' as StatusTone }
-          : { label: '需修层', tone: 'warning' as StatusTone }
-  const compositeValue =
-    facts.compositeErrorPercent === null
-      ? '—'
-      : exceeded
-        ? `${percentLabel(facts.compositeErrorPercent)}（阈值 ${String(COMPOSITE_ERROR_THRESHOLD_PERCENT)}%）`
-        : percentLabel(facts.compositeErrorPercent)
-  const note = loading
-    ? '图层出来之后才会算合成误差与缺失风险。'
-    : noContent
-      ? '图层为空，合成误差与缺失风险都算不出来。'
-      : exceeded
-        ? (facts.compositionNote ?? '合成误差超过阈值，采用后仍需在图层工作台修层。')
-        : '被遮挡的后层不用在这一页补，进图层工作台用选区补更快。'
-
-  return (
-    <section
-      className={`${styles.card} ${styles.checkCard}`}
-      aria-label="合成检查"
-      data-testid="layer-composition-check"
-    >
-      <header className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>合成检查</h2>
-        <span data-testid="layer-composition-status">
-          <StatusPill label={badge.label} tone={badge.tone} />
-        </span>
-      </header>
-      <div className={styles.cardBody}>
-        {loading || noContent ? (
-          <InlineNotice tone="info">{note}</InlineNotice>
-        ) : (
-          <>
-            <div className={styles.checkRows}>
-              <LayerCompositionRow
-                id="composite"
-                label="合成误差"
-                value={compositeValue}
-                status={facts.compositeErrorPercent === null ? '待测' : exceeded ? '超阈值' : '通过'}
-                tone={facts.compositeErrorPercent === null ? 'neutral' : exceeded ? 'danger' : 'success'}
-              />
-              <LayerCompositionRow
-                id="missing"
-                label="缺失风险"
-                value={missingRisk === null ? '—' : `${String(missingRisk)} 处`}
-                status={missingRisk === null ? '待测' : missingRisk > 0 ? '需修层' : '通过'}
-                tone={missingRisk === null ? 'neutral' : missingRisk > 0 ? 'warning' : 'success'}
-              />
-              <LayerCompositionRow
-                id="occluded"
-                label="被遮挡区域"
-                value={facts.occludedRegions === null ? '—' : `${String(facts.occludedRegions)} 处`}
-                status={
-                  facts.occludedRegions === null ? '待测' : facts.occludedRegions > 0 ? '需修层' : '通过'
-                }
-                tone={
-                  facts.occludedRegions === null
-                    ? 'neutral'
-                    : facts.occludedRegions > 0
-                      ? 'warning'
-                      : 'success'
-                }
-              />
-            </div>
-            <InlineNotice tone={exceeded ? 'danger' : 'info'}>{note}</InlineNotice>
-          </>
-        )}
-      </div>
-    </section>
-  )
-}
-
-export const LayerView: React.FC<LayerViewProps> = ({
-  characterId,
-  projectId,
-  versionId,
-  versionNumber,
-  onStatusChange
-}) => {
+export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, versionId, versionNumber }) => {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { notify } = useNotification()
@@ -531,7 +368,7 @@ export const LayerView: React.FC<LayerViewProps> = ({
   const [activeRun, setActiveRun] = React.useState<ActiveLayerRun | null>(null)
   const [selectedRunId, setSelectedRunId] = React.useState<string | null>(null)
   const [previewMode, setPreviewMode] = React.useState<LayerPreviewMode>('composite')
-  const [onlyVisibleLayers, setOnlyVisibleLayers] = React.useState(false)
+  const [previewLayerId, setPreviewLayerId] = React.useState<string | null>(null)
   const [psdDialogOpen, setPsdDialogOpen] = React.useState(false)
   const [clock, setClock] = React.useState<number>(() => Date.now())
   const [methodOpen, setMethodOpen] = React.useState(false)
@@ -608,21 +445,6 @@ export const LayerView: React.FC<LayerViewProps> = ({
     activeRun: effectiveActiveRun,
     layersDocument
   })
-  const topbarStatus = uploading
-    ? '导入中'
-    : phase === 'decomposing'
-      ? '分解中'
-      : phase === 'failed'
-        ? '图层文档未建立'
-        : null
-
-  React.useEffect(() => {
-    onStatusChange?.(topbarStatus)
-  }, [onStatusChange, topbarStatus])
-
-  React.useEffect(() => {
-    return () => onStatusChange?.(null)
-  }, [onStatusChange])
   const selectedCandidate = React.useMemo(() => {
     const explicit = candidates.find((candidate) => candidate.id === selectedRunId)
     return explicit ?? candidates[0] ?? null
@@ -642,12 +464,17 @@ export const LayerView: React.FC<LayerViewProps> = ({
   }, [documentView, layersDocument, selectedCandidate])
   const selectedSummary =
     selectedViewCandidate === null ? null : layerSummary(selectedViewCandidate.candidateState)
-  const selectedPreviews =
-    selectedViewCandidate === null ? null : layerCandidatePreviews(selectedViewCandidate)
   const selectedItems =
     selectedViewCandidate === null ? [] : (candidateLayerState(selectedViewCandidate)?.items ?? [])
-  // 文档自下而上保存，清单与缩略条按画面叠放顺序自上而下展示，与 PSD 工作台保持一致。
+  // 文档自下而上保存，清单按画面叠放顺序自上而下展示，与 PSD 工作台保持一致。
   const displayItems = React.useMemo(() => [...selectedItems].reverse(), [selectedItems])
+  // 清单选中项只在当前候选仍包含该图层时生效；失效时单层预览回落到第一层。
+  const previewLayerValid = previewLayerId !== null && displayItems.some((item) => item.id === previewLayerId)
+  const selectedPreviewLayerId = previewLayerValid ? previewLayerId : null
+  const selectPreviewLayer = (layerId: string): void => {
+    setPreviewLayerId(layerId)
+    setPreviewMode('single')
+  }
   const activeEditRun =
     currentRun === null
       ? null
@@ -655,8 +482,6 @@ export const LayerView: React.FC<LayerViewProps> = ({
   const controlsDisabled =
     uploading || busy !== null || (currentRun !== null && !isTerminalRunStatus(currentRun.status))
   const activeRunRunning = currentRun !== null && !isTerminalRunStatus(currentRun.status)
-  const stageFacts = layerStageFacts(layersDocument, selectedViewCandidate)
-  const exceeded = compositionExceeded(stageFacts)
   // 采用只针对候选；直接写入的文档已经生效，没有需要审查的候选。
   const acceptBlockReason =
     selectedCandidate === null ? null : candidateAcceptBlockReason(selectedCandidate, layersDocument)
@@ -924,10 +749,6 @@ export const LayerView: React.FC<LayerViewProps> = ({
   const runElapsedMs = Number.isFinite(runStartedAt) ? Math.max(0, clock - runStartedAt) : null
   const runElapsedLabel = runElapsedMs === null ? null : formatDuration(runElapsedMs)
   const sourceArtVersion = versionQuery.data?.sourceArtVersionNumber ?? null
-  const canvasSize =
-    stageFacts.width !== null && stageFacts.height !== null
-      ? `${String(stageFacts.width)} × ${String(stageFacts.height)}`
-      : '—'
   const inventoryLoading = activeRunRunning && selectedItems.length === 0
   const inventoryFailed = phase === 'failed'
   // 中间卡片同一时刻只呈现一个状态：分解方式入口，或候选/进度画布。
@@ -939,18 +760,14 @@ export const LayerView: React.FC<LayerViewProps> = ({
   const failureSummary =
     currentRun?.errorCode === 'LIVE2D_DECOMPOSE_UNAVAILABLE' ? '分解服务不可用' : '分解失败'
   const baseSummary: string[] = []
-  if (selectedSummary !== null) baseSummary.push(`${String(selectedSummary.layerCount)} 层`)
-  else if (selectedCandidate !== null) baseSummary.push('候选内容无法读取')
-  else baseSummary.push('还没有图层文档')
-  if (exceeded && stageFacts.compositeErrorPercent !== null) {
-    baseSummary.push(`合成误差 ${percentLabel(stageFacts.compositeErrorPercent)}`)
-    baseSummary.push('采用后仍需在图层工作台修层')
-  } else if (stageFacts.compositeErrorPercent !== null) {
-    baseSummary.push(`合成误差 ${percentLabel(stageFacts.compositeErrorPercent)}`)
-    if (acceptBlockReason === null) baseSummary.push('采用后解锁图层工作台')
-  }
-  if (acceptBlockReason !== null && phase !== 'failed' && selectedCandidate?.status !== 'accepted') {
+  if (selectedSummary === null) {
+    baseSummary.push(selectedCandidate !== null ? '候选内容无法读取' : '还没有图层文档')
+  } else if (acceptBlockReason !== null && phase !== 'failed' && selectedCandidate?.status !== 'accepted') {
     baseSummary.push(acceptBlockReason)
+  } else if (selectedCandidate === null || selectedCandidate.status === 'accepted') {
+    baseSummary.push('图层文档已就绪')
+  } else {
+    baseSummary.push('采用后解锁图层工作台')
   }
   const actionStatus =
     uploading || phase === 'uploading'
@@ -974,15 +791,8 @@ export const LayerView: React.FC<LayerViewProps> = ({
               items={displayItems}
               loading={inventoryLoading}
               failed={inventoryFailed}
-              onlyVisible={onlyVisibleLayers}
-              onToggleFilter={() => setOnlyVisibleLayers((current) => !current)}
-            />
-            <LayerCompositionCheck
-              facts={stageFacts}
-              summary={selectedSummary}
-              hasCompositePreview={selectedPreviews?.compositeAssetId != null || selectedItems.length > 0}
-              loading={inventoryLoading}
-              failed={inventoryFailed}
+              selectedLayerId={previewMode === 'single' ? selectedPreviewLayerId : null}
+              onSelectLayer={selectPreviewLayer}
             />
           </div>
         }
@@ -992,41 +802,22 @@ export const LayerView: React.FC<LayerViewProps> = ({
             status={<span data-testid="layer-action-status">{actionStatus}</span>}
           >
             {activeRunRunning && currentRun !== null ? (
-              <>
-                <Button variant="secondary" disabled={busy !== null} onClick={cancelRun}>
-                  取消分解
-                </Button>
-                <Button variant="secondary" disabled={uploading || busy !== null} onClick={focusPsdImport}>
-                  导入自己的 PSD
-                </Button>
-              </>
+              <Button variant="secondary" disabled={busy !== null} onClick={cancelRun}>
+                取消分解
+              </Button>
             ) : phase === 'failed' ? (
-              <>
-                <Button
-                  variant="secondary"
-                  disabled={layerReadyAssetId === null || controlsDisabled}
-                  onClick={openMethodDialog}
-                >
-                  重新分层
-                </Button>
-                <Button variant="primary" onClick={focusPsdImport}>
-                  导入自己的 PSD
-                </Button>
-              </>
+              <Button
+                variant="secondary"
+                disabled={layerReadyAssetId === null || controlsDisabled}
+                onClick={openMethodDialog}
+              >
+                重新分层
+              </Button>
             ) : documentOnly ? (
               <>
                 <Button asChild variant="quiet">
                   <Link to={preparationHref}>返回立绘准备</Link>
                 </Button>
-                <Button variant="secondary" disabled={controlsDisabled} onClick={focusPsdImport}>
-                  导入自己的 PSD
-                </Button>
-                <Button variant="primary" disabled={controlsDisabled} onClick={continueToPsd}>
-                  进入图层修层
-                </Button>
-              </>
-            ) : exceeded ? (
-              <>
                 <Button
                   variant="secondary"
                   disabled={layerReadyAssetId === null || controlsDisabled}
@@ -1034,12 +825,8 @@ export const LayerView: React.FC<LayerViewProps> = ({
                 >
                   重新分层
                 </Button>
-                <Button
-                  variant="primary"
-                  disabled={controlsDisabled || acceptBlockReason !== null}
-                  onClick={acceptSelected}
-                >
-                  采用这套图层
+                <Button variant="primary" disabled={controlsDisabled} onClick={continueToPsd}>
+                  进入图层修层
                 </Button>
               </>
             ) : (
@@ -1047,8 +834,12 @@ export const LayerView: React.FC<LayerViewProps> = ({
                 <Button asChild variant="quiet">
                   <Link to={preparationHref}>返回立绘准备</Link>
                 </Button>
-                <Button variant="secondary" disabled={controlsDisabled} onClick={focusPsdImport}>
-                  导入自己的 PSD
+                <Button
+                  variant="secondary"
+                  disabled={layerReadyAssetId === null || controlsDisabled}
+                  onClick={openMethodDialog}
+                >
+                  重新分层
                 </Button>
                 <Button
                   variant="primary"
@@ -1063,36 +854,6 @@ export const LayerView: React.FC<LayerViewProps> = ({
         }
       >
         <div className={styles.page} data-testid="layer-page" data-state={phase}>
-          <div className={styles.factsRow} data-testid="layer-facts-row">
-            <span className={`${styles.fact} ${styles.factTag}`} data-testid="layer-fact-size">
-              {canvasSize}
-            </span>
-            <span className={`${styles.fact} ${styles.factTag}`} data-testid="layer-fact-decomposer">
-              {decomposerLabel(stageFacts)}
-            </span>
-            <span className={`${styles.fact} ${styles.factTag}`} data-testid="layer-fact-feather">
-              {featherLabel(stageFacts)}
-            </span>
-            <span className={`${styles.fact} ${styles.factTag}`} data-testid="layer-fact-min-area">
-              {minLayerAreaLabel(stageFacts)}
-            </span>
-            <div className={styles.factActions}>
-              {activeRunRunning && runElapsedLabel !== null ? (
-                <span className={styles.elapsed} data-testid="layer-fact-elapsed">
-                  已用时 {runElapsedLabel}
-                </span>
-              ) : null}
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={layerReadyAssetId === null || controlsDisabled}
-                onClick={openMethodDialog}
-              >
-                重新分层
-              </Button>
-            </div>
-          </div>
-
           {showCandidateBar && selectedCandidate !== null ? (
             <LayerCandidateBar
               candidates={candidates}
@@ -1129,20 +890,13 @@ export const LayerView: React.FC<LayerViewProps> = ({
                   running={activeRunRunning}
                   phase={phase}
                   mode={previewMode}
+                  selectedLayerId={selectedPreviewLayerId}
                   sourceAssetId={layerReadyAssetId}
                   failureCode={currentRun?.errorCode ?? null}
                   onModeChange={setPreviewMode}
                   onOpenPreparation={() => navigate(preparationHref)}
                   onImportPsd={focusPsdImport}
                 />
-                {activeRunRunning || phase === 'failed' || selectedItems.length > 0 ? (
-                  <LayerThumbnailStrip
-                    items={displayItems}
-                    loading={inventoryLoading}
-                    failed={inventoryFailed}
-                    flaggedRoles={stageFacts.issueLayerRoles}
-                  />
-                ) : null}
               </>
             )}
           </section>

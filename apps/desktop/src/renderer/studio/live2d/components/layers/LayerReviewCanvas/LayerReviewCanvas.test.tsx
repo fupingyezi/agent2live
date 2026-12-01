@@ -108,25 +108,12 @@ function canvasProps(overrides: Partial<LayerReviewCanvasProps> = {}): LayerRevi
 }
 
 describe('LayerReviewCanvas', () => {
-  it('uses 分层结果 with a phase-aware count instead of a separate page title', () => {
-    const props = canvasProps()
-    const { rerender } = render(<LayerReviewCanvas {...props} />)
+  it('uses 分层结果 as the card title without repeating the layer count', () => {
+    render(<LayerReviewCanvas {...canvasProps()} />)
 
     expect(screen.getByTestId('layer-review-header')).toHaveAttribute('data-state', 'preview_ready')
     expect(screen.getByRole('heading', { level: 2, name: '分层结果' })).toBeInTheDocument()
-    expect(screen.getByTestId('layer-review-count')).toHaveTextContent('4 层')
-
-    rerender(<LayerReviewCanvas {...props} phase="decomposing" candidate={null} running />)
-    expect(screen.getByTestId('layer-review-count')).toHaveTextContent('处理中')
-
-    rerender(<LayerReviewCanvas {...props} phase="empty" candidate={null} />)
-    expect(screen.getByTestId('layer-review-count')).toHaveTextContent('等待来源')
-
-    rerender(<LayerReviewCanvas {...props} phase="failed" candidate={null} />)
-    expect(screen.getByTestId('layer-review-count')).toHaveTextContent('没有产出')
-
-    rerender(<LayerReviewCanvas {...props} phase="blocked" candidate={null} />)
-    expect(screen.getByTestId('layer-review-count')).toHaveTextContent('待生成')
+    expect(screen.queryByTestId('layer-review-count')).not.toBeInTheDocument()
   })
 
   const statusPhases: Array<[LayerViewPhase, string]> = [
@@ -161,27 +148,18 @@ describe('LayerReviewCanvas', () => {
     expect(compositeArtboard.style.aspectRatio).toBe('1024 / 1024')
     expect(screen.getByTestId('layer-mode-composite')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('layer-mode-single')).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByTestId('layer-mode-transparent')).toHaveAttribute('aria-pressed', 'false')
 
-    rerender(<LayerReviewCanvas {...props} mode="single" />)
+    rerender(<LayerReviewCanvas {...props} mode="single" selectedLayerId="layer_face" />)
     const singleFrame = screen.getByTestId('layer-review-frame')
     expect(singleFrame).toHaveAttribute('data-mode', 'single')
     expect(screen.getByTestId('layer-review-artboard').style.aspectRatio).toBe(
       compositeArtboard.style.aspectRatio
     )
     expect(screen.getByTestId('layer-mode-single')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByLabelText('选择单层预览')).toBeInTheDocument()
+    expect(screen.getByAltText('单层预览：脸 · layer_face')).toBeInTheDocument()
 
-    rerender(<LayerReviewCanvas {...props} mode="transparent" />)
-    const transparentFrame = screen.getByTestId('layer-review-frame')
-    expect(transparentFrame).toHaveAttribute('data-mode', 'transparent')
-    expect(screen.getByTestId('layer-review-artboard').style.aspectRatio).toBe(
-      compositeArtboard.style.aspectRatio
-    )
-    expect(screen.getByTestId('layer-mode-transparent')).toHaveAttribute('aria-pressed', 'true')
-
-    fireEvent.click(screen.getByTestId('layer-mode-transparent'))
-    expect(onModeChange).toHaveBeenCalledWith('transparent')
+    fireEvent.click(screen.getByTestId('layer-mode-composite'))
+    expect(onModeChange).toHaveBeenCalledWith('composite')
   })
 
   it('offers preparation and PSD import in the empty phase', () => {

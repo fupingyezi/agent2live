@@ -35,8 +35,8 @@
   --a2l-color-focus: #1f826f;
   --a2l-color-on-accent: #ffffff;
   --a2l-color-overlay: rgba(11, 21, 18, 0.34);
-  --a2l-color-scrollbar-thumb: #7a8580;
-  --a2l-color-scrollbar-thumb-hover: #626c78;
+  --a2l-color-scrollbar-thumb: #c8d2ce;
+  --a2l-color-scrollbar-thumb-hover: #aebbb6;
   --a2l-color-pet-gradient: linear-gradient(135deg, #ebf6f2 0%, #f0f5fa 27.5%, #fcf0f5 50%);
 
   --a2l-font-sans: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;

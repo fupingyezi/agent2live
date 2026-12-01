@@ -121,16 +121,16 @@ const ToolGroup: React.FC<ToolGroupProps> = ({ tool, onToolChange }) => {
   return (
     <div className={styles.controlGroup} role="group" aria-label="选区方式">
       {TOOL_ENTRIES.map((entry) => (
-        <Button
+        <button
           key={entry.tool}
-          className={styles.toolbarButton}
-          size="sm"
-          variant={tool === entry.tool ? 'secondary' : 'quiet'}
+          type="button"
+          className={styles.toolChip}
+          data-active={tool === entry.tool ? 'true' : 'false'}
           aria-pressed={tool === entry.tool}
           onClick={() => onToolChange(entry.tool)}
         >
           {`${entry.label} ${entry.shortcut}`}
-        </Button>
+        </button>
       ))}
     </div>
   )
@@ -145,26 +145,25 @@ const BooleanGroup: React.FC<BooleanGroupProps> = ({
   return (
     <div className={styles.controlGroup} role="group" aria-label="选区组合方式">
       {BOOLEAN_ENTRIES.map((entry) => (
-        <Button
+        <button
           key={entry.op}
-          className={styles.toolbarButton}
-          size="sm"
-          variant={booleanOp === entry.op ? 'secondary' : 'quiet'}
+          type="button"
+          className={`${styles.toolChip} ${styles.toolChipCompact}`}
+          data-active={booleanOp === entry.op ? 'true' : 'false'}
           aria-pressed={booleanOp === entry.op}
           onClick={() => onBooleanOpChange(booleanOp === entry.op ? 'replace' : entry.op)}
         >
           {entry.label}
-        </Button>
+        </button>
       ))}
-      <Button
-        className={styles.toolbarButton}
-        size="sm"
-        variant="quiet"
+      <button
+        type="button"
+        className={`${styles.toolChip} ${styles.toolChipCompact}`}
         disabled={!hasSelection}
         onClick={onInvert}
       >
         反选
-      </Button>
+      </button>
     </div>
   )
 }
@@ -177,11 +176,11 @@ const ToleranceGroup: React.FC<ToleranceGroupProps> = ({
   onContiguousChange
 }) => {
   return (
-    <div className={styles.controlGroup}>
-      <label className={styles.inlineField}>
+    <div className={styles.toolParams}>
+      <label className={styles.toleranceField}>
         容差
         <input
-          className={styles.compactInput}
+          className={styles.toleranceInput}
           type="number"
           min={0}
           max={255}
@@ -194,14 +193,15 @@ const ToleranceGroup: React.FC<ToleranceGroupProps> = ({
           }}
         />
       </label>
-      <label className={styles.checkboxRow}>
+      <label className={styles.contiguousToggle} data-active={contiguous ? 'true' : 'false'}>
         <input
+          className={styles.visuallyHidden}
           type="checkbox"
           checked={contiguous}
           disabled={tool !== 'wand'}
           onChange={(event) => onContiguousChange(event.target.checked)}
         />
-        连续
+        <span>连续</span>
       </label>
     </div>
   )
@@ -210,24 +210,22 @@ const ToleranceGroup: React.FC<ToleranceGroupProps> = ({
 const EdgeGroup: React.FC<EdgeGroupProps> = ({ hasSelection, onExpand, onContract }) => {
   return (
     <div className={styles.controlGroup}>
-      <Button
-        className={styles.toolbarButton}
-        size="sm"
-        variant="quiet"
+      <button
+        type="button"
+        className={styles.toolAction}
         disabled={!hasSelection}
         onClick={() => onExpand(TOOLBAR_EXPAND_RADIUS)}
       >
         扩边 2px
-      </Button>
-      <Button
-        className={styles.toolbarButton}
-        size="sm"
-        variant="quiet"
+      </button>
+      <button
+        type="button"
+        className={styles.toolAction}
         disabled={!hasSelection}
         onClick={() => onContract(TOOLBAR_EXPAND_RADIUS)}
       >
         收边 2px
-      </Button>
+      </button>
     </div>
   )
 }
@@ -300,12 +298,14 @@ export const SelectionTools: React.FC<SelectionToolsComponentProps> = ({
       onKeyDown={handleKeyDown}
     >
       <ToolGroup tool={props.tool} onToolChange={props.onToolChange} />
+      <span className={styles.toolbarDivider} aria-hidden="true" />
       <BooleanGroup
         booleanOp={props.booleanOp}
         onBooleanOpChange={props.onBooleanOpChange}
         hasSelection={props.hasSelection}
         onInvert={props.onInvert}
       />
+      <span className={styles.toolbarDivider} aria-hidden="true" />
       <ToleranceGroup
         tool={props.tool}
         tolerance={props.tolerance}
@@ -313,6 +313,7 @@ export const SelectionTools: React.FC<SelectionToolsComponentProps> = ({
         contiguous={props.contiguous}
         onContiguousChange={props.onContiguousChange}
       />
+      <span className={styles.toolbarSpacer} aria-hidden="true" />
       <EdgeGroup hasSelection={props.hasSelection} onExpand={props.onExpand} onContract={props.onContract} />
     </section>
   )

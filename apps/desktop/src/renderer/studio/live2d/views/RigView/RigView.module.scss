@@ -73,32 +73,41 @@
 .previewTabs {
   display: inline-flex;
   align-items: center;
-  gap: var(--a2l-space-1);
+  gap: 2px;
   padding: 2px;
   background: var(--a2l-color-surface-subtle);
-  border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-pill);
+  border-radius: var(--a2l-radius-sm);
 }
 
 .previewTab,
 .previewTabActive {
-  padding: 2px var(--a2l-space-2);
+  height: 20px;
+  padding: 0 9px;
   color: var(--a2l-color-text-secondary);
-  font-size: var(--a2l-text-caption-size);
-  line-height: var(--a2l-text-caption-line);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: normal;
+  white-space: nowrap;
   background: transparent;
   border: 0;
-  border-radius: var(--a2l-radius-pill);
+  border-radius: var(--a2l-radius-xs);
 }
 
 .previewTabActive {
   color: var(--a2l-color-text);
+  font-weight: 500;
   background: var(--a2l-color-surface);
 }
 
 .previewTab:disabled {
   cursor: not-allowed;
   opacity: 0.55;
+}
+
+.previewTab:focus-visible,
+.previewTabActive:focus-visible {
+  outline: 2px solid var(--a2l-color-focus);
+  outline-offset: -2px;
 }
 
 /* 更新进度占据画布与体验条之间的一行，保持画布仍在可见范围内。 */

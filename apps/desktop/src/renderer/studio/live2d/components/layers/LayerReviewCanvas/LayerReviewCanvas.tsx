@@ -1,13 +1,5 @@
 import React from 'react'
-import {
-  Button,
-  ImageFrame,
-  InlineNotice,
-  ProgressBar,
-  Select,
-  Spinner,
-  Thumbnail
-} from '@agent2live/design-system'
+import { Button, InlineNotice, ProgressBar, Spinner, Thumbnail } from '@agent2live/design-system'
 import { useAssetUrl } from '@studio/hooks'
 import type { Live2DEditRunDto } from '../../../api/types'
 import {
@@ -19,13 +11,15 @@ import {
 } from '../../../views/LayerView/layer-view'
 import styles from './LayerReviewCanvas.module.scss'
 
-export type LayerPreviewMode = 'composite' | 'single' | 'transparent'
+export type LayerPreviewMode = 'composite' | 'single'
 
 export interface LayerReviewCanvasProps {
   candidate: Live2DEditRunDto | null
   running: boolean
   phase: LayerViewPhase
   mode: LayerPreviewMode
+  /** 单层预览跟随图层清单的选中项；未选中时回落到第一层。 */
+  selectedLayerId?: string | null
   sourceAssetId?: string | null
   failureCode?: string | null
   onModeChange(mode: LayerPreviewMode): void
@@ -55,8 +49,7 @@ const PHASE_TITLES: Record<'empty' | 'blocked', string> = {
 
 const PREVIEW_MODES: ReadonlyArray<{ id: LayerPreviewMode; label: string }> = [
   { id: 'composite', label: '合成' },
-  { id: 'single', label: '单层' },
-  { id: 'transparent', label: '透明底' }
+  { id: 'single', label: '单层' }
 ]
 
 const DECOMPOSE_STEPS: ReadonlyArray<{ id: string; label: string }> = [
@@ -118,52 +111,44 @@ const LayerStack: React.FC<LayerStackProps> = ({ layers, alt }) => {
   )
 }
 
-function headerCount(phase: LayerViewPhase, layerCount: number): string {
-  if (phase === 'empty') return '等待来源'
-  if (phase === 'failed') return '没有产出'
-  if (phase === 'uploading' || phase === 'decomposing') return '处理中'
-  if (phase === 'blocked' && layerCount === 0) return '待生成'
-  return `${String(layerCount)} 层`
-}
-
 /** 中心画布只投影当前候选；阶段文案、进度和缺省操作都在同一视口内，避免布局跳动。 */
 export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
   candidate,
   running,
   phase,
   mode,
+  selectedLayerId = null,
   sourceAssetId = null,
   failureCode = null,
   onModeChange,
   onOpenPreparation,
   onImportPsd
 }) => {
-  const [singleLayerId, setSingleLayerId] = React.useState<string | null>(null)
   const state = candidate === null ? null : candidateLayerState(candidate)
   const previews = candidate === null ? null : layerCandidatePreviews(candidate)
   const layers = previews?.layers ?? []
-  const singleLayer = layers.find((layer) => layer.id === singleLayerId) ?? layers[0] ?? null
+  const singleLayer = layers.find((layer) => layer.id === selectedLayerId) ?? layers[0] ?? null
   const active = running || phase === 'uploading' || phase === 'decomposing'
   const aspectRatio = state === null ? '4 / 3' : `${String(state.width)} / ${String(state.height)}`
   const compositeAssetId = previews?.compositeAssetId ?? null
   const failed = phase === 'failed'
-  const fallbackAssetId = compositeAssetId ?? (!failed && sourceAssetId !== null ? sourceAssetId : null)
-  const usingSourceArt = mode !== 'single' && compositeAssetId === null && fallbackAssetId !== null
-  const assetId = mode === 'single' ? (singleLayer?.previewAssetId ?? null) : fallbackAssetId
+  // 合成按逐层叠加验证层序与位置，避免依赖扁平化结果里不可靠的背景像素。
+  const compositeMode = mode === 'composite' && !failed && layers.length > 0
+  const sourceFallbackId = !failed && sourceAssetId !== null ? sourceAssetId : null
+  const usingSourceArt = mode === 'composite' && compositeAssetId === null && sourceFallbackId !== null
+  const assetId =
+    mode === 'single' ? (singleLayer?.previewAssetId ?? null) : (compositeAssetId ?? sourceFallbackId)
   const imageAlt =
     mode === 'single'
       ? `单层预览：${singleLayer === null ? '不可用' : `${layerRoleLabel(singleLayer.role)} · ${singleLayer.name}`}`
       : usingSourceArt
         ? '来源立绘预览'
-        : mode === 'transparent'
-          ? '图层候选透明底预览'
-          : '图层候选合成预览'
+        : '图层候选合成预览'
   const statusTitle = phase === 'empty' || phase === 'blocked' ? PHASE_TITLES[phase] : null
   const failureMessage =
     failureCode === null
       ? DEFAULT_FAILURE_MESSAGE
       : (FAILURE_MESSAGES[failureCode] ?? DEFAULT_FAILURE_MESSAGE)
-  const compositeMode = mode !== 'single' && !failed && layers.length > 0
 
   return (
     <section
@@ -176,22 +161,20 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
         <div className={styles.headerMain}>
           <div className={styles.headerTitle}>
             <h2 className={styles.headerHeading}>分层结果</h2>
-            <span className={styles.headerCount} data-testid="layer-review-count">
-              {headerCount(phase, layers.length)}
-            </span>
           </div>
           <div className={styles.modes} role="group" aria-label="预览方式">
             {PREVIEW_MODES.map((entry) => (
-              <Button
+              <button
                 key={entry.id}
-                size="sm"
-                variant={mode === entry.id ? 'secondary' : 'quiet'}
+                type="button"
+                className={styles.modeItem}
+                data-active={mode === entry.id ? 'true' : 'false'}
                 aria-pressed={mode === entry.id}
                 data-testid={`layer-mode-${entry.id}`}
                 onClick={() => onModeChange(entry.id)}
               >
                 {entry.label}
-              </Button>
+              </button>
             ))}
           </div>
         </div>
@@ -215,28 +198,11 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
         </div>
       ) : null}
 
-      {mode === 'single' && layers.length > 0 ? (
-        <div className={styles.singleSelect}>
-          <span className={styles.singleSelectLabel}>单层</span>
-          <Select
-            aria-label="选择单层预览"
-            value={singleLayer?.id ?? ''}
-            onValueChange={(value) => setSingleLayerId(value)}
-          >
-            {layers.map((layer) => (
-              <option key={layer.id} value={layer.id}>
-                {layerRoleLabel(layer.role)} · {layer.name}
-              </option>
-            ))}
-          </Select>
-        </div>
-      ) : null}
-
       {candidate !== null && previews === null ? (
         <InlineNotice tone="warning">候选内容无法读取，无法生成合成预览。</InlineNotice>
       ) : null}
 
-      <ImageFrame className={styles.frame} data-testid="layer-review-frame" data-mode={mode}>
+      <div className={styles.frame} data-testid="layer-review-frame" data-mode={mode}>
         {failed ? (
           <div className={styles.failureOverlay}>
             <InlineNotice tone="danger">{failureMessage}</InlineNotice>
@@ -255,7 +221,7 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
             )}
           </div>
         )}
-      </ImageFrame>
+      </div>
 
       {active ? (
         <div className={styles.progressPanel} data-testid="layer-review-progress" role="status">

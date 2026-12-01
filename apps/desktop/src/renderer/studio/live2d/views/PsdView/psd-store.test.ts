@@ -206,9 +206,7 @@ describe('psd store commands', () => {
     usePsdStore.getState().reorderLayer('body', 1)
     usePsdStore.getState().reorderLayer('body', 2)
 
-    expect(usePsdStore.getState().pending).toEqual([
-      { type: 'reorder_layer', layerId: 'body', toIndex: 2 }
-    ])
+    expect(usePsdStore.getState().pending).toEqual([{ type: 'reorder_layer', layerId: 'body', toIndex: 2 }])
     expect(usePsdStore.getState().draft?.items.map((item) => item.id)).toEqual([
       'face',
       'eyes',

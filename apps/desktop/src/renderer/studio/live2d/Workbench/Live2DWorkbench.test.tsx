@@ -69,7 +69,7 @@ describe('Live2DWorkbench', () => {
     expect(screen.getAllByTestId('live2d-project-topbar')).toHaveLength(1)
     expect(screen.getAllByTestId('workbench-layout')).toHaveLength(1)
     expect(screen.getAllByTestId('workbench-actions')).toHaveLength(1)
-    expect(screen.getAllByRole('navigation', { name: '制作阶段进度' })).toHaveLength(1)
+    expect(screen.getAllByRole('navigation', { name: '制作阶段' })).toHaveLength(1)
     expect(screen.queryByRole('navigation', { name: '切换制作页面' })).not.toBeInTheDocument()
     expect(screen.getByTestId('live2d-shell')).toHaveAttribute('data-stage', 'layers')
     expect(screen.getByTestId('stage-canvas')).toBeInTheDocument()
@@ -105,8 +105,6 @@ describe('Live2DWorkbench', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     })
     expect(screen.getByTestId('live2d-shell')).toHaveAttribute('data-stage', 'layers')
-    expect(screen.getByTestId('live2d-project-topbar')).toHaveTextContent('来源立绘 第 3 版')
-    expect(screen.getByText('Live2D 第 2 版')).toBeInTheDocument()
     expect(props.onOpenVersion).not.toHaveBeenCalled()
   })
 
