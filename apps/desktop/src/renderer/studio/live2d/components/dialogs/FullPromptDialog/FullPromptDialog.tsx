@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, Dialog, Textarea } from '@agent2live/ui-kit'
+import { Button, Modal, Textarea } from '@agent2live/ui-kit'
 import type { BoardPromptSection, BoardPromptStats } from '../../../views/PreparationView/preparation-view'
 import styles from '../preparation-dialogs.module.scss'
 
@@ -36,7 +36,7 @@ export const FullPromptDialog: React.FC<FullPromptDialogProps> = ({
   onDraftChange,
   onConfirm
 }) => (
-  <Dialog
+  <Modal
     open={open}
     onOpenChange={(next) => {
       if (!next && !busy) onClose()
@@ -130,5 +130,5 @@ export const FullPromptDialog: React.FC<FullPromptDialogProps> = ({
         </div>
       )}
     </div>
-  </Dialog>
+  </Modal>
 )

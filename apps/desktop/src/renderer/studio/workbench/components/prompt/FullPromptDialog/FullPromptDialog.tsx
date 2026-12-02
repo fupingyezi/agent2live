@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Button, Dialog, Field, InlineNotice, Textarea } from '@agent2live/ui-kit'
+import { Button, Modal, Field, InlineNotice, Textarea } from '@agent2live/ui-kit'
 import styles from './FullPromptDialog.module.scss'
 
 export interface FullPromptDialogProps {
@@ -28,7 +28,7 @@ export const FullPromptDialog: React.FC<FullPromptDialogProps> = ({
   }, [open, value])
 
   return (
-    <Dialog
+    <Modal
       open={open}
       onOpenChange={(next) => {
         if (!next && !saving) onClose()
@@ -63,6 +63,6 @@ export const FullPromptDialog: React.FC<FullPromptDialogProps> = ({
           </div>
         ) : null}
       </div>
-    </Dialog>
+    </Modal>
   )
 }

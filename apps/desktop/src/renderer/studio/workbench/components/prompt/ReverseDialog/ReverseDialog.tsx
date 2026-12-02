@@ -6,7 +6,7 @@ import { getPromptReverseResultByAgentRun, queryKeys, requestPromptReverse } fro
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
 import {
   Button,
-  Dialog,
+  Modal,
   EmptyState,
   Field,
   InlineNotice,
@@ -140,7 +140,7 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
   }
 
   return (
-    <Dialog
+    <Modal
       open={open}
       onOpenChange={(next) => {
         if (!next) close()
@@ -268,6 +268,6 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
           </div>
         ) : null}
       </div>
-    </Dialog>
+    </Modal>
   )
 }

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import type { ArtProjectDto, ArtVersionDto, PromptVersionDto } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { formatDateTime, formatStage } from '@studio/format'
-import { Button, Dialog, EmptyState, InlineNotice, KeyValueList } from '@agent2live/ui-kit'
+import { Button, Modal, EmptyState, InlineNotice, KeyValueList } from '@agent2live/ui-kit'
 import { WorkbenchActionBar } from '../../components/WorkbenchActionBar'
 import { ART_SOURCE_LABELS } from '../../prompt-labels'
 import styles from './ArtVersionView.module.scss'
@@ -183,7 +183,7 @@ export const ArtVersionView: React.FC<ArtVersionViewProps> = ({
           打开分层
         </Button>
       </WorkbenchActionBar>
-      <Dialog
+      <Modal
         open={lightbox}
         onOpenChange={setLightbox}
         title="当前立绘原图"
@@ -246,7 +246,7 @@ export const ArtVersionView: React.FC<ArtVersionViewProps> = ({
             </div>
           </div>
         ) : null}
-      </Dialog>
+      </Modal>
     </div>
   )
 }

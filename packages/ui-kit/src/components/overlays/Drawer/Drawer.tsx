@@ -79,8 +79,8 @@ export const Drawer: React.FC<DrawerProps> = ({
         restoreRef.current?.focus()
       }}
     >
-      <header className={styles.dialogHeader}>
-        <h2 id={titleId} className={styles.dialogTitle}>
+      <header className={styles.drawerHeader}>
+        <h2 id={titleId} className={styles.drawerTitle}>
           {title}
         </h2>
         <Button
@@ -93,8 +93,8 @@ export const Drawer: React.FC<DrawerProps> = ({
           <X size={16} aria-hidden="true" />
         </Button>
       </header>
-      <div className={styles.dialogBody}>{children}</div>
-      {footer ? <footer className={styles.dialogFooter}>{footer}</footer> : null}
+      <div className={styles.drawerBody}>{children}</div>
+      {footer ? <footer className={styles.drawerFooter}>{footer}</footer> : null}
     </div>
   )
 
@@ -102,7 +102,7 @@ export const Drawer: React.FC<DrawerProps> = ({
 
   return renderPortal(
     <div
-      className={styles.dialogBackdrop}
+      className={styles.drawerBackdrop}
       data-state={presence.phase}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !busy) onOpenChange(false)

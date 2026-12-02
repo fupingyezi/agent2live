@@ -1,6 +1,6 @@
 import React from 'react'
 import type { PromptSpecV2 } from '@studio/api'
-import { Button, Dialog, InlineNotice } from '@agent2live/ui-kit'
+import { Button, Modal, InlineNotice } from '@agent2live/ui-kit'
 import { PromptReferenceEditor } from '../../PromptReferenceEditor'
 import styles from './ReferenceGalleryDialog.module.scss'
 
@@ -22,7 +22,7 @@ export const ReferenceGalleryDialog: React.FC<ReferenceGalleryDialogProps> = ({
   onOpenReverse
 }) => {
   return (
-    <Dialog
+    <Modal
       open={open}
       onOpenChange={(next) => {
         if (!next) onClose()
@@ -46,6 +46,6 @@ export const ReferenceGalleryDialog: React.FC<ReferenceGalleryDialogProps> = ({
       ) : (
         <InlineNotice tone="info">正在载入参考图…</InlineNotice>
       )}
-    </Dialog>
+    </Modal>
   )
 }

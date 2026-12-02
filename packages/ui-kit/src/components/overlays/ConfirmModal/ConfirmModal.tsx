@@ -1,8 +1,8 @@
 import React from 'react'
 import { Button } from '../../actions/Button'
-import { Dialog } from '../Dialog'
+import { Modal } from '../Modal'
 
-export interface ConfirmDialogProps {
+export interface ConfirmModalProps {
   open: boolean
   title: React.ReactNode
   children?: React.ReactNode
@@ -16,7 +16,7 @@ export interface ConfirmDialogProps {
   onCancel: () => void
 }
 
-export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
+export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   open,
   title,
   children,
@@ -30,7 +30,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   onCancel
 }) => {
   return (
-    <Dialog
+    <Modal
       open={open}
       onOpenChange={(next) => {
         if (!next && !busy) onCancel()
@@ -57,6 +57,6 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       }
     >
       {children}
-    </Dialog>
+    </Modal>
   )
 }

@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, Dialog, Field, InlineNotice, Select, Switch } from '@agent2live/ui-kit'
+import { Button, Modal, Field, InlineNotice, Select, Switch } from '@agent2live/ui-kit'
 import type { ProviderConnectionDto } from '@studio/api'
 import styles from './VisionConsentDialog.module.scss'
 
@@ -86,7 +86,7 @@ export const VisionConsentDialog: React.FC<VisionConsentDialogProps> = ({
   }
 
   return (
-    <Dialog
+    <Modal
       open={open}
       onOpenChange={(next) => {
         if (!next && !busy) onCancel()
@@ -160,6 +160,6 @@ export const VisionConsentDialog: React.FC<VisionConsentDialogProps> = ({
           <span>我理解并同意把上述图像发送给所选模型服务。</span>
         </div>
       </div>
-    </Dialog>
+    </Modal>
   )
 }

@@ -87,12 +87,12 @@
   --a2l-radius-xxs: 2px;
   --a2l-radius-xs: 6px;
   --a2l-radius-sm: 8px;
-  --a2l-radius-dialog-control: 8px;
+  --a2l-radius-modal-control: 8px;
   --a2l-radius-md: 10px;
   --a2l-radius-control: 8px;
   --a2l-radius-card-sm: 10px;
   --a2l-radius-lg: 14px;
-  --a2l-radius-dialog: 16px;
+  --a2l-radius-modal: 16px;
   --a2l-radius-xl: 14px;
   --a2l-radius-pill: 999px;
 
@@ -107,7 +107,7 @@
   --a2l-layout-context: 240px;
   --a2l-layout-context-min: 220px;
   --a2l-layout-inspector: 320px;
-  --a2l-layout-dialog: 480px;
+  --a2l-layout-modal: 480px;
 
   --a2l-border-width: 1px;
   --a2l-shadow-overlay: 0 18px 48px rgba(37, 42, 50, 0.16);

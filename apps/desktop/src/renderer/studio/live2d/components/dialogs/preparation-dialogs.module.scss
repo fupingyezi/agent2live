@@ -13,7 +13,7 @@
   min-height: min(760px, calc(100vh - 96px));
   max-height: 760px;
   border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-dialog);
+  border-radius: var(--a2l-radius-modal);
   box-shadow: none;
   transform: translateX(calc(var(--a2l-layout-nav) / 2));
 }
@@ -146,7 +146,7 @@
   padding: 0 12px;
   font-size: 11px;
   font-weight: 400;
-  border-radius: var(--a2l-radius-dialog-control);
+  border-radius: var(--a2l-radius-modal-control);
 }
 
 .proposalDialog button.dialogPrimary,
@@ -248,7 +248,7 @@
   gap: var(--a2l-space-1);
   padding: 10px 12px;
   border: var(--a2l-border-width) solid;
-  border-radius: var(--a2l-radius-dialog-control);
+  border-radius: var(--a2l-radius-modal-control);
 }
 
 .diffBlock[data-kind='added'] {
@@ -394,7 +394,7 @@
   max-width: calc(100vw - 48px);
   max-height: min(84vh, 760px);
   border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-dialog);
+  border-radius: var(--a2l-radius-modal);
   box-shadow: none;
 }
 

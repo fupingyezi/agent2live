@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, Dialog, Field, InlineNotice, Select, Switch, TextField } from '@agent2live/ui-kit'
+import { Button, Modal, Field, InlineNotice, Select, Switch, TextField } from '@agent2live/ui-kit'
 import type { Live2DDecomposeProviderConfig, Live2DDecomposeRunProviderMode } from '@agent2live/contracts'
 import styles from '../layer-components.module.scss'
 import {
@@ -198,7 +198,7 @@ export const LayerMethodDialog: React.FC<LayerMethodDialogProps> = ({
   }
 
   return (
-    <Dialog
+    <Modal
       open={open}
       onOpenChange={(next) => {
         if (!next && !controlsDisabled) onCancel()
@@ -334,6 +334,6 @@ export const LayerMethodDialog: React.FC<LayerMethodDialogProps> = ({
           <InlineNotice tone="danger">{settingsError ?? error}</InlineNotice>
         ) : null}
       </div>
-    </Dialog>
+    </Modal>
   )
 }

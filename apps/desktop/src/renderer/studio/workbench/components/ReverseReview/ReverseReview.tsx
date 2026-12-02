@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import type { PromptDraftDto, PromptReverseResultDto } from '@studio/api'
 import { applyPromptReverseResult, discardPromptReverseResult } from '@studio/api'
-import { Button, ConfirmDialog, EmptyState, SectionHeader, StatusPill } from '@agent2live/ui-kit'
+import { Button, ConfirmModal, EmptyState, SectionHeader, StatusPill } from '@agent2live/ui-kit'
 import { StudioError } from '@studio/components'
 import { formatDateTime } from '@studio/format'
 import styles from './ReverseReview.module.scss'
@@ -145,7 +145,7 @@ export const ReverseReview: React.FC<ReverseReviewProps> = ({
         <p className="muted">当前版本暂不可编辑，无法应用反推结果。</p>
       ) : null}
 
-      <ConfirmDialog
+      <ConfirmModal
         open={confirmApply}
         title="应用反推结果？"
         confirmLabel="应用"
@@ -170,7 +170,7 @@ export const ReverseReview: React.FC<ReverseReviewProps> = ({
         <p>
           只应用已接收的 {selected.size} 个块；未接收的块和当前草稿中的其他内容保持不变。应用后不能自动回滚。
         </p>
-      </ConfirmDialog>
+      </ConfirmModal>
     </section>
   )
 }

@@ -35,7 +35,7 @@ describe('design tokens', () => {
     expect(tokenValue('--a2l-radius-sm')).toBe('8px')
     expect(tokenValue('--a2l-radius-md')).toBe('10px')
     expect(tokenValue('--a2l-radius-lg')).toBe('14px')
-    expect(tokenValue('--a2l-radius-dialog')).toBe('16px')
+    expect(tokenValue('--a2l-radius-modal')).toBe('16px')
 
     expect(tokenValue('--a2l-text-display-size')).toBe('22px')
     expect(tokenValue('--a2l-text-display-line')).toBe('30px')

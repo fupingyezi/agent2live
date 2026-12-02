@@ -2,7 +2,7 @@ import React from 'react'
 import type { ArtProjectDto, ArtVersionDto, PromptVersionDto } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { formatDateTime, formatStage, stageTone } from '@studio/format'
-import { Button, Dialog, StatusPill } from '@agent2live/ui-kit'
+import { Button, Modal, StatusPill } from '@agent2live/ui-kit'
 import { ART_SOURCE_LABELS } from '../../../prompt-labels'
 import styles from './ProjectInfoDialog.module.scss'
 
@@ -61,7 +61,7 @@ export const ProjectInfoDialog: React.FC<ProjectInfoDialogProps> = ({
   const referenceCount = promptVersion?.state.materialRefs.length ?? 0
 
   return (
-    <Dialog
+    <Modal
       open={open}
       onOpenChange={(next) => {
         if (!next) onClose()
@@ -125,6 +125,6 @@ export const ProjectInfoDialog: React.FC<ProjectInfoDialogProps> = ({
           </div>
         </div>
       </div>
-    </Dialog>
+    </Modal>
   )
 }

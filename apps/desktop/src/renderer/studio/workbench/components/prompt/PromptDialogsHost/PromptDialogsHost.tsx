@@ -7,7 +7,7 @@ import type {
   PromptVersionDto,
   PromptWorkspaceDto
 } from '@studio/api'
-import { Button, Dialog, InlineNotice } from '@agent2live/ui-kit'
+import { Button, Modal, InlineNotice } from '@agent2live/ui-kit'
 import type { AiJobRoutingController } from '../../../hooks/useAiJobRouting'
 import type { PromptDialogsController } from '../../../hooks/usePromptDialogs'
 import type { PromptVersioningController } from '../../../hooks/usePromptVersioning'
@@ -116,7 +116,7 @@ export const PromptDialogsHost: React.FC<PromptDialogsHostProps> = ({
       onSave={dialogs.saveRename}
     />
 
-    <Dialog
+    <Modal
       open={versioning.pendingRollback !== null}
       title="回到旧版提示词"
       description="会新建一个版本，旧版本保持不变。"
@@ -157,6 +157,6 @@ export const PromptDialogsHost: React.FC<PromptDialogsHostProps> = ({
           取消
         </Button>
       </div>
-    </Dialog>
+    </Modal>
   </>
 )

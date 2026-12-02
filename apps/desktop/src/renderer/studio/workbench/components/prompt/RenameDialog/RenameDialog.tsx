@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Button, Dialog, Field, InlineNotice, TextField } from '@agent2live/ui-kit'
+import { Button, Modal, Field, InlineNotice, TextField } from '@agent2live/ui-kit'
 import styles from './RenameDialog.module.scss'
 
 export interface RenameDialogProps {
@@ -26,7 +26,7 @@ export const RenameDialog: React.FC<RenameDialogProps> = ({
   }, [open, currentTitle])
 
   return (
-    <Dialog
+    <Modal
       open={open}
       onOpenChange={(next) => {
         if (!next && !saving) onClose()
@@ -58,6 +58,6 @@ export const RenameDialog: React.FC<RenameDialogProps> = ({
           </div>
         ) : null}
       </div>
-    </Dialog>
+    </Modal>
   )
 }

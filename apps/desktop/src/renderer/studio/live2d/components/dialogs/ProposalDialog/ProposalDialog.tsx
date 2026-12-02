@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, Dialog, InlineNotice } from '@agent2live/ui-kit'
+import { Button, Modal, InlineNotice } from '@agent2live/ui-kit'
 import type { BoardPromptDiff } from '../../../views/PreparationView/preparation-view'
 import styles from '../preparation-dialogs.module.scss'
 
@@ -41,7 +41,7 @@ export const ProposalDialog: React.FC<ProposalDialogProps> = ({
   onReject,
   onRetry
 }) => (
-  <Dialog
+  <Modal
     open={open}
     onOpenChange={(next) => {
       if (!next && !busy) onClose()
@@ -111,5 +111,5 @@ export const ProposalDialog: React.FC<ProposalDialogProps> = ({
         ) : null}
       </div>
     </div>
-  </Dialog>
+  </Modal>
 )

@@ -20,7 +20,7 @@ import { connectionDisplayName, connectionModels, modelOptionLabel } from '@stud
 import {
   Button,
   ChipGroup,
-  Dialog,
+  Modal,
   EmptyState,
   Field,
   InlineNotice,
@@ -281,7 +281,7 @@ export const GenerationDialog: React.FC<GenerationDialogProps> = ({
     selectedModel !== null
 
   return (
-    <Dialog
+    <Modal
       open={open}
       onOpenChange={(next) => {
         if (!next && !createMutation.isPending) onClose()
@@ -465,6 +465,6 @@ export const GenerationDialog: React.FC<GenerationDialogProps> = ({
           ) : null}
         </div>
       )}
-    </Dialog>
+    </Modal>
   )
 }

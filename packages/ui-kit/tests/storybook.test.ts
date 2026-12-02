@@ -50,11 +50,12 @@ const EXPECTED_STORIES = {
   layout: ['StackSpacing', 'GridColumns', 'ScrollAreaStates', 'ResizableStates'],
   navigation: ['BreadcrumbStates', 'TabsStates', 'MenuLifecycle', 'PaginationStates', 'StepsStates'],
   overlays: [
-    'DialogLifecycle',
+    'ModalLifecycle',
+    'ReducedMotionModal',
+    'ConfirmModalStates',
     'DrawerLifecycle',
     'PopoverLifecycle',
     'TooltipStates',
-    'ReducedMotionDialog',
     'ReducedMotionDrawer',
     'ReducedMotionPopover'
   ]

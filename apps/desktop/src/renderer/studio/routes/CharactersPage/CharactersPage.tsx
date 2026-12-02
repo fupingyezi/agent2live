@@ -4,7 +4,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import {
   Button,
-  ConfirmDialog,
+  ConfirmModal,
   EmptyState,
   InlineNotice,
   SearchField,
@@ -351,7 +351,7 @@ export const CharactersPage: React.FC<EmptyProps> = () => {
               })}
             </div>
 
-            <ConfirmDialog
+            <ConfirmModal
               open={pendingDelete !== null}
               title="删除角色？"
               destructive
@@ -373,7 +373,7 @@ export const CharactersPage: React.FC<EmptyProps> = () => {
                   ) : null}
                 </>
               ) : null}
-            </ConfirmDialog>
+            </ConfirmModal>
           </>
         ) : null}
       </div>

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
-  Dialog,
+  Modal,
   Field,
   FileDropZone,
   InlineNotice,
@@ -231,7 +231,7 @@ const ReferencePreviewDialog: React.FC<ReferencePreviewDialogProps> = ({ referen
   }, [reference])
 
   return (
-    <Dialog
+    <Modal
       open={reference !== null}
       title="预览参考图"
       description={reference?.file.name}
@@ -243,7 +243,7 @@ const ReferencePreviewDialog: React.FC<ReferencePreviewDialogProps> = ({ referen
       {url ? (
         <img className={styles['reference-preview-dialog-image']!} src={url} alt={reference?.file.name} />
       ) : null}
-    </Dialog>
+    </Modal>
   )
 }
 

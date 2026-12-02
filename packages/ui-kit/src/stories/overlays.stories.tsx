@@ -1,7 +1,7 @@
 import React from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { userEvent, within } from 'storybook/test'
-import { Button, Dialog, Drawer, Popover, Tooltip } from '../index'
+import { Button, ConfirmModal, Drawer, Modal, Popover, Tooltip } from '../index'
 import { StoryStack } from './story-ui'
 
 const meta = {
@@ -13,14 +13,14 @@ export default meta
 
 type Story = StoryObj<typeof meta>
 
-interface DialogLifecycleDemoProps {}
+interface ModalLifecycleDemoProps {}
 
-const DialogLifecycleDemo: React.FC<DialogLifecycleDemoProps> = () => {
+const ModalLifecycleDemo: React.FC<ModalLifecycleDemoProps> = () => {
   const [open, setOpen] = React.useState(false)
   return (
     <>
       <Button onClick={() => setOpen(true)}>打开弹窗</Button>
-      <Dialog
+      <Modal
         open={open}
         onOpenChange={setOpen}
         title="本地设置"
@@ -28,13 +28,13 @@ const DialogLifecycleDemo: React.FC<DialogLifecycleDemoProps> = () => {
         footer={<Button onClick={() => setOpen(false)}>关闭</Button>}
       >
         弹窗内容
-      </Dialog>
+      </Modal>
     </>
   )
 }
 
-export const DialogLifecycle: Story = {
-  render: () => <DialogLifecycleDemo />,
+export const ModalLifecycle: Story = {
+  render: () => <ModalLifecycleDemo />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: '打开弹窗' }))
@@ -43,8 +43,42 @@ export const DialogLifecycle: Story = {
   }
 }
 
-export const ReducedMotionDialog: Story = {
-  render: () => <DialogLifecycleDemo />
+export const ReducedMotionModal: Story = {
+  render: () => <ModalLifecycleDemo />
+}
+
+interface ConfirmModalStatesDemoProps {}
+
+const ConfirmModalStatesDemo: React.FC<ConfirmModalStatesDemoProps> = () => {
+  const [mode, setMode] = React.useState<'confirm' | 'destructive' | 'busy' | null>(null)
+  return (
+    <>
+      <StoryStack gap={8}>
+        <Button onClick={() => setMode('confirm')}>普通确认</Button>
+        <Button variant="danger" onClick={() => setMode('destructive')}>
+          危险确认
+        </Button>
+        <Button variant="secondary" onClick={() => setMode('busy')}>
+          处理中
+        </Button>
+      </StoryStack>
+      <ConfirmModal
+        open={mode !== null}
+        title="删除项目"
+        busy={mode === 'busy'}
+        destructive={mode === 'destructive'}
+        confirmLabel="删除"
+        onConfirm={() => setMode(null)}
+        onCancel={() => setMode(null)}
+      >
+        此操作不可撤销。
+      </ConfirmModal>
+    </>
+  )
+}
+
+export const ConfirmModalStates: Story = {
+  render: () => <ConfirmModalStatesDemo />
 }
 
 interface DrawerLifecycleDemoProps {}

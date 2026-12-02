@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ActionBar,
   Button,
-  Dialog,
+  Modal,
   ImageFrame,
   InlineNotice,
   Select,
@@ -913,7 +913,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
         </div>
       </WorkbenchLayout>
 
-      <Dialog
+      <Modal
         open={psdDialogOpen}
         onOpenChange={setPsdDialogOpen}
         title="导入自己的 PSD"
@@ -929,7 +929,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
             setPsdDialogOpen(false)
           }}
         />
-      </Dialog>
+      </Modal>
 
       <LayerMethodDialog
         open={methodOpen}

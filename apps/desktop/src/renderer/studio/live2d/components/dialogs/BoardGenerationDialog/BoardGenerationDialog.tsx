@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import type { ProviderConnectionDto } from '@studio/api'
 import { ApiError } from '@studio/api'
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
-import { Button, Dialog, EmptyState, Field, InlineNotice, Select } from '@agent2live/ui-kit'
+import { Button, Modal, EmptyState, Field, InlineNotice, Select } from '@agent2live/ui-kit'
 import { startLive2DBoardGeneration } from '../../../api/mutations'
 import styles from './BoardGenerationDialog.module.scss'
 
@@ -142,7 +142,7 @@ export const BoardGenerationDialog: React.FC<BoardGenerationDialogProps> = ({
   }
 
   return (
-    <Dialog
+    <Modal
       open={open}
       onOpenChange={(next) => {
         if (!next && !submitting) onClose()
@@ -226,6 +226,6 @@ export const BoardGenerationDialog: React.FC<BoardGenerationDialogProps> = ({
           ) : null}
         </div>
       )}
-    </Dialog>
+    </Modal>
   )
 }

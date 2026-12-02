@@ -2,8 +2,8 @@ import React, { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
-  ConfirmDialog,
-  Dialog,
+  ConfirmModal,
+  Modal,
   EmptyState,
   InlineNotice,
   PageHeader,
@@ -378,7 +378,7 @@ export const ProvidersPage: React.FC<EmptyProps> = () => {
         </section>
 
         {editor ? (
-          <Dialog
+          <Modal
             open
             onOpenChange={(open) => {
               if (!open) closeEditor()
@@ -418,10 +418,10 @@ export const ProvidersPage: React.FC<EmptyProps> = () => {
                 void onSubmit(event)
               }}
             />
-          </Dialog>
+          </Modal>
         ) : null}
 
-        <ConfirmDialog
+        <ConfirmModal
           open={pendingImageProbe !== null}
           title="测试生图连接？"
           confirmLabel="开始测试"
@@ -435,7 +435,7 @@ export const ProvidersPage: React.FC<EmptyProps> = () => {
           }}
         >
           <p>该测试会请求一张最小生图结果，真实模型可能产生费用。Mock 连接不会访问网络。</p>
-        </ConfirmDialog>
+        </ConfirmModal>
       </main>
     </div>
   )

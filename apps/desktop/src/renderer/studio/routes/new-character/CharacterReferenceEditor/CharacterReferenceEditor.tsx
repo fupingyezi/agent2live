@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useState } from 'react'
 import { X } from 'lucide-react'
-import { Button, Dialog } from '@agent2live/ui-kit'
+import { Button, Modal } from '@agent2live/ui-kit'
 import type { MaterialRole } from '@studio/api'
 import { StudioPageTopbar } from '@studio/components'
 import { strengthToWeight, type CharacterReferenceDraft, type ReferenceStrength } from '../reference-draft'
@@ -76,7 +76,7 @@ export const CharacterReferenceEditor: React.FC<CharacterReferenceEditorProps> =
   }
 
   return (
-    <Dialog
+    <Modal
       open
       className={styles['reference-editor-dialog']!}
       title="参考图"
@@ -207,6 +207,6 @@ export const CharacterReferenceEditor: React.FC<CharacterReferenceEditorProps> =
           </aside>
         </div>
       </div>
-    </Dialog>
+    </Modal>
   )
 }

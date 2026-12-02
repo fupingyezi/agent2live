@@ -3,10 +3,10 @@ import { X } from 'lucide-react'
 import { focusFirst } from '../../../internal/focus'
 import { usePresence } from '../../../internal/presence'
 import { cx } from '../../../internal/polymorphic'
-import styles from './Dialog.module.scss'
+import styles from './Modal.module.scss'
 import { Button } from '../../actions/Button'
 
-export interface DialogProps {
+export interface ModalProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   title: React.ReactNode
@@ -19,7 +19,7 @@ export interface DialogProps {
   className?: string
 }
 
-export const Dialog: React.FC<DialogProps> = ({
+export const Modal: React.FC<ModalProps> = ({
   open,
   onOpenChange,
   title,
@@ -79,7 +79,7 @@ export const Dialog: React.FC<DialogProps> = ({
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       aria-hidden={presence.phase === 'exit' ? 'true' : undefined}
-      className={cx(styles.dialog, className)}
+      className={cx(styles.modal, className)}
       data-state={busy ? 'busy' : presence.phase}
       style={presence.phase === 'exit' ? { pointerEvents: 'none' } : undefined}
       onAnimationEnd={(event) => {
@@ -100,13 +100,13 @@ export const Dialog: React.FC<DialogProps> = ({
         if (event.target === event.currentTarget && !busy) onOpenChange(false)
       }}
     >
-      <header className={styles.dialogHeader}>
+      <header className={styles.modalHeader}>
         <div>
-          <h2 id={titleId} className={styles.dialogTitle}>
+          <h2 id={titleId} className={styles.modalTitle}>
             {title}
           </h2>
           {description ? (
-            <p id={descriptionId} className={styles.dialogDescription}>
+            <p id={descriptionId} className={styles.modalDescription}>
               {description}
             </p>
           ) : null}
@@ -123,8 +123,8 @@ export const Dialog: React.FC<DialogProps> = ({
           </Button>
         ) : null}
       </header>
-      {children ? <div className={styles.dialogBody}>{children}</div> : null}
-      {footer ? <footer className={styles.dialogFooter}>{footer}</footer> : null}
+      {children ? <div className={styles.modalBody}>{children}</div> : null}
+      {footer ? <footer className={styles.modalFooter}>{footer}</footer> : null}
     </dialog>
   )
 }

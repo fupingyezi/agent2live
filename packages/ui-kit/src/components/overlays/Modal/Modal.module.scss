@@ -1,7 +1,7 @@
-.dialog {
+.modal {
   display: flex;
   flex-direction: column;
-  width: min(100%, var(--a2l-layout-dialog));
+  width: min(100%, var(--a2l-layout-modal));
   max-width: calc(100vw - 48px);
   max-height: min(80vh, 760px);
   margin: auto;
@@ -10,23 +10,23 @@
   color: var(--a2l-color-text);
   background: var(--a2l-color-surface);
   border: 0;
-  border-radius: var(--a2l-radius-dialog);
-  animation: dialog-in var(--a2l-motion-base) var(--a2l-ease-standard);
+  border-radius: var(--a2l-radius-modal);
+  animation: modal-in var(--a2l-motion-base) var(--a2l-ease-standard);
 }
-.dialog:not([open]) {
+.modal:not([open]) {
   display: none;
 }
-.dialog::backdrop {
+.modal::backdrop {
   background: var(--a2l-color-overlay);
   animation: backdrop-in var(--a2l-motion-base) var(--a2l-ease-standard);
 }
-.dialog[data-state='exit'] {
-  animation: dialog-out var(--a2l-motion-fast) var(--a2l-ease-standard) forwards;
+.modal[data-state='exit'] {
+  animation: modal-out var(--a2l-motion-fast) var(--a2l-ease-standard) forwards;
 }
-.dialog[data-state='exit']::backdrop {
+.modal[data-state='exit']::backdrop {
   animation: backdrop-out var(--a2l-motion-fast) var(--a2l-ease-standard) forwards;
 }
-.dialogHeader {
+.modalHeader {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -34,26 +34,26 @@
   padding: var(--a2l-space-5) var(--a2l-space-6);
   border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
 }
-.dialogTitle {
+.modalTitle {
   margin: 0;
   font-size: var(--a2l-text-title-sm-size);
   font-weight: var(--a2l-text-title-sm-weight);
   line-height: var(--a2l-text-title-sm-line);
 }
-.dialogDescription {
+.modalDescription {
   margin: var(--a2l-space-1) 0 0;
   color: var(--a2l-color-text-secondary);
   font-size: var(--a2l-text-body-sm-size);
   line-height: var(--a2l-text-body-sm-line);
 }
-.dialogBody {
+.modalBody {
   min-height: 0;
   padding: var(--a2l-space-6);
   overflow: auto;
   font-size: var(--a2l-text-body-size);
   line-height: var(--a2l-text-body-line);
 }
-.dialogFooter {
+.modalFooter {
   display: flex;
   justify-content: flex-end;
   gap: var(--a2l-space-3);
@@ -61,14 +61,14 @@
   border-top: var(--a2l-border-width) solid var(--a2l-color-border);
 }
 
-@keyframes dialog-in {
+@keyframes modal-in {
   from {
     opacity: 0;
     transform: scale(0.98);
   }
 }
 
-@keyframes dialog-out {
+@keyframes modal-out {
   to {
     opacity: 0;
     transform: scale(0.98);

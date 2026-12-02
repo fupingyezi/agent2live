@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, Dialog } from '@agent2live/ui-kit'
+import { Button, Modal } from '@agent2live/ui-kit'
 import { AssetCanvas } from '../../preparation'
 import styles from '../preparation-dialogs.module.scss'
 
@@ -16,7 +16,7 @@ export const BoardCompareDialog: React.FC<BoardCompareDialogProps> = ({
   candidateAssetId,
   onClose
 }) => (
-  <Dialog
+  <Modal
     open={open}
     onOpenChange={(next) => {
       if (!next) onClose()
@@ -44,5 +44,5 @@ export const BoardCompareDialog: React.FC<BoardCompareDialogProps> = ({
         </div>
       </figure>
     </div>
-  </Dialog>
+  </Modal>
 )

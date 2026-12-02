@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { Button, ConfirmDialog, Dialog, Drawer, Popover, Tooltip, type EmptyProps } from '../src'
+import { Button, ConfirmModal, Drawer, Modal, Popover, Tooltip, type EmptyProps } from '../src'
 
 describe('overlays', () => {
   it('traps focus, closes on Escape, and restores trigger focus', async () => {
@@ -11,9 +11,9 @@ describe('overlays', () => {
       return (
         <>
           <Button onClick={() => setOpen(true)}>打开</Button>
-          <Dialog open={open} onOpenChange={setOpen} title="设置" description="修改本地配置">
+          <Modal open={open} onOpenChange={setOpen} title="设置" description="修改本地配置">
             <Button>保存</Button>
-          </Dialog>
+          </Modal>
         </>
       )
     }
@@ -31,12 +31,12 @@ describe('overlays', () => {
     expect(trigger).toHaveFocus()
   })
 
-  it('keeps a dialog mounted through exit', async () => {
+  it('keeps a modal mounted through exit', async () => {
     const onChange = vi.fn()
     render(
-      <Dialog open onOpenChange={onChange} title="删除项目">
+      <Modal open onOpenChange={onChange} title="删除项目">
         内容
-      </Dialog>
+      </Modal>
     )
     const dialog = screen.getByRole('dialog', { name: '删除项目' })
     fireEvent.mouseDown(dialog)
@@ -47,9 +47,9 @@ describe('overlays', () => {
     const onConfirm = vi.fn()
     const onCancel = vi.fn()
     render(
-      <ConfirmDialog open title="删除项目" busy destructive onConfirm={onConfirm} onCancel={onCancel}>
+      <ConfirmModal open title="删除项目" busy destructive onConfirm={onConfirm} onCancel={onCancel}>
         此操作不可撤销。
-      </ConfirmDialog>
+      </ConfirmModal>
     )
     expect(screen.getByRole('button', { name: '处理中…' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '取消' })).toBeDisabled()

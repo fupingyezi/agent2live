@@ -2577,14 +2577,14 @@ SKILL_BUDGET_EXCEEDED
 - 主文字 `#252A32`，次级文字 `#3C434E`，弱化文字 `#A8AEB8`。
 - 标准边界 `#E7ECEA`，待确认提示底 `#FDF5E9`。
 - 字体使用 `Noto Sans SC`，随应用本地打包，不从网络加载。
-- 页面层级优先使用背景、留白和 1px 边界；阴影只用于菜单、Dialog、Drawer 和 Toast。
+- 页面层级优先使用背景、留白和 1px 边界；阴影只用于菜单、Modal、Drawer 和 Toast。
 
 通用 UI 库采用 React 18 + TypeScript + CSS Custom Properties + CSS Modules，公共包名为 `@agent2live/ui-kit`。复杂浮层可以在内部使用 headless primitive，但公共 API 不暴露第三方组件的非稳定接口。
 
 组件分三层：
 
 - Foundations：颜色、字体、间距、圆角、描边、层级、动效、布局和主题。
-- Components：`Button`、`Icon`、`Field`、`Select`、`Tag`、`ProgressBar`、`Dialog`、`Drawer`、`Tabs`、`Tree` 等无业务语义组件。
+- Components：`Button`、`Icon`、`Field`、`Select`、`Tag`、`ProgressBar`、`Modal`、`Drawer`、`Tabs`、`Tree` 等无业务语义组件。
 - Studio composition：`WorkbenchLayout`、`StageRail`、`InspectorSection`、`ReviewFooter` 等只接收应用步骤、状态和插槽的工作台组合。
 
 `packages/ui-kit` 不依赖路由、TanStack Query、Zustand、Electron API、API client 或领域模型，也不能直接发起业务请求。`PromptBlockCard`、`CandidateCompareView`、`PsdLayerTree`、`RigViewport`、`StageGateSummary`、`HandoffPanel`、`AgentTaskCard` 等继续放在应用层，通过组合通用组件实现。Studio 与 Pet 共用 token 和基础组件；Pet 的透明背景、点击穿透和气泡容器由 Pet 层扩展。
@@ -3659,7 +3659,7 @@ packages/
   live2d-runtime/          Cubism 封装与绑定页探针
   ui-kit/                  @agent2live/ui-kit
     src/styles/            token、reset、主题和全局样式
-    src/components/        Button、Input、Dialog 等无业务语义组件
+    src/components/        Button、Input、Modal 等无业务语义组件
     src/stories/           Storybook 状态矩阵和动效验收
     src/index.ts           稳定公共导出入口
     tests/                 键盘、焦点、无障碍和视觉回归

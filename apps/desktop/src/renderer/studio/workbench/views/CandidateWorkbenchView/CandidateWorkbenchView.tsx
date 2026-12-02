@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import type { ArtVersionDto, GenerationDto } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { formatDateTime } from '@studio/format'
-import { Button, ConfirmDialog, EmptyState, InlineNotice, ProgressBar } from '@agent2live/ui-kit'
+import { Button, ConfirmModal, EmptyState, InlineNotice, ProgressBar } from '@agent2live/ui-kit'
 import { StudioLoading } from '@studio/components'
 import { GenerationParamsBar } from '../../components/generation/GenerationParamsBar'
 import { CandidateGrid } from '../../components/generation/CandidateGrid'
@@ -220,7 +220,7 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
           </Button>
         )}
       </WorkbenchActionBar>
-      <ConfirmDialog
+      <ConfirmModal
         open={confirmDiscard}
         title="丢弃本批？"
         destructive
@@ -233,7 +233,7 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
         }}
       >
         <p>本批候选会被标记为已丢弃，不会删除历史记录，也不会影响当前立绘。</p>
-      </ConfirmDialog>
+      </ConfirmModal>
     </div>
   )
 }

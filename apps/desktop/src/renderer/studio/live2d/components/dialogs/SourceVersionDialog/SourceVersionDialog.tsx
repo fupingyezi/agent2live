@@ -1,7 +1,7 @@
 import React from 'react'
 import type { ArtVersionDto } from '@studio/api'
 import { formatDateTime } from '@studio/format'
-import { Button, Dialog, InlineNotice } from '@agent2live/ui-kit'
+import { Button, Modal, InlineNotice } from '@agent2live/ui-kit'
 import type { Live2DProjectVersionDto } from '../../../api/types'
 import { resolveSourceSwitch, sourceSwitchRequest, type SourceSwitchDecision } from './source-switch'
 import styles from './SourceVersionDialog.module.scss'
@@ -120,7 +120,7 @@ export const SourceVersionDialog: React.FC<SourceVersionDialogProps> = ({
   )
 
   return (
-    <Dialog
+    <Modal
       open={open}
       onOpenChange={(next) => {
         if (!next && !busy) onCancel()
@@ -177,6 +177,6 @@ export const SourceVersionDialog: React.FC<SourceVersionDialogProps> = ({
           </div>
         ) : null}
       </div>
-    </Dialog>
+    </Modal>
   )
 }

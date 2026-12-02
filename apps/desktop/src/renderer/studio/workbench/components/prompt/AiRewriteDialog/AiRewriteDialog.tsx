@@ -14,7 +14,7 @@ import type { PromptSpecV2 } from '@studio/api'
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
 import {
   Button,
-  Dialog,
+  Modal,
   EmptyState,
   Field,
   InlineNotice,
@@ -337,7 +337,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
   const stepLabels = [`读 ${blockCount} 个块`, `读 ${referenceCount} 张参考图`, '生成改动建议']
 
   return (
-    <Dialog
+    <Modal
       open={open}
       onOpenChange={(next) => {
         if (!next) close()
@@ -530,6 +530,6 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
           </div>
         ) : null}
       </div>
-    </Dialog>
+    </Modal>
   )
 }

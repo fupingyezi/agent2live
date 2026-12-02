@@ -1,12 +1,12 @@
 export type { EmptyProps } from '../../types'
 
-/** 对危险或不可逆操作进行二次确认的对话框。 */
-export { ConfirmDialog } from './ConfirmDialog'
-export type { ConfirmDialogProps } from './ConfirmDialog'
+/** 对危险或不可逆操作进行二次确认的模态框。 */
+export { ConfirmModal } from './ConfirmModal'
+export type { ConfirmModalProps } from './ConfirmModal'
 
-/** 带焦点管理和关闭行为的模态对话框。 */
-export { Dialog } from './Dialog'
-export type { DialogProps } from './Dialog'
+/** 带焦点管理和关闭行为的模态框。 */
+export { Modal } from './Modal'
+export type { ModalProps } from './Modal'
 
 /** 从侧边进入并保持页面上下文的抽屉面板。 */
 export { Drawer } from './Drawer'

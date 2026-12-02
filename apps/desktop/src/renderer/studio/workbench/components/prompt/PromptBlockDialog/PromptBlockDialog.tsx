@@ -4,8 +4,8 @@ import type { PromptBlock, PromptSpecV2 } from '@studio/api'
 import {
   Button,
   ChipGroup,
-  ConfirmDialog,
-  Dialog,
+  ConfirmModal,
+  Modal,
   Field,
   InlineNotice,
   Switch,
@@ -124,7 +124,7 @@ export const PromptBlockDialog: React.FC<PromptBlockDialogProps> = ({
 
   return (
     <>
-      <Dialog
+      <Modal
         open={open}
         onOpenChange={(next) => {
           if (!next && !saving && !confirmDelete) onClose()
@@ -233,8 +233,8 @@ export const PromptBlockDialog: React.FC<PromptBlockDialogProps> = ({
             </div>
           ) : null}
         </div>
-      </Dialog>
-      <ConfirmDialog
+      </Modal>
+      <ConfirmModal
         open={confirmDelete}
         title="删除这个提示词块？"
         destructive
@@ -244,7 +244,7 @@ export const PromptBlockDialog: React.FC<PromptBlockDialogProps> = ({
           setConfirmDelete(false)
           if (block && onDelete) onDelete(block.id)
         }}
-      ></ConfirmDialog>
+      ></ConfirmModal>
     </>
   )
 }
