@@ -2,14 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { isTerminalRunStatus } from '@agent2live/contracts'
 import type { PromptDraftDto, PromptWorkspaceDto, ProviderConnectionDto } from '@studio/api'
-import {
-  getPromptReverseResultByAgentRun,
-  queryKeys,
-  requestPromptReverse
-} from '@studio/api'
+import { getPromptReverseResultByAgentRun, queryKeys, requestPromptReverse } from '@studio/api'
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
 import {
-  AsyncButton,
   Button,
   Dialog,
   EmptyState,
@@ -117,8 +112,7 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
     enabled: Boolean(resultId)
   })
 
-  const failed =
-    run?.status === 'failed' || run?.status === 'cancelled' || run?.status === 'unknown_outcome'
+  const failed = run?.status === 'failed' || run?.status === 'cancelled' || run?.status === 'unknown_outcome'
   const noResult = run?.status === 'completed' && resultQuery.isError
   const needsRetry = failed || noResult
 
@@ -161,7 +155,7 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
           <Button variant="quiet" disabled={busy} onClick={close}>
             关闭
           </Button>
-          <AsyncButton
+          <Button
             variant="primary"
             busy={busy}
             busyLabel="提交任务…"
@@ -176,7 +170,7 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
             onClick={start}
           >
             {needsRetry ? '重试' : '开始反推'}
-          </AsyncButton>
+          </Button>
         </>
       }
     >
@@ -233,17 +227,13 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
               label={run?.status === 'completed' ? 'succeeded' : (run?.status ?? 'queued')}
               tone={failed ? 'danger' : run?.status === 'completed' ? 'success' : 'accent'}
             />
-            {progress !== null ? (
-              <ProgressBar label="反推进度" value={progress} />
-            ) : null}
+            {progress !== null ? <ProgressBar label="反推进度" value={progress} /> : null}
           </div>
         ) : null}
 
         {failed ? (
           <div role="alert">
-            <InlineNotice tone="danger">
-              反推失败：{run?.errorCode ?? '未知错误'}
-            </InlineNotice>
+            <InlineNotice tone="danger">反推失败：{run?.errorCode ?? '未知错误'}</InlineNotice>
           </div>
         ) : null}
 

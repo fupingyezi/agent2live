@@ -13,7 +13,6 @@ import {
 import type { PromptSpecV2 } from '@studio/api'
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
 import {
-  AsyncButton,
   Button,
   Dialog,
   EmptyState,
@@ -198,8 +197,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
 
   const { run, progress: runProgress } = useWorkbenchAgentRun(activeJob?.runId)
   const terminal = run ? isTerminalRunStatus(run.status) : false
-  const failed =
-    run?.status === 'failed' || run?.status === 'cancelled' || run?.status === 'unknown_outcome'
+  const failed = run?.status === 'failed' || run?.status === 'cancelled' || run?.status === 'unknown_outcome'
   const suggestionId = run?.status === 'completed' ? run.id : null
   const suggestionQuery = useQuery({
     queryKey: queryKeys.suggestion(projectId, suggestionId ?? 'none'),
@@ -362,7 +360,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
               <Button variant="quiet" disabled={applyMutation.isPending} onClick={close}>
                 关闭
               </Button>
-              <AsyncButton
+              <Button
                 variant="primary"
                 busy={applyMutation.isPending}
                 busyLabel="应用中…"
@@ -370,7 +368,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
                 onClick={() => applyMutation.mutate()}
               >
                 应用已选 {selected.size} 条
-              </AsyncButton>
+              </Button>
             </>
           ) : (
             <>
@@ -378,7 +376,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
               <Button variant="quiet" disabled={startMutation.isPending} onClick={close}>
                 关闭
               </Button>
-              <AsyncButton
+              <Button
                 variant="primary"
                 busy={startMutation.isPending}
                 busyLabel="提交任务…"
@@ -386,7 +384,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
                 onClick={needsRetry ? retry : () => startMutation.mutate()}
               >
                 {jobRunning ? '生成中…' : needsRetry ? '重试' : '生成建议'}
-              </AsyncButton>
+              </Button>
             </>
           )}
         </>

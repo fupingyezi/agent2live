@@ -1,14 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import type { PromptDraftDto, PromptReverseResultDto } from '@studio/api'
 import { applyPromptReverseResult, discardPromptReverseResult } from '@studio/api'
-import {
-  AsyncButton,
-  Button,
-  ConfirmDialog,
-  EmptyState,
-  SectionHeader,
-  StatusPill
-} from '@agent2live/design-system'
+import { Button, ConfirmDialog, EmptyState, SectionHeader, StatusPill } from '@agent2live/design-system'
 import { StudioError } from '@studio/components'
 import { formatDateTime } from '@studio/format'
 import styles from './ReverseReview.module.scss'
@@ -119,7 +112,7 @@ export const ReverseReview: React.FC<ReverseReviewProps> = ({
 
       <div className="form-actions">
         {result.status === 'ready' ? (
-          <AsyncButton
+          <Button
             type="button"
             variant="secondary"
             busy={discarding}
@@ -135,9 +128,9 @@ export const ReverseReview: React.FC<ReverseReviewProps> = ({
             }}
           >
             丢弃结果
-          </AsyncButton>
+          </Button>
         ) : null}
-        <AsyncButton
+        <Button
           type="button"
           busy={busy}
           busyLabel="应用中…"
@@ -146,7 +139,7 @@ export const ReverseReview: React.FC<ReverseReviewProps> = ({
           onClick={() => setConfirmApply(true)}
         >
           {proposalReady ? `应用已选 ${selected.size} 块` : STATUS_LABELS[result.status]}
-        </AsyncButton>
+        </Button>
       </div>
       {!activeDraftRowVersion && result.status === 'ready' ? (
         <p className="muted">当前版本暂不可编辑，无法应用反推结果。</p>

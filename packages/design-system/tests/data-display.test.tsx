@@ -1,13 +1,13 @@
 import React from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { ImageFrame } from '../src/primitives/data-display/ImageFrame'
-import { KeyValueList } from '../src/primitives/data-display/KeyValueList'
-import { Tag } from '../src/primitives/data-display/Tag'
-import { Thumbnail } from '../src/primitives/data-display/Thumbnail'
-import { VirtualList } from '../src/primitives/data-display/VirtualList'
+import { ImageFrame } from '../src/components/data-display/ImageFrame'
+import { KeyValueList } from '../src/components/data-display/KeyValueList'
+import { Tag } from '../src/components/data-display/Tag'
+import { Thumbnail } from '../src/components/data-display/Thumbnail'
+import { VirtualList } from '../src/components/data-display/VirtualList'
 
-describe('data display primitives', () => {
+describe('data display components', () => {
   it('falls back when a thumbnail fails', () => {
     render(<Thumbnail src="/missing.png" alt="参考图" fallback="无预览" />)
     fireEvent.error(screen.getByRole('img', { name: '参考图' }))

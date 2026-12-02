@@ -29,7 +29,7 @@ const STUDIO_PREFIX = 'apps/desktop/src/renderer/studio/'
 
 function isComponentBarrel(path) {
   return (
-    COMPONENT_BARRELS.has(path) || /^packages\/design-system\/src\/primitives\/[^/]+\/index\.ts$/.test(path)
+    COMPONENT_BARRELS.has(path) || /^packages\/design-system\/src\/components\/[^/]+\/index\.ts$/.test(path)
   )
 }
 

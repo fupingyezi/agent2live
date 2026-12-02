@@ -2,9 +2,9 @@ import React from 'react'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { Accordion } from '../src/primitives/navigation/Accordion'
-import { Disclosure } from '../src/primitives/navigation/Disclosure'
-import { Tabs } from '../src/primitives/navigation/Tabs'
+import { Accordion } from '../src/components/navigation/Accordion'
+import { Disclosure } from '../src/components/navigation/Disclosure'
+import { Tabs } from '../src/components/navigation/Tabs'
 
 describe('navigation', () => {
   it('switches tabs with arrow keys and exposes tabpanel', async () => {

@@ -18,7 +18,6 @@ import {
 import { useAssetUrl } from '@studio/hooks'
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
 import {
-  AsyncButton,
   Button,
   ChipGroup,
   Dialog,
@@ -297,7 +296,7 @@ export const GenerationDialog: React.FC<GenerationDialogProps> = ({
           <Button variant="quiet" disabled={createMutation.isPending} onClick={onClose}>
             取消
           </Button>
-          <AsyncButton
+          <Button
             variant="primary"
             busy={createMutation.isPending}
             busyLabel="提交生成…"
@@ -305,7 +304,7 @@ export const GenerationDialog: React.FC<GenerationDialogProps> = ({
             onClick={() => createMutation.mutate()}
           >
             生成图片
-          </AsyncButton>
+          </Button>
         </>
       }
     >

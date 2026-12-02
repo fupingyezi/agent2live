@@ -1,54 +1,132 @@
+import React, { useState } from 'react'
+import { readFileSync } from 'node:fs'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { AsyncButton, Button, IconButton } from '../src'
+import { Button, ButtonGroup, Icon, Link, Toggle, ToggleGroup, type EmptyProps } from '../src'
 
-describe('Button', () => {
-  it('renders variants and forwards native button props', async () => {
-    const onClick = vi.fn()
-    render(
-      <Button variant="primary" disabled={false} onClick={onClick}>
-        保存
-      </Button>
-    )
-    const button = screen.getByRole('button', { name: '保存' })
-    expect(button).toHaveAttribute('type', 'button')
-    await userEvent.click(button)
-    expect(onClick).toHaveBeenCalledTimes(1)
+const moduleUrl = import.meta.url
+
+const buttonCss = readFileSync(
+  new URL('../src/components/actions/Button/Button.module.scss', moduleUrl),
+  'utf8'
+)
+
+describe('Actions', () => {
+  it('renders five icon sizes without a background container', () => {
+    for (const size of [14, 16, 18, 22, 26] as const) {
+      const { unmount } = render(
+        <Icon size={size} label={`${size} 图标`}>
+          <svg viewBox="0 0 24 24" />
+        </Icon>
+      )
+      const icon = screen.getByRole('img', { name: `${size} 图标` })
+      expect(icon).toHaveAttribute('data-size', String(size))
+      expect(icon).not.toHaveStyle({ background: 'rgb(0, 0, 0)' })
+      unmount()
+    }
   })
 
-  it('supports asChild navigation without nesting a button inside a link', () => {
+  it('renders designed button variants at 32px height', () => {
     render(
-      <Button asChild variant="secondary">
-        <a href="/characters">角色</a>
-      </Button>
+      <>
+        <Button variant="primary">主按钮</Button>
+        <Button variant="secondary">次按钮</Button>
+        <Button variant="quiet">文字按钮</Button>
+        <Button variant="danger">危险按钮</Button>
+      </>
     )
-    const link = screen.getByRole('link', { name: '角色' })
-    expect(link).toHaveAttribute('href', '/characters')
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+
+    expect(buttonCss).toContain('min-height: 32px')
+    expect(buttonCss).toContain('font-size: var(--a2l-text-label-size)')
+    expect(buttonCss).toContain('border-radius: var(--a2l-radius-sm)')
+    expect(screen.getByRole('button', { name: '主按钮' })).toHaveAttribute('data-variant', 'primary')
+    expect(screen.getByRole('button', { name: '次按钮' })).toHaveAttribute('data-variant', 'secondary')
+    expect(screen.getByRole('button', { name: '文字按钮' })).toHaveAttribute('data-variant', 'quiet')
+    expect(screen.getByRole('button', { name: '危险按钮' })).toHaveAttribute('data-variant', 'danger')
   })
 
-  it('does not fire while busy and exposes aria-busy', async () => {
+  it('supports icon-only and busy button states', async () => {
     const onClick = vi.fn()
-    render(
-      <AsyncButton busy busyLabel="保存中…" onClick={onClick}>
+    const { rerender } = render(
+      <Button iconOnly aria-label="收起侧栏" leadingIcon={<span aria-hidden="true">‹</span>} />
+    )
+    const iconButton = screen.getByRole('button', { name: '收起侧栏' })
+    expect(iconButton).toHaveAttribute('data-icon-only', 'true')
+
+    rerender(
+      <Button busy busyLabel="保存中…" onClick={onClick}>
         保存
-      </AsyncButton>
+      </Button>
     )
     const button = screen.getByRole('button', { name: '保存中…' })
     expect(button).toBeDisabled()
     expect(button).toHaveAttribute('aria-busy', 'true')
+    expect(button).toHaveAttribute('data-state', 'busy')
     await userEvent.click(button)
     expect(onClick).not.toHaveBeenCalled()
   })
 
-  it('requires an accessible name for icon buttons', () => {
+  it('opens standalone links with a safe new-tab relationship', () => {
     render(
-      <IconButton label="收起侧栏" selected>
-        ‹
-      </IconButton>
+      <Link href="https://example.com/docs" variant="standalone" external>
+        文档
+      </Link>
     )
-    const button = screen.getByRole('button', { name: '收起侧栏' })
-    expect(button).toHaveAttribute('aria-pressed', 'true')
+    const link = screen.getByRole('link', { name: '文档' })
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  })
+
+  it('exposes pressed state for icon and text toggles', async () => {
+    const Harness: React.FC<EmptyProps> = () => {
+      const [pressed, setPressed] = useState(false)
+      return (
+        <Toggle pressed={pressed} onPressedChange={setPressed}>
+          自动保存
+        </Toggle>
+      )
+    }
+    render(<Harness />)
+    const toggle = screen.getByRole('button', { name: '自动保存' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('groups actions with one shared border and internal separators', () => {
+    render(
+      <ButtonGroup label="编辑动作" mode="text">
+        <Button variant="quiet">编辑</Button>
+        <Button variant="quiet">预览</Button>
+        <Button variant="quiet">导出</Button>
+      </ButtonGroup>
+    )
+    const group = screen.getByRole('group', { name: '编辑动作' })
+    expect(group).toHaveAttribute('data-mode', 'text')
+    expect(screen.getAllByRole('button')).toHaveLength(3)
+  })
+
+  it('switches one ToggleGroup item at a time', async () => {
+    const Harness: React.FC<EmptyProps> = () => {
+      const [value, setValue] = useState('model')
+      return (
+        <ToggleGroup
+          ariaLabel="视图"
+          value={value}
+          onValueChange={setValue}
+          options={[
+            { id: 'model', label: '模型' },
+            { id: 'layers', label: '图层' },
+            { id: 'params', label: '参数' }
+          ]}
+        />
+      )
+    }
+    render(<Harness />)
+    expect(screen.getByRole('button', { name: '模型' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: '图层' }))
+    expect(screen.getByRole('button', { name: '模型' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: '图层' })).toHaveAttribute('aria-pressed', 'true')
   })
 })

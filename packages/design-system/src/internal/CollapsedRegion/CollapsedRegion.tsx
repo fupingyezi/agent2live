@@ -9,12 +9,7 @@ export interface CollapsedRegionProps {
   className?: string
 }
 
-export const CollapsedRegion: React.FC<CollapsedRegionProps> = ({
-  open,
-  children,
-  id,
-  className
-}) => {
+export const CollapsedRegion: React.FC<CollapsedRegionProps> = ({ open, children, id, className }) => {
   return (
     <div className={cx(styles.region, className)} data-state={open ? 'open' : 'closed'}>
       <div

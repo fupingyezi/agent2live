@@ -1,0 +1,23 @@
+.surface {
+  color: var(--a2l-color-text);
+}
+
+.surface[data-surface='page'] {
+  background: var(--a2l-color-app-bg);
+}
+
+.surface[data-surface='white'] {
+  background: var(--a2l-color-surface);
+}
+
+.surface[data-surface='muted'] {
+  background: var(--a2l-color-surface-subtle);
+}
+
+.surface[data-surface='work-area'] {
+  background: var(--a2l-color-work-area);
+}
+
+.surface[data-surface='floating'] {
+  background: var(--a2l-color-surface);
+}

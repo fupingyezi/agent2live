@@ -1,0 +1,32 @@
+.icon {
+  display: inline-flex;
+  flex: 0 0 var(--a2l-icon-size);
+  width: var(--a2l-icon-size);
+  height: var(--a2l-icon-size);
+  align-items: center;
+  justify-content: center;
+  color: currentColor;
+}
+
+.icon > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  stroke-width: 2;
+}
+
+.icon[data-tone='secondary'] {
+  color: var(--a2l-color-text-muted);
+}
+
+.icon[data-tone='accent'] {
+  color: var(--a2l-color-accent);
+}
+
+.icon[data-tone='warning'] {
+  color: var(--a2l-color-warning);
+}
+
+.icon[data-tone='danger'] {
+  color: var(--a2l-color-danger);
+}

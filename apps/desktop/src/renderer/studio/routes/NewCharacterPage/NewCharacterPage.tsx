@@ -2,12 +2,10 @@ import React, { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  AsyncButton,
   Button,
   Dialog,
   Field,
   FileDropZone,
-  IconButton,
   InlineNotice,
   SurfaceCard,
   Textarea,
@@ -46,7 +44,7 @@ import {
   strengthToWeight,
   type CharacterReferenceDraft
 } from '../new-character/reference-draft'
-import { waitForPromptSync } from '../../workbench/workbench-helpers'
+import { waitForPromptSync } from '@studio/workbench'
 import styles from './NewCharacterPage.module.scss'
 
 const DRAFT_KEY = 'agent2live:new-character-draft'
@@ -195,14 +193,15 @@ const ReferencePreview: React.FC<ReferencePreviewProps> = ({
             <span>编辑</span>
           </button>
         </div>
-        <IconButton
+        <Button
+          iconOnly
           type="button"
           className={styles['new-character-reference-remove']!}
-          label={`移除参考图 ${reference.file.name}`}
+          aria-label={`移除参考图 ${reference.file.name}`}
           onClick={() => onRemove(reference)}
         >
           <X size={16} aria-hidden="true" />
-        </IconButton>
+        </Button>
       </div>
       <figcaption>
         <span title={reference.file.name}>{reference.file.name}</span>
@@ -651,7 +650,7 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
                         打开默认造型
                       </Link>
                     </Button>
-                    <AsyncButton
+                    <Button
                       type="button"
                       variant="secondary"
                       busy={retryMutation.isPending}
@@ -659,7 +658,7 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
                       onClick={() => retryMutation.mutate(provisioningError)}
                     >
                       重新提交输入
-                    </AsyncButton>
+                    </Button>
                   </>
                 ) : null}
               </div>
@@ -678,9 +677,9 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
             <Button asChild variant="quiet">
               <Link to="/">取消</Link>
             </Button>
-            <AsyncButton type="submit" busy={mutation.isPending} busyLabel="创建中…">
+            <Button type="submit" busy={mutation.isPending} busyLabel="创建中…">
               创建并生成
-            </AsyncButton>
+            </Button>
           </div>
         </div>
       </form>

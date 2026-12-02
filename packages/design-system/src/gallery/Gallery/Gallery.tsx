@@ -4,7 +4,6 @@ import {
   Accordion,
   ActionBar,
   AppFrame,
-  AsyncButton,
   Button,
   ConfirmDialog,
   CountBadge,
@@ -75,10 +74,10 @@ export const Gallery: React.FC<EmptyProps> = () => {
           <Button variant="quiet">安静操作</Button>
           <Button variant="danger">危险操作</Button>
           <Button disabled>禁用</Button>
-          <AsyncButton busy>保存</AsyncButton>
-          <AsyncButton busy busyLabel="上传中…">
+          <Button busy>保存</Button>
+          <Button busy busyLabel="上传中…">
             上传
-          </AsyncButton>
+          </Button>
           <Tooltip label="查看参考图">
             <Button variant="quiet">参考图</Button>
           </Tooltip>

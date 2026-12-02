@@ -5,7 +5,6 @@ import { ChevronRight, Ellipsis } from 'lucide-react'
 import {
   ActionBar,
   Button,
-  IconButton,
   InlineNotice,
   Popover,
   useNotification,
@@ -1019,9 +1018,14 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                 label="更多图片操作"
                 placement="bottom-end"
                 trigger={
-                  <IconButton label="更多图片操作" variant="quiet" className={styles.cardMore ?? ''}>
+                  <Button
+                    iconOnly
+                    aria-label="更多图片操作"
+                    variant="quiet"
+                    className={styles.cardMore ?? ''}
+                  >
                     <Ellipsis size={16} aria-hidden="true" />
-                  </IconButton>
+                  </Button>
                 }
               >
                 <div className={styles.mediaMenu}>

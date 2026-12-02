@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import type { ArtProjectDto, CharacterDto } from '@studio/api'
-import { AsyncButton, Button, InlineNotice } from '@agent2live/design-system'
+import { Button, InlineNotice } from '@agent2live/design-system'
 import { StudioError, StudioLoading } from '@studio/components'
 import { useWorkbenchStore } from '../store'
 import { useWorkbenchData } from '../hooks/useWorkbenchData'
@@ -330,7 +330,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
           >
             生成图片
           </Button>
-          <AsyncButton
+          <Button
             variant="secondary"
             busy={versionSubmitting}
             busyLabel="提交中…"
@@ -338,7 +338,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
             onClick={handleSubmitVersion}
           >
             提交为新版本
-          </AsyncButton>
+          </Button>
         </WorkbenchActionBar>
       ) : null}
 

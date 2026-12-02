@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useState } from 'react'
 import { X } from 'lucide-react'
-import { Button, Dialog, IconButton } from '@agent2live/design-system'
+import { Button, Dialog } from '@agent2live/design-system'
 import type { MaterialRole } from '@studio/api'
 import { StudioPageTopbar } from '@studio/components'
 import { strengthToWeight, type CharacterReferenceDraft, type ReferenceStrength } from '../reference-draft'
@@ -109,9 +109,9 @@ export const CharacterReferenceEditor: React.FC<CharacterReferenceEditorProps> =
           tone="editor"
           status={<span className={styles['reference-editor-role-tag']!}>{ROLE_LABELS[draft.role]}</span>}
           actions={
-            <IconButton type="button" label="关闭参考图编辑" variant="ghost" onClick={onCancel}>
+            <Button iconOnly type="button" aria-label="关闭参考图编辑" variant="ghost" onClick={onCancel}>
               <X size={16} aria-hidden="true" />
-            </IconButton>
+            </Button>
           }
         />
 

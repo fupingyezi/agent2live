@@ -3,15 +3,7 @@ import { Link } from 'react-router-dom'
 import type { ProviderConnectionDto } from '@studio/api'
 import { ApiError } from '@studio/api'
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
-import {
-  AsyncButton,
-  Button,
-  Dialog,
-  EmptyState,
-  Field,
-  InlineNotice,
-  Select
-} from '@agent2live/design-system'
+import { Button, Dialog, EmptyState, Field, InlineNotice, Select } from '@agent2live/design-system'
 import { startLive2DBoardGeneration } from '../../../api/mutations'
 import styles from './BoardGenerationDialog.module.scss'
 
@@ -165,7 +157,7 @@ export const BoardGenerationDialog: React.FC<BoardGenerationDialogProps> = ({
           <Button variant="quiet" disabled={submitting} onClick={onClose}>
             取消
           </Button>
-          <AsyncButton
+          <Button
             variant="primary"
             busy={submitting}
             busyLabel="提交生成…"
@@ -173,7 +165,7 @@ export const BoardGenerationDialog: React.FC<BoardGenerationDialogProps> = ({
             onClick={() => void submit()}
           >
             开始生成
-          </AsyncButton>
+          </Button>
         </>
       }
     >

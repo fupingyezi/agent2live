@@ -1,7 +1,6 @@
 import React, { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AsyncButton,
   Button,
   ConfirmDialog,
   Dialog,
@@ -392,7 +391,7 @@ export const ProvidersPage: React.FC<EmptyProps> = () => {
                 <Button variant="quiet" disabled={saving} onClick={closeEditor}>
                   取消
                 </Button>
-                <AsyncButton
+                <Button
                   type="submit"
                   form={PROVIDER_CONNECTION_FORM_ID}
                   data-testid="provider-submit"
@@ -400,7 +399,7 @@ export const ProvidersPage: React.FC<EmptyProps> = () => {
                   busyLabel="保存中…"
                 >
                   保存连接
-                </AsyncButton>
+                </Button>
               </>
             }
           >

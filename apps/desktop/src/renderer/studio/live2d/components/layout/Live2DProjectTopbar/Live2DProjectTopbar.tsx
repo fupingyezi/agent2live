@@ -1,6 +1,6 @@
 import React from 'react'
 import { ChevronLeft, EllipsisVertical } from 'lucide-react'
-import { Button, IconButton, Popover } from '@agent2live/design-system'
+import { Button, Popover } from '@agent2live/design-system'
 import { LIVE2D_UI_STAGES, type Live2DUIStage } from '../../../view-state'
 import styles from './Live2DProjectTopbar.module.scss'
 
@@ -47,15 +47,16 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
       data-stage={stage}
       data-save-state={saveState}
     >
-      <IconButton
-        label="返回角色驾驶舱"
+      <Button
+        iconOnly
+        aria-label="返回角色驾驶舱"
         variant="ghost"
         className={styles.back ?? ''}
         data-testid="live2d-back"
         onClick={onBack}
       >
         <ChevronLeft size={18} aria-hidden="true" />
-      </IconButton>
+      </Button>
       {characterTitle ? <span className={styles.character}>{characterTitle}</span> : null}
       <span className={styles.pageName}>Live2D</span>
       <span className={styles.spacer} aria-hidden="true" />
@@ -80,15 +81,16 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
         open={overflowOpen}
         onOpenChange={setOverflowOpen}
         trigger={
-          <IconButton
-            label="更多操作"
+          <Button
+            iconOnly
+            aria-label="更多操作"
             variant="ghost"
             className={styles.more ?? ''}
             data-testid="live2d-topbar-overflow"
             disabled={busy}
           >
             <EllipsisVertical size={18} aria-hidden="true" />
-          </IconButton>
+          </Button>
         }
       >
         <div className={styles.menu}>

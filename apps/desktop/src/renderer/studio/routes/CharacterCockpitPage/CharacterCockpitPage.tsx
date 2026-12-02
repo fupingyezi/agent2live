@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AsyncButton,
   Button,
   Field,
   InlineNotice,
@@ -489,9 +488,9 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
                   {mutationErrorCode ? <span className="studio-meta">（{mutationErrorCode}）</span> : null}
                 </InlineNotice>
               ) : null}
-              <AsyncButton type="submit" busy={mutation.isPending} busyLabel="创建中…">
+              <Button type="submit" busy={mutation.isPending} busyLabel="创建中…">
                 新建造型
-              </AsyncButton>
+              </Button>
             </form>
           </section>
           <section>

@@ -6,7 +6,6 @@ import {
   Button,
   ConfirmDialog,
   EmptyState,
-  IconButton,
   InlineNotice,
   SearchField,
   StatusPill,
@@ -336,16 +335,17 @@ export const CharactersPage: React.FC<EmptyProps> = () => {
                         </div>
                       </Link>
                     </SurfaceCard>
-                    <IconButton
+                    <Button
+                      iconOnly
                       type="button"
                       variant="ghost"
                       className={styles['studio-character-delete']!}
-                      label={`删除角色 ${item.character.title}`}
+                      aria-label={`删除角色 ${item.character.title}`}
                       title={`删除角色「${item.character.title}」`}
                       onClick={() => openDelete(item.character)}
                     >
                       <X size={16} aria-hidden="true" />
-                    </IconButton>
+                    </Button>
                   </div>
                 )
               })}

@@ -1,0 +1,27 @@
+.link {
+  display: inline-flex;
+  gap: var(--a2l-space-1);
+  align-items: center;
+  color: var(--a2l-color-accent-strong);
+  font-size: var(--a2l-text-label-size);
+  line-height: var(--a2l-text-label-line);
+  text-decoration: none;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.inline:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+}
+
+.standalone,
+.resource {
+  align-self: flex-start;
+}
+
+.leadingIcon,
+.externalIcon {
+  display: inline-flex;
+  flex: 0 0 auto;
+}

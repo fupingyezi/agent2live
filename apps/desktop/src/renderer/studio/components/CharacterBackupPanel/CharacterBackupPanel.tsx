@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AsyncButton,
+  Button,
   CountBadge,
   EmptyState,
   InlineNotice,
@@ -124,7 +124,7 @@ export const CharacterBackupPanel: React.FC<CharacterBackupPanelProps> = ({ char
         <p className={styles['backup-description']!}>
           导出角色、项目、提示词版本、美术版本与被引用素材的 ZIP 备份；不包含 provider 连接、密钥或任务日志。
         </p>
-        <AsyncButton
+        <Button
           className={styles['backup-create']!}
           data-testid="create-backup"
           busy={creating}
@@ -134,7 +134,7 @@ export const CharacterBackupPanel: React.FC<CharacterBackupPanelProps> = ({ char
           }}
         >
           创建备份
-        </AsyncButton>
+        </Button>
 
         {notice ? (
           <div className={styles['backup-notice']!}>
@@ -181,7 +181,7 @@ export const CharacterBackupPanel: React.FC<CharacterBackupPanelProps> = ({ char
                   </InlineNotice>
                 ) : null}
                 {backup.status === 'succeeded' ? (
-                  <AsyncButton
+                  <Button
                     className={styles['backup-download']!}
                     variant="secondary"
                     data-testid="download-backup"
@@ -192,7 +192,7 @@ export const CharacterBackupPanel: React.FC<CharacterBackupPanelProps> = ({ char
                     }}
                   >
                     下载 ZIP
-                  </AsyncButton>
+                  </Button>
                 ) : null}
               </li>
             ))}

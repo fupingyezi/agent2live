@@ -1,5 +1,5 @@
 import React from 'react'
-import { AsyncButton, Button, SectionHeader, StatusPill, SurfaceCard } from '@agent2live/design-system'
+import { Button, SectionHeader, StatusPill, SurfaceCard } from '@agent2live/design-system'
 import type { ProviderConnectionDto, ProviderProbeDto } from '@studio/api'
 import {
   modelOptionLabel,
@@ -89,15 +89,15 @@ export const ProviderConnectionCard: React.FC<ProviderConnectionCardProps> = ({
           <Button variant="quiet" onClick={() => onEdit(connection)}>
             编辑
           </Button>
-          <AsyncButton
+          <Button
             variant="secondary"
             busy={toggling}
             busyLabel="正在更新…"
             onClick={() => onToggle(connection)}
           >
             {connection.enabled ? '停用' : canToggle ? '启用' : '配置密钥'}
-          </AsyncButton>
-          <AsyncButton
+          </Button>
+          <Button
             variant="quiet"
             busy={probing}
             busyLabel="测试中…"
@@ -105,7 +105,7 @@ export const ProviderConnectionCard: React.FC<ProviderConnectionCardProps> = ({
             onClick={() => onProbe(connection)}
           >
             测试连接
-          </AsyncButton>
+          </Button>
         </div>
         {probeResult?.result ? (
           <div

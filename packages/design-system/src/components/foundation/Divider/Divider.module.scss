@@ -1,0 +1,14 @@
+.divider {
+  flex: 0 0 auto;
+  background: var(--a2l-color-border);
+}
+
+.horizontal {
+  width: 100%;
+  height: var(--a2l-border-width);
+}
+
+.vertical {
+  width: var(--a2l-border-width);
+  height: 16px;
+}

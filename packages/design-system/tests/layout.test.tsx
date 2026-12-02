@@ -2,17 +2,17 @@ import React from 'react'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { Button } from '../src/primitives/actions/Button'
-import { ActionBar } from '../src/primitives/layout/ActionBar'
-import { AppFrame } from '../src/primitives/layout/AppFrame'
-import { NavigationRail } from '../src/primitives/layout/NavigationRail'
-import { PageHeader } from '../src/primitives/layout/PageHeader'
-import { ScrollArea } from '../src/primitives/layout/ScrollArea'
-import { SectionHeader } from '../src/primitives/layout/SectionHeader'
-import { Toolbar } from '../src/primitives/layout/Toolbar'
+import { Button } from '../src/components/actions/Button'
+import { ActionBar } from '../src/components/layout/ActionBar'
+import { AppFrame } from '../src/components/layout/AppFrame'
+import { NavigationRail } from '../src/components/layout/NavigationRail'
+import { PageHeader } from '../src/components/layout/PageHeader'
+import { ScrollArea } from '../src/components/layout/ScrollArea'
+import { SectionHeader } from '../src/components/layout/SectionHeader'
+import { Toolbar } from '../src/components/layout/Toolbar'
 import { WorkbenchLayout } from '../src/patterns/WorkbenchLayout'
 
-describe('layout primitives', () => {
+describe('layout components', () => {
   it('renders page and section headers with actions', () => {
     render(
       <PageHeader

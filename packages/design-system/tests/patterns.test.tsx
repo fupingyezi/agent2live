@@ -1,7 +1,7 @@
 import React from 'react'
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { Button } from '../src/primitives/actions/Button'
+import { Button } from '../src/components/actions/Button'
 import { InspectorSection } from '../src/patterns/InspectorSection'
 import { ReviewFooter } from '../src/patterns/ReviewFooter'
 import { StageRail } from '../src/patterns/StageRail'

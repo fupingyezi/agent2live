@@ -1,0 +1,18 @@
+.group {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--a2l-color-surface-subtle);
+  border-radius: var(--a2l-radius-sm);
+}
+
+.group > button {
+  min-width: 48px;
+  border: var(--a2l-border-width) solid transparent;
+}
+
+.group > button[data-pressed='true'] {
+  color: var(--a2l-color-text);
+  background: var(--a2l-color-surface);
+  border-color: var(--a2l-color-border-strong);
+}
