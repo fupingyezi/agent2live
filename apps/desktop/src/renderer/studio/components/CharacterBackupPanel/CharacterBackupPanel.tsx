@@ -9,7 +9,7 @@ import {
   StatusPill,
   SurfaceCard,
   type StatusTone
-} from '@agent2live/design-system'
+} from '@agent2live/ui-kit'
 import { ApiError } from '@studio/api'
 import { queryKeys } from '@studio/api'
 import { createBackup, downloadBackup, listBackups } from '@studio/api'

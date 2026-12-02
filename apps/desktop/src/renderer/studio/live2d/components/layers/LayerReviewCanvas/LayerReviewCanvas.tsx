@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, InlineNotice, ProgressBar, Spinner, Thumbnail } from '@agent2live/design-system'
+import { Button, InlineNotice, ProgressBar, Spinner, Thumbnail } from '@agent2live/ui-kit'
 import { useAssetUrl } from '@studio/hooks'
 import type { Live2DEditRunDto } from '../../../api/types'
 import {

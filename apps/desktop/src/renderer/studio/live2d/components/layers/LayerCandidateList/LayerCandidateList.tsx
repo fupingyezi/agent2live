@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, InlineNotice, StatusPill, type StatusTone } from '@agent2live/design-system'
+import { Button, InlineNotice, StatusPill, type StatusTone } from '@agent2live/ui-kit'
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../../../api/types'
 import {
   candidateAcceptBlockReason,

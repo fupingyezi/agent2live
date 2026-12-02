@@ -1,5 +1,5 @@
 import React from 'react'
-import { Thumbnail } from '@agent2live/design-system'
+import { Thumbnail } from '@agent2live/ui-kit'
 import { useAssetUrl } from '@studio/hooks'
 import type {
   PreparationOverlayBounds,

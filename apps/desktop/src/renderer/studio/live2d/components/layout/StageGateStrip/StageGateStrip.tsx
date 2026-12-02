@@ -1,5 +1,5 @@
 import React from 'react'
-import { StatusPill } from '@agent2live/design-system'
+import { StatusPill } from '@agent2live/ui-kit'
 import { stageGatePresentation, type StageGateItem, type StageGateStatus } from '../stage-gates'
 import shared from '../live2d-layout.module.scss'
 import styles from './StageGateStrip.module.scss'

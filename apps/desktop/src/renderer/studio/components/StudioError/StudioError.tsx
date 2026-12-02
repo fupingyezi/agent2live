@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, ErrorState } from '@agent2live/design-system'
+import { Button, ErrorState } from '@agent2live/ui-kit'
 import { describeStudioError } from '../error-model'
 import styles from './StudioError.module.scss'
 

@@ -19,3 +19,27 @@ export type { StudioLoadingProps } from './StudioLoading'
 /** 角色备份列表、创建、刷新与下载操作。 */
 export { CharacterBackupPanel } from './CharacterBackupPanel'
 export type { CharacterBackupPanelProps } from './CharacterBackupPanel'
+
+/** 应用级导航、主内容与上下文面板框架。 */
+export { AppFrame } from './AppFrame'
+export type { AppFrameProps } from './AppFrame'
+
+/** 支持折叠和当前项状态的主导航。 */
+export { NavigationRail } from './NavigationRail'
+export type { NavigationItem, NavigationRailProps } from './NavigationRail'
+
+/** 角色创作工作台的三栏布局。 */
+export { WorkbenchLayout } from './WorkbenchLayout'
+export type { WorkbenchLayoutProps } from './WorkbenchLayout'
+
+/** Inspector 内的检查器分区。 */
+export { InspectorSection } from './InspectorSection'
+export type { InspectorSectionProps } from './InspectorSection'
+
+/** Live2D 多阶段流程导轨。 */
+export { StageRail } from './StageRail'
+export type { StageRailProps, StageStatus, StageStep } from './StageRail'
+
+/** 审阅结论和收尾动作。 */
+export { ReviewFooter } from './ReviewFooter'
+export type { ReviewFooterProps } from './ReviewFooter'

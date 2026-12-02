@@ -298,7 +298,7 @@ import { Workbench } from '@studio/workbench'
 - 公共入口只做重导出，不执行注册、请求、样式注入或其他运行时副作用。
 - 组件 barrel 使用显式命名导出并避免 `export *`。每个组件上方用一句 JSDoc 说明职责，Props 紧跟组件使用 `export type`。
 - API、hooks 和工具模块可以按逻辑组使用 `export *`，但公共入口仍只暴露稳定能力，不泄漏内部 store、测试夹具和实现 helper。
-- `packages/design-system` 遵循同一规则：子模块 barrel 为每个公开组件注明职责，包根入口继续作为唯一稳定导入路径。
+- `packages/ui-kit` 遵循同一规则：子模块 barrel 为每个公开组件注明职责，包根入口继续作为唯一稳定导入路径。
 
 `scripts/check-module-boundaries.mjs` 自动拒绝公共组件 barrel 的通配导出、缺少职责注释、公共入口深层导入、Studio 跨模块相对导入，以及 Main/preload 引用 renderer。Vitest 配置必须显式排除 `**/.packaged-server/**`、`dist`、`out` 等生成目录，避免打包副本被误识别为源码测试。
 
@@ -2579,7 +2579,7 @@ SKILL_BUDGET_EXCEEDED
 - 字体使用 `Noto Sans SC`，随应用本地打包，不从网络加载。
 - 页面层级优先使用背景、留白和 1px 边界；阴影只用于菜单、Dialog、Drawer 和 Toast。
 
-通用 UI 库采用 React 18 + TypeScript + CSS Custom Properties + CSS Modules，公共包名为 `@agent2live/design-system`。复杂浮层可以在内部使用 headless primitive，但公共 API 不暴露第三方组件的非稳定接口。
+通用 UI 库采用 React 18 + TypeScript + CSS Custom Properties + CSS Modules，公共包名为 `@agent2live/ui-kit`。复杂浮层可以在内部使用 headless primitive，但公共 API 不暴露第三方组件的非稳定接口。
 
 组件分三层：
 
@@ -2587,7 +2587,7 @@ SKILL_BUDGET_EXCEEDED
 - Primitives：`Button`、`AsyncButton`、`TextField`、`Select`、`StatusPill`、`ProgressBar`、`Dialog`、`Drawer`、`Tabs`、`TreeView` 等无业务语义组件。
 - Patterns：`WorkbenchLayout`、`StageRail`、`InspectorSection`、`ReviewFooter`、`TechnicalDetailsDisclosure` 等只接收通用步骤、状态和插槽的组合模式。
 
-`packages/design-system` 不依赖路由、TanStack Query、Zustand、Electron API、API client 或领域模型，也不能直接发起业务请求。`PromptBlockCard`、`CandidateCompareView`、`PsdLayerTree`、`RigViewport`、`StageGateSummary`、`HandoffPanel`、`AgentTaskCard` 等继续放在应用层，通过组合通用组件实现。Studio 与 Pet 共用 token 和基础组件；Pet 的透明背景、点击穿透和气泡容器由 Pet 层扩展。
+`packages/ui-kit` 不依赖路由、TanStack Query、Zustand、Electron API、API client 或领域模型，也不能直接发起业务请求。`PromptBlockCard`、`CandidateCompareView`、`PsdLayerTree`、`RigViewport`、`StageGateSummary`、`HandoffPanel`、`AgentTaskCard` 等继续放在应用层，通过组合通用组件实现。Studio 与 Pet 共用 token 和基础组件；Pet 的透明背景、点击穿透和气泡容器由 Pet 层扩展。
 
 组件包采用单一公共入口导出稳定 API，并把 Storybook 或等价组件画廊作为视觉验收页。组件必须覆盖键盘操作、焦点恢复、禁用/加载/错误态和 1x/2x 视觉快照。设计图变化时先更新 token、画廊和状态矩阵，再迁移业务页面；不允许页面绕过组件包复制同功能控件。
 
@@ -3657,13 +3657,11 @@ packages/
   tool-runtime/            Tool Gateway、MCP client、Skill loader、permission
   prompt-engine/           逆向、归一化、编译、diff
   live2d-runtime/          Cubism 封装与绑定页探针
-  design-system/           @agent2live/design-system
-    src/tokens/            颜色、字体、间距、圆角、描边、动效
-    src/styles/            reset、CSS variables、主题和全局样式
-    src/primitives/        Button、Input、Dialog 等无业务语义组件
-    src/patterns/          WorkbenchLayout、StageRail、InspectorSection
+  ui-kit/                  @agent2live/ui-kit
+    src/styles/            token、reset、主题和全局样式
+    src/components/        Button、Input、Dialog 等无业务语义组件
+    src/stories/           Storybook 状态矩阵和动效验收
     src/index.ts           稳定公共导出入口
-    stories/               组件画廊和状态矩阵
     tests/                 键盘、焦点、无障碍和视觉回归
 workers/
   image-worker/

@@ -1,4 +1,4 @@
-import type { StatusTone } from '@agent2live/design-system'
+import type { StatusTone } from '@agent2live/ui-kit'
 
 export type StageGateStatus = 'pass' | 'warning' | 'blocked' | 'pending'
 

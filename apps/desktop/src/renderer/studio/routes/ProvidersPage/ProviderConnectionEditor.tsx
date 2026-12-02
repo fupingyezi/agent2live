@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Field, InlineNotice, Select, Switch, TextField } from '@agent2live/design-system'
+import { Field, InlineNotice, Select, Switch, TextField } from '@agent2live/ui-kit'
 import {
   FIXED_PROVIDER_PRESETS,
   getFixedProviderPreset,

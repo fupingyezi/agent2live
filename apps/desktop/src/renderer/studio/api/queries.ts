@@ -258,17 +258,11 @@ export function createArtworkAgentRun(input: CreateAgentRunRequest): Promise<{ r
 }
 
 export function getAgentRun(runId: string, signal?: AbortSignal): Promise<AgentRunDto> {
-  return api.request<AgentRunDto>(
-    `/api/v1/agent-runs/${encodeURIComponent(runId)}`,
-    withSignal(signal)
-  )
+  return api.request<AgentRunDto>(`/api/v1/agent-runs/${encodeURIComponent(runId)}`, withSignal(signal))
 }
 
 /** 查询是事实来源，SSE 只负责等待终态；断线续读由共享订阅器处理。 */
-export async function waitForAgentRun(
-  runId: string,
-  signal?: AbortSignal
-): Promise<AgentRunDto> {
+export async function waitForAgentRun(runId: string, signal?: AbortSignal): Promise<AgentRunDto> {
   let terminalStatus: AgentRunDto['status'] | null = null
   await streamAgentRun(
     runId,
@@ -317,10 +311,7 @@ export function getPromptSyncResultByAgentRun(
   )
 }
 
-export function getGenerationByAgentRun(
-  runId: string,
-  signal?: AbortSignal
-): Promise<GenerationDto> {
+export function getGenerationByAgentRun(runId: string, signal?: AbortSignal): Promise<GenerationDto> {
   return api.request<GenerationDto>(
     `/api/v1/generations/by-agent-run/${encodeURIComponent(runId)}`,
     withSignal(signal)
@@ -531,10 +522,11 @@ export function createGeneration(
   },
   idempotencyKey = newIdempotencyKey()
 ): Promise<{ runId: string }> {
-  return api.request<{ runId: string }>(
-    `/api/v1/art-projects/${encodeURIComponent(projectId)}/generations`,
-    { method: 'POST', body: input, idempotencyKey }
-  )
+  return api.request<{ runId: string }>(`/api/v1/art-projects/${encodeURIComponent(projectId)}/generations`, {
+    method: 'POST',
+    body: input,
+    idempotencyKey
+  })
 }
 
 export function getGeneration(generationId: string, signal?: AbortSignal): Promise<GenerationDto> {

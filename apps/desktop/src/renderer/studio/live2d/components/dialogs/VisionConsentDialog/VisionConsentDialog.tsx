@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, Dialog, Field, InlineNotice, Select, Switch } from '@agent2live/design-system'
+import { Button, Dialog, Field, InlineNotice, Select, Switch } from '@agent2live/ui-kit'
 import type { ProviderConnectionDto } from '@studio/api'
 import styles from './VisionConsentDialog.module.scss'
 

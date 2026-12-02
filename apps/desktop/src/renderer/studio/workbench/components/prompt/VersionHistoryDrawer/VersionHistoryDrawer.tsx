@@ -2,7 +2,7 @@ import React from 'react'
 import { Undo2 } from 'lucide-react'
 import type { ArtProjectDto, PromptVersionSummaryDto } from '@studio/api'
 import { formatDateTime } from '@studio/format'
-import { Drawer, Button, StatusPill } from '@agent2live/design-system'
+import { Drawer, Button, StatusPill } from '@agent2live/ui-kit'
 import styles from './VersionHistoryDrawer.module.scss'
 
 export interface VersionHistoryDrawerProps {

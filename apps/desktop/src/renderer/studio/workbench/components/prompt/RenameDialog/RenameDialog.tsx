@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Button, Dialog, Field, InlineNotice, TextField } from '@agent2live/design-system'
+import { Button, Dialog, Field, InlineNotice, TextField } from '@agent2live/ui-kit'
 import styles from './RenameDialog.module.scss'
 
 export interface RenameDialogProps {

@@ -1,5 +1,5 @@
 import React from 'react'
-import { Spinner } from '@agent2live/design-system'
+import { Spinner } from '@agent2live/ui-kit'
 import styles from './StudioLoading.module.scss'
 
 export interface StudioLoadingProps {

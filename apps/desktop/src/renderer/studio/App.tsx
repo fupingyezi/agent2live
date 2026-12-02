@@ -1,6 +1,6 @@
 import React from 'react'
 import { Navigate, Route, RouterProvider, createHashRouter, createRoutesFromElements } from 'react-router-dom'
-import { NotificationProvider, type EmptyProps } from '@agent2live/design-system'
+import { NotificationProvider, type EmptyProps } from '@agent2live/ui-kit'
 import { StudioAppShell } from '@studio/components'
 import {
   ArtWorkbenchPage,

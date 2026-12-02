@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, ImageFrame, InlineNotice, Thumbnail } from '@agent2live/design-system'
+import { Button, ImageFrame, InlineNotice, Thumbnail } from '@agent2live/ui-kit'
 import { useAssetUrl } from '@studio/hooks'
 import { formatDateTime } from '@studio/format'
 import type { ArtVersionDto } from '@studio/api'

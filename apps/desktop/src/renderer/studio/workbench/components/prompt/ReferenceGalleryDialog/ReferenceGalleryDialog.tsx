@@ -1,6 +1,6 @@
 import React from 'react'
 import type { PromptSpecV2 } from '@studio/api'
-import { Button, Dialog, InlineNotice } from '@agent2live/design-system'
+import { Button, Dialog, InlineNotice } from '@agent2live/ui-kit'
 import { PromptReferenceEditor } from '../../PromptReferenceEditor'
 import styles from './ReferenceGalleryDialog.module.scss'
 

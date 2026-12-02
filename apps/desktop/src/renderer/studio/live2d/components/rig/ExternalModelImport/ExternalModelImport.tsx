@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, FileDropZone, InlineNotice, ProgressBar, useNotification } from '@agent2live/design-system'
+import { Button, FileDropZone, InlineNotice, ProgressBar, useNotification } from '@agent2live/ui-kit'
 import { formatBytes } from '@studio/format'
 import { importModelPackage } from '../../../api/mutations'
 import type { ModelImportStartResult } from '../../../api/types'

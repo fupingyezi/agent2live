@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { scanModuleBoundaries } from './check-module-boundaries.mjs'
@@ -76,4 +77,29 @@ test('rejects relative imports that cross a Studio module boundary', () => {
     ]).map(({ rule }) => rule),
     ['barrel-relative-import']
   )
+})
+
+test('rejects the retired design-system package name', () => {
+  const source = "import { Button } from '@agent2live/design-system'"
+
+  assert.deepEqual(
+    scanModuleBoundaries([
+      { path: 'apps/desktop/src/renderer/studio/routes/ExamplePage.tsx', content: source }
+    ]).map(({ rule }) => rule),
+    ['legacy-ui-package']
+  )
+})
+
+test('rejects Studio composition exports from the UI Kit root', () => {
+  const source = "export { WorkbenchLayout } from './components/layout'"
+
+  assert.deepEqual(
+    scanModuleBoundaries([{ path: 'packages/ui-kit/src/index.ts', content: source }]).map(({ rule }) => rule),
+    ['ui-kit-semantic-export']
+  )
+})
+
+test('keeps NotificationProvider in the UI Kit feedback surface', () => {
+  const source = readFileSync('packages/ui-kit/src/components/feedback/index.ts', 'utf8')
+  assert.match(source, /NotificationProvider/)
 })

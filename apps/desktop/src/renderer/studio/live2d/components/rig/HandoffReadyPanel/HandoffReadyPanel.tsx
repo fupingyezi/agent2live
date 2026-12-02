@@ -7,7 +7,7 @@ import {
   TechnicalDetailsDisclosure,
   useNotification,
   type StatusTone
-} from '@agent2live/design-system'
+} from '@agent2live/ui-kit'
 import type { ModelBuildDto } from '../../../api/types'
 import { live2dKeys } from '../../../api/keys'
 import { recordModelStageValidation, requestModelHandoffReady } from '../../../api/mutations'

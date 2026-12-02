@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
-import { WorkbenchLayout } from '@agent2live/design-system'
+import { WorkbenchLayout } from '@studio/components'
 import type { Live2DProjectDto, Live2DProjectVersionDto } from '../api/types'
 import { Live2DWorkbench, type Live2DWorkbenchProps } from './Live2DWorkbench'
 

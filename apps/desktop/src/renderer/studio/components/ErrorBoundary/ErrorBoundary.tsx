@@ -1,5 +1,5 @@
 import React from 'react'
-import { ErrorState } from '@agent2live/design-system'
+import { ErrorState } from '@agent2live/ui-kit'
 import styles from './ErrorBoundary.module.scss'
 
 interface ErrorBoundaryState {

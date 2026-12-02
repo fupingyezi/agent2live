@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button } from '@agent2live/design-system'
+import { Button } from '@agent2live/ui-kit'
 import { ContextBanner } from '../../layout'
 import styles from './RigStateBanner.module.scss'
 

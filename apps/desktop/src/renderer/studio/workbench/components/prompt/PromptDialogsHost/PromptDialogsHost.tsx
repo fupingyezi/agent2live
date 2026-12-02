@@ -7,7 +7,7 @@ import type {
   PromptVersionDto,
   PromptWorkspaceDto
 } from '@studio/api'
-import { Button, Dialog, InlineNotice } from '@agent2live/design-system'
+import { Button, Dialog, InlineNotice } from '@agent2live/ui-kit'
 import type { AiJobRoutingController } from '../../../hooks/useAiJobRouting'
 import type { PromptDialogsController } from '../../../hooks/usePromptDialogs'
 import type { PromptVersioningController } from '../../../hooks/usePromptVersioning'

@@ -1,4 +1,4 @@
-import type { StatusTone } from '@agent2live/design-system'
+import type { StatusTone } from '@agent2live/ui-kit'
 import type { ArtProjectStage } from '@studio/api'
 
 const STAGE_LABELS: Record<ArtProjectStage, string> = {

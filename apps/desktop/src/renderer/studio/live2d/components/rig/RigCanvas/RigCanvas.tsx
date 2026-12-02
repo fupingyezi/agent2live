@@ -1,6 +1,6 @@
 import React from 'react'
 import { destroyStage, loadLive2DModel, type LoadedLive2D } from '@agent2live/live2d-runtime'
-import { InlineNotice, Spinner } from '@agent2live/design-system'
+import { InlineNotice, Spinner } from '@agent2live/ui-kit'
 import type { ModelBuildDto } from '../../../api/types'
 import type { RigProbeRecord } from '../../../views/RigView/rig-view'
 import styles from '../rig-components.module.scss'

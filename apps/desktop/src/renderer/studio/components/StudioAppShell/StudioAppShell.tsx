@@ -1,12 +1,8 @@
 import React from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
-import {
-  AppFrame,
-  NavigationRail,
-  StatusPill,
-  type EmptyProps,
-  type StatusTone
-} from '@agent2live/design-system'
+import { StatusPill, type EmptyProps, type StatusTone } from '@agent2live/ui-kit'
+import { AppFrame } from '../AppFrame'
+import { NavigationRail } from '../NavigationRail'
 import type { SseStatus } from '@studio/api'
 import { useServerEvents } from '@studio/hooks'
 import { Bot, Layers, Rabbit, Settings, Users } from 'lucide-react'

@@ -28,7 +28,7 @@ import {
   StatusPill,
   Switch,
   TextField
-} from '@agent2live/design-system'
+} from '@agent2live/ui-kit'
 import { MATERIAL_ROLE_LABELS } from '../../../prompt-labels'
 import { clampGenerationCount, generationCountOptions } from '../../../generation-params'
 import styles from './GenerationDialog.module.scss'

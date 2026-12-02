@@ -7,7 +7,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { LIVE2D_BOARD_GENERATION_SCHEMA, LIVE2D_BOARD_PROMPT_SCHEMA } from '@agent2live/contracts'
-import { NotificationProvider } from '@agent2live/design-system'
+import { NotificationProvider } from '@agent2live/ui-kit'
 import type { ArtVersionDto, PromptVersionDto, ProviderConnectionDto } from '@studio/api'
 
 const queryApi = vi.hoisted(() => ({

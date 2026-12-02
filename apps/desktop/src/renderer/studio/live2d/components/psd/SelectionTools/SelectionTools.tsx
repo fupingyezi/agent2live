@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, TextField } from '@agent2live/design-system'
+import { Button, TextField } from '@agent2live/ui-kit'
 import type { MaskBooleanOperation } from '../../../views/PsdView/selection/mask-ops'
 import type { SelectionTool } from '../PsdCanvas'
 import styles from '../../../views/PsdView/PsdView.module.scss'

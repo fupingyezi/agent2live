@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Popover } from '@agent2live/design-system'
+import { Popover } from '@agent2live/ui-kit'
 import styles from './WorkbenchMoreMenu.module.scss'
 
 export interface WorkbenchMoreMenuProps {

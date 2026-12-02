@@ -15,7 +15,7 @@ import {
   StatusPill,
   Switch,
   TextField
-} from '@agent2live/design-system'
+} from '@agent2live/ui-kit'
 import styles from './PromptReferenceEditor.module.scss'
 
 const ROLE_LABELS: Record<PromptReferenceRole, string> = {

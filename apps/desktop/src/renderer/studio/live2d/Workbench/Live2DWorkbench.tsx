@@ -1,5 +1,5 @@
 import React from 'react'
-import { Drawer } from '@agent2live/design-system'
+import { Drawer } from '@agent2live/ui-kit'
 import type { Live2DProjectDto, Live2DProjectVersionDto } from '../api/types'
 import type { Live2DUIStage } from '../view-state'
 import { Live2DProjectTopbar, VersionHistory, type Live2DSaveState } from '../components'

@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, InlineNotice, StatusPill, TextField, type StatusTone } from '@agent2live/design-system'
+import { Button, InlineNotice, StatusPill, TextField, type StatusTone } from '@agent2live/ui-kit'
 import {
   SUITABILITY_CHECK_IDS,
   type DecisionLive2DAuditInput,

@@ -16,7 +16,7 @@ agent2live 是本地优先的"角色创作与运行套件"：提示词 → 立�
 pnpm install                  # Node >=22 <23，pnpm 11（corepack）
 pnpm dev                      # 先构建 server，再并行启动 sidecar（watch 模式）与 Electron
 pnpm typecheck                # 全仓类型检查（workspace + root + e2e + spikes）
-pnpm test                     # Vitest 单元测试（node 项目 + design-system 项目）
+pnpm test                     # Vitest 单元测试（node 项目 + ui-kit 项目）
 pnpm test <文件路径>           # 运行单个测试文件，如 pnpm test packages/contracts/src/prompt.test.ts
 pnpm test:e2e                 # Playwright E2E（真实 Electron + mock provider，workers=1）
 pnpm test:e2e workbench.spec.ts   # 运行单个 E2E spec
@@ -84,9 +84,9 @@ zod schema + DTO 唯一事实源。包 `exports` **直接指向 TS 源码**（`.
 - studio 各模块（api/components/hooks/providers/routes/workbench）之间只能通过这些 barrel 别名互相导入，**禁止相对路径跨模块导入、禁止别名深路径导入**（`@studio/api/foo` 不行）。
 - **Electron main/preload 禁止导入任何 renderer 代码**。
 
-### design-system 边界
+### ui-kit 边界
 
-`packages/design-system` 是无业务语义的组件库：不依赖 contracts、Electron、TanStack Query、Zustand；不含领域类型（ArtVersion 等）。业务组合组件放 `apps/desktop`。只允许从包名根导入（`@agent2live/design-system`），禁止深路径导入。
+`packages/ui-kit` 是无业务语义的组件库：不依赖 contracts、Electron、TanStack Query、Zustand；不含领域类型（ArtVersion 等）。业务组合组件放 `apps/desktop`。只允许从包名根导入（`@agent2live/ui-kit`），禁止深路径导入。
 
 ### agent-runtime
 

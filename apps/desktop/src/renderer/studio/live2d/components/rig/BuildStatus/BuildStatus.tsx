@@ -1,11 +1,5 @@
 import React from 'react'
-import {
-  Button,
-  Select,
-  StatusPill,
-  TechnicalDetailsDisclosure,
-  ProgressBar
-} from '@agent2live/design-system'
+import { Button, Select, StatusPill, TechnicalDetailsDisclosure, ProgressBar } from '@agent2live/ui-kit'
 import { useJob } from '@studio/hooks'
 import type { ModelBuildDto } from '../../../api/types'
 import { buildProgressState, buildSourceLabel } from '../../../views/RigView/rig-view'

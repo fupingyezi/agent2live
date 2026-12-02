@@ -24,19 +24,14 @@ export default defineConfig({
             'spikes/**/*.test.ts',
             'scripts/**/*.test.ts'
           ],
-          exclude: [
-            '**/node_modules/**',
-            '**/dist/**',
-            '**/.packaged-server/**',
-            'packages/design-system/**'
-          ],
+          exclude: ['**/node_modules/**', '**/dist/**', '**/.packaged-server/**', 'packages/ui-kit/**'],
           environment: 'node',
           testTimeout: 20_000,
           hookTimeout: 20_000,
           restoreMocks: true
         }
       },
-      './packages/design-system/vitest.config.ts'
+      './packages/ui-kit/vitest.config.ts'
     ]
   }
 })

@@ -67,7 +67,7 @@ Status: accepted
     references, collapse/truncation report, and PromptVersion hash). Workers
     consume only the snapshot and never re-read the active pointer, so a version
     switch during a run cannot make the request unreproducible.
-14. **design-system is the only UI foundation.** `packages/design-system` ships
+14. **ui-kit is the only UI foundation.** `packages/ui-kit` ships
     with React as a peer dependency and owns tokens, primitives, patterns, and
     the gallery. Studio keeps only business composition and pages. Ardot screens
     1.1/1.2/1.3/1.4/1.5, 0A/0B, and S8 are the Phase 1 visual acceptance
@@ -124,9 +124,9 @@ Status: accepted
 
 ## UI baseline
 
-- `@agent2live/design-system` owns tokens, primitives, patterns, and the gallery.
+- `@agent2live/ui-kit` owns tokens, primitives, patterns, and the gallery.
 - Studio pages reproduce the Ardot screens 1.1/1.2/1.3/1.4/1.5/0A/0B/S8 at 1440×900.
-- Business components compose design-system primitives; no local Button/StatusPill/EmptyState/ErrorState/ConfirmDialog.
+- Business components compose ui-kit primitives; no local Button/StatusPill/EmptyState/ErrorState/ConfirmDialog.
 - Hex colors, ad-hoc radii, and duplicate tokens are rejected by `scripts/token-lint.mjs`.
 
 ## HTTP timestamp boundary

@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, Dialog } from '@agent2live/design-system'
+import { Button, Dialog } from '@agent2live/ui-kit'
 import { AssetCanvas } from '../../preparation'
 import styles from '../preparation-dialogs.module.scss'
 

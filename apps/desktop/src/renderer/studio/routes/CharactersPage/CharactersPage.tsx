@@ -11,7 +11,7 @@ import {
   StatusPill,
   SurfaceCard,
   type EmptyProps
-} from '@agent2live/design-system'
+} from '@agent2live/ui-kit'
 import {
   ApiError,
   deleteCharacter,

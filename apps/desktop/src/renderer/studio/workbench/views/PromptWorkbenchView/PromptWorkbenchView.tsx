@@ -1,7 +1,7 @@
 import React from 'react'
 import type { ArtProjectDto, ArtVersionDto, GenerationDto, PromptVersionDto } from '@studio/api'
 import type { PromptSpecV2 } from '@studio/api'
-import { Button } from '@agent2live/design-system'
+import { Button } from '@agent2live/ui-kit'
 import type { PromptFilter } from '../../prompt-diagnostics'
 import { blockLabelById } from '../../prompt-diagnostics'
 import { PromptEditorCard } from '../../components/prompt/PromptEditorCard'

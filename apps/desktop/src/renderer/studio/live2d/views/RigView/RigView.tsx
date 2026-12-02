@@ -7,13 +7,12 @@ import {
   ProgressBar,
   StatusPill,
   TechnicalDetailsDisclosure,
-  useNotification,
-  WorkbenchLayout
-} from '@agent2live/design-system'
+  useNotification
+} from '@agent2live/ui-kit'
 import { applyRigOperations, type RigOperation } from '@agent2live/contracts'
 import { newIdempotencyKey } from '@studio/api'
 import { useJob } from '@studio/hooks'
-import { StudioError, StudioLoading } from '@studio/components'
+import { StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import {
   BuildStatus,
   ExternalModelImport,

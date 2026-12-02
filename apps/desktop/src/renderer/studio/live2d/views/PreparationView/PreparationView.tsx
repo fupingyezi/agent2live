@@ -2,14 +2,7 @@ import React from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Ellipsis } from 'lucide-react'
-import {
-  ActionBar,
-  Button,
-  InlineNotice,
-  Popover,
-  useNotification,
-  WorkbenchLayout
-} from '@agent2live/design-system'
+import { ActionBar, Button, InlineNotice, Popover, useNotification } from '@agent2live/ui-kit'
 import {
   LIVE2D_BOARD_GENERATION_SCHEMA,
   LIVE2D_BOARD_PROMPT_SCHEMA,
@@ -17,7 +10,7 @@ import {
   type AgentRunStatus
 } from '@agent2live/contracts'
 import { listArtVersions, listProviders, queryKeys, type ArtVersionDto } from '@studio/api'
-import { StudioError, StudioLoading } from '@studio/components'
+import { StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
 import { live2dKeys } from '../../api/keys'
 import type { Live2DEditRunDto } from '../../api/types'

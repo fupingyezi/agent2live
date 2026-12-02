@@ -1,7 +1,7 @@
 import React from 'react'
 import { Link, Navigate, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, EmptyState, InlineNotice, type EmptyProps } from '@agent2live/design-system'
+import { Button, EmptyState, InlineNotice, type EmptyProps } from '@agent2live/ui-kit'
 import { getArtProject, getCharacter, listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
 import {

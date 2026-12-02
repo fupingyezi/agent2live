@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, Dialog, InlineNotice } from '@agent2live/design-system'
+import { Button, Dialog, InlineNotice } from '@agent2live/ui-kit'
 import type { BoardPromptDiff } from '../../../views/PreparationView/preparation-view'
 import styles from '../preparation-dialogs.module.scss'
 

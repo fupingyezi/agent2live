@@ -6,13 +6,12 @@ import {
   Button,
   InlineNotice,
   StatusPill,
-  WorkbenchLayout,
   useNotification,
   type StatusTone
-} from '@agent2live/design-system'
+} from '@agent2live/ui-kit'
 import type { Live2DLayerDocumentState } from '@agent2live/contracts'
 import { uploadAsset } from '@studio/api'
-import { StudioError, StudioLoading } from '@studio/components'
+import { StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import { Redo2, Undo2 } from 'lucide-react'
 import { StageInfoBar } from '../../components'
 import {

@@ -1,5 +1,5 @@
 import React from 'react'
-import { StatusPill } from '@agent2live/design-system'
+import { StatusPill } from '@agent2live/ui-kit'
 import { formatDateTime } from '@studio/format'
 import type { Live2DProjectVersionDto, Live2DStage } from '../../../api/types'
 import { live2dStageLabel } from '../../../view-state'

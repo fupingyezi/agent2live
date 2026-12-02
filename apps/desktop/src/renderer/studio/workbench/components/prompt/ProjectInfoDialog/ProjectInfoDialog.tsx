@@ -2,7 +2,7 @@ import React from 'react'
 import type { ArtProjectDto, ArtVersionDto, PromptVersionDto } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { formatDateTime, formatStage, stageTone } from '@studio/format'
-import { Button, Dialog, StatusPill } from '@agent2live/design-system'
+import { Button, Dialog, StatusPill } from '@agent2live/ui-kit'
 import { ART_SOURCE_LABELS } from '../../../prompt-labels'
 import styles from './ProjectInfoDialog.module.scss'
 

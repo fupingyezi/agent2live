@@ -13,10 +13,7 @@ export * from './queries'
 export * from './sse'
 
 /** 统一 AgentRun 查询、durable/live SSE 帧与断线续读。 */
-export {
-  AgentRunEventReader,
-  streamAgentRun
-} from './agent-run-events'
+export { AgentRunEventReader, streamAgentRun } from './agent-run-events'
 export type {
   AgentRunEventEnvelope,
   AgentRunLiveEvent,

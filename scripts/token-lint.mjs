@@ -8,7 +8,7 @@ const SOURCE_FILE = /\.(css|scss|tsx?)$/
 const HEX_COLOR = /#[0-9a-fA-F]{3,8}\b/g
 const COLOR_FUNCTION = /\b(?:rgba?|hsla?)\(/g
 const ARBITRARY_RADIUS = /border-radius\s*:\s*(?!var\(--a2l-radius-)(?!0(?:px)?\b)(?!50%)\S[^;]*/
-const DEEP_IMPORT = /(['"])@agent2live\/design-system\/(?!styles\.css\1)/
+const DEEP_IMPORT = /(['"])@agent2live\/ui-kit\/(?!styles\.css\1)/
 
 export function scanTokenViolations(files) {
   const violations = []

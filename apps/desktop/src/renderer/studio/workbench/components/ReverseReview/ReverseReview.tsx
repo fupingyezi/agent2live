@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import type { PromptDraftDto, PromptReverseResultDto } from '@studio/api'
 import { applyPromptReverseResult, discardPromptReverseResult } from '@studio/api'
-import { Button, ConfirmDialog, EmptyState, SectionHeader, StatusPill } from '@agent2live/design-system'
+import { Button, ConfirmDialog, EmptyState, SectionHeader, StatusPill } from '@agent2live/ui-kit'
 import { StudioError } from '@studio/components'
 import { formatDateTime } from '@studio/format'
 import styles from './ReverseReview.module.scss'

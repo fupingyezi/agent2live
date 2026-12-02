@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, FileDropZone, InlineNotice, ProgressBar } from '@agent2live/design-system'
+import { Button, FileDropZone, InlineNotice, ProgressBar } from '@agent2live/ui-kit'
 import { formatBytes } from '@studio/format'
 import styles from '../layer-components.module.scss'
 

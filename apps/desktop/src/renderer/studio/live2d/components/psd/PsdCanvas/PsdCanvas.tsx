@@ -1,6 +1,6 @@
 import React from 'react'
 import { useQueries } from '@tanstack/react-query'
-import { Button } from '@agent2live/design-system'
+import { Button } from '@agent2live/ui-kit'
 import { getAssetContent, queryKeys } from '@studio/api'
 import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
 import type { PsdSelection } from '../../../views/PsdView/psd-store'

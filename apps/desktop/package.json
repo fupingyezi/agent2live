@@ -51,7 +51,7 @@
   },
   "dependencies": {
     "@agent2live/contracts": "workspace:*",
-    "@agent2live/design-system": "workspace:*",
+    "@agent2live/ui-kit": "workspace:*",
     "@agent2live/live2d-runtime": "workspace:*",
     "@fontsource/noto-sans-sc": "^5.3.1",
     "@pixi/unsafe-eval": "7.4.3",

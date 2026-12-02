@@ -1,5 +1,5 @@
 import React from 'react'
-import { ActionBar } from '@agent2live/design-system'
+import { ActionBar } from '@agent2live/ui-kit'
 import styles from './WorkbenchActionBar.module.scss'
 
 export interface WorkbenchActionBarProps {

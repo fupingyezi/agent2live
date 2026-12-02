@@ -10,10 +10,9 @@ import {
   Select,
   StatusPill,
   Thumbnail,
-  WorkbenchLayout,
   useNotification,
   type StatusTone
-} from '@agent2live/design-system'
+} from '@agent2live/ui-kit'
 import {
   isTerminalRunStatus,
   type AgentRunStatus,
@@ -21,7 +20,7 @@ import {
   type Live2DLayerRole
 } from '@agent2live/contracts'
 import { listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
-import { StudioError, StudioLoading } from '@studio/components'
+import { StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
 import { live2dKeys } from '../../api/keys'
 import {

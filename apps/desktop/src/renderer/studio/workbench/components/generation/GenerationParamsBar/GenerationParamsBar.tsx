@@ -1,6 +1,6 @@
 import React from 'react'
 import type { GenerationDto } from '@studio/api'
-import { Button } from '@agent2live/design-system'
+import { Button } from '@agent2live/ui-kit'
 import styles from './GenerationParamsBar.module.scss'
 
 export interface GenerationParamsBarProps {

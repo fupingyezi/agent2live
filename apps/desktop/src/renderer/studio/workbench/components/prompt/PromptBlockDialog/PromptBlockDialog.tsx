@@ -11,7 +11,7 @@ import {
   Switch,
   TextField,
   Textarea
-} from '@agent2live/design-system'
+} from '@agent2live/ui-kit'
 import { PROMPT_STRENGTH_LABELS } from '../../../prompt-labels'
 import { PROMPT_CATEGORY_LABELS } from '../../../prompt-diagnostics'
 import styles from './PromptBlockDialog.module.scss'

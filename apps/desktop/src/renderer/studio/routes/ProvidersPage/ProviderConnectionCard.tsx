@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, SectionHeader, StatusPill, SurfaceCard } from '@agent2live/design-system'
+import { Button, SectionHeader, StatusPill, SurfaceCard } from '@agent2live/ui-kit'
 import type { ProviderConnectionDto, ProviderProbeDto } from '@studio/api'
 import {
   modelOptionLabel,

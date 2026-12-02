@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, Dialog, Field, InlineNotice, Select, Switch, TextField } from '@agent2live/design-system'
+import { Button, Dialog, Field, InlineNotice, Select, Switch, TextField } from '@agent2live/ui-kit'
 import type { Live2DDecomposeProviderConfig, Live2DDecomposeRunProviderMode } from '@agent2live/contracts'
 import styles from '../layer-components.module.scss'
 import {

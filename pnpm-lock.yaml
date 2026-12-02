@@ -110,9 +110,9 @@ importers:
       '@agent2live/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@agent2live/design-system':
+      '@agent2live/ui-kit':
         specifier: workspace:*
-        version: link:../../packages/design-system
+        version: link:../../packages/ui-kit
       '@agent2live/live2d-runtime':
         specifier: workspace:*
         version: link:../../packages/live2d-runtime
@@ -248,7 +248,7 @@ importers:
         specifier: 3.25.76
         version: 3.25.76
 
-  packages/design-system:
+  packages/ui-kit:
     dependencies:
       lucide-react:
         specifier: ^1.76.0

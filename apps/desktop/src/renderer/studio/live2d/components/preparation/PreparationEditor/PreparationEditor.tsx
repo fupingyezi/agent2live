@@ -8,7 +8,7 @@ import {
   Textarea,
   TextField,
   StatusPill
-} from '@agent2live/design-system'
+} from '@agent2live/ui-kit'
 import type { TargetRequirements } from '@agent2live/contracts'
 import {
   preparationDirty,

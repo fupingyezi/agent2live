@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, Dialog, Textarea } from '@agent2live/design-system'
+import { Button, Dialog, Textarea } from '@agent2live/ui-kit'
 import type { BoardPromptSection, BoardPromptStats } from '../../../views/PreparationView/preparation-view'
 import styles from '../preparation-dialogs.module.scss'
 

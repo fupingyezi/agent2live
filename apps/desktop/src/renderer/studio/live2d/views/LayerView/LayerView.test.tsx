@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
-import { NotificationProvider } from '@agent2live/design-system'
+import { NotificationProvider } from '@agent2live/ui-kit'
 import type {
   AgentRunDto,
   Live2DDocumentDto,

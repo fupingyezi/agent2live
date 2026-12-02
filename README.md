@@ -101,7 +101,7 @@ apps/
   server/     Fastify sidecar 本地服务（REST/SSE、任务、生成编排、SQLite）
 packages/
   contracts/      跨端契约：Zod Schema + DTO 唯一事实源
-  design-system/  无业务语义的共享组件库与设计 token
+  ui-kit/  无业务语义的共享组件库与设计 token
   live2d-runtime/ 统一 Live2D Runtime 封装（Studio 与桌宠同核心）
   logging/        结构化日志
   providers/      AI Provider 适配（OpenAI 兼容 Chat / Seedream 生图 / Mock）

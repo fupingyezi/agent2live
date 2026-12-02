@@ -3,9 +3,7 @@ import type { SetURLSearchParams } from 'react-router-dom'
 
 export type AiJobKind = 'reverse' | 'suggest'
 
-export type InitialPromptJob =
-  | { kind: 'suggest'; runId: string }
-  | { kind: 'reverse'; runId: string }
+export type InitialPromptJob = { kind: 'suggest'; runId: string } | { kind: 'reverse'; runId: string }
 
 export interface ActiveAiJob {
   kind: AiJobKind

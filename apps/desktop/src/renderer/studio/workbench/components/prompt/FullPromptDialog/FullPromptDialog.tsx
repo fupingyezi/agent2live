@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Button, Dialog, Field, InlineNotice, Textarea } from '@agent2live/design-system'
+import { Button, Dialog, Field, InlineNotice, Textarea } from '@agent2live/ui-kit'
 import styles from './FullPromptDialog.module.scss'
 
 export interface FullPromptDialogProps {

@@ -10,7 +10,7 @@ import {
   TextField,
   useNotification,
   type StatusTone
-} from '@agent2live/design-system'
+} from '@agent2live/ui-kit'
 import type { AgentRunStatus } from '@agent2live/contracts'
 import { live2dKeys } from '../../../api/keys'
 import {

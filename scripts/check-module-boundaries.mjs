@@ -6,8 +6,7 @@ import { compareViolations, isDirectRun, lineNumber, runCheck, scriptKindFor } f
 const COMPONENT_BARRELS = new Set([
   'apps/desktop/src/renderer/studio/components/index.ts',
   'apps/desktop/src/renderer/studio/live2d/index.ts',
-  'apps/desktop/src/renderer/studio/workbench/components/index.ts',
-  'packages/design-system/src/patterns/index.ts'
+  'apps/desktop/src/renderer/studio/workbench/components/index.ts'
 ])
 
 const PUBLIC_MODULE_ALIASES = [
@@ -26,11 +25,17 @@ const PUBLIC_MODULE_ALIASES = [
 const RENDERER_ALIASES = ['@renderer/', '@studio/']
 const STUDIO_MODULES = new Set(['api', 'components', 'hooks', 'live2d', 'providers', 'routes', 'workbench'])
 const STUDIO_PREFIX = 'apps/desktop/src/renderer/studio/'
+const BANNED_UI_KIT_EXPORTS = new Set([
+  'AppFrame',
+  'NavigationRail',
+  'WorkbenchLayout',
+  'InspectorSection',
+  'StageRail',
+  'ReviewFooter'
+])
 
 function isComponentBarrel(path) {
-  return (
-    COMPONENT_BARRELS.has(path) || /^packages\/design-system\/src\/components\/[^/]+\/index\.ts$/.test(path)
-  )
+  return COMPONENT_BARRELS.has(path) || /^packages\/ui-kit\/src\/components\/[^/]+\/index\.ts$/.test(path)
 }
 
 function hasJsDoc(text, node) {
@@ -83,6 +88,10 @@ function scanImports(file, sourceFile, violations) {
     const line = lineNumber(sourceFile, statement.getStart(sourceFile))
     const relativeTarget = specifier.startsWith('.') ? resolvedImport(file, specifier) : null
 
+    if (specifier === '@agent2live/design-system') {
+      violations.push({ path: file.path, line, rule: 'legacy-ui-package' })
+    }
+
     if (
       isElectronBoundary &&
       (RENDERER_ALIASES.some((prefix) => specifier.startsWith(prefix)) ||
@@ -105,6 +114,36 @@ function scanImports(file, sourceFile, violations) {
   }
 }
 
+function scanUiKitRoot(file, sourceFile, violations) {
+  if (file.path !== 'packages/ui-kit/src/index.ts') return
+
+  for (const statement of sourceFile.statements) {
+    if (!ts.isExportDeclaration(statement)) continue
+    if (
+      statement.moduleSpecifier &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === './patterns'
+    ) {
+      violations.push({
+        path: file.path,
+        line: lineNumber(sourceFile, statement.getStart(sourceFile)),
+        rule: 'ui-kit-pattern-export'
+      })
+    }
+    if (statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+      for (const element of statement.exportClause.elements) {
+        if (BANNED_UI_KIT_EXPORTS.has(element.name.text)) {
+          violations.push({
+            path: file.path,
+            line: lineNumber(sourceFile, element.getStart(sourceFile)),
+            rule: 'ui-kit-semantic-export'
+          })
+        }
+      }
+    }
+  }
+}
+
 export function scanModuleBoundaries(files) {
   const violations = []
   for (const file of files) {
@@ -117,6 +156,7 @@ export function scanModuleBoundaries(files) {
     )
     scanBarrel(file, sourceFile, violations)
     scanImports(file, sourceFile, violations)
+    scanUiKitRoot(file, sourceFile, violations)
   }
   return violations.sort(compareViolations)
 }

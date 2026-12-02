@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useState } from 'react'
 import { X } from 'lucide-react'
-import { Button, Dialog } from '@agent2live/design-system'
+import { Button, Dialog } from '@agent2live/ui-kit'
 import type { MaterialRole } from '@studio/api'
 import { StudioPageTopbar } from '@studio/components'
 import { strengthToWeight, type CharacterReferenceDraft, type ReferenceStrength } from '../reference-draft'

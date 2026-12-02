@@ -22,7 +22,7 @@ import {
   Select,
   StatusPill,
   TextField
-} from '@agent2live/design-system'
+} from '@agent2live/ui-kit'
 import { blockLabelById } from '../../../prompt-diagnostics'
 import styles from './AiRewriteDialog.module.scss'
 import { useWorkbenchAgentRun } from '../../../hooks/useWorkbenchAgentRun'

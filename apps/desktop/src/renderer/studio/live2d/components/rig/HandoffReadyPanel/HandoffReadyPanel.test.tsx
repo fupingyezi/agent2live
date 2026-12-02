@@ -5,7 +5,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { NotificationProvider } from '@agent2live/design-system'
+import { NotificationProvider } from '@agent2live/ui-kit'
 import type { Live2DProbe } from '@agent2live/live2d-runtime'
 import type { ModelBuildDto } from '../../../api/types'
 

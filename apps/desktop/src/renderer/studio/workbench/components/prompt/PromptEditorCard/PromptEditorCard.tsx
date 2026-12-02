@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import type { PromptMaterialRef, PromptSpecV2 } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
-import { Button, ChipGroup, EmptyState, InlineNotice } from '@agent2live/design-system'
+import { Button, ChipGroup, EmptyState, InlineNotice } from '@agent2live/ui-kit'
 import characterEmptyArt from '@studio/assets/empty-states/character-empty.png'
 import { MATERIAL_ROLE_LABELS } from '../../../prompt-labels'
 import {

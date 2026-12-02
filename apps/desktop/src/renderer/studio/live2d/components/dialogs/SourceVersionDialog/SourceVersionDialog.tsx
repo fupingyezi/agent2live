@@ -1,7 +1,7 @@
 import React from 'react'
 import type { ArtVersionDto } from '@studio/api'
 import { formatDateTime } from '@studio/format'
-import { Button, Dialog, InlineNotice } from '@agent2live/design-system'
+import { Button, Dialog, InlineNotice } from '@agent2live/ui-kit'
 import type { Live2DProjectVersionDto } from '../../../api/types'
 import { resolveSourceSwitch, sourceSwitchRequest, type SourceSwitchDecision } from './source-switch'
 import styles from './SourceVersionDialog.module.scss'

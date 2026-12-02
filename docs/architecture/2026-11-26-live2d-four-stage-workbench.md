@@ -793,7 +793,7 @@ apps/server
 - 沙箱 runner 只执行并验证，写资产和推进版本由宿主服务完成。
 - PSD2Live worker manager 隐藏进程生命周期，RigWorkbench 只依赖预览/任务接口。
 - 设计系统复用现有 `WorkbenchLayout`、`Tabs`、`PageHeader`、`ActionBar` 等组件；画布是业务组件，
-  不塞进通用 design-system。
+  不塞进通用 ui-kit。
 
 ## 16. 验收标准
 

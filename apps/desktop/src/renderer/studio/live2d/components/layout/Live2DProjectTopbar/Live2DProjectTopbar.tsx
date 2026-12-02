@@ -1,6 +1,6 @@
 import React from 'react'
 import { ChevronLeft, EllipsisVertical } from 'lucide-react'
-import { Button, Popover } from '@agent2live/design-system'
+import { Button, Popover } from '@agent2live/ui-kit'
 import { LIVE2D_UI_STAGES, type Live2DUIStage } from '../../../view-state'
 import styles from './Live2DProjectTopbar.module.scss'
 

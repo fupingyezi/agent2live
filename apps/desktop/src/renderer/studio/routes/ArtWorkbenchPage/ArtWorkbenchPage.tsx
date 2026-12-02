@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Button, EmptyState, type EmptyProps } from '@agent2live/design-system'
+import { Button, EmptyState, type EmptyProps } from '@agent2live/ui-kit'
 import { flattenLineage, getArtProject, getCharacter, getCharacterLineage } from '@studio/api'
 import { ApiError } from '@studio/api'
 import { queryKeys } from '@studio/api'

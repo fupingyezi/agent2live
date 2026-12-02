@@ -1,7 +1,7 @@
 import React from 'react'
 import type { GenerationCandidateDto } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
-import { Button, StatusPill } from '@agent2live/design-system'
+import { Button, StatusPill } from '@agent2live/ui-kit'
 import styles from './CandidateCard.module.scss'
 
 export interface CandidateCardProps {
