@@ -1,5 +1,5 @@
 import React from 'react'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { Breadcrumb, Button, Menu, Pagination, Steps, Tabs } from '../src'
@@ -46,6 +46,51 @@ describe('navigation', () => {
     expect(onValueChange).toHaveBeenLastCalledWith('candidates')
     expect(candidates).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tabpanel')).toHaveTextContent('候选内容')
+  })
+
+  it('moves the underline to the active tab bounds', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      const role = this.getAttribute('role')
+      const isList = role === 'tablist'
+      const isCandidate = role === 'tab' && this.textContent === '候选'
+      const isReference = role === 'tab' && this.textContent === '参考图'
+      const left = isList ? 100 : isCandidate ? 236 : isReference ? 116 : 0
+      const width = isList ? 320 : isCandidate ? 64 : isReference ? 72 : 0
+      const top = isList || isReference || isCandidate ? 20 : 0
+      const height = isList || isReference || isCandidate ? 40 : 0
+
+      return {
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({})
+      }
+    })
+
+    render(
+      <Tabs
+        label="工作台视图"
+        defaultValue="references"
+        items={[
+          { id: 'references', label: '参考图' },
+          { id: 'candidates', label: '候选' }
+        ]}
+      />
+    )
+    const tabList = screen.getByRole('tablist', { name: '工作台视图' })
+    expect(tabList.style.getPropertyValue('--tab-indicator-left')).toBe('16px')
+    expect(tabList.style.getPropertyValue('--tab-indicator-width')).toBe('72px')
+
+    await userEvent.click(screen.getByRole('tab', { name: '候选' }))
+    await waitFor(() => {
+      expect(tabList.style.getPropertyValue('--tab-indicator-left')).toBe('136px')
+      expect(tabList.style.getPropertyValue('--tab-indicator-width')).toBe('64px')
+    })
   })
 
   it('opens a menu and closes it through exit before unmount', async () => {
