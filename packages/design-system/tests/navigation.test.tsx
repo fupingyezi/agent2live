@@ -1,13 +1,31 @@
 import React from 'react'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { Accordion } from '../src/components/navigation/Accordion'
-import { Disclosure } from '../src/components/navigation/Disclosure'
-import { Tabs } from '../src/components/navigation/Tabs'
+import { Breadcrumb, Button, Menu, Pagination, Steps, Tabs } from '../src'
 
 describe('navigation', () => {
-  it('switches tabs with arrow keys and exposes tabpanel', async () => {
+  it('keeps breadcrumb first and last items while collapsing the middle', () => {
+    render(
+      <Breadcrumb
+        label="当前位置"
+        items={[
+          { id: 'characters', label: '角色', href: '/' },
+          { id: 'character', label: '凛', href: '/characters/1' },
+          { id: 'live2d', label: 'Live2D', href: '/characters/1/live2d' },
+          { id: 'layers', label: '图层', href: '/characters/1/live2d/layers' },
+          { id: 'current', label: '分层' }
+        ]}
+      />
+    )
+    const nav = screen.getByRole('navigation', { name: '当前位置' })
+    expect(within(nav).getByRole('link', { name: '角色' })).toBeVisible()
+    expect(within(nav).getByText('分层')).toHaveAttribute('aria-current', 'page')
+    expect(within(nav).getByText('…')).toBeVisible()
+    expect(within(nav).queryByText('Live2D')).not.toBeInTheDocument()
+  })
+
+  it('marks the active tab with one underline and arrow-key navigation', async () => {
     const onValueChange = vi.fn()
     render(
       <Tabs
@@ -30,26 +48,80 @@ describe('navigation', () => {
     expect(screen.getByRole('tabpanel')).toHaveTextContent('候选内容')
   })
 
-  it('expands accordion panels and disclosure content', async () => {
+  it('opens a menu and closes it through exit before unmount', async () => {
+    const onOpenProject = vi.fn()
     render(
-      <Accordion
-        items={[
-          { id: 'prompt', title: '提示词', content: <p>提示词详情</p> },
-          { id: 'art', title: '立绘', content: <p>立绘详情</p> }
+      <Menu
+        label="更多"
+        trigger={<Button>更多</Button>}
+        groups={[
+          {
+            id: 'primary',
+            items: [
+              { id: 'info', label: '项目信息', onSelect: onOpenProject },
+              { id: 'delete', label: '删除', tone: 'danger', onSelect: vi.fn() }
+            ]
+          }
         ]}
       />
     )
-    expect(screen.queryByText('提示词详情')).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: '提示词' }))
-    expect(screen.getByText('提示词详情')).toBeVisible()
-    expect(screen.getByRole('button', { name: '提示词' })).toHaveAttribute('aria-expanded', 'true')
-
-    render(
-      <Disclosure summary="技术详情">
-        <p>模型 hash</p>
-      </Disclosure>
+    const trigger = screen.getByRole('button', { name: '更多' })
+    await userEvent.click(trigger)
+    expect(screen.getByRole('menu', { name: '更多' })).toBeVisible()
+    expect(screen.getByRole('menuitem', { name: '删除' })).toHaveAttribute(
+      'data-tone',
+      'danger'
     )
-    await userEvent.click(screen.getByRole('button', { name: '技术详情' }))
-    expect(screen.getByText('模型 hash')).toBeVisible()
+    const panel = screen.getByRole('dialog', { name: '更多' })
+    await userEvent.click(screen.getByRole('menuitem', { name: '项目信息' }))
+    expect(onOpenProject).toHaveBeenCalledOnce()
+    expect(panel).toHaveAttribute('data-state', 'exit')
+    fireEvent.animationEnd(panel)
+    expect(screen.queryByRole('dialog', { name: '更多' })).not.toBeInTheDocument()
+  })
+
+  it('restores menu trigger focus after exit', async () => {
+    render(
+      <Menu
+        label="更多"
+        trigger={<Button>更多操作</Button>}
+        groups={[]}
+      />
+    )
+    const trigger = screen.getByRole('button', { name: '更多操作' })
+    await userEvent.click(trigger)
+    const panel = screen.getByRole('dialog', { name: '更多' })
+    await userEvent.keyboard('{Escape}')
+    expect(panel).toHaveAttribute('data-state', 'exit')
+    fireEvent.animationEnd(panel)
+    expect(trigger).toHaveFocus()
+  })
+
+  it('renders one solid current page and collapses middle pagination', async () => {
+    const onPageChange = vi.fn()
+    render(
+      <Pagination page={4} pageCount={10} label="版本分页" onPageChange={onPageChange} />
+    )
+    expect(screen.getByRole('button', { name: '第 4 页' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByText('…')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: '下一页' }))
+    expect(onPageChange).toHaveBeenCalledWith(5)
+  })
+
+  it('does not make workflow steps interactive', () => {
+    render(
+      <Steps
+        label="制作步骤"
+        items={[
+          { id: 'prep', label: '立绘准备', status: 'complete' },
+          { id: 'layers', label: '分层', status: 'current' },
+          { id: 'rig', label: '绑定与交付', status: 'upcoming' }
+        ]}
+      />
+    )
+    const steps = screen.getByRole('list', { name: '制作步骤' })
+    expect(within(steps).getAllByRole('listitem')).toHaveLength(3)
+    expect(within(steps).queryByRole('button')).not.toBeInTheDocument()
+    expect(within(steps).getByText('分层').closest('[data-state="current"]')).not.toBeNull()
   })
 })

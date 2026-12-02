@@ -1,0 +1,59 @@
+.steps {
+  display: flex;
+  padding: 0;
+  margin: 0;
+  align-items: flex-start;
+  list-style: none;
+}
+
+.steps li {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-caption-size);
+}
+
+.steps li + li::before {
+  width: var(--a2l-space-4);
+  height: var(--a2l-border-width);
+  margin-inline: var(--a2l-space-2);
+  background: var(--a2l-color-border);
+  content: '';
+}
+
+.marker {
+  display: inline-grid;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border: var(--a2l-border-width) solid var(--a2l-color-border-strong);
+  border-radius: 50%;
+  font-size: var(--a2l-text-caption-size);
+  place-items: center;
+}
+
+.steps li[data-state='complete'] .marker {
+  color: var(--a2l-color-on-accent);
+  background: var(--a2l-color-accent);
+  border-color: var(--a2l-color-accent);
+}
+
+.steps li[data-state='current'] {
+  color: var(--a2l-color-text);
+  font-weight: 500;
+}
+
+.steps li[data-state='current'] .marker {
+  color: var(--a2l-color-accent-strong);
+  border: 2px solid var(--a2l-color-accent);
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

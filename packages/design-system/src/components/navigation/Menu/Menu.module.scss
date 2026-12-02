@@ -1,0 +1,59 @@
+.menu {
+  display: flex;
+  min-width: 180px;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+}
+
+.groupLabel {
+  padding: 4px var(--a2l-space-2);
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-caption-size);
+}
+
+.item {
+  display: flex;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px var(--a2l-space-2);
+  flex-direction: column;
+  justify-content: center;
+  color: var(--a2l-color-text-secondary);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--a2l-radius-xs);
+  font: inherit;
+  font-size: var(--a2l-text-label-size);
+  cursor: pointer;
+}
+
+.item:hover,
+.item:focus-visible {
+  color: var(--a2l-color-text);
+  background: var(--a2l-color-surface-subtle);
+  outline: none;
+}
+
+.item:disabled {
+  color: var(--a2l-color-text-muted);
+  cursor: not-allowed;
+}
+
+.danger {
+  color: var(--a2l-color-danger);
+}
+
+.itemLabel {
+  white-space: nowrap;
+}
+
+.description {
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-caption-size);
+}
