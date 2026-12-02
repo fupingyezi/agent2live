@@ -2584,8 +2584,8 @@ SKILL_BUDGET_EXCEEDED
 组件分三层：
 
 - Foundations：颜色、字体、间距、圆角、描边、层级、动效、布局和主题。
-- Primitives：`Button`、`AsyncButton`、`TextField`、`Select`、`StatusPill`、`ProgressBar`、`Dialog`、`Drawer`、`Tabs`、`TreeView` 等无业务语义组件。
-- Patterns：`WorkbenchLayout`、`StageRail`、`InspectorSection`、`ReviewFooter`、`TechnicalDetailsDisclosure` 等只接收通用步骤、状态和插槽的组合模式。
+- Components：`Button`、`Icon`、`Field`、`Select`、`Tag`、`ProgressBar`、`Dialog`、`Drawer`、`Tabs`、`Tree` 等无业务语义组件。
+- Studio composition：`WorkbenchLayout`、`StageRail`、`InspectorSection`、`ReviewFooter` 等只接收应用步骤、状态和插槽的工作台组合。
 
 `packages/ui-kit` 不依赖路由、TanStack Query、Zustand、Electron API、API client 或领域模型，也不能直接发起业务请求。`PromptBlockCard`、`CandidateCompareView`、`PsdLayerTree`、`RigViewport`、`StageGateSummary`、`HandoffPanel`、`AgentTaskCard` 等继续放在应用层，通过组合通用组件实现。Studio 与 Pet 共用 token 和基础组件；Pet 的透明背景、点击穿透和气泡容器由 Pet 层扩展。
 
