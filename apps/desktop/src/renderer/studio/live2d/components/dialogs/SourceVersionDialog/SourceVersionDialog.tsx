@@ -172,7 +172,7 @@ export const SourceVersionDialog: React.FC<SourceVersionDialogProps> = ({
           </>
         )}
         {error ? (
-          <div role="alert">
+          <div>
             <InlineNotice tone="danger">{error}</InlineNotice>
           </div>
         ) : null}

@@ -232,13 +232,13 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
         ) : null}
 
         {failed ? (
-          <div role="alert">
+          <div>
             <InlineNotice tone="danger">反推失败：{run?.errorCode ?? '未知错误'}</InlineNotice>
           </div>
         ) : null}
 
         {noResult ? (
-          <div role="alert">
+          <div>
             <InlineNotice tone="danger">任务结束但没有返回反推结果，请重试。</InlineNotice>
           </div>
         ) : null}
@@ -258,12 +258,12 @@ export const ReverseDialog: React.FC<ReverseDialogProps> = ({
         ) : null}
 
         {resultQuery.isError && !noResult ? (
-          <div role="alert">
+          <div>
             <InlineNotice tone="danger">反推结果加载失败，请关闭后重试。</InlineNotice>
           </div>
         ) : null}
         {error ? (
-          <div role="alert">
+          <div>
             <InlineNotice tone="danger">{error}</InlineNotice>
           </div>
         ) : null}

@@ -423,7 +423,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
                 }
               />
               {switchError ? (
-                <div role="alert">
+                <div>
                   <InlineNotice tone="danger">{switchError}</InlineNotice>
                 </div>
               ) : null}
@@ -496,7 +496,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
             </InlineNotice>
           ) : null}
           {entryError ? (
-            <div role="alert">
+            <div>
               <InlineNotice tone="danger">{entryError}</InlineNotice>
             </div>
           ) : null}
@@ -707,7 +707,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         onSwitchSource={openSourceDialog}
       >
         {switchError ? (
-          <div role="alert">
+          <div>
             <InlineNotice tone="danger">{switchError}</InlineNotice>
           </div>
         ) : null}

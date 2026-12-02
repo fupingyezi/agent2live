@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef } from 'react'
 import { X } from 'lucide-react'
 import { focusFirst, trapTab } from '../../../internal/focus'
+import { usePresence } from '../../../internal/presence'
 import { cx } from '../../../internal/polymorphic'
 import { renderPortal } from '../../../internal/portal'
 import styles from './Drawer.module.scss'
@@ -34,16 +35,20 @@ export const Drawer: React.FC<DrawerProps> = ({
   const titleId = useId()
   const panelRef = useRef<HTMLDivElement>(null)
   const restoreRef = useRef<HTMLElement | null>(null)
+  const presence = usePresence(open)
 
   useEffect(() => {
     if (!open || !modal) return
-    restoreRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    if (restoreRef.current === null) {
+      restoreRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null
+    }
     focusFirst(panelRef.current)
-    return () => restoreRef.current?.focus()
-  }, [open, modal])
+    return undefined
+  }, [modal, open, presence.rendered])
 
   useEffect(() => {
-    if (!open) return
+    if (!open) return undefined
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape' && !busy) onOpenChange(false)
       if (modal) trapTab(event, panelRef.current)
@@ -52,7 +57,7 @@ export const Drawer: React.FC<DrawerProps> = ({
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [open, busy, modal, onOpenChange])
 
-  if (!open) return null
+  if (!presence.rendered) return null
 
   const panel = (
     <div
@@ -60,13 +65,20 @@ export const Drawer: React.FC<DrawerProps> = ({
       role="dialog"
       aria-modal={modal}
       aria-labelledby={titleId}
+      aria-hidden={presence.phase === 'exit' ? 'true' : undefined}
       className={cx(
         styles.drawer,
         styles[`drawer${side[0]!.toUpperCase()}${side.slice(1)}`],
         !modal ? styles.drawerNonModal : undefined,
         className
       )}
-      data-state={busy ? 'busy' : 'open'}
+      data-state={busy ? 'busy' : presence.phase}
+      style={presence.phase === 'exit' ? { pointerEvents: 'none' } : undefined}
+      onAnimationEnd={(event) => {
+        if (event.target !== event.currentTarget || presence.phase !== 'exit') return
+        presence.completeTransition()
+        restoreRef.current?.focus()
+      }}
     >
       <header className={styles.dialogHeader}>
         <h2 id={titleId} className={styles.dialogTitle}>
@@ -92,6 +104,7 @@ export const Drawer: React.FC<DrawerProps> = ({
   return renderPortal(
     <div
       className={styles.dialogBackdrop}
+      data-state={presence.phase}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !busy) onOpenChange(false)
       }}

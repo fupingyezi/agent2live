@@ -53,7 +53,7 @@ export const RenameDialog: React.FC<RenameDialogProps> = ({
           <TextField value={title} maxLength={100} disabled={saving} onValueChange={setTitle} />
         </Field>
         {error ? (
-          <div role="alert">
+          <div>
             <InlineNotice tone="danger">{error}</InlineNotice>
           </div>
         ) : null}

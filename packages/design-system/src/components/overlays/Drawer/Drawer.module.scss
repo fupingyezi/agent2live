@@ -7,6 +7,11 @@
   justify-content: center;
   padding: var(--a2l-space-6);
   background: var(--a2l-color-overlay);
+  animation: drawer-backdrop-in var(--a2l-motion-base) var(--a2l-ease-standard);
+}
+.dialogBackdrop[data-state='exit'] {
+  pointer-events: none;
+  animation: drawer-backdrop-out var(--a2l-motion-fast) var(--a2l-ease-standard) forwards;
 }
 .dialogHeader {
   display: flex;
@@ -41,12 +46,12 @@
   z-index: 51;
   display: flex;
   flex-direction: column;
-  width: min(420px, 100vw);
+  width: clamp(268px, 28vw, 320px);
   max-height: 100vh;
   overflow: hidden;
   color: var(--a2l-color-text);
   background: var(--a2l-color-surface);
-  box-shadow: var(--a2l-shadow-overlay);
+  animation: drawer-in-right var(--a2l-motion-base) var(--a2l-ease-standard);
 }
 .drawerNonModal {
   z-index: 40;
@@ -54,10 +59,12 @@
 .drawerRight {
   inset-block: 0;
   right: 0;
+  animation-name: drawer-in-right;
 }
 .drawerLeft {
   inset-block: 0;
   left: 0;
+  animation-name: drawer-in-left;
 }
 .drawerBottom {
   inset-inline: 0;
@@ -65,4 +72,66 @@
   width: 100%;
   height: min(70vh, 560px);
   border-radius: var(--a2l-radius-lg) var(--a2l-radius-lg) 0 0;
+  animation-name: drawer-in-bottom;
+}
+.drawer[data-state='exit'] {
+  animation-duration: var(--a2l-motion-fast);
+  animation-fill-mode: forwards;
+}
+.drawerRight[data-state='exit'] {
+  animation-name: drawer-out-right;
+}
+.drawerLeft[data-state='exit'] {
+  animation-name: drawer-out-left;
+}
+.drawerBottom[data-state='exit'] {
+  animation-name: drawer-out-bottom;
+}
+
+@keyframes drawer-in-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes drawer-out-right {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes drawer-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes drawer-out-left {
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes drawer-in-bottom {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes drawer-out-bottom {
+  to {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes drawer-backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes drawer-backdrop-out {
+  to {
+    opacity: 0;
+  }
 }

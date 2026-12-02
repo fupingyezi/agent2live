@@ -910,7 +910,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
             }
           >
             {stalePromptProposal !== null && activeProposal === null ? (
-              <div role="alert">
+              <div>
                 <InlineNotice tone="warning">提示词提案已过期，请重新生成。</InlineNotice>
               </div>
             ) : null}

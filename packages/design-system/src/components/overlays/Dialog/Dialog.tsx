@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef } from 'react'
 import { X } from 'lucide-react'
 import { focusFirst } from '../../../internal/focus'
+import { usePresence } from '../../../internal/presence'
 import { cx } from '../../../internal/polymorphic'
 import styles from './Dialog.module.scss'
 import { Button } from '../../actions/Button'
@@ -33,18 +34,21 @@ export const Dialog: React.FC<DialogProps> = ({
   const titleId = useId()
   const descriptionId = useId()
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const restoreRef = useRef<HTMLElement | null>(null)
   const onOpenChangeRef = useRef(onOpenChange)
   const busyRef = useRef(busy)
+  const presence = usePresence(open)
   onOpenChangeRef.current = onOpenChange
   busyRef.current = busy
 
   useEffect(() => {
-    if (!open) return
+    if (!open || !presence.rendered) return
     const dialog = dialogRef.current
     if (!dialog) return
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    restoreRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
     if (typeof dialog.showModal === 'function') {
-      dialog.showModal()
+      if (!dialog.open) dialog.showModal()
     } else {
       dialog.setAttribute('open', '')
     }
@@ -63,16 +67,10 @@ export const Dialog: React.FC<DialogProps> = ({
     document.addEventListener('keydown', onKeyDown)
     return () => {
       document.removeEventListener('keydown', onKeyDown)
-      if (typeof dialog.close === 'function' && dialog.open) {
-        dialog.close()
-      } else {
-        dialog.removeAttribute('open')
-      }
-      previous?.focus()
     }
-  }, [open])
+  }, [open, presence.rendered])
 
-  if (!open) return null
+  if (!presence.rendered) return null
 
   return (
     <dialog
@@ -81,8 +79,20 @@ export const Dialog: React.FC<DialogProps> = ({
       aria-modal="true"
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
+      aria-hidden={presence.phase === 'exit' ? 'true' : undefined}
       className={cx(styles.dialog, className)}
-      data-state={busy ? 'busy' : 'open'}
+      data-state={busy ? 'busy' : presence.phase}
+      style={presence.phase === 'exit' ? { pointerEvents: 'none' } : undefined}
+      onAnimationEnd={(event) => {
+        if (event.target !== event.currentTarget || presence.phase !== 'exit') return
+        const dialog = dialogRef.current
+        if (dialog) {
+          if (typeof dialog.close === 'function' && dialog.open) dialog.close()
+          else dialog.removeAttribute('open')
+        }
+        presence.completeTransition()
+        restoreRef.current?.focus()
+      }}
       onCancel={(event) => {
         event.preventDefault()
         if (!busy) onOpenChange(false)

@@ -223,12 +223,12 @@ export const PromptBlockDialog: React.FC<PromptBlockDialogProps> = ({
             />
           </Field>
           {localError ? (
-            <div role="alert">
+            <div>
               <InlineNotice tone="danger">{localError}</InlineNotice>
             </div>
           ) : null}
           {error ? (
-            <div role="alert">
+            <div>
               <InlineNotice tone="danger">{error}</InlineNotice>
             </div>
           ) : null}

@@ -142,7 +142,7 @@ export const CharacterBackupPanel: React.FC<CharacterBackupPanelProps> = ({ char
           </div>
         ) : null}
         {error ? (
-          <div className={styles['backup-notice']!} role="alert">
+          <div className={styles['backup-notice']!}>
             <InlineNotice tone="danger">{error}</InlineNotice>
           </div>
         ) : null}

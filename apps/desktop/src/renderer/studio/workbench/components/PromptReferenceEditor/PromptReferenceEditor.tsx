@@ -270,7 +270,7 @@ export const PromptReferenceEditor: React.FC<PromptReferenceEditorProps> = ({
       </FileDropZone>
 
       {error ? (
-        <div role="alert">
+        <div>
           <InlineNotice tone="danger">{error}</InlineNotice>
         </div>
       ) : null}

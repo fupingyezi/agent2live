@@ -464,7 +464,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
         ) : null}
 
         {failed ? (
-          <div role="alert">
+          <div>
             <InlineNotice tone="danger">
               模型这次没有返回：{run?.errorCode ?? '连接超时'}。没有写入任何改动。
             </InlineNotice>
@@ -472,7 +472,7 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
         ) : null}
 
         {noResult ? (
-          <div role="alert">
+          <div>
             <InlineNotice tone="danger">任务结束但没有返回建议，请重试。</InlineNotice>
           </div>
         ) : null}
@@ -520,12 +520,12 @@ export const AiRewriteDialog: React.FC<AiRewriteDialogProps> = ({
         ) : null}
 
         {suggestionQuery.isError && !noResult ? (
-          <div role="alert">
+          <div>
             <InlineNotice tone="danger">建议加载失败，请关闭后重试。</InlineNotice>
           </div>
         ) : null}
         {localError ? (
-          <div role="alert">
+          <div>
             <InlineNotice tone="danger">{localError}</InlineNotice>
           </div>
         ) : null}

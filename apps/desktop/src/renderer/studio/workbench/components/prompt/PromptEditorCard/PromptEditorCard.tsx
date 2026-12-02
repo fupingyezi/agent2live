@@ -163,7 +163,7 @@ export const PromptEditorCard: React.FC<PromptEditorCardProps> = ({
       <div className={styles['wb3-prompt-scroll']!}>
         {spec === null ? (
           promptVersionError ? (
-            <div role="alert">
+            <div>
               <InlineNotice tone="danger">{promptVersionError}</InlineNotice>
             </div>
           ) : (
@@ -203,7 +203,7 @@ export const PromptEditorCard: React.FC<PromptEditorCardProps> = ({
       </div>
 
       {error ? (
-        <div role="alert" className={styles['wb3-card-error']!}>
+        <div className={styles['wb3-card-error']!}>
           <InlineNotice tone="danger">{error}</InlineNotice>
         </div>
       ) : null}

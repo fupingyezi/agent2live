@@ -11,12 +11,30 @@
   color: var(--a2l-color-text);
   background: var(--a2l-color-surface);
   border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-md);
-  box-shadow: var(--a2l-shadow-popover);
+  border-radius: var(--a2l-radius-card-sm);
+  animation: popover-in var(--a2l-motion-fast) var(--a2l-ease-standard);
 }
 .popoverStart {
   left: 0;
 }
 .popoverEnd {
   right: 0;
+}
+
+.popover[data-state='exit'] {
+  animation: popover-out var(--a2l-motion-fast) var(--a2l-ease-standard) forwards;
+}
+
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes popover-out {
+  to {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
 }

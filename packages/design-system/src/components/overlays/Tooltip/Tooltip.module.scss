@@ -10,11 +10,29 @@
   max-width: 240px;
   padding: var(--a2l-space-2) var(--a2l-space-3);
   color: var(--a2l-color-on-accent);
-  white-space: normal;
+  white-space: nowrap;
   pointer-events: none;
   background: var(--a2l-color-text);
-  border-radius: var(--a2l-radius-sm);
-  font-size: var(--a2l-text-meta-size);
-  line-height: var(--a2l-text-meta-line);
+  border-radius: var(--a2l-radius-xs);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
   transform: translateX(-50%);
+  animation: tooltip-in var(--a2l-motion-fast) var(--a2l-ease-standard);
+}
+.tooltip[data-state='exit'] {
+  animation: tooltip-out var(--a2l-motion-fast) var(--a2l-ease-standard) forwards;
+}
+
+@keyframes tooltip-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 2px);
+  }
+}
+
+@keyframes tooltip-out {
+  to {
+    opacity: 0;
+    transform: translate(-50%, 2px);
+  }
 }

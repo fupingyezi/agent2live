@@ -126,7 +126,7 @@ export const PromptDialogsHost: React.FC<PromptDialogsHostProps> = ({
     >
       <p>当前有未保存的提示词修改。</p>
       {versionError ? (
-        <div role="alert">
+        <div>
           <InlineNotice tone="danger">{versionError}</InlineNotice>
         </div>
       ) : null}

@@ -1,5 +1,6 @@
 import React, { useId, useState } from 'react'
 import { cx } from '../../../internal/polymorphic'
+import { usePresence } from '../../../internal/presence'
 import styles from './Tooltip.module.scss'
 
 export interface TooltipProps {
@@ -11,6 +12,7 @@ export interface TooltipProps {
 export const Tooltip: React.FC<TooltipProps> = ({ label, children, className }) => {
   const id = useId()
   const [open, setOpen] = useState(false)
+  const presence = usePresence(open)
   return (
     <span
       className={cx(styles.tooltipWrap, className)}
@@ -21,8 +23,17 @@ export const Tooltip: React.FC<TooltipProps> = ({ label, children, className }) 
       onBlur={() => setOpen(false)}
     >
       {children}
-      {open ? (
-        <span id={id} role="tooltip" className={styles.tooltip}>
+      {presence.rendered ? (
+        <span
+          id={id}
+          role="tooltip"
+          className={styles.tooltip}
+          data-state={presence.phase}
+          aria-hidden={presence.phase === 'exit' ? 'true' : undefined}
+          onAnimationEnd={() => {
+            if (presence.phase === 'exit') presence.completeTransition()
+          }}
+        >
           {label}
         </span>
       ) : null}

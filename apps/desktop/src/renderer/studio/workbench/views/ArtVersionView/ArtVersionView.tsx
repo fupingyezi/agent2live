@@ -151,7 +151,7 @@ export const ArtVersionView: React.FC<ArtVersionViewProps> = ({
             <p>不满意时继续修改提示词并生成新候选。新候选会和这张图对比，最多选一张替换。</p>
           </div>
           {error ? (
-            <div role="alert">
+            <div>
               <InlineNotice tone="danger">{error}</InlineNotice>
             </div>
           ) : null}

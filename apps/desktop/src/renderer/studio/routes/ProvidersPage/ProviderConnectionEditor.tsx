@@ -228,7 +228,7 @@ export const ProviderConnectionEditor: React.FC<ProviderConnectionEditorProps> =
       ) : null}
 
       {failure ? (
-        <div role="alert" data-testid="provider-form-error">
+        <div data-testid="provider-form-error">
           <InlineNotice tone="danger">{failure.message}</InlineNotice>
         </div>
       ) : null}

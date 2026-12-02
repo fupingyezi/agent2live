@@ -367,7 +367,7 @@ export const CharactersPage: React.FC<EmptyProps> = () => {
                     撤销。
                   </p>
                   {deleteError ? (
-                    <div role="alert">
+                    <div>
                       <InlineNotice tone="danger">{deleteError}</InlineNotice>
                     </div>
                   ) : null}

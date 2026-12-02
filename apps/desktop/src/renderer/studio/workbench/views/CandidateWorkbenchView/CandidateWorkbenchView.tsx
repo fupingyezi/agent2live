@@ -112,7 +112,7 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
       />
       <div className={styles['wb3-candidates-scroll']!}>
         {error ? (
-          <div role="alert">
+          <div>
             <InlineNotice tone="danger">{error}</InlineNotice>
           </div>
         ) : null}

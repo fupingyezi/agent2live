@@ -309,7 +309,7 @@ export const ProvidersPage: React.FC<EmptyProps> = () => {
           </div>
         ) : null}
         {pageError ? (
-          <div className={styles['page-notice']!} role="alert">
+          <div className={styles['page-notice']!}>
             <InlineNotice tone="danger">{pageError}</InlineNotice>
           </div>
         ) : null}

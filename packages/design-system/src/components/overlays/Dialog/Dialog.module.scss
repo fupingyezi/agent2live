@@ -10,14 +10,21 @@
   color: var(--a2l-color-text);
   background: var(--a2l-color-surface);
   border: 0;
-  border-radius: var(--a2l-radius-lg);
-  box-shadow: var(--a2l-shadow-overlay);
+  border-radius: var(--a2l-radius-dialog);
+  animation: dialog-in var(--a2l-motion-base) var(--a2l-ease-standard);
 }
 .dialog:not([open]) {
   display: none;
 }
 .dialog::backdrop {
   background: var(--a2l-color-overlay);
+  animation: backdrop-in var(--a2l-motion-base) var(--a2l-ease-standard);
+}
+.dialog[data-state='exit'] {
+  animation: dialog-out var(--a2l-motion-fast) var(--a2l-ease-standard) forwards;
+}
+.dialog[data-state='exit']::backdrop {
+  animation: backdrop-out var(--a2l-motion-fast) var(--a2l-ease-standard) forwards;
 }
 .dialogHeader {
   display: flex;
@@ -52,4 +59,30 @@
   gap: var(--a2l-space-3);
   padding: var(--a2l-space-4) var(--a2l-space-6);
   border-top: var(--a2l-border-width) solid var(--a2l-color-border);
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+@keyframes dialog-out {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes backdrop-out {
+  to {
+    opacity: 0;
+  }
 }

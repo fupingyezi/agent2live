@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { cx } from '../../../internal/polymorphic'
+import { usePresence } from '../../../internal/presence'
 import styles from './Popover.module.scss'
 
 export interface PopoverProps {
@@ -28,6 +29,7 @@ export const Popover: React.FC<PopoverProps> = ({
   const anchorRef = useRef<HTMLSpanElement>(null)
   const restoreRef = useRef<HTMLElement | null>(null)
   const current = open === undefined ? innerOpen : open
+  const presence = usePresence(current)
   const close = (): void => {
     if (open === undefined) setInnerOpen(false)
     onOpenChange?.(false)
@@ -45,15 +47,12 @@ export const Popover: React.FC<PopoverProps> = ({
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
       close()
-      const target = restoreRef.current
-      if (target?.isConnected) target.focus()
     }
     document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
-      restoreRef.current = null
     }
   }, [current, open, onOpenChange])
 
@@ -72,12 +71,22 @@ export const Popover: React.FC<PopoverProps> = ({
   return (
     <span ref={anchorRef} className={cx(styles.popoverAnchor, className)}>
       {triggerElement}
-      {current ? (
+      {presence.rendered ? (
         <div
           id={panelId}
           role="dialog"
           aria-label={label}
+          aria-hidden={presence.phase === 'exit' ? 'true' : undefined}
           className={cx(styles.popover, styles[placement === 'bottom-end' ? 'popoverEnd' : 'popoverStart'])}
+          data-state={presence.phase}
+          style={presence.phase === 'exit' ? { pointerEvents: 'none' } : undefined}
+          onAnimationEnd={(event) => {
+            if (event.target !== event.currentTarget || presence.phase !== 'exit') return
+            presence.completeTransition()
+            const target = restoreRef.current
+            if (target?.isConnected) target.focus()
+            restoreRef.current = null
+          }}
         >
           {children}
         </div>

@@ -172,7 +172,7 @@ export const BoardGenerationDialog: React.FC<BoardGenerationDialogProps> = ({
       {providersLoading ? (
         <EmptyState title="正在加载图像模型" description="正在读取已启用的 Provider 连接。" />
       ) : providersError !== null ? (
-        <div role="alert">
+        <div>
           <InlineNotice tone="danger">{providersError}</InlineNotice>
         </div>
       ) : imageProviders.length === 0 ? (
@@ -220,7 +220,7 @@ export const BoardGenerationDialog: React.FC<BoardGenerationDialogProps> = ({
           <p className={styles.note}>会调用外部生图服务，可能产生费用。</p>
 
           {error !== null ? (
-            <div role="alert">
+            <div>
               <InlineNotice tone="danger">{error}</InlineNotice>
             </div>
           ) : null}

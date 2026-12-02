@@ -313,7 +313,7 @@ export const GenerationDialog: React.FC<GenerationDialogProps> = ({
       ) : providersLoading ? (
         <EmptyState title="正在加载图像模型" description="正在读取已启用的 Provider 连接。" />
       ) : providersError ? (
-        <div role="alert">
+        <div>
           <InlineNotice tone="danger">{providersError}</InlineNotice>
         </div>
       ) : imageProviders.length === 0 ? (
@@ -459,7 +459,7 @@ export const GenerationDialog: React.FC<GenerationDialogProps> = ({
             <InlineNotice tone="danger">提示词版本加载失败，请关闭后重试。</InlineNotice>
           ) : null}
           {localError ? (
-            <div role="alert">
+            <div>
               <InlineNotice tone="danger">{localError}</InlineNotice>
             </div>
           ) : null}

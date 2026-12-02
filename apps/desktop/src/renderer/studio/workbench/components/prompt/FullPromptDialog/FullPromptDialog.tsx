@@ -58,7 +58,7 @@ export const FullPromptDialog: React.FC<FullPromptDialogProps> = ({
           />
         </Field>
         {error ? (
-          <div role="alert">
+          <div>
             <InlineNotice tone="danger">{error}</InlineNotice>
           </div>
         ) : null}
