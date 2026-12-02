@@ -1,0 +1,18 @@
+.region {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--a2l-motion-base) var(--a2l-ease-standard),
+    opacity var(--a2l-motion-fast) var(--a2l-ease-standard);
+}
+
+.region[data-state='open'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.content {
+  min-height: 0;
+  overflow: hidden;
+}

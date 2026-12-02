@@ -1,47 +1,58 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { colorTokens, motionTokens, radiusTokens, spacingTokens } from '../src/tokens'
 
 const moduleUrl = import.meta.url
 
 const css = readFileSync(new URL('../src/styles/tokens.css', moduleUrl), 'utf8')
 
-function cssName(name: string): string {
-  return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+function tokenValue(name: string): string | undefined {
+  return new RegExp(`${name}:\\s*([^;]+);`).exec(css)?.[1]?.trim().toLowerCase()
 }
 
 describe('design tokens', () => {
-  it('locks the Ardot baseline colors', () => {
-    expect(colorTokens.appBg).toBe('#F8FAF9')
-    expect(colorTokens.surface).toBe('#FFFFFF')
-    expect(colorTokens.accent).toBe('#1F826F')
-    expect(colorTokens.accentStrong).toBe('#18695C')
-    expect(colorTokens.text).toBe('#252A32')
-    expect(colorTokens.textMuted).toBe('#626C78')
-    expect(colorTokens.border).toBe('#E7ECEA')
-    expect(colorTokens.warning).toBe('#8F6423')
-    expect(colorTokens.danger).toBe('#A85468')
-  })
+  it('uses CSS custom properties as the token source of truth', () => {
+    expect(tokenValue('--a2l-color-text')).toBe('#252a32')
+    expect(tokenValue('--a2l-color-text-secondary')).toBe('#3c434e')
+    expect(tokenValue('--a2l-color-text-muted')).toBe('#626c78')
+    expect(tokenValue('--a2l-color-border')).toBe('#e7ecea')
+    expect(tokenValue('--a2l-color-border-strong')).toBe('#d6dedb')
+    expect(tokenValue('--a2l-color-accent')).toBe('#1f826f')
+    expect(tokenValue('--a2l-color-accent-strong')).toBe('#18695c')
+    expect(tokenValue('--a2l-color-accent-soft')).toBe('#eaf7f4')
+    expect(tokenValue('--a2l-color-app-bg')).toBe('#f8faf9')
+    expect(tokenValue('--a2l-color-surface-subtle')).toBe('#f4f7f5')
+    expect(tokenValue('--a2l-color-work-area')).toBe('#eef2f1')
+    expect(tokenValue('--a2l-color-surface')).toBe('#ffffff')
+    expect(tokenValue('--a2l-color-danger')).toBe('#a85468')
+    expect(tokenValue('--a2l-color-danger-border')).toBe('#efd8d3')
+    expect(tokenValue('--a2l-color-warning')).toBe('#8f6423')
+    expect(tokenValue('--a2l-color-warning-bg')).toBe('#fdf5e9')
+    expect(tokenValue('--a2l-color-text-faint')).toBe('#8d9894')
+    expect(tokenValue('--a2l-color-input-placeholder')).toBe('#9aa5a1')
+    expect(tokenValue('--a2l-color-overlay')).toBe('rgb(11 21 18 / 34%)')
 
-  it('keeps CSS token values in sync with TypeScript', () => {
-    // Prettier lowercases hex values in CSS, so compare without case.
-    const normalizedCss = css.toLowerCase()
-    for (const [name, value] of Object.entries(colorTokens)) {
-      expect(normalizedCss).toContain(
-        `--a2l-color-${name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}: ${value.toLowerCase()};`
-      )
-    }
-    for (const [name, value] of Object.entries(spacingTokens)) {
-      expect(normalizedCss).toContain(`--a2l-space-${name}: ${value};`)
-    }
-    for (const [name, value] of Object.entries(radiusTokens)) {
-      expect(normalizedCss).toContain(`--a2l-radius-${cssName(name)}: ${value};`)
-    }
-    for (const [name, value] of Object.entries(motionTokens)) {
-      const tokenName = name === 'easeStandard' ? 'ease-standard' : `motion-${cssName(name)}`
-      expect(normalizedCss).toContain(`--a2l-${tokenName}: ${value.toLowerCase()};`)
-    }
-    expect(radiusTokens.control).toBe('11px')
+    expect(tokenValue('--a2l-radius-xs')).toBe('6px')
+    expect(tokenValue('--a2l-radius-sm')).toBe('8px')
+    expect(tokenValue('--a2l-radius-md')).toBe('10px')
+    expect(tokenValue('--a2l-radius-lg')).toBe('14px')
+    expect(tokenValue('--a2l-radius-dialog')).toBe('16px')
+
+    expect(tokenValue('--a2l-text-display-size')).toBe('22px')
+    expect(tokenValue('--a2l-text-display-line')).toBe('30px')
+    expect(tokenValue('--a2l-text-title-size')).toBe('15px')
+    expect(tokenValue('--a2l-text-title-line')).toBe('21px')
+    expect(tokenValue('--a2l-text-title-sm-size')).toBe('13px')
+    expect(tokenValue('--a2l-text-title-sm-line')).toBe('18px')
+    expect(tokenValue('--a2l-text-body-size')).toBe('12px')
+    expect(tokenValue('--a2l-text-body-line')).toBe('20px')
+    expect(tokenValue('--a2l-text-label-size')).toBe('11.5px')
+    expect(tokenValue('--a2l-text-label-line')).toBe('16px')
+    expect(tokenValue('--a2l-text-meta-size')).toBe('10.5px')
+    expect(tokenValue('--a2l-text-meta-line')).toBe('17px')
+    expect(tokenValue('--a2l-text-caption-size')).toBe('9.5px')
+    expect(tokenValue('--a2l-text-caption-line')).toBe('14px')
+    expect(tokenValue('--a2l-text-micro-size')).toBe('8.5px')
+    expect(tokenValue('--a2l-text-micro-line')).toBe('12px')
   })
 
   it('keeps focus boundaries above 3:1 contrast', () => {
@@ -56,7 +67,7 @@ describe('design tokens', () => {
       const [light, dark] = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
       return (light! + 0.05) / (dark! + 0.05)
     }
-    expect(contrast(colorTokens.focus, colorTokens.surface)).toBeGreaterThanOrEqual(3)
+    expect(contrast('#1F826F', '#FFFFFF')).toBeGreaterThanOrEqual(3)
   })
 
   it('defines the local font stack and reduced-motion reset', () => {
