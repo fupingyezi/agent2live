@@ -47,14 +47,14 @@ export const Drawer: React.FC<DrawerProps> = ({
   }, [modal, open, presence.rendered])
 
   useEffect(() => {
-    if (!open) return undefined
+    if (!presence.rendered) return undefined
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !busy) onOpenChange(false)
+      if (open && event.key === 'Escape' && !busy) onOpenChange(false)
       if (modal) trapTab(event, panelRef.current)
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [open, busy, modal, onOpenChange])
+  }, [busy, modal, onOpenChange, open, presence.rendered])
 
   if (!presence.rendered) return null
 

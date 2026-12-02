@@ -14,10 +14,10 @@ import {
   Switch,
   Textarea
 } from '../index'
-import { StoryGrid, StoryPanel, StoryStack } from './story-ui'
+import { StoryGrid, StoryPanel } from './story-ui'
 
 const meta = {
-  title: 'Forms/Overview',
+  title: 'Forms',
   parameters: { layout: 'fullscreen' }
 } satisfies Meta
 
@@ -25,39 +25,63 @@ export default meta
 
 type Story = StoryObj<typeof meta>
 
-export const TextInputs: Story = {
+export const FieldStates: Story = {
   render: () => (
     <StoryGrid columns={2}>
-      <StoryPanel title="Field / Input">
+      <StoryPanel title="说明">
         <Field label="角色名称" description="最多 100 个字符" required>
-          <Input defaultValue="凛" clearable />
+          <Input defaultValue="凛" />
         </Field>
+      </StoryPanel>
+      <StoryPanel title="错误">
         <Field label="错误" error="名称已存在">
           <Input defaultValue="重复名称" invalid />
         </Field>
-      </StoryPanel>
-      <StoryPanel title="Textarea">
-        <Field label="角色简介">
-          <Textarea defaultValue="安静、敏锐，喜欢观察环境。" maxLength={120} showCount />
-        </Field>
-      </StoryPanel>
-      <StoryPanel title="NumberInput">
-        <NumberInput aria-label="权重" defaultValue={0.65} min={0} max={2} step={0.05} unit="x" />
-      </StoryPanel>
-      <StoryPanel title="Search">
-        <SearchField aria-label="搜索" clearLabel="清除搜索" shortcut="⌘K" defaultValue="图层" />
       </StoryPanel>
     </StoryGrid>
   )
 }
 
-export const SelectOpenExitReopen: Story = {
+export const InputStates: Story = {
+  render: () => (
+    <StoryGrid columns={2}>
+      <StoryPanel title="默认与清除">
+        <Input aria-label="默认输入" defaultValue="凛" clearable />
+      </StoryPanel>
+      <StoryPanel title="焦点与错误">
+        <Input aria-label="错误输入" defaultValue="重复名称" invalid autoFocus />
+      </StoryPanel>
+    </StoryGrid>
+  )
+}
+
+export const TextareaStates: Story = {
+  render: () => (
+    <StoryPanel title="计数与溢出">
+      <Field label="角色简介">
+        <Textarea defaultValue="安静、敏锐，喜欢观察环境。" maxLength={120} showCount />
+      </Field>
+    </StoryPanel>
+  )
+}
+
+export const NumberInputStates: Story = {
+  render: () => (
+    <StoryPanel title="步进、单位与边界">
+      <NumberInput aria-label="权重" defaultValue={0.65} min={0} max={2} step={0.05} unit="x" />
+    </StoryPanel>
+  )
+}
+
+export const SelectLifecycle: Story = {
   render: () => (
     <StoryPanel title="Select">
       <Select aria-label="角色" defaultValue="identity">
         <optgroup label="常用">
           <option value="identity">身份参考</option>
-          <option value="style" disabled data-reason="当前模型不支持">风格参考</option>
+          <option value="style" disabled data-reason="当前模型不支持">
+            风格参考
+          </option>
         </optgroup>
       </Select>
     </StoryPanel>
@@ -67,20 +91,22 @@ export const SelectOpenExitReopen: Story = {
     const trigger = canvas.getByRole('combobox', { name: '角色' })
     await userEvent.click(trigger)
     await userEvent.click(canvas.getByRole('option', { name: '身份参考' }))
+    await userEvent.click(trigger)
   }
 }
 
-export const ChoicesAndRange: Story = {
+export const CheckboxAndRadioStates: Story = {
   render: () => {
     const [checked, setChecked] = React.useState(false)
     const [radio, setRadio] = React.useState('left')
-    const [slider, setSlider] = React.useState(0.65)
     return (
       <StoryGrid columns={2}>
-        <StoryPanel title="Checkbox / Radio">
+        <StoryPanel title="Checkbox">
           <Checkbox checked={checked} indeterminate={!checked} onCheckedChange={setChecked}>
             部分选择
           </Checkbox>
+        </StoryPanel>
+        <StoryPanel title="Radio">
           <RadioGroup
             ariaLabel="方向"
             value={radio}
@@ -92,36 +118,76 @@ export const ChoicesAndRange: Story = {
             ]}
           />
         </StoryPanel>
-        <StoryPanel title="Switch / Slider">
-          <Switch aria-label="自动保存" checked={checked} onCheckedChange={setChecked} />
-          <Slider
-            aria-label="不透明度"
-            value={slider}
-            min={0}
-            max={1}
-            step={0.05}
-            onValueChange={setSlider}
-          />
-        </StoryPanel>
       </StoryGrid>
     )
   }
 }
 
-export const UploadStates: Story = {
-  render: () => (
-    <StoryStack>
-      <StoryPanel title="Upload">
-        <FileDropZone
-          label="上传参考图"
-          items={[
-            { id: 'one', name: 'reference.png', progress: 42, status: 'uploading' },
-            { id: 'two', name: 'front.webp', progress: 100, status: 'complete' }
-          ]}
-        >
-          拖入图片，或点击选择
-        </FileDropZone>
+export const SwitchStates: Story = {
+  render: () => {
+    const [checked, setChecked] = React.useState(false)
+    return (
+      <StoryPanel title="关闭、开启与忙碌">
+        <div style={{ display: 'flex', gap: 8 }}>
+          <Switch aria-label="默认关闭" checked={false} />
+          <Switch aria-label="自动保存" checked={checked} onCheckedChange={setChecked} />
+          <Switch aria-label="处理中" checked busy />
+        </div>
       </StoryPanel>
-    </StoryStack>
+    )
+  }
+}
+
+export const SliderStates: Story = {
+  render: () => {
+    const [slider, setSlider] = React.useState(0.65)
+    return (
+      <StoryPanel title="拖动与提交">
+        <Slider aria-label="不透明度" value={slider} min={0} max={1} step={0.05} onValueChange={setSlider} />
+      </StoryPanel>
+    )
+  }
+}
+
+export const SearchStates: Story = {
+  render: () => (
+    <StoryGrid columns={2}>
+      <StoryPanel title="空搜索">
+        <SearchField aria-label="空搜索" clearLabel="清除搜索" shortcut="⌘K" />
+      </StoryPanel>
+      <StoryPanel title="有结果">
+        <SearchField aria-label="搜索" clearLabel="清除搜索" shortcut="⌘K" defaultValue="图层" />
+      </StoryPanel>
+    </StoryGrid>
   )
+}
+
+export const FileUploadStates: Story = {
+  render: () => (
+    <StoryPanel title="空状态与上传进度">
+      <FileDropZone
+        label="上传参考图"
+        items={[
+          { id: 'one', name: 'reference.png', progress: 42, status: 'uploading' },
+          { id: 'two', name: 'front.webp', progress: 100, status: 'complete' }
+        ]}
+      >
+        拖入图片，或点击选择
+      </FileDropZone>
+    </StoryPanel>
+  )
+}
+
+export const ReducedMotionSelect: Story = {
+  render: () => (
+    <StoryPanel title="减弱动效">
+      <Select aria-label="减弱动效 Select" defaultValue="identity">
+        <option value="identity">身份参考</option>
+        <option value="style">风格参考</option>
+      </Select>
+    </StoryPanel>
+  ),
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('combobox', { name: '减弱动效 Select' }))
+  }
 }

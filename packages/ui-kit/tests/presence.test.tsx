@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { act, render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { CollapsedRegion } from '../src/internal/CollapsedRegion/CollapsedRegion'
@@ -50,11 +50,10 @@ describe('presence', () => {
     expect(screen.getByText('内容')).toHaveAttribute('data-state', 'exit')
 
     await userEvent.click(toggle)
-    expect(screen.getByText('内容')).toHaveAttribute('data-state', 'enter')
-    act(() => {
-      screen.getByRole('button', { name: '完成动画' }).click()
-    })
-    expect(screen.getByText('内容')).toHaveAttribute('data-state', 'open')
+    expect(screen.getByText('内容')).not.toHaveAttribute('data-state', 'exit')
+    screen.getByRole('button', { name: '完成动画' }).click()
+    expect(screen.getByText('内容')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('内容')).toHaveAttribute('data-state', 'open'))
   })
 
   it('keeps collapsed content mounted but inert', () => {

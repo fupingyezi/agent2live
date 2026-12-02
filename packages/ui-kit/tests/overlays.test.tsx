@@ -82,6 +82,31 @@ describe('overlays', () => {
     expect(trigger).toHaveFocus()
   })
 
+  it('keeps drawer focus trapped while the exit animation is visible', async () => {
+    const Harness: React.FC<EmptyProps> = () => {
+      const [open, setOpen] = useState(false)
+      return (
+        <>
+          <Button onClick={() => setOpen(true)}>打开抽屉</Button>
+          <Drawer open={open} onOpenChange={setOpen} title="版本详情">
+            <Button>内部操作</Button>
+          </Drawer>
+        </>
+      )
+    }
+    render(<Harness />)
+    await userEvent.click(screen.getByRole('button', { name: '打开抽屉' }))
+    const drawer = screen.getByRole('dialog', { name: '版本详情' })
+    const internalAction = screen.getByRole('button', { name: '内部操作' })
+    internalAction.focus()
+
+    await userEvent.keyboard('{Escape}')
+    expect(drawer).toHaveAttribute('data-state', 'exit')
+    fireEvent.keyDown(drawer, { key: 'Tab' })
+
+    expect(screen.getByRole('button', { name: '关闭', hidden: true })).toHaveFocus()
+  })
+
   it('renders a non-modal drawer without a backdrop or focus trap', async () => {
     const onOpenChange = vi.fn()
     const onPageClick = vi.fn()

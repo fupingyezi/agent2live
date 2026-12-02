@@ -5,7 +5,7 @@ import { Search, Settings, TriangleAlert } from 'lucide-react'
 import { StoryGrid, StoryPanel, StoryStack } from './story-ui'
 
 const meta = {
-  title: 'Foundations/Overview',
+  title: 'Foundations',
   parameters: { layout: 'fullscreen' }
 } satisfies Meta
 
@@ -29,7 +29,14 @@ export const Colors: Story = {
     <StoryGrid columns={4}>
       {SWATCHES.map(([label, color]) => (
         <StoryPanel key={label} title={label}>
-          <span style={{ display: 'block', height: 56, background: color, border: '1px solid var(--a2l-color-border)' }} />
+          <span
+            style={{
+              display: 'block',
+              height: 56,
+              background: color,
+              border: '1px solid var(--a2l-color-border)'
+            }}
+          />
         </StoryPanel>
       ))}
     </StoryGrid>
@@ -57,26 +64,53 @@ export const Typography: Story = {
   )
 }
 
-export const IconsAndSurfaces: Story = {
+export const IconSizes: Story = {
   render: () => (
-    <StoryStack gap={24}>
-      <StoryPanel title="Icon 14 / 16 / 18 / 22 / 26">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <Icon size={14} tone="accent"><Search /></Icon>
-          <Icon size={16} tone="secondary"><Settings /></Icon>
-          <Icon size={18} tone="warning"><TriangleAlert /></Icon>
-          <Icon size={22}><Settings /></Icon>
-          <Icon size={26} tone="accent"><Search /></Icon>
-        </div>
-      </StoryPanel>
+    <StoryPanel title="Icon 14 / 16 / 18 / 22 / 26">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+        <Icon size={14} tone="accent">
+          <Search />
+        </Icon>
+        <Icon size={16} tone="secondary">
+          <Settings />
+        </Icon>
+        <Icon size={18} tone="warning">
+          <TriangleAlert />
+        </Icon>
+        <Icon size={22}>
+          <Settings />
+        </Icon>
+        <Icon size={26} tone="accent">
+          <Search />
+        </Icon>
+      </div>
+    </StoryPanel>
+  )
+}
+
+export const DividerStates: Story = {
+  render: () => (
+    <StoryStack>
       <Divider />
-      <StoryGrid columns={5}>
-        {(['page', 'white', 'muted', 'work-area', 'floating'] as const).map((tone) => (
-          <Surface key={tone} tone={tone}>
-            <div style={{ padding: 24, minHeight: 88, border: '1px solid var(--a2l-color-border)' }}>{tone}</div>
-          </Surface>
-        ))}
-      </StoryGrid>
+      <div style={{ display: 'flex', height: 24, alignItems: 'stretch', gap: 12 }}>
+        <span>前项</span>
+        <Divider orientation="vertical" />
+        <span>后项</span>
+      </div>
     </StoryStack>
+  )
+}
+
+export const SurfaceLevels: Story = {
+  render: () => (
+    <StoryGrid columns={5}>
+      {(['page', 'white', 'muted', 'work-area', 'floating'] as const).map((tone) => (
+        <Surface key={tone} tone={tone}>
+          <div style={{ padding: 24, minHeight: 88, border: '1px solid var(--a2l-color-border)' }}>
+            {tone}
+          </div>
+        </Surface>
+      ))}
+    </StoryGrid>
   )
 }

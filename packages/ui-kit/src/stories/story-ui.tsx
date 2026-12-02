@@ -26,9 +26,7 @@ export interface StoryStackProps {
 
 /** Storybook 场景的纵向堆叠容器。 */
 export const StoryStack: React.FC<StoryStackProps> = ({ children, gap = 12 }) => (
-  <div style={{ display: 'flex', flexDirection: 'column', gap: `${String(gap)}px` }}>
-    {children}
-  </div>
+  <div style={{ display: 'flex', flexDirection: 'column', gap: `${String(gap)}px` }}>{children}</div>
 )
 
 export interface StoryPanelProps {
