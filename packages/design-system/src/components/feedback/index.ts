@@ -12,6 +12,10 @@ export { ErrorState } from './ErrorState'
 /** 页面或表单内的内联提示条。 */
 export { InlineNotice } from './InlineNotice'
 
+/** 页面内容上方的结论与去处提示。 */
+export { Banner } from './Banner'
+export type { BannerProps, BannerTone } from './Banner'
+
 /** 管理顶部全局通知队列、关闭与无障碍播报。 */
 export { NotificationProvider, useNotification } from './Notification'
 export type {
@@ -26,6 +30,14 @@ export { ProgressBar } from './ProgressBar'
 
 /** 等待状态的无障碍旋转指示器。 */
 export { Spinner } from './Spinner'
+
+/** 14、18、24 三档加载指示。 */
+export { Loading } from './Loading'
+export type { LoadingProps } from './Loading'
+
+/** 不使用动画色块的静态结构骨架。 */
+export { Skeleton } from './Skeleton'
+export type { SkeletonProps } from './Skeleton'
 
 /** 用文字和色调表达状态的胶囊标签。 */
 export { StatusPill } from './StatusPill'

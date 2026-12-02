@@ -1,7 +1,10 @@
 .viewport {
   position: fixed;
-  inset: var(--a2l-space-3) auto auto 50%;
-  width: min(560px, calc(100vw - var(--a2l-space-6)));
+  right: var(--a2l-space-4);
+  bottom: var(--a2l-space-4);
+  left: auto;
+  top: auto;
+  width: min(320px, calc(100vw - var(--a2l-space-8)));
   max-height: calc(100dvh - var(--a2l-space-8));
   padding: 0;
   margin: 0;
@@ -9,14 +12,13 @@
   color: var(--a2l-color-text);
   background: transparent;
   border: 0;
-  translate: -50% 0;
 }
 
 .stack {
   display: flex;
   max-height: calc(100dvh - var(--a2l-space-8));
   flex-direction: column;
-  align-items: center;
+  align-items: flex-end;
   gap: 6px;
   padding: var(--a2l-space-1);
   overflow: auto;
@@ -25,14 +27,14 @@
 
 .itemShell {
   display: flex;
-  max-width: 100%;
+  width: 100%;
   justify-content: center;
   animation: notification-in var(--a2l-motion-base) var(--a2l-ease-standard) both;
 }
 
 .notification {
   display: flex;
-  width: fit-content;
+  width: 100%;
   max-width: 100%;
   align-items: center;
   gap: 7px;
@@ -132,6 +134,8 @@
 
 @media (max-width: 640px) {
   .viewport {
-    width: calc(100vw - var(--a2l-space-3));
+    right: var(--a2l-space-2);
+    bottom: var(--a2l-space-2);
+    width: calc(100vw - var(--a2l-space-4));
   }
 }

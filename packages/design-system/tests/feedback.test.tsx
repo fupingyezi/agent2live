@@ -1,19 +1,121 @@
-import React from 'react'
-import { render, screen } from '@testing-library/react'
+import React, { useState } from 'react'
+import { readFileSync } from 'node:fs'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  Banner,
   Button,
   CountBadge,
   EmptyState,
   ErrorState,
   InlineNotice,
+  Loading,
   ProgressBar,
+  Skeleton,
   StatusPill,
-  SurfaceCard
+  SurfaceCard,
+  type EmptyProps
 } from '../src'
 
-describe('feedback and data display', () => {
+const moduleUrl = import.meta.url
+
+describe('feedback', () => {
+  it('animates a closing banner before unmounting', async () => {
+    const Harness: React.FC<EmptyProps> = () => {
+      const [open, setOpen] = useState(true)
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(false)}>
+            关闭
+          </button>
+          <Banner open={open} tone="info">
+            导入完成
+          </Banner>
+        </>
+      )
+    }
+    render(<Harness />)
+    await userEvent.click(screen.getByRole('button', { name: '关闭' }))
+    const banner = screen.getByText('导入完成').closest('[data-state="exit"]')
+    expect(banner).not.toBeNull()
+    fireEvent.animationEnd(banner!)
+    expect(screen.queryByText('导入完成')).not.toBeInTheDocument()
+  })
+
+  it('reopens a banner during exit', async () => {
+    const Harness: React.FC<EmptyProps> = () => {
+      const [open, setOpen] = useState(true)
+      return (
+        <>
+          <button type="button" onClick={() => setOpen((current) => !current)}>
+            切换
+          </button>
+          <Banner open={open} tone="success">
+            已保存
+          </Banner>
+        </>
+      )
+    }
+    render(<Harness />)
+    const toggle = screen.getByRole('button', { name: '切换' })
+    await userEvent.click(toggle)
+    expect(screen.getByText('已保存').closest('[data-state="exit"]')).not.toBeNull()
+    await userEvent.click(toggle)
+    expect(screen.getByText('已保存').closest('[data-state="enter"]')).not.toBeNull()
+  })
+
+  it('uses status semantics for informational banners and alert semantics for danger', () => {
+    const { rerender } = render(<Banner tone="info">正在同步</Banner>)
+    expect(screen.getByRole('status')).toHaveTextContent('正在同步')
+    rerender(<Banner tone="danger">同步失败</Banner>)
+    expect(screen.getByRole('alert')).toHaveTextContent('同步失败')
+
+    render(<InlineNotice tone="warning">素材尚未上传</InlineNotice>)
+    expect(screen.getByRole('status')).toHaveTextContent('素材尚未上传')
+  })
+
+  it('renders determinate and indeterminate progress with accessible labels', () => {
+    render(
+      <>
+        <ProgressBar label="任务进度" value={42} />
+        <ProgressBar label="生成中" />
+      </>
+    )
+    expect(screen.getByRole('progressbar', { name: '任务进度' })).toHaveAttribute(
+      'aria-valuenow',
+      '42'
+    )
+    expect(screen.getByRole('progressbar', { name: '生成中' })).not.toHaveAttribute(
+      'aria-valuenow'
+    )
+  })
+
+  it('renders the three loading sizes', () => {
+    render(
+      <>
+        <Loading label="小号加载" size={14} />
+        <Loading label="中号加载" size={18} />
+        <Loading label="大号加载" size={24} labelText="正在生成" />
+      </>
+    )
+    expect(screen.getByRole('status', { name: '小号加载' })).toHaveAttribute('data-size', '14')
+    expect(screen.getByRole('status', { name: '中号加载' })).toHaveAttribute('data-size', '18')
+    expect(screen.getByRole('status', { name: '大号加载' })).toHaveAttribute('data-size', '24')
+    expect(screen.getByText('正在生成')).toBeVisible()
+  })
+
+  it('does not animate skeleton colors', () => {
+    render(<Skeleton variant="card" />)
+    expect(screen.getByTestId('skeleton')).toHaveAttribute('data-variant', 'card')
+    const css = readFileSync(
+      new URL('../src/components/feedback/Skeleton/Skeleton.module.scss', moduleUrl),
+      'utf8'
+    )
+    expect(css).not.toContain('animation')
+    expect(css).not.toContain('shimmer')
+  })
+
   it('expresses status with readable text and data-state', () => {
     render(<StatusPill label="已激活" tone="success" />)
     const pill = screen.getByText('已激活')
@@ -53,12 +155,6 @@ describe('feedback and data display', () => {
     expect(onRetry).toHaveBeenCalledOnce()
   })
 
-  it('renders determinate progress with an accessible value', () => {
-    render(<ProgressBar label="任务进度" value={42} />)
-    const bar = screen.getByRole('progressbar', { name: '任务进度' })
-    expect(bar).toHaveAttribute('aria-valuenow', '42')
-  })
-
   it('caps count badges and supports asChild surfaces', () => {
     render(<CountBadge value={120} max={99} />)
     expect(screen.getByText('99+')).toBeInTheDocument()
@@ -68,10 +164,5 @@ describe('feedback and data display', () => {
       </SurfaceCard>
     )
     expect(screen.getByRole('link', { name: '角色卡片' })).toBeInTheDocument()
-  })
-
-  it('uses role status for inline notices', () => {
-    render(<InlineNotice tone="warning">素材尚未上传</InlineNotice>)
-    expect(screen.getByRole('status')).toHaveTextContent('素材尚未上传')
   })
 })

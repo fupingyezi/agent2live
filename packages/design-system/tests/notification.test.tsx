@@ -74,6 +74,19 @@ describe('notifications', () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: '通知' })).not.toBeInTheDocument())
   })
 
+  it('shows one notification after the operation completes', async () => {
+    render(
+      <NotificationProvider>
+        <NotificationHarness durationMs={10_000} />
+      </NotificationProvider>
+    )
+    const trigger = screen.getByRole('button', { name: '触发失败' })
+    fireEvent.click(trigger)
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    fireEvent.click(trigger)
+    expect(screen.getAllByRole('alert')).toHaveLength(2)
+  })
+
   it('dismisses upward when the notification is swiped away', async () => {
     render(
       <NotificationProvider>
