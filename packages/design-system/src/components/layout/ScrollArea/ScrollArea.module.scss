@@ -1,10 +1,23 @@
 .scrollArea {
   min-height: 0;
+  padding-inline-end: 8px;
   overflow: auto;
   scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--a2l-color-scrollbar-thumb) transparent;
   outline: none;
 }
 .scrollArea:focus-visible {
   outline: 2px solid var(--a2l-color-focus);
   outline-offset: -2px;
+}
+
+.scrollArea::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.scrollArea::-webkit-scrollbar-thumb {
+  background: var(--a2l-color-scrollbar-thumb);
+  border-radius: var(--a2l-radius-pill);
 }

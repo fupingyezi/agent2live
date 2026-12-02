@@ -1,0 +1,19 @@
+.stack {
+  display: flex;
+  min-width: 0;
+  gap: var(--stack-gap);
+}
+
+.stack[data-direction='row'] {
+  flex-direction: row;
+}
+
+.stack[data-direction='column'] {
+  flex-direction: column;
+}
+
+@media (max-width: 720px) {
+  .stack[data-direction='row'] {
+    flex-wrap: wrap;
+  }
+}

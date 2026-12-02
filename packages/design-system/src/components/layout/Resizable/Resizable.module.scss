@@ -1,0 +1,44 @@
+.resizable {
+  display: grid;
+  width: 100%;
+  min-height: 0;
+}
+
+.panel,
+.content {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.handle {
+  position: relative;
+  width: 5px;
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+}
+
+.handle::after {
+  position: absolute;
+  inset-block: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--a2l-color-border-strong);
+  content: '';
+}
+
+.handle:hover::after,
+.handle:focus-visible::after,
+.resizable[data-state='resizing'] .handle::after {
+  width: 2px;
+  background: var(--a2l-color-accent);
+}
+
+.handle:focus-visible {
+  outline: 2px solid var(--a2l-color-focus);
+  outline-offset: -2px;
+}
+
+.resizable[data-state='resizing'] {
+  user-select: none;
+}
