@@ -1,5 +1,5 @@
 import React from 'react'
-import { Thumbnail } from '@agent2live/ui-kit'
+import { Icon, Thumbnail } from '@agent2live/ui-kit'
 import { Plus } from 'lucide-react'
 import { useAssetUrl } from '@studio/hooks'
 import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
@@ -170,15 +170,15 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
         <h2 className={styles.layerTitle}>图层</h2>
         <span className={styles.layerCountLabel}>{state.items.length} 层</span>
         <span className={styles.layerHeaderSpacer} aria-hidden="true" />
-        <button
-          type="button"
-          className={styles.layerAddButton}
-          aria-label="新增图层"
+        <Icon
+          interactive
+          label="新增图层"
+          className={styles.layerAddButton!}
           disabled={busy}
           onClick={onAddLayer}
         >
           <Plus size={13} aria-hidden="true" />
-        </button>
+        </Icon>
         <button
           type="button"
           className={styles.layerFilterButton}

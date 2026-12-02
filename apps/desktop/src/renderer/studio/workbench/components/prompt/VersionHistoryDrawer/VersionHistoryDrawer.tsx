@@ -2,7 +2,7 @@ import React from 'react'
 import { Undo2 } from 'lucide-react'
 import type { ArtProjectDto, PromptVersionSummaryDto } from '@studio/api'
 import { formatDateTime } from '@studio/format'
-import { Drawer, Button, StatusPill } from '@agent2live/ui-kit'
+import { Drawer, Button, Icon, StatusPill } from '@agent2live/ui-kit'
 import styles from './VersionHistoryDrawer.module.scss'
 
 export interface VersionHistoryDrawerProps {
@@ -72,15 +72,14 @@ export const VersionHistoryDrawer: React.FC<VersionHistoryDrawerProps> = ({
                       {current ? (
                         <StatusPill label="当前" tone="success" />
                       ) : selected ? (
-                        <Button
-                          iconOnly
-                          aria-label="回到这版"
+                        <Icon
+                          interactive
+                          label="回到这版"
                           title="回到这版"
-                          variant="ghost"
                           onClick={() => onRollback(version.id)}
                         >
                           <Undo2 size={16} aria-hidden="true" />
-                        </Button>
+                        </Icon>
                       ) : null}
                     </div>
                   </div>

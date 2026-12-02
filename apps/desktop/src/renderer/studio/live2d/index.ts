@@ -64,8 +64,8 @@ export type {
 } from './components'
 
 /** 来源立绘切换的确认对话框，区分打开已有版本与创建新版本。 */
-export { SourceVersionDialog } from './components'
-export type { SourceVersionDialogProps } from './components'
+export { SourceVersionModal } from './components'
+export type { SourceVersionModalProps } from './components'
 
 /** Live2D 工作台查询缓存 key 工厂，所有条目共享 live2d 根。 */
 export { live2dKeys } from './api/keys'
@@ -271,8 +271,8 @@ export { SuitabilityReport } from './components'
 export type { SuitabilityReportProps } from './components'
 
 /** 视觉审计授权对话框：披露服务、模型、主机与图像数量后取得明确同意。 */
-export { VisionConsentDialog } from './components'
-export type { VisionConsentDialogProps, VisionConsentInput, VisionModelOption } from './components'
+export { VisionConsentModal } from './components'
+export type { VisionConsentModalProps, VisionConsentInput, VisionModelOption } from './components'
 
 /** 准备规格编辑器：目标、身份锚点、锁定提示块与负向规则的本地草稿。 */
 export { PreparationEditor } from './components'
@@ -295,5 +295,5 @@ export { PSD_IMPORT_MAX_BYTES, PsdImportControl, validatePsdFile } from './compo
 export type { PsdImportControlProps } from './components'
 
 /** 图层分解方式选择：导入 PSD 或配置并运行远程分解服务。 */
-export { LayerMethodDialog } from './components'
-export type { LayerMethodDialogProps, LayerMethodInput } from './components'
+export { LayerMethodModal } from './components'
+export type { LayerMethodModalProps, LayerMethodInput } from './components'

@@ -8,6 +8,7 @@ import {
   Field,
   FileDropZone,
   Input,
+  Modal,
   NumberInput,
   RadioGroup,
   SearchField,
@@ -22,6 +23,11 @@ import {
 const moduleUrl = import.meta.url
 
 const inputCss = readFileSync(new URL('../src/components/forms/Input/Input.module.scss', moduleUrl), 'utf8')
+
+const selectCss = readFileSync(
+  new URL('../src/components/forms/Select/Select.module.scss', moduleUrl),
+  'utf8'
+)
 
 describe('forms', () => {
   it('associates labels descriptions and animated errors', async () => {
@@ -147,6 +153,25 @@ describe('forms', () => {
     await userEvent.click(screen.getByRole('combobox', { name: '默认角色' }))
 
     expect(screen.getByRole('listbox', { name: '默认角色' })).toHaveAttribute('data-placement', 'bottom')
+  })
+
+  it('promotes the Select listbox out of the Modal content scroller', async () => {
+    render(
+      <Modal open title="生成设置" onOpenChange={vi.fn()}>
+        <Select aria-label="生成方式">
+          <option value="candidate">候选生成</option>
+        </Select>
+      </Modal>
+    )
+    const dialog = screen.getByRole('dialog', { name: '生成设置' })
+
+    await userEvent.click(screen.getByRole('combobox', { name: '生成方式' }))
+    const listbox = screen.getByRole('listbox', { name: '生成方式' })
+
+    expect(listbox).toHaveAttribute('popover', 'manual')
+    expect(listbox.parentElement).toBe(dialog)
+    expect(selectCss).toContain('position: fixed')
+    expect(selectCss).toContain('overscroll-behavior: contain')
   })
 
   it('supports checkbox indeterminate and radio roving focus', async () => {

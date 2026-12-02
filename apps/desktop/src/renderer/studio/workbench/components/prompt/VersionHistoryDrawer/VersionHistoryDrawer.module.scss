@@ -168,11 +168,6 @@
   border-radius: var(--a2l-radius-md);
   font-size: var(--a2l-text-caption-size);
 }
-.upload-dialog {
-  display: flex;
-  flex-direction: column;
-  gap: var(--a2l-space-3);
-}
 .upload-actions {
   display: flex;
   justify-content: flex-end;

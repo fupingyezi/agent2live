@@ -1,0 +1,6 @@
+.wb3-modal-spacer {
+  flex: 1 1 auto;
+}
+[role='dialog'].wb3-reference-modal {
+  width: min(720px, calc(100vw - 48px));
+}

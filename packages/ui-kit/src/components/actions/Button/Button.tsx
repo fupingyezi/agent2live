@@ -12,7 +12,6 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   size?: ButtonSize
   asChild?: boolean
   leadingIcon?: React.ReactNode
-  iconOnly?: boolean
   busy?: boolean
   busyLabel?: React.ReactNode
 }
@@ -22,7 +21,6 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     variant = 'primary',
     asChild = false,
     leadingIcon,
-    iconOnly = false,
     busy = false,
     busyLabel = '处理中…',
     className,
@@ -35,7 +33,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   ref
 ) {
   const resolvedVariant = variant === 'ghost' ? 'quiet' : variant
-  const classes = cx(styles.button, styles[resolvedVariant], iconOnly && styles.iconOnly, className)
+  const classes = cx(styles.button, styles[resolvedVariant], className)
   const disabledState = busy || disabled
 
   if (asChild) {
@@ -55,17 +53,16 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       disabled={disabledState}
       aria-busy={busy ? 'true' : ariaBusy}
       data-busy={busy ? 'true' : undefined}
-      data-icon-only={iconOnly ? 'true' : undefined}
       data-variant={resolvedVariant}
       {...rest}
       data-state={busy ? 'busy' : disabled ? 'disabled' : 'idle'}
     >
-      {leadingIcon || (iconOnly && children) ? (
+      {leadingIcon ? (
         <span className={styles.buttonIcon} aria-hidden="true">
-          {leadingIcon ?? children}
+          {leadingIcon}
         </span>
       ) : null}
-      {!iconOnly ? <span className={styles.buttonLabel}>{busy ? busyLabel : children}</span> : null}
+      <span className={styles.buttonLabel}>{busy ? busyLabel : children}</span>
     </button>
   )
 })

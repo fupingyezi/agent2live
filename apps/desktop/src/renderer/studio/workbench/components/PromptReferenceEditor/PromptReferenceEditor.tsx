@@ -10,6 +10,7 @@ import {
   Button,
   Field,
   FileDropZone,
+  Icon,
   InlineNotice,
   Select,
   StatusPill,
@@ -125,36 +126,20 @@ const ReferenceRow: React.FC<ReferenceRowProps> = ({
           />
         </Field>
         <div className={styles['reference-row-actions']!}>
-          <Button
-            iconOnly
-            type="button"
-            variant="ghost"
-            aria-label="上移参考"
-            disabled={disabled || index === 0}
-            onClick={() => onMove(-1)}
-          >
+          <Icon interactive label="上移参考" disabled={disabled || index === 0} onClick={() => onMove(-1)}>
             <ArrowUp size={16} aria-hidden="true" />
-          </Button>
-          <Button
-            iconOnly
-            type="button"
-            variant="ghost"
-            aria-label="下移参考"
+          </Icon>
+          <Icon
+            interactive
+            label="下移参考"
             disabled={disabled || index === count - 1}
             onClick={() => onMove(1)}
           >
             <ArrowDown size={16} aria-hidden="true" />
-          </Button>
-          <Button
-            iconOnly
-            type="button"
-            variant="ghost"
-            aria-label="移除参考"
-            disabled={disabled}
-            onClick={onRemove}
-          >
+          </Icon>
+          <Icon interactive label="移除参考" disabled={disabled} onClick={onRemove}>
             <X size={16} aria-hidden="true" />
-          </Button>
+          </Icon>
         </div>
       </div>
     </div>

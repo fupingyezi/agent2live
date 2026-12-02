@@ -6,7 +6,7 @@ import { getArtProject, getCharacter, listArtVersions, queryKeys, type ArtVersio
 import { StudioError, StudioLoading } from '@studio/components'
 import {
   duplicateSourceVersionId,
-  SourceVersionDialog,
+  SourceVersionModal,
   sourceSwitchErrorMessage,
   sourceSwitchTarget,
   type Live2DSaveState
@@ -49,8 +49,8 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   const projectId = view.projectId
   const id = characterId ?? ''
 
-  const [sourceDialogOpen, setSourceDialogOpen] = React.useState(false)
-  const [sourceDialogError, setSourceDialogError] = React.useState<string | null>(null)
+  const [sourceModalOpen, setSourceModalOpen] = React.useState(false)
+  const [sourceModalError, setSourceModalError] = React.useState<string | null>(null)
   const [existingSourceVersionId, setExistingSourceVersionId] = React.useState<string | null>(null)
   const [switchError, setSwitchError] = React.useState<string | null>(null)
   const [entryError, setEntryError] = React.useState<string | null>(null)
@@ -110,13 +110,13 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   const artProjectQuery = useQuery({
     queryKey: queryKeys.project(artProjectRef),
     queryFn: ({ signal }) => getArtProject(artProjectRef, signal),
-    enabled: Boolean(artProjectRef) && (sourceDialogOpen || entryActive)
+    enabled: Boolean(artProjectRef) && (sourceModalOpen || entryActive)
   })
 
   const artVersionsQuery = useQuery({
     queryKey: queryKeys.artVersions(artProjectRef),
     queryFn: ({ signal }) => listArtVersions(artProjectRef, signal),
-    enabled: sourceDialogOpen && Boolean(artProjectRef)
+    enabled: sourceModalOpen && Boolean(artProjectRef)
   })
 
   const activeVersionId = view.versionId ?? projectQuery.data?.activeVersionId ?? null
@@ -207,9 +207,9 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     return window.confirm(DISCARD_MESSAGE)
   }
 
-  const resetSourceDialog = () => {
-    setSourceDialogOpen(false)
-    setSourceDialogError(null)
+  const resetSourceModal = () => {
+    setSourceModalOpen(false)
+    setSourceModalError(null)
     setExistingSourceVersionId(null)
   }
 
@@ -222,7 +222,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       void queryClient.invalidateQueries({ queryKey: live2dKeys.versions(project.id) })
       void queryClient.invalidateQueries({ queryKey: live2dKeys.version(input.versionId) })
       setSwitchError(null)
-      resetSourceDialog()
+      resetSourceModal()
       allowNavigationRef.current = true
       navigate(
         live2dHref({
@@ -236,7 +236,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     onError: (error) => {
       allowNavigationRef.current = false
       const message = sourceSwitchErrorMessage(error)
-      setSourceDialogError(message)
+      setSourceModalError(message)
       setSwitchError(message)
     }
   })
@@ -263,7 +263,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       void queryClient.invalidateQueries({ queryKey: live2dKeys.project(result.project.id) })
       void queryClient.invalidateQueries({ queryKey: live2dKeys.versions(result.project.id) })
       setSwitchError(null)
-      resetSourceDialog()
+      resetSourceModal()
       allowNavigationRef.current = true
       navigate(
         sourceSwitchTarget({
@@ -278,12 +278,12 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       const existingVersionId = duplicateSourceVersionId(error)
       if (existingVersionId) {
         setExistingSourceVersionId(existingVersionId)
-        setSourceDialogError(null)
+        setSourceModalError(null)
         void queryClient.invalidateQueries({ queryKey: live2dKeys.versions(input.project.id) })
         return
       }
       const message = sourceSwitchErrorMessage(error)
-      setSourceDialogError(message)
+      setSourceModalError(message)
       setSwitchError(message)
     }
   })
@@ -411,8 +411,8 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
                   hasArtVersion ? (
                     <Button
                       onClick={() => {
-                        setSourceDialogError(null)
-                        setSourceDialogOpen(true)
+                        setSourceModalError(null)
+                        setSourceModalOpen(true)
                       }}
                     >
                       用来源立绘创建版本
@@ -428,8 +428,8 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
                 </div>
               ) : null}
             </div>
-            <SourceVersionDialog
-              open={sourceDialogOpen}
+            <SourceVersionModal
+              open={sourceModalOpen}
               currentSourceArtVersionId=""
               activeArtVersion={activeArtVersionOf(
                 artProjectQuery.data?.activeVersionId,
@@ -437,11 +437,11 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
               )}
               historicalVersions={[]}
               projectRowVersion={entryResolution.project.rowVersion}
-              loading={sourceDialogOpen && (artProjectQuery.isPending || artVersionsQuery.isPending)}
+              loading={sourceModalOpen && (artProjectQuery.isPending || artVersionsQuery.isPending)}
               busy={createSourceVersionMutation.isPending}
-              error={sourceDialogError}
+              error={sourceModalError}
               existingVersionId={existingSourceVersionId}
-              onCancel={resetSourceDialog}
+              onCancel={resetSourceModal}
               onOpenExisting={() => undefined}
               onCreate={(artVersionId, allowDuplicateSource) => {
                 createSourceVersionMutation.mutate({
@@ -637,14 +637,14 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
 
   const activeArtVersion = activeArtVersionOf(artProjectQuery.data?.activeVersionId, artVersionsQuery.data)
 
-  const sourceDialogLoading = sourceDialogOpen && (artProjectQuery.isPending || artVersionsQuery.isPending)
-  const sourceDialogQueryError =
+  const sourceModalLoading = sourceModalOpen && (artProjectQuery.isPending || artVersionsQuery.isPending)
+  const sourceModalQueryError =
     artProjectQuery.isError || artVersionsQuery.isError
       ? sourceSwitchErrorMessage(artProjectQuery.error ?? artVersionsQuery.error)
       : null
-  const sourceDialogBusy = openVersionMutation.isPending || createSourceVersionMutation.isPending
+  const sourceModalBusy = openVersionMutation.isPending || createSourceVersionMutation.isPending
   // 版本切换是跨页写入，顶栏优先表达处理中；草稿脏标记只在浏览当前版本时生效。
-  const saveState: Live2DSaveState = sourceDialogBusy
+  const saveState: Live2DSaveState = sourceModalBusy
     ? 'busy'
     : preparationActivity === 'generating_board'
       ? 'running'
@@ -663,10 +663,10 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     })
   }
 
-  const openSourceDialog = () => {
-    setSourceDialogError(null)
+  const openSourceModal = () => {
+    setSourceModalError(null)
     setExistingSourceVersionId(null)
-    setSourceDialogOpen(true)
+    setSourceModalOpen(true)
   }
 
   const openSourceVersion = (versionId: string) => {
@@ -704,7 +704,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
           navigate(live2dHref({ characterId: id, projectId: project.id, versionId: version.id, stage }))
         }}
         onOpenVersion={openVersion}
-        onSwitchSource={openSourceDialog}
+        onSwitchSource={openSourceModal}
       >
         {switchError ? (
           <div>
@@ -746,17 +746,17 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
           />
         )}
       </Live2DWorkbench>
-      <SourceVersionDialog
-        open={sourceDialogOpen}
+      <SourceVersionModal
+        open={sourceModalOpen}
         currentSourceArtVersionId={version.sourceArtVersionId}
         activeArtVersion={activeArtVersion}
         historicalVersions={versions}
         projectRowVersion={project.rowVersion}
-        loading={sourceDialogLoading}
-        busy={sourceDialogBusy}
-        error={sourceDialogError ?? sourceDialogQueryError}
+        loading={sourceModalLoading}
+        busy={sourceModalBusy}
+        error={sourceModalError ?? sourceModalQueryError}
         existingVersionId={existingSourceVersionId}
-        onCancel={resetSourceDialog}
+        onCancel={resetSourceModal}
         onOpenExisting={openSourceVersion}
         onCreate={createSourceVersion}
       />

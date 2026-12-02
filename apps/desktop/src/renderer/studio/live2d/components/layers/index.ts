@@ -8,8 +8,8 @@ export { LayerReviewCanvas } from './LayerReviewCanvas'
 export { PSD_IMPORT_MAX_BYTES, PsdImportControl, validatePsdFile } from './PsdImportControl'
 
 /** 图层分解方式选择：导入 PSD 或配置并运行远程分解服务。 */
-export { LayerMethodDialog } from './LayerMethodDialog'
+export { LayerMethodModal } from './LayerMethodModal'
 export type { LayerCandidateListProps } from './LayerCandidateList'
-export type { LayerMethodDialogProps, LayerMethodInput } from './LayerMethodDialog'
+export type { LayerMethodModalProps, LayerMethodInput } from './LayerMethodModal'
 export type { LayerPreviewMode, LayerReviewCanvasProps } from './LayerReviewCanvas'
 export type { PsdImportControlProps } from './PsdImportControl'

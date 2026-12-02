@@ -10,11 +10,11 @@ import { usePromptDraftEditing } from '../hooks/usePromptDraftEditing'
 import { usePromptVersioning } from '../hooks/usePromptVersioning'
 import { useAiJobRouting } from '../hooks/useAiJobRouting'
 import { useGenerationWorkflow } from '../hooks/useGenerationWorkflow'
-import { usePromptDialogs } from '../hooks/usePromptDialogs'
+import { usePromptModals } from '../hooks/usePromptModals'
 import { WorkbenchMoreMenu } from '../components/WorkbenchMoreMenu'
-import { GenerationDialog } from '../components/generation/GenerationDialog'
-import { PromptDialogsHost } from '../components/prompt/PromptDialogsHost'
-import { AiDialogsHost } from '../components/prompt/AiDialogsHost'
+import { GenerationModal } from '../components/generation/GenerationModal'
+import { PromptModalsHost } from '../components/prompt/PromptModalsHost'
+import { AiModalsHost } from '../components/prompt/AiModalsHost'
 import { parseWorkbenchView, updateWorkbenchView } from '../view-state'
 import type { PromptFilter } from '../prompt-diagnostics'
 import { WorkbenchTopbar } from '../components/WorkbenchTopbar'
@@ -120,7 +120,7 @@ export const Workbench: React.FC<WorkbenchProps> = ({
     ? (storeDraft ?? selectedPromptVersion?.state ?? null)
     : (selectedPromptVersion?.state ?? null)
   const readOnly = selectedPromptVersionId !== null && !editingActiveVersion
-  const dialogs = usePromptDialogs({
+  const modals = usePromptModals({
     project,
     character,
     workspace,
@@ -234,8 +234,8 @@ export const Workbench: React.FC<WorkbenchProps> = ({
         subtitle={characterTitle}
         actions={
           <WorkbenchMoreMenu
-            onOpenProjectInfo={dialogs.openProjectInfo}
-            onOpenVersionHistory={dialogs.openVersionHistory}
+            onOpenProjectInfo={modals.openProjectInfo}
+            onOpenVersionHistory={modals.openVersionHistory}
           />
         }
       />
@@ -256,13 +256,13 @@ export const Workbench: React.FC<WorkbenchProps> = ({
             promptVersionError={promptVersionError}
             error={versionError}
             onFilterChange={setFilter}
-            onRename={dialogs.openRename}
-            onOpenBlock={dialogs.openBlockDialog}
-            onNewBlock={dialogs.openNewBlockDialog}
+            onRename={modals.openRename}
+            onOpenBlock={modals.openBlockModal}
+            onNewBlock={modals.openNewBlockModal}
             onOpenAiRewrite={ai.openAiRewrite}
             onOpenReverse={ai.openReverse}
-            onOpenFullPrompt={dialogs.openFullPrompt}
-            onOpenReferences={dialogs.openReferences}
+            onOpenFullPrompt={modals.openFullPrompt}
+            onOpenReferences={modals.openReferences}
             onRegenerate={generation.regenerate}
             onViewArtVersion={(versionId) => setView({ view: 'versions', artVersionId: versionId })}
           />
@@ -284,9 +284,9 @@ export const Workbench: React.FC<WorkbenchProps> = ({
               if (generation.selectedCandidateId) generation.saveCandidate(generation.selectedCandidateId)
             }}
             onDiscard={generation.discardBatch}
-            onRetry={() => generation.openCandidateGenerationDialog()}
-            onRetrySlot={() => generation.openCandidateGenerationDialog({ count: 1 })}
-            onRegenerate={() => generation.openCandidateGenerationDialog()}
+            onRetry={() => generation.openCandidateGenerationModal()}
+            onRetrySlot={() => generation.openCandidateGenerationModal({ count: 1 })}
+            onRegenerate={() => generation.openCandidateGenerationModal()}
             onBackToPrompt={() =>
               setView({
                 view: 'prompt',
@@ -342,8 +342,8 @@ export const Workbench: React.FC<WorkbenchProps> = ({
         </WorkbenchActionBar>
       ) : null}
 
-      <GenerationDialog
-        open={generation.generationDialogOpen}
+      <GenerationModal
+        open={generation.generationModalOpen}
         project={project}
         promptVersions={workspace.versions}
         initialPromptVersionId={generation.generationPromptVersion?.id ?? selectedPromptVersion?.id ?? null}
@@ -359,11 +359,11 @@ export const Workbench: React.FC<WorkbenchProps> = ({
             ? (errorMessage(providersQuery.error) ?? '模型连接加载失败，请在设置中检查。')
             : null
         }
-        onClose={generation.closeGenerationDialog}
+        onClose={generation.closeGenerationModal}
         onCreated={generation.handleGenerationCreated}
       />
 
-      <PromptDialogsHost
+      <PromptModalsHost
         project={project}
         character={character}
         characterTitle={characterTitle}
@@ -374,12 +374,12 @@ export const Workbench: React.FC<WorkbenchProps> = ({
         selectedPromptVersion={selectedPromptVersion}
         artVersions={artVersions}
         versionError={versionError}
-        dialogs={dialogs}
+        modals={modals}
         versioning={versioning}
         ai={ai}
       />
 
-      <AiDialogsHost
+      <AiModalsHost
         projectId={project.id}
         workspace={workspace}
         spec={displaySpec}

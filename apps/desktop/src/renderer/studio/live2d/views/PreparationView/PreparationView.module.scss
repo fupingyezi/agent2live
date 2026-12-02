@@ -115,25 +115,9 @@
 }
 
 .cardHeader .cardMore {
-  width: 26px;
-  height: 26px;
-  min-width: 26px;
-  min-height: 26px;
+  width: 28px;
+  height: 28px;
   color: var(--a2l-color-text-muted);
-  border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-sm);
-}
-
-.mediaMenu {
-  display: flex;
-  flex-direction: column;
-  gap: var(--a2l-space-1);
-  min-width: 140px;
-}
-
-.mediaMenuItem {
-  justify-content: flex-start;
-  width: 100%;
 }
 
 .imageStage {

@@ -6,24 +6,57 @@ export type IconSize = 14 | 16 | 18 | 22 | 26
 
 export type IconTone = 'current' | 'secondary' | 'accent' | 'warning' | 'danger'
 
-export interface IconProps {
+export interface IconProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
   children: React.ReactNode
   size?: IconSize
   tone?: IconTone
   label?: string
   className?: string
+  interactive?: boolean
 }
 
-export const Icon: React.FC<IconProps> = ({ children, size = 16, tone = 'current', label, className }) => (
-  <span
-    className={cx(styles.icon, className)}
-    style={{ '--a2l-icon-size': `${String(size)}px` } as React.CSSProperties}
-    data-size={size}
-    data-tone={tone}
-    role={label ? 'img' : undefined}
-    aria-label={label}
-    aria-hidden={label ? undefined : 'true'}
-  >
-    {children}
-  </span>
-)
+export const Icon: React.FC<IconProps> = ({
+  children,
+  size = 16,
+  tone = 'current',
+  label,
+  className,
+  interactive = false,
+  type = 'button',
+  disabled,
+  'aria-label': ariaLabel,
+  ...rest
+}) => {
+  const style = { '--a2l-icon-size': `${String(size)}px` } as React.CSSProperties
+  if (interactive) {
+    return (
+      <button
+        {...rest}
+        type={type}
+        disabled={disabled}
+        className={cx(styles.icon, styles.interactive, className)}
+        style={style}
+        data-size={size}
+        data-tone={tone}
+        aria-label={label ?? ariaLabel}
+      >
+        {children}
+      </button>
+    )
+  }
+
+  return (
+    <span
+      {...rest}
+      className={cx(styles.icon, className)}
+      style={style}
+      data-size={size}
+      data-tone={tone}
+      role={label ? 'img' : undefined}
+      aria-label={label ?? ariaLabel}
+      aria-hidden={label ? undefined : 'true'}
+    >
+      {children}
+    </span>
+  )
+}

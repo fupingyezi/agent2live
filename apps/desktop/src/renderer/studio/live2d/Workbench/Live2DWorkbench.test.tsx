@@ -94,10 +94,10 @@ describe('Live2DWorkbench', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     await user.click(screen.getByTestId('live2d-topbar-overflow'))
-    await user.click(screen.getByTestId('live2d-toggle-history'))
+    await user.click(screen.getByRole('menuitem', { name: /版本历史/ }))
 
-    const dialog = await screen.findByRole('dialog', { name: '版本历史' })
-    expect(dialog).toBeInTheDocument()
+    const modal = await screen.findByRole('dialog', { name: '版本历史' })
+    expect(modal).toBeInTheDocument()
     expect(screen.getByTestId('version-history')).toBeInTheDocument()
 
     await user.keyboard('{Escape}')
@@ -114,7 +114,7 @@ describe('Live2DWorkbench', () => {
     const props = renderShell({ versions: [version, older] })
 
     await user.click(screen.getByTestId('live2d-topbar-overflow'))
-    await user.click(screen.getByTestId('live2d-toggle-history'))
+    await user.click(screen.getByRole('menuitem', { name: /版本历史/ }))
     const olderRow = (await screen.findAllByTestId('version-history-row')).find(
       (row) => row.getAttribute('data-version-id') === 'l2dv_0'
     )

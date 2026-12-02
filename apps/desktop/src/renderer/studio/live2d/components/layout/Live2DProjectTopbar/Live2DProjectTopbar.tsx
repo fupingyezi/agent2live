@@ -1,6 +1,6 @@
 import React from 'react'
 import { ChevronLeft, EllipsisVertical } from 'lucide-react'
-import { Button, Popover } from '@agent2live/ui-kit'
+import { Icon, Menu } from '@agent2live/ui-kit'
 import { LIVE2D_UI_STAGES, type Live2DUIStage } from '../../../view-state'
 import styles from './Live2DProjectTopbar.module.scss'
 
@@ -47,16 +47,15 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
       data-stage={stage}
       data-save-state={saveState}
     >
-      <Button
-        iconOnly
-        aria-label="返回角色驾驶舱"
-        variant="ghost"
+      <Icon
+        interactive
+        label="返回角色驾驶舱"
         className={styles.back ?? ''}
         data-testid="live2d-back"
         onClick={onBack}
       >
         <ChevronLeft size={18} aria-hidden="true" />
-      </Button>
+      </Icon>
       {characterTitle ? <span className={styles.character}>{characterTitle}</span> : null}
       <span className={styles.pageName}>Live2D</span>
       <span className={styles.spacer} aria-hidden="true" />
@@ -75,53 +74,50 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
           </button>
         ))}
       </nav>
-      <Popover
+      <Menu
         label="更多操作"
         placement="bottom-end"
         open={overflowOpen}
         onOpenChange={setOverflowOpen}
         trigger={
-          <Button
-            iconOnly
-            aria-label="更多操作"
-            variant="ghost"
+          <Icon
+            interactive
+            label="更多操作"
             className={styles.more ?? ''}
             data-testid="live2d-topbar-overflow"
             disabled={busy}
           >
             <EllipsisVertical size={18} aria-hidden="true" />
-          </Button>
+          </Icon>
         }
-      >
-        <div className={styles.menu}>
-          <Button
-            variant="ghost"
-            size="sm"
-            className={styles.menuItem ?? ''}
-            data-testid="live2d-toggle-history"
-            disabled={busy}
-            onClick={() => {
-              closeOverflow()
-              onOpenHistory()
-            }}
-          >
-            版本历史
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className={styles.menuItem ?? ''}
-            data-testid="live2d-switch-source"
-            disabled={busy}
-            onClick={() => {
-              closeOverflow()
-              onSwitchSource()
-            }}
-          >
-            切换来源立绘
-          </Button>
-        </div>
-      </Popover>
+        groups={[
+          {
+            id: 'project',
+            items: [
+              {
+                id: 'history',
+                label: '版本历史',
+                description: '查看版本与修改记录',
+                disabled: busy,
+                onSelect: () => {
+                  closeOverflow()
+                  onOpenHistory()
+                }
+              },
+              {
+                id: 'switch-source',
+                label: '切换来源立绘',
+                description: '更换当前制作来源',
+                disabled: busy,
+                onSelect: () => {
+                  closeOverflow()
+                  onSwitchSource()
+                }
+              }
+            ]
+          }
+        ]}
+      />
     </header>
   )
 }

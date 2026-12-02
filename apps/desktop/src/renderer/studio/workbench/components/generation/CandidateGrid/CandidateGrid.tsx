@@ -28,6 +28,7 @@ export const CandidateGrid: React.FC<CandidateGridProps> = ({
   onViewArtVersion,
   onRetrySlot
 }) => {
+  const selectionName = React.useId()
   const slots = Array.from({ length: Math.max(requestedCount, candidates.length) }, (_, index) => {
     return candidates[index] ?? null
   })
@@ -42,6 +43,7 @@ export const CandidateGrid: React.FC<CandidateGridProps> = ({
           accepted={candidate?.status === 'accepted'}
           saving={candidate !== null && savingId === candidate.id}
           layout={layout}
+          selectionName={selectionName}
           seconds={seconds}
           onSelect={() => {
             if (candidate) onSelect(candidate.id)

@@ -1,4 +1,5 @@
 import React from 'react'
+import { Check } from 'lucide-react'
 import type { GenerationCandidateDto } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { Button, StatusPill } from '@agent2live/ui-kit'
@@ -11,6 +12,7 @@ export interface CandidateCardProps {
   accepted: boolean
   saving: boolean
   layout?: 'card' | 'strip'
+  selectionName: string
   onSelect(): void
   onSave(): void
   onView(): void
@@ -25,6 +27,7 @@ export const CandidateCard: React.FC<CandidateCardProps> = ({
   accepted,
   saving,
   layout = 'card',
+  selectionName,
   onSelect,
   onSave,
   onView,
@@ -61,14 +64,21 @@ export const CandidateCard: React.FC<CandidateCardProps> = ({
           </>
         ) : null}
       </header>
-      <button
-        type="button"
+      <label
         className={styles['wb3-candidate-image']!}
-        aria-label={`选择候选 ${index + 1}`}
-        aria-pressed={selected}
-        disabled={!ready}
-        onClick={onSelect}
+        data-selected={selected ? 'true' : 'false'}
+        data-disabled={ready ? 'false' : 'true'}
       >
+        <input
+          type="radio"
+          className={styles['wb3-candidate-input']!}
+          name={selectionName}
+          value={candidate?.id ?? `failed-${index}`}
+          aria-label={`选择候选 ${index + 1}`}
+          checked={selected}
+          disabled={!ready}
+          onChange={onSelect}
+        />
         {candidate === null ? (
           <span className={styles['wb3-candidate-fail']!}>
             <strong>这张没有生成</strong>
@@ -81,7 +91,12 @@ export const CandidateCard: React.FC<CandidateCardProps> = ({
         ) : (
           <img src={url} alt={`候选 ${index + 1}`} />
         )}
-      </button>
+        {selected ? (
+          <span className={styles['wb3-candidate-selected-mark']!} aria-hidden="true">
+            <Check size={16} />
+          </span>
+        ) : null}
+      </label>
       <footer className={styles['wb3-candidate-footer']!}>
         {candidate ? (
           <>

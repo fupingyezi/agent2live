@@ -41,7 +41,7 @@ test('enters the Live2D shell from cockpit and workbench entries and keeps versi
 
     const shell = page.locator('[data-testid="live2d-shell"]')
     await expect(shell).toBeVisible({ timeout: 30_000 })
-    await page.getByTestId('live2d-toggle-history').click()
+    await page.getByRole('menuitem', { name: /版本历史/ }).click()
     await expect(page.locator('[data-testid="version-history"]')).toBeVisible()
     await expect(page.locator('[data-testid="version-history-row"]')).toHaveCount(1)
 

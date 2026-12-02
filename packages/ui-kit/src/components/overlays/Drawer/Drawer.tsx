@@ -5,7 +5,7 @@ import { usePresence } from '../../../internal/presence'
 import { cx } from '../../../internal/polymorphic'
 import { renderPortal } from '../../../internal/portal'
 import styles from './Drawer.module.scss'
-import { Button } from '../../actions/Button'
+import { Icon } from '../../foundation/Icon'
 
 export interface DrawerProps {
   open: boolean
@@ -83,15 +83,9 @@ export const Drawer: React.FC<DrawerProps> = ({
         <h2 id={titleId} className={styles.drawerTitle}>
           {title}
         </h2>
-        <Button
-          iconOnly
-          aria-label={closeLabel}
-          variant="ghost"
-          onClick={() => onOpenChange(false)}
-          disabled={busy}
-        >
+        <Icon interactive label={closeLabel} onClick={() => onOpenChange(false)} disabled={busy}>
           <X size={16} aria-hidden="true" />
-        </Button>
+        </Icon>
       </header>
       <div className={styles.drawerBody}>{children}</div>
       {footer ? <footer className={styles.drawerFooter}>{footer}</footer> : null}

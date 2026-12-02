@@ -187,7 +187,7 @@ export const ArtVersionView: React.FC<ArtVersionViewProps> = ({
         open={lightbox}
         onOpenChange={setLightbox}
         title="当前立绘原图"
-        className={styles['wb3-lightbox-dialog']!}
+        className={styles['wb3-lightbox-modal']!}
         footer={
           <>
             <Button

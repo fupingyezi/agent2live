@@ -27,6 +27,21 @@ describe('Actions', () => {
     }
   })
 
+  it('exposes interactive icons as unboxed semantic buttons', async () => {
+    const onClick = vi.fn()
+    render(
+      <Icon interactive label="关闭面板" onClick={onClick}>
+        <svg viewBox="0 0 24 24" />
+      </Icon>
+    )
+
+    const button = screen.getByRole('button', { name: '关闭面板' })
+    expect(button).toHaveAttribute('data-size', '16')
+    expect(button.querySelector('svg')?.parentElement).toBe(button)
+    await userEvent.click(button)
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
   it('renders designed button variants at 32px height', () => {
     render(
       <>
@@ -46,15 +61,9 @@ describe('Actions', () => {
     expect(screen.getByRole('button', { name: '危险按钮' })).toHaveAttribute('data-variant', 'danger')
   })
 
-  it('supports icon-only and busy button states', async () => {
+  it('prevents repeated busy actions', async () => {
     const onClick = vi.fn()
-    const { rerender } = render(
-      <Button iconOnly aria-label="收起侧栏" leadingIcon={<span aria-hidden="true">‹</span>} />
-    )
-    const iconButton = screen.getByRole('button', { name: '收起侧栏' })
-    expect(iconButton).toHaveAttribute('data-icon-only', 'true')
-
-    rerender(
+    render(
       <Button busy busyLabel="保存中…" onClick={onClick}>
         保存
       </Button>

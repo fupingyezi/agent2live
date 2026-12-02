@@ -357,10 +357,10 @@ async function waitForLayerPage(): Promise<void> {
 }
 
 /** 没有图层文档时，PSD 上传入口在“选择分解方式”对话框里。 */
-async function openPsdImportDialog(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+async function openPsdImportModal(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   await user.click(screen.getByRole('button', { name: '选择分解方式' }))
-  const methodDialog = await screen.findByRole('dialog')
-  await user.click(within(methodDialog).getByRole('button', { name: '选择 PSD 文件' }))
+  const methodModal = await screen.findByRole('dialog')
+  await user.click(within(methodModal).getByRole('button', { name: '选择 PSD 文件' }))
   await screen.findByTestId('psd-import-control')
 }
 
@@ -421,7 +421,7 @@ describe('LayerView', () => {
     })
   })
 
-  it('sends no See-through request when the service dialog is cancelled', async () => {
+  it('sends no See-through request when the service modal is cancelled', async () => {
     const user = userEvent.setup()
     renderPage()
     await waitForLayerPage()
@@ -493,7 +493,7 @@ describe('LayerView', () => {
     )
     renderPage()
     await waitForLayerPage()
-    await openPsdImportDialog(user)
+    await openPsdImportModal(user)
 
     const input = screen.getByLabelText('选择 PSD 文件')
     const file = new File([new Uint8Array([56, 66, 80, 83])], 'layers.psd', {
@@ -530,8 +530,8 @@ describe('LayerView', () => {
     expect(screen.queryByTestId('layer-review-canvas')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '选择分解方式' }))
-    const dialog = await screen.findByRole('dialog')
-    const method = within(dialog).getByRole('combobox', { name: '分解方式' })
+    const modal = await screen.findByRole('dialog')
+    const method = within(modal).getByRole('combobox', { name: '分解方式' })
     await user.click(method)
     const methodList = await screen.findByRole('listbox')
     expect(within(methodList).getByRole('option', { name: '导入自己的 PSD' })).toBeInTheDocument()
@@ -539,8 +539,8 @@ describe('LayerView', () => {
     expect(within(methodList).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
 
     await user.click(within(methodList).getByRole('option', { name: 'Hugging Face Space' }))
-    expect(within(dialog).getByRole('combobox', { name: '分辨率' })).toHaveTextContent('1280')
-    await user.click(within(dialog).getByRole('combobox', { name: '分辨率' }))
+    expect(within(modal).getByRole('combobox', { name: '分辨率' })).toHaveTextContent('1280')
+    await user.click(within(modal).getByRole('combobox', { name: '分辨率' }))
     const resolutionList = await screen.findByRole('listbox')
     expect(
       Array.from(resolutionList.querySelectorAll('[role="option"]')).map((option) =>
@@ -549,14 +549,14 @@ describe('LayerView', () => {
     ).toEqual(['768', '832', '896', '960', '1024', '1088', '1152', '1216', '1280'])
     await user.keyboard('{Escape}')
     expect(
-      within(dialog).getByRole('switch', {
+      within(modal).getByRole('switch', {
         name: '拆分手臂、眼睛和耳朵的左右层'
       })
     ).not.toBeChecked()
-    const seed = within(dialog).getByLabelText('种子')
+    const seed = within(modal).getByLabelText('种子')
     expect(seed).toHaveValue('')
     await user.type(seed, '10000')
-    expect(within(dialog).getByRole('button', { name: '开始分解' })).toBeDisabled()
+    expect(within(modal).getByRole('button', { name: '开始分解' })).toBeDisabled()
   })
 
   it('opens the PSD stage when a direct import run completes', async () => {
@@ -579,7 +579,7 @@ describe('LayerView', () => {
     )
     renderPage()
     await waitForLayerPage()
-    await openPsdImportDialog(user)
+    await openPsdImportModal(user)
 
     const input = screen.getByLabelText('选择 PSD 文件')
     const file = new File([new Uint8Array([56, 66, 80, 83])], 'layers.psd', {
@@ -681,7 +681,7 @@ describe('LayerView', () => {
     expect(await screen.findByTestId('agent-run-panel-agent_run_failed')).toBeInTheDocument()
   })
 
-  it('starts See-through with the configured parameters from the method dialog', async () => {
+  it('starts See-through with the configured parameters from the method modal', async () => {
     const user = userEvent.setup()
     availableModes = ['hf_space']
     mutationApi.startSeeThroughRun.mockResolvedValue({ agentRunId: 'agent_run_see_through' })
@@ -700,11 +700,11 @@ describe('LayerView', () => {
     await waitForLayerPage()
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
-    const dialog = await screen.findByRole('dialog')
-    await chooseSelectValue(user, within(dialog).getByRole('combobox', { name: '分解方式' }), 'hf_space')
-    await chooseSelectValue(user, within(dialog).getByRole('combobox', { name: '分辨率' }), '1024')
-    await user.type(within(dialog).getByLabelText('种子'), '42')
-    await user.click(within(dialog).getByRole('button', { name: '开始分解' }))
+    const modal = await screen.findByRole('dialog')
+    await chooseSelectValue(user, within(modal).getByRole('combobox', { name: '分解方式' }), 'hf_space')
+    await chooseSelectValue(user, within(modal).getByRole('combobox', { name: '分辨率' }), '1024')
+    await user.type(within(modal).getByLabelText('种子'), '42')
+    await user.click(within(modal).getByRole('button', { name: '开始分解' }))
 
     expect(mutationApi.startSeeThroughRun).toHaveBeenCalledWith('l2dv_1', {
       providerMode: 'hf_space',
@@ -719,21 +719,21 @@ describe('LayerView', () => {
     await waitForLayerPage()
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
-    const dialog = await screen.findByRole('dialog')
-    const method = within(dialog).getByRole('combobox', { name: '分解方式' })
+    const modal = await screen.findByRole('dialog')
+    const method = within(modal).getByRole('combobox', { name: '分解方式' })
     await user.click(method)
     const methodList = await screen.findByRole('listbox')
     expect(within(methodList).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
     expect(within(methodList).getByRole('option', { name: '私有 See-through Worker' })).toBeInTheDocument()
 
     await user.click(within(methodList).getByRole('option', { name: '私有 See-through Worker' }))
-    expect(within(dialog).getByLabelText('服务地址')).toBeInTheDocument()
-    expect(within(dialog).getByLabelText('Token')).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: '保存' })).toBeInTheDocument()
+    expect(within(modal).getByLabelText('服务地址')).toBeInTheDocument()
+    expect(within(modal).getByLabelText('Token')).toBeInTheDocument()
+    expect(within(modal).getByRole('button', { name: '保存' })).toBeInTheDocument()
 
     await chooseSelectValue(user, method, 'hf_space')
-    expect(within(dialog).getByLabelText('Space 地址')).toBeInTheDocument()
-    expect(within(dialog).getByLabelText('Token')).toBeInTheDocument()
+    expect(within(modal).getByLabelText('Space 地址')).toBeInTheDocument()
+    expect(within(modal).getByLabelText('Token')).toBeInTheDocument()
   })
 
   it('saves independent service settings and reopens their addresses', async () => {
@@ -742,12 +742,12 @@ describe('LayerView', () => {
     await waitForLayerPage()
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
-    const dialog = await screen.findByRole('dialog')
-    const method = within(dialog).getByRole('combobox', { name: '分解方式' })
+    const modal = await screen.findByRole('dialog')
+    const method = within(modal).getByRole('combobox', { name: '分解方式' })
     await chooseSelectValue(user, method, 'private_worker')
-    await user.type(within(dialog).getByLabelText('服务地址'), 'http://127.0.0.1:8080')
-    await user.type(within(dialog).getByLabelText('Token'), 'worker-secret')
-    await user.click(within(dialog).getByRole('button', { name: '保存' }))
+    await user.type(within(modal).getByLabelText('服务地址'), 'http://127.0.0.1:8080')
+    await user.type(within(modal).getByLabelText('Token'), 'worker-secret')
+    await user.click(within(modal).getByRole('button', { name: '保存' }))
 
     expect(secretStore).toHaveBeenCalledWith({
       label: 'see-through-token:private_worker',
@@ -756,12 +756,12 @@ describe('LayerView', () => {
 
     await chooseSelectValue(user, method, 'hf_space')
     await user.type(
-      within(dialog).getByLabelText('Space 地址'),
+      within(modal).getByLabelText('Space 地址'),
       'https://huggingface.co/spaces/acme/see-through'
     )
-    await user.click(within(dialog).getByRole('button', { name: '保存' }))
+    await user.click(within(modal).getByRole('button', { name: '保存' }))
 
-    await user.click(within(dialog).getByRole('button', { name: '取消' }))
+    await user.click(within(modal).getByRole('button', { name: '取消' }))
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const reopened = await screen.findByRole('dialog')
     const reopenedMethod = within(reopened).getByRole('combobox', { name: '分解方式' })
@@ -793,11 +793,11 @@ describe('LayerView', () => {
     await waitForLayerPage()
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
-    const dialog = await screen.findByRole('dialog')
-    await chooseSelectValue(user, within(dialog).getByRole('combobox', { name: '分解方式' }), 'private_worker')
-    await user.type(within(dialog).getByLabelText('服务地址'), 'http://127.0.0.1:8080')
-    await user.type(within(dialog).getByLabelText('Token'), 'worker-secret')
-    await user.click(within(dialog).getByRole('button', { name: '开始分解' }))
+    const modal = await screen.findByRole('dialog')
+    await chooseSelectValue(user, within(modal).getByRole('combobox', { name: '分解方式' }), 'private_worker')
+    await user.type(within(modal).getByLabelText('服务地址'), 'http://127.0.0.1:8080')
+    await user.type(within(modal).getByLabelText('Token'), 'worker-secret')
+    await user.click(within(modal).getByRole('button', { name: '开始分解' }))
 
     expect(mutationApi.startSeeThroughRun).toHaveBeenCalledWith('l2dv_1', {
       providerMode: 'private_worker',
@@ -816,13 +816,13 @@ describe('LayerView', () => {
     await waitForLayerPage()
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
-    const dialog = await screen.findByRole('dialog')
-    await chooseSelectValue(user, within(dialog).getByRole('combobox', { name: '分解方式' }), 'private_worker')
-    await user.type(within(dialog).getByLabelText('Token'), 'worker-secret')
-    await user.click(within(dialog).getByRole('button', { name: '保存' }))
+    const modal = await screen.findByRole('dialog')
+    await chooseSelectValue(user, within(modal).getByRole('combobox', { name: '分解方式' }), 'private_worker')
+    await user.type(within(modal).getByLabelText('Token'), 'worker-secret')
+    await user.click(within(modal).getByRole('button', { name: '保存' }))
 
-    expect(await within(dialog).findByText('保存失败')).toBeInTheDocument()
-    expect(within(dialog).queryByText('vault write failed')).not.toBeInTheDocument()
+    expect(await within(modal).findByText('保存失败')).toBeInTheDocument()
+    expect(within(modal).queryByText('vault write failed')).not.toBeInTheDocument()
   })
 
   it('renders one workbench layout with exactly the three required bottom actions', async () => {

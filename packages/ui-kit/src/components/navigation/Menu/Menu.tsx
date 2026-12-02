@@ -22,6 +22,7 @@ export interface MenuProps {
   trigger: React.ReactElement
   label: string
   groups: MenuGroup[]
+  placement?: 'bottom-start' | 'bottom-end'
   open?: boolean
   defaultOpen?: boolean
   onOpenChange?(open: boolean): void
@@ -32,6 +33,7 @@ export const Menu: React.FC<MenuProps> = ({
   trigger,
   label,
   groups,
+  placement = 'bottom-start',
   open,
   defaultOpen = false,
   onOpenChange,
@@ -56,6 +58,7 @@ export const Menu: React.FC<MenuProps> = ({
     <Popover
       trigger={trigger}
       label={label}
+      placement={placement}
       open={current}
       onOpenChange={changeOpen}
       {...(className === undefined ? {} : { className })}

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import type { ArtProjectDto, GenerationDto, PromptVersionDto } from '@studio/api'
 import { acceptGenerationCandidate, discardGeneration, queryKeys } from '@studio/api'
-import type { GenerationDefaults } from '../components/generation/GenerationDialog'
+import type { GenerationDefaults } from '../components/generation/GenerationModal'
 import type { WorkbenchViewState } from '../view-state'
 import { errorMessage, TERMINAL_GENERATION_STATUSES } from '../workbench-helpers'
 
@@ -29,7 +29,7 @@ export function useGenerationWorkflow({
   saveCurrentVersion,
   setVersionError
 }: UseGenerationWorkflowOptions) {
-  const [generationDialogOpen, setGenerationDialogOpen] = useState(false)
+  const [generationModalOpen, setGenerationModalOpen] = useState(false)
   const [generationDefaults, setGenerationDefaults] = useState<GenerationDefaults | null>(null)
   const [generationPromptVersion, setGenerationPromptVersion] = useState<{
     id: string
@@ -58,7 +58,7 @@ export function useGenerationWorkflow({
     void queryClient.invalidateQueries({ queryKey: queryKeys.project(project.id) })
   }, [generationDetail?.id, generationDetail?.status, project.id, queryClient])
 
-  const openGenerationDialog = async (): Promise<{
+  const openGenerationModal = async (): Promise<{
     versionNumber: number
     created: boolean
   }> => {
@@ -69,15 +69,15 @@ export function useGenerationWorkflow({
       versionNumber: version.versionNumber
     })
     setGenerationDefaults(null)
-    setGenerationDialogOpen(true)
+    setGenerationModalOpen(true)
     return version
   }
 
   const regenerate = (): void => {
-    void openGenerationDialog().catch((reason) => setVersionError(errorMessage(reason)))
+    void openGenerationModal().catch((reason) => setVersionError(errorMessage(reason)))
   }
 
-  const openCandidateGenerationDialog = (overrides?: Partial<GenerationDefaults>): void => {
+  const openCandidateGenerationModal = (overrides?: Partial<GenerationDefaults>): void => {
     if (!candidateGeneration) return
     setGenerationPromptVersion({
       id: candidateGeneration.promptVersionId,
@@ -90,17 +90,17 @@ export function useGenerationWorkflow({
       size: overrides?.size ?? candidateGeneration.size,
       seed: overrides?.seed ?? candidateGeneration.seed
     })
-    setGenerationDialogOpen(true)
+    setGenerationModalOpen(true)
   }
 
-  const closeGenerationDialog = (): void => {
-    setGenerationDialogOpen(false)
+  const closeGenerationModal = (): void => {
+    setGenerationModalOpen(false)
     setGenerationPromptVersion(null)
     setGenerationDefaults(null)
   }
 
   const handleGenerationCreated = (created: GenerationDto): void => {
-    closeGenerationDialog()
+    closeGenerationModal()
     setView({ view: 'candidates', generationId: created.id })
   }
 
@@ -148,7 +148,7 @@ export function useGenerationWorkflow({
   }
 
   return {
-    generationDialogOpen,
+    generationModalOpen,
     generationDefaults,
     generationPromptVersion,
     selectedCandidateId,
@@ -156,8 +156,8 @@ export function useGenerationWorkflow({
     savingCandidateId,
     discarding,
     regenerate,
-    openCandidateGenerationDialog,
-    closeGenerationDialog,
+    openCandidateGenerationModal,
+    closeGenerationModal,
     handleGenerationCreated,
     saveCandidate,
     discardBatch

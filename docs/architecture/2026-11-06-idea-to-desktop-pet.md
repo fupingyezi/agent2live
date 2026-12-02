@@ -1014,7 +1014,7 @@ AI 只能返回建议，不直接修改 draft。用户点击采纳后可选择�
 - 版本栏分别展示 PromptVersion 和 ArtVersion：PromptVersion 管理完整提示词与有序参考图，ArtVersion 展示最终立绘缩略图。
 - Prompt 工作区同时编辑 `fullPrompt`、颗粒块和有序参考图；参考图支持上传、删除、排序、角色、备注、权重和锁定，不存在“设为主图”。
 - ArtVersion 工作区只展示最终立绘、历史激活、候选对比和手工上传。
-- GenerationDialog 选择已提交 PromptVersion，并可选择是否把当前 active 立绘追加为参考图。
+- GenerationModal 选择已提交 PromptVersion，并可选择是否把当前 active 立绘追加为参考图。
 
 核心组件：
 
@@ -1022,7 +1022,7 @@ AI 只能返回建议，不直接修改 draft。用户点击采纳后可选择�
 - `MaterialTray`
 - `RequirementChecklist`
 - `ProjectLineageTree`
-- `ForkFromVersionDialog`
+- `ForkFromVersionModal`
 - `ForkOriginBar`
 - `ParentChildCompare`
 - `VersionDAG`
@@ -2496,7 +2496,7 @@ allow_always         该 Pet + 该模型 + schemaHash 永久允许
 - `PetToolTray`
 - `CurrentTimeBadge`
 - `NetworkStatusBadge`
-- `ToolApprovalDialog`
+- `ToolApprovalModal`
 - `ToolCitationList`
 
 #### 错误与审计

@@ -1,6 +1,16 @@
 .studio-overview-search {
   width: 200px;
 }
+.studio-overview-search [data-control-shell] {
+  padding: 0;
+  background: var(--a2l-color-surface-subtle);
+  border: 0;
+  box-shadow: none;
+}
+.studio-overview-search [data-control-shell]:focus-within {
+  border: 0;
+  box-shadow: none;
+}
 .studio-overview-search input {
   min-height: 32px;
   padding: 0 var(--a2l-space-8) 0 var(--a2l-space-2);

@@ -1,56 +1,6 @@
 .tabs {
   min-width: 0;
 }
-.tabList {
-  position: relative;
-  display: flex;
-  gap: var(--a2l-space-1);
-  border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
-}
-.tabList::after {
-  position: absolute;
-  inset-block-end: -1px;
-  inset-inline-start: var(--tab-indicator-left, 0);
-  width: var(--tab-indicator-width, 0);
-  height: 0;
-  border-block-end: 2px solid var(--a2l-color-accent);
-  content: '';
-  pointer-events: none;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .tabList::after {
-    transition:
-      inset-inline-start var(--a2l-motion-fast) var(--a2l-ease-standard),
-      width var(--a2l-motion-fast) var(--a2l-ease-standard);
-  }
-}
-.tab {
-  min-height: var(--a2l-space-10);
-  padding: 0 var(--a2l-space-4);
-  color: var(--a2l-color-text-secondary);
-  background: transparent;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: var(--a2l-radius-sm) var(--a2l-radius-sm) 0 0;
-  font: inherit;
-  font-size: var(--a2l-text-body-size);
-  cursor: pointer;
-}
-.tab:hover:not(:disabled) {
-  color: var(--a2l-color-text);
-  background: var(--a2l-color-surface-subtle);
-}
-.tab[data-state='active'] {
-  color: var(--a2l-color-accent-strong);
-}
-.tab:focus-visible {
-  outline: 2px solid var(--a2l-color-focus);
-  outline-offset: -2px;
-}
-.tab:disabled {
-  color: var(--a2l-color-text-muted);
-  cursor: not-allowed;
-}
 .tabPanel {
   padding-top: var(--a2l-space-4);
   font-size: var(--a2l-text-body-size);

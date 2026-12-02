@@ -2,7 +2,7 @@ import React from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Ellipsis } from 'lucide-react'
-import { ActionBar, Button, InlineNotice, Popover, useNotification } from '@agent2live/ui-kit'
+import { ActionBar, Button, Icon, InlineNotice, Menu, useNotification } from '@agent2live/ui-kit'
 import {
   LIVE2D_BOARD_GENERATION_SCHEMA,
   LIVE2D_BOARD_PROMPT_SCHEMA,
@@ -38,11 +38,11 @@ import {
   AssistantUserMessage
 } from '../../components/assistant'
 import {
-  BoardCompareDialog,
-  BoardGenerationDialog,
-  FullPromptDialog,
-  ProposalDialog
-} from '../../components/dialogs'
+  BoardCompareModal,
+  BoardGenerationModal,
+  FullPromptModal,
+  ProposalModal
+} from '../../components/modals'
 import { AssetCanvas } from '../../components/preparation'
 import { live2dHref } from '../../view-state'
 import {
@@ -233,11 +233,11 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   const [promptElapsedSeconds, setPromptElapsedSeconds] = React.useState(0)
   const [assetMode, setAssetMode] = React.useState<AssetMode>('source')
   const [proposalRunId, setProposalRunId] = React.useState<string | null>(null)
-  const [promptDialogOpen, setPromptDialogOpen] = React.useState(false)
+  const [promptModalOpen, setPromptModalOpen] = React.useState(false)
   const [promptEditing, setPromptEditing] = React.useState(false)
   const [promptDraft, setPromptDraft] = React.useState('')
   const [compareOpen, setCompareOpen] = React.useState(false)
-  const [boardDialogOpen, setBoardDialogOpen] = React.useState(false)
+  const [boardModalOpen, setBoardModalOpen] = React.useState(false)
   const uploadRef = React.useRef<HTMLInputElement>(null)
   const composerRef = React.useRef<HTMLTextAreaElement>(null)
   const editorRef = React.useRef<HTMLTextAreaElement>(null)
@@ -337,7 +337,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   React.useEffect(() => {
     if (promptProposalId === null) return
     setProposalRunId(promptProposalId)
-    setPromptDialogOpen(false)
+    setPromptModalOpen(false)
     setPromptEditing(false)
   }, [promptProposalId])
 
@@ -399,7 +399,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
 
   const openBoardGeneration = (): void => {
     if (view.boardPromptHash === null) return
-    setBoardDialogOpen(true)
+    setBoardModalOpen(true)
   }
 
   const accept = (run: Live2DEditRunDto): void => {
@@ -424,7 +424,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     if (preparationDocument === undefined) return
     void runAction('save-prompt', async () => {
       await replaceLive2DBoardPrompt(preparationDocument.id, { prompt }, preparationDocument.rowVersion)
-      setPromptDialogOpen(false)
+      setPromptModalOpen(false)
       setPromptEditing(false)
       await invalidate()
     })
@@ -477,15 +477,15 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     void invalidate()
   }
 
-  const openPromptDialog = (): void => {
+  const openPromptModal = (): void => {
     if (view.boardPrompt === null) return
     setProposalRunId(null)
-    setPromptDialogOpen(true)
+    setPromptModalOpen(true)
     setPromptEditing(false)
   }
 
-  const closePromptDialog = (): void => {
-    setPromptDialogOpen(false)
+  const closePromptModal = (): void => {
+    setPromptModalOpen(false)
     setPromptEditing(false)
   }
 
@@ -592,7 +592,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
             }
           ]
         }
-  } else if (promptDialogOpen) {
+  } else if (promptModalOpen) {
     bar = promptEditing
       ? {
           status: '编辑中　未保存',
@@ -606,7 +606,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
           status: `完整提示词　${String(promptStats.chars)} 字`,
           meta: proposalRunCount > 0 ? `第 ${String(proposalRunCount)} 次提案` : '手动编辑',
           actions: [
-            { label: '关闭', variant: 'secondary', disabled: busyNow, onClick: closePromptDialog },
+            { label: '关闭', variant: 'secondary', disabled: busyNow, onClick: closePromptModal },
             { label: '编辑提示词', variant: 'primary', disabled: busyNow, onClick: beginPromptEdit }
           ]
         }
@@ -720,7 +720,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
       status: '提示词已应用　角色板未生成',
       meta: '生成角色板后可进入分层',
       actions: [
-        { label: '查看提示词', variant: 'secondary', disabled: busyNow, onClick: openPromptDialog },
+        { label: '查看提示词', variant: 'secondary', disabled: busyNow, onClick: openPromptModal },
         {
           label: '生成角色板',
           variant: 'primary',
@@ -768,7 +768,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
         link: { label: '下载', onClick: downloadShown, disabled: shownAssetUrl.url === null }
       }
     } else if (view.boardPrompt !== null) {
-      footer = { text: '角色板待生成', link: { label: '看提示词', onClick: openPromptDialog } }
+      footer = { text: '角色板待生成', link: { label: '看提示词', onClick: openPromptModal } }
     } else {
       footer = { text: '角色板待生成', link: null }
     }
@@ -858,7 +858,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                     type="button"
                     className={styles.promptLink}
                     disabled={view.boardPrompt === null}
-                    onClick={openPromptDialog}
+                    onClick={openPromptModal}
                   >
                     查看完整提示词
                     <ChevronRight size={14} aria-hidden="true" />
@@ -1007,41 +1007,36 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
               <ViewTabs value={assetMode} onValueChange={setAssetMode} />
               <span className={styles.headerSpacer} />
               {headerBadge !== null ? <Badge tone={headerBadge.tone}>{headerBadge.label}</Badge> : null}
-              <Popover
+              <Menu
                 label="更多图片操作"
                 placement="bottom-end"
                 trigger={
-                  <Button
-                    iconOnly
-                    aria-label="更多图片操作"
-                    variant="quiet"
-                    className={styles.cardMore ?? ''}
-                  >
+                  <Icon interactive label="更多图片操作" className={styles.cardMore ?? ''}>
                     <Ellipsis size={16} aria-hidden="true" />
-                  </Button>
+                  </Icon>
                 }
-              >
-                <div className={styles.mediaMenu}>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className={styles.mediaMenuItem ?? ''}
-                    disabled={shownAssetUrl.url === null}
-                    onClick={openOriginal}
-                  >
-                    查看原图
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className={styles.mediaMenuItem ?? ''}
-                    disabled={shownAssetUrl.url === null}
-                    onClick={downloadShown}
-                  >
-                    下载
-                  </Button>
-                </div>
-              </Popover>
+                groups={[
+                  {
+                    id: 'image-actions',
+                    items: [
+                      {
+                        id: 'open-original',
+                        label: '查看原图',
+                        description: '打开当前图片',
+                        disabled: shownAssetUrl.url === null,
+                        onSelect: openOriginal
+                      },
+                      {
+                        id: 'download',
+                        label: '下载',
+                        description: '保存当前图片',
+                        disabled: shownAssetUrl.url === null,
+                        onSelect: downloadShown
+                      }
+                    ]
+                  }
+                ]}
+              />
             </header>
             <div
               className={styles.imageStage}
@@ -1116,7 +1111,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
         </div>
       </WorkbenchLayout>
 
-      <ProposalDialog
+      <ProposalModal
         open={activeProposal !== null}
         prompt={activeProposalPrompt}
         feedback={activeProposalFeedback}
@@ -1130,8 +1125,8 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
         onReject={rejectActiveProposal}
         onRetry={retryExpiredProposal}
       />
-      <FullPromptDialog
-        open={promptDialogOpen}
+      <FullPromptModal
+        open={promptModalOpen}
         sections={promptSections}
         stats={promptStats}
         editing={promptEditing}
@@ -1140,26 +1135,26 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
         sourceVersionNumber={sourceArt?.versionNumber ?? 0}
         busy={busyNow}
         editorRef={editorRef}
-        onClose={closePromptDialog}
+        onClose={closePromptModal}
         onBeginEdit={beginPromptEdit}
         onCancelEdit={cancelPromptEdit}
         onDraftChange={setPromptDraft}
         onConfirm={confirmPromptEdit}
       />
-      <BoardCompareDialog
+      <BoardCompareModal
         open={compareOpen}
         currentAssetId={view.boardArtAssetId}
         candidateAssetId={boardCandidate?.afterAssetIds[0] ?? null}
         onClose={() => setCompareOpen(false)}
       />
-      <BoardGenerationDialog
-        open={boardDialogOpen}
+      <BoardGenerationModal
+        open={boardModalOpen}
         documentId={documentId}
         boardPromptHash={view.boardPromptHash}
         providers={providersQuery.data ?? []}
         providersLoading={providersQuery.isPending}
         providersError={providersQuery.isError ? failureText(providersQuery.error) : null}
-        onClose={() => setBoardDialogOpen(false)}
+        onClose={() => setBoardModalOpen(false)}
         onStarted={(agentRunId) => {
           setBoardProgress(null)
           setActiveRuns((current) => [...current, { id: agentRunId, label: '角色板生成' }])

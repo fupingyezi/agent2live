@@ -2,7 +2,7 @@ import React from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { Breadcrumb, Button, Menu, Pagination, Steps, Tabs } from '../src'
+import { Breadcrumb, Button, Menu, Pagination, Steps, TabList, Tabs } from '../src'
 
 describe('navigation', () => {
   it('keeps breadcrumb first and last items while collapsing the middle', () => {
@@ -49,7 +49,7 @@ describe('navigation', () => {
   })
 
   it('moves the underline to the active tab bounds', async () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const role = this.getAttribute('role')
       const isList = role === 'tablist'
       const isCandidate = role === 'tab' && this.textContent === '候选'
@@ -91,6 +91,35 @@ describe('navigation', () => {
       expect(tabList.style.getPropertyValue('--tab-indicator-left')).toBe('136px')
       expect(tabList.style.getPropertyValue('--tab-indicator-width')).toBe('64px')
     })
+  })
+
+  it('renders tablist controls without an empty panel', async () => {
+    const Harness: React.FC = () => {
+      const [value, setValue] = React.useState('overview')
+      return (
+        <TabList
+          label="章节"
+          value={value}
+          onValueChange={setValue}
+          items={[
+            { id: 'overview', label: '概览' },
+            { id: 'details', label: '详情' }
+          ]}
+        />
+      )
+    }
+
+    render(<Harness />)
+    const overview = screen.getByRole('tab', { name: '概览' })
+    const details = screen.getByRole('tab', { name: '详情' })
+    expect(overview).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('tabpanel')).not.toBeInTheDocument()
+
+    overview.focus()
+    await userEvent.keyboard('{ArrowRight}')
+
+    expect(details).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('tabpanel')).not.toBeInTheDocument()
   })
 
   it('opens a menu and closes it through exit before unmount', async () => {

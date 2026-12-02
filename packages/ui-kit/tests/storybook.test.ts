@@ -7,7 +7,7 @@ const EXPECTED_STORIES = {
   actions: [
     'ButtonVariants',
     'ButtonStates',
-    'ButtonIconOnly',
+    'IconInteraction',
     'ButtonBusy',
     'LinkVariants',
     'ToggleVariants',
@@ -48,7 +48,14 @@ const EXPECTED_STORIES = {
   ],
   foundations: ['Colors', 'Typography', 'IconSizes', 'DividerStates', 'SurfaceLevels'],
   layout: ['StackSpacing', 'GridColumns', 'ScrollAreaStates', 'ResizableStates'],
-  navigation: ['BreadcrumbStates', 'TabsStates', 'MenuLifecycle', 'PaginationStates', 'StepsStates'],
+  navigation: [
+    'BreadcrumbStates',
+    'TabsStates',
+    'TabListStates',
+    'MenuLifecycle',
+    'PaginationStates',
+    'StepsStates'
+  ],
   overlays: [
     'ModalLifecycle',
     'ReducedMotionModal',

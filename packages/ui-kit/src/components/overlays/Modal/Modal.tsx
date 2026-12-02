@@ -4,7 +4,7 @@ import { focusFirst } from '../../../internal/focus'
 import { usePresence } from '../../../internal/presence'
 import { cx } from '../../../internal/polymorphic'
 import styles from './Modal.module.scss'
-import { Button } from '../../actions/Button'
+import { Icon } from '../../foundation/Icon'
 
 export interface ModalProps {
   open: boolean
@@ -112,15 +112,9 @@ export const Modal: React.FC<ModalProps> = ({
           ) : null}
         </div>
         {showClose ? (
-          <Button
-            iconOnly
-            aria-label={closeLabel}
-            variant="ghost"
-            onClick={() => onOpenChange(false)}
-            disabled={busy}
-          >
+          <Icon interactive label={closeLabel} onClick={() => onOpenChange(false)} disabled={busy}>
             <X size={16} aria-hidden="true" />
-          </Button>
+          </Icon>
         ) : null}
       </header>
       {children ? <div className={styles.modalBody}>{children}</div> : null}

@@ -79,23 +79,7 @@
 }
 
 .topbar .more {
-  flex: 0 0 auto;
   width: 28px;
   height: 28px;
-  min-width: 28px;
-  min-height: 28px;
   color: var(--a2l-color-text-secondary);
-  border-radius: var(--a2l-radius-sm);
-}
-
-.menu {
-  display: flex;
-  flex-direction: column;
-  gap: var(--a2l-space-1);
-  min-width: 160px;
-}
-
-.menuItem {
-  width: 100%;
-  justify-content: flex-start;
 }

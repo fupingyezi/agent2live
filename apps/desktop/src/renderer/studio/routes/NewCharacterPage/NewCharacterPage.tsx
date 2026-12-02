@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
+  Icon,
   Modal,
   Field,
   FileDropZone,
@@ -193,15 +194,14 @@ const ReferencePreview: React.FC<ReferencePreviewProps> = ({
             <span>编辑</span>
           </button>
         </div>
-        <Button
-          iconOnly
-          type="button"
+        <Icon
+          interactive
           className={styles['new-character-reference-remove']!}
-          aria-label={`移除参考图 ${reference.file.name}`}
+          label={`移除参考图 ${reference.file.name}`}
           onClick={() => onRemove(reference)}
         >
           <X size={16} aria-hidden="true" />
-        </Button>
+        </Icon>
       </div>
       <figcaption>
         <span title={reference.file.name}>{reference.file.name}</span>
@@ -213,12 +213,12 @@ const ReferencePreview: React.FC<ReferencePreviewProps> = ({
   )
 }
 
-interface ReferencePreviewDialogProps {
+interface ReferencePreviewModalProps {
   reference: CharacterReferenceDraft | null
   onClose: () => void
 }
 
-const ReferencePreviewDialog: React.FC<ReferencePreviewDialogProps> = ({ reference, onClose }) => {
+const ReferencePreviewModal: React.FC<ReferencePreviewModalProps> = ({ reference, onClose }) => {
   const [url, setUrl] = useState<string | null>(null)
   useEffect(() => {
     if (!reference) {
@@ -238,10 +238,10 @@ const ReferencePreviewDialog: React.FC<ReferencePreviewDialogProps> = ({ referen
       onOpenChange={(open) => {
         if (!open) onClose()
       }}
-      className="reference-preview-dialog"
+      className="reference-preview-modal"
     >
       {url ? (
-        <img className={styles['reference-preview-dialog-image']!} src={url} alt={reference?.file.name} />
+        <img className={styles['reference-preview-modal-image']!} src={url} alt={reference?.file.name} />
       ) : null}
     </Modal>
   )
@@ -690,7 +690,7 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
           onComplete={completeReferenceEdit}
         />
       ) : null}
-      <ReferencePreviewDialog reference={previewReference} onClose={() => setPreviewReferenceId(null)} />
+      <ReferencePreviewModal reference={previewReference} onClose={() => setPreviewReferenceId(null)} />
     </div>
   )
 }

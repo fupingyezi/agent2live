@@ -629,7 +629,7 @@ test.describe('Live2D document workbench chain', () => {
 
       // 10. 切换来源立绘：先取消，再确认创建新版本。
       await page.getByTestId('live2d-topbar-overflow').click()
-      await page.getByTestId('live2d-switch-source').click()
+      await page.getByRole('menuitem', { name: /切换来源立绘/ }).click()
       const switchDialog = page.getByTestId('source-switch-dialog')
       await expect(switchDialog).toBeVisible()
       await page.getByRole('button', { name: '取消', exact: true }).click()
@@ -637,7 +637,7 @@ test.describe('Live2D document workbench chain', () => {
       expect((await listVersions(api, seed.live2dProjectId)).length).toBe(1)
 
       await page.getByTestId('live2d-topbar-overflow').click()
-      await page.getByTestId('live2d-switch-source').click()
+      await page.getByRole('menuitem', { name: /切换来源立绘/ }).click()
       await expect(page.getByTestId('source-switch-dialog')).toBeVisible()
       await page.getByRole('button', { name: '创建新的 Live2D 版本', exact: true }).click()
       const versions = await waitFor(
@@ -653,7 +653,7 @@ test.describe('Live2D document workbench chain', () => {
 
       // 11. 打开 v1 历史，确认自己的文档与构建仍在。
       await page.getByTestId('live2d-topbar-overflow').click()
-      await page.getByTestId('live2d-toggle-history').click()
+      await page.getByRole('menuitem', { name: /版本历史/ }).click()
       await expect(page.getByTestId('version-history')).toBeVisible()
       await page.locator(`[data-testid="version-history-row"][data-version-id="${v1}"]`).click()
       await expect(page.getByTestId('live2d-shell')).toHaveAttribute('data-version-id', v1, {

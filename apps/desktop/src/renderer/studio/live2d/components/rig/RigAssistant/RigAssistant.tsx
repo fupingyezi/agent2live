@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
+  Checkbox,
   Field,
   InlineNotice,
   Select,
@@ -220,22 +221,22 @@ const PartRow: React.FC<PartRowProps> = ({ part, layerItems, partOptions, disabl
       <fieldset className={styles.targets}>
         <legend className={styles.targetsLegend}>部件图层</legend>
         {layerItems.map((item) => (
-          <label key={item.id} className={styles.checkboxRow}>
-            <input
-              type="checkbox"
-              aria-label={`部件图层 ${item.name}`}
-              checked={layerIds.includes(item.id)}
-              disabled={disabled}
-              onChange={(event) =>
-                setLayerIds((current) =>
-                  event.target.checked
-                    ? [...new Set([...current, item.id])]
-                    : current.filter((layerId) => layerId !== item.id)
-                )
-              }
-            />
+          <Checkbox
+            key={item.id}
+            className={styles.checkboxRow}
+            aria-label={`部件图层 ${item.name}`}
+            checked={layerIds.includes(item.id)}
+            disabled={disabled}
+            onCheckedChange={(checked) =>
+              setLayerIds((current) =>
+                checked
+                  ? [...new Set([...current, item.id])]
+                  : current.filter((layerId) => layerId !== item.id)
+              )
+            }
+          >
             {item.name}
-          </label>
+          </Checkbox>
         ))}
       </fieldset>
       <Field label={`${part.id} 父部件`}>
@@ -510,22 +511,22 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
                     <span className={styles.muted}>先添加绑定部件。</span>
                   ) : (
                     state.parts.map((part) => (
-                      <label key={part.id} className={styles.checkboxRow}>
-                        <input
-                          type="checkbox"
-                          aria-label={`目标部件 ${part.id}`}
-                          checked={targetPartIds.includes(part.id)}
-                          disabled={controlsDisabled}
-                          onChange={(event) =>
-                            setTargetPartIds((current) =>
-                              event.target.checked
-                                ? [...new Set([...current, part.id])]
-                                : current.filter((id) => id !== part.id)
-                            )
-                          }
-                        />
+                      <Checkbox
+                        key={part.id}
+                        className={styles.checkboxRow}
+                        aria-label={`目标部件 ${part.id}`}
+                        checked={targetPartIds.includes(part.id)}
+                        disabled={controlsDisabled}
+                        onCheckedChange={(checked) =>
+                          setTargetPartIds((current) =>
+                            checked
+                              ? [...new Set([...current, part.id])]
+                              : current.filter((id) => id !== part.id)
+                          )
+                        }
+                      >
                         {part.id}
-                      </label>
+                      </Checkbox>
                     ))
                   )}
                 </fieldset>
@@ -779,22 +780,22 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             <fieldset className={styles.targets}>
               <legend className={styles.targetsLegend}>新部件图层</legend>
               {layerItems.map((item) => (
-                <label key={item.id} className={styles.checkboxRow}>
-                  <input
-                    type="checkbox"
-                    aria-label={`新部件图层 ${item.name}`}
-                    checked={partLayerIds.includes(item.id)}
-                    disabled={controlsDisabled}
-                    onChange={(event) =>
-                      setPartLayerIds((current) =>
-                        event.target.checked
-                          ? [...new Set([...current, item.id])]
-                          : current.filter((layerId) => layerId !== item.id)
-                      )
-                    }
-                  />
+                <Checkbox
+                  key={item.id}
+                  className={styles.checkboxRow}
+                  aria-label={`新部件图层 ${item.name}`}
+                  checked={partLayerIds.includes(item.id)}
+                  disabled={controlsDisabled}
+                  onCheckedChange={(checked) =>
+                    setPartLayerIds((current) =>
+                      checked
+                        ? [...new Set([...current, item.id])]
+                        : current.filter((layerId) => layerId !== item.id)
+                    )
+                  }
+                >
                   {item.name}
-                </label>
+                </Checkbox>
               ))}
             </fieldset>
             <Field label="新部件父部件">

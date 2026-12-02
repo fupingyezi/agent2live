@@ -1,7 +1,7 @@
 import React from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { ArrowUpRight, Settings } from 'lucide-react'
-import { Button, ButtonGroup, Link, Toggle, ToggleGroup } from '../index'
+import { Button, ButtonGroup, Icon, Link, Toggle, ToggleGroup } from '../index'
 import { StoryPanel, StoryStack } from './story-ui'
 
 const meta = {
@@ -41,12 +41,12 @@ export const ButtonStates: Story = {
   )
 }
 
-export const ButtonIconOnly: Story = {
+export const IconInteraction: Story = {
   render: () => (
     <StoryPanel title="仅图标">
-      <Button iconOnly aria-label="设置">
+      <Icon interactive label="设置">
         <Settings size={14} />
-      </Button>
+      </Icon>
     </StoryPanel>
   )
 }
@@ -107,12 +107,12 @@ export const ButtonGroupVariants: Story = {
       </StoryPanel>
       <StoryPanel title="图标动作">
         <ButtonGroup label="画布工具" mode="icon">
-          <Button iconOnly variant="quiet" aria-label="选择">
+          <Icon interactive label="选择">
             <Settings size={14} />
-          </Button>
-          <Button iconOnly variant="quiet" aria-label="移动">
+          </Icon>
+          <Icon interactive label="移动">
             <ArrowUpRight size={14} />
-          </Button>
+          </Icon>
         </ButtonGroup>
       </StoryPanel>
     </StoryStack>

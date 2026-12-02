@@ -44,7 +44,7 @@ import type { Live2DDocumentDto, Live2DEditRunDto } from '../../api/types'
 import { agentRunRefetchInterval } from '../../agents/useAgentRun'
 import {
   AgentRunPanel,
-  LayerMethodDialog,
+  LayerMethodModal,
   LayerReviewCanvas,
   PsdImportControl,
   type LayerMethodInput,
@@ -368,7 +368,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   const [selectedRunId, setSelectedRunId] = React.useState<string | null>(null)
   const [previewMode, setPreviewMode] = React.useState<LayerPreviewMode>('composite')
   const [previewLayerId, setPreviewLayerId] = React.useState<string | null>(null)
-  const [psdDialogOpen, setPsdDialogOpen] = React.useState(false)
+  const [psdModalOpen, setPsdModalOpen] = React.useState(false)
   const [clock, setClock] = React.useState<number>(() => Date.now())
   const [methodOpen, setMethodOpen] = React.useState(false)
   const [methodBusy, setMethodBusy] = React.useState(false)
@@ -684,13 +684,13 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     })
   }
 
-  const openMethodDialog = (): void => {
+  const openMethodModal = (): void => {
     setMethodError(null)
     setMethodOpen(true)
   }
 
   const focusPsdImport = (): void => {
-    setPsdDialogOpen(true)
+    setPsdModalOpen(true)
   }
 
   if (documentsQuery.isPending || candidatesQuery.isPending) {
@@ -808,7 +808,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
               <Button
                 variant="secondary"
                 disabled={layerReadyAssetId === null || controlsDisabled}
-                onClick={openMethodDialog}
+                onClick={openMethodModal}
               >
                 重新分层
               </Button>
@@ -820,7 +820,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
                 <Button
                   variant="secondary"
                   disabled={layerReadyAssetId === null || controlsDisabled}
-                  onClick={openMethodDialog}
+                  onClick={openMethodModal}
                 >
                   重新分层
                 </Button>
@@ -836,7 +836,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
                 <Button
                   variant="secondary"
                   disabled={layerReadyAssetId === null || controlsDisabled}
-                  onClick={openMethodDialog}
+                  onClick={openMethodModal}
                 >
                   重新分层
                 </Button>
@@ -877,7 +877,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
                 ) : null}
                 <section className={styles.pathBlock} aria-label="生成图层文档">
                   <h2 className={styles.pathTitle}>生成图层文档</h2>
-                  <Button size="sm" variant="primary" disabled={controlsDisabled} onClick={openMethodDialog}>
+                  <Button size="sm" variant="primary" disabled={controlsDisabled} onClick={openMethodModal}>
                     选择分解方式
                   </Button>
                 </section>
@@ -914,8 +914,8 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
       </WorkbenchLayout>
 
       <Modal
-        open={psdDialogOpen}
-        onOpenChange={setPsdDialogOpen}
+        open={psdModalOpen}
+        onOpenChange={setPsdModalOpen}
         title="导入自己的 PSD"
         description="导入会直接写入图层文档，可撤销。"
       >
@@ -926,19 +926,19 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
           error={null}
           onUpload={async (file, signal) => {
             await uploadPsd(file, signal)
-            setPsdDialogOpen(false)
+            setPsdModalOpen(false)
           }}
         />
       </Modal>
 
-      <LayerMethodDialog
+      <LayerMethodModal
         open={methodOpen}
         busy={methodBusy}
         error={methodError}
         onCancel={() => setMethodOpen(false)}
         onImportPsd={() => {
           setMethodOpen(false)
-          setPsdDialogOpen(true)
+          setPsdModalOpen(true)
         }}
         onStart={startSeeThrough}
       />

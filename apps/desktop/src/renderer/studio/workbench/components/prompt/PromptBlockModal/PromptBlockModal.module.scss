@@ -1,0 +1,37 @@
+.wb3-modal-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-3);
+}
+.wb3-modal-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--a2l-space-4);
+}
+.wb3-modal-inline > * {
+  flex: 1 1 200px;
+}
+.wb3-modal-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+}
+.wb3-modal-field-label {
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-label-size);
+  font-weight: var(--a2l-text-label-weight);
+  line-height: var(--a2l-text-label-line);
+}
+.wb3-modal-counter {
+  margin: 0;
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-caption-size);
+  text-align: right;
+}
+.wb3-modal-spacer {
+  flex: 1 1 auto;
+}
+[role='dialog'].wb3-block-modal {
+  width: min(640px, calc(100vw - 48px));
+  max-height: min(840px, calc(100vh - 24px));
+}

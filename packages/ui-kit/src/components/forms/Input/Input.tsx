@@ -2,7 +2,7 @@ import React, { forwardRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { cx } from '../../../internal/polymorphic'
 import styles from './Input.module.scss'
-import { Button } from '../../actions/Button'
+import { Icon } from '../../foundation/Icon'
 
 export interface InputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'prefix'> {
   invalid?: boolean
@@ -58,18 +58,17 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
       />
       {suffix ? <span className={styles.affix}>{suffix}</span> : null}
       {hasClear ? (
-        <Button
-          iconOnly
-          variant="quiet"
-          aria-label={clearLabel}
-          className={styles.clear}
+        <Icon
+          interactive
+          label={clearLabel}
+          className={styles.clear!}
           onClick={() => {
             if (value === undefined) setInnerValue('')
             onValueChange?.('')
           }}
         >
           <X size={14} aria-hidden="true" />
-        </Button>
+        </Icon>
       ) : null}
     </div>
   )

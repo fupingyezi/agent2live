@@ -1,7 +1,7 @@
 import React from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { userEvent, within } from 'storybook/test'
-import { Breadcrumb, Button, Menu, Pagination, Steps, Tabs } from '../index'
+import { Breadcrumb, Button, Menu, Pagination, Steps, TabList, Tabs } from '../index'
 import { StoryPanel } from './story-ui'
 
 const meta = {
@@ -42,6 +42,31 @@ export const TabsStates: Story = {
       />
     </StoryPanel>
   )
+}
+
+interface TabListDemoProps {}
+
+const TabListDemo: React.FC<TabListDemoProps> = () => {
+  const [value, setValue] = React.useState('overview')
+  return (
+    <StoryPanel title="独立 TabList">
+      <TabList
+        label="章节"
+        value={value}
+        onValueChange={setValue}
+        items={[
+          { id: 'overview', label: '概览' },
+          { id: 'details', label: '详情' },
+          { id: 'history', label: '历史', disabled: true }
+        ]}
+      />
+      <p>当前：{value}</p>
+    </StoryPanel>
+  )
+}
+
+export const TabListStates: Story = {
+  render: () => <TabListDemo />
 }
 
 export const MenuLifecycle: Story = {

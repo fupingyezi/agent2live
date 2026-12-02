@@ -12,7 +12,7 @@ export {
 /** 图层阶段的审查画布、候选列表、PSD 导入与分解方式选择。 */
 export {
   LayerCandidateList,
-  LayerMethodDialog,
+  LayerMethodModal,
   LayerReviewCanvas,
   PSD_IMPORT_MAX_BYTES,
   PsdImportControl,
@@ -56,13 +56,13 @@ export {
   cancelSourceSwitch,
   duplicateSourceVersionId,
   resolveSourceSwitch,
-  SourceVersionDialog,
+  SourceVersionModal,
   sourceSwitchErrorMessage,
   sourceSwitchRequest,
   sourceSwitchTarget,
   sourceVersionCreatePayload,
-  VisionConsentDialog
-} from './dialogs'
+  VisionConsentModal
+} from './modals'
 
 /** 版本历史列表。 */
 export { VersionHistory, versionHistoryRows } from './history'
@@ -70,7 +70,7 @@ export type { PreparationEditorProps, ReadyArtCandidatesProps, ReadyArtUploadPro
 export type { SourceArtCardProps, SuitabilityReportProps } from './preparation'
 export type { LayerCandidateListProps, PsdImportControlProps } from './layers'
 export type { LayerPreviewMode, LayerReviewCanvasProps } from './layers'
-export type { LayerMethodDialogProps, LayerMethodInput } from './layers'
+export type { LayerMethodModalProps, LayerMethodInput } from './layers'
 export type { LayerAssistantProps, LayerTreeProps, PsdCanvasProps, SelectionToolsProps } from './psd'
 export type {
   BuildStatusProps,
@@ -93,11 +93,11 @@ export type {
   SourceSwitchInput,
   SourceSwitchRequest,
   SourceSwitchTarget
-} from './dialogs'
+} from './modals'
 export type {
-  SourceVersionDialogProps,
-  VisionConsentDialogProps,
+  SourceVersionModalProps,
+  VisionConsentModalProps,
   VisionConsentInput,
   VisionModelOption
-} from './dialogs'
+} from './modals'
 export type { VersionHistoryProps, VersionHistoryRow } from './history'

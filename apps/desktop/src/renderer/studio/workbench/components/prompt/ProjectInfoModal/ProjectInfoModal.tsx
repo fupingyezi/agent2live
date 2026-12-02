@@ -1,0 +1,130 @@
+import React from 'react'
+import type { ArtProjectDto, ArtVersionDto, PromptVersionDto } from '@studio/api'
+import { useAssetUrl } from '@studio/hooks'
+import { formatDateTime, formatStage, stageTone } from '@studio/format'
+import { Button, Modal, StatusPill } from '@agent2live/ui-kit'
+import { ART_SOURCE_LABELS } from '../../../prompt-labels'
+import styles from './ProjectInfoModal.module.scss'
+
+interface ArtThumbProps {
+  assetId: string
+  label: string
+}
+
+const ArtThumb: React.FC<ArtThumbProps> = ({ assetId, label }) => {
+  const { url, isLoading } = useAssetUrl(assetId)
+  return (
+    <div className={styles['thumb']!}>
+      {url ? <img src={url} alt={label} /> : <span>{isLoading ? '…' : '—'}</span>}
+    </div>
+  )
+}
+
+interface VersionRowProps {
+  label: string
+  value: string
+  detail: string
+}
+
+const VersionRow: React.FC<VersionRowProps> = ({ label, value, detail }) => (
+  <div className={styles['version-row']!}>
+    <span className={styles['version-label']!}>{label}</span>
+    <span className={styles['version-value']!}>{value}</span>
+    <span className={styles['version-detail']!}>{detail}</span>
+  </div>
+)
+
+export interface ProjectInfoModalProps {
+  open: boolean
+  project: ArtProjectDto
+  characterTitle: string
+  characterSummary: string | null
+  promptVersion: PromptVersionDto | null
+  artVersions: ArtVersionDto[]
+  onClose(): void
+}
+
+export const ProjectInfoModal: React.FC<ProjectInfoModalProps> = ({
+  open,
+  project,
+  characterTitle,
+  characterSummary,
+  promptVersion,
+  artVersions,
+  onClose
+}) => {
+  const activeArtVersion =
+    artVersions.find((version) => version.id === project.activeVersionId) ?? artVersions[0] ?? null
+  const blockCount = promptVersion
+    ? promptVersion.state.blocks.length + promptVersion.state.negativeBlocks.length
+    : 0
+  const referenceCount = promptVersion?.state.materialRefs.length ?? 0
+
+  return (
+    <Modal
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+      title="项目信息"
+      className={styles['project-info-modal']!}
+      footer={
+        <Button type="button" variant="secondary" onClick={onClose}>
+          关闭
+        </Button>
+      }
+    >
+      <div className={styles['content']!}>
+        <div className={styles['character']!}>
+          {activeArtVersion ? (
+            <ArtThumb assetId={activeArtVersion.artworkAssetId} label={`${characterTitle} 当前立绘`} />
+          ) : (
+            <div className={styles['thumb']!} data-empty="true">
+              <span>—</span>
+            </div>
+          )}
+          <div className={styles['character-copy']!}>
+            <strong>{characterTitle}</strong>
+            {characterSummary ? <span>{characterSummary}</span> : null}
+          </div>
+          <StatusPill label={formatStage(project.stage)} tone={stageTone(project.stage)} />
+        </div>
+
+        <section className={styles['section']!}>
+          <header className={styles['section-head']!}>
+            <h3>当前内容</h3>
+          </header>
+          <div className={styles['version-table']!}>
+            <VersionRow
+              label="提示词"
+              value={promptVersion ? `第 ${promptVersion.versionNumber} 版` : '未生成'}
+              detail={promptVersion ? `${blockCount} 个条目` : '还没有提示词版本'}
+            />
+            <VersionRow
+              label="立绘"
+              value={activeArtVersion ? '当前立绘' : '未生成'}
+              detail={activeArtVersion ? ART_SOURCE_LABELS[activeArtVersion.sourceKind] : '等提示词生成'}
+            />
+            <VersionRow label="分层" value="未生成" detail="待生成" />
+            <VersionRow label="绑定" value="未生成" detail="待开始" />
+          </div>
+        </section>
+
+        <div className={styles['stats']!}>
+          <div>
+            <span>参考图</span>
+            <strong>{`${referenceCount} / 14`}</strong>
+          </div>
+          <div>
+            <span>创建</span>
+            <strong>{formatDateTime(project.createdAt)}</strong>
+          </div>
+          <div>
+            <span>近期改动</span>
+            <strong>{formatDateTime(project.updatedAt)}</strong>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  )
+}

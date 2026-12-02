@@ -10,7 +10,11 @@ export type { DisclosureProps } from './Disclosure'
 
 /** 可切换内容面板并管理焦点的标签导航。 */
 export { Tabs } from './Tabs'
-export type { TabItem, TabsProps } from './Tabs'
+export type { TabsProps } from './Tabs'
+
+/** 不携带内容面板的标签导航，用于控制页面外部内容。 */
+export { TabList } from './TabList'
+export type { TabItem, TabListProps } from './TabList'
 
 /** 说明当前页面层级的面包屑。 */
 export { Breadcrumb } from './Breadcrumb'
