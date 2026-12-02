@@ -1,6 +1,5 @@
 import React from 'react'
-import { cx } from '../../../internal/polymorphic'
-import styles from './CountBadge.module.scss'
+import { Badge } from '../../data-display/Badge'
 
 export interface CountBadgeProps {
   value: number
@@ -9,10 +8,5 @@ export interface CountBadgeProps {
 }
 
 export const CountBadge: React.FC<CountBadgeProps> = ({ value, max = 99, className }) => {
-  const overflow = value > max
-  return (
-    <span className={cx(styles.countBadge, className)} data-state={overflow ? 'overflow' : 'default'}>
-      {overflow ? `${max}+` : value}
-    </span>
-  )
+  return <Badge value={value} max={max} {...(className === undefined ? {} : { className })} />
 }

@@ -1,0 +1,21 @@
+.pill {
+  display: inline-flex;
+  height: 26px;
+  padding: 0 var(--a2l-space-3);
+  align-items: center;
+  color: var(--a2l-color-text-secondary);
+  background: var(--a2l-color-surface-subtle);
+  border-radius: 999px;
+  font-size: var(--a2l-text-caption-size);
+  white-space: nowrap;
+}
+
+.pill[data-state='accent'] {
+  color: var(--a2l-color-accent-strong);
+  background: var(--a2l-color-accent-soft);
+}
+
+.pill[data-state='warning'] {
+  color: var(--a2l-color-warning);
+  background: var(--a2l-color-warning-bg);
+}

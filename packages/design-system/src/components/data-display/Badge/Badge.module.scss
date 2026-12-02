@@ -1,0 +1,15 @@
+.badge {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--a2l-color-on-accent);
+  background: var(--a2l-color-accent);
+  font-size: var(--a2l-text-caption-size);
+  font-variant-numeric: tabular-nums;
+  place-items: center;
+}
+
+.overflow {
+  font-size: var(--a2l-text-micro-size);
+}

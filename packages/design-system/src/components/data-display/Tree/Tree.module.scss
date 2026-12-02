@@ -1,0 +1,96 @@
+.tree,
+.children {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  min-height: 32px;
+  padding-inline-end: var(--a2l-space-2);
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--a2l-radius-xs);
+}
+
+.row:hover {
+  background: var(--a2l-color-surface-subtle);
+}
+
+.row[data-state='selected'] {
+  background: var(--a2l-color-surface-selected);
+}
+
+.expand {
+  display: inline-grid;
+  width: 20px;
+  height: 24px;
+  flex: 0 0 20px;
+  padding: 0;
+  color: var(--a2l-color-text-muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  place-items: center;
+}
+
+.chevron {
+  transition: transform var(--a2l-motion-fast) var(--a2l-ease-standard);
+}
+
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+.spacer {
+  width: 20px;
+  flex: 0 0 20px;
+}
+
+.label {
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 0;
+  overflow: hidden;
+  color: var(--a2l-color-text-secondary);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-size: var(--a2l-text-label-size);
+  cursor: pointer;
+}
+
+.actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--a2l-motion-fast) var(--a2l-ease-standard);
+}
+
+.row:hover .actions,
+.row:focus-within .actions {
+  opacity: 1;
+}
+
+.actions button {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--a2l-color-text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--a2l-radius-xs);
+  cursor: pointer;
+  place-items: center;
+}
+
+.actions button:hover {
+  color: var(--a2l-color-text);
+  background: var(--a2l-color-surface);
+}

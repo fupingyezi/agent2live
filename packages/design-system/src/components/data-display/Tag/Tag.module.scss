@@ -1,11 +1,27 @@
 .tag {
   display: inline-flex;
   align-items: center;
-  min-height: 24px;
+  min-height: 20px;
   padding: 0 var(--a2l-space-2);
-  border-radius: var(--a2l-radius-xs);
+  border-radius: var(--a2l-radius-sm);
   background: var(--a2l-color-surface-subtle);
   color: var(--a2l-color-text-secondary);
-  font-size: var(--a2l-text-meta-size);
-  line-height: var(--a2l-text-meta-line);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+}
+
+.tag[data-state='accent'],
+.tag[data-state='success'] {
+  color: var(--a2l-color-accent-strong);
+  background: var(--a2l-color-accent-soft);
+}
+
+.tag[data-state='warning'] {
+  color: var(--a2l-color-warning);
+  background: var(--a2l-color-warning-bg);
+}
+
+.tag[data-state='danger'] {
+  color: var(--a2l-color-danger);
+  background: var(--a2l-color-danger-border);
 }

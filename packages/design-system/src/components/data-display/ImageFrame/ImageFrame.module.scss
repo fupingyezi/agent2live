@@ -2,10 +2,32 @@
   position: relative;
   overflow: hidden;
   border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-md);
+  border-radius: var(--a2l-radius-sm);
   background: var(--a2l-color-surface-subtle);
 }
 .imageFrame[data-state='selected'] {
   border-color: var(--a2l-color-accent);
   box-shadow: 0 0 0 2px var(--a2l-color-accent-soft);
+}
+
+.imageFrame[data-state='error'] {
+  background: var(--a2l-color-surface-subtle);
+}
+
+.ratio16x9 {
+  aspect-ratio: 16 / 9;
+}
+
+.ratio1x1 {
+  aspect-ratio: 1;
+}
+
+.ratio3x4 {
+  aspect-ratio: 3 / 4;
+}
+
+.imageFrame > img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
