@@ -1,50 +1,25 @@
-import React, { forwardRef, useState } from 'react'
-import { X } from 'lucide-react'
-import { cx } from '../../../internal/polymorphic'
-import styles from './SearchField.module.scss'
-import { Button } from '../../actions/Button'
+import React, { forwardRef } from 'react'
+import { Search } from 'lucide-react'
+import { Input, type InputProps } from '../Input'
 
-export interface SearchFieldProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> {
+export interface SearchFieldProps extends Omit<InputProps, 'type' | 'prefix'> {
   clearLabel: string
-  onValueChange?: (value: string) => void
+  shortcut?: string
 }
 
 export const SearchField = forwardRef<HTMLInputElement, SearchFieldProps>(function SearchField(
-  { clearLabel, onValueChange, onChange, value, defaultValue, className, ...rest },
+  { clearLabel, shortcut, ...rest },
   ref
 ) {
-  const [innerValue, setInnerValue] = useState(String(defaultValue ?? ''))
-  const currentValue = value === undefined ? innerValue : String(value)
-
   return (
-    <div className={cx(styles.searchField, className)}>
-      <input
-        ref={ref}
-        type="search"
-        className={styles.searchInput}
-        value={value}
-        defaultValue={defaultValue}
-        onChange={(event) => {
-          if (value === undefined) setInnerValue(event.target.value)
-          onChange?.(event)
-          onValueChange?.(event.target.value)
-        }}
-        {...rest}
-      />
-      {currentValue ? (
-        <Button
-          iconOnly
-          aria-label={clearLabel}
-          variant="ghost"
-          className={styles.searchClear}
-          onClick={() => {
-            if (value === undefined) setInnerValue('')
-            onValueChange?.('')
-          }}
-        >
-          <X size={16} aria-hidden="true" />
-        </Button>
-      ) : null}
-    </div>
+    <Input
+      {...rest}
+      ref={ref}
+      type="search"
+      clearable
+      clearLabel={clearLabel}
+      prefix={<Search size={14} aria-hidden="true" />}
+      suffix={shortcut ? <span>{shortcut}</span> : undefined}
+    />
   )
 })

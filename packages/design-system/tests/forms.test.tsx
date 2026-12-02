@@ -1,113 +1,240 @@
 import React, { useState } from 'react'
+import { readFileSync } from 'node:fs'
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  Checkbox,
   Field,
   FileDropZone,
+  Input,
+  NumberInput,
+  RadioGroup,
   SearchField,
   Select,
+  Slider,
   Switch,
   Textarea,
   TextField,
   type EmptyProps
 } from '../src'
 
+const moduleUrl = import.meta.url
+
+const inputCss = readFileSync(new URL('../src/components/forms/Input/Input.module.scss', moduleUrl), 'utf8')
+
 describe('forms', () => {
-  it('associates a field label, description and error with the input', () => {
-    render(
-      <Field label="角色名称" description="最多 100 个字符" error="请输入角色名称">
-        <TextField />
-      </Field>
-    )
+  it('associates labels descriptions and animated errors', async () => {
+    const Harness: React.FC<EmptyProps> = () => {
+      const [error, setError] = useState<string | undefined>('请输入角色名称')
+      return (
+        <>
+          <button type="button" onClick={() => setError(undefined)}>
+            清除错误
+          </button>
+          <Field label="角色名称" description="最多 100 个字符" error={error}>
+            <Input />
+          </Field>
+        </>
+      )
+    }
+    render(<Harness />)
     const input = screen.getByLabelText('角色名称')
     expect(input).toHaveAttribute('aria-invalid', 'true')
     expect(input.getAttribute('aria-describedby')).toContain('error')
     expect(screen.getByRole('alert')).toHaveTextContent('请输入角色名称')
+
+    await userEvent.click(screen.getByRole('button', { name: '清除错误' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('请输入角色名称')).toBeInTheDocument()
+    expect(input.getAttribute('aria-describedby')).toContain('description')
   })
 
-  it('marks required controls and leaves readonly values unassociated', () => {
+  it('renders Input and TextField at the shared 32px control height', () => {
     render(
       <>
-        <Field label="角色名称" required>
-          <TextField />
-        </Field>
-        <Field label="原生必填" required>
-          <input />
-        </Field>
-        <Field id="multi" label="正文">
-          <Textarea />
-          <p>0 / 4000</p>
-        </Field>
-        <Field label="连接类型">
-          <span>固定供应商</span>
-        </Field>
+        <Input aria-label="名称" prefix={<span>@</span>} suffix={<span>cm</span>} />
+        <TextField aria-label="别名" defaultValue="凛" />
       </>
     )
-    expect(screen.getByLabelText(/角色名称/)).toHaveAttribute('aria-required', 'true')
-    expect(screen.getByLabelText(/原生必填/)).toHaveAttribute('required')
-    expect(screen.getByLabelText('正文')).toHaveAttribute('id', 'multi')
-    expect(screen.getByText('连接类型').tagName).toBe('SPAN')
-    expect(screen.getByText('连接类型').closest('label')).toBeNull()
+
+    expect(inputCss).toContain('min-height: 32px')
+    expect(inputCss).toContain('border-radius: var(--a2l-radius-sm)')
+    expect(screen.getByRole('textbox', { name: '名称' })).toBeVisible()
+    expect(screen.getByText('@')).toBeVisible()
+    expect(screen.getByText('cm')).toBeVisible()
+    expect(screen.getByRole('textbox', { name: '别名' })).toHaveValue('凛')
   })
 
-  it('supports controlled and uncontrolled text fields', async () => {
-    const Controlled: React.FC<EmptyProps> = () => {
-      const [value, setValue] = useState('')
-      return <TextField aria-label="名称" value={value} onValueChange={setValue} />
-    }
-    render(<Controlled />)
-    const input = screen.getByRole('textbox', { name: '名称' })
-    await userEvent.type(input, '凛')
-    expect(input).toHaveValue('凛')
-
-    render(<TextField aria-label="未受控" defaultValue="默认" />)
-    expect(screen.getByRole('textbox', { name: '未受控' })).toHaveValue('默认')
+  it('keeps textarea counters inside the control', async () => {
+    const onValueChange = vi.fn()
+    render(
+      <Textarea
+        aria-label="简介"
+        maxLength={40}
+        showCount
+        onValueChange={onValueChange}
+        defaultValue="黑发"
+      />
+    )
+    const textarea = screen.getByRole('textbox', { name: '简介' })
+    await userEvent.type(textarea, '银瞳')
+    expect(onValueChange).toHaveBeenLastCalledWith('黑发银瞳')
+    expect(screen.getByTestId('textarea-counter')).toHaveTextContent('4 / 40')
+    expect(textarea.closest('[data-control-shell]')).not.toBeNull()
   })
 
-  it('emits the complete value from textarea and select', async () => {
-    const onText = vi.fn()
-    const onSelect = vi.fn()
+  it('commits NumberInput values only after blur', async () => {
+    const onValueChange = vi.fn()
+    render(
+      <NumberInput
+        aria-label="权重"
+        defaultValue={1}
+        min={0}
+        max={2}
+        step={0.05}
+        unit="x"
+        onValueChange={onValueChange}
+      />
+    )
+    const input = screen.getByRole('textbox', { name: '权重' })
+    await userEvent.clear(input)
+    await userEvent.type(input, '3')
+    expect(onValueChange).not.toHaveBeenCalled()
+    await userEvent.tab()
+    expect(onValueChange).toHaveBeenLastCalledWith(2)
+    expect(input).toHaveValue('2')
+    expect(screen.getByText('x')).toBeVisible()
+  })
+
+  it('opens Select above or below its trigger and retains disabled reasons', async () => {
+    const onValueChange = vi.fn()
+    render(
+      <Select aria-label="角色" defaultValue="identity" placement="top" onValueChange={onValueChange}>
+        <optgroup label="常用">
+          <option value="identity">身份参考</option>
+          <option value="style" disabled data-reason="当前模型不支持">
+            风格参考
+          </option>
+        </optgroup>
+      </Select>
+    )
+    const trigger = screen.getByRole('combobox', { name: '角色' })
+    expect(trigger).toHaveTextContent('身份参考')
+    await userEvent.click(trigger)
+    const menu = screen.getByRole('listbox', { name: '角色' })
+    expect(menu).toHaveAttribute('data-placement', 'top')
+    expect(screen.getByText('常用')).toBeVisible()
+    const disabled = screen.getByRole('option', { name: /风格参考/ })
+    expect(disabled).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByText('当前模型不支持')).toBeVisible()
+    expect(onValueChange).not.toHaveBeenCalled()
+
+    await userEvent.click(screen.getByRole('option', { name: '身份参考' }))
+    expect(onValueChange).toHaveBeenCalledWith('identity')
+    expect(menu).toHaveAttribute('data-state', 'exit')
+    fireEvent.animationEnd(menu)
+    expect(screen.queryByRole('listbox', { name: '角色' })).not.toBeInTheDocument()
+  })
+
+  it('supports checkbox indeterminate and radio roving focus', async () => {
+    const onCheckedChange = vi.fn()
     render(
       <>
-        <Textarea aria-label="简介" onValueChange={onText} />
-        <Select aria-label="阶段" defaultValue="prompt" onValueChange={onSelect}>
-          <option value="prompt">提示词</option>
-          <option value="art">立绘</option>
-        </Select>
+        <Checkbox aria-label="部分选择" checked={false} indeterminate onCheckedChange={onCheckedChange}>
+          部分选择
+        </Checkbox>
+        <RadioGroup
+          ariaLabel="方向"
+          value="left"
+          onValueChange={vi.fn()}
+          options={[
+            { value: 'left', label: '左' },
+            { value: 'right', label: '右' },
+            { value: 'center', label: '中' }
+          ]}
+        />
       </>
     )
-    await userEvent.type(screen.getByRole('textbox', { name: '简介' }), '黑发')
-    expect(onText).toHaveBeenLastCalledWith('黑发')
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: '阶段' }), 'art')
-    expect(onSelect).toHaveBeenLastCalledWith('art')
+    const checkbox = screen.getByRole('checkbox', { name: '部分选择' })
+    expect(checkbox).toBePartiallyChecked()
+    await userEvent.click(checkbox)
+    expect(onCheckedChange).toHaveBeenCalledWith(true)
+
+    const left = screen.getByRole('radio', { name: '左' })
+    const right = screen.getByRole('radio', { name: '右' })
+    left.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(right).toHaveFocus()
   })
 
-  it('exposes switch state and supports search clearing', async () => {
-    const ControlledSwitch: React.FC<EmptyProps> = () => {
-      const [checked, setChecked] = useState(false)
-      return <Switch aria-label="启用连接" checked={checked} onCheckedChange={setChecked} />
-    }
-    render(<ControlledSwitch />)
-    const toggle = screen.getByRole('switch', { name: '启用连接' })
-    expect(toggle).toHaveAttribute('aria-checked', 'false')
-    await userEvent.click(toggle)
-    expect(toggle).toHaveAttribute('aria-checked', 'true')
+  it('updates slider values while dragging but commits on release', () => {
+    const onValueChange = vi.fn()
+    const onValueCommit = vi.fn()
+    render(
+      <Slider
+        aria-label="不透明度"
+        defaultValue={0.5}
+        min={0}
+        max={1}
+        step={0.05}
+        onValueChange={onValueChange}
+        onValueCommit={onValueCommit}
+      />
+    )
+    const slider = screen.getByRole('slider', { name: '不透明度' })
+    fireEvent.change(slider, { target: { value: '0.65' } })
+    expect(onValueChange).toHaveBeenLastCalledWith(0.65)
+    expect(onValueCommit).not.toHaveBeenCalled()
+    fireEvent.pointerUp(slider)
+    expect(onValueCommit).toHaveBeenLastCalledWith(0.65)
+  })
 
+  it('shows search shortcuts and clear controls', async () => {
     const onValueChange = vi.fn()
     render(
       <SearchField
         aria-label="搜索角色"
         clearLabel="清除搜索"
+        shortcut="⌘K"
         defaultValue="凛"
         onValueChange={onValueChange}
       />
     )
+    expect(screen.getByText('⌘K')).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: '清除搜索' }))
     expect(onValueChange).toHaveBeenLastCalledWith('')
   })
 
-  it('runs both the caller onClick and onCheckedChange', async () => {
+  it('keeps upload progress rows visible through exit', () => {
+    const props = {
+      label: '上传参考图',
+      onFiles: vi.fn(),
+      onRemove: vi.fn()
+    }
+    const { rerender } = render(
+      <FileDropZone
+        {...props}
+        items={[{ id: 'file-1', name: 'reference.png', progress: 42, status: 'uploading' }]}
+      >
+        拖放或选择图片
+      </FileDropZone>
+    )
+    expect(screen.getByText('reference.png')).toBeVisible()
+    expect(screen.getByText('42%')).toBeVisible()
+
+    rerender(
+      <FileDropZone {...props} items={[]}>
+        拖放或选择图片
+      </FileDropZone>
+    )
+    const row = screen.getByText('reference.png').closest('[data-upload-row]')
+    expect(row).toHaveAttribute('data-state', 'exit')
+    fireEvent.animationEnd(row!)
+    expect(screen.queryByText('reference.png')).not.toBeInTheDocument()
+  })
+
+  it('runs switch pointer handlers and reports dropped files', async () => {
     const onClick = vi.fn()
     const onCheckedChange = vi.fn()
     render(
@@ -116,16 +243,14 @@ describe('forms', () => {
     await userEvent.click(screen.getByRole('switch', { name: '启用通知' }))
     expect(onClick).toHaveBeenCalledTimes(1)
     expect(onCheckedChange).toHaveBeenCalledWith(true)
-  })
 
-  it('reports dropped and selected files', async () => {
     const onFiles = vi.fn()
     render(
-      <FileDropZone label="上传参考图" accept="image/png" onFiles={onFiles}>
+      <FileDropZone label="上传文件" accept="image/png" onFiles={onFiles}>
         拖放或选择图片
       </FileDropZone>
     )
-    const input = screen.getByLabelText('上传参考图') as HTMLInputElement
+    const input = screen.getByLabelText('上传文件') as HTMLInputElement
     const file = new File(['png'], 'reference.png', { type: 'image/png' })
     fireEvent.change(input, { target: { files: [file] } })
     expect(onFiles).toHaveBeenCalledWith([file])

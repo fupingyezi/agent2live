@@ -1,5 +1,6 @@
-import React, { useId } from 'react'
+import React, { useEffect, useId, useState } from 'react'
 import { cx } from '../../../internal/polymorphic'
+import { CollapsedRegion } from '../../../internal/CollapsedRegion/CollapsedRegion'
 import styles from './Field.module.scss'
 
 export interface FieldProps {
@@ -38,6 +39,16 @@ export const Field: React.FC<FieldProps> = ({
   const descriptionId = `${fieldId}-description`
   const errorId = `${fieldId}-error`
   const invalid = error !== undefined && error !== null && error !== ''
+  const [lastDescription, setLastDescription] = useState(description)
+  const [lastError, setLastError] = useState(error)
+
+  useEffect(() => {
+    if (description !== undefined) setLastDescription(description)
+  }, [description])
+
+  useEffect(() => {
+    if (error !== undefined && error !== null && error !== '') setLastError(error)
+  }, [error])
 
   const childArray = React.Children.toArray(children)
   const labelableIndex = childArray.findIndex((child) => {
@@ -83,16 +94,16 @@ export const Field: React.FC<FieldProps> = ({
         <span className={styles.fieldLabel}>{label}</span>
       )}
       {control}
-      {description ? (
+      <CollapsedRegion open={Boolean(description)}>
         <p id={descriptionId} className={styles.fieldDescription}>
-          {description}
+          {description ?? lastDescription}
         </p>
-      ) : null}
-      {invalid ? (
-        <p id={errorId} className={styles.fieldError} role="alert">
-          {error}
+      </CollapsedRegion>
+      <CollapsedRegion open={invalid}>
+        <p id={errorId} className={styles.fieldError} role={invalid ? 'alert' : undefined}>
+          {error ?? lastError}
         </p>
-      ) : null}
+      </CollapsedRegion>
     </div>
   )
 }

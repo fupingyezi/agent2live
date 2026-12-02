@@ -15,6 +15,18 @@ import type {
   Live2DProjectVersionDto
 } from '../../api/types'
 
+async function chooseSelectValue(
+  user: ReturnType<typeof userEvent.setup>,
+  control: HTMLElement,
+  value: string
+): Promise<void> {
+  await user.click(control)
+  const listbox = await screen.findByRole('listbox')
+  const option = listbox.querySelector<HTMLElement>(`[data-value="${value}"]`)
+  if (!option) throw new Error(`Select option ${value} is missing`)
+  await user.click(option)
+}
+
 const queryApi = vi.hoisted(() => ({
   listLive2DDocuments: vi.fn(),
   getLive2DDocument: vi.fn(),
@@ -520,17 +532,22 @@ describe('LayerView', () => {
     await user.click(screen.getByRole('button', { name: '选择分解方式' }))
     const dialog = await screen.findByRole('dialog')
     const method = within(dialog).getByLabelText('分解方式')
-    expect(within(method).getByRole('option', { name: '导入自己的 PSD' })).toBeInTheDocument()
-    expect(within(method).getByRole('option', { name: '私有 See-through Worker' })).toBeInTheDocument()
-    expect(within(method).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
+    await user.click(method)
+    const methodList = await screen.findByRole('listbox')
+    expect(within(methodList).getByRole('option', { name: '导入自己的 PSD' })).toBeInTheDocument()
+    expect(within(methodList).getByRole('option', { name: '私有 See-through Worker' })).toBeInTheDocument()
+    expect(within(methodList).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
 
-    await user.selectOptions(method, 'hf_space')
-    expect(within(dialog).getByLabelText('分辨率')).toHaveValue('1280')
+    await user.click(within(methodList).getByRole('option', { name: 'Hugging Face Space' }))
+    expect(within(dialog).getByLabelText('分辨率')).toHaveTextContent('1280')
+    await user.click(within(dialog).getByLabelText('分辨率'))
+    const resolutionList = await screen.findByRole('listbox')
     expect(
-      Array.from(within(dialog).getByLabelText('分辨率').querySelectorAll('option')).map(
-        (option) => option.value
+      Array.from(resolutionList.querySelectorAll('[role="option"]')).map((option) =>
+        option.getAttribute('data-value')
       )
     ).toEqual(['768', '832', '896', '960', '1024', '1088', '1152', '1216', '1280'])
+    await user.keyboard('{Escape}')
     expect(
       within(dialog).getByRole('switch', {
         name: '拆分手臂、眼睛和耳朵的左右层'
@@ -640,9 +657,9 @@ describe('LayerView', () => {
     expect(screen.getByTestId('layer-candidate-edit_run_new')).toHaveAttribute('data-selected', 'true')
     expect(screen.queryByTestId('layer-candidate-edit_run_old')).not.toBeInTheDocument()
     const select = screen.getByLabelText('选择图层候选')
-    expect(select).toHaveValue('edit_run_new')
+    expect(select).toHaveAttribute('data-value', 'edit_run_new')
 
-    await user.selectOptions(select, 'edit_run_old')
+    await chooseSelectValue(user, select, 'edit_run_old')
     expect(screen.getByTestId('layer-candidate-edit_run_old')).toHaveAttribute('data-selected', 'true')
     expect(screen.queryByTestId('layer-candidate-edit_run_new')).not.toBeInTheDocument()
   })
@@ -684,8 +701,8 @@ describe('LayerView', () => {
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const dialog = await screen.findByRole('dialog')
-    await user.selectOptions(within(dialog).getByLabelText('分解方式'), 'hf_space')
-    await user.selectOptions(within(dialog).getByLabelText('分辨率'), '1024')
+    await chooseSelectValue(user, within(dialog).getByLabelText('分解方式'), 'hf_space')
+    await chooseSelectValue(user, within(dialog).getByLabelText('分辨率'), '1024')
     await user.type(within(dialog).getByLabelText('种子'), '42')
     await user.click(within(dialog).getByRole('button', { name: '开始分解' }))
 
@@ -704,15 +721,17 @@ describe('LayerView', () => {
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const dialog = await screen.findByRole('dialog')
     const method = within(dialog).getByLabelText('分解方式')
-    expect(within(method).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
-    expect(within(method).getByRole('option', { name: '私有 See-through Worker' })).toBeInTheDocument()
+    await user.click(method)
+    const methodList = await screen.findByRole('listbox')
+    expect(within(methodList).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
+    expect(within(methodList).getByRole('option', { name: '私有 See-through Worker' })).toBeInTheDocument()
 
-    await user.selectOptions(method, 'private_worker')
+    await user.click(within(methodList).getByRole('option', { name: '私有 See-through Worker' }))
     expect(within(dialog).getByLabelText('服务地址')).toBeInTheDocument()
     expect(within(dialog).getByLabelText('Token')).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: '保存' })).toBeInTheDocument()
 
-    await user.selectOptions(method, 'hf_space')
+    await chooseSelectValue(user, method, 'hf_space')
     expect(within(dialog).getByLabelText('Space 地址')).toBeInTheDocument()
     expect(within(dialog).getByLabelText('Token')).toBeInTheDocument()
   })
@@ -725,7 +744,7 @@ describe('LayerView', () => {
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const dialog = await screen.findByRole('dialog')
     const method = within(dialog).getByLabelText('分解方式')
-    await user.selectOptions(method, 'private_worker')
+    await chooseSelectValue(user, method, 'private_worker')
     await user.type(within(dialog).getByLabelText('服务地址'), 'http://127.0.0.1:8080')
     await user.type(within(dialog).getByLabelText('Token'), 'worker-secret')
     await user.click(within(dialog).getByRole('button', { name: '保存' }))
@@ -735,7 +754,7 @@ describe('LayerView', () => {
       value: 'worker-secret'
     })
 
-    await user.selectOptions(method, 'hf_space')
+    await chooseSelectValue(user, method, 'hf_space')
     await user.type(
       within(dialog).getByLabelText('Space 地址'),
       'https://huggingface.co/spaces/acme/see-through'
@@ -746,10 +765,10 @@ describe('LayerView', () => {
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const reopened = await screen.findByRole('dialog')
     const reopenedMethod = within(reopened).getByLabelText('分解方式')
-    await user.selectOptions(reopenedMethod, 'private_worker')
+    await chooseSelectValue(user, reopenedMethod, 'private_worker')
     expect(within(reopened).getByLabelText('服务地址')).toHaveValue('http://127.0.0.1:8080')
     expect(within(reopened).getByLabelText('Token')).toHaveValue('••••••••')
-    await user.selectOptions(reopenedMethod, 'hf_space')
+    await chooseSelectValue(user, reopenedMethod, 'hf_space')
     expect(within(reopened).getByLabelText('Space 地址')).toHaveValue(
       'https://huggingface.co/spaces/acme/see-through'
     )
@@ -775,7 +794,7 @@ describe('LayerView', () => {
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const dialog = await screen.findByRole('dialog')
-    await user.selectOptions(within(dialog).getByLabelText('分解方式'), 'private_worker')
+    await chooseSelectValue(user, within(dialog).getByLabelText('分解方式'), 'private_worker')
     await user.type(within(dialog).getByLabelText('服务地址'), 'http://127.0.0.1:8080')
     await user.type(within(dialog).getByLabelText('Token'), 'worker-secret')
     await user.click(within(dialog).getByRole('button', { name: '开始分解' }))
@@ -798,7 +817,7 @@ describe('LayerView', () => {
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const dialog = await screen.findByRole('dialog')
-    await user.selectOptions(within(dialog).getByLabelText('分解方式'), 'private_worker')
+    await chooseSelectValue(user, within(dialog).getByLabelText('分解方式'), 'private_worker')
     await user.type(within(dialog).getByLabelText('Token'), 'worker-secret')
     await user.click(within(dialog).getByRole('button', { name: '保存' }))
 

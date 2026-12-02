@@ -1,0 +1,66 @@
+.shell {
+  display: flex;
+  width: 100%;
+  min-height: 32px;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  padding: 0 var(--a2l-space-3);
+  color: var(--a2l-color-text);
+  background: var(--a2l-color-surface);
+  border: var(--a2l-border-width) solid var(--a2l-color-border-strong);
+  border-radius: var(--a2l-radius-sm);
+  transition:
+    border-color var(--a2l-motion-fast) var(--a2l-ease-standard),
+    box-shadow var(--a2l-motion-fast) var(--a2l-ease-standard);
+}
+
+.shell:hover {
+  border-color: var(--a2l-color-text-muted);
+}
+
+.shell:focus-within {
+  border-color: var(--a2l-color-focus);
+  box-shadow: 0 0 0 3px var(--a2l-color-accent-soft);
+}
+
+.invalid {
+  border-color: var(--a2l-color-danger);
+}
+
+.disabled {
+  color: var(--a2l-color-text-muted);
+  background: var(--a2l-color-surface-subtle);
+}
+
+.input {
+  min-width: 0;
+  flex: 1 1 auto;
+  height: 30px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  font: inherit;
+  font-size: var(--a2l-text-label-size);
+  line-height: var(--a2l-text-label-line);
+}
+
+.input::placeholder {
+  color: var(--a2l-color-input-placeholder);
+}
+
+.affix {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-caption-size);
+}
+
+.clear {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+}

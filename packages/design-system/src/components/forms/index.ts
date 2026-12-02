@@ -7,8 +7,29 @@ export type { ChipGroupOption, ChipGroupProps } from './ChipGroup'
 /** 表单字段容器，统一标签、帮助文本和错误信息布局。 */
 export { Field } from './Field'
 
+/** 单行输入及其前后缀、清除能力。 */
+export { Input } from './Input'
+export type { InputProps } from './Input'
+
+/** 带范围约束和提交时机的数字输入。 */
+export { NumberInput } from './NumberInput'
+export type { NumberInputProps } from './NumberInput'
+
+/** 支持半选状态的复选控件。 */
+export { Checkbox } from './Checkbox'
+export type { CheckboxProps } from './Checkbox'
+
+/** 键盘可操作的互斥单选组。 */
+export { RadioGroup } from './RadioGroup'
+export type { RadioGroupOption, RadioGroupProps } from './RadioGroup'
+
+/** 连续量滑杆，拖动时预览并在释放时提交。 */
+export { Slider } from './Slider'
+export type { SliderProps } from './Slider'
+
 /** 支持拖放和文件选择的输入区域。 */
 export { FileDropZone } from './FileDropZone'
+export type { UploadFileItem } from './FileDropZone'
 
 /** 带清空能力的搜索输入框。 */
 export { SearchField } from './SearchField'

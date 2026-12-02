@@ -1,0 +1,58 @@
+.row {
+  display: inline-flex;
+  min-height: 32px;
+  padding: 4px var(--a2l-space-2);
+  align-items: center;
+  gap: var(--a2l-space-2);
+  color: var(--a2l-color-text-secondary);
+  border-radius: var(--a2l-radius-xs);
+  font-size: var(--a2l-text-label-size);
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--a2l-color-surface-subtle);
+}
+
+.row[data-state='disabled'] {
+  color: var(--a2l-color-text-muted);
+  cursor: not-allowed;
+}
+
+.input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+.box {
+  display: inline-grid;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  color: var(--a2l-color-on-accent);
+  background: var(--a2l-color-surface);
+  border: var(--a2l-border-width) solid var(--a2l-color-border-strong);
+  border-radius: 4px;
+  place-items: center;
+  transition:
+    background var(--a2l-motion-fast) var(--a2l-ease-standard),
+    border-color var(--a2l-motion-fast) var(--a2l-ease-standard);
+}
+
+.box[data-state='checked'],
+.box[data-state='mixed'] {
+  background: var(--a2l-color-accent);
+  border-color: var(--a2l-color-accent);
+}
+
+.input:focus-visible + .box {
+  outline: 2px solid var(--a2l-color-focus);
+  outline-offset: 2px;
+}
+
+.label {
+  min-width: 0;
+}

@@ -1,0 +1,30 @@
+.numberInput {
+  display: flex;
+  align-items: center;
+  gap: var(--a2l-space-1);
+}
+
+.unit {
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-caption-size);
+}
+
+.steps {
+  display: inline-flex;
+  flex-direction: column;
+}
+
+.step {
+  width: 26px;
+  height: 15px;
+  padding: 0;
+  color: var(--a2l-color-text-muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.step:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
