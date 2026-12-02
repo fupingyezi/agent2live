@@ -531,7 +531,7 @@ describe('LayerView', () => {
 
     await user.click(screen.getByRole('button', { name: '选择分解方式' }))
     const dialog = await screen.findByRole('dialog')
-    const method = within(dialog).getByLabelText('分解方式')
+    const method = within(dialog).getByRole('combobox', { name: '分解方式' })
     await user.click(method)
     const methodList = await screen.findByRole('listbox')
     expect(within(methodList).getByRole('option', { name: '导入自己的 PSD' })).toBeInTheDocument()
@@ -539,8 +539,8 @@ describe('LayerView', () => {
     expect(within(methodList).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
 
     await user.click(within(methodList).getByRole('option', { name: 'Hugging Face Space' }))
-    expect(within(dialog).getByLabelText('分辨率')).toHaveTextContent('1280')
-    await user.click(within(dialog).getByLabelText('分辨率'))
+    expect(within(dialog).getByRole('combobox', { name: '分辨率' })).toHaveTextContent('1280')
+    await user.click(within(dialog).getByRole('combobox', { name: '分辨率' }))
     const resolutionList = await screen.findByRole('listbox')
     expect(
       Array.from(resolutionList.querySelectorAll('[role="option"]')).map((option) =>
@@ -656,7 +656,7 @@ describe('LayerView', () => {
 
     expect(screen.getByTestId('layer-candidate-edit_run_new')).toHaveAttribute('data-selected', 'true')
     expect(screen.queryByTestId('layer-candidate-edit_run_old')).not.toBeInTheDocument()
-    const select = screen.getByLabelText('选择图层候选')
+    const select = screen.getByRole('combobox', { name: '选择图层候选' })
     expect(select).toHaveAttribute('data-value', 'edit_run_new')
 
     await chooseSelectValue(user, select, 'edit_run_old')
@@ -701,8 +701,8 @@ describe('LayerView', () => {
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const dialog = await screen.findByRole('dialog')
-    await chooseSelectValue(user, within(dialog).getByLabelText('分解方式'), 'hf_space')
-    await chooseSelectValue(user, within(dialog).getByLabelText('分辨率'), '1024')
+    await chooseSelectValue(user, within(dialog).getByRole('combobox', { name: '分解方式' }), 'hf_space')
+    await chooseSelectValue(user, within(dialog).getByRole('combobox', { name: '分辨率' }), '1024')
     await user.type(within(dialog).getByLabelText('种子'), '42')
     await user.click(within(dialog).getByRole('button', { name: '开始分解' }))
 
@@ -720,7 +720,7 @@ describe('LayerView', () => {
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const dialog = await screen.findByRole('dialog')
-    const method = within(dialog).getByLabelText('分解方式')
+    const method = within(dialog).getByRole('combobox', { name: '分解方式' })
     await user.click(method)
     const methodList = await screen.findByRole('listbox')
     expect(within(methodList).getByRole('option', { name: 'Hugging Face Space' })).toBeInTheDocument()
@@ -743,7 +743,7 @@ describe('LayerView', () => {
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const dialog = await screen.findByRole('dialog')
-    const method = within(dialog).getByLabelText('分解方式')
+    const method = within(dialog).getByRole('combobox', { name: '分解方式' })
     await chooseSelectValue(user, method, 'private_worker')
     await user.type(within(dialog).getByLabelText('服务地址'), 'http://127.0.0.1:8080')
     await user.type(within(dialog).getByLabelText('Token'), 'worker-secret')
@@ -764,7 +764,7 @@ describe('LayerView', () => {
     await user.click(within(dialog).getByRole('button', { name: '取消' }))
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const reopened = await screen.findByRole('dialog')
-    const reopenedMethod = within(reopened).getByLabelText('分解方式')
+    const reopenedMethod = within(reopened).getByRole('combobox', { name: '分解方式' })
     await chooseSelectValue(user, reopenedMethod, 'private_worker')
     expect(within(reopened).getByLabelText('服务地址')).toHaveValue('http://127.0.0.1:8080')
     expect(within(reopened).getByLabelText('Token')).toHaveValue('••••••••')
@@ -794,7 +794,7 @@ describe('LayerView', () => {
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const dialog = await screen.findByRole('dialog')
-    await chooseSelectValue(user, within(dialog).getByLabelText('分解方式'), 'private_worker')
+    await chooseSelectValue(user, within(dialog).getByRole('combobox', { name: '分解方式' }), 'private_worker')
     await user.type(within(dialog).getByLabelText('服务地址'), 'http://127.0.0.1:8080')
     await user.type(within(dialog).getByLabelText('Token'), 'worker-secret')
     await user.click(within(dialog).getByRole('button', { name: '开始分解' }))
@@ -817,7 +817,7 @@ describe('LayerView', () => {
 
     await user.click(screen.getByRole('button', { name: '重新分层' }))
     const dialog = await screen.findByRole('dialog')
-    await chooseSelectValue(user, within(dialog).getByLabelText('分解方式'), 'private_worker')
+    await chooseSelectValue(user, within(dialog).getByRole('combobox', { name: '分解方式' }), 'private_worker')
     await user.type(within(dialog).getByLabelText('Token'), 'worker-secret')
     await user.click(within(dialog).getByRole('button', { name: '保存' }))
 

@@ -43,9 +43,11 @@ weights/
 
 # Build outputs and dependencies.
 node_modules/
+.pnpm-store/
 dist/
 out/
 build/
+storybook-static/
 coverage/
 .playwright/
 *.tsbuildinfo
