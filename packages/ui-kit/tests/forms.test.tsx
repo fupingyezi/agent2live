@@ -137,6 +137,18 @@ describe('forms', () => {
     expect(screen.queryByRole('listbox', { name: '角色' })).not.toBeInTheDocument()
   })
 
+  it('opens auto placement below its trigger', async () => {
+    render(
+      <Select aria-label="默认角色">
+        <option value="identity">身份参考</option>
+      </Select>
+    )
+
+    await userEvent.click(screen.getByRole('combobox', { name: '默认角色' }))
+
+    expect(screen.getByRole('listbox', { name: '默认角色' })).toHaveAttribute('data-placement', 'bottom')
+  })
+
   it('supports checkbox indeterminate and radio roving focus', async () => {
     const onCheckedChange = vi.fn()
     render(

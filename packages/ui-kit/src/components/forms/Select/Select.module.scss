@@ -49,6 +49,7 @@
 
 .menu {
   position: absolute;
+  top: calc(100% + var(--a2l-space-1));
   right: 0;
   left: 0;
   z-index: 60;
@@ -62,11 +63,12 @@
 }
 
 .menu[data-placement='bottom'] {
-  top: calc(100% + 4px);
+  top: calc(100% + var(--a2l-space-1));
 }
 
 .menu[data-placement='top'] {
-  bottom: calc(100% + 4px);
+  top: auto;
+  bottom: calc(100% + var(--a2l-space-1));
 }
 
 .menu[data-state='exit'] {

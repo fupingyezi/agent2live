@@ -98,6 +98,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   const options = groups.flatMap((group) => group.options)
   const selected = options.find((option) => option.value === currentValue)
   const presence = usePresence(open)
+  const resolvedPlacement = placement === 'auto' ? 'bottom' : placement
 
   const select = (next: string): void => {
     if (value === undefined) setInnerValue(next)
@@ -166,7 +167,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           aria-label={rest['aria-label']}
           aria-hidden={presence.phase === 'exit' ? 'true' : undefined}
           className={styles.menu}
-          data-placement={placement}
+          data-placement={resolvedPlacement}
           data-state={presence.phase}
           onAnimationEnd={() => {
             if (presence.phase === 'exit') presence.completeTransition()
