@@ -19,6 +19,7 @@ import {
   interruptAgentRun,
   rejectEditRun,
   replaceLive2DBoardPrompt,
+  setLive2DStage,
   startLive2DBoardPrompt,
   uploadLive2DPreparationSource
 } from '../../api/mutations'
@@ -121,6 +122,8 @@ function actionFailureTitle(action: string): string {
       return '提示词保存失败'
     case 'upload-source':
       return '来源立绘上传失败'
+    case 'enter-layers':
+      return '进入分层失败'
     case 'cancel':
     case 'cancel-generation':
       return '取消操作失败'
@@ -550,14 +553,22 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   }
 
   const enterLayers = (): void => {
-    navigate(
-      live2dHref({
-        characterId: params.characterId ?? '',
-        projectId,
-        versionId,
-        stage: 'layers'
-      })
-    )
+    void runAction('enter-layers', async () => {
+      const version = await getLive2DVersion(versionId)
+      await setLive2DStage(versionId, 'layers', version.rowVersion)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: live2dKeys.version(versionId) }),
+        queryClient.invalidateQueries({ queryKey: live2dKeys.versions(version.live2dProjectId) })
+      ])
+      navigate(
+        live2dHref({
+          characterId: params.characterId ?? '',
+          projectId,
+          versionId,
+          stage: 'layers'
+        })
+      )
+    })
   }
 
   const clearConversation = (): void => {

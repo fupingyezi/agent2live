@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { LIVE2D_BOARD_GENERATION_SCHEMA, LIVE2D_BOARD_PROMPT_SCHEMA } from '@agent2live/contracts'
 import { NotificationProvider } from '@agent2live/ui-kit'
 import type { ArtVersionDto, PromptVersionDto, ProviderConnectionDto } from '@studio/api'
@@ -31,7 +31,8 @@ const mutationApi = vi.hoisted(() => ({
   uploadLive2DPreparationSource: vi.fn(),
   acceptEditRun: vi.fn(),
   rejectEditRun: vi.fn(),
-  interruptAgentRun: vi.fn()
+  interruptAgentRun: vi.fn(),
+  setLive2DStage: vi.fn()
 }))
 
 vi.mock('../../api/mutations', () => mutationApi)
@@ -197,6 +198,11 @@ function editRun(overrides: Partial<Live2DEditRunDto>): Live2DEditRunDto {
   }
 }
 
+function LocationDisplay(): React.ReactElement {
+  const location = useLocation()
+  return <div data-testid="location-display">{`${location.pathname}${location.search}`}</div>
+}
+
 function renderPage(): ReturnType<typeof render> {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
@@ -210,6 +216,7 @@ function renderPage(): ReturnType<typeof render> {
           <Routes>
             <Route path="/characters/:characterId/live2d" element={<PreparationView versionId="l2dv_1" />} />
           </Routes>
+          <LocationDisplay />
         </MemoryRouter>
       </QueryClientProvider>
     </NotificationProvider>
@@ -231,6 +238,7 @@ beforeEach(() => {
   studioApi.getPromptVersion.mockResolvedValue(promptVersion)
   mutationApi.startLive2DBoardPrompt.mockResolvedValue({ agentRunId: 'run_prompt' })
   mutationApi.startLive2DBoardGeneration.mockResolvedValue({ agentRunId: 'run_board' })
+  mutationApi.setLive2DStage.mockResolvedValue({ ...version, stage: 'layers', rowVersion: 2 })
 })
 
 afterEach(() => {
@@ -407,6 +415,27 @@ describe('Live2D preparation page', () => {
     expect((await screen.findAllByText('提示词已过期')).length).toBeGreaterThan(0)
     expect(screen.getByText('当前角色板对应的提示词已过期')).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: '进入分层' })).toBeEnabled()
+  })
+
+  it('advances the version stage before entering layering', async () => {
+    state = {
+      boardPrompt: '完整角色板提示词',
+      boardPromptHash: 'a'.repeat(64),
+      boardArtAssetId: 'asset_board',
+      boardPromptHashAtGeneration: 'a'.repeat(64),
+      boardGenerationCount: 1,
+      ready: true
+    }
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: '进入分层' }))
+
+    await waitFor(() => {
+      expect(mutationApi.setLive2DStage).toHaveBeenCalledWith('l2dv_1', 'layers', 1)
+    })
+    const location = screen.getByTestId('location-display').textContent ?? ''
+    expect(location).toContain('stage=layers')
   })
 
   it('replaces the current full prompt from the editor', async () => {
