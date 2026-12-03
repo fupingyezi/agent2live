@@ -7,7 +7,7 @@ import { ApiError } from '@studio/api'
 import { queryKeys } from '@studio/api'
 import { StudioError } from '@studio/components'
 import { StudioLoading } from '@studio/components'
-import { Workbench } from '@studio/workbench'
+import { ArtWorkbench } from '@studio/art'
 import styles from './ArtWorkbenchPage.module.scss'
 
 export const ArtWorkbenchPage: React.FC<EmptyProps> = () => {
@@ -122,7 +122,7 @@ export const ArtWorkbenchPage: React.FC<EmptyProps> = () => {
       data-testid="art-workbench"
       data-project-id={project.id}
     >
-      <Workbench
+      <ArtWorkbench
         key={project.id}
         project={project}
         character={characterQuery.data ?? null}

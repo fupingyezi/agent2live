@@ -6,24 +6,24 @@ import { compareViolations, isDirectRun, lineNumber, runCheck, scriptKindFor } f
 const COMPONENT_BARRELS = new Set([
   'apps/desktop/src/renderer/studio/components/index.ts',
   'apps/desktop/src/renderer/studio/live2d/index.ts',
-  'apps/desktop/src/renderer/studio/workbench/components/index.ts'
+  'apps/desktop/src/renderer/studio/art/components/index.ts'
 ])
 
 const PUBLIC_MODULE_ALIASES = [
   '@desktop/shared',
   '@renderer/shared',
   '@studio/api',
+  '@studio/art',
+  '@studio/art/components',
   '@studio/components',
   '@studio/hooks',
   '@studio/live2d',
   '@studio/providers',
-  '@studio/routes',
-  '@studio/workbench/components',
-  '@studio/workbench'
+  '@studio/routes'
 ].sort((left, right) => right.length - left.length)
 
 const RENDERER_ALIASES = ['@renderer/', '@studio/']
-const STUDIO_MODULES = new Set(['api', 'components', 'hooks', 'live2d', 'providers', 'routes', 'workbench'])
+const STUDIO_MODULES = new Set(['api', 'art', 'components', 'hooks', 'live2d', 'providers', 'routes'])
 const STUDIO_PREFIX = 'apps/desktop/src/renderer/studio/'
 const BANNED_UI_KIT_EXPORTS = new Set([
   'AppFrame',

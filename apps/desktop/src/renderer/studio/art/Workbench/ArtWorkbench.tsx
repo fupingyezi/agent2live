@@ -23,9 +23,9 @@ import { PromptWorkbenchView } from '../views/PromptWorkbenchView'
 import { CandidateWorkbenchView } from '../views/CandidateWorkbenchView'
 import { WorkbenchVersionPane } from '../views/WorkbenchVersionPane'
 import { errorMessage } from '../workbench-helpers'
-import styles from './Workbench.module.scss'
+import styles from './ArtWorkbench.module.scss'
 
-export interface WorkbenchProps {
+export interface ArtWorkbenchProps {
   project: ArtProjectDto
   character?: CharacterDto | null
   characterTitle: string
@@ -34,7 +34,7 @@ export interface WorkbenchProps {
   aiWarning?: string | null
 }
 
-export const Workbench: React.FC<WorkbenchProps> = ({
+export const ArtWorkbench: React.FC<ArtWorkbenchProps> = ({
   project,
   character = null,
   characterTitle,

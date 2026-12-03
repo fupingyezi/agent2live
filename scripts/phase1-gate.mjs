@@ -124,8 +124,8 @@ export const PHASE1_GATES = Object.freeze({
       'apps/desktop/src/renderer/studio/project-progress.test.ts',
       'apps/desktop/src/renderer/studio/providers/create-flow.test.ts',
       'apps/desktop/src/renderer/studio/providers/presets.test.ts',
-      'apps/desktop/src/renderer/studio/workbench/prompt-helpers.test.ts',
-      'apps/desktop/src/renderer/studio/workbench/store.test.ts'
+      'apps/desktop/src/renderer/studio/art/prompt-helpers.test.ts',
+      'apps/desktop/src/renderer/studio/art/store.test.ts'
     ],
     [
       'e2e/studio-shell.spec.ts',

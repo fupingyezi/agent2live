@@ -280,7 +280,7 @@ TypeScript 配置采用分层入口：`tsconfig.base.json` 只放共享编译规
 
 每个可被其他模块消费的目录通过 `index.ts` 提供稳定公共入口：
 
-- `@studio/api`、`@studio/components`、`@studio/hooks`、`@studio/providers`、`@studio/routes`、`@studio/workbench` 和 `@studio/workbench/components` 是 Studio 公共入口。
+- `@studio/api`、`@studio/components`、`@studio/hooks`、`@studio/providers`、`@studio/routes`、`@studio/art` 和 `@studio/art/components` 是 Studio 公共入口。
 - `@renderer/shared`、`@desktop/shared` 是跨应用或跨 Electron 进程的共享入口。
 - `@studio/format`、`@studio/project-progress`、`@studio/live2d-view` 等单文件模块通过限定别名导入，不额外包装无意义目录。
 - Electron `main/index.ts` 是启动入口，不作为业务 barrel；测试和内部 helper 默认不进入公共 API。
@@ -290,7 +290,7 @@ TypeScript 配置采用分层入口：`tsconfig.base.json` 只放共享编译规
 ```ts
 import { queryKeys, getArtProject } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
-import { Workbench } from '@studio/workbench'
+import { ArtWorkbench } from '@studio/art'
 ```
 
 - 模块外部只从公共入口导入，不导入 `@studio/components/StudioError` 这类深层路径。

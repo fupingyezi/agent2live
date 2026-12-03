@@ -383,7 +383,7 @@ test('fails when any required Vitest test is skipped', () => {
   const evidence = validEvidence()
   mutateVitest(evidence, (report) => {
     report.testResults.find((result) =>
-      result.name.endsWith('apps/desktop/src/renderer/studio/workbench/store.test.ts')
+      result.name.endsWith('apps/desktop/src/renderer/studio/art/store.test.ts')
     ).assertionResults[0].status = 'skipped'
   })
   const result = evaluate({ evidence })

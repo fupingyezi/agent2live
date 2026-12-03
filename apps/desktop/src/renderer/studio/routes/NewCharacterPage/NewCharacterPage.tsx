@@ -45,7 +45,7 @@ import {
   strengthToWeight,
   type CharacterReferenceDraft
 } from '../new-character/reference-draft'
-import { waitForPromptSync } from '@studio/workbench'
+import { waitForPromptSync } from '@studio/art'
 import styles from './NewCharacterPage.module.scss'
 
 const DRAFT_KEY = 'agent2live:new-character-draft'

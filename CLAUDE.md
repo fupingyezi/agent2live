@@ -76,7 +76,7 @@ zod schema + DTO 唯一事实源。包 `exports` **直接指向 TS 源码**（`.
 
 ### Renderer（apps/desktop/src/renderer）
 
-两个入口：`studio/`（工作台主窗口）与 `pet/`（透明桌宠窗口，`AGENT2LIVE_OPEN_PET=1` 才开）。页面在 `studio/routes/<Name>Page/`，路由集中在 `studio/App.tsx`；提示词工作台在 `studio/workbench/`（Zustand draft store + TanStack Query）。
+两个入口：`studio/`（工作台主窗口）与 `pet/`（透明桌宠窗口，`AGENT2LIVE_OPEN_PET=1` 才开）。页面在 `studio/routes/<Name>Page/`，路由集中在 `studio/App.tsx`；提示词工作台在 `studio/art/`（Zustand draft store + TanStack Query）。
 
 导入别名（`tsconfig.paths.json`，由 `check-module-boundaries.mjs` 强制）：
 

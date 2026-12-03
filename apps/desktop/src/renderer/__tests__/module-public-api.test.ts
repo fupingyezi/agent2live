@@ -8,8 +8,8 @@ import { useJob } from '@studio/hooks'
 import { SourceVersionModal } from '@studio/live2d'
 import { createProviderConnectionFlow } from '@studio/providers'
 import { CharactersPage } from '@studio/routes'
-import { Workbench } from '@studio/workbench'
-import { GenerationModal } from '@studio/workbench/components'
+import { ArtWorkbench } from '@studio/art'
+import { GenerationModal } from '@studio/art/components'
 
 describe('Studio public module entry points', () => {
   it('resolves stable APIs through the shared path aliases', () => {
@@ -20,7 +20,7 @@ describe('Studio public module entry points', () => {
     expect(useJob).toBeTypeOf('function')
     expect(createProviderConnectionFlow).toBeTypeOf('function')
     expect(CharactersPage).toBeTypeOf('function')
-    expect(Workbench).toBeTypeOf('function')
+    expect(ArtWorkbench).toBeTypeOf('function')
     expect(GenerationModal).toBeTypeOf('function')
     expect(SourceVersionModal).toBeTypeOf('function')
   })
