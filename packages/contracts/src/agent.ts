@@ -197,6 +197,8 @@ const agentSessionToolCallsSchema = z
   )
   .max(16)
 
+export type AgentSessionMessageToolCall = z.infer<typeof agentSessionToolCallsSchema>[number]
+
 export const agentSessionMessageSchema = z.discriminatedUnion('role', [
   z.object({ ...agentSessionMessageBase, role: z.literal('system') }).strict(),
   z.object({ ...agentSessionMessageBase, role: z.literal('user') }).strict(),

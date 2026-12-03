@@ -1,10 +1,13 @@
 import {
+  emptyAgentSessionState,
   externalRunSummarySchema,
   hashCanonical,
   isTerminalRunStatus,
   type AgentAskUserAnswers,
   type AgentOutput,
-  type AgentRunStatus
+  type AgentRunStatus,
+  type AgentSessionMessage,
+  type AgentSessionState
 } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
@@ -17,6 +20,7 @@ import {
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
+  type AgentSessionRecord,
   type AgentSkillBindingRecord,
   type AgentStreamItem,
   type ArtifactStore,
@@ -77,6 +81,7 @@ import {
   toolResultSeqsOf
 } from './replay-support'
 import { isReplayableModelRun, isSessionPrefixRun } from './session'
+import { projectSessionMessages } from './session-messages'
 import { loadLoopSnapshot, resolveRunSnapshot } from './snapshot'
 import { delay, pause } from './timing'
 
@@ -129,6 +134,12 @@ export interface HarnessDeps {
 
 /** 唯一 Agent 运行时门面：run 生命周期、运行中交互与事件订阅。 */
 export interface AgentHarness {
+  ensureSession(input: {
+    surface: string
+    scope: { kind: string; id: string }
+    state?: AgentSessionState
+  }): Promise<{ session: AgentSessionRecord; created: boolean }>
+  updateSession(id: string, expectedRowVersion: number, state: AgentSessionState): Promise<AgentSessionRecord>
   createRun(request: CreateRunInput): Promise<AgentRunRecord>
   getRun(runId: string): Promise<AgentRunRecord | null>
   resume(runId: string): Promise<AgentRunRecord>
@@ -140,7 +151,13 @@ export interface AgentHarness {
   /** 审批进度查询：只读审批行，proof 绑定与调用记录不外露。 */
   getApproval(approvalId: string): Promise<PendingApproval | null>
   /** 会话只读投影：会话行与归属 run 一并返回；会话不存在时为 null。 */
-  getSession(sessionId: string): Promise<{ id: string; createdAt: number; runs: AgentRunRecord[] } | null>
+  getSession(sessionId: string): Promise<
+    | (AgentSessionRecord & {
+        messages: AgentSessionMessage[]
+        runs: AgentRunRecord[]
+      })
+    | null
+  >
   awaitTerminal(runId: string, signal?: AbortSignal): Promise<AgentRunRecord>
   subscribe(runId: string, afterSeq?: number, signal?: AbortSignal): AsyncIterable<AgentStreamItem>
   /** 仅供 orchestration.dispatch 工具经 ChildRunFactory 调用；HTTP 层不暴露该入口。 */
@@ -1881,6 +1898,16 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       if (!session) {
         throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: request.sessionId })
       }
+      if (
+        session.scope !== null &&
+        (session.scope.kind !== request.scope.kind || session.scope.id !== request.scope.id)
+      ) {
+        throw new AgentRuntimeError('AGENT_SESSION_SCOPE_MISMATCH', {
+          sessionId: session.id,
+          expected: session.scope,
+          actual: request.scope
+        })
+      }
     }
     // 因果只连接已收敛的运行：未终态的前置 run 可能失败或改写结果，不能作为既成事实。
     if (request.causedByRunId !== undefined) {
@@ -2611,16 +2638,47 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     return deps.runStore.getApproval(approvalId)
   }
 
+  function ensureSession(input: {
+    surface: string
+    scope: { kind: string; id: string }
+    state?: AgentSessionState
+  }): Promise<{ session: AgentSessionRecord; created: boolean }> {
+    return deps.runStore.ensureSession({
+      id: deps.ids.next('agentSession'),
+      surface: input.surface,
+      scope: input.scope,
+      state: input.state ?? emptyAgentSessionState(),
+      createdAt: deps.clock.now()
+    })
+  }
+
+  function updateSession(
+    id: string,
+    expectedRowVersion: number,
+    state: AgentSessionState
+  ): Promise<AgentSessionRecord> {
+    return deps.runStore.updateSession(id, expectedRowVersion, state)
+  }
+
   /** 会话存在性先判定：缺失时不查 run，避免把空列表误当成已知会话。 */
-  async function getSession(
-    sessionId: string
-  ): Promise<{ id: string; createdAt: number; runs: AgentRunRecord[] } | null> {
+  async function getSession(sessionId: string): Promise<
+    | (AgentSessionRecord & {
+        messages: AgentSessionMessage[]
+        runs: AgentRunRecord[]
+      })
+    | null
+  > {
     const session = await deps.runStore.getSession(sessionId)
     if (!session) return null
+    const runs = await deps.runStore.listSessionRuns(sessionId)
     return {
-      id: session.id,
-      createdAt: session.createdAt,
-      runs: await deps.runStore.listSessionRuns(sessionId)
+      ...session,
+      messages: projectSessionMessages({
+        runs,
+        events: await deps.runStore.listSessionEvents(sessionId),
+        definitionOf: findDefinition
+      }),
+      runs
     }
   }
 
@@ -2638,6 +2696,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   })
 
   return {
+    ensureSession,
+    updateSession,
     createRun,
     getRun: (runId) => deps.runStore.getRun(runId),
     resume,

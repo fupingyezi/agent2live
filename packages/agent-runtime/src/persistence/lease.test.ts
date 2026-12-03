@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { hashCanonical, type AgentRunStatus } from '@agent2live/contracts'
+import { emptyAgentSessionState, hashCanonical, type AgentRunStatus } from '@agent2live/contracts'
 import { LEASE_HEARTBEAT_MS, LEASE_TTL_MS, createAgentHarness, type AgentHarness } from '../harness/harness'
 import {
   AgentRuntimeError,
@@ -9,11 +9,13 @@ import {
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
+  type AgentSessionRecord,
   type AgentSkillBindingRecord,
   type ApprovalProofRecord,
   type EventSink,
   type IdGenerator,
   type NewAgentRunRecord,
+  type NewAgentSessionRecord,
   type PendingApproval,
   type PersistedAgentEvent,
   type ProviderChatInput,
@@ -164,7 +166,7 @@ function memoryStore(now: () => number) {
   const runs = new Map<string, AgentRunRecord>()
   const events = new Map<string, PersistedAgentEvent[]>()
   const eventLog: PersistedAgentEvent[] = []
-  const sessions = new Map<string, number>()
+  const sessions = new Map<string, AgentSessionRecord>()
   const byKey = new Map<string, string>()
   const approvals: PendingApproval[] = []
   const proofs: ApprovalProofRecord[] = []
@@ -175,6 +177,39 @@ function memoryStore(now: () => number) {
   const leaseControl = { denyAcquire: false, denyRenew: false }
   const renewals: Array<{ owner: string; expiresAt: number }> = []
   const store: AgentRunStore = {
+    async ensureSession(record: NewAgentSessionRecord) {
+      const existing = [...sessions.values()].find(
+        (session) =>
+          session.surface === record.surface &&
+          session.scope?.kind === record.scope.kind &&
+          session.scope.id === record.scope.id
+      )
+      if (existing) return { session: existing, created: false }
+      const session = {
+        id: record.id,
+        surface: record.surface,
+        scope: record.scope,
+        state: record.state,
+        rowVersion: 1,
+        createdAt: record.createdAt,
+        updatedAt: record.createdAt
+      }
+      sessions.set(session.id, session)
+      return { session, created: true }
+    },
+    async updateSession(id, expectedRowVersion, state) {
+      const current = sessions.get(id)
+      if (!current) throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: id })
+      if (current.rowVersion !== expectedRowVersion) {
+        throw new AgentRuntimeError('ROW_VERSION_CONFLICT', {
+          expected: expectedRowVersion,
+          actual: current.rowVersion
+        })
+      }
+      const session = { ...current, state, rowVersion: current.rowVersion + 1, updatedAt: now() }
+      sessions.set(id, session)
+      return session
+    },
     async acquireLease(id, ownerId, expiresAt) {
       if (leaseControl.denyAcquire) return false
       const current = leases.get(id)
@@ -194,7 +229,17 @@ function memoryStore(now: () => number) {
       if (leases.get(id)?.owner === ownerId) leases.delete(id)
     },
     async createRun(record: NewAgentRunRecord) {
-      if (!sessions.has(record.sessionId)) sessions.set(record.sessionId, record.createdAt)
+      if (!sessions.has(record.sessionId)) {
+        sessions.set(record.sessionId, {
+          id: record.sessionId,
+          surface: null,
+          scope: null,
+          state: emptyAgentSessionState(),
+          rowVersion: 1,
+          createdAt: record.createdAt,
+          updatedAt: record.createdAt
+        })
+      }
       runs.set(record.id, {
         ...record,
         causedByRunId: record.causedByRunId ?? null,
@@ -214,8 +259,7 @@ function memoryStore(now: () => number) {
       return id ? (runs.get(id) ?? null) : null
     },
     async getSession(sessionId) {
-      const createdAt = sessions.get(sessionId)
-      return createdAt === undefined ? null : { id: sessionId, createdAt }
+      return sessions.get(sessionId) ?? null
     },
     async listSessionRuns(sessionId) {
       return [...runs.values()]
