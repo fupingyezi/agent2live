@@ -185,7 +185,7 @@ describe('openapi manifest groups', () => {
 
   it('covers Live2D projects, versions, editable documents and candidate decisions', () => {
     const group = manifest.filter((operation) => operation.group === 'live2d')
-    expect(group).toHaveLength(41)
+    expect(group).toHaveLength(45)
     expect(group.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
       expect.arrayContaining([
         'POST /api/v1/art-projects/:id/live2d-projects',
@@ -235,7 +235,7 @@ describe('openapi manifest groups', () => {
 
   it('covers agent runs, their event stream, and local approvals', () => {
     const group = manifest.filter((operation) => operation.group === 'agent')
-    expect(group).toHaveLength(15)
+    expect(group).toHaveLength(17)
     expect(group.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
       expect.arrayContaining([
         'GET /api/v1/agent-runtime/capabilities',
@@ -249,7 +249,9 @@ describe('openapi manifest groups', () => {
         'POST /api/v1/agent-runs/:id/inject-context',
         'POST /api/v1/agent-runs/:id/answers',
         'GET /api/v1/agent-runs/:id/events',
+        'POST /api/v1/agent-sessions',
         'GET /api/v1/agent-sessions/:id',
+        'PATCH /api/v1/agent-sessions/:id',
         'POST /api/v1/agent-approvals/:id/decide',
         'GET /api/v1/agent-approvals/:id',
         'POST /api/v1/skills/:id/:version/approve'
@@ -264,7 +266,7 @@ describe('openapi document', () => {
     const doc = buildOpenApiDocument() as any
     expect(doc.info.title).toBe(OPENAPI_TITLE)
     expect(doc.security).toEqual([{ bearerAuth: [] }])
-    const methods = new Set(['get', 'post', 'patch', 'delete'])
+    const methods = new Set(['get', 'post', 'patch', 'put', 'delete'])
     const operations = Object.values(doc.paths as Record<string, Record<string, unknown>>).flatMap((path) =>
       Object.entries(path).filter(([method]) => methods.has(method))
     )

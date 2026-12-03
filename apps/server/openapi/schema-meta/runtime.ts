@@ -315,16 +315,97 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
   },
   AgentSessionResponse: {
     title: '智能体会话',
-    description: '一次会话及其包含的运行序列',
+    description:
+      '一段可复用 Agent 上下文及其界面状态。消息包含 system、user、assistant、tool 四类角色，由运行事件投影。',
     example: {
       id: 'ases_01M8Y3K2E03MJB0B8WXY25D759',
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'l2ddoc_01M8Y3K2E03MJB0B8WXY25D759' },
+      state: {
+        draft: '只调整眼睛',
+        model: { connectionId: 'conn_01M8Y3K2E03MJB0B8WXY25D759', modelId: 'model_1' },
+        scrollTop: 0
+      },
+      messages: [
+        {
+          id: 'sys:arun_01M8Y3K2E0JRZVGG3VK1XN77RF',
+          role: 'system',
+          text: '只修改用户选中的图层。',
+          at: '2026-12-03T09:00:00.000Z',
+          runId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF'
+        }
+      ],
+      rowVersion: 1,
+      activeRunId: null,
       createdAt: '2026-12-03T09:00:00.000Z',
+      updatedAt: '2026-12-03T09:00:00.000Z',
       runs: [agentRunExample]
     },
     properties: {
       id: '会话 ID',
+      surface: '使用该 Session 的产品区域',
+      scope: 'Session 绑定的资源',
+      'scope.kind': '资源类型',
+      'scope.id': '资源 ID',
+      state: '草稿、模型与滚动位置；不包含消息',
+      messages: '由 durable 事件投影的消息历史',
+      rowVersion: '条件更新版本',
+      activeRunId: '最新非终态根运行 ID',
       createdAt: '创建时间',
+      updatedAt: '更新时间',
       runs: '会话内的运行'
+    }
+  },
+  AgentSessionStateResponse: {
+    title: '智能体会话界面状态',
+    description: 'Session 的草稿、模型选择与滚动位置；消息不在此对象中重复保存。',
+    example: {
+      draft: '只调整眼睛',
+      model: { connectionId: 'conn_01M8Y3K2E03MJB0B8WXY25D759', modelId: 'model_1' },
+      scrollTop: 0
+    },
+    properties: {
+      draft: '尚未发送的输入',
+      model: '当前模型选择',
+      scrollTop: '聊天流滚动位置'
+    }
+  },
+  AgentSessionMessageResponse: {
+    title: '智能体会话消息',
+    description: '由 durable 事件投影的 system、user、assistant 或 tool 消息。',
+    example: {
+      id: 'aevt_01M8Y3K2E0JRZVGG3VK1XN77RF',
+      role: 'user',
+      text: '提高眼睛高光',
+      at: '2026-12-03T09:00:00.000Z',
+      runId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF'
+    },
+    properties: {
+      'anyOf.0.id': '消息标识',
+      'anyOf.0.role': '角色：system',
+      'anyOf.0.text': '系统策略正文',
+      'anyOf.0.at': '消息时间',
+      'anyOf.0.runId': '来源运行 ID',
+      'anyOf.1.id': '消息标识',
+      'anyOf.1.role': '角色：user',
+      'anyOf.1.text': '用户消息正文',
+      'anyOf.1.at': '消息时间',
+      'anyOf.1.runId': '来源运行 ID',
+      'anyOf.2.id': '消息标识',
+      'anyOf.2.role': '角色：assistant',
+      'anyOf.2.text': '助手消息正文',
+      'anyOf.2.at': '消息时间',
+      'anyOf.2.runId': '来源运行 ID',
+      'anyOf.2.toolCalls': 'assistant 发起的工具调用',
+      'anyOf.2.toolCalls.items.id': '工具调用 ID',
+      'anyOf.2.toolCalls.items.name': '工具名称',
+      'anyOf.2.toolCalls.items.argumentsJson': '工具参数 JSON',
+      'anyOf.3.id': '消息标识',
+      'anyOf.3.role': '角色：tool',
+      'anyOf.3.text': '工具结果正文',
+      'anyOf.3.at': '消息时间',
+      'anyOf.3.runId': '来源运行 ID',
+      'anyOf.3.toolCallId': '对应的工具调用 ID'
     }
   },
   AgentRunStartResult: {

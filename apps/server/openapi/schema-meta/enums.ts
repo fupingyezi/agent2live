@@ -4,6 +4,16 @@
  * 注入时遇到未登记的签名直接报错，新增枚举必须同步补充含义。
  */
 export const enumValueMeanings: Record<string, Record<string, string>> = {
+  system: { system: '系统策略' },
+  user: { user: '用户输入' },
+  assistant: { assistant: '助手输出' },
+  tool: { tool: '工具结果' },
+  'system|user|assistant|tool': {
+    system: '系统策略',
+    user: '用户输入',
+    assistant: '助手输出',
+    tool: '工具结果'
+  },
   'queued|leased|running|waiting_user|succeeded|failed|retrying|cancelled|unknown_outcome': {
     queued: '已入队，等待执行',
     leased: '已被工作进程领取',

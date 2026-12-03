@@ -12148,6 +12148,196 @@
         }
       }
     },
+    "/api/v1/agent-sessions": {
+      "post": {
+        "operationId": "agent.session.ensure",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "创建或取回 Agent Session",
+        "description": "按 surface 与 scope 创建唯一 Session；新 Session 返回 201，已有 Session 返回 200。二者都返回完整 Session。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "surface": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "scope": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "surface",
+                  "scope"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "AgentSessionResponse response",
+            "headers": {
+              "location": {
+                "description": "Created resource location",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "AgentSessionResponse response",
+            "headers": {
+              "location": {
+                "description": "Created resource location",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent-sessions/{id}": {
       "get": {
         "operationId": "agent.session.get",
@@ -12155,7 +12345,7 @@
           "智能体"
         ],
         "summary": "获取 Agent 会话",
-        "description": "返回会话创建时间与归属的 run（按创建顺序，最多 100 条）；会话不存在时以 AGENT_SESSION_NOT_FOUND 拒绝。",
+        "description": "返回 Session 状态、system/user/assistant/tool 四类消息、活动 Run 与最近 100 个 Run；会话不存在时以 AGENT_SESSION_NOT_FOUND 拒绝。",
         "parameters": [
           {
             "name": "id",
@@ -12167,6 +12357,197 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "AgentSessionResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "agent.session.patch",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "更新 Agent Session 状态",
+        "description": "使用 If-Match 整体替换草稿、模型与滚动位置；消息由 durable 事件派生，不通过此接口写入。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^ases_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "object",
+                    "properties": {
+                      "draft": {
+                        "type": "string",
+                        "maxLength": 4000
+                      },
+                      "model": {
+                        "type": "object",
+                        "properties": {
+                          "connectionId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "modelId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128
+                          }
+                        },
+                        "required": [
+                          "connectionId",
+                          "modelId"
+                        ],
+                        "additionalProperties": false,
+                        "nullable": true
+                      },
+                      "scrollTop": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "draft",
+                      "model",
+                      "scrollTop"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "AgentSessionResponse response",
@@ -26318,6 +26699,242 @@
           ]
         }
       },
+      "AgentSessionStateResponse": {
+        "type": "object",
+        "properties": {
+          "draft": {
+            "type": "string",
+            "description": "尚未发送的输入"
+          },
+          "model": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "connectionId": {
+                "type": "string"
+              },
+              "modelId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "connectionId",
+              "modelId"
+            ],
+            "additionalProperties": false,
+            "description": "当前模型选择"
+          },
+          "scrollTop": {
+            "type": "number",
+            "description": "聊天流滚动位置"
+          }
+        },
+        "required": [
+          "draft",
+          "model",
+          "scrollTop"
+        ],
+        "additionalProperties": false,
+        "title": "智能体会话界面状态",
+        "description": "Session 的草稿、模型选择与滚动位置；消息不在此对象中重复保存。",
+        "example": {
+          "draft": "只调整眼睛",
+          "model": {
+            "connectionId": "conn_01M8Y3K2E03MJB0B8WXY25D759",
+            "modelId": "model_1"
+          },
+          "scrollTop": 0
+        }
+      },
+      "AgentSessionMessageResponse": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "消息标识"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "system"
+                ],
+                "description": "角色：system。取值：`system` 系统策略。"
+              },
+              "text": {
+                "type": "string",
+                "description": "系统策略正文"
+              },
+              "at": {
+                "type": "number",
+                "description": "消息时间"
+              },
+              "runId": {
+                "type": "string",
+                "description": "来源运行 ID"
+              }
+            },
+            "required": [
+              "id",
+              "role",
+              "text",
+              "at",
+              "runId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "消息标识"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "user"
+                ],
+                "description": "角色：user。取值：`user` 用户输入。"
+              },
+              "text": {
+                "type": "string",
+                "description": "用户消息正文"
+              },
+              "at": {
+                "type": "number",
+                "description": "消息时间"
+              },
+              "runId": {
+                "type": "string",
+                "description": "来源运行 ID"
+              }
+            },
+            "required": [
+              "id",
+              "role",
+              "text",
+              "at",
+              "runId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "消息标识"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "assistant"
+                ],
+                "description": "角色：assistant。取值：`assistant` 助手输出。"
+              },
+              "text": {
+                "type": "string",
+                "description": "助手消息正文"
+              },
+              "at": {
+                "type": "number",
+                "description": "消息时间"
+              },
+              "runId": {
+                "type": "string",
+                "description": "来源运行 ID"
+              },
+              "toolCalls": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "工具调用 ID"
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "工具名称"
+                    },
+                    "argumentsJson": {
+                      "type": "string",
+                      "description": "工具参数 JSON"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "argumentsJson"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "assistant 发起的工具调用"
+              }
+            },
+            "required": [
+              "id",
+              "role",
+              "text",
+              "at",
+              "runId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "消息标识"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "tool"
+                ],
+                "description": "角色：tool。取值：`tool` 工具结果。"
+              },
+              "text": {
+                "type": "string",
+                "description": "工具结果正文"
+              },
+              "at": {
+                "type": "number",
+                "description": "消息时间"
+              },
+              "runId": {
+                "type": "string",
+                "description": "来源运行 ID"
+              },
+              "toolCallId": {
+                "type": "string",
+                "description": "对应的工具调用 ID"
+              }
+            },
+            "required": [
+              "id",
+              "role",
+              "text",
+              "at",
+              "runId",
+              "toolCallId"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "title": "智能体会话消息",
+        "description": "由 durable 事件投影的 system、user、assistant 或 tool 消息。",
+        "example": {
+          "id": "aevt_01M8Y3K2E0JRZVGG3VK1XN77RF",
+          "role": "user",
+          "text": "提高眼睛高光",
+          "at": "2026-12-03T09:00:00.000Z",
+          "runId": "arun_01M8Y3K2E0JRZVGG3VK1XN77RF"
+        }
+      },
       "AgentSessionResponse": {
         "type": "object",
         "properties": {
@@ -26325,10 +26942,60 @@
             "type": "string",
             "description": "会话 ID"
           },
+          "surface": {
+            "type": "string",
+            "nullable": true,
+            "description": "使用该 Session 的产品区域"
+          },
+          "scope": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "资源类型"
+              },
+              "id": {
+                "type": "string",
+                "description": "资源 ID"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "additionalProperties": false,
+            "description": "Session 绑定的资源"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AgentSessionStateResponse",
+            "description": "草稿、模型与滚动位置；不包含消息"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSessionMessageResponse"
+            },
+            "description": "由 durable 事件投影的消息历史"
+          },
+          "rowVersion": {
+            "type": "number",
+            "description": "条件更新版本"
+          },
+          "activeRunId": {
+            "type": "string",
+            "nullable": true,
+            "description": "最新非终态根运行 ID"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
             "description": "创建时间"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "更新时间"
           },
           "runs": {
             "type": "array",
@@ -26341,15 +27008,47 @@
         },
         "required": [
           "id",
+          "surface",
+          "scope",
+          "state",
+          "messages",
+          "rowVersion",
+          "activeRunId",
           "createdAt",
+          "updatedAt",
           "runs"
         ],
         "additionalProperties": false,
         "title": "智能体会话",
-        "description": "一次会话及其包含的运行序列",
+        "description": "一段可复用 Agent 上下文及其界面状态。消息包含 system、user、assistant、tool 四类角色，由运行事件投影。",
         "example": {
           "id": "ases_01M8Y3K2E03MJB0B8WXY25D759",
+          "surface": "live2d.layers",
+          "scope": {
+            "kind": "live2dDocument",
+            "id": "l2ddoc_01M8Y3K2E03MJB0B8WXY25D759"
+          },
+          "state": {
+            "draft": "只调整眼睛",
+            "model": {
+              "connectionId": "conn_01M8Y3K2E03MJB0B8WXY25D759",
+              "modelId": "model_1"
+            },
+            "scrollTop": 0
+          },
+          "messages": [
+            {
+              "id": "sys:arun_01M8Y3K2E0JRZVGG3VK1XN77RF",
+              "role": "system",
+              "text": "只修改用户选中的图层。",
+              "at": "2026-12-03T09:00:00.000Z",
+              "runId": "arun_01M8Y3K2E0JRZVGG3VK1XN77RF"
+            }
+          ],
+          "rowVersion": 1,
+          "activeRunId": null,
           "createdAt": "2026-12-03T09:00:00.000Z",
+          "updatedAt": "2026-12-03T09:00:00.000Z",
           "runs": [
             {
               "id": "arun_01M8Y3K2E0JRZVGG3VK1XN77RF",

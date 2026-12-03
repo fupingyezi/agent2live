@@ -5,6 +5,8 @@ import {
   agentInjectContextInputSchema,
   agentSteerInputSchema,
   createAgentRunRequestSchema,
+  createAgentSessionInputSchema,
+  patchAgentSessionInputSchema,
   skillApproveInputSchema,
   skillRefSchema
 } from '@agent2live/contracts'
@@ -87,14 +89,40 @@ export const agentOperations: OperationSpec[] = [
   },
   {
     group: 'agent',
+    method: 'POST',
+    path: '/api/v1/agent-sessions',
+    operationId: 'agent.session.ensure',
+    tag: '智能体',
+    summary: '创建或取回 Agent Session',
+    description:
+      '按 surface 与 scope 创建唯一 Session；新 Session 返回 201，已有 Session 返回 200。二者都返回完整 Session。',
+    request: { kind: 'json', schema: createAgentSessionInputSchema },
+    responseHeaders: ['location'],
+    responses: { 200: json('AgentSessionResponse'), 201: json('AgentSessionResponse') }
+  },
+  {
+    group: 'agent',
     method: 'GET',
     path: '/api/v1/agent-sessions/:id',
     operationId: 'agent.session.get',
     tag: '智能体',
     summary: '获取 Agent 会话',
     description:
-      '返回会话创建时间与归属的 run（按创建顺序，最多 100 条）；会话不存在时以 AGENT_SESSION_NOT_FOUND 拒绝。',
+      '返回 Session 状态、system/user/assistant/tool 四类消息、活动 Run 与最近 100 个 Run；会话不存在时以 AGENT_SESSION_NOT_FOUND 拒绝。',
     params: sessionParams,
+    responses: { 200: json('AgentSessionResponse') }
+  },
+  {
+    group: 'agent',
+    method: 'PATCH',
+    path: '/api/v1/agent-sessions/:id',
+    operationId: 'agent.session.patch',
+    tag: '智能体',
+    summary: '更新 Agent Session 状态',
+    description: '使用 If-Match 整体替换草稿、模型与滚动位置；消息由 durable 事件派生，不通过此接口写入。',
+    params: sessionParams,
+    request: { kind: 'json', schema: patchAgentSessionInputSchema },
+    headers: ['if-match'],
     responses: { 200: json('AgentSessionResponse') }
   },
   {

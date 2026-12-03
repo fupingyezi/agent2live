@@ -604,9 +604,61 @@ export interface AgentChildRunListResponse {
   items: AgentRunResponse[]
 }
 
+export interface AgentSessionStateResponse {
+  draft: string
+  model: {
+    connectionId: string
+    modelId: string
+  } | null
+  scrollTop: number
+}
+
+export type AgentSessionMessageResponse =
+  | {
+      id: string
+      role: 'system'
+      text: string
+      at: number
+      runId: string
+    }
+  | {
+      id: string
+      role: 'user'
+      text: string
+      at: number
+      runId: string
+    }
+  | {
+      id: string
+      role: 'assistant'
+      text: string
+      at: number
+      runId: string
+      toolCalls?: Array<{
+        id: string
+        name: string
+        argumentsJson: string
+      }>
+    }
+  | {
+      id: string
+      role: 'tool'
+      text: string
+      at: number
+      runId: string
+      toolCallId: string
+    }
+
 export interface AgentSessionResponse {
   id: string
+  surface: string | null
+  scope: { kind: string; id: string } | null
+  state: AgentSessionStateResponse
+  messages: AgentSessionMessageResponse[]
+  rowVersion: number
+  activeRunId: string | null
   createdAt: number
+  updatedAt: number
   runs: AgentRunResponse[]
 }
 

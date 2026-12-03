@@ -828,6 +828,94 @@ describe('agent run routes', () => {
 })
 
 describe('agent session routes', () => {
+  it('ensures a scoped session and returns the existing row on repeat', async () => {
+    const { base } = await startApp()
+    const headers = {
+      authorization: 'Bearer t',
+      'content-type': 'application/json'
+    }
+    const body = {
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'doc_1' }
+    }
+    const first = await fetch(`${base}/api/v1/agent-sessions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body)
+    })
+    const second = await fetch(`${base}/api/v1/agent-sessions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body)
+    })
+
+    const firstBody = (await first.json()) as { id: string }
+    const secondBody = (await second.json()) as { id: string }
+    expect(first.status).toBe(201)
+    expect(second.status).toBe(200)
+    expect(secondBody.id).toBe(firstBody.id)
+  })
+
+  it('patches a session only at the expected row version', async () => {
+    const { base } = await startApp()
+    const headers = {
+      authorization: 'Bearer t',
+      'content-type': 'application/json'
+    }
+    const create = await fetch(`${base}/api/v1/agent-sessions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        surface: 'live2d.layers',
+        scope: { kind: 'live2dDocument', id: 'doc_1' }
+      })
+    })
+    const created = (await create.json()) as {
+      id: string
+      rowVersion: number
+      state: Record<string, unknown>
+    }
+    const nextState = { ...created.state, draft: '只改眼睛' }
+    const updated = await fetch(`${base}/api/v1/agent-sessions/${created.id}`, {
+      method: 'PATCH',
+      headers: { ...headers, 'if-match': String(created.rowVersion) },
+      body: JSON.stringify({ state: nextState })
+    })
+    expect(updated.status).toBe(200)
+    expect(((await updated.json()) as { state: { draft: string } }).state.draft).toBe('只改眼睛')
+
+    const stale = await fetch(`${base}/api/v1/agent-sessions/${created.id}`, {
+      method: 'PATCH',
+      headers: { ...headers, 'if-match': String(created.rowVersion) },
+      body: JSON.stringify({ state: nextState })
+    })
+    expect(stale.status).toBe(409)
+  })
+
+  it('derives activeRunId from non-terminal root runs', async () => {
+    const { base, store } = await startApp()
+    const sessionId = newId('agentSession')
+    const terminal = await insertSessionRun(store, sessionId, 100)
+    await store.updateRun(terminal, { status: 'running' })
+    await store.updateRun(terminal, { status: 'completed', finishedAt: 101 })
+    const read = async (): Promise<{ activeRunId: string | null }> => {
+      const response = await fetch(`${base}/api/v1/agent-sessions/${sessionId}`, {
+        headers: { authorization: 'Bearer t' }
+      })
+      return (await response.json()) as { activeRunId: string | null }
+    }
+    expect((await read()).activeRunId).toBeNull()
+
+    const running = await insertSessionRun(store, sessionId, 200)
+    await store.updateRun(running, { status: 'running' })
+    expect((await read()).activeRunId).toBe(running)
+
+    const waiting = await insertSessionRun(store, sessionId, 300)
+    await store.updateRun(waiting, { status: 'running' })
+    await store.updateRun(waiting, { status: 'waiting_user' })
+    expect((await read()).activeRunId).toBe(waiting)
+  })
+
   it('returns the session with ordered runs and causation fields', async () => {
     const { base, store } = await startApp()
     const sessionId = newId('agentSession')
@@ -839,13 +927,25 @@ describe('agent session routes', () => {
     expect(response.status).toBe(200)
     const dto = (await response.json()) as {
       id: string
+      surface: string | null
+      scope: Record<string, unknown> | null
+      state: Record<string, unknown>
+      messages: Array<Record<string, unknown>>
+      rowVersion: number
+      activeRunId: string | null
       createdAt: string
+      updatedAt: string
       runs: Array<Record<string, unknown>>
     }
-    // 时间戳按全局 API 约定序列化为 ISO 字符串；会话 DTO 只含标识、创建时间与 run 列表。
-    expect(Object.keys(dto).sort()).toEqual(['createdAt', 'id', 'runs'])
     expect(dto.id).toBe(sessionId)
+    expect(dto.surface).toBeNull()
+    expect(dto.scope).toBeNull()
+    expect(dto.state).toEqual({ draft: '', model: null, scrollTop: 0 })
+    expect(dto.messages).toEqual([])
+    expect(dto.rowVersion).toBe(1)
+    expect(dto.activeRunId).toBe(second)
     expect(dto.createdAt).toBe(new Date(1000).toISOString())
+    expect(dto.updatedAt).toBe(new Date(1000).toISOString())
     expect(dto.runs.map((run) => run.id)).toEqual([first, second])
     expect(dto.runs[0]).toMatchObject({ sessionId, causedByRunId: null, status: 'queued' })
     expect(dto.runs[1]).toMatchObject({ sessionId, causedByRunId: first })
