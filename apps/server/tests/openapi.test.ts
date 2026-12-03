@@ -21,6 +21,34 @@ describe('openapi route coverage', () => {
   })
 })
 
+function assertEnumValuesDescribed(node: unknown, schemas: Record<string, any>, path: string): void {
+  if (Array.isArray(node)) {
+    node.forEach((child, index) => assertEnumValuesDescribed(child, schemas, `${path}[${index}]`))
+    return
+  }
+  if (node === null || typeof node !== 'object') return
+  const record = node as Record<string, any>
+  let values: unknown[] | null = null
+  if (Array.isArray(record.enum)) {
+    values = record.enum
+  } else if (typeof record.$ref === 'string') {
+    const target = schemas[record.$ref.split('/').pop() ?? '']
+    if (target && Array.isArray(target.enum)) values = target.enum
+  }
+  if (values) {
+    expect(typeof record.description, `enum at ${path} must have a description`).toBe('string')
+    for (const value of values) {
+      expect(record.description, `enum at ${path} must explain ${String(value)}`).toContain(
+        `\`${String(value)}\``
+      )
+    }
+  }
+  for (const [key, child] of Object.entries(record)) {
+    if (key === 'example' || key === 'enum' || key === '$ref') continue
+    assertEnumValuesDescribed(child, schemas, `${path}.${key}`)
+  }
+}
+
 describe('openapi schema registry', () => {
   it('converts request Zod schemas to OpenAPI-compatible JSON Schema', () => {
     const schema = zodSchemaToJsonSchema(createGenerationInputSchema)
@@ -39,7 +67,31 @@ describe('openapi schema registry', () => {
     expect(schemas.ProviderConnectionDto.properties.models.items).toMatchObject({
       $ref: expect.stringMatching(/ProviderModelProfile$/)
     })
+    expect(schemas.ProviderConnectionDto.properties.capabilities).toMatchObject({
+      $ref: '#/components/schemas/ProviderCapabilities'
+    })
     expect(schemas.ProblemDetails).toBeDefined()
+  })
+
+  it('publishes Chinese names, descriptions and examples for every model', () => {
+    const schemas = buildResponseSchemas() as Record<string, any>
+    expect(schemas.ResponseTypeName).toBeUndefined()
+    const names = Object.keys(schemas)
+    expect(names.length).toBeGreaterThan(responseTypeNames.length - 1)
+    for (const name of names) {
+      expect(schemas[name].title, `${name} title`).toBeTruthy()
+      expect(schemas[name].description, `${name} description`).toBeTruthy()
+      expect(schemas[name].example, `${name} example`).toBeDefined()
+    }
+    expect(schemas.JobStatus.description).toContain('`unknown_outcome`')
+    expect(schemas.JobDto.properties.status.description).toContain('`queued`')
+  })
+
+  it('explains every enum value in field descriptions', () => {
+    const schemas = buildResponseSchemas() as Record<string, any>
+    for (const [name, schema] of Object.entries(schemas)) {
+      assertEnumValuesDescribed(schema, schemas, name)
+    }
   })
 })
 

@@ -18,6 +18,7 @@ import {
 import { generationRequestDisplaySchema, referencePlanSchema } from '../src/generation/request'
 import { API_TIMESTAMP_KEYS } from '../src/http/api-json'
 import { responseTypeNames, type ResponseTypeName } from './response-types'
+import { applySchemaMeta, schemaMeta } from './schema-meta'
 
 export type JsonSchemaObject = Record<string, unknown>
 
@@ -75,6 +76,11 @@ const propertyPatches: Array<{
     type: 'ProviderConnectionDto',
     path: ['properties', 'models'],
     schema: { type: 'array', items: ref('ProviderModelProfile') }
+  },
+  {
+    type: 'ProviderConnectionDto',
+    path: ['properties', 'capabilities'],
+    schema: ref('ProviderCapabilities')
   },
   {
     type: 'ProviderModelListDto',
@@ -320,7 +326,10 @@ export function buildResponseSchemas(): Record<string, JsonSchemaObject> {
   for (const name of responseTypeNames) {
     if (!definitions[name]) throw new Error(`missing response schema: ${name}`)
   }
-  return finalizeResponseSchemas(definitions)
+  delete definitions.ResponseTypeName
+  const finalized = finalizeResponseSchemas(definitions)
+  applySchemaMeta(finalized, schemaMeta)
+  return finalized
 }
 
 export { responseTypeNames } from './response-types'

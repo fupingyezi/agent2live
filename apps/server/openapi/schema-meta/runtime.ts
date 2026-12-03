@@ -1,0 +1,417 @@
+import type { SchemaMeta } from './types'
+
+const capabilitiesExample = {
+  schemaVersion: 'provider-capabilities/1',
+  chat: { maxImages: 8, maxPromptChars: 200000, supportsVision: true },
+  image: {
+    maxReferenceImages: 10,
+    maxPromptChars: 100000,
+    supportsNegativePrompt: true,
+    supportsWeightSyntax: false,
+    supportsSeed: true,
+    maxCount: 4,
+    sizes: ['1K', '2K', '4K']
+  }
+}
+
+const providerModelExample = {
+  id: 'seedream-4.0',
+  name: 'Seedream 4.0',
+  kind: 'image',
+  adapter: 'seedream',
+  capabilities: capabilitiesExample
+}
+
+const providerConnectionExample = {
+  id: 'conn_01M8Y3K2E0X2VTBYC65HKDH11Y',
+  label: 'Seedream 生产',
+  kind: 'image',
+  adapter: 'seedream',
+  baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+  model: 'seedream-4.0',
+  enabled: true,
+  capabilities: capabilitiesExample,
+  models: [providerModelExample],
+  modelsRefreshedAt: '2026-12-03T08:00:00.000Z',
+  hasSecret: true,
+  createdAt: '2026-12-01T09:00:00.000Z',
+  updatedAt: '2026-12-03T08:00:00.000Z',
+  rowVersion: 4
+}
+
+const jobEventExample = {
+  id: 'jev_01M8Y3K2E0NX7ZXZ77HR5E07J4',
+  seq: 3,
+  type: 'progress',
+  payload: { progress: 0.5 },
+  createdAt: '2026-12-03T08:42:00.000Z'
+}
+
+const approvalExample = {
+  id: 'aapr_01M8Y3K2E0MWRW8D6HYM9RYEF9',
+  runId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF',
+  toolId: 'filesystem.write',
+  status: 'pending',
+  requiresProof: false,
+  createdAt: '2026-12-03T09:40:00.000Z',
+  resolvedAt: null
+}
+
+const agentRunExample = {
+  id: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF',
+  definitionId: 'live2d.preparation.audit',
+  definitionVersion: '1.0.0',
+  scope: { kind: 'project', id: 'artp_01M8Y3K2DZZ6P18C5MEX4ANNW3' },
+  status: 'completed',
+  inputHash: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+  output: { auditId: 'l2daud_01M8Y3K2E0969JCYDEA7S7TXXT' },
+  errorCode: null,
+  createdAt: '2026-12-03T09:05:00.000Z',
+  finishedAt: '2026-12-03T09:06:00.000Z',
+  parentRunId: null,
+  depth: 0,
+  sessionId: 'ases_01M8Y3K2E03MJB0B8WXY25D759',
+  causedByRunId: null
+}
+
+const childRunExample = {
+  ...agentRunExample,
+  id: 'arun_01M8Y3WCTNNCJTQ288Q4WP5993',
+  status: 'running',
+  finishedAt: null,
+  parentRunId: agentRunExample.id,
+  depth: 1,
+  causedByRunId: agentRunExample.id
+}
+
+/** 后台任务、资产、供应商与智能体运行模型的中文元数据。 */
+export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
+  JobDto: {
+    title: '后台任务',
+    description: '持久化任务队列中的任务及其执行状态',
+    example: {
+      id: 'job_01M8Y3K2E0E2J9MADB0945K5S8',
+      type: 'generation',
+      status: 'succeeded',
+      attempts: 1,
+      maxAttempts: 3,
+      progress: 1,
+      errorCode: null,
+      errorMessage: null,
+      result: { generationId: 'gen_01M8Y3K2E0ET45Z7SZNAH53ZDZ' },
+      cancelRequested: false,
+      createdAt: '2026-12-03T08:40:00.000Z',
+      updatedAt: '2026-12-03T08:45:00.000Z'
+    },
+    properties: {
+      id: '任务 ID',
+      type: '任务类型',
+      status: '任务状态',
+      attempts: '已尝试次数',
+      maxAttempts: '最大尝试次数',
+      progress: '执行进度（0-1）',
+      errorCode: '失败时的错误码',
+      errorMessage: '失败时的错误说明',
+      result: '任务结果，结构随任务类型变化',
+      cancelRequested: '是否已请求取消',
+      createdAt: '创建时间',
+      updatedAt: '更新时间'
+    }
+  },
+  JobStatus: {
+    title: '后台任务状态',
+    description: '后台任务的执行状态',
+    example: 'succeeded'
+  },
+  JobEventDto: {
+    title: '任务事件',
+    description: '后台任务执行过程中的日志与进度事件',
+    example: jobEventExample,
+    properties: {
+      id: '事件 ID',
+      seq: '事件序号',
+      type: '事件类型',
+      payload: '事件负载，结构随事件类型变化',
+      createdAt: '创建时间'
+    }
+  },
+  JobEventListResponse: {
+    title: '任务事件列表响应',
+    description: '按序号排列的任务事件',
+    example: {
+      items: [jobEventExample]
+    },
+    properties: {
+      items: '任务事件条目'
+    }
+  },
+  AssetDto: {
+    title: '资产',
+    description: '内容寻址的二进制资产及其元数据',
+    example: {
+      id: 'ast_01M8Y3K2DZZSMHNDYMXWJMNT1S',
+      sha256: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+      mediaType: 'image/png',
+      byteSize: 2457600,
+      width: 2048,
+      height: 2048,
+      createdAt: '2026-12-03T08:45:00.000Z'
+    },
+    properties: {
+      id: '资产 ID',
+      sha256: '内容哈希',
+      mediaType: '媒体类型',
+      byteSize: '文件大小（字节）',
+      width: '图片宽度；非图片为 null',
+      height: '图片高度；非图片为 null',
+      createdAt: '创建时间'
+    }
+  },
+  ProviderConnectionDto: {
+    title: '供应商连接',
+    description: '模型供应商的连接配置与能力声明',
+    example: providerConnectionExample,
+    properties: {
+      id: '连接 ID',
+      label: '显示名',
+      kind: '连接用途',
+      adapter: '供应商适配器',
+      baseUrl: '接口地址；内置预设为 null',
+      model: '默认模型 ID',
+      enabled: '是否启用',
+      capabilities: '能力声明',
+      models: '可用模型列表',
+      modelsRefreshedAt: '模型列表最近刷新时间',
+      hasSecret: '是否已保存密钥',
+      createdAt: '创建时间',
+      updatedAt: '更新时间',
+      rowVersion: '行版本号，用于乐观并发控制'
+    }
+  },
+  ProviderModelProfile: {
+    title: '供应商模型',
+    description: '供应商连接下的单个模型及其能力',
+    example: providerModelExample,
+    properties: {
+      id: '模型 ID',
+      name: '模型显示名',
+      kind: '模型用途',
+      adapter: '供应商适配器',
+      capabilities: '模型能力声明',
+      'capabilities.schemaVersion': '能力声明版本',
+      'capabilities.chat': '对话与视觉理解能力',
+      'capabilities.chat.maxImages': '单次请求最多接收的图片数',
+      'capabilities.chat.maxPromptChars': '提示词最大字符数',
+      'capabilities.chat.supportsVision': '是否支持视觉输入',
+      'capabilities.image': '图像生成能力',
+      'capabilities.image.maxReferenceImages': '最多参考图数量',
+      'capabilities.image.maxPromptChars': '提示词最大字符数',
+      'capabilities.image.supportsNegativePrompt': '是否支持负向提示词',
+      'capabilities.image.supportsWeightSyntax': '是否支持权重语法',
+      'capabilities.image.supportsSeed': '是否支持随机种子',
+      'capabilities.image.maxCount': '单次最多生成张数',
+      'capabilities.image.sizes': '支持的尺寸档位'
+    }
+  },
+  ProviderModelListDto: {
+    title: '供应商模型列表响应',
+    description: '供应商连接下的全部模型',
+    example: {
+      items: [providerModelExample]
+    },
+    properties: {
+      items: '模型条目'
+    }
+  },
+  ProviderListResponse: {
+    title: '供应商连接列表响应',
+    description: '全部供应商连接',
+    example: {
+      items: [providerConnectionExample]
+    },
+    properties: {
+      items: '连接条目'
+    }
+  },
+  ProviderProbeDto: {
+    title: '供应商探测结果',
+    description: '对供应商连接做连通性探测的结果',
+    example: {
+      ok: true,
+      kind: 'image',
+      adapter: 'seedream',
+      model: 'seedream-4.0',
+      latencyMs: 412,
+      checkedAt: 1764750300000,
+      billable: true
+    },
+    properties: {
+      ok: '探测是否成功',
+      kind: '连接用途',
+      adapter: '供应商适配器',
+      model: '探测使用的模型 ID',
+      latencyMs: '往返延迟（毫秒）',
+      checkedAt: '探测时间（毫秒时间戳）',
+      billable: '本次探测是否可能产生费用'
+    }
+  },
+  ProviderCapabilities: {
+    title: '供应商能力声明',
+    description: '供应商连接或模型支持的对话与生图能力',
+    example: capabilitiesExample,
+    properties: {
+      schemaVersion: '能力声明版本',
+      chat: '对话与视觉理解能力',
+      'chat.maxImages': '单次请求最多接收的图片数',
+      'chat.maxPromptChars': '提示词最大字符数',
+      'chat.supportsVision': '是否支持视觉输入',
+      image: '图像生成能力',
+      'image.maxReferenceImages': '最多参考图数量',
+      'image.maxPromptChars': '提示词最大字符数',
+      'image.supportsNegativePrompt': '是否支持负向提示词',
+      'image.supportsWeightSyntax': '是否支持权重语法',
+      'image.supportsSeed': '是否支持随机种子',
+      'image.maxCount': '单次最多生成张数',
+      'image.sizes': '支持的尺寸档位'
+    }
+  },
+  AgentRunStatus: {
+    title: '智能体运行状态',
+    description: '智能体运行的状态',
+    example: 'completed'
+  },
+  AgentRunResponse: {
+    title: '智能体运行',
+    description: '一次智能体运行的定义、状态、输入输出与父子关系',
+    example: agentRunExample,
+    properties: {
+      id: '运行 ID',
+      definitionId: '智能体定义 ID',
+      definitionVersion: '智能体定义版本',
+      scope: '运行作用域',
+      'scope.kind': '作用域类型',
+      'scope.id': '作用域实体 ID',
+      status: '运行状态',
+      inputHash: '输入哈希',
+      output: '结构化输出，随智能体定义变化',
+      errorCode: '失败时的错误码',
+      createdAt: '创建时间',
+      finishedAt: '完成时间',
+      parentRunId: '父运行 ID',
+      depth: '在运行树中的深度',
+      sessionId: '所属会话 ID',
+      causedByRunId: '触发本次运行的上游运行 ID'
+    }
+  },
+  AgentChildRunListResponse: {
+    title: '子运行列表响应',
+    description: '某次智能体运行的全部直接子运行',
+    example: {
+      items: [childRunExample]
+    },
+    properties: {
+      items: '子运行条目'
+    }
+  },
+  AgentSessionResponse: {
+    title: '智能体会话',
+    description: '一次会话及其包含的运行序列',
+    example: {
+      id: 'ases_01M8Y3K2E03MJB0B8WXY25D759',
+      createdAt: '2026-12-03T09:00:00.000Z',
+      runs: [agentRunExample]
+    },
+    properties: {
+      id: '会话 ID',
+      createdAt: '创建时间',
+      runs: '会话内的运行'
+    }
+  },
+  AgentRunStartResult: {
+    title: '智能体运行启动结果',
+    description: '创建智能体运行后返回的运行 ID',
+    example: {
+      runId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF'
+    },
+    properties: {
+      runId: '运行 ID'
+    }
+  },
+  AgentRuntimeCapabilitiesResponse: {
+    title: '智能体运行时能力',
+    description: '本地智能体运行时的沙箱可用性',
+    example: {
+      sandbox: {
+        available: true,
+        backend: 'sandbox-exec',
+        profileVersion: '1',
+        runtimeVersion: 'node22.23.2',
+        reason: null
+      }
+    },
+    properties: {
+      sandbox: '脚本沙箱状态',
+      'sandbox.available': '沙箱是否可用',
+      'sandbox.backend': '沙箱后端',
+      'sandbox.profileVersion': '沙箱策略版本',
+      'sandbox.runtimeVersion': '沙箱运行时版本',
+      'sandbox.reason': '不可用原因'
+    }
+  },
+  AgentApprovalStatus: {
+    title: '审批状态',
+    description: '工具调用审批的状态',
+    example: 'pending'
+  },
+  AgentApprovalResponse: {
+    title: '工具调用审批',
+    description: '智能体请求执行敏感工具时产生的审批记录',
+    example: approvalExample,
+    properties: {
+      id: '审批 ID',
+      runId: '发起审批的运行 ID',
+      toolId: '请求执行的工具 ID',
+      status: '审批状态',
+      requiresProof: '决策时是否必须提供证明',
+      createdAt: '创建时间',
+      resolvedAt: '处理时间'
+    }
+  },
+  AgentPendingApprovalResponse: {
+    title: '待处理审批',
+    description: '运行当前等待处理的审批；没有待处理审批时为 null',
+    example: approvalExample
+  },
+  AgentApprovalDecisionResult: {
+    title: '审批决策结果',
+    description: '提交审批决策后返回的证明 ID',
+    example: {
+      proofId: null
+    },
+    properties: {
+      proofId: '审批证明 ID；未要求证明时为 null'
+    }
+  },
+  SkillApprovalResponse: {
+    title: 'Skill 批准信息',
+    description: '本地 Skill 的生效版本与批准状态',
+    example: {
+      id: 'skil_01M8Y3K2E0PQXMQ8R0MJDWERCY',
+      version: '1.0.0',
+      hash: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+      title: 'Live2D 图层处理',
+      status: 'active',
+      allowedTools: ['live2d.read', 'live2d.write'],
+      createdAt: '2026-12-03T09:45:00.000Z'
+    },
+    properties: {
+      id: 'Skill ID',
+      version: '版本号',
+      hash: '内容哈希',
+      title: 'Skill 名称',
+      status: '批准状态',
+      allowedTools: '允许调用的工具 ID',
+      createdAt: '批准时间'
+    }
+  }
+}

@@ -25,6 +25,14 @@ APIFOX_PROJECT_ID=
 
 CLI 令牌通过 `apifox auth login --with-token` 持久化；需要清除时运行 `apifox auth logout`。
 
+## 数据模型元数据
+
+数据模型的中文名、整体说明、字段说明、完整样例和枚举取值含义维护在 `apps/server/openapi/schema-meta/`，按领域拆分。生成时统一注入：
+
+- 每个模型必须登记元数据，缺失时 `pnpm api:openapi` 直接报错。
+- 枚举取值含义按取值集合集中维护；出现未登记的枚举签名同样报错。
+- 字段说明以属性路径登记，数组元素用 `items` 连接，例如 `blocks.items.category`。
+
 ## 故障处理
 
 如果导入返回 `Automation caller branch required`，说明项目开启了外部 AI 写入保护。二选一：

@@ -1,0 +1,297 @@
+/**
+ * 枚举取值的中文含义，键为枚举值按顺序用 | 连接后的签名。
+ * 相同取值集合在不同字段中语义一致，集中维护可保证每个枚举节点都解释全部取值；
+ * 注入时遇到未登记的签名直接报错，新增枚举必须同步补充含义。
+ */
+export const enumValueMeanings: Record<string, Record<string, string>> = {
+  'queued|leased|running|waiting_user|succeeded|failed|retrying|cancelled|unknown_outcome': {
+    queued: '已入队，等待执行',
+    leased: '已被工作进程领取',
+    running: '执行中',
+    waiting_user: '等待用户操作',
+    succeeded: '已成功',
+    failed: '已失败',
+    retrying: '等待重试',
+    cancelled: '已取消',
+    unknown_outcome: '结果未知，需要人工核对'
+  },
+  'queued|running|waiting_approval|waiting_user|waiting_child|completed|failed|cancelled|unknown_outcome': {
+    queued: '已入队',
+    running: '执行中',
+    waiting_approval: '等待工具调用审批',
+    waiting_user: '等待用户输入',
+    waiting_child: '等待子任务完成',
+    completed: '已完成',
+    failed: '已失败',
+    cancelled: '已取消',
+    unknown_outcome: '结果未知，需要人工核对'
+  },
+  'idea_draft|prompt_draft|prompt_ready|generating|candidate_review|art_version_active|live2d_pending|blocked':
+    {
+      idea_draft: '构思中',
+      prompt_draft: '提示词草稿编辑中',
+      prompt_ready: '提示词已就绪',
+      generating: '生图中',
+      candidate_review: '候选图评审中',
+      art_version_active: '已有生效立绘版本',
+      live2d_pending: '等待进入 Live2D 制作',
+      blocked: '流程已阻塞'
+    },
+  'preparation|layers|psd|rig|handoff_ready|handed_off': {
+    preparation: '立绘准备',
+    layers: '图层拆分',
+    psd: 'PSD 处理',
+    rig: '绑定',
+    handoff_ready: '可交付',
+    handed_off: '已交付'
+  },
+  'preparation|layers|rig': {
+    preparation: '立绘准备文档',
+    layers: '图层文档',
+    rig: '绑定文档'
+  },
+  'character-brief/1': {
+    'character-brief/1': '角色设定内容版本'
+  },
+  'provider-capabilities/1': {
+    'provider-capabilities/1': '供应商能力声明版本'
+  },
+  'prompt-spec/2': {
+    'prompt-spec/2': '提示词规格版本'
+  },
+  'generation-request/1': {
+    'generation-request/1': '生图请求版本'
+  },
+  'error/1': {
+    'error/1': '错误响应版本'
+  },
+  'health/1': {
+    'health/1': '健康检查响应版本'
+  },
+  'sqlite/1': {
+    'sqlite/1': '数据库结构版本'
+  },
+  'event/1': {
+    'event/1': '领域事件版本'
+  },
+  'user|imported|derived_confirmed': {
+    user: '用户创建',
+    imported: '外部导入',
+    derived_confirmed: '由其他信息推导并经用户确认'
+  },
+  'user|vision-model|template|ai-suggestion|import|character-brief': {
+    user: '用户手写',
+    'vision-model': '视觉模型反推',
+    template: '模板生成',
+    'ai-suggestion': 'AI 建议采纳',
+    import: '外部导入',
+    'character-brief': '来自角色设定'
+  },
+  'prompt_version|art_version': {
+    prompt_version: '基于提示词版本',
+    art_version: '基于立绘版本'
+  },
+  'prompt_version|prompt_draft': {
+    prompt_version: '基于提示词版本',
+    prompt_draft: '基于提示词草稿'
+  },
+  prompt_version: {
+    prompt_version: '来源固定为提示词版本'
+  },
+  'active|detached': {
+    active: '生效中',
+    detached: '已脱离'
+  },
+  'active|committed|superseded': {
+    active: '编辑中',
+    committed: '已提交为版本',
+    superseded: '已被新草稿取代'
+  },
+  'active|pending_reapproval': {
+    active: '生效中',
+    pending_reapproval: '内容已变更，等待重新批准'
+  },
+  'generated|manual_upload|fork_seed': {
+    generated: '模型生成',
+    manual_upload: '用户上传',
+    fork_seed: 'Fork 的初始版本'
+  },
+  'ready|applied|discarded': {
+    ready: '可应用',
+    applied: '已应用',
+    discarded: '已丢弃'
+  },
+  'proposed|accepted|rejected|stale': {
+    proposed: '等待处理',
+    accepted: '已接受',
+    rejected: '已拒绝',
+    stale: '基线已变化而失效'
+  },
+  'ready|accepted|rejected|expired': {
+    ready: '可选择',
+    accepted: '已采纳',
+    rejected: '已拒绝',
+    expired: '已过期'
+  },
+  'queued|running|validation_pending|handoff_ready|failed|unknown_outcome': {
+    queued: '已入队',
+    running: '构建中',
+    validation_pending: '等待阶段校验',
+    handoff_ready: '校验通过，可交付',
+    failed: '已失败',
+    unknown_outcome: '结果未知，需要人工核对'
+  },
+  'preview_ready|accepted|rejected|stale|failed': {
+    preview_ready: '预览已生成，等待处理',
+    accepted: '已接受',
+    rejected: '已拒绝',
+    stale: '基线已变化而失效',
+    failed: '已失败'
+  },
+  'queued|running|preview_ready|failed|stale': {
+    queued: '已入队',
+    running: '检查中',
+    preview_ready: '预览已生成，等待决策',
+    failed: '已失败',
+    stale: '输入已变化而失效'
+  },
+  'pass|warning|blocker|incomplete': {
+    pass: '通过',
+    warning: '有警告',
+    blocker: '存在阻塞项',
+    incomplete: '信息不完整'
+  },
+  'acknowledge_warnings|accept_risk': {
+    acknowledge_warnings: '已知悉警告并继续',
+    accept_risk: '接受风险'
+  },
+  'pending|approved|denied|expired': {
+    pending: '等待审批',
+    approved: '已批准',
+    denied: '已拒绝',
+    expired: '已过期'
+  },
+  'log|progress|done|error': {
+    log: '日志',
+    progress: '进度更新',
+    done: '完成',
+    error: '错误'
+  },
+  'image/png|image/jpeg|image/webp': {
+    'image/png': 'PNG 图片',
+    'image/jpeg': 'JPEG 图片',
+    'image/webp': 'WebP 图片'
+  },
+  'chat|image': {
+    chat: '对话与视觉理解模型',
+    image: '图像生成模型'
+  },
+  'openai-compatible|seedream|mock': {
+    'openai-compatible': 'OpenAI 兼容协议',
+    seedream: '火山 Seedream',
+    mock: '测试用模拟实现'
+  },
+  'binder|external_import': {
+    binder: '内置绑定器构建',
+    external_import: '外部模型导入'
+  },
+  'manual|ai': {
+    manual: '手工操作',
+    ai: 'AI 生成'
+  },
+  'applied|undone|discarded': {
+    applied: '已应用',
+    undone: '已撤销',
+    discarded: '已丢弃'
+  },
+  'private_worker|hf_space': {
+    private_worker: '本地私有工作进程',
+    hf_space: 'Hugging Face Space'
+  },
+  'must|prefer|avoid': {
+    must: '必须满足',
+    prefer: '尽量满足',
+    avoid: '需要避免'
+  },
+  'identity_reference|style_reference|outfit_reference|color_reference|background_reference|pose_reference|sketch|texture|other':
+    {
+      identity_reference: '角色身份参考',
+      style_reference: '画风参考',
+      outfit_reference: '服装参考',
+      color_reference: '配色参考',
+      background_reference: '背景参考',
+      pose_reference: '姿势参考',
+      sketch: '草图',
+      texture: '材质参考',
+      other: '其他用途'
+    },
+  'subject|face|hair|outfit|pose|composition|style|lighting|background|safety|negative|other': {
+    subject: '主体与身份',
+    face: '面部',
+    hair: '发型',
+    outfit: '服装',
+    pose: '姿势与动作',
+    composition: '构图与镜头',
+    style: '画风与技法',
+    lighting: '光线',
+    background: '背景',
+    safety: '安全与合规',
+    negative: '负面约束',
+    other: '其他'
+  },
+  'transparent|solid|scene|unspecified': {
+    transparent: '透明背景',
+    solid: '纯色背景',
+    scene: '完整场景',
+    unspecified: '不指定'
+  },
+  'portrait|square|landscape': {
+    portrait: '竖幅',
+    square: '方形',
+    landscape: '横幅'
+  },
+  'none|full|truncated|ignored_no_image_input': {
+    none: '未提供参考图',
+    full: '参考图全部发送',
+    truncated: '超出预算，部分参考图未发送',
+    ignored_no_image_input: '模型不支持图片输入，参考图未发送'
+  },
+  'reference_budget_exceeded|references_ignored_no_image_input': {
+    reference_budget_exceeded: '参考图数量超出预算',
+    references_ignored_no_image_input: '模型不支持图片输入，已忽略参考图'
+  },
+  'info|warning|error|fatal': {
+    info: '提示',
+    warning: '警告',
+    error: '错误',
+    fatal: '致命错误'
+  },
+  'project|character|job|agent|system': {
+    project: '艺术项目',
+    character: '角色',
+    job: '后台任务',
+    agent: '智能体运行',
+    system: '系统'
+  },
+  replace: {
+    replace: '替换指定块的文本'
+  },
+  setWeight: {
+    setWeight: '调整指定块的权重'
+  },
+  add: {
+    add: '新增提示词块'
+  },
+  remove: {
+    remove: '移除指定块'
+  },
+  true: {
+    true: '仅为 true，表示成功或可用'
+  },
+  '768': {
+    768: '唯一支持的维度'
+  },
+  '1': {
+    1: '唯一支持的格式版本'
+  }
+}
