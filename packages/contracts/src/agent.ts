@@ -139,13 +139,120 @@ export const agentChildRunListSchema = z
 
 export type AgentChildRunList = z.infer<typeof agentChildRunListSchema>
 
-/** 会话 DTO 单次返回的 run 上限；会话历史过长时由读取方按窗口截断。 */
+/** Session 状态与消息投影的固定上限；状态按 UTF-8 JSON 字节计。 */
+export const AGENT_SESSION_LIMITS = {
+  messages: 200,
+  messageText: 20_000,
+  draftText: 4_000,
+  stateBytes: 64 * 1024,
+  surface: 64,
+  scopeKind: 64,
+  scopeId: 64
+} as const
+
+export const emptyAgentSessionState = (): AgentSessionState => ({
+  draft: '',
+  model: null,
+  scrollTop: 0
+})
+
+const agentSessionModelSchema = z
+  .object({
+    connectionId: z.string().min(1).max(64),
+    modelId: z.string().min(1).max(128)
+  })
+  .strict()
+
+const agentSessionStateBaseSchema = z
+  .object({
+    draft: z.string().max(AGENT_SESSION_LIMITS.draftText),
+    model: agentSessionModelSchema.nullable(),
+    scrollTop: z.number().int().nonnegative()
+  })
+  .strict()
+
+export const agentSessionStateSchema = agentSessionStateBaseSchema.refine(
+  (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= AGENT_SESSION_LIMITS.stateBytes,
+  { message: 'session state exceeds the serialized byte cap' }
+)
+
+export type AgentSessionState = z.infer<typeof agentSessionStateSchema>
+
+const agentSessionMessageBase = {
+  id: z.string().min(1).max(64),
+  text: z.string().max(AGENT_SESSION_LIMITS.messageText),
+  at: z.number().int().nonnegative(),
+  runId: z.string().min(1).max(64)
+}
+
+const agentSessionToolCallsSchema = z
+  .array(
+    z
+      .object({
+        id: z.string().min(1).max(128),
+        name: z.string().min(1).max(128),
+        argumentsJson: z.string().max(AGENT_SESSION_LIMITS.messageText)
+      })
+      .strict()
+  )
+  .max(16)
+
+export const agentSessionMessageSchema = z.discriminatedUnion('role', [
+  z.object({ ...agentSessionMessageBase, role: z.literal('system') }).strict(),
+  z.object({ ...agentSessionMessageBase, role: z.literal('user') }).strict(),
+  z
+    .object({
+      ...agentSessionMessageBase,
+      role: z.literal('assistant'),
+      toolCalls: agentSessionToolCallsSchema.optional()
+    })
+    .strict(),
+  z
+    .object({
+      ...agentSessionMessageBase,
+      role: z.literal('tool'),
+      toolCallId: z.string().min(1).max(128)
+    })
+    .strict()
+])
+
+export type AgentSessionMessage = z.infer<typeof agentSessionMessageSchema>
+
+export const agentSessionMessagesSchema = z
+  .array(agentSessionMessageSchema)
+  .max(AGENT_SESSION_LIMITS.messages)
+
+export const createAgentSessionInputSchema = z
+  .object({
+    surface: z.string().min(1).max(AGENT_SESSION_LIMITS.surface),
+    scope: agentScopeSchema
+  })
+  .strict()
+
+export type CreateAgentSessionInput = z.infer<typeof createAgentSessionInputSchema>
+
+export const patchAgentSessionInputSchema = z
+  .object({
+    state: agentSessionStateSchema
+  })
+  .strict()
+
+export type PatchAgentSessionInput = z.infer<typeof patchAgentSessionInputSchema>
+
+/** Session DTO 单次返回的 run 上限；会话历史过长时由读取方按窗口截断。 */
 export const AGENT_SESSION_RUN_LIMIT = 100
 
 export const agentSessionDtoSchema = z
   .object({
     id: z.string().min(1).max(64),
+    surface: z.string().min(1).max(AGENT_SESSION_LIMITS.surface).nullable(),
+    scope: agentScopeSchema.nullable(),
+    state: agentSessionStateSchema,
+    messages: agentSessionMessagesSchema,
+    rowVersion: z.number().int().positive(),
+    activeRunId: z.string().min(1).max(64).nullable(),
     createdAt: z.number().int().nonnegative(),
+    updatedAt: z.number().int().nonnegative(),
     runs: z.array(agentRunDtoSchema).max(AGENT_SESSION_RUN_LIMIT)
   })
   .strict()

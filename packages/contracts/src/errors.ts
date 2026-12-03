@@ -1208,6 +1208,24 @@ export const ERROR_REGISTRY = {
     '指定的 Agent 会话不存在或未落库',
     z.object({ sessionId: z.string().max(64).optional() }).strict()
   ),
+  AGENT_SESSION_SCOPE_MISMATCH: def(
+    'AGENT_SESSION_SCOPE_MISMATCH',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentSessionScopeMismatch',
+    'refresh_resource',
+    'Session 资源不匹配',
+    '运行资源与 Session 绑定的资源不一致',
+    z
+      .object({
+        sessionId: z.string().max(64),
+        expected: z.object({ kind: z.string().max(64), id: z.string().max(64) }).strict(),
+        actual: z.object({ kind: z.string().max(64), id: z.string().max(64) }).strict()
+      })
+      .strict()
+  ),
   AGENT_LEASE_LOST: def(
     'AGENT_LEASE_LOST',
     409,
