@@ -3,6 +3,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { emptyAgentSessionState } from '@agent2live/contracts'
 import type {
   AgentStreamItem,
   LiveAgentEvent,
@@ -49,6 +50,47 @@ const runRecord = {
   idempotencyKey: 'job-1',
   createdAt: 1000
 }
+
+describe('agent session state', () => {
+  it('ensures one scoped session per surface and scope', async () => {
+    const store = setup()
+    const input = {
+      id: 'ases_scope_a',
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      state: emptyAgentSessionState(),
+      createdAt: 100
+    }
+    const [first, second] = await Promise.all([
+      store.ensureSession(input),
+      store.ensureSession({ ...input, id: 'ases_scope_b', createdAt: 200 })
+    ])
+
+    expect([first.created, second.created].sort()).toEqual([false, true])
+    expect(second.session.id).toBe(first.session.id)
+  })
+
+  it('conditionally updates session state', async () => {
+    const store = setup()
+    const created = await store.ensureSession({
+      id: 'ases_patch',
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      state: emptyAgentSessionState(),
+      createdAt: 100
+    })
+    const updated = await store.updateSession('ases_patch', 1, {
+      ...created.session.state,
+      draft: '只改眼睛'
+    })
+
+    expect(updated.state.draft).toBe('只改眼睛')
+    expect(updated.rowVersion).toBe(2)
+    await expect(store.updateSession('ases_patch', 1, created.session.state)).rejects.toMatchObject({
+      code: 'ROW_VERSION_CONFLICT'
+    })
+  })
+})
 
 describe('createAgentStore', () => {
   it('creates and reloads runs with status patches', async () => {
@@ -209,7 +251,15 @@ describe('createAgentStore', () => {
     await seed('arun_session_b', 100)
     await seed('arun_session_child', 200, { parentRunId: 'arun_session_a', depth: 1 })
 
-    expect(await store.getSession('ases_shared')).toEqual({ id: 'ases_shared', createdAt: 100 })
+    expect(await store.getSession('ases_shared')).toEqual({
+      id: 'ases_shared',
+      surface: null,
+      scope: null,
+      state: emptyAgentSessionState(),
+      rowVersion: 1,
+      createdAt: 100,
+      updatedAt: 100
+    })
     expect(await store.getSession('ases_missing')).toBeNull()
     expect((await store.listSessionRuns('ases_shared')).map((run) => run.id)).toEqual([
       'arun_session_a',

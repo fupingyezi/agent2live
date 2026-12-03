@@ -1,9 +1,11 @@
 import type Database from 'better-sqlite3'
 import {
   AGENT_RUN_STATUSES,
+  agentSessionStateSchema,
   isTerminalRunStatus,
   type AgentOutput,
-  type AgentRunStatus
+  type AgentRunStatus,
+  type AgentSessionState
 } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
@@ -23,6 +25,7 @@ import {
   type Clock,
   type EventSink,
   type LiveAgentEvent,
+  type NewAgentSessionRecord,
   type NewAgentRunRecord,
   type PendingApproval,
   type PersistedAgentEvent,
@@ -59,7 +62,13 @@ interface RunRow {
 
 interface SessionRow {
   id: string
+  surface: string | null
+  scope_kind: string | null
+  scope_id: string | null
+  state_json: string
+  row_version: number
   created_at: number
+  updated_at: number
 }
 
 interface ChildResultRow {
@@ -298,8 +307,34 @@ function toRunRecord(row: RunRow): AgentRunRecord {
   }
 }
 
+function parseSessionState(json: string): AgentSessionState {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(json) as unknown
+  } catch {
+    throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SESSION_STATE_JSON_INVALID' })
+  }
+  const state = agentSessionStateSchema.safeParse(parsed)
+  if (!state.success) {
+    throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SESSION_STATE_INVALID' })
+  }
+  return state.data
+}
+
 function toSession(row: SessionRow): AgentSessionRecord {
-  return { id: row.id, createdAt: row.created_at }
+  const scope =
+    row.surface === null || row.scope_kind === null || row.scope_id === null
+      ? null
+      : { kind: row.scope_kind, id: row.scope_id }
+  return {
+    id: row.id,
+    surface: row.surface,
+    scope,
+    state: parseSessionState(row.state_json),
+    rowVersion: row.row_version,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }
 }
 
 function toChildResult(row: ChildResultRow): AgentChildResultRecord {
@@ -498,7 +533,9 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
   }
 
   async function createRun(record: NewAgentRunRecord): Promise<AgentRunRecord> {
-    const insertSession = db.prepare('insert or ignore into agent_sessions (id, created_at) values (?, ?)')
+    const insertSession = db.prepare(
+      'insert or ignore into agent_sessions (id, created_at, updated_at) values (?, ?, ?)'
+    )
     const insertRun = db.prepare(
       `insert into agent_runs
        (id, session_id, parent_run_id, parent_session_id, caused_by_run_id, depth, workflow_name,
@@ -508,7 +545,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
        values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, null, null, ?, null)`
     )
     const write = db.transaction(() => {
-      insertSession.run(record.sessionId, record.createdAt)
+      insertSession.run(record.sessionId, record.createdAt, record.createdAt)
       insertRun.run(
         record.id,
         record.sessionId,
@@ -549,8 +586,66 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     return row ? toRunRecord(row) : null
   }
 
+  const insertScopedSession = db.prepare(
+    `insert or ignore into agent_sessions
+     (id, surface, scope_kind, scope_id, state_json, row_version, created_at, updated_at)
+     values (?, ?, ?, ?, ?, 1, ?, ?)`
+  )
+
+  const readScopedSession = db.prepare(
+    `select * from agent_sessions
+     where surface = ? and scope_kind = ? and scope_id = ?`
+  )
+
+  async function ensureSession(
+    record: NewAgentSessionRecord
+  ): Promise<{ session: AgentSessionRecord; created: boolean }> {
+    const state = agentSessionStateSchema.parse(record.state)
+    const created = db.transaction(() => {
+      const inserted = insertScopedSession.run(
+        record.id,
+        record.surface,
+        record.scope.kind,
+        record.scope.id,
+        toJson(state),
+        record.createdAt,
+        record.createdAt
+      ).changes
+      const row = readScopedSession.get(record.surface, record.scope.kind, record.scope.id) as
+        | SessionRow
+        | undefined
+      if (!row) throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND')
+      return { session: toSession(row), created: inserted === 1 }
+    })
+    return created()
+  }
+
+  async function updateSession(
+    id: string,
+    expectedRowVersion: number,
+    state: AgentSessionState
+  ): Promise<AgentSessionRecord> {
+    const parsed = agentSessionStateSchema.parse(state)
+    const updated = db
+      .prepare(
+        `update agent_sessions
+         set state_json = ?, row_version = row_version + 1, updated_at = ?
+         where id = ? and row_version = ?`
+      )
+      .run(toJson(parsed), clock.now(), id, expectedRowVersion).changes
+    const row = db.prepare('select * from agent_sessions where id = ?').get(id) as SessionRow | undefined
+    if (!row) throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: id })
+    if (updated !== 1) {
+      throw new AgentRuntimeError('ROW_VERSION_CONFLICT', {
+        expected: expectedRowVersion,
+        actual: row.row_version
+      })
+    }
+    return toSession(row)
+  }
+
   async function getSession(sessionId: string): Promise<AgentSessionRecord | null> {
-    const row = db.prepare('select id, created_at from agent_sessions where id = ?').get(sessionId) as
+    const row = db.prepare('select * from agent_sessions where id = ?').get(sessionId) as
       | SessionRow
       | undefined
     return row ? toSession(row) : null
@@ -1205,6 +1300,8 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
   }
 
   return {
+    ensureSession,
+    updateSession,
     createRun,
     getRun,
     findByIdempotencyKey,

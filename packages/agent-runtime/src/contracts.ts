@@ -1,6 +1,7 @@
 import type {
   AgentOutput,
   AgentRunStatus,
+  AgentSessionState,
   CreateAgentRunRequest,
   ExternalRunSummary,
   SkillStatus
@@ -611,9 +612,22 @@ export type CreateRunInput = CreateAgentRunRequest & {
   causedByRunId?: string
 }
 
-/** 会话只记录创建时间；run 与事件通过 session_id 归属，不另存派生状态。 */
+/** Session 是可复用的聊天身份；消息由 durable 事件投影，不复制进界面状态。 */
 export interface AgentSessionRecord {
   id: string
+  surface: string | null
+  scope: { kind: string; id: string } | null
+  state: AgentSessionState
+  rowVersion: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface NewAgentSessionRecord {
+  id: string
+  surface: string
+  scope: { kind: string; id: string }
+  state: AgentSessionState
   createdAt: number
 }
 
@@ -803,6 +817,13 @@ export interface AgentRunInputRecord {
 }
 
 export interface AgentRunStore extends LeaseStore {
+  /** 按 surface 与 scope 原子创建或取回唯一 Session。 */
+  ensureSession(record: NewAgentSessionRecord): Promise<{
+    session: AgentSessionRecord
+    created: boolean
+  }>
+  /** 整体替换界面状态；只在预期版本匹配时推进 rowVersion。 */
+  updateSession(id: string, expectedRowVersion: number, state: AgentSessionState): Promise<AgentSessionRecord>
   createRun(record: NewAgentRunRecord): Promise<AgentRunRecord>
   getRun(id: string): Promise<AgentRunRecord | null>
   findByIdempotencyKey(key: string): Promise<AgentRunRecord | null>
