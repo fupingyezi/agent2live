@@ -40,6 +40,9 @@ const preview: Preview = {
     controls: {
       expanded: true
     },
+    actions: {
+      argTypesRegex: '^on[A-Z].*'
+    },
     a11y: {
       test: 'error'
     },
@@ -49,9 +52,17 @@ const preview: Preview = {
           name: 'Desktop',
           styles: { width: '1280px', height: '800px' }
         },
+        inspector: {
+          name: 'Inspector',
+          styles: { width: '384px', height: '900px' }
+        },
         narrow: {
           name: 'Narrow',
           styles: { width: '720px', height: '800px' }
+        },
+        pet: {
+          name: 'Pet',
+          styles: { width: '360px', height: '640px' }
         }
       }
     }

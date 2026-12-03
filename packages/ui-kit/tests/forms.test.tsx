@@ -24,6 +24,11 @@ const moduleUrl = import.meta.url
 
 const inputCss = readFileSync(new URL('../src/components/forms/Input/Input.module.scss', moduleUrl), 'utf8')
 
+const textareaCss = readFileSync(
+  new URL('../src/components/forms/Textarea/Textarea.module.scss', moduleUrl),
+  'utf8'
+)
+
 const selectCss = readFileSync(
   new URL('../src/components/forms/Select/Select.module.scss', moduleUrl),
   'utf8'
@@ -88,6 +93,19 @@ describe('forms', () => {
     expect(onValueChange).toHaveBeenLastCalledWith('黑发银瞳')
     expect(screen.getByTestId('textarea-counter')).toHaveTextContent('4 / 40')
     expect(textarea.closest('[data-control-shell]')).not.toBeNull()
+  })
+
+  it('renders a borderless textarea that grows with its content', () => {
+    render(<Textarea aria-label="消息" appearance="borderless" />)
+    const textarea = screen.getByRole('textbox', { name: '消息' })
+    const shell = textarea.closest('[data-control-shell]')
+
+    expect(shell).toHaveAttribute('data-appearance', 'borderless')
+    expect(shell?.className).toContain('borderless')
+    expect(textareaCss).toContain('field-sizing: content')
+    expect(textareaCss).toContain('min-block-size: 1lh')
+    expect(textareaCss).toContain('max-block-size: 8lh')
+    expect(textareaCss).toContain('line-height: 18px')
   })
 
   it('commits NumberInput values only after blur', async () => {
@@ -155,6 +173,146 @@ describe('forms', () => {
     expect(screen.getByRole('listbox', { name: '默认角色' })).toHaveAttribute('data-placement', 'bottom')
   })
 
+  it('updates the trigger chevron when the listbox opens and closes', async () => {
+    render(
+      <Select aria-label="默认角色" defaultValue="identity">
+        <option value="identity">身份参考</option>
+      </Select>
+    )
+    const trigger = screen.getByRole('combobox', { name: '默认角色' })
+    const chevron = trigger.querySelector('[data-select-chevron]')
+
+    expect(chevron).toHaveAttribute('data-state', 'closed')
+    await userEvent.click(trigger)
+    expect(chevron).toHaveAttribute('data-state', 'open')
+    await userEvent.click(screen.getByRole('option', { name: '身份参考' }))
+    expect(chevron).toHaveAttribute('data-state', 'closed')
+  })
+
+  it('renders the compact accent Select used by the chat composer', () => {
+    render(
+      <Select aria-label="对话模型" size="sm" tone="accent">
+        <option value="flash">DeepSeek-V4.1-Flash</option>
+      </Select>
+    )
+    const trigger = screen.getByRole('combobox', { name: '对话模型' })
+
+    expect(trigger).toHaveAttribute('data-size', 'sm')
+    expect(trigger).toHaveAttribute('data-tone', 'accent')
+    expect(selectCss).toContain('min-height: 26px')
+    expect(selectCss).toContain('background: var(--a2l-color-accent-soft)')
+  })
+
+  it('opens a grouped Select from the keyboard and skips disabled options', async () => {
+    render(
+      <Select aria-label="对话模型" defaultValue="flash">
+        <optgroup label="DeepSeek">
+          <option value="flash">DeepSeek-V4.1-Flash</option>
+          <option value="pro" disabled data-reason="当前消息需要视觉模型">
+            DeepSeek-V4-Pro
+          </option>
+        </optgroup>
+        <optgroup label="智谱 GLM">
+          <option value="glm">GLM-5.4</option>
+        </optgroup>
+      </Select>
+    )
+    const trigger = screen.getByRole('combobox', { name: '对话模型' })
+    trigger.focus()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByRole('option', { name: 'DeepSeek-V4.1-Flash' })).toHaveFocus()
+
+    await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByRole('option', { name: 'GLM-5.4' })).toHaveFocus()
+    await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByRole('option', { name: 'DeepSeek-V4.1-Flash' })).toHaveFocus()
+
+    await userEvent.keyboard('{End}')
+    expect(screen.getByRole('option', { name: 'GLM-5.4' })).toHaveFocus()
+    await userEvent.keyboard('{Home}')
+    expect(screen.getByRole('option', { name: 'DeepSeek-V4.1-Flash' })).toHaveFocus()
+  })
+
+  it('opens from ArrowUp on the last enabled option', async () => {
+    render(
+      <Select aria-label="对话模型">
+        <option value="first">第一个模型</option>
+        <option value="last">最后一个模型</option>
+      </Select>
+    )
+    const trigger = screen.getByRole('combobox', { name: '对话模型' })
+    trigger.focus()
+    await userEvent.keyboard('{ArrowUp}')
+
+    expect(screen.getByRole('option', { name: '最后一个模型' })).toHaveFocus()
+  })
+
+  it('closes Select with Escape and restores trigger focus', async () => {
+    render(
+      <Select aria-label="对话模型">
+        <option value="first">第一个模型</option>
+      </Select>
+    )
+    const trigger = screen.getByRole('combobox', { name: '对话模型' })
+    trigger.focus()
+    await userEvent.keyboard('{ArrowDown}')
+    await userEvent.keyboard('{Escape}')
+
+    expect(trigger).toHaveFocus()
+    expect(screen.getByRole('listbox', { hidden: true })).toHaveAttribute('data-state', 'exit')
+  })
+
+  it('returns focus to the requested composer after pointer or keyboard selection', async () => {
+    const onValueChange = vi.fn()
+
+    const Harness: React.FC<EmptyProps> = () => {
+      const inputRef = React.useRef<HTMLTextAreaElement>(null)
+      return (
+        <>
+          <textarea ref={inputRef} aria-label="消息" />
+          <Select
+            aria-label="对话模型"
+            defaultValue="flash"
+            returnFocusRef={inputRef}
+            onValueChange={onValueChange}
+          >
+            <option value="flash">DeepSeek-V4.1-Flash</option>
+            <option value="glm">GLM-5.4</option>
+          </Select>
+        </>
+      )
+    }
+    render(<Harness />)
+    const trigger = screen.getByRole('combobox', { name: '对话模型' })
+    const composer = screen.getByRole('textbox', { name: '消息' })
+
+    await userEvent.click(trigger)
+    await userEvent.click(screen.getByRole('option', { name: 'GLM-5.4' }))
+    expect(onValueChange).toHaveBeenLastCalledWith('glm')
+    expect(composer).toHaveFocus()
+
+    await userEvent.click(trigger)
+    const first = screen.getByRole('option', { name: 'DeepSeek-V4.1-Flash' })
+    first.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(onValueChange).toHaveBeenLastCalledWith('flash')
+    expect(composer).toHaveFocus()
+  })
+
+  it('keeps a separate composer editable while the Select listbox is open', async () => {
+    render(
+      <>
+        <textarea aria-label="消息" />
+        <Select aria-label="对话模型">
+          <option value="flash">DeepSeek-V4.1-Flash</option>
+        </Select>
+      </>
+    )
+    await userEvent.click(screen.getByRole('combobox', { name: '对话模型' }))
+
+    expect(screen.getByRole('textbox', { name: '消息' })).toBeEnabled()
+  })
+
   it('promotes the Select listbox out of the Modal content scroller', async () => {
     render(
       <Modal open title="生成设置" onOpenChange={vi.fn()}>
@@ -167,11 +325,71 @@ describe('forms', () => {
 
     await userEvent.click(screen.getByRole('combobox', { name: '生成方式' }))
     const listbox = screen.getByRole('listbox', { name: '生成方式' })
+    const menu = listbox.closest('[data-select-menu]')
 
-    expect(listbox).toHaveAttribute('popover', 'manual')
-    expect(listbox.parentElement).toBe(dialog)
+    expect(menu).toHaveAttribute('popover', 'manual')
+    expect(menu?.parentElement).toBe(dialog)
     expect(selectCss).toContain('position: fixed')
     expect(selectCss).toContain('overscroll-behavior: contain')
+  })
+
+  it('can anchor the Select listbox to the surrounding composer surface', async () => {
+    const panelRef = React.createRef<HTMLDivElement>()
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(800)
+    render(
+      <div ref={panelRef}>
+        <textarea aria-label="消息" />
+        <Select
+          aria-label="对话模型"
+          menuAnchorRef={panelRef}
+          placement="top"
+          size="sm"
+          tone="accent"
+          menuMaxHeight={320}
+          menuHeader={<span>对话模型 · 只列已连接的供应商</span>}
+          menuFooter={<span>前往模型库管理</span>}
+        >
+          <option value="flash" data-badge="看图">
+            DeepSeek-V4.1-Flash
+          </option>
+        </Select>
+      </div>
+    )
+    vi.spyOn(panelRef.current!, 'getBoundingClientRect').mockReturnValue({
+      x: 20,
+      y: 300,
+      left: 20,
+      right: 340,
+      top: 300,
+      bottom: 420,
+      width: 320,
+      height: 120,
+      toJSON: () => ({})
+    })
+    const trigger = screen.getByRole('combobox', { name: '对话模型' })
+    vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({
+      x: 220,
+      y: 380,
+      left: 220,
+      right: 340,
+      top: 380,
+      bottom: 412,
+      width: 120,
+      height: 32,
+      toJSON: () => ({})
+    })
+
+    await userEvent.click(trigger)
+
+    const listbox = screen.getByRole('listbox', { name: '对话模型' })
+    const menu = listbox.closest('[data-select-menu]')
+    expect(menu).toHaveStyle({ width: '320px' })
+    expect(menu).toHaveAttribute('data-size', 'sm')
+    expect(menu).toHaveAttribute('data-max-height', '320')
+    expect(screen.getByText('对话模型 · 只列已连接的供应商')).toBeVisible()
+    expect(screen.getByText('前往模型库管理')).toBeVisible()
+    expect(screen.getByText('看图')).toBeVisible()
   })
 
   it('supports checkbox indeterminate and radio roving focus', async () => {

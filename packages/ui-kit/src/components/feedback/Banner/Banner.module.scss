@@ -20,6 +20,12 @@
   border-color: var(--a2l-color-accent-block-border);
 }
 
+.banner[data-tone='neutral'] {
+  color: var(--a2l-color-text-secondary);
+  background: var(--a2l-color-surface-input);
+  border-color: var(--a2l-color-border-strong);
+}
+
 .banner[data-tone='warning'] {
   color: var(--a2l-color-warning);
   background: var(--a2l-color-warning-bg);
@@ -37,11 +43,101 @@
   animation: banner-out var(--a2l-motion-fast) var(--a2l-ease-standard) forwards;
 }
 
+.banner[data-layout='stacked'] {
+  padding: 11px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  border-radius: var(--a2l-radius-chat-bubble);
+  font-size: var(--a2l-text-chat-size);
+  line-height: var(--a2l-text-chat-line);
+}
+
+.banner[data-layout='stacked'][data-tone='info'] {
+  color: var(--a2l-color-text-secondary);
+  background: var(--a2l-color-surface);
+  border-color: var(--a2l-color-accent-block-border);
+}
+
+.banner[data-layout='stacked'][data-tone='danger'] {
+  color: var(--a2l-color-text-secondary);
+  background: var(--a2l-color-danger-soft);
+  border-color: var(--a2l-color-danger-soft-border);
+}
+
+.banner[data-layout='pending'] {
+  min-height: 50px;
+  padding: 9px 11px;
+  gap: 9px;
+  border-color: var(--a2l-color-border);
+  border-radius: var(--a2l-radius-chat-bubble);
+  background: var(--a2l-color-surface);
+  font-size: var(--a2l-text-chat-size);
+  line-height: 16px;
+}
+
 .copy {
   display: flex;
   min-width: 0;
   align-items: baseline;
   gap: var(--a2l-space-1);
+}
+
+.header {
+  display: flex;
+  min-height: 16px;
+  align-items: center;
+  gap: 6px;
+}
+
+.headerTitle {
+  color: inherit;
+  font-size: var(--a2l-text-chat-size);
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.meta {
+  flex: 0 0 auto;
+  font-size: 10px;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.icon {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  align-items: center;
+  justify-content: center;
+}
+
+.body {
+  font-size: var(--a2l-text-chat-size);
+  line-height: var(--a2l-text-chat-line);
+}
+
+.pendingCopy {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pendingMessage {
+  overflow: hidden;
+  color: var(--a2l-color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pendingMeta {
+  color: var(--a2l-color-text-muted);
+  font-size: 10px;
 }
 
 .title {
@@ -57,6 +153,11 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
+  gap: 8px;
+}
+
+.banner[data-layout='stacked'] > .action {
+  align-self: flex-start;
 }
 
 @keyframes banner-in {

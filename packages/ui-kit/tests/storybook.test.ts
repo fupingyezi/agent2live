@@ -14,6 +14,17 @@ const EXPECTED_STORIES = {
     'ButtonGroupVariants',
     'ToggleGroupVariants'
   ],
+  chat: [
+    'ChatMessages',
+    'ChatRunStates',
+    'ChatMessageStates',
+    'ChatEvidenceStates',
+    'ChatDraftStates',
+    'ChatHistoryStates',
+    'ChatModelSelect',
+    'ChatNarrow'
+  ],
+  'chat-workbench': ['ChatWorkbench'],
   'data-display': [
     'BadgeTagPill',
     'AvatarVariants',
@@ -39,6 +50,7 @@ const EXPECTED_STORIES = {
     'TextareaStates',
     'NumberInputStates',
     'SelectLifecycle',
+    'ModelSelectLifecycle',
     'CheckboxAndRadioStates',
     'SwitchStates',
     'SliderStates',

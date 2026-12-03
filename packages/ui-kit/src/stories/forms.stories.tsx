@@ -95,6 +95,61 @@ export const SelectLifecycle: Story = {
   }
 }
 
+interface ModelSelectLifecycleDemoProps {}
+
+const ModelSelectLifecycleDemo: React.FC<ModelSelectLifecycleDemoProps> = () => {
+  const inputRef = React.useRef<HTMLTextAreaElement>(null)
+  const composerRef = React.useRef<HTMLDivElement>(null)
+  const [value, setValue] = React.useState('deepseek-flash')
+  return (
+    <div style={{ display: 'flex', height: '760px', alignItems: 'flex-end' }}>
+      <div style={{ width: '100%' }}>
+        <StoryPanel title="对话模型">
+          <div ref={composerRef}>
+            <Textarea
+              ref={inputRef}
+              aria-label="对话消息"
+              defaultValue="这条消息带 1 张图片，只能选支持看图的模型。"
+              rows={2}
+              resize="none"
+            />
+            <Select
+              aria-label="对话模型"
+              placement="top"
+              menuAnchorRef={composerRef}
+              value={value}
+              returnFocusRef={inputRef}
+              onValueChange={setValue}
+            >
+              <optgroup label="DeepSeek">
+                <option value="deepseek-flash">DeepSeek-V4.1-Flash</option>
+                <option value="deepseek-pro" disabled data-reason="当前消息带图片，需要视觉模型">
+                  DeepSeek-V4-Pro
+                </option>
+              </optgroup>
+              <optgroup label="智谱 GLM">
+                <option value="glm-missing" disabled data-reason="连接密钥不可用">
+                  GLM-5.4
+                </option>
+              </optgroup>
+            </Select>
+          </div>
+        </StoryPanel>
+      </div>
+    </div>
+  )
+}
+
+export const ModelSelectLifecycle: Story = {
+  render: () => <ModelSelectLifecycleDemo />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const trigger = canvas.getByRole('combobox', { name: '对话模型' })
+    trigger.focus()
+    await userEvent.keyboard('{ArrowDown}')
+  }
+}
+
 export const CheckboxAndRadioStates: Story = {
   render: () => {
     const [checked, setChecked] = React.useState(false)

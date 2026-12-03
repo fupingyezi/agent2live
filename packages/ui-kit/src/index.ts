@@ -1,6 +1,7 @@
 import './styles/index.css'
 
 export * from './components/actions'
+export * from './components/chat'
 export * from './components/foundation'
 export * from './components/data-display'
 export * from './components/feedback'

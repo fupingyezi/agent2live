@@ -1,5 +1,6 @@
 import React from 'react'
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { expect, userEvent, within } from 'storybook/test'
 import { ArrowUpRight, Settings } from 'lucide-react'
 import { Button, ButtonGroup, Icon, Link, Toggle, ToggleGroup } from '../index'
 import { StoryPanel, StoryStack } from './story-ui'
@@ -41,14 +42,53 @@ export const ButtonStates: Story = {
   )
 }
 
-export const IconInteraction: Story = {
-  render: () => (
+export const IconInteraction: StoryObj<typeof Icon> = {
+  args: {
+    label: '设置',
+    size: 26,
+    glyphSize: 16,
+    strokeWidth: 1.7,
+    tone: 'current',
+    pressed: false,
+    disabled: false
+  },
+  argTypes: {
+    onClick: { action: 'clicked' },
+    size: {
+      control: 'select',
+      options: [14, 16, 18, 22, 26]
+    },
+    glyphSize: {
+      control: 'select',
+      options: [12, 14, 16, 18, 22, 26]
+    },
+    strokeWidth: {
+      control: { type: 'range', min: 1, max: 3, step: 0.1 }
+    },
+    tone: {
+      control: 'select',
+      options: ['current', 'secondary', 'accent', 'warning', 'danger']
+    },
+    pressed: { control: 'boolean' },
+    disabled: { control: 'boolean' }
+  },
+  render: (args) => (
     <StoryPanel title="仅图标">
-      <Icon interactive label="设置">
-        <Settings size={14} />
+      <Icon interactive {...args}>
+        <Settings />
       </Icon>
     </StoryPanel>
-  )
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const button = canvas.getByRole('button', { name: '设置' })
+    const glyph = button.querySelector('svg')
+
+    await expect(button.getBoundingClientRect().width).toBe(26)
+    await expect(glyph?.getBoundingClientRect().width).toBe(16)
+    await userEvent.hover(button)
+    await userEvent.click(button)
+  }
 }
 
 export const ButtonBusy: Story = {

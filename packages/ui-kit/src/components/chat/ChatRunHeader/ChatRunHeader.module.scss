@@ -1,0 +1,72 @@
+.header {
+  display: flex;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  align-items: center;
+  gap: 7px;
+}
+
+.statusIcon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  align-items: center;
+  justify-content: center;
+  color: var(--a2l-color-accent);
+}
+
+.header[data-status='running'] .statusIcon > svg {
+  animation: run-spin 1.4s linear infinite;
+}
+
+.header[data-status='stopped'] .statusIcon {
+  color: var(--a2l-color-text-faint);
+}
+
+.header[data-status='completed'] .statusIcon {
+  color: var(--a2l-color-accent);
+}
+
+.header[data-status='error'] .statusIcon {
+  color: var(--a2l-color-danger);
+}
+
+.label {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-chat-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.elapsed {
+  flex: 0 0 auto;
+  color: var(--a2l-color-text-faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chevron {
+  color: var(--a2l-color-text-muted);
+  transition: transform var(--a2l-motion-fast) var(--a2l-ease-standard);
+}
+
+.collapsed {
+  transform: rotate(180deg);
+}
+
+@keyframes run-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .header[data-status='running'] .statusIcon > svg {
+    animation: none;
+  }
+}

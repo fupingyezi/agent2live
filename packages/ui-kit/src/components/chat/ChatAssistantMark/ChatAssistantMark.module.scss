@@ -1,0 +1,11 @@
+.mark {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  align-items: center;
+  justify-content: center;
+  color: var(--a2l-color-accent);
+  background: var(--a2l-color-accent-soft);
+  border-radius: var(--a2l-radius-icon-control);
+}

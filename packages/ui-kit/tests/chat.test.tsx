@@ -1,0 +1,445 @@
+import React from 'react'
+import { readFileSync } from 'node:fs'
+import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  Button,
+  ChatAttachment,
+  ChatAssistantMark,
+  ChatComposer,
+  ChatHistory,
+  ChatMessage,
+  ChatMessageActions,
+  ChatPanel,
+  ChatResultCard,
+  ChatRunHeader,
+  Select
+} from '../src'
+
+const moduleUrl = import.meta.url
+
+const messageCss = readFileSync(
+  new URL('../src/components/chat/ChatMessage/ChatMessage.module.scss', moduleUrl),
+  'utf8'
+)
+
+const composerCss = readFileSync(
+  new URL('../src/components/chat/ChatComposer/ChatComposer.module.scss', moduleUrl),
+  'utf8'
+)
+
+interface ComposerHarnessProps {
+  onSubmit: () => void
+}
+
+const ComposerHarness: React.FC<ComposerHarnessProps> = ({ onSubmit }) => {
+  const [value, setValue] = React.useState('继续修改')
+  return (
+    <ChatComposer
+      label="消息"
+      placeholder="说一句要改哪里"
+      value={value}
+      onValueChange={setValue}
+      onSubmit={onSubmit}
+      submitLabel="发送"
+      modelSelect={<Button type="button">模型 A</Button>}
+    />
+  )
+}
+
+describe('ChatPanel', () => {
+  it('renders thread content and composer in thread mode', () => {
+    render(
+      <ChatPanel
+        title="图层助手"
+        mode="thread"
+        composer={<div>输入区</div>}
+        history={<div>历史内容</div>}
+      >
+        <div>当前消息</div>
+      </ChatPanel>
+    )
+
+    const panel = screen.getByRole('region', { name: '图层助手' })
+    expect(panel).toBeInTheDocument()
+    expect(screen.getByRole('log', { name: '图层助手对话' })).toHaveTextContent('当前消息')
+    expect(screen.queryByText('历史内容')).not.toBeInTheDocument()
+    expect(screen.getByText('输入区')).toBeInTheDocument()
+  })
+
+  it('replaces thread content with history while keeping the composer', () => {
+    render(
+      <ChatPanel
+        title="图层助手"
+        mode="history"
+        composer={<div>输入区</div>}
+        history={<div>历史内容</div>}
+      >
+        <div>当前消息</div>
+      </ChatPanel>
+    )
+
+    expect(screen.getByText('历史内容')).toBeInTheDocument()
+    expect(screen.queryByText('当前消息')).not.toBeInTheDocument()
+    expect(screen.getByText('输入区')).toBeInTheDocument()
+  })
+
+  it('groups header actions beside an optional leading mark', () => {
+    render(
+      <ChatPanel
+        title="图层助手"
+        leading={<span>助手标识</span>}
+        headerActions={<button type="button">历史消息</button>}
+      >
+        <div>当前消息</div>
+      </ChatPanel>
+    )
+
+    expect(screen.getByText('助手标识')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '历史消息' }).closest('[data-chat-header-actions]')).not.toBeNull()
+  })
+
+  it('mounts input notices in a dock above the composer', () => {
+    render(
+      <ChatPanel
+        title="图层助手"
+        dock={<div>问题澄清</div>}
+        composer={<div>输入区</div>}
+      >
+        <div>当前消息</div>
+      </ChatPanel>
+    )
+
+    const notice = screen.getByText('问题澄清')
+    const composer = screen.getByText('输入区')
+    expect(notice.closest('[data-chat-dock]')).not.toBeNull()
+    expect(notice.closest('[role="log"]')).toBeNull()
+    expect(notice.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
+describe('ChatMessage', () => {
+  it('keeps user bubbles at the responsive 300px or 88% limit', () => {
+    render(<ChatMessage align="end">把高光调亮</ChatMessage>)
+
+    expect(screen.getByText('把高光调亮')).toBeInTheDocument()
+    expect(messageCss).toContain('max-inline-size: min(300px, 88%)')
+  })
+
+  it('keeps leading attachments outside the message bubble', () => {
+    render(
+      <ChatMessage align="end" leading={<span>附件纸片</span>}>
+        按这张重画
+      </ChatMessage>
+    )
+
+    expect(screen.getByText('附件纸片').closest('p')).toBeNull()
+    expect(screen.getByText('按这张重画').tagName).toBe('P')
+  })
+
+  it('uses the star mark instead of a text avatar for assistant labels', () => {
+    render(
+      <ChatMessage align="start" author="图层助手">
+        眼睛高光提亮一档。
+      </ChatMessage>
+    )
+
+    const mark = screen.getByTestId('chat-assistant-mark')
+    expect(mark).toBeVisible()
+    expect(mark.querySelector('svg')).not.toBeNull()
+    expect(screen.queryByText('图')).not.toBeInTheDocument()
+  })
+
+  it('keeps message actions inside the message and reveals them on hover or focus', () => {
+    render(
+      <ChatMessage
+        align="start"
+        author="图层助手"
+        actions={<ChatMessageActions align="start" actions={[{ label: '复制' }]} />}
+      >
+        眼睛高光提亮一档。
+      </ChatMessage>
+    )
+
+    const message = screen.getByText('眼睛高光提亮一档。').closest('article')
+    expect(message).toContainElement(screen.getByRole('toolbar', { name: '消息操作' }))
+    expect(messageCss).toMatch(/\.actions\s*\{[^}]*opacity: 0/s)
+    expect(messageCss).toMatch(/\.message:hover \.actions/s)
+    expect(messageCss).toMatch(/\.message:focus-within \.actions/s)
+  })
+
+  it('reuses the assistant star mark across AI surfaces', () => {
+    render(<ChatAssistantMark />)
+
+    expect(screen.getByTestId('chat-assistant-mark')).toBeVisible()
+  })
+})
+
+describe('ChatHistory', () => {
+  it('renders grouped rows with current and draft indicators as separate targets', () => {
+    render(
+      <ChatHistory
+        groups={[
+          {
+            id: 'today',
+            label: '今天',
+            items: [
+              {
+                id: 'current',
+                title: '发梢和肩线对不齐',
+                updatedAt: '刚刚',
+                current: true,
+                draft: true
+              },
+              { id: 'previous', title: '领口高光压低一点', updatedAt: '11:04' }
+            ]
+          }
+        ]}
+      />
+    )
+
+    expect(screen.getByRole('heading', { name: '今天' })).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: /^发梢和肩线对不齐$/ }).closest('[aria-current]')
+    ).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByText('当前')).toBeVisible()
+    expect(screen.getByLabelText('有未发送草稿')).toBeVisible()
+    expect(screen.getByRole('button', { name: '重命名 发梢和肩线对不齐' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '删除 发梢和肩线对不齐' })).toBeVisible()
+    expect(document.querySelector('[data-chat-history-row] button button')).toBeNull()
+  })
+
+  it('renames a row with Enter and cancels with Escape', async () => {
+    const user = userEvent.setup()
+    const onRename = vi.fn()
+    render(
+      <ChatHistory
+        groups={[
+          {
+            id: 'today',
+            label: '今天',
+            items: [{ id: 'one', title: '旧标题', updatedAt: '刚刚' }]
+          }
+        ]}
+        onRename={onRename}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: '重命名 旧标题' }))
+    const input = screen.getByRole('textbox', { name: '对话标题' })
+    await user.clear(input)
+    await user.type(input, '新标题{Enter}')
+
+    expect(onRename).toHaveBeenCalledWith('one', '新标题')
+    expect(screen.getByRole('button', { name: /^旧标题$/ })).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: '重命名 旧标题' }))
+    await user.type(screen.getByRole('textbox', { name: '对话标题' }), '{Escape}')
+    expect(onRename).toHaveBeenCalledOnce()
+  })
+
+  it('delegates row deletion to the host', async () => {
+    const user = userEvent.setup()
+    const onDelete = vi.fn()
+    render(
+      <ChatHistory
+        groups={[
+          {
+            id: 'today',
+            label: '今天',
+            items: [{ id: 'one', title: '待删除对话', updatedAt: '刚刚' }]
+          }
+        ]}
+        onDelete={onDelete}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: '删除 待删除对话' }))
+    expect(onDelete).toHaveBeenCalledWith('one')
+  })
+})
+
+describe('ChatMessageActions', () => {
+  it('renders compact labelled message actions', async () => {
+    const onSelect = vi.fn()
+    render(
+      <ChatMessageActions
+        align="start"
+        actions={[
+          { label: '复制', icon: <span>⧉</span>, onSelect },
+          { label: '编辑后重发', icon: <span>✎</span> },
+          { label: '删除', icon: <span>×</span> }
+        ]}
+      />
+    )
+
+    expect(screen.getByRole('toolbar', { name: '消息操作' })).toBeVisible()
+    expect(screen.getByRole('toolbar', { name: '消息操作' }).parentElement).toHaveAttribute(
+      'data-align',
+      'start'
+    )
+    await userEvent.click(screen.getByRole('button', { name: '复制' }))
+    expect(onSelect).toHaveBeenCalledOnce()
+  })
+})
+
+describe('ChatRunHeader', () => {
+  it('renders elapsed time and exposes a labelled collapse action', async () => {
+    const onToggle = vi.fn()
+    render(
+      <ChatRunHeader
+        label="正在重绘选区内的 2 个图层"
+        elapsed="12s"
+        onToggle={onToggle}
+      />
+    )
+
+    expect(screen.getByText('正在重绘选区内的 2 个图层')).toBeVisible()
+    expect(screen.getByText('12s')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: '收起运行详情' }))
+    expect(onToggle).toHaveBeenCalledOnce()
+  })
+})
+
+describe('ChatResultCard', () => {
+  it('renders a titled result with metadata and actions', () => {
+    render(
+      <ChatResultCard
+        title="提示词有 3 处改动"
+        meta="12s"
+        icon={<span>✓</span>}
+        actions={<Button size="sm">查看差异</Button>}
+      >
+        光照方向已改为左前上方。
+      </ChatResultCard>
+    )
+
+    expect(screen.getByText('提示词有 3 处改动')).toBeVisible()
+    expect(screen.getByText('12s')).toBeVisible()
+    expect(screen.getByText('光照方向已改为左前上方。')).toBeVisible()
+    expect(screen.getByRole('button', { name: '查看差异' })).toBeVisible()
+  })
+})
+
+describe('ChatAttachment', () => {
+  it('exposes attachment metadata and a contextual remove action', async () => {
+    const user = userEvent.setup()
+    const onRemove = vi.fn()
+    render(
+      <ChatAttachment
+        name="眼睛-高光.png"
+        description="1080 × 720"
+        thumbnail="preview.png"
+        onRemove={onRemove}
+        removeLabel="移除 眼睛-高光.png"
+      />
+    )
+
+    expect(screen.getByText('眼睛-高光.png')).toBeVisible()
+    expect(screen.getByText('1080 × 720')).toBeVisible()
+    expect(screen.getByText('1080 × 720').closest('[data-chat-attachment]')).toHaveAttribute(
+      'data-has-thumbnail',
+      'true'
+    )
+    await user.click(screen.getByRole('button', { name: '移除 眼睛-高光.png' }))
+    expect(onRemove).toHaveBeenCalledOnce()
+  })
+})
+
+describe('ChatComposer', () => {
+  it('uses the chat card as the only input frame', () => {
+    render(<ComposerHarness onSubmit={vi.fn()} />)
+
+    const input = screen.getByRole('textbox', { name: '消息' })
+    expect(input.closest('[data-control-shell]')).toHaveAttribute('data-appearance', 'borderless')
+    expect(composerCss).not.toContain('border-top')
+    expect(composerCss).toContain('border: var(--a2l-border-width) solid var(--a2l-color-input-border)')
+    expect(composerCss).toContain('min-height: 30px')
+    expect(composerCss).toContain('gap: 6px')
+    expect(composerCss).toContain('border-radius: 50%')
+    expect(composerCss).toMatch(/\.submit\s*\{[^}]*min-height: 30px/s)
+  })
+
+  it('submits from Enter and keeps the controlled text', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    render(<ComposerHarness onSubmit={onSubmit} />)
+    const input = screen.getByRole('textbox', { name: '消息' })
+
+    await user.click(input)
+    await user.keyboard('{Enter}')
+
+    expect(onSubmit).toHaveBeenCalledOnce()
+    expect(input).toHaveValue('继续修改')
+  })
+
+  it('does not submit on Shift+Enter or IME composition', () => {
+    const onSubmit = vi.fn()
+    render(<ComposerHarness onSubmit={onSubmit} />)
+    const input = screen.getByRole('textbox', { name: '消息' })
+
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    fireEvent.compositionStart(input)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.compositionEnd(input)
+
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('keeps the model slot immediately before the submit action', () => {
+    render(<ComposerHarness onSubmit={vi.fn()} />)
+
+    const model = screen.getByRole('button', { name: '模型 A' })
+    const submit = screen.getByRole('button', { name: '发送' })
+    expect(model.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('does not focus or submit the message when changing models', async () => {
+    const onSubmit = vi.fn()
+    const inputRef = React.createRef<HTMLTextAreaElement>()
+    render(
+      <ChatComposer
+        label="消息"
+        value=""
+        onValueChange={vi.fn()}
+        inputRef={inputRef}
+        submitLabel="发送"
+        modelSelect={
+          <Select aria-label="对话模型" defaultValue="flash">
+            <option value="flash">DeepSeek-V4.1-Flash</option>
+            <option value="glm">GLM-5.4</option>
+          </Select>
+        }
+        onSubmit={onSubmit}
+      />
+    )
+
+    await userEvent.click(screen.getByRole('combobox', { name: '对话模型' }))
+    await userEvent.click(screen.getByRole('option', { name: 'GLM-5.4' }))
+
+    expect(inputRef.current).not.toHaveFocus()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('can anchor a model Select to the whole composer surface', () => {
+    let anchor: React.RefObject<HTMLElement> | null = null
+    render(
+      <ChatComposer
+        label="消息"
+        value=""
+        onValueChange={vi.fn()}
+        submitLabel="发送"
+        modelSelect={(composerAnchor) => {
+          anchor = composerAnchor
+          return <span>模型槽位</span>
+        }}
+        onSubmit={vi.fn()}
+      />
+    )
+
+    const box = screen.getByText('模型槽位').closest('[data-chat-composer-box]')
+    expect(anchor).not.toBeNull()
+    expect(anchor!.current).toBe(box)
+  })
+})

@@ -10,9 +10,9 @@
 
 .icon > svg {
   display: block;
-  width: var(--a2l-icon-size);
-  height: var(--a2l-icon-size);
-  stroke-width: 2;
+  width: var(--a2l-icon-glyph-size, var(--a2l-icon-size));
+  height: var(--a2l-icon-glyph-size, var(--a2l-icon-size));
+  stroke-width: var(--a2l-icon-stroke-width, 1.7);
 }
 
 .interactive {
@@ -22,7 +22,7 @@
   padding: 0;
   background: transparent;
   border: 0;
-  border-radius: var(--a2l-radius-sm);
+  border-radius: var(--a2l-radius-icon-control);
   cursor: pointer;
   transition:
     background var(--a2l-motion-fast) var(--a2l-ease-standard),
@@ -30,6 +30,15 @@
 }
 
 .interactive:hover:not(:disabled) {
+  color: var(--a2l-color-text);
+  background: var(--a2l-color-surface-subtle);
+}
+
+.interactive:active:not(:disabled) {
+  background: var(--a2l-color-disabled-bg);
+}
+
+.interactive[aria-pressed='true'] {
   color: var(--a2l-color-text);
   background: var(--a2l-color-surface-subtle);
 }

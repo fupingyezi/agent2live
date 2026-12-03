@@ -1,0 +1,68 @@
+.message {
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--a2l-space-1);
+}
+
+.message[data-align='end'] {
+  max-inline-size: min(300px, 88%);
+  margin-inline-start: auto;
+  align-items: flex-end;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-meta-size);
+  line-height: var(--a2l-text-caption-line);
+}
+
+.bubble {
+  max-width: 100%;
+  margin: 0;
+  color: var(--a2l-color-text);
+  font-size: var(--a2l-text-chat-size);
+  line-height: var(--a2l-text-chat-line);
+  overflow-wrap: anywhere;
+}
+
+.message[data-align='end'] .bubble {
+  padding: 10px 12px;
+  background: var(--a2l-color-accent-soft);
+  border-radius: var(--a2l-radius-chat-bubble);
+  font-size: var(--a2l-text-chat-user-size);
+  line-height: var(--a2l-text-chat-user-line);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.message:hover .actions,
+.message:focus-within .actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .actions {
+    transition: opacity var(--a2l-motion-fast) var(--a2l-ease-standard);
+  }
+}
+
+@media (pointer: coarse) {
+  .actions {
+    min-height: 24px;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

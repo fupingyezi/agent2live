@@ -10,12 +10,18 @@ export interface SelectOption {
   label: string
   disabled?: boolean
   reason?: string
+  badge?: string
+  badgeTone?: 'accent' | 'muted'
 }
 
 export interface SelectGroup {
   label?: string
   options: SelectOption[]
 }
+
+export type SelectSize = 'default' | 'sm'
+
+export type SelectTone = 'default' | 'accent'
 
 export interface SelectProps
   extends Omit<
@@ -25,7 +31,14 @@ export interface SelectProps
   value?: string
   defaultValue?: string
   invalid?: boolean
+  size?: SelectSize
+  tone?: SelectTone
   placement?: 'top' | 'bottom' | 'auto'
+  menuHeader?: React.ReactNode
+  menuFooter?: React.ReactNode
+  menuMaxHeight?: number
+  menuAnchorRef?: React.RefObject<HTMLElement>
+  returnFocusRef?: React.RefObject<HTMLElement>
   onValueChange?(value: string): void
   children?: React.ReactNode
 }
@@ -56,6 +69,8 @@ function collectGroups(children: React.ReactNode): SelectGroup[] {
         disabled?: boolean
         title?: string
         'data-reason'?: string
+        'data-badge'?: string
+        'data-badge-tone'?: 'accent' | 'muted'
       }
       const label = optionText(props.children)
       const current = groups.at(-1)
@@ -65,7 +80,11 @@ function collectGroups(children: React.ReactNode): SelectGroup[] {
         ...(props.disabled === undefined ? {} : { disabled: props.disabled }),
         ...(props['data-reason'] === undefined && props.title === undefined
           ? {}
-          : { reason: props['data-reason'] ?? props.title })
+          : { reason: props['data-reason'] ?? props.title }),
+        ...(props['data-badge'] === undefined ? {} : { badge: props['data-badge'] }),
+        ...(props['data-badge-tone'] === undefined
+          ? {}
+          : { badgeTone: props['data-badge-tone'] })
       }
       if (current === undefined) groups.push({ options: [option] })
       else if (current.label === undefined) current.options.push(option)
@@ -75,12 +94,24 @@ function collectGroups(children: React.ReactNode): SelectGroup[] {
   return groups
 }
 
+function assignRef<T>(ref: React.ForwardedRef<T>, value: T | null): void {
+  if (typeof ref === 'function') ref(value)
+  else if (ref !== null) (ref as React.MutableRefObject<T | null>).current = value
+}
+
 export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select(
   {
     value,
     defaultValue,
     invalid = false,
+    size = 'default',
+    tone = 'default',
     placement = 'auto',
+    menuHeader,
+    menuFooter,
+    menuMaxHeight = 280,
+    menuAnchorRef,
+    returnFocusRef,
     onValueChange,
     children,
     className,
@@ -93,6 +124,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   const menuId = useId()
   const anchorRef = useRef<HTMLSpanElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const enterOnOpenRef = useRef<'first' | 'last' | null>(null)
   const [innerValue, setInnerValue] = useState(defaultValue ?? '')
   const [open, setOpen] = useState(false)
   const [resolvedPlacement, setResolvedPlacement] = useState<'top' | 'bottom'>(
@@ -104,10 +137,23 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   const selected = options.find((option) => option.value === currentValue)
   const presence = usePresence(open)
 
+  const enabledOptions = (): HTMLButtonElement[] =>
+    Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [])
+
+  const restoreTriggerFocus = (): void => {
+    triggerRef.current?.focus()
+  }
+
+  const close = (restoreFocus: boolean): void => {
+    setOpen(false)
+    if (restoreFocus) restoreTriggerFocus()
+  }
+
   const select = (next: string): void => {
     if (value === undefined) setInnerValue(next)
     onValueChange?.(next)
     setOpen(false)
+    ;(returnFocusRef?.current ?? triggerRef.current)?.focus()
   }
 
   useEffect(() => {
@@ -121,7 +167,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopImmediatePropagation()
-      setOpen(false)
+      close(true)
     }
     document.addEventListener('pointerdown', closeOutside)
     document.addEventListener('keydown', closeEscape)
@@ -132,8 +178,16 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
   }, [open])
 
   useLayoutEffect(() => {
+    if (!open || !presence.rendered || enterOnOpenRef.current === null) return
+    const options = enabledOptions()
+    const target = enterOnOpenRef.current === 'last' ? options.at(-1) : options[0]
+    enterOnOpenRef.current = null
+    target?.focus()
+  }, [open, presence.rendered])
+
+  useLayoutEffect(() => {
     if (!presence.rendered) return undefined
-    const anchor = anchorRef.current
+    const anchor = menuAnchorRef?.current ?? anchorRef.current
     const menu = menuRef.current
     if (!anchor || !menu) return undefined
 
@@ -155,7 +209,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           ? 'top'
           : 'bottom'
       const available = nextPlacement === 'top' ? availableAbove : availableBelow
-      const menuHeight = Math.min(naturalHeight, 280, available)
+      const menuHeight = Math.min(naturalHeight, menuMaxHeight, available)
       const left = Math.max(edge, Math.min(anchorRect.left, viewportWidth - menuWidth - edge))
       const top =
         nextPlacement === 'top'
@@ -165,7 +219,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       setResolvedPlacement(nextPlacement)
       menu.style.left = `${String(left)}px`
       menu.style.top = `${String(top)}px`
-      menu.style.maxHeight = `${String(Math.min(280, available))}px`
+      menu.style.maxHeight = `${String(Math.min(menuMaxHeight, available))}px`
     }
 
     try {
@@ -200,7 +254,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         // Closing an already-hidden popover is harmless.
       }
     }
-  }, [placement, presence.rendered])
+  }, [menuAnchorRef, menuMaxHeight, placement, presence.rendered])
 
   const menu =
     presence.rendered && typeof document !== 'undefined' ? (
@@ -208,48 +262,68 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         ref={menuRef}
         id={menuId}
         {...({ popover: 'manual' } as { popover: 'manual' })}
-        role="listbox"
-        aria-label={rest['aria-label']}
-        aria-hidden={presence.phase === 'exit' ? 'true' : undefined}
         className={styles.menu}
+        data-select-menu
+        data-size={size}
+        data-tone={tone}
+        data-max-height={menuMaxHeight}
         data-placement={resolvedPlacement}
         data-state={presence.phase}
+        aria-hidden={presence.phase === 'exit' ? 'true' : undefined}
         onAnimationEnd={() => {
           if (presence.phase === 'exit') presence.completeTransition()
         }}
       >
-        {groups.map((group, groupIndex) => (
-          <div key={`${group.label ?? 'group'}-${String(groupIndex)}`} className={styles.group}>
-            {group.label ? <span className={styles.groupLabel}>{group.label}</span> : null}
-            {group.options.map((option) => {
-              const active = option.value === currentValue
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  aria-disabled={option.disabled || undefined}
-                  disabled={option.disabled}
-                  className={styles.option}
-                  data-value={option.value}
-                  data-state={active ? 'selected' : option.disabled ? 'disabled' : 'default'}
-                  onClick={() => select(option.value)}
-                >
-                  <span className={styles.check} aria-hidden="true">
-                    {active ? <Check size={14} /> : null}
-                  </span>
-                  <span className={styles.optionCopy}>
-                    <span>{option.label}</span>
-                    {option.disabled && option.reason ? (
-                      <span className={styles.reason}>{option.reason}</span>
-                    ) : null}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        ))}
+        {menuHeader === undefined ? null : <div className={styles.menuHeader}>{menuHeader}</div>}
+        <div
+          role="listbox"
+          aria-label={rest['aria-label']}
+          className={styles.list}
+          data-placement={resolvedPlacement}
+          data-state={presence.phase}
+        >
+          {groups.map((group, groupIndex) => (
+            <div key={`${group.label ?? 'group'}-${String(groupIndex)}`} className={styles.group}>
+              {group.label ? <span className={styles.groupLabel}>{group.label}</span> : null}
+              {group.options.map((option) => {
+                const active = option.value === currentValue
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    aria-disabled={option.disabled || undefined}
+                    disabled={option.disabled}
+                    tabIndex={-1}
+                    className={styles.option}
+                    data-value={option.value}
+                    data-state={active ? 'selected' : option.disabled ? 'disabled' : 'default'}
+                    onClick={() => select(option.value)}
+                  >
+                    <span className={styles.check} aria-hidden="true">
+                      {active ? <Check size={size === 'sm' ? 12 : 14} /> : null}
+                    </span>
+                    <span className={styles.optionCopy}>
+                      <span className={styles.optionLine}>
+                        <span>{option.label}</span>
+                        {option.badge === undefined ? null : (
+                          <span className={styles.badge} data-tone={option.badgeTone ?? 'accent'}>
+                            {option.badge}
+                          </span>
+                        )}
+                      </span>
+                      {option.disabled && option.reason ? (
+                        <span className={styles.reason}>{option.reason}</span>
+                      ) : null}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          ))}
+        </div>
+        {menuFooter === undefined ? null : <div className={styles.menuFooter}>{menuFooter}</div>}
       </div>
     ) : null
   const portalContainer =
@@ -259,7 +333,10 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     <span ref={anchorRef} className={styles.anchor}>
       <button
         {...rest}
-        ref={ref}
+        ref={(element) => {
+          triggerRef.current = element
+          assignRef(ref, element)
+        }}
         type="button"
         role="combobox"
         aria-label={rest['aria-label']}
@@ -268,28 +345,82 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         aria-controls={presence.rendered ? menuId : undefined}
         aria-invalid={invalid || undefined}
         disabled={disabled}
-        className={cx(styles.trigger, invalid && styles.invalid, className)}
+        className={cx(
+          styles.trigger,
+          size === 'sm' && styles.small,
+          tone === 'accent' && styles.accent,
+          invalid && styles.invalid,
+          className
+        )}
         data-state={open ? 'open' : disabled ? 'disabled' : 'default'}
+        data-size={size}
+        data-tone={tone}
         data-value={currentValue}
         onClick={() => setOpen((current) => !current)}
         onKeyDown={(event) => {
           onKeyDown?.(event)
           if (event.defaultPrevented) return
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          if (event.key === 'ArrowDown') {
             event.preventDefault()
-            setOpen(true)
+            if (!open) {
+              enterOnOpenRef.current = 'first'
+              setOpen(true)
+            } else {
+              enabledOptions()[0]?.focus()
+            }
+          }
+          if (event.key === 'ArrowUp') {
+            event.preventDefault()
+            if (!open) {
+              enterOnOpenRef.current = 'last'
+              setOpen(true)
+            } else {
+              enabledOptions().at(-1)?.focus()
+            }
           }
           if (event.key === 'Escape') {
             event.preventDefault()
             event.stopPropagation()
-            setOpen(false)
+            close(true)
           }
         }}
       >
         <span className={styles.value}>{selected?.label ?? '请选择'}</span>
-        <ChevronDown size={14} aria-hidden="true" />
+        <span className={styles.chevron} data-select-chevron data-state={open ? 'open' : 'closed'}>
+          <ChevronDown size={14} aria-hidden="true" />
+        </span>
       </button>
-      {menu !== null && portalContainer !== null ? renderPortalInto(menu, portalContainer) : null}
+      {menu !== null && portalContainer !== null
+        ? renderPortalInto(
+            React.cloneElement(menu, {
+              onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => {
+                const options = enabledOptions()
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  close(true)
+                  return
+                }
+                if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+                event.preventDefault()
+                if (options.length === 0) return
+                const current = options.indexOf(document.activeElement as HTMLButtonElement)
+                const next =
+                  event.key === 'Home'
+                    ? 0
+                    : event.key === 'End'
+                      ? options.length - 1
+                      : current < 0
+                        ? event.key === 'ArrowUp'
+                          ? options.length - 1
+                          : 0
+                        : (current + (event.key === 'ArrowUp' ? -1 : 1) + options.length) % options.length
+                options[next]?.focus()
+              }
+            }),
+            portalContainer
+          )
+        : null}
     </span>
   )
 })

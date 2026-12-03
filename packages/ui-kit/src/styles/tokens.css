@@ -10,6 +10,7 @@
   --a2l-color-accent: #1f826f;
   --a2l-color-accent-strong: #18695c;
   --a2l-color-accent-soft: #eaf7f4;
+  --a2l-color-accent-pill-border: #cde7df;
   --a2l-color-accent-block: #f2faf7;
   --a2l-color-accent-block-border: #dff1eb;
   --a2l-color-accent-badge: #edf6f2;
@@ -19,6 +20,7 @@
   --a2l-color-border: #e7ecea;
   --a2l-color-border-strong: #d6dedb;
   --a2l-color-border-separator: #d6dedb;
+  --a2l-color-input-border: #e3e9e6;
   --a2l-color-warning-bg: #fdf5e9;
   --a2l-color-warning: #8f6423;
   --a2l-color-danger: #a85468;
@@ -72,6 +74,10 @@
   --a2l-text-micro-size: 8.5px;
   --a2l-text-micro-line: 12px;
   --a2l-text-micro-weight: 400;
+  --a2l-text-chat-size: 11px;
+  --a2l-text-chat-line: 17px;
+  --a2l-text-chat-user-size: 12px;
+  --a2l-text-chat-user-line: 19px;
 
   --a2l-space-1: 4px;
   --a2l-space-2: 8px;
@@ -86,6 +92,8 @@
 
   --a2l-radius-xxs: 2px;
   --a2l-radius-xs: 6px;
+  --a2l-radius-chat-bubble: 12px;
+  --a2l-radius-icon-control: 7px;
   --a2l-radius-sm: 8px;
   --a2l-radius-modal-control: 8px;
   --a2l-radius-md: 10px;

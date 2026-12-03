@@ -8,8 +8,9 @@ export type ButtonSize = 'sm' | 'md' | 'icon'
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant
-  /** 旧页面迁移期间保留；所有值都映射到设计稿的 32px 高度。 */
+  /** 常规操作使用 32px；行内对话操作使用 26px。 */
   size?: ButtonSize
+  block?: boolean
   asChild?: boolean
   leadingIcon?: React.ReactNode
   busy?: boolean
@@ -23,6 +24,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     leadingIcon,
     busy = false,
     busyLabel = '处理中…',
+    size = 'md',
+    block = false,
     className,
     children,
     disabled,
@@ -33,7 +36,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   ref
 ) {
   const resolvedVariant = variant === 'ghost' ? 'quiet' : variant
-  const classes = cx(styles.button, styles[resolvedVariant], className)
+  const classes = cx(
+    styles.button,
+    styles[resolvedVariant],
+    size === 'sm' && styles.small,
+    block && styles.block,
+    className
+  )
   const disabledState = busy || disabled
 
   if (asChild) {
@@ -41,7 +50,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ...rest,
       'aria-busy': busy ? 'true' : ariaBusy,
       'data-state': busy ? 'busy' : 'idle',
-      'data-variant': resolvedVariant
+      'data-variant': resolvedVariant,
+      'data-block': block ? 'true' : undefined
     })
   }
 
@@ -54,8 +64,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       aria-busy={busy ? 'true' : ariaBusy}
       data-busy={busy ? 'true' : undefined}
       data-variant={resolvedVariant}
+      data-size={size}
       {...rest}
       data-state={busy ? 'busy' : disabled ? 'disabled' : 'idle'}
+      data-block={block ? 'true' : undefined}
     >
       {leadingIcon ? (
         <span className={styles.buttonIcon} aria-hidden="true">

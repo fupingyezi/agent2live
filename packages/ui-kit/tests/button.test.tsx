@@ -42,6 +42,22 @@ describe('Actions', () => {
     expect(onClick).toHaveBeenCalledOnce()
   })
 
+  it('separates the interactive target from the glyph and exposes pressed state', () => {
+    render(
+      <Icon interactive label="历史消息" size={26} glyphSize={16} strokeWidth={1.7} pressed>
+        <svg viewBox="0 0 24 24" />
+      </Icon>
+    )
+
+    const button = screen.getByRole('button', { name: '历史消息' })
+    expect(button).toHaveAttribute('data-size', '26')
+    expect(button).toHaveAttribute('data-glyph-size', '16')
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    expect(button.style.getPropertyValue('--a2l-icon-size')).toBe('26px')
+    expect(button.style.getPropertyValue('--a2l-icon-glyph-size')).toBe('16px')
+    expect(button.style.getPropertyValue('--a2l-icon-stroke-width')).toBe('1.7')
+  })
+
   it('renders designed button variants at 32px height', () => {
     render(
       <>
@@ -59,6 +75,26 @@ describe('Actions', () => {
     expect(screen.getByRole('button', { name: '次按钮' })).toHaveAttribute('data-variant', 'secondary')
     expect(screen.getByRole('button', { name: '文字按钮' })).toHaveAttribute('data-variant', 'quiet')
     expect(screen.getByRole('button', { name: '危险按钮' })).toHaveAttribute('data-variant', 'danger')
+  })
+
+  it('renders compact text actions for inline chat controls', () => {
+    render(
+      <Button size="sm" variant="secondary">
+        允许
+      </Button>
+    )
+
+    const button = screen.getByRole('button', { name: '允许' })
+    expect(button).toHaveAttribute('data-size', 'sm')
+    expect(button.className).toContain('small')
+  })
+
+  it('supports full-width command rows', () => {
+    render(<Button block>重绘选区里的眼睛</Button>)
+
+    const button = screen.getByRole('button', { name: '重绘选区里的眼睛' })
+    expect(button).toHaveAttribute('data-block', 'true')
+    expect(button.className).toContain('block')
   })
 
   it('prevents repeated busy actions', async () => {

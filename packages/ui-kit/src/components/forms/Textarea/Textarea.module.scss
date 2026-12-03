@@ -30,6 +30,18 @@
   min-height: 128px;
 }
 
+.borderless {
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.shell.borderless:focus-within {
+  border-color: transparent;
+  box-shadow: none;
+}
+
 .textarea {
   display: block;
   width: 100%;
@@ -42,6 +54,21 @@
   font: inherit;
   font-size: var(--a2l-text-label-size);
   line-height: 20px;
+}
+
+.borderless .textarea {
+  height: auto;
+  min-block-size: 1lh;
+  max-block-size: 8lh;
+  padding: 0;
+  overflow-y: auto;
+  font-size: var(--a2l-text-body-size);
+  line-height: 18px;
+  field-sizing: content;
+}
+
+.borderless .textarea::placeholder {
+  color: var(--a2l-color-text-faint);
 }
 
 .counter {

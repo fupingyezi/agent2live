@@ -12,6 +12,7 @@ const RESIZE_CLASS: Record<TextareaResize, string | undefined> = {
 }
 
 export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
+  appearance?: 'default' | 'borderless'
   invalid?: boolean
   resize?: TextareaResize
   size?: 'default' | 'large'
@@ -21,6 +22,7 @@ export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextArea
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function Textarea(
   {
+    appearance = 'default',
     invalid = false,
     resize = 'none',
     size = 'default',
@@ -41,8 +43,15 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
 
   return (
     <div
-      className={cx(styles.shell, styles[size], invalid && styles.invalid, className)}
+      className={cx(
+        styles.shell,
+        styles[size],
+        styles[appearance],
+        invalid && styles.invalid,
+        className
+      )}
       data-control-shell
+      data-appearance={appearance}
       data-state={invalid ? 'invalid' : 'default'}
     >
       <textarea
