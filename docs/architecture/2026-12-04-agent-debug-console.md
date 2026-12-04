@@ -10,7 +10,7 @@ Agent 调试台是一个本地开发工具，用于在候选结果进入业务�
 它同时提供：
 
 - 与真实 Session 绑定的对话界面。
-- 任意已注册 Agent 的选择与运行。
+- 按 Scope 选择真实交互，内部 Agent definition 由 Scope 与 Context 自动解析。
 - 当前 Run 的请求、持久事件、输出和 Session 历史检查。
 - 真实 Provider 模型选择与真实 SSE 事件流。
 
@@ -20,7 +20,7 @@ Agent 调试台是一个本地开发工具，用于在候选结果进入业务�
 
 - 使用 `@agent2live/ui-kit` 的 Chat 组件，视觉与行为直接对齐 Storybook 的对话工作台。
 - header 新建 Session；输入框内选择真实连接和真实模型。
-- 选择任意注册 Agent 后，使用真实 Scope 与 Context 创建 Run。
+- 选择 Scope 并填写真实 Context 后创建 Run，不暴露 definition 选择。
 - 同一个 Session 可以连续运行多次，验证 Session 历史、检查点和上下文裁剪。
 - 展示 Run 创建请求、Provider 请求元数据、持久事件、最终输出、错误码和 Session DTO。
 - 支持停止、重试、复制和导出调试数据。
@@ -236,7 +236,7 @@ agent.debug.chat@1.0.0
 
 ```text
 ┌ Agent / Session ──────┬ ChatPanel ───────────────────┬ Debug ────────────────┐
-│ Agent 选择            │ header: 历史、新 Session、菜单 │ Request               │
+│ Scope 选择            │ header: 历史、新 Session、菜单 │ Request               │
 │ Session 状态          │ 当前对话与 Run 状态            │ Events                │
 │ Scope JSON            │ 消息、结果摘要、错误            │ Response              │
 │ Context JSON          │ ChatComposer + 真实模型选择     │ Session               │
@@ -274,11 +274,12 @@ agent.debug.chat@1.0.0
 - `tool_workflow` Agent 不需要 Provider 时，模型选择显示“无需模型”并禁用。
 - Python 风格 Enter 行为继续使用 ChatComposer 已实现的 IME 安全逻辑。
 
-### 9.4 Agent 与 Context
+### 9.4 Scope 与 Context
 
 左侧为真实调试输入：
 
-- Agent 下拉来自 `/agent-definitions`。
+- Scope 下拉只提供产品交互支持的 Scope 类型。
+- Agent definition 由 Scope 类型和 Context 自动解析，不作为用户选择项暴露。
 - Scope JSON 与 Context JSON 使用等宽文本框和实时 JSON 校验。
 - Context JSON 是请求事实源，不使用字段表单生成隐藏值。
 - 输入框消息同步到 Context：
