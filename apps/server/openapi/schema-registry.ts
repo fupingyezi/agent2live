@@ -128,6 +128,11 @@ const propertyPatches: Array<{
     schema: { type: 'array', items: ref('AgentRunResponse'), maxItems: CHILD_RUN_LIMIT }
   },
   {
+    type: 'AgentDefinitionDebugListResponse',
+    path: ['properties', 'items'],
+    schema: { type: 'array', items: ref('AgentDefinitionDebugDto'), maxItems: 512 }
+  },
+  {
     type: 'AgentRunResponse',
     path: ['properties', 'depth'],
     schema: { type: 'integer', minimum: 0, maximum: 8 }

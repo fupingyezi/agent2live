@@ -43,6 +43,16 @@ export const agentOperations: OperationSpec[] = [
   },
   {
     group: 'agent',
+    method: 'GET',
+    path: '/api/v1/agent-definitions',
+    operationId: 'agent.definitions.list',
+    tag: '智能体',
+    summary: '获取 Agent 定义调试元数据',
+    description: '返回可序列化的定义、限制与工具副作用类别，不包含工具实现或运行密钥。',
+    responses: { 200: json('AgentDefinitionDebugListResponse') }
+  },
+  {
+    group: 'agent',
     method: 'POST',
     path: '/api/v1/agent-runs',
     operationId: 'agent.run.create',

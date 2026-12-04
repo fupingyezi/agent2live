@@ -159,7 +159,28 @@ function testServices(
   return {
     harness,
     store,
-    services: { agent: { harness, store, sandbox } } as unknown as Services
+    services: {
+      agent: {
+        harness,
+        store,
+        sandbox,
+        listAgentDefinitions: () => [
+          {
+            id: 'test.echo',
+            version: '1.0.0',
+            executionMode: 'tool_workflow',
+            systemPolicy: 'return the fixed tool result',
+            allowedTools: ['test.echo'],
+            toolSideEffects: [{ toolId: 'test.echo', sideEffect: 'none' }],
+            proposalSchema: 'test-echo-proposal/1',
+            ambiguityPolicy: 'fail_with_questions',
+            projection: null,
+            limits: { maxSteps: 1, maxWallTimeMs: 30_000, maxToolCalls: 1 },
+            internal: false
+          }
+        ]
+      }
+    } as unknown as Services
   }
 }
 
@@ -474,6 +495,25 @@ describe('agent run routes', () => {
     expect(body.sandbox.profileVersion.length).toBeGreaterThan(0)
     expect(body.sandbox.runtimeVersion === null || typeof body.sandbox.runtimeVersion === 'string').toBe(true)
     expect(body.sandbox.reason === null || typeof body.sandbox.reason === 'string').toBe(true)
+  })
+
+  it('lists serializable Agent definition metadata', async () => {
+    const { base } = await startApp()
+    const response = await fetch(`${base}/api/v1/agent-definitions`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(response.status).toBe(200)
+    const text = await response.text()
+    expect(JSON.parse(text)).toMatchObject({
+      items: [
+        {
+          id: 'test.echo',
+          systemPolicy: 'return the fixed tool result',
+          toolSideEffects: [{ toolId: 'test.echo', sideEffect: 'none' }]
+        }
+      ]
+    })
+    expect(text).not.toContain('outputSchema')
   })
 
   it('rejects an invalid body with ProblemDetails', async () => {

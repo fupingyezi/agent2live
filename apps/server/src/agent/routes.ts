@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import {
   AGENT_SESSION_RUN_LIMIT,
   CHILD_RUN_LIMIT,
+  agentDefinitionDebugListSchema,
   agentApprovalDecisionSchema,
   agentAskUserAnswerSchema,
   agentInjectContextInputSchema,
@@ -13,6 +14,7 @@ import {
   isTerminalRunStatus,
   patchAgentSessionInputSchema,
   type AgentApprovalDto,
+  type AgentDefinitionDebugDto,
   type AgentRunDto,
   type AgentRunStatus,
   type AgentSessionDto
@@ -34,6 +36,7 @@ export interface AgentRunRouteDeps {
   harness: AgentHarness
   sandbox: SandboxBackend
   store: AgentStore
+  listAgentDefinitions: () => AgentDefinitionDebugDto[]
   onRunCreated?: (run: AgentRunRecord) => void
 }
 
@@ -198,9 +201,22 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     }
   })
 
+  app.get('/api/v1/agent-definitions', async () =>
+    agentDefinitionDebugListSchema.parse({
+      items: deps.listAgentDefinitions()
+    })
+  )
+
   app.post('/api/v1/agent-runs', async (request, reply) => {
     const input = createAgentRunRequestSchema.parse(request.body ?? {})
-    const run = await callHarness(() => deps.harness.createRun(input))
+    const { sessionId, causedByRunId, ...baseInput } = input
+    const run = await callHarness(() =>
+      deps.harness.createRun({
+        ...baseInput,
+        ...(sessionId === undefined ? {} : { sessionId }),
+        ...(causedByRunId === undefined ? {} : { causedByRunId })
+      })
+    )
     deps.onRunCreated?.(run)
     reply.status(202)
     reply.header('location', `/api/v1/agent-runs/${run.id}`)

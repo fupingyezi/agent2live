@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
-import { newId, sha256Hex } from '@agent2live/contracts'
+import { newId, sha256Hex, type AgentDefinitionDebugDto } from '@agent2live/contracts'
 import {
   LEASE_TTL_MS,
   createAgentHarness,
@@ -32,6 +32,7 @@ import { createAgentStore } from './store'
 import { createServerProviderGateway } from './gateway-provider'
 import { artworkAgentDefinitions } from './definitions/artwork'
 import { agentSessionCompactionDefinition } from './definitions/session-compaction'
+import { createAgentDefinitionDebugMetadata } from './definition-metadata'
 import { sweepInterruptedRuns } from './sweep'
 
 /** 业务结果表需要单列引用产生它的 Provider 调用；读取即消费，避免失败运行长期占位。 */
@@ -43,6 +44,8 @@ export interface AgentRuntimeBundle {
   harness: AgentHarness
   store: ReturnType<typeof createAgentStore>
   invocations: AgentInvocationTracker
+  /** 调试台读取的可序列化定义元数据；不暴露 schema 与工具实现。 */
+  listAgentDefinitions(): AgentDefinitionDebugDto[]
   /** 沙箱后端由宿主创建并共享：执行工具与能力端点读取同一个探测实例。 */
   sandbox: SandboxBackend
   /** 启动扫描：把不可安全恢复的非终态运行收敛为 unknown_outcome。 */
@@ -374,6 +377,7 @@ export function createAgentRuntime(input: {
         invocationIds.delete(runId)
         return invocationId
       }
-    }
+    },
+    listAgentDefinitions: () => createAgentDefinitionDebugMetadata(definitions, sideEffectOf)
   }
 }

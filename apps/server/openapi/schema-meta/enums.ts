@@ -36,6 +36,33 @@ export const enumValueMeanings: Record<string, Record<string, string>> = {
     cancelled: '已取消',
     unknown_outcome: '结果未知，需要人工核对'
   },
+  'model|tool_workflow': {
+    model: '模型循环执行',
+    tool_workflow: '固定工具工作流执行'
+  },
+  'none|read|proposal|workspace-write|external': {
+    none: '无副作用',
+    read: '只读',
+    proposal: '生成待审提案',
+    'workspace-write': '写入工作区',
+    external: '产生外部副作用'
+  },
+  'none|read|proposal|workspace-write|external|null': {
+    none: '无副作用',
+    read: '只读',
+    proposal: '生成待审提案',
+    'workspace-write': '写入工作区',
+    external: '产生外部副作用',
+    null: '工具尚未注册，无法判定'
+  },
+  'fail_with_questions|ask': {
+    fail_with_questions: '存在歧义时返回问题并停止',
+    ask: '通过提问工具询问用户'
+  },
+  'usd|tokens': {
+    usd: '美元费用',
+    tokens: 'Token 数量'
+  },
   'idea_draft|prompt_draft|prompt_ready|generating|candidate_review|art_version_active|live2d_pending|blocked':
     {
       idea_draft: '构思中',

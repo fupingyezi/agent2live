@@ -172,6 +172,7 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
       harness: services.agent.harness,
       sandbox: services.agent.sandbox,
       store: services.agent.store,
+      listAgentDefinitions: () => services.agent.listAgentDefinitions(),
       onRunCreated: (run) => services.artworkAgent?.watch(run.id)
     })
     registerSkillRoutes(scope, { skills: services.skills })

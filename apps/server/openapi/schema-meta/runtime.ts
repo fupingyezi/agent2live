@@ -313,6 +313,49 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       items: '子运行条目'
     }
   },
+  AgentDefinitionDebugDto: {
+    title: '智能体定义调试元数据',
+    description: '供本地调试台选择智能体和评估工具副作用的结构化定义信息',
+    example: {
+      id: 'agent.debug.chat',
+      version: '1.0.0',
+      executionMode: 'model',
+      systemPolicy: 'Return one diagnostic JSON object.',
+      allowedTools: [],
+      toolSideEffects: [],
+      proposalSchema: 'agent-debug-chat/1',
+      ambiguityPolicy: 'fail_with_questions',
+      projection: { id: 'agent.debug.chat.context', version: '1.0.0' },
+      limits: {
+        maxSteps: 1,
+        maxWallTimeMs: 120000,
+        maxToolCalls: 0,
+        contextBudgetTokens: 32000
+      },
+      internal: false
+    },
+    properties: {
+      id: '智能体定义 ID',
+      version: '智能体定义版本',
+      executionMode: '模型执行或工具工作流执行',
+      systemPolicy: '固定的系统策略',
+      allowedTools: '允许调用的工具 ID',
+      toolSideEffects: '工具副作用类别',
+      proposalSchema: '输出 proposal schema',
+      ambiguityPolicy: '歧义处理策略',
+      projection: '上下文投影标识',
+      limits: '步骤、时间、工具和上下文限制',
+      internal: '是否为内部智能体'
+    }
+  },
+  AgentDefinitionDebugListResponse: {
+    title: '智能体定义调试元数据列表',
+    description: '本地调试台可选择的全部注册智能体',
+    example: { items: [] },
+    properties: {
+      items: '智能体定义调试元数据'
+    }
+  },
   AgentSessionResponse: {
     title: '智能体会话',
     description:

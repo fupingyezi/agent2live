@@ -11536,6 +11536,129 @@
         }
       }
     },
+    "/api/v1/agent-definitions": {
+      "get": {
+        "operationId": "agent.definitions.list",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "获取 Agent 定义调试元数据",
+        "description": "返回可序列化的定义、限制与工具副作用类别，不包含工具实现或运行密钥。",
+        "responses": {
+          "200": {
+            "description": "AgentDefinitionDebugListResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDefinitionDebugListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent-runs": {
       "post": {
         "operationId": "agent.run.create",
@@ -26707,6 +26830,209 @@
               "causedByRunId": "arun_01M8Y3K2E0JRZVGG3VK1XN77RF"
             }
           ]
+        }
+      },
+      "AgentDefinitionDebugDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "智能体定义 ID"
+          },
+          "version": {
+            "type": "string",
+            "description": "智能体定义版本"
+          },
+          "executionMode": {
+            "type": "string",
+            "enum": [
+              "model",
+              "tool_workflow"
+            ],
+            "description": "模型执行或工具工作流执行。取值：`model` 模型循环执行；`tool_workflow` 固定工具工作流执行。"
+          },
+          "systemPolicy": {
+            "type": "string",
+            "description": "固定的系统策略"
+          },
+          "allowedTools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "允许调用的工具 ID"
+          },
+          "toolSideEffects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "toolId": {
+                  "type": "string"
+                },
+                "sideEffect": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "read",
+                    "proposal",
+                    "workspace-write",
+                    "external",
+                    null
+                  ],
+                  "nullable": true,
+                  "description": "取值：`none` 无副作用；`read` 只读；`proposal` 生成待审提案；`workspace-write` 写入工作区；`external` 产生外部副作用；`null` 工具尚未注册，无法判定。"
+                }
+              },
+              "required": [
+                "toolId",
+                "sideEffect"
+              ],
+              "additionalProperties": false
+            },
+            "description": "工具副作用类别"
+          },
+          "proposalSchema": {
+            "type": "string",
+            "description": "输出 proposal schema"
+          },
+          "ambiguityPolicy": {
+            "type": "string",
+            "enum": [
+              "fail_with_questions",
+              "ask"
+            ],
+            "description": "歧义处理策略。取值：`fail_with_questions` 存在歧义时返回问题并停止；`ask` 通过提问工具询问用户。"
+          },
+          "projection": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "version"
+            ],
+            "additionalProperties": false,
+            "description": "上下文投影标识"
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "maxSteps": {
+                "type": "number"
+              },
+              "maxWallTimeMs": {
+                "type": "number"
+              },
+              "maxToolCalls": {
+                "type": "number"
+              },
+              "contextBudgetTokens": {
+                "type": "number"
+              },
+              "approvalTimeoutMs": {
+                "type": "number"
+              },
+              "costBudget": {
+                "type": "object",
+                "properties": {
+                  "meter": {
+                    "type": "string",
+                    "enum": [
+                      "usd",
+                      "tokens"
+                    ],
+                    "description": "取值：`usd` 美元费用；`tokens` Token 数量。"
+                  },
+                  "limit": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "meter",
+                  "limit"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "maxSteps",
+              "maxWallTimeMs",
+              "maxToolCalls"
+            ],
+            "additionalProperties": false,
+            "description": "步骤、时间、工具和上下文限制"
+          },
+          "internal": {
+            "type": "boolean",
+            "description": "是否为内部智能体"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "executionMode",
+          "systemPolicy",
+          "allowedTools",
+          "toolSideEffects",
+          "proposalSchema",
+          "ambiguityPolicy",
+          "projection",
+          "limits",
+          "internal"
+        ],
+        "additionalProperties": false,
+        "title": "智能体定义调试元数据",
+        "description": "供本地调试台选择智能体和评估工具副作用的结构化定义信息",
+        "example": {
+          "id": "agent.debug.chat",
+          "version": "1.0.0",
+          "executionMode": "model",
+          "systemPolicy": "Return one diagnostic JSON object.",
+          "allowedTools": [],
+          "toolSideEffects": [],
+          "proposalSchema": "agent-debug-chat/1",
+          "ambiguityPolicy": "fail_with_questions",
+          "projection": {
+            "id": "agent.debug.chat.context",
+            "version": "1.0.0"
+          },
+          "limits": {
+            "maxSteps": 1,
+            "maxWallTimeMs": 120000,
+            "maxToolCalls": 0,
+            "contextBudgetTokens": 32000
+          },
+          "internal": false
+        }
+      },
+      "AgentDefinitionDebugListResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentDefinitionDebugDto"
+            },
+            "maxItems": 512,
+            "description": "智能体定义调试元数据"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "title": "智能体定义调试元数据列表",
+        "description": "本地调试台可选择的全部注册智能体",
+        "example": {
+          "items": []
         }
       },
       "AgentSessionStateResponse": {

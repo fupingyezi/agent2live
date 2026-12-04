@@ -604,6 +604,34 @@ export interface AgentChildRunListResponse {
   items: AgentRunResponse[]
 }
 
+export interface AgentDefinitionDebugDto {
+  id: string
+  version: string
+  executionMode: 'model' | 'tool_workflow'
+  systemPolicy: string
+  allowedTools: string[]
+  toolSideEffects: Array<{
+    toolId: string
+    sideEffect: 'none' | 'read' | 'proposal' | 'workspace-write' | 'external' | null
+  }>
+  proposalSchema: string
+  ambiguityPolicy: 'fail_with_questions' | 'ask'
+  projection: { id: string; version: string } | null
+  limits: {
+    maxSteps: number
+    maxWallTimeMs: number
+    maxToolCalls: number
+    contextBudgetTokens?: number
+    approvalTimeoutMs?: number
+    costBudget?: { meter: 'usd' | 'tokens'; limit: number }
+  }
+  internal: boolean
+}
+
+export interface AgentDefinitionDebugListResponse {
+  items: AgentDefinitionDebugDto[]
+}
+
 export interface AgentSessionStateResponse {
   draft: string
   model: {
@@ -911,6 +939,8 @@ export const responseTypeNames = [
   'CharacterBackupListResponse',
   'AgentRunResponse',
   'AgentChildRunListResponse',
+  'AgentDefinitionDebugDto',
+  'AgentDefinitionDebugListResponse',
   'AgentSessionResponse',
   'AgentRunStartResult',
   'AgentRuntimeCapabilitiesResponse',
