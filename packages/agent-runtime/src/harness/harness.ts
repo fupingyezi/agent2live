@@ -1,4 +1,6 @@
 import {
+  SESSION_MEMORY_LIMITS,
+  agentSessionSummaryOutputSchema,
   emptyAgentSessionState,
   externalRunSummarySchema,
   hashCanonical,
@@ -6,6 +8,7 @@ import {
   type AgentAskUserAnswers,
   type AgentOutput,
   type AgentRunStatus,
+  type AgentSessionMemory,
   type AgentSessionMessage,
   type AgentSessionState
 } from '@agent2live/contracts'
@@ -37,7 +40,7 @@ import {
 } from '../contracts'
 import { createBudgetLedger, type BudgetLedger } from '../budget/ledger'
 import { assembleContext } from '../context/assembler'
-import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
+import { DEFAULT_CONTEXT_BUDGET_TOKENS, estimateTokens } from '../context/tokens'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
 import type { ExternalAgentRegistry } from '../external/adapter'
 import {
@@ -81,6 +84,7 @@ import {
   toolResultSeqsOf
 } from './replay-support'
 import { isReplayableModelRun, isSessionPrefixRun } from './session'
+import { projectSessionMemory, type SessionMemoryProjection } from './session-memory'
 import { projectSessionMessages } from './session-messages'
 import { loadLoopSnapshot, resolveRunSnapshot } from './snapshot'
 import { delay, pause } from './timing'
@@ -91,6 +95,14 @@ export type { StoreApprovalGate } from './approval-gate'
 
 /** 事件轮询兜底间隔；终态通知优先走内存 deferred，轮询只负责跨进程或漏通知的场景。 */
 const POLL_INTERVAL_MS = 25
+
+export const SESSION_COMPACT_RATIO = 0.75
+
+const SESSION_COMPACT_FAILURE_LIMIT = 3
+
+export const AGENT_SESSION_COMPACT_DEFINITION_ID = 'agent.session.compact'
+
+export const AGENT_SESSION_COMPACT_DEFINITION_VERSION = '1.0.0'
 
 /** 租约有效期：持有者失联后，其它 worker 需要等过这个窗口才能接管同一个 run。 */
 export const LEASE_TTL_MS = 60_000
@@ -140,6 +152,10 @@ export interface AgentHarness {
     state?: AgentSessionState
   }): Promise<{ session: AgentSessionRecord; created: boolean }>
   updateSession(id: string, expectedRowVersion: number, state: AgentSessionState): Promise<AgentSessionRecord>
+  compactSessionIfNeeded(
+    run: AgentRunRecord,
+    projection: SessionMemoryProjection
+  ): Promise<AgentSessionMemory | null>
   createRun(request: CreateRunInput): Promise<AgentRunRecord>
   getRun(runId: string): Promise<AgentRunRecord | null>
   resume(runId: string): Promise<AgentRunRecord>
@@ -2660,6 +2676,105 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     return deps.runStore.updateSession(id, expectedRowVersion, state)
   }
 
+  function sessionImageIndex(images: SessionMemoryProjection['images']): string[] {
+    const lines: string[] = []
+    let chars = 0
+    for (const image of [...images].reverse()) {
+      const line = `${image.assetId} | ${image.kind} | layers=${image.layerIds.join(',') || 'none'} | run=${image.runId} | ${image.description}`
+      if (chars + line.length > SESSION_MEMORY_LIMITS.summaryChars) break
+      lines.unshift(line)
+      chars += line.length
+    }
+    return lines
+  }
+
+  async function compactSessionIfNeeded(
+    run: AgentRunRecord,
+    projection: SessionMemoryProjection
+  ): Promise<AgentSessionMemory | null> {
+    if (
+      run.depth !== 0 ||
+      projection.throughRunId === null ||
+      run.provider === null ||
+      run.definitionId === AGENT_SESSION_COMPACT_DEFINITION_ID
+    ) {
+      return null
+    }
+    const definition = findDefinition(run.definitionId, run.definitionVersion)
+    const budget = definition?.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
+    if (projection.estimatedTokens < budget * SESSION_COMPACT_RATIO) return null
+
+    const previous = await deps.runStore.getSessionMemory(run.sessionId)
+    if (previous?.sourceHash === projection.sourceHash && previous.throughRunId === projection.throughRunId) {
+      return previous
+    }
+    const failureCount = await deps.runStore.getSessionMemoryFailureCount(run.sessionId)
+    if (failureCount >= SESSION_COMPACT_FAILURE_LIMIT) return null
+
+    try {
+      const summaryRun = await createRun({
+        definitionId: AGENT_SESSION_COMPACT_DEFINITION_ID,
+        definitionVersion: AGENT_SESSION_COMPACT_DEFINITION_VERSION,
+        scope: { kind: 'agentSession', id: run.sessionId },
+        context: {
+          previousCheckpoint:
+            previous === null
+              ? null
+              : {
+                  summary: previous.summary,
+                  openQuestions: previous.openQuestions,
+                  nextStep: previous.nextStep
+                },
+          facts: projection.facts,
+          images: sessionImageIndex(projection.images),
+          transcript: projection.checkedMessages
+        },
+        provider: run.provider,
+        idempotencyKey: `agent.session.compact:${run.sessionId}:${projection.sourceHash}`
+      })
+      const settled = await awaitTerminal(summaryRun.id)
+      if (settled.status !== 'completed' || settled.output?.kind !== 'proposal') {
+        throw new AgentRuntimeError(settled.errorCode ?? 'AGENT_OUTPUT_SCHEMA_INVALID')
+      }
+      const summary = agentSessionSummaryOutputSchema.parse(settled.output.payload)
+
+      const freshRuns = await deps.runStore.listSessionRuns(run.sessionId)
+      const fresh = projectSessionMemory({
+        runs: freshRuns,
+        events: await deps.runStore.listSessionEvents(run.sessionId),
+        tailTokens: 0
+      })
+      if (fresh.sourceHash !== projection.sourceHash) {
+        return null
+      }
+
+      const now = deps.clock.now()
+      return await deps.runStore.commitSessionMemory(
+        {
+          sessionId: run.sessionId,
+          throughRunId: projection.throughRunId,
+          sourceHash: projection.sourceHash,
+          summary: summary.summary,
+          openQuestions: summary.openQuestions,
+          nextStep: summary.nextStep,
+          facts: projection.facts,
+          summaryRunId: summaryRun.id,
+          tokenCount:
+            estimateTokens(JSON.stringify(summary)) + estimateTokens(JSON.stringify(projection.facts)),
+          createdAt: previous?.createdAt ?? now,
+          updatedAt: now
+        },
+        previous?.sourceHash ?? projection.sourceHash
+      )
+    } catch (error) {
+      if (error instanceof AgentRuntimeError && error.code === 'SESSION_MEMORY_SOURCE_CHANGED') {
+        return null
+      }
+      await deps.runStore.recordSessionMemoryFailure(run.sessionId, failureCount + 1)
+      return null
+    }
+  }
+
   /** 会话存在性先判定：缺失时不查 run，避免把空列表误当成已知会话。 */
   async function getSession(sessionId: string): Promise<
     | (AgentSessionRecord & {
@@ -2698,6 +2813,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   return {
     ensureSession,
     updateSession,
+    compactSessionIfNeeded,
     createRun,
     getRun: (runId) => deps.runStore.getRun(runId),
     resume,

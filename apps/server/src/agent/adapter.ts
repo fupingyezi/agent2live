@@ -31,6 +31,7 @@ import { createFileArtifactStore } from './artifacts'
 import { createAgentStore } from './store'
 import { createServerProviderGateway } from './gateway-provider'
 import { artworkAgentDefinitions } from './definitions/artwork'
+import { agentSessionCompactionDefinition } from './definitions/session-compaction'
 import { sweepInterruptedRuns } from './sweep'
 
 /** 业务结果表需要单列引用产生它的 Provider 调用；读取即消费，避免失败运行长期占位。 */
@@ -147,10 +148,8 @@ export function createAgentRuntime(input: {
   const store = createAgentStore({ db: input.db, clock: input.clock })
   const ownerId = input.ownerId ?? `${process.pid}:${randomUUID()}`
   const artifacts = input.artifacts ?? createFileArtifactStore({ dataDir: input.dataDir, clock: input.clock })
-  const definitions: AgentDefinition[] = [...artworkAgentDefinitions]
-  const definitionKeys = new Set(
-    artworkAgentDefinitions.map((definition) => `${definition.id}@${definition.version}`)
-  )
+  const definitions: AgentDefinition[] = [...artworkAgentDefinitions, agentSessionCompactionDefinition]
+  const definitionKeys = new Set(definitions.map((definition) => `${definition.id}@${definition.version}`))
   for (const domain of domains) {
     for (const definition of domain.definitions) {
       const key = `${definition.id}@${definition.version}`
