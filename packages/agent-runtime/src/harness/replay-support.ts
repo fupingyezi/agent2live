@@ -124,6 +124,7 @@ export async function resolveHistoryMedia(
       if (!message.images || message.images.length === 0) return message
       const images = await Promise.all(
         message.images.map(async (reference) => {
+          if (reference.data.length > 0) return reference
           const resolved = await media.resolve(reference.assetId)
           if (resolved.hash !== reference.hash || resolved.mimeType !== reference.mimeType) {
             throw new AgentRuntimeError('AGENT_REPLAY_INVALID', {

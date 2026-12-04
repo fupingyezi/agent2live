@@ -6,6 +6,12 @@ export const MEDIA_TOKEN_ESTIMATE = 800
 /** 未声明上下文预算时的默认值；装配、压缩与步骤预算必须共享同一上限。 */
 export const DEFAULT_CONTEXT_BUDGET_TOKENS = 32_000
 
+/** Session 达到可用上下文的该比例时生成摘要检查点。 */
+export const SESSION_COMPACT_RATIO = 0.75
+
+/** Session 最近原文窗口约占上下文预算的比例；至少保留两个根 run。 */
+export const SESSION_TAIL_RATIO = 0.2
+
 /** 触发压缩的上下文预算比例。 */
 export const COMPACTION_BUDGET_RATIO = 0.6
 

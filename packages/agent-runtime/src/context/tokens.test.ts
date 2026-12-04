@@ -4,12 +4,21 @@ import {
   COMPACTION_MAX_TRIGGER_TOKENS,
   DEFAULT_CONTEXT_BUDGET_TOKENS,
   MEDIA_TOKEN_ESTIMATE,
+  SESSION_COMPACT_RATIO,
+  SESSION_TAIL_RATIO,
   compactionTriggerTokens,
   estimateHistoryTokens,
   estimateTokens
 } from './tokens'
 
 describe('compactionTriggerTokens', () => {
+  it('reserves a 75 percent summary trigger and a 20 percent recent window', () => {
+    expect(SESSION_COMPACT_RATIO).toBe(0.75)
+    expect(SESSION_TAIL_RATIO).toBe(0.2)
+    expect(DEFAULT_CONTEXT_BUDGET_TOKENS * SESSION_COMPACT_RATIO).toBe(24_000)
+    expect(DEFAULT_CONTEXT_BUDGET_TOKENS * SESSION_TAIL_RATIO).toBe(6_400)
+  })
+
   it('derives the trigger from the default budget', () => {
     expect(DEFAULT_CONTEXT_BUDGET_TOKENS).toBe(32_000)
     expect(compactionTriggerTokens()).toBe(19_200)

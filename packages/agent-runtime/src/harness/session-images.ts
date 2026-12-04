@@ -153,13 +153,19 @@ export function selectSessionImages(input: {
 }): AgentSessionImage[] {
   const targets = new Set(input.targetLayerIds)
   const terms = intentTerms(input.intent)
-  const scored = input.images.flatMap((image): Array<{ image: AgentSessionImage; score: number }> => {
-    let score = input.intent.includes(image.assetId) ? 1_000 : 0
-    score += image.layerIds.filter((layerId) => targets.has(layerId)).length * 100
-    const haystack = image.description.toLowerCase()
-    score += terms.filter((term) => haystack.includes(term)).length * 10
-    return score > 0 ? [{ image, score }] : []
-  })
+  const withScores = input.images.flatMap(
+    (image): Array<{ image: AgentSessionImage; score: number; explicit: boolean }> => {
+      const explicit = input.intent.includes(image.assetId)
+      let score = explicit ? 1_000 : 0
+      score += image.layerIds.filter((layerId) => targets.has(layerId)).length * 100
+      const haystack = image.description.toLowerCase()
+      score += terms.filter((term) => haystack.includes(term)).length * 10
+      return score > 0 ? [{ image, score, explicit }] : []
+    }
+  )
+  const scored = withScores.some((entry) => entry.explicit)
+    ? withScores.filter((entry) => entry.explicit)
+    : withScores
   scored.sort(
     (left, right) =>
       right.score - left.score ||
