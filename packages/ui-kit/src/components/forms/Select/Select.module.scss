@@ -200,6 +200,13 @@
   gap: var(--a2l-space-2);
 }
 
+.optionLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .badge {
   display: inline-flex;
   height: 16px;

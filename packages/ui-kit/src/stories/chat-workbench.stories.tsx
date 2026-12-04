@@ -481,6 +481,7 @@ const ChatWorkbenchDemo: React.FC<ChatWorkbenchDemoProps> = ({
                   size="sm"
                   tone="accent"
                   placement="top"
+                  menuWidth="content"
                   menuMaxHeight={320}
                   menuAnchorRef={composerAnchor}
                   menuHeader={

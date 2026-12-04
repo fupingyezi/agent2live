@@ -183,6 +183,7 @@ const PreviewComposer: React.FC<PreviewComposerProps> = ({
           placement="top"
           size="sm"
           tone="accent"
+          menuWidth="content"
           menuMaxHeight={320}
           menuAnchorRef={composerAnchor}
           disabled={disabled}
@@ -1025,7 +1026,7 @@ export const ChatModelSelect: Story = {
             align="start"
             name="图层助手"
             attachments={
-              <Select aria-label="示例对话模型" defaultValue="deepseek-flash">
+              <Select aria-label="示例对话模型" defaultValue="deepseek-flash" menuWidth="content">
                 <optgroup label="DeepSeek">
                   <option value="deepseek-flash">DeepSeek-V4.1-Flash</option>
                   <option value="deepseek-pro" disabled data-reason="当前消息带图片，需要视觉模型">
