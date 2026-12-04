@@ -31,6 +31,7 @@ import { createFileArtifactStore } from './artifacts'
 import { createAgentStore } from './store'
 import { createServerProviderGateway } from './gateway-provider'
 import { artworkAgentDefinitions } from './definitions/artwork'
+import { agentDebugChatDefinition } from './definitions/agent-debug-chat'
 import { agentSessionCompactionDefinition } from './definitions/session-compaction'
 import { createAgentDefinitionDebugMetadata } from './definition-metadata'
 import { sweepInterruptedRuns } from './sweep'
@@ -151,7 +152,11 @@ export function createAgentRuntime(input: {
   const store = createAgentStore({ db: input.db, clock: input.clock })
   const ownerId = input.ownerId ?? `${process.pid}:${randomUUID()}`
   const artifacts = input.artifacts ?? createFileArtifactStore({ dataDir: input.dataDir, clock: input.clock })
-  const definitions: AgentDefinition[] = [...artworkAgentDefinitions, agentSessionCompactionDefinition]
+  const definitions: AgentDefinition[] = [
+    ...artworkAgentDefinitions,
+    agentDebugChatDefinition,
+    agentSessionCompactionDefinition
+  ]
   const definitionKeys = new Set(definitions.map((definition) => `${definition.id}@${definition.version}`))
   for (const domain of domains) {
     for (const definition of domain.definitions) {
