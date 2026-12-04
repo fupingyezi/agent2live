@@ -45,4 +45,22 @@ describe('agentSessionCompactionDefinition', () => {
       })
     ).toThrow()
   })
+
+  it('does not apply the 12k output limit to the summary transcript input', () => {
+    const transcript = [{ role: 'user', text: 'x'.repeat(20_000) }]
+    const sections = agentSessionCompactionDefinition.projection!.project({
+      snapshot: {
+        previousCheckpoint: null,
+        facts: [],
+        images: [],
+        transcript
+      },
+      steers: [],
+      injected: []
+    })
+    const transcriptSection = sections.find((section) => section.id === 'session-transcript')
+
+    expect(transcriptSection?.text.length).toBeGreaterThan(12_000)
+    expect(transcriptSection?.text).toContain('x'.repeat(20_000))
+  })
 })

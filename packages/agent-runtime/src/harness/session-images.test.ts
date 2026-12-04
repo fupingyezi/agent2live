@@ -136,6 +136,30 @@ describe('selectSessionImages', () => {
     ).toEqual(['ast_eye_after'])
   })
 
+  it('does not treat a shorter asset id as explicit inside a longer id', () => {
+    const longer = [
+      ...images,
+      {
+        sessionId: 'ases_1',
+        assetId: 'ast_hair_after_10',
+        runId: 'arun_3',
+        kind: 'after' as const,
+        description: '头发高光修改后预览',
+        layerIds: ['hair'],
+        createdAt: 30
+      }
+    ]
+
+    expect(
+      selectSessionImages({
+        images: longer,
+        intent: '参考 ast_hair_after_10 再调一次',
+        targetLayerIds: [],
+        imageBudgetTokens: 8_000
+      }).map((image) => image.assetId)
+    ).toEqual(['ast_hair_after_10'])
+  })
+
   it('injects no image without positive description or layer evidence', () => {
     expect(
       selectSessionImages({

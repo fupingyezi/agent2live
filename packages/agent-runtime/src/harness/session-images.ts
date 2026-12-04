@@ -144,6 +144,11 @@ function intentTerms(intent: string): string[] {
   return [...terms]
 }
 
+function mentionsAssetId(intent: string, assetId: string): boolean {
+  const escaped = assetId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(^|[^A-Za-z0-9_-])${escaped}(?=$|[^A-Za-z0-9_-])`).test(intent)
+}
+
 /** 只召回具有文本、图层或明确 assetId 证据的图片，并按图片预算累计。 */
 export function selectSessionImages(input: {
   images: readonly AgentSessionImage[]
@@ -155,7 +160,7 @@ export function selectSessionImages(input: {
   const terms = intentTerms(input.intent)
   const withScores = input.images.flatMap(
     (image): Array<{ image: AgentSessionImage; score: number; explicit: boolean }> => {
-      const explicit = input.intent.includes(image.assetId)
+      const explicit = mentionsAssetId(input.intent, image.assetId)
       let score = explicit ? 1_000 : 0
       score += image.layerIds.filter((layerId) => targets.has(layerId)).length * 100
       const haystack = image.description.toLowerCase()

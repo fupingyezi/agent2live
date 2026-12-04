@@ -1,9 +1,11 @@
-import { SESSION_MEMORY_LIMITS, agentSessionSummaryOutputSchema } from '@agent2live/contracts'
+import { agentSessionSummaryOutputSchema } from '@agent2live/contracts'
 import type { AgentDefinition, ContextSection } from '@agent2live/agent-runtime'
 
 export const AGENT_SESSION_COMPACT_ID = 'agent.session.compact'
 
 export const AGENT_SESSION_COMPACT_VERSION = '1.0.0'
+
+const SUMMARY_INPUT_SECTION_CHARS = 64_000
 
 const SYSTEM_POLICY = [
   'You are the Session memory compaction engine.',
@@ -26,7 +28,7 @@ function textSection(id: string, value: unknown): ContextSection {
   return {
     id,
     kind: 'summary',
-    text: text.slice(0, SESSION_MEMORY_LIMITS.summaryChars)
+    text: text.slice(0, SUMMARY_INPUT_SECTION_CHARS)
   }
 }
 
