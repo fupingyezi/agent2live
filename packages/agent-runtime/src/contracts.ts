@@ -621,18 +621,45 @@ export interface AgentSessionRecord {
   id: string
   surface: string | null
   scope: { kind: string; id: string } | null
+  title: string
+  titleSource: 'auto' | 'manual'
   state: AgentSessionState
   rowVersion: number
   createdAt: number
   updatedAt: number
+  archivedAt: number | null
 }
 
 export interface NewAgentSessionRecord {
   id: string
   surface: string
   scope: { kind: string; id: string }
+  title: string
+  titleSource: 'auto' | 'manual'
   state: AgentSessionState
   createdAt: number
+}
+
+export interface AgentSessionListFilter {
+  surface: string
+  scope: { kind: string; id: string }
+  includeArchived: boolean
+  limit: number
+  cursor?: string
+}
+
+export interface AgentSessionSummary {
+  id: string
+  surface: string
+  scope: { kind: string; id: string }
+  title: string
+  titleSource: 'auto' | 'manual'
+  hasDraft: boolean
+  activeRunId: string | null
+  lastRunStatus: AgentRunStatus | null
+  createdAt: number
+  updatedAt: number
+  archivedAt: number | null
 }
 
 /**
@@ -826,8 +853,19 @@ export interface AgentRunStore extends LeaseStore {
     session: AgentSessionRecord
     created: boolean
   }>
+  createSession(
+    record: NewAgentSessionRecord,
+    creationKey: string
+  ): Promise<{ session: AgentSessionRecord; created: boolean }>
+  listSessions(filter: AgentSessionListFilter): Promise<AgentSessionSummary[]>
   /** 整体替换界面状态；只在预期版本匹配时推进 rowVersion。 */
-  updateSession(id: string, expectedRowVersion: number, state: AgentSessionState): Promise<AgentSessionRecord>
+  updateSession(
+    id: string,
+    expectedRowVersion: number,
+    state: AgentSessionState,
+    title?: string
+  ): Promise<AgentSessionRecord>
+  archiveSession(id: string, expectedRowVersion: number): Promise<void>
   getSessionMemory(sessionId: string): Promise<AgentSessionMemory | null>
   commitSessionMemory(memory: AgentSessionMemory, expectedSourceHash: string): Promise<AgentSessionMemory>
   recordSessionImages(images: readonly AgentSessionImage[]): Promise<void>

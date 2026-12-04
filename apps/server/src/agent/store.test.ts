@@ -52,6 +52,102 @@ const runRecord = {
 }
 
 describe('agent session state', () => {
+  it('creates multiple sessions and only lists those with user messages', async () => {
+    const { db, store } = setupWithDatabase()
+    const record = (id: string, title: string) => ({
+      id,
+      surface: 'live2d.psd',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      title,
+      titleSource: 'auto' as const,
+      state: emptyAgentSessionState(),
+      createdAt: 100
+    })
+    const first = await store.createSession(record('ases_a', '调整眼睛'), 'create-a')
+    const second = await store.createSession(record('ases_b', '整理头发'), 'create-b')
+    expect([first.created, second.created]).toEqual([true, true])
+
+    const filter = {
+      surface: 'live2d.psd',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      includeArchived: false,
+      limit: 20
+    }
+    expect(await store.listSessions(filter)).toEqual([])
+
+    const appendUserMessage = (sessionId: string, runId: string, eventId: string): Promise<void> =>
+      store.appendEvent({
+        schemaVersion: 'agent-chunk/1',
+        eventId,
+        runId,
+        parentRunId: null,
+        seq: 1,
+        eventHash: 'b'.repeat(64),
+        kind: 'user.message',
+        payload: { kind: 'user.message', message: { text: '调整', images: [] }, source: 'input' },
+        emittedAt: 200
+      })
+    await store.createRun({
+      ...runRecord,
+      id: 'arun_a',
+      sessionId: 'ases_a',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      idempotencyKey: 'run-a'
+    })
+    await store.createRun({
+      ...runRecord,
+      id: 'arun_b',
+      sessionId: 'ases_b',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      idempotencyKey: 'run-b'
+    })
+    await appendUserMessage('ases_a', 'arun_a', 'event-a')
+    await appendUserMessage('ases_b', 'arun_b', 'event-b')
+
+    expect((await store.listSessions(filter)).map((item) => item.id)).toEqual(['ases_b', 'ases_a'])
+    const replay = await store.createSession(record('ases_c', '第三项'), 'create-a')
+    expect(replay).toMatchObject({ created: false, session: { id: 'ases_a' } })
+    await expect(
+      store.createSession(
+        { ...record('ases_d', '另一份'), scope: { kind: 'live2dDocument', id: 'doc_other' } },
+        'create-a'
+      )
+    ).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' })
+
+    await store.archiveSession('ases_a', 1)
+    expect((await store.listSessions(filter)).map((item) => item.id)).toEqual(['ases_b'])
+    expect(db.prepare('select count(*) as count from agent_sessions').get()).toEqual({ count: 2 })
+  })
+
+  it('touches session activity without advancing user state row version', async () => {
+    const store = setup()
+    const created = await store.createSession(
+      {
+        id: 'ases_touch',
+        surface: 'live2d.psd',
+        scope: { kind: 'live2dDocument', id: 'doc_touch' },
+        title: '运行时间',
+        titleSource: 'auto',
+        state: emptyAgentSessionState(),
+        createdAt: 100
+      },
+      'touch'
+    )
+    await store.createRun({
+      ...runRecord,
+      id: 'arun_touch',
+      sessionId: created.session.id,
+      scope: { kind: 'live2dDocument', id: 'doc_touch' },
+      idempotencyKey: 'run-touch'
+    })
+    const running = await store.getSession(created.session.id)
+    expect(running?.updatedAt).toBe(1000)
+    expect(running?.rowVersion).toBe(1)
+    await store.updateRun('arun_touch', { status: 'running' })
+    await store.updateRun('arun_touch', { status: 'completed', finishedAt: 6000 })
+    expect((await store.getSession(created.session.id))?.updatedAt).toBe(5000)
+  })
+
   it('ensures one scoped session per surface and scope', async () => {
     const store = setup()
     const input = {
@@ -332,10 +428,13 @@ describe('createAgentStore', () => {
       id: 'ases_shared',
       surface: null,
       scope: null,
+      title: '新会话',
+      titleSource: 'auto',
       state: emptyAgentSessionState(),
       rowVersion: 1,
       createdAt: 100,
-      updatedAt: 100
+      updatedAt: 300,
+      archivedAt: null
     })
     expect(await store.getSession('ases_missing')).toBeNull()
     expect((await store.listSessionRuns('ases_shared')).map((run) => run.id)).toEqual([

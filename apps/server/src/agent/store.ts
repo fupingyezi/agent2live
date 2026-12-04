@@ -21,6 +21,8 @@ import {
   type AgentRunStore,
   type AgentRunInputRecord,
   type AgentSessionRecord,
+  type AgentSessionListFilter,
+  type AgentSessionSummary,
   type AgentSkillBindingRecord,
   type AgentStreamItem,
   type ApprovalProofBindings,
@@ -74,6 +76,10 @@ interface SessionRow {
   created_at: number
   updated_at: number
   session_memory_failures: number
+  title: string
+  title_source: 'auto' | 'manual'
+  archived_at: number | null
+  creation_key: string | null
 }
 
 interface SessionMemoryRow {
@@ -357,10 +363,13 @@ function toSession(row: SessionRow): AgentSessionRecord {
     id: row.id,
     surface: row.surface,
     scope,
+    title: row.title,
+    titleSource: row.title_source,
     state: parseSessionState(row.state_json),
     rowVersion: row.row_version,
     createdAt: row.created_at,
-    updatedAt: row.updated_at
+    updatedAt: row.updated_at,
+    archivedAt: row.archived_at
   }
 }
 
@@ -650,6 +659,9 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
         record.idempotencyKey,
         record.createdAt
       )
+      db.prepare(
+        'update agent_sessions set updated_at = max(updated_at, ?) where id = ?'
+      ).run(record.createdAt, record.sessionId)
     })
     write()
     return toRunRecord(requireRunRow(record.id))
@@ -678,6 +690,110 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
      where surface = ? and scope_kind = ? and scope_id = ?`
   )
 
+  async function createSession(
+    record: NewAgentSessionRecord,
+    creationKey: string
+  ): Promise<{ session: AgentSessionRecord; created: boolean }> {
+    const state = agentSessionStateSchema.parse(record.state)
+    const inserted = db
+      .prepare(
+        `insert or ignore into agent_sessions
+         (id, surface, scope_kind, scope_id, title, title_source, state_json, row_version,
+          created_at, updated_at, creation_key)
+         values (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
+      )
+      .run(
+        record.id,
+        record.surface,
+        record.scope.kind,
+        record.scope.id,
+        record.title,
+        record.titleSource,
+        toJson(state),
+        record.createdAt,
+        record.createdAt,
+        creationKey
+      ).changes
+    const row = db
+      .prepare('select * from agent_sessions where creation_key = ?')
+      .get(creationKey) as SessionRow | undefined
+    if (!row) throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND')
+    if (
+      inserted !== 1 &&
+      (row.surface !== record.surface ||
+        row.scope_kind !== record.scope.kind ||
+        row.scope_id !== record.scope.id)
+    ) {
+      throw new AgentRuntimeError('IDEMPOTENCY_KEY_REUSED')
+    }
+    return { session: toSession(row), created: inserted === 1 }
+  }
+
+  async function listSessions(filter: AgentSessionListFilter): Promise<AgentSessionSummary[]> {
+    const cursor = filter.cursor?.split(':')
+    const cursorUpdatedAt = cursor === undefined ? null : Number(cursor[0])
+    const cursorId = cursor?.[1] ?? null
+    const rows = db
+      .prepare(
+        `select * from agent_sessions s
+         where s.surface = ? and s.scope_kind = ? and s.scope_id = ?
+           and (? = 1 or s.archived_at is null)
+           and exists (
+             select 1 from agent_runs r
+             join agent_events e on e.run_id = r.id
+             where r.session_id = s.id and r.depth = 0
+               and e.kind = 'user.message' and e.payload_json like '%"source":"input"%'
+           )
+           and (? is null or s.updated_at < ? or (s.updated_at = ? and s.id < ?))
+         order by s.updated_at desc, s.id desc
+         limit ?`
+      )
+      .all(
+        filter.surface,
+        filter.scope.kind,
+        filter.scope.id,
+        filter.includeArchived ? 1 : 0,
+        cursorUpdatedAt,
+        cursorUpdatedAt,
+        cursorUpdatedAt,
+        cursorId,
+        filter.limit
+      ) as SessionRow[]
+    return rows.map((row) => {
+      if (row.surface === null || row.scope_kind === null || row.scope_id === null) {
+        throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SESSION_SCOPE_MISSING' })
+      }
+      const latest = db
+        .prepare(
+          `select id, status from agent_runs
+           where session_id = ? and depth = 0
+           order by created_at desc, id desc limit 1`
+        )
+        .get(row.id) as { id: string; status: AgentRunStatus } | undefined
+      const active = db
+        .prepare(
+          `select id from agent_runs
+           where session_id = ? and depth = 0
+             and status not in ('completed','failed','cancelled','unknown_outcome')
+           order by created_at desc, id desc limit 1`
+        )
+        .get(row.id) as { id: string } | undefined
+      return {
+        id: row.id,
+        surface: row.surface,
+        scope: { kind: row.scope_kind, id: row.scope_id },
+        title: row.title,
+        titleSource: row.title_source,
+        hasDraft: parseSessionState(row.state_json).draft.trim().length > 0,
+        activeRunId: active?.id ?? null,
+        lastRunStatus: latest?.status ?? null,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        archivedAt: row.archived_at
+      }
+    })
+  }
+
   async function ensureSession(
     record: NewAgentSessionRecord
   ): Promise<{ session: AgentSessionRecord; created: boolean }> {
@@ -704,16 +820,19 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
   async function updateSession(
     id: string,
     expectedRowVersion: number,
-    state: AgentSessionState
+    state: AgentSessionState,
+    title?: string
   ): Promise<AgentSessionRecord> {
     const parsed = agentSessionStateSchema.parse(state)
     const updated = db
       .prepare(
         `update agent_sessions
-         set state_json = ?, row_version = row_version + 1, updated_at = ?
+         set state_json = ?, title = coalesce(?, title),
+             title_source = case when ? is null then title_source else 'manual' end,
+             row_version = row_version + 1, updated_at = ?
          where id = ? and row_version = ?`
       )
-      .run(toJson(parsed), clock.now(), id, expectedRowVersion).changes
+      .run(toJson(parsed), title ?? null, title ?? null, clock.now(), id, expectedRowVersion).changes
     const row = db.prepare('select * from agent_sessions where id = ?').get(id) as SessionRow | undefined
     if (!row) throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: id })
     if (updated !== 1) {
@@ -723,6 +842,24 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       })
     }
     return toSession(row)
+  }
+
+  async function archiveSession(id: string, expectedRowVersion: number): Promise<void> {
+    const updated = db
+      .prepare(
+        `update agent_sessions
+         set archived_at = ?, row_version = row_version + 1, updated_at = ?
+         where id = ? and row_version = ? and archived_at is null`
+      )
+      .run(clock.now(), clock.now(), id, expectedRowVersion).changes
+    const row = db.prepare('select * from agent_sessions where id = ?').get(id) as SessionRow | undefined
+    if (!row) throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: id })
+    if (updated !== 1) {
+      throw new AgentRuntimeError('ROW_VERSION_CONFLICT', {
+        expected: expectedRowVersion,
+        actual: row.row_version
+      })
+    }
   }
 
   async function getSessionMemory(sessionId: string): Promise<AgentSessionMemory | null> {
@@ -1122,6 +1259,11 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       patch.finishedAt === undefined ? current.finished_at : patch.finishedAt,
       id
     )
+    if (patch.status !== undefined && isTerminalRunStatus(patch.status)) {
+      db.prepare(
+        'update agent_sessions set updated_at = max(updated_at, ?) where id = ?'
+      ).run(clock.now(), current.session_id)
+    }
     if (patch.status !== undefined && isTerminalRunStatus(patch.status)) closeAssistantTurn(id)
   }
 
@@ -1504,7 +1646,10 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
 
   return {
     ensureSession,
+    createSession,
+    listSessions,
     updateSession,
+    archiveSession,
     getSessionMemory,
     commitSessionMemory,
     recordSessionImages,
