@@ -62,6 +62,8 @@ export const agentSessionMemorySchema = z
     throughRunId: entityIdSchema,
     sourceHash: sha256Hex,
     summary: z.string().min(1).max(SESSION_MEMORY_LIMITS.summaryChars),
+    openQuestions: z.array(z.string().min(1).max(SESSION_MEMORY_LIMITS.factChars)).max(16),
+    nextStep: z.string().min(1).max(SESSION_MEMORY_LIMITS.factChars).nullable(),
     facts: z.array(sessionMemoryFactSchema).max(SESSION_MEMORY_LIMITS.facts),
     summaryRunId: entityIdSchema.nullable(),
     tokenCount: z.number().int().nonnegative(),

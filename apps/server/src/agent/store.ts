@@ -1,8 +1,12 @@
 import type Database from 'better-sqlite3'
 import {
   AGENT_RUN_STATUSES,
+  agentSessionImageSchema,
+  agentSessionMemorySchema,
   agentSessionStateSchema,
   isTerminalRunStatus,
+  type AgentSessionImage,
+  type AgentSessionMemory,
   type AgentOutput,
   type AgentRunStatus,
   type AgentSessionState
@@ -69,6 +73,29 @@ interface SessionRow {
   row_version: number
   created_at: number
   updated_at: number
+  session_memory_failures: number
+}
+
+interface SessionMemoryRow {
+  session_id: string
+  through_run_id: string
+  source_hash: string
+  summary_json: string
+  facts_json: string
+  summary_run_id: string | null
+  token_count: number
+  created_at: number
+  updated_at: number
+}
+
+interface SessionImageRow {
+  session_id: string
+  asset_id: string
+  run_id: string
+  kind: AgentSessionImage['kind']
+  description: string
+  layer_ids_json: string
+  created_at: number
 }
 
 interface ChildResultRow {
@@ -335,6 +362,60 @@ function toSession(row: SessionRow): AgentSessionRecord {
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }
+}
+
+function toSessionMemory(row: SessionMemoryRow): AgentSessionMemory {
+  let summary: unknown
+  let facts: unknown
+  try {
+    summary = JSON.parse(row.summary_json) as unknown
+    facts = JSON.parse(row.facts_json) as unknown
+  } catch {
+    throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SESSION_MEMORY_JSON_INVALID' })
+  }
+  if (typeof summary !== 'object' || summary === null || Array.isArray(summary)) {
+    throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SESSION_MEMORY_JSON_INVALID' })
+  }
+  const content = summary as Record<string, unknown>
+  const parsed = agentSessionMemorySchema.safeParse({
+    sessionId: row.session_id,
+    throughRunId: row.through_run_id,
+    sourceHash: row.source_hash,
+    summary: content.summary,
+    openQuestions: content.openQuestions,
+    nextStep: content.nextStep,
+    facts,
+    summaryRunId: row.summary_run_id,
+    tokenCount: row.token_count,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  })
+  if (!parsed.success) {
+    throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SESSION_MEMORY_INVALID' })
+  }
+  return parsed.data
+}
+
+function toSessionImage(row: SessionImageRow): AgentSessionImage {
+  let layerIds: unknown
+  try {
+    layerIds = JSON.parse(row.layer_ids_json) as unknown
+  } catch {
+    throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SESSION_IMAGE_JSON_INVALID' })
+  }
+  const parsed = agentSessionImageSchema.safeParse({
+    sessionId: row.session_id,
+    assetId: row.asset_id,
+    runId: row.run_id,
+    kind: row.kind,
+    description: row.description,
+    layerIds,
+    createdAt: row.created_at
+  })
+  if (!parsed.success) {
+    throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SESSION_IMAGE_INVALID' })
+  }
+  return parsed.data
 }
 
 function toChildResult(row: ChildResultRow): AgentChildResultRecord {
@@ -642,6 +723,128 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       })
     }
     return toSession(row)
+  }
+
+  async function getSessionMemory(sessionId: string): Promise<AgentSessionMemory | null> {
+    const row = db.prepare('select * from agent_session_memory where session_id = ?').get(sessionId) as
+      | SessionMemoryRow
+      | undefined
+    return row ? toSessionMemory(row) : null
+  }
+
+  async function commitSessionMemory(
+    memory: AgentSessionMemory,
+    expectedSourceHash: string
+  ): Promise<AgentSessionMemory> {
+    const parsed = agentSessionMemorySchema.parse(memory)
+    const write = db.transaction(() => {
+      const session = db.prepare('select id from agent_sessions where id = ?').get(parsed.sessionId) as
+        | { id: string }
+        | undefined
+      if (!session) {
+        throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: parsed.sessionId })
+      }
+      const current = db
+        .prepare('select source_hash from agent_session_memory where session_id = ?')
+        .get(parsed.sessionId) as { source_hash: string } | undefined
+      const actualSourceHash = current?.source_hash ?? parsed.sourceHash
+      if (actualSourceHash !== expectedSourceHash) {
+        throw new AgentRuntimeError('SESSION_MEMORY_SOURCE_CHANGED', { sessionId: parsed.sessionId })
+      }
+      db.prepare(
+        `insert into agent_session_memory
+         (session_id, through_run_id, source_hash, summary_json, facts_json,
+          summary_run_id, token_count, created_at, updated_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         on conflict(session_id) do update set
+           through_run_id = excluded.through_run_id,
+           source_hash = excluded.source_hash,
+           summary_json = excluded.summary_json,
+           facts_json = excluded.facts_json,
+           summary_run_id = excluded.summary_run_id,
+           token_count = excluded.token_count,
+           updated_at = excluded.updated_at`
+      ).run(
+        parsed.sessionId,
+        parsed.throughRunId,
+        parsed.sourceHash,
+        toJson({
+          summary: parsed.summary,
+          openQuestions: parsed.openQuestions,
+          nextStep: parsed.nextStep
+        }),
+        toJson(parsed.facts),
+        parsed.summaryRunId,
+        parsed.tokenCount,
+        parsed.createdAt,
+        parsed.updatedAt
+      )
+      db.prepare('update agent_sessions set session_memory_failures = 0 where id = ?').run(parsed.sessionId)
+    })
+    write()
+    return parsed
+  }
+
+  async function recordSessionImages(images: readonly AgentSessionImage[]): Promise<void> {
+    const parsed = images.map((image) => agentSessionImageSchema.parse(image))
+    const unique = [
+      ...new Map(parsed.map((image) => [`${image.sessionId}:${image.assetId}`, image])).values()
+    ]
+    const write = db.transaction(() => {
+      for (const image of unique) {
+        const session = db.prepare('select id from agent_sessions where id = ?').get(image.sessionId) as
+          | { id: string }
+          | undefined
+        if (!session) {
+          throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: image.sessionId })
+        }
+        db.prepare(
+          `insert or ignore into agent_session_images
+           (session_id, asset_id, run_id, kind, description, layer_ids_json, created_at)
+           values (?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          image.sessionId,
+          image.assetId,
+          image.runId,
+          image.kind,
+          image.description,
+          toJson(image.layerIds),
+          image.createdAt
+        )
+      }
+    })
+    write()
+  }
+
+  async function listSessionImages(sessionId: string): Promise<AgentSessionImage[]> {
+    const rows = db
+      .prepare(
+        `select * from agent_session_images
+         where session_id = ?
+         order by created_at asc, asset_id asc`
+      )
+      .all(sessionId) as SessionImageRow[]
+    return rows.map(toSessionImage)
+  }
+
+  async function getSessionMemoryFailureCount(sessionId: string): Promise<number> {
+    const row = db
+      .prepare('select session_memory_failures from agent_sessions where id = ?')
+      .get(sessionId) as { session_memory_failures: number } | undefined
+    if (!row) throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId })
+    return row.session_memory_failures
+  }
+
+  async function recordSessionMemoryFailure(sessionId: string, failureCount: number): Promise<void> {
+    if (!Number.isInteger(failureCount) || failureCount < 0) {
+      throw new AgentRuntimeError('REQUEST_INVALID', { field: 'failureCount' })
+    }
+    const updated = db
+      .prepare('update agent_sessions set session_memory_failures = ? where id = ?')
+      .run(failureCount, sessionId).changes
+    if (updated !== 1) {
+      throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId })
+    }
   }
 
   async function getSession(sessionId: string): Promise<AgentSessionRecord | null> {
@@ -1302,6 +1505,12 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
   return {
     ensureSession,
     updateSession,
+    getSessionMemory,
+    commitSessionMemory,
+    recordSessionImages,
+    listSessionImages,
+    getSessionMemoryFailureCount,
+    recordSessionMemoryFailure,
     createRun,
     getRun,
     findByIdempotencyKey,

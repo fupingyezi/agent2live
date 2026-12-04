@@ -9,6 +9,8 @@ import {
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
+  type AgentSessionImage,
+  type AgentSessionMemory,
   type AgentSessionRecord,
   type AgentSkillBindingRecord,
   type ApprovalProofRecord,
@@ -210,6 +212,20 @@ function memoryStore(now: () => number) {
       sessions.set(id, session)
       return session
     },
+    async getSessionMemory() {
+      return null
+    },
+    async commitSessionMemory(memory: AgentSessionMemory) {
+      return memory
+    },
+    async recordSessionImages(_images: readonly AgentSessionImage[]) {},
+    async listSessionImages() {
+      return []
+    },
+    async getSessionMemoryFailureCount() {
+      return 0
+    },
+    async recordSessionMemoryFailure() {},
     async acquireLease(id, ownerId, expiresAt) {
       if (leaseControl.denyAcquire) return false
       const current = leases.get(id)

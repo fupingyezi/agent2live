@@ -22,6 +22,8 @@ import {
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
+  type AgentSessionImage,
+  type AgentSessionMemory,
   type AgentSessionRecord,
   type AgentSkillBindingRecord,
   type AgentStreamItem,
@@ -73,6 +75,9 @@ function memoryStore(now: () => number = () => 1000) {
   const events = new Map<string, PersistedAgentEvent[]>()
   const eventLog: PersistedAgentEvent[] = []
   const sessions = new Map<string, AgentSessionRecord>()
+  const sessionMemories = new Map<string, AgentSessionMemory>()
+  const sessionImages = new Map<string, AgentSessionImage[]>()
+  const sessionMemoryFailures = new Map<string, number>()
   const byKey = new Map<string, string>()
   const approvals: PendingApproval[] = []
   const proofs: ApprovalProofRecord[] = []
@@ -118,6 +123,44 @@ function memoryStore(now: () => number = () => 1000) {
       }
       sessions.set(id, session)
       return session
+    },
+    async getSessionMemory(sessionId) {
+      return sessionMemories.get(sessionId) ?? null
+    },
+    async commitSessionMemory(memory, expectedSourceHash) {
+      const current = sessionMemories.get(memory.sessionId)
+      const actual = current?.sourceHash ?? memory.sourceHash
+      if (actual !== expectedSourceHash) {
+        throw new AgentRuntimeError('SESSION_MEMORY_SOURCE_CHANGED', { sessionId: memory.sessionId })
+      }
+      sessionMemories.set(memory.sessionId, memory)
+      sessionMemoryFailures.set(memory.sessionId, 0)
+      return memory
+    },
+    async recordSessionImages(images) {
+      for (const image of images) {
+        if (!sessions.has(image.sessionId)) {
+          throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: image.sessionId })
+        }
+        const current = sessionImages.get(image.sessionId) ?? []
+        if (!current.some((item) => item.assetId === image.assetId)) current.push(image)
+        sessionImages.set(image.sessionId, current)
+      }
+    },
+    async listSessionImages(sessionId) {
+      return [...(sessionImages.get(sessionId) ?? [])]
+    },
+    async getSessionMemoryFailureCount(sessionId) {
+      if (!sessions.has(sessionId)) {
+        throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId })
+      }
+      return sessionMemoryFailures.get(sessionId) ?? 0
+    },
+    async recordSessionMemoryFailure(sessionId, failureCount) {
+      if (!sessions.has(sessionId)) {
+        throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId })
+      }
+      sessionMemoryFailures.set(sessionId, failureCount)
     },
     async acquireLease(id, ownerId, expiresAt) {
       const current = leases.get(id)

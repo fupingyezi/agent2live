@@ -1226,6 +1226,18 @@ export const ERROR_REGISTRY = {
       })
       .strict()
   ),
+  SESSION_MEMORY_SOURCE_CHANGED: def(
+    'SESSION_MEMORY_SOURCE_CHANGED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.sessionMemorySourceChanged',
+    'retry',
+    'Session 记忆来源已变化',
+    'Session 历史在摘要完成前发生变化，请基于最新历史重试',
+    z.object({ sessionId: z.string().max(64) }).strict()
+  ),
   AGENT_LEASE_LOST: def(
     'AGENT_LEASE_LOST',
     409,

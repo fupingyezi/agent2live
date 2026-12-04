@@ -92,6 +92,83 @@ describe('agent session state', () => {
   })
 })
 
+describe('agent session memory persistence', () => {
+  it('deduplicates image indexes and rejects images for missing sessions', async () => {
+    const store = setup()
+    await store.ensureSession({
+      id: 'ases_memory_images',
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      state: emptyAgentSessionState(),
+      createdAt: 100
+    })
+    await store.createRun({
+      ...runRecord,
+      id: 'arun_1',
+      sessionId: 'ases_memory_images',
+      idempotencyKey: 'k-session-image',
+      createdAt: 150
+    })
+    const image = {
+      sessionId: 'ases_memory_images',
+      assetId: 'ast_eye_after',
+      runId: 'arun_1',
+      kind: 'after' as const,
+      description: '眼睛高光修改后预览',
+      layerIds: ['eye'],
+      createdAt: 200
+    }
+
+    await store.recordSessionImages([image, image])
+    expect(await store.listSessionImages(image.sessionId)).toEqual([image])
+    await expect(store.recordSessionImages([{ ...image, sessionId: 'ases_missing' }])).rejects.toMatchObject({
+      code: 'AGENT_SESSION_NOT_FOUND'
+    })
+  })
+
+  it('commits memory only from the expected source hash and resets failures', async () => {
+    const store = setup()
+    await store.ensureSession({
+      id: 'ases_memory',
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      state: emptyAgentSessionState(),
+      createdAt: 100
+    })
+    const memory = {
+      sessionId: 'ases_memory',
+      throughRunId: 'arun_1',
+      sourceHash: 'a'.repeat(64),
+      summary: '用户希望只调整眼睛高光。',
+      openQuestions: [],
+      nextStep: '等待用户确认选区。',
+      facts: [
+        {
+          runId: 'arun_1',
+          kind: 'intent' as const,
+          text: '提高眼睛高光',
+          layerIds: ['eye']
+        }
+      ],
+      summaryRunId: 'arun_summary',
+      tokenCount: 800,
+      createdAt: 200,
+      updatedAt: 200
+    }
+
+    await store.recordSessionMemoryFailure('ases_memory', 2)
+    expect(await store.getSessionMemoryFailureCount('ases_memory')).toBe(2)
+    expect(await store.commitSessionMemory(memory, memory.sourceHash)).toEqual(memory)
+    expect(await store.getSessionMemoryFailureCount('ases_memory')).toBe(0)
+
+    const next = { ...memory, sourceHash: 'b'.repeat(64), summaryRunId: 'arun_summary_2' }
+    await store.commitSessionMemory(next, memory.sourceHash)
+    await expect(store.commitSessionMemory(memory, memory.sourceHash)).rejects.toMatchObject({
+      code: 'SESSION_MEMORY_SOURCE_CHANGED'
+    })
+  })
+})
+
 describe('createAgentStore', () => {
   it('creates and reloads runs with status patches', async () => {
     const store = setup()

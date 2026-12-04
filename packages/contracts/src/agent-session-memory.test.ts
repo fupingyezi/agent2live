@@ -28,6 +28,8 @@ const memory = {
   throughRunId: image.runId,
   sourceHash: 'a'.repeat(64),
   summary: '用户希望保留眉毛，只调整眼睛高光。',
+  openQuestions: ['是否需要同时调整眼白？'],
+  nextStep: '等待用户确认选区。',
   facts: [fact],
   summaryRunId: 'arun_01J00000000000000000000001',
   tokenCount: 1200,
@@ -77,6 +79,13 @@ describe('agent session memory schema', () => {
 
   it('requires a sha256 source hash', () => {
     expect(() => agentSessionMemorySchema.parse({ ...memory, sourceHash: 'abc' })).toThrow()
+  })
+
+  it('retains unresolved questions and the next step', () => {
+    expect(agentSessionMemorySchema.parse(memory)).toMatchObject({
+      openQuestions: ['是否需要同时调整眼白？'],
+      nextStep: '等待用户确认选区。'
+    })
   })
 })
 

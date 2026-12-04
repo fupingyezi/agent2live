@@ -1,6 +1,8 @@
 import type {
   AgentOutput,
   AgentRunStatus,
+  AgentSessionImage,
+  AgentSessionMemory,
   AgentSessionState,
   CreateAgentRunRequest,
   ExternalRunSummary,
@@ -10,6 +12,8 @@ import type { z } from 'zod'
 import type { LoadedSkill, SkillRef, SkillRejectionReason } from './skills/types'
 import type { ToolApproval, ToolSideEffect } from './tools/definition'
 import type { PreparedToolCall } from './tools/registry'
+
+export type { AgentSessionImage, AgentSessionMemory } from '@agent2live/contracts'
 
 export class AgentRuntimeError extends Error {
   constructor(
@@ -824,6 +828,12 @@ export interface AgentRunStore extends LeaseStore {
   }>
   /** 整体替换界面状态；只在预期版本匹配时推进 rowVersion。 */
   updateSession(id: string, expectedRowVersion: number, state: AgentSessionState): Promise<AgentSessionRecord>
+  getSessionMemory(sessionId: string): Promise<AgentSessionMemory | null>
+  commitSessionMemory(memory: AgentSessionMemory, expectedSourceHash: string): Promise<AgentSessionMemory>
+  recordSessionImages(images: readonly AgentSessionImage[]): Promise<void>
+  listSessionImages(sessionId: string): Promise<AgentSessionImage[]>
+  getSessionMemoryFailureCount(sessionId: string): Promise<number>
+  recordSessionMemoryFailure(sessionId: string, failureCount: number): Promise<void>
   createRun(record: NewAgentRunRecord): Promise<AgentRunRecord>
   getRun(id: string): Promise<AgentRunRecord | null>
   findByIdempotencyKey(key: string): Promise<AgentRunRecord | null>
