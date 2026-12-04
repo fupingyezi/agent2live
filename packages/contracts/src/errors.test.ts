@@ -210,6 +210,13 @@ describe('error registry', () => {
       severity: 'warning',
       userAction: 'none'
     })
+    expect(getErrorDefinition('AGENT_SESSION_SCOPE_MISMATCH')).toMatchObject({
+      httpStatus: 409,
+      category: 'conflict',
+      retryable: false,
+      severity: 'warning',
+      userAction: 'refresh_resource'
+    })
     expect(getErrorDefinition('AGENT_LEASE_LOST')).toMatchObject({
       httpStatus: 409,
       category: 'conflict',

@@ -12,11 +12,13 @@ import {
   agentSessionDtoSchema,
   agentSessionMessageSchema,
   agentSessionMessagesSchema,
+  agentSessionSummaryDtoSchema,
   agentSessionStateSchema,
   createAgentRunRequestSchema,
   createAgentSessionInputSchema,
   emptyAgentSessionState,
-  isTerminalRunStatus
+  isTerminalRunStatus,
+  patchAgentSessionInputSchema
 } from './agent'
 import { isId, newId } from './ids'
 
@@ -160,12 +162,15 @@ const baseSessionDto = {
   id: 'ases_01J',
   surface: 'live2d.layers',
   scope: { kind: 'live2dDocument', id: 'doc_1' },
+  title: '图层修改',
+  titleSource: 'auto',
   state: emptyAgentSessionState(),
   messages: [],
   rowVersion: 1,
   activeRunId: null,
   createdAt: 1,
   updatedAt: 1,
+  archivedAt: null,
   runs: [{ ...baseRunDto, sessionId: 'ases_01J' }]
 }
 
@@ -240,6 +245,64 @@ describe('agentSessionDtoSchema', () => {
     ).toThrow()
   })
 
+  it('accepts a stage history summary and trims its title', () => {
+    const summary = agentSessionSummaryDtoSchema.parse({
+      id: 'ases_1',
+      surface: 'live2d.psd',
+      scope: { kind: 'live2dDocument', id: 'doc_layers' },
+      title: '  修复眼睛高光  ',
+      titleSource: 'auto',
+      hasDraft: true,
+      activeRunId: null,
+      lastRunStatus: 'completed',
+      createdAt: 1,
+      updatedAt: 2,
+      archivedAt: null
+    })
+    expect(summary.title).toBe('修复眼睛高光')
+  })
+
+  it('rejects a session title over 80 characters', () => {
+    expect(() =>
+      createAgentSessionInputSchema.parse({
+        surface: 'live2d.psd',
+        scope: { kind: 'live2dDocument', id: 'doc_layers' },
+        title: 'x'.repeat(81)
+      })
+    ).toThrow()
+  })
+
+  it('accepts either state or title in a session patch', () => {
+    expect(patchAgentSessionInputSchema.parse({ title: '眼睛修改' })).toEqual({
+      title: '眼睛修改'
+    })
+    expect(
+      patchAgentSessionInputSchema.parse({ state: emptyAgentSessionState() })
+    ).toMatchObject({ state: { draft: '' } })
+  })
+
+  it('requires a source on projected user messages', () => {
+    expect(
+      agentSessionMessageSchema.parse({
+        id: 'aevt_1',
+        role: 'user',
+        source: 'inject',
+        text: '选区上下文',
+        at: 1,
+        runId: 'arun_1'
+      })
+    ).toMatchObject({ source: 'inject' })
+    expect(() =>
+      agentSessionMessageSchema.parse({
+        id: 'aevt_2',
+        role: 'user',
+        text: '缺少来源',
+        at: 2,
+        runId: 'arun_1'
+      })
+    ).toThrow()
+  })
+
   it('accepts all four runtime message roles', () => {
     const base = { id: 'aevt_1', runId: 'arun_1', at: 1, text: '消息' }
     const roles = agentSessionMessagesSchema.parse(
@@ -247,6 +310,7 @@ describe('agentSessionDtoSchema', () => {
         agentSessionMessageSchema.parse({
           ...base,
           role,
+          ...(role === 'user' ? { source: 'input' } : {}),
           ...(role === 'tool' ? { toolCallId: 'call_1' } : {})
         })
       )
@@ -305,6 +369,7 @@ describe('agentSessionDtoSchema', () => {
     const message = agentSessionMessageSchema.parse({
       id: 'aevt_1',
       role: 'user',
+      source: 'input',
       text: '提高高光',
       at: 1,
       runId: 'arun_1'

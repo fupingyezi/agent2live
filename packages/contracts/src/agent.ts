@@ -180,6 +180,20 @@ export const agentSessionStateSchema = agentSessionStateBaseSchema.refine(
 
 export type AgentSessionState = z.infer<typeof agentSessionStateSchema>
 
+export const agentSessionTitleSchema = z.string().trim().min(1).max(80)
+
+export const AGENT_SESSION_TITLE_SOURCES = ['auto', 'manual'] as const
+
+export const agentSessionTitleSourceSchema = z.enum(AGENT_SESSION_TITLE_SOURCES)
+
+export type AgentSessionTitleSource = z.infer<typeof agentSessionTitleSourceSchema>
+
+export const AGENT_SESSION_MESSAGE_SOURCES = ['input', 'steer', 'inject', 'repair'] as const
+
+export const agentSessionMessageSourceSchema = z.enum(AGENT_SESSION_MESSAGE_SOURCES)
+
+export type AgentSessionMessageSource = z.infer<typeof agentSessionMessageSourceSchema>
+
 const agentSessionMessageBase = {
   id: z.string().min(1).max(64),
   text: z.string().max(AGENT_SESSION_LIMITS.messageText),
@@ -203,7 +217,13 @@ export type AgentSessionMessageToolCall = z.infer<typeof agentSessionToolCallsSc
 
 export const agentSessionMessageSchema = z.discriminatedUnion('role', [
   z.object({ ...agentSessionMessageBase, role: z.literal('system') }).strict(),
-  z.object({ ...agentSessionMessageBase, role: z.literal('user') }).strict(),
+  z
+    .object({
+      ...agentSessionMessageBase,
+      role: z.literal('user'),
+      source: agentSessionMessageSourceSchema
+    })
+    .strict(),
   z
     .object({
       ...agentSessionMessageBase,
@@ -229,7 +249,8 @@ export const agentSessionMessagesSchema = z
 export const createAgentSessionInputSchema = z
   .object({
     surface: z.string().min(1).max(AGENT_SESSION_LIMITS.surface),
-    scope: agentScopeSchema
+    scope: agentScopeSchema,
+    title: agentSessionTitleSchema.optional()
   })
   .strict()
 
@@ -237,9 +258,13 @@ export type CreateAgentSessionInput = z.infer<typeof createAgentSessionInputSche
 
 export const patchAgentSessionInputSchema = z
   .object({
-    state: agentSessionStateSchema
+    state: agentSessionStateSchema.optional(),
+    title: agentSessionTitleSchema.optional()
   })
   .strict()
+  .refine((value) => value.state !== undefined || value.title !== undefined, {
+    message: 'session patch must include state or title'
+  })
 
 export type PatchAgentSessionInput = z.infer<typeof patchAgentSessionInputSchema>
 
@@ -251,17 +276,38 @@ export const agentSessionDtoSchema = z
     id: z.string().min(1).max(64),
     surface: z.string().min(1).max(AGENT_SESSION_LIMITS.surface).nullable(),
     scope: agentScopeSchema.nullable(),
+    title: agentSessionTitleSchema,
+    titleSource: agentSessionTitleSourceSchema,
     state: agentSessionStateSchema,
     messages: agentSessionMessagesSchema,
     rowVersion: z.number().int().positive(),
     activeRunId: z.string().min(1).max(64).nullable(),
     createdAt: z.number().int().nonnegative(),
     updatedAt: z.number().int().nonnegative(),
+    archivedAt: z.number().int().nonnegative().nullable(),
     runs: z.array(agentRunDtoSchema).max(AGENT_SESSION_RUN_LIMIT)
   })
   .strict()
 
 export type AgentSessionDto = z.infer<typeof agentSessionDtoSchema>
+
+export const agentSessionSummaryDtoSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    surface: z.string().min(1).max(AGENT_SESSION_LIMITS.surface),
+    scope: agentScopeSchema,
+    title: agentSessionTitleSchema,
+    titleSource: agentSessionTitleSourceSchema,
+    hasDraft: z.boolean(),
+    activeRunId: z.string().min(1).max(64).nullable(),
+    lastRunStatus: agentRunStatusSchema.nullable(),
+    createdAt: z.number().int().nonnegative(),
+    updatedAt: z.number().int().nonnegative(),
+    archivedAt: z.number().int().nonnegative().nullable()
+  })
+  .strict()
+
+export type AgentSessionSummaryDto = z.infer<typeof agentSessionSummaryDtoSchema>
 
 export const AGENT_APPROVAL_STATUSES = ['pending', 'approved', 'denied', 'expired'] as const
 
