@@ -304,7 +304,9 @@ const boardModelSelectionSchema = z
 export const live2dBoardPromptInputSchema = z
   .object({
     feedback: z.string().max(4_000).default(''),
-    model: boardModelSelectionSchema.optional()
+    model: boardModelSelectionSchema.optional(),
+    sessionId: z.string().min(1).max(64).optional(),
+    causedByRunId: z.string().min(1).max(64).optional()
   })
   .strict()
 

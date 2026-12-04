@@ -17233,6 +17233,16 @@
                       "modelId"
                     ],
                     "additionalProperties": false
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "causedByRunId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
                   }
                 },
                 "additionalProperties": false
@@ -20280,6 +20290,36 @@
                     "type": "integer",
                     "exclusiveMinimum": true,
                     "minimum": 0
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "causedByRunId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "model": {
+                    "type": "object",
+                    "properties": {
+                      "connectionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "modelId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "connectionId",
+                      "modelId"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -20588,6 +20628,36 @@
                     "type": "integer",
                     "exclusiveMinimum": true,
                     "minimum": 0
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "causedByRunId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "model": {
+                    "type": "object",
+                    "properties": {
+                      "connectionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "modelId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "connectionId",
+                      "modelId"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [

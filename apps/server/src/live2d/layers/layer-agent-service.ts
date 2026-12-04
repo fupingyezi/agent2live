@@ -68,7 +68,11 @@ export class LayerAgentService {
     documentId: string,
     input: StartLive2DLayerAgentRunInput,
     idempotencyKey: string
-  ): Promise<{ agentRunId: string }> {
+  ): Promise<{
+    agentRunId: string
+    sessionId: string
+    model: { connectionId: string; modelId: string }
+  }> {
     const intent = input.intent.trim()
     if (intent.length === 0) {
       throw new AppError('REQUEST_INVALID', { reason: 'intent must not be blank' })
@@ -103,7 +107,14 @@ export class LayerAgentService {
     if (!mask.mediaType.startsWith('image/')) {
       throw new AppError('REQUEST_INVALID', { reason: 'selection mask must be an image asset' })
     }
-    const selection = resolveChatSelection(this.deps.connections)
+    const selection =
+      input.model === undefined
+        ? resolveChatSelection(this.deps.connections)
+        : this.deps.connections.resolveModel(
+            input.model.connectionId,
+            'chat',
+            input.model.modelId
+          )
     if (selection === null) {
       throw new AppError('PROVIDER_NOT_CONFIGURED', {})
     }
@@ -125,6 +136,8 @@ export class LayerAgentService {
         scope: { kind: 'live2dDocument', id: document.id },
         context,
         provider: { connectionId: selection.providerConnectionId, modelId: selection.modelId },
+        ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+        ...(input.causedByRunId === undefined ? {} : { causedByRunId: input.causedByRunId }),
         // 调用方幂等键就是运行键：同键不同请求由 Harness 的输入 hash 比对收敛为 IDEMPOTENCY_KEY_REUSED。
         idempotencyKey: `live2d.layers.optimize:${idempotencyKey}`
       })
@@ -142,7 +155,11 @@ export class LayerAgentService {
         })
       })
     }
-    return { agentRunId: run.id }
+    return {
+      agentRunId: run.id,
+      sessionId: run.sessionId,
+      model: { connectionId: selection.providerConnectionId, modelId: selection.modelId }
+    }
   }
 
   listCandidates(documentId: string): Live2DEditRunDto[] {

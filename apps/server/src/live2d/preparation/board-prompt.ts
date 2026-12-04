@@ -61,6 +61,8 @@ export interface BoardPromptInput {
     connectionId: string
     modelId: string
   }
+  sessionId?: string
+  causedByRunId?: string
 }
 
 export interface BoardPromptServiceDeps {
@@ -116,6 +118,8 @@ export class BoardPromptService {
           connectionId: providerConnectionId,
           modelId: provider.modelId
         },
+        ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+        ...(input.causedByRunId === undefined ? {} : { causedByRunId: input.causedByRunId }),
         idempotencyKey: `live2d.boardPrompt:${hashCanonical({
           documentId: document.id,
           idempotencyKey
