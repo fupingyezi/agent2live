@@ -9,6 +9,7 @@ export interface ChatHistoryItem {
   updatedAt: React.ReactNode
   current?: boolean
   draft?: boolean
+  activity?: 'running' | 'waiting' | 'error'
 }
 
 export interface ChatHistoryGroup {
@@ -128,6 +129,15 @@ export const ChatHistory: React.FC<ChatHistoryProps> = ({
                     title="有未发送草稿"
                   />
                 ) : null}
+                {item.activity === undefined ? null : (
+                  <span className={styles.current} role="status">
+                    {item.activity === 'running'
+                      ? '运行中'
+                      : item.activity === 'waiting'
+                        ? '等待中'
+                        : '失败'}
+                  </span>
+                )}
                 <span className={styles.time}>{item.updatedAt}</span>
                 <span className={styles.actions}>
                   <Icon

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { emptyAgentSessionState } from '@agent2live/contracts'
 import type {
   AgentStreamItem,
+  AgentRunStore,
   LiveAgentEvent,
   NewAgentRunRecord,
   PersistedAgentEvent
@@ -18,6 +19,9 @@ const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
 
 const cleanups: Array<() => void> = []
 
+type SessionStore = ReturnType<typeof createAgentStore> &
+  Required<Pick<AgentRunStore, 'createSession' | 'listSessions' | 'archiveSession'>>
+
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
@@ -27,7 +31,10 @@ function setupWithDatabase() {
   const db = openDatabase(join(dir, 'store.sqlite'))
   migrate(db, migrations)
   cleanups.push(() => db.close())
-  return { db, store: createAgentStore({ db, clock: { now: () => 5000 } }) }
+  return {
+    db,
+    store: createAgentStore({ db, clock: { now: () => 5000 } }) as SessionStore
+  }
 }
 
 function setup() {
@@ -154,6 +161,8 @@ describe('agent session state', () => {
       id: 'ases_scope_a',
       surface: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'doc_1' },
+      title: '新会话',
+      titleSource: 'auto' as const,
       state: emptyAgentSessionState(),
       createdAt: 100
     }
@@ -172,6 +181,8 @@ describe('agent session state', () => {
       id: 'ases_patch',
       surface: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'doc_1' },
+      title: '新会话',
+      titleSource: 'auto' as const,
       state: emptyAgentSessionState(),
       createdAt: 100
     })
@@ -195,6 +206,8 @@ describe('agent session memory persistence', () => {
       id: 'ases_memory_images',
       surface: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'doc_1' },
+      title: '新会话',
+      titleSource: 'auto' as const,
       state: emptyAgentSessionState(),
       createdAt: 100
     })
@@ -228,6 +241,8 @@ describe('agent session memory persistence', () => {
       id: 'ases_memory',
       surface: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'doc_1' },
+      title: '新会话',
+      titleSource: 'auto' as const,
       state: emptyAgentSessionState(),
       createdAt: 100
     })

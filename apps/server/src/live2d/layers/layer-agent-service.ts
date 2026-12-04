@@ -53,7 +53,7 @@ export interface LayerAgentServiceDeps {
   editRuns: Live2DEditRunService
   assets: Pick<AssetService, 'getAsset'>
   connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
-  agent: Pick<AgentHarness, 'createRun' | 'getRun'>
+  agent: Pick<AgentHarness, 'createRun' | 'getRun' | 'createSession'>
   adapter: LayerAgentAdapter
 }
 
@@ -128,6 +128,17 @@ export class LayerAgentService {
       baseRowVersion: document.rowVersion,
       baseContentHash: document.contentHash
     }
+    const session =
+      input.sessionId === undefined
+        ? await this.deps.agent.createSession(
+            {
+              surface: 'live2d.psd',
+              scope: { kind: 'live2dDocument', id: document.id },
+              title: intent.slice(0, 80)
+            },
+            `live2d.psd.session:${idempotencyKey}`
+          )
+        : null
     let run: AgentRunRecord
     try {
       run = await this.deps.agent.createRun({
@@ -136,7 +147,11 @@ export class LayerAgentService {
         scope: { kind: 'live2dDocument', id: document.id },
         context,
         provider: { connectionId: selection.providerConnectionId, modelId: selection.modelId },
-        ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+        ...(session === null
+          ? input.sessionId === undefined
+            ? {}
+            : { sessionId: input.sessionId }
+          : { sessionId: session.session.id }),
         ...(input.causedByRunId === undefined ? {} : { causedByRunId: input.causedByRunId }),
         // 调用方幂等键就是运行键：同键不同请求由 Harness 的输入 hash 比对收敛为 IDEMPOTENCY_KEY_REUSED。
         idempotencyKey: `live2d.layers.optimize:${idempotencyKey}`

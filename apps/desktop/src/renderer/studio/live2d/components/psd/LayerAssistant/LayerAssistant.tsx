@@ -18,12 +18,15 @@ import { useAssetUrl } from '@studio/hooks'
 import { Image as ImageIcon, Layers } from 'lucide-react'
 import {
   AgentRunPanel,
-  AssistantAgentMessage,
   AssistantChip,
-  AssistantComposer,
-  AssistantPanel,
-  AssistantUserMessage
 } from '../../assistant'
+import { AgentChat } from '@studio/agent-chat/AgentChat'
+import {
+  getAgentSession,
+  listAgentSessions
+} from '@studio/agent-chat/api'
+import { AGENT_SURFACES } from '@studio/agent-chat/surfaces'
+import { ChatMessage } from '@agent2live/ui-kit'
 import { live2dKeys } from '../../../api/keys'
 import { startLayerAgentRun } from '../../../api/mutations'
 import { listLayerAgentRuns } from '../../../api/queries'
@@ -252,7 +255,26 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   const [runStatus, setRunStatus] = React.useState<AgentRunStatus | null>(null)
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
   const [selectedCandidateId, setSelectedCandidateId] = React.useState<string | null>(null)
+  const [sessionId, setSessionId] = React.useState<string | null>(null)
   const intentRef = React.useRef<HTMLTextAreaElement | null>(null)
+
+  const sessionsQuery = useQuery({
+    queryKey: live2dKeys.agentSessions(AGENT_SURFACES.psd, 'live2dDocument', document.id),
+    queryFn: ({ signal }) =>
+      listAgentSessions(
+        {
+          surface: AGENT_SURFACES.psd,
+          scopeKind: 'live2dDocument',
+          scopeId: document.id
+        },
+        signal
+      )
+  })
+  const sessionQuery = useQuery({
+    queryKey: live2dKeys.agentSession(sessionId ?? ''),
+    queryFn: ({ signal }) => getAgentSession(sessionId ?? '', signal),
+    enabled: sessionId !== null
+  })
 
   const candidatesQuery = useQuery({
     queryKey: live2dKeys.layerAgentRuns(document.id),
@@ -324,13 +346,25 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
         intent: intent.trim(),
         selectionMaskAssetId: asset.id,
         targetLayerIds,
-        expectedDocumentRowVersion: document.rowVersion
+        expectedDocumentRowVersion: document.rowVersion,
+        ...(sessionId === null ? {} : { sessionId })
       })
+      setSessionId(started.sessionId)
       setRunId(started.agentRunId)
       setRunStatus('queued')
       setSubmittedIntent(intent.trim())
       await queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(document.id) })
+      await queryClient.invalidateQueries({
+        queryKey: live2dKeys.agentSessions(AGENT_SURFACES.psd, 'live2dDocument', document.id)
+      })
     })
+  }
+
+  const startNewSession = (): void => {
+    setSessionId(null)
+    setRunId(null)
+    setSubmittedIntent(null)
+    setIntent('')
   }
 
   const preview = (candidate: Live2DEditRunDto): void => {
@@ -391,43 +425,44 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     </>
   )
 
+  const visibleMessages = sessionQuery.data?.messages.filter(
+    (message) => message.role === 'user' || message.role === 'assistant'
+  ) ?? []
+
   return (
-    <AssistantPanel
+    <AgentChat
       title="AI 图层助手"
-      testId="psd-assistant"
-      className={styles.assistantPanel ?? ''}
-      flowLabel="图层助手对话"
-      composer={
-        <AssistantComposer
-          chips={chips}
-          chipsLabel="助手上下文"
-          value={intent}
-          onValueChange={setIntent}
-          inputLabel="优化意图"
-          placeholder="说明要改哪里，或者直接圈一块"
-          inputRef={intentRef}
-          hint={
-            selection === null || selectionLayer === undefined
-              ? '先在画布圈选一块区域'
-              : dirty
-                ? '有未保存修改，提交后才能运行'
-                : `选区：${selectionLayer.name} · ${formatPixelCount(selectionSummaryValue.pixels)} px`
-          }
-          hintTestId="layer-assistant-hint"
-          plusLabel="补充优化意图"
-          sendLabel="开始 AI 优化"
-          sendDisabled={startDisabled}
-          onSend={start}
-        />
-      }
+      sessions={sessionsQuery.data ?? []}
+      currentSessionId={sessionId}
+      draft={intent}
+      submitDisabled={startDisabled}
+      inputLabel="优化意图"
+      placeholder="说明要改哪里，或者直接圈一块"
+      submitLabel="开始 AI 优化"
+      onDraftChange={setIntent}
+      onNew={startNewSession}
+      onSelect={setSessionId}
+      onSubmit={start}
+      composerReferences={chips}
     >
-      {chatIntent !== null && chatIntent.length > 0 ? (
-        <AssistantUserMessage testId="psd-chat-intent">{chatIntent}</AssistantUserMessage>
+      {visibleMessages.map((message) => (
+        <ChatMessage
+          key={message.id}
+          align={message.role === 'user' ? 'end' : 'start'}
+          {...(message.role === 'assistant' ? { author: '图层助手' } : {})}
+        >
+          {message.text}
+        </ChatMessage>
+      ))}
+      {visibleMessages.length === 0 && chatIntent !== null && chatIntent.length > 0 ? (
+        <ChatMessage align="end">
+          <span data-testid="psd-chat-intent">{chatIntent}</span>
+        </ChatMessage>
       ) : null}
-      {assistantLine !== null ? (
-        <AssistantAgentMessage name="图层助手" avatar="AI" textTestId="layer-assistant-line">
-          {assistantLine}
-        </AssistantAgentMessage>
+      {visibleMessages.length === 0 && assistantLine !== null ? (
+        <ChatMessage align="start" author="图层助手">
+          <span data-testid="layer-assistant-line">{assistantLine}</span>
+        </ChatMessage>
       ) : null}
       {candidatesQuery.isError ? <InlineNotice tone="danger">候选读取失败，请稍后重试。</InlineNotice> : null}
       {candidates.map((candidate) => (
@@ -448,6 +483,6 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       {runId !== null ? (
         <AgentRunPanel runId={runId} title="图层 AI 运行" onRunStatusChange={handleRunStatusChange} />
       ) : null}
-    </AssistantPanel>
+    </AgentChat>
   )
 }
