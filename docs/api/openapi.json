@@ -11606,6 +11606,16 @@
                     "additionalProperties": false,
                     "nullable": true
                   },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "causedByRunId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
                   "idempotencyKey": {
                     "type": "string",
                     "minLength": 1,

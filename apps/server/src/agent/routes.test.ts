@@ -381,6 +381,77 @@ describe('agent run routes', () => {
     expect(response.headers.get('location')).toBe(`/api/v1/agent-runs/${body.runId}`)
   })
 
+  it('continues a Session and records Run retry causation', async () => {
+    const { base } = await startApp()
+    const sessionResponse = await fetch(`${base}/api/v1/agent-sessions`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        surface: 'test.debug',
+        scope: { kind: 'test', id: 'continuation' }
+      })
+    })
+    const session = (await sessionResponse.json()) as { id: string }
+    const createRun = async (key: string, causedByRunId?: string) => {
+      const response = await fetch(`${base}/api/v1/agent-runs`, {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer t',
+          'content-type': 'application/json',
+          'idempotency-key': key
+        },
+        body: JSON.stringify({
+          definitionId: 'test.echo',
+          definitionVersion: '1.0.0',
+          scope: { kind: 'test', id: 'continuation' },
+          context: {},
+          provider: null,
+          sessionId: session.id,
+          ...(causedByRunId === undefined ? {} : { causedByRunId }),
+          idempotencyKey: key
+        })
+      })
+      expect(response.status).toBe(202)
+      return ((await response.json()) as { runId: string }).runId
+    }
+
+    const firstRunId = await createRun('session-first')
+    await waitForTerminal(base, firstRunId)
+    const secondRunId = await createRun('session-retry', firstRunId)
+    await waitForTerminal(base, secondRunId)
+    const second = (await (
+      await fetch(`${base}/api/v1/agent-runs/${secondRunId}`, {
+        headers: { authorization: 'Bearer t' }
+      })
+    ).json()) as { sessionId: string; causedByRunId: string | null }
+    expect(second).toMatchObject({
+      sessionId: session.id,
+      causedByRunId: firstRunId
+    })
+
+    const mismatch = await fetch(`${base}/api/v1/agent-runs`, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer t',
+        'content-type': 'application/json',
+        'idempotency-key': 'session-scope-mismatch'
+      },
+      body: JSON.stringify({
+        definitionId: 'test.echo',
+        definitionVersion: '1.0.0',
+        scope: { kind: 'test', id: 'other' },
+        context: {},
+        provider: null,
+        sessionId: session.id,
+        idempotencyKey: 'session-scope-mismatch'
+      })
+    })
+    expect(mismatch.status).toBe(409)
+    expect(await mismatch.json()).toMatchObject({
+      error: { code: 'AGENT_SESSION_SCOPE_MISMATCH' }
+    })
+  })
+
   it('reports sandbox capability', async () => {
     const { base } = await startApp()
     const response = await fetch(`${base}/api/v1/agent-runtime/capabilities`, {

@@ -39,6 +39,20 @@ describe('createAgentRunRequestSchema', () => {
     expect(parsed.provider).toBeNull()
   })
 
+  it('accepts Session continuation and retry causation', () => {
+    const sessionId = 'ases_01J00000000000000000000000'
+    const causedByRunId = 'arun_01J00000000000000000000000'
+    expect(
+      createAgentRunRequestSchema.parse({
+        ...request,
+        sessionId,
+        causedByRunId
+      })
+    ).toMatchObject({ sessionId, causedByRunId })
+    expect(() => createAgentRunRequestSchema.parse({ ...request, sessionId: '' })).toThrow()
+    expect(() => createAgentRunRequestSchema.parse({ ...request, causedByRunId: '' })).toThrow()
+  })
+
   it('rejects blank idempotencyKey', () => {
     expect(() => createAgentRunRequestSchema.parse({ ...request, idempotencyKey: '' })).toThrow()
   })

@@ -46,6 +46,8 @@ export const createAgentRunRequestSchema = z
       })
       .strict()
       .nullable(),
+    sessionId: z.string().min(1).max(64).optional(),
+    causedByRunId: z.string().min(1).max(64).optional(),
     idempotencyKey: z.string().min(1).max(128)
   })
   .strict()
