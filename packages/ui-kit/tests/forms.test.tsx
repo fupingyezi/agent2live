@@ -95,17 +95,20 @@ describe('forms', () => {
     expect(textarea.closest('[data-control-shell]')).not.toBeNull()
   })
 
-  it('renders a borderless textarea that grows with its content', () => {
-    render(<Textarea aria-label="消息" appearance="borderless" />)
+  it('renders a borderless textarea that grows from two to five lines', () => {
+    render(<Textarea aria-label="消息" appearance="borderless" rows={2} />)
     const textarea = screen.getByRole('textbox', { name: '消息' })
     const shell = textarea.closest('[data-control-shell]')
 
     expect(shell).toHaveAttribute('data-appearance', 'borderless')
     expect(shell?.className).toContain('borderless')
+    expect(textarea).toHaveAttribute('rows', '2')
+    expect(textarea.className).toContain('resizeNone')
     expect(textareaCss).toContain('field-sizing: content')
-    expect(textareaCss).toContain('min-block-size: 1lh')
-    expect(textareaCss).toContain('max-block-size: 8lh')
+    expect(textareaCss).toContain('min-block-size: 2lh')
+    expect(textareaCss).toContain('max-block-size: 5lh')
     expect(textareaCss).toContain('line-height: 18px')
+    expect(textareaCss).toMatch(/\.textarea\.resizeNone\s*{[^}]*resize:\s*none/)
   })
 
   it('commits NumberInput values only after blur', async () => {

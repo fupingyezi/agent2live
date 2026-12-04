@@ -352,6 +352,8 @@ describe('ChatComposer', () => {
     render(<ComposerHarness onSubmit={vi.fn()} />)
 
     const input = screen.getByRole('textbox', { name: '消息' })
+    expect(input).toHaveAttribute('rows', '2')
+    expect(input.className).toContain('resizeNone')
     expect(input.closest('[data-control-shell]')).toHaveAttribute('data-appearance', 'borderless')
     expect(composerCss).not.toContain('border-top')
     expect(composerCss).toContain('border: var(--a2l-border-width) solid var(--a2l-color-input-border)')
