@@ -853,11 +853,11 @@ export interface AgentRunStore extends LeaseStore {
     session: AgentSessionRecord
     created: boolean
   }>
-  createSession(
+  createSession?(
     record: NewAgentSessionRecord,
     creationKey: string
   ): Promise<{ session: AgentSessionRecord; created: boolean }>
-  listSessions(filter: AgentSessionListFilter): Promise<AgentSessionSummary[]>
+  listSessions?(filter: AgentSessionListFilter): Promise<AgentSessionSummary[]>
   /** 整体替换界面状态；只在预期版本匹配时推进 rowVersion。 */
   updateSession(
     id: string,
@@ -865,7 +865,7 @@ export interface AgentRunStore extends LeaseStore {
     state: AgentSessionState,
     title?: string
   ): Promise<AgentSessionRecord>
-  archiveSession(id: string, expectedRowVersion: number): Promise<void>
+  archiveSession?(id: string, expectedRowVersion: number): Promise<void>
   getSessionMemory(sessionId: string): Promise<AgentSessionMemory | null>
   commitSessionMemory(memory: AgentSessionMemory, expectedSourceHash: string): Promise<AgentSessionMemory>
   recordSessionImages(images: readonly AgentSessionImage[]): Promise<void>

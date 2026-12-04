@@ -20,6 +20,15 @@ const runParams = params({ id: id('arun') })
 
 const sessionParams = params({ id: id('ases') })
 
+const sessionListQuerySchema = z.object({
+  surface: z.string().min(1).max(64),
+  scopeKind: z.string().min(1).max(64),
+  scopeId: z.string().min(1).max(64),
+  includeArchived: z.enum(['true', 'false']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  cursor: z.string().min(1).optional()
+})
+
 const approvalParams = params({ id: id('aapr') })
 
 const eventHash = 'a'.repeat(64)
@@ -101,14 +110,26 @@ export const agentOperations: OperationSpec[] = [
     group: 'agent',
     method: 'POST',
     path: '/api/v1/agent-sessions',
-    operationId: 'agent.session.ensure',
+    operationId: 'agent.session.create',
     tag: '智能体',
-    summary: '创建或取回 Agent Session',
+    summary: '创建 Agent Session',
     description:
-      '按 surface 与 scope 创建唯一 Session；新 Session 返回 201，已有 Session 返回 200。二者都返回完整 Session。',
+      '每个 Idempotency-Key 创建一条独立 Session；同键重放返回原 Session。',
     request: { kind: 'json', schema: createAgentSessionInputSchema },
+    headers: ['idempotency-key'],
     responseHeaders: ['location'],
     responses: { 200: json('AgentSessionResponse'), 201: json('AgentSessionResponse') }
+  },
+  {
+    group: 'agent',
+    method: 'GET',
+    path: '/api/v1/agent-sessions',
+    operationId: 'agent.session.list',
+    tag: '智能体',
+    summary: '列出阶段会话历史',
+    description: '按 surface 与完整 scope 查询有用户消息的 Session，默认排除归档项。',
+    query: sessionListQuerySchema,
+    responses: { 200: json('AgentSessionSummaryListResponse') }
   },
   {
     group: 'agent',
@@ -121,6 +142,18 @@ export const agentOperations: OperationSpec[] = [
       '返回 Session 状态、system/user/assistant/tool 四类消息、活动 Run 与最近 100 个 Run；会话不存在时以 AGENT_SESSION_NOT_FOUND 拒绝。',
     params: sessionParams,
     responses: { 200: json('AgentSessionResponse') }
+  },
+  {
+    group: 'agent',
+    method: 'DELETE',
+    path: '/api/v1/agent-sessions/:id',
+    operationId: 'agent.session.archive',
+    tag: '智能体',
+    summary: '归档 Agent 会话',
+    description: '归档只隐藏历史，不删除 Run、事件、候选或产物。',
+    params: sessionParams,
+    headers: ['if-match'],
+    responses: { 204: empty }
   },
   {
     group: 'agent',

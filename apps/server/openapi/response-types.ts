@@ -652,6 +652,7 @@ export type AgentSessionMessageResponse =
   | {
       id: string
       role: 'user'
+      source: 'input' | 'steer' | 'inject' | 'repair'
       text: string
       at: number
       runId: string
@@ -681,13 +682,34 @@ export interface AgentSessionResponse {
   id: string
   surface: string | null
   scope: { kind: string; id: string } | null
+  title: string
+  titleSource: 'auto' | 'manual'
   state: AgentSessionStateResponse
   messages: AgentSessionMessageResponse[]
   rowVersion: number
   activeRunId: string | null
   createdAt: number
   updatedAt: number
+  archivedAt: number | null
   runs: AgentRunResponse[]
+}
+
+export interface AgentSessionSummaryResponse {
+  id: string
+  surface: string
+  scope: { kind: string; id: string }
+  title: string
+  titleSource: 'auto' | 'manual'
+  hasDraft: boolean
+  activeRunId: string | null
+  lastRunStatus: AgentRunStatus | null
+  createdAt: number
+  updatedAt: number
+  archivedAt: number | null
+}
+
+export interface AgentSessionSummaryListResponse {
+  items: AgentSessionSummaryResponse[]
 }
 
 export interface AgentRunStartResult {
@@ -942,6 +964,8 @@ export const responseTypeNames = [
   'AgentDefinitionDebugDto',
   'AgentDefinitionDebugListResponse',
   'AgentSessionResponse',
+  'AgentSessionSummaryResponse',
+  'AgentSessionSummaryListResponse',
   'AgentRunStartResult',
   'AgentRuntimeCapabilitiesResponse',
   'AgentApprovalResponse',

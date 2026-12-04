@@ -141,6 +141,11 @@ const propertyPatches: Array<{
     type: 'AgentSessionResponse',
     path: ['properties', 'runs'],
     schema: { type: 'array', items: ref('AgentRunResponse'), maxItems: AGENT_SESSION_RUN_LIMIT }
+  },
+  {
+    type: 'AgentSessionSummaryListResponse',
+    path: ['properties', 'items'],
+    schema: { type: 'array', items: ref('AgentSessionSummaryResponse'), maxItems: 100 }
   }
 ]
 

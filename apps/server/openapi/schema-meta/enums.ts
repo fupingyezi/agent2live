@@ -14,6 +14,16 @@ export const enumValueMeanings: Record<string, Record<string, string>> = {
     assistant: '助手输出',
     tool: '工具结果'
   },
+  'input|steer|inject|repair': {
+    input: '用户直接输入',
+    steer: '运行中转向',
+    inject: '自动注入上下文',
+    repair: '输出修复输入'
+  },
+  'auto|manual': {
+    auto: '自动生成',
+    manual: '用户手动设置'
+  },
   'queued|leased|running|waiting_user|succeeded|failed|retrying|cancelled|unknown_outcome': {
     queued: '已入队，等待执行',
     leased: '已被工作进程领取',

@@ -12283,12 +12283,17 @@
     },
     "/api/v1/agent-sessions": {
       "post": {
-        "operationId": "agent.session.ensure",
+        "operationId": "agent.session.create",
         "tags": [
           "智能体"
         ],
-        "summary": "创建或取回 Agent Session",
-        "description": "按 surface 与 scope 创建唯一 Session；新 Session 返回 201，已有 Session 返回 200。二者都返回完整 Session。",
+        "summary": "创建 Agent Session",
+        "description": "每个 Idempotency-Key 创建一条独立 Session；同键重放返回原 Session。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -12320,6 +12325,11 @@
                       "id"
                     ],
                     "additionalProperties": false
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
                   }
                 },
                 "required": [
@@ -12364,6 +12374,211 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AgentSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "agent.session.list",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "列出阶段会话历史",
+        "description": "按 surface 与完整 scope 查询有用户消息的 Session，默认排除归档项。",
+        "parameters": [
+          {
+            "name": "surface",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "scopeKind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "scopeId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "includeArchived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "string",
+                  "minLength": 1
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AgentSessionSummaryListResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionSummaryListResponse"
                 }
               }
             }
@@ -12604,6 +12819,134 @@
           }
         }
       },
+      "delete": {
+        "operationId": "agent.session.archive",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "归档 Agent 会话",
+        "description": "归档只隐藏历史，不删除 Run、事件、候选或产物。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^ases_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "headers": {}
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "operationId": "agent.session.patch",
         "tags": [
@@ -12671,11 +13014,13 @@
                       "scrollTop"
                     ],
                     "additionalProperties": false
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
                   }
                 },
-                "required": [
-                  "state"
-                ],
                 "additionalProperties": false
               }
             }
@@ -27134,6 +27479,16 @@
                 ],
                 "description": "角色：user。取值：`user` 用户输入。"
               },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "input",
+                  "steer",
+                  "inject",
+                  "repair"
+                ],
+                "description": "取值：`input` 用户直接输入；`steer` 运行中转向；`inject` 自动注入上下文；`repair` 输出修复输入。"
+              },
               "text": {
                 "type": "string",
                 "description": "用户消息正文"
@@ -27150,6 +27505,7 @@
             "required": [
               "id",
               "role",
+              "source",
               "text",
               "at",
               "runId"
@@ -27266,6 +27622,7 @@
         "example": {
           "id": "aevt_01M8Y3K2E0JRZVGG3VK1XN77RF",
           "role": "user",
+          "source": "input",
           "text": "提高眼睛高光",
           "at": "2026-12-03T09:00:00.000Z",
           "runId": "arun_01M8Y3K2E0JRZVGG3VK1XN77RF"
@@ -27303,6 +27660,18 @@
             "additionalProperties": false,
             "description": "Session 绑定的资源"
           },
+          "title": {
+            "type": "string",
+            "description": "历史列表标题"
+          },
+          "titleSource": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "description": "标题来源：自动或手动。取值：`auto` 自动生成；`manual` 用户手动设置。"
+          },
           "state": {
             "$ref": "#/components/schemas/AgentSessionStateResponse",
             "description": "草稿、模型与滚动位置；不包含消息"
@@ -27333,6 +27702,11 @@
             "format": "date-time",
             "description": "更新时间"
           },
+          "archivedAt": {
+            "type": "number",
+            "nullable": true,
+            "description": "归档时间；归档不删除历史"
+          },
           "runs": {
             "type": "array",
             "items": {
@@ -27346,12 +27720,15 @@
           "id",
           "surface",
           "scope",
+          "title",
+          "titleSource",
           "state",
           "messages",
           "rowVersion",
           "activeRunId",
           "createdAt",
           "updatedAt",
+          "archivedAt",
           "runs"
         ],
         "additionalProperties": false,
@@ -27364,6 +27741,8 @@
             "kind": "live2dDocument",
             "id": "l2ddoc_01M8Y3K2E03MJB0B8WXY25D759"
           },
+          "title": "调整眼睛高光",
+          "titleSource": "auto",
           "state": {
             "draft": "只调整眼睛",
             "model": {
@@ -27385,6 +27764,7 @@
           "activeRunId": null,
           "createdAt": "2026-12-03T09:00:00.000Z",
           "updatedAt": "2026-12-03T09:00:00.000Z",
+          "archivedAt": null,
           "runs": [
             {
               "id": "arun_01M8Y3K2E0JRZVGG3VK1XN77RF",
@@ -27408,6 +27788,131 @@
               "causedByRunId": null
             }
           ]
+        }
+      },
+      "AgentSessionSummaryResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "会话 ID"
+          },
+          "surface": {
+            "type": "string",
+            "description": "产品区域"
+          },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "additionalProperties": false,
+            "description": "绑定资源"
+          },
+          "title": {
+            "type": "string",
+            "description": "历史标题"
+          },
+          "titleSource": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "description": "标题来源。取值：`auto` 自动生成；`manual` 用户手动设置。"
+          },
+          "hasDraft": {
+            "type": "boolean",
+            "description": "是否有草稿"
+          },
+          "activeRunId": {
+            "type": "string",
+            "nullable": true,
+            "description": "活动运行"
+          },
+          "lastRunStatus": {
+            "nullable": true,
+            "$ref": "#/components/schemas/AgentRunStatus",
+            "description": "最近根运行状态。取值：`queued` 已入队；`running` 执行中；`waiting_approval` 等待工具调用审批；`waiting_user` 等待用户输入；`waiting_child` 等待子任务完成；`completed` 已完成；`failed` 已失败；`cancelled` 已取消；`unknown_outcome` 结果未知，需要人工核对。"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "创建时间"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "更新时间"
+          },
+          "archivedAt": {
+            "type": "number",
+            "nullable": true,
+            "description": "归档时间"
+          }
+        },
+        "required": [
+          "id",
+          "surface",
+          "scope",
+          "title",
+          "titleSource",
+          "hasDraft",
+          "activeRunId",
+          "lastRunStatus",
+          "createdAt",
+          "updatedAt",
+          "archivedAt"
+        ],
+        "additionalProperties": false,
+        "title": "智能体会话摘要",
+        "description": "阶段历史列表中的一条会话。",
+        "example": {
+          "id": "ases_01M8Y3K2E03MJB0B8WXY25D759",
+          "surface": "live2d.psd",
+          "scope": {
+            "kind": "live2dDocument",
+            "id": "l2ddoc_01M8Y3K2E03MJB0B8WXY25D759"
+          },
+          "title": "调整眼睛高光",
+          "titleSource": "auto",
+          "hasDraft": false,
+          "activeRunId": null,
+          "lastRunStatus": "completed",
+          "createdAt": "2026-12-03T09:00:00.000Z",
+          "updatedAt": "2026-12-03T09:01:00.000Z",
+          "archivedAt": null
+        }
+      },
+      "AgentSessionSummaryListResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSessionSummaryResponse"
+            },
+            "maxItems": 100,
+            "description": "会话摘要"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "title": "智能体会话历史",
+        "description": "按更新时间倒序返回的阶段会话摘要。",
+        "example": {
+          "items": []
         }
       },
       "AgentRunStartResult": {

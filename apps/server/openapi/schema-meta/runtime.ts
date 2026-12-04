@@ -364,6 +364,8 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       id: 'ases_01M8Y3K2E03MJB0B8WXY25D759',
       surface: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'l2ddoc_01M8Y3K2E03MJB0B8WXY25D759' },
+      title: '调整眼睛高光',
+      titleSource: 'auto',
       state: {
         draft: '只调整眼睛',
         model: { connectionId: 'conn_01M8Y3K2E03MJB0B8WXY25D759', modelId: 'model_1' },
@@ -382,12 +384,15 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       activeRunId: null,
       createdAt: '2026-12-03T09:00:00.000Z',
       updatedAt: '2026-12-03T09:00:00.000Z',
+      archivedAt: null,
       runs: [agentRunExample]
     },
     properties: {
       id: '会话 ID',
       surface: '使用该 Session 的产品区域',
       scope: 'Session 绑定的资源',
+      title: '历史列表标题',
+      titleSource: '标题来源：自动或手动',
       'scope.kind': '资源类型',
       'scope.id': '资源 ID',
       state: '草稿、模型与滚动位置；不包含消息',
@@ -396,8 +401,45 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       activeRunId: '最新非终态根运行 ID',
       createdAt: '创建时间',
       updatedAt: '更新时间',
+      archivedAt: '归档时间；归档不删除历史',
       runs: '会话内的运行'
     }
+  },
+  AgentSessionSummaryResponse: {
+    title: '智能体会话摘要',
+    description: '阶段历史列表中的一条会话。',
+    example: {
+      id: 'ases_01M8Y3K2E03MJB0B8WXY25D759',
+      surface: 'live2d.psd',
+      scope: { kind: 'live2dDocument', id: 'l2ddoc_01M8Y3K2E03MJB0B8WXY25D759' },
+      title: '调整眼睛高光',
+      titleSource: 'auto',
+      hasDraft: false,
+      activeRunId: null,
+      lastRunStatus: 'completed',
+      createdAt: '2026-12-03T09:00:00.000Z',
+      updatedAt: '2026-12-03T09:01:00.000Z',
+      archivedAt: null
+    },
+    properties: {
+      id: '会话 ID',
+      surface: '产品区域',
+      scope: '绑定资源',
+      title: '历史标题',
+      titleSource: '标题来源',
+      hasDraft: '是否有草稿',
+      activeRunId: '活动运行',
+      lastRunStatus: '最近根运行状态',
+      createdAt: '创建时间',
+      updatedAt: '更新时间',
+      archivedAt: '归档时间'
+    }
+  },
+  AgentSessionSummaryListResponse: {
+    title: '智能体会话历史',
+    description: '按更新时间倒序返回的阶段会话摘要。',
+    example: { items: [] },
+    properties: { items: '会话摘要' }
   },
   AgentSessionStateResponse: {
     title: '智能体会话界面状态',
@@ -419,6 +461,7 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
     example: {
       id: 'aevt_01M8Y3K2E0JRZVGG3VK1XN77RF',
       role: 'user',
+      source: 'input',
       text: '提高眼睛高光',
       at: '2026-12-03T09:00:00.000Z',
       runId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF'

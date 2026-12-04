@@ -34,9 +34,18 @@ function eventMessage(run: AgentRunRecord, event: PersistedAgentEvent): AgentSes
   if (event.kind === 'user.message') {
     const message = event.payload.message
     const text = isRecord(message) ? textOf(message.text) : null
+    const source = event.payload.source
     return text === null
       ? null
-      : { id: event.eventId, role: 'user', text: text.slice(0, AGENT_SESSION_LIMITS.messageText), at, runId }
+      : {
+          id: event.eventId,
+          role: 'user',
+          source:
+            source === 'steer' || source === 'inject' || source === 'repair' ? source : 'input',
+          text: text.slice(0, AGENT_SESSION_LIMITS.messageText),
+          at,
+          runId
+        }
   }
   if (event.kind === 'assistant.message') {
     const text = textOf(event.payload.text)

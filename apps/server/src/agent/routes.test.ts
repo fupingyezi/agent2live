@@ -406,7 +406,11 @@ describe('agent run routes', () => {
     const { base } = await startApp()
     const sessionResponse = await fetch(`${base}/api/v1/agent-sessions`, {
       method: 'POST',
-      headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+      headers: {
+        authorization: 'Bearer t',
+        'content-type': 'application/json',
+        'idempotency-key': 'create-continuation'
+      },
       body: JSON.stringify({
         surface: 'test.debug',
         scope: { kind: 'test', id: 'continuation' }
@@ -939,7 +943,7 @@ describe('agent run routes', () => {
 })
 
 describe('agent session routes', () => {
-  it('ensures a scoped session and returns the existing row on repeat', async () => {
+  it('creates multiple sessions and replays one creation key', async () => {
     const { base } = await startApp()
     const headers = {
       authorization: 'Bearer t',
@@ -951,20 +955,28 @@ describe('agent session routes', () => {
     }
     const first = await fetch(`${base}/api/v1/agent-sessions`, {
       method: 'POST',
-      headers,
+      headers: { ...headers, 'idempotency-key': 'create-first' },
       body: JSON.stringify(body)
     })
     const second = await fetch(`${base}/api/v1/agent-sessions`, {
       method: 'POST',
-      headers,
+      headers: { ...headers, 'idempotency-key': 'create-second' },
+      body: JSON.stringify(body)
+    })
+    const replay = await fetch(`${base}/api/v1/agent-sessions`, {
+      method: 'POST',
+      headers: { ...headers, 'idempotency-key': 'create-first' },
       body: JSON.stringify(body)
     })
 
     const firstBody = (await first.json()) as { id: string }
     const secondBody = (await second.json()) as { id: string }
+    const replayBody = (await replay.json()) as { id: string }
     expect(first.status).toBe(201)
-    expect(second.status).toBe(200)
-    expect(secondBody.id).toBe(firstBody.id)
+    expect(second.status).toBe(201)
+    expect(secondBody.id).not.toBe(firstBody.id)
+    expect(replay.status).toBe(200)
+    expect(replayBody.id).toBe(firstBody.id)
   })
 
   it('patches a session only at the expected row version', async () => {
@@ -975,7 +987,7 @@ describe('agent session routes', () => {
     }
     const create = await fetch(`${base}/api/v1/agent-sessions`, {
       method: 'POST',
-      headers,
+      headers: { ...headers, 'idempotency-key': 'create-patch' },
       body: JSON.stringify({
         surface: 'live2d.layers',
         scope: { kind: 'live2dDocument', id: 'doc_1' }
@@ -1001,6 +1013,67 @@ describe('agent session routes', () => {
       body: JSON.stringify({ state: nextState })
     })
     expect(stale.status).toBe(409)
+  })
+
+  it('lists only sessions with user messages and archives without deletion', async () => {
+    const { base, store } = await startApp()
+    const headers = {
+      authorization: 'Bearer t',
+      'content-type': 'application/json',
+      'idempotency-key': 'create-listed'
+    }
+    const created = await fetch(`${base}/api/v1/agent-sessions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        surface: 'live2d.psd',
+        scope: { kind: 'live2dDocument', id: 'doc_1' }
+      })
+    })
+    const session = (await created.json()) as { id: string; rowVersion: number }
+    const query = new URLSearchParams({
+      surface: 'live2d.psd',
+      scopeKind: 'live2dDocument',
+      scopeId: 'doc_1'
+    })
+    expect(
+      ((await (await fetch(`${base}/api/v1/agent-sessions?${query}`, {
+        headers: { authorization: 'Bearer t' }
+      })).json()) as { items: unknown[] }).items
+    ).toEqual([])
+
+    const runId = await insertSessionRun(store, session.id, 1000)
+    await store.appendEvent({
+      schemaVersion: 'agent-chunk/1',
+      eventId: newId('agentEvent'),
+      runId,
+      parentRunId: null,
+      seq: 1,
+      eventHash: 'a'.repeat(64),
+      kind: 'user.message',
+      payload: { kind: 'user.message', message: { text: '修复眼睛', images: [] }, source: 'input' },
+      emittedAt: 1001
+    })
+    const listed = (await (await fetch(`${base}/api/v1/agent-sessions?${query}`, {
+      headers: { authorization: 'Bearer t' }
+    })).json()) as { items: Array<{ id: string }> }
+    expect(listed.items.map((item) => item.id)).toEqual([session.id])
+
+    const archived = await fetch(`${base}/api/v1/agent-sessions/${session.id}`, {
+      method: 'DELETE',
+      headers: { authorization: 'Bearer t', 'if-match': String(session.rowVersion) }
+    })
+    expect(archived.status).toBe(204)
+    expect(
+      ((await (await fetch(`${base}/api/v1/agent-sessions?${query}`, {
+        headers: { authorization: 'Bearer t' }
+      })).json()) as { items: unknown[] }).items
+    ).toEqual([])
+    expect(
+      (await fetch(`${base}/api/v1/agent-sessions/${session.id}`, {
+        headers: { authorization: 'Bearer t' }
+      })).status
+    ).toBe(200)
   })
 
   it('derives activeRunId from non-terminal root runs', async () => {
@@ -1056,7 +1129,7 @@ describe('agent session routes', () => {
     expect(dto.rowVersion).toBe(1)
     expect(dto.activeRunId).toBe(second)
     expect(dto.createdAt).toBe(new Date(1000).toISOString())
-    expect(dto.updatedAt).toBe(new Date(1000).toISOString())
+    expect(dto.updatedAt).toBe(new Date(2000).toISOString())
     expect(dto.runs.map((run) => run.id)).toEqual([first, second])
     expect(dto.runs[0]).toMatchObject({ sessionId, causedByRunId: null, status: 'queued' })
     expect(dto.runs[1]).toMatchObject({ sessionId, causedByRunId: first })

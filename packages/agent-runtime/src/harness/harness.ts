@@ -25,6 +25,8 @@ import {
   type AgentRunRecord,
   type AgentRunStore,
   type AgentSessionRecord,
+  type AgentSessionListFilter,
+  type AgentSessionSummary,
   type AgentSkillBindingRecord,
   type AgentStreamItem,
   type ArtifactStore,
@@ -160,7 +162,18 @@ export interface AgentHarness {
     scope: { kind: string; id: string }
     state?: AgentSessionState
   }): Promise<{ session: AgentSessionRecord; created: boolean }>
-  updateSession(id: string, expectedRowVersion: number, state: AgentSessionState): Promise<AgentSessionRecord>
+  createSession(
+    input: { surface: string; scope: { kind: string; id: string }; title?: string; state?: AgentSessionState },
+    creationKey: string
+  ): Promise<{ session: AgentSessionRecord; created: boolean }>
+  listSessions(filter: AgentSessionListFilter): Promise<AgentSessionSummary[]>
+  updateSession(
+    id: string,
+    expectedRowVersion: number,
+    state: AgentSessionState,
+    title?: string
+  ): Promise<AgentSessionRecord>
+  archiveSession(id: string, expectedRowVersion: number): Promise<void>
   compactSessionIfNeeded(
     run: AgentRunRecord,
     projection: SessionMemoryProjection
@@ -2817,17 +2830,41 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       id: deps.ids.next('agentSession'),
       surface: input.surface,
       scope: input.scope,
+      title: '新会话',
+      titleSource: 'auto',
       state: input.state ?? emptyAgentSessionState(),
       createdAt: deps.clock.now()
     })
   }
 
+  function createSession(
+    input: { surface: string; scope: { kind: string; id: string }; title?: string; state?: AgentSessionState },
+    creationKey: string
+  ): Promise<{ session: AgentSessionRecord; created: boolean }> {
+    if (!deps.runStore.createSession) {
+      return Promise.reject(new AgentRuntimeError('AGENT_SESSION_NOT_FOUND'))
+    }
+    return deps.runStore.createSession(
+      {
+        id: deps.ids.next('agentSession'),
+        surface: input.surface,
+        scope: input.scope,
+        title: input.title ?? '新会话',
+        titleSource: input.title === undefined ? 'auto' : 'manual',
+        state: input.state ?? emptyAgentSessionState(),
+        createdAt: deps.clock.now()
+      },
+      creationKey
+    )
+  }
+
   function updateSession(
     id: string,
     expectedRowVersion: number,
-    state: AgentSessionState
+    state: AgentSessionState,
+    title?: string
   ): Promise<AgentSessionRecord> {
-    return deps.runStore.updateSession(id, expectedRowVersion, state)
+    return deps.runStore.updateSession(id, expectedRowVersion, state, title)
   }
 
   function sessionImageIndex(images: SessionMemoryProjection['images']): string[] {
@@ -2978,7 +3015,16 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
 
   return {
     ensureSession,
+    createSession,
+    listSessions: (filter) => {
+      if (!deps.runStore.listSessions) return Promise.resolve([])
+      return deps.runStore.listSessions(filter)
+    },
     updateSession,
+    archiveSession: (id, expected) =>
+      deps.runStore.archiveSession
+        ? deps.runStore.archiveSession(id, expected)
+        : Promise.resolve(),
     compactSessionIfNeeded,
     createRun,
     getRun: (runId) => deps.runStore.getRun(runId),

@@ -84,10 +84,13 @@ function memoryStore() {
         id: record.id,
         surface: record.surface,
         scope: record.scope,
+        title: record.title,
+        titleSource: record.titleSource,
         state: record.state,
         rowVersion: 1,
         createdAt: record.createdAt,
-        updatedAt: record.createdAt
+        updatedAt: record.createdAt,
+        archivedAt: null
       }
       sessions.set(session.id, session)
       return { session, created: true }
@@ -140,10 +143,13 @@ function memoryStore() {
           id: record.sessionId,
           surface: null,
           scope: null,
+          title: '新会话',
+          titleSource: 'auto',
           state: emptyAgentSessionState(),
           rowVersion: 1,
           createdAt: record.createdAt,
-          updatedAt: record.createdAt
+          updatedAt: record.createdAt,
+          archivedAt: null
         })
       }
       runs.set(record.id, {
