@@ -250,21 +250,6 @@
   pointer-events: none;
 }
 
-.clearButton {
-  padding: 0;
-  color: var(--a2l-color-text-muted);
-  font: inherit;
-  font-size: 10.5px;
-  cursor: pointer;
-  background: none;
-  border: 0;
-}
-
-.clearButton:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
 .promptCard {
   display: flex;
   flex: 0 0 100px;
@@ -365,10 +350,6 @@
   color: var(--a2l-color-text-muted);
   font-size: 9.5px;
   line-height: normal;
-}
-
-.conversationSpacer {
-  flex: 1 0 auto;
 }
 
 .runMonitor {

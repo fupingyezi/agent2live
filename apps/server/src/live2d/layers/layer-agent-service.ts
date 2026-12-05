@@ -110,11 +110,7 @@ export class LayerAgentService {
     const selection =
       input.model === undefined
         ? resolveChatSelection(this.deps.connections)
-        : this.deps.connections.resolveModel(
-            input.model.connectionId,
-            'chat',
-            input.model.modelId
-          )
+        : this.deps.connections.resolveModel(input.model.connectionId, 'chat', input.model.modelId)
     if (selection === null) {
       throw new AppError('PROVIDER_NOT_CONFIGURED', {})
     }

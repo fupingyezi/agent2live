@@ -26161,10 +26161,14 @@
           "agentRunId": {
             "type": "string",
             "description": "智能体运行 ID"
+          },
+          "sessionId": {
+            "type": "string"
           }
         },
         "required": [
-          "agentRunId"
+          "agentRunId",
+          "sessionId"
         ],
         "additionalProperties": false,
         "title": "画板提示词启动结果",
@@ -26514,10 +26518,14 @@
           "agentRunId": {
             "type": "string",
             "description": "智能体运行 ID"
+          },
+          "sessionId": {
+            "type": "string"
           }
         },
         "required": [
-          "agentRunId"
+          "agentRunId",
+          "sessionId"
         ],
         "additionalProperties": false,
         "title": "图层智能体启动结果",
@@ -26532,10 +26540,14 @@
           "agentRunId": {
             "type": "string",
             "description": "智能体运行 ID"
+          },
+          "sessionId": {
+            "type": "string"
           }
         },
         "required": [
-          "agentRunId"
+          "agentRunId",
+          "sessionId"
         ],
         "additionalProperties": false,
         "title": "绑定智能体启动结果",

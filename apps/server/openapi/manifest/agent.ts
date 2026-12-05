@@ -113,8 +113,7 @@ export const agentOperations: OperationSpec[] = [
     operationId: 'agent.session.create',
     tag: '智能体',
     summary: '创建 Agent Session',
-    description:
-      '每个 Idempotency-Key 创建一条独立 Session；同键重放返回原 Session。',
+    description: '每个 Idempotency-Key 创建一条独立 Session；同键重放返回原 Session。',
     request: { kind: 'json', schema: createAgentSessionInputSchema },
     headers: ['idempotency-key'],
     responseHeaders: ['location'],

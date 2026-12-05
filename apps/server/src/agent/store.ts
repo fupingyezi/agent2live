@@ -659,9 +659,10 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
         record.idempotencyKey,
         record.createdAt
       )
-      db.prepare(
-        'update agent_sessions set updated_at = max(updated_at, ?) where id = ?'
-      ).run(record.createdAt, record.sessionId)
+      db.prepare('update agent_sessions set updated_at = max(updated_at, ?) where id = ?').run(
+        record.createdAt,
+        record.sessionId
+      )
     })
     write()
     return toRunRecord(requireRunRow(record.id))
@@ -714,9 +715,9 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
         record.createdAt,
         creationKey
       ).changes
-    const row = db
-      .prepare('select * from agent_sessions where creation_key = ?')
-      .get(creationKey) as SessionRow | undefined
+    const row = db.prepare('select * from agent_sessions where creation_key = ?').get(creationKey) as
+      | SessionRow
+      | undefined
     if (!row) throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND')
     if (
       inserted !== 1 &&
@@ -1260,9 +1261,10 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       id
     )
     if (patch.status !== undefined && isTerminalRunStatus(patch.status)) {
-      db.prepare(
-        'update agent_sessions set updated_at = max(updated_at, ?) where id = ?'
-      ).run(clock.now(), current.session_id)
+      db.prepare('update agent_sessions set updated_at = max(updated_at, ?) where id = ?').run(
+        clock.now(),
+        current.session_id
+      )
     }
     if (patch.status !== undefined && isTerminalRunStatus(patch.status)) closeAssistantTurn(id)
   }

@@ -62,6 +62,7 @@ export interface SteerAgentRunInput {
 
 export interface StartLive2DBoardPromptResult {
   agentRunId: string
+  sessionId: string
 }
 
 export interface StartLive2DBoardGenerationResult {
@@ -323,10 +324,11 @@ export function startRigAgentRun(
     agentRunId: string
     sessionId: string
     model: { connectionId: string; modelId: string }
-  }>(
-    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/rig-agent-runs`,
-    { method: 'POST', body: input, idempotencyKey }
-  )
+  }>(`/api/v1/live2d-documents/${encodeURIComponent(documentId)}/rig-agent-runs`, {
+    method: 'POST',
+    body: input,
+    idempotencyKey
+  })
 }
 
 /** 构建请求只提交绑定确认的 PSD 与画布映射；Binder 版本与其余输入由服务端冻结。 */
@@ -400,10 +402,11 @@ export function startLayerAgentRun(
     agentRunId: string
     sessionId: string
     model: { connectionId: string; modelId: string }
-  }>(
-    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/layer-agent-runs`,
-    { method: 'POST', body: input, idempotencyKey }
-  )
+  }>(`/api/v1/live2d-documents/${encodeURIComponent(documentId)}/layer-agent-runs`, {
+    method: 'POST',
+    body: input,
+    idempotencyKey
+  })
 }
 
 export function interruptAgentRun(runId: string): Promise<void> {

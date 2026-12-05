@@ -10,6 +10,12 @@ import { newIdempotencyKey } from '@studio/api'
 
 export type AgentSessionViewDto = WithIsoTimestamps<AgentSessionDto>
 
+export const agentChatKeys = {
+  sessions: (surface: string, scopeKind: string, scopeId: string) =>
+    ['agent-chat', 'sessions', surface, scopeKind, scopeId] as const,
+  session: (sessionId: string) => ['agent-chat', 'session', sessionId] as const
+} as const
+
 export async function listAgentSessions(
   filter: { surface: string; scopeKind: string; scopeId: string; limit?: number },
   signal?: AbortSignal
@@ -27,10 +33,7 @@ export async function listAgentSessions(
   return body.items
 }
 
-export function getAgentSession(
-  id: string,
-  signal?: AbortSignal
-): Promise<AgentSessionViewDto> {
+export function getAgentSession(id: string, signal?: AbortSignal): Promise<AgentSessionViewDto> {
   return live2dApi.request<AgentSessionViewDto>(
     `/api/v1/agent-sessions/${encodeURIComponent(id)}`,
     withSignal(signal)
@@ -53,14 +56,11 @@ export function patchAgentSession(
   input: PatchAgentSessionInput,
   rowVersion: number
 ): Promise<AgentSessionViewDto> {
-  return live2dApi.request<AgentSessionViewDto>(
-    `/api/v1/agent-sessions/${encodeURIComponent(id)}`,
-    {
-      method: 'PATCH',
-      body: input,
-      ifMatch: rowVersion
-    }
-  )
+  return live2dApi.request<AgentSessionViewDto>(`/api/v1/agent-sessions/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: input,
+    ifMatch: rowVersion
+  })
 }
 
 export function archiveAgentSession(id: string, rowVersion: number): Promise<void> {

@@ -445,6 +445,7 @@ export interface Live2DEditRunListResponse {
 
 export interface Live2DBoardPromptStartResult {
   agentRunId: string
+  sessionId: string
 }
 
 export interface Live2DBoardGenerationStartResult {
@@ -504,10 +505,12 @@ export interface Live2DLayerRunListResponse {
 
 export interface Live2DLayerAgentRunStartResult {
   agentRunId: string
+  sessionId: string
 }
 
 export interface Live2DRigAgentRunStartResult {
   agentRunId: string
+  sessionId: string
 }
 
 export interface GenerationCandidateDto {

@@ -276,9 +276,9 @@ describe('agentSessionDtoSchema', () => {
     expect(patchAgentSessionInputSchema.parse({ title: '眼睛修改' })).toEqual({
       title: '眼睛修改'
     })
-    expect(
-      patchAgentSessionInputSchema.parse({ state: emptyAgentSessionState() })
-    ).toMatchObject({ state: { draft: '' } })
+    expect(patchAgentSessionInputSchema.parse({ state: emptyAgentSessionState() })).toMatchObject({
+      state: { draft: '' }
+    })
   })
 
   it('requires a source on projected user messages', () => {

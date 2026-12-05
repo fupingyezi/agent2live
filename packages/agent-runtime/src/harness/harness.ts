@@ -163,7 +163,12 @@ export interface AgentHarness {
     state?: AgentSessionState
   }): Promise<{ session: AgentSessionRecord; created: boolean }>
   createSession(
-    input: { surface: string; scope: { kind: string; id: string }; title?: string; state?: AgentSessionState },
+    input: {
+      surface: string
+      scope: { kind: string; id: string }
+      title?: string
+      state?: AgentSessionState
+    },
     creationKey: string
   ): Promise<{ session: AgentSessionRecord; created: boolean }>
   listSessions(filter: AgentSessionListFilter): Promise<AgentSessionSummary[]>
@@ -2838,7 +2843,12 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   }
 
   function createSession(
-    input: { surface: string; scope: { kind: string; id: string }; title?: string; state?: AgentSessionState },
+    input: {
+      surface: string
+      scope: { kind: string; id: string }
+      title?: string
+      state?: AgentSessionState
+    },
     creationKey: string
   ): Promise<{ session: AgentSessionRecord; created: boolean }> {
     if (!deps.runStore.createSession) {
@@ -3022,9 +3032,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     },
     updateSession,
     archiveSession: (id, expected) =>
-      deps.runStore.archiveSession
-        ? deps.runStore.archiveSession(id, expected)
-        : Promise.resolve(),
+      deps.runStore.archiveSession ? deps.runStore.archiveSession(id, expected) : Promise.resolve(),
     compactSessionIfNeeded,
     createRun,
     getRun: (runId) => deps.runStore.getRun(runId),

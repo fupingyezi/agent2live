@@ -315,7 +315,9 @@ beforeEach(() => {
     updatedAt: '2026-11-29T01:00:00.000Z',
     rowVersion: 4
   }))
-  mutationApi.startLayerAgentRun.mockReset().mockResolvedValue({ agentRunId: 'run-mask-1' })
+  mutationApi.startLayerAgentRun
+    .mockReset()
+    .mockResolvedValue({ agentRunId: 'run-mask-1', sessionId: 'ases-mask-1' })
 })
 
 afterEach(() => {

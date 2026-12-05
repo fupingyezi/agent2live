@@ -43,13 +43,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
 
   return (
     <div
-      className={cx(
-        styles.shell,
-        styles[size],
-        styles[appearance],
-        invalid && styles.invalid,
-        className
-      )}
+      className={cx(styles.shell, styles[size], styles[appearance], invalid && styles.invalid, className)}
       data-control-shell
       data-appearance={appearance}
       data-state={invalid ? 'invalid' : 'default'}

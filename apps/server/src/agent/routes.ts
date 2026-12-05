@@ -316,12 +316,7 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     const current = await callHarness(() => deps.harness.getSession(sessionId))
     if (!current) throw new AppError('AGENT_SESSION_NOT_FOUND', { sessionId })
     const session = await callHarness(() =>
-      deps.harness.updateSession(
-        sessionId,
-        ifMatch(request),
-        input.state ?? current.state,
-        input.title
-      )
+      deps.harness.updateSession(sessionId, ifMatch(request), input.state ?? current.state, input.title)
     )
     const loaded = await callHarness(() => deps.harness.getSession(sessionId))
     if (!loaded) throw new AppError('AGENT_SESSION_NOT_FOUND', { sessionId })

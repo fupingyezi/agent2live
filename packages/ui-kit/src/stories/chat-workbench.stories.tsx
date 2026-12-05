@@ -80,11 +80,7 @@ const ChatWorkbenchDemo: React.FC<ChatWorkbenchDemoProps> = ({
   failure = 'none',
   showDebug = true
 }) => {
-  const [state, dispatch] = React.useReducer(
-    reduceChatWorkbench,
-    failure,
-    createChatWorkbenchState
-  )
+  const [state, dispatch] = React.useReducer(reduceChatWorkbench, failure, createChatWorkbenchState)
   const [runExpanded, setRunExpanded] = React.useState(true)
   const [copiedMessageId, setCopiedMessageId] = React.useState<string | undefined>()
   const [pendingDeleteId, setPendingDeleteId] = React.useState<string | undefined>()
@@ -159,8 +155,7 @@ const ChatWorkbenchDemo: React.FC<ChatWorkbenchDemoProps> = ({
           label: change.label,
           value: (
             <>
-              <span>{change.before}</span> <span aria-hidden="true">→</span>{' '}
-              <strong>{change.after}</strong>
+              <span>{change.before}</span> <span aria-hidden="true">→</span> <strong>{change.after}</strong>
             </>
           )
         }))}
@@ -345,347 +340,341 @@ const ChatWorkbenchDemo: React.FC<ChatWorkbenchDemoProps> = ({
   return (
     <>
       <div className={styles.workbench}>
-      <div className={styles.chat} data-chat-workbench>
-        <ChatPanel
-          title="图层助手"
-          subtitle={state.historyOpen ? `共 ${String(conversationRows.length)} 条` : '当前对话'}
-          mode={state.historyOpen ? 'history' : 'thread'}
-          history={historyView}
-          leading={<ChatAssistantMark />}
-          headerActions={
-            <>
-              <Icon
-                interactive
-                label="历史消息"
-                size={26}
-                glyphSize={16}
-                strokeWidth={1.7}
-                pressed={state.historyOpen}
-                onClick={() => {
-                  dispatch({ type: 'toggle-history' })
-                  action('history-toggle')(!state.historyOpen)
-                }}
-              >
-                <History />
-              </Icon>
-              <Icon
-                interactive
-                label="新对话"
-                size={26}
-                glyphSize={16}
-                strokeWidth={1.7}
-                onClick={() => {
-                  dispatch({ type: 'new-conversation' })
-                  action('chat-start')()
-                }}
-              >
-                <MessageCirclePlus />
-              </Icon>
-              <Menu
-                label="更多"
-                placement="bottom-end"
-                trigger={
-                  <Icon
-                    interactive
-                    label="更多"
-                    size={26}
-                    glyphSize={16}
-                    strokeWidth={1.7}
-                  >
-                    <EllipsisVertical />
-                  </Icon>
-                }
-                groups={[
-                  {
-                    id: 'conversation',
-                    items: [
-                      {
-                        id: 'reset',
-                        label: '清空当前对话',
-                        onSelect: () => {
-                          dispatch({ type: 'reset' })
-                          action('conversation-reset')()
-                        }
-                      },
-                      {
-                        id: 'copy',
-                        label: '复制调试 JSON',
-                        onSelect: () => {
-                          void copyText(JSON.stringify(debugData, null, 2))
-                        }
-                      },
-                      {
-                        id: 'download',
-                        label: '下载调试 JSON',
-                        onSelect: downloadDebug
-                      }
-                    ]
-                  }
-                ]}
-              />
-            </>
-          }
-          dock={notice}
-          composer={
-            <ChatComposer
-              label="消息"
-              placeholder="继续改，或描述想在当前图层上调整的内容"
-              value={state.draft}
-              onValueChange={(value) => dispatch({ type: 'draft', value })}
-              attachments={
-                state.attachments.length === 0 ? undefined : (
-                  <>
-                    {state.attachments.map((attachment) => (
-                      <ChatAttachment
-                        key={attachment.id}
-                        name={attachment.name}
-                        description={attachment.description}
-                        onRemove={() => {
-                          dispatch({ type: 'attachment-remove', id: attachment.id })
-                          action('attachment-remove')(attachment.id)
-                        }}
-                      />
-                    ))}
-                  </>
-                )
-              }
-              leadingAction={
+        <div className={styles.chat} data-chat-workbench>
+          <ChatPanel
+            title="图层助手"
+            subtitle={state.historyOpen ? `共 ${String(conversationRows.length)} 条` : '当前对话'}
+            mode={state.historyOpen ? 'history' : 'thread'}
+            history={historyView}
+            leading={<ChatAssistantMark />}
+            headerActions={
+              <>
                 <Icon
                   interactive
-                  label="添加附件"
+                  label="历史消息"
                   size={26}
                   glyphSize={16}
                   strokeWidth={1.7}
-                  disabled={state.attachments.length >= 6}
+                  pressed={state.historyOpen}
                   onClick={() => {
-                    attachmentSeqRef.current += 1
-                    const sequence = attachmentSeqRef.current
-                    dispatch({
-                      type: 'attachment-add',
-                      attachment: {
-                        id: `attachment-${String(sequence)}`,
-                        name: sequence % 2 === 0 ? '眼睛-高光.png' : '图层文档.psd',
-                        description: sequence % 2 === 0 ? '1080 × 720' : '2.4 MB · 24 个图层'
-                      }
-                    })
-                    action('attachment-add')(sequence)
+                    dispatch({ type: 'toggle-history' })
+                    action('history-toggle')(!state.historyOpen)
                   }}
                 >
-                  <Plus />
+                  <History />
                 </Icon>
-              }
-              modelSelect={(composerAnchor) => (
-                <Select
-                  aria-label="对话模型"
-                  value={state.model}
-                  size="sm"
-                  tone="accent"
-                  placement="top"
-                  menuWidth="content"
-                  menuMaxHeight={320}
-                  menuAnchorRef={composerAnchor}
-                  menuHeader={
-                    <div className={styles.modelMenuHeader}>
-                      <span>对话模型</span>
-                      <span>只列已连接的供应商</span>
-                    </div>
-                  }
-                  menuFooter={
-                    <button
-                      type="button"
-                      className={styles.modelMenuFooter}
-                      onClick={action('model-manage')}
-                    >
-                      前往模型库管理
-                      <span aria-hidden="true">›</span>
-                    </button>
-                  }
-                  onValueChange={(model) => {
-                    dispatch({ type: 'model', model })
-                    action('model-change')(model)
+                <Icon
+                  interactive
+                  label="新对话"
+                  size={26}
+                  glyphSize={16}
+                  strokeWidth={1.7}
+                  onClick={() => {
+                    dispatch({ type: 'new-conversation' })
+                    action('chat-start')()
                   }}
                 >
-                  <option value="deepseek-flash" data-badge="看图">
-                    DeepSeek-V4.1-Flash
-                  </option>
-                  <option value="deepseek-pro" data-badge="看图">
-                    DeepSeek-V4-Pro
-                  </option>
-                  <option value="glm" data-badge="看图">
-                    GLM-5.4
-                  </option>
-                </Select>
-              )}
-              submitLabel="发送消息"
-              onSubmit={() => {
-                if (!running) {
-                  dispatch({ type: 'send' })
-                  action('workbench-send')(state.draft)
+                  <MessageCirclePlus />
+                </Icon>
+                <Menu
+                  label="更多"
+                  placement="bottom-end"
+                  trigger={
+                    <Icon interactive label="更多" size={26} glyphSize={16} strokeWidth={1.7}>
+                      <EllipsisVertical />
+                    </Icon>
+                  }
+                  groups={[
+                    {
+                      id: 'conversation',
+                      items: [
+                        {
+                          id: 'reset',
+                          label: '清空当前对话',
+                          onSelect: () => {
+                            dispatch({ type: 'reset' })
+                            action('conversation-reset')()
+                          }
+                        },
+                        {
+                          id: 'copy',
+                          label: '复制调试 JSON',
+                          onSelect: () => {
+                            void copyText(JSON.stringify(debugData, null, 2))
+                          }
+                        },
+                        {
+                          id: 'download',
+                          label: '下载调试 JSON',
+                          onSelect: downloadDebug
+                        }
+                      ]
+                    }
+                  ]}
+                />
+              </>
+            }
+            dock={notice}
+            composer={
+              <ChatComposer
+                label="消息"
+                placeholder="继续改，或描述想在当前图层上调整的内容"
+                value={state.draft}
+                onValueChange={(value) => dispatch({ type: 'draft', value })}
+                attachments={
+                  state.attachments.length === 0 ? undefined : (
+                    <>
+                      {state.attachments.map((attachment) => (
+                        <ChatAttachment
+                          key={attachment.id}
+                          name={attachment.name}
+                          description={attachment.description}
+                          onRemove={() => {
+                            dispatch({ type: 'attachment-remove', id: attachment.id })
+                            action('attachment-remove')(attachment.id)
+                          }}
+                        />
+                      ))}
+                    </>
+                  )
                 }
-              }}
-            />
-          }
-        >
-          {state.messages.map((message, index) => (
-            <React.Fragment key={message.id}>
-              <ChatMessage
-                align={message.role === 'user' ? 'end' : 'start'}
-                {...(message.role === 'assistant' ? { author: '图层助手' } : {})}
-                actions={
-                  index > 0 && !running ? (
-                    <ChatMessageActions
-                      align={message.role === 'user' ? 'end' : 'start'}
-                      actions={messageActions(message)}
-                    />
-                  ) : undefined
+                leadingAction={
+                  <Icon
+                    interactive
+                    label="添加附件"
+                    size={26}
+                    glyphSize={16}
+                    strokeWidth={1.7}
+                    disabled={state.attachments.length >= 6}
+                    onClick={() => {
+                      attachmentSeqRef.current += 1
+                      const sequence = attachmentSeqRef.current
+                      dispatch({
+                        type: 'attachment-add',
+                        attachment: {
+                          id: `attachment-${String(sequence)}`,
+                          name: sequence % 2 === 0 ? '眼睛-高光.png' : '图层文档.psd',
+                          description: sequence % 2 === 0 ? '1080 × 720' : '2.4 MB · 24 个图层'
+                        }
+                      })
+                      action('attachment-add')(sequence)
+                    }}
+                  >
+                    <Plus />
+                  </Icon>
                 }
-                {...(message.attachments === undefined
-                  ? {}
-                  : {
-                      leading: (
-                        <div className={styles.messageAttachments}>
-                          {message.attachments.map((attachment) => (
-                            <ChatAttachment
-                              key={attachment.id}
-                              name={attachment.name}
-                              description={attachment.description}
-                            />
-                          ))}
-                        </div>
-                      )
-                    })}
-              >
-                {message.content}
-              </ChatMessage>
-            </React.Fragment>
-          ))}
-
-          {state.request === undefined ? null : (
-            <section className={styles.run} data-phase={state.phase} aria-label="运行过程">
-              <ChatRunHeader
-                label={PHASE_LABELS[state.phase]}
-                elapsed={running ? `${String(Math.round(latency / 100) / 10)}s` : '1.8s'}
-                status={
-                  running
-                    ? 'running'
-                    : state.phase === 'completed'
-                      ? 'completed'
-                      : state.phase === 'error'
-                        ? 'error'
-                        : 'stopped'
-                }
-                expanded={runExpanded}
-                onToggle={() => {
-                  setRunExpanded((current) => !current)
+                modelSelect={(composerAnchor) => (
+                  <Select
+                    aria-label="对话模型"
+                    value={state.model}
+                    size="sm"
+                    tone="accent"
+                    placement="top"
+                    menuWidth="content"
+                    menuMaxHeight={320}
+                    menuAnchorRef={composerAnchor}
+                    menuHeader={
+                      <div className={styles.modelMenuHeader}>
+                        <span>对话模型</span>
+                        <span>只列已连接的供应商</span>
+                      </div>
+                    }
+                    menuFooter={
+                      <button
+                        type="button"
+                        className={styles.modelMenuFooter}
+                        onClick={action('model-manage')}
+                      >
+                        前往模型库管理
+                        <span aria-hidden="true">›</span>
+                      </button>
+                    }
+                    onValueChange={(model) => {
+                      dispatch({ type: 'model', model })
+                      action('model-change')(model)
+                    }}
+                  >
+                    <option value="deepseek-flash" data-badge="看图">
+                      DeepSeek-V4.1-Flash
+                    </option>
+                    <option value="deepseek-pro" data-badge="看图">
+                      DeepSeek-V4-Pro
+                    </option>
+                    <option value="glm" data-badge="看图">
+                      GLM-5.4
+                    </option>
+                  </Select>
+                )}
+                submitLabel="发送消息"
+                onSubmit={() => {
+                  if (!running) {
+                    dispatch({ type: 'send' })
+                    action('workbench-send')(state.draft)
+                  }
                 }}
               />
-              {runExpanded ? (
-                <ol className={styles.events} aria-label="运行事件">
-                  {state.events.map((event) => (
-                    <li key={event.id} data-status={event.status}>
-                      <span aria-hidden="true">
-                        {event.status === 'done' ? '✓' : event.status === 'error' ? '!' : '◌'}
-                      </span>
-                      <span>
-                        <strong>{event.title}</strong>
-                        <small>{event.detail}</small>
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              ) : null}
-              {running ? (
-                <div className={styles.runActions}>
+            }
+          >
+            {state.messages.map((message, index) => (
+              <React.Fragment key={message.id}>
+                <ChatMessage
+                  align={message.role === 'user' ? 'end' : 'start'}
+                  {...(message.role === 'assistant' ? { author: '图层助手' } : {})}
+                  actions={
+                    index > 0 && !running ? (
+                      <ChatMessageActions
+                        align={message.role === 'user' ? 'end' : 'start'}
+                        actions={messageActions(message)}
+                      />
+                    ) : undefined
+                  }
+                  {...(message.attachments === undefined
+                    ? {}
+                    : {
+                        leading: (
+                          <div className={styles.messageAttachments}>
+                            {message.attachments.map((attachment) => (
+                              <ChatAttachment
+                                key={attachment.id}
+                                name={attachment.name}
+                                description={attachment.description}
+                              />
+                            ))}
+                          </div>
+                        )
+                      })}
+                >
+                  {message.content}
+                </ChatMessage>
+              </React.Fragment>
+            ))}
+
+            {state.request === undefined ? null : (
+              <section className={styles.run} data-phase={state.phase} aria-label="运行过程">
+                <ChatRunHeader
+                  label={PHASE_LABELS[state.phase]}
+                  elapsed={running ? `${String(Math.round(latency / 100) / 10)}s` : '1.8s'}
+                  status={
+                    running
+                      ? 'running'
+                      : state.phase === 'completed'
+                        ? 'completed'
+                        : state.phase === 'error'
+                          ? 'error'
+                          : 'stopped'
+                  }
+                  expanded={runExpanded}
+                  onToggle={() => {
+                    setRunExpanded((current) => !current)
+                  }}
+                />
+                {runExpanded ? (
+                  <ol className={styles.events} aria-label="运行事件">
+                    {state.events.map((event) => (
+                      <li key={event.id} data-status={event.status}>
+                        <span aria-hidden="true">
+                          {event.status === 'done' ? '✓' : event.status === 'error' ? '!' : '◌'}
+                        </span>
+                        <span>
+                          <strong>{event.title}</strong>
+                          <small>{event.detail}</small>
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : null}
+                {running ? (
+                  <div className={styles.runActions}>
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      onClick={() => {
+                        dispatch({ type: 'stop' })
+                        action('workbench-stop')()
+                      }}
+                    >
+                      停止
+                    </Button>
+                  </div>
+                ) : null}
+              </section>
+            )}
+            {result}
+          </ChatPanel>
+        </div>
+
+        {showDebug ? (
+          <Surface asChild tone="white" className={styles.debug ?? ''}>
+            <aside aria-label="接口调试">
+              <header className={styles.debugHeader}>
+                <div>
+                  <span className={styles.debugKicker}>API INSPECTOR</span>
+                  <h2>对话请求调试</h2>
+                </div>
+                <div className={styles.debugHeaderActions}>
                   <Button
                     size="sm"
                     variant="quiet"
                     onClick={() => {
-                      dispatch({ type: 'stop' })
-                      action('workbench-stop')()
+                      dispatch({ type: 'reset' })
+                      action('workbench-reset')()
                     }}
                   >
-                    停止
+                    重置
                   </Button>
+                  <span className={styles.status} data-phase={state.phase}>
+                    {state.phase}
+                  </span>
                 </div>
-              ) : null}
-            </section>
-          )}
-          {result}
-        </ChatPanel>
-      </div>
-
-      {showDebug ? (
-        <Surface asChild tone="white" className={styles.debug ?? ''}>
-          <aside aria-label="接口调试">
-          <header className={styles.debugHeader}>
-            <div>
-              <span className={styles.debugKicker}>API INSPECTOR</span>
-              <h2>对话请求调试</h2>
-            </div>
-            <div className={styles.debugHeaderActions}>
-              <Button
-                size="sm"
-                variant="quiet"
-                onClick={() => {
-                  dispatch({ type: 'reset' })
-                  action('workbench-reset')()
+              </header>
+              <div className={styles.endpoint}>
+                <span>POST</span>
+                <code>/v1/agent/runs</code>
+                <span>{modelLabel}</span>
+              </div>
+              <TabList
+                className={styles.tabs ?? ''}
+                idPrefix="workbench-debug"
+                label="调试数据"
+                value={state.debugTab}
+                items={DEBUG_TABS}
+                onValueChange={(tab) => {
+                  const debugTab = tab as ChatWorkbenchDebugTab
+                  dispatch({ type: 'debug-tab', tab: debugTab })
+                  action('debug-tab')(debugTab)
                 }}
+              />
+              <div
+                className={styles.debugBody}
+                id="workbench-debug-panel"
+                role="tabpanel"
+                aria-labelledby={`workbench-debug-tab-${state.debugTab}`}
               >
-                重置
-              </Button>
-              <span className={styles.status} data-phase={state.phase}>
-                {state.phase}
-              </span>
-            </div>
-          </header>
-          <div className={styles.endpoint}>
-            <span>POST</span>
-            <code>/v1/agent/runs</code>
-            <span>{modelLabel}</span>
-          </div>
-          <TabList
-            className={styles.tabs ?? ''}
-            idPrefix="workbench-debug"
-            label="调试数据"
-            value={state.debugTab}
-            items={DEBUG_TABS}
-            onValueChange={(tab) => {
-              const debugTab = tab as ChatWorkbenchDebugTab
-              dispatch({ type: 'debug-tab', tab: debugTab })
-              action('debug-tab')(debugTab)
-            }}
-          />
-          <div
-            className={styles.debugBody}
-            id="workbench-debug-panel"
-            role="tabpanel"
-            aria-labelledby={`workbench-debug-tab-${state.debugTab}`}
-          >
-            <div className={styles.debugMeta}>
-              <span>
-                <Activity size={13} aria-hidden="true" />
-                {running
-                  ? `流式输出 · ${String(latency)}ms/步`
-                  : state.phase === 'completed'
-                    ? '请求已完成'
-                    : state.phase === 'error'
-                      ? '请求失败'
-                      : state.phase === 'stopped'
-                        ? '请求已停止'
-                        : '请求未运行'}
-              </span>
-              <span>
-                <Braces size={13} aria-hidden="true" />
-                {state.events.filter((event) => event.status === 'done').length} events
-              </span>
-            </div>
-            <pre className={styles.code} data-debug-panel>
-              {JSON.stringify(debugData, null, 2)}
-            </pre>
-          </div>
-          </aside>
-        </Surface>
-      ) : null}
+                <div className={styles.debugMeta}>
+                  <span>
+                    <Activity size={13} aria-hidden="true" />
+                    {running
+                      ? `流式输出 · ${String(latency)}ms/步`
+                      : state.phase === 'completed'
+                        ? '请求已完成'
+                        : state.phase === 'error'
+                          ? '请求失败'
+                          : state.phase === 'stopped'
+                            ? '请求已停止'
+                            : '请求未运行'}
+                  </span>
+                  <span>
+                    <Braces size={13} aria-hidden="true" />
+                    {state.events.filter((event) => event.status === 'done').length} events
+                  </span>
+                </div>
+                <pre className={styles.code} data-debug-panel>
+                  {JSON.stringify(debugData, null, 2)}
+                </pre>
+              </div>
+            </aside>
+          </Surface>
+        ) : null}
       </div>
       <ConfirmModal
         open={pendingDeleteId !== undefined}

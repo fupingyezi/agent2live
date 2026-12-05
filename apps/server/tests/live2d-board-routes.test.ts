@@ -47,7 +47,10 @@ describe('Live2D character board preparation routes', () => {
     })
 
     expect(response.statusCode).toBe(202)
-    expect(response.json()).toEqual({ agentRunId: expect.any(String) })
+    expect(response.json()).toEqual({
+      agentRunId: expect.any(String),
+      sessionId: expect.any(String)
+    })
   })
 
   it('starts a prompt proposal without feedback', async () => {
@@ -61,7 +64,52 @@ describe('Live2D character board preparation routes', () => {
     })
 
     expect(response.statusCode).toBe(202)
-    expect(response.json()).toEqual({ agentRunId: expect.any(String) })
+    const started = response.json()
+    expect(started).toEqual({
+      agentRunId: expect.any(String),
+      sessionId: expect.any(String)
+    })
+    const session = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent-sessions/${started.sessionId}`,
+      headers: ctx.auth
+    })
+    expect(session.statusCode).toBe(200)
+    expect(session.json()).toMatchObject({
+      surface: 'live2d.prepare',
+      scope: { kind: 'live2dDocument', id: seed.documentIds.preparation },
+      title: '角色板提示词'
+    })
+  })
+
+  it('reuses the chat session for follow-up prompt feedback', async () => {
+    const { ctx, seed } = await fixture()
+    visionConnection(ctx)
+    const first = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/live2d-documents/${seed.documentIds.preparation}/preparation/prompt-proposals`,
+      headers: { ...ctx.auth, 'idempotency-key': 'prompt-route-session-1' },
+      payload: { feedback: '全身正面' }
+    })
+    const firstBody = first.json()
+    const second = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/live2d-documents/${seed.documentIds.preparation}/preparation/prompt-proposals`,
+      headers: { ...ctx.auth, 'idempotency-key': 'prompt-route-session-2' },
+      payload: { feedback: '头发再长一点', sessionId: firstBody.sessionId }
+    })
+
+    expect(second.statusCode).toBe(202)
+    expect(second.json()).toEqual({
+      agentRunId: expect.any(String),
+      sessionId: firstBody.sessionId
+    })
+    const session = await ctx.app.inject({
+      method: 'GET',
+      url: `/api/v1/agent-sessions/${firstBody.sessionId}`,
+      headers: ctx.auth
+    })
+    expect(session.json()).toMatchObject({ surface: 'live2d.prepare', title: '全身正面' })
   })
 
   it('replaces the full board prompt with If-Match', async () => {

@@ -12,6 +12,7 @@ const COMPONENT_BARRELS = new Set([
 const PUBLIC_MODULE_ALIASES = [
   '@desktop/shared',
   '@renderer/shared',
+  '@studio/agent-chat',
   '@studio/api',
   '@studio/art',
   '@studio/art/components',

@@ -165,14 +165,7 @@ const PreviewComposer: React.FC<PreviewComposerProps> = ({
       disabled={disabled}
       {...(inputRef === undefined ? {} : { inputRef })}
       leadingAction={
-        <Icon
-          interactive
-          label="添加附件"
-          size={26}
-          glyphSize={16}
-          strokeWidth={1.7}
-          onClick={addAttachment}
-        >
+        <Icon interactive label="添加附件" size={26} glyphSize={16} strokeWidth={1.7} onClick={addAttachment}>
           <Plus />
         </Icon>
       }
@@ -244,7 +237,7 @@ const PreviewComposer: React.FC<PreviewComposerProps> = ({
   )
 }
 
-const HistoryContents: React.FC<{ empty?: boolean }> = ({ empty = false }) =>
+const HistoryContents: React.FC<{ empty?: boolean }> = ({ empty = false }) => (
   <div>
     <ChatHistory
       empty={empty ? '还没有别的对话。新建对话后，旧对话会保留在这里。' : undefined}
@@ -311,6 +304,7 @@ const HistoryContents: React.FC<{ empty?: boolean }> = ({ empty = false }) =>
       </div>
     )}
   </div>
+)
 
 const HistoryPreview: React.FC<{ empty?: boolean }> = ({ empty = false }) => (
   <div style={{ height: '560px' }}>
@@ -423,7 +417,9 @@ export const ChatRunStates: Story = {
     <StoryGrid columns={3} gap={28} maxWidth={1328} minItemWidth={400}>
       <StoryPanel title="B1 思考中">
         <PreviewMessage align="end">眼睛再亮一点。</PreviewMessage>
-        <div style={{ padding: '4px 0', background: 'var(--a2l-color-surface-subtle)', borderRadius: '10px' }}>
+        <div
+          style={{ padding: '4px 0', background: 'var(--a2l-color-surface-subtle)', borderRadius: '10px' }}
+        >
           <ChatRunHeader label="正在重绘选区内的 2 个图层" elapsed="12s" />
           <ProgressBar label="运行进度" />
         </div>
@@ -996,9 +992,7 @@ export const ChatDraftStates: Story = {
       const composer = shell.parentElement?.querySelector<HTMLElement>('[data-chat-composer-box]')
       await expect(notice).not.toBeNull()
       await expect(composer).not.toBeNull()
-      await expect(notice!.getBoundingClientRect().width).toBe(
-        composer!.getBoundingClientRect().width
-      )
+      await expect(notice!.getBoundingClientRect().width).toBe(composer!.getBoundingClientRect().width)
     }
   }
 }

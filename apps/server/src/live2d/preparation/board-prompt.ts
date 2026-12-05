@@ -73,7 +73,7 @@ export interface BoardPromptServiceDeps {
   editRuns: Live2DEditRunService
   connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
   assets: Pick<AssetService, 'ingestUpload'>
-  agent: Pick<AgentHarness, 'createRun' | 'getRun'>
+  agent: Pick<AgentHarness, 'createRun' | 'getRun' | 'createSession'>
 }
 
 interface VersionSourceRow {
@@ -92,7 +92,7 @@ export class BoardPromptService {
     input: BoardPromptInput,
     idempotencyKey: string,
     ids: RequestIds = { requestId: 'board-prompt', traceId: 'board-prompt' }
-  ): Promise<{ agentRunId: string }> {
+  ): Promise<{ agentRunId: string; sessionId: string }> {
     this.deps.projects.getVersion(projectVersionId)
     const document = this.preparationDocument(projectVersionId)
     const source = this.sourceOf(projectVersionId, document)
@@ -100,6 +100,17 @@ export class BoardPromptService {
     const providerConnectionId =
       'providerConnectionId' in provider ? provider.providerConnectionId : provider.connectionId
     const feedback = input.feedback?.trim() ?? ''
+    const session =
+      input.sessionId === undefined
+        ? await this.deps.agent.createSession(
+            {
+              surface: 'live2d.prepare',
+              scope: { kind: 'live2dDocument', id: document.id },
+              title: (feedback.length > 0 ? feedback : '角色板提示词').slice(0, 80)
+            },
+            `live2d.prepare.session:${idempotencyKey}`
+          )
+        : null
     let run: AgentRunRecord
     try {
       run = await this.deps.agent.createRun({
@@ -118,7 +129,11 @@ export class BoardPromptService {
           connectionId: providerConnectionId,
           modelId: provider.modelId
         },
-        ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+        ...(session === null
+          ? input.sessionId === undefined
+            ? {}
+            : { sessionId: input.sessionId }
+          : { sessionId: session.session.id }),
         ...(input.causedByRunId === undefined ? {} : { causedByRunId: input.causedByRunId }),
         idempotencyKey: `live2d.boardPrompt:${hashCanonical({
           documentId: document.id,
@@ -148,7 +163,7 @@ export class BoardPromptService {
         detail: error instanceof Error ? error.message.slice(0, 200) : 'unknown'
       })
     })
-    return { agentRunId: run.id }
+    return { agentRunId: run.id, sessionId: run.sessionId }
   }
 
   replaceManually(

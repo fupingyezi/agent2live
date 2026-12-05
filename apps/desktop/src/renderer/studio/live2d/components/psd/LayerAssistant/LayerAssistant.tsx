@@ -1,7 +1,9 @@
 import React from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
+  ChatMessage,
   InlineNotice,
   StatusPill,
   Thumbnail,
@@ -17,16 +19,13 @@ import { uploadAsset } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { Image as ImageIcon, Layers } from 'lucide-react'
 import {
-  AgentRunPanel,
-  AssistantChip,
-} from '../../assistant'
-import { AgentChat } from '@studio/agent-chat/AgentChat'
-import {
-  getAgentSession,
-  listAgentSessions
-} from '@studio/agent-chat/api'
-import { AGENT_SURFACES } from '@studio/agent-chat/surfaces'
-import { ChatMessage } from '@agent2live/ui-kit'
+  AgentChat,
+  AgentModelSelect,
+  agentMessageDisplays,
+  AGENT_SURFACES,
+  useAgentSessions
+} from '@studio/agent-chat'
+import { AgentRunPanel, AssistantChip } from '../../assistant'
 import { live2dKeys } from '../../../api/keys'
 import { startLayerAgentRun } from '../../../api/mutations'
 import { listLayerAgentRuns } from '../../../api/queries'
@@ -247,33 +246,19 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   onClearSelection
 }) => {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const { notify } = useNotification()
-  const [intent, setIntent] = React.useState('')
   const [submittedIntent, setSubmittedIntent] = React.useState<string | null>(null)
   const [targetLayerIds, setTargetLayerIds] = React.useState<string[]>([])
   const [runId, setRunId] = React.useState<string | null>(null)
   const [runStatus, setRunStatus] = React.useState<AgentRunStatus | null>(null)
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
   const [selectedCandidateId, setSelectedCandidateId] = React.useState<string | null>(null)
-  const [sessionId, setSessionId] = React.useState<string | null>(null)
   const intentRef = React.useRef<HTMLTextAreaElement | null>(null)
-
-  const sessionsQuery = useQuery({
-    queryKey: live2dKeys.agentSessions(AGENT_SURFACES.psd, 'live2dDocument', document.id),
-    queryFn: ({ signal }) =>
-      listAgentSessions(
-        {
-          surface: AGENT_SURFACES.psd,
-          scopeKind: 'live2dDocument',
-          scopeId: document.id
-        },
-        signal
-      )
-  })
-  const sessionQuery = useQuery({
-    queryKey: live2dKeys.agentSession(sessionId ?? ''),
-    queryFn: ({ signal }) => getAgentSession(sessionId ?? '', signal),
-    enabled: sessionId !== null
+  const chat = useAgentSessions({
+    surface: AGENT_SURFACES.psd,
+    scopeKind: 'live2dDocument',
+    scopeId: document.id
   })
 
   const candidatesQuery = useQuery({
@@ -322,49 +307,59 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     }
   }
 
+  const refreshChat = chat.refresh
   const handleRunStatusChange = React.useCallback(
     (status: AgentRunStatus): void => {
       setRunStatus(status)
       if (isTerminalRunStatus(status)) {
         void queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(document.id) })
+        void refreshChat()
       }
     },
-    [document.id, queryClient]
+    [document.id, queryClient, refreshChat]
   )
 
   const refine = (candidateIntent: string): void => {
-    setIntent(candidateIntent)
+    chat.setDraft(candidateIntent)
     intentRef.current?.focus()
   }
 
   const start = (): void => {
     if (selection === null) return
+    const intent = chat.draft.trim()
+    if (intent.length === 0) return
     void runAction('start', async () => {
       const blob = await maskPngBlob(selection)
       const asset = await uploadAsset(new File([blob], 'selection-mask.png', { type: 'image/png' }))
       const started = await startLayerAgentRun(document.id, {
-        intent: intent.trim(),
+        intent,
         selectionMaskAssetId: asset.id,
         targetLayerIds,
         expectedDocumentRowVersion: document.rowVersion,
-        ...(sessionId === null ? {} : { sessionId })
+        ...(chat.currentSessionId === null ? {} : { sessionId: chat.currentSessionId }),
+        ...(chat.model === null ? {} : { model: chat.model })
       })
-      setSessionId(started.sessionId)
+      chat.commitSend(started.sessionId)
       setRunId(started.agentRunId)
       setRunStatus('queued')
-      setSubmittedIntent(intent.trim())
+      setSubmittedIntent(intent)
       await queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(document.id) })
-      await queryClient.invalidateQueries({
-        queryKey: live2dKeys.agentSessions(AGENT_SURFACES.psd, 'live2dDocument', document.id)
-      })
     })
   }
 
   const startNewSession = (): void => {
-    setSessionId(null)
+    chat.startNewSession()
     setRunId(null)
+    setRunStatus(null)
     setSubmittedIntent(null)
-    setIntent('')
+  }
+
+  const selectSession = (id: string): void => {
+    chat.selectSession(id)
+    const activeRunId = chat.sessions.find((session) => session.id === id)?.activeRunId ?? null
+    setRunId(activeRunId)
+    setRunStatus(null)
+    setSubmittedIntent(null)
   }
 
   const preview = (candidate: Live2DEditRunDto): void => {
@@ -384,7 +379,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     busyAction !== null ||
     dirty ||
     selection === null ||
-    intent.trim().length === 0 ||
+    chat.draft.trim().length === 0 ||
     targetLayerIds.length === 0
   const assistantLine =
     selectedCandidate !== null
@@ -425,27 +420,44 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     </>
   )
 
-  const visibleMessages = sessionQuery.data?.messages.filter(
-    (message) => message.role === 'user' || message.role === 'assistant'
-  ) ?? []
+  const displays = agentMessageDisplays(chat.messages, { intentKey: 'intent' })
+  const composerHint =
+    selection === null || selectionLayer === undefined
+      ? '先在画布圈选一块区域'
+      : dirty
+        ? '有未保存修改，提交后才能运行'
+        : `选区：${selectionLayer.name} · ${formatPixelCount(selectionSummaryValue.pixels)} px`
 
   return (
     <AgentChat
       title="AI 图层助手"
-      sessions={sessionsQuery.data ?? []}
-      currentSessionId={sessionId}
-      draft={intent}
+      sessions={chat.sessions}
+      currentSessionId={chat.currentSessionId}
+      draft={chat.draft}
       submitDisabled={startDisabled}
       inputLabel="优化意图"
       placeholder="说明要改哪里，或者直接圈一块"
       submitLabel="开始 AI 优化"
-      onDraftChange={setIntent}
+      onDraftChange={chat.setDraft}
       onNew={startNewSession}
-      onSelect={setSessionId}
+      onSelect={selectSession}
       onSubmit={start}
+      onRenameSession={chat.renameSession}
+      onDeleteSession={chat.archiveSession}
       composerReferences={chips}
+      composerHint={composerHint}
+      modelSelect={() => (
+        <AgentModelSelect
+          providers={chat.providers}
+          value={chat.model}
+          disabled={busy || busyAction !== null}
+          onValueChange={chat.setModel}
+          onManage={() => navigate('/settings/providers')}
+        />
+      )}
+      inputRef={intentRef}
     >
-      {visibleMessages.map((message) => (
+      {displays.map((message) => (
         <ChatMessage
           key={message.id}
           align={message.role === 'user' ? 'end' : 'start'}
@@ -454,12 +466,12 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
           {message.text}
         </ChatMessage>
       ))}
-      {visibleMessages.length === 0 && chatIntent !== null && chatIntent.length > 0 ? (
+      {displays.length === 0 && chatIntent !== null && chatIntent.length > 0 ? (
         <ChatMessage align="end">
           <span data-testid="psd-chat-intent">{chatIntent}</span>
         </ChatMessage>
       ) : null}
-      {visibleMessages.length === 0 && assistantLine !== null ? (
+      {displays.length === 0 && assistantLine !== null ? (
         <ChatMessage align="start" author="图层助手">
           <span data-testid="layer-assistant-line">{assistantLine}</span>
         </ChatMessage>

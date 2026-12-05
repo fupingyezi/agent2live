@@ -1037,9 +1037,13 @@ describe('agent session routes', () => {
       scopeId: 'doc_1'
     })
     expect(
-      ((await (await fetch(`${base}/api/v1/agent-sessions?${query}`, {
-        headers: { authorization: 'Bearer t' }
-      })).json()) as { items: unknown[] }).items
+      (
+        (await (
+          await fetch(`${base}/api/v1/agent-sessions?${query}`, {
+            headers: { authorization: 'Bearer t' }
+          })
+        ).json()) as { items: unknown[] }
+      ).items
     ).toEqual([])
 
     const runId = await insertSessionRun(store, session.id, 1000)
@@ -1054,9 +1058,11 @@ describe('agent session routes', () => {
       payload: { kind: 'user.message', message: { text: '修复眼睛', images: [] }, source: 'input' },
       emittedAt: 1001
     })
-    const listed = (await (await fetch(`${base}/api/v1/agent-sessions?${query}`, {
-      headers: { authorization: 'Bearer t' }
-    })).json()) as { items: Array<{ id: string }> }
+    const listed = (await (
+      await fetch(`${base}/api/v1/agent-sessions?${query}`, {
+        headers: { authorization: 'Bearer t' }
+      })
+    ).json()) as { items: Array<{ id: string }> }
     expect(listed.items.map((item) => item.id)).toEqual([session.id])
 
     const archived = await fetch(`${base}/api/v1/agent-sessions/${session.id}`, {
@@ -1065,14 +1071,20 @@ describe('agent session routes', () => {
     })
     expect(archived.status).toBe(204)
     expect(
-      ((await (await fetch(`${base}/api/v1/agent-sessions?${query}`, {
-        headers: { authorization: 'Bearer t' }
-      })).json()) as { items: unknown[] }).items
+      (
+        (await (
+          await fetch(`${base}/api/v1/agent-sessions?${query}`, {
+            headers: { authorization: 'Bearer t' }
+          })
+        ).json()) as { items: unknown[] }
+      ).items
     ).toEqual([])
     expect(
-      (await fetch(`${base}/api/v1/agent-sessions/${session.id}`, {
-        headers: { authorization: 'Bearer t' }
-      })).status
+      (
+        await fetch(`${base}/api/v1/agent-sessions/${session.id}`, {
+          headers: { authorization: 'Bearer t' }
+        })
+      ).status
     ).toBe(200)
   })
 

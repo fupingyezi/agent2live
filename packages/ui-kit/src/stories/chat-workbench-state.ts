@@ -122,9 +122,7 @@ const greeting: ChatWorkbenchMessage = {
   content: '我在这个图层文档里。可以调整选区、提示词或绑定参数。'
 }
 
-export function createChatWorkbenchState(
-  failure: ChatWorkbenchFailure = 'none'
-): ChatWorkbenchState {
+export function createChatWorkbenchState(failure: ChatWorkbenchFailure = 'none'): ChatWorkbenchState {
   return {
     conversationId: 'conversation-0',
     conversationTitle: '新对话',
@@ -156,9 +154,7 @@ function fail(state: ChatWorkbenchState, message: string): ChatWorkbenchState {
   return {
     ...state,
     phase: 'error',
-    events: state.events.map((item) =>
-      item.status === 'running' ? { ...item, status: 'error' } : item
-    ),
+    events: state.events.map((item) => (item.status === 'running' ? { ...item, status: 'error' } : item)),
     response: {
       id: `run-${String(state.nextId)}`,
       status: 'error',
@@ -186,10 +182,7 @@ function snapshot(state: ChatWorkbenchState): ChatWorkbenchConversation {
   }
 }
 
-function restore(
-  state: ChatWorkbenchState,
-  conversation: ChatWorkbenchConversation
-): ChatWorkbenchState {
+function restore(state: ChatWorkbenchState, conversation: ChatWorkbenchConversation): ChatWorkbenchState {
   return {
     ...state,
     conversationId: conversation.id,

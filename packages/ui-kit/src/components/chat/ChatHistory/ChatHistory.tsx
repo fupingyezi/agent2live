@@ -10,6 +10,8 @@ export interface ChatHistoryItem {
   current?: boolean
   draft?: boolean
   activity?: 'running' | 'waiting' | 'error'
+  /** 本地未落库的对话没有可管理行，隐藏重命名与删除。 */
+  manageable?: boolean
 }
 
 export interface ChatHistoryGroup {
@@ -74,11 +76,7 @@ export const ChatHistory: React.FC<ChatHistoryProps> = ({
   return (
     <nav className={className} aria-label={label} data-chat-history>
       {groups.map((group) => (
-        <section
-          key={group.id}
-          className={styles.group}
-          aria-labelledby={`${historyId}-${group.id}`}
-        >
+        <section key={group.id} className={styles.group} aria-labelledby={`${historyId}-${group.id}`}>
           <h3 id={`${historyId}-${group.id}`} className={styles.groupLabel}>
             {group.label}
           </h3>
@@ -112,53 +110,42 @@ export const ChatHistory: React.FC<ChatHistoryProps> = ({
                     }}
                   />
                 ) : (
-                  <button
-                    type="button"
-                    className={styles.title}
-                    onClick={() => onSelect?.(item.id)}
-                  >
+                  <button type="button" className={styles.title} onClick={() => onSelect?.(item.id)}>
                     {item.title}
                   </button>
                 )}
                 {item.current ? <span className={styles.current}>当前</span> : null}
                 {item.draft ? (
-                  <span
-                    className={styles.draft}
-                    role="img"
-                    aria-label="有未发送草稿"
-                    title="有未发送草稿"
-                  />
+                  <span className={styles.draft} role="img" aria-label="有未发送草稿" title="有未发送草稿" />
                 ) : null}
                 {item.activity === undefined ? null : (
                   <span className={styles.current} role="status">
-                    {item.activity === 'running'
-                      ? '运行中'
-                      : item.activity === 'waiting'
-                        ? '等待中'
-                        : '失败'}
+                    {item.activity === 'running' ? '运行中' : item.activity === 'waiting' ? '等待中' : '失败'}
                   </span>
                 )}
                 <span className={styles.time}>{item.updatedAt}</span>
-                <span className={styles.actions}>
-                  <Icon
-                    interactive
-                    label={`重命名 ${item.title}`}
-                    size={22}
-                    glyphSize={12}
-                    onClick={() => beginRename(item)}
-                  >
-                    <Pencil />
-                  </Icon>
-                  <Icon
-                    interactive
-                    label={`删除 ${item.title}`}
-                    size={22}
-                    glyphSize={12}
-                    onClick={() => onDelete?.(item.id)}
-                  >
-                    <Trash2 />
-                  </Icon>
-                </span>
+                {item.manageable === false ? null : (
+                  <span className={styles.actions}>
+                    <Icon
+                      interactive
+                      label={`重命名 ${item.title}`}
+                      size={22}
+                      glyphSize={12}
+                      onClick={() => beginRename(item)}
+                    >
+                      <Pencil />
+                    </Icon>
+                    <Icon
+                      interactive
+                      label={`删除 ${item.title}`}
+                      size={22}
+                      glyphSize={12}
+                      onClick={() => onDelete?.(item.id)}
+                    >
+                      <Trash2 />
+                    </Icon>
+                  </span>
+                )}
               </li>
             ))}
           </ul>

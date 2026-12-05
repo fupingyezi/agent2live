@@ -51,9 +51,7 @@ describe('chat workbench state', () => {
     state = reduceChatWorkbench(state, { type: 'retry' })
 
     const userMessages = state.messages.filter((message) => message.role === 'user')
-    const requestUserMessages = state.request?.messages.filter(
-      (message) => message.role === 'user'
-    )
+    const requestUserMessages = state.request?.messages.filter((message) => message.role === 'user')
     expect(state.phase).toBe('thinking')
     expect(userMessages).toHaveLength(1)
     expect(requestUserMessages).toHaveLength(1)

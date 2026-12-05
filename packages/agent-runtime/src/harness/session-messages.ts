@@ -40,8 +40,7 @@ function eventMessage(run: AgentRunRecord, event: PersistedAgentEvent): AgentSes
       : {
           id: event.eventId,
           role: 'user',
-          source:
-            source === 'steer' || source === 'inject' || source === 'repair' ? source : 'input',
+          source: source === 'steer' || source === 'inject' || source === 'repair' ? source : 'input',
           text: text.slice(0, AGENT_SESSION_LIMITS.messageText),
           at,
           runId

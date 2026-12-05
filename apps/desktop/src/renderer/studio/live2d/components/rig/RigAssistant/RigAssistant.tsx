@@ -1,8 +1,9 @@
 import React from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
+  ChatMessage,
   Checkbox,
   Field,
   InlineNotice,
@@ -19,19 +20,19 @@ import {
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState,
   type Live2DRigDocumentState,
-  type Live2DRigParameter,
   type Live2DRigPart,
+  type Live2DRigParameter,
   type RigOperation
 } from '@agent2live/contracts'
 import { Box, Boxes, Play } from 'lucide-react'
 import {
-  AgentRunPanel,
-  AssistantAgentMessage,
-  AssistantChip,
-  AssistantComposer,
-  AssistantPanel,
-  AssistantUserMessage
-} from '../../assistant'
+  AgentChat,
+  AgentModelSelect,
+  agentMessageDisplays,
+  AGENT_SURFACES,
+  useAgentSessions
+} from '@studio/agent-chat'
+import { AgentRunPanel, AssistantChip } from '../../assistant'
 import { live2dKeys } from '../../../api/keys'
 import {
   acceptEditRun,
@@ -287,8 +288,8 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   onLayerRootCauseChange
 }) => {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const { notify } = useNotification()
-  const [intent, setIntent] = React.useState('')
   const [submittedIntent, setSubmittedIntent] = React.useState<string | null>(null)
   const [targetPartIds, setTargetPartIds] = React.useState<string[]>([])
   const [runId, setRunId] = React.useState<string | null>(null)
@@ -302,6 +303,11 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   const [partLayerIds, setPartLayerIds] = React.useState<string[]>([])
   const [partParentId, setPartParentId] = React.useState('')
   const intentRef = React.useRef<HTMLTextAreaElement | null>(null)
+  const chat = useAgentSessions({
+    surface: AGENT_SURFACES.rig,
+    scopeKind: 'live2dDocument',
+    scopeId: document.id
+  })
 
   const candidatesQuery = useQuery({
     queryKey: live2dKeys.rigAgentRuns(document.id),
@@ -351,29 +357,50 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     ])
   }, [document.id, queryClient, versionId])
 
+  const refreshChat = chat.refresh
   const handleRunStatusChange = React.useCallback(
     (status: AgentRunStatus): void => {
       setRunStatus(status)
       if (isTerminalRunStatus(status)) {
         void queryClient.invalidateQueries({ queryKey: live2dKeys.rigAgentRuns(document.id) })
+        void refreshChat()
       }
     },
-    [document.id, queryClient]
+    [document.id, queryClient, refreshChat]
   )
 
   const startAssistant = (): void => {
-    if (intent.trim().length === 0 || targetPartIds.length === 0) return
+    const intent = chat.draft.trim()
+    if (intent.length === 0 || targetPartIds.length === 0) return
     void runAction('start', async () => {
       const started = await startRigAgentRun(document.id, {
-        intent: intent.trim(),
+        intent,
         targetPartIds,
-        expectedDocumentRowVersion: document.rowVersion
+        expectedDocumentRowVersion: document.rowVersion,
+        ...(chat.currentSessionId === null ? {} : { sessionId: chat.currentSessionId }),
+        ...(chat.model === null ? {} : { model: chat.model })
       })
+      chat.commitSend(started.sessionId)
       setRunId(started.agentRunId)
       setRunStatus('queued')
-      setSubmittedIntent(intent.trim())
+      setSubmittedIntent(intent)
       await queryClient.invalidateQueries({ queryKey: live2dKeys.rigAgentRuns(document.id) })
     })
+  }
+
+  const startNewSession = (): void => {
+    chat.startNewSession()
+    setRunId(null)
+    setRunStatus(null)
+    setSubmittedIntent(null)
+  }
+
+  const selectSession = (id: string): void => {
+    chat.selectSession(id)
+    const activeRunId = chat.sessions.find((session) => session.id === id)?.activeRunId ?? null
+    setRunId(activeRunId)
+    setRunStatus(null)
+    setSubmittedIntent(null)
   }
 
   const acceptCandidate = (candidate: Live2DEditRunDto): void => {
@@ -439,7 +466,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   }
 
   const controlsDisabled = busy || busyAction !== null || modelUpdating
-  const startDisabled = controlsDisabled || intent.trim().length === 0 || targetPartIds.length === 0
+  const startDisabled = controlsDisabled || chat.draft.trim().length === 0 || targetPartIds.length === 0
   const partRows = rigPartRows(state, layerItems)
   const synced = !state.needsRebind && state.sourceLayerContentHash !== null
   const latestCandidate = candidates[0] ?? null
@@ -464,83 +491,105 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           ? { label: '交付就绪', tone: 'success' as StatusTone }
           : { label: '已绑定图层', tone: 'success' as StatusTone }
   const deliveredTime = deliveredAt === null ? null : deliveryTimeText(deliveredAt)
+  const displays = agentMessageDisplays(chat.messages, { intentKey: 'intent' })
+  const chips = (
+    <>
+      <AssistantChip icon={<Box size={12} aria-hidden="true" />}>
+        模型 第 {String(versionNumber ?? '—')} 版
+      </AssistantChip>
+      <AssistantChip icon={<Play size={12} aria-hidden="true" />}>体验 {activeExperienceLabel}</AssistantChip>
+      <AssistantChip icon={<Boxes size={12} aria-hidden="true" />}>
+        部件 {String(targetPartIds.length)} 项
+      </AssistantChip>
+    </>
+  )
+  const targetContext = (
+    <TechnicalDetailsDisclosure
+      className={styles.targetDisclosure ?? ''}
+      summary={`目标部件 ${String(targetPartIds.length)} 项`}
+    >
+      <fieldset className={styles.targets} disabled={controlsDisabled}>
+        <legend className={styles.targetsLegend}>目标部件</legend>
+        {state.parts.length === 0 ? (
+          <span className={styles.muted}>先添加绑定部件。</span>
+        ) : (
+          state.parts.map((part) => (
+            <Checkbox
+              key={part.id}
+              className={styles.checkboxRow}
+              aria-label={`目标部件 ${part.id}`}
+              checked={targetPartIds.includes(part.id)}
+              disabled={controlsDisabled}
+              onCheckedChange={(checked) =>
+                setTargetPartIds((current) =>
+                  checked ? [...new Set([...current, part.id])] : current.filter((id) => id !== part.id)
+                )
+              }
+            >
+              {part.id}
+            </Checkbox>
+          ))
+        )}
+      </fieldset>
+    </TechnicalDetailsDisclosure>
+  )
 
   return (
     <div className={styles.column}>
-      <AssistantPanel
+      <AgentChat
         title="AI 绑定助手"
-        testId="rig-assistant"
         className={styles.assistantPanel ?? ''}
-        headerTrailing={<StatusPill label={statusBadge.label} tone={statusBadge.tone} />}
-        flowLabel="绑定助手对话"
-        composer={
-          <AssistantComposer
-            chips={
-              <>
-                <AssistantChip icon={<Box size={12} aria-hidden="true" />}>
-                  模型 第 {String(versionNumber ?? '—')} 版
-                </AssistantChip>
-                <AssistantChip icon={<Play size={12} aria-hidden="true" />}>
-                  体验 {activeExperienceLabel}
-                </AssistantChip>
-                <AssistantChip icon={<Boxes size={12} aria-hidden="true" />}>
-                  部件 {String(targetPartIds.length)} 项
-                </AssistantChip>
-              </>
-            }
-            chipsLabel="绑定助手上下文"
-            value={intent}
-            onValueChange={setIntent}
-            inputLabel="绑定意图"
-            placeholder="说哪里不对，或者先播一个动作"
+        sessions={chat.sessions}
+        currentSessionId={chat.currentSessionId}
+        draft={chat.draft}
+        submitDisabled={startDisabled}
+        inputLabel="绑定意图"
+        placeholder="说哪里不对，或者先播一个动作"
+        submitLabel="开始 AI 绑定建议"
+        onDraftChange={chat.setDraft}
+        onNew={startNewSession}
+        onSelect={selectSession}
+        onSubmit={startAssistant}
+        onRenameSession={chat.renameSession}
+        onDeleteSession={chat.archiveSession}
+        headerStatus={<StatusPill label={statusBadge.label} tone={statusBadge.tone} />}
+        context={targetContext}
+        composerReferences={chips}
+        composerHint={targetPartIds.length === 0 ? '先选择目标部件' : '候选会先进入审查'}
+        composerDisabled={controlsDisabled}
+        modelSelect={() => (
+          <AgentModelSelect
+            providers={chat.providers}
+            value={chat.model}
             disabled={controlsDisabled}
-            inputRef={intentRef}
-            hint={targetPartIds.length === 0 ? '先选择目标部件' : '候选会先进入审查'}
-            plusLabel="补充绑定意图"
-            sendLabel="开始 AI 绑定建议"
-            sendDisabled={startDisabled}
-            onSend={startAssistant}
-            extra={
-              <TechnicalDetailsDisclosure
-                className={styles.targetDisclosure ?? ''}
-                summary={`目标部件 ${String(targetPartIds.length)} 项`}
-              >
-                <fieldset className={styles.targets} disabled={controlsDisabled}>
-                  <legend className={styles.targetsLegend}>目标部件</legend>
-                  {state.parts.length === 0 ? (
-                    <span className={styles.muted}>先添加绑定部件。</span>
-                  ) : (
-                    state.parts.map((part) => (
-                      <Checkbox
-                        key={part.id}
-                        className={styles.checkboxRow}
-                        aria-label={`目标部件 ${part.id}`}
-                        checked={targetPartIds.includes(part.id)}
-                        disabled={controlsDisabled}
-                        onCheckedChange={(checked) =>
-                          setTargetPartIds((current) =>
-                            checked
-                              ? [...new Set([...current, part.id])]
-                              : current.filter((id) => id !== part.id)
-                          )
-                        }
-                      >
-                        {part.id}
-                      </Checkbox>
-                    ))
-                  )}
-                </fieldset>
-              </TechnicalDetailsDisclosure>
-            }
+            onValueChange={chat.setModel}
+            onManage={() => navigate('/settings/providers')}
           />
-        }
+        )}
+        inputRef={intentRef}
       >
-        {chatIntent !== null && chatIntent.length > 0 ? (
-          <AssistantUserMessage>{chatIntent}</AssistantUserMessage>
+        {displays.map((message) => (
+          <ChatMessage
+            key={message.id}
+            align={message.role === 'user' ? 'end' : 'start'}
+            {...(message.role === 'assistant' ? { author: '绑定助手' } : {})}
+          >
+            {message.text}
+          </ChatMessage>
+        ))}
+        {displays.length === 0 && chatIntent !== null && chatIntent.length > 0 ? (
+          <ChatMessage align="end">
+            <span data-testid="rig-chat-intent">{chatIntent}</span>
+          </ChatMessage>
         ) : null}
-        <AssistantAgentMessage name="绑定助手" avatar="AI" textTestId="rig-assistant-line">
-          {assistantLine}
-        </AssistantAgentMessage>
+        {displays.length === 0 ||
+        modelUpdating ||
+        rebindAssistantText !== null ||
+        latestRootCause !== null ? (
+          <ChatMessage align="start" author="绑定助手">
+            <span data-testid="rig-assistant-line">{assistantLine}</span>
+          </ChatMessage>
+        ) : null}
         {delivered ? (
           <article className={styles.deliveryCard} data-testid="rig-delivered-summary">
             <header className={styles.deliveryHeader}>
@@ -624,7 +673,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           )
         })}
         {acceptanceSlot ?? null}
-      </AssistantPanel>
+      </AgentChat>
 
       <TechnicalDetailsDisclosure summary="绑定结构">
         <div className={styles.stack}>
