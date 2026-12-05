@@ -26,6 +26,14 @@ export const skillReadReferenceOutputSchema = z
 
 export type SkillReadReferenceOutput = z.infer<typeof skillReadReferenceOutputSchema>
 
+export const skillReadInstructionsInputSchema = z
+  .object({
+    skillId: z.string().min(1).max(64)
+  })
+  .strict()
+
+export type SkillReadInstructionsInput = z.infer<typeof skillReadInstructionsInputSchema>
+
 const utf8Encoder = new TextEncoder()
 const utf8Decoder = new TextDecoder()
 
@@ -62,6 +70,21 @@ function fitEnvelope(text: string, bytes: number): string {
   return low === points.length ? text : points.slice(0, low).join('')
 }
 
+function boundedSkillText(
+  text: string,
+  maxBytes: number,
+  remainingContextTokens: number
+): SkillReadReferenceOutput {
+  const bytes = utf8Encoder.encode(text).byteLength
+  const cap = Math.min(maxBytes, Math.max(0, remainingContextTokens * 3), MAX_REFERENCE_OUTPUT_BYTES)
+  if (cap === 0) return { text: '', truncated: true, bytes }
+  const capped = bytes <= cap ? text : truncateToBytes(text, cap)
+  if (bytes <= cap && serializedBytes(text, false, bytes) <= MAX_REFERENCE_OUTPUT_BYTES) {
+    return { text, truncated: false, bytes }
+  }
+  return { text: fitEnvelope(capped, bytes), truncated: true, bytes }
+}
+
 /**
  * 读取 Skill 声明的参考正文。全文按剩余上下文预算截断：预算不足时返回空片段并标记截断，
  * 而不是把超限内容写进下一步的历史。
@@ -77,15 +100,6 @@ export function createSkillReadReferenceTool(
       description: '读取已加载 Skill 中声明的参考文件；超出剩余上下文预算的尾部会被截断并标记。',
       inputSchema: skillReadReferenceInputSchema,
       outputSchema: skillReadReferenceOutputSchema,
-      parametersJson: {
-        type: 'object',
-        properties: {
-          skillId: { type: 'string', description: '本次运行已加载的 Skill id' },
-          path: { type: 'string', description: 'Skill 清单中声明的参考文件路径' }
-        },
-        required: ['skillId', 'path'],
-        additionalProperties: false
-      },
       sideEffect: 'read',
       approval: 'never',
       proof: 'none',
@@ -101,19 +115,39 @@ export function createSkillReadReferenceTool(
         throw new AgentRuntimeError('SKILL_NOT_FOUND', { skillId: input.skillId })
       }
       const text = await runtime.readReference(skill, input.path)
-      const bytes = utf8Encoder.encode(text).byteLength
-      const cap = Math.min(
-        skill.limits.maxReferenceBytes,
-        Math.max(0, context.budget.remainingContextTokens * 3),
-        MAX_REFERENCE_OUTPUT_BYTES
+      return boundedSkillText(text, skill.limits.maxReferenceBytes, context.budget.remainingContextTokens)
+    }
+  )
+}
+
+/** 指令正文按需读取；清单只暴露名称、描述和参考路径，避免静态全文挤占每步上下文。 */
+export function createSkillReadInstructionsTool(
+  runtime: SkillRuntime,
+  skills: readonly LoadedSkill[]
+): ToolHandle {
+  return defineTool(
+    {
+      id: 'skill.read_instructions',
+      version: '1.0.0',
+      description: '读取已加载 Skill 的完整操作指令；在需要执行该 Skill 时调用。',
+      inputSchema: skillReadInstructionsInputSchema,
+      outputSchema: skillReadReferenceOutputSchema,
+      sideEffect: 'read',
+      approval: 'never',
+      proof: 'none',
+      timeoutMs: 5000,
+      maxOutputBytes: MAX_REFERENCE_OUTPUT_BYTES,
+      concurrency: 'safe'
+    },
+    async (input: SkillReadInstructionsInput, context: ToolContext): Promise<SkillReadReferenceOutput> => {
+      const skill = skills.find(
+        (candidate) => candidate.id === input.skillId && candidate.status === 'active'
       )
-      if (cap === 0) return { text: '', truncated: true, bytes }
-      const capped = bytes <= cap ? text : truncateToBytes(text, cap)
-      // 未触发字节截断时仍需确认真实信封大小；转义膨胀可能让完整文本超出工具上限。
-      if (bytes <= cap && serializedBytes(text, false, bytes) <= MAX_REFERENCE_OUTPUT_BYTES) {
-        return { text, truncated: false, bytes }
+      if (!skill) {
+        throw new AgentRuntimeError('SKILL_NOT_FOUND', { skillId: input.skillId })
       }
-      return { text: fitEnvelope(capped, bytes), truncated: true, bytes }
+      const text = await runtime.readInstructions(skill)
+      return boundedSkillText(text, Number.MAX_SAFE_INTEGER, context.budget.remainingContextTokens)
     }
   )
 }

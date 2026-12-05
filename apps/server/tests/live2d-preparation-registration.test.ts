@@ -427,14 +427,17 @@ describe('live2d preparation definitions', () => {
     })
 
     expect(live2dPreparationAuditModelDefinition.executionMode).toBe('model')
-    expect(live2dPreparationAuditModelDefinition.allowedTools).toEqual([IMAGE_INSPECT_TOOL_ID])
+    expect(live2dPreparationAuditModelDefinition.allowedTools).toEqual([
+      IMAGE_INSPECT_TOOL_ID,
+      IMAGE_OBSERVE_TOOL_ID
+    ])
     expect(live2dPreparationAuditModelDefinition.proposalSchema).toBe(
       LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA
     )
     expect(live2dPreparationAuditModelDefinition.ambiguityPolicy).toBe('fail_with_questions')
     expect(live2dPreparationAuditModelDefinition.limits).toMatchObject({
       maxSteps: 2,
-      maxToolCalls: 1,
+      maxToolCalls: 2,
       maxWallTimeMs: 600_000,
       contextBudgetTokens: 64_000
     })

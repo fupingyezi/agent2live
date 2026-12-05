@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  PROMPT_CATEGORIES,
-  PROMPT_SOURCES,
-  promptSyncOutputSchema,
-  type PromptSyncInput
-} from '@agent2live/contracts'
+import { promptSyncOutputSchema, type PromptSyncInput } from '@agent2live/contracts'
 import { AppError } from '../errors'
 import { specFixture } from '../../tests/fixtures/spec'
 import { applyPromptSyncOutput, buildPromptSyncMessages, parsePromptSyncOutput } from './sync'
@@ -156,25 +151,14 @@ describe('prompt sync pure functions', () => {
     expect(text).toContain('operations')
   })
 
-  it('spells out the strict operation, block, and conflict contract for the model', () => {
+  it('keeps business rules in the prompt and leaves JSON shape to the output contract', () => {
     const text = promptText(input())
-    expect(text).toContain(
-      'Return ONLY one JSON object with EXACTLY these keys: fullPrompt, operations, conflicts, warnings.'
-    )
-    expect(text).toContain('Every operations entry MUST use the key "op" (NOT "type")')
-    expect(text).toContain('{"op":"add","block":BLOCK}')
-    expect(text).toContain(
-      '{"op":"replace","blockId":"<existing-id>","before":"<exact current text>","after":"<new text>"}'
-    )
-    expect(text).toContain('{"op":"setWeight","blockId":"<existing-id>","before":1.2,"after":1.5}')
-    expect(text).toContain('{"op":"remove","blockId":"<existing-id>","before":"<exact current text>"}')
-    expect(text).toContain(
-      'BLOCK MUST have EXACTLY these keys: id, source, locked, category, label, text, weight, confidence, evidence, priority, requirementRefs, materialRefs.'
-    )
-    expect(text).toContain('conflicts MUST be an array of objects {"blockId":"<id>","message":"<text>"}')
-    expect(text).toContain('evidence MUST be an array of objects')
-    for (const source of PROMPT_SOURCES) expect(text).toContain(source)
-    for (const category of PROMPT_CATEGORIES) expect(text).toContain(category)
+    expect(text).toContain('supplied output contract')
+    expect(text).toContain('NEVER modify, remove, or replace a block')
+    expect(text).toContain('Put avoid or negative concepts only in negative blocks')
+    expect(text).not.toContain('EXACTLY these keys')
+    expect(text).not.toContain('BLOCK MUST have EXACTLY')
+    expect(text).not.toContain('Example BLOCK')
   })
 
   it('reports invalid JSON with a stable reason', () => {

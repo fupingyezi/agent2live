@@ -56,14 +56,6 @@ export function createArtifactReadTool(artifacts: ArtifactStore): ToolHandle {
       description: '按 artifactId 读取 staging/证据产物的文本内容；超过上限或二进制类型会被拒绝。',
       inputSchema: artifactReadInputSchema,
       outputSchema: artifactReadOutputSchema,
-      parametersJson: {
-        type: 'object',
-        properties: {
-          artifactId: { type: 'string', description: 'artifact 的 sha256 内容 id' }
-        },
-        required: ['artifactId'],
-        additionalProperties: false
-      },
       sideEffect: 'read',
       approval: 'never',
       proof: 'none',

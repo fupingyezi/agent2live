@@ -17,6 +17,7 @@ const workflowOmittingExternalAgent: WorkflowDefinition = {
 function state(overrides: Partial<DispatchState> = {}): DispatchState {
   return {
     dispatched: {},
+    dispatchedByDefinition: {},
     depth: 0,
     activeReadOnly: 0,
     activeWrite: 0,
@@ -200,5 +201,49 @@ describe('checkDispatch', () => {
         state({ depth: 1, activeReadOnly: 2 })
       )
     ).toEqual({ ok: true })
+  })
+
+  describe('declared stages', () => {
+    const staged: WorkflowDefinition = {
+      ...workflow,
+      stages: [
+        { definitionId: 'analyze', minCount: 2, maxCount: 3 },
+        { definitionId: 'script', minCount: 1, maxCount: 1 },
+        { definitionId: 'verify', minCount: 1, maxCount: 2 }
+      ]
+    }
+
+    it('rejects dispatches from definitions outside the stages', () => {
+      expect(
+        checkDispatch(staged, { type: 'agent', writesCandidate: false, definitionId: 'other' }, state())
+      ).toEqual({ ok: false, code: 'AGENT_DISPATCH_STAGE_NOT_ALLOWED' })
+    })
+
+    it('requires every earlier stage to reach its minimum', () => {
+      expect(
+        checkDispatch(
+          staged,
+          { type: 'agent', writesCandidate: true, definitionId: 'script' },
+          state({ dispatchedByDefinition: { analyze: 1 } })
+        )
+      ).toEqual({ ok: false, code: 'AGENT_DISPATCH_STAGE_ORDER' })
+    })
+
+    it('allows the next stage after earlier minima and enforces its own maximum', () => {
+      expect(
+        checkDispatch(
+          staged,
+          { type: 'agent', writesCandidate: true, definitionId: 'script' },
+          state({ dispatchedByDefinition: { analyze: 2 } })
+        )
+      ).toEqual({ ok: true })
+      expect(
+        checkDispatch(
+          staged,
+          { type: 'agent', writesCandidate: true, definitionId: 'script' },
+          state({ dispatchedByDefinition: { analyze: 2, script: 1 } })
+        )
+      ).toEqual({ ok: false, code: 'AGENT_DISPATCH_QUOTA_EXCEEDED' })
+    })
   })
 })

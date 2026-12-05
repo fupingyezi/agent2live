@@ -206,21 +206,21 @@ describe('visionInputFromAgentRun', () => {
 })
 
 describe('vision audit runtime ownership', () => {
-  it('keeps the audit model limited to the deterministic inspect report', () => {
+  it('keeps the audit model limited to inspect and fixed crop observation', () => {
     const definition = live2dPreparationAuditModelDefinition
-    expect(definition.allowedTools).toEqual([IMAGE_INSPECT_TOOL_ID])
-    expect(definition.allowedTools).not.toContain(IMAGE_OBSERVE_TOOL_ID)
+    expect(definition.allowedTools).toEqual([IMAGE_INSPECT_TOOL_ID, IMAGE_OBSERVE_TOOL_ID])
     expect(definition.allowedTools).not.toContain(IMAGE_GENERATE_TOOL_ID)
     expect(definition.outputSchema).toBe(visionObservationSchema)
     expect(definition.proposalSchema).toBe(LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA)
-    expect(definition.limits).toMatchObject({ maxSteps: 2, maxToolCalls: 1 })
+    expect(definition.limits).toMatchObject({ maxSteps: 2, maxToolCalls: 2 })
     expect(validateAgentDefinition(definition)).toEqual([])
   })
 
   it('documents the single subject image and fixed check ids in the system policy', () => {
     const policy = live2dPreparationAuditModelDefinition.systemPolicy
     expect(policy).toContain('single supplied subject image')
-    expect(policy).not.toContain('image.observe')
+    expect(policy).toContain('image.observe')
+    expect(policy).toContain('head, hands and feet')
     for (const id of SUITABILITY_CHECK_IDS) expect(policy).toContain(id)
   })
 })

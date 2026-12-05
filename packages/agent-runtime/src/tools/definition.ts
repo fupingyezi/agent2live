@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import { zodToJsonSchema } from 'zod-to-json-schema'
 import type { Clock, ToolScope } from '../contracts'
 
 export interface ToolContext {
@@ -86,7 +87,12 @@ export function toolSpecOf(spec: ToolSpecification<unknown, unknown>): {
   return {
     name: spec.id,
     description: spec.description,
-    parametersJson: spec.parametersJson ?? { type: 'object', properties: {} }
+    parametersJson:
+      spec.parametersJson ??
+      (zodToJsonSchema(spec.inputSchema, {
+        target: 'jsonSchema7',
+        $refStrategy: 'none'
+      }) as Record<string, unknown>)
   }
 }
 

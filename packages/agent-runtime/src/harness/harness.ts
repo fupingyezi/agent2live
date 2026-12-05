@@ -72,9 +72,15 @@ import {
   type ChildRunStatus
 } from '../orchestration/tool'
 import { createDefaultPolicyEngine } from '../policy/engine'
-import { rebuildHistory, verifyEventChain, verifyReplay, verifySystemHash } from '../replay/rebuild'
+import {
+  materializeSessionHistory,
+  rebuildHistory,
+  verifyEventChain,
+  verifyReplay,
+  verifySystemPolicy
+} from '../replay/rebuild'
 import { createSkillRuntime, type SkillRuntime } from '../skills/runtime'
-import { createSkillReadReferenceTool } from '../skills/tool'
+import { createSkillReadInstructionsTool, createSkillReadReferenceTool } from '../skills/tool'
 import type {
   LoadedSkill,
   SkillApprovalRecord,
@@ -83,6 +89,7 @@ import type {
   SkillStore
 } from '../skills/types'
 import { createArtifactReadTool } from '../tools/artifact'
+import { createToolResultReadTool } from '../tools/tool-result'
 import type { AgentToolGateway } from '../tools/definition'
 import { createToolRegistry, type ToolRegistry } from '../tools/registry'
 import { createStoreApprovalGate, withApprovalLifecycle, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval-gate'
@@ -98,7 +105,7 @@ import { selectSessionImages } from './session-images'
 import { buildSessionWindow, projectSessionMemory, type SessionMemoryProjection } from './session-memory'
 import { projectSessionMessages } from './session-messages'
 import { loadLoopSnapshot, resolveRunSnapshot } from './snapshot'
-import { delay, pause } from './timing'
+import { pause } from './timing'
 
 /** 存储型审批门仍从门面模块导出，宿主与测试的装配路径保持不变。 */
 export { createStoreApprovalGate } from './approval-gate'
@@ -1300,9 +1307,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     run: AgentRunRecord,
     definition: AgentDefinition,
     activeSkills: LoadedSkill[],
+    allowedTools: readonly string[],
     signal: AbortSignal | null
   ): Promise<ToolRegistry> {
-    if (definition.allowedTools.some((toolId) => toolId.startsWith('mcp.')) && deps.toolGateway.ready) {
+    if (allowedTools.some((toolId) => toolId.startsWith('mcp.')) && deps.toolGateway.ready) {
       await deps.toolGateway.ready()
     }
     const registry = createToolRegistry()
@@ -1312,16 +1320,38 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     if (deps.artifacts && !handles.some((handle) => handle.id === 'artifact.read')) {
       registry.register(createArtifactReadTool(deps.artifacts))
     }
+    if (!handles.some((handle) => handle.id === 'agent.tool_result.read')) {
+      registry.register(
+        createToolResultReadTool({
+          async read(currentRunId, callId) {
+            const events = await deps.runStore.readEvents(currentRunId, 0)
+            for (const event of events) {
+              const payload = eventRecord(event)
+              if (event.kind !== 'tool.result' || payload?.callId !== callId) continue
+              return payload.result
+            }
+            return null
+          }
+        })
+      )
+    }
     // Skill 参考读取工具只服务本轮实际加载成功的 Skill；未声明白名单时不暴露。
     if (
       activeSkills.length > 0 &&
-      definition.allowedTools.includes('skill.read_reference') &&
+      allowedTools.includes('skill.read_reference') &&
       !handles.some((handle) => handle.id === 'skill.read_reference')
     ) {
       registry.register(createSkillReadReferenceTool(skillRuntimeOf(), activeSkills))
     }
+    if (
+      activeSkills.length > 0 &&
+      allowedTools.includes('skill.read_instructions') &&
+      !handles.some((handle) => handle.id === 'skill.read_instructions')
+    ) {
+      registry.register(createSkillReadInstructionsTool(skillRuntimeOf(), activeSkills))
+    }
     const askUserProvided = handles.some((handle) => handle.id === 'agent.ask_user')
-    if (signal !== null && definition.allowedTools.includes('agent.ask_user') && !askUserProvided) {
+    if (signal !== null && allowedTools.includes('agent.ask_user') && !askUserProvided) {
       registry.register(createAskUserTool((input) => waitForUserAnswer(run, input, signal)))
     }
     const orchestration = definition.orchestration
@@ -1538,12 +1568,23 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
               seq: replay.seq
             })
           }
-          if (!verifySystemHash(existing, definition.systemPolicy)) {
-            throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SYSTEM_HASH_MISMATCH' })
+          const systemCheck = verifySystemPolicy(
+            existing,
+            definition.systemPolicy,
+            definition.systemPolicyVersion
+          )
+          if (systemCheck !== 'ok') {
+            throw new AgentRuntimeError('AGENT_SYSTEM_POLICY_CHANGED', {
+              reason:
+                systemCheck === 'version_changed' ? 'SYSTEM_POLICY_VERSION_CHANGED' : 'SYSTEM_HASH_MISMATCH'
+            })
           }
           // 崩溃点落在 user 与 assistant 事件之间时，重建历史已含该输入，循环仍会按投影再装配
           // 一条；相邻 user 消息对重放 hash 是一致的，待持久执行复用未消费输入后再消除。
-          initialHistory = await resolveHistoryMedia(rebuildHistory(existing, sessionPrefix), deps.media)
+          initialHistory = await resolveHistoryMedia(
+            rebuildHistory(existing, materializeSessionHistory(sessionPrefix)),
+            deps.media
+          )
         } catch (error) {
           const code = error instanceof AgentRuntimeError ? error.code : 'AGENT_REPLAY_INVALID'
           const details =
@@ -1585,7 +1626,16 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         }
         activeSkills = prepared.skills
       }
-      const registry = await buildToolRegistry(run, definition, activeSkills, controller.signal)
+      const allowedTools =
+        activeSkills.length === 0
+          ? definition.allowedTools
+          : skillRuntimeOf().effectiveTools(definition, activeSkills)
+      if (definition.allowedTools.length > 0 && allowedTools.length === 0) {
+        await emitter.emit({ kind: 'error', code: 'SKILL_TOOL_SET_EMPTY', retryable: false })
+        await failRun(run.id, 'SKILL_TOOL_SET_EMPTY')
+        return
+      }
+      const registry = await buildToolRegistry(run, definition, activeSkills, allowedTools, controller.signal)
       const orchestration = definition.orchestration
       const approvalGate = deps.approvalGate
         ? withApprovalLifecycle(deps.approvalGate, {
@@ -1615,6 +1665,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         runId: run.id,
         scope: run.scope,
         definition,
+        allowedTools,
         snapshot: loopSnapshot,
         registry,
         gateway: deps.providerGateways,
@@ -2345,10 +2396,16 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     if (unresolved === null || unresolved.length === 0) return false
     const waitingChild = run.status === 'waiting_child'
     // 只有悬空调用真的用到 Skill 参考读取时才加载 Skill，避免恢复路径重复 Skill 账本写入。
-    const activeSkills = unresolved.some((call) => call.toolId === 'skill.read_reference')
+    const activeSkills = unresolved.some(
+      (call) => call.toolId === 'skill.read_reference' || call.toolId === 'skill.read_instructions'
+    )
       ? await recoverySkills(run, definition)
       : []
-    const registry = await buildToolRegistry(run, definition, activeSkills, null)
+    const allowedTools =
+      activeSkills.length === 0
+        ? definition.allowedTools
+        : skillRuntimeOf().effectiveTools(definition, activeSkills)
+    const registry = await buildToolRegistry(run, definition, activeSkills, allowedTools, null)
     const attempts = unresolved.map((call) => {
       const spec = registry.resolve(call.toolId)
       return {
@@ -2357,7 +2414,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           toolId: call.toolId,
           version: spec?.version ?? '1.0.0',
           argumentsJson: call.argumentsJson,
-          allowedTools: definition.allowedTools
+          allowedTools
         })
       }
     })
@@ -2639,6 +2696,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
     return new Promise<AgentRunRecord>((resolve, reject) => {
       let done = false
+      const eventIterator = deps.eventBus ? deps.eventBus.subscribe(runId)[Symbol.asyncIterator]() : null
       function onTerminal(run: AgentRunRecord): void {
         finish(run)
       }
@@ -2651,6 +2709,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           })
       }
       function cleanup(): void {
+        if (eventIterator) void eventIterator.return?.()
         signal?.removeEventListener('abort', onAbort)
         const waiters = terminalWaiters.get(runId)
         waiters?.delete(onTerminal)
@@ -2672,25 +2731,31 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       terminalWaiters.set(runId, waiters)
       waiters.add(onTerminal)
       signal?.addEventListener('abort', onAbort, { once: true })
-      const poll = async (): Promise<void> => {
+      const inspect = async (): Promise<void> => {
+        const run = await deps.runStore.getRun(runId)
+        if (!run) {
+          fail(new AgentRuntimeError('AGENT_RUN_NOT_FOUND', { runId }))
+          return
+        }
+        if (isTerminalRunStatus(run.status)) finish(run)
+      }
+      const consumeEvents = async (): Promise<void> => {
+        if (!eventIterator) return
         try {
           while (!done) {
-            const run = await deps.runStore.getRun(runId)
-            if (!run) {
-              fail(new AgentRuntimeError('AGENT_RUN_NOT_FOUND', { runId }))
-              return
-            }
-            if (isTerminalRunStatus(run.status)) {
-              finish(run)
-              return
-            }
-            await delay(POLL_INTERVAL_MS)
+            const next = await eventIterator.next()
+            if (next.done || done) break
+            await inspect()
           }
+          if (!done) await inspect()
         } catch (error) {
           fail(error instanceof AgentRuntimeError ? error : new AgentRuntimeError('SYS_INTERNAL'))
         }
       }
-      void poll()
+      void inspect().catch((error: unknown) => {
+        fail(error instanceof AgentRuntimeError ? error : new AgentRuntimeError('SYS_INTERNAL'))
+      })
+      void consumeEvents()
     })
   }
 

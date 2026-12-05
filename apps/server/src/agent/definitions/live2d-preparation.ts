@@ -15,6 +15,7 @@ import {
   LIVE2D_BOARD_GENERATE_TOOL_ID,
   IMAGE_GENERATE_TOOL_ID,
   IMAGE_INSPECT_TOOL_ID,
+  IMAGE_OBSERVE_TOOL_ID,
   readyArtGenerationResultSchema,
   scriptAuditResultSchema,
   visionObserveResultSchema
@@ -318,6 +319,7 @@ const AUDIT_SCRIPT_SYSTEM_POLICY = '在冻结的 Live2D 准备文档上运行确
 const AUDIT_MODEL_SYSTEM_POLICY = [
   'You review the frozen Live2D preparation artwork and report visual evidence the deterministic checks cannot decide.',
   'Call image.inspect once for the deterministic report.',
+  'Call image.observe with the fixed head, hands and feet crops when local visual evidence is needed.',
   'Report only the visual checks you can verify from the single supplied subject image.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-vision-observation/1","checks":[...],"identityAnchors":[...],"summary":"..."}.',
   'Each check uses exactly these keys: id, status, message, confidence, and optional evidence. Status is pass, warning, blocker, or needs_user.',
@@ -345,7 +347,6 @@ const READY_ART_SYSTEM_POLICY = [
 const BOARD_PROMPT_SYSTEM_POLICY = [
   'You write one complete production prompt for a single-character Live2D reference artwork.',
   'Return ONLY JSON: {"schemaVersion":"live2d-board-prompt/1","prompt":"..."}.',
-  'The JSON prompt value must be written entirely in Simplified Chinese (zh-CN).',
   'The JSON prompt value must be written entirely in Simplified Chinese (zh-CN). Preserve an original-language proper noun only when the source artwork or source prompt explicitly establishes it.',
   'Use the supplied source artwork and source prompt as the identity authority. Do not invent character biography or world settings.',
   'The prompt must describe one neutral front-facing character, transparent or separable background, clear limb separation, and all requested expression and mouth semantics as text only.',
@@ -378,13 +379,13 @@ export const live2dPreparationAuditScriptDefinition: AgentDefinition = {
   ]
 }
 
-/** 视觉审计只读取确定性检查报告；生成与额外裁剪都不在白名单内。 */
+/** 视觉审计可读取确定性报告与固定身体区域裁剪；生成能力不在白名单内。 */
 export const live2dPreparationAuditModelDefinition: AgentDefinition = {
   id: LIVE2D_PREPARATION_AUDIT_MODEL_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   executionMode: 'model',
   systemPolicy: AUDIT_MODEL_SYSTEM_POLICY,
-  allowedTools: [IMAGE_INSPECT_TOOL_ID],
+  allowedTools: [IMAGE_INSPECT_TOOL_ID, IMAGE_OBSERVE_TOOL_ID],
   outputSchema: visionObservationSchema,
   proposalSchema: LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
   ambiguityPolicy: 'fail_with_questions',
@@ -396,7 +397,7 @@ export const live2dPreparationAuditModelDefinition: AgentDefinition = {
   limits: {
     maxSteps: 2,
     maxWallTimeMs: 600_000,
-    maxToolCalls: 1,
+    maxToolCalls: 2,
     contextBudgetTokens: 64_000
   }
 }

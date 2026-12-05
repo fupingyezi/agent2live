@@ -56,6 +56,7 @@ export interface SkillRuntime {
   skillToolsAllowed(definition: AgentDefinition, skill: LoadedSkill): boolean
   assertSkillToolsAllowed(definition: AgentDefinition, skills: readonly LoadedSkill[]): void
   contributeSections(skills: readonly LoadedSkill[]): ContextSection[]
+  readInstructions(skill: LoadedSkill): Promise<string>
   readReference(skill: LoadedSkill, path: string): Promise<string>
 }
 
@@ -224,6 +225,7 @@ async function loadSkillFiles(store: SkillStore, ref: SkillRef): Promise<Validat
       version: declared.version,
       hash,
       title: declared.title,
+      description: declared.description ?? declared.title,
       instructions: instructionFile.text,
       references: [...declared.references],
       allowedTools: [...declared.allowedTools],
@@ -274,26 +276,29 @@ export function createSkillRuntime(options: SkillRuntimeOptions): SkillRuntime {
 
   function skillToolsAllowed(definition: AgentDefinition, skill: LoadedSkill): boolean {
     const allowed = new Set(definition.allowedTools)
-    return skill.allowedTools.every((tool) => allowed.has(tool))
+    if (definition.allowedTools.length === 0) return true
+    return skill.allowedTools.some((tool) => allowed.has(tool))
   }
 
-  /** Skill 只能声明依赖；实际工具集始终由 definition 决定，声明超集即拒绝运行。 */
+  /** 声明超出定义的 Skill 能力会被交集裁掉；交集为空说明该 Skill 对此运行无可用能力。 */
   function assertSkillToolsAllowed(definition: AgentDefinition, skills: readonly LoadedSkill[]): void {
-    const allowed = new Set(definition.allowedTools)
     for (const skill of skills) {
-      const denied = skill.allowedTools.filter((tool) => !allowed.has(tool))
-      if (denied.length === 0) continue
-      throw new AgentRuntimeError('SKILL_TOOL_NOT_ALLOWED', {
-        skillId: skill.id,
-        skillVersion: skill.version,
-        tools: denied
-      })
+      if (!skillToolsAllowed(definition, skill)) {
+        throw new AgentRuntimeError('SKILL_TOOL_SET_EMPTY', {
+          skillId: skill.id,
+          skillVersion: skill.version
+        })
+      }
     }
   }
 
-  /** 有效工具集恒等于定义白名单；绑定 Skill 不参与求交，避免隐式缩小权限。 */
-  function effectiveTools(definition: AgentDefinition, _skills: readonly LoadedSkill[]): string[] {
-    return [...definition.allowedTools]
+  /** Skill 只能收窄定义白名单；多个 Skill 同时生效时取共同授权。 */
+  function effectiveTools(definition: AgentDefinition, skills: readonly LoadedSkill[]): string[] {
+    const active = skills.filter((skill) => skill.status === 'active')
+    if (active.length === 0) return [...definition.allowedTools]
+    return definition.allowedTools.filter((tool) =>
+      active.every((skill) => skill.allowedTools.includes(tool))
+    )
   }
 
   function contributeSections(skills: readonly LoadedSkill[]): ContextSection[] {
@@ -303,9 +308,22 @@ export function createSkillRuntime(options: SkillRuntimeOptions): SkillRuntime {
         (skill): ContextSection => ({
           id: `skill:${skill.id}@${skill.version}`,
           kind: 'summary',
-          text: `# ${skill.title}\n\n${skill.instructions}`
+          text: [
+            `# ${skill.title}`,
+            skill.description,
+            '使用 skill.read_instructions 读取指令正文。',
+            `可用参考：${skill.references.length > 0 ? skill.references.join(', ') : '(none)'}`
+          ].join('\n\n')
         })
       )
+  }
+
+  async function readInstructions(skill: LoadedSkill): Promise<string> {
+    const record = records.get(skillKey(skill))
+    if (!record) {
+      throw new AgentRuntimeError('SKILL_INVALID', { detail: 'skill_not_loaded', skillId: skill.id })
+    }
+    return skill.instructions
   }
 
   async function readReference(skill: LoadedSkill, path: string): Promise<string> {
@@ -335,6 +353,7 @@ export function createSkillRuntime(options: SkillRuntimeOptions): SkillRuntime {
     skillToolsAllowed,
     assertSkillToolsAllowed,
     contributeSections,
+    readInstructions,
     readReference
   }
 }

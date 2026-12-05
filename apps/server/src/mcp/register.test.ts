@@ -386,7 +386,7 @@ describe('registerApprovedMcpTools', () => {
   it('skips a tool whose schema uses unsupported JSON Schema constructs', async () => {
     const schema = {
       type: 'object',
-      properties: { query: { oneOf: [{ type: 'string' }, { type: 'number' }] } }
+      patternProperties: { '^query$': { type: 'string' } }
     }
     const source = new FakeToolSource()
     const record = definitionOf('export_psd', schema)
@@ -408,7 +408,7 @@ describe('registerApprovedMcpTools', () => {
   it('keeps registering other tools when one schema is unsupported', async () => {
     const badSchema = {
       type: 'object',
-      properties: { query: { oneOf: [{ type: 'string' }, { type: 'number' }] } }
+      patternProperties: { '^query$': { type: 'string' } }
     }
     const source = new FakeToolSource()
     const good = definitionOf('good_tool')

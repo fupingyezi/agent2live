@@ -659,7 +659,9 @@ describe('run skill bindings', () => {
       )!.payload as { skills: Array<{ hash: string }>; rejected: unknown[] }
       expect(secondPayload.rejected).toEqual([])
       expect(secondPayload.skills).toEqual([expect.objectContaining({ hash: hashB, status: 'active' })])
-      expect(calls[1]!.messages.find((message) => message.role === 'user')!.text).toContain('变更后的内容')
+      const approvedContext = calls[1]!.messages.find((message) => message.role === 'user')!.text
+      expect(approvedContext).toContain('使用 skill.read_instructions 读取指令正文')
+      expect(approvedContext).not.toContain('变更后的内容')
     } finally {
       await harness.close()
     }
@@ -770,9 +772,9 @@ describe('run skill bindings', () => {
         { skillId: ref.id, skillVersion: ref.version, skillHash: pending!.hash, status: 'active' }
       ])
       expect(ctx.calls).toHaveLength(2)
-      expect(ctx.calls[1]!.messages.find((message) => message.role === 'user')!.text).toContain(
-        '变更后的内容'
-      )
+      const thirdContext = ctx.calls[1]!.messages.find((message) => message.role === 'user')!.text
+      expect(thirdContext).toContain('使用 skill.read_instructions 读取指令正文')
+      expect(thirdContext).not.toContain('变更后的内容')
     } finally {
       await ctx.harness.close()
     }
@@ -919,7 +921,8 @@ describe('run skill bindings', () => {
       expect(payload.rejected).toEqual([])
       expect(payload.skills).toEqual([expect.objectContaining({ hash: approved.hash, status: 'active' })])
       const user = ctx.calls[0]!.messages.find((message) => message.role === 'user')!
-      expect(user.text).toContain('初始内容')
+      expect(user.text).toContain('使用 skill.read_instructions 读取指令正文')
+      expect(user.text).not.toContain('初始内容')
     } finally {
       await ctx.harness.close()
     }

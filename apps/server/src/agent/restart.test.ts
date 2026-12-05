@@ -400,7 +400,7 @@ describe('workflow budget restart recovery', () => {
     await harness.resume(parentId)
     const settled = await harness.awaitTerminal(parentId)
     expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_BUDGET_EXHAUSTED')
+    expect(settled.errorCode).toBe('AGENT_BUDGET_LEDGER')
     expect(providerCalls).toBe(0)
   })
 })
@@ -531,7 +531,7 @@ describe('waiting_user restart recovery', () => {
     expect(calls).toHaveLength(2)
     const resumedCall = calls[1]!
     const resumedUsers = resumedCall.messages.filter((message) => message.role === 'user')
-    expect(resumedUsers).toHaveLength(2)
+    expect(resumedUsers).toHaveLength(1)
     expect(resumedUsers.some((message) => message.text.includes('yes'))).toBe(false)
     const resumedTools = resumedCall.messages.filter((message) => message.role === 'tool')
     expect(resumedTools).toHaveLength(1)

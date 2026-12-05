@@ -28,6 +28,10 @@ export type { PreparedToolCall } from './tools/registry'
 /** 按 artifactId 读取文本产物的只读内置工具；是否可见仍由定义白名单决定。 */
 export { createArtifactReadTool } from './tools/artifact'
 
+/** 按 callId 读取本 Run 原始工具结果；用于压缩后的按需恢复。 */
+export { createToolResultReadTool } from './tools/tool-result'
+export type { ToolResultReader } from './tools/tool-result'
+
 /** 单 Agent 循环与执行预算。 */
 export * from './loop/engine'
 

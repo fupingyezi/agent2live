@@ -70,7 +70,14 @@ export function createServerMediaResolver(input: { assets: AssetService }): Medi
   return {
     async resolve(assetId) {
       const { asset, bytes } = input.assets.openContent(assetId)
-      return { assetId, mimeType: asset.mediaType, data: bytes, hash: sha256Hex(bytes) }
+      return {
+        assetId,
+        mimeType: asset.mediaType,
+        data: bytes,
+        hash: sha256Hex(bytes),
+        ...(asset.width === null ? {} : { width: asset.width }),
+        ...(asset.height === null ? {} : { height: asset.height })
+      }
     }
   }
 }
@@ -101,6 +108,7 @@ export function createServerBaseVerifier(input: {
 // Harness 按运行注入这些工具；领域工具若复用同名 id，分派会被宿主实现遮蔽，因此在组装期拒绝。
 const HARNESS_INJECTED_TOOL_IDS = [
   'artifact.read',
+  'agent.tool_result.read',
   'skill.read_reference',
   'agent.ask_user',
   'orchestration.dispatch'

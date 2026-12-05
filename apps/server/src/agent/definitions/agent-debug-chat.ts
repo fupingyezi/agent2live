@@ -15,6 +15,7 @@ const debugContextSchema = z
 const SYSTEM_POLICY = [
   'You are the Agent2Live Agent debug conversation assistant.',
   'Answer only from the supplied debug context and Session history.',
+  'When a missing fact makes the answer ambiguous, use agent.ask_user instead of guessing.',
   'Do not claim that a tool ran, a candidate was applied, or a project changed unless that event is present in the provided history.',
   'Return exactly one JSON object with a non-empty message field and no markdown or surrounding text.'
 ].join('\n')
@@ -24,14 +25,14 @@ export const agentDebugChatDefinition: AgentDefinition = {
   version: AGENT_DEBUG_CHAT_VERSION,
   executionMode: 'model',
   systemPolicy: SYSTEM_POLICY,
-  allowedTools: [],
+  allowedTools: ['agent.ask_user'],
   outputSchema: z
     .object({
       message: z.string().trim().min(1).max(20_000)
     })
     .strict(),
   proposalSchema: 'agent-debug-chat/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityPolicy: 'ask',
   projection: {
     id: 'agent.debug.chat.context',
     version: '1.0.0',
@@ -56,9 +57,9 @@ export const agentDebugChatDefinition: AgentDefinition = {
     }
   },
   limits: {
-    maxSteps: 1,
+    maxSteps: 2,
     maxWallTimeMs: 120_000,
-    maxToolCalls: 0,
+    maxToolCalls: 1,
     contextBudgetTokens: 32_000
   }
 }

@@ -124,20 +124,21 @@ async function createReadyCandidates(
     }
   })
   expect(created.statusCode).toBe(202)
-  const { generationId, jobId } = created.json<{ generationId: string; jobId: string }>()
-  await ctx.services.jobs.tick()
+  const { runId } = created.json<{ runId: string }>()
+  await ctx.services.agent.harness.awaitTerminal(runId)
   const fetched = await ctx.app.inject({
     method: 'GET',
-    url: `/api/v1/generations/${generationId}`,
+    url: `/api/v1/generations/by-agent-run/${runId}`,
     headers: ctx.auth
   })
   expect(fetched.statusCode).toBe(200)
   const generation = fetched.json<{
+    id: string
     status: string
     candidates: Array<{ id: string; assetId: string; status: string }>
   }>()
   expect(generation.status).toBe('succeeded')
-  return { generationId, jobId, candidates: generation.candidates }
+  return { generationId: generation.id, candidates: generation.candidates }
 }
 
 async function currentProject(ctx: Ctx, projectId: string) {

@@ -22,6 +22,7 @@ export const skillManifestSchema = z
     id: skillIdSchema,
     version: skillVersionSchema,
     title: z.string().min(1).max(200),
+    description: z.string().trim().min(1).max(500).optional(),
     instructions: z.literal('instructions.md'),
     references: z
       .array(

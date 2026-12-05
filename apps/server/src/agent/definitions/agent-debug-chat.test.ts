@@ -3,12 +3,13 @@ import { validateAgentDefinition } from '@agent2live/agent-runtime'
 import { AGENT_DEBUG_CHAT_ID, AGENT_DEBUG_CHAT_VERSION, agentDebugChatDefinition } from './agent-debug-chat'
 
 describe('agentDebugChatDefinition', () => {
-  it('declares a tool-free conversational model run', () => {
+  it('declares a conversational model run with structured follow-up questions', () => {
     expect(agentDebugChatDefinition).toMatchObject({
       id: AGENT_DEBUG_CHAT_ID,
       version: AGENT_DEBUG_CHAT_VERSION,
       executionMode: 'model',
-      allowedTools: []
+      allowedTools: ['agent.ask_user'],
+      ambiguityPolicy: 'ask'
     })
     expect(validateAgentDefinition(agentDebugChatDefinition)).toEqual([])
   })

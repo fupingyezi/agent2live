@@ -1316,7 +1316,7 @@ describe('bounded session history', () => {
     const compactingDefinition: AgentDefinition = {
       ...definition,
       id: 'test.session.compact-budget',
-      limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0, contextBudgetTokens: 2_000 }
+      limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0, contextBudgetTokens: 4_000 }
     }
     const { harness, runs, store, events } = harnessWith({
       definitions: [definition, compactingDefinition, sessionSummaryDefinition],
@@ -1385,7 +1385,7 @@ describe('bounded session history', () => {
     const compactingDefinition: AgentDefinition = {
       ...definition,
       id: 'test.session.compact-fallback',
-      limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0, contextBudgetTokens: 2_500 }
+      limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0, contextBudgetTokens: 4_500 }
     }
     const { harness, runs, store, events } = harnessWith({
       definitions: [definition, compactingDefinition, sessionSummaryDefinition],
@@ -3241,7 +3241,7 @@ describe('resume durable history verification', () => {
     await harness.resume(run.id)
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
+    expect(settled.errorCode).toBe('AGENT_SYSTEM_POLICY_CHANGED')
     expect(calls).toHaveLength(0)
   })
 
@@ -3477,7 +3477,7 @@ describe('resume compaction continuity', () => {
     ...definition,
     id: 'test.compactionResume',
     allowedTools: ['test.blob'],
-    limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 10, contextBudgetTokens: 1800 }
+    limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 10, contextBudgetTokens: 1200 }
   }
 
   function resumeBlobTool(): ToolHandle {
@@ -4688,7 +4688,8 @@ describe('child run orchestration', () => {
         status: 'completed',
         outputHash: hashCanonical({ ok: true }),
         costUsd: 0.1,
-        durationMs: 5
+        durationMs: 5,
+        audit: 'summary_only'
       }
     })
     expect(toolResults(events, run.id)).toMatchObject([
@@ -4728,7 +4729,7 @@ describe('child run orchestration', () => {
     const settled = await harness.awaitTerminal(run.id)
     // 外部成本记入共享账本后，下一步的预算检查必须看到耗尽。
     expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_BUDGET_EXHAUSTED')
+    expect(settled.errorCode).toBe('AGENT_BUDGET_LEDGER')
     expect((events.get(run.id) ?? []).some((event) => event.kind === 'external_agent.summary')).toBe(true)
   })
 
@@ -4765,7 +4766,7 @@ describe('child run orchestration', () => {
 
     // 摘要照常计费：即便输出不能序列化，成本也必须耗尽预算并阻止下一步。
     expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_BUDGET_EXHAUSTED')
+    expect(settled.errorCode).toBe('AGENT_BUDGET_LEDGER')
     const summaries = (events.get(run.id) ?? []).filter((event) => event.kind === 'external_agent.summary')
     expect(summaries).toHaveLength(1)
     expect(summaries[0]?.payload).toEqual({
@@ -4775,7 +4776,8 @@ describe('child run orchestration', () => {
         status: 'failed',
         outputHash: null,
         costUsd: 1,
-        durationMs: 5
+        durationMs: 5,
+        audit: 'summary_only'
       }
     })
   })
@@ -4931,7 +4933,7 @@ describe('child run orchestration', () => {
     })
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_BUDGET_EXHAUSTED')
+    expect(settled.errorCode).toBe('AGENT_BUDGET_LEDGER')
   })
 })
 
@@ -4943,7 +4945,7 @@ const skillManifest = {
   instructions: 'instructions.md',
   references: ['references/roles.md'],
   resources: [],
-  allowedTools: ['layer.read'],
+  allowedTools: ['layer.read', 'skill.read_reference', 'skill.read_instructions'],
   limits: { maxReferenceBytes: 1024, maxTotalBytes: 4096 }
 }
 
@@ -5118,7 +5120,8 @@ describe('skill loading and reference tool', () => {
     expect(system.text).not.toContain('按角色判断图层归属')
     const user = calls[0]!.messages.find((message) => message.role === 'user')!
     expect(user.text).toContain('# 图层助手')
-    expect(user.text).toContain('按角色判断图层归属')
+    expect(user.text).toContain('使用 skill.read_instructions 读取指令正文')
+    expect(user.text).not.toContain('按角色判断图层归属')
   })
 
   it('audits undeclared skill files without exposing their content', async () => {
@@ -5181,7 +5184,7 @@ describe('skill loading and reference tool', () => {
     expect(payload.rejected).toEqual([{ id: 'layer-helper', version: '1.0.0', reason: 'SKILL_INVALID' }])
   })
 
-  it('excludes skills outside the definition tool whitelist and keeps the run alive', async () => {
+  it('loads skill guidance while intersecting unavailable tools out of the run', async () => {
     const calls: ProviderChatInput[] = []
     const { harness, events } = harnessWith({
       definitions: [skillDefinitionOf({ allowedTools: [] })],
@@ -5199,10 +5202,8 @@ describe('skill loading and reference tool', () => {
       skills: unknown[]
       rejected: Array<{ id: string; version: string; reason: string }>
     }
-    expect(payload.skills).toEqual([])
-    expect(payload.rejected).toMatchObject([
-      { id: 'layer-helper', version: '1.0.0', reason: 'SKILL_TOOL_NOT_ALLOWED' }
-    ])
+    expect(payload.skills).toHaveLength(1)
+    expect(payload.rejected).toEqual([])
     const user = calls[0]!.messages.find((message) => message.role === 'user')!
     expect(user.text).not.toContain('按角色判断图层归属')
   })

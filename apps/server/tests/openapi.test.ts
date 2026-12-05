@@ -235,7 +235,7 @@ describe('openapi manifest groups', () => {
 
   it('covers agent runs, their event stream, and local approvals', () => {
     const group = manifest.filter((operation) => operation.group === 'agent')
-    expect(group).toHaveLength(17)
+    expect(group).toHaveLength(20)
     expect(group.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
       expect.arrayContaining([
         'GET /api/v1/agent-runtime/capabilities',

@@ -544,7 +544,8 @@ describe('orchestration.dispatch external agents', () => {
         status: 'completed',
         outputHash: hashCanonical({ ok: true }),
         costUsd: 0.25,
-        durationMs: 120
+        durationMs: 120,
+        audit: 'summary_only'
       }
     ])
     // 外部 run 没有 agent_runs 行：不落 child result，也不进入子结果回调。
@@ -585,7 +586,8 @@ describe('orchestration.dispatch external agents', () => {
         status: 'failed',
         outputHash: hashCanonical({ reason: 'crash' }),
         costUsd: 0.1,
-        durationMs: 30
+        durationMs: 30,
+        audit: 'summary_only'
       }
     ])
   })
@@ -616,7 +618,8 @@ describe('orchestration.dispatch external agents', () => {
         status: 'failed',
         outputHash: null,
         costUsd: null,
-        durationMs: 10
+        durationMs: 10,
+        audit: 'summary_only'
       }
     ])
   })
@@ -693,7 +696,8 @@ describe('orchestration.dispatch external agents', () => {
         status: 'failed',
         outputHash: null,
         costUsd: null,
-        durationMs: 0
+        durationMs: 0,
+        audit: 'summary_only'
       }
     ])
   })
@@ -753,7 +757,8 @@ describe('orchestration.dispatch external agents', () => {
         status: 'cancelled',
         outputHash: null,
         costUsd: null,
-        durationMs: 0
+        durationMs: 0,
+        audit: 'summary_only'
       }
     ])
     // 取消路径也必须释放并发槽位：同一工具在只读并发上限 1 下还能继续派发。
@@ -842,7 +847,8 @@ describe('orchestration.dispatch external agents', () => {
           status,
           outputHash: null,
           costUsd: 0.5,
-          durationMs: 7
+          durationMs: 7,
+          audit: 'summary_only'
         }
       ])
       expect(interrupts).toBe(0)
@@ -995,7 +1001,8 @@ describe('orchestration.dispatch external agents', () => {
           status: 'failed',
           outputHash: null,
           costUsd: 0.4,
-          durationMs: 25
+          durationMs: 25,
+          audit: 'summary_only'
         }
       ])
     }
@@ -1049,7 +1056,8 @@ describe('orchestration.dispatch external agents', () => {
         status: 'cancelled',
         outputHash: null,
         costUsd: null,
-        durationMs: 0
+        durationMs: 0,
+        audit: 'summary_only'
       }
     ])
   })

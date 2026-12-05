@@ -8,7 +8,8 @@ import {
   SESSION_TAIL_RATIO,
   compactionTriggerTokens,
   estimateHistoryTokens,
-  estimateTokens
+  estimateTokens,
+  mediaTokenEstimate
 } from './tokens'
 
 describe('compactionTriggerTokens', () => {
@@ -37,6 +38,11 @@ describe('compactionTriggerTokens', () => {
 })
 
 describe('estimateHistoryTokens', () => {
+  it('counts CJK text above the legacy three-characters-per-token estimate', () => {
+    expect(estimateTokens('你好世界')).toBe(3)
+    expect(estimateTokens('abcdef')).toBe(2)
+  })
+
   it('counts text and image references on the same scale as assembly', () => {
     expect(estimateTokens('abcdef')).toBe(2)
     const imageOnly: AgentMessage[] = [
@@ -54,6 +60,24 @@ describe('estimateHistoryTokens', () => {
       }
     ]
     expect(estimateHistoryTokens(imageOnly)).toBe(MEDIA_TOKEN_ESTIMATE)
+    const sizedImage: AgentMessage[] = [
+      {
+        role: 'user',
+        text: '',
+        images: [
+          {
+            assetId: 'ast_2',
+            mimeType: 'image/png',
+            data: Buffer.alloc(0),
+            hash: 'b'.repeat(64),
+            width: 2_048,
+            height: 2_048
+          }
+        ]
+      }
+    ]
+    expect(mediaTokenEstimate(2_048, 2_048)).toBe(5_593)
+    expect(estimateHistoryTokens(sizedImage)).toBe(5_593)
     const mixed: AgentMessage[] = [
       { role: 'user', text: 'abc' },
       { role: 'tool', toolCallId: 'c1', text: 'abcdef' }

@@ -246,7 +246,7 @@ describe('Session memory compaction integration', () => {
     const memory = await store.getSessionMemory(sessionId)
     expect(memory).toMatchObject({
       sessionId,
-      throughRunId: seedRuns.at(-2)!.id,
+      throughRunId: seedRuns.at(-1)!.id,
       summary: '用户连续调整了多个图层，并保留了每轮图片的 assetId 索引。'
     })
     expect(memory?.sourceHash).toMatch(/^[0-9a-f]{64}$/)
@@ -306,7 +306,7 @@ describe('Session memory compaction integration', () => {
   it('keeps the latest tail after summary failures and stops after three attempts', async () => {
     const runtime = createRuntime({
       contextBudgetTokens: 5_000,
-      seedNoteLength: 12_000,
+      seedNoteLength: 16_000,
       summaryFails: true
     })
     const { db, store, harness, definition, summaryMode, summaryCalls, mainCalls } = runtime

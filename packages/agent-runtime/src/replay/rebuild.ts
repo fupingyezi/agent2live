@@ -5,6 +5,7 @@ import {
   type AgentImagePart,
   type AgentMessage,
   type PersistedAgentEvent,
+  type ProviderResponseFormat,
   type ProviderToolCall
 } from '../contracts'
 import { chainEventHash } from '../events/emitter'
@@ -17,8 +18,10 @@ interface ReplayRequest {
   connectionId: string
   modelId: string
   maxTokens: number
-  responseFormat: 'json' | null
+  responseFormat: ProviderResponseFormat | null
+  promptCacheKey?: string
   systemHash: string
+  systemPolicyVersion?: string
   contextHash: string
   outputContractHash?: string
 }
@@ -108,8 +111,16 @@ function userMessageOf(payload: unknown, seq: number): { message: AgentMessage; 
   const contextHash = stringOf(body, 'contextHash', seq)
   const text = stringOf(message, 'text', seq)
   const images = imagePartsOf(message.images, seq)
+  const contextOnly = body.contextOnly === true
+  const retainedText = body.retainedText === undefined ? undefined : stringOf(body, 'retainedText', seq)
   return {
-    message: images.length > 0 ? { role: 'user', text, images } : { role: 'user', text },
+    message: {
+      role: 'user',
+      text,
+      ...(images.length > 0 ? { images } : {}),
+      ...(contextOnly ? { contextOnly: true as const } : {}),
+      ...(retainedText === undefined ? {} : { retainedText })
+    },
     contextHash
   }
 }
@@ -230,15 +241,40 @@ function readRequest(value: unknown, seq: number): ReplayRequest {
     fail('REQUEST_INVALID', seq, { field: 'maxTokens' })
   }
   const responseFormat = body.responseFormat
-  if (responseFormat !== 'json' && responseFormat !== null) {
+  let parsedResponseFormat: ProviderResponseFormat | null
+  if (responseFormat === 'json' || responseFormat === null) {
+    parsedResponseFormat = responseFormat
+  } else {
+    const structured = recordOf(responseFormat)
+    if (
+      !structured ||
+      structured.type !== 'json_schema' ||
+      typeof structured.name !== 'string' ||
+      structured.strict !== true ||
+      !recordOf(structured.schema)
+    ) {
+      fail('REQUEST_INVALID', seq, { field: 'responseFormat' })
+    }
+    parsedResponseFormat = {
+      type: 'json_schema',
+      name: structured.name,
+      strict: true,
+      schema: structured.schema as Record<string, unknown>
+    }
+  }
+  if (responseFormat !== 'json' && responseFormat !== null && parsedResponseFormat === null) {
     fail('REQUEST_INVALID', seq, { field: 'responseFormat' })
   }
   return {
     connectionId: stringOf(body, 'connectionId', seq),
     modelId: stringOf(body, 'modelId', seq),
     maxTokens,
-    responseFormat,
+    responseFormat: parsedResponseFormat,
+    ...(body.promptCacheKey === undefined ? {} : { promptCacheKey: stringOf(body, 'promptCacheKey', seq) }),
     systemHash: stringOf(body, 'systemHash', seq),
+    ...(body.systemPolicyVersion === undefined
+      ? {}
+      : { systemPolicyVersion: stringOf(body, 'systemPolicyVersion', seq) }),
     contextHash: stringOf(body, 'contextHash', seq),
     ...(body.outputContractHash === undefined
       ? {}
@@ -249,6 +285,10 @@ function readRequest(value: unknown, seq: number): ReplayRequest {
 function appendEvent(state: ReplayState, event: PersistedAgentEvent): void {
   if (event.kind === 'user.message') {
     assertNoOutstandingCalls(state, event.seq)
+    state.messages = state.messages.flatMap((message) => {
+      if (!message.contextOnly) return [message]
+      return message.retainedText === undefined ? [] : [{ role: 'user' as const, text: message.retainedText }]
+    })
     const user = userMessageOf(event.payload, event.seq)
     state.messages.push(user.message)
     state.lastUserContextHash = user.contextHash
@@ -298,6 +338,15 @@ export function rebuildHistory(
     fail('TOOL_RESULTS_MISSING', ordered.at(-1)?.seq ?? 0, { calls: [...state.outstandingCalls] })
   }
   return state.messages
+}
+
+/** 跨 run 的 Session 历史保留一次原始请求文本；同 run 内仍由步骤装配去重。 */
+export function materializeSessionHistory(messages: readonly AgentMessage[]): AgentMessage[] {
+  return messages.map((message) => {
+    if (!message.contextOnly) return message
+    const { contextOnly: _contextOnly, retainedText: _retainedText, ...rest } = message
+    return rest
+  })
 }
 
 /**
@@ -363,4 +412,35 @@ export function verifySystemHash(events: PersistedAgentEvent[], systemPolicy: st
     recorded = stringOf(request, 'systemHash', event.seq)
   }
   return recorded === null || recorded === hashCanonical(systemPolicy)
+}
+
+/** 版本变化优先于 hash 错误；未携带版本的旧事件仍按 hash 兼容校验。 */
+export function verifySystemPolicy(
+  events: PersistedAgentEvent[],
+  systemPolicy: string,
+  systemPolicyVersion?: string
+): 'ok' | 'version_changed' | 'system_changed' {
+  let recordedVersion: string | undefined
+  let recordedHash: string | null = null
+  for (const event of events) {
+    if (event.kind !== 'assistant.message') continue
+    const body = recordOf(event.payload)
+    if (!body) fail('MESSAGE_INVALID', event.seq, { kind: 'assistant.message' })
+    const request = recordOf(body.request)
+    if (!request) fail('REQUEST_INVALID', event.seq)
+    recordedHash = stringOf(request, 'systemHash', event.seq)
+    recordedVersion =
+      request.systemPolicyVersion === undefined
+        ? undefined
+        : stringOf(request, 'systemPolicyVersion', event.seq)
+  }
+  if (recordedHash === null) return 'ok'
+  if (
+    recordedVersion !== undefined &&
+    systemPolicyVersion !== undefined &&
+    recordedVersion !== systemPolicyVersion
+  ) {
+    return 'version_changed'
+  }
+  return recordedHash === hashCanonical(systemPolicy) ? 'ok' : 'system_changed'
 }

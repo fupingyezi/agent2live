@@ -376,7 +376,10 @@ export const providerCapabilitiesSchema = z
       .object({
         maxImages: z.number().int().min(0).max(32),
         maxPromptChars: z.number().int().min(1000).max(1_000_000),
-        supportsVision: z.boolean()
+        supportsVision: z.boolean(),
+        supportsStructuredOutputs: z.boolean().optional(),
+        supportsPromptCache: z.boolean().optional(),
+        maxOutputTokens: z.number().int().positive().max(1_000_000).optional()
       })
       .strict()
       .optional(),

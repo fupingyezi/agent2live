@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { defineTool, type ToolSpecification } from './definition'
+import { defineTool, toolSpecOf, type ToolSpecification } from './definition'
 import { createToolRegistry, type PrepareInput } from './registry'
 import { AgentRuntimeError } from '../contracts'
 
@@ -71,6 +71,40 @@ describe('ToolRegistry', () => {
     const registry = registryWith()
     expect(registry.listFor(['test.echo']).map((spec) => spec.id)).toEqual(['test.echo'])
     expect(registry.listFor([])).toEqual([])
+  })
+
+  it('derives the model tool schema from the runtime zod contract', () => {
+    const schema = z
+      .object({
+        mode: z.enum(['a', 'b']),
+        count: z.number().int().positive()
+      })
+      .strict()
+    const handle = defineTool(
+      {
+        id: 'test.schema',
+        version: '1.0.0',
+        description: 'schema',
+        inputSchema: schema,
+        outputSchema: z.object({}),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async () => ({})
+    )
+    const spec = toolSpecOf(registryWith(handle).resolve('test.schema')!)
+    expect(spec.parametersJson).toMatchObject({
+      type: 'object',
+      properties: {
+        mode: { enum: ['a', 'b'] },
+        count: { type: 'integer' }
+      },
+      required: ['mode', 'count'],
+      additionalProperties: false
+    })
   })
 
   it('prepare returns a frozen call with hashes without running the implementation', () => {

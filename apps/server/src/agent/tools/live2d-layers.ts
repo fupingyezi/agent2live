@@ -170,10 +170,6 @@ function layersDecomposeScope(input: LayerToolHandlesInput): ToolScope {
   }
 }
 
-function toolParameters(properties: Record<string, unknown>, required: string[]): Record<string, unknown> {
-  return { type: 'object', properties, required }
-}
-
 export function createLayerToolHandles(input: LayerToolHandlesInput): readonly ToolHandle[] {
   const importPsd = defineTool(
     {
@@ -182,13 +178,6 @@ export function createLayerToolHandles(input: LayerToolHandlesInput): readonly T
       description: '把已登记的 PSD 资产归一化为冻结的图层文档候选。',
       inputSchema: layersImportPsdInputSchema,
       outputSchema: live2dLayerDocumentStateSchema,
-      parametersJson: toolParameters(
-        {
-          documentId: { type: 'string' },
-          psdAssetId: { type: 'string' }
-        },
-        ['documentId', 'psdAssetId']
-      ),
       sideEffect: 'read',
       approval: 'never',
       scope: layersImportScope(input),
@@ -210,18 +199,6 @@ export function createLayerToolHandles(input: LayerToolHandlesInput): readonly T
       description: '调用外部 See-through 分解接受的分层用立绘并登记返回的 PSD。',
       inputSchema: layersDecomposeInputSchema,
       outputSchema: live2dLayerDecompositionSchema,
-      parametersJson: toolParameters(
-        {
-          documentId: { type: 'string' },
-          preparationDocumentId: { type: 'string' },
-          layerReadyArtAssetId: { type: 'string' },
-          providerMode: { type: 'string', enum: ['private_worker', 'hf_space'] },
-          providerConfig: { type: 'object' },
-          parameters: { type: 'object' },
-          consentHash: { type: 'string' }
-        },
-        ['documentId', 'preparationDocumentId', 'layerReadyArtAssetId', 'providerMode']
-      ),
       sideEffect: 'external',
       approval: 'never',
       scope: layersDecomposeScope(input),

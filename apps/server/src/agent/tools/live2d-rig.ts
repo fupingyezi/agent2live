@@ -153,10 +153,6 @@ function rigDocumentScope(
   }
 }
 
-function toolParameters(properties: Record<string, unknown>, required: string[]): Record<string, unknown> {
-  return { type: 'object', properties, required }
-}
-
 /**
  * 绑定助手的宿主工具：读取返回有界摘要与图层兼容性，预览只登记隔离工程的前后图。
  * 两者都不写入绑定文档；候选写入发生在运行收尾阶段，用户接受后才进入文档历史。
@@ -169,7 +165,6 @@ export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly Too
       description: '读取绑定文档的参数、部件、绑定依赖与图层兼容性摘要。',
       inputSchema: rigReadStateInputSchema,
       outputSchema: rigStateSummarySchema,
-      parametersJson: toolParameters({ documentId: { type: 'string' } }, ['documentId']),
       sideEffect: 'read',
       approval: 'never',
       scope: rigDocumentScope(input, RIG_READ_STATE_TOOL_ID),
@@ -188,10 +183,6 @@ export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly Too
       description: '在隔离 PSD2Live 工程中渲染绑定操作的前后预览并登记图片资产。',
       inputSchema: rigPreviewProposalsInputSchema,
       outputSchema: rigPreviewProposalsResultSchema,
-      parametersJson: toolParameters(
-        { documentId: { type: 'string' }, operations: { type: 'array', items: { type: 'object' } } },
-        ['documentId', 'operations']
-      ),
       sideEffect: 'read',
       approval: 'never',
       scope: rigDocumentScope(input, RIG_PREVIEW_PROPOSALS_TOOL_ID, (value) =>

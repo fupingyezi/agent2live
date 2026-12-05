@@ -377,10 +377,6 @@ export async function inspectSelectionMask(
   }
 }
 
-function toolParameters(properties: Record<string, unknown>, required: string[]): Record<string, unknown> {
-  return { type: 'object', properties, required }
-}
-
 /**
  * 图层助手的宿主工具：读取与选区检查只读，预览只登记内容寻址的对比图，
  * 新像素生成属于外部副作用因此每次都需要审批。任何工具都不写图层文档；
@@ -394,7 +390,6 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       description: '读取当前图层文档的图层索引、包围盒、锁定与可见性摘要，以及少量缩略图引用。',
       inputSchema: layerDocumentReadInputSchema,
       outputSchema: layerDocumentSummarySchema,
-      parametersJson: toolParameters({ documentId: { type: 'string' } }, ['documentId']),
       sideEffect: 'read',
       approval: 'never',
       scope: layersDocumentScope(input.documents, LAYER_DOCUMENT_READ_TOOL_ID),
@@ -412,10 +407,6 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       description: '检查选区 mask 的尺寸、包围盒与覆盖率；不返回完整 mask 字节。',
       inputSchema: layerSelectionInspectInputSchema,
       outputSchema: layerSelectionInspectionSchema,
-      parametersJson: toolParameters({ documentId: { type: 'string' }, maskAssetId: { type: 'string' } }, [
-        'documentId',
-        'maskAssetId'
-      ]),
       sideEffect: 'read',
       approval: 'never',
       scope: layersDocumentScope(input.documents, LAYER_SELECTION_INSPECT_TOOL_ID),
@@ -433,10 +424,6 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       description: '按声明式操作渲染修改前后的合成预览并登记为内容寻址资产。',
       inputSchema: layerPreviewInputSchema,
       outputSchema: layerPreviewResultSchema,
-      parametersJson: toolParameters(
-        { documentId: { type: 'string' }, operations: { type: 'array', items: { type: 'object' } } },
-        ['documentId']
-      ),
       sideEffect: 'proposal',
       approval: 'never',
       scope: layersDocumentScope(input.documents, LAYER_PREVIEW_TOOL_ID, {
@@ -475,17 +462,6 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       description: '为局部修补生成新的像素资产；外部生成需要用户逐次批准。',
       inputSchema: layerAssetGenerateInputSchema,
       outputSchema: layerGeneratedAssetSchema,
-      parametersJson: toolParameters(
-        {
-          documentId: { type: 'string' },
-          prompt: { type: 'string' },
-          width: { type: 'integer' },
-          height: { type: 'integer' },
-          layerId: { type: 'string' },
-          referenceAssetIds: { type: 'array', items: { type: 'string' } }
-        },
-        ['documentId', 'prompt', 'width', 'height']
-      ),
       sideEffect: 'external',
       approval: 'always',
       scope: layersDocumentScope(input.documents, LAYER_ASSET_GENERATE_TOOL_ID, {

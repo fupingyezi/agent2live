@@ -1,7 +1,7 @@
 import { hashCanonical, SESSION_MEMORY_LIMITS, type SessionMemoryFact } from '@agent2live/contracts'
 import { estimateHistoryTokens } from '../context/tokens'
 import type { AgentMessage, AgentRunRecord, PersistedAgentEvent } from '../contracts'
-import { rebuildHistory } from '../replay/rebuild'
+import { materializeSessionHistory, rebuildHistory } from '../replay/rebuild'
 import { collectSessionImages, stripHistoricalImages } from './session-images'
 
 const KEEP_RECENT_TOOL_RESULTS = 4
@@ -49,8 +49,17 @@ export function deterministicSessionFacts(runs: readonly AgentRunRecord[]): Sess
     const context = isRecord(run.context) ? run.context : null
     const intent = context ? stringOf(context.intent) : null
     const targetLayerIds = context ? stringsOf(context.targetLayerIds) : []
+    const imageIds = context ? stringsOf(context.images) : []
     if (intent !== null) {
       facts.push({ runId: run.id, kind: 'intent', text: capped(intent), layerIds: targetLayerIds })
+    }
+    if (imageIds.length > 0) {
+      facts.push({
+        runId: run.id,
+        kind: 'result',
+        text: capped(imageIds.map((assetId) => `imageRef=${assetId}`).join(' ')),
+        layerIds: targetLayerIds
+      })
     }
     if (run.output?.kind === 'proposal' && isRecord(run.output.payload)) {
       const operations = Array.isArray(run.output.payload.operations) ? run.output.payload.operations : []
@@ -132,7 +141,9 @@ export function projectSessionMemory(input: {
   for (const run of runs) {
     const start = messages.length
     messages.push(
-      ...rebuildHistory([...(eventsByRun.get(run.id) ?? [])].sort((left, right) => left.seq - right.seq))
+      ...materializeSessionHistory(
+        rebuildHistory([...(eventsByRun.get(run.id) ?? [])].sort((left, right) => left.seq - right.seq))
+      )
     )
     runBoundaries.push({ runId: run.id, start, end: messages.length - 1 })
   }

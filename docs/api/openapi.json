@@ -9033,6 +9033,18 @@
                           },
                           "supportsVision": {
                             "type": "boolean"
+                          },
+                          "supportsStructuredOutputs": {
+                            "type": "boolean"
+                          },
+                          "supportsPromptCache": {
+                            "type": "boolean"
+                          },
+                          "maxOutputTokens": {
+                            "type": "integer",
+                            "exclusiveMinimum": true,
+                            "minimum": 0,
+                            "maximum": 1000000
                           }
                         },
                         "required": [
@@ -9163,6 +9175,18 @@
                                 },
                                 "supportsVision": {
                                   "type": "boolean"
+                                },
+                                "supportsStructuredOutputs": {
+                                  "type": "boolean"
+                                },
+                                "supportsPromptCache": {
+                                  "type": "boolean"
+                                },
+                                "maxOutputTokens": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": true,
+                                  "minimum": 0,
+                                  "maximum": 1000000
                                 }
                               },
                               "required": [
@@ -9586,6 +9610,18 @@
                           },
                           "supportsVision": {
                             "type": "boolean"
+                          },
+                          "supportsStructuredOutputs": {
+                            "type": "boolean"
+                          },
+                          "supportsPromptCache": {
+                            "type": "boolean"
+                          },
+                          "maxOutputTokens": {
+                            "type": "integer",
+                            "exclusiveMinimum": true,
+                            "minimum": 0,
+                            "maximum": 1000000
                           }
                         },
                         "required": [
@@ -9704,6 +9740,18 @@
                                 },
                                 "supportsVision": {
                                   "type": "boolean"
+                                },
+                                "supportsStructuredOutputs": {
+                                  "type": "boolean"
+                                },
+                                "supportsPromptCache": {
+                                  "type": "boolean"
+                                },
+                                "maxOutputTokens": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": true,
+                                  "minimum": 0,
+                                  "maximum": 1000000
                                 }
                               },
                               "required": [
@@ -23519,6 +23567,18 @@
                   "supportsVision": {
                     "type": "boolean",
                     "description": "是否支持视觉输入"
+                  },
+                  "supportsStructuredOutputs": {
+                    "type": "boolean"
+                  },
+                  "supportsPromptCache": {
+                    "type": "boolean"
+                  },
+                  "maxOutputTokens": {
+                    "type": "integer",
+                    "exclusiveMinimum": true,
+                    "minimum": 0,
+                    "maximum": 1000000
                   }
                 },
                 "required": [
@@ -31060,6 +31120,18 @@
               "supportsVision": {
                 "type": "boolean",
                 "description": "是否支持视觉输入"
+              },
+              "supportsStructuredOutputs": {
+                "type": "boolean"
+              },
+              "supportsPromptCache": {
+                "type": "boolean"
+              },
+              "maxOutputTokens": {
+                "type": "integer",
+                "exclusiveMinimum": true,
+                "minimum": 0,
+                "maximum": 1000000
               }
             },
             "required": [
@@ -31465,6 +31537,18 @@
                       "supportsVision": {
                         "type": "boolean",
                         "description": "是否支持视觉输入"
+                      },
+                      "supportsStructuredOutputs": {
+                        "type": "boolean"
+                      },
+                      "supportsPromptCache": {
+                        "type": "boolean"
+                      },
+                      "maxOutputTokens": {
+                        "type": "integer",
+                        "exclusiveMinimum": true,
+                        "minimum": 0,
+                        "maximum": 1000000
                       }
                     },
                     "required": [

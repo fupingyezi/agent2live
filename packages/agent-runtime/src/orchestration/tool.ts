@@ -61,7 +61,7 @@ export interface ChildRunResult {
 
 export interface DispatchTracker {
   state(): DispatchState
-  recordStart(input: { type: DispatchNodeType; writesCandidate: boolean }): void
+  recordStart(input: { type: DispatchNodeType; writesCandidate: boolean; definitionId?: string }): void
   recordEnd(input: { type: DispatchNodeType; writesCandidate: boolean }): void
   recordChildResult(input: { completed: boolean; resultHash: string | null }): ChildResultNovelty
 }
@@ -142,6 +142,7 @@ export function createDispatchTracker(
   // 配额、深度与并发规则由 checkDispatch 读取同一份 workflow；tracker 只维护计数，不重复判断规则。
   void workflow
   const dispatched: Partial<Record<DispatchNodeType, number>> = {}
+  const dispatchedByDefinition: Record<string, number> = {}
   const seenHashes = new Set<string>()
   let activeReadOnly = 0
   let activeWrite = 0
@@ -161,11 +162,15 @@ export function createDispatchTracker(
 
   // 历史只提供 hash 序列：definitionId 供宿主定位来源，证据链本身按 hash 精确去重。
   for (const entry of history ?? []) recordChildResult(entry.resultHash !== null, entry.resultHash)
+  for (const entry of history ?? []) {
+    dispatchedByDefinition[entry.definitionId] = (dispatchedByDefinition[entry.definitionId] ?? 0) + 1
+  }
 
   return {
     state() {
       return {
         dispatched: { ...dispatched },
+        dispatchedByDefinition: { ...dispatchedByDefinition },
         depth,
         activeReadOnly,
         activeWrite,
@@ -173,6 +178,9 @@ export function createDispatchTracker(
       }
     },
     recordStart(input) {
+      if (input.definitionId !== undefined) {
+        dispatchedByDefinition[input.definitionId] = (dispatchedByDefinition[input.definitionId] ?? 0) + 1
+      }
       dispatched[input.type] = (dispatched[input.type] ?? 0) + 1
       if (input.writesCandidate) activeWrite += 1
       else activeReadOnly += 1
@@ -339,7 +347,8 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
         status: result.status,
         outputHash: result.resultHash,
         costUsd: normalizedCost(input.costUsd),
-        durationMs: result.durationMs
+        durationMs: result.durationMs,
+        audit: 'summary_only'
       }
       const validated = externalRunSummarySchema.safeParse(summary)
       if (validated.success) {
@@ -499,28 +508,6 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
         '向当前编排工作流派发一个子 Agent、工具、验证器、沙箱或外部 Agent 节点，等待其收敛并返回结构化结果与证据新颖度。external_agent 节点必须提供 externalAgentId。',
       inputSchema: dispatchInputSchema,
       outputSchema: childRunResultSchema,
-      parametersJson: {
-        type: 'object',
-        properties: {
-          nodeType: { enum: [...dispatchNodeTypes] },
-          definitionId: { type: 'string' },
-          definitionVersion: { type: 'string' },
-          label: { type: 'string' },
-          task: { type: 'string' },
-          context: { type: 'object' },
-          writesCandidate: { type: 'boolean' },
-          externalAgentId: { type: 'string' }
-        },
-        required: [
-          'nodeType',
-          'definitionId',
-          'definitionVersion',
-          'label',
-          'task',
-          'context',
-          'writesCandidate'
-        ]
-      },
       sideEffect: 'external',
       approval: 'never',
       proof: 'none',
@@ -533,11 +520,19 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
       const state = config.tracker.state()
       const decision = checkDispatch(
         config.workflow,
-        { type: input.nodeType, writesCandidate: input.writesCandidate },
+        {
+          type: input.nodeType,
+          writesCandidate: input.writesCandidate,
+          definitionId: input.definitionId
+        },
         state
       )
       if (!decision.ok) throw new AgentRuntimeError(decision.code)
-      config.tracker.recordStart({ type: input.nodeType, writesCandidate: input.writesCandidate })
+      config.tracker.recordStart({
+        type: input.nodeType,
+        writesCandidate: input.writesCandidate,
+        definitionId: input.definitionId
+      })
       try {
         if (input.nodeType === 'external_agent') {
           return await dispatchExternal(

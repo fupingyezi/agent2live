@@ -2,6 +2,7 @@ import { postJson, postTextStream, type ProviderTextStream } from './http'
 import { ProviderError, providerCodeFromBody, type ProviderErrorCode } from './errors'
 import type {
   ChatMessage,
+  ChatFinishReason,
   ChatProvider,
   ChatRequest,
   ChatResult,
@@ -72,7 +73,21 @@ function requestBody(
     messages: request.messages.map(toOpenAIMessage),
     ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
     ...(request.maxTokens === undefined ? {} : { max_tokens: request.maxTokens }),
-    ...(request.responseFormat === 'json' ? { response_format: { type: 'json_object' } } : {}),
+    ...(request.promptCacheKey === undefined ? {} : { prompt_cache_key: request.promptCacheKey }),
+    ...(request.responseFormat === 'json'
+      ? { response_format: { type: 'json_object' } }
+      : request.responseFormat === undefined
+        ? {}
+        : {
+            response_format: {
+              type: 'json_schema',
+              json_schema: {
+                name: request.responseFormat.name,
+                strict: request.responseFormat.strict,
+                schema: request.responseFormat.schema
+              }
+            }
+          }),
     ...(request.tools && request.tools.length > 0
       ? { tools: request.tools, tool_choice: request.toolChoice ?? 'auto' }
       : {}),
@@ -80,6 +95,11 @@ function requestBody(
     // 多数兼容实现只在显式请求时于终帧返回 usage；不支持该字段的实现由 400 回退兜底。
     ...(stream && includeUsage ? { stream_options: { include_usage: true } } : {})
   }
+}
+
+function finishReasonOf(value: unknown): ChatFinishReason {
+  if (value === 'stop' || value === 'length' || value === 'tool_calls') return value
+  return 'other'
 }
 
 /**
@@ -228,7 +248,9 @@ export class OpenAIChatProvider implements ChatProvider {
 
     const choices = json.choices
     const first = Array.isArray(choices)
-      ? (choices[0] as { message?: { content?: unknown; tool_calls?: unknown } } | undefined)
+      ? (choices[0] as
+          | { message?: { content?: unknown; tool_calls?: unknown }; finish_reason?: unknown }
+          | undefined)
       : undefined
     const text = textFromContent(first?.message?.content)
     const toolCalls = toolCallsFrom(first?.message ?? {})
@@ -241,6 +263,7 @@ export class OpenAIChatProvider implements ChatProvider {
       text: text ?? '',
       model: typeof json.model === 'string' ? json.model : (request.model ?? this.config.model),
       providerRequestId: headers.get('x-request-id'),
+      finishReason: finishReasonOf(first?.finish_reason),
       usage: usage
         ? {
             inputTokens: typeof usage.prompt_tokens === 'number' ? usage.prompt_tokens : null,
@@ -282,6 +305,7 @@ export class OpenAIChatProvider implements ChatProvider {
     let text = ''
     let model = request.model ?? this.config.model
     let usage: ChatUsage | null = null
+    let finishReason: ChatFinishReason = 'other'
     const toolCalls = new Map<number, AggregatedToolCall>()
     for await (const data of sseDataLines(stream.chunks)) {
       if (data === '[DONE]') break
@@ -304,7 +328,12 @@ export class OpenAIChatProvider implements ChatProvider {
       const frameUsage = usageOf(payload.usage)
       if (frameUsage) usage = frameUsage
       const choices = payload.choices
-      const choice = Array.isArray(choices) ? (choices[0] as { delta?: unknown } | undefined) : undefined
+      const choice = Array.isArray(choices)
+        ? (choices[0] as { delta?: unknown; finish_reason?: unknown } | undefined)
+        : undefined
+      if (choice?.finish_reason !== undefined && choice.finish_reason !== null) {
+        finishReason = finishReasonOf(choice.finish_reason)
+      }
       const delta = choice?.delta
       if (!delta || typeof delta !== 'object') continue
       const content = (delta as { content?: unknown }).content
@@ -325,6 +354,7 @@ export class OpenAIChatProvider implements ChatProvider {
         model,
         providerRequestId: stream.headers.get('x-request-id'),
         usage,
+        finishReason,
         ...(calls.length > 0 ? { toolCalls: calls } : {})
       }
     }
