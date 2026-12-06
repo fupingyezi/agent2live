@@ -21,7 +21,12 @@ export interface CompactionInput {
 
 /** 占位文本必须逐字稳定：重放只凭 callId 还原模型可见历史，不能携带时间或结果内容。 */
 export function compactedToolResultText(callId: string): string {
-  return JSON.stringify({ truncated: true, callId, note: 'compacted' })
+  return JSON.stringify({
+    truncated: true,
+    callId,
+    note: 'compacted',
+    readWith: 'agent.tool_result.read'
+  })
 }
 
 /** 按调用 id 定向替换消息文本；未知 id 不匹配任何消息，消息数量与顺序保持不变。 */

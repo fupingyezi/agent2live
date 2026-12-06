@@ -315,7 +315,9 @@ describe('agent layer runtime smoke', () => {
     ])
 
     const adapter = readFileSync(join(repoRoot, 'apps/server/src/agent/adapter.ts'), 'utf8')
-    expect(adapter).toContain('const definitions: AgentDefinition[] = [...artworkAgentDefinitions]')
+    expect(adapter).toContain('...artworkAgentDefinitions')
+    expect(adapter).toContain('agentDebugChatDefinition')
+    expect(adapter).toContain('agentSessionCompactionDefinition')
     expect(adapter.match(/\bcreateAgentHarness\s*\(/g)).toHaveLength(1)
   })
 

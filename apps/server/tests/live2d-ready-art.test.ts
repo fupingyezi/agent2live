@@ -923,7 +923,7 @@ describe('ready-art generation callback', () => {
         }
       }
       const fakeConnections = {
-        list: () => [{ id: 'conn_image', enabled: true }],
+        list: () => [{ id: 'conn_image', enabled: true, model: null, models: [] }],
         resolveModel: () => ({
           providerConnectionId: 'conn_image',
           modelId: 'mock-image',

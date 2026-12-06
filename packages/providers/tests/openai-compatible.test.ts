@@ -89,6 +89,39 @@ describe('OpenAIChatProvider', () => {
     expect(body.response_format).toEqual({ type: 'json_object' })
   })
 
+  it('sends a strict JSON schema, cache key and finish reason', async () => {
+    server = await startTestServer((_request, response) => {
+      sendJson(response, 200, {
+        choices: [{ message: { content: '{"answer":1}' }, finish_reason: 'length' }]
+      })
+    })
+    const result = await provider(`${server.url}/v1`).generate(
+      {
+        messages: [{ role: 'user', content: 'return answer' }],
+        promptCacheKey: 'agent-prefix',
+        responseFormat: {
+          type: 'json_schema',
+          name: 'agent_output',
+          strict: true,
+          schema: { type: 'object', properties: { answer: { type: 'number' } }, required: ['answer'] }
+        }
+      },
+      { requestId: 'req-structured' }
+    )
+
+    const body = JSON.parse(server.requests[0]!.body.toString('utf8'))
+    expect(body.prompt_cache_key).toBe('agent-prefix')
+    expect(body.response_format).toEqual({
+      type: 'json_schema',
+      json_schema: {
+        name: 'agent_output',
+        strict: true,
+        schema: { type: 'object', properties: { answer: { type: 'number' } }, required: ['answer'] }
+      }
+    })
+    expect(result.finishReason).toBe('length')
+  })
+
   it('maps 429 with retry-after without leaking key or prompt', async () => {
     server = await startTestServer((_request, response) => {
       response.setHeader('retry-after', '2')

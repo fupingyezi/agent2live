@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { hashCanonical, type AgentRunStatus } from '@agent2live/contracts'
+import { emptyAgentSessionState, hashCanonical, type AgentRunStatus } from '@agent2live/contracts'
 import { createAgentHarness, type AgentHarness } from '../harness/harness'
 import {
   AgentRuntimeError,
@@ -10,19 +10,23 @@ import {
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
+  type AgentSessionImage,
+  type AgentSessionMemory,
+  type AgentSessionRecord,
   type AgentSkillBindingRecord,
   type ApprovalProofRecord,
   type ContextProjection,
   type EventSink,
   type IdGenerator,
   type NewAgentRunRecord,
+  type NewAgentSessionRecord,
   type PendingApproval,
   type PersistedAgentEvent,
   type ProviderChatInput,
   type ToolCallRecord
 } from '../contracts'
 import { chainEventHash, type EnvelopeDraft } from '../events/emitter'
-import { rebuildHistory, verifyReplay } from '../replay/rebuild'
+import { materializeSessionHistory, rebuildHistory, verifyReplay } from '../replay/rebuild'
 
 /** 投影把输入快照渲染成用户消息，便于断言跨 run 历史的顺序与归属。 */
 const projection: ContextProjection = {
@@ -59,7 +63,7 @@ function memoryStore() {
   const runs = new Map<string, AgentRunRecord>()
   const events = new Map<string, PersistedAgentEvent[]>()
   const eventLog: PersistedAgentEvent[] = []
-  const sessions = new Map<string, number>()
+  const sessions = new Map<string, AgentSessionRecord>()
   const byKey = new Map<string, string>()
   const approvals: PendingApproval[] = []
   const proofs: ApprovalProofRecord[] = []
@@ -68,6 +72,56 @@ function memoryStore() {
   const skillBindings: AgentSkillBindingRecord[] = []
   const leases = new Map<string, { owner: string; expiresAt: number }>()
   const store: AgentRunStore = {
+    async ensureSession(record: NewAgentSessionRecord) {
+      const existing = [...sessions.values()].find(
+        (session) =>
+          session.surface === record.surface &&
+          session.scope?.kind === record.scope.kind &&
+          session.scope.id === record.scope.id
+      )
+      if (existing) return { session: existing, created: false }
+      const session = {
+        id: record.id,
+        surface: record.surface,
+        scope: record.scope,
+        title: record.title,
+        titleSource: record.titleSource,
+        state: record.state,
+        rowVersion: 1,
+        createdAt: record.createdAt,
+        updatedAt: record.createdAt,
+        archivedAt: null
+      }
+      sessions.set(session.id, session)
+      return { session, created: true }
+    },
+    async updateSession(id, expectedRowVersion, state) {
+      const current = sessions.get(id)
+      if (!current) throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: id })
+      if (current.rowVersion !== expectedRowVersion) {
+        throw new AgentRuntimeError('ROW_VERSION_CONFLICT', {
+          expected: expectedRowVersion,
+          actual: current.rowVersion
+        })
+      }
+      const session = { ...current, state, rowVersion: current.rowVersion + 1, updatedAt: 1000 }
+      sessions.set(id, session)
+      return session
+    },
+    async getSessionMemory() {
+      return null
+    },
+    async commitSessionMemory(memory: AgentSessionMemory) {
+      return memory
+    },
+    async recordSessionImages(_images: readonly AgentSessionImage[]) {},
+    async listSessionImages() {
+      return []
+    },
+    async getSessionMemoryFailureCount() {
+      return 0
+    },
+    async recordSessionMemoryFailure() {},
     async acquireLease(id, ownerId, expiresAt) {
       const current = leases.get(id)
       if (current && current.owner !== ownerId && current.expiresAt > 1000) return false
@@ -84,7 +138,20 @@ function memoryStore() {
       if (leases.get(id)?.owner === ownerId) leases.delete(id)
     },
     async createRun(record: NewAgentRunRecord) {
-      if (!sessions.has(record.sessionId)) sessions.set(record.sessionId, record.createdAt)
+      if (!sessions.has(record.sessionId)) {
+        sessions.set(record.sessionId, {
+          id: record.sessionId,
+          surface: null,
+          scope: null,
+          title: '新会话',
+          titleSource: 'auto',
+          state: emptyAgentSessionState(),
+          rowVersion: 1,
+          createdAt: record.createdAt,
+          updatedAt: record.createdAt,
+          archivedAt: null
+        })
+      }
       runs.set(record.id, {
         ...record,
         causedByRunId: record.causedByRunId ?? null,
@@ -104,8 +171,7 @@ function memoryStore() {
       return id ? (runs.get(id) ?? null) : null
     },
     async getSession(sessionId) {
-      const createdAt = sessions.get(sessionId)
-      return createdAt === undefined ? null : { id: sessionId, createdAt }
+      return sessions.get(sessionId) ?? null
     },
     async listSessionRuns(sessionId) {
       return [...runs.values()]
@@ -384,6 +450,7 @@ describe('session history across runs', () => {
 
     expect(calls).toHaveLength(2)
     const messages = calls[1]!.messages
+    // 上一 run 只保留有界装配摘录；新 run 按自己的投影重新装配。
     expect(messages.map((message) => message.role)).toEqual(['system', 'user', 'assistant', 'user'])
     expect(messages[1]).toMatchObject({ role: 'user', text: expect.stringContaining('"turn":"first"') })
     expect(messages[2]).toMatchObject({ role: 'assistant', text: '{"ok":true}' })
@@ -418,6 +485,7 @@ describe('session history across runs', () => {
     await harness.awaitTerminal(third.id)
 
     // 只有第一个 run 的 assistant 回复进入历史；失败 run 没有可采信的完整轮次。
+    // 上一 run 只贡献一条有界装配摘录，加上当前 run 自己新装配的用户消息。
     const messages = calls[1]!.messages
     expect(messages.filter((message) => message.role === 'assistant')).toHaveLength(1)
     expect(messages.filter((message) => message.role === 'user')).toHaveLength(2)
@@ -509,7 +577,8 @@ describe('session prefix replay', () => {
     const { harness, calls, store } = setup()
     const prior = await harness.createRun({ ...modelInput, idempotencyKey: 'k-prior' })
     await harness.awaitTerminal(prior.id)
-    const prefix = rebuildHistory(await store.readEvents(prior.id, 0))
+    // 会话前缀按运行时同一规则物化：装配全文退化为有界摘录，真实对话消息保持原样。
+    const prefix = materializeSessionHistory(rebuildHistory(await store.readEvents(prior.id, 0)))
     expect(prefix.map((message) => message.role)).toEqual(['user', 'assistant'])
 
     const contextHash = 'a'.repeat(64)
@@ -560,6 +629,7 @@ describe('session prefix replay', () => {
       'user'
     ])
     expect(messages[2]).toMatchObject({ role: 'assistant', text: '{"ok":true}' })
+    expect(messages[4]).toMatchObject({ role: 'assistant', text: 'prior answer' })
   })
 })
 

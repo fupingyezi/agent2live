@@ -15,6 +15,16 @@ import { providerFailureDetail } from '../services/provider-diagnostics'
 import type { ProviderRegistry } from '../services/provider-registry'
 import { ARTWORK_PROMPT_REVERSE_ID, ARTWORK_PROMPT_SYNC_ID } from './definitions/artwork'
 
+function invocationPurpose(definitionId: string): 'prompt.reverse' | 'prompt.sync' | 'prompt.suggestion' {
+  if (definitionId === ARTWORK_PROMPT_REVERSE_ID || definitionId === 'prompt.reverse') {
+    return 'prompt.reverse'
+  }
+  if (definitionId === ARTWORK_PROMPT_SYNC_ID || definitionId === 'prompt.sync') {
+    return 'prompt.sync'
+  }
+  return 'prompt.suggestion'
+}
+
 function toChatMessage(message: ProviderChatInput['messages'][number]): ChatMessage {
   if (message.role === 'tool') {
     return { role: 'tool', content: message.text, toolCallId: message.toolCallId ?? '' }
@@ -52,6 +62,19 @@ export function createServerProviderGateway(input: {
   onInvocation?: (input: { runId: string; invocationId: string }) => void
 }): AgentProviderGateway {
   return {
+    async capabilities(capabilityInput) {
+      const selection = input.connections.resolveModel(
+        capabilityInput.connectionId,
+        'chat',
+        capabilityInput.modelId
+      )
+      const chat = selection.capabilities.chat
+      return {
+        structuredOutputs: chat?.supportsStructuredOutputs === true,
+        promptCache: chat?.supportsPromptCache === true,
+        ...(chat?.maxOutputTokens === undefined ? {} : { maxOutputTokens: chat.maxOutputTokens })
+      }
+    },
     async chat(request: ProviderChatInput): Promise<ProviderChatResult> {
       const requireVision = request.messages.some((message) => (message.images?.length ?? 0) > 0)
       const messages = request.messages.map(toChatMessage)
@@ -70,12 +93,7 @@ export function createServerProviderGateway(input: {
         invocationId = input.invocations.start({
           connectionId: request.connectionId,
           // 归集表只接受既有业务用途；已知 definition 归入其业务用途，其余按通用聊天记录。
-          purpose:
-            request.definitionId === ARTWORK_PROMPT_REVERSE_ID
-              ? 'prompt.reverse'
-              : request.definitionId === ARTWORK_PROMPT_SYNC_ID
-                ? 'prompt.sync'
-                : 'prompt.suggestion',
+          purpose: invocationPurpose(request.definitionId),
           requestHash: hashCanonical({
             runId: request.runId,
             stepIndex: request.stepIndex,
@@ -84,7 +102,8 @@ export function createServerProviderGateway(input: {
             messages: serializableMessages(request.messages),
             tools: request.tools,
             maxTokens: request.maxTokens,
-            responseFormat: request.responseFormat
+            responseFormat: request.responseFormat,
+            promptCacheKey: request.promptCacheKey ?? null
           }),
           model: request.modelId
         })
@@ -93,6 +112,7 @@ export function createServerProviderGateway(input: {
           messages,
           maxTokens: request.maxTokens,
           ...(request.responseFormat ? { responseFormat: request.responseFormat } : {}),
+          ...(request.promptCacheKey === undefined ? {} : { promptCacheKey: request.promptCacheKey }),
           ...(tools.length > 0 ? { tools } : {})
         }
         const providerContext = {
@@ -138,7 +158,8 @@ export function createServerProviderGateway(input: {
                 costUsd: null
               }
             : null,
-          providerRequestId: result.providerRequestId
+          providerRequestId: result.providerRequestId,
+          ...(result.finishReason === undefined ? {} : { finishReason: result.finishReason })
         }
       } catch (error) {
         if (invocationId) {

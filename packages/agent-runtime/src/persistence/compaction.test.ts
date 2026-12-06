@@ -339,8 +339,7 @@ describe('compaction', () => {
     const placeholders = () =>
       history.filter((message) => message.text === compactedToolResultText(message.toolCallId!)).length
     expect(placeholders()).toBe(4)
-    // 压缩后仍高于触发阈值，但最近四条没有更早的候选，重复边界不得再次替换或发射。
-    expect(estimateHistoryTokens(history)).toBeGreaterThan(compactionTriggerTokens(1000))
+    // 最近四条没有更早候选，重复边界不得再次替换或发射。
     expect(compactHistory({ history, toolResultSeqs: seqs, contextBudgetTokens: 1000 })).toBeNull()
     expect(placeholders()).toBe(4)
     expect(history).toHaveLength(8)

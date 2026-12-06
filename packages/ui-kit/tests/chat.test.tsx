@@ -51,12 +51,7 @@ const ComposerHarness: React.FC<ComposerHarnessProps> = ({ onSubmit }) => {
 describe('ChatPanel', () => {
   it('renders thread content and composer in thread mode', () => {
     render(
-      <ChatPanel
-        title="图层助手"
-        mode="thread"
-        composer={<div>输入区</div>}
-        history={<div>历史内容</div>}
-      >
+      <ChatPanel title="图层助手" mode="thread" composer={<div>输入区</div>} history={<div>历史内容</div>}>
         <div>当前消息</div>
       </ChatPanel>
     )
@@ -70,12 +65,7 @@ describe('ChatPanel', () => {
 
   it('replaces thread content with history while keeping the composer', () => {
     render(
-      <ChatPanel
-        title="图层助手"
-        mode="history"
-        composer={<div>输入区</div>}
-        history={<div>历史内容</div>}
-      >
+      <ChatPanel title="图层助手" mode="history" composer={<div>输入区</div>} history={<div>历史内容</div>}>
         <div>当前消息</div>
       </ChatPanel>
     )
@@ -97,16 +87,14 @@ describe('ChatPanel', () => {
     )
 
     expect(screen.getByText('助手标识')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '历史消息' }).closest('[data-chat-header-actions]')).not.toBeNull()
+    expect(
+      screen.getByRole('button', { name: '历史消息' }).closest('[data-chat-header-actions]')
+    ).not.toBeNull()
   })
 
   it('mounts input notices in a dock above the composer', () => {
     render(
-      <ChatPanel
-        title="图层助手"
-        dock={<div>问题澄清</div>}
-        composer={<div>输入区</div>}
-      >
+      <ChatPanel title="图层助手" dock={<div>问题澄清</div>} composer={<div>输入区</div>}>
         <div>当前消息</div>
       </ChatPanel>
     )
@@ -210,6 +198,24 @@ describe('ChatHistory', () => {
     expect(document.querySelector('[data-chat-history-row] button button')).toBeNull()
   })
 
+  it('hides row management for local conversations', () => {
+    render(
+      <ChatHistory
+        groups={[
+          {
+            id: 'today',
+            label: '今天',
+            items: [{ id: 'local', title: '新对话', updatedAt: '刚刚', current: true, manageable: false }]
+          }
+        ]}
+      />
+    )
+
+    expect(screen.getByRole('button', { name: /^新对话$/ })).toBeVisible()
+    expect(screen.queryByRole('button', { name: '重命名 新对话' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '删除 新对话' })).not.toBeInTheDocument()
+  })
+
   it('renames a row with Enter and cancels with Escape', async () => {
     const user = userEvent.setup()
     const onRename = vi.fn()
@@ -287,13 +293,7 @@ describe('ChatMessageActions', () => {
 describe('ChatRunHeader', () => {
   it('renders elapsed time and exposes a labelled collapse action', async () => {
     const onToggle = vi.fn()
-    render(
-      <ChatRunHeader
-        label="正在重绘选区内的 2 个图层"
-        elapsed="12s"
-        onToggle={onToggle}
-      />
-    )
+    render(<ChatRunHeader label="正在重绘选区内的 2 个图层" elapsed="12s" onToggle={onToggle} />)
 
     expect(screen.getByText('正在重绘选区内的 2 个图层')).toBeVisible()
     expect(screen.getByText('12s')).toBeVisible()
@@ -352,6 +352,8 @@ describe('ChatComposer', () => {
     render(<ComposerHarness onSubmit={vi.fn()} />)
 
     const input = screen.getByRole('textbox', { name: '消息' })
+    expect(input).toHaveAttribute('rows', '2')
+    expect(input.className).toContain('resizeNone')
     expect(input.closest('[data-control-shell]')).toHaveAttribute('data-appearance', 'borderless')
     expect(composerCss).not.toContain('border-top')
     expect(composerCss).toContain('border: var(--a2l-border-width) solid var(--a2l-color-input-border)')
@@ -384,6 +386,32 @@ describe('ChatComposer', () => {
     fireEvent.keyDown(input, { key: 'Enter' })
     fireEvent.compositionEnd(input)
 
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('keeps typing available while only submit is blocked', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    const onValueChange = vi.fn()
+    render(
+      <ChatComposer
+        label="消息"
+        value=""
+        onValueChange={onValueChange}
+        submitLabel="发送"
+        submitDisabled
+        onSubmit={onSubmit}
+      />
+    )
+
+    const input = screen.getByRole('textbox', { name: '消息' })
+    expect(input).toBeEnabled()
+    await user.click(input)
+    await user.keyboard('你好')
+    expect(onValueChange).toHaveBeenCalled()
+
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
+    await user.keyboard('{Enter}')
     expect(onSubmit).not.toHaveBeenCalled()
   })
 

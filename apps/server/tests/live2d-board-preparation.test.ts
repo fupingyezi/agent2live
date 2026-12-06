@@ -31,15 +31,15 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup()
 })
 
-interface FakeAgent extends Pick<AgentHarness, 'createRun' | 'getRun'> {
+interface FakeAgent extends Pick<AgentHarness, 'createRun' | 'getRun' | 'createSession'> {
   calls: CreateRunInput[]
 }
 
 function insertCompletedRun(ctx: TestApp, request: CreateRunInput, output: unknown, runId: string): void {
-  const sessionId = newId('agentSession')
+  const sessionId = request.sessionId ?? newId('agentSession')
   const now = ctx.clock.now()
   const document = ctx.services.live2dDocuments.get(request.scope.id)
-  ctx.db.prepare('insert into agent_sessions (id, created_at) values (?, ?)').run(sessionId, now)
+  ctx.db.prepare('insert or ignore into agent_sessions (id, created_at) values (?, ?)').run(sessionId, now)
   ctx.db
     .prepare(
       `insert into agent_runs
@@ -85,7 +85,8 @@ function fakeAgent(
       if (run === null) throw new Error('inserted run missing')
       return run
     },
-    getRun: (runId) => ctx.services.agent.harness.getRun(runId)
+    getRun: (runId) => ctx.services.agent.harness.getRun(runId),
+    createSession: (input, creationKey) => ctx.services.agent.harness.createSession(input, creationKey)
   }
 }
 
@@ -96,7 +97,7 @@ async function fixture(): Promise<{ ctx: TestApp; seed: Live2DM0Seed }> {
   return { ctx, seed }
 }
 
-function promptService(ctx: TestApp, agent: Pick<AgentHarness, 'createRun' | 'getRun'>) {
+function promptService(ctx: TestApp, agent: Pick<AgentHarness, 'createRun' | 'getRun' | 'createSession'>) {
   return new BoardPromptService({
     db: ctx.db,
     clock: ctx.clock,
@@ -235,6 +236,9 @@ describe('Live2D board prompt service', () => {
     const service = promptService(ctx, {
       async createRun() {
         throw new Error('unexpected run')
+      },
+      async createSession() {
+        throw new Error('unexpected session')
       },
       async getRun() {
         return null

@@ -70,7 +70,10 @@ describe('Phase 1 migrations', () => {
       '0016_agent_run_inputs',
       '0017_skill_approval_audit',
       '0018_live2d_preparation',
-      '0019_live2d_layers'
+      '0019_live2d_layers',
+      '0020_agent_session_state',
+      '0021_agent_session_memory',
+      '0022_agent_multi_session'
     ])
     expect(database.pragma('foreign_keys', { simple: true })).toBe(1)
     expect(migrate(database, migrations).applied).toEqual([])

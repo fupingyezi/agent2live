@@ -171,7 +171,9 @@ export function registerLive2DPreparationRoutes(
       document.live2dProjectVersionId,
       {
         feedback: input.feedback,
-        ...(input.model === undefined ? {} : { model: input.model })
+        ...(input.model === undefined ? {} : { model: input.model }),
+        ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+        ...(input.causedByRunId === undefined ? {} : { causedByRunId: input.causedByRunId })
       },
       key,
       idsOf(request)

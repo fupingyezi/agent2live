@@ -127,13 +127,70 @@ describe('convertMcpInputSchema', () => {
     expect(schema.safeParse({ count: 3 }).success).toBe(true)
   })
 
+  it('preserves oneOf, allOf and local refs through equivalent runtime validation', () => {
+    const { schema: converted } = convert({
+      type: 'object',
+      definitions: {
+        identifier: { type: 'string' }
+      },
+      properties: {
+        id: { $ref: '#/definitions/identifier' },
+        choice: {
+          oneOf: [
+            {
+              type: 'object',
+              properties: { text: { type: 'string' } },
+              required: ['text'],
+              additionalProperties: false
+            },
+            {
+              type: 'object',
+              properties: { count: { type: 'integer' } },
+              required: ['count'],
+              additionalProperties: false
+            }
+          ]
+        },
+        combined: {
+          allOf: [
+            {
+              type: 'object',
+              properties: { left: { type: 'string' } },
+              required: ['left']
+            },
+            {
+              type: 'object',
+              properties: { right: { type: 'integer' } },
+              required: ['right']
+            }
+          ]
+        }
+      },
+      required: ['id', 'choice', 'combined'],
+      additionalProperties: false
+    })
+
+    expect(
+      converted.safeParse({ id: 'x', choice: { text: 'a' }, combined: { left: 'l', right: 1 } }).success
+    ).toBe(true)
+    expect(
+      converted.safeParse({ id: 1, choice: { text: 'a' }, combined: { left: 'l', right: 1 } }).success
+    ).toBe(false)
+    expect(
+      converted.safeParse({ id: 'x', choice: { text: 'a', count: 1 }, combined: { left: 'l', right: 1 } })
+        .success
+    ).toBe(false)
+    expect(converted.safeParse({ id: 'x', choice: { text: 'a' }, combined: { left: 'l' } }).success).toBe(
+      false
+    )
+  })
+
   it('fails closed on constructs the converter cannot represent', () => {
     const cases: Array<[string, unknown]> = [
       ['non-object root', []],
       ['primitive root', { type: 'string' }],
       ['root without type', {}],
-      ['unsupported keyword', { type: 'object', properties: { a: { $ref: '#/x' } } }],
-      ['union keyword', { type: 'object', properties: { a: { oneOf: [{ type: 'string' }] } } }],
+      ['external ref', { type: 'object', properties: { a: { $ref: 'https://example.com/schema' } } }],
       ['type array', { type: 'object', properties: { a: { type: ['string', 'null'] } } }],
       ['tuple items', { type: 'object', properties: { a: { type: 'array', items: [] } } }],
       ['missing items', { type: 'object', properties: { a: { type: 'array' } } }],

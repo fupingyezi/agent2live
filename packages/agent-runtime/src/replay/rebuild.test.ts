@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { hashCanonical } from '@agent2live/contracts'
-import { serializableMessages, type PersistedAgentEvent } from '../contracts'
+import { serializableMessages, type AgentMessage, type PersistedAgentEvent } from '../contracts'
 import { chainEventHash, type EnvelopeDraft } from '../events/emitter'
-import { rebuildHistory, verifyEventChain, verifyReplay, verifySystemHash } from './rebuild'
+import {
+  materializeSessionHistory,
+  rebuildHistory,
+  verifyEventChain,
+  verifyReplay,
+  verifySystemHash,
+  verifySystemPolicy
+} from './rebuild'
 
 function replayError(run: () => unknown): unknown {
   try {
@@ -210,6 +217,78 @@ describe('verifyReplay', () => {
     expect(verifyReplay(eventsWith(requestHash))).toEqual({ ok: true })
   })
 
+  it('replaces a previous context-only user message with the current projection', () => {
+    const toolCalls = [{ id: 'c1', name: 't', argumentsJson: '{}' }]
+    const firstHash = hashCanonical({
+      ...request,
+      contextHash: 'a'.repeat(64),
+      messages: serializableMessages([{ role: 'user', text: 'first projection' }]),
+      toolSchemaHash: hashCanonical([])
+    })
+    const secondHash = hashCanonical({
+      ...request,
+      contextHash: 'b'.repeat(64),
+      messages: serializableMessages([
+        { role: 'assistant', text: '', toolCalls },
+        { role: 'tool', toolCallId: 'c1', text: '{"ok":true}' },
+        { role: 'user', text: 'second projection' }
+      ]),
+      toolSchemaHash: hashCanonical([])
+    })
+    const events = [
+      {
+        seq: 1,
+        kind: 'user.message',
+        payload: {
+          message: { text: 'first projection', images: [] },
+          source: 'input',
+          contextHash: 'a'.repeat(64),
+          contextOnly: true
+        }
+      },
+      {
+        seq: 2,
+        kind: 'assistant.message',
+        payload: {
+          text: '',
+          toolCalls,
+          requestHash: firstHash,
+          toolSchemaHash: hashCanonical([]),
+          request: { ...request, contextHash: 'a'.repeat(64) }
+        }
+      },
+      { seq: 3, kind: 'tool.result', payload: { callId: 'c1', result: { ok: true } } },
+      {
+        seq: 4,
+        kind: 'user.message',
+        payload: {
+          message: { text: 'second projection', images: [] },
+          source: 'input',
+          contextHash: 'b'.repeat(64),
+          contextOnly: true
+        }
+      },
+      {
+        seq: 5,
+        kind: 'assistant.message',
+        payload: {
+          text: '{"answer":1}',
+          toolCalls: [],
+          requestHash: secondHash,
+          toolSchemaHash: hashCanonical([]),
+          request: { ...request, contextHash: 'b'.repeat(64) }
+        }
+      }
+    ] as never
+    expect(verifyReplay(events)).toEqual({ ok: true })
+    expect(rebuildHistory(events).map((message) => message.text)).toEqual([
+      '',
+      '{"ok":true}',
+      'second projection',
+      '{"answer":1}'
+    ])
+  })
+
   it('detects a tampered request hash', () => {
     const events = [
       {
@@ -277,6 +356,38 @@ describe('verifyReplay', () => {
       { seq: 3, kind: 'proposal', payload: { proposalHash: 'd'.repeat(64) } }
     ] as never
     expect(verifyReplay(events)).toEqual({ ok: true })
+  })
+})
+
+describe('verifySystemPolicy', () => {
+  function versionedEvent(version?: string): PersistedAgentEvent[] {
+    return [
+      {
+        seq: 1,
+        kind: 'assistant.message',
+        payload: {
+          text: '{}',
+          toolCalls: [],
+          requestHash: 'a'.repeat(64),
+          toolSchemaHash: 'b'.repeat(64),
+          request: {
+            connectionId: 'conn',
+            modelId: 'm',
+            maxTokens: 100,
+            responseFormat: null,
+            systemHash: hashCanonical('policy-v1'),
+            ...(version === undefined ? {} : { systemPolicyVersion: version }),
+            contextHash: 'c'.repeat(64)
+          }
+        }
+      }
+    ] as never
+  }
+
+  it('reports a version change separately from a raw hash change', () => {
+    expect(verifySystemPolicy(versionedEvent('2'), 'policy-v1', '2')).toBe('ok')
+    expect(verifySystemPolicy(versionedEvent('1'), 'policy-v1', '2')).toBe('version_changed')
+    expect(verifySystemPolicy(versionedEvent(), 'changed')).toBe('system_changed')
   })
 })
 
@@ -382,5 +493,42 @@ describe('verifyEventChain', () => {
       payload: { kind: 'tool.result', callId: 'c1', result: { value: 2 } }
     }
     expect(verifyEventChain(events)).toEqual({ ok: false, seq: 3 })
+  })
+})
+
+describe('materializeSessionHistory', () => {
+  it('drops assembly projections and keeps only the last user delta', () => {
+    const messages: AgentMessage[] = [
+      { role: 'user', text: 'projection one', contextOnly: true },
+      { role: 'assistant', text: 'answer one' },
+      { role: 'user', text: 'projection two', contextOnly: true, retainedText: '转向：保留选区' },
+      { role: 'assistant', text: 'answer two' },
+      { role: 'user', text: 'typed input' }
+    ]
+    expect(materializeSessionHistory(messages)).toEqual([
+      { role: 'assistant', text: 'answer one' },
+      { role: 'user', text: '转向：保留选区' },
+      { role: 'assistant', text: 'answer two' },
+      { role: 'user', text: 'typed input' }
+    ])
+  })
+
+  it('strips the output contract and bounds the retained projection excerpt', () => {
+    const projection = `## task\nintent=keep going ${'x'.repeat(1_500)}`
+    const messages: AgentMessage[] = [
+      { role: 'assistant', text: 'answer' },
+      {
+        role: 'user',
+        text: `${projection}\n\n## output-contract\nReturn exactly one JSON object.`,
+        contextOnly: true
+      }
+    ]
+    const materialized = materializeSessionHistory(messages)
+    expect(materialized[1]).toEqual({ role: 'user', text: projection.slice(0, 1_000) })
+    expect(materialized[1]!.text).not.toContain('output-contract')
+  })
+
+  it('drops an empty assembly message', () => {
+    expect(materializeSessionHistory([{ role: 'user', text: ' ', contextOnly: true }])).toEqual([])
   })
 })

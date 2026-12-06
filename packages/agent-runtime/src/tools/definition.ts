@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import { zodToJsonSchema } from 'zod-to-json-schema'
 import type { Clock, ToolScope } from '../contracts'
 
 export interface ToolContext {
@@ -12,6 +13,15 @@ export interface ToolContext {
 export type ToolSideEffect = 'none' | 'read' | 'proposal' | 'workspace-write' | 'external'
 export type ToolApproval = 'never' | 'policy' | 'always'
 export type ToolProof = 'none' | 'required'
+
+/**
+ * 单条 assistant 消息的全部工具结果共享的模型可见预算。工具声明、循环记录与压缩占位
+ * 都以此为准；超出时折叠为可读回占位文本，而不是让整轮运行失败。
+ */
+export const AGENT_TOOL_RESULT_MESSAGE_LIMIT = 200_000
+
+/** 单个工具输出的上限；为 JSON 信封与转义开销预留余量，保证单条结果必落在消息预算内。 */
+export const AGENT_TOOL_OUTPUT_LIMIT = AGENT_TOOL_RESULT_MESSAGE_LIMIT - 1024
 
 export interface ToolSpecification<Input = unknown, Output = unknown> {
   id: string
@@ -86,7 +96,12 @@ export function toolSpecOf(spec: ToolSpecification<unknown, unknown>): {
   return {
     name: spec.id,
     description: spec.description,
-    parametersJson: spec.parametersJson ?? { type: 'object', properties: {} }
+    parametersJson:
+      spec.parametersJson ??
+      (zodToJsonSchema(spec.inputSchema, {
+        target: 'jsonSchema7',
+        $refStrategy: 'none'
+      }) as Record<string, unknown>)
   }
 }
 

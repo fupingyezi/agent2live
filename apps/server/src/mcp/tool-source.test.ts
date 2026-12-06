@@ -973,7 +973,10 @@ describe('tool invocation', () => {
     const calls = auditRows(db, 'tool.call')
     expect(calls).toHaveLength(1)
     expect(JSON.parse(calls[0]!.metadata_json)).toMatchObject({ outcome: 'completed' })
-    expect(JSON.parse(calls[0]!.metadata_json)).not.toHaveProperty('toolName')
+    expect(JSON.parse(calls[0]!.metadata_json)).toMatchObject({
+      toolName: 'send_message',
+      modelName: 'mcp.figma.send_message@1'
+    })
   })
 
   it('refuses pending, disabled, stale and unknown tools with stable codes', async () => {

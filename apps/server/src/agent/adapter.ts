@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
-import { newId, sha256Hex } from '@agent2live/contracts'
+import { newId, sha256Hex, type AgentDefinitionDebugDto } from '@agent2live/contracts'
 import {
   LEASE_TTL_MS,
   createAgentHarness,
@@ -31,6 +31,9 @@ import { createFileArtifactStore } from './artifacts'
 import { createAgentStore } from './store'
 import { createServerProviderGateway } from './gateway-provider'
 import { artworkAgentDefinitions } from './definitions/artwork'
+import { agentDebugChatDefinition } from './definitions/agent-debug-chat'
+import { agentSessionCompactionDefinition } from './definitions/session-compaction'
+import { createAgentDefinitionDebugMetadata } from './definition-metadata'
 import { sweepInterruptedRuns } from './sweep'
 
 /** 业务结果表需要单列引用产生它的 Provider 调用；读取即消费，避免失败运行长期占位。 */
@@ -42,6 +45,8 @@ export interface AgentRuntimeBundle {
   harness: AgentHarness
   store: ReturnType<typeof createAgentStore>
   invocations: AgentInvocationTracker
+  /** 调试台读取的可序列化定义元数据；不暴露 schema 与工具实现。 */
+  listAgentDefinitions(): AgentDefinitionDebugDto[]
   /** 沙箱后端由宿主创建并共享：执行工具与能力端点读取同一个探测实例。 */
   sandbox: SandboxBackend
   /** 启动扫描：把不可安全恢复的非终态运行收敛为 unknown_outcome。 */
@@ -65,7 +70,14 @@ export function createServerMediaResolver(input: { assets: AssetService }): Medi
   return {
     async resolve(assetId) {
       const { asset, bytes } = input.assets.openContent(assetId)
-      return { assetId, mimeType: asset.mediaType, data: bytes, hash: sha256Hex(bytes) }
+      return {
+        assetId,
+        mimeType: asset.mediaType,
+        data: bytes,
+        hash: sha256Hex(bytes),
+        ...(asset.width === null ? {} : { width: asset.width }),
+        ...(asset.height === null ? {} : { height: asset.height })
+      }
     }
   }
 }
@@ -96,6 +108,7 @@ export function createServerBaseVerifier(input: {
 // Harness 按运行注入这些工具；领域工具若复用同名 id，分派会被宿主实现遮蔽，因此在组装期拒绝。
 const HARNESS_INJECTED_TOOL_IDS = [
   'artifact.read',
+  'agent.tool_result.read',
   'skill.read_reference',
   'agent.ask_user',
   'orchestration.dispatch'
@@ -147,10 +160,12 @@ export function createAgentRuntime(input: {
   const store = createAgentStore({ db: input.db, clock: input.clock })
   const ownerId = input.ownerId ?? `${process.pid}:${randomUUID()}`
   const artifacts = input.artifacts ?? createFileArtifactStore({ dataDir: input.dataDir, clock: input.clock })
-  const definitions: AgentDefinition[] = [...artworkAgentDefinitions]
-  const definitionKeys = new Set(
-    artworkAgentDefinitions.map((definition) => `${definition.id}@${definition.version}`)
-  )
+  const definitions: AgentDefinition[] = [
+    ...artworkAgentDefinitions,
+    agentDebugChatDefinition,
+    agentSessionCompactionDefinition
+  ]
+  const definitionKeys = new Set(definitions.map((definition) => `${definition.id}@${definition.version}`))
   for (const domain of domains) {
     for (const definition of domain.definitions) {
       const key = `${definition.id}@${definition.version}`
@@ -375,6 +390,7 @@ export function createAgentRuntime(input: {
         invocationIds.delete(runId)
         return invocationId
       }
-    }
+    },
+    listAgentDefinitions: () => createAgentDefinitionDebugMetadata(definitions, sideEffectOf)
   }
 }

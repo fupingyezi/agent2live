@@ -32,12 +32,14 @@ import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
 import type { ChunkEmitter } from '../events/emitter'
 import type { ApprovalGate, ApprovalResult } from '../interaction/approval'
 import { compileOutputContract, type CompiledOutputContract } from '../output/contract'
-import { compactHistory } from '../persistence/compaction'
-import { toolSpecOf } from '../tools/definition'
+import { applyCompaction, compactHistory, compactedToolResultText } from '../persistence/compaction'
+import { AGENT_TOOL_RESULT_MESSAGE_LIMIT, toolSpecOf } from '../tools/definition'
 import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/registry'
 
 /** 单批并发的 safe 工具上限：限制同时打开的副作用窗口与首帧事件延迟。 */
 export const MAX_PARALLEL_SAFE_TOOLS = 4
+
+export { AGENT_TOOL_RESULT_MESSAGE_LIMIT } from '../tools/definition'
 
 export interface StepInbox {
   claim():
@@ -92,14 +94,14 @@ export function createRunBudget(
       options.ledger?.charge(usage)
     },
     check() {
-      if (clock.now() - startedAt > limits.maxWallTimeMs) return 'AGENT_BUDGET_EXHAUSTED'
-      if (steps > limits.maxSteps) return 'AGENT_BUDGET_EXHAUSTED'
-      if (toolCalls > limits.maxToolCalls) return 'AGENT_BUDGET_EXHAUSTED'
+      if (clock.now() - startedAt > limits.maxWallTimeMs) return 'AGENT_BUDGET_WALLTIME'
+      if (steps > limits.maxSteps) return 'AGENT_BUDGET_STEPS'
+      if (toolCalls > limits.maxToolCalls) return 'AGENT_BUDGET_TOOLS'
       if (limits.costBudget) {
         const used = limits.costBudget.meter === 'usd' ? costUsd : inputTokens + outputTokens
-        if (used > limits.costBudget.limit) return 'AGENT_BUDGET_EXHAUSTED'
+        if (used > limits.costBudget.limit) return 'AGENT_BUDGET_COST'
       }
-      if (options.ledger?.exhausted()) return 'AGENT_BUDGET_EXHAUSTED'
+      if (options.ledger?.exhausted()) return 'AGENT_BUDGET_LEDGER'
       return null
     },
     snapshot() {
@@ -152,6 +154,8 @@ export interface LoopInput {
   snapshotRefHash?: string | null
   /** 绑定 Skill 的指令摘要；每步装配都原样附加，本身不参与预算截断。 */
   skillSections?: ContextSection[]
+  /** 绑定 Skill 后实际可调用的工具集；Skill 只能收窄定义白名单。 */
+  allowedTools?: readonly string[]
   /** 本次定义的结构化输出契约；由 harness 从 outputSchema 预先编译。 */
   outputContract?: CompiledOutputContract
   assemble: (input: {
@@ -232,11 +236,42 @@ function chronologicalMessages(messages: AgentMessage[]): {
   const rest: AgentMessage[] = []
   for (const message of messages) {
     if (message.role === 'system') system.push(message)
-    else rest.push(message)
+    else if (!message.contextOnly) rest.push(message)
   }
   const user = rest[0]
   if (!user || user.role !== 'user') return { system, conversation: rest, user: null }
   return { system, conversation: [...rest.slice(1), user], user }
+}
+
+/** 旧装配消息只保留用户转向和补充事实；投影、媒体与输出契约由下一步重新装配。 */
+function historyForNextStep(history: readonly AgentMessage[]): AgentMessage[] {
+  const next: AgentMessage[] = []
+  for (const message of history) {
+    if (!message.contextOnly) {
+      next.push(message)
+      continue
+    }
+    const retainedText = message.retainedText?.trim() ?? ''
+    if (retainedText.length > 0) {
+      next.push({ role: 'user', text: retainedText })
+    }
+  }
+  return next
+}
+
+function retainedUserText(input: {
+  steers: readonly string[]
+  injected: readonly string[]
+}): string | undefined {
+  const parts = [
+    ...(input.injected.length > 0
+      ? [`## 用户补充上下文\n${input.injected.map((text) => `- ${text}`).join('\n')}`]
+      : []),
+    ...(input.steers.length > 0
+      ? [`## 用户转向指示\n${input.steers.map((text) => `- ${text}`).join('\n')}`]
+      : [])
+  ]
+  return parts.length > 0 ? parts.join('\n\n') : undefined
 }
 
 function cancelled(signal: AbortSignal): boolean {
@@ -551,7 +586,7 @@ async function prepareInvocation(
     toolId: call.name,
     version: resolveVersion(input, call.name),
     argumentsJson: call.argumentsJson,
-    allowedTools: input.definition.allowedTools
+    allowedTools: input.allowedTools ?? input.definition.allowedTools
   })
   if (!prepared.ok) {
     return {
@@ -685,6 +720,58 @@ async function recordSlots(
   return recorded
 }
 
+/** 折叠后的占位文本按 callId 逐字稳定，重放能用同一事件还原模型可见历史。 */
+function compactedBytes(callId: string): number {
+  return Buffer.byteLength(compactedToolResultText(callId), 'utf8')
+}
+
+/**
+ * 单条 assistant 消息的全部工具结果共享模型可见预算：超出时从最早的调用开始折叠为
+ * 占位文本，原始结果仍留在 durable tool.result 中按需取回。折叠以压缩事件落链，
+ * 运行时与重放使用同一条确定性规则，不做会让 run 失败的硬拒绝。
+ */
+async function enforceToolResultBudget(
+  input: LoopInput,
+  history: AgentMessage[],
+  fromIndex: number,
+  toolResultSeqs: ReadonlyMap<string, number>
+): Promise<void> {
+  const candidates: Array<{ callId: string; seq: number; bytes: number }> = []
+  let total = 0
+  for (let index = fromIndex; index < history.length; index += 1) {
+    const message = history[index]
+    if (!message) continue
+    const bytes = Buffer.byteLength(message.text, 'utf8')
+    total += bytes
+    if (message.role !== 'tool' || !message.toolCallId) continue
+    const seq = toolResultSeqs.get(message.toolCallId)
+    if (seq === undefined) continue
+    if (message.text === compactedToolResultText(message.toolCallId)) continue
+    candidates.push({ callId: message.toolCallId, seq, bytes })
+  }
+  if (total <= AGENT_TOOL_RESULT_MESSAGE_LIMIT) return
+  candidates.sort((left, right) => left.seq - right.seq)
+  const replaced: Array<{ callId: string; seq: number }> = []
+  for (const candidate of candidates) {
+    if (total <= AGENT_TOOL_RESULT_MESSAGE_LIMIT) break
+    total -= candidate.bytes - compactedBytes(candidate.callId)
+    replaced.push({ callId: candidate.callId, seq: candidate.seq })
+  }
+  if (replaced.length === 0) return
+  applyCompaction(
+    history,
+    replaced.map((entry) => entry.callId),
+    fromIndex
+  )
+  await input.emitter.emit({
+    kind: 'context.compacted',
+    fromSeq: replaced[0]!.seq,
+    toSeq: replaced[replaced.length - 1]!.seq,
+    replacedToolResults: replaced.length,
+    replacedCallIds: replaced.map((entry) => entry.callId)
+  })
+}
+
 /**
  * 一批调用共享请求阶段：预算、requested、prepared、授权按原顺序逐条完成，
  * started 帧按顺序发出后才并发执行；结果仍按原顺序记录。
@@ -729,6 +816,7 @@ async function runToolGroup(
   const executable = slots.filter((slot): slot is ExecutableSlot => slot.kind === 'executable')
   for (const slot of executable) await startSlot(input, slot)
   await Promise.all(executable.map((slot) => executeSlot(input, slot)))
+  const recordStartIndex = history.length
   const recorded = await recordSlots(input, slots, history, toolResultSeqs)
   if (recorded.unknownCode !== null) {
     await input.emitter.emit({ kind: 'error', code: recorded.unknownCode, retryable: false })
@@ -740,6 +828,7 @@ async function runToolGroup(
   }
   if (recorded.cancelled) return { status: 'cancelled' }
   if (budgetCode !== null) return { status: 'failed', code: budgetCode }
+  await enforceToolResultBudget(input, history, recordStartIndex, toolResultSeqs ?? new Map())
   return null
 }
 
@@ -790,11 +879,80 @@ function invalidJsonIssue(): AgentOutputIssue {
   }
 }
 
-function repairMessage(issues: readonly AgentOutputIssue[]): string {
+/**
+ * 部分兼容端点不回传 finish_reason；未闭合的 JSON 对象是输出被截断的直接证据，
+ * 不能把它当成一次可修复的 schema 违约，否则只会消耗修复轮次后同样失败。
+ */
+function outputLooksTruncated(text: string): boolean {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('{')) return false
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (const character of trimmed) {
+    if (inString) {
+      if (escaped) escaped = false
+      else if (character === '\\') escaped = true
+      else if (character === '"') inString = false
+      continue
+    }
+    if (character === '"') inString = true
+    else if (character === '{') depth += 1
+    else if (character === '}') depth -= 1
+  }
+  return depth > 0
+}
+
+function schemaRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function schemaAtPath(root: Record<string, unknown>, path: string): Record<string, unknown> {
+  if (path === '$') return root
+  let current = root
+  for (const segment of path.split('.').filter(Boolean)) {
+    // 数组索引按 items 下钻：返回整个数组 schema 会把一条字段错误放大成上千 token。
+    if (/^\d+$/.test(segment)) {
+      const items = schemaRecord(current.items)
+      if (!items) break
+      current = items
+      continue
+    }
+    const properties = schemaRecord(current.properties)
+    const direct = properties?.[segment]
+    const items = schemaRecord(current.items)
+    const itemProperty = schemaRecord(items?.properties)?.[segment]
+    const next = schemaRecord(direct ?? itemProperty)
+    if (next) {
+      current = next
+      continue
+    }
+    const branches = [current.oneOf, current.anyOf, current.allOf].find(Array.isArray)
+    const branch = Array.isArray(branches)
+      ? branches.map(schemaRecord).find((candidate) => {
+          const branchProperties = schemaRecord(candidate?.properties)
+          return branchProperties?.[segment] !== undefined
+        })
+      : null
+    const branchSchema = schemaRecord(schemaRecord(branch)?.properties)
+    const selected = schemaRecord(branchSchema?.[segment])
+    if (!selected) break
+    current = selected
+  }
+  return current
+}
+
+function repairMessage(issues: readonly AgentOutputIssue[], jsonSchema: Record<string, unknown>): string {
+  const fieldSchemas = Object.fromEntries(
+    issues.map((issue) => [issue.path, schemaAtPath(jsonSchema, issue.path)])
+  )
   return [
     'Your previous response did not satisfy the required output contract.',
     'Return ONLY one corrected JSON object. Do not include reasoning, markdown, or commentary.',
-    `Issues: ${JSON.stringify(issues)}`
+    `Issues: ${JSON.stringify(issues)}`,
+    `Field schemas: ${JSON.stringify(fieldSchemas)}`
   ].join('\n')
 }
 
@@ -802,13 +960,15 @@ async function parseFinalOutput(
   definition: AgentDefinition,
   text: string,
   isChild: boolean,
-  snapshot: unknown
+  snapshot: unknown,
+  allowEmpty = false
 ): Promise<
   | { ok: true; output: AgentProposalOutput | AgentChildResultOutput | null }
   | { ok: false; code: string; issues: AgentOutputIssue[] }
 > {
   const trimmed = text.trim()
   if (trimmed.length === 0) {
+    if (isChild || allowEmpty) return { ok: true, output: null }
     return { ok: false, code: 'AGENT_OUTPUT_SCHEMA_INVALID', issues: [invalidJsonIssue()] }
   }
   let lastIssues: AgentOutputIssue[] = []
@@ -1016,6 +1176,17 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
   const outputContract =
     input.outputContract ??
     compileOutputContract(input.definition.outputSchema, input.definition.proposalSchema)
+  const capabilities =
+    input.provider && input.gateway.capabilities
+      ? await input.gateway.capabilities(input.provider).catch(() => null)
+      : null
+  const structuredOutputs = capabilities?.structuredOutputs === true
+  // 定义声明的是期望上限，Provider 声明的是实际上限；两者取小，避免请求被上游拒绝。
+  const requestedMaxTokens = input.definition.limits.maxOutputTokens ?? 12_000
+  const maxTokens =
+    capabilities?.maxOutputTokens === undefined
+      ? requestedMaxTokens
+      : Math.min(requestedMaxTokens, capabilities.maxOutputTokens)
   const maxOutputRepairs = input.definition.outputRepairAttempts ?? 1
   let outputRepairs = 0
   const history: AgentMessage[] = [...(input.initialHistory ?? [])]
@@ -1046,8 +1217,8 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         snapshot: input.snapshot,
         steers: stepInput.steers,
         injected: stepInput.injected,
-        history,
-        outputContract,
+        history: historyForNextStep(history),
+        ...(structuredOutputs ? {} : { outputContract }),
         ...(input.skillSections ? { skillSections: input.skillSections } : {})
       })
     } catch (error) {
@@ -1059,16 +1230,44 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       await input.emitter.emit({ kind: 'context.truncated', sections: assembled.truncations })
     }
 
-    const toolSpecs = input.registry.listFor(input.definition.allowedTools).map(toolSpecOf)
+    const toolSpecs = input.registry
+      .listFor(input.allowedTools ?? input.definition.allowedTools)
+      .map(toolSpecOf)
     const toolSchemaHash = hashCanonical(toolSpecs)
+    const systemHash = hashCanonical(input.definition.systemPolicy)
+    // 工具调用步骤不能使用 strict JSON Schema：约束的是最终 proposal，会诱使模型跳过工具。
+    // 有工具时统一走 json_object；无工具且 Provider 支持时才启用结构化输出。
+    const responseFormat =
+      toolSpecs.length > 0
+        ? ('json' as const)
+        : structuredOutputs
+          ? {
+              type: 'json_schema' as const,
+              name: 'agent_output',
+              strict: true as const,
+              schema: outputContract.jsonSchema
+            }
+          : ('json' as const)
+    const promptCacheKey =
+      capabilities?.promptCache === true
+        ? hashCanonical({
+            systemHash,
+            outputContractHash: outputContract.schemaHash,
+            toolSchemaHash
+          })
+        : undefined
     const ordered = chronologicalMessages(assembled.messages)
     // 系统提示词与投影 hash 一并进入请求描述：事件流不持久化 system，恢复时只能靠承诺重验。
     const request = {
       connectionId: input.provider.connectionId,
       modelId: input.provider.modelId,
-      maxTokens: 12_000,
-      responseFormat: 'json' as const,
-      systemHash: hashCanonical(input.definition.systemPolicy),
+      maxTokens,
+      responseFormat,
+      ...(promptCacheKey === undefined ? {} : { promptCacheKey }),
+      systemHash,
+      ...(input.definition.systemPolicyVersion === undefined
+        ? {}
+        : { systemPolicyVersion: input.definition.systemPolicyVersion }),
       contextHash: assembled.contextHash,
       outputContractHash: outputContract.schemaHash
     }
@@ -1078,6 +1277,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       toolSchemaHash
     })
     const userMessage = ordered.user
+    const retainedText = retainedUserText(stepInput)
     await input.emitter.emit({
       kind: 'user.message',
       message: {
@@ -1090,6 +1290,8 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       },
       source: messageSource(stepInput),
       contextHash: assembled.contextHash,
+      contextOnly: true,
+      ...(retainedText === undefined ? {} : { retainedText }),
       ...(stepInput.inputIds && stepInput.inputIds.length > 0 ? { inputIds: [...stepInput.inputIds] } : {})
     })
     if (stepInput.inputIds && stepInput.inputIds.length > 0) {
@@ -1106,8 +1308,9 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         modelId: input.provider.modelId,
         messages: [...ordered.system, ...ordered.conversation],
         tools: toolSpecs,
-        maxTokens: 12_000,
-        responseFormat: 'json',
+        maxTokens,
+        responseFormat,
+        ...(promptCacheKey === undefined ? {} : { promptCacheKey }),
         signal: input.signal,
         onDelta: (text) => {
           // 实时片段只走 live 通道，投递失败或 run 中断都不影响持久消息。
@@ -1121,6 +1324,10 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       return { status: 'failed', code }
     }
     input.budget.chargeUsage(response.usage)
+    if (response.finishReason === 'length') {
+      await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_TRUNCATED', retryable: false })
+      return { status: 'failed', code: 'AGENT_OUTPUT_TRUNCATED' }
+    }
     await input.emitter.emit({
       kind: 'usage',
       usage: response.usage ?? { inputTokens: null, outputTokens: null, costUsd: null }
@@ -1135,7 +1342,13 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     })
 
     if (response.toolCalls.length > 0) {
-      if (userMessage) history.push(userMessage)
+      if (userMessage) {
+        history.push({
+          ...userMessage,
+          contextOnly: true,
+          ...(retainedText === undefined ? {} : { retainedText })
+        })
+      }
       const assistant: AgentMessage = {
         role: 'assistant',
         text: response.text,
@@ -1153,8 +1366,21 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       continue
     }
 
-    const parsed = await parseFinalOutput(input.definition, response.text, input.isChild, input.snapshot)
+    const parsed = await parseFinalOutput(
+      input.definition,
+      response.text,
+      input.isChild,
+      input.snapshot,
+      input.completionGuard !== undefined
+    )
     if (!parsed.ok) {
+      if (
+        parsed.issues.some((issue) => issue.code === 'invalid_json') &&
+        outputLooksTruncated(response.text)
+      ) {
+        await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_TRUNCATED', retryable: false })
+        return { status: 'failed', code: 'AGENT_OUTPUT_TRUNCATED' }
+      }
       await input.emitter.emit({
         kind: 'output.rejected',
         schemaHash: outputContract.schemaHash,
@@ -1166,9 +1392,19 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         return { status: 'failed', code: parsed.code }
       }
       outputRepairs += 1
-      if (userMessage) history.push(userMessage)
+      if (userMessage) {
+        const retainedText = retainedUserText(stepInput)
+        history.push({
+          ...userMessage,
+          contextOnly: true,
+          ...(retainedText === undefined ? {} : { retainedText })
+        })
+      }
       history.push({ role: 'assistant', text: response.text })
-      const repair = { role: 'user' as const, text: repairMessage(parsed.issues) }
+      const repair = {
+        role: 'user' as const,
+        text: repairMessage(parsed.issues, outputContract.jsonSchema)
+      }
       history.push(repair)
       await input.emitter.emit({
         kind: 'user.message',

@@ -11,6 +11,7 @@ import {
   type TargetRequirements
 } from '@agent2live/contracts'
 import {
+  AGENT_TOOL_OUTPUT_LIMIT,
   toolSpecOfHandle,
   validateAgentDefinition,
   type AgentDefinition,
@@ -427,14 +428,17 @@ describe('live2d preparation definitions', () => {
     })
 
     expect(live2dPreparationAuditModelDefinition.executionMode).toBe('model')
-    expect(live2dPreparationAuditModelDefinition.allowedTools).toEqual([IMAGE_INSPECT_TOOL_ID])
+    expect(live2dPreparationAuditModelDefinition.allowedTools).toEqual([
+      IMAGE_INSPECT_TOOL_ID,
+      IMAGE_OBSERVE_TOOL_ID
+    ])
     expect(live2dPreparationAuditModelDefinition.proposalSchema).toBe(
       LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA
     )
     expect(live2dPreparationAuditModelDefinition.ambiguityPolicy).toBe('fail_with_questions')
     expect(live2dPreparationAuditModelDefinition.limits).toMatchObject({
       maxSteps: 2,
-      maxToolCalls: 1,
+      maxToolCalls: 2,
       maxWallTimeMs: 600_000,
       contextBudgetTokens: 64_000
     })
@@ -600,7 +604,7 @@ describe('live2d preparation tools', () => {
       sideEffect: 'read',
       approval: 'never',
       timeoutMs: 120_000,
-      maxOutputBytes: 1_048_576,
+      maxOutputBytes: AGENT_TOOL_OUTPUT_LIMIT,
       concurrency: 'safe',
       scope: { kinds: ['live2dDocument'], requiresBase: true }
     })
@@ -609,7 +613,7 @@ describe('live2d preparation tools', () => {
       sideEffect: 'read',
       approval: 'never',
       timeoutMs: 120_000,
-      maxOutputBytes: 1_048_576,
+      maxOutputBytes: AGENT_TOOL_OUTPUT_LIMIT,
       concurrency: 'safe',
       scope: { kinds: ['live2dDocument'], requiresBase: true }
     })

@@ -37,7 +37,8 @@ export const externalRunSummarySchema = z
       .regex(/^[0-9a-f]{64}$/)
       .nullable(),
     costUsd: z.number().nullable(),
-    durationMs: z.number().int().nonnegative()
+    durationMs: z.number().int().nonnegative(),
+    audit: z.literal('summary_only').optional()
   })
   .strict()
 

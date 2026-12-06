@@ -23,6 +23,8 @@ export type SelectSize = 'default' | 'sm'
 
 export type SelectTone = 'default' | 'accent'
 
+export type SelectMenuWidth = 'anchor' | 'content'
+
 export interface SelectProps
   extends Omit<
     React.ButtonHTMLAttributes<HTMLButtonElement>,
@@ -34,6 +36,7 @@ export interface SelectProps
   size?: SelectSize
   tone?: SelectTone
   placement?: 'top' | 'bottom' | 'auto'
+  menuWidth?: SelectMenuWidth
   menuHeader?: React.ReactNode
   menuFooter?: React.ReactNode
   menuMaxHeight?: number
@@ -82,9 +85,7 @@ function collectGroups(children: React.ReactNode): SelectGroup[] {
           ? {}
           : { reason: props['data-reason'] ?? props.title }),
         ...(props['data-badge'] === undefined ? {} : { badge: props['data-badge'] }),
-        ...(props['data-badge-tone'] === undefined
-          ? {}
-          : { badgeTone: props['data-badge-tone'] })
+        ...(props['data-badge-tone'] === undefined ? {} : { badgeTone: props['data-badge-tone'] })
       }
       if (current === undefined) groups.push({ options: [option] })
       else if (current.label === undefined) current.options.push(option)
@@ -107,6 +108,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
     size = 'default',
     tone = 'default',
     placement = 'auto',
+    menuWidth = 'anchor',
     menuHeader,
     menuFooter,
     menuMaxHeight = 280,
@@ -197,8 +199,11 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
       const gap = 4
       const viewportWidth = document.documentElement.clientWidth
       const viewportHeight = document.documentElement.clientHeight
-      const menuWidth = Math.max(0, Math.min(anchorRect.width, viewportWidth - edge * 2))
-      menu.style.width = `${String(menuWidth)}px`
+      const availableWidth = Math.max(0, viewportWidth - edge * 2)
+      if (menuWidth === 'content') menu.style.width = 'max-content'
+      const preferredWidth = menuWidth === 'content' ? menu.scrollWidth + edge : anchorRect.width
+      const resolvedWidth = Math.max(0, Math.min(preferredWidth, availableWidth))
+      menu.style.width = `${String(resolvedWidth)}px`
 
       const naturalHeight = menu.scrollHeight
       const availableBelow = Math.max(0, viewportHeight - anchorRect.bottom - gap - edge)
@@ -210,7 +215,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           : 'bottom'
       const available = nextPlacement === 'top' ? availableAbove : availableBelow
       const menuHeight = Math.min(naturalHeight, menuMaxHeight, available)
-      const left = Math.max(edge, Math.min(anchorRect.left, viewportWidth - menuWidth - edge))
+      const left = Math.max(edge, Math.min(anchorRect.left, viewportWidth - resolvedWidth - edge))
       const top =
         nextPlacement === 'top'
           ? Math.max(edge, anchorRect.top - gap - menuHeight)
@@ -254,7 +259,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         // Closing an already-hidden popover is harmless.
       }
     }
-  }, [menuAnchorRef, menuMaxHeight, placement, presence.rendered])
+  }, [menuAnchorRef, menuMaxHeight, menuWidth, placement, presence.rendered])
 
   const menu =
     presence.rendered && typeof document !== 'undefined' ? (
@@ -266,6 +271,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         data-select-menu
         data-size={size}
         data-tone={tone}
+        data-menu-width={menuWidth}
         data-max-height={menuMaxHeight}
         data-placement={resolvedPlacement}
         data-state={presence.phase}
@@ -306,7 +312,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
                     </span>
                     <span className={styles.optionCopy}>
                       <span className={styles.optionLine}>
-                        <span>{option.label}</span>
+                        <span className={styles.optionLabel}>{option.label}</span>
                         {option.badge === undefined ? null : (
                           <span className={styles.badge} data-tone={option.badgeTone ?? 'accent'}>
                             {option.badge}

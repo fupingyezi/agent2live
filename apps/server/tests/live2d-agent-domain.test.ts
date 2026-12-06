@@ -82,6 +82,8 @@ describe('live2d agent domain', () => {
         LIVE2D_PREPARATION_AUDIT_MODEL_ID,
         LIVE2D_PREPARATION_PLAN_ID,
         LIVE2D_PREPARATION_READY_ART_ID,
+        'live2d.preparation.board_prompt',
+        'live2d.preparation.board_generate',
         LIVE2D_LAYERS_IMPORT_PSD_ID,
         LIVE2D_LAYERS_DECOMPOSE_ID,
         'live2d.layers.optimize',

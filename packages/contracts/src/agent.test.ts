@@ -10,8 +10,15 @@ import {
   agentOutputSchema,
   agentRunDtoSchema,
   agentSessionDtoSchema,
+  agentSessionMessageSchema,
+  agentSessionMessagesSchema,
+  agentSessionSummaryDtoSchema,
+  agentSessionStateSchema,
   createAgentRunRequestSchema,
-  isTerminalRunStatus
+  createAgentSessionInputSchema,
+  emptyAgentSessionState,
+  isTerminalRunStatus,
+  patchAgentSessionInputSchema
 } from './agent'
 import { isId, newId } from './ids'
 
@@ -32,6 +39,20 @@ describe('createAgentRunRequestSchema', () => {
   it('accepts a tool_workflow run with null provider', () => {
     const parsed = createAgentRunRequestSchema.parse({ ...request, provider: null })
     expect(parsed.provider).toBeNull()
+  })
+
+  it('accepts Session continuation and retry causation', () => {
+    const sessionId = 'ases_01J00000000000000000000000'
+    const causedByRunId = 'arun_01J00000000000000000000000'
+    expect(
+      createAgentRunRequestSchema.parse({
+        ...request,
+        sessionId,
+        causedByRunId
+      })
+    ).toMatchObject({ sessionId, causedByRunId })
+    expect(() => createAgentRunRequestSchema.parse({ ...request, sessionId: '' })).toThrow()
+    expect(() => createAgentRunRequestSchema.parse({ ...request, causedByRunId: '' })).toThrow()
   })
 
   it('rejects blank idempotencyKey', () => {
@@ -137,6 +158,22 @@ const baseRunDto = {
   finishedAt: null
 }
 
+const baseSessionDto = {
+  id: 'ases_01J',
+  surface: 'live2d.layers',
+  scope: { kind: 'live2dDocument', id: 'doc_1' },
+  title: '图层修改',
+  titleSource: 'auto',
+  state: emptyAgentSessionState(),
+  messages: [],
+  rowVersion: 1,
+  activeRunId: null,
+  createdAt: 1,
+  updatedAt: 1,
+  archivedAt: null,
+  runs: [{ ...baseRunDto, sessionId: 'ases_01J' }]
+}
+
 describe('agent run hierarchy fields', () => {
   it('accepts optional parent and depth', () => {
     const dto = { ...baseRunDto, parentRunId: 'arun_0', depth: 1 }
@@ -191,13 +228,110 @@ describe('agent run session and causation fields', () => {
 })
 
 describe('agentSessionDtoSchema', () => {
-  it('round-trips a session with its runs', () => {
-    const dto = {
-      id: 'ases_01J',
-      createdAt: 5,
-      runs: [{ ...baseRunDto, sessionId: 'ases_01J' }]
-    }
-    expect(agentSessionDtoSchema.parse(dto)).toEqual(dto)
+  it('creates an empty session state', () => {
+    expect(emptyAgentSessionState()).toEqual({
+      draft: '',
+      model: null,
+      scrollTop: 0
+    })
+  })
+
+  it('requires a complete session scope', () => {
+    expect(() =>
+      createAgentSessionInputSchema.parse({
+        surface: 'live2d.layers',
+        scope: { kind: 'live2dDocument', id: '' }
+      })
+    ).toThrow()
+  })
+
+  it('accepts a stage history summary and trims its title', () => {
+    const summary = agentSessionSummaryDtoSchema.parse({
+      id: 'ases_1',
+      surface: 'live2d.psd',
+      scope: { kind: 'live2dDocument', id: 'doc_layers' },
+      title: '  修复眼睛高光  ',
+      titleSource: 'auto',
+      hasDraft: true,
+      activeRunId: null,
+      lastRunStatus: 'completed',
+      createdAt: 1,
+      updatedAt: 2,
+      archivedAt: null
+    })
+    expect(summary.title).toBe('修复眼睛高光')
+  })
+
+  it('rejects a session title over 80 characters', () => {
+    expect(() =>
+      createAgentSessionInputSchema.parse({
+        surface: 'live2d.psd',
+        scope: { kind: 'live2dDocument', id: 'doc_layers' },
+        title: 'x'.repeat(81)
+      })
+    ).toThrow()
+  })
+
+  it('accepts either state or title in a session patch', () => {
+    expect(patchAgentSessionInputSchema.parse({ title: '眼睛修改' })).toEqual({
+      title: '眼睛修改'
+    })
+    expect(patchAgentSessionInputSchema.parse({ state: emptyAgentSessionState() })).toMatchObject({
+      state: { draft: '' }
+    })
+  })
+
+  it('requires a source on projected user messages', () => {
+    expect(
+      agentSessionMessageSchema.parse({
+        id: 'aevt_1',
+        role: 'user',
+        source: 'inject',
+        text: '选区上下文',
+        at: 1,
+        runId: 'arun_1'
+      })
+    ).toMatchObject({ source: 'inject' })
+    expect(() =>
+      agentSessionMessageSchema.parse({
+        id: 'aevt_2',
+        role: 'user',
+        text: '缺少来源',
+        at: 2,
+        runId: 'arun_1'
+      })
+    ).toThrow()
+  })
+
+  it('accepts all four runtime message roles', () => {
+    const base = { id: 'aevt_1', runId: 'arun_1', at: 1, text: '消息' }
+    const roles = agentSessionMessagesSchema.parse(
+      ['system', 'user', 'assistant', 'tool'].map((role) =>
+        agentSessionMessageSchema.parse({
+          ...base,
+          role,
+          ...(role === 'user' ? { source: 'input' } : {}),
+          ...(role === 'tool' ? { toolCallId: 'call_1' } : {})
+        })
+      )
+    )
+    expect(roles.map((message) => message.role)).toEqual(['system', 'user', 'assistant', 'tool'])
+  })
+
+  it('round-trips a session with state and messages', () => {
+    expect(agentSessionDtoSchema.parse(baseSessionDto)).toEqual(baseSessionDto)
+  })
+
+  it('accepts an internal session without a product scope', () => {
+    expect(
+      agentSessionDtoSchema.parse({
+        ...baseSessionDto,
+        id: 'ases_internal',
+        surface: null,
+        scope: null,
+        runs: []
+      }).scope
+    ).toBeNull()
   })
 
   it('accepts the maximum number of runs', () => {
@@ -205,7 +339,7 @@ describe('agentSessionDtoSchema', () => {
       ...baseRunDto,
       id: `arun_${i}`
     }))
-    expect(agentSessionDtoSchema.parse({ id: 'ases_01J', createdAt: 1, runs }).runs).toHaveLength(
+    expect(agentSessionDtoSchema.parse({ ...baseSessionDto, runs }).runs).toHaveLength(
       AGENT_SESSION_RUN_LIMIT
     )
   })
@@ -215,21 +349,44 @@ describe('agentSessionDtoSchema', () => {
       ...baseRunDto,
       id: `arun_${i}`
     }))
-    expect(() => agentSessionDtoSchema.parse({ id: 'ases_01J', createdAt: 1, runs })).toThrow()
+    expect(() => agentSessionDtoSchema.parse({ ...baseSessionDto, runs })).toThrow()
   })
 
   it('rejects unknown session fields', () => {
-    expect(() =>
-      agentSessionDtoSchema.parse({ id: 'ases_01J', createdAt: 1, runs: [], extra: true })
-    ).toThrow()
+    expect(() => agentSessionDtoSchema.parse({ ...baseSessionDto, extra: true })).toThrow()
   })
 
   it('rejects a run with unknown fields inside the session', () => {
     expect(() =>
       agentSessionDtoSchema.parse({
-        id: 'ases_01J',
-        createdAt: 1,
+        ...baseSessionDto,
         runs: [{ ...baseRunDto, protocolVersion: 2 }]
+      })
+    ).toThrow()
+  })
+
+  it('caps session message projection at 200', () => {
+    const message = agentSessionMessageSchema.parse({
+      id: 'aevt_1',
+      role: 'user',
+      source: 'input',
+      text: '提高高光',
+      at: 1,
+      runId: 'arun_1'
+    })
+    expect(() =>
+      agentSessionDtoSchema.parse({
+        ...baseSessionDto,
+        messages: Array.from({ length: 201 }, () => message)
+      })
+    ).toThrow()
+  })
+
+  it('rejects a session state beyond the serialized byte cap', () => {
+    expect(() =>
+      agentSessionStateSchema.parse({
+        ...emptyAgentSessionState(),
+        draft: 'x'.repeat(70 * 1024)
       })
     ).toThrow()
   })

@@ -2,9 +2,23 @@ import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { hashCanonical, isTerminalRunStatus, sha256Hex, type AgentRunStatus } from '@agent2live/contracts'
+import {
+  agentSessionSummaryOutputSchema,
+  emptyAgentSessionState,
+  hashCanonical,
+  isTerminalRunStatus,
+  sha256Hex,
+  type AgentRunStatus
+} from '@agent2live/contracts'
 import { withApprovalLifecycle } from './approval-gate'
-import { createAgentHarness, createStoreApprovalGate, type AgentHarness, type HarnessDeps } from './harness'
+import {
+  AGENT_SESSION_COMPACT_DEFINITION_ID,
+  AGENT_SESSION_COMPACT_DEFINITION_VERSION,
+  createAgentHarness,
+  createStoreApprovalGate,
+  type AgentHarness,
+  type HarnessDeps
+} from './harness'
 import {
   AgentRuntimeError,
   canTransition,
@@ -16,6 +30,9 @@ import {
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
+  type AgentSessionImage,
+  type AgentSessionMemory,
+  type AgentSessionRecord,
   type AgentSkillBindingRecord,
   type AgentStreamItem,
   type ApprovalProofBindings,
@@ -23,6 +40,7 @@ import {
   type ArtifactStore,
   type EventSink,
   type NewAgentRunRecord,
+  type NewAgentSessionRecord,
   type PendingApproval,
   type PersistedAgentEvent,
   type ProviderChatInput,
@@ -39,6 +57,7 @@ import { createSkillRuntime } from '../skills/runtime'
 import type { SkillFile, SkillStore } from '../skills/types'
 import { defineTool, type ToolHandle } from '../tools/definition'
 import { createToolRegistry } from '../tools/registry'
+import { projectSessionMemory } from './session-memory'
 
 const definition: AgentDefinition = {
   id: 'test.model',
@@ -60,11 +79,29 @@ const workflowDefinition: AgentDefinition = {
   toolWorkflow: [{ toolId: 'test.workflow.step', input: {} }]
 }
 
+const sessionSummaryDefinition: AgentDefinition = {
+  ...definition,
+  id: AGENT_SESSION_COMPACT_DEFINITION_ID,
+  version: AGENT_SESSION_COMPACT_DEFINITION_VERSION,
+  allowedTools: [],
+  outputSchema: agentSessionSummaryOutputSchema,
+  proposalSchema: 'agent-session-summary/1',
+  projection: {
+    id: 'test.session.summary',
+    version: '1.0.0',
+    project: ({ snapshot }) => [{ id: 'summary-input', kind: 'summary', text: JSON.stringify(snapshot) }]
+  },
+  limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0, contextBudgetTokens: 96_000 }
+}
+
 function memoryStore(now: () => number = () => 1000) {
   const runs = new Map<string, AgentRunRecord>()
   const events = new Map<string, PersistedAgentEvent[]>()
   const eventLog: PersistedAgentEvent[] = []
-  const sessions = new Map<string, number>()
+  const sessions = new Map<string, AgentSessionRecord>()
+  const sessionMemories = new Map<string, AgentSessionMemory>()
+  const sessionImages = new Map<string, AgentSessionImage[]>()
+  const sessionMemoryFailures = new Map<string, number>()
   const byKey = new Map<string, string>()
   const approvals: PendingApproval[] = []
   const proofs: ApprovalProofRecord[] = []
@@ -73,6 +110,85 @@ function memoryStore(now: () => number = () => 1000) {
   const skillBindings: AgentSkillBindingRecord[] = []
   const leases = new Map<string, { owner: string; expiresAt: number }>()
   const store: AgentRunStore = {
+    async ensureSession(record: NewAgentSessionRecord) {
+      const existing = [...sessions.values()].find(
+        (session) =>
+          session.surface === record.surface &&
+          session.scope?.kind === record.scope.kind &&
+          session.scope.id === record.scope.id
+      )
+      if (existing) return { session: existing, created: false }
+      const session: AgentSessionRecord = {
+        id: record.id,
+        surface: record.surface,
+        scope: record.scope,
+        title: record.title,
+        titleSource: record.titleSource,
+        state: record.state,
+        rowVersion: 1,
+        createdAt: record.createdAt,
+        updatedAt: record.createdAt,
+        archivedAt: null
+      }
+      sessions.set(session.id, session)
+      return { session, created: true }
+    },
+    async updateSession(id, expectedRowVersion, state) {
+      const current = sessions.get(id)
+      if (!current) throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: id })
+      if (current.rowVersion !== expectedRowVersion) {
+        throw new AgentRuntimeError('ROW_VERSION_CONFLICT', {
+          expected: expectedRowVersion,
+          actual: current.rowVersion
+        })
+      }
+      const session = {
+        ...current,
+        state,
+        rowVersion: current.rowVersion + 1,
+        updatedAt: now()
+      }
+      sessions.set(id, session)
+      return session
+    },
+    async getSessionMemory(sessionId) {
+      return sessionMemories.get(sessionId) ?? null
+    },
+    async commitSessionMemory(memory, expectedSourceHash) {
+      const current = sessionMemories.get(memory.sessionId)
+      const actual = current?.sourceHash ?? memory.sourceHash
+      if (actual !== expectedSourceHash) {
+        throw new AgentRuntimeError('SESSION_MEMORY_SOURCE_CHANGED', { sessionId: memory.sessionId })
+      }
+      sessionMemories.set(memory.sessionId, memory)
+      sessionMemoryFailures.set(memory.sessionId, 0)
+      return memory
+    },
+    async recordSessionImages(images) {
+      for (const image of images) {
+        if (!sessions.has(image.sessionId)) {
+          throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: image.sessionId })
+        }
+        const current = sessionImages.get(image.sessionId) ?? []
+        if (!current.some((item) => item.assetId === image.assetId)) current.push(image)
+        sessionImages.set(image.sessionId, current)
+      }
+    },
+    async listSessionImages(sessionId) {
+      return [...(sessionImages.get(sessionId) ?? [])]
+    },
+    async getSessionMemoryFailureCount(sessionId) {
+      if (!sessions.has(sessionId)) {
+        throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId })
+      }
+      return sessionMemoryFailures.get(sessionId) ?? 0
+    },
+    async recordSessionMemoryFailure(sessionId, failureCount) {
+      if (!sessions.has(sessionId)) {
+        throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId })
+      }
+      sessionMemoryFailures.set(sessionId, failureCount)
+    },
     async acquireLease(id, ownerId, expiresAt) {
       const current = leases.get(id)
       if (current && current.owner !== ownerId && current.expiresAt > now()) return false
@@ -89,7 +205,20 @@ function memoryStore(now: () => number = () => 1000) {
       if (leases.get(id)?.owner === ownerId) leases.delete(id)
     },
     async createRun(record: NewAgentRunRecord) {
-      if (!sessions.has(record.sessionId)) sessions.set(record.sessionId, record.createdAt)
+      if (!sessions.has(record.sessionId)) {
+        sessions.set(record.sessionId, {
+          id: record.sessionId,
+          surface: null,
+          scope: null,
+          title: '新会话',
+          titleSource: 'auto',
+          state: emptyAgentSessionState(),
+          rowVersion: 1,
+          createdAt: record.createdAt,
+          updatedAt: record.createdAt,
+          archivedAt: null
+        })
+      }
       runs.set(record.id, {
         ...record,
         causedByRunId: record.causedByRunId ?? null,
@@ -109,8 +238,7 @@ function memoryStore(now: () => number = () => 1000) {
       return id ? (runs.get(id) ?? null) : null
     },
     async getSession(sessionId) {
-      const createdAt = sessions.get(sessionId)
-      return createdAt === undefined ? null : { id: sessionId, createdAt }
+      return sessions.get(sessionId) ?? null
     },
     async listSessionRuns(sessionId) {
       return [...runs.values()]
@@ -304,6 +432,47 @@ const modelInput = {
 }
 
 describe('createAgentHarness', () => {
+  it('reuses a session only through its explicit scope', async () => {
+    const { harness } = harnessWith()
+    const ensured = await harness.ensureSession({
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'doc_1' }
+    })
+    await harness.createRun({
+      ...modelInput,
+      sessionId: ensured.session.id,
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      idempotencyKey: 'k-session-same-scope'
+    })
+
+    await expect(
+      harness.createRun({
+        ...modelInput,
+        sessionId: ensured.session.id,
+        scope: { kind: 'live2dDocument', id: 'doc_2' },
+        idempotencyKey: 'k-session-other-scope'
+      })
+    ).rejects.toMatchObject({ code: 'AGENT_SESSION_SCOPE_MISMATCH' })
+  })
+
+  it('returns the full session state with its runs and messages', async () => {
+    const { harness } = harnessWith()
+    const ensured = await harness.ensureSession({
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'doc_1' }
+    })
+    const loaded = await harness.getSession(ensured.session.id)
+    expect(loaded).toMatchObject({
+      id: ensured.session.id,
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      state: emptyAgentSessionState(),
+      rowVersion: 1,
+      messages: [],
+      runs: []
+    })
+  })
+
   it('creates and completes a model run', async () => {
     const harness = createAgentHarness(deps())
     const run = await harness.createRun(modelInput)
@@ -517,6 +686,943 @@ describe('createAgentHarness', () => {
       code: 'AGENT_RUN_NOT_ACTIVE',
       details: { runId: run.id, status: 'completed' }
     })
+  })
+})
+
+describe('session compaction', () => {
+  const compactParentDefinition: AgentDefinition = {
+    ...definition,
+    id: 'test.session.compact-parent',
+    limits: {
+      maxSteps: 1,
+      maxWallTimeMs: 60_000,
+      maxToolCalls: 0,
+      contextBudgetTokens: 100
+    }
+  }
+
+  async function seededProjection(harness: AgentHarness, store: ReturnType<typeof memoryStore>['store']) {
+    const ensured = await harness.ensureSession({
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'doc_1' }
+    })
+    const seed = runRecord({ provider: { connectionId: 'conn_1', modelId: 'm' } })
+    const created = await store.createRun({
+      ...seed,
+      definitionId: compactParentDefinition.id,
+      sessionId: ensured.session.id,
+      idempotencyKey: 'k-compact-parent',
+      createdAt: 100
+    })
+    await store.updateRun(created.id, { status: 'running' })
+    await store.updateRun(created.id, {
+      status: 'completed',
+      finishedAt: 101,
+      output: {
+        kind: 'proposal',
+        proposalSchema: 'test-proposal/1',
+        proposalHash: 'd'.repeat(64),
+        payload: { ok: true }
+      }
+    })
+    await store.appendEvent({
+      schemaVersion: 'agent-chunk/1',
+      eventId: 'aevt_compact_1',
+      runId: created.id,
+      parentRunId: null,
+      seq: 1,
+      emittedAt: 100,
+      eventHash: 'a'.repeat(64),
+      kind: 'user.message',
+      payload: {
+        kind: 'user.message',
+        message: { text: '这是一段需要压缩的较长 Session 历史文本', images: [] },
+        source: 'input',
+        contextHash: 'b'.repeat(64)
+      }
+    })
+    const run = await store.getRun(created.id)
+    const projection = projectSessionMemory({
+      runs: await store.listSessionRuns(ensured.session.id),
+      events: await store.listSessionEvents(ensured.session.id),
+      tailTokens: 0
+    })
+    return { ensured, run: run!, projection }
+  }
+
+  it('does nothing below the compaction threshold', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, store } = harnessWith({
+      definitions: [compactParentDefinition, sessionSummaryDefinition],
+      providerGateways: {
+        async chat(input) {
+          calls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const { run, projection } = await seededProjection(harness, store)
+    await harness.compactSessionIfNeeded(run, { ...projection, estimatedTokens: 1 })
+    expect(calls).toHaveLength(0)
+    expect(await store.getSessionMemory(run.sessionId)).toBeNull()
+  })
+
+  it('commits a model summary from an independent internal Session', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, store, runs } = harnessWith({
+      definitions: [compactParentDefinition, sessionSummaryDefinition],
+      providerGateways: {
+        async chat(input) {
+          calls.push(input)
+          return {
+            text: JSON.stringify({
+              schemaVersion: 'agent-session-summary/1',
+              summary: '用户完成了眼睛高光调整。',
+              openQuestions: [],
+              nextStep: null
+            }),
+            toolCalls: [],
+            usage: null,
+            providerRequestId: null
+          }
+        }
+      }
+    })
+    const { ensured, run, projection } = await seededProjection(harness, store)
+    expect(run).toMatchObject({
+      status: 'completed',
+      depth: 0,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    expect(projection.throughRunId).toBe(run.id)
+    await store.recordSessionMemoryFailure(ensured.session.id, 2)
+    const memory = await harness.compactSessionIfNeeded(run, { ...projection, estimatedTokens: 100 })
+
+    expect(memory).toMatchObject({
+      sessionId: ensured.session.id,
+      throughRunId: run.id,
+      summary: '用户完成了眼睛高光调整。',
+      facts: projection.facts
+    })
+    expect(calls).toHaveLength(1)
+    expect(JSON.stringify(calls[0]!.messages)).not.toContain('"data"')
+    expect(await store.getSessionMemoryFailureCount(ensured.session.id)).toBe(0)
+    const summaryRun = [...runs.values()].find(
+      (entry) => entry.definitionId === AGENT_SESSION_COMPACT_DEFINITION_ID
+    )
+    expect(summaryRun).toMatchObject({ parentRunId: null, parentSessionId: null })
+    expect(summaryRun?.sessionId).not.toBe(ensured.session.id)
+    const sessionRuns = await store.listSessionRuns(ensured.session.id)
+    expect(sessionRuns.some((entry) => entry.definitionId === AGENT_SESSION_COMPACT_DEFINITION_ID)).toBe(
+      false
+    )
+  })
+
+  it('keeps the previous checkpoint when a Run completes during summary generation', async () => {
+    const { harness, store } = harnessWith({
+      definitions: [compactParentDefinition, sessionSummaryDefinition]
+    })
+    const { ensured, run, projection } = await seededProjection(harness, store)
+    const previous = await store.commitSessionMemory(
+      {
+        sessionId: ensured.session.id,
+        throughRunId: run.id,
+        sourceHash: '0'.repeat(64),
+        summary: '旧检查点',
+        openQuestions: [],
+        nextStep: null,
+        facts: [],
+        summaryRunId: null,
+        tokenCount: 10,
+        createdAt: 10,
+        updatedAt: 10
+      },
+      '0'.repeat(64)
+    )
+    const compacting = createAgentHarness(
+      deps({
+        definitions: [compactParentDefinition, sessionSummaryDefinition],
+        runStore: store,
+        eventSink: {
+          async appendDurable(event) {
+            await store.appendEvent(event)
+          },
+          appendLive() {},
+          publishStatus() {}
+        },
+        providerGateways: {
+          async chat() {
+            await store.appendEvent({
+              schemaVersion: 'agent-chunk/1',
+              eventId: 'aevt_compact_late',
+              runId: run.id,
+              parentRunId: null,
+              seq: 2,
+              emittedAt: 102,
+              eventHash: 'c'.repeat(64),
+              kind: 'user.message',
+              payload: {
+                kind: 'user.message',
+                message: { text: '摘要期间新增的历史', images: [] },
+                source: 'input',
+                contextHash: 'e'.repeat(64)
+              }
+            })
+            return {
+              text: JSON.stringify({
+                schemaVersion: 'agent-session-summary/1',
+                summary: '不应提交的新摘要',
+                openQuestions: [],
+                nextStep: null
+              }),
+              toolCalls: [],
+              usage: null,
+              providerRequestId: null
+            }
+          }
+        }
+      })
+    )
+
+    expect(await compacting.compactSessionIfNeeded(run, { ...projection, estimatedTokens: 100 })).toBeNull()
+    expect(await store.getSessionMemory(ensured.session.id)).toEqual(previous)
+  })
+
+  it('does not commit a summary that is not smaller than the projected source', async () => {
+    const { harness, store } = harnessWith({
+      definitions: [compactParentDefinition, sessionSummaryDefinition],
+      providerGateways: {
+        async chat() {
+          return {
+            text: JSON.stringify({
+              schemaVersion: 'agent-session-summary/1',
+              summary: 'x'.repeat(12_000),
+              openQuestions: [],
+              nextStep: null
+            }),
+            toolCalls: [],
+            usage: null,
+            providerRequestId: null
+          }
+        }
+      }
+    })
+    const { ensured, run, projection } = await seededProjection(harness, store)
+
+    expect(await harness.compactSessionIfNeeded(run, { ...projection, estimatedTokens: 100 })).toBeNull()
+    expect(await store.getSessionMemory(ensured.session.id)).toBeNull()
+  })
+
+  it('counts failed summaries and stops after three failures', async () => {
+    const { harness, store } = harnessWith({
+      definitions: [compactParentDefinition, sessionSummaryDefinition],
+      providerGateways: {
+        async chat() {
+          return { text: '{}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const { run, projection } = await seededProjection(harness, store)
+    const aboveThreshold = { ...projection, estimatedTokens: 100 }
+
+    expect(await harness.compactSessionIfNeeded(run, aboveThreshold)).toBeNull()
+    expect(await store.getSessionMemoryFailureCount(run.sessionId)).toBe(1)
+    expect(await harness.compactSessionIfNeeded(run, aboveThreshold)).toBeNull()
+    expect(await store.getSessionMemoryFailureCount(run.sessionId)).toBe(2)
+    expect(await harness.compactSessionIfNeeded(run, aboveThreshold)).toBeNull()
+    expect(await store.getSessionMemoryFailureCount(run.sessionId)).toBe(3)
+    expect(await harness.compactSessionIfNeeded(run, aboveThreshold)).toBeNull()
+    expect(await store.getSessionMemoryFailureCount(run.sessionId)).toBe(3)
+  })
+})
+
+describe('bounded session history', () => {
+  function priorRun(input: {
+    id: string
+    sessionId: string
+    createdAt: number
+    intent: string
+    targetLayerIds?: string[]
+  }): AgentRunRecord {
+    return runRecord({
+      id: input.id,
+      sessionId: input.sessionId,
+      status: 'completed',
+      context: { intent: input.intent, targetLayerIds: input.targetLayerIds ?? [] },
+      createdAt: input.createdAt,
+      finishedAt: input.createdAt + 1
+    })
+  }
+
+  function currentRun(input: {
+    id: string
+    sessionId: string
+    createdAt: number
+    intent: string
+    targetLayerIds?: string[]
+  }): AgentRunRecord {
+    return runRecord({
+      id: input.id,
+      sessionId: input.sessionId,
+      status: 'running',
+      context: { intent: input.intent, targetLayerIds: input.targetLayerIds ?? [] },
+      createdAt: input.createdAt,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+  }
+
+  async function appendUserImages(
+    store: AgentRunStore,
+    run: AgentRunRecord,
+    text: string,
+    assetIds: string[]
+  ): Promise<void> {
+    await appendChainedEvents(store, run.id, [
+      {
+        kind: 'user.message',
+        payload: {
+          kind: 'user.message',
+          message: {
+            text,
+            images: assetIds.map((assetId) => ({
+              assetId,
+              mimeType: 'image/png',
+              hash: hashCanonical(assetId)
+            }))
+          },
+          source: 'input',
+          contextHash: hashCanonical({ run: run.id, text })
+        }
+      }
+    ])
+  }
+
+  async function ensureSession(store: AgentRunStore, sessionId: string): Promise<void> {
+    await store.ensureSession({
+      id: sessionId,
+      surface: 'test.session',
+      scope: { kind: 'testSession', id: sessionId },
+      title: '新会话',
+      titleSource: 'auto',
+      state: emptyAgentSessionState(),
+      createdAt: 1
+    })
+  }
+
+  function mediaRecorder(calls: string[]): HarnessDeps['media'] {
+    return {
+      async resolve(assetId) {
+        calls.push(assetId)
+        return {
+          assetId,
+          mimeType: 'image/png',
+          data: Buffer.from(assetId),
+          hash: hashCanonical(assetId)
+        }
+      }
+    }
+  }
+
+  it('keeps prior image bytes out without positive retrieval evidence', async () => {
+    const providerCalls: ProviderChatInput[] = []
+    const mediaCalls: string[] = []
+    const { harness, runs, store, events } = harnessWith({
+      media: mediaRecorder(mediaCalls),
+      providerGateways: {
+        async chat(input) {
+          providerCalls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const sessionId = 'asess_bounded_default'
+    const prior = priorRun({
+      id: 'arun_bounded_prior',
+      sessionId,
+      createdAt: 10,
+      intent: '调整眼睛',
+      targetLayerIds: ['eye']
+    })
+    const current = currentRun({
+      id: 'arun_bounded_current',
+      sessionId,
+      createdAt: 20,
+      intent: '调整脸型',
+      targetLayerIds: ['face']
+    })
+    runs.set(prior.id, prior)
+    runs.set(current.id, current)
+    await appendUserImages(store, prior, '眼睛参考图', ['ast_eye_reference'])
+
+    await harness.resume(current.id)
+    const settled = await harness.awaitTerminal(current.id)
+    expect((events.get(current.id) ?? []).find((event) => event.kind === 'error')?.payload).toBeUndefined()
+    expect(settled.status).toBe('completed')
+    expect(mediaCalls).toEqual([])
+    expect(JSON.stringify(providerCalls[0]!.messages)).toContain('imageRef=ast_eye_reference')
+    expect(
+      providerCalls[0]!.messages.some((message) =>
+        message.images?.some((image) => image.assetId === 'ast_eye_reference')
+      )
+    ).toBe(false)
+  })
+
+  it('resolves only an explicitly referenced historical asset', async () => {
+    const providerCalls: ProviderChatInput[] = []
+    const mediaCalls: string[] = []
+    const { harness, runs, store } = harnessWith({
+      media: mediaRecorder(mediaCalls),
+      providerGateways: {
+        async chat(input) {
+          providerCalls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const sessionId = 'asess_bounded_explicit'
+    const prior = priorRun({
+      id: 'arun_bounded_explicit_prior',
+      sessionId,
+      createdAt: 10,
+      intent: '眼睛参考图',
+      targetLayerIds: ['eye']
+    })
+    const current = currentRun({
+      id: 'arun_bounded_explicit_current',
+      sessionId,
+      createdAt: 20,
+      intent: '参考 ast_eye_4 再调一次',
+      targetLayerIds: ['face']
+    })
+    runs.set(prior.id, prior)
+    runs.set(current.id, current)
+    await appendUserImages(store, prior, '眼睛参考图', [
+      'ast_eye_1',
+      'ast_eye_2',
+      'ast_eye_3',
+      'ast_eye_4',
+      'ast_eye_5'
+    ])
+
+    await harness.resume(current.id)
+    expect((await harness.awaitTerminal(current.id)).status).toBe('completed')
+    expect(mediaCalls).toEqual(['ast_eye_4'])
+    const resolved = providerCalls[0]!.messages.flatMap((message) => message.images ?? [])
+    expect(resolved.map((image) => image.assetId)).toEqual(['ast_eye_4'])
+  })
+
+  it('retrieves every positively matching historical image that fits the budget', async () => {
+    const providerCalls: ProviderChatInput[] = []
+    const mediaCalls: string[] = []
+    const { harness, runs, store } = harnessWith({
+      media: mediaRecorder(mediaCalls),
+      providerGateways: {
+        async chat(input) {
+          providerCalls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const sessionId = 'asess_bounded_many'
+    const prior = priorRun({
+      id: 'arun_bounded_many_prior',
+      sessionId,
+      createdAt: 10,
+      intent: '眼睛参考图',
+      targetLayerIds: ['eye']
+    })
+    const current = currentRun({
+      id: 'arun_bounded_many_current',
+      sessionId,
+      createdAt: 20,
+      intent: '对比眼睛参考图',
+      targetLayerIds: ['eye']
+    })
+    runs.set(prior.id, prior)
+    runs.set(current.id, current)
+    const assetIds = ['ast_eye_1', 'ast_eye_2', 'ast_eye_3', 'ast_eye_4', 'ast_eye_5']
+    await appendUserImages(store, prior, '眼睛参考图', assetIds)
+
+    await harness.resume(current.id)
+    expect((await harness.awaitTerminal(current.id)).status).toBe('completed')
+    expect(mediaCalls.sort()).toEqual([...assetIds].sort())
+    const resolved = providerCalls[0]!.messages.flatMap((message) => message.images ?? [])
+    expect(resolved.map((image) => image.assetId).sort()).toEqual([...assetIds].sort())
+  })
+
+  it('reserves the current media before historical image recall', async () => {
+    const providerCalls: ProviderChatInput[] = []
+    const mediaCalls: string[] = []
+    const currentMediaDefinition: AgentDefinition = {
+      ...definition,
+      id: 'test.session.current-media',
+      projection: {
+        id: 'test.session.current-media',
+        version: '1.0.0',
+        project: () => [
+          {
+            id: 'current-media',
+            kind: 'sampled',
+            text: 'current projection',
+            media: [
+              { assetId: 'ast_current_mask', mimeType: 'image/png' },
+              { assetId: 'ast_current_thumb', mimeType: 'image/png' }
+            ]
+          }
+        ]
+      },
+      limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0, contextBudgetTokens: 14_000 }
+    }
+    const { harness, runs, store } = harnessWith({
+      definitions: [definition, currentMediaDefinition],
+      media: mediaRecorder(mediaCalls),
+      providerGateways: {
+        async chat(input) {
+          providerCalls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const sessionId = 'asess_bounded_current_media'
+    const prior = priorRun({
+      id: 'arun_bounded_current_media_prior',
+      sessionId,
+      createdAt: 10,
+      intent: '眼睛参考图',
+      targetLayerIds: ['eye']
+    })
+    const current = currentRun({
+      id: 'arun_bounded_current_media_current',
+      sessionId,
+      createdAt: 20,
+      intent: '对比眼睛参考图',
+      targetLayerIds: ['eye']
+    })
+    current.definitionId = currentMediaDefinition.id
+    runs.set(prior.id, prior)
+    runs.set(current.id, current)
+    await appendUserImages(store, prior, '眼睛参考图', [
+      'ast_eye_1',
+      'ast_eye_2',
+      'ast_eye_3',
+      'ast_eye_4',
+      'ast_eye_5'
+    ])
+
+    await harness.resume(current.id)
+    expect((await harness.awaitTerminal(current.id)).status).toBe('completed')
+    const resolved = providerCalls[0]!.messages.flatMap((message) => message.images ?? [])
+    expect(resolved.map((image) => image.assetId)).toEqual(
+      expect.arrayContaining(['ast_current_mask', 'ast_current_thumb'])
+    )
+    expect(resolved.filter((image) => image.assetId.startsWith('ast_eye_'))).toHaveLength(1)
+  })
+
+  it('places the checkpoint before recent runs and recalled images', async () => {
+    const providerCalls: ProviderChatInput[] = []
+    const mediaCalls: string[] = []
+    const { harness, runs, store } = harnessWith({
+      media: mediaRecorder(mediaCalls),
+      providerGateways: {
+        async chat(input) {
+          providerCalls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const sessionId = 'asess_bounded_checkpoint'
+    const covered = priorRun({
+      id: 'arun_checkpoint_1',
+      sessionId,
+      createdAt: 10,
+      intent: '旧的眼睛调整'
+    })
+    const recentA = priorRun({
+      id: 'arun_checkpoint_2',
+      sessionId,
+      createdAt: 20,
+      intent: '最近的头发调整',
+      targetLayerIds: ['hair']
+    })
+    const recentB = priorRun({
+      id: 'arun_checkpoint_3',
+      sessionId,
+      createdAt: 30,
+      intent: '最近的脸型调整',
+      targetLayerIds: ['face']
+    })
+    const current = currentRun({
+      id: 'arun_checkpoint_current',
+      sessionId,
+      createdAt: 40,
+      intent: '对比头发参考图',
+      targetLayerIds: ['hair']
+    })
+    runs.set(covered.id, covered)
+    runs.set(recentA.id, recentA)
+    runs.set(recentB.id, recentB)
+    runs.set(current.id, current)
+    await appendUserImages(store, covered, '旧眼睛记录', [])
+    await appendUserImages(store, recentA, '头发记录', ['ast_hair_reference'])
+    await appendUserImages(store, recentB, '脸型记录', [])
+    await store.commitSessionMemory(
+      {
+        sessionId,
+        throughRunId: covered.id,
+        sourceHash: '9'.repeat(64),
+        summary: '用户先调整过眼睛。',
+        openQuestions: ['仍需确认头发亮度'],
+        nextStep: '对比头发参考图',
+        facts: [
+          {
+            runId: covered.id,
+            kind: 'intent',
+            text: '旧的眼睛调整',
+            layerIds: ['eye']
+          }
+        ],
+        summaryRunId: null,
+        tokenCount: 20,
+        createdAt: 11,
+        updatedAt: 11
+      },
+      '9'.repeat(64)
+    )
+
+    await harness.resume(current.id)
+    expect((await harness.awaitTerminal(current.id)).status).toBe('completed')
+    const messages = providerCalls[0]!.messages
+    const checkpoint = messages.find(
+      (message) => message.role === 'system' && message.text.includes('用户先调整过眼睛')
+    )
+    expect(checkpoint).toBeDefined()
+    expect(messages.find((message) => message.text === '旧眼睛记录')).toBeUndefined()
+    expect(messages.find((message) => message.text === '头发记录')?.images).toBeUndefined()
+    expect(messages.find((message) => message.text === '脸型记录')).toBeDefined()
+    const recalled = messages.filter((message) => message.text.startsWith('Historical images recalled'))
+    expect(recalled).toHaveLength(1)
+    expect(recalled[0]?.images?.map((image) => image.assetId)).toEqual(['ast_hair_reference'])
+    expect(messages.indexOf(checkpoint!)).toBeLessThan(
+      messages.findIndex((message) => message.text.startsWith('头发记录'))
+    )
+    expect(messages.indexOf(recalled[0]!)).toBeGreaterThan(
+      messages.findIndex((message) => message.text === '脸型记录')
+    )
+  })
+
+  it('creates and applies a checkpoint when Session history crosses 75 percent', async () => {
+    const summaryCalls: ProviderChatInput[] = []
+    const mainCalls: ProviderChatInput[] = []
+    const compactingDefinition: AgentDefinition = {
+      ...definition,
+      id: 'test.session.compact-budget',
+      limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0, contextBudgetTokens: 4_000 }
+    }
+    const { harness, runs, store, events } = harnessWith({
+      definitions: [definition, compactingDefinition, sessionSummaryDefinition],
+      providerGateways: {
+        async chat(input) {
+          if (input.messages.some((message) => message.text.includes('"previousCheckpoint"'))) {
+            summaryCalls.push(input)
+            return {
+              text: JSON.stringify({
+                schemaVersion: 'agent-session-summary/1',
+                summary: '较早的眼睛调整已完成。',
+                openQuestions: [],
+                nextStep: null
+              }),
+              toolCalls: [],
+              usage: null,
+              providerRequestId: null
+            }
+          }
+          mainCalls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const sessionId = 'asess_bounded_auto_compact'
+    await ensureSession(store, sessionId)
+    const prior = priorRun({
+      id: 'arun_bounded_auto_compact_prior',
+      sessionId,
+      createdAt: 10,
+      intent: '调整眼睛',
+      targetLayerIds: ['eye']
+    })
+    const current = currentRun({
+      id: 'arun_bounded_auto_compact_current',
+      sessionId,
+      createdAt: 20,
+      intent: '继续调整',
+      targetLayerIds: ['eye']
+    })
+    current.definitionId = compactingDefinition.id
+    runs.set(prior.id, prior)
+    runs.set(current.id, current)
+    await appendUserImages(store, prior, '眼睛上下文'.repeat(1_000), [])
+
+    await harness.resume(current.id)
+    const settled = await harness.awaitTerminal(current.id)
+    expect((events.get(current.id) ?? []).find((event) => event.kind === 'error')?.payload).toBeUndefined()
+    expect(settled.status).toBe('completed')
+    expect(summaryCalls).toHaveLength(1)
+    expect(mainCalls).toHaveLength(1)
+    expect(await store.getSessionMemory(sessionId)).toMatchObject({
+      throughRunId: prior.id,
+      summary: '较早的眼睛调整已完成。'
+    })
+    expect(
+      mainCalls[0]!.messages.some(
+        (message) => message.role === 'system' && message.text.includes('较早的眼睛调整已完成。')
+      )
+    ).toBe(true)
+  })
+
+  it('continues with the old checkpoint and latest tail when summary generation fails', async () => {
+    let summaryCalls = 0
+    const mainCalls: ProviderChatInput[] = []
+    const compactingDefinition: AgentDefinition = {
+      ...definition,
+      id: 'test.session.compact-fallback',
+      limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0, contextBudgetTokens: 4_500 }
+    }
+    const { harness, runs, store, events } = harnessWith({
+      definitions: [definition, compactingDefinition, sessionSummaryDefinition],
+      providerGateways: {
+        async chat(input) {
+          if (input.messages.some((message) => message.text.includes('"previousCheckpoint"'))) {
+            summaryCalls += 1
+            return { text: '{}', toolCalls: [], usage: null, providerRequestId: null }
+          }
+          mainCalls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const sessionId = 'asess_bounded_compaction_fallback'
+    await ensureSession(store, sessionId)
+    const covered = priorRun({
+      id: 'arun_bounded_fallback_covered',
+      sessionId,
+      createdAt: 10,
+      intent: '旧调整'
+    })
+    const latest = priorRun({
+      id: 'arun_bounded_fallback_latest',
+      sessionId,
+      createdAt: 20,
+      intent: '新的眼睛调整',
+      targetLayerIds: ['eye']
+    })
+    const current = currentRun({
+      id: 'arun_bounded_fallback_current',
+      sessionId,
+      createdAt: 30,
+      intent: '继续',
+      targetLayerIds: ['eye']
+    })
+    current.definitionId = compactingDefinition.id
+    runs.set(covered.id, covered)
+    runs.set(latest.id, latest)
+    runs.set(current.id, current)
+    await appendUserImages(store, covered, '旧调整', [])
+    await appendUserImages(store, latest, '新的眼睛上下文'.repeat(850), [])
+    const previous = await store.commitSessionMemory(
+      {
+        sessionId,
+        throughRunId: covered.id,
+        sourceHash: '8'.repeat(64),
+        summary: '保留的旧检查点',
+        openQuestions: [],
+        nextStep: null,
+        facts: [],
+        summaryRunId: null,
+        tokenCount: 20,
+        createdAt: 11,
+        updatedAt: 11
+      },
+      '8'.repeat(64)
+    )
+
+    await harness.resume(current.id)
+    const settled = await harness.awaitTerminal(current.id)
+    expect((events.get(current.id) ?? []).find((event) => event.kind === 'error')?.payload).toBeUndefined()
+    expect(settled.status).toBe('completed')
+    expect(summaryCalls).toBeGreaterThan(0)
+    expect(await store.getSessionMemory(sessionId)).toEqual(previous)
+    expect(await store.getSessionMemoryFailureCount(sessionId)).toBe(1)
+    expect(
+      mainCalls[0]!.messages.some(
+        (message) => message.role === 'system' && message.text.includes('保留的旧检查点')
+      )
+    ).toBe(true)
+    expect(mainCalls[0]!.messages.some((message) => message.text.startsWith('新的眼睛上下文'))).toBe(true)
+  })
+
+  it('limits in-run compaction to messages after the Session prefix', async () => {
+    const providerCalls: ProviderChatInput[] = []
+    const responses: ProviderChatResult[] = [
+      {
+        text: '',
+        toolCalls: Array.from({ length: 5 }, (_, index) => ({
+          id: `current_${index + 1}`,
+          name: 'test.session.blob',
+          argumentsJson: '{}'
+        })),
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+    ]
+    const tool = defineTool(
+      {
+        id: 'test.session.blob',
+        version: '1.0.0',
+        description: 'large session result',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ blob: z.string() }),
+        sideEffect: 'none',
+        approval: 'never',
+        proof: 'none',
+        timeoutMs: 1_000,
+        maxOutputBytes: 2_000,
+        concurrency: 'safe'
+      },
+      async () => ({ blob: 'y'.repeat(800) })
+    )
+    const toolDefinition: AgentDefinition = {
+      ...definition,
+      id: 'test.session.compact-current-only',
+      allowedTools: [tool.id],
+      limits: {
+        maxSteps: 3,
+        maxWallTimeMs: 60_000,
+        maxToolCalls: 5,
+        contextBudgetTokens: 1_260
+      }
+    }
+    const { harness, runs, store, events } = harnessWith({
+      definitions: [definition, toolDefinition],
+      toolGateway: { list: () => [tool] },
+      providerGateways: {
+        async chat(input) {
+          providerCalls.push(input)
+          return responses.shift()!
+        }
+      }
+    })
+    const sessionId = 'asess_bounded_prefix_boundary'
+    const prior = priorRun({
+      id: 'arun_bounded_prefix_boundary_prior',
+      sessionId,
+      createdAt: 10,
+      intent: '旧会话'
+    })
+    const current = currentRun({
+      id: 'arun_bounded_prefix_boundary_current',
+      sessionId,
+      createdAt: 20,
+      intent: '继续会话'
+    })
+    current.definitionId = toolDefinition.id
+    runs.set(prior.id, prior)
+    runs.set(current.id, current)
+    await appendChainedEvents(store, prior.id, [
+      {
+        kind: 'user.message',
+        payload: {
+          kind: 'user.message',
+          message: { text: '旧会话', images: [] },
+          source: 'input',
+          contextHash: hashCanonical('prior')
+        }
+      },
+      {
+        kind: 'assistant.message',
+        payload: {
+          kind: 'assistant.message',
+          text: '',
+          toolCalls: [{ id: 'prior_call', name: tool.id, argumentsJson: '{}' }]
+        }
+      },
+      {
+        kind: 'tool.result',
+        payload: {
+          kind: 'tool.result',
+          callId: 'prior_call',
+          result: { blob: 'prior' }
+        }
+      }
+    ])
+
+    await harness.resume(current.id)
+    expect((await harness.awaitTerminal(current.id)).status).toBe('completed')
+    const compaction = (events.get(current.id) ?? []).find((event) => event.kind === 'context.compacted')
+      ?.payload as { replacedCallIds?: string[] } | undefined
+    expect(compaction?.replacedCallIds).toEqual(['current_1'])
+    const finalToolMessages = providerCalls.at(-1)!.messages.filter((message) => message.role === 'tool')
+    expect(finalToolMessages.find((message) => message.toolCallId === 'prior_call')?.text).toBe(
+      '{"blob":"prior"}'
+    )
+  })
+
+  it('caps the checkpoint text while preserving the full memory row', async () => {
+    const providerCalls: ProviderChatInput[] = []
+    const { harness, runs, store } = harnessWith({
+      providerGateways: {
+        async chat(input) {
+          providerCalls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const sessionId = 'asess_bounded_checkpoint_cap'
+    await ensureSession(store, sessionId)
+    const covered = priorRun({
+      id: 'arun_bounded_checkpoint_cap_covered',
+      sessionId,
+      createdAt: 10,
+      intent: '旧会话'
+    })
+    const current = currentRun({
+      id: 'arun_bounded_checkpoint_cap_current',
+      sessionId,
+      createdAt: 20,
+      intent: '继续'
+    })
+    runs.set(covered.id, covered)
+    runs.set(current.id, current)
+    await appendUserImages(store, covered, '旧会话', [])
+    const memory = await store.commitSessionMemory(
+      {
+        sessionId,
+        throughRunId: covered.id,
+        sourceHash: '7'.repeat(64),
+        summary: '旧检查点摘要。',
+        openQuestions: [],
+        nextStep: null,
+        facts: Array.from({ length: 100 }, (_, index) => ({
+          runId: covered.id,
+          kind: 'result' as const,
+          text: `${index}:${'x'.repeat(1_000)}`,
+          layerIds: []
+        })),
+        summaryRunId: null,
+        tokenCount: 20,
+        createdAt: 11,
+        updatedAt: 11
+      },
+      '7'.repeat(64)
+    )
+
+    await harness.resume(current.id)
+    expect((await harness.awaitTerminal(current.id)).status).toBe('completed')
+    const checkpoint = providerCalls[0]!.messages.find(
+      (message) => message.role === 'system' && message.text.includes('旧检查点摘要。')
+    )
+    expect(checkpoint?.text.length).toBeLessThanOrEqual(12_000)
+    expect((await store.getSessionMemory(sessionId))?.facts).toEqual(memory.facts)
   })
 })
 
@@ -1964,7 +3070,8 @@ describe('resume durable history verification', () => {
   function historyEvents(
     imageHash: string,
     mimeType: AgentImagePart['mimeType'] = 'image/png',
-    systemHash = hashCanonical('sys')
+    systemHash = hashCanonical('sys'),
+    systemPolicyVersion?: string
   ): EventBody[] {
     const contextHash = 'a'.repeat(64)
     const toolSchemaHash = hashCanonical([])
@@ -1974,6 +3081,7 @@ describe('resume durable history verification', () => {
       maxTokens: 100,
       responseFormat: 'json' as const,
       systemHash,
+      ...(systemPolicyVersion === undefined ? {} : { systemPolicyVersion }),
       contextHash
     }
     const requestHash = hashCanonical({
@@ -2023,9 +3131,14 @@ describe('resume durable history verification', () => {
     runId: string,
     imageHash: string,
     mimeType: AgentImagePart['mimeType'] = 'image/png',
-    systemHash = hashCanonical('sys')
+    systemHash = hashCanonical('sys'),
+    systemPolicyVersion?: string
   ): Promise<void> {
-    await appendChainedEvents(store, runId, historyEvents(imageHash, mimeType, systemHash))
+    await appendChainedEvents(
+      store,
+      runId,
+      historyEvents(imageHash, mimeType, systemHash, systemPolicyVersion)
+    )
   }
 
   it('continues a resumed run from the rebuilt durable history', async () => {
@@ -2047,6 +3160,7 @@ describe('resume durable history verification', () => {
 
     await harness.resume(run.id)
     const settled = await harness.awaitTerminal(run.id)
+    expect(settled.errorCode).toBeNull()
     expect(settled.status).toBe('completed')
     expect(calls).toHaveLength(1)
     const messages = calls[0]!.messages
@@ -2134,8 +3248,44 @@ describe('resume durable history verification', () => {
     await harness.resume(run.id)
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
+    expect(settled.errorCode).toBe('AGENT_SYSTEM_POLICY_CHANGED')
     expect(calls).toHaveLength(0)
+  })
+
+  it('resumes when the definition declares a new system policy version', async () => {
+    const calls: ProviderChatInput[] = []
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const mutableDefinition: AgentDefinition = {
+      ...definition,
+      id: 'test.mutable.version',
+      systemPolicyVersion: '1.0.0'
+    }
+    const { harness, runs, store } = harnessWith({
+      definitions: [mutableDefinition],
+      providerGateways: gateway
+    })
+    const run = runRecord({
+      id: 'arun_resume_system_version',
+      status: 'running',
+      definitionId: mutableDefinition.id,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    // 记录时的版本与 hash 对应旧提示词；显式升版本表示变更是兼容的。
+    await appendHistory(store, run.id, hashCanonical('ast_1'), 'image/png', hashCanonical('sys'), '1.0.0')
+    mutableDefinition.systemPolicy = 'changed'
+    mutableDefinition.systemPolicyVersion = '2.0.0'
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.messages.find((message) => message.role === 'system')?.text).toBe('changed')
   })
 
   it('blocks resume when a durable event no longer matches the recorded request', async () => {
@@ -2370,7 +3520,7 @@ describe('resume compaction continuity', () => {
     ...definition,
     id: 'test.compactionResume',
     allowedTools: ['test.blob'],
-    limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 10, contextBudgetTokens: 1300 }
+    limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 10, contextBudgetTokens: 1050 }
   }
 
   function resumeBlobTool(): ToolHandle {
@@ -2492,8 +3642,9 @@ describe('resume compaction continuity', () => {
 
     await harness.resume(run.id)
     const settled = await harness.awaitTerminal(run.id)
-    expect(settled.status).toBe('completed')
     const durable = events.get(run.id) ?? []
+    expect(durable.find((event) => event.kind === 'error')?.payload).toBeUndefined()
+    expect(settled.status).toBe('completed')
     const compaction = durable.find((event) => event.kind === 'context.compacted')?.payload as
       | { fromSeq: number; toSeq: number; replacedCallIds: string[] }
       | undefined
@@ -3035,6 +4186,56 @@ describe('child run orchestration', () => {
     await expect(harness.createChildRun(childRequest('arun_missing', 'call_1'))).rejects.toMatchObject({
       code: 'AGENT_RUN_NOT_FOUND'
     })
+  })
+
+  it('renders declared workflow stages into context and narrows dispatch node types', async () => {
+    const calls: ProviderChatInput[] = []
+    const staged: AgentDefinition = {
+      ...coordinatorDefinition,
+      id: 'test.staged.coordinator',
+      orchestration: {
+        name: 'test.staged.coordinator',
+        allowedChildDefinitionIds: ['test.model', 'test.large-child'],
+        nodeQuotas: { agent: 2, validator: 1 },
+        maxDepth: 2,
+        maxNodes: 4,
+        maxConcurrentReadOnly: 2,
+        stages: [
+          { definitionId: 'test.model', nodeType: 'agent', minCount: 2, maxCount: 2 },
+          { definitionId: 'test.large-child', nodeType: 'validator', minCount: 1, maxCount: 1 }
+        ]
+      }
+    }
+    const { harness } = orchestrationHarness({
+      definitions: [definition, largeChildDefinition, staged],
+      providerGateways: {
+        async chat(input) {
+          calls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const run = await harness.createRun({
+      definitionId: staged.id,
+      definitionVersion: staged.version,
+      scope: { kind: 'test', id: 't1' },
+      context: {},
+      provider: { connectionId: 'conn_1', modelId: 'm' },
+      idempotencyKey: 'k-staged-context'
+    })
+    await harness.awaitTerminal(run.id)
+
+    const user = calls[0]!.messages.find((message) => message.role === 'user')!
+    expect(user.text).toContain('## workflow-stages')
+    expect(user.text).toContain('test.model (agent): exactly 2')
+    expect(user.text).toContain('test.large-child (validator): exactly 1')
+    const dispatch = calls[0]!.tools.find((tool) => tool.name === 'orchestration.dispatch')!
+    const nodeType = (
+      dispatch.parametersJson as {
+        properties: { nodeType: { enum: string[] } }
+      }
+    ).properties.nodeType
+    expect(nodeType.enum).toEqual(['agent', 'validator'])
   })
 
   it('rejects child definitions that declare orchestration', async () => {
@@ -3580,7 +4781,8 @@ describe('child run orchestration', () => {
         status: 'completed',
         outputHash: hashCanonical({ ok: true }),
         costUsd: 0.1,
-        durationMs: 5
+        durationMs: 5,
+        audit: 'summary_only'
       }
     })
     expect(toolResults(events, run.id)).toMatchObject([
@@ -3620,7 +4822,7 @@ describe('child run orchestration', () => {
     const settled = await harness.awaitTerminal(run.id)
     // 外部成本记入共享账本后，下一步的预算检查必须看到耗尽。
     expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_BUDGET_EXHAUSTED')
+    expect(settled.errorCode).toBe('AGENT_BUDGET_LEDGER')
     expect((events.get(run.id) ?? []).some((event) => event.kind === 'external_agent.summary')).toBe(true)
   })
 
@@ -3657,7 +4859,7 @@ describe('child run orchestration', () => {
 
     // 摘要照常计费：即便输出不能序列化，成本也必须耗尽预算并阻止下一步。
     expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_BUDGET_EXHAUSTED')
+    expect(settled.errorCode).toBe('AGENT_BUDGET_LEDGER')
     const summaries = (events.get(run.id) ?? []).filter((event) => event.kind === 'external_agent.summary')
     expect(summaries).toHaveLength(1)
     expect(summaries[0]?.payload).toEqual({
@@ -3667,7 +4869,8 @@ describe('child run orchestration', () => {
         status: 'failed',
         outputHash: null,
         costUsd: 1,
-        durationMs: 5
+        durationMs: 5,
+        audit: 'summary_only'
       }
     })
   })
@@ -3823,7 +5026,7 @@ describe('child run orchestration', () => {
     })
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_BUDGET_EXHAUSTED')
+    expect(settled.errorCode).toBe('AGENT_BUDGET_LEDGER')
   })
 })
 
@@ -3835,7 +5038,7 @@ const skillManifest = {
   instructions: 'instructions.md',
   references: ['references/roles.md'],
   resources: [],
-  allowedTools: ['layer.read'],
+  allowedTools: ['layer.read', 'skill.read_reference', 'skill.read_instructions'],
   limits: { maxReferenceBytes: 1024, maxTotalBytes: 4096 }
 }
 
@@ -4010,7 +5213,8 @@ describe('skill loading and reference tool', () => {
     expect(system.text).not.toContain('按角色判断图层归属')
     const user = calls[0]!.messages.find((message) => message.role === 'user')!
     expect(user.text).toContain('# 图层助手')
-    expect(user.text).toContain('按角色判断图层归属')
+    expect(user.text).toContain('使用 skill.read_instructions 读取指令正文')
+    expect(user.text).not.toContain('按角色判断图层归属')
   })
 
   it('audits undeclared skill files without exposing their content', async () => {
@@ -4073,7 +5277,7 @@ describe('skill loading and reference tool', () => {
     expect(payload.rejected).toEqual([{ id: 'layer-helper', version: '1.0.0', reason: 'SKILL_INVALID' }])
   })
 
-  it('excludes skills outside the definition tool whitelist and keeps the run alive', async () => {
+  it('rejects a tool-bearing skill when the definition allows no tools', async () => {
     const calls: ProviderChatInput[] = []
     const { harness, events } = harnessWith({
       definitions: [skillDefinitionOf({ allowedTools: [] })],
@@ -4092,8 +5296,8 @@ describe('skill loading and reference tool', () => {
       rejected: Array<{ id: string; version: string; reason: string }>
     }
     expect(payload.skills).toEqual([])
-    expect(payload.rejected).toMatchObject([
-      { id: 'layer-helper', version: '1.0.0', reason: 'SKILL_TOOL_NOT_ALLOWED' }
+    expect(payload.rejected).toEqual([
+      expect.objectContaining({ id: 'layer-helper', reason: 'SKILL_TOOL_NOT_ALLOWED' })
     ])
     const user = calls[0]!.messages.find((message) => message.role === 'user')!
     expect(user.text).not.toContain('按角色判断图层归属')
@@ -4165,7 +5369,8 @@ describe('skill loading and reference tool', () => {
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('completed')
     expect((events.get(run.id) ?? []).some((event) => event.kind === 'skill.loaded')).toBe(false)
-    expect(calls[0]!.tools).toEqual([])
+    // 唯一可见的是 Harness 注入的结果读取工具；Skill 元工具没有加载来源。
+    expect(calls[0]!.tools.map((tool) => tool.name)).toEqual(['agent.tool_result.read'])
     expect(toolResults(events, run.id)).toEqual([{ ok: false, code: 'TOOL_NOT_FOUND', detail: null }])
   })
 

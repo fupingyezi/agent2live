@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import { AgentRuntimeError, type ArtifactStore } from '../contracts'
-import { defineTool, type ToolContext, type ToolHandle } from './definition'
+import { AGENT_TOOL_OUTPUT_LIMIT, defineTool, type ToolContext, type ToolHandle } from './definition'
 
-/** 单次读取的字节上限：更大的对象只能经摘要引用，不能整块进入模型上下文。 */
-const MAX_ARTIFACT_BYTES = 262_144
+/** 单次读取的字节上限：与循环的工具消息预算同源，更大的对象只能经摘要引用。 */
+const MAX_ARTIFACT_BYTES = AGENT_TOOL_OUTPUT_LIMIT
 
 const ARTIFACT_ID = /^[0-9a-f]{64}$/
 
@@ -56,14 +56,6 @@ export function createArtifactReadTool(artifacts: ArtifactStore): ToolHandle {
       description: '按 artifactId 读取 staging/证据产物的文本内容；超过上限或二进制类型会被拒绝。',
       inputSchema: artifactReadInputSchema,
       outputSchema: artifactReadOutputSchema,
-      parametersJson: {
-        type: 'object',
-        properties: {
-          artifactId: { type: 'string', description: 'artifact 的 sha256 内容 id' }
-        },
-        required: ['artifactId'],
-        additionalProperties: false
-      },
       sideEffect: 'read',
       approval: 'never',
       proof: 'none',

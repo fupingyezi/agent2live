@@ -3,8 +3,10 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { emptyAgentSessionState } from '@agent2live/contracts'
 import type {
   AgentStreamItem,
+  AgentRunStore,
   LiveAgentEvent,
   NewAgentRunRecord,
   PersistedAgentEvent
@@ -17,6 +19,9 @@ const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
 
 const cleanups: Array<() => void> = []
 
+type SessionStore = ReturnType<typeof createAgentStore> &
+  Required<Pick<AgentRunStore, 'createSession' | 'listSessions' | 'archiveSession'>>
+
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
 })
@@ -26,7 +31,10 @@ function setupWithDatabase() {
   const db = openDatabase(join(dir, 'store.sqlite'))
   migrate(db, migrations)
   cleanups.push(() => db.close())
-  return { db, store: createAgentStore({ db, clock: { now: () => 5000 } }) }
+  return {
+    db,
+    store: createAgentStore({ db, clock: { now: () => 5000 } }) as SessionStore
+  }
 }
 
 function setup() {
@@ -49,6 +57,228 @@ const runRecord = {
   idempotencyKey: 'job-1',
   createdAt: 1000
 }
+
+describe('agent session state', () => {
+  it('creates multiple sessions and only lists those with user messages', async () => {
+    const { db, store } = setupWithDatabase()
+    const record = (id: string, title: string) => ({
+      id,
+      surface: 'live2d.psd',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      title,
+      titleSource: 'auto' as const,
+      state: emptyAgentSessionState(),
+      createdAt: 100
+    })
+    const first = await store.createSession(record('ases_a', '调整眼睛'), 'create-a')
+    const second = await store.createSession(record('ases_b', '整理头发'), 'create-b')
+    expect([first.created, second.created]).toEqual([true, true])
+
+    const filter = {
+      surface: 'live2d.psd',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      includeArchived: false,
+      limit: 20
+    }
+    expect(await store.listSessions(filter)).toEqual([])
+
+    const appendUserMessage = (sessionId: string, runId: string, eventId: string): Promise<void> =>
+      store.appendEvent({
+        schemaVersion: 'agent-chunk/1',
+        eventId,
+        runId,
+        parentRunId: null,
+        seq: 1,
+        eventHash: 'b'.repeat(64),
+        kind: 'user.message',
+        payload: { kind: 'user.message', message: { text: '调整', images: [] }, source: 'input' },
+        emittedAt: 200
+      })
+    await store.createRun({
+      ...runRecord,
+      id: 'arun_a',
+      sessionId: 'ases_a',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      idempotencyKey: 'run-a'
+    })
+    await store.createRun({
+      ...runRecord,
+      id: 'arun_b',
+      sessionId: 'ases_b',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      idempotencyKey: 'run-b'
+    })
+    await appendUserMessage('ases_a', 'arun_a', 'event-a')
+    await appendUserMessage('ases_b', 'arun_b', 'event-b')
+
+    expect((await store.listSessions(filter)).map((item) => item.id)).toEqual(['ases_b', 'ases_a'])
+    const replay = await store.createSession(record('ases_c', '第三项'), 'create-a')
+    expect(replay).toMatchObject({ created: false, session: { id: 'ases_a' } })
+    await expect(
+      store.createSession(
+        { ...record('ases_d', '另一份'), scope: { kind: 'live2dDocument', id: 'doc_other' } },
+        'create-a'
+      )
+    ).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED' })
+
+    await store.archiveSession('ases_a', 1)
+    expect((await store.listSessions(filter)).map((item) => item.id)).toEqual(['ases_b'])
+    expect(db.prepare('select count(*) as count from agent_sessions').get()).toEqual({ count: 2 })
+  })
+
+  it('touches session activity without advancing user state row version', async () => {
+    const store = setup()
+    const created = await store.createSession(
+      {
+        id: 'ases_touch',
+        surface: 'live2d.psd',
+        scope: { kind: 'live2dDocument', id: 'doc_touch' },
+        title: '运行时间',
+        titleSource: 'auto',
+        state: emptyAgentSessionState(),
+        createdAt: 100
+      },
+      'touch'
+    )
+    await store.createRun({
+      ...runRecord,
+      id: 'arun_touch',
+      sessionId: created.session.id,
+      scope: { kind: 'live2dDocument', id: 'doc_touch' },
+      idempotencyKey: 'run-touch'
+    })
+    const running = await store.getSession(created.session.id)
+    expect(running?.updatedAt).toBe(1000)
+    expect(running?.rowVersion).toBe(1)
+    await store.updateRun('arun_touch', { status: 'running' })
+    await store.updateRun('arun_touch', { status: 'completed', finishedAt: 6000 })
+    expect((await store.getSession(created.session.id))?.updatedAt).toBe(5000)
+  })
+
+  it('ensures one scoped session per surface and scope', async () => {
+    const store = setup()
+    const input = {
+      id: 'ases_scope_a',
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      title: '新会话',
+      titleSource: 'auto' as const,
+      state: emptyAgentSessionState(),
+      createdAt: 100
+    }
+    const [first, second] = await Promise.all([
+      store.ensureSession(input),
+      store.ensureSession({ ...input, id: 'ases_scope_b', createdAt: 200 })
+    ])
+
+    expect([first.created, second.created].sort()).toEqual([false, true])
+    expect(second.session.id).toBe(first.session.id)
+  })
+
+  it('conditionally updates session state', async () => {
+    const store = setup()
+    const created = await store.ensureSession({
+      id: 'ases_patch',
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      title: '新会话',
+      titleSource: 'auto' as const,
+      state: emptyAgentSessionState(),
+      createdAt: 100
+    })
+    const updated = await store.updateSession('ases_patch', 1, {
+      ...created.session.state,
+      draft: '只改眼睛'
+    })
+
+    expect(updated.state.draft).toBe('只改眼睛')
+    expect(updated.rowVersion).toBe(2)
+    await expect(store.updateSession('ases_patch', 1, created.session.state)).rejects.toMatchObject({
+      code: 'ROW_VERSION_CONFLICT'
+    })
+  })
+})
+
+describe('agent session memory persistence', () => {
+  it('deduplicates image indexes and rejects images for missing sessions', async () => {
+    const store = setup()
+    await store.ensureSession({
+      id: 'ases_memory_images',
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      title: '新会话',
+      titleSource: 'auto' as const,
+      state: emptyAgentSessionState(),
+      createdAt: 100
+    })
+    await store.createRun({
+      ...runRecord,
+      id: 'arun_1',
+      sessionId: 'ases_memory_images',
+      idempotencyKey: 'k-session-image',
+      createdAt: 150
+    })
+    const image = {
+      sessionId: 'ases_memory_images',
+      assetId: 'ast_eye_after',
+      runId: 'arun_1',
+      kind: 'after' as const,
+      description: '眼睛高光修改后预览',
+      layerIds: ['eye'],
+      createdAt: 200
+    }
+
+    await store.recordSessionImages([image, image])
+    expect(await store.listSessionImages(image.sessionId)).toEqual([image])
+    await expect(store.recordSessionImages([{ ...image, sessionId: 'ases_missing' }])).rejects.toMatchObject({
+      code: 'AGENT_SESSION_NOT_FOUND'
+    })
+  })
+
+  it('commits memory only from the expected source hash and resets failures', async () => {
+    const store = setup()
+    await store.ensureSession({
+      id: 'ases_memory',
+      surface: 'live2d.layers',
+      scope: { kind: 'live2dDocument', id: 'doc_1' },
+      title: '新会话',
+      titleSource: 'auto' as const,
+      state: emptyAgentSessionState(),
+      createdAt: 100
+    })
+    const memory = {
+      sessionId: 'ases_memory',
+      throughRunId: 'arun_1',
+      sourceHash: 'a'.repeat(64),
+      summary: '用户希望只调整眼睛高光。',
+      openQuestions: [],
+      nextStep: '等待用户确认选区。',
+      facts: [
+        {
+          runId: 'arun_1',
+          kind: 'intent' as const,
+          text: '提高眼睛高光',
+          layerIds: ['eye']
+        }
+      ],
+      summaryRunId: 'arun_summary',
+      tokenCount: 800,
+      createdAt: 200,
+      updatedAt: 200
+    }
+
+    await store.recordSessionMemoryFailure('ases_memory', 2)
+    expect(await store.getSessionMemoryFailureCount('ases_memory')).toBe(2)
+    expect(await store.commitSessionMemory(memory, memory.sourceHash)).toEqual(memory)
+    expect(await store.getSessionMemoryFailureCount('ases_memory')).toBe(0)
+
+    const next = { ...memory, sourceHash: 'b'.repeat(64), summaryRunId: 'arun_summary_2' }
+    await store.commitSessionMemory(next, memory.sourceHash)
+    await expect(store.commitSessionMemory(memory, memory.sourceHash)).rejects.toMatchObject({
+      code: 'SESSION_MEMORY_SOURCE_CHANGED'
+    })
+  })
+})
 
 describe('createAgentStore', () => {
   it('creates and reloads runs with status patches', async () => {
@@ -209,7 +439,18 @@ describe('createAgentStore', () => {
     await seed('arun_session_b', 100)
     await seed('arun_session_child', 200, { parentRunId: 'arun_session_a', depth: 1 })
 
-    expect(await store.getSession('ases_shared')).toEqual({ id: 'ases_shared', createdAt: 100 })
+    expect(await store.getSession('ases_shared')).toEqual({
+      id: 'ases_shared',
+      surface: null,
+      scope: null,
+      title: '新会话',
+      titleSource: 'auto',
+      state: emptyAgentSessionState(),
+      rowVersion: 1,
+      createdAt: 100,
+      updatedAt: 300,
+      archivedAt: null
+    })
     expect(await store.getSession('ases_missing')).toBeNull()
     expect((await store.listSessionRuns('ases_shared')).map((run) => run.id)).toEqual([
       'arun_session_a',
@@ -472,6 +713,29 @@ describe('createAgentStore', () => {
     const replay = await store.readEvents('arun_01A', 1)
     expect(replay.map((event) => event.seq)).toEqual([2])
     expect(replay[0]!.kind).toBe('usage')
+  })
+
+  it('locates a durable tool result by call id', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    for (const [seq, callId, value] of [
+      [1, 'c1', 1],
+      [2, 'c2', 2]
+    ] as const) {
+      await store.appendDurable({
+        schemaVersion: 'agent-chunk/1',
+        eventId: `aevt_tool_${seq}`,
+        runId: 'arun_01A',
+        parentRunId: null,
+        seq,
+        eventHash: String(seq).repeat(64),
+        kind: 'tool.result',
+        payload: { kind: 'tool.result', callId, result: { value } },
+        emittedAt: 1000 + seq
+      })
+    }
+    await expect(store.findToolResult('arun_01A', 'c2')).resolves.toEqual({ value: 2 })
+    await expect(store.findToolResult('arun_01A', 'missing')).resolves.toBeNull()
   })
 
   it('round-trips checkpoint budgets and snapshot commitments', async () => {

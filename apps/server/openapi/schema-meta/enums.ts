@@ -4,6 +4,26 @@
  * 注入时遇到未登记的签名直接报错，新增枚举必须同步补充含义。
  */
 export const enumValueMeanings: Record<string, Record<string, string>> = {
+  system: { system: '系统策略' },
+  user: { user: '用户输入' },
+  assistant: { assistant: '助手输出' },
+  tool: { tool: '工具结果' },
+  'system|user|assistant|tool': {
+    system: '系统策略',
+    user: '用户输入',
+    assistant: '助手输出',
+    tool: '工具结果'
+  },
+  'input|steer|inject|repair': {
+    input: '用户直接输入',
+    steer: '运行中转向',
+    inject: '自动注入上下文',
+    repair: '输出修复输入'
+  },
+  'auto|manual': {
+    auto: '自动生成',
+    manual: '用户手动设置'
+  },
   'queued|leased|running|waiting_user|succeeded|failed|retrying|cancelled|unknown_outcome': {
     queued: '已入队，等待执行',
     leased: '已被工作进程领取',
@@ -25,6 +45,33 @@ export const enumValueMeanings: Record<string, Record<string, string>> = {
     failed: '已失败',
     cancelled: '已取消',
     unknown_outcome: '结果未知，需要人工核对'
+  },
+  'model|tool_workflow': {
+    model: '模型循环执行',
+    tool_workflow: '固定工具工作流执行'
+  },
+  'none|read|proposal|workspace-write|external': {
+    none: '无副作用',
+    read: '只读',
+    proposal: '生成待审提案',
+    'workspace-write': '写入工作区',
+    external: '产生外部副作用'
+  },
+  'none|read|proposal|workspace-write|external|null': {
+    none: '无副作用',
+    read: '只读',
+    proposal: '生成待审提案',
+    'workspace-write': '写入工作区',
+    external: '产生外部副作用',
+    null: '工具尚未注册，无法判定'
+  },
+  'fail_with_questions|ask': {
+    fail_with_questions: '存在歧义时返回问题并停止',
+    ask: '通过提问工具询问用户'
+  },
+  'usd|tokens': {
+    usd: '美元费用',
+    tokens: 'Token 数量'
   },
   'idea_draft|prompt_draft|prompt_ready|generating|candidate_review|art_version_active|live2d_pending|blocked':
     {

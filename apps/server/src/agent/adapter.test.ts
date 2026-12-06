@@ -224,6 +224,11 @@ function fakeInvocations(): { service: ProviderInvocationService; log: Invocatio
 
 function fakeConnections(input: {
   selections: Array<{ connectionId: string; options: { requireVision?: boolean } | undefined }>
+  capabilities?: {
+    supportsStructuredOutputs?: boolean
+    supportsPromptCache?: boolean
+    maxOutputTokens?: number
+  }
 }): ProviderConnectionService {
   return {
     resolveModel(
@@ -233,7 +238,17 @@ function fakeConnections(input: {
       options?: { requireVision?: boolean }
     ) {
       input.selections.push({ connectionId, options })
-      return modelSelection(connectionId)
+      const selection = modelSelection(connectionId)
+      return {
+        ...selection,
+        capabilities: {
+          ...selection.capabilities,
+          chat: {
+            ...selection.capabilities.chat!,
+            ...input.capabilities
+          }
+        }
+      }
     }
   } as unknown as ProviderConnectionService
 }
@@ -274,6 +289,28 @@ function baseRequest(): ProviderChatInput {
 }
 
 describe('createServerProviderGateway', () => {
+  it('reports negotiated model capabilities', async () => {
+    const { service } = fakeInvocations()
+    const gateway = createServerProviderGateway({
+      registry: {} as ProviderRegistry,
+      connections: fakeConnections({
+        selections: [],
+        capabilities: {
+          supportsStructuredOutputs: true,
+          supportsPromptCache: true,
+          maxOutputTokens: 16_000
+        }
+      }),
+      invocations: service,
+      clock: { now: () => 7000 }
+    })
+    await expect(gateway.capabilities?.({ connectionId: 'conn_1', modelId: 'm' })).resolves.toEqual({
+      structuredOutputs: true,
+      promptCache: true,
+      maxOutputTokens: 16_000
+    })
+  })
+
   it('maps messages, tools and results across the provider protocols', async () => {
     const { service, log } = fakeInvocations()
     const selections: Array<{ connectionId: string; options: { requireVision?: boolean } | undefined }> = []

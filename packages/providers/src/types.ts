@@ -31,7 +31,8 @@ export interface ChatRequest {
   model?: string
   temperature?: number
   maxTokens?: number
-  responseFormat?: 'json'
+  responseFormat?: 'json' | ChatJsonSchemaFormat
+  promptCacheKey?: string
   tools?: ChatToolSpec[]
   toolChoice?: 'auto' | 'none'
 }
@@ -41,12 +42,22 @@ export interface ChatUsage {
   outputTokens: number | null
 }
 
+export interface ChatJsonSchemaFormat {
+  type: 'json_schema'
+  name: string
+  strict: true
+  schema: Record<string, unknown>
+}
+
+export type ChatFinishReason = 'stop' | 'length' | 'tool_calls' | 'other'
+
 export interface ChatResult {
   text: string
   model: string
   providerRequestId: string | null
   usage: ChatUsage | null
   toolCalls?: ChatToolCall[]
+  finishReason?: ChatFinishReason
 }
 
 export interface ImageReference {

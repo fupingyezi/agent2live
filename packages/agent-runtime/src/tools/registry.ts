@@ -9,7 +9,8 @@ import {
   type ToolHook,
   type ToolProof,
   type ToolSideEffect,
-  type ToolSpecification
+  type ToolSpecification,
+  toolSpecOf
 } from './definition'
 
 export type ExecuteOutcome =
@@ -127,7 +128,7 @@ export function createToolRegistry(): ToolRegistry {
         schemaHash: hashCanonical({
           toolId: tool.spec.id,
           toolVersion: tool.spec.version,
-          parameters: tool.spec.parametersJson ?? null
+          parameters: toolSpecOf(tool.spec).parametersJson
         })
       })
       prepared.set(call, tool)

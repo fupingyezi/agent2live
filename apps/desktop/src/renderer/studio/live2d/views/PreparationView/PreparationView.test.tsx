@@ -236,7 +236,10 @@ beforeEach(() => {
   studioApi.listProviders.mockResolvedValue([imageProvider])
   studioApi.listArtVersions.mockResolvedValue([artVersion])
   studioApi.getPromptVersion.mockResolvedValue(promptVersion)
-  mutationApi.startLive2DBoardPrompt.mockResolvedValue({ agentRunId: 'run_prompt' })
+  mutationApi.startLive2DBoardPrompt.mockResolvedValue({
+    agentRunId: 'run_prompt',
+    sessionId: 'ases_prepare_1'
+  })
   mutationApi.startLive2DBoardGeneration.mockResolvedValue({ agentRunId: 'run_board' })
   mutationApi.setLive2DStage.mockResolvedValue({ ...version, stage: 'layers', rowVersion: 2 })
 })
@@ -396,7 +399,7 @@ describe('Live2D preparation page', () => {
         size: '1024x1792'
       })
     })
-    expect(await screen.findByText('暂时不能输入')).toBeInTheDocument()
+    expect(await screen.findByRole('textbox', { name: '描述角色板' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '取消生成' })).toBeInTheDocument()
     expect(screen.queryByText(/已冻结/)).not.toBeInTheDocument()
   })

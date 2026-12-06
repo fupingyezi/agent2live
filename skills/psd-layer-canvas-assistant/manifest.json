@@ -3,10 +3,12 @@
   "id": "psd-layer-canvas-assistant",
   "version": "1.0.0",
   "title": "PSD 图层画布助手",
+  "description": "约束图层候选生成、像素修改与预览证据。",
   "instructions": "instructions.md",
   "references": ["references/workflow-contract.md", "references/patch-schema.md"],
   "resources": [],
   "allowedTools": [
+    "skill.read_instructions",
     "skill.read_reference",
     "document.read",
     "selection.inspect",

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { createSkillRuntime, type SkillRuntime } from './runtime'
-import { createSkillReadReferenceTool, skillReadReferenceOutputSchema } from './tool'
+import {
+  createSkillReadInstructionsTool,
+  createSkillReadReferenceTool,
+  skillReadReferenceOutputSchema
+} from './tool'
 import type { LoadedSkill, SkillFile, SkillRef, SkillStore } from './types'
 import { createToolRegistry } from '../tools/registry'
 
@@ -243,5 +247,32 @@ describe('skill.read_reference', () => {
         .success
     ).toBe(false)
     expect(skillReadReferenceOutputSchema.safeParse({ text: '', truncated: false }).success).toBe(false)
+  })
+})
+
+describe('skill.read_instructions', () => {
+  it('returns the active skill instructions on demand', async () => {
+    const { runtime, skill } = await loadedFixture()
+    const registry = createToolRegistry()
+    registry.register(createSkillReadInstructionsTool(runtime, [skill]))
+    const prepared = registry.prepare({
+      toolId: 'skill.read_instructions',
+      version: '1.0.0',
+      argumentsJson: JSON.stringify({ skillId: 'layer-helper' }),
+      allowedTools: ['skill.read_instructions']
+    })
+    expect(prepared.ok).toBe(true)
+    if (!prepared.ok) return
+    const outcome = await registry.executePrepared(prepared.call, {
+      runId: 'arun_1',
+      callId: 'call_1',
+      signal: new AbortController().signal,
+      clock: { now: () => 1000 },
+      budget: { remainingContextTokens: 16_000 }
+    })
+    expect(outcome).toMatchObject({
+      ok: true,
+      output: { text: '# 图层助手\n按角色判断图层归属。', truncated: false }
+    })
   })
 })

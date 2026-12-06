@@ -22,6 +22,7 @@ export interface ChatComposerProps {
   hint?: React.ReactNode
   submitLabel: string
   disabled?: boolean
+  submitDisabled?: boolean
   inputRef?: React.RefObject<HTMLTextAreaElement>
   onSubmit(): void
   className?: string
@@ -40,6 +41,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   hint,
   submitLabel,
   disabled = false,
+  submitDisabled = false,
   inputRef,
   onSubmit,
   className
@@ -48,7 +50,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   const composingRef = React.useRef(false)
   const boxRef = React.useRef<HTMLDivElement>(null)
   const submit = (): void => {
-    if (disabled) return
+    if (disabled || submitDisabled) return
     onSubmit()
   }
   const resolvedModelSelect = typeof modelSelect === 'function' ? modelSelect(boxRef) : modelSelect
@@ -101,7 +103,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             className={styles.submit}
             aria-label={submitLabel}
             leadingIcon={<Send size={15} />}
-            disabled={disabled}
+            disabled={disabled || submitDisabled}
           >
             {null}
           </Button>

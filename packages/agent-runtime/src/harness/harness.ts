@@ -1,10 +1,17 @@
 import {
+  SESSION_MEMORY_LIMITS,
+  agentSessionSummaryOutputSchema,
+  emptyAgentSessionState,
   externalRunSummarySchema,
   hashCanonical,
   isTerminalRunStatus,
   type AgentAskUserAnswers,
   type AgentOutput,
-  type AgentRunStatus
+  type AgentRunStatus,
+  type AgentSessionImage,
+  type AgentSessionMemory,
+  type AgentSessionMessage,
+  type AgentSessionState
 } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
@@ -17,10 +24,14 @@ import {
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
+  type AgentSessionRecord,
+  type AgentSessionListFilter,
+  type AgentSessionSummary,
   type AgentSkillBindingRecord,
   type AgentStreamItem,
   type ArtifactStore,
   type Clock,
+  type ContextSection,
   type CreateRunInput,
   type EventSink,
   type IdGenerator,
@@ -33,7 +44,14 @@ import {
 } from '../contracts'
 import { createBudgetLedger, type BudgetLedger } from '../budget/ledger'
 import { assembleContext } from '../context/assembler'
-import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
+import {
+  DEFAULT_CONTEXT_BUDGET_TOKENS,
+  MEDIA_TOKEN_ESTIMATE,
+  SESSION_COMPACT_RATIO,
+  SESSION_TAIL_RATIO,
+  estimateHistoryTokens,
+  estimateTokens
+} from '../context/tokens'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
 import type { ExternalAgentRegistry } from '../external/adapter'
 import {
@@ -55,9 +73,15 @@ import {
   type ChildRunStatus
 } from '../orchestration/tool'
 import { createDefaultPolicyEngine } from '../policy/engine'
-import { rebuildHistory, verifyEventChain, verifyReplay, verifySystemHash } from '../replay/rebuild'
+import {
+  materializeSessionHistory,
+  rebuildHistory,
+  verifyEventChain,
+  verifyReplay,
+  verifySystemPolicy
+} from '../replay/rebuild'
 import { createSkillRuntime, type SkillRuntime } from '../skills/runtime'
-import { createSkillReadReferenceTool } from '../skills/tool'
+import { createSkillReadInstructionsTool, createSkillReadReferenceTool } from '../skills/tool'
 import type {
   LoadedSkill,
   SkillApprovalRecord,
@@ -66,6 +90,7 @@ import type {
   SkillStore
 } from '../skills/types'
 import { createArtifactReadTool } from '../tools/artifact'
+import { createToolResultReadTool } from '../tools/tool-result'
 import type { AgentToolGateway } from '../tools/definition'
 import { createToolRegistry, type ToolRegistry } from '../tools/registry'
 import { createStoreApprovalGate, withApprovalLifecycle, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval-gate'
@@ -77,15 +102,32 @@ import {
   toolResultSeqsOf
 } from './replay-support'
 import { isReplayableModelRun, isSessionPrefixRun } from './session'
+import { selectSessionImages } from './session-images'
+import { buildSessionWindow, projectSessionMemory, type SessionMemoryProjection } from './session-memory'
+import { projectSessionMessages } from './session-messages'
 import { loadLoopSnapshot, resolveRunSnapshot } from './snapshot'
-import { delay, pause } from './timing'
+import { pause } from './timing'
 
 /** 存储型审批门仍从门面模块导出，宿主与测试的装配路径保持不变。 */
 export { createStoreApprovalGate } from './approval-gate'
 export type { StoreApprovalGate } from './approval-gate'
 
-/** 事件轮询兜底间隔；终态通知优先走内存 deferred，轮询只负责跨进程或漏通知的场景。 */
-const POLL_INTERVAL_MS = 25
+/** 无事件总线时的终态轮询间隔：只在宿主未提供 eventBus 的嵌入场景生效。 */
+const TERMINAL_POLL_MS = 250
+
+/** 持久事件兜底轮询间隔；总线通知负责进程内唤醒，跨进程写入靠这一低频轮询补齐。 */
+const SUBSCRIBE_FALLBACK_MS = 500
+
+/** 能产生工具结果的 run 都可取回被压缩的原文；纯提示词 run 不暴露该工具。 */
+const TOOL_RESULT_READ_TOOL_ID = 'agent.tool_result.read'
+
+export { SESSION_COMPACT_RATIO }
+
+const SESSION_COMPACT_FAILURE_LIMIT = 3
+
+export const AGENT_SESSION_COMPACT_DEFINITION_ID = 'agent.session.compact'
+
+export const AGENT_SESSION_COMPACT_DEFINITION_VERSION = '1.0.0'
 
 /** 租约有效期：持有者失联后，其它 worker 需要等过这个窗口才能接管同一个 run。 */
 export const LEASE_TTL_MS = 60_000
@@ -129,6 +171,32 @@ export interface HarnessDeps {
 
 /** 唯一 Agent 运行时门面：run 生命周期、运行中交互与事件订阅。 */
 export interface AgentHarness {
+  ensureSession(input: {
+    surface: string
+    scope: { kind: string; id: string }
+    state?: AgentSessionState
+  }): Promise<{ session: AgentSessionRecord; created: boolean }>
+  createSession(
+    input: {
+      surface: string
+      scope: { kind: string; id: string }
+      title?: string
+      state?: AgentSessionState
+    },
+    creationKey: string
+  ): Promise<{ session: AgentSessionRecord; created: boolean }>
+  listSessions(filter: AgentSessionListFilter): Promise<AgentSessionSummary[]>
+  updateSession(
+    id: string,
+    expectedRowVersion: number,
+    state: AgentSessionState,
+    title?: string
+  ): Promise<AgentSessionRecord>
+  archiveSession(id: string, expectedRowVersion: number): Promise<void>
+  compactSessionIfNeeded(
+    run: AgentRunRecord,
+    projection: SessionMemoryProjection
+  ): Promise<AgentSessionMemory | null>
   createRun(request: CreateRunInput): Promise<AgentRunRecord>
   getRun(runId: string): Promise<AgentRunRecord | null>
   resume(runId: string): Promise<AgentRunRecord>
@@ -140,7 +208,13 @@ export interface AgentHarness {
   /** 审批进度查询：只读审批行，proof 绑定与调用记录不外露。 */
   getApproval(approvalId: string): Promise<PendingApproval | null>
   /** 会话只读投影：会话行与归属 run 一并返回；会话不存在时为 null。 */
-  getSession(sessionId: string): Promise<{ id: string; createdAt: number; runs: AgentRunRecord[] } | null>
+  getSession(sessionId: string): Promise<
+    | (AgentSessionRecord & {
+        messages: AgentSessionMessage[]
+        runs: AgentRunRecord[]
+      })
+    | null
+  >
   awaitTerminal(runId: string, signal?: AbortSignal): Promise<AgentRunRecord>
   subscribe(runId: string, afterSeq?: number, signal?: AbortSignal): AsyncIterable<AgentStreamItem>
   /** 仅供 orchestration.dispatch 工具经 ChildRunFactory 调用；HTTP 层不暴露该入口。 */
@@ -190,6 +264,38 @@ function stringField(record: Record<string, unknown> | null, key: string): strin
   if (!record) return null
   const value = record[key]
   return typeof value === 'string' ? value : null
+}
+
+/**
+ * 能产生工具结果的 run 始终可以取回被折叠的原文；纯提示词定义不暴露该工具。
+ * 该工具由 Harness 注入，定义白名单只负责业务工具授权。
+ */
+function withToolResultRead(allowedTools: readonly string[], definition: AgentDefinition): string[] {
+  const tools = [...allowedTools]
+  if (definition.limits.maxToolCalls <= 0 || tools.includes(TOOL_RESULT_READ_TOOL_ID)) return tools
+  tools.push(TOOL_RESULT_READ_TOOL_ID)
+  return tools
+}
+
+/** 编排阶段是硬约束：渲染成稳定上下文节，模型不必靠错误码反推顺序与数量。 */
+function workflowStagesSection(definition: AgentDefinition): ContextSection | null {
+  const stages = definition.orchestration?.stages
+  if (!stages || stages.length === 0) return null
+  const lines = stages.map((stage, index) => {
+    const nodeType = stage.nodeType ?? 'agent'
+    const count =
+      stage.minCount === stage.maxCount ? `exactly ${stage.maxCount}` : `${stage.minCount}-${stage.maxCount}`
+    return `${index + 1}. ${stage.definitionId} (${nodeType}): ${count}`
+  })
+  return {
+    id: 'workflow-stages',
+    kind: 'summary',
+    text: [
+      'Dispatch children with orchestration.dispatch in the following stages:',
+      ...lines,
+      'A later stage is rejected until every prior stage has reached its minimum count.'
+    ].join('\n')
+  }
 }
 
 /**
@@ -1047,21 +1153,79 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     })
   }
 
+  function sessionCheckpointMessage(memory: AgentSessionMemory): AgentMessage {
+    const parts = [
+      '## Session memory checkpoint',
+      memory.summary,
+      memory.openQuestions.length > 0
+        ? `Open questions:\n${memory.openQuestions.map((question) => `- ${question}`).join('\n')}`
+        : null,
+      memory.nextStep === null ? null : `Next step: ${memory.nextStep}`
+    ].filter((part): part is string => part !== null && part.length > 0)
+    let text = parts.join('\n\n')
+    const omittedReserve = 80
+    let omitted = false
+    if (memory.facts.length > 0 && text.length + omittedReserve < SESSION_MEMORY_LIMITS.summaryChars) {
+      text += '\n\nDeterministic facts:'
+      for (const fact of [...memory.facts].reverse()) {
+        const layers = fact.layerIds.length > 0 ? ` layers=${fact.layerIds.join(',')}` : ''
+        const line = `\n- [${fact.runId}] ${fact.kind}${layers}: ${fact.text}`
+        if (text.length + line.length + omittedReserve > SESSION_MEMORY_LIMITS.summaryChars) {
+          omitted = true
+          break
+        }
+        text += line
+      }
+    }
+    if (omitted) text += '\n- Older deterministic facts remain in the Session memory record.'
+    return { role: 'system', text: text.slice(0, SESSION_MEMORY_LIMITS.summaryChars) }
+  }
+
+  function projectedCurrentMedia(definition: AgentDefinition | null, run: AgentRunRecord): number {
+    if (!definition?.projection) return 0
+    try {
+      return definition.projection
+        .project({ snapshot: run.context, steers: [], injected: [] })
+        .reduce((count, section) => count + (section.media?.length ?? 0), 0)
+    } catch {
+      return 0
+    }
+  }
+
+  async function recalledImagesMessage(images: readonly AgentSessionImage[]): Promise<AgentMessage | null> {
+    if (images.length === 0) return null
+    const resolved = []
+    const unavailable: string[] = []
+    for (const image of images) {
+      try {
+        resolved.push(await deps.media.resolve(image.assetId))
+      } catch {
+        unavailable.push(`[image unavailable: imageRef=${image.assetId} | ${image.description}]`)
+      }
+    }
+    const text = [
+      'Historical images recalled for the current intent:',
+      ...images.map(
+        (image) => `- imageRef=${image.assetId} | run=${image.runId} | ${image.kind} | ${image.description}`
+      ),
+      ...unavailable
+    ].join('\n')
+    return resolved.length > 0 ? { role: 'user', text, images: resolved } : { role: 'user', text }
+  }
+
   /**
    * 会话历史只取当前 run 创建前就已完成的根 run：完成时间固定，恢复时前缀不会因其它
-   * run 稍后完成而改变；失败、取消与未结束的 run 可能留下不完整对话，不进入后续上下文。
-   * 工具工作流的完成 run 没有 assistant 轮次，同样排除；子 run 使用独立会话，
-   * 深度过滤同时挡住共享会话中的子级事件。
-   * 事件按全局到达序一次读取，再按 run 分组重建——seq 在每个 run 内独立递增，
-   * 跨 run 拼接成单一事件流会被顺序校验拒绝。每段切片先单独验链，损坏的前缀
-   * 以 priorRunId 失败关闭，不能把裁剪或改写过的记录当作历史。
+   * run 稍后完成而改变。事件按 run 分别验链后投影为文字历史；旧图片只保留索引，只有当前
+   * 意图提供明确证据时才解析预算内的图片字节。检查点覆盖的部分不再重复进入最近窗口。
    */
-  async function sessionHistoryFor(run: AgentRunRecord): Promise<AgentMessage[]> {
+  async function prepareSessionHistory(
+    run: AgentRunRecord
+  ): Promise<{ messages: AgentMessage[]; memory: AgentSessionMemory | null }> {
     const runs = await deps.runStore.listSessionRuns(run.sessionId)
     const prior = runs.filter(
       (candidate) => isSessionPrefixRun(candidate, run) && isReplayableModelRun(candidate, findDefinition)
     )
-    if (prior.length === 0) return []
+    if (prior.length === 0) return { messages: [], memory: null }
     const eligible = new Set(prior.map((candidate) => candidate.id))
     const grouped = new Map<string, PersistedAgentEvent[]>()
     for (const event of await deps.runStore.listSessionEvents(run.sessionId)) {
@@ -1070,7 +1234,6 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       if (list) list.push(event)
       else grouped.set(event.runId, [event])
     }
-    const history: AgentMessage[] = []
     for (const candidate of prior) {
       const events = grouped.get(candidate.id) ?? []
       const chain = verifyEventChain(events)
@@ -1081,9 +1244,97 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           seq: chain.seq
         })
       }
-      history.push(...rebuildHistory(events))
     }
-    return history
+
+    const priorEvents = prior.flatMap((candidate) =>
+      [...(grouped.get(candidate.id) ?? [])].sort((left, right) => left.seq - right.seq)
+    )
+    const fullProjection = projectSessionMemory({
+      runs: prior,
+      events: priorEvents,
+      tailTokens: 0
+    })
+    if ((await deps.runStore.getSession(run.sessionId)) !== null) {
+      await deps.runStore.recordSessionImages(fullProjection.images)
+    }
+
+    const previous = await deps.runStore.getSessionMemory(run.sessionId)
+    const coveredIndex =
+      previous === null ? -1 : prior.findIndex((candidate) => candidate.id === previous.throughRunId)
+    const memory = coveredIndex >= 0 ? previous : null
+    const tailRuns = memory === null ? prior : prior.slice(coveredIndex + 1)
+    const tailIds = new Set(tailRuns.map((candidate) => candidate.id))
+    const tailEvents = priorEvents.filter((event) => tailIds.has(event.runId))
+    const tailProjection = projectSessionMemory({
+      runs: tailRuns,
+      events: tailEvents,
+      tailTokens: 0
+    })
+    const definition = findDefinition(run.definitionId, run.definitionVersion)
+    const budget = definition?.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
+    const tailTokens = budget * SESSION_TAIL_RATIO
+
+    let activeMemory = memory
+    let checkpoint = activeMemory === null ? null : sessionCheckpointMessage(activeMemory)
+    let window =
+      activeMemory === null
+        ? tailProjection.checkedMessages
+        : buildSessionWindow({
+            messages: tailProjection.checkedMessages,
+            runBoundaries: tailProjection.runBoundaries,
+            tailTokens
+          })
+    const beforeCompaction = checkpoint === null ? window : [checkpoint, ...window]
+    const estimatedBefore = estimateHistoryTokens(beforeCompaction)
+    if (tailProjection.throughRunId !== null && estimatedBefore >= budget * SESSION_COMPACT_RATIO) {
+      const compacted = await compactSessionIfNeeded(run, {
+        ...tailProjection,
+        estimatedTokens: estimatedBefore
+      })
+      if (compacted !== null) {
+        activeMemory = compacted
+        checkpoint = sessionCheckpointMessage(compacted)
+        window = buildSessionWindow({
+          messages: tailProjection.checkedMessages,
+          runBoundaries: tailProjection.runBoundaries,
+          tailTokens
+        })
+      }
+    }
+
+    const messages = checkpoint === null ? [...window] : [checkpoint, ...window]
+    const context =
+      run.context !== null && typeof run.context === 'object' && !Array.isArray(run.context)
+        ? (run.context as Record<string, unknown>)
+        : {}
+    const intent = typeof context.intent === 'string' ? context.intent : ''
+    const targetLayerIds = Array.isArray(context.targetLayerIds)
+      ? context.targetLayerIds.filter((layerId): layerId is string => typeof layerId === 'string')
+      : []
+    const remainingBudget = Math.max(0, budget - estimateHistoryTokens(messages))
+    const currentImageTokens = projectedCurrentMedia(definition, run) * MEDIA_TOKEN_ESTIMATE
+    const historicalImageBudget = Math.max(
+      0,
+      Math.min(Math.floor(budget * SESSION_MEMORY_LIMITS.historicalImageBudgetRatio), remainingBudget) -
+        currentImageTokens
+    )
+    const selected =
+      intent.length === 0
+        ? []
+        : selectSessionImages({
+            images: fullProjection.images,
+            intent,
+            targetLayerIds,
+            imageBudgetTokens: historicalImageBudget
+          })
+    const recalled = await recalledImagesMessage(selected)
+    if (recalled !== null) messages.push(recalled)
+
+    const required = estimateHistoryTokens(messages)
+    if (required > budget) {
+      throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED', { required, budget })
+    }
+    return { messages, memory: activeMemory }
   }
 
   /**
@@ -1095,9 +1346,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     run: AgentRunRecord,
     definition: AgentDefinition,
     activeSkills: LoadedSkill[],
+    allowedTools: readonly string[],
     signal: AbortSignal | null
   ): Promise<ToolRegistry> {
-    if (definition.allowedTools.some((toolId) => toolId.startsWith('mcp.')) && deps.toolGateway.ready) {
+    if (allowedTools.some((toolId) => toolId.startsWith('mcp.')) && deps.toolGateway.ready) {
       await deps.toolGateway.ready()
     }
     const registry = createToolRegistry()
@@ -1107,16 +1359,41 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     if (deps.artifacts && !handles.some((handle) => handle.id === 'artifact.read')) {
       registry.register(createArtifactReadTool(deps.artifacts))
     }
+    if (!handles.some((handle) => handle.id === TOOL_RESULT_READ_TOOL_ID)) {
+      registry.register(
+        createToolResultReadTool({
+          async read(currentRunId, callId) {
+            // 存储层支持按 callId 定位时走索引查询；没有该能力的嵌入来源退回事件扫描。
+            const lookup = deps.runStore.findToolResult
+            if (lookup) return lookup.call(deps.runStore, currentRunId, callId)
+            const events = await deps.runStore.readEvents(currentRunId, 0)
+            for (const event of events) {
+              const payload = eventRecord(event)
+              if (event.kind !== 'tool.result' || payload?.callId !== callId) continue
+              return payload.result
+            }
+            return null
+          }
+        })
+      )
+    }
     // Skill 参考读取工具只服务本轮实际加载成功的 Skill；未声明白名单时不暴露。
     if (
       activeSkills.length > 0 &&
-      definition.allowedTools.includes('skill.read_reference') &&
+      allowedTools.includes('skill.read_reference') &&
       !handles.some((handle) => handle.id === 'skill.read_reference')
     ) {
       registry.register(createSkillReadReferenceTool(skillRuntimeOf(), activeSkills))
     }
+    if (
+      activeSkills.length > 0 &&
+      allowedTools.includes('skill.read_instructions') &&
+      !handles.some((handle) => handle.id === 'skill.read_instructions')
+    ) {
+      registry.register(createSkillReadInstructionsTool(skillRuntimeOf(), activeSkills))
+    }
     const askUserProvided = handles.some((handle) => handle.id === 'agent.ask_user')
-    if (signal !== null && definition.allowedTools.includes('agent.ask_user') && !askUserProvided) {
+    if (signal !== null && allowedTools.includes('agent.ask_user') && !askUserProvided) {
       registry.register(createAskUserTool((input) => waitForUserAnswer(run, input, signal)))
     }
     const orchestration = definition.orchestration
@@ -1324,21 +1601,31 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       if (definition.executionMode === 'model') {
         try {
           // 会话前缀先于本 run 的事件进入模型历史；恢复时它也必须参与请求 hash 复算。
-          sessionPrefix = await sessionHistoryFor(run)
+          sessionPrefix = (await prepareSessionHistory(run)).messages
+          // 运行时与重放必须使用同一份物化前缀：旧装配全文退化为有界摘录。
+          const replayPrefix = materializeSessionHistory(sessionPrefix)
           // 恢复只接受可重放的记录：请求 hash、系统提示词承诺与历史重建任一不符都拒绝继续。
-          const replay = verifyReplay(existing, sessionPrefix)
+          const replay = verifyReplay(existing, replayPrefix)
           if (!replay.ok) {
             throw new AgentRuntimeError('AGENT_REPLAY_INVALID', {
               reason: 'REQUEST_HASH_MISMATCH',
               seq: replay.seq
             })
           }
-          if (!verifySystemHash(existing, definition.systemPolicy)) {
-            throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SYSTEM_HASH_MISMATCH' })
+          // 显式升级版本表示作者声明变更兼容，恢复继续；未升级而 hash 漂移按定义被改写拒绝。
+          const systemCheck = verifySystemPolicy(
+            existing,
+            definition.systemPolicy,
+            definition.systemPolicyVersion
+          )
+          if (systemCheck === 'system_changed') {
+            throw new AgentRuntimeError('AGENT_SYSTEM_POLICY_CHANGED', {
+              reason: 'SYSTEM_HASH_MISMATCH'
+            })
           }
           // 崩溃点落在 user 与 assistant 事件之间时，重建历史已含该输入，循环仍会按投影再装配
           // 一条；相邻 user 消息对重放 hash 是一致的，待持久执行复用未消费输入后再消除。
-          initialHistory = await resolveHistoryMedia(rebuildHistory(existing, sessionPrefix), deps.media)
+          initialHistory = await resolveHistoryMedia(rebuildHistory(existing, replayPrefix), deps.media)
         } catch (error) {
           const code = error instanceof AgentRuntimeError ? error.code : 'AGENT_REPLAY_INVALID'
           const details =
@@ -1380,7 +1667,17 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         }
         activeSkills = prepared.skills
       }
-      const registry = await buildToolRegistry(run, definition, activeSkills, controller.signal)
+      const skillScopedTools =
+        activeSkills.length === 0
+          ? definition.allowedTools
+          : skillRuntimeOf().effectiveTools(definition, activeSkills)
+      if (definition.allowedTools.length > 0 && skillScopedTools.length === 0) {
+        await emitter.emit({ kind: 'error', code: 'SKILL_TOOL_SET_EMPTY', retryable: false })
+        await failRun(run.id, 'SKILL_TOOL_SET_EMPTY')
+        return
+      }
+      const allowedTools = withToolResultRead(skillScopedTools, definition)
+      const registry = await buildToolRegistry(run, definition, activeSkills, allowedTools, controller.signal)
       const orchestration = definition.orchestration
       const approvalGate = deps.approvalGate
         ? withApprovalLifecycle(deps.approvalGate, {
@@ -1406,10 +1703,13 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           clock: deps.clock
         })
       )
+      // 阶段计划在 run 内不变，随每次装配进入上下文并参与 contextHash。
+      const workflowSection = workflowStagesSection(definition)
       const outcome = await runLoop({
         runId: run.id,
         scope: run.scope,
         definition,
+        allowedTools,
         snapshot: loopSnapshot,
         registry,
         gateway: deps.providerGateways,
@@ -1446,6 +1746,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             history: input.history,
             budgetTokens: definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS,
             media: deps.media,
+            ...(workflowSection ? { extraSections: [workflowSection] } : {}),
             ...(input.outputContract ? { outputContract: input.outputContract } : {}),
             ...(input.skillSections ? { skillSections: input.skillSections } : {})
           })
@@ -1881,6 +2182,16 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       if (!session) {
         throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: request.sessionId })
       }
+      if (
+        session.scope !== null &&
+        (session.scope.kind !== request.scope.kind || session.scope.id !== request.scope.id)
+      ) {
+        throw new AgentRuntimeError('AGENT_SESSION_SCOPE_MISMATCH', {
+          sessionId: session.id,
+          expected: session.scope,
+          actual: request.scope
+        })
+      }
     }
     // 因果只连接已收敛的运行：未终态的前置 run 可能失败或改写结果，不能作为既成事实。
     if (request.causedByRunId !== undefined) {
@@ -2130,10 +2441,16 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     if (unresolved === null || unresolved.length === 0) return false
     const waitingChild = run.status === 'waiting_child'
     // 只有悬空调用真的用到 Skill 参考读取时才加载 Skill，避免恢复路径重复 Skill 账本写入。
-    const activeSkills = unresolved.some((call) => call.toolId === 'skill.read_reference')
+    const activeSkills = unresolved.some(
+      (call) => call.toolId === 'skill.read_reference' || call.toolId === 'skill.read_instructions'
+    )
       ? await recoverySkills(run, definition)
       : []
-    const registry = await buildToolRegistry(run, definition, activeSkills, null)
+    const allowedTools =
+      activeSkills.length === 0
+        ? definition.allowedTools
+        : skillRuntimeOf().effectiveTools(definition, activeSkills)
+    const registry = await buildToolRegistry(run, definition, activeSkills, allowedTools, null)
     const attempts = unresolved.map((call) => {
       const spec = registry.resolve(call.toolId)
       return {
@@ -2142,7 +2459,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           toolId: call.toolId,
           version: spec?.version ?? '1.0.0',
           argumentsJson: call.argumentsJson,
-          allowedTools: definition.allowedTools
+          allowedTools
         })
       }
     })
@@ -2424,6 +2741,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
     return new Promise<AgentRunRecord>((resolve, reject) => {
       let done = false
+      const eventIterator = deps.eventBus ? deps.eventBus.subscribe(runId)[Symbol.asyncIterator]() : null
       function onTerminal(run: AgentRunRecord): void {
         finish(run)
       }
@@ -2436,6 +2754,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           })
       }
       function cleanup(): void {
+        if (eventIterator) void eventIterator.return?.()
         signal?.removeEventListener('abort', onAbort)
         const waiters = terminalWaiters.get(runId)
         waiters?.delete(onTerminal)
@@ -2457,25 +2776,43 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       terminalWaiters.set(runId, waiters)
       waiters.add(onTerminal)
       signal?.addEventListener('abort', onAbort, { once: true })
-      const poll = async (): Promise<void> => {
+      const inspect = async (): Promise<void> => {
+        const run = await deps.runStore.getRun(runId)
+        if (!run) {
+          fail(new AgentRuntimeError('AGENT_RUN_NOT_FOUND', { runId }))
+          return
+        }
+        if (isTerminalRunStatus(run.status)) finish(run)
+      }
+      const consumeEvents = async (): Promise<void> => {
+        // 没有事件总线时保留低频轮询：只靠启动时的一次 inspect 会让未终止的等待永久挂起。
+        if (!eventIterator) {
+          try {
+            while (!done) {
+              await pause(TERMINAL_POLL_MS)
+              if (done) return
+              await inspect()
+            }
+          } catch (error) {
+            fail(error instanceof AgentRuntimeError ? error : new AgentRuntimeError('SYS_INTERNAL'))
+          }
+          return
+        }
         try {
           while (!done) {
-            const run = await deps.runStore.getRun(runId)
-            if (!run) {
-              fail(new AgentRuntimeError('AGENT_RUN_NOT_FOUND', { runId }))
-              return
-            }
-            if (isTerminalRunStatus(run.status)) {
-              finish(run)
-              return
-            }
-            await delay(POLL_INTERVAL_MS)
+            const next = await eventIterator.next()
+            if (next.done || done) break
+            await inspect()
           }
+          if (!done) await inspect()
         } catch (error) {
           fail(error instanceof AgentRuntimeError ? error : new AgentRuntimeError('SYS_INTERNAL'))
         }
       }
-      void poll()
+      void inspect().catch((error: unknown) => {
+        fail(error instanceof AgentRuntimeError ? error : new AgentRuntimeError('SYS_INTERNAL'))
+      })
+      void consumeEvents()
     })
   }
 
@@ -2497,6 +2834,21 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         busIterator = null
       }
     }
+    // 总线通知只负责唤醒：持久事件仍从存储读取，通知丢失由低频轮询兜底。
+    let wakePending: (() => void) | null = null
+    let wakePromise: Promise<void> | null = null
+    function wake(): void {
+      const resolve = wakePending
+      wakePending = null
+      wakePromise = null
+      resolve?.()
+    }
+    function waitForWake(): Promise<void> {
+      wakePromise ??= new Promise((resolve) => {
+        wakePending = resolve
+      })
+      return wakePromise
+    }
     if (busIterator) {
       const iterator = busIterator
       const readLive = async (): Promise<void> => {
@@ -2505,9 +2857,12 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             const next = await iterator.next()
             if (next.done || closed) return
             if (next.value.kind === 'live') liveQueue.push(next.value.event)
+            wake()
           }
         } catch {
           // 实时流只服务展示；持久事件与状态轮询才是事实来源
+        } finally {
+          wake()
         }
       }
       void readLive()
@@ -2531,7 +2886,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           yield { kind: 'status', status: current.status }
           return
         }
-        await pause(POLL_INTERVAL_MS, signal)
+        await Promise.race([waitForWake(), pause(SUBSCRIBE_FALLBACK_MS, signal)])
       }
     } finally {
       closed = true
@@ -2611,16 +2966,187 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     return deps.runStore.getApproval(approvalId)
   }
 
+  function ensureSession(input: {
+    surface: string
+    scope: { kind: string; id: string }
+    state?: AgentSessionState
+  }): Promise<{ session: AgentSessionRecord; created: boolean }> {
+    return deps.runStore.ensureSession({
+      id: deps.ids.next('agentSession'),
+      surface: input.surface,
+      scope: input.scope,
+      title: '新会话',
+      titleSource: 'auto',
+      state: input.state ?? emptyAgentSessionState(),
+      createdAt: deps.clock.now()
+    })
+  }
+
+  function createSession(
+    input: {
+      surface: string
+      scope: { kind: string; id: string }
+      title?: string
+      state?: AgentSessionState
+    },
+    creationKey: string
+  ): Promise<{ session: AgentSessionRecord; created: boolean }> {
+    if (!deps.runStore.createSession) {
+      return Promise.reject(new AgentRuntimeError('AGENT_SESSION_NOT_FOUND'))
+    }
+    return deps.runStore.createSession(
+      {
+        id: deps.ids.next('agentSession'),
+        surface: input.surface,
+        scope: input.scope,
+        title: input.title ?? '新会话',
+        titleSource: input.title === undefined ? 'auto' : 'manual',
+        state: input.state ?? emptyAgentSessionState(),
+        createdAt: deps.clock.now()
+      },
+      creationKey
+    )
+  }
+
+  function updateSession(
+    id: string,
+    expectedRowVersion: number,
+    state: AgentSessionState,
+    title?: string
+  ): Promise<AgentSessionRecord> {
+    return deps.runStore.updateSession(id, expectedRowVersion, state, title)
+  }
+
+  function sessionImageIndex(images: SessionMemoryProjection['images']): string[] {
+    const lines: string[] = []
+    let chars = 0
+    for (const image of [...images].reverse()) {
+      const line = `${image.assetId} | ${image.kind} | layers=${image.layerIds.join(',') || 'none'} | run=${image.runId} | ${image.description}`
+      if (chars + line.length > SESSION_MEMORY_LIMITS.summaryChars) break
+      lines.unshift(line)
+      chars += line.length
+    }
+    return lines
+  }
+
+  async function compactSessionIfNeeded(
+    run: AgentRunRecord,
+    projection: SessionMemoryProjection
+  ): Promise<AgentSessionMemory | null> {
+    if (
+      run.depth !== 0 ||
+      projection.throughRunId === null ||
+      run.provider === null ||
+      run.definitionId === AGENT_SESSION_COMPACT_DEFINITION_ID
+    ) {
+      return null
+    }
+    const definition = findDefinition(run.definitionId, run.definitionVersion)
+    const budget = definition?.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
+    if (projection.estimatedTokens < budget * SESSION_COMPACT_RATIO) return null
+
+    const previous = await deps.runStore.getSessionMemory(run.sessionId)
+    if (previous?.sourceHash === projection.sourceHash && previous.throughRunId === projection.throughRunId) {
+      return previous
+    }
+    const failureCount = await deps.runStore.getSessionMemoryFailureCount(run.sessionId)
+    if (failureCount >= SESSION_COMPACT_FAILURE_LIMIT) return null
+
+    try {
+      const summaryRun = await createRun({
+        definitionId: AGENT_SESSION_COMPACT_DEFINITION_ID,
+        definitionVersion: AGENT_SESSION_COMPACT_DEFINITION_VERSION,
+        scope: { kind: 'agentSession', id: run.sessionId },
+        context: {
+          previousCheckpoint:
+            previous === null
+              ? null
+              : {
+                  summary: previous.summary,
+                  openQuestions: previous.openQuestions,
+                  nextStep: previous.nextStep
+                },
+          facts: projection.facts,
+          images: sessionImageIndex(projection.images),
+          transcript: projection.checkedMessages
+        },
+        provider: run.provider,
+        idempotencyKey: `agent.session.compact:${run.sessionId}:${projection.sourceHash}`
+      })
+      const settled = await awaitTerminal(summaryRun.id)
+      if (settled.status !== 'completed' || settled.output?.kind !== 'proposal') {
+        throw new AgentRuntimeError(settled.errorCode ?? 'AGENT_OUTPUT_SCHEMA_INVALID')
+      }
+      const summary = agentSessionSummaryOutputSchema.parse(settled.output.payload)
+      const facts = [...(previous?.facts ?? []), ...projection.facts].slice(-SESSION_MEMORY_LIMITS.facts)
+      const tokenCount = estimateTokens(JSON.stringify(summary)) + estimateTokens(JSON.stringify(facts))
+      if (tokenCount >= projection.estimatedTokens || tokenCount > budget * 0.6) {
+        return null
+      }
+
+      const freshRuns = await deps.runStore.listSessionRuns(run.sessionId)
+      const freshPrior = freshRuns.filter(
+        (candidate) =>
+          candidate.depth === 0 &&
+          candidate.status === 'completed' &&
+          isReplayableModelRun(candidate, findDefinition)
+      )
+      const previousIndex =
+        previous === null ? -1 : freshPrior.findIndex((candidate) => candidate.id === previous.throughRunId)
+      const fresh = projectSessionMemory({
+        runs: freshPrior.slice(previousIndex + 1),
+        events: await deps.runStore.listSessionEvents(run.sessionId),
+        tailTokens: 0
+      })
+      if (fresh.sourceHash !== projection.sourceHash) {
+        return null
+      }
+
+      const now = deps.clock.now()
+      return await deps.runStore.commitSessionMemory(
+        {
+          sessionId: run.sessionId,
+          throughRunId: projection.throughRunId,
+          sourceHash: projection.sourceHash,
+          summary: summary.summary,
+          openQuestions: summary.openQuestions,
+          nextStep: summary.nextStep,
+          facts,
+          summaryRunId: summaryRun.id,
+          tokenCount,
+          createdAt: previous?.createdAt ?? now,
+          updatedAt: now
+        },
+        previous?.sourceHash ?? projection.sourceHash
+      )
+    } catch (error) {
+      if (error instanceof AgentRuntimeError && error.code === 'SESSION_MEMORY_SOURCE_CHANGED') {
+        return null
+      }
+      await deps.runStore.recordSessionMemoryFailure(run.sessionId, failureCount + 1)
+      return null
+    }
+  }
+
   /** 会话存在性先判定：缺失时不查 run，避免把空列表误当成已知会话。 */
-  async function getSession(
-    sessionId: string
-  ): Promise<{ id: string; createdAt: number; runs: AgentRunRecord[] } | null> {
+  async function getSession(sessionId: string): Promise<
+    | (AgentSessionRecord & {
+        messages: AgentSessionMessage[]
+        runs: AgentRunRecord[]
+      })
+    | null
+  > {
     const session = await deps.runStore.getSession(sessionId)
     if (!session) return null
+    const runs = await deps.runStore.listSessionRuns(sessionId)
     return {
-      id: session.id,
-      createdAt: session.createdAt,
-      runs: await deps.runStore.listSessionRuns(sessionId)
+      ...session,
+      messages: projectSessionMessages({
+        runs,
+        events: await deps.runStore.listSessionEvents(sessionId),
+        definitionOf: findDefinition
+      }),
+      runs
     }
   }
 
@@ -2638,6 +3164,16 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   })
 
   return {
+    ensureSession,
+    createSession,
+    listSessions: (filter) => {
+      if (!deps.runStore.listSessions) return Promise.resolve([])
+      return deps.runStore.listSessions(filter)
+    },
+    updateSession,
+    archiveSession: (id, expected) =>
+      deps.runStore.archiveSession ? deps.runStore.archiveSession(id, expected) : Promise.resolve(),
+    compactSessionIfNeeded,
     createRun,
     getRun: (runId) => deps.runStore.getRun(runId),
     resume,

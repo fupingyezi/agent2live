@@ -40,8 +40,11 @@ export const SANDBOX_EXECUTE_SCRIPT_TOOL_ID = 'sandbox.execute_script'
 
 export const SKILL_READ_REFERENCE_TOOL_ID = 'skill.read_reference'
 
+export const SKILL_READ_INSTRUCTIONS_TOOL_ID = 'skill.read_instructions'
+
 /** 脚本子定义可用的工具集与打包 Skill 清单声明的工具逐项一致。 */
 export const LAYER_SCRIPT_TOOL_IDS = [
+  SKILL_READ_INSTRUCTIONS_TOOL_ID,
   SKILL_READ_REFERENCE_TOOL_ID,
   LAYER_DOCUMENT_READ_TOOL_ID,
   LAYER_SELECTION_INSPECT_TOOL_ID,
@@ -254,11 +257,10 @@ function layerAgentProjection(id: string, version: string): ContextProjection {
 
 const COORDINATOR_SYSTEM_POLICY = [
   'You are the Live2D layer optimization coordinator for one layers document.',
-  'Work through the fixed workflow and dispatch children with orchestration.dispatch:',
-  '1. Dispatch three parallel read-only analysts (live2d.layers.analyze) for layer structure, visual evidence and the selection.',
-  '2. Dispatch exactly one live2d.layers.script child with writesCandidate=true; it authors and runs a one-off script in the sandbox.',
-  '3. Dispatch two live2d.layers.verify children as validator nodes for deterministic and visual verification of the script operations.',
-  '4. Return the final proposal assembled from the script operations and verifier evidence.',
+  'Dispatch children with orchestration.dispatch, following the declared workflow stages.',
+  'Use read-only analysts to establish layer structure, visual evidence and selection coverage.',
+  'Then use exactly one script author with writesCandidate=true, followed by validators for deterministic and visual verification.',
+  'Return the final proposal assembled from the script operations and verifier evidence.',
   'Every dispatch context must repeat the frozen task keys: projectVersionId, documentId, documentKind, intent, selectionMaskAssetId, targetLayerIds, baseRowVersion and baseContentHash.',
   'Never send the whole PSD or the raw document state to any model; only thumbnails, the selection mask and the layer index are available.',
   'The intent must be restated exactly. Never modify locked layers and never accept the candidate yourself.',
@@ -300,6 +302,7 @@ export const live2dLayerOptimizeDefinition: AgentDefinition = {
   systemPolicy: COORDINATOR_SYSTEM_POLICY,
   allowedTools: [
     'orchestration.dispatch',
+    'agent.tool_result.read',
     LAYER_DOCUMENT_READ_TOOL_ID,
     LAYER_SELECTION_INSPECT_TOOL_ID,
     LAYER_PREVIEW_TOOL_ID
@@ -322,7 +325,12 @@ export const live2dLayerOptimizeDefinition: AgentDefinition = {
     nodeQuotas: { agent: 4, validator: 2 },
     maxDepth: 3,
     maxNodes: 10,
-    maxConcurrentReadOnly: 3
+    maxConcurrentReadOnly: 3,
+    stages: [
+      { definitionId: LIVE2D_LAYERS_ANALYZE_ID, nodeType: 'agent', minCount: 3, maxCount: 3 },
+      { definitionId: LIVE2D_LAYERS_SCRIPT_ID, nodeType: 'agent', minCount: 1, maxCount: 1 },
+      { definitionId: LIVE2D_LAYERS_VERIFY_ID, nodeType: 'validator', minCount: 2, maxCount: 2 }
+    ]
   },
   childFailurePolicy: 'fail_workflow'
 }

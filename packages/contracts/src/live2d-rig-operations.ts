@@ -519,7 +519,13 @@ export const startLive2DRigAgentRunInputSchema = z
   .object({
     intent: z.string().min(1).max(4000),
     targetPartIds: z.array(z.string().min(1).max(64)).min(1).max(256),
-    expectedDocumentRowVersion: z.number().int().positive()
+    expectedDocumentRowVersion: z.number().int().positive(),
+    sessionId: z.string().min(1).max(64).optional(),
+    causedByRunId: z.string().min(1).max(64).optional(),
+    model: z
+      .object({ connectionId: z.string().min(1).max(64), modelId: z.string().min(1).max(128) })
+      .strict()
+      .optional()
   })
   .strict()
 

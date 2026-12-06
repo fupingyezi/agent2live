@@ -58,8 +58,8 @@
 
 .borderless .textarea {
   height: auto;
-  min-block-size: 1lh;
-  max-block-size: 8lh;
+  min-block-size: 2lh;
+  max-block-size: 5lh;
   padding: 0;
   overflow-y: auto;
   font-size: var(--a2l-text-body-size);
@@ -80,18 +80,18 @@
   line-height: var(--a2l-text-caption-line);
 }
 
-.resizeNone {
+.textarea.resizeNone {
   resize: none;
 }
 
-.resizeVertical {
+.textarea.resizeVertical {
   resize: vertical;
 }
 
-.resizeHorizontal {
+.textarea.resizeHorizontal {
   resize: horizontal;
 }
 
-.resizeBoth {
+.textarea.resizeBoth {
   resize: both;
 }

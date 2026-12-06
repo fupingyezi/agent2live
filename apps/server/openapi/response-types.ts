@@ -445,6 +445,7 @@ export interface Live2DEditRunListResponse {
 
 export interface Live2DBoardPromptStartResult {
   agentRunId: string
+  sessionId: string
 }
 
 export interface Live2DBoardGenerationStartResult {
@@ -504,10 +505,12 @@ export interface Live2DLayerRunListResponse {
 
 export interface Live2DLayerAgentRunStartResult {
   agentRunId: string
+  sessionId: string
 }
 
 export interface Live2DRigAgentRunStartResult {
   agentRunId: string
+  sessionId: string
 }
 
 export interface GenerationCandidateDto {
@@ -604,10 +607,112 @@ export interface AgentChildRunListResponse {
   items: AgentRunResponse[]
 }
 
+export interface AgentDefinitionDebugDto {
+  id: string
+  version: string
+  executionMode: 'model' | 'tool_workflow'
+  systemPolicy: string
+  allowedTools: string[]
+  toolSideEffects: Array<{
+    toolId: string
+    sideEffect: 'none' | 'read' | 'proposal' | 'workspace-write' | 'external' | null
+  }>
+  proposalSchema: string
+  ambiguityPolicy: 'fail_with_questions' | 'ask'
+  projection: { id: string; version: string } | null
+  limits: {
+    maxSteps: number
+    maxWallTimeMs: number
+    maxToolCalls: number
+    contextBudgetTokens?: number
+    approvalTimeoutMs?: number
+    costBudget?: { meter: 'usd' | 'tokens'; limit: number }
+  }
+  internal: boolean
+}
+
+export interface AgentDefinitionDebugListResponse {
+  items: AgentDefinitionDebugDto[]
+}
+
+export interface AgentSessionStateResponse {
+  draft: string
+  model: {
+    connectionId: string
+    modelId: string
+  } | null
+  scrollTop: number
+}
+
+export type AgentSessionMessageResponse =
+  | {
+      id: string
+      role: 'system'
+      text: string
+      at: number
+      runId: string
+    }
+  | {
+      id: string
+      role: 'user'
+      source: 'input' | 'steer' | 'inject' | 'repair'
+      text: string
+      at: number
+      runId: string
+    }
+  | {
+      id: string
+      role: 'assistant'
+      text: string
+      at: number
+      runId: string
+      toolCalls?: Array<{
+        id: string
+        name: string
+        argumentsJson: string
+      }>
+    }
+  | {
+      id: string
+      role: 'tool'
+      text: string
+      at: number
+      runId: string
+      toolCallId: string
+    }
+
 export interface AgentSessionResponse {
   id: string
+  surface: string | null
+  scope: { kind: string; id: string } | null
+  title: string
+  titleSource: 'auto' | 'manual'
+  state: AgentSessionStateResponse
+  messages: AgentSessionMessageResponse[]
+  rowVersion: number
+  activeRunId: string | null
   createdAt: number
+  updatedAt: number
+  archivedAt: number | null
   runs: AgentRunResponse[]
+}
+
+export interface AgentSessionSummaryResponse {
+  id: string
+  surface: string
+  scope: { kind: string; id: string }
+  title: string
+  titleSource: 'auto' | 'manual'
+  hasDraft: boolean
+  activeRunId: string | null
+  lastRunStatus: AgentRunStatus | null
+  createdAt: number
+  updatedAt: number
+  archivedAt: number | null
+}
+
+export interface AgentSessionSummaryListResponse {
+  items: AgentSessionSummaryResponse[]
 }
 
 export interface AgentRunStartResult {
@@ -859,7 +964,11 @@ export const responseTypeNames = [
   'CharacterBackupListResponse',
   'AgentRunResponse',
   'AgentChildRunListResponse',
+  'AgentDefinitionDebugDto',
+  'AgentDefinitionDebugListResponse',
   'AgentSessionResponse',
+  'AgentSessionSummaryResponse',
+  'AgentSessionSummaryListResponse',
   'AgentRunStartResult',
   'AgentRuntimeCapabilitiesResponse',
   'AgentApprovalResponse',

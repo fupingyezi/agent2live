@@ -6,6 +6,7 @@
       "@desktop/shared/*": ["apps/desktop/src/shared/*"],
       "@renderer/shared": ["apps/desktop/src/renderer/shared/index.ts"],
       "@renderer/*": ["apps/desktop/src/renderer/*"],
+      "@studio/agent-chat": ["apps/desktop/src/renderer/studio/agent-chat/index.ts"],
       "@studio/api": ["apps/desktop/src/renderer/studio/api/index.ts"],
       "@studio/art": ["apps/desktop/src/renderer/studio/art/index.ts"],
       "@studio/art/components": ["apps/desktop/src/renderer/studio/art/components/index.ts"],

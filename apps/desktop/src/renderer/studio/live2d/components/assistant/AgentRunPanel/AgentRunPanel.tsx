@@ -263,6 +263,31 @@ function defaultAnswer(question: AgentRunQuestion): string {
   return ''
 }
 
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+    : []
+}
+
+/** 待确认问题来自结构化 proposal 或 error details；没有新问题时不沿用已被回答的旧列表。 */
+function agentRunOpenQuestions(events: readonly AgentRunStreamItem[]): string[] {
+  let latest: string[] = []
+  for (const item of events) {
+    if (item.kind !== 'durable') continue
+    const payload = item.event.payload
+    if (!isRecord(payload)) continue
+    const body = isRecord(payload.payload)
+      ? payload.payload
+      : isRecord(payload.details)
+        ? payload.details
+        : payload
+    const questions = stringList(body.openQuestions)
+    if (questions.length > 0) latest = questions
+    if (item.event.kind === 'proposal' && questions.length === 0) latest = []
+  }
+  return latest
+}
+
 function approvalPanelEntry(approval: AgentApprovalDto): AgentRunPanelApproval {
   return {
     id: approval.id,
@@ -352,6 +377,7 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   }, [onRunStatusChange, runStatus])
   const terminal = TERMINAL_STATUSES.has(runStatus)
   const questions = agentRunQuestions(events)
+  const openQuestions = agentRunOpenQuestions(events)
   const hint = streamHint(streamStatus, events)
   const eventViews = agentRunEventViews(events).slice(-12)
   const progressLine = latestRunProgress(events) ?? ACTIVE_STATUS_PROGRESS[runStatus] ?? null
@@ -434,6 +460,17 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
       )}
 
       {progressValue !== undefined ? <ProgressBar label="运行进度" value={progressValue} /> : null}
+
+      {openQuestions.length > 0 ? (
+        <div className={styles.block}>
+          <h4 className={styles.blockTitle}>待确认问题</h4>
+          <ul className={styles.events}>
+            {openQuestions.map((question) => (
+              <li key={question}>{question}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {eventViews.length > 0 ? (
         <TechnicalDetailsDisclosure summary="运行记录">

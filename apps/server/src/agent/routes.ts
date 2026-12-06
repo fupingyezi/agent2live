@@ -2,13 +2,19 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import {
   AGENT_SESSION_RUN_LIMIT,
   CHILD_RUN_LIMIT,
+  agentDefinitionDebugListSchema,
   agentApprovalDecisionSchema,
   agentAskUserAnswerSchema,
   agentInjectContextInputSchema,
   agentSteerInputSchema,
   createAgentRunRequestSchema,
+  createAgentSessionInputSchema,
+  getErrorDefinition,
   isId,
+  isTerminalRunStatus,
+  patchAgentSessionInputSchema,
   type AgentApprovalDto,
+  type AgentDefinitionDebugDto,
   type AgentRunDto,
   type AgentRunStatus,
   type AgentSessionDto
@@ -22,13 +28,16 @@ import {
   type SandboxBackend
 } from '@agent2live/agent-runtime'
 import { AppError } from '../errors'
+import { parseIfMatch } from '../http/conditional'
 import { corsHeadersFor } from '../http/origin'
 import type { AgentStore } from './store'
+import { requireIdempotencyKey } from '../routes/helpers'
 
 export interface AgentRunRouteDeps {
   harness: AgentHarness
   sandbox: SandboxBackend
   store: AgentStore
+  listAgentDefinitions: () => AgentDefinitionDebugDto[]
   onRunCreated?: (run: AgentRunRecord) => void
 }
 
@@ -37,7 +46,11 @@ async function callHarness<T>(operation: () => Promise<T>): Promise<T> {
   try {
     return await operation()
   } catch (error) {
-    if (error instanceof AgentRuntimeError) throw new AppError(error.code)
+    if (error instanceof AgentRuntimeError) {
+      const definition = getErrorDefinition(error.code)
+      const details = definition.detailsSchema.safeParse(error.details)
+      throw new AppError(error.code, details.success ? details.data : {})
+    }
     throw error
   }
 }
@@ -48,6 +61,11 @@ function runIdOf(request: FastifyRequest): string {
 
 function approvalIdOf(request: FastifyRequest): string {
   return (request.params as { id: string }).id
+}
+
+function ifMatch(request: FastifyRequest): number {
+  const value = request.headers['if-match']
+  return parseIfMatch(Array.isArray(value) ? value[0] : value)
 }
 
 /**
@@ -184,9 +202,22 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     }
   })
 
+  app.get('/api/v1/agent-definitions', async () =>
+    agentDefinitionDebugListSchema.parse({
+      items: deps.listAgentDefinitions()
+    })
+  )
+
   app.post('/api/v1/agent-runs', async (request, reply) => {
     const input = createAgentRunRequestSchema.parse(request.body ?? {})
-    const run = await callHarness(() => deps.harness.createRun(input))
+    const { sessionId, causedByRunId, ...baseInput } = input
+    const run = await callHarness(() =>
+      deps.harness.createRun({
+        ...baseInput,
+        ...(sessionId === undefined ? {} : { sessionId }),
+        ...(causedByRunId === undefined ? {} : { causedByRunId })
+      })
+    )
     deps.onRunCreated?.(run)
     reply.status(202)
     reply.header('location', `/api/v1/agent-runs/${run.id}`)
@@ -199,6 +230,55 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     return toRunDto(run)
   })
 
+  app.post('/api/v1/agent-sessions', async (request, reply) => {
+    const input = createAgentSessionInputSchema.parse(request.body ?? {})
+    const created = await callHarness(() =>
+      deps.harness.createSession(
+        {
+          surface: input.surface,
+          scope: input.scope,
+          ...(input.title === undefined ? {} : { title: input.title })
+        },
+        requireIdempotencyKey(request)
+      )
+    )
+    reply.status(created.created ? 201 : 200)
+    reply.header('location', `/api/v1/agent-sessions/${created.session.id}`)
+    const dto: AgentSessionDto = {
+      ...created.session,
+      messages: [],
+      activeRunId: null,
+      runs: []
+    }
+    return dto
+  })
+
+  app.get('/api/v1/agent-sessions', async (request) => {
+    const query = request.query as Record<string, unknown>
+    const surface = typeof query.surface === 'string' ? query.surface : ''
+    const scopeKind = typeof query.scopeKind === 'string' ? query.scopeKind : ''
+    const scopeId = typeof query.scopeId === 'string' ? query.scopeId : ''
+    if (surface === '' || scopeKind === '' || scopeId === '') {
+      throw new AppError('REQUEST_INVALID', {
+        field: 'surface',
+        reason: 'surface, scopeKind and scopeId are required'
+      })
+    }
+    const rawLimit = typeof query.limit === 'string' ? Number(query.limit) : 20
+    const limit = Number.isSafeInteger(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 20
+    return {
+      items: await callHarness(() =>
+        deps.harness.listSessions({
+          surface,
+          scope: { kind: scopeKind, id: scopeId },
+          includeArchived: query.includeArchived === 'true',
+          limit,
+          ...(typeof query.cursor === 'string' ? { cursor: query.cursor } : {})
+        })
+      )
+    }
+  })
+
   // 会话查询先判定会话行：存在但没有任何 run 与不存在必须给出不同结果。
   app.get('/api/v1/agent-sessions/:id', async (request) => {
     const sessionId = (request.params as { id: string }).id
@@ -207,13 +287,56 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     if (!isId('agentSession', sessionId)) throw new AppError('AGENT_SESSION_NOT_FOUND')
     const session = await callHarness(() => deps.harness.getSession(sessionId))
     if (!session) throw new AppError('AGENT_SESSION_NOT_FOUND', { sessionId })
+    const activeRun = [...session.runs]
+      .reverse()
+      .find((run) => run.depth === 0 && !isTerminalRunStatus(run.status))
     const dto: AgentSessionDto = {
       id: session.id,
+      surface: session.surface,
+      scope: session.scope,
+      title: session.title,
+      titleSource: session.titleSource,
+      state: session.state,
+      messages: session.messages,
+      rowVersion: session.rowVersion,
+      activeRunId: activeRun?.id ?? null,
       createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+      archivedAt: session.archivedAt,
       // 超过窗口时保留最近的 run：创建序升序存储，取尾部并保持窗口内顺序。
       runs: session.runs.slice(-AGENT_SESSION_RUN_LIMIT).map(toRunDto)
     }
     return dto
+  })
+
+  app.patch('/api/v1/agent-sessions/:id', async (request) => {
+    const sessionId = (request.params as { id: string }).id
+    if (!isId('agentSession', sessionId)) throw new AppError('AGENT_SESSION_NOT_FOUND')
+    const input = patchAgentSessionInputSchema.parse(request.body ?? {})
+    const current = await callHarness(() => deps.harness.getSession(sessionId))
+    if (!current) throw new AppError('AGENT_SESSION_NOT_FOUND', { sessionId })
+    const session = await callHarness(() =>
+      deps.harness.updateSession(sessionId, ifMatch(request), input.state ?? current.state, input.title)
+    )
+    const loaded = await callHarness(() => deps.harness.getSession(sessionId))
+    if (!loaded) throw new AppError('AGENT_SESSION_NOT_FOUND', { sessionId })
+    const activeRun = [...loaded.runs]
+      .reverse()
+      .find((run) => run.depth === 0 && !isTerminalRunStatus(run.status))
+    const dto: AgentSessionDto = {
+      ...session,
+      messages: loaded.messages,
+      activeRunId: activeRun?.id ?? null,
+      runs: loaded.runs.slice(-AGENT_SESSION_RUN_LIMIT).map(toRunDto)
+    }
+    return dto
+  })
+
+  app.delete('/api/v1/agent-sessions/:id', async (request, reply) => {
+    const sessionId = (request.params as { id: string }).id
+    if (!isId('agentSession', sessionId)) throw new AppError('AGENT_SESSION_NOT_FOUND')
+    await callHarness(() => deps.harness.archiveSession(sessionId, ifMatch(request)))
+    return reply.status(204).send()
   })
 
   // 父 run 必须存在才能谈“它的子级”：空列表只表示存在但没有派发过子 Agent。

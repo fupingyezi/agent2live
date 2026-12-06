@@ -283,7 +283,9 @@ beforeEach(() => {
   mutationApi.patchLive2DDocument
     .mockReset()
     .mockImplementation(async () => documents.find((document) => document.kind === 'rig') ?? documents[1])
-  mutationApi.startRigAgentRun.mockReset().mockResolvedValue({ agentRunId: 'agent_run_1' })
+  mutationApi.startRigAgentRun
+    .mockReset()
+    .mockResolvedValue({ agentRunId: 'agent_run_1', sessionId: 'ases_rig_1' })
   mutationApi.acceptEditRun
     .mockReset()
     .mockImplementation(async () => documents.find((document) => document.kind === 'rig'))

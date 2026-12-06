@@ -12,6 +12,7 @@ const manifest = {
   id: 'layer-helper',
   version: '1.0.0',
   title: '图层助手',
+  description: '判断图层角色并保护锁定图层。',
   instructions: 'instructions.md',
   references: ['references/roles.md'],
   resources: [],
@@ -24,6 +25,7 @@ const paletteManifest = {
   id: 'color-helper',
   version: '2.1.0',
   title: '配色助手',
+  description: '保持主色与明暗关系一致。',
   allowedTools: ['palette.read']
 }
 
@@ -147,22 +149,31 @@ describe('SkillRuntime', () => {
     expect(changedManifest.skills[0]!.hash).not.toBe(baseline.skills[0]!.hash)
   })
 
-  it('rejects skills that declare tools outside the definition whitelist', async () => {
+  it('rejects a tool-bearing skill when the definition whitelist is empty', async () => {
     const runtime = createSkillRuntime({ store: storeOf(validFiles) })
     const loaded = await runtime.load([ref])
     const narrowed: AgentDefinition = { ...definition, allowedTools: [] }
     expect(runtime.effectiveTools(narrowed, loaded.skills)).toEqual([])
     expect(runtime.skillToolsAllowed(narrowed, loaded.skills[0]!)).toBe(false)
-    expect(() => runtime.assertSkillToolsAllowed(narrowed, loaded.skills)).toThrowError(
-      /SKILL_TOOL_NOT_ALLOWED/
-    )
+    expect(() => runtime.assertSkillToolsAllowed(narrowed, loaded.skills)).toThrow('SKILL_TOOL_SET_EMPTY')
   })
 
-  it('keeps effective tools exactly equal to the definition whitelist', async () => {
+  it('keeps harness meta tools out of the skill intersection', async () => {
+    const runtime = createSkillRuntime({ store: storeOf(validFiles) })
+    const loaded = await runtime.load([ref])
+    const withMeta: AgentDefinition = {
+      ...definition,
+      allowedTools: ['skill.read_instructions', 'layer.read', 'layer.preview']
+    }
+    expect(runtime.effectiveTools(withMeta, loaded.skills)).toEqual(['skill.read_instructions', 'layer.read'])
+    expect(() => runtime.assertSkillToolsAllowed(withMeta, loaded.skills)).not.toThrow()
+  })
+
+  it('intersects effective tools with every active skill', async () => {
     const runtime = createSkillRuntime({ store: storeOf(validFiles) })
     const loaded = await runtime.load([ref])
     const skill = loaded.skills[0]!
-    expect(runtime.effectiveTools(definition, loaded.skills)).toEqual(['layer.read', 'layer.preview'])
+    expect(runtime.effectiveTools(definition, loaded.skills)).toEqual(['layer.read'])
     expect(runtime.skillToolsAllowed(definition, skill)).toBe(true)
     const effective = runtime.effectiveTools(definition, loaded.skills)
     effective.push('layer.write')
@@ -464,11 +475,15 @@ describe('SkillRuntime', () => {
     const loaded = await runtime.load([ref, { id: 'color-helper', version: '2.1.0' }])
     expect(loaded.rejected).toEqual([])
     expect(runtime.contributeSections(loaded.skills)).toEqual([
-      { id: 'skill:layer-helper@1.0.0', kind: 'summary', text: `# ${manifest.title}\n\n${instructions}` },
+      {
+        id: 'skill:layer-helper@1.0.0',
+        kind: 'summary',
+        text: '# 图层助手\n\n判断图层角色并保护锁定图层。\n\n使用 skill.read_instructions 读取指令正文。\n\n可用参考：references/roles.md'
+      },
       {
         id: 'skill:color-helper@2.1.0',
         kind: 'summary',
-        text: '# 配色助手\n\n# 配色助手\n保持主色一致。'
+        text: '# 配色助手\n\n保持主色与明暗关系一致。\n\n使用 skill.read_instructions 读取指令正文。\n\n可用参考：references/roles.md'
       }
     ])
 

@@ -4410,7 +4410,8 @@
                                 ],
                                 "additionalProperties": false
                               },
-                              "maxItems": 20
+                              "maxItems": 20,
+                              "default": []
                             },
                             "source": {
                               "type": "string",
@@ -4426,7 +4427,8 @@
                             "priority": {
                               "type": "integer",
                               "minimum": -1000,
-                              "maximum": 1000
+                              "maximum": 1000,
+                              "default": 0
                             },
                             "requirementRefs": {
                               "type": "array",
@@ -4435,7 +4437,8 @@
                                 "minLength": 1,
                                 "maxLength": 80
                               },
-                              "maxItems": 50
+                              "maxItems": 50,
+                              "default": []
                             },
                             "materialRefs": {
                               "type": "array",
@@ -4443,7 +4446,8 @@
                                 "type": "string",
                                 "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
                               },
-                              "maxItems": 20
+                              "maxItems": 20,
+                              "default": []
                             }
                           },
                           "required": [
@@ -4454,11 +4458,7 @@
                             "weight",
                             "locked",
                             "confidence",
-                            "evidence",
-                            "source",
-                            "priority",
-                            "requirementRefs",
-                            "materialRefs"
+                            "source"
                           ],
                           "additionalProperties": false
                         },
@@ -4568,7 +4568,8 @@
                                 ],
                                 "additionalProperties": false
                               },
-                              "maxItems": 20
+                              "maxItems": 20,
+                              "default": []
                             },
                             "source": {
                               "type": "string",
@@ -4584,7 +4585,8 @@
                             "priority": {
                               "type": "integer",
                               "minimum": -1000,
-                              "maximum": 1000
+                              "maximum": 1000,
+                              "default": 0
                             },
                             "requirementRefs": {
                               "type": "array",
@@ -4593,7 +4595,8 @@
                                 "minLength": 1,
                                 "maxLength": 80
                               },
-                              "maxItems": 50
+                              "maxItems": 50,
+                              "default": []
                             },
                             "materialRefs": {
                               "type": "array",
@@ -4601,7 +4604,8 @@
                                 "type": "string",
                                 "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
                               },
-                              "maxItems": 20
+                              "maxItems": 20,
+                              "default": []
                             }
                           },
                           "required": [
@@ -4612,11 +4616,7 @@
                             "weight",
                             "locked",
                             "confidence",
-                            "evidence",
-                            "source",
-                            "priority",
-                            "requirementRefs",
-                            "materialRefs"
+                            "source"
                           ],
                           "additionalProperties": false
                         },
@@ -9033,6 +9033,18 @@
                           },
                           "supportsVision": {
                             "type": "boolean"
+                          },
+                          "supportsStructuredOutputs": {
+                            "type": "boolean"
+                          },
+                          "supportsPromptCache": {
+                            "type": "boolean"
+                          },
+                          "maxOutputTokens": {
+                            "type": "integer",
+                            "exclusiveMinimum": true,
+                            "minimum": 0,
+                            "maximum": 1000000
                           }
                         },
                         "required": [
@@ -9163,6 +9175,18 @@
                                 },
                                 "supportsVision": {
                                   "type": "boolean"
+                                },
+                                "supportsStructuredOutputs": {
+                                  "type": "boolean"
+                                },
+                                "supportsPromptCache": {
+                                  "type": "boolean"
+                                },
+                                "maxOutputTokens": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": true,
+                                  "minimum": 0,
+                                  "maximum": 1000000
                                 }
                               },
                               "required": [
@@ -9586,6 +9610,18 @@
                           },
                           "supportsVision": {
                             "type": "boolean"
+                          },
+                          "supportsStructuredOutputs": {
+                            "type": "boolean"
+                          },
+                          "supportsPromptCache": {
+                            "type": "boolean"
+                          },
+                          "maxOutputTokens": {
+                            "type": "integer",
+                            "exclusiveMinimum": true,
+                            "minimum": 0,
+                            "maximum": 1000000
                           }
                         },
                         "required": [
@@ -9704,6 +9740,18 @@
                                 },
                                 "supportsVision": {
                                   "type": "boolean"
+                                },
+                                "supportsStructuredOutputs": {
+                                  "type": "boolean"
+                                },
+                                "supportsPromptCache": {
+                                  "type": "boolean"
+                                },
+                                "maxOutputTokens": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": true,
+                                  "minimum": 0,
+                                  "maximum": 1000000
                                 }
                               },
                               "required": [
@@ -11536,6 +11584,129 @@
         }
       }
     },
+    "/api/v1/agent-definitions": {
+      "get": {
+        "operationId": "agent.definitions.list",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "获取 Agent 定义调试元数据",
+        "description": "返回可序列化的定义、限制与工具副作用类别，不包含工具实现或运行密钥。",
+        "responses": {
+          "200": {
+            "description": "AgentDefinitionDebugListResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentDefinitionDebugListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent-runs": {
       "post": {
         "operationId": "agent.run.create",
@@ -11605,6 +11776,16 @@
                     ],
                     "additionalProperties": false,
                     "nullable": true
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "causedByRunId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
                   },
                   "idempotencyKey": {
                     "type": "string",
@@ -12148,6 +12329,411 @@
         }
       }
     },
+    "/api/v1/agent-sessions": {
+      "post": {
+        "operationId": "agent.session.create",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "创建 Agent Session",
+        "description": "每个 Idempotency-Key 创建一条独立 Session；同键重放返回原 Session。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "surface": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "scope": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  }
+                },
+                "required": [
+                  "surface",
+                  "scope"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "AgentSessionResponse response",
+            "headers": {
+              "location": {
+                "description": "Created resource location",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "AgentSessionResponse response",
+            "headers": {
+              "location": {
+                "description": "Created resource location",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "agent.session.list",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "列出阶段会话历史",
+        "description": "按 surface 与完整 scope 查询有用户消息的 Session，默认排除归档项。",
+        "parameters": [
+          {
+            "name": "surface",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "scopeKind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "scopeId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "includeArchived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "true",
+                    "false"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "string",
+                  "minLength": 1
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AgentSessionSummaryListResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionSummaryListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent-sessions/{id}": {
       "get": {
         "operationId": "agent.session.get",
@@ -12155,7 +12741,7 @@
           "智能体"
         ],
         "summary": "获取 Agent 会话",
-        "description": "返回会话创建时间与归属的 run（按创建顺序，最多 100 条）；会话不存在时以 AGENT_SESSION_NOT_FOUND 拒绝。",
+        "description": "返回 Session 状态、system/user/assistant/tool 四类消息、活动 Run 与最近 100 个 Run；会话不存在时以 AGENT_SESSION_NOT_FOUND 拒绝。",
         "parameters": [
           {
             "name": "id",
@@ -12167,6 +12753,327 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "AgentSessionResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "agent.session.archive",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "归档 Agent 会话",
+        "description": "归档只隐藏历史，不删除 Run、事件、候选或产物。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^ases_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "headers": {}
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "agent.session.patch",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "更新 Agent Session 状态",
+        "description": "使用 If-Match 整体替换草稿、模型与滚动位置；消息由 durable 事件派生，不通过此接口写入。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^ases_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "object",
+                    "properties": {
+                      "draft": {
+                        "type": "string",
+                        "maxLength": 4000
+                      },
+                      "model": {
+                        "type": "object",
+                        "properties": {
+                          "connectionId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "modelId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128
+                          }
+                        },
+                        "required": [
+                          "connectionId",
+                          "modelId"
+                        ],
+                        "additionalProperties": false,
+                        "nullable": true
+                      },
+                      "scrollTop": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "draft",
+                      "model",
+                      "scrollTop"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "AgentSessionResponse response",
@@ -16374,6 +17281,16 @@
                       "modelId"
                     ],
                     "additionalProperties": false
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "causedByRunId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
                   }
                 },
                 "additionalProperties": false
@@ -19421,6 +20338,36 @@
                     "type": "integer",
                     "exclusiveMinimum": true,
                     "minimum": 0
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "causedByRunId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "model": {
+                    "type": "object",
+                    "properties": {
+                      "connectionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "modelId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "connectionId",
+                      "modelId"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -19729,6 +20676,36 @@
                     "type": "integer",
                     "exclusiveMinimum": true,
                     "minimum": 0
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "causedByRunId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "model": {
+                    "type": "object",
+                    "properties": {
+                      "connectionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "modelId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "connectionId",
+                      "modelId"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -22590,6 +23567,18 @@
                   "supportsVision": {
                     "type": "boolean",
                     "description": "是否支持视觉输入"
+                  },
+                  "supportsStructuredOutputs": {
+                    "type": "boolean"
+                  },
+                  "supportsPromptCache": {
+                    "type": "boolean"
+                  },
+                  "maxOutputTokens": {
+                    "type": "integer",
+                    "exclusiveMinimum": true,
+                    "minimum": 0,
+                    "maximum": 1000000
                   }
                 },
                 "required": [
@@ -25232,10 +26221,14 @@
           "agentRunId": {
             "type": "string",
             "description": "智能体运行 ID"
+          },
+          "sessionId": {
+            "type": "string"
           }
         },
         "required": [
-          "agentRunId"
+          "agentRunId",
+          "sessionId"
         ],
         "additionalProperties": false,
         "title": "画板提示词启动结果",
@@ -25585,10 +26578,14 @@
           "agentRunId": {
             "type": "string",
             "description": "智能体运行 ID"
+          },
+          "sessionId": {
+            "type": "string"
           }
         },
         "required": [
-          "agentRunId"
+          "agentRunId",
+          "sessionId"
         ],
         "additionalProperties": false,
         "title": "图层智能体启动结果",
@@ -25603,10 +26600,14 @@
           "agentRunId": {
             "type": "string",
             "description": "智能体运行 ID"
+          },
+          "sessionId": {
+            "type": "string"
           }
         },
         "required": [
-          "agentRunId"
+          "agentRunId",
+          "sessionId"
         ],
         "additionalProperties": false,
         "title": "绑定智能体启动结果",
@@ -26318,6 +27319,457 @@
           ]
         }
       },
+      "AgentDefinitionDebugDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "智能体定义 ID"
+          },
+          "version": {
+            "type": "string",
+            "description": "智能体定义版本"
+          },
+          "executionMode": {
+            "type": "string",
+            "enum": [
+              "model",
+              "tool_workflow"
+            ],
+            "description": "模型执行或工具工作流执行。取值：`model` 模型循环执行；`tool_workflow` 固定工具工作流执行。"
+          },
+          "systemPolicy": {
+            "type": "string",
+            "description": "固定的系统策略"
+          },
+          "allowedTools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "允许调用的工具 ID"
+          },
+          "toolSideEffects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "toolId": {
+                  "type": "string"
+                },
+                "sideEffect": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "read",
+                    "proposal",
+                    "workspace-write",
+                    "external",
+                    null
+                  ],
+                  "nullable": true,
+                  "description": "取值：`none` 无副作用；`read` 只读；`proposal` 生成待审提案；`workspace-write` 写入工作区；`external` 产生外部副作用；`null` 工具尚未注册，无法判定。"
+                }
+              },
+              "required": [
+                "toolId",
+                "sideEffect"
+              ],
+              "additionalProperties": false
+            },
+            "description": "工具副作用类别"
+          },
+          "proposalSchema": {
+            "type": "string",
+            "description": "输出 proposal schema"
+          },
+          "ambiguityPolicy": {
+            "type": "string",
+            "enum": [
+              "fail_with_questions",
+              "ask"
+            ],
+            "description": "歧义处理策略。取值：`fail_with_questions` 存在歧义时返回问题并停止；`ask` 通过提问工具询问用户。"
+          },
+          "projection": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "version"
+            ],
+            "additionalProperties": false,
+            "description": "上下文投影标识"
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "maxSteps": {
+                "type": "number"
+              },
+              "maxWallTimeMs": {
+                "type": "number"
+              },
+              "maxToolCalls": {
+                "type": "number"
+              },
+              "contextBudgetTokens": {
+                "type": "number"
+              },
+              "approvalTimeoutMs": {
+                "type": "number"
+              },
+              "costBudget": {
+                "type": "object",
+                "properties": {
+                  "meter": {
+                    "type": "string",
+                    "enum": [
+                      "usd",
+                      "tokens"
+                    ],
+                    "description": "取值：`usd` 美元费用；`tokens` Token 数量。"
+                  },
+                  "limit": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "meter",
+                  "limit"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "maxSteps",
+              "maxWallTimeMs",
+              "maxToolCalls"
+            ],
+            "additionalProperties": false,
+            "description": "步骤、时间、工具和上下文限制"
+          },
+          "internal": {
+            "type": "boolean",
+            "description": "是否为内部智能体"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "executionMode",
+          "systemPolicy",
+          "allowedTools",
+          "toolSideEffects",
+          "proposalSchema",
+          "ambiguityPolicy",
+          "projection",
+          "limits",
+          "internal"
+        ],
+        "additionalProperties": false,
+        "title": "智能体定义调试元数据",
+        "description": "供本地调试台选择智能体和评估工具副作用的结构化定义信息",
+        "example": {
+          "id": "agent.debug.chat",
+          "version": "1.0.0",
+          "executionMode": "model",
+          "systemPolicy": "Return one diagnostic JSON object.",
+          "allowedTools": [],
+          "toolSideEffects": [],
+          "proposalSchema": "agent-debug-chat/1",
+          "ambiguityPolicy": "fail_with_questions",
+          "projection": {
+            "id": "agent.debug.chat.context",
+            "version": "1.0.0"
+          },
+          "limits": {
+            "maxSteps": 1,
+            "maxWallTimeMs": 120000,
+            "maxToolCalls": 0,
+            "contextBudgetTokens": 32000
+          },
+          "internal": false
+        }
+      },
+      "AgentDefinitionDebugListResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentDefinitionDebugDto"
+            },
+            "maxItems": 512,
+            "description": "智能体定义调试元数据"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "title": "智能体定义调试元数据列表",
+        "description": "本地调试台可选择的全部注册智能体",
+        "example": {
+          "items": []
+        }
+      },
+      "AgentSessionStateResponse": {
+        "type": "object",
+        "properties": {
+          "draft": {
+            "type": "string",
+            "description": "尚未发送的输入"
+          },
+          "model": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "connectionId": {
+                "type": "string"
+              },
+              "modelId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "connectionId",
+              "modelId"
+            ],
+            "additionalProperties": false,
+            "description": "当前模型选择"
+          },
+          "scrollTop": {
+            "type": "number",
+            "description": "聊天流滚动位置"
+          }
+        },
+        "required": [
+          "draft",
+          "model",
+          "scrollTop"
+        ],
+        "additionalProperties": false,
+        "title": "智能体会话界面状态",
+        "description": "Session 的草稿、模型选择与滚动位置；消息不在此对象中重复保存。",
+        "example": {
+          "draft": "只调整眼睛",
+          "model": {
+            "connectionId": "conn_01M8Y3K2E03MJB0B8WXY25D759",
+            "modelId": "model_1"
+          },
+          "scrollTop": 0
+        }
+      },
+      "AgentSessionMessageResponse": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "消息标识"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "system"
+                ],
+                "description": "角色：system。取值：`system` 系统策略。"
+              },
+              "text": {
+                "type": "string",
+                "description": "系统策略正文"
+              },
+              "at": {
+                "type": "number",
+                "description": "消息时间"
+              },
+              "runId": {
+                "type": "string",
+                "description": "来源运行 ID"
+              }
+            },
+            "required": [
+              "id",
+              "role",
+              "text",
+              "at",
+              "runId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "消息标识"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "user"
+                ],
+                "description": "角色：user。取值：`user` 用户输入。"
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "input",
+                  "steer",
+                  "inject",
+                  "repair"
+                ],
+                "description": "取值：`input` 用户直接输入；`steer` 运行中转向；`inject` 自动注入上下文；`repair` 输出修复输入。"
+              },
+              "text": {
+                "type": "string",
+                "description": "用户消息正文"
+              },
+              "at": {
+                "type": "number",
+                "description": "消息时间"
+              },
+              "runId": {
+                "type": "string",
+                "description": "来源运行 ID"
+              }
+            },
+            "required": [
+              "id",
+              "role",
+              "source",
+              "text",
+              "at",
+              "runId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "消息标识"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "assistant"
+                ],
+                "description": "角色：assistant。取值：`assistant` 助手输出。"
+              },
+              "text": {
+                "type": "string",
+                "description": "助手消息正文"
+              },
+              "at": {
+                "type": "number",
+                "description": "消息时间"
+              },
+              "runId": {
+                "type": "string",
+                "description": "来源运行 ID"
+              },
+              "toolCalls": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "工具调用 ID"
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "工具名称"
+                    },
+                    "argumentsJson": {
+                      "type": "string",
+                      "description": "工具参数 JSON"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "argumentsJson"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "assistant 发起的工具调用"
+              }
+            },
+            "required": [
+              "id",
+              "role",
+              "text",
+              "at",
+              "runId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "消息标识"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "tool"
+                ],
+                "description": "角色：tool。取值：`tool` 工具结果。"
+              },
+              "text": {
+                "type": "string",
+                "description": "工具结果正文"
+              },
+              "at": {
+                "type": "number",
+                "description": "消息时间"
+              },
+              "runId": {
+                "type": "string",
+                "description": "来源运行 ID"
+              },
+              "toolCallId": {
+                "type": "string",
+                "description": "对应的工具调用 ID"
+              }
+            },
+            "required": [
+              "id",
+              "role",
+              "text",
+              "at",
+              "runId",
+              "toolCallId"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "title": "智能体会话消息",
+        "description": "由 durable 事件投影的 system、user、assistant 或 tool 消息。",
+        "example": {
+          "id": "aevt_01M8Y3K2E0JRZVGG3VK1XN77RF",
+          "role": "user",
+          "source": "input",
+          "text": "提高眼睛高光",
+          "at": "2026-12-03T09:00:00.000Z",
+          "runId": "arun_01M8Y3K2E0JRZVGG3VK1XN77RF"
+        }
+      },
       "AgentSessionResponse": {
         "type": "object",
         "properties": {
@@ -26325,10 +27777,77 @@
             "type": "string",
             "description": "会话 ID"
           },
+          "surface": {
+            "type": "string",
+            "nullable": true,
+            "description": "使用该 Session 的产品区域"
+          },
+          "scope": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "资源类型"
+              },
+              "id": {
+                "type": "string",
+                "description": "资源 ID"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "additionalProperties": false,
+            "description": "Session 绑定的资源"
+          },
+          "title": {
+            "type": "string",
+            "description": "历史列表标题"
+          },
+          "titleSource": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "description": "标题来源：自动或手动。取值：`auto` 自动生成；`manual` 用户手动设置。"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AgentSessionStateResponse",
+            "description": "草稿、模型与滚动位置；不包含消息"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSessionMessageResponse"
+            },
+            "description": "由 durable 事件投影的消息历史"
+          },
+          "rowVersion": {
+            "type": "number",
+            "description": "条件更新版本"
+          },
+          "activeRunId": {
+            "type": "string",
+            "nullable": true,
+            "description": "最新非终态根运行 ID"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
             "description": "创建时间"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "更新时间"
+          },
+          "archivedAt": {
+            "type": "number",
+            "nullable": true,
+            "description": "归档时间；归档不删除历史"
           },
           "runs": {
             "type": "array",
@@ -26341,15 +27860,53 @@
         },
         "required": [
           "id",
+          "surface",
+          "scope",
+          "title",
+          "titleSource",
+          "state",
+          "messages",
+          "rowVersion",
+          "activeRunId",
           "createdAt",
+          "updatedAt",
+          "archivedAt",
           "runs"
         ],
         "additionalProperties": false,
         "title": "智能体会话",
-        "description": "一次会话及其包含的运行序列",
+        "description": "一段可复用 Agent 上下文及其界面状态。消息包含 system、user、assistant、tool 四类角色，由运行事件投影。",
         "example": {
           "id": "ases_01M8Y3K2E03MJB0B8WXY25D759",
+          "surface": "live2d.layers",
+          "scope": {
+            "kind": "live2dDocument",
+            "id": "l2ddoc_01M8Y3K2E03MJB0B8WXY25D759"
+          },
+          "title": "调整眼睛高光",
+          "titleSource": "auto",
+          "state": {
+            "draft": "只调整眼睛",
+            "model": {
+              "connectionId": "conn_01M8Y3K2E03MJB0B8WXY25D759",
+              "modelId": "model_1"
+            },
+            "scrollTop": 0
+          },
+          "messages": [
+            {
+              "id": "sys:arun_01M8Y3K2E0JRZVGG3VK1XN77RF",
+              "role": "system",
+              "text": "只修改用户选中的图层。",
+              "at": "2026-12-03T09:00:00.000Z",
+              "runId": "arun_01M8Y3K2E0JRZVGG3VK1XN77RF"
+            }
+          ],
+          "rowVersion": 1,
+          "activeRunId": null,
           "createdAt": "2026-12-03T09:00:00.000Z",
+          "updatedAt": "2026-12-03T09:00:00.000Z",
+          "archivedAt": null,
           "runs": [
             {
               "id": "arun_01M8Y3K2E0JRZVGG3VK1XN77RF",
@@ -26373,6 +27930,131 @@
               "causedByRunId": null
             }
           ]
+        }
+      },
+      "AgentSessionSummaryResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "会话 ID"
+          },
+          "surface": {
+            "type": "string",
+            "description": "产品区域"
+          },
+          "scope": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "additionalProperties": false,
+            "description": "绑定资源"
+          },
+          "title": {
+            "type": "string",
+            "description": "历史标题"
+          },
+          "titleSource": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "manual"
+            ],
+            "description": "标题来源。取值：`auto` 自动生成；`manual` 用户手动设置。"
+          },
+          "hasDraft": {
+            "type": "boolean",
+            "description": "是否有草稿"
+          },
+          "activeRunId": {
+            "type": "string",
+            "nullable": true,
+            "description": "活动运行"
+          },
+          "lastRunStatus": {
+            "nullable": true,
+            "$ref": "#/components/schemas/AgentRunStatus",
+            "description": "最近根运行状态。取值：`queued` 已入队；`running` 执行中；`waiting_approval` 等待工具调用审批；`waiting_user` 等待用户输入；`waiting_child` 等待子任务完成；`completed` 已完成；`failed` 已失败；`cancelled` 已取消；`unknown_outcome` 结果未知，需要人工核对。"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "创建时间"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "更新时间"
+          },
+          "archivedAt": {
+            "type": "number",
+            "nullable": true,
+            "description": "归档时间"
+          }
+        },
+        "required": [
+          "id",
+          "surface",
+          "scope",
+          "title",
+          "titleSource",
+          "hasDraft",
+          "activeRunId",
+          "lastRunStatus",
+          "createdAt",
+          "updatedAt",
+          "archivedAt"
+        ],
+        "additionalProperties": false,
+        "title": "智能体会话摘要",
+        "description": "阶段历史列表中的一条会话。",
+        "example": {
+          "id": "ases_01M8Y3K2E03MJB0B8WXY25D759",
+          "surface": "live2d.psd",
+          "scope": {
+            "kind": "live2dDocument",
+            "id": "l2ddoc_01M8Y3K2E03MJB0B8WXY25D759"
+          },
+          "title": "调整眼睛高光",
+          "titleSource": "auto",
+          "hasDraft": false,
+          "activeRunId": null,
+          "lastRunStatus": "completed",
+          "createdAt": "2026-12-03T09:00:00.000Z",
+          "updatedAt": "2026-12-03T09:01:00.000Z",
+          "archivedAt": null
+        }
+      },
+      "AgentSessionSummaryListResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSessionSummaryResponse"
+            },
+            "maxItems": 100,
+            "description": "会话摘要"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "title": "智能体会话历史",
+        "description": "按更新时间倒序返回的阶段会话摘要。",
+        "example": {
+          "items": []
         }
       },
       "AgentRunStartResult": {
@@ -28629,6 +30311,7 @@
                     "additionalProperties": false
                   },
                   "maxItems": 20,
+                  "default": [],
                   "description": "块对应的图片证据"
                 },
                 "source": {
@@ -28647,6 +30330,7 @@
                   "type": "integer",
                   "minimum": -1000,
                   "maximum": 1000,
+                  "default": 0,
                   "description": "排序优先级"
                 },
                 "requirementRefs": {
@@ -28657,6 +30341,7 @@
                     "maxLength": 80
                   },
                   "maxItems": 50,
+                  "default": [],
                   "description": "关联的需求条目 ID"
                 },
                 "materialRefs": {
@@ -28666,6 +30351,7 @@
                     "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
                   },
                   "maxItems": 20,
+                  "default": [],
                   "description": "关联的素材资产 ID"
                 }
               },
@@ -28677,11 +30363,7 @@
                 "weight",
                 "locked",
                 "confidence",
-                "evidence",
-                "source",
-                "priority",
-                "requirementRefs",
-                "materialRefs"
+                "source"
               ],
               "additionalProperties": false
             },
@@ -28807,6 +30489,7 @@
                     "additionalProperties": false
                   },
                   "maxItems": 20,
+                  "default": [],
                   "description": "块对应的图片证据"
                 },
                 "source": {
@@ -28825,6 +30508,7 @@
                   "type": "integer",
                   "minimum": -1000,
                   "maximum": 1000,
+                  "default": 0,
                   "description": "排序优先级"
                 },
                 "requirementRefs": {
@@ -28835,6 +30519,7 @@
                     "maxLength": 80
                   },
                   "maxItems": 50,
+                  "default": [],
                   "description": "关联的需求条目 ID"
                 },
                 "materialRefs": {
@@ -28844,6 +30529,7 @@
                     "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
                   },
                   "maxItems": 20,
+                  "default": [],
                   "description": "关联的素材资产 ID"
                 }
               },
@@ -28855,11 +30541,7 @@
                 "weight",
                 "locked",
                 "confidence",
-                "evidence",
-                "source",
-                "priority",
-                "requirementRefs",
-                "materialRefs"
+                "source"
               ],
               "additionalProperties": false
             },
@@ -29300,6 +30982,7 @@
                       "additionalProperties": false
                     },
                     "maxItems": 20,
+                    "default": [],
                     "description": "块对应的图片证据"
                   },
                   "source": {
@@ -29318,6 +31001,7 @@
                     "type": "integer",
                     "minimum": -1000,
                     "maximum": 1000,
+                    "default": 0,
                     "description": "排序优先级"
                   },
                   "requirementRefs": {
@@ -29328,6 +31012,7 @@
                       "maxLength": 80
                     },
                     "maxItems": 50,
+                    "default": [],
                     "description": "关联的需求条目 ID"
                   },
                   "materialRefs": {
@@ -29337,6 +31022,7 @@
                       "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
                     },
                     "maxItems": 20,
+                    "default": [],
                     "description": "关联的素材资产 ID"
                   }
                 },
@@ -29348,11 +31034,7 @@
                   "weight",
                   "locked",
                   "confidence",
-                  "evidence",
-                  "source",
-                  "priority",
-                  "requirementRefs",
-                  "materialRefs"
+                  "source"
                 ],
                 "additionalProperties": false,
                 "description": "要新增的提示词块"
@@ -29438,6 +31120,18 @@
               "supportsVision": {
                 "type": "boolean",
                 "description": "是否支持视觉输入"
+              },
+              "supportsStructuredOutputs": {
+                "type": "boolean"
+              },
+              "supportsPromptCache": {
+                "type": "boolean"
+              },
+              "maxOutputTokens": {
+                "type": "integer",
+                "exclusiveMinimum": true,
+                "minimum": 0,
+                "maximum": 1000000
               }
             },
             "required": [
@@ -29843,6 +31537,18 @@
                       "supportsVision": {
                         "type": "boolean",
                         "description": "是否支持视觉输入"
+                      },
+                      "supportsStructuredOutputs": {
+                        "type": "boolean"
+                      },
+                      "supportsPromptCache": {
+                        "type": "boolean"
+                      },
+                      "maxOutputTokens": {
+                        "type": "integer",
+                        "exclusiveMinimum": true,
+                        "minimum": 0,
+                        "maximum": 1000000
                       }
                     },
                     "required": [

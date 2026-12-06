@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ArtifactStore } from '../contracts'
 import { createArtifactReadTool } from './artifact'
-import { toolInternalsOf } from './definition'
+import { AGENT_TOOL_OUTPUT_LIMIT, toolInternalsOf } from './definition'
 
 const ARTIFACT_ID = 'a'.repeat(64)
 
@@ -41,7 +41,7 @@ describe('artifact.read', () => {
       approval: 'never',
       proof: 'none',
       timeoutMs: 5000,
-      maxOutputBytes: 262_144,
+      maxOutputBytes: AGENT_TOOL_OUTPUT_LIMIT,
       concurrency: 'safe'
     })
     expect(internals.spec.scope).toBeUndefined()
@@ -119,7 +119,11 @@ describe('artifact.read', () => {
 
   it('rejects artifacts above the byte limit', async () => {
     const internals = internalsOf(
-      storeOf(new Map([[ARTIFACT_ID, { mediaType: 'text/plain', bytes: new Uint8Array(262_145) }]]))
+      storeOf(
+        new Map([
+          [ARTIFACT_ID, { mediaType: 'text/plain', bytes: new Uint8Array(AGENT_TOOL_OUTPUT_LIMIT + 1) }]
+        ])
+      )
     )
 
     await expect(internals.execute({ artifactId: ARTIFACT_ID }, context)).rejects.toMatchObject({
@@ -129,12 +133,13 @@ describe('artifact.read', () => {
   })
 
   it('accepts text near the byte limit while the JSON envelope still fits', async () => {
-    const bytes = new TextEncoder().encode('x'.repeat(250_000))
+    const text = 'x'.repeat(190_000)
+    const bytes = new TextEncoder().encode(text)
     const internals = internalsOf(storeOf(new Map([[ARTIFACT_ID, { mediaType: 'text/plain', bytes }]])))
 
     const output = await internals.execute({ artifactId: ARTIFACT_ID }, context)
 
-    expect((output as { text: string }).text).toHaveLength(250_000)
+    expect((output as { text: string }).text).toHaveLength(text.length)
   })
 
   it('rejects output whose JSON envelope exceeds the byte limit through escaping', async () => {

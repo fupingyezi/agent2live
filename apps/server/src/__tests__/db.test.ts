@@ -83,15 +83,11 @@ describe('database bootstrap', () => {
         create table generation_jobs (
           id text primary key,
           art_project_id text not null,
-          job_id text not null
+          status text not null
         );
         create table generation_candidates (
           id text primary key,
           generation_job_id text not null
-        );
-        create table jobs (
-          id text primary key,
-          status text not null
         );
       `)
       const insertProject = db.prepare(
@@ -107,20 +103,15 @@ describe('database bootstrap', () => {
       insertProject.run('p_done', null, 'pv_1')
 
       const insertGeneration = db.prepare(
-        'insert into generation_jobs (id, art_project_id, job_id) values (?, ?, ?)'
+        'insert into generation_jobs (id, art_project_id, status) values (?, ?, ?)'
       )
-      insertGeneration.run('gj_candidates', 'p_candidates', 'job_candidates')
-      insertGeneration.run('gj_running', 'p_running', 'job_running')
-      insertGeneration.run('gj_done', 'p_done', 'job_done')
+      insertGeneration.run('gj_candidates', 'p_candidates', 'failed')
+      insertGeneration.run('gj_running', 'p_running', 'running')
+      insertGeneration.run('gj_done', 'p_done', 'failed')
       db.prepare('insert into generation_candidates (id, generation_job_id) values (?, ?)').run(
         'gc_1',
         'gj_candidates'
       )
-      const insertJob = db.prepare('insert into jobs (id, status) values (?, ?)')
-      insertJob.run('job_candidates', 'failed')
-      insertJob.run('job_running', 'retrying')
-      insertJob.run('job_done', 'failed')
-
       db.exec(readFileSync(join(migrations, '0007_repair_stuck_generating_projects.sql'), 'utf8'))
       const rows = db.prepare('select id, stage, row_version from art_projects order by id').all()
       expect(rows).toEqual([

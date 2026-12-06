@@ -35,28 +35,6 @@ export function createSandboxExecuteTool(backend: SandboxBackend): ToolHandle {
         '在操作系统沙箱中运行一次性 TypeScript/JavaScript 脚本；输入只读，仅 output 可写，禁网禁子进程，产物经校验后进入 staging。',
       inputSchema,
       outputSchema: sandboxManifestSchema,
-      parametersJson: {
-        type: 'object',
-        properties: {
-          script: {
-            type: 'object',
-            properties: {
-              language: { enum: ['typescript', 'javascript'] },
-              source: { type: 'string' }
-            },
-            required: ['language', 'source']
-          },
-          inputs: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: { assetId: { type: 'string' }, name: { type: 'string' } },
-              required: ['assetId', 'name']
-            }
-          }
-        },
-        required: ['script']
-      },
       // 脚本只能写 staging 产物与证据，读不到业务文档，因此产物必须经 proposal 接受流程才能进入正式文档，
       // 无需逐次审批，也不依赖 scope/base。
       sideEffect: 'proposal',

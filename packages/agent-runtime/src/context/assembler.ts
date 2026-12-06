@@ -29,6 +29,8 @@ export interface AssembleInput {
   history: AgentMessage[]
   budgetTokens: number
   media: MediaResolver
+  /** Harness 注入的运行期稳定上下文，例如编排阶段；参与渲染与上下文 hash。 */
+  extraSections?: ContextSection[]
   /** 绑定 Skill 的指令摘要；排在投影节之后，参与渲染与上下文 hash，但不参与截断。 */
   skillSections?: ContextSection[]
   /** 模型输出契约是运行规则：始终追加，且不参与采样截断。 */
@@ -63,6 +65,7 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
   // Skill 指令是运行规则，不进入采样：预算不足时只丢媒体，仍不够就整体失败。
   const sections = [
     ...projected,
+    ...(input.extraSections ?? []),
     ...(input.skillSections ?? []),
     ...(input.outputContract
       ? [{ id: 'output-contract', kind: 'summary' as const, text: input.outputContract.promptText }]

@@ -6,7 +6,12 @@ import {
   suitabilityCheckSchema,
   type Live2DDocumentDto
 } from '@agent2live/contracts'
-import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
+import {
+  AGENT_TOOL_OUTPUT_LIMIT,
+  defineTool,
+  type ToolHandle,
+  type ToolScope
+} from '@agent2live/agent-runtime'
 import type { Live2DDocumentService } from '../../live2d/documents'
 import type { AssetService } from '../../services/assets'
 import { MIN_IMAGE_DIMENSION } from '../../images/validate'
@@ -37,7 +42,7 @@ export type PreparationCropId = (typeof PREPARATION_CROP_IDS)[number]
 
 const READ_TIMEOUT_MS = 120_000
 
-const READ_MAX_OUTPUT_BYTES = 1024 * 1024
+const READ_MAX_OUTPUT_BYTES = AGENT_TOOL_OUTPUT_LIMIT
 
 const GENERATE_TIMEOUT_MS = 300_000
 
@@ -279,10 +284,6 @@ function parseScopeInput<T>(schema: z.ZodType<T>, value: unknown, toolId: string
   return parsed.data
 }
 
-function toolParameters(properties: Record<string, unknown>, required: string[]): Record<string, unknown> {
-  return { type: 'object', properties, required }
-}
-
 /**
  * 三个工具共享同一文档作用域与注入点：确定性检查、视觉裁剪和候选生成分别由宿主回调实现，
  * 领域代码只负责输入校验、作用域绑定和输出边界，不在这里接触 Provider。
@@ -332,13 +333,6 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
       description: '读取冻结的立绘资产并返回确定性的适用性检查报告。',
       inputSchema: preparationInspectInputSchema,
       outputSchema: scriptAuditResultSchema,
-      parametersJson: toolParameters(
-        {
-          projectVersionId: { type: 'string' },
-          subjectAssetId: { type: 'string' }
-        },
-        ['projectVersionId', 'subjectAssetId']
-      ),
       sideEffect: 'read',
       approval: 'never',
       scope: inspectScope,
@@ -355,19 +349,6 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
       description: '按上限裁剪立绘局部并返回模型可读取的有界图片引用。',
       inputSchema: preparationObserveInputSchema,
       outputSchema: visionObserveResultSchema,
-      parametersJson: toolParameters(
-        {
-          projectVersionId: { type: 'string' },
-          subjectAssetId: { type: 'string' },
-          cropIds: {
-            type: 'array',
-            items: { type: 'string', enum: [...PREPARATION_CROP_IDS] },
-            minItems: 1,
-            maxItems: PREPARATION_CROP_IDS.length
-          }
-        },
-        ['projectVersionId', 'subjectAssetId', 'cropIds']
-      ),
       sideEffect: 'read',
       approval: 'never',
       scope: observeScope,
@@ -384,14 +365,6 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
       description: '按冻结的准备规格生成 1-4 张分层用立绘候选，外部副作用必须逐次审批。',
       inputSchema: preparationGenerateInputSchema,
       outputSchema: readyArtGenerationResultSchema,
-      parametersJson: toolParameters(
-        {
-          projectVersionId: { type: 'string' },
-          planHash: { type: 'string' },
-          count: { type: 'integer', minimum: 1, maximum: 4, default: 1 }
-        },
-        ['projectVersionId', 'planHash']
-      ),
       sideEffect: 'external',
       approval: 'always',
       scope: generateScope,
@@ -429,17 +402,6 @@ export function createLive2DBoardToolHandles(input: {
       description: '按冻结的角色板提示词生成一张单角色主视图。',
       inputSchema: live2dBoardGenerateInputSchema,
       outputSchema: live2dBoardGenerationSchema,
-      parametersJson: toolParameters(
-        {
-          projectVersionId: { type: 'string' },
-          boardPromptHash: { type: 'string' },
-          generationSeq: { type: 'integer', minimum: 1 },
-          providerConnectionId: { type: 'string' },
-          modelId: { type: 'string' },
-          imageSize: { type: 'string' }
-        },
-        ['projectVersionId', 'boardPromptHash', 'generationSeq']
-      ),
       sideEffect: 'external',
       approval: 'never',
       scope,

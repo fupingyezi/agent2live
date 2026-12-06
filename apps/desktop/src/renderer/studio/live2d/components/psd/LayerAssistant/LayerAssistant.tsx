@@ -1,7 +1,9 @@
 import React from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
+  ChatMessage,
   InlineNotice,
   StatusPill,
   Thumbnail,
@@ -17,13 +19,13 @@ import { uploadAsset } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { Image as ImageIcon, Layers } from 'lucide-react'
 import {
-  AgentRunPanel,
-  AssistantAgentMessage,
-  AssistantChip,
-  AssistantComposer,
-  AssistantPanel,
-  AssistantUserMessage
-} from '../../assistant'
+  AgentChat,
+  AgentModelSelect,
+  agentMessageDisplays,
+  AGENT_SURFACES,
+  useAgentSessions
+} from '@studio/agent-chat'
+import { AgentRunPanel, AssistantChip } from '../../assistant'
 import { live2dKeys } from '../../../api/keys'
 import { startLayerAgentRun } from '../../../api/mutations'
 import { listLayerAgentRuns } from '../../../api/queries'
@@ -244,8 +246,8 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   onClearSelection
 }) => {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const { notify } = useNotification()
-  const [intent, setIntent] = React.useState('')
   const [submittedIntent, setSubmittedIntent] = React.useState<string | null>(null)
   const [targetLayerIds, setTargetLayerIds] = React.useState<string[]>([])
   const [runId, setRunId] = React.useState<string | null>(null)
@@ -253,6 +255,11 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
   const [selectedCandidateId, setSelectedCandidateId] = React.useState<string | null>(null)
   const intentRef = React.useRef<HTMLTextAreaElement | null>(null)
+  const chat = useAgentSessions({
+    surface: AGENT_SURFACES.psd,
+    scopeKind: 'live2dDocument',
+    scopeId: document.id
+  })
 
   const candidatesQuery = useQuery({
     queryKey: live2dKeys.layerAgentRuns(document.id),
@@ -300,37 +307,59 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     }
   }
 
+  const refreshChat = chat.refresh
   const handleRunStatusChange = React.useCallback(
     (status: AgentRunStatus): void => {
       setRunStatus(status)
       if (isTerminalRunStatus(status)) {
         void queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(document.id) })
+        void refreshChat()
       }
     },
-    [document.id, queryClient]
+    [document.id, queryClient, refreshChat]
   )
 
   const refine = (candidateIntent: string): void => {
-    setIntent(candidateIntent)
+    chat.setDraft(candidateIntent)
     intentRef.current?.focus()
   }
 
   const start = (): void => {
     if (selection === null) return
+    const intent = chat.draft.trim()
+    if (intent.length === 0) return
     void runAction('start', async () => {
       const blob = await maskPngBlob(selection)
       const asset = await uploadAsset(new File([blob], 'selection-mask.png', { type: 'image/png' }))
       const started = await startLayerAgentRun(document.id, {
-        intent: intent.trim(),
+        intent,
         selectionMaskAssetId: asset.id,
         targetLayerIds,
-        expectedDocumentRowVersion: document.rowVersion
+        expectedDocumentRowVersion: document.rowVersion,
+        ...(chat.currentSessionId === null ? {} : { sessionId: chat.currentSessionId }),
+        ...(chat.model === null ? {} : { model: chat.model })
       })
+      chat.commitSend(started.sessionId)
       setRunId(started.agentRunId)
       setRunStatus('queued')
-      setSubmittedIntent(intent.trim())
+      setSubmittedIntent(intent)
       await queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(document.id) })
     })
+  }
+
+  const startNewSession = (): void => {
+    chat.startNewSession()
+    setRunId(null)
+    setRunStatus(null)
+    setSubmittedIntent(null)
+  }
+
+  const selectSession = (id: string): void => {
+    chat.selectSession(id)
+    const activeRunId = chat.sessions.find((session) => session.id === id)?.activeRunId ?? null
+    setRunId(activeRunId)
+    setRunStatus(null)
+    setSubmittedIntent(null)
   }
 
   const preview = (candidate: Live2DEditRunDto): void => {
@@ -350,7 +379,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     busyAction !== null ||
     dirty ||
     selection === null ||
-    intent.trim().length === 0 ||
+    chat.draft.trim().length === 0 ||
     targetLayerIds.length === 0
   const assistantLine =
     selectedCandidate !== null
@@ -391,43 +420,61 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     </>
   )
 
+  const displays = agentMessageDisplays(chat.messages, { intentKey: 'intent' })
+  const composerHint =
+    selection === null || selectionLayer === undefined
+      ? '先在画布圈选一块区域'
+      : dirty
+        ? '有未保存修改，提交后才能运行'
+        : `选区：${selectionLayer.name} · ${formatPixelCount(selectionSummaryValue.pixels)} px`
+
   return (
-    <AssistantPanel
+    <AgentChat
       title="AI 图层助手"
-      testId="psd-assistant"
-      className={styles.assistantPanel ?? ''}
-      flowLabel="图层助手对话"
-      composer={
-        <AssistantComposer
-          chips={chips}
-          chipsLabel="助手上下文"
-          value={intent}
-          onValueChange={setIntent}
-          inputLabel="优化意图"
-          placeholder="说明要改哪里，或者直接圈一块"
-          inputRef={intentRef}
-          hint={
-            selection === null || selectionLayer === undefined
-              ? '先在画布圈选一块区域'
-              : dirty
-                ? '有未保存修改，提交后才能运行'
-                : `选区：${selectionLayer.name} · ${formatPixelCount(selectionSummaryValue.pixels)} px`
-          }
-          hintTestId="layer-assistant-hint"
-          plusLabel="补充优化意图"
-          sendLabel="开始 AI 优化"
-          sendDisabled={startDisabled}
-          onSend={start}
+      sessions={chat.sessions}
+      currentSessionId={chat.currentSessionId}
+      draft={chat.draft}
+      submitDisabled={startDisabled}
+      inputLabel="优化意图"
+      placeholder="说明要改哪里，或者直接圈一块"
+      submitLabel="开始 AI 优化"
+      onDraftChange={chat.setDraft}
+      onNew={startNewSession}
+      onSelect={selectSession}
+      onSubmit={start}
+      onRenameSession={chat.renameSession}
+      onDeleteSession={chat.archiveSession}
+      composerReferences={chips}
+      composerHint={composerHint}
+      modelSelect={() => (
+        <AgentModelSelect
+          providers={chat.providers}
+          value={chat.model}
+          disabled={busy || busyAction !== null}
+          onValueChange={chat.setModel}
+          onManage={() => navigate('/settings/providers')}
         />
-      }
+      )}
+      inputRef={intentRef}
     >
-      {chatIntent !== null && chatIntent.length > 0 ? (
-        <AssistantUserMessage testId="psd-chat-intent">{chatIntent}</AssistantUserMessage>
+      {displays.map((message) => (
+        <ChatMessage
+          key={message.id}
+          align={message.role === 'user' ? 'end' : 'start'}
+          {...(message.role === 'assistant' ? { author: '图层助手' } : {})}
+        >
+          {message.text}
+        </ChatMessage>
+      ))}
+      {displays.length === 0 && chatIntent !== null && chatIntent.length > 0 ? (
+        <ChatMessage align="end">
+          <span data-testid="psd-chat-intent">{chatIntent}</span>
+        </ChatMessage>
       ) : null}
-      {assistantLine !== null ? (
-        <AssistantAgentMessage name="图层助手" avatar="AI" textTestId="layer-assistant-line">
-          {assistantLine}
-        </AssistantAgentMessage>
+      {displays.length === 0 && assistantLine !== null ? (
+        <ChatMessage align="start" author="图层助手">
+          <span data-testid="layer-assistant-line">{assistantLine}</span>
+        </ChatMessage>
       ) : null}
       {candidatesQuery.isError ? <InlineNotice tone="danger">候选读取失败，请稍后重试。</InlineNotice> : null}
       {candidates.map((candidate) => (
@@ -448,6 +495,6 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       {runId !== null ? (
         <AgentRunPanel runId={runId} title="图层 AI 运行" onRunStatusChange={handleRunStatusChange} />
       ) : null}
-    </AssistantPanel>
+    </AgentChat>
   )
 }

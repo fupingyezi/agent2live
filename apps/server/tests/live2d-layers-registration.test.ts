@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { hashCanonical } from '@agent2live/contracts'
 import {
   createDefaultPolicyEngine,
+  toolSpecOf,
   toolSpecOfHandle,
   validateAgentDefinition,
   type ToolHandle
@@ -121,7 +122,14 @@ describe('live2d layers decomposition registration', () => {
         scope: { kinds: ['live2dDocument'], requiresBase: true }
       })
       expect(spec!.timeoutMs).toBeGreaterThan(0)
-      expect(spec!.parametersJson).toMatchObject({ type: 'object' })
+      expect(toolSpecOf(spec!).parametersJson).toMatchObject({
+        type: 'object',
+        properties: {
+          documentId: { type: 'string' },
+          providerMode: { enum: ['private_worker', 'hf_space'] }
+        },
+        required: expect.arrayContaining(['documentId', 'preparationDocumentId'])
+      })
 
       const layersScope = { kind: 'live2dDocument', id: seed.documentIds.layers }
       const binding = await spec!.scope!.resolveBinding(

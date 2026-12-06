@@ -5,6 +5,8 @@ import {
   agentInjectContextInputSchema,
   agentSteerInputSchema,
   createAgentRunRequestSchema,
+  createAgentSessionInputSchema,
+  patchAgentSessionInputSchema,
   skillApproveInputSchema,
   skillRefSchema
 } from '@agent2live/contracts'
@@ -17,6 +19,15 @@ const agentEventsQuerySchema = z.object({
 const runParams = params({ id: id('arun') })
 
 const sessionParams = params({ id: id('ases') })
+
+const sessionListQuerySchema = z.object({
+  surface: z.string().min(1).max(64),
+  scopeKind: z.string().min(1).max(64),
+  scopeId: z.string().min(1).max(64),
+  includeArchived: z.enum(['true', 'false']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  cursor: z.string().min(1).optional()
+})
 
 const approvalParams = params({ id: id('aapr') })
 
@@ -38,6 +49,16 @@ export const agentOperations: OperationSpec[] = [
     summary: '获取 Agent 运行时能力',
     description: '只读报告本机沙箱后端能力；不可用时 reason 给出原因。',
     responses: { 200: json('AgentRuntimeCapabilitiesResponse') }
+  },
+  {
+    group: 'agent',
+    method: 'GET',
+    path: '/api/v1/agent-definitions',
+    operationId: 'agent.definitions.list',
+    tag: '智能体',
+    summary: '获取 Agent 定义调试元数据',
+    description: '返回可序列化的定义、限制与工具副作用类别，不包含工具实现或运行密钥。',
+    responses: { 200: json('AgentDefinitionDebugListResponse') }
   },
   {
     group: 'agent',
@@ -87,14 +108,63 @@ export const agentOperations: OperationSpec[] = [
   },
   {
     group: 'agent',
+    method: 'POST',
+    path: '/api/v1/agent-sessions',
+    operationId: 'agent.session.create',
+    tag: '智能体',
+    summary: '创建 Agent Session',
+    description: '每个 Idempotency-Key 创建一条独立 Session；同键重放返回原 Session。',
+    request: { kind: 'json', schema: createAgentSessionInputSchema },
+    headers: ['idempotency-key'],
+    responseHeaders: ['location'],
+    responses: { 200: json('AgentSessionResponse'), 201: json('AgentSessionResponse') }
+  },
+  {
+    group: 'agent',
+    method: 'GET',
+    path: '/api/v1/agent-sessions',
+    operationId: 'agent.session.list',
+    tag: '智能体',
+    summary: '列出阶段会话历史',
+    description: '按 surface 与完整 scope 查询有用户消息的 Session，默认排除归档项。',
+    query: sessionListQuerySchema,
+    responses: { 200: json('AgentSessionSummaryListResponse') }
+  },
+  {
+    group: 'agent',
     method: 'GET',
     path: '/api/v1/agent-sessions/:id',
     operationId: 'agent.session.get',
     tag: '智能体',
     summary: '获取 Agent 会话',
     description:
-      '返回会话创建时间与归属的 run（按创建顺序，最多 100 条）；会话不存在时以 AGENT_SESSION_NOT_FOUND 拒绝。',
+      '返回 Session 状态、system/user/assistant/tool 四类消息、活动 Run 与最近 100 个 Run；会话不存在时以 AGENT_SESSION_NOT_FOUND 拒绝。',
     params: sessionParams,
+    responses: { 200: json('AgentSessionResponse') }
+  },
+  {
+    group: 'agent',
+    method: 'DELETE',
+    path: '/api/v1/agent-sessions/:id',
+    operationId: 'agent.session.archive',
+    tag: '智能体',
+    summary: '归档 Agent 会话',
+    description: '归档只隐藏历史，不删除 Run、事件、候选或产物。',
+    params: sessionParams,
+    headers: ['if-match'],
+    responses: { 204: empty }
+  },
+  {
+    group: 'agent',
+    method: 'PATCH',
+    path: '/api/v1/agent-sessions/:id',
+    operationId: 'agent.session.patch',
+    tag: '智能体',
+    summary: '更新 Agent Session 状态',
+    description: '使用 If-Match 整体替换草稿、模型与滚动位置；消息由 durable 事件派生，不通过此接口写入。',
+    params: sessionParams,
+    request: { kind: 'json', schema: patchAgentSessionInputSchema },
+    headers: ['if-match'],
     responses: { 200: json('AgentSessionResponse') }
   },
   {

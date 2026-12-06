@@ -95,17 +95,20 @@ describe('forms', () => {
     expect(textarea.closest('[data-control-shell]')).not.toBeNull()
   })
 
-  it('renders a borderless textarea that grows with its content', () => {
-    render(<Textarea aria-label="消息" appearance="borderless" />)
+  it('renders a borderless textarea that grows from two to five lines', () => {
+    render(<Textarea aria-label="消息" appearance="borderless" rows={2} />)
     const textarea = screen.getByRole('textbox', { name: '消息' })
     const shell = textarea.closest('[data-control-shell]')
 
     expect(shell).toHaveAttribute('data-appearance', 'borderless')
     expect(shell?.className).toContain('borderless')
+    expect(textarea).toHaveAttribute('rows', '2')
+    expect(textarea.className).toContain('resizeNone')
     expect(textareaCss).toContain('field-sizing: content')
-    expect(textareaCss).toContain('min-block-size: 1lh')
-    expect(textareaCss).toContain('max-block-size: 8lh')
+    expect(textareaCss).toContain('min-block-size: 2lh')
+    expect(textareaCss).toContain('max-block-size: 5lh')
     expect(textareaCss).toContain('line-height: 18px')
+    expect(textareaCss).toMatch(/\.textarea\.resizeNone\s*{[^}]*resize:\s*none/)
   })
 
   it('commits NumberInput values only after blur', async () => {
@@ -390,6 +393,35 @@ describe('forms', () => {
     expect(screen.getByText('对话模型 · 只列已连接的供应商')).toBeVisible()
     expect(screen.getByText('前往模型库管理')).toBeVisible()
     expect(screen.getByText('看图')).toBeVisible()
+  })
+
+  it('can size a Select menu from its option content', async () => {
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(800)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      x: 40,
+      y: 700,
+      left: 40,
+      right: 136,
+      top: 700,
+      bottom: 726,
+      width: 96,
+      height: 26,
+      toJSON: () => ({})
+    })
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(248)
+    render(
+      <Select aria-label="对话模型" menuWidth="content" size="sm" tone="accent">
+        <option value="flash">DeepSeek-V4.1-Flash</option>
+      </Select>
+    )
+
+    await userEvent.click(screen.getByRole('combobox', { name: '对话模型' }))
+
+    const menu = screen.getByRole('listbox', { name: '对话模型' }).closest('[data-select-menu]')
+    expect(menu).toHaveStyle({ width: '256px' })
+    expect(menu).toHaveAttribute('data-menu-width', 'content')
+    expect(selectCss).toMatch(/\.optionLabel\s*{[^}]*white-space:\s*nowrap/)
   })
 
   it('supports checkbox indeterminate and radio roving focus', async () => {

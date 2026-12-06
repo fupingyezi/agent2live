@@ -291,6 +291,25 @@ describe('AgentRunPanel', () => {
     })
   })
 
+  it('surfaces open questions carried by a completed proposal', () => {
+    setHook({
+      run: makeRun({ status: 'completed', finishedAt: '2026-11-27T08:02:00.000Z' }),
+      events: [
+        durableEvent(5, 'proposal', {
+          kind: 'proposal',
+          proposalSchema: 'test/1',
+          proposalHash: 'c'.repeat(64),
+          payload: { openQuestions: ['是否需要同时调整眼白？'] }
+        })
+      ]
+    })
+
+    renderPanel()
+
+    expect(screen.getByText('待确认问题')).toBeInTheDocument()
+    expect(screen.getByText('是否需要同时调整眼白？')).toBeInTheDocument()
+  })
+
   it('interrupts without applying a proposal and never exposes accept without a domain edit run', async () => {
     const user = userEvent.setup()
     setHook({

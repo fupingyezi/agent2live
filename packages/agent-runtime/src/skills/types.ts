@@ -51,6 +51,7 @@ export interface LoadedSkill {
   version: string
   hash: string
   title: string
+  description: string
   instructions: string
   references: readonly string[]
   allowedTools: readonly string[]

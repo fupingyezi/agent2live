@@ -1,6 +1,9 @@
 import type {
   AgentOutput,
   AgentRunStatus,
+  AgentSessionImage,
+  AgentSessionMemory,
+  AgentSessionState,
   CreateAgentRunRequest,
   ExternalRunSummary,
   SkillStatus
@@ -9,6 +12,8 @@ import type { z } from 'zod'
 import type { LoadedSkill, SkillRef, SkillRejectionReason } from './skills/types'
 import type { ToolApproval, ToolSideEffect } from './tools/definition'
 import type { PreparedToolCall } from './tools/registry'
+
+export type { AgentSessionImage, AgentSessionMemory } from '@agent2live/contracts'
 
 export class AgentRuntimeError extends Error {
   constructor(
@@ -31,6 +36,8 @@ export interface AgentImagePart {
   mimeType: 'image/png' | 'image/jpeg' | 'image/webp'
   data: Buffer
   hash: string
+  width?: number
+  height?: number
 }
 
 export interface AgentMessage {
@@ -39,6 +46,10 @@ export interface AgentMessage {
   images?: AgentImagePart[]
   toolCalls?: ProviderToolCall[]
   toolCallId?: string
+  /** 每步装配的投影、Skill 清单与输出契约；只作为当前请求上下文，不进入后续请求历史。 */
+  contextOnly?: true
+  /** 从装配消息中保留到后续步骤的用户转向或补充上下文。 */
+  retainedText?: string
 }
 
 export interface AgentUsage {
@@ -46,6 +57,16 @@ export interface AgentUsage {
   outputTokens: number | null
   costUsd: number | null
 }
+
+export interface ProviderResponseSchemaFormat {
+  type: 'json_schema'
+  name: string
+  strict: true
+  schema: Record<string, unknown>
+}
+
+export type ProviderResponseFormat = 'json' | ProviderResponseSchemaFormat
+export type ProviderFinishReason = 'stop' | 'length' | 'tool_calls' | 'other'
 
 export interface AgentOutputIssue {
   path: string
@@ -91,6 +112,10 @@ export type AgentChunkBody =
       message: { text: string; images: Array<{ assetId: string; mimeType: string; hash: string }> }
       source: 'input' | 'steer' | 'inject' | 'repair'
       contextHash: string
+      /** true 表示这条消息携带本步装配上下文，下一条 user 消息会替换它。 */
+      contextOnly?: boolean
+      /** 旧装配消息在下一次请求时保留的用户增量；为空则整条消息退出历史。 */
+      retainedText?: string
       /** 持久 inbox 中被这条消息消费的输入；用于崩溃后对账去重。 */
       inputIds?: string[]
     }
@@ -104,8 +129,10 @@ export type AgentChunkBody =
         connectionId: string
         modelId: string
         maxTokens: number
-        responseFormat: 'json' | null
+        responseFormat: ProviderResponseFormat | null
+        promptCacheKey?: string
         systemHash: string
+        systemPolicyVersion?: string
         contextHash: string
         outputContractHash?: string
       }
@@ -239,6 +266,15 @@ export type DispatchNodeType =
   | 'approval'
   | 'join'
 
+/** Coordinator 的必需阶段；定义 id、节点类型与数量共同约束动态派发。 */
+export interface WorkflowStage {
+  definitionId: string
+  /** 该阶段只接受这种派发节点；省略时按 agent 处理。声明 stages 后其它类型不可派发。 */
+  nodeType?: DispatchNodeType
+  minCount: number
+  maxCount: number
+}
+
 /** 编排工作流的静态上限：节点类型配额、深度、节点总数、只读并发与可派发子定义。 */
 export interface WorkflowDefinition {
   name: string
@@ -248,6 +284,7 @@ export interface WorkflowDefinition {
   maxDepth: number
   maxNodes: number
   maxConcurrentReadOnly: number
+  stages?: readonly WorkflowStage[]
 }
 
 /**
@@ -263,6 +300,11 @@ export interface AgentDefinition {
   version: string
   executionMode: 'model' | 'tool_workflow'
   systemPolicy: string
+  /**
+   * 显式升级表示作者声明本次提示词变更是兼容的，进行中的 run 可以继续；
+   * 未升级而 hash 变化按事件损坏拒绝。省略时沿用旧记录语义。
+   */
+  systemPolicyVersion?: string
   allowedTools: readonly string[]
   outputSchema: z.ZodType<unknown>
   /** 模型输出不符合契约时允许的修复轮数；未声明时允许 1 次。 */
@@ -281,6 +323,7 @@ export interface AgentDefinition {
     maxWallTimeMs: number
     maxToolCalls: number
     contextBudgetTokens?: number
+    maxOutputTokens?: number
     approvalTimeoutMs?: number
     costBudget?: { meter: 'usd' | 'tokens'; limit: number }
   }
@@ -366,7 +409,12 @@ function invalidWorkflowStep(step: unknown): boolean {
 export function validateAgentDefinition(definition: AgentDefinition): string[] {
   const errors: string[] = []
   const { limits } = definition
-  const optionalLimits = [limits.contextBudgetTokens, limits.approvalTimeoutMs, limits.costBudget?.limit]
+  const optionalLimits = [
+    limits.contextBudgetTokens,
+    limits.maxOutputTokens,
+    limits.approvalTimeoutMs,
+    limits.costBudget?.limit
+  ]
   const invalidOptionalLimit = optionalLimits.some((value) => value !== undefined && value <= 0)
   if (limits.maxSteps <= 0 || limits.maxWallTimeMs <= 0 || limits.maxToolCalls < 0 || invalidOptionalLimit) {
     errors.push('LIMITS_NOT_POSITIVE')
@@ -444,6 +492,25 @@ export function validateAgentDefinition(definition: AgentDefinition): string[] {
     if (invalidQuota) {
       errors.push('ORCHESTRATION_QUOTA_INVALID')
     }
+    const childAllowlist = allowedChildDefinitionIds ?? []
+    for (const [index, stage] of (definition.orchestration.stages ?? []).entries()) {
+      if (
+        !childAllowlist.includes(stage.definitionId) ||
+        !Number.isInteger(stage.minCount) ||
+        !Number.isInteger(stage.maxCount) ||
+        stage.minCount < 0 ||
+        stage.maxCount < stage.minCount
+      ) {
+        errors.push(`ORCHESTRATION_STAGE_INVALID:${index}`)
+      }
+    }
+    if (
+      definition.orchestration.stages !== undefined &&
+      new Set(definition.orchestration.stages.map((stage) => stage.definitionId)).size !==
+        definition.orchestration.stages.length
+    ) {
+      errors.push('ORCHESTRATION_STAGE_DUPLICATE')
+    }
   } else if (definition.childFailurePolicy !== undefined) {
     errors.push('CHILD_POLICY_WITHOUT_ORCHESTRATION')
   }
@@ -509,7 +576,8 @@ export interface ProviderChatInput {
   messages: AgentMessage[]
   tools: ProviderToolSpec[]
   maxTokens: number
-  responseFormat: 'json' | null
+  responseFormat: ProviderResponseFormat | null
+  promptCacheKey?: string
   signal: AbortSignal
   /** 流式期间逐段回调展示文本；无流式能力时只在完成后回调一次完整文本。 */
   onDelta?: (text: string) => void
@@ -520,10 +588,16 @@ export interface ProviderChatResult {
   toolCalls: ProviderToolCall[]
   usage: AgentUsage | null
   providerRequestId: string | null
+  finishReason?: ProviderFinishReason
 }
 
 export interface AgentProviderGateway {
   chat(input: ProviderChatInput): Promise<ProviderChatResult>
+  capabilities?(input: { connectionId: string; modelId: string }): Promise<{
+    structuredOutputs: boolean
+    promptCache: boolean
+    maxOutputTokens?: number
+  }>
 }
 
 export interface MediaResolver {
@@ -611,10 +685,50 @@ export type CreateRunInput = CreateAgentRunRequest & {
   causedByRunId?: string
 }
 
-/** 会话只记录创建时间；run 与事件通过 session_id 归属，不另存派生状态。 */
+/** Session 是可复用的聊天身份；消息由 durable 事件投影，不复制进界面状态。 */
 export interface AgentSessionRecord {
   id: string
+  surface: string | null
+  scope: { kind: string; id: string } | null
+  title: string
+  titleSource: 'auto' | 'manual'
+  state: AgentSessionState
+  rowVersion: number
   createdAt: number
+  updatedAt: number
+  archivedAt: number | null
+}
+
+export interface NewAgentSessionRecord {
+  id: string
+  surface: string
+  scope: { kind: string; id: string }
+  title: string
+  titleSource: 'auto' | 'manual'
+  state: AgentSessionState
+  createdAt: number
+}
+
+export interface AgentSessionListFilter {
+  surface: string
+  scope: { kind: string; id: string }
+  includeArchived: boolean
+  limit: number
+  cursor?: string
+}
+
+export interface AgentSessionSummary {
+  id: string
+  surface: string
+  scope: { kind: string; id: string }
+  title: string
+  titleSource: 'auto' | 'manual'
+  hasDraft: boolean
+  activeRunId: string | null
+  lastRunStatus: AgentRunStatus | null
+  createdAt: number
+  updatedAt: number
+  archivedAt: number | null
 }
 
 /**
@@ -803,6 +917,30 @@ export interface AgentRunInputRecord {
 }
 
 export interface AgentRunStore extends LeaseStore {
+  /** 按 surface 与 scope 原子创建或取回唯一 Session。 */
+  ensureSession(record: NewAgentSessionRecord): Promise<{
+    session: AgentSessionRecord
+    created: boolean
+  }>
+  createSession?(
+    record: NewAgentSessionRecord,
+    creationKey: string
+  ): Promise<{ session: AgentSessionRecord; created: boolean }>
+  listSessions?(filter: AgentSessionListFilter): Promise<AgentSessionSummary[]>
+  /** 整体替换界面状态；只在预期版本匹配时推进 rowVersion。 */
+  updateSession(
+    id: string,
+    expectedRowVersion: number,
+    state: AgentSessionState,
+    title?: string
+  ): Promise<AgentSessionRecord>
+  archiveSession?(id: string, expectedRowVersion: number): Promise<void>
+  getSessionMemory(sessionId: string): Promise<AgentSessionMemory | null>
+  commitSessionMemory(memory: AgentSessionMemory, expectedSourceHash: string): Promise<AgentSessionMemory>
+  recordSessionImages(images: readonly AgentSessionImage[]): Promise<void>
+  listSessionImages(sessionId: string): Promise<AgentSessionImage[]>
+  getSessionMemoryFailureCount(sessionId: string): Promise<number>
+  recordSessionMemoryFailure(sessionId: string, failureCount: number): Promise<void>
   createRun(record: NewAgentRunRecord): Promise<AgentRunRecord>
   getRun(id: string): Promise<AgentRunRecord | null>
   findByIdempotencyKey(key: string): Promise<AgentRunRecord | null>
@@ -823,6 +961,8 @@ export interface AgentRunStore extends LeaseStore {
   ): Promise<void>
   appendEvent(event: PersistedAgentEvent): Promise<void>
   readEvents(runId: string, afterSeq: number): Promise<PersistedAgentEvent[]>
+  /** 按 callId 定位本 run 已持久化的工具结果；存储不支持索引时省略，由调用方退回事件扫描。 */
+  findToolResult?(runId: string, callId: string): Promise<unknown | null>
   appendMessage(runId: string, message: { role: AgentMessage['role']; content: unknown }): Promise<void>
   listMessages(runId: string): Promise<Array<{ role: AgentMessage['role']; content: unknown }>>
   recordToolCall(record: ToolCallRecord): Promise<void>

@@ -495,6 +495,16 @@ durable chunk 是审计链与恢复依据，不可丢弃；ephemeral chunk 只�
 `user.message` 的投影承诺交叉校验。`message.delta` 只用于
 实时渲染，不承担重放职责。
 
+每一步装配产生的投影、Skill 清单与输出契约标记为 `contextOnly`。同一 run 的下一步只发送最新
+一份，旧装配消息退出模型可见历史；其中的用户转向和补充事实通过 `retainedText` 保留。跨 run 的
+Session 历史在进入新 run 时固化一次原文，之后仍按上述规则去重。旧事件没有该标记时继续按历史
+语义重放。
+
+Provider 输出模式按模型能力协商。声明支持结构化输出的模型收到 `json_schema`，对应 JSON Schema
+不再作为自然语言契约重复注入；不支持时保留受预算约束的契约文本。Provider 可用 `prompt_cache_key`
+复用稳定前缀，`limits.maxOutputTokens` 决定输出上限。模型因上限截断时使用
+`AGENT_OUTPUT_TRUNCATED`，预算耗尽按步数、墙钟、工具调用、成本和共享账本分别报告。
+
 事件信封固定为 `{ schemaVersion, eventId, runId, parentRunId, seq, emittedAt, eventHash }`；
 `eventHash` 覆盖信封中除自身外的全部字段与 chunk 内容，链式接续前一条 durable 事件的 hash。
 
@@ -518,6 +528,11 @@ interface ToolSpecification<Input, Output> {
 业务通过 `defineTool(spec, execute)` 注册实现，得到不含 `execute` 的不透明句柄，只能交给 Harness；
 执行函数由 Registry 私有持有，业务与模型都不能直接调用。业务工具不能接受任意路径、shell 命令或
 未登记资产 ID。工具输出视为不可信数据。
+
+模型读取的 `parametersJson` 默认由 `inputSchema` 通过 zod 自动生成，本地工具不得再维护手写副本。
+外部 MCP 工具保留远端原始 JSON Schema，并同时生成等价 zod 校验。单条 assistant 消息的全部工具
+结果共享 200,000 字节上限；超限使运行失败而不是把无界结果写入历史。压缩后的工具结果仍可按
+`callId` 通过 `agent.tool_result.read` 读取原始 durable 结果。
 
 ### 6.3 Proposal Schema
 
@@ -572,13 +587,14 @@ interface SkillPackage {
 规则：
 
 - 加载前校验 manifest、文件数、大小、编码和路径。
-- Skill 的 `allowedTools` 只是依赖声明，必须 ⊆ definition 的 allowedTools；有效工具集始终等于 definition 白名单，绑定 Skill 不能扩大或缩小权限。
+- Skill 的实际有效工具集是 definition 白名单与所有 active Skill 能力的交集；Skill 不能扩大权限，但可以收窄权限。
 - Skill hash 或允许工具变化后重新审批。
 - Skill 审批记录独立保存 `approved_at` 与 `approval_source`，进入待重审时清空。
 - 只加载启用版本的指令与参考资源。
 - Skill 可包含脚本示例，但示例默认不执行。
 - 动态脚本由当前 run 生成，保存脚本 hash，不保存源码到业务版本。
 - 上下文预算不足时按引用优先级截断并记录审计。
+- 每步上下文只注入 Skill 名称、描述与可用参考清单；指令全文由 `skill.read_instructions` 按需读取。
 
 ## 8. 动态脚本沙箱
 
@@ -670,6 +686,8 @@ Coordinator 汇总为一个 RigProposal
 - 子 Agent 不能创建新子 Agent；只有 Coordinator 持有 `orchestration.dispatch`。
 - 最终 proposal 只能由 Coordinator 生成。
 - 连续两个子 Agent 没有新证据时 Harness 拒绝新的分析 dispatch，Coordinator 必须收敛。
+- 需要固定步骤顺序的工作流在 `WorkflowDefinition.stages` 声明 definition id 与最少/最多数量；
+  `checkDispatch` 校验阶段归属、前序最小数量与当前阶段上限。提示词只描述目标，不维护另一套数量规则。
 
 ## 10. 运行中的人机交互
 
@@ -684,6 +702,8 @@ Harness 不把 run 当作发起后只能等待的黑盒。run 期间存在三类
   `usedDefault=true`；无默认值则步骤失败，错误码 `AGENT_ASK_TIMED_OUT`。
 - 问答与答案都是持久结构化事件。答案作为用户上下文参与后续步骤，不作为系统指令。
 - ask_user 不替代审批：L3/L4 动作仍走 approval 流程，问答结果不能充当 approval proof。
+- 调试对话这类交互式定义使用 `ambiguityPolicy: 'ask'`；完成 proposal 或失败结果中的
+  `openQuestions` 由运行面板展示，不能只写入事件链而丢失消费端。
 
 ### 10.2 转向与上下文补充
 

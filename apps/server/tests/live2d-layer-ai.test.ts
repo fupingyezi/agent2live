@@ -1010,7 +1010,7 @@ describe('live2d layer optimize runtime', () => {
       const started = await startViaRoute(fixture, 'layer-agent-max-steps')
       const settled = await terminalRun(app, started.agentRunId)
       expect(settled.status).toBe('failed')
-      expect(settled.errorCode).toBe('AGENT_BUDGET_EXHAUSTED')
+      expect(settled.errorCode).toBe('AGENT_BUDGET_STEPS')
       expect(app.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
     } finally {
       await app.close()
@@ -1112,7 +1112,7 @@ describe('live2d layer optimize runtime', () => {
       const settled = await terminalRun(ctx, started.agentRunId)
       expect(settled.status).toBe('failed')
       const children = await ctx.services.agent.store.listChildRuns(started.agentRunId)
-      expect(children.some((child) => child.errorCode === 'AGENT_BUDGET_EXHAUSTED')).toBe(true)
+      expect(children.some((child) => child.errorCode === 'AGENT_BUDGET_LEDGER')).toBe(true)
       expect(ctx.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
     } finally {
       await ctx.close()

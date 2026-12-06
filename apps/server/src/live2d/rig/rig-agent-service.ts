@@ -52,7 +52,7 @@ export interface RigAgentServiceDeps {
   projects: Live2DProjectService
   editRuns: Live2DEditRunService
   connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
-  agent: Pick<AgentHarness, 'createRun' | 'getRun'>
+  agent: Pick<AgentHarness, 'createRun' | 'getRun' | 'createSession'>
   adapter: RigAgentAdapter
 }
 
@@ -67,7 +67,11 @@ export class RigAgentService {
     rigDocumentId: string,
     input: StartLive2DRigAgentRunInput,
     idempotencyKey: string
-  ): Promise<{ agentRunId: string }> {
+  ): Promise<{
+    agentRunId: string
+    sessionId: string
+    model: { connectionId: string; modelId: string }
+  }> {
     const intent = input.intent.trim()
     if (intent.length === 0) {
       throw new AppError('REQUEST_INVALID', { reason: 'intent must not be blank' })
@@ -98,7 +102,10 @@ export class RigAgentService {
         reason: `target parts are not in the document: ${foreign.join(', ')}`.slice(0, 200)
       })
     }
-    const selection = resolveChatSelection(this.deps.connections)
+    const selection =
+      input.model === undefined
+        ? resolveChatSelection(this.deps.connections)
+        : this.deps.connections.resolveModel(input.model.connectionId, 'chat', input.model.modelId)
     if (selection === null) {
       throw new AppError('PROVIDER_NOT_CONFIGURED', {})
     }
@@ -111,6 +118,17 @@ export class RigAgentService {
       baseRowVersion: document.rowVersion,
       baseContentHash: document.contentHash
     }
+    const session =
+      input.sessionId === undefined
+        ? await this.deps.agent.createSession(
+            {
+              surface: 'live2d.rig',
+              scope: { kind: 'live2dDocument', id: document.id },
+              title: intent.slice(0, 80)
+            },
+            `live2d.rig.session:${idempotencyKey}`
+          )
+        : null
     let run: AgentRunRecord
     try {
       run = await this.deps.agent.createRun({
@@ -119,6 +137,12 @@ export class RigAgentService {
         scope: { kind: 'live2dDocument', id: document.id },
         context,
         provider: { connectionId: selection.providerConnectionId, modelId: selection.modelId },
+        ...(session === null
+          ? input.sessionId === undefined
+            ? {}
+            : { sessionId: input.sessionId }
+          : { sessionId: session.session.id }),
+        ...(input.causedByRunId === undefined ? {} : { causedByRunId: input.causedByRunId }),
         idempotencyKey: `live2d.rig.optimize:${hashCanonical({
           projectVersionId: version.id,
           documentId: document.id,
@@ -145,7 +169,11 @@ export class RigAgentService {
         })
       })
     }
-    return { agentRunId: run.id }
+    return {
+      agentRunId: run.id,
+      sessionId: run.sessionId,
+      model: { connectionId: selection.providerConnectionId, modelId: selection.modelId }
+    }
   }
 
   listCandidates(documentId: string): Live2DEditRunDto[] {
