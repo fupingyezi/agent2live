@@ -313,7 +313,7 @@ describe('layer candidate acceptance', () => {
 
   it('blocks a candidate whose base row version no longer matches', () => {
     const current = documentOf(state(), 5)
-    expect(layerCandidateAcceptBlockReason(candidate(), current)).toContain('旧的图层版本')
+    expect(layerCandidateAcceptBlockReason(candidate(), current)).toContain('旧的图层内容')
   })
 
   it('blocks acceptance when the document or candidate content is unavailable', () => {
@@ -413,8 +413,8 @@ describe('selection summary', () => {
 describe('psd view modes', () => {
   it('enables the candidate view only when a candidate exists', () => {
     expect(psdViewModes(false).map((mode) => [mode.label, mode.disabled])).toEqual([
-      ['当前候选', false],
-      ['AI 候选', true]
+      ['当前', false],
+      ['AI 改动', true]
     ])
     expect(psdViewModes(true).every((mode) => !mode.disabled)).toBe(true)
   })

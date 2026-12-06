@@ -251,7 +251,7 @@ export const PromptReferenceEditor: React.FC<PromptReferenceEditorProps> = ({
         }}
       >
         <strong>{addMutation.isPending ? '上传中…' : '添加参考图'}</strong>
-        <span>，点击上传图片，或者拖入图片。</span>
+        <span>，支持上传或拖入。</span>
       </FileDropZone>
 
       {error ? (

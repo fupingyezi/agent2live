@@ -8,6 +8,7 @@ import {
   Clock3,
   Copy,
   EllipsisVertical,
+  HelpCircle,
   History,
   Image as ImageIcon,
   Layers,
@@ -18,7 +19,9 @@ import {
   Plus,
   RotateCcw,
   Send,
+  ShieldAlert,
   Sparkles,
+  Square,
   Trash2,
   TriangleAlert,
   X
@@ -32,12 +35,13 @@ import {
   ChatHistory,
   ChatMessage,
   ChatMessageActions,
+  ChatNoticeCard,
   ChatPanel,
   ChatResultCard,
   ChatRunHeader,
+  ChatRunTrace,
   Icon,
   Pill,
-  ProgressBar,
   Select,
   TechnicalDetailsDisclosure
 } from '../index'
@@ -151,7 +155,7 @@ interface PreviewComposerProps {
 }
 
 const PreviewComposer: React.FC<PreviewComposerProps> = ({
-  placeholder = '继续说，或说哪里不对',
+  placeholder = '描述问题，或补充说明',
   disabled = false,
   inputRef
 }) => {
@@ -412,72 +416,166 @@ export const ChatMessages: Story = {
   }
 }
 
+const runNameStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: '7px' }
+
+const runNameTextStyle: React.CSSProperties = {
+  color: 'var(--a2l-color-text-muted)',
+  fontSize: 'var(--a2l-text-meta-size)'
+}
+
+/** 设计稿里的助手名行：22px 星标加一行称呼。 */
+const PreviewRunName: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div style={runNameStyle}>
+    <ChatAssistantMark />
+    <span style={runNameTextStyle}>{children}</span>
+  </div>
+)
+
 export const ChatRunStates: Story = {
   render: () => (
     <StoryGrid columns={3} gap={28} maxWidth={1328} minItemWidth={400}>
       <StoryPanel title="B1 思考中">
-        <PreviewMessage align="end">眼睛再亮一点。</PreviewMessage>
-        <div
-          style={{ padding: '4px 0', background: 'var(--a2l-color-surface-subtle)', borderRadius: '10px' }}
-        >
-          <ChatRunHeader label="正在重绘选区内的 2 个图层" elapsed="12s" />
-          <ProgressBar label="运行进度" />
-        </div>
+        <StoryStack gap={10}>
+          <PreviewMessage align="end">眼睛再亮一点。</PreviewMessage>
+          <StoryStack gap={8}>
+            <PreviewRunName>图层助手</PreviewRunName>
+            <ChatRunTrace
+              label="正在重绘选区内的 2 个图层"
+              elapsed="12s"
+              onExpandedChange={action('run-expand')}
+            />
+          </StoryStack>
+        </StoryStack>
       </StoryPanel>
       <StoryPanel title="B2 展开步骤">
-        <PreviewMessage align="start" name="图层助手">
-          正在处理选区。
-        </PreviewMessage>
-        <div
-          style={{
-            border: 'var(--a2l-border-width) solid var(--a2l-color-border)',
-            borderRadius: '10px',
-            background: 'var(--a2l-color-surface)'
-          }}
-        >
-          <ChatRunHeader label="工具执行" elapsed="12s" onToggle={action('run-collapse')} />
-          <StoryStack gap={2}>
-            {[
-              ['✓', '读取选区与图层命名', '0.4s'],
-              ['✓', '比对光照方向', '1.8s'],
-              ['◌', '写入图层', '5.5s'],
-              ['…', '其余 2 步', '']
-            ].map(([mark, name, time]) => (
-              <div
-                key={name}
-                style={{
-                  display: 'flex',
-                  minHeight: '26px',
-                  padding: '0 10px',
-                  alignItems: 'center',
-                  gap: '7px',
-                  color: 'var(--a2l-color-text-secondary)',
-                  fontSize: '11px'
-                }}
-              >
-                <span style={{ width: '14px', color: 'var(--a2l-color-accent)' }}>{mark}</span>
-                <span style={{ flex: '1 1 auto' }}>{name}</span>
-                <span style={{ color: 'var(--a2l-color-text-faint)', fontSize: '10px' }}>{time}</span>
-              </div>
-            ))}
-          </StoryStack>
-        </div>
+        <StoryStack gap={8}>
+          <PreviewRunName>图层助手</PreviewRunName>
+          <ChatRunTrace
+            label="正在重绘选区内的 2 个图层"
+            elapsed="12s"
+            onExpandedChange={action('run-collapse')}
+            defaultExpanded
+            steps={[
+              { id: 'read', label: '读取选区与图层命名', elapsed: '0.4s', status: 'completed' },
+              { id: 'light', label: '比对光照方向', elapsed: '1.8s', status: 'completed' },
+              { id: 'write', label: '写入图层', elapsed: '5.5s', status: 'running' }
+            ]}
+            moreLabel="其余 2 步"
+            action={
+              <span style={{ color: 'var(--a2l-color-accent-strong)', fontSize: '10px' }}>后台运行</span>
+            }
+          />
+        </StoryStack>
       </StoryPanel>
       <StoryPanel title="B3 结束后收起">
-        <PreviewMessage align="end">眼睛再亮一点。</PreviewMessage>
-        <ChatResultCard title="读选区、比对光照、写入 3 个图层" meta="42s" icon={<Check size={16} />}>
-          眼睛高光提亮一档，眉毛保持原样。
-        </ChatResultCard>
-        <PreviewMessage align="start" name="图层助手">
-          眼睛高光提亮一档，眉毛保持原样。
-        </PreviewMessage>
+        <StoryStack gap={10}>
+          <PreviewMessage align="end">眼睛再亮一点。</PreviewMessage>
+          <StoryStack gap={8}>
+            <PreviewRunName>图层助手</PreviewRunName>
+            <ChatRunTrace label="读选区、比对光照、写入 3 个图层" elapsed="42s" status="completed" />
+          </StoryStack>
+          <PreviewMessage align="start">眼睛高光提亮一档，眉毛保持原样。</PreviewMessage>
+        </StoryStack>
+      </StoryPanel>
+      <StoryPanel title="E3 已停止">
+        <StoryStack gap={8}>
+          <PreviewRunName>图层助手</PreviewRunName>
+          <ChatRunTrace
+            label="在写入前停止"
+            elapsed="42s"
+            status="stopped"
+            defaultExpanded
+            steps={[
+              { id: 'read', label: '读取选区与图层命名', elapsed: '0.4s', status: 'completed' },
+              { id: 'plan', label: '生成改动方案', elapsed: '6.1s', status: 'completed' },
+              { id: 'write', label: '写入图层', elapsed: '已停止', status: 'stopped' }
+            ]}
+          />
+          <ChatResultCard
+            title="已停止"
+            meta="42s"
+            icon={<TriangleAlert size={16} style={{ color: 'var(--a2l-color-warning)' }} />}
+            actions={
+              <>
+                <Button size="sm" variant="primary" onClick={action('run-resume')}>
+                  继续这一任务
+                </Button>
+                <Button size="sm" variant="quiet" onClick={action('run-undo')}>
+                  撤销已写入的 1 个
+                </Button>
+              </>
+            }
+          >
+            已写入的 1 个图层保留，其余 2 个没有动。
+          </ChatResultCard>
+        </StoryStack>
+      </StoryPanel>
+      <StoryPanel title="D3 权限请求">
+        <StoryStack gap={8}>
+          <PreviewRunName>图层助手</PreviewRunName>
+          <ChatNoticeCard
+            tone="warning"
+            title="需要许可"
+            meta="本次任务内有效"
+            icon={<ShieldAlert size={16} />}
+            actions={
+              <>
+                <Button size="sm" variant="primary" onClick={action('approval-allow')}>
+                  允许
+                </Button>
+                <Button size="sm" variant="quiet" onClick={action('approval-deny')}>
+                  拒绝
+                </Button>
+              </>
+            }
+          >
+            读取图层文档的 24 个图层名，用来判断选区属于哪一层。
+          </ChatNoticeCard>
+        </StoryStack>
+      </StoryPanel>
+      <StoryPanel title="D4 问题澄清">
+        <StoryStack gap={8}>
+          <PreviewRunName>图层助手</PreviewRunName>
+          <ChatNoticeCard
+            tone="accent"
+            title="需要确认"
+            meta="等待回答"
+            icon={<HelpCircle size={16} />}
+            note="选择一项，或直接输入"
+            actions={
+              <Button size="sm" variant="primary" onClick={action('question-answer')}>
+                提交回答
+              </Button>
+            }
+          >
+            这次只重绘眼睛，还是连眉毛一起？
+            <StoryStack gap={6}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                {['只改眼睛', '连眉毛', '框选范围'].map((option) => (
+                  <Button key={option} size="sm" variant="secondary" onClick={action(`question-${option}`)}>
+                    {option}
+                  </Button>
+                ))}
+              </div>
+            </StoryStack>
+          </ChatNoticeCard>
+        </StoryStack>
       </StoryPanel>
     </StoryGrid>
   ),
   play: async ({ canvasElement }) => {
-    const header = canvasElement.querySelector<HTMLElement>('[data-chat-run-header]')
+    const traces = Array.from(canvasElement.querySelectorAll<HTMLElement>('[data-chat-run-trace]'))
+    await expect(traces).toHaveLength(4)
+    const header = traces[0]?.querySelector<HTMLElement>('[data-chat-run-header]')
     await expect(header).not.toBeNull()
     await expect(header!.getBoundingClientRect().height).toBe(34)
+    const collapsed = traces[0]?.querySelectorAll('[data-chat-run-trace] li') ?? []
+    await expect(collapsed).toHaveLength(0)
+    const steps = traces[1]?.querySelectorAll('li') ?? []
+    await expect(steps).toHaveLength(3)
+    for (const step of Array.from(steps)) {
+      await expect(step.getBoundingClientRect().height).toBe(26)
+    }
   }
 }
 
@@ -663,9 +761,7 @@ export const ChatEvidenceStates: Story = {
       <StoryPanel title="C2 图层工作台 · 改图">
         <StoryStack gap={10}>
           <PreviewMessage align="end">把眼睛高光提亮一档，眉毛别动。</PreviewMessage>
-          <PreviewMessage align="start" name="图层助手">
-            眼睛高光提亮一档，眉毛保持原样。
-          </PreviewMessage>
+          <PreviewMessage align="start">眼睛高光提亮一档，眉毛保持原样。</PreviewMessage>
           <ChatResultCard
             title="改动已就绪"
             meta="3 个图层 42s"
@@ -874,7 +970,7 @@ export const ChatDraftStates: Story = {
               layout="stacked"
               tone="warning"
               icon={<TriangleAlert size={16} />}
-              title="需要你的许可"
+              title="需要许可"
               meta="本次任务内有效"
               action={
                 <div style={{ display: 'flex', gap: '8px' }}>
@@ -903,8 +999,8 @@ export const ChatDraftStates: Story = {
               layout="stacked"
               tone="info"
               icon={<Sparkles size={16} />}
-              title="需要你确认"
-              meta="等你回答"
+              title="需要确认"
+              meta="等待回答"
               action={
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
@@ -919,7 +1015,7 @@ export const ChatDraftStates: Story = {
                     </Button>
                   </div>
                   <span style={{ color: 'var(--a2l-color-text-muted)', fontSize: '10px' }}>
-                    选一项继续，也可以直接打字
+                    选择一项，或直接输入
                   </span>
                 </div>
               }
@@ -955,7 +1051,7 @@ export const ChatDraftStates: Story = {
           }
           composer={<PreviewComposer placeholder="文字已经发出，补一张图就能继续" />}
         >
-          <PreviewMessage align="end">按这张重画一版。</PreviewMessage>
+          <PreviewMessage align="end">按这张重新生成。</PreviewMessage>
         </ChatPreview>
       </StoryPanel>
       <StoryPanel title="D6 排队已满">

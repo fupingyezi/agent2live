@@ -81,8 +81,8 @@ describe('feedback', () => {
         layout="stacked"
         tone="warning"
         icon={<span>!</span>}
-        title="需要你确认"
-        meta="等你回答"
+        title="需要确认"
+        meta="等待回答"
         action={<Button size="sm">连眉毛</Button>}
       >
         这次只重绘眼睛，还是连眉毛一起？
@@ -92,7 +92,7 @@ describe('feedback', () => {
     const status = screen.getByRole('status')
     expect(status).toHaveAttribute('data-layout', 'stacked')
     expect(screen.getByText('!')).toBeVisible()
-    expect(screen.getByText('等你回答')).toBeVisible()
+    expect(screen.getByText('等待回答')).toBeVisible()
     expect(screen.getByRole('button', { name: '连眉毛' })).toBeVisible()
   })
 

@@ -176,18 +176,18 @@ export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
   return (
     <section
       className={styles.probePanel}
-      aria-label="体验探针"
+      aria-label="验收检查"
       data-testid="handoff-ready"
       data-build-id={build?.id ?? ''}
     >
       <TechnicalDetailsDisclosure
         summary={
           <span className={styles.probeSummary}>
-            <span>体验探针</span>
+            <span>验收检查</span>
             <span className={styles.muted}>
               {plan === null
                 ? '等待模型加载'
-                : `${String(passedRequired.length)}/${String(requiredRows.length)} 项必需探针通过`}
+                : `${String(passedRequired.length)}/${String(requiredRows.length)} 项必需检查通过`}
             </span>
           </span>
         }
@@ -195,11 +195,11 @@ export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
         {plan === null ? (
           <p className={styles.muted}>
             {build === null
-              ? '构建完成后自动运行体验探针。'
-              : '模型加载完成后自动运行待机、眨眼、说话、表情与动作探针。'}
+              ? '构建完成后自动运行验收检查。'
+              : '模型加载完成后自动检查待机、眨眼、说话、表情与动作。'}
           </p>
         ) : (
-          <ul className={styles.probeList} aria-label="体验探针">
+          <ul className={styles.probeList} aria-label="验收检查">
             {plan.rows.map((row) => (
               <li
                 key={row.id}
@@ -226,7 +226,7 @@ export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
 
       <div className={styles.row}>
         <Button variant="quiet" size="sm" disabled={build === null || busy} onClick={onRunProbe}>
-          重新运行体验探针
+          重新运行验收
         </Button>
         <Button
           variant="secondary"

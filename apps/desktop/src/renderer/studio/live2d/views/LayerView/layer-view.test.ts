@@ -98,7 +98,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
     id: 'edit_run_1',
     agentRunId: 'agent_run_1',
     documentId: 'doc_layers',
-    intent: '导入 PSD 生成图层文档候选',
+    intent: '导入 PSD 生成图层候选',
     operationSource: 'manual',
     status: 'preview_ready',
     proposalSchema: 'live2d-layer-document/1',
@@ -288,7 +288,7 @@ describe('candidateAcceptable', () => {
     const stale = candidate({ status: 'stale' })
     expect(layerSummary(stale.candidateState)?.layerCount).toBe(4)
     expect(candidateAcceptable(stale, layersDoc())).toBe(false)
-    expect(candidateAcceptBlockReason(stale, layersDoc())).toContain('基准图层已变化')
+    expect(candidateAcceptBlockReason(stale, layersDoc())).toContain('图层已变化')
   })
 
   it('refuses a candidate based on a different layer content hash', () => {
@@ -299,7 +299,7 @@ describe('candidateAcceptable', () => {
   it('refuses a candidate recorded against an older row version', () => {
     const older = candidate({ baseRowVersion: 3 })
     expect(candidateAcceptable(older, layersDoc())).toBe(false)
-    expect(candidateAcceptBlockReason(older, layersDoc())).toContain('旧的图层版本')
+    expect(candidateAcceptBlockReason(older, layersDoc())).toContain('旧的图层内容')
   })
 
   it('disables adoption when a required role is missing even if validation claims to pass', () => {
@@ -330,7 +330,7 @@ describe('candidateAcceptable', () => {
 
   it('refuses adoption while the layer document is unavailable', () => {
     expect(candidateAcceptable(candidate(), null)).toBe(false)
-    expect(candidateAcceptBlockReason(candidate(), null)).toContain('图层文档')
+    expect(candidateAcceptBlockReason(candidate(), null)).toContain('图层')
   })
 })
 
@@ -472,15 +472,15 @@ describe('layer gate items', () => {
     const items = layerGateItems(null, null)
 
     expect(items.map((item) => item.status)).toEqual(['pending', 'pending'])
-    expect(gate(items, 'layer-document')?.detail).toContain('采用图层候选后写入')
-    expect(gate(items, 'layer-candidate')?.detail).toContain('还没有可审查的候选')
+    expect(gate(items, 'layer-document')?.detail).toContain('采用图层方案后写入')
+    expect(gate(items, 'layer-candidate')?.detail).toContain('还没有可审查的方案')
   })
 
   it('blocks a stale candidate with a readable reason', () => {
     const item = gate(layerGateItems(layersDoc(), candidate({ status: 'stale' })), 'layer-candidate')
 
     expect(item).toMatchObject({ status: 'blocked' })
-    expect(item?.detail).toContain('基准图层已变化')
+    expect(item?.detail).toContain('图层已变化')
   })
 
   it('blocks a candidate that is missing a required role even when validation claims to pass', () => {
@@ -505,7 +505,7 @@ describe('layer gate items', () => {
     const item = gate(layerGateItems(layersDoc(), foreign), 'layer-candidate')
 
     expect(item).toMatchObject({ status: 'blocked' })
-    expect(item?.detail).toContain('不属于当前图层文档')
+    expect(item?.detail).toContain('不属于当前图层')
   })
 
   it('warns when the candidate only carries non-blocking warnings', () => {

@@ -76,7 +76,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
     id: 'edit_run_1',
     agentRunId: 'agent_run_1',
     documentId: 'doc_layers',
-    intent: '导入 PSD 生成图层文档候选',
+    intent: '导入 PSD 生成图层候选',
     operationSource: 'manual',
     status: 'preview_ready',
     proposalSchema: 'live2d-layer-document/1',
@@ -118,7 +118,7 @@ describe('LayerReviewCanvas', () => {
 
   const statusPhases: Array<[LayerViewPhase, string]> = [
     ['empty', '还没有分层用立绘'],
-    ['blocked', '候选不可用']
+    ['blocked', '方案不可用']
   ]
 
   it.each(statusPhases)('renders the %s phase with a short status title', (phase, title) => {
@@ -131,10 +131,10 @@ describe('LayerReviewCanvas', () => {
   it('composites the layer previews instead of trusting a flattened composite image', () => {
     const { container } = render(<LayerReviewCanvas {...canvasProps()} />)
 
-    const stack = screen.getByRole('img', { name: '图层候选合成预览' })
+    const stack = screen.getByRole('img', { name: '图层方案合成预览' })
     expect(stack).toBeInTheDocument()
     expect(container.querySelectorAll('img')).toHaveLength(4)
-    expect(screen.queryByAltText('图层候选合成预览')).not.toBeInTheDocument()
+    expect(screen.queryByAltText('图层方案合成预览')).not.toBeInTheDocument()
   })
 
   it('keeps the selected preview mode accessible and the artboard geometry stable', () => {
@@ -190,9 +190,9 @@ describe('LayerReviewCanvas', () => {
     )
 
     expect(
-      screen.getByText('分解服务不可用：连接超时，没有返回任何图层。可以重试，或直接导入自己的 PSD。')
+      screen.getByText('分解服务不可用：连接超时，未返回图层。可重试或导入 PSD。')
     ).toBeInTheDocument()
-    expect(screen.getByText('错误证据已随任务记录保留，可在任务详情里查看最后一次请求。')).toBeInTheDocument()
+    expect(screen.getByText('错误信息已保留，可在任务详情查看。')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '导入 PSD' })).not.toBeInTheDocument()
   })
 
@@ -226,6 +226,6 @@ describe('LayerReviewCanvas', () => {
     )
 
     expect(screen.getByTestId('layer-review-placeholder')).toBeInTheDocument()
-    expect(screen.getByText('候选内容无法读取，无法生成合成预览。')).toBeInTheDocument()
+    expect(screen.getByText('方案内容无法读取，不能生成合成预览。')).toBeInTheDocument()
   })
 })

@@ -30,6 +30,7 @@ import {
   AgentModelSelect,
   agentMessageDisplays,
   AGENT_SURFACES,
+  MessageActions,
   useAgentSessions
 } from '@studio/agent-chat'
 import { AgentRunPanel, AssistantChip } from '../../assistant'
@@ -369,8 +370,8 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     [document.id, queryClient, refreshChat]
   )
 
-  const startAssistant = (): void => {
-    const intent = chat.draft.trim()
+  const startAssistant = (intentText = chat.draft): void => {
+    const intent = intentText.trim()
     if (intent.length === 0 || targetPartIds.length === 0) return
     void runAction('start', async () => {
       const started = await startRigAgentRun(document.id, {
@@ -406,7 +407,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   const acceptCandidate = (candidate: Live2DEditRunDto): void => {
     const blockReason = rigCandidateAcceptBlockReason(candidate, document, layerState)
     if (blockReason !== null) {
-      notify({ tone: 'warning', title: '还不能采用绑定候选', message: blockReason })
+      notify({ tone: 'warning', title: '还不能采用绑定改动', message: blockReason })
       return
     }
     void runAction(`accept:${candidate.id}`, async () => {
@@ -477,10 +478,10 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     : rebindAssistantText !== null
       ? rebindAssistantText
       : latestRootCause !== null
-        ? '这是图层归属问题，绑定层改不动。按下面的定位回图层补像素。'
+        ? '这是图层归属问题，绑定层无法修复。请回到图层补齐像素。'
         : latestCandidate !== null
-          ? '生成了一版绑定候选，接受前不会写入文档。'
-          : '告诉我哪里不对，或者先播一个体验动作；候选会先进入审查，不会直接写入文档。'
+          ? '已生成绑定改动，接受前不会生效。'
+          : '描述需要调整的地方，或先播放体验动作；改动先进入审查，不会直接生效。'
   const statusBadge = modelUpdating
     ? { label: '更新中', tone: 'accent' as StatusTone }
     : !synced
@@ -544,7 +545,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
         draft={chat.draft}
         submitDisabled={startDisabled}
         inputLabel="绑定意图"
-        placeholder="说哪里不对，或者先播一个动作"
+        placeholder="描述问题，或先播放动作"
         submitLabel="开始 AI 绑定建议"
         onDraftChange={chat.setDraft}
         onNew={startNewSession}
@@ -552,10 +553,16 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
         onSubmit={startAssistant}
         onRenameSession={chat.renameSession}
         onDeleteSession={chat.archiveSession}
+        onManageModels={() => navigate('/settings/providers')}
+        dock={
+          candidatesQuery.isError ? (
+            <InlineNotice tone="danger">改动读取失败，请稍后重试。</InlineNotice>
+          ) : null
+        }
         headerStatus={<StatusPill label={statusBadge.label} tone={statusBadge.tone} />}
         context={targetContext}
         composerReferences={chips}
-        composerHint={targetPartIds.length === 0 ? '先选择目标部件' : '候选会先进入审查'}
+        composerHint={targetPartIds.length === 0 ? '先选择目标部件' : '改动先进入审查'}
         composerDisabled={controlsDisabled}
         modelSelect={() => (
           <AgentModelSelect
@@ -568,15 +575,34 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
         )}
         inputRef={intentRef}
       >
-        {displays.map((message) => (
-          <ChatMessage
-            key={message.id}
-            align={message.role === 'user' ? 'end' : 'start'}
-            {...(message.role === 'assistant' ? { author: '绑定助手' } : {})}
-          >
-            {message.text}
-          </ChatMessage>
-        ))}
+        {displays.map((message, index) => {
+          const retryTarget = displays
+            .slice(0, index)
+            .reverse()
+            .find((candidate) => candidate.role === 'user')
+          return (
+            <ChatMessage
+              key={message.id}
+              align={message.role === 'user' ? 'end' : 'start'}
+              {...(message.role === 'assistant' ? { author: '绑定助手' } : {})}
+              actions={
+                message.role === 'user' ? (
+                  <MessageActions role="user" text={message.text} onResend={(text) => startAssistant(text)} />
+                ) : (
+                  <MessageActions
+                    role="assistant"
+                    text={message.text}
+                    {...(retryTarget === undefined
+                      ? {}
+                      : { onRetry: () => startAssistant(retryTarget.text) })}
+                  />
+                )
+              }
+            >
+              {message.text}
+            </ChatMessage>
+          )
+        })}
         {displays.length === 0 && chatIntent !== null && chatIntent.length > 0 ? (
           <ChatMessage align="end">
             <span data-testid="rig-chat-intent">{chatIntent}</span>
@@ -597,16 +623,18 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
               <StatusPill label="交付就绪" tone="success" />
             </header>
             <p className={styles.muted}>
-              {`模型 第 ${String(versionNumber ?? '—')} 版保留。再构建一次会新建构建，可以重新标记交付就绪。`}
+              {`模型 第 ${String(versionNumber ?? '—')} 版保留。再次构建会生成新构建，可重新标记交付就绪。`}
             </p>
             {deliveredTime !== null ? <p className={styles.muted}>构建完成于 {deliveredTime}</p> : null}
           </article>
         ) : null}
         {runId !== null ? (
-          <AgentRunPanel runId={runId} title="绑定 AI 运行" onRunStatusChange={handleRunStatusChange} />
-        ) : null}
-        {candidatesQuery.isError ? (
-          <InlineNotice tone="danger">候选读取失败，请稍后重试。</InlineNotice>
+          <AgentRunPanel
+            runId={runId}
+            title="绑定助手运行"
+            name="绑定助手"
+            onRunStatusChange={handleRunStatusChange}
+          />
         ) : null}
         {candidates.map((candidate) => {
           const summary = rigCandidateSummary(candidate, layerState)
@@ -620,7 +648,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
               data-status={candidate.status}
             >
               <header className={styles.cardHeader} data-testid="edit-run-card">
-                <h4 className={styles.subTitle}>绑定候选</h4>
+                <h4 className={styles.subTitle}>绑定改动</h4>
                 <StatusPill
                   label={CANDIDATE_STATUS_LABELS[candidate.status]}
                   tone={CANDIDATE_STATUS_TONES[candidate.status]}
@@ -633,7 +661,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
                 </p>
               ) : null}
               {summary !== null && summary.blockers.length > 0 ? (
-                <ul className={styles.validationList} aria-label="候选验证阻塞">
+                <ul className={styles.validationList} aria-label="改动校验">
                   {summary.blockers.map((blocker) => (
                     <li key={blocker}>{blocker}</li>
                   ))}
@@ -658,7 +686,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
                   disabled={controlsDisabled || blockReason !== null}
                   onClick={() => acceptCandidate(candidate)}
                 >
-                  接受候选
+                  接受改动
                 </Button>
                 <Button
                   size="sm"
@@ -666,7 +694,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
                   disabled={controlsDisabled}
                   onClick={() => rejectCandidate(candidate)}
                 >
-                  拒绝候选
+                  拒绝改动
                 </Button>
               </div>
             </article>
@@ -680,7 +708,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           <p className={styles.muted}>
             {synced
               ? '绑定与当前图层内容一致。'
-              : '当前绑定需要重做：参数与动作保留，重绑后只重算网格与物理。'}
+              : '当前绑定需要重做：参数与动作保留。'}
           </p>
           <header className={styles.cardHeader}>
             <span className={styles.subTitle}>
@@ -711,7 +739,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           <section className={styles.stack} aria-label="绑定部件列表">
             <h3 className={styles.subTitle}>绑定部件</h3>
             {partRows.length === 0 ? (
-              <p className={styles.muted}>还没有绑定部件；可在下方添加或让 AI 生成候选。</p>
+              <p className={styles.muted}>没有绑定部件；可在下方添加，或让 AI 生成改动。</p>
             ) : (
               <ul className={styles.list}>
                 {partRows.map((part) => (
@@ -865,7 +893,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           </section>
 
           <section className={styles.stack} aria-label="绑定技术证据">
-            <h3 className={styles.subTitle}>文档证据</h3>
+            <h3 className={styles.subTitle}>绑定信息</h3>
             <dl className={styles.metaList}>
               <div>
                 <dt>源图层 hash</dt>

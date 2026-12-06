@@ -75,7 +75,7 @@ export const ProposalModal: React.FC<ProposalModalProps> = ({
     <div className={styles.proposalBody}>
       {refinement && feedback.length > 0 ? (
         <div className={styles.quoteRow}>
-          <span className={styles.quoteKey}>你的反馈</span>
+          <span className={styles.quoteKey}>反馈</span>
           <span className={styles.quoteValue}>{feedback}</span>
         </div>
       ) : null}

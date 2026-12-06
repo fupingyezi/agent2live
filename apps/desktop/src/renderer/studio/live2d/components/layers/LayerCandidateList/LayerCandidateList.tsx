@@ -41,15 +41,15 @@ export const LayerCandidateList: React.FC<LayerCandidateListProps> = ({
   onReject
 }) => {
   return (
-    <section className={styles.card} aria-label="图层候选" data-testid="layer-candidate-list">
+    <section className={styles.card} aria-label="图层方案" data-testid="layer-candidate-list">
       <header className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>图层候选</h2>
+        <h2 className={styles.cardTitle}>图层方案</h2>
         <span className={styles.meta}>{candidates.length} 项</span>
       </header>
 
       {error ? <InlineNotice tone="danger">{error}</InlineNotice> : null}
       {candidates.length === 0 ? (
-        <p className={styles.muted}>还没有图层候选。导入 PSD 或运行 See-through 后在这里审查。</p>
+        <p className={styles.muted}>没有图层方案。导入 PSD 或运行 See-through 后在此审查。</p>
       ) : null}
 
       <div className={styles.candidates}>
@@ -86,7 +86,7 @@ export const LayerCandidateList: React.FC<LayerCandidateListProps> = ({
                 {blockReason === null ? '验证通过' : '验证阻塞'}
               </p>
 
-              {summary === null ? <p className={styles.validation}>候选内容无法读取。</p> : null}
+              {summary === null ? <p className={styles.validation}>方案内容无法读取。</p> : null}
 
               {summary && summary.rolesMissing.length > 0 ? (
                 <p className={styles.validation}>
@@ -131,7 +131,7 @@ export const LayerCandidateList: React.FC<LayerCandidateListProps> = ({
                   采用这套图层
                 </Button>
                 <Button size="sm" variant="quiet" disabled={busy} onClick={() => onReject(candidate.id)}>
-                  拒绝候选
+                  拒绝
                 </Button>
                 {onSelect ? (
                   <Button

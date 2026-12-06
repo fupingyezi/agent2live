@@ -252,21 +252,21 @@ export function layerCandidateAcceptBlockReason(
   candidate: Live2DEditRunDto,
   document: Live2DDocumentDto | null
 ): string | null {
-  if (candidate.status === 'stale') return '候选基于旧的图层内容，请重新运行图层助手。'
-  if (candidate.status !== 'preview_ready') return '候选尚未就绪。'
-  if (document === null) return '图层文档尚未加载。'
-  if (candidate.documentId !== document.id) return '候选不属于当前图层文档。'
+  if (candidate.status === 'stale') return '改动基于旧的图层内容，请重新运行图层助手。'
+  if (candidate.status !== 'preview_ready') return '改动尚未就绪。'
+  if (document === null) return '图层尚未加载。'
+  if (candidate.documentId !== document.id) return '改动不属于当前图层。'
   if (candidate.baseContentHash !== document.contentHash) {
-    return '候选基于旧的图层内容，请重新运行图层助手。'
+    return '改动基于旧的图层内容，请重新运行图层助手。'
   }
   if (candidate.baseRowVersion !== document.rowVersion) {
-    return '候选基于旧的图层版本，请重新运行图层助手。'
+    return '改动基于旧的图层内容，请重新运行图层助手。'
   }
   const candidateState = readLayerDocumentState(candidate.candidateState)
-  if (candidateState === null) return '候选内容无法读取。'
+  if (candidateState === null) return '改动内容无法读取。'
   const missing = missingRequiredRoles(candidateState)
-  if (missing.length > 0) return `候选缺少必需角色：${missing.join('、')}。`
-  if (!candidateState.validation.passed) return '候选未通过图层验证，请重新运行图层助手。'
+  if (missing.length > 0) return `改动缺少必需角色：${missing.join('、')}。`
+  if (!candidateState.validation.passed) return '改动未通过图层验证，请重新运行图层助手。'
   return null
 }
 
@@ -282,8 +282,8 @@ export interface PsdViewModeOption {
 /** 候选视图只在存在候选时可用，当前视图永远可选。 */
 export function psdViewModes(hasCandidate: boolean): PsdViewModeOption[] {
   return [
-    { id: 'current', label: '当前候选', disabled: false },
-    { id: 'candidate', label: 'AI 候选', disabled: !hasCandidate }
+    { id: 'current', label: '当前', disabled: false },
+    { id: 'candidate', label: 'AI 改动', disabled: !hasCandidate }
   ]
 }
 
@@ -487,9 +487,9 @@ export function psdGateItems(
   return [
     {
       id: 'layer-document',
-      label: '图层文档',
+      label: '图层',
       status: state.validation.passed ? 'pass' : 'blocked',
-      ...(state.validation.passed ? {} : { detail: '图层文档验证未通过' })
+      ...(state.validation.passed ? {} : { detail: '图层验证未通过' })
     },
     {
       id: 'required-roles',
@@ -511,7 +511,7 @@ export function psdGateItems(
     },
     {
       id: 'ai-candidate',
-      label: 'AI 候选',
+      label: 'AI 改动',
       status:
         candidate === null
           ? 'pending'

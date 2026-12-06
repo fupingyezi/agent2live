@@ -142,7 +142,7 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
         {missingCore ? (
           <div className={styles.overlay}>
             <InlineNotice tone="warning">
-              缺少 Cubism Core，模型预览不可用。把 live2dcubismcore.min.js 放到运行目录后重新加载。
+              缺少 Cubism Core，模型预览不可用。把 live2dcubismcore.min.js 放到应用目录后重新加载。
             </InlineNotice>
           </div>
         ) : null}

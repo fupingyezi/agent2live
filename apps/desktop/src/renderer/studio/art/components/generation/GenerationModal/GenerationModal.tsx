@@ -287,7 +287,7 @@ export const GenerationModal: React.FC<GenerationModalProps> = ({
         if (!next && !createMutation.isPending) onClose()
       }}
       title="生成图片"
-      description="配置参数，一张图片约一分钟"
+      description="配置参数，单张约一分钟"
       busy={createMutation.isPending}
       className={styles['wb3-generation-modal']!}
       footer={
@@ -309,9 +309,9 @@ export const GenerationModal: React.FC<GenerationModalProps> = ({
       }
     >
       {!promptVersionId ? (
-        <EmptyState title="还没有提示词版本" description="先提交一版提示词，再生成图片。" />
+        <EmptyState title="还没有提示词版本" description="先提交提示词，再生成图片。" />
       ) : providersLoading ? (
-        <EmptyState title="正在加载图像模型" description="正在读取已启用的 Provider 连接。" />
+        <EmptyState title="正在加载图像模型" description="正在读取已启用的模型连接。" />
       ) : providersError ? (
         <div>
           <InlineNotice tone="danger">{providersError}</InlineNotice>
@@ -378,7 +378,7 @@ export const GenerationModal: React.FC<GenerationModalProps> = ({
 
           <Field
             label="尺寸"
-            description="2K/4K 是分辨率档位，宽高比由模型决定；需要固定比例请选择带比例的像素尺寸。"
+            description="2K/4K 由模型决定宽高比；固定比例请选择像素尺寸。"
           >
             <Select data-testid="wb3-generation-size" value={size} onValueChange={setSize}>
               {sizes.map((value) => (

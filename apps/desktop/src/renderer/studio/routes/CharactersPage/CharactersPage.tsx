@@ -75,8 +75,8 @@ function characterProjectStatus(item: CharacterOverviewItem): {
   tone: 'neutral' | 'success' | 'warning'
 } {
   if (!item.project) return { label: '尚未开始', tone: 'neutral' }
-  if (!item.activeArtVersion) return { label: '待出图', tone: 'warning' }
-  return { label: '已出立绘', tone: 'success' }
+  if (!item.activeArtVersion) return { label: '待生成', tone: 'warning' }
+  return { label: '已生成立绘', tone: 'success' }
 }
 
 export const CharactersPage: React.FC<EmptyProps> = () => {
@@ -329,8 +329,8 @@ export const CharactersPage: React.FC<EmptyProps> = () => {
                               <h2>
                                 {item.character.title} · {item.project ? '还没有立绘' : '尚未开始'}
                               </h2>
-                              <p>「这里还空着呀。」写一句话试试。</p>
-                              <span>从一句话开始，不用先准备素材</span>
+                              <p>写一句话开始。</p>
+                              <span>无需准备素材</span>
                             </div>
                           )}
                         </div>
@@ -362,8 +362,7 @@ export const CharactersPage: React.FC<EmptyProps> = () => {
               {pendingDelete ? (
                 <>
                   <p>
-                    「{pendingDelete.title}」及其全部美术项目、提示词与生成记录将一并删除，此操作不能从 UI
-                    撤销。
+                    「{pendingDelete.title}」及其全部美术项目、提示词与生成记录将一并删除，且无法撤销。
                   </p>
                   {deleteError ? (
                     <div>

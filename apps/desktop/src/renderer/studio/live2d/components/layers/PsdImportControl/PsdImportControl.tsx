@@ -138,7 +138,7 @@ export const PsdImportControl: React.FC<PsdImportControlProps> = ({
         <div className={styles.subSection}>
           <ProgressBar label="PSD 上传进度" />
           <p className={styles.muted}>
-            正在上传 {file ? formatBytes(file.size) : ''}；取消不会改动图层文档。
+            正在上传 {file ? formatBytes(file.size) : ''}；取消不会改动图层。
           </p>
           <div className={styles.row}>
             <Button size="sm" variant="danger" onClick={cancelUpload}>
@@ -148,9 +148,9 @@ export const PsdImportControl: React.FC<PsdImportControlProps> = ({
         </div>
       ) : null}
 
-      {canceled ? <InlineNotice tone="info">上传已取消，文档未发生变化。</InlineNotice> : null}
+      {canceled ? <InlineNotice tone="info">上传已取消，图层未变化。</InlineNotice> : null}
       {started ? (
-        <InlineNotice tone="info">PSD 已上传，解析完成后会直接写入图层文档并进入修层页。</InlineNotice>
+        <InlineNotice tone="info">PSD 已上传，解析后进入修层页。</InlineNotice>
       ) : null}
 
       <div className={styles.editorActions}>

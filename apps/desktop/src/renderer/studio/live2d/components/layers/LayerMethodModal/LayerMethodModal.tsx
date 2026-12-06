@@ -203,7 +203,7 @@ export const LayerMethodModal: React.FC<LayerMethodModalProps> = ({
       onOpenChange={(next) => {
         if (!next && !controlsDisabled) onCancel()
       }}
-      title="生成图层文档"
+      title="生成图层"
       description="配置分解服务与参数"
       busy={controlsDisabled}
       footer={

@@ -126,7 +126,7 @@ export const SourceVersionModal: React.FC<SourceVersionModalProps> = ({
         if (!next && !busy) onCancel()
       }}
       title="切换来源立绘"
-      description="打开已有版本不会修改任何内容；创建会得到独立的 Live2D 版本。"
+      description="打开现有版本不修改内容；新建会创建独立版本。"
       busy={busy}
       showClose={false}
       footer={footer}

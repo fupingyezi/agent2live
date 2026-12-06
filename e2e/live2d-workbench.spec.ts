@@ -190,7 +190,7 @@ async function runProbesAndHandoff(
   await expect(canvas).toHaveAttribute('data-state', 'ready', { timeout: 90_000 })
   const acceptance = page.getByTestId('handoff-ready')
   await expect(acceptance).toContainText('项必需探针通过', { timeout: 60_000 })
-  await acceptance.getByText('体验探针', { exact: true }).click()
+  await acceptance.getByText('验收检查', { exact: true }).click()
   await expect(acceptance.getByTestId('rig-probe-idle')).toBeVisible({ timeout: 60_000 })
 
   const submit = page.getByRole('button', { name: '提交体验验收' })
@@ -363,7 +363,7 @@ test.describe('Live2D document workbench chain', () => {
       await expect(cards).toHaveCount(readyArtEdits.filter((run) => run.status === 'preview_ready').length, {
         timeout: 30_000
       })
-      await cards.first().getByRole('button', { name: '接受候选', exact: true }).click()
+      await cards.first().getByRole('button', { name: '接受改动', exact: true }).click()
       await expect(readyArtSettings.getByTestId('edit-run-card')).toHaveCount(1, { timeout: 30_000 })
       const acceptedPrep = await waitFor(
         async () => (await listDocuments(api, v1)).find((document) => document.id === preparation.id) ?? null,
@@ -373,9 +373,9 @@ test.describe('Live2D document workbench chain', () => {
       expect(acceptedPrep?.state['layerReadyArtAssetId']).toBeTruthy()
       const remainingCard = readyArtSettings
         .getByTestId('edit-run-card')
-        .filter({ hasText: '分层用立绘候选' })
+        .filter({ hasText: '分层用立绘' })
       if ((await remainingCard.count()) > 0) {
-        await remainingCard.first().getByRole('button', { name: '拒绝候选', exact: true }).click()
+        await remainingCard.first().getByRole('button', { name: '拒绝改动', exact: true }).click()
       }
       await closePreparationSettings(page)
       await preparationMenuAction(page, '使用原立绘')
@@ -475,11 +475,11 @@ test.describe('Live2D document workbench chain', () => {
       const secondLayerEdit = await waitForEditRun(api, layerDocument.id, secondLayerRun.agentRunId)
       await page
         .locator(`[data-testid="layer-candidate-${firstLayerEdit.id}"]`)
-        .getByRole('button', { name: '拒绝候选', exact: true })
+        .getByRole('button', { name: '拒绝改动', exact: true })
         .click()
       await page
         .locator(`[data-testid="layer-candidate-${secondLayerEdit.id}"]`)
-        .getByRole('button', { name: '接受候选', exact: true })
+        .getByRole('button', { name: '接受改动', exact: true })
         .click()
       await waitFor(
         async () => (await listDocuments(api, v1)).find((document) => document.kind === 'layers') ?? null,
@@ -549,7 +549,7 @@ test.describe('Live2D document workbench chain', () => {
       const rigEdit = await waitForEditRun(api, rigDocument.id, rigRun.agentRunId)
       await page
         .locator(`[data-testid="rig-candidate-${rigEdit.id}"]`)
-        .getByRole('button', { name: '接受候选', exact: true })
+        .getByRole('button', { name: '接受改动', exact: true })
         .click()
       await waitFor(
         async () => (await listDocuments(api, v1)).find((document) => document.kind === 'rig') ?? null,

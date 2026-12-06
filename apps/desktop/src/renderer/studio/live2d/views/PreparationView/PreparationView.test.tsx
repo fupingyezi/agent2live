@@ -322,7 +322,9 @@ describe('Live2D preparation page', () => {
     editRuns = [editRun({ status: 'stale', candidateState: { boardPrompt: '过期提案' } })]
     renderPage()
 
-    expect(await screen.findByText('提示词提案已过期，请重新生成。')).toBeInTheDocument()
+    const notice = await screen.findByText('提示词提案已过期')
+    expect(notice.closest('[data-chat-dock]')).not.toBeNull()
+    expect(screen.getByText('重新生成后再接受，旧提案不会写回文档。')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '应用全部' })).not.toBeInTheDocument()
   })
 

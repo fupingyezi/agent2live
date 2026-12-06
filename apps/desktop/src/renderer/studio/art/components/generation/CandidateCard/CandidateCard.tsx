@@ -43,10 +43,10 @@ export const CandidateCard: React.FC<CandidateCardProps> = ({
       data-testid="wb3-candidate-card"
       data-layout={layout}
       data-state={candidate ? (selected ? 'selected' : candidate.status) : 'failed'}
-      aria-label={`候选 ${index + 1}`}
+      aria-label={`图 ${index + 1}`}
     >
       <header className={styles['wb3-candidate-head']!}>
-        <strong>候选 {index + 1}</strong>
+        <strong>图 {index + 1}</strong>
         {selected ? (
           <StatusPill label="已选" tone="accent" />
         ) : ready ? (
@@ -74,14 +74,14 @@ export const CandidateCard: React.FC<CandidateCardProps> = ({
           className={styles['wb3-candidate-input']!}
           name={selectionName}
           value={candidate?.id ?? `failed-${index}`}
-          aria-label={`选择候选 ${index + 1}`}
+          aria-label={`选择第 ${index + 1} 张`}
           checked={selected}
           disabled={!ready}
           onChange={onSelect}
         />
         {candidate === null ? (
           <span className={styles['wb3-candidate-fail']!}>
-            <strong>这张没有生成</strong>
+            <strong>未生成</strong>
             <span>内容审核未通过或未返回</span>
           </span>
         ) : isLoading ? (
@@ -89,7 +89,7 @@ export const CandidateCard: React.FC<CandidateCardProps> = ({
         ) : error || !url ? (
           <span>无法加载</span>
         ) : (
-          <img src={url} alt={`候选 ${index + 1}`} />
+          <img src={url} alt={`图 ${index + 1}`} />
         )}
         {selected ? (
           <span className={styles['wb3-candidate-selected-mark']!} aria-hidden="true">
@@ -118,7 +118,7 @@ export const CandidateCard: React.FC<CandidateCardProps> = ({
                 onRetrySlot()
               }}
             >
-              重试这张
+              重试
             </Button>
           </>
         )}

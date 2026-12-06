@@ -1,5 +1,5 @@
 import React from 'react'
-import { Pencil, Trash2 } from 'lucide-react'
+import { ChevronRight, Pencil, Trash2 } from 'lucide-react'
 import { Icon } from '../../foundation/Icon'
 import styles from './ChatHistory.module.scss'
 
@@ -20,10 +20,17 @@ export interface ChatHistoryGroup {
   items: ChatHistoryItem[]
 }
 
+export interface ChatHistoryFooterAction {
+  label: React.ReactNode
+  meta?: React.ReactNode
+  onSelect(): void
+}
+
 export interface ChatHistoryProps {
   groups: ChatHistoryGroup[]
   label?: string
   empty?: React.ReactNode
+  footerAction?: ChatHistoryFooterAction
   onSelect?(id: string): void
   onRename?(id: string, title: string): void
   onDelete?(id: string): void
@@ -34,7 +41,8 @@ export interface ChatHistoryProps {
 export const ChatHistory: React.FC<ChatHistoryProps> = ({
   groups,
   label = '对话历史',
-  empty = '还没有别的对话',
+  empty = '没有其他对话',
+  footerAction,
   onSelect,
   onRename,
   onDelete,
@@ -151,6 +159,17 @@ export const ChatHistory: React.FC<ChatHistoryProps> = ({
           </ul>
         </section>
       ))}
+      {footerAction === undefined ? null : (
+        <div className={styles.footer}>
+          <button type="button" className={styles.footerButton} onClick={footerAction.onSelect}>
+            <span>{footerAction.label}</span>
+            {footerAction.meta === undefined ? null : (
+              <span className={styles.footerMeta}>{footerAction.meta}</span>
+            )}
+            <ChevronRight size={12} aria-hidden="true" />
+          </button>
+        </div>
+      )}
     </nav>
   )
 }

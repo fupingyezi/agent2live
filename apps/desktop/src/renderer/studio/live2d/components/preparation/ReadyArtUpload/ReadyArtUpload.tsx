@@ -53,7 +53,7 @@ export const ReadyArtUpload: React.FC<ReadyArtUploadProps> = ({
       <header className={styles.cardHeader}>
         <h2 className={styles.cardTitle}>手动上传分层用立绘</h2>
       </header>
-      <p className={styles.muted}>上传不需要配置 Provider；文件会直接写入文档并开始本机脚本审计。</p>
+      <p className={styles.muted}>上传后自动开始审计。</p>
 
       <FileDropZone
         label="上传分层用立绘"

@@ -295,7 +295,7 @@ export const ProvidersPage: React.FC<EmptyProps> = () => {
         <PageHeader
           eyebrow="设置"
           title="模型供应商"
-          description="固定供应商使用内置的新版模型，填写 API Key 后选择默认模型；自定义可配置地址与模型。密钥只保存在本机系统钥匙串。"
+          description="固定供应商使用内置模型；自定义供应商可配置地址与模型。密钥只保存在本机。"
           actions={
             <Button data-testid="add-provider" onClick={startCreate}>
               添加模型供应商
@@ -328,7 +328,7 @@ export const ProvidersPage: React.FC<EmptyProps> = () => {
             <EmptyState
               icon="◇"
               title="还没有模型供应商"
-              description="添加固定供应商，或配置自定义供应商；填写 API Key 并选择模型。"
+              description="填写 API Key 并选择模型。"
               action={<Button onClick={startCreate}>添加第一个模型供应商</Button>}
             />
           </div>
@@ -359,7 +359,7 @@ export const ProvidersPage: React.FC<EmptyProps> = () => {
           <section className={styles['provider-assignment']!} aria-label="默认模型分配">
             <SectionHeader title="默认分配" description="当前能力使用的首个已启用的模型供应商" />
             <div className={styles['provider-assignment-row']!}>
-              <span>生成立绘候选</span>
+              <span>生成立绘</span>
               <strong>{imageConnection ? connectionDisplayName(imageConnection) : '尚未分配'}</strong>
             </div>
             <div className={styles['provider-assignment-row']!}>

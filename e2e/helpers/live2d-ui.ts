@@ -569,7 +569,7 @@ export async function waitForLive2DUiState(page: Page, state: Live2DUiState): Pr
       await expect(page.getByTestId('psd-page')).toHaveAttribute('data-state', 'clean', {
         timeout: 30_000
       })
-      await expect(page.getByTestId('psd-candidate-status')).toContainText('AI 候选待接受', {
+      await expect(page.getByTestId('psd-candidate-status')).toContainText('改动待接受', {
         timeout: 30_000
       })
       await expect(page.getByTestId('psd-action-accept')).toBeVisible()
@@ -654,7 +654,7 @@ function volatileElements(page: Page, state: Live2DUiState): Locator[] {
     elements.push(page.getByTestId('rig-canvas').locator('canvas'))
   }
   if (state.id === 'rig-rebind') {
-    elements.push(page.getByTestId('rig-rebind-banner').getByText(/图层文档在/))
+    elements.push(page.getByTestId('rig-rebind-banner').getByText(/图层在/))
   }
   return elements
 }

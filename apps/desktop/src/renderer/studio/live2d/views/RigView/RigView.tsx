@@ -154,7 +154,7 @@ export const RigView: React.FC<RigViewProps> = ({
   const rebindAssistantText =
     rebindState === null
       ? null
-      : `图层文档改过${rebindSteps}，绑定用的是改动前的内容。重新绑定沿用参数和动作配置，只重算网格与物理；模型 第 ${String(versionNumber ?? '—')} 版照常跑，重绑完再构建一次就有第 ${String((versionNumber ?? 0) + 1)} 版。`
+      : `图层改过${rebindSteps}，绑定用的是改动前的内容。重新绑定沿用参数和动作配置，只重算网格与物理；模型 第 ${String(versionNumber ?? '—')} 版仍可使用，重新绑定后再次构建即生成第 ${String((versionNumber ?? 0) + 1)} 版。`
 
   const selectedBuildIdentity =
     selectedBuild === null ? null : `${selectedBuild.id}:${selectedBuild.inputHash}`
@@ -314,13 +314,13 @@ export const RigView: React.FC<RigViewProps> = ({
     busy !== null
       ? '正在处理…'
       : updating
-        ? `正在更新模型${progressSuffix} · 改动不用重启，画布热加载`
+        ? `正在更新模型${progressSuffix} · 改动无需重启，画布自动更新`
         : rebindState !== null
           ? '图层已改，绑定需要重做 · 重绑沿用参数与动作，只重算网格与物理'
           : layerRootCause !== null
-            ? '根因在图层 · 修完图层再回来，避免在绑定层打补丁'
+            ? '根因在图层 · 先修复图层，避免在绑定层处理'
             : delivered
-              ? `已标记交付就绪 · 模型 第 ${String(versionNumber ?? '—')} 版保留，再构建一次会新建构建`
+              ? `已标记交付就绪 · 模型 第 ${String(versionNumber ?? '—')} 版保留，再次构建会生成新构建`
               : acceptance.ready
                 ? `本页验收 ${String(passCount)} 项通过 · 可以交付`
                 : `本页验收 ${String(passCount)} 项通过 · ${acceptance.handoffReason ?? '等待验收'}`
@@ -374,7 +374,7 @@ export const RigView: React.FC<RigViewProps> = ({
             />
           ) : (
             <section className={styles.card} aria-label="绑定助手">
-              <p className={styles.muted}>绑定文档加载后可以编辑参数、部件与 AI 候选。</p>
+              <p className={styles.muted}>绑定加载后可编辑参数、部件与 AI 改动。</p>
               {acceptanceSlot}
             </section>
           )}
@@ -515,7 +515,7 @@ export const RigView: React.FC<RigViewProps> = ({
                 label="模型更新进度"
                 {...(updateProgress !== null ? { value: updateProgress } : {})}
               />
-              <p className={styles.muted}>改动不用重启，画布会在新模型就绪后热加载。</p>
+              <p className={styles.muted}>改动无需重启，新模型就绪后画布自动更新。</p>
             </div>
           ) : null}
 

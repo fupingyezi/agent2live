@@ -89,7 +89,7 @@ export const BuildStatus: React.FC<BuildStatusProps> = ({
           <p className={styles.muted}>
             {imported
               ? '导入模型包只通过静态校验，仍需完成体验验收。'
-              : 'Binder 成功只代表产物通过静态校验，仍需完成体验验收。'}
+              : '绑定成功仅代表模型通过校验，仍需完成体验验收。'}
           </p>
         ) : null}
         {progress.evidence.warnings.length > 0 ? (
@@ -100,14 +100,14 @@ export const BuildStatus: React.FC<BuildStatusProps> = ({
           </ul>
         ) : null}
         {progress.evidence.phases.length > 0 ? (
-          <ul className={styles.validationList} aria-label="Binder 阶段证据">
+          <ul className={styles.validationList} aria-label="构建阶段结果">
             {progress.evidence.phases.map((phase) => (
               <li key={phase}>{phase}</li>
             ))}
           </ul>
         ) : null}
         {progress.evidence.partialFiles.length > 0 ? (
-          <ul className={styles.validationList} aria-label="Binder 部分产物">
+          <ul className={styles.validationList} aria-label="构建产物">
             {progress.evidence.partialFiles.map((file) => (
               <li key={file}>{file}</li>
             ))}
@@ -135,11 +135,11 @@ export const BuildStatus: React.FC<BuildStatusProps> = ({
             <dd>{selectedBuild === null ? '—' : buildSourceLabel(selectedBuild)}</dd>
           </div>
           <div>
-            <dt>Binder 版本</dt>
+            <dt>构建工具版本</dt>
             <dd>{selectedBuild?.binderVersion ?? '—'}</dd>
           </div>
           <div>
-            <dt>证据 schema</dt>
+            <dt>检查结果版本</dt>
             <dd>{progress.evidence.schemaVersion ?? '—'}</dd>
           </div>
           <div>

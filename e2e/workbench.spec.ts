@@ -650,10 +650,10 @@ test('retries a missing candidate slot with a one-image generation', async () =>
     })
     const cards = studio.page.locator('[data-testid="wb3-candidate-card"]')
     await expect(cards).toHaveCount(4)
-    const failed = cards.filter({ hasText: '重试这张' })
+    const failed = cards.filter({ hasText: '重试' })
     await expect(failed).toHaveCount(2)
 
-    await failed.first().getByRole('button', { name: '重试这张', exact: true }).click()
+    await failed.first().getByRole('button', { name: '重试', exact: true }).click()
     const dialog = studio.page.getByRole('dialog', { name: '生成图片' })
     await expect(dialog).toBeVisible()
     await expect(dialog).toContainText('生成 1 张，约 1 分钟')

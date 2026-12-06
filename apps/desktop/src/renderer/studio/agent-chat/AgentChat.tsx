@@ -1,13 +1,20 @@
 import React from 'react'
-import { History, MessageCirclePlus } from 'lucide-react'
+import { History, MessageCirclePlus, MoreHorizontal } from 'lucide-react'
 import {
+  Button,
   ChatAssistantMark,
   ChatComposer,
   ChatHistory,
   ChatPanel,
+  ConfirmModal,
   Icon,
+  Input,
+  Menu,
+  Modal,
+  type ChatHistoryGroup,
   type ChatHistoryItem,
-  type ChatModelSelectSlot
+  type ChatModelSelectSlot,
+  type MenuGroup
 } from '@agent2live/ui-kit'
 import type { AgentSessionSummaryDto } from '@agent2live/contracts'
 
@@ -26,10 +33,12 @@ export interface AgentChatProps {
   onSubmit(): void
   onRenameSession?(sessionId: string, title: string): void
   onDeleteSession?(sessionId: string): void
+  onManageModels?(): void
   children: React.ReactNode
   modelSelect?: ChatModelSelectSlot
   context?: React.ReactNode
   headerStatus?: React.ReactNode
+  dock?: React.ReactNode
   composerReferences?: React.ReactNode
   composerHint?: React.ReactNode
   composerDisabled?: boolean
@@ -39,46 +48,95 @@ export interface AgentChatProps {
 
 const LOCAL_CONVERSATION_ID = 'local-conversation'
 
-function sessionUpdatedAt(value: number): string {
-  return new Date(value).toLocaleTimeString('zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit'
-  })
+const HISTORY_RECENT_LIMIT = 20
+
+interface HistoryRow extends ChatHistoryItem {
+  updatedAtValue: number
 }
 
-function sessionItems(
+function sessionTime(value: number): string {
+  return new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+}
+
+function sessionDate(value: number): string {
+  const date = new Date(value)
+  return `${String(date.getMonth() + 1)}-${String(date.getDate())}`
+}
+
+function startOfDay(value: number): number {
+  const date = new Date(value)
+  date.setHours(0, 0, 0, 0)
+  return date.getTime()
+}
+
+function dayGroupId(updatedAt: number, now: number): 'today' | 'yesterday' | 'earlier' {
+  const day = startOfDay(updatedAt)
+  const today = startOfDay(now)
+  if (day === today) return 'today'
+  if (day === today - 24 * 60 * 60 * 1000) return 'yesterday'
+  return 'earlier'
+}
+
+const DAY_GROUP_LABELS: Record<'today' | 'yesterday' | 'earlier', string> = {
+  today: '今天',
+  yesterday: '昨天',
+  earlier: '更早'
+}
+
+/** 历史时间：当天显示时刻，昨天与更早显示日期。 */
+function historyTime(updatedAt: number, now: number): string {
+  return dayGroupId(updatedAt, now) === 'today' ? sessionTime(updatedAt) : sessionDate(updatedAt)
+}
+
+function historyRows(
   sessions: readonly AgentSessionSummaryDto[],
   currentSessionId: string | null,
-  draft: string
-): ChatHistoryItem[] {
-  const local: ChatHistoryItem[] =
+  draft: string,
+  now: number
+): HistoryRow[] {
+  const local: HistoryRow[] =
     currentSessionId === null
       ? [
           {
             id: LOCAL_CONVERSATION_ID,
             title: '新对话',
             updatedAt: '刚刚',
+            updatedAtValue: now,
             current: true,
             draft: draft.trim().length > 0,
             manageable: false
           }
         ]
       : []
-  return [
-    ...local,
-    ...sessions.map((session) => ({
-      id: session.id,
-      title: session.title,
-      updatedAt: sessionUpdatedAt(session.updatedAt),
-      current: session.id === currentSessionId,
-      draft: session.hasDraft,
-      ...(session.activeRunId === null
-        ? {}
-        : {
-            activity: session.lastRunStatus === 'waiting_user' ? ('waiting' as const) : ('running' as const)
-          })
+  const persisted = sessions.map((session) => ({
+    id: session.id,
+    title: session.title,
+    updatedAt: historyTime(session.updatedAt, now),
+    updatedAtValue: session.updatedAt,
+    current: session.id === currentSessionId,
+    draft: session.hasDraft,
+    ...(session.activeRunId === null
+      ? {}
+      : {
+          activity: session.lastRunStatus === 'waiting_user' ? ('waiting' as const) : ('running' as const)
+        })
+  }))
+  return [...local, ...persisted].sort((left, right) => {
+    if (left.current === true && right.current !== true) return -1
+    if (right.current === true && left.current !== true) return 1
+    return right.updatedAtValue - left.updatedAtValue
+  })
+}
+
+function historyGroups(rows: readonly HistoryRow[], now: number): ChatHistoryGroup[] {
+  const order: Array<'today' | 'yesterday' | 'earlier'> = ['today', 'yesterday', 'earlier']
+  return order
+    .map((id) => ({
+      id,
+      label: DAY_GROUP_LABELS[id],
+      items: rows.filter((row) => dayGroupId(row.updatedAtValue, now) === id)
     }))
-  ]
+    .filter((group) => group.items.length > 0)
 }
 
 /** 阶段通用的多会话 Agent 卡片；会话创建由宿主在首次发送时触发。 */
@@ -97,10 +155,12 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   onSubmit,
   onRenameSession,
   onDeleteSession,
+  onManageModels,
   children,
   modelSelect,
   context,
   headerStatus,
+  dock,
   composerReferences,
   composerHint,
   composerDisabled = false,
@@ -108,9 +168,23 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   className
 }) => {
   const [historyOpen, setHistoryOpen] = React.useState(false)
-  const items = sessionItems(sessions, currentSessionId, draft)
+  const [historyExpanded, setHistoryExpanded] = React.useState(false)
+  const [renameOpen, setRenameOpen] = React.useState(false)
+  const [renameDraft, setRenameDraft] = React.useState('')
+  const [deleteTarget, setDeleteTarget] = React.useState<string | null>(null)
+  const now = Date.now()
+  const allRows = historyRows(sessions, currentSessionId, draft, now)
+  const visibleRows =
+    historyExpanded || allRows.length <= HISTORY_RECENT_LIMIT
+      ? allRows
+      : allRows.slice(0, HISTORY_RECENT_LIMIT)
+  const groups = historyGroups(visibleRows, now)
+  const currentTitle = allRows.find((row) => row.current === true)?.title ?? ''
+  const canRename = currentSessionId !== null && onRenameSession !== undefined
+  const canDelete = currentSessionId !== null && onDeleteSession !== undefined
+
   const openSession = (id: string): void => {
-    const item = items.find((candidate) => candidate.id === id)
+    const item = allRows.find((candidate) => candidate.id === id)
     if (item?.current === true) {
       setHistoryOpen(false)
       return
@@ -118,70 +192,173 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     onSelect(id)
     setHistoryOpen(false)
   }
+
+  const moreGroups: MenuGroup[] = [
+    {
+      id: 'session',
+      items: [
+        {
+          id: 'rename',
+          label: '重命名',
+          disabled: !canRename,
+          onSelect: () => {
+            setRenameDraft(currentTitle)
+            setRenameOpen(true)
+          }
+        },
+        {
+          id: 'delete',
+          label: '删除',
+          tone: 'danger',
+          disabled: !canDelete,
+          onSelect: () => {
+            setDeleteTarget(currentSessionId)
+          }
+        }
+      ]
+    },
+    ...(onManageModels === undefined
+      ? []
+      : [
+          {
+            id: 'models',
+            items: [{ id: 'manage-models', label: '设置模型连接', onSelect: onManageModels }]
+          }
+        ])
+  ]
+
   return (
-    <ChatPanel
-      title={title}
-      {...(className === undefined ? {} : { className })}
-      subtitle={historyOpen ? `共 ${String(items.length)} 条` : '当前对话'}
-      leading={<ChatAssistantMark />}
-      mode={historyOpen ? 'history' : 'thread'}
-      {...(context === undefined ? {} : { context })}
-      history={
-        <ChatHistory
-          groups={[{ id: 'recent', label: '当前阶段', items }]}
-          onSelect={openSession}
-          {...(onRenameSession === undefined ? {} : { onRename: onRenameSession })}
-          {...(onDeleteSession === undefined ? {} : { onDelete: onDeleteSession })}
-        />
-      }
-      headerActions={
-        <>
-          {headerStatus}
-          <Icon
-            interactive
-            label="历史消息"
-            size={26}
-            glyphSize={16}
-            pressed={historyOpen}
-            onClick={() => setHistoryOpen((value) => !value)}
-          >
-            <History />
-          </Icon>
-          <Icon
-            interactive
-            label="新对话"
-            size={26}
-            glyphSize={16}
-            onClick={() => {
+    <>
+      <ChatPanel
+        title={title}
+        {...(className === undefined ? {} : { className })}
+        subtitle={historyOpen ? `共 ${String(allRows.length)} 条` : '当前对话'}
+        leading={<ChatAssistantMark />}
+        mode={historyOpen ? 'history' : 'thread'}
+        {...(context === undefined ? {} : { context })}
+        {...(dock === undefined ? {} : { dock })}
+        history={
+          <ChatHistory
+            groups={groups}
+            onSelect={openSession}
+            {...(onRenameSession === undefined ? {} : { onRename: onRenameSession })}
+            {...(onDeleteSession === undefined ? {} : { onDelete: (id: string) => setDeleteTarget(id) })}
+            {...(allRows.length <= HISTORY_RECENT_LIMIT
+              ? {}
+              : {
+                  footerAction: {
+                    label: historyExpanded ? '收起' : '查看全部历史',
+                    meta: historyExpanded
+                      ? `共 ${String(allRows.length)} 条`
+                      : `最近 ${String(HISTORY_RECENT_LIMIT)} 条`,
+                    onSelect: () => {
+                      setHistoryExpanded((value) => !value)
+                    }
+                  }
+                })}
+          />
+        }
+        headerActions={
+          <>
+            {headerStatus}
+            <Icon
+              interactive
+              label="历史"
+              size={26}
+              glyphSize={16}
+              pressed={historyOpen}
+              onClick={() => setHistoryOpen((value) => !value)}
+            >
+              <History />
+            </Icon>
+            <Icon
+              interactive
+              label="新对话"
+              size={26}
+              glyphSize={16}
+              onClick={() => {
+                setHistoryOpen(false)
+                onNew()
+              }}
+            >
+              <MessageCirclePlus />
+            </Icon>
+            <Menu
+              label="更多"
+              placement="bottom-end"
+              groups={moreGroups}
+              trigger={
+                <Icon interactive label="更多" size={26} glyphSize={16}>
+                  <MoreHorizontal />
+                </Icon>
+              }
+            />
+          </>
+        }
+        composer={
+          <ChatComposer
+            label={inputLabel}
+            placeholder={placeholder}
+            value={draft}
+            onValueChange={onDraftChange}
+            references={composerReferences}
+            hint={composerHint}
+            modelSelect={modelSelect}
+            submitLabel={submitLabel}
+            disabled={composerDisabled}
+            submitDisabled={submitDisabled}
+            {...(inputRef === undefined ? {} : { inputRef })}
+            onSubmit={() => {
               setHistoryOpen(false)
-              onNew()
+              onSubmit()
             }}
-          >
-            <MessageCirclePlus />
-          </Icon>
-        </>
-      }
-      composer={
-        <ChatComposer
-          label={inputLabel}
-          placeholder={placeholder}
-          value={draft}
-          onValueChange={onDraftChange}
-          references={composerReferences}
-          hint={composerHint}
-          modelSelect={modelSelect}
-          submitLabel={submitLabel}
-          disabled={composerDisabled}
-          submitDisabled={submitDisabled}
-          {...(inputRef === undefined ? {} : { inputRef })}
-          onSubmit={() => {
-            setHistoryOpen(false)
-            onSubmit()
-          }}
-        />
-      }
-    >
-      {children}
-    </ChatPanel>
+          />
+        }
+      >
+        {children}
+      </ChatPanel>
+      <Modal
+        open={renameOpen}
+        onOpenChange={setRenameOpen}
+        title="重命名对话"
+        footer={
+          <>
+            <Button variant="quiet" onClick={() => setRenameOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              disabled={renameDraft.trim().length === 0}
+              onClick={() => {
+                if (currentSessionId === null || onRenameSession === undefined) return
+                const nextTitle = renameDraft.trim()
+                if (nextTitle.length === 0) return
+                onRenameSession(currentSessionId, nextTitle)
+                setRenameOpen(false)
+              }}
+            >
+              保存
+            </Button>
+          </>
+        }
+      >
+        <Input aria-label="对话标题" value={renameDraft} maxLength={120} onValueChange={setRenameDraft} />
+      </Modal>
+      <ConfirmModal
+        open={deleteTarget !== null}
+        destructive
+        title="删除对话？"
+        description="仅移除对话记录，不影响已保存的角色内容。"
+        confirmLabel="删除"
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          const target = deleteTarget
+          if (target === null || onDeleteSession === undefined) return
+          onDeleteSession(target)
+          setDeleteTarget(null)
+          if (target === currentSessionId) setHistoryOpen(false)
+        }}
+      />
+    </>
   )
 }

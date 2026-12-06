@@ -8,7 +8,7 @@ export interface ProjectProgress {
   promptDone: boolean
   artDone: boolean
   nextAction: 'prompt' | 'generate' | 'review'
-  nextLabel: '完善提示词' | '生成候选' | '查看版本'
+  nextLabel: '完善提示词' | '生成图片' | '查看版本'
 }
 
 export function computeProjectProgress(project: ProjectProgressSource): ProjectProgress {
@@ -27,7 +27,7 @@ export function computeProjectProgress(project: ProjectProgressSource): ProjectP
       promptDone: true,
       artDone: false,
       nextAction: 'generate',
-      nextLabel: '生成候选'
+      nextLabel: '生成图片'
     }
   }
   return {

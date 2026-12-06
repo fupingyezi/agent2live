@@ -25,6 +25,13 @@
   color: var(--a2l-color-text-faint);
 }
 
+.stopDot {
+  width: 7px;
+  height: 7px;
+  background: currentcolor;
+  border-radius: var(--a2l-radius-xxs);
+}
+
 .header[data-status='completed'] .statusIcon {
   color: var(--a2l-color-accent);
 }
@@ -41,6 +48,10 @@
   font-size: var(--a2l-text-chat-size);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.header[data-status='completed'] .label {
+  color: var(--a2l-color-text-muted);
 }
 
 .elapsed {

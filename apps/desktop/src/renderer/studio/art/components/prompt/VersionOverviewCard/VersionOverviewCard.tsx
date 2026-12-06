@@ -88,7 +88,7 @@ export const VersionOverviewCard: React.FC<VersionOverviewCardProps> = ({
           </div>
         </>
       ) : (
-        <p className={styles['wb3-overview-muted']!}>还没有当前立绘。修改提示词后生成第一张。</p>
+        <p className={styles['wb3-overview-muted']!}>还没有当前立绘。修改提示词后生成首张。</p>
       )}
     </aside>
   )

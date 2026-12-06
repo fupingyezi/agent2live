@@ -22,7 +22,7 @@ export const BoardCompareModal: React.FC<BoardCompareModalProps> = ({
       if (!next) onClose()
     }}
     title="对比角色板"
-    description="候选接受后替换当前角色板"
+    description="接受后替换当前角色板"
     className={styles.compareModal ?? ''}
     footer={
       <Button variant="quiet" className={styles.modalSecondary ?? ''} onClick={onClose}>
@@ -38,9 +38,9 @@ export const BoardCompareModal: React.FC<BoardCompareModalProps> = ({
         </div>
       </figure>
       <figure className={styles.compareFigure}>
-        <figcaption>候选角色板</figcaption>
+        <figcaption>新角色板</figcaption>
         <div className={styles.compareViewport}>
-          <AssetCanvas assetId={candidateAssetId} label="候选角色板" empty="候选角色板不可用" />
+          <AssetCanvas assetId={candidateAssetId} label="新角色板" empty="新角色板不可用" />
         </div>
       </figure>
     </div>

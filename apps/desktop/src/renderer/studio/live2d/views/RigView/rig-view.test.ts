@@ -274,7 +274,7 @@ describe('stageValidationBlockReason', () => {
 
   it('blocks builds that are not awaiting stage validation', () => {
     expect(stageValidationBlockReason(rigProbePlan(probe()), record, build({ status: 'running' }))).toContain(
-      '等待验收'
+      '还不能提交验收记录'
     )
     expect(stageValidationBlockReason(rigProbePlan(probe()), record, null)).toContain('构建')
   })
@@ -282,14 +282,14 @@ describe('stageValidationBlockReason', () => {
   it('blocks evidence taken from another build or input', () => {
     expect(
       stageValidationBlockReason(rigProbePlan(probe()), { ...record, inputHash: OTHER_INPUT_HASH }, build())
-    ).toContain('其他构建')
+    ).toContain('旧的构建')
     expect(
       stageValidationBlockReason(rigProbePlan(probe()), { ...record, buildId: 'bld_other' }, build())
-    ).toContain('其他构建')
+    ).toContain('旧的构建')
   })
 
   it('blocks missing probes and failed idle', () => {
-    expect(stageValidationBlockReason(null, null, build())).toContain('探针')
+    expect(stageValidationBlockReason(null, null, build())).toContain('验收检查')
     expect(
       stageValidationBlockReason(rigProbePlan(probe({ idleStarted: false })), record, build())
     ).toContain('待机')
@@ -397,7 +397,7 @@ describe('rigCandidateAcceptBlockReason', () => {
 
   it('refuses candidates that are not preview-ready on the current base', () => {
     expect(rigCandidateAcceptBlockReason(candidate({ status: 'stale' }), document, layerState())).toContain(
-      '基准'
+      '绑定已变化'
     )
     expect(
       rigCandidateAcceptBlockReason(candidate({ baseContentHash: OTHER_LAYER_HASH }), document, layerState())
@@ -455,7 +455,7 @@ describe('buildProgressState', () => {
     })
     expect(buildProgressState(build({ status: 'running' }))).toMatchObject({
       phase: 'running',
-      label: 'Binder 构建中'
+      label: '正在构建模型'
     })
   })
 
@@ -575,7 +575,7 @@ describe('external import builds', () => {
   }
 
   it('labels the build source without equating static validation with Binder success', () => {
-    expect(buildSourceLabel(build())).toBe('PSD2Live Binder')
+    expect(buildSourceLabel(build())).toBe('PSD2Live 构建')
     expect(buildSourceLabel(importedBuild())).toBe('外部模型包')
 
     const progress = buildProgressState(importedBuild())
@@ -690,7 +690,7 @@ describe('rigGateItems', () => {
     expect(gateStatus(items, 'model-load')).toBe('pass')
     expect(gateStatus(items, 'capability')).toBe('pass')
     expect(gateStatus(items, 'probe')).toBe('warning')
-    expect(gateDetail(items, 'probe')).toContain('缺少体验证据')
+    expect(gateDetail(items, 'probe')).toContain('缺少验收记录')
     expect(gateStatus(items, 'files')).toBe('pass')
     expect(gateStatus(items, 'input')).toBe('pass')
     expect(gateDetail(items, 'model-load')).toContain('5 个参数')
@@ -700,7 +700,7 @@ describe('rigGateItems', () => {
     const items = rigGateItems(build({ stageValidation: stageEvidence(), rowVersion: 6 }), record)
 
     expect(gateStatus(items, 'probe')).toBe('pass')
-    expect(gateDetail(items, 'probe')).toContain('体验证据')
+    expect(gateDetail(items, 'probe')).toContain('验收记录')
   })
 
   it('blocks model and file gates when the build failed', () => {
@@ -722,7 +722,7 @@ describe('rigGateItems', () => {
     const items = rigGateItems(build(), { ...record, buildId: 'bld_other' })
 
     expect(gateStatus(items, 'input')).toBe('blocked')
-    expect(gateDetail(items, 'input')).toContain('其他构建')
+    expect(gateDetail(items, 'input')).toContain('旧的构建')
     expect(gateStatus(items, 'probe')).toBe('pending')
   })
 
@@ -767,7 +767,7 @@ describe('rigRebindState', () => {
     expect(state?.title).toBe('图层已改，绑定需要重做')
     expect(state?.description).toContain('改过 3 步')
     expect(state?.description).toContain('当前绑定按改动前的内容生成')
-    expect(state?.description).toContain('重新绑定后才算跟上图层')
+    expect(state?.description).toContain('重新绑定后与图层一致')
   })
 })
 

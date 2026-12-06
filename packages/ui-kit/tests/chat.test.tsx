@@ -11,9 +11,11 @@ import {
   ChatHistory,
   ChatMessage,
   ChatMessageActions,
+  ChatNoticeCard,
   ChatPanel,
   ChatResultCard,
   ChatRunHeader,
+  ChatRunTrace,
   Select
 } from '../src'
 
@@ -319,6 +321,98 @@ describe('ChatResultCard', () => {
     expect(screen.getByText('12s')).toBeVisible()
     expect(screen.getByText('光照方向已改为左前上方。')).toBeVisible()
     expect(screen.getByRole('button', { name: '查看差异' })).toBeVisible()
+  })
+})
+
+describe('ChatRunTrace', () => {
+  const steps = [
+    { id: 'read', label: '读取选区与图层命名', elapsed: '0.4s', status: 'completed' as const },
+    { id: 'light', label: '比对光照方向', elapsed: '1.8s', status: 'completed' as const },
+    { id: 'write', label: '写入图层', elapsed: '5.5s', status: 'running' as const }
+  ]
+
+  it('keeps a single header line until the reader asks for details', async () => {
+    const user = userEvent.setup()
+    render(<ChatRunTrace label="正在重绘选区内的 2 个图层" elapsed="12s" steps={steps} />)
+
+    expect(screen.getByText('正在重绘选区内的 2 个图层')).toBeVisible()
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '展开运行详情' }))
+
+    expect(screen.getByRole('list')).toBeVisible()
+    expect(screen.getByText('读取选区与图层命名')).toBeVisible()
+    expect(screen.getByText('0.4s')).toBeVisible()
+  })
+
+  it('folds the remaining steps into one line with an optional action', () => {
+    render(
+      <ChatRunTrace
+        label="正在重绘选区内的 2 个图层"
+        elapsed="12s"
+        defaultExpanded
+        steps={steps}
+        moreLabel="其余 2 步"
+        action={<Button size="sm">后台运行</Button>}
+      />
+    )
+
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+    expect(screen.getByText('其余 2 步')).toBeVisible()
+    expect(screen.getByRole('button', { name: '后台运行' })).toBeVisible()
+  })
+
+  it('reports expansion changes and keeps a finished run collapsed', async () => {
+    const user = userEvent.setup()
+    const onExpandedChange = vi.fn()
+    render(
+      <ChatRunTrace
+        label="读选区、比对光照、写入 3 个图层"
+        elapsed="42s"
+        status="completed"
+        steps={steps}
+        onExpandedChange={onExpandedChange}
+      />
+    )
+
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '展开运行详情' }))
+    expect(onExpandedChange).toHaveBeenCalledWith(true)
+    expect(screen.getByRole('list')).toBeVisible()
+  })
+})
+
+describe('ChatNoticeCard', () => {
+  it('renders a warning notice with its note and actions', () => {
+    render(
+      <ChatNoticeCard
+        tone="warning"
+        title="需要你的许可"
+        meta="本次任务内有效"
+        icon={<span>!</span>}
+        actions={<Button size="sm">允许</Button>}
+        note="这次调用之后不再重复询问"
+      >
+        读取图层文档的 24 个图层名。
+      </ChatNoticeCard>
+    )
+
+    const card = screen.getByRole('region', { name: '需要你的许可' })
+    expect(card).toHaveAttribute('data-tone', 'warning')
+    expect(screen.getByText('本次任务内有效')).toBeVisible()
+    expect(screen.getByText('读取图层文档的 24 个图层名。')).toBeVisible()
+    expect(screen.getByText('这次调用之后不再重复询问')).toBeVisible()
+    expect(screen.getByRole('button', { name: '允许' })).toBeVisible()
+  })
+
+  it('uses the accent tone for questions that need an answer', () => {
+    render(
+      <ChatNoticeCard title="需要确认" meta="等待回答">
+        这次只重绘眼睛，还是连眉毛一起？
+      </ChatNoticeCard>
+    )
+
+    expect(screen.getByRole('region', { name: '需要确认' })).toHaveAttribute('data-tone', 'accent')
   })
 })
 

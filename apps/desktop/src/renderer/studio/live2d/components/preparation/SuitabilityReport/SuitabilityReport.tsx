@@ -78,10 +78,10 @@ const SUGGESTION_STATUS_TONES: Record<'blocker' | 'warning' | 'needs_user', Stat
 const PREPARATION_GUIDANCE: Record<SuitabilityCheckId, string> = {
   'canvas.bounds': '保留主体与画布边缘的留白，避免裁切。',
   'resolution.min': '导出长边至少 1024 像素的原图。',
-  'background.separability': '换成纯色背景重新出图。',
+  'background.separability': '换成纯色背景重新生成。',
   'color.separation': '在相近色之间补一圈描边再分层。',
   'subject.count': '只保留单个主体，避免拼版。',
-  'layout.montage': '拆掉拼版，按单张立绘重新出图。',
+  'layout.montage': '拆掉拼版，按单张立绘重新生成。',
   'pose.occlusion': '调整姿势，避免肢体互相遮挡。',
   'body.range': '补全头顶到脚底的完整身体。',
   'expression.info': '补充闭眼、张嘴等表情参考。',

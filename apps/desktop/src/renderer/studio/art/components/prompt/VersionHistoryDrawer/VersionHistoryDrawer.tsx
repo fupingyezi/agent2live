@@ -43,7 +43,7 @@ export const VersionHistoryDrawer: React.FC<VersionHistoryDrawerProps> = ({
             <h3>提示词版本</h3>
             <span>{`${ordered.length} 版`}</span>
           </header>
-          <p className={styles['note']!}>点击版本回顾之前版本，点击返回按钮回到之前版本。</p>
+          <p className={styles['note']!}>选择版本查看历史提示词。</p>
           {ordered.length === 0 ? (
             <p className="muted">还没有提示词版本。保存当前修改后会出现在这里。</p>
           ) : (

@@ -258,16 +258,16 @@ export function stageValidationBlockReason(
 ): string | null {
   if (build === null) return '还没有可验收的构建。'
   if (build.status !== 'validation_pending') {
-    return '构建尚未进入等待验收状态，不能提交体验证据。'
+    return '当前构建还不能提交验收记录。'
   }
-  if (record === null) return '模型尚未加载，先运行体验探针。'
+  if (record === null) return '模型尚未加载，请先运行验收检查。'
   if (record.buildId !== build.id || record.inputHash !== build.inputHash) {
-    return '探针证据来自其他构建，请重新运行体验探针。'
+    return '验收记录来自旧的构建，请重新运行验收。'
   }
-  if (plan === null) return '体验探针尚未运行。'
+  if (plan === null) return '验收检查尚未运行。'
   if (!plan.idlePassed) return '待机动作没有启动，请先修复 Idle 动作。'
   const failed = plan.rows.find((row) => row.required && !row.passed)
-  if (failed !== undefined) return `体验探针未通过：${failed.label}`
+  if (failed !== undefined) return `验收检查未通过：${failed.label}`
   return null
 }
 
@@ -302,13 +302,13 @@ export function handoffGate(
     return { ready: false, reason: '模型加载证据缺失。' }
   }
   if (evidence['idlePassed'] !== true) {
-    return { ready: false, reason: '待机探针没有通过。' }
+    return { ready: false, reason: '待机动作检查未通过。' }
   }
   const probes = isRecord(evidence['probes']) ? evidence['probes'] : null
-  if (probes === null) return { ready: false, reason: '体验探针证据缺失。' }
+  if (probes === null) return { ready: false, reason: '验收检查证据缺失。' }
   const required = new Set<string>(['idle', ...requiredProbeIds])
   for (const name of required) {
-    if (!probePassed(probes[name])) return { ready: false, reason: `必需探针未通过：${name}` }
+    if (!probePassed(probes[name])) return { ready: false, reason: `必需检查未通过：${name}` }
   }
   return { ready: true, reason: null }
 }
@@ -330,12 +330,12 @@ export function rigStaleWarning(
   state: Live2DRigDocumentState | null,
   layerContentHash: string | null
 ): string | null {
-  if (state === null) return '绑定文档无法读取，无法确认图层依赖。'
-  if (layerContentHash === null) return '图层文档尚未加载，无法确认绑定。'
+  if (state === null) return '无法读取绑定，无法确认图层依赖。'
+  if (layerContentHash === null) return '图层尚未加载，无法确认绑定。'
   if (state.needsRebind) {
     return '图层内容已变化，绑定与当前图层内容不一致，需要重新标记绑定。'
   }
-  if (state.sourceLayerContentHash === null) return '绑定文档还没有确认图层内容。'
+  if (state.sourceLayerContentHash === null) return '绑定还没有确认图层内容。'
   if (state.sourceLayerContentHash !== layerContentHash) {
     return '绑定与当前图层内容不一致，需要重新标记绑定。'
   }
@@ -371,7 +371,7 @@ export function rigRebindState(
   return {
     visible: true,
     title: '图层已改，绑定需要重做',
-    description: `图层文档在 ${rebindChangedAt(document.updatedAt)} ${steps}。当前绑定按改动前的内容生成，重新绑定后才算跟上图层。`
+    description: `图层在 ${rebindChangedAt(document.updatedAt)} ${steps}。当前绑定按改动前的内容生成，重新绑定后与图层一致。`
   }
 }
 
@@ -409,24 +409,24 @@ export function rigCandidateAcceptBlockReason(
   document: Live2DDocumentDto | null,
   layerState: Live2DLayerDocumentState | null
 ): string | null {
-  if (document === null) return '绑定文档尚未加载。'
-  if (candidate.status === 'stale') return '基准绑定文档已变化，请重新运行绑定助手。'
-  if (candidate.status !== 'preview_ready') return '候选尚未就绪。'
-  if (candidate.documentId !== document.id) return '候选不属于当前绑定文档。'
+  if (document === null) return '绑定尚未加载。'
+  if (candidate.status === 'stale') return '绑定已变化，请重新运行绑定助手。'
+  if (candidate.status !== 'preview_ready') return '改动尚未就绪。'
+  if (candidate.documentId !== document.id) return '改动不属于当前绑定。'
   if (candidate.baseContentHash !== document.contentHash) {
-    return '候选基于旧的绑定内容，请重新运行绑定助手。'
+    return '改动基于旧的绑定内容，请重新运行绑定助手。'
   }
   if (candidate.baseRowVersion !== document.rowVersion) {
-    return '候选基于旧的文档版本，请重新运行绑定助手。'
+    return '改动基于旧的绑定内容，请重新运行绑定助手。'
   }
   const parsed = live2dRigDocumentStateSchema.safeParse(candidate.candidateState)
-  if (!parsed.success) return '候选内容无法读取。'
+  if (!parsed.success) return '改动内容无法读取。'
   const validation = validateRigDocument(parsed.data, layerState?.items ?? null)
   if (validation.passed) return null
   if (validation.blockers.some((blocker) => blocker.includes('unknown layer'))) {
-    return '候选引用了图层文档之外的图层。'
+    return '改动引用了图层之外的图层。'
   }
-  return `候选未通过验证：${validation.blockers[0] ?? '结构无效'}。`
+  return `改动未通过验证：${validation.blockers[0] ?? '结构无效'}。`
 }
 
 export function rigCandidateSummary(
@@ -524,7 +524,7 @@ export function buildProgressState(build: ModelBuildDto | null): RigBuildProgres
       return {
         ...base,
         phase: 'running',
-        label: 'Binder 构建中',
+        label: '正在构建模型',
         tone: 'accent',
         detail: 'PSD 正在转换为模型文件。'
       }
@@ -535,7 +535,7 @@ export function buildProgressState(build: ModelBuildDto | null): RigBuildProgres
           phase: 'validation_pending',
           label: '体验验收已记录，等待交付确认',
           tone: 'accent',
-          detail: '当前构建已有体验证据，可以确认交付就绪。'
+          detail: '当前构建已有验收记录，可以确认交付就绪。'
         }
       }
       return {
@@ -544,8 +544,8 @@ export function buildProgressState(build: ModelBuildDto | null): RigBuildProgres
         label: '模型已生成，等待体验验收',
         tone: 'warning',
         detail: imported
-          ? '导入模型已通过静态校验，完成体验验收后才能确认交付。'
-          : 'Binder 成功只代表产物通过静态校验，不等于可以交付。',
+          ? '导入模型已通过静态校验，完成体验验收后可确认交付。'
+          : '绑定成功仅代表模型通过校验，仍需完成验收。',
         awaitingStageValidation: true,
         isBinderSuccess: !imported && evidence.schemaVersion === BUILD_VALIDATION_SCHEMA
       }
@@ -555,7 +555,7 @@ export function buildProgressState(build: ModelBuildDto | null): RigBuildProgres
         phase: 'handoff_ready',
         label: '已标记交付就绪',
         tone: 'success',
-        detail: '本页只标记交付就绪；模型保留，再构建一次会新建构建。'
+        detail: '本页只标记交付就绪；模型保留，再次构建会生成新构建。'
       }
     case 'failed':
       return {
@@ -563,7 +563,7 @@ export function buildProgressState(build: ModelBuildDto | null): RigBuildProgres
         phase: 'failed',
         label: '构建失败',
         tone: 'danger',
-        detail: evidence.code ?? 'Binder 未完成构建。'
+        detail: evidence.code ?? '构建未完成。'
       }
     case 'unknown_outcome':
       return {
@@ -571,7 +571,7 @@ export function buildProgressState(build: ModelBuildDto | null): RigBuildProgres
         phase: 'unknown_outcome',
         label: '构建结果未知',
         tone: 'danger',
-        detail: 'Binder 超时或状态无法确认；运行目录保持原样供排查。'
+        detail: '构建超时，状态未知；文件保持原样供排查。'
       }
     default:
       return {
@@ -639,47 +639,47 @@ function probeGate(
   persisted: boolean
 ): StageGateItem {
   if (build === null) {
-    return { id: 'probe', label: '体验探针', status: 'pending', detail: '构建完成后运行体验探针。' }
+    return { id: 'probe', label: '验收检查', status: 'pending', detail: '构建完成后运行验收检查。' }
   }
   if (build.status === 'queued' || build.status === 'running') {
-    return { id: 'probe', label: '体验探针', status: 'pending', detail: '等待构建完成后再验收。' }
+    return { id: 'probe', label: '验收检查', status: 'pending', detail: '等待构建完成后再验收。' }
   }
   if (build.status === 'failed' || build.status === 'unknown_outcome') {
-    return { id: 'probe', label: '体验探针', status: 'pending', detail: '构建未完成，无法验收。' }
+    return { id: 'probe', label: '验收检查', status: 'pending', detail: '构建未完成，无法验收。' }
   }
   if (persisted) {
     return {
       id: 'probe',
-      label: '体验探针',
+      label: '验收检查',
       status: 'pass',
-      detail: '体验证据已保存到当前构建。'
+      detail: '验收记录已保存到当前构建。'
     }
   }
   if (matchingRecord === null || plan === null) {
-    return { id: 'probe', label: '体验探针', status: 'pending', detail: '等待当前构建的体验探针。' }
+    return { id: 'probe', label: '验收检查', status: 'pending', detail: '等待当前构建的验收检查。' }
   }
   if (!plan.idlePassed) {
     return {
       id: 'probe',
-      label: '体验探针',
+      label: '验收检查',
       status: 'blocked',
-      detail: '体验探针未通过：待机动作没有启动。'
+      detail: '验收检查未通过：待机动作没有启动。'
     }
   }
   const failed = plan.rows.find((row) => row.required && !row.passed)
   if (failed !== undefined) {
     return {
       id: 'probe',
-      label: '体验探针',
+      label: '验收检查',
       status: 'blocked',
-      detail: `体验探针未通过：${failed.label}`
+      detail: `验收检查未通过：${failed.label}`
     }
   }
   return {
     id: 'probe',
-    label: '体验探针',
+    label: '验收检查',
     status: 'warning',
-    detail: '缺少体验证据，提交后才能标记交付就绪。'
+    detail: '缺少验收记录，提交后可标记交付就绪。'
   }
 }
 
@@ -729,7 +729,7 @@ function inputGate(build: ModelBuildDto | null, probeRecord: RigProbeRecord | nu
       id: 'input',
       label: '输入版本一致',
       status: 'pending',
-      detail: '等待当前构建的体验探针核对输入。'
+      detail: '等待当前构建的验收检查核对输入。'
     }
   }
   if (!rigProbeRecordMatchesBuild(probeRecord, build)) {
@@ -737,10 +737,10 @@ function inputGate(build: ModelBuildDto | null, probeRecord: RigProbeRecord | nu
       id: 'input',
       label: '输入版本一致',
       status: 'blocked',
-      detail: '探针证据来自其他构建，需要重新验收。'
+      detail: '验收记录来自旧的构建，需要重新验收。'
     }
   }
-  return { id: 'input', label: '输入版本一致', status: 'pass', detail: '探针与当前构建输入一致。' }
+  return { id: 'input', label: '输入版本一致', status: 'pass', detail: '验收记录与当前构建输入一致。' }
 }
 
 /**
@@ -779,13 +779,13 @@ export function buildStartBlockReason(input: RigBuildStartInput): string | null 
   if (input.versionStage === null || !BUILD_ALLOWED_STAGES.has(input.versionStage)) {
     return '当前版本阶段不允许开始构建。'
   }
-  if (input.layerState === null) return '图层文档尚未加载。'
+  if (input.layerState === null) return '图层尚未加载。'
   const psdAssetId = input.layerState.bindingReadyPsdAssetId
   if (typeof psdAssetId !== 'string' || psdAssetId.length === 0) {
-    return '图层文档还没有确认可绑定的 PSD。'
+    return '图层还没有确认可绑定的 PSD。'
   }
-  if (input.rigState === null) return '绑定文档无法读取，先修复绑定文档。'
-  if (input.layerContentHash === null) return '图层文档尚未加载，无法确认绑定。'
+  if (input.rigState === null) return '无法读取绑定，请先修复绑定。'
+  if (input.layerContentHash === null) return '图层尚未加载，无法确认绑定。'
   if (
     input.rigState.needsRebind ||
     input.rigState.sourceLayerContentHash === null ||
@@ -802,7 +802,7 @@ export function isPreviewableBuild(build: ModelBuildDto | null): build is ModelB
 
 /** 外部导入与 Binder 构建共用状态机，界面只按来源区分产物说明。 */
 export function buildSourceLabel(build: ModelBuildDto): string {
-  return build.sourceKind === 'external_import' ? '外部模型包' : 'PSD2Live Binder'
+  return build.sourceKind === 'external_import' ? '外部模型包' : 'PSD2Live 构建'
 }
 
 /** 默认展示仍待验收的构建；没有待验收记录时退回最新构建或已标记交付的构建。 */

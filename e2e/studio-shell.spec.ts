@@ -317,7 +317,7 @@ test('restores the character overview from projects and active art versions', as
       `[data-testid="character-card"][data-character-id="${awaitingArt.id}"]`
     )
     await expect(awaitingCard).toContainText('还没有立绘')
-    await expect(awaitingCard).toContainText('「这里还空着呀。」写一句话试试。')
+    await expect(awaitingCard).toContainText('写一句话开始。')
     const awaitingEmptyArt = awaitingCard.getByRole('img', { name: '等待立绘的看板娘' })
     await expect(awaitingEmptyArt).toBeVisible()
     await expect
@@ -327,7 +327,7 @@ test('restores the character overview from projects and active art versions', as
       `[data-testid="character-card"][data-character-id="${withoutProject.id}"]`
     )
     await expect(withoutProjectCard).toContainText('尚未开始')
-    await expect(withoutProjectCard).toContainText('从一句话开始，不用先准备素材')
+    await expect(withoutProjectCard).toContainText('无需准备素材')
     const withoutProjectEmptyArt = withoutProjectCard.getByRole('img', {
       name: '等待立绘的看板娘'
     })
@@ -697,7 +697,7 @@ test('hands off from creation confirmation to the just-created character card', 
     await studio.page.getByTestId('open-character-card').click()
     await expect.poll(() => studio.page.url()).toMatch(/\/characters\/chr_[^/]+$/)
     await expect(studio.page.locator('[data-testid="character-just-created"]')).toContainText('刚创建')
-    await expect(studio.page.locator('[data-testid="character-artwork-empty"]')).toContainText('还没有出图')
+    await expect(studio.page.locator('[data-testid="character-artwork-empty"]')).toContainText('尚未生成')
     await expect(studio.page.locator('[data-testid="character-draft-status"]')).toContainText('2 张参考图')
 
     await studio.page.getByTestId('open-art-workbench').click()

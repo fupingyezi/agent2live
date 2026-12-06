@@ -1,5 +1,5 @@
 import React from 'react'
-import { Check, ChevronUp, CircleStop, LoaderCircle, Square, TriangleAlert } from 'lucide-react'
+import { Check, ChevronUp, CircleStop, LoaderCircle, TriangleAlert } from 'lucide-react'
 import { Icon } from '../../foundation/Icon'
 import { cx } from '../../../internal/polymorphic'
 import styles from './ChatRunHeader.module.scss'
@@ -31,7 +31,7 @@ export const ChatRunHeader: React.FC<ChatRunHeaderProps> = ({
       ) : status === 'error' ? (
         <TriangleAlert size={14} />
       ) : status === 'stopped' ? (
-        <Square size={14} />
+        <span className={styles.stopDot} />
       ) : (
         <CircleStop size={14} />
       )}

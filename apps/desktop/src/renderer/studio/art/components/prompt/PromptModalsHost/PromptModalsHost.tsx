@@ -119,7 +119,7 @@ export const PromptModalsHost: React.FC<PromptModalsHostProps> = ({
     <Modal
       open={versioning.pendingRollback !== null}
       title="回到旧版提示词"
-      description="会新建一个版本，旧版本保持不变。"
+      description="当前修改会保留为新版本。"
       onOpenChange={(open) => {
         if (!open && !versioning.rollbackBusy) versioning.setPendingRollback(null)
       }}

@@ -170,7 +170,7 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
       }
     >
       {providersLoading ? (
-        <EmptyState title="正在加载图像模型" description="正在读取已启用的 Provider 连接。" />
+        <EmptyState title="正在加载图像模型" description="正在读取已启用的模型连接。" />
       ) : providersError !== null ? (
         <div>
           <InlineNotice tone="danger">{providersError}</InlineNotice>
@@ -207,7 +207,7 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
             </Select>
           </Field>
 
-          <Field label="尺寸" description="使用模型支持的竖版尺寸；2K/4K 是自动比例档位。">
+          <Field label="尺寸" description="使用模型支持的竖版尺寸；2K/4K 由模型决定宽高比。">
             <Select value={size} onValueChange={setSize}>
               {sizes.map((value) => (
                 <option key={value} value={value}>

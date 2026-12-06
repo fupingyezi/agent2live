@@ -76,8 +76,8 @@ export const LAYER_PAGE_PHASE_LABELS: Record<LayerPagePhase, string> = {
   empty: '尚未完成立绘准备',
   uploading: 'PSD 导入进行中',
   decomposing: 'See-through 分解进行中',
-  preview_ready: '有可采用的图层候选',
-  blocked: '没有可采用的图层候选',
+  preview_ready: '有可采用的图层方案',
+  blocked: '没有可采用的图层方案',
   failed: '最近一次运行失败'
 }
 
@@ -210,22 +210,22 @@ export function candidateAcceptBlockReason(
   candidate: Live2DEditRunDto,
   currentLayerDoc: Live2DDocumentDto | null
 ): string | null {
-  if (currentLayerDoc === null) return '图层文档尚未加载。'
-  if (candidate.status === 'stale') return '基准图层已变化，请重新导入或运行分解。'
-  if (candidate.status !== 'preview_ready') return '候选尚未就绪。'
-  if (candidate.documentId !== currentLayerDoc.id) return '候选不属于当前图层文档。'
+  if (currentLayerDoc === null) return '图层尚未加载。'
+  if (candidate.status === 'stale') return '图层已变化，请重新导入或运行分解。'
+  if (candidate.status !== 'preview_ready') return '方案尚未就绪。'
+  if (candidate.documentId !== currentLayerDoc.id) return '方案不属于当前图层。'
   if (candidate.baseContentHash !== currentLayerDoc.contentHash) {
-    return '候选基于旧的图层内容，请重新导入或运行分解。'
+    return '方案基于旧的图层内容，请重新导入或运行分解。'
   }
   if (candidate.baseRowVersion !== currentLayerDoc.rowVersion) {
-    return '候选基于旧的图层版本，请重新导入或运行分解。'
+    return '方案基于旧的图层内容，请重新导入或运行分解。'
   }
   const summary = layerSummary(candidate.candidateState)
-  if (summary === null) return '候选内容无法读取。'
+  if (summary === null) return '方案内容无法读取。'
   if (summary.rolesMissing.length > 0) {
     return `缺少必需角色：${summary.rolesMissing.map(layerRoleLabel).join('、')}。`
   }
-  if (!summary.passed) return '候选未通过验证。'
+  if (!summary.passed) return '方案未通过验证。'
   return null
 }
 
@@ -240,35 +240,35 @@ function documentGate(document: Live2DDocumentDto | null): StageGateItem {
   if (document === null) {
     return {
       id: 'layer-document',
-      label: '图层文档',
+      label: '图层',
       status: 'pending',
-      detail: '采用图层候选后写入图层文档。'
+      detail: '采用图层方案后写入图层。'
     }
   }
   const summary = layerSummary(document.state)
   if (summary === null) {
-    return { id: 'layer-document', label: '图层文档', status: 'blocked', detail: '图层文档内容无法读取。' }
+    return { id: 'layer-document', label: '图层', status: 'blocked', detail: '图层内容无法读取。' }
   }
   if (summary.rolesMissing.length > 0) {
     return {
       id: 'layer-document',
-      label: '图层文档',
+      label: '图层',
       status: 'blocked',
       detail: `缺少必需角色：${summary.rolesMissing.map(layerRoleLabel).join('、')}。`
     }
   }
   if (!summary.passed) {
-    return { id: 'layer-document', label: '图层文档', status: 'blocked', detail: '图层文档未通过验证。' }
+    return { id: 'layer-document', label: '图层', status: 'blocked', detail: '图层未通过验证。' }
   }
   if (summary.warnings.length > 0) {
     return {
       id: 'layer-document',
-      label: '图层文档',
+      label: '图层',
       status: 'warning',
       detail: `${summary.warnings.length} 条警告。`
     }
   }
-  return { id: 'layer-document', label: '图层文档', status: 'pass', detail: `${summary.layerCount} 层。` }
+  return { id: 'layer-document', label: '图层', status: 'pass', detail: `${summary.layerCount} 层。` }
 }
 
 function candidateGate(
@@ -276,56 +276,56 @@ function candidateGate(
   candidate: Live2DEditRunDto | null
 ): StageGateItem {
   if (candidate === null) {
-    return { id: 'layer-candidate', label: '图层候选', status: 'pending', detail: '还没有可审查的候选。' }
+    return { id: 'layer-candidate', label: '图层方案', status: 'pending', detail: '还没有可审查的方案。' }
   }
   const summary = layerSummary(candidate.candidateState)
   if (summary === null) {
-    return { id: 'layer-candidate', label: '图层候选', status: 'blocked', detail: '候选内容无法读取。' }
+    return { id: 'layer-candidate', label: '图层方案', status: 'blocked', detail: '方案内容无法读取。' }
   }
   if (candidate.status === 'accepted') {
-    return { id: 'layer-candidate', label: '图层候选', status: 'pass', detail: '候选已采用。' }
+    return { id: 'layer-candidate', label: '图层方案', status: 'pass', detail: '方案已采用。' }
   }
   if (candidate.status === 'stale') {
     return {
       id: 'layer-candidate',
-      label: '图层候选',
+      label: '图层方案',
       status: 'blocked',
-      detail: '基准图层已变化，请重新导入或运行分解。'
+      detail: '图层已变化，请重新导入或运行分解。'
     }
   }
   if (candidate.status === 'failed') {
     return {
       id: 'layer-candidate',
-      label: '图层候选',
+      label: '图层方案',
       status: 'blocked',
-      detail: '候选生成失败，请重新导入或运行分解。'
+      detail: '方案生成失败，请重新导入或运行分解。'
     }
   }
   if (candidate.status === 'rejected') {
     return {
       id: 'layer-candidate',
-      label: '图层候选',
+      label: '图层方案',
       status: 'blocked',
-      detail: '候选已被拒绝，请重新导入或运行分解。'
+      detail: '方案已被拒绝，请重新导入或运行分解。'
     }
   }
   const blockReason = candidateAcceptBlockReason(candidate, document)
   if (blockReason !== null) {
-    return { id: 'layer-candidate', label: '图层候选', status: 'blocked', detail: blockReason }
+    return { id: 'layer-candidate', label: '图层方案', status: 'blocked', detail: blockReason }
   }
   if (summary.warnings.length > 0) {
     return {
       id: 'layer-candidate',
-      label: '图层候选',
+      label: '图层方案',
       status: 'warning',
       detail: `${summary.warnings.length} 条警告。`
     }
   }
   return {
     id: 'layer-candidate',
-    label: '图层候选',
+    label: '图层方案',
     status: 'pass',
-    detail: `${summary.layerCount} 层候选可采用。`
+    detail: `${summary.layerCount} 层可采用。`
   }
 }
 
@@ -370,7 +370,7 @@ export function layerDocumentView(
     id: `document-${document.id}`,
     agentRunId: '',
     documentId: document.id,
-    intent: '当前图层文档',
+    intent: '当前图层',
     operationSource: 'manual',
     status: 'accepted',
     proposalSchema: LIVE2D_LAYER_DOCUMENT_SCHEMA,

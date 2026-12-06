@@ -78,13 +78,13 @@ function promptText(state: PromptSpecV2 | undefined, globalNotes: string): strin
 function creationWarningMessage(warning: string | null): string | null {
   switch (warning) {
     case 'no-text-provider':
-      return '没有配置 DeepSeek 文本模型，已保存设定生成的当前版本；可稍后在角色描述中继续优化。'
+      return '未配置文本模型；设定已保存，可在角色描述中继续优化。'
     case 'text-optimize-failed':
-      return '文本优化未完成，已保存可编辑的角色设定和提示词版本。'
+      return '文本优化未完成；设定与提示词已保存。'
     case 'no-vision-provider':
-      return '没有配置支持视觉输入的聊天连接，参考图反推没有启动；参考图仍已保存。'
+      return '未配置视觉模型；反推未启动，参考图已保存。'
     case 'vision-start-failed':
-      return '参考图反推未能启动，参考图仍已保存，可在角色描述中重试。'
+      return '反推未启动；参考图已保存，可在角色描述中重试。'
     default:
       return null
   }

@@ -164,7 +164,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
     id: 'edit_run_1',
     agentRunId: 'agent_run_1',
     documentId: 'doc_layers',
-    intent: '导入 PSD 生成图层文档候选',
+    intent: '导入 PSD 生成图层候选',
     operationSource: 'manual',
     status: 'preview_ready',
     proposalSchema: 'live2d-layer-document/1',
@@ -356,7 +356,7 @@ async function waitForLayerPage(): Promise<void> {
   await screen.findByTestId('layer-page')
 }
 
-/** 没有图层文档时，PSD 上传入口在“选择分解方式”对话框里。 */
+/** 没有图层时，PSD 上传入口在“选择分解方式”对话框里。 */
 async function openPsdImportModal(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   await user.click(screen.getByRole('button', { name: '选择分解方式' }))
   const methodModal = await screen.findByRole('dialog')
@@ -385,7 +385,7 @@ describe('LayerView', () => {
     expect(within(inventory).getByText('front hair')).toBeInTheDocument()
     expect(within(inventory).queryByText('old candidate layer')).not.toBeInTheDocument()
     expect(screen.getByTestId('layer-inventory-count')).toHaveTextContent('5 层')
-    expect(screen.getByTestId('layer-action-status')).not.toHaveTextContent('候选尚未就绪')
+    expect(screen.getByTestId('layer-action-status')).not.toHaveTextContent('改动尚未就绪')
   })
 
   it('treats direct source use as a completed preparation source', async () => {
@@ -475,7 +475,7 @@ describe('LayerView', () => {
 
     const actions = screen.getByTestId('workbench-actions')
     expect(within(actions).getByRole('button', { name: '采用这套图层' })).toBeDisabled()
-    expect(within(actions).getByTestId('layer-action-status')).toHaveTextContent('基准图层已变化')
+    expect(within(actions).getByTestId('layer-action-status')).toHaveTextContent('图层已变化')
   })
 
   it('cancels an in-flight PSD upload without writing the layer document', async () => {
@@ -510,7 +510,7 @@ describe('LayerView', () => {
 
     await user.click(screen.getByRole('button', { name: '取消上传' }))
 
-    expect(await screen.findByText('上传已取消，文档未发生变化。')).toBeInTheDocument()
+    expect(await screen.findByText('上传已取消，图层未变化。')).toBeInTheDocument()
     expect(uploadSignal.current).not.toBeNull()
     expect(uploadSignal.current?.aborted).toBe(true)
     expect(mutationApi.acceptEditRun).not.toHaveBeenCalled()
@@ -526,7 +526,7 @@ describe('LayerView', () => {
     renderPage()
     await waitForLayerPage()
 
-    expect(screen.getByRole('heading', { name: '生成图层文档' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '生成图层' })).toBeInTheDocument()
     expect(screen.queryByTestId('layer-review-canvas')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '选择分解方式' }))
@@ -656,7 +656,7 @@ describe('LayerView', () => {
 
     expect(screen.getByTestId('layer-candidate-edit_run_new')).toHaveAttribute('data-selected', 'true')
     expect(screen.queryByTestId('layer-candidate-edit_run_old')).not.toBeInTheDocument()
-    const select = screen.getByRole('combobox', { name: '选择图层候选' })
+    const select = screen.getByRole('combobox', { name: '选择图层方案' })
     expect(select).toHaveAttribute('data-value', 'edit_run_new')
 
     await chooseSelectValue(user, select, 'edit_run_old')
@@ -937,7 +937,7 @@ describe('LayerView', () => {
     }
     expect(screen.getByTestId('layer-inventory-count')).toHaveTextContent('计算中')
     expect(screen.getByTestId('layer-action-status')).toHaveTextContent('已用时')
-    expect(screen.getByTestId('layer-action-status')).toHaveTextContent('可以离开，任务在后台继续')
+    expect(screen.getByTestId('layer-action-status')).toHaveTextContent('可离开，任务在后台继续')
 
     const actions = screen.getByTestId('workbench-actions')
     await user.click(within(actions).getByRole('button', { name: '取消分解' }))
@@ -967,7 +967,7 @@ describe('LayerView', () => {
 
     expect(screen.getByTestId('layer-page')).toHaveAttribute('data-state', 'failed')
     expect(
-      screen.getByText('分解服务不可用：连接超时，没有返回任何图层。可以重试，或直接导入自己的 PSD。')
+      screen.getByText('分解服务不可用：连接超时，未返回图层。可重试或导入 PSD。')
     ).toBeInTheDocument()
     expect(screen.getByTestId('layer-inventory-count')).toHaveTextContent('0 层')
     expect(screen.getByText('分解没有返回图层')).toBeInTheDocument()

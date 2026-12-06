@@ -14,7 +14,7 @@ afterEach(() => {
 const STATE = {
   visible: true,
   title: '图层已改，绑定需要重做',
-  description: '图层文档在 今天 14:38 改过 3 步。当前绑定按改动前的内容生成，重新绑定后才算跟上图层。'
+  description: '图层在 今天 14:38 改过 3 步。当前绑定按改动前的内容生成，重新绑定后与图层一致。'
 }
 
 function renderBanner(element: React.ReactElement) {

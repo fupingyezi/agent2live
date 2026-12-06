@@ -623,7 +623,7 @@ describe('RigView', () => {
 
     expect(screen.getAllByText('正在更新模型').length).toBeGreaterThan(0)
     expect(screen.getByText(/网格 → 变形器 → 物理/)).toBeInTheDocument()
-    expect(screen.getAllByText(/改动不用重启/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/改动无需重启/).length).toBeGreaterThan(0)
     expect(screen.getByText(/模型更新中，暂时不接受新的绑定修改/)).toBeInTheDocument()
     expect(screen.getByTestId('rig-experience-bar').querySelectorAll('button:disabled')).toHaveLength(6)
 

@@ -173,14 +173,14 @@ export const PromptEditorCard: React.FC<PromptEditorCardProps> = ({
           <EmptyState
             icon={<img className={styles['wb3-empty-illustration']!} src={characterEmptyArt} alt="" />}
             title="还没有提示词块"
-            description={`读 ${referenceCount} 张参考图生成一版，或自己写第一块`}
+            description={`根据 ${referenceCount} 张参考图生成，或手动编写`}
             action={
               <div className={styles['wb3-empty-actions']!}>
                 <Button variant="primary" disabled={busy} onClick={onOpenReverse}>
                   读参考图生成
                 </Button>
                 <Button variant="secondary" disabled={busy} onClick={() => onNewBlock(false)}>
-                  手动写一版
+                  手动编写
                 </Button>
               </div>
             }

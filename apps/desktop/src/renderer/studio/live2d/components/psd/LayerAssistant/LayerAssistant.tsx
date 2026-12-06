@@ -23,6 +23,7 @@ import {
   AgentModelSelect,
   agentMessageDisplays,
   AGENT_SURFACES,
+  MessageActions,
   useAgentSessions
 } from '@studio/agent-chat'
 import { AgentRunPanel, AssistantChip } from '../../assistant'
@@ -110,7 +111,7 @@ function reviewNotice(
   currentState: Live2DLayerDocumentState,
   review: LayerCandidateReview
 ): string | null {
-  if (review.stale) return '候选已过期，请重新生成候选。'
+  if (review.stale) return '改动已过期，请重新生成。'
   if (!review.blocked) return null
   if (review.outOfTargetChanges.length > 0) {
     const detail = review.outOfTargetChanges
@@ -120,10 +121,10 @@ function reviewNotice(
           `${change.name} 被改了 ${String(changePixelArea(candidate, currentState, change.layerId))} px`
       )
       .join('、')
-    return `${String(review.outOfTargetChanges.length)} 个图层越界改动：${detail}。候选已阻断，图层文档没有变化。`
+    return `${String(review.outOfTargetChanges.length)} 个图层越界改动：${detail}。改动未保存。`
   }
-  if (review.blockReason !== null) return `${review.blockReason}候选已阻断，图层文档没有变化。`
-  return '候选未通过校验，图层文档没有变化。'
+  if (review.blockReason !== null) return `${review.blockReason}改动未保存。`
+  return '改动未通过校验。'
 }
 
 const CandidatePreview: React.FC<CandidatePreviewProps> = ({ assetId, label }) => {
@@ -168,7 +169,7 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
       data-selected={selected ? 'true' : 'false'}
     >
       <header className={styles.cardHeader} data-testid="edit-run-card">
-        <h3 className={styles.subTitle}>修改候选</h3>
+        <h3 className={styles.subTitle}>改动预览</h3>
         <StatusPill
           label={checksPassed ? '校验通过' : '校验未通过'}
           tone={checksPassed ? 'success' : 'danger'}
@@ -179,7 +180,7 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
         <CandidatePreview assetId={candidate.beforeAssetIds[0] ?? null} label="修改前" />
         <CandidatePreview assetId={candidate.afterAssetIds[0] ?? null} label="修改后" />
       </div>
-      <ul className={styles.checkList} aria-label="候选校验">
+      <ul className={styles.checkList} aria-label="改动校验">
         {review.checks.map((check) => (
           <li
             key={check.id}
@@ -208,7 +209,7 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
           <Button
             size="sm"
             variant="primary"
-            aria-label="接受候选"
+            aria-label="接受改动"
             disabled={acceptDisabled}
             onClick={() => onAccept(candidate.id)}
           >
@@ -221,7 +222,7 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
         <Button
           size="sm"
           variant="quiet"
-          aria-label="拒绝候选"
+          aria-label="拒绝改动"
           disabled={busy}
           onClick={() => onReject(candidate.id)}
         >
@@ -324,9 +325,9 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     intentRef.current?.focus()
   }
 
-  const start = (): void => {
+  const start = (intentText = chat.draft): void => {
     if (selection === null) return
-    const intent = chat.draft.trim()
+    const intent = intentText.trim()
     if (intent.length === 0) return
     void runAction('start', async () => {
       const blob = await maskPngBlob(selection)
@@ -384,13 +385,13 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   const assistantLine =
     selectedCandidate !== null
       ? selection === null
-        ? '生成了一版候选。'
-        : '生成了一版候选，只动了选区内的像素。'
+        ? '已生成改动。'
+        : '已生成改动，只改了选区内的像素。'
       : selection !== null
         ? `选区带进来了：${targetLayers.map((item) => item.name).join(' / ') || selectionLayer?.name || '—'} 共 ${formatPixelCount(selectionSummaryValue.pixels)} px，其他 ${String(
             Math.max(0, state.items.length - targetLayers.length)
           )} 层未选中。`
-        : '在画布上圈选一块区域，或直接说明要改哪里；候选会先进入审查，不会直接写入图层文档。'
+        : '在画布上框选区域，或描述修改内容；改动先进入审查，不会直接生效。'
 
   const chatIntent = selectedCandidate?.intent ?? submittedIntent
 
@@ -423,9 +424,9 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   const displays = agentMessageDisplays(chat.messages, { intentKey: 'intent' })
   const composerHint =
     selection === null || selectionLayer === undefined
-      ? '先在画布圈选一块区域'
+      ? '先在画布框选区域'
       : dirty
-        ? '有未保存修改，提交后才能运行'
+        ? '有未保存修改，提交后可运行'
         : `选区：${selectionLayer.name} · ${formatPixelCount(selectionSummaryValue.pixels)} px`
 
   return (
@@ -436,7 +437,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       draft={chat.draft}
       submitDisabled={startDisabled}
       inputLabel="优化意图"
-      placeholder="说明要改哪里，或者直接圈一块"
+      placeholder="描述修改内容，或框选区域"
       submitLabel="开始 AI 优化"
       onDraftChange={chat.setDraft}
       onNew={startNewSession}
@@ -444,6 +445,12 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       onSubmit={start}
       onRenameSession={chat.renameSession}
       onDeleteSession={chat.archiveSession}
+      onManageModels={() => navigate('/settings/providers')}
+      dock={
+        candidatesQuery.isError ? (
+          <InlineNotice tone="danger">改动读取失败，请稍后重试。</InlineNotice>
+        ) : null
+      }
       composerReferences={chips}
       composerHint={composerHint}
       modelSelect={() => (
@@ -457,15 +464,32 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       )}
       inputRef={intentRef}
     >
-      {displays.map((message) => (
-        <ChatMessage
-          key={message.id}
-          align={message.role === 'user' ? 'end' : 'start'}
-          {...(message.role === 'assistant' ? { author: '图层助手' } : {})}
-        >
-          {message.text}
-        </ChatMessage>
-      ))}
+      {displays.map((message, index) => {
+        const retryTarget = displays
+          .slice(0, index)
+          .reverse()
+          .find((candidate) => candidate.role === 'user')
+        return (
+          <ChatMessage
+            key={message.id}
+            align={message.role === 'user' ? 'end' : 'start'}
+            {...(message.role === 'assistant' ? { author: '图层助手' } : {})}
+            actions={
+              message.role === 'user' ? (
+                <MessageActions role="user" text={message.text} onResend={(text) => start(text)} />
+              ) : (
+                <MessageActions
+                  role="assistant"
+                  text={message.text}
+                  {...(retryTarget === undefined ? {} : { onRetry: () => start(retryTarget.text) })}
+                />
+              )
+            }
+          >
+            {message.text}
+          </ChatMessage>
+        )
+      })}
       {displays.length === 0 && chatIntent !== null && chatIntent.length > 0 ? (
         <ChatMessage align="end">
           <span data-testid="psd-chat-intent">{chatIntent}</span>
@@ -476,7 +500,6 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
           <span data-testid="layer-assistant-line">{assistantLine}</span>
         </ChatMessage>
       ) : null}
-      {candidatesQuery.isError ? <InlineNotice tone="danger">候选读取失败，请稍后重试。</InlineNotice> : null}
       {candidates.map((candidate) => (
         <LayerCandidateCard
           key={candidate.id}
@@ -493,7 +516,12 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
         />
       ))}
       {runId !== null ? (
-        <AgentRunPanel runId={runId} title="图层 AI 运行" onRunStatusChange={handleRunStatusChange} />
+        <AgentRunPanel
+          runId={runId}
+          title="图层助手运行"
+          name="图层助手"
+          onRunStatusChange={handleRunStatusChange}
+        />
       ) : null}
     </AgentChat>
   )

@@ -1,0 +1,111 @@
+.trace {
+  min-width: 0;
+  background: var(--a2l-color-app-bg);
+  border-radius: var(--a2l-radius-md);
+}
+
+.body {
+  display: flex;
+  padding-bottom: 6px;
+  flex-direction: column;
+}
+
+.steps {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  flex-direction: column;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  min-height: 26px;
+  padding: 0 10px;
+  align-items: center;
+  gap: 7px;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-chat-size);
+  line-height: 16px;
+}
+
+.stepIcon {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  align-items: center;
+  justify-content: center;
+  color: var(--a2l-color-accent);
+}
+
+.step[data-status='running'] .stepIcon {
+  color: var(--a2l-color-accent);
+}
+
+.step[data-status='completed'] .stepIcon {
+  color: var(--a2l-color-accent);
+}
+
+.step[data-status='error'] .stepIcon {
+  color: var(--a2l-color-danger);
+}
+
+.step[data-status='stopped'] .stepIcon {
+  color: var(--a2l-color-text-faint);
+}
+
+.stopDot {
+  width: 7px;
+  height: 7px;
+  background: currentcolor;
+  border-radius: var(--a2l-radius-xxs);
+}
+
+.stepLabel {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stepElapsed {
+  flex: 0 0 auto;
+  color: var(--a2l-color-text-faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.footer {
+  display: flex;
+  min-height: 28px;
+  padding: 0 10px;
+  align-items: center;
+  gap: 7px;
+}
+
+.more {
+  color: var(--a2l-color-text-muted);
+  font-size: 10px;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.spin {
+  animation: trace-spin 1.4s linear infinite;
+}
+
+@keyframes trace-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

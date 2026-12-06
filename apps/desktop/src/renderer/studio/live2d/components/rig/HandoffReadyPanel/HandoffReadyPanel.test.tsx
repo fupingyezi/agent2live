@@ -312,7 +312,7 @@ describe('HandoffReadyPanel', () => {
 
     expect(screen.queryByTestId('rig-probe-idle')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '提交体验验收' })).toBeDisabled()
-    expect(screen.getByText(/其他构建/)).toBeInTheDocument()
+    expect(screen.getByText(/旧的构建/)).toBeInTheDocument()
   })
 
   it('delivers once and never claims the pet loaded the model', async () => {

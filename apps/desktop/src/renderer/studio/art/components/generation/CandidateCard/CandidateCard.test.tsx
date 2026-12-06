@@ -57,7 +57,7 @@ describe('CandidateCard', () => {
       />
     )
 
-    expect(screen.getByRole('radio', { name: '选择候选 1' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: '选择第 1 张' })).toBeChecked()
     expect(screen.getByTestId('wb3-candidate-card')).toHaveAttribute('data-state', 'selected')
     expect(screen.getByText('已选')).toBeVisible()
   })
@@ -80,7 +80,7 @@ describe('CandidateCard', () => {
       />
     )
 
-    const radio = screen.getByRole('radio', { name: '选择候选 2' })
+    const radio = screen.getByRole('radio', { name: '选择第 2 张' })
     expect(radio).not.toBeChecked()
     expect(container.querySelector('label > button')).toBeNull()
 

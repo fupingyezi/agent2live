@@ -197,7 +197,7 @@ export const CharacterReferenceEditor: React.FC<CharacterReferenceEditorProps> =
                 id={noteId}
                 value={draft.note}
                 maxLength={1000}
-                placeholder="例如：脸型照这张，发型不用管"
+                placeholder="示例：脸型参考此图，发型不参考"
                 onChange={(event) => {
                   const note = event.currentTarget.value
                   setDraft((current) => ({ ...current, note }))

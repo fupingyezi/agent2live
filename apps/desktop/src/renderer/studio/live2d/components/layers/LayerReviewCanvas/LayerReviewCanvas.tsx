@@ -44,7 +44,7 @@ interface LayerStackImageProps {
 
 const PHASE_TITLES: Record<'empty' | 'blocked', string> = {
   empty: '还没有分层用立绘',
-  blocked: '候选不可用'
+  blocked: '方案不可用'
 }
 
 const PREVIEW_MODES: ReadonlyArray<{ id: LayerPreviewMode; label: string }> = [
@@ -60,10 +60,10 @@ const DECOMPOSE_STEPS: ReadonlyArray<{ id: string; label: string }> = [
 ]
 
 const FAILURE_MESSAGES: Record<string, string> = {
-  LIVE2D_DECOMPOSE_UNAVAILABLE: '分解服务不可用：连接超时，没有返回任何图层。可以重试，或直接导入自己的 PSD。'
+  LIVE2D_DECOMPOSE_UNAVAILABLE: '分解服务不可用：连接超时，未返回图层。可重试或导入 PSD。'
 }
 
-const DEFAULT_FAILURE_MESSAGE = '分解失败，没有返回任何图层。可以重试，或直接导入自己的 PSD。'
+const DEFAULT_FAILURE_MESSAGE = '分解失败，未返回图层。可重试或导入 PSD。'
 
 const PreviewImage: React.FC<PreviewImageProps> = ({ assetId, alt, emptyLabel }) => {
   const { url, isLoading } = useAssetUrl(assetId)
@@ -143,7 +143,7 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
       ? `单层预览：${singleLayer === null ? '不可用' : `${layerRoleLabel(singleLayer.role)} · ${singleLayer.name}`}`
       : usingSourceArt
         ? '来源立绘预览'
-        : '图层候选合成预览'
+        : '图层方案合成预览'
   const statusTitle = phase === 'empty' || phase === 'blocked' ? PHASE_TITLES[phase] : null
   const failureMessage =
     failureCode === null
@@ -199,14 +199,14 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
       ) : null}
 
       {candidate !== null && previews === null ? (
-        <InlineNotice tone="warning">候选内容无法读取，无法生成合成预览。</InlineNotice>
+        <InlineNotice tone="warning">方案内容无法读取，不能生成合成预览。</InlineNotice>
       ) : null}
 
       <div className={styles.frame} data-testid="layer-review-frame" data-mode={mode}>
         {failed ? (
           <div className={styles.failureOverlay}>
             <InlineNotice tone="danger">{failureMessage}</InlineNotice>
-            <p className={styles.failureNote}>错误证据已随任务记录保留，可在任务详情里查看最后一次请求。</p>
+            <p className={styles.failureNote}>错误信息已保留，可在任务详情查看。</p>
           </div>
         ) : (
           <div className={styles.artboard} style={{ aspectRatio }} data-testid="layer-review-artboard">

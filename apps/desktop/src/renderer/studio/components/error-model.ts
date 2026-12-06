@@ -46,7 +46,7 @@ export function describeStudioError(error: unknown): StudioErrorCopy {
   if (error.status === 404 || error.code === 'RESOURCE_NOT_FOUND') {
     return {
       title: '内容不存在',
-      description: '它可能已被删除，或从未创建成功。',
+      description: '可能已被删除，或从未创建。',
       code: error.code,
       supportId: error.supportId || null,
       showSettings: false,

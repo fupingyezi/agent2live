@@ -243,7 +243,7 @@ describe('PsdCanvas read-only comparison view', () => {
     const { onMaskResult } = renderCanvas({ tool: 'rect', readOnly: true })
     const canvas = screen.getByTestId('psd-candidate-canvas')
 
-    expect(canvas).toHaveAttribute('aria-label', 'AI 候选预览')
+    expect(canvas).toHaveAttribute('aria-label', 'AI 改动预览')
     expect(canvas).toHaveAttribute('role', 'img')
     expect(canvas).toHaveAttribute('tabindex', '-1')
 

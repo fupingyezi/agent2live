@@ -28,7 +28,7 @@ describe('computeProjectProgress', () => {
       promptDone: true,
       artDone: false,
       nextAction: 'generate',
-      nextLabel: '生成候选'
+      nextLabel: '生成图片'
     })
   })
 

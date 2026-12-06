@@ -121,7 +121,7 @@ export const PreparationEditor: React.FC<PreparationEditorProps> = ({
         {dirty ? <StatusPill label="有未保存的修改" tone="warning" /> : null}
       </header>
 
-      {disabled ? <InlineNotice tone="warning">先完成审计决策，才能编辑并生成准备规格。</InlineNotice> : null}
+      {disabled ? <InlineNotice tone="warning">需完成审计决策后再编辑并生成准备规格。</InlineNotice> : null}
       {error ? <InlineNotice tone="danger">{error}</InlineNotice> : null}
 
       <fieldset className={styles.fieldGroup} disabled={disabled || busy}>

@@ -619,7 +619,7 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
                 </FileDropZone>
               ) : (
                 <p className={styles['new-character-reference-full']!} role="status">
-                  6 张已满，删除一张后继续上传
+                  已达 6 张上限，删除后可继续上传
                 </p>
               )}
             </div>

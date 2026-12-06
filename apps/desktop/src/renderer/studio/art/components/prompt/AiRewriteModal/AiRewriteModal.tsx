@@ -404,7 +404,7 @@ export const AiRewriteModal: React.FC<AiRewriteModalProps> = ({
                 value={intent}
                 maxLength={2000}
                 disabled={startMutation.isPending || (activeJob !== null && !needsRetry)}
-                placeholder="比如：发色偏冷一点，旗袍纹样讲具体"
+                placeholder="示例：发色偏冷，旗袍纹样写具体"
                 onValueChange={setIntent}
               />
             </Field>
@@ -494,7 +494,7 @@ export const AiRewriteModal: React.FC<AiRewriteModalProps> = ({
               <InlineNotice tone="info">{suggestion.warnings.join(' ')}</InlineNotice>
             ) : null}
             {suggestion.operations.length === 0 ? (
-              <EmptyState compact title="没有可应用的改动" description="换一句更具体的说法再试。" />
+              <EmptyState compact title="没有可应用的改动" description="请提供更具体的描述。" />
             ) : (
               <div className={styles['wb3-ai-operation-list']!}>
                 {suggestion.operations.map((operation, index) => (

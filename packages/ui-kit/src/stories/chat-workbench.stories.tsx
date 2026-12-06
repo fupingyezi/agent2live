@@ -57,7 +57,7 @@ const PHASE_LABELS = {
   idle: '等待发送',
   thinking: '解析请求',
   generating: '生成改动方案',
-  applying: '应用候选结果',
+  applying: '应用改动',
   completed: '已完成',
   error: '运行失败',
   stopped: '已停止'

@@ -174,7 +174,7 @@ const LayerCandidateRow: React.FC<LayerCandidateRowProps> = ({
         {summary === null ? '内容无法读取' : `${String(summary.layerCount)} 层`}
       </span>
       <Button size="sm" variant="quiet" disabled={busy} onClick={() => onReject(candidate.id)}>
-        拒绝候选
+        拒绝方案
       </Button>
       {summary !== null && summary.rolesMissing.length > 0 ? (
         <p className={styles.candidateReason}>
@@ -199,11 +199,11 @@ const LayerCandidateBar: React.FC<LayerCandidateBarProps> = ({
   onReject
 }) => {
   return (
-    <section className={styles.candidateBar} aria-label="图层候选" data-testid="layer-candidate-bar">
+    <section className={styles.candidateBar} aria-label="图层方案" data-testid="layer-candidate-bar">
       {candidates.length > 1 ? (
         <div className={styles.candidateToolbar} data-testid="layer-candidate-list">
-          <span className={styles.candidateLabel}>候选</span>
-          <Select aria-label="选择图层候选" value={selected.id} onValueChange={(value) => onSelect(value)}>
+          <span className={styles.candidateLabel}>方案</span>
+          <Select aria-label="选择图层方案" value={selected.id} onValueChange={(value) => onSelect(value)}>
             {candidates.map((candidate) => {
               const summary = layerSummary(candidate.candidateState)
               return (
@@ -526,7 +526,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     } catch (error) {
       notify({
         tone: 'danger',
-        title: action === 'accept' ? '采用候选失败' : action === 'reject' ? '拒绝候选失败' : '操作失败',
+        title: action === 'accept' ? '采用失败' : action === 'reject' ? '拒绝失败' : '操作失败',
         message: failureText(error)
       })
       return false
@@ -592,8 +592,8 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
           if (items.some((item) => item.agentRunId === observedRunId)) return
           notify({
             tone: 'warning',
-            title: '自动分解完成但没有生成候选',
-            message: '运行结果没有写进候选列表；请重试或查看运行记录。'
+            title: '自动分解完成，没有生成方案',
+            message: '结果未能保存，请重试。'
           })
         } catch {
           // 候选刷新失败由查询自身的重试与错误提示承担，这里不叠加第二条提示。
@@ -653,7 +653,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     if (candidate === undefined) return
     const blockReason = candidateAcceptBlockReason(candidate, layersDocument)
     if (blockReason !== null) {
-      notify({ tone: 'warning', title: '还不能采用候选', message: blockReason })
+      notify({ tone: 'warning', title: '还不能采用', message: blockReason })
       return
     }
     void runAction('accept', async () => {
@@ -717,10 +717,10 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     )
   }
   if (preparationDocumentId.length > 0 && preparationQuery.isPending) {
-    return <StudioLoading label="正在加载准备文档…" />
+    return <StudioLoading label="正在加载准备内容…" />
   }
   if (layersDocumentId.length > 0 && layersQuery.isPending) {
-    return <StudioLoading label="正在加载图层文档…" />
+    return <StudioLoading label="正在加载图层…" />
   }
   if (preparationQuery.isError) {
     return (
@@ -760,11 +760,11 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     currentRun?.errorCode === 'LIVE2D_DECOMPOSE_UNAVAILABLE' ? '分解服务不可用' : '分解失败'
   const baseSummary: string[] = []
   if (selectedSummary === null) {
-    baseSummary.push(selectedCandidate !== null ? '候选内容无法读取' : '还没有图层文档')
+    baseSummary.push(selectedCandidate !== null ? '方案内容无法读取' : '还没有图层')
   } else if (acceptBlockReason !== null && phase !== 'failed' && selectedCandidate?.status !== 'accepted') {
     baseSummary.push(acceptBlockReason)
   } else if (selectedCandidate === null || selectedCandidate.status === 'accepted') {
-    baseSummary.push('图层文档已就绪')
+    baseSummary.push('图层已就绪')
   } else {
     baseSummary.push('采用后解锁图层工作台')
   }
@@ -774,9 +774,9 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
       : busy !== null
         ? '正在处理…'
         : activeRunRunning
-          ? `正在自动分解${runElapsedLabel === null ? '' : ` · 已用时 ${runElapsedLabel}`} · 可以离开，任务在后台继续`
+          ? `正在自动分解${runElapsedLabel === null ? '' : ` · 已用时 ${runElapsedLabel}`} · 可离开，任务在后台继续`
           : phase === 'failed'
-            ? `${failureSummary} · 已保留错误记录，可以重试或直接导入`
+            ? `${failureSummary} · 已保留错误记录，可重试或导入`
             : baseSummary.join(' · ')
 
   return (
@@ -875,8 +875,8 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
                     </Button>
                   </div>
                 ) : null}
-                <section className={styles.pathBlock} aria-label="生成图层文档">
-                  <h2 className={styles.pathTitle}>生成图层文档</h2>
+                <section className={styles.pathBlock} aria-label="生成图层">
+                  <h2 className={styles.pathTitle}>生成图层</h2>
                   <Button size="sm" variant="primary" disabled={controlsDisabled} onClick={openMethodModal}>
                     选择分解方式
                   </Button>
@@ -904,6 +904,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
             <AgentRunPanel
               runId={currentRun.id}
               title={currentRun.label}
+              name="图层助手"
               editRun={activeEditRun === null ? null : { id: activeEditRun.id, status: activeEditRun.status }}
               onAcceptEditRun={accept}
               onRejectEditRun={reject}
@@ -917,7 +918,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
         open={psdModalOpen}
         onOpenChange={setPsdModalOpen}
         title="导入自己的 PSD"
-        description="导入会直接写入图层文档，可撤销。"
+        description="导入会直接替换当前图层，可撤销。"
       >
         <PsdImportControl
           variant="plain"

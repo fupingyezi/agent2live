@@ -414,7 +414,7 @@ export function reduceChatWorkbench(
         phase: 'applying',
         events: [
           ...state.events.map((item) => ({ ...item, status: 'done' as const })),
-          event('apply', '应用候选结果', '校验图层边界并生成可撤销 patch')
+          event('apply', '应用改动', '校验图层边界并生成可撤销 patch')
         ]
       }
     }

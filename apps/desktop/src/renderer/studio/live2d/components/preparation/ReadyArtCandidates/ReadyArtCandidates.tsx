@@ -62,14 +62,14 @@ export const ReadyArtCandidates: React.FC<ReadyArtCandidatesProps> = ({
   const total = readyArt.length + planChanges.length
 
   return (
-    <section className={styles.card} aria-label="待审查候选" data-testid="ready-art-candidates">
+    <section className={styles.card} aria-label="待审查立绘" data-testid="ready-art-candidates">
       <header className={styles.cardHeader}>
-        <h2 className={styles.cardTitle}>待审查候选</h2>
+        <h2 className={styles.cardTitle}>待审查立绘</h2>
         <span className={styles.meta}>{total} 项</span>
       </header>
 
       {error ? <InlineNotice tone="danger">{error}</InlineNotice> : null}
-      {total === 0 ? <p className={styles.muted}>还没有待审查的候选。</p> : null}
+      {total === 0 ? <p className={styles.muted}>没有待审查的立绘。</p> : null}
 
       <div className={styles.candidates}>
         {readyArt.map((run) => {
@@ -84,7 +84,7 @@ export const ReadyArtCandidates: React.FC<ReadyArtCandidatesProps> = ({
               data-testid="edit-run-card"
             >
               <header className={styles.checkHeader}>
-                <h3 className={styles.subTitle}>分层用立绘候选{index === null ? '' : ` ${index + 1}`}</h3>
+                <h3 className={styles.subTitle}>分层用立绘{index === null ? '' : ` ${index + 1}`}</h3>
                 <StatusPill label="待接受" tone="accent" />
               </header>
               <div className={styles.previews}>
@@ -92,15 +92,15 @@ export const ReadyArtCandidates: React.FC<ReadyArtCandidatesProps> = ({
                 <span className={styles.arrow} aria-hidden="true">
                   →
                 </span>
-                <CandidateAsset assetId={after} label="新候选" />
+                <CandidateAsset assetId={after} label="新立绘" />
               </div>
               <p className={styles.muted}>{run.intent}</p>
               <div className={styles.row}>
                 <Button size="sm" variant="primary" disabled={busy} onClick={() => onAccept(run.id)}>
-                  接受候选
+                  接受改动
                 </Button>
                 <Button size="sm" variant="quiet" disabled={busy} onClick={() => onReject(run.id)}>
-                  拒绝候选
+                  拒绝改动
                 </Button>
               </div>
             </article>

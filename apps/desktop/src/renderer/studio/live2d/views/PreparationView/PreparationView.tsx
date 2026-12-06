@@ -2,7 +2,7 @@ import React from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Ellipsis } from 'lucide-react'
-import { ActionBar, Button, ChatMessage, Icon, InlineNotice, Menu, useNotification } from '@agent2live/ui-kit'
+import { ActionBar, Banner, Button, ChatMessage, Icon, Menu, useNotification } from '@agent2live/ui-kit'
 import {
   LIVE2D_BOARD_GENERATION_SCHEMA,
   LIVE2D_BOARD_PROMPT_SCHEMA,
@@ -35,6 +35,7 @@ import {
   AgentModelSelect,
   agentMessageDisplays,
   AGENT_SURFACES,
+  MessageActions,
   useAgentSessions
 } from '@studio/agent-chat'
 import { AgentRunPanel } from '../../components/assistant'
@@ -129,7 +130,7 @@ function actionFailureTitle(action: string): string {
       return '取消操作失败'
     case 'accept':
     case 'reject':
-      return '候选操作失败'
+      return '操作失败'
     default:
       return '操作失败'
   }
@@ -696,11 +697,11 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     }
   } else if (boardCandidate !== null) {
     bar = {
-      status: '角色板候选待接受',
+      status: '角色板待接受',
       meta: '接受后替换当前角色板',
       actions: [
         {
-          label: '放弃候选',
+          label: '放弃',
           variant: 'secondary',
           disabled: busyNow,
           onClick: () => reject(boardCandidate)
@@ -781,7 +782,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
 
   let headerBadge: { tone: BadgeTone; label: string } | null = null
   if (assetMode === 'board') {
-    if (boardCandidate !== null) headerBadge = { tone: 'warning', label: '候选' }
+    if (boardCandidate !== null) headerBadge = { tone: 'warning', label: '待接受' }
     else if (view.boardArtAssetId !== null && promptStale) {
       headerBadge = { tone: 'warning', label: '提示词已过期' }
     } else if (view.boardArtAssetId !== null) headerBadge = { tone: 'accent', label: '当前' }
@@ -797,7 +798,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
       footer = { text: '正在生成', link: null }
     } else if (boardCandidate !== null && boardAssetId !== null) {
       footer = {
-        text: '候选角色板',
+        text: '新角色板',
         link:
           view.boardArtAssetId === null ? null : { label: '对比当前', onClick: () => setCompareOpen(true) }
       }
@@ -886,11 +887,11 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   if (documentsQuery.isError) {
     return <StudioError error={documentsQuery.error} onRetry={() => void documentsQuery.refetch()} />
   }
-  if (documentQuery.isPending) return <StudioLoading label="正在加载准备文档…" />
+  if (documentQuery.isPending) return <StudioLoading label="正在加载准备内容…" />
   if (documentQuery.isError || preparationDocument === undefined) {
     return (
       <StudioError
-        error={documentQuery.error ?? new Error('准备文档不可用')}
+        error={documentQuery.error ?? new Error('准备内容不可用')}
         onRetry={() => void documentQuery.refetch()}
       />
     )
@@ -920,7 +921,15 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
             onSubmit={() => startPrompt()}
             onRenameSession={chat.renameSession}
             onDeleteSession={chat.archiveSession}
+            onManageModels={() => navigate('/settings/providers')}
             context={promptCard}
+            dock={
+              stalePromptProposal !== null && activeProposal === null ? (
+                <Banner tone="warning" title="提示词提案已过期">
+                  重新生成后再接受，旧提案不会写回文档。
+                </Banner>
+              ) : null
+            }
             composerDisabled={interactionLocked}
             modelSelect={() => (
               <AgentModelSelect
@@ -933,18 +942,32 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
             )}
             inputRef={composerRef}
           >
-            {stalePromptProposal !== null && activeProposal === null ? (
-              <InlineNotice tone="warning">提示词提案已过期，请重新生成。</InlineNotice>
-            ) : null}
-            {displays.map((message) => (
-              <ChatMessage
-                key={message.id}
-                align={message.role === 'user' ? 'end' : 'start'}
-                {...(message.role === 'assistant' ? { author: '助手' } : {})}
-              >
-                {message.text}
-              </ChatMessage>
-            ))}
+            {displays.map((message, index) => {
+              const retryTarget = displays
+                .slice(0, index)
+                .reverse()
+                .find((candidate) => candidate.role === 'user')
+              return (
+                <ChatMessage
+                  key={message.id}
+                  align={message.role === 'user' ? 'end' : 'start'}
+                  {...(message.role === 'assistant' ? { author: '助手' } : {})}
+                  actions={
+                    message.role === 'user' ? (
+                      <MessageActions role="user" text={message.text} onResend={(text) => startPrompt(text)} />
+                    ) : (
+                      <MessageActions
+                        role="assistant"
+                        text={message.text}
+                        {...(retryTarget === undefined ? {} : { onRetry: () => startPrompt(retryTarget.text) })}
+                      />
+                    )
+                  }
+                >
+                  {message.text}
+                </ChatMessage>
+              )
+            })}
             {displays.length === 0 && lastPromptFeedback.length > 0 && (promptRunning || promptFailed) ? (
               <ChatMessage align="end">
                 <span data-testid="prep-chat-intent">{lastPromptFeedback}</span>
@@ -962,7 +985,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
             ) : null}
             {promptFailed ? (
               <ChatMessage align="start" author="助手">
-                <span data-testid="prep-chat-error">请求失败，输入已保留，重新发送即可。</span>
+                <span data-testid="prep-chat-error">请求失败，输入已保留，可重新发送。</span>
               </ChatMessage>
             ) : null}
             {displays.length === 0 && !promptRunning && !boardGenerating && !promptFailed ? (
@@ -971,8 +994,8 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                   ? '提示词已更新，可重新生成角色板。'
                   : view.boardPrompt !== null
                     ? boardCandidate === null
-                      ? '说明需要修改的地方，先看整段差异。'
-                      : '角色板候选已生成，接受后替换当前角色板。'
+                      ? '描述需要修改的内容，并查看整段差异。'
+                      : '新角色板已生成，接受后替换当前角色板。'
                     : sourceMissing
                       ? '来源立绘未确认，请先在立绘工作台选择。'
                       : '描述想要的角色板，参考来源立绘写成提示词。'}
@@ -988,7 +1011,8 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                 <span key={run.id} className={styles.runMonitor}>
                   <AgentRunPanel
                     runId={run.id}
-                    title="正在写角色板提示词"
+                    title="生成角色板提示词"
+                    name="助手"
                     editRun={null}
                     onRunStatusChange={(status) => settleRun(run.id, status)}
                   />
@@ -1076,7 +1100,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                   <span>
                     {view.boardPrompt === null
                       ? '先写提示词，再生成角色板'
-                      : '点击底栏的生成按钮，用当前提示词生成角色板'}
+                      : '用底栏生成按钮生成角色板'}
                   </span>
                 </div>
               ) : shownAssetId === null ? (
@@ -1125,7 +1149,8 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
               <span key={run.id} className={styles.runMonitor}>
                 <AgentRunPanel
                   runId={run.id}
-                  title="正在生成角色板"
+                  title="生成角色板"
+                  name="助手"
                   editRun={null}
                   onRunStatusChange={(status) => settleRun(run.id, status)}
                   onProgressChange={setBoardProgress}

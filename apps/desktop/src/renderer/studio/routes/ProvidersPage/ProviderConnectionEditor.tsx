@@ -210,7 +210,7 @@ export const ProviderConnectionEditor: React.FC<ProviderConnectionEditorProps> =
             <p className={styles['provider-toggle-hint']!}>
               {legacyMock
                 ? 'Mock 旧连接只保留启用状态，不访问网络。'
-                : '真实供应商只有在密钥保存成功并通过校验后才会启用。'}
+                : '真实供应商在密钥保存并通过校验后启用。'}
             </p>
           </div>
           <Switch

@@ -98,7 +98,7 @@ export const ArtVersionView: React.FC<ArtVersionViewProps> = ({
       <div className={styles['wb3-version-empty']!} data-testid="wb3-art-version-view">
         <EmptyState
           title="还没有当前立绘"
-          description="在提示词工作台生成一组候选，选中其中一张后会成为唯一当前立绘。"
+          description="在提示词工作台生成一组图，选中一张后成为当前立绘。"
           action={
             <Button variant="primary" onClick={onBackToPrompt}>
               去提示词工作台
@@ -148,7 +148,7 @@ export const ArtVersionView: React.FC<ArtVersionViewProps> = ({
           />
           <div className={styles['wb3-current-note']!}>
             <strong>修改从这里开始</strong>
-            <p>不满意时继续修改提示词并生成新候选。新候选会和这张图对比，最多选一张替换。</p>
+            <p>继续修改提示词生成新图，与当前图对比，最多选一张替换。</p>
           </div>
           {error ? (
             <div>

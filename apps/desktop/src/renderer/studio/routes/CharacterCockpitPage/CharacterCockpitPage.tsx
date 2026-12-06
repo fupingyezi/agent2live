@@ -229,7 +229,7 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
           </Button>
           <Button asChild>
             <Link to={workbenchPath ?? '#'} data-testid="open-art-workbench" aria-disabled={!workbenchPath}>
-              {activeArtVersion ? '继续创作' : '出第一张立绘'}
+              {activeArtVersion ? '继续创作' : '生成首张立绘'}
             </Link>
           </Button>
         </div>
@@ -246,17 +246,17 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
             <StatusPill label={statusLabel} tone={justCreated ? 'warning' : 'success'} />
           </header>
           <h2 {...(justCreated ? { 'data-testid': 'character-artwork-empty' } : {})}>
-            {justCreated ? '提示词写好，还没有出图' : '从候选里挑出可用版本'}
+            {justCreated ? '提示词已保存，尚未生成' : '从结果里挑出可用版本'}
           </h2>
           <p {...(justCreated ? { 'data-testid': 'character-draft-status' } : {})}>
             {justCreated
               ? `${referenceCount} 张参考图 · 提示词版本已保存`
               : progress
                 ? `${formatPercent(progress.percent)} · ${progress.nextLabel}`
-                : '继续完善提示词与参考图'}
+                : '完善提示词与参考图'}
           </p>
           {workbenchPath ? (
-            <Link to={workbenchPath}>{justCreated ? '去出立绘' : '打开立绘工作台'}</Link>
+            <Link to={workbenchPath}>{justCreated ? '去生成立绘' : '打开立绘工作台'}</Link>
           ) : null}
         </article>
         <article className={styles['role-stage-card']!} data-state="waiting">
@@ -265,7 +265,7 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
             <StatusPill label="等立绘" tone="neutral" />
           </header>
           <h2>{justCreated ? '等立绘定下来' : '等待立绘完成'}</h2>
-          <p>立绘出图后解锁</p>
+          <p>立绘生成后解锁</p>
         </article>
         <article className={styles['role-stage-card']!} data-state="upcoming">
           <header>
@@ -301,7 +301,7 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
                 >
                   <span>{step.name}</span>
                   <strong>{step.value}</strong>
-                  <small>{index === 0 ? (activeArtVersion ? '已完成' : '等出图') : '等待前一步'}</small>
+                  <small>{index === 0 ? (activeArtVersion ? '已完成' : '待生成') : '等待前一步'}</small>
                 </div>
                 {index < 3 ? <span className={styles['role-pipeline-arrow']!}>›</span> : null}
               </React.Fragment>
@@ -372,16 +372,16 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
 
       <section className={styles['role-qc-card']!}>
         <header>
-          <strong>{justCreated ? '还没有出图' : '待检查项'}</strong>
+          <strong>{justCreated ? '尚未生成' : '待检查项'}</strong>
           <span>{justCreated ? '零项' : `${promptVersionCount} 个版本`}</span>
         </header>
         {[
           [
             '立绘',
             justCreated ? '提示词与参考图就绪' : '选择一个可用版本',
-            justCreated ? '去出图' : '去查看'
+            justCreated ? '去生成' : '去查看'
           ],
-          ['分层', '等立绘定下来', '等出图'],
+          ['分层', '等立绘定下来', '待生成'],
           ['绑定', '等分层确认', '等分层']
         ].map(([stage, issue, action]) => (
           <div className={styles['role-qc-row']!} key={stage}>
@@ -394,8 +394,8 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
 
       <div className={styles['role-next-step']!}>
         <span aria-hidden="true">→</span>
-        <strong>{justCreated ? '还没出第一张图' : '继续推进当前立绘'}</strong>
-        <Link to={workbenchPath ?? '#'}>{justCreated ? '去出立绘' : '打开工作台'}</Link>
+        <strong>{justCreated ? '尚未生成首张立绘' : '推进当前立绘'}</strong>
+        <Link to={workbenchPath ?? '#'}>{justCreated ? '去生成立绘' : '打开工作台'}</Link>
       </div>
 
       <details className={styles['role-secondary-tools']!} open>

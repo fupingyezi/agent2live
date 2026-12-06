@@ -30,6 +30,14 @@ export type { ChatHistoryGroup, ChatHistoryItem, ChatHistoryProps } from './Chat
 export { ChatRunHeader } from './ChatRunHeader'
 export type { ChatRunHeaderProps } from './ChatRunHeader'
 
+/** 一次运行从执行到收起的完整轨迹：一行标题、三步明细、折行入口。 */
+export { ChatRunTrace } from './ChatRunTrace'
+export type { ChatRunTraceProps, ChatRunTraceStatus, ChatRunTraceStep } from './ChatRunTrace'
+
+/** 权限、澄清等需要用户回应的提示卡。 */
+export { ChatNoticeCard } from './ChatNoticeCard'
+export type { ChatNoticeCardProps } from './ChatNoticeCard'
+
 /** 带标题、摘要和操作区的结果卡。 */
 export { ChatResultCard } from './ChatResultCard'
 export type { ChatResultCardProps } from './ChatResultCard'

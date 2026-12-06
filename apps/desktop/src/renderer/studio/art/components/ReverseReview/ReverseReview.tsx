@@ -55,7 +55,7 @@ export const ReverseReview: React.FC<ReverseReviewProps> = ({
       <SectionHeader
         title="从素材生成提示词"
         description={
-          proposalReady ? `反推候选 · 已接收 ${selected.size} / ${selectableBlocks.length} 块` : '反推候选'
+          proposalReady ? `反推结果 · 已接收 ${selected.size} / ${selectableBlocks.length} 块` : '反推结果'
         }
         actions={
           <StatusPill
@@ -66,7 +66,7 @@ export const ReverseReview: React.FC<ReverseReviewProps> = ({
       />
 
       <p className="muted">
-        {`基准版本 revision ${result.baseDraftRevision}，生成于 ${formatDateTime(result.createdAt)}。应用时只更新已接收的块；未接收的块和已锁定块保持原样。`}
+        {`基于第 ${String(result.baseDraftRevision)} 版，生成于 ${formatDateTime(result.createdAt)}。应用时只更新已接收内容，其余保持不变。`}
       </p>
 
       {result.state ? (
@@ -168,7 +168,7 @@ export const ReverseReview: React.FC<ReverseReviewProps> = ({
         }}
       >
         <p>
-          只应用已接收的 {selected.size} 个块；未接收的块和当前草稿中的其他内容保持不变。应用后不能自动回滚。
+          只应用已接收的 {selected.size} 项，其余内容不变，且无法自动回滚。
         </p>
       </ConfirmModal>
     </section>

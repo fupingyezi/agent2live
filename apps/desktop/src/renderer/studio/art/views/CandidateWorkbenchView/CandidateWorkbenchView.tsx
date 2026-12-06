@@ -69,7 +69,7 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
       <div className={styles['wb3-candidate-empty']!}>
         <EmptyState
           title="还没有生成任务"
-          description="回到提示词工作台，选择一版提示词后生成图片。"
+          description="回到提示词工作台，选择提示词后生成图片。"
           action={
             <Button variant="primary" onClick={onBackToPrompt}>
               去提示词工作台
@@ -118,7 +118,7 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
         ) : null}
         {running ? (
           <div className={styles['wb3-candidates-progress']!}>
-            <strong>正在生成 {generation.count} 张候选</strong>
+            <strong>正在生成 {generation.count} 张图</strong>
             <ProgressBar
               label="生成进度"
               {...(generation.progress === null ? {} : { value: generation.progress })}
@@ -142,7 +142,7 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
         ) : discarded ? (
           <EmptyState
             title="本批已丢弃"
-            description="候选已作废，回到提示词工作台继续调整。"
+            description="本批结果已作废，回到提示词工作台继续调整。"
             action={
               <Button variant="primary" onClick={onBackToPrompt}>
                 去提示词工作台
@@ -157,13 +157,13 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
               </header>
               <div className={styles['wb3-candidate-baseline-image']!}>
                 {!hasBase ? (
-                  <span>这次没有旧立绘，直接从提示词生成。</span>
+                  <span>当前没有旧立绘，直接按提示词生成。</span>
                 ) : baseVersion === null ? (
-                  <span>本次基线暂时不可用。当前立绘仍保持不变。</span>
+                  <span>对比图暂不可用，当前立绘不受影响。</span>
                 ) : baseLoading ? (
                   <span>加载中…</span>
                 ) : baseUrl ? (
-                  <img src={baseUrl} alt="本次生成使用的当前立绘基线" />
+                  <img src={baseUrl} alt="当前立绘" />
                 ) : (
                   <span>无法加载当前立绘</span>
                 )}
@@ -175,7 +175,7 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
                     <span>{formatDateTime(baseVersion.createdAt)}</span>
                   </>
                 ) : hasBase ? (
-                  <span>生成批次已固定旧图，正在等待基线信息</span>
+                  <span>正在读取对比图</span>
                 ) : (
                   <span>提示词驱动的新起点</span>
                 )}
@@ -203,7 +203,7 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
             : failed
               ? '生成失败'
               : selectedCount === 0
-                ? '请选择一张候选 · 选中后会替换当前立绘'
+                ? '选择一张图 · 选中后替换当前立绘'
                 : `已选 ${selectedCount} 张 · 将替换当前立绘`
         }
       >
@@ -232,7 +232,7 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
           onDiscard()
         }}
       >
-        <p>本批候选会被标记为已丢弃，不会删除历史记录，也不会影响当前立绘。</p>
+        <p>本批结果标记为已丢弃，当前立绘不受影响。</p>
       </ConfirmModal>
     </div>
   )

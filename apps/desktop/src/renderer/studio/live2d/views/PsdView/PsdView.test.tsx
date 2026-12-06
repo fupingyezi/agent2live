@@ -405,8 +405,8 @@ describe('PsdView', () => {
     await waitForPage()
 
     const card = await screen.findByTestId('layer-candidate-cand-1')
-    expect(within(card).queryByRole('button', { name: '接受候选' })).not.toBeInTheDocument()
-    expect(within(card).getByText(/旧的图层版本/)).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: '接受改动' })).not.toBeInTheDocument()
+    expect(within(card).getByText(/旧的图层内容/)).toBeInTheDocument()
     expect(within(card).getByText('校验未通过')).toBeInTheDocument()
   })
 
@@ -430,13 +430,13 @@ describe('PsdView', () => {
       expect(within(card).getByText(label)).toBeInTheDocument()
     }
     expect(within(card).getByRole('button', { name: '预览' })).toBeEnabled()
-    expect(within(card).getByRole('button', { name: '接受候选' })).toBeEnabled()
+    expect(within(card).getByRole('button', { name: '接受改动' })).toBeEnabled()
     expect(within(card).getByRole('button', { name: '微调' })).toBeEnabled()
-    expect(within(card).getByRole('button', { name: '拒绝候选' })).toBeEnabled()
+    expect(within(card).getByRole('button', { name: '拒绝改动' })).toBeEnabled()
 
     const actionBar = screen.getByTestId('workbench-actions')
-    expect(within(actionBar).getByRole('button', { name: '丢弃候选' })).toBeEnabled()
-    expect(within(actionBar).getByRole('button', { name: '接受候选' })).toBeEnabled()
+    expect(within(actionBar).getByRole('button', { name: '丢弃' })).toBeEnabled()
+    expect(within(actionBar).getByRole('button', { name: '接受改动' })).toBeEnabled()
     expect(within(actionBar).queryByRole('button', { name: '返回图层' })).not.toBeInTheDocument()
     expect(within(actionBar).queryByRole('button', { name: '提交修改' })).not.toBeInTheDocument()
   })
@@ -691,8 +691,8 @@ describe('PsdView', () => {
     expect(screen.getByRole('button', { name: '魔棒 W' })).toBeDisabled()
 
     const card = screen.getByTestId('psd-empty-card')
-    expect(card).toHaveTextContent('图层文档为空')
-    expect(card).toHaveTextContent('回到图层工作台重新采用候选')
+    expect(card).toHaveTextContent('图层为空')
+    expect(card).toHaveTextContent('回到图层工作台重新采用方案')
     expect(within(card).getByRole('link', { name: '回到图层工作台' })).toHaveAttribute(
       'href',
       expect.stringContaining('stage=layers')
@@ -712,8 +712,8 @@ describe('PsdView', () => {
     expect(screen.queryByTestId('stage-info-bar')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '魔棒 W' })).toBeDisabled()
     const card = screen.getByTestId('psd-empty-card')
-    expect(card).toHaveTextContent('图层文档不可用')
-    expect(card).toHaveTextContent('回到图层工作台重新采用候选')
+    expect(card).toHaveTextContent('图层不可用')
+    expect(card).toHaveTextContent('回到图层工作台重新采用方案')
   })
 
   it('filters the layer tree and keeps thumbnails and footer actions compact', async () => {
@@ -774,10 +774,10 @@ describe('PsdView', () => {
     const card = await screen.findByTestId('layer-candidate-cand-1')
     expect(within(card).getByRole('img', { name: '修改前' })).toBeInTheDocument()
     expect(within(card).getByRole('img', { name: '修改后' })).toBeInTheDocument()
-    expect(within(card).queryByRole('button', { name: '接受候选' })).not.toBeInTheDocument()
-    expect(within(card).getByText(/重新生成候选/)).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: '接受改动' })).not.toBeInTheDocument()
+    expect(within(card).getByText(/重新生成/)).toBeInTheDocument()
     expect(within(card).getByRole('button', { name: '继续微调' })).toBeEnabled()
-    expect(within(card).getByRole('button', { name: '拒绝候选' })).toBeEnabled()
+    expect(within(card).getByRole('button', { name: '拒绝改动' })).toBeEnabled()
   })
 
   it('writes the candidate intent back into the assistant textarea when refining', async () => {
@@ -806,13 +806,13 @@ describe('PsdView', () => {
     await waitForPage()
 
     const card = await screen.findByTestId('layer-candidate-cand-1')
-    expect(screen.getByTestId('psd-candidate-status')).toHaveTextContent('AI 候选被校验阻断')
+    expect(screen.getByTestId('psd-candidate-status')).toHaveTextContent('改动未通过校验')
     expect(within(card).getByText('校验未通过')).toBeInTheDocument()
-    expect(within(card).queryByRole('button', { name: '接受候选' })).not.toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: '接受改动' })).not.toBeInTheDocument()
     expect(within(card).getByRole('button', { name: '继续微调' })).toBeEnabled()
     expect(within(card).getByText(/越界改动/)).toBeInTheDocument()
     expect(screen.getByTestId('psd-action-accept')).toBeDisabled()
-    expect(screen.getByTestId('psd-action-status')).toHaveTextContent('越界改动没有写入图层文档')
+    expect(screen.getByTestId('psd-action-status')).toHaveTextContent('越界改动未保存')
   })
 
   it('adopts an accepted candidate and refreshes document, operations and candidate queries', async () => {
@@ -829,7 +829,7 @@ describe('PsdView', () => {
     const operationCalls = queryApi.listLive2DOperations.mock.calls.length
     const candidateCalls = queryApi.listLayerAgentRuns.mock.calls.length
 
-    await user.click(within(card).getByRole('button', { name: '接受候选' }))
+    await user.click(within(card).getByRole('button', { name: '接受改动' }))
 
     await waitFor(() => {
       expect(mutationApi.acceptEditRun).toHaveBeenCalledWith('doc-layers', 'cand-1', 4)

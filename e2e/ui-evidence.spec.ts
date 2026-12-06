@@ -120,7 +120,7 @@ test('captures axe, token lint, and 1440x900 visual baselines', async () => {
     )
     await page.getByLabel('上传参考图').setInputFiles(references)
     await expect(page.locator('[data-testid="character-reference-card"]')).toHaveCount(6)
-    await expect(page.getByText('6 张已满，删除一张后继续上传')).toBeVisible()
+    await expect(page.getByText('已达 6 张上限，删除后可继续上传')).toBeVisible()
     await page.mouse.move(0, 0)
     await capture('new-character-full')
 
@@ -210,7 +210,7 @@ test('captures axe, token lint, and 1440x900 visual baselines', async () => {
     })
     await expect(page.locator('[data-testid="wb3-generation-params"]')).toContainText('张数 4 张')
     await expect(page.locator('[data-testid="wb3-candidate-card"]')).toHaveCount(4)
-    await expect(page.locator('[data-testid="wb3-candidate-card"]').first()).toContainText('候选 1')
+    await expect(page.locator('[data-testid="wb3-candidate-card"]').first()).toContainText('图 1')
     const candidateWidths = await page
       .locator('[data-testid="wb3-candidate-card"]')
       .evaluateAll((cards) => cards.map((card) => Math.round(card.getBoundingClientRect().width)))

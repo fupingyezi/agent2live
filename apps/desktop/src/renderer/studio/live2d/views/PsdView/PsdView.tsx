@@ -125,11 +125,11 @@ const PsdUnavailableWorkbench: React.FC<PsdUnavailableWorkbenchProps> = ({
   onRetry
 }) => {
   const empty = kind === 'empty'
-  const title = empty ? '图层文档为空' : '图层文档不可用'
+  const title = empty ? '图层为空' : '图层不可用'
   const description = empty
-    ? '当前版本还没有可编辑的图层文档，回到图层工作台重新采用候选。'
-    : '图层文档内容无法读取，回到图层工作台重新采用候选。'
-  const statusLabel = empty ? '图层文档为空' : '图层文档不可用'
+    ? '当前版本还没有可编辑的图层，请回到图层工作台重新采用方案。'
+    : '图层内容无法读取，请回到图层工作台重新采用方案。'
+  const statusLabel = empty ? '图层为空' : '图层不可用'
 
   return (
     <WorkbenchLayout
@@ -150,7 +150,7 @@ const PsdUnavailableWorkbench: React.FC<PsdUnavailableWorkbenchProps> = ({
               </Button>
             </div>
           </header>
-          <p className={styles.muted}>{empty ? '还没有图层文档。' : '图层文档不可读，无法加载图层。'}</p>
+          <p className={styles.muted}>{empty ? '还没有图层。' : '图层不可读，无法加载图层。'}</p>
           <div className={styles.layerFooter}>
             <Button size="sm" variant="secondary" disabled>
               新建
@@ -169,7 +169,7 @@ const PsdUnavailableWorkbench: React.FC<PsdUnavailableWorkbenchProps> = ({
           <header className={styles.cardHeader}>
             <h2 className={styles.cardTitle}>AI 图层助手</h2>
           </header>
-          <InlineNotice tone="warning">先恢复图层文档，图层助手暂不可用。</InlineNotice>
+          <InlineNotice tone="warning">先恢复图层，图层助手暂不可用。</InlineNotice>
         </section>
       }
       actionBar={
@@ -274,19 +274,19 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
           input.operations
         )
         const snapshot = snapshotFromDocument(dto)
-        if (snapshot === null) throw new Error('服务端返回的图层文档无法解析。')
+        if (snapshot === null) throw new Error('服务端返回的图层无法解析。')
         return snapshot
       },
       undo: async (input: PsdHistoryInput): Promise<PsdDocumentSnapshot> => {
         const dto = await undoLive2DDocument(input.documentId, input.rowVersion)
         const snapshot = snapshotFromDocument(dto)
-        if (snapshot === null) throw new Error('服务端返回的图层文档无法解析。')
+        if (snapshot === null) throw new Error('服务端返回的图层无法解析。')
         return snapshot
       },
       redo: async (input: PsdHistoryInput): Promise<PsdDocumentSnapshot> => {
         const dto = await redoLive2DDocument(input.documentId, input.rowVersion)
         const snapshot = snapshotFromDocument(dto)
-        if (snapshot === null) throw new Error('服务端返回的图层文档无法解析。')
+        if (snapshot === null) throw new Error('服务端返回的图层无法解析。')
         return snapshot
       }
     }
@@ -380,9 +380,9 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
           action === 'commit'
             ? '提交图层修改失败'
             : action === 'accept'
-              ? '采用 AI 候选失败'
+              ? '采用 AI 改动失败'
               : action === 'reject'
-                ? '拒绝 AI 候选失败'
+                ? '拒绝 AI 改动失败'
                 : '图层操作失败',
         message: failureText(error)
       })
@@ -545,7 +545,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     })
   }
 
-  if (documentsQuery.isPending) return <StudioLoading label="正在加载图层文档…" />
+  if (documentsQuery.isPending) return <StudioLoading label="正在加载图层…" />
   if (documentsQuery.isError) {
     return (
       <StudioError
@@ -563,13 +563,13 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     return <PsdUnavailableWorkbench kind="empty" layersHref={layersHref} />
   }
 
-  if (documentQuery.isPending) return <StudioLoading label="正在打开图层文档…" />
+  if (documentQuery.isPending) return <StudioLoading label="正在打开图层…" />
   if (documentQuery.isError) {
     return (
       <PsdUnavailableWorkbench
         kind="invalid"
         layersHref={layersHref}
-        message={`图层文档读取失败：${failureText(documentQuery.error)}`}
+        message={`图层读取失败：${failureText(documentQuery.error)}`}
         onRetry={() => {
           void documentQuery.refetch()
         }}
@@ -607,13 +607,13 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const actionStatus =
     activeCandidate !== null && candidateReview !== null
       ? candidateReview.stale
-        ? 'AI 候选已过期 重新生成候选后才能接受'
+        ? '改动已过期 请重新生成'
         : candidateReview.blocked
           ? candidateReview.outOfTargetChanges.length > 0
-            ? 'AI 候选被校验阻断 越界改动没有写入图层文档'
-            : `AI 候选被校验阻断 ${candidateReview.blockReason ?? '候选未通过校验'}`
-          : `AI 候选待接受 改动 ${String(candidateChanges)} 处 接受后写进同一条撤销链`
-      : `最近编辑 ${String(operations.length)} 步 ${store.dirty ? '图层文档有未保存修改' : '图层文档已保存'} 图层 ${String(
+            ? '改动未通过校验 越界改动未保存'
+            : `改动未通过校验 ${candidateReview.blockReason ?? '原因未说明'}`
+          : `改动待接受 ${String(candidateChanges)} 处 接受后可撤销`
+      : `最近编辑 ${String(operations.length)} 步 ${store.dirty ? '图层有未保存修改' : '图层已保存'} 图层 ${String(
           state.items.length
         )}${selection === null ? '' : ` 选区 ${formatPixelCount(selectionSummaryValue.pixels)} px`}`
   const modeOptions = psdViewModes(activeCandidate !== null)
@@ -686,7 +686,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
                   disabled={actionBusy}
                   onClick={() => rejectCandidate(activeCandidate.id)}
                 >
-                  丢弃候选
+                  丢弃
                 </Button>
               )}
               <Button
@@ -695,7 +695,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
                 disabled={acceptDisabled}
                 onClick={() => acceptCandidate(activeCandidate.id)}
               >
-                接受候选
+                接受改动
               </Button>
             </>
           )}
@@ -750,7 +750,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
               tolerance={tolerance}
               contiguous={contiguous}
               readOnly
-              ariaLabel="AI 候选预览"
+              ariaLabel="AI 改动预览"
               testId="psd-candidate-canvas"
               onMaskResult={() => undefined}
               onNudgeSelection={() => undefined}
@@ -758,7 +758,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
               onCancel={() => undefined}
             />
           ) : (
-            <InlineNotice tone="warning">候选内容无法读取，无法生成预览。</InlineNotice>
+            <InlineNotice tone="warning">改动内容无法读取，不能生成预览。</InlineNotice>
           )}
           <footer className={styles.selectionStatus} data-testid="psd-selection-status">
             <span className={styles.selectionStatusText}>

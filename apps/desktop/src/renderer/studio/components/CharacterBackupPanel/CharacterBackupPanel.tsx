@@ -158,7 +158,7 @@ export const CharacterBackupPanel: React.FC<CharacterBackupPanelProps> = ({ char
         ) : null}
         {query.isSuccess && items.length === 0 ? (
           <div data-testid="backup-empty">
-            <EmptyState compact title="还没有备份" description="创建后会在后台导出；完成即可下载 ZIP。" />
+            <EmptyState compact title="还没有备份" description="导出完成后可下载。" />
           </div>
         ) : null}
         {items.length > 0 ? (

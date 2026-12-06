@@ -405,7 +405,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
                 description={
                   hasArtVersion
                     ? 'Live2D 项目已经存在，但还没有从来源立绘创建的版本。'
-                    : '这个美术项目还没有可用的立绘版本；先在立绘工作台保存一版立绘。'
+                    : '这个美术项目还没有可用的立绘版本；先在立绘工作台保存立绘。'
                 }
                 action={
                   hasArtVersion ? (
@@ -472,7 +472,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
               artProjectQuery.isPending
                 ? '正在确认美术项目的活动立绘…'
                 : canCreate
-                  ? '从当前活动立绘创建一个独立的 Live2D 项目；创建后才能编辑准备文档。'
+                  ? '从当前活动立绘创建一个独立的 Live2D 项目；创建后可编辑准备内容。'
                   : '这个美术项目还没有活动立绘版本，无法创建 Live2D 项目。'
             }
             action={
@@ -492,7 +492,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
           />
           {requestedVersionDiffers ? (
             <InlineNotice tone="warning">
-              入口指定的立绘不是当前活动版本；创建会先以活动立绘建立版本，之后可在“切换来源立绘”里创建指定版本。
+              入口指定的立绘不是当前活动版本；创建时以活动立绘建立版本，可在“切换来源立绘”创建指定版本。
             </InlineNotice>
           ) : null}
           {entryError ? (
@@ -617,7 +617,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         <EmptyState
           icon="L2D"
           title="版本不属于当前项目"
-          description="这个深链的版本不属于当前 Live2D 项目，且项目没有活动版本可切换。"
+          description="链接中的版本不属于当前 Live2D 项目，且项目没有可用版本。"
           action={backToCockpit}
         />
       </div>
