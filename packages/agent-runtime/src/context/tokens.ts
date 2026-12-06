@@ -19,11 +19,11 @@ export const SESSION_COMPACT_RATIO = 0.75
 /** Session 最近原文窗口约占上下文预算的比例；至少保留两个根 run。 */
 export const SESSION_TAIL_RATIO = 0.2
 
-/** 触发压缩的上下文预算比例。 */
-export const COMPACTION_BUDGET_RATIO = 0.6
-
-/** 触发压缩的 token 绝对值上限：预算再大也只按这个规模判断。 */
-export const COMPACTION_MAX_TRIGGER_TOKENS = 24_000
+/**
+ * 触发压缩的上下文预算比例。压缩会改写历史中段字节并打掉其后全部前缀缓存，
+ * 只有真正逼近窗口时才值得付这个代价；预算充裕的短 run 永不触发。
+ */
+export const COMPACTION_BUDGET_RATIO = 0.85
 
 /** 文本粗估：中日韩字符按约 1.6 字符/token，其余按约 4 字符/token。 */
 export function estimateTokens(text: string): number {
@@ -59,8 +59,8 @@ export function estimateHistoryTokens(history: readonly AgentMessage[]): number 
   )
 }
 
-/** 压缩触发阈值：预算的固定比例，并受绝对上限约束。 */
+/** 压缩触发阈值：随上下文预算缩放，不在固定绝对额度上提前改写历史。 */
 export function compactionTriggerTokens(contextBudgetTokens?: number): number {
   const budget = contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
-  return Math.min(budget * COMPACTION_BUDGET_RATIO, COMPACTION_MAX_TRIGGER_TOKENS)
+  return budget * COMPACTION_BUDGET_RATIO
 }

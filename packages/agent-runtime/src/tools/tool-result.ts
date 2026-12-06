@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import { AgentRuntimeError } from '../contracts'
-import { defineTool, type ToolHandle } from './definition'
+import { AGENT_TOOL_OUTPUT_LIMIT, defineTool, type ToolHandle } from './definition'
 
-const MAX_TOOL_RESULT_BYTES = 200_000
+const MAX_TOOL_RESULT_BYTES = AGENT_TOOL_OUTPUT_LIMIT
 
 const toolResultReadInputSchema = z
   .object({

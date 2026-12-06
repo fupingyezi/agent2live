@@ -46,6 +46,18 @@ describe('provider catalog', () => {
     }
   })
 
+  it('gives DeepSeek models capability defaults that match the provider contract', () => {
+    const deepseek = FIXED_PROVIDER_PRESETS.find((preset) => preset.id === 'deepseek-chat')!
+    for (const model of deepseek.presetModels) {
+      expect(model.capabilities.chat).toMatchObject({
+        // 只支持 json_object，缓存是自动前缀缓存，不接受 prompt_cache_key。
+        supportsStructuredOutputs: false,
+        supportsPromptCache: false,
+        maxOutputTokens: 8192
+      })
+    }
+  })
+
   it('exposes the documented Seedream size families per Ark image model', () => {
     const ark = FIXED_PROVIDER_PRESETS.find((preset) => preset.id === 'volcengine-ark')!
     const imageModels = ark.presetModels.filter((model) => model.kind === 'image')

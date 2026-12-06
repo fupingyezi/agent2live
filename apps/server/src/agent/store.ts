@@ -235,6 +235,8 @@ interface SubscriberQueue extends Subscriber {
 }
 
 export interface AgentStore extends AgentRunStore, EventSink, AgentEventBus {
+  /** 生产存储按 callId 索引查询工具结果，不随 run 长度线性扫描。 */
+  findToolResult(runId: string, callId: string): Promise<unknown | null>
   enqueueRunInput(record: AgentRunInputRecord): Promise<void>
   claimRunInputs(runId: string): Promise<AgentRunInputRecord[]>
   consumeRunInputs(runId: string, inputIds: readonly string[]): Promise<void>
@@ -1361,6 +1363,29 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     return rows.map(toEvent)
   }
 
+  /**
+   * 压缩后的取回只关心一次调用：按 JSON 字段定位避免长 run 每次读取都扫描全部事件。
+   * 同一 callId 只会有一个 tool.result，取最早一条。
+   */
+  async function findToolResult(runId: string, callId: string): Promise<unknown | null> {
+    const row = db
+      .prepare(
+        `select payload_json from agent_events
+         where run_id = ? and kind = 'tool.result'
+           and json_extract(payload_json, '$.callId') = ?
+         order by seq asc
+         limit 1`
+      )
+      .get(runId, callId) as { payload_json: string } | undefined
+    if (!row) return null
+    try {
+      const payload = JSON.parse(row.payload_json) as { result?: unknown }
+      return 'result' in payload ? payload.result : null
+    } catch {
+      return null
+    }
+  }
+
   async function appendMessage(
     runId: string,
     message: { role: AgentMessage['role']; content: unknown }
@@ -1682,6 +1707,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     appendEvent: appendDurable,
     appendDurable,
     readEvents,
+    findToolResult,
     appendMessage,
     listMessages,
     recordToolCall,

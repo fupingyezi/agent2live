@@ -22,6 +22,9 @@ const MAX_INSTRUCTIONS_BYTES = 262_144
 /** 工具名按命名空间保留给宿主：Skill 声明这些前缀意味着它想扩大权限，只能整体拒绝。 */
 const FORBIDDEN_TOOL_PREFIXES = ['system.', 'admin.'] as const
 
+/** 渐进披露的元工具由 Harness 注入：定义白名单授权即可，不应由每个 Skill 重复声明。 */
+const SKILL_META_TOOLS: ReadonlySet<string> = new Set(['skill.read_instructions', 'skill.read_reference'])
+
 /** 可执行文件绝不进入上下文；清单正则已挡掉声明，这里再拦存储返回的未声明文件。 */
 const EXECUTABLE_EXTENSIONS = new Set([
   '.bat',
@@ -274,13 +277,20 @@ export function createSkillRuntime(options: SkillRuntimeOptions): SkillRuntime {
     return { skills, rejected, ignored }
   }
 
+  /**
+   * Skill 必须至少贡献一个定义允许的工具。纯提示词定义绑定带工具声明的 Skill 时，
+   * Skill 的工具会被交集全部裁掉，此处直接判定为无运行资格。
+   */
   function skillToolsAllowed(definition: AgentDefinition, skill: LoadedSkill): boolean {
+    if (definition.allowedTools.length === 0) return skill.allowedTools.length === 0
     const allowed = new Set(definition.allowedTools)
-    if (definition.allowedTools.length === 0) return true
     return skill.allowedTools.some((tool) => allowed.has(tool))
   }
 
-  /** 声明超出定义的 Skill 能力会被交集裁掉；交集为空说明该 Skill 对此运行无可用能力。 */
+  /**
+   * 声明超出定义的 Skill 能力会被交集裁掉；逐项检查之外还验证多个 Skill 的共同授权，
+   * 让“每个都有交集但彼此没有交集”的组合在加载期失败，而不是运行期才报空工具集。
+   */
   function assertSkillToolsAllowed(definition: AgentDefinition, skills: readonly LoadedSkill[]): void {
     for (const skill of skills) {
       if (!skillToolsAllowed(definition, skill)) {
@@ -290,14 +300,22 @@ export function createSkillRuntime(options: SkillRuntimeOptions): SkillRuntime {
         })
       }
     }
+    if (definition.allowedTools.length > 0 && effectiveTools(definition, skills).length === 0) {
+      throw new AgentRuntimeError('SKILL_TOOL_SET_EMPTY', {
+        skills: skills.map((skill) => `${skill.id}@${skill.version}`)
+      })
+    }
   }
 
-  /** Skill 只能收窄定义白名单；多个 Skill 同时生效时取共同授权。 */
+  /**
+   * Skill 只能收窄定义白名单；多个 Skill 同时生效时取共同授权。
+   * 渐进披露的元工具由 Harness 注入并按定义白名单放行，不要求每个 Skill 重复声明。
+   */
   function effectiveTools(definition: AgentDefinition, skills: readonly LoadedSkill[]): string[] {
     const active = skills.filter((skill) => skill.status === 'active')
     if (active.length === 0) return [...definition.allowedTools]
-    return definition.allowedTools.filter((tool) =>
-      active.every((skill) => skill.allowedTools.includes(tool))
+    return definition.allowedTools.filter(
+      (tool) => SKILL_META_TOOLS.has(tool) || active.every((skill) => skill.allowedTools.includes(tool))
     )
   }
 

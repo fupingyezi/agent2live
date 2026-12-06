@@ -97,11 +97,12 @@ export const promptBlockSchema = z
     locked: z.boolean(),
     strength: requirementStrengthSchema.optional(),
     confidence: z.number().min(0).max(1),
-    evidence: z.array(promptEvidenceSchema).max(20),
+    // 可省略字段用 schema 默认值表达，契约本身允许缺省；语义上必须由模型判断的字段仍必填。
+    evidence: z.array(promptEvidenceSchema).max(20).default([]),
     source: promptSourceSchema,
-    priority: z.number().int().min(-1000).max(1000),
-    requirementRefs: z.array(z.string().min(1).max(80)).max(50),
-    materialRefs: z.array(assetIdSchema).max(20)
+    priority: z.number().int().min(-1000).max(1000).default(0),
+    requirementRefs: z.array(z.string().min(1).max(80)).max(50).default([]),
+    materialRefs: z.array(assetIdSchema).max(20).default([])
   })
   .strict()
 

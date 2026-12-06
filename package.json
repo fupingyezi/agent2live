@@ -56,7 +56,7 @@
     "phase0.5:evidence": "node scripts/write-phase0.5-evidence.mjs",
     "phase0:evidence": "node scripts/write-gate-evidence.mjs",
     "phase0:docs": "node scripts/check-official-sources.mjs",
-    "check": "pnpm format:check && pnpm check:code-style && pnpm check:agent-runtime && pnpm typecheck && pnpm test && pnpm test:gate && pnpm check:plans-ignored && pnpm check:no-prohibited",
+    "check": "pnpm format:check && pnpm check:code-style && pnpm check:agent-runtime && pnpm lint:agent-prompts && pnpm typecheck && pnpm test && pnpm test:gate && pnpm check:plans-ignored && pnpm check:no-prohibited",
     "bench:data": "pnpm --filter @agent2live/server bench:data",
     "token:lint": "node scripts/token-lint.mjs"
   },

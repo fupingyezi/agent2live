@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { hashCanonical } from '@agent2live/contracts'
-import { serializableMessages, type PersistedAgentEvent } from '../contracts'
+import { serializableMessages, type AgentMessage, type PersistedAgentEvent } from '../contracts'
 import { chainEventHash, type EnvelopeDraft } from '../events/emitter'
 import {
+  materializeSessionHistory,
   rebuildHistory,
   verifyEventChain,
   verifyReplay,
@@ -492,5 +493,42 @@ describe('verifyEventChain', () => {
       payload: { kind: 'tool.result', callId: 'c1', result: { value: 2 } }
     }
     expect(verifyEventChain(events)).toEqual({ ok: false, seq: 3 })
+  })
+})
+
+describe('materializeSessionHistory', () => {
+  it('drops assembly projections and keeps only the last user delta', () => {
+    const messages: AgentMessage[] = [
+      { role: 'user', text: 'projection one', contextOnly: true },
+      { role: 'assistant', text: 'answer one' },
+      { role: 'user', text: 'projection two', contextOnly: true, retainedText: '转向：保留选区' },
+      { role: 'assistant', text: 'answer two' },
+      { role: 'user', text: 'typed input' }
+    ]
+    expect(materializeSessionHistory(messages)).toEqual([
+      { role: 'assistant', text: 'answer one' },
+      { role: 'user', text: '转向：保留选区' },
+      { role: 'assistant', text: 'answer two' },
+      { role: 'user', text: 'typed input' }
+    ])
+  })
+
+  it('strips the output contract and bounds the retained projection excerpt', () => {
+    const projection = `## task\nintent=keep going ${'x'.repeat(1_500)}`
+    const messages: AgentMessage[] = [
+      { role: 'assistant', text: 'answer' },
+      {
+        role: 'user',
+        text: `${projection}\n\n## output-contract\nReturn exactly one JSON object.`,
+        contextOnly: true
+      }
+    ]
+    const materialized = materializeSessionHistory(messages)
+    expect(materialized[1]).toEqual({ role: 'user', text: projection.slice(0, 1_000) })
+    expect(materialized[1]!.text).not.toContain('output-contract')
+  })
+
+  it('drops an empty assembly message', () => {
+    expect(materializeSessionHistory([{ role: 'user', text: ' ', contextOnly: true }])).toEqual([])
   })
 })

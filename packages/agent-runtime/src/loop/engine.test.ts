@@ -30,6 +30,7 @@ import type {
 import { createDefaultPolicyEngine } from '../policy/engine'
 import type { ApprovalGate, ApprovalRequest } from '../interaction/approval'
 import { verifyReplay } from '../replay/rebuild'
+import { compactedToolResultText } from '../persistence/compaction'
 
 const outputSchema = z.object({ answer: z.number() })
 
@@ -344,6 +345,53 @@ describe('runLoop', () => {
     })
   })
 
+  it('detects truncation from an unbalanced JSON body when finish_reason is missing', async () => {
+    const { input } = baseInput()
+    const gateway: AgentProviderGateway = {
+      async chat() {
+        return {
+          text: '{"answer":42',
+          toolCalls: [],
+          usage: null,
+          providerRequestId: null
+        }
+      }
+    }
+    await expect(runLoop({ ...(input as unknown as LoopInput), gateway })).resolves.toEqual({
+      status: 'failed',
+      code: 'AGENT_OUTPUT_TRUNCATED'
+    })
+  })
+
+  it('keeps json_object on tool steps even when structured outputs are supported', async () => {
+    const registry = createToolRegistry()
+    registry.register(fixtureTool({ id: 'test.ping', concurrency: 'safe' }, async () => ({})))
+    const { gateway: baseGateway, calls } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.ping', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const gateway: AgentProviderGateway = {
+      ...baseGateway,
+      async capabilities() {
+        return { structuredOutputs: true, promptCache: false }
+      }
+    }
+    const { input } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.ping'] })
+    })
+    await expect(runLoop({ ...(input as unknown as LoopInput), gateway })).resolves.toMatchObject({
+      status: 'completed'
+    })
+    // 工具步骤必须保持 json_object：strict JSON Schema 约束的是最终 proposal。
+    expect(calls.map((call) => call.responseFormat)).toEqual(['json', 'json'])
+  })
+
   it('forwards stream deltas as ephemeral message.delta events', async () => {
     const gateway: AgentProviderGateway = {
       async chat(input) {
@@ -423,7 +471,7 @@ describe('runLoop', () => {
     })
   })
 
-  it('fails a tool batch whose combined results exceed the message limit', async () => {
+  it('folds a tool batch whose combined results exceed the message limit', async () => {
     const output = 'x'.repeat(Math.floor(AGENT_TOOL_RESULT_MESSAGE_LIMIT * 0.6))
     const registry = createToolRegistry()
     registry.register(
@@ -443,7 +491,7 @@ describe('runLoop', () => {
         async () => ({ text: output })
       )
     )
-    const { gateway } = gatewayOf([
+    const { gateway, calls } = gatewayOf([
       {
         text: '',
         toolCalls: [
@@ -452,20 +500,24 @@ describe('runLoop', () => {
         ],
         usage: null,
         providerRequestId: null
-      }
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
     ])
     const { input, durable } = baseInput({
       registry,
       definition: definition({ allowedTools: ['test.large'] })
     })
-    await expect(runLoop({ ...(input as unknown as LoopInput), gateway })).resolves.toEqual({
-      status: 'failed',
-      code: 'AGENT_TOOL_RESULT_LIMIT_EXCEEDED'
-    })
-    expect(durable.find((event) => event.kind === 'error')?.payload).toMatchObject({
-      code: 'AGENT_TOOL_RESULT_LIMIT_EXCEEDED',
-      details: { limit: AGENT_TOOL_RESULT_MESSAGE_LIMIT }
-    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    // 超预算的批次改为折叠最早的结果：run 继续，模型可凭 callId 读回原文。
+    const compaction = durable.find((event) => event.kind === 'context.compacted')?.payload as
+      | { replacedCallIds: string[] }
+      | undefined
+    expect(compaction?.replacedCallIds).toEqual(['c1'])
+    const toolMessages = calls[1]!.messages.filter((message) => message.role === 'tool')
+    expect(toolMessages[0]?.text).toBe(compactedToolResultText('c1'))
+    expect(toolMessages[1]?.text).toContain('"ok":true')
+    expect(verifyReplay(durable as PersistedAgentEvent[], [])).toEqual({ ok: true })
   })
 
   it('emits start and completion checkpoints with base hashes', async () => {
@@ -2279,6 +2331,30 @@ describe('runLoop', () => {
       issues: [expect.objectContaining({ path: 'answer', code: 'invalid_type' })]
     })
     expect(verifyReplay(durable as PersistedAgentEvent[], [])).toEqual({ ok: true })
+  })
+
+  it('points an array item repair at the item schema, not the whole array', async () => {
+    const arrayOutput = z.object({ operations: z.array(z.object({ op: z.number().int() })) })
+    const { gateway, calls } = gatewayOf([
+      {
+        text: '{"operations":[{"op":"bad"}]}',
+        toolCalls: [],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"operations":[{"op":1}]}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input } = baseInput({
+      definition: definition({ outputSchema: arrayOutput, outputRepairAttempts: 1 })
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome).toMatchObject({ status: 'completed' })
+    const repair = calls[1]!.messages.find(
+      (message) => message.role === 'user' && message.text.includes('Field schemas')
+    )!
+    // 字段级 schema 只含该 item 的字段定义，不再回退到整个数组 schema。
+    expect(repair.text).toContain('"operations.0.op":{"type":"integer"')
+    expect(repair.text).not.toContain('"items"')
   })
 
   it('lets outputGuard reject dynamic invalid output and repair it', async () => {

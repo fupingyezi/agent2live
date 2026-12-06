@@ -31,6 +31,7 @@ import {
   type AgentStreamItem,
   type ArtifactStore,
   type Clock,
+  type ContextSection,
   type CreateRunInput,
   type EventSink,
   type IdGenerator,
@@ -111,8 +112,14 @@ import { pause } from './timing'
 export { createStoreApprovalGate } from './approval-gate'
 export type { StoreApprovalGate } from './approval-gate'
 
-/** 事件轮询兜底间隔；终态通知优先走内存 deferred，轮询只负责跨进程或漏通知的场景。 */
-const POLL_INTERVAL_MS = 25
+/** 无事件总线时的终态轮询间隔：只在宿主未提供 eventBus 的嵌入场景生效。 */
+const TERMINAL_POLL_MS = 250
+
+/** 持久事件兜底轮询间隔；总线通知负责进程内唤醒，跨进程写入靠这一低频轮询补齐。 */
+const SUBSCRIBE_FALLBACK_MS = 500
+
+/** 能产生工具结果的 run 都可取回被压缩的原文；纯提示词 run 不暴露该工具。 */
+const TOOL_RESULT_READ_TOOL_ID = 'agent.tool_result.read'
 
 export { SESSION_COMPACT_RATIO }
 
@@ -257,6 +264,38 @@ function stringField(record: Record<string, unknown> | null, key: string): strin
   if (!record) return null
   const value = record[key]
   return typeof value === 'string' ? value : null
+}
+
+/**
+ * 能产生工具结果的 run 始终可以取回被折叠的原文；纯提示词定义不暴露该工具。
+ * 该工具由 Harness 注入，定义白名单只负责业务工具授权。
+ */
+function withToolResultRead(allowedTools: readonly string[], definition: AgentDefinition): string[] {
+  const tools = [...allowedTools]
+  if (definition.limits.maxToolCalls <= 0 || tools.includes(TOOL_RESULT_READ_TOOL_ID)) return tools
+  tools.push(TOOL_RESULT_READ_TOOL_ID)
+  return tools
+}
+
+/** 编排阶段是硬约束：渲染成稳定上下文节，模型不必靠错误码反推顺序与数量。 */
+function workflowStagesSection(definition: AgentDefinition): ContextSection | null {
+  const stages = definition.orchestration?.stages
+  if (!stages || stages.length === 0) return null
+  const lines = stages.map((stage, index) => {
+    const nodeType = stage.nodeType ?? 'agent'
+    const count =
+      stage.minCount === stage.maxCount ? `exactly ${stage.maxCount}` : `${stage.minCount}-${stage.maxCount}`
+    return `${index + 1}. ${stage.definitionId} (${nodeType}): ${count}`
+  })
+  return {
+    id: 'workflow-stages',
+    kind: 'summary',
+    text: [
+      'Dispatch children with orchestration.dispatch in the following stages:',
+      ...lines,
+      'A later stage is rejected until every prior stage has reached its minimum count.'
+    ].join('\n')
+  }
 }
 
 /**
@@ -1320,10 +1359,13 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     if (deps.artifacts && !handles.some((handle) => handle.id === 'artifact.read')) {
       registry.register(createArtifactReadTool(deps.artifacts))
     }
-    if (!handles.some((handle) => handle.id === 'agent.tool_result.read')) {
+    if (!handles.some((handle) => handle.id === TOOL_RESULT_READ_TOOL_ID)) {
       registry.register(
         createToolResultReadTool({
           async read(currentRunId, callId) {
+            // 存储层支持按 callId 定位时走索引查询；没有该能力的嵌入来源退回事件扫描。
+            const lookup = deps.runStore.findToolResult
+            if (lookup) return lookup.call(deps.runStore, currentRunId, callId)
             const events = await deps.runStore.readEvents(currentRunId, 0)
             for (const event of events) {
               const payload = eventRecord(event)
@@ -1560,31 +1602,30 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         try {
           // 会话前缀先于本 run 的事件进入模型历史；恢复时它也必须参与请求 hash 复算。
           sessionPrefix = (await prepareSessionHistory(run)).messages
+          // 运行时与重放必须使用同一份物化前缀：旧装配全文退化为有界摘录。
+          const replayPrefix = materializeSessionHistory(sessionPrefix)
           // 恢复只接受可重放的记录：请求 hash、系统提示词承诺与历史重建任一不符都拒绝继续。
-          const replay = verifyReplay(existing, sessionPrefix)
+          const replay = verifyReplay(existing, replayPrefix)
           if (!replay.ok) {
             throw new AgentRuntimeError('AGENT_REPLAY_INVALID', {
               reason: 'REQUEST_HASH_MISMATCH',
               seq: replay.seq
             })
           }
+          // 显式升级版本表示作者声明变更兼容，恢复继续；未升级而 hash 漂移按定义被改写拒绝。
           const systemCheck = verifySystemPolicy(
             existing,
             definition.systemPolicy,
             definition.systemPolicyVersion
           )
-          if (systemCheck !== 'ok') {
+          if (systemCheck === 'system_changed') {
             throw new AgentRuntimeError('AGENT_SYSTEM_POLICY_CHANGED', {
-              reason:
-                systemCheck === 'version_changed' ? 'SYSTEM_POLICY_VERSION_CHANGED' : 'SYSTEM_HASH_MISMATCH'
+              reason: 'SYSTEM_HASH_MISMATCH'
             })
           }
           // 崩溃点落在 user 与 assistant 事件之间时，重建历史已含该输入，循环仍会按投影再装配
           // 一条；相邻 user 消息对重放 hash 是一致的，待持久执行复用未消费输入后再消除。
-          initialHistory = await resolveHistoryMedia(
-            rebuildHistory(existing, materializeSessionHistory(sessionPrefix)),
-            deps.media
-          )
+          initialHistory = await resolveHistoryMedia(rebuildHistory(existing, replayPrefix), deps.media)
         } catch (error) {
           const code = error instanceof AgentRuntimeError ? error.code : 'AGENT_REPLAY_INVALID'
           const details =
@@ -1626,15 +1667,16 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         }
         activeSkills = prepared.skills
       }
-      const allowedTools =
+      const skillScopedTools =
         activeSkills.length === 0
           ? definition.allowedTools
           : skillRuntimeOf().effectiveTools(definition, activeSkills)
-      if (definition.allowedTools.length > 0 && allowedTools.length === 0) {
+      if (definition.allowedTools.length > 0 && skillScopedTools.length === 0) {
         await emitter.emit({ kind: 'error', code: 'SKILL_TOOL_SET_EMPTY', retryable: false })
         await failRun(run.id, 'SKILL_TOOL_SET_EMPTY')
         return
       }
+      const allowedTools = withToolResultRead(skillScopedTools, definition)
       const registry = await buildToolRegistry(run, definition, activeSkills, allowedTools, controller.signal)
       const orchestration = definition.orchestration
       const approvalGate = deps.approvalGate
@@ -1661,6 +1703,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           clock: deps.clock
         })
       )
+      // 阶段计划在 run 内不变，随每次装配进入上下文并参与 contextHash。
+      const workflowSection = workflowStagesSection(definition)
       const outcome = await runLoop({
         runId: run.id,
         scope: run.scope,
@@ -1702,6 +1746,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             history: input.history,
             budgetTokens: definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS,
             media: deps.media,
+            ...(workflowSection ? { extraSections: [workflowSection] } : {}),
             ...(input.outputContract ? { outputContract: input.outputContract } : {}),
             ...(input.skillSections ? { skillSections: input.skillSections } : {})
           })
@@ -2740,7 +2785,19 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         if (isTerminalRunStatus(run.status)) finish(run)
       }
       const consumeEvents = async (): Promise<void> => {
-        if (!eventIterator) return
+        // 没有事件总线时保留低频轮询：只靠启动时的一次 inspect 会让未终止的等待永久挂起。
+        if (!eventIterator) {
+          try {
+            while (!done) {
+              await pause(TERMINAL_POLL_MS)
+              if (done) return
+              await inspect()
+            }
+          } catch (error) {
+            fail(error instanceof AgentRuntimeError ? error : new AgentRuntimeError('SYS_INTERNAL'))
+          }
+          return
+        }
         try {
           while (!done) {
             const next = await eventIterator.next()
@@ -2777,6 +2834,21 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         busIterator = null
       }
     }
+    // 总线通知只负责唤醒：持久事件仍从存储读取，通知丢失由低频轮询兜底。
+    let wakePending: (() => void) | null = null
+    let wakePromise: Promise<void> | null = null
+    function wake(): void {
+      const resolve = wakePending
+      wakePending = null
+      wakePromise = null
+      resolve?.()
+    }
+    function waitForWake(): Promise<void> {
+      wakePromise ??= new Promise((resolve) => {
+        wakePending = resolve
+      })
+      return wakePromise
+    }
     if (busIterator) {
       const iterator = busIterator
       const readLive = async (): Promise<void> => {
@@ -2785,9 +2857,12 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             const next = await iterator.next()
             if (next.done || closed) return
             if (next.value.kind === 'live') liveQueue.push(next.value.event)
+            wake()
           }
         } catch {
           // 实时流只服务展示；持久事件与状态轮询才是事实来源
+        } finally {
+          wake()
         }
       }
       void readLive()
@@ -2811,7 +2886,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
           yield { kind: 'status', status: current.status }
           return
         }
-        await pause(POLL_INTERVAL_MS, signal)
+        await Promise.race([waitForWake(), pause(SUBSCRIBE_FALLBACK_MS, signal)])
       }
     } finally {
       closed = true

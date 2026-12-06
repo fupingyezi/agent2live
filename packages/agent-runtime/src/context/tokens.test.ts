@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentMessage } from '../contracts'
 import {
-  COMPACTION_MAX_TRIGGER_TOKENS,
+  COMPACTION_BUDGET_RATIO,
   DEFAULT_CONTEXT_BUDGET_TOKENS,
   MEDIA_TOKEN_ESTIMATE,
   SESSION_COMPACT_RATIO,
@@ -22,18 +22,18 @@ describe('compactionTriggerTokens', () => {
 
   it('derives the trigger from the default budget', () => {
     expect(DEFAULT_CONTEXT_BUDGET_TOKENS).toBe(32_000)
-    expect(compactionTriggerTokens()).toBe(19_200)
-    expect(compactionTriggerTokens(32_000)).toBe(19_200)
+    expect(COMPACTION_BUDGET_RATIO).toBe(0.85)
+    expect(compactionTriggerTokens()).toBe(27_200)
+    expect(compactionTriggerTokens(32_000)).toBe(27_200)
   })
 
-  it('caps the trigger at the absolute limit for large budgets', () => {
-    expect(COMPACTION_MAX_TRIGGER_TOKENS).toBe(24_000)
-    expect(compactionTriggerTokens(60_000)).toBe(24_000)
-    expect(compactionTriggerTokens(400_000)).toBe(24_000)
+  it('scales with the declared budget without an absolute cap', () => {
+    expect(compactionTriggerTokens(60_000)).toBe(51_000)
+    expect(compactionTriggerTokens(400_000)).toBe(340_000)
   })
 
-  it('scales below the cap with the declared budget', () => {
-    expect(compactionTriggerTokens(10_000)).toBe(6_000)
+  it('leaves smaller budgets proportional', () => {
+    expect(compactionTriggerTokens(10_000)).toBe(8_500)
   })
 })
 

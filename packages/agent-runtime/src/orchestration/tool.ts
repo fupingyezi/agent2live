@@ -83,35 +83,47 @@ export interface DispatchToolConfig {
 
 const dispatchNodeTypes = ['agent', 'tool', 'validator', 'sandbox', 'external_agent'] as const
 
-const dispatchInputSchema = z
-  .object({
-    nodeType: z.enum(dispatchNodeTypes),
-    definitionId: z.string().min(1).max(64),
-    definitionVersion: z.string().min(1).max(32),
-    label: z.string().min(1).max(64),
-    task: z.string().min(1).max(4000),
-    context: z.record(z.string(), z.unknown()),
-    writesCandidate: z.boolean(),
-    // 外部节点按注册键定位运行器；其它节点不允许携带，避免同一字段被两种语义复用。
-    externalAgentId: z.string().min(1).max(128).optional()
-  })
-  .strict()
-  .superRefine((value, ctx) => {
-    if (value.nodeType === 'external_agent' && value.externalAgentId === undefined) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['externalAgentId'],
-        message: 'externalAgentId is required for external_agent nodes'
-      })
-    }
-    if (value.nodeType !== 'external_agent' && value.externalAgentId !== undefined) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['externalAgentId'],
-        message: 'externalAgentId is only allowed for external_agent nodes'
-      })
-    }
-  })
+/** 声明 stages 时模型只能看到阶段实际使用的节点类型，避免先选到再被拒。 */
+function dispatchNodeTypesFor(workflow: WorkflowDefinition): DispatchNodeType[] {
+  if (!workflow.stages) return [...dispatchNodeTypes]
+  const staged = new Set<DispatchNodeType>()
+  for (const stage of workflow.stages) staged.add(stage.nodeType ?? 'agent')
+  const allowed = dispatchNodeTypes.filter((type) => staged.has(type))
+  return allowed.length > 0 ? [...allowed] : ['agent']
+}
+
+function dispatchInputSchemaFor(nodeTypes: readonly DispatchNodeType[]) {
+  const first = nodeTypes[0] ?? 'agent'
+  return z
+    .object({
+      nodeType: z.enum([first, ...nodeTypes.slice(1)]),
+      definitionId: z.string().min(1).max(64),
+      definitionVersion: z.string().min(1).max(32),
+      label: z.string().min(1).max(64),
+      task: z.string().min(1).max(4000),
+      context: z.record(z.string(), z.unknown()),
+      writesCandidate: z.boolean(),
+      // 外部节点按注册键定位运行器；其它节点不允许携带，避免同一字段被两种语义复用。
+      externalAgentId: z.string().min(1).max(128).optional()
+    })
+    .strict()
+    .superRefine((value, ctx) => {
+      if (value.nodeType === 'external_agent' && value.externalAgentId === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['externalAgentId'],
+          message: 'externalAgentId is required for external_agent nodes'
+        })
+      }
+      if (value.nodeType !== 'external_agent' && value.externalAgentId !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['externalAgentId'],
+          message: 'externalAgentId is only allowed for external_agent nodes'
+        })
+      }
+    })
+}
 
 const childRunResultSchema = z
   .object({
@@ -506,7 +518,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
       version: '1.0.0',
       description:
         '向当前编排工作流派发一个子 Agent、工具、验证器、沙箱或外部 Agent 节点，等待其收敛并返回结构化结果与证据新颖度。external_agent 节点必须提供 externalAgentId。',
-      inputSchema: dispatchInputSchema,
+      inputSchema: dispatchInputSchemaFor(dispatchNodeTypesFor(config.workflow)),
       outputSchema: childRunResultSchema,
       sideEffect: 'external',
       approval: 'never',

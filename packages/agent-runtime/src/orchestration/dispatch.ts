@@ -51,6 +51,10 @@ export function checkDispatch(
     const stageIndex = workflow.stages.findIndex((stage) => stage.definitionId === request.definitionId)
     const stage = workflow.stages[stageIndex]
     if (!stage) return { ok: false, code: 'AGENT_DISPATCH_STAGE_NOT_ALLOWED' }
+    // 阶段声明的节点类型同时是派发白名单：同一 definition 不能换一种节点类型绕过阶段。
+    if (stage.nodeType !== undefined && request.type !== stage.nodeType) {
+      return { ok: false, code: 'AGENT_DISPATCH_STAGE_NOT_ALLOWED' }
+    }
     if ((state.dispatchedByDefinition[stage.definitionId] ?? 0) >= stage.maxCount) {
       return { ok: false, code: 'AGENT_DISPATCH_QUOTA_EXCEEDED' }
     }

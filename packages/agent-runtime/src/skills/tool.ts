@@ -1,11 +1,11 @@
 import { z } from 'zod'
 import { AgentRuntimeError } from '../contracts'
-import { defineTool, type ToolContext, type ToolHandle } from '../tools/definition'
+import { AGENT_TOOL_OUTPUT_LIMIT, defineTool, type ToolContext, type ToolHandle } from '../tools/definition'
 import type { SkillRuntime } from './runtime'
 import type { LoadedSkill } from './types'
 
 /** 单次参考读取的硬上限；与 Skill 自身限额、剩余上下文预算取最小后生效。 */
-const MAX_REFERENCE_OUTPUT_BYTES = 262_144
+const MAX_REFERENCE_OUTPUT_BYTES = AGENT_TOOL_OUTPUT_LIMIT
 
 export const skillReadReferenceInputSchema = z
   .object({

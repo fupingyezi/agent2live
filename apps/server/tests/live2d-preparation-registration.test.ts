@@ -11,6 +11,7 @@ import {
   type TargetRequirements
 } from '@agent2live/contracts'
 import {
+  AGENT_TOOL_OUTPUT_LIMIT,
   toolSpecOfHandle,
   validateAgentDefinition,
   type AgentDefinition,
@@ -603,7 +604,7 @@ describe('live2d preparation tools', () => {
       sideEffect: 'read',
       approval: 'never',
       timeoutMs: 120_000,
-      maxOutputBytes: 1_048_576,
+      maxOutputBytes: AGENT_TOOL_OUTPUT_LIMIT,
       concurrency: 'safe',
       scope: { kinds: ['live2dDocument'], requiresBase: true }
     })
@@ -612,7 +613,7 @@ describe('live2d preparation tools', () => {
       sideEffect: 'read',
       approval: 'never',
       timeoutMs: 120_000,
-      maxOutputBytes: 1_048_576,
+      maxOutputBytes: AGENT_TOOL_OUTPUT_LIMIT,
       concurrency: 'safe',
       scope: { kinds: ['live2dDocument'], requiresBase: true }
     })

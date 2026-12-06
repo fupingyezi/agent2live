@@ -34,13 +34,38 @@ const VISION_CHAT_CAPABILITIES: ProviderCapabilities = {
   chat: { maxImages: 6, maxPromptChars: 20_000, supportsVision: true }
 }
 
-function chatModel(id: string, name: string, supportsVision = false): ProviderModelProfile {
+interface ChatCapabilityDefaults {
+  supportsStructuredOutputs?: boolean
+  supportsPromptCache?: boolean
+  maxOutputTokens?: number
+}
+
+/**
+ * DeepSeek 只接受 json_object，不支持 strict JSON Schema；上下文缓存为自动前缀缓存，
+ * 不接受 OpenAI 的 prompt_cache_key。默认值随预设写入，用户勾选错误能力才会发起 400 请求。
+ */
+const DEEPSEEK_CHAT_DEFAULTS: ChatCapabilityDefaults = {
+  supportsStructuredOutputs: false,
+  supportsPromptCache: false,
+  maxOutputTokens: 8192
+}
+
+function chatModel(
+  id: string,
+  name: string,
+  supportsVision = false,
+  defaults: ChatCapabilityDefaults = {}
+): ProviderModelProfile {
+  const base = (supportsVision ? VISION_CHAT_CAPABILITIES : TEXT_CHAT_CAPABILITIES).chat!
   return {
     id,
     name,
     kind: 'chat',
     adapter: 'openai-compatible',
-    capabilities: supportsVision ? VISION_CHAT_CAPABILITIES : TEXT_CHAT_CAPABILITIES
+    capabilities: {
+      schemaVersion: 'provider-capabilities/1',
+      chat: { ...base, ...defaults }
+    }
   }
 }
 
@@ -81,8 +106,8 @@ export const FIXED_PROVIDER_PRESETS: readonly FixedProviderPreset[] = [
     baseUrl: 'https://api.deepseek.com/v1',
     flavor: 'deepseek',
     presetModels: [
-      chatModel('deepseek-flash', 'DeepSeek-V4.1-Flash', true),
-      chatModel('deepseek-v4-pro', 'DeepSeek-V4-Pro')
+      chatModel('deepseek-flash', 'DeepSeek-V4.1-Flash', true, DEEPSEEK_CHAT_DEFAULTS),
+      chatModel('deepseek-v4-pro', 'DeepSeek-V4-Pro', false, DEEPSEEK_CHAT_DEFAULTS)
     ]
   },
   {

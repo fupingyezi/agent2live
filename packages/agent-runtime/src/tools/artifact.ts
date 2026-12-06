@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import { AgentRuntimeError, type ArtifactStore } from '../contracts'
-import { defineTool, type ToolContext, type ToolHandle } from './definition'
+import { AGENT_TOOL_OUTPUT_LIMIT, defineTool, type ToolContext, type ToolHandle } from './definition'
 
-/** 单次读取的字节上限：更大的对象只能经摘要引用，不能整块进入模型上下文。 */
-const MAX_ARTIFACT_BYTES = 262_144
+/** 单次读取的字节上限：与循环的工具消息预算同源，更大的对象只能经摘要引用。 */
+const MAX_ARTIFACT_BYTES = AGENT_TOOL_OUTPUT_LIMIT
 
 const ARTIFACT_ID = /^[0-9a-f]{64}$/
 

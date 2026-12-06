@@ -6,7 +6,12 @@ import {
   suitabilityCheckSchema,
   type Live2DDocumentDto
 } from '@agent2live/contracts'
-import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
+import {
+  AGENT_TOOL_OUTPUT_LIMIT,
+  defineTool,
+  type ToolHandle,
+  type ToolScope
+} from '@agent2live/agent-runtime'
 import type { Live2DDocumentService } from '../../live2d/documents'
 import type { AssetService } from '../../services/assets'
 import { MIN_IMAGE_DIMENSION } from '../../images/validate'
@@ -37,7 +42,7 @@ export type PreparationCropId = (typeof PREPARATION_CROP_IDS)[number]
 
 const READ_TIMEOUT_MS = 120_000
 
-const READ_MAX_OUTPUT_BYTES = 1024 * 1024
+const READ_MAX_OUTPUT_BYTES = AGENT_TOOL_OUTPUT_LIMIT
 
 const GENERATE_TIMEOUT_MS = 300_000
 

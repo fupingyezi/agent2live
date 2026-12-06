@@ -26,7 +26,7 @@ import {
   type ToolCallRecord
 } from '../contracts'
 import { chainEventHash, type EnvelopeDraft } from '../events/emitter'
-import { rebuildHistory, verifyReplay } from '../replay/rebuild'
+import { materializeSessionHistory, rebuildHistory, verifyReplay } from '../replay/rebuild'
 
 /** 投影把输入快照渲染成用户消息，便于断言跨 run 历史的顺序与归属。 */
 const projection: ContextProjection = {
@@ -450,6 +450,7 @@ describe('session history across runs', () => {
 
     expect(calls).toHaveLength(2)
     const messages = calls[1]!.messages
+    // 上一 run 只保留有界装配摘录；新 run 按自己的投影重新装配。
     expect(messages.map((message) => message.role)).toEqual(['system', 'user', 'assistant', 'user'])
     expect(messages[1]).toMatchObject({ role: 'user', text: expect.stringContaining('"turn":"first"') })
     expect(messages[2]).toMatchObject({ role: 'assistant', text: '{"ok":true}' })
@@ -484,6 +485,7 @@ describe('session history across runs', () => {
     await harness.awaitTerminal(third.id)
 
     // 只有第一个 run 的 assistant 回复进入历史；失败 run 没有可采信的完整轮次。
+    // 上一 run 只贡献一条有界装配摘录，加上当前 run 自己新装配的用户消息。
     const messages = calls[1]!.messages
     expect(messages.filter((message) => message.role === 'assistant')).toHaveLength(1)
     expect(messages.filter((message) => message.role === 'user')).toHaveLength(2)
@@ -575,7 +577,8 @@ describe('session prefix replay', () => {
     const { harness, calls, store } = setup()
     const prior = await harness.createRun({ ...modelInput, idempotencyKey: 'k-prior' })
     await harness.awaitTerminal(prior.id)
-    const prefix = rebuildHistory(await store.readEvents(prior.id, 0))
+    // 会话前缀按运行时同一规则物化：装配全文退化为有界摘录，真实对话消息保持原样。
+    const prefix = materializeSessionHistory(rebuildHistory(await store.readEvents(prior.id, 0)))
     expect(prefix.map((message) => message.role)).toEqual(['user', 'assistant'])
 
     const contextHash = 'a'.repeat(64)
@@ -626,6 +629,7 @@ describe('session prefix replay', () => {
       'user'
     ])
     expect(messages[2]).toMatchObject({ role: 'assistant', text: '{"ok":true}' })
+    expect(messages[4]).toMatchObject({ role: 'assistant', text: 'prior answer' })
   })
 })
 

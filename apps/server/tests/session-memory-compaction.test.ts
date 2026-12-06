@@ -185,7 +185,8 @@ function currentImages(messages: readonly AgentMessage[]): string[] {
 
 describe('Session memory compaction integration', () => {
   it('keeps five layer runs auditable while bounding ordinary and explicit follow-ups', async () => {
-    const runtime = createRuntime()
+    // 有界装配摘录让会话增长变慢：按默认预算需要更长的逐 run 回复才能触发一次摘要。
+    const runtime = createRuntime({ seedNoteLength: 10_000 })
     const { db, store, harness, definition, summaryMode, summaryCalls, mainCalls, mediaCalls } = runtime
     const scope = { kind: 'live2dDocument', id: 'doc_session_memory' }
     const ensured = await harness.ensureSession({
@@ -246,9 +247,10 @@ describe('Session memory compaction integration', () => {
     const memory = await store.getSessionMemory(sessionId)
     expect(memory).toMatchObject({
       sessionId,
-      throughRunId: seedRuns.at(-1)!.id,
       summary: '用户连续调整了多个图层，并保留了每轮图片的 assetId 索引。'
     })
+    // 摘要覆盖触发时刻之前的已完成 run；其后 run 仍保留在最近窗口里可审计。
+    expect(seedRuns.map((run) => run.id)).toContain(memory?.throughRunId)
     expect(memory?.sourceHash).toMatch(/^[0-9a-f]{64}$/)
     expect(await store.getSessionMemoryFailureCount(sessionId)).toBe(0)
 

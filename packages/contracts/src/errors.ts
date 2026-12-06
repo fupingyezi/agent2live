@@ -1422,6 +1422,94 @@ export const ERROR_REGISTRY = {
     '运行预算已耗尽',
     '步数、工具调用、时长或成本达到上限'
   ),
+  AGENT_BUDGET_WALLTIME: def(
+    'AGENT_BUDGET_WALLTIME',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentBudgetWalltime',
+    'none',
+    '运行时长超限',
+    '运行墙钟超过定义允许的上限'
+  ),
+  AGENT_BUDGET_STEPS: def(
+    'AGENT_BUDGET_STEPS',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentBudgetSteps',
+    'none',
+    '运行步数超限',
+    '循环步数超过定义允许的上限'
+  ),
+  AGENT_BUDGET_TOOLS: def(
+    'AGENT_BUDGET_TOOLS',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentBudgetTools',
+    'none',
+    '工具调用超限',
+    '工具调用次数超过定义允许的上限'
+  ),
+  AGENT_BUDGET_COST: def(
+    'AGENT_BUDGET_COST',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentBudgetCost',
+    'none',
+    '运行成本超限',
+    '用量达到定义声明的成本预算'
+  ),
+  AGENT_BUDGET_LEDGER: def(
+    'AGENT_BUDGET_LEDGER',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentBudgetLedger',
+    'none',
+    '工作流预算已耗尽',
+    '同一工作流的共享账本已被兄弟运行用完'
+  ),
+  AGENT_OUTPUT_TRUNCATED: def(
+    'AGENT_OUTPUT_TRUNCATED',
+    422,
+    'validation',
+    false,
+    'warning',
+    'errors.agentOutputTruncated',
+    'retry',
+    '输出被截断',
+    '模型输出达到长度上限，未能形成完整结构'
+  ),
+  AGENT_SYSTEM_POLICY_CHANGED: def(
+    'AGENT_SYSTEM_POLICY_CHANGED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentSystemPolicyChanged',
+    'none',
+    '提示词已变更',
+    '定义的系统提示词在运行开始后改变且未声明兼容版本'
+  ),
+  SKILL_TOOL_SET_EMPTY: def(
+    'SKILL_TOOL_SET_EMPTY',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.skillToolSetEmpty',
+    'none',
+    'Skill 无可用工具',
+    'Skill 声明的工具与定义白名单的交集为空'
+  ),
   AGENT_PROVIDER_FAILED: def(
     'AGENT_PROVIDER_FAILED',
     502,
@@ -1500,6 +1588,28 @@ export const ERROR_REGISTRY = {
     '冗余分析被拒绝',
     '连续两次分析未产生新证据'
   ),
+  AGENT_DISPATCH_STAGE_NOT_ALLOWED: def(
+    'AGENT_DISPATCH_STAGE_NOT_ALLOWED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentDispatchStageNotAllowed',
+    'none',
+    '阶段未授权',
+    '该定义或节点类型不在工作流声明的阶段里'
+  ),
+  AGENT_DISPATCH_STAGE_ORDER: def(
+    'AGENT_DISPATCH_STAGE_ORDER',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentDispatchStageOrder',
+    'none',
+    '阶段顺序不满足',
+    '前序阶段尚未达到声明的最小数量'
+  ),
   AGENT_OUTPUT_SCHEMA_INVALID: def(
     'AGENT_OUTPUT_SCHEMA_INVALID',
     422,
@@ -1510,6 +1620,17 @@ export const ERROR_REGISTRY = {
     'retry',
     '输出不符合约定',
     '模型最终输出未通过 definition 的输出 schema'
+  ),
+  AGENT_TOOL_RESULT_LIMIT_EXCEEDED: def(
+    'AGENT_TOOL_RESULT_LIMIT_EXCEEDED',
+    422,
+    'resource',
+    false,
+    'warning',
+    'errors.agentToolResultLimitExceeded',
+    'fix_input',
+    '工具结果过大',
+    '单批工具结果超过模型可见消息预算'
   ),
   AGENT_RESULT_ARTIFACT_REQUIRED: def(
     'AGENT_RESULT_ARTIFACT_REQUIRED',

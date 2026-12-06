@@ -1499,7 +1499,7 @@ describe('bounded session history', () => {
         maxSteps: 3,
         maxWallTimeMs: 60_000,
         maxToolCalls: 5,
-        contextBudgetTokens: 1_800
+        contextBudgetTokens: 1_260
       }
     }
     const { harness, runs, store, events } = harnessWith({
@@ -3070,7 +3070,8 @@ describe('resume durable history verification', () => {
   function historyEvents(
     imageHash: string,
     mimeType: AgentImagePart['mimeType'] = 'image/png',
-    systemHash = hashCanonical('sys')
+    systemHash = hashCanonical('sys'),
+    systemPolicyVersion?: string
   ): EventBody[] {
     const contextHash = 'a'.repeat(64)
     const toolSchemaHash = hashCanonical([])
@@ -3080,6 +3081,7 @@ describe('resume durable history verification', () => {
       maxTokens: 100,
       responseFormat: 'json' as const,
       systemHash,
+      ...(systemPolicyVersion === undefined ? {} : { systemPolicyVersion }),
       contextHash
     }
     const requestHash = hashCanonical({
@@ -3129,9 +3131,14 @@ describe('resume durable history verification', () => {
     runId: string,
     imageHash: string,
     mimeType: AgentImagePart['mimeType'] = 'image/png',
-    systemHash = hashCanonical('sys')
+    systemHash = hashCanonical('sys'),
+    systemPolicyVersion?: string
   ): Promise<void> {
-    await appendChainedEvents(store, runId, historyEvents(imageHash, mimeType, systemHash))
+    await appendChainedEvents(
+      store,
+      runId,
+      historyEvents(imageHash, mimeType, systemHash, systemPolicyVersion)
+    )
   }
 
   it('continues a resumed run from the rebuilt durable history', async () => {
@@ -3243,6 +3250,42 @@ describe('resume durable history verification', () => {
     expect(settled.status).toBe('failed')
     expect(settled.errorCode).toBe('AGENT_SYSTEM_POLICY_CHANGED')
     expect(calls).toHaveLength(0)
+  })
+
+  it('resumes when the definition declares a new system policy version', async () => {
+    const calls: ProviderChatInput[] = []
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const mutableDefinition: AgentDefinition = {
+      ...definition,
+      id: 'test.mutable.version',
+      systemPolicyVersion: '1.0.0'
+    }
+    const { harness, runs, store } = harnessWith({
+      definitions: [mutableDefinition],
+      providerGateways: gateway
+    })
+    const run = runRecord({
+      id: 'arun_resume_system_version',
+      status: 'running',
+      definitionId: mutableDefinition.id,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    runs.set(run.id, run)
+    // 记录时的版本与 hash 对应旧提示词；显式升版本表示变更是兼容的。
+    await appendHistory(store, run.id, hashCanonical('ast_1'), 'image/png', hashCanonical('sys'), '1.0.0')
+    mutableDefinition.systemPolicy = 'changed'
+    mutableDefinition.systemPolicyVersion = '2.0.0'
+
+    await harness.resume(run.id)
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.messages.find((message) => message.role === 'system')?.text).toBe('changed')
   })
 
   it('blocks resume when a durable event no longer matches the recorded request', async () => {
@@ -3477,7 +3520,7 @@ describe('resume compaction continuity', () => {
     ...definition,
     id: 'test.compactionResume',
     allowedTools: ['test.blob'],
-    limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 10, contextBudgetTokens: 1200 }
+    limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 10, contextBudgetTokens: 1050 }
   }
 
   function resumeBlobTool(): ToolHandle {
@@ -4143,6 +4186,56 @@ describe('child run orchestration', () => {
     await expect(harness.createChildRun(childRequest('arun_missing', 'call_1'))).rejects.toMatchObject({
       code: 'AGENT_RUN_NOT_FOUND'
     })
+  })
+
+  it('renders declared workflow stages into context and narrows dispatch node types', async () => {
+    const calls: ProviderChatInput[] = []
+    const staged: AgentDefinition = {
+      ...coordinatorDefinition,
+      id: 'test.staged.coordinator',
+      orchestration: {
+        name: 'test.staged.coordinator',
+        allowedChildDefinitionIds: ['test.model', 'test.large-child'],
+        nodeQuotas: { agent: 2, validator: 1 },
+        maxDepth: 2,
+        maxNodes: 4,
+        maxConcurrentReadOnly: 2,
+        stages: [
+          { definitionId: 'test.model', nodeType: 'agent', minCount: 2, maxCount: 2 },
+          { definitionId: 'test.large-child', nodeType: 'validator', minCount: 1, maxCount: 1 }
+        ]
+      }
+    }
+    const { harness } = orchestrationHarness({
+      definitions: [definition, largeChildDefinition, staged],
+      providerGateways: {
+        async chat(input) {
+          calls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const run = await harness.createRun({
+      definitionId: staged.id,
+      definitionVersion: staged.version,
+      scope: { kind: 'test', id: 't1' },
+      context: {},
+      provider: { connectionId: 'conn_1', modelId: 'm' },
+      idempotencyKey: 'k-staged-context'
+    })
+    await harness.awaitTerminal(run.id)
+
+    const user = calls[0]!.messages.find((message) => message.role === 'user')!
+    expect(user.text).toContain('## workflow-stages')
+    expect(user.text).toContain('test.model (agent): exactly 2')
+    expect(user.text).toContain('test.large-child (validator): exactly 1')
+    const dispatch = calls[0]!.tools.find((tool) => tool.name === 'orchestration.dispatch')!
+    const nodeType = (
+      dispatch.parametersJson as {
+        properties: { nodeType: { enum: string[] } }
+      }
+    ).properties.nodeType
+    expect(nodeType.enum).toEqual(['agent', 'validator'])
   })
 
   it('rejects child definitions that declare orchestration', async () => {
@@ -5184,7 +5277,7 @@ describe('skill loading and reference tool', () => {
     expect(payload.rejected).toEqual([{ id: 'layer-helper', version: '1.0.0', reason: 'SKILL_INVALID' }])
   })
 
-  it('loads skill guidance while intersecting unavailable tools out of the run', async () => {
+  it('rejects a tool-bearing skill when the definition allows no tools', async () => {
     const calls: ProviderChatInput[] = []
     const { harness, events } = harnessWith({
       definitions: [skillDefinitionOf({ allowedTools: [] })],
@@ -5202,8 +5295,10 @@ describe('skill loading and reference tool', () => {
       skills: unknown[]
       rejected: Array<{ id: string; version: string; reason: string }>
     }
-    expect(payload.skills).toHaveLength(1)
-    expect(payload.rejected).toEqual([])
+    expect(payload.skills).toEqual([])
+    expect(payload.rejected).toEqual([
+      expect.objectContaining({ id: 'layer-helper', reason: 'SKILL_TOOL_NOT_ALLOWED' })
+    ])
     const user = calls[0]!.messages.find((message) => message.role === 'user')!
     expect(user.text).not.toContain('按角色判断图层归属')
   })
@@ -5274,7 +5369,8 @@ describe('skill loading and reference tool', () => {
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('completed')
     expect((events.get(run.id) ?? []).some((event) => event.kind === 'skill.loaded')).toBe(false)
-    expect(calls[0]!.tools).toEqual([])
+    // 唯一可见的是 Harness 注入的结果读取工具；Skill 元工具没有加载来源。
+    expect(calls[0]!.tools.map((tool) => tool.name)).toEqual(['agent.tool_result.read'])
     expect(toolResults(events, run.id)).toEqual([{ ok: false, code: 'TOOL_NOT_FOUND', detail: null }])
   })
 

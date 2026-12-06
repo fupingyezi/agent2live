@@ -266,9 +266,11 @@ export type DispatchNodeType =
   | 'approval'
   | 'join'
 
-/** Coordinator 的必需阶段；定义 id 与数量共同约束动态派发。 */
+/** Coordinator 的必需阶段；定义 id、节点类型与数量共同约束动态派发。 */
 export interface WorkflowStage {
   definitionId: string
+  /** 该阶段只接受这种派发节点；省略时按 agent 处理。声明 stages 后其它类型不可派发。 */
+  nodeType?: DispatchNodeType
   minCount: number
   maxCount: number
 }
@@ -298,7 +300,10 @@ export interface AgentDefinition {
   version: string
   executionMode: 'model' | 'tool_workflow'
   systemPolicy: string
-  /** 提示词版本用于区分“定义改动”和一般事件损坏；省略时沿用旧记录语义。 */
+  /**
+   * 显式升级表示作者声明本次提示词变更是兼容的，进行中的 run 可以继续；
+   * 未升级而 hash 变化按事件损坏拒绝。省略时沿用旧记录语义。
+   */
   systemPolicyVersion?: string
   allowedTools: readonly string[]
   outputSchema: z.ZodType<unknown>
@@ -956,6 +961,8 @@ export interface AgentRunStore extends LeaseStore {
   ): Promise<void>
   appendEvent(event: PersistedAgentEvent): Promise<void>
   readEvents(runId: string, afterSeq: number): Promise<PersistedAgentEvent[]>
+  /** 按 callId 定位本 run 已持久化的工具结果；存储不支持索引时省略，由调用方退回事件扫描。 */
+  findToolResult?(runId: string, callId: string): Promise<unknown | null>
   appendMessage(runId: string, message: { role: AgentMessage['role']; content: unknown }): Promise<void>
   listMessages(runId: string): Promise<Array<{ role: AgentMessage['role']; content: unknown }>>
   recordToolCall(record: ToolCallRecord): Promise<void>

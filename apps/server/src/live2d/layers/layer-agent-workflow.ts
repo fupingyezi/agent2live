@@ -327,9 +327,9 @@ export const live2dLayerOptimizeDefinition: AgentDefinition = {
     maxNodes: 10,
     maxConcurrentReadOnly: 3,
     stages: [
-      { definitionId: LIVE2D_LAYERS_ANALYZE_ID, minCount: 3, maxCount: 3 },
-      { definitionId: LIVE2D_LAYERS_SCRIPT_ID, minCount: 1, maxCount: 1 },
-      { definitionId: LIVE2D_LAYERS_VERIFY_ID, minCount: 2, maxCount: 2 }
+      { definitionId: LIVE2D_LAYERS_ANALYZE_ID, nodeType: 'agent', minCount: 3, maxCount: 3 },
+      { definitionId: LIVE2D_LAYERS_SCRIPT_ID, nodeType: 'agent', minCount: 1, maxCount: 1 },
+      { definitionId: LIVE2D_LAYERS_VERIFY_ID, nodeType: 'validator', minCount: 2, maxCount: 2 }
     ]
   },
   childFailurePolicy: 'fail_workflow'

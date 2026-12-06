@@ -149,13 +149,24 @@ describe('SkillRuntime', () => {
     expect(changedManifest.skills[0]!.hash).not.toBe(baseline.skills[0]!.hash)
   })
 
-  it('intersects extra skill capabilities away without rejecting the skill', async () => {
+  it('rejects a tool-bearing skill when the definition whitelist is empty', async () => {
     const runtime = createSkillRuntime({ store: storeOf(validFiles) })
     const loaded = await runtime.load([ref])
     const narrowed: AgentDefinition = { ...definition, allowedTools: [] }
     expect(runtime.effectiveTools(narrowed, loaded.skills)).toEqual([])
-    expect(runtime.skillToolsAllowed(narrowed, loaded.skills[0]!)).toBe(true)
-    expect(() => runtime.assertSkillToolsAllowed(narrowed, loaded.skills)).not.toThrow()
+    expect(runtime.skillToolsAllowed(narrowed, loaded.skills[0]!)).toBe(false)
+    expect(() => runtime.assertSkillToolsAllowed(narrowed, loaded.skills)).toThrow('SKILL_TOOL_SET_EMPTY')
+  })
+
+  it('keeps harness meta tools out of the skill intersection', async () => {
+    const runtime = createSkillRuntime({ store: storeOf(validFiles) })
+    const loaded = await runtime.load([ref])
+    const withMeta: AgentDefinition = {
+      ...definition,
+      allowedTools: ['skill.read_instructions', 'layer.read', 'layer.preview']
+    }
+    expect(runtime.effectiveTools(withMeta, loaded.skills)).toEqual(['skill.read_instructions', 'layer.read'])
+    expect(() => runtime.assertSkillToolsAllowed(withMeta, loaded.skills)).not.toThrow()
   })
 
   it('intersects effective tools with every active skill', async () => {

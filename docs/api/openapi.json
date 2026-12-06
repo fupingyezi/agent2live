@@ -4410,7 +4410,8 @@
                                 ],
                                 "additionalProperties": false
                               },
-                              "maxItems": 20
+                              "maxItems": 20,
+                              "default": []
                             },
                             "source": {
                               "type": "string",
@@ -4426,7 +4427,8 @@
                             "priority": {
                               "type": "integer",
                               "minimum": -1000,
-                              "maximum": 1000
+                              "maximum": 1000,
+                              "default": 0
                             },
                             "requirementRefs": {
                               "type": "array",
@@ -4435,7 +4437,8 @@
                                 "minLength": 1,
                                 "maxLength": 80
                               },
-                              "maxItems": 50
+                              "maxItems": 50,
+                              "default": []
                             },
                             "materialRefs": {
                               "type": "array",
@@ -4443,7 +4446,8 @@
                                 "type": "string",
                                 "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
                               },
-                              "maxItems": 20
+                              "maxItems": 20,
+                              "default": []
                             }
                           },
                           "required": [
@@ -4454,11 +4458,7 @@
                             "weight",
                             "locked",
                             "confidence",
-                            "evidence",
-                            "source",
-                            "priority",
-                            "requirementRefs",
-                            "materialRefs"
+                            "source"
                           ],
                           "additionalProperties": false
                         },
@@ -4568,7 +4568,8 @@
                                 ],
                                 "additionalProperties": false
                               },
-                              "maxItems": 20
+                              "maxItems": 20,
+                              "default": []
                             },
                             "source": {
                               "type": "string",
@@ -4584,7 +4585,8 @@
                             "priority": {
                               "type": "integer",
                               "minimum": -1000,
-                              "maximum": 1000
+                              "maximum": 1000,
+                              "default": 0
                             },
                             "requirementRefs": {
                               "type": "array",
@@ -4593,7 +4595,8 @@
                                 "minLength": 1,
                                 "maxLength": 80
                               },
-                              "maxItems": 50
+                              "maxItems": 50,
+                              "default": []
                             },
                             "materialRefs": {
                               "type": "array",
@@ -4601,7 +4604,8 @@
                                 "type": "string",
                                 "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
                               },
-                              "maxItems": 20
+                              "maxItems": 20,
+                              "default": []
                             }
                           },
                           "required": [
@@ -4612,11 +4616,7 @@
                             "weight",
                             "locked",
                             "confidence",
-                            "evidence",
-                            "source",
-                            "priority",
-                            "requirementRefs",
-                            "materialRefs"
+                            "source"
                           ],
                           "additionalProperties": false
                         },
@@ -30311,6 +30311,7 @@
                     "additionalProperties": false
                   },
                   "maxItems": 20,
+                  "default": [],
                   "description": "块对应的图片证据"
                 },
                 "source": {
@@ -30329,6 +30330,7 @@
                   "type": "integer",
                   "minimum": -1000,
                   "maximum": 1000,
+                  "default": 0,
                   "description": "排序优先级"
                 },
                 "requirementRefs": {
@@ -30339,6 +30341,7 @@
                     "maxLength": 80
                   },
                   "maxItems": 50,
+                  "default": [],
                   "description": "关联的需求条目 ID"
                 },
                 "materialRefs": {
@@ -30348,6 +30351,7 @@
                     "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
                   },
                   "maxItems": 20,
+                  "default": [],
                   "description": "关联的素材资产 ID"
                 }
               },
@@ -30359,11 +30363,7 @@
                 "weight",
                 "locked",
                 "confidence",
-                "evidence",
-                "source",
-                "priority",
-                "requirementRefs",
-                "materialRefs"
+                "source"
               ],
               "additionalProperties": false
             },
@@ -30489,6 +30489,7 @@
                     "additionalProperties": false
                   },
                   "maxItems": 20,
+                  "default": [],
                   "description": "块对应的图片证据"
                 },
                 "source": {
@@ -30507,6 +30508,7 @@
                   "type": "integer",
                   "minimum": -1000,
                   "maximum": 1000,
+                  "default": 0,
                   "description": "排序优先级"
                 },
                 "requirementRefs": {
@@ -30517,6 +30519,7 @@
                     "maxLength": 80
                   },
                   "maxItems": 50,
+                  "default": [],
                   "description": "关联的需求条目 ID"
                 },
                 "materialRefs": {
@@ -30526,6 +30529,7 @@
                     "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
                   },
                   "maxItems": 20,
+                  "default": [],
                   "description": "关联的素材资产 ID"
                 }
               },
@@ -30537,11 +30541,7 @@
                 "weight",
                 "locked",
                 "confidence",
-                "evidence",
-                "source",
-                "priority",
-                "requirementRefs",
-                "materialRefs"
+                "source"
               ],
               "additionalProperties": false
             },
@@ -30982,6 +30982,7 @@
                       "additionalProperties": false
                     },
                     "maxItems": 20,
+                    "default": [],
                     "description": "块对应的图片证据"
                   },
                   "source": {
@@ -31000,6 +31001,7 @@
                     "type": "integer",
                     "minimum": -1000,
                     "maximum": 1000,
+                    "default": 0,
                     "description": "排序优先级"
                   },
                   "requirementRefs": {
@@ -31010,6 +31012,7 @@
                       "maxLength": 80
                     },
                     "maxItems": 50,
+                    "default": [],
                     "description": "关联的需求条目 ID"
                   },
                   "materialRefs": {
@@ -31019,6 +31022,7 @@
                       "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
                     },
                     "maxItems": 20,
+                    "default": [],
                     "description": "关联的素材资产 ID"
                   }
                 },
@@ -31030,11 +31034,7 @@
                   "weight",
                   "locked",
                   "confidence",
-                  "evidence",
-                  "source",
-                  "priority",
-                  "requirementRefs",
-                  "materialRefs"
+                  "source"
                 ],
                 "additionalProperties": false,
                 "description": "要新增的提示词块"

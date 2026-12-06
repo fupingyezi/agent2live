@@ -11,7 +11,13 @@ export * from './output/contract'
 export * from './events/emitter'
 
 /** 工具规格、注册句柄与宿主 hook 契约；registry 仅供 Harness 内部使用。 */
-export { defineTool, toolSpecOf, toolSpecOfHandle } from './tools/definition'
+export {
+  AGENT_TOOL_OUTPUT_LIMIT,
+  AGENT_TOOL_RESULT_MESSAGE_LIMIT,
+  defineTool,
+  toolSpecOf,
+  toolSpecOfHandle
+} from './tools/definition'
 export type {
   AgentToolGateway,
   ToolApproval,

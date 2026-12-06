@@ -715,6 +715,29 @@ describe('createAgentStore', () => {
     expect(replay[0]!.kind).toBe('usage')
   })
 
+  it('locates a durable tool result by call id', async () => {
+    const store = setup()
+    await store.createRun(runRecord)
+    for (const [seq, callId, value] of [
+      [1, 'c1', 1],
+      [2, 'c2', 2]
+    ] as const) {
+      await store.appendDurable({
+        schemaVersion: 'agent-chunk/1',
+        eventId: `aevt_tool_${seq}`,
+        runId: 'arun_01A',
+        parentRunId: null,
+        seq,
+        eventHash: String(seq).repeat(64),
+        kind: 'tool.result',
+        payload: { kind: 'tool.result', callId, result: { value } },
+        emittedAt: 1000 + seq
+      })
+    }
+    await expect(store.findToolResult('arun_01A', 'c2')).resolves.toEqual({ value: 2 })
+    await expect(store.findToolResult('arun_01A', 'missing')).resolves.toBeNull()
+  })
+
   it('round-trips checkpoint budgets and snapshot commitments', async () => {
     const store = setup()
     await store.createRun(runRecord)
