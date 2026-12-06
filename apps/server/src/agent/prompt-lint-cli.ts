@@ -1,7 +1,6 @@
-import { live2dAgentDefinitions } from '../live2d/agent-domain'
-import { artworkAgentDefinitions } from './definitions/artwork'
-import { agentDebugChatDefinition } from './definitions/agent-debug-chat'
-import { agentSessionCompactionDefinition } from './definitions/session-compaction'
+import { live2dAgentDefinitions } from '../live2d/agent-definitions'
+import { artworkAgentDefinitions } from '../artwork/agent-definitions'
+import { agentDebugChatDefinition, agentSessionCompactionDefinition } from './agent-definitions'
 import { formatPromptLintIssues, lintAgentPrompts } from './prompt-lint'
 
 const definitions = [

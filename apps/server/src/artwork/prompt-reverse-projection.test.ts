@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { promptReverseOutputSchema } from '@agent2live/contracts'
-import { validateAgentDefinition } from '@agent2live/agent-runtime'
-import { promptReverseAgentDefinition, type PromptReverseSnapshot } from './prompt-reverse'
+import type { PromptSpecV2 } from '@agent2live/contracts'
+import {
+  createPromptReverseProjection,
+  projectPromptReverseSnapshot,
+  type PromptReverseSnapshot
+} from './prompt-reverse-projection'
 
 const assetA = 'ast_01J00000000000000000000000'
 const assetB = 'ast_01J00000000000000000000001'
@@ -24,7 +27,7 @@ function snapshot(overrides: Partial<PromptReverseSnapshot> = {}): PromptReverse
         background: 'transparent',
         aspect: 'portrait'
       }
-    },
+    } satisfies PromptSpecV2,
     submission: {
       id: 'pin_1',
       artProjectId: 'artp_1',
@@ -43,64 +46,10 @@ function snapshot(overrides: Partial<PromptReverseSnapshot> = {}): PromptReverse
 }
 
 function project(overrides: Partial<PromptReverseSnapshot> = {}) {
-  return promptReverseAgentDefinition.projection!.project({
-    snapshot: snapshot(overrides),
-    steers: [],
-    injected: []
-  })
+  return projectPromptReverseSnapshot(snapshot(overrides))
 }
 
-describe('promptReverseAgentDefinition', () => {
-  it('is a valid model definition', () => {
-    expect(validateAgentDefinition(promptReverseAgentDefinition)).toEqual([])
-    expect(promptReverseAgentDefinition.executionMode).toBe('model')
-  })
-
-  it('pins the proposal schema separately from the definition id', () => {
-    expect(promptReverseAgentDefinition.proposalSchema).toBe('prompt-reverse-proposal/1')
-    expect(promptReverseAgentDefinition.proposalSchema).not.toBe(promptReverseAgentDefinition.id)
-  })
-
-  it('uses the reverse output schema for final output', () => {
-    const sample = {
-      blocks: [
-        {
-          id: 'subject.identity',
-          source: 'vision-model',
-          locked: false,
-          category: 'subject',
-          label: '人物',
-          text: '银发少女',
-          weight: 1.2,
-          confidence: 0.8,
-          evidence: [{ assetId: assetA }],
-          priority: 0,
-          requirementRefs: ['req_1'],
-          materialRefs: [assetA]
-        }
-      ],
-      negativeBlocks: [
-        {
-          id: 'negative.avoid',
-          source: 'vision-model',
-          locked: false,
-          category: 'negative',
-          label: '避免项',
-          text: '避免写实皮肤',
-          weight: 1,
-          confidence: 0.8,
-          evidence: [],
-          priority: 0,
-          requirementRefs: [],
-          materialRefs: []
-        }
-      ],
-      warnings: []
-    }
-    expect(promptReverseOutputSchema.safeParse(sample).success).toBe(true)
-    expect(promptReverseAgentDefinition.outputSchema.safeParse(sample).success).toBe(true)
-  })
-
+describe('prompt reverse projection', () => {
   it('renders requirements, material markers and the mock envelope', () => {
     const sections = project({ mockProtocol: true })
     const requirements = sections.find((section) => section.id === 'requirements')
@@ -129,5 +78,13 @@ describe('promptReverseAgentDefinition', () => {
         details: expect.objectContaining({ limit: 64 })
       })
     )
+  })
+
+  it('binds the projection identity to the owning definition', () => {
+    const projection = createPromptReverseProjection('artwork.prompt.reverse', '1.0.0')
+    expect(projection.id).toBe('artwork.prompt.reverse')
+    expect(projection.version).toBe('1.0.0')
+    // 投影与定义同 id 才能让运行期按正确的定义归因上下文。
+    expect(projection.project({ snapshot: snapshot(), steers: [], injected: [] }).length).toBeGreaterThan(0)
   })
 })

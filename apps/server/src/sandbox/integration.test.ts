@@ -469,7 +469,7 @@ export async function main(ctx) {
       const definition: AgentDefinition = {
         id: 'test.sandboxHarness',
         version: '1.0.0',
-        executionMode: 'model',
+        kind: 'single',
         systemPolicy: 'run one sandbox script and propose the result',
         allowedTools: ['sandbox.execute_script'],
         outputSchema: z.object({ summary: z.string() }).strict(),

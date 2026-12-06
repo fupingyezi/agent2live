@@ -4,6 +4,7 @@ import { hashCanonical } from '@agent2live/contracts'
 import { assembleContext, DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/assembler'
 import type {
   AgentDefinition,
+  SingleAgentDefinition,
   AgentMessage,
   AgentProviderGateway,
   PersistedAgentEvent,
@@ -17,18 +18,17 @@ import { createDefaultPolicyEngine } from '../policy/engine'
 import { rebuildHistory, verifyReplay } from '../replay/rebuild'
 import { defineTool, type ToolHandle } from '../tools/definition'
 import { createToolRegistry, type ToolRegistry } from '../tools/registry'
-import { compactionTriggerTokens, estimateHistoryTokens } from '../context/tokens'
 import { compactedToolResultText, compactHistory } from './compaction'
 
 const outputSchema = z.object({ answer: z.number() })
 
 const BLOB_SIZE = 400
 
-function definition(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
+function definition(overrides: Partial<SingleAgentDefinition> = {}): SingleAgentDefinition {
   return {
     id: 'test.compaction',
     version: '1.0.0',
-    executionMode: 'model',
+    kind: 'single',
     systemPolicy: 'sys',
     allowedTools: [],
     outputSchema,

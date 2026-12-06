@@ -11,12 +11,13 @@ import {
   LIVE2D_LAYERS_OPTIMIZE_ID,
   LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   live2dLayerOptimizeDefinition
-} from './layer-agent-workflow'
+} from './agent-definitions'
 import { AppError } from '../../errors'
 import type { AssetService } from '../../services/assets'
 import type { ProviderConnectionService } from '../../services/provider-connections'
 import { resolveChatSelection } from '../preparation/planner'
 import type { Live2DDocumentService } from '../documents'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
 import type { LayerAgentAdapter } from './layer-agent-adapter'
@@ -129,7 +130,7 @@ export class LayerAgentService {
         ? await this.deps.agent.createSession(
             {
               surface: 'live2d.psd',
-              scope: { kind: 'live2dDocument', id: document.id },
+              scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: document.id },
               title: intent.slice(0, 80)
             },
             `live2d.psd.session:${idempotencyKey}`
@@ -140,7 +141,7 @@ export class LayerAgentService {
       run = await this.deps.agent.createRun({
         definitionId: LIVE2D_LAYERS_OPTIMIZE_ID,
         definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-        scope: { kind: 'live2dDocument', id: document.id },
+        scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: document.id },
         context,
         provider: { connectionId: selection.providerConnectionId, modelId: selection.modelId },
         ...(session === null

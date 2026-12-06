@@ -16,7 +16,7 @@ import {
 import { openDatabase } from '../src/db/client'
 import { migrate } from '../src/db/migrate'
 import { createAgentStore } from '../src/agent/store'
-import { agentSessionCompactionDefinition } from '../src/agent/definitions/session-compaction'
+import { agentSessionCompactionDefinition } from '../src/agent/agent-definitions'
 
 const migrations = fileURLToPath(new URL('../migrations', import.meta.url))
 
@@ -38,7 +38,7 @@ afterEach(async () => {
 const layerDefinition: AgentDefinition = {
   id: 'test.layer.session',
   version: '1.0.0',
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: 'Layer Session test assistant.',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean(), note: z.string() }).strict(),

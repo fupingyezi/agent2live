@@ -4,7 +4,7 @@ import {
   type SuitabilityCheckId,
   type TargetRequirements
 } from '@agent2live/contracts'
-import { scriptAuditResultSchema } from '../src/agent/tools/live2d-preparation'
+import { scriptAuditResultSchema } from '../src/live2d/preparation/agent-tools'
 import {
   SCRIPT_AUDIT_THRESHOLDS,
   SCRIPT_AUDIT_VERSION,

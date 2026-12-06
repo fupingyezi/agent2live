@@ -15,7 +15,7 @@ import {
   LIVE2D_PREPARATION_READY_ART_ID,
   LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA,
   preparationPlanOutputSchema
-} from '../src/agent/definitions/live2d-preparation'
+} from '../src/live2d/preparation/agent-definitions'
 import type { AppError } from '../src/errors'
 import { MAX_IMAGE_BYTES } from '../src/images/validate'
 import type { ProviderConnectionService } from '../src/services/provider-connections'

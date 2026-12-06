@@ -17,7 +17,8 @@ import { migrate } from '../db/migrate'
 import { systemClock } from '../services/clock'
 import type { Services } from '../services/container'
 import { createAgentStore, type AgentStore } from './store'
-import { artworkAgentDefinitions } from './definitions/artwork'
+import { coreAgentDefinitions } from './catalog'
+import { artworkAgentDefinitions } from '../artwork/agent-definitions'
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 
@@ -151,7 +152,7 @@ const echoTool = defineTool(
 const workflowDefinition: AgentDefinition = {
   id: 'acceptance.workflow',
   version: '1.0.0',
-  executionMode: 'tool_workflow',
+  kind: 'workflow',
   systemPolicy: 'return the fixed tool result',
   allowedTools: ['acceptance.echo'],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
@@ -165,7 +166,7 @@ const workflowDefinition: AgentDefinition = {
 const modelDefinition: AgentDefinition = {
   id: 'acceptance.model',
   version: '1.0.0',
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: 'return the fixed result',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
@@ -314,10 +315,16 @@ describe('agent layer runtime smoke', () => {
       'artwork.image.generate'
     ])
 
+    // 核心目录只放不绑定域的定义：立绘定义随 artProject 域注册，不再进这里。
+    expect(coreAgentDefinitions.map((definition) => definition.id)).toEqual([
+      'agent.debug.chat',
+      'agent.session.compact'
+    ])
+    // 别名的重复声明只在核心清单里：适配器与目录都必须经由它取定义，不能再各自拼装。
+    const catalog = readFileSync(join(repoRoot, 'apps/server/src/agent/catalog/index.ts'), 'utf8')
+    expect(catalog).toContain('coreAgentDefinitions')
     const adapter = readFileSync(join(repoRoot, 'apps/server/src/agent/adapter.ts'), 'utf8')
-    expect(adapter).toContain('...artworkAgentDefinitions')
-    expect(adapter).toContain('agentDebugChatDefinition')
-    expect(adapter).toContain('agentSessionCompactionDefinition')
+    expect(adapter).toContain('collectAgentDefinitions(domains)')
     expect(adapter.match(/\bcreateAgentHarness\s*\(/g)).toHaveLength(1)
   })
 

@@ -6,6 +6,8 @@ import {
   AgentRuntimeError,
   type AgentChildResultRecord,
   type AgentDefinition,
+  type ChildAgentDefinition,
+  type CoordinatorAgentDefinition,
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
@@ -30,7 +32,7 @@ import { defineTool, type AgentToolGateway } from '../tools/definition'
 const definition: AgentDefinition = {
   id: 'test.lease',
   version: '1.0.0',
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: 'sys',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }),
@@ -55,14 +57,17 @@ const approvalDefinition: AgentDefinition = {
   limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
 }
 
-const childDefinition: AgentDefinition = {
+const childDefinition: ChildAgentDefinition = {
   ...definition,
-  id: 'test.lease.child'
+  id: 'test.lease.child',
+  kind: 'child',
+  role: { nodeType: 'agent', writesCandidate: false }
 }
 
-const coordinatorDefinition: AgentDefinition = {
+const coordinatorDefinition: CoordinatorAgentDefinition = {
   ...definition,
   id: 'test.lease.coordinator',
+  kind: 'coordinator',
   allowedTools: ['orchestration.dispatch'],
   orchestration: {
     name: 'test.lease.flow',

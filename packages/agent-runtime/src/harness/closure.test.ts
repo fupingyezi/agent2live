@@ -54,7 +54,7 @@ const projection: ContextProjection = {
 const definition: AgentDefinition = {
   id: 'fixture.closure',
   version: '1.0.0',
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: 'fixture system',
   allowedTools: ['fixture.echo'],
   outputSchema: z.object({ echo: z.string() }),

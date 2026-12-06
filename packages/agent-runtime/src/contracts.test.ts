@@ -12,11 +12,12 @@ import {
   type NewAgentRunRecord
 } from './contracts'
 
-function definition(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
+/** 校验器测试会故意构造非法组合，因此覆写用宽松字典，再断言成定义。 */
+function definition(overrides: Record<string, unknown> = {}): AgentDefinition {
   return {
     id: 'test.agent',
     version: '1.0.0',
-    executionMode: 'model',
+    kind: 'single',
     systemPolicy: '你是测试助手',
     allowedTools: [],
     outputSchema: z.object({ ok: z.boolean() }),
@@ -25,7 +26,7 @@ function definition(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
     projection: null,
     limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 },
     ...overrides
-  }
+  } as unknown as AgentDefinition
 }
 
 describe('validateAgentDefinition', () => {
@@ -39,7 +40,7 @@ describe('validateAgentDefinition', () => {
       validateAgentDefinition(
         definition({
           proposalSchema: '',
-          executionMode: 'tool_workflow',
+          kind: 'workflow',
           toolWorkflow: [{ toolId: 'test.step', input: {} }]
         })
       )
@@ -110,7 +111,7 @@ describe('validateAgentDefinition', () => {
   })
 
   it('requires tool_workflow definitions to declare at least one tool', () => {
-    expect(validateAgentDefinition(definition({ executionMode: 'tool_workflow' }))).toContain(
+    expect(validateAgentDefinition(definition({ kind: 'workflow' }))).toContain(
       'TOOL_WORKFLOW_REQUIRES_TOOLS'
     )
   })
@@ -119,7 +120,7 @@ describe('validateAgentDefinition', () => {
     expect(
       validateAgentDefinition(
         definition({
-          executionMode: 'tool_workflow',
+          kind: 'workflow',
           allowedTools: ['test.step', 'test.other'],
           toolWorkflow: [{ toolId: 'test.step', input: {} }]
         })
@@ -297,12 +298,13 @@ describe('orchestration definition validation', () => {
   }
 
   it('requires the dispatch tool when orchestration is declared', () => {
-    expect(validateAgentDefinition(definition({ orchestration, limits: orchestrationLimits }))).toContain(
-      'ORCHESTRATION_TOOL_REQUIRED'
-    )
+    expect(
+      validateAgentDefinition(definition({ kind: 'coordinator', orchestration, limits: orchestrationLimits }))
+    ).toContain('ORCHESTRATION_TOOL_REQUIRED')
     expect(
       validateAgentDefinition(
         definition({
+          kind: 'coordinator',
           orchestration,
           allowedTools: ['orchestration.dispatch'],
           limits: orchestrationLimits
@@ -313,11 +315,14 @@ describe('orchestration definition validation', () => {
 
   it('requires a cost budget when orchestration is declared', () => {
     expect(
-      validateAgentDefinition(definition({ orchestration, allowedTools: ['orchestration.dispatch'] }))
+      validateAgentDefinition(
+        definition({ kind: 'coordinator', orchestration, allowedTools: ['orchestration.dispatch'] })
+      )
     ).toContain('ORCHESTRATION_REQUIRES_COST_BUDGET')
     expect(
       validateAgentDefinition(
         definition({
+          kind: 'coordinator',
           orchestration,
           allowedTools: ['orchestration.dispatch'],
           limits: {
@@ -335,6 +340,7 @@ describe('orchestration definition validation', () => {
     expect(
       validateAgentDefinition(
         definition({
+          kind: 'coordinator',
           allowedTools: ['orchestration.dispatch'],
           limits: orchestrationLimits,
           orchestration: { ...orchestration, maxDepth: 9 }
@@ -347,6 +353,7 @@ describe('orchestration definition validation', () => {
     expect(
       validateAgentDefinition(
         definition({
+          kind: 'coordinator',
           allowedTools: ['orchestration.dispatch'],
           limits: orchestrationLimits,
           orchestration: { ...orchestration, maxNodes: 17 }
@@ -357,6 +364,7 @@ describe('orchestration definition validation', () => {
 
   it('rejects non-integer or non-positive orchestration bounds', () => {
     const base = {
+      kind: 'coordinator',
       allowedTools: ['orchestration.dispatch'],
       limits: orchestrationLimits
     }
@@ -391,6 +399,7 @@ describe('orchestration definition validation', () => {
 
   it('requires a non-empty child definition allowlist', () => {
     const base = {
+      kind: 'coordinator',
       allowedTools: ['orchestration.dispatch'],
       limits: orchestrationLimits
     }
@@ -418,6 +427,7 @@ describe('orchestration definition validation', () => {
     expect(
       validateAgentDefinition(
         definition({
+          kind: 'coordinator',
           orchestration,
           allowedTools: ['orchestration.dispatch'],
           limits: orchestrationLimits,

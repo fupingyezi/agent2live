@@ -40,7 +40,7 @@ const projection: ContextProjection = {
 const definition: AgentDefinition = {
   id: 'test.session',
   version: '1.0.0',
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: 'sys',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }),

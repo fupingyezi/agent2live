@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
 import { newId, sha256Hex, type AgentDefinitionDebugDto } from '@agent2live/contracts'
 import {
+  HARNESS_BUILTIN_TOOL_IDS,
   LEASE_TTL_MS,
   createAgentHarness,
   createSandboxExecuteTool,
@@ -30,10 +31,8 @@ import type { AgentDomainRegistration } from '../live2d/agent-domain'
 import { createFileArtifactStore } from './artifacts'
 import { createAgentStore } from './store'
 import { createServerProviderGateway } from './gateway-provider'
-import { artworkAgentDefinitions } from './definitions/artwork'
-import { agentDebugChatDefinition } from './definitions/agent-debug-chat'
-import { agentSessionCompactionDefinition } from './definitions/session-compaction'
 import { createAgentDefinitionDebugMetadata } from './definition-metadata'
+import { assertValidAgentCatalog, collectAgentDefinitions } from './catalog'
 import { sweepInterruptedRuns } from './sweep'
 
 /** 业务结果表需要单列引用产生它的 Provider 调用；读取即消费，避免失败运行长期占位。 */
@@ -106,13 +105,7 @@ export function createServerBaseVerifier(input: {
 }
 
 // Harness 按运行注入这些工具；领域工具若复用同名 id，分派会被宿主实现遮蔽，因此在组装期拒绝。
-const HARNESS_INJECTED_TOOL_IDS = [
-  'artifact.read',
-  'agent.tool_result.read',
-  'skill.read_reference',
-  'agent.ask_user',
-  'orchestration.dispatch'
-] as const
+const HARNESS_INJECTED_TOOL_IDS = HARNESS_BUILTIN_TOOL_IDS
 
 /** 阶段快照解析尚无业务实现：请求上下文本身即快照，基底 hash 留空。 */
 export function createServerSnapshotProvider(): SnapshotProvider {
@@ -160,20 +153,7 @@ export function createAgentRuntime(input: {
   const store = createAgentStore({ db: input.db, clock: input.clock })
   const ownerId = input.ownerId ?? `${process.pid}:${randomUUID()}`
   const artifacts = input.artifacts ?? createFileArtifactStore({ dataDir: input.dataDir, clock: input.clock })
-  const definitions: AgentDefinition[] = [
-    ...artworkAgentDefinitions,
-    agentDebugChatDefinition,
-    agentSessionCompactionDefinition
-  ]
-  const definitionKeys = new Set(definitions.map((definition) => `${definition.id}@${definition.version}`))
-  for (const domain of domains) {
-    for (const definition of domain.definitions) {
-      const key = `${definition.id}@${definition.version}`
-      if (definitionKeys.has(key)) throw new Error(`duplicate agent definition: ${key}`)
-      definitionKeys.add(key)
-      definitions.push(definition)
-    }
-  }
+  const definitions: AgentDefinition[] = collectAgentDefinitions(domains)
   const ids = input.ids ?? { next: (kind) => newId(kind) }
   const invocationIds = new Map<string, string>()
   const toolSource = input.toolSource ?? null
@@ -188,6 +168,9 @@ export function createAgentRuntime(input: {
       hostToolHandles.push(tool)
     }
   }
+  // 目录自洽在这里校验：重名、id 与版本格式、子定义闭环、派发与 Skill 工具的前提。
+  // 工具绑定需要全量域集合，由组合根在装齐所有域之后另行校验。
+  assertValidAgentCatalog({ definitions })
   const externalToolHandles: ToolHandle[] = []
   const listToolHandles = (): readonly ToolHandle[] => [...hostToolHandles, ...externalToolHandles]
   let initialToolSourceReady: Promise<void> | null = null

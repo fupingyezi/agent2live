@@ -15,6 +15,7 @@ import type { Clock } from '../services/clock'
 import { withEvents, type EventBuffer } from '../services/events-buffer'
 import type { RequestIds } from '../services/request-ids'
 import type { Live2DDocumentService } from './documents'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from './scope'
 import { parseDocumentState } from './projects'
 
 const HASH_PATTERN = /^[0-9a-f]{64}$/
@@ -196,7 +197,7 @@ export class Live2DEditRunService {
 
       // 文档读取、基底校验与插入之间不能让出事件循环，否则并发候选会落在同一基底上。
       const document = this.deps.documents.get(input.documentId)
-      if (run.scope.kind !== 'live2dDocument' || run.scope.id !== document.id) {
+      if (run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE || run.scope.id !== document.id) {
         throw new AppError('REQUEST_INVALID', { reason: 'agent run scope does not match document' })
       }
       if (output.proposalSchema !== input.proposalSchema) {

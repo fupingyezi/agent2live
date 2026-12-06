@@ -6,12 +6,12 @@ import { createAgentDefinitionDebugMetadata } from './definition-metadata'
 function definition(
   id: string,
   allowedTools: string[],
-  patch: Partial<AgentDefinition> = {}
+  patch: Record<string, unknown> = {}
 ): AgentDefinition {
   return {
     id,
     version: '1.0.0',
-    executionMode: 'model',
+    kind: 'single',
     systemPolicy: `${id} policy`,
     allowedTools,
     outputSchema: z.object({ ok: z.boolean() }).strict(),
@@ -24,7 +24,7 @@ function definition(
       maxToolCalls: allowedTools.length
     },
     ...patch
-  }
+  } as unknown as AgentDefinition
 }
 
 describe('createAgentDefinitionDebugMetadata', () => {

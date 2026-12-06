@@ -17,7 +17,8 @@ import {
   live2dPreparationPlanDefinition,
   preparationPlanOutputSchema,
   type PreparationPlanOutput
-} from '../../agent/definitions/live2d-preparation'
+} from './agent-definitions'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { AppError } from '../../errors'
 import type { EventStore } from '../../events/store'
 import type { AuditService } from '../../services/audit'
@@ -317,7 +318,7 @@ export class PreparationPlannerService {
       run = await this.deps.agent.createRun({
         definitionId: LIVE2D_PREPARATION_PLAN_ID,
         definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
-        scope: { kind: 'live2dDocument', id: stored.id },
+        scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: stored.id },
         context: {
           projectVersionId,
           documentId: stored.id,
@@ -440,7 +441,7 @@ export class PreparationPlannerService {
     if (
       run.definitionId !== LIVE2D_PREPARATION_PLAN_ID ||
       run.definitionVersion !== LIVE2D_PREPARATION_DEFINITION_VERSION ||
-      run.scope.kind !== 'live2dDocument' ||
+      run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE ||
       run.scope.id !== documentId ||
       !sameContext
     ) {
@@ -493,7 +494,7 @@ export class PreparationPlannerService {
       run = next
     }
     if (run.status !== 'completed') return
-    if (run.scope.kind !== 'live2dDocument') return
+    if (run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE) return
     const payload = this.parsePlanProposal(run)
     if (payload === null) return
     const rejection = this.refinementRejection(payload, expected)

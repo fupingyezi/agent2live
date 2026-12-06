@@ -13,16 +13,15 @@ import {
   type Live2DDocumentKind,
   type RigOperation
 } from '@agent2live/contracts'
-import type { AgentDefinition, ToolHandle } from '@agent2live/agent-runtime'
+import type { ToolHandle } from '@agent2live/agent-runtime'
 import type { AgentDomainRegistration } from '../agent/domain'
 export type { AgentDomainRegistration } from '../agent/domain'
-import { live2dLayerDefinitions } from '../agent/definitions/live2d-layers'
-import { live2dPreparationDefinitions } from '../agent/definitions/live2d-preparation'
-import { live2dRigDefinitions } from '../agent/definitions/live2d-rig'
+import { live2dAgentDefinitions } from './agent-definitions'
 import { AppError } from '../errors'
 import type { Live2DDocumentService } from './documents'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from './scope'
 
-export const LIVE2D_DOCUMENT_AGENT_SCOPE = 'live2dDocument'
+export { LIVE2D_DOCUMENT_AGENT_SCOPE } from './scope'
 
 const SNAPSHOT_SCHEMA_VERSION = 'live2d-document-snapshot/1'
 
@@ -199,13 +198,6 @@ function optionalPendingRigOperations(context: Record<string, unknown>): RigOper
   }
   return parsed.data
 }
-
-/** 领域注册与提示词检查共用同一份定义清单，避免新增定义只注册不进检查。 */
-export const live2dAgentDefinitions: readonly AgentDefinition[] = [
-  ...live2dPreparationDefinitions,
-  ...live2dLayerDefinitions,
-  ...live2dRigDefinitions
-]
 
 /**
  * Live2D 文档领域：scope 是单个文档，快照固定同一版本的准备、图层与绑定三份文档。

@@ -1,6 +1,5 @@
 import type Database from 'better-sqlite3'
 import {
-  newId,
   promptSpecSchema,
   promptSuggestionOutputSchema,
   type PromptSpecV2,

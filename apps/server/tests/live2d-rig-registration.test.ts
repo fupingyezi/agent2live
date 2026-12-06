@@ -16,17 +16,17 @@ import {
   live2dRigEditDefinition,
   live2dRigOptimizeDefinition,
   live2dRigVerifyDefinition
-} from '../src/live2d/rig/rig-agent-workflow'
+} from '../src/live2d/rig/agent-definitions'
 import {
   LIVE2D_RIG_OPTIMIZE_ID as REGISTERED_RIG_OPTIMIZE_ID,
-  live2dRigDefinitions
-} from '../src/agent/definitions/live2d-rig'
+  live2dRigAgentDefinitions
+} from '../src/live2d/rig/agent-definitions'
 import {
   RIG_PREVIEW_PROPOSALS_TOOL_ID,
   RIG_READ_STATE_TOOL_ID,
   createRigAgentToolHandles
-} from '../src/agent/tools/live2d-rig'
-import type { RigPreviewAdapter } from '../src/live2d/rig/rig-agent-tools'
+} from '../src/live2d/rig/agent-tools'
+import type { RigPreviewAdapter } from '../src/live2d/rig/preview-adapter'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { png } from './helpers/files'
@@ -135,7 +135,7 @@ describe('live2d rig agent registration', () => {
     expect(live2dRigOptimizeDefinition).toMatchObject({
       id: LIVE2D_RIG_OPTIMIZE_ID,
       version: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
-      executionMode: 'model',
+      kind: 'coordinator',
       proposalSchema: 'live2d-rig-agent-proposal/1'
     })
     expect(validateAgentDefinition(live2dRigOptimizeDefinition)).toEqual([])
@@ -170,7 +170,7 @@ describe('live2d rig agent registration', () => {
   })
 
   it('exposes read and preview tools to children but never an apply tool', () => {
-    const allTools = live2dRigDefinitions.flatMap((definition) => [...definition.allowedTools])
+    const allTools = live2dRigAgentDefinitions.flatMap((definition) => [...definition.allowedTools])
     expect(allTools).toContain(RIG_READ_STATE_TOOL_ID)
     expect(allTools).toContain(RIG_PREVIEW_PROPOSALS_TOOL_ID)
     expect(allTools).not.toContain('rig.apply_operations')
@@ -184,8 +184,8 @@ describe('live2d rig agent registration', () => {
     expect(live2dRigVerifyDefinition.allowedTools).toEqual(
       expect.arrayContaining([RIG_READ_STATE_TOOL_ID, RIG_PREVIEW_PROPOSALS_TOOL_ID])
     )
-    expect(live2dRigDefinitions).toHaveLength(4)
-    expect(new Set(live2dRigDefinitions.map((definition) => definition.id)).size).toBe(4)
+    expect(live2dRigAgentDefinitions).toHaveLength(4)
+    expect(new Set(live2dRigAgentDefinitions.map((definition) => definition.id)).size).toBe(4)
     expect(REGISTERED_RIG_OPTIMIZE_ID).toBe(LIVE2D_RIG_OPTIMIZE_ID)
   })
 

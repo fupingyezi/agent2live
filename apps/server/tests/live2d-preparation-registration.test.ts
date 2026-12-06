@@ -24,6 +24,7 @@ import {
 import { openDatabase } from '../src/db/client'
 import { migrate } from '../src/db/migrate'
 import { createLive2DHostDomain, type AgentDomainRegistration } from '../src/live2d/agent-domain'
+import { ARTWORK_AGENT_SCOPE, artworkAgentDefinitions } from '../src/artwork/agent-definitions'
 import type { Live2DDocumentService } from '../src/live2d/documents'
 import type { AssetService } from '../src/services/assets'
 import type { ProviderConnectionService } from '../src/services/provider-connections'
@@ -45,21 +46,21 @@ import {
   live2dBoardPromptDefinition,
   live2dPreparationAuditModelDefinition,
   live2dPreparationAuditScriptDefinition,
-  live2dPreparationDefinitions,
+  live2dPreparationAgentDefinitions,
   live2dPreparationPlanDefinition,
   live2dPreparationReadyArtDefinition,
   preparationAuditScriptInput,
   preparationPlanOutputSchema,
   preparationSubjectAssetId,
   type Live2DPreparationSnapshot
-} from '../src/agent/definitions/live2d-preparation'
+} from '../src/live2d/preparation/agent-definitions'
 import {
   LIVE2D_BOARD_GENERATE_TOOL_ID,
   IMAGE_GENERATE_TOOL_ID,
   IMAGE_INSPECT_TOOL_ID,
   IMAGE_OBSERVE_TOOL_ID,
-  LIVE2D_PREPARATION_TOOL_VERSION,
-  createLive2DBoardToolHandles,
+  LIVE2D_PREPARATION_AGENT_TOOL_VERSION,
+  createPreparationBoardToolHandles,
   createPreparationToolHandles,
   live2dBoardGenerateInputSchema,
   preparationGenerateInputSchema,
@@ -75,7 +76,7 @@ import {
   type ReadyArtGenerationResult,
   type ScriptAuditResult,
   type VisionObserveResult
-} from '../src/agent/tools/live2d-preparation'
+} from '../src/live2d/preparation/agent-tools'
 import { createTestApp } from './helpers/app'
 import { seedLive2DM0 } from './helpers/seed-live2d-m0'
 
@@ -364,9 +365,20 @@ function domainWith(fake: FakeDocuments, handles: readonly ToolHandle[]): AgentD
   return createLive2DHostDomain({ documents: fake.documents, tools: handles })
 }
 
+/** 立绘域替身：定义取真实定义，快照与基底留空，只用于验证跨域共存。 */
+function artworkDomainStub(): AgentDomainRegistration {
+  return {
+    scopeKind: ARTWORK_AGENT_SCOPE,
+    definitions: artworkAgentDefinitions,
+    tools: [],
+    resolveSnapshot: async () => ({ snapshot: {}, baseHashes: {} }),
+    verifyBase: async () => []
+  }
+}
+
 describe('live2d preparation definitions', () => {
   it('validates the active and legacy definitions with unique identities', () => {
-    const ids = live2dPreparationDefinitions.map((definition) => definition.id)
+    const ids = live2dPreparationAgentDefinitions.map((definition) => definition.id)
     expect(ids).toEqual([
       LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
       LIVE2D_PREPARATION_AUDIT_MODEL_ID,
@@ -375,20 +387,20 @@ describe('live2d preparation definitions', () => {
       LIVE2D_BOARD_PROMPT_AGENT_ID,
       LIVE2D_BOARD_GENERATE_AGENT_ID
     ])
-    expect(new Set(ids).size).toBe(live2dPreparationDefinitions.length)
-    for (const definition of live2dPreparationDefinitions) {
+    expect(new Set(ids).size).toBe(live2dPreparationAgentDefinitions.length)
+    for (const definition of live2dPreparationAgentDefinitions) {
       expect(definition.version).toBe(LIVE2D_PREPARATION_DEFINITION_VERSION)
       expect(validateAgentDefinition(definition)).toEqual([])
     }
   })
 
   it('registers a full-prompt model agent and a one-image generation workflow', () => {
-    expect(live2dBoardPromptDefinition.executionMode).toBe('model')
+    expect(live2dBoardPromptDefinition.kind).toBe('single')
     expect(live2dBoardPromptDefinition.allowedTools).toEqual([])
     expect(live2dBoardPromptDefinition.proposalSchema).toBe(LIVE2D_BOARD_PROMPT_SCHEMA)
     expect(live2dBoardPromptDefinition.projection).not.toBeNull()
 
-    expect(live2dBoardGenerateDefinition.executionMode).toBe('tool_workflow')
+    expect(live2dBoardGenerateDefinition.kind).toBe('workflow')
     expect(live2dBoardGenerateDefinition.allowedTools).toEqual([LIVE2D_BOARD_GENERATE_TOOL_ID])
     expect(live2dBoardGenerateDefinition.projection).not.toBeNull()
     expect(live2dBoardGenerateDefinition.toolWorkflow).toHaveLength(1)
@@ -415,7 +427,7 @@ describe('live2d preparation definitions', () => {
   })
 
   it('keeps least-privilege tools, proposal schemas and bounded limits', () => {
-    expect(live2dPreparationAuditScriptDefinition.executionMode).toBe('tool_workflow')
+    expect(live2dPreparationAuditScriptDefinition.kind).toBe('workflow')
     expect(live2dPreparationAuditScriptDefinition.allowedTools).toEqual([IMAGE_INSPECT_TOOL_ID])
     expect(live2dPreparationAuditScriptDefinition.proposalSchema).toBe(
       LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA
@@ -427,7 +439,7 @@ describe('live2d preparation definitions', () => {
       maxWallTimeMs: 120_000
     })
 
-    expect(live2dPreparationAuditModelDefinition.executionMode).toBe('model')
+    expect(live2dPreparationAuditModelDefinition.kind).toBe('single')
     expect(live2dPreparationAuditModelDefinition.allowedTools).toEqual([
       IMAGE_INSPECT_TOOL_ID,
       IMAGE_OBSERVE_TOOL_ID
@@ -444,7 +456,7 @@ describe('live2d preparation definitions', () => {
     })
     expect(live2dPreparationAuditModelDefinition.projection).not.toBeNull()
 
-    expect(live2dPreparationPlanDefinition.executionMode).toBe('model')
+    expect(live2dPreparationPlanDefinition.kind).toBe('single')
     expect(live2dPreparationPlanDefinition.allowedTools).toEqual([])
     expect(live2dPreparationPlanDefinition.proposalSchema).toBe(LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA)
     expect(live2dPreparationPlanDefinition.limits).toMatchObject({
@@ -454,7 +466,7 @@ describe('live2d preparation definitions', () => {
     })
     expect(live2dPreparationPlanDefinition.projection).not.toBeNull()
 
-    expect(live2dPreparationReadyArtDefinition.executionMode).toBe('model')
+    expect(live2dPreparationReadyArtDefinition.kind).toBe('single')
     expect(live2dPreparationReadyArtDefinition.allowedTools).toEqual([IMAGE_GENERATE_TOOL_ID])
     expect(live2dPreparationReadyArtDefinition.proposalSchema).toBe(
       LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA
@@ -588,7 +600,7 @@ describe('live2d preparation tools', () => {
     ])
     expect(new Set(handles.map((handle) => handle.id)).size).toBe(handles.length)
     for (const handle of handles) {
-      expect(handle.version).toBe(LIVE2D_PREPARATION_TOOL_VERSION)
+      expect(handle.version).toBe(LIVE2D_PREPARATION_AGENT_TOOL_VERSION)
       expect(RESERVED_TOOL_IDS).not.toContain(handle.id)
     }
   })
@@ -812,7 +824,7 @@ describe('live2d preparation runtime registration', () => {
       observe: () => observeResult(),
       generate: () => generateResult()
     })
-    const bundle = runtimeWithDomains([domainWith(fake, handles)])
+    const bundle = runtimeWithDomains([domainWith(fake, handles), artworkDomainStub()])
 
     expect(bundle.sideEffectOf(IMAGE_INSPECT_TOOL_ID)).toBe('read')
     expect(bundle.sideEffectOf(IMAGE_OBSERVE_TOOL_ID)).toBe('read')
@@ -967,7 +979,7 @@ describe('live2d character board generation tool', () => {
         return [preparation]
       }
     } as unknown as Live2DDocumentService
-    const handle = createLive2DBoardToolHandles({
+    const handle = createPreparationBoardToolHandles({
       documents,
       generate: async () => ({
         schemaVersion: 'live2d-board-generation/1',

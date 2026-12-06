@@ -9,13 +9,14 @@ import type { AgentDomainRegistration } from '../agent/domain'
 import type { ToolHandle } from '@agent2live/agent-runtime'
 import {
   ARTWORK_AGENT_SCOPE,
+  artworkAgentDefinitions,
   type ArtworkAgentSnapshot,
   type ArtworkImageGenerationSnapshot,
   type ArtworkPromptReverseSnapshot,
   type ArtworkPromptSuggestionSnapshot,
   type ArtworkPromptSyncSnapshot,
   type ArtworkRunContext
-} from '../agent/definitions/artwork'
+} from './agent-definitions'
 import { AppError } from '../errors'
 import type { GenerationService } from '../services/generations'
 import type { CharacterBriefService } from '../services/character-briefs'
@@ -110,7 +111,8 @@ export function createArtworkHostDomain(input: ArtworkHostDomainDeps): AgentDoma
 
   return {
     scopeKind: ARTWORK_AGENT_SCOPE,
-    definitions: [],
+    // 定义与它依赖的快照解析由同一个域注册：作用域、定义与工具不再分两处维护。
+    definitions: artworkAgentDefinitions,
     tools: input.tools ?? [],
     async resolveSnapshot(scopeId, rawContext) {
       const context = parseContext(rawContext)

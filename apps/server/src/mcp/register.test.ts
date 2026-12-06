@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import type Database from 'better-sqlite3'
-import { hashCanonical, newId } from '@agent2live/contracts'
+import { newId } from '@agent2live/contracts'
 import {
   createAgentHarness,
   toolSpecOfHandle,
@@ -252,7 +252,7 @@ function mcpDefinition(modelName: string, input: unknown, allowedTools?: string[
   return {
     id: 'test.mcp',
     version: '1.0.0',
-    executionMode: 'tool_workflow',
+    kind: 'workflow',
     systemPolicy: 'run the approved mcp tool',
     allowedTools: allowedTools ?? [modelName],
     outputSchema: z.unknown(),

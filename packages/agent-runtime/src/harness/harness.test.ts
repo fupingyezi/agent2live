@@ -25,6 +25,8 @@ import {
   serializableMessages,
   type AgentChildResultRecord,
   type AgentDefinition,
+  type CoordinatorAgentDefinition,
+  type SingleAgentDefinition,
   type AgentEventBus,
   type AgentImagePart,
   type AgentProviderGateway,
@@ -59,10 +61,10 @@ import { defineTool, type ToolHandle } from '../tools/definition'
 import { createToolRegistry } from '../tools/registry'
 import { projectSessionMemory } from './session-memory'
 
-const definition: AgentDefinition = {
+const definition: SingleAgentDefinition = {
   id: 'test.model',
   version: '1.0.0',
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: 'sys',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }),
@@ -75,7 +77,7 @@ const definition: AgentDefinition = {
 const workflowDefinition: AgentDefinition = {
   ...definition,
   id: 'test.workflow',
-  executionMode: 'tool_workflow',
+  kind: 'workflow',
   toolWorkflow: [{ toolId: 'test.workflow.step', input: {} }]
 }
 
@@ -2706,7 +2708,7 @@ describe('loop outcome mapping', () => {
     const workflow: AgentDefinition = {
       ...definition,
       id: 'test.timeout_workflow',
-      executionMode: 'tool_workflow',
+      kind: 'workflow',
       allowedTools: ['test.tool_timeout'],
       outputSchema: z.unknown(),
       toolWorkflow: [{ toolId: 'test.tool_timeout', input: {} }],
@@ -3876,9 +3878,10 @@ describe('prepared tool call gate', () => {
   })
 })
 
-const coordinatorDefinition: AgentDefinition = {
+const coordinatorDefinition: CoordinatorAgentDefinition = {
   ...definition,
   id: 'test.coordinator',
+  kind: 'coordinator',
   allowedTools: ['orchestration.dispatch'],
   orchestration: {
     name: 'test.coordinator',
@@ -3896,17 +3899,17 @@ const coordinatorDefinition: AgentDefinition = {
   }
 }
 
-const strictCoordinatorDefinition: AgentDefinition = {
+const strictCoordinatorDefinition: CoordinatorAgentDefinition = {
   ...coordinatorDefinition,
   childFailurePolicy: 'fail_workflow'
 }
 
-const degradedCoordinatorDefinition: AgentDefinition = {
+const degradedCoordinatorDefinition: CoordinatorAgentDefinition = {
   ...coordinatorDefinition,
   childFailurePolicy: 'continue_degraded'
 }
 
-const artifactCoordinatorDefinition: AgentDefinition = {
+const artifactCoordinatorDefinition: CoordinatorAgentDefinition = {
   ...coordinatorDefinition,
   id: 'test.artifact.coordinator',
   allowedTools: ['orchestration.dispatch', 'artifact.read']
@@ -4190,7 +4193,7 @@ describe('child run orchestration', () => {
 
   it('renders declared workflow stages into context and narrows dispatch node types', async () => {
     const calls: ProviderChatInput[] = []
-    const staged: AgentDefinition = {
+    const staged: CoordinatorAgentDefinition = {
       ...coordinatorDefinition,
       id: 'test.staged.coordinator',
       orchestration: {
@@ -5143,7 +5146,7 @@ function approvalSkillStore(initialApproval: FakeApproval | null = null): {
 
 const skillRef = { id: 'layer-helper', version: '1.0.0' }
 
-function skillDefinitionOf(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
+function skillDefinitionOf(overrides: Partial<SingleAgentDefinition> = {}): SingleAgentDefinition {
   return {
     ...definition,
     id: 'test.skill',
@@ -6308,7 +6311,7 @@ describe('artifact.read builtin', () => {
     return {
       ...definition,
       id: 'test.artifact',
-      executionMode: 'tool_workflow',
+      kind: 'workflow',
       allowedTools,
       outputSchema: z.unknown(),
       toolWorkflow: [{ toolId: 'artifact.read', input: { artifactId: ARTIFACT_ID } }],

@@ -10,7 +10,11 @@ import {
 } from '@agent2live/contracts'
 import { AgentRuntimeError, type AgentRunRecord } from '@agent2live/agent-runtime'
 import type { AgentRuntimeBundle } from '../agent/adapter'
-import { promptReverseAgentDefinition, type PromptReverseSnapshot } from '../agent/definitions/prompt-reverse'
+import { ARTWORK_AGENT_DEFINITION_VERSION, ARTWORK_PROMPT_REVERSE_ID } from '../artwork/agent-definitions'
+import {
+  createPromptReverseProjection,
+  type PromptReverseSnapshot
+} from '../artwork/prompt-reverse-projection'
 import { AppError } from '../errors'
 import { withEvents } from './events-buffer'
 import type { EventStore } from '../events/store'
@@ -192,19 +196,20 @@ export class PromptReverseService {
       maxPromptChars: capabilities.maxPromptChars,
       mockProtocol: payload.mockProtocol
     }
-    const projection = promptReverseAgentDefinition.projection
-    if (projection) {
-      // 投影同时是长度闸门；先渲染一次以保留 length/limit 明细并避免创建注定失败的 run。
-      try {
-        projection.project({ snapshot, steers: [], injected: [] })
-      } catch (error) {
-        if (error instanceof AgentRuntimeError) throw new AppError(error.code, error.details)
-        throw error
-      }
+    const projection = createPromptReverseProjection(
+      ARTWORK_PROMPT_REVERSE_ID,
+      ARTWORK_AGENT_DEFINITION_VERSION
+    )
+    // 投影同时是长度闸门；先渲染一次以保留 length/limit 明细并避免创建注定失败的 run。
+    try {
+      projection.project({ snapshot, steers: [], injected: [] })
+    } catch (error) {
+      if (error instanceof AgentRuntimeError) throw new AppError(error.code, error.details)
+      throw error
     }
     const run = await this.deps.agent.harness.createRun({
-      definitionId: promptReverseAgentDefinition.id,
-      definitionVersion: promptReverseAgentDefinition.version,
+      definitionId: ARTWORK_PROMPT_REVERSE_ID,
+      definitionVersion: ARTWORK_AGENT_DEFINITION_VERSION,
       scope: { kind: 'artProject', id: payload.artProjectId },
       context: { ...snapshot },
       provider: { connectionId: payload.providerConnectionId, modelId: payload.model.modelId },

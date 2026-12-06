@@ -26,8 +26,9 @@ import {
   LIVE2D_PREPARATION_DEFINITION_VERSION,
   live2dPreparationAuditModelDefinition,
   live2dPreparationAuditScriptDefinition
-} from '../../agent/definitions/live2d-preparation'
-import { scriptAuditResultSchema } from '../../agent/tools/live2d-preparation'
+} from './agent-definitions'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
+import { scriptAuditResultSchema } from './agent-tools'
 import { AppError } from '../../errors'
 import type { EventStore } from '../../events/store'
 import type { AssetService } from '../../services/assets'
@@ -269,7 +270,7 @@ export class Live2DPreparationService {
     }
     const definitionId =
       vision === null ? LIVE2D_PREPARATION_AUDIT_SCRIPT_ID : LIVE2D_PREPARATION_AUDIT_MODEL_ID
-    const scope = { kind: 'live2dDocument', id: document.id }
+    const scope = { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: document.id }
     const runKey = `live2d.audit:${hashCanonical({ projectVersionId, idempotencyKey }).slice(0, 64)}`
     let runId: string
     let runDefinitionId: string

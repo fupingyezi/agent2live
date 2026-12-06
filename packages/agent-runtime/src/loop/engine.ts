@@ -1168,7 +1168,7 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
 /** model 模式每轮重新装配上下文并调用模型，直到模型给出无工具调用的结构化输出。 */
 export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
   if (cancelled(input.signal)) return { status: 'cancelled' }
-  if (input.definition.executionMode === 'tool_workflow') {
+  if (input.definition.kind === 'workflow') {
     return runToolWorkflow(input)
   }
   if (!input.provider) return { status: 'failed', code: 'AGENT_PROVIDER_REQUIRED' }

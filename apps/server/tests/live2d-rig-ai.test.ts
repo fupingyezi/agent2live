@@ -12,14 +12,14 @@ import {
 } from '@agent2live/contracts'
 import type { ChatProvider, ChatRequest, ChatResult, ChatToolCall } from '@agent2live/providers'
 import { AppError } from '../src/errors'
-import { RIG_PREVIEW_PROPOSALS_TOOL_ID, RIG_READ_STATE_TOOL_ID } from '../src/agent/tools/live2d-rig'
+import { RIG_PREVIEW_PROPOSALS_TOOL_ID, RIG_READ_STATE_TOOL_ID } from '../src/live2d/rig/agent-tools'
 import {
   LIVE2D_RIG_AGENT_DEFINITION_VERSION,
   LIVE2D_RIG_ANALYZE_ID,
   LIVE2D_RIG_EDIT_ID,
   LIVE2D_RIG_VERIFY_ID
-} from '../src/live2d/rig/rig-agent-workflow'
-import type { RigPreviewAdapter } from '../src/live2d/rig/rig-agent-tools'
+} from '../src/live2d/rig/agent-definitions'
+import type { RigPreviewAdapter } from '../src/live2d/rig/preview-adapter'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { png } from './helpers/files'

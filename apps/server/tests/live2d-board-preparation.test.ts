@@ -9,9 +9,8 @@ import {
 import type { AgentHarness, CreateRunInput } from '@agent2live/agent-runtime'
 import {
   LIVE2D_BOARD_GENERATE_AGENT_ID,
-  LIVE2D_BOARD_PROMPT_AGENT_ID,
-  LIVE2D_PREPARATION_DEFINITION_VERSION
-} from '../src/agent/definitions/live2d-preparation'
+  LIVE2D_BOARD_PROMPT_AGENT_ID
+} from '../src/live2d/preparation/agent-definitions'
 import type { RequestIds } from '../src/services/request-ids'
 import {
   BoardGenerationService,

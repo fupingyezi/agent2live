@@ -13,7 +13,6 @@ import {
 import { createToolRegistry } from '../tools/registry'
 import { assembleContext, DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/assembler'
 import { AgentRuntimeError, validateAgentDefinition } from '../contracts'
-import { compileOutputContract } from '../output/contract'
 import type {
   AgentDefinition,
   AgentProviderGateway,
@@ -34,11 +33,12 @@ import { compactedToolResultText } from '../persistence/compaction'
 
 const outputSchema = z.object({ answer: z.number() })
 
-function definition(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
+/** 循环测试会按用例切换 kind，覆写用宽松字典，再断言成定义。 */
+function definition(overrides: Record<string, unknown> = {}): AgentDefinition {
   return {
     id: 'test.loop',
     version: '1.0.0',
-    executionMode: 'model',
+    kind: 'single',
     systemPolicy: 'sys',
     allowedTools: [],
     outputSchema,
@@ -47,7 +47,7 @@ function definition(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
     projection: null,
     limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 4 },
     ...overrides
-  }
+  } as unknown as AgentDefinition
 }
 
 function gatewayOf(responses: ProviderChatResult[]): {
@@ -2365,7 +2365,7 @@ describe('runLoop', () => {
     const { input } = baseInput({
       definition: definition({
         outputRepairAttempts: 1,
-        outputGuard: async ({ value }) => {
+        outputGuard: async ({ value }: { value: unknown }) => {
           const answer = (value as { answer: number }).answer
           return answer > 0
             ? { ok: true, issues: [] }
@@ -2575,7 +2575,7 @@ describe('runLoop', () => {
     )
     const { gateway, calls } = gatewayOf([])
     const workflowDefinition = definition({
-      executionMode: 'tool_workflow',
+      kind: 'workflow',
       allowedTools: ['test.step'],
       toolWorkflow: [{ toolId: 'test.step', input: { value: 1 } }],
       outputSchema: z.object({ value: z.number() })
@@ -2619,12 +2619,12 @@ describe('runLoop', () => {
     let resolutions = 0
     const { gateway } = gatewayOf([])
     const workflowDefinition = definition({
-      executionMode: 'tool_workflow',
+      kind: 'workflow',
       allowedTools: ['test.snapshotStep'],
       toolWorkflow: [
         {
           toolId: 'test.snapshotStep',
-          inputFromSnapshot: (snapshot) => {
+          inputFromSnapshot: (snapshot: unknown) => {
             resolutions += 1
             return { value: (snapshot as { value: number }).value + 1 }
           }
@@ -2674,7 +2674,7 @@ describe('runLoop', () => {
     )
     const { gateway } = gatewayOf([])
     const workflowDefinition = definition({
-      executionMode: 'tool_workflow',
+      kind: 'workflow',
       allowedTools: ['test.snapshotStep'],
       toolWorkflow: [{ toolId: 'test.snapshotStep', inputFromSnapshot: () => ({ value: 'big' }) }],
       outputSchema: z.object({ value: z.number() })
@@ -2710,7 +2710,7 @@ describe('runLoop', () => {
     )
     const { gateway } = gatewayOf([])
     const workflowDefinition = definition({
-      executionMode: 'tool_workflow',
+      kind: 'workflow',
       allowedTools: ['test.badStep'],
       toolWorkflow: [{ toolId: 'test.badStep', input: {} }],
       outputSchema: z.object({ answer: z.number() })
@@ -2745,7 +2745,7 @@ describe('runLoop', () => {
     )
     const { gateway } = gatewayOf([])
     const workflowDefinition = definition({
-      executionMode: 'tool_workflow',
+      kind: 'workflow',
       allowedTools: ['test.gatedStep'],
       toolWorkflow: [{ toolId: 'test.gatedStep', input: {} }],
       outputSchema: z.object({ value: z.number() })
@@ -2877,7 +2877,7 @@ describe('child result output and completion guard', () => {
     )
     const { gateway } = gatewayOf([])
     const workflowDefinition = definition({
-      executionMode: 'tool_workflow',
+      kind: 'workflow',
       allowedTools: ['test.childStep'],
       toolWorkflow: [{ toolId: 'test.childStep', input: { value: 2 } }],
       outputSchema: z.object({ value: z.number() })
@@ -2901,7 +2901,7 @@ describe('child result output and completion guard', () => {
 })
 
 describe('validateAgentDefinition tool_workflow steps', () => {
-  const workflowBase = { executionMode: 'tool_workflow' as const, allowedTools: ['test.step'] }
+  const workflowBase = { kind: 'workflow' as const, allowedTools: ['test.step'] }
 
   it('accepts static and snapshot-driven step inputs', () => {
     expect(

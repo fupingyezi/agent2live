@@ -62,6 +62,8 @@ export interface ChildRunResult {
 export interface DispatchTracker {
   state(): DispatchState
   recordStart(input: { type: DispatchNodeType; writesCandidate: boolean; definitionId?: string }): void
+  /** 子 run 尚未创建就失败时退回配额：模型可修正参数后重试同一阶段，而不是整条运行作废。 */
+  recordFailedStart(input: { type: DispatchNodeType; definitionId?: string }): void
   recordEnd(input: { type: DispatchNodeType; writesCandidate: boolean }): void
   recordChildResult(input: { completed: boolean; resultHash: string | null }): ChildResultNovelty
 }
@@ -200,6 +202,14 @@ export function createDispatchTracker(
     recordEnd(input) {
       if (input.writesCandidate) activeWrite = Math.max(0, activeWrite - 1)
       else activeReadOnly = Math.max(0, activeReadOnly - 1)
+    },
+    recordFailedStart(input) {
+      if (input.definitionId !== undefined) {
+        const used = dispatchedByDefinition[input.definitionId] ?? 0
+        dispatchedByDefinition[input.definitionId] = Math.max(0, used - 1)
+      }
+      const used = dispatched[input.type] ?? 0
+      dispatched[input.type] = Math.max(0, used - 1)
     },
     recordChildResult(input) {
       return recordChildResult(input.completed, input.resultHash)
@@ -545,6 +555,8 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
         writesCandidate: input.writesCandidate,
         definitionId: input.definitionId
       })
+      // 只有子 run 真正建成才保留这次配额；定义不存在、参数被拒等失败不消耗阶段名额。
+      let childCreated = false
       try {
         if (input.nodeType === 'external_agent') {
           return await dispatchExternal(
@@ -567,6 +579,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
           callId: context.callId,
           signal: context.signal
         })
+        childCreated = true
         const settled = await config.factory.awaitChildTerminal(child.runId, context.signal)
         const settledOutput = await boundedPayload(settled.output, {
           runId: child.runId,
@@ -597,6 +610,11 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
         // 幂等重试复用同一子 run：再次落子结果行会把同一份证据记两遍。
         if (child.created) await config.onResult?.(result)
         return result
+      } catch (error) {
+        if (!childCreated) {
+          config.tracker.recordFailedStart({ type: input.nodeType, definitionId: input.definitionId })
+        }
+        throw error
       } finally {
         config.tracker.recordEnd({ type: input.nodeType, writesCandidate: input.writesCandidate })
       }

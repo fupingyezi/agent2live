@@ -1,12 +1,11 @@
+/**
+ * 隔离 PSD2Live 预览：为一次候选操作渲染修改前与修改后两张图，只登记资产 id 与 URL。
+ * 不是工具本身——`rig.preview_proposals` 把这里的适配器注入进来。
+ */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { z } from 'zod'
 import {
   live2dLayerDocumentStateSchema,
-  live2dRigDocumentStateSchema,
-  validateRigDocument,
-  type Live2DDocumentDto,
-  type Live2DLayerDocumentItem,
   type Live2DRigDocumentState,
   type RigOperation
 } from '@agent2live/contracts'
@@ -18,15 +17,9 @@ import type { PsdAssetService } from '../layers/psd-assets'
 import { connectPsd2Live, type Psd2LiveClient } from './psd2live-client'
 import type { BinderWorkerConfig, BinderWorkerLease } from './worker-manager'
 
-export const RIG_AGENT_TOOL_VERSION = '1.0.0'
-
 export const RIG_PREVIEW_MAX_IMAGES = 8
 
 export const RIG_PREVIEW_MAX_URLS = 8
-
-const entityIdSchema = z.string().min(1).max(64)
-
-const hashSchema = z.string().regex(/^[0-9a-f]{64}$/)
 
 const PREVIEW_TIMEOUT_MS = 60_000
 
@@ -52,136 +45,6 @@ export interface RigPreviewRenderResult {
 
 export interface RigPreviewAdapter {
   render(input: RigPreviewRenderInput): Promise<RigPreviewRenderResult>
-}
-
-export const rigStateSummarySchema = z
-  .object({
-    schemaVersion: z.literal('live2d-rig-summary/1'),
-    documentId: entityIdSchema,
-    needsRebind: z.boolean(),
-    sourceLayerContentHash: hashSchema.nullable(),
-    binderStateAssetId: entityIdSchema.nullable(),
-    parameterCount: z.number().int().nonnegative(),
-    partCount: z.number().int().nonnegative(),
-    deformerCount: z.number().int().nonnegative(),
-    physicsPresent: z.boolean(),
-    parameters: z
-      .array(
-        z
-          .object({
-            id: entityIdSchema,
-            min: z.number(),
-            max: z.number(),
-            defaultValue: z.number()
-          })
-          .strict()
-      )
-      .max(256),
-    parts: z
-      .array(
-        z
-          .object({
-            id: entityIdSchema,
-            layerIds: z.array(entityIdSchema).max(256),
-            parentId: entityIdSchema.nullable()
-          })
-          .strict()
-      )
-      .max(256),
-    layerCompatibility: z
-      .object({
-        layerDocumentId: entityIdSchema,
-        layerContentHash: hashSchema,
-        boundLayerContentHash: hashSchema.nullable(),
-        inSync: z.boolean(),
-        referencedLayerIds: z.array(entityIdSchema).max(512),
-        unknownLayerIds: z.array(entityIdSchema).max(512)
-      })
-      .strict(),
-    validation: z
-      .object({
-        passed: z.boolean(),
-        blockers: z.array(z.string().max(200)).max(512),
-        warnings: z.array(z.string().max(200)).max(512)
-      })
-      .strict()
-  })
-  .strict()
-
-export type RigStateSummary = z.infer<typeof rigStateSummarySchema>
-
-export interface RigStateInput {
-  documentId: string
-}
-
-function parseRigState(document: Live2DDocumentDto): Live2DRigDocumentState {
-  const parsed = live2dRigDocumentStateSchema.safeParse(document.state)
-  if (!parsed.success) {
-    throw new AppError('REQUEST_INVALID', { reason: 'rig document has no valid rig state' })
-  }
-  return parsed.data
-}
-
-function layerItemsOf(
-  documents: Pick<Live2DDocumentService, 'listVersionDocuments'>,
-  versionId: string
-): {
-  layerDocument: Live2DDocumentDto
-  layerItems: Live2DLayerDocumentItem[]
-} {
-  const layerDocument = documents
-    .listVersionDocuments(versionId)
-    .find((document) => document.kind === 'layers')
-  if (!layerDocument) {
-    throw new AppError('REQUEST_INVALID', { reason: 'rig document has no layer document' })
-  }
-  const parsed = live2dLayerDocumentStateSchema.safeParse(layerDocument.state)
-  if (!parsed.success) {
-    throw new AppError('REQUEST_INVALID', { reason: 'layer document has no valid layer state' })
-  }
-  return { layerDocument, layerItems: parsed.data.items }
-}
-
-/** 摘要同时给出绑定依赖与图层兼容性，模型无需读取完整文档即可判断能否安全编辑。 */
-export function readRigStateSummary(
-  documents: Pick<Live2DDocumentService, 'get' | 'listVersionDocuments'>,
-  input: RigStateInput
-): RigStateSummary {
-  const document = documents.get(input.documentId)
-  if (document.kind !== 'rig') {
-    throw new AppError('REQUEST_INVALID', { reason: 'rig.read_state requires a rig document' })
-  }
-  const state = parseRigState(document)
-  const { layerDocument, layerItems } = layerItemsOf(documents, document.live2dProjectVersionId)
-  const validation = validateRigDocument(state, layerItems)
-  const known = new Set(layerItems.map((item) => item.id))
-  const referenced = [...new Set(state.parts.flatMap((part) => part.layerIds))]
-  return {
-    schemaVersion: 'live2d-rig-summary/1',
-    documentId: document.id,
-    needsRebind: state.needsRebind,
-    sourceLayerContentHash: state.sourceLayerContentHash,
-    binderStateAssetId: state.binderStateAssetId,
-    parameterCount: state.parameters.length,
-    partCount: state.parts.length,
-    deformerCount: state.deformers.length,
-    physicsPresent: state.physics !== null,
-    parameters: state.parameters.map((parameter) => ({ ...parameter })),
-    parts: state.parts.map((part) => ({
-      id: part.id,
-      layerIds: [...part.layerIds],
-      parentId: part.parentId
-    })),
-    layerCompatibility: {
-      layerDocumentId: layerDocument.id,
-      layerContentHash: layerDocument.contentHash,
-      boundLayerContentHash: state.sourceLayerContentHash,
-      inSync: !state.needsRebind && state.sourceLayerContentHash === layerDocument.contentHash,
-      referencedLayerIds: referenced,
-      unknownLayerIds: referenced.filter((layerId) => !known.has(layerId))
-    },
-    validation
-  }
 }
 
 interface ExtractedPreview {

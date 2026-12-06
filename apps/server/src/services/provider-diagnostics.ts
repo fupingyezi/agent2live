@@ -5,13 +5,21 @@ import { AppError } from '../errors'
 export interface ProviderFailureDetail {
   status: number | null
   providerCode: string | null
+  /** Upstream message, flattened and truncated. Only this line is kept, never the full body. */
+  message: string | null
 }
 
-/** Upstream status and sanitized provider code; the response body is never retained. */
+/** Upstream status, sanitized provider code, and the short message that names the offending field. */
 export function providerFailureDetail(error: unknown): ProviderFailureDetail | null {
   if (!(error instanceof ProviderError)) return null
-  if (error.providerStatus === null && error.providerCode === null) return null
-  return { status: error.providerStatus, providerCode: error.providerCode }
+  if (error.providerStatus === null && error.providerCode === null && error.providerMessage === null) {
+    return null
+  }
+  return {
+    status: error.providerStatus,
+    providerCode: error.providerCode,
+    message: error.providerMessage
+  }
 }
 
 /** A readable, body-free failure message for humans. */

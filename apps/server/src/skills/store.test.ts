@@ -419,7 +419,7 @@ describe('run skill bindings', () => {
     return {
       id: 'test.skill',
       version: '1.0.0',
-      executionMode: 'model',
+      kind: 'single',
       systemPolicy: 'sys',
       allowedTools: ['layer.read'],
       outputSchema: z.object({ ok: z.boolean() }),
@@ -685,7 +685,7 @@ describe('run skill bindings', () => {
   }
 
   /** 真实磁盘 store + SQLite 账本 + 真实 runStore 的完整装配，初始内容为 A。 */
-  function setupLedger(overrides: Partial<AgentDefinition> = {}): LedgerSetup {
+  function setupLedger(overrides: Record<string, unknown> = {}): LedgerSetup {
     const dataDir = mkdtempSync(join(tmpdir(), 'skill-ledger-'))
     const db = openDatabase(join(dataDir, 'app.sqlite'))
     migrate(db, migrations)

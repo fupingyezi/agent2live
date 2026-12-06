@@ -24,5 +24,5 @@ export function isReplayableModelRun(
   definitionOf: (definitionId: string, definitionVersion: string) => AgentDefinition | null
 ): boolean {
   const definition = definitionOf(candidate.definitionId, candidate.definitionVersion)
-  return definition !== null && definition.executionMode === 'model'
+  return definition !== null && definition.kind !== 'workflow'
 }

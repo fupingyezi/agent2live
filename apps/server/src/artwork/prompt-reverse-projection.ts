@@ -1,18 +1,9 @@
-import {
-  promptReverseOutputSchema,
-  type CharacterBriefVersion,
-  type PromptBlock,
-  type PromptSpecV2
-} from '@agent2live/contracts'
-import { AgentRuntimeError, type AgentDefinition, type ContextSection } from '@agent2live/agent-runtime'
-import { briefToContextText } from '../../prompt/brief-projection'
-import { normalizeText } from '../../prompt/normalize'
-import { REVERSE_SYSTEM_PROMPT, reverseMockProtocolMarker } from '../../prompt/reverse'
-import type { PromptInputSubmissionDto } from '../../services/prompt-submissions'
-
-export const PROMPT_REVERSE_DEFINITION_ID = 'prompt.reverse'
-
-export const PROMPT_REVERSE_DEFINITION_VERSION = '1.0.0'
+import type { CharacterBriefVersion, PromptBlock, PromptSpecV2 } from '@agent2live/contracts'
+import { AgentRuntimeError, type ContextProjection, type ContextSection } from '@agent2live/agent-runtime'
+import { briefToContextText } from '../prompt/brief-projection'
+import { normalizeText } from '../prompt/normalize'
+import { reverseMockProtocolMarker } from '../prompt/reverse'
+import type { PromptInputSubmissionDto } from '../services/prompt-submissions'
 
 /** 反推运行所需的领域输入；投影只读取该快照，运行期不再回读草稿。 */
 export interface PromptReverseSnapshot {
@@ -32,7 +23,8 @@ function summary(id: string, lines: readonly string[]): ContextSection {
   return { id, kind: 'summary', text: lines.join('\n') }
 }
 
-function projectSnapshot(snapshot: PromptReverseSnapshot): ContextSection[] {
+/** 把反推快照渲染成上下文节；渲染长度同时是提示词长度闸门。 */
+export function projectPromptReverseSnapshot(snapshot: PromptReverseSnapshot): ContextSection[] {
   const { base, submission, brief } = snapshot
   const requirements = submission.requirements.map(
     (item) => `- [${item.strength}] ${item.id}: ${normalizeText(item.text)}`
@@ -72,10 +64,7 @@ function projectSnapshot(snapshot: PromptReverseSnapshot): ContextSection[] {
   if (snapshot.mockProtocol === true) {
     sections.push(summary('mock-protocol', [reverseMockProtocolMarker({ base, submission })]))
   }
-  const rendered = [
-    REVERSE_SYSTEM_PROMPT,
-    ...sections.map((section) => `## ${section.id}\n${section.text}`)
-  ].join('\n\n')
+  const rendered = sections.map((section) => `## ${section.id}\n${section.text}`).join('\n\n')
   if (rendered.length > snapshot.maxPromptChars) {
     throw new AgentRuntimeError('PROMPT_LENGTH_EXCEEDS_LIMIT', {
       length: rendered.length,
@@ -85,25 +74,14 @@ function projectSnapshot(snapshot: PromptReverseSnapshot): ContextSection[] {
   return sections
 }
 
-/** 首个业务 definition：把反推指令固定进 system，领域数据只经投影进入上下文。 */
-export const promptReverseAgentDefinition: AgentDefinition = {
-  id: PROMPT_REVERSE_DEFINITION_ID,
-  version: PROMPT_REVERSE_DEFINITION_VERSION,
-  executionMode: 'model',
-  systemPolicy: REVERSE_SYSTEM_PROMPT,
-  allowedTools: [],
-  outputSchema: promptReverseOutputSchema,
-  proposalSchema: 'prompt-reverse-proposal/1',
-  ambiguityPolicy: 'fail_with_questions',
-  projection: {
-    id: PROMPT_REVERSE_DEFINITION_ID,
-    version: PROMPT_REVERSE_DEFINITION_VERSION,
-    project: ({ snapshot }) => projectSnapshot(snapshot as PromptReverseSnapshot)
-  },
-  limits: {
-    maxSteps: 2,
-    maxWallTimeMs: 240_000,
-    maxToolCalls: 0,
-    contextBudgetTokens: 64_000
+/**
+ * 反推投影按 definition id 绑定：投影 id 与 definition id 必须一致，
+ * 否则运行期会按错误的定义归因上下文。
+ */
+export function createPromptReverseProjection(id: string, version: string): ContextProjection {
+  return {
+    id,
+    version,
+    project: ({ snapshot }) => projectPromptReverseSnapshot(snapshot as PromptReverseSnapshot)
   }
 }

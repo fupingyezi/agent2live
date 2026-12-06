@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { createGenerationInputSchema, generationListQuerySchema, hashCanonical } from '@agent2live/contracts'
 import { AgentRuntimeError, type AgentHarness } from '@agent2live/agent-runtime'
-import { ARTWORK_IMAGE_GENERATE_ID } from '../agent/definitions/artwork'
+import { ARTWORK_IMAGE_GENERATE_ID } from '../artwork/agent-definitions'
 import type { ArtworkAgentService } from '../artwork/agent-service'
 import { AppError } from '../errors'
 import type { GenerationService } from '../services/generations'

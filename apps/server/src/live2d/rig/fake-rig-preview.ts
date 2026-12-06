@@ -1,5 +1,5 @@
 import sharp from 'sharp'
-import type { RigPreviewAdapter, RigPreviewRenderInput, RigPreviewRenderResult } from './rig-agent-tools'
+import type { RigPreviewAdapter, RigPreviewRenderInput, RigPreviewRenderResult } from './preview-adapter'
 import type { AssetService } from '../../services/assets'
 
 export const FAKE_RIG_PREVIEW_MODEL = 'fake-rig-preview@1.0.0'

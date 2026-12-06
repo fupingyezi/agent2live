@@ -3,19 +3,19 @@ import { newId, type Live2DDocumentKind } from '@agent2live/contracts'
 import {
   LIVE2D_LAYERS_DECOMPOSE_ID,
   LIVE2D_LAYERS_IMPORT_PSD_ID
-} from '../src/agent/definitions/live2d-layers'
+} from '../src/live2d/layers/agent-definitions'
 import {
   LIVE2D_PREPARATION_AUDIT_MODEL_ID,
   LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
   LIVE2D_PREPARATION_PLAN_ID,
   LIVE2D_PREPARATION_READY_ART_ID
-} from '../src/agent/definitions/live2d-preparation'
+} from '../src/live2d/preparation/agent-definitions'
 import {
   LIVE2D_RIG_ANALYZE_ID,
   LIVE2D_RIG_EDIT_ID,
   LIVE2D_RIG_OPTIMIZE_ID,
   LIVE2D_RIG_VERIFY_ID
-} from '../src/agent/definitions/live2d-rig'
+} from '../src/live2d/rig/agent-definitions'
 import { createLive2DHostDomain, LIVE2D_DOCUMENT_AGENT_SCOPE } from '../src/live2d/agent-domain'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'

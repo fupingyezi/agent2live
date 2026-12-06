@@ -41,10 +41,14 @@ export class ProviderInvocationService {
     id: string,
     errorCode: string,
     latencyMs: number,
-    detail: { status: number | null; providerCode: string | null } | null = null
+    detail: { status: number | null; providerCode: string | null; message?: string | null } | null = null
   ): void {
     const detailJson = detail
-      ? JSON.stringify({ status: detail.status, providerCode: detail.providerCode })
+      ? JSON.stringify({
+          status: detail.status,
+          providerCode: detail.providerCode,
+          ...(detail.message ? { message: detail.message } : {})
+        })
       : null
     this.db
       .prepare(

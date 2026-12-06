@@ -10,7 +10,14 @@ import {
   newId,
   targetRequirementsSchema
 } from '@agent2live/contracts'
-import { AgentRuntimeError, type SandboxBackend, type SkillStore } from '@agent2live/agent-runtime'
+import {
+  AgentRuntimeError,
+  HARNESS_BUILTIN_TOOL_IDS,
+  SANDBOX_EXECUTE_TOOL_ID,
+  SKILL_TOOL_IDS,
+  type SandboxBackend,
+  type SkillStore
+} from '@agent2live/agent-runtime'
 import { createLogger } from '@agent2live/logging'
 import type { Clock } from './clock'
 import type { EventStore } from '../events/store'
@@ -41,10 +48,11 @@ import { GenerationService } from './generations'
 import { ForkService } from './forks'
 import { BackupService } from './backups'
 import { createAgentRuntime, createServerBaseVerifier, type AgentRuntimeBundle } from '../agent/adapter'
+import { assertValidAgentCatalog, collectAgentDefinitions } from '../agent/catalog'
 import { createFileArtifactStore } from '../agent/artifacts'
 import { createArtworkHostDomain } from '../artwork/agent-domain'
 import { ArtworkAgentService } from '../artwork/agent-service'
-import { createArtworkImageGenerationTool } from '../artwork/image-generation-tool'
+import { createArtworkImageGenerationTool } from '../artwork/agent-tools'
 import { createStdioMcpClientFactory } from '../mcp/client'
 import { createToolSourceService } from '../mcp/tool-source'
 import { createDiskSkillStore, type DiskSkillStore } from '../skills/store'
@@ -52,27 +60,24 @@ import { createMacSandboxManager } from '../sandbox/manager'
 import { JobEngine } from '../jobs/engine'
 import { createCharacterBackupJob, BACKUP_JOB_TYPE } from '../jobs/character-backup'
 import {
-  createLive2DBoardToolHandles,
+  createPreparationBoardToolHandles,
   createPreparationObserveCallback,
   createPreparationToolHandles,
   type InspectCallback
-} from '../agent/tools/live2d-preparation'
+} from '../live2d/preparation/agent-tools'
 import {
-  createLayerToolHandles,
+  createLayerImportToolHandles,
   type DecomposeCallback,
   type ImportPsdCallback
-} from '../agent/tools/live2d-layers'
+} from '../live2d/layers/import-tools'
 import { createLive2DHostDomain } from '../live2d/agent-domain'
-import { createRigAgentToolHandles } from '../agent/tools/live2d-rig'
+import { createRigAgentToolHandles } from '../live2d/rig/agent-tools'
 import { RigAgentAdapter } from '../live2d/rig/rig-agent-adapter'
 import { RigAgentService } from '../live2d/rig/rig-agent-service'
-import { createPsd2LiveRigPreview, type RigPreviewAdapter } from '../live2d/rig/rig-agent-tools'
+import { createPsd2LiveRigPreview, type RigPreviewAdapter } from '../live2d/rig/preview-adapter'
 import { LayerAgentAdapter } from '../live2d/layers/layer-agent-adapter'
 import { LayerAgentService } from '../live2d/layers/layer-agent-service'
-import {
-  createLayerAgentToolHandles,
-  createLayerAssetGenerateCallback
-} from '../live2d/layers/layer-agent-tools'
+import { createLayerAgentToolHandles, createLayerAssetGenerateCallback } from '../live2d/layers/agent-tools'
 import { createLayerDocumentCandidate, layerCandidatePsdFromAsset } from '../live2d/layers/layer-document'
 import { Live2DLayerImportService } from '../live2d/layers/layer-imports'
 import { LayerPreviewService } from '../live2d/layers/preview-service'
@@ -381,7 +386,7 @@ export function createServices(deps: ServiceDeps): Services {
     registry: providerRegistry,
     sourceArtworkAssetId
   })
-  const live2dBoardTools = createLive2DBoardToolHandles({
+  const live2dBoardTools = createPreparationBoardToolHandles({
     documents: live2dDocuments,
     generate: generateBoard
   })
@@ -505,7 +510,7 @@ export function createServices(deps: ServiceDeps): Services {
       throw asAgentRuntimeError(error)
     }
   }
-  const live2dLayerTools = createLayerToolHandles({
+  const live2dLayerTools = createLayerImportToolHandles({
     documents: live2dDocuments,
     psdAssets: live2dPsdAssets,
     importPsd,
@@ -575,6 +580,25 @@ export function createServices(deps: ServiceDeps): Services {
     },
     tools: [artworkImageTool]
   })
+  // 组合根是唯一知道全部域的地方：定义的每个白名单工具都必须在这里真的注册过，
+  // 否则运行会在第一次调用该工具时才发现，而那时用户已经等了整个上下文。
+  const agentDomains = [artworkDomain, live2dDomain]
+  const catalogIssues = assertValidAgentCatalog({
+    definitions: collectAgentDefinitions(agentDomains),
+    toolIds: [
+      SANDBOX_EXECUTE_TOOL_ID,
+      ...HARNESS_BUILTIN_TOOL_IDS,
+      ...agentDomains.flatMap((domain) => domain.tools.map((tool) => tool.id))
+    ],
+    skillToolIds: SKILL_TOOL_IDS
+  })
+  for (const entry of catalogIssues) {
+    // 非致命项：编排边界弱化但不阻止启动，记一条便于事后追查。
+    toolSourceLog.warn(
+      { code: entry.code, definitionId: entry.definitionId, detail: entry.detail },
+      'agent catalog warning'
+    )
+  }
   const agent = createAgentRuntime({
     db,
     dataDir: deps.dataDir,
@@ -587,7 +611,7 @@ export function createServices(deps: ServiceDeps): Services {
     baseVerifier: createServerBaseVerifier({ drafts }),
     toolSource,
     audit,
-    domains: [artworkDomain, live2dDomain]
+    domains: agentDomains
   })
   const artworkAgent = new ArtworkAgentService({
     db,

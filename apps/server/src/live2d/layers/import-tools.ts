@@ -1,3 +1,7 @@
+/**
+ * 图层功能区的宿主流程工具：PSD 导入与远程分解由运行发起，模型不调用它们。
+ * 模型能调的工具在同目录的 `agent-tools.ts`，两者共用一个 scope 种类。
+ */
 import { z } from 'zod'
 import {
   live2dDecomposeProviderConfigSchema,
@@ -9,9 +13,10 @@ import {
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
 import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
-import type { Live2DDocumentService } from '../../live2d/documents'
-import { preparationLayerArtAssetId } from '../../live2d/preparation/layer-art'
-import type { PsdAssetService } from '../../live2d/layers/psd-assets'
+import type { Live2DDocumentService } from '../documents'
+import { preparationLayerArtAssetId } from '../preparation/layer-art'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
+import type { PsdAssetService } from './psd-assets'
 
 /** 导入回调只拿到运行标识与取消信号；解析器与资产读取由宿主注入。 */
 export interface LayerToolContext {
@@ -19,9 +24,8 @@ export interface LayerToolContext {
   signal: AbortSignal
 }
 
-export const LIVE2D_LAYER_SCOPE_KIND = 'live2dDocument'
-
-export const LAYERS_TOOL_VERSION = '1.0.0'
+/** 这一对工具在宿主流程里跑，模型不调用它们，版本随导入流程单独走。 */
+export const LIVE2D_LAYER_IMPORT_TOOL_VERSION = '1.0.0'
 
 export const LAYERS_IMPORT_PSD_TOOL_ID = 'layers.import_psd'
 
@@ -96,10 +100,10 @@ function parseScopeInput<T>(schema: z.ZodType<T>, value: unknown, toolId: string
  */
 function layersImportScope(input: LayerToolHandlesInput): ToolScope {
   return {
-    kinds: [LIVE2D_LAYER_SCOPE_KIND],
+    kinds: [LIVE2D_DOCUMENT_AGENT_SCOPE],
     requiresBase: true,
     async resolveBinding(value, context) {
-      if (context.run.scope.kind !== LIVE2D_LAYER_SCOPE_KIND) {
+      if (context.run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE) {
         throw new Error(`${LAYERS_IMPORT_PSD_TOOL_ID} requires a live2dDocument run scope`)
       }
       const parsed = parseScopeInput(layersImportPsdInputSchema, value, LAYERS_IMPORT_PSD_TOOL_ID)
@@ -114,7 +118,7 @@ function layersImportScope(input: LayerToolHandlesInput): ToolScope {
       return {
         rootScope: context.run.scope,
         resource: {
-          kind: LIVE2D_LAYER_SCOPE_KIND,
+          kind: LIVE2D_DOCUMENT_AGENT_SCOPE,
           id: document.id,
           baseHash: document.contentHash
         }
@@ -129,10 +133,10 @@ function layersImportScope(input: LayerToolHandlesInput): ToolScope {
  */
 function layersDecomposeScope(input: LayerToolHandlesInput): ToolScope {
   return {
-    kinds: [LIVE2D_LAYER_SCOPE_KIND],
+    kinds: [LIVE2D_DOCUMENT_AGENT_SCOPE],
     requiresBase: true,
     async resolveBinding(value, context) {
-      if (context.run.scope.kind !== LIVE2D_LAYER_SCOPE_KIND) {
+      if (context.run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE) {
         throw new Error(`${LAYERS_DECOMPOSE_TOOL_ID} requires a live2dDocument run scope`)
       }
       const parsed = parseScopeInput(layersDecomposeInputSchema, value, LAYERS_DECOMPOSE_TOOL_ID)
@@ -161,7 +165,7 @@ function layersDecomposeScope(input: LayerToolHandlesInput): ToolScope {
       return {
         rootScope: context.run.scope,
         resource: {
-          kind: LIVE2D_LAYER_SCOPE_KIND,
+          kind: LIVE2D_DOCUMENT_AGENT_SCOPE,
           id: document.id,
           baseHash: document.contentHash
         }
@@ -170,11 +174,11 @@ function layersDecomposeScope(input: LayerToolHandlesInput): ToolScope {
   }
 }
 
-export function createLayerToolHandles(input: LayerToolHandlesInput): readonly ToolHandle[] {
+export function createLayerImportToolHandles(input: LayerToolHandlesInput): readonly ToolHandle[] {
   const importPsd = defineTool(
     {
       id: LAYERS_IMPORT_PSD_TOOL_ID,
-      version: LAYERS_TOOL_VERSION,
+      version: LIVE2D_LAYER_IMPORT_TOOL_VERSION,
       description: '把已登记的 PSD 资产归一化为冻结的图层文档候选。',
       inputSchema: layersImportPsdInputSchema,
       outputSchema: live2dLayerDocumentStateSchema,
@@ -195,7 +199,7 @@ export function createLayerToolHandles(input: LayerToolHandlesInput): readonly T
   const decompose = defineTool(
     {
       id: LAYERS_DECOMPOSE_TOOL_ID,
-      version: LAYERS_TOOL_VERSION,
+      version: LIVE2D_LAYER_IMPORT_TOOL_VERSION,
       description: '调用外部 See-through 分解接受的分层用立绘并登记返回的 PSD。',
       inputSchema: layersDecomposeInputSchema,
       outputSchema: live2dLayerDecompositionSchema,

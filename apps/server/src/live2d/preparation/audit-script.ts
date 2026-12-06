@@ -6,7 +6,7 @@ import {
   type SuitabilityCheckStatus,
   type TargetRequirements
 } from '@agent2live/contracts'
-import type { ScriptAuditResult as ToolScriptAuditResult } from '../../agent/tools/live2d-preparation'
+import type { ScriptAuditResult as ToolScriptAuditResult } from './agent-tools'
 
 /** 脚本审计版本与工具输出 schema 的字面量一致，报告消费方按它识别审计实现。 */
 export const SCRIPT_AUDIT_VERSION = 'live2d-script-audit/1'

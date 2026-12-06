@@ -13,8 +13,9 @@ import type { AgentRunRecord } from '@agent2live/agent-runtime'
 import { AppError } from '../../errors'
 import type { Live2DDocumentService } from '../documents'
 import type { Live2DEditRunService } from '../edit-runs'
-import { LIVE2D_RIG_AGENT_DEFINITION_VERSION, LIVE2D_RIG_OPTIMIZE_ID } from './rig-agent-workflow'
-import type { RigPreviewAdapter } from './rig-agent-tools'
+import { LIVE2D_RIG_AGENT_DEFINITION_VERSION, LIVE2D_RIG_OPTIMIZE_ID } from './agent-definitions'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
+import type { RigPreviewAdapter } from './preview-adapter'
 
 export interface RigAgentAdapterDeps {
   documents: Pick<Live2DDocumentService, 'get' | 'listVersionDocuments'>
@@ -187,7 +188,7 @@ export class RigAgentAdapter {
     if (
       run.definitionId !== LIVE2D_RIG_OPTIMIZE_ID ||
       run.definitionVersion !== LIVE2D_RIG_AGENT_DEFINITION_VERSION ||
-      run.scope.kind !== 'live2dDocument'
+      run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE
     ) {
       return null
     }

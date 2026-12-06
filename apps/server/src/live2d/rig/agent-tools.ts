@@ -1,24 +1,20 @@
+/** 绑定功能区的模型侧工具：读绑定摘要、渲染候选操作的前后预览，都不写入文档。 */
 import { z } from 'zod'
 import {
-  live2dLayerDocumentStateSchema,
   live2dRigDocumentStateSchema,
   rigOperationsSchema,
   validateRigOperations,
-  type Live2DLayerDocumentItem,
-  type Live2DRigDocumentState,
   type RigOperation
 } from '@agent2live/contracts'
 import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
 import { AppError } from '../../errors'
-import type { Live2DDocumentService } from '../../live2d/documents'
-import {
-  RIG_AGENT_TOOL_VERSION,
-  readRigStateSummary,
-  rigStateSummarySchema,
-  type RigPreviewAdapter
-} from '../../live2d/rig/rig-agent-tools'
+import type { Live2DDocumentService } from '../documents'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
+import { layerItemsOf, parseRigState } from './document'
+import { readRigStateSummary, rigStateSummarySchema } from './state-summary'
+import type { RigPreviewAdapter } from './preview-adapter'
 
-export const LIVE2D_RIG_DOCUMENT_SCOPE_KIND = 'live2dDocument'
+export const LIVE2D_RIG_AGENT_TOOL_VERSION = '1.0.0'
 
 export const RIG_READ_STATE_TOOL_ID = 'rig.read_state'
 
@@ -64,31 +60,6 @@ export interface RigAgentToolDeps {
   previews: RigPreviewAdapter
 }
 
-function parseRigState(document: ReturnType<Live2DDocumentService['get']>): Live2DRigDocumentState {
-  const parsed = live2dRigDocumentStateSchema.safeParse(document.state)
-  if (!parsed.success) {
-    throw new AppError('REQUEST_INVALID', { reason: 'rig document has no valid rig state' })
-  }
-  return parsed.data
-}
-
-function layerItemsOf(
-  documents: Pick<Live2DDocumentService, 'listVersionDocuments'>,
-  versionId: string
-): Live2DLayerDocumentItem[] {
-  const layerDocument = documents
-    .listVersionDocuments(versionId)
-    .find((document) => document.kind === 'layers')
-  if (!layerDocument) {
-    throw new Error('rig document has no layer document')
-  }
-  const parsed = live2dLayerDocumentStateSchema.safeParse(layerDocument.state)
-  if (!parsed.success) {
-    throw new Error('layer document has no valid layer state')
-  }
-  return parsed.data.items
-}
-
 /**
  * 预览工具只渲染语义有效的操作：未知部件、外部图层与绑定状态变更都在策略层拒绝，
  * 避免为非法输入启动隔离 PSD2Live 进程。
@@ -108,7 +79,7 @@ function validatePreviewInput(
   }
   const validation = validateRigOperations(state.data, parsed.data.operations, {
     actor: 'ai',
-    layerItems: layerItemsOf(documents, document.live2dProjectVersionId)
+    layerItems: layerItemsOf(documents, document.live2dProjectVersionId).layerItems
   })
   if (!validation.valid) {
     const blockers = validation.blockers.map((blocker) => `${blocker.code}: ${blocker.message}`).join('; ')
@@ -123,10 +94,10 @@ function rigDocumentScope(
   validate?: (value: unknown) => void
 ): ToolScope {
   return {
-    kinds: [LIVE2D_RIG_DOCUMENT_SCOPE_KIND],
+    kinds: [LIVE2D_DOCUMENT_AGENT_SCOPE],
     requiresBase: true,
     async resolveBinding(value, context) {
-      if (context.run.scope.kind !== LIVE2D_RIG_DOCUMENT_SCOPE_KIND) {
+      if (context.run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE) {
         throw new Error(`${toolId} requires a live2dDocument run scope`)
       }
       const documentId =
@@ -144,7 +115,7 @@ function rigDocumentScope(
       return {
         rootScope: context.run.scope,
         resource: {
-          kind: LIVE2D_RIG_DOCUMENT_SCOPE_KIND,
+          kind: LIVE2D_DOCUMENT_AGENT_SCOPE,
           id: document.id,
           baseHash: document.contentHash
         }
@@ -161,7 +132,7 @@ export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly Too
   const readState = defineTool(
     {
       id: RIG_READ_STATE_TOOL_ID,
-      version: RIG_AGENT_TOOL_VERSION,
+      version: LIVE2D_RIG_AGENT_TOOL_VERSION,
       description: '读取绑定文档的参数、部件、绑定依赖与图层兼容性摘要。',
       inputSchema: rigReadStateInputSchema,
       outputSchema: rigStateSummarySchema,
@@ -179,7 +150,7 @@ export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly Too
   const previewProposals = defineTool(
     {
       id: RIG_PREVIEW_PROPOSALS_TOOL_ID,
-      version: RIG_AGENT_TOOL_VERSION,
+      version: LIVE2D_RIG_AGENT_TOOL_VERSION,
       description: '在隔离 PSD2Live 工程中渲染绑定操作的前后预览并登记图片资产。',
       inputSchema: rigPreviewProposalsInputSchema,
       outputSchema: rigPreviewProposalsResultSchema,

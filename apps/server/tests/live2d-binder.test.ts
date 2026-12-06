@@ -11,11 +11,7 @@ import {
   type BinderEvidence,
   type BinderResult
 } from '../src/live2d/rig/binder'
-import {
-  connectPsd2Live,
-  type Psd2LiveClient,
-  type Psd2LiveOperation
-} from '../src/live2d/rig/psd2live-client'
+import { connectPsd2Live, type Psd2LiveOperation } from '../src/live2d/rig/psd2live-client'
 import {
   Psd2LiveWorkerManager,
   type Psd2LiveSpawnInput,

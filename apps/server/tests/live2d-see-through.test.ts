@@ -14,10 +14,10 @@ import {
 import {
   LIVE2D_LAYERS_DECOMPOSE_ID,
   LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
-  LIVE2D_LAYERS_DEFINITION_VERSION,
+  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   LIVE2D_LAYERS_IMPORT_PSD_ID,
   LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA
-} from '../src/agent/definitions/live2d-layers'
+} from '../src/live2d/layers/agent-definitions'
 import { AppError } from '../src/errors'
 import { createLayerDocumentCandidate, layerCandidatePsdFromAsset } from '../src/live2d/layers/layer-document'
 import { parsePsdBytes } from '../src/live2d/layers/psd-parser'
@@ -374,7 +374,7 @@ function insertDecomposeRun(ctx: TestApp, input: InsertRunInput): string {
       runId,
       sessionId,
       LIVE2D_LAYERS_DECOMPOSE_ID,
-      LIVE2D_LAYERS_DEFINITION_VERSION,
+      LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
       input.documentId,
       input.status,
       hashCanonical({ run: runId }),
@@ -1296,12 +1296,12 @@ describe('see-through provider availability', () => {
 describe('layer candidate scoping', () => {
   const IMPORT_DEFINITION: ProposalDefinition = {
     definitionId: LIVE2D_LAYERS_IMPORT_PSD_ID,
-    definitionVersion: LIVE2D_LAYERS_DEFINITION_VERSION,
+    definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
     proposalSchema: LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA
   }
   const DECOMPOSE_DEFINITION: ProposalDefinition = {
     definitionId: LIVE2D_LAYERS_DECOMPOSE_ID,
-    definitionVersion: LIVE2D_LAYERS_DEFINITION_VERSION,
+    definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
     proposalSchema: LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA
   }
   const OPTIMIZE_DEFINITION: ProposalDefinition = {

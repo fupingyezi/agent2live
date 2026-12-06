@@ -6,7 +6,7 @@ import type { AgentDefinition, PolicyContext, ScopeBinding, ToolScope } from '..
 const definition = {
   id: 'test',
   version: '1.0.0',
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: '',
   allowedTools: ['t'],
   outputSchema: z.object({}),

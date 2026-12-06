@@ -1,3 +1,4 @@
+/** 图层功能区的模型侧工具：读文档、看选区、出预览、生成资产，写回一律走候选。 */
 import sharp from 'sharp'
 import { z } from 'zod'
 import {
@@ -15,9 +16,8 @@ import type { AssetService } from '../../services/assets'
 import type { ProviderConnectionService } from '../../services/provider-connections'
 import type { ProviderRegistry } from '../../services/provider-registry'
 import type { Live2DDocumentService } from '../documents'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import type { LayerPreviewService } from './preview-service'
-
-export const LIVE2D_LAYER_DOCUMENT_SCOPE_KIND = 'live2dDocument'
 
 export const LIVE2D_LAYER_AGENT_TOOL_VERSION = '1.0.0'
 
@@ -214,10 +214,10 @@ function layersDocumentScope(
   options: { validate?: (state: Live2DLayerDocumentState, input: unknown) => void } = {}
 ): ToolScope {
   return {
-    kinds: [LIVE2D_LAYER_DOCUMENT_SCOPE_KIND],
+    kinds: [LIVE2D_DOCUMENT_AGENT_SCOPE],
     requiresBase: true,
     async resolveBinding(value, context) {
-      if (context.run.scope.kind !== LIVE2D_LAYER_DOCUMENT_SCOPE_KIND) {
+      if (context.run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE) {
         throw new Error(`${toolId} requires a live2dDocument run scope`)
       }
       const documentId =
@@ -237,7 +237,7 @@ function layersDocumentScope(
       return {
         rootScope: context.run.scope,
         resource: {
-          kind: LIVE2D_LAYER_DOCUMENT_SCOPE_KIND,
+          kind: LIVE2D_DOCUMENT_AGENT_SCOPE,
           id: document.id,
           baseHash: document.contentHash
         }

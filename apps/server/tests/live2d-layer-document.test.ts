@@ -12,13 +12,13 @@ import {
   type ToolHandle
 } from '@agent2live/agent-runtime'
 import {
-  LIVE2D_LAYERS_DEFINITION_VERSION,
+  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   LIVE2D_LAYERS_IMPORT_PSD_ID,
   LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA,
   live2dLayerImportPsdDefinition,
   layersImportPsdInput
-} from '../src/agent/definitions/live2d-layers'
-import { LAYERS_IMPORT_PSD_TOOL_ID, createLayerToolHandles } from '../src/agent/tools/live2d-layers'
+} from '../src/live2d/layers/agent-definitions'
+import { LAYERS_IMPORT_PSD_TOOL_ID, createLayerImportToolHandles } from '../src/live2d/layers/import-tools'
 import type { AppError } from '../src/errors'
 import { createLive2DHostDomain } from '../src/live2d/agent-domain'
 import {
@@ -104,12 +104,12 @@ function agentRunsFor(ctx: TestApp, scopeId: string): number {
       `select count(*) as count from agent_runs
        where definition_id = ? and definition_version = ? and scope_kind = 'live2dDocument' and scope_id = ?`
     )
-    .get(LIVE2D_LAYERS_IMPORT_PSD_ID, LIVE2D_LAYERS_DEFINITION_VERSION, scopeId) as { count: number }
+    .get(LIVE2D_LAYERS_IMPORT_PSD_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, scopeId) as { count: number }
   return row.count
 }
 
 function layerTool(ctx: TestApp, importPsd = vi.fn()): ToolHandle {
-  const handle = createLayerToolHandles({
+  const handle = createLayerImportToolHandles({
     documents: ctx.services.live2dDocuments,
     psdAssets: ctx.services.live2dPsdAssets,
     importPsd,
@@ -393,8 +393,8 @@ describe('live2d layer agent registration', () => {
   it('registers a bounded tool workflow definition with the layer document proposal', () => {
     expect(live2dLayerImportPsdDefinition).toMatchObject({
       id: LIVE2D_LAYERS_IMPORT_PSD_ID,
-      version: LIVE2D_LAYERS_DEFINITION_VERSION,
-      executionMode: 'tool_workflow',
+      version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+      kind: 'workflow',
       allowedTools: [LAYERS_IMPORT_PSD_TOOL_ID],
       proposalSchema: LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA,
       projection: null,

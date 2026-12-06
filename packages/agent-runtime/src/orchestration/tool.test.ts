@@ -107,6 +107,39 @@ describe('orchestration.dispatch', () => {
     })
   })
 
+  it('refunds quota when a dispatch fails before the child run exists', async () => {
+    let calls = 0
+    const tool = toolOf({
+      async createChildRun() {
+        calls += 1
+        if (calls <= 2) throw new AgentRuntimeError('AGENT_DEFINITION_NOT_FOUND')
+        return { runId: `arun_child_${calls}`, created: true }
+      },
+      async awaitChildTerminal() {
+        return {
+          status: 'completed' as const,
+          output: { ok: true },
+          resultSchema: 'test-child-result/1',
+          errorCode: null,
+          durationMs: 5
+        }
+      },
+      async interruptChild() {}
+    })
+
+    await expect(dispatch(tool, { ...dispatchInput, task: 'fail-1' })).rejects.toMatchObject({
+      code: 'AGENT_DEFINITION_NOT_FOUND'
+    })
+    await expect(dispatch(tool, { ...dispatchInput, task: 'fail-2' })).rejects.toMatchObject({
+      code: 'AGENT_DEFINITION_NOT_FOUND'
+    })
+    // 配额只有 2：若失败派发也计入，这里第二次派发就会被拒绝。
+    const first = await dispatch(tool, { ...dispatchInput, task: 'ok-1' })
+    const second = await dispatch(tool, { ...dispatchInput, task: 'ok-2' })
+    expect(first.status).toBe('completed')
+    expect(second.status).toBe('completed')
+  })
+
   it('rejects further analysis after two consecutive duplicate child results', async () => {
     const analysisWorkflow: WorkflowDefinition = {
       ...workflow,

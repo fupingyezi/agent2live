@@ -29,7 +29,7 @@ import {
   createLayerAgentToolHandles,
   inspectSelectionMask,
   readLayerDocumentSummary
-} from '../src/live2d/layers/layer-agent-tools'
+} from '../src/live2d/layers/agent-tools'
 import {
   LAYER_SCRIPT_TOOL_IDS,
   LIVE2D_LAYER_AGENT_SKILL_ID,
@@ -38,7 +38,7 @@ import {
   LIVE2D_LAYERS_ANALYZE_ID,
   LIVE2D_LAYERS_SCRIPT_ID,
   LIVE2D_LAYERS_VERIFY_ID
-} from '../src/live2d/layers/layer-agent-workflow'
+} from '../src/live2d/layers/agent-definitions'
 import type { RequestIds } from '../src/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { jpeg, png } from './helpers/files'

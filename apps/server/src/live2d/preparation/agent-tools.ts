@@ -1,3 +1,4 @@
+/** 准备功能区的模型侧工具：读图、看局部、生成准备图与角色板。 */
 import sharp from 'sharp'
 import { z } from 'zod'
 import {
@@ -12,7 +13,8 @@ import {
   type ToolHandle,
   type ToolScope
 } from '@agent2live/agent-runtime'
-import type { Live2DDocumentService } from '../../live2d/documents'
+import type { Live2DDocumentService } from '../documents'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import type { AssetService } from '../../services/assets'
 import { MIN_IMAGE_DIMENSION } from '../../images/validate'
 
@@ -22,10 +24,7 @@ export interface PreparationToolContext {
   signal: AbortSignal
 }
 
-/** 三个工具都只在 run 固定的 Live2D 文档上工作。 */
-export const LIVE2D_PREPARATION_SCOPE_KIND = 'live2dDocument'
-
-export const LIVE2D_PREPARATION_TOOL_VERSION = '1.0.0'
+export const LIVE2D_PREPARATION_AGENT_TOOL_VERSION = '1.0.0'
 
 export const IMAGE_INSPECT_TOOL_ID = 'image.inspect'
 
@@ -256,10 +255,10 @@ interface PreparationScopeInput {
  */
 function preparationScope(input: PreparationScopeInput): ToolScope {
   return {
-    kinds: [LIVE2D_PREPARATION_SCOPE_KIND],
+    kinds: [LIVE2D_DOCUMENT_AGENT_SCOPE],
     requiresBase: true,
     async resolveBinding(value, context) {
-      if (context.run.scope.kind !== LIVE2D_PREPARATION_SCOPE_KIND) {
+      if (context.run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE) {
         throw new Error(`${input.toolId} requires a live2dDocument run scope`)
       }
       const document = input.documents.get(context.run.scope.id)
@@ -267,7 +266,7 @@ function preparationScope(input: PreparationScopeInput): ToolScope {
       return {
         rootScope: context.run.scope,
         resource: {
-          kind: LIVE2D_PREPARATION_SCOPE_KIND,
+          kind: LIVE2D_DOCUMENT_AGENT_SCOPE,
           id: context.run.scope.id,
           baseHash: document.contentHash
         }
@@ -329,7 +328,7 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
   const inspect = defineTool(
     {
       id: IMAGE_INSPECT_TOOL_ID,
-      version: LIVE2D_PREPARATION_TOOL_VERSION,
+      version: LIVE2D_PREPARATION_AGENT_TOOL_VERSION,
       description: '读取冻结的立绘资产并返回确定性的适用性检查报告。',
       inputSchema: preparationInspectInputSchema,
       outputSchema: scriptAuditResultSchema,
@@ -345,7 +344,7 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
   const observe = defineTool(
     {
       id: IMAGE_OBSERVE_TOOL_ID,
-      version: LIVE2D_PREPARATION_TOOL_VERSION,
+      version: LIVE2D_PREPARATION_AGENT_TOOL_VERSION,
       description: '按上限裁剪立绘局部并返回模型可读取的有界图片引用。',
       inputSchema: preparationObserveInputSchema,
       outputSchema: visionObserveResultSchema,
@@ -361,7 +360,7 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
   const generate = defineTool(
     {
       id: IMAGE_GENERATE_TOOL_ID,
-      version: LIVE2D_PREPARATION_TOOL_VERSION,
+      version: LIVE2D_PREPARATION_AGENT_TOOL_VERSION,
       description: '按冻结的准备规格生成 1-4 张分层用立绘候选，外部副作用必须逐次审批。',
       inputSchema: preparationGenerateInputSchema,
       outputSchema: readyArtGenerationResultSchema,
@@ -378,7 +377,7 @@ export function createPreparationToolHandles(input: PreparationToolHandlesInput)
 }
 
 /** 角色板生成只读取文档中已经应用的提示词 hash，模型无法替换正文或伪造序号。 */
-export function createLive2DBoardToolHandles(input: {
+export function createPreparationBoardToolHandles(input: {
   documents: Pick<Live2DDocumentService, 'get'>
   generate: BoardGenerateCallback
 }): readonly ToolHandle[] {
@@ -398,7 +397,7 @@ export function createLive2DBoardToolHandles(input: {
   const generate = defineTool(
     {
       id: LIVE2D_BOARD_GENERATE_TOOL_ID,
-      version: LIVE2D_PREPARATION_TOOL_VERSION,
+      version: LIVE2D_PREPARATION_AGENT_TOOL_VERSION,
       description: '按冻结的角色板提示词生成一张单角色主视图。',
       inputSchema: live2dBoardGenerateInputSchema,
       outputSchema: live2dBoardGenerationSchema,

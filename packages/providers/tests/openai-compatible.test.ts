@@ -122,6 +122,149 @@ describe('OpenAIChatProvider', () => {
     expect(result.finishReason).toBe('length')
   })
 
+  it('sends provider-safe tool names and restores runtime ids in tool calls', async () => {
+    server = await startTestServer((_request, response) => {
+      sendJson(response, 200, {
+        choices: [
+          {
+            message: {
+              content: '',
+              tool_calls: [
+                { id: 'call_1', type: 'function', function: { name: 'document_read', arguments: '{}' } }
+              ]
+            }
+          }
+        ]
+      })
+    })
+    const result = await provider(`${server.url}/v1`).generate(
+      {
+        messages: [
+          { role: 'user', content: 'read' },
+          {
+            role: 'assistant',
+            content: '',
+            toolCalls: [{ id: 'call_0', name: 'document.read', argumentsJson: '{}' }]
+          },
+          { role: 'tool', content: '{}', toolCallId: 'call_0' }
+        ],
+        tools: [
+          {
+            type: 'function',
+            function: { name: 'document.read', description: 'read', parameters: { type: 'object' } }
+          }
+        ]
+      },
+      { requestId: 'req-tool-names' }
+    )
+
+    const body = JSON.parse(server.requests[0]!.body.toString('utf8'))
+    expect(body.tools[0].function.name).toBe('document_read')
+    expect(body.messages[1].tool_calls[0].function.name).toBe('document_read')
+    expect(result.toolCalls).toEqual([{ id: 'call_1', name: 'document.read', argumentsJson: '{}' }])
+  })
+
+  it('keeps colliding tool names distinct on the wire', async () => {
+    server = await startTestServer((_request, response) => {
+      sendJson(response, 200, { choices: [{ message: { content: 'ok' } }] })
+    })
+    await provider(`${server.url}/v1`).generate(
+      {
+        messages: [{ role: 'user', content: 'go' }],
+        tools: [
+          {
+            type: 'function',
+            function: { name: 'a.b', description: 'dotted', parameters: { type: 'object' } }
+          },
+          {
+            type: 'function',
+            function: { name: 'a_b', description: 'plain', parameters: { type: 'object' } }
+          }
+        ]
+      },
+      { requestId: 'req-tool-collision' }
+    )
+
+    const body = JSON.parse(server.requests[0]!.body.toString('utf8'))
+    const names = body.tools.map((tool: { function: { name: string } }) => tool.function.name)
+    expect(names).toEqual(['a_b', 'a_b_2'])
+  })
+
+  it('flattens tuple tool parameters that strict endpoints reject', async () => {
+    server = await startTestServer((_request, response) => {
+      sendJson(response, 200, { choices: [{ message: { content: 'ok' } }] })
+    })
+    await provider(`${server.url}/v1`).generate(
+      {
+        messages: [{ role: 'user', content: 'go' }],
+        tools: [
+          {
+            type: 'function',
+            function: {
+              name: 'layer.preview',
+              description: 'preview',
+              parameters: {
+                type: 'object',
+                properties: {
+                  bbox: {
+                    type: 'array',
+                    items: [
+                      { type: 'integer' },
+                      { type: 'integer' },
+                      { type: 'integer' },
+                      { type: 'integer' }
+                    ]
+                  },
+                  mixed: { type: 'array', items: [{ type: 'string' }, { type: 'number' }] }
+                }
+              }
+            }
+          }
+        ]
+      },
+      { requestId: 'req-tuple' }
+    )
+
+    const body = JSON.parse(server.requests[0]!.body.toString('utf8'))
+    expect(body.tools[0].function.name).toBe('layer_preview')
+    expect(body.tools[0].function.parameters.properties.bbox).toEqual({
+      type: 'array',
+      items: { type: 'integer' },
+      minItems: 4,
+      maxItems: 4
+    })
+    expect(body.tools[0].function.parameters.properties.mixed).toEqual({
+      type: 'array',
+      items: { anyOf: [{ type: 'string' }, { type: 'number' }] },
+      minItems: 2,
+      maxItems: 2
+    })
+  })
+
+  it('keeps the upstream message on provider errors', async () => {
+    server = await startTestServer((_request, response) => {
+      sendJson(response, 400, {
+        error: {
+          message: 'Invalid schema for function \'layer_preview\': items is not of types "boolean", "object"',
+          type: 'invalid_request_error'
+        }
+      })
+    })
+    let error: unknown
+    try {
+      await provider(`${server.url}/v1`).generate(
+        { messages: [{ role: 'user', content: 'go' }] },
+        { requestId: 'req-message' }
+      )
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toBeInstanceOf(ProviderError)
+    expect((error as ProviderError).providerMessage).toBe(
+      'Invalid schema for function \'layer_preview\': items is not of types "boolean", "object"'
+    )
+  })
+
   it('maps 429 with retry-after without leaking key or prompt', async () => {
     server = await startTestServer((_request, response) => {
       response.setHeader('retry-after', '2')

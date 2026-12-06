@@ -12,7 +12,6 @@ import {
   ListToolsRequestSchema,
   McpError
 } from '@modelcontextprotocol/sdk/types.js'
-import { hashCanonical } from '@agent2live/contracts'
 import { openDatabase } from '../db/client'
 import { migrate } from '../db/migrate'
 import { AppError } from '../errors'

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { validateAgentDefinition } from '@agent2live/agent-runtime'
-import { live2dBoardPromptDefinition } from './live2d-preparation'
+import { live2dBoardPromptDefinition } from './agent-definitions'
 
 describe('live2dBoardPromptDefinition', () => {
   it('requires the final prompt value to use Simplified Chinese', () => {

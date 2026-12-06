@@ -48,7 +48,7 @@ const echoTool = defineTool(
 const echoDefinition: AgentDefinition = {
   id: 'test.echo',
   version: '1.0.0',
-  executionMode: 'tool_workflow',
+  kind: 'workflow',
   systemPolicy: 'return the fixed tool result',
   allowedTools: ['test.echo'],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
@@ -62,7 +62,7 @@ const echoDefinition: AgentDefinition = {
 const coordinatorDefinition: AgentDefinition = {
   id: 'test.coordinator',
   version: '1.0.0',
-  executionMode: 'model',
+  kind: 'coordinator',
   systemPolicy: 'dispatch one tool child, then return the fixed result',
   allowedTools: ['orchestration.dispatch'],
   outputSchema: z.object({ ok: z.boolean() }).strict(),

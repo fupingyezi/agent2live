@@ -20,15 +20,56 @@ export interface ProviderErrorOptions {
   providerStatus?: number | null
   /** Sanitized upstream error code (e.g. Ark's error.code). Never the response body. */
   providerCode?: string | null
+  /** Short, single-line upstream error message for diagnostics; the body itself is not retained. */
+  providerMessage?: string | null
 }
 
 const PROVIDER_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/
+
+const MAX_PROVIDER_MESSAGE_CHARS = 500
 
 /** Only short identifier-shaped codes are safe to persist or display. */
 export function safeProviderCode(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const trimmed = value.trim()
   return PROVIDER_CODE_PATTERN.test(trimmed) ? trimmed : null
+}
+
+/**
+ * Upstream message is the only place that names the offending field (e.g. which
+ * JSON schema path is invalid), so it is kept — flattened to one line and truncated.
+ * The rest of the response body still never leaves this layer.
+ */
+export function safeProviderMessage(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const cleaned = value
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (cleaned.length === 0) return null
+  return cleaned.length > MAX_PROVIDER_MESSAGE_CHARS
+    ? `${cleaned.slice(0, MAX_PROVIDER_MESSAGE_CHARS)}…`
+    : cleaned
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Reads `error.message` / `message` from an already parsed provider payload. */
+export function providerMessageFromValue(value: unknown): string | null {
+  if (!isRecord(value)) return null
+  const error = value.error
+  if (isRecord(error)) return safeProviderMessage(error.message)
+  return safeProviderMessage(value.message)
+}
+
+export function providerMessageFromBody(body: string): string | null {
+  try {
+    return providerMessageFromValue(JSON.parse(body))
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -57,6 +98,7 @@ export class ProviderError extends Error {
   readonly retryAfterMs: number | null
   readonly providerStatus: number | null
   readonly providerCode: string | null
+  readonly providerMessage: string | null
 
   constructor(
     readonly code: ProviderErrorCode,
@@ -71,6 +113,7 @@ export class ProviderError extends Error {
     this.retryAfterMs = options.retryAfterMs ?? null
     this.providerStatus = options.providerStatus ?? null
     this.providerCode = safeProviderCode(options.providerCode)
+    this.providerMessage = safeProviderMessage(options.providerMessage)
   }
 }
 
@@ -109,6 +152,7 @@ export function providerHttpError(
   return new ProviderError(code, MESSAGES[code], {
     retryAfterMs,
     providerStatus: status,
-    providerCode: providerCodeFromBody(body)
+    providerCode: providerCodeFromBody(body),
+    providerMessage: providerMessageFromBody(body)
   })
 }

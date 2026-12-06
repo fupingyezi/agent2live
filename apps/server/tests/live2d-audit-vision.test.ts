@@ -6,12 +6,12 @@ import {
   LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
   LIVE2D_PREPARATION_DEFINITION_VERSION,
   live2dPreparationAuditModelDefinition
-} from '../src/agent/definitions/live2d-preparation'
+} from '../src/live2d/preparation/agent-definitions'
 import {
   IMAGE_GENERATE_TOOL_ID,
   IMAGE_INSPECT_TOOL_ID,
   IMAGE_OBSERVE_TOOL_ID
-} from '../src/agent/tools/live2d-preparation'
+} from '../src/live2d/preparation/agent-tools'
 import { AppError } from '../src/errors'
 import { parseVisionProposal, visionInputFromAgentRun } from '../src/live2d/preparation/merge'
 

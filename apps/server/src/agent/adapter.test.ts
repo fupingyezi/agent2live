@@ -14,6 +14,7 @@ import {
   type ToolHandle
 } from '@agent2live/agent-runtime'
 import type { AgentDomainRegistration } from '../live2d/agent-domain'
+import { ARTWORK_AGENT_SCOPE, artworkAgentDefinitions } from '../artwork/agent-definitions'
 import { ProviderError, type ChatProvider, type ChatRequest } from '@agent2live/providers'
 import type { AssetService } from '../services/assets'
 import { AppError } from '../errors'
@@ -81,11 +82,11 @@ function fakeDomainTool(id = 'test.domain.tool'): ToolHandle {
   )
 }
 
-function fakeDomainDefinition(overrides: Partial<AgentDefinition> = {}): AgentDefinition {
+function fakeDomainDefinition(overrides: Record<string, unknown> = {}): AgentDefinition {
   return {
     id: 'test.domain.agent',
     version: '1.0.0',
-    executionMode: 'tool_workflow',
+    kind: 'workflow',
     systemPolicy: 'domain',
     allowedTools: ['test.domain.tool'],
     outputSchema: z.object({ ok: z.boolean() }),
@@ -95,7 +96,7 @@ function fakeDomainDefinition(overrides: Partial<AgentDefinition> = {}): AgentDe
     limits: { maxSteps: 2, maxWallTimeMs: 60_000, maxToolCalls: 2 },
     toolWorkflow: [{ toolId: 'test.domain.tool', input: {} }],
     ...overrides
-  }
+  } as unknown as AgentDefinition
 }
 
 function fakeDomain(overrides: Partial<AgentDomainRegistration> = {}): AgentDomainRegistration {
@@ -107,6 +108,21 @@ function fakeDomain(overrides: Partial<AgentDomainRegistration> = {}): AgentDoma
       snapshot: { scopeId, context },
       baseHashes: { fakeDomain: 'a'.repeat(64) }
     }),
+    verifyBase: async () => [],
+    ...overrides
+  }
+}
+
+/**
+ * 立绘域替身：定义用真实定义以覆盖跨域共存，快照与基底换成可断言的空实现。
+ * 立绘定义随域注册后不再进核心目录，需要它们的用例必须显式挂这个域。
+ */
+function artworkDomain(overrides: Partial<AgentDomainRegistration> = {}): AgentDomainRegistration {
+  return {
+    scopeKind: ARTWORK_AGENT_SCOPE,
+    definitions: artworkAgentDefinitions,
+    tools: [],
+    resolveSnapshot: async () => ({ snapshot: {}, baseHashes: {} }),
     verifyBase: async () => [],
     ...overrides
   }
@@ -394,7 +410,7 @@ describe('createServerProviderGateway', () => {
       clock: { now: () => 7000 }
     })
 
-    await gateway.chat({ ...baseRequest(), definitionId: 'prompt.reverse' })
+    await gateway.chat({ ...baseRequest(), definitionId: 'artwork.prompt.reverse' })
 
     expect(log.starts[0]?.purpose).toBe('prompt.reverse')
   })
@@ -925,7 +941,7 @@ describe('createAgentRuntime domain composition', () => {
       snapshot: { scopeId, context },
       baseHashes: { fakeDomain: 'a'.repeat(64) }
     }))
-    const bundle = runtimeWithDomains({ domains: [fakeDomain({ resolveSnapshot })] })
+    const bundle = runtimeWithDomains({ domains: [fakeDomain({ resolveSnapshot }), artworkDomain()] })
 
     expect(bundle.sideEffectOf('test.domain.tool')).toBe('none')
     expect(bundle.sideEffectOf('sandbox.execute_script')).toBe('proposal')
@@ -971,9 +987,29 @@ describe('createAgentRuntime domain composition', () => {
     ).rejects.toMatchObject({ code: 'AGENT_PROVIDER_REQUIRED' })
   })
 
-  it('keeps artProject snapshots on the passthrough provider', async () => {
-    const resolveSnapshot = vi.fn(async () => ({ snapshot: {}, baseHashes: {} }))
+  it('keeps unregistered scope kinds on the passthrough provider', async () => {
+    const resolveSnapshot = vi.fn(async () => ({ snapshot: {}, baseHashes: { fakeDomain: 'a'.repeat(64) } }))
     const bundle = runtimeWithDomains({ domains: [fakeDomain({ resolveSnapshot })] })
+
+    // 定义来自已注册的域，但作用域种类没人认领：快照取请求上下文本身，基底 hash 留空。
+    const run = await bundle.harness.createRun({
+      definitionId: 'test.domain.agent',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'otherProject', id: 'other_1' },
+      context: { draftId: 'draft_1' },
+      provider: null,
+      idempotencyKey: 'other-run'
+    })
+    expect(run.baseHashes).toEqual({})
+    expect(resolveSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('routes artProject snapshots to the artwork domain', async () => {
+    const resolveSnapshot = vi.fn(async () => ({
+      snapshot: {},
+      baseHashes: { draft_1: 'b'.repeat(64) }
+    }))
+    const bundle = runtimeWithDomains({ domains: [fakeDomain(), artworkDomain({ resolveSnapshot })] })
 
     const run = await bundle.harness.createRun({
       definitionId: 'artwork.prompt.reverse',
@@ -983,8 +1019,8 @@ describe('createAgentRuntime domain composition', () => {
       provider: { connectionId: 'conn_1', modelId: 'm' },
       idempotencyKey: 'art-run'
     })
-    expect(run.baseHashes).toEqual({})
-    expect(resolveSnapshot).not.toHaveBeenCalled()
+    expect(resolveSnapshot).toHaveBeenCalledWith('artProject_1', { draftId: 'draft_1' })
+    expect(run.baseHashes).toEqual({ draft_1: 'b'.repeat(64) })
 
     await vi.waitFor(
       async () => {
@@ -995,7 +1031,7 @@ describe('createAgentRuntime domain composition', () => {
     )
   })
 
-  it('dispatches base verification by scope kind and keeps artProject on the injected verifier', async () => {
+  it('dispatches base verification by scope kind and falls back for unregistered kinds', async () => {
     const domainVerify = vi.fn(async () => ['scope_1'])
     const fallbackVerify = vi.fn(async () => ['draft_1'])
     const bundle = runtimeWithDomains({
@@ -1018,13 +1054,13 @@ describe('createAgentRuntime domain composition', () => {
     const artBase = { draft_1: 'b'.repeat(64) }
     await seedWaitingRun(bundle, {
       id: 'arun_art_base',
-      definitionId: 'artwork.prompt.reverse',
-      scope: { kind: 'artProject', id: 'artProject_1' },
+      definitionId: 'test.domain.agent',
+      scope: { kind: 'otherProject', id: 'artProject_1' },
       baseHashes: artBase
     })
     const artRun = await bundle.harness.resume('arun_art_base')
     expect(artRun).toMatchObject({ status: 'failed', errorCode: 'AGENT_RESUME_BASE_CHANGED' })
-    expect(fallbackVerify).toHaveBeenCalledWith({ kind: 'artProject', id: 'artProject_1' }, artBase)
+    expect(fallbackVerify).toHaveBeenCalledWith({ kind: 'otherProject', id: 'artProject_1' }, artBase)
     expect(domainVerify).toHaveBeenCalledTimes(1)
   })
 
@@ -1037,9 +1073,9 @@ describe('createAgentRuntime domain composition', () => {
     ).toThrow(/duplicate agent definition: test.domain.agent@1.0.0/)
     expect(() =>
       runtimeWithDomains({
-        domains: [fakeDomain({ definitions: [fakeDomainDefinition({ id: 'artwork.prompt.reverse' })] })]
+        domains: [fakeDomain({ definitions: [fakeDomainDefinition({ id: 'agent.session.compact' })] })]
       })
-    ).toThrow(/duplicate agent definition: artwork.prompt.reverse@1.0.0/)
+    ).toThrow(/duplicate agent definition: agent.session.compact@1.0.0/)
     expect(() =>
       runtimeWithDomains({ domains: [fakeDomain({ tools: [fakeDomainTool('sandbox.execute_script')] })] })
     ).toThrow(/duplicate agent tool id: sandbox.execute_script/)
@@ -1053,6 +1089,44 @@ describe('createAgentRuntime domain composition', () => {
         runtimeWithDomains({ domains: [fakeDomain({ tools: [fakeDomainTool(reserved)] })] })
       ).toThrow(`duplicate agent tool id: ${reserved}`)
     }
+  })
+
+  it('refuses to assemble a catalog that cannot run', () => {
+    // 版本号不是三段式：按版本查找的派发会直接落空。
+    expect(() =>
+      runtimeWithDomains({
+        domains: [fakeDomain({ definitions: [fakeDomainDefinition({ version: '1' })] })]
+      })
+    ).toThrow(/DEFINITION_VERSION_INVALID/)
+    // 协调者引用了未注册的子定义。
+    expect(() =>
+      runtimeWithDomains({
+        domains: [
+          fakeDomain({
+            definitions: [
+              fakeDomainDefinition({
+                kind: 'coordinator',
+                allowedTools: ['test.domain.tool', 'orchestration.dispatch'],
+                limits: {
+                  maxSteps: 2,
+                  maxWallTimeMs: 60_000,
+                  maxToolCalls: 2,
+                  costBudget: { meter: 'tokens', limit: 1000 }
+                },
+                orchestration: {
+                  name: 'demo',
+                  allowedChildDefinitionIds: ['test.domain.child'],
+                  nodeQuotas: { agent: 1 },
+                  maxDepth: 2,
+                  maxNodes: 2,
+                  maxConcurrentReadOnly: 1
+                }
+              })
+            ]
+          })
+        ]
+      })
+    ).toThrow(/CHILD_DEFINITION_MISSING/)
   })
 
   it('allows one explicit domain to own the artProject scope', async () => {

@@ -1,5 +1,6 @@
 import {
   artworkGenerationResultSchema,
+  promptReverseOutputSchema,
   promptSuggestionOutputSchema,
   promptSyncOutputSchema,
   type CharacterBriefVersion,
@@ -9,12 +10,11 @@ import {
   type PromptSyncOutput
 } from '@agent2live/contracts'
 import type { AgentDefinition, AgentOutputGuardResult, ContextSection } from '@agent2live/agent-runtime'
-import type { PreparedGeneration } from '../../generation/request'
-import { buildReverseState } from '../../prompt/reverse'
-import { buildSuggestionPrompt, validateSuggestionOutput } from '../../prompt/suggestion'
-import { applyPromptSyncOutput, buildPromptSyncMessages } from '../../prompt/sync'
-import type { PromptInputSubmissionDto } from '../../services/prompt-submissions'
-import { promptReverseAgentDefinition, type PromptReverseSnapshot } from './prompt-reverse'
+import type { PreparedGeneration } from '../generation/request'
+import { REVERSE_SYSTEM_PROMPT, buildReverseState } from '../prompt/reverse'
+import { buildSuggestionPrompt, validateSuggestionOutput } from '../prompt/suggestion'
+import { applyPromptSyncOutput, buildPromptSyncMessages } from '../prompt/sync'
+import { createPromptReverseProjection, type PromptReverseSnapshot } from './prompt-reverse-projection'
 
 export const ARTWORK_AGENT_SCOPE = 'artProject'
 export const ARTWORK_PROMPT_REVERSE_ID = 'artwork.prompt.reverse'
@@ -210,27 +210,29 @@ async function syncGuard({
 }
 
 const reverseDefinition: AgentDefinition = {
-  ...promptReverseAgentDefinition,
   id: ARTWORK_PROMPT_REVERSE_ID,
   version: ARTWORK_AGENT_DEFINITION_VERSION,
+  kind: 'single',
+  systemPolicy: REVERSE_SYSTEM_PROMPT,
+  allowedTools: [],
+  outputSchema: promptReverseOutputSchema,
   outputRepairAttempts: 1,
   outputGuard: reverseGuard,
-  projection: promptReverseAgentDefinition.projection
-    ? {
-        ...promptReverseAgentDefinition.projection,
-        id: ARTWORK_PROMPT_REVERSE_ID
-      }
-    : null,
+  proposalSchema: 'prompt-reverse-proposal/1',
+  ambiguityPolicy: 'fail_with_questions',
+  projection: createPromptReverseProjection(ARTWORK_PROMPT_REVERSE_ID, ARTWORK_AGENT_DEFINITION_VERSION),
   limits: {
-    ...promptReverseAgentDefinition.limits,
-    maxSteps: 3
+    maxSteps: 3,
+    maxWallTimeMs: 240_000,
+    maxToolCalls: 0,
+    contextBudgetTokens: 64_000
   }
 }
 
 const suggestionDefinition: AgentDefinition = {
   id: ARTWORK_PROMPT_SUGGESTION_ID,
   version: ARTWORK_AGENT_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: 'Edit structured prompt data and return strict JSON through the supplied output contract.',
   allowedTools: [],
   outputSchema: promptSuggestionOutputSchema,
@@ -264,7 +266,7 @@ const suggestionDefinition: AgentDefinition = {
 const syncDefinition: AgentDefinition = {
   id: ARTWORK_PROMPT_SYNC_ID,
   version: ARTWORK_AGENT_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy:
     'Synchronize structured prompt representations and return strict JSON through the supplied output contract.',
   allowedTools: [],
@@ -307,7 +309,7 @@ const syncDefinition: AgentDefinition = {
 const imageGenerationDefinition: AgentDefinition = {
   id: ARTWORK_IMAGE_GENERATE_ID,
   version: ARTWORK_AGENT_DEFINITION_VERSION,
-  executionMode: 'tool_workflow',
+  kind: 'workflow',
   systemPolicy: 'Run the deterministic image generation tool with the frozen artwork request.',
   allowedTools: [ARTWORK_IMAGE_GENERATE_ID],
   outputSchema: artworkGenerationResultSchema,

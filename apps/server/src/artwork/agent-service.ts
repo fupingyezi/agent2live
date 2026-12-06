@@ -15,8 +15,7 @@ import {
   type ArtworkPromptReverseSnapshot,
   type ArtworkPromptSuggestionSnapshot,
   type ArtworkPromptSyncSnapshot
-} from '../agent/definitions/artwork'
-import { AppError } from '../errors'
+} from './agent-definitions'
 import { applyPromptSyncOutput } from '../prompt/sync'
 import { buildReverseState, reverseContentHash } from '../prompt/reverse'
 import { validateSuggestionOutput } from '../prompt/suggestion'

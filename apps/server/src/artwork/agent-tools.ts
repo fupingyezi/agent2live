@@ -1,7 +1,8 @@
+/** 立绘项目功能区的模型侧工具：按冻结的提示词与参考图生成候选图。 */
 import { z } from 'zod'
 import { artworkGenerationResultSchema, newId } from '@agent2live/contracts'
 import { defineTool } from '@agent2live/agent-runtime'
-import { ARTWORK_IMAGE_GENERATE_ID } from '../agent/definitions/artwork'
+import { ARTWORK_IMAGE_GENERATE_ID } from './agent-definitions'
 import { buildGenerationRequest, type PreparedGeneration } from '../generation/request'
 import { AppError } from '../errors'
 import type { AssetService } from '../services/assets'

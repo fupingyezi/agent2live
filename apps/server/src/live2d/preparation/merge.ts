@@ -16,7 +16,7 @@ import {
   LIVE2D_PREPARATION_AUDIT_MODEL_ID,
   LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
   LIVE2D_PREPARATION_DEFINITION_VERSION
-} from '../../agent/definitions/live2d-preparation'
+} from './agent-definitions'
 import { AppError } from '../../errors'
 
 /** 置信度不足的非结构性视觉阻塞只能作为警告，用户仍可据此决定是否继续。 */

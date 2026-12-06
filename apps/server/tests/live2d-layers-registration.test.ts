@@ -10,17 +10,17 @@ import {
 import {
   LIVE2D_LAYERS_DECOMPOSE_ID,
   LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
-  LIVE2D_LAYERS_DEFINITION_VERSION,
+  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   LIVE2D_LAYERS_IMPORT_PSD_ID,
   layersDecomposeInput,
   live2dLayerDecomposeDefinition,
-  live2dLayerDefinitions
-} from '../src/agent/definitions/live2d-layers'
+  live2dLayerAgentDefinitions
+} from '../src/live2d/layers/agent-definitions'
 import {
   LAYERS_DECOMPOSE_TOOL_ID,
   layersDecomposeInputSchema,
-  createLayerToolHandles
-} from '../src/agent/tools/live2d-layers'
+  createLayerImportToolHandles
+} from '../src/live2d/layers/import-tools'
 import { createLive2DHostDomain } from '../src/live2d/agent-domain'
 import { parsePsdBytes } from '../src/live2d/layers/psd-parser'
 import type { RequestIds } from '../src/services/request-ids'
@@ -73,7 +73,7 @@ async function fixture(): Promise<RegistrationFixture> {
 }
 
 function layerTools(ctx: TestApp): readonly ToolHandle[] {
-  return createLayerToolHandles({
+  return createLayerImportToolHandles({
     documents: ctx.services.live2dDocuments,
     psdAssets: ctx.services.live2dPsdAssets,
     importPsd: vi.fn(async () => ({})),
@@ -167,19 +167,19 @@ describe('live2d layers decomposition registration', () => {
   it('registers a bounded tool workflow definition with the decomposition proposal', () => {
     expect(live2dLayerDecomposeDefinition).toMatchObject({
       id: LIVE2D_LAYERS_DECOMPOSE_ID,
-      version: LIVE2D_LAYERS_DEFINITION_VERSION,
-      executionMode: 'tool_workflow',
+      version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+      kind: 'workflow',
       allowedTools: [LAYERS_DECOMPOSE_TOOL_ID],
       proposalSchema: LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
       projection: null,
       limits: { maxSteps: 1, maxToolCalls: 1 }
     })
     expect(validateAgentDefinition(live2dLayerDecomposeDefinition)).toEqual([])
-    expect(live2dLayerDefinitions.map((definition) => definition.id)).toEqual(
+    expect(live2dLayerAgentDefinitions.map((definition) => definition.id)).toEqual(
       expect.arrayContaining([LIVE2D_LAYERS_IMPORT_PSD_ID, LIVE2D_LAYERS_DECOMPOSE_ID])
     )
-    expect(new Set(live2dLayerDefinitions.map((definition) => definition.id)).size).toBe(
-      live2dLayerDefinitions.length
+    expect(new Set(live2dLayerAgentDefinitions.map((definition) => definition.id)).size).toBe(
+      live2dLayerAgentDefinitions.length
     )
     expect(live2dLayerDecomposeDefinition.toolWorkflow?.[0]).toMatchObject({
       toolId: LAYERS_DECOMPOSE_TOOL_ID
@@ -317,7 +317,7 @@ describe('live2d layers decomposition registration', () => {
       const run = await ctx.services.agent.harness.getRun(started.agentRunId)
       expect(run).toMatchObject({
         definitionId: LIVE2D_LAYERS_DECOMPOSE_ID,
-        definitionVersion: LIVE2D_LAYERS_DEFINITION_VERSION,
+        definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
         scope: { kind: 'live2dDocument', id: seed.documentIds.layers }
       })
       expect(run?.context).toMatchObject({

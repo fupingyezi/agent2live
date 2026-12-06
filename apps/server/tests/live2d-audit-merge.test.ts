@@ -12,7 +12,7 @@ import {
 import {
   createPreparationObserveCallback,
   preparationObserveInputSchema
-} from '../src/agent/tools/live2d-preparation'
+} from '../src/live2d/preparation/agent-tools'
 import { VISION_BLOCKER_CONFIDENCE, mergeAudit } from '../src/live2d/preparation/merge'
 import { createTestApp, type TestApp } from './helpers/app'
 import {

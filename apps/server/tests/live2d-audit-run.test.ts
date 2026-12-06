@@ -16,7 +16,7 @@ import {
   LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
   LIVE2D_PREPARATION_DEFINITION_VERSION,
   live2dPreparationAuditModelDefinition
-} from '../src/agent/definitions/live2d-preparation'
+} from '../src/live2d/preparation/agent-definitions'
 import { createLive2DHostDomain } from '../src/live2d/agent-domain'
 import { Live2DPreparationService } from '../src/live2d/preparation/audit-service'
 import {

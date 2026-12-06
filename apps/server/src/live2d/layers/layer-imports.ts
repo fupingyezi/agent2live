@@ -1,9 +1,7 @@
 import { hashCanonical, newId } from '@agent2live/contracts'
 import type { AgentHarness } from '@agent2live/agent-runtime'
-import {
-  LIVE2D_LAYERS_DEFINITION_VERSION,
-  LIVE2D_LAYERS_IMPORT_PSD_ID
-} from '../../agent/definitions/live2d-layers'
+import { LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, LIVE2D_LAYERS_IMPORT_PSD_ID } from './agent-definitions'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { AppError } from '../../errors'
 import type { RequestIds } from '../../services/request-ids'
 import type { Live2DDocumentService } from '../documents'
@@ -51,8 +49,8 @@ export class Live2DLayerImportService {
     })
     const run = await this.deps.agent.createRun({
       definitionId: LIVE2D_LAYERS_IMPORT_PSD_ID,
-      definitionVersion: LIVE2D_LAYERS_DEFINITION_VERSION,
-      scope: { kind: 'live2dDocument', id: document.id },
+      definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+      scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: document.id },
       context: {
         projectVersionId: version.id,
         documentId: document.id,

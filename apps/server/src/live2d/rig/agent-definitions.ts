@@ -8,7 +8,7 @@ import {
   type RigOperation
 } from '@agent2live/contracts'
 import type { AgentDefinition, ContextProjection, ContextSection } from '@agent2live/agent-runtime'
-import { RIG_PREVIEW_PROPOSALS_TOOL_ID, RIG_READ_STATE_TOOL_ID } from '../../agent/tools/live2d-rig'
+import { RIG_PREVIEW_PROPOSALS_TOOL_ID, RIG_READ_STATE_TOOL_ID } from './agent-tools'
 
 export const LIVE2D_RIG_OPTIMIZE_ID = 'live2d.rig.optimize'
 
@@ -275,7 +275,7 @@ const RIG_READ_TOOLS = [RIG_READ_STATE_TOOL_ID, RIG_PREVIEW_PROPOSALS_TOOL_ID] a
 export const live2dRigOptimizeDefinition: AgentDefinition = {
   id: LIVE2D_RIG_OPTIMIZE_ID,
   version: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'coordinator',
   systemPolicy: COORDINATOR_SYSTEM_POLICY,
   allowedTools: ['orchestration.dispatch', ...RIG_READ_TOOLS],
   outputSchema: live2dRigAgentProposalSchema,
@@ -303,7 +303,8 @@ export const live2dRigOptimizeDefinition: AgentDefinition = {
 export const live2dRigAnalyzeDefinition: AgentDefinition = {
   id: LIVE2D_RIG_ANALYZE_ID,
   version: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'child',
+  role: { nodeType: 'agent', writesCandidate: false },
   systemPolicy: ANALYZE_SYSTEM_POLICY,
   allowedTools: [...RIG_READ_TOOLS],
   outputSchema: live2dRigAnalysisOutputSchema,
@@ -321,7 +322,8 @@ export const live2dRigAnalyzeDefinition: AgentDefinition = {
 export const live2dRigEditDefinition: AgentDefinition = {
   id: LIVE2D_RIG_EDIT_ID,
   version: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'child',
+  role: { nodeType: 'agent', writesCandidate: true },
   systemPolicy: EDIT_SYSTEM_POLICY,
   allowedTools: [...RIG_READ_TOOLS],
   outputSchema: live2dRigEditOutputSchema,
@@ -339,7 +341,8 @@ export const live2dRigEditDefinition: AgentDefinition = {
 export const live2dRigVerifyDefinition: AgentDefinition = {
   id: LIVE2D_RIG_VERIFY_ID,
   version: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'child',
+  role: { nodeType: 'validator', writesCandidate: false },
   systemPolicy: VERIFY_SYSTEM_POLICY,
   allowedTools: [...RIG_READ_TOOLS],
   outputSchema: live2dRigVerificationOutputSchema,

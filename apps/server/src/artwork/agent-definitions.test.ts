@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { validateAgentDefinition } from '@agent2live/agent-runtime'
-import { createArtworkHostDomain } from '../../artwork/agent-domain'
-import { AppError } from '../../errors'
-import { specFixture } from '../../../tests/fixtures/spec'
+import { createArtworkHostDomain } from './agent-domain'
+import { AppError } from '../errors'
+import { specFixture } from '../../tests/fixtures/spec'
 import {
+  ARTWORK_AGENT_DEFINITION_VERSION,
   ARTWORK_IMAGE_GENERATE_ID,
   ARTWORK_PROMPT_REVERSE_ID,
   ARTWORK_PROMPT_SUGGESTION_ID,
   ARTWORK_PROMPT_SYNC_ID,
   artworkAgentDefinitions
-} from './artwork'
+} from './agent-definitions'
 
 describe('artwork agent definitions', () => {
   it('registers the four artwork definitions on the shared scope', () => {
@@ -22,6 +23,15 @@ describe('artwork agent definitions', () => {
     expect(
       artworkAgentDefinitions.every((definition) => validateAgentDefinition(definition).length === 0)
     ).toBe(true)
+  })
+
+  it('keeps the reverse projection bound to the artwork definition', () => {
+    const reverse = artworkAgentDefinitions.find((definition) => definition.id === ARTWORK_PROMPT_REVERSE_ID)!
+    // 提案契约与定义 id 分开：提案 schema 描述输出，定义 id 标识运行归属。
+    expect(reverse.proposalSchema).toBe('prompt-reverse-proposal/1')
+    expect(reverse.proposalSchema).not.toBe(reverse.id)
+    expect(reverse.projection?.id).toBe(ARTWORK_PROMPT_REVERSE_ID)
+    expect(reverse.projection?.version).toBe(ARTWORK_AGENT_DEFINITION_VERSION)
   })
 
   it('reports an unknown requirement ref as a model-repairable issue', async () => {

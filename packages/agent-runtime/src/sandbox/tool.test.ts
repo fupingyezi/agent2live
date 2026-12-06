@@ -60,7 +60,7 @@ const okBackend: SandboxBackend = {
 const definition: AgentDefinition = {
   id: 'agent.sandbox-test',
   version: '1.0.0',
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: '',
   allowedTools: ['sandbox.execute_script'],
   outputSchema: z.object({}),

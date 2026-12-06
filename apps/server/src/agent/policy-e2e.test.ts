@@ -96,7 +96,7 @@ function setup(): E2ERuntime {
   const definition = (id: string, input: unknown): AgentDefinition => ({
     id,
     version: '1.0.0',
-    executionMode: 'tool_workflow',
+    kind: 'workflow',
     systemPolicy: 'run the scoped echo tool',
     allowedTools: ['test.guardedEcho'],
     outputSchema: z.object({ echoed: z.number() }).strict(),

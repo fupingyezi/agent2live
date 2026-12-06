@@ -1598,7 +1598,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       }
       let initialHistory: AgentMessage[] = []
       let sessionPrefix: AgentMessage[] = []
-      if (definition.executionMode === 'model') {
+      if (definition.kind !== 'workflow') {
         try {
           // 会话前缀先于本 run 的事件进入模型历史；恢复时它也必须参与请求 hash 复算。
           sessionPrefix = (await prepareSessionHistory(run)).messages
@@ -2001,9 +2001,9 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         maxDepth: orchestration.maxDepth
       })
     }
-    // tool_workflow 子定义不使用 Provider；模型子定义继承父 run 的 Provider 配置。
-    const provider = childDefinition.executionMode === 'tool_workflow' ? null : parent.provider
-    if (childDefinition.executionMode === 'model' && provider === null) {
+    // workflow 子定义不使用 Provider；模型子定义继承父 run 的 Provider 配置。
+    const provider = childDefinition.kind === 'workflow' ? null : parent.provider
+    if (childDefinition.kind !== 'workflow' && provider === null) {
       throw new AgentRuntimeError('AGENT_PROVIDER_REQUIRED', { definitionId: childDefinition.id })
     }
     // 任务文本进入子 run 的输入快照；子 run 只读自己的快照，不写入父 run 的上下文。
@@ -2168,10 +2168,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     if (errors.length > 0) {
       throw new AgentRuntimeError('AGENT_MODE_MISMATCH', { errors })
     }
-    if (definition.executionMode === 'model' && request.provider === null) {
+    if (definition.kind !== 'workflow' && request.provider === null) {
       throw new AgentRuntimeError('AGENT_PROVIDER_REQUIRED', { definitionId: definition.id })
     }
-    if (definition.executionMode === 'tool_workflow' && request.provider !== null) {
+    if (definition.kind === 'workflow' && request.provider !== null) {
       throw new AgentRuntimeError('AGENT_MODE_MISMATCH', {
         reason: 'TOOL_WORKFLOW_PROVIDER_NOT_ALLOWED'
       })

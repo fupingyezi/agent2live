@@ -1,5 +1,5 @@
 import { targetRequirementsSchema, type TargetRequirements } from '@agent2live/contracts'
-import type { GenerateCallback, ReadyArtGenerationResult } from '../../agent/tools/live2d-preparation'
+import type { GenerateCallback, ReadyArtGenerationResult } from './agent-tools'
 import { AppError } from '../../errors'
 import { requireImageSelection, portraitImageSize } from '../image-selection'
 import type { AssetService } from '../../services/assets'

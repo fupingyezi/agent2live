@@ -18,22 +18,33 @@ describe('provider errors', () => {
     expect(providerErrorCodeForHttp(503, 'down')).toBe('PROVIDER_UNAVAILABLE')
   })
 
-  it('keeps the upstream status and a sanitized provider code without the body message', () => {
+  it('keeps the upstream status, sanitized code, and one truncated message line', () => {
     const error = providerHttpError(
       404,
       JSON.stringify({
         error: {
           code: 'InvalidEndpointOrModel.NotFound',
-          message: 'upstream body must not leak',
+          message: `Invalid schema\nfor function 'layer.preview' ${'x'.repeat(600)}`,
           type: 'invalid_request_error'
-        }
+        },
+        extra: 'upstream body must not leak'
       })
     )
     expect(error.code).toBe('PROVIDER_INVALID_REQUEST')
     expect(error.message).toBe('provider rejected the request')
     expect(error.providerStatus).toBe(404)
     expect(error.providerCode).toBe('InvalidEndpointOrModel.NotFound')
+    expect(error.providerMessage).toMatch(/^Invalid schema for function 'layer\.preview' x+…$/)
+    expect(error.providerMessage).toHaveLength(501)
     expect(JSON.stringify(error)).not.toContain('upstream body must not leak')
+    expect(JSON.stringify(error)).not.toContain('invalid_request_error')
+  })
+
+  it('drops message fields that are not usable text', () => {
+    const blank = providerHttpError(400, JSON.stringify({ error: { message: '  \n\t ' } }))
+    expect(blank.providerMessage).toBeNull()
+    const missing = providerHttpError(400, JSON.stringify({ error: { code: 'x' } }))
+    expect(missing.providerMessage).toBeNull()
   })
 
   it('falls back to the provider error type and drops unsafe codes', () => {

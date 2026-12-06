@@ -7,10 +7,8 @@ import {
   type ProviderModelSelection
 } from '@agent2live/contracts'
 import type { AgentHarness, AgentRunRecord } from '@agent2live/agent-runtime'
-import {
-  LIVE2D_BOARD_PROMPT_AGENT_ID,
-  LIVE2D_PREPARATION_DEFINITION_VERSION
-} from '../../agent/definitions/live2d-preparation'
+import { LIVE2D_BOARD_PROMPT_AGENT_ID, LIVE2D_PREPARATION_DEFINITION_VERSION } from './agent-definitions'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { AppError } from '../../errors'
 import type { AssetService } from '../../services/assets'
 import type { Clock } from '../../services/clock'
@@ -105,7 +103,7 @@ export class BoardPromptService {
         ? await this.deps.agent.createSession(
             {
               surface: 'live2d.prepare',
-              scope: { kind: 'live2dDocument', id: document.id },
+              scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: document.id },
               title: (feedback.length > 0 ? feedback : '角色板提示词').slice(0, 80)
             },
             `live2d.prepare.session:${idempotencyKey}`
@@ -116,7 +114,7 @@ export class BoardPromptService {
       run = await this.deps.agent.createRun({
         definitionId: LIVE2D_BOARD_PROMPT_AGENT_ID,
         definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
-        scope: { kind: 'live2dDocument', id: document.id },
+        scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: document.id },
         context: {
           projectVersionId,
           documentId: document.id,

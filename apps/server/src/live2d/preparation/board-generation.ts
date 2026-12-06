@@ -10,10 +10,8 @@ import {
 } from '@agent2live/contracts'
 import { AgentRuntimeError, type AgentHarness, type AgentRunRecord } from '@agent2live/agent-runtime'
 import { ProviderError, type ImageProvider } from '@agent2live/providers'
-import {
-  LIVE2D_BOARD_GENERATE_AGENT_ID,
-  LIVE2D_PREPARATION_DEFINITION_VERSION
-} from '../../agent/definitions/live2d-preparation'
+import { LIVE2D_BOARD_GENERATE_AGENT_ID, LIVE2D_PREPARATION_DEFINITION_VERSION } from './agent-definitions'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { AppError } from '../../errors'
 import type { AssetService } from '../../services/assets'
 import type { Clock } from '../../services/clock'
@@ -122,7 +120,7 @@ export class BoardGenerationService {
       run = await this.deps.agent.createRun({
         definitionId: LIVE2D_BOARD_GENERATE_AGENT_ID,
         definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
-        scope: { kind: 'live2dDocument', id: document.id },
+        scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: document.id },
         context: {
           projectVersionId: document.live2dProjectVersionId,
           documentId: document.id,

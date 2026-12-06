@@ -1,3 +1,7 @@
+/**
+ * 准备阶段的六个定义：计划、审计、立绘生成与角色板提示词。
+ * 定义就近放在业务目录，agent/definitions 只保留与具体领域无关的核心定义。
+ */
 import { z } from 'zod'
 import {
   LIVE2D_BOARD_GENERATION_SCHEMA,
@@ -17,9 +21,8 @@ import {
   IMAGE_INSPECT_TOOL_ID,
   IMAGE_OBSERVE_TOOL_ID,
   readyArtGenerationResultSchema,
-  scriptAuditResultSchema,
-  visionObserveResultSchema
-} from '../tools/live2d-preparation'
+  scriptAuditResultSchema
+} from './agent-tools'
 
 export const LIVE2D_PREPARATION_AUDIT_SCRIPT_ID = 'live2d.preparation.audit.script'
 
@@ -359,7 +362,7 @@ const BOARD_PROMPT_SYSTEM_POLICY = [
 export const live2dPreparationAuditScriptDefinition: AgentDefinition = {
   id: LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
-  executionMode: 'tool_workflow',
+  kind: 'workflow',
   systemPolicy: AUDIT_SCRIPT_SYSTEM_POLICY,
   allowedTools: [IMAGE_INSPECT_TOOL_ID],
   outputSchema: scriptAuditResultSchema,
@@ -383,7 +386,7 @@ export const live2dPreparationAuditScriptDefinition: AgentDefinition = {
 export const live2dPreparationAuditModelDefinition: AgentDefinition = {
   id: LIVE2D_PREPARATION_AUDIT_MODEL_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: AUDIT_MODEL_SYSTEM_POLICY,
   allowedTools: [IMAGE_INSPECT_TOOL_ID, IMAGE_OBSERVE_TOOL_ID],
   outputSchema: visionObservationSchema,
@@ -406,7 +409,7 @@ export const live2dPreparationAuditModelDefinition: AgentDefinition = {
 export const live2dPreparationPlanDefinition: AgentDefinition = {
   id: LIVE2D_PREPARATION_PLAN_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: PLAN_SYSTEM_POLICY,
   allowedTools: [],
   outputSchema: preparationPlanOutputSchema,
@@ -428,7 +431,7 @@ export const live2dPreparationPlanDefinition: AgentDefinition = {
 export const live2dPreparationReadyArtDefinition: AgentDefinition = {
   id: LIVE2D_PREPARATION_READY_ART_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: READY_ART_SYSTEM_POLICY,
   allowedTools: [IMAGE_GENERATE_TOOL_ID],
   outputSchema: readyArtGenerationResultSchema,
@@ -451,7 +454,7 @@ export const live2dPreparationReadyArtDefinition: AgentDefinition = {
 export const live2dBoardPromptDefinition: AgentDefinition = {
   id: LIVE2D_BOARD_PROMPT_AGENT_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: BOARD_PROMPT_SYSTEM_POLICY,
   allowedTools: [],
   outputSchema: live2dBoardPromptSchema,
@@ -474,7 +477,7 @@ export const live2dBoardPromptDefinition: AgentDefinition = {
 export const live2dBoardGenerateDefinition: AgentDefinition = {
   id: LIVE2D_BOARD_GENERATE_AGENT_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
-  executionMode: 'tool_workflow',
+  kind: 'workflow',
   systemPolicy: 'Generate one single-character Live2D board image from the frozen prompt.',
   allowedTools: [LIVE2D_BOARD_GENERATE_TOOL_ID],
   outputSchema: live2dBoardGenerationSchema,
@@ -524,7 +527,7 @@ export const live2dBoardGenerateDefinition: AgentDefinition = {
   ]
 }
 
-export const live2dPreparationDefinitions: readonly AgentDefinition[] = [
+export const live2dPreparationAgentDefinitions: readonly AgentDefinition[] = [
   live2dPreparationAuditScriptDefinition,
   live2dPreparationAuditModelDefinition,
   live2dPreparationPlanDefinition,

@@ -1,0 +1,139 @@
+import { z } from 'zod'
+import { agentSessionSummaryOutputSchema } from '@agent2live/contracts'
+import type { AgentDefinition, ContextSection } from '@agent2live/agent-runtime'
+
+/**
+ * 核心定义：不绑定任何领域 scope，进程启动即注册。
+ * 与领域无关是唯一判据——需要 resolveSnapshot 解析域数据的定义，归该域的目录。
+ */
+export const AGENT_DEBUG_CHAT_ID = 'agent.debug.chat'
+
+export const AGENT_DEBUG_CHAT_VERSION = '1.0.0'
+
+const debugContextSchema = z
+  .object({
+    message: z.string().trim().min(1).max(20_000),
+    instructions: z.string().trim().min(1).max(4_000).optional()
+  })
+  .strict()
+
+const DEBUG_CHAT_SYSTEM_POLICY = [
+  'You are the Agent2Live Agent debug conversation assistant.',
+  'Answer only from the supplied debug context and Session history.',
+  'When a missing fact makes the answer ambiguous, use agent.ask_user instead of guessing.',
+  'Do not claim that a tool ran, a candidate was applied, or a project changed unless that event is present in the provided history.',
+  'Return exactly one JSON object with a non-empty message field and no markdown or surrounding text.'
+].join('\n')
+
+export const agentDebugChatDefinition: AgentDefinition = {
+  id: AGENT_DEBUG_CHAT_ID,
+  version: AGENT_DEBUG_CHAT_VERSION,
+  kind: 'single',
+  systemPolicy: DEBUG_CHAT_SYSTEM_POLICY,
+  allowedTools: ['agent.ask_user'],
+  outputSchema: z
+    .object({
+      message: z.string().trim().min(1).max(20_000)
+    })
+    .strict(),
+  proposalSchema: 'agent-debug-chat/1',
+  ambiguityPolicy: 'ask',
+  projection: {
+    id: 'agent.debug.chat.context',
+    version: '1.0.0',
+    project({ snapshot }) {
+      const context = debugContextSchema.parse(snapshot)
+      return [
+        ...(context.instructions === undefined
+          ? []
+          : [
+              {
+                id: 'debug-instructions',
+                kind: 'summary' as const,
+                text: context.instructions
+              }
+            ]),
+        {
+          id: 'user-message',
+          kind: 'summary',
+          text: context.message
+        }
+      ]
+    }
+  },
+  limits: {
+    maxSteps: 2,
+    maxWallTimeMs: 120_000,
+    maxToolCalls: 1,
+    contextBudgetTokens: 32_000
+  }
+}
+
+export const AGENT_SESSION_COMPACT_ID = 'agent.session.compact'
+
+export const AGENT_SESSION_COMPACT_VERSION = '1.0.0'
+
+const SUMMARY_INPUT_SECTION_CHARS = 64_000
+
+const COMPACTION_SYSTEM_POLICY = [
+  'You are the Session memory compaction engine.',
+  'Summarize only the provided transcript and deterministic facts.',
+  'The deterministic facts are authoritative. Do not invent run IDs, asset IDs, layer IDs, operations, decisions, or errors.',
+  'The image manifest is an index only; images are not available in this call and must not be inferred beyond their descriptions.',
+  'Preserve user corrections, rejected work, unresolved questions, and the current next step.',
+  'Do not call tools.',
+  'Return one strict JSON object matching the output contract.'
+].join('\n')
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function textSection(id: string, value: unknown): ContextSection {
+  const text = typeof value === 'string' ? value : JSON.stringify(value ?? null)
+  return {
+    id,
+    kind: 'summary',
+    text: text.slice(0, SUMMARY_INPUT_SECTION_CHARS)
+  }
+}
+
+const compactionProjection = {
+  id: `${AGENT_SESSION_COMPACT_ID}.context`,
+  version: AGENT_SESSION_COMPACT_VERSION,
+  project({ snapshot }: { snapshot: unknown }): ContextSection[] {
+    const input = recordOf(snapshot) ?? {}
+    return [
+      textSection('previous-checkpoint', input.previousCheckpoint ?? null),
+      textSection('deterministic-facts', input.facts ?? []),
+      textSection('image-index', input.images ?? []),
+      textSection('session-transcript', input.transcript ?? [])
+    ]
+  }
+}
+
+export const agentSessionCompactionDefinition: AgentDefinition = {
+  id: AGENT_SESSION_COMPACT_ID,
+  version: AGENT_SESSION_COMPACT_VERSION,
+  kind: 'single',
+  systemPolicy: COMPACTION_SYSTEM_POLICY,
+  allowedTools: [],
+  outputSchema: agentSessionSummaryOutputSchema,
+  proposalSchema: 'agent-session-summary/1',
+  ambiguityPolicy: 'fail_with_questions',
+  projection: compactionProjection,
+  limits: {
+    maxSteps: 1,
+    maxWallTimeMs: 120_000,
+    maxToolCalls: 0,
+    contextBudgetTokens: 96_000
+  }
+}
+
+/** 域级清单：核心定义只有这两条，新增前先确认它真的不依赖任何领域快照。 */
+export const coreAgentDefinitions: readonly AgentDefinition[] = [
+  agentDebugChatDefinition,
+  agentSessionCompactionDefinition
+]

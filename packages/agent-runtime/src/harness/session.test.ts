@@ -54,8 +54,8 @@ describe('isSessionPrefixRun', () => {
 
 describe('isReplayableModelRun', () => {
   const definitions = new Map<string, AgentDefinition>([
-    ['test.model@1.0.0', { executionMode: 'model' } as unknown as AgentDefinition],
-    ['test.workflow@1.0.0', { executionMode: 'tool_workflow' } as unknown as AgentDefinition]
+    ['test.model@1.0.0', { kind: 'single' } as unknown as AgentDefinition],
+    ['test.workflow@1.0.0', { kind: 'workflow' } as unknown as AgentDefinition]
   ])
   const define = (id: string, version: string): AgentDefinition | null =>
     definitions.get(`${id}@${version}`) ?? null

@@ -295,10 +295,21 @@ export type ToolWorkflowStep =
   | { toolId: string; input: unknown }
   | { toolId: string; inputFromSnapshot: (snapshot: unknown) => unknown }
 
-export interface AgentDefinition {
+/** definition 共享的预算与步数上限。 */
+export interface AgentDefinitionLimits {
+  maxSteps: number
+  maxWallTimeMs: number
+  maxToolCalls: number
+  contextBudgetTokens?: number
+  maxOutputTokens?: number
+  approvalTimeoutMs?: number
+  costBudget?: { meter: 'usd' | 'tokens'; limit: number }
+}
+
+/** 四种角色共享的身份、提示词、输出契约与上下文投影。 */
+interface AgentDefinitionBase {
   id: string
   version: string
-  executionMode: 'model' | 'tool_workflow'
   systemPolicy: string
   /**
    * 显式升级表示作者声明本次提示词变更是兼容的，进行中的 run 可以继续；
@@ -318,21 +329,59 @@ export interface AgentDefinition {
   skills?: readonly SkillRef[]
   /** 为 true 时无 Skill 即视为定义错误，避免强依赖知识包的 Agent 静默降级。 */
   skillsRequired?: boolean
-  limits: {
-    maxSteps: number
-    maxWallTimeMs: number
-    maxToolCalls: number
-    contextBudgetTokens?: number
-    maxOutputTokens?: number
-    approvalTimeoutMs?: number
-    costBudget?: { meter: 'usd' | 'tokens'; limit: number }
-  }
-  toolWorkflow?: ReadonlyArray<ToolWorkflowStep>
-  /** 声明后该 definition 是编排 Coordinator：可经 dispatch 工具创建子 run。 */
-  orchestration?: WorkflowDefinition
-  /** 子 run 失败时的完成策略；只有编排 definition 可以声明。 */
-  childFailurePolicy?: 'fail_workflow' | 'continue_degraded'
+  limits: AgentDefinitionLimits
 }
+
+/**
+ * 单次模型运行：一次 run 内既不派发也不跑固定步骤，输出必须满足 outputSchema。
+ * 对话、结构化生成与会话压缩的运行控制流相同，因此同属这一类。
+ */
+export interface SingleAgentDefinition extends AgentDefinitionBase {
+  kind: 'single'
+  toolWorkflow?: never
+  orchestration?: never
+  childFailurePolicy?: never
+  role?: never
+}
+
+/** 确定性工具工作流：步骤在定义里写死，不经过模型决策。 */
+export interface WorkflowAgentDefinition extends AgentDefinitionBase {
+  kind: 'workflow'
+  toolWorkflow: ReadonlyArray<ToolWorkflowStep>
+  orchestration?: never
+  childFailurePolicy?: never
+  role?: never
+}
+
+/** 协调者：唯一能经 orchestration.dispatch 创建子 run 的角色。 */
+export interface CoordinatorAgentDefinition extends AgentDefinitionBase {
+  kind: 'coordinator'
+  orchestration: WorkflowDefinition
+  /** 子 run 失败时的完成策略。 */
+  childFailurePolicy?: 'fail_workflow' | 'continue_degraded'
+  toolWorkflow?: never
+  role?: never
+}
+
+/** 子定义：只能由协调者派发，自身不能再派发。 */
+export interface ChildAgentDefinition extends AgentDefinitionBase {
+  kind: 'child'
+  /** 派发节点属性；由目录校验与协调者的 stages 交叉核对。 */
+  role: { nodeType: DispatchNodeType; writesCandidate: boolean }
+  toolWorkflow?: never
+  orchestration?: never
+  childFailurePolicy?: never
+}
+
+/**
+ * 角色判别联合：kind 决定运行时走哪条控制流。
+ * 互斥字段用 never 排除，写错的组合在编译期失败，不依赖运行期兜底。
+ */
+export type AgentDefinition =
+  | SingleAgentDefinition
+  | WorkflowAgentDefinition
+  | CoordinatorAgentDefinition
+  | ChildAgentDefinition
 
 /** 深度与节点总数受运行时展示上限约束：越界的工作流在定义校验阶段即被拒绝。 */
 const MAX_ORCHESTRATION_DEPTH = 8
@@ -406,7 +455,18 @@ function invalidWorkflowStep(step: unknown): boolean {
   return hasSnapshotInput && typeof candidate.inputFromSnapshot !== 'function'
 }
 
-export function validateAgentDefinition(definition: AgentDefinition): string[] {
+const DISPATCH_NODE_TYPES: readonly DispatchNodeType[] = [
+  'agent',
+  'external_agent',
+  'tool',
+  'sandbox',
+  'validator',
+  'approval',
+  'join'
+]
+
+/** 与角色无关的约束：预算、输出契约与提问策略。 */
+function validateCommonDefinition(definition: AgentDefinition): string[] {
   const errors: string[] = []
   const { limits } = definition
   const optionalLimits = [
@@ -436,13 +496,24 @@ export function validateAgentDefinition(definition: AgentDefinition): string[] {
   if (definition.ambiguityPolicy === 'ask' && !definition.allowedTools.includes('agent.ask_user')) {
     errors.push('AMBIGUITY_ASK_REQUIRES_ASK_USER_TOOL')
   }
-  if (definition.executionMode === 'tool_workflow' && (definition.toolWorkflow?.length ?? 0) === 0) {
+  // 类型层已禁止非协调者声明 childFailurePolicy；动态构造的定义在这里兜底。
+  if (definition.kind !== 'coordinator' && definition.childFailurePolicy !== undefined) {
+    errors.push('CHILD_POLICY_WITHOUT_ORCHESTRATION')
+  }
+  return errors
+}
+
+/** 工作流：步骤必须自洽，白名单只能引用步骤里真正会跑的工具。 */
+function validateWorkflowDefinition(definition: WorkflowAgentDefinition): string[] {
+  const errors: string[] = []
+  // 动态构造的定义可能绕过编译期约束，这里按缺失处理而不是解引用崩溃。
+  if ((definition.toolWorkflow?.length ?? 0) === 0) {
     errors.push('TOOL_WORKFLOW_REQUIRES_TOOLS')
   }
   for (const [index, step] of (definition.toolWorkflow ?? []).entries()) {
     if (invalidWorkflowStep(step)) errors.push(`WORKFLOW_STEP_INVALID:${index}`)
   }
-  if (definition.allowedTools.length > 0 && definition.executionMode === 'tool_workflow') {
+  if (definition.allowedTools.length > 0) {
     const provided = new Set(
       (definition.toolWorkflow ?? []).flatMap((step) => {
         if (step === null || typeof step !== 'object') return []
@@ -454,65 +525,97 @@ export function validateAgentDefinition(definition: AgentDefinition): string[] {
       if (!provided.has(toolId)) errors.push(`WORKFLOW_TOOL_UNDECLARED:${toolId}`)
     }
   }
-  if (definition.orchestration) {
-    // 编排能力只能经 dispatch 工具暴露给模型；缺少该工具时工作流无法派发任何节点。
-    if (!definition.allowedTools.includes('orchestration.dispatch')) {
-      errors.push('ORCHESTRATION_TOOL_REQUIRED')
-    }
-    // 子 run 共享同一预算账本：没有成本上限时工作流可能无界消耗。
-    if (!limits.costBudget) {
-      errors.push('ORCHESTRATION_REQUIRES_COST_BUDGET')
-    }
-    const { maxDepth, maxNodes, maxConcurrentReadOnly, nodeQuotas, allowedChildDefinitionIds } =
-      definition.orchestration
-    // 没有子定义白名单时，任意注册定义都可能被模型派发，编排边界无法静态审计。
+  return errors
+}
+
+/** 协调者：派发边界、预算与阶段表都必须静态可审计。 */
+function validateCoordinatorDefinition(definition: CoordinatorAgentDefinition): string[] {
+  const errors: string[] = []
+  // 编排能力只能经 dispatch 工具暴露给模型；缺少该工具时工作流无法派发任何节点。
+  if (!definition.allowedTools.includes('orchestration.dispatch')) {
+    errors.push('ORCHESTRATION_TOOL_REQUIRED')
+  }
+  // 子 run 共享同一预算账本：没有成本上限时工作流可能无界消耗。
+  if (!definition.limits.costBudget) {
+    errors.push('ORCHESTRATION_REQUIRES_COST_BUDGET')
+  }
+  const { maxDepth, maxNodes, maxConcurrentReadOnly, nodeQuotas, allowedChildDefinitionIds, stages } =
+    definition.orchestration
+  // 没有子定义白名单时，任意注册定义都可能被模型派发，编排边界无法静态审计。
+  if (
+    !Array.isArray(allowedChildDefinitionIds) ||
+    allowedChildDefinitionIds.length === 0 ||
+    allowedChildDefinitionIds.some((id) => typeof id !== 'string' || id.trim().length === 0)
+  ) {
+    errors.push('ORCHESTRATION_CHILD_ALLOWLIST_REQUIRED')
+  }
+  if (!Number.isInteger(maxDepth) || maxDepth < 1) {
+    errors.push('ORCHESTRATION_MAX_DEPTH_INVALID')
+  } else if (maxDepth > MAX_ORCHESTRATION_DEPTH) {
+    errors.push('ORCHESTRATION_MAX_DEPTH_EXCEEDED')
+  }
+  if (!Number.isInteger(maxNodes) || maxNodes < 1) {
+    errors.push('ORCHESTRATION_MAX_NODES_INVALID')
+  } else if (maxNodes > MAX_ORCHESTRATION_NODES) {
+    errors.push('ORCHESTRATION_MAX_NODES_EXCEEDED')
+  }
+  if (!Number.isInteger(maxConcurrentReadOnly) || maxConcurrentReadOnly < 1) {
+    errors.push('ORCHESTRATION_CONCURRENCY_INVALID')
+  }
+  const invalidQuota = Object.values(nodeQuotas).some(
+    (quota) => quota !== undefined && (!Number.isInteger(quota) || quota < 0)
+  )
+  if (invalidQuota) {
+    errors.push('ORCHESTRATION_QUOTA_INVALID')
+  }
+  const childAllowlist = allowedChildDefinitionIds ?? []
+  for (const [index, stage] of (stages ?? []).entries()) {
     if (
-      !Array.isArray(allowedChildDefinitionIds) ||
-      allowedChildDefinitionIds.length === 0 ||
-      allowedChildDefinitionIds.some((id) => typeof id !== 'string' || id.trim().length === 0)
+      !childAllowlist.includes(stage.definitionId) ||
+      !Number.isInteger(stage.minCount) ||
+      !Number.isInteger(stage.maxCount) ||
+      stage.minCount < 0 ||
+      stage.maxCount < stage.minCount
     ) {
-      errors.push('ORCHESTRATION_CHILD_ALLOWLIST_REQUIRED')
+      errors.push(`ORCHESTRATION_STAGE_INVALID:${index}`)
     }
-    if (!Number.isInteger(maxDepth) || maxDepth < 1) {
-      errors.push('ORCHESTRATION_MAX_DEPTH_INVALID')
-    } else if (maxDepth > MAX_ORCHESTRATION_DEPTH) {
-      errors.push('ORCHESTRATION_MAX_DEPTH_EXCEEDED')
-    }
-    if (!Number.isInteger(maxNodes) || maxNodes < 1) {
-      errors.push('ORCHESTRATION_MAX_NODES_INVALID')
-    } else if (maxNodes > MAX_ORCHESTRATION_NODES) {
-      errors.push('ORCHESTRATION_MAX_NODES_EXCEEDED')
-    }
-    if (!Number.isInteger(maxConcurrentReadOnly) || maxConcurrentReadOnly < 1) {
-      errors.push('ORCHESTRATION_CONCURRENCY_INVALID')
-    }
-    const invalidQuota = Object.values(nodeQuotas).some(
-      (quota) => quota !== undefined && (!Number.isInteger(quota) || quota < 0)
-    )
-    if (invalidQuota) {
-      errors.push('ORCHESTRATION_QUOTA_INVALID')
-    }
-    const childAllowlist = allowedChildDefinitionIds ?? []
-    for (const [index, stage] of (definition.orchestration.stages ?? []).entries()) {
-      if (
-        !childAllowlist.includes(stage.definitionId) ||
-        !Number.isInteger(stage.minCount) ||
-        !Number.isInteger(stage.maxCount) ||
-        stage.minCount < 0 ||
-        stage.maxCount < stage.minCount
-      ) {
-        errors.push(`ORCHESTRATION_STAGE_INVALID:${index}`)
-      }
-    }
-    if (
-      definition.orchestration.stages !== undefined &&
-      new Set(definition.orchestration.stages.map((stage) => stage.definitionId)).size !==
-        definition.orchestration.stages.length
-    ) {
-      errors.push('ORCHESTRATION_STAGE_DUPLICATE')
-    }
-  } else if (definition.childFailurePolicy !== undefined) {
-    errors.push('CHILD_POLICY_WITHOUT_ORCHESTRATION')
+  }
+  if (stages !== undefined && new Set(stages.map((stage) => stage.definitionId)).size !== stages.length) {
+    errors.push('ORCHESTRATION_STAGE_DUPLICATE')
+  }
+  return errors
+}
+
+/** 子定义：派发节点属性必须落在节点类型枚举内，写入语义必须是布尔值。 */
+function validateChildDefinition(definition: ChildAgentDefinition): string[] {
+  const errors: string[] = []
+  if (!DISPATCH_NODE_TYPES.includes(definition.role.nodeType)) {
+    errors.push('CHILD_ROLE_NODE_TYPE_INVALID')
+  }
+  if (typeof definition.role.writesCandidate !== 'boolean') {
+    errors.push('CHILD_ROLE_WRITES_CANDIDATE_INVALID')
+  }
+  return errors
+}
+
+/**
+ * 按角色分派校验：公共约束先跑，再按 kind 追加该角色独有的约束。
+ * 一次收集全部问题，不因第一条失败就停下。
+ */
+export function validateAgentDefinition(definition: AgentDefinition): string[] {
+  const errors = validateCommonDefinition(definition)
+  switch (definition.kind) {
+    case 'workflow':
+      errors.push(...validateWorkflowDefinition(definition))
+      break
+    case 'coordinator':
+      errors.push(...validateCoordinatorDefinition(definition))
+      break
+    case 'child':
+      errors.push(...validateChildDefinition(definition))
+      break
+    case 'single':
+      break
   }
   return errors
 }

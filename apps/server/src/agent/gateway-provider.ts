@@ -13,13 +13,13 @@ import type { ProviderConnectionService } from '../services/provider-connections
 import type { ProviderInvocationService } from '../services/provider-invocations'
 import { providerFailureDetail } from '../services/provider-diagnostics'
 import type { ProviderRegistry } from '../services/provider-registry'
-import { ARTWORK_PROMPT_REVERSE_ID, ARTWORK_PROMPT_SYNC_ID } from './definitions/artwork'
+import { ARTWORK_PROMPT_REVERSE_ID, ARTWORK_PROMPT_SYNC_ID } from '../artwork/agent-definitions'
 
 function invocationPurpose(definitionId: string): 'prompt.reverse' | 'prompt.sync' | 'prompt.suggestion' {
-  if (definitionId === ARTWORK_PROMPT_REVERSE_ID || definitionId === 'prompt.reverse') {
+  if (definitionId === ARTWORK_PROMPT_REVERSE_ID) {
     return 'prompt.reverse'
   }
-  if (definitionId === ARTWORK_PROMPT_SYNC_ID || definitionId === 'prompt.sync') {
+  if (definitionId === ARTWORK_PROMPT_SYNC_ID) {
     return 'prompt.sync'
   }
   return 'prompt.suggestion'

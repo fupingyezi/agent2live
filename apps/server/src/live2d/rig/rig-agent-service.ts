@@ -12,7 +12,8 @@ import {
   LIVE2D_RIG_AGENT_DEFINITION_VERSION,
   LIVE2D_RIG_OPTIMIZE_ID,
   live2dRigOptimizeDefinition
-} from './rig-agent-workflow'
+} from './agent-definitions'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { AppError } from '../../errors'
 import type { ProviderConnectionService } from '../../services/provider-connections'
 import { resolveChatSelection } from '../preparation/planner'
@@ -123,7 +124,7 @@ export class RigAgentService {
         ? await this.deps.agent.createSession(
             {
               surface: 'live2d.rig',
-              scope: { kind: 'live2dDocument', id: document.id },
+              scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: document.id },
               title: intent.slice(0, 80)
             },
             `live2d.rig.session:${idempotencyKey}`
@@ -134,7 +135,7 @@ export class RigAgentService {
       run = await this.deps.agent.createRun({
         definitionId: LIVE2D_RIG_OPTIMIZE_ID,
         definitionVersion: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
-        scope: { kind: 'live2dDocument', id: document.id },
+        scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: document.id },
         context,
         provider: { connectionId: selection.providerConnectionId, modelId: selection.modelId },
         ...(session === null

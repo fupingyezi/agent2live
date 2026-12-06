@@ -31,6 +31,15 @@ export type {
 } from './tools/definition'
 export type { PreparedToolCall } from './tools/registry'
 
+/** 运行时按条件注册的内置工具 id；定义白名单与注册期校验共用这一份清单。 */
+export {
+  HARNESS_BUILTIN_TOOL_IDS,
+  SKILL_READ_INSTRUCTIONS_TOOL_ID,
+  SKILL_READ_REFERENCE_TOOL_ID,
+  SKILL_TOOL_IDS
+} from './tools/builtin'
+export type { HarnessBuiltinToolId } from './tools/builtin'
+
 /** 按 artifactId 读取文本产物的只读内置工具；是否可见仍由定义白名单决定。 */
 export { createArtifactReadTool } from './tools/artifact'
 

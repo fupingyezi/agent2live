@@ -238,6 +238,54 @@ describe('openai-compatible chat streaming', () => {
     })
   })
 
+  it('restores runtime tool ids from provider-safe streamed names', async () => {
+    const { baseUrl, requests } = await startSseServer({
+      frames: [
+        sseFrame({
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'call_1',
+                    type: 'function',
+                    function: { name: 'layer_preview', arguments: '{}' }
+                  }
+                ]
+              }
+            }
+          ]
+        }),
+        sseFrame({ choices: [], usage: { prompt_tokens: 3, completion_tokens: 1 } }),
+        sseFrame('[DONE]')
+      ]
+    })
+    const provider = providerAt(baseUrl)
+
+    const { result } = await collect(
+      streamOf(provider)(
+        {
+          messages: [{ role: 'user', content: 'preview' }],
+          tools: [
+            {
+              type: 'function',
+              function: { name: 'layer.preview', description: 'preview', parameters: { type: 'object' } }
+            }
+          ]
+        },
+        { requestId: 'r-tool-names' }
+      )
+    )
+
+    const sent = requests[0] as {
+      tools?: Array<{ function: { name: string } }>
+    }
+    expect(sent.tools?.[0]?.function.name).toBe('layer_preview')
+    expect(result.toolCalls).toEqual([{ id: 'call_1', name: 'layer.preview', argumentsJson: '{}' }])
+  })
+
   it('retries once without stream_options when the provider rejects the field', async () => {
     const { baseUrl, requests } = await startSseServer({
       rejectFirst: true,

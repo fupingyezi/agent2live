@@ -1,5 +1,10 @@
 import { postJson, postTextStream, type ProviderTextStream } from './http'
-import { ProviderError, providerCodeFromBody, type ProviderErrorCode } from './errors'
+import {
+  ProviderError,
+  providerCodeFromBody,
+  providerMessageFromValue,
+  type ProviderErrorCode
+} from './errors'
 import type {
   ChatMessage,
   ChatFinishReason,
@@ -8,6 +13,7 @@ import type {
   ChatResult,
   ChatStreamEvent,
   ChatToolCall,
+  ChatToolSpec,
   ChatUsage,
   ProviderRequestContext
 } from './types'
@@ -22,7 +28,100 @@ function dataUrl(mimeType: string, data: Buffer): string {
   return `data:${mimeType};base64,${data.toString('base64')}`
 }
 
-function toOpenAIMessage(message: ChatMessage): Record<string, unknown> {
+interface ToolWireNames {
+  tools: ChatToolSpec[]
+  /** 运行时工具 ID → 线上函数名；历史消息里的调用也走同一映射。 */
+  wire(name: string): string
+  /** 线上函数名 → 运行时工具 ID；未知名称原样返回。 */
+  restore(name: string): string
+}
+
+function sanitizeToolName(name: string): string {
+  const sanitized = name.replace(/[^a-zA-Z0-9_-]/g, '_')
+  return sanitized.length > 0 ? sanitized : 'tool'
+}
+
+function isSchemaNode(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** 定长 tuple 的分支类型一致时折叠为该类型，否则用 anyOf 保留各位置的分支。 */
+function tupleItemsSchema(branches: readonly unknown[]): Record<string, unknown> {
+  const types = branches.map((branch) => (isSchemaNode(branch) ? branch.type : undefined))
+  const uniform = branches.length > 0 && types.every((type) => typeof type === 'string' && type === types[0])
+  if (uniform) return { type: types[0] }
+  return { anyOf: branches.map(normalizeToolSchema) }
+}
+
+/**
+ * JSON Schema draft-07 用 `items: [a, b]` 表达定长 tuple，而 OpenAI 兼容端点
+ * （DeepSeek 实测）要求 `items` 必须是对象，一个工具不合规就会拒绝整批 tools。
+ * 这里折叠成单一 items + minItems/maxItems；`additionalItems` 允许变长时退化为该 schema。
+ */
+function normalizeToolSchema(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(normalizeToolSchema)
+  if (!isSchemaNode(node)) return node
+  const tuple = Array.isArray(node.items)
+    ? node.items
+    : Array.isArray(node.prefixItems)
+      ? node.prefixItems
+      : null
+  const normalized: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(node)) {
+    if (tuple !== null && (key === 'items' || key === 'prefixItems' || key === 'additionalItems')) continue
+    normalized[key] = normalizeToolSchema(value)
+  }
+  if (tuple === null) return normalized
+  if (isSchemaNode(node.additionalItems)) {
+    normalized.items = normalizeToolSchema(node.additionalItems)
+    return normalized
+  }
+  normalized.items = tuple.length > 0 ? tupleItemsSchema(tuple) : {}
+  if (typeof node.minItems !== 'number') normalized.minItems = tuple.length
+  if (typeof node.maxItems !== 'number') normalized.maxItems = tuple.length
+  return normalized
+}
+
+/**
+ * OpenAI 兼容端点只接受 [A-Za-z0-9_-] 的函数名，而运行时工具 ID 使用点分命名，
+ * 因此以稳定的线上名发送并在响应中映射回原 ID。线上名冲突时按出现顺序追加后缀；
+ * 历史 assistant 消息中的工具调用复用同一张映射表，保证多轮请求名称一致。
+ * 入参 schema 同时按端点要求补齐 tuple 写法，避免单个工具导致整批 tools 被拒。
+ */
+function toolWireNames(tools: readonly ChatToolSpec[] | undefined): ToolWireNames {
+  const originalByWire = new Map<string, string>()
+  const wireByOriginal = new Map<string, string>()
+  const wireTools: ChatToolSpec[] = []
+  for (const tool of tools ?? []) {
+    const base = sanitizeToolName(tool.function.name)
+    let wire = base
+    let suffix = 2
+    while (originalByWire.has(wire) && originalByWire.get(wire) !== tool.function.name) {
+      wire = `${base}_${suffix}`
+      suffix += 1
+    }
+    originalByWire.set(wire, tool.function.name)
+    wireByOriginal.set(tool.function.name, wire)
+    wireTools.push({
+      ...tool,
+      function: {
+        ...tool.function,
+        name: wire,
+        parameters: normalizeToolSchema(tool.function.parameters) as Record<string, unknown>
+      }
+    })
+  }
+  return {
+    tools: wireTools,
+    wire: (name) => wireByOriginal.get(name) ?? sanitizeToolName(name),
+    restore: (name) => originalByWire.get(name) ?? name
+  }
+}
+
+function toOpenAIMessage(
+  message: ChatMessage,
+  wireToolName: (name: string) => string
+): Record<string, unknown> {
   if (message.role === 'tool') {
     return { role: 'tool', tool_call_id: message.toolCallId ?? null, content: message.content }
   }
@@ -41,13 +140,16 @@ function toOpenAIMessage(message: ChatMessage): Record<string, unknown> {
     body.tool_calls = message.toolCalls.map((call) => ({
       id: call.id,
       type: 'function',
-      function: { name: call.name, arguments: call.argumentsJson }
+      function: { name: wireToolName(call.name), arguments: call.argumentsJson }
     }))
   }
   return body
 }
 
-function toolCallsFrom(message: { tool_calls?: unknown }): ChatToolCall[] {
+function toolCallsFrom(
+  message: { tool_calls?: unknown },
+  restoreToolName: (name: string) => string
+): ChatToolCall[] {
   if (!Array.isArray(message.tool_calls)) return []
   return message.tool_calls
     .filter(
@@ -56,7 +158,7 @@ function toolCallsFrom(message: { tool_calls?: unknown }): ChatToolCall[] {
     )
     .map((call, index) => ({
       id: typeof call.id === 'string' ? call.id : `call_${index + 1}`,
-      name: typeof call.function?.name === 'string' ? call.function.name : '',
+      name: restoreToolName(typeof call.function?.name === 'string' ? call.function.name : ''),
       argumentsJson: typeof call.function?.arguments === 'string' ? call.function.arguments : '{}'
     }))
     .filter((call) => call.name.length > 0)
@@ -66,11 +168,12 @@ function requestBody(
   request: ChatRequest,
   defaultModel: string,
   stream: boolean,
+  names: ToolWireNames,
   includeUsage = false
 ): Record<string, unknown> {
   return {
     model: request.model ?? defaultModel,
-    messages: request.messages.map(toOpenAIMessage),
+    messages: request.messages.map((message) => toOpenAIMessage(message, names.wire)),
     ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
     ...(request.maxTokens === undefined ? {} : { max_tokens: request.maxTokens }),
     ...(request.promptCacheKey === undefined ? {} : { prompt_cache_key: request.promptCacheKey }),
@@ -88,9 +191,7 @@ function requestBody(
               }
             }
           }),
-    ...(request.tools && request.tools.length > 0
-      ? { tools: request.tools, tool_choice: request.toolChoice ?? 'auto' }
-      : {}),
+    ...(names.tools.length > 0 ? { tools: names.tools, tool_choice: request.toolChoice ?? 'auto' } : {}),
     ...(stream ? { stream: true } : {}),
     // 多数兼容实现只在显式请求时于终帧返回 usage；不支持该字段的实现由 400 回退兜底。
     ...(stream && includeUsage ? { stream_options: { include_usage: true } } : {})
@@ -178,12 +279,15 @@ function mergeToolCallFragments(
   }
 }
 
-function completedToolCalls(calls: Map<number, AggregatedToolCall>): ChatToolCall[] {
+function completedToolCalls(
+  calls: Map<number, AggregatedToolCall>,
+  restoreToolName: (name: string) => string
+): ChatToolCall[] {
   return [...calls.entries()]
     .sort((left, right) => left[0] - right[0])
     .map(([index, call]) => ({
       id: call.id.length > 0 ? call.id : `call_${index + 1}`,
-      name: call.name,
+      name: restoreToolName(call.name),
       argumentsJson: call.arguments.length > 0 ? call.arguments : '{}'
     }))
     .filter((call) => call.name.length > 0)
@@ -239,10 +343,11 @@ export class OpenAIChatProvider implements ChatProvider {
 
   async generate(request: ChatRequest, context: ProviderRequestContext): Promise<ChatResult> {
     const base = this.config.baseUrl.replace(/\/+$/, '')
+    const names = toolWireNames(request.tools)
     const { json, headers } = await postJson(
       `${base}/chat/completions`,
       this.config.apiKey,
-      requestBody(request, this.config.model, false),
+      requestBody(request, this.config.model, false, names),
       context
     )
 
@@ -253,7 +358,7 @@ export class OpenAIChatProvider implements ChatProvider {
           | undefined)
       : undefined
     const text = textFromContent(first?.message?.content)
-    const toolCalls = toolCallsFrom(first?.message ?? {})
+    const toolCalls = toolCallsFrom(first?.message ?? {}, names.restore)
     if (!text && toolCalls.length === 0) {
       throw new ProviderError('PROVIDER_INVALID_RESPONSE', 'provider returned no text')
     }
@@ -284,12 +389,13 @@ export class OpenAIChatProvider implements ChatProvider {
   ): AsyncGenerator<ChatStreamEvent> {
     const base = this.config.baseUrl.replace(/\/+$/, '')
     const url = `${base}/chat/completions`
+    const names = toolWireNames(request.tools)
     let stream: ProviderTextStream
     try {
       stream = await postTextStream(
         url,
         this.config.apiKey,
-        requestBody(request, this.config.model, true, true),
+        requestBody(request, this.config.model, true, names, true),
         context
       )
     } catch (error) {
@@ -298,7 +404,7 @@ export class OpenAIChatProvider implements ChatProvider {
       stream = await postTextStream(
         url,
         this.config.apiKey,
-        requestBody(request, this.config.model, true),
+        requestBody(request, this.config.model, true, names),
         context
       )
     }
@@ -321,7 +427,8 @@ export class OpenAIChatProvider implements ChatProvider {
       }
       if (payload.error !== undefined) {
         throw new ProviderError(streamErrorCode(payload), 'provider stream failed', {
-          providerCode: providerCodeFromBody(data)
+          providerCode: providerCodeFromBody(data),
+          providerMessage: providerMessageFromValue(payload)
         })
       }
       if (typeof payload.model === 'string') model = payload.model
@@ -343,7 +450,7 @@ export class OpenAIChatProvider implements ChatProvider {
       }
       mergeToolCallFragments(toolCalls, toolCallFragments((delta as { tool_calls?: unknown }).tool_calls))
     }
-    const calls = completedToolCalls(toolCalls)
+    const calls = completedToolCalls(toolCalls, names.restore)
     if (text.length === 0 && calls.length === 0) {
       throw new ProviderError('PROVIDER_INVALID_RESPONSE', 'provider returned no text')
     }

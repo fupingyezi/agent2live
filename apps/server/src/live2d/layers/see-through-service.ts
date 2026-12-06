@@ -19,15 +19,16 @@ import type { AgentHarness, AgentRunRecord } from '@agent2live/agent-runtime'
 import {
   LIVE2D_LAYERS_DECOMPOSE_ID,
   LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
-  LIVE2D_LAYERS_DEFINITION_VERSION,
+  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   LIVE2D_LAYERS_IMPORT_PSD_ID,
   live2dLayerDecomposeDefinition
-} from '../../agent/definitions/live2d-layers'
+} from './agent-definitions'
 import { AppError } from '../../errors'
 import { preparationLayerArtAssetId } from '../preparation/layer-art'
 import type { AssetService } from '../../services/assets'
 import type { RequestIds } from '../../services/request-ids'
 import type { Live2DDocumentService } from '../documents'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
 import { layerDocumentPreviewAssetIds } from './layer-document'
@@ -168,8 +169,8 @@ export class SeeThroughService {
     try {
       run = await this.deps.agent.createRun({
         definitionId: LIVE2D_LAYERS_DECOMPOSE_ID,
-        definitionVersion: LIVE2D_LAYERS_DEFINITION_VERSION,
-        scope: { kind: 'live2dDocument', id: layers.id },
+        definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+        scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: layers.id },
         context,
         provider: null,
         idempotencyKey: `live2d.layers.decompose:${hashCanonical({
@@ -259,7 +260,7 @@ export class SeeThroughService {
          order by created_at asc
          limit 100`
       )
-      .all(LIVE2D_LAYERS_DECOMPOSE_ID, LIVE2D_LAYERS_DEFINITION_VERSION) as Array<{ id: string }>
+      .all(LIVE2D_LAYERS_DECOMPOSE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION) as Array<{ id: string }>
     for (const row of rows) {
       try {
         const run = await this.deps.agent.getRun(row.id)
@@ -371,7 +372,7 @@ export class SeeThroughService {
         agentRunId: run.id,
         documentId: document.id,
         definitionId: LIVE2D_LAYERS_DECOMPOSE_ID,
-        definitionVersion: LIVE2D_LAYERS_DEFINITION_VERSION,
+        definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
         baseRowVersion: document.rowVersion,
         baseContentHash,
         intent: '使用 See-through 分解分层用立绘生成图层文档候选',
@@ -424,8 +425,8 @@ export class SeeThroughService {
   private runContext(run: AgentRunRecord): DecomposeRunContext | null {
     if (
       run.definitionId !== LIVE2D_LAYERS_DECOMPOSE_ID ||
-      run.definitionVersion !== LIVE2D_LAYERS_DEFINITION_VERSION ||
-      run.scope.kind !== 'live2dDocument'
+      run.definitionVersion !== LIVE2D_LAYERS_AGENT_DEFINITION_VERSION ||
+      run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE
     ) {
       return null
     }

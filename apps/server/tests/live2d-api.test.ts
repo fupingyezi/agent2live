@@ -232,7 +232,7 @@ function proposalDefinition(): AgentDefinition {
   return {
     id: PROPOSAL_DEFINITION_ID,
     version: PROPOSAL_DEFINITION_VERSION,
-    executionMode: 'tool_workflow',
+    kind: 'workflow',
     systemPolicy: 'produce a preparation candidate from the frozen document snapshot',
     allowedTools: [PROPOSAL_TOOL_ID],
     outputSchema: PROPOSAL_PAYLOAD,

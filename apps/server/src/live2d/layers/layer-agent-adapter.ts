@@ -9,6 +9,7 @@ import {
 import type { AgentRunRecord } from '@agent2live/agent-runtime'
 import { AppError } from '../../errors'
 import type { Live2DDocumentService } from '../documents'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import type { Live2DEditRunService } from '../edit-runs'
 import {
   applyLayerOperationBatch,
@@ -18,7 +19,7 @@ import {
   type LayerOperationRunScope
 } from './operation-validator'
 import type { LayerPreviewService } from './preview-service'
-import { LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, LIVE2D_LAYERS_OPTIMIZE_ID } from './layer-agent-workflow'
+import { LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, LIVE2D_LAYERS_OPTIMIZE_ID } from './agent-definitions'
 
 export interface LayerAgentAdapterDeps {
   db: Database.Database
@@ -168,7 +169,7 @@ export class LayerAgentAdapter {
     if (
       run.definitionId !== LIVE2D_LAYERS_OPTIMIZE_ID ||
       run.definitionVersion !== LIVE2D_LAYERS_AGENT_DEFINITION_VERSION ||
-      run.scope.kind !== 'live2dDocument'
+      run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE
     ) {
       return null
     }

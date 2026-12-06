@@ -26,10 +26,13 @@ const inputSchema = z
 
 const SUSPENDED_TIMEOUT_MS = 150_000
 
+/** 宿主固定提供的沙箱执行工具 id：目录校验与工具注册共用同一常量。 */
+export const SANDBOX_EXECUTE_TOOL_ID = 'sandbox.execute_script'
+
 export function createSandboxExecuteTool(backend: SandboxBackend): ToolHandle {
   return defineTool(
     {
-      id: 'sandbox.execute_script',
+      id: SANDBOX_EXECUTE_TOOL_ID,
       version: '1.0.0',
       description:
         '在操作系统沙箱中运行一次性 TypeScript/JavaScript 脚本；输入只读，仅 output 可写，禁网禁子进程，产物经校验后进入 staging。',

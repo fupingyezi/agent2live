@@ -10,13 +10,15 @@ import {
   LAYER_ASSET_GENERATE_TOOL_ID,
   createLayerAgentToolHandles,
   type LayerAgentToolDeps
-} from '../src/live2d/layers/layer-agent-tools'
+} from '../src/live2d/layers/agent-tools'
 import {
   LAYER_SCRIPT_TOOL_IDS,
   LIVE2D_LAYER_AGENT_SKILL_ID,
   LIVE2D_LAYER_AGENT_SKILL_VERSION,
   LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   LIVE2D_LAYERS_ANALYZE_ID,
+  LIVE2D_LAYERS_DECOMPOSE_ID,
+  LIVE2D_LAYERS_IMPORT_PSD_ID,
   LIVE2D_LAYERS_OPTIMIZE_ID,
   LIVE2D_LAYERS_SCRIPT_ID,
   LIVE2D_LAYERS_VERIFY_ID,
@@ -25,8 +27,7 @@ import {
   live2dLayerOptimizeDefinition,
   live2dLayerScriptDefinition,
   live2dLayerVerifyDefinition
-} from '../src/live2d/layers/layer-agent-workflow'
-import { live2dLayerDefinitions } from '../src/agent/definitions/live2d-layers'
+} from '../src/live2d/layers/agent-definitions'
 import { createLive2DHostDomain } from '../src/live2d/agent-domain'
 import { createTestApp } from './helpers/app'
 
@@ -101,9 +102,11 @@ function fakeToolDeps(): LayerAgentToolDeps {
 }
 
 describe('live2d layer agent definitions', () => {
-  it('validates one orchestrating coordinator and three non-orchestrating children', () => {
+  it('validates two tool workflows plus one orchestrating coordinator and three non-orchestrating children', () => {
     const ids = live2dLayerAgentDefinitions.map((definition) => definition.id)
     expect(ids).toEqual([
+      LIVE2D_LAYERS_IMPORT_PSD_ID,
+      LIVE2D_LAYERS_DECOMPOSE_ID,
       LIVE2D_LAYERS_OPTIMIZE_ID,
       LIVE2D_LAYERS_ANALYZE_ID,
       LIVE2D_LAYERS_SCRIPT_ID,
@@ -115,7 +118,7 @@ describe('live2d layer agent definitions', () => {
       expect(validateAgentDefinition(definition)).toEqual([])
     }
     expect(live2dLayerOptimizeDefinition).toMatchObject({
-      executionMode: 'model',
+      kind: 'coordinator',
       childFailurePolicy: 'fail_workflow',
       orchestration: {
         name: 'live2d-layer-optimize',
@@ -141,11 +144,13 @@ describe('live2d layer agent definitions', () => {
       live2dLayerScriptDefinition,
       live2dLayerVerifyDefinition
     ]) {
-      expect(child.executionMode).toBe('model')
+      expect(child.kind).toBe('child')
       expect(child.orchestration).toBeUndefined()
       expect(child.childFailurePolicy).toBeUndefined()
     }
-    expect(live2dLayerDefinitions.map((definition) => definition.id)).toEqual(expect.arrayContaining(ids))
+    expect(live2dLayerAgentDefinitions.map((definition) => definition.id)).toEqual(
+      expect.arrayContaining(ids)
+    )
   })
 
   it('binds the script child to the versioned layer skill with a matching tool allowlist', async () => {

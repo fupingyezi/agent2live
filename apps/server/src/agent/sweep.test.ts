@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AgentRunStatus } from '@agent2live/contracts'
 import {
-  AgentRuntimeError,
   LEASE_TTL_MS,
   createChunkEmitter,
   verifyEventChain,

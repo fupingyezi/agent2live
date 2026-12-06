@@ -5,7 +5,6 @@ import {
   promptSpecSchema,
   type PromptMaterialRef,
   type PromptReference,
-  type PromptSpecV2,
   type PromptVersionDto,
   type PromptVersionSummary
 } from '@agent2live/contracts'

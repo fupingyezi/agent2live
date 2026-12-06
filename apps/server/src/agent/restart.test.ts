@@ -185,7 +185,7 @@ function runInput(
 const askDefinition: AgentDefinition = {
   id: 'test.restart.ask',
   version: '1.0.0',
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: 'ask the operator, then answer',
   allowedTools: ['agent.ask_user'],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
@@ -198,7 +198,7 @@ const askDefinition: AgentDefinition = {
 const steerDefinition: AgentDefinition = {
   id: 'test.restart.steer',
   version: '1.0.0',
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: 'follow the latest operator direction',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
@@ -211,7 +211,7 @@ const steerDefinition: AgentDefinition = {
 const budgetCoordinatorDefinition: AgentDefinition = {
   id: 'test.restart.budget',
   version: '1.0.0',
-  executionMode: 'model',
+  kind: 'coordinator',
   systemPolicy: 'coordinate within the workflow budget',
   allowedTools: ['orchestration.dispatch'],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
@@ -409,7 +409,7 @@ function workflowDefinition(id: string, toolId: string): AgentDefinition {
   return {
     id,
     version: '1.0.0',
-    executionMode: 'tool_workflow',
+    kind: 'workflow',
     systemPolicy: `run ${toolId}`,
     allowedTools: [toolId],
     outputSchema: z.object({ ok: z.boolean() }).strict(),

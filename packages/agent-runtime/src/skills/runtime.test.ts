@@ -34,7 +34,7 @@ const ref: SkillRef = { id: 'layer-helper', version: '1.0.0' }
 const definition: AgentDefinition = {
   id: 'test',
   version: '1.0.0',
-  executionMode: 'model',
+  kind: 'single',
   systemPolicy: '',
   allowedTools: ['layer.read', 'layer.preview'],
   outputSchema: z.object({}),

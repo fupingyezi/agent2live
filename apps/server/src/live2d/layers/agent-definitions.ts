@@ -1,18 +1,44 @@
+/**
+ * 图层功能区的全部定义：PSD 导入与远程分解两个单步工作流，加上
+ * 优化协调者及其分析、脚本、验证三个子定义。定义与它依赖的提示词、投影同文件，
+ * 域级清单只做汇总。
+ */
 import { z } from 'zod'
 import {
   LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
+  LIVE2D_LAYER_DECOMPOSITION_SCHEMA,
+  LIVE2D_LAYER_DOCUMENT_SCHEMA,
   layerOperationsSchema,
+  live2dDecomposeParametersSchema,
+  live2dDecomposeProviderConfigSchema,
+  live2dDecomposeRunProviderModeSchema,
   live2dLayerAgentProposalSchema,
+  live2dLayerDecompositionSchema,
   live2dLayerDocumentStateSchema,
-  type LayerOperation
+  type LayerOperation,
+  type Live2DDecomposeParameters,
+  type Live2DDecomposeProviderConfig
 } from '@agent2live/contracts'
-import type { AgentDefinition, ContextProjection, ContextSection } from '@agent2live/agent-runtime'
+import {
+  SANDBOX_EXECUTE_TOOL_ID,
+  SKILL_READ_INSTRUCTIONS_TOOL_ID,
+  SKILL_READ_REFERENCE_TOOL_ID,
+  type AgentDefinition,
+  type ContextProjection,
+  type ContextSection
+} from '@agent2live/agent-runtime'
+import {
+  LAYERS_DECOMPOSE_TOOL_ID,
+  LAYERS_IMPORT_PSD_TOOL_ID,
+  type LayersDecomposeInput,
+  type LayersImportPsdInput
+} from './import-tools'
 import {
   LAYER_ASSET_GENERATE_TOOL_ID,
   LAYER_DOCUMENT_READ_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
   LAYER_SELECTION_INSPECT_TOOL_ID
-} from './layer-agent-tools'
+} from './agent-tools'
 
 export const LIVE2D_LAYERS_OPTIMIZE_ID = 'live2d.layers.optimize'
 
@@ -22,6 +48,11 @@ export const LIVE2D_LAYERS_SCRIPT_ID = 'live2d.layers.script'
 
 export const LIVE2D_LAYERS_VERIFY_ID = 'live2d.layers.verify'
 
+export const LIVE2D_LAYERS_IMPORT_PSD_ID = 'live2d.layers.import_psd'
+
+export const LIVE2D_LAYERS_DECOMPOSE_ID = 'live2d.layers.decompose'
+
+/** 图层功能区六个定义共用同一个版本号，升级时整区一起走。 */
 export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '1.0.0'
 
 export const LIVE2D_LAYER_AGENT_WORKFLOW_NAME = 'live2d-layer-optimize'
@@ -36,11 +67,9 @@ export const LIVE2D_LAYERS_SCRIPT_PROPOSAL_SCHEMA = 'live2d-layer-script/1'
 
 export const LIVE2D_LAYERS_VERIFICATION_PROPOSAL_SCHEMA = 'live2d-layer-verification/1'
 
-export const SANDBOX_EXECUTE_SCRIPT_TOOL_ID = 'sandbox.execute_script'
+export const LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA = LIVE2D_LAYER_DOCUMENT_SCHEMA
 
-export const SKILL_READ_REFERENCE_TOOL_ID = 'skill.read_reference'
-
-export const SKILL_READ_INSTRUCTIONS_TOOL_ID = 'skill.read_instructions'
+export const LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA = LIVE2D_LAYER_DECOMPOSITION_SCHEMA
 
 /** 脚本子定义可用的工具集与打包 Skill 清单声明的工具逐项一致。 */
 export const LAYER_SCRIPT_TOOL_IDS = [
@@ -50,7 +79,7 @@ export const LAYER_SCRIPT_TOOL_IDS = [
   LAYER_SELECTION_INSPECT_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
   LAYER_ASSET_GENERATE_TOOL_ID,
-  SANDBOX_EXECUTE_SCRIPT_TOOL_ID
+  SANDBOX_EXECUTE_TOOL_ID
 ] as const
 
 const analysisFindingSchema = z
@@ -264,6 +293,11 @@ const COORDINATOR_SYSTEM_POLICY = [
   'Every dispatch context must repeat the frozen task keys: projectVersionId, documentId, documentKind, intent, selectionMaskAssetId, targetLayerIds, baseRowVersion and baseContentHash.',
   'Never send the whole PSD or the raw document state to any model; only thumbnails, the selection mask and the layer index are available.',
   'The intent must be restated exactly. Never modify locked layers and never accept the candidate yourself.',
+  'Dispatch only these child definitions, with these exact ids and versions:',
+  `- ${LIVE2D_LAYERS_ANALYZE_ID} version ${LIVE2D_LAYERS_AGENT_DEFINITION_VERSION}: nodeType=agent, writesCandidate=false, exactly 3 in one parallel batch.`,
+  `- ${LIVE2D_LAYERS_SCRIPT_ID} version ${LIVE2D_LAYERS_AGENT_DEFINITION_VERSION}: nodeType=agent, writesCandidate=true, exactly once.`,
+  `- ${LIVE2D_LAYERS_VERIFY_ID} version ${LIVE2D_LAYERS_AGENT_DEFINITION_VERSION}: nodeType=validator, writesCandidate=false, exactly 2 after the script.`,
+  'Any other id, version or nodeType is rejected.',
   'Return ONLY a JSON object: {"intent":"...","operations":[...],"evidence":{"summary":"...","previewAssetIds":["..."],"sandboxRunId":"..."}}.',
   'operations must use the declarative layer operation schema; previewAssetIds must come from live2d.layers.script evidence.'
 ].join('\n')
@@ -298,7 +332,7 @@ const VERIFY_SYSTEM_POLICY = [
 export const live2dLayerOptimizeDefinition: AgentDefinition = {
   id: LIVE2D_LAYERS_OPTIMIZE_ID,
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'coordinator',
   systemPolicy: COORDINATOR_SYSTEM_POLICY,
   allowedTools: [
     'orchestration.dispatch',
@@ -345,7 +379,8 @@ const ANALYZE_TOOLS = [
 export const live2dLayerAnalyzeDefinition: AgentDefinition = {
   id: LIVE2D_LAYERS_ANALYZE_ID,
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'child',
+  role: { nodeType: 'agent', writesCandidate: false },
   systemPolicy: ANALYZE_SYSTEM_POLICY,
   allowedTools: [...ANALYZE_TOOLS],
   outputSchema: live2dLayerAnalysisOutputSchema,
@@ -363,7 +398,8 @@ export const live2dLayerAnalyzeDefinition: AgentDefinition = {
 export const live2dLayerScriptDefinition: AgentDefinition = {
   id: LIVE2D_LAYERS_SCRIPT_ID,
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'child',
+  role: { nodeType: 'agent', writesCandidate: true },
   systemPolicy: SCRIPT_SYSTEM_POLICY,
   allowedTools: [...LAYER_SCRIPT_TOOL_IDS],
   outputSchema: live2dLayerScriptOutputSchema,
@@ -384,7 +420,8 @@ export const live2dLayerScriptDefinition: AgentDefinition = {
 export const live2dLayerVerifyDefinition: AgentDefinition = {
   id: LIVE2D_LAYERS_VERIFY_ID,
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-  executionMode: 'model',
+  kind: 'child',
+  role: { nodeType: 'validator', writesCandidate: false },
   systemPolicy: VERIFY_SYSTEM_POLICY,
   allowedTools: [...ANALYZE_TOOLS],
   outputSchema: live2dLayerVerificationOutputSchema,
@@ -399,7 +436,146 @@ export const live2dLayerVerifyDefinition: AgentDefinition = {
   }
 }
 
+export interface Live2DLayersSnapshot {
+  schemaVersion: string
+  projectVersionId: string
+  documentId: string
+  documentKind: string
+  /** 运行创建时冻结的 PSD 资产；只有图层导入运行携带。 */
+  psdAssetId: string | null
+  /** 运行创建时冻结的准备文档与已接受的分层用立绘；只有分解运行携带。 */
+  preparationDocumentId: string | null
+  layerReadyArtAssetId: string | null
+  providerMode: string | null
+  /** 本次运行覆盖的服务地址与钥匙串引用；缺省字段回落到宿主配置。 */
+  providerConfig: Live2DDecomposeProviderConfig | null
+  /** 运行创建时冻结的分解参数；缺省参数由提供方适配器补齐。 */
+  parameters: Live2DDecomposeParameters | null
+  consentHash: string | null
+}
+
+/** 工作流输入只取运行创建时冻结的文档与 PSD 资产，定义本身不携带动态资产 id。 */
+export function layersImportPsdInput(snapshot: unknown): LayersImportPsdInput {
+  const record = recordOf(snapshot)
+  const documentId = record === null ? null : stringOf(record.documentId)
+  const psdAssetId = record === null ? null : stringOf(record.psdAssetId)
+  if (documentId === null) {
+    throw new Error('live2d layers snapshot is missing documentId')
+  }
+  if (psdAssetId === null) {
+    throw new Error('live2d layers snapshot is missing psdAssetId')
+  }
+  return { documentId, psdAssetId }
+}
+
+/**
+ * 分解步骤的输入全部来自运行创建时的冻结上下文：准备文档、已接受立绘、提供方模式
+ * 与上传授权都不从当前文档状态重新推导，避免运行中途被另一张图替换。
+ */
+export function layersDecomposeInput(snapshot: unknown): LayersDecomposeInput {
+  const record = recordOf(snapshot)
+  const documentId = record === null ? null : stringOf(record.documentId)
+  const preparationDocumentId = record === null ? null : stringOf(record.preparationDocumentId)
+  const layerReadyArtAssetId = record === null ? null : stringOf(record.layerReadyArtAssetId)
+  const providerMode = live2dDecomposeRunProviderModeSchema.safeParse(record?.providerMode)
+  const rawProviderConfig = record === null ? undefined : record.providerConfig
+  const providerConfig =
+    rawProviderConfig === undefined || rawProviderConfig === null
+      ? null
+      : live2dDecomposeProviderConfigSchema.safeParse(rawProviderConfig)
+  const rawParameters = record === null ? undefined : record.parameters
+  const parameters =
+    rawParameters === undefined || rawParameters === null
+      ? null
+      : live2dDecomposeParametersSchema.safeParse(rawParameters)
+  const consentHash = record === null ? null : stringOf(record.consentHash)
+  if (documentId === null) {
+    throw new Error('live2d layers snapshot is missing documentId')
+  }
+  if (preparationDocumentId === null) {
+    throw new Error('live2d layers snapshot is missing preparationDocumentId')
+  }
+  if (layerReadyArtAssetId === null) {
+    throw new Error('live2d layers snapshot is missing layerReadyArtAssetId')
+  }
+  if (!providerMode.success) {
+    throw new Error('live2d layers snapshot is missing a remote providerMode')
+  }
+  if (providerConfig !== null && !providerConfig.success) {
+    throw new Error('live2d layers snapshot has invalid providerConfig')
+  }
+  if (parameters !== null && !parameters.success) {
+    throw new Error('live2d layers snapshot has invalid decompose parameters')
+  }
+  return {
+    documentId,
+    preparationDocumentId,
+    layerReadyArtAssetId,
+    providerMode: providerMode.data,
+    ...(providerConfig === null ? {} : { providerConfig: providerConfig.data }),
+    ...(parameters === null ? {} : { parameters: parameters.data }),
+    ...(consentHash === null ? {} : { consentHash })
+  }
+}
+
+const IMPORT_PSD_SYSTEM_POLICY =
+  'Import the frozen PSD asset into a normalized layer document candidate without editing any stored document.'
+
+const DECOMPOSE_SYSTEM_POLICY =
+  'Decompose the frozen layer-ready artwork into a PSD candidate through the chosen external provider without editing any stored document.'
+
+/** PSD 导入是单步读取工具：输出即候选，接受仍由用户经编辑运行完成。 */
+export const live2dLayerImportPsdDefinition: AgentDefinition = {
+  id: LIVE2D_LAYERS_IMPORT_PSD_ID,
+  version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+  kind: 'workflow',
+  systemPolicy: IMPORT_PSD_SYSTEM_POLICY,
+  allowedTools: [LAYERS_IMPORT_PSD_TOOL_ID],
+  outputSchema: live2dLayerDocumentStateSchema,
+  proposalSchema: LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA,
+  ambiguityPolicy: 'fail_with_questions',
+  projection: null,
+  limits: {
+    maxSteps: 1,
+    maxWallTimeMs: 180_000,
+    maxToolCalls: 1
+  },
+  toolWorkflow: [
+    {
+      toolId: LAYERS_IMPORT_PSD_TOOL_ID,
+      inputFromSnapshot: (snapshot) => layersImportPsdInput(snapshot)
+    }
+  ]
+}
+
+/** 远程分解的墙钟覆盖排队与下载；发起运行即授权，没有审批等待窗口。 */
+export const live2dLayerDecomposeDefinition: AgentDefinition = {
+  id: LIVE2D_LAYERS_DECOMPOSE_ID,
+  version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+  kind: 'workflow',
+  systemPolicy: DECOMPOSE_SYSTEM_POLICY,
+  allowedTools: [LAYERS_DECOMPOSE_TOOL_ID],
+  outputSchema: live2dLayerDecompositionSchema,
+  proposalSchema: LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
+  ambiguityPolicy: 'fail_with_questions',
+  projection: null,
+  limits: {
+    maxSteps: 1,
+    maxWallTimeMs: 900_000,
+    maxToolCalls: 1
+  },
+  toolWorkflow: [
+    {
+      toolId: LAYERS_DECOMPOSE_TOOL_ID,
+      inputFromSnapshot: (snapshot) => layersDecomposeInput(snapshot)
+    }
+  ]
+}
+
+/** 功能区清单：导入、分解与优化工作流的全部定义，顺序即目录里的展示顺序。 */
 export const live2dLayerAgentDefinitions: readonly AgentDefinition[] = [
+  live2dLayerImportPsdDefinition,
+  live2dLayerDecomposeDefinition,
   live2dLayerOptimizeDefinition,
   live2dLayerAnalyzeDefinition,
   live2dLayerScriptDefinition,

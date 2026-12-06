@@ -14,11 +14,9 @@ import {
   LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA,
   live2dPreparationReadyArtDefinition,
   preparationPlanOutputSchema
-} from '../../agent/definitions/live2d-preparation'
-import {
-  readyArtGenerationResultSchema,
-  type ReadyArtGenerationResult
-} from '../../agent/tools/live2d-preparation'
+} from './agent-definitions'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
+import { readyArtGenerationResultSchema, type ReadyArtGenerationResult } from './agent-tools'
 import { AppError } from '../../errors'
 import type { AssetService } from '../../services/assets'
 import type { Clock } from '../../services/clock'
@@ -160,7 +158,7 @@ export class ReadyArtService {
       run = await this.deps.agent.createRun({
         definitionId: LIVE2D_PREPARATION_READY_ART_ID,
         definitionVersion: LIVE2D_PREPARATION_DEFINITION_VERSION,
-        scope: { kind: 'live2dDocument', id: document.id },
+        scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: document.id },
         context: {
           projectVersionId,
           documentId: document.id,
@@ -369,7 +367,7 @@ export class ReadyArtService {
     if (
       run.definitionId !== LIVE2D_PREPARATION_READY_ART_ID ||
       run.definitionVersion !== LIVE2D_PREPARATION_DEFINITION_VERSION ||
-      run.scope.kind !== 'live2dDocument'
+      run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE
     ) {
       return null
     }

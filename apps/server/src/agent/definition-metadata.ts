@@ -11,7 +11,8 @@ export function createAgentDefinitionDebugMetadata(
     .map((definition) => ({
       id: definition.id,
       version: definition.version,
-      executionMode: definition.executionMode,
+      // 调试面板仍按执行引擎展示：kind 是角色，executionMode 是它选定的引擎。
+      executionMode: definition.kind === 'workflow' ? ('tool_workflow' as const) : ('model' as const),
       systemPolicy: definition.systemPolicy,
       allowedTools: [...definition.allowedTools],
       toolSideEffects: definition.allowedTools.map((toolId) => ({

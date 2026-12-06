@@ -1,17 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import type { AgentDefinition } from '@agent2live/agent-runtime'
-import { live2dAgentDefinitions } from '../live2d/agent-domain'
+import { live2dAgentDefinitions } from '../live2d/agent-definitions'
 import { lintAgentPrompts } from './prompt-lint'
-import { artworkAgentDefinitions } from './definitions/artwork'
-import { agentDebugChatDefinition } from './definitions/agent-debug-chat'
-import { agentSessionCompactionDefinition } from './definitions/session-compaction'
+import { artworkAgentDefinitions } from '../artwork/agent-definitions'
+import { agentDebugChatDefinition, agentSessionCompactionDefinition } from './agent-definitions'
 
 function definition(systemPolicy: string): AgentDefinition {
   return {
     id: 'test.prompt',
     version: '1.0.0',
-    executionMode: 'model',
+    kind: 'single',
     systemPolicy,
     allowedTools: [],
     outputSchema: z.object({ ok: z.boolean() }),

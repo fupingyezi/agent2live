@@ -19,7 +19,6 @@ import {
   EMPTY_STATE,
   normalizeSpecForSubmission,
   uncoveredRequirements,
-  type PromptDraftDto,
   type PromptDraftService
 } from './prompt-drafts'
 import type { PromptInputMaterialDto, PromptSubmissionRepository } from './prompt-submissions'
