@@ -1,0 +1,29 @@
+.chip {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  color: var(--a2l-color-accent-strong);
+  font-size: 10px;
+  line-height: normal;
+  white-space: nowrap;
+  background: var(--a2l-color-accent-soft);
+  border-radius: var(--a2l-radius-xs);
+}
+
+.chipRemove {
+  display: grid;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: 0;
+  place-items: center;
+}
+
+.chipRemove:hover {
+  color: var(--a2l-color-text);
+}

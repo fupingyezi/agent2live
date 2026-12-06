@@ -1,28 +1,18 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  ActionBar,
-  Button,
-  ProgressBar,
-  StatusPill,
-  TechnicalDetailsDisclosure,
-  useNotification
-} from '@agent2live/ui-kit'
+import { ActionBar, Button, ProgressBar, useNotification } from '@agent2live/ui-kit'
 import { applyRigOperations, type RigOperation } from '@agent2live/contracts'
 import { newIdempotencyKey } from '@studio/api'
 import { useJob } from '@studio/hooks'
 import { StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import {
-  BuildStatus,
-  ExternalModelImport,
   HandoffReadyPanel,
   RigAssistant,
   RigCanvas,
   RigExperienceBar,
   RigStateBanner,
   StageGateStrip,
-  StageInfoBar,
   useRigAcceptance,
   type RigExperienceBarProps
 } from '../../components'
@@ -34,7 +24,7 @@ import {
   undoLive2DDocument
 } from '../../api/mutations'
 import { getModelPreview, listLive2DDocuments, listModelBuilds } from '../../api/queries'
-import type { ModelBuildDto, ModelImportStartResult } from '../../api/types'
+import type { ModelBuildDto } from '../../api/types'
 import { live2dHref } from '../../view-state'
 import {
   boundRigState,
@@ -45,7 +35,6 @@ import {
   readRigDocumentState,
   readRigLayerState,
   rigGateItems,
-  rigProbeRecordMatchesBuild,
   rigRebindState,
   rigStaleWarning,
   type RigLayerRootCause,
@@ -81,20 +70,9 @@ function failureText(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 200) : '操作失败'
 }
 
-function motionCountLabel(record: RigProbeRecord | null): string {
-  if (record === null) return '—'
-  return String(Object.values(record.probe.motionGroups).reduce((total, count) => total + count, 0))
-}
-
-function formatBuildTime(build: ModelBuildDto): string {
-  const date = new Date(build.finishedAt ?? build.createdAt)
-  if (Number.isNaN(date.getTime())) return '—'
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
-}
-
 /**
- * 绑定页以画布为中心：阶段信息行只保留模型身份和构建选择，
- * 体验与验收贴在画布底部，绑定结构、参数和文档证据收进右栏技术细节。
+ * 绑定页以画布为中心：体验与验收贴在画布底部，
+ * 绑定结构、参数和文档证据收进右栏技术细节。
  */
 export const RigView: React.FC<RigViewProps> = ({
   characterId,
@@ -168,7 +146,6 @@ export const RigView: React.FC<RigViewProps> = ({
   const externalImport = selectedBuild?.sourceKind === 'external_import'
   const rebindState = externalImport ? null : rigRebindState(staleWarning, layerDocument)
   const delivered = acceptance.delivered || selectedBuild?.status === 'handoff_ready'
-  const selectedProbe = rigProbeRecordMatchesBuild(probeRecord, selectedBuild) ? probeRecord : null
   const rebindSteps =
     layerDocument !== null && layerDocument.rowVersion > 1
       ? ` ${String(layerDocument.rowVersion - 1)} 步`
@@ -263,15 +240,6 @@ export const RigView: React.FC<RigViewProps> = ({
     })
   }
 
-  // 导入完成后直接选中新构建；版本文档不变，预览与验收仍由构建列表驱动。
-  const handleImported = React.useCallback(
-    async (result: ModelImportStartResult): Promise<void> => {
-      setSelectedBuildId(result.buildId)
-      await queryClient.invalidateQueries({ queryKey: live2dKeys.builds(versionId) })
-    },
-    [queryClient, versionId]
-  )
-
   const startBuild = (): void => {
     if (layerState === null) return
     const blockReason = buildStartBlockReason({
@@ -356,15 +324,6 @@ export const RigView: React.FC<RigViewProps> = ({
               : acceptance.ready
                 ? `本页验收 ${String(passCount)} 项通过 · 可以交付`
                 : `本页验收 ${String(passCount)} 项通过 · ${acceptance.handoffReason ?? '等待验收'}`
-  const statusFact = updating
-    ? { text: '正在更新模型', tone: 'accent' }
-    : rebindState !== null
-      ? { text: `图层已改${rebindSteps}`, tone: 'warning' }
-      : delivered
-        ? { text: '交付就绪', tone: 'success' }
-        : externalImport
-          ? { text: '外部模型包', tone: 'accent' }
-          : { text: '绑定与图层同步', tone: 'success' }
   const nonPassCount = gateItems.length - passCount
   const acceptanceCountLabel = updating
     ? '等模型就绪'
@@ -486,47 +445,6 @@ export const RigView: React.FC<RigViewProps> = ({
           updating ? 'updating' : rebindState !== null ? 'rebind' : delivered ? 'delivered' : 'ready'
         }
       >
-        <StageInfoBar
-          variant="facts"
-          title={`模型 第 ${String(versionNumber ?? '—')} 版`}
-          metadata={[
-            {
-              value: (
-                <>
-                  <span className={styles.factDot} data-tone={statusFact.tone} aria-hidden="true" />
-                  {statusFact.text}
-                </>
-              )
-            },
-            rebindState !== null
-              ? { label: '绑定', value: '基于编辑前' }
-              : {
-                  label: '构建',
-                  value: selectedBuild === null ? '—' : formatBuildTime(selectedBuild)
-                },
-            { label: '参数', value: String(rigState?.parameters.length ?? 0) },
-            { label: '动作', value: motionCountLabel(selectedProbe) }
-          ]}
-          actions={
-            <TechnicalDetailsDisclosure className={styles.advancedPreview ?? ''} summary="高级预览">
-              <BuildStatus
-                builds={builds}
-                selectedBuild={selectedBuild}
-                starting={busy === 'build'}
-                startBlockReason={startBlockReason}
-                showStart={builds.length > 0}
-                onSelect={setSelectedBuildId}
-                onStart={startBuild}
-              />
-              <ExternalModelImport
-                versionId={versionId}
-                disabled={busy !== null || updating}
-                compact
-                onImported={handleImported}
-              />
-            </TechnicalDetailsDisclosure>
-          }
-        />
         <section className={styles.previewCard} data-testid="rig-preview-card">
           <RigCanvas
             build={previewBuild}

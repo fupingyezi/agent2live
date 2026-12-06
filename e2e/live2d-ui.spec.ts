@@ -60,14 +60,7 @@ async function expectSingleChrome(page: Page, state: Live2DUiState): Promise<voi
   await expect(page.getByTestId('workbench-layout')).toHaveCount(1)
   await expect(page.getByTestId('workbench-actions')).toHaveCount(1)
   await expect(page.getByTestId('workbench-layout').getByRole('main')).toHaveCount(1)
-  if (state.stage === 'psd') {
-    if (state.id === 'psd-candidate') {
-      await expect(page.getByTestId('psd-candidate-badge')).toBeVisible()
-    } else {
-      await expect(page.getByTestId('psd-gate-summary')).toBeVisible()
-    }
-    await expect(page.getByTestId('live2d-stage-gate-strip')).toHaveCount(0)
-  } else if (state.stage === 'rig') {
+  if (state.stage === 'rig') {
     await expect(page.getByTestId('live2d-stage-gate-strip')).toHaveCount(1)
     await expect(page.getByTestId('live2d-stage-gate-strip')).toBeVisible()
   } else {

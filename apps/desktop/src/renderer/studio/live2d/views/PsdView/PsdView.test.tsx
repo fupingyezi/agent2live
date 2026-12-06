@@ -369,15 +369,13 @@ async function waitForPage(): Promise<void> {
 }
 
 describe('PsdView', () => {
-  it('enables undo and redo from the server operation history', async () => {
+  it('enables undo from the server operation history', async () => {
     const user = userEvent.setup()
     renderPage()
     await waitForPage()
 
-    const undo = screen.getByRole('button', { name: '撤销' })
-    const redo = screen.getByRole('button', { name: '重做' })
+    const undo = screen.getByRole('button', { name: '撤销一步' })
     expect(undo).toBeEnabled()
-    expect(redo).toBeDisabled()
 
     await user.click(undo)
 
@@ -385,9 +383,8 @@ describe('PsdView', () => {
       expect(mutationApi.undoLive2DDocument).toHaveBeenCalledWith('doc-layers', 4)
     })
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: '重做' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: '撤销一步' })).toBeDisabled()
     })
-    expect(screen.getByRole('button', { name: '撤销' })).toBeDisabled()
   })
 
   it('disables layer edits and AI targeting for a locked layer while keeping unlock available', async () => {
@@ -424,8 +421,6 @@ describe('PsdView', () => {
     await waitForPage()
 
     const card = await screen.findByTestId('layer-candidate-cand-1')
-    expect(screen.getByTestId('psd-candidate-badge')).toHaveTextContent('AI 候选待接受')
-    expect(screen.queryByTestId('psd-gate-summary')).not.toBeInTheDocument()
     expect(screen.getByTestId('psd-chat-intent')).toHaveTextContent('让脸更柔和')
     expect(within(card).getByText('柔化脸部叠层')).toBeInTheDocument()
     expect(within(card).getByRole('img', { name: '修改前' })).toHaveAttribute('src', 'blob:asset-before')
@@ -661,12 +656,7 @@ describe('PsdView', () => {
 
     expect(screen.getByTestId('workbench-layout')).toHaveAttribute('data-context', 'open')
     expect(screen.getByTestId('workbench-layout')).toHaveAttribute('data-inspector', 'open')
-    expect(screen.getByRole('heading', { level: 1, name: '图层文档' })).toBeInTheDocument()
-    const stageBar = screen.getByTestId('stage-info-bar')
-    expect(within(stageBar).getByText('最近编辑')).toBeInTheDocument()
-    expect(within(stageBar).getByText('1 步')).toBeInTheDocument()
-    expect(within(stageBar).getByText('32 × 32')).toBeInTheDocument()
-    expect(within(stageBar).getByTestId('psd-gate-summary')).toHaveTextContent('本页验收')
+    expect(screen.queryByTestId('stage-info-bar')).not.toBeInTheDocument()
 
     const context = screen.getByRole('complementary', { name: '页面上下文' })
     expect(within(context).getByTestId('layer-row-face')).toBeInTheDocument()
@@ -678,8 +668,9 @@ describe('PsdView', () => {
 
     const inspector = screen.getByRole('complementary', { name: 'Inspector' })
     expect(within(inspector).getByRole('region', { name: 'AI 图层助手' })).toBeInTheDocument()
-    expect(screen.getByTestId('psd-mode-candidate')).toBeDisabled()
-    expect(screen.getByTestId('psd-mode-diff')).toBeDisabled()
+
+    const actionBar = screen.getByTestId('workbench-actions')
+    expect(within(actionBar).getByRole('button', { name: '导出 PSD' })).toBeDisabled()
   })
 
   it('renders an empty layer document inside the workbench frame with a disabled toolbar', async () => {
@@ -690,11 +681,13 @@ describe('PsdView', () => {
     expect(page).toHaveAttribute('data-state', 'empty')
     expect(screen.queryByText('LIVE2D PSD')).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { level: 1, name: 'PSD 图层' })).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: '图层文档' })).toBeInTheDocument()
+    expect(screen.queryByTestId('stage-info-bar')).not.toBeInTheDocument()
     expect(screen.getByTestId('workbench-layout')).toHaveAttribute('data-context', 'open')
     expect(screen.getByRole('region', { name: '图层' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'AI 图层助手' })).toBeInTheDocument()
-    expect(screen.getByTestId('psd-gate-summary')).toHaveTextContent('本页验收')
+    expect(
+      within(screen.getByTestId('workbench-actions')).getByRole('button', { name: '导出 PSD' })
+    ).toBeDisabled()
     expect(screen.getByRole('button', { name: '魔棒 W' })).toBeDisabled()
 
     const card = screen.getByTestId('psd-empty-card')
@@ -716,7 +709,7 @@ describe('PsdView', () => {
     const page = await screen.findByTestId('psd-page')
     expect(page).toHaveAttribute('data-state', 'invalid')
     expect(screen.queryByText('LIVE2D PSD')).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: '图层文档' })).toBeInTheDocument()
+    expect(screen.queryByTestId('stage-info-bar')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '魔棒 W' })).toBeDisabled()
     const card = screen.getByTestId('psd-empty-card')
     expect(card).toHaveTextContent('图层文档不可用')
@@ -760,36 +753,6 @@ describe('PsdView', () => {
     expect(screen.getByRole('button', { name: '矩形 M' })).toHaveAttribute('aria-pressed', 'true')
     await user.click(screen.getByRole('button', { name: '套索 L' }))
     expect(screen.getByRole('button', { name: '套索 L' })).toHaveAttribute('aria-pressed', 'true')
-  })
-
-  it('switches between current, candidate and diff canvas views', async () => {
-    const user = userEvent.setup()
-    layerCandidates = [candidate({ candidateState: candidateState({ faceOpacity: 0.5 }) })]
-    renderPage()
-    await waitForPage()
-
-    await screen.findByTestId('layer-candidate-cand-1')
-    const candidateTab = screen.getByTestId('psd-mode-candidate')
-    await waitFor(() => {
-      expect(candidateTab).toBeEnabled()
-    })
-
-    await user.click(candidateTab)
-    expect(screen.getByTestId('psd-candidate-canvas')).toBeInTheDocument()
-    expect(screen.queryByTestId('psd-canvas')).not.toBeInTheDocument()
-
-    await user.click(screen.getByTestId('psd-mode-diff'))
-    expect(screen.getByTestId('psd-diff-badge')).toHaveTextContent('差异视图')
-    const diff = screen.getByTestId('psd-diff-view')
-    expect(within(diff).getByTestId('psd-diff-canvas')).toBeInTheDocument()
-    expect(within(diff).getAllByTestId('psd-diff-change').length).toBeGreaterThan(0)
-    expect(within(diff).getByText('亚像素噪声已隐藏')).toBeInTheDocument()
-    expect(screen.getByTestId('psd-diff-summary')).toHaveTextContent('差异 新增 0 px 删除 0 px 修改 32 px')
-    expect(screen.getByTestId('psd-action-status')).toHaveTextContent('差异视图')
-    expect(screen.getByRole('button', { name: '返回当前' })).toBeInTheDocument()
-
-    await user.click(screen.getByTestId('psd-mode-current'))
-    expect(screen.getByTestId('psd-canvas')).toBeInTheDocument()
   })
 
   it('previews a candidate from its review card', async () => {

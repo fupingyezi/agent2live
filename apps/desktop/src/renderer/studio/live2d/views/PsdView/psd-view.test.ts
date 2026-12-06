@@ -411,11 +411,10 @@ describe('selection summary', () => {
 })
 
 describe('psd view modes', () => {
-  it('enables candidate and diff views only when a candidate exists', () => {
+  it('enables the candidate view only when a candidate exists', () => {
     expect(psdViewModes(false).map((mode) => [mode.label, mode.disabled])).toEqual([
       ['当前候选', false],
-      ['AI 候选', true],
-      ['差异', true]
+      ['AI 候选', true]
     ])
     expect(psdViewModes(true).every((mode) => !mode.disabled)).toBe(true)
   })

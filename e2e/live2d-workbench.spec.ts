@@ -9,9 +9,7 @@ import {
   approvePendingTool,
   assertDocument,
   assertGoldenModelEnvironment,
-  buildGoldenModelZip,
   buildLive2DTestPsd,
-  buildMaliciousModelZip,
   getAgentRun,
   goldenModelParameterId,
   listAudits,
@@ -21,14 +19,7 @@ import {
   listLayerAgentRuns,
   listVersions,
   readAgentEvents,
-  decideAudit,
-  LIVE2D_TEST_TARGET,
-  markPreparationReady,
-  patchDocument,
   seedLive2DChain,
-  startAudit,
-  waitForAudit,
-  setVersionStage,
   toolNamesFromEvents,
   waitFor,
   waitForAgentRun,
@@ -227,44 +218,6 @@ async function runProbesAndHandoff(
   await expect(page.getByTestId('handoff-ready')).toContainText('已标记交付就绪', { timeout: 30_000 })
 }
 
-async function completePreparationViaAudit(
-  api: ApiClient,
-  seed: { artProjectId: string },
-  version: { id: string; sourceArtVersionId: string }
-): Promise<void> {
-  const artVersions = await api.getArtVersions(seed.artProjectId)
-  const source = artVersions.items.find((item) => item.id === version.sourceArtVersionId)
-  if (source === undefined) throw new Error('version source art is missing')
-  const started = await startAudit(api, version.id, {
-    subjectAssetId: source.artworkAssetId,
-    target: LIVE2D_TEST_TARGET
-  })
-  let audit = await waitForAudit(api, version.id, started.auditId, 'preview_ready')
-  for (let guard = 0; guard < 20; guard += 1) {
-    const pending = pendingChecks(audit)
-    if (pending.length === 0) break
-    const check = pending[0]!
-    audit = await decideAudit(
-      api,
-      version.id,
-      audit.id,
-      check.status === 'warning' ? 'acknowledge_warnings' : 'accept_risk',
-      [check.id],
-      `导入版本准备确认 ${check.id}`
-    )
-  }
-  const preparation = (await listDocuments(api, version.id)).find(
-    (document) => document.kind === 'preparation'
-  )
-  if (preparation === undefined) throw new Error('import version has no preparation document')
-  // 模型包导入不消费分层用立绘；完成准备时显式声明直接使用来源立绘。
-  const ready = await patchDocument(api, preparation.id, preparation.rowVersion, {
-    ...preparation.state,
-    useSourceDirectly: true
-  })
-  await markPreparationReady(api, version.id, audit.id, ready.rowVersion)
-}
-
 async function expectVersionStage(
   api: ApiClient,
   projectId: string,
@@ -312,8 +265,6 @@ test.describe('Live2D document workbench chain', () => {
     const goldenDir = assertGoldenModelEnvironment()
     const goldenParameter = goldenModelParameterId(goldenDir)
     const psd = buildLive2DTestPsd()
-    const goldenZip = buildGoldenModelZip(goldenDir)
-    const maliciousZip = buildMaliciousModelZip()
 
     let studio: StudioHandle | null = null
     try {
@@ -456,7 +407,7 @@ test.describe('Live2D document workbench chain', () => {
         'layers'
       )
 
-      // 6. 魔棒建立选区、重命名图层并撤销/重做。
+      // 6. 魔棒建立选区、重命名图层并撤销。
       const canvas = page.getByTestId('psd-canvas')
       await expect(canvas).toBeVisible({ timeout: 30_000 })
       await expect(async () => {
@@ -477,12 +428,8 @@ test.describe('Live2D document workbench chain', () => {
       await expect(page.getByTestId('psd-page')).toHaveAttribute('data-state', 'clean', {
         timeout: 30_000
       })
-      await page.getByTestId('document-undo').click()
+      await page.getByRole('button', { name: '撤销一步', exact: true }).click()
       await expect(page.getByLabel('重命名图层 face', { exact: true })).toBeVisible({ timeout: 30_000 })
-      await page.getByTestId('document-redo').click()
-      await expect(page.getByLabel('重命名图层 face-renamed', { exact: true })).toBeVisible({
-        timeout: 30_000
-      })
 
       // 7. 应用一条图层 AI 候选，并拒绝一条过期候选。
       if ((await page.getByText('已建立选区', { exact: true }).count()) === 0) {
@@ -713,55 +660,6 @@ test.describe('Live2D document workbench chain', () => {
         if (run.definitionId === 'live2d.preparation.audit.model') sawVisual = true
       }
       expect(sawVisual).toBe(true)
-
-      // 14. 在独立版本上用模型包导入完成交付，不经过 PSD2Live。
-      await completePreparationViaAudit(api, seed, v2)
-      let currentV2 = (await listVersions(api, seed.live2dProjectId)).find((version) => version.id === v2.id)!
-      for (const stage of ['psd', 'rig'] as const) {
-        currentV2 = await setVersionStage(api, currentV2.id, stage, currentV2.rowVersion)
-      }
-      expect(currentV2.stage).toBe('rig')
-      await openLive2D(page, seed, v2.id, 'rig')
-      await expect(page.getByTestId('rig-page')).toBeVisible({ timeout: 30_000 })
-
-      await page.getByText('高级预览', { exact: true }).click()
-      const importSection = page.getByTestId('external-model-import')
-      await page.locator('input[aria-label="选择模型包"]').setInputFiles({
-        name: 'malicious.zip',
-        mimeType: 'application/zip',
-        buffer: maliciousZip
-      })
-      const importButton = importSection.getByRole('button', { name: '导入模型包', exact: true })
-      await expect(importButton).toBeEnabled({ timeout: 30_000 })
-      await importButton.click()
-      await expect(
-        importSection.getByText(
-          /模型文件包含缺失或越界的引用|MODEL_REFERENCE_INVALID|archive path|not contained/
-        )
-      ).toBeVisible({ timeout: 30_000 })
-      expect(await listBuilds(api, v2.id)).toHaveLength(0)
-
-      await page.locator('input[aria-label="选择模型包"]').setInputFiles({
-        name: 'golden-model.zip',
-        mimeType: 'application/zip',
-        buffer: goldenZip
-      })
-      await expect(importButton).toBeEnabled({ timeout: 30_000 })
-      const imported = await capturePost<{ buildId: string }>(page, '/model-imports', () =>
-        importButton.click()
-      )
-      const externalBuild = await waitForBuild(api, v2.id, imported.buildId, 'validation_pending')
-      expect(externalBuild.sourceKind).toBe('external_import')
-      expect(externalBuild.bindingReadyPsdAssetId).toBeNull()
-      expect((await listBuilds(api, v2.id)).every((build) => build.sourceKind === 'external_import')).toBe(
-        true
-      )
-
-      await runProbesAndHandoff(page, api, seed.live2dProjectId, v2.id, imported.buildId)
-      await expectVersionStage(api, seed.live2dProjectId, v2.id, 'handoff_ready')
-
-      // 恶意归档没有任何构建，黄金包与 Binder 构建共享验收与交付语义。
-      expect(await listBuilds(api, v2.id)).toHaveLength(1)
     } finally {
       if (studio !== null) await studio.close()
     }

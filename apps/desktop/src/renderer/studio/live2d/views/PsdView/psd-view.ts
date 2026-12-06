@@ -270,8 +270,8 @@ export function layerCandidateAcceptBlockReason(
   return null
 }
 
-/** 画布视图：当前文档、AI 候选或差异对照。 */
-export type PsdViewMode = 'current' | 'candidate' | 'diff'
+/** 画布视图：当前文档或 AI 候选。 */
+export type PsdViewMode = 'current' | 'candidate'
 
 export interface PsdViewModeOption {
   id: PsdViewMode
@@ -279,12 +279,11 @@ export interface PsdViewModeOption {
   disabled: boolean
 }
 
-/** 候选和差异视图只在存在候选时可用，当前视图永远可选。 */
+/** 候选视图只在存在候选时可用，当前视图永远可选。 */
 export function psdViewModes(hasCandidate: boolean): PsdViewModeOption[] {
   return [
     { id: 'current', label: '当前候选', disabled: false },
-    { id: 'candidate', label: 'AI 候选', disabled: !hasCandidate },
-    { id: 'diff', label: '差异', disabled: !hasCandidate }
+    { id: 'candidate', label: 'AI 候选', disabled: !hasCandidate }
   ]
 }
 

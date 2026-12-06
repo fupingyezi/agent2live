@@ -178,17 +178,6 @@ function build(overrides: Partial<ModelBuildDto> = {}): ModelBuildDto {
   }
 }
 
-function importedBuild(overrides: Partial<ModelBuildDto> = {}): ModelBuildDto {
-  return build({
-    id: 'bld_imported',
-    sourceKind: 'external_import',
-    bindingReadyPsdAssetId: null,
-    binderVersion: 'external-import',
-    rowVersion: 5,
-    ...overrides
-  })
-}
-
 function stagedEvidence(overrides: Record<string, unknown> = {}) {
   return {
     schemaVersion: 'live2d-stage-validation/1',
@@ -373,7 +362,7 @@ describe('RigView', () => {
     expect(screen.getByTestId('rig-page')).toBeInTheDocument()
   })
 
-  it('shows the rebind banner and disables build and delivery when the layer content changed', async () => {
+  it('shows the rebind banner and keeps handoff unavailable when the layer content changed', async () => {
     documents = [
       documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4),
       documentOf('doc_rig', 'rig', rigDocumentState(OTHER_LAYER_HASH, true), OTHER_LAYER_HASH, 5)
@@ -384,7 +373,6 @@ describe('RigView', () => {
     expect(await screen.findByTestId('rig-rebind-banner')).toBeInTheDocument()
     expect(screen.getByText('图层已改，绑定需要重做')).toBeInTheDocument()
     expect(screen.getByText(/当前绑定按改动前的内容生成/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '开始构建' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: '标记交付就绪' })).not.toBeInTheDocument()
 
     const actions = within(screen.getByTestId('workbench-actions'))
@@ -525,98 +513,7 @@ describe('RigView', () => {
     })
   })
 
-  it('rejects non-zip files before uploading a model package', async () => {
-    // accept 过滤会阻止 userEvent 选择非 zip；关闭过滤才能覆盖组件内的扩展名校验。
-    const user = userEvent.setup({ applyAccept: false })
-    renderPage()
-    await waitForPage()
-
-    await user.upload(screen.getByLabelText('选择模型包'), new File(['psd'], 'model.psd'))
-
-    expect(await screen.findByText('仅支持 .zip 模型包。')).toBeInTheDocument()
-    expect(mutationApi.importModelPackage).not.toHaveBeenCalled()
-  })
-
-  it('shows a failed model package import in the global notification region', async () => {
-    const user = userEvent.setup()
-    mutationApi.importModelPackage.mockRejectedValueOnce(new Error('模型包校验失败'))
-    renderPage()
-    await waitForPage()
-
-    const file = new File([new Uint8Array([1, 2, 3])], 'Haru.zip', { type: 'application/zip' })
-    await user.upload(screen.getByLabelText('选择模型包'), file)
-    await user.click(screen.getByRole('button', { name: '导入模型包' }))
-
-    const region = await screen.findByRole('region', { name: '通知' })
-    expect(within(region).getByRole('alert')).toHaveTextContent('模型包校验失败')
-    expect(screen.getByLabelText('导入模型包').querySelector('[role="alert"]')).toBeNull()
-  })
-
-  it('imports a model package and drives the imported build through preview and validation', async () => {
-    const user = userEvent.setup()
-    builds = []
-    const staged = importedBuild({ rowVersion: 6, stageValidation: stagedEvidence() })
-    mutationApi.importModelPackage.mockImplementation(async () => {
-      builds = [importedBuild()]
-      return { buildId: 'bld_imported', artifactId: 'mdl_imported', jobId: 'job_imported' }
-    })
-    mutationApi.recordModelStageValidation.mockImplementation(async () => {
-      builds = [staged]
-      return staged
-    })
-    mutationApi.requestModelHandoffReady.mockResolvedValue(version('handoff_ready'))
-    renderPage()
-    await waitForPage()
-
-    const file = new File([new Uint8Array([1, 2, 3])], 'Haru.zip', { type: 'application/zip' })
-    await user.upload(screen.getByLabelText('选择模型包'), file)
-    await user.click(screen.getByRole('button', { name: '导入模型包' }))
-
-    await waitFor(() => {
-      expect(mutationApi.importModelPackage).toHaveBeenCalledTimes(1)
-    })
-    expect(mutationApi.importModelPackage).toHaveBeenCalledWith(VERSION_ID, expect.any(File))
-    expect(await screen.findByText(/模型包已导入/)).toBeInTheDocument()
-
-    await waitFor(() => {
-      expect(queryApi.getModelPreview).toHaveBeenCalledWith('bld_imported', expect.anything())
-    })
-    await waitFor(() => {
-      expect(runtimeApi.loadLive2DModel).toHaveBeenCalledWith(
-        expect.any(HTMLCanvasElement),
-        'agent2live-model://models/bld_imported/Haru.model3.json'
-      )
-    })
-    expect(screen.getByTestId('rig-page')).toHaveAttribute('data-build-id', 'bld_imported')
-    expect(screen.getAllByText('外部模型包').length).toBeGreaterThan(0)
-
-    const submit = screen.getByRole('button', { name: '提交体验验收' })
-    await waitFor(() => {
-      expect(submit).toBeEnabled()
-    })
-    await user.click(submit)
-    await waitFor(() => {
-      expect(mutationApi.recordModelStageValidation).toHaveBeenCalledWith(
-        'bld_imported',
-        expect.objectContaining({ modelLoaded: true, idlePassed: true }),
-        5
-      )
-    })
-
-    const handoff = screen.getByRole('button', { name: '标记交付就绪' })
-    await waitFor(() => {
-      expect(handoff).toBeEnabled()
-    })
-    await user.click(handoff)
-    await waitFor(() => {
-      expect(mutationApi.requestModelHandoffReady).toHaveBeenCalledWith(VERSION_ID, 'bld_imported', 6)
-    })
-    expect((await screen.findAllByText('已标记交付就绪')).length).toBeGreaterThan(0)
-    expect(screen.queryByText(/交给桌宠|handed_off/)).not.toBeInTheDocument()
-    expect(handoff).toBeDisabled()
-  })
-
-  it('renders one canvas-first workbench with the build identity in the stage info bar', async () => {
+  it('renders one canvas-first workbench with preview, experience and handoff panels', async () => {
     renderPage()
     await waitForPage()
 
@@ -624,10 +521,7 @@ describe('RigView', () => {
     const layout = screen.getByTestId('workbench-layout')
     expect(layout.querySelectorAll('main')).toHaveLength(1)
     expect(layout.querySelector('aside[aria-label="页面上下文"]')).toBeNull()
-
-    const infoBar = screen.getByTestId('stage-info-bar')
-    expect(within(infoBar).getByText('模型 第 1 版')).toBeInTheDocument()
-    expect(within(infoBar).getByTestId('build-status')).toBeInTheDocument()
+    expect(screen.queryByTestId('stage-info-bar')).not.toBeInTheDocument()
     expect(screen.getByTestId('rig-canvas')).toBeInTheDocument()
     expect(screen.getByTestId('rig-experience-bar')).toBeInTheDocument()
     expect(screen.getByTestId('live2d-stage-gate-strip')).toBeInTheDocument()

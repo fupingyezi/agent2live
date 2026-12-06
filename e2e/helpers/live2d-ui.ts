@@ -652,8 +652,6 @@ function volatileElements(page: Page, state: Live2DUiState): Locator[] {
   }
   if (state.stage === 'rig') {
     elements.push(page.getByTestId('rig-canvas').locator('canvas'))
-    elements.push(page.getByTestId('stage-info-bar').locator('li').filter({ hasText: '构建' }))
-    elements.push(page.getByLabel('选择构建记录'))
   }
   if (state.id === 'rig-rebind') {
     elements.push(page.getByTestId('rig-rebind-banner').getByText(/图层文档在/))
