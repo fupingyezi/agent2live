@@ -737,6 +737,53 @@
   border-radius: var(--a2l-radius-md);
 }
 
+.layerComparison {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--a2l-space-2);
+}
+
+.comparisonGroup {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--a2l-space-1);
+}
+
+.comparisonHeading {
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  line-height: var(--a2l-text-caption-line);
+}
+
+.comparisonThumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--a2l-space-1);
+}
+
+.comparisonThumbs > * {
+  width: 76px;
+  flex: 0 0 76px;
+}
+
+.comparisonArrow {
+  padding-top: 28px;
+  color: var(--a2l-color-text-faint);
+  font-size: var(--a2l-text-body-sm-size);
+}
+
+.overallCompare {
+  margin: 0;
+}
+
+.overallSummary {
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-caption-size);
+  cursor: pointer;
+}
+
 .candidateCard[data-selected='true'] {
   border-color: var(--a2l-color-accent);
 }

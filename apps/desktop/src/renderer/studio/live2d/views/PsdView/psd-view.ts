@@ -327,7 +327,7 @@ export function formatPixelCount(count: number): string {
   return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }
 
-function candidateTargetLayerIds(candidate: Live2DEditRunDto): string[] {
+export function candidateTargetLayerIds(candidate: Live2DEditRunDto): string[] {
   const value = candidate.context['targetLayerIds']
   if (!Array.isArray(value)) return []
   return value.filter((entry): entry is string => typeof entry === 'string')
@@ -596,4 +596,59 @@ export function layerCandidateDiff(
   }
 
   return { changes, changedPixels }
+}
+
+export type LayerComparisonKind = 'original' | 'added' | 'modified'
+
+export interface LayerComparisonThumb {
+  key: string
+  assetId: string
+  label: string
+  kind: LayerComparisonKind
+}
+
+export interface LayerCandidateComparison {
+  originals: LayerComparisonThumb[]
+  products: LayerComparisonThumb[]
+  removed: string[]
+}
+
+function thumbAssetId(item: Live2DLayerDocumentItem): string {
+  return item.pixelAssetId ?? item.previewAssetId
+}
+
+/** 候选对比按图层展开：原目标层在前，修改与新增层作为产物；整画布合成另作整体效果。 */
+export function layerCandidateComparison(
+  candidate: Live2DEditRunDto,
+  currentState: Live2DLayerDocumentState
+): LayerCandidateComparison | null {
+  const candidateState = readLayerDocumentState(candidate.candidateState)
+  if (candidateState === null) return null
+  const diff = layerCandidateDiff(currentState, candidateState)
+  if (diff.changes.length === 0) return null
+  const targets = new Set(candidateTargetLayerIds(candidate))
+  const changed = new Map(diff.changes.map((change) => [change.layerId, change.kind]))
+  const originals = currentState.items
+    .filter((item) => (targets.size === 0 ? changed.has(item.id) : targets.has(item.id)))
+    .map((item) => ({
+      key: `original:${item.id}`,
+      assetId: thumbAssetId(item),
+      label: `原图层 · ${item.name}`,
+      kind: 'original' as const
+    }))
+  const products = candidateState.items.flatMap((item): LayerComparisonThumb[] => {
+    const change = changed.get(item.id)
+    if (change !== 'added' && change !== 'modified') return []
+    return [
+      {
+        key: `product:${item.id}`,
+        assetId: thumbAssetId(item),
+        label: `${change === 'added' ? '新增图层' : '修改图层'} · ${item.name}`,
+        kind: change
+      }
+    ]
+  })
+  const removed = diff.changes.filter((change) => change.kind === 'removed').map((change) => change.name)
+  if (originals.length === 0 && products.length === 0) return null
+  return { originals, products, removed }
 }

@@ -9,6 +9,7 @@ import {
   type RecordModelStageValidationInput
 } from '@agent2live/contracts'
 import type { Live2DProbe } from '@agent2live/live2d-runtime'
+import { sanitizeAgentContent } from '@studio/agent-chat'
 import type { Live2DDocumentDto, Live2DEditRunDto, ModelBuildDto } from '../../api/types'
 import type { StageGateItem } from '../../components/layout/stage-gates'
 
@@ -436,14 +437,15 @@ export function rigCandidateSummary(
   const parsed = live2dRigDocumentStateSchema.safeParse(candidate.candidateState)
   if (!parsed.success) return null
   const validation = validateRigDocument(parsed.data, layerState?.items ?? null)
-  const summary = candidate.evidence.summary
+  const rawSummary = candidate.evidence.summary
+  const summary = typeof rawSummary === 'string' ? sanitizeAgentContent(rawSummary, 400) : ''
   return {
     parameterCount: parsed.data.parameters.length,
     partCount: parsed.data.parts.length,
     passed: validation.passed,
     blockers: validation.blockers,
     warnings: validation.warnings,
-    summary: typeof summary === 'string' && summary.length > 0 ? summary : null
+    summary: summary.length > 0 ? summary : null
   }
 }
 

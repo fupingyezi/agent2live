@@ -7,6 +7,7 @@ import {
   documentPointToLayer,
   formatPixelCount,
   layerCandidateAcceptBlockReason,
+  layerCandidateComparison,
   layerCandidateDiff,
   layerCandidateDiffCounts,
   layerCandidateReview,
@@ -550,5 +551,38 @@ describe('layer document parsing', () => {
   it('returns null for records that are not layer documents', () => {
     expect(readLayerDocumentState({ layerReadyArtAssetId: 'asset-1' })).toBeNull()
     expect(readLayerDocumentState(null)).toBeNull()
+  })
+})
+
+describe('layerCandidateComparison', () => {
+  it('shows one original layer and the split product layers', () => {
+    const base = state([...requiredItems(), item('skirt', [8, 26, 24, 32], undefined, 'clothes')])
+    const splitCandidateState = state([
+      ...requiredItems(),
+      {
+        ...item('front', [8, 26, 16, 32], undefined, 'clothes'),
+        name: '前裙',
+        previewAssetId: 'preview-front'
+      },
+      { ...item('back', [8, 26, 16, 32], undefined, 'clothes'), name: '后裙', previewAssetId: 'preview-back' }
+    ])
+
+    const comparison = layerCandidateComparison(
+      candidate({ context: { targetLayerIds: ['skirt'] }, candidateState: splitCandidateState }),
+      base
+    )
+
+    expect(comparison?.originals.map((thumb) => [thumb.assetId, thumb.label])).toEqual([
+      ['preview-skirt', '原图层 · skirt']
+    ])
+    expect(comparison?.products.map((thumb) => [thumb.assetId, thumb.label])).toEqual([
+      ['preview-front', '新增图层 · 前裙'],
+      ['preview-back', '新增图层 · 后裙']
+    ])
+    expect(comparison?.removed).toEqual(['skirt'])
+  })
+
+  it('returns null when the candidate state is unreadable', () => {
+    expect(layerCandidateComparison(candidate({ candidateState: null }), state())).toBeNull()
   })
 })

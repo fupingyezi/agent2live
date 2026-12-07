@@ -425,6 +425,7 @@ describe('PsdView', () => {
   })
 
   it('renders intent, review checks, before/after evidence and the candidate actions', async () => {
+    const user = userEvent.setup()
     layerCandidates = [
       candidate({
         candidateState: candidateState({ faceOpacity: 0.5 }),
@@ -437,6 +438,7 @@ describe('PsdView', () => {
     const card = await screen.findByTestId('layer-candidate-cand-1')
     expect(screen.getByTestId('psd-chat-intent')).toHaveTextContent('让脸更柔和')
     expect(within(card).getByText('柔化脸部叠层')).toBeInTheDocument()
+    await user.click(within(card).getByText('整体效果'))
     expect(within(card).getByRole('img', { name: '修改前' })).toHaveAttribute('src', 'blob:asset-before')
     expect(within(card).getByRole('img', { name: '修改后' })).toHaveAttribute('src', 'blob:asset-after')
     expect(within(card).getByText('校验通过')).toBeInTheDocument()
@@ -453,6 +455,50 @@ describe('PsdView', () => {
     expect(within(actionBar).getByRole('button', { name: '接受改动' })).toBeEnabled()
     expect(within(actionBar).queryByRole('button', { name: '返回图层' })).not.toBeInTheDocument()
     expect(within(actionBar).queryByRole('button', { name: '提交修改' })).not.toBeInTheDocument()
+  })
+
+  it('compares the original layer with the split product layers', async () => {
+    const skirt: Live2DLayerDocumentItem = {
+      ...layerItem({ id: 'skirt', role: 'clothes', name: '裙', bbox: [8, 26, 24, 32] }),
+      previewAssetId: 'preview-skirt'
+    }
+    items = [...defaultItems(), skirt]
+    layerCandidates = [
+      candidate({
+        context: { targetLayerIds: ['skirt'] },
+        candidateState: {
+          ...layerState(),
+          items: [
+            ...defaultItems(),
+            {
+              ...layerItem({ id: 'front', role: 'clothes', name: '前裙', bbox: [8, 26, 16, 32] }),
+              previewAssetId: 'preview-front'
+            },
+            {
+              ...layerItem({ id: 'back', role: 'clothes', name: '后裙', bbox: [8, 26, 16, 32] }),
+              previewAssetId: 'preview-back'
+            }
+          ]
+        }
+      })
+    ]
+    renderPage()
+    await waitForPage()
+
+    const card = await screen.findByTestId('layer-candidate-cand-1')
+    const comparison = within(card).getByTestId('layer-comparison')
+    expect(within(comparison).getByRole('img', { name: '原图层 · 裙' })).toHaveAttribute(
+      'src',
+      'blob:preview-skirt'
+    )
+    expect(within(comparison).getByRole('img', { name: '新增图层 · 前裙' })).toHaveAttribute(
+      'src',
+      'blob:preview-front'
+    )
+    expect(within(comparison).getByRole('img', { name: '新增图层 · 后裙' })).toHaveAttribute(
+      'src',
+      'blob:preview-back'
+    )
   })
 
   it('uploads the current selection mask and starts a layer agent run for the chosen targets', async () => {

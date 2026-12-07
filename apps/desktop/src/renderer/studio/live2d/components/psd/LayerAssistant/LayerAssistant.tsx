@@ -24,6 +24,7 @@ import {
   agentMessageDisplays,
   AGENT_SURFACES,
   MessageActions,
+  sanitizeAgentContent,
   useAgentSessions
 } from '@studio/agent-chat'
 import { AgentRunPanel, AssistantChip } from '../../assistant'
@@ -34,6 +35,7 @@ import type { Live2DDocumentDto, Live2DEditRunDto } from '../../../api/types'
 import type { PsdSelection } from '../../../views/PsdView/psd-store'
 import {
   formatPixelCount,
+  layerCandidateComparison,
   layerCandidateReview,
   maskPngBlob,
   readLayerDocumentState,
@@ -89,7 +91,9 @@ function failureText(error: unknown): string {
 
 function evidenceSummary(candidate: Live2DEditRunDto): string | null {
   const summary = candidate.evidence.summary
-  return typeof summary === 'string' && summary.length > 0 ? summary : null
+  if (typeof summary !== 'string') return null
+  const value = sanitizeAgentContent(summary, 400)
+  return value.length > 0 ? value : null
 }
 
 function changePixelArea(
@@ -262,6 +266,10 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
     () => layerCandidateReview(candidate, document, currentState),
     [candidate, document, currentState]
   )
+  const comparison = React.useMemo(
+    () => layerCandidateComparison(candidate, currentState),
+    [candidate, currentState]
+  )
   const summary = evidenceSummary(candidate)
   const notice = reviewNotice(candidate, currentState, review)
   const checksPassed = review.checks.every((check) => check.passed)
@@ -285,13 +293,56 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
         />
       </header>
       <p className={styles.candidateSummary}>{summary ?? candidate.intent}</p>
-      <div className={styles.comparison}>
-        <CandidatePreview assetId={candidate.beforeAssetIds[0] ?? null} label="修改前" />
-        <DiffPreview
-          beforeAssetId={candidate.beforeAssetIds[0] ?? null}
-          afterAssetId={candidate.afterAssetIds[0] ?? null}
-        />
-      </div>
+      {comparison === null ? (
+        <div className={styles.comparison}>
+          <CandidatePreview assetId={candidate.beforeAssetIds[0] ?? null} label="修改前" />
+          <DiffPreview
+            beforeAssetId={candidate.beforeAssetIds[0] ?? null}
+            afterAssetId={candidate.afterAssetIds[0] ?? null}
+          />
+        </div>
+      ) : (
+        <>
+          <section className={styles.layerComparison} aria-label="图层对比" data-testid="layer-comparison">
+            <div className={styles.comparisonGroup}>
+              <span className={styles.comparisonHeading}>原图层</span>
+              <div className={styles.comparisonThumbs}>
+                {comparison.originals.map((thumb) => (
+                  <CandidatePreview key={thumb.key} assetId={thumb.assetId} label={thumb.label} />
+                ))}
+              </div>
+            </div>
+            <span className={styles.comparisonArrow} aria-hidden="true">
+              →
+            </span>
+            <div className={styles.comparisonGroup}>
+              <span className={styles.comparisonHeading}>产物图层</span>
+              <div className={styles.comparisonThumbs}>
+                {comparison.products.length === 0 ? (
+                  <span className={styles.muted}>没有产物图层</span>
+                ) : (
+                  comparison.products.map((thumb) => (
+                    <CandidatePreview key={thumb.key} assetId={thumb.assetId} label={thumb.label} />
+                  ))
+                )}
+              </div>
+            </div>
+          </section>
+          {comparison.removed.length === 0 ? null : (
+            <p className={styles.muted}>移除图层：{comparison.removed.join('、')}</p>
+          )}
+          <details className={styles.overallCompare}>
+            <summary className={styles.overallSummary}>整体效果</summary>
+            <div className={styles.comparison}>
+              <CandidatePreview assetId={candidate.beforeAssetIds[0] ?? null} label="修改前" />
+              <DiffPreview
+                beforeAssetId={candidate.beforeAssetIds[0] ?? null}
+                afterAssetId={candidate.afterAssetIds[0] ?? null}
+              />
+            </div>
+          </details>
+        </>
+      )}
       {locateAssetId === null ? null : (
         <div className={styles.locateRow}>
           <CandidatePreview assetId={locateAssetId} label="在原画上的位置" />
