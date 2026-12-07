@@ -511,12 +511,19 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
 
   /** 图层写入后的共同落点：推进版本阶段并打开 PSD 修层页；直接导入与采用候选共用。 */
   const openPsdStage = React.useCallback(async (): Promise<void> => {
-    await queryClient.invalidateQueries({ queryKey: live2dKeys.documents(versionId) })
-    await queryClient.invalidateQueries({ queryKey: live2dKeys.version(versionId) })
+    const refreshes: Array<Promise<unknown>> = [
+      queryClient.invalidateQueries({ queryKey: live2dKeys.documents(versionId) }),
+      queryClient.invalidateQueries({ queryKey: live2dKeys.version(versionId) })
+    ]
+    // 导入直接写文档；修层页复用同一文档缓存，进页前必须让单文档查询失效并重取。
+    if (layersDocumentId.length > 0) {
+      refreshes.push(queryClient.invalidateQueries({ queryKey: live2dKeys.document(layersDocumentId) }))
+    }
+    await Promise.all(refreshes)
     const version = await getLive2DVersion(versionId)
     await setLive2DStage(versionId, 'psd', version.rowVersion)
     navigate(layerAcceptHref({ characterId, projectId, versionId }))
-  }, [characterId, navigate, projectId, queryClient, versionId])
+  }, [characterId, layersDocumentId, navigate, projectId, queryClient, versionId])
 
   const runAction = async (action: string, operation: () => Promise<void>): Promise<boolean> => {
     setBusy(action)

@@ -579,6 +579,9 @@ describe('LayerView', () => {
     )
     renderPage()
     await waitForLayerPage()
+    const layerDocumentCalls = (): number =>
+      queryApi.getLive2DDocument.mock.calls.filter((call) => call[0] === 'doc_layers').length
+    const callsBeforeImport = layerDocumentCalls()
     await openPsdImportModal(user)
 
     const input = screen.getByLabelText('选择 PSD 文件')
@@ -594,6 +597,7 @@ describe('LayerView', () => {
     await waitFor(() => {
       expect(mutationApi.setLive2DStage).toHaveBeenCalledWith('l2dv_1', 'psd', 3)
     })
+    expect(layerDocumentCalls()).toBeGreaterThan(callsBeforeImport)
     await waitFor(() => {
       const location = screen.getByTestId('location-display').textContent ?? ''
       expect(location).toContain('stage=psd')
