@@ -8,10 +8,10 @@ import {
   type PromptReverseResultStatus,
   type PromptSpecV2
 } from '@agent2live/contracts'
-import { AgentRuntimeError, type AgentRunRecord } from '@agent2live/agent-runtime'
-import type { AgentRuntimeBundle } from '../../../agent/adapter'
+import { AgentRuntimeError, type AgentHarness, type AgentRunRecord } from '@agent2live/agent-runtime'
 import { ARTWORK_AGENT_DEFINITION_VERSION, ARTWORK_PROMPT_REVERSE_ID } from '../agent/agent-definitions'
 import { createPromptReverseProjection, type PromptReverseSnapshot } from '../agent/prompt-reverse-projection'
+import type { AgentInvocationTracker } from '../../../platform/agent/contracts'
 import { AppError } from '../../../platform/errors'
 import { withEvents } from '../../../platform/services/events-buffer'
 import type { EventStore } from '../../../platform/events/store'
@@ -69,6 +69,12 @@ interface PromptReverseResultRow {
   applied_at: number | null
 }
 
+/** 反推运行只依赖共享 Harness 与调用记录，不持有完整运行时装配。 */
+interface PromptReverseAgent {
+  harness: AgentHarness
+  invocations: AgentInvocationTracker
+}
+
 export interface PromptReverseDeps {
   db: Database.Database
   clock: Clock
@@ -78,7 +84,7 @@ export interface PromptReverseDeps {
   connections: ProviderConnectionService
   audit: AuditService
   events: EventStore
-  agent: AgentRuntimeBundle
+  agent: PromptReverseAgent
 }
 
 function storedState(raw: string): PromptSpecV2 {
