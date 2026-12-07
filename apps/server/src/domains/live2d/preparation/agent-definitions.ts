@@ -333,6 +333,7 @@ const AUDIT_MODEL_SYSTEM_POLICY = [
 
 const PLAN_SYSTEM_POLICY = [
   'You write a strict production specification for a Live2D layer-ready artwork.',
+  'Write summary in Simplified Chinese (zh-CN) for the user: 1-2 sentences describing the plan and any constraint that changes the outcome.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-preparation-plan/1","target":{...},"identityAnchors":[...],"promptBlocks":[{"id":"...","category":"...","text":"...","locked":true}],"negativeRules":[...],"summary":"..."}.',
   'Keep the requested target exactly as supplied. Identity anchors and prompt blocks must come from the preparation document and audit evidence.',
   'Negative rules must forbid cropping, merged subjects, occluded limbs, low-contrast color merges, text, montage layouts, and complex props.',

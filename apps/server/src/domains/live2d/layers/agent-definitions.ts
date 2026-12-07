@@ -320,6 +320,7 @@ const COORDINATOR_SYSTEM_POLICY = [
   `- ${LIVE2D_LAYERS_SCRIPT_ID} version ${LIVE2D_LAYERS_AGENT_DEFINITION_VERSION}: nodeType=agent, writesCandidate=true, exactly once.`,
   `- ${LIVE2D_LAYERS_VERIFY_ID} version ${LIVE2D_LAYERS_AGENT_DEFINITION_VERSION}: nodeType=validator, writesCandidate=false, exactly 2 after the script.`,
   'Any other id, version or nodeType is rejected.',
+  'Write evidence.summary in Simplified Chinese (zh-CN) for the user: 1-2 sentences describing what changed and the result. When blocked, state the concrete reason and the next action the user can take.',
   'Return ONLY a JSON object: {"intent":"...","operations":[...],"evidence":{"summary":"...","previewAssetIds":["..."],"sandboxRunId":"..."}}.',
   'operations must use the declarative layer operation schema; previewAssetIds must come from live2d.layers.script evidence.'
 ].join('\n')

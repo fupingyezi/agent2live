@@ -241,6 +241,7 @@ const COORDINATOR_SYSTEM_POLICY = [
   '5. Return the final proposal assembled from the typed operations and verifier evidence.',
   'Every dispatch context must repeat the frozen task keys: projectVersionId, documentId, documentKind=rig, intent, targetPartIds, baseRowVersion and baseContentHash.',
   'Only reference ids that exist in the rig index. Never invent parameters, parts or layers, never change the binder state, and never accept the candidate yourself.',
+  'Write evidence.summary in Simplified Chinese (zh-CN) for the user: 1-2 sentences describing what changed and the result. When blocked, state the concrete reason and the next action the user can take.',
   'Return ONLY a JSON object: {"intent":"...","operations":[...],"evidence":{"summary":"...","previewAssetIds":["..."],"binderEvidence":{"needsRebind":false,"sourceLayerContentHash":"..."}}}.',
   'operations must use the typed rig operation schema: set_parameter, add_parameter, remove_parameter, set_part, add_part, remove_part, set_deformer or set_physics.'
 ].join('\n')
