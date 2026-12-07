@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { StaticSecretResolver } from '../src/platform/services/secret-resolver'
-import { BrokerSecretResolver, type BrokerPort } from '../src/platform/services/broker-resolver'
+import { StaticSecretResolver } from '../../../src/platform/services/secret-resolver'
+import { BrokerSecretResolver, type BrokerPort } from '../../../src/platform/services/broker-resolver'
 
 describe('secret resolvers', () => {
   it('resolves references without exposing values in errors', async () => {

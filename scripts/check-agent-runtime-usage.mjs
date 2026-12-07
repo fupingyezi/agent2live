@@ -126,7 +126,10 @@ export const RULES = [
     bindingNames: new RegExp(PROVIDER_ADAPTER_NAMES),
     // 命名空间导入可能不出现类名，需在使用处继续追踪。
     usageAfterBinding: true,
-    allow: ['apps/server/src/agent/gateway-provider.ts', 'apps/server/src/services/provider-registry.ts'],
+    allow: [
+      'apps/server/src/agent/gateway-provider.ts',
+      'apps/server/src/domains/provider/services/provider-registry.ts'
+    ],
     exemptTests: true,
     hint: '业务代码不得直接实例化 Provider 适配器'
   },
@@ -137,7 +140,7 @@ export const RULES = [
     allow: [
       'apps/server/src/agent/gateway-provider.ts',
       // 健康探针必须直接调用 provider，它们是 Provider 可用性的唯一观测点。
-      'apps/server/src/services/provider-probes.ts',
+      'apps/server/src/domains/provider/services/provider-probes.ts',
       // image.generate 工具的宿主实现只在共享运行的工具执行内调用图像 Provider。
       'apps/server/src/live2d/preparation/ready-art-provider.ts',
       // asset.generate 工具的宿主实现同样只在共享运行的工具执行内调用图像 Provider。
@@ -178,9 +181,11 @@ export const RULES = [
     // 同时匹配 registry 导入，避免用别名绑定绕过类型引用检查。
     pattern: /from\s+['"][^'"]*services\/provider-registry['"]|ProviderRegistry/,
     allow: [
-      'apps/server/src/services/provider-registry.ts',
-      'apps/server/src/services/provider-probes.ts',
-      'apps/server/src/services/provider-diagnostics.ts',
+      'apps/server/src/domains/provider/services/provider-registry.ts',
+      'apps/server/src/domains/provider/services/provider-probes.ts',
+      'apps/server/src/domains/provider/services/provider-diagnostics.ts',
+      // 领域公共入口只再导出服务与注册函数，不构成新的 Provider 调用路径。
+      'apps/server/src/domains/provider/index.ts',
       'apps/server/src/services/container.ts',
       'apps/server/src/agent/gateway-provider.ts',
       'apps/server/src/agent/adapter.test.ts',

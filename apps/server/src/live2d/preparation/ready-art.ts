@@ -20,7 +20,7 @@ import { readyArtGenerationResultSchema, type ReadyArtGenerationResult } from '.
 import { AppError } from '../../platform/errors'
 import type { AssetService } from '../../platform/services/assets'
 import type { Clock } from '../../platform/services/clock'
-import type { ProviderConnectionService } from '../../services/provider-connections'
+import type { ProviderConnectionService } from '../../domains/provider'
 import type { RequestIds } from '../../platform/services/request-ids'
 import type { Live2DDocumentService } from '../documents'
 import type { Live2DEditRunService } from '../edit-runs'

@@ -1,6 +1,6 @@
 import type { ProviderConnectionDto, ProviderModelSelection } from '@agent2live/contracts'
 import { AppError } from '../platform/errors'
-import type { ProviderConnectionService } from '../services/provider-connections'
+import type { ProviderConnectionService } from '../domains/provider'
 
 type ImageConnections = Pick<ProviderConnectionService, 'list' | 'resolveModel'>
 

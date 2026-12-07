@@ -20,9 +20,9 @@ import type { AssetService } from '../platform/services/assets'
 import { AppError } from '../platform/errors'
 import { openDatabase } from '../platform/db/client'
 import { migrate } from '../platform/db/migrate'
-import type { ProviderConnectionService } from '../services/provider-connections'
-import type { ProviderInvocationService } from '../services/provider-invocations'
-import type { ProviderRegistry } from '../services/provider-registry'
+import type { ProviderConnectionService } from '../domains/provider'
+import type { ProviderInvocationService } from '../domains/provider'
+import type { ProviderRegistry } from '../domains/provider'
 import type { McpToolDescriptor } from '../mcp/client'
 import {
   mcpContractHash,

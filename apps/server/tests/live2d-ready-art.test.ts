@@ -18,8 +18,8 @@ import {
 } from '../src/live2d/preparation/agent-definitions'
 import type { AppError } from '../src/platform/errors'
 import { MAX_IMAGE_BYTES } from '../src/platform/images/validate'
-import type { ProviderConnectionService } from '../src/services/provider-connections'
-import type { ProviderRegistry } from '../src/services/provider-registry'
+import type { ProviderConnectionService } from '../src/domains/provider'
+import type { ProviderRegistry } from '../src/domains/provider'
 import type { RequestIds } from '../src/platform/services/request-ids'
 import {
   buildPreparationSpec,

@@ -27,9 +27,9 @@ import { createLive2DHostDomain, type AgentDomainRegistration } from '../src/liv
 import { ARTWORK_AGENT_SCOPE, artworkAgentDefinitions } from '../src/artwork/agent-definitions'
 import type { Live2DDocumentService } from '../src/live2d/documents'
 import type { AssetService } from '../src/platform/services/assets'
-import type { ProviderConnectionService } from '../src/services/provider-connections'
-import type { ProviderInvocationService } from '../src/services/provider-invocations'
-import type { ProviderRegistry } from '../src/services/provider-registry'
+import type { ProviderConnectionService } from '../src/domains/provider'
+import type { ProviderInvocationService } from '../src/domains/provider'
+import type { ProviderRegistry } from '../src/domains/provider'
 import { createAgentRuntime } from '../src/agent/adapter'
 import {
   LIVE2D_BOARD_GENERATE_AGENT_ID,

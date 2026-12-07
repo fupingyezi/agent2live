@@ -9,10 +9,10 @@ import {
 } from '@agent2live/agent-runtime'
 import { ProviderError, type ChatMessage, type ChatResult, type ChatToolSpec } from '@agent2live/providers'
 import { AppError } from '../platform/errors'
-import type { ProviderConnectionService } from '../services/provider-connections'
-import type { ProviderInvocationService } from '../services/provider-invocations'
-import { providerFailureDetail } from '../services/provider-diagnostics'
-import type { ProviderRegistry } from '../services/provider-registry'
+import type { ProviderConnectionService } from '../domains/provider'
+import type { ProviderInvocationService } from '../domains/provider'
+import { providerFailureDetail } from '../domains/provider'
+import type { ProviderRegistry } from '../domains/provider'
 import { ARTWORK_PROMPT_REVERSE_ID, ARTWORK_PROMPT_SYNC_ID } from '../artwork/agent-definitions'
 
 function invocationPurpose(definitionId: string): 'prompt.reverse' | 'prompt.sync' | 'prompt.suggestion' {

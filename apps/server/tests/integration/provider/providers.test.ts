@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { SEEDREAM_CAPABILITIES, type ProviderCapabilities } from '@agent2live/contracts'
-import { normalizeProviderBaseUrl } from '../src/services/provider-connections'
-import { StaticSecretResolver } from '../src/platform/services/secret-resolver'
-import { createTestApp } from './helpers/app'
+import { normalizeProviderBaseUrl } from '../../../src/domains/provider'
+import { StaticSecretResolver } from '../../../src/platform/services/secret-resolver'
+import { createTestApp } from '../../helpers/app'
 
 const IMAGE_CAPABILITIES = {
   schemaVersion: 'provider-capabilities/1',

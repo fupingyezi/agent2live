@@ -8,10 +8,10 @@ import { AppError } from '../platform/errors'
 import type { AssetService } from '../platform/services/assets'
 import type { Clock } from '../platform/services/clock'
 import type { GenerationService } from '../services/generations'
-import type { ProviderConnectionService } from '../services/provider-connections'
-import type { ProviderInvocationService } from '../services/provider-invocations'
-import type { ProviderRegistry } from '../services/provider-registry'
-import { providerFailureDetail, providerFailureMessage } from '../services/provider-diagnostics'
+import type { ProviderConnectionService } from '../domains/provider'
+import type { ProviderInvocationService } from '../domains/provider'
+import type { ProviderRegistry } from '../domains/provider'
+import { providerFailureDetail, providerFailureMessage } from '../domains/provider'
 
 export interface ArtworkImageGenerationToolDeps {
   assets: Pick<AssetService, 'openContent'>

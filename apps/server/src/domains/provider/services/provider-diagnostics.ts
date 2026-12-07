@@ -1,6 +1,6 @@
 import { getErrorDefinition } from '@agent2live/contracts'
 import { ProviderError } from '@agent2live/providers'
-import { AppError } from '../platform/errors'
+import { AppError } from '../../../platform/errors'
 
 export interface ProviderFailureDetail {
   status: number | null

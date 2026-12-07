@@ -539,7 +539,7 @@ test('provider-classes allows the provider registry itself', () => {
     '}'
   ].join('\n')
 
-  assert.deepEqual(scanFile('apps/server/src/services/provider-registry.ts', source), [])
+  assert.deepEqual(scanFile('apps/server/src/domains/provider/services/provider-registry.ts', source), [])
 })
 
 test('provider-classes ignores provider type-only imports', () => {
@@ -567,7 +567,7 @@ test('provider-generate rejects a direct generate call', () => {
 test('provider-generate allows only the gateway, probes and Agent tool hosts', () => {
   const files = [
     'apps/server/src/agent/gateway-provider.ts',
-    'apps/server/src/services/provider-probes.ts',
+    'apps/server/src/domains/provider/services/provider-probes.ts',
     'apps/server/src/artwork/image-generation-tool.ts',
     'apps/server/src/live2d/preparation/ready-art-provider.ts',
     'apps/server/src/live2d/layers/layer-agent-tools.ts'
@@ -604,7 +604,7 @@ test('dynamic-import rejects a provider package import', () => {
 test('dynamic-import rejects a provider registry import', () => {
   const hits = scanFile(
     'apps/server/src/services/x.ts',
-    "const registry = await import('./services/provider-registry')"
+    "const registry = await import('./domains/provider/services/provider-registry')"
   )
 
   assert.deepEqual(ruleIds(hits), ['dynamic-import'])
@@ -668,7 +668,7 @@ test('provider-boundary rejects an unlisted file', () => {
 test('provider-boundary rejects an aliased registry import', () => {
   const hits = scanFile(
     'apps/server/src/services/new-thing.ts',
-    "import type { ProviderSurface } from '../../services/provider-registry'"
+    "import type { ProviderSurface } from '../../domains/provider/services/provider-registry'"
   )
 
   assert.deepEqual(ruleIds(hits), ['provider-boundary'])
@@ -676,9 +676,9 @@ test('provider-boundary rejects an aliased registry import', () => {
 
 test('provider-boundary allows the registry, probes, diagnostics and composition root', () => {
   const files = [
-    'apps/server/src/services/provider-registry.ts',
-    'apps/server/src/services/provider-probes.ts',
-    'apps/server/src/services/provider-diagnostics.ts',
+    'apps/server/src/domains/provider/services/provider-registry.ts',
+    'apps/server/src/domains/provider/services/provider-probes.ts',
+    'apps/server/src/domains/provider/services/provider-diagnostics.ts',
     'apps/server/src/services/container.ts',
     'apps/server/src/agent/gateway-provider.ts',
     'apps/server/src/artwork/image-generation-tool.ts'
@@ -701,11 +701,7 @@ test('provider-boundary rejects migrated artwork business services', () => {
 
 test('provider-boundary allows the adapter and sweep tests to type their mocks', () => {
   for (const file of ['apps/server/src/agent/adapter.test.ts', 'apps/server/src/agent/sweep.test.ts']) {
-    assert.deepEqual(
-      scanFile(file, "import type { ProviderRegistry } from '../services/provider-registry'"),
-      [],
-      file
-    )
+    assert.deepEqual(scanFile(file, "import type { ProviderRegistry } from '../domains/provider'"), [], file)
   }
 })
 
@@ -751,10 +747,10 @@ test('scanAll aggregates hits across files and rules', () => {
 
 test('validateAllowlist reports an entry whose exact file is not scanned', () => {
   const stale = validateAllowlist(
-    ['apps/server/src/services/provider-registry.ts'],
+    ['apps/server/src/domains/provider/services/provider-registry.ts'],
     [
       demoRule([
-        'apps/server/src/services/provider-registry.ts',
+        'apps/server/src/domains/provider/services/provider-registry.ts',
         'apps/server/src/services/removed-service.ts'
       ])
     ]
@@ -802,7 +798,7 @@ test('validateAllowlist reports an entry outside the rule file scope as not scan
       {
         id: 'demo',
         files: ['apps/server/src/agent/**'],
-        allow: ['apps/server/src/services/provider-registry.ts']
+        allow: ['apps/server/src/domains/provider/services/provider-registry.ts']
       }
     ]
   )
@@ -847,7 +843,7 @@ test('CLI reports a rule hit and a stale entry with a non-zero exit', () => {
     mkdirSync(dirname(copy), { recursive: true })
     writeFileSync(copy, readFileSync(scriptPath, 'utf8'))
 
-    const missingEntry = 'apps/server/src/services/provider-diagnostics.ts'
+    const missingEntry = 'apps/server/src/domains/provider/services/provider-diagnostics.ts'
     for (const rule of RULES) {
       for (const entry of rule.allow) {
         if (entry === missingEntry) continue
@@ -864,7 +860,10 @@ test('CLI reports a rule hit and a stale entry with a non-zero exit', () => {
 
     assert.equal(result.status, 1)
     assert.match(result.stderr, /^provider-boundary apps\/server\/src\/services\/gate-probe\.ts:1 /m)
-    assert.match(result.stderr, /^stale-allowlist apps\/server\/src\/services\/provider-diagnostics\.ts /m)
+    assert.match(
+      result.stderr,
+      /^stale-allowlist apps\/server\/src\/domains\/provider\/services\/provider-diagnostics\.ts /m
+    )
     assert.doesNotMatch(result.stderr, /:0/)
     assert.match(result.stderr, /共 2 处 agent-runtime 使用违规/)
   } finally {

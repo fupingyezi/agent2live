@@ -27,7 +27,7 @@ import type { AuditService } from '../platform/services/audit'
 import type { CharacterBriefService } from './character-briefs'
 import { type PromptDraftDto, type PromptDraftService } from './prompt-drafts'
 import type { PromptSubmissionRepository } from './prompt-submissions'
-import type { ProviderConnectionService } from './provider-connections'
+import type { ProviderConnectionService } from '../domains/provider'
 import type { RequestIds } from '../platform/services/request-ids'
 
 export type { PromptReverseResultDto, PromptReverseResultStatus }

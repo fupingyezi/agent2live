@@ -14,7 +14,7 @@ import {
 } from './agent-definitions'
 import { AppError } from '../../platform/errors'
 import type { AssetService } from '../../platform/services/assets'
-import type { ProviderConnectionService } from '../../services/provider-connections'
+import type { ProviderConnectionService } from '../../domains/provider'
 import { resolveChatSelection } from '../preparation/planner'
 import type { Live2DDocumentService } from '../documents'
 import { preparationLayerArtAssetId } from '../preparation/layer-art'

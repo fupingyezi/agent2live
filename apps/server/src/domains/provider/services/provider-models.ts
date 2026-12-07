@@ -6,11 +6,11 @@ import {
   type ProviderModelProfile
 } from '@agent2live/contracts'
 import { discoverModels, type ModelDiscoveryFlavor } from '@agent2live/providers'
-import { AppError } from '../platform/errors'
+import { AppError } from '../../../platform/errors'
 import { providerFailureAppError } from './provider-diagnostics'
 import type { ProviderConnectionDto, ProviderConnectionService } from './provider-connections'
-import type { RequestIds } from '../platform/services/request-ids'
-import type { SecretResolver } from '../platform/services/secret-resolver'
+import type { RequestIds } from '../../../platform/services/request-ids'
+import type { SecretResolver } from '../../../platform/services/secret-resolver'
 
 export interface ProviderModelDiscoveryInput {
   baseUrl: string

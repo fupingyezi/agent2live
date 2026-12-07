@@ -6,14 +6,14 @@ import {
   providerProbeInputSchema,
   updateProviderConnectionInputSchema
 } from '@agent2live/contracts'
-import { AppError } from '../platform/errors'
-import { parseIfMatch } from '../platform/http/conditional'
-import type { IdempotencyService } from '../platform/services/idempotency'
+import { AppError } from '../../../platform/errors'
+import { parseIfMatch } from '../../../platform/http/conditional'
+import type { IdempotencyService } from '../../../platform/services/idempotency'
 import type { ProviderConnectionDto, ProviderConnectionService } from '../services/provider-connections'
 import type { ProviderModelsService } from '../services/provider-models'
 import type { ProviderProbeService } from '../services/provider-probes'
-import type { SecretResolver } from '../platform/services/secret-resolver'
-import { idsOf, requireIdempotencyKey } from '../platform/routes/helpers'
+import type { SecretResolver } from '../../../platform/services/secret-resolver'
+import { idsOf, requireIdempotencyKey } from '../../../platform/routes/helpers'
 
 async function assertSecretAvailable(
   secrets: SecretResolver,

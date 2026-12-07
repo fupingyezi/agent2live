@@ -7,9 +7,9 @@ import {
   type ImageRequest
 } from '@agent2live/providers'
 import type { ProviderCapabilities } from '@agent2live/contracts'
-import { createTestApp } from './helpers/app'
-import { ProviderProbeService } from '../src/services/provider-probes'
-import type { ProviderConnectionRow } from '../src/services/provider-connections'
+import { createTestApp } from '../../helpers/app'
+import { ProviderProbeService } from '../../../src/domains/provider'
+import type { ProviderConnectionRow } from '../../../src/domains/provider'
 
 const IMAGE_CAPABILITIES = {
   schemaVersion: 'provider-capabilities/1',
