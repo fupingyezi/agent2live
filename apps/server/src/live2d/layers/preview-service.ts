@@ -8,8 +8,11 @@ import {
 import { AppError } from '../../errors'
 import type { AssetService } from '../../services/assets'
 
-/** 预览与原 PSD 图层缩略图使用同一边长，合成结果在不同运行间可直接比较。 */
-const PREVIEW_MAX_EDGE = 256
+/**
+ * 预览按用途分级：卡片展示复用同一张图，模型自检需要看清边缘，所以取 1024；
+ * 图层索引缩略图仍是 256（导入期生成，不在这里）。三档各自独立，不再共用一个常量。
+ */
+const PREVIEW_MAX_EDGE = 1024
 
 interface PreviewGeometry {
   width: number

@@ -6,6 +6,7 @@ import type { SkillFile, SkillStore } from '@agent2live/agent-runtime'
 import {
   LAYER_DOCUMENT_READ_TOOL_ID,
   LAYER_SELECTION_INSPECT_TOOL_ID,
+  LAYER_LOCATE_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
   LAYER_ASSET_GENERATE_TOOL_ID,
   createLayerAgentToolHandles,
@@ -119,7 +120,7 @@ describe('live2d layer agent definitions', () => {
     }
     expect(live2dLayerOptimizeDefinition).toMatchObject({
       kind: 'coordinator',
-      childFailurePolicy: 'fail_workflow',
+      childFailurePolicy: 'continue_degraded',
       orchestration: {
         name: 'live2d-layer-optimize',
         allowedChildDefinitionIds: [
@@ -151,6 +152,17 @@ describe('live2d layer agent definitions', () => {
     expect(live2dLayerAgentDefinitions.map((definition) => definition.id)).toEqual(
       expect.arrayContaining(ids)
     )
+  })
+
+  it('bounds analysts by wall time and tokens instead of tool call counts', () => {
+    // 分析器会按目标层数量做多次读取、定位与预览；复杂度不应由调用次数判死，
+    // 墙钟与 token 软收尾线负责成本兜底。
+    expect(live2dLayerAnalyzeDefinition.limits).toMatchObject({
+      maxWallTimeMs: 180_000,
+      contextBudgetTokens: 64_000
+    })
+    expect(live2dLayerAnalyzeDefinition.limits).not.toHaveProperty('maxToolCalls')
+    expect(live2dLayerAnalyzeDefinition.limits).not.toHaveProperty('maxSteps')
   })
 
   it('binds the script child to the versioned layer skill with a matching tool allowlist', async () => {
@@ -202,6 +214,7 @@ describe('live2d layer agent tools', () => {
     expect(handles.map((handle) => handle.id)).toEqual([
       LAYER_DOCUMENT_READ_TOOL_ID,
       LAYER_SELECTION_INSPECT_TOOL_ID,
+      LAYER_LOCATE_TOOL_ID,
       LAYER_PREVIEW_TOOL_ID,
       LAYER_ASSET_GENERATE_TOOL_ID
     ])
@@ -217,12 +230,18 @@ describe('live2d layer agent tools', () => {
       approval: 'never',
       scope: { kinds: ['live2dDocument'], requiresBase: true }
     })
+    // 定位只登记一张证据图，不改文档，与预览同属候选类副作用。
     expect(specs[2]).toMatchObject({
       sideEffect: 'proposal',
       approval: 'never',
       scope: { kinds: ['live2dDocument'], requiresBase: true }
     })
     expect(specs[3]).toMatchObject({
+      sideEffect: 'proposal',
+      approval: 'never',
+      scope: { kinds: ['live2dDocument'], requiresBase: true }
+    })
+    expect(specs[4]).toMatchObject({
       sideEffect: 'external',
       approval: 'always',
       concurrency: 'exclusive',

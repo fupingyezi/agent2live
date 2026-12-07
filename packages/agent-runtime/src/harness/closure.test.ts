@@ -61,7 +61,7 @@ const definition: AgentDefinition = {
   proposalSchema: 'fixture-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection,
-  limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+  limits: { maxWallTimeMs: 60_000 }
 }
 
 const runRequest = {

@@ -23,6 +23,7 @@
 - [ADR 0007：Live2D 项目版本](./decisions/0007-live2d-project-versions.md)
 - [ADR 0008：Live2D 可编辑文档](./decisions/0008-live2d-editable-documents.md)
 - [ADR 0009：统一 Agent Runtime](./decisions/0009-unified-agent-runtime.md)
+- [ADR 0011：Agent 预算软收尾](./decisions/0011-agent-budget-soft-stop.md)
 
 ## 2. 当前 Phase 2 实施计划
 

@@ -17,6 +17,7 @@ import type { AssetService } from '../../services/assets'
 import type { ProviderConnectionService } from '../../services/provider-connections'
 import { resolveChatSelection } from '../preparation/planner'
 import type { Live2DDocumentService } from '../documents'
+import { preparationLayerArtAssetId } from '../preparation/layer-art'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
@@ -108,6 +109,24 @@ export class LayerAgentService {
     if (!mask.mediaType.startsWith('image/')) {
       throw new AppError('REQUEST_INVALID', { reason: 'selection mask must be an image asset' })
     }
+    // mask 是选区图层的本地像素；尺寸必须等于该图层包围盒，工具才能按原点映射到画布。
+    const selectionLayer = state.data.items.find((item) => item.id === input.selectionLayerId)
+    if (selectionLayer === undefined) {
+      throw new AppError('REQUEST_INVALID', {
+        reason: `selection layer is not in the document: ${input.selectionLayerId}`.slice(0, 200)
+      })
+    }
+    const selectionWidth = selectionLayer.bbox[2] - selectionLayer.bbox[0]
+    const selectionHeight = selectionLayer.bbox[3] - selectionLayer.bbox[1]
+    if (
+      mask.width !== null &&
+      mask.height !== null &&
+      (mask.width !== selectionWidth || mask.height !== selectionHeight)
+    ) {
+      throw new AppError('REQUEST_INVALID', {
+        reason: `selection mask ${mask.width}x${mask.height} does not match the selection layer size ${selectionWidth}x${selectionHeight}`
+      })
+    }
     const selection =
       input.model === undefined
         ? resolveChatSelection(this.deps.connections)
@@ -115,12 +134,16 @@ export class LayerAgentService {
     if (selection === null) {
       throw new AppError('PROVIDER_NOT_CONFIGURED', {})
     }
+    const sourceArtAssetId = this.sourceArtOf(version.id)
     const context: Record<string, unknown> = {
       projectVersionId: version.id,
       documentId: document.id,
       documentKind: 'layers',
       intent,
       selectionMaskAssetId: input.selectionMaskAssetId,
+      selectionLayerId: input.selectionLayerId,
+      // 原画锚点只在运行创建时解析一次：中途被替换也不会改变对齐基准。
+      ...(sourceArtAssetId === null ? {} : { sourceArtAssetId }),
       targetLayerIds,
       baseRowVersion: document.rowVersion,
       baseContentHash: document.contentHash
@@ -211,6 +234,20 @@ export class LayerAgentService {
         })
       }
     }
+  }
+
+  /**
+   * 同一项目版本的分层用原画：准备文档缺失或还没接受立绘时返回 null，
+   * 定位工具随之降级为只给遮罩，不阻断运行。
+   */
+  private sourceArtOf(projectVersionId: string): string | null {
+    const preparation = this.deps.documents
+      .listVersionDocuments(projectVersionId)
+      .find((document) => document.kind === 'preparation')
+    if (!preparation) return null
+    const state: unknown = preparation.state
+    if (!isRecord(state)) return null
+    return preparationLayerArtAssetId(state)
   }
 
   private async finalizeRun(runId: string): Promise<void> {

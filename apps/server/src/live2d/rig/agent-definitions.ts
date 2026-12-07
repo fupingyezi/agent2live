@@ -283,9 +283,7 @@ export const live2dRigOptimizeDefinition: AgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: rigAgentProjection(LIVE2D_RIG_OPTIMIZE_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION),
   limits: {
-    maxSteps: 8,
     maxWallTimeMs: 900_000,
-    maxToolCalls: 24,
     contextBudgetTokens: 96_000,
     costBudget: { meter: 'tokens', limit: 500_000 }
   },
@@ -312,9 +310,7 @@ export const live2dRigAnalyzeDefinition: AgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: rigAgentProjection(LIVE2D_RIG_ANALYZE_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION),
   limits: {
-    maxSteps: 3,
     maxWallTimeMs: 180_000,
-    maxToolCalls: 4,
     contextBudgetTokens: 64_000
   }
 }
@@ -331,9 +327,7 @@ export const live2dRigEditDefinition: AgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: rigAgentProjection(LIVE2D_RIG_EDIT_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION),
   limits: {
-    maxSteps: 4,
     maxWallTimeMs: 300_000,
-    maxToolCalls: 4,
     contextBudgetTokens: 80_000
   }
 }
@@ -350,9 +344,7 @@ export const live2dRigVerifyDefinition: AgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: rigAgentProjection(LIVE2D_RIG_VERIFY_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION),
   limits: {
-    maxSteps: 3,
     maxWallTimeMs: 180_000,
-    maxToolCalls: 4,
     contextBudgetTokens: 64_000
   }
 }

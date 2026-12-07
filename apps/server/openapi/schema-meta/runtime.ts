@@ -327,9 +327,9 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       ambiguityPolicy: 'fail_with_questions',
       projection: { id: 'agent.debug.chat.context', version: '1.0.0' },
       limits: {
-        maxSteps: 1,
         maxWallTimeMs: 120000,
-        maxToolCalls: 0,
+        softStopWallTimeRatio: 0.8,
+        softStopTokens: 200000,
         contextBudgetTokens: 32000
       },
       internal: false

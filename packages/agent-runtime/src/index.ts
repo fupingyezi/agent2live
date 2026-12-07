@@ -25,6 +25,7 @@ export type {
   ToolExecute,
   ToolHandle,
   ToolHook,
+  ToolMediaOutput,
   ToolProof,
   ToolSideEffect,
   ToolSpecification

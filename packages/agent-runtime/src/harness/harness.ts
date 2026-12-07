@@ -270,9 +270,10 @@ function stringField(record: Record<string, unknown> | null, key: string): strin
  * 能产生工具结果的 run 始终可以取回被折叠的原文；纯提示词定义不暴露该工具。
  * 该工具由 Harness 注入，定义白名单只负责业务工具授权。
  */
-function withToolResultRead(allowedTools: readonly string[], definition: AgentDefinition): string[] {
+function withToolResultRead(allowedTools: readonly string[]): string[] {
   const tools = [...allowedTools]
-  if (definition.limits.maxToolCalls <= 0 || tools.includes(TOOL_RESULT_READ_TOOL_ID)) return tools
+  // 没有业务工具的定义不会产生可折叠结果，不需要注入取回工具。
+  if (tools.length === 0 || tools.includes(TOOL_RESULT_READ_TOOL_ID)) return tools
   tools.push(TOOL_RESULT_READ_TOOL_ID)
   return tools
 }
@@ -1676,7 +1677,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         await failRun(run.id, 'SKILL_TOOL_SET_EMPTY')
         return
       }
-      const allowedTools = withToolResultRead(skillScopedTools, definition)
+      const allowedTools = withToolResultRead(skillScopedTools)
       const registry = await buildToolRegistry(run, definition, activeSkills, allowedTools, controller.signal)
       const orchestration = definition.orchestration
       const approvalGate = deps.approvalGate
@@ -1746,7 +1747,15 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             history: input.history,
             budgetTokens: definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS,
             media: deps.media,
-            ...(workflowSection ? { extraSections: [workflowSection] } : {}),
+            ...(workflowSection || input.budgetNotice
+              ? {
+                  extraSections: [
+                    ...(workflowSection ? [workflowSection] : []),
+                    ...(input.budgetNotice ? [input.budgetNotice] : [])
+                  ]
+                }
+              : {}),
+            ...(input.runtimeMedia ? { runtimeMedia: input.runtimeMedia } : {}),
             ...(input.outputContract ? { outputContract: input.outputContract } : {}),
             ...(input.skillSections ? { skillSections: input.skillSections } : {})
           })

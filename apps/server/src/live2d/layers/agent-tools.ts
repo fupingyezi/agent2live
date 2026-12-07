@@ -17,6 +17,7 @@ import type { ProviderConnectionService } from '../../services/provider-connecti
 import type { ProviderRegistry } from '../../services/provider-registry'
 import type { Live2DDocumentService } from '../documents'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
+import { locateLayerOnArtwork, layerLocateInputSchema, layerLocateResultSchema } from './locate'
 import type { LayerPreviewService } from './preview-service'
 
 export const LIVE2D_LAYER_AGENT_TOOL_VERSION = '1.0.0'
@@ -24,6 +25,8 @@ export const LIVE2D_LAYER_AGENT_TOOL_VERSION = '1.0.0'
 export const LAYER_DOCUMENT_READ_TOOL_ID = 'document.read'
 
 export const LAYER_SELECTION_INSPECT_TOOL_ID = 'selection.inspect'
+
+export const LAYER_LOCATE_TOOL_ID = 'layer.locate'
 
 export const LAYER_PREVIEW_TOOL_ID = 'layer.preview'
 
@@ -50,7 +53,7 @@ const GENERATE_MAX_OUTPUT_BYTES = 8 * 1024
 /** 单次生成只接受一张图片，尺寸与目标图层包围盒的常见上限一致。 */
 const GENERATE_MAX_EDGE = 2048
 
-/** 选区 mask 与 PSD 画布同界；4096² 已覆盖常见立绘尺寸，更大的资产不进入逐像素扫描。 */
+/** 选区 mask 是选区图层的本地像素；4096² 已覆盖常见立绘尺寸，更大的资产不进入逐像素扫描。 */
 const MAX_MASK_PIXELS = 16_777_216
 
 export const layerDocumentReadInputSchema = z.object({ documentId: entityIdSchema }).strict()
@@ -58,7 +61,12 @@ export const layerDocumentReadInputSchema = z.object({ documentId: entityIdSchem
 export type LayerDocumentReadInput = z.infer<typeof layerDocumentReadInputSchema>
 
 export const layerSelectionInspectInputSchema = z
-  .object({ documentId: entityIdSchema, maskAssetId: entityIdSchema })
+  .object({
+    documentId: entityIdSchema,
+    maskAssetId: entityIdSchema,
+    /** 选区 mask 所属图层：mask 像素是该图层的本地坐标。 */
+    selectionLayerId: entityIdSchema
+  })
   .strict()
 
 export type LayerSelectionInspectInput = z.infer<typeof layerSelectionInspectInputSchema>
@@ -143,9 +151,15 @@ export const layerSelectionInspectionSchema = z
   .object({
     schemaVersion: z.literal('live2d-selection-inspection/1'),
     assetId: entityIdSchema,
+    layerId: entityIdSchema,
     width: z.number().int().positive(),
     height: z.number().int().positive(),
+    /** 选区图层的画布原点；mask 坐标加上它就是画布坐标。 */
+    origin: z.tuple([z.number().int(), z.number().int()]),
+    /** 图层本地坐标的包围盒。 */
     bbox: z.tuple([z.number().int(), z.number().int(), z.number().int(), z.number().int()]).nullable(),
+    /** 映射到画布坐标后的包围盒。 */
+    canvasBbox: z.tuple([z.number().int(), z.number().int(), z.number().int(), z.number().int()]).nullable(),
     pixelCount: z.number().int().nonnegative(),
     coverage: z.number().min(0).max(1)
   })
@@ -178,14 +192,21 @@ export const layerGeneratedAssetSchema = z
 
 export type LayerGeneratedAsset = z.infer<typeof layerGeneratedAssetSchema>
 
+/** 回传只接受三种位图；其它媒体类型不声明，模型不会收到无法解码的字节。 */
+function imageMimeTypeOf(mediaType: string): 'image/png' | 'image/jpeg' | 'image/webp' | null {
+  return mediaType === 'image/png' || mediaType === 'image/jpeg' || mediaType === 'image/webp'
+    ? mediaType
+    : null
+}
+
 export type LayerAssetGenerateCallback = (
   input: LayerAssetGenerateInput,
   context: { runId: string; signal: AbortSignal }
 ) => Promise<LayerGeneratedAsset>
 
 export interface LayerAgentToolDeps {
-  documents: Pick<Live2DDocumentService, 'get'>
-  assets: Pick<AssetService, 'getAsset' | 'openContent'>
+  documents: Pick<Live2DDocumentService, 'get' | 'listVersionDocuments'>
+  assets: Pick<AssetService, 'getAsset' | 'openContent' | 'ingestGenerated'>
   previews: Pick<LayerPreviewService, 'render'>
   generateAsset: LayerAssetGenerateCallback
 }
@@ -332,11 +353,28 @@ export function readLayerDocumentSummary(
   }
 }
 
-/** 选区只返回包围盒与覆盖率；完整 mask 字节留在资产存储中，按选区裁剪由调用方完成。 */
+/**
+ * 选区只返回包围盒与覆盖率；完整 mask 字节留在资产存储中，按选区裁剪由调用方完成。
+ * mask 是选区图层的本地像素，返回值同时给出图层原点与画布坐标包围盒。
+ */
 export async function inspectSelectionMask(
-  deps: Pick<LayerAgentToolDeps, 'assets'>,
+  deps: Pick<LayerAgentToolDeps, 'documents' | 'assets'>,
   input: LayerSelectionInspectInput
 ): Promise<LayerSelectionInspection> {
+  const document = deps.documents.get(input.documentId)
+  if (document.kind !== 'layers') {
+    throw new AppError('REQUEST_INVALID', { reason: 'selection.inspect requires a layers document' })
+  }
+  const parsed = live2dLayerDocumentStateSchema.safeParse(document.state)
+  if (!parsed.success) {
+    throw new AppError('REQUEST_INVALID', { reason: 'layers document has no valid layer state' })
+  }
+  const layer = parsed.data.items.find((item) => item.id === input.selectionLayerId)
+  if (layer === undefined) {
+    throw new AppError('REQUEST_INVALID', {
+      reason: `selection layer is not in the document: ${input.selectionLayerId}`.slice(0, 200)
+    })
+  }
   const asset = deps.assets.getAsset(input.maskAssetId)
   if (!asset.mediaType.startsWith('image/')) {
     throw new AppError('REQUEST_INVALID', { reason: 'selection mask must be an image asset' })
@@ -349,6 +387,15 @@ export async function inspectSelectionMask(
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true })
+  const layerWidth = layer.bbox[2] - layer.bbox[0]
+  const layerHeight = layer.bbox[3] - layer.bbox[1]
+  if (info.width !== layerWidth || info.height !== layerHeight) {
+    throw new AppError('REQUEST_INVALID', {
+      reason: `selection mask ${info.width}x${info.height} does not match the selection layer size ${layerWidth}x${layerHeight}`
+    })
+  }
+  const originX = layer.bbox[0]
+  const originY = layer.bbox[1]
   let minX = info.width
   let minY = info.height
   let maxX = -1
@@ -369,9 +416,12 @@ export async function inspectSelectionMask(
   return {
     schemaVersion: 'live2d-selection-inspection/1',
     assetId: input.maskAssetId,
+    layerId: input.selectionLayerId,
     width: info.width,
     height: info.height,
+    origin: [originX, originY],
     bbox: empty ? null : [minX, minY, maxX + 1, maxY + 1],
+    canvasBbox: empty ? null : [originX + minX, originY + minY, originX + maxX + 1, originY + maxY + 1],
     pixelCount,
     coverage: Number((pixelCount / (info.width * info.height)).toFixed(6))
   }
@@ -404,7 +454,8 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
     {
       id: LAYER_SELECTION_INSPECT_TOOL_ID,
       version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description: '检查选区 mask 的尺寸、包围盒与覆盖率；不返回完整 mask 字节。',
+      description:
+        '检查选区 mask 的尺寸、包围盒与覆盖率；mask 是 selectionLayerId 图层的本地坐标，返回值和画布包围盒都按该图层映射。',
       inputSchema: layerSelectionInspectInputSchema,
       outputSchema: layerSelectionInspectionSchema,
       sideEffect: 'read',
@@ -415,6 +466,36 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       concurrency: 'safe'
     },
     async (value) => inspectSelectionMask(input, value)
+  )
+
+  const locateLayer = defineTool(
+    {
+      id: LAYER_LOCATE_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description:
+        '在原画上叠加目标图层包围盒与选区遮罩，返回合成图以及选区落在目标层内外的比例；mask 是 selectionLayerId 图层的本地坐标。',
+      inputSchema: layerLocateInputSchema,
+      outputSchema: layerLocateResultSchema,
+      // 只登记一张证据图，不改文档；与预览同属候选类副作用。
+      sideEffect: 'proposal',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, LAYER_LOCATE_TOOL_ID),
+      timeoutMs: previewTimeoutMs,
+      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+      concurrency: 'safe',
+      mediaOutputs: (output) => {
+        const parsed = layerLocateResultSchema.safeParse(output)
+        if (!parsed.success || parsed.data.overlayAssetId === null) return []
+        return [
+          {
+            assetId: parsed.data.overlayAssetId,
+            mimeType: 'image/png',
+            label: '选区在原画上的位置'
+          }
+        ]
+      }
+    },
+    async (value) => locateLayerOnArtwork(input, value)
   )
 
   const previewLayer = defineTool(
@@ -431,7 +512,16 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       }),
       timeoutMs: previewTimeoutMs,
       maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe'
+      concurrency: 'safe',
+      // 预览的价值就在像素本身：不声明这两张图，自检只能对着操作 JSON 猜。
+      mediaOutputs: (output) => {
+        const parsed = layerPreviewResultSchema.safeParse(output)
+        if (!parsed.success) return []
+        return [
+          { assetId: parsed.data.beforeAssetId, mimeType: 'image/png', label: '修改前' },
+          { assetId: parsed.data.afterAssetId, mimeType: 'image/png', label: '修改后' }
+        ]
+      }
     },
     async (value) => {
       const document = input.documents.get(value.documentId)
@@ -469,12 +559,24 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       }),
       timeoutMs: GENERATE_TIMEOUT_MS,
       maxOutputBytes: GENERATE_MAX_OUTPUT_BYTES,
-      concurrency: 'exclusive'
+      concurrency: 'exclusive',
+      // 生成结果落在资产库后才回传；资产元数据缺失或类型不是位图时静默跳过。
+      mediaOutputs: (output) => {
+        const parsed = layerGeneratedAssetSchema.safeParse(output)
+        if (!parsed.success) return []
+        try {
+          const asset = input.assets.getAsset(parsed.data.assetId)
+          const mimeType = imageMimeTypeOf(asset.mediaType)
+          return mimeType ? [{ assetId: asset.id, mimeType, label: '生成的像素' }] : []
+        } catch {
+          return []
+        }
+      }
     },
     async (value, context) => input.generateAsset(value, { runId: context.runId, signal: context.signal })
   )
 
-  return [readDocument, inspectSelection, previewLayer, generateAsset]
+  return [readDocument, inspectSelection, locateLayer, previewLayer, generateAsset]
 }
 
 /** 图像 Provider 选择与聊天 Provider 解耦：第一个启用且带图像模型的连接参与生成。 */

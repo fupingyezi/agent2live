@@ -694,6 +694,7 @@ export async function startLayerAgentRun(
   input: {
     intent: string
     selectionMaskAssetId: string
+    selectionLayerId: string
     targetLayerIds: string[]
     expectedDocumentRowVersion: number
   }

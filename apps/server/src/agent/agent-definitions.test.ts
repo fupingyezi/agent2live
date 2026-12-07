@@ -72,8 +72,6 @@ describe('agentSessionCompactionDefinition', () => {
       proposalSchema: 'agent-session-summary/1',
       ambiguityPolicy: 'fail_with_questions',
       limits: {
-        maxSteps: 1,
-        maxToolCalls: 0,
         contextBudgetTokens: 96_000
       }
     })

@@ -137,6 +137,65 @@ describe('assembleContext', () => {
     expect(truncated.messages[1]!.images).toHaveLength(1)
   })
 
+  it('drops runtime media that no longer resolves instead of failing the step', async () => {
+    const assembled = await assembleContext({
+      systemPolicy: 'sys',
+      projection: null,
+      snapshot: {},
+      steers: [],
+      injected: [],
+      history: [],
+      budgetTokens: 16_000,
+      media: {
+        async resolve(assetId) {
+          if (assetId === 'ast_gone') throw new Error('missing asset')
+          return {
+            assetId,
+            mimeType: 'image/png',
+            data: Buffer.from(assetId),
+            hash: hashCanonical(assetId)
+          }
+        }
+      },
+      runtimeMedia: {
+        id: 'tool-output-media',
+        kind: 'sampled',
+        text: 'latest tool images',
+        media: [
+          { assetId: 'ast_gone', mimeType: 'image/png' },
+          { assetId: 'ast_ok', mimeType: 'image/png' }
+        ]
+      }
+    })
+    expect(assembled.messages[1]!.images?.map((image) => image.assetId)).toEqual(['ast_ok'])
+    expect(assembled.truncations).toEqual([
+      expect.objectContaining({
+        sectionId: 'tool-output-media',
+        reason: 'sampled_media_dropped',
+        dropped: 1
+      })
+    ])
+  })
+
+  it('still fails when a projected image cannot be resolved', async () => {
+    await expect(
+      assembleContext({
+        systemPolicy: 'sys',
+        projection,
+        snapshot,
+        steers: [],
+        injected: [],
+        history: [],
+        budgetTokens: 64_000,
+        media: {
+          async resolve() {
+            throw new Error('missing asset')
+          }
+        }
+      })
+    ).rejects.toThrow('missing asset')
+  })
+
   it('throws CONTEXT_BUDGET_EXCEEDED when summaries alone exceed the budget', async () => {
     await expect(
       assembleContext({

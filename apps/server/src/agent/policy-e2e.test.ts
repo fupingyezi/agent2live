@@ -103,7 +103,7 @@ function setup(): E2ERuntime {
     proposalSchema: 'test-policy-e2e/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxSteps: 1, maxWallTimeMs: 30_000, maxToolCalls: 1, approvalTimeoutMs: 60_000 },
+    limits: { maxWallTimeMs: 30_000, approvalTimeoutMs: 60_000 },
     toolWorkflow: [{ toolId: 'test.guardedEcho', input }]
   })
   const store = createAgentStore({ db, clock: systemClock })

@@ -9,7 +9,7 @@ export const SKILL_READ_INSTRUCTIONS_TOOL_ID = 'skill.read_instructions'
 export const HARNESS_BUILTIN_TOOL_IDS = [
   /** 有 artifact 存储时注册。 */
   'artifact.read',
-  /** maxToolCalls > 0 时自动注入，定义白名单不参与判定。 */
+  /** 定义有业务工具时自动注入，白名单只负责业务工具授权。 */
   'agent.tool_result.read',
   /** 有可等待信号时注册；模型提问依赖它而不是普通工具调用。 */
   'agent.ask_user',

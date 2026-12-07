@@ -360,13 +360,90 @@ describe('openai-compatible chat streaming', () => {
     ).rejects.toMatchObject({ name: 'ProviderError', code: 'PROVIDER_AUTH_FAILED' })
   })
 
-  it('rejects a stream that completes without any content', async () => {
+  it('rejects a stream that completes without any content and names the finish reason', async () => {
     const { baseUrl } = await startSseServer({ frames: [sseFrame('[DONE]')] })
     await expect(
       collect(
         streamOf(providerAt(baseUrl))({ messages: [{ role: 'user', content: 'hi' }] }, { requestId: 'r6' })
       )
-    ).rejects.toMatchObject({ name: 'ProviderError', code: 'PROVIDER_INVALID_RESPONSE' })
+    ).rejects.toMatchObject({
+      name: 'ProviderError',
+      code: 'PROVIDER_INVALID_RESPONSE',
+      message: expect.stringContaining('finish_reason=other'),
+      providerMessage: expect.stringContaining('finish_reason=other')
+    })
+  })
+
+  it('completes with the length finish reason when the output limit is hit before content', async () => {
+    // 推理模型可能把输出预算全部用于 reasoning_content，正文为空但 finish_reason=length；
+    // 这属于截断而不是坏响应，调用方需要拿到 finishReason 才能映射成截断错误。
+    const { baseUrl } = await startSseServer({
+      frames: [
+        sseFrame({ choices: [{ index: 0, delta: { reasoning_content: '想一想' } }] }),
+        sseFrame({ choices: [{ index: 0, delta: {}, finish_reason: 'length' }] }),
+        sseFrame('[DONE]')
+      ]
+    })
+    const { deltas, result } = await collect(
+      streamOf(providerAt(baseUrl))(
+        { messages: [{ role: 'user', content: 'hi' }] },
+        { requestId: 'r-length' }
+      )
+    )
+    expect(deltas).toEqual([])
+    expect(result.text).toBe('')
+    expect(result.finishReason).toBe('length')
+  })
+
+  it('names the finish reason when a stream ends with reasoning only', async () => {
+    const { baseUrl } = await startSseServer({
+      frames: [
+        sseFrame({ choices: [{ index: 0, delta: { reasoning_content: '想一想' } }] }),
+        sseFrame({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }),
+        sseFrame('[DONE]')
+      ]
+    })
+    await expect(
+      collect(
+        streamOf(providerAt(baseUrl))({ messages: [{ role: 'user', content: 'hi' }] }, { requestId: 'r7' })
+      )
+    ).rejects.toMatchObject({
+      name: 'ProviderError',
+      code: 'PROVIDER_INVALID_RESPONSE',
+      message: expect.stringContaining('finish_reason=stop'),
+      providerMessage: expect.stringContaining('reasoning-only')
+    })
+  })
+
+  it('keeps the length finish reason on an empty non-streaming reply', async () => {
+    const { baseUrl } = await startSseServer({
+      frames: [],
+      json: {
+        model: 'plain-model',
+        choices: [{ message: { content: null }, finish_reason: 'length' }]
+      }
+    })
+    const result = await providerAt(baseUrl).generate(
+      { messages: [{ role: 'user', content: 'hi' }] },
+      { requestId: 'r9' }
+    )
+    expect(result.text).toBe('')
+    expect(result.finishReason).toBe('length')
+  })
+
+  it('rejects an empty non-streaming reply and names the finish reason', async () => {
+    const { baseUrl } = await startSseServer({
+      frames: [],
+      json: { choices: [{ message: { content: null }, finish_reason: 'stop' }] }
+    })
+    await expect(
+      providerAt(baseUrl).generate({ messages: [{ role: 'user', content: 'hi' }] }, { requestId: 'r10' })
+    ).rejects.toMatchObject({
+      name: 'ProviderError',
+      code: 'PROVIDER_INVALID_RESPONSE',
+      message: expect.stringContaining('finish_reason=stop'),
+      providerMessage: expect.stringContaining('finish_reason=stop')
+    })
   })
 
   it('keeps the non-streaming generate path intact', async () => {

@@ -21,7 +21,7 @@ function definition(
     proposalSchema: `${id}/1`,
     ambiguityPolicy: 'fail_with_questions',
     projection: { id: `${id}.context`, version: '1.0.0', project: () => [] },
-    limits: { maxSteps: 2, maxWallTimeMs: 10_000, maxToolCalls: 2 },
+    limits: { maxWallTimeMs: 10_000 },
     ...patch
   } as unknown as AgentDefinition
 }
@@ -31,9 +31,7 @@ function coordinator(id: string, childIds: string[], patch: Record<string, unkno
   return definition(id, ['orchestration.dispatch'], {
     kind: 'coordinator',
     limits: {
-      maxSteps: 4,
       maxWallTimeMs: 10_000,
-      maxToolCalls: 4,
       costBudget: { meter: 'tokens', limit: 10_000 }
     },
     orchestration: {
@@ -72,6 +70,7 @@ const PRODUCTION_TOOL_IDS = [
   'layers.import_psd',
   'document.read',
   'selection.inspect',
+  'layer.locate',
   'layer.preview',
   'asset.generate',
   'rig.preview_proposals',
@@ -109,9 +108,7 @@ describe('validateAgentCatalog', () => {
 
   it('surfaces structural errors from the per-definition validator', () => {
     const issues = validateAgentCatalog({
-      definitions: [
-        definition('agent.one', [], { limits: { maxSteps: 0, maxWallTimeMs: 0, maxToolCalls: 0 } })
-      ],
+      definitions: [definition('agent.one', [], { limits: { maxWallTimeMs: 0 } })],
       toolIds: []
     })
     expect(issues.map((entry) => entry.code)).toContain('DEFINITION_INVALID')

@@ -84,6 +84,15 @@ export interface AgentOutputGuardResult {
   issues: AgentOutputIssue[]
 }
 
+/** 预算软收尾的触发维度；计数只记账，真正的收尾来自成本、时间与共享账本。 */
+export const AGENT_BUDGET_REASONS = ['wall_time', 'tokens', 'ledger', 'cost'] as const
+
+export type AgentBudgetReason = (typeof AGENT_BUDGET_REASONS)[number]
+
+export function isAgentBudgetReason(value: unknown): value is AgentBudgetReason {
+  return typeof value === 'string' && (AGENT_BUDGET_REASONS as readonly string[]).includes(value)
+}
+
 /** 步骤边界的累计消耗：检查点携带它，恢复从最近一条继续而不是重新计数。 */
 export interface CheckpointBudget {
   steps: number
@@ -91,6 +100,8 @@ export interface CheckpointBudget {
   inputTokens: number
   outputTokens: number
   costUsd: number
+  /** 已进入软收尾的原因；恢复时直接续在收尾模式，不会退回正常步骤。 */
+  softStop?: AgentBudgetReason | null
 }
 
 export type AgentChunkBody =
@@ -165,6 +176,13 @@ export type AgentChunkBody =
       snapshotRefHash: string | null
     }
   | { kind: 'usage'; usage: AgentUsage }
+  | {
+      kind: 'budget.warning'
+      reason: AgentBudgetReason
+      remainingWallTimeMs: number
+      remainingTokens: number | null
+    }
+  | { kind: 'budget.soft_stop'; reason: AgentBudgetReason; usage: CheckpointBudget }
   | { kind: 'context.truncated'; sections: ContextTruncation[] }
   | {
       kind: 'context.compacted'
@@ -219,6 +237,8 @@ const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
   'external_agent.summary': true,
   checkpoint: true,
   usage: true,
+  'budget.warning': true,
+  'budget.soft_stop': true,
   'context.truncated': true,
   'context.compacted': true,
   'skill.loaded': true,
@@ -296,10 +316,17 @@ export type ToolWorkflowStep =
   | { toolId: string; inputFromSnapshot: (snapshot: unknown) => unknown }
 
 /** definition 共享的预算与步数上限。 */
+/**
+ * 运行边界分两档：墙钟硬上限之外都只是软收尾线。
+ * 步数与工具调用只记账，不再作为终止条件——复杂任务的成本由 token 账本与时间兜底。
+ */
 export interface AgentDefinitionLimits {
-  maxSteps: number
+  /** 硬墙钟：越过即终止，不再给收尾回合。 */
   maxWallTimeMs: number
-  maxToolCalls: number
+  /** 软收尾线占硬墙钟的比例，默认 0.8；到线后禁用工具并允许一步最终输出。 */
+  softStopWallTimeRatio?: number
+  /** 单 run 的 token 软收尾线，默认 200_000；只软收尾，不硬杀。 */
+  softStopTokens?: number
   contextBudgetTokens?: number
   maxOutputTokens?: number
   approvalTimeoutMs?: number
@@ -473,10 +500,14 @@ function validateCommonDefinition(definition: AgentDefinition): string[] {
     limits.contextBudgetTokens,
     limits.maxOutputTokens,
     limits.approvalTimeoutMs,
-    limits.costBudget?.limit
+    limits.costBudget?.limit,
+    limits.softStopTokens
   ]
   const invalidOptionalLimit = optionalLimits.some((value) => value !== undefined && value <= 0)
-  if (limits.maxSteps <= 0 || limits.maxWallTimeMs <= 0 || limits.maxToolCalls < 0 || invalidOptionalLimit) {
+  const invalidSoftStopRatio =
+    limits.softStopWallTimeRatio !== undefined &&
+    (limits.softStopWallTimeRatio <= 0 || limits.softStopWallTimeRatio > 1)
+  if (limits.maxWallTimeMs <= 0 || invalidOptionalLimit || invalidSoftStopRatio) {
     errors.push('LIMITS_NOT_POSITIVE')
   }
   if (definition.proposalSchema.trim().length === 0) {

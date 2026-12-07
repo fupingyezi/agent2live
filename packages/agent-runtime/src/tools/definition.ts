@@ -23,6 +23,14 @@ export const AGENT_TOOL_RESULT_MESSAGE_LIMIT = 200_000
 /** 单个工具输出的上限；为 JSON 信封与转义开销预留余量，保证单条结果必落在消息预算内。 */
 export const AGENT_TOOL_OUTPUT_LIMIT = AGENT_TOOL_RESULT_MESSAGE_LIMIT - 1024
 
+/** 工具产物里可以被模型直接看到的图；assetId 必须已能在媒体解析器里取到字节。 */
+export interface ToolMediaOutput {
+  assetId: string
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp'
+  /** 一句话说明这张图是什么，进入上下文文本；不占用媒体预算。 */
+  label?: string
+}
+
 export interface ToolSpecification<Input = unknown, Output = unknown> {
   id: string
   version: string
@@ -39,6 +47,11 @@ export interface ToolSpecification<Input = unknown, Output = unknown> {
   timeoutMs: number
   maxOutputBytes: number
   concurrency: 'safe' | 'exclusive'
+  /**
+   * 声明产物里的图片。投影在 run 启动时按快照求值，之后不再重算，
+   * 所以运行中产生的图只能靠这里回传；返回值里的 assetId 缺失会让该张图被跳过。
+   */
+  mediaOutputs?: (output: unknown) => ToolMediaOutput[]
 }
 
 export type ToolExecute<Input = unknown, Output = unknown> = (

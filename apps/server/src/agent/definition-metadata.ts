@@ -26,9 +26,13 @@ export function createAgentDefinitionDebugMetadata(
           ? null
           : { id: definition.projection.id, version: definition.projection.version },
       limits: {
-        maxSteps: definition.limits.maxSteps,
         maxWallTimeMs: definition.limits.maxWallTimeMs,
-        maxToolCalls: definition.limits.maxToolCalls,
+        ...(definition.limits.softStopWallTimeRatio === undefined
+          ? {}
+          : { softStopWallTimeRatio: definition.limits.softStopWallTimeRatio }),
+        ...(definition.limits.softStopTokens === undefined
+          ? {}
+          : { softStopTokens: definition.limits.softStopTokens }),
         ...(definition.limits.contextBudgetTokens === undefined
           ? {}
           : { contextBudgetTokens: definition.limits.contextBudgetTokens }),

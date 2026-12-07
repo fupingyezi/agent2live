@@ -222,9 +222,7 @@ const reverseDefinition: AgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: createPromptReverseProjection(ARTWORK_PROMPT_REVERSE_ID, ARTWORK_AGENT_DEFINITION_VERSION),
   limits: {
-    maxSteps: 3,
     maxWallTimeMs: 240_000,
-    maxToolCalls: 0,
     contextBudgetTokens: 64_000
   }
 }
@@ -256,9 +254,7 @@ const suggestionDefinition: AgentDefinition = {
     }
   },
   limits: {
-    maxSteps: 3,
     maxWallTimeMs: 120_000,
-    maxToolCalls: 0,
     contextBudgetTokens: 48_000
   }
 }
@@ -299,9 +295,7 @@ const syncDefinition: AgentDefinition = {
     }
   },
   limits: {
-    maxSteps: 3,
     maxWallTimeMs: 150_000,
-    maxToolCalls: 0,
     contextBudgetTokens: 48_000
   }
 }
@@ -317,9 +311,7 @@ const imageGenerationDefinition: AgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
   limits: {
-    maxSteps: 1,
-    maxWallTimeMs: 150_000,
-    maxToolCalls: 1
+    maxWallTimeMs: 150_000
   },
   toolWorkflow: [
     {

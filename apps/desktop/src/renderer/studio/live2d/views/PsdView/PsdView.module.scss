@@ -706,6 +706,11 @@
   margin: 0;
 }
 
+/* 定位图只作位置参考，宽度收窄以免抢走对比图的视觉重心。 */
+.locateRow {
+  max-width: 168px;
+}
+
 .previewFrame {
   display: flex;
   align-items: center;

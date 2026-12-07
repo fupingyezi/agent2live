@@ -47,7 +47,7 @@ const definition: AgentDefinition = {
   proposalSchema: 'test-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection,
-  limits: { maxSteps: 2, maxWallTimeMs: 60_000, maxToolCalls: 0 }
+  limits: { maxWallTimeMs: 60_000 }
 }
 
 const modelInput = {

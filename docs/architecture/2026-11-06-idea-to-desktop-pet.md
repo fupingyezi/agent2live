@@ -2266,9 +2266,11 @@ interface AgentDefinition {
   allowedTools: string[]
   outputSchema: unknown
   limits: {
-    maxSteps: number
     maxWallTimeMs: number
-    maxToolCalls: number
+    softStopWallTimeRatio?: number
+    softStopTokens?: number
+    contextBudgetTokens?: number
+    maxOutputTokens?: number
     costBudget?: {
       meter: 'usd' | 'tokens'
       limit: number
@@ -2277,7 +2279,10 @@ interface AgentDefinition {
 }
 ```
 
-订阅制 Codex/Claude 只使用步数、时间和工具调用预算；`costBudget` 仅对提供确定性 token 或美元计量的 Provider 启用。应用不根据订阅额度猜测单次 turn 成本。
+墙钟分软硬两线：软线（默认 80%）进入无工具收尾回合，硬线终止运行。单 run token、工作流共享
+账本与 `costBudget` 都只触发软收尾；步数与工具调用只记账，不作为终止条件。订阅制 Codex/Claude
+不启用 `costBudget`，应用不根据订阅额度猜测单次 turn 成本。详见
+`docs/decisions/0011-agent-budget-soft-stop.md`。
 
 SDK 的返回值只允许三类：
 

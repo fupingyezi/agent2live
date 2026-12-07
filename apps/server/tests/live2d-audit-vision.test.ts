@@ -212,7 +212,7 @@ describe('vision audit runtime ownership', () => {
     expect(definition.allowedTools).not.toContain(IMAGE_GENERATE_TOOL_ID)
     expect(definition.outputSchema).toBe(visionObservationSchema)
     expect(definition.proposalSchema).toBe(LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA)
-    expect(definition.limits).toMatchObject({ maxSteps: 2, maxToolCalls: 2 })
+    expect(definition.limits).toMatchObject({})
     expect(validateAgentDefinition(definition)).toEqual([])
   })
 

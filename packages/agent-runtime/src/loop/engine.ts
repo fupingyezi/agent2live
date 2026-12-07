@@ -8,6 +8,7 @@ import type { BudgetLedger } from '../budget/ledger'
 import {
   AgentRuntimeError,
   serializableMessages,
+  type AgentBudgetReason,
   type AgentChunkBody,
   type AgentDefinition,
   type AgentMessage,
@@ -33,13 +34,49 @@ import type { ChunkEmitter } from '../events/emitter'
 import type { ApprovalGate, ApprovalResult } from '../interaction/approval'
 import { compileOutputContract, type CompiledOutputContract } from '../output/contract'
 import { applyCompaction, compactHistory, compactedToolResultText } from '../persistence/compaction'
-import { AGENT_TOOL_RESULT_MESSAGE_LIMIT, toolSpecOf } from '../tools/definition'
+import { AGENT_TOOL_RESULT_MESSAGE_LIMIT, toolSpecOf, type ToolMediaOutput } from '../tools/definition'
 import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/registry'
 
 /** 单批并发的 safe 工具上限：限制同时打开的副作用窗口与首帧事件延迟。 */
 export const MAX_PARALLEL_SAFE_TOOLS = 4
 
+/** 一步工具最多带回几张图：一次前后对比加一张局部裁剪即可覆盖自检需要。 */
+export const RUNTIME_MEDIA_MAX_PER_STEP = 4
+
+/** 图片只保留最近几步：更早的图对当前判断没有增量，还会挤占上下文预算。 */
+export const RUNTIME_MEDIA_MAX_STEPS = 2
+
 export { AGENT_TOOL_RESULT_MESSAGE_LIMIT } from '../tools/definition'
+
+/**
+ * 运行中产出的图按步累积：每步截断到上限，整体只留最近几步，读取时按 assetId 去重。
+ * 去重保留最新的那条，避免同一张图重复出现让模型误判成新版本。
+ */
+export interface RuntimeMediaLedger {
+  push(items: readonly ToolMediaOutput[]): void
+  latest(): ToolMediaOutput[]
+}
+
+export function createRuntimeMediaLedger(
+  maxPerStep = RUNTIME_MEDIA_MAX_PER_STEP,
+  maxSteps = RUNTIME_MEDIA_MAX_STEPS
+): RuntimeMediaLedger {
+  const steps: ToolMediaOutput[][] = []
+  return {
+    push(items) {
+      if (items.length === 0) return
+      steps.push(items.slice(0, maxPerStep))
+      while (steps.length > maxSteps) steps.shift()
+    },
+    latest() {
+      const seen = new Map<string, ToolMediaOutput>()
+      for (const step of steps) {
+        for (const item of step) seen.set(item.assetId, item)
+      }
+      return [...seen.values()]
+    }
+  }
+}
 
 export interface StepInbox {
   claim():
@@ -48,12 +85,38 @@ export interface StepInbox {
   consume?(inputIds: readonly string[]): void | Promise<void>
 }
 
-/** 预算计数由循环显式推进；check 只读取当前计数，重复判定不会改变结果。 */
+/** 单 run 的默认 token 软收尾线：只约束成本，不按执行次数判死。 */
+export const DEFAULT_SOFT_STOP_TOKENS = 200_000
+
+/** 墙钟软收尾线默认占硬墙钟的 80%，剩余时间留给收尾回合。 */
+export const DEFAULT_SOFT_STOP_WALL_TIME_RATIO = 0.8
+
+/** 达到软收尾线 80% 时发一次预算提示，让模型提前收敛。 */
+export const BUDGET_WARNING_RATIO = 0.8
+
+/** 预算判定的三档动作：warning 只提示，soft_stop 禁工具收尾，hard_stop 终止。 */
+export type BudgetStage = 'ok' | 'warning' | 'soft_stop' | 'hard_stop'
+
+interface BudgetStatusFields {
+  usage: CheckpointBudget
+  /** 距硬墙钟的剩余毫秒数；硬停时为 0。 */
+  remainingWallTimeMs: number
+  /** 距 token 软收尾线的剩余量；用于警告注入。 */
+  remainingTokens: number
+}
+
+export type BudgetStatus =
+  | ({ stage: 'ok'; reason: null } & BudgetStatusFields)
+  | ({ stage: Exclude<BudgetStage, 'ok'>; reason: AgentBudgetReason } & BudgetStatusFields)
+
+/** 预算只读取与记账；是否收尾由循环决定，预算本身从不终止 run。 */
 export interface RunBudget {
   advanceStep(): void
   advanceToolCall(): void
   chargeUsage(usage: AgentUsage | null): void
-  check(): string | null
+  status(): BudgetStatus
+  /** 固化软收尾原因：收尾期间的额外消耗不会改写起因，检查点也用它恢复。 */
+  markSoftStop(reason: AgentBudgetReason): void
   snapshot(): CheckpointBudget
 }
 
@@ -65,8 +128,8 @@ export interface RunBudgetOptions {
 }
 
 /**
- * 账本与自身限额同为硬边界：用量先记入共享账本再独立累计，
- * 兄弟 run 的合计消耗会提前终止本 run；未传账本时只看本 run 用量。
+ * 预算以成本为边界：token 账本、单 run token 与可选的美元预算触发软收尾；
+ * 墙钟分软硬两线；步数与工具调用只记账，供事件审计与 UI 展示。
  */
 export function createRunBudget(
   limits: AgentDefinition['limits'],
@@ -78,7 +141,27 @@ export function createRunBudget(
   let inputTokens = options.initial?.inputTokens ?? 0
   let outputTokens = options.initial?.outputTokens ?? 0
   let costUsd = options.initial?.costUsd ?? 0
+  let softStopReason = options.initial?.softStop ?? null
   const startedAt = options.startedAt ?? clock.now()
+  const softStopWallTimeMs =
+    limits.maxWallTimeMs * (limits.softStopWallTimeRatio ?? DEFAULT_SOFT_STOP_WALL_TIME_RATIO)
+  const warningWallTimeMs = softStopWallTimeMs * BUDGET_WARNING_RATIO
+  const softStopTokens = limits.softStopTokens ?? DEFAULT_SOFT_STOP_TOKENS
+
+  const usedTokens = (): number => inputTokens + outputTokens
+  const costUsed = (): number => (limits.costBudget?.meter === 'usd' ? costUsd : usedTokens())
+  const costExhausted = (): boolean =>
+    limits.costBudget !== undefined && costUsed() >= limits.costBudget.limit
+
+  const snapshot = (): CheckpointBudget => ({
+    steps,
+    toolCalls,
+    inputTokens,
+    outputTokens,
+    costUsd,
+    ...(softStopReason === null ? {} : { softStop: softStopReason })
+  })
+
   return {
     advanceStep() {
       steps += 1
@@ -93,21 +176,100 @@ export function createRunBudget(
       costUsd += usage.costUsd ?? 0
       options.ledger?.charge(usage)
     },
-    check() {
-      if (clock.now() - startedAt > limits.maxWallTimeMs) return 'AGENT_BUDGET_WALLTIME'
-      if (steps > limits.maxSteps) return 'AGENT_BUDGET_STEPS'
-      if (toolCalls > limits.maxToolCalls) return 'AGENT_BUDGET_TOOLS'
-      if (limits.costBudget) {
-        const used = limits.costBudget.meter === 'usd' ? costUsd : inputTokens + outputTokens
-        if (used > limits.costBudget.limit) return 'AGENT_BUDGET_COST'
+    status() {
+      const elapsed = clock.now() - startedAt
+      const remainingWallTimeMs = Math.max(0, limits.maxWallTimeMs - elapsed)
+      const usage = snapshot()
+      const softStop = (reason: AgentBudgetReason): BudgetStatus => ({
+        stage: 'soft_stop',
+        reason,
+        usage,
+        remainingWallTimeMs,
+        remainingTokens: Math.max(0, softStopTokens - usedTokens())
+      })
+      const warning = (reason: AgentBudgetReason): BudgetStatus => ({
+        stage: 'warning',
+        reason,
+        usage,
+        remainingWallTimeMs,
+        remainingTokens: Math.max(0, softStopTokens - usedTokens())
+      })
+      if (elapsed > limits.maxWallTimeMs) {
+        return {
+          stage: 'hard_stop',
+          reason: 'wall_time',
+          usage,
+          remainingWallTimeMs: 0,
+          remainingTokens: Math.max(0, softStopTokens - usedTokens())
+        }
       }
-      if (options.ledger?.exhausted()) return 'AGENT_BUDGET_LEDGER'
-      return null
+      // 已固化原因的收尾优先于重新判定：记账继续增长也不会改写收尾起因。
+      if (softStopReason !== null) return softStop(softStopReason)
+      if (elapsed >= softStopWallTimeMs) return softStop('wall_time')
+      if (options.ledger?.exhausted()) return softStop('ledger')
+      if (costExhausted()) return softStop('cost')
+      if (usedTokens() >= softStopTokens) return softStop('tokens')
+      if (options.ledger?.nearExhaustion(BUDGET_WARNING_RATIO)) return warning('ledger')
+      if (elapsed >= warningWallTimeMs) return warning('wall_time')
+      if (limits.costBudget !== undefined && costUsed() >= limits.costBudget.limit * BUDGET_WARNING_RATIO) {
+        return warning('cost')
+      }
+      if (usedTokens() >= softStopTokens * BUDGET_WARNING_RATIO) return warning('tokens')
+      return {
+        stage: 'ok',
+        reason: null,
+        usage,
+        remainingWallTimeMs,
+        remainingTokens: Math.max(0, softStopTokens - usedTokens())
+      }
     },
-    snapshot() {
-      return { steps, toolCalls, inputTokens, outputTokens, costUsd }
+    markSoftStop(reason) {
+      if (softStopReason === null) softStopReason = reason
+    },
+    snapshot
+  }
+}
+
+function budgetLabel(reason: AgentBudgetReason): string {
+  if (reason === 'wall_time') return '运行时间'
+  if (reason === 'ledger') return '共享 token 账本'
+  if (reason === 'cost') return '成本预算'
+  return '单 run token'
+}
+
+/**
+ * 预算提示节：警告时给出剩余额度引导模型收敛；收尾时明确禁用工具并要求立即输出。
+ * 该节随步重算，与运行期媒体一样只在有话说时出现。
+ */
+function budgetNoticeSection(input: {
+  wrapUpReason: AgentBudgetReason | null
+  status: BudgetStatus
+}): ContextSection | null {
+  if (input.wrapUpReason !== null) {
+    return {
+      id: 'budget',
+      kind: 'summary',
+      text: [
+        `预算已到达收尾线（${budgetLabel(input.wrapUpReason)}）。`,
+        '本轮起禁止调用工具；立即基于已有信息输出符合 output contract 的最终 JSON，不要再请求更多数据。'
+      ].join('\n')
     }
   }
+  if (input.status.stage === 'warning') {
+    return {
+      id: 'budget',
+      kind: 'summary',
+      text: `预算接近上限（${budgetLabel(input.status.reason)}）：剩余墙钟约 ${Math.ceil(input.status.remainingWallTimeMs / 1000)} 秒，剩余 token 约 ${input.status.remainingTokens}。请收敛验证并尽快给出最终结果。`
+    }
+  }
+  return null
+}
+
+/** 预算原因到稳定错误码：只在收尾失败或越过硬线时使用。 */
+export function budgetErrorCode(reason: AgentBudgetReason | null): string {
+  if (reason === 'wall_time') return 'AGENT_BUDGET_WALLTIME'
+  if (reason === 'ledger') return 'AGENT_BUDGET_LEDGER'
+  return 'AGENT_BUDGET_COST'
 }
 
 export type LoopOutcome =
@@ -165,6 +327,10 @@ export interface LoopInput {
     injected: readonly string[]
     history: AgentMessage[]
     skillSections?: ContextSection[]
+    /** 运行中工具产出的图；投影按启动快照求值，只有这里能把新图带进下一步。 */
+    runtimeMedia?: ContextSection
+    /** 预算警告或收尾指令；随步重算，不进入投影与检查点。 */
+    budgetNotice?: ContextSection
     outputContract?: CompiledOutputContract
   }) => Promise<{
     messages: AgentMessage[]
@@ -773,6 +939,41 @@ async function enforceToolResultBudget(
 }
 
 /**
+ * 收集本批成功调用声明的图片。声明函数抛错只丢这一批图：回传是增强，
+ * 不能因为某个工具写错 mediaOutputs 就让整轮运行失败。
+ */
+function collectSlotMedia(input: LoopInput, slots: readonly ToolSlot[]): ToolMediaOutput[] {
+  const items: ToolMediaOutput[] = []
+  for (const slot of slots) {
+    if (slot.kind !== 'executable') continue
+    const outcome = slot.outcome
+    if (!outcome?.ok) continue
+    const spec = input.registry.resolve(slot.prepared.toolId, slot.prepared.toolVersion)
+    if (!spec?.mediaOutputs) continue
+    try {
+      items.push(...spec.mediaOutputs(outcome.output))
+    } catch {
+      // 无效声明按无图片处理
+    }
+  }
+  return items
+}
+
+/** 图片节只在确实有图时出现，避免空 section 固定占用上下文文本与 hash。 */
+function runtimeMediaSection(items: readonly ToolMediaOutput[]): ContextSection | null {
+  if (items.length === 0) return null
+  return {
+    id: 'tool-output-media',
+    kind: 'sampled',
+    text: [
+      '最近两步工具产出的图，可直接查看：',
+      ...items.map((item) => `- ${item.assetId}${item.label ? `：${item.label}` : ''}`)
+    ].join('\n'),
+    media: items.map((item) => ({ assetId: item.assetId, mimeType: item.mimeType }))
+  }
+}
+
+/**
  * 一批调用共享请求阶段：预算、requested、prepared、授权按原顺序逐条完成，
  * started 帧按顺序发出后才并发执行；结果仍按原顺序记录。
  * 返回非空表示本 run 在此终止，不再启动后续批次。
@@ -782,7 +983,8 @@ async function runToolGroup(
   group: readonly ProviderToolCall[],
   history: AgentMessage[],
   estimatedTokens: number,
-  toolResultSeqs?: Map<string, number>
+  toolResultSeqs?: Map<string, number>,
+  runtimeMedia?: RuntimeMediaLedger
 ): Promise<LoopOutcome | null> {
   const remainingContextTokens = Math.max(
     0,
@@ -790,18 +992,13 @@ async function runToolGroup(
   )
   const slots: ToolSlot[] = []
   let cancelledBeforeStart = false
-  let budgetCode: string | null = null
   for (const call of group) {
     if (cancelled(input.signal)) {
       cancelledBeforeStart = true
       break
     }
+    // 工具次数只记账不设闸门：成本与时间由预算状态机在模型步边界判定。
     input.budget.advanceToolCall()
-    const code = input.budget.check()
-    if (code) {
-      budgetCode = code
-      break
-    }
     const attempt = await prepareInvocation(input, call, remainingContextTokens)
     slots.push(attempt.slot)
     if (attempt.kind === 'cancelled') {
@@ -818,6 +1015,7 @@ async function runToolGroup(
   await Promise.all(executable.map((slot) => executeSlot(input, slot)))
   const recordStartIndex = history.length
   const recorded = await recordSlots(input, slots, history, toolResultSeqs)
+  runtimeMedia?.push(collectSlotMedia(input, slots))
   if (recorded.unknownCode !== null) {
     await input.emitter.emit({ kind: 'error', code: recorded.unknownCode, retryable: false })
     return { status: 'unknown_outcome', code: recorded.unknownCode }
@@ -827,7 +1025,6 @@ async function runToolGroup(
     return { status: 'failed', code: recorded.askTimedOutCode }
   }
   if (recorded.cancelled) return { status: 'cancelled' }
-  if (budgetCode !== null) return { status: 'failed', code: budgetCode }
   await enforceToolResultBudget(input, history, recordStartIndex, toolResultSeqs ?? new Map())
   return null
 }
@@ -838,14 +1035,15 @@ async function runToolBatches(
   calls: readonly ProviderToolCall[],
   history: AgentMessage[],
   estimatedTokens: number,
-  toolResultSeqs?: Map<string, number>
+  toolResultSeqs?: Map<string, number>,
+  runtimeMedia?: RuntimeMediaLedger
 ): Promise<LoopOutcome | null> {
   let index = 0
   while (index < calls.length) {
     if (cancelled(input.signal)) return { status: 'cancelled' }
     const group = toolGroupAt(input, calls, index)
     index += group.length
-    const outcome = await runToolGroup(input, group, history, estimatedTokens, toolResultSeqs)
+    const outcome = await runToolGroup(input, group, history, estimatedTokens, toolResultSeqs, runtimeMedia)
     if (outcome) return outcome
   }
   return null
@@ -1106,8 +1304,13 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
     if (cancelled(input.signal)) return { status: 'cancelled' }
     input.budget.advanceStep()
     input.budget.advanceToolCall()
-    const budgetCode = input.budget.check()
-    if (budgetCode) return { status: 'failed', code: budgetCode }
+    // 确定性工作流没有模型收尾可降级，只保留墙钟硬停。
+    const budgetStatus = input.budget.status()
+    if (budgetStatus.stage === 'hard_stop') {
+      const code = budgetErrorCode(budgetStatus.reason)
+      await input.emitter.emit({ kind: 'error', code, retryable: false })
+      return { status: 'failed', code }
+    }
     await input.emitter.emit(checkpointBody(input, input.budget.snapshot().steps))
     const stepInput = resolveWorkflowStepInput(step, input.snapshot)
     const call: ProviderToolCall = {
@@ -1192,19 +1395,53 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
   const history: AgentMessage[] = [...(input.initialHistory ?? [])]
   // 工具结果的持久 seq 在恢复时从既有事件继续填充；压缩只按这份映射认定可折叠的调用。
   const toolResultSeqs = new Map(input.initialToolResultSeqs ?? [])
+  // 运行中产出的图按步累积；它不进入检查点，恢复后从后续工具调用重新积累。
+  const runtimeMedia = createRuntimeMediaLedger()
+  // 软收尾原因随检查点恢复：已收尾的 run 恢复后直接续在收尾回合，不退回正常步骤。
+  let wrapUpReason: AgentBudgetReason | null = input.budget.snapshot().softStop ?? null
+  // 恢复时原收尾事件已在检查点之前落链，不重复发射。
+  let softStopAnnounced = wrapUpReason !== null
+  let warningAnnounced = false
   // 会话前缀不是本 run 的折叠对象；恢复后的边界必须从本 run 第一条消息起算。
   const historyBaseLength = input.historyBaseLength ?? input.initialHistory?.length ?? 0
   while (true) {
     if (cancelled(input.signal)) return { status: 'cancelled' }
     input.budget.advanceStep()
-    const budgetCode = input.budget.check()
-    if (budgetCode) return { status: 'failed', code: budgetCode }
+    const budgetStatus = input.budget.status()
+    if (budgetStatus.stage === 'hard_stop') {
+      const code = budgetErrorCode(budgetStatus.reason)
+      await input.emitter.emit({ kind: 'error', code, retryable: false })
+      return { status: 'failed', code }
+    }
+    if (budgetStatus.stage === 'soft_stop' && wrapUpReason === null) {
+      wrapUpReason = budgetStatus.reason
+      input.budget.markSoftStop(wrapUpReason)
+      if (!softStopAnnounced) {
+        softStopAnnounced = true
+        await input.emitter.emit({
+          kind: 'budget.soft_stop',
+          reason: wrapUpReason,
+          usage: budgetStatus.usage
+        })
+      }
+    }
+    if (budgetStatus.stage === 'warning' && wrapUpReason === null && !warningAnnounced) {
+      warningAnnounced = true
+      await input.emitter.emit({
+        kind: 'budget.warning',
+        reason: budgetStatus.reason,
+        remainingWallTimeMs: budgetStatus.remainingWallTimeMs,
+        remainingTokens: budgetStatus.remainingTokens
+      })
+    }
+    const budgetNotice = budgetNoticeSection({ wrapUpReason, status: budgetStatus })
     // 压缩先于边界检查点：检查点链尾落在压缩事件之后，按它恢复得到同一份历史。
     await compactHistoryAtStep(input, history, toolResultSeqs, historyBaseLength)
     await input.emitter.emit(checkpointBody(input, input.budget.snapshot().steps))
 
     const stepInput = await input.inbox.claim()
     await input.emitter.emit({ kind: 'status', phase: 'thinking' })
+    const mediaSection = runtimeMediaSection(runtimeMedia.latest())
     let assembled: {
       messages: AgentMessage[]
       contextHash: string
@@ -1219,6 +1456,8 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         injected: stepInput.injected,
         history: historyForNextStep(history),
         ...(structuredOutputs ? {} : { outputContract }),
+        ...(mediaSection ? { runtimeMedia: mediaSection } : {}),
+        ...(budgetNotice ? { budgetNotice } : {}),
         ...(input.skillSections ? { skillSections: input.skillSections } : {})
       })
     } catch (error) {
@@ -1230,9 +1469,11 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       await input.emitter.emit({ kind: 'context.truncated', sections: assembled.truncations })
     }
 
-    const toolSpecs = input.registry
-      .listFor(input.allowedTools ?? input.definition.allowedTools)
-      .map(toolSpecOf)
+    // 收尾回合不提供工具：模型只能基于已有证据给最终输出。
+    const toolSpecs =
+      wrapUpReason === null
+        ? input.registry.listFor(input.allowedTools ?? input.definition.allowedTools).map(toolSpecOf)
+        : []
     const toolSchemaHash = hashCanonical(toolSpecs)
     const systemHash = hashCanonical(input.definition.systemPolicy)
     // 工具调用步骤不能使用 strict JSON Schema：约束的是最终 proposal，会诱使模型跳过工具。
@@ -1298,6 +1539,8 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       await input.inbox.consume?.(stepInput.inputIds)
     }
 
+    // 本次请求是否已经处于收尾模式：决定响应带工具调用时是跳过还是判违约。
+    const wrapUpAtRequest = wrapUpReason !== null
     let response
     try {
       response = await input.gateway.chat({
@@ -1321,9 +1564,30 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     } catch (error) {
       if (cancelled(input.signal)) return { status: 'cancelled' }
       const code = error instanceof AgentRuntimeError ? error.code : 'AGENT_PROVIDER_FAILED'
+      // 事件流必须留下失败码：只写 run 行的错误码会让恢复与排障都丢上下文。
+      await input.emitter.emit({ kind: 'error', code, retryable: false })
       return { status: 'failed', code }
     }
     input.budget.chargeUsage(response.usage)
+    // 这次响应可能刚好把账本或 token 推过软线：本轮的工具调用不再执行，下一步转收尾。
+    const afterUsage = input.budget.status()
+    if (afterUsage.stage === 'hard_stop') {
+      const code = budgetErrorCode(afterUsage.reason)
+      await input.emitter.emit({ kind: 'error', code, retryable: false })
+      return { status: 'failed', code }
+    }
+    if (afterUsage.stage === 'soft_stop' && wrapUpReason === null) {
+      wrapUpReason = afterUsage.reason
+      input.budget.markSoftStop(wrapUpReason)
+      if (!softStopAnnounced) {
+        softStopAnnounced = true
+        await input.emitter.emit({
+          kind: 'budget.soft_stop',
+          reason: wrapUpReason,
+          usage: afterUsage.usage
+        })
+      }
+    }
     if (response.finishReason === 'length') {
       await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_TRUNCATED', retryable: false })
       return { status: 'failed', code: 'AGENT_OUTPUT_TRUNCATED' }
@@ -1332,16 +1596,29 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       kind: 'usage',
       usage: response.usage ?? { inputTokens: null, outputTokens: null, costUsd: null }
     })
-    await input.emitter.emit({
-      kind: 'assistant.message',
-      text: response.text,
-      toolCalls: response.toolCalls,
-      requestHash,
-      toolSchemaHash,
-      request
-    })
+    // 跨线后才到达的调用会整批丢弃：不写 assistant.message，事件流与模型可见历史保持一致，
+    // 恢复时的请求 hash 复算不会看到一条悬空的 tool_calls。
+    const droppedToolCalls = wrapUpReason !== null && !wrapUpAtRequest && response.toolCalls.length > 0
+    if (!droppedToolCalls) {
+      await input.emitter.emit({
+        kind: 'assistant.message',
+        text: response.text,
+        toolCalls: response.toolCalls,
+        requestHash,
+        toolSchemaHash,
+        request
+      })
+    }
 
     if (response.toolCalls.length > 0) {
+      if (wrapUpReason !== null) {
+        // 请求时还没收尾、响应回来才跨线：丢弃这批调用，下一步改用无工具收尾请求。
+        if (!wrapUpAtRequest) continue
+        // 收尾回合本就没有提供工具，仍返回调用说明响应与契约不符。
+        const code = budgetErrorCode(wrapUpReason)
+        await input.emitter.emit({ kind: 'error', code, retryable: false })
+        return { status: 'failed', code }
+      }
       if (userMessage) {
         history.push({
           ...userMessage,
@@ -1360,7 +1637,8 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         response.toolCalls,
         history,
         assembled.estimatedTokens,
-        toolResultSeqs
+        toolResultSeqs,
+        runtimeMedia
       )
       if (toolOutcome) return toolOutcome
       continue
@@ -1388,8 +1666,10 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         issues: parsed.issues
       })
       if (outputRepairs >= maxOutputRepairs) {
-        await input.emitter.emit({ kind: 'error', code: parsed.code, retryable: false })
-        return { status: 'failed', code: parsed.code }
+        // 收尾回合仍给不出合法输出时，失败原因回到预算本身，避免把降级失败报成 schema 错误。
+        const code = wrapUpReason === null ? parsed.code : budgetErrorCode(wrapUpReason)
+        await input.emitter.emit({ kind: 'error', code, retryable: false })
+        return { status: 'failed', code }
       }
       outputRepairs += 1
       if (userMessage) {
@@ -1417,7 +1697,13 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     // 守卫只在 schema/动态 guard 已通过后运行：拒绝时不产生 proposal/child result。
     const guard = await evaluateCompletionGuard(input)
     if (!guard.ok) return { status: 'failed', code: guard.code }
-    const output = parsed.output === null ? null : applyDegradedBy(parsed.output, guard.degradedBy)
+    const baseOutput = parsed.output === null ? null : applyDegradedBy(parsed.output, guard.degradedBy)
+    // 预算收尾只标在输出信封上，不重算 proposalHash：业务 payload 保持模型原样。
+    const budgetDegradedBy = wrapUpReason === null ? [] : [`budget:${wrapUpReason}`]
+    const output =
+      baseOutput !== null && baseOutput.kind === 'proposal' && budgetDegradedBy.length > 0
+        ? { ...baseOutput, degradedBy: [...(baseOutput.degradedBy ?? []), ...budgetDegradedBy] }
+        : baseOutput
     if (output !== null) {
       await emitFinalChunk(input, output)
     } else if (guard.degradedBy && guard.degradedBy.length > 0) {
@@ -1427,6 +1713,14 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         code: 'AGENT_CHILD_FAILED',
         retryable: false,
         details: { degradedBy: guard.degradedBy }
+      })
+    } else if (wrapUpReason !== null) {
+      // 收尾回合没有产出可承载标记的 proposal，同样留一条预算审计。
+      await input.emitter.emit({
+        kind: 'error',
+        code: budgetErrorCode(wrapUpReason),
+        retryable: false,
+        details: { degradedBy: budgetDegradedBy }
       })
     }
     await input.emitter.emit(checkpointBody(input, input.budget.snapshot().steps + 1))

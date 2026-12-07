@@ -410,6 +410,20 @@ describe('PsdView', () => {
     expect(within(card).getByText('校验未通过')).toBeInTheDocument()
   })
 
+  it('marks a degraded candidate as having incomplete evidence', async () => {
+    layerCandidates = [
+      candidate({
+        context: { targetLayerIds: ['face'], degradedBy: ['budget:wall_time'] },
+        candidateState: candidateState({ faceOpacity: 0.5 })
+      })
+    ]
+    renderPage()
+    await waitForPage()
+
+    const card = await screen.findByTestId('layer-candidate-cand-1')
+    expect(within(card).getByText('部分子任务未完成，证据可能不完整。')).toBeInTheDocument()
+  })
+
   it('renders intent, review checks, before/after evidence and the candidate actions', async () => {
     layerCandidates = [
       candidate({
@@ -462,6 +476,7 @@ describe('PsdView', () => {
       expect(mutationApi.startLayerAgentRun).toHaveBeenCalledWith('doc-layers', {
         intent: '让脸更柔和',
         selectionMaskAssetId: 'mask-asset',
+        selectionLayerId: 'face',
         targetLayerIds: ['face'],
         expectedDocumentRowVersion: 4
       })

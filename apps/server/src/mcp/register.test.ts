@@ -259,7 +259,7 @@ function mcpDefinition(modelName: string, input: unknown, allowedTools?: string[
     proposalSchema: 'test-mcp/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxSteps: 1, maxWallTimeMs: 30_000, maxToolCalls: 1 },
+    limits: { maxWallTimeMs: 30_000 },
     toolWorkflow: [{ toolId: modelName, input }]
   }
 }

@@ -427,7 +427,7 @@ describe('run skill bindings', () => {
       ambiguityPolicy: 'fail_with_questions',
       projection: null,
       skills: [ref],
-      limits: { maxSteps: 2, maxWallTimeMs: 60_000, maxToolCalls: 0 }
+      limits: { maxWallTimeMs: 60_000 }
     }
   }
 

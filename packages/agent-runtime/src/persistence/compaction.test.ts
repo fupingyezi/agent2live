@@ -35,7 +35,7 @@ function definition(overrides: Partial<SingleAgentDefinition> = {}): SingleAgent
     proposalSchema: 'test-proposal/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxSteps: 5, maxWallTimeMs: 60_000, maxToolCalls: 12 },
+    limits: { maxWallTimeMs: 60_000 },
     ...overrides
   }
 }
@@ -178,7 +178,7 @@ async function runCompactionScenario(contextBudgetTokens: number) {
   const { gateway, calls } = gatewayOf(eightResultResponses())
   const active = definition({
     allowedTools: ['test.blob'],
-    limits: { maxSteps: 5, maxWallTimeMs: 60_000, maxToolCalls: 12, contextBudgetTokens }
+    limits: { maxWallTimeMs: 60_000, contextBudgetTokens }
   })
   const { input, durable } = baseInput(registry, active, gateway)
   const outcome = await runLoop({ ...input, gateway })

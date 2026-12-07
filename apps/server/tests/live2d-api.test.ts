@@ -239,7 +239,7 @@ function proposalDefinition(): AgentDefinition {
     proposalSchema: PROPOSAL_SCHEMA,
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxSteps: 2, maxWallTimeMs: 30_000, maxToolCalls: 2 },
+    limits: { maxWallTimeMs: 30_000 },
     toolWorkflow: [
       {
         toolId: PROPOSAL_TOOL_ID,

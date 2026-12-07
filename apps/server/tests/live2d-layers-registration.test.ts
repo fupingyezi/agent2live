@@ -172,7 +172,7 @@ describe('live2d layers decomposition registration', () => {
       allowedTools: [LAYERS_DECOMPOSE_TOOL_ID],
       proposalSchema: LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
       projection: null,
-      limits: { maxSteps: 1, maxToolCalls: 1 }
+      limits: {}
     })
     expect(validateAgentDefinition(live2dLayerDecomposeDefinition)).toEqual([])
     expect(live2dLayerAgentDefinitions.map((definition) => definition.id)).toEqual(

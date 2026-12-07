@@ -24,7 +24,7 @@ function definition(overrides: Record<string, unknown> = {}): AgentDefinition {
     proposalSchema: 'test-proposal/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 },
+    limits: { maxWallTimeMs: 60_000 },
     ...overrides
   } as unknown as AgentDefinition
 }
@@ -76,23 +76,36 @@ describe('validateAgentDefinition', () => {
   })
 
   it('rejects non-positive limits', () => {
+    expect(validateAgentDefinition(definition({ limits: { maxWallTimeMs: 0 } }))).toContain(
+      'LIMITS_NOT_POSITIVE'
+    )
+  })
+
+  it('rejects soft stop thresholds outside their valid ranges', () => {
     expect(
-      validateAgentDefinition(definition({ limits: { maxSteps: 0, maxWallTimeMs: 60_000, maxToolCalls: 2 } }))
+      validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, softStopTokens: 0 } }))
     ).toContain('LIMITS_NOT_POSITIVE')
+    for (const ratio of [0, 1.5]) {
+      expect(
+        validateAgentDefinition(
+          definition({ limits: { maxWallTimeMs: 60_000, softStopWallTimeRatio: ratio } })
+        )
+      ).toContain('LIMITS_NOT_POSITIVE')
+    }
   })
 
   it('rejects non-positive optional limits', () => {
     expect(
       validateAgentDefinition(
         definition({
-          limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2, contextBudgetTokens: 0 }
+          limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 0 }
         })
       )
     ).toContain('LIMITS_NOT_POSITIVE')
     expect(
       validateAgentDefinition(
         definition({
-          limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2, approvalTimeoutMs: -1 }
+          limits: { maxWallTimeMs: 60_000, approvalTimeoutMs: -1 }
         })
       )
     ).toContain('LIMITS_NOT_POSITIVE')
@@ -100,9 +113,7 @@ describe('validateAgentDefinition', () => {
       validateAgentDefinition(
         definition({
           limits: {
-            maxSteps: 3,
             maxWallTimeMs: 60_000,
-            maxToolCalls: 2,
             costBudget: { meter: 'usd', limit: 0 }
           }
         })
@@ -291,9 +302,7 @@ describe('orchestration definition validation', () => {
     maxConcurrentReadOnly: 2
   }
   const orchestrationLimits = {
-    maxSteps: 3,
     maxWallTimeMs: 60_000,
-    maxToolCalls: 2,
     costBudget: { meter: 'tokens' as const, limit: 1000 }
   }
 
@@ -326,9 +335,7 @@ describe('orchestration definition validation', () => {
           orchestration,
           allowedTools: ['orchestration.dispatch'],
           limits: {
-            maxSteps: 3,
             maxWallTimeMs: 60_000,
-            maxToolCalls: 2,
             costBudget: { meter: 'usd', limit: 1 }
           }
         })

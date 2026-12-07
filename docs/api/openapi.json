@@ -20324,6 +20324,11 @@
                     "minLength": 1,
                     "maxLength": 64
                   },
+                  "selectionLayerId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
                   "targetLayerIds": {
                     "type": "array",
                     "items": {
@@ -20373,6 +20378,7 @@
                 "required": [
                   "intent",
                   "selectionMaskAssetId",
+                  "selectionLayerId",
                   "targetLayerIds",
                   "expectedDocumentRowVersion"
                 ],
@@ -27412,13 +27418,13 @@
           "limits": {
             "type": "object",
             "properties": {
-              "maxSteps": {
-                "type": "number"
-              },
               "maxWallTimeMs": {
                 "type": "number"
               },
-              "maxToolCalls": {
+              "softStopWallTimeRatio": {
+                "type": "number"
+              },
+              "softStopTokens": {
                 "type": "number"
               },
               "contextBudgetTokens": {
@@ -27450,9 +27456,7 @@
               }
             },
             "required": [
-              "maxSteps",
-              "maxWallTimeMs",
-              "maxToolCalls"
+              "maxWallTimeMs"
             ],
             "additionalProperties": false,
             "description": "步骤、时间、工具和上下文限制"
@@ -27492,9 +27496,9 @@
             "version": "1.0.0"
           },
           "limits": {
-            "maxSteps": 1,
             "maxWallTimeMs": 120000,
-            "maxToolCalls": 0,
+            "softStopWallTimeRatio": 0.8,
+            "softStopTokens": 200000,
             "contextBudgetTokens": 32000
           },
           "internal": false

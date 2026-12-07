@@ -93,7 +93,7 @@ function fakeDomainDefinition(overrides: Record<string, unknown> = {}): AgentDef
     proposalSchema: 'test-domain/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxSteps: 2, maxWallTimeMs: 60_000, maxToolCalls: 2 },
+    limits: { maxWallTimeMs: 60_000 },
     toolWorkflow: [{ toolId: 'test.domain.tool', input: {} }],
     ...overrides
   } as unknown as AgentDefinition
@@ -1108,9 +1108,7 @@ describe('createAgentRuntime domain composition', () => {
                 kind: 'coordinator',
                 allowedTools: ['test.domain.tool', 'orchestration.dispatch'],
                 limits: {
-                  maxSteps: 2,
                   maxWallTimeMs: 60_000,
-                  maxToolCalls: 2,
                   costBudget: { meter: 'tokens', limit: 1000 }
                 },
                 orchestration: {

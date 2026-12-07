@@ -55,7 +55,7 @@ const echoDefinition: AgentDefinition = {
   proposalSchema: 'test-echo-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxSteps: 1, maxWallTimeMs: 30_000, maxToolCalls: 1 },
+  limits: { maxWallTimeMs: 30_000 },
   toolWorkflow: [{ toolId: 'test.echo', input: {} }]
 }
 
@@ -78,9 +78,7 @@ const coordinatorDefinition: AgentDefinition = {
     maxConcurrentReadOnly: 1
   },
   limits: {
-    maxSteps: 3,
     maxWallTimeMs: 30_000,
-    maxToolCalls: 2,
     costBudget: { meter: 'tokens', limit: 10_000 }
   }
 }
@@ -175,7 +173,7 @@ function testServices(
             proposalSchema: 'test-echo-proposal/1',
             ambiguityPolicy: 'fail_with_questions',
             projection: null,
-            limits: { maxSteps: 1, maxWallTimeMs: 30_000, maxToolCalls: 1 },
+            limits: { maxWallTimeMs: 30_000 },
             internal: false
           }
         ]

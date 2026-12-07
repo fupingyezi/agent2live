@@ -139,6 +139,113 @@ const CandidatePreview: React.FC<CandidatePreviewProps> = ({ assetId, label }) =
   )
 }
 
+/** 单个像素的 RGBA 差超过该值才算变化；低于它的差异多来自压缩噪声。 */
+const DIFF_CHANNEL_THRESHOLD = 24
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image()
+    image.onload = () => resolve(image)
+    image.onerror = () => reject(new Error('image load failed'))
+    image.src = url
+  })
+}
+
+/**
+ * 在「修改后」上描出差异区域：只画边界不涂内部，用户能同时看到改了什么和改到哪。
+ * 两张图由同一预览服务生成、尺寸一致；读取失败（如尺寸不符）时返回 null 由调用方回退。
+ */
+async function markDifferences(beforeUrl: string, afterUrl: string): Promise<string | null> {
+  const [before, after] = await Promise.all([loadImage(beforeUrl), loadImage(afterUrl)])
+  const width = after.naturalWidth
+  const height = after.naturalHeight
+  if (width === 0 || height === 0) return null
+  if (before.naturalWidth !== width || before.naturalHeight !== height) return null
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const context = canvas.getContext('2d')
+  const scratch = document.createElement('canvas')
+  scratch.width = width
+  scratch.height = height
+  const scratchContext = scratch.getContext('2d')
+  if (!context || !scratchContext) return null
+  context.drawImage(after, 0, 0)
+  scratchContext.drawImage(before, 0, 0)
+  const afterPixels = context.getImageData(0, 0, width, height)
+  const beforePixels = scratchContext.getImageData(0, 0, width, height)
+  const differs = new Uint8Array(width * height)
+  for (let index = 0; index < differs.length; index += 1) {
+    const offset = index * 4
+    const delta =
+      Math.abs((afterPixels.data[offset] ?? 0) - (beforePixels.data[offset] ?? 0)) +
+      Math.abs((afterPixels.data[offset + 1] ?? 0) - (beforePixels.data[offset + 1] ?? 0)) +
+      Math.abs((afterPixels.data[offset + 2] ?? 0) - (beforePixels.data[offset + 2] ?? 0)) +
+      Math.abs((afterPixels.data[offset + 3] ?? 0) - (beforePixels.data[offset + 3] ?? 0))
+    if (delta > DIFF_CHANNEL_THRESHOLD) differs[index] = 1
+  }
+  context.fillStyle = 'rgba(255, 59, 48, 0.9)'
+  for (let y = 1; y < height - 1; y += 1) {
+    for (let x = 1; x < width - 1; x += 1) {
+      const index = y * width + x
+      if (differs[index] === 0) continue
+      const boundary =
+        differs[index - 1] === 0 ||
+        differs[index + 1] === 0 ||
+        differs[index - width] === 0 ||
+        differs[index + width] === 0
+      if (boundary) context.fillRect(x - 1, y - 1, 2, 2)
+    }
+  }
+  return canvas.toDataURL('image/png')
+}
+
+/** 差异描边叠在修改后图上；失败时直接显示原图，不额外提示。 */
+const DiffPreview: React.FC<{ beforeAssetId: string | null; afterAssetId: string | null }> = ({
+  beforeAssetId,
+  afterAssetId
+}) => {
+  const before = useAssetUrl(beforeAssetId)
+  const after = useAssetUrl(afterAssetId)
+  const [marked, setMarked] = React.useState<string | null>(null)
+  React.useEffect(() => {
+    setMarked(null)
+    if (before.url === null || after.url === null) return
+    let cancelled = false
+    void markDifferences(before.url, after.url)
+      .then((result) => {
+        if (!cancelled) setMarked(result)
+      })
+      .catch(() => {
+        if (!cancelled) setMarked(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [before.url, after.url])
+  const source = marked ?? after.url
+  return (
+    <figure className={styles.preview}>
+      <span className={styles.previewFrame}>
+        {source ? <Thumbnail src={source} alt="修改后" /> : <span className={styles.muted}>无预览</span>}
+      </span>
+      <figcaption className={styles.caption}>修改后</figcaption>
+    </figure>
+  )
+}
+
+/** 定位图来自候选证据；旧候选没有这个字段时整行不渲染。 */
+function locateAssetIdOf(candidate: Live2DEditRunDto): string | null {
+  const value = candidate.evidence.locateAssetId
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+/** 候选上下文记录失败的子任务或预算收尾原因；完整运行没有这个字段。 */
+function degradedByOf(candidate: Live2DEditRunDto): string[] {
+  const value = candidate.context['degradedBy']
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
+}
+
 const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
   candidate,
   document,
@@ -160,6 +267,8 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
   const checksPassed = review.checks.every((check) => check.passed)
   const acceptsDirectly = !review.stale && !review.blocked && candidate.status === 'preview_ready'
   const acceptDisabled = busy || dirty || !acceptsDirectly
+  const locateAssetId = locateAssetIdOf(candidate)
+  const degradedBy = degradedByOf(candidate)
 
   return (
     <article
@@ -178,8 +287,16 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
       <p className={styles.candidateSummary}>{summary ?? candidate.intent}</p>
       <div className={styles.comparison}>
         <CandidatePreview assetId={candidate.beforeAssetIds[0] ?? null} label="修改前" />
-        <CandidatePreview assetId={candidate.afterAssetIds[0] ?? null} label="修改后" />
+        <DiffPreview
+          beforeAssetId={candidate.beforeAssetIds[0] ?? null}
+          afterAssetId={candidate.afterAssetIds[0] ?? null}
+        />
       </div>
+      {locateAssetId === null ? null : (
+        <div className={styles.locateRow}>
+          <CandidatePreview assetId={locateAssetId} label="在原画上的位置" />
+        </div>
+      )}
       <ul className={styles.checkList} aria-label="改动校验">
         {review.checks.map((check) => (
           <li
@@ -196,6 +313,9 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
           </li>
         ))}
       </ul>
+      {degradedBy.length > 0 ? (
+        <InlineNotice tone="warning">部分子任务未完成，证据可能不完整。</InlineNotice>
+      ) : null}
       {notice !== null ? (
         <InlineNotice tone={review.stale ? 'warning' : 'danger'}>{notice}</InlineNotice>
       ) : null}
@@ -335,6 +455,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       const started = await startLayerAgentRun(document.id, {
         intent,
         selectionMaskAssetId: asset.id,
+        selectionLayerId: selection.layerId,
         targetLayerIds,
         expectedDocumentRowVersion: document.rowVersion,
         ...(chat.currentSessionId === null ? {} : { sessionId: chat.currentSessionId }),
@@ -447,9 +568,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       onDeleteSession={chat.archiveSession}
       onManageModels={() => navigate('/settings/providers')}
       dock={
-        candidatesQuery.isError ? (
-          <InlineNotice tone="danger">改动读取失败，请稍后重试。</InlineNotice>
-        ) : null
+        candidatesQuery.isError ? <InlineNotice tone="danger">改动读取失败，请稍后重试。</InlineNotice> : null
       }
       composerReferences={chips}
       composerHint={composerHint}

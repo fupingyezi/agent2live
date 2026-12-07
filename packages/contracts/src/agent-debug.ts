@@ -4,9 +4,9 @@ const toolSideEffectSchema = z.enum(['none', 'read', 'proposal', 'workspace-writ
 
 const agentLimitsSchema = z
   .object({
-    maxSteps: z.number().int().positive(),
     maxWallTimeMs: z.number().int().positive(),
-    maxToolCalls: z.number().int().nonnegative(),
+    softStopWallTimeRatio: z.number().gt(0).lte(1).optional(),
+    softStopTokens: z.number().int().positive().optional(),
     contextBudgetTokens: z.number().int().positive().optional(),
     approvalTimeoutMs: z.number().int().positive().optional(),
     costBudget: z

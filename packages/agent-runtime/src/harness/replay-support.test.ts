@@ -33,6 +33,35 @@ describe('recoverLastCheckpoint', () => {
     expect(recoverLastCheckpoint(events, null)).toEqual({ ok: true, budget: budgetOf(2) })
   })
 
+  it('restores the recorded soft stop reason', () => {
+    const budget = {
+      steps: 1,
+      toolCalls: 0,
+      inputTokens: 10,
+      outputTokens: 5,
+      costUsd: 0,
+      softStop: 'ledger'
+    }
+    const events = [checkpointOf(1, { stepIndex: 1, lastSeq: 0, budget })]
+    expect(recoverLastCheckpoint(events, null)).toEqual({ ok: true, budget })
+  })
+
+  it('rejects an unknown soft stop reason', () => {
+    const budget = {
+      steps: 1,
+      toolCalls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+      softStop: 'mystery'
+    }
+    const events = [checkpointOf(1, { stepIndex: 1, lastSeq: 0, budget })]
+    expect(recoverLastCheckpoint(events, null)).toEqual({
+      ok: false,
+      details: { reason: 'CHECKPOINT_INVALID', field: 'budget' }
+    })
+  })
+
   it('treats a legacy checkpoint without budget fields as an empty record', () => {
     const events = [checkpointOf(1, { stepIndex: 1, lastSeq: 0 })]
     expect(recoverLastCheckpoint(events, null)).toEqual({ ok: true, budget: null })

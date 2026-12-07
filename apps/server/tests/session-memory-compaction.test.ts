@@ -74,9 +74,7 @@ const layerDefinition: AgentDefinition = {
     }
   },
   limits: {
-    maxSteps: 1,
     maxWallTimeMs: 120_000,
-    maxToolCalls: 0,
     contextBudgetTokens: 16_000
   }
 }

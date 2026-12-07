@@ -33,6 +33,10 @@ export interface AssembleInput {
   extraSections?: ContextSection[]
   /** 绑定 Skill 的指令摘要；排在投影节之后，参与渲染与上下文 hash，但不参与截断。 */
   skillSections?: ContextSection[]
+  /** 运行中工具产出的图：每次装配重新计算，排在稳定节之后、Skill 之前。 */
+  runtimeMedia?: ContextSection
+  /** 预算警告或收尾指令：随步重算，排在运行期媒体之后、Skill 之前。 */
+  budgetNotice?: ContextSection
   /** 模型输出契约是运行规则：始终追加，且不参与采样截断。 */
   outputContract?: CompiledOutputContract
 }
@@ -66,6 +70,8 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
   const sections = [
     ...projected,
     ...(input.extraSections ?? []),
+    ...(input.runtimeMedia ? [input.runtimeMedia] : []),
+    ...(input.budgetNotice ? [input.budgetNotice] : []),
     ...(input.skillSections ?? []),
     ...(input.outputContract
       ? [{ id: 'output-contract', kind: 'summary' as const, text: input.outputContract.promptText }]
@@ -120,8 +126,24 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
   const resolvedImages = new Map<string, AgentImagePart>()
   for (const section of mediaSections) {
     const keep = kept.get(section.id) ?? 0
+    const isRuntimeMedia = input.runtimeMedia?.id === section.id
     for (const reference of (section.media ?? []).slice(0, keep)) {
-      const image = await input.media.resolve(reference.assetId)
+      let image: AgentImagePart
+      try {
+        image = await input.media.resolve(reference.assetId)
+      } catch (error) {
+        // 运行中产出的图可能已被清理：丢这一张，不让整步装配失败；投影等稳定输入仍然按错误处理。
+        if (!isRuntimeMedia) throw error
+        mediaCount -= 1
+        truncations.push({
+          sectionId: section.id,
+          reason: 'sampled_media_dropped',
+          dropped: 1,
+          beforeBytes: sectionBytes(section, keep),
+          afterBytes: sectionBytes(section, Math.max(0, keep - 1))
+        })
+        continue
+      }
       images.push(image)
       resolvedImages.set(`${reference.assetId}:${reference.mimeType}`, image)
     }

@@ -7,6 +7,8 @@ import type { AgentUsage } from '../contracts'
 export interface BudgetLedger {
   charge(usage: AgentUsage | null): void
   exhausted(): boolean
+  /** 用量达到限额的给定比例；未设限额的账本永远返回 false。 */
+  nearExhaustion(ratio: number): boolean
   snapshot(): { usd: number; tokens: number }
 }
 
@@ -27,6 +29,12 @@ export function createBudgetLedger(
       if (!limits) return false
       if (limits.usd !== undefined && usd >= limits.usd) return true
       if (limits.tokens !== undefined && tokens >= limits.tokens) return true
+      return false
+    },
+    nearExhaustion(ratio) {
+      if (!limits) return false
+      if (limits.usd !== undefined && usd >= limits.usd * ratio) return true
+      if (limits.tokens !== undefined && tokens >= limits.tokens * ratio) return true
       return false
     },
     snapshot() {

@@ -19,9 +19,9 @@ const item: AgentDefinitionDebugDto = {
   ambiguityPolicy: 'fail_with_questions',
   projection: { id: 'test.debug.context', version: '1.0.0' },
   limits: {
-    maxSteps: 2,
     maxWallTimeMs: 30_000,
-    maxToolCalls: 1,
+    softStopWallTimeRatio: 0.8,
+    softStopTokens: 100_000,
     contextBudgetTokens: 16_000,
     costBudget: { meter: 'tokens', limit: 20_000 }
   },

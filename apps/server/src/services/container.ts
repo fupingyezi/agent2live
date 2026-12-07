@@ -714,7 +714,8 @@ export function createServices(deps: ServiceDeps): Services {
     db,
     documents: live2dDocuments,
     editRuns: live2dEditRuns,
-    previews: live2dLayerPreviews
+    previews: live2dLayerPreviews,
+    assets
   })
   const live2dLayerAgent = new LayerAgentService({
     db,

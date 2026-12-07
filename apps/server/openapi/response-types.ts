@@ -621,9 +621,9 @@ export interface AgentDefinitionDebugDto {
   ambiguityPolicy: 'fail_with_questions' | 'ask'
   projection: { id: string; version: string } | null
   limits: {
-    maxSteps: number
     maxWallTimeMs: number
-    maxToolCalls: number
+    softStopWallTimeRatio?: number
+    softStopTokens?: number
     contextBudgetTokens?: number
     approvalTimeoutMs?: number
     costBudget?: { meter: 'usd' | 'tokens'; limit: number }

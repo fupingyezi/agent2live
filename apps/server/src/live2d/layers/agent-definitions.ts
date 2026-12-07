@@ -36,6 +36,7 @@ import {
 import {
   LAYER_ASSET_GENERATE_TOOL_ID,
   LAYER_DOCUMENT_READ_TOOL_ID,
+  LAYER_LOCATE_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
   LAYER_SELECTION_INSPECT_TOOL_ID
 } from './agent-tools'
@@ -59,7 +60,7 @@ export const LIVE2D_LAYER_AGENT_WORKFLOW_NAME = 'live2d-layer-optimize'
 
 export const LIVE2D_LAYER_AGENT_SKILL_ID = 'psd-layer-canvas-assistant'
 
-export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.0.0'
+export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.0.1'
 
 export const LIVE2D_LAYERS_ANALYSIS_PROPOSAL_SCHEMA = 'live2d-layer-analysis/1'
 
@@ -77,6 +78,7 @@ export const LAYER_SCRIPT_TOOL_IDS = [
   SKILL_READ_REFERENCE_TOOL_ID,
   LAYER_DOCUMENT_READ_TOOL_ID,
   LAYER_SELECTION_INSPECT_TOOL_ID,
+  LAYER_LOCATE_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
   LAYER_ASSET_GENERATE_TOOL_ID,
   SANDBOX_EXECUTE_TOOL_ID
@@ -129,6 +131,17 @@ export const live2dLayerVerificationOutputSchema = z
       )
       .min(1)
       .max(16),
+    /**
+     * 视觉结论必须带可核对的读数：只写「看起来没问题」的验证等于没做，
+     * 这两项迫使验证者先看预览再判断。
+     */
+    visualDelta: z
+      .object({
+        changedAreaRatio: z.number().min(0).max(1),
+        edgesContinuous: z.boolean(),
+        observed: z.string().min(1).max(1000)
+      })
+      .strict(),
     summary: z.string().min(1).max(1000)
   })
   .strict()
@@ -145,6 +158,9 @@ interface LayerAgentSnapshotView {
   documentKind: string | null
   intent: string | null
   selectionMaskAssetId: string | null
+  selectionLayerId: string | null
+  /** 分层用原画：与原图层同画布，是选区对齐唯一可用的像素锚点。 */
+  sourceArtAssetId: string | null
   targetLayerIds: string[]
   baseRowVersion: number | null
   baseContentHash: string | null
@@ -182,6 +198,8 @@ function viewOf(snapshot: unknown): LayerAgentSnapshotView {
     documentKind: record === null ? null : stringOf(record.documentKind),
     intent: record === null ? null : stringOf(record.intent),
     selectionMaskAssetId: record === null ? null : stringOf(record.selectionMaskAssetId),
+    selectionLayerId: record === null ? null : stringOf(record.selectionLayerId),
+    sourceArtAssetId: record === null ? null : stringOf(record.sourceArtAssetId),
     targetLayerIds: record === null ? [] : stringsOf(record.targetLayerIds),
     baseRowVersion: record === null ? null : integerOf(record.baseRowVersion),
     baseContentHash: record === null ? null : stringOf(record.baseContentHash),
@@ -201,7 +219,11 @@ function taskSection(view: LayerAgentSnapshotView): ContextSection {
       `baseRowVersion=${view.baseRowVersion === null ? NOT_AVAILABLE : String(view.baseRowVersion)}`,
       `baseContentHash=${view.baseContentHash ?? NOT_AVAILABLE}`,
       `targetLayerIds=${view.targetLayerIds.length > 0 ? view.targetLayerIds.join(', ') : NOT_AVAILABLE}`,
-      `selectionMaskAssetId=${view.selectionMaskAssetId ?? NOT_AVAILABLE}`
+      `selectionMaskAssetId=${view.selectionMaskAssetId ?? NOT_AVAILABLE}`,
+      // mask 是选区图层的本地像素，坐标映射和越界判断都要带上这个图层。
+      `selectionLayerId=${view.selectionLayerId ?? NOT_AVAILABLE}`,
+      // 原画缺失时明说，调用方不必再猜 layer.locate 为何没有叠加图。
+      `sourceArtAssetId=${view.sourceArtAssetId ?? NOT_AVAILABLE}`
     ].join('\n')
   }
 }
@@ -290,7 +312,7 @@ const COORDINATOR_SYSTEM_POLICY = [
   'Use read-only analysts to establish layer structure, visual evidence and selection coverage.',
   'Then use exactly one script author with writesCandidate=true, followed by validators for deterministic and visual verification.',
   'Return the final proposal assembled from the script operations and verifier evidence.',
-  'Every dispatch context must repeat the frozen task keys: projectVersionId, documentId, documentKind, intent, selectionMaskAssetId, targetLayerIds, baseRowVersion and baseContentHash.',
+  'Every dispatch context must repeat the frozen task keys: projectVersionId, documentId, documentKind, intent, selectionMaskAssetId, selectionLayerId, targetLayerIds, baseRowVersion and baseContentHash.',
   'Never send the whole PSD or the raw document state to any model; only thumbnails, the selection mask and the layer index are available.',
   'The intent must be restated exactly. Never modify locked layers and never accept the candidate yourself.',
   'Dispatch only these child definitions, with these exact ids and versions:',
@@ -304,7 +326,8 @@ const COORDINATOR_SYSTEM_POLICY = [
 
 const ANALYZE_SYSTEM_POLICY = [
   'You are a read-only Live2D layer analyst.',
-  'Use document.read, selection.inspect and layer.preview to gather facts about the frozen layer document, the user selection and the target layers.',
+  'Use document.read, selection.inspect, layer.locate and layer.preview to gather facts about the frozen layer document, the user selection and the target layers.',
+  'The selection mask is layer-local pixels of selectionLayerId; pass selectionLayerId to selection.inspect and layer.locate so they map the mask onto the canvas.',
   'Report only verifiable findings: layer structure, occlusion, alpha edges and selection coverage. Never invent layer ids or asset ids.',
   'Do not write pixels, call the sandbox or modify the document.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-analysis/1","findings":[{"layerId":"...","category":"layer|visual|selection|other","detail":"...","confidence":0.0}],"summary":"..."}.'
@@ -313,6 +336,7 @@ const ANALYZE_SYSTEM_POLICY = [
 const SCRIPT_SYSTEM_POLICY = [
   'You are the Live2D layer script author for one layers document.',
   'Follow the bound layer skill: keep the user selection, pinned constraints and locked layers unchanged.',
+  'Call layer.locate with the target layer ids, selectionLayerId and the selection mask when you need to know where the selection sits on the artwork; a non-zero outsideRatio means part of the selection belongs to other layers.',
   'Call sandbox.execute_script exactly once with the smallest inputs: only selected crops, layer thumbnails and the selection mask; never the whole PSD.',
   'The script must not use the network, child processes or package installation, and must only write files under its output directory.',
   'After the sandbox run, call layer.preview with your declarative operations and return the preview asset ids as evidence.',
@@ -322,10 +346,13 @@ const SCRIPT_SYSTEM_POLICY = [
 
 const VERIFY_SYSTEM_POLICY = [
   'You are a read-only Live2D layer verifier.',
-  'Check the proposed declarative operations against the frozen document: layer ids, locked layers, selection bounds, expected preview ids and sandbox evidence.',
-  'Use document.read, selection.inspect and layer.preview as needed; deterministic checks must not rely on OCR alone.',
+  'Start by calling layer.preview with the proposed operations: the returned before and after images are delivered to you as images on the next step, so look at them before judging.',
+  'Call layer.locate with the target layer ids, selectionLayerId and the selection mask to confirm the change lands inside the user selection; a high outsideRatio means the selection extends beyond those layers and the operations must not cover the rest.',
+  'Sandbox outputs are also delivered as images; inspect the masks and patches it produced when they exist.',
+  'Report what you actually saw: changedAreaRatio is the approximate share of the preview area that changed, edgesContinuous is whether the modified boundary stays continuous with the surrounding pixels, observed states the concrete visual evidence.',
+  'Deterministic checks come first: layer ids, locked layers, selection bounds, expected preview ids and sandbox evidence. OCR is only for reading text such as layer names and never decides correctness.',
   'Do not modify the document, write pixels or accept candidates.',
-  'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-verification/1","passed":true,"checks":[{"id":"...","status":"pass|fail|not_applicable","message":"..."}],"summary":"..."}.'
+  'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-verification/1","passed":true,"checks":[{"id":"...","status":"pass|fail|not_applicable","message":"..."}],"visualDelta":{"changedAreaRatio":0.0,"edgesContinuous":true,"observed":"..."},"summary":"..."}.'
 ].join('\n')
 
 /** 协调者只暴露派发与只读/预览工具；沙箱与生成能力只出现在脚本子定义中。 */
@@ -339,6 +366,7 @@ export const live2dLayerOptimizeDefinition: AgentDefinition = {
     'agent.tool_result.read',
     LAYER_DOCUMENT_READ_TOOL_ID,
     LAYER_SELECTION_INSPECT_TOOL_ID,
+    LAYER_LOCATE_TOOL_ID,
     LAYER_PREVIEW_TOOL_ID
   ],
   outputSchema: live2dLayerAgentProposalSchema,
@@ -346,9 +374,7 @@ export const live2dLayerOptimizeDefinition: AgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: layerAgentProjection(LIVE2D_LAYERS_OPTIMIZE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
   limits: {
-    maxSteps: 8,
     maxWallTimeMs: 900_000,
-    maxToolCalls: 24,
     contextBudgetTokens: 96_000,
     costBudget: { meter: 'tokens', limit: 500_000 }
   },
@@ -366,12 +392,14 @@ export const live2dLayerOptimizeDefinition: AgentDefinition = {
       { definitionId: LIVE2D_LAYERS_VERIFY_ID, nodeType: 'validator', minCount: 2, maxCount: 2 }
     ]
   },
-  childFailurePolicy: 'fail_workflow'
+  // 个别分析或验证失败不应丢弃整单：协调者保留提案，降级标记随候选展示给用户。
+  childFailurePolicy: 'continue_degraded'
 }
 
 const ANALYZE_TOOLS = [
   LAYER_DOCUMENT_READ_TOOL_ID,
   LAYER_SELECTION_INSPECT_TOOL_ID,
+  LAYER_LOCATE_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID
 ] as const
 
@@ -387,10 +415,10 @@ export const live2dLayerAnalyzeDefinition: AgentDefinition = {
   proposalSchema: LIVE2D_LAYERS_ANALYSIS_PROPOSAL_SCHEMA,
   ambiguityPolicy: 'fail_with_questions',
   projection: layerAgentProjection(LIVE2D_LAYERS_ANALYZE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
+  // 分析要读完文档、选区与目标层预览：2 个工具轮次后还要一步出结构化结论，
+  // 工具预算覆盖常见的目标层数量与一次纠正。
   limits: {
-    maxSteps: 3,
     maxWallTimeMs: 180_000,
-    maxToolCalls: 4,
     contextBudgetTokens: 64_000
   }
 }
@@ -409,9 +437,7 @@ export const live2dLayerScriptDefinition: AgentDefinition = {
   skillsRequired: true,
   projection: layerAgentProjection(LIVE2D_LAYERS_SCRIPT_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
   limits: {
-    maxSteps: 4,
     maxWallTimeMs: 300_000,
-    maxToolCalls: 4,
     contextBudgetTokens: 80_000,
     approvalTimeoutMs: 600_000
   }
@@ -429,9 +455,7 @@ export const live2dLayerVerifyDefinition: AgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: layerAgentProjection(LIVE2D_LAYERS_VERIFY_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
   limits: {
-    maxSteps: 3,
     maxWallTimeMs: 180_000,
-    maxToolCalls: 4,
     contextBudgetTokens: 64_000
   }
 }
@@ -536,9 +560,7 @@ export const live2dLayerImportPsdDefinition: AgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
   limits: {
-    maxSteps: 1,
-    maxWallTimeMs: 180_000,
-    maxToolCalls: 1
+    maxWallTimeMs: 180_000
   },
   toolWorkflow: [
     {
@@ -560,9 +582,7 @@ export const live2dLayerDecomposeDefinition: AgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
   limits: {
-    maxSteps: 1,
-    maxWallTimeMs: 900_000,
-    maxToolCalls: 1
+    maxWallTimeMs: 900_000
   },
   toolWorkflow: [
     {

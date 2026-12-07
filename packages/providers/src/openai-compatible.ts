@@ -204,6 +204,15 @@ function finishReasonOf(value: unknown): ChatFinishReason {
 }
 
 /**
+ * 空正文是本地判定的失败：message 只用于抛错，providerMessage 让诊断记录能留下原因。
+ * reasoning-only 标记出推理模型「只想了没说」这种空响应。
+ */
+function noTextError(finishReason: ChatFinishReason, reasoningOnly: boolean): ProviderError {
+  const message = `provider returned no text (finish_reason=${finishReason}${reasoningOnly ? ', reasoning-only' : ''})`
+  return new ProviderError('PROVIDER_INVALID_RESPONSE', message, { providerMessage: message })
+}
+
+/**
  * 按行切分 SSE：写入块可能在任意字节处断开，只有完整行才交给调用方；
  * 非 data 字段（注释、event、id）与空载荷不产生事件。
  */
@@ -354,13 +363,19 @@ export class OpenAIChatProvider implements ChatProvider {
     const choices = json.choices
     const first = Array.isArray(choices)
       ? (choices[0] as
-          | { message?: { content?: unknown; tool_calls?: unknown }; finish_reason?: unknown }
+          | {
+              message?: { content?: unknown; tool_calls?: unknown; reasoning_content?: unknown }
+              finish_reason?: unknown
+            }
           | undefined)
       : undefined
     const text = textFromContent(first?.message?.content)
     const toolCalls = toolCallsFrom(first?.message ?? {}, names.restore)
-    if (!text && toolCalls.length === 0) {
-      throw new ProviderError('PROVIDER_INVALID_RESPONSE', 'provider returned no text')
+    const finishReason = finishReasonOf(first?.finish_reason)
+    // 输出预算耗尽且没有正文是截断，不是坏响应：保留 finishReason 交给调用方归类。
+    if (!text && toolCalls.length === 0 && finishReason !== 'length') {
+      const reasoning = first?.message?.reasoning_content
+      throw noTextError(finishReason, typeof reasoning === 'string' && reasoning.length > 0)
     }
 
     const usage = json.usage as { prompt_tokens?: unknown; completion_tokens?: unknown } | undefined
@@ -368,7 +383,7 @@ export class OpenAIChatProvider implements ChatProvider {
       text: text ?? '',
       model: typeof json.model === 'string' ? json.model : (request.model ?? this.config.model),
       providerRequestId: headers.get('x-request-id'),
-      finishReason: finishReasonOf(first?.finish_reason),
+      finishReason,
       usage: usage
         ? {
             inputTokens: typeof usage.prompt_tokens === 'number' ? usage.prompt_tokens : null,
@@ -412,6 +427,8 @@ export class OpenAIChatProvider implements ChatProvider {
     let model = request.model ?? this.config.model
     let usage: ChatUsage | null = null
     let finishReason: ChatFinishReason = 'other'
+    // 推理模型的思考片段不进正文；只记下它出现过，空响应时用来区分「只想了没说」。
+    let reasoningSeen = false
     const toolCalls = new Map<number, AggregatedToolCall>()
     for await (const data of sseDataLines(stream.chunks)) {
       if (data === '[DONE]') break
@@ -423,7 +440,9 @@ export class OpenAIChatProvider implements ChatProvider {
         }
         payload = parsed as Record<string, unknown>
       } catch {
-        throw new ProviderError('PROVIDER_INVALID_RESPONSE', 'provider returned an invalid stream frame')
+        throw new ProviderError('PROVIDER_INVALID_RESPONSE', 'provider returned an invalid stream frame', {
+          providerMessage: 'provider returned an invalid stream frame'
+        })
       }
       if (payload.error !== undefined) {
         throw new ProviderError(streamErrorCode(payload), 'provider stream failed', {
@@ -448,11 +467,16 @@ export class OpenAIChatProvider implements ChatProvider {
         text += content
         yield { type: 'text_delta', text: content }
       }
+      const reasoning =
+        (delta as { reasoning_content?: unknown }).reasoning_content ??
+        (delta as { reasoning?: unknown }).reasoning
+      if (typeof reasoning === 'string' && reasoning.length > 0) reasoningSeen = true
       mergeToolCallFragments(toolCalls, toolCallFragments((delta as { tool_calls?: unknown }).tool_calls))
     }
     const calls = completedToolCalls(toolCalls, names.restore)
-    if (text.length === 0 && calls.length === 0) {
-      throw new ProviderError('PROVIDER_INVALID_RESPONSE', 'provider returned no text')
+    // 输出预算耗尽且没有正文是截断，不是坏响应：保留 finishReason 交给调用方归类。
+    if (text.length === 0 && calls.length === 0 && finishReason !== 'length') {
+      throw noTextError(finishReason, reasoningSeen)
     }
     yield {
       type: 'completed',

@@ -62,9 +62,7 @@ export const agentDebugChatDefinition: AgentDefinition = {
     }
   },
   limits: {
-    maxSteps: 2,
     maxWallTimeMs: 120_000,
-    maxToolCalls: 1,
     contextBudgetTokens: 32_000
   }
 }
@@ -125,9 +123,7 @@ export const agentSessionCompactionDefinition: AgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: compactionProjection,
   limits: {
-    maxSteps: 1,
     maxWallTimeMs: 120_000,
-    maxToolCalls: 0,
     contextBudgetTokens: 96_000
   }
 }

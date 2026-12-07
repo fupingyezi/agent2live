@@ -71,7 +71,7 @@ const definition: SingleAgentDefinition = {
   proposalSchema: 'test-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxSteps: 2, maxWallTimeMs: 60_000, maxToolCalls: 0 }
+  limits: { maxWallTimeMs: 60_000 }
 }
 
 const workflowDefinition: AgentDefinition = {
@@ -93,7 +93,7 @@ const sessionSummaryDefinition: AgentDefinition = {
     version: '1.0.0',
     project: ({ snapshot }) => [{ id: 'summary-input', kind: 'summary', text: JSON.stringify(snapshot) }]
   },
-  limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0, contextBudgetTokens: 96_000 }
+  limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 96_000 }
 }
 
 function memoryStore(now: () => number = () => 1000) {
@@ -526,7 +526,7 @@ describe('createAgentHarness', () => {
       id: 'test.mcp.workflow',
       allowedTools: [mcpTool.id],
       toolWorkflow: [{ toolId: mcpTool.id, input: {} }],
-      limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 1 }
+      limits: { maxWallTimeMs: 60_000 }
     }
     const harness = createAgentHarness(
       deps({
@@ -696,9 +696,7 @@ describe('session compaction', () => {
     ...definition,
     id: 'test.session.compact-parent',
     limits: {
-      maxSteps: 1,
       maxWallTimeMs: 60_000,
-      maxToolCalls: 0,
       contextBudgetTokens: 100
     }
   }
@@ -1173,7 +1171,7 @@ describe('bounded session history', () => {
           }
         ]
       },
-      limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0, contextBudgetTokens: 14_000 }
+      limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 14_000 }
     }
     const { harness, runs, store } = harnessWith({
       definitions: [definition, currentMediaDefinition],
@@ -1318,7 +1316,7 @@ describe('bounded session history', () => {
     const compactingDefinition: AgentDefinition = {
       ...definition,
       id: 'test.session.compact-budget',
-      limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0, contextBudgetTokens: 4_000 }
+      limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 4_000 }
     }
     const { harness, runs, store, events } = harnessWith({
       definitions: [definition, compactingDefinition, sessionSummaryDefinition],
@@ -1387,7 +1385,7 @@ describe('bounded session history', () => {
     const compactingDefinition: AgentDefinition = {
       ...definition,
       id: 'test.session.compact-fallback',
-      limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0, contextBudgetTokens: 4_500 }
+      limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 4_500 }
     }
     const { harness, runs, store, events } = harnessWith({
       definitions: [definition, compactingDefinition, sessionSummaryDefinition],
@@ -1498,9 +1496,7 @@ describe('bounded session history', () => {
       id: 'test.session.compact-current-only',
       allowedTools: [tool.id],
       limits: {
-        maxSteps: 3,
         maxWallTimeMs: 60_000,
-        maxToolCalls: 5,
         contextBudgetTokens: 1_260
       }
     }
@@ -1665,7 +1661,7 @@ describe('tool invocation audit', () => {
       ...definition,
       id: 'test.echo',
       allowedTools: ['test.echo'],
-      limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+      limits: { maxWallTimeMs: 60_000 }
     }
     let turn = 0
     const gateway: AgentProviderGateway = {
@@ -1763,7 +1759,7 @@ const askDefinition: AgentDefinition = {
   id: 'test.ask',
   allowedTools: ['agent.ask_user'],
   ambiguityPolicy: 'ask',
-  limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+  limits: { maxWallTimeMs: 60_000 }
 }
 
 function askGatewayOf(input: unknown, calls: ProviderChatInput[] = []): AgentProviderGateway {
@@ -1789,7 +1785,7 @@ const approvalDefinition: AgentDefinition = {
   ...definition,
   id: 'test.approval',
   allowedTools: ['test.always'],
-  limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+  limits: { maxWallTimeMs: 60_000 }
 }
 
 function approvalGatewayOf(): AgentProviderGateway {
@@ -1835,7 +1831,7 @@ const proofDefinition: AgentDefinition = {
   ...definition,
   id: 'test.proof',
   allowedTools: ['test.proofTool'],
-  limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+  limits: { maxWallTimeMs: 60_000 }
 }
 
 function proofGatewayOf(): AgentProviderGateway {
@@ -2660,7 +2656,7 @@ describe('loop outcome mapping', () => {
       ...definition,
       id: 'test.slow',
       allowedTools: ['test.slow'],
-      limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+      limits: { maxWallTimeMs: 60_000 }
     }
     const slowGateway: AgentProviderGateway = {
       async chat() {
@@ -2712,7 +2708,7 @@ describe('loop outcome mapping', () => {
       allowedTools: ['test.tool_timeout'],
       outputSchema: z.unknown(),
       toolWorkflow: [{ toolId: 'test.tool_timeout', input: {} }],
-      limits: { maxSteps: 1, maxWallTimeMs: 30_000, maxToolCalls: 1 }
+      limits: { maxWallTimeMs: 30_000 }
     }
     const { harness } = harnessWith({
       definitions: [workflow],
@@ -3465,7 +3461,7 @@ describe('checkpoint budget and watermark recovery', () => {
     expect(calls).toHaveLength(1)
     const checkpoints = (events.get(run.id) ?? []).filter((event) => event.kind === 'checkpoint')
     const last = checkpoints.at(-1)?.payload as { budget: { steps: number } }
-    // 定义上限 maxSteps=2：恢复后只再执行一步；计数若被归零，这里会是 1。
+    // 恢复后只再调用一次模型；计数从检查点继续，若被归零这里会是 1。
     expect(last.budget.steps).toBe(2)
   })
 
@@ -3522,7 +3518,7 @@ describe('resume compaction continuity', () => {
     ...definition,
     id: 'test.compactionResume',
     allowedTools: ['test.blob'],
-    limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 10, contextBudgetTokens: 1050 }
+    limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 1050 }
   }
 
   function resumeBlobTool(): ToolHandle {
@@ -3892,9 +3888,7 @@ const coordinatorDefinition: CoordinatorAgentDefinition = {
     maxConcurrentReadOnly: 2
   },
   limits: {
-    maxSteps: 4,
     maxWallTimeMs: 60_000,
-    maxToolCalls: 4,
     costBudget: { meter: 'tokens', limit: 100_000 }
   }
 }
@@ -3920,15 +3914,13 @@ const largeChildDefinition: AgentDefinition = {
   id: 'test.large-child',
   outputSchema: z.object({ blob: z.string() }),
   proposalSchema: 'test-large-proposal/1',
-  limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 0 }
+  limits: { maxWallTimeMs: 60_000 }
 }
 
 const budgetCoordinatorDefinition: AgentDefinition = {
   ...coordinatorDefinition,
   limits: {
-    maxSteps: 4,
     maxWallTimeMs: 60_000,
-    maxToolCalls: 4,
     costBudget: { meter: 'tokens', limit: 1 }
   }
 }
@@ -4823,9 +4815,10 @@ describe('child run orchestration', () => {
       idempotencyKey: 'k-external-budget'
     })
     const settled = await harness.awaitTerminal(run.id)
-    // 外部成本记入共享账本后，下一步的预算检查必须看到耗尽。
-    expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_BUDGET_LEDGER')
+    // 外部成本记入共享账本后，下一步进入收尾而不是判死；输出带预算降级标记。
+    expect(settled.status).toBe('completed')
+    expect(settled.output).toMatchObject({ degradedBy: ['budget:ledger'] })
+    expect((events.get(run.id) ?? []).some((event) => event.kind === 'budget.soft_stop')).toBe(true)
     expect((events.get(run.id) ?? []).some((event) => event.kind === 'external_agent.summary')).toBe(true)
   })
 
@@ -4860,9 +4853,9 @@ describe('child run orchestration', () => {
     })
     const settled = await harness.awaitTerminal(run.id)
 
-    // 摘要照常计费：即便输出不能序列化，成本也必须耗尽预算并阻止下一步。
-    expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_BUDGET_LEDGER')
+    // 摘要照常计费：即便输出不能序列化，成本也必须耗尽预算并让下一步进入收尾。
+    expect(settled.status).toBe('completed')
+    expect(settled.output).toMatchObject({ degradedBy: ['budget:ledger'] })
     const summaries = (events.get(run.id) ?? []).filter((event) => event.kind === 'external_agent.summary')
     expect(summaries).toHaveLength(1)
     expect(summaries[0]?.payload).toEqual({
@@ -5015,8 +5008,8 @@ describe('child run orchestration', () => {
     })
   })
 
-  it('propagates ledger exhaustion from a child to the coordinator budget', async () => {
-    const { harness } = orchestrationHarness({
+  it('propagates ledger exhaustion from a child into a degraded coordinator output', async () => {
+    const { harness, events } = orchestrationHarness({
       definitions: [definition, budgetCoordinatorDefinition],
       providerGateways: dispatchGateway({
         childUsage: { inputTokens: 1, outputTokens: 1, costUsd: null }
@@ -5028,8 +5021,10 @@ describe('child run orchestration', () => {
       idempotencyKey: 'k-shared-budget'
     })
     const settled = await harness.awaitTerminal(run.id)
-    expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_BUDGET_LEDGER')
+    // 子任务耗尽共享账本后，协调者用收尾回合产出降级结果，而不是整单失败。
+    expect(settled.status).toBe('completed')
+    expect(settled.output).toMatchObject({ degradedBy: ['budget:ledger'] })
+    expect((events.get(run.id) ?? []).some((event) => event.kind === 'budget.soft_stop')).toBe(true)
   })
 })
 
@@ -5152,7 +5147,7 @@ function skillDefinitionOf(overrides: Partial<SingleAgentDefinition> = {}): Sing
     id: 'test.skill',
     allowedTools: ['layer.read'],
     skills: [skillRef],
-    limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 },
+    limits: { maxWallTimeMs: 60_000 },
     ...overrides
   }
 }
@@ -5359,7 +5354,7 @@ describe('skill loading and reference tool', () => {
         {
           ...definition,
           allowedTools: ['skill.read_reference'],
-          limits: { ...definition.limits, maxSteps: 3, maxToolCalls: 2 }
+          limits: { ...definition.limits }
         }
       ],
       providerGateways: chatGateway(
@@ -5701,14 +5696,14 @@ describe('controlled resume of interrupted tool calls', () => {
     ...definition,
     id: 'test.read.agent',
     allowedTools: ['test.read'],
-    limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+    limits: { maxWallTimeMs: 60_000 }
   }
 
   const sideEffectAgentDefinition: AgentDefinition = {
     ...definition,
     id: 'test.side-effecting.agent',
     allowedTools: ['test.side.effecting'],
-    limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+    limits: { maxWallTimeMs: 60_000 }
   }
 
   function readingTool(onExecute: () => void) {
@@ -6315,7 +6310,7 @@ describe('artifact.read builtin', () => {
       allowedTools,
       outputSchema: z.unknown(),
       toolWorkflow: [{ toolId: 'artifact.read', input: { artifactId: ARTIFACT_ID } }],
-      limits: { maxSteps: 1, maxWallTimeMs: 30_000, maxToolCalls: 1 }
+      limits: { maxWallTimeMs: 30_000 }
     }
   }
 

@@ -178,7 +178,8 @@ resume(runId, checkpointId) 恢复前必须重验 checkpoint 记录的 base 状�
 → 产生 proposal/child result/message/checkpoint（子 run 只产生 child result）
 ```
 
-停止条件包括正常输出、最大步数、最大工具调用、超时、预算耗尽、用户取消、策略拒绝和未知副作用。
+停止条件包括正常输出、软收尾失败（预算原因）、墙钟硬线、单次工具/Provider 超时、用户取消、
+策略拒绝和未知副作用；步数与工具调用只记账，不单独终止运行。
 
 AgentDefinition 支持两种执行模式：
 
@@ -188,7 +189,24 @@ AgentDefinition 支持两种执行模式：
 
 `tool_workflow` 不代表可以绕过统一 Harness；它是 Harness 内不需要模型调用的运行类型。
 
-#### 5.2.1 快照输入的步骤
+#### 5.2.1 预算三档动作
+
+预算按执行强度分三档，计数不是闸门：
+
+- `warning`：墙钟、单 run token 或共享 token 账本达到软线 80% 时发 `budget.warning`，
+  并把剩余额度写入下一步上下文，引导模型收敛。
+- `soft_stop`：达到软线（墙钟 80%、单 run token、工作流共享账本或 `costBudget`）后，
+  发出 `budget.soft_stop` 并把原因写入检查点；后续请求不再提供工具，注入收尾指令，
+  允许一步最终结构化输出。输出合法则 run 完成并在输出信封上标 `degradedBy`；收尾仍失败
+  才按预算错误码终止。
+- `hard_stop`：单次 Provider/工具超时、墙钟硬线、审批超时、用户取消、租约丢失与沙箱
+  硬预算，走既有错误码直接终止。
+
+步数与工具调用继续计数并写入检查点，只用于审计与 UI，不再作为终止条件。工作流可在
+`childFailurePolicy: continue_degraded` 下保留降级提案：失败子 run 的 id 进入提案载荷的
+`degradedBy`，候选记录保留清单并在卡片上提示证据不完整。
+
+#### 5.2.2 快照输入的步骤
 
 工具步骤的输入有两种形态：静态值，或从 run 固定快照派生的函数：
 

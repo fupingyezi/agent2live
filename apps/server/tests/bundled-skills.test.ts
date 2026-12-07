@@ -343,7 +343,9 @@ describe('installed skill files', () => {
   it('keeps declared instructions addressable as the only text entry', async () => {
     const dataDir = tempDir('bundled-input-')
     await installBundledSkills({ sourceDir: repoSkillsDir, dataDir })
-    const files = readdirSync(join(dataDir, 'skills', LIVE2D_LAYER_AGENT_SKILL_ID, '1.0.0'))
+    const files = readdirSync(
+      join(dataDir, 'skills', LIVE2D_LAYER_AGENT_SKILL_ID, LIVE2D_LAYER_AGENT_SKILL_VERSION)
+    )
     expect(files).not.toContain('SKILL.md')
     const store = diskStore(dataDir)
     const source = await store.readManifest({

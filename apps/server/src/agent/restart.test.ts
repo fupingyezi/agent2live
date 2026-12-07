@@ -192,7 +192,7 @@ const askDefinition: AgentDefinition = {
   proposalSchema: 'test-restart/1',
   ambiguityPolicy: 'ask',
   projection: null,
-  limits: { maxSteps: 4, maxWallTimeMs: 60_000, maxToolCalls: 4 }
+  limits: { maxWallTimeMs: 60_000 }
 }
 
 const steerDefinition: AgentDefinition = {
@@ -205,7 +205,7 @@ const steerDefinition: AgentDefinition = {
   proposalSchema: 'test-restart-steer/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxSteps: 2, maxWallTimeMs: 60_000, maxToolCalls: 0 }
+  limits: { maxWallTimeMs: 60_000 }
 }
 
 const budgetCoordinatorDefinition: AgentDefinition = {
@@ -228,9 +228,7 @@ const budgetCoordinatorDefinition: AgentDefinition = {
   },
   childFailurePolicy: 'fail_workflow',
   limits: {
-    maxSteps: 4,
     maxWallTimeMs: 60_000,
-    maxToolCalls: 4,
     costBudget: { meter: 'tokens', limit: 5 }
   }
 }
@@ -399,9 +397,10 @@ describe('workflow budget restart recovery', () => {
 
     await harness.resume(parentId)
     const settled = await harness.awaitTerminal(parentId)
-    expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_BUDGET_LEDGER')
-    expect(providerCalls).toBe(0)
+    // 恢复时账本已耗尽：直接进入收尾回合，用一次无工具调用产出降级结果。
+    expect(settled.status).toBe('completed')
+    expect(settled.output).toMatchObject({ degradedBy: ['budget:ledger'] })
+    expect(providerCalls).toBe(1)
   })
 })
 
@@ -416,7 +415,7 @@ function workflowDefinition(id: string, toolId: string): AgentDefinition {
     proposalSchema: 'test-restart/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxSteps: 1, maxWallTimeMs: 60_000, maxToolCalls: 1 },
+    limits: { maxWallTimeMs: 60_000 },
     toolWorkflow: [{ toolId, input: {} }]
   }
 }

@@ -45,7 +45,17 @@ export function createSandboxExecuteTool(backend: SandboxBackend): ToolHandle {
       proof: 'none',
       timeoutMs: SUSPENDED_TIMEOUT_MS,
       maxOutputBytes: 256_000,
-      concurrency: 'exclusive'
+      concurrency: 'exclusive',
+      // 沙箱产物都是图：不声明就等于脚本画的中间图永远进不了下一步。
+      mediaOutputs: (output) => {
+        const parsed = sandboxManifestSchema.safeParse(output)
+        if (!parsed.success) return []
+        return parsed.data.outputs.map((entry) => ({
+          assetId: entry.assetId,
+          mimeType: entry.mediaType,
+          label: `脚本产物 ${entry.name}`
+        }))
+      }
     },
     async (input, context: ToolContext) => {
       const availability = await backend.availability()

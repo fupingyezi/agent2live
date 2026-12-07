@@ -6,6 +6,8 @@ export const startLive2DLayerAgentRunInputSchema = z
   .object({
     intent: z.string().min(1).max(4000),
     selectionMaskAssetId: z.string().min(1).max(64),
+    /** 选区 mask 所属图层：mask 像素是该图层的本地坐标，工具据此映射到画布。 */
+    selectionLayerId: z.string().min(1).max(64),
     targetLayerIds: z.array(z.string().min(1).max(64)).min(1).max(256),
     expectedDocumentRowVersion: z.number().int().positive(),
     sessionId: z.string().min(1).max(64).optional(),

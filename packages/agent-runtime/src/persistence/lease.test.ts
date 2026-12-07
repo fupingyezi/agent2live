@@ -39,7 +39,7 @@ const definition: AgentDefinition = {
   proposalSchema: 'test-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxSteps: 2, maxWallTimeMs: 60_000, maxToolCalls: 0 }
+  limits: { maxWallTimeMs: 60_000 }
 }
 
 const askDefinition: AgentDefinition = {
@@ -47,14 +47,14 @@ const askDefinition: AgentDefinition = {
   id: 'test.lease.ask',
   allowedTools: ['agent.ask_user'],
   ambiguityPolicy: 'ask',
-  limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+  limits: { maxWallTimeMs: 60_000 }
 }
 
 const approvalDefinition: AgentDefinition = {
   ...definition,
   id: 'test.lease.approval',
   allowedTools: ['test.lease.write'],
-  limits: { maxSteps: 3, maxWallTimeMs: 60_000, maxToolCalls: 2 }
+  limits: { maxWallTimeMs: 60_000 }
 }
 
 const childDefinition: ChildAgentDefinition = {
@@ -78,9 +78,7 @@ const coordinatorDefinition: CoordinatorAgentDefinition = {
     maxConcurrentReadOnly: 2
   },
   limits: {
-    maxSteps: 4,
     maxWallTimeMs: 60_000,
-    maxToolCalls: 4,
     costBudget: { meter: 'tokens', limit: 100_000 }
   }
 }
@@ -89,7 +87,7 @@ const slowWriteDefinition: AgentDefinition = {
   ...definition,
   id: 'test.lease.slow-write',
   allowedTools: ['test.lease.slow'],
-  limits: { maxSteps: 3, maxWallTimeMs: 600_000, maxToolCalls: 2 }
+  limits: { maxWallTimeMs: 600_000 }
 }
 
 const writeTool = defineTool(

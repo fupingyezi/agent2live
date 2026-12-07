@@ -370,9 +370,7 @@ export const live2dPreparationAuditScriptDefinition: AgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
   limits: {
-    maxSteps: 1,
-    maxWallTimeMs: 120_000,
-    maxToolCalls: 1
+    maxWallTimeMs: 120_000
   },
   toolWorkflow: [
     {
@@ -398,9 +396,7 @@ export const live2dPreparationAuditModelDefinition: AgentDefinition = {
     project: ({ snapshot }) => auditProjection(snapshot)
   },
   limits: {
-    maxSteps: 2,
     maxWallTimeMs: 600_000,
-    maxToolCalls: 2,
     contextBudgetTokens: 64_000
   }
 }
@@ -421,9 +417,7 @@ export const live2dPreparationPlanDefinition: AgentDefinition = {
     project: ({ snapshot }) => planProjection(snapshot)
   },
   limits: {
-    maxSteps: 2,
-    maxWallTimeMs: 180_000,
-    maxToolCalls: 0
+    maxWallTimeMs: 180_000
   }
 }
 
@@ -443,9 +437,7 @@ export const live2dPreparationReadyArtDefinition: AgentDefinition = {
     project: ({ snapshot }) => readyArtProjection(snapshot)
   },
   limits: {
-    maxSteps: 2,
     maxWallTimeMs: 900_000,
-    maxToolCalls: 1,
     approvalTimeoutMs: 600_000
   }
 }
@@ -466,9 +458,7 @@ export const live2dBoardPromptDefinition: AgentDefinition = {
     project: ({ snapshot }) => boardPromptProjection(snapshot)
   },
   limits: {
-    maxSteps: 2,
     maxWallTimeMs: 300_000,
-    maxToolCalls: 0,
     contextBudgetTokens: 64_000
   }
 }
@@ -489,9 +479,7 @@ export const live2dBoardGenerateDefinition: AgentDefinition = {
     project: ({ snapshot }) => boardGenerationProjection(snapshot)
   },
   limits: {
-    maxSteps: 1,
     maxWallTimeMs: 900_000,
-    maxToolCalls: 1,
     approvalTimeoutMs: 600_000
   },
   toolWorkflow: [

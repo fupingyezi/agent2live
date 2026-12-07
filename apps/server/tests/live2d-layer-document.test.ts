@@ -398,7 +398,7 @@ describe('live2d layer agent registration', () => {
       allowedTools: [LAYERS_IMPORT_PSD_TOOL_ID],
       proposalSchema: LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA,
       projection: null,
-      limits: { maxSteps: 1, maxToolCalls: 1 }
+      limits: {}
     })
     expect(validateAgentDefinition(live2dLayerImportPsdDefinition)).toEqual([])
     expect(live2dLayerImportPsdDefinition.toolWorkflow?.[0]).toMatchObject({

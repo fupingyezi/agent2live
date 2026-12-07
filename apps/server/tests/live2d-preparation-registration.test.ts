@@ -434,8 +434,6 @@ describe('live2d preparation definitions', () => {
     )
     expect(live2dPreparationAuditScriptDefinition.projection).toBeNull()
     expect(live2dPreparationAuditScriptDefinition.limits).toMatchObject({
-      maxSteps: 1,
-      maxToolCalls: 1,
       maxWallTimeMs: 120_000
     })
 
@@ -449,8 +447,6 @@ describe('live2d preparation definitions', () => {
     )
     expect(live2dPreparationAuditModelDefinition.ambiguityPolicy).toBe('fail_with_questions')
     expect(live2dPreparationAuditModelDefinition.limits).toMatchObject({
-      maxSteps: 2,
-      maxToolCalls: 2,
       maxWallTimeMs: 600_000,
       contextBudgetTokens: 64_000
     })
@@ -460,8 +456,6 @@ describe('live2d preparation definitions', () => {
     expect(live2dPreparationPlanDefinition.allowedTools).toEqual([])
     expect(live2dPreparationPlanDefinition.proposalSchema).toBe(LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA)
     expect(live2dPreparationPlanDefinition.limits).toMatchObject({
-      maxSteps: 2,
-      maxToolCalls: 0,
       maxWallTimeMs: 180_000
     })
     expect(live2dPreparationPlanDefinition.projection).not.toBeNull()
@@ -472,8 +466,6 @@ describe('live2d preparation definitions', () => {
       LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA
     )
     expect(live2dPreparationReadyArtDefinition.limits).toMatchObject({
-      maxSteps: 2,
-      maxToolCalls: 1,
       maxWallTimeMs: 900_000,
       approvalTimeoutMs: 600_000
     })

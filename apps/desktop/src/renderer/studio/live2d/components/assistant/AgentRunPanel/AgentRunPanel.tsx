@@ -126,6 +126,8 @@ const EVENT_LABELS: Record<string, string> = {
   'child.result': '子任务结果',
   checkpoint: '检查点',
   usage: '用量',
+  'budget.warning': '预算提示',
+  'budget.soft_stop': '进入预算收尾',
   error: '错误'
 }
 
@@ -142,6 +144,8 @@ const RUN_PROGRESS_LABELS: Record<string, string> = {
   proposal: '生成改动',
   'child.result': '子任务返回',
   checkpoint: '保存检查点',
+  'budget.warning': '预算接近上限',
+  'budget.soft_stop': '预算收尾',
   error: '运行失败'
 }
 
@@ -457,9 +461,7 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
 
   const canAccept = editRun?.status === 'preview_ready' && typeof onAcceptEditRun === 'function'
   const stopStatus: StopStatus | null =
-    runStatus === 'cancelled' || runStatus === 'failed' || runStatus === 'unknown_outcome'
-      ? runStatus
-      : null
+    runStatus === 'cancelled' || runStatus === 'failed' || runStatus === 'unknown_outcome' ? runStatus : null
   const stopReason = stopStatus === null ? null : stopReasonText(stopStatus, run?.errorCode ?? null)
   const paused = runStatus === 'waiting_user' || runStatus === 'waiting_approval'
 
