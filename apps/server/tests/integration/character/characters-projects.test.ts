@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createTestApp } from './helpers/app'
+import { createTestApp } from '../../helpers/app'
 
 describe('characters and projects', () => {
   it('creates a character, project, and lists the tree with CAS updates', async () => {

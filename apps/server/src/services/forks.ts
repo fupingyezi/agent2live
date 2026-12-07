@@ -21,7 +21,7 @@ import type { AuditService } from '../platform/services/audit'
 import type { Clock } from '../platform/services/clock'
 import type { EventStore } from '../platform/events/store'
 import { loadForkLinkRow, toForkLinkDto, type ForkLinkRow } from './fork-query'
-import type { ProjectService } from './projects'
+import type { ProjectService } from '../domains/character'
 import { readPromptReferences, writePromptReferences, type PromptVersionService } from './prompt-versions'
 import type { RequestIds } from '../platform/services/request-ids'
 

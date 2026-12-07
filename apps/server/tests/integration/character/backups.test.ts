@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
 import { unzipSync } from 'fflate'
-import { createTestApp } from './helpers/app'
-import { committedPrompt } from './helpers/seed-chain'
-import { assertBackupSize } from '../src/services/backups'
+import { createTestApp } from '../../helpers/app'
+import { committedPrompt } from '../../helpers/seed-chain'
+import { assertBackupSize } from '../../../src/domains/character'
 
 describe('character backups', () => {
   it('creates a checksummed character export through a persistent job', async () => {

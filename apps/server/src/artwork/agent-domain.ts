@@ -19,7 +19,7 @@ import {
 } from './agent-definitions'
 import { AppError } from '../platform/errors'
 import type { GenerationService } from '../services/generations'
-import type { CharacterBriefService } from '../services/character-briefs'
+import type { CharacterBriefService } from '../domains/character'
 import type { PromptDraftService } from '../services/prompt-drafts'
 import type { PromptSubmissionRepository } from '../services/prompt-submissions'
 import type { PromptVersionService } from '../services/prompt-versions'

@@ -7,13 +7,13 @@ import {
   type CreateArtProjectInput,
   type ArtProjectForkSlice
 } from '@agent2live/contracts'
-import { AppError } from '../platform/errors'
-import type { EventStore } from '../platform/events/store'
-import type { AuditService } from '../platform/services/audit'
-import type { Clock } from '../platform/services/clock'
-import { withEvents } from '../platform/services/events-buffer'
-import { artProjectForkSlice } from './fork-query'
-import type { RequestIds } from '../platform/services/request-ids'
+import { AppError } from '../../../platform/errors'
+import type { EventStore } from '../../../platform/events/store'
+import type { AuditService } from '../../../platform/services/audit'
+import type { Clock } from '../../../platform/services/clock'
+import { withEvents } from '../../../platform/services/events-buffer'
+import { artProjectForkSlice } from '../../../services/fork-query'
+import type { RequestIds } from '../../../platform/services/request-ids'
 
 export type { ArtProjectDto, ArtProjectForkSlice }
 

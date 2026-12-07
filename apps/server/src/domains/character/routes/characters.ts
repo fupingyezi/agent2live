@@ -5,11 +5,11 @@ import {
   createCharacterInputSchema,
   updateCharacterInputSchema
 } from '@agent2live/contracts'
-import { etagFor, parseIfMatch } from '../platform/http/conditional'
+import { etagFor, parseIfMatch } from '../../../platform/http/conditional'
 import type { CharacterBriefService } from '../services/character-briefs'
 import type { CharacterService } from '../services/characters'
 import type { ProjectService } from '../services/projects'
-import { idsOf } from '../platform/routes/helpers'
+import { idsOf } from '../../../platform/routes/helpers'
 
 export interface CharacterRouteDeps {
   characters: CharacterService

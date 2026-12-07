@@ -18,8 +18,8 @@ import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
 import { assertBriefProjection, mergeBriefProjection } from '../prompt/brief-projection'
 import { specContentHash } from '../prompt/compile'
 import type { AuditService } from '../platform/services/audit'
-import type { CharacterBriefService } from './character-briefs'
-import type { ArtProjectDto, ProjectService } from './projects'
+import type { CharacterBriefService } from '../domains/character'
+import type { ArtProjectDto, ProjectService } from '../domains/character'
 import {
   promptReferencesFromMaterialRefs,
   writePromptReferences,

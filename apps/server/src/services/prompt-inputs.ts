@@ -14,7 +14,7 @@ import { specContentHash } from '../prompt/compile'
 import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
 import type { AuditService } from '../platform/services/audit'
 import type { AssetService } from '../platform/services/assets'
-import type { CharacterBriefService } from './character-briefs'
+import type { CharacterBriefService } from '../domains/character'
 import {
   EMPTY_STATE,
   normalizeSpecForSubmission,
@@ -22,7 +22,7 @@ import {
   type PromptDraftService
 } from './prompt-drafts'
 import type { PromptInputMaterialDto, PromptSubmissionRepository } from './prompt-submissions'
-import type { ProjectService } from './projects'
+import type { ProjectService } from '../domains/character'
 import type { RequestIds } from '../platform/services/request-ids'
 import type { UploadedPart } from '../platform/routes/multipart'
 

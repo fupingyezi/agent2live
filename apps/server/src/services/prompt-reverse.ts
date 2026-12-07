@@ -24,7 +24,7 @@ import { buildReverseState, mergeReverseBlocks, reverseContentHash } from '../pr
 import { assertBriefProjection } from '../prompt/brief-projection'
 import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
 import type { AuditService } from '../platform/services/audit'
-import type { CharacterBriefService } from './character-briefs'
+import type { CharacterBriefService } from '../domains/character'
 import { type PromptDraftDto, type PromptDraftService } from './prompt-drafts'
 import type { PromptSubmissionRepository } from './prompt-submissions'
 import type { ProviderConnectionService } from '../domains/provider'
