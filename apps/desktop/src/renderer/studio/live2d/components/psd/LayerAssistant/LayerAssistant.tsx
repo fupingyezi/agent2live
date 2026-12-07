@@ -454,7 +454,22 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     // 只在选区图层变化时重置目标；后续锁定状态由上面的过滤接住。
   }, [selection?.layerId])
 
-  const candidates = candidatesQuery.data ?? []
+  const allCandidates = candidatesQuery.data ?? []
+  const sessionRunIds = React.useMemo(
+    () => new Set((chat.currentSession?.runs ?? []).map((run) => run.id)),
+    [chat.currentSession]
+  )
+  // 结果卡只属于产生它的会话；已接受或已拒绝的候选不再占用对话流。
+  const candidates = React.useMemo(
+    () =>
+      allCandidates.filter(
+        (candidate) =>
+          sessionRunIds.has(candidate.agentRunId) &&
+          candidate.status !== 'accepted' &&
+          candidate.status !== 'rejected'
+      ),
+    [allCandidates, sessionRunIds]
+  )
   const selectedCandidate =
     candidates.find((candidate) => candidate.id === selectedCandidateId) ?? candidates[0] ?? null
 

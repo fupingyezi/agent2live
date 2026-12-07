@@ -51,6 +51,46 @@ vi.mock('@studio/hooks', () => ({
   })
 }))
 
+const chatApi = vi.hoisted(() => ({
+  sessionId: 'ases_test' as string | null,
+  runIds: ['agent-run-1'] as string[]
+}))
+
+vi.mock('@studio/agent-chat', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@studio/agent-chat')>()
+  const react = await import('react')
+  return {
+    ...original,
+    useAgentSessions: () => {
+      const [sessionId, setSessionId] = react.useState<string | null>(chatApi.sessionId)
+      const [draft, setDraft] = react.useState('')
+      return {
+        sessions: [],
+        currentSessionId: sessionId,
+        currentSession:
+          sessionId === null ? undefined : { id: sessionId, runs: chatApi.runIds.map((id) => ({ id })) },
+        messages: [],
+        draft,
+        setDraft,
+        model: null,
+        setModel: () => undefined,
+        providers: [],
+        providersLoading: false,
+        selectSession: (id: string) => setSessionId(id),
+        startNewSession: () => setSessionId(null),
+        commitSend: (id: string) => {
+          setSessionId(id)
+          setDraft('')
+        },
+        refresh: async () => undefined,
+        renameSession: async () => undefined,
+        archiveSession: async () => undefined,
+        flushDraft: async () => undefined
+      } as unknown as ReturnType<typeof original.useAgentSessions>
+    }
+  }
+})
+
 vi.mock('../../components/assistant/AgentRunPanel', async () => {
   const react = await import('react')
   return {
@@ -256,6 +296,8 @@ beforeEach(() => {
   operationSequence = 0
   operationList = [operation('applied')]
   layerCandidates = []
+  chatApi.sessionId = 'ases_test'
+  chatApi.runIds = ['agent-run-1']
 
   queryApi.listLive2DDocuments.mockReset().mockResolvedValue([layersDocument()])
   queryApi.getLive2DDocument.mockReset().mockImplementation(async () => layersDocument())
@@ -460,6 +502,44 @@ describe('PsdView', () => {
     expect(within(actionBar).queryByRole('button', { name: '提交修改' })).not.toBeInTheDocument()
   })
 
+  it('hides result cards that belong to another conversation', async () => {
+    chatApi.runIds = ['other-run']
+    layerCandidates = [candidate({ candidateState: candidateState({ faceOpacity: 0.5 }) })]
+    renderPage()
+    await waitForPage()
+
+    expect(screen.queryByTestId('layer-candidate-cand-1')).not.toBeInTheDocument()
+  })
+
+  it('hides result cards in a new conversation', async () => {
+    chatApi.sessionId = null
+    layerCandidates = [candidate({ candidateState: candidateState({ faceOpacity: 0.5 }) })]
+    renderPage()
+    await waitForPage()
+
+    expect(screen.queryByTestId('layer-candidate-cand-1')).not.toBeInTheDocument()
+  })
+
+  it('removes a rejected result card from the conversation', async () => {
+    const user = userEvent.setup()
+    layerCandidates = [candidate({ candidateState: candidateState({ faceOpacity: 0.5 }) })]
+    mutationApi.rejectEditRun.mockImplementation(async (_documentId: string, editRunId: string) => {
+      layerCandidates = layerCandidates.map((entry) =>
+        entry.id === editRunId ? { ...entry, status: 'rejected' as const } : entry
+      )
+      return candidate({ status: 'rejected' })
+    })
+    renderPage()
+    await waitForPage()
+
+    const card = await screen.findByTestId('layer-candidate-cand-1')
+    await user.click(within(card).getByRole('button', { name: '拒绝改动' }))
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('layer-candidate-cand-1')).not.toBeInTheDocument()
+    })
+  })
+
   it('compares the original layer with the split product layers', async () => {
     const skirt: Live2DLayerDocumentItem = {
       ...layerItem({ id: 'skirt', role: 'clothes', name: '裙', bbox: [8, 26, 24, 32] }),
@@ -506,6 +586,7 @@ describe('PsdView', () => {
 
   it('uploads the current selection mask and starts a layer agent run for the chosen targets', async () => {
     const user = userEvent.setup()
+    chatApi.sessionId = null
     renderPage()
     await waitForPage()
 
@@ -535,6 +616,7 @@ describe('PsdView', () => {
 
   it('shows a failed layer assistant start in the global notification region', async () => {
     const user = userEvent.setup()
+    chatApi.sessionId = null
     mutationApi.startLayerAgentRun.mockRejectedValueOnce(new Error('图层助手启动失败'))
     renderPage()
     await waitForPage()

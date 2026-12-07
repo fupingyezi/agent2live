@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
@@ -49,6 +50,51 @@ vi.mock('@agent2live/live2d-runtime', () => runtimeApi)
 vi.mock('@studio/hooks', () => ({
   useJob: () => ({ data: null, isPending: false, isError: false })
 }))
+
+const chatApi = vi.hoisted(() => ({
+  sessionId: 'ases_test' as string | null,
+  runIds: ['agent_run_1'] as string[]
+}))
+
+vi.mock('@studio/agent-chat', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@studio/agent-chat')>()
+  const react = await import('react')
+  return {
+    ...original,
+    useAgentSessions: () => {
+      const [sessionId, setSessionId] = react.useState<string | null>(chatApi.sessionId)
+      const [draft, setDraft] = react.useState('')
+      return {
+        sessions: [],
+        currentSessionId: sessionId,
+        currentSession:
+          sessionId === null ? undefined : { id: sessionId, runs: chatApi.runIds.map((id) => ({ id })) },
+        messages: [],
+        draft,
+        setDraft,
+        model: null,
+        setModel: () => undefined,
+        providers: [],
+        providersLoading: false,
+        selectSession: (id: string) => setSessionId(id),
+        startNewSession: () => setSessionId(null),
+        commitSend: (id: string) => {
+          setSessionId(id)
+          setDraft('')
+        },
+        refresh: async () => undefined,
+        renameSession: async () => undefined,
+        archiveSession: async () => undefined,
+        flushDraft: async () => undefined
+      } as unknown as ReturnType<typeof original.useAgentSessions>
+    }
+  }
+})
+
+const rigViewStyles = readFileSync(
+  'apps/desktop/src/renderer/studio/live2d/views/RigView/RigView.module.scss',
+  'utf8'
+)
 
 vi.mock('../../components/assistant/AgentRunPanel', async () => {
   const react = await import('react')
@@ -258,6 +304,8 @@ function resetFixtures(): void {
 
 beforeEach(() => {
   resetFixtures()
+  chatApi.sessionId = 'ases_test'
+  chatApi.runIds = ['agent_run_1']
   runtimeApi.loadLive2DModel.mockReset()
   runtimeApi.destroyStage.mockReset()
   runtimeApi.loadLive2DModel.mockImplementation(async () => loadedModel())
@@ -613,6 +661,21 @@ describe('RigView', () => {
     expect(links[0]).toHaveAttribute('href', expect.stringContaining('stage=layers'))
     expect(screen.getByText(/根因不在绑定/)).toBeInTheDocument()
     expect(screen.getByText(/637,301–698,352/)).toBeInTheDocument()
+  })
+
+  it('hides rig result cards that belong to another conversation', async () => {
+    chatApi.runIds = ['other_run']
+    candidates = [candidate()]
+    renderPage()
+    await waitForPage()
+
+    expect(screen.queryByTestId('rig-candidate-edit_run_1')).not.toBeInTheDocument()
+  })
+
+  it('keeps a definite inspector height so long conversations scroll inside the card', () => {
+    const rule = /\.inspector\s*\{([^}]*)\}/s.exec(rigViewStyles)?.[1] ?? ''
+    expect(rule).toContain('height: 100%')
+    expect(rule).toContain('min-height: 0')
   })
 
   it('shows the updating state, disables experiences and routes cancellation through the footer', async () => {

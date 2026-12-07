@@ -323,7 +323,22 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     })
   }, [state.parts])
 
-  const candidates = candidatesQuery.data ?? []
+  const allCandidates = candidatesQuery.data ?? []
+  const sessionRunIds = React.useMemo(
+    () => new Set((chat.currentSession?.runs ?? []).map((run) => run.id)),
+    [chat.currentSession]
+  )
+  // 结果卡只属于产生它的会话；已接受或已拒绝的候选不再占用对话流。
+  const candidates = React.useMemo(
+    () =>
+      allCandidates.filter(
+        (candidate) =>
+          sessionRunIds.has(candidate.agentRunId) &&
+          candidate.status !== 'accepted' &&
+          candidate.status !== 'rejected'
+      ),
+    [allCandidates, sessionRunIds]
+  )
   const layerItems = layerState?.items ?? []
   const rootCauseKey = candidates
     .map((candidate) => JSON.stringify(candidate.evidence['rootCause'] ?? null))
