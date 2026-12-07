@@ -5,6 +5,7 @@ import { getAssetContent, queryKeys } from '@studio/api'
 import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
 import type { PsdSelection } from '../../../views/PsdView/psd-store'
 import {
+  cssTokenColor,
   documentPointFromClient,
   documentPointToLayer,
   formatPixelCount,
@@ -121,11 +122,6 @@ function useLayerImages(state: Live2DLayerDocumentState): Map<string, HTMLImageE
   return images
 }
 
-function tokenColor(element: HTMLElement, name: string): string {
-  const value = window.getComputedStyle(element).getPropertyValue(name).trim()
-  return value.length > 0 ? value : 'transparent'
-}
-
 /** 魔棒读取图层局部像素：整篇文档缩略图先按包围盒裁切，像素资产已是对齐的图层图。 */
 function activeLayerImageData(
   state: Live2DLayerDocumentState,
@@ -175,7 +171,7 @@ function drawSelectionOverlay(
   image.data.set(maskRgba(selection))
   maskContext.putImageData(image, 0, 0)
   maskContext.globalCompositeOperation = 'source-in'
-  maskContext.fillStyle = tokenColor(element, '--a2l-color-accent')
+  maskContext.fillStyle = cssTokenColor(element, '--a2l-color-accent')
   maskContext.fillRect(0, 0, selection.width, selection.height)
   context.globalAlpha = 0.45
   context.drawImage(maskCanvas, origin.left, origin.top, selection.width, selection.height)
@@ -188,7 +184,7 @@ function drawPendingPath(
   element: HTMLElement
 ): void {
   if (points.length === 0) return
-  context.strokeStyle = tokenColor(element, '--a2l-color-focus')
+  context.strokeStyle = cssTokenColor(element, '--a2l-color-focus')
   context.lineWidth = 1
   context.beginPath()
   for (const [index, point] of points.entries()) {
@@ -204,7 +200,7 @@ function drawPendingRect(
   element: HTMLElement
 ): void {
   if (rect === null) return
-  context.strokeStyle = tokenColor(element, '--a2l-color-focus')
+  context.strokeStyle = cssTokenColor(element, '--a2l-color-focus')
   context.lineWidth = 1
   context.beginPath()
   context.moveTo(rect.start.x, rect.start.y)

@@ -34,6 +34,7 @@ import { listLayerAgentRuns } from '../../../api/queries'
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../../../api/types'
 import type { PsdSelection } from '../../../views/PsdView/psd-store'
 import {
+  cssTokenColor,
   formatPixelCount,
   layerCandidateComparison,
   layerCandidateReview,
@@ -188,7 +189,8 @@ async function markDifferences(beforeUrl: string, afterUrl: string): Promise<str
       Math.abs((afterPixels.data[offset + 3] ?? 0) - (beforePixels.data[offset + 3] ?? 0))
     if (delta > DIFF_CHANNEL_THRESHOLD) differs[index] = 1
   }
-  context.fillStyle = 'rgba(255, 59, 48, 0.9)'
+  context.fillStyle = cssTokenColor(document.documentElement, '--a2l-color-danger')
+  context.globalAlpha = 0.9
   for (let y = 1; y < height - 1; y += 1) {
     for (let x = 1; x < width - 1; x += 1) {
       const index = y * width + x

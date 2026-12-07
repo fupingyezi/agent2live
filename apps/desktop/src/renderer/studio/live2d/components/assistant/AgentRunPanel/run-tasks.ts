@@ -168,7 +168,11 @@ export function projectRunTasks(events: readonly AgentRunStreamItem[]): RunTaskV
       const stepIndex = stepIndexOf(payload)
       const task = stepIndex === null ? (openModel ?? createModel(null, at)) : createModel(stepIndex, at)
       const text = textOf(payload?.['text'])
-      if (text !== null && task.content.trim().length === 0) appendContent(task, text)
+      if (text !== null && text.trim().length > 0) {
+        task.content = ''
+        task.rawLength = 0
+        appendContent(task, text)
+      }
       closeTask(task, at)
       openModel = null
       continue

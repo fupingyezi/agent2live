@@ -277,6 +277,7 @@ describe('AgentRunPanel', () => {
     const events: AgentRunStreamItem[] = [
       durableEvent(1, 'status', { kind: 'status', phase: 'thinking', stepIndex: 1 }),
       ...Array.from({ length: 50 }, (_, index) => liveDelta(1, `片段${String(index)} `, 2 + index)),
+      liveDelta(1, 'https://example.com/abcdef', 52),
       durableEvent(2, 'assistant.message', {
         kind: 'assistant.message',
         text: '',
@@ -295,7 +296,10 @@ describe('AgentRunPanel', () => {
     expect(screen.queryByText(/其余 \d+ 步/)).not.toBeInTheDocument()
 
     await user.click(within(steps).getByText('查看内容'))
-    expect(within(steps).getByText(/片段0/)).toBeInTheDocument()
+    const content = within(steps).getByText(/片段0/)
+    expect(content).toBeInTheDocument()
+    expect(content).toHaveTextContent('[url]')
+    expect(content).not.toHaveTextContent('example.com')
 
     await user.click(screen.getByRole('button', { name: '运行记录' }))
     const log = screen.getByRole('list', { name: '运行事件' })

@@ -132,6 +132,29 @@ describe('projectRunTasks', () => {
     expect(tasks[0]?.content).toContain('已拆分为前后裙')
   })
 
+  it('prefers the durable assistant message over the streamed fragments', () => {
+    const events: AgentRunStreamItem[] = [
+      live('status', { kind: 'status', phase: 'thinking', stepIndex: 1 }, 10),
+      live('message.delta', { kind: 'message.delta', text: '片段一 ', stepIndex: 1 }, 11),
+      live('message.delta', { kind: 'message.delta', text: '片段二', stepIndex: 1 }, 12),
+      durable(
+        'assistant.message',
+        {
+          kind: 'assistant.message',
+          text: '完整回复 https://example.com/abcdef',
+          toolCalls: [],
+          stepIndex: 1
+        },
+        13
+      )
+    ]
+
+    const tasks = projectRunTasks(events)
+
+    expect(tasks).toHaveLength(1)
+    expect(tasks[0]?.content).toBe('完整回复 [url]')
+  })
+
   it('buckets legacy live events without a step index by arrival order', () => {
     const events: AgentRunStreamItem[] = [
       live('status', { kind: 'status', phase: 'thinking' }, 10),

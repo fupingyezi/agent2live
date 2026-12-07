@@ -14,6 +14,6 @@ describe('live2dBoardPromptDefinition', () => {
 describe('live2dPreparationPlanDefinition', () => {
   it('requires a user-facing summary', () => {
     expect(live2dPreparationPlanDefinition.systemPolicy).toContain('Simplified Chinese (zh-CN)')
-    expect(live2dPreparationPlanDefinition.systemPolicy).toContain('summary')
+    expect(live2dPreparationPlanDefinition.systemPolicy).toContain('1-2 sentences describing the plan')
   })
 })

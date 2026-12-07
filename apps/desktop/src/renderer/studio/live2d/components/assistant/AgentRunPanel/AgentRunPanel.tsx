@@ -430,7 +430,7 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   const stopReason = stopStatus === null ? null : stopReasonText(stopStatus, run?.errorCode ?? null)
   const paused = runStatus === 'waiting_user' || runStatus === 'waiting_approval'
 
-  // 轨迹最多三步任务：最后一步是当前状态，往前的都算已完成。
+  // 轨迹最多三步任务：最后一步跟随运行状态，往前的步骤保留各自任务状态。
   const traceSteps: ChatRunTraceStep[] = (() => {
     const visible = taskViews.slice(-TRACE_STEP_LIMIT)
     return visible.map((task, index) => {

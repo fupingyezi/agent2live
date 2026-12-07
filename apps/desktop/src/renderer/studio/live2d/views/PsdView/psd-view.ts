@@ -40,6 +40,12 @@ export interface LayerCandidateDiff {
   changedPixels: number
 }
 
+/** 画布无法解析 CSS 变量：绘制前取设计 token 的计算值，缺失时回退透明。 */
+export function cssTokenColor(element: HTMLElement, name: string): string {
+  const value = window.getComputedStyle(element).getPropertyValue(name).trim()
+  return value.length > 0 ? value : 'transparent'
+}
+
 /** 选区 mask 宽度必须与图层包围盒一致，而不是与画布或缩略图一致。 */
 export function layerSizeOf(item: Live2DLayerDocumentItem): { width: number; height: number } {
   return { width: item.bbox[2] - item.bbox[0], height: item.bbox[3] - item.bbox[1] }

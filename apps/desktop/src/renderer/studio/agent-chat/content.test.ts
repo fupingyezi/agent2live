@@ -29,6 +29,10 @@ describe('sanitizeAgentContent', () => {
     expect(value).toContain('[凭据]')
   })
 
+  it('redacts bearer tokens that carry credential characters', () => {
+    expect(sanitizeAgentContent('Bearer abc+def/ghi==')).toBe('Bearer [凭据]')
+  })
+
   it('collapses long whitespace runs and keeps line structure', () => {
     const value = sanitizeAgentContent(`${' '.repeat(40)}abc\n\n\n\ndef`)
     expect(value).toBe('abc\n\ndef')
