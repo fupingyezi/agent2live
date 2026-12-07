@@ -24,13 +24,12 @@ import {
 import type { AgentDomainRegistration, AgentInvocationTracker } from '../../platform/agent/contracts'
 import type { AssetService } from '../../platform/services/assets'
 import type { AuditService } from '../../platform/services/audit'
-import type { Services } from '../../app/container'
 import type { PromptDraftService } from '../../domains/prompt'
 import { registerApprovedMcpTools } from '../mcp/register'
 import type { ToolSourceService, ToolSourceSyncResult } from '../mcp/tool-source'
 import { createFileArtifactStore } from './artifacts'
 import { createAgentStore } from './store'
-import { createServerProviderGateway } from './gateway-provider'
+import { createServerProviderGateway, type AgentRuntimeServices } from './gateway-provider'
 import { createAgentDefinitionDebugMetadata } from './definition-metadata'
 import { assertValidAgentCatalog, collectAgentDefinitions } from './catalog'
 import { sweepInterruptedRuns } from './sweep'
@@ -120,7 +119,7 @@ export function createServerSnapshotProvider(): SnapshotProvider {
 export function createAgentRuntime(input: {
   db: Database.Database
   dataDir: string
-  services: Pick<Services, 'providerRegistry' | 'providerConnections' | 'providerInvocations' | 'assets'>
+  services: AgentRuntimeServices
   clock: Clock
   sandbox: SandboxBackend
   ids?: IdGenerator

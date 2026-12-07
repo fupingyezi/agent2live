@@ -9,11 +9,20 @@ import {
 } from '@agent2live/agent-runtime'
 import { ProviderError, type ChatMessage, type ChatResult, type ChatToolSpec } from '@agent2live/providers'
 import { AppError } from '../../platform/errors'
+import type { AssetService } from '../../platform/services/assets'
 import type { ProviderConnectionService } from '../../domains/provider'
 import type { ProviderInvocationService } from '../../domains/provider'
 import { providerFailureDetail } from '../../domains/provider'
 import type { ProviderRegistry } from '../../domains/provider'
 import { ARTWORK_PROMPT_REVERSE_ID, ARTWORK_PROMPT_SYNC_ID } from '../../domains/artwork'
+
+/** Agent 运行时消费的宿主服务面：Provider 网关注入与资产读取。 */
+export interface AgentRuntimeServices {
+  providerRegistry: ProviderRegistry
+  providerConnections: ProviderConnectionService
+  providerInvocations: ProviderInvocationService
+  assets: AssetService
+}
 
 function invocationPurpose(definitionId: string): 'prompt.reverse' | 'prompt.sync' | 'prompt.suggestion' {
   if (definitionId === ARTWORK_PROMPT_REVERSE_ID) {
