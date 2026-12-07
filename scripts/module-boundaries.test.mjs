@@ -103,3 +103,45 @@ test('keeps NotificationProvider in the UI Kit feedback surface', () => {
   const source = readFileSync('packages/ui-kit/src/components/feedback/index.ts', 'utf8')
   assert.match(source, /NotificationProvider/)
 })
+
+test('rejects a deep cross-domain server import', () => {
+  const source = "import { PromptService } from '../../prompt/services/prompt-drafts'"
+  const path = 'apps/server/src/domains/artwork/services/agent-service.ts'
+  assert.deepEqual(
+    scanModuleBoundaries([{ path, content: source }]).map(({ rule }) => rule),
+    ['server-domain-internal-import']
+  )
+})
+
+test('accepts a cross-domain server import through its index', () => {
+  const source = "import { PromptDraftService } from '../../prompt'"
+  const path = 'apps/server/src/domains/artwork/services/agent-service.ts'
+  assert.deepEqual(scanModuleBoundaries([{ path, content: source }]), [])
+})
+
+test('rejects platform code importing a domain', () => {
+  const source = "import { CharacterService } from '../../domains/character'"
+  const path = 'apps/server/src/platform/services/audit.ts'
+  assert.deepEqual(
+    scanModuleBoundaries([{ path, content: source }]).map(({ rule }) => rule),
+    ['server-platform-domain-import']
+  )
+})
+
+test('rejects domain code importing the app layer', () => {
+  const source = "import { Services } from '../../../app/container'"
+  const path = 'apps/server/src/domains/character/services/characters.ts'
+  assert.deepEqual(
+    scanModuleBoundaries([{ path, content: source }]).map(({ rule }) => rule),
+    ['server-domain-app-import']
+  )
+})
+
+test('rejects non-domain server code importing domain internals', () => {
+  const source = "import { characters } from '../../domains/character/services/characters'"
+  const path = 'apps/server/src/application/agent/workflow.ts'
+  assert.deepEqual(
+    scanModuleBoundaries([{ path, content: source }]).map(({ rule }) => rule),
+    ['server-domain-boundary']
+  )
+})

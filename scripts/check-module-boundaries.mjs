@@ -26,6 +26,12 @@ const PUBLIC_MODULE_ALIASES = [
 const RENDERER_ALIASES = ['@renderer/', '@studio/']
 const STUDIO_MODULES = new Set(['api', 'art', 'components', 'hooks', 'live2d', 'providers', 'routes'])
 const STUDIO_PREFIX = 'apps/desktop/src/renderer/studio/'
+const SERVER_SRC = 'apps/server/src/'
+const SERVER_APP = `${SERVER_SRC}app/`
+const SERVER_APP_ROOT = `${SERVER_SRC}app`
+const SERVER_DOMAINS = `${SERVER_SRC}domains/`
+const SERVER_PLATFORM = `${SERVER_SRC}platform/`
+const SERVER_APPLICATION = `${SERVER_SRC}application/`
 const BANNED_UI_KIT_EXPORTS = new Set([
   'AppFrame',
   'NavigationRail',
@@ -55,6 +61,69 @@ function studioModule(file) {
   if (!file.path.startsWith(STUDIO_PREFIX)) return null
   const [name] = file.path.slice(STUDIO_PREFIX.length).split('/')
   return name && STUDIO_MODULES.has(name) ? name : null
+}
+
+// 导入目标可能省略 .ts、省略 /index 或带结尾斜杠，统一成不带扩展名的模块路径再比较。
+function canonicalModulePath(target) {
+  const trimmed = target.replace(/\/+$/, '')
+  const withoutExtension = trimmed.endsWith('.ts') ? trimmed.slice(0, -'.ts'.length) : trimmed
+  return withoutExtension.endsWith('/index') ? withoutExtension.slice(0, -'/index'.length) : withoutExtension
+}
+
+// 领域公共入口只有 domains/<name> 目录和它的 index；更深的目标都属于领域内部实现。
+function serverDomainTarget(target) {
+  if (!target.startsWith(SERVER_DOMAINS)) return null
+  const [name, ...rest] = target.slice(SERVER_DOMAINS.length).split('/')
+  if (!name) return null
+  return { name, internal: rest.length > 0 }
+}
+
+function serverDomain(path) {
+  if (!path.startsWith(SERVER_DOMAINS)) return null
+  const [name, ...rest] = path.slice(SERVER_DOMAINS.length).split('/')
+  return name && rest.length > 0 ? name : null
+}
+
+function serverArea(path) {
+  if (!path.startsWith(SERVER_SRC)) return null
+  if (serverDomain(path)) return 'domain'
+  if (path.startsWith(SERVER_PLATFORM)) return 'platform'
+  if (path.startsWith(SERVER_APP)) return 'app'
+  if (path.startsWith(SERVER_APPLICATION)) return 'application'
+  return 'root'
+}
+
+function scanServerImports(file, line, target, violations) {
+  const area = serverArea(file.path)
+  if (!area) return
+
+  const canonical = canonicalModulePath(target)
+
+  if (
+    file.path.startsWith(SERVER_DOMAINS) &&
+    (canonical === SERVER_APP_ROOT || canonical.startsWith(SERVER_APP))
+  ) {
+    violations.push({ path: file.path, line, rule: 'server-domain-app-import' })
+  }
+
+  const domain = serverDomainTarget(canonical)
+  if (!domain) return
+
+  // platform 是基础设施层，领域公共入口同样不可依赖，只报告这一条更具体的规则。
+  if (area === 'platform') {
+    violations.push({ path: file.path, line, rule: 'server-platform-domain-import' })
+    return
+  }
+  if (!domain.internal) return
+
+  if (area === 'domain') {
+    if (serverDomain(file.path) !== domain.name) {
+      violations.push({ path: file.path, line, rule: 'server-domain-internal-import' })
+    }
+    return
+  }
+
+  violations.push({ path: file.path, line, rule: 'server-domain-boundary' })
 }
 
 function scanBarrel(file, sourceFile, violations) {
@@ -112,6 +181,8 @@ function scanImports(file, sourceFile, violations) {
     if (module && relativeTarget && !relativeTarget.startsWith(`${STUDIO_PREFIX}${module}/`)) {
       violations.push({ path: file.path, line, rule: 'barrel-relative-import' })
     }
+
+    if (relativeTarget) scanServerImports(file, line, relativeTarget, violations)
   }
 }
 
