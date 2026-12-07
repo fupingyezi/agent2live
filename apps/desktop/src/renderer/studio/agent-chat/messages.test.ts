@@ -134,4 +134,56 @@ describe('agentMessageDisplays', () => {
 
     expect(displays[0]?.text).toBe('已生成预览 [url]')
   })
+
+  it('uses a stable sentence for a fenced JSON array', () => {
+    const displays = agentMessageDisplays([message({ role: 'assistant', text: '```json\n[1,2,3]\n```' })], {
+      intentKey: 'intent'
+    })
+
+    expect(displays).toEqual([{ id: 'msg_1', role: 'assistant', text: '已返回结果。' }])
+  })
+
+  it('uses a stable sentence for a JSON array embedded in prose', () => {
+    const displays = agentMessageDisplays([message({ role: 'assistant', text: '结果如下：[1,2,3]' })], {
+      intentKey: 'intent'
+    })
+
+    expect(displays[0]?.text).toBe('已返回结果。')
+  })
+
+  it('drops truncated fenced JSON after prose', () => {
+    const displays = agentMessageDisplays(
+      [message({ role: 'assistant', text: '结果如下：```json\n{"summary"' })],
+      { intentKey: 'intent' }
+    )
+
+    expect(displays).toEqual([])
+  })
+
+  it('treats explicit null binder evidence as a layer result', () => {
+    const displays = agentMessageDisplays(
+      [
+        message({
+          role: 'assistant',
+          text: '{"intent":"绑定","operations":[],"evidence":{"binderEvidence":null}}'
+        })
+      ],
+      { intentKey: 'intent' }
+    )
+
+    expect(displays[0]?.text).toBe('已生成图层改动，请在下方审查。')
+  })
+
+  it('keeps distinct messages that sanitize to the same text', () => {
+    const displays = agentMessageDisplays(
+      [
+        message({ id: 'msg_1', role: 'assistant', text: '已生成预览 https://example.com/one' }),
+        message({ id: 'msg_2', role: 'assistant', text: '已生成预览 https://example.com/two' })
+      ],
+      { intentKey: 'intent' }
+    )
+
+    expect(displays.map((display) => display.id)).toEqual(['msg_1', 'msg_2'])
+    expect(displays.map((display) => display.text)).toEqual(['已生成预览 [url]', '已生成预览 [url]'])
+  })
 })

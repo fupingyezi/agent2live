@@ -19,31 +19,45 @@ function stringOf(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
 }
 
-function parsedObject(text: string): Record<string, unknown> | null {
+function parseJsonText(text: string): unknown {
   try {
-    const value: unknown = JSON.parse(text)
-    return isRecord(value) ? value : null
+    return JSON.parse(text) as unknown
   } catch {
-    return null
+    return undefined
   }
 }
 
-function structuredObject(text: string): Record<string, unknown> | null {
-  const direct = parsedObject(text)
-  if (direct !== null) return direct
+function bracketSlice(text: string, open: string, close: string): string | null {
+  const first = text.indexOf(open)
+  const last = text.lastIndexOf(close)
+  return first >= 0 && last > first ? text.slice(first, last + 1) : null
+}
+
+/** 记录与数组都视为结构结果；原始值（数字、字符串等）按普通文本处理。 */
+function structuredValueOf(text: string): Record<string, unknown> | unknown[] | null {
+  const candidates = [text]
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1]
-  if (fenced !== undefined) {
-    const parsed = parsedObject(fenced.trim())
-    if (parsed !== null) return parsed
+  if (fenced !== undefined) candidates.push(fenced.trim())
+  const objectSlice = bracketSlice(text, '{', '}')
+  if (objectSlice !== null) candidates.push(objectSlice)
+  const arraySlice = bracketSlice(text, '[', ']')
+  if (arraySlice !== null) candidates.push(arraySlice)
+  for (const candidate of candidates) {
+    const parsed = parseJsonText(candidate)
+    if (isRecord(parsed) || Array.isArray(parsed)) return parsed
   }
-  const first = text.indexOf('{')
-  const last = text.lastIndexOf('}')
-  return first >= 0 && last > first ? parsedObject(text.slice(first, last + 1)) : null
+  return null
 }
 
 function looksStructured(text: string): boolean {
   const trimmed = text.trim()
-  return trimmed.startsWith('{') || trimmed.startsWith('[') || /"\s*:/.test(trimmed)
+  return (
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[') ||
+    text.includes('```') ||
+    /"\s*:/.test(trimmed) ||
+    /[[{]\s*["\d[]/.test(trimmed)
+  )
 }
 
 function summaryOf(value: string): string {
@@ -59,12 +73,13 @@ function userIntentText(text: string, intentKey: 'intent' | 'feedback'): string 
 
 /** 结构结果先取 summary；没有时按结果形状给稳定文案，原始 JSON 永不进入气泡。 */
 function assistantSummaryText(text: string): string | null {
-  const parsed = structuredObject(text)
+  const parsed = structuredValueOf(text)
   if (parsed === null) {
     if (looksStructured(text)) return null
     const value = summaryOf(text)
     return value.length === 0 ? null : value
   }
+  if (Array.isArray(parsed)) return '已返回结果。'
   const evidence = parsed['evidence']
   const summary = stringOf(parsed['summary']) ?? (isRecord(evidence) ? stringOf(evidence['summary']) : null)
   if (summary !== null) return summaryOf(summary)
@@ -72,7 +87,7 @@ function assistantSummaryText(text: string): string | null {
   if (prompt !== null) return `角色板提示词已生成（${String(prompt.length)} 字）。`
   if (Array.isArray(parsed['operations'])) {
     const binderEvidence = isRecord(evidence) ? evidence['binderEvidence'] : undefined
-    return binderEvidence === undefined ? '已生成图层改动，请在下方审查。' : '已生成绑定改动，请在下方审查。'
+    return isRecord(binderEvidence) ? '已生成绑定改动，请在下方审查。' : '已生成图层改动，请在下方审查。'
   }
   if (Array.isArray(parsed['findings'])) return '已完成分析。'
   if (Array.isArray(parsed['candidates'])) return '已生成候选，请在下方查看。'
@@ -93,10 +108,11 @@ export function agentMessageDisplays(
         ? userIntentText(message.text, options.intentKey)
         : assistantSummaryText(message.text)
     if (text === null) continue
-    // 多步运行会按步骤重复投影同一份上下文；同一运行内相同角色的相同文本只保留第一条。
+    // 多步运行会按步骤重复投影同一份上下文；同一运行内相同角色的相同原文只保留第一条，
+    // 不同原文即使脱敏后显示文本相同也分别保留。
     const seen = seenByRun.get(message.runId) ?? new Map<'user' | 'assistant', string>()
-    if (seen.get(message.role) === text) continue
-    seen.set(message.role, text)
+    if (seen.get(message.role) === message.text) continue
+    seen.set(message.role, message.text)
     seenByRun.set(message.runId, seen)
     displays.push({ id: message.id, role: message.role, text })
   }
