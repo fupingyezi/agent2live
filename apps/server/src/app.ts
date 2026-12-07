@@ -25,10 +25,12 @@ import { registerLive2DPreparationRoutes } from './routes/live2d-preparation'
 import { registerLive2DRigRoutes } from './routes/live2d-rig'
 import { registerMultipart } from './platform/routes/multipart'
 import { registerProjectRoutes } from './domains/character'
-import { registerPromptRoutes } from './routes/prompt'
+import {
+  registerPromptRoutes,
+  registerPromptSuggestionRoutes,
+  registerPromptSyncRoutes
+} from './domains/prompt'
 import { registerPromptReverseRoutes } from './routes/prompt-reverse'
-import { registerPromptSuggestionRoutes } from './routes/prompt-suggestions'
-import { registerPromptSyncRoutes } from './routes/prompt-sync'
 import { registerProviderRoutes } from './domains/provider'
 import { registerSkillRoutes } from './skills/routes'
 import type { Services } from './services/container'

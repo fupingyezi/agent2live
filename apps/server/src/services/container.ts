@@ -36,13 +36,15 @@ import { CharacterService } from '../domains/character'
 import { CharacterBriefService } from '../domains/character'
 import { ProjectService } from '../domains/character'
 import { ProjectTreeService } from '../domains/character'
-import { PromptSubmissionRepository } from './prompt-submissions'
-import { PromptVersionService } from './prompt-versions'
-import { PromptDraftService } from './prompt-drafts'
-import { PromptInputService } from './prompt-inputs'
+import {
+  PromptDraftService,
+  PromptInputService,
+  PromptSubmissionRepository,
+  PromptSuggestionService,
+  PromptSyncService,
+  PromptVersionService
+} from '../domains/prompt'
 import { PromptReverseService } from './prompt-reverse'
-import { PromptSuggestionService } from './prompt-suggestions'
-import { PromptSyncService } from './prompt-sync'
 import { ArtVersionService } from './art-versions'
 import { GenerationService } from './generations'
 import { ForkService } from './forks'

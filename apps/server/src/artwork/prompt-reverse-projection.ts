@@ -1,9 +1,11 @@
 import type { CharacterBriefVersion, PromptBlock, PromptSpecV2 } from '@agent2live/contracts'
 import { AgentRuntimeError, type ContextProjection, type ContextSection } from '@agent2live/agent-runtime'
-import { briefToContextText } from '../prompt/brief-projection'
-import { normalizeText } from '../prompt/normalize'
-import { reverseMockProtocolMarker } from '../prompt/reverse'
-import type { PromptInputSubmissionDto } from '../services/prompt-submissions'
+import {
+  briefToContextText,
+  normalizeText,
+  reverseMockProtocolMarker,
+  type PromptInputSubmissionDto
+} from '../domains/prompt'
 
 /** 反推运行所需的领域输入；投影只读取该快照，运行期不再回读草稿。 */
 export interface PromptReverseSnapshot {

@@ -16,9 +16,12 @@ import {
   type ArtworkPromptSuggestionSnapshot,
   type ArtworkPromptSyncSnapshot
 } from './agent-definitions'
-import { applyPromptSyncOutput } from '../prompt/sync'
-import { buildReverseState, reverseContentHash } from '../prompt/reverse'
-import { validateSuggestionOutput } from '../prompt/suggestion'
+import {
+  applyPromptSyncOutput,
+  buildReverseState,
+  reverseContentHash,
+  validateSuggestionOutput
+} from '../domains/prompt'
 import type { AuditService } from '../platform/services/audit'
 import type { Clock } from '../platform/services/clock'
 import { withEvents } from '../platform/services/events-buffer'

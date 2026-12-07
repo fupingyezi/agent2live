@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PromptOperation } from '@agent2live/contracts'
-import { applyPromptOperations } from '../src/prompt/apply-operations'
-import { specFixture } from './fixtures/spec'
+import { applyPromptOperations } from '../../../src/domains/prompt'
+import { specFixture } from '../../fixtures/spec'
 
 describe('applyPromptOperations', () => {
   it('applies replace, setWeight, add, and setWeight on a newly added block', () => {

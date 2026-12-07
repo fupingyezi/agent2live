@@ -11,9 +11,14 @@ import {
 } from '@agent2live/contracts'
 import type { AgentDefinition, AgentOutputGuardResult, ContextSection } from '@agent2live/agent-runtime'
 import type { PreparedGeneration } from '../generation/request'
-import { REVERSE_SYSTEM_PROMPT, buildReverseState } from '../prompt/reverse'
-import { buildSuggestionPrompt, validateSuggestionOutput } from '../prompt/suggestion'
-import { applyPromptSyncOutput, buildPromptSyncMessages } from '../prompt/sync'
+import {
+  REVERSE_SYSTEM_PROMPT,
+  applyPromptSyncOutput,
+  buildPromptSyncMessages,
+  buildReverseState,
+  buildSuggestionPrompt,
+  validateSuggestionOutput
+} from '../domains/prompt'
 import { createPromptReverseProjection, type PromptReverseSnapshot } from './prompt-reverse-projection'
 
 export const ARTWORK_AGENT_SCOPE = 'artProject'

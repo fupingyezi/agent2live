@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { promptSpecSchema } from '@agent2live/contracts'
 import { normalizeLegacyFullPrompt } from './full-prompt'
-import { specFixture } from '../../tests/fixtures/spec'
+import { specFixture } from '../../../../tests/fixtures/spec'
 
 describe('normalizeLegacyFullPrompt', () => {
   it('creates a stable full prompt for legacy block-only specs', () => {

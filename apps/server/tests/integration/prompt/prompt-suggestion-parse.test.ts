@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { parseSuggestionOutput, validateSuggestionOutput } from '../src/prompt/suggestion'
-import { specFixture } from './fixtures/spec'
+import { parseSuggestionOutput, validateSuggestionOutput } from '../../../src/domains/prompt'
+import { specFixture } from '../../fixtures/spec'
 
 const base = specFixture()
 const addOperation = {

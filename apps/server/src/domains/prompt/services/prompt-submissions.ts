@@ -7,7 +7,7 @@ import {
   type PromptRequirement
 } from '@agent2live/contracts'
 import { z } from 'zod'
-import { AppError } from '../platform/errors'
+import { AppError } from '../../../platform/errors'
 
 export type { PromptInputMaterialDto, PromptInputSubmissionDto }
 

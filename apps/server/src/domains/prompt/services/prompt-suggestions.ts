@@ -7,20 +7,20 @@ import {
   type PromptSuggestionOutput,
   type PromptSuggestionStatus
 } from '@agent2live/contracts'
-import { AppError } from '../platform/errors'
-import { withEvents } from '../platform/services/events-buffer'
-import type { EventStore } from '../platform/events/store'
-import type { Clock } from '../platform/services/clock'
-import type { AuditService } from '../platform/services/audit'
-import type { CharacterBriefService } from '../domains/character'
-import type { ProjectService } from '../domains/character'
+import { AppError } from '../../../platform/errors'
+import { withEvents } from '../../../platform/services/events-buffer'
+import type { EventStore } from '../../../platform/events/store'
+import type { Clock } from '../../../platform/services/clock'
+import type { AuditService } from '../../../platform/services/audit'
+import type { CharacterBriefService } from '../../character'
+import type { ProjectService } from '../../character'
 import { normalizeSpecForSubmission, type PromptDraftDto, type PromptDraftService } from './prompt-drafts'
 import type { PromptVersionDto, PromptVersionService } from './prompt-versions'
 import type { PromptSubmissionRepository } from './prompt-submissions'
-import type { RequestIds } from '../platform/services/request-ids'
-import { specContentHash } from '../prompt/compile'
-import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
-import { applyPromptOperations } from '../prompt/apply-operations'
+import type { RequestIds } from '../../../platform/services/request-ids'
+import { specContentHash } from '../engine/compile'
+import { normalizeLegacyFullPrompt } from '../engine/full-prompt'
+import { applyPromptOperations } from '../engine/apply-operations'
 
 export type { PromptSuggestionDto, PromptSuggestionStatus }
 

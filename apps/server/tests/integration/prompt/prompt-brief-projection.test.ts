@@ -9,8 +9,8 @@ import {
   briefToContextText,
   mergeBriefProjection,
   projectBriefToPromptBlocks
-} from '../src/prompt/brief-projection'
-import { specFixture } from './fixtures/spec'
+} from '../../../src/domains/prompt'
+import { specFixture } from '../../fixtures/spec'
 
 function briefFixture(): CharacterBriefContent {
   return characterBriefContentSchema.parse({

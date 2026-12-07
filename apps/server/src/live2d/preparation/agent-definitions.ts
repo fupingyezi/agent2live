@@ -14,7 +14,7 @@ import {
   type TargetRequirements
 } from '@agent2live/contracts'
 import type { AgentDefinition, ContextSection } from '@agent2live/agent-runtime'
-import { normalizeText } from '../../prompt/normalize'
+import { normalizeText } from '../../domains/prompt'
 import {
   LIVE2D_BOARD_GENERATE_TOOL_ID,
   IMAGE_GENERATE_TOOL_ID,

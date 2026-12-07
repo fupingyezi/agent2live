@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { acceptSuggestionInputSchema, emptyBodySchema } from '@agent2live/contracts'
 import type { PromptSuggestionService } from '../services/prompt-suggestions'
-import { idsOf } from '../platform/routes/helpers'
+import { idsOf } from '../../../platform/routes/helpers'
 
 export function registerPromptSuggestionRoutes(
   app: FastifyInstance,

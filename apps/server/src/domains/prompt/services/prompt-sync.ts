@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3'
 import { promptSyncResultSchema, type PromptSyncResultDto } from '@agent2live/contracts'
-import { AppError } from '../platform/errors'
+import { AppError } from '../../../platform/errors'
 
 interface PromptSyncResultRow {
   result_json: string

@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ImageCapabilityProfile } from '@agent2live/contracts'
-import { compilePrompt, specContentHash, specCoreOf } from '../src/prompt/compile'
-import { normalizeText } from '../src/prompt/normalize'
-import { specFixture } from './fixtures/spec'
+import { compilePrompt, normalizeText, specContentHash, specCoreOf } from '../../../src/domains/prompt'
+import { specFixture } from '../../fixtures/spec'
 
 const capability: ImageCapabilityProfile = {
   maxReferenceImages: 4,

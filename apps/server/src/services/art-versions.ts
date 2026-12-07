@@ -3,7 +3,7 @@ import { hashCanonical, newId, type ArtVersionDto, type ArtVersionMutationDto } 
 import { AppError } from '../platform/errors'
 import { withEvents } from '../platform/services/events-buffer'
 import type { ProjectService } from '../domains/character'
-import type { PromptVersionService } from './prompt-versions'
+import type { PromptVersionService } from '../domains/prompt'
 import type { AssetDto, AssetService } from '../platform/services/assets'
 import type { AuditService } from '../platform/services/audit'
 import type { EventStore } from '../platform/events/store'

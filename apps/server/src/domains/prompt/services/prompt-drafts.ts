@@ -9,17 +9,17 @@ import {
   type PromptSpecV2,
   type PromptWorkspaceDto
 } from '@agent2live/contracts'
-import { AppError } from '../platform/errors'
-import { withEvents } from '../platform/services/events-buffer'
-import type { EventStore } from '../platform/events/store'
-import type { Clock } from '../platform/services/clock'
-import { normalizeText } from '../prompt/normalize'
-import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
-import { assertBriefProjection, mergeBriefProjection } from '../prompt/brief-projection'
-import { specContentHash } from '../prompt/compile'
-import type { AuditService } from '../platform/services/audit'
-import type { CharacterBriefService } from '../domains/character'
-import type { ArtProjectDto, ProjectService } from '../domains/character'
+import { AppError } from '../../../platform/errors'
+import { withEvents } from '../../../platform/services/events-buffer'
+import type { EventStore } from '../../../platform/events/store'
+import type { Clock } from '../../../platform/services/clock'
+import { normalizeText } from '../engine/normalize'
+import { normalizeLegacyFullPrompt } from '../engine/full-prompt'
+import { assertBriefProjection, mergeBriefProjection } from '../engine/brief-projection'
+import { specContentHash } from '../engine/compile'
+import type { AuditService } from '../../../platform/services/audit'
+import type { CharacterBriefService } from '../../character'
+import type { ArtProjectDto, ProjectService } from '../../character'
 import {
   promptReferencesFromMaterialRefs,
   writePromptReferences,
@@ -27,7 +27,7 @@ import {
   type PromptVersionService
 } from './prompt-versions'
 import type { PromptInputSubmissionDto, PromptSubmissionRepository } from './prompt-submissions'
-import type { RequestIds } from '../platform/services/request-ids'
+import type { RequestIds } from '../../../platform/services/request-ids'
 
 export type { PromptDraftDto, PromptWorkspaceDto }
 

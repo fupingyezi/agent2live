@@ -20,13 +20,16 @@ import { withEvents } from '../platform/services/events-buffer'
 import type { EventStore } from '../platform/events/store'
 import type { Clock } from '../platform/services/clock'
 import type { JobHandlerContext } from '../platform/jobs/types'
-import { buildReverseState, mergeReverseBlocks, reverseContentHash } from '../prompt/reverse'
-import { assertBriefProjection } from '../prompt/brief-projection'
-import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
+import {
+  assertBriefProjection,
+  buildReverseState,
+  mergeReverseBlocks,
+  normalizeLegacyFullPrompt,
+  reverseContentHash
+} from '../domains/prompt'
 import type { AuditService } from '../platform/services/audit'
 import type { CharacterBriefService } from '../domains/character'
-import { type PromptDraftDto, type PromptDraftService } from './prompt-drafts'
-import type { PromptSubmissionRepository } from './prompt-submissions'
+import type { PromptDraftDto, PromptDraftService, PromptSubmissionRepository } from '../domains/prompt'
 import type { ProviderConnectionService } from '../domains/provider'
 import type { RequestIds } from '../platform/services/request-ids'
 

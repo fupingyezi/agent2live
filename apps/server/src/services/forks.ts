@@ -12,8 +12,7 @@ import {
   type PromptReference
 } from '@agent2live/contracts'
 import { AppError } from '../platform/errors'
-import { specContentHash } from '../prompt/compile'
-import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
+import { normalizeLegacyFullPrompt, specContentHash } from '../domains/prompt'
 import { withEvents } from '../platform/services/events-buffer'
 import { parseObject, type ArtVersionService } from './art-versions'
 import type { AssetService } from '../platform/services/assets'
@@ -22,7 +21,7 @@ import type { Clock } from '../platform/services/clock'
 import type { EventStore } from '../platform/events/store'
 import { loadForkLinkRow, toForkLinkDto, type ForkLinkRow } from './fork-query'
 import type { ProjectService } from '../domains/character'
-import { readPromptReferences, writePromptReferences, type PromptVersionService } from './prompt-versions'
+import { readPromptReferences, writePromptReferences, type PromptVersionService } from '../domains/prompt'
 import type { RequestIds } from '../platform/services/request-ids'
 
 export interface ForkServiceDeps {

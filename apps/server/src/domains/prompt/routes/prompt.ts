@@ -7,17 +7,17 @@ import {
   savePromptDraftInputSchema,
   type PromptInputMultipartMetadata
 } from '@agent2live/contracts'
-import { AppError } from '../platform/errors'
-import type { Services } from '../services/container'
+import { AppError } from '../../../platform/errors'
+import type { Services } from '../../../services/container'
 import type { PromptVersionDto } from '../services/prompt-versions'
-import { parseIfMatch } from '../platform/http/conditional'
-import { idsOf, requireIdempotencyKey } from '../platform/routes/helpers'
+import { parseIfMatch } from '../../../platform/http/conditional'
+import { idsOf, requireIdempotencyKey } from '../../../platform/routes/helpers'
 import {
   mapMultipartError,
   readMultipart,
   UPLOAD_FILE_LIMIT,
   type MultipartResult
-} from '../platform/routes/multipart'
+} from '../../../platform/routes/multipart'
 
 function ifMatchValue(request: FastifyRequest): string | undefined {
   const raw = request.headers['if-match']

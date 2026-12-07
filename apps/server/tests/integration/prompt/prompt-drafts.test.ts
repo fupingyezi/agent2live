@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { PromptSpecV2 } from '@agent2live/contracts'
-import { createTestApp } from './helpers/app'
-import { multipartPayload, postMetadataOnlyInput, seedProject, specWithAsset } from './helpers/seed-prompt'
-import { png } from './helpers/files'
-import { normalizeLegacyFullPrompt } from '../src/prompt/full-prompt'
+import { createTestApp } from '../../helpers/app'
+import {
+  multipartPayload,
+  postMetadataOnlyInput,
+  seedProject,
+  specWithAsset
+} from '../../helpers/seed-prompt'
+import { png } from '../../helpers/files'
+import { normalizeLegacyFullPrompt } from '../../../src/domains/prompt'
 
 async function postInput(
   ctx: Awaited<ReturnType<typeof createTestApp>>,

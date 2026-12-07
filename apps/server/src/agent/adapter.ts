@@ -25,7 +25,7 @@ import type { AgentDomainRegistration, AgentInvocationTracker } from '../platfor
 import type { AssetService } from '../platform/services/assets'
 import type { AuditService } from '../platform/services/audit'
 import type { Services } from '../services/container'
-import type { PromptDraftService } from '../services/prompt-drafts'
+import type { PromptDraftService } from '../domains/prompt'
 import { registerApprovedMcpTools } from '../mcp/register'
 import type { ToolSourceService, ToolSourceSyncResult } from '../mcp/tool-source'
 import { createFileArtifactStore } from './artifacts'

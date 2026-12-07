@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatProvider } from '@agent2live/providers'
-import { createTestApp } from './helpers/app'
-import { postMetadataOnlyInput, seedProject } from './helpers/seed-prompt'
-import { specFixture } from './fixtures/spec'
+import { createTestApp } from '../../helpers/app'
+import { postMetadataOnlyInput, seedProject } from '../../helpers/seed-prompt'
+import { specFixture } from '../../fixtures/spec'
 
 type Ctx = Awaited<ReturnType<typeof createTestApp>>
 

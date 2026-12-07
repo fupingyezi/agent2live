@@ -6,15 +6,15 @@ import {
   type PromptInputResult,
   type PromptSpecV2
 } from '@agent2live/contracts'
-import { AppError } from '../platform/errors'
-import { withEvents } from '../platform/services/events-buffer'
-import type { EventStore } from '../platform/events/store'
-import type { Clock } from '../platform/services/clock'
-import { specContentHash } from '../prompt/compile'
-import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
-import type { AuditService } from '../platform/services/audit'
-import type { AssetService } from '../platform/services/assets'
-import type { CharacterBriefService } from '../domains/character'
+import { AppError } from '../../../platform/errors'
+import { withEvents } from '../../../platform/services/events-buffer'
+import type { EventStore } from '../../../platform/events/store'
+import type { Clock } from '../../../platform/services/clock'
+import { specContentHash } from '../engine/compile'
+import { normalizeLegacyFullPrompt } from '../engine/full-prompt'
+import type { AuditService } from '../../../platform/services/audit'
+import type { AssetService } from '../../../platform/services/assets'
+import type { CharacterBriefService } from '../../character'
 import {
   EMPTY_STATE,
   normalizeSpecForSubmission,
@@ -22,9 +22,9 @@ import {
   type PromptDraftService
 } from './prompt-drafts'
 import type { PromptInputMaterialDto, PromptSubmissionRepository } from './prompt-submissions'
-import type { ProjectService } from '../domains/character'
-import type { RequestIds } from '../platform/services/request-ids'
-import type { UploadedPart } from '../platform/routes/multipart'
+import type { ProjectService } from '../../character'
+import type { RequestIds } from '../../../platform/services/request-ids'
+import type { UploadedPart } from '../../../platform/routes/multipart'
 
 export type { PromptInputResult }
 
