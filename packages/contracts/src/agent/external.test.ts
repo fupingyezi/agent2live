@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { ERROR_REGISTRY, buildProblem } from './errors'
+import { ERROR_REGISTRY, buildProblem } from '../system/errors'
 import { MCP_TOOL_NAME, externalRunSummarySchema, mcpSourceIdSchema, toolSourceDtoSchema } from './external'
-import { ID_PREFIXES, isId, newId } from './ids'
+import { ID_PREFIXES, isId, newId } from '../system/ids'
 
 const sha256 = 'b'.repeat(64)
 

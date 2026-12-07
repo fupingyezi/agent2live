@@ -29,7 +29,7 @@ export const UI_VISUAL_BASELINES = Object.freeze(
 export const UI_TOKEN_RULES = Object.freeze(['raw-color', 'arbitrary-radius', 'deep-import'])
 export const MIN_ASSERTIONS_BY_FILE = Object.freeze({
   'packages/contracts/src/art-reference.test.ts': 3,
-  'packages/contracts/src/character-brief.test.ts': 3,
+  'packages/contracts/src/character/character-brief.test.ts': 3,
   'apps/server/tests/prompt-brief-projection.test.ts': 2,
   'apps/server/tests/forks.test.ts': 2,
   'e2e/golden-chain.spec.ts': 1
@@ -45,12 +45,12 @@ function gate(tests, playwright) {
 export const PHASE1_GATES = Object.freeze({
   'G1-CONTRACTS': gate(
     [
-      'packages/contracts/src/api.test.ts',
+      'packages/contracts/src/system/api.test.ts',
       'packages/contracts/src/art-reference.test.ts',
-      'packages/contracts/src/character-brief.test.ts',
-      'packages/contracts/src/errors.test.ts',
-      'packages/contracts/src/ids.test.ts',
-      'packages/contracts/src/prompt.test.ts',
+      'packages/contracts/src/character/character-brief.test.ts',
+      'packages/contracts/src/system/errors.test.ts',
+      'packages/contracts/src/system/ids.test.ts',
+      'packages/contracts/src/prompt/prompt.test.ts',
       'packages/providers/tests/mock-art.test.ts'
     ],
     []

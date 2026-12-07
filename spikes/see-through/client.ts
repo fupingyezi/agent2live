@@ -8,7 +8,7 @@ import {
   uploadResponseSchema,
   type JobResponse,
   type UploadResponse
-} from '../../packages/contracts/src/see-through'
+} from '../../packages/contracts/src/live2d/see-through'
 
 export class SeeThroughClientError extends Error {
   constructor(

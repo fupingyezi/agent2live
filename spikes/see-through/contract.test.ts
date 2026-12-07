@@ -7,7 +7,7 @@ import {
   SEE_THROUGH_MAX_PSD_BYTES,
   problemSchema,
   type JobResponse
-} from '../../packages/contracts/src/see-through'
+} from '../../packages/contracts/src/live2d/see-through'
 import { FIXTURE_LAYER_NAMES } from '../psd2live/lib/fixture'
 import { SeeThroughClient, SeeThroughClientError } from './client'
 import { startStubWorker, type StubWorker } from './stub-worker'

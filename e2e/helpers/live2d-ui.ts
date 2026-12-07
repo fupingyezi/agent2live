@@ -4,17 +4,17 @@ import type {
   Live2DDocumentDto,
   Live2DProjectVersionDto,
   Live2DStage
-} from '../../packages/contracts/src/live2d'
-import type { Live2DLayerDocumentState } from '../../packages/contracts/src/live2d-layers'
-import { live2dLayerDocumentStateSchema } from '../../packages/contracts/src/live2d-layers'
+} from '../../packages/contracts/src/live2d/live2d'
+import type { Live2DLayerDocumentState } from '../../packages/contracts/src/live2d/live2d-layers'
+import { live2dLayerDocumentStateSchema } from '../../packages/contracts/src/live2d/live2d-layers'
 import {
   createLive2DRigDocumentState,
   markRigBound,
   validateRigDocument,
   type Live2DRigDocumentState
-} from '../../packages/contracts/src/live2d-rig'
-import { applyRigOperations } from '../../packages/contracts/src/live2d-rig-operations'
-import type { Live2DAuditDto } from '../../packages/contracts/src/live2d-preparation'
+} from '../../packages/contracts/src/live2d/live2d-rig'
+import { applyRigOperations } from '../../packages/contracts/src/live2d/live2d-rig-operations'
+import type { Live2DAuditDto } from '../../packages/contracts/src/live2d/live2d-preparation'
 import type { ApiClient, ProviderConnectionDto } from './api'
 import {
   acceptEditRun,

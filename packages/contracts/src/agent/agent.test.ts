@@ -20,7 +20,7 @@ import {
   isTerminalRunStatus,
   patchAgentSessionInputSchema
 } from './agent'
-import { isId, newId } from './ids'
+import { isId, newId } from '../system/ids'
 
 const request = {
   definitionId: 'prompt.reverse',

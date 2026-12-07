@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { ERROR_REGISTRY, getErrorDefinition } from './errors'
-import { ID_PREFIXES, isId, newId } from './ids'
+import { ERROR_REGISTRY, getErrorDefinition } from '../system/errors'
+import { ID_PREFIXES, isId, newId } from '../system/ids'
 import { agentSkillBindingDtoSchema, skillDtoSchema, skillManifestSchema, skillRefSchema } from './skill'
 
 const sha256 = 'a'.repeat(64)

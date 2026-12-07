@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildProblem } from './errors'
-import { ID_PREFIXES, isId, newId } from './ids'
+import { buildProblem } from '../system/errors'
+import { ID_PREFIXES, isId, newId } from '../system/ids'
 import {
   LAYER_ROLES,
   LIVE2D_LAYER_DOCUMENT_SCHEMA,

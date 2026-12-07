@@ -6,7 +6,7 @@ import {
   SEE_THROUGH_PROTOCOL_VERSION,
   createJobRequestSchema,
   type JobResponse
-} from '../../packages/contracts/src/see-through'
+} from '../../packages/contracts/src/live2d/see-through'
 
 export interface StubWorker {
   url: string

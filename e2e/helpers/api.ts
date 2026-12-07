@@ -1,4 +1,4 @@
-import type { ProviderModelProfile } from '../../packages/contracts/src/provider-catalog'
+import type { ProviderModelProfile } from '../../packages/contracts/src/provider/provider-catalog'
 import type { EndpointInfo } from './app'
 
 export interface AssetDto {

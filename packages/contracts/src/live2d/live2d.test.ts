@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isId, newId } from './ids'
+import { isId, newId } from '../system/ids'
 import {
   LIVE2D_DOCUMENT_KINDS,
   LIVE2D_EDIT_HISTORY_LIMIT,

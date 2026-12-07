@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { agentRunStatusSchema } from './agent'
-import { providerBaseUrlSchema, providerSecretRefSchema } from './provider-shared'
+import { agentRunStatusSchema } from '../agent/agent'
+import { providerBaseUrlSchema, providerSecretRefSchema } from '../provider/provider-shared'
 
 /** 单次 PSD 导入最多描述 256 个图层（含组），与解析器上限保持一致。 */
 export const PSD_IMPORT_MAX_LAYERS = 256

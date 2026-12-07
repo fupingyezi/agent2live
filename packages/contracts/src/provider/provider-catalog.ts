@@ -6,7 +6,7 @@ import {
   SEEDREAM_5_LITE_CAPABILITIES,
   SEEDREAM_CAPABILITIES
 } from './capabilities'
-import { providerCapabilitiesSchema, type ProviderCapabilities } from './prompt'
+import { providerCapabilitiesSchema, type ProviderCapabilities } from '../prompt/prompt'
 import { providerBaseUrlSchema, providerSecretRefSchema } from './provider-shared'
 
 export const FIXED_PROVIDER_IDS = [

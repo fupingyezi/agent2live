@@ -15,7 +15,7 @@ import {
   providerProbeInputSchema,
   updateProviderConnectionInputSchema
 } from './api'
-import { promptSyncInputSchema } from './prompt-sync'
+import { promptSyncInputSchema } from '../prompt/prompt-sync'
 import { getErrorDefinition } from './errors'
 
 const CHAT_MODEL = {

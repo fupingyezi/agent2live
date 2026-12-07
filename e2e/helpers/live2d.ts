@@ -9,10 +9,13 @@ import type {
   Live2DProjectVersionDto,
   Live2DStage,
   ModelBuildDto
-} from '../../packages/contracts/src/live2d'
-import type { Live2DAuditDto, TargetRequirements } from '../../packages/contracts/src/live2d-preparation'
-import { createLive2DRigDocumentState } from '../../packages/contracts/src/live2d-rig'
-import type { AgentRunDto } from '../../packages/contracts/src/agent'
+} from '../../packages/contracts/src/live2d/live2d'
+import type {
+  Live2DAuditDto,
+  TargetRequirements
+} from '../../packages/contracts/src/live2d/live2d-preparation'
+import { createLive2DRigDocumentState } from '../../packages/contracts/src/live2d/live2d-rig'
+import type { AgentRunDto } from '../../packages/contracts/src/agent/agent'
 import { ApiClient, uniqueKey } from './api'
 import { goldenPromptState, makePng } from './seed'
 

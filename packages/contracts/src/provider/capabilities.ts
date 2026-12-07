@@ -1,6 +1,6 @@
-import type { ImageCapabilityProfile, ProviderCapabilities } from './prompt'
+import type { ImageCapabilityProfile, ProviderCapabilities } from '../prompt/prompt'
 
-export type { ProviderCapabilities } from './prompt'
+export type { ProviderCapabilities } from '../prompt/prompt'
 
 /** Seedream 官方推荐尺寸；取自火山方舟图片生成 API 的“分辨率与宽高映射”。 */
 const SEEDREAM_5_1K_SIZES = [

@@ -1,8 +1,8 @@
 import { test, expect, type Page } from '@playwright/test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Live2DEditRunDto } from '../packages/contracts/src/live2d'
-import type { Live2DAuditDto } from '../packages/contracts/src/live2d-preparation'
+import type { Live2DEditRunDto } from '../packages/contracts/src/live2d/live2d'
+import type { Live2DAuditDto } from '../packages/contracts/src/live2d/live2d-preparation'
 import { ApiClient } from './helpers/api'
 import { launchStudio, type StudioHandle } from './helpers/app'
 import {
@@ -371,9 +371,7 @@ test.describe('Live2D document workbench chain', () => {
         { label: 'ready-art acceptance', timeoutMs: 60_000 }
       )
       expect(acceptedPrep?.state['layerReadyArtAssetId']).toBeTruthy()
-      const remainingCard = readyArtSettings
-        .getByTestId('edit-run-card')
-        .filter({ hasText: '分层用立绘' })
+      const remainingCard = readyArtSettings.getByTestId('edit-run-card').filter({ hasText: '分层用立绘' })
       if ((await remainingCard.count()) > 0) {
         await remainingCard.first().getByRole('button', { name: '拒绝改动', exact: true }).click()
       }

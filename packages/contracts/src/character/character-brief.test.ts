@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hashCanonical } from './hash'
+import { hashCanonical } from '../system/hash'
 import {
   characterBriefContentSchema,
   characterBriefVersionSchema,

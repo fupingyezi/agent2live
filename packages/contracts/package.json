@@ -5,13 +5,13 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./api": "./src/api.ts",
-    "./provider-catalog": "./src/provider-catalog.ts",
-    "./prompt-reference": "./src/prompt-reference.ts",
-    "./capabilities": "./src/capabilities.ts",
-    "./character-brief": "./src/character-brief.ts",
-    "./errors": "./src/errors.ts",
-    "./prompt": "./src/prompt.ts"
+    "./api": "./src/system/api.ts",
+    "./provider-catalog": "./src/provider/provider-catalog.ts",
+    "./prompt-reference": "./src/prompt/prompt-reference.ts",
+    "./capabilities": "./src/provider/capabilities.ts",
+    "./character-brief": "./src/character/character-brief.ts",
+    "./errors": "./src/system/errors.ts",
+    "./prompt": "./src/prompt/prompt.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

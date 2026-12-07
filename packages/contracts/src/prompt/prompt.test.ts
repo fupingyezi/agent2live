@@ -7,7 +7,7 @@ import {
   providerCapabilitiesSchema,
   savePromptDraftInputSchema
 } from './prompt'
-import { hashCanonical } from './hash'
+import { hashCanonical } from '../system/hash'
 
 const spec = {
   schemaVersion: 'prompt-spec/2',

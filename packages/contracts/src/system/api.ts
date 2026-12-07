@@ -5,13 +5,13 @@ import {
   materialRoleSchema,
   promptRequirementSchema,
   providerCapabilitiesSchema
-} from './prompt'
-import type { MaterialRole, PromptOperation, PromptRequirement, PromptSpecV2 } from './prompt'
-import type { PromptReference } from './prompt-reference'
-import { characterBriefContentSchema } from './character-brief'
-import { providerBaseUrlSchema, providerSecretRefSchema } from './provider-shared'
-import { providerPresetIdSchema, providerModelProfilesSchema } from './provider-catalog'
-import type { ProviderModelProfile } from './provider-catalog'
+} from '../prompt/prompt'
+import type { MaterialRole, PromptOperation, PromptRequirement, PromptSpecV2 } from '../prompt/prompt'
+import type { PromptReference } from '../prompt/prompt-reference'
+import { characterBriefContentSchema } from '../character/character-brief'
+import { providerBaseUrlSchema, providerSecretRefSchema } from '../provider/provider-shared'
+import { providerPresetIdSchema, providerModelProfilesSchema } from '../provider/provider-catalog'
+import type { ProviderModelProfile } from '../provider/provider-catalog'
 
 const title = z.string().trim().min(1).max(100)
 const description = z.string().max(4000)

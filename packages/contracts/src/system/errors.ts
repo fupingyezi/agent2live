@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { live2dDecomposeRunProviderModeSchema } from './live2d-layers'
-import { SUITABILITY_CHECK_IDS } from './live2d-preparation'
+import { live2dDecomposeRunProviderModeSchema } from '../live2d/live2d-layers'
+import { SUITABILITY_CHECK_IDS } from '../live2d/live2d-preparation'
 
 export const ERROR_CATEGORIES = [
   'validation',

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { promptReverseOutputSchema } from '../packages/contracts/src/prompt'
+import { promptReverseOutputSchema } from '../packages/contracts/src/prompt/prompt'
 import { ApiClient, uniqueKey } from './helpers/api'
 import { launchStudio } from './helpers/app'
 import { writeEvidenceJson } from './helpers/evidence'
