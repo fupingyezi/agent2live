@@ -83,4 +83,55 @@ describe('agentMessageDisplays', () => {
 
     expect(displays).toEqual([])
   })
+
+  it('extracts summaries from fenced JSON without leaking the raw object', () => {
+    const displays = agentMessageDisplays(
+      [
+        message({
+          role: 'assistant',
+          text: '```json\n{"intent":"拆分","operations":[],"evidence":{"summary":"已把裙子拆成前后两层。"}}\n```'
+        })
+      ],
+      { intentKey: 'intent' }
+    )
+
+    expect(displays).toEqual([{ id: 'msg_1', role: 'assistant', text: '已把裙子拆成前后两层。' }])
+  })
+
+  it('uses a stable sentence when a structured result has no summary', () => {
+    const displays = agentMessageDisplays(
+      [
+        message({
+          role: 'assistant',
+          text: '{"intent":"拆分","operations":[],"evidence":{"previewAssetIds":[]}}'
+        })
+      ],
+      { intentKey: 'intent' }
+    )
+
+    expect(displays[0]?.text).toBe('已生成图层改动，请在下方审查。')
+  })
+
+  it('never renders a JSON-shaped message that failed to parse', () => {
+    const displays = agentMessageDisplays(
+      [message({ role: 'assistant', text: '{"intent":"拆分","operations":[{"type":"add_layer"' })],
+      { intentKey: 'intent' }
+    )
+
+    expect(displays).toEqual([])
+  })
+
+  it('sanitizes plain assistant text before display', () => {
+    const displays = agentMessageDisplays(
+      [
+        message({
+          role: 'assistant',
+          text: '已生成预览 https://example.com/asset/12345678901234567890123456789012'
+        })
+      ],
+      { intentKey: 'intent' }
+    )
+
+    expect(displays[0]?.text).toBe('已生成预览 [url]')
+  })
 })

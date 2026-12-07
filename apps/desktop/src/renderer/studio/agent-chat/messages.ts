@@ -1,4 +1,5 @@
 import type { AgentSessionMessage } from '@agent2live/contracts'
+import { sanitizeAgentContent } from './content'
 
 export interface AgentMessageDisplay {
   id: string
@@ -6,7 +7,7 @@ export interface AgentMessageDisplay {
   text: string
 }
 
-const FALLBACK_TEXT_LIMIT = 400
+const SUMMARY_LIMIT = 400
 
 const NOT_AVAILABLE = '(none)'
 
@@ -27,28 +28,54 @@ function parsedObject(text: string): Record<string, unknown> | null {
   }
 }
 
-function userIntentText(text: string, intentKey: 'intent' | 'feedback'): string | null {
-  const inline = new RegExp(`^${intentKey}=(.+)$`, 'm').exec(text)?.[1]
-  if (inline !== undefined) {
-    const value = inline.trim()
-    return value.length > 0 && value !== NOT_AVAILABLE ? value : null
+function structuredObject(text: string): Record<string, unknown> | null {
+  const direct = parsedObject(text)
+  if (direct !== null) return direct
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1]
+  if (fenced !== undefined) {
+    const parsed = parsedObject(fenced.trim())
+    if (parsed !== null) return parsed
   }
-  const section = new RegExp(`^## ${intentKey}\\n([\\s\\S]*?)(?:\\n## |\\n\\n|$)`, 'm').exec(text)?.[1]
-  const value = section?.trim() ?? ''
-  return value.length > 0 && value !== NOT_AVAILABLE ? value : null
+  const first = text.indexOf('{')
+  const last = text.lastIndexOf('}')
+  return first >= 0 && last > first ? parsedObject(text.slice(first, last + 1)) : null
 }
 
+function looksStructured(text: string): boolean {
+  const trimmed = text.trim()
+  return trimmed.startsWith('{') || trimmed.startsWith('[') || /"\s*:/.test(trimmed)
+}
+
+function summaryOf(value: string): string {
+  return sanitizeAgentContent(value, SUMMARY_LIMIT)
+}
+
+function userIntentText(text: string, intentKey: 'intent' | 'feedback'): string | null {
+  const inline = new RegExp(`^${intentKey}=(.+)$`, 'm').exec(text)?.[1]
+  const section = new RegExp(`^## ${intentKey}\\n([\\s\\S]*?)(?:\\n## |\\n\\n|$)`, 'm').exec(text)?.[1]
+  const value = (inline ?? section ?? '').trim()
+  return value.length > 0 && value !== NOT_AVAILABLE ? summaryOf(value) : null
+}
+
+/** 结构结果先取 summary；没有时按结果形状给稳定文案，原始 JSON 永不进入气泡。 */
 function assistantSummaryText(text: string): string | null {
-  const parsed = parsedObject(text)
+  const parsed = structuredObject(text)
   if (parsed === null) {
-    const value = text.trim()
-    return value.length === 0 ? null : value.slice(0, FALLBACK_TEXT_LIMIT)
+    if (looksStructured(text)) return null
+    const value = summaryOf(text)
+    return value.length === 0 ? null : value
   }
   const evidence = parsed['evidence']
   const summary = stringOf(parsed['summary']) ?? (isRecord(evidence) ? stringOf(evidence['summary']) : null)
-  if (summary !== null) return summary
+  if (summary !== null) return summaryOf(summary)
   const prompt = stringOf(parsed['prompt'])
   if (prompt !== null) return `角色板提示词已生成（${String(prompt.length)} 字）。`
+  if (Array.isArray(parsed['operations'])) {
+    const binderEvidence = isRecord(evidence) ? evidence['binderEvidence'] : undefined
+    return binderEvidence === undefined ? '已生成图层改动，请在下方审查。' : '已生成绑定改动，请在下方审查。'
+  }
+  if (Array.isArray(parsed['findings'])) return '已完成分析。'
+  if (Array.isArray(parsed['candidates'])) return '已生成候选，请在下方查看。'
   return '已返回结果。'
 }
 
