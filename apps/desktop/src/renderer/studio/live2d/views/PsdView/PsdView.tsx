@@ -1,9 +1,11 @@
 import React from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { FileImage, FileX } from 'lucide-react'
 import { ActionBar, Button, InlineNotice, useNotification } from '@agent2live/ui-kit'
 import { uploadAsset } from '@studio/api'
 import { StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
+import { Live2DStageState } from '../../components'
 import {
   LayerAssistant,
   LayerTree,
@@ -27,6 +29,7 @@ import {
   listLive2DOperations
 } from '../../api/queries'
 import type { Live2DDocumentDto, Live2DEditOperationDto, Live2DEditRunDto } from '../../api/types'
+import { readLayerDocumentStatus } from '../../layer-document-status'
 import { live2dHref } from '../../view-state'
 import {
   formatPixelCount,
@@ -93,131 +96,6 @@ function boundLabel(left: number, top: number, right: number, bottom: number): s
   return `${String(left)},${String(top)}–${String(right)},${String(bottom)}`
 }
 
-interface PsdUnavailableWorkbenchProps {
-  kind: 'empty' | 'invalid'
-  layersHref: string
-  message?: string
-  onRetry?(): void
-}
-
-/**
- * 图层文档缺失或不可读时仍渲染完整工作台框架：阶段行、空图层栏、禁用工具条、
- * 中央可操作说明与助手占位，避免页面退回旧的全宽标题和孤立提示条。
- */
-const PsdUnavailableWorkbench: React.FC<PsdUnavailableWorkbenchProps> = ({
-  kind,
-  layersHref,
-  message,
-  onRetry
-}) => {
-  const empty = kind === 'empty'
-  const title = empty ? '图层为空' : '图层不可用'
-  const description = empty
-    ? '当前版本还没有可编辑的图层，请回到图层工作台重新采用方案。'
-    : '图层内容无法读取，请回到图层工作台重新采用方案。'
-  const statusLabel = empty ? '图层为空' : '图层不可用'
-
-  return (
-    <WorkbenchLayout
-      layout="cards"
-      contextSize={264}
-      inspectorSize="344px"
-      context={
-        <section className={`${styles.card} ${styles.unavailablePanel}`} aria-label="图层">
-          <header className={styles.cardHeader}>
-            <h2 className={styles.cardTitle}>图层</h2>
-            <span className={styles.muted}>0 层</span>
-            <div className={styles.layerHeaderActions}>
-              <Button size="icon" variant="quiet" aria-label="新增图层" disabled>
-                +
-              </Button>
-              <Button size="sm" variant="quiet" disabled>
-                筛选
-              </Button>
-            </div>
-          </header>
-          <p className={styles.muted}>{empty ? '还没有图层。' : '图层不可读，无法加载图层。'}</p>
-          <div className={styles.layerFooter}>
-            <Button size="sm" variant="secondary" disabled>
-              新建
-            </Button>
-            <Button size="sm" variant="quiet" disabled>
-              导入
-            </Button>
-            <Button size="sm" variant="quiet" disabled>
-              替换
-            </Button>
-          </div>
-        </section>
-      }
-      inspector={
-        <section className={`${styles.card} ${styles.unavailablePanel}`} aria-label="AI 图层助手">
-          <header className={styles.cardHeader}>
-            <h2 className={styles.cardTitle}>AI 图层助手</h2>
-          </header>
-          <InlineNotice tone="warning">先恢复图层，图层助手暂不可用。</InlineNotice>
-        </section>
-      }
-      actionBar={
-        <ActionBar
-          status={<span data-testid="psd-action-status">{statusLabel}</span>}
-          testId="psd-action-bar"
-        >
-          <Button size="sm" variant="quiet" disabled title="当前阶段暂不支持导出 PSD">
-            导出 PSD
-          </Button>
-          <Button asChild variant="secondary">
-            <Link to={layersHref}>返回图层工作台</Link>
-          </Button>
-        </ActionBar>
-      }
-    >
-      <div className={styles.page} data-testid="psd-page" data-state={kind}>
-        <div className={styles.canvasCard}>
-          <PsdViewToolbar
-            tool="wand"
-            onToolChange={() => undefined}
-            booleanOp="replace"
-            onBooleanOpChange={() => undefined}
-            tolerance={24}
-            onToleranceChange={() => undefined}
-            contiguous
-            onContiguousChange={() => undefined}
-            hasSelection={false}
-            canSelect={false}
-            moving={false}
-            onSelectAll={() => undefined}
-            onClear={() => undefined}
-            onInvert={() => undefined}
-            onExpand={() => undefined}
-            onContract={() => undefined}
-            onNudge={() => undefined}
-            onCommitMove={() => undefined}
-            onCancelMove={() => undefined}
-            disabled
-          />
-          <div className={styles.unavailableStage}>
-            <div className={styles.unavailableCard} role="status" data-testid="psd-empty-card">
-              <h2 className={styles.unavailableTitle}>{title}</h2>
-              <p className={styles.unavailableText}>{message ?? description}</p>
-              <div className={styles.unavailableActions}>
-                <Button asChild variant="primary">
-                  <Link to={layersHref}>回到图层工作台</Link>
-                </Button>
-                {onRetry !== undefined ? (
-                  <Button variant="quiet" onClick={onRetry}>
-                    重试读取
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </WorkbenchLayout>
-  )
-}
-
 export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versionId, onDirtyChange }) => {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -249,6 +127,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     enabled: documentId.length > 0
   })
   const document = documentQuery.data ?? null
+  const layerDocument = React.useMemo(() => readLayerDocumentStatus(document), [document])
 
   React.useEffect(() => {
     const callbacks: PsdStoreCallbacks = {
@@ -325,7 +204,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     setViewMode('candidate')
   }, [])
 
-  const parsedState = React.useMemo(() => readLayerDocumentState(document?.state ?? null), [document])
+  const parsedState = layerDocument.status === 'ready' ? layerDocument.state : null
   const state = store.draft !== null && store.documentId === document?.id ? store.draft : parsedState
   const selection = store.selection
   const selectionPreview = store.selectionPreview
@@ -336,7 +215,9 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
 
   React.useEffect(() => {
     if (state === null) return
-    setSelectedLayerIds((current) => current.filter((layerId) => state.items.some((item) => item.id === layerId)))
+    setSelectedLayerIds((current) =>
+      current.filter((layerId) => state.items.some((item) => item.id === layerId))
+    )
   }, [state])
 
   const operations: Live2DEditOperationDto[] = operationsQuery.data ?? []
@@ -564,29 +445,54 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   }
 
   const layersHref = live2dHref({ characterId, projectId, versionId, stage: 'layers' })
+  const emptyStageState = (
+    <Live2DStageState
+      state="empty"
+      icon={<FileImage />}
+      title="载入图层文档"
+      description="仅接受已保存的图层文档"
+      action={
+        <Button asChild variant="primary">
+          <Link to={layersHref}>选择图层文档</Link>
+        </Button>
+      }
+      testId="psd-page"
+    />
+  )
+  const invalidStageState = (
+    <Live2DStageState
+      state="invalid"
+      icon={<FileX />}
+      title="重新载入图层"
+      description="文档校验未通过，原图层未改动"
+      action={
+        <Button
+          variant="primary"
+          onClick={() => {
+            void documentQuery.refetch()
+          }}
+        >
+          重新载入
+        </Button>
+      }
+      testId="psd-page"
+    />
+  )
 
   if (documentId.length === 0) {
-    return <PsdUnavailableWorkbench kind="empty" layersHref={layersHref} />
+    return emptyStageState
   }
 
   if (documentQuery.isPending) return <StudioLoading label="正在打开图层…" />
-  if (documentQuery.isError) {
-    return (
-      <PsdUnavailableWorkbench
-        kind="invalid"
-        layersHref={layersHref}
-        message={`图层读取失败：${failureText(documentQuery.error)}`}
-        onRetry={() => {
-          void documentQuery.refetch()
-        }}
-      />
-    )
+  if (documentQuery.isError) return invalidStageState
+
+  if (layerDocument.status === 'empty' || layerDocument.status === 'missing') {
+    return emptyStageState
   }
 
-  if (document === null || state === null) {
-    return <PsdUnavailableWorkbench kind="invalid" layersHref={layersHref} />
-  }
+  if (layerDocument.status === 'invalid' || state === null) return invalidStageState
 
+  const readyDocument = layerDocument.document
   const selectionSummaryValue = selectionSummary(selection)
   const selectionDocBounds =
     selection === null || selectionSummaryValue.bounds === null
@@ -604,7 +510,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const candidateState =
     activeCandidate === null ? null : readLayerDocumentState(activeCandidate.candidateState)
   const candidateReview =
-    activeCandidate === null ? null : layerCandidateReview(activeCandidate, document, state)
+    activeCandidate === null ? null : layerCandidateReview(activeCandidate, readyDocument, state)
   const candidateChanges =
     activeCandidate === null ? 0 : layerCandidateDiff(state, candidateState).changes.length
   const acceptDisabled =
@@ -650,7 +556,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
       }
       inspector={
         <LayerAssistant
-          document={document}
+          document={readyDocument}
           state={state}
           selectedLayerIds={selectedLayerIds}
           selection={selection}

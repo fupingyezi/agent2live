@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { newId, type Live2DDocumentDto, type Live2DEditOperationDto } from '@agent2live/contracts'
+import {
+  createLive2DRigDocumentState,
+  newId,
+  type Live2DDocumentDto,
+  type Live2DEditOperationDto,
+  type Live2DRigDocumentState
+} from '@agent2live/contracts'
 import type { AppError } from '../../../src/platform/errors'
+import { normalizeLegacyRigDocuments } from '../../../src/domains/live2d/documents'
 import { hashLive2DDocumentState } from '../../../src/domains/live2d/state'
 import type { RequestIds } from '../../../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from '../../helpers/app'
@@ -121,6 +128,28 @@ function operationCount(ctx: TestApp, documentId: string): number {
 }
 
 describe('live2d document service', () => {
+  it('repairs legacy dependency-only rig rows without changing their row version', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const legacyState = { needsRebind: true, sourceLayerContentHash: hashLive2DDocumentState({}) }
+      ctx.db
+        .prepare(
+          `update live2d_documents
+           set state_json = ?, content_hash = ?, row_version = 7
+           where id = ?`
+        )
+        .run(JSON.stringify(legacyState), hashLive2DDocumentState(legacyState), seed.documentIds.rig)
+
+      expect(normalizeLegacyRigDocuments(ctx.db)).toBe(1)
+      expect(documentOf(ctx, seed.documentIds.rig)).toMatchObject({
+        state: createLive2DRigDocumentState(),
+        rowVersion: 7
+      })
+    } finally {
+      await ctx.close()
+    }
+  })
+
   it('patch writes state, content hash and row version with one applied operation', async () => {
     const { ctx, seed } = await fixture()
     try {
@@ -473,7 +502,7 @@ describe('live2d document service', () => {
       const expectedRigState = {
         ...rigState,
         needsRebind: true,
-        sourceLayerContentHash: layerHash
+        sourceLayerContentHash: null
       }
       const invalidated = documentOf(ctx, rig.id)
       expect(invalidated).toMatchObject({
@@ -499,7 +528,7 @@ describe('live2d document service', () => {
       expect(auditMetadata(rigAudits[0]!)).toEqual({
         live2dProjectVersionId: seed.live2dProjectVersionId,
         documentKind: 'rig',
-        sourceLayerContentHash: layerHash,
+        sourceLayerContentHash: null,
         rowVersion: invalidated.rowVersion
       })
 
@@ -528,7 +557,7 @@ describe('live2d document service', () => {
         contentHash: invalidated.contentHash,
         rowVersion: invalidated.rowVersion,
         needsRebind: true,
-        sourceLayerContentHash: layerHash
+        sourceLayerContentHash: null
       })
 
       const undone = ctx.services.live2dDocuments.undo(layers.id, patched.rowVersion, IDS)
@@ -538,7 +567,7 @@ describe('live2d document service', () => {
         state: {
           ...rigState,
           needsRebind: true,
-          sourceLayerContentHash: hashLive2DDocumentState({})
+          sourceLayerContentHash: null
         },
         rowVersion: invalidated.rowVersion + 1
       })
@@ -559,7 +588,7 @@ describe('live2d document service', () => {
     }
   })
 
-  it('a layers edit invalidates a fresh rig document without adding operations', async () => {
+  it('a layers edit keeps a fresh rig document as a complete unbound document', async () => {
     const { ctx, seed } = await fixture()
     try {
       const layers = documentOf(ctx, seed.documentIds.layers)
@@ -570,7 +599,17 @@ describe('live2d document service', () => {
       ctx.services.live2dDocuments.patch(layers.id, { state: layerState }, layers.rowVersion, IDS)
       const layerHash = hashLive2DDocumentState(layerState)
       expect(documentOf(ctx, rig.id)).toMatchObject({
-        state: { needsRebind: true, sourceLayerContentHash: layerHash },
+        state: {
+          schema: 'live2d-rig-document/1',
+          needsRebind: true,
+          sourceLayerContentHash: null,
+          binderStateAssetId: null,
+          parameters: [],
+          parts: [],
+          deformers: [],
+          physics: null,
+          validation: { passed: true, blockers: [], warnings: [] }
+        },
         rowVersion: 2
       })
       expect(operationsOf(ctx, rig.id)).toHaveLength(0)
@@ -585,8 +624,34 @@ describe('live2d document service', () => {
       expect(rigEvents[0]?.payload).toMatchObject({
         documentKind: 'rig',
         needsRebind: true,
-        sourceLayerContentHash: layerHash,
+        sourceLayerContentHash: null,
         rowVersion: 2
+      })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('a layers edit preserves the old bound hash instead of replacing it with the current layer', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const rig = documentOf(ctx, seed.documentIds.rig)
+      const layers = documentOf(ctx, seed.documentIds.layers)
+      const oldLayerHash = layers.contentHash
+      const bound: Live2DRigDocumentState = {
+        ...createLive2DRigDocumentState(),
+        needsRebind: false,
+        sourceLayerContentHash: oldLayerHash
+      }
+      ctx.services.live2dDocuments.patch(rig.id, { state: bound }, rig.rowVersion, IDS)
+
+      const nextLayerState = layerDocumentContent()
+      ctx.services.live2dDocuments.patch(layers.id, { state: nextLayerState }, layers.rowVersion, IDS)
+      expect(documentOf(ctx, rig.id)).toMatchObject({
+        state: {
+          needsRebind: true,
+          sourceLayerContentHash: oldLayerHash
+        }
       })
     } finally {
       await ctx.close()

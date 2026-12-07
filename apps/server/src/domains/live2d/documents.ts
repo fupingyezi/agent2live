@@ -4,11 +4,14 @@ import {
   isId,
   live2dLayerDocumentStateSchema,
   live2dRigDocumentStateSchema,
+  markRigRebindRequired,
   newId,
+  normalizeLive2DRigDocumentState,
   validateRigDocument,
   type LayerOperation,
   type Live2DDocumentDto,
-  type Live2DEditOperationDto
+  type Live2DEditOperationDto,
+  type Live2DRigDocumentState
 } from '@agent2live/contracts'
 import { AppError } from '../../platform/errors'
 import type { EventStore } from '../../platform/events/store'
@@ -79,8 +82,39 @@ function toOperationDto(row: EditOperationRow): Live2DEditOperationDto {
   }
 }
 
+/** 修复旧版本写出的依赖字段残缺绑定文档；保留行版本供现有深链继续使用。 */
+export function normalizeLegacyRigDocuments(db: Database.Database): number {
+  const rows = db
+    .prepare(
+      `select id, state_json, row_version
+       from live2d_documents
+       where kind = 'rig' and json_type(state_json, '$.schema') is null`
+    )
+    .all() as Array<{ id: string; state_json: string; row_version: number }>
+  if (rows.length === 0) return 0
+  const update = db.prepare(
+    `update live2d_documents
+     set state_json = ?, content_hash = ?
+     where id = ? and row_version = ?`
+  )
+  const normalize = db.transaction((documents: typeof rows): number => {
+    let changed = 0
+    for (const row of documents) {
+      const state = normalizeLive2DRigDocumentState(parseDocumentState(row.state_json))
+      if (state === null) continue
+      const stateJson = JSON.stringify(state)
+      const result = update.run(stateJson, hashLive2DDocumentState(state), row.id, row.row_version)
+      changed += result.changes
+    }
+    return changed
+  })
+  return normalize(rows)
+}
+
 export class Live2DDocumentService {
-  constructor(private readonly deps: Live2DDocumentServiceDeps) {}
+  constructor(private readonly deps: Live2DDocumentServiceDeps) {
+    normalizeLegacyRigDocuments(this.deps.db)
+  }
 
   get(documentId: string): Live2DDocumentDto {
     return toDocumentDto(this.requireDocumentRow(documentId))
@@ -455,11 +489,11 @@ export class Live2DDocumentService {
       )
       .get(versionId) as DocumentRow | undefined
     if (!rig) return
-    const state = {
-      ...parseDocumentState(rig.state_json),
-      needsRebind: true,
-      sourceLayerContentHash: layerHash
+    const normalized = normalizeLive2DRigDocumentState(parseDocumentState(rig.state_json))
+    if (normalized === null) {
+      throw new AppError('SYS_INTERNAL', { reason: 'rig document state is malformed' })
     }
+    const state: Live2DRigDocumentState = markRigRebindRequired(normalized, layerHash)
     const stateJson = JSON.stringify(state)
     const contentHash = hashLive2DDocumentState(state)
     const rowVersion = rig.row_version + 1
@@ -493,7 +527,7 @@ export class Live2DDocumentService {
       metadata: {
         live2dProjectVersionId: versionId,
         documentKind: 'rig',
-        sourceLayerContentHash: layerHash,
+        sourceLayerContentHash: state.sourceLayerContentHash,
         rowVersion
       }
     })
@@ -510,7 +544,7 @@ export class Live2DDocumentService {
         contentHash,
         rowVersion,
         needsRebind: true,
-        sourceLayerContentHash: layerHash
+        sourceLayerContentHash: state.sourceLayerContentHash
       },
       requestId: ids.requestId,
       traceId: ids.traceId

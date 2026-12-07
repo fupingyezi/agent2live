@@ -1,6 +1,7 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link2, Unlink } from 'lucide-react'
 import { ActionBar, Button, ProgressBar, useNotification } from '@agent2live/ui-kit'
 import { applyRigOperations, type RigOperation } from '@agent2live/contracts'
 import { newIdempotencyKey } from '@studio/api'
@@ -13,6 +14,7 @@ import {
   RigExperienceBar,
   RigStateBanner,
   StageGateStrip,
+  Live2DStageState,
   useRigAcceptance,
   type RigExperienceBarProps
 } from '../../components'
@@ -25,6 +27,7 @@ import {
 } from '../../api/mutations'
 import { getModelPreview, listLive2DDocuments, listModelBuilds } from '../../api/queries'
 import type { ModelBuildDto } from '../../api/types'
+import { readLayerDocumentStatus } from '../../layer-document-status'
 import { live2dHref } from '../../view-state'
 import {
   boundRigState,
@@ -33,10 +36,8 @@ import {
   defaultBuildId,
   isPreviewableBuild,
   readRigDocumentState,
-  readRigLayerState,
+  rigBindingNotice,
   rigGateItems,
-  rigRebindState,
-  rigStaleWarning,
   type RigLayerRootCause,
   type RigProbeId,
   type RigProbeRecord
@@ -102,9 +103,9 @@ export const RigView: React.FC<RigViewProps> = ({
   const rigDocument = documentsQuery.data?.find((document) => document.kind === 'rig') ?? null
   const layerDocument = documentsQuery.data?.find((document) => document.kind === 'layers') ?? null
   const rigState = React.useMemo(() => readRigDocumentState(rigDocument), [rigDocument])
-  const layerState = React.useMemo(() => readRigLayerState(layerDocument), [layerDocument])
+  const layerDocumentStatus = React.useMemo(() => readLayerDocumentStatus(layerDocument), [layerDocument])
+  const layerState = layerDocumentStatus.status === 'ready' ? layerDocumentStatus.state : null
   const layerContentHash = layerDocument?.contentHash ?? null
-  const staleWarning = rigStaleWarning(rigState, layerContentHash)
 
   const builds = buildsQuery.data ?? []
   const selectedBuild = React.useMemo<ModelBuildDto | null>(() => {
@@ -144,17 +145,19 @@ export const RigView: React.FC<RigViewProps> = ({
   const passCount = gateItems.filter((item) => item.status === 'pass').length
   // 外部模型包不经过 PSD2Live，绑定文档的图层依赖不参与这份产物的交付。
   const externalImport = selectedBuild?.sourceKind === 'external_import'
-  const rebindState = externalImport ? null : rigRebindState(staleWarning, layerDocument)
+  const bindingNotice = externalImport ? null : rigBindingNotice(rigState, layerContentHash, layerDocument)
   const delivered = acceptance.delivered || selectedBuild?.status === 'handoff_ready'
-  const rebindSteps =
+  const bindingSteps =
     layerDocument !== null && layerDocument.rowVersion > 1
       ? ` ${String(layerDocument.rowVersion - 1)} 步`
       : ''
   const deliveredAt = selectedBuild === null ? null : (selectedBuild.finishedAt ?? selectedBuild.createdAt)
-  const rebindAssistantText =
-    rebindState === null
+  const bindingAssistantText =
+    bindingNotice === null
       ? null
-      : `图层改过${rebindSteps}，绑定用的是改动前的内容。重新绑定沿用参数和动作配置，只重算网格与物理；模型 第 ${String(versionNumber ?? '—')} 版仍可使用，重新绑定后再次构建即生成第 ${String((versionNumber ?? 0) + 1)} 版。`
+      : bindingNotice.phase === 'unbound'
+        ? '当前图层已就绪，完成绑定后才能构建模型。'
+        : `图层改过${bindingSteps}，绑定用的是改动前的内容。重新绑定沿用参数和动作配置，只重算网格与物理；模型 第 ${String(versionNumber ?? '—')} 版仍可使用，重新绑定后再次构建即生成第 ${String((versionNumber ?? 0) + 1)} 版。`
 
   const selectedBuildIdentity =
     selectedBuild === null ? null : `${selectedBuild.id}:${selectedBuild.inputHash}`
@@ -275,9 +278,7 @@ export const RigView: React.FC<RigViewProps> = ({
     })
   }
 
-  if (documentsQuery.isPending || buildsQuery.isPending) {
-    return <StudioLoading label="正在加载绑定工作台…" />
-  }
+  if (documentsQuery.isPending) return <StudioLoading label="正在加载绑定工作台…" />
   if (documentsQuery.isError) {
     return (
       <StudioError
@@ -288,6 +289,61 @@ export const RigView: React.FC<RigViewProps> = ({
       />
     )
   }
+  const layersHref = live2dHref({ characterId, projectId, versionId, stage: 'layers' })
+  if (layerDocumentStatus.status === 'missing' || layerDocumentStatus.status === 'empty') {
+    return (
+      <Live2DStageState
+        state="empty"
+        icon={<Link2 />}
+        title="开始绑定模型"
+        description="需要已确认的图层文档"
+        action={
+          <Button asChild variant="primary">
+            <Link to={layersHref}>选择图层文档</Link>
+          </Button>
+        }
+        testId="rig-page"
+      />
+    )
+  }
+  if (layerDocumentStatus.status === 'invalid') {
+    return (
+      <Live2DStageState
+        state="invalid"
+        icon={<Unlink />}
+        title="重新载入图层"
+        description="图层文档校验未通过，模型未交付"
+        action={
+          <Button asChild variant="primary">
+            <Link to={layersHref}>回图层工作台</Link>
+          </Button>
+        }
+        testId="rig-page"
+      />
+    )
+  }
+  if (rigDocument === null || rigState === null) {
+    return (
+      <Live2DStageState
+        state="invalid"
+        icon={<Unlink />}
+        title="重新载入绑定"
+        description="绑定文档无法读取，原绑定未改动"
+        action={
+          <Button
+            variant="primary"
+            onClick={() => {
+              void documentsQuery.refetch()
+            }}
+          >
+            重新载入
+          </Button>
+        }
+        testId="rig-page"
+      />
+    )
+  }
+  if (buildsQuery.isPending) return <StudioLoading label="正在加载绑定工作台…" />
   if (buildsQuery.isError) {
     return (
       <StudioError
@@ -306,8 +362,7 @@ export const RigView: React.FC<RigViewProps> = ({
     layerContentHash,
     starting: busy === 'build'
   })
-  const canRebind = rigDocument !== null && rigState !== null && layerDocument !== null && busy === null
-  const layersHref = live2dHref({ characterId, projectId, versionId, stage: 'layers' })
+  const canUpdateBinding = rigDocument !== null && rigState !== null && layerState !== null && busy === null
   const activeExperienceLabel = EXPERIENCE_ROWS.find((row) => row.id === activeExperience)?.label ?? '待机'
   const progressSuffix = updateProgress === null ? '' : ` ${String(Math.round(updateProgress))}%`
   const actionStatus =
@@ -315,23 +370,27 @@ export const RigView: React.FC<RigViewProps> = ({
       ? '正在处理…'
       : updating
         ? `正在更新模型${progressSuffix} · 改动无需重启，画布自动更新`
-        : rebindState !== null
-          ? '图层已改，绑定需要重做 · 重绑沿用参数与动作，只重算网格与物理'
-          : layerRootCause !== null
-            ? '根因在图层 · 先修复图层，避免在绑定层处理'
-            : delivered
-              ? `已标记交付就绪 · 模型 第 ${String(versionNumber ?? '—')} 版保留，再次构建会生成新构建`
-              : acceptance.ready
-                ? `本页验收 ${String(passCount)} 项通过 · 可以交付`
-                : `本页验收 ${String(passCount)} 项通过 · ${acceptance.handoffReason ?? '等待验收'}`
+        : bindingNotice?.phase === 'unbound'
+          ? '图层已就绪 · 完成绑定后才能构建'
+          : bindingNotice !== null
+            ? '图层已改，绑定需要重做 · 重绑沿用参数与动作，只重算网格与物理'
+            : layerRootCause !== null
+              ? '根因在图层 · 先修复图层，避免在绑定层处理'
+              : delivered
+                ? `已标记交付就绪 · 模型 第 ${String(versionNumber ?? '—')} 版保留，再次构建会生成新构建`
+                : acceptance.ready
+                  ? `本页验收 ${String(passCount)} 项通过 · 可以交付`
+                  : `本页验收 ${String(passCount)} 项通过 · ${acceptance.handoffReason ?? '等待验收'}`
   const nonPassCount = gateItems.length - passCount
   const acceptanceCountLabel = updating
     ? '等模型就绪'
-    : rebindState !== null
-      ? '绑定已失效'
-      : nonPassCount === 0
-        ? `${String(passCount)} 项通过`
-        : `${String(passCount)} 通过 ${String(nonPassCount)} 待修`
+    : bindingNotice?.phase === 'unbound'
+      ? '待绑定'
+      : bindingNotice !== null
+        ? '绑定已失效'
+        : nonPassCount === 0
+          ? `${String(passCount)} 项通过`
+          : `${String(passCount)} 通过 ${String(nonPassCount)} 待修`
   const busyForActions = busy !== null || acceptance.submitting || acceptance.handingOff
   const canUndo = busy !== null || rigDocument === null
   const acceptanceSlot = (
@@ -366,7 +425,7 @@ export const RigView: React.FC<RigViewProps> = ({
               delivered={delivered}
               deliveredAt={deliveredAt}
               activeExperienceLabel={activeExperienceLabel}
-              rebindAssistantText={rebindAssistantText}
+              bindingAssistantText={bindingAssistantText}
               layersHref={layersHref}
               acceptanceSlot={acceptanceSlot}
               onApplyOperations={applyOperations}
@@ -386,7 +445,7 @@ export const RigView: React.FC<RigViewProps> = ({
             <Button variant="secondary" size="sm" disabled={busy !== null} onClick={cancelUpdate}>
               取消更新
             </Button>
-          ) : rebindState !== null ? (
+          ) : bindingNotice !== null ? (
             <>
               <Button asChild variant="secondary" size="sm">
                 <Link to={layersHref}>回图层工作台</Link>
@@ -394,11 +453,11 @@ export const RigView: React.FC<RigViewProps> = ({
               <Button
                 variant="primary"
                 size="sm"
-                disabled={!canRebind}
-                data-testid="rig-rebind-footer-action"
+                disabled={!canUpdateBinding}
+                data-testid="rig-binding-footer-action"
                 onClick={markBound}
               >
-                重新绑定
+                {bindingNotice.actionLabel}
               </Button>
             </>
           ) : layerRootCause !== null ? (
@@ -442,7 +501,15 @@ export const RigView: React.FC<RigViewProps> = ({
         data-testid="rig-page"
         data-build-id={selectedBuild?.id ?? ''}
         data-state={
-          updating ? 'updating' : rebindState !== null ? 'rebind' : delivered ? 'delivered' : 'ready'
+          updating
+            ? 'updating'
+            : bindingNotice?.phase === 'unbound'
+              ? 'unbound'
+              : bindingNotice !== null
+                ? 'rebind'
+                : delivered
+                  ? 'delivered'
+                  : 'ready'
         }
       >
         <section className={styles.previewCard} data-testid="rig-preview-card">
@@ -520,10 +587,10 @@ export const RigView: React.FC<RigViewProps> = ({
           ) : null}
 
           <RigStateBanner
-            state={rebindState}
-            canRebind={canRebind}
+            state={bindingNotice}
+            canUpdateBinding={canUpdateBinding}
             busy={busy !== null}
-            onRebind={markBound}
+            onUpdateBinding={markBound}
           />
 
           <div className={styles.experienceRow}>

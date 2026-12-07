@@ -359,6 +359,63 @@ async function waitForPage(): Promise<void> {
 }
 
 describe('RigView', () => {
+  it('shows the layer-document empty state instead of a rig error', async () => {
+    documents = [
+      documentOf('doc_layers', 'layers', {}, 'empty-layer-hash', 1),
+      documentOf('doc_rig', 'rig', rigDocumentState(), 'empty-layer-hash', 1)
+    ]
+    renderPage()
+
+    const page = await screen.findByTestId('rig-page')
+    expect(page).toHaveAttribute('data-state', 'empty')
+    expect(screen.queryByTestId('workbench-layout')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '开始绑定模型' })).toBeInTheDocument()
+    expect(screen.getByText('需要已确认的图层文档')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '选择图层文档' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('stage=layers')
+    )
+  })
+
+  it('shows a distinct layer-document error state before the rig workbench', async () => {
+    documents = [
+      documentOf(
+        'doc_layers',
+        'layers',
+        { layerReadyArtAssetId: 'legacy-layer-state' },
+        'invalid-layer-hash',
+        1
+      ),
+      documentOf('doc_rig', 'rig', rigDocumentState(), 'invalid-layer-hash', 1)
+    ]
+    renderPage()
+
+    const page = await screen.findByTestId('rig-page')
+    expect(page).toHaveAttribute('data-state', 'invalid')
+    expect(screen.queryByTestId('workbench-layout')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '重新载入图层' })).toBeInTheDocument()
+    expect(screen.getByText('图层文档校验未通过，模型未交付')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '回图层工作台' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('stage=layers')
+    )
+  })
+
+  it('shows a binding-document error state when the stored schema is malformed', async () => {
+    documents = [
+      documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4),
+      documentOf('doc_rig', 'rig', { schema: 'wrong' }, OTHER_LAYER_HASH, 5)
+    ]
+    renderPage()
+
+    const page = await screen.findByTestId('rig-page')
+    expect(page).toHaveAttribute('data-state', 'invalid')
+    expect(screen.queryByTestId('workbench-layout')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '重新载入绑定' })).toBeInTheDocument()
+    expect(screen.getByText('绑定文档无法读取，原绑定未改动')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重新载入' })).toBeInTheDocument()
+  })
+
   it('loads the validation_pending preview and destroys the model on unmount', async () => {
     const loaded = loadedModel()
     runtimeApi.loadLive2DModel.mockReset().mockResolvedValue(loaded)
@@ -421,7 +478,7 @@ describe('RigView', () => {
     renderPage()
     await waitForPage()
 
-    expect(await screen.findByTestId('rig-rebind-banner')).toBeInTheDocument()
+    expect(await screen.findByTestId('rig-binding-banner')).toBeInTheDocument()
     expect(screen.getByText('图层已改，绑定需要重做')).toBeInTheDocument()
     expect(screen.getByText(/当前绑定按改动前的内容生成/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '标记交付就绪' })).not.toBeInTheDocument()
@@ -432,6 +489,40 @@ describe('RigView', () => {
       'href',
       expect.stringContaining('stage=layers')
     )
+  })
+
+  it('offers binding for a legacy dependency-only document that was never bound', async () => {
+    const user = userEvent.setup()
+    documents = [
+      documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4),
+      documentOf(
+        'doc_rig',
+        'rig',
+        { needsRebind: true, sourceLayerContentHash: LAYER_HASH },
+        OTHER_LAYER_HASH,
+        5
+      )
+    ]
+    renderPage()
+    await waitForPage()
+
+    expect(screen.getByText('尚未完成绑定')).toBeInTheDocument()
+    expect(screen.queryByText('图层已改，绑定需要重做')).not.toBeInTheDocument()
+    const actions = within(screen.getByTestId('workbench-actions'))
+    const complete = actions.getByRole('button', { name: '完成绑定' })
+    expect(complete).toBeEnabled()
+
+    await user.click(complete)
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+    })
+    expect(mutationApi.patchLive2DDocument.mock.calls[0]?.[1]).toMatchObject({
+      schema: 'live2d-rig-document/1',
+      sourceLayerContentHash: LAYER_HASH,
+      needsRebind: false,
+      parameters: [],
+      parts: []
+    })
   })
 
   it('marks the rig bound to the current layer content hash', async () => {

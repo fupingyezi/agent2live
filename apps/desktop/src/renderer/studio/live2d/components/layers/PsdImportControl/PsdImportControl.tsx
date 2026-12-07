@@ -147,7 +147,7 @@ export const PsdImportControl: React.FC<PsdImportControlProps> = ({
       ) : null}
 
       {canceled ? <InlineNotice tone="info">上传已取消，图层未变化。</InlineNotice> : null}
-      {started ? <InlineNotice tone="info">PSD 已上传，解析后进入修层页。</InlineNotice> : null}
+      {started ? <InlineNotice tone="info">PSD 已上传，解析完成后可进入图层工作台。</InlineNotice> : null}
 
       <div className={styles.editorActions}>
         <Button variant="secondary" disabled={!file || uploading || disabled} onClick={startUpload}>

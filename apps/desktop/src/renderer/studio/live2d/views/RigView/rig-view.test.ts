@@ -12,6 +12,7 @@ import {
   handoffGate,
   isPreviewableBuild,
   readRigDocumentState,
+  rigBindingNotice,
   rigCandidateAcceptBlockReason,
   rigCandidateSummary,
   rigGateItems,
@@ -19,8 +20,6 @@ import {
   rigPartRows,
   rigProbePlan,
   rigProbeRecordMatchesBuild,
-  rigRebindState,
-  rigStaleWarning,
   stageValidationBlockReason,
   stageValidationInputFromPlan
 } from './rig-view'
@@ -342,24 +341,6 @@ describe('handoffGate', () => {
   })
 })
 
-describe('rigStaleWarning', () => {
-  it('stays quiet when the rig is bound to the current layer content', () => {
-    expect(rigStaleWarning(rigState(), LAYER_HASH)).toBeNull()
-  })
-
-  it('warns when the layer content changed after binding', () => {
-    expect(rigStaleWarning(rigState(), OTHER_LAYER_HASH)).toContain('不一致')
-    expect(
-      rigStaleWarning(rigState({ needsRebind: true, sourceLayerContentHash: OTHER_LAYER_HASH }), LAYER_HASH)
-    ).toContain('重新标记')
-  })
-
-  it('warns when the document has no binding or cannot be read', () => {
-    expect(rigStaleWarning(rigState({ sourceLayerContentHash: null }), LAYER_HASH)).toContain('确认')
-    expect(rigStaleWarning(null, LAYER_HASH)).toContain('无法读取')
-  })
-})
-
 describe('boundRigState', () => {
   it('records the current layer hash, clears rebinding and revalidates against layer items', () => {
     const before = rigState({ needsRebind: true, sourceLayerContentHash: OTHER_LAYER_HASH })
@@ -635,7 +616,7 @@ describe('rigPartRows', () => {
 })
 
 describe('readRigDocumentState and probe identity', () => {
-  it('reads valid rig state and rejects malformed state', () => {
+  it('normalizes dependency-only rig state and rejects malformed state', () => {
     const document = documentOf(
       'doc_rig',
       'rig',
@@ -644,6 +625,19 @@ describe('readRigDocumentState and probe identity', () => {
       4
     )
     expect(readRigDocumentState(document)).toEqual(rigState())
+    expect(
+      readRigDocumentState(
+        documentOf('doc_rig', 'rig', { needsRebind: true, sourceLayerContentHash: LAYER_HASH }, LAYER_HASH, 4)
+      )
+    ).toMatchObject({
+      schema: 'live2d-rig-document/1',
+      needsRebind: true,
+      sourceLayerContentHash: null,
+      parameters: [],
+      parts: [],
+      deformers: [],
+      physics: null
+    })
     expect(readRigDocumentState(documentOf('doc_rig', 'rig', { schema: 'wrong' }, LAYER_HASH, 4))).toBeNull()
   })
 
@@ -746,28 +740,35 @@ describe('rigGateItems', () => {
   })
 })
 
-describe('rigRebindState', () => {
-  it('returns no banner when the binding matches the layer content', () => {
-    expect(rigRebindState(null, null)).toBeNull()
-    expect(rigRebindState(null, documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4))).toBeNull()
+describe('rigBindingNotice', () => {
+  const layers = documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4)
+
+  it('describes a never-bound document as unbound rather than stale', () => {
+    expect(
+      rigBindingNotice(rigState({ needsRebind: true, sourceLayerContentHash: null }), LAYER_HASH, layers)
+    ).toMatchObject({
+      phase: 'unbound',
+      title: '尚未完成绑定',
+      actionLabel: '完成绑定'
+    })
   })
 
-  it('requires a readable layer document before offering a rebind', () => {
-    expect(rigRebindState('绑定与当前图层内容不一致，需要重新标记绑定。', null)).toBeNull()
-  })
-
-  it('describes the layer change and the consequence for delivery', () => {
-    const state = rigRebindState(
-      '绑定与当前图层内容不一致，需要重新标记绑定。',
-      documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4)
+  it('describes a layer-hash change as a rebind', () => {
+    const notice = rigBindingNotice(
+      rigState({ needsRebind: true, sourceLayerContentHash: OTHER_LAYER_HASH }),
+      LAYER_HASH,
+      layers
     )
+    expect(notice).toMatchObject({
+      phase: 'needs_rebind',
+      title: '图层已改，绑定需要重做',
+      actionLabel: '重新绑定'
+    })
+    expect(notice?.description).toContain('改过 3 步')
+  })
 
-    expect(state).not.toBeNull()
-    expect(state?.visible).toBe(true)
-    expect(state?.title).toBe('图层已改，绑定需要重做')
-    expect(state?.description).toContain('改过 3 步')
-    expect(state?.description).toContain('当前绑定按改动前的内容生成')
-    expect(state?.description).toContain('重新绑定后与图层一致')
+  it('returns no notice when the binding matches the layer content', () => {
+    expect(rigBindingNotice(rigState(), LAYER_HASH, layers)).toBeNull()
   })
 })
 

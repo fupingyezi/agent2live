@@ -1,12 +1,12 @@
 import React from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Layers } from 'lucide-react'
 import {
   ActionBar,
   Button,
   Modal,
   ImageFrame,
-  InlineNotice,
   Select,
   StatusPill,
   Thumbnail,
@@ -44,6 +44,7 @@ import {
   AgentRunPanel,
   LayerMethodModal,
   LayerReviewCanvas,
+  Live2DStageState,
   PsdImportControl,
   type LayerMethodInput,
   type LayerPreviewMode
@@ -567,7 +568,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     void runAction('open-psd', openPsdStage)
   }
 
-  // 导入直接写文档，运行完成即进入修层页；分解候选由服务端收尾写入，留出收尾时间再判定是否真的没有候选。
+  // 运行完成后留在当前页；直接导入由用户手动进入修层页，分解候选留出服务端收尾时间再判定是否没有候选。
   React.useEffect(() => {
     if (observedRunId === null || observedRunStatus === undefined || observedRunKind === null) return
     if (!isTerminalRunStatus(observedRunStatus)) return
@@ -576,17 +577,11 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     reportedRunRef.current = reportKey
     void queryClient.invalidateQueries({ queryKey: live2dKeys.layerCandidates(versionId) })
     void queryClient.invalidateQueries({ queryKey: live2dKeys.layerRuns(versionId) })
-    if (observedRunStatus !== 'completed') return
-    if (observedRunKind === 'psd_import') {
-      void openPsdStage().catch((error: unknown) => {
-        notify({
-          tone: 'danger',
-          title: 'PSD 已导入，但进入修层页失败',
-          message: failureText(error)
-        })
-      })
-      return
+    if (layersDocumentId.length > 0) {
+      void queryClient.invalidateQueries({ queryKey: live2dKeys.document(layersDocumentId) })
     }
+    if (observedRunStatus !== 'completed') return
+    if (observedRunKind === 'psd_import') return
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
@@ -606,7 +601,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
       })()
     }, CANDIDATE_SETTLE_DELAY_MS)
     return () => window.clearTimeout(timer)
-  }, [observedRunId, observedRunStatus, observedRunKind, queryClient, versionId, notify, openPsdStage])
+  }, [observedRunId, observedRunStatus, observedRunKind, layersDocumentId, queryClient, versionId, notify])
 
   const uploadPsd = async (file: File, signal: AbortSignal): Promise<void> => {
     setUploading(true)
@@ -664,7 +659,11 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     void runAction('accept', async () => {
       await acceptEditRun(layersDocument.id, runId, layersDocument.rowVersion)
       await refreshLayerData()
-      await openPsdStage()
+      queryClient.setQueryData<Live2DEditRunDto[]>(live2dKeys.layerCandidates(versionId), (current) =>
+        current?.map((candidate) =>
+          candidate.id === runId ? { ...candidate, status: 'accepted' } : candidate
+        )
+      )
     })
   }
 
@@ -758,7 +757,8 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   // 中间卡片同一时刻只呈现一个状态：分解方式入口，或候选/进度画布。
   const showMethodEntry =
     documentView === null && selectedCandidate === null && (phase === 'empty' || phase === 'blocked')
-  const documentOnly = selectedCandidate === null && documentView !== null
+  const documentOnly =
+    documentView !== null && (selectedCandidate === null || selectedCandidate.status === 'accepted')
   const showRunPanel =
     currentRun !== null && (currentRun.status === 'waiting_approval' || currentRun.status === 'waiting_user')
   const failureSummary =
@@ -783,6 +783,23 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
           : phase === 'failed'
             ? `${failureSummary} · 已保留错误记录，可重试或导入`
             : baseSummary.join(' · ')
+
+  if (phase === 'empty') {
+    return (
+      <Live2DStageState
+        state="empty"
+        icon={<Layers />}
+        title="开始分层"
+        description="需要已确认的角色板"
+        action={
+          <Button variant="primary" onClick={() => navigate(preparationHref)}>
+            选择角色板
+          </Button>
+        }
+        testId="layer-page"
+      />
+    )
+  }
 
   return (
     <>
@@ -872,14 +889,6 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
           <section className={styles.centerCard} aria-label="图层工作区">
             {showMethodEntry ? (
               <div className={styles.centerImport}>
-                {phase === 'empty' ? (
-                  <div className={styles.emptyPreparation}>
-                    <InlineNotice tone="info">还没有分层用立绘。</InlineNotice>
-                    <Button size="sm" onClick={() => navigate(preparationHref)}>
-                      去完成立绘准备
-                    </Button>
-                  </div>
-                ) : null}
                 <section className={styles.pathBlock} aria-label="生成图层">
                   <h2 className={styles.pathTitle}>生成图层</h2>
                   <Button size="sm" variant="primary" disabled={controlsDisabled} onClick={openMethodModal}>

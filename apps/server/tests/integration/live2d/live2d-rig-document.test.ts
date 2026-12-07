@@ -135,7 +135,7 @@ describe('live2d rig document dependencies', () => {
       expect(invalidated.state).toMatchObject({
         schema: LIVE2D_RIG_DOCUMENT_SCHEMA,
         needsRebind: true,
-        sourceLayerContentHash: layers.contentHash
+        sourceLayerContentHash: null
       })
       expect(invalidated.layerItems?.map((item) => item.id)).toEqual(LAYER_ITEMS.map((item) => item.id))
 
@@ -184,7 +184,7 @@ describe('live2d rig document dependencies', () => {
       const stale = readVersionRigDocument(ctx.services.live2dDocuments, seed.live2dProjectVersionId)
       expect(stale.state).toMatchObject({
         needsRebind: true,
-        sourceLayerContentHash: changed.contentHash
+        sourceLayerContentHash: layers.contentHash
       })
 
       const error = thrownError(() =>
@@ -194,7 +194,7 @@ describe('live2d rig document dependencies', () => {
       expect(error.details).toEqual({
         projectVersionId: seed.live2dProjectVersionId,
         layerContentHash: changed.contentHash,
-        rigLayerContentHash: changed.contentHash
+        rigLayerContentHash: layers.contentHash
       })
 
       markVersionRigBound(ctx.services.live2dDocuments, seed.live2dProjectVersionId, IDS)

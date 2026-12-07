@@ -22,3 +22,8 @@ export type { StageGateItem, StageGatePresentation, StageGateStatus } from './st
 export { ContextBanner } from './ContextBanner'
 
 export type { ContextBannerProps } from './ContextBanner'
+
+/** 阶段页共用的空态与错误态。 */
+export { Live2DStageState } from './Live2DStageState'
+
+export type { Live2DStageStateProps } from './Live2DStageState'

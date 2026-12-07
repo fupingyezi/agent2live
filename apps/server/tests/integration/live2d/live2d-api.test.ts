@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { hashCanonical, type Live2DEditRunDto } from '@agent2live/contracts'
+import { createLive2DRigDocumentState, hashCanonical, type Live2DEditRunDto } from '@agent2live/contracts'
 import {
   defineTool,
   type AgentDefinition,
@@ -398,10 +398,11 @@ describe('live2d M0 API integration', () => {
     expect(documents.map((document) => document.kind)).toEqual(['preparation', 'layers', 'rig'])
     expect(new Set(documents.map((document) => document.id)).size).toBe(3)
     for (const document of documents) {
+      const state = document.kind === 'rig' ? createLive2DRigDocumentState() : {}
       expect(document).toMatchObject({
         live2dProjectVersionId: version.id,
-        state: {},
-        contentHash: hashLive2DDocumentState({}),
+        state,
+        contentHash: hashLive2DDocumentState(state),
         rowVersion: 1
       })
       expect(Number.isNaN(Date.parse(document.createdAt))).toBe(false)
@@ -439,7 +440,11 @@ describe('live2d M0 API integration', () => {
     const invalidatedRig = await readDocument(ctx, seed.documentIds.rig)
     expect(invalidatedRig).toMatchObject({
       rowVersion: 2,
-      state: { needsRebind: true, sourceLayerContentHash: hashLive2DDocumentState(layerState) }
+      state: {
+        ...createLive2DRigDocumentState(),
+        needsRebind: true,
+        sourceLayerContentHash: null
+      }
     })
     const rigState = {
       schema: 'live2d-rig-document/1',

@@ -399,23 +399,19 @@ describe('LayerView', () => {
     expect(screen.getByRole('button', { name: '重新分层' })).toBeEnabled()
   })
 
-  it('shows the empty state with preparation and PSD import actions when layer-ready art is missing', async () => {
+  it('renders the design empty state while the layer-ready art is missing', async () => {
     const user = userEvent.setup()
     preparationState = {}
     layersState = {}
     renderPage()
-    await waitForLayerPage()
 
-    expect(screen.getByText(/还没有分层用立绘/)).toBeInTheDocument()
-    expect(screen.getByTestId('layer-page')).toHaveAttribute('data-state', 'empty')
-    const actions = screen.getByTestId('workbench-actions')
-    expect(within(actions).getByRole('link', { name: '返回立绘准备' })).toHaveAttribute(
-      'href',
-      '/characters/chr_1/live2d?project=l2d_1&version=l2dv_1&stage=prepare'
-    )
-    expect(screen.getByRole('button', { name: '选择分解方式' })).toBeInTheDocument()
+    const page = await screen.findByTestId('layer-page')
+    expect(page).toHaveAttribute('data-state', 'empty')
+    expect(screen.queryByTestId('workbench-layout')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '开始分层' })).toBeInTheDocument()
+    expect(screen.getByText('需要已确认的角色板')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: '去完成立绘准备' }))
+    await user.click(screen.getByRole('button', { name: '选择角色板' }))
 
     await waitFor(() => {
       const location = screen.getByTestId('location-display').textContent ?? ''
@@ -561,15 +557,18 @@ describe('LayerView', () => {
     expect(within(modal).getByRole('button', { name: '开始分解' })).toBeDisabled()
   })
 
-  it('opens the PSD stage when a direct import run completes', async () => {
+  it('keeps the completed import on the layer page until the user continues', async () => {
     const user = userEvent.setup()
     layersState = {}
     mutationApi.startLayerPsdImport.mockResolvedValue({
       agentRunId: 'agent_run_import',
       psdAssetId: 'psd_imported'
     })
-    studioApi.getAgentRun.mockImplementation(async () =>
-      agentRunDtoOf(
+    studioApi.getAgentRun.mockImplementation(async () => {
+      layersState = layerState({
+        items: [{ id: 'imported_hair', role: 'hair_front', name: 'imported hair' }]
+      })
+      return agentRunDtoOf(
         layerRun({
           id: 'agent_run_import',
           definitionId: 'live2d.layers.import_psd',
@@ -578,7 +577,7 @@ describe('LayerView', () => {
           finishedAt: '2026-11-29T03:00:10.000Z'
         })
       )
-    )
+    })
     renderPage()
     await waitForLayerPage()
     const layerDocumentCalls = (): number =>
@@ -596,13 +595,17 @@ describe('LayerView', () => {
     await waitFor(() => {
       expect(studioApi.getAgentRun).toHaveBeenCalledWith('agent_run_import', expect.anything())
     })
+    expect(await screen.findByText('imported hair')).toBeInTheDocument()
+    expect(layerDocumentCalls()).toBeGreaterThan(callsBeforeImport)
+    expect(screen.getByTestId('layer-page')).toHaveAttribute('data-state', 'preview_ready')
+    expect(screen.queryByText('分解失败')).not.toBeInTheDocument()
+    expect(mutationApi.setLive2DStage).not.toHaveBeenCalled()
+    const location = screen.getByTestId('location-display').textContent ?? ''
+    expect(location).toContain('stage=layers')
+
+    await user.click(screen.getByRole('button', { name: '进入图层修层' }))
     await waitFor(() => {
       expect(mutationApi.setLive2DStage).toHaveBeenCalledWith('l2dv_1', 'psd', 3)
-    })
-    expect(layerDocumentCalls()).toBeGreaterThan(callsBeforeImport)
-    await waitFor(() => {
-      const location = screen.getByTestId('location-display').textContent ?? ''
-      expect(location).toContain('stage=psd')
     })
   })
 
@@ -625,7 +628,7 @@ describe('LayerView', () => {
     })
   })
 
-  it('adopts a candidate and navigates to the PSD stage for the same version', async () => {
+  it('adopts a candidate and waits for the user to enter the PSD stage', async () => {
     const user = userEvent.setup()
     candidates = [candidate()]
     renderPage()
@@ -640,6 +643,11 @@ describe('LayerView', () => {
     await waitFor(() => {
       expect(mutationApi.acceptEditRun).toHaveBeenCalledWith('doc_layers', 'edit_run_1', 4)
     })
+    expect(mutationApi.setLive2DStage).not.toHaveBeenCalled()
+    const location = screen.getByTestId('location-display').textContent ?? ''
+    expect(location).toContain('stage=layers')
+
+    await user.click(screen.getByRole('button', { name: '进入图层修层' }))
     await waitFor(() => {
       expect(mutationApi.setLive2DStage).toHaveBeenCalledWith('l2dv_1', 'psd', 3)
     })

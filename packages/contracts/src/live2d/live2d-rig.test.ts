@@ -6,7 +6,9 @@ import {
   assertRigReadyForBuild,
   createLive2DRigDocumentState,
   live2dRigDocumentStateSchema,
+  markRigRebindRequired,
   markRigBound,
+  normalizeLive2DRigDocumentState,
   validateRigDocument,
   type Live2DRigDocumentState,
   type Live2DRigParameter,
@@ -75,6 +77,24 @@ describe('live2dRigDocumentStateSchema', () => {
   })
 })
 
+describe('normalizeLive2DRigDocumentState', () => {
+  it('restores dependency-only legacy state as a complete unbound document', () => {
+    expect(
+      normalizeLive2DRigDocumentState({
+        needsRebind: true,
+        sourceLayerContentHash: LAYER_HASH
+      })
+    ).toEqual({
+      ...createLive2DRigDocumentState(),
+      sourceLayerContentHash: null
+    })
+  })
+
+  it('keeps malformed schema documents invalid', () => {
+    expect(normalizeLive2DRigDocumentState({ schema: 'wrong' })).toBeNull()
+  })
+})
+
 describe('markRigBound', () => {
   it('stores the layer hash and clears the rebind flag without mutating the input', () => {
     const before = rigState()
@@ -96,6 +116,23 @@ describe('markRigBound', () => {
     for (const hash of ['', 'ABC', 'a'.repeat(63)]) {
       expect(rigError(() => markRigBound(rigState(), hash)).code).toBe('RIG_INVALID')
     }
+  })
+})
+
+describe('markRigRebindRequired', () => {
+  it('keeps an unbound document unbound when the layer changes', () => {
+    expect(markRigRebindRequired(createLive2DRigDocumentState(), LAYER_HASH)).toMatchObject({
+      needsRebind: true,
+      sourceLayerContentHash: null
+    })
+  })
+
+  it('preserves the previously bound hash when a bound document becomes stale', () => {
+    const bound = markRigBound(rigState(), OTHER_LAYER_HASH)
+    expect(markRigRebindRequired(bound, LAYER_HASH)).toMatchObject({
+      needsRebind: true,
+      sourceLayerContentHash: OTHER_LAYER_HASH
+    })
   })
 })
 

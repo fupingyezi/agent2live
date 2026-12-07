@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { newId, type Live2DProjectDto, type Live2DProjectVersionDto } from '@agent2live/contracts'
+import {
+  createLive2DRigDocumentState,
+  newId,
+  type Live2DProjectDto,
+  type Live2DProjectVersionDto
+} from '@agent2live/contracts'
 import type { AppError } from '../../../src/platform/errors'
 import { hashLive2DDocumentState } from '../../../src/domains/live2d/state'
 import type { RequestIds } from '../../../src/platform/services/request-ids'
@@ -95,8 +100,9 @@ function expectEmptyDocuments(ctx: TestApp, versionId: string): void {
   const documents = ctx.services.live2dProjects.listDocuments(versionId)
   expect(documents.map((document) => document.kind)).toEqual(['preparation', 'layers', 'rig'])
   for (const document of documents) {
-    expect(document.state).toEqual({})
-    expect(document.contentHash).toBe(hashLive2DDocumentState({}))
+    const state = document.kind === 'rig' ? createLive2DRigDocumentState() : {}
+    expect(document.state).toEqual(state)
+    expect(document.contentHash).toBe(hashLive2DDocumentState(state))
     expect(document.rowVersion).toBe(1)
   }
 }

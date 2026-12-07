@@ -1,10 +1,9 @@
 import {
   RigDocumentError,
   assertRigReadyForBuild,
-  createLive2DRigDocumentState,
   live2dLayerDocumentStateSchema,
-  live2dRigDocumentStateSchema,
   markRigBound,
+  normalizeLive2DRigDocumentState,
   validateRigDocument,
   type Live2DDocumentDto,
   type Live2DLayerDocumentItem,
@@ -34,30 +33,12 @@ export interface RigBuildReadiness {
   state: Live2DRigDocumentState
 }
 
-/**
- * schema 写入前的绑定文档只保存过依赖字段；归一化保留这些依赖，
- * 其余结构从空文档建立，避免把旧编辑历史误当成有效的绑定内容。
- */
-function legacyRigDocumentState(raw: Record<string, unknown>): Live2DRigDocumentState {
-  const base = createLive2DRigDocumentState()
-  return {
-    ...base,
-    needsRebind: typeof raw.needsRebind === 'boolean' ? raw.needsRebind : base.needsRebind,
-    sourceLayerContentHash:
-      typeof raw.sourceLayerContentHash === 'string' && HASH_PATTERN.test(raw.sourceLayerContentHash)
-        ? raw.sourceLayerContentHash
-        : null,
-    binderStateAssetId: typeof raw.binderStateAssetId === 'string' ? raw.binderStateAssetId : null
-  }
-}
-
 function parseRigDocumentState(raw: Record<string, unknown>): Live2DRigDocumentState {
-  if (!Object.hasOwn(raw, 'schema')) return legacyRigDocumentState(raw)
-  const parsed = live2dRigDocumentStateSchema.safeParse(raw)
-  if (!parsed.success) {
+  const state = normalizeLive2DRigDocumentState(raw)
+  if (state === null) {
     throw new AppError('SYS_INTERNAL', { reason: 'rig document state is malformed' })
   }
-  return parsed.data
+  return state
 }
 
 /** 读取绑定文档时同时解析当前图层条目，使图层引用检查始终基于同一快照。 */

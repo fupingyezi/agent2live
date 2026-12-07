@@ -67,7 +67,7 @@ export interface RigAssistantProps {
   deliveredAt?: string | null
   activeExperienceLabel?: string
   /** 当前阶段由页面推导的助手开场白，避免助手重复拼接版本与文档事实。 */
-  rebindAssistantText?: string | null
+  bindingAssistantText?: string | null
   layersHref: string
   /** 体验探针与提交动作嵌在助手卡内，保持右栏只有一张主卡。 */
   acceptanceSlot?: React.ReactNode
@@ -283,7 +283,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   delivered = false,
   deliveredAt = null,
   activeExperienceLabel = '待机',
-  rebindAssistantText = null,
+  bindingAssistantText = null,
   layersHref,
   acceptanceSlot,
   onApplyOperations,
@@ -515,8 +515,8 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   const chatIntent = latestCandidate?.intent ?? submittedIntent
   const assistantLine = modelUpdating
     ? '模型更新中，完成后可继续调整。'
-    : rebindAssistantText !== null
-      ? rebindAssistantText
+    : bindingAssistantText !== null
+      ? bindingAssistantText
       : latestRootCause !== null
         ? '图层像素需要补齐，绑定页暂无法处理，请返回图层页调整。'
         : latestCandidate !== null
@@ -658,7 +658,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
         })}
         {displays.length === 0 ||
         modelUpdating ||
-        rebindAssistantText !== null ||
+        bindingAssistantText !== null ||
         latestRootCause !== null ? (
           <ChatMessage align="start" author="绑定助手">
             <span data-testid="rig-assistant-line">{assistantLine}</span>

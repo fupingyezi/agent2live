@@ -402,26 +402,24 @@ const LAYER_RUN_KINDS: Record<string, { kind: LayerRunKind; label: string }> = {
 }
 
 /**
- * 刷新后恢复的候选是最近的未终态运行，或最近一次失败/未知结果；
- * 已完成的运行不再占用页面，候选本身已经进入候选列表。
+ * 刷新后只恢复最近一次图层运行；更新的导入完成或失败后，
+ * 旧运行不能再覆盖当前文档。已完成的运行不再占用页面。
  */
 export function restoredLayerRun(runs: readonly Live2DLayerRunDto[]): LayerRestoredRun | null {
-  for (const run of runs) {
-    const mapping = LAYER_RUN_KINDS[run.definitionId]
-    if (mapping === undefined) continue
-    const resumable =
-      !isTerminalRunStatus(run.status) || run.status === 'failed' || run.status === 'unknown_outcome'
-    if (resumable) {
-      return {
-        id: run.id,
-        ...mapping,
-        status: run.status,
-        createdAt: run.createdAt,
-        errorCode: run.errorCode
-      }
-    }
+  const run = runs[0]
+  if (run === undefined) return null
+  const mapping = LAYER_RUN_KINDS[run.definitionId]
+  if (mapping === undefined) return null
+  const resumable =
+    !isTerminalRunStatus(run.status) || run.status === 'failed' || run.status === 'unknown_outcome'
+  if (!resumable) return null
+  return {
+    id: run.id,
+    ...mapping,
+    status: run.status,
+    createdAt: run.createdAt,
+    errorCode: run.errorCode
   }
-  return null
 }
 
 export interface LayerAcceptHrefInput {

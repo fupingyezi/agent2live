@@ -301,7 +301,7 @@ describe('live2d build service', () => {
     }
   })
 
-  it('refuses to freeze while the rig is marked for rebinding', async () => {
+  it('refuses to freeze while the rig has never been bound', async () => {
     const { ctx, seed } = await fixture()
     try {
       const jobId = insertSucceededJob(ctx)
@@ -324,12 +324,8 @@ describe('live2d build service', () => {
           IDS
         )
       )
-      expect(error.code).toBe('LIVE2D_RIG_REBIND_REQUIRED')
-      expect(error.details).toEqual({
-        projectVersionId: seed.live2dProjectVersionId,
-        layerContentHash: layers.contentHash,
-        rigLayerContentHash: layers.contentHash
-      })
+      expect(error.code).toBe('REQUEST_INVALID')
+      expect(error.details).toEqual({ reason: 'rig document has no layer binding' })
       expect(ctx.db.prepare('select count(*) as count from model_builds').get() as { count: number }).toEqual(
         { count: 0 }
       )

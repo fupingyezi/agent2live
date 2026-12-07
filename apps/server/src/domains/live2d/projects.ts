@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import { z } from 'zod'
 import {
   LIVE2D_DOCUMENT_KINDS,
+  createLive2DRigDocumentState,
   createLive2DProjectInputSchema,
   createLive2DProjectVersionInputSchema,
   isId,
@@ -543,11 +544,19 @@ export class Live2DProjectService {
     const insert = this.deps.db.prepare(
       `insert into live2d_documents
        (id, live2d_project_version_id, kind, state_json, content_hash, created_at, updated_at, row_version)
-       values (?, ?, ?, '{}', ?, ?, ?, 1)`
+       values (?, ?, ?, ?, ?, ?, ?, 1)`
     )
-    const contentHash = hashLive2DDocumentState({})
     for (const kind of LIVE2D_DOCUMENT_KINDS) {
-      insert.run(newId('live2dDocument'), versionId, kind, contentHash, now, now)
+      const state = kind === 'rig' ? createLive2DRigDocumentState() : {}
+      insert.run(
+        newId('live2dDocument'),
+        versionId,
+        kind,
+        JSON.stringify(state),
+        hashLive2DDocumentState(state),
+        now,
+        now
+      )
     }
   }
 

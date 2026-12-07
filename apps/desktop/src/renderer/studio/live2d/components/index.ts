@@ -45,6 +45,7 @@ export { Live2DProjectTopbar } from './layout'
 /** 阶段页的标题行、验收条、上下文提示与验收状态映射。 */
 export {
   ContextBanner,
+  Live2DStageState,
   STAGE_GATE_PRESENTATION,
   StageGateStrip,
   StageInfoBar,
@@ -84,7 +85,12 @@ export type {
 } from './rig'
 export type { AgentRunPanelApproval, AgentRunPanelEditRun, AgentRunPanelProps } from './assistant'
 export type { Live2DProjectTopbarProps, Live2DSaveState } from './layout'
-export type { ContextBannerProps, StageGateStripProps, StageInfoBarProps } from './layout'
+export type {
+  ContextBannerProps,
+  Live2DStageStateProps,
+  StageGateStripProps,
+  StageInfoBarProps
+} from './layout'
 export type { StageGateItem, StageGatePresentation, StageGateStatus } from './layout'
 export type {
   SourceSwitchCreatePayload,

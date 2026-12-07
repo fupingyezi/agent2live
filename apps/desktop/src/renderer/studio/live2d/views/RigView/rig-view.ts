@@ -2,6 +2,7 @@ import {
   live2dLayerDocumentStateSchema,
   live2dRigDocumentStateSchema,
   markRigBound,
+  normalizeLive2DRigDocumentState,
   validateRigDocument,
   type Live2DLayerDocumentState,
   type Live2DLayerDocumentItem,
@@ -74,10 +75,12 @@ export interface RigLayerRootCause {
   region: string | null
 }
 
-export interface RigRebindState {
+export interface RigBindingNotice {
   visible: boolean
   title: string
   description: string
+  phase: 'unbound' | 'needs_rebind'
+  actionLabel: '完成绑定' | '重新绑定'
 }
 
 export type RigBuildPhase =
@@ -316,31 +319,13 @@ export function handoffGate(
 
 export function readRigDocumentState(document: Live2DDocumentDto | null): Live2DRigDocumentState | null {
   if (document === null) return null
-  const parsed = live2dRigDocumentStateSchema.safeParse(document.state)
-  return parsed.success ? parsed.data : null
+  return normalizeLive2DRigDocumentState(document.state)
 }
 
 export function readRigLayerState(document: Live2DDocumentDto | null): Live2DLayerDocumentState | null {
   if (document === null) return null
   const parsed = live2dLayerDocumentStateSchema.safeParse(document.state)
   return parsed.success ? parsed.data : null
-}
-
-/** 绑定只记录依赖的图层内容 hash；hash 不一致或重绑标记存在时都不能进入构建。 */
-export function rigStaleWarning(
-  state: Live2DRigDocumentState | null,
-  layerContentHash: string | null
-): string | null {
-  if (state === null) return '无法读取绑定，无法确认图层依赖。'
-  if (layerContentHash === null) return '图层尚未加载，无法确认绑定。'
-  if (state.needsRebind) {
-    return '图层内容已变化，绑定与当前图层内容不一致，需要重新标记绑定。'
-  }
-  if (state.sourceLayerContentHash === null) return '绑定还没有确认图层内容。'
-  if (state.sourceLayerContentHash !== layerContentHash) {
-    return '绑定与当前图层内容不一致，需要重新标记绑定。'
-  }
-  return null
 }
 
 function padClockPart(value: number): string {
@@ -360,20 +345,34 @@ function rebindChangedAt(iso: string): string {
 }
 
 /**
- * 重新绑定提示只解释图层改动和后果；步数取图层文档的写入版本，
- * 不伪造更细的编辑差异，时间按本地时区展示。
+ * 未绑定与绑定失效是两种用户状态：前者从未建立依赖，后者才需要替换旧依赖。
  */
-export function rigRebindState(
-  staleWarning: string | null,
+export function rigBindingNotice(
+  state: Live2DRigDocumentState | null,
+  layerContentHash: string | null,
   document: Live2DDocumentDto | null
-): RigRebindState | null {
-  if (staleWarning === null || document === null) return null
-  const steps = document.rowVersion > 1 ? `改过 ${String(document.rowVersion - 1)} 步` : '有改动'
-  return {
-    visible: true,
-    title: '图层已改，绑定需要重做',
-    description: `图层在 ${rebindChangedAt(document.updatedAt)} ${steps}。当前绑定按改动前的内容生成，重新绑定后与图层一致。`
+): RigBindingNotice | null {
+  if (state === null || document === null || layerContentHash === null) return null
+  if (state.sourceLayerContentHash === null) {
+    return {
+      phase: 'unbound',
+      visible: true,
+      title: '尚未完成绑定',
+      description: '当前图层已就绪。完成绑定后才能构建模型。',
+      actionLabel: '完成绑定'
+    }
   }
+  if (state.needsRebind || state.sourceLayerContentHash !== layerContentHash) {
+    const steps = document.rowVersion > 1 ? `改过 ${String(document.rowVersion - 1)} 步` : '有改动'
+    return {
+      phase: 'needs_rebind',
+      visible: true,
+      title: '图层已改，绑定需要重做',
+      description: `图层在 ${rebindChangedAt(document.updatedAt)} ${steps}。当前绑定按改动前的内容生成，重新绑定后与图层一致。`,
+      actionLabel: '重新绑定'
+    }
+  }
+  return null
 }
 
 /** 标记完成写入当前图层 hash，并以最新图层条目重算验证结论。 */

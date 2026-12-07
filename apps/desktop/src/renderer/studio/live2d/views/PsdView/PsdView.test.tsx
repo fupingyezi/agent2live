@@ -954,33 +954,39 @@ describe('PsdView', () => {
     expect(screen.getByRole('button', { name: '选择图层 身体' })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('renders an empty layer document inside the workbench frame with a disabled toolbar', async () => {
+  it('renders the design empty state when no layer document exists', async () => {
     queryApi.listLive2DDocuments.mockReset().mockResolvedValue([])
     renderPage()
 
     const page = await screen.findByTestId('psd-page')
     expect(page).toHaveAttribute('data-state', 'empty')
-    expect(screen.queryByText('LIVE2D PSD')).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { level: 1, name: 'PSD 图层' })).not.toBeInTheDocument()
-    expect(screen.queryByTestId('stage-info-bar')).not.toBeInTheDocument()
-    expect(screen.getByTestId('workbench-layout')).toHaveAttribute('data-context', 'open')
-    expect(screen.getByRole('region', { name: '图层' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'AI 图层助手' })).toBeInTheDocument()
-    expect(
-      within(screen.getByTestId('workbench-actions')).getByRole('button', { name: '导出 PSD' })
-    ).toBeDisabled()
-    expect(screen.getByRole('button', { name: '魔棒' })).toBeDisabled()
-
-    const card = screen.getByTestId('psd-empty-card')
-    expect(card).toHaveTextContent('图层为空')
-    expect(card).toHaveTextContent('回到图层工作台重新采用方案')
-    expect(within(card).getByRole('link', { name: '回到图层工作台' })).toHaveAttribute(
+    expect(screen.queryByTestId('workbench-layout')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '载入图层文档' })).toBeInTheDocument()
+    expect(screen.getByText('仅接受已保存的图层文档')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '选择图层文档' })).toHaveAttribute(
       'href',
       expect.stringContaining('stage=layers')
     )
   })
 
-  it('renders an unreadable layer document inside the same workbench frame', async () => {
+  it('treats an existing empty layer document as empty instead of invalid', async () => {
+    queryApi.getLive2DDocument.mockReset().mockResolvedValue({
+      ...layersDocument(),
+      state: {}
+    })
+    renderPage()
+
+    const page = await screen.findByTestId('psd-page')
+    expect(page).toHaveAttribute('data-state', 'empty')
+    expect(screen.getByRole('heading', { name: '载入图层文档' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重新载入' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '选择图层文档' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('stage=layers')
+    )
+  })
+
+  it('renders a distinct design error state when the layer document is unreadable', async () => {
     queryApi.getLive2DDocument.mockReset().mockResolvedValue({
       ...layersDocument(),
       state: { layerReadyArtAssetId: 'legacy-state' }
@@ -989,12 +995,10 @@ describe('PsdView', () => {
 
     const page = await screen.findByTestId('psd-page')
     expect(page).toHaveAttribute('data-state', 'invalid')
-    expect(screen.queryByText('LIVE2D PSD')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('stage-info-bar')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '魔棒' })).toBeDisabled()
-    const card = screen.getByTestId('psd-empty-card')
-    expect(card).toHaveTextContent('图层不可用')
-    expect(card).toHaveTextContent('回到图层工作台重新采用方案')
+    expect(screen.queryByTestId('workbench-layout')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '重新载入图层' })).toBeInTheDocument()
+    expect(screen.getByText('文档校验未通过，原图层未改动')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '重新载入' })).toBeInTheDocument()
   })
 
   it('removes duplicate header actions and manual layer creation controls', async () => {

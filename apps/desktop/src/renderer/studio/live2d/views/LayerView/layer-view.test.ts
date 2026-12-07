@@ -433,6 +433,21 @@ describe('restored layer run', () => {
     ).toMatchObject({ status: 'failed' })
     expect(restoredLayerRun([run({ definitionId: 'live2d.layers.optimize' })])).toBeNull()
   })
+
+  it('does not restore an older failure after a newer import completed', () => {
+    expect(
+      restoredLayerRun([
+        run({
+          id: 'agent_run_psd',
+          definitionId: 'live2d.layers.import_psd',
+          status: 'completed',
+          errorCode: null,
+          finishedAt: '2026-11-29T03:05:00.000Z'
+        }),
+        run({ id: 'agent_run_old_failure', status: 'failed' })
+      ])
+    ).toBeNull()
+  })
 })
 
 describe('adoption target', () => {

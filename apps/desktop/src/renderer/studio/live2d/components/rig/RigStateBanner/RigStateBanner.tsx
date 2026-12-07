@@ -4,20 +4,25 @@ import { ContextBanner } from '../../layout'
 import styles from './RigStateBanner.module.scss'
 
 export interface RigStateBannerProps {
-  state: { visible: boolean; title: string; description: string } | null
-  canRebind: boolean
+  state: { visible: boolean; title: string; description: string; actionLabel: string } | null
+  canUpdateBinding: boolean
   busy: boolean
-  onRebind(): void
+  onUpdateBinding(): void
 }
 
 /**
- * 图层改动后重绑提示留在画布内：提示条只保留就地重绑，
+ * 图层绑定提示留在画布内：提示条只保留就地完成或更新绑定，
  * 回图层的入口放在页脚，避免同一动作在两条位置重复出现。
  */
-export const RigStateBanner: React.FC<RigStateBannerProps> = ({ state, canRebind, busy, onRebind }) => {
+export const RigStateBanner: React.FC<RigStateBannerProps> = ({
+  state,
+  canUpdateBinding,
+  busy,
+  onUpdateBinding
+}) => {
   if (state === null || !state.visible) return null
   return (
-    <div className={styles.banner} data-testid="rig-rebind-banner">
+    <div className={styles.banner} data-testid="rig-binding-banner">
       <ContextBanner
         tone="warning"
         title={state.title}
@@ -26,11 +31,11 @@ export const RigStateBanner: React.FC<RigStateBannerProps> = ({ state, canRebind
           <Button
             size="sm"
             variant="primary"
-            disabled={!canRebind || busy}
-            data-testid="rig-rebind-banner-action"
-            onClick={onRebind}
+            disabled={!canUpdateBinding || busy}
+            data-testid="rig-binding-banner-action"
+            onClick={onUpdateBinding}
           >
-            重新绑定
+            {state.actionLabel}
           </Button>
         }
       />

@@ -103,49 +103,6 @@
   white-space: nowrap;
 }
 
-.unavailablePanel {
-  height: 100%;
-  min-height: 0;
-}
-
-.unavailableStage {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  justify-content: center;
-  min-height: 240px;
-  padding: var(--a2l-space-6);
-  background: var(--a2l-color-surface-subtle);
-}
-
-.unavailableCard {
-  display: flex;
-  flex-direction: column;
-  gap: var(--a2l-space-3);
-  width: min(460px, 100%);
-}
-
-.unavailableTitle {
-  margin: 0;
-  font-size: var(--a2l-text-title-sm-size);
-  font-weight: var(--a2l-text-title-sm-weight);
-  line-height: var(--a2l-text-title-sm-line);
-}
-
-.unavailableText {
-  margin: 0;
-  color: var(--a2l-color-text-secondary);
-  font-size: var(--a2l-text-body-sm-size);
-  line-height: var(--a2l-text-body-sm-line);
-  overflow-wrap: anywhere;
-}
-
-.unavailableActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--a2l-space-2);
-}
-
 .cardHeader {
   display: flex;
   flex: 0 0 auto;

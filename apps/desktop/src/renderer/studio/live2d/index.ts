@@ -187,7 +187,7 @@ export {
   rigPartRows,
   rigProbePlan,
   rigProbeRecordMatchesBuild,
-  rigStaleWarning,
+  rigBindingNotice,
   RIG_PROBE_LABELS,
   stageValidationBlockReason,
   stageValidationInputFromPlan
