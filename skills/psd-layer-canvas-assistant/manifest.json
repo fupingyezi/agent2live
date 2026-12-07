@@ -15,6 +15,7 @@
     "layer.locate",
     "layer.preview",
     "asset.generate",
+    "sandbox.append_script",
     "sandbox.execute_script"
   ],
   "limits": {

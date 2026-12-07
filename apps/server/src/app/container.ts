@@ -13,6 +13,7 @@ import {
 import {
   AgentRuntimeError,
   HARNESS_BUILTIN_TOOL_IDS,
+  SANDBOX_APPEND_SCRIPT_TOOL_ID,
   SANDBOX_EXECUTE_TOOL_ID,
   SKILL_TOOL_IDS,
   type SandboxBackend,
@@ -597,6 +598,7 @@ export function createServices(deps: ServiceDeps): Services {
   const catalogIssues = assertValidAgentCatalog({
     definitions: collectAgentDefinitions(agentDomains),
     toolIds: [
+      SANDBOX_APPEND_SCRIPT_TOOL_ID,
       SANDBOX_EXECUTE_TOOL_ID,
       ...HARNESS_BUILTIN_TOOL_IDS,
       ...agentDomains.flatMap((domain) => domain.tools.map((tool) => tool.id))

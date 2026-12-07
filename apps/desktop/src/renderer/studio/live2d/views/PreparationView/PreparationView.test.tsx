@@ -40,7 +40,8 @@ vi.mock('../../api/mutations', () => mutationApi)
 const studioApi = vi.hoisted(() => ({
   listProviders: vi.fn(),
   listArtVersions: vi.fn(),
-  getPromptVersion: vi.fn()
+  getPromptVersion: vi.fn(),
+  interruptAgentRun: vi.fn()
 }))
 
 vi.mock('@studio/api', async (importOriginal) => ({

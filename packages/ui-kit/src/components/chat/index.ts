@@ -30,7 +30,7 @@ export type { ChatHistoryGroup, ChatHistoryItem, ChatHistoryProps } from './Chat
 export { ChatRunHeader } from './ChatRunHeader'
 export type { ChatRunHeaderProps } from './ChatRunHeader'
 
-/** 一次运行从执行到收起的完整轨迹：一行标题、三步明细、折行入口。 */
+/** 一次运行从执行到收起的完整轨迹：一行标题、可折叠过程组与明细。 */
 export { ChatRunTrace } from './ChatRunTrace'
 export type { ChatRunTraceProps, ChatRunTraceStatus, ChatRunTraceStep } from './ChatRunTrace'
 

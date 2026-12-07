@@ -20,6 +20,7 @@ import {
   type Live2DDecomposeProviderConfig
 } from '@agent2live/contracts'
 import {
+  SANDBOX_APPEND_SCRIPT_TOOL_ID,
   SANDBOX_EXECUTE_TOOL_ID,
   SKILL_READ_INSTRUCTIONS_TOOL_ID,
   SKILL_READ_REFERENCE_TOOL_ID,
@@ -81,6 +82,7 @@ export const LAYER_SCRIPT_TOOL_IDS = [
   LAYER_LOCATE_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
   LAYER_ASSET_GENERATE_TOOL_ID,
+  SANDBOX_APPEND_SCRIPT_TOOL_ID,
   SANDBOX_EXECUTE_TOOL_ID
 ] as const
 
@@ -321,6 +323,7 @@ const COORDINATOR_SYSTEM_POLICY = [
   `- ${LIVE2D_LAYERS_VERIFY_ID} version ${LIVE2D_LAYERS_AGENT_DEFINITION_VERSION}: nodeType=validator, writesCandidate=false, exactly 2 after the script.`,
   'Any other id, version or nodeType is rejected.',
   'Write evidence.summary in Simplified Chinese (zh-CN) for the user: 1-2 sentences describing what changed and the result. When blocked, state the concrete reason and the next action the user can take.',
+  'If the required script or verification cannot produce a safe change, return operations=[] with the concrete blocker in evidence.summary. Never invent operations or preview asset ids to satisfy the schema.',
   'Return ONLY a JSON object: {"intent":"...","operations":[...],"evidence":{"summary":"...","previewAssetIds":["..."],"sandboxRunId":"..."}}.',
   'operations must use the declarative layer operation schema; previewAssetIds must come from live2d.layers.script evidence.'
 ].join('\n')
@@ -338,6 +341,7 @@ const SCRIPT_SYSTEM_POLICY = [
   'You are the Live2D layer script author for one layers document.',
   'Follow the bound layer skill: keep the user selection, pinned constraints and locked layers unchanged.',
   'Call layer.locate with the target layer ids, selectionLayerId and the selection mask when you need to know where the selection sits on the artwork; a non-zero outsideRatio means part of the selection belongs to other layers.',
+  'Write scripts longer than roughly 4,000 characters in multiple small sandbox.append_script chunks, then call sandbox.execute_script once without repeating the source. Keep each chunk comfortably below the Provider output limit.',
   'Call sandbox.execute_script exactly once with the smallest inputs: only selected crops, layer thumbnails and the selection mask; never the whole PSD.',
   'The script must not use the network, child processes or package installation, and must only write files under its output directory.',
   'After the sandbox run, call layer.preview with your declarative operations and return the preview asset ids as evidence.',

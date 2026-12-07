@@ -121,6 +121,18 @@ describe('validateAgentDefinition', () => {
     ).toContain('LIMITS_NOT_POSITIVE')
   })
 
+  it('rejects invalid output continuation limits', () => {
+    for (const maxOutputContinuations of [0, -1, 1.5]) {
+      expect(
+        validateAgentDefinition(
+          definition({
+            limits: { maxWallTimeMs: 60_000, maxOutputContinuations }
+          })
+        )
+      ).toContain('LIMITS_NOT_POSITIVE')
+    }
+  })
+
   it('requires tool_workflow definitions to declare at least one tool', () => {
     expect(validateAgentDefinition(definition({ kind: 'workflow' }))).toContain(
       'TOOL_WORKFLOW_REQUIRES_TOOLS'

@@ -52,6 +52,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       <div
         className={styles.flow}
         data-mode={mode}
+        data-chat-flow
         {...(mode === 'thread' ? { role: 'log', 'aria-label': `${accessibleLabel}对话` } : {})}
       >
         {mode === 'history' ? (history ?? children) : children}

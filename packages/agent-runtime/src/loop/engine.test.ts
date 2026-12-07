@@ -459,6 +459,146 @@ describe('runLoop', () => {
     })
   })
 
+  it('continues a truncated final output across bounded model turns', async () => {
+    const { gateway, calls } = gatewayOf([
+      {
+        text: '{"answer":',
+        toolCalls: [],
+        usage: null,
+        providerRequestId: null,
+        finishReason: 'length'
+      },
+      {
+        text: '4',
+        toolCalls: [],
+        usage: null,
+        providerRequestId: null,
+        finishReason: 'length'
+      },
+      {
+        text: '2}',
+        toolCalls: [],
+        usage: null,
+        providerRequestId: null,
+        finishReason: 'stop'
+      }
+    ])
+    const { input } = baseInput()
+
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    expect(outcome).toMatchObject({
+      status: 'completed',
+      output: { payload: { answer: 42 } }
+    })
+    expect(calls).toHaveLength(3)
+    expect(
+      calls[1]?.messages.some(
+        (message) => message.role === 'user' && message.text.includes('Continue the same JSON')
+      )
+    ).toBe(true)
+  })
+
+  it('accepts a continuation that repeats the partial prefix without duplicating it', async () => {
+    const { gateway, calls } = gatewayOf([
+      {
+        text: '{"answer":',
+        toolCalls: [],
+        usage: null,
+        providerRequestId: null,
+        finishReason: 'length'
+      },
+      {
+        text: '{"answer":42}',
+        toolCalls: [],
+        usage: null,
+        providerRequestId: null,
+        finishReason: 'stop'
+      }
+    ])
+    const { input } = baseInput()
+
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    expect(outcome).toMatchObject({
+      status: 'completed',
+      output: { payload: { answer: 42 } }
+    })
+    expect(calls).toHaveLength(2)
+  })
+
+  it('starts a fresh value when output repair follows a continuation', async () => {
+    const { gateway, calls } = gatewayOf([
+      {
+        text: '{"answer":',
+        toolCalls: [],
+        usage: null,
+        providerRequestId: null,
+        finishReason: 'length'
+      },
+      {
+        text: '"invalid"}',
+        toolCalls: [],
+        usage: null,
+        providerRequestId: null,
+        finishReason: 'stop'
+      },
+      {
+        text: '{"answer":7}',
+        toolCalls: [],
+        usage: null,
+        providerRequestId: null,
+        finishReason: 'stop'
+      }
+    ])
+    const { input } = baseInput()
+
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    expect(outcome).toMatchObject({
+      status: 'completed',
+      output: { payload: { answer: 7 } }
+    })
+    expect(calls).toHaveLength(3)
+  })
+
+  it('does not execute a tool call after a text continuation', async () => {
+    const registry = createToolRegistry()
+    registry.register(fixtureTool({ id: 'test.ping', concurrency: 'safe' }, async () => ({})))
+    const { gateway } = gatewayOf([
+      {
+        text: '{"answer":',
+        toolCalls: [],
+        usage: null,
+        providerRequestId: null,
+        finishReason: 'length'
+      },
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.ping', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null,
+        finishReason: 'stop'
+      }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.ping'] })
+    })
+
+    await expect(runLoop({ ...(input as unknown as LoopInput), gateway })).resolves.toEqual({
+      status: 'failed',
+      code: 'AGENT_OUTPUT_TRUNCATED'
+    })
+    const assistantEvents = durable.filter((event) => event.kind === 'assistant.message')
+    expect(
+      assistantEvents.some((event) => {
+        const payload = event.payload as { toolCalls?: unknown[] }
+        return Array.isArray(payload.toolCalls) && payload.toolCalls.length > 0
+      })
+    ).toBe(false)
+  })
+
   it('detects truncation from an unbalanced JSON body when finish_reason is missing', async () => {
     const { input } = baseInput()
     const gateway: AgentProviderGateway = {

@@ -23,6 +23,7 @@ export const queryKeys = {
     ['projects', projectId, 'suggestions', suggestionId] as const,
   job: (id: string) => ['jobs', id] as const,
   agentRun: (id: string) => ['agent-runs', id] as const,
+  pendingApproval: (runId: string) => ['agent-runs', runId, 'approvals', 'pending'] as const,
   providers: ['providers'] as const,
   provider: (id: string) => ['providers', id] as const,
   assetContent: (id: string) => ['asset-content', id] as const,

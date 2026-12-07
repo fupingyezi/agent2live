@@ -19,20 +19,19 @@ import {
   type Live2DLayerDocumentItem,
   type Live2DLayerRole
 } from '@agent2live/contracts'
-import { listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
+import { getAgentRun, interruptAgentRun, listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
 import { StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
+import { agentRunRefetchInterval } from '@studio/agent-run'
 import { live2dKeys } from '../../api/keys'
 import {
   acceptEditRun,
-  interruptAgentRun,
   rejectEditRun,
   setLive2DStage,
   startLayerPsdImport,
   startSeeThroughRun
 } from '../../api/mutations'
 import {
-  getAgentRun,
   getLive2DDocument,
   getLive2DProject,
   getLive2DVersion,
@@ -41,7 +40,6 @@ import {
   listLive2DDocuments
 } from '../../api/queries'
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../../api/types'
-import { agentRunRefetchInterval } from '../../agents/useAgentRun'
 import {
   AgentRunPanel,
   LayerMethodModal,
@@ -422,7 +420,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   // 上传后本地状态只有 queued；运行面板只在等待态挂载，页面必须自己按运行 id 对账终态。
   const observedRunId = activeRun?.id ?? restoredRun?.id ?? null
   const observedRunQuery = useQuery({
-    queryKey: live2dKeys.agentRun(observedRunId ?? ''),
+    queryKey: queryKeys.agentRun(observedRunId ?? ''),
     queryFn: ({ signal }) => getAgentRun(observedRunId ?? '', signal),
     enabled: observedRunId !== null,
     refetchInterval: (query) => agentRunRefetchInterval(query.state.data?.status)

@@ -1,5 +1,5 @@
 import { ApiClient, newIdempotencyKey } from './client'
-import type { CreateAgentRunRequest } from '@agent2live/contracts'
+import type { AgentApprovalDecision, AgentAskUserAnswers, CreateAgentRunRequest } from '@agent2live/contracts'
 import type { ProviderModelsPreviewInput } from '@agent2live/contracts/provider-catalog'
 import type {
   CreateProviderConnectionInput,
@@ -13,6 +13,7 @@ import type {
   ArtVersionDto,
   ArtVersionListDto,
   ArtVersionMutationDto,
+  AgentApprovalDto,
   AssetDto,
   CharacterBackupDto,
   CharacterDto,
@@ -259,6 +260,52 @@ export function createArtworkAgentRun(input: CreateAgentRunRequest): Promise<{ r
 
 export function getAgentRun(runId: string, signal?: AbortSignal): Promise<AgentRunDto> {
   return api.request<AgentRunDto>(`/api/v1/agent-runs/${encodeURIComponent(runId)}`, withSignal(signal))
+}
+
+export function getPendingAgentApproval(
+  runId: string,
+  signal?: AbortSignal
+): Promise<AgentApprovalDto | null> {
+  return api.request<AgentApprovalDto | null>(
+    `/api/v1/agent-runs/${encodeURIComponent(runId)}/approvals/pending`,
+    withSignal(signal)
+  )
+}
+
+export function interruptAgentRun(runId: string): Promise<void> {
+  return api.request<void>(`/api/v1/agent-runs/${encodeURIComponent(runId)}/interrupt`, {
+    method: 'POST'
+  })
+}
+
+export function resumeAgentRun(runId: string): Promise<{ runId: string }> {
+  return api.request<{ runId: string }>(`/api/v1/agent-runs/${encodeURIComponent(runId)}/resume`, {
+    method: 'POST'
+  })
+}
+
+export function steerAgentRun(runId: string, input: { text: string }): Promise<void> {
+  return api.request<void>(`/api/v1/agent-runs/${encodeURIComponent(runId)}/steer`, {
+    method: 'POST',
+    body: input
+  })
+}
+
+export function answerAgentRun(runId: string, input: AgentAskUserAnswers): Promise<void> {
+  return api.request<void>(`/api/v1/agent-runs/${encodeURIComponent(runId)}/answers`, {
+    method: 'POST',
+    body: input
+  })
+}
+
+export function decideAgentApproval(
+  approvalId: string,
+  decision: AgentApprovalDecision
+): Promise<{ proofId: string }> {
+  return api.request<{ proofId: string }>(
+    `/api/v1/agent-approvals/${encodeURIComponent(approvalId)}/decide`,
+    { method: 'POST', body: decision }
+  )
 }
 
 /** 查询是事实来源，SSE 只负责等待终态；断线续读由共享订阅器处理。 */

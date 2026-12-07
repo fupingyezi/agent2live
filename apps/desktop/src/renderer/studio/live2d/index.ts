@@ -70,16 +70,14 @@ export type { SourceVersionModalProps } from './components'
 /** Live2D 工作台查询缓存 key 工厂，所有条目共享 live2d 根。 */
 export { live2dKeys } from './api/keys'
 
-/** Live2D 项目、版本、文档、审计和 Agent 运行的只读端点。 */
+/** Live2D 项目、版本、文档和审计的只读端点。 */
 export {
-  getAgentRun,
   getLive2DAudit,
   getLive2DDocument,
   getLive2DProject,
   getLive2DVersion,
   getModelBuild,
   getModelPreview,
-  getPendingAgentApproval,
   listLive2DAudits,
   listLive2DDocuments,
   listLayerCandidates,
@@ -91,15 +89,12 @@ export {
   listRigAgentRuns
 } from './api/queries'
 
-/** Live2D 项目、版本、文档、准备流程和 Agent 运行的写入端点。 */
+/** Live2D 项目、版本、文档和准备流程的写入端点。 */
 export {
   acceptEditRun,
-  answerAgentRun,
   createLive2DProject,
   createLive2DVersion,
-  decideAgentApproval,
   decideLive2DAudit,
-  interruptAgentRun,
   markLive2DPreparationReady,
   openLive2DVersion,
   patchLive2DDocument,
@@ -107,7 +102,6 @@ export {
   redoLive2DDocument,
   rejectEditRun,
   requestModelHandoffReady,
-  resumeAgentRun,
   setLive2DStage,
   startLayerPsdImport,
   startLive2DAudit,
@@ -116,7 +110,6 @@ export {
   startReadyArtRuns,
   startRigAgentRun,
   startSeeThroughRun,
-  steerAgentRun,
   undoLive2DDocument,
   uploadReadyArt
 } from './api/mutations'
@@ -125,14 +118,11 @@ export type {
   CreateLive2DProjectVersionInput,
   CreateLive2DVersionResult,
   StartLayerPsdImportOptions,
-  StartLive2DAuditResult,
-  SteerAgentRunInput
+  StartLive2DAuditResult
 } from './api/mutations'
 
-/** 接口时间戳已序列化为 RFC 3339 的 Live2D 与 Agent 运行视图类型。 */
+/** 接口时间戳已序列化为 RFC 3339 的 Live2D 视图类型。 */
 export type {
-  AgentApprovalDto,
-  AgentRunDto,
   Live2DAuditDto,
   Live2DDocumentDto,
   Live2DDocumentKind,
@@ -147,20 +137,6 @@ export type {
   StartModelBuildResult,
   StartSeeThroughRunResult
 } from './api/types'
-
-/** Agent 运行 SSE 帧解析、重放游标和单次订阅。 */
-export { AgentRunEventReader, streamAgentRun } from '@studio/api'
-export type {
-  AgentRunEventEnvelope,
-  AgentRunLiveEvent,
-  AgentRunStreamItem,
-  AgentRunTerminal,
-  StreamAgentRunOptions
-} from '@studio/api'
-
-/** Agent 运行详情查询与事件订阅，断线后从最后 durable seq 续读。 */
-export { useAgentRun } from './agents/useAgentRun'
-export type { AgentRunStreamStatus, UseAgentRunResult } from './agents/useAgentRun'
 
 /** Agent 运行面板：事件、问答、审批与运行控制；不会自行创建运行。 */
 export { AgentRunPanel } from './components'

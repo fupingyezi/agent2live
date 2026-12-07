@@ -32,7 +32,8 @@ const proposalAssetIdSchema = z.string().min(1).max(64)
 export const live2dLayerAgentProposalSchema = z
   .object({
     intent: z.string().min(1).max(4000),
-    operations: layerOperationsSchema,
+    /** 空数组表示模型明确无法形成可应用改动；宿主只展示摘要，不创建候选。 */
+    operations: layerOperationsSchema.min(0),
     evidence: z
       .object({
         summary: z.string().min(1).max(2000),

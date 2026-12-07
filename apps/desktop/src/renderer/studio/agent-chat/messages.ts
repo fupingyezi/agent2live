@@ -86,6 +86,7 @@ function assistantSummaryText(text: string): string | null {
   const prompt = stringOf(parsed['prompt'])
   if (prompt !== null) return `角色板提示词已生成（${String(prompt.length)} 字）。`
   if (Array.isArray(parsed['operations'])) {
+    if (parsed['operations'].length === 0) return '没有可应用的改动。'
     const binderEvidence = isRecord(evidence) ? evidence['binderEvidence'] : undefined
     return isRecord(binderEvidence) ? '已生成绑定改动，请在下方审查。' : '已生成图层改动，请在下方审查。'
   }
@@ -97,11 +98,11 @@ function assistantSummaryText(text: string): string | null {
 /** 会话消息投影自运行上下文；对话卡片只展示可读意图与结果摘要，原始内容留给运行记录。 */
 export function agentMessageDisplays(
   messages: readonly AgentSessionMessage[],
-  options: { intentKey: 'intent' | 'feedback' }
+  options: { intentKey: 'intent' | 'feedback'; fallbackIntent?: string | null }
 ): AgentMessageDisplay[] {
-  const displays: AgentMessageDisplay[] = []
+  const displays: Array<AgentMessageDisplay & { runId: string; sourceIndex: number }> = []
   const seenByRun = new Map<string, Map<'user' | 'assistant', string>>()
-  for (const message of messages) {
+  for (const [sourceIndex, message] of messages.entries()) {
     if (message.role !== 'user' && message.role !== 'assistant') continue
     const text =
       message.role === 'user'
@@ -114,7 +115,20 @@ export function agentMessageDisplays(
     if (seen.get(message.role) === message.text) continue
     seen.set(message.role, message.text)
     seenByRun.set(message.runId, seen)
-    displays.push({ id: message.id, role: message.role, text })
+    displays.push({ id: message.id, role: message.role, text, runId: message.runId, sourceIndex })
   }
-  return displays
+  const finalAssistantByRun = new Map<string, number>()
+  for (const display of displays) {
+    if (display.role === 'assistant') finalAssistantByRun.set(display.runId, display.sourceIndex)
+  }
+  const visible = displays
+    .filter(
+      (display) => display.role === 'user' || finalAssistantByRun.get(display.runId) === display.sourceIndex
+    )
+    .map(({ id, role, text }): AgentMessageDisplay => ({ id, role, text }))
+  const fallback = options.fallbackIntent?.trim()
+  if (fallback !== undefined && fallback.length > 0 && !visible.some((display) => display.role === 'user')) {
+    return [{ id: 'fallback:user', role: 'user', text: fallback }, ...visible]
+  }
+  return visible
 }

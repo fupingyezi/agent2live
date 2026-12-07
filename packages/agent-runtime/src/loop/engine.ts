@@ -278,6 +278,20 @@ export type LoopOutcome =
   | { status: 'unknown_outcome'; code: string }
   | { status: 'cancelled' }
 
+const OUTPUT_CONTINUATION_PROMPT = [
+  'Your previous response reached the Provider output limit.',
+  'Continue the same JSON value exactly where it stopped.',
+  'Do not repeat the prefix. Do not include markdown, commentary or a new explanation.',
+  'If you were forming a tool call, return a smaller, complete tool call instead.'
+].join(' ')
+
+/** 续写重复累计前缀时保留一份，避免拼成两个 JSON 对象。 */
+function mergeContinuation(prefix: string, suffix: string): string {
+  if (prefix.length === 0) return suffix
+  if (suffix.startsWith(prefix)) return suffix
+  return prefix + suffix
+}
+
 /** 完成守卫的判定结果：拒绝时携带稳定错误码，降级时携带导致降级的子 run 列表。 */
 export type CompletionGuardResult =
   | { ok: true; degradedBy?: string[] }
@@ -1390,8 +1404,11 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     capabilities?.maxOutputTokens === undefined
       ? requestedMaxTokens
       : Math.min(requestedMaxTokens, capabilities.maxOutputTokens)
+  const maxOutputContinuations = input.definition.limits.maxOutputContinuations ?? 3
   const maxOutputRepairs = input.definition.outputRepairAttempts ?? 1
   let outputRepairs = 0
+  let outputContinuations = 0
+  let continuationText = ''
   const history: AgentMessage[] = [...(input.initialHistory ?? [])]
   // 工具结果的持久 seq 在恢复时从既有事件继续填充；压缩只按这份映射认定可折叠的调用。
   const toolResultSeqs = new Map(input.initialToolResultSeqs ?? [])
@@ -1589,21 +1606,53 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         })
       }
     }
-    if (response.finishReason === 'length') {
-      await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_TRUNCATED', retryable: false })
-      return { status: 'failed', code: 'AGENT_OUTPUT_TRUNCATED' }
-    }
     await input.emitter.emit({
       kind: 'usage',
       usage: response.usage ?? { inputTokens: null, outputTokens: null, costUsd: null }
     })
+    if (response.finishReason === 'length') {
+      if (outputContinuations >= maxOutputContinuations) {
+        await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_TRUNCATED', retryable: false })
+        return { status: 'failed', code: 'AGENT_OUTPUT_TRUNCATED' }
+      }
+      outputContinuations += 1
+      continuationText = mergeContinuation(continuationText, response.text)
+      if (response.text.length > 0) {
+        history.push({ role: 'assistant', text: response.text })
+        await input.emitter.emit({
+          kind: 'assistant.message',
+          text: response.text,
+          toolCalls: [],
+          requestHash,
+          toolSchemaHash,
+          request,
+          stepIndex
+        })
+      }
+      history.push({ role: 'user', text: OUTPUT_CONTINUATION_PROMPT })
+      await input.emitter.emit({
+        kind: 'user.message',
+        message: { text: OUTPUT_CONTINUATION_PROMPT, images: [] },
+        source: 'repair',
+        contextHash: assembled.contextHash
+      })
+      continue
+    }
+    const continuedFromPartial = continuationText.length > 0
+    const responseText = mergeContinuation(continuationText, response.text)
+    // 一次非截断响应已经交卷；后续 schema 修复必须从完整新值开始。
+    continuationText = ''
     // 跨线后才到达的调用会整批丢弃：不写 assistant.message，事件流与模型可见历史保持一致，
     // 恢复时的请求 hash 复算不会看到一条悬空的 tool_calls。
     const droppedToolCalls = wrapUpReason !== null && !wrapUpAtRequest && response.toolCalls.length > 0
+    if (response.toolCalls.length > 0 && continuedFromPartial) {
+      await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_TRUNCATED', retryable: false })
+      return { status: 'failed', code: 'AGENT_OUTPUT_TRUNCATED' }
+    }
     if (!droppedToolCalls) {
       await input.emitter.emit({
         kind: 'assistant.message',
-        text: response.text,
+        text: responseText,
         toolCalls: response.toolCalls,
         requestHash,
         toolSchemaHash,
@@ -1630,7 +1679,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       }
       const assistant: AgentMessage = {
         role: 'assistant',
-        text: response.text,
+        text: responseText,
         toolCalls: response.toolCalls
       }
       history.push(assistant)
@@ -1648,7 +1697,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
 
     const parsed = await parseFinalOutput(
       input.definition,
-      response.text,
+      responseText,
       input.isChild,
       input.snapshot,
       input.completionGuard !== undefined
@@ -1656,7 +1705,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     if (!parsed.ok) {
       if (
         parsed.issues.some((issue) => issue.code === 'invalid_json') &&
-        outputLooksTruncated(response.text)
+        outputLooksTruncated(responseText)
       ) {
         await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_TRUNCATED', retryable: false })
         return { status: 'failed', code: 'AGENT_OUTPUT_TRUNCATED' }
@@ -1682,7 +1731,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
           ...(retainedText === undefined ? {} : { retainedText })
         })
       }
-      history.push({ role: 'assistant', text: response.text })
+      history.push({ role: 'assistant', text: responseText })
       const repair = {
         role: 'user' as const,
         text: repairMessage(parsed.issues, outputContract.jsonSchema)

@@ -3,8 +3,14 @@ import { z } from 'zod'
 import type { AgentDefinition } from '../contracts'
 import { createDefaultPolicyEngine } from '../policy/engine'
 import { createToolRegistry } from '../tools/registry'
+import type { ToolHandle } from '../tools/definition'
 import type { SandboxBackend, SandboxRunInput } from './backend'
-import { createSandboxExecuteTool } from './tool'
+import {
+  createSandboxExecuteTool,
+  createSandboxTools,
+  SANDBOX_APPEND_SCRIPT_TOOL_ID,
+  SANDBOX_EXECUTE_TOOL_ID
+} from './tool'
 
 function context() {
   return {
@@ -16,14 +22,14 @@ function context() {
   }
 }
 
-async function runTool(tool: ReturnType<typeof createSandboxExecuteTool>, input: unknown) {
+async function runTool(tool: ToolHandle, input: unknown, toolId = tool.id) {
   const registry = createToolRegistry()
   registry.register(tool)
   const prepared = registry.prepare({
-    toolId: 'sandbox.execute_script',
+    toolId,
     version: '1.0.0',
     argumentsJson: JSON.stringify(input),
-    allowedTools: ['sandbox.execute_script']
+    allowedTools: [toolId]
   })
   if (!prepared.ok) return prepared
   return registry.executePrepared(prepared.call, context())
@@ -62,7 +68,7 @@ const definition: AgentDefinition = {
   version: '1.0.0',
   kind: 'single',
   systemPolicy: '',
-  allowedTools: ['sandbox.execute_script'],
+  allowedTools: [SANDBOX_APPEND_SCRIPT_TOOL_ID, SANDBOX_EXECUTE_TOOL_ID],
   outputSchema: z.object({}),
   proposalSchema: 'sandbox-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
@@ -83,6 +89,89 @@ describe('sandbox.execute_script', () => {
         outputs: [{ name: 'layer.png', assetId: 'ast_layer' }]
       })
     }
+  })
+
+  it('executes script chunks appended in multiple tool calls', async () => {
+    let source = ''
+    const tools = createSandboxTools({
+      async availability() {
+        return { available: true, backend: 'macos-sandbox-exec', profileVersion: 'node22-typescript/1' }
+      },
+      async run(input) {
+        source = input.script.source
+        return {
+          ok: true,
+          manifest: { schemaVersion: 'sandbox-manifest/1', outputs: [], notes: [] },
+          durationMs: 5,
+          exitCode: 0
+        }
+      }
+    })
+    const append = tools.find((tool) => tool.id === SANDBOX_APPEND_SCRIPT_TOOL_ID)!
+    const execute = tools.find((tool) => tool.id === SANDBOX_EXECUTE_TOOL_ID)!
+
+    expect(await runTool(append, { language: 'typescript', source: 'const x = 1;\n' })).toMatchObject({
+      ok: true
+    })
+    expect(
+      await runTool(append, { language: 'typescript', source: 'export async function main() {}\n' })
+    ).toMatchObject({ ok: true })
+    expect(await runTool(execute, { inputs: [] })).toMatchObject({ ok: true })
+    expect(source).toBe('const x = 1;\nexport async function main() {}\n')
+  })
+
+  it('clears the accumulated draft after execution', async () => {
+    let runs = 0
+    const tools = createSandboxTools({
+      async availability() {
+        return { available: true, backend: 'macos-sandbox-exec', profileVersion: 'node22-typescript/1' }
+      },
+      async run() {
+        runs += 1
+        return {
+          ok: true,
+          manifest: { schemaVersion: 'sandbox-manifest/1', outputs: [], notes: [] },
+          durationMs: 5,
+          exitCode: 0
+        }
+      }
+    })
+    const append = tools.find((tool) => tool.id === SANDBOX_APPEND_SCRIPT_TOOL_ID)!
+    const execute = tools.find((tool) => tool.id === SANDBOX_EXECUTE_TOOL_ID)!
+
+    await runTool(append, { language: 'javascript', source: 'void 0' })
+    expect(await runTool(execute, { inputs: [] })).toMatchObject({ ok: true })
+    expect(await runTool(execute, { inputs: [] })).toMatchObject({
+      ok: false,
+      code: 'TOOL_INPUT_INVALID'
+    })
+    expect(runs).toBe(1)
+  })
+
+  it('rejects changing language inside one script draft', async () => {
+    const tools = createSandboxTools(okBackend)
+    const append = tools.find((tool) => tool.id === SANDBOX_APPEND_SCRIPT_TOOL_ID)!
+
+    await runTool(append, { language: 'typescript', source: 'void 0' })
+    expect(await runTool(append, { language: 'javascript', source: 'void 0' })).toMatchObject({
+      ok: false,
+      code: 'TOOL_INPUT_INVALID'
+    })
+  })
+
+  it('rejects a script draft beyond the hard character cap', async () => {
+    const tools = createSandboxTools(okBackend)
+    const append = tools.find((tool) => tool.id === SANDBOX_APPEND_SCRIPT_TOOL_ID)!
+
+    for (let index = 0; index < 13; index += 1) {
+      expect(await runTool(append, { language: 'javascript', source: 'a'.repeat(15_000) })).toMatchObject({
+        ok: true
+      })
+    }
+    expect(await runTool(append, { language: 'javascript', source: 'b'.repeat(5_001) })).toMatchObject({
+      ok: false,
+      code: 'TOOL_INPUT_INVALID'
+    })
   })
 
   it('declares a proposal side effect and no per-call approval, proof, or scope', () => {

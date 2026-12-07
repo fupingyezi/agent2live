@@ -25,6 +25,7 @@ import {
   type RigOperation
 } from '@agent2live/contracts'
 import { Box, Boxes, Play } from 'lucide-react'
+import { steerAgentRun } from '@studio/api'
 import {
   AgentChat,
   AgentModelSelect,
@@ -404,6 +405,15 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     })
   }
 
+  const submitSteer = (): void => {
+    const text = chat.draft.trim()
+    if (runId === null || text.length === 0) return
+    void runAction('steer', async () => {
+      await steerAgentRun(runId, { text })
+      chat.setDraft('')
+    })
+  }
+
   const startNewSession = (): void => {
     chat.startNewSession()
     setRunId(null)
@@ -507,7 +517,12 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           ? { label: '交付就绪', tone: 'success' as StatusTone }
           : { label: '已绑定图层', tone: 'success' as StatusTone }
   const deliveredTime = deliveredAt === null ? null : deliveryTimeText(deliveredAt)
-  const displays = agentMessageDisplays(chat.messages, { intentKey: 'intent' })
+  const runActive = runId !== null && (runStatus === null || !isTerminalRunStatus(runStatus))
+  const displays = agentMessageDisplays(chat.messages, {
+    intentKey: 'intent',
+    fallbackIntent: chatIntent
+  })
+  const hasAssistantDisplay = displays.some((message) => message.role === 'assistant')
   const chips = (
     <>
       <AssistantChip icon={<Box size={12} aria-hidden="true" />}>
@@ -561,14 +576,22 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
         submitDisabled={startDisabled}
         inputLabel="绑定意图"
         placeholder="描述问题，或先播放动作"
-        submitLabel="开始 AI 绑定建议"
+        submitLabel={runActive ? '发送引导' : '开始 AI 绑定建议'}
         onDraftChange={chat.setDraft}
         onNew={startNewSession}
         onSelect={selectSession}
-        onSubmit={startAssistant}
+        onSubmit={() => {
+          if (runActive) submitSteer()
+          else startAssistant()
+        }}
         onRenameSession={chat.renameSession}
         onDeleteSession={chat.archiveSession}
         onManageModels={() => navigate('/settings/providers')}
+        steer={{
+          enabled: runActive,
+          busy: busyAction === 'steer',
+          onSend: submitSteer
+        }}
         dock={
           candidatesQuery.isError ? (
             <InlineNotice tone="danger">改动读取失败，请稍后重试。</InlineNotice>
@@ -618,15 +641,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             </ChatMessage>
           )
         })}
-        {displays.length === 0 && chatIntent !== null && chatIntent.length > 0 ? (
-          <ChatMessage align="end">
-            <span data-testid="rig-chat-intent">{chatIntent}</span>
-          </ChatMessage>
-        ) : null}
-        {displays.length === 0 ||
-        modelUpdating ||
-        rebindAssistantText !== null ||
-        latestRootCause !== null ? (
+        {!hasAssistantDisplay || modelUpdating || rebindAssistantText !== null || latestRootCause !== null ? (
           <ChatMessage align="start" author="绑定助手">
             <span data-testid="rig-assistant-line">{assistantLine}</span>
           </ChatMessage>

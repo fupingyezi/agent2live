@@ -1,7 +1,8 @@
 import React from 'react'
-import { History, MessageCirclePlus, MoreHorizontal } from 'lucide-react'
+import { Clock3, History, MessageCirclePlus, MoreHorizontal, Send } from 'lucide-react'
 import {
   Button,
+  Banner,
   ChatAssistantMark,
   ChatComposer,
   ChatHistory,
@@ -43,7 +44,14 @@ export interface AgentChatProps {
   composerHint?: React.ReactNode
   composerDisabled?: boolean
   inputRef?: React.RefObject<HTMLTextAreaElement>
+  steer?: AgentChatSteer
   className?: string
+}
+
+export interface AgentChatSteer {
+  enabled: boolean
+  busy?: boolean
+  onSend(): void
 }
 
 const LOCAL_CONVERSATION_ID = 'local-conversation'
@@ -165,6 +173,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   composerHint,
   composerDisabled = false,
   inputRef,
+  steer,
   className
 }) => {
   const [historyOpen, setHistoryOpen] = React.useState(false)
@@ -182,6 +191,37 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const currentTitle = allRows.find((row) => row.current === true)?.title ?? ''
   const canRename = currentSessionId !== null && onRenameSession !== undefined
   const canDelete = currentSessionId !== null && onDeleteSession !== undefined
+  const steering = steer?.enabled === true
+  const pendingSteer =
+    steering && draft.trim().length > 0 ? (
+      <Banner
+        layout="pending"
+        tone="neutral"
+        icon={<Clock3 size={16} />}
+        meta="当前任务运行中 · 发送后立即引导"
+        action={
+          <Icon
+            interactive
+            label="发送引导"
+            size={26}
+            glyphSize={14}
+            disabled={steer.busy === true}
+            onClick={steer.onSend}
+          >
+            <Send />
+          </Icon>
+        }
+      >
+        {draft}
+      </Banner>
+    ) : null
+  const dockContent =
+    pendingSteer === null && dock === undefined ? undefined : (
+      <>
+        {pendingSteer}
+        {dock}
+      </>
+    )
 
   const openSession = (id: string): void => {
     const item = allRows.find((candidate) => candidate.id === id)
@@ -236,7 +276,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
         leading={<ChatAssistantMark />}
         mode={historyOpen ? 'history' : 'thread'}
         {...(context === undefined ? {} : { context })}
-        {...(dock === undefined ? {} : { dock })}
+        {...(dockContent === undefined ? {} : { dock: dockContent })}
         history={
           <ChatHistory
             groups={groups}
@@ -306,11 +346,12 @@ export const AgentChat: React.FC<AgentChatProps> = ({
             modelSelect={modelSelect}
             submitLabel={submitLabel}
             disabled={composerDisabled}
-            submitDisabled={submitDisabled}
+            submitDisabled={steering ? steer.busy === true || draft.trim().length === 0 : submitDisabled}
             {...(inputRef === undefined ? {} : { inputRef })}
             onSubmit={() => {
               setHistoryOpen(false)
-              onSubmit()
+              if (steering) steer.onSend()
+              else onSubmit()
             }}
           />
         }

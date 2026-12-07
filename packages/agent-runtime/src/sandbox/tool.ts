@@ -3,14 +3,22 @@ import { AgentRuntimeError } from '../contracts'
 import { defineTool, type ToolContext, type ToolHandle } from '../tools/definition'
 import { SANDBOX_OUTPUT_NAME, sandboxManifestSchema, type SandboxBackend } from './backend'
 
-const inputSchema = z
+/** 脚本正文与分块共享同一硬上限；分块只是绕过单次模型输出预算。 */
+export const SANDBOX_MAX_SCRIPT_CHARS = 200_000
+
+/** 单块最大字符数：低于常见 Provider 的单次输出预算，模型不必一次生成整段剧本。 */
+export const SANDBOX_SCRIPT_CHUNK_CHARS = 16_000
+
+const scriptSchema = z
   .object({
-    script: z
-      .object({
-        language: z.enum(['typescript', 'javascript']),
-        source: z.string().min(1).max(200_000)
-      })
-      .strict(),
+    language: z.enum(['typescript', 'javascript']),
+    source: z.string().min(1).max(SANDBOX_MAX_SCRIPT_CHARS)
+  })
+  .strict()
+
+const executeInputSchema = z
+  .object({
+    script: scriptSchema.optional(),
     inputs: z
       .array(
         z
@@ -24,19 +32,106 @@ const inputSchema = z
   })
   .strict()
 
+const appendInputSchema = z
+  .object({
+    language: z.enum(['typescript', 'javascript']),
+    source: z.string().min(1).max(SANDBOX_SCRIPT_CHUNK_CHARS)
+  })
+  .strict()
+
+const appendOutputSchema = z
+  .object({
+    language: z.enum(['typescript', 'javascript']),
+    chars: z.number().int().positive(),
+    chunks: z.number().int().positive()
+  })
+  .strict()
+
 const SUSPENDED_TIMEOUT_MS = 150_000
 
 /** 宿主固定提供的沙箱执行工具 id：目录校验与工具注册共用同一常量。 */
 export const SANDBOX_EXECUTE_TOOL_ID = 'sandbox.execute_script'
 
-export function createSandboxExecuteTool(backend: SandboxBackend): ToolHandle {
+/** 长脚本分块追加工具：只维护本次 run 的临时草稿，不接触沙箱或业务文档。 */
+export const SANDBOX_APPEND_SCRIPT_TOOL_ID = 'sandbox.append_script'
+
+interface ScriptDraft {
+  language: 'typescript' | 'javascript'
+  source: string
+  chunks: number
+}
+
+const MAX_SCRIPT_DRAFTS = 32
+
+function inputInvalid(reason: string): AgentRuntimeError {
+  return new AgentRuntimeError('TOOL_INPUT_INVALID', { reason })
+}
+
+function createScriptDrafts(): Map<string, ScriptDraft> {
+  return new Map()
+}
+
+function draftFor(
+  drafts: Map<string, ScriptDraft>,
+  runId: string,
+  language: ScriptDraft['language']
+): ScriptDraft {
+  const existing = drafts.get(runId)
+  if (existing !== undefined) {
+    if (existing.language !== language) {
+      throw inputInvalid('script draft language cannot change')
+    }
+    return existing
+  }
+  const next = { language, source: '', chunks: 0 }
+  drafts.set(runId, next)
+  while (drafts.size > MAX_SCRIPT_DRAFTS) {
+    const oldest = drafts.keys().next().value
+    if (oldest === undefined) break
+    drafts.delete(oldest)
+  }
+  return next
+}
+
+function createAppendScriptTool(drafts: Map<string, ScriptDraft>): ToolHandle {
+  return defineTool(
+    {
+      id: SANDBOX_APPEND_SCRIPT_TOOL_ID,
+      version: '1.0.0',
+      description: '向本次运行的一次性脚本草稿追加一个紧凑分块；达到上限或语言变化会被拒绝。',
+      inputSchema: appendInputSchema,
+      outputSchema: appendOutputSchema,
+      sideEffect: 'none',
+      approval: 'never',
+      proof: 'none',
+      timeoutMs: 5000,
+      maxOutputBytes: 4096,
+      concurrency: 'exclusive'
+    },
+    async (input, context) => {
+      const draft = draftFor(drafts, context.runId, input.language)
+      if (draft.source.length + input.source.length > SANDBOX_MAX_SCRIPT_CHARS) {
+        throw inputInvalid(`script draft exceeds ${String(SANDBOX_MAX_SCRIPT_CHARS)} characters`)
+      }
+      draft.source += input.source
+      draft.chunks += 1
+      return {
+        language: draft.language,
+        chars: draft.source.length,
+        chunks: draft.chunks
+      }
+    }
+  )
+}
+
+function createExecuteTool(backend: SandboxBackend, drafts: Map<string, ScriptDraft>): ToolHandle {
   return defineTool(
     {
       id: SANDBOX_EXECUTE_TOOL_ID,
       version: '1.0.0',
       description:
-        '在操作系统沙箱中运行一次性 TypeScript/JavaScript 脚本；输入只读，仅 output 可写，禁网禁子进程，产物经校验后进入 staging。',
-      inputSchema,
+        '在操作系统沙箱中运行一次性 TypeScript/JavaScript 脚本，可执行内联正文或先由 sandbox.append_script 累积的分块草稿；输入只读，仅 output 可写，禁网禁子进程。',
+      inputSchema: executeInputSchema,
       outputSchema: sandboxManifestSchema,
       // 脚本只能写 staging 产物与证据，读不到业务文档，因此产物必须经 proposal 接受流程才能进入正式文档，
       // 无需逐次审批，也不依赖 scope/base。
@@ -58,18 +153,35 @@ export function createSandboxExecuteTool(backend: SandboxBackend): ToolHandle {
       }
     },
     async (input, context: ToolContext) => {
+      const draft = drafts.get(context.runId)
+      const script =
+        input.script ??
+        (draft === undefined
+          ? null
+          : {
+              language: draft.language,
+              source: draft.source
+            })
+      if (script === null || script.source.length === 0) {
+        throw inputInvalid('execute_script requires inline script or an appended script draft')
+      }
       const availability = await backend.availability()
       if (!availability.available) {
         throw new AgentRuntimeError('SANDBOX_UNAVAILABLE', { reason: availability.reason ?? null })
       }
-      const result = await backend.run({
-        runId: context.runId,
-        toolCallId: context.callId,
-        timeoutMs: SUSPENDED_TIMEOUT_MS,
-        script: input.script,
-        inputs: input.inputs,
-        signal: context.signal
-      })
+      let result
+      try {
+        result = await backend.run({
+          runId: context.runId,
+          toolCallId: context.callId,
+          timeoutMs: SUSPENDED_TIMEOUT_MS,
+          script,
+          inputs: input.inputs,
+          signal: context.signal
+        })
+      } finally {
+        drafts.delete(context.runId)
+      }
       if (!result.ok) {
         throw new AgentRuntimeError(result.code, {
           detail: result.detail ?? null,
@@ -81,4 +193,15 @@ export function createSandboxExecuteTool(backend: SandboxBackend): ToolHandle {
       return result.manifest
     }
   )
+}
+
+/** 两个沙箱工具共享分块草稿；适配器必须通过这里注册，才能执行追加后的正文。 */
+export function createSandboxTools(backend: SandboxBackend): readonly ToolHandle[] {
+  const drafts = createScriptDrafts()
+  return [createAppendScriptTool(drafts), createExecuteTool(backend, drafts)]
+}
+
+/** 兼容只执行内联剧本的调用方；新宿主应使用 createSandboxTools 注册完整能力。 */
+export function createSandboxExecuteTool(backend: SandboxBackend): ToolHandle {
+  return createSandboxTools(backend)[1]!
 }

@@ -6,14 +6,16 @@ import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { NotificationProvider } from '@agent2live/ui-kit'
-import type { AgentRunDto } from '../../../api/types'
-import type { AgentRunStreamItem } from '@studio/api'
+import type { AgentRunDto, AgentRunStreamItem } from '@studio/api'
 
 const hookState = vi.hoisted(() => ({
   useAgentRun: vi.fn()
 }))
 
-vi.mock('../../../agents/useAgentRun', () => ({ useAgentRun: hookState.useAgentRun }))
+vi.mock('@studio/agent-run', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@studio/agent-run')>()),
+  useAgentRun: hookState.useAgentRun
+}))
 
 const agentApi = vi.hoisted(() => ({
   interruptAgentRun: vi.fn(),
@@ -23,13 +25,15 @@ const agentApi = vi.hoisted(() => ({
   decideAgentApproval: vi.fn()
 }))
 
-vi.mock('../../../api/mutations', () => agentApi)
-
 const queryApi = vi.hoisted(() => ({
   getPendingAgentApproval: vi.fn()
 }))
 
-vi.mock('../../../api/queries', () => queryApi)
+vi.mock('@studio/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@studio/api')>()),
+  ...agentApi,
+  ...queryApi
+}))
 
 import { AgentRunPanel } from './AgentRunPanel'
 
@@ -159,21 +163,31 @@ describe('AgentRunPanel', () => {
     renderPanel()
 
     const panel = screen.getByTestId('agent-run-panel-run_1')
-    expect(within(panel).getByText('模型回复')).toBeInTheDocument()
+    expect(within(panel).getByText('思考中')).toBeInTheDocument()
     expect(within(panel).queryByRole('list')).not.toBeInTheDocument()
     expect(within(panel).queryByText('状态')).not.toBeInTheDocument()
 
     await expandTrace(user)
 
     const steps = within(panel).getByRole('list')
-    expect(within(steps).getByText('模型回复')).toBeInTheDocument()
+    expect(within(steps).getByText('思考中')).toBeInTheDocument()
   })
 
-  it('resumes the stream from the last durable sequence without losing received events', async () => {
+  it('shows a reconnect hint without exposing the raw event stream', async () => {
     const user = userEvent.setup()
     setHook({
       status: 'reconnecting',
-      events: [durableEvent(3, 'tool.call.started', { kind: 'tool.call.started', callId: 'call_1' })]
+      events: [
+        durableEvent(1, 'tool.call.requested', {
+          kind: 'tool.call.requested',
+          call: {
+            id: 'call_1',
+            name: 'document.read',
+            argumentsJson: JSON.stringify({ documentKind: '图层文档' })
+          }
+        }),
+        durableEvent(2, 'tool.call.started', { kind: 'tool.call.started', callId: 'call_1' })
+      ]
     })
 
     renderPanel()
@@ -181,13 +195,11 @@ describe('AgentRunPanel', () => {
     expect(screen.getByRole('status')).toHaveTextContent('连接中断，正在重连')
 
     await expandTrace(user)
-    await user.click(screen.getByRole('button', { name: '运行记录' }))
-
-    const log = screen.getByRole('list', { name: '运行事件' })
-    expect(within(log).getByText(/#3 工具执行/)).toBeInTheDocument()
+    expect(screen.getAllByText('正在读取文档 · 图层文档').length).toBeGreaterThan(0)
+    expect(screen.queryByText('tool.call.started')).not.toBeInTheDocument()
   })
 
-  it('keeps raw event names, tool invocations and hashes inside the run log', async () => {
+  it('keeps raw event names, tool ids and hashes out of the visible trace', async () => {
     const user = userEvent.setup()
     setHook({
       run: makeRun({ inputHash: 'a'.repeat(64) }),
@@ -201,7 +213,7 @@ describe('AgentRunPanel', () => {
 
     renderPanel()
 
-    expect(screen.getByText('生成图片')).toBeInTheDocument()
+    expect(screen.getByText('正在生成图片')).toBeInTheDocument()
     expect(screen.queryByText('image.generate')).not.toBeInTheDocument()
     expect(screen.queryByText('tool.call.requested')).not.toBeInTheDocument()
     expect(screen.queryByText('a'.repeat(64))).not.toBeInTheDocument()
@@ -209,18 +221,35 @@ describe('AgentRunPanel', () => {
     await expandTrace(user)
 
     expect(screen.queryByText('image.generate')).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: '运行记录' }))
-
-    const log = screen.getByRole('list', { name: '运行事件' })
-    expect(within(log).getByText('image.generate')).toBeInTheDocument()
+    expect(screen.queryByText('a'.repeat(64))).not.toBeInTheDocument()
   })
 
-  it('lists the last 12 events in the run log and counts the hidden steps', async () => {
+  it('groups adjacent tools and exposes their completed labels in verbose mode', async () => {
     const user = userEvent.setup()
-    const events = Array.from({ length: 14 }, (_, index) =>
-      durableEvent(index + 1, 'tool.call.started', { kind: 'tool.call.started', callId: `call_${index}` })
-    )
+    const events: AgentRunStreamItem[] = [
+      durableEvent(1, 'tool.call.requested', {
+        kind: 'tool.call.requested',
+        call: { id: 'call_1', name: 'document.read', argumentsJson: '{}' }
+      }),
+      durableEvent(2, 'tool.result', {
+        kind: 'tool.result',
+        callId: 'call_1',
+        result: { ok: true, output: { summary: 'ok' } }
+      }),
+      durableEvent(3, 'tool.call.requested', {
+        kind: 'tool.call.requested',
+        call: {
+          id: 'call_2',
+          name: 'layer.locate',
+          argumentsJson: JSON.stringify({ query: '左眼' })
+        }
+      }),
+      durableEvent(4, 'tool.result', {
+        kind: 'tool.result',
+        callId: 'call_2',
+        result: { ok: true, output: { summary: '找到 1 个' } }
+      })
+    ]
     setHook({ events })
 
     renderPanel()
@@ -228,18 +257,12 @@ describe('AgentRunPanel', () => {
     expect(screen.queryByRole('list')).not.toBeInTheDocument()
 
     await expandTrace(user)
+    expect(screen.getAllByText('运行了 2 步').length).toBeGreaterThan(0)
+    expect(screen.getByText('读取 1 · 定位 1')).toBeInTheDocument()
 
-    const steps = screen.getByRole('list')
-    expect(within(steps).getAllByRole('listitem')).toHaveLength(3)
-    expect(screen.getByText('其余 11 步')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: '运行记录' }))
-
-    const log = screen.getByRole('list', { name: '运行事件' })
-    expect(within(log).getAllByRole('listitem')).toHaveLength(12)
-    expect(within(log).queryByText(/#2 工具执行/)).not.toBeInTheDocument()
-    expect(within(log).getByText(/#3 工具执行/)).toBeInTheDocument()
-    expect(within(log).getByText(/#14 工具执行/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '显示全部步骤' }))
+    expect(screen.getByText('读取文档')).toBeInTheDocument()
+    expect(screen.getByText('定位图层 · 左眼')).toBeInTheDocument()
   })
 
   it('shows a determinate progress bar only when the runtime exposes a numeric value', async () => {
@@ -255,7 +278,7 @@ describe('AgentRunPanel', () => {
     const progress = screen.getByRole('progressbar', { name: '运行进度' })
     expect(progress).toHaveAttribute('aria-valuenow', '42')
     const steps = screen.getByRole('list')
-    expect(within(steps).getByText('模型回复')).toBeInTheDocument()
+    expect(within(steps).getByText('思考中')).toBeInTheDocument()
   })
 
   it('does not invent a progress percentage when no numeric value is exposed', async () => {
@@ -265,14 +288,14 @@ describe('AgentRunPanel', () => {
     renderPanel()
 
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-    expect(screen.getByText('模型回复')).toBeInTheDocument()
+    expect(screen.getByText('思考中')).toBeInTheDocument()
 
     await expandTrace(user)
 
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
   })
 
-  it('renders one step for many streamed deltas and shows their sanitized content', async () => {
+  it('does not turn many streamed deltas into visible process rows', async () => {
     const user = userEvent.setup()
     const events: AgentRunStreamItem[] = [
       durableEvent(1, 'status', { kind: 'status', phase: 'thinking', stepIndex: 1 }),
@@ -290,20 +313,10 @@ describe('AgentRunPanel', () => {
     renderPanel()
     await expandTrace(user)
 
-    const steps = screen.getByRole('list')
-    expect(within(steps).getAllByRole('listitem')).toHaveLength(1)
-    expect(within(steps).queryByText('输出文本')).not.toBeInTheDocument()
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+    expect(screen.queryByText('输出文本')).not.toBeInTheDocument()
     expect(screen.queryByText(/其余 \d+ 步/)).not.toBeInTheDocument()
-
-    await user.click(within(steps).getByText('查看内容'))
-    const content = within(steps).getByText(/片段0/)
-    expect(content).toBeInTheDocument()
-    expect(content).toHaveTextContent('[url]')
-    expect(content).not.toHaveTextContent('example.com')
-
-    await user.click(screen.getByRole('button', { name: '运行记录' }))
-    const log = screen.getByRole('list', { name: '运行事件' })
-    expect(within(log).queryByText(/输出文本/)).not.toBeInTheDocument()
+    expect(screen.queryByText('https://example.com/abcdef')).not.toBeInTheDocument()
   })
 
   it('maps approval controls to the shared approval endpoint without opening the run log', async () => {
@@ -488,7 +501,7 @@ describe('AgentRunPanel', () => {
     expect(onAccept).not.toHaveBeenCalled()
   })
 
-  it('sends steering and resume requests through the shared run endpoints', async () => {
+  it('keeps steering out of the run card and resumes the shared run', async () => {
     const user = userEvent.setup()
     setHook({ run: makeRun({ status: 'waiting_user' }) })
 
@@ -496,12 +509,7 @@ describe('AgentRunPanel', () => {
 
     await expandTrace(user)
 
-    await user.type(screen.getByLabelText('引导指令'), '请保持背景透明')
-    await user.click(screen.getByRole('button', { name: '发送引导' }))
-
-    await waitFor(() => {
-      expect(agentApi.steerAgentRun).toHaveBeenCalledWith('run_1', { text: '请保持背景透明' })
-    })
+    expect(screen.queryByLabelText('引导指令')).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '继续这一任务' }))
 

@@ -85,6 +85,22 @@ function boundedSkillText(
   return { text: fitEnvelope(capped, bytes), truncated: true, bytes }
 }
 
+/** 模型常直接复用上下文里的 id@version；两者都精确匹配时才选择同一个已加载 Skill。 */
+function activeSkillOf(skills: readonly LoadedSkill[], skillId: string): LoadedSkill | null {
+  const separator = skillId.lastIndexOf('@')
+  const id = separator > 0 ? skillId.slice(0, separator) : skillId
+  const version = separator > 0 ? skillId.slice(separator + 1) : null
+  if (id.length === 0 || version === '') return null
+  return (
+    skills.find(
+      (candidate) =>
+        candidate.id === id &&
+        (version === null || candidate.version === version) &&
+        candidate.status === 'active'
+    ) ?? null
+  )
+}
+
 /**
  * 读取 Skill 声明的参考正文。全文按剩余上下文预算截断：预算不足时返回空片段并标记截断，
  * 而不是把超限内容写进下一步的历史。
@@ -108,9 +124,7 @@ export function createSkillReadReferenceTool(
       concurrency: 'safe'
     },
     async (input: SkillReadReferenceInput, context: ToolContext): Promise<SkillReadReferenceOutput> => {
-      const skill = skills.find(
-        (candidate) => candidate.id === input.skillId && candidate.status === 'active'
-      )
+      const skill = activeSkillOf(skills, input.skillId)
       if (!skill) {
         throw new AgentRuntimeError('SKILL_NOT_FOUND', { skillId: input.skillId })
       }
@@ -140,9 +154,7 @@ export function createSkillReadInstructionsTool(
       concurrency: 'safe'
     },
     async (input: SkillReadInstructionsInput, context: ToolContext): Promise<SkillReadReferenceOutput> => {
-      const skill = skills.find(
-        (candidate) => candidate.id === input.skillId && candidate.status === 'active'
-      )
+      const skill = activeSkillOf(skills, input.skillId)
       if (!skill) {
         throw new AgentRuntimeError('SKILL_NOT_FOUND', { skillId: input.skillId })
       }

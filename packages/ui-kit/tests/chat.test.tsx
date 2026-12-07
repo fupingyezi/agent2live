@@ -405,6 +405,54 @@ describe('ChatRunTrace', () => {
     expect(screen.getAllByText('查看内容')).toHaveLength(1)
     expect(screen.getByText('读取图层文档')).toBeVisible()
   })
+
+  it('keeps a user-closed process group closed across rerenders', async () => {
+    const user = userEvent.setup()
+    const element = (
+      <ChatRunTrace
+        label="正在处理"
+        defaultExpanded
+        steps={[
+          {
+            id: 'group',
+            label: '运行了 2 步',
+            status: 'completed',
+            defaultOpen: true,
+            children: [
+              { id: 'read', label: '读取文档', status: 'completed' },
+              { id: 'locate', label: '定位图层', status: 'completed' }
+            ]
+          }
+        ]}
+      />
+    )
+    const { rerender } = render(element)
+    const details = screen.getByText('运行了 2 步').closest('details')
+
+    expect(details).toHaveAttribute('open')
+    await user.click(screen.getByText('运行了 2 步'))
+    expect(details).not.toHaveAttribute('open')
+
+    rerender(
+      <ChatRunTrace
+        label="仍在处理"
+        defaultExpanded
+        steps={[
+          {
+            id: 'group',
+            label: '运行了 2 步',
+            status: 'completed',
+            defaultOpen: true,
+            children: [
+              { id: 'read', label: '读取文档', status: 'completed' },
+              { id: 'locate', label: '定位图层', status: 'completed' }
+            ]
+          }
+        ]}
+      />
+    )
+    expect(details).not.toHaveAttribute('open')
+  })
 })
 
 describe('ChatNoticeCard', () => {

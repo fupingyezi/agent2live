@@ -1,0 +1,229 @@
+import type { AgentRunStreamItem } from '@studio/api'
+
+export type RunNotice =
+  | { kind: 'budget-warning'; reason: string | null }
+  | { kind: 'budget-soft-stop' }
+  | { kind: 'context-compacted'; replacedToolResults: number }
+  | { kind: 'context-truncated' }
+  | { kind: 'skill-loaded'; count: number; failed: boolean }
+
+interface RunEventBase {
+  at: number
+}
+
+export type RunEvent =
+  | (RunEventBase & { type: 'assistant-start'; step: number | null })
+  | (RunEventBase & { type: 'assistant-delta'; step: number | null; text: string })
+  | (RunEventBase & { type: 'assistant-complete'; step: number | null; text: string })
+  | (RunEventBase & { type: 'assistant-rejected'; attempt: number | null })
+  | (RunEventBase & { type: 'user-message'; source: 'input' | 'steer'; text: string })
+  | (RunEventBase & {
+      type: 'tool-request'
+      callId: string
+      name: string
+      arguments: Record<string, unknown> | null
+      rawArguments: string | null
+    })
+  | (RunEventBase & {
+      type: 'tool-decision'
+      callId: string
+      decision: 'allow' | 'require-approval' | 'deny'
+    })
+  | (RunEventBase & { type: 'tool-start'; callId: string })
+  | (RunEventBase & { type: 'tool-result'; callId: string; result: unknown })
+  | (RunEventBase & { type: 'proposal'; schema: string; payload: unknown })
+  | (RunEventBase & { type: 'child-result'; schema: string; payload: unknown })
+  | (RunEventBase & { type: 'external-summary'; summary: Record<string, unknown> | null })
+  | (RunEventBase & { type: 'notice'; notice: RunNotice })
+  | (RunEventBase & { type: 'usage'; inputTokens: number | null; outputTokens: number | null })
+  | (RunEventBase & { type: 'error'; code: string })
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function textOf(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value : null
+}
+
+function stepOf(payload: Record<string, unknown> | null): number | null {
+  const value = payload?.['stepIndex']
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+function numberOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function parseArguments(value: unknown): Record<string, unknown> | null {
+  if (typeof value !== 'string' || value.length === 0) return null
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return isRecord(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+/** 原始 chunk 在进入节点账本前先归一为数量有限的语义事件。 */
+export function normalizeRunEvents(items: readonly AgentRunStreamItem[]): RunEvent[] {
+  const events: RunEvent[] = []
+  for (const item of items) {
+    if (item.kind === 'finished') continue
+    const payload = isRecord(item.event.payload) ? item.event.payload : null
+    const at = item.event.emittedAt
+    switch (item.event.kind) {
+      case 'status':
+        if (payload?.['phase'] === 'thinking') {
+          events.push({ type: 'assistant-start', step: stepOf(payload), at })
+        }
+        break
+      case 'message.delta': {
+        const text = typeof payload?.['text'] === 'string' ? payload['text'] : ''
+        if (text.length > 0) {
+          events.push({ type: 'assistant-delta', step: stepOf(payload), text, at })
+        }
+        break
+      }
+      case 'assistant.message':
+        events.push({
+          type: 'assistant-complete',
+          step: stepOf(payload),
+          text: typeof payload?.['text'] === 'string' ? payload['text'] : '',
+          at
+        })
+        break
+      case 'output.rejected':
+        events.push({ type: 'assistant-rejected', attempt: numberOrNull(payload?.['attempt']), at })
+        break
+      case 'tool.call.requested': {
+        const call = payload?.['call']
+        if (!isRecord(call)) break
+        const callId = textOf(call['id'])
+        if (callId === null) break
+        const rawArguments = typeof call['argumentsJson'] === 'string' ? call['argumentsJson'] : null
+        events.push({
+          type: 'tool-request',
+          callId,
+          name: textOf(call['name']) ?? '工具',
+          arguments: parseArguments(rawArguments),
+          rawArguments,
+          at
+        })
+        break
+      }
+      case 'tool.call.decided': {
+        const callId = textOf(payload?.['callId'])
+        const outcome = payload?.['outcome']
+        if (
+          callId === null ||
+          (outcome !== 'allow' && outcome !== 'require_approval' && outcome !== 'deny')
+        ) {
+          break
+        }
+        events.push({
+          type: 'tool-decision',
+          callId,
+          decision: outcome === 'require_approval' ? 'require-approval' : outcome,
+          at
+        })
+        break
+      }
+      case 'tool.call.started': {
+        const callId = textOf(payload?.['callId'])
+        if (callId !== null) events.push({ type: 'tool-start', callId, at })
+        break
+      }
+      case 'tool.result': {
+        const callId = textOf(payload?.['callId'])
+        if (callId !== null) events.push({ type: 'tool-result', callId, result: payload?.['result'], at })
+        break
+      }
+      case 'user.message': {
+        const message = payload?.['message']
+        const source = payload?.['source']
+        if (!isRecord(message) || (source !== 'input' && source !== 'steer')) break
+        if (payload?.['contextOnly'] === true) break
+        const text = textOf(message['text'])
+        if (text !== null) events.push({ type: 'user-message', source, text, at })
+        break
+      }
+      case 'proposal':
+        events.push({
+          type: 'proposal',
+          schema: textOf(payload?.['proposalSchema']) ?? 'proposal',
+          payload: payload?.['payload'],
+          at
+        })
+        break
+      case 'child.result':
+        events.push({
+          type: 'child-result',
+          schema: textOf(payload?.['resultSchema']) ?? 'child',
+          payload: payload?.['payload'],
+          at
+        })
+        break
+      case 'external_agent.summary':
+        events.push({
+          type: 'external-summary',
+          summary: isRecord(payload?.['summary']) ? payload['summary'] : null,
+          at
+        })
+        break
+      case 'usage': {
+        const usage = payload?.['usage']
+        if (!isRecord(usage)) break
+        events.push({
+          type: 'usage',
+          inputTokens: numberOrNull(usage['inputTokens']),
+          outputTokens: numberOrNull(usage['outputTokens']),
+          at
+        })
+        break
+      }
+      case 'budget.warning':
+        events.push({
+          type: 'notice',
+          notice: { kind: 'budget-warning', reason: textOf(payload?.['reason']) },
+          at
+        })
+        break
+      case 'budget.soft_stop':
+        events.push({ type: 'notice', notice: { kind: 'budget-soft-stop' }, at })
+        break
+      case 'context.compacted':
+        events.push({
+          type: 'notice',
+          notice: {
+            kind: 'context-compacted',
+            replacedToolResults: Array.isArray(payload?.['replacedCallIds'])
+              ? payload['replacedCallIds'].length
+              : 0
+          },
+          at
+        })
+        break
+      case 'context.truncated':
+        events.push({ type: 'notice', notice: { kind: 'context-truncated' }, at })
+        break
+      case 'skill.loaded':
+        events.push({
+          type: 'notice',
+          notice: {
+            kind: 'skill-loaded',
+            count: Array.isArray(payload?.['skills']) ? payload['skills'].length : 0,
+            failed: Array.isArray(payload?.['rejected']) && payload['rejected'].length > 0
+          },
+          at
+        })
+        break
+      case 'error':
+        events.push({ type: 'error', code: textOf(payload?.['code']) ?? 'AGENT_FAILED', at })
+        break
+      default:
+        break
+    }
+  }
+  return events
+}

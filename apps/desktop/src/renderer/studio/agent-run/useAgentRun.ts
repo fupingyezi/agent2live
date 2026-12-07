@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { SSE_BACKOFF_MS, streamAgentRun, type AgentRunStreamItem } from '@studio/api'
-import { live2dKeys } from '../api/keys'
-import { getAgentRun } from '../api/queries'
-import type { AgentRunDto } from '../api/types'
+import {
+  getAgentRun,
+  queryKeys,
+  SSE_BACKOFF_MS,
+  streamAgentRun,
+  type AgentRunDto,
+  type AgentRunStreamItem
+} from '@studio/api'
 
 export type AgentRunStreamStatus = 'idle' | 'connecting' | 'streaming' | 'reconnecting' | 'finished' | 'error'
 
@@ -15,21 +19,19 @@ export interface UseAgentRunResult {
 }
 
 const MAX_STREAM_ATTEMPTS = 6
-const RUN_STATUS_KINDS = new Set([
+const STATUS_EVENT_KINDS = new Set([
   'status',
   'tool.call.requested',
   'tool.call.decided',
   'tool.call.completed',
   'error'
 ])
+const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'unknown_outcome'])
 
-/** 非终态没有可靠终止事件时按固定间隔对账，等待态进入或离开都无需额外 durable 事件。 */
 export const ACTIVE_RUN_REFETCH_MS = 1000
 
-const TERMINAL_STATUS_KINDS = new Set(['completed', 'failed', 'cancelled', 'unknown_outcome'])
-
 export function agentRunRefetchInterval(status: string | undefined): number | false {
-  if (!status || TERMINAL_STATUS_KINDS.has(status)) return false
+  if (!status || TERMINAL_STATUSES.has(status)) return false
   return ACTIVE_RUN_REFETCH_MS
 }
 
@@ -55,20 +57,15 @@ function streamDelay(attempt: number): number {
   return SSE_BACKOFF_MS[Math.min(attempt - 1, SSE_BACKOFF_MS.length - 1)] ?? 15_000
 }
 
-/**
- * 运行状态走查询，事件走 SSE：查询是事实来源，事件只负责增量展示和触发刷新。
- * 断线时用最后消费的 durable seq 续读，终止帧到达后不再重连。
- */
+/** 运行状态以查询为准，SSE 只增量追加；同一帧内的 live 项一次提交。 */
 export function useAgentRun(runId: string | null | undefined): UseAgentRunResult {
   const queryClient = useQueryClient()
   const [events, setEvents] = useState<AgentRunStreamItem[]>([])
   const [status, setStatus] = useState<AgentRunStreamStatus>('idle')
   const [error, setError] = useState<Error | null>(null)
-  const lastSeqRef = useRef(0)
-  const finishedRef = useRef(false)
 
   const query = useQuery({
-    queryKey: live2dKeys.agentRun(runId ?? ''),
+    queryKey: queryKeys.agentRun(runId ?? ''),
     queryFn: ({ signal }) => {
       if (!runId) throw new Error('agent run id is missing')
       return getAgentRun(runId, signal)
@@ -78,8 +75,6 @@ export function useAgentRun(runId: string | null | undefined): UseAgentRunResult
   })
 
   useEffect(() => {
-    lastSeqRef.current = 0
-    finishedRef.current = false
     setEvents([])
     setError(null)
     if (!runId) {
@@ -87,22 +82,40 @@ export function useAgentRun(runId: string | null | undefined): UseAgentRunResult
       return
     }
 
+    let lastSeq = 0
+    let finished = false
+    let frame: number | null = null
+    let pending: AgentRunStreamItem[] = []
     const controller = new AbortController()
     setStatus('connecting')
 
+    const flush = (): void => {
+      frame = null
+      if (pending.length === 0) return
+      const batch = pending
+      pending = []
+      setEvents((current) => [...current, ...batch])
+    }
+
+    const queue = (item: AgentRunStreamItem): void => {
+      pending.push(item)
+      if (frame === null) frame = requestAnimationFrame(flush)
+    }
+
     const handleItem = (item: AgentRunStreamItem): void => {
       if (item.kind === 'finished') {
-        finishedRef.current = true
+        finished = true
+        if (frame !== null) cancelAnimationFrame(frame)
+        flush()
         setStatus('finished')
-        void queryClient.invalidateQueries({ queryKey: live2dKeys.agentRun(runId) })
+        void queryClient.invalidateQueries({ queryKey: queryKeys.agentRun(runId) })
         return
       }
       setStatus((current) => (current === 'finished' ? current : 'streaming'))
-      setEvents((current) => [...current, item])
-      if (item.kind === 'durable') lastSeqRef.current = item.event.seq
-      if (RUN_STATUS_KINDS.has(item.event.kind)) {
-        void queryClient.invalidateQueries({ queryKey: live2dKeys.agentRun(runId) })
-        void queryClient.invalidateQueries({ queryKey: live2dKeys.pendingApproval(runId) })
+      queue(item)
+      if (item.kind === 'durable') lastSeq = item.event.seq
+      if (STATUS_EVENT_KINDS.has(item.event.kind)) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.agentRun(runId) })
       }
     }
 
@@ -112,14 +125,13 @@ export function useAgentRun(runId: string | null | undefined): UseAgentRunResult
       while (!controller.signal.aborted) {
         setStatus(attempt === 0 ? 'connecting' : 'reconnecting')
         try {
-          await streamAgentRun(runId, lastSeqRef.current, handleItem, controller.signal)
-          if (finishedRef.current || controller.signal.aborted) return
+          await streamAgentRun(runId, lastSeq, handleItem, controller.signal)
+          if (finished || controller.signal.aborted) return
           lastError = new Error('agent run stream ended before the terminal frame')
         } catch (reason) {
           if (controller.signal.aborted) return
           lastError = reason instanceof Error ? reason : new Error(String(reason))
         }
-
         attempt += 1
         if (attempt >= MAX_STREAM_ATTEMPTS) {
           setError(lastError)
@@ -131,8 +143,11 @@ export function useAgentRun(runId: string | null | undefined): UseAgentRunResult
     }
 
     void consume()
-    return () => controller.abort()
-  }, [runId, queryClient])
+    return () => {
+      controller.abort()
+      if (frame !== null) cancelAnimationFrame(frame)
+    }
+  }, [queryClient, runId])
 
   return { run: query.data, events, status, error }
 }

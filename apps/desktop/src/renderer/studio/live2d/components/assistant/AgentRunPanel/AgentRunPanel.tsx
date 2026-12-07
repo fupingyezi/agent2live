@@ -1,14 +1,6 @@
 import React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  ArrowRight,
-  ChevronRight,
-  HelpCircle,
-  ListChecks,
-  ShieldAlert,
-  Square,
-  TriangleAlert
-} from 'lucide-react'
+import { ArrowRight, HelpCircle, ListChecks, ShieldAlert, Square, TriangleAlert } from 'lucide-react'
 import {
   Button,
   ChatAssistantMark,
@@ -25,19 +17,26 @@ import {
   type StatusTone
 } from '@agent2live/ui-kit'
 import type { AgentRunStatus } from '@agent2live/contracts'
-import { live2dKeys } from '../../../api/keys'
+import {
+  buildAgentRunView,
+  formatElapsed,
+  useAgentRun,
+  type AgentRunStreamStatus,
+  type RunDensity,
+  type RunPhase,
+  type RunViewRow
+} from '@studio/agent-run'
 import {
   answerAgentRun,
   decideAgentApproval,
+  getPendingAgentApproval,
   interruptAgentRun,
+  queryKeys,
   resumeAgentRun,
-  steerAgentRun
-} from '../../../api/mutations'
-import { getPendingAgentApproval } from '../../../api/queries'
-import type { AgentApprovalDto, Live2DEditRunDto } from '../../../api/types'
-import type { AgentRunStreamItem } from '@studio/api'
-import { useAgentRun, type AgentRunStreamStatus } from '../../../agents/useAgentRun'
-import { projectRunTasks } from './run-tasks'
+  type AgentApprovalDto,
+  type AgentRunStreamItem
+} from '@studio/api'
+import type { Live2DEditRunDto } from '../../../api/types'
 import styles from './AgentRunPanel.module.scss'
 
 export interface AgentRunPanelApproval {
@@ -74,20 +73,6 @@ interface AgentRunQuestion {
   defaultValue?: string | null
 }
 
-interface AgentRunEventView {
-  key: string
-  seq: number | null
-  label: string
-  detail: string | null
-  at: number | null
-}
-
-/** 轨迹展开时最多列三步，其余折成一行，与设计稿的折叠规则一致。 */
-const TRACE_STEP_LIMIT = 3
-
-/** 原始事件只保留最近 12 条，避免长跑占满右栏。 */
-const EVENT_LIMIT = 12
-
 const STATUS_LABELS: Record<AgentRunStatus, string> = {
   queued: '排队中',
   running: '运行中',
@@ -110,26 +95,6 @@ const STATUS_TONES: Record<AgentRunStatus, StatusTone> = {
   failed: 'danger',
   cancelled: 'neutral',
   unknown_outcome: 'danger'
-}
-
-const EVENT_LABELS: Record<string, string> = {
-  'message.delta': '输出文本',
-  status: '状态',
-  'tool.call.requested': '工具调用',
-  'tool.call.prepared': '工具准备',
-  'tool.call.decided': '调用决策',
-  'tool.call.started': '工具执行',
-  'tool.call.completed': '工具完成',
-  'tool.result': '工具结果',
-  'user.message': '用户输入',
-  'assistant.message': '模型回复',
-  proposal: '改动',
-  'child.result': '子任务结果',
-  checkpoint: '检查点',
-  usage: '用量',
-  'budget.warning': '预算提示',
-  'budget.soft_stop': '进入预算收尾',
-  error: '错误'
 }
 
 const ACTIVE_STATUS_PROGRESS: Partial<Record<AgentRunStatus, string>> = {
@@ -193,57 +158,27 @@ function traceStatus(status: AgentRunStatus): ChatRunTraceStatus {
   return 'running'
 }
 
-/** 设计稿只出现秒级耗时；超过一分钟按分显示，避免长跑时数字过长。 */
-function formatElapsed(ms: number): string | null {
-  if (!Number.isFinite(ms) || ms < 0) return null
-  const seconds = ms / 1000
-  if (seconds < 10) return `${seconds.toFixed(1)}s`
-  if (seconds < 60) return `${String(Math.round(seconds))}s`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${String(minutes)}m`
-  return `${String(Math.floor(minutes / 60))}h`
+function phaseStatus(status: RunPhase): ChatRunTraceStatus {
+  if (status === 'settled') return 'completed'
+  if (status === 'failed') return 'error'
+  if (status === 'cancelled') return 'stopped'
+  return 'running'
 }
 
-function eventDetail(kind: string, payload: unknown): string | null {
-  if (!isRecord(payload)) return null
-  if (kind === 'tool.call.requested') {
-    const call = payload.call
-    return isRecord(call) && typeof call.name === 'string' ? call.name : null
-  }
-  if (kind === 'tool.call.decided' && typeof payload.outcome === 'string') return payload.outcome
-  if (kind === 'proposal' && typeof payload.proposalSchema === 'string') return payload.proposalSchema
-  if (kind === 'error' && typeof payload.code === 'string') return payload.code
-  if (kind === 'status' && typeof payload.phase === 'string') return payload.phase
-  return null
-}
-
-function agentRunEventViews(events: readonly AgentRunStreamItem[]): AgentRunEventView[] {
-  const views: AgentRunEventView[] = []
-  for (const [index, item] of events.entries()) {
-    if (item.kind === 'durable') {
-      const kind = item.event.kind
-      views.push({
-        key: `${item.event.eventId}:${index}`,
-        seq: item.event.seq,
-        label: EVENT_LABELS[kind] ?? kind,
-        detail: eventDetail(kind, item.event.payload),
-        at: Number.isFinite(item.event.emittedAt) ? item.event.emittedAt : null
-      })
-      continue
+function traceRows(rows: readonly RunViewRow[]): ChatRunTraceStep[] {
+  return rows.map((row) => {
+    const elapsed = row.elapsedMs === undefined ? null : formatElapsed(row.elapsedMs)
+    return {
+      id: row.key,
+      label: row.label,
+      status: phaseStatus(row.status),
+      ...(row.detail === undefined ? {} : { detail: row.detail }),
+      ...(row.body === undefined ? {} : { content: row.body }),
+      ...(elapsed === null ? {} : { elapsed }),
+      ...(row.defaultOpen === undefined ? {} : { defaultOpen: row.defaultOpen }),
+      ...(row.children === undefined ? {} : { children: traceRows(row.children) })
     }
-    if (item.kind === 'live') {
-      if (item.event.kind === 'message.delta') continue
-      const kind = item.event.kind
-      views.push({
-        key: `live:${index}`,
-        seq: null,
-        label: EVENT_LABELS[kind] ?? kind,
-        detail: eventDetail(kind, item.event.payload),
-        at: Number.isFinite(item.event.emittedAt) ? item.event.emittedAt : null
-      })
-    }
-  }
-  return views
+  })
 }
 
 function questionList(value: unknown): AgentRunQuestion[] {
@@ -386,9 +321,9 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   const { notify } = useNotification()
   const { run, events, status: streamStatus } = useAgentRun(runId)
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
-  const [steerText, setSteerText] = React.useState('')
   const [answers, setAnswers] = React.useState<Record<string, string>>({})
-  const [logOpen, setLogOpen] = React.useState(false)
+  const [traceOpen, setTraceOpen] = React.useState(false)
+  const [verbose, setVerbose] = React.useState(false)
 
   const runStatus = run?.status ?? 'queued'
   const terminal = TERMINAL_STATUSES.has(runStatus)
@@ -415,11 +350,16 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   const questions = agentRunQuestions(events)
   const openQuestions = agentRunOpenQuestions(events)
   const hint = streamHint(streamStatus)
-  const eventViews = agentRunEventViews(events)
-  const taskViews = React.useMemo(() => projectRunTasks(events), [events])
-  const recentViews = eventViews.slice(-EVENT_LIMIT)
-  const progressLine = taskViews.at(-1)?.label ?? ACTIVE_STATUS_PROGRESS[runStatus] ?? null
   const progressValue = runtimeProgressValue(events)
+
+  // 轨迹未展开时按紧凑档，展开后按标准或详细档重建行。
+  const density: RunDensity = !traceOpen ? 'compact' : verbose ? 'verbose' : 'standard'
+  const runView = React.useMemo(
+    () => buildAgentRunView({ events, density, terminal, now: clock }),
+    [events, density, terminal, clock]
+  )
+  const rows = React.useMemo(() => traceRows(runView.rows), [runView.rows])
+
   React.useEffect(() => {
     onProgressChange?.(progressValue ?? null)
   }, [onProgressChange, progressValue])
@@ -429,29 +369,11 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
     runStatus === 'cancelled' || runStatus === 'failed' || runStatus === 'unknown_outcome' ? runStatus : null
   const stopReason = stopStatus === null ? null : stopReasonText(stopStatus, run?.errorCode ?? null)
   const paused = runStatus === 'waiting_user' || runStatus === 'waiting_approval'
-
-  // 轨迹最多三步任务：最后一步跟随运行状态，往前的步骤保留各自任务状态。
-  const traceSteps: ChatRunTraceStep[] = (() => {
-    const visible = taskViews.slice(-TRACE_STEP_LIMIT)
-    return visible.map((task, index) => {
-      const isLast = index === visible.length - 1
-      const stopAt = task.endedAt ?? (isLast && !terminal ? clock : null)
-      const elapsed =
-        task.startedAt === null || stopAt === null ? null : formatElapsed(stopAt - task.startedAt)
-      return {
-        id: task.id,
-        label: task.label,
-        status: isLast ? trace : task.status,
-        ...(elapsed === null ? {} : { elapsed }),
-        ...(task.content.length === 0 ? {} : { content: task.content })
-      }
-    })
-  })()
-  const hiddenSteps = taskViews.length - traceSteps.length
+  const progressLine = runView.headline ?? ACTIVE_STATUS_PROGRESS[runStatus] ?? null
 
   // 运行只暴露审批 id 之外的进度字段；挂起审批按 run 查询，按钮出现前无需理解工具绑定。
   const pendingApprovalQuery = useQuery({
-    queryKey: live2dKeys.pendingApproval(runId),
+    queryKey: queryKeys.pendingApproval(runId),
     queryFn: ({ signal }) => getPendingAgentApproval(runId, signal),
     enabled: runStatus === 'waiting_approval'
   })
@@ -470,8 +392,8 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
     try {
       await operation()
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: live2dKeys.agentRun(runId) }),
-        queryClient.invalidateQueries({ queryKey: live2dKeys.pendingApproval(runId) })
+        queryClient.invalidateQueries({ queryKey: queryKeys.agentRun(runId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.pendingApproval(runId) })
       ])
     } catch (error) {
       notify({
@@ -494,15 +416,6 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
       value: answers[question.id] ?? defaultAnswer(question)
     }))
     void runAction('answers', () => answerAgentRun(runId, { answers: payload }))
-  }
-
-  const submitSteer = (): void => {
-    const text = steerText.trim()
-    if (text.length === 0) return
-    void runAction('steer', async () => {
-      await steerAgentRun(runId, { text })
-      setSteerText('')
-    })
   }
 
   return (
@@ -536,15 +449,15 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
           label={progressLine ?? '还没有运行事件'}
           {...(totalElapsed === null ? {} : { elapsed: totalElapsed })}
           status={trace}
-          steps={traceSteps}
-          {...(hiddenSteps <= 0 ? {} : { moreLabel: `其余 ${String(hiddenSteps)} 步` })}
-          {...(eventViews.length === 0
+          steps={rows}
+          expanded={traceOpen}
+          onExpandedChange={setTraceOpen}
+          {...(rows.length === 0
             ? {}
             : {
                 action: (
-                  <button type="button" className={styles.link} onClick={() => setLogOpen((value) => !value)}>
-                    {logOpen ? '收起记录' : '运行记录'}
-                    <ChevronRight size={12} aria-hidden="true" />
+                  <button type="button" className={styles.link} onClick={() => setVerbose((value) => !value)}>
+                    {verbose ? '收起步骤' : '显示全部步骤'}
                   </button>
                 )
               })}
@@ -555,19 +468,6 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
               <ProgressBar label="运行进度" value={progressValue} />
             </div>
           )}
-          {logOpen ? (
-            <ol className={styles.log} aria-label="运行事件">
-              {recentViews.map((view) => (
-                <li key={view.key} className={styles.logItem}>
-                  <span className={styles.logLabel}>
-                    {view.seq === null ? '' : `#${String(view.seq)} `}
-                    {view.label}
-                  </span>
-                  {view.detail === null ? null : <span className={styles.logDetail}>{view.detail}</span>}
-                </li>
-              ))}
-            </ol>
-          ) : null}
           {paused ? (
             <div className={styles.traceActions}>
               <button
@@ -581,21 +481,6 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
               </button>
             </div>
           ) : null}
-          {terminal ? null : (
-            <div className={styles.steer}>
-              <Field label="引导指令">
-                <TextField value={steerText} placeholder="补充约束或修正方向" onValueChange={setSteerText} />
-              </Field>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busyAction !== null || steerText.trim().length === 0}
-                onClick={submitSteer}
-              >
-                发送引导
-              </Button>
-            </div>
-          )}
         </ChatRunTrace>
       </div>
 

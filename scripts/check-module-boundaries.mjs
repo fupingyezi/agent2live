@@ -12,6 +12,7 @@ const COMPONENT_BARRELS = new Set([
 const PUBLIC_MODULE_ALIASES = [
   '@desktop/shared',
   '@renderer/shared',
+  '@studio/agent-run',
   '@studio/agent-chat',
   '@studio/api',
   '@studio/art',
@@ -24,7 +25,16 @@ const PUBLIC_MODULE_ALIASES = [
 ].sort((left, right) => right.length - left.length)
 
 const RENDERER_ALIASES = ['@renderer/', '@studio/']
-const STUDIO_MODULES = new Set(['api', 'art', 'components', 'hooks', 'live2d', 'providers', 'routes'])
+const STUDIO_MODULES = new Set([
+  'agent-run',
+  'api',
+  'art',
+  'components',
+  'hooks',
+  'live2d',
+  'providers',
+  'routes'
+])
 const STUDIO_PREFIX = 'apps/desktop/src/renderer/studio/'
 const SERVER_SRC = 'apps/server/src/'
 const SERVER_APP = `${SERVER_SRC}app/`

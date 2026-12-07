@@ -92,6 +92,7 @@ export class LayerAgentAdapter {
     if (parsed === null) return 'skipped'
     const { proposal, proposalHash, degradedBy } = parsed
     if (normalizedIntent(proposal.intent) !== normalizedIntent(expected.intent)) return 'skipped'
+    if (proposal.operations.length === 0) return 'skipped'
     let document
     try {
       document = this.deps.documents.get(expected.documentId)

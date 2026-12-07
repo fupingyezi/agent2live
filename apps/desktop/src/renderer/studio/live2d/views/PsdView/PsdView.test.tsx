@@ -478,7 +478,7 @@ describe('PsdView', () => {
     await waitForPage()
 
     const card = await screen.findByTestId('layer-candidate-cand-1')
-    expect(screen.getByTestId('psd-chat-intent')).toHaveTextContent('让脸更柔和')
+    expect(screen.getByText('让脸更柔和')).toBeInTheDocument()
     expect(within(card).getByText('柔化脸部叠层')).toBeInTheDocument()
     const overall = within(card).getByText('整体效果').closest('details')
     expect(overall).not.toBeNull()

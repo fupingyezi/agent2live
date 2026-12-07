@@ -117,6 +117,17 @@ describe('skill.read_reference', () => {
     }
   })
 
+  it('accepts a version-qualified skill id for references', async () => {
+    const { runtime, skill } = await loadedFixture()
+    const outcome = await runTool(
+      runtime,
+      [skill],
+      { skillId: 'layer-helper@1.0.0', path: 'references/roles.md' },
+      16_000
+    )
+    expect(outcome).toMatchObject({ ok: true, output: { text: referenceText } })
+  })
+
   it('truncates on a UTF-8 boundary within the remaining context budget', async () => {
     const { runtime, skill } = await loadedFixture()
     // 「a」1 字节 +「你」3 字节 +「b」1 字节；预算 1 token 只放得下 3 字节，必须退到「你」之前。
@@ -274,5 +285,27 @@ describe('skill.read_instructions', () => {
       ok: true,
       output: { text: '# 图层助手\n按角色判断图层归属。', truncated: false }
     })
+  })
+
+  it('accepts a version-qualified skill id for instructions', async () => {
+    const { runtime, skill } = await loadedFixture()
+    const registry = createToolRegistry()
+    registry.register(createSkillReadInstructionsTool(runtime, [skill]))
+    const prepared = registry.prepare({
+      toolId: 'skill.read_instructions',
+      version: '1.0.0',
+      argumentsJson: JSON.stringify({ skillId: 'layer-helper@1.0.0' }),
+      allowedTools: ['skill.read_instructions']
+    })
+    expect(prepared.ok).toBe(true)
+    if (!prepared.ok) return
+    const outcome = await registry.executePrepared(prepared.call, {
+      runId: 'arun_1',
+      callId: 'call_1',
+      signal: new AbortController().signal,
+      clock: { now: () => 1000 },
+      budget: { remainingContextTokens: 16_000 }
+    })
+    expect(outcome).toMatchObject({ ok: true, output: { text: expect.stringContaining('图层助手') } })
   })
 })

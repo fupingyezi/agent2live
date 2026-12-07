@@ -1,6 +1,4 @@
 import type {
-  AgentApprovalDecision,
-  AgentAskUserAnswers,
   DecisionLive2DAuditInput,
   GenerateReadyArtInput,
   JobDto,
@@ -54,10 +52,6 @@ export interface CreateLive2DVersionResult {
 export interface StartLive2DAuditResult {
   auditId: string
   agentRunId: string
-}
-
-export interface SteerAgentRunInput {
-  text: string
 }
 
 export interface StartLive2DBoardPromptResult {
@@ -407,40 +401,4 @@ export function startLayerAgentRun(
     body: input,
     idempotencyKey
   })
-}
-
-export function interruptAgentRun(runId: string): Promise<void> {
-  return live2dApi.request<void>(`/api/v1/agent-runs/${encodeURIComponent(runId)}/interrupt`, {
-    method: 'POST'
-  })
-}
-
-export function resumeAgentRun(runId: string): Promise<{ runId: string }> {
-  return live2dApi.request<{ runId: string }>(`/api/v1/agent-runs/${encodeURIComponent(runId)}/resume`, {
-    method: 'POST'
-  })
-}
-
-export function steerAgentRun(runId: string, input: SteerAgentRunInput): Promise<void> {
-  return live2dApi.request<void>(`/api/v1/agent-runs/${encodeURIComponent(runId)}/steer`, {
-    method: 'POST',
-    body: input
-  })
-}
-
-export function answerAgentRun(runId: string, input: AgentAskUserAnswers): Promise<void> {
-  return live2dApi.request<void>(`/api/v1/agent-runs/${encodeURIComponent(runId)}/answers`, {
-    method: 'POST',
-    body: input
-  })
-}
-
-export function decideAgentApproval(
-  approvalId: string,
-  decision: AgentApprovalDecision
-): Promise<{ proofId: string }> {
-  return live2dApi.request<{ proofId: string }>(
-    `/api/v1/agent-approvals/${encodeURIComponent(approvalId)}/decide`,
-    { method: 'POST', body: decision }
-  )
 }

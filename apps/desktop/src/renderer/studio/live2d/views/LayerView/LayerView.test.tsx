@@ -7,8 +7,8 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { NotificationProvider } from '@agent2live/ui-kit'
+import type { AgentRunDto } from '@studio/api'
 import type {
-  AgentRunDto,
   Live2DDocumentDto,
   Live2DEditRunDto,
   Live2DLayerRunDto,
@@ -55,7 +55,9 @@ const secretStore = vi.hoisted(() => vi.fn())
 
 const studioApi = vi.hoisted(() => ({
   listProviders: vi.fn(),
-  listArtVersions: vi.fn()
+  listArtVersions: vi.fn(),
+  getAgentRun: vi.fn(),
+  interruptAgentRun: vi.fn()
 }))
 
 vi.mock('@studio/api', async (importOriginal) => ({
@@ -288,7 +290,7 @@ beforeEach(() => {
     )
   queryApi.listLayerCandidates.mockReset().mockImplementation(async () => candidates)
   queryApi.listLayerRuns.mockReset().mockImplementation(async () => layerRuns)
-  queryApi.getAgentRun.mockReset().mockImplementation(async (runId: string) => {
+  studioApi.getAgentRun.mockReset().mockImplementation(async (runId: string) => {
     const run = layerRuns.find((item) => item.id === runId)
     if (run === undefined) throw new Error(`unexpected agent run ${runId}`)
     return agentRunDtoOf(run)
@@ -324,7 +326,7 @@ beforeEach(() => {
     }
   ])
   mutationApi.acceptEditRun.mockReset().mockImplementation(async () => layersDocument())
-  mutationApi.interruptAgentRun.mockReset().mockResolvedValue(undefined)
+  studioApi.interruptAgentRun.mockReset().mockResolvedValue(undefined)
   mutationApi.rejectEditRun.mockReset().mockImplementation(async () => candidate())
   mutationApi.setLive2DStage.mockReset().mockImplementation(async () => versionOf())
   mutationApi.startLayerPsdImport.mockReset()
@@ -566,7 +568,7 @@ describe('LayerView', () => {
       agentRunId: 'agent_run_import',
       psdAssetId: 'psd_imported'
     })
-    queryApi.getAgentRun.mockImplementation(async () =>
+    studioApi.getAgentRun.mockImplementation(async () =>
       agentRunDtoOf(
         layerRun({
           id: 'agent_run_import',
@@ -592,7 +594,7 @@ describe('LayerView', () => {
     await user.click(screen.getByRole('button', { name: '上传并解析 PSD' }))
 
     await waitFor(() => {
-      expect(queryApi.getAgentRun).toHaveBeenCalledWith('agent_run_import', expect.anything())
+      expect(studioApi.getAgentRun).toHaveBeenCalledWith('agent_run_import', expect.anything())
     })
     await waitFor(() => {
       expect(mutationApi.setLive2DStage).toHaveBeenCalledWith('l2dv_1', 'psd', 3)
@@ -689,7 +691,7 @@ describe('LayerView', () => {
     const user = userEvent.setup()
     availableModes = ['hf_space']
     mutationApi.startSeeThroughRun.mockResolvedValue({ agentRunId: 'agent_run_see_through' })
-    queryApi.getAgentRun.mockImplementation(async () =>
+    studioApi.getAgentRun.mockImplementation(async () =>
       agentRunDtoOf(
         layerRun({
           id: 'agent_run_see_through',
@@ -782,7 +784,7 @@ describe('LayerView', () => {
   it('starts worker with a saved per-run provider config', async () => {
     const user = userEvent.setup()
     mutationApi.startSeeThroughRun.mockResolvedValue({ agentRunId: 'agent_run_worker' })
-    queryApi.getAgentRun.mockImplementation(async () =>
+    studioApi.getAgentRun.mockImplementation(async () =>
       agentRunDtoOf(
         layerRun({
           id: 'agent_run_worker',
@@ -945,7 +947,7 @@ describe('LayerView', () => {
 
     const actions = screen.getByTestId('workbench-actions')
     await user.click(within(actions).getByRole('button', { name: '取消分解' }))
-    expect(mutationApi.interruptAgentRun).toHaveBeenCalledWith('agent_run_running')
+    expect(studioApi.interruptAgentRun).toHaveBeenCalledWith('agent_run_running')
     expect(within(actions).queryByRole('link', { name: '返回立绘准备' })).not.toBeInTheDocument()
     expect(within(actions).queryByRole('button', { name: '采用这套图层' })).not.toBeInTheDocument()
   })

@@ -15,6 +15,7 @@
 - [Live2D 四段工作台](./architecture/2026-11-26-live2d-four-stage-workbench.md)
 - [Live2D 可编辑文档数据模型](./architecture/2026-11-27-live2d-document-model.md)
 - [全项目统一 Agent Harness](./architecture/2026-11-28-agent-harness.md)
+- [Agent 运行流渲染](./architecture/2026-12-07-agent-run-rendering.md)
 - [阶段路线图](./architecture/roadmap.md)
 
 ### 架构决策

@@ -331,6 +331,8 @@ export interface AgentDefinitionLimits {
   softStopTokens?: number
   contextBudgetTokens?: number
   maxOutputTokens?: number
+  /** Provider 因输出上限截断时，允许追加的续写轮数；默认 3。 */
+  maxOutputContinuations?: number
   approvalTimeoutMs?: number
   costBudget?: { meter: 'usd' | 'tokens'; limit: number }
 }
@@ -506,10 +508,13 @@ function validateCommonDefinition(definition: AgentDefinition): string[] {
     limits.softStopTokens
   ]
   const invalidOptionalLimit = optionalLimits.some((value) => value !== undefined && value <= 0)
+  const invalidContinuationLimit =
+    limits.maxOutputContinuations !== undefined &&
+    (!Number.isInteger(limits.maxOutputContinuations) || limits.maxOutputContinuations <= 0)
   const invalidSoftStopRatio =
     limits.softStopWallTimeRatio !== undefined &&
     (limits.softStopWallTimeRatio <= 0 || limits.softStopWallTimeRatio > 1)
-  if (limits.maxWallTimeMs <= 0 || invalidOptionalLimit || invalidSoftStopRatio) {
+  if (limits.maxWallTimeMs <= 0 || invalidOptionalLimit || invalidContinuationLimit || invalidSoftStopRatio) {
     errors.push('LIMITS_NOT_POSITIVE')
   }
   if (definition.proposalSchema.trim().length === 0) {

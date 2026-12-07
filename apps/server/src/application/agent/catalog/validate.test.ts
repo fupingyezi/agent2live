@@ -60,6 +60,7 @@ function child(
 /** 生产环境真实注册的工具 id：宿主工具加运行时内置工具。 */
 const PRODUCTION_TOOL_IDS = [
   ...HARNESS_BUILTIN_TOOL_IDS,
+  'sandbox.append_script',
   'sandbox.execute_script',
   'artwork.image.generate',
   'image.generate',

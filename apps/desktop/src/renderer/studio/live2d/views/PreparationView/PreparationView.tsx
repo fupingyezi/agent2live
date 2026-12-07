@@ -9,14 +9,20 @@ import {
   isTerminalRunStatus,
   type AgentRunStatus
 } from '@agent2live/contracts'
-import { listArtVersions, listProviders, queryKeys, type ArtVersionDto } from '@studio/api'
+import {
+  interruptAgentRun,
+  listArtVersions,
+  listProviders,
+  queryKeys,
+  steerAgentRun,
+  type ArtVersionDto
+} from '@studio/api'
 import { StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
 import { live2dKeys } from '../../api/keys'
 import type { Live2DEditRunDto } from '../../api/types'
 import {
   acceptEditRun,
-  interruptAgentRun,
   rejectEditRun,
   replaceLive2DBoardPrompt,
   setLive2DStage,
@@ -475,6 +481,17 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     })
   }
 
+  const activePromptRun = activeRuns.find((run) => run.label === '角色板提示词') ?? null
+
+  const submitPromptSteer = (): void => {
+    const text = chat.draft.trim()
+    if (activePromptRun === null || text.length === 0) return
+    void runAction('steer', async () => {
+      await steerAgentRun(activePromptRun.id, { text })
+      chat.setDraft('')
+    })
+  }
+
   const settleRun = (runId: string, status: AgentRunStatus): void => {
     if (!isTerminalRunStatus(status)) return
     setBoardProgress(null)
@@ -836,7 +853,12 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   }
 
   const canSend = chat.draft.trim().length > 0 && !interactionLocked
-  const displays = agentMessageDisplays(chat.messages, { intentKey: 'feedback' })
+  const promptRunningId = activePromptRun?.id ?? null
+  const displays = agentMessageDisplays(chat.messages, {
+    intentKey: 'feedback',
+    fallbackIntent: lastPromptFeedback
+  })
+  const hasAssistantDisplay = displays.some((message) => message.role === 'assistant')
   const promptCard = (
     <section
       className={styles.promptCard}
@@ -914,14 +936,22 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
             submitDisabled={!canSend}
             inputLabel="描述角色板"
             placeholder="描述角色板的具体需求"
-            submitLabel="发送"
+            submitLabel={promptRunningId === null ? '发送' : '发送引导'}
             onDraftChange={chat.setDraft}
             onNew={startNewConversation}
             onSelect={selectConversation}
-            onSubmit={() => startPrompt()}
+            onSubmit={() => {
+              if (promptRunningId === null) startPrompt()
+              else submitPromptSteer()
+            }}
             onRenameSession={chat.renameSession}
             onDeleteSession={chat.archiveSession}
             onManageModels={() => navigate('/settings/providers')}
+            steer={{
+              enabled: promptRunningId !== null,
+              busy: busy === 'steer',
+              onSend: submitPromptSteer
+            }}
             context={promptCard}
             dock={
               stalePromptProposal !== null && activeProposal === null ? (
@@ -930,7 +960,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                 </Banner>
               ) : null
             }
-            composerDisabled={interactionLocked}
+            composerDisabled={sourceMissing || busy !== null || boardGenerating}
             modelSelect={() => (
               <AgentModelSelect
                 providers={chat.providers}
@@ -974,11 +1004,6 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                 </ChatMessage>
               )
             })}
-            {displays.length === 0 && lastPromptFeedback.length > 0 && (promptRunning || promptFailed) ? (
-              <ChatMessage align="end">
-                <span data-testid="prep-chat-intent">{lastPromptFeedback}</span>
-              </ChatMessage>
-            ) : null}
             {promptRunning ? (
               <ChatMessage align="start" author="助手">
                 <span aria-label="正在写提示词">正在写提示词…</span>
@@ -994,7 +1019,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                 <span data-testid="prep-chat-error">请求失败，输入已保留，可重新发送。</span>
               </ChatMessage>
             ) : null}
-            {displays.length === 0 && !promptRunning && !boardGenerating && !promptFailed ? (
+            {!hasAssistantDisplay && !promptRunning && !boardGenerating && !promptFailed ? (
               <ChatMessage align="start" author="助手">
                 {promptStale
                   ? '提示词已更新，可重新生成角色板。'

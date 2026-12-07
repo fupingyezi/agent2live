@@ -3,6 +3,7 @@ import type {
   ArtVersionDto as ContractArtVersionDto,
   ArtVersionListDto as ContractArtVersionListDto,
   ArtVersionMutationDto as ContractArtVersionMutationDto,
+  AgentApprovalDto as ContractAgentApprovalDto,
   AgentRunDto as ContractAgentRunDto,
   AssetDto as ContractAssetDto,
   CharacterBackupDto as ContractCharacterBackupDto,
@@ -100,6 +101,7 @@ export type ForkLinkDto = WithIsoTimestamps<ContractForkLinkDto>
 export type JobDto = WithIsoTimestamps<ContractJobDto>
 export type JobEventDto = WithIsoTimestamps<ContractJobEventDto>
 export type AgentRunDto = WithIsoTimestamps<ContractAgentRunDto>
+export type AgentApprovalDto = WithIsoTimestamps<ContractAgentApprovalDto>
 export type AssetDto = WithIsoTimestamps<ContractAssetDto>
 export type ProviderConnectionDto = WithIsoTimestamps<ContractProviderConnectionDto>
 export type ProviderProbeDto = WithIsoTimestamps<ContractProviderProbeDto>

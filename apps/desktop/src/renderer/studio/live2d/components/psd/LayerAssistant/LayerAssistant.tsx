@@ -15,7 +15,7 @@ import {
   type AgentRunStatus,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
-import { uploadAsset } from '@studio/api'
+import { steerAgentRun, uploadAsset } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { Image as ImageIcon, Layers } from 'lucide-react'
 import {
@@ -537,6 +537,15 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     })
   }
 
+  const submitSteer = (): void => {
+    const text = chat.draft.trim()
+    if (runId === null || text.length === 0) return
+    void runAction('steer', async () => {
+      await steerAgentRun(runId, { text })
+      chat.setDraft('')
+    })
+  }
+
   const startNewSession = (): void => {
     chat.startNewSession()
     setRunId(null)
@@ -610,7 +619,12 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     </>
   )
 
-  const displays = agentMessageDisplays(chat.messages, { intentKey: 'intent' })
+  const runActive = runId !== null && (runStatus === null || !isTerminalRunStatus(runStatus))
+  const displays = agentMessageDisplays(chat.messages, {
+    intentKey: 'intent',
+    fallbackIntent: chatIntent
+  })
+  const hasAssistantDisplay = displays.some((message) => message.role === 'assistant')
   const composerHint =
     selection === null || selectionLayer === undefined
       ? '先在画布框选区域'
@@ -621,20 +635,29 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   return (
     <AgentChat
       title="AI 图层助手"
+      className={styles.assistantPanel ?? ''}
       sessions={chat.sessions}
       currentSessionId={chat.currentSessionId}
       draft={chat.draft}
       submitDisabled={startDisabled}
       inputLabel="优化意图"
       placeholder="描述修改内容，或框选区域"
-      submitLabel="开始 AI 优化"
+      submitLabel={runActive ? '发送引导' : '开始 AI 优化'}
       onDraftChange={chat.setDraft}
       onNew={startNewSession}
       onSelect={selectSession}
-      onSubmit={start}
+      onSubmit={() => {
+        if (runActive) submitSteer()
+        else start()
+      }}
       onRenameSession={chat.renameSession}
       onDeleteSession={chat.archiveSession}
       onManageModels={() => navigate('/settings/providers')}
+      steer={{
+        enabled: runActive,
+        busy: busyAction === 'steer',
+        onSend: submitSteer
+      }}
       dock={
         candidatesQuery.isError ? <InlineNotice tone="danger">改动读取失败，请稍后重试。</InlineNotice> : null
       }
@@ -677,12 +700,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
           </ChatMessage>
         )
       })}
-      {displays.length === 0 && chatIntent !== null && chatIntent.length > 0 ? (
-        <ChatMessage align="end">
-          <span data-testid="psd-chat-intent">{chatIntent}</span>
-        </ChatMessage>
-      ) : null}
-      {displays.length === 0 && assistantLine !== null ? (
+      {!hasAssistantDisplay && assistantLine !== null ? (
         <ChatMessage align="start" author="图层助手">
           <span data-testid="layer-assistant-line">{assistantLine}</span>
         </ChatMessage>

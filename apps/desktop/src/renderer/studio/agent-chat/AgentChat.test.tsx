@@ -155,6 +155,44 @@ describe('AgentChat', () => {
     expect(notice.closest('[role="log"]')).toBeNull()
   })
 
+  it('shows a pending steer banner above the composer and sends it through the steer action', () => {
+    const onSend = vi.fn()
+    const onSubmit = vi.fn()
+    render(
+      <AgentChat
+        title="图层助手"
+        sessions={[]}
+        currentSessionId={null}
+        draft="把发梢的透明度降低"
+        submitDisabled={false}
+        inputLabel="消息"
+        placeholder="说明修改"
+        submitLabel="发送"
+        steer={{ enabled: true, onSend }}
+        onDraftChange={vi.fn()}
+        onNew={vi.fn()}
+        onSelect={vi.fn()}
+        onSubmit={onSubmit}
+      >
+        <span>运行中</span>
+      </AgentChat>
+    )
+
+    const dock = document.querySelector('[data-chat-dock]')
+    expect(dock).not.toBeNull()
+    const banner = within(dock as HTMLElement)
+      .getByText('把发梢的透明度降低')
+      .closest('[data-banner]')
+    expect(banner).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '发送引导' }))
+    expect(onSend).toHaveBeenCalledOnce()
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    expect(onSend).toHaveBeenCalledTimes(2)
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
   it('groups history into today, yesterday and earlier', () => {
     const now = Date.now()
     render(

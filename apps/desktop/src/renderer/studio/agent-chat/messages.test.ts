@@ -43,11 +43,13 @@ describe('agentMessageDisplays', () => {
         message({
           id: 'msg_1',
           role: 'assistant',
+          runId: 'run_1',
           text: JSON.stringify({ intent: '柔化', evidence: { summary: '柔化脸部叠层' } })
         }),
         message({
           id: 'msg_2',
           role: 'assistant',
+          runId: 'run_2',
           text: JSON.stringify({ schemaVersion: 'live2d-board-prompt/1', prompt: '一二三四五' })
         })
       ],
@@ -69,6 +71,40 @@ describe('agentMessageDisplays', () => {
     )
 
     expect(displays.map((display) => display.text)).toEqual(['让脸更柔和', '柔化脸部叠层'])
+  })
+
+  it('keeps only the final assistant result from one run', () => {
+    const displays = agentMessageDisplays(
+      [
+        message({ id: 'msg_user', text: 'intent=拆分前裙和后裙' }),
+        message({ id: 'msg_tool_turn', role: 'assistant', text: '正在分析图层。' }),
+        message({ id: 'msg_final', role: 'assistant', text: '已生成可审查的前后裙改动。' })
+      ],
+      { intentKey: 'intent' }
+    )
+
+    expect(displays.map((display) => display.text)).toEqual(['拆分前裙和后裙', '已生成可审查的前后裙改动。'])
+  })
+
+  it('inserts the missing user intent before the assistant result', () => {
+    const displays = agentMessageDisplays(
+      [message({ id: 'msg_final', role: 'assistant', text: '已生成可审查的改动。' })],
+      { intentKey: 'intent', fallbackIntent: '把刘海改短一点' }
+    )
+
+    expect(displays).toEqual([
+      { id: 'fallback:user', role: 'user', text: '把刘海改短一点' },
+      { id: 'msg_final', role: 'assistant', text: '已生成可审查的改动。' }
+    ])
+  })
+
+  it('does not describe an empty operation list as a layer change', () => {
+    const displays = agentMessageDisplays(
+      [message({ role: 'assistant', text: '{"intent":"拆分","operations":[]}' })],
+      { intentKey: 'intent' }
+    )
+
+    expect(displays[0]?.text).toBe('没有可应用的改动。')
   })
 
   it('drops context-only messages without a readable intent or summary', () => {
@@ -103,7 +139,7 @@ describe('agentMessageDisplays', () => {
       [
         message({
           role: 'assistant',
-          text: '{"intent":"拆分","operations":[],"evidence":{"previewAssetIds":[]}}'
+          text: '{"intent":"拆分","operations":[{"type":"rename_layer","layerId":"l1","name":"face"}],"evidence":{"previewAssetIds":[]}}'
         })
       ],
       { intentKey: 'intent' }
@@ -165,7 +201,7 @@ describe('agentMessageDisplays', () => {
       [
         message({
           role: 'assistant',
-          text: '{"intent":"绑定","operations":[],"evidence":{"binderEvidence":null}}'
+          text: '{"intent":"绑定","operations":[{"type":"rename_layer","layerId":"l1","name":"face"}],"evidence":{"binderEvidence":null}}'
         })
       ],
       { intentKey: 'intent' }
@@ -177,8 +213,18 @@ describe('agentMessageDisplays', () => {
   it('keeps distinct messages that sanitize to the same text', () => {
     const displays = agentMessageDisplays(
       [
-        message({ id: 'msg_1', role: 'assistant', text: '已生成预览 https://example.com/one' }),
-        message({ id: 'msg_2', role: 'assistant', text: '已生成预览 https://example.com/two' })
+        message({
+          id: 'msg_1',
+          role: 'assistant',
+          runId: 'run_1',
+          text: '已生成预览 https://example.com/one'
+        }),
+        message({
+          id: 'msg_2',
+          role: 'assistant',
+          runId: 'run_2',
+          text: '已生成预览 https://example.com/two'
+        })
       ],
       { intentKey: 'intent' }
     )

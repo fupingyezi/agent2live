@@ -5,7 +5,7 @@ import {
   HARNESS_BUILTIN_TOOL_IDS,
   LEASE_TTL_MS,
   createAgentHarness,
-  createSandboxExecuteTool,
+  createSandboxTools,
   toolSideEffects,
   type AgentBaseVerifier,
   type AgentDefinition,
@@ -152,9 +152,9 @@ export function createAgentRuntime(input: {
   const invocationIds = new Map<string, string>()
   const toolSource = input.toolSource ?? null
   // 运行期只有宿主注册的执行工具；启动同步会替换外部工具集合，句柄始终从同一列表派生。
-  const sandboxTool = createSandboxExecuteTool(input.sandbox)
-  const hostToolHandles: ToolHandle[] = [sandboxTool]
-  const toolIds = new Set<string>([sandboxTool.id, ...HARNESS_INJECTED_TOOL_IDS])
+  const sandboxTools = createSandboxTools(input.sandbox)
+  const hostToolHandles: ToolHandle[] = [...sandboxTools]
+  const toolIds = new Set<string>([...sandboxTools.map((tool) => tool.id), ...HARNESS_INJECTED_TOOL_IDS])
   for (const domain of domains) {
     for (const tool of domain.tools) {
       if (toolIds.has(tool.id)) throw new Error(`duplicate agent tool id: ${tool.id}`)

@@ -1,6 +1,8 @@
 .panel {
   display: flex;
+  flex: 1 1 auto;
   height: 100%;
+  max-height: 100%;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
@@ -69,12 +71,15 @@
 
 .flow {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 10px;
   min-height: 0;
   padding: var(--a2l-space-3) 14px;
-  overflow: auto;
+  overflow-x: clip;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .flow[data-mode='history'] {
