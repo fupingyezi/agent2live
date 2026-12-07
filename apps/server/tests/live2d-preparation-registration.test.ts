@@ -21,12 +21,12 @@ import {
   type ToolScope,
   type ToolSpecification
 } from '@agent2live/agent-runtime'
-import { openDatabase } from '../src/db/client'
-import { migrate } from '../src/db/migrate'
+import { openDatabase } from '../src/platform/db/client'
+import { migrate } from '../src/platform/db/migrate'
 import { createLive2DHostDomain, type AgentDomainRegistration } from '../src/live2d/agent-domain'
 import { ARTWORK_AGENT_SCOPE, artworkAgentDefinitions } from '../src/artwork/agent-definitions'
 import type { Live2DDocumentService } from '../src/live2d/documents'
-import type { AssetService } from '../src/services/assets'
+import type { AssetService } from '../src/platform/services/assets'
 import type { ProviderConnectionService } from '../src/services/provider-connections'
 import type { ProviderInvocationService } from '../src/services/provider-invocations'
 import type { ProviderRegistry } from '../src/services/provider-registry'

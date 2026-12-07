@@ -7,7 +7,7 @@ import {
   type RigOperation
 } from '@agent2live/contracts'
 import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import type { Live2DDocumentService } from '../documents'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { layerItemsOf, parseRigState } from './document'

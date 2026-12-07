@@ -8,8 +8,8 @@ import {
   type Live2DLayerAgentProposal
 } from '@agent2live/contracts'
 import type { AgentRunRecord } from '@agent2live/agent-runtime'
-import { AppError } from '../../errors'
-import type { AssetService } from '../../services/assets'
+import { AppError } from '../../platform/errors'
+import type { AssetService } from '../../platform/services/assets'
 import type { Live2DDocumentService } from '../documents'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import type { Live2DEditRunService } from '../edit-runs'

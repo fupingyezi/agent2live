@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getErrorDefinition } from '@agent2live/contracts'
-import { FakeClock } from '../src/services/clock'
+import { FakeClock } from '../src/platform/services/clock'
 import {
   BinderBuildError,
   createPsd2LiveBinder,

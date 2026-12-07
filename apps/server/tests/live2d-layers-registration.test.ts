@@ -23,7 +23,7 @@ import {
 } from '../src/live2d/layers/import-tools'
 import { createLive2DHostDomain } from '../src/live2d/agent-domain'
 import { parsePsdBytes } from '../src/live2d/layers/psd-parser'
-import type { RequestIds } from '../src/services/request-ids'
+import type { RequestIds } from '../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { png } from './helpers/files'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'

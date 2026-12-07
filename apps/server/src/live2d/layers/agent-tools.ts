@@ -11,8 +11,8 @@ import {
   type ProviderModelSelection
 } from '@agent2live/contracts'
 import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
-import { AppError } from '../../errors'
-import type { AssetService } from '../../services/assets'
+import { AppError } from '../../platform/errors'
+import type { AssetService } from '../../platform/services/assets'
 import type { ProviderConnectionService } from '../../services/provider-connections'
 import type { ProviderRegistry } from '../../services/provider-registry'
 import type { Live2DDocumentService } from '../documents'

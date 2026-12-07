@@ -2,8 +2,8 @@ import { spawn as spawnChild } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { AppError } from '../../errors'
-import { systemClock, type Clock } from '../../services/clock'
+import { AppError } from '../../platform/errors'
+import { systemClock, type Clock } from '../../platform/services/clock'
 
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000
 

@@ -5,15 +5,15 @@ import {
   startLive2DRigAgentRunInputSchema,
   startModelBuildInputSchema
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
-import { etagFor, parseIfMatch } from '../http/conditional'
+import { AppError } from '../platform/errors'
+import { etagFor, parseIfMatch } from '../platform/http/conditional'
 import type { Live2DBuildService } from '../live2d/builds'
 import type { Live2DBuildJobService } from '../live2d/rig/binder-job'
 import { MODEL_IMPORT_MAX_ARCHIVE_BYTES, type ExternalModelImportService } from '../live2d/rig/model-import'
 import type { ModelPreviewService } from '../live2d/rig/preview-service'
 import type { RigAgentService } from '../live2d/rig/rig-agent-service'
-import { idsOf, requireIdempotencyKey } from './helpers'
-import { mapMultipartError, readMultipart, type UploadedPart } from './multipart'
+import { idsOf, requireIdempotencyKey } from '../platform/routes/helpers'
+import { mapMultipartError, readMultipart, type UploadedPart } from '../platform/routes/multipart'
 
 export interface Live2DRigRouteDeps {
   live2dBuildJobs: Live2DBuildJobService

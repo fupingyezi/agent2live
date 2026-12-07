@@ -10,7 +10,7 @@ import {
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
-import { AppError, zodErrorDetails } from '../../errors'
+import { AppError, zodErrorDetails } from '../../platform/errors'
 
 const REQUEST_REASON_LIMIT = 200
 

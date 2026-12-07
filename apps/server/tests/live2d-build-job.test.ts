@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { hashCanonical, newId, sha256Hex, type ModelBuildDto } from '@agent2live/contracts'
-import { AppError } from '../src/errors'
+import { AppError } from '../src/platform/errors'
 import type {
   BinderAdapter,
   BinderBuildRequest,
@@ -17,7 +17,7 @@ import { ModelBundleStore } from '../src/live2d/rig/model-bundle-store'
 import { buildZipArchive } from '../src/live2d/rig/model-archive'
 import { ModelPreviewService } from '../src/live2d/rig/preview-service'
 import { LIVE2D_STANDARD_PARAMETERS, validateModelBundle } from '../src/live2d/rig/validation'
-import type { RequestIds } from '../src/services/request-ids'
+import type { RequestIds } from '../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { png } from './helpers/files'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'

@@ -3,12 +3,12 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { openDatabase } from '../src/db/client'
-import { migrate } from '../src/db/migrate'
-import { EventStore } from '../src/events/store'
-import { withEvents } from '../src/services/events-buffer'
+import { openDatabase } from '../../../src/platform/db/client'
+import { migrate } from '../../../src/platform/db/migrate'
+import { EventStore } from '../../../src/platform/events/store'
+import { withEvents } from '../../../src/platform/services/events-buffer'
 
-const migrations = fileURLToPath(new URL('../migrations', import.meta.url))
+const migrations = fileURLToPath(new URL('../../../migrations', import.meta.url))
 const dir = mkdtempSync(join(tmpdir(), 'agent2live-evt-'))
 const db = openDatabase(join(dir, 'app.sqlite'))
 migrate(db, migrations)

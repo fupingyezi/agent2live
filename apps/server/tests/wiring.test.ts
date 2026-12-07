@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { buildApp } from '../src/app'
-import { EventStore } from '../src/events/store'
+import { EventStore } from '../src/platform/events/store'
 import { createServices } from '../src/services/container'
-import { StaticSecretResolver } from '../src/services/secret-resolver'
+import { StaticSecretResolver } from '../src/platform/services/secret-resolver'
 import { createTestDatabase } from './helpers/app'
 
 const SERVICE_KEYS = [

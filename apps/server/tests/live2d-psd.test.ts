@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { writePsdBuffer } from 'ag-psd'
-import { AppError } from '../src/errors'
+import { AppError } from '../src/platform/errors'
 import { PsdParseError, parsePsdBytes, type ParsedPsd, type PsdLimits } from '../src/live2d/layers/psd-parser'
 import { parsePsdInWorker, type PsdWorkerHandle } from '../src/live2d/layers/psd-worker-client'
 import { PsdAssetService } from '../src/live2d/layers/psd-assets'

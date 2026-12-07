@@ -22,8 +22,8 @@ import {
   type ToolHandle,
   type ToolSideEffect
 } from '@agent2live/agent-runtime'
-import { openDatabase } from '../db/client'
-import { migrate } from '../db/migrate'
+import { openDatabase } from '../platform/db/client'
+import { migrate } from '../platform/db/migrate'
 import { createAgentStore, type AgentStore } from './store'
 import { sweepInterruptedRuns } from './sweep'
 

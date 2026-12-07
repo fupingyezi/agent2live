@@ -5,12 +5,12 @@ import {
   type CharacterBriefVersion,
   type CreateCharacterBriefVersionInput
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
-import type { EventStore } from '../events/store'
-import type { AuditService } from './audit'
-import type { Clock } from './clock'
-import { withEvents, type EventBuffer } from './events-buffer'
-import type { RequestIds } from './request-ids'
+import { AppError } from '../platform/errors'
+import type { EventStore } from '../platform/events/store'
+import type { AuditService } from '../platform/services/audit'
+import type { Clock } from '../platform/services/clock'
+import { withEvents, type EventBuffer } from '../platform/services/events-buffer'
+import type { RequestIds } from '../platform/services/request-ids'
 
 interface BriefRow {
   id: string

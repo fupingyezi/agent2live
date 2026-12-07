@@ -2,11 +2,11 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import { AppError } from '../src/errors'
-import { JobEngine } from '../src/jobs/engine'
-import type { JobDefinition } from '../src/jobs/types'
-import { createTestApp, createTestDatabase } from './helpers/app'
-import { TEST_ECHO_JOB } from './helpers/jobs'
+import { AppError } from '../../../src/platform/errors'
+import { JobEngine } from '../../../src/platform/jobs/engine'
+import type { JobDefinition } from '../../../src/platform/jobs/types'
+import { createTestApp, createTestDatabase } from '../../helpers/app'
+import { TEST_ECHO_JOB } from '../../helpers/jobs'
 
 describe('JobEngine', () => {
   let fixture: ReturnType<typeof createTestDatabase>

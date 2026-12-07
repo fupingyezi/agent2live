@@ -7,7 +7,7 @@ import {
   type Live2DLayerRole,
   type PsdAssetDto
 } from '@agent2live/contracts'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import type { PsdBounds } from './psd-parser'
 import { guessLayerRoles } from './psd-limits'
 

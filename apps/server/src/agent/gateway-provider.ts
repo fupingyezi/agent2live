@@ -8,7 +8,7 @@ import {
   type ProviderChatResult
 } from '@agent2live/agent-runtime'
 import { ProviderError, type ChatMessage, type ChatResult, type ChatToolSpec } from '@agent2live/providers'
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 import type { ProviderConnectionService } from '../services/provider-connections'
 import type { ProviderInvocationService } from '../services/provider-invocations'
 import { providerFailureDetail } from '../services/provider-diagnostics'

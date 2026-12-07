@@ -21,24 +21,19 @@ import {
   type ToolHandle,
   type ToolSideEffect
 } from '@agent2live/agent-runtime'
-import type { AssetService } from '../services/assets'
-import type { AuditService } from '../services/audit'
+import type { AgentDomainRegistration, AgentInvocationTracker } from '../platform/agent/contracts'
+import type { AssetService } from '../platform/services/assets'
+import type { AuditService } from '../platform/services/audit'
 import type { Services } from '../services/container'
 import type { PromptDraftService } from '../services/prompt-drafts'
 import { registerApprovedMcpTools } from '../mcp/register'
 import type { ToolSourceService, ToolSourceSyncResult } from '../mcp/tool-source'
-import type { AgentDomainRegistration } from '../live2d/agent-domain'
 import { createFileArtifactStore } from './artifacts'
 import { createAgentStore } from './store'
 import { createServerProviderGateway } from './gateway-provider'
 import { createAgentDefinitionDebugMetadata } from './definition-metadata'
 import { assertValidAgentCatalog, collectAgentDefinitions } from './catalog'
 import { sweepInterruptedRuns } from './sweep'
-
-/** 业务结果表需要单列引用产生它的 Provider 调用；读取即消费，避免失败运行长期占位。 */
-export interface AgentInvocationTracker {
-  lastFor(runId: string): string | null
-}
 
 export interface AgentRuntimeBundle {
   harness: AgentHarness

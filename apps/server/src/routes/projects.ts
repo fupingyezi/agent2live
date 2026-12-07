@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { updateArtProjectInputSchema } from '@agent2live/contracts'
-import { etagFor, parseIfMatch } from '../http/conditional'
+import { etagFor, parseIfMatch } from '../platform/http/conditional'
 import type { ProjectTreeService } from '../services/project-tree'
 import type { ProjectService } from '../services/projects'
-import { idsOf } from './helpers'
+import { idsOf } from '../platform/routes/helpers'
 
 export interface ProjectRouteDeps {
   projects: ProjectService

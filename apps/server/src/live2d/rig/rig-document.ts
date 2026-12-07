@@ -12,8 +12,8 @@ import {
   type Live2DRigDocumentState,
   type Live2DRigDocumentValidation
 } from '@agent2live/contracts'
-import { AppError } from '../../errors'
-import type { RequestIds } from '../../services/request-ids'
+import { AppError } from '../../platform/errors'
+import type { RequestIds } from '../../platform/services/request-ids'
 import type { Live2DDocumentService } from '../documents'
 
 const HASH_PATTERN = /^[0-9a-f]{64}$/

@@ -4,14 +4,14 @@ import { newId } from '@agent2live/contracts'
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { openDatabase } from '../src/db/client'
-import { migrate } from '../src/db/migrate'
+import { openDatabase } from '../../../src/platform/db/client'
+import { migrate } from '../../../src/platform/db/migrate'
 import { fileURLToPath } from 'node:url'
-import { createTestApp, createTestDatabase, type TestApp } from './helpers/app'
-import { png } from './helpers/files'
-import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'
+import { createTestApp, createTestDatabase, type TestApp } from '../../helpers/app'
+import { png } from '../../helpers/files'
+import { seedLive2DM0, type Live2DM0Seed } from '../../helpers/seed-live2d-m0'
 
-const migrations = fileURLToPath(new URL('../migrations', import.meta.url))
+const migrations = fileURLToPath(new URL('../../../migrations', import.meta.url))
 let db: Database.Database | null = null
 
 afterEach(() => {

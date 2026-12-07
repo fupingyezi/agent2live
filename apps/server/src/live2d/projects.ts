@@ -12,12 +12,12 @@ import {
   type Live2DProjectVersionDto,
   type Live2DStage
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
-import type { EventStore } from '../events/store'
-import type { AuditService } from '../services/audit'
-import type { Clock } from '../services/clock'
-import { withEvents } from '../services/events-buffer'
-import type { RequestIds } from '../services/request-ids'
+import { AppError } from '../platform/errors'
+import type { EventStore } from '../platform/events/store'
+import type { AuditService } from '../platform/services/audit'
+import type { Clock } from '../platform/services/clock'
+import { withEvents } from '../platform/services/events-buffer'
+import type { RequestIds } from '../platform/services/request-ids'
 import { canMoveLive2DStage, hashLive2DDocumentState } from './state'
 
 export type CreateLive2DProjectInput = z.infer<typeof createLive2DProjectInputSchema>

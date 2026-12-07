@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { promptSyncOutputSchema, type PromptSyncInput } from '@agent2live/contracts'
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 import { specFixture } from '../../tests/fixtures/spec'
 import { applyPromptSyncOutput, buildPromptSyncMessages, parsePromptSyncOutput } from './sync'
 

@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import { describe, expect, it } from 'vitest'
-import { createTestDatabase } from './helpers/app'
-import { JobEngine } from '../src/jobs/engine'
-import type { JobDefinition, JobTypeRegistry } from '../src/jobs/types'
+import { createTestDatabase } from '../../helpers/app'
+import { JobEngine } from '../../../src/platform/jobs/engine'
+import type { JobDefinition, JobTypeRegistry } from '../../../src/platform/jobs/types'
 
 const echo: JobDefinition = {
   type: 'echo',

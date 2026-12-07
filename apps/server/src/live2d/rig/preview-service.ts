@@ -4,7 +4,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type Database from 'better-sqlite3'
 import { isId } from '@agent2live/contracts'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import {
   DEFAULT_MODEL_ARCHIVE_LIMITS,
   ModelArchiveError,

@@ -12,11 +12,11 @@ import {
   ListToolsRequestSchema,
   McpError
 } from '@modelcontextprotocol/sdk/types.js'
-import { openDatabase } from '../db/client'
-import { migrate } from '../db/migrate'
-import { AppError } from '../errors'
-import { FakeClock } from '../services/clock'
-import type { SecretResolver } from '../services/secret-resolver'
+import { openDatabase } from '../platform/db/client'
+import { migrate } from '../platform/db/migrate'
+import { AppError } from '../platform/errors'
+import { FakeClock } from '../platform/services/clock'
+import type { SecretResolver } from '../platform/services/secret-resolver'
 import {
   createStdioMcpClientFactory,
   MAX_DISCOVERY_BYTES,

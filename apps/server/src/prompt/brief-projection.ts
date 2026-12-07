@@ -1,5 +1,5 @@
 import type { CharacterBriefContent, PromptBlock, PromptSpecV2 } from '@agent2live/contracts'
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 
 const MAX_BLOCK_CHARS = 4000
 const BRIEF_BLOCK_PREFIX = 'brief.'

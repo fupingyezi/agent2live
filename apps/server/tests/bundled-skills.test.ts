@@ -23,8 +23,8 @@ import { skillManifestSchema } from '@agent2live/contracts'
 import { installBundledSkills } from '../src/skills/bundled'
 import { createDiskSkillStore } from '../src/skills/store'
 import { loadConfig } from '../src/config'
-import { openDatabase } from '../src/db/client'
-import { migrate } from '../src/db/migrate'
+import { openDatabase } from '../src/platform/db/client'
+import { migrate } from '../src/platform/db/migrate'
 import {
   LAYER_SCRIPT_TOOL_IDS,
   LIVE2D_LAYER_AGENT_SKILL_ID,

@@ -9,8 +9,8 @@ import {
   planPreparationInputSchema,
   startLive2DAuditInputSchema
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
-import { etagFor, parseIfMatch } from '../http/conditional'
+import { AppError } from '../platform/errors'
+import { etagFor, parseIfMatch } from '../platform/http/conditional'
 import type { Live2DDocumentService } from '../live2d/documents'
 import type { Live2DEditRunService } from '../live2d/edit-runs'
 import type { Live2DPreparationService } from '../live2d/preparation/audit-service'
@@ -18,8 +18,8 @@ import type { BoardGenerationService } from '../live2d/preparation/board-generat
 import type { BoardPromptService } from '../live2d/preparation/board-prompt'
 import type { PreparationPlannerService } from '../live2d/preparation/planner'
 import type { ReadyArtService } from '../live2d/preparation/ready-art'
-import { idsOf, requireIdempotencyKey } from './helpers'
-import { mapMultipartError, readMultipart, UPLOAD_FILE_LIMIT } from './multipart'
+import { idsOf, requireIdempotencyKey } from '../platform/routes/helpers'
+import { mapMultipartError, readMultipart, UPLOAD_FILE_LIMIT } from '../platform/routes/multipart'
 
 export interface Live2DPreparationRouteDeps {
   live2dPreparation: Live2DPreparationService

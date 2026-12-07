@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { hashCanonical, sha256Hex } from '@agent2live/contracts'
-import { AppError } from '../src/errors'
+import { AppError } from '../src/platform/errors'
 import { ModelBundleStore } from '../src/live2d/rig/model-bundle-store'
 import { buildZipArchive } from '../src/live2d/rig/model-archive'
 import {
@@ -11,7 +11,7 @@ import {
   type ModelImportManifest
 } from '../src/live2d/rig/model-import'
 import type { ModelArchiveLimits } from '../src/live2d/rig/model-archive'
-import type { RequestIds } from '../src/services/request-ids'
+import type { RequestIds } from '../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import {
   moc3Bytes,

@@ -12,7 +12,7 @@ import {
   IMAGE_INSPECT_TOOL_ID,
   IMAGE_OBSERVE_TOOL_ID
 } from '../src/live2d/preparation/agent-tools'
-import { AppError } from '../src/errors'
+import { AppError } from '../src/platform/errors'
 import { parseVisionProposal, visionInputFromAgentRun } from '../src/live2d/preparation/merge'
 
 const HASH = 'a'.repeat(64)

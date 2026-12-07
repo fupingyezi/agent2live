@@ -3,12 +3,12 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { openDatabase } from '../db/client'
-import { migrate } from '../db/migrate'
-import { EventStore } from '../events/store'
-import { formatSseFrame } from '../events/format'
+import { openDatabase } from '../../../src/platform/db/client'
+import { migrate } from '../../../src/platform/db/migrate'
+import { EventStore } from '../../../src/platform/events/store'
+import { formatSseFrame } from '../../../src/platform/events/format'
 
-const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
+const migrations = fileURLToPath(new URL('../../../migrations', import.meta.url))
 
 it('appends, replays, and formats SSE frames', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agent2live-events-'))

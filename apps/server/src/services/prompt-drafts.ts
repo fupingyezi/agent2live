@@ -9,15 +9,15 @@ import {
   type PromptSpecV2,
   type PromptWorkspaceDto
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
-import { withEvents } from './events-buffer'
-import type { EventStore } from '../events/store'
-import type { Clock } from './clock'
+import { AppError } from '../platform/errors'
+import { withEvents } from '../platform/services/events-buffer'
+import type { EventStore } from '../platform/events/store'
+import type { Clock } from '../platform/services/clock'
 import { normalizeText } from '../prompt/normalize'
 import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
 import { assertBriefProjection, mergeBriefProjection } from '../prompt/brief-projection'
 import { specContentHash } from '../prompt/compile'
-import type { AuditService } from './audit'
+import type { AuditService } from '../platform/services/audit'
 import type { CharacterBriefService } from './character-briefs'
 import type { ArtProjectDto, ProjectService } from './projects'
 import {
@@ -27,7 +27,7 @@ import {
   type PromptVersionService
 } from './prompt-versions'
 import type { PromptInputSubmissionDto, PromptSubmissionRepository } from './prompt-submissions'
-import type { RequestIds } from './request-ids'
+import type { RequestIds } from '../platform/services/request-ids'
 
 export type { PromptDraftDto, PromptWorkspaceDto }
 

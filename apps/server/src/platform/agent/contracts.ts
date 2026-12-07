@@ -11,3 +11,8 @@ export interface AgentDomainRegistration {
   ): Promise<{ snapshot: unknown; baseHashes: Record<string, string> }>
   verifyBase(scopeId: string, recorded: Record<string, string>): Promise<string[]>
 }
+
+/** 业务结果表需要单列引用产生它的 Provider 调用；读取即消费，避免失败运行长期占位。 */
+export interface AgentInvocationTracker {
+  lastFor(runId: string): string | null
+}

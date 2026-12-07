@@ -15,8 +15,8 @@ import {
 } from '@agent2live/agent-runtime'
 import type { Live2DDocumentService } from '../documents'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
-import type { AssetService } from '../../services/assets'
-import { MIN_IMAGE_DIMENSION } from '../../images/validate'
+import type { AssetService } from '../../platform/services/assets'
+import { MIN_IMAGE_DIMENSION } from '../../platform/images/validate'
 
 /** 工具回调只拿到 run 标识和取消信号：证据归属由 run 承载，回调不自行读写运行表。 */
 export interface PreparationToolContext {

@@ -3,12 +3,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { openDatabase } from '../db/client'
-import { migrate } from '../db/migrate'
-import { EventStore } from '../events/store'
-import { systemClock } from './clock'
+import { openDatabase } from '../platform/db/client'
+import { migrate } from '../platform/db/migrate'
+import { EventStore } from '../platform/events/store'
+import { systemClock } from '../platform/services/clock'
 import { createServices } from './container'
-import { StaticSecretResolver } from './secret-resolver'
+import { StaticSecretResolver } from '../platform/services/secret-resolver'
 
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
 

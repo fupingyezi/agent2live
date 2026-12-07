@@ -7,7 +7,7 @@ import {
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 
 /** 顶层工具只暴露工作区入口；具体操作由 workspace_call 按 allowlist 执行。 */
 export const PSD2LIVE_TOOL_ALLOWLIST = ['workspace_call', 'workspace_inspect'] as const

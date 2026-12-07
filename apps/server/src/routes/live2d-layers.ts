@@ -3,13 +3,13 @@ import {
   startLive2DLayerAgentRunInputSchema,
   startLive2DSeeThroughRunInputSchema
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 import type { LayerAgentService } from '../live2d/layers/layer-agent-service'
 import { PSD_LIMITS } from '../live2d/layers/psd-limits'
 import type { Live2DLayerImportService } from '../live2d/layers/layer-imports'
 import type { SeeThroughService } from '../live2d/layers/see-through-service'
-import { idsOf, requireIdempotencyKey } from './helpers'
-import { mapMultipartError, readMultipart } from './multipart'
+import { idsOf, requireIdempotencyKey } from '../platform/routes/helpers'
+import { mapMultipartError, readMultipart } from '../platform/routes/multipart'
 
 export interface Live2DLayerRouteDeps {
   live2dLayerImports: Pick<Live2DLayerImportService, 'startPsdImport'>

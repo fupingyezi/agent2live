@@ -12,8 +12,8 @@ import {
   LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   live2dLayerOptimizeDefinition
 } from './agent-definitions'
-import { AppError } from '../../errors'
-import type { AssetService } from '../../services/assets'
+import { AppError } from '../../platform/errors'
+import type { AssetService } from '../../platform/services/assets'
 import type { ProviderConnectionService } from '../../services/provider-connections'
 import { resolveChatSelection } from '../preparation/planner'
 import type { Live2DDocumentService } from '../documents'

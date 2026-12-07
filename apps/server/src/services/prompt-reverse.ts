@@ -15,20 +15,20 @@ import {
   createPromptReverseProjection,
   type PromptReverseSnapshot
 } from '../artwork/prompt-reverse-projection'
-import { AppError } from '../errors'
-import { withEvents } from './events-buffer'
-import type { EventStore } from '../events/store'
-import type { Clock } from './clock'
-import type { JobHandlerContext } from '../jobs/types'
+import { AppError } from '../platform/errors'
+import { withEvents } from '../platform/services/events-buffer'
+import type { EventStore } from '../platform/events/store'
+import type { Clock } from '../platform/services/clock'
+import type { JobHandlerContext } from '../platform/jobs/types'
 import { buildReverseState, mergeReverseBlocks, reverseContentHash } from '../prompt/reverse'
 import { assertBriefProjection } from '../prompt/brief-projection'
 import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
-import type { AuditService } from './audit'
+import type { AuditService } from '../platform/services/audit'
 import type { CharacterBriefService } from './character-briefs'
 import { type PromptDraftDto, type PromptDraftService } from './prompt-drafts'
 import type { PromptSubmissionRepository } from './prompt-submissions'
 import type { ProviderConnectionService } from './provider-connections'
-import type { RequestIds } from './request-ids'
+import type { RequestIds } from '../platform/services/request-ids'
 
 export type { PromptReverseResultDto, PromptReverseResultStatus }
 

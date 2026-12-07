@@ -18,8 +18,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type Database from 'better-sqlite3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { openDatabase } from '../db/client'
-import { migrate } from '../db/migrate'
+import { openDatabase } from '../platform/db/client'
+import { migrate } from '../platform/db/migrate'
 import { MAX_LOG_BYTES, MAX_OUTPUT_BYTES, MAX_OUTPUT_FILES, createMacSandboxManager } from './manager'
 
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))

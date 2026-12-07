@@ -3,10 +3,10 @@ import { copyFileSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { openDatabase } from '../db/client'
-import { migrate } from '../db/migrate'
+import { openDatabase } from '../../../src/platform/db/client'
+import { migrate } from '../../../src/platform/db/migrate'
 
-const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
+const migrations = fileURLToPath(new URL('../../../migrations', import.meta.url))
 
 function tempDb(): { file: string; db: ReturnType<typeof openDatabase> } {
   const dir = mkdtempSync(join(tmpdir(), 'agent2live-db-'))

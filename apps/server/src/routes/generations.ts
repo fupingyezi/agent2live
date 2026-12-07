@@ -3,10 +3,10 @@ import { createGenerationInputSchema, generationListQuerySchema, hashCanonical }
 import { AgentRuntimeError, type AgentHarness } from '@agent2live/agent-runtime'
 import { ARTWORK_IMAGE_GENERATE_ID } from '../artwork/agent-definitions'
 import type { ArtworkAgentService } from '../artwork/agent-service'
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 import type { GenerationService } from '../services/generations'
-import type { IdempotencyService } from '../services/idempotency'
-import { idsOf, requireIdempotencyKey } from './helpers'
+import type { IdempotencyService } from '../platform/services/idempotency'
+import { idsOf, requireIdempotencyKey } from '../platform/routes/helpers'
 
 export function registerGenerationRoutes(
   app: FastifyInstance,

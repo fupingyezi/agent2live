@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { AppError, problemFor } from '../src/errors'
-import { toAppError } from '../src/http/errors'
-import { MAX_IMAGE_BYTES } from '../src/images/validate'
-import { createTestApp } from './helpers/app'
+import { AppError, problemFor } from '../../../src/platform/errors'
+import { toAppError } from '../../../src/platform/http/errors'
+import { MAX_IMAGE_BYTES } from '../../../src/platform/images/validate'
+import { createTestApp } from '../../helpers/app'
 
 const requestIds = { requestId: 'req_test', traceId: 'trc_test', instance: '/api/v1/characters' }
 

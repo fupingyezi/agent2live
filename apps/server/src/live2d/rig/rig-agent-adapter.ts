@@ -10,7 +10,7 @@ import {
   type RigOperation
 } from '@agent2live/contracts'
 import type { AgentRunRecord } from '@agent2live/agent-runtime'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import type { Live2DDocumentService } from '../documents'
 import type { Live2DEditRunService } from '../edit-runs'
 import { LIVE2D_RIG_AGENT_DEFINITION_VERSION, LIVE2D_RIG_OPTIMIZE_ID } from './agent-definitions'

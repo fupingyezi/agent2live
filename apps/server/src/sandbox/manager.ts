@@ -34,7 +34,7 @@ import {
   type SandboxRunResult
 } from '@agent2live/agent-runtime'
 import { sha256Hex } from '@agent2live/contracts'
-import type { AssetService } from '../services/assets'
+import type { AssetService } from '../platform/services/assets'
 import { buildNodeArgs, buildSandboxProfile, deriveSandboxProfileVersion } from './profile'
 import { RUNNER_SOURCE, RUNNER_VERSION } from './runner-source'
 

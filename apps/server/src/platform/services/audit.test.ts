@@ -7,7 +7,7 @@ import { openDatabase } from '../db/client'
 import { migrate } from '../db/migrate'
 import { AuditService, type AuditInput } from './audit'
 
-const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
+const migrations = fileURLToPath(new URL('../../../migrations', import.meta.url))
 
 const cleanups: Array<() => void> = []
 

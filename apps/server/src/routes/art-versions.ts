@@ -6,10 +6,10 @@ import {
   createManualArtVersionInputSchema,
   hashCanonical
 } from '@agent2live/contracts'
-import { idsOf, requireIdempotencyKey } from './helpers'
-import { parseIfMatch } from '../http/conditional'
+import { idsOf, requireIdempotencyKey } from '../platform/routes/helpers'
+import { parseIfMatch } from '../platform/http/conditional'
 import type { ArtVersionMutationDto, ArtVersionService } from '../services/art-versions'
-import type { IdempotencyService } from '../services/idempotency'
+import type { IdempotencyService } from '../platform/services/idempotency'
 
 export function registerArtVersionRoutes(
   app: FastifyInstance,

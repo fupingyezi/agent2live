@@ -6,10 +6,10 @@ import {
   type PsdAssetDto,
   type PsdImportLayer
 } from '@agent2live/contracts'
-import { AppError } from '../../errors'
-import type { AssetService } from '../../services/assets'
-import type { BlobStore } from '../../services/blobs'
-import type { Clock } from '../../services/clock'
+import { AppError } from '../../platform/errors'
+import type { AssetService } from '../../platform/services/assets'
+import type { BlobStore } from '../../platform/services/blobs'
+import type { Clock } from '../../platform/services/clock'
 import { PSD_LIMITS, type PsdLimits } from './psd-limits'
 import type { ParsedPsd } from './psd-parser'
 import { parsePsdInWorker } from './psd-worker-client'

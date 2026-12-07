@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { JobDefinition } from '../../src/jobs/types'
+import type { JobDefinition } from '../../src/platform/jobs/types'
 
 /** Test-only: production registries must not include test.echo. */
 export const TEST_ECHO_JOB: JobDefinition<Record<string, unknown>> = {

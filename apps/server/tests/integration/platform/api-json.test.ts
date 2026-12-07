@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { buildApp } from '../src/app'
-import { API_RAW_JSON_KEYS, API_TIMESTAMP_KEYS, serializeApiTimestamps } from '../src/http/api-json'
+import { buildApp } from '../../../src/app'
+import {
+  API_RAW_JSON_KEYS,
+  API_TIMESTAMP_KEYS,
+  serializeApiTimestamps
+} from '../../../src/platform/http/api-json'
 
 const STAMP = Date.UTC(2026, 10, 9, 4, 5, 6)
 

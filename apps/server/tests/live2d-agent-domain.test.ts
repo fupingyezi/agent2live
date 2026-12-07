@@ -17,7 +17,7 @@ import {
   LIVE2D_RIG_VERIFY_ID
 } from '../src/live2d/rig/agent-definitions'
 import { createLive2DHostDomain, LIVE2D_DOCUMENT_AGENT_SCOPE } from '../src/live2d/agent-domain'
-import type { RequestIds } from '../src/services/request-ids'
+import type { RequestIds } from '../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { validLayerDocumentState } from './helpers/layer-document-state'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'

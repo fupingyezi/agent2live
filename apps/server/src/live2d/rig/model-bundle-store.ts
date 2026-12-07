@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 
 export interface StoredModelBundle {
   sha256: string

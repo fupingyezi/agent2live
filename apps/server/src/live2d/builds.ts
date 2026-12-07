@@ -7,12 +7,12 @@ import {
   type Live2DStage,
   type ModelBuildDto
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
-import type { EventStore } from '../events/store'
-import type { AuditService } from '../services/audit'
-import type { Clock } from '../services/clock'
-import { withEvents } from '../services/events-buffer'
-import type { RequestIds } from '../services/request-ids'
+import { AppError } from '../platform/errors'
+import type { EventStore } from '../platform/events/store'
+import type { AuditService } from '../platform/services/audit'
+import type { Clock } from '../platform/services/clock'
+import { withEvents } from '../platform/services/events-buffer'
+import type { RequestIds } from '../platform/services/request-ids'
 import type { BinderEvidence, BinderResult } from './rig/binder'
 import { buildZipArchive } from './rig/model-archive'
 import type { ModelBundleStore } from './rig/model-bundle-store'

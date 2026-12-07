@@ -18,7 +18,7 @@ import {
   LIVE2D_LAYERS_IMPORT_PSD_ID,
   LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA
 } from '../src/live2d/layers/agent-definitions'
-import { AppError } from '../src/errors'
+import { AppError } from '../src/platform/errors'
 import { createLayerDocumentCandidate, layerCandidatePsdFromAsset } from '../src/live2d/layers/layer-document'
 import { parsePsdBytes } from '../src/live2d/layers/psd-parser'
 import { readLimitedResponseBytes } from '../src/live2d/layers/see-through-download'
@@ -32,8 +32,8 @@ import {
   type SeeThroughProviderConfig,
   type SeeThroughRemoteProviderMode
 } from '../src/live2d/layers/see-through-provider'
-import type { RequestIds } from '../src/services/request-ids'
-import type { SecretResolver } from '../src/services/secret-resolver'
+import type { RequestIds } from '../src/platform/services/request-ids'
+import type { SecretResolver } from '../src/platform/services/secret-resolver'
 import { createTestApp, type TestApp } from './helpers/app'
 import { png } from './helpers/files'
 import { PSD_FIXTURE_HEIGHT, PSD_FIXTURE_WIDTH, fixturePsdBytes } from './helpers/live2d-psd-fixture'

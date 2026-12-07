@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { skillApproveInputSchema, skillRefSchema } from '@agent2live/contracts'
 import { AgentRuntimeError } from '@agent2live/agent-runtime'
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 import type { DiskSkillStore } from './store'
 
 export interface SkillRouteDeps {

@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTestApp } from './helpers/app'
 import { ProviderModelsService } from '../src/services/provider-models'
-import { StaticSecretResolver } from '../src/services/secret-resolver'
+import { StaticSecretResolver } from '../src/platform/services/secret-resolver'
 
 const SECRET_REF = 'sec_01J00000000000000000000000'
 const CHAT_CAPABILITIES = {

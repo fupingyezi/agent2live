@@ -5,7 +5,7 @@ import {
   type CreateGenerationInput,
   type PromptSpecV2
 } from '@agent2live/contracts'
-import type { AgentDomainRegistration } from '../agent/domain'
+import type { AgentDomainRegistration } from '../platform/agent/contracts'
 import type { ToolHandle } from '@agent2live/agent-runtime'
 import {
   ARTWORK_AGENT_SCOPE,
@@ -17,7 +17,7 @@ import {
   type ArtworkPromptSyncSnapshot,
   type ArtworkRunContext
 } from './agent-definitions'
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 import type { GenerationService } from '../services/generations'
 import type { CharacterBriefService } from '../services/character-briefs'
 import type { PromptDraftService } from '../services/prompt-drafts'

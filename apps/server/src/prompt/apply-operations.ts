@@ -5,7 +5,7 @@ import {
   type PromptOperation,
   type PromptSpecV2
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 import { specCoreOf } from './compile'
 
 export interface ApplyOptions {

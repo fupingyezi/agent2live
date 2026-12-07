@@ -4,7 +4,7 @@
  */
 import { z } from 'zod'
 import { validateRigDocument } from '@agent2live/contracts'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import type { Live2DDocumentService } from '../documents'
 import { layerItemsOf, parseRigState } from './document'
 

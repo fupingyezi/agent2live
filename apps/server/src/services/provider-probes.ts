@@ -1,7 +1,7 @@
 import type { ProviderProbeDto, ProviderProbeInput } from '@agent2live/contracts'
 import { ProviderError } from '@agent2live/providers'
-import { AppError } from '../errors'
-import type { Clock } from './clock'
+import { AppError } from '../platform/errors'
+import type { Clock } from '../platform/services/clock'
 import type { ProviderConnectionService } from './provider-connections'
 import type { ProviderRegistry } from './provider-registry'
 

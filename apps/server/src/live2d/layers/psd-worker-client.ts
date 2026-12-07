@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { z } from 'zod'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import { PSD_LIMITS, type PsdLimits } from './psd-limits'
 import type { ParsedPsd } from './psd-parser'
 

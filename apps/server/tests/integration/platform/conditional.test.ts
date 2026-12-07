@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { assertActiveVersion, parseActiveMatch, parseIfMatch, requireIfMatch } from '../src/http/conditional'
+import {
+  assertActiveVersion,
+  parseActiveMatch,
+  parseIfMatch,
+  requireIfMatch
+} from '../../../src/platform/http/conditional'
 
 describe('If-Match', () => {
   it('accepts quoted and bare row versions', () => {

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import {
   BinderBuildError,
   type BinderAdapter,

@@ -10,7 +10,7 @@ import {
   type TargetRequirements
 } from '@agent2live/contracts'
 import type { AgentHarness } from '@agent2live/agent-runtime'
-import type { AppError } from '../src/errors'
+import type { AppError } from '../src/platform/errors'
 import {
   LIVE2D_PREPARATION_AUDIT_MODEL_ID,
   LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
@@ -24,7 +24,7 @@ import {
   toScriptAuditToolResult,
   type ScriptAuditResult
 } from '../src/live2d/preparation/audit-script'
-import type { RequestIds } from '../src/services/request-ids'
+import type { RequestIds } from '../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { transparentSingle, twoSubjects } from './helpers/live2d-preparation-fixtures'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'

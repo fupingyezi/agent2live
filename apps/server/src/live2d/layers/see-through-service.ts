@@ -23,10 +23,10 @@ import {
   LIVE2D_LAYERS_IMPORT_PSD_ID,
   live2dLayerDecomposeDefinition
 } from './agent-definitions'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import { preparationLayerArtAssetId } from '../preparation/layer-art'
-import type { AssetService } from '../../services/assets'
-import type { RequestIds } from '../../services/request-ids'
+import type { AssetService } from '../../platform/services/assets'
+import type { RequestIds } from '../../platform/services/request-ids'
 import type { Live2DDocumentService } from '../documents'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import type { Live2DEditRunService } from '../edit-runs'

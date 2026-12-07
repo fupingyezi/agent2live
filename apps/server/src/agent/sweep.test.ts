@@ -15,9 +15,9 @@ import {
   type SandboxBackend,
   type ToolSideEffect
 } from '@agent2live/agent-runtime'
-import { openDatabase } from '../db/client'
-import { migrate } from '../db/migrate'
-import type { AssetService } from '../services/assets'
+import { openDatabase } from '../platform/db/client'
+import { migrate } from '../platform/db/migrate'
+import type { AssetService } from '../platform/services/assets'
 import type { ProviderConnectionService } from '../services/provider-connections'
 import type { ProviderInvocationService } from '../services/provider-invocations'
 import type { ProviderRegistry } from '../services/provider-registry'

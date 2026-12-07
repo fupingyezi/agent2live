@@ -6,7 +6,7 @@ import {
   promptSyncOutputSchema
 } from '@agent2live/contracts'
 import type { AgentHarness, AgentRunRecord } from '@agent2live/agent-runtime'
-import type { AgentDomainRegistration } from '../agent/domain'
+import type { AgentDomainRegistration, AgentInvocationTracker } from '../platform/agent/contracts'
 import {
   ARTWORK_IMAGE_GENERATE_ID,
   ARTWORK_PROMPT_REVERSE_ID,
@@ -19,11 +19,10 @@ import {
 import { applyPromptSyncOutput } from '../prompt/sync'
 import { buildReverseState, reverseContentHash } from '../prompt/reverse'
 import { validateSuggestionOutput } from '../prompt/suggestion'
-import type { AgentInvocationTracker } from '../agent/adapter'
-import type { AuditService } from '../services/audit'
-import type { Clock } from '../services/clock'
-import { withEvents } from '../services/events-buffer'
-import type { EventStore } from '../events/store'
+import type { AuditService } from '../platform/services/audit'
+import type { Clock } from '../platform/services/clock'
+import { withEvents } from '../platform/services/events-buffer'
+import type { EventStore } from '../platform/events/store'
 
 const FINALIZE_POLL_MS = 100
 const FINALIZE_GRACE_MS = 30_000

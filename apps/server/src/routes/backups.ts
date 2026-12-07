@@ -1,10 +1,10 @@
 import { createReadStream } from 'node:fs'
 import type { FastifyInstance } from 'fastify'
 import { hashCanonical, newId, type CharacterBackupDto } from '@agent2live/contracts'
-import { idsOf, requireIdempotencyKey } from './helpers'
+import { idsOf, requireIdempotencyKey } from '../platform/routes/helpers'
 import { BACKUP_FORMAT_VERSION, type BackupService } from '../services/backups'
-import type { IdempotencyService } from '../services/idempotency'
-import type { JobEngine } from '../jobs/engine'
+import type { IdempotencyService } from '../platform/services/idempotency'
+import type { JobEngine } from '../platform/jobs/engine'
 import { BACKUP_JOB_TYPE } from '../jobs/character-backup'
 
 export function registerBackupRoutes(

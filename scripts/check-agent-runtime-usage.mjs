@@ -163,7 +163,7 @@ export const RULES = [
     files: ['apps/server/src/**'],
     pattern: /\bfetch\s*\(/,
     allow: [
-      'apps/server/src/http/**',
+      'apps/server/src/platform/http/**',
       'apps/server/src/agent/gateway-provider.ts',
       // See-through 适配器与 Provider 适配器同级，直接访问 worker/Space 端点，只由工具运行调用。
       'apps/server/src/live2d/layers/see-through-hf.ts',

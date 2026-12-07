@@ -2,8 +2,8 @@ import { mkdirSync, writeFileSync, mkdtempSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { openDatabase } from '../src/db/client'
-import { migrate } from '../src/db/migrate'
+import { openDatabase } from '../src/platform/db/client'
+import { migrate } from '../src/platform/db/migrate'
 
 const dim = 768
 const count = 10_000

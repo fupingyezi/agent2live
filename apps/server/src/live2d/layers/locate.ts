@@ -6,8 +6,8 @@
 import sharp from 'sharp'
 import { z } from 'zod'
 import { live2dLayerDocumentStateSchema } from '@agent2live/contracts'
-import { AppError } from '../../errors'
-import type { AssetService } from '../../services/assets'
+import { AppError } from '../../platform/errors'
+import type { AssetService } from '../../platform/services/assets'
 import type { Live2DDocumentService } from '../documents'
 import { preparationLayerArtAssetId } from '../preparation/layer-art'
 

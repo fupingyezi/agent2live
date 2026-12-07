@@ -16,12 +16,12 @@ import {
   type ProviderModelSelection,
   type UpdateProviderConnectionInput
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
-import type { Clock } from './clock'
-import type { AuditService } from './audit'
-import type { RequestIds } from './request-ids'
-import { withEvents } from './events-buffer'
-import type { EventStore } from '../events/store'
+import { AppError } from '../platform/errors'
+import type { Clock } from '../platform/services/clock'
+import type { AuditService } from '../platform/services/audit'
+import type { RequestIds } from '../platform/services/request-ids'
+import { withEvents } from '../platform/services/events-buffer'
+import type { EventStore } from '../platform/events/store'
 
 export type { ProviderConnectionDto }
 

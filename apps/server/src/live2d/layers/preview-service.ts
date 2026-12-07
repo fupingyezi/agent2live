@@ -5,8 +5,8 @@ import {
   type LayerOperation,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
-import { AppError } from '../../errors'
-import type { AssetService } from '../../services/assets'
+import { AppError } from '../../platform/errors'
+import type { AssetService } from '../../platform/services/assets'
 
 /**
  * 预览按用途分级：卡片展示复用同一张图，模型自检需要看清边缘，所以取 1024；

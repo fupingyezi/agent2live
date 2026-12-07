@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { JobDefinition } from './types'
+import type { JobDefinition } from '../platform/jobs/types'
 import type { BackupService } from '../services/backups'
 
 export const BACKUP_JOB_TYPE = 'backup.character'

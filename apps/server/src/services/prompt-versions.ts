@@ -8,7 +8,7 @@ import {
   type PromptVersionDto,
   type PromptVersionSummary
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
 
 export type { PromptVersionDto, PromptVersionSummary }

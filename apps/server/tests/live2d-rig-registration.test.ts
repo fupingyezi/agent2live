@@ -27,7 +27,7 @@ import {
   createRigAgentToolHandles
 } from '../src/live2d/rig/agent-tools'
 import type { RigPreviewAdapter } from '../src/live2d/rig/preview-adapter'
-import type { RequestIds } from '../src/services/request-ids'
+import type { RequestIds } from '../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { png } from './helpers/files'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'

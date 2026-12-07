@@ -1,5 +1,5 @@
 import { posix } from 'node:path'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import { MODEL_ARCHIVE_EXTENSIONS, ModelArchiveError, normalizeModelPath } from './model-archive'
 
 /** Cubism 4.2 是当前导出基线；产物记录该版本字符串而不是运行时的真实 Core 版本。 */

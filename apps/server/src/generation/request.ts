@@ -8,7 +8,7 @@ import {
   providerModelSelectionSchema,
   type PromptReference
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 
 const assetId = z.string().regex(/^ast_[0-9A-HJKMNP-TV-Z]{26}$/)
 const generationId = z.string().regex(/^gen_[0-9A-HJKMNP-TV-Z]{26}$/)

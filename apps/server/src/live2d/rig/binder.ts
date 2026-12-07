@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
-import { AppError } from '../../errors'
-import { systemClock, type Clock } from '../../services/clock'
+import { AppError } from '../../platform/errors'
+import { systemClock, type Clock } from '../../platform/services/clock'
 import { connectPsd2Live, type Psd2LiveClient } from './psd2live-client'
 import type { BinderWorkerConfig, BinderWorkerLease } from './worker-manager'
 

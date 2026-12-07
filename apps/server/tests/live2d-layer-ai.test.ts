@@ -39,7 +39,7 @@ import {
   LIVE2D_LAYERS_SCRIPT_ID,
   LIVE2D_LAYERS_VERIFY_ID
 } from '../src/live2d/layers/agent-definitions'
-import type { RequestIds } from '../src/services/request-ids'
+import type { RequestIds } from '../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { jpeg, png } from './helpers/files'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'

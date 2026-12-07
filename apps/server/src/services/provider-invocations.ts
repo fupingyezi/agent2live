@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3'
 import { newId } from '@agent2live/contracts'
-import type { Clock } from './clock'
+import type { Clock } from '../platform/services/clock'
 
 export type InvocationPurpose = 'prompt.reverse' | 'prompt.suggestion' | 'prompt.sync' | 'image.generate'
 

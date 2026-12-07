@@ -11,8 +11,8 @@ import type {
   NewAgentRunRecord,
   PersistedAgentEvent
 } from '@agent2live/agent-runtime'
-import { openDatabase } from '../db/client'
-import { migrate } from '../db/migrate'
+import { openDatabase } from '../platform/db/client'
+import { migrate } from '../platform/db/migrate'
 import { createAgentStore } from './store'
 
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))

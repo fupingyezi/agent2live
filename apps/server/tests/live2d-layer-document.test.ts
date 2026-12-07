@@ -19,7 +19,7 @@ import {
   layersImportPsdInput
 } from '../src/live2d/layers/agent-definitions'
 import { LAYERS_IMPORT_PSD_TOOL_ID, createLayerImportToolHandles } from '../src/live2d/layers/import-tools'
-import type { AppError } from '../src/errors'
+import type { AppError } from '../src/platform/errors'
 import { createLive2DHostDomain } from '../src/live2d/agent-domain'
 import {
   createLayerDocumentCandidate,
@@ -27,7 +27,7 @@ import {
   type LayerCandidatePsd
 } from '../src/live2d/layers/layer-document'
 import { parsePsdBytes } from '../src/live2d/layers/psd-parser'
-import type { RequestIds } from '../src/services/request-ids'
+import type { RequestIds } from '../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import {
   PSD_FIXTURE_HEIGHT,

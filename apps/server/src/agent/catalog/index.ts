@@ -1,5 +1,5 @@
 import type { AgentDefinition } from '@agent2live/agent-runtime'
-import type { AgentDomainRegistration } from '../domain'
+import type { AgentDomainRegistration } from '../../platform/agent/contracts'
 import { coreAgentDefinitions } from '../agent-definitions'
 
 /**

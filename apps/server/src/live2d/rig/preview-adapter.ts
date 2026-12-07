@@ -9,9 +9,9 @@ import {
   type Live2DRigDocumentState,
   type RigOperation
 } from '@agent2live/contracts'
-import { AppError } from '../../errors'
-import type { AssetService } from '../../services/assets'
-import type { BlobStore } from '../../services/blobs'
+import { AppError } from '../../platform/errors'
+import type { AssetService } from '../../platform/services/assets'
+import type { BlobStore } from '../../platform/services/blobs'
 import type { Live2DDocumentService } from '../documents'
 import type { PsdAssetService } from '../layers/psd-assets'
 import { connectPsd2Live, type Psd2LiveClient } from './psd2live-client'

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import { AuditService } from '../src/services/audit'
-import { createTestDatabase } from './helpers/app'
+import { AuditService } from '../../../src/platform/services/audit'
+import { createTestDatabase } from '../../helpers/app'
 
 it('writes audit rows without prompt text and within the caller transaction', () => {
   const { db } = createTestDatabase()

@@ -15,9 +15,9 @@ import {
   type SandboxBackend
 } from '@agent2live/agent-runtime'
 import { buildApp } from '../app'
-import { openDatabase } from '../db/client'
-import { migrate } from '../db/migrate'
-import { systemClock } from '../services/clock'
+import { openDatabase } from '../platform/db/client'
+import { migrate } from '../platform/db/migrate'
+import { systemClock } from '../platform/services/clock'
 import type { Services } from '../services/container'
 import { createAgentStore, type AgentStore } from './store'
 

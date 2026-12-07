@@ -1,6 +1,6 @@
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 import type { ProviderConnectionService } from './provider-connections'
-import type { SecretResolver } from './secret-resolver'
+import type { SecretResolver } from '../platform/services/secret-resolver'
 import type { ProviderModelSelection } from '@agent2live/contracts'
 import {
   OpenAIChatProvider,

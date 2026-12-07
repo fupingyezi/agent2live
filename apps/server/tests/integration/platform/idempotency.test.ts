@@ -3,12 +3,12 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { openDatabase } from '../src/db/client'
-import { migrate } from '../src/db/migrate'
-import { IdempotencyService } from '../src/services/idempotency'
-import { FakeClock } from '../src/services/clock'
+import { openDatabase } from '../../../src/platform/db/client'
+import { migrate } from '../../../src/platform/db/migrate'
+import { IdempotencyService } from '../../../src/platform/services/idempotency'
+import { FakeClock } from '../../../src/platform/services/clock'
 
-const migrations = fileURLToPath(new URL('../migrations', import.meta.url))
+const migrations = fileURLToPath(new URL('../../../migrations', import.meta.url))
 let db: ReturnType<typeof openDatabase>
 let service: IdempotencyService
 let clock: FakeClock

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BlobStore } from '../src/services/blobs'
+import { BlobStore } from '../../../src/platform/services/blobs'
 
 describe('BlobStore', () => {
   it('writes content-addressed 0600 files atomically and deduplicates', () => {

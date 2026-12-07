@@ -14,10 +14,10 @@ import {
   type RigOperation
 } from '@agent2live/contracts'
 import type { ToolHandle } from '@agent2live/agent-runtime'
-import type { AgentDomainRegistration } from '../agent/domain'
-export type { AgentDomainRegistration } from '../agent/domain'
+import type { AgentDomainRegistration } from '../platform/agent/contracts'
+export type { AgentDomainRegistration } from '../platform/agent/contracts'
 import { live2dAgentDefinitions } from './agent-definitions'
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 import type { Live2DDocumentService } from './documents'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from './scope'
 

@@ -5,7 +5,7 @@ import {
   type PromptSuggestionOutput
 } from '@agent2live/contracts'
 import type { ChatContentPart, ChatMessage } from '@agent2live/providers'
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 import { applyPromptOperations } from './apply-operations'
 import { briefToContextText } from './brief-projection'
 import { normalizeText } from './normalize'

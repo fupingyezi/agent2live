@@ -16,10 +16,10 @@ import {
   type ToolHandle
 } from '@agent2live/agent-runtime'
 import { createAgentStore, type AgentStore } from '../agent/store'
-import { openDatabase } from '../db/client'
-import { migrate } from '../db/migrate'
-import { AppError } from '../errors'
-import { systemClock } from '../services/clock'
+import { openDatabase } from '../platform/db/client'
+import { migrate } from '../platform/db/migrate'
+import { AppError } from '../platform/errors'
+import { systemClock } from '../platform/services/clock'
 import type {
   McpCallOptions,
   McpClient,

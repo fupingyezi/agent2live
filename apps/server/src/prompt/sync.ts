@@ -10,7 +10,7 @@ import {
   type PromptSyncResultDto
 } from '@agent2live/contracts'
 import type { ChatMessage } from '@agent2live/providers'
-import { AppError, zodErrorDetails } from '../errors'
+import { AppError, zodErrorDetails } from '../platform/errors'
 import { applyPromptOperations } from './apply-operations'
 
 function parseJsonCandidate(text: string): unknown {

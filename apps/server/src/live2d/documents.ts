@@ -10,12 +10,12 @@ import {
   type Live2DDocumentDto,
   type Live2DEditOperationDto
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
-import type { EventStore } from '../events/store'
-import type { AuditService } from '../services/audit'
-import type { Clock } from '../services/clock'
-import { withEvents, type EventBuffer } from '../services/events-buffer'
-import type { RequestIds } from '../services/request-ids'
+import { AppError } from '../platform/errors'
+import type { EventStore } from '../platform/events/store'
+import type { AuditService } from '../platform/services/audit'
+import type { Clock } from '../platform/services/clock'
+import { withEvents, type EventBuffer } from '../platform/services/events-buffer'
+import type { RequestIds } from '../platform/services/request-ids'
 import { applyLayerOperationBatch, createLayerOperationAssetLookup } from './layers/operation-validator'
 import { parseDocumentState, toDocumentDto, type DocumentRow } from './projects'
 import { hashLive2DDocumentState } from './state'

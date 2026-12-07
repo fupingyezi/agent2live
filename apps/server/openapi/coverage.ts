@@ -1,6 +1,6 @@
 import type { AgentHarness } from '@agent2live/agent-runtime'
 import { buildApp } from '../src/app'
-import type { EventStore } from '../src/events/store'
+import type { EventStore } from '../src/platform/events/store'
 import type { Services } from '../src/services/container'
 import type { OperationSpec } from './manifest/types'
 

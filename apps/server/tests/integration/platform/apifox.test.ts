@@ -8,7 +8,7 @@ import {
   readApifoxEnv,
   readApifoxEnvFile,
   type CommandRunner
-} from '../scripts/apifox-lib'
+} from '../../../scripts/apifox-lib'
 
 describe('apifox import wrapper', () => {
   it('requires token and project id', () => {

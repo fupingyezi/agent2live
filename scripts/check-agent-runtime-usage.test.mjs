@@ -625,7 +625,7 @@ test('provider-fetch rejects a direct fetch in business code', () => {
 
 test('provider-fetch allows the http helpers and the gateway', () => {
   assert.deepEqual(
-    scanFile('apps/server/src/http/origin.ts', "const r = await fetch('https://api.example.com')"),
+    scanFile('apps/server/src/platform/http/origin.ts', "const r = await fetch('https://api.example.com')"),
     []
   )
   assert.deepEqual(

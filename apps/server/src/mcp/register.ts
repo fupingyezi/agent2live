@@ -7,8 +7,8 @@ import {
   type Clock,
   type ToolHandle
 } from '@agent2live/agent-runtime'
-import { AppError } from '../errors'
-import type { AuditService } from '../services/audit'
+import { AppError } from '../platform/errors'
+import type { AuditService } from '../platform/services/audit'
 import type { McpToolCallResult, McpToolDescriptor } from './client'
 import { convertMcpInputSchema, type ConvertedMcpInputSchema } from './json-schema'
 import { mcpContractHash, type ToolDefinitionRecord, type ToolSourceService } from './tool-source'

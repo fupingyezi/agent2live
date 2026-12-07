@@ -6,14 +6,14 @@ import {
   type Live2DLayerDocumentState,
   type Live2DRigDocumentState
 } from '@agent2live/contracts'
-import type { AppError } from '../src/errors'
+import type { AppError } from '../src/platform/errors'
 import {
   assertVersionRigReadyForBuild,
   markVersionRigBound,
   readVersionRigDocument,
   validateVersionRigDocument
 } from '../src/live2d/rig/rig-document'
-import type { RequestIds } from '../src/services/request-ids'
+import type { RequestIds } from '../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'
 

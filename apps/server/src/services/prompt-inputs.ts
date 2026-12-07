@@ -6,14 +6,14 @@ import {
   type PromptInputResult,
   type PromptSpecV2
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
-import { withEvents } from './events-buffer'
-import type { EventStore } from '../events/store'
-import type { Clock } from './clock'
+import { AppError } from '../platform/errors'
+import { withEvents } from '../platform/services/events-buffer'
+import type { EventStore } from '../platform/events/store'
+import type { Clock } from '../platform/services/clock'
 import { specContentHash } from '../prompt/compile'
 import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
-import type { AuditService } from './audit'
-import type { AssetService } from './assets'
+import type { AuditService } from '../platform/services/audit'
+import type { AssetService } from '../platform/services/assets'
 import type { CharacterBriefService } from './character-briefs'
 import {
   EMPTY_STATE,
@@ -23,8 +23,8 @@ import {
 } from './prompt-drafts'
 import type { PromptInputMaterialDto, PromptSubmissionRepository } from './prompt-submissions'
 import type { ProjectService } from './projects'
-import type { RequestIds } from './request-ids'
-import type { UploadedPart } from '../routes/multipart'
+import type { RequestIds } from '../platform/services/request-ids'
+import type { UploadedPart } from '../platform/routes/multipart'
 
 export type { PromptInputResult }
 

@@ -16,11 +16,11 @@ import {
   LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA,
   preparationPlanOutputSchema
 } from '../src/live2d/preparation/agent-definitions'
-import type { AppError } from '../src/errors'
-import { MAX_IMAGE_BYTES } from '../src/images/validate'
+import type { AppError } from '../src/platform/errors'
+import { MAX_IMAGE_BYTES } from '../src/platform/images/validate'
 import type { ProviderConnectionService } from '../src/services/provider-connections'
 import type { ProviderRegistry } from '../src/services/provider-registry'
-import type { RequestIds } from '../src/services/request-ids'
+import type { RequestIds } from '../src/platform/services/request-ids'
 import {
   buildPreparationSpec,
   preparationPlanHash,

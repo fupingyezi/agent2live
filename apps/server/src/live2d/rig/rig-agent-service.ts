@@ -14,7 +14,7 @@ import {
   live2dRigOptimizeDefinition
 } from './agent-definitions'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import type { ProviderConnectionService } from '../../services/provider-connections'
 import { resolveChatSelection } from '../preparation/planner'
 import type { Live2DDocumentService } from '../documents'

@@ -17,7 +17,7 @@ import {
   LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
   LIVE2D_PREPARATION_DEFINITION_VERSION
 } from './agent-definitions'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 
 /** 置信度不足的非结构性视觉阻塞只能作为警告，用户仍可据此决定是否继续。 */
 export const VISION_BLOCKER_CONFIDENCE = 0.75

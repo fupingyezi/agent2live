@@ -5,7 +5,7 @@ import {
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import {
   applyLayerOperationBatch,
   createKnownImageAssetLookup,

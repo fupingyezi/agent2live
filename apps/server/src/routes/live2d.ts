@@ -9,12 +9,12 @@ import {
   type Live2DProjectDto,
   type Live2DProjectVersionDto
 } from '@agent2live/contracts'
-import { etagFor, parseIfMatch } from '../http/conditional'
+import { etagFor, parseIfMatch } from '../platform/http/conditional'
 import type { Live2DDocumentService } from '../live2d/documents'
 import type { Live2DEditRunService } from '../live2d/edit-runs'
 import type { Live2DProjectService } from '../live2d/projects'
-import type { IdempotencyService } from '../services/idempotency'
-import { idsOf, requireIdempotencyKey } from './helpers'
+import type { IdempotencyService } from '../platform/services/idempotency'
+import { idsOf, requireIdempotencyKey } from '../platform/routes/helpers'
 
 export interface Live2DRouteDeps {
   live2dProjects: Live2DProjectService

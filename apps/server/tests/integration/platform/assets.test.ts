@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import sharp from 'sharp'
-import { BlobStore } from '../src/services/blobs'
-import { AssetService } from '../src/services/assets'
-import { createTestApp, createTestDatabase } from './helpers/app'
-import { AuditService } from '../src/services/audit'
-import type { FakeClock } from '../src/services/clock'
-import { assetForm, png, jpeg } from './helpers/files'
-import { buildMultipartTestPayload } from './helpers/http'
+import { BlobStore } from '../../../src/platform/services/blobs'
+import { AssetService } from '../../../src/platform/services/assets'
+import { createTestApp, createTestDatabase } from '../../helpers/app'
+import { AuditService } from '../../../src/platform/services/audit'
+import type { FakeClock } from '../../../src/platform/services/clock'
+import { assetForm, png, jpeg } from '../../helpers/files'
+import { buildMultipartTestPayload } from '../../helpers/http'
 
 async function expectCode(
   fn: () => Promise<unknown> | unknown,

@@ -11,7 +11,7 @@ import {
   LIVE2D_BOARD_GENERATE_AGENT_ID,
   LIVE2D_BOARD_PROMPT_AGENT_ID
 } from '../src/live2d/preparation/agent-definitions'
-import type { RequestIds } from '../src/services/request-ids'
+import type { RequestIds } from '../src/platform/services/request-ids'
 import {
   BoardGenerationService,
   boardSourceAssetId,

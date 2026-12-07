@@ -1,10 +1,10 @@
 import type Database from 'better-sqlite3'
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
 import { hashCanonical, MCP_TOOL_NAME, mcpSourceIdSchema, type ToolSourceDto } from '@agent2live/contracts'
-import { AppError } from '../errors'
-import { AuditService, type AuditInput } from '../services/audit'
-import type { Clock } from '../services/clock'
-import type { SecretResolver } from '../services/secret-resolver'
+import { AppError } from '../platform/errors'
+import { AuditService, type AuditInput } from '../platform/services/audit'
+import type { Clock } from '../platform/services/clock'
+import type { SecretResolver } from '../platform/services/secret-resolver'
 import {
   discoveryLimitOf,
   McpDiscoveryLimitError,

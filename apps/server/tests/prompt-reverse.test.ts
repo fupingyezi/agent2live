@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { getErrorDefinition } from '@agent2live/contracts'
 import { createMockChatProvider, ProviderError } from '@agent2live/providers'
-import { AppError } from '../src/errors'
+import { AppError } from '../src/platform/errors'
 import { createTestApp } from './helpers/app'
 import { multipartPayload, postMetadataOnlyInput, seedProject, specWithAsset } from './helpers/seed-prompt'
 import { png } from './helpers/files'

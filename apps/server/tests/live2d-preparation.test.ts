@@ -5,11 +5,11 @@ import {
   type SuitabilityCheckId,
   type TargetRequirements
 } from '@agent2live/contracts'
-import { AppError } from '../src/errors'
+import { AppError } from '../src/platform/errors'
 import { Live2DPreparationService } from '../src/live2d/preparation/audit-service'
 import { runScriptAudit } from '../src/live2d/preparation/audit-script'
 import type { Live2DProjectService } from '../src/live2d/projects'
-import type { RequestIds } from '../src/services/request-ids'
+import type { RequestIds } from '../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from './helpers/app'
 import { transparentSingle, twoSubjects } from './helpers/live2d-preparation-fixtures'
 import { seedLive2DM0, type Live2DM0Seed } from './helpers/seed-live2d-m0'

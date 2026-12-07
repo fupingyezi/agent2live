@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { VaultFile, addSecret, createVaultState, readSecret } from '../../desktop/src/main/vault'
+import { VaultFile, addSecret, createVaultState, readSecret } from '../../../../desktop/src/main/vault'
 
 const crypto = {
   encryptString: (value: string) => Buffer.from(`enc:${value}`),

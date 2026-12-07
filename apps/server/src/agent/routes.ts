@@ -27,11 +27,11 @@ import {
   type PendingApproval,
   type SandboxBackend
 } from '@agent2live/agent-runtime'
-import { AppError } from '../errors'
-import { parseIfMatch } from '../http/conditional'
-import { corsHeadersFor } from '../http/origin'
+import { AppError } from '../platform/errors'
+import { parseIfMatch } from '../platform/http/conditional'
+import { corsHeadersFor } from '../platform/http/origin'
 import type { AgentStore } from './store'
-import { requireIdempotencyKey } from '../routes/helpers'
+import { requireIdempotencyKey } from '../platform/routes/helpers'
 
 export interface AgentRunRouteDeps {
   harness: AgentHarness

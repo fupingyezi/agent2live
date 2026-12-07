@@ -16,7 +16,7 @@ import {
   skillDtoSchema
 } from '@agent2live/contracts'
 import { generationRequestDisplaySchema, referencePlanSchema } from '../src/generation/request'
-import { API_TIMESTAMP_KEYS } from '../src/http/api-json'
+import { API_TIMESTAMP_KEYS } from '../src/platform/http/api-json'
 import { responseTypeNames, type ResponseTypeName } from './response-types'
 import { applySchemaMeta, schemaMeta } from './schema-meta'
 

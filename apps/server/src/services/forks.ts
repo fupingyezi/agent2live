@@ -11,19 +11,19 @@ import {
   type PatchForkInput,
   type PromptReference
 } from '@agent2live/contracts'
-import { AppError } from '../errors'
+import { AppError } from '../platform/errors'
 import { specContentHash } from '../prompt/compile'
 import { normalizeLegacyFullPrompt } from '../prompt/full-prompt'
-import { withEvents } from './events-buffer'
+import { withEvents } from '../platform/services/events-buffer'
 import { parseObject, type ArtVersionService } from './art-versions'
-import type { AssetService } from './assets'
-import type { AuditService } from './audit'
-import type { Clock } from './clock'
-import type { EventStore } from '../events/store'
+import type { AssetService } from '../platform/services/assets'
+import type { AuditService } from '../platform/services/audit'
+import type { Clock } from '../platform/services/clock'
+import type { EventStore } from '../platform/events/store'
 import { loadForkLinkRow, toForkLinkDto, type ForkLinkRow } from './fork-query'
 import type { ProjectService } from './projects'
 import { readPromptReferences, writePromptReferences, type PromptVersionService } from './prompt-versions'
-import type { RequestIds } from './request-ids'
+import type { RequestIds } from '../platform/services/request-ids'
 
 export interface ForkServiceDeps {
   db: Database.Database

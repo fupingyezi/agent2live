@@ -9,7 +9,7 @@ import {
   type Live2DLayerDocumentItem,
   type Live2DRigDocumentState
 } from '@agent2live/contracts'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import type { Live2DDocumentService } from '../documents'
 
 export function parseRigState(document: Live2DDocumentDto): Live2DRigDocumentState {

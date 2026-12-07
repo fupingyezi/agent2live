@@ -7,7 +7,7 @@ import {
   sha256Hex,
   uploadResponseSchema
 } from '@agent2live/contracts'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import { readLimitedResponseBytes } from './see-through-download'
 import type {
   SeeThroughFetch,

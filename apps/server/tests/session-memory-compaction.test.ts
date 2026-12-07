@@ -13,8 +13,8 @@ import {
   type AgentRunRecord,
   type ProviderChatInput
 } from '@agent2live/agent-runtime'
-import { openDatabase } from '../src/db/client'
-import { migrate } from '../src/db/migrate'
+import { openDatabase } from '../src/platform/db/client'
+import { migrate } from '../src/platform/db/migrate'
 import { createAgentStore } from '../src/agent/store'
 import { agentSessionCompactionDefinition } from '../src/agent/agent-definitions'
 

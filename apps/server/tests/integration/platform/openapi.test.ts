@@ -1,12 +1,16 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { createGenerationInputSchema } from '@agent2live/contracts'
-import { assertManifestCoverage, collectRegisteredRoutes } from '../openapi/coverage'
-import { buildOpenApiDocument, OPENAPI_TITLE } from '../openapi/generate'
-import { manifest } from '../openapi/manifest'
-import { OPENAPI_OUTPUT, renderOpenApi } from '../openapi/pipeline'
-import { buildResponseSchemas, responseTypeNames, zodSchemaToJsonSchema } from '../openapi/schema-registry'
-import { validateManifest, validateOpenApi } from '../openapi/validate'
+import { assertManifestCoverage, collectRegisteredRoutes } from '../../../openapi/coverage'
+import { buildOpenApiDocument, OPENAPI_TITLE } from '../../../openapi/generate'
+import { manifest } from '../../../openapi/manifest'
+import { OPENAPI_OUTPUT, renderOpenApi } from '../../../openapi/pipeline'
+import {
+  buildResponseSchemas,
+  responseTypeNames,
+  zodSchemaToJsonSchema
+} from '../../../openapi/schema-registry'
+import { validateManifest, validateOpenApi } from '../../../openapi/validate'
 
 describe('openapi route coverage', () => {
   it('collects every registered route exactly once without HEAD twins', async () => {

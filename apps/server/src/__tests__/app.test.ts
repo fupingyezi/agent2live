@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildApp } from '../app'
-import { openDatabase } from '../db/client'
-import { migrate } from '../db/migrate'
-import type { EventStore } from '../events/store'
+import { openDatabase } from '../platform/db/client'
+import { migrate } from '../platform/db/migrate'
+import type { EventStore } from '../platform/events/store'
 
 const migrations = fileURLToPath(new URL('../../migrations', import.meta.url))
 const cleanups: Array<() => Promise<void> | void> = []

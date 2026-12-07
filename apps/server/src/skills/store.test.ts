@@ -13,8 +13,8 @@ import {
   type SkillStore
 } from '@agent2live/agent-runtime'
 import { z } from 'zod'
-import { openDatabase } from '../db/client'
-import { migrate } from '../db/migrate'
+import { openDatabase } from '../platform/db/client'
+import { migrate } from '../platform/db/migrate'
 import { createAgentStore } from '../agent/store'
 import { createDiskSkillStore, type DiskSkillStore } from './store'
 

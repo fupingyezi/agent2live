@@ -6,7 +6,7 @@ import {
   type Live2DDecomposeProviderMode,
   type Live2DDecomposeRunProviderMode
 } from '@agent2live/contracts'
-import { AppError } from '../../errors'
+import { AppError } from '../../platform/errors'
 import { createHfSeeThroughProvider, type SeeThroughHfConfig } from './see-through-hf'
 import { createWorkerSeeThroughProvider, type SeeThroughWorkerConfig } from './see-through-worker'
 
