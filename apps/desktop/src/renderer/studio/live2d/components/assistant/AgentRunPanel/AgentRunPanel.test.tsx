@@ -88,6 +88,18 @@ function statusEvent(seq: number, phase: string, progress?: number): AgentRunStr
   })
 }
 
+function liveDelta(stepIndex: number, text: string, emittedAt = 1): AgentRunStreamItem {
+  return {
+    kind: 'live',
+    event: {
+      runId: 'run_1',
+      kind: 'message.delta',
+      payload: { kind: 'message.delta', text, stepIndex },
+      emittedAt
+    }
+  }
+}
+
 function askUserEvent(): AgentRunStreamItem {
   return durableEvent(4, 'tool.call.requested', {
     kind: 'tool.call.requested',
@@ -147,14 +159,14 @@ describe('AgentRunPanel', () => {
     renderPanel()
 
     const panel = screen.getByTestId('agent-run-panel-run_1')
-    expect(within(panel).getByText('思考中')).toBeInTheDocument()
+    expect(within(panel).getByText('模型回复')).toBeInTheDocument()
     expect(within(panel).queryByRole('list')).not.toBeInTheDocument()
     expect(within(panel).queryByText('状态')).not.toBeInTheDocument()
 
     await expandTrace(user)
 
-    expect(within(panel).getByRole('list')).toBeInTheDocument()
-    expect(within(panel).getByText('状态')).toBeInTheDocument()
+    const steps = within(panel).getByRole('list')
+    expect(within(steps).getByText('模型回复')).toBeInTheDocument()
   })
 
   it('resumes the stream from the last durable sequence without losing received events', async () => {
@@ -189,7 +201,7 @@ describe('AgentRunPanel', () => {
 
     renderPanel()
 
-    expect(screen.getByText('准备工具调用')).toBeInTheDocument()
+    expect(screen.getByText('生成图片')).toBeInTheDocument()
     expect(screen.queryByText('image.generate')).not.toBeInTheDocument()
     expect(screen.queryByText('tool.call.requested')).not.toBeInTheDocument()
     expect(screen.queryByText('a'.repeat(64))).not.toBeInTheDocument()
@@ -242,7 +254,8 @@ describe('AgentRunPanel', () => {
 
     const progress = screen.getByRole('progressbar', { name: '运行进度' })
     expect(progress).toHaveAttribute('aria-valuenow', '42')
-    expect(screen.getByText('思考中')).toBeInTheDocument()
+    const steps = screen.getByRole('list')
+    expect(within(steps).getByText('模型回复')).toBeInTheDocument()
   })
 
   it('does not invent a progress percentage when no numeric value is exposed', async () => {
@@ -252,11 +265,41 @@ describe('AgentRunPanel', () => {
     renderPanel()
 
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
-    expect(screen.getByText('思考中')).toBeInTheDocument()
+    expect(screen.getByText('模型回复')).toBeInTheDocument()
 
     await expandTrace(user)
 
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+  })
+
+  it('renders one step for many streamed deltas and shows their sanitized content', async () => {
+    const user = userEvent.setup()
+    const events: AgentRunStreamItem[] = [
+      durableEvent(1, 'status', { kind: 'status', phase: 'thinking', stepIndex: 1 }),
+      ...Array.from({ length: 50 }, (_, index) => liveDelta(1, `片段${String(index)} `, 2 + index)),
+      durableEvent(2, 'assistant.message', {
+        kind: 'assistant.message',
+        text: '',
+        toolCalls: [],
+        stepIndex: 1
+      })
+    ]
+    setHook({ run: makeRun({ status: 'running' }), events })
+
+    renderPanel()
+    await expandTrace(user)
+
+    const steps = screen.getByRole('list')
+    expect(within(steps).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(steps).queryByText('输出文本')).not.toBeInTheDocument()
+    expect(screen.queryByText(/其余 \d+ 步/)).not.toBeInTheDocument()
+
+    await user.click(within(steps).getByText('查看内容'))
+    expect(within(steps).getByText(/片段0/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '运行记录' }))
+    const log = screen.getByRole('list', { name: '运行事件' })
+    expect(within(log).queryByText(/输出文本/)).not.toBeInTheDocument()
   })
 
   it('maps approval controls to the shared approval endpoint without opening the run log', async () => {

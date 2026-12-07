@@ -37,6 +37,7 @@ import { getPendingAgentApproval } from '../../../api/queries'
 import type { AgentApprovalDto, Live2DEditRunDto } from '../../../api/types'
 import type { AgentRunStreamItem } from '@studio/api'
 import { useAgentRun, type AgentRunStreamStatus } from '../../../agents/useAgentRun'
+import { projectRunTasks } from './run-tasks'
 import styles from './AgentRunPanel.module.scss'
 
 export interface AgentRunPanelApproval {
@@ -129,28 +130,6 @@ const EVENT_LABELS: Record<string, string> = {
   'budget.warning': '预算提示',
   'budget.soft_stop': '进入预算收尾',
   error: '错误'
-}
-
-const RUN_PROGRESS_LABELS: Record<string, string> = {
-  'tool.call.requested': '准备工具调用',
-  'tool.call.prepared': '校验工具参数',
-  'tool.call.decided': '确定工具调用',
-  'tool.call.started': '执行工具',
-  'tool.call.completed': '完成工具执行',
-  'tool.result': '收到工具结果',
-  'user.message': '收到输入',
-  'assistant.message': '生成回复',
-  'message.delta': '输出回复',
-  proposal: '生成改动',
-  'child.result': '子任务返回',
-  checkpoint: '保存检查点',
-  'budget.warning': '预算接近上限',
-  'budget.soft_stop': '预算收尾',
-  error: '运行失败'
-}
-
-const STATUS_PHASE_LABELS: Record<string, string> = {
-  thinking: '思考中'
 }
 
 const ACTIVE_STATUS_PROGRESS: Partial<Record<AgentRunStatus, string>> = {
@@ -253,6 +232,7 @@ function agentRunEventViews(events: readonly AgentRunStreamItem[]): AgentRunEven
       continue
     }
     if (item.kind === 'live') {
+      if (item.event.kind === 'message.delta') continue
       const kind = item.event.kind
       views.push({
         key: `live:${index}`,
@@ -363,22 +343,6 @@ function streamPayload(item: AgentRunStreamItem): Record<string, unknown> | null
   return isRecord(item.event.payload) ? item.event.payload : null
 }
 
-/** 默认视图只取最近一条可读进度；原始 kind、工具名和载荷细节留给运行记录。 */
-function latestRunProgress(events: readonly AgentRunStreamItem[]): string | null {
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const item = events[index]
-    if (item === undefined || item.kind === 'finished') continue
-    const kind = item.event.kind
-    if (kind === 'status') {
-      const phase = streamPayload(item)?.['phase']
-      return typeof phase === 'string' ? (STATUS_PHASE_LABELS[phase] ?? '运行中') : '运行中'
-    }
-    const label = RUN_PROGRESS_LABELS[kind]
-    if (label !== undefined) return label
-  }
-  return null
-}
-
 /** 运行时没有统一的百分比字段；只有事件载荷显式给出数值时才渲染确定进度条。 */
 function runtimeProgressValue(events: readonly AgentRunStreamItem[]): number | undefined {
   for (let index = events.length - 1; index >= 0; index -= 1) {
@@ -452,8 +416,9 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   const openQuestions = agentRunOpenQuestions(events)
   const hint = streamHint(streamStatus)
   const eventViews = agentRunEventViews(events)
+  const taskViews = React.useMemo(() => projectRunTasks(events), [events])
   const recentViews = eventViews.slice(-EVENT_LIMIT)
-  const progressLine = latestRunProgress(events) ?? ACTIVE_STATUS_PROGRESS[runStatus] ?? null
+  const progressLine = taskViews.at(-1)?.label ?? ACTIVE_STATUS_PROGRESS[runStatus] ?? null
   const progressValue = runtimeProgressValue(events)
   React.useEffect(() => {
     onProgressChange?.(progressValue ?? null)
@@ -465,23 +430,24 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   const stopReason = stopStatus === null ? null : stopReasonText(stopStatus, run?.errorCode ?? null)
   const paused = runStatus === 'waiting_user' || runStatus === 'waiting_approval'
 
-  // 轨迹里最多三步：最后一步是当前状态，往前的都算已完成。
+  // 轨迹最多三步任务：最后一步是当前状态，往前的都算已完成。
   const traceSteps: ChatRunTraceStep[] = (() => {
-    const visible = eventViews.slice(-TRACE_STEP_LIMIT)
-    return visible.map((view, index) => {
+    const visible = taskViews.slice(-TRACE_STEP_LIMIT)
+    return visible.map((task, index) => {
       const isLast = index === visible.length - 1
-      const next = visible[index + 1]
-      const stopAt = next?.at ?? (isLast && !terminal ? clock : null)
-      const elapsed = view.at === null || stopAt === null ? null : formatElapsed(stopAt - view.at)
+      const stopAt = task.endedAt ?? (isLast && !terminal ? clock : null)
+      const elapsed =
+        task.startedAt === null || stopAt === null ? null : formatElapsed(stopAt - task.startedAt)
       return {
-        id: view.key,
-        label: view.label,
-        status: isLast ? trace : 'completed',
-        ...(elapsed === null ? {} : { elapsed })
+        id: task.id,
+        label: task.label,
+        status: isLast ? trace : task.status,
+        ...(elapsed === null ? {} : { elapsed }),
+        ...(task.content.length === 0 ? {} : { content: task.content })
       }
     })
   })()
-  const hiddenSteps = eventViews.length - traceSteps.length
+  const hiddenSteps = taskViews.length - traceSteps.length
 
   // 运行只暴露审批 id 之外的进度字段；挂起审批按 run 查询，按钮出现前无需理解工具绑定。
   const pendingApprovalQuery = useQuery({
