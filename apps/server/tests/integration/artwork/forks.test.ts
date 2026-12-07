@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { newId } from '@agent2live/contracts'
-import { createTestApp } from './helpers/app'
-import { multipartPayload, postMetadataOnlyInput, seedProject, specWithAsset } from './helpers/seed-prompt'
-import { png } from './helpers/files'
+import { createTestApp } from '../../helpers/app'
+import {
+  multipartPayload,
+  postMetadataOnlyInput,
+  seedProject,
+  specWithAsset
+} from '../../helpers/seed-prompt'
+import { png } from '../../helpers/files'
 
 type Ctx = Awaited<ReturnType<typeof createTestApp>>
 

@@ -24,7 +24,7 @@ import {
 import { openDatabase } from '../src/platform/db/client'
 import { migrate } from '../src/platform/db/migrate'
 import { createLive2DHostDomain, type AgentDomainRegistration } from '../src/live2d/agent-domain'
-import { ARTWORK_AGENT_SCOPE, artworkAgentDefinitions } from '../src/artwork/agent-definitions'
+import { ARTWORK_AGENT_SCOPE, artworkAgentDefinitions } from '../src/domains/artwork'
 import type { Live2DDocumentService } from '../src/live2d/documents'
 import type { AssetService } from '../src/platform/services/assets'
 import type { ProviderConnectionService } from '../src/domains/provider'

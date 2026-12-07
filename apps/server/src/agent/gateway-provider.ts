@@ -13,7 +13,7 @@ import type { ProviderConnectionService } from '../domains/provider'
 import type { ProviderInvocationService } from '../domains/provider'
 import { providerFailureDetail } from '../domains/provider'
 import type { ProviderRegistry } from '../domains/provider'
-import { ARTWORK_PROMPT_REVERSE_ID, ARTWORK_PROMPT_SYNC_ID } from '../artwork/agent-definitions'
+import { ARTWORK_PROMPT_REVERSE_ID, ARTWORK_PROMPT_SYNC_ID } from '../domains/artwork'
 
 function invocationPurpose(definitionId: string): 'prompt.reverse' | 'prompt.sync' | 'prompt.suggestion' {
   if (definitionId === ARTWORK_PROMPT_REVERSE_ID) {

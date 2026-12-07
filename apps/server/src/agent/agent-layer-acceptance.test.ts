@@ -18,7 +18,7 @@ import { systemClock } from '../platform/services/clock'
 import type { Services } from '../services/container'
 import { createAgentStore, type AgentStore } from './store'
 import { coreAgentDefinitions } from './catalog'
-import { artworkAgentDefinitions } from '../artwork/agent-definitions'
+import { artworkAgentDefinitions } from '../domains/artwork'
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 

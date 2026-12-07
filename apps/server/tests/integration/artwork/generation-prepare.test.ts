@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { hashCanonical, type PromptReference } from '@agent2live/contracts'
-import { buildGenerationRequest, planReferences } from '../src/generation/request'
+import { buildGenerationRequest, planReferences } from '../../../src/domains/artwork'
 
 const assetId = (digit: number) => `ast_${'0'.repeat(25)}${digit.toString(36).toUpperCase()}`
 const reference = (digit: number, note = `note-${digit}`): PromptReference => ({

@@ -1,12 +1,12 @@
 import type { FastifyInstance } from 'fastify'
 import { createGenerationInputSchema, generationListQuerySchema, hashCanonical } from '@agent2live/contracts'
 import { AgentRuntimeError, type AgentHarness } from '@agent2live/agent-runtime'
-import { ARTWORK_IMAGE_GENERATE_ID } from '../artwork/agent-definitions'
-import type { ArtworkAgentService } from '../artwork/agent-service'
-import { AppError } from '../platform/errors'
+import { ARTWORK_IMAGE_GENERATE_ID } from '../agent/agent-definitions'
+import type { ArtworkAgentService } from '../agent/agent-service'
+import { AppError } from '../../../platform/errors'
 import type { GenerationService } from '../services/generations'
-import type { IdempotencyService } from '../platform/services/idempotency'
-import { idsOf, requireIdempotencyKey } from '../platform/routes/helpers'
+import type { IdempotencyService } from '../../../platform/services/idempotency'
+import { idsOf, requireIdempotencyKey } from '../../../platform/routes/helpers'
 
 export function registerGenerationRoutes(
   app: FastifyInstance,

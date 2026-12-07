@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { promptReverseOutputSchema } from '@agent2live/contracts'
-import { buildReverseState, type PromptInputSubmissionDto } from '../src/domains/prompt'
-import { specFixture } from './fixtures/spec'
+import { buildReverseState, type PromptInputSubmissionDto } from '../../../src/domains/prompt'
+import { specFixture } from '../../fixtures/spec'
 
 const requirements = [
   { id: 'req_identity', text: '银白长发与蓝色眼睛', strength: 'must' as const },

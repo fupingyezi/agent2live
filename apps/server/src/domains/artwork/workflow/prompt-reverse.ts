@@ -9,29 +9,26 @@ import {
   type PromptSpecV2
 } from '@agent2live/contracts'
 import { AgentRuntimeError, type AgentRunRecord } from '@agent2live/agent-runtime'
-import type { AgentRuntimeBundle } from '../agent/adapter'
-import { ARTWORK_AGENT_DEFINITION_VERSION, ARTWORK_PROMPT_REVERSE_ID } from '../artwork/agent-definitions'
-import {
-  createPromptReverseProjection,
-  type PromptReverseSnapshot
-} from '../artwork/prompt-reverse-projection'
-import { AppError } from '../platform/errors'
-import { withEvents } from '../platform/services/events-buffer'
-import type { EventStore } from '../platform/events/store'
-import type { Clock } from '../platform/services/clock'
-import type { JobHandlerContext } from '../platform/jobs/types'
+import type { AgentRuntimeBundle } from '../../../agent/adapter'
+import { ARTWORK_AGENT_DEFINITION_VERSION, ARTWORK_PROMPT_REVERSE_ID } from '../agent/agent-definitions'
+import { createPromptReverseProjection, type PromptReverseSnapshot } from '../agent/prompt-reverse-projection'
+import { AppError } from '../../../platform/errors'
+import { withEvents } from '../../../platform/services/events-buffer'
+import type { EventStore } from '../../../platform/events/store'
+import type { Clock } from '../../../platform/services/clock'
+import type { JobHandlerContext } from '../../../platform/jobs/types'
 import {
   assertBriefProjection,
   buildReverseState,
   mergeReverseBlocks,
   normalizeLegacyFullPrompt,
   reverseContentHash
-} from '../domains/prompt'
-import type { AuditService } from '../platform/services/audit'
-import type { CharacterBriefService } from '../domains/character'
-import type { PromptDraftDto, PromptDraftService, PromptSubmissionRepository } from '../domains/prompt'
-import type { ProviderConnectionService } from '../domains/provider'
-import type { RequestIds } from '../platform/services/request-ids'
+} from '../../prompt'
+import type { AuditService } from '../../../platform/services/audit'
+import type { CharacterBriefService } from '../../character'
+import type { PromptDraftDto, PromptDraftService, PromptSubmissionRepository } from '../../prompt'
+import type { ProviderConnectionService } from '../../provider'
+import type { RequestIds } from '../../../platform/services/request-ids'
 
 export type { PromptReverseResultDto, PromptReverseResultStatus }
 

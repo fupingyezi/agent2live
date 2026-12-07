@@ -6,6 +6,9 @@ export { CharacterService } from './services/characters'
 export { ProjectService, type ArtProjectDto } from './services/projects'
 export { ProjectTreeService } from './services/project-tree'
 
+/** 项目分支链接的行查询、DTO 转换与分支切片。 */
+export { artProjectForkSlice, loadForkLinkRow, toForkLinkDto, type ForkLinkRow } from './services/fork-query'
+
 /** 角色备份的生成、校验与下载。 */
 export { assertBackupSize, BackupService } from './services/backups'
 

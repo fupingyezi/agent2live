@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { createTestApp } from './helpers/app'
-import { multipartPayload, seedProject, specWithAsset } from './helpers/seed-prompt'
-import { png } from './helpers/files'
+import { createTestApp } from '../../helpers/app'
+import { multipartPayload, seedProject, specWithAsset } from '../../helpers/seed-prompt'
+import { png } from '../../helpers/files'
 
 type Ctx = Awaited<ReturnType<typeof createTestApp>>
 

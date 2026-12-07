@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { AgentDefinition } from '@agent2live/agent-runtime'
 import { live2dAgentDefinitions } from '../live2d/agent-definitions'
 import { lintAgentPrompts } from './prompt-lint'
-import { artworkAgentDefinitions } from '../artwork/agent-definitions'
+import { artworkAgentDefinitions } from '../domains/artwork'
 import { agentDebugChatDefinition, agentSessionCompactionDefinition } from './agent-definitions'
 
 function definition(systemPolicy: string): AgentDefinition {

@@ -5,9 +5,9 @@ import {
   hashCanonical,
   patchForkInputSchema
 } from '@agent2live/contracts'
-import { idsOf, requireIdempotencyKey } from '../platform/routes/helpers'
+import { idsOf, requireIdempotencyKey } from '../../../platform/routes/helpers'
 import type { ForkResultDto, ForkLinkMutationDto, ForkService } from '../services/forks'
-import type { IdempotencyService } from '../platform/services/idempotency'
+import type { IdempotencyService } from '../../../platform/services/idempotency'
 
 export function registerForkRoutes(
   app: FastifyInstance,

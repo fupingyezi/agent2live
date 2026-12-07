@@ -11,18 +11,17 @@ import {
   type PatchForkInput,
   type PromptReference
 } from '@agent2live/contracts'
-import { AppError } from '../platform/errors'
-import { normalizeLegacyFullPrompt, specContentHash } from '../domains/prompt'
-import { withEvents } from '../platform/services/events-buffer'
+import { AppError } from '../../../platform/errors'
+import { normalizeLegacyFullPrompt, specContentHash } from '../../prompt'
+import { withEvents } from '../../../platform/services/events-buffer'
 import { parseObject, type ArtVersionService } from './art-versions'
-import type { AssetService } from '../platform/services/assets'
-import type { AuditService } from '../platform/services/audit'
-import type { Clock } from '../platform/services/clock'
-import type { EventStore } from '../platform/events/store'
-import { loadForkLinkRow, toForkLinkDto, type ForkLinkRow } from './fork-query'
-import type { ProjectService } from '../domains/character'
-import { readPromptReferences, writePromptReferences, type PromptVersionService } from '../domains/prompt'
-import type { RequestIds } from '../platform/services/request-ids'
+import type { AssetService } from '../../../platform/services/assets'
+import type { AuditService } from '../../../platform/services/audit'
+import type { Clock } from '../../../platform/services/clock'
+import type { EventStore } from '../../../platform/events/store'
+import { loadForkLinkRow, toForkLinkDto, type ForkLinkRow, type ProjectService } from '../../character'
+import { readPromptReferences, writePromptReferences, type PromptVersionService } from '../../prompt'
+import type { RequestIds } from '../../../platform/services/request-ids'
 
 export interface ForkServiceDeps {
   db: Database.Database

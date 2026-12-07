@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { validateAgentDefinition } from '@agent2live/agent-runtime'
 import { createArtworkHostDomain } from './agent-domain'
-import { AppError } from '../platform/errors'
-import { specFixture } from '../../tests/fixtures/spec'
+import { AppError } from '../../../platform/errors'
+import { specFixture } from '../../../../tests/fixtures/spec'
 import {
   ARTWORK_AGENT_DEFINITION_VERSION,
   ARTWORK_IMAGE_GENERATE_ID,

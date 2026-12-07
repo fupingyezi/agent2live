@@ -5,7 +5,7 @@ import {
   type CreateGenerationInput,
   type PromptSpecV2
 } from '@agent2live/contracts'
-import type { AgentDomainRegistration } from '../platform/agent/contracts'
+import type { AgentDomainRegistration } from '../../../platform/agent/contracts'
 import type { ToolHandle } from '@agent2live/agent-runtime'
 import {
   ARTWORK_AGENT_SCOPE,
@@ -17,10 +17,10 @@ import {
   type ArtworkPromptSyncSnapshot,
   type ArtworkRunContext
 } from './agent-definitions'
-import { AppError } from '../platform/errors'
+import { AppError } from '../../../platform/errors'
 import type { GenerationService } from '../services/generations'
-import type { CharacterBriefService } from '../domains/character'
-import type { PromptDraftService, PromptSubmissionRepository, PromptVersionService } from '../domains/prompt'
+import type { CharacterBriefService } from '../../character'
+import type { PromptDraftService, PromptSubmissionRepository, PromptVersionService } from '../../prompt'
 
 const artworkRunContextSchema = z.discriminatedUnion('operation', [
   z

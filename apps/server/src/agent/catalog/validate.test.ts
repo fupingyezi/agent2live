@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { HARNESS_BUILTIN_TOOL_IDS, SKILL_TOOL_IDS, type AgentDefinition } from '@agent2live/agent-runtime'
 import { live2dAgentDefinitions } from '../../live2d/agent-definitions'
-import { artworkAgentDefinitions } from '../../artwork/agent-definitions'
+import { artworkAgentDefinitions } from '../../domains/artwork'
 import { coreAgentDefinitions } from './index'
 import { assertValidAgentCatalog, formatAgentCatalogIssues, validateAgentCatalog } from './validate'
 

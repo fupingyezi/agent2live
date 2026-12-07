@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
 import { getErrorDefinition } from '@agent2live/contracts'
 import { createMockChatProvider, ProviderError } from '@agent2live/providers'
-import { AppError } from '../src/platform/errors'
-import { createTestApp } from './helpers/app'
-import { multipartPayload, postMetadataOnlyInput, seedProject, specWithAsset } from './helpers/seed-prompt'
-import { png } from './helpers/files'
+import { AppError } from '../../../src/platform/errors'
+import { createTestApp } from '../../helpers/app'
+import {
+  multipartPayload,
+  postMetadataOnlyInput,
+  seedProject,
+  specWithAsset
+} from '../../helpers/seed-prompt'
+import { png } from '../../helpers/files'
 
 async function prepareDraft(ctx: Awaited<ReturnType<typeof createTestApp>>) {
   const { project } = await seedProject(ctx)

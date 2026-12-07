@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { applyPromptReverseInputSchema, listPromptReverseResultsQuerySchema } from '@agent2live/contracts'
-import { AppError } from '../platform/errors'
-import { parseIfMatch } from '../platform/http/conditional'
-import type { PromptReverseService } from '../services/prompt-reverse'
-import { idsOf } from '../platform/routes/helpers'
+import { AppError } from '../../../platform/errors'
+import { parseIfMatch } from '../../../platform/http/conditional'
+import type { PromptReverseService } from '../workflow/prompt-reverse'
+import { idsOf } from '../../../platform/routes/helpers'
 
 function ifMatchValue(request: FastifyRequest): string | undefined {
   const raw = request.headers['if-match']

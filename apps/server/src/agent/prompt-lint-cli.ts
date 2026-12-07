@@ -1,5 +1,5 @@
 import { live2dAgentDefinitions } from '../live2d/agent-definitions'
-import { artworkAgentDefinitions } from '../artwork/agent-definitions'
+import { artworkAgentDefinitions } from '../domains/artwork'
 import { agentDebugChatDefinition, agentSessionCompactionDefinition } from './agent-definitions'
 import { formatPromptLintIssues, lintAgentPrompts } from './prompt-lint'
 

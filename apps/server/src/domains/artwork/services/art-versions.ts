@@ -1,14 +1,14 @@
 import type Database from 'better-sqlite3'
 import { hashCanonical, newId, type ArtVersionDto, type ArtVersionMutationDto } from '@agent2live/contracts'
-import { AppError } from '../platform/errors'
-import { withEvents } from '../platform/services/events-buffer'
-import type { ProjectService } from '../domains/character'
-import type { PromptVersionService } from '../domains/prompt'
-import type { AssetDto, AssetService } from '../platform/services/assets'
-import type { AuditService } from '../platform/services/audit'
-import type { EventStore } from '../platform/events/store'
-import type { Clock } from '../platform/services/clock'
-import type { RequestIds } from '../platform/services/request-ids'
+import { AppError } from '../../../platform/errors'
+import { withEvents } from '../../../platform/services/events-buffer'
+import type { ProjectService } from '../../character'
+import type { PromptVersionService } from '../../prompt'
+import type { AssetDto, AssetService } from '../../../platform/services/assets'
+import type { AuditService } from '../../../platform/services/audit'
+import type { EventStore } from '../../../platform/events/store'
+import type { Clock } from '../../../platform/services/clock'
+import type { RequestIds } from '../../../platform/services/request-ids'
 
 export type { ArtVersionDto, ArtVersionMutationDto }
 

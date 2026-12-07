@@ -14,7 +14,7 @@ import {
   type ToolHandle
 } from '@agent2live/agent-runtime'
 import type { AgentDomainRegistration } from '../live2d/agent-domain'
-import { ARTWORK_AGENT_SCOPE, artworkAgentDefinitions } from '../artwork/agent-definitions'
+import { ARTWORK_AGENT_SCOPE, artworkAgentDefinitions } from '../domains/artwork'
 import { ProviderError, type ChatProvider, type ChatRequest } from '@agent2live/providers'
 import type { AssetService } from '../platform/services/assets'
 import { AppError } from '../platform/errors'

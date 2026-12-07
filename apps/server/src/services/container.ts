@@ -44,17 +44,19 @@ import {
   PromptSyncService,
   PromptVersionService
 } from '../domains/prompt'
-import { PromptReverseService } from './prompt-reverse'
-import { ArtVersionService } from './art-versions'
-import { GenerationService } from './generations'
-import { ForkService } from './forks'
 import { BackupService } from '../domains/character'
+import {
+  ArtVersionService,
+  ArtworkAgentService,
+  ForkService,
+  GenerationService,
+  PromptReverseService,
+  createArtworkHostDomain,
+  createArtworkImageGenerationTool
+} from '../domains/artwork'
 import { createAgentRuntime, createServerBaseVerifier, type AgentRuntimeBundle } from '../agent/adapter'
 import { assertValidAgentCatalog, collectAgentDefinitions } from '../agent/catalog'
 import { createFileArtifactStore } from '../agent/artifacts'
-import { createArtworkHostDomain } from '../artwork/agent-domain'
-import { ArtworkAgentService } from '../artwork/agent-service'
-import { createArtworkImageGenerationTool } from '../artwork/agent-tools'
 import { createStdioMcpClientFactory } from '../mcp/client'
 import { createToolSourceService } from '../mcp/tool-source'
 import { createDiskSkillStore, type DiskSkillStore } from '../skills/store'

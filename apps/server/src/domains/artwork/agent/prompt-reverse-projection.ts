@@ -5,7 +5,7 @@ import {
   normalizeText,
   reverseMockProtocolMarker,
   type PromptInputSubmissionDto
-} from '../domains/prompt'
+} from '../../prompt'
 
 /** 反推运行所需的领域输入；投影只读取该快照，运行期不再回读草稿。 */
 export interface PromptReverseSnapshot {

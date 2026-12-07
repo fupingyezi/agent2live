@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { hashCanonical, newId } from '@agent2live/contracts'
 import { ProviderError } from '@agent2live/providers'
-import { createTestApp } from './helpers/app'
-import { multipartPayload, seedProject, specWithAsset } from './helpers/seed-prompt'
-import { png } from './helpers/files'
+import { createTestApp } from '../../helpers/app'
+import { multipartPayload, seedProject, specWithAsset } from '../../helpers/seed-prompt'
+import { png } from '../../helpers/files'
 
 type Ctx = Awaited<ReturnType<typeof createTestApp>>
 

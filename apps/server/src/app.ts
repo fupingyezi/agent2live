@@ -12,12 +12,15 @@ import { apiJsonSerializer } from './platform/http/api-json'
 import { toAppError } from './platform/http/errors'
 import { isAllowedCorsOrigin } from './platform/http/origin'
 import { registerAgentRunRoutes } from './agent/routes'
-import { registerArtVersionRoutes } from './routes/art-versions'
+import {
+  registerArtVersionRoutes,
+  registerForkRoutes,
+  registerGenerationRoutes,
+  registerPromptReverseRoutes
+} from './domains/artwork'
 import { registerAssetRoutes } from './platform/routes/assets'
 import { registerBackupRoutes } from './domains/character'
 import { registerCharacterRoutes } from './domains/character'
-import { registerForkRoutes } from './routes/forks'
-import { registerGenerationRoutes } from './routes/generations'
 import { registerJobRoutes } from './platform/routes/jobs'
 import { registerLive2DRoutes } from './routes/live2d'
 import { registerLive2DLayerRoutes } from './routes/live2d-layers'
@@ -30,7 +33,6 @@ import {
   registerPromptSuggestionRoutes,
   registerPromptSyncRoutes
 } from './domains/prompt'
-import { registerPromptReverseRoutes } from './routes/prompt-reverse'
 import { registerProviderRoutes } from './domains/provider'
 import { registerSkillRoutes } from './skills/routes'
 import type { Services } from './services/container'
