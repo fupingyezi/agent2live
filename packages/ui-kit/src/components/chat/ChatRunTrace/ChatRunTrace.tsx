@@ -11,6 +11,8 @@ export interface ChatRunTraceStep {
   label: string
   elapsed?: string
   status: ChatRunTraceStatus
+  /** 任务期间产生的可读输出；存在时步骤行可展开查看。 */
+  content?: string
 }
 
 export interface ChatRunTraceProps {
@@ -73,12 +75,20 @@ export const ChatRunTrace: React.FC<ChatRunTraceProps> = ({
             <ol className={styles.steps}>
               {steps.map((step) => (
                 <li key={step.id} className={styles.step} data-status={step.status}>
-                  <span className={styles.stepIcon} aria-hidden="true">
-                    <StepIcon status={step.status} />
+                  <span className={styles.stepRow}>
+                    <span className={styles.stepIcon} aria-hidden="true">
+                      <StepIcon status={step.status} />
+                    </span>
+                    <span className={styles.stepLabel}>{step.label}</span>
+                    {step.elapsed === undefined ? null : (
+                      <span className={styles.stepElapsed}>{step.elapsed}</span>
+                    )}
                   </span>
-                  <span className={styles.stepLabel}>{step.label}</span>
-                  {step.elapsed === undefined ? null : (
-                    <span className={styles.stepElapsed}>{step.elapsed}</span>
+                  {step.content === undefined || step.content.length === 0 ? null : (
+                    <details className={styles.stepDetails}>
+                      <summary className={styles.stepToggle}>查看内容</summary>
+                      <pre className={styles.stepContent}>{step.content}</pre>
+                    </details>
                   )}
                 </li>
               ))}

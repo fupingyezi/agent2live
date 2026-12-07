@@ -20,13 +20,43 @@
 
 .step {
   display: flex;
-  min-height: 26px;
   padding: 0 10px;
-  align-items: center;
-  gap: 7px;
+  flex-direction: column;
   color: var(--a2l-color-text-secondary);
   font-size: var(--a2l-text-chat-size);
   line-height: 16px;
+}
+
+.stepRow {
+  display: flex;
+  min-height: 26px;
+  align-items: center;
+  gap: 7px;
+}
+
+.stepDetails {
+  margin: 0 0 4px 21px;
+}
+
+.stepToggle {
+  color: var(--a2l-color-accent-strong);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.stepContent {
+  margin: 4px 0 0;
+  padding: var(--a2l-space-2);
+  max-height: 96px;
+  overflow: auto;
+  color: var(--a2l-color-text-secondary);
+  background: var(--a2l-color-surface);
+  border-radius: var(--a2l-radius-sm);
+  font-family: var(--a2l-font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .stepIcon {

@@ -380,6 +380,31 @@ describe('ChatRunTrace', () => {
     expect(onExpandedChange).toHaveBeenCalledWith(true)
     expect(screen.getByRole('list')).toBeVisible()
   })
+
+  it('renders task content inside a collapsed disclosure', () => {
+    render(
+      <ChatRunTrace
+        label="生成回复"
+        defaultExpanded
+        steps={[
+          {
+            id: 'model',
+            label: '模型回复',
+            status: 'running',
+            content: '{"intent":"拆分裙子"}'
+          },
+          { id: 'read', label: '读取图层文档', status: 'completed' }
+        ]}
+      />
+    )
+
+    const details = screen.getByText('{"intent":"拆分裙子"}').closest('details')
+    expect(details).not.toBeNull()
+    expect(details).not.toHaveAttribute('open')
+    expect(screen.getByText('查看内容')).toBeVisible()
+    expect(screen.getAllByText('查看内容')).toHaveLength(1)
+    expect(screen.getByText('读取图层文档')).toBeVisible()
+  })
 })
 
 describe('ChatNoticeCard', () => {
