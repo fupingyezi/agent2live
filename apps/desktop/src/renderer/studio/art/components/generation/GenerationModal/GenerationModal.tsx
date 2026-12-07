@@ -376,10 +376,7 @@ export const GenerationModal: React.FC<GenerationModalProps> = ({
             />
           </Field>
 
-          <Field
-            label="尺寸"
-            description="2K/4K 由模型决定宽高比；固定比例请选择像素尺寸。"
-          >
+          <Field label="尺寸" description="2K/4K 由模型决定宽高比；固定比例请选择像素尺寸。">
             <Select data-testid="wb3-generation-size" value={size} onValueChange={setSize}>
               {sizes.map((value) => (
                 <option key={value} value={value}>

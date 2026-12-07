@@ -87,9 +87,7 @@ export const ExternalModelImport: React.FC<ExternalModelImportProps> = ({
       <header className={styles.cardHeader}>
         <h2 className={compact ? styles.subTitle : styles.cardTitle}>导入模型包</h2>
       </header>
-      <p className={styles.muted}>
-        导入 .zip 模型包，无需 PSD；会新增待验收构建，不改动现有内容。
-      </p>
+      <p className={styles.muted}>导入 .zip 模型包，无需 PSD；会新增待验收构建，不改动现有内容。</p>
 
       <FileDropZone
         label="选择模型包"

@@ -189,9 +189,7 @@ describe('LayerReviewCanvas', () => {
       />
     )
 
-    expect(
-      screen.getByText('分解服务不可用：连接超时，未返回图层。可重试或导入 PSD。')
-    ).toBeInTheDocument()
+    expect(screen.getByText('分解服务不可用：连接超时，未返回图层。可重试或导入 PSD。')).toBeInTheDocument()
     expect(screen.getByText('错误信息已保留，可在任务详情查看。')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '导入 PSD' })).not.toBeInTheDocument()
   })

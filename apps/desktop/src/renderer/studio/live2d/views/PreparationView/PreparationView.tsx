@@ -954,12 +954,18 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                   {...(message.role === 'assistant' ? { author: '助手' } : {})}
                   actions={
                     message.role === 'user' ? (
-                      <MessageActions role="user" text={message.text} onResend={(text) => startPrompt(text)} />
+                      <MessageActions
+                        role="user"
+                        text={message.text}
+                        onResend={(text) => startPrompt(text)}
+                      />
                     ) : (
                       <MessageActions
                         role="assistant"
                         text={message.text}
-                        {...(retryTarget === undefined ? {} : { onRetry: () => startPrompt(retryTarget.text) })}
+                        {...(retryTarget === undefined
+                          ? {}
+                          : { onRetry: () => startPrompt(retryTarget.text) })}
                       />
                     )
                   }
@@ -1098,9 +1104,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                   <span className={styles.emptyIcon} aria-hidden="true" />
                   <strong>角色板未生成</strong>
                   <span>
-                    {view.boardPrompt === null
-                      ? '先写提示词，再生成角色板'
-                      : '用底栏生成按钮生成角色板'}
+                    {view.boardPrompt === null ? '先写提示词，再生成角色板' : '用底栏生成按钮生成角色板'}
                   </span>
                 </div>
               ) : shownAssetId === null ? (

@@ -190,7 +190,11 @@ describe('AgentChat', () => {
   it('shows the latest twenty conversations and expands the rest on demand', () => {
     const now = Date.now()
     const sessions = Array.from({ length: 25 }, (_, index) =>
-      session({ id: `ases_${String(index)}`, title: `对话 ${String(index)}`, updatedAt: now - index * 60_000 })
+      session({
+        id: `ases_${String(index)}`,
+        title: `对话 ${String(index)}`,
+        updatedAt: now - index * 60_000
+      })
     )
     render(
       <AgentChat
@@ -250,7 +254,8 @@ describe('AgentChat', () => {
     expect(onRenameSession).toHaveBeenCalledWith('ases_old', '新标题')
   })
 
-  it('renders the model slot inside the composer', () => {    render(
+  it('renders the model slot inside the composer', () => {
+    render(
       <AgentChat
         title="图层助手"
         sessions={[]}

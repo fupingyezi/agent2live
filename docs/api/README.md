@@ -45,4 +45,4 @@ CLI 令牌通过 `apifox auth login --with-token` 持久化；需要清除时运
 1. 在 `apps/server/openapi/manifest/` 对应分组增加 `OperationSpec`。
 2. 在 `response-types.ts` 增加响应类型；复杂 Zod 类型加 override。
 3. 运行 `pnpm api:openapi`。
-4. `pnpm exec vitest run apps/server/tests/openapi.test.ts` 必须通过。
+4. `pnpm exec vitest run apps/server/tests/integration/platform/openapi.test.ts` 必须通过。

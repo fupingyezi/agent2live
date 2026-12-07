@@ -54,7 +54,9 @@ export const MessageActions: React.FC<MessageActionsProps> = ({ role, text, onRe
         ]
       : [
           { label: '复制', icon: <Copy size={14} />, onSelect: copy },
-          ...(onRetry === undefined ? [] : [{ label: '重试', icon: <RotateCcw size={14} />, onSelect: onRetry }])
+          ...(onRetry === undefined
+            ? []
+            : [{ label: '重试', icon: <RotateCcw size={14} />, onSelect: onRetry }])
         ]
 
   return (

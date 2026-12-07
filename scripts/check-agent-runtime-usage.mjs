@@ -143,10 +143,10 @@ export const RULES = [
       'apps/server/src/domains/provider/services/provider-probes.ts',
       // image.generate 工具的宿主实现只在共享运行的工具执行内调用图像 Provider。
       'apps/server/src/domains/live2d/preparation/ready-art-provider.ts',
-      // asset.generate 工具的宿主实现同样只在共享运行的工具执行内调用图像 Provider。
-      'apps/server/src/live2d/layers/layer-agent-tools.ts',
-      // artwork.image.generate 工具是立绘生成唯一的 Provider 调用边界。
-      'apps/server/src/artwork/image-generation-tool.ts',
+      // live2d 域的 asset.generate 工具实现只在共享运行的工具执行内调用图像 Provider。
+      'apps/server/src/domains/live2d/layers/agent-tools.ts',
+      // artwork 域的 image.generate 工具是立绘生成唯一的 Provider 调用边界。
+      'apps/server/src/domains/artwork/agent/agent-tools.ts',
       // live2d.board.generate 工具通过共享运行执行，不维护独立工具循环。
       'apps/server/src/domains/live2d/preparation/board-generation.ts'
     ],
@@ -192,10 +192,10 @@ export const RULES = [
       'apps/server/src/application/agent/sweep.test.ts',
       // image.generate 工具的宿主实现经共享运行执行，不构成第二套 Provider 调用循环。
       'apps/server/src/domains/live2d/preparation/ready-art-provider.ts',
-      // asset.generate 工具与 image.generate 同属宿主注入的生成回调。
-      'apps/server/src/live2d/layers/layer-agent-tools.ts',
-      // artwork.image.generate 工具只从宿主取得已组装的 Provider 能力。
-      'apps/server/src/artwork/image-generation-tool.ts',
+      // live2d 域的 asset.generate 工具与 image.generate 同属宿主注入的生成回调。
+      'apps/server/src/domains/live2d/layers/agent-tools.ts',
+      // artwork 域的 image.generate 工具只从宿主取得已组装的 Provider 能力。
+      'apps/server/src/domains/artwork/agent/agent-tools.ts',
       // live2d.board.generate 工具的 Provider 能力由容器注入，调用发生在工具内部。
       'apps/server/src/domains/live2d/preparation/board-generation.ts',
       // 验收测试把该标识当作扫描词，断言运行时包内部零引用，不构成 Provider 依赖。

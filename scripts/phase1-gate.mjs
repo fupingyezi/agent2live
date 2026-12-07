@@ -30,8 +30,8 @@ export const UI_TOKEN_RULES = Object.freeze(['raw-color', 'arbitrary-radius', 'd
 export const MIN_ASSERTIONS_BY_FILE = Object.freeze({
   'packages/contracts/src/art-reference.test.ts': 3,
   'packages/contracts/src/character/character-brief.test.ts': 3,
-  'apps/server/tests/prompt-brief-projection.test.ts': 2,
-  'apps/server/tests/forks.test.ts': 2,
+  'apps/server/tests/integration/prompt/prompt-brief-projection.test.ts': 2,
+  'apps/server/tests/integration/artwork/forks.test.ts': 2,
   'e2e/golden-chain.spec.ts': 1
 })
 
@@ -57,55 +57,55 @@ export const PHASE1_GATES = Object.freeze({
   ),
   'G1-DATA': gate(
     [
-      'apps/server/tests/migrations.test.ts',
-      'apps/server/tests/events-buffer.test.ts',
-      'apps/server/tests/blobs.test.ts',
-      'apps/server/tests/audit.test.ts',
-      'apps/server/tests/conditional.test.ts',
-      'apps/server/tests/assets.test.ts',
-      'apps/server/tests/characters-projects.test.ts',
-      'apps/server/tests/backups.test.ts'
+      'apps/server/tests/integration/platform/migrations.test.ts',
+      'apps/server/tests/integration/platform/events-buffer.test.ts',
+      'apps/server/tests/integration/platform/blobs.test.ts',
+      'apps/server/tests/integration/platform/audit.test.ts',
+      'apps/server/tests/integration/platform/conditional.test.ts',
+      'apps/server/tests/integration/platform/assets.test.ts',
+      'apps/server/tests/integration/character/characters-projects.test.ts',
+      'apps/server/tests/integration/character/backups.test.ts'
     ],
     []
   ),
   'G1-JOBS': gate(
     [
-      'apps/server/tests/jobs.test.ts',
-      'apps/server/tests/jobs-idempotency.test.ts',
-      'apps/server/tests/idempotency.test.ts',
-      'apps/server/tests/wiring.test.ts'
+      'apps/server/tests/integration/platform/jobs.test.ts',
+      'apps/server/tests/integration/platform/jobs-idempotency.test.ts',
+      'apps/server/tests/integration/platform/idempotency.test.ts',
+      'apps/server/tests/integration/app/wiring.test.ts'
     ],
     []
   ),
   'G1-PROMPT': gate(
     [
-      'apps/server/tests/prompt-compile.test.ts',
-      'apps/server/tests/prompt-brief-projection.test.ts',
-      'apps/server/tests/prompt-operations.test.ts',
-      'apps/server/tests/prompt-drafts.test.ts',
-      'apps/server/tests/prompt-reverse-parse.test.ts',
-      'apps/server/tests/prompt-reverse.test.ts',
-      'apps/server/tests/prompt-suggestion-parse.test.ts',
-      'apps/server/tests/prompt-suggestions.test.ts'
+      'apps/server/tests/integration/prompt/prompt-compile.test.ts',
+      'apps/server/tests/integration/prompt/prompt-brief-projection.test.ts',
+      'apps/server/tests/integration/prompt/prompt-operations.test.ts',
+      'apps/server/tests/integration/prompt/prompt-drafts.test.ts',
+      'apps/server/tests/integration/artwork/prompt-reverse-parse.test.ts',
+      'apps/server/tests/integration/artwork/prompt-reverse.test.ts',
+      'apps/server/tests/integration/prompt/prompt-suggestion-parse.test.ts',
+      'apps/server/tests/integration/prompt/prompt-suggestions.test.ts'
     ],
     []
   ),
   'G1-ART': gate(
     [
-      'apps/server/tests/providers.test.ts',
-      'apps/server/tests/secrets-contract.test.ts',
-      'apps/server/tests/secrets-vault.test.ts',
-      'apps/server/tests/generation-prepare.test.ts',
-      'apps/server/tests/generation.test.ts',
-      'apps/server/tests/art-versions.test.ts',
-      'apps/server/tests/api-json.test.ts',
-      'apps/server/tests/http-errors.test.ts',
+      'apps/server/tests/integration/provider/providers.test.ts',
+      'apps/server/tests/integration/provider/secrets-contract.test.ts',
+      'apps/server/tests/integration/platform/secrets-vault.test.ts',
+      'apps/server/tests/integration/artwork/generation-prepare.test.ts',
+      'apps/server/tests/integration/artwork/generation.test.ts',
+      'apps/server/tests/integration/artwork/art-versions.test.ts',
+      'apps/server/tests/integration/platform/api-json.test.ts',
+      'apps/server/tests/integration/platform/http-errors.test.ts',
       'packages/providers/tests/mock.test.ts',
       'packages/providers/tests/seedream.test.ts'
     ],
     []
   ),
-  'G1-FORK': gate(['apps/server/tests/forks.test.ts'], []),
+  'G1-FORK': gate(['apps/server/tests/integration/artwork/forks.test.ts'], []),
   'G1-UI': gate(
     [
       'packages/ui-kit/tests/button.test.tsx',

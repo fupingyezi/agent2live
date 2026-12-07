@@ -34,6 +34,7 @@
     "check:tsx-style": "node scripts/check-tsx-style.mjs",
     "check:code-comments": "node scripts/check-code-comments.mjs",
     "check:module-boundaries": "node scripts/check-module-boundaries.mjs",
+    "check:structure": "node --test scripts/repository-structure.test.mjs && node scripts/check-repository-structure.mjs",
     "check:code-style": "node --test scripts/code-style.test.mjs scripts/module-boundaries.test.mjs && pnpm check:tsx-style && pnpm check:code-comments && pnpm check:module-boundaries",
     "check:agent-runtime": "node --test scripts/check-agent-runtime-usage.test.mjs && node scripts/check-agent-runtime-usage.mjs",
     "lint:agent-prompts": "tsx apps/server/src/application/agent/prompt-lint-cli.ts",
@@ -56,7 +57,7 @@
     "phase0.5:evidence": "node scripts/write-phase0.5-evidence.mjs",
     "phase0:evidence": "node scripts/write-gate-evidence.mjs",
     "phase0:docs": "node scripts/check-official-sources.mjs",
-    "check": "pnpm format:check && pnpm check:code-style && pnpm check:agent-runtime && pnpm lint:agent-prompts && pnpm typecheck && pnpm test && pnpm test:gate && pnpm check:plans-ignored && pnpm check:no-prohibited",
+    "check": "pnpm format:check && pnpm check:structure && pnpm check:code-style && pnpm check:agent-runtime && pnpm lint:agent-prompts && pnpm typecheck && pnpm test && pnpm test:gate && pnpm check:plans-ignored && pnpm check:no-prohibited",
     "bench:data": "pnpm --filter @agent2live/server bench:data",
     "token:lint": "node scripts/token-lint.mjs"
   },

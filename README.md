@@ -99,8 +99,20 @@ Live2D 制作链路收敛为四个用户可理解的工作台，每段自带验�
 apps/
   desktop/    Electron 桌面壳（Studio 工作台 + Pet 桌宠窗口 + sidecar 拉起）
   server/     Fastify sidecar 本地服务（REST/SSE、任务、生成编排、SQLite）
+    src/
+      index.ts       进程入口
+      app/           Fastify 装配、鉴权、错误边界、配置、endpoint、DI 组合根
+      platform/      DB、事件、HTTP、Job、审计、Blob、资产、时钟等基础设施
+      application/   跨领域 Agent、MCP、Sandbox、Skill 与工具编排
+      domains/       character / prompt / artwork / provider / live2d
+                     （各自持有 routes、services、Agent 定义与同目录单测）
+    tests/
+      integration/<domain>/  跨 HTTP、SQLite、Worker 的集成测试
+      helpers/               测试辅助
+      fixtures/              测试夹具
 packages/
-  contracts/      跨端契约：Zod Schema + DTO 唯一事实源
+  contracts/      跨端契约：Zod Schema + DTO 唯一事实源（按 agent/character/
+                  live2d/prompt/provider/system 归档）
   ui-kit/  无业务语义的共享组件库与设计 token
   live2d-runtime/ 统一 Live2D Runtime 封装（Studio 与桌宠同核心）
   logging/        结构化日志
@@ -113,6 +125,8 @@ e2e/          Playwright E2E（驱动真实 Electron，视觉基线）
 scripts/      质量门、AST 代码风格检查、打包、证据收集
 spikes/       可行性验证原型（Codex/Claude probe、PSD2Live 等）
 ```
+
+Sidecar 是 domain-first 的模块化单体：`domains/<name>/` 内部可以有 `routes/` 与 `services/`，但它们只服务该领域，仓库级不再有平铺的 `apps/server/src/routes/`、`apps/server/src/services/` 或 `apps/server/src/live2d/`。普通单服务若只有一组相关能力，仍可按传统 layer-first 组织；这里的领域拆分针对的是同时承载多个业务能力的 sidecar。完整边界见 [ADR 0010](docs/decisions/0010-domain-oriented-sidecar-layout.md)。
 
 ## 快速开始
 
@@ -164,7 +178,7 @@ pnpm typecheck         # 全仓类型检查
 pnpm test              # Vitest 单元测试
 pnpm test:e2e          # Playwright E2E（真实 Electron + mock provider）
 pnpm format            # Prettier 格式化
-pnpm check             # 完整质量门：format + AST 代码风格 + typecheck + test + gate
+pnpm check             # 完整质量门：format + structure + AST 代码风格 + typecheck + test + gate
 pnpm build             # 构建全部 workspace 包
 pnpm pack:desktop      # 打包桌面端
 pnpm api:openapi       # 生成 / 校验 OpenAPI 文档

@@ -407,7 +407,7 @@ test('blocks when a required Vitest file is absent from the report', () => {
   const evidence = validEvidence()
   mutateVitest(evidence, (report) => {
     report.testResults = report.testResults.filter(
-      (result) => !result.name.endsWith('apps/server/tests/forks.test.ts')
+      (result) => !result.name.endsWith('apps/server/tests/integration/artwork/forks.test.ts')
     )
   })
   const result = evaluate({ evidence })

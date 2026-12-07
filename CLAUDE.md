@@ -17,14 +17,15 @@ pnpm install                  # Node >=22 <23，pnpm 11（corepack）
 pnpm dev                      # 先构建 server，再并行启动 sidecar（watch 模式）与 Electron
 pnpm typecheck                # 全仓类型检查（workspace + root + e2e + spikes）
 pnpm test                     # Vitest 单元测试（node 项目 + ui-kit 项目）
-pnpm test <文件路径>           # 运行单个测试文件，如 pnpm test packages/contracts/src/prompt.test.ts
+pnpm test <文件路径>           # 运行单个测试文件，如 pnpm test packages/contracts/src/prompt/prompt.test.ts
 pnpm test:e2e                 # Playwright E2E（真实 Electron + mock provider，workers=1）
 pnpm test:e2e workbench.spec.ts   # 运行单个 E2E spec
 pnpm test:real-providers      # 真实云 Provider 冒烟（可选，需 .env 配置）
 pnpm format                   # Prettier 格式化；format:check 只检查
+pnpm check:structure          # 目录完成态检查（无仓库级 routes/services、无平铺契约与测试）
 pnpm check:code-style         # 自研 AST 代码风格检查（见下方"强制代码风格"）
 pnpm token:lint               # 设计 token 检查（无裸色值等）
-pnpm check                    # 完整质量门：format + code-style + typecheck + test + gate
+pnpm check                    # 完整质量门：format + structure + code-style + agent-runtime + typecheck + test + gate
 pnpm build                    # 构建全部 workspace 包
 pnpm api:openapi              # 生成 / 校验 docs/api/openapi.json
 pnpm native:electron          # 为 Electron 重编原生模块（better-sqlite3 等）
@@ -42,7 +43,7 @@ pnpm monorepo：Electron 桌面壳（`apps/desktop`）+ Fastify sidecar 服务�
 
 ### Sidecar 启动与鉴权握手
 
-关键文件：`apps/desktop/src/main/sidecar.ts`、`apps/server/src/index.ts`、`apps/server/src/endpoint.ts`、`apps/desktop/src/renderer/shared/http/client.ts`。
+关键文件：`apps/desktop/src/main/sidecar.ts`、`apps/server/src/index.ts`（进程入口）、`apps/server/src/app/app.ts`（Fastify 装配）、`apps/server/src/app/endpoint.ts`（endpoint 文件）、`apps/server/src/app/container.ts`（DI 组合根）、`apps/desktop/src/renderer/shared/http/client.ts`。
 
 1. Electron main 启动 sidecar（utilityProcess，运行 `apps/server/dist/index.cjs`），传入 `AGENT2LIVE_DATA_DIR`。
 2. Server 监听 `127.0.0.1`，自己生成 32 字节随机 token，原子写入 `<dataDir>/runtime/endpoint.json`（`{baseUrl, token, pid}`，mode 0600）。
@@ -52,17 +53,29 @@ pnpm monorepo：Electron 桌面壳（`apps/desktop`）+ Fastify sidecar 服务�
 
 ### Server 请求流（apps/server/src）
 
-- `index.ts`（组装根）→ `app.ts`（Fastify wiring + auth hook + 错误处理）→ `routes/*.ts` → `services/*.ts`。
-- **DI 为手写构造注入**：`services/container.ts:createServices()` 按依赖序实例化全部服务；route 只接收所需服务。
+- `index.ts`（进程入口）→ `app/app.ts`（Fastify wiring + auth hook + 错误处理）→ `domains/<name>/routes/*.ts` → `domains/<name>/services/*.ts`；平台级端点（jobs、assets）在 `platform/routes/`，`/health` 与 SSE 在 `app/app.ts` 注册。
+- **DI 为手写构造注入**：`apps/server/src/app/container.ts:createServices()` 按依赖序实例化全部服务；route 只接收所需服务。
 - Route 输入用 `@agent2live/contracts` 的 zod schema 校验，**不要在 route 里内联定义 schema**。
 - 错误：任何地方 throw `AppError('<CODE>', details)`，统一转 RFC 7807 `ProblemDetails`（`application/problem+json`）。
-- 数据库：better-sqlite3 + WAL + sqlite-vec，**无 ORM**；迁移是 `apps/server/migrations/` 下的纯 SQL 文件（`db/migrate.ts` 顺序应用）。
-- 并发控制：`if-match` ETag + `idempotency-key` header（`routes/helpers.ts`、`services/idempotency.ts`）。
-- Blob store：内容寻址 `<dataDir>/blobs/sha256/`，tmp+rename 写入；同一 sha256 全库只有一条 assets 行（去重 + provenance）。
+- 数据库：better-sqlite3 + WAL + sqlite-vec，**无 ORM**；迁移是 `apps/server/migrations/` 下的纯 SQL 文件（`platform/db/migrate.ts` 顺序应用）。
+- 并发控制：`if-match` ETag + `idempotency-key` header（`platform/routes/helpers.ts`、`platform/services/idempotency.ts`）。
+- Blob store：内容寻址 `<dataDir>/blobs/sha256/`，tmp+rename 写入；同一 sha256 全库只有一条 assets 行（去重 + provenance）；实现位于 `platform/services/blobs.ts`。
+
+### 目录边界（ADR 0010）
+
+`apps/server/src` 固定为 `index.ts`、`app/`、`platform/`、`application/`、`domains/{character,prompt,artwork,provider,live2d}`：
+
+- `app`：进程启动、Fastify 装配、鉴权、错误边界、配置与依赖注入组合根。
+- `platform`：数据库、事件、HTTP、Job、审计、Blob、资产、时钟等基础设施，**不依赖任何领域**。
+- `application`：跨领域 Agent、MCP、Sandbox、Skill 与工具编排，可依赖多个领域的公共入口。
+- `domains`：业务状态、规则、用例和 HTTP 入口；领域内部的 `routes/`、`services/` 只服务该领域。
+- 依赖方向：`app -> application -> domains -> platform`；领域之间只经目标领域的 `index.ts` 公共入口导入，领域不得导入 `app`，领域内部使用相对导入。
+- `packages/contracts/src/` 按 `agent/ character/ live2d/ prompt/ provider/ system/` 归档，源码根只保留 `index.ts`；包 `exports` 公共子路径保持稳定。
+- `pnpm check:structure` 锁定完成态目录，`pnpm check:module-boundaries` 锁定跨领域导入方向。
 
 ### 后台任务（强不变量）
 
-`jobs/engine.ts` 是 SQLite 持久化任务队列（250ms 轮询、5 分钟租约、可恢复）。**"让 AI 做事"的 route 只创建 job 并返回 202 + jobId，绝不在 HTTP 请求内同步调用模型**（ADR 0005）。
+`platform/jobs/engine.ts` 是 SQLite 持久化任务队列（250ms 轮询、5 分钟租约、可恢复）。**"让 AI 做事"的 route 只创建 job 并返回 202 + jobId，绝不在 HTTP 请求内同步调用模型**（ADR 0005）。
 
 ### 事件与 SSE
 
@@ -135,6 +148,7 @@ Live2D 当前数据模型见 `docs/architecture/2026-11-27-live2d-document-model
 ## 测试约定
 
 - 单测与源码同目录放置：`*.test.ts` / `*.test.tsx` 或 `__tests__/` 目录。scripts 自身的测试用 `node --test`。
+- 跨 HTTP、SQLite、Worker 或多个领域的集成测试放 `apps/server/tests/integration/<domain>/`；辅助代码在 `apps/server/tests/helpers/`，夹具在 `apps/server/tests/fixtures/`；`apps/server/tests/` 根目录不放 `*.test.ts`。
 - E2E 驱动真实 Electron（`_electron.launch` + 临时 `AGENT2LIVE_DATA_DIR` + `AGENT2LIVE_E2E=1`，绝不触碰开发者真实 keychain vault）；helper 在 `e2e/helpers/`。视觉基线在 `e2e/visual-baselines/phase1/`。
 - Playwright 默认配置用 mock provider（deterministic mocks 在 `packages/providers/src/mock*.ts`）；真实 provider 走独立配置，opt-in。
 

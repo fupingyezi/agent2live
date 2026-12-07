@@ -706,9 +706,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
       <TechnicalDetailsDisclosure summary="绑定结构">
         <div className={styles.stack}>
           <p className={styles.muted}>
-            {synced
-              ? '绑定与当前图层内容一致。'
-              : '当前绑定需要重做：参数与动作保留。'}
+            {synced ? '绑定与当前图层内容一致。' : '当前绑定需要重做：参数与动作保留。'}
           </p>
           <header className={styles.cardHeader}>
             <span className={styles.subTitle}>

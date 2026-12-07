@@ -40,7 +40,7 @@ writeEvidence('docs/plans/evidence/phase0/G0-DATA/gate-run.json', {
   mode: 'real',
   commands: [
     'pnpm native:node',
-    'LOG_LEVEL=silent pnpm vitest run apps/server/src/__tests__/db.test.ts apps/server/src/__tests__/events.test.ts apps/server/src/__tests__/app.test.ts --reporter=json --outputFile=docs/plans/evidence/phase0/G0-DATA/db-vitest.json',
+    'LOG_LEVEL=silent pnpm vitest run apps/server/tests/integration/platform/db.test.ts apps/server/tests/integration/platform/events.test.ts apps/server/src/app/__tests__/app.test.ts --reporter=json --outputFile=docs/plans/evidence/phase0/G0-DATA/db-vitest.json',
     'pnpm bench:data',
     'pnpm native:electron',
     'pnpm pack:desktop',

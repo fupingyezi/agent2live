@@ -14,6 +14,7 @@ import {
   scanClaimSources,
   verifyPackagedSkillArtifact
 } from './phase2-gate.mjs'
+import { BUNDLED_SKILL_VERSION } from './package-desktop-checks.mjs'
 
 const PASSING_E2E_STATS = Object.freeze({ expected: 1, unexpected: 0, skipped: 0, flaky: 0 })
 
@@ -229,14 +230,14 @@ test('missing packaged skill manifest fails artifact verification', () => {
       JSON.stringify({
         schemaVersion: 'skill-manifest/1',
         id: 'psd-layer-canvas-assistant',
-        version: '1.0.0',
+        version: BUNDLED_SKILL_VERSION,
         references: [],
         resources: []
       })
     )
     const present = verifyPackagedSkillArtifact(root)
     assert.equal(present.ok, true)
-    assert.equal(present.version, '1.0.0')
+    assert.equal(present.version, BUNDLED_SKILL_VERSION)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

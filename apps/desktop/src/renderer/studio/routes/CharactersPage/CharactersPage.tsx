@@ -361,9 +361,7 @@ export const CharactersPage: React.FC<EmptyProps> = () => {
             >
               {pendingDelete ? (
                 <>
-                  <p>
-                    「{pendingDelete.title}」及其全部美术项目、提示词与生成记录将一并删除，且无法撤销。
-                  </p>
+                  <p>「{pendingDelete.title}」及其全部美术项目、提示词与生成记录将一并删除，且无法撤销。</p>
                   {deleteError ? (
                     <div>
                       <InlineNotice tone="danger">{deleteError}</InlineNotice>

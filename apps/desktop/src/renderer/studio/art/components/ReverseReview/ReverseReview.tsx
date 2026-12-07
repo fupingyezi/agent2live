@@ -167,9 +167,7 @@ export const ReverseReview: React.FC<ReverseReviewProps> = ({
             .finally(() => setBusy(false))
         }}
       >
-        <p>
-          只应用已接收的 {selected.size} 项，其余内容不变，且无法自动回滚。
-        </p>
+        <p>只应用已接收的 {selected.size} 项，其余内容不变，且无法自动回滚。</p>
       </ConfirmModal>
     </section>
   )

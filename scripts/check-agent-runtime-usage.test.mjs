@@ -574,9 +574,9 @@ test('provider-generate allows only the gateway, probes and Agent tool hosts', (
   const files = [
     'apps/server/src/application/agent/gateway-provider.ts',
     'apps/server/src/domains/provider/services/provider-probes.ts',
-    'apps/server/src/artwork/image-generation-tool.ts',
+    'apps/server/src/domains/artwork/agent/agent-tools.ts',
     'apps/server/src/domains/live2d/preparation/ready-art-provider.ts',
-    'apps/server/src/live2d/layers/layer-agent-tools.ts'
+    'apps/server/src/domains/live2d/layers/agent-tools.ts'
   ]
 
   for (const file of files) {
@@ -693,7 +693,7 @@ test('provider-boundary allows the registry, probes, diagnostics and composition
     'apps/server/src/domains/provider/services/provider-diagnostics.ts',
     'apps/server/src/app/container.ts',
     'apps/server/src/application/agent/gateway-provider.ts',
-    'apps/server/src/artwork/image-generation-tool.ts'
+    'apps/server/src/domains/artwork/agent/agent-tools.ts'
   ]
 
   for (const file of files) {

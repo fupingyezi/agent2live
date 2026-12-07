@@ -966,9 +966,7 @@ describe('LayerView', () => {
     await waitForLayerPage()
 
     expect(screen.getByTestId('layer-page')).toHaveAttribute('data-state', 'failed')
-    expect(
-      screen.getByText('分解服务不可用：连接超时，未返回图层。可重试或导入 PSD。')
-    ).toBeInTheDocument()
+    expect(screen.getByText('分解服务不可用：连接超时，未返回图层。可重试或导入 PSD。')).toBeInTheDocument()
     expect(screen.getByTestId('layer-inventory-count')).toHaveTextContent('0 层')
     expect(screen.getByText('分解没有返回图层')).toBeInTheDocument()
     expect(screen.getByTestId('layer-action-status')).toHaveTextContent('已保留错误记录')
