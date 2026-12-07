@@ -141,12 +141,19 @@ export interface GenerationDto {
   promptVersionId: string
   baseArtVersionId: string | null
   providerConnectionId: string | null
-  jobId: string
+  modelId: string | null
+  agentRunId: string
   status: string
   attempts: number
   errorCode: string | null
+  errorMessage: string | null
   progress: number | null
-  request: Record<string, unknown>
+  count: number
+  size: string
+  seed: number | null
+  droppedBlockIds: string[]
+  compiledWarnings: string[]
+  request: Record<string, unknown> | null
   requestHash: string
   candidates: GenerationCandidateDto[]
   createdAt: string
@@ -558,8 +565,8 @@ export class ApiClient {
     count?: number
     size?: string
     seed?: number
-  }): Promise<{ generationId: string; jobId: string; requestHash: string }> {
-    const response = await this.json<{ generationId: string; jobId: string; requestHash: string }>(
+  }): Promise<{ generationId: string; requestHash: string; runId: string }> {
+    const response = await this.json<{ runId: string }>(
       'POST',
       `/api/v1/art-projects/${encodeURIComponent(input.projectId)}/generations`,
       {
@@ -575,7 +582,35 @@ export class ApiClient {
         }
       }
     )
-    return response.body
+    const runId = response.body.runId
+    const generation = await this.waitForGenerationByAgentRun(runId)
+    return { generationId: generation.id, requestHash: generation.requestHash, runId }
+  }
+
+  async getGenerationByAgentRun(agentRunId: string): Promise<GenerationDto> {
+    return (
+      await this.json<GenerationDto>(
+        'GET',
+        `/api/v1/generations/by-agent-run/${encodeURIComponent(agentRunId)}`
+      )
+    ).body
+  }
+
+  // Agent 运行先被受理、随后才在工具内写入 generation 行，因此按 404 重试直到快照出现。
+  async waitForGenerationByAgentRun(agentRunId: string, timeoutMs = 60_000): Promise<GenerationDto> {
+    const deadline = Date.now() + timeoutMs
+    let lastError: unknown = null
+    while (Date.now() < deadline) {
+      try {
+        return await this.getGenerationByAgentRun(agentRunId)
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 404) throw error
+        lastError = error
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    const detail = lastError instanceof Error ? lastError.message : 'generation not created'
+    throw new Error(`generation for agent run ${agentRunId} was not created within ${timeoutMs}ms: ${detail}`)
   }
 
   async getGeneration(generationId: string): Promise<GenerationDto> {

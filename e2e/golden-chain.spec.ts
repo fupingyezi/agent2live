@@ -155,10 +155,8 @@ test('素材到有序参考 PromptVersion、回退、Fork 与备份的完整黄�
       seed: 20261109
     })
     expect(created.requestHash).toMatch(/^[0-9a-f]{64}$/)
-    const generationJob = await api.waitForJob(created.jobId)
-    expect(generationJob.type).toBe('image.generate')
-    expect(generationJob.status).toBe('succeeded')
     const generation = await api.waitForGenerationReady(created.generationId)
+    expect(generation.status).toBe('succeeded')
     const candidate = generation.candidates.find((item) => item.status === 'ready')
     expect(candidate).toBeTruthy()
     expect(candidate!.asset).not.toBeNull()
@@ -305,9 +303,8 @@ test('素材到有序参考 PromptVersion、回退、Fork 与备份的完整黄�
     await parentCard.getByRole('link', { name: '打开工作台', exact: true }).click()
     await expect(page.locator('[data-testid="art-workbench"]')).toBeVisible()
     await expect(page.locator('[data-testid="workbench"]')).toBeVisible({ timeout: 20_000 })
-    await expect(
-      page.locator(`[data-testid="wb3-art-version-row"][data-version-id="${firstArtVersion.id}"]`)
-    ).toHaveAttribute('data-active', 'true')
+    await page.getByRole('button', { name: '打开当前立绘', exact: true }).click()
+    await expect(page.locator('[data-testid="wb3-art-version-view"]')).toContainText('当前立绘')
 
     await page.evaluate((id) => {
       window.location.hash = `#/characters/${encodeURIComponent(id)}`
@@ -318,11 +315,10 @@ test('素材到有序参考 PromptVersion、回退、Fork 与备份的完整黄�
       .getByRole('link', { name: '打开工作台', exact: true })
       .click()
     await expect(page.locator('[data-testid="workbench"]')).toBeVisible({ timeout: 20_000 })
-    await expect(
-      page.locator(`[data-testid="wb3-art-version-row"][data-version-id="${fork.seedArtVersion!.id}"]`)
-    ).toHaveAttribute('data-active', 'true')
+    await page.getByRole('button', { name: '打开当前立绘', exact: true }).click()
+    await expect(page.locator('[data-testid="wb3-art-version-view"]')).toContainText('当前立绘')
     await page.getByRole('button', { name: '更多', exact: true }).click()
-    await page.getByRole('button', { name: '项目信息', exact: true }).click()
+    await page.getByRole('menuitem', { name: /项目信息/ }).click()
     await expect(page.getByRole('dialog', { name: '项目信息' })).toContainText('当前内容')
     checks.workbenchVerified = true
 
@@ -342,7 +338,7 @@ test('素材到有序参考 PromptVersion、回退、Fork 与备份的完整黄�
       promptVersionId: committed.version.id,
       providerConnectionId: provider.id,
       generationId: generation.id,
-      executionJobId: generation.jobId,
+      executionJobId: generation.agentRunId,
       candidateId: candidate!.id,
       firstArtVersionId: firstArtVersion.id,
       secondArtVersionId: secondArtVersion.id,

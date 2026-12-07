@@ -357,7 +357,6 @@ test('shows the candidate baseline and presents a one-to-one replacement', async
       count: 1,
       size: '512x896'
     })
-    await api.waitForJob(firstGeneration.jobId)
     const firstReady = await api.waitForGenerationReady(firstGeneration.generationId)
     const firstCandidate = firstReady.candidates.find((entry) => entry.status === 'ready')!
     const before = await api.getProject(seeded.project.id)
@@ -467,7 +466,6 @@ test('views the current artwork and restores the three views from the URL', asyn
       count: 1,
       size: '512x896'
     })
-    await api.waitForJob(created.jobId)
     const generation = await api.waitForGenerationReady(created.generationId)
     const candidate = generation.candidates.find((entry) => entry.status === 'ready')!
     const project = await api.getProject(seeded.project.id)
@@ -678,7 +676,6 @@ test('exposes only the current artwork without legacy switching controls', async
       count: 1,
       size: '512x896'
     })
-    await api.waitForJob(created.jobId)
     const generation = await api.waitForGenerationReady(created.generationId)
     const candidate = generation.candidates.find((entry) => entry.status === 'ready')!
     const beforeFirst = await api.getProject(seeded.project.id)

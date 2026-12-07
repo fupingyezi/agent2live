@@ -39,7 +39,6 @@ async function seedArtwork(
     size: '512x896',
     seed
   })
-  await api.waitForJob(created.jobId)
   const generation = await api.waitForGenerationReady(created.generationId)
   const first = generation.candidates.find((candidate) => candidate.status === 'ready')
   if (!first) throw new Error('UI evidence generation produced no ready candidate')
