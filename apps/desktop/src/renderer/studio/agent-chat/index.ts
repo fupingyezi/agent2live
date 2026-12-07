@@ -21,3 +21,6 @@ export type { AgentMessageDisplay } from './messages'
 /** 各阶段使用的 Agent surface 标识。 */
 export { AGENT_SURFACES } from './surfaces'
 export type { AgentStage } from './surfaces'
+
+/** 运行内容与助手消息共用的脱敏与截断规则。 */
+export { AGENT_CONTENT_LIMIT, sanitizeAgentContent } from './content'
