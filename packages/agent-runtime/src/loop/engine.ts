@@ -1440,7 +1440,8 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     await input.emitter.emit(checkpointBody(input, input.budget.snapshot().steps))
 
     const stepInput = await input.inbox.claim()
-    await input.emitter.emit({ kind: 'status', phase: 'thinking' })
+    const stepIndex = input.budget.snapshot().steps
+    await input.emitter.emit({ kind: 'status', phase: 'thinking', stepIndex })
     const mediaSection = runtimeMediaSection(runtimeMedia.latest())
     let assembled: {
       messages: AgentMessage[]
@@ -1545,7 +1546,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     try {
       response = await input.gateway.chat({
         runId: input.runId,
-        stepIndex: input.budget.snapshot().steps,
+        stepIndex,
         definitionId: input.definition.id,
         connectionId: input.provider.connectionId,
         modelId: input.provider.modelId,
@@ -1558,7 +1559,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         onDelta: (text) => {
           // 实时片段只走 live 通道，投递失败或 run 中断都不影响持久消息。
           if (cancelled(input.signal)) return
-          void input.emitter.emit({ kind: 'message.delta', text }).catch(() => undefined)
+          void input.emitter.emit({ kind: 'message.delta', text, stepIndex }).catch(() => undefined)
         }
       })
     } catch (error) {
@@ -1606,7 +1607,8 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         toolCalls: response.toolCalls,
         requestHash,
         toolSchemaHash,
-        request
+        request,
+        stepIndex
       })
     }
 

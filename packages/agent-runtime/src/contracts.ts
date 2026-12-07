@@ -105,8 +105,8 @@ export interface CheckpointBudget {
 }
 
 export type AgentChunkBody =
-  | { kind: 'message.delta'; text: string }
-  | { kind: 'status'; phase: string }
+  | { kind: 'message.delta'; text: string; stepIndex?: number }
+  | { kind: 'status'; phase: string; stepIndex?: number }
   | { kind: 'tool.call.requested'; call: ProviderToolCall }
   | { kind: 'tool.call.prepared'; callId: string; inputHash: string; schemaHash: string }
   | {
@@ -133,6 +133,8 @@ export type AgentChunkBody =
   | {
       kind: 'assistant.message'
       text: string
+      /** 产生这条回复的模型步号；与 live delta 的 stepIndex 对应。 */
+      stepIndex?: number
       toolCalls: ProviderToolCall[]
       requestHash: string
       toolSchemaHash: string

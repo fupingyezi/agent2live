@@ -3038,6 +3038,31 @@ describe('runLoop', () => {
     })
     expect(durable.some((event) => event.kind === 'error')).toBe(true)
   })
+
+  it('tags live deltas and the assistant message with the same step index', async () => {
+    const { input, live, durable } = baseInput()
+    const gateway: AgentProviderGateway = {
+      async chat(request) {
+        request.onDelta?.('{"ans')
+        request.onDelta?.('wer":42}')
+        return { text: '{"answer":42}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    expect(live.filter((item) => item.kind === 'message.delta').map((item) => item.payload)).toEqual([
+      { kind: 'message.delta', text: '{"ans', stepIndex: 1 },
+      { kind: 'message.delta', text: 'wer":42}', stepIndex: 1 }
+    ])
+    expect(live.find((item) => item.kind === 'status')?.payload).toEqual({
+      kind: 'status',
+      phase: 'thinking',
+      stepIndex: 1
+    })
+    expect(durable.find((event) => event.kind === 'assistant.message')?.payload).toMatchObject({
+      stepIndex: 1
+    })
+  })
 })
 
 describe('child result output and completion guard', () => {
