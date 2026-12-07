@@ -1,6 +1,6 @@
 # ADR 0010: Domain-oriented sidecar layout
 
-状态：建议
+状态：已接受
 
 日期：2026-12-07
 

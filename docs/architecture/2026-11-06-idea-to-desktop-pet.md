@@ -2899,7 +2899,7 @@ DomainError / ValidationError / ConflictError / SecurityError
 
 #### 错误码注册表
 
-错误码的唯一来源是 `packages/contracts/src/errors.ts`，同时生成 Zod Schema 和 JSON 文档：
+错误码的唯一来源是 `packages/contracts/src/system/errors.ts`，同时生成 Zod Schema 和 JSON 文档：
 
 ```ts
 interface ErrorDefinition {

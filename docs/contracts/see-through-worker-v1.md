@@ -27,7 +27,7 @@ PSD 安全检查。
 | GET  | `/v1/jobs/{id}`        | 任务状态、manifest 和结果元数据                      |
 | GET  | `/v1/jobs/{id}/result` | PSD 字节；必须带 `x-content-sha256`                  |
 
-请求和响应正文由 `packages/contracts/src/see-through.ts` 定义。未知字段必须拒绝，时间格式为
+请求和响应正文由 `packages/contracts/src/live2d/see-through.ts` 定义。未知字段必须拒绝，时间格式为
 RFC 3339 UTC。
 
 ## 限制
