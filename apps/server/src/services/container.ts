@@ -64,64 +64,67 @@ import { createMacSandboxManager } from '../sandbox/manager'
 import { JobEngine } from '../platform/jobs/engine'
 import { createCharacterBackupJob, BACKUP_JOB_TYPE } from '../domains/character'
 import {
+  BoardGenerationService,
+  BoardPromptService,
+  createBoardGenerateCallback,
+  createFakeBinder,
+  createFakeRigPreview,
+  createLayerAgentToolHandles,
+  createLayerAssetGenerateCallback,
+  createLayerDocumentCandidate,
+  createLayerImportToolHandles,
+  createLive2DBuildJob,
+  createLive2DHostDomain,
   createPreparationBoardToolHandles,
   createPreparationObserveCallback,
   createPreparationToolHandles,
-  type InspectCallback
-} from '../live2d/preparation/agent-tools'
-import {
-  createLayerImportToolHandles,
-  type DecomposeCallback,
-  type ImportPsdCallback
-} from '../live2d/layers/import-tools'
-import { createLive2DHostDomain } from '../live2d/agent-domain'
-import { createRigAgentToolHandles } from '../live2d/rig/agent-tools'
-import { RigAgentAdapter } from '../live2d/rig/rig-agent-adapter'
-import { RigAgentService } from '../live2d/rig/rig-agent-service'
-import { createPsd2LiveRigPreview, type RigPreviewAdapter } from '../live2d/rig/preview-adapter'
-import { LayerAgentAdapter } from '../live2d/layers/layer-agent-adapter'
-import { LayerAgentService } from '../live2d/layers/layer-agent-service'
-import { createLayerAgentToolHandles, createLayerAssetGenerateCallback } from '../live2d/layers/agent-tools'
-import { createLayerDocumentCandidate, layerCandidatePsdFromAsset } from '../live2d/layers/layer-document'
-import { Live2DLayerImportService } from '../live2d/layers/layer-imports'
-import { LayerPreviewService } from '../live2d/layers/preview-service'
-import { PsdAssetService, type PsdParse } from '../live2d/layers/psd-assets'
-import {
+  createPsd2LiveBinder,
+  createPsd2LiveRigPreview,
+  createReadyArtGenerateCallback,
+  createRigAgentToolHandles,
   createSeeThroughProvider,
-  resolveSeeThroughProviderConfig,
+  ExternalModelImportService,
+  layerCandidatePsdFromAsset,
+  LayerAgentAdapter,
+  LayerAgentService,
+  LayerPreviewService,
+  Live2DBuildJobService,
+  Live2DBuildService,
+  Live2DDocumentService,
+  Live2DEditRunService,
+  Live2DLayerImportService,
+  Live2DPreparationService,
+  LIVE2D_MODEL_BUILD_JOB_TYPE,
+  Live2DProjectService,
+  ModelBundleStore,
+  ModelPreviewService,
+  preparationLayerArtAssetId,
+  PreparationPlannerService,
+  Psd2LiveWorkerManager,
+  PsdAssetService,
+  ReadyArtService,
+  resolveFakeBinderConfig,
   resolveSeeThroughParameters,
+  resolveSeeThroughProviderConfig,
+  RigAgentAdapter,
+  RigAgentService,
+  runScriptAudit,
   seeThroughConfiguredModes,
   seeThroughProviderConfigFromEnv,
+  SeeThroughService,
+  toScriptAuditToolResult,
+  type BinderAdapter,
+  type DecomposeCallback,
+  type ImportPsdCallback,
+  type InspectCallback,
+  type PsdParse,
+  type RigPreviewAdapter,
+  type SeeThroughFinalizeTiming,
   type SeeThroughProviderConfig,
   type SeeThroughProviderFactory,
   type SeeThroughRemoteProviderMode
-} from '../live2d/layers/see-through-provider'
-import { SeeThroughService, type SeeThroughFinalizeTiming } from '../live2d/layers/see-through-service'
-import { runScriptAudit, toScriptAuditToolResult } from '../live2d/preparation/audit-script'
-import { Live2DPreparationService } from '../live2d/preparation/audit-service'
-import { PreparationPlannerService } from '../live2d/preparation/planner'
-import { ReadyArtService } from '../live2d/preparation/ready-art'
-import { createReadyArtGenerateCallback } from '../live2d/preparation/ready-art-provider'
-import { preparationLayerArtAssetId } from '../live2d/preparation/layer-art'
-import { BoardGenerationService, createBoardGenerateCallback } from '../live2d/preparation/board-generation'
-import { BoardPromptService } from '../live2d/preparation/board-prompt'
+} from '../domains/live2d'
 import { AppError } from '../platform/errors'
-import { Live2DBuildService } from '../live2d/builds'
-import { Live2DDocumentService } from '../live2d/documents'
-import { Live2DEditRunService } from '../live2d/edit-runs'
-import { Live2DProjectService } from '../live2d/projects'
-import {
-  createLive2DBuildJob,
-  Live2DBuildJobService,
-  LIVE2D_MODEL_BUILD_JOB_TYPE
-} from '../live2d/rig/binder-job'
-import { createPsd2LiveBinder, type BinderAdapter } from '../live2d/rig/binder'
-import { createFakeBinder, resolveFakeBinderConfig } from '../live2d/rig/fake-binder'
-import { createFakeRigPreview } from '../live2d/rig/fake-rig-preview'
-import { ModelBundleStore } from '../live2d/rig/model-bundle-store'
-import { ExternalModelImportService } from '../live2d/rig/model-import'
-import { ModelPreviewService } from '../live2d/rig/preview-service'
-import { Psd2LiveWorkerManager } from '../live2d/rig/worker-manager'
 import { withEvents } from '../platform/services/events-buffer'
 
 /** 单机钥匙串只在真正调用远程服务前解析，避免把凭据值写入运行上下文。 */

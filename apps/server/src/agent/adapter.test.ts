@@ -13,7 +13,7 @@ import {
   type SandboxBackend,
   type ToolHandle
 } from '@agent2live/agent-runtime'
-import type { AgentDomainRegistration } from '../live2d/agent-domain'
+import type { AgentDomainRegistration } from '../domains/live2d'
 import { ARTWORK_AGENT_SCOPE, artworkAgentDefinitions } from '../domains/artwork'
 import { ProviderError, type ChatProvider, type ChatRequest } from '@agent2live/providers'
 import type { AssetService } from '../platform/services/assets'

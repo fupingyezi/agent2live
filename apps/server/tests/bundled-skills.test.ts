@@ -30,7 +30,7 @@ import {
   LIVE2D_LAYER_AGENT_SKILL_ID,
   LIVE2D_LAYER_AGENT_SKILL_VERSION,
   live2dLayerScriptDefinition
-} from '../src/live2d/layers/agent-definitions'
+} from '../src/domains/live2d'
 
 const migrations = fileURLToPath(new URL('../migrations', import.meta.url))
 const repoSkillsDir = fileURLToPath(new URL('../../../skills', import.meta.url))

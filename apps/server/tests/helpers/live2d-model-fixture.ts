@@ -1,6 +1,6 @@
 import { deflateRawSync } from 'node:zlib'
-import { buildZipArchive, crc32, type ModelArchiveEntry } from '../../src/live2d/rig/model-archive'
-import { LIVE2D_STANDARD_PARAMETERS } from '../../src/live2d/rig/validation'
+import { buildZipArchive, crc32, type ModelArchiveEntry } from '../../src/domains/live2d/rig/model-archive'
+import { LIVE2D_STANDARD_PARAMETERS } from '../../src/domains/live2d/rig/validation'
 
 const ENCODER = new TextEncoder()
 

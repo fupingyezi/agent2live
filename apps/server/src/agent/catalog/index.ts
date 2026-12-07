@@ -5,7 +5,7 @@ import { coreAgentDefinitions } from '../agent-definitions'
 /**
  * 定义文件的唯一布局约定：
  * - 定义正文只叫 `agent-definitions.ts`，放在它所属的域里；域内还有功能区时放下沉一级
- *   （`live2d/layers`、`live2d/rig`、`live2d/preparation`）。
+ *   （`domains/live2d/layers`、`domains/live2d/rig`、`domains/live2d/preparation`）。
  * - 每个文件导出且只导出一份清单 `<域或功能区>AgentDefinitions`。
  * - 聚合只有两处：域级 `agent-definitions.ts` 汇总功能区，本文件汇总核心与各域。
  * - 域注册文件 `agent-domain.ts` 只负责 scope、工具与快照，不再导出定义。

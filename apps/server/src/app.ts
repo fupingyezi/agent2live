@@ -22,10 +22,12 @@ import { registerAssetRoutes } from './platform/routes/assets'
 import { registerBackupRoutes } from './domains/character'
 import { registerCharacterRoutes } from './domains/character'
 import { registerJobRoutes } from './platform/routes/jobs'
-import { registerLive2DRoutes } from './routes/live2d'
-import { registerLive2DLayerRoutes } from './routes/live2d-layers'
-import { registerLive2DPreparationRoutes } from './routes/live2d-preparation'
-import { registerLive2DRigRoutes } from './routes/live2d-rig'
+import {
+  registerLive2DLayerRoutes,
+  registerLive2DPreparationRoutes,
+  registerLive2DRigRoutes,
+  registerLive2DRoutes
+} from './domains/live2d'
 import { registerMultipart } from './platform/routes/multipart'
 import { registerProjectRoutes } from './domains/character'
 import {

@@ -569,7 +569,7 @@ test('provider-generate allows only the gateway, probes and Agent tool hosts', (
     'apps/server/src/agent/gateway-provider.ts',
     'apps/server/src/domains/provider/services/provider-probes.ts',
     'apps/server/src/artwork/image-generation-tool.ts',
-    'apps/server/src/live2d/preparation/ready-art-provider.ts',
+    'apps/server/src/domains/live2d/preparation/ready-art-provider.ts',
     'apps/server/src/live2d/layers/layer-agent-tools.ts'
   ]
 
@@ -636,14 +636,17 @@ test('provider-fetch allows the http helpers and the gateway', () => {
 
 test('provider-fetch allows only the See-through adapter modules', () => {
   for (const file of [
-    'apps/server/src/live2d/layers/see-through-hf.ts',
-    'apps/server/src/live2d/layers/see-through-worker.ts'
+    'apps/server/src/domains/live2d/layers/see-through-hf.ts',
+    'apps/server/src/domains/live2d/layers/see-through-worker.ts'
   ]) {
     assert.deepEqual(scanFile(file, "const r = await fetch('https://api.example.com')"), [], file)
   }
   assert.deepEqual(
     ruleIds(
-      scanFile('apps/server/src/live2d/layers/see-through-service.ts', "fetch('https://api.example.com')")
+      scanFile(
+        'apps/server/src/domains/live2d/layers/see-through-service.ts',
+        "fetch('https://api.example.com')"
+      )
     ),
     ['provider-fetch']
   )
@@ -777,18 +780,18 @@ test('validateAllowlist reports a /** entry with no scanned file below it', () =
 
 test('validateAllowlist reports a missing See-through adapter entry as stale', () => {
   const stale = validateAllowlist(
-    ['apps/server/src/live2d/layers/see-through-worker.ts'],
+    ['apps/server/src/domains/live2d/layers/see-through-worker.ts'],
     [
       demoRule([
-        'apps/server/src/live2d/layers/see-through-worker.ts',
-        'apps/server/src/live2d/layers/see-through-hf.ts'
+        'apps/server/src/domains/live2d/layers/see-through-worker.ts',
+        'apps/server/src/domains/live2d/layers/see-through-hf.ts'
       ])
     ]
   )
 
   assert.equal(stale.length, 1)
   assert.equal(stale[0].rule, 'stale-allowlist')
-  assert.equal(stale[0].file, 'apps/server/src/live2d/layers/see-through-hf.ts')
+  assert.equal(stale[0].file, 'apps/server/src/domains/live2d/layers/see-through-hf.ts')
 })
 
 test('validateAllowlist reports an entry outside the rule file scope as not scanned', () => {

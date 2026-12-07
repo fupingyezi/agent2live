@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentDefinition } from '@agent2live/agent-runtime'
-import { live2dAgentDefinitions } from '../../live2d/agent-definitions'
-import { live2dLayerAgentDefinitions } from '../../live2d/layers/agent-definitions'
-import { live2dRigAgentDefinitions } from '../../live2d/rig/agent-definitions'
 import { artworkAgentDefinitions } from '../../domains/artwork'
-import { live2dPreparationAgentDefinitions } from '../../live2d/preparation/agent-definitions'
+import {
+  live2dAgentDefinitions,
+  live2dLayerAgentDefinitions,
+  live2dPreparationAgentDefinitions,
+  live2dRigAgentDefinitions
+} from '../../domains/live2d'
 import { coreAgentDefinitions } from './index'
 
 /**
@@ -24,9 +26,12 @@ function keyOf(definition: AgentDefinition): string {
 const DEFINITION_SOURCES: ReadonlyArray<{ file: string; definitions: readonly AgentDefinition[] }> = [
   { file: 'agent/agent-definitions', definitions: coreAgentDefinitions },
   { file: 'domains/artwork/agent/agent-definitions', definitions: artworkAgentDefinitions },
-  { file: 'live2d/layers/agent-definitions', definitions: live2dLayerAgentDefinitions },
-  { file: 'live2d/rig/agent-definitions', definitions: live2dRigAgentDefinitions },
-  { file: 'live2d/preparation/agent-definitions', definitions: live2dPreparationAgentDefinitions }
+  { file: 'domains/live2d/layers/agent-definitions', definitions: live2dLayerAgentDefinitions },
+  { file: 'domains/live2d/rig/agent-definitions', definitions: live2dRigAgentDefinitions },
+  {
+    file: 'domains/live2d/preparation/agent-definitions',
+    definitions: live2dPreparationAgentDefinitions
+  }
 ]
 
 describe('agent catalog coverage', () => {

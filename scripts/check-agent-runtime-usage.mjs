@@ -142,13 +142,13 @@ export const RULES = [
       // 健康探针必须直接调用 provider，它们是 Provider 可用性的唯一观测点。
       'apps/server/src/domains/provider/services/provider-probes.ts',
       // image.generate 工具的宿主实现只在共享运行的工具执行内调用图像 Provider。
-      'apps/server/src/live2d/preparation/ready-art-provider.ts',
+      'apps/server/src/domains/live2d/preparation/ready-art-provider.ts',
       // asset.generate 工具的宿主实现同样只在共享运行的工具执行内调用图像 Provider。
       'apps/server/src/live2d/layers/layer-agent-tools.ts',
       // artwork.image.generate 工具是立绘生成唯一的 Provider 调用边界。
       'apps/server/src/artwork/image-generation-tool.ts',
       // live2d.board.generate 工具通过共享运行执行，不维护独立工具循环。
-      'apps/server/src/live2d/preparation/board-generation.ts'
+      'apps/server/src/domains/live2d/preparation/board-generation.ts'
     ],
     exemptTests: true,
     hint: '业务代码不得直接调用 provider.generate；经 Agent 工具执行'
@@ -169,8 +169,8 @@ export const RULES = [
       'apps/server/src/platform/http/**',
       'apps/server/src/agent/gateway-provider.ts',
       // See-through 适配器与 Provider 适配器同级，直接访问 worker/Space 端点，只由工具运行调用。
-      'apps/server/src/live2d/layers/see-through-hf.ts',
-      'apps/server/src/live2d/layers/see-through-worker.ts'
+      'apps/server/src/domains/live2d/layers/see-through-hf.ts',
+      'apps/server/src/domains/live2d/layers/see-through-worker.ts'
     ],
     exemptTests: true,
     hint: '业务代码不得直接 fetch Provider 端点'
@@ -191,13 +191,13 @@ export const RULES = [
       'apps/server/src/agent/adapter.test.ts',
       'apps/server/src/agent/sweep.test.ts',
       // image.generate 工具的宿主实现经共享运行执行，不构成第二套 Provider 调用循环。
-      'apps/server/src/live2d/preparation/ready-art-provider.ts',
+      'apps/server/src/domains/live2d/preparation/ready-art-provider.ts',
       // asset.generate 工具与 image.generate 同属宿主注入的生成回调。
       'apps/server/src/live2d/layers/layer-agent-tools.ts',
       // artwork.image.generate 工具只从宿主取得已组装的 Provider 能力。
       'apps/server/src/artwork/image-generation-tool.ts',
       // live2d.board.generate 工具的 Provider 能力由容器注入，调用发生在工具内部。
-      'apps/server/src/live2d/preparation/board-generation.ts',
+      'apps/server/src/domains/live2d/preparation/board-generation.ts',
       // 验收测试把该标识当作扫描词，断言运行时包内部零引用，不构成 Provider 依赖。
       'apps/server/src/agent/agent-layer-acceptance.test.ts'
     ],

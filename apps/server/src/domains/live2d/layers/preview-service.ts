@@ -1,0 +1,159 @@
+import sharp from 'sharp'
+import {
+  applyLayerOperations,
+  LayerOperationError,
+  type LayerOperation,
+  type Live2DLayerDocumentState
+} from '@agent2live/contracts'
+import { AppError } from '../../../platform/errors'
+import type { AssetService } from '../../../platform/services/assets'
+
+/**
+ * 预览按用途分级：卡片展示复用同一张图，模型自检需要看清边缘，所以取 1024；
+ * 图层索引缩略图仍是 256（导入期生成，不在这里）。三档各自独立，不再共用一个常量。
+ */
+const PREVIEW_MAX_EDGE = 1024
+
+interface PreviewGeometry {
+  width: number
+  height: number
+  scale: number
+}
+
+export interface PreviewRenderInput {
+  documentId: string
+  state: Live2DLayerDocumentState
+  operations: readonly LayerOperation[] | null
+}
+
+export interface PreviewRenderResult {
+  beforeAssetId: string
+  afterAssetId: string
+  width: number
+  height: number
+}
+
+export interface LayerPreviewServiceDeps {
+  assets: Pick<AssetService, 'openContent' | 'ingestGenerated'>
+}
+
+interface CompositeLayer {
+  input: Buffer
+  left: number
+  top: number
+}
+
+function previewGeometry(width: number, height: number): PreviewGeometry {
+  const fit = Math.min(1, PREVIEW_MAX_EDGE / Math.max(width, height))
+  const previewWidth = Math.max(1, Math.round(width * fit))
+  const previewHeight = Math.max(1, Math.round(height * fit))
+  const scale = Math.min(previewWidth / width, previewHeight / height)
+  return { width: previewWidth, height: previewHeight, scale }
+}
+
+function scaledLayerSize(
+  state: Live2DLayerDocumentState,
+  bbox: readonly number[]
+): {
+  left: number
+  top: number
+  width: number
+  height: number
+} {
+  const geometry = previewGeometry(state.width, state.height)
+  const left = Math.round((bbox[0] ?? 0) * geometry.scale)
+  const top = Math.round((bbox[1] ?? 0) * geometry.scale)
+  return {
+    left,
+    top,
+    width: Math.max(1, Math.round(((bbox[2] ?? 0) - (bbox[0] ?? 0)) * geometry.scale)),
+    height: Math.max(1, Math.round(((bbox[3] ?? 0) - (bbox[1] ?? 0)) * geometry.scale))
+  }
+}
+
+/** 透明度直接折算到 alpha 通道；混合模式暂按普通叠加处理，预览不代表绑定结果。 */
+async function opacityAdjusted(bytes: Buffer, opacity: number): Promise<Buffer> {
+  if (opacity >= 1) return sharp(bytes).ensureAlpha().png().toBuffer()
+  return sharp(bytes).ensureAlpha().linear([1, 1, 1, opacity], [0, 0, 0, 0]).png().toBuffer()
+}
+
+/**
+ * 预览以图层素材合成：图层空间（自身像素资产或包围盒尺寸预览）按缩放贴合到原位置，
+ * 只有旧文档的整篇文档尺寸预览才铺满画布。items 自下而上，合成顺序与画布一致，
+ * 隐藏与全透明层跳过；非 normal 混合模式仍按普通 alpha 叠加，预览只表达大致覆盖关系。
+ */
+export class LayerPreviewService {
+  constructor(private readonly deps: LayerPreviewServiceDeps) {}
+
+  async render(input: PreviewRenderInput): Promise<PreviewRenderResult> {
+    const geometry = previewGeometry(input.state.width, input.state.height)
+    const before = await this.composite(input.state, geometry)
+    let afterState = input.state
+    if (input.operations !== null && input.operations.length > 0) {
+      try {
+        afterState = applyLayerOperations(input.state, input.operations, { actor: 'ai' })
+      } catch (error) {
+        if (error instanceof LayerOperationError) {
+          throw new AppError('REQUEST_INVALID', {
+            reason: `layer preview operations were rejected: ${error.blockers[0]?.code ?? 'UNKNOWN'}`
+          })
+        }
+        throw error
+      }
+    }
+    const after = await this.composite(afterState, geometry)
+    const beforeAsset = await this.ingest(input.documentId, before, geometry)
+    const afterAsset = await this.ingest(input.documentId, after, geometry)
+    return {
+      beforeAssetId: beforeAsset,
+      afterAssetId: afterAsset,
+      width: geometry.width,
+      height: geometry.height
+    }
+  }
+
+  private async composite(state: Live2DLayerDocumentState, geometry: PreviewGeometry): Promise<Buffer> {
+    const layers: CompositeLayer[] = []
+    for (const item of state.items) {
+      if (!item.visible || item.opacity <= 0) continue
+      const layerSized = item.pixelAssetId !== undefined || state.previewSpace === 'layer'
+      const sourceAssetId = item.pixelAssetId ?? item.previewAssetId
+      const source = this.deps.assets.openContent(sourceAssetId)
+      if (!layerSized) {
+        const resized = await sharp(source.bytes)
+          .resize(geometry.width, geometry.height, { fit: 'fill' })
+          .ensureAlpha()
+          .png()
+          .toBuffer()
+        layers.push({ input: await opacityAdjusted(resized, item.opacity), left: 0, top: 0 })
+        continue
+      }
+      const box = scaledLayerSize(state, item.bbox)
+      const resized = await sharp(source.bytes)
+        .resize(box.width, box.height, { fit: 'fill' })
+        .ensureAlpha()
+        .png()
+        .toBuffer()
+      layers.push({ input: await opacityAdjusted(resized, item.opacity), left: box.left, top: box.top })
+    }
+    const base = sharp({
+      create: {
+        width: geometry.width,
+        height: geometry.height,
+        channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 0 }
+      }
+    })
+    return base.composite(layers).png().toBuffer()
+  }
+
+  private async ingest(documentId: string, bytes: Buffer, geometry: PreviewGeometry): Promise<string> {
+    const ingested = await this.deps.assets.ingestGenerated({
+      bytes,
+      mimeType: 'image/png',
+      sourceRef: `live2d-layer-preview:${documentId}`,
+      modelRef: `live2d-layer-preview@${geometry.width}x${geometry.height}`
+    })
+    return ingested.asset.id
+  }
+}

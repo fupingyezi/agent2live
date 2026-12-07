@@ -1,5 +1,5 @@
 import { hashCanonical, newId, type AssetDto } from '@agent2live/contracts'
-import { hashLive2DDocumentState } from '../../src/live2d/state'
+import { hashLive2DDocumentState } from '../../src/domains/live2d/state'
 import type { RequestIds } from '../../src/platform/services/request-ids'
 import type { TestApp } from './app'
 import { png } from './files'
