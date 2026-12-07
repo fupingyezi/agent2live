@@ -36,10 +36,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   ref
 ) {
   const resolvedVariant = variant === 'ghost' ? 'quiet' : variant
+  const iconOnly = size === 'icon'
+  const iconContent = leadingIcon ?? children
   const classes = cx(
     styles.button,
     styles[resolvedVariant],
     size === 'sm' && styles.small,
+    iconOnly && styles.iconOnly,
     block && styles.block,
     className
   )
@@ -69,12 +72,22 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       data-state={busy ? 'busy' : disabled ? 'disabled' : 'idle'}
       data-block={block ? 'true' : undefined}
     >
-      {leadingIcon ? (
-        <span className={styles.buttonIcon} aria-hidden="true">
-          {leadingIcon}
-        </span>
-      ) : null}
-      <span className={styles.buttonLabel}>{busy ? busyLabel : children}</span>
+      {iconOnly ? (
+        iconContent === undefined || iconContent === null ? null : (
+          <span className={styles.buttonIcon} aria-hidden="true">
+            {iconContent}
+          </span>
+        )
+      ) : (
+        <>
+          {leadingIcon ? (
+            <span className={styles.buttonIcon} aria-hidden="true">
+              {leadingIcon}
+            </span>
+          ) : null}
+          <span className={styles.buttonLabel}>{busy ? busyLabel : children}</span>
+        </>
+      )}
     </button>
   )
 })

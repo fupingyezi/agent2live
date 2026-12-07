@@ -1,6 +1,10 @@
 /** Agent Harness 公共类型与运行时错误。 */
 export * from './contracts'
 
+/** 运行操作模型、稳定身份、内容块与工具展示语义。 */
+export * from './operations/model'
+export * from './operations/presentation'
+
 /** 领域投影到模型上下文的装配与预算截断。 */
 export * from './context/assembler'
 

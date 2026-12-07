@@ -24,8 +24,8 @@ export const layerLocateInputSchema = z
     documentId: entityIdSchema,
     layerIds: z.array(entityIdSchema).min(1).max(8).optional(),
     maskAssetId: entityIdSchema.optional(),
-    /** 选区 mask 所属图层：mask 像素是该图层的本地坐标，映射到画布需要它的包围盒。 */
-    selectionLayerId: entityIdSchema.optional()
+    /** 旧版图层局部 mask 的所属图层；null 表示 mask 已使用文档坐标。 */
+    selectionLayerId: entityIdSchema.nullable().optional()
   })
   .strict()
 
@@ -193,18 +193,30 @@ function ratioInside(
   return { inside: ratio, outside: Number((1 - ratio).toFixed(4)) }
 }
 
-/** mask 尺寸必须等于选区图层的包围盒：两者是同一片局部像素空间，缩放会让读数失真。 */
-function selectionLayerOf(
-  state: { items: ReadonlyArray<{ id: string; bbox: readonly number[] }> },
+/** 有图层 id 时兼容局部 mask；显式 null 时按文档尺寸校验整张画布 mask。 */
+function selectionGeometryOf(
+  state: {
+    width: number
+    height: number
+    items: ReadonlyArray<{ id: string; bbox: readonly number[] }>
+  },
   input: LayerLocateInput,
   mask: { width: number; height: number } | null
-): { id: string; bbox: readonly number[] } | null {
+): { id: string | null; bbox: readonly number[] } | null {
   if (mask === null) return null
   const selectionLayerId = input.selectionLayerId
   if (selectionLayerId === undefined) {
     throw new AppError('REQUEST_INVALID', {
       reason: 'maskAssetId requires selectionLayerId so the mask can be mapped onto the canvas'
     })
+  }
+  if (selectionLayerId === null) {
+    if (mask.width !== state.width || mask.height !== state.height) {
+      throw new AppError('REQUEST_INVALID', {
+        reason: `document selection mask ${mask.width}x${mask.height} does not match the canvas size ${state.width}x${state.height}`
+      })
+    }
+    return { id: null, bbox: [0, 0, state.width, state.height] }
   }
   const layer = state.items.find((item) => item.id === selectionLayerId)
   if (layer === undefined) {
@@ -253,7 +265,7 @@ export async function locateLayerOnArtwork(
     throw new AppError('REQUEST_INVALID', { reason: 'layer.locate needs layerIds or a maskAssetId' })
   }
   // 没有目标层就没有「选区是否越界」可言；此时只出遮罩图，比例保持 null。
-  const selectionLayer = selectionLayerOf(state, input, mask)
+  const selectionLayer = selectionGeometryOf(state, input, mask)
   const bounds = unionBounds(targets.map((item) => item.bbox))
   const ratios =
     mask === null || selectionLayer === null

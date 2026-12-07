@@ -39,9 +39,9 @@ export interface PsdStoreCallbacks {
   redo: PsdHistoryAction
 }
 
-/** 选区坐标始终是原图层包围盒空间，mask 长度等于图层宽高像素数。 */
+/** 选区使用文档坐标；layerId 只保留给旧调用，新的画布选区以 null 表示跨图层文档空间。 */
 export interface PsdSelection {
-  layerId: string
+  layerId: string | null
   width: number
   height: number
   mask: Uint8Array
@@ -78,8 +78,8 @@ export interface PsdStoreState {
   setOpacity(layerId: string, opacity: number): void
   reorderLayer(layerId: string, toIndex: number): void
   removeLayer(layerId: string): void
-  replaceLayerPixels(layerId: string, input: ReplaceLayerPixelsInput): void
   addLayer(layer: Live2DLayerDocumentItem): void
+  replaceLayerPixels(layerId: string, input: ReplaceLayerPixelsInput): void
   setSelection(selection: PsdSelection | null): void
   moveSelection(deltaX: number, deltaY: number): void
   finishSelectionMove(): void
@@ -158,6 +158,11 @@ function reconcileSelection(
   state: Live2DLayerDocumentState | null
 ): PsdSelection | null {
   if (selection === null || state === null) return null
+  if (selection.layerId === null) {
+    if (selection.width !== state.width || selection.height !== state.height) return null
+    if (selection.mask.length !== state.width * state.height) return null
+    return selection
+  }
   const layer = state.items.find((item) => item.id === selection.layerId)
   if (layer === undefined) return null
   const { width, height } = layerSize(layer)
@@ -186,6 +191,12 @@ function translateSelection(selection: PsdSelection, deltaX: number, deltaY: num
 function assertSelection(state: Live2DLayerDocumentState, selection: PsdSelection): void {
   if (selection.mask.length !== selection.width * selection.height) {
     throw new Error('selection mask length does not match its dimensions')
+  }
+  if (selection.layerId === null) {
+    if (selection.width !== state.width || selection.height !== state.height) {
+      throw new Error('document selection mask must match the canvas size')
+    }
+    return
   }
   const layer = state.items.find((item) => item.id === selection.layerId)
   if (layer === undefined) {
@@ -350,6 +361,10 @@ export const usePsdStore = create<PsdStoreState>((set, get) => {
       mutate({ type: 'remove_layer', layerId })
     },
 
+    addLayer(layer) {
+      mutate({ type: 'add_layer', layer })
+    },
+
     replaceLayerPixels(layerId, input) {
       // 像素与缩略图共用同一个新资产：画布与图层列表都立刻反映替换结果。
       mutate({
@@ -360,10 +375,6 @@ export const usePsdStore = create<PsdStoreState>((set, get) => {
         width: input.width,
         height: input.height
       })
-    },
-
-    addLayer(layer) {
-      mutate({ type: 'add_layer', layer })
     },
 
     setSelection(selection) {

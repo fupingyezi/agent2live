@@ -95,7 +95,7 @@ async function collect(
   let result: ChatResult | null = null
   for await (const event of stream) {
     if (event.type === 'text_delta') deltas.push(event.text)
-    else result = event.result
+    else if (event.type === 'completed') result = event.result
   }
   if (result === null) throw new Error('stream ended without a completed event')
   return { deltas, result }
@@ -413,6 +413,29 @@ describe('openai-compatible chat streaming', () => {
       message: expect.stringContaining('finish_reason=stop'),
       providerMessage: expect.stringContaining('reasoning-only')
     })
+  })
+
+  it('streams reasoning separately from visible text', async () => {
+    const { baseUrl } = await startSseServer({
+      frames: [
+        sseFrame({ choices: [{ index: 0, delta: { reasoning_content: '先检查输入' } }] }),
+        sseFrame({ choices: [{ index: 0, delta: { content: '完成' } }] }),
+        sseFrame({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }),
+        sseFrame('[DONE]')
+      ]
+    })
+    const events: ChatStreamEvent[] = []
+    for await (const event of streamOf(providerAt(baseUrl))(
+      { messages: [{ role: 'user', content: 'hi' }] },
+      { requestId: 'r-reasoning' }
+    )) {
+      events.push(event)
+    }
+
+    expect(events.slice(0, 2)).toEqual([
+      { type: 'reasoning_delta', text: '先检查输入' },
+      { type: 'text_delta', text: '完成' }
+    ])
   })
 
   it('keeps the length finish reason on an empty non-streaming reply', async () => {

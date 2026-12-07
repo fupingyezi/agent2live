@@ -470,7 +470,10 @@ export class OpenAIChatProvider implements ChatProvider {
       const reasoning =
         (delta as { reasoning_content?: unknown }).reasoning_content ??
         (delta as { reasoning?: unknown }).reasoning
-      if (typeof reasoning === 'string' && reasoning.length > 0) reasoningSeen = true
+      if (typeof reasoning === 'string' && reasoning.length > 0) {
+        reasoningSeen = true
+        yield { type: 'reasoning_delta', text: reasoning }
+      }
       mergeToolCallFragments(toolCalls, toolCallFragments((delta as { tool_calls?: unknown }).tool_calls))
     }
     const calls = completedToolCalls(toolCalls, names.restore)

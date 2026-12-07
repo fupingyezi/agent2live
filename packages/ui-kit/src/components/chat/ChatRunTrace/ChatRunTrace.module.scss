@@ -28,24 +28,30 @@
 }
 
 .nested {
-  padding-left: 14px;
-  border-left: 1px solid var(--a2l-color-border-subtle);
-  margin-left: 17px;
+  padding-left: 0;
+  margin-left: 0;
 }
 
 .group {
+  width: 100%;
   min-width: 0;
 }
 
-.groupSummary {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.staticRow,
+.rowSummary {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  line-height: inherit;
+}
+
+.rowSummary {
   cursor: pointer;
   list-style: none;
 }
 
-.groupSummary::-webkit-details-marker {
+.rowSummary::-webkit-details-marker {
   display: none;
 }
 
@@ -55,7 +61,8 @@
   transition: transform 120ms ease;
 }
 
-.group[open] > .groupSummary .stepChevron {
+.group[open] > .rowSummary .stepAction .stepChevron,
+.stepDetails[open] > .rowSummary .stepAction .stepChevron {
   transform: rotate(90deg);
 }
 
@@ -70,45 +77,94 @@
 }
 
 .stepRow {
-  display: flex;
-  min-height: 26px;
+  display: grid;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 var(--a2l-space-2);
   align-items: center;
-  gap: 7px;
+  border-radius: var(--a2l-radius-sm);
+  box-sizing: border-box;
+  column-gap: 7px;
+  grid-template-columns: 16px minmax(0, 1fr) max-content;
+  transition:
+    background var(--a2l-motion-fast) var(--a2l-ease-standard),
+    box-shadow var(--a2l-motion-fast) var(--a2l-ease-standard);
+}
+
+.rowSummary:hover .stepRow,
+.staticRow:hover .stepRow {
+  background: var(--a2l-color-work-area);
 }
 
 .stepDetails {
-  margin: 0 0 4px 21px;
-}
-
-.stepToggle {
-  color: var(--a2l-color-accent-strong);
-  font-size: 10px;
-  cursor: pointer;
+  width: 100%;
+  margin: 0;
 }
 
 .stepContent {
+  width: 100%;
   margin: 4px 0 0;
-  padding: var(--a2l-space-2);
+  padding: var(--a2l-space-3);
+  box-sizing: border-box;
   max-height: 96px;
   overflow: auto;
   color: var(--a2l-color-text-secondary);
-  background: var(--a2l-color-surface);
+  background: var(--a2l-color-surface-inset);
   border-radius: var(--a2l-radius-sm);
   font-family: var(--a2l-font-mono);
   font-size: 10px;
   line-height: 14px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  scrollbar-width: none;
+}
+
+.stepContent::-webkit-scrollbar {
+  display: none;
+}
+
+.textContent {
+  width: 100%;
+  margin: 4px 0 0;
+  padding: var(--a2l-space-3);
+  box-sizing: border-box;
+  max-height: 160px;
+  overflow: auto;
+  color: var(--a2l-color-text-secondary);
+  background: var(--a2l-color-surface-inset);
+  border-radius: var(--a2l-radius-sm);
+  font-size: 10px;
+  line-height: 15px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-width: none;
+}
+
+.textContent::-webkit-scrollbar {
+  display: none;
 }
 
 .stepIcon {
   display: inline-flex;
-  width: 14px;
-  height: 14px;
-  flex: 0 0 14px;
+  width: 16px;
+  height: 16px;
   align-items: center;
   justify-content: center;
   color: var(--a2l-color-accent);
+  line-height: 0;
+}
+
+.stepIcon > span {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+.stepIcon svg {
+  display: block;
 }
 
 .step[data-status='running'] .stepIcon {
@@ -136,17 +192,42 @@
 
 .stepLabel {
   min-width: 0;
-  flex: 1 1 auto;
   overflow: hidden;
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.stepTitleGroup {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+
 .stepElapsed {
-  flex: 0 0 auto;
+  justify-self: end;
   color: var(--a2l-color-text-faint);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
+}
+
+.stepAction {
+  display: inline-flex;
+  width: 12px;
+  height: 16px;
+  flex: 0 0 12px;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--a2l-motion-fast) var(--a2l-ease-standard);
+}
+
+.rowSummary:hover .stepAction,
+.staticRow:hover .stepAction {
+  opacity: 1;
 }
 
 .footer {

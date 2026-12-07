@@ -12,7 +12,17 @@ export type { RunGroup, RunSegment } from './run-timeline'
 
 /** 与具体 UI 组件无关的密度和展示行。 */
 export { buildAgentRunView } from './run-view'
-export type { AgentRunView, BuildAgentRunViewInput, RunDensity, RunViewRow } from './run-view'
+export type {
+  AgentRunView,
+  BuildAgentRunViewInput,
+  RunDensity,
+  RunViewBody,
+  RunViewIcon,
+  RunViewRow
+} from './run-view'
+
+/** canonical runtime operation 到通用展示行的投影。 */
+export { projectCanonicalOperations } from './operation-projector'
 
 /** 运行节点共用的语义阶段和工具类别。 */
 export type { RunPhase, ToolCategory } from './run-types'

@@ -1,6 +1,6 @@
 import React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, HelpCircle, ListChecks, ShieldAlert, Square, TriangleAlert } from 'lucide-react'
+import { ArrowRight, HelpCircle, ListChecks, ShieldAlert, TriangleAlert } from 'lucide-react'
 import {
   Button,
   ChatAssistantMark,
@@ -8,7 +8,6 @@ import {
   ChatResultCard,
   ChatRunTrace,
   Field,
-  Icon,
   ProgressBar,
   TextField,
   useNotification,
@@ -30,7 +29,6 @@ import {
   answerAgentRun,
   decideAgentApproval,
   getPendingAgentApproval,
-  interruptAgentRun,
   queryKeys,
   resumeAgentRun,
   type AgentApprovalDto,
@@ -132,8 +130,8 @@ const STOP_CARD_TITLES: Record<StopStatus, string> = {
 }
 
 /** 停止后的结果卡只说现场：运行时不允许恢复终态 run，也没有撤销接口。 */
-function stopReasonText(status: StopStatus, errorCode: string | null): string {
-  if (status === 'cancelled') return '已保存的部分会保留。'
+function stopReasonText(status: StopStatus, errorCode: string | null): string | null {
+  if (status === 'cancelled') return null
   if (status === 'unknown_outcome') return '连接中断，请确认保存状态。'
   return errorCode === null ? '可重新发起。' : `失败（${errorCode}），可重新发起。`
 }
@@ -172,8 +170,9 @@ function traceRows(rows: readonly RunViewRow[]): ChatRunTraceStep[] {
       id: row.key,
       label: row.label,
       status: phaseStatus(row.status),
+      ...(row.icon === undefined ? {} : { icon: row.icon }),
       ...(row.detail === undefined ? {} : { detail: row.detail }),
-      ...(row.body === undefined ? {} : { content: row.body }),
+      ...(row.body === undefined ? {} : { body: row.body }),
       ...(elapsed === null ? {} : { elapsed }),
       ...(row.defaultOpen === undefined ? {} : { defaultOpen: row.defaultOpen }),
       ...(row.children === undefined ? {} : { children: traceRows(row.children) })
@@ -323,7 +322,6 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
   const [answers, setAnswers] = React.useState<Record<string, string>>({})
   const [traceOpen, setTraceOpen] = React.useState(false)
-  const [verbose, setVerbose] = React.useState(false)
 
   const runStatus = run?.status ?? 'queued'
   const terminal = TERMINAL_STATUSES.has(runStatus)
@@ -352,8 +350,8 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   const hint = streamHint(streamStatus)
   const progressValue = runtimeProgressValue(events)
 
-  // 轨迹未展开时按紧凑档，展开后按标准或详细档重建行。
-  const density: RunDensity = !traceOpen ? 'compact' : verbose ? 'verbose' : 'standard'
+  // 轨迹未展开时按紧凑档，展开后使用标准档；细节只由每一行自己的箭头控制。
+  const density: RunDensity = !traceOpen ? 'compact' : 'standard'
   const runView = React.useMemo(
     () => buildAgentRunView({ events, density, terminal, now: clock }),
     [events, density, terminal, clock]
@@ -430,19 +428,6 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
           <ChatAssistantMark />
           <span className={styles.name}>{name ?? title}</span>
           <span className={styles.spacer} />
-          {terminal ? null : (
-            <Icon
-              interactive
-              label="停止"
-              size={22}
-              glyphSize={12}
-              tone={busyAction === null ? 'secondary' : 'current'}
-              disabled={busyAction !== null}
-              onClick={() => void runAction('interrupt', () => interruptAgentRun(runId))}
-            >
-              <Square />
-            </Icon>
-          )}
         </div>
 
         <ChatRunTrace
@@ -452,15 +437,6 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
           steps={rows}
           expanded={traceOpen}
           onExpandedChange={setTraceOpen}
-          {...(rows.length === 0
-            ? {}
-            : {
-                action: (
-                  <button type="button" className={styles.link} onClick={() => setVerbose((value) => !value)}>
-                    {verbose ? '收起步骤' : '显示全部步骤'}
-                  </button>
-                )
-              })}
         >
           {hint === null ? null : <p className={styles.traceHint}>{hint}</p>}
           {progressValue === undefined ? null : (
@@ -570,14 +546,14 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
         </div>
       ) : null}
 
-      {stopReason === null ? null : (
+      {stopStatus === null ? null : (
         <div className={styles.cards}>
           <ChatResultCard
             icon={<TriangleAlert size={16} className={styles.stopIcon} />}
             title={STOP_CARD_TITLES[stopStatus as StopStatus]}
             {...(totalElapsed === null ? {} : { meta: totalElapsed })}
           >
-            <p className={styles.cardText}>{stopReason}</p>
+            {stopReason === null ? null : <p className={styles.cardText}>{stopReason}</p>}
           </ChatResultCard>
         </div>
       )}

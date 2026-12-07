@@ -134,12 +134,15 @@ export function projectRunLedger(items: readonly AgentRunStreamItem[]): RunNode[
     return node
   }
 
-  const removeReasoning = (step: number | null): void => {
+  const settleReasoning = (step: number | null, at: number): void => {
     const key = step === null ? null : `reasoning:${String(step)}`
     const node = key === null ? null : byKey.get(key)
-    if (key !== null && node !== null && node !== undefined) {
+    if (node === null || node === undefined) return
+    node.phase = 'settled'
+    node.endedAt = at
+    if (node.body === null || node.body.length === 0) {
       drop(node)
-      reasoningByStep.delete(key)
+      reasoningByStep.delete(node.key)
     }
   }
 
@@ -201,12 +204,33 @@ export function projectRunLedger(items: readonly AgentRunStreamItem[]): RunNode[
         break
       }
       case 'assistant-delta': {
-        removeReasoning(event.step)
+        settleReasoning(event.step, event.at)
         appendAssistant(assistant(event.step, event.at), event.text)
         break
       }
+      case 'reasoning-delta': {
+        const key =
+          event.step === null
+            ? `reasoning:event:${String(fallbackAssistant++)}`
+            : `reasoning:${String(event.step)}`
+        const existing = byKey.get(key)
+        const node =
+          existing ??
+          register(
+            makeNode({
+              key,
+              kind: 'reasoning',
+              phase: 'running',
+              title: '思考',
+              startedAt: event.at
+            })
+          )
+        node.body = `${node.body ?? ''}${event.text}`.slice(0, RAW_TEXT_LIMIT)
+        if (event.step !== null) reasoningByStep.set(key, node)
+        break
+      }
       case 'assistant-complete': {
-        removeReasoning(event.step)
+        settleReasoning(event.step, event.at)
         const key = event.step === null ? null : stepKey(event.step)
         const existing = key === null ? null : byKey.get(key)
         if (event.text.trim().length === 0) {
@@ -231,7 +255,11 @@ export function projectRunLedger(items: readonly AgentRunStreamItem[]): RunNode[
         break
       }
       case 'tool-request': {
-        for (const node of reasoningByStep.values()) drop(node)
+        for (const node of reasoningByStep.values()) {
+          node.phase = 'settled'
+          node.endedAt = node.endedAt ?? event.at
+          if (node.body === null || node.body.length === 0) drop(node)
+        }
         reasoningByStep.clear()
         const { copy } = toolNode(event.callId, event.at, event.name, event.arguments)
         if (copy.silent) {

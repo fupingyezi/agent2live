@@ -36,7 +36,7 @@ interface LayerAgentRunContext {
   projectVersionId: string
   documentId: string
   intent: string
-  selectionMaskAssetId: string
+  selectionMaskAssetId: string | null
   /** 旧运行没有记录选区图层时仍可收尾，只是不出定位叠加图。 */
   selectionLayerId: string | null
   targetLayerIds: string[]
@@ -187,6 +187,7 @@ export class LayerAgentAdapter {
 
   /** 定位图只是卡片上的位置参考：原画缺失或渲染失败都按无图处理，不影响候选落库。 */
   private async locateEvidence(documentId: string, expected: LayerAgentRunContext): Promise<string | null> {
+    if (expected.selectionMaskAssetId === null) return null
     try {
       const located = await locateLayerOnArtwork(
         { documents: this.deps.documents, assets: this.deps.assets },
@@ -194,7 +195,7 @@ export class LayerAgentAdapter {
           documentId,
           layerIds: expected.targetLayerIds,
           maskAssetId: expected.selectionMaskAssetId,
-          ...(expected.selectionLayerId === null ? {} : { selectionLayerId: expected.selectionLayerId })
+          selectionLayerId: expected.selectionLayerId
         }
       )
       return located.overlayAssetId
@@ -225,7 +226,6 @@ export class LayerAgentAdapter {
       documentId !== run.scope.id ||
       projectVersionId === null ||
       intent === null ||
-      selectionMaskAssetId === null ||
       targetLayerIds.length === 0 ||
       baseContentHash === null
     ) {

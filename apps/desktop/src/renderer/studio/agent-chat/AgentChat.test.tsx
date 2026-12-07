@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import type { AgentSessionSummaryDto } from '@agent2live/contracts'
@@ -155,10 +155,64 @@ describe('AgentChat', () => {
     expect(notice.closest('[role="log"]')).toBeNull()
   })
 
-  it('shows a pending steer banner above the composer and sends it through the steer action', () => {
-    const onSend = vi.fn()
+  it('uses the submit position for stop only while the steering composer is empty', () => {
+    const onStop = vi.fn()
+    const { rerender } = render(
+      <AgentChat
+        title="图层助手"
+        sessions={[]}
+        currentSessionId={null}
+        draft=""
+        submitDisabled={false}
+        inputLabel="消息"
+        placeholder="说明修改"
+        submitLabel="发送"
+        steer={{ enabled: true, onSend: vi.fn(), onStop }}
+        onDraftChange={vi.fn()}
+        onNew={vi.fn()}
+        onSelect={vi.fn()}
+        onSubmit={vi.fn()}
+      >
+        <span>运行中</span>
+      </AgentChat>
+    )
+
+    expect(screen.getByRole('button', { name: '停止' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '发送' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '停止' }))
+    expect(onStop).toHaveBeenCalledOnce()
+
+    rerender(
+      <AgentChat
+        title="图层助手"
+        sessions={[]}
+        currentSessionId={null}
+        draft="继续调整"
+        submitDisabled={false}
+        inputLabel="消息"
+        placeholder="说明修改"
+        submitLabel="发送"
+        steer={{ enabled: true, onSend: vi.fn(), onStop }}
+        onDraftChange={vi.fn()}
+        onNew={vi.fn()}
+        onSelect={vi.fn()}
+        onSubmit={vi.fn()}
+      >
+        <span>运行中</span>
+      </AgentChat>
+    )
+
+    expect(screen.getByRole('button', { name: '发送' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '停止' })).not.toBeInTheDocument()
+  })
+
+  it('stages a typed steer above the composer before invoking the steer action', async () => {
+    const user = userEvent.setup()
+    const onSend = vi.fn().mockResolvedValue(true)
+    const onStop = vi.fn()
+    const onDraftChange = vi.fn()
     const onSubmit = vi.fn()
-    render(
+    const { rerender } = render(
       <AgentChat
         title="图层助手"
         sessions={[]}
@@ -168,8 +222,35 @@ describe('AgentChat', () => {
         inputLabel="消息"
         placeholder="说明修改"
         submitLabel="发送"
-        steer={{ enabled: true, onSend }}
-        onDraftChange={vi.fn()}
+        steer={{ enabled: true, onSend, onStop }}
+        onDraftChange={onDraftChange}
+        onNew={vi.fn()}
+        onSelect={vi.fn()}
+        onSubmit={onSubmit}
+      >
+        <span>运行中</span>
+      </AgentChat>
+    )
+
+    expect(document.querySelector('[data-chat-dock]')).toBeNull()
+    await user.click(screen.getByRole('button', { name: '发送' }))
+
+    expect(onDraftChange).toHaveBeenCalledWith('')
+    expect(onSend).not.toHaveBeenCalled()
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    rerender(
+      <AgentChat
+        title="图层助手"
+        sessions={[]}
+        currentSessionId={null}
+        draft=""
+        submitDisabled={false}
+        inputLabel="消息"
+        placeholder="说明修改"
+        submitLabel="发送"
+        steer={{ enabled: true, onSend, onStop }}
+        onDraftChange={onDraftChange}
         onNew={vi.fn()}
         onSelect={vi.fn()}
         onSubmit={onSubmit}
@@ -184,13 +265,14 @@ describe('AgentChat', () => {
       .getByText('把发梢的透明度降低')
       .closest('[data-banner]')
     expect(banner).not.toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '发送引导' }))
-    expect(onSend).toHaveBeenCalledOnce()
-    expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: '停止' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '发送引导' }))
 
-    fireEvent.click(screen.getByRole('button', { name: '发送' }))
-    expect(onSend).toHaveBeenCalledTimes(2)
+    expect(onSend).toHaveBeenCalledWith('把发梢的透明度降低')
     expect(onSubmit).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(document.querySelector('[data-chat-dock]')).toBeNull()
+    })
   })
 
   it('groups history into today, yesterday and earlier', () => {

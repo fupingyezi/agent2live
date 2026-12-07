@@ -30,6 +30,7 @@ const COMPOSITE_CACHE_MAX_PIXELS = 16_777_216
 export interface PsdCanvasProps {
   state: Live2DLayerDocumentState
   activeLayerId: string | null
+  selectedLayerIds?: readonly string[]
   selection: PsdSelection | null
   selectionPreview: PsdSelection | null
   tool: SelectionTool
@@ -159,9 +160,14 @@ function drawSelectionOverlay(
   selection: PsdSelection,
   element: HTMLElement
 ): void {
-  const item = state.items.find((candidate) => candidate.id === selection.layerId)
-  if (item === undefined) return
-  const origin = layerSelectionOrigin(item)
+  const origin =
+    selection.layerId === null
+      ? { left: 0, top: 0 }
+      : (() => {
+          const item = state.items.find((candidate) => candidate.id === selection.layerId)
+          return item === undefined ? null : layerSelectionOrigin(item)
+        })()
+  if (origin === null) return
   const maskCanvas = document.createElement('canvas')
   maskCanvas.width = selection.width
   maskCanvas.height = selection.height
@@ -176,6 +182,51 @@ function drawSelectionOverlay(
   context.globalAlpha = 0.45
   context.drawImage(maskCanvas, origin.left, origin.top, selection.width, selection.height)
   context.globalAlpha = 1
+}
+
+function mergeLayerMaskIntoDocument(
+  documentMask: Uint8Array,
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  origin: { left: number; top: number },
+  documentWidth: number,
+  documentHeight: number
+): boolean {
+  let selected = false
+  for (let row = 0; row < height; row += 1) {
+    const targetRow = origin.top + row
+    if (targetRow < 0 || targetRow >= documentHeight) continue
+    for (let column = 0; column < width; column += 1) {
+      if ((mask[row * width + column] ?? 0) === 0) continue
+      const targetColumn = origin.left + column
+      if (targetColumn < 0 || targetColumn >= documentWidth) continue
+      documentMask[targetRow * documentWidth + targetColumn] = 1
+      selected = true
+    }
+  }
+  return selected
+}
+
+function drawSelectedLayerBounds(
+  context: CanvasRenderingContext2D,
+  state: Live2DLayerDocumentState,
+  selectedLayerIds: readonly string[],
+  element: HTMLElement
+): void {
+  if (selectedLayerIds.length === 0) return
+  const selected = new Set(selectedLayerIds)
+  context.save()
+  context.strokeStyle = cssTokenColor(element, '--a2l-color-accent')
+  context.lineWidth = 2
+  for (const item of state.items) {
+    if (!selected.has(item.id)) continue
+    const width = item.bbox[2] - item.bbox[0]
+    const height = item.bbox[3] - item.bbox[1]
+    if (width <= 0 || height <= 0) continue
+    context.strokeRect(item.bbox[0] + 1, item.bbox[1] + 1, width - 2, height - 2)
+  }
+  context.restore()
 }
 
 function drawPendingPath(
@@ -214,6 +265,7 @@ function drawPendingRect(
 export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   state,
   activeLayerId,
+  selectedLayerIds = [],
   selection,
   selectionPreview,
   tool,
@@ -252,50 +304,65 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   }, [tool, activeLayerId])
 
   const emitMask = (points: readonly MaskPoint[]): void => {
-    if (activeItem === null) return
-    const origin = layerSelectionOrigin(activeItem)
-    const local = points.map((point) => documentPointToLayer(point, activeItem))
     onMaskResult({
-      layerId: activeItem.id,
-      width: origin.width,
-      height: origin.height,
-      mask: lassoPathMask(local, origin.width, origin.height)
+      layerId: null,
+      width: state.width,
+      height: state.height,
+      mask: lassoPathMask(points, state.width, state.height)
     })
   }
 
   const emitRectangle = (start: CanvasPoint, end: CanvasPoint): void => {
-    if (activeItem === null) return
     if (start.x === end.x && start.y === end.y) return
-    const origin = layerSelectionOrigin(activeItem)
-    const mask = rectangleMask(
-      documentPointToLayer(start, activeItem),
-      documentPointToLayer(end, activeItem),
-      origin.width,
-      origin.height
-    )
+    const mask = rectangleMask(start, end, state.width, state.height)
     onMaskResult({
-      layerId: activeItem.id,
-      width: origin.width,
-      height: origin.height,
+      layerId: null,
+      width: state.width,
+      height: state.height,
       mask
     })
   }
 
   const applyWand = (point: CanvasPoint): void => {
     if (activeItem === null) return
-    const assetId = activeItem.pixelAssetId ?? activeItem.previewAssetId
-    const image = images.get(assetId)
-    if (image === undefined) return
-    const pixels = activeLayerImageData(state, activeItem, image)
-    if (pixels === null) return
-    const origin = layerSelectionOrigin(activeItem)
-    const local = documentPointToLayer(point, activeItem)
-    onMaskResult({
-      layerId: activeItem.id,
-      width: origin.width,
-      height: origin.height,
-      mask: magicWandMask(pixels, local, { tolerance, contiguous })
-    })
+    const selected = new Set(selectedLayerIds)
+    const targets =
+      selected.size === 0 ? [activeItem] : state.items.filter((item) => selected.has(item.id))
+    const documentMask = new Uint8Array(state.width * state.height)
+    let selectedPixels = false
+    for (const item of targets) {
+      if (
+        point.x < item.bbox[0] ||
+        point.x >= item.bbox[2] ||
+        point.y < item.bbox[1] ||
+        point.y >= item.bbox[3]
+      ) {
+        continue
+      }
+      const assetId = item.pixelAssetId ?? item.previewAssetId
+      const image = images.get(assetId)
+      if (image === undefined) continue
+      const pixels = activeLayerImageData(state, item, image)
+      if (pixels === null) continue
+      const origin = layerSelectionOrigin(item)
+      const local = documentPointToLayer(point, item)
+      const mask = magicWandMask(pixels, local, { tolerance, contiguous })
+      if (
+        mergeLayerMaskIntoDocument(
+          documentMask,
+          mask,
+          origin.width,
+          origin.height,
+          { left: origin.left, top: origin.top },
+          state.width,
+          state.height
+        )
+      ) {
+        selectedPixels = true
+      }
+    }
+    if (!selectedPixels) return
+    onMaskResult({ layerId: null, width: state.width, height: state.height, mask: documentMask })
   }
 
   const closePolygon = (): void => {
@@ -320,7 +387,8 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>): void => {
     if (readOnly) return
     event.currentTarget.focus()
-    if (event.button !== 0 || activeItem === null || tool === 'polygon') return
+    if (event.button !== 0 || tool === 'polygon') return
+    if (tool === 'wand' && activeItem === null) return
     const point = pointFromEvent(event)
     if (point === null) return
     if (tool === 'wand') {
@@ -378,7 +446,7 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
 
   const handleClick = (event: React.MouseEvent<HTMLCanvasElement>): void => {
     if (readOnly) return
-    if (tool !== 'polygon' || event.detail > 1 || activeItem === null) return
+    if (tool !== 'polygon' || event.detail > 1) return
     const canvas = canvasRef.current
     if (canvas === null) return
     const point = documentPointFromClient(
@@ -472,9 +540,20 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
     if (overlaySelection !== null) {
       drawSelectionOverlay(context, state, overlaySelection, canvas)
     }
+    drawSelectedLayerBounds(context, state, selectedLayerIds, canvas)
     drawPendingPath(context, tool === 'polygon' ? polygonPoints : lassoPoints, canvas)
     drawPendingRect(context, rectPoints, canvas)
-  }, [state, images, overlaySelection, tool, polygonPoints, lassoPoints, rectPoints, cacheComposite])
+  }, [
+    state,
+    images,
+    overlaySelection,
+    selectedLayerIds,
+    tool,
+    polygonPoints,
+    lassoPoints,
+    rectPoints,
+    cacheComposite
+  ])
 
   return (
     <div className={styles.canvasStage} data-read-only={readOnly ? 'true' : 'false'}>

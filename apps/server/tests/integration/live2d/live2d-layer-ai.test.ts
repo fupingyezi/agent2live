@@ -768,6 +768,64 @@ async function rejectedCode(run: () => Promise<unknown>): Promise<string> {
 }
 
 describe('live2d layer optimize runtime', () => {
+  it('accepts full target layers without a pixel selection mask', async () => {
+    const app = await layerTestApp()
+    const seed = await seedLive2DM0(app)
+    const fixture = await seedLayerDocument(app, seed)
+
+    const response = await app.app.inject({
+      method: 'POST',
+      url: `/api/v1/live2d-documents/${fixture.documentId}/layer-agent-runs`,
+      headers: { ...app.auth, 'idempotency-key': 'layer-agent-full-layers' },
+      payload: {
+        intent: '调整整层明暗',
+        selectionMaskAssetId: null,
+        selectionLayerId: null,
+        targetLayerIds: fixture.targetLayerIds,
+        expectedDocumentRowVersion: fixture.rowVersion
+      }
+    })
+
+    expect(response.statusCode).toBe(202)
+    const started = response.json<{ agentRunId: string }>()
+    const run = await app.services.agent.harness.getRun(started.agentRunId)
+    expect(run?.context).toMatchObject({
+      selectionMaskAssetId: null,
+      selectionLayerId: null,
+      targetLayerIds: fixture.targetLayerIds
+    })
+    await app.services.agent.harness.interrupt(started.agentRunId)
+  })
+
+  it('accepts a document-space selection mask without a selection layer', async () => {
+    const app = await layerTestApp()
+    const seed = await seedLive2DM0(app)
+    const fixture = await seedLayerDocument(app, seed)
+
+    const response = await app.app.inject({
+      method: 'POST',
+      url: `/api/v1/live2d-documents/${fixture.documentId}/layer-agent-runs`,
+      headers: { ...app.auth, 'idempotency-key': 'layer-agent-document-mask' },
+      payload: {
+        intent: '调整跨图层选区',
+        selectionMaskAssetId: fixture.maskAssetId,
+        selectionLayerId: null,
+        targetLayerIds: fixture.targetLayerIds,
+        expectedDocumentRowVersion: fixture.rowVersion
+      }
+    })
+
+    expect(response.statusCode).toBe(202)
+    const started = response.json<{ agentRunId: string }>()
+    const run = await app.services.agent.harness.getRun(started.agentRunId)
+    expect(run?.context).toMatchObject({
+      selectionMaskAssetId: fixture.maskAssetId,
+      selectionLayerId: null,
+      targetLayerIds: fixture.targetLayerIds
+    })
+    await app.services.agent.harness.interrupt(started.agentRunId)
+  })
+
   it('runs the coordinator workflow and records exactly one AI candidate', async () => {
     const holder: { ctx: TestApp | null } = { ctx: null }
     const app = await layerTestApp({ sandbox: lazyScriptedSandbox(holder) })

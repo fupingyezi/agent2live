@@ -25,7 +25,7 @@ import {
   type RigOperation
 } from '@agent2live/contracts'
 import { Box, Boxes, Play } from 'lucide-react'
-import { steerAgentRun } from '@studio/api'
+import { interruptAgentRun, queryKeys, steerAgentRun } from '@studio/api'
 import {
   AgentChat,
   AgentModelSelect,
@@ -355,12 +355,14 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     onLayerRootCauseChange(next)
   }, [rootCauseKey, candidates, onLayerRootCauseChange])
 
-  const runAction = async (action: string, operation: () => Promise<unknown>): Promise<void> => {
+  const runAction = async (action: string, operation: () => Promise<unknown>): Promise<boolean> => {
     setBusyAction(action)
     try {
       await operation()
+      return true
     } catch (reason) {
       notify({ tone: 'danger', title: '绑定操作失败', message: failureText(reason) })
+      return false
     } finally {
       setBusyAction(null)
     }
@@ -405,12 +407,20 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     })
   }
 
-  const submitSteer = (): void => {
-    const text = chat.draft.trim()
-    if (runId === null || text.length === 0) return
-    void runAction('steer', async () => {
-      await steerAgentRun(runId, { text })
+  const submitSteer = async (text = chat.draft): Promise<boolean> => {
+    const trimmed = text.trim()
+    if (runId === null || trimmed.length === 0) return false
+    return runAction('steer', async () => {
+      await steerAgentRun(runId, { text: trimmed })
       chat.setDraft('')
+    })
+  }
+
+  const stopRun = (): void => {
+    if (runId === null) return
+    void runAction('interrupt', async () => {
+      await interruptAgentRun(runId)
+      await queryClient.invalidateQueries({ queryKey: queryKeys.agentRun(runId) })
     })
   }
 
@@ -428,6 +438,11 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     setRunStatus(null)
     setSubmittedIntent(null)
   }
+
+  React.useEffect(() => {
+    if (runId !== null || chat.currentSessionId === null || chat.latestRunId === null) return
+    setRunId(chat.latestRunId)
+  }, [chat.currentSessionId, chat.latestRunId, runId])
 
   const acceptCandidate = (candidate: Live2DEditRunDto): void => {
     const blockReason = rigCandidateAcceptBlockReason(candidate, document, layerState)
@@ -499,14 +514,14 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   const latestRootCause = latestCandidate === null ? null : rigLayerRootCause(latestCandidate.evidence)
   const chatIntent = latestCandidate?.intent ?? submittedIntent
   const assistantLine = modelUpdating
-    ? '模型更新中，暂时不接受新的绑定修改。'
+    ? '模型更新中，完成后可继续调整。'
     : rebindAssistantText !== null
       ? rebindAssistantText
       : latestRootCause !== null
-        ? '这是图层归属问题，绑定层无法修复。请回到图层补齐像素。'
+        ? '图层像素需要补齐，绑定页暂无法处理，请返回图层页调整。'
         : latestCandidate !== null
-          ? '已生成绑定改动，接受前不会生效。'
-          : '描述需要调整的地方，或先播放体验动作；改动先进入审查，不会直接生效。'
+          ? '绑定改动已就绪，确认后可应用。'
+          : '选定目标部件后描述希望调整的动作。'
   const statusBadge = modelUpdating
     ? { label: '更新中', tone: 'accent' as StatusTone }
     : !synced
@@ -522,7 +537,6 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     intentKey: 'intent',
     fallbackIntent: chatIntent
   })
-  const hasAssistantDisplay = displays.some((message) => message.role === 'assistant')
   const chips = (
     <>
       <AssistantChip icon={<Box size={12} aria-hidden="true" />}>
@@ -581,7 +595,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
         onNew={startNewSession}
         onSelect={selectSession}
         onSubmit={() => {
-          if (runActive) submitSteer()
+          if (runActive) void submitSteer()
           else startAssistant()
         }}
         onRenameSession={chat.renameSession}
@@ -589,8 +603,9 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
         onManageModels={() => navigate('/settings/providers')}
         steer={{
           enabled: runActive,
-          busy: busyAction === 'steer',
-          onSend: submitSteer
+          busy: busyAction !== null,
+          onSend: submitSteer,
+          onStop: stopRun
         }}
         dock={
           candidatesQuery.isError ? (
@@ -641,7 +656,10 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             </ChatMessage>
           )
         })}
-        {!hasAssistantDisplay || modelUpdating || rebindAssistantText !== null || latestRootCause !== null ? (
+        {displays.length === 0 ||
+        modelUpdating ||
+        rebindAssistantText !== null ||
+        latestRootCause !== null ? (
           <ChatMessage align="start" author="绑定助手">
             <span data-testid="rig-assistant-line">{assistantLine}</span>
           </ChatMessage>

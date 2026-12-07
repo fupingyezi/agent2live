@@ -364,6 +364,9 @@ describe('RigView', () => {
     runtimeApi.loadLive2DModel.mockReset().mockResolvedValue(loaded)
     const { unmount } = renderPage()
     await waitForPage()
+    const rigAssistantLine = screen.getByTestId('rig-assistant-line')
+    expect(rigAssistantLine).toHaveTextContent('选定目标部件后描述希望调整的动作。')
+    expect(rigAssistantLine).not.toHaveTextContent(/[你我]|？|先|然后|并且|再/)
 
     await waitFor(() => {
       expect(runtimeApi.loadLive2DModel).toHaveBeenCalledWith(
@@ -687,7 +690,7 @@ describe('RigView', () => {
     expect(screen.getAllByText('正在更新模型').length).toBeGreaterThan(0)
     expect(screen.getByText(/网格 → 变形器 → 物理/)).toBeInTheDocument()
     expect(screen.getAllByText(/改动无需重启/).length).toBeGreaterThan(0)
-    expect(screen.getByText(/模型更新中，暂时不接受新的绑定修改/)).toBeInTheDocument()
+    expect(screen.getByText('模型更新中，完成后可继续调整。')).toBeInTheDocument()
     expect(screen.getByTestId('rig-experience-bar').querySelectorAll('button:disabled')).toHaveLength(6)
 
     const actions = within(screen.getByTestId('workbench-actions'))

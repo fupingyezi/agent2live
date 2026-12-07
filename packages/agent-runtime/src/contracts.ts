@@ -12,6 +12,7 @@ import type { z } from 'zod'
 import type { LoadedSkill, SkillRef, SkillRejectionReason } from './skills/types'
 import type { ToolApproval, ToolSideEffect } from './tools/definition'
 import type { PreparedToolCall } from './tools/registry'
+import type { AgentOperation } from './operations/model'
 
 export type { AgentSessionImage, AgentSessionMemory } from '@agent2live/contracts'
 
@@ -118,6 +119,10 @@ export type AgentChunkBody =
   | { kind: 'tool.call.started'; callId: string }
   | { kind: 'tool.call.completed'; callId: string }
   | { kind: 'tool.result'; callId: string; result: unknown }
+  | { kind: 'reasoning.delta'; text: string; stepIndex: number }
+  | { kind: 'operation.started'; operation: AgentOperation }
+  | { kind: 'operation.updated'; operation: AgentOperation }
+  | { kind: 'operation.finished'; operation: AgentOperation }
   | {
       kind: 'user.message'
       message: { text: string; images: Array<{ assetId: string; mimeType: string; hash: string }> }
@@ -231,6 +236,10 @@ const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
   'tool.call.started': true,
   'tool.call.completed': true,
   'tool.result': true,
+  'reasoning.delta': false,
+  'operation.started': true,
+  'operation.updated': true,
+  'operation.finished': true,
   'user.message': true,
   'assistant.message': true,
   'output.rejected': true,
@@ -722,6 +731,8 @@ export interface ProviderChatInput {
   signal: AbortSignal
   /** 流式期间逐段回调展示文本；无流式能力时只在完成后回调一次完整文本。 */
   onDelta?: (text: string) => void
+  /** 推理模型的 thinking 片段；只用于折叠展示，不进入最终可见文本。 */
+  onReasoningDelta?: (text: string) => void
 }
 
 export interface ProviderChatResult {

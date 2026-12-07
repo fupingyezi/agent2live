@@ -114,6 +114,7 @@ function fakeCanvasContext(): CanvasRenderingContext2D {
     lineTo: vi.fn(),
     closePath: vi.fn(),
     stroke: vi.fn(),
+    strokeRect: vi.fn(),
     putImageData: vi.fn(),
     getImageData: vi.fn(() => ({ data: new Uint8ClampedArray(4), width: 1, height: 1 })),
     createImageData: (width: number, height: number) => ({
@@ -438,7 +439,8 @@ describe('PsdView', () => {
     const row = screen.getByTestId('layer-row-face')
     expect(within(row).getByRole('button', { name: '隐藏图层 脸' })).toBeDisabled()
     expect(within(row).getByRole('button', { name: '解锁图层 脸' })).toBeEnabled()
-    expect(screen.getByLabelText('导入或替换当前图层像素')).toBeDisabled()
+    expect(screen.getByLabelText('替换当前图层像素')).toBeDisabled()
+    expect(screen.getByLabelText('导入图层图片')).toBeEnabled()
   })
 
   it('blocks a candidate whose base document version moved on and explains why', async () => {
@@ -601,17 +603,75 @@ describe('PsdView', () => {
     await waitFor(() => {
       expect(studioApi.uploadAsset).toHaveBeenCalledTimes(1)
     })
-    expect(studioApi.uploadAsset.mock.calls[0]![0]).toBeInstanceOf(File)
+    const maskFile = studioApi.uploadAsset.mock.calls[0]![0] as File
+    expect(maskFile).toBeInstanceOf(File)
     await waitFor(() => {
       expect(mutationApi.startLayerAgentRun).toHaveBeenCalledWith('doc-layers', {
         intent: '让脸更柔和',
         selectionMaskAssetId: 'mask-asset',
-        selectionLayerId: 'face',
+        selectionLayerId: null,
         targetLayerIds: ['face'],
         expectedDocumentRowVersion: 4
       })
     })
     expect(await screen.findByTestId('agent-run-panel-run-mask-1')).toBeInTheDocument()
+  })
+
+  it('starts a layer agent run without a pixel mask and treats selected layers as full targets', async () => {
+    const user = userEvent.setup()
+    chatApi.sessionId = null
+    mutationApi.startLayerAgentRun.mockResolvedValueOnce({
+      agentRunId: 'run-full-layer',
+      sessionId: 'session-full-layer'
+    })
+    renderPage()
+    await waitForPage()
+
+    await user.click(screen.getByRole('button', { name: '选择图层 脸' }))
+    await user.click(screen.getByRole('button', { name: '选择图层 身体' }))
+    fireEvent.change(screen.getByLabelText('优化意图'), { target: { value: '调整整层明暗' } })
+
+    const submit = screen.getByRole('button', { name: '开始 AI 优化' })
+    expect(submit).toBeEnabled()
+    await user.click(submit)
+
+    await waitFor(() => {
+      expect(mutationApi.startLayerAgentRun).toHaveBeenCalledWith('doc-layers', {
+        intent: '调整整层明暗',
+        selectionMaskAssetId: null,
+        selectionLayerId: null,
+        targetLayerIds: ['face', 'body'],
+        expectedDocumentRowVersion: 4
+      })
+    })
+    expect(studioApi.uploadAsset).not.toHaveBeenCalled()
+  })
+
+  it('sends a document-space selection across multiple selected layers', async () => {
+    const user = userEvent.setup()
+    chatApi.sessionId = null
+    renderPage()
+    await waitForPage()
+
+    await user.click(screen.getByRole('button', { name: '选择图层 脸' }))
+    await user.click(screen.getByRole('button', { name: '选择图层 身体' }))
+    await user.click(screen.getByRole('button', { name: '矩形' }))
+    const canvas = screen.getByTestId('psd-canvas')
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 0, clientY: 0, pointerId: 1 })
+    fireEvent.pointerMove(canvas, { clientX: 30, clientY: 30, pointerId: 1 })
+    fireEvent.pointerUp(canvas, { pointerId: 1 })
+    fireEvent.change(screen.getByLabelText('优化意图'), { target: { value: '跨层调整' } })
+    await user.click(screen.getByRole('button', { name: '开始 AI 优化' }))
+
+    await waitFor(() => {
+      expect(mutationApi.startLayerAgentRun).toHaveBeenCalledWith('doc-layers', {
+        intent: '跨层调整',
+        selectionMaskAssetId: 'mask-asset',
+        selectionLayerId: null,
+        targetLayerIds: ['face', 'body'],
+        expectedDocumentRowVersion: 4
+      })
+    })
   })
 
   it('shows a failed layer assistant start in the global notification region', async () => {
@@ -637,7 +697,7 @@ describe('PsdView', () => {
     await waitForPage()
 
     await user.click(screen.getByRole('button', { name: '选择图层 脸' }))
-    await user.click(screen.getByRole('button', { name: '矩形 M' }))
+    await user.click(screen.getByRole('button', { name: '矩形' }))
 
     const canvas = screen.getByTestId('psd-canvas')
     fireEvent.pointerDown(canvas, { button: 0, clientX: 12, clientY: 21, pointerId: 1 })
@@ -645,25 +705,29 @@ describe('PsdView', () => {
     fireEvent.pointerUp(canvas, { pointerId: 1 })
 
     const selection = usePsdStore.getState().selection
-    expect(selection).toMatchObject({ layerId: 'face', width: 8, height: 4 })
-    expect(selection?.mask[1 * 8 + 2]).toBe(1)
-    expect(selection?.mask[6]).toBe(0)
+    expect(selection).toMatchObject({ layerId: null, width: 32, height: 32 })
+    expect(selection?.mask[21 * 32 + 12]).toBe(1)
+    expect(selection?.mask[20 * 32 + 10]).toBe(0)
+    const selectionStatus = screen.getByTestId('psd-selection-status')
+    expect(selectionStatus).toHaveTextContent('(12,21–15,22)')
+    expect(selectionStatus).not.toHaveTextContent('bbox')
+    expect(selectionStatus).not.toHaveTextContent('当前层')
 
     canvas.focus()
     expect(document.activeElement).toBe(canvas)
 
     fireEvent.keyDown(canvas, { key: 'ArrowRight' })
-    expect(usePsdStore.getState().selectionPreview?.mask[1 * 8 + 6]).toBe(1)
-    expect(usePsdStore.getState().selection?.mask[1 * 8 + 6]).toBe(0)
+    expect(usePsdStore.getState().selectionPreview?.mask[21 * 32 + 16]).toBe(1)
+    expect(usePsdStore.getState().selection?.mask[21 * 32 + 16]).toBe(0)
 
     fireEvent.keyDown(canvas, { key: 'Escape' })
     expect(usePsdStore.getState().selectionPreview).toBeNull()
-    expect(usePsdStore.getState().selection?.mask[1 * 8 + 6]).toBe(0)
+    expect(usePsdStore.getState().selection?.mask[21 * 32 + 16]).toBe(0)
 
     fireEvent.keyDown(canvas, { key: 'ArrowRight' })
     fireEvent.keyDown(canvas, { key: 'Enter' })
     expect(usePsdStore.getState().selectionPreview).toBeNull()
-    expect(usePsdStore.getState().selection?.mask[1 * 8 + 6]).toBe(1)
+    expect(usePsdStore.getState().selection?.mask[21 * 32 + 16]).toBe(1)
   })
 
   it('moves layers toward the top by increasing their state index', async () => {
@@ -687,36 +751,40 @@ describe('PsdView', () => {
     expect(usePsdStore.getState().pending).toEqual([])
   })
 
-  it('creates a transparent document-sized layer through asset upload', async () => {
-    const user = userEvent.setup()
+  it('does not expose blank layer creation but keeps image import available', async () => {
     renderPage()
     await waitForPage()
 
-    await user.click(screen.getByRole('button', { name: '新增图层' }))
+    expect(screen.queryByRole('button', { name: '新建' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '新增图层' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '导入' })).toBeEnabled()
+    expect(studioApi.uploadAsset).not.toHaveBeenCalled()
+  })
+
+  it('imports a PNG as a new layer without requiring a current layer', async () => {
+    renderPage()
+    await waitForPage()
+
+    selectFile(screen.getByLabelText('导入图层图片'), pngFile(8, 4))
 
     await waitFor(() => {
       expect(studioApi.uploadAsset).toHaveBeenCalledTimes(1)
     })
-    expect(studioApi.uploadAsset.mock.calls[0]![0]).toBeInstanceOf(File)
-    const draft = usePsdStore.getState().draft
-    const added = draft?.items.at(-1)
-    expect(added).toMatchObject({
-      name: '新增图层 5',
+    const imported = usePsdStore.getState().draft?.items.at(-1)
+    expect(imported).toMatchObject({
+      id: 'mask-asset',
+      name: 'pixels',
       role: 'other',
-      bbox: [0, 0, 32, 32],
+      bbox: [0, 0, 8, 4],
       visible: true,
       opacity: 1,
-      locked: false,
+      blendMode: 'normal',
       previewAssetId: 'mask-asset',
-      pixelAssetId: 'mask-asset'
+      pixelAssetId: 'mask-asset',
+      locked: false
     })
-    expect(usePsdStore.getState().pending).toEqual([{ type: 'add_layer', layer: added }])
-
-    await user.click(screen.getByRole('button', { name: '完成修层' }))
-    await waitFor(() => {
-      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
-    })
-    expect(mutationApi.patchLive2DDocument.mock.calls[0]![3]).toEqual([{ type: 'add_layer', layer: added }])
+    expect(usePsdStore.getState().pending).toEqual([{ type: 'add_layer', layer: imported }])
+    expect(screen.getByRole('button', { name: '选择图层 pixels' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('replaces a layer with a PNG whose dimensions match the layer bbox', async () => {
@@ -724,7 +792,7 @@ describe('PsdView', () => {
     await waitForPage()
     selectLayer()
 
-    selectFile(screen.getByLabelText('导入或替换当前图层像素'), pngFile(8, 4))
+    selectFile(screen.getByLabelText('替换当前图层像素'), pngFile(8, 4))
 
     await waitFor(() => {
       expect(studioApi.uploadAsset).toHaveBeenCalledTimes(1)
@@ -752,7 +820,7 @@ describe('PsdView', () => {
     await waitForPage()
     selectLayer()
 
-    selectFile(screen.getByLabelText('导入或替换当前图层像素'), pngFile(7, 4))
+    selectFile(screen.getByLabelText('替换当前图层像素'), pngFile(7, 4))
 
     const region = await screen.findByRole('region', { name: '通知' })
     expect(within(region).getByRole('alert')).toHaveTextContent('不一致')
@@ -769,7 +837,7 @@ describe('PsdView', () => {
     selectLayer()
 
     selectFile(
-      screen.getByLabelText('导入或替换当前图层像素'),
+      screen.getByLabelText('替换当前图层像素'),
       new File([new Uint8Array(24)], 'pixels.jpg', {
         type: 'image/jpeg'
       })
@@ -814,9 +882,76 @@ describe('PsdView', () => {
 
     const inspector = screen.getByRole('complementary', { name: 'Inspector' })
     expect(within(inspector).getByRole('region', { name: 'AI 图层助手' })).toBeInTheDocument()
+    const layerAssistantLine = screen.getByTestId('layer-assistant-line')
+    expect(layerAssistantLine).toHaveTextContent('在选定图层或选区内描述调整需求。')
+    expect(layerAssistantLine).not.toHaveTextContent(/[你我]|？|先|然后|并且|再/)
 
     const actionBar = screen.getByTestId('workbench-actions')
     expect(within(actionBar).getByRole('button', { name: '导出 PSD' })).toBeDisabled()
+  })
+
+  it('starts with no selected layers and toggles multi-selection from layer clicks', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    const face = screen.getByRole('button', { name: '选择图层 脸' })
+    const body = screen.getByRole('button', { name: '选择图层 身体' })
+    expect(face).toHaveAttribute('aria-pressed', 'false')
+    expect(body).toHaveAttribute('aria-pressed', 'false')
+
+    await user.click(face)
+    await user.click(body)
+    expect(face).toHaveAttribute('aria-pressed', 'true')
+    expect(body).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(face)
+    expect(face).toHaveAttribute('aria-pressed', 'false')
+    expect(body).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('draws a lasso selection without selecting a layer first', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    await user.click(screen.getByRole('button', { name: '套索' }))
+    const canvas = screen.getByTestId('psd-canvas')
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 2, clientY: 2, pointerId: 1 })
+    fireEvent.pointerMove(canvas, { clientX: 20, clientY: 2, pointerId: 1 })
+    fireEvent.pointerMove(canvas, { clientX: 20, clientY: 20, pointerId: 1 })
+    fireEvent.pointerUp(canvas, { pointerId: 1 })
+
+    expect(usePsdStore.getState().selection).toMatchObject({ layerId: null, width: 32, height: 32 })
+  })
+
+  it('keeps the layer assistant input free of redundant placeholder and hint text', async () => {
+    renderPage()
+    await waitForPage()
+
+    const input = screen.getByLabelText('优化意图')
+    expect(input).toHaveAttribute('placeholder', '描述修改内容')
+    const composer = input.closest('[data-chat-composer-box]')
+    expect(composer).not.toBeNull()
+    expect(within(composer as HTMLElement).queryByText('先在图层面板选择目标图层')).not.toBeInTheDocument()
+  })
+
+  it('renders one removable reference chip per selected layer', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    await user.click(screen.getByRole('button', { name: '选择图层 脸' }))
+    await user.click(screen.getByRole('button', { name: '选择图层 身体' }))
+
+    const assistant = screen.getByRole('region', { name: 'AI 图层助手' })
+    expect(within(assistant).getByText('图层 脸')).toBeInTheDocument()
+    expect(within(assistant).getByText('图层 身体')).toBeInTheDocument()
+    expect(within(assistant).queryByText('图层 脸 / 身体')).not.toBeInTheDocument()
+
+    await user.click(within(assistant).getByRole('button', { name: '取消选择图层 脸' }))
+    expect(screen.getByRole('button', { name: '选择图层 脸' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: '选择图层 身体' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('renders an empty layer document inside the workbench frame with a disabled toolbar', async () => {
@@ -834,7 +969,7 @@ describe('PsdView', () => {
     expect(
       within(screen.getByTestId('workbench-actions')).getByRole('button', { name: '导出 PSD' })
     ).toBeDisabled()
-    expect(screen.getByRole('button', { name: '魔棒 W' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '魔棒' })).toBeDisabled()
 
     const card = screen.getByTestId('psd-empty-card')
     expect(card).toHaveTextContent('图层为空')
@@ -856,28 +991,24 @@ describe('PsdView', () => {
     expect(page).toHaveAttribute('data-state', 'invalid')
     expect(screen.queryByText('LIVE2D PSD')).not.toBeInTheDocument()
     expect(screen.queryByTestId('stage-info-bar')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '魔棒 W' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '魔棒' })).toBeDisabled()
     const card = screen.getByTestId('psd-empty-card')
     expect(card).toHaveTextContent('图层不可用')
     expect(card).toHaveTextContent('回到图层工作台重新采用方案')
   })
 
-  it('filters the layer tree and keeps thumbnails and footer actions compact', async () => {
-    const user = userEvent.setup()
+  it('removes duplicate header actions and manual layer creation controls', async () => {
     renderPage()
     await waitForPage()
 
     expect(screen.getByRole('img', { name: '图层缩略图 脸' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '新增图层' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '新建' })).toBeInTheDocument()
+    const layerCard = screen.getByRole('region', { name: '图层' })
+    expect(within(layerCard).queryByRole('button', { name: '新增图层' })).not.toBeInTheDocument()
+    expect(within(layerCard).queryByRole('button', { name: '筛选' })).not.toBeInTheDocument()
+    expect(within(layerCard).queryByLabelText('筛选图层')).not.toBeInTheDocument()
+    expect(within(layerCard).queryByRole('button', { name: '新建' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '导入' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '替换' })).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: '筛选' }))
-    await user.type(screen.getByLabelText('筛选图层'), '脸')
-
-    expect(screen.getByTestId('layer-row-face')).toBeInTheDocument()
-    expect(screen.queryByTestId('layer-row-body')).not.toBeInTheDocument()
   })
 
   it('renders the compact selection toolbar labels and switches tools with the M shortcut', async () => {
@@ -885,7 +1016,7 @@ describe('PsdView', () => {
     renderPage()
     await waitForPage()
 
-    for (const name of ['魔棒 W', '套索 L', '多边形 P', '矩形 M', '加选', '减选', '交集', '反选']) {
+    for (const name of ['魔棒', '套索', '多边形', '矩形', '加选', '减选', '交集', '反选']) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument()
     }
     expect(screen.getByLabelText('容差')).toHaveValue(24)
@@ -893,12 +1024,12 @@ describe('PsdView', () => {
     expect(screen.getByRole('button', { name: '扩边 2px' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '收边 2px' })).toBeInTheDocument()
 
-    const wand = screen.getByRole('button', { name: '魔棒 W' })
+    const wand = screen.getByRole('button', { name: '魔棒' })
     wand.focus()
     fireEvent.keyDown(wand, { key: 'm' })
-    expect(screen.getByRole('button', { name: '矩形 M' })).toHaveAttribute('aria-pressed', 'true')
-    await user.click(screen.getByRole('button', { name: '套索 L' }))
-    expect(screen.getByRole('button', { name: '套索 L' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: '矩形' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: '套索' }))
+    expect(screen.getByRole('button', { name: '套索' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('previews a candidate from its review card', async () => {

@@ -89,6 +89,17 @@ describe('Actions', () => {
     expect(button.className).toContain('small')
   })
 
+  it('renders icon actions without an empty label beside the glyph', () => {
+    render(
+      <Button size="icon" aria-label="停止" leadingIcon={<svg data-testid="stop-glyph" viewBox="0 0 24 24" />} />
+    )
+
+    const button = screen.getByRole('button', { name: '停止' })
+    expect(button).toHaveAttribute('data-size', 'icon')
+    expect(button.querySelectorAll(':scope > span')).toHaveLength(1)
+    expect(button.querySelector('[data-testid="stop-glyph"]')).not.toBeNull()
+  })
+
   it('supports full-width command rows', () => {
     render(<Button block>重绘选区里的眼睛</Button>)
 

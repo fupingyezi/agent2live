@@ -34,6 +34,7 @@ export interface AgentSessionsController {
   sessions: AgentSessionSummaryDto[]
   currentSessionId: string | null
   currentSession: AgentSessionViewDto | undefined
+  latestRunId: string | null
   messages: AgentSessionMessage[]
   draft: string
   setDraft(value: string): void
@@ -347,6 +348,7 @@ export function useAgentSessions(scope: AgentSessionScope): AgentSessionsControl
     sessions: sessionsQuery.data ?? [],
     currentSessionId: sessionId,
     currentSession: sessionQuery.data,
+    latestRunId: sessionQuery.data?.runs.at(-1)?.id ?? null,
     messages,
     draft,
     setDraft,

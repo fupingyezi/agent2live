@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   applyLayerOperations,
-  LAYER_OPERATION_BATCH_LIMIT,
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState,
   type Live2DLayerRole
@@ -103,20 +102,6 @@ function faceSelection(): PsdSelection {
   mask[0] = 1
   mask[1] = 1
   return { layerId: 'face', width: 8, height: 4, mask }
-}
-
-function extraLayer(index: number): Live2DLayerDocumentItem {
-  return {
-    id: `extra-${String(index)}`,
-    name: `额外图层 ${String(index)}`,
-    role: 'other',
-    bbox: [0, 0, 1, 1],
-    visible: true,
-    opacity: 1,
-    blendMode: 'normal',
-    previewAssetId: `preview-extra-${String(index)}`,
-    locked: false
-  }
 }
 
 beforeEach(() => {
@@ -226,7 +211,6 @@ describe('psd store commands', () => {
     commands.reorderLayer('face', 1)
     commands.reorderLayer('body', 3)
     commands.removeLayer('mouth')
-    commands.addLayer(extraLayer(1))
 
     const state = usePsdStore.getState()
     const derived = applyLayerOperations(state.committed!, state.pending, { actor: 'user' })
@@ -307,6 +291,18 @@ describe('psd store commands', () => {
 
     usePsdStore.getState().setSelection(faceSelection())
     expect(usePsdStore.getState().selection?.layerId).toBe('face')
+  })
+
+  it('accepts document-space selections that cross layer bounds', () => {
+    installCallbacks()
+    hydrate()
+    const mask = new Uint8Array(32 * 32)
+    mask[0] = 1
+    mask[31 * 32 + 31] = 1
+
+    usePsdStore.getState().setSelection({ layerId: null, width: 32, height: 32, mask })
+
+    expect(usePsdStore.getState().selection).toMatchObject({ layerId: null, width: 32, height: 32 })
   })
 
   it('drops a selection when its layer is removed', () => {
@@ -391,24 +387,6 @@ describe('psd store commands', () => {
     expect(await usePsdStore.getState().undo()).toBe(false)
     expect(undo).not.toHaveBeenCalled()
     expect(faceOpacity(usePsdStore.getState().draft)).toBe(0.5)
-  })
-
-  it('caps the pending batch at the contract limit without mutating the draft', () => {
-    installCallbacks()
-    hydrate()
-
-    for (let index = 0; index < LAYER_OPERATION_BATCH_LIMIT; index += 1) {
-      usePsdStore.getState().addLayer(extraLayer(index))
-    }
-    expect(usePsdStore.getState().pending).toHaveLength(LAYER_OPERATION_BATCH_LIMIT)
-    const draftBefore = usePsdStore.getState().draft
-
-    expect(() => usePsdStore.getState().addLayer(extraLayer(LAYER_OPERATION_BATCH_LIMIT))).toThrow(
-      /batch limit/
-    )
-
-    expect(usePsdStore.getState().pending).toHaveLength(LAYER_OPERATION_BATCH_LIMIT)
-    expect(usePsdStore.getState().draft).toBe(draftBefore)
   })
 
   it('does not overwrite dirty edits when the same document is refetched', () => {

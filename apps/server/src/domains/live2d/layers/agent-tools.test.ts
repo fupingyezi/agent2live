@@ -91,6 +91,21 @@ async function depsWithMask(
 }
 
 describe('inspectSelectionMask', () => {
+  it('reports a document-space selection without a layer origin', async () => {
+    const { deps } = await depsWithMask(100, 100)
+    const result = await inspectSelectionMask(deps, {
+      documentId: 'doc_layers',
+      maskAssetId: 'ast_mask',
+      selectionLayerId: null
+    })
+    expect(result).toMatchObject({
+      space: 'document',
+      layerId: null,
+      origin: [0, 0],
+      canvasBbox: [0, 0, 10, 10]
+    })
+  })
+
   it('reports the selection layer origin alongside the layer-local bbox', async () => {
     const { deps } = await depsWithMask(20, 20)
     const result = await inspectSelectionMask(deps, {
@@ -148,5 +163,15 @@ describe('layerSelectionInspectInputSchema', () => {
       maskAssetId: 'ast_mask'
     })
     expect(parsed.success).toBe(false)
+  })
+
+  it('accepts a document-space mask with a null selection layer', () => {
+    expect(
+      layerSelectionInspectInputSchema.parse({
+        documentId: 'doc_layers',
+        maskAssetId: 'ast_mask',
+        selectionLayerId: null
+      }).selectionLayerId
+    ).toBeNull()
   })
 })

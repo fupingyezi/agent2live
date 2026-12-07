@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   getAgentRun,
+  getAgentRunHistory,
   queryKeys,
   SSE_BACKOFF_MS,
   streamAgentRun,
@@ -119,6 +120,20 @@ export function useAgentRun(runId: string | null | undefined): UseAgentRunResult
       }
     }
 
+    const loadAndConsume = async (): Promise<void> => {
+      try {
+        const history = await getAgentRunHistory(runId, 0, controller.signal)
+        if (controller.signal.aborted) return
+        if (history.length > 0) {
+          setEvents(history.map((event) => ({ kind: 'durable', event })))
+          lastSeq = history.at(-1)?.seq ?? 0
+        }
+      } catch {
+        // 历史快照失败时仍从 0 走 SSE 重放，不能因此丢失已有运行记录。
+      }
+      await consume()
+    }
+
     const consume = async (): Promise<void> => {
       let attempt = 0
       let lastError: Error | null = null
@@ -142,7 +157,7 @@ export function useAgentRun(runId: string | null | undefined): UseAgentRunResult
       }
     }
 
-    void consume()
+    void loadAndConsume()
     return () => {
       controller.abort()
       if (frame !== null) cancelAnimationFrame(frame)

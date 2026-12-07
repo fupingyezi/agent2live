@@ -70,11 +70,11 @@ interface SelectionActionsProps {
   onCancelMove(): void
 }
 
-const TOOL_ENTRIES: ReadonlyArray<{ tool: SelectionTool; label: string; shortcut: string }> = [
-  { tool: 'wand', label: '魔棒', shortcut: 'W' },
-  { tool: 'lasso', label: '套索', shortcut: 'L' },
-  { tool: 'polygon', label: '多边形', shortcut: 'P' },
-  { tool: 'rect', label: '矩形', shortcut: 'M' }
+const TOOL_ENTRIES: ReadonlyArray<{ tool: SelectionTool; label: string }> = [
+  { tool: 'wand', label: '魔棒' },
+  { tool: 'lasso', label: '套索' },
+  { tool: 'polygon', label: '多边形' },
+  { tool: 'rect', label: '矩形' }
 ]
 
 const BOOLEAN_ENTRIES: ReadonlyArray<{ op: MaskBooleanOperation; label: string }> = [
@@ -90,7 +90,7 @@ const TOOL_SHORTCUTS: Record<string, SelectionTool> = {
   m: 'rect'
 }
 
-/** 工具栏按钮显示快捷键，状态摘要与无障碍标签复用同一份短标签。 */
+/** 工具栏只显示工具名称；快捷键仍由同一份映射处理。 */
 export const SELECTION_TOOL_LABELS: Record<SelectionTool, string> = {
   wand: '魔棒',
   lasso: '套索',
@@ -129,7 +129,7 @@ const ToolGroup: React.FC<ToolGroupProps> = ({ tool, onToolChange }) => {
           aria-pressed={tool === entry.tool}
           onClick={() => onToolChange(entry.tool)}
         >
-          {`${entry.label} ${entry.shortcut}`}
+          {entry.label}
         </button>
       ))}
     </div>

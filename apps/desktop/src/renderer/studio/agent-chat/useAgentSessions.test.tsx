@@ -129,6 +129,27 @@ afterEach(() => {
 })
 
 describe('useAgentSessions', () => {
+  it('restores the latest run even when the session has no active run', async () => {
+    sessionApi.getAgentSession.mockResolvedValue(
+      sessionView({
+        activeRunId: null,
+        runs: [
+          { id: 'run_old', sessionId: 'ases_1' },
+          { id: 'run_latest', sessionId: 'ases_1' }
+        ] as AgentSessionViewDto['runs']
+      })
+    )
+    const { result } = renderController()
+
+    act(() => {
+      result.current.selectSession('ases_1')
+    })
+
+    await waitFor(() => {
+      expect(result.current.latestRunId).toBe('run_latest')
+    })
+  })
+
   it('persists the default model into a session adopted after the first send', async () => {
     sessionApi.getAgentSession.mockResolvedValue(sessionView({ id: 'ases_new', rowVersion: 1 }))
     const { result } = renderController()

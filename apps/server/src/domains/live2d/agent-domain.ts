@@ -60,6 +60,7 @@ interface Live2DDocumentSnapshot {
   /** 图层助手运行冻结的用户意图、选区与目标层；非图层助手运行为空。 */
   intent: string | null
   selectionMaskAssetId: string | null
+  selectionLayerId: string | null
   targetLayerIds: string[]
   /** 绑定助手运行冻结的目标部件；其他运行为空。 */
   targetPartIds: string[]
@@ -247,6 +248,7 @@ export function createLive2DHostDomain(input: {
       const consentHash = nullableContextString(context, 'consentHash')
       const intent = nullableContextString(context, 'intent')
       const selectionMaskAssetId = nullableContextString(context, 'selectionMaskAssetId')
+      const selectionLayerId = nullableContextString(context, 'selectionLayerId')
       const targetLayerIds = optionalTargetLayerIds(context)
       const targetPartIds = optionalTargetPartIds(context)
       const baseRowVersion = optionalRowVersion(context)
@@ -328,6 +330,7 @@ export function createLive2DHostDomain(input: {
         consentHash,
         intent,
         selectionMaskAssetId,
+        selectionLayerId,
         targetLayerIds,
         targetPartIds,
         baseRowVersion,

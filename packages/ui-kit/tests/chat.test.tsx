@@ -302,6 +302,17 @@ describe('ChatRunHeader', () => {
     await userEvent.click(screen.getByRole('button', { name: '收起运行详情' }))
     expect(onToggle).toHaveBeenCalledOnce()
   })
+
+  it('points the run chevron right when collapsed and down when expanded', () => {
+    const { container, rerender } = render(
+      <ChatRunHeader label="运行" elapsed="1s" expanded={false} onToggle={() => undefined} />
+    )
+
+    expect(container.querySelector('[data-run-chevron="collapsed"]')).not.toBeNull()
+
+    rerender(<ChatRunHeader label="运行" elapsed="1s" expanded onToggle={() => undefined} />)
+    expect(container.querySelector('[data-run-chevron="expanded"]')).not.toBeNull()
+  })
 })
 
 describe('ChatResultCard', () => {
@@ -321,6 +332,14 @@ describe('ChatResultCard', () => {
     expect(screen.getByText('12s')).toBeVisible()
     expect(screen.getByText('光照方向已改为左前上方。')).toBeVisible()
     expect(screen.getByRole('button', { name: '查看差异' })).toBeVisible()
+  })
+
+  it('omits the body region when there is no content', () => {
+    const { container } = render(<ChatResultCard title="已停止" />)
+
+    const card = container.querySelector('[data-chat-result-card]')
+
+    expect(card?.childElementCount).toBe(1)
   })
 })
 
@@ -381,7 +400,8 @@ describe('ChatRunTrace', () => {
     expect(screen.getByRole('list')).toBeVisible()
   })
 
-  it('renders task content inside a collapsed disclosure', () => {
+  it('renders operation icons and text content through the row disclosure', async () => {
+    const user = userEvent.setup()
     render(
       <ChatRunTrace
         label="生成回复"
@@ -390,20 +410,53 @@ describe('ChatRunTrace', () => {
           {
             id: 'model',
             label: '模型回复',
+            icon: 'message',
             status: 'running',
-            content: '{"intent":"拆分裙子"}'
+            body: { kind: 'text', text: '正在拆分裙子' }
           },
-          { id: 'read', label: '读取图层文档', status: 'completed' }
+          { id: 'read', label: '读取图层文档', icon: 'eye', status: 'completed' }
         ]}
       />
     )
 
-    const details = screen.getByText('{"intent":"拆分裙子"}').closest('details')
+    const details = screen.getByText('模型回复').closest('details')
     expect(details).not.toBeNull()
     expect(details).not.toHaveAttribute('open')
-    expect(screen.getByText('查看内容')).toBeVisible()
-    expect(screen.getAllByText('查看内容')).toHaveLength(1)
+    expect(screen.queryByText('查看内容')).not.toBeInTheDocument()
+    expect(
+      screen.getByText('模型回复').closest('li')?.querySelector('[data-step-icon="message"]')
+    ).not.toBeNull()
+    expect(
+      screen.getByText('读取图层文档').closest('li')?.querySelector('[data-step-icon="eye"]')
+    ).not.toBeNull()
+    expect(screen.getByText('模型回复').parentElement?.querySelector('[data-step-action]')).not.toBeNull()
     expect(screen.getByText('读取图层文档')).toBeVisible()
+
+    await user.click(screen.getByText('模型回复'))
+    expect(details).toHaveAttribute('open')
+    expect(screen.getByText('正在拆分裙子')).toBeVisible()
+  })
+
+  it('renders command content as a terminal code block', async () => {
+    const user = userEvent.setup()
+    render(
+      <ChatRunTrace
+        label="执行"
+        defaultExpanded
+        steps={[
+          {
+            id: 'command',
+            label: '运行命令',
+            icon: 'terminal',
+            status: 'running',
+            body: { kind: 'terminal', text: 'pnpm test' }
+          }
+        ]}
+      />
+    )
+
+    await user.click(screen.getByText('运行命令'))
+    expect(screen.getByText('pnpm test').closest('pre')).toHaveAttribute('data-body-kind', 'terminal')
   })
 
   it('keeps a user-closed process group closed across rerenders', async () => {
@@ -452,6 +505,33 @@ describe('ChatRunTrace', () => {
       />
     )
     expect(details).not.toHaveAttribute('open')
+  })
+
+  it('renders only one nested operation layer', () => {
+    render(
+      <ChatRunTrace
+        label="运行"
+        defaultExpanded
+        steps={[
+          {
+            id: 'parent',
+            label: '查看素材',
+            status: 'completed',
+            children: [
+              {
+                id: 'child',
+                label: '查看图片',
+                status: 'completed',
+                children: [{ id: 'grandchild', label: '内部工具调用', status: 'completed' }]
+              }
+            ]
+          }
+        ]}
+      />
+    )
+
+    expect(screen.getByText('查看图片')).toBeInTheDocument()
+    expect(screen.queryByText('内部工具调用')).not.toBeInTheDocument()
   })
 })
 
@@ -541,6 +621,30 @@ describe('ChatComposer', () => {
 
     expect(onSubmit).toHaveBeenCalledOnce()
     expect(input).toHaveValue('继续修改')
+  })
+
+  it('replaces submit with a stop action in the same control position', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    const onStop = vi.fn()
+    render(
+      <ChatComposer
+        label="消息"
+        value=""
+        onValueChange={vi.fn()}
+        submitLabel="发送"
+        stop={{ label: '停止', onStop }}
+        onSubmit={onSubmit}
+      />
+    )
+
+    const stop = screen.getByRole('button', { name: '停止' })
+    expect(screen.queryByRole('button', { name: '发送' })).not.toBeInTheDocument()
+
+    await user.click(stop)
+
+    expect(onStop).toHaveBeenCalledOnce()
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 
   it('does not submit on Shift+Enter or IME composition', () => {

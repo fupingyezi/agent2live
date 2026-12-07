@@ -1,18 +1,59 @@
 import React from 'react'
-import { Check, ChevronRight, LoaderCircle, TriangleAlert } from 'lucide-react'
+import {
+  Check,
+  ChevronRight,
+  Eye,
+  FileCode2,
+  Image as ImageIcon,
+  Lightbulb,
+  ListTree,
+  LoaderCircle,
+  MessageSquareText,
+  Pencil,
+  Search,
+  Sparkles,
+  SquareTerminal,
+  TriangleAlert,
+  Workflow,
+  Wrench
+} from 'lucide-react'
 import { ChatRunHeader } from '../ChatRunHeader'
 import { cx } from '../../../internal/polymorphic'
 import styles from './ChatRunTrace.module.scss'
 
 export type ChatRunTraceStatus = 'running' | 'completed' | 'error' | 'stopped'
 
+export type ChatRunTraceIcon =
+  | 'lightbulb'
+  | 'message'
+  | 'wrench'
+  | 'terminal'
+  | 'file-code'
+  | 'image'
+  | 'eye'
+  | 'sparkles'
+  | 'workflow'
+  | 'list-tree'
+  | 'search'
+  | 'pencil'
+
+export type ChatRunTraceBody =
+  | { kind: 'text'; text: string }
+  | { kind: 'terminal'; text: string }
+  | { kind: 'code'; text: string; language?: string }
+  | { kind: 'diff'; text: string }
+
 export interface ChatRunTraceStep {
   id: string
   label: string
+  /** 操作语义图标；省略时退回状态图标。 */
+  icon?: ChatRunTraceIcon
   /** 折叠态第二行：目标或结果摘要，密度低时不传。 */
   detail?: string
   elapsed?: string
   status: ChatRunTraceStatus
+  /** 类型化展开体：文本、终端、代码或 diff。 */
+  body?: ChatRunTraceBody
   /** 展开体；与 children 同时存在时只渲染 children。 */
   content?: string
   /** 子行；存在时该行成为可折叠的过程组。 */
@@ -58,6 +99,44 @@ const StepIcon: React.FC<StepIconProps> = ({ status }) => {
   return <LoaderCircle className={styles.spin} size={14} />
 }
 
+function operationIcon(icon: ChatRunTraceIcon): React.ReactNode {
+  switch (icon) {
+    case 'lightbulb':
+      return <Lightbulb size={14} />
+    case 'message':
+      return <MessageSquareText size={14} />
+    case 'terminal':
+      return <SquareTerminal size={14} />
+    case 'file-code':
+      return <FileCode2 size={14} />
+    case 'image':
+      return <ImageIcon size={14} />
+    case 'eye':
+      return <Eye size={14} />
+    case 'sparkles':
+      return <Sparkles size={14} />
+    case 'workflow':
+      return <Workflow size={14} />
+    case 'list-tree':
+      return <ListTree size={14} />
+    case 'search':
+      return <Search size={14} />
+    case 'pencil':
+      return <Pencil size={14} />
+    case 'wrench':
+      return <Wrench size={14} />
+  }
+}
+
+function disclosureBody(body: ChatRunTraceBody): React.ReactNode {
+  if (body.kind === 'text') return <div className={styles.textContent}>{body.text}</div>
+  return (
+    <pre className={styles.stepContent} data-body-kind={body.kind}>
+      <code>{body.text}</code>
+    </pre>
+  )
+}
+
 const StepList: React.FC<StepListProps> = ({ steps, level }) => (
   <ol className={cx(styles.steps, level > 0 && styles.nested)}>
     {steps.map((step) => (
@@ -69,16 +148,27 @@ const StepList: React.FC<StepListProps> = ({ steps, level }) => (
 /** 一行步骤；有子行时整行是过程组头，展开后渲染子步骤。 */
 const StepRow: React.FC<StepRowProps> = ({ step, level }) => {
   const children = step.children ?? []
-  const grouped = children.length > 0
+  const grouped = level === 0 && children.length > 0
+  const body =
+    step.body ?? (step.content === undefined ? undefined : { kind: 'text' as const, text: step.content })
+  const expandable = grouped || body !== undefined
   const head = (
     <>
       <span className={styles.stepRow}>
         <span className={styles.stepIcon} aria-hidden="true">
-          <StepIcon status={step.status} />
+          {step.icon === undefined ? (
+            <StepIcon status={step.status} />
+          ) : (
+            <span data-step-icon={step.icon}>{operationIcon(step.icon)}</span>
+          )}
         </span>
-        <span className={styles.stepLabel}>{step.label}</span>
-        {step.elapsed === undefined ? null : <span className={styles.stepElapsed}>{step.elapsed}</span>}
-        {grouped ? <ChevronRight className={styles.stepChevron} size={12} aria-hidden="true" /> : null}
+        <span className={styles.stepTitleGroup}>
+          <span className={styles.stepLabel}>{step.label}</span>
+          <span className={styles.stepAction} data-step-action>
+            {expandable ? <ChevronRight className={styles.stepChevron} size={12} aria-hidden="true" /> : null}
+          </span>
+        </span>
+        <span className={styles.stepElapsed}>{step.elapsed ?? ''}</span>
       </span>
       {step.detail === undefined || step.detail.length === 0 ? null : (
         <span className={styles.stepDetail}>{step.detail}</span>
@@ -90,8 +180,19 @@ const StepRow: React.FC<StepRowProps> = ({ step, level }) => {
     return (
       <li className={styles.step} data-status={step.status}>
         <details className={styles.group} open={step.defaultOpen === true}>
-          <summary className={styles.groupSummary}>{head}</summary>
+          <summary className={styles.rowSummary}>{head}</summary>
           <StepList steps={children} level={level + 1} />
+        </details>
+      </li>
+    )
+  }
+
+  if (body !== undefined) {
+    return (
+      <li className={styles.step} data-status={step.status}>
+        <details className={styles.stepDetails}>
+          <summary className={styles.rowSummary}>{head}</summary>
+          {disclosureBody(body)}
         </details>
       </li>
     )
@@ -99,13 +200,7 @@ const StepRow: React.FC<StepRowProps> = ({ step, level }) => {
 
   return (
     <li className={styles.step} data-status={step.status}>
-      {head}
-      {step.content === undefined || step.content.length === 0 ? null : (
-        <details className={styles.stepDetails}>
-          <summary className={styles.stepToggle}>查看内容</summary>
-          <pre className={styles.stepContent}>{step.content}</pre>
-        </details>
-      )}
+      <div className={styles.staticRow}>{head}</div>
     </li>
   )
 }

@@ -466,6 +466,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     if (run === undefined) return
     void runAction('cancel', async () => {
       await interruptAgentRun(run.id)
+      await queryClient.invalidateQueries({ queryKey: queryKeys.agentRun(run.id) })
       setPromptStartedAt(null)
       setActiveRuns((current) => current.filter((candidate) => candidate.id !== run.id))
     })
@@ -483,13 +484,15 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
 
   const activePromptRun = activeRuns.find((run) => run.label === '角色板提示词') ?? null
 
-  const submitPromptSteer = (): void => {
-    const text = chat.draft.trim()
-    if (activePromptRun === null || text.length === 0) return
-    void runAction('steer', async () => {
-      await steerAgentRun(activePromptRun.id, { text })
+  const submitPromptSteer = async (text = chat.draft): Promise<boolean> => {
+    const trimmed = text.trim()
+    if (activePromptRun === null || trimmed.length === 0) return false
+    const sent = await runAction('steer', async () => {
+      await steerAgentRun(activePromptRun.id, { text: trimmed })
       chat.setDraft('')
+      return true
     })
+    return sent === true
   }
 
   const settleRun = (runId: string, status: AgentRunStatus): void => {
@@ -858,7 +861,6 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     intentKey: 'feedback',
     fallbackIntent: lastPromptFeedback
   })
-  const hasAssistantDisplay = displays.some((message) => message.role === 'assistant')
   const promptCard = (
     <section
       className={styles.promptCard}
@@ -942,15 +944,16 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
             onSelect={selectConversation}
             onSubmit={() => {
               if (promptRunningId === null) startPrompt()
-              else submitPromptSteer()
+              else void submitPromptSteer()
             }}
             onRenameSession={chat.renameSession}
             onDeleteSession={chat.archiveSession}
             onManageModels={() => navigate('/settings/providers')}
             steer={{
               enabled: promptRunningId !== null,
-              busy: busy === 'steer',
-              onSend: submitPromptSteer
+              busy: busy !== null,
+              onSend: submitPromptSteer,
+              onStop: cancelPrompt
             }}
             context={promptCard}
             dock={
@@ -1019,17 +1022,17 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                 <span data-testid="prep-chat-error">请求失败，输入已保留，可重新发送。</span>
               </ChatMessage>
             ) : null}
-            {!hasAssistantDisplay && !promptRunning && !boardGenerating && !promptFailed ? (
+            {displays.length === 0 && !promptRunning && !boardGenerating && !promptFailed ? (
               <ChatMessage align="start" author="助手">
                 {promptStale
                   ? '提示词已更新，可重新生成角色板。'
                   : view.boardPrompt !== null
                     ? boardCandidate === null
-                      ? '描述需要修改的内容，并查看整段差异。'
-                      : '新角色板已生成，接受后替换当前角色板。'
+                      ? '描述需要调整的内容，生成后查看差异。'
+                      : '新角色板已就绪，确认后替换当前版本。'
                     : sourceMissing
-                      ? '来源立绘未确认，请先在立绘工作台选择。'
-                      : '描述想要的角色板，参考来源立绘写成提示词。'}
+                      ? '来源立绘尚未确认，可前往立绘工作台选择。'
+                      : '描述希望的角色外观，整理为角色板提示词。'}
               </ChatMessage>
             ) : null}
             {activeRuns

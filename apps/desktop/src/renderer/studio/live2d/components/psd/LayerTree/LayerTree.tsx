@@ -1,19 +1,19 @@
 import React from 'react'
-import { Icon, Thumbnail } from '@agent2live/ui-kit'
-import { Plus } from 'lucide-react'
+import { Thumbnail } from '@agent2live/ui-kit'
 import { useAssetUrl } from '@studio/hooks'
 import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
 import styles from '../../../views/PsdView/PsdView.module.scss'
 
 export interface LayerTreeProps {
   state: Live2DLayerDocumentState
+  selectedLayerIds: readonly string[]
   activeLayerId: string | null
   busy: boolean
-  onSelect(layerId: string): void
+  onToggleSelect(layerId: string): void
   onToggleVisibility(layerId: string, visible: boolean): void
   onToggleLock(layerId: string, locked: boolean): void
   onReorder(layerId: string, toIndex: number): void
-  onAddLayer(): void
+  onImportLayer(file: File): void
   onReplacePixels(layerId: string, file: File): void
 }
 
@@ -139,24 +139,20 @@ const LayerRow: React.FC<LayerRowProps> = ({
  */
 export const LayerTree: React.FC<LayerTreeProps> = ({
   state,
+  selectedLayerIds,
   activeLayerId,
   busy,
-  onSelect,
+  onToggleSelect,
   onToggleVisibility,
   onToggleLock,
   onReorder,
-  onAddLayer,
+  onImportLayer,
   onReplacePixels
 }) => {
-  const [filterOpen, setFilterOpen] = React.useState(false)
-  const [filter, setFilter] = React.useState('')
+  const importInputRef = React.useRef<HTMLInputElement | null>(null)
   const replaceInputRef = React.useRef<HTMLInputElement | null>(null)
   const activeLayer = state.items.find((item) => item.id === activeLayerId) ?? null
-  const query = filter.trim().toLowerCase()
-  const ordered = state.items
-    .map((item, index) => ({ item, index }))
-    .reverse()
-    .filter(({ item }) => !filterOpen || query.length === 0 || item.name.toLowerCase().includes(query))
+  const ordered = state.items.map((item, index) => ({ item, index })).reverse()
   const replaceDisabled = busy || activeLayer === null || activeLayer.locked
 
   const pickReplacement = (file: File | undefined): void => {
@@ -170,34 +166,7 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
         <h2 className={styles.layerTitle}>图层</h2>
         <span className={styles.layerCountLabel}>{state.items.length} 层</span>
         <span className={styles.layerHeaderSpacer} aria-hidden="true" />
-        <Icon
-          interactive
-          label="新增图层"
-          className={styles.layerAddButton!}
-          disabled={busy}
-          onClick={onAddLayer}
-        >
-          <Plus size={13} aria-hidden="true" />
-        </Icon>
-        <button
-          type="button"
-          className={styles.layerFilterButton}
-          data-active={filterOpen ? 'true' : 'false'}
-          aria-pressed={filterOpen}
-          onClick={() => setFilterOpen((current) => !current)}
-        >
-          筛选
-        </button>
       </header>
-      {filterOpen ? (
-        <input
-          className={styles.layerFilter}
-          aria-label="筛选图层"
-          placeholder="搜索图层名称"
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-        />
-      ) : null}
       {ordered.length === 0 ? (
         <p className={styles.muted}>没有匹配的图层。</p>
       ) : (
@@ -208,9 +177,9 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
               item={item}
               index={index}
               layerCount={state.items.length}
-              active={item.id === activeLayerId}
+              active={selectedLayerIds.includes(item.id)}
               busy={busy}
-              onSelect={onSelect}
+              onSelect={onToggleSelect}
               onToggleVisibility={onToggleVisibility}
               onToggleLock={onToggleLock}
               onReorder={onReorder}
@@ -219,14 +188,11 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
         </ul>
       )}
       <div className={styles.layerFooter}>
-        <button type="button" className={styles.layerFooterButton} disabled={busy} onClick={onAddLayer}>
-          新建
-        </button>
         <button
           type="button"
           className={styles.layerFooterButton}
-          disabled={replaceDisabled}
-          onClick={() => replaceInputRef.current?.click()}
+          disabled={busy}
+          onClick={() => importInputRef.current?.click()}
         >
           导入
         </button>
@@ -239,11 +205,24 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
           替换
         </button>
         <input
+          ref={importInputRef}
+          className={styles.visuallyHidden}
+          type="file"
+          accept="image/png"
+          aria-label="导入图层图片"
+          disabled={busy}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0]
+            event.currentTarget.value = ''
+            if (file !== undefined) onImportLayer(file)
+          }}
+        />
+        <input
           ref={replaceInputRef}
           className={styles.visuallyHidden}
           type="file"
           accept="image/png"
-          aria-label="导入或替换当前图层像素"
+          aria-label="替换当前图层像素"
           disabled={replaceDisabled}
           onChange={(event) => {
             const file = event.currentTarget.files?.[0]

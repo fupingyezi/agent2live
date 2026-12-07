@@ -51,7 +51,8 @@ export interface AgentChatProps {
 export interface AgentChatSteer {
   enabled: boolean
   busy?: boolean
-  onSend(): void
+  onSend(text: string): Promise<boolean>
+  onStop(): void
 }
 
 const LOCAL_CONVERSATION_ID = 'local-conversation'
@@ -181,6 +182,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const [renameOpen, setRenameOpen] = React.useState(false)
   const [renameDraft, setRenameDraft] = React.useState('')
   const [deleteTarget, setDeleteTarget] = React.useState<string | null>(null)
+  const [pendingSteerText, setPendingSteerText] = React.useState<string | null>(null)
   const now = Date.now()
   const allRows = historyRows(sessions, currentSessionId, draft, now)
   const visibleRows =
@@ -192,8 +194,10 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const canRename = currentSessionId !== null && onRenameSession !== undefined
   const canDelete = currentSessionId !== null && onDeleteSession !== undefined
   const steering = steer?.enabled === true
+  const steerBusy = steer?.busy === true
+  const showStop = steering && draft.trim().length === 0
   const pendingSteer =
-    steering && draft.trim().length > 0 ? (
+    steering && pendingSteerText !== null ? (
       <Banner
         layout="pending"
         tone="neutral"
@@ -206,13 +210,17 @@ export const AgentChat: React.FC<AgentChatProps> = ({
             size={26}
             glyphSize={14}
             disabled={steer.busy === true}
-            onClick={steer.onSend}
+            onClick={() => {
+              void steer.onSend(pendingSteerText).then((sent) => {
+                if (sent) setPendingSteerText(null)
+              })
+            }}
           >
             <Send />
           </Icon>
         }
       >
-        {draft}
+        {pendingSteerText}
       </Banner>
     ) : null
   const dockContent =
@@ -232,6 +240,12 @@ export const AgentChat: React.FC<AgentChatProps> = ({
     onSelect(id)
     setHistoryOpen(false)
   }
+
+  React.useEffect(() => {
+    if (steering || steerBusy || pendingSteerText === null) return
+    setPendingSteerText(null)
+    if (draft.trim().length === 0) onDraftChange(pendingSteerText)
+  }, [draft, onDraftChange, pendingSteerText, steerBusy, steering])
 
   const moreGroups: MenuGroup[] = [
     {
@@ -347,11 +361,26 @@ export const AgentChat: React.FC<AgentChatProps> = ({
             submitLabel={submitLabel}
             disabled={composerDisabled}
             submitDisabled={steering ? steer.busy === true || draft.trim().length === 0 : submitDisabled}
+            {...(showStop
+              ? {
+                  stop: {
+                    label: '停止',
+                    disabled: steer.busy === true,
+                    onStop: steer.onStop
+                  }
+                }
+              : {})}
             {...(inputRef === undefined ? {} : { inputRef })}
             onSubmit={() => {
               setHistoryOpen(false)
-              if (steering) steer.onSend()
-              else onSubmit()
+              if (!steering) {
+                onSubmit()
+                return
+              }
+              const text = draft.trim()
+              if (text.length === 0) return
+              setPendingSteerText(text)
+              onDraftChange('')
             }}
           />
         }

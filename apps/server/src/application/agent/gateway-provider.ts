@@ -138,6 +138,10 @@ export function createServerProviderGateway(input: {
               if (!request.signal.aborted) request.onDelta?.(event.text)
               continue
             }
+            if (event.type === 'reasoning_delta') {
+              if (!request.signal.aborted) request.onReasoningDelta?.(event.text)
+              continue
+            }
             completed = event.result
           }
           if (completed === null) {

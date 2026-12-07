@@ -8,11 +8,14 @@ import { ACTIVE_RUN_REFETCH_MS, useAgentRun } from './useAgentRun'
 
 const api = vi.hoisted(() => ({
   getAgentRun: vi.fn(),
+  getAgentRunHistory: vi.fn(),
   streamAgentRun: vi.fn()
 }))
 
 vi.mock('@studio/api', () => ({
   getAgentRun: api.getAgentRun,
+  getAgentRunHistory: api.getAgentRunHistory,
+  SSE_BACKOFF_MS: [1000],
   streamAgentRun: api.streamAgentRun,
   queryKeys: {
     agentRun: (id: string) => ['agent-runs', id]
@@ -26,6 +29,7 @@ afterEach(() => {
 
 beforeEach(() => {
   api.getAgentRun.mockReset()
+  api.getAgentRunHistory.mockReset().mockResolvedValue([])
   api.streamAgentRun.mockReset().mockImplementation(() => new Promise<void>(() => undefined))
 })
 
@@ -114,5 +118,46 @@ describe('useAgentRun', () => {
     frames[0]?.(0)
 
     await waitFor(() => expect(result.current.events).toHaveLength(2))
+  })
+
+  it('loads durable history before subscribing from the last historical sequence', async () => {
+    const history = [
+      {
+        schemaVersion: 'agent-chunk/1' as const,
+        eventId: 'event_1',
+        runId: 'run_1',
+        parentRunId: null,
+        seq: 1,
+        kind: 'operation.started' as const,
+        emittedAt: 1,
+        eventHash: 'h'.repeat(64),
+        payload: { kind: 'operation.started' }
+      },
+      {
+        schemaVersion: 'agent-chunk/1' as const,
+        eventId: 'event_2',
+        runId: 'run_1',
+        parentRunId: null,
+        seq: 2,
+        kind: 'operation.finished' as const,
+        emittedAt: 2,
+        eventHash: 'i'.repeat(64),
+        payload: { kind: 'operation.finished' }
+      }
+    ]
+    api.getAgentRun.mockResolvedValue(makeRun('completed'))
+    api.getAgentRunHistory.mockResolvedValue(history)
+    api.streamAgentRun.mockImplementation(
+      async (_runId: string, after: number, emit: (item: unknown) => void) => {
+        expect(after).toBe(2)
+        emit({ kind: 'finished', runId: 'run_1', status: 'completed' })
+      }
+    )
+
+    const { result } = renderRun()
+
+    await waitFor(() => expect(result.current.events).toHaveLength(2))
+    expect(result.current.events.map((item) => item.kind)).toEqual(['durable', 'durable'])
+    expect(result.current.status).toBe('finished')
   })
 })

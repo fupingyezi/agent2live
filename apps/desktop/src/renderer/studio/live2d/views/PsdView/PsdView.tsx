@@ -34,7 +34,6 @@ import {
   layerCandidateReview,
   layerSelectionOrigin,
   layerSizeOf,
-  manualLayerId,
   pngDimensions,
   psdViewModes,
   readLayerDocumentState,
@@ -76,19 +75,6 @@ function readFileBytes(file: File): Promise<ArrayBuffer> {
     }
     reader.onerror = () => reject(new Error('无法读取文件内容'))
     reader.readAsArrayBuffer(file)
-  })
-}
-
-/** 新增图层只需要一张透明底图；画布编码器负责写出合规 PNG，尺寸由后续服务端再次核对。 */
-function transparentPngBlob(width: number, height: number): Promise<Blob> {
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob === null) reject(new Error('透明图层 PNG 编码失败'))
-      else resolve(blob)
-    }, 'image/png')
   })
 }
 
@@ -241,7 +227,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const [booleanOp, setBooleanOp] = React.useState<MaskBooleanOperation>('replace')
   const [tolerance, setTolerance] = React.useState(24)
   const [contiguous, setContiguous] = React.useState(true)
-  const [activeLayerId, setActiveLayerId] = React.useState<string | null>(null)
+  const [selectedLayerIds, setSelectedLayerIds] = React.useState<string[]>([])
   const [busy, setBusy] = React.useState<string | null>(null)
   const [viewMode, setViewMode] = React.useState<PsdViewMode>('current')
   const [activeCandidate, setActiveCandidate] = React.useState<Live2DEditRunDto | null>(null)
@@ -343,14 +329,14 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const state = store.draft !== null && store.documentId === document?.id ? store.draft : parsedState
   const selection = store.selection
   const selectionPreview = store.selectionPreview
+  const activeLayerId = selectedLayerIds[selectedLayerIds.length - 1] ?? null
   const activeLayer = state?.items.find((item) => item.id === activeLayerId) ?? null
+  const selectionLayer =
+    selection === null ? null : (state?.items.find((item) => item.id === selection.layerId) ?? null)
 
   React.useEffect(() => {
     if (state === null) return
-    setActiveLayerId((current) => {
-      if (current !== null && state.items.some((item) => item.id === current)) return current
-      return state.items[state.items.length - 1]?.id ?? null
-    })
+    setSelectedLayerIds((current) => current.filter((layerId) => state.items.some((item) => item.id === layerId)))
   }, [state])
 
   const operations: Live2DEditOperationDto[] = operationsQuery.data ?? []
@@ -453,11 +439,20 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   }
 
   const selectAll = (): void => {
-    if (activeLayer === null) return
-    const origin = layerSelectionOrigin(activeLayer)
-    const mask = new Uint8Array(origin.width * origin.height)
-    mask.fill(1)
-    applySelection({ layerId: activeLayer.id, width: origin.width, height: origin.height, mask })
+    if (state === null || selectedLayerIds.length === 0) return
+    const selected = new Set(selectedLayerIds)
+    const mask = new Uint8Array(state.width * state.height)
+    for (const item of state.items) {
+      if (!selected.has(item.id)) continue
+      const left = Math.max(0, item.bbox[0])
+      const top = Math.max(0, item.bbox[1])
+      const right = Math.min(state.width, item.bbox[2])
+      const bottom = Math.min(state.height, item.bbox[3])
+      for (let row = top; row < bottom; row += 1) {
+        mask.fill(1, row * state.width + left, row * state.width + right)
+      }
+    }
+    applySelection({ layerId: null, width: state.width, height: state.height, mask })
   }
 
   const invertSelection = (): void => {
@@ -498,28 +493,10 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     }
   }
 
-  const addLayer = (): void => {
-    void runAction('add-layer', async () => {
-      if (state === null) return
-      const blob = await transparentPngBlob(state.width, state.height)
-      const asset = await uploadAsset(
-        new File([blob], `manual-layer-${String(Date.now())}.png`, { type: 'image/png' })
-      )
-      const id = manualLayerId(state.items.map((item) => item.id))
-      store.addLayer({
-        id,
-        name: `新增图层 ${String(state.items.length + 1)}`,
-        role: 'other',
-        bbox: [0, 0, state.width, state.height],
-        visible: true,
-        opacity: 1,
-        blendMode: 'normal',
-        previewAssetId: asset.id,
-        pixelAssetId: asset.id,
-        locked: false
-      })
-      setActiveLayerId(id)
-    })
+  const toggleLayerSelection = (layerId: string): void => {
+    setSelectedLayerIds((current) =>
+      current.includes(layerId) ? current.filter((candidate) => candidate !== layerId) : [...current, layerId]
+    )
   }
 
   const replacePixels = (layerId: string, file: File): void => {
@@ -542,6 +519,35 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
         width: size.width,
         height: size.height
       })
+    })
+  }
+
+  const importLayer = (file: File): void => {
+    void runAction('import-layer', async () => {
+      if (state === null) return
+      if (file.type !== 'image/png') throw new Error('图层导入只接受 PNG 文件。')
+      const dimensions = pngDimensions(await readFileBytes(file))
+      if (dimensions === null) throw new Error('无法读取 PNG 尺寸。')
+      if (dimensions.width > state.width || dimensions.height > state.height) {
+        throw new Error(
+          `图片尺寸 ${String(dimensions.width)}×${String(dimensions.height)} 超出画布 ${String(state.width)}×${String(state.height)}。`
+        )
+      }
+      const asset = await uploadAsset(file)
+      const layerName = file.name.replace(/\.[^.]+$/, '').trim() || '导入图层'
+      store.addLayer({
+        id: asset.id,
+        name: layerName,
+        role: 'other',
+        bbox: [0, 0, dimensions.width, dimensions.height],
+        visible: true,
+        opacity: 1,
+        blendMode: 'normal',
+        previewAssetId: asset.id,
+        pixelAssetId: asset.id,
+        locked: false
+      })
+      setSelectedLayerIds([asset.id])
     })
   }
 
@@ -583,14 +589,18 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
 
   const selectionSummaryValue = selectionSummary(selection)
   const selectionDocBounds =
-    selectionSummaryValue.bounds === null || activeLayer === null
+    selection === null || selectionSummaryValue.bounds === null
       ? null
-      : {
-          left: activeLayer.bbox[0] + selectionSummaryValue.bounds.left,
-          top: activeLayer.bbox[1] + selectionSummaryValue.bounds.top,
-          right: activeLayer.bbox[0] + selectionSummaryValue.bounds.right,
-          bottom: activeLayer.bbox[1] + selectionSummaryValue.bounds.bottom
-        }
+      : selection.layerId === null
+        ? selectionSummaryValue.bounds
+        : selectionLayer === null
+          ? null
+          : {
+              left: selectionLayer.bbox[0] + selectionSummaryValue.bounds.left,
+              top: selectionLayer.bbox[1] + selectionSummaryValue.bounds.top,
+              right: selectionLayer.bbox[0] + selectionSummaryValue.bounds.right,
+              bottom: selectionLayer.bbox[1] + selectionSummaryValue.bounds.bottom
+            }
   const candidateState =
     activeCandidate === null ? null : readLayerDocumentState(activeCandidate.candidateState)
   const candidateReview =
@@ -627,13 +637,14 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
       context={
         <LayerTree
           state={state}
+          selectedLayerIds={selectedLayerIds}
           activeLayerId={activeLayerId}
           busy={actionBusy}
-          onSelect={setActiveLayerId}
+          onToggleSelect={toggleLayerSelection}
           onToggleVisibility={(layerId, visible) => layerAction(() => store.setVisibility(layerId, visible))}
           onToggleLock={(layerId, locked) => layerAction(() => store.setLocked(layerId, locked))}
           onReorder={(layerId, toIndex) => layerAction(() => store.reorderLayer(layerId, toIndex))}
-          onAddLayer={addLayer}
+          onImportLayer={importLayer}
           onReplacePixels={replacePixels}
         />
       }
@@ -641,7 +652,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
         <LayerAssistant
           document={document}
           state={state}
-          activeLayerId={activeLayerId}
+          selectedLayerIds={selectedLayerIds}
           selection={selection}
           dirty={store.dirty}
           busy={actionBusy}
@@ -650,6 +661,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
           onRejectCandidate={rejectCandidate}
           onActiveCandidateChange={handleActiveCandidateChange}
           onClearSelection={() => applySelection(null)}
+          onRemoveLayerSelection={toggleLayerSelection}
         />
       }
       actionBar={
@@ -730,6 +742,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
             <PsdCanvas
               state={state}
               activeLayerId={activeLayerId}
+              selectedLayerIds={selectedLayerIds}
               selection={selection}
               selectionPreview={selectionPreview}
               tool={tool}
@@ -772,13 +785,14 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
                   <span>选区 {formatPixelCount(selectionSummaryValue.pixels)} px</span>
                   {selectionDocBounds !== null ? (
                     <span>
-                      bbox{' '}
+                      (
                       {boundLabel(
                         selectionDocBounds.left,
                         selectionDocBounds.top,
                         selectionDocBounds.right,
                         selectionDocBounds.bottom
                       )}
+                      )
                     </span>
                   ) : null}
                   <span>羽化 0</span>
@@ -786,12 +800,11 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
                 </>
               ) : null}
             </span>
-            <span className={styles.selectionStatusText}>
-              <span>当前层 {activeLayer?.name ?? '—'}</span>
-              {viewMode !== 'current' ? (
+            {viewMode !== 'current' ? (
+              <span className={styles.selectionStatusText}>
                 <span>{modeOptions.find((option) => option.id === viewMode)?.label}</span>
-              ) : null}
-            </span>
+              </span>
+            ) : null}
             {viewMode === 'current' ? (
               <span className={styles.selectionStatusActions}>
                 <Button size="sm" variant="quiet" disabled={activeLayer === null} onClick={selectAll}>

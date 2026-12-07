@@ -763,6 +763,23 @@ describe('agent run routes', () => {
     }
   })
 
+  it('returns durable run history without opening an SSE connection', async () => {
+    const { base, store } = await startApp()
+    const runId = await createEchoRun(base, 'key-history')
+    await waitForTerminal(base, runId)
+    const events = await store.readEvents(runId, 0)
+    expect(events.length).toBeGreaterThan(2)
+
+    const response = await fetch(
+      `${base}/api/v1/agent-runs/${runId}/events/history?after=${String(events[0]!.seq)}`,
+      { headers: { authorization: 'Bearer t' } }
+    )
+
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { items: Array<{ seq: number }> }
+    expect(body.items.map((event) => event.seq)).toEqual(events.slice(1).map((event) => event.seq))
+  })
+
   it('reconnects after the last consumed seq without duplicates or gaps', async () => {
     const { base, store } = await startApp()
     const runId = await createEchoRun(base, 'key-reconnect')

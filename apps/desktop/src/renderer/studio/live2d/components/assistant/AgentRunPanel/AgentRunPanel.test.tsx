@@ -18,7 +18,6 @@ vi.mock('@studio/agent-run', async (importOriginal) => ({
 }))
 
 const agentApi = vi.hoisted(() => ({
-  interruptAgentRun: vi.fn(),
   resumeAgentRun: vi.fn(),
   steerAgentRun: vi.fn(),
   answerAgentRun: vi.fn(),
@@ -43,7 +42,6 @@ afterEach(() => {
 
 beforeEach(() => {
   hookState.useAgentRun.mockReset()
-  agentApi.interruptAgentRun.mockReset().mockResolvedValue(undefined)
   agentApi.resumeAgentRun.mockReset().mockResolvedValue({ runId: 'run_1' })
   agentApi.steerAgentRun.mockReset().mockResolvedValue(undefined)
   agentApi.answerAgentRun.mockReset().mockResolvedValue(undefined)
@@ -224,7 +222,7 @@ describe('AgentRunPanel', () => {
     expect(screen.queryByText('a'.repeat(64))).not.toBeInTheDocument()
   })
 
-  it('groups adjacent tools and exposes their completed labels in verbose mode', async () => {
+  it('groups adjacent tools without rendering a global text disclosure button', async () => {
     const user = userEvent.setup()
     const events: AgentRunStreamItem[] = [
       durableEvent(1, 'tool.call.requested', {
@@ -260,7 +258,8 @@ describe('AgentRunPanel', () => {
     expect(screen.getAllByText('运行了 2 步').length).toBeGreaterThan(0)
     expect(screen.getByText('读取 1 · 定位 1')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: '显示全部步骤' }))
+    expect(screen.queryByRole('button', { name: '显示全部步骤' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '收起步骤' })).not.toBeInTheDocument()
     expect(screen.getByText('读取文档')).toBeInTheDocument()
     expect(screen.getByText('定位图层 · 左眼')).toBeInTheDocument()
   })
@@ -436,8 +435,7 @@ describe('AgentRunPanel', () => {
     expect(screen.getByText('是否需要同时调整眼白？')).toBeInTheDocument()
   })
 
-  it('stops the run without applying a proposal and never exposes accept without a domain edit run', async () => {
-    const user = userEvent.setup()
+  it('leaves cancellation in the shared composer without exposing accept for a proposal-only run', () => {
     setHook({
       run: makeRun({
         status: 'running',
@@ -453,11 +451,7 @@ describe('AgentRunPanel', () => {
     renderPanel()
 
     expect(screen.queryByRole('button', { name: '接受改动' })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '停止' }))
-
-    await waitFor(() => {
-      expect(agentApi.interruptAgentRun).toHaveBeenCalledWith('run_1')
-    })
+    expect(screen.queryByRole('button', { name: '停止' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '接受改动' })).not.toBeInTheDocument()
   })
 
@@ -530,7 +524,10 @@ describe('AgentRunPanel', () => {
     renderPanel()
 
     expect(screen.getByRole('heading', { name: '已停止' })).toBeInTheDocument()
-    expect(screen.getByText('已保存的部分会保留。')).toBeInTheDocument()
+    expect(screen.queryByText('已保存的部分会保留。')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '已停止' }).closest('[data-chat-result-card]')?.childElementCount).toBe(
+      1
+    )
     expect(screen.queryByRole('button', { name: '继续这一任务' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '停止' })).not.toBeInTheDocument()
   })
@@ -550,16 +547,4 @@ describe('AgentRunPanel', () => {
     expect(screen.getByText('失败（AGENT_TOOL_FAILED），可重新发起。')).toBeInTheDocument()
   })
 
-  it('shows an operation failure in the global notification region', async () => {
-    const user = userEvent.setup()
-    agentApi.interruptAgentRun.mockRejectedValueOnce(new Error('中断失败'))
-    setHook({ run: makeRun({ status: 'running' }) })
-    renderPanel()
-
-    await user.click(screen.getByRole('button', { name: '停止' }))
-
-    const region = await screen.findByRole('region', { name: '通知' })
-    expect(within(region).getByRole('alert')).toHaveTextContent('中断失败')
-    expect(screen.getByTestId('agent-run-panel-run_1').querySelector('[role="alert"]')).toBeNull()
-  })
 })

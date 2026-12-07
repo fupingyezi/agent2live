@@ -34,6 +34,13 @@ import type { ChunkEmitter } from '../events/emitter'
 import type { ApprovalGate, ApprovalResult } from '../interaction/approval'
 import { compileOutputContract, type CompiledOutputContract } from '../output/contract'
 import { applyCompaction, compactHistory, compactedToolResultText } from '../persistence/compaction'
+import {
+  createAgentOperation,
+  updateAgentOperation,
+  type AgentOperation,
+  type AgentOperationPatch
+} from '../operations/model'
+import { operationPresentation } from '../operations/presentation'
 import { AGENT_TOOL_RESULT_MESSAGE_LIMIT, toolSpecOf, type ToolMediaOutput } from '../tools/definition'
 import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/registry'
 
@@ -87,6 +94,12 @@ export interface StepInbox {
 
 /** 单 run 的默认 token 软收尾线：只约束成本，不按执行次数判死。 */
 export const DEFAULT_SOFT_STOP_TOKENS = 200_000
+
+/** 未声明输出预算时给高能力模型的默认上限；未知模型仍回落到保守值。 */
+export const DEFAULT_MODEL_MAX_OUTPUT_TOKENS = 65_536
+
+/** Provider 未声明输出上限时使用的保守请求值。 */
+export const FALLBACK_MAX_OUTPUT_TOKENS = 12_000
 
 /** 墙钟软收尾线默认占硬墙钟的 80%，剩余时间留给收尾回合。 */
 export const DEFAULT_SOFT_STOP_WALL_TIME_RATIO = 0.8
@@ -734,6 +747,7 @@ interface ExecutableSlot {
   readonly prepared: PreparedToolCall
   readonly recordId: string
   readonly remainingContextTokens: number
+  operation: AgentOperation
   outcome: ExecuteOutcome | null
 }
 
@@ -742,6 +756,7 @@ interface ResultSlot {
   readonly kind: 'result'
   readonly call: ProviderToolCall
   readonly result: ToolDenial
+  operation: AgentOperation
 }
 
 type ToolSlot = ExecutableSlot | ResultSlot
@@ -752,6 +767,55 @@ type ToolAttempt =
   | { kind: 'prepare_failed'; slot: ResultSlot }
   | { kind: 'cancelled'; slot: ResultSlot }
 
+function toolArguments(value: string): unknown {
+  try {
+    return JSON.parse(value) as unknown
+  } catch {
+    return null
+  }
+}
+
+function operationForCall(
+  input: LoopInput,
+  call: ProviderToolCall,
+  stepIndex: number,
+  parsedInput: unknown
+): AgentOperation {
+  const spec = input.registry.resolve(call.name)
+  const presentation = operationPresentation(call.name, parsedInput, 'pending', spec?.presentation)
+  return createAgentOperation({
+    id: call.id,
+    runId: input.runId,
+    turnIndex: 0,
+    stepIndex,
+    parentOperationId: null,
+    kind: presentation.kind,
+    status: 'pending',
+    title: presentation.title,
+    subtitle: presentation.subtitle,
+    content: presentation.content,
+    locations: [],
+    startedAt: input.clock.now(),
+    endedAt: null,
+    errorCode: null
+  })
+}
+
+async function changeOperation(
+  input: LoopInput,
+  operation: AgentOperation,
+  patch: AgentOperationPatch,
+  event: 'updated' | 'finished' = 'updated'
+): Promise<AgentOperation> {
+  const next = updateAgentOperation(operation, patch)
+  if (event === 'finished') {
+    await input.emitter.emit({ kind: 'operation.finished', operation: next })
+  } else {
+    await input.emitter.emit({ kind: 'operation.updated', operation: next })
+  }
+  return next
+}
+
 /**
  * 单次调用的请求阶段：发 requested、校验参数、发 prepared 并完成授权。
  * 授权可能串行等待审批；返回的槽位由调用方按原调用顺序收集。
@@ -759,6 +823,7 @@ type ToolAttempt =
 async function prepareInvocation(
   input: LoopInput,
   call: ProviderToolCall,
+  stepIndex: number,
   remainingContextTokens: number
 ): Promise<ToolAttempt> {
   await input.emitter.emit({ kind: 'tool.call.requested', call })
@@ -768,13 +833,21 @@ async function prepareInvocation(
     argumentsJson: call.argumentsJson,
     allowedTools: input.allowedTools ?? input.definition.allowedTools
   })
+  const operation = operationForCall(
+    input,
+    call,
+    stepIndex,
+    prepared.ok ? prepared.call.parsedInput : toolArguments(call.argumentsJson)
+  )
+  await input.emitter.emit({ kind: 'operation.started', operation })
   if (!prepared.ok) {
     return {
       kind: 'prepare_failed',
       slot: {
         kind: 'result',
         call,
-        result: { ok: false, code: prepared.code, detail: prepared.detail ?? null }
+        result: { ok: false, code: prepared.code, detail: prepared.detail ?? null },
+        operation
       }
     }
   }
@@ -788,7 +861,7 @@ async function prepareInvocation(
   if (authorization.kind !== 'ready') {
     return {
       kind: authorization.kind,
-      slot: { kind: 'result', call, result: authorization.result }
+      slot: { kind: 'result', call, result: authorization.result, operation }
     }
   }
   return {
@@ -799,6 +872,7 @@ async function prepareInvocation(
       prepared: prepared.call,
       recordId: authorization.recordId,
       remainingContextTokens,
+      operation,
       outcome: null
     }
   }
@@ -807,6 +881,10 @@ async function prepareInvocation(
 /** started 状态先落库再发事件：事件出现时审计已能对账，执行体随后才能启动。 */
 async function startSlot(input: LoopInput, slot: ExecutableSlot): Promise<void> {
   await input.invocations.mark(slot.recordId, 'started')
+  slot.operation = await changeOperation(input, slot.operation, {
+    status: 'running',
+    startedAt: slot.operation.startedAt ?? input.clock.now()
+  })
   await input.emitter.emit({ kind: 'tool.call.started', callId: slot.call.id })
 }
 
@@ -833,6 +911,17 @@ async function recordSlot(
   toolResultSeqs?: Map<string, number>
 ): Promise<ExecuteOutcome | null> {
   if (slot.kind === 'result') {
+    const failed = typeof slot.result.code === 'string' && slot.result.code.length > 0
+    slot.operation = await changeOperation(
+      input,
+      slot.operation,
+      {
+        status: slot.result.code === 'AGENT_RUN_CANCELLED' ? 'cancelled' : failed ? 'failed' : 'completed',
+        endedAt: input.clock.now(),
+        errorCode: failed ? slot.result.code : null
+      },
+      'finished'
+    )
     await emitToolResult(input, slot.call.id, slot.result, toolResultSeqs)
     history?.push(toolResultMessage(slot.call, slot.result))
     return null
@@ -840,6 +929,16 @@ async function recordSlot(
   const outcome = slot.outcome
   if (outcome === null) throw new AgentRuntimeError('SYS_INTERNAL', { reason: 'OUTCOME_MISSING' })
   await finishInvocation(input, slot.recordId, outcome)
+  slot.operation = await changeOperation(
+    input,
+    slot.operation,
+    {
+      status: outcome.ok ? 'completed' : 'failed',
+      endedAt: input.clock.now(),
+      errorCode: outcome.ok ? null : outcome.code
+    },
+    'finished'
+  )
   await input.emitter.emit({ kind: 'tool.call.completed', callId: slot.call.id })
   const result = outcome.ok
     ? { ok: true, output: outcome.output }
@@ -865,6 +964,16 @@ async function settleCancelledSlot(
     errorCode: result.code,
     finishedAt: input.clock.now()
   })
+  slot.operation = await changeOperation(
+    input,
+    slot.operation,
+    {
+      status: 'cancelled',
+      endedAt: input.clock.now(),
+      errorCode: result.code
+    },
+    'finished'
+  )
   await emitToolResult(input, slot.call.id, result, toolResultSeqs)
   history?.push(toolResultMessage(slot.call, result))
 }
@@ -995,6 +1104,7 @@ function runtimeMediaSection(items: readonly ToolMediaOutput[]): ContextSection 
 async function runToolGroup(
   input: LoopInput,
   group: readonly ProviderToolCall[],
+  stepIndex: number,
   history: AgentMessage[],
   estimatedTokens: number,
   toolResultSeqs?: Map<string, number>,
@@ -1013,7 +1123,7 @@ async function runToolGroup(
     }
     // 工具次数只记账不设闸门：成本与时间由预算状态机在模型步边界判定。
     input.budget.advanceToolCall()
-    const attempt = await prepareInvocation(input, call, remainingContextTokens)
+    const attempt = await prepareInvocation(input, call, stepIndex, remainingContextTokens)
     slots.push(attempt.slot)
     if (attempt.kind === 'cancelled') {
       cancelledBeforeStart = true
@@ -1047,6 +1157,7 @@ async function runToolGroup(
 async function runToolBatches(
   input: LoopInput,
   calls: readonly ProviderToolCall[],
+  stepIndex: number,
   history: AgentMessage[],
   estimatedTokens: number,
   toolResultSeqs?: Map<string, number>,
@@ -1057,7 +1168,15 @@ async function runToolBatches(
     if (cancelled(input.signal)) return { status: 'cancelled' }
     const group = toolGroupAt(input, calls, index)
     index += group.length
-    const outcome = await runToolGroup(input, group, history, estimatedTokens, toolResultSeqs, runtimeMedia)
+    const outcome = await runToolGroup(
+      input,
+      group,
+      stepIndex,
+      history,
+      estimatedTokens,
+      toolResultSeqs,
+      runtimeMedia
+    )
     if (outcome) return outcome
   }
   return null
@@ -1318,6 +1437,7 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
     if (cancelled(input.signal)) return { status: 'cancelled' }
     input.budget.advanceStep()
     input.budget.advanceToolCall()
+    const workflowStepIndex = input.budget.snapshot().steps
     // 确定性工作流没有模型收尾可降级，只保留墙钟硬停。
     const budgetStatus = input.budget.status()
     if (budgetStatus.stage === 'hard_stop') {
@@ -1336,6 +1456,7 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
     const attempt = await prepareInvocation(
       input,
       call,
+      workflowStepIndex,
       input.definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
     )
     if (attempt.kind !== 'ready') {
@@ -1398,8 +1519,14 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       ? await input.gateway.capabilities(input.provider).catch(() => null)
       : null
   const structuredOutputs = capabilities?.structuredOutputs === true
-  // 定义声明的是期望上限，Provider 声明的是实际上限；两者取小，避免请求被上游拒绝。
-  const requestedMaxTokens = input.definition.limits.maxOutputTokens ?? 12_000
+  // 定义声明的是任务期望上限；未声明时利用 Provider 协商出的模型能力，但仍保留运行时的
+  // 通用默认上限，避免所有非专用 Agent 都按超长产物模型的最大值请求。
+  const requestedMaxTokens =
+    input.definition.limits.maxOutputTokens ??
+    (capabilities?.maxOutputTokens === undefined
+      ? FALLBACK_MAX_OUTPUT_TOKENS
+      : Math.min(capabilities.maxOutputTokens, DEFAULT_MODEL_MAX_OUTPUT_TOKENS))
+  // Provider 声明的是实际上限；两者取小，避免请求被上游拒绝。
   const maxTokens =
     capabilities?.maxOutputTokens === undefined
       ? requestedMaxTokens
@@ -1577,6 +1704,10 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
           // 实时片段只走 live 通道，投递失败或 run 中断都不影响持久消息。
           if (cancelled(input.signal)) return
           void input.emitter.emit({ kind: 'message.delta', text, stepIndex }).catch(() => undefined)
+        },
+        onReasoningDelta: (text) => {
+          if (cancelled(input.signal)) return
+          void input.emitter.emit({ kind: 'reasoning.delta', text, stepIndex }).catch(() => undefined)
         }
       })
     } catch (error) {
@@ -1686,6 +1817,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       const toolOutcome = await runToolBatches(
         input,
         response.toolCalls,
+        stepIndex,
         history,
         assembled.estimatedTokens,
         toolResultSeqs,

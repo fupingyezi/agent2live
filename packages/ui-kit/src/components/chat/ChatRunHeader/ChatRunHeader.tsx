@@ -1,5 +1,5 @@
 import React from 'react'
-import { Check, ChevronUp, CircleStop, LoaderCircle, TriangleAlert } from 'lucide-react'
+import { Check, ChevronRight, CircleStop, LoaderCircle, TriangleAlert } from 'lucide-react'
 import { Icon } from '../../foundation/Icon'
 import { cx } from '../../../internal/polymorphic'
 import styles from './ChatRunHeader.module.scss'
@@ -39,7 +39,12 @@ export const ChatRunHeader: React.FC<ChatRunHeaderProps> = ({
     <span className={styles.label}>{label}</span>
     <span className={styles.elapsed}>{elapsed}</span>
     {onToggle === undefined ? (
-      <ChevronUp className={styles.chevron} size={14} aria-hidden="true" />
+      <ChevronRight
+        className={styles.chevron}
+        size={14}
+        aria-hidden="true"
+        data-run-chevron={expanded ? 'expanded' : 'collapsed'}
+      />
     ) : (
       <Icon
         interactive
@@ -48,7 +53,10 @@ export const ChatRunHeader: React.FC<ChatRunHeaderProps> = ({
         glyphSize={14}
         onClick={onToggle}
       >
-        <ChevronUp className={cx(styles.chevron, !expanded && styles.collapsed)} />
+        <ChevronRight
+          className={cx(styles.chevron, expanded && styles.expanded)}
+          data-run-chevron={expanded ? 'expanded' : 'collapsed'}
+        />
       </Icon>
     )}
   </div>

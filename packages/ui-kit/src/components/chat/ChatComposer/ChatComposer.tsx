@@ -1,5 +1,5 @@
 import React from 'react'
-import { Send } from 'lucide-react'
+import { Send, Square } from 'lucide-react'
 import { Button } from '../../actions/Button'
 import { Icon } from '../../foundation/Icon'
 import { Textarea } from '../../forms/Textarea'
@@ -9,6 +9,12 @@ import styles from './ChatComposer.module.scss'
 export type ChatModelSelectSlot =
   | React.ReactNode
   | ((composerAnchorRef: React.RefObject<HTMLElement>) => React.ReactNode)
+
+export interface ChatComposerStop {
+  label: string
+  disabled?: boolean
+  onStop(): void
+}
 
 export interface ChatComposerProps {
   label: string
@@ -23,6 +29,7 @@ export interface ChatComposerProps {
   submitLabel: string
   disabled?: boolean
   submitDisabled?: boolean
+  stop?: ChatComposerStop
   inputRef?: React.RefObject<HTMLTextAreaElement>
   onSubmit(): void
   className?: string
@@ -42,6 +49,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   submitLabel,
   disabled = false,
   submitDisabled = false,
+  stop,
   inputRef,
   onSubmit,
   className
@@ -50,7 +58,7 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
   const composingRef = React.useRef(false)
   const boxRef = React.useRef<HTMLDivElement>(null)
   const submit = (): void => {
-    if (disabled || submitDisabled) return
+    if (disabled || submitDisabled || stop !== undefined) return
     onSubmit()
   }
   const resolvedModelSelect = typeof modelSelect === 'function' ? modelSelect(boxRef) : modelSelect
@@ -99,11 +107,13 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
             <span className={styles.modelSelect}>{resolvedModelSelect}</span>
           )}
           <Button
-            type="submit"
+            size="icon"
+            type={stop === undefined ? 'submit' : 'button'}
             className={styles.submit}
-            aria-label={submitLabel}
-            leadingIcon={<Send size={15} />}
-            disabled={disabled || submitDisabled}
+            aria-label={stop?.label ?? submitLabel}
+            leadingIcon={stop === undefined ? <Send size={15} /> : <Square size={13} />}
+            disabled={stop === undefined ? disabled || submitDisabled : stop.disabled === true}
+            {...(stop === undefined ? {} : { onClick: stop.onStop })}
           >
             {null}
           </Button>

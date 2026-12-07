@@ -13,6 +13,7 @@ interface RunEventBase {
 
 export type RunEvent =
   | (RunEventBase & { type: 'assistant-start'; step: number | null })
+  | (RunEventBase & { type: 'reasoning-delta'; step: number | null; text: string })
   | (RunEventBase & { type: 'assistant-delta'; step: number | null; text: string })
   | (RunEventBase & { type: 'assistant-complete'; step: number | null; text: string })
   | (RunEventBase & { type: 'assistant-rejected'; attempt: number | null })
@@ -82,6 +83,13 @@ export function normalizeRunEvents(items: readonly AgentRunStreamItem[]): RunEve
         const text = typeof payload?.['text'] === 'string' ? payload['text'] : ''
         if (text.length > 0) {
           events.push({ type: 'assistant-delta', step: stepOf(payload), text, at })
+        }
+        break
+      }
+      case 'reasoning.delta': {
+        const text = typeof payload?.['text'] === 'string' ? payload['text'] : ''
+        if (text.length > 0) {
+          events.push({ type: 'reasoning-delta', step: stepOf(payload), text, at })
         }
         break
       }

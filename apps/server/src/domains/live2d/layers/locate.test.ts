@@ -134,6 +134,24 @@ describe('locateLayerOnArtwork', () => {
     expect(result.overlayAssetId).toBeNull()
   })
 
+  it('measures a document-space mask without applying a layer origin', async () => {
+    const { deps, assets } = depsWith({ preparation: null })
+    assets.assets.set('ast_mask', {
+      bytes: await solidPng(100, 100),
+      mediaType: 'image/png',
+      width: 100,
+      height: 100
+    })
+    const result = await locateLayerOnArtwork(deps, {
+      documentId: 'doc_layers',
+      layerIds: ['l_face'],
+      maskAssetId: 'ast_mask',
+      selectionLayerId: null
+    })
+    expect(result.insideRatio).toBe(0.04)
+    expect(result.outsideRatio).toBe(0.96)
+  })
+
   it('renders the selection and layer boxes onto the artwork', async () => {
     const { deps, assets } = depsWith({
       preparation: { boardArtAssetId: 'ast_art' }

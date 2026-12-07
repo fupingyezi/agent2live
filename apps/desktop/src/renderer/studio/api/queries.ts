@@ -44,6 +44,7 @@ import type {
   SubmitPromptInputResult
 } from './types'
 import { streamAgentRun } from './agent-run-events'
+import type { AgentRunEventEnvelope } from './agent-run-events'
 
 function getLocalServiceInfo(): ReturnType<NonNullable<Window['agent2live']>['getLocalServiceInfo']> {
   const bridge = window.agent2live
@@ -260,6 +261,19 @@ export function createArtworkAgentRun(input: CreateAgentRunRequest): Promise<{ r
 
 export function getAgentRun(runId: string, signal?: AbortSignal): Promise<AgentRunDto> {
   return api.request<AgentRunDto>(`/api/v1/agent-runs/${encodeURIComponent(runId)}`, withSignal(signal))
+}
+
+/** 运行历史独立于 SSE 先加载；SSE 只从最后一条历史记录之后续流。 */
+export async function getAgentRunHistory(
+  runId: string,
+  after = 0,
+  signal?: AbortSignal
+): Promise<AgentRunEventEnvelope[]> {
+  const response = await api.request<{ items: AgentRunEventEnvelope[] }>(
+    `/api/v1/agent-runs/${encodeURIComponent(runId)}/events/history?after=${String(after)}`,
+    withSignal(signal)
+  )
+  return response.items
 }
 
 export function getPendingAgentApproval(

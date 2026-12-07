@@ -1,5 +1,6 @@
 export * from './agent'
 export * from './agent-debug'
+export * from './operation'
 export * from './agent-session-memory'
 export * from './external'
 export * from './skill'

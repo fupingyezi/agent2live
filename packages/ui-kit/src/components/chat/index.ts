@@ -20,7 +20,7 @@ export type { ChatAttachmentProps } from './ChatAttachment'
 
 /** 含附件、引用、模型和提交动作的对话输入区。 */
 export { ChatComposer } from './ChatComposer'
-export type { ChatComposerProps, ChatModelSelectSlot } from './ChatComposer'
+export type { ChatComposerProps, ChatComposerStop, ChatModelSelectSlot } from './ChatComposer'
 
 /** 按时间分组的对话历史与行内管理动作。 */
 export { ChatHistory } from './ChatHistory'
@@ -32,7 +32,13 @@ export type { ChatRunHeaderProps } from './ChatRunHeader'
 
 /** 一次运行从执行到收起的完整轨迹：一行标题、可折叠过程组与明细。 */
 export { ChatRunTrace } from './ChatRunTrace'
-export type { ChatRunTraceProps, ChatRunTraceStatus, ChatRunTraceStep } from './ChatRunTrace'
+export type {
+  ChatRunTraceBody,
+  ChatRunTraceIcon,
+  ChatRunTraceProps,
+  ChatRunTraceStatus,
+  ChatRunTraceStep
+} from './ChatRunTrace'
 
 /** 权限、澄清等需要用户回应的提示卡。 */
 export { ChatNoticeCard } from './ChatNoticeCard'

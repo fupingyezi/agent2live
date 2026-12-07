@@ -224,6 +224,13 @@ function taskSection(view: LayerAgentSnapshotView): ContextSection {
       `selectionMaskAssetId=${view.selectionMaskAssetId ?? NOT_AVAILABLE}`,
       // mask 是选区图层的本地像素，坐标映射和越界判断都要带上这个图层。
       `selectionLayerId=${view.selectionLayerId ?? NOT_AVAILABLE}`,
+      `selectionScope=${
+        view.selectionMaskAssetId === null
+          ? 'entire_target_layers'
+          : view.selectionLayerId === null
+            ? 'document_selection_mask'
+            : 'layer_selection_mask'
+      }`,
       // 原画缺失时明说，调用方不必再猜 layer.locate 为何没有叠加图。
       `sourceArtAssetId=${view.sourceArtAssetId ?? NOT_AVAILABLE}`
     ].join('\n')
@@ -315,6 +322,8 @@ const COORDINATOR_SYSTEM_POLICY = [
   'Then use exactly one script author with writesCandidate=true, followed by validators for deterministic and visual verification.',
   'Return the final proposal assembled from the script operations and verifier evidence.',
   'Every dispatch context must repeat the frozen task keys: projectVersionId, documentId, documentKind, intent, selectionMaskAssetId, selectionLayerId, targetLayerIds, baseRowVersion and baseContentHash.',
+  'When selectionMaskAssetId is unavailable, the target layers are the full selection scope; keep both mask fields null and do not ask children to inspect a missing mask.',
+  'When selectionMaskAssetId is present but selectionLayerId is null, the mask uses document coordinates and can span multiple layers.',
   'Never send the whole PSD or the raw document state to any model; only thumbnails, the selection mask and the layer index are available.',
   'The intent must be restated exactly. Never modify locked layers and never accept the candidate yourself.',
   'Dispatch only these child definitions, with these exact ids and versions:',
@@ -332,6 +341,8 @@ const ANALYZE_SYSTEM_POLICY = [
   'You are a read-only Live2D layer analyst.',
   'Use document.read, selection.inspect, layer.locate and layer.preview to gather facts about the frozen layer document, the user selection and the target layers.',
   'The selection mask is layer-local pixels of selectionLayerId; pass selectionLayerId to selection.inspect and layer.locate so they map the mask onto the canvas.',
+  'If selectionLayerId is null, the selection mask already uses document coordinates; pass null to selection.inspect and layer.locate.',
+  'If selectionMaskAssetId is unavailable, skip selection.inspect and mask-based layer.locate calls; analyse the entire target layers instead.',
   'Report only verifiable findings: layer structure, occlusion, alpha edges and selection coverage. Never invent layer ids or asset ids.',
   'Do not write pixels, call the sandbox or modify the document.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-analysis/1","findings":[{"layerId":"...","category":"layer|visual|selection|other","detail":"...","confidence":0.0}],"summary":"..."}.'
@@ -341,6 +352,8 @@ const SCRIPT_SYSTEM_POLICY = [
   'You are the Live2D layer script author for one layers document.',
   'Follow the bound layer skill: keep the user selection, pinned constraints and locked layers unchanged.',
   'Call layer.locate with the target layer ids, selectionLayerId and the selection mask when you need to know where the selection sits on the artwork; a non-zero outsideRatio means part of the selection belongs to other layers.',
+  'If selectionLayerId is null, pass the document-space mask to layer.locate without inventing a layer origin.',
+  'If the selection mask is unavailable, the target layers are the full edit scope; do not call mask-based locate and do not modify layers outside targetLayerIds.',
   'Write scripts longer than roughly 4,000 characters in multiple small sandbox.append_script chunks, then call sandbox.execute_script once without repeating the source. Keep each chunk comfortably below the Provider output limit.',
   'Call sandbox.execute_script exactly once with the smallest inputs: only selected crops, layer thumbnails and the selection mask; never the whole PSD.',
   'The script must not use the network, child processes or package installation, and must only write files under its output directory.',
@@ -353,6 +366,8 @@ const VERIFY_SYSTEM_POLICY = [
   'You are a read-only Live2D layer verifier.',
   'Start by calling layer.preview with the proposed operations: the returned before and after images are delivered to you as images on the next step, so look at them before judging.',
   'Call layer.locate with the target layer ids, selectionLayerId and the selection mask to confirm the change lands inside the user selection; a high outsideRatio means the selection extends beyond those layers and the operations must not cover the rest.',
+  'If selectionLayerId is null, the mask uses document coordinates and may intentionally span target layers.',
+  'If the selection mask is unavailable, verify that every operation stays inside targetLayerIds; the selected target layers are the complete allowed scope.',
   'Sandbox outputs are also delivered as images; inspect the masks and patches it produced when they exist.',
   'Report what you actually saw: changedAreaRatio is the approximate share of the preview area that changed, edgesContinuous is whether the modified boundary stays continuous with the surrounding pixels, observed states the concrete visual evidence.',
   'Deterministic checks come first: layer ids, locked layers, selection bounds, expected preview ids and sandbox evidence. OCR is only for reading text such as layer names and never decides correctness.',
@@ -381,6 +396,7 @@ export const live2dLayerOptimizeDefinition: AgentDefinition = {
   limits: {
     maxWallTimeMs: 900_000,
     contextBudgetTokens: 96_000,
+    maxOutputTokens: 65_536,
     costBudget: { meter: 'tokens', limit: 500_000 }
   },
   orchestration: {
@@ -424,7 +440,8 @@ export const live2dLayerAnalyzeDefinition: AgentDefinition = {
   // 工具预算覆盖常见的目标层数量与一次纠正。
   limits: {
     maxWallTimeMs: 180_000,
-    contextBudgetTokens: 64_000
+    contextBudgetTokens: 64_000,
+    maxOutputTokens: 32_768
   }
 }
 
@@ -444,6 +461,7 @@ export const live2dLayerScriptDefinition: AgentDefinition = {
   limits: {
     maxWallTimeMs: 300_000,
     contextBudgetTokens: 80_000,
+    maxOutputTokens: 131_072,
     approvalTimeoutMs: 600_000
   }
 }
@@ -461,7 +479,8 @@ export const live2dLayerVerifyDefinition: AgentDefinition = {
   projection: layerAgentProjection(LIVE2D_LAYERS_VERIFY_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
   limits: {
     maxWallTimeMs: 180_000,
-    contextBudgetTokens: 64_000
+    contextBudgetTokens: 64_000,
+    maxOutputTokens: 32_768
   }
 }
 

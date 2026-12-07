@@ -255,6 +255,9 @@ describe('Live2D preparation page', () => {
     const user = userEvent.setup()
     renderPage()
     const input = await screen.findByPlaceholderText('描述角色板的具体需求')
+    const assistantCopy = await screen.findByText('描述希望的角色外观，整理为角色板提示词。')
+    expect(assistantCopy).toBeInTheDocument()
+    expect(assistantCopy).not.toHaveTextContent(/[你我]|？|先|然后|并且|再/)
     await waitFor(() => expect(input).toBeEnabled())
     await user.type(input, '全身站姿，双手露出来')
     await user.click(

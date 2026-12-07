@@ -105,27 +105,39 @@ export class LayerAgentService {
         reason: `target layers are not in the document: ${foreign.join(', ')}`.slice(0, 200)
       })
     }
-    const mask = this.deps.assets.getAsset(input.selectionMaskAssetId)
-    if (!mask.mediaType.startsWith('image/')) {
-      throw new AppError('REQUEST_INVALID', { reason: 'selection mask must be an image asset' })
-    }
-    // mask 是选区图层的本地像素；尺寸必须等于该图层包围盒，工具才能按原点映射到画布。
-    const selectionLayer = state.data.items.find((item) => item.id === input.selectionLayerId)
-    if (selectionLayer === undefined) {
+    if (input.selectionMaskAssetId === null && input.selectionLayerId !== null) {
       throw new AppError('REQUEST_INVALID', {
-        reason: `selection layer is not in the document: ${input.selectionLayerId}`.slice(0, 200)
+        reason: 'selectionLayerId cannot be present without a selection mask'
       })
     }
-    const selectionWidth = selectionLayer.bbox[2] - selectionLayer.bbox[0]
-    const selectionHeight = selectionLayer.bbox[3] - selectionLayer.bbox[1]
-    if (
-      mask.width !== null &&
-      mask.height !== null &&
-      (mask.width !== selectionWidth || mask.height !== selectionHeight)
-    ) {
-      throw new AppError('REQUEST_INVALID', {
-        reason: `selection mask ${mask.width}x${mask.height} does not match the selection layer size ${selectionWidth}x${selectionHeight}`
-      })
+    if (input.selectionMaskAssetId !== null) {
+      const mask = this.deps.assets.getAsset(input.selectionMaskAssetId)
+      if (!mask.mediaType.startsWith('image/')) {
+        throw new AppError('REQUEST_INVALID', { reason: 'selection mask must be an image asset' })
+      }
+      // 有 selectionLayerId 时兼容旧版图层局部 mask；为空时 mask 直接使用文档坐标。
+      const selectionLayer =
+        input.selectionLayerId === null
+          ? null
+          : (state.data.items.find((item) => item.id === input.selectionLayerId) ?? null)
+      if (input.selectionLayerId !== null && selectionLayer === null) {
+        throw new AppError('REQUEST_INVALID', {
+          reason: `selection layer is not in the document: ${input.selectionLayerId}`.slice(0, 200)
+        })
+      }
+      const selectionWidth =
+        selectionLayer === null ? state.data.width : selectionLayer.bbox[2] - selectionLayer.bbox[0]
+      const selectionHeight =
+        selectionLayer === null ? state.data.height : selectionLayer.bbox[3] - selectionLayer.bbox[1]
+      if (
+        mask.width !== null &&
+        mask.height !== null &&
+        (mask.width !== selectionWidth || mask.height !== selectionHeight)
+      ) {
+        throw new AppError('REQUEST_INVALID', {
+          reason: `selection mask ${mask.width}x${mask.height} does not match the selection layer size ${selectionWidth}x${selectionHeight}`
+        })
+      }
     }
     const selection =
       input.model === undefined

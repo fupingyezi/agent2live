@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
 import React from 'react'
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { PsdViewToolbar, type PsdViewToolbarProps } from './PsdViewToolbar'
+
+const moduleUrl = import.meta.url
+const toolbarCss = readFileSync(
+  new URL('../../../views/PsdView/PsdView.module.scss', moduleUrl),
+  'utf8'
+)
 
 afterEach(() => {
   cleanup()
@@ -37,12 +44,13 @@ function toolbarProps(overrides: Partial<PsdViewToolbarProps> = {}): PsdViewTool
 }
 
 describe('PsdViewToolbar', () => {
-  it('renders the design short labels, tolerance value and contiguous mode in one toolbar', () => {
+  it('renders tool names without shortcut suffixes in one toolbar', () => {
     render(<PsdViewToolbar {...toolbarProps()} />)
 
-    for (const name of ['魔棒 W', '套索 L', '多边形 P', '矩形 M', '加选', '减选', '交集', '反选']) {
+    for (const name of ['魔棒', '套索', '多边形', '矩形', '加选', '减选', '交集', '反选']) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument()
     }
+    expect(screen.queryByRole('button', { name: '魔棒 W' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '扩边 2px' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '收边 2px' })).toBeInTheDocument()
     expect(screen.getByLabelText('容差')).toHaveValue(24)
@@ -53,11 +61,11 @@ describe('PsdViewToolbar', () => {
   it('marks the active tool with aria-pressed and keeps every tool keyboard focusable', () => {
     render(<PsdViewToolbar {...toolbarProps({ tool: 'polygon' })} />)
 
-    for (const name of ['魔棒 W', '套索 L', '多边形 P', '矩形 M']) {
+    for (const name of ['魔棒', '套索', '多边形', '矩形']) {
       const button = screen.getByRole('button', { name })
       button.focus()
       expect(document.activeElement).toBe(button)
-      expect(button).toHaveAttribute('aria-pressed', name === '多边形 P' ? 'true' : 'false')
+      expect(button).toHaveAttribute('aria-pressed', name === '多边形' ? 'true' : 'false')
     }
   })
 
@@ -65,7 +73,7 @@ describe('PsdViewToolbar', () => {
     const onToolChange = vi.fn()
     render(<PsdViewToolbar {...toolbarProps({ onToolChange })} />)
 
-    const wand = screen.getByRole('button', { name: '魔棒 W' })
+    const wand = screen.getByRole('button', { name: '魔棒' })
     wand.focus()
     fireEvent.keyDown(wand, { key: 'm' })
     fireEvent.keyDown(wand, { key: 'l' })
@@ -149,5 +157,11 @@ describe('PsdViewToolbar', () => {
     expect(status).toHaveTextContent('已建立选区')
     expect(status).toHaveTextContent('选区 12,480 px')
     expect(status).toHaveTextContent('bbox 637,301–698,352')
+  })
+
+  it('keeps horizontal overflow scrollable without showing a scrollbar', () => {
+    expect(toolbarCss).toMatch(/\.selectionToolbar\s*\{[^}]*overflow-x: auto;/s)
+    expect(toolbarCss).toMatch(/\.selectionToolbar\s*\{[^}]*scrollbar-width: none;/s)
+    expect(toolbarCss).toMatch(/\.selectionToolbar::-webkit-scrollbar\s*\{[^}]*display: none;/s)
   })
 })

@@ -53,7 +53,8 @@ describe('provider catalog', () => {
         // 只支持 json_object，缓存是自动前缀缓存，不接受 prompt_cache_key。
         supportsStructuredOutputs: false,
         supportsPromptCache: false,
-        maxOutputTokens: 8192
+        // 当前官方 max_tokens 上限；Agent 的请求预算由定义或运行时默认值另行收敛。
+        maxOutputTokens: 393_216
       })
     }
   })

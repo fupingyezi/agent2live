@@ -1,17 +1,50 @@
 import { describe, expect, it } from 'vitest'
-import { live2dLayerAgentProposalSchema } from './live2d-layer-agent'
+import { startLive2DLayerAgentRunInputSchema } from './live2d-layer-agent'
 
-describe('live2d layer agent proposal', () => {
-  it('accepts an explicitly blocked result with no operations', () => {
-    const parsed = live2dLayerAgentProposalSchema.safeParse({
-      intent: '拆分前裙和后裙',
-      operations: [],
-      evidence: {
-        summary: '脚本未能生成合法像素产物，没有可应用的改动。',
-        previewAssetIds: []
-      }
+const baseInput = {
+  intent: '调整整层明暗',
+  targetLayerIds: ['face', 'body'],
+  expectedDocumentRowVersion: 4
+}
+
+describe('startLive2DLayerAgentRunInputSchema', () => {
+  it('accepts a full-layer run without a pixel selection', () => {
+    expect(
+      startLive2DLayerAgentRunInputSchema.parse({
+        ...baseInput,
+        selectionMaskAssetId: null,
+        selectionLayerId: null
+      })
+    ).toMatchObject({
+      selectionMaskAssetId: null,
+      selectionLayerId: null,
+      targetLayerIds: ['face', 'body']
     })
+  })
 
-    expect(parsed.success).toBe(true)
+  it('still accepts a layer-local pixel selection', () => {
+    expect(
+      startLive2DLayerAgentRunInputSchema.parse({
+        ...baseInput,
+        selectionMaskAssetId: 'ast_mask',
+        selectionLayerId: 'face'
+      })
+    ).toMatchObject({
+      selectionMaskAssetId: 'ast_mask',
+      selectionLayerId: 'face'
+    })
+  })
+
+  it('accepts a document-space mask without a selection layer', () => {
+    expect(
+      startLive2DLayerAgentRunInputSchema.parse({
+        ...baseInput,
+        selectionMaskAssetId: 'ast_mask',
+        selectionLayerId: null
+      })
+    ).toMatchObject({
+      selectionMaskAssetId: 'ast_mask',
+      selectionLayerId: null
+    })
   })
 })

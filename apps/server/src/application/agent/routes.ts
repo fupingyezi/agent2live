@@ -400,6 +400,13 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     openAgentEventStream({ request, reply, harness: deps.harness, runId, after })
   })
 
+  app.get('/api/v1/agent-runs/:id/events/history', async (request) => {
+    const runId = runIdOf(request)
+    const run = await callHarness(() => deps.harness.getRun(runId))
+    if (!run) throw new AppError('AGENT_RUN_NOT_FOUND')
+    return { items: await deps.store.readEvents(runId, parseAfter(request)) }
+  })
+
   // 决策请求体只接受决定本身：proof 由服务端按审批行落库的绑定铸造，客户端无法参与。
   app.post('/api/v1/agent-approvals/:id/decide', async (request) => {
     const approvalId = approvalIdOf(request)

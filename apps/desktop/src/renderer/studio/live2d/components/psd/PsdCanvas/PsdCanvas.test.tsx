@@ -27,6 +27,7 @@ function fakeCanvasContext(): CanvasRenderingContext2D {
     lineTo: vi.fn(),
     closePath: vi.fn(),
     stroke: vi.fn(),
+    strokeRect: vi.fn(),
     putImageData: vi.fn(),
     getImageData: vi.fn(() => ({ data: new Uint8ClampedArray(4), width: 1, height: 1 })),
     createImageData: (width: number, height: number) => ({
@@ -53,14 +54,17 @@ class FakePointerEvent extends MouseEvent {
   }
 }
 
+let canvasContext: CanvasRenderingContext2D
+
 beforeEach(() => {
+  canvasContext = fakeCanvasContext()
   Object.defineProperty(window, 'PointerEvent', {
     configurable: true,
     value: FakePointerEvent
   })
   Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
     configurable: true,
-    value: () => fakeCanvasContext()
+    value: () => canvasContext
   })
   Object.defineProperty(HTMLCanvasElement.prototype, 'getBoundingClientRect', {
     configurable: true,
@@ -120,6 +124,8 @@ function layerState(): Live2DLayerDocumentState {
 interface CanvasProps {
   tool?: SelectionTool
   selection?: PsdSelection | null
+  selectedLayerIds?: string[]
+  activeLayerId?: string | null
   readOnly?: boolean
 }
 
@@ -135,7 +141,8 @@ function renderCanvas(props: CanvasProps = {}) {
     <QueryClientProvider client={client}>
       <PsdCanvas
         state={layerState()}
-        activeLayerId="face"
+        activeLayerId={props.activeLayerId === undefined ? 'face' : props.activeLayerId}
+        selectedLayerIds={props.selectedLayerIds ?? []}
         selection={props.selection ?? null}
         selectionPreview={null}
         tool={props.tool ?? 'rect'}
@@ -157,7 +164,31 @@ function drag(canvas: HTMLElement, from: [number, number], to: [number, number])
 }
 
 describe('PsdCanvas rectangle selection', () => {
-  it('emits a rectangle mask in layer-local coordinates', () => {
+  it('draws a document selection without requiring a selected layer', () => {
+    const { onMaskResult } = renderCanvas({ tool: 'rect', activeLayerId: null })
+    const canvas = screen.getByTestId('psd-canvas')
+
+    drag(canvas, [2, 2], [28, 28])
+
+    const selection = onMaskResult.mock.calls[0]![0] as PsdSelection
+    expect(selection).toMatchObject({ layerId: null, width: 32, height: 32 })
+    expect(selection.mask[2 * 32 + 2]).toBe(1)
+  })
+
+  it('keeps a rectangle in document space when it crosses the active layer bounds', () => {
+    const { onMaskResult } = renderCanvas({ tool: 'rect' })
+    const canvas = screen.getByTestId('psd-canvas')
+
+    drag(canvas, [0, 0], [31, 31])
+
+    const selection = onMaskResult.mock.calls[0]![0] as PsdSelection
+    expect(selection).toMatchObject({ layerId: null, width: 32, height: 32 })
+    expect(selection.mask).toHaveLength(32 * 32)
+    expect(selection.mask[0]).toBe(1)
+    expect(selection.mask[30 * 32 + 30]).toBe(1)
+  })
+
+  it('emits a rectangle mask in document coordinates', () => {
     const { onMaskResult } = renderCanvas({ tool: 'rect' })
     const canvas = screen.getByTestId('psd-canvas')
 
@@ -165,12 +196,12 @@ describe('PsdCanvas rectangle selection', () => {
 
     expect(onMaskResult).toHaveBeenCalledTimes(1)
     const selection = onMaskResult.mock.calls[0]![0] as PsdSelection
-    expect(selection).toMatchObject({ layerId: 'face', width: 8, height: 4 })
-    expect(selection.mask).toHaveLength(32)
-    expect(selection.mask[1 * 8 + 2]).toBe(1)
-    expect(selection.mask[2 * 8 + 5]).toBe(1)
-    expect(selection.mask[0]).toBe(0)
-    expect(selection.mask[2 * 8 + 6]).toBe(0)
+    expect(selection).toMatchObject({ layerId: null, width: 32, height: 32 })
+    expect(selection.mask).toHaveLength(32 * 32)
+    expect(selection.mask[21 * 32 + 12]).toBe(1)
+    expect(selection.mask[22 * 32 + 15]).toBe(1)
+    expect(selection.mask[20 * 32 + 10]).toBe(0)
+    expect(selection.mask[23 * 32 + 16]).toBe(0)
   })
 
   it('produces the same mask when the drag is reversed', () => {
@@ -187,7 +218,7 @@ describe('PsdCanvas rectangle selection', () => {
 })
 
 describe('PsdCanvas existing selection tools', () => {
-  it('keeps freehand lasso masks in the layer space', () => {
+  it('keeps freehand lasso masks in document space', () => {
     const { onMaskResult } = renderCanvas({ tool: 'lasso' })
     const canvas = screen.getByTestId('psd-canvas')
 
@@ -198,9 +229,9 @@ describe('PsdCanvas existing selection tools', () => {
 
     expect(onMaskResult).toHaveBeenCalledTimes(1)
     const selection = onMaskResult.mock.calls[0]![0] as PsdSelection
-    expect(selection.layerId).toBe('face')
-    expect(selection.width).toBe(8)
-    expect(selection.height).toBe(4)
+    expect(selection.layerId).toBeNull()
+    expect(selection.width).toBe(32)
+    expect(selection.height).toBe(32)
     expect(Array.from(selection.mask).some((value) => value !== 0)).toBe(true)
   })
 
@@ -216,8 +247,8 @@ describe('PsdCanvas existing selection tools', () => {
 
     expect(onMaskResult).toHaveBeenCalledTimes(1)
     const selection = onMaskResult.mock.calls[0]![0] as PsdSelection
-    expect(selection.mask[0]).toBe(1)
-    expect(selection.mask[31]).toBe(1)
+    expect(selection.layerId).toBeNull()
+    expect(Array.from(selection.mask).some((value) => value !== 0)).toBe(true)
   })
 
   it('nudges, commits and cancels selection moves from the canvas keyboard', () => {
@@ -263,5 +294,18 @@ describe('PsdCanvas selection chip', () => {
     renderCanvas({ selection })
 
     expect(screen.getByTestId('psd-selection-chip')).toHaveTextContent('选区 32 px')
+  })
+})
+
+describe('PsdCanvas selected layer bounds', () => {
+  it('outlines every selected layer on the composite canvas', () => {
+    const strokeRect = canvasContext.strokeRect as unknown as ReturnType<typeof vi.fn>
+    strokeRect.mockClear()
+
+    renderCanvas({ selectedLayerIds: ['body', 'face'] })
+
+    expect(canvasContext.lineWidth).toBe(2)
+    expect(strokeRect).toHaveBeenCalledWith(1, 1, 30, 30)
+    expect(strokeRect).toHaveBeenCalledWith(11, 21, 6, 2)
   })
 })

@@ -1,4 +1,5 @@
 import type { AgentRunStreamItem } from '@studio/api'
+import { projectCanonicalOperations } from './operation-projector'
 import { projectRunLedger, type RunNode } from './run-ledger'
 import { groupRunNodes, type RunGroup, type RunSegment } from './run-timeline'
 import type { RunPhase, ToolCategory } from './run-types'
@@ -6,11 +7,32 @@ import { TOOL_CATEGORY_LABELS } from './tool-copy'
 
 export type RunDensity = 'compact' | 'standard' | 'verbose'
 
+export type RunViewIcon =
+  | 'lightbulb'
+  | 'message'
+  | 'wrench'
+  | 'terminal'
+  | 'file-code'
+  | 'image'
+  | 'eye'
+  | 'sparkles'
+  | 'workflow'
+  | 'list-tree'
+  | 'search'
+  | 'pencil'
+
+export type RunViewBody =
+  | { kind: 'text'; text: string }
+  | { kind: 'terminal'; text: string }
+  | { kind: 'code'; text: string; language?: string }
+  | { kind: 'diff'; text: string }
+
 export interface RunViewRow {
   key: string
   label: string
+  icon?: RunViewIcon
   detail?: string
-  body?: string
+  body?: RunViewBody
   status: RunPhase
   elapsedMs?: number
   defaultOpen?: boolean
@@ -48,10 +70,18 @@ function nodeRow(node: RunNode, density: RunDensity, now: number): RunViewRow | 
   if (node.kind === 'assistant' || node.kind === 'user') return null
   if (node.kind === 'usage' && (density === 'compact' || node.detail === null)) return null
   const row: RunViewRow = { key: node.key, label: node.title, status: node.phase }
+  row.icon =
+    node.kind === 'reasoning'
+      ? 'lightbulb'
+      : node.kind === 'dispatch'
+        ? 'workflow'
+        : node.kind === 'notice'
+          ? 'sparkles'
+          : 'wrench'
   const elapsed = elapsedOf(node, now)
   if (elapsed !== undefined) row.elapsedMs = elapsed
   if (density !== 'compact' && node.detail !== null) row.detail = node.detail
-  if (density !== 'compact' && node.body !== null) row.body = node.body
+  if (density !== 'compact' && node.body !== null) row.body = { kind: 'text', text: node.body }
   return row
 }
 
@@ -82,6 +112,7 @@ function groupRow(group: RunGroup, density: RunDensity, terminal: boolean, now: 
   const row: RunViewRow = {
     key: group.key,
     label: active?.title ?? `运行了 ${String(children.length)} 步`,
+    icon: 'list-tree',
     status: group.phase,
     children
   }
@@ -110,6 +141,8 @@ function headlineOf(segments: readonly RunSegment[]): string | null {
 
 /** 事件一次投影为通用可读行；这里不依赖任何具体 UI 组件。 */
 export function buildAgentRunView(input: BuildAgentRunViewInput): AgentRunView {
+  const canonical = projectCanonicalOperations(input.events, input.density, input.terminal, input.now)
+  if (canonical !== null) return canonical
   const nodes = projectRunLedger(input.events)
   const segments = groupRunNodes(nodes)
   const rows: RunViewRow[] = []

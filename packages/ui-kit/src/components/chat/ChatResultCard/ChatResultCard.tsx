@@ -7,7 +7,7 @@ export interface ChatResultCardProps {
   meta?: React.ReactNode
   icon?: React.ReactNode
   actions?: React.ReactNode
-  children: React.ReactNode
+  children?: React.ReactNode
   className?: string
 }
 
@@ -35,7 +35,7 @@ export const ChatResultCard: React.FC<ChatResultCardProps> = ({
         <span className={styles.spacer} />
         {meta === undefined ? null : <span className={styles.meta}>{meta}</span>}
       </header>
-      <div className={styles.body}>{children}</div>
+      {children === undefined || children === null ? null : <div className={styles.body}>{children}</div>}
       {actions === undefined ? null : <div className={styles.actions}>{actions}</div>}
     </section>
   )

@@ -1,6 +1,7 @@
 import type { z } from 'zod'
 import { zodToJsonSchema } from 'zod-to-json-schema'
 import type { Clock, ToolScope } from '../contracts'
+import type { ToolPresentationDeclaration } from '../operations/presentation'
 
 export interface ToolContext {
   runId: string
@@ -52,6 +53,8 @@ export interface ToolSpecification<Input = unknown, Output = unknown> {
    * 所以运行中产生的图只能靠这里回传；返回值里的 assetId 缺失会让该张图被跳过。
    */
   mediaOutputs?: (output: unknown) => ToolMediaOutput[]
+  /** 工具自有的展示语义；省略时 runtime 使用通用语义回退。 */
+  presentation?: ToolPresentationDeclaration
 }
 
 export type ToolExecute<Input = unknown, Output = unknown> = (

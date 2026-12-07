@@ -15,6 +15,11 @@
   align-items: center;
   justify-content: center;
   color: var(--a2l-color-accent);
+  line-height: 0;
+}
+
+.statusIcon svg {
+  display: block;
 }
 
 .header[data-status='running'] .statusIcon > svg {
@@ -66,8 +71,8 @@
   transition: transform var(--a2l-motion-fast) var(--a2l-ease-standard);
 }
 
-.collapsed {
-  transform: rotate(180deg);
+.expanded {
+  transform: rotate(90deg);
 }
 
 @keyframes run-spin {

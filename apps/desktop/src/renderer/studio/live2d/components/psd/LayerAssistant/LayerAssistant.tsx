@@ -15,7 +15,7 @@ import {
   type AgentRunStatus,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
-import { steerAgentRun, uploadAsset } from '@studio/api'
+import { interruptAgentRun, queryKeys, steerAgentRun, uploadAsset } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { Image as ImageIcon, Layers } from 'lucide-react'
 import {
@@ -48,7 +48,7 @@ import styles from '../../../views/PsdView/PsdView.module.scss'
 export interface LayerAssistantProps {
   document: Live2DDocumentDto
   state: Live2DLayerDocumentState
-  activeLayerId: string | null
+  selectedLayerIds: readonly string[]
   selection: PsdSelection | null
   dirty: boolean
   busy: boolean
@@ -57,6 +57,7 @@ export interface LayerAssistantProps {
   onRejectCandidate(candidateId: string): void
   onActiveCandidateChange(candidate: Live2DEditRunDto | null): void
   onClearSelection?(): void
+  onRemoveLayerSelection?(layerId: string): void
 }
 
 interface CandidatePreviewProps {
@@ -409,7 +410,7 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
 export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   document,
   state,
-  activeLayerId,
+  selectedLayerIds,
   selection,
   dirty,
   busy,
@@ -417,13 +418,13 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   onAcceptCandidate,
   onRejectCandidate,
   onActiveCandidateChange,
-  onClearSelection
+  onClearSelection,
+  onRemoveLayerSelection
 }) => {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { notify } = useNotification()
   const [submittedIntent, setSubmittedIntent] = React.useState<string | null>(null)
-  const [targetLayerIds, setTargetLayerIds] = React.useState<string[]>([])
   const [runId, setRunId] = React.useState<string | null>(null)
   const [runStatus, setRunStatus] = React.useState<AgentRunStatus | null>(null)
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
@@ -440,19 +441,6 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     queryFn: ({ signal }) => listLayerAgentRuns(document.id, signal),
     refetchInterval: runStatus !== null && !isTerminalRunStatus(runStatus) ? 2000 : false
   })
-
-  React.useEffect(() => {
-    setTargetLayerIds((current) =>
-      current.filter((layerId) => state.items.some((item) => item.id === layerId && !item.locked))
-    )
-  }, [state.items])
-
-  React.useEffect(() => {
-    if (selection === null) return
-    const target = state.items.find((item) => item.id === selection.layerId)
-    setTargetLayerIds(target !== undefined && !target.locked ? [selection.layerId] : [])
-    // 只在选区图层变化时重置目标；后续锁定状态由上面的过滤接住。
-  }, [selection?.layerId])
 
   const allCandidates = candidatesQuery.data ?? []
   const sessionRunIds = React.useMemo(
@@ -485,12 +473,14 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     )
   }, [candidates])
 
-  const runAction = async (action: string, operation: () => Promise<void>): Promise<void> => {
+  const runAction = async (action: string, operation: () => Promise<void>): Promise<boolean> => {
     setBusyAction(action)
     try {
       await operation()
+      return true
     } catch (error) {
       notify({ tone: 'danger', title: 'AI 图层助手启动失败', message: failureText(error) })
+      return false
     } finally {
       setBusyAction(null)
     }
@@ -514,16 +504,21 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   }
 
   const start = (intentText = chat.draft): void => {
-    if (selection === null) return
     const intent = intentText.trim()
-    if (intent.length === 0) return
+    if (intent.length === 0 || targetLayerIds.length === 0) return
     void runAction('start', async () => {
-      const blob = await maskPngBlob(selection)
-      const asset = await uploadAsset(new File([blob], 'selection-mask.png', { type: 'image/png' }))
+      const maskAssetId =
+        selection === null
+          ? null
+          : (
+              await uploadAsset(
+                new File([await maskPngBlob(selection)], 'selection-mask.png', { type: 'image/png' })
+              )
+            ).id
       const started = await startLayerAgentRun(document.id, {
         intent,
-        selectionMaskAssetId: asset.id,
-        selectionLayerId: selection.layerId,
+        selectionMaskAssetId: maskAssetId,
+        selectionLayerId: selection?.layerId ?? null,
         targetLayerIds,
         expectedDocumentRowVersion: document.rowVersion,
         ...(chat.currentSessionId === null ? {} : { sessionId: chat.currentSessionId }),
@@ -537,12 +532,20 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     })
   }
 
-  const submitSteer = (): void => {
-    const text = chat.draft.trim()
-    if (runId === null || text.length === 0) return
-    void runAction('steer', async () => {
-      await steerAgentRun(runId, { text })
+  const submitSteer = async (text = chat.draft): Promise<boolean> => {
+    const trimmed = text.trim()
+    if (runId === null || trimmed.length === 0) return false
+    return runAction('steer', async () => {
+      await steerAgentRun(runId, { text: trimmed })
       chat.setDraft('')
+    })
+  }
+
+  const stopRun = (): void => {
+    if (runId === null) return
+    void runAction('interrupt', async () => {
+      await interruptAgentRun(runId)
+      await queryClient.invalidateQueries({ queryKey: queryKeys.agentRun(runId) })
     })
   }
 
@@ -561,15 +564,20 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     setSubmittedIntent(null)
   }
 
+  React.useEffect(() => {
+    if (runId !== null || chat.currentSessionId === null || chat.latestRunId === null) return
+    setRunId(chat.latestRunId)
+  }, [chat.currentSessionId, chat.latestRunId, runId])
+
   const preview = (candidate: Live2DEditRunDto): void => {
     setSelectedCandidateId(candidate.id)
     onPreviewCandidate(candidate)
   }
 
   const selectionSummaryValue = selectionSummary(selection)
-  const selectionLayer =
-    selection === null ? undefined : state.items.find((item) => item.id === selection.layerId)
-  const activeLayer = state.items.find((item) => item.id === activeLayerId) ?? null
+  const targetLayerIds = selectedLayerIds.filter((layerId) =>
+    state.items.some((item) => item.id === layerId && !item.locked)
+  )
   const targetLayers = targetLayerIds
     .map((layerId) => state.items.find((item) => item.id === layerId))
     .filter((item): item is Live2DLayerDocumentState['items'][number] => item !== undefined)
@@ -577,35 +585,35 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     busy ||
     busyAction !== null ||
     dirty ||
-    selection === null ||
     chat.draft.trim().length === 0 ||
     targetLayerIds.length === 0
   const assistantLine =
     selectedCandidate !== null
-      ? selection === null
-        ? '已生成改动。'
-        : '已生成改动，只改了选区内的像素。'
+      ? '改动已就绪，可进入审查。'
       : selection !== null
-        ? `选区带进来了：${targetLayers.map((item) => item.name).join(' / ') || selectionLayer?.name || '—'} 共 ${formatPixelCount(selectionSummaryValue.pixels)} px，其他 ${String(
-            Math.max(0, state.items.length - targetLayers.length)
-          )} 层未选中。`
-        : '在画布上框选区域，或描述修改内容；改动先进入审查，不会直接生效。'
+        ? `当前选区共 ${formatPixelCount(selectionSummaryValue.pixels)} px，描述调整需求。`
+        : targetLayers.length > 0
+          ? '选定图层已就绪，描述调整需求。'
+          : '在选定图层或选区内描述调整需求。'
 
   const chatIntent = selectedCandidate?.intent ?? submittedIntent
 
   const chips = (
     <>
-      {targetLayers.length > 0 ? (
+      {targetLayers.map((item) => (
         <AssistantChip
+          key={item.id}
           icon={<Layers size={12} aria-hidden="true" />}
-          removeLabel="移除图层上下文"
-          onRemove={() => setTargetLayerIds([])}
+          {...(onRemoveLayerSelection === undefined
+            ? {}
+            : {
+                removeLabel: `取消选择图层 ${item.name}`,
+                onRemove: () => onRemoveLayerSelection(item.id)
+              })}
         >
-          图层 {targetLayers.map((item) => item.name).join(' / ')}
+          图层 {item.name}
         </AssistantChip>
-      ) : activeLayer !== null ? (
-        <AssistantChip icon={<Layers size={12} aria-hidden="true" />}>图层 {activeLayer.name}</AssistantChip>
-      ) : null}
+      ))}
       {selection !== null ? (
         <AssistantChip
           icon={<ImageIcon size={12} aria-hidden="true" />}
@@ -624,14 +632,6 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     intentKey: 'intent',
     fallbackIntent: chatIntent
   })
-  const hasAssistantDisplay = displays.some((message) => message.role === 'assistant')
-  const composerHint =
-    selection === null || selectionLayer === undefined
-      ? '先在画布框选区域'
-      : dirty
-        ? '有未保存修改，提交后可运行'
-        : `选区：${selectionLayer.name} · ${formatPixelCount(selectionSummaryValue.pixels)} px`
-
   return (
     <AgentChat
       title="AI 图层助手"
@@ -641,13 +641,13 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       draft={chat.draft}
       submitDisabled={startDisabled}
       inputLabel="优化意图"
-      placeholder="描述修改内容，或框选区域"
+      placeholder="描述修改内容"
       submitLabel={runActive ? '发送引导' : '开始 AI 优化'}
       onDraftChange={chat.setDraft}
       onNew={startNewSession}
       onSelect={selectSession}
       onSubmit={() => {
-        if (runActive) submitSteer()
+        if (runActive) void submitSteer()
         else start()
       }}
       onRenameSession={chat.renameSession}
@@ -655,14 +655,14 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       onManageModels={() => navigate('/settings/providers')}
       steer={{
         enabled: runActive,
-        busy: busyAction === 'steer',
-        onSend: submitSteer
+        busy: busyAction !== null,
+        onSend: submitSteer,
+        onStop: stopRun
       }}
       dock={
         candidatesQuery.isError ? <InlineNotice tone="danger">改动读取失败，请稍后重试。</InlineNotice> : null
       }
       composerReferences={chips}
-      composerHint={composerHint}
       modelSelect={() => (
         <AgentModelSelect
           providers={chat.providers}
@@ -700,7 +700,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
           </ChatMessage>
         )
       })}
-      {!hasAssistantDisplay && assistantLine !== null ? (
+      {displays.length === 0 && assistantLine !== null ? (
         <ChatMessage align="start" author="图层助手">
           <span data-testid="layer-assistant-line">{assistantLine}</span>
         </ChatMessage>

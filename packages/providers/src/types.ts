@@ -97,8 +97,11 @@ export interface ProviderRequestContext {
   timeoutMs?: number
 }
 
-/** 流式聊天只暴露文本增量和最终结果：工具调用只随最终结果出现，不在增量里。 */
-export type ChatStreamEvent = { type: 'text_delta'; text: string } | { type: 'completed'; result: ChatResult }
+/** 流式聊天把可见文本与 reasoning 分开；工具调用仍只随最终结果出现。 */
+export type ChatStreamEvent =
+  | { type: 'text_delta'; text: string }
+  | { type: 'reasoning_delta'; text: string }
+  | { type: 'completed'; result: ChatResult }
 
 export interface ChatProvider {
   readonly kind: 'chat'

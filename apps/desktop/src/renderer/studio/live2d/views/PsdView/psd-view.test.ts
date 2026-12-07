@@ -16,7 +16,6 @@ import {
   layerPointToDocument,
   layerSelectionIntersectionCount,
   layerSelectionOrigin,
-  manualLayerId,
   maskPngBlob,
   maskRgba,
   paintDocumentLayers,
@@ -262,11 +261,6 @@ describe('manual layer helpers', () => {
     expect(pngDimensions(jpeg)).toBeNull()
   })
 
-  it('generates a manual layer id that avoids existing ids', () => {
-    const random = vi.fn().mockReturnValueOnce('taken').mockReturnValueOnce('fresh')
-    expect(manualLayerId(['layer-taken'], random)).toBe('layer-fresh')
-    expect(random).toHaveBeenCalledTimes(2)
-  })
 })
 
 describe('selection mask png', () => {

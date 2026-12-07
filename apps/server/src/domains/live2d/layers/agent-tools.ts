@@ -64,8 +64,8 @@ export const layerSelectionInspectInputSchema = z
   .object({
     documentId: entityIdSchema,
     maskAssetId: entityIdSchema,
-    /** 选区 mask 所属图层：mask 像素是该图层的本地坐标。 */
-    selectionLayerId: entityIdSchema
+    /** 旧版局部 mask 的所属图层；null 表示 mask 已使用文档坐标。 */
+    selectionLayerId: entityIdSchema.nullable()
   })
   .strict()
 
@@ -151,7 +151,8 @@ export const layerSelectionInspectionSchema = z
   .object({
     schemaVersion: z.literal('live2d-selection-inspection/1'),
     assetId: entityIdSchema,
-    layerId: entityIdSchema,
+    space: z.enum(['layer', 'document']),
+    layerId: entityIdSchema.nullable(),
     width: z.number().int().positive(),
     height: z.number().int().positive(),
     /** 选区图层的画布原点；mask 坐标加上它就是画布坐标。 */
@@ -369,8 +370,11 @@ export async function inspectSelectionMask(
   if (!parsed.success) {
     throw new AppError('REQUEST_INVALID', { reason: 'layers document has no valid layer state' })
   }
-  const layer = parsed.data.items.find((item) => item.id === input.selectionLayerId)
-  if (layer === undefined) {
+  const layer =
+    input.selectionLayerId === null
+      ? null
+      : (parsed.data.items.find((item) => item.id === input.selectionLayerId) ?? null)
+  if (input.selectionLayerId !== null && layer === null) {
     throw new AppError('REQUEST_INVALID', {
       reason: `selection layer is not in the document: ${input.selectionLayerId}`.slice(0, 200)
     })
@@ -387,15 +391,15 @@ export async function inspectSelectionMask(
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true })
-  const layerWidth = layer.bbox[2] - layer.bbox[0]
-  const layerHeight = layer.bbox[3] - layer.bbox[1]
+  const layerWidth = layer === null ? parsed.data.width : layer.bbox[2] - layer.bbox[0]
+  const layerHeight = layer === null ? parsed.data.height : layer.bbox[3] - layer.bbox[1]
   if (info.width !== layerWidth || info.height !== layerHeight) {
     throw new AppError('REQUEST_INVALID', {
       reason: `selection mask ${info.width}x${info.height} does not match the selection layer size ${layerWidth}x${layerHeight}`
     })
   }
-  const originX = layer.bbox[0]
-  const originY = layer.bbox[1]
+  const originX = layer === null ? 0 : layer.bbox[0]
+  const originY = layer === null ? 0 : layer.bbox[1]
   let minX = info.width
   let minY = info.height
   let maxX = -1
@@ -416,6 +420,7 @@ export async function inspectSelectionMask(
   return {
     schemaVersion: 'live2d-selection-inspection/1',
     assetId: input.maskAssetId,
+    space: layer === null ? 'document' : 'layer',
     layerId: input.selectionLayerId,
     width: info.width,
     height: info.height,
@@ -455,7 +460,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       id: LAYER_SELECTION_INSPECT_TOOL_ID,
       version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
       description:
-        '检查选区 mask 的尺寸、包围盒与覆盖率；mask 是 selectionLayerId 图层的本地坐标，返回值和画布包围盒都按该图层映射。',
+        '检查选区 mask 的尺寸、包围盒与覆盖率；selectionLayerId 为空时 mask 使用文档坐标。',
       inputSchema: layerSelectionInspectInputSchema,
       outputSchema: layerSelectionInspectionSchema,
       sideEffect: 'read',

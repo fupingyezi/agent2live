@@ -47,7 +47,8 @@ interface ChatCapabilityDefaults {
 const DEEPSEEK_CHAT_DEFAULTS: ChatCapabilityDefaults = {
   supportsStructuredOutputs: false,
   supportsPromptCache: false,
-  maxOutputTokens: 8192
+  // 官方 API 当前允许 max_tokens 1..393216；单次任务实际申请多少由 Agent 定义收敛。
+  maxOutputTokens: 393_216
 }
 
 function chatModel(

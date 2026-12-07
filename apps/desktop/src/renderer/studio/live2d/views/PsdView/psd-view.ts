@@ -124,18 +124,6 @@ export function paintDocumentLayers(
   surface.globalAlpha = 1
 }
 
-/** 手工新增图层使用随机稳定 id，并在碰撞时重试；长度满足文档 schema 的 64 字符上限。 */
-export function manualLayerId(
-  existingIds: Iterable<string>,
-  random: () => string = () => crypto.randomUUID()
-): string {
-  const existing = new Set(existingIds)
-  for (;;) {
-    const id = `layer-${random()}`
-    if (!existing.has(id)) return id
-  }
-}
-
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 
 /** 只读取 PNG 的 IHDR 宽高；用于上传前拒绝与图层包围盒不匹配的像素。 */
@@ -458,12 +446,15 @@ export function layerSelectionIntersectionCount(
 ): number {
   if (selection === null) return 0
   const summary = selectionSummary(selection)
-  const layer = state.items.find((item) => item.id === selection.layerId)
-  if (summary.bounds === null || layer === undefined) return 0
-  const left = layer.bbox[0] + summary.bounds.left
-  const top = layer.bbox[1] + summary.bounds.top
-  const right = layer.bbox[0] + summary.bounds.right
-  const bottom = layer.bbox[1] + summary.bounds.bottom
+  const layer =
+    selection.layerId === null ? null : state.items.find((item) => item.id === selection.layerId)
+  if (summary.bounds === null || (selection.layerId !== null && layer === undefined)) return 0
+  const originX = layer?.bbox[0] ?? 0
+  const originY = layer?.bbox[1] ?? 0
+  const left = originX + summary.bounds.left
+  const top = originY + summary.bounds.top
+  const right = originX + summary.bounds.right
+  const bottom = originY + summary.bounds.bottom
   let count = 0
   for (const item of state.items) {
     if (item.id === selection.layerId) continue

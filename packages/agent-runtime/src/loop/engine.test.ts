@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { hashCanonical } from '@agent2live/contracts'
+import { agentOperationDtoSchema, hashCanonical } from '@agent2live/contracts'
 import { defineTool } from '../tools/definition'
 import { createBudgetLedger } from '../budget/ledger'
 import {
@@ -292,6 +292,67 @@ describe('createRunBudget', () => {
     expect(error?.payload).toMatchObject({ code: 'PROVIDER_INVALID_RESPONSE', retryable: false })
   })
 
+  it('emits one canonical operation lifecycle for a tool call', async () => {
+    const registry = createToolRegistry()
+    registry.register(fixtureTool({ id: 'test.ping', concurrency: 'safe' }, async () => ({ ok: true })))
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'call_1', name: 'test.ping', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.ping'] })
+    })
+
+    await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    const operations = durable.filter((event) => event.kind.startsWith('operation.'))
+    expect(operations.map((event) => event.kind)).toEqual([
+      'operation.started',
+      'operation.updated',
+      'operation.finished'
+    ])
+    expect(operations.at(-1)?.payload).toMatchObject({
+      operation: {
+        id: 'call_1',
+        stepIndex: 1,
+        kind: 'other',
+        status: 'completed',
+        title: 'test.ping'
+      }
+    })
+    const payload = operations.at(-1)?.payload as { operation: unknown }
+    expect(agentOperationDtoSchema.safeParse(payload.operation).success).toBe(true)
+  })
+
+  it('emits a readable failed operation when tool preparation is rejected', async () => {
+    const registry = createToolRegistry()
+    registry.register(fixtureTool({ id: 'test.forbidden', concurrency: 'safe' }, async () => ({})))
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'call_forbidden', name: 'test.forbidden', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({ registry, definition: definition({ allowedTools: [] }) })
+
+    await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    const operations = durable
+      .filter((event) => event.kind.startsWith('operation.'))
+      .map((event) => event.payload as { operation: { status: string; errorCode: string | null } })
+    expect(operations.map((event) => event.operation.status)).toEqual(['pending', 'failed'])
+    expect(operations.at(-1)?.operation.errorCode).toBe('AGENT_TOOL_NOT_ALLOWED')
+  })
+
   it('charges a shared ledger once per provider response and fails the next check at the limit', async () => {
     const registry = createToolRegistry()
     registry.register(fixtureTool({ id: 'test.ping', concurrency: 'safe' }, async () => ({})))
@@ -438,6 +499,45 @@ describe('runLoop', () => {
         maxTokens: 9_000
       }
     })
+  })
+
+  it('uses the provider output ceiling for an agent without an explicit budget', async () => {
+    const { gateway: baseGateway, calls } = gatewayOf([
+      { text: '{"answer":42}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const gateway: AgentProviderGateway = {
+      ...baseGateway,
+      async capabilities() {
+        return { structuredOutputs: true, promptCache: true, maxOutputTokens: 393_216 }
+      }
+    }
+    const { input } = baseInput()
+
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    expect(outcome.status).toBe('completed')
+    expect(calls[0]?.maxTokens).toBe(65_536)
+  })
+
+  it('lets a layer script definition request more than the normal agent default', async () => {
+    const { gateway: baseGateway, calls } = gatewayOf([
+      { text: '{"answer":42}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const gateway: AgentProviderGateway = {
+      ...baseGateway,
+      async capabilities() {
+        return { structuredOutputs: true, promptCache: true, maxOutputTokens: 393_216 }
+      }
+    }
+    const activeDefinition = definition({
+      limits: { ...definition().limits, maxOutputTokens: 131_072 }
+    })
+    const { input } = baseInput({ definition: activeDefinition })
+
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    expect(outcome.status).toBe('completed')
+    expect(calls[0]?.maxTokens).toBe(131_072)
   })
 
   it('reports output truncation instead of treating it as a schema mistake', async () => {
@@ -953,9 +1053,12 @@ describe('runLoop', () => {
       'usage',
       'assistant.message',
       'tool.call.requested',
+      'operation.started',
       'tool.call.prepared',
       'tool.call.decided',
+      'operation.updated',
       'tool.call.started',
+      'operation.finished',
       'tool.call.completed',
       'tool.result',
       'checkpoint',
