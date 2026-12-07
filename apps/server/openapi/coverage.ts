@@ -1,7 +1,7 @@
 import type { AgentHarness } from '@agent2live/agent-runtime'
-import { buildApp } from '../src/app'
+import { buildApp } from '../src/app/app'
 import type { EventStore } from '../src/platform/events/store'
-import type { Services } from '../src/services/container'
+import type { Services } from '../src/app/container'
 import type { OperationSpec } from './manifest/types'
 
 export interface RegisteredRoute {

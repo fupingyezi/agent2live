@@ -161,8 +161,8 @@ test('fails when check:agent-runtime reports a second harness or a direct provid
       'agent-runtime': {
         exitCode: 1,
         tail: [
-          'single-harness apps/server/src/agent/adapter.ts:10 AgentHarness 只能在 agent/adapter.ts 构造一次',
-          'single-harness apps/server/src/live2d/ai.ts:20 AgentHarness 只能在 agent/adapter.ts 构造一次',
+          'single-harness apps/server/src/application/agent/adapter.ts:10 AgentHarness 只能在 application/agent/adapter.ts 构造一次',
+          'single-harness apps/server/src/live2d/ai.ts:20 AgentHarness 只能在 application/agent/adapter.ts 构造一次',
           'provider-generate apps/server/src/services/generations.ts:30 业务代码不得直接调用 provider.generate'
         ].join('\n')
       }

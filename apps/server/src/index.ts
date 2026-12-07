@@ -1,15 +1,15 @@
 import { join } from 'node:path'
-import { buildApp } from './app'
-import { loadConfig } from './config'
+import { buildApp } from './app/app'
+import { loadConfig } from './app/config'
 import { openDatabase } from './platform/db/client'
 import { migrate } from './platform/db/migrate'
-import { removeEndpointFile, writeEndpointFile } from './endpoint'
+import { removeEndpointFile, writeEndpointFile } from './app/endpoint'
 import { EventStore } from './platform/events/store'
 import { BrokerSecretResolver, type BrokerPort } from './platform/services/broker-resolver'
 import { systemClock } from './platform/services/clock'
-import { createServices } from './services/container'
+import { createServices } from './app/container'
 import { StaticSecretResolver, type SecretResolver } from './platform/services/secret-resolver'
-import { installBundledSkills } from './skills/bundled'
+import { installBundledSkills } from './application/skills/bundled'
 
 interface ParentPort {
   postMessage(message: unknown): void

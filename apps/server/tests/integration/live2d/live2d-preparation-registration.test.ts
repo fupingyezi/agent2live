@@ -33,7 +33,7 @@ import type { AssetService } from '../../../src/platform/services/assets'
 import type { ProviderConnectionService } from '../../../src/domains/provider'
 import type { ProviderInvocationService } from '../../../src/domains/provider'
 import type { ProviderRegistry } from '../../../src/domains/provider'
-import { createAgentRuntime } from '../../../src/agent/adapter'
+import { createAgentRuntime } from '../../../src/application/agent/adapter'
 import {
   LIVE2D_BOARD_GENERATE_AGENT_ID,
   LIVE2D_BOARD_PROMPT_AGENT_ID,

@@ -8,9 +8,11 @@ import {
   type PromptInputMultipartMetadata
 } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
-import type { Services } from '../../../services/container'
-import type { PromptVersionDto } from '../services/prompt-versions'
 import { parseIfMatch } from '../../../platform/http/conditional'
+import type { IdempotencyService } from '../../../platform/services/idempotency'
+import type { PromptDraftService } from '../services/prompt-drafts'
+import type { PromptInputService } from '../services/prompt-inputs'
+import type { PromptVersionDto, PromptVersionService } from '../services/prompt-versions'
 import { idsOf, requireIdempotencyKey } from '../../../platform/routes/helpers'
 import {
   mapMultipartError,
@@ -49,10 +51,14 @@ async function readInputMultipart(request: FastifyRequest): Promise<MultipartRes
   }
 }
 
-export function registerPromptRoutes(
-  app: FastifyInstance,
-  services: Pick<Services, 'inputs' | 'drafts' | 'versions' | 'idempotency'>
-): void {
+export interface PromptRouteDeps {
+  inputs: PromptInputService
+  drafts: PromptDraftService
+  versions: PromptVersionService
+  idempotency: IdempotencyService
+}
+
+export function registerPromptRoutes(app: FastifyInstance, services: PromptRouteDeps): void {
   app.post('/api/v1/art-projects/:id/prompt-inputs', async (request, reply) => {
     const projectId = (request.params as { id: string }).id
     const parsed = await readInputMultipart(request)

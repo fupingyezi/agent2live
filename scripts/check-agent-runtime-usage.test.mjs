@@ -33,7 +33,7 @@ test('single-harness rejects a second construction point', () => {
 })
 
 test('single-harness allows the harness adapter', () => {
-  assert.deepEqual(scanFile('apps/server/src/agent/adapter.ts', 'createAgentHarness({})'), [])
+  assert.deepEqual(scanFile('apps/server/src/application/agent/adapter.ts', 'createAgentHarness({})'), [])
 })
 
 test('single-harness rejects an aliased harness binding', () => {
@@ -56,8 +56,11 @@ test('single-harness rejects a rebound harness reference', () => {
 })
 
 test('single-harness exempts test files', () => {
-  assert.deepEqual(scanFile('apps/server/src/agent/routes.test.ts', 'createAgentHarness({})'), [])
-  assert.deepEqual(scanFile('apps/server/src/agent/__tests__/helpers.ts', 'createAgentHarness({})'), [])
+  assert.deepEqual(scanFile('apps/server/src/application/agent/routes.test.ts', 'createAgentHarness({})'), [])
+  assert.deepEqual(
+    scanFile('apps/server/src/application/agent/__tests__/helpers.ts', 'createAgentHarness({})'),
+    []
+  )
 })
 
 test('single-loop rejects a business import of runLoop from the barrel', () => {
@@ -133,7 +136,7 @@ test('single-loop allows the startup sweep that appends through the chained emit
     "} from '@agent2live/agent-runtime'"
   ].join('\n')
 
-  assert.deepEqual(scanFile('apps/server/src/agent/sweep.ts', source), [])
+  assert.deepEqual(scanFile('apps/server/src/application/agent/sweep.ts', source), [])
 })
 
 test('single-loop allows the agent-runtime implementation package', () => {
@@ -340,20 +343,23 @@ test('pathological commented bindings still detect the loop import', () => {
 test('single-loop exempts test files', () => {
   assert.deepEqual(
     scanFile(
-      'apps/server/src/agent/restart.test.ts',
+      'apps/server/src/application/agent/restart.test.ts',
       "import { createChunkEmitter } from '@agent2live/agent-runtime'"
     ),
     []
   )
   assert.deepEqual(
     scanFile(
-      'apps/server/src/agent/restart.test.ts',
+      'apps/server/src/application/agent/restart.test.ts',
       "const runtime = await import('@agent2live/agent-runtime')"
     ),
     []
   )
   assert.deepEqual(
-    scanFile('apps/server/src/agent/restart.test.ts', "import * as runtime from '@agent2live/agent-runtime'"),
+    scanFile(
+      'apps/server/src/application/agent/restart.test.ts',
+      "import * as runtime from '@agent2live/agent-runtime'"
+    ),
     []
   )
 })
@@ -566,7 +572,7 @@ test('provider-generate rejects a direct generate call', () => {
 
 test('provider-generate allows only the gateway, probes and Agent tool hosts', () => {
   const files = [
-    'apps/server/src/agent/gateway-provider.ts',
+    'apps/server/src/application/agent/gateway-provider.ts',
     'apps/server/src/domains/provider/services/provider-probes.ts',
     'apps/server/src/artwork/image-generation-tool.ts',
     'apps/server/src/domains/live2d/preparation/ready-art-provider.ts',
@@ -629,7 +635,10 @@ test('provider-fetch allows the http helpers and the gateway', () => {
     []
   )
   assert.deepEqual(
-    scanFile('apps/server/src/agent/gateway-provider.ts', "const r = await fetch('https://api.example.com')"),
+    scanFile(
+      'apps/server/src/application/agent/gateway-provider.ts',
+      "const r = await fetch('https://api.example.com')"
+    ),
     []
   )
 })
@@ -654,7 +663,7 @@ test('provider-fetch allows only the See-through adapter modules', () => {
 
 test('provider-fetch exempts test files', () => {
   assert.deepEqual(
-    scanFile('apps/server/src/agent/routes.test.ts', "const r = await fetch('http://127.0.0.1')"),
+    scanFile('apps/server/src/application/agent/routes.test.ts', "const r = await fetch('http://127.0.0.1')"),
     []
   )
 })
@@ -682,8 +691,8 @@ test('provider-boundary allows the registry, probes, diagnostics and composition
     'apps/server/src/domains/provider/services/provider-registry.ts',
     'apps/server/src/domains/provider/services/provider-probes.ts',
     'apps/server/src/domains/provider/services/provider-diagnostics.ts',
-    'apps/server/src/services/container.ts',
-    'apps/server/src/agent/gateway-provider.ts',
+    'apps/server/src/app/container.ts',
+    'apps/server/src/application/agent/gateway-provider.ts',
     'apps/server/src/artwork/image-generation-tool.ts'
   ]
 
@@ -703,7 +712,10 @@ test('provider-boundary rejects migrated artwork business services', () => {
 })
 
 test('provider-boundary allows the adapter and sweep tests to type their mocks', () => {
-  for (const file of ['apps/server/src/agent/adapter.test.ts', 'apps/server/src/agent/sweep.test.ts']) {
+  for (const file of [
+    'apps/server/src/application/agent/adapter.test.ts',
+    'apps/server/src/application/agent/sweep.test.ts'
+  ]) {
     assert.deepEqual(scanFile(file, "import type { ProviderRegistry } from '../domains/provider'"), [], file)
   }
 })
@@ -728,7 +740,7 @@ test('scanFile reports the line and hint of each hit', () => {
       rule: 'single-harness',
       file: 'apps/server/src/services/evil.ts',
       line: 2,
-      hint: 'AgentHarness 只能在 agent/adapter.ts 构造一次'
+      hint: 'AgentHarness 只能在 application/agent/adapter.ts 构造一次'
     }
   ])
 })
@@ -796,11 +808,11 @@ test('validateAllowlist reports a missing See-through adapter entry as stale', (
 
 test('validateAllowlist reports an entry outside the rule file scope as not scanned', () => {
   const stale = validateAllowlist(
-    ['apps/server/src/agent/adapter.ts'],
+    ['apps/server/src/application/agent/adapter.ts'],
     [
       {
         id: 'demo',
-        files: ['apps/server/src/agent/**'],
+        files: ['apps/server/src/application/agent/**'],
         allow: ['apps/server/src/domains/provider/services/provider-registry.ts']
       }
     ]
@@ -822,7 +834,7 @@ test('formatViolation prints rule, file:line and hint for source hits', () => {
 
   assert.equal(
     formatViolation(hit),
-    'single-harness apps/server/src/services/evil.ts:1 AgentHarness 只能在 agent/adapter.ts 构造一次'
+    'single-harness apps/server/src/services/evil.ts:1 AgentHarness 只能在 application/agent/adapter.ts 构造一次'
   )
 })
 

@@ -82,9 +82,9 @@ export const RULES = [
     files: ['apps/server/src/**'],
     // 匹配标识符本身，别名导入和重新绑定都无法绕过装配点检查。
     pattern: /\bcreateAgentHarness\b/,
-    allow: ['apps/server/src/agent/adapter.ts'],
+    allow: ['apps/server/src/application/agent/adapter.ts'],
     exemptTests: true,
-    hint: 'AgentHarness 只能在 agent/adapter.ts 构造一次'
+    hint: 'AgentHarness 只能在 application/agent/adapter.ts 构造一次'
   },
   {
     id: 'single-loop',
@@ -98,7 +98,7 @@ export const RULES = [
     allow: [
       'packages/agent-runtime/src/**',
       // 启动扫描需要把审计错误追加到已有事件链，由共享的 chained emitter 承担。
-      'apps/server/src/agent/sweep.ts'
+      'apps/server/src/application/agent/sweep.ts'
     ],
     exemptTests: true,
     hint: 'loop 只能在 agent-runtime 包内使用；业务通过 AgentHarness 运行'
@@ -127,7 +127,7 @@ export const RULES = [
     // 命名空间导入可能不出现类名，需在使用处继续追踪。
     usageAfterBinding: true,
     allow: [
-      'apps/server/src/agent/gateway-provider.ts',
+      'apps/server/src/application/agent/gateway-provider.ts',
       'apps/server/src/domains/provider/services/provider-registry.ts'
     ],
     exemptTests: true,
@@ -138,7 +138,7 @@ export const RULES = [
     files: ['apps/server/src/**'],
     pattern: /\b(provider|chatProvider|imageProvider)\.generate\s*\(/,
     allow: [
-      'apps/server/src/agent/gateway-provider.ts',
+      'apps/server/src/application/agent/gateway-provider.ts',
       // 健康探针必须直接调用 provider，它们是 Provider 可用性的唯一观测点。
       'apps/server/src/domains/provider/services/provider-probes.ts',
       // image.generate 工具的宿主实现只在共享运行的工具执行内调用图像 Provider。
@@ -167,7 +167,7 @@ export const RULES = [
     pattern: /\bfetch\s*\(/,
     allow: [
       'apps/server/src/platform/http/**',
-      'apps/server/src/agent/gateway-provider.ts',
+      'apps/server/src/application/agent/gateway-provider.ts',
       // See-through 适配器与 Provider 适配器同级，直接访问 worker/Space 端点，只由工具运行调用。
       'apps/server/src/domains/live2d/layers/see-through-hf.ts',
       'apps/server/src/domains/live2d/layers/see-through-worker.ts'
@@ -186,10 +186,10 @@ export const RULES = [
       'apps/server/src/domains/provider/services/provider-diagnostics.ts',
       // 领域公共入口只再导出服务与注册函数，不构成新的 Provider 调用路径。
       'apps/server/src/domains/provider/index.ts',
-      'apps/server/src/services/container.ts',
-      'apps/server/src/agent/gateway-provider.ts',
-      'apps/server/src/agent/adapter.test.ts',
-      'apps/server/src/agent/sweep.test.ts',
+      'apps/server/src/app/container.ts',
+      'apps/server/src/application/agent/gateway-provider.ts',
+      'apps/server/src/application/agent/adapter.test.ts',
+      'apps/server/src/application/agent/sweep.test.ts',
       // image.generate 工具的宿主实现经共享运行执行，不构成第二套 Provider 调用循环。
       'apps/server/src/domains/live2d/preparation/ready-art-provider.ts',
       // asset.generate 工具与 image.generate 同属宿主注入的生成回调。
@@ -199,7 +199,7 @@ export const RULES = [
       // live2d.board.generate 工具的 Provider 能力由容器注入，调用发生在工具内部。
       'apps/server/src/domains/live2d/preparation/board-generation.ts',
       // 验收测试把该标识当作扫描词，断言运行时包内部零引用，不构成 Provider 依赖。
-      'apps/server/src/agent/agent-layer-acceptance.test.ts'
+      'apps/server/src/application/agent/agent-layer-acceptance.test.ts'
     ],
     exemptTests: false,
     hint: '业务代码不得直接调用 Provider；通过 AgentDefinition 与工具执行'

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildApp } from '../../../src/app'
+import { buildApp } from '../../../src/app/app'
 import {
   API_RAW_JSON_KEYS,
   API_TIMESTAMP_KEYS,

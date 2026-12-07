@@ -8,7 +8,7 @@ import {
   type SandboxBackend,
   type ToolHandle
 } from '@agent2live/agent-runtime'
-import { createAgentRuntime, type AgentRuntimeBundle } from '../../../src/agent/adapter'
+import { createAgentRuntime, type AgentRuntimeBundle } from '../../../src/application/agent/adapter'
 import {
   createLive2DHostDomain,
   type AgentDomainRegistration
