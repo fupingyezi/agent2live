@@ -464,6 +464,8 @@ describe('RigView', () => {
       expect(runtimeApi.loadLive2DModel).toHaveBeenCalledTimes(2)
     })
     expect(first.model.destroy).toHaveBeenCalledTimes(1)
+    // 切换模型复用同一个 WebGL 上下文；stage 只在页面卸载时释放。
+    expect(runtimeApi.destroyStage).not.toHaveBeenCalled()
   })
 
   it('shows a missing Cubism Core state without crashing', async () => {
@@ -903,13 +905,12 @@ describe('RigView', () => {
     })
   })
 
-  it('keeps the delivered summary inside Phase 2 copy without pet handoff claims', async () => {
+  it('shows completion in page actions without adding cards to the assistant chat', async () => {
     builds = [build({ status: 'handoff_ready', stageValidation: stagedEvidence(), rowVersion: 6 })]
     renderPage()
     await waitForPage()
 
-    expect((await screen.findAllByText('已标记交付就绪')).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/模型 第 1 版保留/).length).toBeGreaterThan(0)
+    expect(screen.queryByTestId('rig-delivered-summary')).not.toBeInTheDocument()
     const actions = within(screen.getByTestId('workbench-actions'))
     expect(actions.getByRole('button', { name: '已完成' })).toBeDisabled()
     expect(screen.queryByText(/交给桌宠|handed_off|桌宠已加载/)).not.toBeInTheDocument()

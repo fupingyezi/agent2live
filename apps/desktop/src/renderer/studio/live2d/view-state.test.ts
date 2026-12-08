@@ -57,7 +57,7 @@ describe('live2dStageLabel', () => {
     expect(live2dStageLabel('layers')).toBe('图层')
     expect(live2dStageLabel('psd')).toBe('PSD')
     expect(live2dStageLabel('rig')).toBe('绑定')
-    expect(live2dStageLabel('handoff_ready')).toBe('待交付')
+    expect(live2dStageLabel('handoff_ready')).toBe('已完成')
     expect(live2dStageLabel('handed_off')).toBe('已交付')
   })
 

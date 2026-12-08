@@ -365,28 +365,3 @@
   line-height: var(--a2l-text-body-sm-line);
   overflow-wrap: anywhere;
 }
-
-.deliveryCard {
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  gap: var(--a2l-space-1);
-  padding: var(--a2l-space-3);
-  background: var(--a2l-color-accent-soft);
-  border: var(--a2l-border-width) solid var(--a2l-color-accent);
-  border-radius: var(--a2l-radius-md);
-}
-
-.deliveryHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--a2l-space-2);
-}
-
-.deliveryTitle {
-  color: var(--a2l-color-text);
-  font-size: var(--a2l-text-body-sm-size);
-  font-weight: var(--a2l-text-body-sm-weight);
-  line-height: var(--a2l-text-body-sm-line);
-}

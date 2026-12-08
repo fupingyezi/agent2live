@@ -18,7 +18,7 @@ const PERSISTED_STAGE_LABELS: Record<Live2DStage, string> = {
   layers: '图层',
   psd: 'PSD',
   rig: '绑定',
-  handoff_ready: '待交付',
+  handoff_ready: '已完成',
   handed_off: '已交付'
 }
 

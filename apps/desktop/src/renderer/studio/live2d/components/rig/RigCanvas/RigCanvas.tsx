@@ -99,13 +99,20 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
         console.warn('Live2D model could not be released', reason)
       }
       loadedRef.current = null
+    }
+  }, [buildId, inputHash, modelUrl, onProbeRecord])
+
+  // 共享 stage 持有唯一的 WebGL 上下文；切换模型时保留它，离开页面才释放，
+  // 否则同一画布在上下文丢失后无法再加载模型。
+  React.useEffect(() => {
+    return () => {
       try {
         destroyStage()
       } catch (reason) {
         console.warn('Live2D stage could not be released', reason)
       }
     }
-  }, [buildId, inputHash, modelUrl, onProbeRecord])
+  }, [])
 
   // 模型就绪后播放当前体验；再次选择同一体验由递增的 nonce 触发重播。
   React.useEffect(() => {

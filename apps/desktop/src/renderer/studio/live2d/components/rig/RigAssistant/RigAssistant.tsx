@@ -49,7 +49,6 @@ export interface RigAssistantProps {
   /** 新模型构建期间禁用所有绑定修改，避免候选基于即将过期的输入。 */
   modelUpdating?: boolean
   delivered?: boolean
-  deliveredAt?: string | null
   activeExperienceLabel?: string
   /** 当前阶段由页面推导的助手开场白，避免助手重复拼接版本与文档事实。 */
   bindingAssistantText?: string | null
@@ -77,16 +76,6 @@ function failureText(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 200) : '操作失败'
 }
 
-function deliveryTimeText(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  const month = date.getMonth() + 1
-  const day = date.getDate()
-  const hours = String(date.getHours()).padStart(2, '0')
-  const minutes = String(date.getMinutes()).padStart(2, '0')
-  return `${String(month)} 月 ${String(day)} 日 ${hours}:${minutes}`
-}
-
 function rootCauseText(cause: RigLayerRootCause, layerItems: readonly Live2DLayerDocumentItem[]): string {
   const names = cause.layerIds.map(
     (layerId) => layerItems.find((item) => item.id === layerId)?.name ?? layerId
@@ -111,7 +100,6 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   busy,
   modelUpdating = false,
   delivered = false,
-  deliveredAt = null,
   activeExperienceLabel = '待机',
   bindingAssistantText = null,
   layersHref,
@@ -306,9 +294,8 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
       : latestRootCause !== null
         ? { label: '根因在图层', tone: 'warning' as StatusTone }
         : delivered
-          ? { label: '交付就绪', tone: 'success' as StatusTone }
+          ? { label: '已完成', tone: 'success' as StatusTone }
           : { label: '已绑定图层', tone: 'success' as StatusTone }
-  const deliveredTime = deliveredAt === null ? null : deliveryTimeText(deliveredAt)
   const runActive = runId !== null && (runStatus === null || !isTerminalRunStatus(runStatus))
   const projection = projectAgentMessages(chat.messages, {
     intentKey: 'intent',
@@ -421,18 +408,6 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           <ChatMessage align="start" author="绑定助手">
             <span data-testid="rig-assistant-line">{assistantLine}</span>
           </ChatMessage>
-        ) : null}
-        {delivered ? (
-          <article className={styles.deliveryCard} data-testid="rig-delivered-summary">
-            <header className={styles.deliveryHeader}>
-              <span className={styles.deliveryTitle}>已标记交付就绪</span>
-              <StatusPill label="交付就绪" tone="success" />
-            </header>
-            <p className={styles.muted}>
-              {`模型 第 ${String(versionNumber ?? '—')} 版保留。再次构建会生成新构建，可重新标记交付就绪。`}
-            </p>
-            {deliveredTime !== null ? <p className={styles.muted}>构建完成于 {deliveredTime}</p> : null}
-          </article>
         ) : null}
         {runId !== null ? (
           <AgentRunPanel

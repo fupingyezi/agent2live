@@ -157,7 +157,6 @@ export const RigView: React.FC<RigViewProps> = ({
     layerDocument !== null && layerDocument.rowVersion > 1
       ? ` ${String(layerDocument.rowVersion - 1)} 步`
       : ''
-  const deliveredAt = selectedBuild === null ? null : (selectedBuild.finishedAt ?? selectedBuild.createdAt)
   const bindingAssistantText =
     bindingNotice === null
       ? null
@@ -432,7 +431,6 @@ export const RigView: React.FC<RigViewProps> = ({
             busy={busy !== null || updating}
             modelUpdating={updating}
             delivered={delivered}
-            deliveredAt={deliveredAt}
             activeExperienceLabel={activeExperienceLabel}
             bindingAssistantText={bindingAssistantText}
             layersHref={layersHref}
