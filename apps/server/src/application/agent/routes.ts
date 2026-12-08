@@ -28,7 +28,8 @@ import {
   type SandboxBackend
 } from '@agent2live/agent-runtime'
 import { AppError } from '../../platform/errors'
-import { parseIfMatch } from '../../platform/http/conditional'
+import { ifMatchHeader, parseIfMatch } from '../../platform/http/conditional'
+import { parseAfterCursor } from '../../platform/http/cursor'
 import { corsHeadersFor } from '../../platform/http/origin'
 import type { AgentStore } from './store'
 import { requireIdempotencyKey } from '../../platform/routes/helpers'
@@ -64,8 +65,7 @@ function approvalIdOf(request: FastifyRequest): string {
 }
 
 function ifMatch(request: FastifyRequest): number {
-  const value = request.headers['if-match']
-  return parseIfMatch(Array.isArray(value) ? value[0] : value)
+  return parseIfMatch(ifMatchHeader(request))
 }
 
 /**
@@ -110,11 +110,7 @@ function parseAfter(request: FastifyRequest): number {
   const header = request.headers['last-event-id']
   // 查询参数优先：显式跳转应覆盖浏览器自动重连携带的游标。
   const raw = query ?? (Array.isArray(header) ? header[0] : header) ?? '0'
-  const after = Number(raw)
-  if (!Number.isSafeInteger(after) || after < 0) {
-    throw new AppError('REQUEST_INVALID', { reason: 'after must be a non-negative integer' })
-  }
-  return after
+  return parseAfterCursor(raw)
 }
 
 // Durable frames carry their sequence as the SSE id so `after`/Last-Event-ID can resume;

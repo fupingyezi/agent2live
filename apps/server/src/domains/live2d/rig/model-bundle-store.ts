@@ -1,7 +1,12 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { join, relative, resolve, sep } from 'node:path'
+import { sha256Hex } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
+import {
+  ContentAddressedFileError,
+  readVerifiedContentAddressedFile,
+  writeContentAddressedFile
+} from '../../../platform/services/content-addressed-file'
 
 export interface StoredModelBundle {
   sha256: string
@@ -35,29 +40,42 @@ export class ModelBundleStore {
   put(bytes: Uint8Array): StoredModelBundle {
     if (bytes.byteLength === 0) throw new AppError('SYS_INTERNAL', { reason: 'model bundle is empty' })
     const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    const sha256 = createHash('sha256').update(buffer).digest('hex')
+    const sha256 = sha256Hex(buffer)
     const storageKey = this.storageKeyFor(sha256)
     const target = this.pathFor(storageKey)
-    if (existsSync(target)) {
-      if (statSync(target).size !== buffer.byteLength) {
+    try {
+      writeContentAddressedFile({
+        targetPath: target,
+        tempDir: this.tmp,
+        tempPrefix: 'bundle',
+        bytes: buffer,
+        expectedSha256: sha256
+      })
+    } catch (error) {
+      if (error instanceof ContentAddressedFileError && error.code === 'CONTENT_SIZE_MISMATCH') {
         throw new AppError('SYS_INTERNAL', { reason: 'model bundle is corrupt' })
       }
-      return { sha256, storageKey, byteSize: buffer.byteLength }
-    }
-    mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
-    const tempFile = join(this.tmp, `bundle-${process.pid}-${randomUUID()}`)
-    try {
-      writeFileSync(tempFile, buffer, { mode: 0o600 })
-      renameSync(tempFile, target)
-    } catch (error) {
-      rmSync(tempFile, { force: true })
-      if (!existsSync(target)) throw error
+      throw error
     }
     return { sha256, storageKey, byteSize: buffer.byteLength }
   }
 
   read(storageKey: string): Buffer {
-    return readFileSync(this.pathFor(storageKey))
+    const sha256 = storageKey.match(/^model-bundles\/([0-9a-f]{64})\.zip$/)?.[1]
+    if (sha256 === undefined) {
+      throw new AppError('SYS_INTERNAL', { reason: 'model bundle storage key is invalid' })
+    }
+    try {
+      return readVerifiedContentAddressedFile({
+        path: this.pathFor(storageKey),
+        expectedSha256: sha256
+      })
+    } catch (error) {
+      if (error instanceof ContentAddressedFileError && error.code === 'CONTENT_CHECKSUM_MISMATCH') {
+        throw new AppError('SYS_INTERNAL', { reason: 'model bundle is corrupt' })
+      }
+      throw error
+    }
   }
 
   storageKeyFor(sha256: string): string {

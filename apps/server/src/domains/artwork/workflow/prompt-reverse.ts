@@ -333,21 +333,15 @@ export class PromptReverseService {
       } else if (state.blocks.some((block) => block.source === 'character-brief')) {
         throw new AppError('PROMPT_BRIEF_PROJECTION_STALE', {})
       }
-      const contentHash = reverseContentHash(state)
       const now = this.deps.clock.now()
-      const updated = this.deps.db
-        .prepare(
-          `update prompt_drafts set state_json = ?, content_hash = ?, revision = revision + 1,
-           updated_at = ?, row_version = row_version + 1
-           where id = ? and row_version = ? and status = 'active'`
-        )
-        .run(JSON.stringify(state), contentHash, now, draft.id, expectedRowVersion)
-      if (updated.changes !== 1) {
-        throw new AppError('ROW_VERSION_CONFLICT', {
-          expected: expectedRowVersion,
-          actual: draft.row_version
-        })
-      }
+      const updated = this.deps.drafts.updateActiveState({
+        projectId: resultRow.art_project_id,
+        draftId: draft.id,
+        expectedRowVersion,
+        state,
+        now
+      })
+      const contentHash = updated.content_hash
       const resolved = this.deps.db
         .prepare(
           `update prompt_reverse_results set status = 'applied', applied_at = ? where id = ? and status = 'ready'`

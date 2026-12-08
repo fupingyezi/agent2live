@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ProblemDetails } from '@studio/api'
 import { ApiError } from '@studio/api'
-import { describeStudioError } from './error-model'
+import { describeStudioError, failureText } from './error-model'
 
 function apiProblem(
   overrides: {
@@ -46,6 +46,11 @@ function apiProblem(
 }
 
 describe('describeStudioError', () => {
+  it('uses one bounded fallback for user-facing action errors', () => {
+    expect(failureText(new Error('x'.repeat(300)))).toHaveLength(240)
+    expect(failureText('not-an-error')).toBe('操作失败')
+  })
+
   it('uses a safe generic message for non-API failures', () => {
     const copy = describeStudioError(new Error('secret local path /Users/me/private'))
     expect(copy.title).toBe('操作失败')

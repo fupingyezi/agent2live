@@ -326,8 +326,7 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   const applyWand = (point: CanvasPoint): void => {
     if (activeItem === null) return
     const selected = new Set(selectedLayerIds)
-    const targets =
-      selected.size === 0 ? [activeItem] : state.items.filter((item) => selected.has(item.id))
+    const targets = selected.size === 0 ? [activeItem] : state.items.filter((item) => selected.has(item.id))
     const documentMask = new Uint8Array(state.width * state.height)
     let selectedPixels = false
     for (const item of targets) {

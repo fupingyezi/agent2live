@@ -17,6 +17,7 @@ import {
 } from '@agent2live/contracts'
 import { interruptAgentRun, queryKeys, steerAgentRun, uploadAsset } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
+import { failureText } from '@studio/components'
 import { Image as ImageIcon, Layers } from 'lucide-react'
 import {
   AgentChat,
@@ -84,11 +85,6 @@ const STATUS_TONES: Record<Live2DEditRunDto['status'], StatusTone> = {
   rejected: 'neutral',
   stale: 'warning',
   failed: 'danger'
-}
-
-function failureText(error: unknown): string {
-  if (error instanceof Error) return error.message.slice(0, 200)
-  return '操作失败'
 }
 
 function evidenceSummary(candidate: Live2DEditRunDto): string | null {

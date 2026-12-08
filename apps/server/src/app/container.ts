@@ -688,6 +688,7 @@ export function createServices(deps: ServiceDeps): Services {
     db,
     clock,
     projects,
+    drafts,
     promptVersions: versions,
     artVersions,
     assets,

@@ -1,4 +1,15 @@
+import type { FastifyRequest } from 'fastify'
 import { AppError } from '../errors'
+
+type RequestHeaders = Pick<FastifyRequest, 'headers'>
+
+export function ifMatchHeader(request: RequestHeaders): string | undefined {
+  const raw = request.headers['if-match']
+  if (Array.isArray(raw) || (typeof raw === 'string' && raw.includes(','))) {
+    throw new AppError('REQUEST_INVALID', { reason: 'if_match_multiple' })
+  }
+  return raw
+}
 
 export function parseIfMatch(value: string | undefined): number {
   if (!value) throw new AppError('PRECONDITION_REQUIRED', { header: 'If-Match' })

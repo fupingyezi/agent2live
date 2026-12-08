@@ -1,18 +1,10 @@
 import type {
-  DecisionLive2DAuditInput,
-  GenerateReadyArtInput,
   JobDto,
   LayerOperation,
-  Live2DPreparationPlanStartResult,
   Live2DBoardGenerateInput,
   Live2DBoardPromptInput,
   Live2DBoardPromptReplaceInput,
   Live2DBoardSourceUploadResult,
-  Live2DReadyArtRunsStartResult,
-  Live2DReadyArtUploadResult,
-  PlanPreparationInput,
-  RecordModelStageValidationInput,
-  StartLive2DAuditInput,
   StartLive2DLayerAgentRunInput,
   StartLive2DRigAgentRunInput,
   StartLive2DSeeThroughRunInput,
@@ -22,14 +14,12 @@ import { newIdempotencyKey } from '@studio/api'
 import { live2dApi } from './client'
 import { getLive2DProject } from './queries'
 import type {
-  Live2DAuditDto,
   Live2DDocumentDto,
   Live2DEditRunDto,
   Live2DProjectDto,
   Live2DProjectVersionDto,
   Live2DStage,
   ModelBuildDto,
-  ModelImportStartResult,
   StartLayerPsdImportResult,
   StartModelBuildResult,
   StartSeeThroughRunResult
@@ -47,11 +37,6 @@ export interface CreateLive2DProjectVersionInput {
 export interface CreateLive2DVersionResult {
   version: Live2DProjectVersionDto
   project: Live2DProjectDto
-}
-
-export interface StartLive2DAuditResult {
-  auditId: string
-  agentRunId: string
 }
 
 export interface StartLive2DBoardPromptResult {
@@ -153,75 +138,6 @@ export function rejectEditRun(documentId: string, runId: string): Promise<Live2D
   return live2dApi.request<Live2DEditRunDto>(
     `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/edit-runs/${encodeURIComponent(runId)}/reject`,
     { method: 'POST' }
-  )
-}
-
-export function startLive2DAudit(
-  versionId: string,
-  input: StartLive2DAuditInput,
-  idempotencyKey = newIdempotencyKey()
-): Promise<StartLive2DAuditResult> {
-  return live2dApi.request<StartLive2DAuditResult>(
-    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/preparation/audits`,
-    { method: 'POST', body: input, idempotencyKey }
-  )
-}
-
-export function decideLive2DAudit(
-  versionId: string,
-  auditId: string,
-  input: DecisionLive2DAuditInput
-): Promise<Live2DAuditDto> {
-  return live2dApi.request<Live2DAuditDto>(
-    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/preparation/audits/${encodeURIComponent(auditId)}/decisions`,
-    { method: 'POST', body: input }
-  )
-}
-
-export function markLive2DPreparationReady(
-  versionId: string,
-  auditId: string,
-  documentRowVersion: number
-): Promise<Live2DDocumentDto> {
-  return live2dApi.request<Live2DDocumentDto>(
-    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/preparation/ready`,
-    { method: 'POST', body: { auditId }, ifMatch: documentRowVersion }
-  )
-}
-
-export function startPreparationPlan(
-  documentId: string,
-  input: PlanPreparationInput,
-  idempotencyKey = newIdempotencyKey()
-): Promise<Live2DPreparationPlanStartResult> {
-  return live2dApi.request<Live2DPreparationPlanStartResult>(
-    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/preparation-plan-runs`,
-    { method: 'POST', body: input, idempotencyKey }
-  )
-}
-
-export function startReadyArtRuns(
-  documentId: string,
-  input: GenerateReadyArtInput,
-  idempotencyKey = newIdempotencyKey()
-): Promise<Live2DReadyArtRunsStartResult> {
-  return live2dApi.request<Live2DReadyArtRunsStartResult>(
-    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/ready-art-runs`,
-    { method: 'POST', body: input, idempotencyKey }
-  )
-}
-
-export function uploadReadyArt(
-  documentId: string,
-  file: File,
-  documentRowVersion: number,
-  idempotencyKey = newIdempotencyKey()
-): Promise<Live2DReadyArtUploadResult> {
-  const form = new FormData()
-  form.set('file', file)
-  return live2dApi.request<Live2DReadyArtUploadResult>(
-    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/ready-art-uploads`,
-    { method: 'POST', body: form, ifMatch: documentRowVersion, idempotencyKey }
   )
 }
 
@@ -342,32 +258,6 @@ export function cancelModelBuildJob(jobId: string): Promise<JobDto> {
   return live2dApi.request<JobDto>(`/api/v1/jobs/${encodeURIComponent(jobId)}/cancel`, {
     method: 'POST'
   })
-}
-
-/** 外部模型包不需要 PSD 与 Binder；服务端同步解压、校验并创建待验收构建。 */
-export function importModelPackage(
-  versionId: string,
-  file: File,
-  idempotencyKey = newIdempotencyKey()
-): Promise<ModelImportStartResult> {
-  const form = new FormData()
-  form.set('file', file)
-  return live2dApi.request<ModelImportStartResult>(
-    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/model-imports`,
-    { method: 'POST', body: form, idempotencyKey }
-  )
-}
-
-/** 页面验收证据按构建行版本条件写入；服务端只保存证据，不推进交付状态。 */
-export function recordModelStageValidation(
-  buildId: string,
-  input: RecordModelStageValidationInput,
-  buildRowVersion: number
-): Promise<ModelBuildDto> {
-  return live2dApi.request<ModelBuildDto>(
-    `/api/v1/model-builds/${encodeURIComponent(buildId)}/stage-validation`,
-    { method: 'POST', body: input, ifMatch: buildRowVersion }
-  )
 }
 
 /** 交付就绪是项目版本级动作，要求同一构建的已保存验收证据仍然有效。 */

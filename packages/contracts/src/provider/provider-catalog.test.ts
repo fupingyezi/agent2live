@@ -7,6 +7,7 @@ import {
   providerModelProfilesSchema,
   providerModelsPreviewInputSchema
 } from './provider-catalog'
+import { providerBaseUrlSchema } from './provider-shared'
 
 const CHAT = {
   schemaVersion: 'provider-capabilities/1' as const,
@@ -161,5 +162,21 @@ describe('provider catalog', () => {
         secretRef
       })
     ).toThrow()
+  })
+
+  it('rejects every private or link-local provider host representation', () => {
+    for (const baseUrl of [
+      'https://169.254.1.1/v1',
+      'https://0.0.0.0/v1',
+      'https://100.64.0.1/v1',
+      'https://127.0.0.2/v1',
+      'https://[::ffff:192.168.1.1]/v1',
+      'https://[fe80::1]/v1',
+      'https://[ff00::1]/v1'
+    ]) {
+      expect(() => providerBaseUrlSchema.parse(baseUrl), baseUrl).toThrow()
+    }
+    expect(providerBaseUrlSchema.parse('http://127.0.0.1:11434/v1')).toBe('http://127.0.0.1:11434/v1')
+    expect(providerBaseUrlSchema.parse('https://api.example.com/v1')).toBe('https://api.example.com/v1')
   })
 })

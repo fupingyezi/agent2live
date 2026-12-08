@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import {
   getAgentRun,
   getAgentRunHistory,
@@ -27,12 +28,10 @@ const STATUS_EVENT_KINDS = new Set([
   'tool.call.completed',
   'error'
 ])
-const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'unknown_outcome'])
-
 export const ACTIVE_RUN_REFETCH_MS = 1000
 
-export function agentRunRefetchInterval(status: string | undefined): number | false {
-  if (!status || TERMINAL_STATUSES.has(status)) return false
+export function agentRunRefetchInterval(status: AgentRunStatus | undefined): number | false {
+  if (!status || isTerminalRunStatus(status)) return false
   return ACTIVE_RUN_REFETCH_MS
 }
 

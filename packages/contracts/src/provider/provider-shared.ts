@@ -1,14 +1,92 @@
 import { z } from 'zod'
 
+type Ipv4 = readonly [number, number, number, number]
+
+const LOOPBACK_PROVIDER_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
+
+function parseIpv4(host: string): Ipv4 | null {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (!match) return null
+  const octets = match.slice(1).map(Number)
+  if (octets.some((octet) => octet > 255)) return null
+  return [octets[0]!, octets[1]!, octets[2]!, octets[3]!]
+}
+
+function isPrivateIpv4([first, second]: Ipv4): boolean {
+  return (
+    first === 0 ||
+    first === 10 ||
+    (first === 100 && second >= 64 && second <= 127) ||
+    first === 127 ||
+    (first === 169 && second === 254) ||
+    (first === 172 && second >= 16 && second <= 31) ||
+    (first === 192 && second === 168) ||
+    first >= 224
+  )
+}
+
+function parseIpv6(host: string): number[] | null {
+  if (!host.startsWith('[') || !host.endsWith(']')) return null
+  const literal = host.slice(1, -1)
+  if (!literal.includes(':')) return null
+  const halves = literal.split('::')
+  if (halves.length > 2) return null
+  const parseGroups = (value: string): number[] | null =>
+    value === ''
+      ? []
+      : value
+          .split(':')
+          .map((group) => (/^[0-9a-f]{1,4}$/i.test(group) ? Number.parseInt(group, 16) : Number.NaN))
+  const head = parseGroups(halves[0]!)
+  const tail = halves.length === 2 ? parseGroups(halves[1]!) : []
+  if (!head || !tail) return null
+  const missing = halves.length === 2 ? 8 - head.length - tail.length : 0
+  if (missing < 0) return null
+  const groups = halves.length === 2 ? [...head, ...new Array<number>(missing).fill(0), ...tail] : head
+  if (groups.length !== 8) return null
+  if (groups.some((group) => !Number.isInteger(group) || group < 0 || group > 0xffff)) return null
+  return groups
+}
+
+function embeddedIpv4(groups: number[]): Ipv4 | null {
+  const leadingZeros = (count: number): boolean => groups.slice(0, count).every((group) => group === 0)
+  let value: number
+  if (leadingZeros(5) && groups[5] === 0xffff) {
+    value = groups[6]! * 0x10000 + groups[7]!
+  } else if (leadingZeros(4) && groups[4] === 0xffff) {
+    value = groups[6]! * 0x10000 + groups[7]!
+  } else if (leadingZeros(6)) {
+    value = groups[6]! * 0x10000 + groups[7]!
+  } else {
+    return null
+  }
+  return [value >>> 24, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff]
+}
+
+function normalizedHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.+$/, '')
+}
+
+/** 配置与运行时共用同一 host 分类，loopback 只允许调用方显式放行的本机场景。 */
+export function isLoopbackProviderHost(hostname: string): boolean {
+  return LOOPBACK_PROVIDER_HOSTS.has(normalizedHost(hostname))
+}
+
 export function isBlockedProviderHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '')
-  if (host === '169.254.169.254' || host.endsWith('.local') || host === 'metadata.google.internal') {
+  const host = normalizedHost(hostname)
+  if (isLoopbackProviderHost(host)) return false
+  if (host.endsWith('.localhost') || host.endsWith('.local') || host === 'metadata.google.internal') {
     return true
   }
-  if (/^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)) {
-    return true
-  }
-  if (/^(fc|fd|fe80):/i.test(host)) return true
+  const ipv4 = parseIpv4(host)
+  if (ipv4) return isPrivateIpv4(ipv4)
+  const groups = parseIpv6(host)
+  if (!groups) return false
+  const embedded = embeddedIpv4(groups)
+  if (embedded) return isPrivateIpv4(embedded)
+  if ((groups[0]! & 0xfe00) === 0xfc00) return true
+  if ((groups[0]! & 0xffc0) === 0xfe80) return true
+  if ((groups[0]! & 0xff00) === 0xff00) return true
   return false
 }
 
@@ -26,10 +104,7 @@ export const providerBaseUrlSchema = z
       }
       if (url.username || url.password) return false
       if (isBlockedProviderHost(url.hostname)) return false
-      return (
-        url.protocol === 'https:' ||
-        (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
-      )
+      return url.protocol === 'https:' || (url.protocol === 'http:' && isLoopbackProviderHost(url.hostname))
     },
     { message: 'provider URL must use HTTPS or loopback HTTP' }
   )

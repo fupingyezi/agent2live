@@ -10,7 +10,7 @@ import {
   startLive2DAuditInputSchema
 } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
-import { etagFor, parseIfMatch } from '../../../platform/http/conditional'
+import { etagFor, ifMatchHeader, parseIfMatch } from '../../../platform/http/conditional'
 import type { Live2DDocumentService } from '../documents'
 import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DPreparationService } from '../preparation/audit-service'
@@ -32,8 +32,7 @@ export interface Live2DPreparationRouteDeps {
 }
 
 function ifMatch(request: FastifyRequest): number {
-  const value = request.headers['if-match']
-  return parseIfMatch(Array.isArray(value) ? value[0] : value)
+  return parseIfMatch(ifMatchHeader(request))
 }
 
 function requirePreparationDocument(documents: Live2DDocumentService, documentId: string) {

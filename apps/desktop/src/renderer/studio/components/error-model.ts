@@ -9,6 +9,10 @@ export interface StudioErrorCopy {
   tone: 'retryable' | 'blocked' | 'fatal'
 }
 
+export function failureText(error: unknown): string {
+  return error instanceof Error ? error.message.slice(0, 240) : '操作失败'
+}
+
 export function describeStudioError(error: unknown): StudioErrorCopy {
   if (!(error instanceof ApiError)) {
     return {

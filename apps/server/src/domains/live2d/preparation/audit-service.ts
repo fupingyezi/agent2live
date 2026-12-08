@@ -40,6 +40,7 @@ import type { RequestIds } from '../../../platform/services/request-ids'
 import type { Live2DDocumentService } from '../documents'
 import type { Live2DProjectService } from '../projects'
 import { mergeAudit, visionInputFromAgentRun } from './merge'
+import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
 /** 确定性检查的宿主实现；最终报告始终在这里重新装配，审计运行只提供证据。 */
 export type DeterministicAudit = (input: {
@@ -118,8 +119,6 @@ const AUDIT_COLUMNS = `id, live2d_project_version_id, agent_run_id, subject_asse
 
 const DECISION_COLUMNS = `id, audit_id, decision, check_id, reason, created_at`
 
-const FINALIZE_POLL_INTERVAL_MS = 100
-
 /** 定义墙钟之外再留一段收尾余量，避免恰好卡在限制边缘的运行永远停在 running。 */
 const FINALIZE_GRACE_MS = 30_000
 
@@ -131,12 +130,6 @@ const WALL_LIMITS: ReadonlyMap<string, number> = new Map([
   [live2dPreparationAuditScriptDefinition.id, live2dPreparationAuditScriptDefinition.limits.maxWallTimeMs],
   [live2dPreparationAuditModelDefinition.id, live2dPreparationAuditModelDefinition.limits.maxWallTimeMs]
 ])
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -524,8 +517,8 @@ export class Live2DPreparationService {
       version.stage === 'layers' && document.state.ready === true && document.state.auditId === row.id
     if (alreadyReady) return document
 
-    // 文档就绪与阶段推进必须同成同败：任何一步失败都回滚，避免文档已 ready 而阶段停在 preparation。
-    const updated = this.deps.db.transaction(() => {
+    // 文档、阶段、审计与事件共享一个提交边界，任一步失败都不会留下半完成状态。
+    return withEvents(this.deps.db, this.deps.events, (events) => {
       const edited = this.deps.documents.applyEdit(
         document.id,
         {
@@ -534,15 +527,24 @@ export class Live2DPreparationService {
           editRunId: null
         },
         expectedDocumentRowVersion,
-        ids
+        ids,
+        { events }
       )
       if (version.stage === 'preparation') {
-        this.deps.projects.setStage(projectVersionId, 'layers', version.rowVersion, ids)
+        this.deps.projects.setStage(projectVersionId, 'layers', version.rowVersion, ids, events)
       }
+      this.recordReadyEvent(
+        row,
+        report,
+        document,
+        edited,
+        decidedChecks,
+        version.live2dProjectId,
+        ids,
+        events
+      )
       return edited
-    })()
-    this.recordReadyEvent(row, report, document, updated, decidedChecks, version.live2dProjectId, ids)
-    return updated
+    })
   }
 
   /** 启动扫描补齐崩溃窗口：运行已终态但审计行仍在进行的，在这里收敛到报告或失败。 */
@@ -584,34 +586,34 @@ export class Live2DPreparationService {
     const row = this.findAuditRow(auditId)
     if (row === null || !ACTIVE_STATUSES.has(row.status)) return
     const ids = this.internalIds()
-    let run = await this.deps.agent.getRun(row.agent_run_id)
-    if (run === null) {
+    const initial = await this.deps.agent.getRun(row.agent_run_id)
+    const maxWallTimeMs =
+      initial === null
+        ? live2dPreparationAuditScriptDefinition.limits.maxWallTimeMs
+        : (WALL_LIMITS.get(initial.definitionId) ??
+          live2dPreparationAuditScriptDefinition.limits.maxWallTimeMs)
+    let markedRunning = false
+    const waited = await watchAgentRunUntilTerminal({
+      runId: row.agent_run_id,
+      maxWallTimeMs,
+      graceMs: FINALIZE_GRACE_MS,
+      getRun: (id) => this.deps.agent.getRun(id),
+      onPending: () => {
+        if (!markedRunning && row.status === 'queued') {
+          this.markRunning(row.id)
+          markedRunning = true
+        }
+      }
+    })
+    if (waited.kind === 'missing') {
       this.failAudit(row, ids, 'AGENT_RUN_NOT_FOUND')
       return
     }
-    const deadline =
-      Date.now() +
-      (WALL_LIMITS.get(run.definitionId) ?? live2dPreparationAuditScriptDefinition.limits.maxWallTimeMs) +
-      FINALIZE_GRACE_MS
-    let markedRunning = false
-    while (!isTerminalRunStatus(run.status)) {
-      if (!markedRunning && row.status === 'queued') {
-        this.markRunning(row.id)
-        markedRunning = true
-      }
-      if (Date.now() >= deadline) {
-        this.failAudit(row, ids, 'AUDIT_DEADLINE_EXCEEDED')
-        return
-      }
-      await delay(FINALIZE_POLL_INTERVAL_MS)
-      const next = await this.deps.agent.getRun(row.agent_run_id)
-      if (next === null) {
-        this.failAudit(row, ids, 'AGENT_RUN_NOT_FOUND')
-        return
-      }
-      run = next
+    if (waited.kind === 'deadline') {
+      this.failAudit(row, ids, 'AUDIT_DEADLINE_EXCEEDED')
+      return
     }
-    await this.settle(row, run, ids)
+    await this.settle(row, waited.run, ids)
   }
 
   /** 终态运行先装配报告再一次性写入；视觉失败时降级为确定性报告而不是整审计失败。 */
@@ -703,56 +705,62 @@ export class Live2DPreparationService {
     const currentInputHash = this.currentInputHash(row)
     const status: Live2DAuditStatus = currentInputHash === row.input_hash ? 'preview_ready' : 'stale'
     const now = this.deps.clock.now()
-    const changed = this.deps.db
-      .prepare(
-        `update live2d_suitability_audits
-         set status = ?, overall = ?, report_json = ?, finished_at = ?
-         where id = ? and status in ('queued','running')`
+    withEvents(this.deps.db, this.deps.events, (events) => {
+      const changed = this.deps.db
+        .prepare(
+          `update live2d_suitability_audits
+           set status = ?, overall = ?, report_json = ?, finished_at = ?
+           where id = ? and status in ('queued','running')`
+        )
+        .run(status, report.overall, JSON.stringify(report), now, row.id)
+      if (changed.changes !== 1) return
+      const settled: AuditRow = {
+        ...row,
+        status,
+        overall: report.overall,
+        report_json: JSON.stringify(report),
+        finished_at: now
+      }
+      const ready = status === 'preview_ready'
+      this.recordAuditEvent(
+        settled,
+        report,
+        ids,
+        ready ? 'live2d.audit.ready' : 'live2d.audit.stale',
+        ready ? 'live2d_audit.ready' : 'live2d_audit.stale',
+        visionFailure,
+        events
       )
-      .run(status, report.overall, JSON.stringify(report), now, row.id)
-    if (changed.changes !== 1) return
-    const settled: AuditRow = {
-      ...row,
-      status,
-      overall: report.overall,
-      report_json: JSON.stringify(report),
-      finished_at: now
-    }
-    const ready = status === 'preview_ready'
-    this.recordAuditEvent(
-      settled,
-      report,
-      ids,
-      ready ? 'live2d.audit.ready' : 'live2d.audit.stale',
-      ready ? 'live2d_audit.ready' : 'live2d_audit.stale',
-      visionFailure
-    )
+    })
   }
 
   private failAudit(row: AuditRow, ids: RequestIds, reason: string): void {
     const now = this.deps.clock.now()
-    const changed = this.deps.db
-      .prepare(
-        `update live2d_suitability_audits
-         set status = 'failed', overall = 'incomplete', finished_at = ?
-         where id = ? and status in ('queued','running')`
+    withEvents(this.deps.db, this.deps.events, (events) => {
+      const changed = this.deps.db
+        .prepare(
+          `update live2d_suitability_audits
+           set status = 'failed', overall = 'incomplete', finished_at = ?
+           where id = ? and status in ('queued','running')`
+        )
+        .run(now, row.id)
+      if (changed.changes !== 1) return
+      this.recordLifecycleEvent(
+        {
+          versionId: row.live2d_project_version_id,
+          auditId: row.id,
+          agentRunId: row.agent_run_id,
+          subjectAssetId: row.subject_asset_id,
+          inputHash: row.input_hash,
+          status: 'failed'
+        },
+        'live2d.audit.failed',
+        'live2d_audit.failed',
+        ids,
+        events,
+        reason.slice(0, 200)
       )
-      .run(now, row.id)
-    if (changed.changes !== 1) return
-    this.recordLifecycleEvent(
-      {
-        versionId: row.live2d_project_version_id,
-        auditId: row.id,
-        agentRunId: row.agent_run_id,
-        subjectAssetId: row.subject_asset_id,
-        inputHash: row.input_hash,
-        status: 'failed'
-      },
-      'live2d.audit.failed',
-      'live2d_audit.failed',
-      ids,
-      reason.slice(0, 200)
-    )
+    })
   }
 
   private markRunning(auditId: string): void {
@@ -762,26 +770,29 @@ export class Live2DPreparationService {
   }
 
   private markAuditStale(row: AuditRow, ids: RequestIds): void {
-    const changed = this.deps.db
-      .prepare(
-        `update live2d_suitability_audits set status = 'stale' where id = ? and status = 'preview_ready'`
+    withEvents(this.deps.db, this.deps.events, (events) => {
+      const changed = this.deps.db
+        .prepare(
+          `update live2d_suitability_audits set status = 'stale' where id = ? and status = 'preview_ready'`
+        )
+        .run(row.id)
+      if (changed.changes !== 1) return
+      this.recordLifecycleEvent(
+        {
+          versionId: row.live2d_project_version_id,
+          auditId: row.id,
+          agentRunId: row.agent_run_id,
+          subjectAssetId: row.subject_asset_id,
+          inputHash: row.input_hash,
+          status: 'stale'
+        },
+        'live2d.audit.stale',
+        'live2d_audit.stale',
+        ids,
+        events,
+        'INPUT_CHANGED'
       )
-      .run(row.id)
-    if (changed.changes !== 1) return
-    this.recordLifecycleEvent(
-      {
-        versionId: row.live2d_project_version_id,
-        auditId: row.id,
-        agentRunId: row.agent_run_id,
-        subjectAssetId: row.subject_asset_id,
-        inputHash: row.input_hash,
-        status: 'stale'
-      },
-      'live2d.audit.stale',
-      'live2d_audit.stale',
-      ids,
-      'INPUT_CHANGED'
-    )
+    })
   }
 
   /**
@@ -885,7 +896,8 @@ export class Live2DPreparationService {
     updated: Live2DDocumentDto,
     decisionCount: number,
     live2dProjectId: string,
-    ids: RequestIds
+    ids: RequestIds,
+    events: EventBuffer
   ): void {
     this.deps.audit.append({
       actor: { kind: 'local-user' },
@@ -905,7 +917,7 @@ export class Live2DPreparationService {
         rowVersion: updated.rowVersion
       }
     })
-    this.deps.events.append({
+    events.append({
       type: 'live2d.preparation.ready',
       scopeKind: 'project',
       scopeId: live2dProjectId,
@@ -930,7 +942,8 @@ export class Live2DPreparationService {
     ids: RequestIds,
     eventType: string,
     action: string,
-    visionFailure: string | null
+    visionFailure: string | null,
+    events: EventBuffer
   ): void {
     const live2dProjectId = this.live2dProjectIdOf(row.live2d_project_version_id)
     const counts = statusCounts(report)
@@ -968,7 +981,7 @@ export class Live2DPreparationService {
         visionFailure: fields.visionFailure
       }
     })
-    this.deps.events.append({
+    events.append({
       type: eventType,
       scopeKind: 'project',
       scopeId: live2dProjectId,
@@ -990,6 +1003,7 @@ export class Live2DPreparationService {
     eventType: string,
     action: string,
     ids: RequestIds,
+    events: EventBuffer,
     reason: string | null = null
   ): void {
     const live2dProjectId = this.live2dProjectIdOf(input.versionId)
@@ -1009,7 +1023,7 @@ export class Live2DPreparationService {
         reason
       }
     })
-    this.deps.events.append({
+    events.append({
       type: eventType,
       scopeKind: 'project',
       scopeId: live2dProjectId,

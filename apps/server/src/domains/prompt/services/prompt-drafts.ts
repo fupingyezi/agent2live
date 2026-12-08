@@ -56,6 +56,27 @@ export interface PromptDraftDeps {
   submissions: PromptSubmissionRepository
 }
 
+export interface InsertActiveDraftInput {
+  id?: string
+  projectId: string
+  revision: number
+  state: PromptSpecV2
+  inputSubmissionId: string | null
+  baseVersionId: string | null
+  now: number
+}
+
+export interface UpdateActiveDraftStateInput {
+  projectId: string
+  draftId: string
+  expectedRowVersion: number
+  state: PromptSpecV2
+  inputSubmissionId?: string | null
+  now: number
+  incrementRevision?: boolean
+  incrementRowVersion?: boolean
+}
+
 export const EMPTY_STATE: PromptSpecV2 = {
   schemaVersion: 'prompt-spec/2',
   fullPrompt: '',
@@ -168,25 +189,15 @@ export class PromptDraftService {
         inputSubmissionId = version.inputSubmissionId
       }
       const now = this.deps.clock.now()
-      const id = newId('promptDraft')
       const revision = this.nextDraftRevision(projectId)
-      this.deps.db
-        .prepare(
-          `insert into prompt_drafts
-           (id, art_project_id, revision, status, state_json, content_hash, input_submission_id, base_version_id, created_at, updated_at, row_version)
-           values (?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, 1)`
-        )
-        .run(
-          id,
-          projectId,
-          revision,
-          JSON.stringify(state),
-          specContentHash(state),
-          inputSubmissionId,
-          baseVersionId,
-          now,
-          now
-        )
+      const draft = this.insertActiveDraft({
+        projectId,
+        revision,
+        state,
+        inputSubmissionId,
+        baseVersionId,
+        now
+      })
       this.deps.db
         .prepare(
           'update art_projects set stage = ?, updated_at = ?, row_version = row_version + 1 where id = ?'
@@ -196,11 +207,11 @@ export class PromptDraftService {
         type: 'prompt.draft.created',
         scopeKind: 'project',
         scopeId: projectId,
-        payload: { draftId: id },
+        payload: { draftId: draft.id },
         requestId: ids.requestId,
         traceId: ids.traceId
       })
-      return this.requireDraft(id)
+      return this.requireDraft(draft.id)
     })
   }
 
@@ -220,18 +231,15 @@ export class PromptDraftService {
       const submission = this.deps.submissions.get(projectId, draft.input_submission_id)
       const brief = this.briefForSubmission(submission)
       const state = normalizeSpecForSubmission(incoming, submission, brief)
-      const contentHash = specContentHash(state)
       const now = this.deps.clock.now()
-      const changed = this.deps.db
-        .prepare(
-          `update prompt_drafts set state_json = ?, content_hash = ?, revision = revision + 1,
-           updated_at = ?, row_version = row_version + 1
-           where id = ? and row_version = ? and status = 'active'`
-        )
-        .run(JSON.stringify(state), contentHash, now, draftId, expectedRowVersion)
-      if (changed.changes !== 1) {
-        throw new AppError('ROW_VERSION_CONFLICT', { expected: expectedRowVersion })
-      }
+      const updated = this.updateActiveState({
+        projectId,
+        draftId,
+        expectedRowVersion,
+        state,
+        now
+      })
+      const contentHash = updated.content_hash
       this.deps.audit.append({
         actor: { kind: 'local-user' },
         action: 'prompt.draft.saved',
@@ -246,7 +254,7 @@ export class PromptDraftService {
         type: 'prompt.draft.saved',
         scopeKind: 'project',
         scopeId: projectId,
-        payload: { draftId, revision: draft.revision + 1, contentHash },
+        payload: { draftId, revision: updated.revision, contentHash },
         requestId: ids.requestId,
         traceId: ids.traceId
       })
@@ -435,7 +443,20 @@ export class PromptDraftService {
     this.deps.projects.getWritable(projectId)
     const active = this.getActiveRow(projectId)
     if (active) throw new AppError('PROMPT_DRAFT_EXISTS', { draftId: active.id })
-    const id = newId('promptDraft')
+    return this.insertActiveDraft({
+      projectId,
+      revision: this.nextDraftRevision(projectId),
+      state: version.state,
+      inputSubmissionId: version.inputSubmissionId,
+      baseVersionId: version.id,
+      now
+    })
+  }
+
+  insertActiveDraft(input: InsertActiveDraftInput): PromptDraftRow {
+    const active = this.getActiveRow(input.projectId)
+    if (active) throw new AppError('PROMPT_DRAFT_EXISTS', { draftId: active.id })
+    const id = input.id ?? newId('promptDraft')
     this.deps.db
       .prepare(
         `insert into prompt_drafts
@@ -444,16 +465,76 @@ export class PromptDraftService {
       )
       .run(
         id,
-        projectId,
-        this.nextDraftRevision(projectId),
-        JSON.stringify(version.state),
-        specContentHash(version.state),
-        version.inputSubmissionId,
-        version.id,
-        now,
-        now
+        input.projectId,
+        input.revision,
+        JSON.stringify(input.state),
+        specContentHash(input.state),
+        input.inputSubmissionId,
+        input.baseVersionId,
+        input.now,
+        input.now
       )
-    return this.getRow(projectId, id)
+    return this.getRow(input.projectId, id)
+  }
+
+  insertCommittedClone(input: {
+    id: string
+    projectId: string
+    stateJson: string
+    contentHash: string
+    now: number
+  }): PromptDraftRow {
+    this.deps.db
+      .prepare(
+        `insert into prompt_drafts
+         (id, art_project_id, revision, status, state_json, content_hash, input_submission_id,
+          base_version_id, created_at, updated_at, row_version)
+         values (?, ?, 1, 'committed', ?, ?, null, null, ?, ?, 1)`
+      )
+      .run(input.id, input.projectId, input.stateJson, input.contentHash, input.now, input.now)
+    return this.getRow(input.projectId, input.id)
+  }
+
+  attachInputSubmission(projectId: string, draftId: string, inputSubmissionId: string): void {
+    const changed = this.deps.db
+      .prepare('update prompt_drafts set input_submission_id = ? where id = ? and art_project_id = ?')
+      .run(inputSubmissionId, draftId, projectId)
+    if (changed.changes !== 1) {
+      throw new AppError('RESOURCE_NOT_FOUND', { resource: 'promptDraft' })
+    }
+  }
+
+  updateActiveState(input: UpdateActiveDraftStateInput): PromptDraftRow {
+    const row = this.requireActiveDraft(input.projectId, input.draftId, input.expectedRowVersion)
+    const revision = input.incrementRevision === false ? row.revision : row.revision + 1
+    const rowVersion = input.incrementRowVersion === false ? row.row_version : row.row_version + 1
+    const inputSubmissionId =
+      input.inputSubmissionId === undefined ? row.input_submission_id : input.inputSubmissionId
+    const changed = this.deps.db
+      .prepare(
+        `update prompt_drafts
+         set state_json = ?, content_hash = ?, input_submission_id = ?, revision = ?,
+             updated_at = ?, row_version = ?
+         where id = ? and row_version = ? and status = 'active'`
+      )
+      .run(
+        JSON.stringify(input.state),
+        specContentHash(input.state),
+        inputSubmissionId,
+        revision,
+        input.now,
+        rowVersion,
+        input.draftId,
+        input.expectedRowVersion
+      )
+    if (changed.changes !== 1) {
+      const actual = this.getRow(input.projectId, input.draftId).row_version
+      throw new AppError('ROW_VERSION_CONFLICT', {
+        expected: input.expectedRowVersion,
+        actual
+      })
+    }
+    return this.getRow(input.projectId, input.draftId)
   }
 
   nextDraftRevision(projectId: string): number {

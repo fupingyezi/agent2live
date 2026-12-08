@@ -1,17 +1,8 @@
-/** 立绘准备阶段的来源卡、适用性报告、规格编辑器与分层用立绘候选。 */
-export {
-  PreparationEditor,
-  ReadyArtCandidates,
-  ReadyArtUpload,
-  READY_ART_MAX_BYTES,
-  SourceArtCard,
-  SuitabilityReport,
-  validateReadyArtFile
-} from './preparation'
+/** 立绘准备阶段的素材画布与检测预览。 */
+export { AssetCanvas, DetectionPreview } from './preparation'
 
 /** 图层阶段的审查画布、候选列表、PSD 导入与分解方式选择。 */
 export {
-  LayerCandidateList,
   LayerMethodModal,
   LayerReviewCanvas,
   PSD_IMPORT_MAX_BYTES,
@@ -23,18 +14,7 @@ export {
 export { LayerAssistant, LayerTree, PsdCanvas, SelectionTools, type SelectionTool } from './psd'
 
 /** 绑定与构建阶段的画布、助手、构建状态和交付面板。 */
-export {
-  BuildStatus,
-  ExternalModelImport,
-  HandoffReadyPanel,
-  MODEL_IMPORT_MAX_ARCHIVE_BYTES,
-  RigAssistant,
-  RigCanvas,
-  RigExperienceBar,
-  RigStateBanner,
-  useRigAcceptance,
-  validateModelArchiveFile
-} from './rig'
+export { RigAssistant, RigCanvas, RigExperienceBar, RigStateBanner } from './rig'
 
 /** Agent 运行面板。 */
 export { AgentRunPanel } from './assistant'
@@ -47,7 +27,6 @@ export {
   ContextBanner,
   Live2DStageState,
   STAGE_GATE_PRESENTATION,
-  StageGateStrip,
   StageInfoBar,
   stageGatePresentation
 } from './layout'
@@ -67,30 +46,15 @@ export {
 
 /** 版本历史列表。 */
 export { VersionHistory, versionHistoryRows } from './history'
-export type { PreparationEditorProps, ReadyArtCandidatesProps, ReadyArtUploadProps } from './preparation'
-export type { SourceArtCardProps, SuitabilityReportProps } from './preparation'
-export type { LayerCandidateListProps, PsdImportControlProps } from './layers'
+export type { AssetCanvasProps, DetectionPreviewProps } from './preparation'
+export type { PsdImportControlProps } from './layers'
 export type { LayerPreviewMode, LayerReviewCanvasProps } from './layers'
 export type { LayerMethodModalProps, LayerMethodInput } from './layers'
 export type { LayerAssistantProps, LayerTreeProps, PsdCanvasProps, SelectionToolsProps } from './psd'
-export type {
-  BuildStatusProps,
-  ExternalModelImportProps,
-  HandoffReadyPanelProps,
-  RigAcceptance,
-  RigAssistantProps,
-  RigCanvasProps,
-  RigExperienceBarProps,
-  RigStateBannerProps
-} from './rig'
+export type { RigAssistantProps, RigCanvasProps, RigExperienceBarProps, RigStateBannerProps } from './rig'
 export type { AgentRunPanelApproval, AgentRunPanelEditRun, AgentRunPanelProps } from './assistant'
 export type { Live2DProjectTopbarProps, Live2DSaveState } from './layout'
-export type {
-  ContextBannerProps,
-  Live2DStageStateProps,
-  StageGateStripProps,
-  StageInfoBarProps
-} from './layout'
+export type { ContextBannerProps, Live2DStageStateProps, StageInfoBarProps } from './layout'
 export type { StageGateItem, StageGatePresentation, StageGateStatus } from './layout'
 export type {
   SourceSwitchCreatePayload,

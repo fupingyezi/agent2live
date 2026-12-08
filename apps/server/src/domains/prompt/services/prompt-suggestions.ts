@@ -18,7 +18,6 @@ import { normalizeSpecForSubmission, type PromptDraftDto, type PromptDraftServic
 import type { PromptVersionDto, PromptVersionService } from './prompt-versions'
 import type { PromptSubmissionRepository } from './prompt-submissions'
 import type { RequestIds } from '../../../platform/services/request-ids'
-import { specContentHash } from '../engine/compile'
 import { normalizeLegacyFullPrompt } from '../engine/full-prompt'
 import { applyPromptOperations } from '../engine/apply-operations'
 
@@ -164,7 +163,6 @@ export class PromptSuggestionService {
       ? this.deps.briefs.get(submission.characterBriefVersionId)
       : null
     const normalized = normalizeSpecForSubmission(next, submission, brief)
-    const contentHash = specContentHash(normalized)
     const now = this.deps.clock.now()
 
     return withEvents(this.deps.db, this.deps.events, (events) => {
@@ -188,23 +186,19 @@ export class PromptSuggestionService {
           payload: { draftId: target.id }
         })
       }
-      const updated = this.deps.db
-        .prepare(
-          `update prompt_drafts set state_json = ?, content_hash = ?, revision = revision + 1,
-           updated_at = ?, row_version = row_version + 1
-           where id = ? and status = 'active' and row_version = ?`
-        )
-        .run(JSON.stringify(normalized), contentHash, now, target.id, target.row_version)
-      if (updated.changes !== 1) {
-        const actual = this.deps.drafts.getRow(suggestion.artProjectId, target.id).row_version
-        throw new AppError('ROW_VERSION_CONFLICT', { expected: target.row_version, actual })
-      }
+      const updated = this.deps.drafts.updateActiveState({
+        projectId: suggestion.artProjectId,
+        draftId: target.id,
+        expectedRowVersion: target.row_version,
+        state: normalized,
+        now
+      })
       const resolved = this.deps.db
         .prepare(
           `update prompt_suggestions set status = 'accepted', accepted_draft_id = ?, accepted_draft_revision = ?,
            resolved_at = ? where id = ? and status = 'proposed'`
         )
-        .run(target.id, target.revision + 1, now, suggestionId)
+        .run(target.id, updated.revision, now, suggestionId)
       if (resolved.changes !== 1) {
         throw new AppError('PROMPT_SUGGESTION_RESOLVED', { status: 'accepted' })
       }

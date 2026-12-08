@@ -1,5 +1,6 @@
 import React from 'react'
 import { Button, FileDropZone, InlineNotice, ProgressBar } from '@agent2live/ui-kit'
+import { failureText } from '@studio/components'
 import { formatBytes } from '@studio/format'
 import styles from '../layer-components.module.scss'
 
@@ -23,11 +24,6 @@ export function validatePsdFile(file: File): string | null {
     return `文件超过 ${formatBytes(PSD_IMPORT_MAX_BYTES)} 上限。`
   }
   return null
-}
-
-function failureText(error: unknown): string {
-  if (error instanceof Error) return error.message.slice(0, 200)
-  return 'PSD 上传失败'
 }
 
 export const PsdImportControl: React.FC<PsdImportControlProps> = ({

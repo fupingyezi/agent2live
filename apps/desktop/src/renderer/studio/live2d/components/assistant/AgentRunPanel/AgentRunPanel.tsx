@@ -15,7 +15,7 @@ import {
   type ChatRunTraceStep,
   type StatusTone
 } from '@agent2live/ui-kit'
-import type { AgentRunStatus } from '@agent2live/contracts'
+import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import {
   buildAgentRunView,
   formatElapsed,
@@ -25,6 +25,7 @@ import {
   type RunPhase,
   type RunViewRow
 } from '@studio/agent-run'
+import { failureText } from '@studio/components'
 import {
   answerAgentRun,
   decideAgentApproval,
@@ -121,8 +122,6 @@ const EDIT_RUN_STATUS_TONES: Record<Live2DEditRunDto['status'], StatusTone> = {
   stale: 'warning',
   failed: 'danger'
 }
-
-const TERMINAL_STATUSES = new Set<AgentRunStatus>(['completed', 'failed', 'cancelled', 'unknown_outcome'])
 
 type StopStatus = 'cancelled' | 'failed' | 'unknown_outcome'
 
@@ -329,7 +328,7 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   const [traceOpen, setTraceOpen] = React.useState(false)
 
   const runStatus = run?.status ?? 'queued'
-  const terminal = TERMINAL_STATUSES.has(runStatus)
+  const terminal = isTerminalRunStatus(runStatus)
   const trace = traceStatus(runStatus)
 
   React.useEffect(() => {
@@ -402,7 +401,7 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
       notify({
         tone: 'danger',
         title: '运行操作失败',
-        message: error instanceof Error ? error.message.slice(0, 200) : '操作失败'
+        message: failureText(error)
       })
     } finally {
       setBusyAction(null)

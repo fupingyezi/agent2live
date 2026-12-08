@@ -242,7 +242,7 @@ function operation(status: Live2DEditOperationDto['status']): Live2DEditOperatio
     status,
     resultRowVersion: 4,
     createdAt: '2026-11-29T01:00:00.000Z',
-    undoneAt: status === 'undone' ? 1 : null
+    undoneAt: status === 'undone' ? '2026-11-29T01:00:00.000Z' : null
   }
 }
 

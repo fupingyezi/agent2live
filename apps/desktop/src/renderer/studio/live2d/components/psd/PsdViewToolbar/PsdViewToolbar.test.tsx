@@ -8,10 +8,8 @@ import '@testing-library/jest-dom/vitest'
 import { PsdViewToolbar, type PsdViewToolbarProps } from './PsdViewToolbar'
 
 const moduleUrl = import.meta.url
-const toolbarCss = readFileSync(
-  new URL('../../../views/PsdView/PsdView.module.scss', moduleUrl),
-  'utf8'
-)
+
+const toolbarCss = readFileSync(new URL('../../../views/PsdView/PsdView.module.scss', moduleUrl), 'utf8')
 
 afterEach(() => {
   cleanup()

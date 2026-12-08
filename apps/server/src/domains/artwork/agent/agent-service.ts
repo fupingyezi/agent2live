@@ -26,8 +26,8 @@ import type { AuditService } from '../../../platform/services/audit'
 import type { Clock } from '../../../platform/services/clock'
 import { withEvents } from '../../../platform/services/events-buffer'
 import type { EventStore } from '../../../platform/events/store'
+import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
-const FINALIZE_POLL_MS = 100
 const FINALIZE_GRACE_MS = 30_000
 
 export interface ArtworkAgentServiceDeps {
@@ -38,10 +38,6 @@ export interface ArtworkAgentServiceDeps {
   domain: AgentDomainRegistration
   audit: Pick<AuditService, 'append'>
   events: EventStore
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /** 把 completed proposal 收敛为立绘领域候选；tool_workflow 生成由工具自行落库。 */
@@ -100,17 +96,14 @@ export class ArtworkAgentService {
   }
 
   private async finalizeWhenTerminal(runId: string): Promise<void> {
-    let run = await this.deps.harness.getRun(runId)
-    if (!run) return
-    const deadline = Date.now() + FINALIZE_GRACE_MS
-    while (run.status === 'queued' || run.status === 'running' || run.status === 'waiting_child') {
-      if (Date.now() >= deadline) return
-      await delay(FINALIZE_POLL_MS)
-      const next = await this.deps.harness.getRun(runId)
-      if (!next) return
-      run = next
-    }
-    await this.finalizeCompletedRun(run)
+    const waited = await watchAgentRunUntilTerminal({
+      runId,
+      maxWallTimeMs: FINALIZE_GRACE_MS,
+      graceMs: 0,
+      getRun: (id) => this.deps.harness.getRun(id)
+    })
+    if (waited.kind !== 'terminal') return
+    await this.finalizeCompletedRun(waited.run)
   }
 
   private recordReverse(

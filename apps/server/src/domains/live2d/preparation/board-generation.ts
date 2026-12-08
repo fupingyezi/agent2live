@@ -2,7 +2,6 @@ import type Database from 'better-sqlite3'
 import {
   LIVE2D_BOARD_GENERATION_SCHEMA,
   hashCanonical,
-  isTerminalRunStatus,
   live2dBoardGenerationSchema,
   targetRequirementsSchema,
   type Live2DBoardGeneration,
@@ -23,8 +22,7 @@ import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
 import { requireImageSelection, portraitImageSize } from '../image-selection'
 import { live2dBoardPromptHash } from './board-prompt'
-
-const FINALIZE_POLL_INTERVAL_MS = 100
+import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
 const FINALIZE_GRACE_MS = 30_000
 
@@ -47,12 +45,6 @@ export function boardSourceAssetId(state: Record<string, unknown>, fallback: str
 
 function stringOf(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
 }
 
 export interface BoardGenerationInput {
@@ -195,16 +187,14 @@ export class BoardGenerationService {
       ids: RequestIds
     }
   ): Promise<void> {
-    let run = await this.deps.agent.getRun(runId)
-    if (run === null) return
-    const deadline = Date.now() + 900_000 + FINALIZE_GRACE_MS
-    while (!isTerminalRunStatus(run.status)) {
-      if (Date.now() >= deadline) return
-      await delay(FINALIZE_POLL_INTERVAL_MS)
-      const next = await this.deps.agent.getRun(runId)
-      if (next === null) return
-      run = next
-    }
+    const waited = await watchAgentRunUntilTerminal({
+      runId,
+      maxWallTimeMs: 900_000,
+      graceMs: FINALIZE_GRACE_MS,
+      getRun: (id) => this.deps.agent.getRun(id)
+    })
+    if (waited.kind !== 'terminal') return
+    const run = waited.run
     if (run.status !== 'completed' || run.output?.kind !== 'proposal') return
     if (run.output.proposalSchema !== LIVE2D_BOARD_GENERATION_SCHEMA) return
     const output = live2dBoardGenerationSchema.parse(run.output.payload)

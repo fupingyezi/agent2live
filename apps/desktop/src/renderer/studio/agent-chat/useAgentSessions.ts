@@ -8,6 +8,7 @@ import {
   type AgentSessionSummaryDto
 } from '@agent2live/contracts'
 import { listProviders, queryKeys, type ProviderConnectionDto } from '@studio/api'
+import { failureText } from '@studio/components'
 import { findDefaultVisionSelection } from '@studio/providers'
 import {
   agentChatKeys,
@@ -64,10 +65,6 @@ function selectionKey(selection: AgentModelSelection | null): string {
 
 function sameSelection(left: AgentModelSelection | null, right: AgentModelSelection | null): boolean {
   return selectionKey(left) === selectionKey(right)
-}
-
-function failureText(error: unknown): string {
-  return error instanceof Error ? error.message.slice(0, 200) : '操作失败'
 }
 
 /** 会话、草稿与模型共用一套状态；首次发送前不落库，发送后由服务端会话接管。 */

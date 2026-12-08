@@ -5,14 +5,13 @@ import { Link2, Unlink } from 'lucide-react'
 import { ActionBar, Button, ProgressBar, useNotification } from '@agent2live/ui-kit'
 import { newIdempotencyKey } from '@studio/api'
 import { useJob } from '@studio/hooks'
-import { StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
+import { failureText, StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import {
   RigAssistant,
   RigCanvas,
   RigExperienceBar,
   RigStateBanner,
   Live2DStageState,
-  useRigAcceptance,
   type RigExperienceBarProps
 } from '../../components'
 import { live2dKeys } from '../../api/keys'
@@ -35,6 +34,8 @@ import {
   isPreviewableBuild,
   readRigDocumentState,
   rigBindingNotice,
+  rigProbePlan,
+  rigProbeRecordMatchesBuild,
   type RigLayerRootCause,
   type RigProbeId,
   type RigProbeRecord
@@ -63,10 +64,6 @@ const EXPERIENCE_ROWS: readonly RigExperienceRow[] = [
   { id: 'nod', label: '点头', probeId: 'motion' },
   { id: 'wave', label: '挥手', probeId: 'motion' }
 ]
-
-function failureText(error: unknown): string {
-  return error instanceof Error ? error.message.slice(0, 200) : '操作失败'
-}
 
 /**
  * 绑定页以画布为中心：预览卡承载模型和体验动作，
@@ -144,15 +141,18 @@ export const RigView: React.FC<RigViewProps> = ({
   const updateJobQuery = useJob(updatingBuild?.jobId ?? null)
   const updateProgress =
     typeof updateJobQuery.data?.progress === 'number' ? updateJobQuery.data.progress : null
-  const acceptance = useRigAcceptance(versionId, selectedBuild, probeRecord)
+  const probePlan =
+    probeRecord !== null && rigProbeRecordMatchesBuild(probeRecord, selectedBuild)
+      ? rigProbePlan(probeRecord.probe)
+      : null
   const experienceRows = EXPERIENCE_ROWS.map((row) => {
-    const probeRow = acceptance.plan?.rows.find((candidate) => candidate.id === row.probeId)
+    const probeRow = probePlan?.rows.find((candidate) => candidate.id === row.probeId)
     return { ...row, supported: !updating && probeRow !== undefined && probeRow.supported }
   })
   // 外部模型包不经过 PSD2Live，绑定文档的图层依赖不参与这份产物的交付。
   const externalImport = selectedBuild?.sourceKind === 'external_import'
   const bindingNotice = externalImport ? null : rigBindingNotice(rigState, layerContentHash, layerDocument)
-  const delivered = acceptance.delivered || selectedBuild?.status === 'handoff_ready'
+  const delivered = selectedBuild?.status === 'handoff_ready'
   const bindingSteps =
     layerDocument !== null && layerDocument.rowVersion > 1
       ? ` ${String(layerDocument.rowVersion - 1)} 步`
@@ -387,7 +387,7 @@ export const RigView: React.FC<RigViewProps> = ({
   }
   const canUpdateBinding = rigDocument !== null && rigState !== null && layerState !== null && busy === null
   const activeExperienceLabel = EXPERIENCE_ROWS.find((row) => row.id === activeExperience)?.label ?? '待机'
-  const busyForActions = busy !== null || acceptance.submitting || acceptance.handingOff
+  const busyForActions = busy !== null
   const canUndo = busy !== null || rigDocument === null
   // 构建通过校验即可完成；体验验收证据不再作为完成前置条件。
   const completableBuild =

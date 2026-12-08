@@ -22,14 +22,6 @@ const PERSISTED_STAGE_LABELS: Record<Live2DStage, string> = {
   handed_off: '已交付'
 }
 
-export type Live2DStageRailStatus = 'complete' | 'current' | 'upcoming'
-
-export interface Live2DStageRailStep {
-  id: Live2DUIStage
-  label: string
-  status: Live2DStageRailStatus
-}
-
 export interface Live2DViewState {
   projectId: string | null
   versionId: string | null
@@ -99,16 +91,6 @@ export function stageForProjectStage(stage: string | null | undefined): Live2DUI
 export function live2dStageLabel(stage: string | null | undefined): string {
   if (!stage) return '未知阶段'
   return PERSISTED_STAGE_LABELS[stage as Live2DStage] ?? stage
-}
-
-/** 轨道表达制作进度，与当前浏览的页面分离，避免查看后续页时把进度提前。 */
-export function stageRailSteps(stage: string | null | undefined): Live2DStageRailStep[] {
-  const currentIndex = LIVE2D_UI_STAGES.indexOf(stageForProjectStage(stage))
-  return LIVE2D_UI_STAGES.map((id, index) => ({
-    id,
-    label: LIVE2D_UI_STAGE_LABELS[id],
-    status: index < currentIndex ? 'complete' : index === currentIndex ? 'current' : 'upcoming'
-  }))
 }
 
 /** 版本为空时省略参数，让路由层按项目的活动版本解析。 */

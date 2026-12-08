@@ -607,6 +607,22 @@ export interface AgentChildRunListResponse {
   items: AgentRunResponse[]
 }
 
+export interface AgentEventResponse {
+  schemaVersion: 'agent-chunk/1'
+  eventId: string
+  runId: string
+  parentRunId: string | null
+  seq: number
+  kind: string
+  emittedAt: number
+  eventHash: string
+  payload: unknown
+}
+
+export interface AgentEventListResponse {
+  items: AgentEventResponse[]
+}
+
 export interface AgentDefinitionDebugDto {
   id: string
   version: string
@@ -964,6 +980,8 @@ export const responseTypeNames = [
   'CharacterBackupListResponse',
   'AgentRunResponse',
   'AgentChildRunListResponse',
+  'AgentEventResponse',
+  'AgentEventListResponse',
   'AgentDefinitionDebugDto',
   'AgentDefinitionDebugListResponse',
   'AgentSessionResponse',

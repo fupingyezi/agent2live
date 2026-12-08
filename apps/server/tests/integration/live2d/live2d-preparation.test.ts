@@ -367,6 +367,45 @@ describe('live2d preparation completion', () => {
       await ctx.close()
     }
   })
+
+  it('rolls back a stale audit transition when its event cannot be persisted', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const subjectAssetId = await ingest(ctx, transparentSingle.bytes, 'stale-rollback.png')
+      patchPreparation(ctx, seed, { subjectAssetId })
+      const started = await startAudit(ctx, seed, subjectAssetId, 'prep-stale-rollback')
+      await waitForReady(ctx, seed.live2dProjectVersionId, started.auditId)
+
+      const replacement = await ingest(ctx, twoSubjects.bytes, 'stale-rollback-other.png')
+      patchPreparation(ctx, seed, {
+        subjectAssetId: replacement,
+        target: { ...TARGET, bodyRange: 'bust' }
+      })
+      ctx.db.exec(`
+        create trigger fail_stale_audit_event
+        before insert on event_log
+        when new.type = 'live2d.audit.stale'
+        begin
+          select raise(abort, 'forced stale event failure');
+        end;
+      `)
+
+      const document = preparationDocument(ctx, seed)
+      expect(() =>
+        ctx.services.live2dPreparation.markReady(
+          seed.live2dProjectVersionId,
+          document.rowVersion,
+          started.auditId,
+          IDS
+        )
+      ).toThrow(/forced stale event failure/)
+      expect(
+        ctx.services.live2dPreparation.getAudit(seed.live2dProjectVersionId, started.auditId).status
+      ).toBe('preview_ready')
+    } finally {
+      await ctx.close()
+    }
+  })
 })
 
 describe('live2d preparation routes', () => {

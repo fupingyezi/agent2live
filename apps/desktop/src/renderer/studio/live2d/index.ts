@@ -9,15 +9,12 @@ export {
   live2dStageLabel,
   live2dVersionSwitchTarget,
   parseLive2DViewState,
-  stageForProjectStage,
-  stageRailSteps
+  stageForProjectStage
 } from './view-state'
 export type {
   Live2DEntryHrefInput,
   Live2DEntryTargetInput,
   Live2DHrefInput,
-  Live2DStageRailStatus,
-  Live2DStageRailStep,
   Live2DUIStage,
   Live2DVersionSwitchInput,
   Live2DVersionSwitchTarget,
@@ -94,31 +91,23 @@ export {
   acceptEditRun,
   createLive2DProject,
   createLive2DVersion,
-  decideLive2DAudit,
-  markLive2DPreparationReady,
   openLive2DVersion,
   patchLive2DDocument,
-  recordModelStageValidation,
   redoLive2DDocument,
   rejectEditRun,
   requestModelHandoffReady,
   setLive2DStage,
   startLayerPsdImport,
-  startLive2DAudit,
   startModelBuild,
-  startPreparationPlan,
-  startReadyArtRuns,
   startRigAgentRun,
   startSeeThroughRun,
-  undoLive2DDocument,
-  uploadReadyArt
+  undoLive2DDocument
 } from './api/mutations'
 export type {
   CreateLive2DProjectInput,
   CreateLive2DProjectVersionInput,
   CreateLive2DVersionResult,
-  StartLayerPsdImportOptions,
-  StartLive2DAuditResult
+  StartLayerPsdImportOptions
 } from './api/mutations'
 
 /** 接口时间戳已序列化为 RFC 3339 的 Live2D 视图类型。 */
@@ -238,33 +227,9 @@ export type {
   PreparationPromptBlock
 } from './views/PreparationView/preparation-view'
 
-/** 立绘准备的来源立绘卡：缩略图、版本、确认时间、提示词版本与画布尺寸。 */
-export { SourceArtCard } from './components'
-export type { SourceArtCardProps } from './components'
-
-/** 十二项适用性检查按严重度展示，并为警告、阻塞与待补充提供决策入口。 */
-export { SuitabilityReport } from './components'
-export type { SuitabilityReportProps } from './components'
-
 /** 视觉审计授权对话框：披露服务、模型、主机与图像数量后取得明确同意。 */
 export { VisionConsentModal } from './components'
 export type { VisionConsentModalProps, VisionConsentInput, VisionModelOption } from './components'
-
-/** 准备规格编辑器：目标、身份锚点、锁定提示块与负向规则的本地草稿。 */
-export { PreparationEditor } from './components'
-export type { PreparationEditorProps } from './components'
-
-/** 编辑运行候选卡：分层用立绘前后对比与计划变更，仅预览就绪时可接受。 */
-export { ReadyArtCandidates } from './components'
-export type { ReadyArtCandidatesProps } from './components'
-
-/** 手动上传分层用立绘：本机类型与大小校验，上传后自动开始脚本审计。 */
-export { READY_ART_MAX_BYTES, ReadyArtUpload, validateReadyArtFile } from './components'
-export type { ReadyArtUploadProps } from './components'
-
-/** 图层候选列表：来源、层数、缺失角色与验证提示，只有可采用的候选能写入文档。 */
-export { LayerCandidateList } from './components'
-export type { LayerCandidateListProps } from './components'
 
 /** PSD 导入控件：本机校验、取消上传与解析运行提示；取消不改动图层文档。 */
 export { PSD_IMPORT_MAX_BYTES, PsdImportControl, validatePsdFile } from './components'

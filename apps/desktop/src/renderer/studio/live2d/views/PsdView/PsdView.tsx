@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileImage, FileX } from 'lucide-react'
 import { ActionBar, Button, InlineNotice, useNotification } from '@agent2live/ui-kit'
 import { uploadAsset } from '@studio/api'
-import { StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
+import { failureText, StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import { Live2DStageState } from '../../components'
 import {
   LayerAssistant,
@@ -58,11 +58,6 @@ export interface PsdViewProps {
   versionId: string
   versionNumber?: number
   onDirtyChange?: (dirty: boolean) => void
-}
-
-function failureText(error: unknown): string {
-  if (error instanceof Error) return error.message.slice(0, 200)
-  return '操作失败'
 }
 
 /** 浏览器 File 直接提供 arrayBuffer；测试环境回退到 FileReader，读取结果与浏览器一致。 */

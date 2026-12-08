@@ -18,6 +18,7 @@ import {
 } from '@agent2live/contracts'
 import { Box, Boxes, Play } from 'lucide-react'
 import { interruptAgentRun, queryKeys, steerAgentRun } from '@studio/api'
+import { failureText } from '@studio/components'
 import {
   AgentChat,
   AgentModelSelect,
@@ -70,10 +71,6 @@ const CANDIDATE_STATUS_TONES: Record<Live2DEditRunDto['status'], StatusTone> = {
   rejected: 'neutral',
   stale: 'warning',
   failed: 'danger'
-}
-
-function failureText(error: unknown): string {
-  return error instanceof Error ? error.message.slice(0, 200) : '操作失败'
 }
 
 function rootCauseText(cause: RigLayerRootCause, layerItems: readonly Live2DLayerDocumentItem[]): string {

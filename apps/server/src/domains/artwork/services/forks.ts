@@ -20,13 +20,19 @@ import type { AuditService } from '../../../platform/services/audit'
 import type { Clock } from '../../../platform/services/clock'
 import type { EventStore } from '../../../platform/events/store'
 import { loadForkLinkRow, toForkLinkDto, type ForkLinkRow, type ProjectService } from '../../character'
-import { readPromptReferences, writePromptReferences, type PromptVersionService } from '../../prompt'
+import {
+  readPromptReferences,
+  writePromptReferences,
+  type PromptDraftService,
+  type PromptVersionService
+} from '../../prompt'
 import type { RequestIds } from '../../../platform/services/request-ids'
 
 export interface ForkServiceDeps {
   db: Database.Database
   clock: Clock
   projects: ProjectService
+  drafts: PromptDraftService
   promptVersions: PromptVersionService
   artVersions: ArtVersionService
   assets: AssetService
@@ -529,14 +535,13 @@ export class ForkService {
     const submissionId = newId('promptInput')
     const seedVersionId = newId('promptVersion')
 
-    this.deps.db
-      .prepare(
-        `insert into prompt_drafts
-       (id, art_project_id, revision, status, state_json, content_hash, input_submission_id,
-        base_version_id, created_at, updated_at, row_version)
-       values (?, ?, 1, 'committed', ?, ?, null, null, ?, ?, 1)`
-      )
-      .run(draftId, childProjectId, source.prompt.content_json, source.prompt.content_hash, now, now)
+    this.deps.drafts.insertCommittedClone({
+      id: draftId,
+      projectId: childProjectId,
+      stateJson: source.prompt.content_json,
+      contentHash: source.prompt.content_hash,
+      now
+    })
     this.deps.db
       .prepare(
         `insert into prompt_input_submissions
@@ -553,9 +558,7 @@ export class ForkService {
         source.sourceSubmission.requirements_json,
         now
       )
-    this.deps.db
-      .prepare('update prompt_drafts set input_submission_id = ? where id = ?')
-      .run(submissionId, draftId)
+    this.deps.drafts.attachInputSubmission(childProjectId, draftId, submissionId)
     for (const link of source.sourceLinks) {
       this.deps.db
         .prepare(

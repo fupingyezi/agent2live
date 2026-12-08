@@ -240,6 +240,18 @@ export const agentOperations: OperationSpec[] = [
   },
   {
     group: 'agent',
+    method: 'GET',
+    path: '/api/v1/agent-runs/:id/events/history',
+    operationId: 'agent.run.events.history',
+    tag: '智能体',
+    summary: '回放 Agent 运行历史事件',
+    description: '按事件 seq 返回 durable 事件快照，查询参数 after 与 SSE 使用同一游标语义。',
+    params: runParams,
+    query: agentEventsQuerySchema,
+    responses: { 200: json('AgentEventListResponse') }
+  },
+  {
+    group: 'agent',
     method: 'POST',
     path: '/api/v1/agent-approvals/:id/decide',
     operationId: 'agent.approval.decide',

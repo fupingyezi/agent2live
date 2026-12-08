@@ -1,18 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { mkdirSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { sha256Hex } from '@agent2live/contracts'
 import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeSync
-} from 'node:fs'
-import { dirname, join } from 'node:path'
+  ContentAddressedFileError,
+  readVerifiedContentAddressedFile,
+  writeContentAddressedFile
+} from './content-addressed-file'
 
 export interface BlobWrite {
   sha256: string
@@ -33,27 +26,22 @@ export class BlobStore {
 
   put(bytes: Buffer): BlobWrite {
     if (!Buffer.isBuffer(bytes) || bytes.length === 0) throw new Error('BLOB_EMPTY')
-    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    const sha256 = sha256Hex(bytes)
     const storageKey = `sha256/${sha256.slice(0, 2)}/${sha256}`
     const target = this.pathFor(sha256)
-    if (existsSync(target)) {
-      if (statSync(target).size !== bytes.length) throw new Error('BLOB_CORRUPT')
-      return { sha256, storageKey, byteSize: bytes.length }
-    }
-    mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
-    const tempFile = join(this.tmp, `blob-${process.pid}-${randomUUID()}`)
-    const fd = openSync(tempFile, 'wx', 0o600)
     try {
-      writeSync(fd, bytes)
-      fsyncSync(fd)
-    } finally {
-      closeSync(fd)
-    }
-    try {
-      renameSync(tempFile, target)
+      writeContentAddressedFile({
+        targetPath: target,
+        tempDir: this.tmp,
+        tempPrefix: 'blob',
+        bytes,
+        expectedSha256: sha256
+      })
     } catch (error) {
-      rmSync(tempFile, { force: true })
-      if (!existsSync(target)) throw error
+      if (error instanceof ContentAddressedFileError && error.code === 'CONTENT_SIZE_MISMATCH') {
+        throw new Error('BLOB_CORRUPT')
+      }
+      throw error
     }
     return { sha256, storageKey, byteSize: bytes.length }
   }
@@ -64,14 +52,21 @@ export class BlobStore {
   }
 
   openRead(sha256: string): Buffer {
-    this.verify(sha256)
-    return readFileSync(this.pathFor(sha256))
+    return readVerifiedContentAddressedFile({
+      path: this.pathFor(sha256),
+      expectedSha256: sha256
+    })
   }
 
   verify(sha256: string): boolean {
-    const bytes = readFileSync(this.pathFor(sha256))
-    const actual = createHash('sha256').update(bytes).digest('hex')
-    if (actual !== sha256) throw new Error('BLOB_CHECKSUM_MISMATCH')
+    try {
+      this.openRead(sha256)
+    } catch (error) {
+      if (error instanceof ContentAddressedFileError && error.code === 'CONTENT_CHECKSUM_MISMATCH') {
+        throw new Error('BLOB_CHECKSUM_MISMATCH')
+      }
+      throw error
+    }
     return true
   }
 

@@ -260,7 +260,6 @@ describe('manual layer helpers', () => {
     new Uint8Array(jpeg)[0] = 0xff
     expect(pngDimensions(jpeg)).toBeNull()
   })
-
 })
 
 describe('selection mask png', () => {

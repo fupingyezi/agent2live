@@ -2,7 +2,6 @@ import type Database from 'better-sqlite3'
 import {
   LIVE2D_RIG_AGENT_PROPOSAL_SCHEMA,
   hashCanonical,
-  isTerminalRunStatus,
   live2dRigDocumentStateSchema,
   type Live2DEditRunDto,
   type StartLive2DRigAgentRunInput
@@ -21,19 +20,12 @@ import type { Live2DDocumentService } from '../documents'
 import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
 import type { RigAgentAdapter } from './rig-agent-adapter'
-
-const FINALIZE_POLL_INTERVAL_MS = 100
+import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
 /** 收尾在定义墙钟之外只留短暂余量，避免卡在边界的运行永远停在运行中。 */
 const FINALIZE_GRACE_MS = 30_000
 
 const RECONCILE_LIMIT = 100
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -217,17 +209,13 @@ export class RigAgentService {
   }
 
   private async finalizeRun(runId: string): Promise<void> {
-    let run = await this.deps.agent.getRun(runId)
-    if (run === null) return
-    const deadline = Date.now() + live2dRigOptimizeDefinition.limits.maxWallTimeMs + FINALIZE_GRACE_MS
-    while (!isTerminalRunStatus(run.status)) {
-      if (Date.now() >= deadline) return
-      await delay(FINALIZE_POLL_INTERVAL_MS)
-      const next = await this.deps.agent.getRun(runId)
-      if (next === null) return
-      run = next
-    }
-    if (run.status !== 'completed') return
-    await this.deps.adapter.finalizeCompletedRun(run)
+    const waited = await watchAgentRunUntilTerminal({
+      runId,
+      maxWallTimeMs: live2dRigOptimizeDefinition.limits.maxWallTimeMs,
+      graceMs: FINALIZE_GRACE_MS,
+      getRun: (id) => this.deps.agent.getRun(id)
+    })
+    if (waited.kind !== 'terminal' || waited.run.status !== 'completed') return
+    await this.deps.adapter.finalizeCompletedRun(waited.run)
   }
 }

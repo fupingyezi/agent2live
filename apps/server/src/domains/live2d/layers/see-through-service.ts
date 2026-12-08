@@ -1,7 +1,6 @@
 import type Database from 'better-sqlite3'
 import {
   hashCanonical,
-  isTerminalRunStatus,
   live2dDecomposeProviderConfigSchema,
   live2dDecomposeParametersSchema,
   live2dDecomposeRunProviderModeSchema,
@@ -34,6 +33,7 @@ import type { Live2DProjectService } from '../projects'
 import { layerDocumentPreviewAssetIds } from './layer-document'
 import type { PsdAssetService } from './psd-assets'
 import type { SeeThroughProviderFactory, SeeThroughRemoteProviderMode } from './see-through-provider'
+import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
 export interface SeeThroughFinalizeTiming {
   now(): number
@@ -65,8 +65,6 @@ interface DecomposeRunContext {
   parameters: Live2DDecomposeParameters | null
   consentHash: string | null
 }
-
-const FINALIZE_POLL_INTERVAL_MS = 100
 
 /** 远程提供方的墙钟结束后仍需给解析与收尾留余量，避免恰好卡在边界时永远停在运行中。 */
 const FINALIZE_GRACE_MS = 30_000
@@ -292,21 +290,17 @@ export class SeeThroughService {
   }
 
   private async finalizeRun(runId: string, ids: RequestIds): Promise<void> {
-    let run = await this.deps.agent.getRun(runId)
-    if (run === null) return
     const timing = this.deps.timing ?? defaultTiming()
-    // 发起即执行；收尾截止时间覆盖远程排队、下载与本地解析的完整墙钟。
-    const deadline = timing.now() + live2dLayerDecomposeDefinition.limits.maxWallTimeMs + FINALIZE_GRACE_MS
-    while (!isTerminalRunStatus(run.status)) {
-      if (timing.now() >= deadline) return
-      await timing.delay(FINALIZE_POLL_INTERVAL_MS)
-      const next = await this.deps.agent.getRun(runId)
-      if (next === null) return
-      run = next
-    }
-    // 失败、取消与未知结果都不产生候选，也不重试或改写运行终态。
-    if (run.status !== 'completed') return
-    await this.recordCompletedRun(run, ids)
+    const waited = await watchAgentRunUntilTerminal({
+      runId,
+      maxWallTimeMs: live2dLayerDecomposeDefinition.limits.maxWallTimeMs,
+      graceMs: FINALIZE_GRACE_MS,
+      now: timing.now,
+      delay: timing.delay,
+      getRun: (id) => this.deps.agent.getRun(id)
+    })
+    if (waited.kind !== 'terminal' || waited.run.status !== 'completed') return
+    await this.recordCompletedRun(waited.run, ids)
   }
 
   private async recordCompletedRun(run: AgentRunRecord, ids: RequestIds): Promise<void> {

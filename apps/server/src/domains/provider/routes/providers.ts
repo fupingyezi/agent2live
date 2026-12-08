@@ -7,7 +7,7 @@ import {
   updateProviderConnectionInputSchema
 } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
-import { parseIfMatch } from '../../../platform/http/conditional'
+import { ifMatchHeader, parseIfMatch } from '../../../platform/http/conditional'
 import type { IdempotencyService } from '../../../platform/services/idempotency'
 import type { ProviderConnectionDto, ProviderConnectionService } from '../services/provider-connections'
 import type { ProviderModelsService } from '../services/provider-models'
@@ -60,8 +60,7 @@ export function registerProviderRoutes(
 
   app.patch('/api/v1/providers/:id', async (request, reply) => {
     const id = (request.params as { id: string }).id
-    const header = request.headers['if-match']
-    const expected = parseIfMatch(Array.isArray(header) ? header[0] : header)
+    const expected = parseIfMatch(ifMatchHeader(request))
     const patch = updateProviderConnectionInputSchema.parse(request.body)
     const current = deps.connections.getRow(id)
     const secretRef = patch.secretRef === undefined ? current.secret_ref : patch.secretRef
@@ -86,8 +85,7 @@ export function registerProviderRoutes(
 
   app.post('/api/v1/providers/:id/models/refresh', async (request, reply) => {
     const id = (request.params as { id: string }).id
-    const header = request.headers['if-match']
-    const expected = parseIfMatch(Array.isArray(header) ? header[0] : header)
+    const expected = parseIfMatch(ifMatchHeader(request))
     const dto = await deps.models.refresh(id, expected, idsOf(request))
     reply.header('etag', `"${dto.rowVersion}"`)
     return dto

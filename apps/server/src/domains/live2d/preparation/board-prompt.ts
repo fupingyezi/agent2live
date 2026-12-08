@@ -17,22 +17,9 @@ import type { RequestIds } from '../../../platform/services/request-ids'
 import type { Live2DDocumentService } from '../documents'
 import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
-
-const FINALIZE_POLL_INTERVAL_MS = 100
+import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
 const FINALIZE_GRACE_MS = 30_000
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
-}
-
-function isTerminal(status: AgentRunRecord['status']): boolean {
-  return (
-    status === 'completed' || status === 'failed' || status === 'cancelled' || status === 'unknown_outcome'
-  )
-}
 
 function stringOf(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
@@ -296,16 +283,14 @@ export class BoardPromptService {
       ids: RequestIds
     }
   ): Promise<void> {
-    let run = await this.deps.agent.getRun(runId)
-    if (run === null) return
-    const deadline = Date.now() + 300_000 + FINALIZE_GRACE_MS
-    while (!isTerminal(run.status)) {
-      if (Date.now() >= deadline) return
-      await delay(FINALIZE_POLL_INTERVAL_MS)
-      const next = await this.deps.agent.getRun(runId)
-      if (next === null) return
-      run = next
-    }
+    const waited = await watchAgentRunUntilTerminal({
+      runId,
+      maxWallTimeMs: 300_000,
+      graceMs: FINALIZE_GRACE_MS,
+      getRun: (id) => this.deps.agent.getRun(id)
+    })
+    if (waited.kind !== 'terminal') return
+    const run = waited.run
     if (run.status !== 'completed' || run.output?.kind !== 'proposal') return
     if (run.output.proposalSchema !== LIVE2D_BOARD_PROMPT_SCHEMA) return
     const output = live2dBoardPromptSchema.parse(run.output.payload)

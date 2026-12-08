@@ -17,7 +17,7 @@ import { AppError } from '../../platform/errors'
 import type { EventStore } from '../../platform/events/store'
 import type { AuditService } from '../../platform/services/audit'
 import type { Clock } from '../../platform/services/clock'
-import { withEvents } from '../../platform/services/events-buffer'
+import { withEvents, type EventBuffer } from '../../platform/services/events-buffer'
 import type { RequestIds } from '../../platform/services/request-ids'
 import { canMoveLive2DStage, hashLive2DDocumentState } from './state'
 
@@ -359,9 +359,10 @@ export class Live2DProjectService {
     versionId: string,
     to: Live2DStage,
     expectedRowVersion: number,
-    ids: RequestIds
+    ids: RequestIds,
+    existingEvents?: EventBuffer
   ): Live2DProjectVersionDto {
-    return withEvents(this.deps.db, this.deps.events, (events) => {
+    const write = (events: EventBuffer): Live2DProjectVersionDto => {
       const version = this.requireVersionRow(versionId)
       if (version.row_version !== expectedRowVersion) {
         throw new AppError('ROW_VERSION_CONFLICT', {
@@ -420,7 +421,10 @@ export class Live2DProjectService {
         traceId: ids.traceId
       })
       return this.getVersion(versionId)
-    })
+    }
+    return existingEvents === undefined
+      ? withEvents(this.deps.db, this.deps.events, write)
+      : write(existingEvents)
   }
 
   /** 准备文档的 ready 标记是阶段推进的唯一凭据；缺失文档按未完成处理。 */

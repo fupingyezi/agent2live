@@ -7,7 +7,7 @@ import {
   hashCanonical
 } from '@agent2live/contracts'
 import { idsOf, requireIdempotencyKey } from '../../../platform/routes/helpers'
-import { parseIfMatch } from '../../../platform/http/conditional'
+import { ifMatchHeader, parseIfMatch } from '../../../platform/http/conditional'
 import type { ArtVersionMutationDto, ArtVersionService } from '../services/art-versions'
 import type { IdempotencyService } from '../../../platform/services/idempotency'
 
@@ -32,7 +32,7 @@ export function registerArtVersionRoutes(
   app.post('/api/v1/art-projects/:id/art-versions/manual', async (request, reply) => {
     const { id } = request.params as { id: string }
     const key = requireIdempotencyKey(request)
-    const expected = parseIfMatch(request.headers['if-match'] as string | undefined)
+    const expected = parseIfMatch(ifMatchHeader(request))
     const input = createManualArtVersionInputSchema.parse(request.body)
     const result = deps.idempotency.run(
       `artVersion.manual:${id}`,
@@ -85,7 +85,7 @@ export function registerArtVersionRoutes(
   app.post('/api/v1/art-projects/:id/art-versions/:versionId/activate', async (request, reply) => {
     const { id, versionId } = request.params as { id: string; versionId: string }
     const key = requireIdempotencyKey(request)
-    const expected = parseIfMatch(request.headers['if-match'] as string | undefined)
+    const expected = parseIfMatch(ifMatchHeader(request))
     const input = activateArtVersionInputSchema.parse(request.body)
     const result = deps.idempotency.run(
       `artVersion.activate:${id}`,

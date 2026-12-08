@@ -32,8 +32,11 @@ import type {
   ProviderConnectionDto as ContractProviderConnectionDto,
   ProviderModelProfile as ContractProviderModelProfile,
   ProviderModelSelection as ContractProviderModelSelection,
-  ProviderProbeDto as ContractProviderProbeDto
+  ProviderProbeDto as ContractProviderProbeDto,
+  WithIsoTimestamps
 } from '@agent2live/contracts'
+
+export type { WithIsoTimestamps } from '@agent2live/contracts'
 
 export type {
   ArtProjectStage,
@@ -58,40 +61,6 @@ export type {
   PromptSuggestionStatus,
   UserAction
 } from '@agent2live/contracts'
-
-type TimestampKey =
-  | 'createdAt'
-  | 'updatedAt'
-  | 'deletedAt'
-  | 'completedAt'
-  | 'startedAt'
-  | 'finishedAt'
-  | 'cancelRequestedAt'
-  | 'nextAttemptAt'
-  | 'detachedAt'
-  | 'expiresAt'
-  | 'acceptedAt'
-  | 'activatedAt'
-  | 'appliedAt'
-  | 'resolvedAt'
-  | 'discardedAt'
-  | 'publishedAt'
-  | 'lastSeenAt'
-  | 'checkedAt'
-  | 'modelsRefreshedAt'
-
-type IsoTimestamp<T> = T extends number ? string : T extends number | null ? string | null : T
-
-/** Converts whitelisted millisecond fields to RFC 3339 strings at every nesting level. */
-export type WithIsoTimestamps<T> = T extends string | number | boolean | bigint | symbol | null | undefined
-  ? T
-  : T extends ReadonlyArray<infer U>
-    ? Array<WithIsoTimestamps<U>>
-    : T extends object
-      ? {
-          [K in keyof T]: K extends TimestampKey ? IsoTimestamp<T[K]> : WithIsoTimestamps<T[K]>
-        }
-      : T
 
 // The API boundary serializes whitelisted millisecond fields as RFC 3339 strings.
 // View models stay derived from wire contracts so any new field is reflected automatically.

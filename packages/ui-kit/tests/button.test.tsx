@@ -91,7 +91,11 @@ describe('Actions', () => {
 
   it('renders icon actions without an empty label beside the glyph', () => {
     render(
-      <Button size="icon" aria-label="停止" leadingIcon={<svg data-testid="stop-glyph" viewBox="0 0 24 24" />} />
+      <Button
+        size="icon"
+        aria-label="停止"
+        leadingIcon={<svg data-testid="stop-glyph" viewBox="0 0 24 24" />}
+      />
     )
 
     const button = screen.getByRole('button', { name: '停止' })

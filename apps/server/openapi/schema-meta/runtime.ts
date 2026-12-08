@@ -313,6 +313,42 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       items: '子运行条目'
     }
   },
+  AgentEventResponse: {
+    title: '智能体运行事件',
+    description: '一次智能体运行中持久化的事件分块',
+    example: {
+      schemaVersion: 'agent-chunk/1',
+      eventId: 'aevt_01J00000000000000000000000',
+      runId: 'arun_01J00000000000000000000000',
+      parentRunId: null,
+      seq: 1,
+      kind: 'tool.call.requested',
+      emittedAt: 1760000000000,
+      eventHash: 'a'.repeat(64),
+      payload: { call: { id: 'wf_1', name: 'tool.echo', argumentsJson: '{}' } }
+    },
+    properties: {
+      schemaVersion: '事件 schema 版本',
+      eventId: '事件 ID',
+      runId: '所属运行 ID',
+      parentRunId: '父运行 ID',
+      seq: '运行内单调事件序号',
+      kind: '事件类型',
+      emittedAt: '事件产生时间',
+      eventHash: '事件内容哈希',
+      payload: '结构化事件负载'
+    }
+  },
+  AgentEventListResponse: {
+    title: '智能体运行事件列表响应',
+    description: '按事件序号排列的运行历史快照',
+    example: {
+      items: []
+    },
+    properties: {
+      items: '运行事件条目'
+    }
+  },
   AgentDefinitionDebugDto: {
     title: '智能体定义调试元数据',
     description: '供本地调试台选择智能体和评估工具副作用的结构化定义信息',

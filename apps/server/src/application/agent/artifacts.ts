@@ -1,19 +1,12 @@
-import { randomUUID } from 'node:crypto'
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeSync
-} from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { sha256Hex } from '@agent2live/contracts'
 import type { ArtifactStore, Clock } from '@agent2live/agent-runtime'
+import {
+  readVerifiedContentAddressedFile,
+  writeAtomicFile,
+  writeContentAddressedFile
+} from '../../platform/services/content-addressed-file'
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/
 
@@ -24,24 +17,6 @@ interface ArtifactMetadata {
   kind: 'snapshot' | 'staging' | 'evidence' | 'child_result'
   meta: Record<string, unknown> | null
   createdAt: number
-}
-
-/** 写入到同目录临时文件并 fsync 后 rename，目录中只会出现完整文件。 */
-function writeAtomic(target: string, bytes: Uint8Array): void {
-  const tempFile = `${target}.${process.pid}.${randomUUID()}.tmp`
-  const fd = openSync(tempFile, 'wx', 0o600)
-  try {
-    writeSync(fd, bytes)
-    fsyncSync(fd)
-  } finally {
-    closeSync(fd)
-  }
-  try {
-    renameSync(tempFile, target)
-  } catch (error) {
-    rmSync(tempFile, { force: true })
-    if (!existsSync(target)) throw error
-  }
 }
 
 /**
@@ -76,11 +51,16 @@ export function createFileArtifactStore(input: { dataDir: string; clock: Clock }
   }> {
     const artifactId = sha256Hex(record.bytes)
     const bytesPath = bytesPathOf(artifactId)
-    if (existsSync(bytesPath)) {
-      // 同名文件按内容寻址只能来自同一份字节；长度不符说明存储已被破坏，不能继续复用。
-      if (statSync(bytesPath).size !== record.bytes.length) throw new Error('ARTIFACT_CORRUPT')
-    } else {
-      writeAtomic(bytesPath, record.bytes)
+    try {
+      writeContentAddressedFile({
+        targetPath: bytesPath,
+        tempDir: input.dataDir,
+        tempPrefix: 'artifact',
+        bytes: record.bytes,
+        expectedSha256: artifactId
+      })
+    } catch {
+      throw new Error('ARTIFACT_CORRUPT')
     }
     const metadataPath = metadataPathOf(artifactId)
     if (!existsSync(metadataPath)) {
@@ -91,7 +71,12 @@ export function createFileArtifactStore(input: { dataDir: string; clock: Clock }
         meta: record.meta ?? null,
         createdAt: input.clock.now()
       }
-      writeAtomic(metadataPath, Buffer.from(JSON.stringify(metadata), 'utf8'))
+      writeAtomicFile({
+        targetPath: metadataPath,
+        tempDir: input.dataDir,
+        tempPrefix: 'artifact-meta',
+        bytes: Buffer.from(JSON.stringify(metadata), 'utf8')
+      })
     }
     for (const runId of new Set([record.runId, ...(record.grantRunIds ?? [])])) {
       grant(artifactId, runId)
@@ -124,12 +109,14 @@ export function createFileArtifactStore(input: { dataDir: string; clock: Clock }
     grant(artifactId, runId)
     let bytes: Buffer
     try {
-      bytes = readFileSync(bytesPath)
+      bytes = readVerifiedContentAddressedFile({
+        path: bytesPath,
+        expectedSha256: artifactId
+      })
     } catch {
       // existsSync 与 readFileSync 之间文件可能被删除或失去权限；契约只以 null 表达未命中。
       return null
     }
-    if (sha256Hex(bytes) !== artifactId) return null
     return { mediaType, bytes }
   }
 

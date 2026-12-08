@@ -6,7 +6,7 @@ import {
   startModelBuildInputSchema
 } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
-import { etagFor, parseIfMatch } from '../../../platform/http/conditional'
+import { etagFor, ifMatchHeader, parseIfMatch } from '../../../platform/http/conditional'
 import type { Live2DBuildService } from '../builds'
 import type { Live2DBuildJobService } from '../rig/binder-job'
 import { MODEL_IMPORT_MAX_ARCHIVE_BYTES, type ExternalModelImportService } from '../rig/model-import'
@@ -24,8 +24,7 @@ export interface Live2DRigRouteDeps {
 }
 
 function ifMatch(request: FastifyRequest): number {
-  const value = request.headers['if-match']
-  return parseIfMatch(Array.isArray(value) ? value[0] : value)
+  return parseIfMatch(ifMatchHeader(request))
 }
 
 /** 归档上传上限在 multipart 层直接拒绝，其余读取错误沿用统一的请求错误映射。 */

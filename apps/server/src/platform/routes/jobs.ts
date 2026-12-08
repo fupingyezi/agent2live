@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { AppError } from '../errors'
+import { parseAfterCursor } from '../http/cursor'
 import type { JobEngine } from '../jobs/engine'
 
 export function registerJobRoutes(app: FastifyInstance, jobs: JobEngine): void {
@@ -12,10 +12,7 @@ export function registerJobRoutes(app: FastifyInstance, jobs: JobEngine): void {
     const id = (request.params as { id: string }).id
     jobs.get(id)
     const raw = (request.query as { after?: string }).after ?? '0'
-    const after = Number(raw)
-    if (!Number.isSafeInteger(after) || after < 0) {
-      throw new AppError('REQUEST_INVALID', { reason: 'after must be a non-negative integer' })
-    }
+    const after = parseAfterCursor(raw)
     return { items: jobs.listJobEvents(id, after) }
   })
 

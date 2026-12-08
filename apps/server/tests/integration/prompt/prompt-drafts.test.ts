@@ -52,6 +52,59 @@ async function postInput(
 }
 
 describe('prompt drafts and versions', () => {
+  it('updates draft state through one revision and row-version boundary', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { project, asset } = await seedProject(ctx)
+      const input = await postMetadataOnlyInput(ctx, project.id, {
+        globalNotes: '统一写入口',
+        requirements: [],
+        materials: [
+          {
+            partName: 'face',
+            assetId: asset.id,
+            role: 'identity_reference',
+            note: '身份',
+            weight: 1,
+            locked: false,
+            sortOrder: 0
+          }
+        ]
+      })
+      expect(input.statusCode).toBe(201)
+      const draft = input.json<{
+        draft: { id: string; revision: number; rowVersion: number; contentHash: string }
+      }>().draft
+      const state = normalizeLegacyFullPrompt({
+        ...(specWithAsset(asset.id) as PromptSpecV2),
+        fullPrompt: '统一状态写入后的完整提示词'
+      })
+
+      const updated = ctx.services.drafts.updateActiveState({
+        projectId: project.id,
+        draftId: draft.id,
+        expectedRowVersion: draft.rowVersion,
+        state,
+        now: ctx.clock.now()
+      })
+
+      expect(updated.revision).toBe(draft.revision + 1)
+      expect(updated.row_version).toBe(draft.rowVersion + 1)
+      expect(updated.content_hash).not.toBe(draft.contentHash)
+      expect(() =>
+        ctx.services.drafts.updateActiveState({
+          projectId: project.id,
+          draftId: draft.id,
+          expectedRowVersion: draft.rowVersion,
+          state,
+          now: ctx.clock.now()
+        })
+      ).toThrow(/ROW_VERSION_CONFLICT/)
+    } finally {
+      await ctx.close()
+    }
+  })
+
   it('ingests input, saves a draft, and commits an immutable version', async () => {
     const ctx = await createTestApp()
     try {

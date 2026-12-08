@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { updateArtProjectInputSchema } from '@agent2live/contracts'
-import { etagFor, parseIfMatch } from '../../../platform/http/conditional'
+import { etagFor, ifMatchHeader, parseIfMatch } from '../../../platform/http/conditional'
 import type { ProjectTreeService } from '../services/project-tree'
 import type { ProjectService } from '../services/projects'
 import { idsOf } from '../../../platform/routes/helpers'
@@ -11,8 +11,7 @@ export interface ProjectRouteDeps {
 }
 
 function ifMatch(request: FastifyRequest): number {
-  const value = request.headers['if-match']
-  return parseIfMatch(Array.isArray(value) ? value[0] : value)
+  return parseIfMatch(ifMatchHeader(request))
 }
 
 export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRouteDeps): void {

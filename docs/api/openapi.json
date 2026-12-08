@@ -14071,6 +14071,156 @@
         }
       }
     },
+    "/api/v1/agent-runs/{id}/events/history": {
+      "get": {
+        "operationId": "agent.run.events.history",
+        "tags": [
+          "智能体"
+        ],
+        "summary": "回放 Agent 运行历史事件",
+        "description": "按事件 seq 返回 durable 事件快照，查询参数 after 与 SSE 使用同一游标语义。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^arun_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AgentEventListResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentEventListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agent-approvals/{id}/decide": {
       "post": {
         "operationId": "agent.approval.decide",
@@ -20322,12 +20472,14 @@
                   "selectionMaskAssetId": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "nullable": true
                   },
                   "selectionLayerId": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "nullable": true
                   },
                   "targetLayerIds": {
                     "type": "array",
@@ -27322,6 +27474,102 @@
               "causedByRunId": "arun_01M8Y3K2E0JRZVGG3VK1XN77RF"
             }
           ]
+        }
+      },
+      "AgentEventResponse": {
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "type": "string",
+            "enum": [
+              "agent-chunk/1"
+            ],
+            "description": "事件 schema 版本。取值：`agent-chunk/1` 智能体运行事件版本。"
+          },
+          "eventId": {
+            "type": "string",
+            "description": "事件 ID"
+          },
+          "runId": {
+            "type": "string",
+            "description": "所属运行 ID"
+          },
+          "parentRunId": {
+            "type": "string",
+            "nullable": true,
+            "description": "父运行 ID"
+          },
+          "seq": {
+            "type": "number",
+            "description": "运行内单调事件序号"
+          },
+          "kind": {
+            "type": "string",
+            "description": "事件类型"
+          },
+          "emittedAt": {
+            "type": "number",
+            "description": "事件产生时间"
+          },
+          "eventHash": {
+            "type": "string",
+            "description": "事件内容哈希"
+          },
+          "payload": {
+            "description": "结构化事件负载"
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "eventId",
+          "runId",
+          "parentRunId",
+          "seq",
+          "kind",
+          "emittedAt",
+          "eventHash",
+          "payload"
+        ],
+        "additionalProperties": false,
+        "title": "智能体运行事件",
+        "description": "一次智能体运行中持久化的事件分块",
+        "example": {
+          "schemaVersion": "agent-chunk/1",
+          "eventId": "aevt_01J00000000000000000000000",
+          "runId": "arun_01J00000000000000000000000",
+          "parentRunId": null,
+          "seq": 1,
+          "kind": "tool.call.requested",
+          "emittedAt": 1760000000000,
+          "eventHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "payload": {
+            "call": {
+              "id": "wf_1",
+              "name": "tool.echo",
+              "argumentsJson": "{}"
+            }
+          }
+        }
+      },
+      "AgentEventListResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentEventResponse"
+            },
+            "description": "运行事件条目"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "title": "智能体运行事件列表响应",
+        "description": "按事件序号排列的运行历史快照",
+        "example": {
+          "items": []
         }
       },
       "AgentDefinitionDebugDto": {

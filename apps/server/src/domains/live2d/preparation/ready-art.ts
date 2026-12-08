@@ -1,7 +1,6 @@
 import type Database from 'better-sqlite3'
 import {
   hashCanonical,
-  isTerminalRunStatus,
   newId,
   targetRequirementsSchema,
   type Live2DDocumentDto,
@@ -33,6 +32,7 @@ import {
   requireChatSelection,
   type PreparationSpec
 } from './planner'
+import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
 export interface ReadyArtServiceDeps {
   db: Database.Database
@@ -75,19 +75,11 @@ interface FrozenCandidateContext {
   target: TargetRequirements
 }
 
-const FINALIZE_POLL_INTERVAL_MS = 100
-
 /** 生成运行的墙钟上限较宽松，收尾轮询在定义限制之后仍保留一段余量。 */
 const FINALIZE_GRACE_MS = 60_000
 
 /** 公开请求最多四个候选；索引由宿主从零开始逐个分配。 */
 const MAX_CANDIDATE_INDEX = 3
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -287,17 +279,14 @@ export class ReadyArtService {
 
   private async finalizeCandidateRun(runId: string, expected: FrozenCandidateContext): Promise<void> {
     const ids = internalIds()
-    let run = await this.deps.agent.getRun(runId)
-    if (run === null) return
-    const deadline = Date.now() + live2dPreparationReadyArtDefinition.limits.maxWallTimeMs + FINALIZE_GRACE_MS
-    while (!isTerminalRunStatus(run.status)) {
-      if (Date.now() >= deadline) return
-      await delay(FINALIZE_POLL_INTERVAL_MS)
-      const next = await this.deps.agent.getRun(runId)
-      if (next === null) return
-      run = next
-    }
-    if (run.status !== 'completed') return
+    const waited = await watchAgentRunUntilTerminal({
+      runId,
+      maxWallTimeMs: live2dPreparationReadyArtDefinition.limits.maxWallTimeMs,
+      graceMs: FINALIZE_GRACE_MS,
+      getRun: (id) => this.deps.agent.getRun(id)
+    })
+    if (waited.kind !== 'terminal' || waited.run.status !== 'completed') return
+    const run = waited.run
     const proposal = this.parseReadyArtProposal(run)
     if (proposal === null) return
     const chosen = proposal.candidates[0]

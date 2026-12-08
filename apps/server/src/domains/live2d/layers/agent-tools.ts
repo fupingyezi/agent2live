@@ -7,8 +7,7 @@ import {
   validateLayerOperations,
   type LayerOperation,
   type Live2DLayerDocumentItem,
-  type Live2DLayerDocumentState,
-  type ProviderModelSelection
+  type Live2DLayerDocumentState
 } from '@agent2live/contracts'
 import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
 import { AppError } from '../../../platform/errors'
@@ -16,6 +15,7 @@ import type { AssetService } from '../../../platform/services/assets'
 import type { ProviderConnectionService } from '../../provider'
 import type { ProviderRegistry } from '../../provider'
 import type { Live2DDocumentService } from '../documents'
+import { requireImageSelection } from '../image-selection'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { locateLayerOnArtwork, layerLocateInputSchema, layerLocateResultSchema } from './locate'
 import type { LayerPreviewService } from './preview-service'
@@ -459,8 +459,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
     {
       id: LAYER_SELECTION_INSPECT_TOOL_ID,
       version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description:
-        '检查选区 mask 的尺寸、包围盒与覆盖率；selectionLayerId 为空时 mask 使用文档坐标。',
+      description: '检查选区 mask 的尺寸、包围盒与覆盖率；selectionLayerId 为空时 mask 使用文档坐标。',
       inputSchema: layerSelectionInspectInputSchema,
       outputSchema: layerSelectionInspectionSchema,
       sideEffect: 'read',
@@ -582,21 +581,6 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
   )
 
   return [readDocument, inspectSelection, locateLayer, previewLayer, generateAsset]
-}
-
-/** 图像 Provider 选择与聊天 Provider 解耦：第一个启用且带图像模型的连接参与生成。 */
-function requireImageSelection(
-  connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
-): ProviderModelSelection {
-  for (const connection of connections.list()) {
-    if (!connection.enabled) continue
-    try {
-      return connections.resolveModel(connection.id, 'image')
-    } catch {
-      // 没有图像模型的连接不参与选择；继续尝试下一个启用连接。
-    }
-  }
-  throw new AppError('PROVIDER_NOT_CONFIGURED', { reason: 'NO_IMAGE_PROVIDER' })
 }
 
 /**

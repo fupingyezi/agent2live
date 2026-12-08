@@ -1,6 +1,3 @@
-/** 图层候选列表与采用/拒绝操作。 */
-export { LayerCandidateList } from './LayerCandidateList'
-
 /** 图层审查画布：阶段状态、合成/单层预览与分解进度。 */
 export { LayerReviewCanvas } from './LayerReviewCanvas'
 
@@ -9,7 +6,6 @@ export { PSD_IMPORT_MAX_BYTES, PsdImportControl, validatePsdFile } from './PsdIm
 
 /** 图层分解方式选择：导入 PSD 或配置并运行远程分解服务。 */
 export { LayerMethodModal } from './LayerMethodModal'
-export type { LayerCandidateListProps } from './LayerCandidateList'
 export type { LayerMethodModalProps, LayerMethodInput } from './LayerMethodModal'
 export type { LayerPreviewMode, LayerReviewCanvasProps } from './LayerReviewCanvas'
 export type { PsdImportControlProps } from './PsdImportControl'

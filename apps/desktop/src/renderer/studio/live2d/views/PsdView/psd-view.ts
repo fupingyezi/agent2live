@@ -446,8 +446,7 @@ export function layerSelectionIntersectionCount(
 ): number {
   if (selection === null) return 0
   const summary = selectionSummary(selection)
-  const layer =
-    selection.layerId === null ? null : state.items.find((item) => item.id === selection.layerId)
+  const layer = selection.layerId === null ? null : state.items.find((item) => item.id === selection.layerId)
   if (summary.bounds === null || (selection.layerId !== null && layer === undefined)) return 0
   const originX = layer?.bbox[0] ?? 0
   const originY = layer?.bbox[1] ?? 0

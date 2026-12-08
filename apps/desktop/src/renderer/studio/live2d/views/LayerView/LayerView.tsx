@@ -20,7 +20,7 @@ import {
   type Live2DLayerRole
 } from '@agent2live/contracts'
 import { getAgentRun, interruptAgentRun, listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
-import { StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
+import { failureText, StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
 import { agentRunRefetchInterval } from '@studio/agent-run'
 import { live2dKeys } from '../../api/keys'
@@ -137,11 +137,6 @@ const CANDIDATE_STATUS_TONES: Record<Live2DEditRunDto['status'], StatusTone> = {
 }
 
 const INVENTORY_SKELETON_COUNT = 8
-
-function failureText(error: unknown): string {
-  if (error instanceof Error) return error.message.slice(0, 200)
-  return '操作失败'
-}
 
 const LayerCandidateRow: React.FC<LayerCandidateRowProps> = ({
   candidate,

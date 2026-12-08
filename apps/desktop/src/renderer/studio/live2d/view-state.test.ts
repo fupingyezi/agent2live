@@ -8,8 +8,7 @@ import {
   live2dStageLabel,
   live2dVersionSwitchTarget,
   parseLive2DViewState,
-  stageForProjectStage,
-  stageRailSteps
+  stageForProjectStage
 } from './view-state'
 
 describe('stageForProjectStage', () => {
@@ -27,27 +26,6 @@ describe('stageForProjectStage', () => {
     expect(stageForProjectStage(null)).toBe('prepare')
     expect(stageForProjectStage(undefined)).toBe('prepare')
     expect(stageForProjectStage('')).toBe('prepare')
-  })
-})
-
-describe('stageRailSteps', () => {
-  it('marks earlier pages complete and later pages upcoming from the persisted stage', () => {
-    expect(stageRailSteps('psd')).toEqual([
-      { id: 'prepare', label: '准备', status: 'complete' },
-      { id: 'layers', label: '图层', status: 'complete' },
-      { id: 'psd', label: 'PSD', status: 'current' },
-      { id: 'rig', label: '绑定', status: 'upcoming' }
-    ])
-  })
-
-  it('keeps the rig page current for handoff stages and prepare for unknown ones', () => {
-    expect(stageRailSteps('handed_off').map((step) => step.status)).toEqual([
-      'complete',
-      'complete',
-      'complete',
-      'current'
-    ])
-    expect(stageRailSteps(null)[0]).toMatchObject({ id: 'prepare', status: 'current' })
   })
 })
 

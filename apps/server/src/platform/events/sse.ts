@@ -1,32 +1,14 @@
 import type { FastifyReply, FastifyRequest } from 'fastify'
-import { buildProblem } from '@agent2live/contracts'
 import { corsHeadersFor } from '../http/origin'
 import type { EventStore } from './store'
 import { formatSseFrame } from './format'
+import { parseAfterCursor } from '../http/cursor'
 
 export function openEventStream(request: FastifyRequest, reply: FastifyReply, store: EventStore): void {
+  const after = parseAfterCursor((request.query as { after?: string } | undefined)?.after)
   reply.hijack()
   const raw = reply.raw
   const corsHeaders = corsHeadersFor(request.headers.origin)
-  const afterRaw = (request.query as { after?: string } | undefined)?.after ?? '0'
-  const after = Number(afterRaw)
-  if (!Number.isSafeInteger(after) || after < 0) {
-    const problem = buildProblem({
-      code: 'REQUEST_INVALID',
-      requestId: request.id,
-      traceId: request.traceId,
-      instance: request.url,
-      detail: 'after must be a non-negative integer'
-    })
-    raw.statusCode = 400
-    for (const [name, value] of Object.entries(corsHeaders)) raw.setHeader(name, value)
-    raw.setHeader('content-type', 'application/problem+json')
-    raw.setHeader('cache-control', 'no-store')
-    raw.setHeader('x-request-id', request.id)
-    raw.setHeader('x-trace-id', request.traceId)
-    raw.end(JSON.stringify(problem))
-    return
-  }
 
   raw.writeHead(200, {
     ...corsHeaders,

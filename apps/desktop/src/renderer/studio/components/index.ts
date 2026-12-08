@@ -12,6 +12,9 @@ export { ErrorBoundary } from './ErrorBoundary'
 export { StudioError } from './StudioError'
 export type { StudioErrorProps } from './StudioError'
 
+/** 统一裁剪用户可见的错误消息并提供安全兜底。 */
+export { failureText } from './error-model'
+
 /** 查询未完成时维持页面结构稳定的加载状态。 */
 export { StudioLoading } from './StudioLoading'
 export type { StudioLoadingProps } from './StudioLoading'
@@ -31,15 +34,3 @@ export type { NavigationItem, NavigationRailProps } from './NavigationRail'
 /** 角色创作工作台的三栏布局。 */
 export { WorkbenchLayout } from './WorkbenchLayout'
 export type { WorkbenchLayoutProps } from './WorkbenchLayout'
-
-/** Inspector 内的检查器分区。 */
-export { InspectorSection } from './InspectorSection'
-export type { InspectorSectionProps } from './InspectorSection'
-
-/** Live2D 多阶段流程导轨。 */
-export { StageRail } from './StageRail'
-export type { StageRailProps, StageStatus, StageStep } from './StageRail'
-
-/** 审阅结论和收尾动作。 */
-export { ReviewFooter } from './ReviewFooter'
-export type { ReviewFooterProps } from './ReviewFooter'

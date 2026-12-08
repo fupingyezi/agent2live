@@ -9,7 +9,7 @@ import {
   type Live2DProjectDto,
   type Live2DProjectVersionDto
 } from '@agent2live/contracts'
-import { etagFor, parseIfMatch } from '../../../platform/http/conditional'
+import { etagFor, ifMatchHeader, parseIfMatch } from '../../../platform/http/conditional'
 import type { Live2DDocumentService } from '../documents'
 import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
@@ -29,8 +29,7 @@ interface VersionCreationResult {
 }
 
 function ifMatch(request: FastifyRequest): number {
-  const value = request.headers['if-match']
-  return parseIfMatch(Array.isArray(value) ? value[0] : value)
+  return parseIfMatch(ifMatchHeader(request))
 }
 
 export function registerLive2DRoutes(app: FastifyInstance, deps: Live2DRouteDeps): void {

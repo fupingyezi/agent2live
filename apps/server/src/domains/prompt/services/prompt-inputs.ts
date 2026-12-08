@@ -10,7 +10,6 @@ import { AppError } from '../../../platform/errors'
 import { withEvents } from '../../../platform/services/events-buffer'
 import type { EventStore } from '../../../platform/events/store'
 import type { Clock } from '../../../platform/services/clock'
-import { specContentHash } from '../engine/compile'
 import { normalizeLegacyFullPrompt } from '../engine/full-prompt'
 import type { AuditService } from '../../../platform/services/audit'
 import type { AssetService } from '../../../platform/services/assets'
@@ -146,22 +145,15 @@ export class PromptInputService {
       const draftRevision = existing ? existing.revision + 1 : this.deps.drafts.nextDraftRevision(projectId)
 
       if (!existing) {
-        this.deps.db
-          .prepare(
-            `insert into prompt_drafts
-             (id, art_project_id, revision, status, state_json, content_hash, input_submission_id, base_version_id, created_at, updated_at, row_version)
-             values (?, ?, ?, 'active', ?, ?, NULL, ?, ?, ?, 1)`
-          )
-          .run(
-            draftId,
-            projectId,
-            draftRevision,
-            JSON.stringify(baseState),
-            specContentHash(baseState),
-            project.active_prompt_version_id,
-            now,
-            now
-          )
+        this.deps.drafts.insertActiveDraft({
+          id: draftId,
+          projectId,
+          revision: draftRevision,
+          state: baseState,
+          inputSubmissionId: null,
+          baseVersionId: project.active_prompt_version_id,
+          now
+        })
       }
 
       const submissionId = newId('promptInput')
@@ -229,27 +221,30 @@ export class PromptInputService {
         adoptGlobalNotes: true,
         replaceMaterialsFromSubmission: true
       })
-      const contentHash = specContentHash(state)
 
       if (existing) {
-        const updated = this.deps.db
-          .prepare(
-            `update prompt_drafts
-             set state_json = ?, content_hash = ?, input_submission_id = ?, revision = revision + 1,
-                 updated_at = ?, row_version = row_version + 1
-             where id = ? and row_version = ? and status = 'active'`
-          )
-          .run(JSON.stringify(state), contentHash, submissionId, now, draftId, expectedDraftRowVersion)
-        if (updated.changes !== 1) {
-          throw new AppError('ROW_VERSION_CONFLICT', { expected: expectedDraftRowVersion })
+        if (expectedDraftRowVersion === null) {
+          throw new AppError('PRECONDITION_REQUIRED', { header: 'If-Match' })
         }
+        this.deps.drafts.updateActiveState({
+          projectId,
+          draftId,
+          expectedRowVersion: expectedDraftRowVersion,
+          state,
+          inputSubmissionId: submissionId,
+          now
+        })
       } else {
-        this.deps.db
-          .prepare(
-            `update prompt_drafts set state_json = ?, content_hash = ?, input_submission_id = ?, updated_at = ?
-             where id = ?`
-          )
-          .run(JSON.stringify(state), contentHash, submissionId, now, draftId)
+        this.deps.drafts.updateActiveState({
+          projectId,
+          draftId,
+          expectedRowVersion: 1,
+          state,
+          inputSubmissionId: submissionId,
+          now,
+          incrementRevision: false,
+          incrementRowVersion: false
+        })
       }
       this.deps.db
         .prepare(

@@ -17,7 +17,7 @@ import {
   steerAgentRun,
   type ArtVersionDto
 } from '@studio/api'
-import { StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
+import { failureText, StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
 import { live2dKeys } from '../../api/keys'
 import type { Live2DEditRunDto } from '../../api/types'
@@ -113,11 +113,6 @@ interface BadgeProps {
 const PROMPT_PROPOSAL_SCHEMAS = [LIVE2D_BOARD_PROMPT_SCHEMA]
 
 const BOARD_CANDIDATE_SCHEMAS = [LIVE2D_BOARD_GENERATION_SCHEMA]
-
-function failureText(error: unknown): string {
-  if (error instanceof Error) return error.message.slice(0, 240)
-  return '操作失败'
-}
 
 function actionFailureTitle(action: string): string {
   switch (action) {

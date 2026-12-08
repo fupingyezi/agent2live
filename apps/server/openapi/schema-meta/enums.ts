@@ -121,6 +121,9 @@ export const enumValueMeanings: Record<string, Record<string, string>> = {
   'event/1': {
     'event/1': '领域事件版本'
   },
+  'agent-chunk/1': {
+    'agent-chunk/1': '智能体运行事件版本'
+  },
   'user|imported|derived_confirmed': {
     user: '用户创建',
     imported: '外部导入',

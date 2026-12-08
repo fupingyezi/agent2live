@@ -5,7 +5,7 @@ import {
   createCharacterInputSchema,
   updateCharacterInputSchema
 } from '@agent2live/contracts'
-import { etagFor, parseIfMatch } from '../../../platform/http/conditional'
+import { etagFor, ifMatchHeader, parseIfMatch } from '../../../platform/http/conditional'
 import type { CharacterBriefService } from '../services/character-briefs'
 import type { CharacterService } from '../services/characters'
 import type { ProjectService } from '../services/projects'
@@ -18,8 +18,7 @@ export interface CharacterRouteDeps {
 }
 
 function ifMatch(request: FastifyRequest): number {
-  const value = request.headers['if-match']
-  return parseIfMatch(Array.isArray(value) ? value[0] : value)
+  return parseIfMatch(ifMatchHeader(request))
 }
 
 export function registerCharacterRoutes(app: FastifyInstance, deps: CharacterRouteDeps): void {

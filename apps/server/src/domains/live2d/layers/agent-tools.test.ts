@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import sharp from 'sharp'
 import { live2dLayerDocumentStateSchema } from '@agent2live/contracts'
 import {
+  createLayerAssetGenerateCallback,
   inspectSelectionMask,
   layerSelectionInspectInputSchema,
-  type LayerAgentToolDeps
+  type LayerAgentToolDeps,
+  type LayerAssetGenerateCallbackDeps
 } from './agent-tools'
 
 interface StoredAsset {
@@ -153,6 +155,80 @@ describe('inspectSelectionMask', () => {
       code: 'REQUEST_INVALID',
       details: { reason: expect.stringContaining('selection layer size') }
     })
+  })
+})
+
+describe('createLayerAssetGenerateCallback', () => {
+  it('prefers the image model configured as the connection default', async () => {
+    const connections = {
+      list() {
+        return [
+          {
+            id: 'conn_image',
+            enabled: true,
+            model: 'image-default',
+            models: [
+              {
+                id: 'image-first',
+                kind: 'image',
+                adapter: 'seedream',
+                capabilities: { schemaVersion: 'provider-capabilities/1', image: { sizes: ['1024x1024'] } }
+              },
+              {
+                id: 'image-default',
+                kind: 'image',
+                adapter: 'seedream',
+                capabilities: { schemaVersion: 'provider-capabilities/1', image: { sizes: ['1024x1024'] } }
+              }
+            ]
+          }
+        ]
+      },
+      resolveModel(connectionId: string, kind: 'chat' | 'image', modelId?: string) {
+        const model = connections
+          .list()[0]!
+          .models.find((candidate) => candidate.id === (modelId ?? 'image-first'))!
+        return {
+          providerConnectionId: connectionId,
+          modelId: model.id,
+          adapter: model.adapter,
+          capabilities: model.capabilities
+        }
+      }
+    } as unknown as LayerAssetGenerateCallbackDeps['connections']
+    let selectedModel = ''
+    const image = Buffer.from('not-decoded-by-this-test')
+    const callback = createLayerAssetGenerateCallback({
+      connections,
+      registry: {
+        async image(_connectionId: string, selection: { modelId: string }) {
+          selectedModel = selection.modelId
+          return {
+            generate: async () => ({
+              model: selection.modelId,
+              images: [{ data: image, mimeType: 'image/png', width: 100, height: 100 }]
+            })
+          }
+        }
+      } as unknown as LayerAssetGenerateCallbackDeps['registry'],
+      assets: {
+        openContent() {
+          throw new Error('no references expected')
+        },
+        async ingestGenerated() {
+          return {
+            asset: { id: 'ast_generated', mediaType: 'image/png', width: 100, height: 100 }
+          }
+        }
+      } as unknown as LayerAssetGenerateCallbackDeps['assets']
+    })
+
+    await callback(
+      { documentId: 'doc_layers', prompt: 'generate', width: 100, height: 100 },
+      { runId: 'arun_layer', signal: new AbortController().signal }
+    )
+
+    expect(selectedModel).toBe('image-default')
   })
 })
 

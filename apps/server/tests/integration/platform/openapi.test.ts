@@ -239,7 +239,7 @@ describe('openapi manifest groups', () => {
 
   it('covers agent runs, their event stream, and local approvals', () => {
     const group = manifest.filter((operation) => operation.group === 'agent')
-    expect(group).toHaveLength(20)
+    expect(group).toHaveLength(21)
     expect(group.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
       expect.arrayContaining([
         'GET /api/v1/agent-runtime/capabilities',
@@ -253,6 +253,7 @@ describe('openapi manifest groups', () => {
         'POST /api/v1/agent-runs/:id/inject-context',
         'POST /api/v1/agent-runs/:id/answers',
         'GET /api/v1/agent-runs/:id/events',
+        'GET /api/v1/agent-runs/:id/events/history',
         'POST /api/v1/agent-sessions',
         'GET /api/v1/agent-sessions/:id',
         'PATCH /api/v1/agent-sessions/:id',

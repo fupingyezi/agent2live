@@ -1,7 +1,6 @@
 import type Database from 'better-sqlite3'
 import {
   hashCanonical,
-  isTerminalRunStatus,
   newId,
   targetRequirementsSchema,
   type Live2DDocumentDto,
@@ -29,6 +28,7 @@ import type { RequestIds } from '../../../platform/services/request-ids'
 import type { Live2DDocumentService } from '../documents'
 import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
+import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
 /** 规划输出即准备规格：文档状态、生成运行与候选快照都引用同一份结构。 */
 export type PreparationSpec = PreparationPlanOutput
@@ -58,8 +58,6 @@ export interface PreparationPlannerDeps {
 
 const DEFAULT_IDENTITY_ANCHORS = ['保持来源立绘的脸型、五官、发型、发色与服装配色一致']
 
-const FINALIZE_POLL_INTERVAL_MS = 100
-
 /** 定义墙钟之外再留一段收尾余量，避免恰好在限制边缘完成的运行永远不被采用。 */
 const FINALIZE_GRACE_MS = 30_000
 
@@ -73,12 +71,6 @@ const MOTION_RANGE_TEXT: Record<TargetRequirements['motionRange'], string> = {
   low: '小幅',
   medium: '中等',
   high: '大幅'
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -482,18 +474,15 @@ export class PreparationPlannerService {
     }
   ): Promise<void> {
     const ids = internalIds()
-    let run = await this.deps.agent.getRun(runId)
-    if (run === null) return
     if (this.deps.editRuns.findByAgentRunId(runId) !== null) return
-    const deadline = Date.now() + live2dPreparationPlanDefinition.limits.maxWallTimeMs + FINALIZE_GRACE_MS
-    while (!isTerminalRunStatus(run.status)) {
-      if (Date.now() >= deadline) return
-      await delay(FINALIZE_POLL_INTERVAL_MS)
-      const next = await this.deps.agent.getRun(runId)
-      if (next === null) return
-      run = next
-    }
-    if (run.status !== 'completed') return
+    const waited = await watchAgentRunUntilTerminal({
+      runId,
+      maxWallTimeMs: live2dPreparationPlanDefinition.limits.maxWallTimeMs,
+      graceMs: FINALIZE_GRACE_MS,
+      getRun: (id) => this.deps.agent.getRun(id)
+    })
+    if (waited.kind !== 'terminal' || waited.run.status !== 'completed') return
+    const run = waited.run
     if (run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE) return
     const payload = this.parsePlanProposal(run)
     if (payload === null) return

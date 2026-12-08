@@ -8,11 +8,6 @@ export { StageInfoBar } from './StageInfoBar'
 
 export type { StageInfoBarProps } from './StageInfoBar'
 
-/** 阶段验收条：逐项展示通过、警告、阻塞和待处理状态。 */
-export { StageGateStrip } from './StageGateStrip'
-
-export type { StageGateStripProps } from './StageGateStrip'
-
 /** 阶段验收状态到文字、色调与无障碍标签的映射。 */
 export { STAGE_GATE_PRESENTATION, stageGatePresentation } from './stage-gates'
 

@@ -8,7 +8,7 @@ import {
   type PromptInputMultipartMetadata
 } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
-import { parseIfMatch } from '../../../platform/http/conditional'
+import { ifMatchHeader, parseIfMatch } from '../../../platform/http/conditional'
 import type { IdempotencyService } from '../../../platform/services/idempotency'
 import type { PromptDraftService } from '../services/prompt-drafts'
 import type { PromptInputService } from '../services/prompt-inputs'
@@ -22,11 +22,7 @@ import {
 } from '../../../platform/routes/multipart'
 
 function ifMatchValue(request: FastifyRequest): string | undefined {
-  const raw = request.headers['if-match']
-  if (Array.isArray(raw)) {
-    throw new AppError('REQUEST_INVALID', { reason: 'invalid If-Match header' })
-  }
-  return raw
+  return ifMatchHeader(request)
 }
 
 function parseMetadata(value: string): PromptInputMultipartMetadata {

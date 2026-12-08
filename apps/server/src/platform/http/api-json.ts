@@ -1,24 +1,6 @@
-export const API_TIMESTAMP_KEYS: ReadonlySet<string> = new Set([
-  'createdAt',
-  'updatedAt',
-  'deletedAt',
-  'completedAt',
-  'startedAt',
-  'finishedAt',
-  'cancelRequestedAt',
-  'nextAttemptAt',
-  'detachedAt',
-  'expiresAt',
-  'acceptedAt',
-  'activatedAt',
-  'appliedAt',
-  'resolvedAt',
-  'undoneAt',
-  'discardedAt',
-  'publishedAt',
-  'lastSeenAt',
-  'modelsRefreshedAt'
-])
+import { API_TIMESTAMP_KEYS } from '@agent2live/contracts'
+
+export { API_TIMESTAMP_KEYS }
 
 // 这些字段承载按存储内容原样哈希的业务 JSON：其中的键名可能是 createdAt 等普通数据，
 // 转换会破坏客户端按响应内容重算 hash 与整段回写，因此只透传、不递归。
