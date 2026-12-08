@@ -1,5 +1,10 @@
 import React from 'react'
-import { destroyStage, loadLive2DModel, type LoadedLive2D } from '@agent2live/live2d-runtime'
+import {
+  destroyStage,
+  loadLive2DModel,
+  type Live2DExperienceId,
+  type LoadedLive2D
+} from '@agent2live/live2d-runtime'
 import { InlineNotice, Spinner } from '@agent2live/ui-kit'
 import type { ModelBuildDto } from '../../../api/types'
 import type { RigProbeRecord } from '../../../views/RigView/rig-view'
@@ -10,11 +15,10 @@ export interface RigCanvasProps {
   modelUrl: string | null
   loading: boolean
   error: string | null
-  /** 递增触发重新加载与探针；构建或文档变化时父级直接切换身份。 */
-  probeNonce: number
+  experience: Live2DExperienceId
+  /** 同一体验再次选择时递增，触发动作重播。 */
+  experienceNonce?: number
   title?: string
-  subtitle?: string
-  tools?: React.ReactNode
   /** 空画布里的下一步动作，让开始构建留在预览卡内。 */
   emptyAction?: React.ReactNode
   onProbeRecord(record: RigProbeRecord | null): void
@@ -27,7 +31,7 @@ function errorMessageOf(error: unknown): string {
 }
 
 /**
- * 画布只负责加载与销毁模型：构建身份或预览地址变化时先释放旧模型，
+ * 画布负责加载、释放模型和播放体验动作：构建身份或预览地址变化时先释放旧模型，
  * 探针结果连同构建与输入快照一起交给页面，避免证据脱离加载时的产物。
  */
 export const RigCanvas: React.FC<RigCanvasProps> = ({
@@ -35,10 +39,9 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
   modelUrl,
   loading,
   error,
-  probeNonce,
+  experience,
+  experienceNonce = 0,
   title = '实时预览',
-  subtitle,
-  tools,
   emptyAction,
   onProbeRecord
 }) => {
@@ -102,7 +105,17 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
         console.warn('Live2D stage could not be released', reason)
       }
     }
-  }, [buildId, inputHash, modelUrl, onProbeRecord, probeNonce])
+  }, [buildId, inputHash, modelUrl, onProbeRecord])
+
+  // 模型就绪后播放当前体验；再次选择同一体验由递增的 nonce 触发重播。
+  React.useEffect(() => {
+    if (status !== 'ready') return
+    const loaded = loadedRef.current
+    if (loaded === null) return
+    void loaded.playExperience(experience).catch((reason: unknown) => {
+      console.warn('Live2D experience could not play', reason)
+    })
+  }, [experience, experienceNonce, status])
 
   const missingCore = status === 'missing_core'
   const visibleError = error ?? (status === 'error' ? loadError : null)
@@ -117,9 +130,7 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
       <header className={styles.canvasHeader}>
         <span className={styles.canvasHeading}>
           <span className={styles.subTitle}>{title}</span>
-          {subtitle ? <span className={styles.canvasSubtitle}>{subtitle}</span> : null}
         </span>
-        <span className={styles.row}>{tools}</span>
       </header>
       <div className={styles.canvasFrame}>
         <canvas ref={canvasRef} className={styles.canvas} aria-label="Live2D 模型预览" />

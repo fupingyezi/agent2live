@@ -108,6 +108,29 @@
   font-family: var(--a2l-font-mono);
 }
 
+/* 最终回答接着轨迹渲染，不再单独占一个助手消息。 */
+.answer {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--a2l-space-1);
+  padding: 0 10px 2px;
+}
+
+.answerText {
+  margin: 0;
+  color: var(--a2l-color-text);
+  font-size: var(--a2l-text-chat-size);
+  line-height: var(--a2l-text-chat-line);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.answerActions {
+  display: flex;
+  align-items: center;
+}
+
 .cards {
   display: flex;
   flex-direction: column;

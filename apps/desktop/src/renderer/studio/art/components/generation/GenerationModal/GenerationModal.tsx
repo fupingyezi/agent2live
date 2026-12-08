@@ -7,14 +7,7 @@ import type {
   PromptVersionSummaryDto,
   ProviderConnectionDto
 } from '@studio/api'
-import {
-  ApiError,
-  createGeneration,
-  getGenerationByAgentRun,
-  getPromptVersion,
-  queryKeys,
-  waitForAgentRun
-} from '@studio/api'
+import { ApiError, createGeneration, getPromptVersion, queryKeys } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
 import {
@@ -31,6 +24,7 @@ import {
 } from '@agent2live/ui-kit'
 import { MATERIAL_ROLE_LABELS } from '../../../prompt-labels'
 import { clampGenerationCount, generationCountOptions } from '../../../generation-params'
+import { waitForGeneration } from '../../../workbench-helpers'
 import styles from './GenerationModal.module.scss'
 
 export interface GenerationDefaults {
@@ -253,8 +247,7 @@ export const GenerationModal: React.FC<GenerationModalProps> = ({
         ...(parsedSeed !== undefined ? { seed: parsedSeed } : {}),
         ...(includeCurrentArtwork && canIncludeCurrentArtwork ? { includeBaseArtworkReference: true } : {})
       })
-      await waitForAgentRun(created.runId)
-      return getGenerationByAgentRun(created.runId)
+      return waitForGeneration(created.runId)
     },
     onMutate: () => setLocalError(null),
     onSuccess: (created) => {

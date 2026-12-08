@@ -1,5 +1,10 @@
-import type { PromptDraftDto, PromptSyncResultDto } from '@studio/api'
-import { ApiError, getPromptSyncResultByAgentRun, waitForAgentRun } from '@studio/api'
+import type { GenerationDto, PromptDraftDto, PromptSyncResultDto } from '@studio/api'
+import {
+  ApiError,
+  getGenerationByAgentRun,
+  getPromptSyncResultByAgentRun,
+  waitForAgentRun
+} from '@studio/api'
 
 export interface DraftSnapshot {
   draftId: string
@@ -27,4 +32,16 @@ export const TERMINAL_GENERATION_STATUSES = new Set(['succeeded', 'failed', 'can
 export async function waitForPromptSync(runId: string): Promise<PromptSyncResultDto> {
   await waitForAgentRun(runId)
   return getPromptSyncResultByAgentRun(runId)
+}
+
+/** 生成失败时优先展示生成记录里的可操作原因，运行错误只在记录缺失时兜底。 */
+export async function waitForGeneration(runId: string): Promise<GenerationDto> {
+  try {
+    await waitForAgentRun(runId)
+  } catch (error) {
+    const generation = await getGenerationByAgentRun(runId).catch(() => null)
+    if (generation?.errorMessage) throw new Error(generation.errorMessage)
+    throw error
+  }
+  return getGenerationByAgentRun(runId)
 }

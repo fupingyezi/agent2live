@@ -361,8 +361,8 @@ describe('live2d build job start', () => {
     }
   })
 
-  it('rejects stages before psd and newer handoff stages', async () => {
-    for (const stage of ['preparation', 'layers', 'handoff_ready', 'handed_off']) {
+  it('rejects stages that cannot build a binder model', async () => {
+    for (const stage of ['preparation', 'layers', 'handed_off']) {
       const fixture = await buildFixture({ stage })
       try {
         const error = await thrownAsync(() => startBuild(fixture))
@@ -371,6 +371,17 @@ describe('live2d build job start', () => {
       } finally {
         await fixture.ctx.close()
       }
+    }
+  })
+
+  it('starts another build while the version stays handoff_ready', async () => {
+    const fixture = await buildFixture({ stage: 'handoff_ready' })
+    try {
+      const started = await startBuild(fixture)
+      expect(started.buildId.length).toBeGreaterThan(0)
+      expect(countRows(fixture.ctx, 'model_builds')).toBe(1)
+    } finally {
+      await fixture.ctx.close()
     }
   })
 

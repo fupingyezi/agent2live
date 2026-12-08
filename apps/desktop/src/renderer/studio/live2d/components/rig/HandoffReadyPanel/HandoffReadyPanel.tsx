@@ -155,8 +155,7 @@ export function useRigAcceptance(
 }
 
 /**
- * 体验控件的默认投影只有一行摘要、探针详情和两个动作；
- * 面板嵌在绑定助手里，不再单独占一张验收卡。
+ * 体验控件的默认投影只有一行摘要、探针详情和两个动作。
  */
 export const HandoffReadyPanel: React.FC<HandoffReadyPanelProps> = ({
   build,

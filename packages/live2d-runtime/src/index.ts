@@ -1,3 +1,4 @@
+export * from './experience'
 export * from './loader'
 export * from './model'
 export * from './probe'

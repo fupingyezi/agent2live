@@ -1087,13 +1087,13 @@ describe('PsdView', () => {
     await waitForPage()
 
     const card = await screen.findByTestId('layer-candidate-cand-1')
-    expect(screen.getByTestId('psd-candidate-status')).toHaveTextContent('改动未通过校验')
+    expect(screen.queryByTestId('psd-candidate-status')).not.toBeInTheDocument()
     expect(within(card).getByText('校验未通过')).toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: '接受改动' })).not.toBeInTheDocument()
     expect(within(card).getByRole('button', { name: '继续微调' })).toBeEnabled()
     expect(within(card).getByText(/越界改动/)).toBeInTheDocument()
     expect(screen.getByTestId('psd-action-accept')).toBeDisabled()
-    expect(screen.getByTestId('psd-action-status')).toHaveTextContent('越界改动未保存')
+    expect(screen.queryByTestId('psd-action-status')).not.toBeInTheDocument()
   })
 
   it('adopts an accepted candidate and refreshes document, operations and candidate queries', async () => {

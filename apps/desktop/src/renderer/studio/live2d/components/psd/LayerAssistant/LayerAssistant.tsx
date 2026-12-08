@@ -21,7 +21,7 @@ import { Image as ImageIcon, Layers } from 'lucide-react'
 import {
   AgentChat,
   AgentModelSelect,
-  agentMessageDisplays,
+  projectAgentMessages,
   AGENT_SURFACES,
   MessageActions,
   sanitizeAgentContent,
@@ -582,11 +582,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     .map((layerId) => state.items.find((item) => item.id === layerId))
     .filter((item): item is Live2DLayerDocumentState['items'][number] => item !== undefined)
   const startDisabled =
-    busy ||
-    busyAction !== null ||
-    dirty ||
-    chat.draft.trim().length === 0 ||
-    targetLayerIds.length === 0
+    busy || busyAction !== null || dirty || chat.draft.trim().length === 0 || targetLayerIds.length === 0
   const assistantLine =
     selectedCandidate !== null
       ? '改动已就绪，可进入审查。'
@@ -628,10 +624,22 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   )
 
   const runActive = runId !== null && (runStatus === null || !isTerminalRunStatus(runStatus))
-  const displays = agentMessageDisplays(chat.messages, {
+  const projection = projectAgentMessages(chat.messages, {
     intentKey: 'intent',
-    fallbackIntent: chatIntent
+    fallbackIntent: chatIntent,
+    answerRunId: runId
   })
+  const displays = projection.displays
+  const runAnswer = projection.answer
+  const answerRetryTarget = displays.filter((display) => display.role === 'user').at(-1)
+  const answerActions =
+    runAnswer === null ? undefined : (
+      <MessageActions
+        role="assistant"
+        text={runAnswer}
+        {...(answerRetryTarget === undefined ? {} : { onRetry: () => start(answerRetryTarget.text) })}
+      />
+    )
   return (
     <AgentChat
       title="AI 图层助手"
@@ -705,6 +713,16 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
           <span data-testid="layer-assistant-line">{assistantLine}</span>
         </ChatMessage>
       ) : null}
+      {runId !== null ? (
+        <AgentRunPanel
+          runId={runId}
+          title="图层助手运行"
+          name="图层助手"
+          answer={runAnswer}
+          {...(answerActions === undefined ? {} : { answerActions })}
+          onRunStatusChange={handleRunStatusChange}
+        />
+      ) : null}
       {candidates.map((candidate) => (
         <LayerCandidateCard
           key={candidate.id}
@@ -720,14 +738,6 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
           onRefine={refine}
         />
       ))}
-      {runId !== null ? (
-        <AgentRunPanel
-          runId={runId}
-          title="图层助手运行"
-          name="图层助手"
-          onRunStatusChange={handleRunStatusChange}
-        />
-      ) : null}
     </AgentChat>
   )
 }

@@ -231,7 +231,7 @@ describe('validateRigOperations', () => {
     ).toEqual(['RIG_BINDING_OP_DENIED'])
   })
 
-  it('validates the start input and requires unique target parts', () => {
+  it('validates the start input and allows an empty target part list', () => {
     expect(
       startLive2DRigAgentRunInputSchema.safeParse({
         intent: '修正眨眼',
@@ -245,6 +245,6 @@ describe('validateRigOperations', () => {
         targetPartIds: [],
         expectedDocumentRowVersion: 3
       }).success
-    ).toBe(false)
+    ).toBe(true)
   })
 })

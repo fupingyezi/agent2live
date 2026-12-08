@@ -1,8 +1,23 @@
 import type { Live2DModel } from 'pixi-live2d-display-lipsyncpatch'
 import type { Application } from 'pixi.js'
+import { live2DExperienceAction, type Live2DExperienceId } from './experience'
 import { loadCubismCore } from './loader'
 import { initStage } from './stage'
 import { probeMoc3, readCoreVersion, type MocProbe } from './probe'
+
+interface ParameterModel {
+  getParameterIndex(parameterId: string): number
+  setParameterValueById(parameterId: string, value: number): void
+}
+
+interface BeforeModelUpdateSource {
+  on(event: 'beforeModelUpdate', listener: () => void): void
+}
+
+interface ManualExperience {
+  update(now: number): boolean
+  reset(): void
+}
 
 export interface Live2DProbe extends MocProbe {
   coreVersion: string | null
@@ -15,6 +30,7 @@ export interface LoadedLive2D {
   model: Live2DModel
   app: Application
   probe(): Promise<Live2DProbe>
+  playExperience(id: Live2DExperienceId): Promise<boolean>
 }
 
 async function mocUrlFor(modelUrl: string): Promise<string> {
@@ -54,22 +70,108 @@ export async function loadLive2DModel(canvas: HTMLCanvasElement, url: string): P
     console.warn('idle motion failed to start', error)
   }
   const mocUrl = await mocUrlFor(url)
+  const definitions = model.internalModel.motionManager.definitions as Record<string, unknown[]>
+  const settings = model.internalModel.settings as unknown as {
+    expressions?: Array<{ Name?: string; name?: string }>
+  }
+  const motionGroups = Object.keys(definitions).filter((group) => group.trim().length > 0)
+  const expressions = (settings.expressions ?? [])
+    .map((expression) => expression.Name ?? expression.name ?? '')
+    .filter((name) => name.length > 0)
+  const coreModel = model.internalModel.coreModel as unknown as ParameterModel
+  let manual: ManualExperience | null = null
+  const stopManual = (): void => {
+    manual?.reset()
+    manual = null
+  }
+  const updateSource = model.internalModel as unknown as BeforeModelUpdateSource
+  updateSource.on('beforeModelUpdate', () => {
+    if (manual === null) return
+    if (!manual.update(performance.now())) manual = null
+  })
+  const hasParameter = (id: string): boolean => coreModel.getParameterIndex(id) >= 0
+  const setParameter = (id: string, value: number): void => {
+    if (hasParameter(id)) coreModel.setParameterValueById(id, value)
+  }
+  const setEyes = (value: number): void => {
+    setParameter('ParamEyeLOpen', value)
+    setParameter('ParamEyeROpen', value)
+  }
+  const startMouth = (): boolean => {
+    if (!hasParameter('ParamMouthOpenY')) return false
+    stopManual()
+    const startedAt = performance.now()
+    const durationMs = 2400
+    manual = {
+      update(now) {
+        const elapsed = now - startedAt
+        if (elapsed >= durationMs) {
+          setParameter('ParamMouthOpenY', 0)
+          return false
+        }
+        setParameter('ParamMouthOpenY', 0.15 + 0.7 * Math.abs(Math.sin(elapsed / 140)))
+        return true
+      },
+      reset() {
+        setParameter('ParamMouthOpenY', 0)
+      }
+    }
+    return true
+  }
+  const startBlink = (): boolean => {
+    if (!hasParameter('ParamEyeLOpen') && !hasParameter('ParamEyeROpen')) return false
+    stopManual()
+    const startedAt = performance.now()
+    const durationMs = 340
+    manual = {
+      update(now) {
+        const elapsed = now - startedAt
+        if (elapsed >= durationMs) {
+          setEyes(1)
+          return false
+        }
+        const progress = elapsed / durationMs
+        const value = progress < 0.3 ? 1 - progress / 0.3 : progress < 0.45 ? 0 : (progress - 0.45) / 0.55
+        setEyes(value)
+        return true
+      },
+      reset() {
+        setEyes(1)
+      }
+    }
+    return true
+  }
+  const playExperience = async (id: Live2DExperienceId): Promise<boolean> => {
+    const action = live2DExperienceAction(id, motionGroups, expressions)
+    switch (action.kind) {
+      case 'motion':
+        stopManual()
+        if (id === 'idle') model.internalModel.motionManager.expressionManager?.resetExpression()
+        return model.motion(action.group)
+      case 'expression':
+        stopManual()
+        return model.expression(action.name)
+      case 'mouth':
+        return startMouth()
+      case 'blink':
+        return startBlink()
+      case 'none':
+        return false
+    }
+  }
   return {
     model,
     app,
+    playExperience,
     async probe() {
       const moc = await probeMoc3(mocUrl)
-      const definitions = model.internalModel.motionManager.definitions as Record<string, unknown[]>
-      const settings = model.internalModel.settings as unknown as {
-        expressions?: Array<{ Name?: string; name?: string }>
-      }
       return {
         ...moc,
         coreVersion: readCoreVersion(),
         motionGroups: Object.fromEntries(
           Object.entries(definitions).map(([name, list]) => [name, list.length])
         ),
-        expressions: (settings.expressions ?? []).map((e) => e.Name ?? e.name ?? '').filter(Boolean),
+        expressions,
         idleStarted
       }
     }

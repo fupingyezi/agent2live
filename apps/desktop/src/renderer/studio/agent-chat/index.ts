@@ -14,9 +14,9 @@ export type { AgentModelSelectProps } from './AgentModelSelect'
 export { useAgentSessions } from './useAgentSessions'
 export type { AgentModelSelection, AgentSessionsController, AgentSessionScope } from './useAgentSessions'
 
-/** 把会话消息投影成可读的对话文本。 */
-export { agentMessageDisplays } from './messages'
-export type { AgentMessageDisplay } from './messages'
+/** 把会话消息投影成可读的对话文本；当前运行的回答交由运行面板承接。 */
+export { agentMessageDisplays, projectAgentMessages } from './messages'
+export type { AgentMessageDisplay, AgentMessageDisplayOptions, AgentMessageProjection } from './messages'
 
 /** 各阶段使用的 Agent surface 标识。 */
 export { AGENT_SURFACES } from './surfaces'

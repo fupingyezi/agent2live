@@ -143,11 +143,6 @@ function failureText(error: unknown): string {
   return '操作失败'
 }
 
-function formatDuration(ms: number): string {
-  const seconds = ms / 1000
-  return seconds >= 10 ? `${String(Math.round(seconds))} 秒` : `${seconds.toFixed(1)} 秒`
-}
-
 const LayerCandidateRow: React.FC<LayerCandidateRowProps> = ({
   candidate,
   currentLayerDocument,
@@ -368,7 +363,6 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   const [previewMode, setPreviewMode] = React.useState<LayerPreviewMode>('composite')
   const [previewLayerId, setPreviewLayerId] = React.useState<string | null>(null)
   const [psdModalOpen, setPsdModalOpen] = React.useState(false)
-  const [clock, setClock] = React.useState<number>(() => Date.now())
   const [methodOpen, setMethodOpen] = React.useState(false)
   const [methodBusy, setMethodBusy] = React.useState(false)
   const [methodError, setMethodError] = React.useState<string | null>(null)
@@ -488,12 +482,6 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     (selectedCandidate.status === 'accepted' ||
       (selectedCandidate.status === 'preview_ready' && acceptBlockReason === null))
   const showCandidateBar = selectedCandidate !== null && (candidates.length > 1 || !candidateReady)
-
-  React.useEffect(() => {
-    if (!activeRunRunning) return
-    const timer = window.setInterval(() => setClock(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [activeRunRunning])
 
   const refreshLayerData = React.useCallback(async (): Promise<void> => {
     const tasks: Array<Promise<unknown>> = [
@@ -748,9 +736,6 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   }
 
   const preparationHref = live2dHref({ characterId, projectId, versionId, stage: 'prepare' })
-  const runStartedAt = currentRun === null ? Number.NaN : Date.parse(currentRun.createdAt)
-  const runElapsedMs = Number.isFinite(runStartedAt) ? Math.max(0, clock - runStartedAt) : null
-  const runElapsedLabel = runElapsedMs === null ? null : formatDuration(runElapsedMs)
   const sourceArtVersion = versionQuery.data?.sourceArtVersionNumber ?? null
   const inventoryLoading = activeRunRunning && selectedItems.length === 0
   const inventoryFailed = phase === 'failed'
@@ -761,28 +746,6 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
     documentView !== null && (selectedCandidate === null || selectedCandidate.status === 'accepted')
   const showRunPanel =
     currentRun !== null && (currentRun.status === 'waiting_approval' || currentRun.status === 'waiting_user')
-  const failureSummary =
-    currentRun?.errorCode === 'LIVE2D_DECOMPOSE_UNAVAILABLE' ? '分解服务不可用' : '分解失败'
-  const baseSummary: string[] = []
-  if (selectedSummary === null) {
-    baseSummary.push(selectedCandidate !== null ? '方案内容无法读取' : '还没有图层')
-  } else if (acceptBlockReason !== null && phase !== 'failed' && selectedCandidate?.status !== 'accepted') {
-    baseSummary.push(acceptBlockReason)
-  } else if (selectedCandidate === null || selectedCandidate.status === 'accepted') {
-    baseSummary.push('图层已就绪')
-  } else {
-    baseSummary.push('采用后解锁图层工作台')
-  }
-  const actionStatus =
-    uploading || phase === 'uploading'
-      ? '正在上传 PSD…'
-      : busy !== null
-        ? '正在处理…'
-        : activeRunRunning
-          ? `正在自动分解${runElapsedLabel === null ? '' : ` · 已用时 ${runElapsedLabel}`} · 可离开，任务在后台继续`
-          : phase === 'failed'
-            ? `${failureSummary} · 已保留错误记录，可重试或导入`
-            : baseSummary.join(' · ')
 
   if (phase === 'empty') {
     return (
@@ -818,10 +781,7 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
           </div>
         }
         actionBar={
-          <ActionBar
-            busy={busy !== null || uploading}
-            status={<span data-testid="layer-action-status">{actionStatus}</span>}
-          >
+          <ActionBar busy={busy !== null || uploading}>
             {activeRunRunning && currentRun !== null ? (
               <Button variant="secondary" disabled={busy !== null} onClick={cancelRun}>
                 取消分解

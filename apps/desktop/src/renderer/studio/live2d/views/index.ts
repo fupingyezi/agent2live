@@ -7,7 +7,7 @@ export { LayerView } from './LayerView'
 /** PSD 图层页：图层树、画布选区、局部像素替换与图层 AI 候选。 */
 export { PsdView } from './PsdView'
 
-/** 绑定工作台：结构编辑、AI 候选、构建进度、体验验收与交付门禁。 */
+/** 绑定工作台：模型预览、体验动作、AI 候选与交付门禁。 */
 export { RigView } from './RigView'
 export type { LayerViewProps } from './LayerView'
 export type { PreparationViewProps } from './PreparationView'

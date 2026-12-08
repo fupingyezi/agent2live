@@ -107,13 +107,55 @@ function operationStatus(operation: AgentOperationDto): RunViewRow['status'] {
   return 'running'
 }
 
+const CJK_TEXT = /[\u3400-\u9fff]/
+
+/** 操作类型对应的中文动作；脚本与命令由内容块进一步区分。 */
+function operationAction(operation: AgentOperationDto): string {
+  if (operation.kind === 'execute') {
+    if (operation.content.some((block) => block.type === 'terminal')) return '运行命令'
+    if (operation.content.some((block) => block.type === 'code')) return '执行脚本'
+    return '执行'
+  }
+  switch (operation.kind) {
+    case 'read':
+      return '查看'
+    case 'edit':
+      return '修改'
+    case 'delete':
+      return '删除'
+    case 'move':
+      return '移动'
+    case 'search':
+      return '搜索'
+    case 'think':
+      return '思考'
+    case 'fetch':
+      return '获取'
+    case 'delegate':
+      return '任务'
+    default:
+      return '工具'
+  }
+}
+
+/**
+ * 旧运行以原始 id 或英文 slug 保存标题；渲染时补上中文动作并保留原名。
+ * 已经包含中文的标题原样展示，避免重复加动作。
+ */
+function operationDisplayTitle(operation: AgentOperationDto): string {
+  const title = operation.title.trim()
+  if (title.length === 0) return operationAction(operation)
+  if (CJK_TEXT.test(title)) return title
+  return `${operationAction(operation)} · ${title}`
+}
+
 function operationRow(operation: AgentOperationDto, density: RunDensity, now: number): RunViewRow {
   const disclosure =
     density === 'compact' ? null : operation.content.map(disclosureOf).find((body) => body !== null)
   const stop = operation.endedAt ?? (operationStatus(operation) === 'running' ? now : null)
   const row: RunViewRow = {
     key: operation.id,
-    label: operation.title,
+    label: operationDisplayTitle(operation),
     icon: rowIcon(operation),
     status: operationStatus(operation)
   }

@@ -240,7 +240,7 @@ const COORDINATOR_SYSTEM_POLICY = [
   '4. Dispatch live2d.rig.verify validator children for probe and visual checks.',
   '5. Return the final proposal assembled from the typed operations and verifier evidence.',
   'Every dispatch context must repeat the frozen task keys: projectVersionId, documentId, documentKind=rig, intent, targetPartIds, baseRowVersion and baseContentHash.',
-  'Only reference ids that exist in the rig index. Never invent parameters, parts or layers, never change the binder state, and never accept the candidate yourself.',
+  'Reference only ids that exist in the rig index; define new parameter and part ids only through add_parameter and add_part typed operations, never invent layer ids, never change the binder state, and never accept the candidate yourself.',
   'Write evidence.summary in Simplified Chinese (zh-CN) for the user: 1-2 sentences describing what changed and the result. When blocked, state the concrete reason and the next action the user can take.',
   'Return ONLY a JSON object: {"intent":"...","operations":[...],"evidence":{"summary":"...","previewAssetIds":["..."],"binderEvidence":{"needsRebind":false,"sourceLayerContentHash":"..."}}}.',
   'operations must use the typed rig operation schema: set_parameter, add_parameter, remove_parameter, set_part, add_part, remove_part, set_deformer or set_physics.'
@@ -256,9 +256,9 @@ const ANALYZE_SYSTEM_POLICY = [
 
 const EDIT_SYSTEM_POLICY = [
   'You are the Live2D rig editor for one rig document.',
-  'Use rig.read_state to confirm ids and ranges, then author typed operations that stay inside the target parts.',
+  'Use rig.read_state to confirm ids and ranges, then author typed operations that stay inside the target parts; when the task lists no target parts, build the part structure from existing layer ids with add_part.',
   'Call rig.preview_proposals with the exact operations before answering; the isolated preview must render without errors.',
-  'Operations must reference existing parameter and part ids, keep ranges ordered and never change the binder state.',
+  'Operations must use ids from rig.read_state or define them with add_parameter and add_part, keep ranges ordered and never change the binder state.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-rig-edit/1","operations":[...],"previewAssetIds":["..."],"summary":"..."}.'
 ].join('\n')
 

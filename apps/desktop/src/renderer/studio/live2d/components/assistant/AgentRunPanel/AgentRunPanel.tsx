@@ -53,6 +53,9 @@ export interface AgentRunPanelProps {
   /** 无障碍名称；同时也作为助手名，除非另外传 name。 */
   title?: string
   name?: string
+  /** 运行的最终回答，接着轨迹下方渲染成同一助手回合的收尾正文。 */
+  answer?: string | null
+  answerActions?: React.ReactNode
   approvals?: AgentRunPanelApproval[]
   editRun?: AgentRunPanelEditRun | null
   onAcceptEditRun?: (editRunId: string) => void
@@ -309,6 +312,8 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   runId,
   title = 'Agent 运行',
   name,
+  answer = null,
+  answerActions,
   approvals = [],
   editRun = null,
   onAcceptEditRun,
@@ -459,6 +464,13 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
           ) : null}
         </ChatRunTrace>
       </div>
+
+      {answer === null || answer.length === 0 ? null : (
+        <div className={styles.answer} data-testid="agent-run-answer">
+          <p className={styles.answerText}>{answer}</p>
+          {answerActions === undefined ? null : <div className={styles.answerActions}>{answerActions}</div>}
+        </div>
+      )}
 
       {pendingApprovals.length > 0 ? (
         <div className={styles.cards}>

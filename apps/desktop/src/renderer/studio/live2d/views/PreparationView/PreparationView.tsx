@@ -1055,20 +1055,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
           </AgentChat>
         }
         actionBar={
-          <ActionBar
-            className={styles.actionBar ?? ''}
-            status={
-              <>
-                <span className={styles.barStatus}>{bar.status}</span>
-                {bar.meta !== null ? (
-                  <>
-                    <span className={styles.statusDivider} aria-hidden="true" />
-                    <span className={styles.barMeta}>{bar.meta}</span>
-                  </>
-                ) : null}
-              </>
-            }
-          >
+          <ActionBar className={styles.actionBar ?? ''}>
             {bar.actions.map((action) => (
               <Button
                 key={action.label}

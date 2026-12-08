@@ -3,17 +3,14 @@ import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link2, Unlink } from 'lucide-react'
 import { ActionBar, Button, ProgressBar, useNotification } from '@agent2live/ui-kit'
-import { applyRigOperations, type RigOperation } from '@agent2live/contracts'
 import { newIdempotencyKey } from '@studio/api'
 import { useJob } from '@studio/hooks'
 import { StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import {
-  HandoffReadyPanel,
   RigAssistant,
   RigCanvas,
   RigExperienceBar,
   RigStateBanner,
-  StageGateStrip,
   Live2DStageState,
   useRigAcceptance,
   type RigExperienceBarProps
@@ -37,7 +34,6 @@ import {
   isPreviewableBuild,
   readRigDocumentState,
   rigBindingNotice,
-  rigGateItems,
   type RigLayerRootCause,
   type RigProbeId,
   type RigProbeRecord
@@ -72,8 +68,8 @@ function failureText(error: unknown): string {
 }
 
 /**
- * 绑定页以画布为中心：体验与验收贴在画布底部，
- * 绑定结构、参数和文档证据收进右栏技术细节。
+ * 绑定页以画布为中心：预览卡承载模型和体验动作，
+ * 右栏交给绑定助手承接意图与候选审查。
  */
 export const RigView: React.FC<RigViewProps> = ({
   characterId,
@@ -85,10 +81,11 @@ export const RigView: React.FC<RigViewProps> = ({
   const queryClient = useQueryClient()
   const { notify } = useNotification()
   const [selectedBuildId, setSelectedBuildId] = React.useState<string | null>(null)
+  const [rebuildTargetId, setRebuildTargetId] = React.useState<string | null>(null)
   const [probeRecord, setProbeRecord] = React.useState<RigProbeRecord | null>(null)
-  const [probeNonce, setProbeNonce] = React.useState(0)
   const [busy, setBusy] = React.useState<string | null>(null)
   const [activeExperience, setActiveExperience] = React.useState<RigExperienceBarProps['id']>('idle')
+  const [experienceNonce, setExperienceNonce] = React.useState(0)
   const [layerRootCause, setLayerRootCause] = React.useState<RigLayerRootCause | null>(null)
 
   const documentsQuery = useQuery({
@@ -117,6 +114,19 @@ export const RigView: React.FC<RigViewProps> = ({
     const fallbackId = defaultBuildId(builds)
     return builds.find((build) => build.id === fallbackId) ?? builds[0] ?? null
   }, [builds, selectedBuildId])
+  // 重建排队期间保持原构建可见，新构建进入待验收后再切换预览。
+  React.useEffect(() => {
+    if (rebuildTargetId === null) return
+    const target = builds.find((build) => build.id === rebuildTargetId)
+    if (target === undefined) return
+    if (target.status === 'failed' || target.status === 'unknown_outcome') {
+      setRebuildTargetId(null)
+    } else if (isPreviewableBuild(target)) {
+      setSelectedBuildId(target.id)
+      setRebuildTargetId(null)
+    }
+  }, [builds, rebuildTargetId])
+
   const previewBuild = isPreviewableBuild(selectedBuild) ? selectedBuild : null
   const previewQuery = useQuery({
     queryKey: live2dKeys.buildPreview(previewBuild?.id ?? ''),
@@ -138,11 +148,6 @@ export const RigView: React.FC<RigViewProps> = ({
     const probeRow = acceptance.plan?.rows.find((candidate) => candidate.id === row.probeId)
     return { ...row, supported: !updating && probeRow !== undefined && probeRow.supported }
   })
-  const baseGates = rigGateItems(selectedBuild, probeRecord)
-  const gateItems = updating
-    ? baseGates.map((item) => ({ ...item, status: 'pending' as const, detail: '等模型就绪' }))
-    : baseGates
-  const passCount = gateItems.filter((item) => item.status === 'pass').length
   // 外部模型包不经过 PSD2Live，绑定文档的图层依赖不参与这份产物的交付。
   const externalImport = selectedBuild?.sourceKind === 'external_import'
   const bindingNotice = externalImport ? null : rigBindingNotice(rigState, layerContentHash, layerDocument)
@@ -181,10 +186,6 @@ export const RigView: React.FC<RigViewProps> = ({
     setProbeRecord(record)
   }, [])
 
-  const rerunProbe = React.useCallback((): void => {
-    setProbeNonce((current) => current + 1)
-  }, [])
-
   const handleLayerRootCauseChange = React.useCallback((next: RigLayerRootCause | null): void => {
     setLayerRootCause((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next))
   }, [])
@@ -221,24 +222,6 @@ export const RigView: React.FC<RigViewProps> = ({
     if (rigDocument === null) return
     void runAction('undo', async () => {
       await undoLive2DDocument(rigDocument.id, rigDocument.rowVersion)
-      await refreshDocuments()
-    })
-  }
-
-  const applyOperations = (operations: RigOperation[]): void => {
-    if (rigDocument === null || rigState === null) return
-    let next
-    try {
-      next = applyRigOperations(rigState, operations, {
-        actor: 'user',
-        layerItems: layerState?.items ?? null
-      })
-    } catch (error) {
-      notify({ tone: 'danger', title: '绑定修改失败', message: failureText(error) })
-      return
-    }
-    void runAction('rig-edit', async () => {
-      await patchLive2DDocument(rigDocument.id, next, rigDocument.rowVersion)
       await refreshDocuments()
     })
   }
@@ -362,50 +345,55 @@ export const RigView: React.FC<RigViewProps> = ({
     layerContentHash,
     starting: busy === 'build'
   })
+  const rebuildBlockReason = buildStartBlockReason({
+    versionStage,
+    layerState,
+    rigState,
+    layerContentHash,
+    starting: busy !== null,
+    allowBindingSync: true
+  })
+  const rebuildModel = (): void => {
+    if (layerState === null || layerContentHash === null) return
+    if (rebuildBlockReason !== null) {
+      notify({ tone: 'warning', title: '还不能重新构建', message: rebuildBlockReason })
+      return
+    }
+    void runAction('build', async () => {
+      // 绑定落后于图层时先同步，构建读取的绑定 hash 必须与当前图层一致。
+      if (bindingNotice !== null) {
+        const next = boundRigState(rigState, layerContentHash, layerState.items)
+        await patchLive2DDocument(rigDocument.id, next, rigDocument.rowVersion)
+        await refreshDocuments()
+      }
+      const started = await startModelBuild(
+        versionId,
+        {
+          bindingReadyPsdAssetId: layerState.bindingReadyPsdAssetId,
+          canvasTransform: buildCanvasTransform(layerState)
+        },
+        newIdempotencyKey()
+      )
+      setRebuildTargetId(started.buildId)
+      await queryClient.invalidateQueries({ queryKey: live2dKeys.builds(versionId) })
+    })
+  }
   const canUpdateBinding = rigDocument !== null && rigState !== null && layerState !== null && busy === null
   const activeExperienceLabel = EXPERIENCE_ROWS.find((row) => row.id === activeExperience)?.label ?? '待机'
-  const progressSuffix = updateProgress === null ? '' : ` ${String(Math.round(updateProgress))}%`
-  const actionStatus =
-    busy !== null
-      ? '正在处理…'
-      : updating
-        ? `正在更新模型${progressSuffix} · 改动无需重启，画布自动更新`
-        : bindingNotice?.phase === 'unbound'
-          ? '图层已就绪 · 完成绑定后才能构建'
-          : bindingNotice !== null
-            ? '图层已改，绑定需要重做 · 重绑沿用参数与动作，只重算网格与物理'
-            : layerRootCause !== null
-              ? '根因在图层 · 先修复图层，避免在绑定层处理'
-              : delivered
-                ? `已标记交付就绪 · 模型 第 ${String(versionNumber ?? '—')} 版保留，再次构建会生成新构建`
-                : acceptance.ready
-                  ? `本页验收 ${String(passCount)} 项通过 · 可以交付`
-                  : `本页验收 ${String(passCount)} 项通过 · ${acceptance.handoffReason ?? '等待验收'}`
-  const nonPassCount = gateItems.length - passCount
-  const acceptanceCountLabel = updating
-    ? '等模型就绪'
-    : bindingNotice?.phase === 'unbound'
-      ? '待绑定'
-      : bindingNotice !== null
-        ? '绑定已失效'
-        : nonPassCount === 0
-          ? `${String(passCount)} 项通过`
-          : `${String(passCount)} 通过 ${String(nonPassCount)} 待修`
   const busyForActions = busy !== null || acceptance.submitting || acceptance.handingOff
   const canUndo = busy !== null || rigDocument === null
-  const acceptanceSlot = (
-    <HandoffReadyPanel
-      build={selectedBuild}
-      plan={acceptance.plan}
-      delivered={delivered}
-      submitting={acceptance.submitting}
-      handingOff={acceptance.handingOff}
-      submitBlock={acceptance.submitBlock}
-      handoffReason={acceptance.handoffReason}
-      onRunProbe={rerunProbe}
-      onSubmit={acceptance.submit}
-    />
-  )
+  const rebuildButton =
+    builds.length === 0 ? null : (
+      <Button
+        variant="secondary"
+        size="sm"
+        data-testid="rig-rebuild-action"
+        disabled={busy !== null || updating || rebuildBlockReason !== null}
+        onClick={rebuildModel}
+      >
+        重新构建
+      </Button>
+    )
 
   return (
     <WorkbenchLayout
@@ -413,34 +401,25 @@ export const RigView: React.FC<RigViewProps> = ({
       inspectorSize="344px"
       inspector={
         <div className={styles.inspector}>
-          {rigDocument !== null && rigState !== null ? (
-            <RigAssistant
-              versionId={versionId}
-              versionNumber={versionNumber ?? null}
-              document={rigDocument}
-              state={rigState}
-              layerState={layerState}
-              busy={busy !== null || updating}
-              modelUpdating={updating}
-              delivered={delivered}
-              deliveredAt={deliveredAt}
-              activeExperienceLabel={activeExperienceLabel}
-              bindingAssistantText={bindingAssistantText}
-              layersHref={layersHref}
-              acceptanceSlot={acceptanceSlot}
-              onApplyOperations={applyOperations}
-              onLayerRootCauseChange={handleLayerRootCauseChange}
-            />
-          ) : (
-            <section className={styles.card} aria-label="绑定助手">
-              <p className={styles.muted}>绑定加载后可编辑参数、部件与 AI 改动。</p>
-              {acceptanceSlot}
-            </section>
-          )}
+          <RigAssistant
+            versionId={versionId}
+            versionNumber={versionNumber ?? null}
+            document={rigDocument}
+            state={rigState}
+            layerState={layerState}
+            busy={busy !== null || updating}
+            modelUpdating={updating}
+            delivered={delivered}
+            deliveredAt={deliveredAt}
+            activeExperienceLabel={activeExperienceLabel}
+            bindingAssistantText={bindingAssistantText}
+            layersHref={layersHref}
+            onLayerRootCauseChange={handleLayerRootCauseChange}
+          />
         </div>
       }
       actionBar={
-        <ActionBar busy={busyForActions} status={<span data-testid="rig-action-status">{actionStatus}</span>}>
+        <ActionBar busy={busyForActions}>
           {updating ? (
             <Button variant="secondary" size="sm" disabled={busy !== null} onClick={cancelUpdate}>
               取消更新
@@ -450,6 +429,7 @@ export const RigView: React.FC<RigViewProps> = ({
               <Button asChild variant="secondary" size="sm">
                 <Link to={layersHref}>回图层工作台</Link>
               </Button>
+              {rebuildButton}
               <Button
                 variant="primary"
                 size="sm"
@@ -465,6 +445,7 @@ export const RigView: React.FC<RigViewProps> = ({
               <Button variant="secondary" size="sm" disabled={canUndo} onClick={undoEdit}>
                 撤销修改
               </Button>
+              {rebuildButton}
               <Button asChild variant="primary" size="sm">
                 <Link to={layersHref}>带着定位回图层工作台</Link>
               </Button>
@@ -474,6 +455,7 @@ export const RigView: React.FC<RigViewProps> = ({
               <Button variant="secondary" size="sm" disabled={canUndo} onClick={undoEdit}>
                 撤销修改
               </Button>
+              {rebuildButton}
               <Button variant="primary" size="sm" disabled title="需要先构建新模型">
                 重新标记交付就绪
               </Button>
@@ -483,6 +465,7 @@ export const RigView: React.FC<RigViewProps> = ({
               <Button variant="secondary" size="sm" disabled={canUndo} onClick={undoEdit}>
                 撤销修改
               </Button>
+              {rebuildButton}
               <Button
                 variant="primary"
                 size="sm"
@@ -518,9 +501,9 @@ export const RigView: React.FC<RigViewProps> = ({
             modelUrl={previewQuery.data?.modelUrl ?? null}
             loading={previewBuild !== null && previewQuery.isPending}
             error={previewQuery.isError ? failureText(previewQuery.error) : null}
-            probeNonce={probeNonce}
+            experience={activeExperience}
+            experienceNonce={experienceNonce}
             title="实时预览"
-            subtitle={updating ? '恢复中' : `${activeExperienceLabel} + 自动眨眼`}
             emptyAction={
               <span className={styles.emptyBuild}>
                 <Button
@@ -534,36 +517,6 @@ export const RigView: React.FC<RigViewProps> = ({
                 {startBlockReason !== null ? (
                   <span className={styles.emptyReason}>{startBlockReason}</span>
                 ) : null}
-              </span>
-            }
-            tools={
-              <span className={styles.previewTabs} role="group" aria-label="预览视图">
-                <button
-                  type="button"
-                  className={styles.previewTabActive}
-                  aria-pressed="true"
-                  data-testid="rig-preview-tab-model"
-                >
-                  模型
-                </button>
-                <button
-                  type="button"
-                  className={styles.previewTab}
-                  aria-pressed="false"
-                  disabled
-                  title="网格视图在后续阶段提供"
-                >
-                  网格
-                </button>
-                <button
-                  type="button"
-                  className={styles.previewTab}
-                  aria-pressed="false"
-                  disabled
-                  title="参数视图在后续阶段提供"
-                >
-                  参数
-                </button>
               </span>
             }
             onProbeRecord={handleProbeRecord}
@@ -608,18 +561,13 @@ export const RigView: React.FC<RigViewProps> = ({
                   label={row.label}
                   active={activeExperience === row.id}
                   supported={row.supported}
-                  onSelect={setActiveExperience}
+                  onSelect={(id) => {
+                    setActiveExperience(id)
+                    setExperienceNonce((current) => current + 1)
+                  }}
                 />
               ))}
             </div>
-            <p className={styles.dockCaption}>连续播放 3 个动作，记录当前状态</p>
-          </div>
-
-          <div className={styles.acceptanceRow}>
-            <StageGateStrip compact items={gateItems} summary="本页验收" />
-            <span className={styles.acceptanceCount} data-testid="rig-acceptance-count">
-              {acceptanceCountLabel}
-            </span>
           </div>
         </section>
       </div>

@@ -864,6 +864,52 @@ describe('live2d rig optimize runtime', () => {
     }
   })
 
+  it('starts a whole-document run without target parts and records a candidate', async () => {
+    const ctx = await rigTestApp()
+    const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)
+    const wholeDocument = { ...fixture, targetPartIds: [] }
+    installProvider(ctx, routedGenerate(defaultRoutes(wholeDocument)))
+    try {
+      const started = await startViaRoute(wholeDocument, 'rig-agent-no-targets')
+      expect(started.statusCode).toBe(202)
+      const settled = await terminalRun(ctx, started.agentRunId)
+      expect(settled.status).toBe('completed')
+      const candidate = await waitFor(() => ctx.services.live2dEditRuns.findByAgentRunId(started.agentRunId))
+      expect(candidate.status).toBe('preview_ready')
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('finalizes a run without target parts into a part hierarchy candidate', async () => {
+    const ctx = await rigTestApp()
+    const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)
+    try {
+      const wholeDocument = { ...fixture, targetPartIds: [] }
+      const boot = insertCompletedRun({
+        fixture: wholeDocument,
+        proposal: proposal(wholeDocument, [
+          { type: 'add_parameter', parameter: { id: 'p_boot', min: 0, max: 1, defaultValue: 0 } },
+          { type: 'add_part', part: { id: 'part_boot', layerIds: ['l_body'], parentId: null } },
+          {
+            type: 'add_part',
+            part: { id: 'part_boot_face', layerIds: ['l_face'], parentId: 'part_boot' }
+          }
+        ])
+      })
+      await ctx.services.live2dRigAgent.reconcile()
+      const candidate = await waitFor(() => ctx.services.live2dEditRuns.findByAgentRunId(boot))
+      expect(candidate.status).toBe('preview_ready')
+      const candidateState = live2dRigDocumentStateSchema.parse(candidate.candidateState)
+      expect(candidateState.parts.map((part) => part.id)).toEqual(
+        expect.arrayContaining(['part_boot', 'part_boot_face'])
+      )
+      expect(candidateState.parameters.map((parameter) => parameter.id)).toContain('p_boot')
+    } finally {
+      await ctx.close()
+    }
+  })
+
   it('skips a completed run whose frozen base no longer matches the document', async () => {
     const ctx = await rigTestApp()
     const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)

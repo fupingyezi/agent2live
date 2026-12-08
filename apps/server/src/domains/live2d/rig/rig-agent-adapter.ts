@@ -111,8 +111,9 @@ export class RigAgentAdapter {
     const layerState =
       layerDocument === undefined ? null : live2dLayerDocumentStateSchema.safeParse(layerDocument.state)
     if (layerState === null || !layerState.success) return 'skipped'
+    // 目标部件为空表示整篇绑定文档可编辑；有显式目标时才限制部件操作的引用范围。
     const targets = new Set(expected.targetPartIds)
-    if (referencedPartIds(proposal.operations).some((partId) => !targets.has(partId))) {
+    if (targets.size > 0 && referencedPartIds(proposal.operations).some((partId) => !targets.has(partId))) {
       return 'skipped'
     }
     let candidateState
@@ -204,7 +205,6 @@ export class RigAgentAdapter {
       documentId !== run.scope.id ||
       projectVersionId === null ||
       intent === null ||
-      targetPartIds.length === 0 ||
       baseContentHash === null
     ) {
       return null

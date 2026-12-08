@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentSessionMessage } from '@agent2live/contracts'
-import { agentMessageDisplays } from './messages'
+import { agentMessageDisplays, projectAgentMessages } from './messages'
 
 function message(overrides: Partial<AgentSessionMessage>): AgentSessionMessage {
   return {
@@ -231,5 +231,54 @@ describe('agentMessageDisplays', () => {
 
     expect(displays.map((display) => display.id)).toEqual(['msg_1', 'msg_2'])
     expect(displays.map((display) => display.text)).toEqual(['已生成预览 [url]', '已生成预览 [url]'])
+  })
+})
+
+describe('projectAgentMessages', () => {
+  it('takes the active run answer out of the thread for the run panel', () => {
+    const projection = projectAgentMessages(
+      [
+        message({ id: 'msg_user_1', text: 'intent=柔化脸部' }),
+        message({
+          id: 'msg_final_1',
+          role: 'assistant',
+          runId: 'run_1',
+          text: '{"evidence":{"summary":"柔化脸部叠层"}}'
+        }),
+        message({ id: 'msg_user_2', runId: 'run_2', text: 'intent=调整眼睛' }),
+        message({
+          id: 'msg_final_2',
+          role: 'assistant',
+          runId: 'run_2',
+          text: '{"evidence":{"summary":"收紧眼睑"}}'
+        })
+      ],
+      { intentKey: 'intent', answerRunId: 'run_2' }
+    )
+
+    expect(projection.answer).toBe('收紧眼睑')
+    expect(projection.displays.map((display) => display.id)).toEqual([
+      'msg_user_1',
+      'msg_final_1',
+      'msg_user_2'
+    ])
+  })
+
+  it('keeps every displayed answer in the thread without an answer run', () => {
+    const projection = projectAgentMessages(
+      [
+        message({ id: 'msg_user', text: 'intent=柔化脸部' }),
+        message({
+          id: 'msg_final',
+          role: 'assistant',
+          runId: 'run_1',
+          text: '{"evidence":{"summary":"柔化脸部叠层"}}'
+        })
+      ],
+      { intentKey: 'intent' }
+    )
+
+    expect(projection.answer).toBeNull()
+    expect(projection.displays.map((display) => display.id)).toEqual(['msg_user', 'msg_final'])
   })
 })

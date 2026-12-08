@@ -514,6 +514,20 @@ describe('buildStartBlockReason', () => {
     ).toContain('标记绑定')
     expect(buildStartBlockReason({ ...ready, versionStage: 'layers' })).toContain('阶段')
   })
+
+  it('allows another build while the version stays handoff_ready', () => {
+    expect(buildStartBlockReason({ ...ready, versionStage: 'handoff_ready' })).toBeNull()
+  })
+
+  it('defers the binding check when the caller syncs the binding first', () => {
+    expect(
+      buildStartBlockReason({
+        ...ready,
+        rigState: rigState({ needsRebind: true }),
+        allowBindingSync: true
+      })
+    ).toBeNull()
+  })
 })
 
 describe('buildCanvasTransform', () => {

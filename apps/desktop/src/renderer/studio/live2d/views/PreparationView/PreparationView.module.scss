@@ -358,24 +358,6 @@
   display: none;
 }
 
-.barStatus {
-  color: var(--a2l-color-text-secondary);
-  font-size: 12px;
-  line-height: normal;
-}
-
-.statusDivider {
-  width: 1px;
-  height: 12px;
-  background: var(--a2l-color-border-separator);
-}
-
-.barMeta {
-  color: var(--a2l-color-text-muted);
-  font-size: 10.5px;
-  line-height: normal;
-}
-
 .actionBar button.barButton {
   min-height: 36px;
   padding: 0 14px;

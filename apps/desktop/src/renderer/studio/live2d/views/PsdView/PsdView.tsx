@@ -33,9 +33,7 @@ import { readLayerDocumentStatus } from '../../layer-document-status'
 import { live2dHref } from '../../view-state'
 import {
   formatPixelCount,
-  layerCandidateDiff,
   layerCandidateReview,
-  layerSelectionOrigin,
   layerSizeOf,
   pngDimensions,
   psdViewModes,
@@ -511,8 +509,6 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     activeCandidate === null ? null : readLayerDocumentState(activeCandidate.candidateState)
   const candidateReview =
     activeCandidate === null ? null : layerCandidateReview(activeCandidate, readyDocument, state)
-  const candidateChanges =
-    activeCandidate === null ? 0 : layerCandidateDiff(state, candidateState).changes.length
   const acceptDisabled =
     actionBusy ||
     store.dirty ||
@@ -520,18 +516,6 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     candidateReview.blocked ||
     candidateReview.stale ||
     activeCandidate?.status !== 'preview_ready'
-  const actionStatus =
-    activeCandidate !== null && candidateReview !== null
-      ? candidateReview.stale
-        ? '改动已过期 请重新生成'
-        : candidateReview.blocked
-          ? candidateReview.outOfTargetChanges.length > 0
-            ? '改动未通过校验 越界改动未保存'
-            : `改动未通过校验 ${candidateReview.blockReason ?? '原因未说明'}`
-          : `改动待接受 ${String(candidateChanges)} 处 接受后可撤销`
-      : `最近编辑 ${String(operations.length)} 步 ${store.dirty ? '图层有未保存修改' : '图层已保存'} 图层 ${String(
-          state.items.length
-        )}${selection === null ? '' : ` 选区 ${formatPixelCount(selectionSummaryValue.pixels)} px`}`
   const modeOptions = psdViewModes(activeCandidate !== null)
   const pageState = store.dirty ? 'dirty' : 'clean'
 
@@ -571,15 +555,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
         />
       }
       actionBar={
-        <ActionBar
-          busy={actionBusy}
-          status={
-            <span data-testid="psd-action-status">
-              <span data-testid="psd-candidate-status">{actionStatus}</span>
-            </span>
-          }
-          testId="psd-action-bar"
-        >
+        <ActionBar busy={actionBusy} testId="psd-action-bar">
           <Button size="sm" variant="quiet" disabled title="当前阶段暂不支持导出 PSD">
             导出 PSD
           </Button>

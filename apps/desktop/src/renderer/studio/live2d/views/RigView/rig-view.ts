@@ -123,6 +123,8 @@ export interface RigBuildStartInput {
   rigState: Live2DRigDocumentState | null
   layerContentHash: string | null
   starting: boolean
+  /** 调用方在构建前把绑定同步到当前图层时，不再要求绑定 hash 已经一致。 */
+  allowBindingSync?: boolean
 }
 
 export const RIG_PROBE_LABELS: Record<RigProbeId, string> = {
@@ -133,7 +135,7 @@ export const RIG_PROBE_LABELS: Record<RigProbeId, string> = {
   motion: '动作组'
 }
 
-const BUILD_ALLOWED_STAGES: ReadonlySet<string> = new Set(['psd', 'rig'])
+const BUILD_ALLOWED_STAGES: ReadonlySet<string> = new Set(['psd', 'rig', 'handoff_ready'])
 
 const PREVIEWABLE_STATUSES: ReadonlySet<ModelBuildDto['status']> = new Set([
   'validation_pending',
@@ -774,7 +776,10 @@ export function buildCanvasTransform(layerState: Live2DLayerDocumentState): Reco
   }
 }
 
-/** 开始构建要求版本阶段、绑定 hash 与 PSD 三者一致；任一不满足都给出可操作提示。 */
+/**
+ * 开始构建要求版本阶段、绑定 hash 与 PSD 三者一致；
+ * 允许先同步绑定的调用方只需保证绑定文档可读。
+ */
 export function buildStartBlockReason(input: RigBuildStartInput): string | null {
   if (input.starting) return '构建任务正在进行。'
   if (input.versionStage === null || !BUILD_ALLOWED_STAGES.has(input.versionStage)) {
@@ -786,6 +791,7 @@ export function buildStartBlockReason(input: RigBuildStartInput): string | null 
     return '图层还没有确认可绑定的 PSD。'
   }
   if (input.rigState === null) return '无法读取绑定，请先修复绑定。'
+  if (input.allowBindingSync === true) return null
   if (input.layerContentHash === null) return '图层尚未加载，无法确认绑定。'
   if (
     input.rigState.needsRebind ||

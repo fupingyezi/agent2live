@@ -18,6 +18,23 @@ const COMMAND_TOOL = /^(bash|shell|exec_command|terminal)(?:\.|_|$)/i
 const IMAGE_READ_TOOL = /(^|\.)(image\.(observe|inspect)|asset\.read|layer\.read_image)$/i
 const DOCUMENT_READ_TOOL = /(^|\.)(document\.read|rig\.read_state|artifact\.read|skill\.read_)/i
 
+/** 固定工具 id 的中文语义；不在表里的动态名称由 fallback 组合中文动作与原名。 */
+const KNOWN_TOOL_TITLES: Record<string, { kind: AgentOperationKind; title: string }> = {
+  'selection.inspect': { kind: 'read', title: '检查选区' },
+  'layer.locate': { kind: 'search', title: '定位图层' },
+  'layer.preview': { kind: 'read', title: '生成预览' },
+  'rig.preview_proposals': { kind: 'read', title: '预览绑定改动' },
+  'asset.generate': { kind: 'other', title: '生成图层像素' },
+  'image.generate': { kind: 'other', title: '生成图片' },
+  'artwork.image.generate': { kind: 'other', title: '生成图片' },
+  'live2d.board.generate': { kind: 'other', title: '生成角色板' },
+  'layers.import_psd': { kind: 'other', title: '导入 PSD' },
+  'layers.decompose': { kind: 'other', title: '分解图层' },
+  'agent.ask_user': { kind: 'other', title: '等待回答' },
+  'agent.tool_result.read': { kind: 'read', title: '读取工具结果' },
+  'artifact.read': { kind: 'read', title: '读取产物' }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -80,11 +97,16 @@ export function operationPresentation(
       content: [{ type: 'terminal', command, output: null, exitCode: null }]
     }
   }
+  const known = KNOWN_TOOL_TITLES[toolId]
+  if (known !== undefined) {
+    return { kind: known.kind, title: known.title, subtitle: null, content: [] }
+  }
   if (toolId === 'sandbox.execute_script' || toolId === 'sandbox.append_script') {
     const script = scriptInfo(args)
+    const action = toolId === 'sandbox.append_script' ? '编写脚本' : '执行脚本'
     return {
       kind: 'execute',
-      title: script.filename,
+      title: `${action} · ${script.filename}`,
       subtitle: null,
       content: [
         {
@@ -119,16 +141,17 @@ export function operationPresentation(
     }
   }
   if (toolId === 'orchestration.dispatch') {
+    const label = textOf(args?.['label']) ?? textOf(args?.['task'])
     return {
       kind: 'delegate',
-      title: textOf(args?.['label']) ?? textOf(args?.['task']) ?? '派发子任务',
+      title: label === null ? '派发任务' : `任务 · ${label}`,
       subtitle: textOf(args?.['definitionId']),
       content: []
     }
   }
   return {
     kind: 'other',
-    title: toolId,
+    title: `工具 · ${toolId}`,
     subtitle: null,
     content: [{ type: 'text', text: toolId, format: 'plain' }]
   }

@@ -171,6 +171,29 @@ describe('AgentRunPanel', () => {
     expect(within(steps).getByText('思考中')).toBeInTheDocument()
   })
 
+  it('renders the final answer as the run continuation below the trace', () => {
+    setHook({ run: makeRun({ status: 'completed', finishedAt: '2026-11-27T08:00:05.000Z' }) })
+
+    renderPanel({ answer: '已收紧眼睑，并降低头部摆动幅度。' })
+
+    const panel = screen.getByTestId('agent-run-panel-run_1')
+    const answer = within(panel).getByTestId('agent-run-answer')
+    expect(answer).toHaveTextContent('已收紧眼睑，并降低头部摆动幅度。')
+    const header = panel.querySelector('[data-chat-run-header]')
+    expect(header).not.toBeNull()
+    expect(
+      header !== null && (header.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+    ).toBe(true)
+  })
+
+  it('omits the answer block until the run has a final answer', () => {
+    setHook({ events: [statusEvent(1, 'thinking')] })
+
+    renderPanel()
+
+    expect(screen.queryByTestId('agent-run-answer')).not.toBeInTheDocument()
+  })
+
   it('shows a reconnect hint without exposing the raw event stream', async () => {
     const user = userEvent.setup()
     setHook({
@@ -525,9 +548,9 @@ describe('AgentRunPanel', () => {
 
     expect(screen.getByRole('heading', { name: '已停止' })).toBeInTheDocument()
     expect(screen.queryByText('已保存的部分会保留。')).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '已停止' }).closest('[data-chat-result-card]')?.childElementCount).toBe(
-      1
-    )
+    expect(
+      screen.getByRole('heading', { name: '已停止' }).closest('[data-chat-result-card]')?.childElementCount
+    ).toBe(1)
     expect(screen.queryByRole('button', { name: '继续这一任务' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '停止' })).not.toBeInTheDocument()
   })
@@ -546,5 +569,4 @@ describe('AgentRunPanel', () => {
     expect(screen.getByRole('heading', { name: '运行失败' })).toBeInTheDocument()
     expect(screen.getByText('失败（AGENT_TOOL_FAILED），可重新发起。')).toBeInTheDocument()
   })
-
 })

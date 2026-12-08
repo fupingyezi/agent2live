@@ -323,7 +323,7 @@ describe('createRunBudget', () => {
         stepIndex: 1,
         kind: 'other',
         status: 'completed',
-        title: 'test.ping'
+        title: '工具 · test.ping'
       }
     })
     const payload = operations.at(-1)?.payload as { operation: unknown }

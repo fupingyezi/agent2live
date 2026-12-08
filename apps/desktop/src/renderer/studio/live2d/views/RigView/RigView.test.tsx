@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { NotificationProvider } from '@agent2live/ui-kit'
 import type { Live2DProbe } from '@agent2live/live2d-runtime'
+import type { AgentSessionMessage } from '@agent2live/contracts'
 import type {
   Live2DDocumentDto,
   Live2DEditRunDto,
@@ -53,7 +54,8 @@ vi.mock('@studio/hooks', () => ({
 
 const chatApi = vi.hoisted(() => ({
   sessionId: 'ases_test' as string | null,
-  runIds: ['agent_run_1'] as string[]
+  runIds: ['agent_run_1'] as string[],
+  messages: [] as AgentSessionMessage[]
 }))
 
 vi.mock('@studio/agent-chat', async (importOriginal) => {
@@ -69,7 +71,8 @@ vi.mock('@studio/agent-chat', async (importOriginal) => {
         currentSessionId: sessionId,
         currentSession:
           sessionId === null ? undefined : { id: sessionId, runs: chatApi.runIds.map((id) => ({ id })) },
-        messages: [],
+        latestRunId: chatApi.runIds.at(-1) ?? null,
+        messages: chatApi.messages,
         draft,
         setDraft,
         model: null,
@@ -99,8 +102,8 @@ const rigViewStyles = readFileSync(
 vi.mock('../../components/assistant/AgentRunPanel', async () => {
   const react = await import('react')
   return {
-    AgentRunPanel: ({ runId }: { runId: string }) =>
-      react.createElement('section', { 'data-testid': `agent-run-panel-${runId}` })
+    AgentRunPanel: ({ runId, answer }: { runId: string; answer?: string | null }) =>
+      react.createElement('section', { 'data-testid': `agent-run-panel-${runId}` }, answer ?? null)
   }
 })
 
@@ -260,7 +263,8 @@ function loadedModel(probeValue: Live2DProbe = probe()) {
   return {
     model: { destroy: vi.fn() },
     app: {},
-    probe: vi.fn().mockResolvedValue(probeValue)
+    probe: vi.fn().mockResolvedValue(probeValue),
+    playExperience: vi.fn().mockResolvedValue(true)
   }
 }
 
@@ -306,6 +310,7 @@ beforeEach(() => {
   resetFixtures()
   chatApi.sessionId = 'ases_test'
   chatApi.runIds = ['agent_run_1']
+  chatApi.messages = []
   runtimeApi.loadLive2DModel.mockReset()
   runtimeApi.destroyStage.mockReset()
   runtimeApi.loadLive2DModel.mockImplementation(async () => loadedModel())
@@ -334,7 +339,7 @@ beforeEach(() => {
   mutationApi.cancelModelBuildJob.mockReset().mockResolvedValue({ status: 'cancelled' })
 })
 
-function renderPage() {
+function renderPage(options: { stage?: string } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const result = render(
     <NotificationProvider>
@@ -345,7 +350,7 @@ function renderPage() {
             projectId="l2d_1"
             versionId={VERSION_ID}
             versionNumber={1}
-            versionStage="rig"
+            versionStage={options.stage ?? 'rig'}
           />
         </MemoryRouter>
       </QueryClientProvider>
@@ -422,7 +427,7 @@ describe('RigView', () => {
     const { unmount } = renderPage()
     await waitForPage()
     const rigAssistantLine = screen.getByTestId('rig-assistant-line')
-    expect(rigAssistantLine).toHaveTextContent('选定目标部件后描述希望调整的动作。')
+    expect(rigAssistantLine).toHaveTextContent('描述希望调整的动作。')
     expect(rigAssistantLine).not.toHaveTextContent(/[你我]|？|先|然后|并且|再/)
 
     await waitFor(() => {
@@ -597,6 +602,71 @@ describe('RigView', () => {
     )
   })
 
+  it('adds a rebuild action that keeps the current build until the new one is ready', async () => {
+    const user = userEvent.setup()
+    const { client } = renderPage()
+    await waitForPage()
+
+    const actions = within(screen.getByTestId('workbench-actions'))
+    await user.click(actions.getByRole('button', { name: '重新构建' }))
+
+    await waitFor(() => {
+      expect(mutationApi.startModelBuild).toHaveBeenCalledTimes(1)
+    })
+    expect(mutationApi.startModelBuild).toHaveBeenCalledWith(
+      VERSION_ID,
+      {
+        bindingReadyPsdAssetId: PSD_ASSET_ID,
+        canvasTransform: { width: 1024, height: 768, offsetX: 0, offsetY: 0 }
+      },
+      expect.stringMatching(/^idem_/)
+    )
+    expect(screen.getByTestId('rig-page')).toHaveAttribute('data-build-id', 'bld_1')
+
+    builds = [build({ id: 'bld_new', jobId: 'job_new', rowVersion: 6 }), build()]
+    await client.invalidateQueries({ queryKey: live2dKeys.builds(VERSION_ID) })
+    await waitFor(() => {
+      expect(screen.getByTestId('rig-page')).toHaveAttribute('data-build-id', 'bld_new')
+    })
+  })
+
+  it('syncs a stale binding before rebuilding and keeps the previous build', async () => {
+    const user = userEvent.setup()
+    documents = [
+      documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4),
+      documentOf('doc_rig', 'rig', rigDocumentState(OTHER_LAYER_HASH, true), OTHER_LAYER_HASH, 5)
+    ]
+    renderPage()
+    await waitForPage()
+
+    const actions = within(screen.getByTestId('workbench-actions'))
+    await user.click(actions.getByRole('button', { name: '重新构建' }))
+
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+    })
+    expect(mutationApi.patchLive2DDocument.mock.calls[0]?.[1]).toMatchObject({
+      schema: 'live2d-rig-document/1',
+      sourceLayerContentHash: LAYER_HASH,
+      needsRebind: false
+    })
+    await waitFor(() => {
+      expect(mutationApi.startModelBuild).toHaveBeenCalledTimes(1)
+    })
+    expect(screen.getByTestId('rig-page')).toHaveAttribute('data-build-id', 'bld_1')
+  })
+
+  it('offers a rebuild for a delivered build while keeping it previewable', async () => {
+    builds = [build({ status: 'handoff_ready', stageValidation: stagedEvidence(), rowVersion: 6 })]
+    renderPage({ stage: 'handoff_ready' })
+    await waitForPage()
+
+    const actions = within(screen.getByTestId('workbench-actions'))
+    expect(actions.getByRole('button', { name: '重新构建' })).toBeEnabled()
+    expect(actions.getByRole('button', { name: '重新标记交付就绪' })).toBeDisabled()
+    expect(screen.getByTestId('rig-page')).toHaveAttribute('data-build-id', 'bld_1')
+  })
+
   it('keeps delivery disabled from Binder success alone', async () => {
     renderPage()
     await waitForPage()
@@ -605,7 +675,6 @@ describe('RigView', () => {
       expect(runtimeApi.loadLive2DModel).toHaveBeenCalled()
     })
     expect(screen.getByRole('button', { name: '标记交付就绪' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '提交体验验收' })).toBeEnabled()
     expect(screen.queryByText(/交给桌宠|handed_off/)).not.toBeInTheDocument()
   })
 
@@ -616,46 +685,11 @@ describe('RigView', () => {
     await waitFor(() => {
       expect(runtimeApi.loadLive2DModel).toHaveBeenCalled()
     })
-    expect(screen.getByRole('button', { name: '提交体验验收' })).toBeEnabled()
     expect(mutationApi.recordModelStageValidation).not.toHaveBeenCalled()
     expect(mutationApi.requestModelHandoffReady).not.toHaveBeenCalled()
   })
 
-  it('shows failed acceptance submission in the global notification region', async () => {
-    const user = userEvent.setup()
-    mutationApi.recordModelStageValidation.mockRejectedValueOnce(new Error('提交体验验收失败'))
-    renderPage()
-    await waitForPage()
-
-    const submit = screen.getByRole('button', { name: '提交体验验收' })
-    await waitFor(() => expect(submit).toBeEnabled())
-    await user.click(submit)
-
-    const region = await screen.findByRole('region', { name: '通知' })
-    expect(within(region).getByRole('alert')).toHaveTextContent('提交体验验收失败')
-    expect(screen.getByTestId('handoff-ready').querySelector('[role="alert"]')).toBeNull()
-  })
-
-  it('clears probe evidence when the rig document version changes', async () => {
-    const { client } = renderPage()
-    await waitForPage()
-
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: '提交体验验收' })).toBeEnabled()
-    })
-
-    documents = [
-      documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4),
-      documentOf('doc_rig', 'rig', rigDocumentState(), LAYER_HASH, 5)
-    ]
-    await client.invalidateQueries({ queryKey: live2dKeys.documents(VERSION_ID) })
-
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: '提交体验验收' })).toBeDisabled()
-    })
-  })
-
-  it('renders one canvas-first workbench with preview, experience and handoff panels', async () => {
+  it('renders only the preview card and the assistant chat without acceptance or binding structure', async () => {
     renderPage()
     await waitForPage()
 
@@ -664,11 +698,78 @@ describe('RigView', () => {
     expect(layout.querySelectorAll('main')).toHaveLength(1)
     expect(layout.querySelector('aside[aria-label="页面上下文"]')).toBeNull()
     expect(screen.queryByTestId('stage-info-bar')).not.toBeInTheDocument()
+    expect(screen.getByTestId('rig-preview-card')).toBeInTheDocument()
     expect(screen.getByTestId('rig-canvas')).toBeInTheDocument()
     expect(screen.getByTestId('rig-experience-bar')).toBeInTheDocument()
-    expect(screen.getByTestId('live2d-stage-gate-strip')).toBeInTheDocument()
-    expect(screen.getByTestId('handoff-ready')).toBeInTheDocument()
+    expect(screen.getByText('AI 绑定助手')).toBeInTheDocument()
     expect(screen.getByTestId('workbench-actions')).toBeInTheDocument()
+    expect(screen.queryByTestId('live2d-stage-gate-strip')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('rig-acceptance-count')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('handoff-ready')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('rig-preview-tab-model')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '网格' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '参数' })).not.toBeInTheDocument()
+    expect(screen.queryByText('绑定结构')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '提交体验验收' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('rig-action-status')).not.toBeInTheDocument()
+    expect(screen.queryByText('连续播放 3 个动作，记录当前状态')).not.toBeInTheDocument()
+    expect(screen.queryByText('待机 + 自动眨眼')).not.toBeInTheDocument()
+    expect(screen.queryByText(/目标部件 \d+ 项/)).not.toBeInTheDocument()
+    expect(screen.queryByText('改动先进入审查')).not.toBeInTheDocument()
+  })
+
+  it('starts the binding assistant without target parts when the rig document has none', async () => {
+    chatApi.sessionId = null
+    chatApi.runIds = []
+    documents = [
+      documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4),
+      documentOf('doc_rig', 'rig', { ...rigDocumentState(), parameters: [], parts: [] }, LAYER_HASH, 4)
+    ]
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    const intent = screen.getByRole('textbox', { name: '绑定意图' })
+    await user.type(intent, '调整眨眼幅度')
+    const submit = screen.getByRole('button', { name: '开始 AI 绑定建议' })
+    await waitFor(() => {
+      expect(submit).toBeEnabled()
+    })
+    await user.click(submit)
+
+    await waitFor(() => {
+      expect(mutationApi.startRigAgentRun).toHaveBeenCalledWith(
+        'doc_rig',
+        expect.objectContaining({ intent: '调整眨眼幅度', targetPartIds: [] })
+      )
+    })
+  })
+
+  it('renders the current run answer inside the run panel instead of a separate message', async () => {
+    chatApi.messages = [
+      {
+        id: 'msg_user',
+        role: 'user',
+        source: 'input',
+        text: 'intent=调整眨眼幅度',
+        at: 1,
+        runId: 'agent_run_1'
+      },
+      {
+        id: 'msg_answer',
+        role: 'assistant',
+        text: '{"evidence":{"summary":"已收紧眨眼幅度"}}',
+        at: 2,
+        runId: 'agent_run_1'
+      }
+    ]
+    renderPage()
+    await waitForPage()
+
+    const panel = screen.getByTestId('agent-run-panel-agent_run_1')
+    expect(within(panel).getByText('已收紧眨眼幅度')).toBeInTheDocument()
+    expect(screen.getByText('调整眨眼幅度')).toBeInTheDocument()
+    expect(screen.getAllByText('已收紧眨眼幅度')).toHaveLength(1)
   })
 
   it('maps probe capabilities onto the experience bar and selects on activation', async () => {
@@ -691,6 +792,25 @@ describe('RigView', () => {
     expect(within(bar).getByRole('button', { name: '待机' })).toHaveAttribute('aria-pressed', 'false')
   })
 
+  it('plays the selected experience on the loaded model', async () => {
+    const user = userEvent.setup()
+    const loaded = loadedModel()
+    runtimeApi.loadLive2DModel.mockReset().mockResolvedValue(loaded)
+    renderPage()
+    await waitForPage()
+
+    const bar = await screen.findByTestId('rig-experience-bar')
+    const blink = within(bar).getByRole('button', { name: '眨眼' })
+    await waitFor(() => {
+      expect(blink).toBeEnabled()
+    })
+    await user.click(blink)
+
+    await waitFor(() => {
+      expect(loaded.playExperience).toHaveBeenCalledWith('blink')
+    })
+  })
+
   it('keeps unsupported capabilities visible but disabled in the experience bar', async () => {
     runtimeApi.loadLive2DModel
       .mockReset()
@@ -707,24 +827,6 @@ describe('RigView', () => {
       expect(row).toBeDisabled()
     }
     expect(within(bar).getByRole('button', { name: '待机' })).toBeEnabled()
-  })
-
-  it('renders acceptance gates with readable text for the current state', async () => {
-    renderPage()
-    await waitForPage()
-
-    const strip = screen.getByTestId('live2d-stage-gate-strip')
-    expect(within(strip).getByText('本页验收')).toBeInTheDocument()
-    await waitFor(() => {
-      expect(within(strip).getByTestId('live2d-stage-gate-model-load')).toHaveTextContent('通过')
-    })
-    expect(within(strip).getByTestId('live2d-stage-gate-probe')).toHaveTextContent('警告')
-    expect(within(strip).getByTestId('live2d-stage-gate-files')).toHaveTextContent('通过')
-    expect(screen.getByTestId('rig-acceptance-count')).toHaveTextContent('4 通过 1 待修')
-    expect(screen.queryByText('体验验收')).not.toBeInTheDocument()
-    expect(
-      within(screen.getByTestId('workbench-actions')).queryByRole('button', { name: '提交体验验收' })
-    ).not.toBeInTheDocument()
   })
 
   it('renders a layer root-cause path only when EditRun evidence identifies a layer cause', async () => {

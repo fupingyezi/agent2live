@@ -104,7 +104,7 @@ describe('canonical operation projection', () => {
     expect(view.rows[0]).toMatchObject({ status: 'settled', icon: 'wrench' })
   })
 
-  it('renders commands as terminal disclosures and scripts as filename-only rows', () => {
+  it('renders commands as terminal disclosures and scripts with a Chinese action', () => {
     const events: AgentRunStreamItem[] = [
       durable('operation.started', {
         kind: 'operation.started',
@@ -143,8 +143,58 @@ describe('canonical operation projection', () => {
       body: { kind: 'terminal', text: 'pnpm test' }
     })
     expect(view.rows[0]?.detail).toBeUndefined()
-    expect(view.rows[1]).toMatchObject({ label: 'script.ts', icon: 'file-code' })
+    expect(view.rows[1]).toMatchObject({ label: '执行脚本 · script.ts', icon: 'file-code' })
     expect(view.rows[1]?.body).toBeUndefined()
+  })
+
+  it('adds a Chinese action to persisted English operation titles', () => {
+    const events: AgentRunStreamItem[] = [
+      durable('operation.started', {
+        kind: 'operation.started',
+        operation: operation({
+          id: 'call_delegate',
+          kind: 'delegate',
+          title: 'rig-edit-mouth-open',
+          subtitle: 'live2d.rig.edit'
+        })
+      }),
+      durable('operation.started', {
+        kind: 'operation.started',
+        operation: operation({
+          id: 'call_script',
+          stepIndex: 2,
+          kind: 'execute',
+          title: 'script-split-skirt',
+          content: [
+            {
+              type: 'code',
+              filename: 'script-split-skirt',
+              language: 'typescript',
+              text: null,
+              showSource: false
+            }
+          ]
+        })
+      }),
+      durable('operation.started', {
+        kind: 'operation.started',
+        operation: operation({
+          id: 'call_tool',
+          stepIndex: 3,
+          kind: 'other',
+          title: 'layer.locate',
+          content: [{ type: 'text', text: 'layer.locate', format: 'plain' }]
+        })
+      })
+    ]
+
+    const view = buildAgentRunView({ events, density: 'compact', terminal: true, now: 100 })
+
+    expect(view.rows.map((row) => row.label)).toEqual([
+      '任务 · rig-edit-mouth-open',
+      '执行脚本 · script-split-skirt',
+      '工具 · layer.locate'
+    ])
   })
 
   it('falls back to legacy projection when no operation events exist', () => {

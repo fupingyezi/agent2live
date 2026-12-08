@@ -514,11 +514,11 @@ export function applyRigOperations(
   return result.state
 }
 
-/** 绑定助手运行只冻结用户意图、目标部件与发起时可见的文档版本。 */
+/** 绑定助手运行只冻结用户意图、目标部件与发起时可见的文档版本；目标部件为空表示整篇绑定文档。 */
 export const startLive2DRigAgentRunInputSchema = z
   .object({
     intent: z.string().min(1).max(4000),
-    targetPartIds: z.array(z.string().min(1).max(64)).min(1).max(256),
+    targetPartIds: z.array(z.string().min(1).max(64)).max(256),
     expectedDocumentRowVersion: z.number().int().positive(),
     sessionId: z.string().min(1).max(64).optional(),
     causedByRunId: z.string().min(1).max(64).optional(),

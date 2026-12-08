@@ -4,13 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
   ChatMessage,
-  Checkbox,
-  Field,
   InlineNotice,
-  Select,
   StatusPill,
-  TechnicalDetailsDisclosure,
-  TextField,
   useNotification,
   type StatusTone
 } from '@agent2live/ui-kit'
@@ -19,37 +14,27 @@ import {
   type AgentRunStatus,
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState,
-  type Live2DRigDocumentState,
-  type Live2DRigPart,
-  type Live2DRigParameter,
-  type RigOperation
+  type Live2DRigDocumentState
 } from '@agent2live/contracts'
 import { Box, Boxes, Play } from 'lucide-react'
 import { interruptAgentRun, queryKeys, steerAgentRun } from '@studio/api'
 import {
   AgentChat,
   AgentModelSelect,
-  agentMessageDisplays,
   AGENT_SURFACES,
   MessageActions,
+  projectAgentMessages,
   useAgentSessions
 } from '@studio/agent-chat'
 import { AgentRunPanel, AssistantChip } from '../../assistant'
 import { live2dKeys } from '../../../api/keys'
-import {
-  acceptEditRun,
-  redoLive2DDocument,
-  rejectEditRun,
-  startRigAgentRun,
-  undoLive2DDocument
-} from '../../../api/mutations'
+import { acceptEditRun, rejectEditRun, startRigAgentRun } from '../../../api/mutations'
 import { listRigAgentRuns } from '../../../api/queries'
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../../../api/types'
 import {
   rigCandidateAcceptBlockReason,
   rigCandidateSummary,
   rigLayerRootCause,
-  rigPartRows,
   type RigLayerRootCause
 } from '../../../views/RigView/rig-view'
 import styles from '../rig-components.module.scss'
@@ -69,26 +54,7 @@ export interface RigAssistantProps {
   /** 当前阶段由页面推导的助手开场白，避免助手重复拼接版本与文档事实。 */
   bindingAssistantText?: string | null
   layersHref: string
-  /** 体验探针与提交动作嵌在助手卡内，保持右栏只有一张主卡。 */
-  acceptanceSlot?: React.ReactNode
-  onApplyOperations(operations: RigOperation[]): void
   onLayerRootCauseChange?(rootCause: RigLayerRootCause | null): void
-}
-
-interface ParameterRowProps {
-  parameter: Live2DRigParameter
-  disabled: boolean
-  onSave(parameter: Live2DRigParameter): void
-  onRemove(): void
-}
-
-interface PartRowProps {
-  part: Live2DRigPart
-  layerItems: readonly Live2DLayerDocumentItem[]
-  partOptions: readonly Live2DRigPart[]
-  disabled: boolean
-  onSave(part: Live2DRigPart): void
-  onRemove(): void
 }
 
 const CANDIDATE_STATUS_LABELS: Record<Live2DEditRunDto['status'], string> = {
@@ -121,16 +87,6 @@ function deliveryTimeText(value: string): string {
   return `${String(month)} 月 ${String(day)} 日 ${hours}:${minutes}`
 }
 
-function numberValue(value: string): number | null {
-  if (value.trim().length === 0) return null
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : null
-}
-
-function parameterRangeValid(min: number | null, max: number | null, defaultValue: number | null): boolean {
-  return min !== null && max !== null && defaultValue !== null && min <= defaultValue && defaultValue <= max
-}
-
 function rootCauseText(cause: RigLayerRootCause, layerItems: readonly Live2DLayerDocumentItem[]): string {
   const names = cause.layerIds.map(
     (layerId) => layerItems.find((item) => item.id === layerId)?.name ?? layerId
@@ -142,135 +98,9 @@ function rootCauseText(cause: RigLayerRootCause, layerItems: readonly Live2DLaye
   return location.length === 0 ? summary : `${summary}（${location.join(' · ')}）`
 }
 
-const ParameterRow: React.FC<ParameterRowProps> = ({ parameter, disabled, onSave, onRemove }) => {
-  const [min, setMin] = React.useState(String(parameter.min))
-  const [max, setMax] = React.useState(String(parameter.max))
-  const [defaultValue, setDefaultValue] = React.useState(String(parameter.defaultValue))
-
-  React.useEffect(() => {
-    setMin(String(parameter.min))
-    setMax(String(parameter.max))
-    setDefaultValue(String(parameter.defaultValue))
-  }, [parameter.id, parameter.min, parameter.max, parameter.defaultValue])
-
-  const minValue = numberValue(min)
-  const maxValue = numberValue(max)
-  const defaultValueNumber = numberValue(defaultValue)
-  const valid = parameterRangeValid(minValue, maxValue, defaultValueNumber)
-
-  return (
-    <article className={styles.parameterRow} data-testid={`rig-parameter-${parameter.id}`}>
-      <header className={styles.rowTitle}>
-        <span className={styles.rowId}>{parameter.id}</span>
-        <span className={styles.row}>
-          <Button size="sm" variant="quiet" disabled={disabled} onClick={onRemove}>
-            {`删除参数 ${parameter.id}`}
-          </Button>
-        </span>
-      </header>
-      <div className={styles.formGrid}>
-        <Field label={`${parameter.id} 最小值`}>
-          <TextField inputMode="decimal" value={min} disabled={disabled} onValueChange={setMin} />
-        </Field>
-        <Field label={`${parameter.id} 最大值`}>
-          <TextField inputMode="decimal" value={max} disabled={disabled} onValueChange={setMax} />
-        </Field>
-        <Field label={`${parameter.id} 默认值`}>
-          <TextField
-            inputMode="decimal"
-            value={defaultValue}
-            disabled={disabled}
-            onValueChange={setDefaultValue}
-          />
-        </Field>
-      </div>
-      {!valid ? <InlineNotice tone="danger">参数范围必须满足 min ≤ 默认值 ≤ max。</InlineNotice> : null}
-      <div className={styles.row}>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={disabled || !valid}
-          onClick={() => {
-            if (!valid || minValue === null || maxValue === null || defaultValueNumber === null) return
-            onSave({ id: parameter.id, min: minValue, max: maxValue, defaultValue: defaultValueNumber })
-          }}
-        >
-          {`保存参数 ${parameter.id}`}
-        </Button>
-      </div>
-    </article>
-  )
-}
-
-const PartRow: React.FC<PartRowProps> = ({ part, layerItems, partOptions, disabled, onSave, onRemove }) => {
-  const [layerIds, setLayerIds] = React.useState<string[]>(part.layerIds)
-  const [parentId, setParentId] = React.useState(part.parentId ?? '')
-
-  React.useEffect(() => {
-    setLayerIds(part.layerIds)
-    setParentId(part.parentId ?? '')
-  }, [part.id, part.layerIds.join(','), part.parentId])
-
-  const parentOptions = partOptions.filter((candidate) => candidate.id !== part.id)
-
-  return (
-    <article className={styles.partRow} data-testid={`rig-part-${part.id}`}>
-      <header className={styles.rowTitle}>
-        <span className={styles.rowId}>{part.id}</span>
-        <Button size="sm" variant="quiet" disabled={disabled} onClick={onRemove}>
-          {`删除部件 ${part.id}`}
-        </Button>
-      </header>
-      <fieldset className={styles.targets}>
-        <legend className={styles.targetsLegend}>部件图层</legend>
-        {layerItems.map((item) => (
-          <Checkbox
-            key={item.id}
-            className={styles.checkboxRow}
-            aria-label={`部件图层 ${item.name}`}
-            checked={layerIds.includes(item.id)}
-            disabled={disabled}
-            onCheckedChange={(checked) =>
-              setLayerIds((current) =>
-                checked
-                  ? [...new Set([...current, item.id])]
-                  : current.filter((layerId) => layerId !== item.id)
-              )
-            }
-          >
-            {item.name}
-          </Checkbox>
-        ))}
-      </fieldset>
-      <Field label={`${part.id} 父部件`}>
-        <Select value={parentId} disabled={disabled} onValueChange={setParentId}>
-          <option value="">无（根部件）</option>
-          {parentOptions.map((candidate) => (
-            <option key={candidate.id} value={candidate.id}>
-              {candidate.id}
-            </option>
-          ))}
-        </Select>
-      </Field>
-      <div className={styles.row}>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={disabled}
-          onClick={() => {
-            onSave({ id: part.id, layerIds, parentId: parentId.length > 0 ? parentId : null })
-          }}
-        >
-          {`保存部件 ${part.id}`}
-        </Button>
-      </div>
-    </article>
-  )
-}
-
 /**
- * 绑定助手优先承接意图和候选审查；参数、部件和文档证据收在绑定结构里，
- * AI 候选与手工编辑走同一文档编辑链，任何候选在用户接受前都不会写入文档。
+ * 绑定助手承接绑定意图、对话和候选审查；
+ * AI 候选只有经用户接受才会写入绑定文档。
  */
 export const RigAssistant: React.FC<RigAssistantProps> = ({
   versionId,
@@ -285,8 +115,6 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   activeExperienceLabel = '待机',
   bindingAssistantText = null,
   layersHref,
-  acceptanceSlot,
-  onApplyOperations,
   onLayerRootCauseChange
 }) => {
   const queryClient = useQueryClient()
@@ -297,13 +125,6 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   const [runId, setRunId] = React.useState<string | null>(null)
   const [runStatus, setRunStatus] = React.useState<AgentRunStatus | null>(null)
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
-  const [parameterId, setParameterId] = React.useState('')
-  const [parameterMin, setParameterMin] = React.useState('0')
-  const [parameterMax, setParameterMax] = React.useState('1')
-  const [parameterDefault, setParameterDefault] = React.useState('0')
-  const [partId, setPartId] = React.useState('')
-  const [partLayerIds, setPartLayerIds] = React.useState<string[]>([])
-  const [partParentId, setPartParentId] = React.useState('')
   const intentRef = React.useRef<HTMLTextAreaElement | null>(null)
   const chat = useAgentSessions({
     surface: AGENT_SURFACES.rig,
@@ -390,7 +211,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
 
   const startAssistant = (intentText = chat.draft): void => {
     const intent = intentText.trim()
-    if (intent.length === 0 || targetPartIds.length === 0) return
+    if (intent.length === 0) return
     void runAction('start', async () => {
       const started = await startRigAgentRun(document.id, {
         intent,
@@ -463,52 +284,8 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     })
   }
 
-  const undoEdit = (): void => {
-    void runAction('undo', async () => {
-      await undoLive2DDocument(document.id, document.rowVersion)
-      await refreshDocumentData()
-    })
-  }
-
-  const redoEdit = (): void => {
-    void runAction('redo', async () => {
-      await redoLive2DDocument(document.id, document.rowVersion)
-      await refreshDocumentData()
-    })
-  }
-
-  const addParameter = (): void => {
-    const min = numberValue(parameterMin)
-    const max = numberValue(parameterMax)
-    const defaultValue = numberValue(parameterDefault)
-    if (parameterId.trim().length === 0 || !parameterRangeValid(min, max, defaultValue)) return
-    if (min === null || max === null || defaultValue === null) return
-    onApplyOperations([
-      { type: 'add_parameter', parameter: { id: parameterId.trim(), min, max, defaultValue } }
-    ])
-    setParameterId('')
-  }
-
-  const addPart = (): void => {
-    if (partId.trim().length === 0) return
-    onApplyOperations([
-      {
-        type: 'add_part',
-        part: {
-          id: partId.trim(),
-          layerIds: partLayerIds,
-          parentId: partParentId.length > 0 ? partParentId : null
-        }
-      }
-    ])
-    setPartId('')
-    setPartLayerIds([])
-    setPartParentId('')
-  }
-
   const controlsDisabled = busy || busyAction !== null || modelUpdating
-  const startDisabled = controlsDisabled || chat.draft.trim().length === 0 || targetPartIds.length === 0
-  const partRows = rigPartRows(state, layerItems)
+  const startDisabled = controlsDisabled || chat.draft.trim().length === 0
   const synced = !state.needsRebind && state.sourceLayerContentHash !== null
   const latestCandidate = candidates[0] ?? null
   const latestRootCause = latestCandidate === null ? null : rigLayerRootCause(latestCandidate.evidence)
@@ -521,7 +298,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
         ? '图层像素需要补齐，绑定页暂无法处理，请返回图层页调整。'
         : latestCandidate !== null
           ? '绑定改动已就绪，确认后可应用。'
-          : '选定目标部件后描述希望调整的动作。'
+          : '描述希望调整的动作。'
   const statusBadge = modelUpdating
     ? { label: '更新中', tone: 'accent' as StatusTone }
     : !synced
@@ -533,10 +310,24 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           : { label: '已绑定图层', tone: 'success' as StatusTone }
   const deliveredTime = deliveredAt === null ? null : deliveryTimeText(deliveredAt)
   const runActive = runId !== null && (runStatus === null || !isTerminalRunStatus(runStatus))
-  const displays = agentMessageDisplays(chat.messages, {
+  const projection = projectAgentMessages(chat.messages, {
     intentKey: 'intent',
-    fallbackIntent: chatIntent
+    fallbackIntent: chatIntent,
+    answerRunId: runId
   })
+  const displays = projection.displays
+  const runAnswer = projection.answer
+  const answerRetryTarget = displays.filter((display) => display.role === 'user').at(-1)
+  const answerActions =
+    runAnswer === null ? undefined : (
+      <MessageActions
+        role="assistant"
+        text={runAnswer}
+        {...(answerRetryTarget === undefined
+          ? {}
+          : { onRetry: () => startAssistant(answerRetryTarget.text) })}
+      />
+    )
   const chips = (
     <>
       <AssistantChip icon={<Box size={12} aria-hidden="true" />}>
@@ -548,37 +339,6 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
       </AssistantChip>
     </>
   )
-  const targetContext = (
-    <TechnicalDetailsDisclosure
-      className={styles.targetDisclosure ?? ''}
-      summary={`目标部件 ${String(targetPartIds.length)} 项`}
-    >
-      <fieldset className={styles.targets} disabled={controlsDisabled}>
-        <legend className={styles.targetsLegend}>目标部件</legend>
-        {state.parts.length === 0 ? (
-          <span className={styles.muted}>先添加绑定部件。</span>
-        ) : (
-          state.parts.map((part) => (
-            <Checkbox
-              key={part.id}
-              className={styles.checkboxRow}
-              aria-label={`目标部件 ${part.id}`}
-              checked={targetPartIds.includes(part.id)}
-              disabled={controlsDisabled}
-              onCheckedChange={(checked) =>
-                setTargetPartIds((current) =>
-                  checked ? [...new Set([...current, part.id])] : current.filter((id) => id !== part.id)
-                )
-              }
-            >
-              {part.id}
-            </Checkbox>
-          ))
-        )}
-      </fieldset>
-    </TechnicalDetailsDisclosure>
-  )
-
   return (
     <div className={styles.column}>
       <AgentChat
@@ -613,9 +373,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           ) : null
         }
         headerStatus={<StatusPill label={statusBadge.label} tone={statusBadge.tone} />}
-        context={targetContext}
         composerReferences={chips}
-        composerHint={targetPartIds.length === 0 ? '先选择目标部件' : '改动先进入审查'}
         composerDisabled={controlsDisabled}
         modelSelect={() => (
           <AgentModelSelect
@@ -681,6 +439,8 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             runId={runId}
             title="绑定助手运行"
             name="绑定助手"
+            answer={runAnswer}
+            {...(answerActions === undefined ? {} : { answerActions })}
             onRunStatusChange={handleRunStatusChange}
           />
         ) : null}
@@ -748,229 +508,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             </article>
           )
         })}
-        {acceptanceSlot ?? null}
       </AgentChat>
-
-      <TechnicalDetailsDisclosure summary="绑定结构">
-        <div className={styles.stack}>
-          <p className={styles.muted}>
-            {synced ? '绑定与当前图层内容一致。' : '当前绑定需要重做：参数与动作保留。'}
-          </p>
-          <header className={styles.cardHeader}>
-            <span className={styles.subTitle}>
-              {`${String(state.parameters.length)} 参数 · ${String(state.parts.length)} 部件`}
-            </span>
-            <span className={styles.row}>
-              <Button
-                size="sm"
-                variant="quiet"
-                data-testid="document-undo"
-                disabled={controlsDisabled}
-                onClick={undoEdit}
-              >
-                撤销上次编辑
-              </Button>
-              <Button
-                size="sm"
-                variant="quiet"
-                data-testid="document-redo"
-                disabled={controlsDisabled}
-                onClick={redoEdit}
-              >
-                重做编辑
-              </Button>
-            </span>
-          </header>
-
-          <section className={styles.stack} aria-label="绑定部件列表">
-            <h3 className={styles.subTitle}>绑定部件</h3>
-            {partRows.length === 0 ? (
-              <p className={styles.muted}>没有绑定部件；可在下方添加，或让 AI 生成改动。</p>
-            ) : (
-              <ul className={styles.list}>
-                {partRows.map((part) => (
-                  <li key={part.id} className={styles.listItem} data-testid={`rig-part-row-${part.id}`}>
-                    <div className={styles.itemTitle}>
-                      <span className={styles.rowId}>{part.id}</span>
-                      <span className={styles.muted}>
-                        {part.parentId === null ? '根部件' : `父级 ${part.parentId}`}
-                      </span>
-                    </div>
-                    <span className={styles.muted}>
-                      {part.layerNames.length === 0 ? '未引用图层' : part.layerNames.join('、')}
-                    </span>
-                    {part.missingLayerIds.length > 0 ? (
-                      <span className={styles.error}>缺少图层：{part.missingLayerIds.join('、')}</span>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section className={styles.stack} aria-label="绑定参数">
-            <h3 className={styles.subTitle}>参数</h3>
-            {state.parameters.length === 0 ? (
-              <p className={styles.muted}>还没有参数；参数范围决定模型可驱动的取值。</p>
-            ) : (
-              state.parameters.map((parameter) => (
-                <ParameterRow
-                  key={parameter.id}
-                  parameter={parameter}
-                  disabled={controlsDisabled}
-                  onSave={(next) =>
-                    onApplyOperations([
-                      {
-                        type: 'set_parameter',
-                        parameterId: next.id,
-                        min: next.min,
-                        max: next.max,
-                        defaultValue: next.defaultValue
-                      }
-                    ])
-                  }
-                  onRemove={() =>
-                    onApplyOperations([{ type: 'remove_parameter', parameterId: parameter.id }])
-                  }
-                />
-              ))
-            )}
-            <div className={styles.formGrid}>
-              <Field label="新参数 id">
-                <TextField value={parameterId} disabled={controlsDisabled} onValueChange={setParameterId} />
-              </Field>
-              <Field label="新参数最小值">
-                <TextField
-                  inputMode="decimal"
-                  value={parameterMin}
-                  disabled={controlsDisabled}
-                  onValueChange={setParameterMin}
-                />
-              </Field>
-              <Field label="新参数最大值">
-                <TextField
-                  inputMode="decimal"
-                  value={parameterMax}
-                  disabled={controlsDisabled}
-                  onValueChange={setParameterMax}
-                />
-              </Field>
-              <Field label="新参数默认值">
-                <TextField
-                  inputMode="decimal"
-                  value={parameterDefault}
-                  disabled={controlsDisabled}
-                  onValueChange={setParameterDefault}
-                />
-              </Field>
-            </div>
-            <div className={styles.row}>
-              <Button size="sm" variant="secondary" disabled={controlsDisabled} onClick={addParameter}>
-                添加参数
-              </Button>
-            </div>
-          </section>
-
-          <section className={styles.stack} aria-label="绑定部件编辑">
-            <h3 className={styles.subTitle}>部件</h3>
-            {state.parts.length === 0 ? (
-              <p className={styles.muted}>还没有绑定部件；部件把图层归入可驱动的结构。</p>
-            ) : (
-              state.parts.map((part) => (
-                <PartRow
-                  key={part.id}
-                  part={part}
-                  layerItems={layerItems}
-                  partOptions={state.parts}
-                  disabled={controlsDisabled}
-                  onSave={(next) =>
-                    onApplyOperations([
-                      {
-                        type: 'set_part',
-                        partId: next.id,
-                        layerIds: next.layerIds,
-                        parentId: next.parentId
-                      }
-                    ])
-                  }
-                  onRemove={() => onApplyOperations([{ type: 'remove_part', partId: part.id }])}
-                />
-              ))
-            )}
-            <Field label="新部件 id">
-              <TextField value={partId} disabled={controlsDisabled} onValueChange={setPartId} />
-            </Field>
-            <fieldset className={styles.targets}>
-              <legend className={styles.targetsLegend}>新部件图层</legend>
-              {layerItems.map((item) => (
-                <Checkbox
-                  key={item.id}
-                  className={styles.checkboxRow}
-                  aria-label={`新部件图层 ${item.name}`}
-                  checked={partLayerIds.includes(item.id)}
-                  disabled={controlsDisabled}
-                  onCheckedChange={(checked) =>
-                    setPartLayerIds((current) =>
-                      checked
-                        ? [...new Set([...current, item.id])]
-                        : current.filter((layerId) => layerId !== item.id)
-                    )
-                  }
-                >
-                  {item.name}
-                </Checkbox>
-              ))}
-            </fieldset>
-            <Field label="新部件父部件">
-              <Select value={partParentId} disabled={controlsDisabled} onValueChange={setPartParentId}>
-                <option value="">无（根部件）</option>
-                {state.parts.map((part) => (
-                  <option key={part.id} value={part.id}>
-                    {part.id}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <div className={styles.row}>
-              <Button size="sm" variant="secondary" disabled={controlsDisabled} onClick={addPart}>
-                添加部件
-              </Button>
-            </div>
-          </section>
-
-          <section className={styles.stack} aria-label="绑定技术证据">
-            <h3 className={styles.subTitle}>绑定信息</h3>
-            <dl className={styles.metaList}>
-              <div>
-                <dt>源图层 hash</dt>
-                <dd>{state.sourceLayerContentHash ?? '未记录'}</dd>
-              </div>
-              <div>
-                <dt>需要重新绑定</dt>
-                <dd>{state.needsRebind ? '是' : '否'}</dd>
-              </div>
-              <div>
-                <dt>结构验证</dt>
-                <dd>{state.validation.passed ? '通过' : '阻塞'}</dd>
-              </div>
-            </dl>
-            {state.validation.blockers.length > 0 ? (
-              <ul className={styles.validationList} aria-label="绑定验证阻塞">
-                {state.validation.blockers.map((blocker) => (
-                  <li key={blocker}>{blocker}</li>
-                ))}
-              </ul>
-            ) : null}
-            {state.validation.warnings.length > 0 ? (
-              <ul className={`${styles.validationList} ${styles.warningList}`} aria-label="绑定验证警告">
-                {state.validation.warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
-              </ul>
-            ) : null}
-          </section>
-        </div>
-      </TechnicalDetailsDisclosure>
     </div>
   )
 }

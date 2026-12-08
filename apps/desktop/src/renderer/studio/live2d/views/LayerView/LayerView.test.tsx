@@ -387,7 +387,7 @@ describe('LayerView', () => {
     expect(within(inventory).getByText('front hair')).toBeInTheDocument()
     expect(within(inventory).queryByText('old candidate layer')).not.toBeInTheDocument()
     expect(screen.getByTestId('layer-inventory-count')).toHaveTextContent('5 层')
-    expect(screen.getByTestId('layer-action-status')).not.toHaveTextContent('改动尚未就绪')
+    expect(screen.queryByTestId('layer-action-status')).not.toBeInTheDocument()
   })
 
   it('treats direct source use as a completed preparation source', async () => {
@@ -457,7 +457,7 @@ describe('LayerView', () => {
 
     const actions = screen.getByTestId('workbench-actions')
     expect(within(actions).getByRole('button', { name: '采用这套图层' })).toBeDisabled()
-    expect(within(actions).getByTestId('layer-action-status')).toHaveTextContent('缺少必需角色：嘴')
+    expect(within(actions).queryByTestId('layer-action-status')).not.toBeInTheDocument()
   })
 
   it('keeps a stale candidate visible but refuses to adopt it', async () => {
@@ -473,7 +473,7 @@ describe('LayerView', () => {
 
     const actions = screen.getByTestId('workbench-actions')
     expect(within(actions).getByRole('button', { name: '采用这套图层' })).toBeDisabled()
-    expect(within(actions).getByTestId('layer-action-status')).toHaveTextContent('图层已变化')
+    expect(within(actions).queryByTestId('layer-action-status')).not.toBeInTheDocument()
   })
 
   it('cancels an in-flight PSD upload without writing the layer document', async () => {
@@ -950,8 +950,7 @@ describe('LayerView', () => {
       expect(screen.getByText(step)).toBeInTheDocument()
     }
     expect(screen.getByTestId('layer-inventory-count')).toHaveTextContent('计算中')
-    expect(screen.getByTestId('layer-action-status')).toHaveTextContent('已用时')
-    expect(screen.getByTestId('layer-action-status')).toHaveTextContent('可离开，任务在后台继续')
+    expect(screen.queryByTestId('layer-action-status')).not.toBeInTheDocument()
 
     const actions = screen.getByTestId('workbench-actions')
     await user.click(within(actions).getByRole('button', { name: '取消分解' }))
@@ -983,7 +982,7 @@ describe('LayerView', () => {
     expect(screen.getByText('分解服务不可用：连接超时，未返回图层。可重试或导入 PSD。')).toBeInTheDocument()
     expect(screen.getByTestId('layer-inventory-count')).toHaveTextContent('0 层')
     expect(screen.getByText('分解没有返回图层')).toBeInTheDocument()
-    expect(screen.getByTestId('layer-action-status')).toHaveTextContent('已保留错误记录')
+    expect(screen.queryByTestId('layer-action-status')).not.toBeInTheDocument()
     expect(screen.queryByTestId('psd-import-control')).not.toBeInTheDocument()
     expect(screen.queryByTestId('agent-run-panel-agent_run_failed')).not.toBeInTheDocument()
 

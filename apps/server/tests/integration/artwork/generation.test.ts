@@ -745,6 +745,8 @@ describe('generation jobs', () => {
         errorCode: string | null
         errorMessage: string | null
       }
+      expect(settled.run.status).toBe('failed')
+      expect(settled.run.errorCode).toBe('PROVIDER_UNAVAILABLE')
       expect(body.status).toBe('failed')
       expect(body.errorCode).toBe('PROVIDER_UNAVAILABLE')
       expect(body.errorMessage).toContain('模型服务暂时不可用')
