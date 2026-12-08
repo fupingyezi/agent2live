@@ -887,7 +887,7 @@ describe('PsdView', () => {
     expect(layerAssistantLine).not.toHaveTextContent(/[你我]|？|先|然后|并且|再/)
 
     const actionBar = screen.getByTestId('workbench-actions')
-    expect(within(actionBar).getByRole('button', { name: '导出 PSD' })).toBeDisabled()
+    expect(within(actionBar).queryByRole('button', { name: '导出 PSD' })).not.toBeInTheDocument()
   })
 
   it('starts with no selected layers and toggles multi-selection from layer clicks', async () => {

@@ -486,7 +486,7 @@ describe('RigView', () => {
     expect(await screen.findByTestId('rig-binding-banner')).toBeInTheDocument()
     expect(screen.getByText('图层已改，绑定需要重做')).toBeInTheDocument()
     expect(screen.getByText(/当前绑定按改动前的内容生成/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '标记交付就绪' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '完成' })).not.toBeInTheDocument()
 
     const actions = within(screen.getByTestId('workbench-actions'))
     expect(actions.getByRole('button', { name: '重新绑定' })).toBeEnabled()
@@ -663,18 +663,27 @@ describe('RigView', () => {
 
     const actions = within(screen.getByTestId('workbench-actions'))
     expect(actions.getByRole('button', { name: '重新构建' })).toBeEnabled()
-    expect(actions.getByRole('button', { name: '重新标记交付就绪' })).toBeDisabled()
+    expect(actions.getByRole('button', { name: '已完成' })).toBeDisabled()
     expect(screen.getByTestId('rig-page')).toHaveAttribute('data-build-id', 'bld_1')
   })
 
-  it('keeps delivery disabled from Binder success alone', async () => {
+  it('completes the binding stage without stage validation evidence', async () => {
+    const user = userEvent.setup()
     renderPage()
     await waitForPage()
 
     await waitFor(() => {
       expect(runtimeApi.loadLive2DModel).toHaveBeenCalled()
     })
-    expect(screen.getByRole('button', { name: '标记交付就绪' })).toBeDisabled()
+    const actions = within(screen.getByTestId('workbench-actions'))
+    const complete = actions.getByRole('button', { name: '完成' })
+    expect(complete).toBeEnabled()
+    await user.click(complete)
+
+    await waitFor(() => {
+      expect(mutationApi.requestModelHandoffReady).toHaveBeenCalledWith(VERSION_ID, 'bld_1', 5)
+    })
+    expect(mutationApi.recordModelStageValidation).not.toHaveBeenCalled()
     expect(screen.queryByText(/交给桌宠|handed_off/)).not.toBeInTheDocument()
   })
 
@@ -887,7 +896,7 @@ describe('RigView', () => {
     expect(screen.getByTestId('rig-experience-bar').querySelectorAll('button:disabled')).toHaveLength(6)
 
     const actions = within(screen.getByTestId('workbench-actions'))
-    expect(actions.queryByRole('button', { name: '标记交付就绪' })).not.toBeInTheDocument()
+    expect(actions.queryByRole('button', { name: '完成' })).not.toBeInTheDocument()
     await user.click(actions.getByRole('button', { name: '取消更新' }))
     await waitFor(() => {
       expect(mutationApi.cancelModelBuildJob).toHaveBeenCalledWith('job_update')
@@ -902,7 +911,7 @@ describe('RigView', () => {
     expect((await screen.findAllByText('已标记交付就绪')).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/模型 第 1 版保留/).length).toBeGreaterThan(0)
     const actions = within(screen.getByTestId('workbench-actions'))
-    expect(actions.getByRole('button', { name: '重新标记交付就绪' })).toBeDisabled()
+    expect(actions.getByRole('button', { name: '已完成' })).toBeDisabled()
     expect(screen.queryByText(/交给桌宠|handed_off|桌宠已加载/)).not.toBeInTheDocument()
   })
 })

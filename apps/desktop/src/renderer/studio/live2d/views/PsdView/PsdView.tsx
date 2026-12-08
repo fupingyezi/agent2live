@@ -556,9 +556,6 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
       }
       actionBar={
         <ActionBar busy={actionBusy} testId="psd-action-bar">
-          <Button size="sm" variant="quiet" disabled title="当前阶段暂不支持导出 PSD">
-            导出 PSD
-          </Button>
           {activeCandidate === null ? (
             <>
               <Button variant="secondary" disabled={!canUndo || actionBusy} onClick={undo}>

@@ -372,7 +372,7 @@ describe('live2d external model import', () => {
     }
   })
 
-  it('previews the imported build and only becomes handoff_ready after stage validation', async () => {
+  it('previews the imported build and becomes handoff_ready without stage validation', async () => {
     const fixture = await importFixture()
     const { ctx, seed, service } = fixture
     try {
@@ -389,46 +389,10 @@ describe('live2d external model import', () => {
       })
 
       const imported = ctx.services.live2dBuilds.get(result.buildId)
-      const early = thrown(() =>
-        ctx.services.live2dBuilds.markHandoffReady(
-          seed.live2dProjectVersionId,
-          imported.id,
-          imported.rowVersion,
-          IDS
-        )
-      )
-      expect(early.code).toBe('REQUEST_INVALID')
-      expect(early.details).toMatchObject({ reason: 'stage validation evidence is missing' })
-
-      const staged = ctx.services.live2dBuilds.recordStageValidation(
-        result.buildId,
-        {
-          modelLoaded: true,
-          idlePassed: true,
-          probes: {
-            idle: { passed: true, required: true },
-            motion: { passed: true, required: true },
-            expression: { passed: true, required: true }
-          },
-          parameterIds: [
-            'ParamAngleX',
-            'ParamAngleY',
-            'ParamAngleZ',
-            'ParamEyeLOpen',
-            'ParamEyeROpen',
-            'ParamMouthOpenY',
-            'ParamBreath'
-          ]
-        },
-        imported.rowVersion,
-        IDS
-      )
-      expect(staged.status).toBe('validation_pending')
-
       const version = ctx.services.live2dBuilds.markHandoffReady(
         seed.live2dProjectVersionId,
-        staged.id,
-        staged.rowVersion,
+        imported.id,
+        imported.rowVersion,
         IDS
       )
       expect(version.stage).toBe('handoff_ready')

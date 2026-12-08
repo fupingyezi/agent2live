@@ -42,6 +42,9 @@ const BINDER_SOURCE_KIND = 'binder'
 
 const STAGE_REQUIRED_PROBES: readonly string[] = ['idle']
 
+/** 完成交付只推进构建与版本状态；阶段验收证据仍按构建保存，暂不作为前置条件。 */
+const REQUIRE_STAGE_VALIDATION_ON_HANDOFF = false
+
 interface BuildRow {
   id: string
   live2d_project_version_id: string
@@ -745,49 +748,51 @@ export class Live2DBuildService {
         reason: `build is not awaiting handoff: ${row.status}`
       })
     }
-    const evidence = parseJsonObject(row.stage_validation_json, 'build validation is not an object')
-    if (
-      evidence['schemaVersion'] !== STAGE_VALIDATION_SCHEMA ||
-      evidence['modelLoaded'] !== true ||
-      evidence['idlePassed'] !== true
-    ) {
-      throw new AppError('REQUEST_INVALID', { reason: 'stage validation evidence is missing' })
-    }
-    const probes = isPlainObject(evidence['probes']) ? evidence['probes'] : {}
-    const artifact = this.deps.db
-      .prepare('select capabilities_json from model_artifacts where model_build_id = ?')
-      .get(buildId) as ArtifactCapabilityRow | undefined
-    const capabilities =
-      artifact === undefined
-        ? {}
-        : parseJsonObject(artifact.capabilities_json, 'artifact capabilities are malformed')
-    for (const probe of requiredProbeNames(capabilities, probes)) {
-      if (!probePassed(probes[probe])) {
-        throw new AppError('REQUEST_INVALID', { reason: `required probe did not pass: ${probe}` })
+    if (REQUIRE_STAGE_VALIDATION_ON_HANDOFF) {
+      const evidence = parseJsonObject(row.stage_validation_json, 'build validation is not an object')
+      if (
+        evidence['schemaVersion'] !== STAGE_VALIDATION_SCHEMA ||
+        evidence['modelLoaded'] !== true ||
+        evidence['idlePassed'] !== true
+      ) {
+        throw new AppError('REQUEST_INVALID', { reason: 'stage validation evidence is missing' })
       }
-    }
-    const staticValidation = isPlainObject(evidence[STATIC_VALIDATION_KEY])
-      ? evidence[STATIC_VALIDATION_KEY]
-      : null
-    const requiredParameters = new Set<string>(LIVE2D_STANDARD_PARAMETERS)
-    if (row.source_kind === 'binder') {
-      for (const parameter of requiredParameterIds(
-        parseJsonObject(row.rig_state_json, 'build rig state is not an object')
-      )) {
+      const probes = isPlainObject(evidence['probes']) ? evidence['probes'] : {}
+      const artifact = this.deps.db
+        .prepare('select capabilities_json from model_artifacts where model_build_id = ?')
+        .get(buildId) as ArtifactCapabilityRow | undefined
+      const capabilities =
+        artifact === undefined
+          ? {}
+          : parseJsonObject(artifact.capabilities_json, 'artifact capabilities are malformed')
+      for (const probe of requiredProbeNames(capabilities, probes)) {
+        if (!probePassed(probes[probe])) {
+          throw new AppError('REQUEST_INVALID', { reason: `required probe did not pass: ${probe}` })
+        }
+      }
+      const staticValidation = isPlainObject(evidence[STATIC_VALIDATION_KEY])
+        ? evidence[STATIC_VALIDATION_KEY]
+        : null
+      const requiredParameters = new Set<string>(LIVE2D_STANDARD_PARAMETERS)
+      if (row.source_kind === 'binder') {
+        for (const parameter of requiredParameterIds(
+          parseJsonObject(row.rig_state_json, 'build rig state is not an object')
+        )) {
+          requiredParameters.add(parameter)
+        }
+      }
+      for (const parameter of staticDeclaredParameters(staticValidation)) {
         requiredParameters.add(parameter)
       }
-    }
-    for (const parameter of staticDeclaredParameters(staticValidation)) {
-      requiredParameters.add(parameter)
-    }
-    const missing = missingParameterIds([...requiredParameters], stageParameterIds(evidence, probes))
-    if (missing.length > 0) {
-      throw new AppError('REQUEST_INVALID', {
-        reason: `stage validation is missing required parameters: ${missing.slice(0, 5).join(', ')}`.slice(
-          0,
-          200
-        )
-      })
+      const missing = missingParameterIds([...requiredParameters], stageParameterIds(evidence, probes))
+      if (missing.length > 0) {
+        throw new AppError('REQUEST_INVALID', {
+          reason: `stage validation is missing required parameters: ${missing.slice(0, 5).join(', ')}`.slice(
+            0,
+            200
+          )
+        })
+      }
     }
     if (this.computeCurrentInputHash(projectVersionId, row) !== row.input_hash) {
       throw new AppError('REQUEST_INVALID', { reason: 'build inputs changed since snapshot' })

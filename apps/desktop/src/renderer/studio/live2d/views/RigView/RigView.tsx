@@ -19,6 +19,7 @@ import { live2dKeys } from '../../api/keys'
 import {
   cancelModelBuildJob,
   patchLive2DDocument,
+  requestModelHandoffReady,
   startModelBuild,
   undoLive2DDocument
 } from '../../api/mutations'
@@ -201,7 +202,14 @@ export const RigView: React.FC<RigViewProps> = ({
     } catch (error) {
       notify({
         tone: 'danger',
-        title: action === 'bind' ? '重新绑定失败' : action === 'build' ? '模型构建启动失败' : '模型操作失败',
+        title:
+          action === 'bind'
+            ? '重新绑定失败'
+            : action === 'build'
+              ? '模型构建启动失败'
+              : action === 'complete'
+                ? '完成失败'
+                : '模型操作失败',
         message: failureText(error)
       })
     } finally {
@@ -382,6 +390,20 @@ export const RigView: React.FC<RigViewProps> = ({
   const activeExperienceLabel = EXPERIENCE_ROWS.find((row) => row.id === activeExperience)?.label ?? '待机'
   const busyForActions = busy !== null || acceptance.submitting || acceptance.handingOff
   const canUndo = busy !== null || rigDocument === null
+  // 构建通过校验即可完成；体验验收证据不再作为完成前置条件。
+  const completableBuild =
+    selectedBuild !== null && selectedBuild.status === 'validation_pending' ? selectedBuild : null
+  const completeModel = (): void => {
+    if (completableBuild === null) return
+    void runAction('complete', async () => {
+      await requestModelHandoffReady(versionId, completableBuild.id, completableBuild.rowVersion)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: live2dKeys.builds(versionId) }),
+        queryClient.invalidateQueries({ queryKey: live2dKeys.version(versionId) }),
+        queryClient.invalidateQueries({ queryKey: live2dKeys.build(completableBuild.id) })
+      ])
+    })
+  }
   const rebuildButton =
     builds.length === 0 ? null : (
       <Button
@@ -457,7 +479,7 @@ export const RigView: React.FC<RigViewProps> = ({
               </Button>
               {rebuildButton}
               <Button variant="primary" size="sm" disabled title="需要先构建新模型">
-                重新标记交付就绪
+                已完成
               </Button>
             </>
           ) : (
@@ -469,10 +491,11 @@ export const RigView: React.FC<RigViewProps> = ({
               <Button
                 variant="primary"
                 size="sm"
-                disabled={!acceptance.ready || busyForActions}
-                onClick={acceptance.deliver}
+                data-testid="rig-complete-action"
+                disabled={completableBuild === null || busyForActions}
+                onClick={completeModel}
               >
-                标记交付就绪
+                完成
               </Button>
             </>
           )}

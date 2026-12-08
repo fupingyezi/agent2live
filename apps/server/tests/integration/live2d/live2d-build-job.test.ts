@@ -766,38 +766,24 @@ describe('stage validation and handoff ready', () => {
     }
   })
 
-  it('requires persisted passing probes before handoff', async () => {
+  it('completes handoff without persisted stage evidence', async () => {
     const { fixture, build } = await readyBuild()
     const { ctx } = fixture
     try {
-      const withoutValidation = thrownError(() =>
-        ctx.services.live2dBuilds.markHandoffReady(fixture.versionId, build.id, build.rowVersion, IDS)
-      )
-      expect(withoutValidation.code).toBe('REQUEST_INVALID')
-
-      const failing = ctx.services.live2dBuilds.recordStageValidation(
+      const version = ctx.services.live2dBuilds.markHandoffReady(
+        fixture.versionId,
         build.id,
-        {
-          modelLoaded: true,
-          idlePassed: true,
-          probes: { ...probes, motion: { passed: false } },
-          parameterIds
-        },
         build.rowVersion,
         IDS
       )
-      const blocked = thrownError(() =>
-        ctx.services.live2dBuilds.markHandoffReady(fixture.versionId, build.id, failing.rowVersion, IDS)
-      )
-      expect(blocked.code).toBe('REQUEST_INVALID')
-      expect(ctx.services.live2dBuilds.get(build.id).status).toBe('validation_pending')
-      expect(ctx.services.live2dProjects.getVersion(fixture.versionId).stage).toBe('rig')
+      expect(version.stage).toBe('handoff_ready')
+      expect(ctx.services.live2dBuilds.get(build.id).status).toBe('handoff_ready')
     } finally {
       await ctx.close()
     }
   })
 
-  it('rejects stage evidence that does not include the required parameter set', async () => {
+  it('keeps recorded stage evidence without blocking handoff', async () => {
     const { fixture, build } = await readyBuild()
     const { ctx } = fixture
     try {
@@ -812,13 +798,16 @@ describe('stage validation and handoff ready', () => {
         build.rowVersion,
         IDS
       )
-      const error = thrownError(() =>
-        ctx.services.live2dBuilds.markHandoffReady(fixture.versionId, build.id, recorded.rowVersion, IDS)
+      const version = ctx.services.live2dBuilds.markHandoffReady(
+        fixture.versionId,
+        build.id,
+        recorded.rowVersion,
+        IDS
       )
-      expect(error.code).toBe('REQUEST_INVALID')
-      expect(String(error.details['reason'])).toMatch(/missing required parameters/)
-      expect(ctx.services.live2dBuilds.get(build.id).status).toBe('validation_pending')
-      expect(ctx.services.live2dProjects.getVersion(fixture.versionId).stage).toBe('rig')
+      expect(version.stage).toBe('handoff_ready')
+      const handed = ctx.services.live2dBuilds.get(build.id)
+      expect(handed.status).toBe('handoff_ready')
+      expect(handed.stageValidation).toMatchObject({ parameterIds: ['ParamAngleX'] })
     } finally {
       await ctx.close()
     }
