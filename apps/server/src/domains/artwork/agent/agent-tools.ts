@@ -13,6 +13,7 @@ import type { ProviderConnectionService } from '../../provider'
 import type { ProviderInvocationService } from '../../provider'
 import type { ProviderRegistry } from '../../provider'
 import { providerFailureDetail, providerFailureMessage } from '../../provider'
+import { generateValidatedImages } from '../../../application/agent/image-provider'
 
 export interface ArtworkImageGenerationToolDeps {
   assets: Pick<AssetService, 'openContent'>
@@ -99,8 +100,9 @@ async function runGeneration(
     model: request.model.modelId
   })
   try {
-    const providerResult = await provider.generate(
-      {
+    const providerResult = await generateValidatedImages({
+      provider,
+      request: {
         prompt: request.compiled.prompt,
         ...(request.compiled.negativePrompt ? { negativePrompt: request.compiled.negativePrompt } : {}),
         referenceImages: references,
@@ -108,12 +110,12 @@ async function runGeneration(
         size: request.size,
         ...(request.seed === null ? {} : { seed: request.seed })
       },
-      {
+      context: {
         requestId: context.runId,
         signal: context.signal,
         timeoutMs: 120_000
       }
-    )
+    })
     input.invocations.succeed(invocationId, {
       latencyMs: input.clock.now() - startedAt
     })

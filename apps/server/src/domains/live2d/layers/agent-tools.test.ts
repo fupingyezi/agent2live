@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import sharp from 'sharp'
-import { live2dLayerDocumentStateSchema } from '@agent2live/contracts'
+import { live2dLayerDocumentStateSchema, sha256Hex } from '@agent2live/contracts'
 import {
   createLayerAssetGenerateCallback,
   inspectSelectionMask,
@@ -206,7 +206,15 @@ describe('createLayerAssetGenerateCallback', () => {
           return {
             generate: async () => ({
               model: selection.modelId,
-              images: [{ data: image, mimeType: 'image/png', width: 100, height: 100 }]
+              images: [
+                {
+                  data: image,
+                  mimeType: 'image/png',
+                  sha256: sha256Hex(image),
+                  width: 100,
+                  height: 100
+                }
+              ]
             })
           }
         }

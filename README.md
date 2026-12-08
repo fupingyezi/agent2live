@@ -147,7 +147,8 @@ pnpm install
 Cubism Core 不进入仓库和发行包，需从 [Live2D 官方](https://www.live2d.com/sdk/download/web/) 下载后本地安装：
 
 ```bash
-CUBISM_CORE_SOURCE=/path/to/live2dcubismcore.min.js node scripts/install-cubism-core.mjs
+正式应用在打包时内置已获许可的 `live2dcubismcore.min.js`，最终用户无需设置环境变量或单独选择文件。开发构建可用下面的命令预置静态资源：
+node scripts/install-cubism-core.mjs /path/to/live2dcubismcore.min.js
 ```
 
 不涉及 Live2D 渲染的开发（契约、server、提示词工作台）可以跳过这一步。

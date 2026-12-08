@@ -26,6 +26,7 @@ import {
   type RunViewRow
 } from '@studio/agent-run'
 import { failureText } from '@studio/components'
+import { EDIT_RUN_STATUS_TONES } from '../../../edit-run-presentation'
 import {
   answerAgentRun,
   decideAgentApproval,
@@ -113,14 +114,6 @@ const EDIT_RUN_STATUS_LABELS: Record<Live2DEditRunDto['status'], string> = {
   rejected: '已拒绝',
   stale: '基准已变化',
   failed: '失败'
-}
-
-const EDIT_RUN_STATUS_TONES: Record<Live2DEditRunDto['status'], StatusTone> = {
-  preview_ready: 'accent',
-  accepted: 'success',
-  rejected: 'neutral',
-  stale: 'warning',
-  failed: 'danger'
 }
 
 type StopStatus = 'cancelled' | 'failed' | 'unknown_outcome'

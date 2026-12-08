@@ -1,15 +1,7 @@
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Button,
-  ChatMessage,
-  InlineNotice,
-  StatusPill,
-  Thumbnail,
-  useNotification,
-  type StatusTone
-} from '@agent2live/ui-kit'
+import { Button, ChatMessage, InlineNotice, StatusPill, Thumbnail, useNotification } from '@agent2live/ui-kit'
 import {
   isTerminalRunStatus,
   type AgentRunStatus,
@@ -77,14 +69,6 @@ interface LayerCandidateCardProps {
   onAccept(candidateId: string): void
   onReject(candidateId: string): void
   onRefine(intent: string): void
-}
-
-const STATUS_TONES: Record<Live2DEditRunDto['status'], StatusTone> = {
-  preview_ready: 'accent',
-  accepted: 'success',
-  rejected: 'neutral',
-  stale: 'warning',
-  failed: 'danger'
 }
 
 function evidenceSummary(candidate: Live2DEditRunDto): string | null {

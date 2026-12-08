@@ -10,8 +10,7 @@ import type {
   StartLive2DSeeThroughRunInput,
   StartModelBuildInput
 } from '@agent2live/contracts'
-import { newIdempotencyKey } from '@studio/api'
-import { live2dApi } from './client'
+import { api as live2dApi, newIdempotencyKey } from '@studio/api'
 import { getLive2DProject } from './queries'
 import type {
   Live2DDocumentDto,

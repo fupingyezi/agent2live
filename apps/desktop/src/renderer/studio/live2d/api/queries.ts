@@ -1,5 +1,4 @@
-import type { ItemsResponse } from '@studio/api'
-import { live2dApi, withSignal } from './client'
+import { api as live2dApi, withSignal, type ItemsResponse } from '@studio/api'
 import type {
   Live2DAuditDto,
   Live2DDocumentDto,

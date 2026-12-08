@@ -14,6 +14,7 @@ import { GenerationModal } from '@studio/art/components'
 describe('Studio public module entry points', () => {
   it('resolves stable APIs through the shared path aliases', () => {
     expect(IPC_CHANNELS.getLocalServiceInfo).toBe('local-service:get-info')
+    expect(IPC_CHANNELS.openPet).toBe('window:open-pet')
     expect(mountModel).toBeTypeOf('function')
     expect(queryKeys).toBeTypeOf('object')
     expect(StudioError).toBeTypeOf('function')

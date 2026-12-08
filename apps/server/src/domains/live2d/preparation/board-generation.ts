@@ -23,6 +23,7 @@ import type { Live2DProjectService } from '../projects'
 import { requireImageSelection, portraitImageSize } from '../image-selection'
 import { live2dBoardPromptHash } from './board-prompt'
 import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
+import { generateValidatedImages } from '../../../application/agent/image-provider'
 
 const FINALIZE_GRACE_MS = 30_000
 
@@ -312,8 +313,9 @@ export function createBoardGenerateCallback(input: BoardGenerateCallbackDeps) {
       const source = input.assets.openContent(
         boardSourceAssetId(document.state, input.sourceArtworkAssetId(value.projectVersionId))
       )
-      const result = await provider.generate(
-        {
+      const result = await generateValidatedImages({
+        provider,
+        request: {
           prompt: [
             prompt,
             '输出一张单角色、正面中性站姿、完整主视图。',
@@ -329,8 +331,8 @@ export function createBoardGenerateCallback(input: BoardGenerateCallbackDeps) {
           count: 1,
           size
         },
-        { requestId: context.runId, signal: context.signal }
-      )
+        context: { requestId: context.runId, signal: context.signal }
+      })
       const generated = result.images[0]
       if (generated === undefined) {
         throw new AppError('LIVE2D_AUDIT_INVALID_OUTPUT', {

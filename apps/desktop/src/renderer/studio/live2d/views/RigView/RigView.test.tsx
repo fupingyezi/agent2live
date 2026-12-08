@@ -433,7 +433,8 @@ describe('RigView', () => {
     await waitFor(() => {
       expect(runtimeApi.loadLive2DModel).toHaveBeenCalledWith(
         expect.any(HTMLCanvasElement),
-        'agent2live-model://models/bld_1/Haru.model3.json'
+        'agent2live-model://models/bld_1/Haru.model3.json',
+        {}
       )
     })
     await waitFor(() => {

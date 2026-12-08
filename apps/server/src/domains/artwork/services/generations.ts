@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import {
   newId,
@@ -421,10 +420,6 @@ export class GenerationService {
       validation: Record<string, unknown>
     }> = []
     for (const [index, image] of images.entries()) {
-      const sha256 = createHash('sha256').update(image.data).digest('hex')
-      if (sha256 !== image.sha256) {
-        throw new AppError('ART_IMAGE_INVALID', { reasons: ['sha256 mismatch'] })
-      }
       if (image.width < 64 || image.height < 64 || image.width > 8192 || image.height > 8192) {
         throw new AppError('ART_IMAGE_INVALID', { reasons: ['dimension out of range'] })
       }
@@ -452,7 +447,7 @@ export class GenerationService {
           width: image.width,
           height: image.height,
           mimeType: image.mimeType,
-          sha256,
+          sha256: image.sha256,
           providerRequestId: providerResult.providerRequestId,
           model: providerResult.model
         }

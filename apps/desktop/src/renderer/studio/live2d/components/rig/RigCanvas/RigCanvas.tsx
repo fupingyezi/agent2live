@@ -5,7 +5,7 @@ import {
   type Live2DExperienceId,
   type LoadedLive2D
 } from '@agent2live/live2d-runtime'
-import { InlineNotice, Spinner } from '@agent2live/ui-kit'
+import { Button, InlineNotice, Spinner } from '@agent2live/ui-kit'
 import type { ModelBuildDto } from '../../../api/types'
 import type { RigProbeRecord } from '../../../views/RigView/rig-view'
 import styles from '../rig-components.module.scss'
@@ -49,6 +49,7 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
   const loadedRef = React.useRef<LoadedLive2D | null>(null)
   const [status, setStatus] = React.useState<CanvasStatus>('empty')
   const [loadError, setLoadError] = React.useState<string | null>(null)
+  const [importingCore, setImportingCore] = React.useState(false)
 
   const buildId = build?.id ?? null
   const inputHash = build?.inputHash ?? null
@@ -66,7 +67,13 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
 
     const load = async (): Promise<void> => {
       try {
-        const loaded = await loadLive2DModel(canvas, modelUrl)
+        const loaded = await loadLive2DModel(
+          canvas,
+          modelUrl,
+          window.agent2live?.cubismCoreUrl === undefined
+            ? {}
+            : { cubismCoreUrl: window.agent2live.cubismCoreUrl }
+        )
         if (cancelled) {
           try {
             loaded.model.destroy()
@@ -126,6 +133,20 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
 
   const missingCore = status === 'missing_core'
   const visibleError = error ?? (status === 'error' ? loadError : null)
+  const selectCore = (): void => {
+    if (window.agent2live?.selectCubismCore === undefined) return
+    setImportingCore(true)
+    void window.agent2live
+      .selectCubismCore()
+      .then((result) => {
+        if (result.imported) window.location.reload()
+      })
+      .catch(() => {
+        setStatus('error')
+        setLoadError('CUBISM_CORE_INVALID')
+      })
+      .finally(() => setImportingCore(false))
+  }
 
   return (
     <section
@@ -160,7 +181,12 @@ export const RigCanvas: React.FC<RigCanvasProps> = ({
         {missingCore ? (
           <div className={styles.overlay}>
             <InlineNotice tone="warning">
-              缺少 Cubism Core，模型预览不可用。把 live2dcubismcore.min.js 放到应用目录后重新加载。
+              <div>
+                <p>缺少 Cubism Core，模型预览暂不可用。</p>
+                <Button size="sm" busy={importingCore} onClick={selectCore}>
+                  选择 Cubism Core 文件
+                </Button>
+              </div>
             </InlineNotice>
           </div>
         ) : null}

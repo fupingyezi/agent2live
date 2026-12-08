@@ -94,13 +94,7 @@ export const LAYER_ROLE_LABELS: Record<Live2DLayerRole, string> = {
   other: '其他'
 }
 
-export const LAYER_CANDIDATE_STATUS_LABELS: Record<Live2DEditRunDto['status'], string> = {
-  preview_ready: '待审查',
-  accepted: '已采用',
-  rejected: '已拒绝',
-  stale: '基准已变化',
-  failed: '失败'
-}
+export { EDIT_RUN_STATUS_LABELS as LAYER_CANDIDATE_STATUS_LABELS } from '../../edit-run-presentation'
 
 const FAILED_RUN_STATUSES = new Set<AgentRunStatus>(['failed', 'cancelled', 'unknown_outcome'])
 

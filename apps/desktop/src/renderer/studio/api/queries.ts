@@ -54,7 +54,7 @@ function getLocalServiceInfo(): ReturnType<NonNullable<Window['agent2live']>['ge
 
 export const api = new ApiClient({ getLocalServiceInfo })
 
-function withSignal(signal?: AbortSignal): { signal?: AbortSignal } {
+export function withSignal(signal?: AbortSignal): { signal?: AbortSignal } {
   return signal === undefined ? {} : { signal }
 }
 

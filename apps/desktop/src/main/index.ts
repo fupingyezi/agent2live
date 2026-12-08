@@ -1,8 +1,10 @@
-import { app, BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow, dialog, protocol } from 'electron'
 import { join } from 'node:path'
 import { createPetWindow, createStudioWindow } from './windows'
 import { registerSecretIpc, registerWindowIpc } from './ipc'
-import { registerModelProtocol, registerModelScheme } from './model-protocol'
+import { registerModelProtocol } from './model-protocol'
+import { registerCoreProtocol } from './core-protocol'
+import { registerAppSchemes } from './app-schemes'
 import { cleanupDraftSecrets } from './secrets'
 import { startSidecar, stopSidecar, watchSidecarForDev } from './sidecar'
 
@@ -17,7 +19,7 @@ if (process.env.AGENT2LIVE_E2E === '1' && process.env.AGENT2LIVE_DATA_DIR) {
 }
 
 // Custom schemes must be registered as privileged before the app becomes ready.
-registerModelScheme()
+registerAppSchemes((schemes) => protocol.registerSchemesAsPrivileged(schemes))
 
 function modelRoot(): string | null {
   return process.env.AGENT2LIVE_MODEL_ROOT ?? null
@@ -30,6 +32,7 @@ function shouldOpenPet(): boolean {
 async function bootstrap(): Promise<void> {
   cleanupDraftSecrets()
   registerModelProtocol(modelRoot)
+  registerCoreProtocol(app.getPath('userData'))
   registerWindowIpc()
   registerSecretIpc()
   if (process.env.AGENT2LIVE_SKIP_SIDECAR !== '1') {

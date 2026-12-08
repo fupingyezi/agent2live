@@ -4,9 +4,7 @@ import type {
   AgentSessionSummaryDto,
   PatchAgentSessionInput
 } from '@agent2live/contracts'
-import { live2dApi, withSignal } from '../live2d/api/client'
-import type { WithIsoTimestamps } from '@studio/api'
-import { newIdempotencyKey } from '@studio/api'
+import { api as live2dApi, newIdempotencyKey, withSignal, type WithIsoTimestamps } from '@studio/api'
 
 export type AgentSessionViewDto = WithIsoTimestamps<AgentSessionDto>
 

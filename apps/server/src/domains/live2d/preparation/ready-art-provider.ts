@@ -7,6 +7,7 @@ import type { ProviderConnectionService } from '../../provider'
 import type { ProviderRegistry } from '../../provider'
 import type { Live2DDocumentService } from '../documents'
 import { preparationPlanHashOfState, readPreparationPlan, type PreparationSpec } from './planner'
+import { generateValidatedImages } from '../../../application/agent/image-provider'
 
 export const READY_ART_SOURCE_REF_PREFIX = 'live2d-ready-art'
 
@@ -69,8 +70,9 @@ export function createReadyArtGenerateCallback(input: ReadyArtGenerateCallbackDe
     const selection = requireImageSelection(input.connections)
     const provider = await input.registry.image(selection.providerConnectionId, selection)
     const artwork = input.assets.openContent(input.sourceArtworkAssetId(value.projectVersionId))
-    const result = await provider.generate(
-      {
+    const result = await generateValidatedImages({
+      provider,
+      request: {
         prompt: planPrompt(plan, target.data),
         negativePrompt: planNegativePrompt(plan),
         referenceImages: [
@@ -83,8 +85,8 @@ export function createReadyArtGenerateCallback(input: ReadyArtGenerateCallbackDe
         count: 1,
         size: portraitImageSize(selection, target.data.bodyRange === 'full_body' ? 'full_body' : 'other')
       },
-      { requestId: context.runId, signal: context.signal }
-    )
+      context: { requestId: context.runId, signal: context.signal }
+    })
     const candidates: ReadyArtGenerationResult['candidates'] = []
     for (const image of result.images) {
       const ingested = await input.assets.ingestGenerated({

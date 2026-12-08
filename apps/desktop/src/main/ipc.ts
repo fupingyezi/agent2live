@@ -1,9 +1,17 @@
-import { ipcMain } from 'electron'
+import { app, dialog, ipcMain } from 'electron'
+import { readFile } from 'node:fs/promises'
 import { IPC_CHANNELS } from '@desktop/shared'
-import { getPetWindow, getPetWindowState, getStudioWindow, setPetClickThrough } from './windows'
+import {
+  createPetWindow,
+  getPetWindow,
+  getPetWindowState,
+  getStudioWindow,
+  setPetClickThrough
+} from './windows'
 import { getSidecarInfo } from './sidecar'
 import { secretRefSchema, secretStoreSchema } from './schema'
 import { getSecretVault } from './secrets'
+import { storeCubismCore } from './cubism-core'
 
 function assertPetSender(senderId: number): void {
   const pet = getPetWindow()
@@ -28,6 +36,29 @@ export function registerWindowIpc(): void {
     assertPetSender(event.sender.id)
     if (typeof value !== 'boolean') throw new Error('click-through value must be boolean')
     return setPetClickThrough(value)
+  })
+  ipcMain.handle(IPC_CHANNELS.openPet, (event) => {
+    assertStudioSender(event.sender.id)
+    createPetWindow()
+    return getPetWindowState()
+  })
+  ipcMain.handle(IPC_CHANNELS.selectCubismCore, async (event) => {
+    assertStudioSender(event.sender.id)
+    const studio = getStudioWindow()
+    const result =
+      studio === null
+        ? await dialog.showOpenDialog({
+            properties: ['openFile'],
+            filters: [{ name: 'Cubism Core', extensions: ['js'] }]
+          })
+        : await dialog.showOpenDialog(studio, {
+            properties: ['openFile'],
+            filters: [{ name: 'Cubism Core', extensions: ['js'] }]
+          })
+    const file = result.filePaths[0]
+    if (result.canceled || file === undefined) return { imported: false }
+    storeCubismCore(app.getPath('userData'), await readFile(file))
+    return { imported: true }
   })
   ipcMain.handle(IPC_CHANNELS.getLocalServiceInfo, () => {
     const info = getSidecarInfo()

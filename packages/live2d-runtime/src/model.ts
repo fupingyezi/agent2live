@@ -53,8 +53,12 @@ function fitModel(app: Application, model: Live2DModel): void {
   model.y = height
 }
 
-export async function loadLive2DModel(canvas: HTMLCanvasElement, url: string): Promise<LoadedLive2D> {
-  await loadCubismCore()
+export async function loadLive2DModel(
+  canvas: HTMLCanvasElement,
+  url: string,
+  options: { cubismCoreUrl?: string } = {}
+): Promise<LoadedLive2D> {
+  await loadCubismCore(options.cubismCoreUrl)
   const app = initStage(canvas)
   // `./cubism4` avoids the package's root entry, which requires the Cubism 2
   // `live2d.min.js` runtime to be present on `window`.

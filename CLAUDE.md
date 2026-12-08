@@ -31,7 +31,7 @@ pnpm api:openapi              # 生成 / 校验 docs/api/openapi.json
 pnpm native:electron          # 为 Electron 重编原生模块（better-sqlite3 等）
 ```
 
-Cubism Core 由用户本地提供、永不入库：`CUBISM_CORE_SOURCE=/path/to/live2dcubismcore.min.js node scripts/install-cubism-core.mjs`。
+Cubism Core 文件不提交到源码仓库。构建方取得并验证许可后，应把 Core 内置进打包应用，使最终用户无需配置；开发构建可用 `node scripts/install-cubism-core.mjs /path/to/live2dcubismcore.min.js` 预置静态资源。只有未内置 Core 的构建才显示应用内文件选择兜底。
 
 小改动验证到 typecheck / prettier / 相关单测为止，不要求跑 E2E。
 
@@ -89,7 +89,7 @@ zod schema + DTO 唯一事实源。包 `exports` **直接指向 TS 源码**（`.
 
 ### Renderer（apps/desktop/src/renderer）
 
-两个入口：`studio/`（工作台主窗口）与 `pet/`（透明桌宠窗口，`AGENT2LIVE_OPEN_PET=1` 才开）。页面在 `studio/routes/<Name>Page/`，路由集中在 `studio/App.tsx`；提示词工作台在 `studio/art/`（Zustand draft store + TanStack Query）。
+两个入口：`studio/`（工作台主窗口）与 `pet/`（透明桌宠窗口）。正式用户从 Studio 主导航打开桌宠；`AGENT2LIVE_OPEN_PET=1` 仅用于自动化启动。页面在 `studio/routes/<Name>Page/`，路由集中在 `studio/App.tsx`；提示词工作台在 `studio/art/`（Zustand draft store + TanStack Query）。
 
 导入别名（`tsconfig.paths.json`，由 `check-module-boundaries.mjs` 强制）：
 

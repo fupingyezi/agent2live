@@ -2,9 +2,11 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'nod
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
-const source = process.env.CUBISM_CORE_SOURCE
+const source = process.argv[2] ?? process.env.CUBISM_CORE_SOURCE
 if (!source || !existsSync(source)) {
-  console.error('Cubism Core not found. Set CUBISM_CORE_SOURCE to a user-provided live2dcubismcore.min.js.')
+  console.error(
+    'Cubism Core not found. Pass a local live2dcubismcore.min.js path: node scripts/install-cubism-core.mjs /path/to/file.'
+  )
   process.exit(1)
 }
 const targetDir = join('apps', 'desktop', 'src', 'renderer', 'public', 'live2d')

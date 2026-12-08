@@ -19,6 +19,7 @@ import { requireImageSelection } from '../image-selection'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { locateLayerOnArtwork, layerLocateInputSchema, layerLocateResultSchema } from './locate'
 import type { LayerPreviewService } from './preview-service'
+import { generateValidatedImages } from '../../../application/agent/image-provider'
 
 export const LIVE2D_LAYER_AGENT_TOOL_VERSION = '1.0.0'
 
@@ -598,15 +599,16 @@ export function createLayerAssetGenerateCallback(
       const reference = input.assets.openContent(assetId)
       return { mimeType: reference.asset.mediaType, data: reference.bytes, role: 'reference' as const }
     })
-    const result = await provider.generate(
-      {
+    const result = await generateValidatedImages({
+      provider,
+      request: {
         prompt: value.prompt,
         referenceImages,
         count: 1,
         size: `${value.width}x${value.height}`
       },
-      { requestId: context.runId, signal: context.signal }
-    )
+      context: { requestId: context.runId, signal: context.signal }
+    })
     const image = result.images[0]
     if (!image) {
       throw new AppError('PROVIDER_INVALID_RESPONSE', { reason: 'image provider returned no image' })

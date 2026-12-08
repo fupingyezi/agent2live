@@ -28,6 +28,7 @@ import {
   useAgentSessions
 } from '@studio/agent-chat'
 import { AgentRunPanel, AssistantChip } from '../../assistant'
+import { EDIT_RUN_STATUS_LABELS, EDIT_RUN_STATUS_TONES } from '../../../edit-run-presentation'
 import { live2dKeys } from '../../../api/keys'
 import { acceptEditRun, rejectEditRun, startRigAgentRun } from '../../../api/mutations'
 import { listRigAgentRuns } from '../../../api/queries'
@@ -55,22 +56,6 @@ export interface RigAssistantProps {
   bindingAssistantText?: string | null
   layersHref: string
   onLayerRootCauseChange?(rootCause: RigLayerRootCause | null): void
-}
-
-const CANDIDATE_STATUS_LABELS: Record<Live2DEditRunDto['status'], string> = {
-  preview_ready: '待审查',
-  accepted: '已采用',
-  rejected: '已拒绝',
-  stale: '基准已变化',
-  failed: '失败'
-}
-
-const CANDIDATE_STATUS_TONES: Record<Live2DEditRunDto['status'], StatusTone> = {
-  preview_ready: 'accent',
-  accepted: 'success',
-  rejected: 'neutral',
-  stale: 'warning',
-  failed: 'danger'
 }
 
 function rootCauseText(cause: RigLayerRootCause, layerItems: readonly Live2DLayerDocumentItem[]): string {
@@ -430,8 +415,8 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
               <header className={styles.cardHeader} data-testid="edit-run-card">
                 <h4 className={styles.subTitle}>绑定改动</h4>
                 <StatusPill
-                  label={CANDIDATE_STATUS_LABELS[candidate.status]}
-                  tone={CANDIDATE_STATUS_TONES[candidate.status]}
+                  label={EDIT_RUN_STATUS_LABELS[candidate.status]}
+                  tone={EDIT_RUN_STATUS_TONES[candidate.status]}
                 />
               </header>
               <p className={styles.candidateSummary}>{summary?.summary ?? candidate.intent}</p>

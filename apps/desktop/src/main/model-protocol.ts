@@ -9,15 +9,6 @@ import {
 
 const MODEL_SCHEME = 'agent2live-model'
 
-export function registerModelScheme(): void {
-  protocol.registerSchemesAsPrivileged([
-    {
-      scheme: MODEL_SCHEME,
-      privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true }
-    }
-  ])
-}
-
 /** 构建产物解压在数据目录下；协议根与用户配置的模型目录并列受信。 */
 function live2dModelRoot(): string {
   const dataDir = process.env.AGENT2LIVE_DATA_DIR ?? app.getPath('userData')

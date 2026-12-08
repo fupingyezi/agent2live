@@ -47,8 +47,9 @@ export const StudioAppShell: React.FC<EmptyProps> = () => {
               id: 'pets',
               label: '桌宠',
               icon: <Rabbit />,
-              disabled: true,
-              onSelect: () => undefined
+              onSelect: () => {
+                void window.agent2live.openPet()
+              }
             },
             {
               id: 'agent',

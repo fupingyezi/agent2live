@@ -16,6 +16,7 @@ import type { RequestIds } from '../../platform/services/request-ids'
 import type { BinderEvidence, BinderResult } from './rig/binder'
 import { buildZipArchive } from './rig/model-archive'
 import type { ModelBundleStore } from './rig/model-bundle-store'
+import { binderBuildInputManifest } from './build-input'
 import {
   LIVE2D_STANDARD_PARAMETERS,
   MODEL_CUBISM_CORE_VERSION,
@@ -29,8 +30,6 @@ import {
 import { parseDocumentState, type DocumentRow } from './projects'
 
 const HASH_PATTERN = /^[0-9a-f]{64}$/
-
-const BUILD_INPUT_SCHEMA_VERSION = 'live2d-build-input/1'
 
 const BUILD_VALIDATION_SCHEMA = 'live2d-build-validation/1'
 
@@ -295,9 +294,7 @@ export class Live2DBuildService {
       throw new AppError('REQUEST_INVALID', { reason: 'rig document has no layer binding' })
     }
 
-    const manifest = {
-      schemaVersion: BUILD_INPUT_SCHEMA_VERSION,
-      sourceKind: BINDER_SOURCE_KIND,
+    const manifest = binderBuildInputManifest({
       live2dProjectVersionId: projectVersionId,
       sourceArtVersionId: version.source_art_version_id,
       preparationDocumentHash: documents.preparation.content_hash,
@@ -307,7 +304,7 @@ export class Live2DBuildService {
       canvasTransform: input.canvasTransform,
       binderVersion: input.binderVersion,
       jobId: input.jobId
-    }
+    })
     const inputHash = hashCanonical(manifest)
     const buildId = input.buildId ?? newId('modelBuild')
     const now = this.deps.clock.now()
@@ -933,19 +930,22 @@ export class Live2DBuildService {
     }
     const version = this.requireVersionSource(projectVersionId)
     const documents = this.requireVersionDocuments(projectVersionId)
-    return hashCanonical({
-      schemaVersion: BUILD_INPUT_SCHEMA_VERSION,
-      sourceKind: BINDER_SOURCE_KIND,
-      live2dProjectVersionId: projectVersionId,
-      sourceArtVersionId: version.source_art_version_id,
-      preparationDocumentHash: documents.preparation.content_hash,
-      layerContentHash: documents.layers.content_hash,
-      rigContentHash: documents.rig.content_hash,
-      bindingReadyPsdAssetId: row.binding_ready_psd_asset_id,
-      canvasTransform: parseJsonObject(row.canvas_transform_json, 'build canvas transform is not an object'),
-      binderVersion: row.binder_version,
-      jobId: row.job_id
-    })
+    return hashCanonical(
+      binderBuildInputManifest({
+        live2dProjectVersionId: projectVersionId,
+        sourceArtVersionId: version.source_art_version_id,
+        preparationDocumentHash: documents.preparation.content_hash,
+        layerContentHash: documents.layers.content_hash,
+        rigContentHash: documents.rig.content_hash,
+        bindingReadyPsdAssetId: row.binding_ready_psd_asset_id,
+        canvasTransform: parseJsonObject(
+          row.canvas_transform_json,
+          'build canvas transform is not an object'
+        ),
+        binderVersion: row.binder_version,
+        jobId: row.job_id
+      })
+    )
   }
 
   private requireJob(jobId: string): void {

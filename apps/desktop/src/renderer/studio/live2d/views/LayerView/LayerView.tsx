@@ -40,6 +40,7 @@ import {
   listLive2DDocuments
 } from '../../api/queries'
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../../api/types'
+import { EDIT_RUN_STATUS_TONES } from '../../edit-run-presentation'
 import {
   AgentRunPanel,
   LayerMethodModal,
@@ -128,14 +129,6 @@ const PHASE_TONES: Record<LayerPagePhase, StatusTone> = {
   failed: 'danger'
 }
 
-const CANDIDATE_STATUS_TONES: Record<Live2DEditRunDto['status'], StatusTone> = {
-  preview_ready: 'accent',
-  accepted: 'success',
-  rejected: 'neutral',
-  stale: 'warning',
-  failed: 'danger'
-}
-
 const INVENTORY_SKELETON_COUNT = 8
 
 const LayerCandidateRow: React.FC<LayerCandidateRowProps> = ({
@@ -157,7 +150,7 @@ const LayerCandidateRow: React.FC<LayerCandidateRowProps> = ({
       <span className={styles.candidateSource}>{candidateSourceLabel(candidateSource(candidate))}</span>
       <StatusPill
         label={LAYER_CANDIDATE_STATUS_LABELS[candidate.status]}
-        tone={CANDIDATE_STATUS_TONES[candidate.status]}
+        tone={EDIT_RUN_STATUS_TONES[candidate.status]}
       />
       <span className={styles.candidateMeta}>
         {summary === null ? '内容无法读取' : `${String(summary.layerCount)} 层`}
