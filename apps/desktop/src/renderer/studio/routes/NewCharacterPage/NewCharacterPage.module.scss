@@ -75,13 +75,12 @@ section.new-character-reference-card {
 .new-character-field-stack > div {
   margin-block: 0;
 }
-.new-character-field-stack input {
+.new-character-field-stack [data-control-shell] {
   background: var(--a2l-color-accent-soft);
   border-color: transparent;
 }
-.new-character-field-stack textarea {
-  background: var(--a2l-color-accent-soft);
-  border-color: transparent;
+.new-character-field-stack [data-control-shell]:focus-within {
+  border-color: var(--a2l-color-focus);
 }
 .new-character-field-stack #character-summary {
   min-height: 232px;
@@ -104,6 +103,7 @@ section.new-character-reference-card {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   align-content: start;
+  min-height: 438px;
   padding: 10px;
   background: var(--a2l-color-surface-selected);
   border-radius: var(--a2l-radius-lg);
@@ -167,6 +167,7 @@ section.new-character-reference-card {
   bottom: 12px;
   left: 12px;
   display: flex;
+  flex-direction: column;
   gap: var(--a2l-space-2);
   align-items: center;
   z-index: 2;
@@ -259,6 +260,14 @@ label.new-character-drop-zone {
   background: var(--a2l-color-surface);
   border-color: var(--a2l-color-surface-selected);
 }
+label.new-character-add-card {
+  min-height: 0;
+  padding: 0;
+  aspect-ratio: 3 / 4;
+  background: var(--a2l-color-surface);
+  border-color: var(--a2l-color-border-strong);
+  border-radius: var(--a2l-radius-md);
+}
 .new-character-drop-zone strong {
   display: block;
 }
@@ -305,7 +314,7 @@ label.new-character-drop-zone {
   display: flex;
   gap: var(--a2l-space-4);
   align-items: center;
-  justify-content: space-between;
+  justify-content: right;
   margin-top: auto;
   padding-top: var(--a2l-space-4);
   border-top: var(--a2l-border-width) solid var(--a2l-color-border);

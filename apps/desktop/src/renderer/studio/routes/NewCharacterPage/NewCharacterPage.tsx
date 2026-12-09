@@ -7,10 +7,10 @@ import {
   Modal,
   Field,
   FileDropZone,
-  InlineNotice,
   SurfaceCard,
   Textarea,
   TextField,
+  useNotification,
   type EmptyProps
 } from '@agent2live/ui-kit'
 import {
@@ -149,6 +149,14 @@ function clearDraft(): void {
   }
 }
 
+function errorNoticeMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.code ? `${error.message}（错误码 ${error.code}）` : error.message
+  }
+  if (error instanceof Error) return error.message
+  return String(error)
+}
+
 interface ReferencePreviewProps {
   reference: CharacterReferenceDraft
   index: number
@@ -250,11 +258,11 @@ const ReferencePreviewModal: React.FC<ReferencePreviewModalProps> = ({ reference
 export const NewCharacterPage: React.FC<EmptyProps> = () => {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const { notify } = useNotification()
   const [draft, setDraft] = useState<CharacterDraft>(readDraft)
   const [references, setReferences] = useState<CharacterReferenceDraft[]>([])
   const [editingReferenceId, setEditingReferenceId] = useState<string | null>(null)
   const [previewReferenceId, setPreviewReferenceId] = useState<string | null>(null)
-  const [localError, setLocalError] = useState<string | null>(null)
 
   const updateDraft = (patch: Partial<CharacterDraft>): void => {
     setDraft((current) => {
@@ -262,30 +270,37 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
       storeDraft(next)
       return next
     })
-    setLocalError(null)
     if (mutation.isError) mutation.reset()
   }
 
   const addReferences = (files: File[]): void => {
     const available = MAX_REFERENCES - references.length
     if (available <= 0) {
-      setLocalError(`最多 ${MAX_REFERENCES} 张参考图。`)
+      notify({ tone: 'warning', title: '参考图未添加', message: `最多 ${MAX_REFERENCES} 张参考图。` })
       return
     }
     const accepted: File[] = []
+    const issues: string[] = []
     for (const file of files.slice(0, available)) {
       if (!ACCEPTED_TYPES.has(file.type)) {
-        setLocalError(`“${file.name}”不是 PNG、JPEG 或 WEBP。`)
+        issues.push(`“${file.name}”不是 PNG、JPEG 或 WEBP。`)
         continue
       }
       if (file.size > MAX_FILE_BYTES) {
-        setLocalError(`“${file.name}”超过 20MB。`)
+        issues.push(`“${file.name}”超过 20MB。`)
         continue
       }
       accepted.push(file)
     }
     if (files.length > available) {
-      setLocalError(`最多 ${MAX_REFERENCES} 张参考图，已忽略超出部分。`)
+      issues.push(`最多 ${MAX_REFERENCES} 张参考图，已忽略超出部分。`)
+    }
+    if (issues.length > 0) {
+      notify({
+        tone: 'warning',
+        title: accepted.length > 0 ? '部分参考图未添加' : '参考图未添加',
+        message: issues.join(' ')
+      })
     }
     if (accepted.length > 0) {
       setReferences((current) =>
@@ -456,6 +471,9 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
         query.set('aiJob', initialReverseRunId)
       }
       navigate(`/characters/${encodeURIComponent(character.id)}/created?${query.toString()}`)
+    },
+    onError: (error) => {
+      notify({ tone: 'danger', title: '创建角色失败', message: errorNoticeMessage(error) })
     }
   })
 
@@ -480,6 +498,9 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
         query.set('aiJob', submitted.initialReverseRunId)
       }
       navigate(`/characters/${encodeURIComponent(provisioning.characterId)}/created?${query.toString()}`)
+    },
+    onError: (error) => {
+      notify({ tone: 'danger', title: '重新提交失败', message: errorNoticeMessage(error) })
     }
   })
 
@@ -487,32 +508,26 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
     event.preventDefault()
     const cleanTitle = draft.title.trim()
     if (!cleanTitle) {
-      setLocalError('请输入角色名称。')
+      notify({ tone: 'warning', title: '无法创建角色', message: '请输入角色名称。' })
       return
     }
     if (cleanTitle.length > 100) {
-      setLocalError('角色名称不能超过 100 个字符。')
+      notify({ tone: 'warning', title: '无法创建角色', message: '角色名称不能超过 100 个字符。' })
       return
     }
     if (draft.summary.trim().length > 2000) {
-      setLocalError('角色设定不能超过 2000 个字符。')
+      notify({ tone: 'warning', title: '无法创建角色', message: '角色设定不能超过 2000 个字符。' })
       return
     }
     if (draft.supplement.trim().length > 4000) {
-      setLocalError('补充说明不能超过 4000 个字符。')
+      notify({ tone: 'warning', title: '无法创建角色', message: '补充说明不能超过 4000 个字符。' })
       return
     }
-    setLocalError(null)
     const summary = draft.summary.trim()
     mutation.mutate(summary ? { title: cleanTitle, summary } : { title: cleanTitle })
   }
 
   const provisioningError = mutation.error instanceof CharacterProvisioningError ? mutation.error : null
-  const serverError =
-    mutation.error instanceof ApiError || mutation.error instanceof CharacterProvisioningError
-      ? mutation.error.message
-      : null
-  const errorCode = mutation.error instanceof ApiError ? mutation.error.code : null
   const editingReference = references.find((reference) => reference.id === editingReferenceId) ?? null
   const previewReference = references.find((reference) => reference.id === previewReferenceId) ?? null
 
@@ -536,12 +551,7 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
     <div className={`studio-page ${styles['new-character-page']!}`}>
       <header className={styles['new-character-header']!}>
         <div>
-          <span>角色</span>
           <h1>新建角色</h1>
-        </div>
-        <div className={styles['new-character-steps']!} aria-label="创建步骤">
-          <span data-state="active">写设定</span>
-          <span data-state="upcoming">出立绘</span>
         </div>
       </header>
 
@@ -555,7 +565,7 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
                   value={draft.title}
                   maxLength={100}
                   autoFocus
-                  placeholder="给角色起个名字"
+                  placeholder="角色名称"
                   onValueChange={(title) => updateDraft({ title })}
                 />
               </Field>
@@ -592,17 +602,7 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
             }
           >
             <div className={styles['new-character-reference-grid']!}>
-              {references.map((reference, index) => (
-                <ReferencePreview
-                  key={reference.id}
-                  reference={reference}
-                  index={index}
-                  onEdit={(selected) => setEditingReferenceId(selected.id)}
-                  onPreview={(selected) => setPreviewReferenceId(selected.id)}
-                  onRemove={removeReference}
-                />
-              ))}
-              {references.length < MAX_REFERENCES ? (
+              {references.length === 0 ? (
                 <FileDropZone
                   label="上传参考图"
                   accept="image/png,image/jpeg,image/webp"
@@ -617,62 +617,70 @@ export const NewCharacterPage: React.FC<EmptyProps> = () => {
                   <span>身份、画风、服装、配色、姿态和草图</span>
                   <small>最多 6 张，单张不超过 20MB</small>
                 </FileDropZone>
-              ) : (
+              ) : null}
+              {references.map((reference, index) => (
+                <ReferencePreview
+                  key={reference.id}
+                  reference={reference}
+                  index={index}
+                  onEdit={(selected) => setEditingReferenceId(selected.id)}
+                  onPreview={(selected) => setPreviewReferenceId(selected.id)}
+                  onRemove={removeReference}
+                />
+              ))}
+              {references.length > 0 && references.length < MAX_REFERENCES ? (
+                <FileDropZone
+                  label="上传参考图"
+                  accept="image/png,image/jpeg,image/webp"
+                  multiple
+                  onFiles={addReferences}
+                  className={styles['new-character-add-card']!}
+                >
+                  <span className={styles['new-character-add-icon']!} aria-hidden="true">
+                    +
+                  </span>
+                </FileDropZone>
+              ) : null}
+              {references.length >= MAX_REFERENCES ? (
                 <p className={styles['new-character-reference-full']!} role="status">
                   已达 6 张上限，删除后可继续上传
                 </p>
-              )}
+              ) : null}
             </div>
           </SurfaceCard>
         </div>
 
-        {localError ? (
-          <InlineNotice tone="danger">
-            <span role="alert">{localError}</span>
-          </InlineNotice>
-        ) : null}
-        {serverError ? (
-          <InlineNotice tone="danger">
-            <p role="alert">{serverError}</p>
-            {provisioningError ? (
-              <div className={styles['new-character-recovery-actions']!}>
+        {provisioningError ? (
+          <div className={styles['new-character-recovery-actions']!}>
+            <Button asChild variant="secondary">
+              <Link to={`/characters/${encodeURIComponent(provisioningError.characterId)}`}>
+                进入角色卡片
+              </Link>
+            </Button>
+            {provisioningError.projectId ? (
+              <>
                 <Button asChild variant="secondary">
-                  <Link to={`/characters/${encodeURIComponent(provisioningError.characterId)}`}>
-                    进入角色卡片
+                  <Link
+                    to={`/characters/${encodeURIComponent(provisioningError.characterId)}/art?project=${encodeURIComponent(provisioningError.projectId)}`}
+                  >
+                    打开默认造型
                   </Link>
                 </Button>
-                {provisioningError.projectId ? (
-                  <>
-                    <Button asChild variant="secondary">
-                      <Link
-                        to={`/characters/${encodeURIComponent(provisioningError.characterId)}/art?project=${encodeURIComponent(provisioningError.projectId)}`}
-                      >
-                        打开默认造型
-                      </Link>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      busy={retryMutation.isPending}
-                      busyLabel="重新提交中…"
-                      onClick={() => retryMutation.mutate(provisioningError)}
-                    >
-                      重新提交输入
-                    </Button>
-                  </>
-                ) : null}
-              </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  busy={retryMutation.isPending}
+                  busyLabel="重新提交中…"
+                  onClick={() => retryMutation.mutate(provisioningError)}
+                >
+                  重新提交输入
+                </Button>
+              </>
             ) : null}
-            {errorCode ? (
-              <p className="studio-meta">
-                错误码：<code>{errorCode}</code>
-              </p>
-            ) : null}
-          </InlineNotice>
+          </div>
         ) : null}
 
         <div className={styles['new-character-footer']!}>
-          <span className="studio-meta">设定会暂存在本机；图片不会进入浏览器输入缓存</span>
           <div className={styles['studio-form-actions']!}>
             <Button asChild variant="quiet">
               <Link to="/">取消</Link>

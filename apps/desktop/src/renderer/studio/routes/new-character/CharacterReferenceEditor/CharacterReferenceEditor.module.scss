@@ -5,6 +5,7 @@ dialog.reference-editor-modal {
   position: fixed;
   inset: 0 0 0 var(--a2l-layout-nav);
   width: auto;
+  height: 100%;
   max-width: none;
   max-height: none;
   margin: 0;
@@ -120,8 +121,11 @@ dialog.reference-editor-modal {
 }
 .reference-editor-preview-card > footer {
   background: var(--a2l-color-surface-subtle);
+  display: flex;
+  justify-content: center;
 }
 .reference-editor-image {
+  position: relative;
   display: grid;
   flex: 1 1 auto;
   min-height: 0;
@@ -129,15 +133,41 @@ dialog.reference-editor-modal {
   overflow: hidden;
   place-items: center;
 }
-.reference-editor-image img {
+.reference-editor-canvas {
   display: block;
   width: auto;
   max-width: min(434px, 100%);
   height: auto;
   max-height: min(640px, 100%);
-  object-fit: contain;
   border: var(--a2l-border-width) solid var(--a2l-color-border-strong);
   border-radius: var(--a2l-radius-md);
+}
+.reference-editor-crop-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  cursor: crosshair;
+  touch-action: none;
+}
+.reference-editor-crop-selection {
+  position: absolute;
+  background: color-mix(in srgb, var(--a2l-color-focus) 14%, transparent);
+  border: var(--a2l-border-width) dashed var(--a2l-color-focus);
+  pointer-events: none;
+}
+.reference-editor-crop-hint {
+  position: absolute;
+  top: var(--a2l-space-3);
+  left: 50%;
+  padding: var(--a2l-space-1) var(--a2l-space-3);
+  color: var(--a2l-color-text-secondary);
+  background: color-mix(in srgb, var(--a2l-color-surface) 92%, transparent);
+  border-radius: var(--a2l-radius-sm);
+  box-shadow: var(--a2l-shadow-popover);
+  font-size: var(--a2l-text-meta-size);
+  line-height: var(--a2l-text-meta-line);
+  pointer-events: none;
+  transform: translateX(-50%);
 }
 .reference-editor-tools {
   display: flex;
@@ -158,10 +188,63 @@ dialog.reference-editor-modal {
   border-radius: var(--a2l-radius-sm);
   font: inherit;
   font-size: var(--a2l-text-meta-size);
-  cursor: not-allowed;
+  cursor: pointer;
+}
+.reference-editor-tools button:hover:not(:disabled) {
+  color: var(--a2l-color-text);
+  background: var(--a2l-color-surface);
+}
+.reference-editor-tools button[aria-pressed='true'] {
+  color: var(--a2l-color-accent-strong);
+  background: var(--a2l-color-accent-soft);
 }
 .reference-editor-tools button:disabled {
+  cursor: not-allowed;
   opacity: 0.62;
+}
+.reference-editor-brightness-anchor {
+  display: inline-flex;
+  height: 100%;
+  align-items: center;
+}
+.reference-editor-brightness-anchor > [role='dialog'] {
+  top: auto;
+  bottom: calc(100% + var(--a2l-space-1));
+}
+.reference-editor-brightness {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+  min-width: 180px;
+}
+.reference-editor-brightness-header {
+  display: flex;
+  gap: var(--a2l-space-3);
+  align-items: center;
+  justify-content: space-between;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-meta-size);
+  line-height: var(--a2l-text-meta-line);
+}
+.reference-editor-brightness input[type='range'] {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--a2l-color-accent);
+}
+.reference-editor-brightness > button {
+  align-self: flex-start;
+  padding: 0;
+  color: var(--a2l-color-accent-strong);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-size: var(--a2l-text-meta-size);
+  line-height: var(--a2l-text-meta-line);
+  cursor: pointer;
+}
+.reference-editor-brightness > button:disabled {
+  color: var(--a2l-color-text-muted);
+  cursor: default;
 }
 .reference-editor-settings {
   display: flex;
