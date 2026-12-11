@@ -52,7 +52,8 @@ async function main(): Promise<void> {
       dataDir: config.dataDir,
       db,
       eventStore,
-      services
+      services,
+      exposeDefinitionDebug: process.env.AGENT_DEBUG_CONSOLE === '1'
     })
     const endpointFile = join(config.dataDir, 'runtime', 'endpoint.json')
     const address = await app.listen({ host: '127.0.0.1', port: config.port })

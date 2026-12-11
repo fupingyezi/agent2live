@@ -154,68 +154,66 @@ export function createCustomToolService(options: CustomToolServiceOptions): Cust
     }
   }
 
-  async function commitOne(input: unknown): Promise<CustomToolDto> {
+  function commitOne(input: unknown): CustomToolDto {
     const manifest = manifestOrThrow(input)
     const contentHash = contentHashOf(manifest)
-    db.transaction(() => {
-      const tool = db.prepare('select status from custom_tools where id = ?').get(manifest.id) as
-        | { status: string }
-        | undefined
-      const now = clock.now()
-      if (!tool) {
-        db.prepare(
-          `insert into custom_tools (id, current_version_id, status, row_version, created_at, updated_at)
-           values (?, null, 'ready', 1, ?, ?)`
-        ).run(manifest.id, now, now)
-      } else if (tool.status === 'deleted') {
-        throw new AppError('PET_RESOURCE_NOT_FOUND')
-      }
+    const tool = db.prepare('select status from custom_tools where id = ?').get(manifest.id) as
+      | { status: string }
+      | undefined
+    const now = clock.now()
+    if (!tool) {
+      db.prepare(
+        `insert into custom_tools (id, current_version_id, status, row_version, created_at, updated_at)
+         values (?, null, 'ready', 1, ?, ?)`
+      ).run(manifest.id, now, now)
+    } else if (tool.status === 'deleted') {
+      throw new AppError('PET_RESOURCE_NOT_FOUND')
+    }
 
-      const existing = db
-        .prepare(
-          `select id, version, content_hash, manifest_json from custom_tool_versions
-           where tool_id = ? and version = ?`
-        )
-        .get(manifest.id, manifest.version) as VersionRow | undefined
-      let versionId: string
-      if (existing) {
-        if (existing.content_hash !== contentHash) {
-          throw new AppError('REQUEST_INVALID', { reason: 'custom_tool_version_conflict' })
-        }
-        versionId = existing.id
-      } else {
-        versionId = ids.next('customToolVersion')
-        db.prepare(
-          `insert into custom_tool_versions
-           (id, tool_id, version, name, description, manifest_json, input_schema_json,
-            content_hash, side_effect, approval, created_at)
-           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(
-          versionId,
-          manifest.id,
-          manifest.version,
-          manifest.name,
-          manifest.description,
-          JSON.stringify(manifest),
-          JSON.stringify(manifest.inputSchema),
-          contentHash,
-          manifest.sideEffect,
-          manifest.approval,
-          now
-        )
+    const existing = db
+      .prepare(
+        `select id, version, content_hash, manifest_json from custom_tool_versions
+         where tool_id = ? and version = ?`
+      )
+      .get(manifest.id, manifest.version) as VersionRow | undefined
+    let versionId: string
+    if (existing) {
+      if (existing.content_hash !== contentHash) {
+        throw new AppError('REQUEST_INVALID', { reason: 'custom_tool_version_conflict' })
       }
+      versionId = existing.id
+    } else {
+      versionId = ids.next('customToolVersion')
       db.prepare(
-        `update custom_tools
-         set current_version_id = ?, status = 'ready', row_version = row_version + 1, updated_at = ?
-         where id = ?`
-      ).run(versionId, now, manifest.id)
-      db.prepare(
-        `insert into pet_extension_settings
-         (extension_kind, extension_id, version, content_hash, enabled, row_version, updated_at)
-         values ('tool', ?, ?, ?, 0, 1, ?)
-         on conflict(extension_kind, extension_id, version) do nothing`
-      ).run(manifest.id, manifest.version, contentHash, now)
-    })()
+        `insert into custom_tool_versions
+         (id, tool_id, version, name, description, manifest_json, input_schema_json,
+          content_hash, side_effect, approval, created_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        versionId,
+        manifest.id,
+        manifest.version,
+        manifest.name,
+        manifest.description,
+        JSON.stringify(manifest),
+        JSON.stringify(manifest.inputSchema),
+        contentHash,
+        manifest.sideEffect,
+        manifest.approval,
+        now
+      )
+    }
+    db.prepare(
+      `update custom_tools
+       set current_version_id = ?, status = 'ready', row_version = row_version + 1, updated_at = ?
+       where id = ?`
+    ).run(versionId, now, manifest.id)
+    db.prepare(
+      `insert into pet_extension_settings
+       (extension_kind, extension_id, version, content_hash, enabled, row_version, updated_at)
+       values ('tool', ?, ?, ?, 0, 1, ?)
+       on conflict(extension_kind, extension_id, version) do nothing`
+    ).run(manifest.id, manifest.version, contentHash, now)
     const dto = dtoFor(manifest.id)
     if (!dto) throw new AppError('PET_RESOURCE_NOT_FOUND')
     return dto
@@ -291,9 +289,7 @@ export function createCustomToolService(options: CustomToolServiceOptions): Cust
     preview,
     async commit(input) {
       const values = Array.isArray(input) ? input : [input]
-      const results: CustomToolDto[] = []
-      for (const value of values) results.push(await commitOne(value))
-      return results
+      return db.transaction(() => values.map(commitOne))()
     },
     list() {
       return currentRows()

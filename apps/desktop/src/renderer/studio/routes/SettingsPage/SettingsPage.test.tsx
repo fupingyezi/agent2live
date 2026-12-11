@@ -2,6 +2,7 @@
 
 import React from 'react'
 import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -65,5 +66,13 @@ describe('settings pages', () => {
     expect(await screen.findByRole('combobox', { name: '文件访问' })).toHaveValue('ask')
     expect(screen.getByRole('combobox', { name: '网络访问' })).toHaveValue('deny')
     expect(screen.getByRole('combobox', { name: '桌宠能力' })).toHaveValue('allow')
+  })
+
+  it('confirms before expanding a high-risk permission', async () => {
+    renderAt('/settings/permissions')
+    const network = await screen.findByRole('combobox', { name: '网络访问' })
+    await userEvent.selectOptions(network, 'allow')
+    expect(screen.getByRole('dialog')).toHaveTextContent('允许高风险权限')
+    expect(network).toHaveValue('deny')
   })
 })

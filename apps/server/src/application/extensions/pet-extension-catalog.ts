@@ -135,7 +135,7 @@ export function createPetExtensionCatalog(options: CatalogOptions): PetExtension
         status,
         enabled: isEnabled,
         readOnly: false,
-        rowVersion: itemSetting?.row_version ?? row.row_version,
+        rowVersion: itemSetting?.row_version ?? 0,
         approval: row.approval
       }
     })
@@ -180,7 +180,7 @@ export function createPetExtensionCatalog(options: CatalogOptions): PetExtension
         status,
         enabled: isEnabled,
         readOnly: row.source === 'builtin',
-        rowVersion: itemSetting?.row_version ?? row.row_version
+        rowVersion: row.source === 'builtin' ? row.row_version : (itemSetting?.row_version ?? 0)
       })
     }
     return items
@@ -218,7 +218,7 @@ export function createPetExtensionCatalog(options: CatalogOptions): PetExtension
         enabled:
           row.source === 'builtin' ? status === 'ready' : Boolean(itemSetting?.enabled === 1 && hashMatches),
         readOnly: row.source === 'builtin',
-        rowVersion: itemSetting?.row_version ?? 1,
+        rowVersion: row.source === 'builtin' ? 1 : (itemSetting?.row_version ?? 0),
         fileCount: 0,
         allowedToolCount: manifest.data.allowedTools.length
       })

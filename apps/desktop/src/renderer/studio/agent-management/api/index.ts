@@ -8,6 +8,8 @@ import type {
   UpdatePermissionPolicyInput
 } from '@agent2live/contracts'
 import { api } from '@studio/api'
+import { protectCustomToolSecrets } from './custom-tool-secrets'
+import { protectMcpSecrets } from './mcp-secrets'
 
 interface ItemsResponse<T> {
   items: T[]
@@ -79,18 +81,57 @@ export function detectExternalAgent(id: string): Promise<AgentListItem> {
   })
 }
 
-export function previewCustomTool(input: unknown): Promise<Record<string, unknown>> {
-  return api.request('/api/v1/extensions/tool-imports/preview', {
-    method: 'POST',
-    body: input
-  })
+export async function previewCustomTool(input: unknown): Promise<Record<string, unknown>> {
+  const bridge = window.agent2live
+  if (!bridge) throw new Error('agent2live preload bridge is unavailable')
+  const refs: string[] = []
+  const protectedInput = await protectCustomToolSecrets(
+    input,
+    (secret) => bridge.secrets.store(secret),
+    async (secretRef) => {
+      await bridge.secrets.delete(secretRef)
+    },
+    (secretRef) => refs.push(secretRef)
+  )
+  try {
+    return await api.request('/api/v1/extensions/tool-imports/preview', {
+      method: 'POST',
+      body: protectedInput
+    })
+  } finally {
+    await Promise.allSettled(
+      refs.map(async (secretRef) => {
+        await bridge.secrets.delete(secretRef)
+      })
+    )
+  }
 }
 
-export function commitCustomTool(input: unknown): Promise<ItemsResponse<PetExtensionItem>> {
-  return api.request('/api/v1/extensions/tool-imports/commit', {
-    method: 'POST',
-    body: input
-  })
+export async function commitCustomTool(input: unknown): Promise<ItemsResponse<PetExtensionItem>> {
+  const bridge = window.agent2live
+  if (!bridge) throw new Error('agent2live preload bridge is unavailable')
+  const refs: string[] = []
+  try {
+    const protectedInput = await protectCustomToolSecrets(
+      input,
+      (secret) => bridge.secrets.store(secret),
+      async (secretRef) => {
+        await bridge.secrets.delete(secretRef)
+      },
+      (secretRef) => refs.push(secretRef)
+    )
+    return await api.request('/api/v1/extensions/tool-imports/commit', {
+      method: 'POST',
+      body: protectedInput
+    })
+  } catch (error) {
+    await Promise.allSettled(
+      refs.map(async (secretRef) => {
+        await bridge.secrets.delete(secretRef)
+      })
+    )
+    throw error
+  }
 }
 
 function skillForm(file: File): FormData {
@@ -120,11 +161,31 @@ export function previewMcpImport(input: unknown): Promise<Record<string, unknown
   })
 }
 
-export function commitMcpImport(input: unknown): Promise<Record<string, unknown>> {
-  return api.request('/api/v1/extensions/mcp-server-imports/commit', {
-    method: 'POST',
-    body: input
-  })
+export async function commitMcpImport(input: unknown): Promise<Record<string, unknown>> {
+  const bridge = window.agent2live
+  if (!bridge) throw new Error('agent2live preload bridge is unavailable')
+  const secretRefs: string[] = []
+  try {
+    const protectedInput = await protectMcpSecrets(
+      input,
+      (secret) => bridge.secrets.store(secret),
+      async (secretRef) => {
+        await bridge.secrets.delete(secretRef)
+      },
+      (secretRef) => secretRefs.push(secretRef)
+    )
+    return await api.request('/api/v1/extensions/mcp-server-imports/commit', {
+      method: 'POST',
+      body: protectedInput
+    })
+  } catch (error) {
+    await Promise.allSettled(
+      secretRefs.map(async (secretRef) => {
+        await bridge.secrets.delete(secretRef)
+      })
+    )
+    throw error
+  }
 }
 
 export function deleteExtension(kind: PetExtensionKind, id: string, version?: string): Promise<void> {

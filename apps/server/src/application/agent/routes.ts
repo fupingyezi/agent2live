@@ -39,6 +39,8 @@ export interface AgentRunRouteDeps {
   sandbox: SandboxBackend
   store: AgentStore
   listAgentDefinitions: () => AgentDefinitionDebugDto[]
+  /** 内部调试控制台显式启用时才暴露工作台定义目录。 */
+  exposeDefinitionDebug?: boolean
   onRunCreated?: (run: AgentRunRecord) => void
 }
 
@@ -198,11 +200,13 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     }
   })
 
-  app.get('/api/v1/agent-definitions', async () =>
-    agentDefinitionDebugListSchema.parse({
-      items: deps.listAgentDefinitions()
-    })
-  )
+  if (deps.exposeDefinitionDebug === true) {
+    app.get('/api/v1/agent-definitions', async () =>
+      agentDefinitionDebugListSchema.parse({
+        items: deps.listAgentDefinitions()
+      })
+    )
+  }
 
   app.post('/api/v1/agent-runs', async (request, reply) => {
     const input = createAgentRunRequestSchema.parse(request.body ?? {})

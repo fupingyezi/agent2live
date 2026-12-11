@@ -115,33 +115,38 @@ test('stores provider secrets in the vault and never exposes them through the AP
 
     // 固定服务商：不展示 Base URL、无连接名称/手填模型、内置模型下拉。
     await studio.locator('[data-testid="add-provider"]').click()
-    const presetOptions = await studio
-      .locator('[data-testid="provider-preset"] option')
-      .evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value))
+    const createDialog = studio.getByRole('dialog', { name: '添加模型供应商' })
+    await expect(createDialog).toBeVisible()
+    await createDialog.getByTestId('provider-preset').click()
+    const presetOptions = await createDialog.getByRole('option').allTextContents()
     expect(presetOptions).toEqual([
-      'deepseek-chat',
-      'zhipu-vision',
-      'volcengine-ark',
-      'kimi-chat',
-      'qwen-chat',
-      'minimax-chat',
-      'custom'
+      'DeepSeek',
+      '智谱 GLM',
+      '火山方舟',
+      'Kimi',
+      '通义千问',
+      'MiniMax',
+      '自定义'
     ])
-    await studio.locator('[data-testid="provider-preset"]').selectOption('volcengine-ark')
+    await createDialog.getByRole('option', { name: '火山方舟' }).click()
     await expect(studio.getByTestId('provider-fixed-base-url')).toHaveCount(0)
     await expect(studio.getByTestId('provider-base-url')).toHaveCount(0)
     await expect(studio.getByTestId('provider-label')).toHaveCount(0)
     await expect(studio.getByTestId('provider-fetch-models')).toHaveCount(0)
     await expect(studio.getByTestId('provider-model-select')).toBeVisible()
-    await studio.getByTestId('provider-model-select').selectOption('doubao-seedream-5-0-pro-260628')
+    await createDialog.getByTestId('provider-model-select').click()
+    await createDialog.getByRole('option', { name: 'Seedream 5.0 Pro' }).click()
     await studio.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click()
     await expect(studio.getByRole('dialog')).toBeHidden()
 
     // 自定义连接：手填模型，密钥只进 Authorization 头（无模型拉取）。
     await studio.locator('[data-testid="add-provider"]').click()
-    await studio.locator('[data-testid="provider-preset"]').selectOption('custom')
+    const customDialog = studio.getByRole('dialog', { name: '添加模型供应商' })
+    await customDialog.getByTestId('provider-preset').click()
+    await customDialog.getByRole('option', { name: '自定义' }).click()
     await studio.locator('[data-testid="provider-base-url"]').fill('https://example.com/v1')
-    await studio.locator('[data-testid="provider-kind"]').selectOption('chat')
+    await customDialog.getByTestId('provider-kind').click()
+    await customDialog.getByRole('option', { name: '对话' }).click()
     await studio.locator('[data-testid="provider-api-key"]').fill(FIRST_KEY)
     await studio.locator('[data-testid="provider-model-manual"]').fill('stub-chat')
     await studio.getByTestId('provider-submit').click()
@@ -247,17 +252,15 @@ test('stores provider secrets in the vault and never exposes them through the AP
     await expect(studio.locator('[data-testid="providers-page"]')).toBeVisible({ timeout: 20_000 })
     const arkCard = studio.locator(`[data-testid="provider-card"][data-provider-id="${ark.id}"]`)
     await arkCard.getByRole('button', { name: '编辑', exact: true }).click()
-    const arkEditOptions = await studio
-      .locator('[data-testid="provider-model-select"] option')
-      .evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value))
+    const arkDialog = studio.getByRole('dialog', { name: '编辑模型供应商' })
+    await arkDialog.getByTestId('provider-model-select').click()
+    const arkEditOptions = await arkDialog.getByRole('option').allTextContents()
     expect(arkEditOptions).toEqual([
-      'doubao-seed-2-1-pro-260915',
-      'doubao-seed-2-1-lite-260915',
-      'deepseek-v4-1-flash-261017'
+      'Doubao Seed 2.1 Pro（对话 · 视觉）',
+      'Doubao Seed 2.1 Lite（对话 · 视觉）',
+      'DeepSeek V4.1 Flash（对话 · 视觉）'
     ])
-    await expect(
-      studio.locator('[data-testid="provider-model-select"] option[value="doubao-seedream-5-5-261028"]')
-    ).toHaveCount(0)
+    await expect(arkDialog.getByRole('option', { name: 'Seedream 5.5' })).toHaveCount(0)
     await studio.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click()
   } finally {
     await app.close()

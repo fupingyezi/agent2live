@@ -2,6 +2,7 @@
 
 import React from 'react'
 import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -10,6 +11,14 @@ import { ModelsAndAgentsPage } from './ModelsAndAgentsPage'
 
 vi.mock('@studio/agent-management/api', () => ({
   listAgents: vi.fn(async () => [
+    {
+      id: 'pet-companion',
+      source: 'builtin',
+      name: '桌宠助手',
+      description: '使用当前默认模型与已授权的桌宠资源完成日常对话和轻量任务。',
+      model: null,
+      readOnly: true
+    },
     {
       id: 'xag_01J00000000000000000000000',
       source: 'external',
@@ -30,7 +39,8 @@ vi.mock('@studio/agent-management/api', () => ({
       checkedAt: 1
     }
   ]),
-  detectExternalAgent: vi.fn()
+  detectExternalAgent: vi.fn(),
+  updateExternalAgent: vi.fn()
 }))
 
 vi.mock('@studio/routes/ProvidersPage', () => ({
@@ -60,5 +70,35 @@ describe('ModelsAndAgentsPage', () => {
     expect(screen.getByText('已连接')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /新建智能体/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/登录 Claude/)).not.toBeInTheDocument()
+    expect(screen.getByText('桌宠助手')).toBeInTheDocument()
+  })
+
+  it('configures local process settings without credential fields', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByText('Claude Agent')
+
+    await user.click(screen.getByRole('button', { name: '配置' }))
+    const dialog = await screen.findByRole('dialog', { name: '配置 Claude Agent' })
+    expect(within(dialog).queryByLabelText(/密钥|Token|登录/)).not.toBeInTheDocument()
+
+    const name = within(dialog).getByLabelText('显示名称')
+    await user.clear(name)
+    await user.type(name, 'Claude 工作伙伴')
+    const workspaces = within(dialog).getByLabelText('可访问工作区')
+    await user.type(workspaces, '/Users/yoshiko/code/live2D/agent2live')
+    await user.click(within(dialog).getByRole('switch', { name: '向桌宠投影任务摘要' }))
+    await user.click(within(dialog).getByRole('button', { name: '保存配置' }))
+
+    const { updateExternalAgent } = await import('@studio/agent-management/api')
+    expect(updateExternalAgent).toHaveBeenCalledWith(
+      'xag_01J00000000000000000000000',
+      expect.objectContaining({
+        name: 'Claude 工作伙伴',
+        allowedWorkspaces: ['/Users/yoshiko/code/live2D/agent2live'],
+        summaryEnabled: true
+      }),
+      2
+    )
   })
 })

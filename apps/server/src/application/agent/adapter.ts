@@ -135,8 +135,11 @@ export function createAgentRuntime(input: {
   ownerId?: string
   /** 按 scope 种类注册的领域扩展：定义、工具、快照解析与基底重验追加到同一运行时。 */
   domains?: readonly AgentDomainRegistration[]
-  /** 宿主动态扩展工具；只传入当前版本，历史版本由 run-scoped registry 恢复。 */
-  extraTools?: readonly ToolHandle[]
+  /**
+   * 宿主动态扩展工具；传入函数时每次编译工具集都会重新读取当前版本。
+   * 只暴露当前版本，历史版本由 run-scoped registry 恢复。
+   */
+  extraTools?: readonly ToolHandle[] | (() => readonly ToolHandle[])
 }): AgentRuntimeBundle {
   const domains = input.domains ?? []
   const domainByScopeKind = new Map<string, AgentDomainRegistration>()
@@ -164,16 +167,26 @@ export function createAgentRuntime(input: {
       hostToolHandles.push(tool)
     }
   }
-  for (const tool of input.extraTools ?? []) {
-    if (toolIds.has(tool.id)) throw new Error(`duplicate agent tool id: ${tool.id}`)
-    toolIds.add(tool.id)
-    hostToolHandles.push(tool)
+  const extraToolsSource = input.extraTools
+  const readExtraTools =
+    typeof extraToolsSource === 'function'
+      ? extraToolsSource
+      : (): readonly ToolHandle[] => extraToolsSource ?? []
+  const listHostToolHandles = (): readonly ToolHandle[] => {
+    const current: ToolHandle[] = [...hostToolHandles]
+    const ids = new Set(toolIds)
+    for (const tool of readExtraTools()) {
+      if (ids.has(tool.id)) throw new Error(`duplicate agent tool id: ${tool.id}`)
+      ids.add(tool.id)
+      current.push(tool)
+    }
+    return current
   }
   // 目录自洽在这里校验：重名、id 与版本格式、子定义闭环、派发与 Skill 工具的前提。
   // 工具绑定需要全量域集合，由组合根在装齐所有域之后另行校验。
   assertValidAgentCatalog({ definitions })
   const externalToolHandles: ToolHandle[] = []
-  const listToolHandles = (): readonly ToolHandle[] => [...hostToolHandles, ...externalToolHandles]
+  const listToolHandles = (): readonly ToolHandle[] => [...listHostToolHandles(), ...externalToolHandles]
   let initialToolSourceReady: Promise<void> | null = null
   // 中断扫描可能先于后台来源同步完成；每次按当前列表解析，注册后的调用即可按外部副作用分类。
   const sideEffectOf = (toolId: string): ToolSideEffect | null => toolSideEffects(listToolHandles())(toolId)

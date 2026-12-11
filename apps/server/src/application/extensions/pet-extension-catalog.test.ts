@@ -110,12 +110,14 @@ describe('pet extension catalog', () => {
     expect(items.find((item) => item.id === 'remote-tools')).toMatchObject({
       source: 'custom',
       readOnly: false,
-      enabled: false
+      enabled: false,
+      rowVersion: 0
     })
     expect(items.find((item) => item.id === 'project-summary')).toMatchObject({
       source: 'custom',
       readOnly: false,
-      enabled: false
+      enabled: false,
+      rowVersion: 0
     })
     expect(JSON.stringify(items)).not.toContain('内部调试工具')
     expect(JSON.stringify(items)).not.toContain('workbench-secret')

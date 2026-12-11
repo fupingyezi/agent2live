@@ -12,10 +12,15 @@ afterEach(() => {
   fixture = null
 })
 
-function manifest(version = '1.0.0', description = '读取项目摘要') {
+function manifest(
+  version = '1.0.0',
+  description = '读取项目摘要',
+  id = 'project-summary',
+  url = 'https://example.com/tools/project-summary'
+) {
   return {
     schemaVersion: 'custom-tool/1',
-    id: 'project-summary',
+    id,
     version,
     name: '项目摘要',
     description,
@@ -28,7 +33,7 @@ function manifest(version = '1.0.0', description = '读取项目摘要') {
     execution: {
       kind: 'http',
       method: 'POST',
-      url: 'https://example.com/tools/project-summary',
+      url,
       headers: { Authorization: 'secret:sec_custom_tool' },
       timeoutMs: 30_000
     },
@@ -79,6 +84,29 @@ describe('custom tool service', () => {
     await expect(service.commit(manifest('1.0.0', 'changed'))).rejects.toMatchObject({
       code: 'REQUEST_INVALID',
       details: { reason: 'custom_tool_version_conflict' }
+    })
+  })
+
+  it('rolls back the whole batch when one tool is invalid', async () => {
+    const { service, db } = setup()
+    await service.commit(manifest())
+
+    await expect(
+      service.commit([
+        manifest('2.0.0'),
+        manifest('3.0.0', '外部工具', 'external-tool', 'file:///tmp/tool.json')
+      ])
+    ).rejects.toMatchObject({ code: 'REQUEST_INVALID' })
+
+    expect(service.list()).toEqual([
+      expect.objectContaining({
+        id: 'project-summary',
+        version: '1.0.0'
+      })
+    ])
+    expect(db.prepare('select count(*) as count from custom_tools').get()).toEqual({ count: 1 })
+    expect(db.prepare('select count(*) as count from custom_tool_versions').get()).toEqual({
+      count: 1
     })
   })
 

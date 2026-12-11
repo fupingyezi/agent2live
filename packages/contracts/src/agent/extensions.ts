@@ -59,7 +59,7 @@ const petItemBaseShape = {
   status: petResourceStatusSchema,
   enabled: z.boolean(),
   readOnly: z.boolean(),
-  rowVersion: rowVersionSchema
+  rowVersion: z.number().int().nonnegative()
 }
 
 const petToolItemObject = z

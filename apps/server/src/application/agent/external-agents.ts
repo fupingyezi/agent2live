@@ -242,17 +242,31 @@ export function createExternalAgentService(options: ExternalAgentServiceOptions)
           : result.controlChannels.includes('monitor')
             ? 'monitor_only'
             : 'disconnected'
+    const controlChannels = [...new Set(result.controlChannels)]
+    const monitorEnabled = current.monitor_enabled === 1 && controlChannels.includes('monitor')
+    const queryForwardEnabled =
+      current.query_forward_enabled === 1 &&
+      connectionStatus === 'connected' &&
+      controlChannels.includes('query')
+    const enabled =
+      current.enabled === 1 &&
+      processStatus === 'running' &&
+      (connectionStatus === 'monitor_only' || connectionStatus === 'connected')
     db.prepare(
       `update external_agents set
          version = ?, detection_status = ?, process_status = ?, connection_status = ?,
-         control_channels_json = ?, checked_at = ?, row_version = row_version + 1, updated_at = ?
+         control_channels_json = ?, monitor_enabled = ?, query_forward_enabled = ?, enabled = ?,
+         checked_at = ?, row_version = row_version + 1, updated_at = ?
        where id = ?`
     ).run(
       result.version,
       detectionStatus,
       processStatus,
       connectionStatus,
-      JSON.stringify([...new Set(result.controlChannels)]),
+      JSON.stringify(controlChannels),
+      monitorEnabled ? 1 : 0,
+      queryForwardEnabled ? 1 : 0,
+      enabled ? 1 : 0,
       clock.now(),
       clock.now(),
       id

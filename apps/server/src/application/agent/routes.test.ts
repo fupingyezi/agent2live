@@ -185,13 +185,19 @@ function testServices(
 async function startApp(
   options: {
     wrapHarness?: (harness: AgentHarness) => AgentHarness
+    exposeDefinitionDebug?: boolean
   } = {}
 ): Promise<{ base: string; store: AgentStore; harness: AgentHarness; db: Database.Database }> {
   const dir = mkdtempSync(join(tmpdir(), 'agent-routes-'))
   const db = openDatabase(join(dir, 'app.sqlite'))
   migrate(db, migrations)
   const runtime = testServices(db, options.wrapHarness)
-  const app = buildApp({ token: 't', db, services: runtime.services })
+  const app = buildApp({
+    token: 't',
+    db,
+    services: runtime.services,
+    exposeDefinitionDebug: options.exposeDefinitionDebug ?? true
+  })
   cleanups.push(async () => {
     await app.close()
     await runtime.harness.close()
@@ -516,6 +522,14 @@ describe('agent run routes', () => {
       ]
     })
     expect(text).not.toContain('outputSchema')
+  })
+
+  it('does not expose workbench definitions unless debug mode is explicit', async () => {
+    const { base } = await startApp({ exposeDefinitionDebug: false })
+    const response = await fetch(`${base}/api/v1/agent-definitions`, {
+      headers: { authorization: 'Bearer t' }
+    })
+    expect(response.status).toBe(404)
   })
 
   it('rejects an invalid body with ProblemDetails', async () => {

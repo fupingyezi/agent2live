@@ -56,6 +56,9 @@ describe('skill archive safety', () => {
         maxRatio: 100
       })
     ).toThrow('SKILL_PACKAGE_TOO_LARGE')
+    expect(() => inspectSkillZip(zip({ 'bomb.md': new Uint8Array(50_000) }), { maxRatio: 10 })).toThrow(
+      'SKILL_PACKAGE_TOO_LARGE'
+    )
   })
 
   it('rejects malformed UTF-8 text files', () => {

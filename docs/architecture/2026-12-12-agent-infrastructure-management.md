@@ -397,7 +397,7 @@ type PetExtensionItem = PetToolItem | PetMcpItem | PetSkillItem
 2. 内置资源必须有显式 `includedInPet: true`，不能按“未标记即默认显示”处理。
 3. 自定义工具、MCP 服务和技能由数据库查询，但统一经过权限与健康检查。
 4. 工作台定义、工具 ID、数量、调试元数据只存在于 Harness 的静态内部目录，不进入该 catalog 或前端 API。
-5. `GET /agent-definitions` 属于内部调试接口。正式构建默认不注册该路由；只有显式启用内部调试控制台时才可访问。工具与技能、模型与智能体页面和普通 Studio renderer 均不得调用它。
+5. `GET /agent-definitions` 属于内部调试接口。正式构建默认不注册该路由；只有显式设置 `AGENT_DEBUG_CONSOLE=1` 时才可访问。工具与技能、模型与智能体页面和普通 Studio renderer 均不得调用它。
 
 DTO 使用 `extensionKind` 判别联合，禁止通过 `metadata: unknown` 携带未约束字段。`readOnly` 由 `source=builtin` 派生；自定义资源固定为 `false`。
 
@@ -1204,6 +1204,8 @@ GET /api/v1/extensions/pet-resources
 | GET   | `/api/v1/system/about`               | 关于信息       |
 
 模型供应商继续使用现有 `/api/v1/providers`，不做数据迁移。
+
+当前版唯一明确提供给桌宠的内置 Agent 为 `pet-companion`（桌宠助手）。它只投影公开的 id、名称、职责和只读标记，不读取 Harness 的工作台定义集合；后续新增内置 Agent 必须经过独立发布清单，不能按目录自动投影。
 
 ## 14. Renderer 设计
 

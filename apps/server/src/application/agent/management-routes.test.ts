@@ -22,6 +22,12 @@ describe('agent management routes', () => {
     })
     expect(response.statusCode).toBe(200)
     expect(response.json().items).toEqual([
+      expect.objectContaining({
+        id: 'pet-companion',
+        source: 'builtin',
+        name: '桌宠助手',
+        readOnly: true
+      }),
       expect.objectContaining({ app: 'claude', source: 'external' }),
       expect.objectContaining({ app: 'codex', source: 'external' })
     ])

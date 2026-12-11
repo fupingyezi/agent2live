@@ -48,6 +48,8 @@ export interface AppOptions {
   db?: Database.Database
   eventStore?: EventStore
   services?: Services
+  /** 仅供内部调试控制台；生产默认不注册工作台定义目录。 */
+  exposeDefinitionDebug?: boolean
   onRoute?: (route: RouteOptions) => void
 }
 
@@ -151,7 +153,9 @@ export function buildApp(options: AppOptions): FastifyInstance {
   // exactly once and `request.parts()` stays decorated across route groups.
   const services = options.services
   if (services) {
-    registerDomainRoutes(app, services)
+    registerDomainRoutes(app, services, {
+      exposeDefinitionDebug: options.exposeDefinitionDebug === true
+    })
   }
 
   app.setNotFoundHandler((request, _reply) => {
@@ -174,7 +178,11 @@ export function buildApp(options: AppOptions): FastifyInstance {
   return app
 }
 
-export function registerDomainRoutes(app: FastifyInstance, services: Services): void {
+export function registerDomainRoutes(
+  app: FastifyInstance,
+  services: Services,
+  options: { exposeDefinitionDebug?: boolean } = {}
+): void {
   app.register(async (scope) => {
     await registerMultipart(scope)
     registerAgentRunRoutes(scope, {
@@ -182,6 +190,7 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
       sandbox: services.agent.sandbox,
       store: services.agent.store,
       listAgentDefinitions: () => services.agent.listAgentDefinitions(),
+      exposeDefinitionDebug: options.exposeDefinitionDebug === true,
       onRunCreated: (run) => services.artworkAgent?.watch(run.id)
     })
     registerAgentManagementRoutes(scope, {

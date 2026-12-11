@@ -665,6 +665,31 @@ function approvedRecord(inputSchema: Record<string, unknown>): ToolDefinitionRec
 }
 
 describe('createAgentRuntime', () => {
+  it('discovers host extension tools added after runtime creation', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
+    const db = openDatabase(join(dir, 'adapter.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const extraTools: ToolHandle[] = []
+    const bundle = createAgentRuntime({
+      db,
+      dataDir: dir,
+      services: {
+        providerRegistry: {} as unknown as ProviderRegistry,
+        providerConnections: {} as unknown as ProviderConnectionService,
+        providerInvocations: {} as unknown as ProviderInvocationService,
+        assets: { openContent: () => ({}) } as unknown as AssetService
+      },
+      clock: { now: () => 1000 },
+      sandbox: fakeSandbox(),
+      extraTools: () => extraTools
+    })
+
+    expect(bundle.sideEffectOf('custom.project-summary')).toBeNull()
+    extraTools.push(fakeDomainTool('custom.project-summary'))
+    expect(bundle.sideEffectOf('custom.project-summary')).toBe('none')
+  })
+
   it('wires a harness that rejects unknown definitions', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
     const db = openDatabase(join(dir, 'adapter.sqlite'))

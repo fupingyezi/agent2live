@@ -1,6 +1,6 @@
 import React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { PageHeader, type EmptyProps } from '@agent2live/ui-kit'
+import { ConfirmModal, PageHeader, type EmptyProps } from '@agent2live/ui-kit'
 import type { PermissionCapability, PermissionDecision } from '@agent2live/contracts'
 import { StudioError, StudioLoading } from '@studio/components'
 import { listPermissionPolicies, updatePermissionPolicy } from '@studio/agent-management'
@@ -17,6 +17,11 @@ const CAPABILITY_LABELS: Record<PermissionCapability, string> = {
 
 export const PermissionsPage: React.FC<EmptyProps> = () => {
   const queryClient = useQueryClient()
+  const [pending, setPending] = React.useState<{
+    capability: PermissionCapability
+    decision: PermissionDecision
+    rowVersion: number
+  } | null>(null)
   const query = useQuery({
     queryKey: ['system', 'permission-policies'],
     queryFn: ({ signal }) => listPermissionPolicies(signal)
@@ -29,6 +34,19 @@ export const PermissionsPage: React.FC<EmptyProps> = () => {
   ): Promise<void> => {
     await updatePermissionPolicy({ capability, decision }, rowVersion)
     await queryClient.invalidateQueries({ queryKey: ['system', 'permission-policies'] })
+  }
+
+  const requestChange = (
+    capability: PermissionCapability,
+    decision: PermissionDecision,
+    rowVersion: number
+  ): void => {
+    const highRisk = ['files', 'commands', 'network', 'external_apps'].includes(capability)
+    if (decision === 'allow' && highRisk) {
+      setPending({ capability, decision, rowVersion })
+      return
+    }
+    void change(capability, decision, rowVersion)
   }
 
   return (
@@ -48,7 +66,7 @@ export const PermissionsPage: React.FC<EmptyProps> = () => {
               id={`permission-${policy.capability}`}
               value={policy.decision}
               onChange={(event) => {
-                void change(policy.capability, event.target.value as PermissionDecision, policy.rowVersion)
+                requestChange(policy.capability, event.target.value as PermissionDecision, policy.rowVersion)
               }}
             >
               <option value="allow">允许</option>
@@ -58,6 +76,20 @@ export const PermissionsPage: React.FC<EmptyProps> = () => {
           </div>
         ))}
       </div>
+      <ConfirmModal
+        open={pending !== null}
+        title="允许高风险权限？"
+        confirmLabel="允许"
+        onCancel={() => setPending(null)}
+        onConfirm={() => {
+          if (!pending) return
+          const request = pending
+          setPending(null)
+          void change(request.capability, request.decision, request.rowVersion)
+        }}
+      >
+        <p>该更改会扩大本机应用或外部进程的能力范围，只影响之后开始的任务。</p>
+      </ConfirmModal>
     </div>
   )
 }

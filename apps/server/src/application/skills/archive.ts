@@ -86,10 +86,38 @@ export function validateSkillArchiveEntries(
 }
 
 export function inspectSkillZip(bytes: Uint8Array, limits: SkillArchiveLimits = {}): SkillArchiveEntry[] {
+  const maxEntries = limits.maxEntries ?? DEFAULTS.maxEntries
+  const maxFileBytes = limits.maxFileBytes ?? DEFAULTS.maxFileBytes
+  const maxTotalBytes = limits.maxTotalBytes ?? DEFAULTS.maxTotalBytes
+  const maxRatio = limits.maxRatio ?? DEFAULTS.maxRatio
+  const seen = new Set<string>()
+  let totalBytes = 0
+  let limitFailure = false
+  const tooLarge = (): never => {
+    limitFailure = true
+    throw new SkillArchiveError('SKILL_PACKAGE_TOO_LARGE')
+  }
   let archived: Record<string, Uint8Array>
   try {
-    archived = unzipSync(bytes)
+    archived = unzipSync(bytes, {
+      filter: (entry) => {
+        if (seen.size >= maxEntries) tooLarge()
+        const path = normalizedPath(entry.name)
+        if (seen.has(path)) throw new SkillArchiveError('SKILL_PACKAGE_INVALID')
+        seen.add(path)
+        if (entry.originalSize > maxFileBytes) tooLarge()
+        totalBytes += entry.originalSize
+        if (totalBytes > maxTotalBytes) tooLarge()
+        if (entry.size > 0 && entry.originalSize / entry.size > maxRatio) {
+          tooLarge()
+        }
+        return true
+      }
+    })
   } catch {
+    if (limitFailure || seen.size > maxEntries || totalBytes > maxTotalBytes) {
+      throw new SkillArchiveError('SKILL_PACKAGE_TOO_LARGE')
+    }
     throw new SkillArchiveError('SKILL_PACKAGE_INVALID')
   }
   return validateSkillArchiveEntries(

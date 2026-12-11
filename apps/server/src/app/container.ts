@@ -62,6 +62,7 @@ import {
 } from '../application/agent/adapter'
 import { assertValidAgentCatalog, collectAgentDefinitions } from '../application/agent/catalog'
 import { createFileArtifactStore } from '../application/agent/artifacts'
+import { PET_BUILTIN_AGENTS } from '../application/agent/builtins'
 import { createExternalAgentService, type ExternalAgentService } from '../application/agent/external-agents'
 import { createMcpClientFactory } from '../application/mcp/client'
 import { createToolSourceService } from '../application/mcp/tool-source'
@@ -647,7 +648,7 @@ export function createServices(deps: ServiceDeps): Services {
     skillStore: agentSkillStore,
     baseVerifier: createServerBaseVerifier({ drafts }),
     toolSource,
-    extraTools: customTools.currentHandles(),
+    extraTools: () => customTools.currentHandles(),
     audit,
     domains: agentDomains
   })
@@ -660,7 +661,11 @@ export function createServices(deps: ServiceDeps): Services {
     audit,
     events
   })
-  const externalAgents = createExternalAgentService({ db, clock })
+  const externalAgents = createExternalAgentService({
+    db,
+    clock,
+    builtinAgents: PET_BUILTIN_AGENTS
+  })
   void artworkAgent.reconcileCompletedRuns().catch((error: unknown) => {
     console.error('artwork agent reconcile failed', {
       code:

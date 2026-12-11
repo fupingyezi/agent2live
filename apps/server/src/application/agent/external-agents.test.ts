@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTestDatabase, type TestDatabase } from '../../../tests/helpers/app'
 import { FakeClock } from '../../platform/services/clock'
-import { createExternalAgentService, type ExternalAgentProbe } from './external-agents'
+import {
+  createExternalAgentService,
+  type ExternalAgentProbe,
+  type ExternalAgentProbeResult
+} from './external-agents'
 
 let fixture: TestDatabase | null = null
 
@@ -142,5 +146,47 @@ describe('external agent service', () => {
     await expect(
       service.update('xag_01J00000000000000000000000', { queryForwardEnabled: true }, current.rowVersion)
     ).rejects.toMatchObject({ code: 'EXTERNAL_AGENT_NOT_CONNECTED' })
+  })
+
+  it('clears dependent switches when process capabilities disappear', async () => {
+    let result: ExternalAgentProbeResult = {
+      installed: true,
+      running: true,
+      version: '1.0.0',
+      protocolCompatible: true,
+      controlChannels: ['monitor', 'query']
+    }
+    const { service } = setup({
+      claude: {
+        app: 'claude',
+        detect: async () => result
+      }
+    })
+    const connected = await service.detect('xag_01J00000000000000000000000')
+    await service.update(
+      'xag_01J00000000000000000000000',
+      {
+        monitorEnabled: true,
+        queryForwardEnabled: true,
+        enabled: true
+      },
+      connected.rowVersion
+    )
+
+    result = {
+      installed: true,
+      running: false,
+      version: '1.0.0',
+      protocolCompatible: false,
+      controlChannels: []
+    }
+    const stopped = await service.detect('xag_01J00000000000000000000000')
+    expect(stopped).toMatchObject({
+      processStatus: 'stopped',
+      connectionStatus: 'disconnected',
+      monitorEnabled: false,
+      queryForwardEnabled: false,
+      enabled: false
+    })
   })
 })

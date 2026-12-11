@@ -86,7 +86,7 @@ describe('extension routes', () => {
 
     const response = await request('/api/v1/extensions/mcp-servers/remote-tools', {
       method: 'PATCH',
-      headers: { ...app.auth, 'if-match': '0' },
+      headers: { ...app.auth, 'if-match': String(item.rowVersion) },
       payload: {
         contentHash: item.contentHash,
         enabled: true
