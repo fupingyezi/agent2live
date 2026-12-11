@@ -9,7 +9,7 @@
 
 - [技术方案总览](./architecture/2026-11-06-idea-to-desktop-pet.md)
 - [桌宠系统 PRD](./product/2026-12-08-desktop-pet-prd.md)
-- [Agent 基建管理 PRD](./product/2026-12-10-agent-infrastructure-management-prd.md)
+- [Agent 扩展与编排管理 PRD](./product/2026-12-10-agent-infrastructure-management-prd.md)
 - [数据模型](./architecture/2026-11-08-data-model.md)
 - [阶段工作流](./architecture/2026-11-08-stage-workflows.md)
 - [工具契约](./architecture/2026-11-08-tool-contracts.md)
@@ -18,7 +18,12 @@
 - [Live2D 可编辑文档数据模型](./architecture/2026-11-27-live2d-document-model.md)
 - [全项目统一 Agent Harness](./architecture/2026-11-28-agent-harness.md)
 - [Agent 运行流渲染](./architecture/2026-12-07-agent-run-rendering.md)
+- [Agent 扩展与编排管理技术设计](./architecture/2026-12-12-agent-infrastructure-management.md)
 - [阶段路线图](./architecture/roadmap.md)
+
+### Harness 调研
+
+- [Claude、DeepSeek Harness 与 Codex 外部工具机制](./research/2026-12-12-harness-tool-extension-survey.md)
 
 ### 架构决策
 
