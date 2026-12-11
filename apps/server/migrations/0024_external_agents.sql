@@ -8,6 +8,7 @@ create table if not exists external_agents (
   connection_status text not null check (
     connection_status in ('disconnected', 'monitor_only', 'connected', 'incompatible', 'error')
   ),
+  control_channels_json text not null default '[]',
   allowed_workspaces_json text not null default '[]',
   permissions_json text not null default '{}',
   monitor_enabled integer not null default 1 check (monitor_enabled in (0, 1)),

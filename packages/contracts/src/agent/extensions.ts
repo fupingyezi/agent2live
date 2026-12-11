@@ -154,6 +154,7 @@ export const externalAgentConnectionStatusSchema = z.enum([
   'error'
 ])
 export const externalAgentControlChannelSchema = z.enum(['monitor', 'query'])
+export type ExternalAgentControlChannel = z.infer<typeof externalAgentControlChannelSchema>
 
 export const permissionCapabilitySchema = z.enum([
   'files',
@@ -225,6 +226,21 @@ export const externalAgentDtoSchema = z
     }
   })
 export type ExternalAgentDto = z.infer<typeof externalAgentDtoSchema>
+
+export const builtinAgentDtoSchema = z
+  .object({
+    id: idSchema,
+    source: z.literal('builtin'),
+    name: nameSchema,
+    description: descriptionSchema,
+    model: z.string().min(1).max(200).nullable(),
+    readOnly: z.literal(true)
+  })
+  .strict()
+export type BuiltinAgentDto = z.infer<typeof builtinAgentDtoSchema>
+
+export const agentListItemSchema = z.union([builtinAgentDtoSchema, externalAgentDtoSchema])
+export type AgentListItem = z.infer<typeof agentListItemSchema>
 
 export const permissionPolicyDtoSchema = z
   .object({

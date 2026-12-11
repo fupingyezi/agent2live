@@ -62,6 +62,10 @@ import {
 } from '../application/agent/adapter'
 import { assertValidAgentCatalog, collectAgentDefinitions } from '../application/agent/catalog'
 import { createFileArtifactStore } from '../application/agent/artifacts'
+import {
+  createExternalAgentService,
+  type ExternalAgentService
+} from '../application/agent/external-agents'
 import { createMcpClientFactory } from '../application/mcp/client'
 import { createToolSourceService } from '../application/mcp/tool-source'
 import { createDiskSkillStore, type DiskSkillStore } from '../application/skills/store'
@@ -225,6 +229,7 @@ export interface Services {
   skillInstaller: SkillInstaller
   agent: AgentRuntimeBundle
   artworkAgent: ArtworkAgentService
+  externalAgents: ExternalAgentService
   jobs: JobEngine
   live2dBuildJobs: Live2DBuildJobService
   live2dBuilds: Live2DBuildService
@@ -651,6 +656,7 @@ export function createServices(deps: ServiceDeps): Services {
     audit,
     events
   })
+  const externalAgents = createExternalAgentService({ db, clock })
   void artworkAgent.reconcileCompletedRuns().catch((error: unknown) => {
     console.error('artwork agent reconcile failed', {
       code:
@@ -948,6 +954,7 @@ export function createServices(deps: ServiceDeps): Services {
     skillInstaller,
     agent,
     artworkAgent,
+    externalAgents,
     jobs,
     live2dBuildJobs,
     live2dBuilds,

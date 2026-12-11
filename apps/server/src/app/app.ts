@@ -12,6 +12,7 @@ import { apiJsonSerializer } from '../platform/http/api-json'
 import { toAppError } from '../platform/http/errors'
 import { isAllowedCorsOrigin } from '../platform/http/origin'
 import { registerAgentRunRoutes } from '../application/agent/routes'
+import { registerAgentManagementRoutes } from '../application/agent/management-routes'
 import {
   registerArtVersionRoutes,
   registerForkRoutes,
@@ -181,6 +182,9 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
       store: services.agent.store,
       listAgentDefinitions: () => services.agent.listAgentDefinitions(),
       onRunCreated: (run) => services.artworkAgent?.watch(run.id)
+    })
+    registerAgentManagementRoutes(scope, {
+      externalAgents: services.externalAgents
     })
     registerSkillRoutes(scope, {
       skills: services.skills,
