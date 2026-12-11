@@ -943,7 +943,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
             }}
             onRenameSession={chat.renameSession}
             onDeleteSession={chat.archiveSession}
-            onManageModels={() => navigate('/settings/providers')}
+            onManageModels={() => navigate('/agents?tab=models')}
             steer={{
               enabled: promptRunningId !== null,
               busy: busy !== null,
@@ -965,7 +965,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                 value={chat.model}
                 disabled={interactionLocked}
                 onValueChange={chat.setModel}
-                onManage={() => navigate('/settings/providers')}
+                onManage={() => navigate('/agents?tab=models')}
               />
             )}
             inputRef={composerRef}

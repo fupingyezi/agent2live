@@ -329,7 +329,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
         }}
         onRenameSession={chat.renameSession}
         onDeleteSession={chat.archiveSession}
-        onManageModels={() => navigate('/settings/providers')}
+        onManageModels={() => navigate('/agents?tab=models')}
         steer={{
           enabled: runActive,
           busy: busyAction !== null,
@@ -350,7 +350,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             value={chat.model}
             disabled={controlsDisabled}
             onValueChange={chat.setModel}
-            onManage={() => navigate('/settings/providers')}
+            onManage={() => navigate('/agents?tab=models')}
           />
         )}
         inputRef={intentRef}

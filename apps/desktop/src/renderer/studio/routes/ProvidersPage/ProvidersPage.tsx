@@ -8,8 +8,7 @@ import {
   InlineNotice,
   PageHeader,
   SectionHeader,
-  StatusPill,
-  type EmptyProps
+  StatusPill
 } from '@agent2live/ui-kit'
 import { ApiError, queryKeys } from '@studio/api'
 import {
@@ -86,7 +85,9 @@ function failureFrom(error: unknown): ProviderConnectionFormFailure {
   return { message: error instanceof Error ? error.message : '保存失败，请重试。', fields: {} }
 }
 
-export const ProvidersPage: React.FC<EmptyProps> = () => {
+export const ProvidersPage: React.FC<{ embedded?: boolean }> = ({
+  embedded = false
+}) => {
   const queryClient = useQueryClient()
   const [editor, setEditor] = useState<ConnectionEditorState | null>(null)
   const [failure, setFailure] = useState<ProviderConnectionFormFailure | null>(null)
@@ -272,29 +273,23 @@ export const ProvidersPage: React.FC<EmptyProps> = () => {
   )
 
   return (
-    <div className={`${styles['studio-settings-layout']!} providers-page`} data-testid="providers-page">
-      <aside className={styles['studio-settings-nav']!} aria-label="设置导航">
-        <strong>设置</strong>
-        <button type="button" data-state="active">
-          模型供应商
-        </button>
-        <button type="button" disabled>
-          工具与授权
-        </button>
-        <button type="button" disabled>
-          MCP 服务
-        </button>
-        <button type="button" disabled>
-          技能
-        </button>
-        <button type="button" disabled>
-          扩展
-        </button>
-      </aside>
+    <div
+      className={`${styles['studio-settings-layout']!} providers-page`}
+      data-testid="providers-page"
+      data-embedded={embedded}
+    >
+      {embedded ? null : (
+        <aside className={styles['studio-settings-nav']!} aria-label="设置导航">
+          <strong>设置</strong>
+          <button type="button" data-state="active">
+            模型供应商
+          </button>
+        </aside>
+      )}
       <main className={`studio-page ${styles['studio-settings-main']!}`}>
         <PageHeader
-          eyebrow="设置"
-          title="模型供应商"
+          eyebrow={embedded ? '模型与智能体' : '设置'}
+          title={embedded ? '模型' : '模型供应商'}
           description="固定供应商使用内置模型；自定义供应商可配置地址与模型。密钥只保存在本机。"
           actions={
             <Button data-testid="add-provider" onClick={startCreate}>

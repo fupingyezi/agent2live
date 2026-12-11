@@ -181,7 +181,7 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
           description="在设置中保存包含生图模型的连接。"
           action={
             <Button asChild variant="secondary">
-              <Link to="/settings/providers">去设置</Link>
+              <Link to="/agents?tab=models">去设置</Link>
             </Button>
           }
         />

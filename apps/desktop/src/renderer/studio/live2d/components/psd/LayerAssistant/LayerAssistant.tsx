@@ -640,7 +640,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       }}
       onRenameSession={chat.renameSession}
       onDeleteSession={chat.archiveSession}
-      onManageModels={() => navigate('/settings/providers')}
+      onManageModels={() => navigate('/agents?tab=models')}
       steer={{
         enabled: runActive,
         busy: busyAction !== null,
@@ -657,7 +657,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
           value={chat.model}
           disabled={busy || busyAction !== null}
           onValueChange={chat.setModel}
-          onManage={() => navigate('/settings/providers')}
+          onManage={() => navigate('/agents?tab=models')}
         />
       )}
       inputRef={intentRef}

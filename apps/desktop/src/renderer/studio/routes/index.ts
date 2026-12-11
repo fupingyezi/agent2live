@@ -15,6 +15,11 @@ export { ArtWorkbenchPage } from './ArtWorkbenchPage'
 
 /** 模型连接设置页，管理 Provider 预设、凭据和启用状态。 */
 export { ProvidersPage } from './ProvidersPage'
+export { ModelsAndAgentsPage } from './ModelsAndAgentsPage'
+export { PermissionsPage } from './PermissionsPage'
+export { SettingsPage } from './SettingsPage'
+export { ToolsAndSkillsPage } from './ToolsAndSkillsPage'
 
 /** Live2D 工作台路由入口，按项目、版本和阶段解析页面。 */
 export { Live2DRoutes } from '@studio/live2d'
+export { AboutPage } from './AboutPage'

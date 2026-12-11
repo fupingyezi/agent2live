@@ -5,7 +5,7 @@ import { AppFrame } from '../AppFrame'
 import { NavigationRail } from '../NavigationRail'
 import type { SseStatus } from '@studio/api'
 import { useServerEvents } from '@studio/hooks'
-import { Bot, Layers, Rabbit, Settings, Users } from 'lucide-react'
+import { Bot, Rabbit, Settings, Users, Wrench } from 'lucide-react'
 import brandIcon from '@studio/assets/navigation/brand.png'
 
 const SSE_LABELS: Record<SseStatus, string> = {
@@ -26,7 +26,11 @@ export const StudioAppShell: React.FC<EmptyProps> = () => {
   const { status } = useServerEvents()
   const location = useLocation()
   const navigate = useNavigate()
-  const onProviders = location.pathname.startsWith('/settings/providers')
+  const onTools = location.pathname.startsWith('/tools')
+  const onAgents =
+    location.pathname.startsWith('/agents') || location.pathname.startsWith('/settings/providers')
+  const onSettings = location.pathname.startsWith('/settings') && !onAgents
+  const onCharacters = !onTools && !onAgents && !onSettings
 
   return (
     <AppFrame
@@ -40,7 +44,7 @@ export const StudioAppShell: React.FC<EmptyProps> = () => {
               id: 'characters',
               label: '角色',
               icon: <Users />,
-              active: !onProviders,
+              active: onCharacters,
               onSelect: () => navigate('/')
             },
             {
@@ -52,25 +56,25 @@ export const StudioAppShell: React.FC<EmptyProps> = () => {
               }
             },
             {
-              id: 'agent',
-              label: 'Agent',
+              id: 'tools',
+              label: '工具与技能',
+              icon: <Wrench />,
+              active: onTools,
+              onSelect: () => navigate('/tools')
+            },
+            {
+              id: 'agents',
+              label: '模型与智能体',
               icon: <Bot />,
-              disabled: true,
-              onSelect: () => undefined
+              active: onAgents,
+              onSelect: () => navigate('/agents')
             },
             {
-              id: 'models',
-              label: '模型库',
-              icon: <Layers />,
-              disabled: true,
-              onSelect: () => undefined
-            },
-            {
-              id: 'providers',
+              id: 'settings',
               label: '设置',
               icon: <Settings />,
-              active: onProviders,
-              onSelect: () => navigate('/settings/providers')
+              active: onSettings,
+              onSelect: () => navigate('/settings')
             }
           ]}
         />

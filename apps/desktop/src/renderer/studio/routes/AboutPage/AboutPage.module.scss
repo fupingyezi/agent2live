@@ -1,0 +1,32 @@
+.page {
+  max-width: 800px;
+  margin: 0 auto;
+}
+
+.list {
+  overflow: hidden;
+  background: var(--a2l-color-surface);
+  border: 1px solid var(--a2l-color-border-subtle);
+  border-radius: var(--a2l-radius-lg);
+
+  div {
+    display: grid;
+    grid-template-columns: 160px minmax(0, 1fr);
+    gap: var(--a2l-space-4);
+    padding: var(--a2l-space-4);
+  }
+
+  div + div {
+    border-block-start: 1px solid var(--a2l-color-border-subtle);
+  }
+
+  dt {
+    color: var(--a2l-color-text-muted);
+  }
+
+  dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+}

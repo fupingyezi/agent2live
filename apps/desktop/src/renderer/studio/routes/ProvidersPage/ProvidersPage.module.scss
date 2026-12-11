@@ -6,6 +6,9 @@
   grid-template-columns: 190px minmax(0, 1fr);
   min-height: 100%;
 }
+.studio-settings-layout[data-embedded='true'] {
+  grid-template-columns: minmax(0, 1fr);
+}
 .studio-settings-nav {
   display: flex;
   flex-direction: column;
