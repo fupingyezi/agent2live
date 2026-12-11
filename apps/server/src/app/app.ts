@@ -13,6 +13,7 @@ import { toAppError } from '../platform/http/errors'
 import { isAllowedCorsOrigin } from '../platform/http/origin'
 import { registerAgentRunRoutes } from '../application/agent/routes'
 import { registerAgentManagementRoutes } from '../application/agent/management-routes'
+import { registerSystemManagementRoutes } from '../application/system-management'
 import {
   registerArtVersionRoutes,
   registerForkRoutes,
@@ -185,6 +186,10 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
     })
     registerAgentManagementRoutes(scope, {
       externalAgents: services.externalAgents
+    })
+    registerSystemManagementRoutes(scope, {
+      permissions: services.permissions,
+      about: services.about
     })
     registerSkillRoutes(scope, {
       skills: services.skills,
