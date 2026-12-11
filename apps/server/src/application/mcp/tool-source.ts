@@ -11,10 +11,11 @@ import {
   type McpCallOptions,
   type McpClient,
   type McpClientFactory,
-  type McpSourceConfig,
+  type McpServerConfig,
   type McpToolCallResult,
   type McpToolDescriptor
 } from './client'
+import { cloneMcpServerConfig, mcpServerConfigKey } from './server-config'
 
 export type ToolRisk = 'read' | 'network' | 'local_write' | 'high_risk'
 
@@ -114,9 +115,9 @@ export interface ApproveOptions {
 
 export interface ToolSourceService {
   /** 相同来源且相同启动配置的并发同步合并为一次，避免重复发现交错覆盖状态。 */
-  sync(source: McpSourceConfig): Promise<ToolSourceSyncResult>
+  sync(source: McpServerConfig): Promise<ToolSourceSyncResult>
   /** 并发同步多个来源；单个来源失败只反映在对应结果里。 */
-  syncAll(sources: readonly McpSourceConfig[]): Promise<ToolSourceSyncResult[]>
+  syncAll(sources: readonly McpServerConfig[]): Promise<ToolSourceSyncResult[]>
   /** 从持久化配置重新同步全部来源；secret 引用在服务内部解析。 */
   syncStored(): Promise<ToolSourceSyncResult[]>
   listSources(): ToolSourceRecord[]
@@ -159,9 +160,10 @@ export interface ToolSourceServiceDeps {
 
 interface SourceRow {
   id: string
-  kind: string
+  transport: string
+  source: string
   config_json: string
-  status: string
+  connection_status: string
   created_at: number
   updated_at: number
 }
@@ -210,13 +212,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function normalizedConfig(source: McpSourceConfig): McpSourceConfig {
-  return {
-    id: source.id,
-    command: source.command,
-    args: [...source.args],
-    env: { ...source.env }
-  }
+function normalizedConfig(source: McpServerConfig): McpServerConfig {
+  return cloneMcpServerConfig(source)
 }
 
 function toDefinitionRecord(row: DefinitionRow): ToolDefinitionRecord {
@@ -234,7 +231,7 @@ function toDefinitionRecord(row: DefinitionRow): ToolDefinitionRecord {
   }
 }
 
-function parseSourceConfig(row: SourceRow): McpSourceConfig | null {
+function parseSourceConfig(row: SourceRow): McpServerConfig | null {
   let parsed: unknown
   try {
     parsed = JSON.parse(row.config_json) as unknown
@@ -242,18 +239,35 @@ function parseSourceConfig(row: SourceRow): McpSourceConfig | null {
     return null
   }
   if (!isRecord(parsed)) return null
-  const { command, args, env } = parsed
-  if (typeof command !== 'string' || command.length === 0) return null
-  if (!Array.isArray(args) || !args.every((arg) => typeof arg === 'string')) return null
-  if (!isRecord(env)) return null
-  for (const value of Object.values(env)) {
+  if (row.transport === 'stdio') {
+    const { command, args, env } = parsed
+    if (typeof command !== 'string' || command.length === 0) return null
+    if (!Array.isArray(args) || !args.every((arg) => typeof arg === 'string')) return null
+    if (!isRecord(env)) return null
+    for (const value of Object.values(env)) {
+      if (typeof value !== 'string' || !isSecretEnvRef(value)) return null
+    }
+    return {
+      id: row.id,
+      transport: 'stdio',
+      command,
+      args: [...args] as string[],
+      env: { ...(env as Record<string, string>) },
+      ...(typeof parsed.timeoutMs === 'number' ? { timeoutMs: parsed.timeoutMs } : {})
+    }
+  }
+  if (row.transport !== 'http' && row.transport !== 'sse') return null
+  const { url, headers } = parsed
+  if (typeof url !== 'string' || url.length === 0 || !isRecord(headers)) return null
+  for (const value of Object.values(headers)) {
     if (typeof value !== 'string' || !isSecretEnvRef(value)) return null
   }
   return {
     id: row.id,
-    command,
-    args: [...args] as string[],
-    env: { ...(env as Record<string, string>) }
+    transport: row.transport,
+    url,
+    headers: { ...(headers as Record<string, string>) },
+    ...(typeof parsed.timeoutMs === 'number' ? { timeoutMs: parsed.timeoutMs } : {})
   }
 }
 
@@ -269,16 +283,12 @@ function assertToolName(toolName: string): void {
   }
 }
 
-function configKeyOf(source: McpSourceConfig): string {
-  return JSON.stringify({
-    command: source.command,
-    args: source.args,
-    env: source.env
-  })
+function configKeyOf(source: McpServerConfig): string {
+  return mcpServerConfigKey(source)
 }
 
 /** 合并键同时包含来源 id 与完整启动配置：同 id 不同配置的同步不能被丢弃。 */
-function syncKeyOf(source: McpSourceConfig): string {
+function syncKeyOf(source: McpServerConfig): string {
   return `${source.id}\0${configKeyOf(source)}`
 }
 
@@ -424,54 +434,113 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
     }
   }
 
-  function validateSourceConfig(source: McpSourceConfig): McpSourceConfig {
+  function validateSourceConfig(source: McpServerConfig): McpServerConfig {
     assertSourceId(source.id)
-    if (typeof source.command !== 'string' || source.command.length === 0) {
-      throw new AppError('REQUEST_INVALID', { reason: 'invalid_source_command' })
-    }
-    if (!Array.isArray(source.args) || !source.args.every((arg) => typeof arg === 'string')) {
-      throw new AppError('REQUEST_INVALID', { reason: 'invalid_source_args' })
-    }
-    if (!isRecord(source.env)) {
-      throw new AppError('REQUEST_INVALID', { reason: 'invalid_source_env' })
-    }
-    for (const value of Object.values(source.env)) {
-      if (typeof value !== 'string' || !isSecretEnvRef(value)) {
-        throw new AppError('REQUEST_INVALID', { reason: 'env_not_secret_ref' })
+    if (source.transport === 'stdio') {
+      if (typeof source.command !== 'string' || source.command.length === 0) {
+        throw new AppError('REQUEST_INVALID', { reason: 'invalid_source_command' })
+      }
+      if (!Array.isArray(source.args) || !source.args.every((arg) => typeof arg === 'string')) {
+        throw new AppError('REQUEST_INVALID', { reason: 'invalid_source_args' })
+      }
+      if (!isRecord(source.env)) {
+        throw new AppError('REQUEST_INVALID', { reason: 'invalid_source_env' })
+      }
+      for (const value of Object.values(source.env)) {
+        if (typeof value !== 'string' || !isSecretEnvRef(value)) {
+          throw new AppError('REQUEST_INVALID', { reason: 'env_not_secret_ref' })
+        }
+      }
+    } else {
+      let parsed: URL
+      try {
+        parsed = new URL(source.url)
+      } catch {
+        throw new AppError('REQUEST_INVALID', { reason: 'invalid_source_url' })
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new AppError('REQUEST_INVALID', { reason: 'invalid_source_url' })
+      }
+      if (!isRecord(source.headers)) {
+        throw new AppError('REQUEST_INVALID', { reason: 'invalid_source_headers' })
+      }
+      for (const value of Object.values(source.headers)) {
+        if (typeof value !== 'string' || !isSecretEnvRef(value)) {
+          throw new AppError('REQUEST_INVALID', { reason: 'header_not_secret_ref' })
+        }
       }
     }
     return normalizedConfig(source)
   }
 
-  async function resolveSecrets(source: McpSourceConfig): Promise<McpSourceConfig> {
-    const entries = Object.entries(source.env)
-    if (entries.length === 0) return normalizedConfig(source)
+  async function resolveRecord(
+    values: Record<string, string>,
+    reason: string
+  ): Promise<Record<string, string>> {
+    const entries = Object.entries(values)
+    if (entries.length === 0) return {}
     if (!secrets) throw new Error('MCP_SECRET_RESOLVER_UNAVAILABLE')
-    const env: Record<string, string> = {}
+    const resolved: Record<string, string> = {}
     for (const [key, reference] of entries) {
       if (!isSecretEnvRef(reference)) {
-        throw new AppError('REQUEST_INVALID', { reason: 'env_not_secret_ref' })
+        throw new AppError('REQUEST_INVALID', { reason })
       }
-      env[key] = await secrets.resolve(reference.slice(MCP_ENV_SECRET_PREFIX.length))
+      resolved[key] = await secrets.resolve(reference.slice(MCP_ENV_SECRET_PREFIX.length))
+    }
+    return resolved
+  }
+
+  async function resolveSecrets(source: McpServerConfig): Promise<McpServerConfig> {
+    if (source.transport === 'stdio') {
+      return {
+        id: source.id,
+        transport: 'stdio',
+        command: source.command,
+        args: [...source.args],
+        env: await resolveRecord(source.env, 'env_not_secret_ref'),
+        ...(source.timeoutMs === undefined ? {} : { timeoutMs: source.timeoutMs })
+      }
     }
     return {
       id: source.id,
-      command: source.command,
-      args: [...source.args],
-      env
+      transport: source.transport,
+      url: source.url,
+      headers: await resolveRecord(source.headers, 'header_not_secret_ref'),
+      ...(source.timeoutMs === undefined ? {} : { timeoutMs: source.timeoutMs })
     }
   }
 
-  function writeSource(source: McpSourceConfig, configJson: string, status: ToolSourceStatus): void {
+  function storedConfigJson(source: McpServerConfig): string {
+    if (source.transport === 'stdio') {
+      return JSON.stringify({
+        command: source.command,
+        args: [...source.args],
+        env: { ...source.env },
+        ...(source.timeoutMs === undefined ? {} : { timeoutMs: source.timeoutMs })
+      })
+    }
+    return JSON.stringify({
+      url: source.url,
+      headers: { ...source.headers },
+      ...(source.timeoutMs === undefined ? {} : { timeoutMs: source.timeoutMs })
+    })
+  }
+
+  function writeSource(source: McpServerConfig, configJson: string, status: ToolSourceStatus): void {
     const now = clock.now()
+    const connectionStatus = status === 'healthy' ? 'connected' : 'failed'
     db.prepare(
-      `insert into tool_sources (id, kind, config_json, status, created_at, updated_at)
-       values (?, 'mcp-stdio', ?, ?, ?, ?)
+      `insert into mcp_servers
+         (id, name, transport, source, config_json, connection_status, lifecycle,
+          row_version, created_at, updated_at)
+       values (?, ?, ?, 'custom', ?, ?, 'active', 1, ?, ?)
        on conflict(id) do update set
+         name = excluded.name,
+         transport = excluded.transport,
          config_json = excluded.config_json,
-         status = excluded.status,
+         connection_status = excluded.connection_status,
          updated_at = excluded.updated_at`
-    ).run(source.id, configJson, status, now, now)
+    ).run(source.id, source.id, source.transport, configJson, connectionStatus, now, now)
   }
 
   function recordSchemaChange(
@@ -494,7 +563,7 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
   }
 
   function applyDiscovery(
-    source: McpSourceConfig,
+    source: McpServerConfig,
     configJson: string,
     collected: CollectResult,
     requestId: string,
@@ -507,20 +576,21 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
       let changed = 0
       let unchanged = 0
       const selectExisting = db.prepare(
-        'select * from tool_definitions where source_id = ? and model_name = ?'
+        `select id, server_id as source_id, name as tool_name, id as model_name,
+                schema_hash, approved_schema_hash, risk, status, created_at, updated_at
+         from mcp_tools where server_id = ? and id = ?`
       )
       for (const tool of collected.tools) {
         const existing = selectExisting.get(source.id, tool.modelName) as DefinitionRow | undefined
         if (!existing) {
           db.prepare(
-            `insert into tool_definitions
-             (id, source_id, tool_name, model_name, schema_hash, approved_schema_hash, risk, status, created_at, updated_at)
-             values (?, ?, ?, ?, ?, null, ?, 'pending_reapproval', ?, ?)`
+            `insert into mcp_tools
+             (id, server_id, name, schema_hash, approved_schema_hash, risk, status, created_at, updated_at)
+             values (?, ?, ?, ?, null, ?, 'pending_reapproval', ?, ?)`
           ).run(
-            ids.next('toolSource'),
+            tool.modelName,
             source.id,
             tool.externalName,
-            tool.modelName,
             tool.schemaHash,
             DEFAULT_RISK,
             now,
@@ -536,13 +606,13 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
         // 禁用是运营态：schema 变化只更新 hash 并撤销批准，不能把已禁用的工具重新变成待批准。
         const updated = db
           .prepare(
-            `update tool_definitions
-             set schema_hash = ?, approved_schema_hash = null,
+            `update mcp_tools
+             set name = ?, schema_hash = ?, approved_schema_hash = null,
                  status = case when status = 'disabled' then status else 'pending_reapproval' end,
                  updated_at = ?
              where id = ? and schema_hash = ?`
           )
-          .run(tool.schemaHash, now, existing.id, existing.schema_hash)
+          .run(tool.externalName, tool.schemaHash, now, existing.id, existing.schema_hash)
         if (updated.changes === 1) {
           changed += 1
           recordSchemaChange(existing, tool.schemaHash, requestId, traceId)
@@ -553,10 +623,10 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
       // 服务端不再返回的工具保留行但立即停用，防止旧批准在工具消失后继续可用。
       const remaining = new Set(collected.tools.map((tool) => tool.modelName))
       const rows = db
-        .prepare('select id, model_name from tool_definitions where source_id = ?')
+        .prepare('select id, id as model_name from mcp_tools where server_id = ?')
         .all(source.id) as Array<{ id: string; model_name: string }>
       const disable = db.prepare(
-        "update tool_definitions set status = 'disabled', updated_at = ? where id = ? and status <> 'disabled'"
+        "update mcp_tools set status = 'disabled', updated_at = ? where id = ? and status <> 'disabled'"
       )
       let disabled = 0
       for (const row of rows) {
@@ -567,12 +637,8 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
     })()
   }
 
-  async function runSync(source: McpSourceConfig): Promise<ToolSourceSyncResult> {
-    const configJson = JSON.stringify({
-      command: source.command,
-      args: [...source.args],
-      env: { ...source.env }
-    })
+  async function runSync(source: McpServerConfig): Promise<ToolSourceSyncResult> {
+    const configJson = storedConfigJson(source)
     const requestId = ids.next('request')
     const traceId = ids.next('trace')
     let client: McpClient | null = null
@@ -645,7 +711,7 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
     }
   }
 
-  async function sync(source: McpSourceConfig): Promise<ToolSourceSyncResult> {
+  async function sync(source: McpServerConfig): Promise<ToolSourceSyncResult> {
     const config = validateSourceConfig(source)
     const key = syncKeyOf(config)
     const existing = inFlight.get(key)
@@ -659,7 +725,7 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
     }
   }
 
-  async function syncAll(sources: readonly McpSourceConfig[]): Promise<ToolSourceSyncResult[]> {
+  async function syncAll(sources: readonly McpServerConfig[]): Promise<ToolSourceSyncResult[]> {
     const settled = await Promise.allSettled(sources.map((source) => sync(source)))
     return settled.map((outcome, index) => {
       if (outcome.status === 'fulfilled') return outcome.value
@@ -693,8 +759,8 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
   }
 
   async function syncStored(): Promise<ToolSourceSyncResult[]> {
-    const rows = db.prepare('select * from tool_sources order by id asc').all() as SourceRow[]
-    const configs: McpSourceConfig[] = []
+    const rows = db.prepare('select * from mcp_servers order by id asc').all() as SourceRow[]
+    const configs: McpServerConfig[] = []
     for (const row of rows) {
       const config = parseSourceConfig(row)
       if (config) configs.push(config)
@@ -712,15 +778,15 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
     const rows = db
       .prepare(
         `select s.*,
-                (select count(*) from tool_definitions d where d.source_id = s.id) as tool_count
-         from tool_sources s
+                (select count(*) from mcp_tools d where d.server_id = s.id) as tool_count
+         from mcp_servers s
          order by s.id asc`
       )
       .all() as SourceListRow[]
     return rows.map((row) => ({
       id: row.id,
       kind: 'mcp-stdio',
-      status: row.status as ToolSourceStatus,
+      status: row.connection_status === 'connected' ? 'healthy' : 'unavailable',
       toolCount: row.tool_count,
       createdAt: row.created_at
     }))
@@ -729,11 +795,13 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
   function listApproved(): ToolDefinitionRecord[] {
     const rows = db
       .prepare(
-        `select * from tool_definitions
+        `select id, server_id as source_id, name as tool_name, id as model_name,
+                schema_hash, approved_schema_hash, risk, status, created_at, updated_at
+         from mcp_tools
          where status = 'approved'
            and approved_schema_hash is not null
            and schema_hash = approved_schema_hash
-         order by source_id asc, model_name asc`
+         order by server_id asc, id asc`
       )
       .all() as DefinitionRow[]
     return rows.map(toDefinitionRecord)
@@ -743,17 +811,29 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
     const rows =
       sourceId === undefined
         ? (db
-            .prepare('select * from tool_definitions order by source_id asc, model_name asc')
+            .prepare(
+              `select id, server_id as source_id, name as tool_name, id as model_name,
+                      schema_hash, approved_schema_hash, risk, status, created_at, updated_at
+               from mcp_tools order by server_id asc, id asc`
+            )
             .all() as DefinitionRow[])
         : (db
-            .prepare('select * from tool_definitions where source_id = ? order by model_name asc')
+            .prepare(
+              `select id, server_id as source_id, name as tool_name, id as model_name,
+                      schema_hash, approved_schema_hash, risk, status, created_at, updated_at
+               from mcp_tools where server_id = ? order by id asc`
+            )
             .all(sourceId) as DefinitionRow[])
     return rows.map(toDefinitionRecord)
   }
 
   function definitionFor(sourceId: string, modelName: string): DefinitionRow | undefined {
     return db
-      .prepare('select * from tool_definitions where source_id = ? and model_name = ?')
+      .prepare(
+        `select id, server_id as source_id, name as tool_name, id as model_name,
+                schema_hash, approved_schema_hash, risk, status, created_at, updated_at
+         from mcp_tools where server_id = ? and id = ?`
+      )
       .get(sourceId, modelName) as DefinitionRow | undefined
   }
 
@@ -781,7 +861,7 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
 
   async function listRemoteTools(sourceId: string): Promise<McpToolDescriptor[]> {
     assertSourceId(sourceId)
-    const row = db.prepare('select * from tool_sources where id = ?').get(sourceId) as SourceRow | undefined
+    const row = db.prepare('select * from mcp_servers where id = ?').get(sourceId) as SourceRow | undefined
     if (!row) {
       recordListToolsFailure(sourceId, 'source_not_found')
       throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
@@ -842,15 +922,19 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
       const now = clock.now()
       const updated = db
         .prepare(
-          `update tool_definitions
+          `update mcp_tools
            set approved_schema_hash = schema_hash, status = 'approved', updated_at = ?
            where id = ? and schema_hash = ?${allowDisabled ? '' : " and status <> 'disabled'"}`
         )
         .run(now, row.id, expectedSchemaHash)
       if (updated.changes !== 1) {
-        const current = db.prepare('select * from tool_definitions where id = ?').get(row.id) as
-          | DefinitionRow
-          | undefined
+        const current = db
+          .prepare(
+            `select id, server_id as source_id, name as tool_name, id as model_name,
+                    schema_hash, approved_schema_hash, risk, status, created_at, updated_at
+             from mcp_tools where id = ?`
+          )
+          .get(row.id) as DefinitionRow | undefined
         if (!current) throw new AppError('TOOL_NOT_FOUND', {})
         if (current.status === 'disabled' && !allowDisabled) throw new AppError('TOOL_DISABLED', {})
         throw new AppError('TOOL_SCHEMA_CHANGED', {
@@ -871,7 +955,13 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
         beforeHash: row.approved_schema_hash,
         afterHash: expectedSchemaHash
       })
-      const approved = db.prepare('select * from tool_definitions where id = ?').get(row.id) as DefinitionRow
+      const approved = db
+        .prepare(
+          `select id, server_id as source_id, name as tool_name, id as model_name,
+                  schema_hash, approved_schema_hash, risk, status, created_at, updated_at
+           from mcp_tools where id = ?`
+        )
+        .get(row.id) as DefinitionRow
       return toDefinitionRecord(approved)
     })()
   }
@@ -883,7 +973,7 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
     void pooled.client.then((client) => client.close()).catch(() => undefined)
   }
 
-  async function clientFor(source: McpSourceConfig): Promise<McpClient> {
+  async function clientFor(source: McpServerConfig): Promise<McpClient> {
     const key = configKeyOf(source)
     const existing = pool.get(source.id)
     if (existing && existing.configKey === key) return existing.client
@@ -963,12 +1053,14 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
        * 批准检查与连接分成两步：连接可能耗时，期间来源可能被标记不可用、
        * 工具可能被禁用或撤销批准。连接完成后必须用同一逻辑重新读取数据库。
        */
-      const approvedSourceConfig = (): McpSourceConfig => {
-        const sourceRow = db.prepare('select * from tool_sources where id = ?').get(sourceId) as
+      const approvedSourceConfig = (): McpServerConfig => {
+        const sourceRow = db.prepare('select * from mcp_servers where id = ?').get(sourceId) as
           | SourceRow
           | undefined
         if (!sourceRow) throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
-        if (sourceRow.status !== 'healthy') throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
+        if (sourceRow.connection_status !== 'connected') {
+          throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
+        }
         const parsed = parseSourceConfig(sourceRow)
         if (!parsed) throw new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId })
         const definition = definitionFor(sourceId, modelName)

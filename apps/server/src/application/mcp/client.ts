@@ -1,17 +1,28 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
+import type {
+  HttpMcpServerConfig,
+  McpServerConfig,
+  SseMcpServerConfig,
+  StdioMcpServerConfig
+} from './server-config'
+import { createSafeMcpFetch, type McpFetch } from './safe-fetch'
+
+export type {
+  HttpMcpServerConfig,
+  McpServerConfig,
+  SseMcpServerConfig,
+  StdioMcpServerConfig
+} from './server-config'
 
 /**
  * 外部工具来源的启动参数。env 是已解析的具体环境变量值，子进程不会隐式继承宿主环境；
  * secret 引用只存在于持久化配置里，连接前必须由调用方解析成这里的实际值。
  */
-export interface McpSourceConfig {
-  id: string
-  command: string
-  args: string[]
-  env: Record<string, string>
-}
+export type McpSourceConfig = StdioMcpServerConfig
 
 /** 一次发现返回的工具形状；inputSchema 是 MCP 原样的 JSON Schema。 */
 export interface McpToolDescriptor {
@@ -38,7 +49,7 @@ export interface McpClient {
 }
 
 export interface McpClientFactory {
-  connect(source: McpSourceConfig): Promise<McpClient>
+  connect(source: McpServerConfig): Promise<McpClient>
 }
 
 /** 单来源一次发现允许的工具数上限；超出说明对端没有遵守发现契约，整个来源不可信。 */
@@ -93,6 +104,21 @@ export interface StdioMcpClientFactoryOptions {
   maxToolPages?: number
   /** 测试或宿主自定义传输的注入点；默认拉起 stdio 子进程。 */
   transportFactory?: (params: StdioTransportParams) => Transport
+}
+
+export interface McpClientTransportFactories {
+  stdio?: (source: StdioMcpServerConfig) => Transport
+  http?: (source: HttpMcpServerConfig) => Transport
+  sse?: (source: SseMcpServerConfig) => Transport
+}
+
+export interface McpClientFactoryOptions {
+  clientName?: string
+  clientVersion?: string
+  requestTimeoutMs?: number
+  maxToolPages?: number
+  transportFactories?: McpClientTransportFactories
+  fetch?: McpFetch
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
@@ -170,6 +196,9 @@ export function createStdioMcpClientFactory(options: StdioMcpClientFactoryOption
   const maxToolPages = options.maxToolPages ?? DEFAULT_MAX_TOOL_PAGES
   return {
     async connect(source) {
+      if (source.transport !== 'stdio') {
+        throw new Error('MCP_TRANSPORT_UNSUPPORTED')
+      }
       const params: StdioTransportParams = {
         command: source.command,
         args: [...source.args],
@@ -192,6 +221,66 @@ export function createStdioMcpClientFactory(options: StdioMcpClientFactoryOption
         throw error
       }
       return new SdkMcpClient(client, requestTimeoutMs, maxToolPages)
+    }
+  }
+}
+
+async function connectTransport(
+  transport: Transport,
+  options: Pick<McpClientFactoryOptions, 'clientName' | 'clientVersion' | 'requestTimeoutMs' | 'maxToolPages'>
+): Promise<McpClient> {
+  const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+  const maxToolPages = options.maxToolPages ?? DEFAULT_MAX_TOOL_PAGES
+  const client = new Client(
+    {
+      name: options.clientName ?? 'agent2live',
+      version: options.clientVersion ?? '0.1.0'
+    },
+    { capabilities: {} }
+  )
+  try {
+    await client.connect(transport, { timeout: requestTimeoutMs })
+  } catch (error) {
+    await client.close().catch(() => undefined)
+    throw error
+  }
+  return new SdkMcpClient(client, requestTimeoutMs, maxToolPages)
+}
+
+export function createMcpClientFactory(options: McpClientFactoryOptions = {}): McpClientFactory {
+  const factories = options.transportFactories ?? {}
+  const safeFetch = options.fetch ?? createSafeMcpFetch()
+  return {
+    async connect(source) {
+      if (source.transport === 'stdio') {
+        const transport =
+          factories.stdio?.(source) ??
+          new StdioClientTransport({
+            command: source.command,
+            args: [...source.args],
+            env: Object.keys(source.env).length === 0 ? getDefaultEnvironment() : { ...source.env }
+          })
+        return connectTransport(transport, options)
+      }
+      const url = new URL(source.url)
+      if (source.transport === 'http') {
+        const transport =
+          factories.http?.(source) ??
+          new StreamableHTTPClientTransport(url, {
+            requestInit: { headers: { ...source.headers } },
+            redirectPolicy: 'same-origin',
+            fetch: safeFetch
+          })
+        return connectTransport(transport, options)
+      }
+      const transport =
+        factories.sse?.(source) ??
+        new SSEClientTransport(url, {
+          requestInit: { headers: { ...source.headers } },
+          redirectPolicy: 'same-origin',
+          fetch: safeFetch
+        })
+      return connectTransport(transport, options)
     }
   }
 }

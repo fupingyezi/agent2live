@@ -10,10 +10,11 @@ import {
 } from '@modelcontextprotocol/sdk/types.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import {
+  createMcpClientFactory,
   createStdioMcpClientFactory,
   MAX_TOOLS_PER_SOURCE,
   type McpClient,
-  type McpSourceConfig,
+  type McpServerConfig,
   type StdioTransportParams
 } from './client'
 
@@ -63,14 +64,66 @@ async function startServer(): Promise<ServerHarness> {
   return { server, clientTransport, slowStarted }
 }
 
-function sourceOf(): McpSourceConfig {
+function sourceOf(): Extract<McpServerConfig, { transport: 'stdio' }> {
   return {
     id: 'figma',
+    transport: 'stdio',
     command: 'node',
     args: ['fake-server.js', '--stdio'],
     env: { API_TOKEN: 'resolved-secret' }
   }
 }
+
+describe('MCP client transport selection', () => {
+  it('selects stdio, streamable HTTP, and SSE transports from the discriminated config', async () => {
+    const selected: string[] = []
+    let currentTransport: Transport | undefined
+    const factory = createMcpClientFactory({
+      transportFactories: {
+        stdio: (source) => {
+          selected.push(`stdio:${source.command}`)
+          return currentTransport!
+        },
+        http: (source) => {
+          selected.push(`http:${source.url}`)
+          return currentTransport!
+        },
+        sse: (source) => {
+          selected.push(`sse:${source.url}`)
+          return currentTransport!
+        }
+      }
+    })
+
+    for (const source of [
+      sourceOf(),
+      {
+        id: 'remote-http',
+        transport: 'http',
+        url: 'https://example.com/mcp',
+        headers: { Authorization: 'Bearer secret' }
+      },
+      {
+        id: 'remote-sse',
+        transport: 'sse',
+        url: 'https://example.com/sse',
+        headers: {}
+      }
+    ] satisfies McpServerConfig[]) {
+      const harness = await startServer()
+      currentTransport = harness.clientTransport
+      const client = await factory.connect(source)
+      await client.close()
+      await harness.server.close()
+    }
+
+    expect(selected).toEqual([
+      'stdio:node',
+      'http:https://example.com/mcp',
+      'sse:https://example.com/sse'
+    ])
+  })
+})
 
 /** 按游标返回下一页；记录每次请求携带的游标，用于断言分页行为。 */
 async function startPagedServer(nextPage: (cursor: string | undefined) => ListToolsResult): Promise<{

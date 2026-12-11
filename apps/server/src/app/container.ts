@@ -62,7 +62,7 @@ import {
 } from '../application/agent/adapter'
 import { assertValidAgentCatalog, collectAgentDefinitions } from '../application/agent/catalog'
 import { createFileArtifactStore } from '../application/agent/artifacts'
-import { createStdioMcpClientFactory } from '../application/mcp/client'
+import { createMcpClientFactory } from '../application/mcp/client'
 import { createToolSourceService } from '../application/mcp/tool-source'
 import { createDiskSkillStore, type DiskSkillStore } from '../application/skills/store'
 import { createMacSandboxManager } from '../application/sandbox/manager'
@@ -331,7 +331,7 @@ export function createServices(deps: ServiceDeps): Services {
     db,
     clock,
     ids,
-    clients: createStdioMcpClientFactory(),
+    clients: createMcpClientFactory(),
     secrets,
     logger: {
       warn(event, fields) {

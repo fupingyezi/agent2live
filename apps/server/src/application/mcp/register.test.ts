@@ -820,7 +820,13 @@ describe('registerApprovedMcpTools', () => {
     const clients = new FakeMcpClientFactory()
     clients.behaviours.set('figma', { tools: [descriptorOf('export_psd')] })
     const toolSource = realToolSource(clients)
-    const synced = await toolSource.sync({ id: 'figma', command: 'fake-mcp', args: [], env: {} })
+    const synced = await toolSource.sync({
+      id: 'figma',
+      transport: 'stdio',
+      command: 'fake-mcp',
+      args: [],
+      env: {}
+    })
     expect(synced.status).toBe('healthy')
     const definition = toolSource.listDefinitions()[0]!
     toolSource.approve('figma', 'export_psd', definition.schemaHash)
@@ -849,7 +855,7 @@ describe('registerApprovedMcpTools', () => {
     const clients = new FakeMcpClientFactory()
     clients.behaviours.set('figma', { tools: [descriptorOf('export_psd')] })
     const toolSource = realToolSource(clients)
-    await toolSource.sync({ id: 'figma', command: 'fake-mcp', args: [], env: {} })
+    await toolSource.sync({ id: 'figma', transport: 'stdio', command: 'fake-mcp', args: [], env: {} })
     const definition = toolSource.listDefinitions()[0]!
     toolSource.approve('figma', 'export_psd', definition.schemaHash)
     const runtime = executionRuntime(mcpDefinition(definition.modelName, { query: 'hello' }))
@@ -869,7 +875,7 @@ describe('registerApprovedMcpTools', () => {
         })
       ]
     })
-    await toolSource.sync({ id: 'figma', command: 'fake-mcp', args: [], env: {} })
+    await toolSource.sync({ id: 'figma', transport: 'stdio', command: 'fake-mcp', args: [], env: {} })
     expect(toolSource.listApproved()).toEqual([])
 
     const settled = await runDefinition(runtime.harness, 'revoked')

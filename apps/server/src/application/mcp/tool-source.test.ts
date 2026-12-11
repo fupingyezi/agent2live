@@ -24,7 +24,8 @@ import {
   type McpCallOptions,
   type McpClient,
   type McpClientFactory,
-  type McpSourceConfig,
+  type McpServerConfig,
+  type StdioMcpServerConfig,
   type McpToolCallResult,
   type McpToolDescriptor
 } from './client'
@@ -95,7 +96,7 @@ class FakeMcpClient implements McpClient {
 
 class FakeMcpClientFactory implements McpClientFactory {
   readonly behaviours = new Map<string, SourceBehaviour>()
-  readonly connections: McpSourceConfig[] = []
+  readonly connections: McpServerConfig[] = []
   readonly calls: RecordedCall[] = []
   readonly clients: FakeMcpClient[] = []
 
@@ -107,7 +108,7 @@ class FakeMcpClientFactory implements McpClientFactory {
     return created
   }
 
-  async connect(source: McpSourceConfig): Promise<McpClient> {
+  async connect(source: McpServerConfig): Promise<McpClient> {
     this.connections.push(source)
     const behaviour = this.behaviour(source.id)
     if (behaviour.connectError) throw behaviour.connectError
@@ -242,8 +243,8 @@ function inMemoryMcpFactory(): {
   }
 }
 
-function sourceOf(id = 'figma'): McpSourceConfig {
-  return { id, command: 'fake-mcp', args: ['--stdio'], env: {} }
+function sourceOf(id = 'figma'): StdioMcpServerConfig {
+  return { id, transport: 'stdio', command: 'fake-mcp', args: ['--stdio'], env: {} }
 }
 
 function toolOf(
@@ -512,7 +513,7 @@ describe('tool source discovery', () => {
       details: { reason: 'env_not_secret_ref' }
     })
     expect(clients.connections).toEqual([])
-    expect(db.prepare('select count(*) as n from tool_sources').get()).toEqual({ n: 0 })
+    expect(db.prepare('select count(*) as n from mcp_servers').get()).toEqual({ n: 0 })
   })
 
   it('marks only the failed source unavailable and keeps other sources healthy', async () => {
@@ -625,7 +626,11 @@ describe('tool source discovery', () => {
       service.sync({ ...sourceOf(), command: 'fake-mcp-b' })
     ])
 
-    expect(clients.connections.map((source) => source.command).sort()).toEqual(['fake-mcp-a', 'fake-mcp-b'])
+    expect(
+      clients.connections
+        .map((source) => (source.transport === 'stdio' ? source.command : null))
+        .sort()
+    ).toEqual(['fake-mcp-a', 'fake-mcp-b'])
     expect(service.listDefinitions()).toHaveLength(1)
   })
 
@@ -679,12 +684,15 @@ describe('tool source secrets', () => {
     const source = { ...sourceOf(), env: { API_TOKEN: 'secret:sec_env_1' } }
 
     await service.sync(source)
-    const row = db.prepare('select config_json from tool_sources where id = ?').get('figma') as {
+    const row = db.prepare('select config_json from mcp_servers where id = ?').get('figma') as {
       config_json: string
     }
     expect(row.config_json).toContain('secret:sec_env_1')
     expect(row.config_json).not.toContain('s3cr3t-value')
-    expect(clients.connections[0]!.env).toEqual({ API_TOKEN: 's3cr3t-value' })
+    const firstConnection = clients.connections[0]!
+    expect(firstConnection.transport).toBe('stdio')
+    if (firstConnection.transport !== 'stdio') throw new Error('expected stdio')
+    expect(firstConnection.env).toEqual({ API_TOKEN: 's3cr3t-value' })
     expect(JSON.stringify(service.listSources())).not.toContain('s3cr3t-value')
     expect(JSON.stringify(service.listSources())).not.toContain('secret:sec_env_1')
     expect(secrets.resolved).toEqual(['sec_env_1'])
@@ -692,7 +700,10 @@ describe('tool source secrets', () => {
     const definition = service.listDefinitions()[0]!
     service.approve('figma', 'export_psd', definition.schemaHash)
     await service.call('figma', 'export_psd', {}, { signal: new AbortController().signal, timeoutMs: 1000 })
-    expect(clients.connections.at(-1)!.env).toEqual({ API_TOKEN: 's3cr3t-value' })
+    const lastConnection = clients.connections.at(-1)!
+    expect(lastConnection.transport).toBe('stdio')
+    if (lastConnection.transport !== 'stdio') throw new Error('expected stdio')
+    expect(lastConnection.env).toEqual({ API_TOKEN: 's3cr3t-value' })
     expect(secrets.resolved).toEqual(['sec_env_1', 'sec_env_1'])
     expect(isSecretEnvRef('secret:sec_env_1')).toBe(true)
     expect(isSecretEnvRef('plain')).toBe(false)
@@ -732,7 +743,7 @@ describe('tool source secrets', () => {
     const { service, clients, db } = setup()
     clients.behaviour('figma').tools = [toolOf('export_psd')]
     await service.sync(sourceOf())
-    db.prepare("update tool_sources set config_json = ? where id = 'figma'").run(
+    db.prepare("update mcp_servers set config_json = ? where id = 'figma'").run(
       JSON.stringify({ command: 'fake-mcp', args: [], env: { API_TOKEN: 'raw-secret' } })
     )
 
@@ -810,9 +821,9 @@ describe('tool approval', () => {
     for (const definition of service.listDefinitions()) {
       service.approve('figma', definition.toolName, definition.schemaHash)
     }
-    db.prepare("update tool_definitions set status = 'pending_reapproval' where tool_name = 'tool_b'").run()
-    db.prepare("update tool_definitions set status = 'disabled' where tool_name = 'tool_c'").run()
-    db.prepare("update tool_definitions set approved_schema_hash = ? where tool_name = 'tool_d'").run(
+    db.prepare("update mcp_tools set status = 'pending_reapproval' where name = 'tool_b'").run()
+    db.prepare("update mcp_tools set status = 'disabled' where name = 'tool_c'").run()
+    db.prepare("update mcp_tools set approved_schema_hash = ? where name = 'tool_d'").run(
       'e'.repeat(64)
     )
 
@@ -898,7 +909,7 @@ describe('tool invocation', () => {
       {
         label: 'disabled',
         mutate: (db, definitionId) =>
-          db.prepare("update tool_definitions set status = 'disabled' where id = ?").run(definitionId),
+          db.prepare("update mcp_tools set status = 'disabled' where id = ?").run(definitionId),
         code: 'TOOL_DISABLED',
         outcome: 'disabled'
       },
@@ -906,14 +917,15 @@ describe('tool invocation', () => {
         label: 'schema changed',
         mutate: (db, definitionId) =>
           db
-            .prepare('update tool_definitions set schema_hash = ? where id = ?')
+            .prepare('update mcp_tools set schema_hash = ? where id = ?')
             .run('f'.repeat(64), definitionId),
         code: 'TOOL_SCHEMA_CHANGED',
         outcome: 'schema_changed'
       },
       {
         label: 'source unavailable',
-        mutate: (db) => db.prepare("update tool_sources set status = 'unavailable' where id = 'figma'").run(),
+        mutate: (db) =>
+          db.prepare("update mcp_servers set connection_status = 'failed' where id = 'figma'").run(),
         code: 'TOOL_SOURCE_UNAVAILABLE',
         outcome: 'unavailable'
       }
@@ -983,26 +995,26 @@ describe('tool invocation', () => {
     const input = { signal: new AbortController().signal, timeoutMs: 1000 }
 
     value.db
-      .prepare("update tool_definitions set status = 'pending_reapproval' where id = ?")
+      .prepare("update mcp_tools set status = 'pending_reapproval' where id = ?")
       .run(definition.id)
     await expect(value.service.call('figma', 'export_psd', {}, input)).rejects.toMatchObject({
       code: 'TOOL_DISABLED'
     })
 
     value.db
-      .prepare("update tool_definitions set status = 'approved', approved_schema_hash = null where id = ?")
+      .prepare("update mcp_tools set status = 'approved', approved_schema_hash = null where id = ?")
       .run(definition.id)
     await expect(value.service.call('figma', 'export_psd', {}, input)).rejects.toMatchObject({
       code: 'TOOL_DISABLED'
     })
 
-    value.db.prepare("update tool_definitions set status = 'disabled' where id = ?").run(definition.id)
+    value.db.prepare("update mcp_tools set status = 'disabled' where id = ?").run(definition.id)
     await expect(value.service.call('figma', 'export_psd', {}, input)).rejects.toMatchObject({
       code: 'TOOL_DISABLED'
     })
 
     value.db
-      .prepare("update tool_definitions set status = 'approved', approved_schema_hash = ? where id = ?")
+      .prepare("update mcp_tools set status = 'approved', approved_schema_hash = ? where id = ?")
       .run('e'.repeat(64), definition.id)
     await expect(value.service.call('figma', 'export_psd', {}, input)).rejects.toMatchObject({
       code: 'TOOL_SCHEMA_CHANGED'
@@ -1185,7 +1197,10 @@ describe('tool invocation', () => {
     await value.service.call('figma', 'export_psd', {}, input)
 
     expect(pooled.closeCount).toBe(1)
-    expect(value.clients.connections.at(-1)!.command).toBe('fake-mcp-next')
+    const lastConnection = value.clients.connections.at(-1)!
+    expect(lastConnection.transport).toBe('stdio')
+    if (lastConnection.transport !== 'stdio') throw new Error('expected stdio')
+    expect(lastConnection.command).toBe('fake-mcp-next')
   })
 
   it('re-fetches remote tools for registration without exposing persisted config', async () => {
@@ -1212,24 +1227,27 @@ describe('tool source migration', () => {
     const { db } = setup()
     const tables = db
       .prepare(
-        "select name from sqlite_master where type = 'table' and name in ('tool_sources', 'tool_definitions') order by name"
+        "select name from sqlite_master where type = 'table' and name in ('mcp_servers', 'mcp_tools') order by name"
       )
       .all()
-    expect(tables).toEqual([{ name: 'tool_definitions' }, { name: 'tool_sources' }])
+    expect(tables).toEqual([{ name: 'mcp_servers' }, { name: 'mcp_tools' }])
 
-    expect(columnNames(db, 'tool_sources')).toEqual([
+    expect(columnNames(db, 'mcp_servers')).toEqual([
       'id',
-      'kind',
+      'name',
+      'transport',
+      'source',
       'config_json',
-      'status',
+      'connection_status',
+      'lifecycle',
+      'row_version',
       'created_at',
       'updated_at'
     ])
-    expect(columnNames(db, 'tool_definitions')).toEqual([
+    expect(columnNames(db, 'mcp_tools')).toEqual([
       'id',
-      'source_id',
-      'tool_name',
-      'model_name',
+      'server_id',
+      'name',
       'schema_hash',
       'approved_schema_hash',
       'risk',
@@ -1238,7 +1256,7 @@ describe('tool source migration', () => {
       'updated_at'
     ])
 
-    const indexes = db.pragma('index_list(tool_definitions)') as Array<{
+    const indexes = db.pragma('index_list(mcp_tools)') as Array<{
       name: string
       unique: number
     }>
@@ -1247,19 +1265,23 @@ describe('tool source migration', () => {
       .map((index) =>
         (db.pragma(`index_info(${index.name})`) as Array<{ name: string }>).map((column) => column.name)
       )
-    expect(uniqueColumns).toContainEqual(['source_id', 'model_name'])
+    expect(uniqueColumns).toContainEqual(['server_id', 'name'])
 
     expect(() =>
       db
         .prepare(
-          "insert into tool_sources (id, kind, config_json, status, created_at, updated_at) values ('x', 'mcp-http', '{}', 'healthy', 0, 0)"
+          `insert into mcp_servers
+           (id, name, transport, source, config_json, connection_status, lifecycle, row_version, created_at, updated_at)
+           values ('xx', 'xx', 'websocket', 'custom', '{}', 'connected', 'active', 1, 0, 0)`
         )
         .run()
     ).toThrow(/check constraint/i)
     expect(() =>
       db
         .prepare(
-          "insert into tool_definitions (id, source_id, tool_name, model_name, schema_hash, risk, status, created_at, updated_at) values ('d1', 'missing', 't', 'mcp.missing.t@1', ?, 'network', 'pending_reapproval', 0, 0)"
+          `insert into mcp_tools
+           (id, server_id, name, schema_hash, risk, status, created_at, updated_at)
+           values ('mcp.missing.t@1', 'missing', 't', ?, 'network', 'pending_reapproval', 0, 0)`
         )
         .run('a'.repeat(64))
     ).toThrow(/foreign key/i)
