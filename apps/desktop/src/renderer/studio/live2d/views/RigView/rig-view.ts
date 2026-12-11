@@ -822,3 +822,17 @@ export function defaultBuildId(builds: readonly ModelBuildDto[]): string | null 
   if (ready !== undefined) return ready.id
   return builds[0]?.id ?? null
 }
+
+/** 已完成模型取最近一次交付就绪的构建；同版本重建后旧构建保留，但新构建才是当前产物。 */
+export function latestHandoffReadyBuild(builds: readonly ModelBuildDto[]): ModelBuildDto | null {
+  let latest: ModelBuildDto | null = null
+  let latestAt = Number.NEGATIVE_INFINITY
+  for (const build of builds) {
+    if (build.status !== 'handoff_ready') continue
+    const at = Date.parse(build.finishedAt ?? build.createdAt)
+    if (Number.isNaN(at) || at < latestAt) continue
+    latest = build
+    latestAt = at
+  }
+  return latest
+}

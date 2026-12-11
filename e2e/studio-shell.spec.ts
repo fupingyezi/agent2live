@@ -27,7 +27,7 @@ async function expectSharedNavigation(studio: StudioPage): Promise<void> {
     await expect(item).toHaveCSS('width', '50px')
     await expect(item).toHaveCSS('height', '50px')
   }
-  await expect(studio.getByRole('button', { name: '桌宠', exact: true })).toBeDisabled()
+  await expect(studio.getByRole('button', { name: '桌宠', exact: true })).toBeEnabled()
   await expect(studio.getByRole('button', { name: 'Agent', exact: true })).toBeDisabled()
   await expect(studio.getByRole('button', { name: '模型库', exact: true })).toBeDisabled()
 
@@ -117,12 +117,15 @@ test('creates a character and art project, streams events, and survives reload',
     await studio.evaluate((id) => {
       window.location.hash = `#/characters/${encodeURIComponent(id)}`
     }, characterId)
-    const projectCard = studio.locator('[data-testid="project-card"]').filter({ hasText: '默认造型' })
-    await expect(projectCard.locator('[data-testid="art-progress"]')).toHaveAttribute('data-percent', '50')
-    await expect(projectCard.getByRole('link', { name: '打开工作台', exact: true })).toBeVisible()
-    await expect(projectCard.getByRole('link', { name: 'Live2D', exact: true })).toBeVisible()
-    await expect(studio.locator('[data-testid="backup-panel"]')).toBeVisible()
-    await expect(studio.locator('[data-testid="backup-empty"]')).toBeVisible()
+    await expect(studio.getByTestId('character-cockpit-topbar')).toContainText('角色 · 凛')
+    await expect(studio.getByTestId('cockpit-stage')).toContainText('立绘预览')
+    await expect(studio.getByTestId('open-art-workbench')).toBeVisible()
+    await expect(studio.getByTestId('cockpit-import-pet')).toBeHidden()
+    await studio.getByTestId('cockpit-tab-live2d').click()
+    await expect(studio.getByTestId('cockpit-stage')).toContainText('还没有模型')
+    await expect(studio.getByTestId('open-live2d')).toBeVisible()
+    await expect(studio.getByTestId('cockpit-import-pet')).toBeDisabled()
+    await studio.getByTestId('cockpit-tab-art').click()
     await expect(studio.getByTestId('open-art-workbench')).toBeVisible()
   } finally {
     await app.close()
@@ -696,9 +699,8 @@ test('hands off from creation confirmation to the just-created character card', 
 
     await studio.page.getByTestId('open-character-card').click()
     await expect.poll(() => studio.page.url()).toMatch(/\/characters\/chr_[^/]+$/)
-    await expect(studio.page.locator('[data-testid="character-just-created"]')).toContainText('刚创建')
-    await expect(studio.page.locator('[data-testid="character-artwork-empty"]')).toContainText('尚未生成')
-    await expect(studio.page.locator('[data-testid="character-draft-status"]')).toContainText('2 张参考图')
+    await expect(studio.page.getByTestId('character-cockpit-topbar')).toContainText('角色 · 澜')
+    await expect(studio.page.getByTestId('cockpit-stage')).toContainText('立绘预览')
 
     await studio.page.getByTestId('open-art-workbench').click()
     await expect(studio.page.locator('[data-testid="art-workbench"]')).toBeVisible({

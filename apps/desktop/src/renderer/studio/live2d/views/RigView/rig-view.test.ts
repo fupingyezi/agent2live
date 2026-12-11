@@ -11,6 +11,7 @@ import {
   defaultBuildId,
   handoffGate,
   isPreviewableBuild,
+  latestHandoffReadyBuild,
   readRigDocumentState,
   rigBindingNotice,
   rigCandidateAcceptBlockReason,
@@ -554,6 +555,32 @@ describe('defaultBuildId', () => {
   it('falls back to the newest record and handles emptiness', () => {
     expect(defaultBuildId([])).toBeNull()
     expect(defaultBuildId([build({ id: 'bld_failed', status: 'failed' })])).toBe('bld_failed')
+  })
+})
+
+describe('latestHandoffReadyBuild', () => {
+  it('picks the newest handoff_ready build and ignores unfinished ones', () => {
+    const builds = [
+      build({ id: 'bld_old', status: 'handoff_ready', finishedAt: '2026-11-29T02:00:00.000Z' }),
+      build({ id: 'bld_new', status: 'handoff_ready', finishedAt: '2026-11-30T02:00:00.000Z' }),
+      build({ id: 'bld_pending', status: 'validation_pending', finishedAt: '2026-12-01T02:00:00.000Z' })
+    ]
+    expect(latestHandoffReadyBuild(builds)?.id).toBe('bld_new')
+  })
+
+  it('falls back to createdAt for unfinished timestamps and handles emptiness', () => {
+    const builds = [
+      build({ id: 'bld_finished', status: 'handoff_ready', createdAt: '2026-11-29T02:00:00.000Z' }),
+      build({
+        id: 'bld_unfinished_stamp',
+        status: 'handoff_ready',
+        createdAt: '2026-11-30T02:00:00.000Z',
+        finishedAt: null
+      })
+    ]
+    expect(latestHandoffReadyBuild(builds)?.id).toBe('bld_unfinished_stamp')
+    expect(latestHandoffReadyBuild([])).toBeNull()
+    expect(latestHandoffReadyBuild([build({ status: 'validation_pending' })])).toBeNull()
   })
 })
 

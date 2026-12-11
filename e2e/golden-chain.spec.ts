@@ -281,39 +281,50 @@ test('素材到有序参考 PromptVersion、回退、Fork 与备份的完整黄�
     await page.evaluate((id) => {
       window.location.hash = `#/characters/${encodeURIComponent(id)}`
     }, characterId)
-    await expect(page.getByRole('heading', { name: '凛', level: 1 })).toBeVisible()
+    await expect(page.getByTestId('character-cockpit-topbar')).toContainText('角色 · 凛')
+    await expect(page.getByAltText('立绘预览')).toBeVisible()
+    await expect(page.getByTestId('open-art-workbench')).toBeVisible()
 
-    const projectCards = page.locator('[data-testid="project-card"]')
-    await expect(projectCards).toHaveCount(2)
-    const parentCard = page.locator(`[data-testid="project-card"][data-project-id="${projectId}"]`)
-    const childCard = page.locator(
-      `[data-testid="project-card"][data-project-id="${fork.childArtProject.id}"]`
-    )
-    await expect(parentCard).toBeVisible()
-    await expect(childCard).toBeVisible()
-    await expect(parentCard.locator('[data-testid="art-progress"]')).toHaveAttribute('data-percent', '100')
-    await expect(childCard.locator('[data-testid="art-progress"]')).toHaveAttribute('data-percent', '100')
-    await expect(childCard.getByText('分支：输入分支')).toBeVisible()
-    await expect(page.locator('[data-testid="backup-panel"]')).toBeVisible()
-    const backupRow = page.locator(`[data-testid="backup-row"][data-backup-id="${backup.id}"]`)
-    await expect(backupRow).toBeVisible()
-    await expect(backupRow.locator('[data-testid="download-backup"]')).toBeVisible()
+    const lineage = (
+      await api.json<{
+        roots: Array<{ artProject: { id: string }; children: Array<{ artProject: { id: string } }> }>
+      }>('GET', `/api/v1/art-projects/tree?characterId=${encodeURIComponent(characterId)}`)
+    ).body
+    const lineageIds = lineage.roots.flatMap((root) => [
+      root.artProject.id,
+      ...root.children.map((child) => child.artProject.id)
+    ])
+    expect(lineageIds).toContain(projectId)
+    expect(lineageIds).toContain(String(fork.childArtProject.id))
+
+    const backups = (
+      await api.json<{ items: Array<{ id: string; status: string }> }>(
+        'GET',
+        `/api/v1/characters/${encodeURIComponent(characterId)}/backups`
+      )
+    ).body
+    const backupRow = backups.items.find((item) => item.id === backup.id)
+    expect(backupRow?.status).toBe('succeeded')
     checks.cockpitVerified = true
 
-    await parentCard.getByRole('link', { name: '打开工作台', exact: true }).click()
+    await page.evaluate(
+      (hash) => {
+        window.location.hash = hash
+      },
+      `#/characters/${encodeURIComponent(characterId)}/art?project=${encodeURIComponent(projectId!)}`
+    )
     await expect(page.locator('[data-testid="art-workbench"]')).toBeVisible()
     await expect(page.locator('[data-testid="workbench"]')).toBeVisible({ timeout: 20_000 })
     await page.getByRole('button', { name: '打开当前立绘', exact: true }).click()
     await expect(page.locator('[data-testid="wb3-art-version-view"]')).toContainText('当前立绘')
 
-    await page.evaluate((id) => {
-      window.location.hash = `#/characters/${encodeURIComponent(id)}`
-    }, characterId)
-    await expect(page.getByRole('heading', { name: '凛', level: 1 })).toBeVisible()
-    await page
-      .locator(`[data-testid="project-card"][data-project-id="${fork.childArtProject.id}"]`)
-      .getByRole('link', { name: '打开工作台', exact: true })
-      .click()
+    await page.evaluate(
+      (hash) => {
+        window.location.hash = hash
+      },
+      `#/characters/${encodeURIComponent(characterId)}/art?project=${encodeURIComponent(fork.childArtProject.id)}`
+    )
+    await expect.poll(() => page.url()).toContain(`project=${fork.childArtProject.id}`)
     await expect(page.locator('[data-testid="workbench"]')).toBeVisible({ timeout: 20_000 })
     await page.getByRole('button', { name: '打开当前立绘', exact: true }).click()
     await expect(page.locator('[data-testid="wb3-art-version-view"]')).toContainText('当前立绘')

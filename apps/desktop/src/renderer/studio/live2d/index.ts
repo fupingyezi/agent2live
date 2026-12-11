@@ -41,6 +41,10 @@ export { Live2DRoutes } from './routes'
 export { LayerView, PreparationView, PsdView, RigView } from './views'
 export type { LayerViewProps, PreparationViewProps, PsdViewProps, RigViewProps } from './views'
 
+/** 只读的模型预览画布：加载完成构建并保持空闲动作，不采集探针。 */
+export { ModelPreviewCanvas } from './components'
+export type { ModelPreviewCanvasProps } from './components'
+
 /** 切换来源立绘的决策、请求映射、错误归一化和准备页深链。 */
 export {
   cancelSourceSwitch,
@@ -169,6 +173,7 @@ export {
   defaultBuildId,
   handoffGate,
   isPreviewableBuild,
+  latestHandoffReadyBuild,
   readRigDocumentState,
   readRigLayerState,
   rigCandidateAcceptBlockReason,

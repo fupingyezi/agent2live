@@ -1,77 +1,120 @@
-import React, { useMemo, useState } from 'react'
+import React, { useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Button,
-  Field,
-  InlineNotice,
-  StatusPill,
-  Textarea,
-  TextField,
-  type EmptyProps
-} from '@agent2live/ui-kit'
-import {
-  ApiError,
-  createArtProject,
-  getCharacter,
-  getCharacterLineage,
-  getPromptWorkspace,
-  listArtVersions,
-  queryKeys
-} from '@studio/api'
-import type { ArtProjectDto, CreateArtProjectInput, LineageNodeDto } from '@studio/api'
-import { CharacterBackupPanel, StudioError, StudioLoading } from '@studio/components'
-import { formatDateTime, formatPercent } from '@studio/format'
+import { useQueries, useQuery } from '@tanstack/react-query'
+import { ChevronLeft, Image } from 'lucide-react'
+import { Button, Icon, Spinner, type EmptyProps } from '@agent2live/ui-kit'
+import { ApiError, getCharacter, getCharacterLineage, listArtVersions, queryKeys } from '@studio/api'
+import { StudioError, StudioLoading } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
-import { live2dEntryHref } from '@studio/live2d'
-import { computeProjectProgress } from '@studio/project-progress'
+import {
+  getModelPreview,
+  latestHandoffReadyBuild,
+  listLive2DProjects,
+  listLive2DVersions,
+  listModelBuilds,
+  live2dEntryHref,
+  live2dKeys,
+  ModelPreviewCanvas
+} from '@studio/live2d'
 import styles from './CharacterCockpitPage.module.scss'
 
-interface ProjectRow {
-  project: ArtProjectDto
-  branchLabel: string | null
-  parentDeleted: boolean
+type CockpitTab = 'art' | 'live2d'
+
+const COCKPIT_TABS: { id: CockpitTab; label: string }[] = [
+  { id: 'art', label: '立绘' },
+  { id: 'live2d', label: 'Live2D' }
+]
+
+interface CockpitPlaceholderProps {
+  icon: React.ReactNode
+  label: string
 }
 
-interface CockpitAvatarProps {
-  assetId: string | null
-  title: string
-}
-
-const CockpitAvatar: React.FC<CockpitAvatarProps> = ({ assetId, title }) => {
-  const { url } = useAssetUrl(assetId)
+/** 预览画布中央的空态标记：48px 定位容器加下方占位字。 */
+const CockpitPlaceholder: React.FC<CockpitPlaceholderProps> = ({ icon, label }) => {
   return (
-    <div className={styles['cockpit-avatar']!}>
-      {url ? <img src={url} alt={`${title} 主立绘`} /> : <span aria-hidden="true" />}
+    <div className={styles.stagePlaceholder}>
+      <span className={styles.stagePlaceholderMark} aria-hidden="true">
+        {icon}
+      </span>
+      <span className={styles.stagePlaceholderLabel}>{label}</span>
     </div>
   )
 }
 
-function flattenRows(roots: LineageNodeDto[]): ProjectRow[] {
-  const rows: ProjectRow[] = []
-  const seen = new Set<string>()
-  const visit = (node: LineageNodeDto): void => {
-    if (seen.has(node.artProject.id)) return
-    seen.add(node.artProject.id)
-    rows.push({
-      project: node.artProject,
-      branchLabel: node.fork?.branchLabel ?? null,
-      parentDeleted: node.parentDeleted
-    })
-    for (const child of node.children) visit(child)
+interface CockpitArtPreviewProps {
+  assetId: string | null
+}
+
+/** 立绘分页的预览内容：有活动立绘版本时展示图片，否则展示空态。 */
+const CockpitArtPreview: React.FC<CockpitArtPreviewProps> = ({ assetId }) => {
+  const { url } = useAssetUrl(assetId)
+  if (!url) {
+    return (
+      <CockpitPlaceholder
+        icon={
+          <Icon size={26} glyphSize={26} strokeWidth={2}>
+            <Image aria-hidden="true" />
+          </Icon>
+        }
+        label="立绘预览"
+      />
+    )
   }
-  for (const root of roots) visit(root)
-  return rows
+  return <img className={styles.stageArtwork} src={url} alt="立绘预览" />
+}
+
+/** Live2D 空态图形，取自设计稿导出的原始路径几何。 */
+const ModelPreviewGlyph: React.FC<EmptyProps> = () => {
+  return (
+    <svg className={styles.modelGlyph} viewBox="27.5 27 21 21" fill="currentColor" aria-hidden="true">
+      <path
+        transform="matrix(1 0 0 1 29.3333 28.25)"
+        d="M17.711 3.8306Q17.8206 3.8879 17.9079 3.9755Q17.9954 4.0628 18.0527 4.1723Q18.2197 4.4693 18.1091 4.7916Q18.0171 5.1197 17.711 5.2694L9.0443 9.8194Q8.8673 9.9139 8.6667 9.9125Q8.466 9.9139 8.289 9.8194L-0.3777 5.2694Q-0.4872 5.2121 -0.5745 5.1245Q-0.6621 5.0372 -0.7194 4.9277Q-0.8864 4.6307 -0.7757 4.3084Q-0.6838 3.9803 -0.3777 3.8306L8.289 -0.7194Q8.466 -0.8139 8.6667 -0.8125Q8.8673 -0.8139 9.0443 -0.7194L17.711 3.8306ZM8.6667 0.9177L1.7479 4.55L8.6667 8.1823L15.5854 4.55L8.6667 0.9177Z"
+      />
+      <path
+        transform="matrix(1 0 0 1 29.3333 38.2167)"
+        d="M0.3777 -0.7194L8.6667 3.6323L16.9557 -0.7194Q17.2527 -0.8864 17.575 -0.7757Q17.9031 -0.6838 18.0527 -0.3777Q18.2197 -0.0807 18.1091 0.2416Q18.0171 0.5697 17.711 0.7194L9.0443 5.2694Q8.8673 5.3639 8.6667 5.3625Q8.466 5.3639 8.289 5.2694L-0.3777 0.7194Q-0.6838 0.5697 -0.7757 0.2416Q-0.8864 -0.0807 -0.7194 -0.3777Q-0.5697 -0.6838 -0.2416 -0.7757Q0.0807 -0.8864 0.3777 -0.7194Z"
+      />
+      <path
+        transform="matrix(1 0 0 1 29.3333 42.55)"
+        d="M0.3777 -0.7194L8.6667 3.6323L16.9557 -0.7194Q17.2527 -0.8864 17.575 -0.7757Q17.9031 -0.6838 18.0527 -0.3777Q18.2197 -0.0807 18.1091 0.2416Q18.0171 0.5697 17.711 0.7194L9.0443 5.2694Q8.8673 5.3639 8.6667 5.3625Q8.466 5.3639 8.289 5.2694L-0.3777 0.7194Q-0.6838 0.5697 -0.7757 0.2416Q-0.8864 -0.0807 -0.7194 -0.3777Q-0.5697 -0.6838 -0.2416 -0.7757Q0.0807 -0.8864 0.3777 -0.7194Z"
+      />
+    </svg>
+  )
+}
+
+interface CockpitSegmentedProps {
+  active: CockpitTab
+  onChange: (tab: CockpitTab) => void
+}
+
+/** 顶栏右侧的分段控件，在立绘与 Live2D 预览之间切换。 */
+const CockpitSegmented: React.FC<CockpitSegmentedProps> = ({ active, onChange }) => {
+  return (
+    <div className={styles.segments} role="group" aria-label="预览内容切换">
+      {COCKPIT_TABS.map((tab) => (
+        <button
+          key={tab.id}
+          type="button"
+          className={styles.segment}
+          data-state={tab.id === active ? 'active' : 'default'}
+          aria-pressed={tab.id === active}
+          data-testid={`cockpit-tab-${tab.id}`}
+          onClick={() => onChange(tab.id)}
+        >
+          {tab.label}
+        </button>
+      ))}
+    </div>
+  )
 }
 
 export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
   const { characterId } = useParams<{ characterId: string }>()
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
   const id = characterId ?? ''
-  const [title, setTitle] = useState('')
-  const [description, setDescription] = useState('')
-  const [localError, setLocalError] = useState<string | null>(null)
+  const [tab, setTab] = useState<CockpitTab>('art')
 
   const characterQuery = useQuery({
     queryKey: queryKeys.character(id),
@@ -83,44 +126,85 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
     queryFn: ({ signal }) => getCharacterLineage(id, signal),
     enabled: Boolean(id)
   })
-  const rows = useMemo(() => flattenRows(lineageQuery.data?.roots ?? []), [lineageQuery.data])
-  const primaryProject = rows[0]?.project ?? null
-  const workspaceQuery = useQuery({
-    queryKey: queryKeys.workspace(primaryProject?.id ?? 'none'),
-    queryFn: ({ signal }) => getPromptWorkspace(primaryProject!.id, signal),
-    enabled: Boolean(primaryProject)
-  })
+  const primaryProject = lineageQuery.data?.roots[0]?.artProject ?? null
   const versionsQuery = useQuery({
     queryKey: queryKeys.artVersions(primaryProject?.id ?? 'none'),
     queryFn: ({ signal }) => listArtVersions(primaryProject!.id, signal),
     enabled: Boolean(primaryProject)
   })
-  const lineageMissing = lineageQuery.error instanceof ApiError && lineageQuery.error.status === 404
-
-  const mutation = useMutation({
-    mutationFn: (input: CreateArtProjectInput) => {
-      if (!id) return Promise.reject(new Error('character id is missing'))
-      return createArtProject(id, input)
+  // 模型预览只在切到 Live2D 分页时读取；完成模型可能挂在任一历史版本上，
+  // 因此按项目扫全部版本，而不是只信任当前活动版本指针。
+  const live2dTabActive = tab === 'live2d'
+  const live2dProjectsQuery = useQuery({
+    queryKey: live2dKeys.projects(primaryProject?.id ?? 'none'),
+    queryFn: ({ signal }) => {
+      if (primaryProject === null) throw new Error('art project is missing')
+      return listLive2DProjects(primaryProject.id, signal)
     },
-    onSuccess: (project) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.lineage(id) })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.characters })
-      navigate(`/characters/${encodeURIComponent(id)}/art?project=${encodeURIComponent(project.id)}`)
-    }
+    enabled: primaryProject !== null && live2dTabActive
   })
+  const live2dProjects = live2dProjectsQuery.data ?? []
+  const live2dVersionQueries = useQueries({
+    queries: live2dProjects.map((project) => ({
+      queryKey: live2dKeys.versions(project.id),
+      queryFn: ({ signal }: { signal: AbortSignal }) => listLive2DVersions(project.id, signal),
+      enabled: live2dTabActive
+    }))
+  })
+  const live2dVersions = live2dVersionQueries.flatMap((query) => query.data ?? [])
+  const live2dBuildQueries = useQueries({
+    queries: live2dVersions.map((version) => ({
+      queryKey: live2dKeys.builds(version.id),
+      queryFn: ({ signal }: { signal: AbortSignal }) => listModelBuilds(version.id, signal),
+      enabled: live2dTabActive
+    }))
+  })
+  const completedBuild = latestHandoffReadyBuild(live2dBuildQueries.flatMap((query) => query.data ?? []))
+  const previewQuery = useQuery({
+    queryKey: live2dKeys.buildPreview(completedBuild?.id ?? 'none'),
+    queryFn: ({ signal }) => {
+      if (completedBuild === null) throw new Error('completed build is missing')
+      return getModelPreview(completedBuild.id, signal)
+    },
+    enabled: live2dTabActive && completedBuild !== null
+  })
+  const live2dLoading =
+    live2dTabActive &&
+    (live2dProjectsQuery.isPending ||
+      live2dVersionQueries.some((query) => query.isPending) ||
+      live2dBuildQueries.some((query) => query.isPending) ||
+      (completedBuild !== null && previewQuery.isPending))
+  const live2dError = live2dTabActive
+    ? (live2dProjectsQuery.error ??
+      live2dVersionQueries.find((query) => query.isError)?.error ??
+      live2dBuildQueries.find((query) => query.isError)?.error ??
+      previewQuery.error ??
+      null)
+    : null
+  const retryLive2d = (): void => {
+    if (live2dProjectsQuery.isError) void live2dProjectsQuery.refetch()
+    for (const query of live2dVersionQueries) {
+      if (query.isError) void query.refetch()
+    }
+    for (const query of live2dBuildQueries) {
+      if (query.isError) void query.refetch()
+    }
+    if (previewQuery.isError) void previewQuery.refetch()
+  }
+  const lineageMissing = lineageQuery.error instanceof ApiError && lineageQuery.error.status === 404
 
   if (!characterId) return <Navigate to="/" replace />
 
   if (characterQuery.isPending || lineageQuery.isPending) {
     return (
-      <div className="studio-page">
-        <StudioLoading label="正在加载角色卡片…" />
+      <div className={styles.page}>
+        <StudioLoading label="正在加载角色…" />
       </div>
     )
   }
   if (characterQuery.isError) {
     return (
-      <div className="studio-page">
+      <div className={styles.page}>
         <StudioError
           error={characterQuery.error}
           onRetry={() => {
@@ -132,7 +216,7 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
   }
   if (lineageQuery.isError && !lineageMissing) {
     return (
-      <div className="studio-page">
+      <div className={styles.page}>
         <StudioError
           error={lineageQuery.error}
           onRetry={() => {
@@ -144,20 +228,10 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
   }
 
   const character = characterQuery.data
-  const workspace = workspaceQuery.data
   const versions = versionsQuery.data ?? []
-  const activeArtVersion =
-    (primaryProject?.activeVersionId
-      ? versions.find((version) => version.id === primaryProject.activeVersionId)
-      : null) ?? null
-  const activeArtAssetId = activeArtVersion?.artworkAssetId ?? null
-  const referenceCount = workspace?.latestSubmission?.materials.length ?? 0
-  const promptVersionCount = workspace?.versions.length ?? 0
-  const justCreated =
-    primaryProject?.activeVersionId === null &&
-    workspace?.latestSubmission !== null &&
-    workspace?.activePromptVersion !== null
-  const progress = primaryProject ? computeProjectProgress(primaryProject) : null
+  const activeArtVersion = primaryProject?.activeVersionId
+    ? (versions.find((version) => version.id === primaryProject.activeVersionId) ?? null)
+    : null
   const workbenchPath = primaryProject
     ? `/characters/${encodeURIComponent(id)}/art?project=${encodeURIComponent(primaryProject.id)}`
     : null
@@ -168,344 +242,77 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
         artVersionId: primaryProject.activeVersionId
       })
     : `/characters/${encodeURIComponent(id)}/live2d`
-  const statusLabel = justCreated
-    ? '刚创建'
-    : activeArtVersion
-      ? `已存 v${activeArtVersion.versionNumber}`
-      : '进行中'
-
-  const clearFailure = (): void => {
-    setLocalError(null)
-    if (mutation.isError) mutation.reset()
-  }
-
-  const onSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
-    event.preventDefault()
-    const cleanTitle = title.trim()
-    if (!cleanTitle) {
-      setLocalError('请输入美术项目名称。')
-      return
-    }
-    if (cleanTitle.length > 100) {
-      setLocalError('美术项目名称不能超过 100 个字符。')
-      return
-    }
-    if (description.trim().length > 4000) {
-      setLocalError('描述不能超过 4000 个字符。')
-      return
-    }
-    setLocalError(null)
-    mutation.mutate(
-      description.trim() ? { title: cleanTitle, description: description.trim() } : { title: cleanTitle }
-    )
-  }
-
-  const mutationError = mutation.error instanceof ApiError ? mutation.error.message : null
-  const mutationErrorCode = mutation.error instanceof ApiError ? mutation.error.code : null
 
   return (
-    <div className={`studio-page ${styles['studio-role-card']!}`}>
-      <header className={styles['role-card-header']!}>
-        <div className={styles['role-card-identity']!}>
-          <CockpitAvatar assetId={activeArtAssetId} title={character.title} />
-          <div>
-            <h1>{character.title}</h1>
-            <div className={styles['role-card-status']!}>
-              <StatusPill
-                label={statusLabel}
-                tone={justCreated ? 'warning' : activeArtVersion ? 'success' : 'neutral'}
-              />
-              <span>
-                {justCreated
-                  ? `提示词 v${workspace?.activePromptVersion?.versionNumber ?? 1}，参考图 ${referenceCount} 张`
-                  : '最近编辑'}
-              </span>
-            </div>
-          </div>
-        </div>
-        <div className={styles['role-card-actions']!}>
-          <Button asChild variant="secondary">
-            <Link to={workbenchPath ?? '#'}>编辑设定</Link>
-          </Button>
-          <Button asChild>
-            <Link to={workbenchPath ?? '#'} data-testid="open-art-workbench" aria-disabled={!workbenchPath}>
-              {activeArtVersion ? '继续创作' : '生成首张立绘'}
-            </Link>
-          </Button>
-        </div>
-      </header>
-
-      <section className={styles['role-card-stages']!}>
-        <article
-          className={styles['role-stage-card']!}
-          data-state="current"
-          {...(justCreated ? { 'data-testid': 'character-just-created' } : {})}
-        >
-          <header>
-            <strong>立绘</strong>
-            <StatusPill label={statusLabel} tone={justCreated ? 'warning' : 'success'} />
-          </header>
-          <h2 {...(justCreated ? { 'data-testid': 'character-artwork-empty' } : {})}>
-            {justCreated ? '提示词已保存，尚未生成' : '从结果里挑出可用版本'}
-          </h2>
-          <p {...(justCreated ? { 'data-testid': 'character-draft-status' } : {})}>
-            {justCreated
-              ? `${referenceCount} 张参考图 · 提示词版本已保存`
-              : progress
-                ? `${formatPercent(progress.percent)} · ${progress.nextLabel}`
-                : '完善提示词与参考图'}
-          </p>
-          {workbenchPath ? (
-            <Link to={workbenchPath}>{justCreated ? '去生成立绘' : '打开立绘工作台'}</Link>
-          ) : null}
-        </article>
-        <article className={styles['role-stage-card']!} data-state="waiting">
-          <header>
-            <strong>分层与绑定</strong>
-            <StatusPill label="等立绘" tone="neutral" />
-          </header>
-          <h2>{justCreated ? '等立绘定下来' : '等待立绘完成'}</h2>
-          <p>立绘生成后解锁</p>
-        </article>
-        <article className={styles['role-stage-card']!} data-state="upcoming">
-          <header>
-            <strong>桌宠</strong>
-            <StatusPill label="未开始" tone="neutral" />
-          </header>
-          <h2>等绑定完成</h2>
-          <p>绑定完成后可用</p>
-        </article>
-      </section>
-
-      <div className={styles['role-card-body']!}>
-        <section className={styles['role-lineage-card']!}>
-          <header>
-            <div>
-              <strong>项目谱系</strong>
-              <span>{primaryProject ? `每步支持单独回退 · ${primaryProject.title}` : '还没有美术项目'}</span>
-            </div>
-            <Link to={workbenchPath ?? '#'}>查看项目</Link>
-          </header>
-
-          <div className={styles['role-pipeline']!}>
-            {[
-              { name: '立绘', value: activeArtVersion ? `v${activeArtVersion.versionNumber}` : '未生成' },
-              { name: '分层', value: '未生成' },
-              { name: '绑定', value: '未生成' },
-              { name: '模型', value: '待构建' }
-            ].map((step, index) => (
-              <React.Fragment key={step.name}>
-                <div
-                  className={styles['role-pipeline-step']!}
-                  data-state={index === 0 ? 'current' : 'upcoming'}
-                >
-                  <span>{step.name}</span>
-                  <strong>{step.value}</strong>
-                  <small>{index === 0 ? (activeArtVersion ? '已完成' : '待生成') : '等待前一步'}</small>
-                </div>
-                {index < 3 ? <span className={styles['role-pipeline-arrow']!}>›</span> : null}
-              </React.Fragment>
-            ))}
-          </div>
-
-          <div className={styles['role-history']!}>
-            <div>
-              <time>{justCreated ? '刚刚' : formatDateTime(character.updatedAt)}</time>
-              <span>保存角色版本</span>
-              <em>版本</em>
-            </div>
-            <div>
-              <time>
-                {justCreated ? '刚刚' : formatDateTime(primaryProject?.createdAt ?? character.updatedAt)}
-              </time>
-              <span>{`标好 ${referenceCount} 张参考图用途`}</span>
-              <em>版本</em>
-            </div>
-            <div>
-              <time>{justCreated ? '刚刚' : formatDateTime(character.createdAt)}</time>
-              <span>写完初始化提示词</span>
-              <em>版本</em>
-            </div>
-          </div>
-          <div
-            className={styles['role-progress-track']!}
-            role="progressbar"
-            aria-label={`${character.title} Phase 1 进度`}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={progress?.percent ?? 0}
-            data-testid="art-progress"
+    <div className={styles.page} data-testid="character-cockpit">
+      <header className={styles.topbar} data-testid="character-cockpit-topbar">
+        <div className={styles.identity}>
+          <Icon
+            interactive
+            label="返回角色列表"
+            size={26}
+            glyphSize={15}
+            strokeWidth={3.2}
+            className={styles.back!}
+            data-testid="cockpit-back"
+            onClick={() => navigate('/')}
           >
-            <span style={{ width: `${progress?.percent ?? 0}%` }} />
+            <ChevronLeft aria-hidden="true" />
+          </Icon>
+          <h1 className={styles.title}>{`角色 · ${character.title}`}</h1>
+        </div>
+        <CockpitSegmented active={tab} onChange={setTab} />
+      </header>
+      <main className={styles.content}>
+        <section className={styles.stageCard} data-testid="cockpit-stage">
+          <div className={styles.stage}>
+            {tab === 'art' ? (
+              <CockpitArtPreview assetId={activeArtVersion?.artworkAssetId ?? null} />
+            ) : live2dLoading ? (
+              <div className={styles.stageLoading}>
+                <Spinner label="正在加载模型" />
+                <span>正在加载模型…</span>
+              </div>
+            ) : live2dError !== null ? (
+              <StudioError error={live2dError} onRetry={retryLive2d} />
+            ) : completedBuild !== null && previewQuery.data !== undefined ? (
+              <ModelPreviewCanvas modelUrl={previewQuery.data.modelUrl} />
+            ) : (
+              <CockpitPlaceholder icon={<ModelPreviewGlyph />} label="还没有模型，去创建" />
+            )}
           </div>
         </section>
-
-        <aside className={styles['role-current-card']!}>
-          <header>
-            <strong>在用</strong>
-            <Link to={workbenchPath ?? '#'}>查看全部</Link>
-          </header>
-          <dl>
-            <div>
-              <dt>立绘</dt>
-              <dd>{activeArtVersion ? `v${activeArtVersion.versionNumber}` : '未生成'}</dd>
-            </div>
-            <div>
-              <dt>分层</dt>
-              <dd>未生成</dd>
-            </div>
-            <div>
-              <dt>绑定</dt>
-              <dd>未生成</dd>
-            </div>
-            <div>
-              <dt>模型</dt>
-              <dd>待构建</dd>
-            </div>
-            <div>
-              <dt>上次改动</dt>
-              <dd>{justCreated ? '刚刚' : formatDateTime(character.updatedAt)}</dd>
-            </div>
-          </dl>
-        </aside>
-      </div>
-
-      <section className={styles['role-qc-card']!}>
-        <header>
-          <strong>{justCreated ? '尚未生成' : '待检查项'}</strong>
-          <span>{justCreated ? '零项' : `${promptVersionCount} 个版本`}</span>
-        </header>
-        {[
-          [
-            '立绘',
-            justCreated ? '提示词与参考图就绪' : '选择一个可用版本',
-            justCreated ? '去生成' : '去查看'
-          ],
-          ['分层', '等立绘定下来', '待生成'],
-          ['绑定', '等分层确认', '等分层']
-        ].map(([stage, issue, action]) => (
-          <div className={styles['role-qc-row']!} key={stage}>
-            <span>{stage}</span>
-            <strong>{issue}</strong>
-            <Link to={workbenchPath ?? '#'}>{action}</Link>
-          </div>
-        ))}
-      </section>
-
-      <div className={styles['role-next-step']!}>
-        <span aria-hidden="true">→</span>
-        <strong>{justCreated ? '尚未生成首张立绘' : '推进当前立绘'}</strong>
-        <Link to={workbenchPath ?? '#'}>{justCreated ? '去生成立绘' : '打开工作台'}</Link>
-      </div>
-
-      <details className={styles['role-secondary-tools']!} open>
-        <summary>新建其他造型、Live2D 与角色备份</summary>
-        <div className={styles['role-secondary-grid']!}>
-          <section>
-            <h2>可独立演进的造型方向</h2>
-            <p className="studio-meta">项目谱系当前有 {rows.length} 个造型方向。</p>
-            <div className={styles['role-project-list']!}>
-              {rows.map(({ project, branchLabel, parentDeleted }) => {
-                const projectProgress = computeProjectProgress(project)
-                const artPath = `/characters/${encodeURIComponent(id)}/art?project=${encodeURIComponent(project.id)}`
-                const projectLive2dPath = live2dEntryHref({
-                  characterId: id,
-                  artProjectId: project.id,
-                  artVersionId: project.activeVersionId
-                })
-                return (
-                  <article
-                    className={styles['role-project-row']!}
-                    data-testid="project-card"
-                    data-project-id={project.id}
-                    data-progress={projectProgress.percent}
-                    key={project.id}
-                  >
-                    <header>
-                      <strong>{project.title}</strong>
-                      <span>{projectProgress.percent}%</span>
-                    </header>
-                    <p>{project.description || '尚未填写项目描述'}</p>
-                    {branchLabel || parentDeleted ? (
-                      <p className="role-project-branch">
-                        {branchLabel ? `分支：${branchLabel}` : ''}
-                        {parentDeleted ? `${branchLabel ? ' · ' : ''}父分支已删除` : ''}
-                      </p>
-                    ) : null}
-                    <div
-                      role="progressbar"
-                      aria-label={`${project.title} 完成度`}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={projectProgress.percent}
-                      data-testid="art-progress"
-                      data-percent={projectProgress.percent}
-                    >
-                      <span style={{ width: `${projectProgress.percent}%` }} />
-                    </div>
-                    <div className={styles['role-project-row-actions']!}>
-                      <Link to={artPath}>打开工作台</Link>
-                      <Link to={projectLive2dPath}>Live2D</Link>
-                    </div>
-                  </article>
-                )
-              })}
-            </div>
-            <form className={styles['studio-form']!} onSubmit={onSubmit} noValidate>
-              <Field id="project-title" label="美术项目名称" required>
-                <TextField
-                  id="project-title"
-                  value={title}
-                  maxLength={100}
-                  placeholder="例如：旅行装"
-                  onValueChange={(value) => {
-                    setTitle(value)
-                    clearFailure()
-                  }}
-                />
-              </Field>
-              <Field id="project-description" label="描述（可选）">
-                <Textarea
-                  id="project-description"
-                  value={description}
-                  maxLength={4000}
-                  rows={2}
-                  placeholder="方向、用途或限制"
-                  onValueChange={(value) => {
-                    setDescription(value)
-                    clearFailure()
-                  }}
-                />
-              </Field>
-              {localError ? (
-                <InlineNotice tone="danger">
-                  <span role="alert">{localError}</span>
-                </InlineNotice>
-              ) : null}
-              {mutationError ? (
-                <InlineNotice tone="danger">
-                  <span role="alert">{mutationError}</span>
-                  {mutationErrorCode ? <span className="studio-meta">（{mutationErrorCode}）</span> : null}
-                </InlineNotice>
-              ) : null}
-              <Button type="submit" busy={mutation.isPending} busyLabel="创建中…">
-                新建造型
-              </Button>
-            </form>
-          </section>
-          <section>
-            <h2>后续入口</h2>
-            <div className={styles['role-secondary-actions']!}>
-              <Button asChild variant="secondary">
-                <Link to={live2dPath} data-testid="open-live2d">
-                  Live2D 绑定
-                </Link>
-              </Button>
-            </div>
-            <CharacterBackupPanel characterId={id} />
-          </section>
-        </div>
-      </details>
+      </main>
+      <footer className={styles.panel} data-testid="character-cockpit-panel">
+        {tab === 'art' ? (
+          <Button
+            asChild
+            className={[styles.primaryButton, styles.primaryButtonArt].join(' ')}
+            data-testid="open-art-workbench"
+            aria-disabled={!workbenchPath}
+          >
+            <Link to={workbenchPath ?? '#'}>进入立绘工作台</Link>
+          </Button>
+        ) : (
+          <>
+            <Button
+              variant="quiet"
+              className={styles.secondaryButton}
+              disabled
+              data-testid="cockpit-import-pet"
+            >
+              导入桌宠
+            </Button>
+            <Button
+              asChild
+              className={[styles.primaryButton, styles.primaryButtonLive2d].join(' ')}
+              data-testid="open-live2d"
+            >
+              <Link to={live2dPath}>进入Live2D工作台</Link>
+            </Button>
+          </>
+        )}
+      </footer>
     </div>
   )
 }

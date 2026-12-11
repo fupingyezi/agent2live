@@ -1,7 +1,8 @@
 import React from 'react'
 import { Link, Navigate, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, EmptyState, InlineNotice, type EmptyProps } from '@agent2live/ui-kit'
+import { Boxes, ChevronLeft } from 'lucide-react'
+import { Button, EmptyState, Icon, InlineNotice, type EmptyProps } from '@agent2live/ui-kit'
 import { getArtProject, getCharacter, listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
 import {
@@ -19,6 +20,7 @@ import { createLive2DProject, createLive2DVersion, openLive2DVersion } from './a
 import { getLive2DProject, getLive2DVersion, listLive2DProjects, listLive2DVersions } from './api/queries'
 import type { Live2DProjectDto } from './api/types'
 import { live2dHref, parseLive2DViewState, stageForProjectStage, type Live2DUIStage } from './view-state'
+import styles from './routes.module.scss'
 
 interface OpenVersionInput {
   project: Live2DProjectDto
@@ -38,6 +40,42 @@ interface CreateProjectInput {
 }
 
 const DISCARD_MESSAGE = '立绘准备有未保存的修改，离开会丢弃这些修改。继续？'
+
+interface EntryShellProps {
+  title: string
+  children: React.ReactNode
+}
+
+/** 入口与异常状态页外壳：顶栏返回角色列表，状态内容铺满剩余区域居中。 */
+const EntryShell: React.FC<EntryShellProps> = ({ title, children }) => {
+  const navigate = useNavigate()
+  return (
+    <div className={styles.shell}>
+      <header className={styles.topbar}>
+        <div className={styles.identity}>
+          <Icon
+            interactive
+            label="返回角色列表"
+            size={26}
+            glyphSize={15}
+            strokeWidth={3.2}
+            className={styles.back!}
+            data-testid="live2d-entry-back"
+            onClick={() => navigate('/')}
+          >
+            <ChevronLeft aria-hidden="true" />
+          </Icon>
+          <h1 className={styles.title}>{title}</h1>
+        </div>
+      </header>
+      <main className={styles.content}>
+        <section className={styles.stageCard}>
+          <div className={styles.stage}>{children}</div>
+        </section>
+      </main>
+    </div>
+  )
+}
 
 /** 工作台入口：先稳定深链上的项目、版本和阶段，再按阶段渲染对应页面。 */
 export const Live2DRoutes: React.FC<EmptyProps> = () => {
@@ -71,6 +109,14 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     queryFn: ({ signal }) => getCharacter(id, signal),
     enabled: Boolean(id)
   })
+  const entryTitle = characterQuery.data ? `Live2D · ${characterQuery.data.title}` : 'Live2D'
+
+  // 状态页统一经入口外壳渲染；data-* 由调用方按测试与调试需要附加。
+  const shellState = (attrs: Record<string, string>, node: React.ReactNode): React.ReactNode => (
+    <EntryShell title={entryTitle}>
+      <div {...attrs}>{node}</div>
+    </EntryShell>
+  )
 
   const projectQuery = useQuery({
     queryKey: live2dKeys.project(projectId ?? ''),
@@ -329,23 +375,18 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   if (!projectId) {
     if (view.artProjectId) {
       if (entryLoading) {
-        return (
-          <div className="studio-page" data-testid="live2d-shell">
-            <StudioLoading label="正在解析 Live2D 项目…" />
-          </div>
-        )
+        return shellState({ 'data-testid': 'live2d-shell' }, <StudioLoading label="正在解析 Live2D 项目…" />)
       }
       if (entryProjectsQuery.isError || entryVersionError) {
-        return (
-          <div className="studio-page" data-testid="live2d-shell">
-            <StudioError
-              error={entryProjectsQuery.error ?? entryVersionError}
-              onRetry={() => {
-                void entryProjectsQuery.refetch()
-                for (const query of entryVersionQueries) void query.refetch()
-              }}
-            />
-          </div>
+        return shellState(
+          { 'data-testid': 'live2d-shell' },
+          <StudioError
+            error={entryProjectsQuery.error ?? entryVersionError}
+            onRetry={() => {
+              void entryProjectsQuery.refetch()
+              for (const query of entryVersionQueries) void query.refetch()
+            }}
+          />
         )
       }
 
@@ -364,14 +405,16 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       }
 
       if (entryResolution.kind === 'picker') {
-        return (
-          <div className="studio-page" data-testid="live2d-entry-picker">
+        return shellState(
+          { 'data-testid': 'live2d-entry-picker' },
+          <>
             <EmptyState
-              icon="L2D"
+              icon={<Boxes size={20} />}
+              className={styles.stageState!}
               title="选择 Live2D 项目"
-              description="这个美术项目对应多个 Live2D 项目，请选择要继续制作的一个。"
+              description="这个美术项目下有多个 Live2D 项目。"
             />
-            <ul>
+            <ul className={styles.pickerList}>
               {entryResolution.candidates.map((candidate) => (
                 <li key={candidate.project.id}>
                   <Button asChild variant="secondary">
@@ -390,7 +433,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
                 </li>
               ))}
             </ul>
-          </div>
+          </>
         )
       }
 
@@ -398,36 +441,36 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         const hasArtVersion = Boolean(artProjectQuery.data?.activeVersionId)
         return (
           <>
-            <div className="studio-page" data-testid="live2d-entry-version">
-              <EmptyState
-                icon="L2D"
-                title="还没有 Live2D 版本"
-                description={
-                  hasArtVersion
-                    ? 'Live2D 项目已经存在，但还没有从来源立绘创建的版本。'
-                    : '这个美术项目还没有可用的立绘版本；先在立绘工作台保存立绘。'
-                }
-                action={
-                  hasArtVersion ? (
-                    <Button
-                      onClick={() => {
-                        setSourceModalError(null)
-                        setSourceModalOpen(true)
-                      }}
-                    >
-                      用来源立绘创建版本
-                    </Button>
-                  ) : (
-                    openArtWorkbench
-                  )
-                }
-              />
-              {switchError ? (
-                <div>
-                  <InlineNotice tone="danger">{switchError}</InlineNotice>
-                </div>
-              ) : null}
-            </div>
+            {shellState(
+              { 'data-testid': 'live2d-entry-version' },
+              <>
+                <EmptyState
+                  icon={<Boxes size={20} />}
+                  className={styles.stageState!}
+                  title="还没有 Live2D 版本"
+                  description={hasArtVersion ? '项目已存在，还没有版本。' : '还没有可用立绘。'}
+                  action={
+                    hasArtVersion ? (
+                      <Button
+                        onClick={() => {
+                          setSourceModalError(null)
+                          setSourceModalOpen(true)
+                        }}
+                      >
+                        用立绘创建版本
+                      </Button>
+                    ) : (
+                      openArtWorkbench
+                    )
+                  }
+                />
+                {switchError ? (
+                  <div>
+                    <InlineNotice tone="danger">{switchError}</InlineNotice>
+                  </div>
+                ) : null}
+              </>
+            )}
             <SourceVersionModal
               open={sourceModalOpen}
               currentSourceArtVersionId=""
@@ -463,17 +506,19 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         artProject.activeVersionId !== null &&
         view.artVersionId !== null &&
         artProject.activeVersionId !== view.artVersionId
-      return (
-        <div className="studio-page" data-testid="live2d-entry-create">
+      return shellState(
+        { 'data-testid': 'live2d-entry-create' },
+        <>
           <EmptyState
-            icon="L2D"
+            icon={<Boxes size={20} />}
+            className={styles.stageState!}
             title="创建 Live2D 项目"
             description={
               artProjectQuery.isPending
-                ? '正在确认美术项目的活动立绘…'
+                ? '正在确认活动立绘…'
                 : canCreate
-                  ? '从当前活动立绘创建一个独立的 Live2D 项目；创建后可编辑准备内容。'
-                  : '这个美术项目还没有活动立绘版本，无法创建 Live2D 项目。'
+                  ? '基于当前活动立绘创建。'
+                  : '还没有活动立绘。'
             }
             action={
               canCreate ? (
@@ -500,127 +545,114 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
               <InlineNotice tone="danger">{entryError}</InlineNotice>
             </div>
           ) : null}
-        </div>
+        </>
       )
     }
 
-    return (
-      <div
-        className="studio-page"
-        data-testid="live2d-entry-empty"
-        data-character-id={id}
-        data-stage={view.stage}
-      >
-        <EmptyState
-          icon="L2D"
-          title="尚未选择美术项目"
-          description="先打开一个美术项目或立绘版本，再进入 Live2D 工作台。"
-          action={backToCockpit}
-        />
-      </div>
+    return shellState(
+      { 'data-testid': 'live2d-entry-empty', 'data-character-id': id, 'data-stage': view.stage },
+      <EmptyState
+        icon={<Boxes size={20} />}
+        className={styles.stageState!}
+        title="尚未选择美术项目"
+        description="先打开一个美术项目或立绘版本。"
+        action={backToCockpit}
+      />
     )
   }
 
   if (projectQuery.isPending) {
-    return (
-      <div className="studio-page" data-testid="live2d-shell" data-project-id={projectId}>
-        <StudioLoading label="正在加载 Live2D 项目…" />
-      </div>
+    return shellState(
+      { 'data-testid': 'live2d-shell', 'data-project-id': projectId },
+      <StudioLoading label="正在加载 Live2D 项目…" />
     )
   }
 
   if (projectQuery.isError) {
-    return (
-      <div className="studio-page" data-testid="live2d-shell" data-project-id={projectId}>
-        <StudioError
-          error={projectQuery.error}
-          onRetry={() => {
-            void projectQuery.refetch()
-          }}
-        />
-      </div>
+    return shellState(
+      { 'data-testid': 'live2d-shell', 'data-project-id': projectId },
+      <StudioError
+        error={projectQuery.error}
+        onRetry={() => {
+          void projectQuery.refetch()
+        }}
+      />
     )
   }
 
   if (!activeVersionId) {
-    return (
-      <div
-        className="studio-page"
-        data-testid="live2d-shell"
-        data-character-id={id}
-        data-project-id={projectId}
-        data-version-id=""
-        data-stage={view.stage}
-      >
-        <EmptyState
-          icon="L2D"
-          title="还没有 Live2D 版本"
-          description="这个 Live2D 项目还没有可编辑的版本。"
-          action={backToCockpit}
-        />
-      </div>
+    return shellState(
+      {
+        'data-testid': 'live2d-shell',
+        'data-character-id': id,
+        'data-project-id': projectId,
+        'data-version-id': '',
+        'data-stage': view.stage
+      },
+      <EmptyState
+        icon={<Boxes size={20} />}
+        className={styles.stageState!}
+        title="还没有 Live2D 版本"
+        description="创建版本后开始制作。"
+        action={backToCockpit}
+      />
     )
   }
 
   if (versionQuery.isPending || versionsQuery.isPending) {
-    return (
-      <div className="studio-page" data-testid="live2d-shell" data-project-id={projectId}>
-        <StudioLoading label="正在打开 Live2D 版本…" />
-      </div>
+    return shellState(
+      { 'data-testid': 'live2d-shell', 'data-project-id': projectId },
+      <StudioLoading label="正在打开 Live2D 版本…" />
     )
   }
 
   if (versionQuery.isError) {
-    return (
-      <div className="studio-page" data-testid="live2d-shell" data-project-id={projectId}>
-        <StudioError
-          error={versionQuery.error}
-          onRetry={() => {
-            void versionQuery.refetch()
-          }}
-        />
-      </div>
+    return shellState(
+      { 'data-testid': 'live2d-shell', 'data-project-id': projectId },
+      <StudioError
+        error={versionQuery.error}
+        onRetry={() => {
+          void versionQuery.refetch()
+        }}
+      />
     )
   }
 
   if (versionsQuery.isError) {
-    return (
-      <div className="studio-page" data-testid="live2d-shell" data-project-id={projectId}>
-        <StudioError
-          error={versionsQuery.error}
-          onRetry={() => {
-            void versionsQuery.refetch()
-          }}
-        />
-      </div>
+    return shellState(
+      { 'data-testid': 'live2d-shell', 'data-project-id': projectId },
+      <StudioError
+        error={versionsQuery.error}
+        onRetry={() => {
+          void versionsQuery.refetch()
+        }}
+      />
     )
   }
 
   if (versionContext?.kind === 'redirect') {
-    return (
-      <div className="studio-page" data-testid="live2d-shell" data-project-id={projectId}>
-        <StudioLoading label="正在切换到项目的活动版本…" />
-      </div>
+    return shellState(
+      { 'data-testid': 'live2d-shell', 'data-project-id': projectId },
+      <StudioLoading label="正在切换到项目的活动版本…" />
     )
   }
 
   if (versionContext?.kind === 'missing') {
-    return (
-      <div
-        className="studio-page"
-        data-testid="live2d-shell"
-        data-character-id={id}
-        data-project-id={projectId}
-        data-version-id=""
-        data-stage={view.stage}
-      >
-        <EmptyState
-          icon="L2D"
-          title="版本不属于当前项目"
-          description="链接中的版本不属于当前 Live2D 项目，且项目没有可用版本。"
-          action={backToCockpit}
-        />
-      </div>
+    return shellState(
+      {
+        'data-testid': 'live2d-shell',
+        'data-character-id': id,
+        'data-project-id': projectId,
+        'data-version-id': '',
+        'data-stage': view.stage
+      },
+      <EmptyState
+        icon={<Boxes size={20} />}
+        className={styles.stageState!}
+        title="版本不属于当前项目"
+        description="链接里的版本已不可用。"
+        action={backToCockpit}
+      />
     )
   }
 
@@ -628,10 +660,9 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   const version = versionQuery.data
   const versions = versionsQuery.data
   if (!project || !version || !versions) {
-    return (
-      <div className="studio-page" data-testid="live2d-shell" data-project-id={projectId}>
-        <StudioLoading label="正在打开 Live2D 版本…" />
-      </div>
+    return shellState(
+      { 'data-testid': 'live2d-shell', 'data-project-id': projectId },
+      <StudioLoading label="正在打开 Live2D 版本…" />
     )
   }
 

@@ -89,7 +89,7 @@ test('captures axe, token lint, and 1440x900 visual baselines', async () => {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       })
       const shot = await captureVisual(studio.app, page, name, prepare)
-      await expect(page).toHaveScreenshot(`phase1/${name}-1440x900.png`, {
+      await expect(page).toHaveScreenshot(`${name}-1440x900.png`, {
         animations: 'disabled',
         scale: 'css',
         maxDiffPixelRatio: 0.01,
@@ -142,7 +142,9 @@ test('captures axe, token lint, and 1440x900 visual baselines', async () => {
       .poll(() =>
         referenceEditor
           .getByRole('img', { name: 'reference-2.png' })
-          .evaluate((image) => (image as HTMLImageElement).naturalWidth)
+          .evaluate((image) =>
+            image instanceof HTMLCanvasElement ? image.width : (image as HTMLImageElement).naturalWidth
+          )
       )
       .toBeGreaterThan(0)
     await capture('reference-editor')
@@ -154,7 +156,7 @@ test('captures axe, token lint, and 1440x900 visual baselines', async () => {
     })
     await capture('created-confirmation')
     await page.getByTestId('open-character-card').click()
-    await expect(page.locator('[data-testid="character-just-created"]')).toBeVisible()
+    await expect(page.getByTestId('character-cockpit-topbar')).toBeVisible()
     await capture('character-just-created')
     await page.getByTestId('open-art-workbench').click()
     await expect(page.locator('[data-testid="art-workbench"]')).toBeVisible({ timeout: 30_000 })
@@ -191,10 +193,8 @@ test('captures axe, token lint, and 1440x900 visual baselines', async () => {
     await page.evaluate((id) => {
       window.location.hash = `#/characters/${encodeURIComponent(id)}`
     }, characterId)
-    await expect(page.getByRole('heading', { name: '凛', level: 1 })).toBeVisible()
-    await expect(page.locator('[data-testid="project-card"]').filter({ hasText: '默认造型' })).toBeVisible({
-      timeout: 20_000
-    })
+    await expect(page.getByTestId('character-cockpit-topbar')).toContainText('角色 · 凛')
+    await expect(page.getByAltText('立绘预览')).toBeVisible()
     await capture('character-card')
     await page.evaluate(
       (hash) => {

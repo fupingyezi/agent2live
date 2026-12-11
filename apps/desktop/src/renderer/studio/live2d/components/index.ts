@@ -16,6 +16,9 @@ export { LayerAssistant, LayerTree, PsdCanvas, SelectionTools, type SelectionToo
 /** 绑定与构建阶段的画布、助手、构建状态和交付面板。 */
 export { RigAssistant, RigCanvas, RigExperienceBar, RigStateBanner } from './rig'
 
+/** 只读场景的模型预览画布：加载完成构建并保持空闲动作。 */
+export { ModelPreviewCanvas } from './preview'
+
 /** Agent 运行面板。 */
 export { AgentRunPanel } from './assistant'
 
@@ -52,6 +55,7 @@ export type { LayerPreviewMode, LayerReviewCanvasProps } from './layers'
 export type { LayerMethodModalProps, LayerMethodInput } from './layers'
 export type { LayerAssistantProps, LayerTreeProps, PsdCanvasProps, SelectionToolsProps } from './psd'
 export type { RigAssistantProps, RigCanvasProps, RigExperienceBarProps, RigStateBannerProps } from './rig'
+export type { ModelPreviewCanvasProps } from './preview'
 export type { AgentRunPanelApproval, AgentRunPanelEditRun, AgentRunPanelProps } from './assistant'
 export type { Live2DProjectTopbarProps, Live2DSaveState } from './layout'
 export type { ContextBannerProps, Live2DStageStateProps, StageInfoBarProps } from './layout'

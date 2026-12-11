@@ -50,11 +50,14 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
       <Icon
         interactive
         label="返回角色驾驶舱"
+        size={26}
+        glyphSize={15}
+        strokeWidth={3.2}
         className={styles.back ?? ''}
         data-testid="live2d-back"
         onClick={onBack}
       >
-        <ChevronLeft size={18} aria-hidden="true" />
+        <ChevronLeft aria-hidden="true" />
       </Icon>
       {characterTitle ? <span className={styles.character}>{characterTitle}</span> : null}
       <span className={styles.pageName}>Live2D</span>

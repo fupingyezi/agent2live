@@ -1,0 +1,87 @@
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.topbar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: var(--a2l-layout-topbar);
+  padding: 0 var(--a2l-space-8);
+  background: var(--a2l-color-surface);
+  border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
+}
+
+.identity {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+
+.back {
+  color: var(--a2l-color-text-secondary);
+}
+
+.title {
+  overflow: hidden;
+  margin: 0;
+  color: var(--a2l-color-text);
+  font-size: var(--a2l-text-title-sm-size);
+  font-weight: var(--a2l-text-title-sm-weight);
+  line-height: var(--a2l-text-title-sm-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--a2l-space-5) var(--a2l-space-8) var(--a2l-space-6);
+}
+
+.stageCard {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--a2l-color-surface);
+  border-radius: var(--a2l-radius-panel);
+  box-shadow: var(--a2l-shadow-card);
+}
+
+.stage {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  overflow: auto;
+  background: linear-gradient(
+    to bottom,
+    var(--a2l-color-stage-gradient-from),
+    var(--a2l-color-stage-gradient-to)
+  );
+}
+
+.pickerList {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  margin: var(--a2l-space-5) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+// 渐变画布上的状态不再带卡片底与虚线边框，与角色台占位一样只有图标和文字。
+.stageState {
+  background: transparent;
+  border: 0;
+}

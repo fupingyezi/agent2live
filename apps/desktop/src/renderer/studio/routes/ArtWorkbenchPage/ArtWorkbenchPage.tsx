@@ -130,6 +130,7 @@ export const ArtWorkbenchPage: React.FC<EmptyProps> = () => {
         characterSummary={characterQuery.data?.summary ?? null}
         textWarning={textWarning}
         aiWarning={aiWarning}
+        onBack={() => navigate(`/characters/${encodeURIComponent(id)}`)}
       />
     </div>
   )

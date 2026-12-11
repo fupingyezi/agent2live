@@ -32,6 +32,7 @@ export interface ArtWorkbenchProps {
   characterSummary?: string | null
   textWarning?: string | null
   aiWarning?: string | null
+  onBack(): void
 }
 
 export const ArtWorkbench: React.FC<ArtWorkbenchProps> = ({
@@ -40,7 +41,8 @@ export const ArtWorkbench: React.FC<ArtWorkbenchProps> = ({
   characterTitle,
   characterSummary = null,
   textWarning = null,
-  aiWarning = null
+  aiWarning = null,
+  onBack
 }) => {
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -232,6 +234,7 @@ export const ArtWorkbench: React.FC<ArtWorkbenchProps> = ({
       <WorkbenchTopbar
         title={title}
         subtitle={characterTitle}
+        onBack={onBack}
         actions={
           <WorkbenchMoreMenu
             onOpenProjectInfo={modals.openProjectInfo}

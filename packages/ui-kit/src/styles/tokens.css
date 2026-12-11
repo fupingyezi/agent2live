@@ -44,6 +44,11 @@
   --a2l-color-scrollbar-thumb: #c8d2ce;
   --a2l-color-scrollbar-thumb-hover: #aebbb6;
   --a2l-color-pet-gradient: linear-gradient(135deg, #ebf6f2 0%, #f0f5fa 27.5%, #fcf0f5 50%);
+  --a2l-color-stage-gradient-from: #eff6f4;
+  --a2l-color-stage-gradient-to: #f7f5ee;
+  --a2l-color-stage-placeholder-icon: #3c5a53;
+  --a2l-color-stage-placeholder-text: #252a32;
+  --a2l-color-button-quiet-border: #e2e6e5;
 
   --a2l-font-sans: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --a2l-font-mono: 'SFMono-Regular', 'Cascadia Code', monospace;
@@ -104,6 +109,8 @@
   --a2l-radius-modal: 16px;
   --a2l-radius-xl: 14px;
   --a2l-radius-pill: 999px;
+  --a2l-radius-panel: 18px;
+  --a2l-radius-button-lg: 11px;
 
   --a2l-motion-fast: 120ms;
   --a2l-motion-base: 180ms;
@@ -122,4 +129,6 @@
   --a2l-shadow-overlay: 0 18px 48px rgba(37, 42, 50, 0.16);
   --a2l-shadow-popover: 0 8px 24px rgba(37, 42, 50, 0.12);
   --a2l-shadow-toast: 0 2px 8px rgba(37, 42, 50, 0.1), 0 1px 2px rgba(37, 42, 50, 0.06);
+  --a2l-shadow-card: 0 1px 2px rgb(15 23 41 / 4%), 0 18px 40px -28px rgb(15 23 41 / 16%);
+  --a2l-shadow-segment: 0 1px 2px rgb(15 23 41 / 8%);
 }

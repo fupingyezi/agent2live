@@ -32,7 +32,10 @@ describe('Live2DProjectTopbar', () => {
 
     const topbar = screen.getByTestId('live2d-project-topbar')
     expect(topbar).toHaveAttribute('data-character-id', 'chr_1')
-    expect(within(topbar).getByRole('button', { name: '返回角色驾驶舱' })).toBeInTheDocument()
+    const back = within(topbar).getByRole('button', { name: '返回角色驾驶舱' })
+    expect(back).toBeInTheDocument()
+    expect(back).toHaveAttribute('data-size', '26')
+    expect(back).toHaveAttribute('data-glyph-size', '15')
     expect(within(topbar).getByText('凛')).toBeInTheDocument()
     expect(within(topbar).getByText('Live2D')).toBeInTheDocument()
   })

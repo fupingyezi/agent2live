@@ -19,6 +19,6 @@ export default defineConfig({
   workers: 1,
   reporter: [['list']],
   outputDir: 'test-results',
-  snapshotPathTemplate: 'e2e/visual-baselines/{arg}{ext}',
+  snapshotPathTemplate: 'e2e/visual-baselines/phase1/{arg}{ext}',
   use: { trace: 'retain-on-failure', reducedMotion: 'reduce' }
 })
