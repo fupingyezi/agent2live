@@ -5,10 +5,12 @@ import {
   type PetExtensionKind
 } from '@agent2live/contracts'
 import { AppError } from '../../platform/errors'
+import type { CustomToolService } from './custom-tools'
 import type { ExtensionManagementService } from './service'
 
 export interface ExtensionRouteDeps {
   extensions: ExtensionManagementService
+  customTools?: CustomToolService
 }
 
 function expectedVersion(request: FastifyRequest): number {
@@ -61,4 +63,19 @@ export function registerExtensionRoutes(app: FastifyInstance, deps: ExtensionRou
   patch('/api/v1/extensions/tools/:id', 'tool')
   patch('/api/v1/extensions/mcp-servers/:id', 'mcp')
   patch('/api/v1/extensions/skills/:id', 'skill')
+
+  if (deps.customTools) {
+    app.get('/api/v1/extensions/tools', async () => ({ items: deps.customTools!.list() }))
+    app.post('/api/v1/extensions/tool-imports/preview', async (request) =>
+      deps.customTools!.preview(request.body)
+    )
+    app.post('/api/v1/extensions/tool-imports/commit', async (request) => ({
+      items: await deps.customTools!.commit(request.body)
+    }))
+    app.delete('/api/v1/extensions/tools/:id', async (request, reply) => {
+      const { id } = request.params as { id: string }
+      await deps.customTools!.delete(id)
+      return reply.status(204).send()
+    })
+  }
 }

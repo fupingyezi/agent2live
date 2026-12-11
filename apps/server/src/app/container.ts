@@ -70,6 +70,10 @@ import {
   createExtensionManagementService,
   type ExtensionManagementService
 } from '../application/extensions'
+import {
+  createCustomToolService,
+  type CustomToolService
+} from '../application/extensions/custom-tools'
 import { JobEngine } from '../platform/jobs/engine'
 import { createCharacterBackupJob, BACKUP_JOB_TYPE } from '../domains/character'
 import {
@@ -195,6 +199,7 @@ export interface Services {
   idempotency: IdempotencyService
   secrets: SecretResolver
   extensions: ExtensionManagementService
+  customTools: CustomToolService
   providerConnections: ProviderConnectionService
   providerModels: ProviderModelsService
   providerRegistry: ProviderRegistry
@@ -328,6 +333,7 @@ export function createServices(deps: ServiceDeps): Services {
     })
   const skills = createDiskSkillStore({ dataDir: deps.dataDir, db, clock, ids })
   const extensions = createExtensionManagementService({ db, clock })
+  const customTools = createCustomToolService({ db, clock, ids, secrets })
   // 运行期 Skill 来源可与审批账本解耦：测试注入只覆盖加载路径，管理端点仍读数据目录。
   const agentSkillStore = deps.skillStore ?? skills
   // 外部工具来源与运行时共用同一数据库和 secret 解析器：持久化配置只保存引用，
@@ -629,6 +635,7 @@ export function createServices(deps: ServiceDeps): Services {
     skillStore: agentSkillStore,
     baseVerifier: createServerBaseVerifier({ drafts }),
     toolSource,
+    extraTools: customTools.currentHandles(),
     audit,
     domains: agentDomains
   })
@@ -913,6 +920,7 @@ export function createServices(deps: ServiceDeps): Services {
     idempotency,
     secrets,
     extensions,
+    customTools,
     providerConnections,
     providerModels,
     providerRegistry,

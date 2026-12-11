@@ -41,7 +41,7 @@ function seedMcpServer(target: TestApp, input: {
 async function request(
   path: string,
   init: {
-    method?: 'GET' | 'PATCH'
+    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
     headers?: Record<string, string>
     payload?: string | Record<string, unknown>
   } = {}
@@ -137,5 +137,53 @@ describe('extension routes', () => {
 
     expect(response.statusCode).toBe(409)
     expect(response.json().error.code).toBe('PET_RESOURCE_DISABLED')
+  })
+
+  it('previews, commits, lists, and deletes a custom HTTP tool', async () => {
+    app = await createTestApp()
+    const manifest = {
+      schemaVersion: 'custom-tool/1',
+      id: 'project-summary',
+      version: '1.0.0',
+      name: '项目摘要',
+      description: '读取项目摘要',
+      inputSchema: {
+        type: 'object',
+        properties: { projectId: { type: 'string' } },
+        required: ['projectId'],
+        additionalProperties: false
+      },
+      execution: {
+        kind: 'http',
+        method: 'POST',
+        url: 'https://example.com/tools/project-summary',
+        headers: { Authorization: 'secret:sec_tool' },
+        timeoutMs: 30_000
+      },
+      sideEffect: 'read',
+      approval: 'policy'
+    }
+
+    const preview = await request('/api/v1/extensions/tool-imports/preview', {
+      method: 'POST',
+      payload: manifest
+    })
+    expect(preview.statusCode).toBe(200)
+    expect(preview.json().manifest.execution.headers.Authorization).toBe('[secret]')
+
+    const commit = await request('/api/v1/extensions/tool-imports/commit', {
+      method: 'POST',
+      payload: manifest
+    })
+    expect(commit.statusCode).toBe(200)
+    expect(commit.json().items[0]).toMatchObject({ id: 'project-summary', enabled: false })
+
+    const list = await request('/api/v1/extensions/tools')
+    expect(list.json().items).toHaveLength(1)
+
+    const deleted = await request('/api/v1/extensions/tools/project-summary', {
+      method: 'DELETE'
+    })
+    expect(deleted.statusCode).toBe(204)
   })
 })

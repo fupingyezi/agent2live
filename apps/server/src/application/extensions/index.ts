@@ -1,4 +1,9 @@
 export { createPetExtensionCatalog, type PetExtensionCatalog } from './pet-extension-catalog'
+export {
+  createCustomToolService,
+  type CustomToolPreview,
+  type CustomToolService
+} from './custom-tools'
 export { registerExtensionRoutes } from './routes'
 export {
   createExtensionManagementService,
