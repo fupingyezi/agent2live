@@ -73,10 +73,105 @@ describe('Phase 1 migrations', () => {
       '0019_live2d_layers',
       '0020_agent_session_state',
       '0021_agent_session_memory',
-      '0022_agent_multi_session'
+      '0022_agent_multi_session',
+      '0023_extensions',
+      '0024_external_agents',
+      '0025_permissions'
     ])
     expect(database.pragma('foreign_keys', { simple: true })).toBe(1)
     expect(migrate(database, migrations).applied).toEqual([])
+  })
+
+  it('migrates MCP sources and tools to the extension vocabulary', () => {
+    const database = fresh()
+    const tables = (
+      database
+        .prepare(
+          `select name from sqlite_master
+           where type = 'table' and name in (
+             'mcp_servers', 'mcp_tools', 'custom_tools', 'custom_tool_versions',
+             'pet_extension_settings', 'external_agents', 'permission_policies'
+           )
+           order by name`
+        )
+        .all() as Array<{ name: string }>
+    ).map((row) => row.name)
+    expect(tables).toEqual([
+      'custom_tool_versions',
+      'custom_tools',
+      'external_agents',
+      'mcp_servers',
+      'mcp_tools',
+      'permission_policies',
+      'pet_extension_settings'
+    ])
+    expect(database.prepare("select name from sqlite_master where name = 'tool_sources'").get()).toBe(
+      undefined
+    )
+    expect(database.prepare("select name from sqlite_master where name = 'tool_definitions'").get()).toBe(
+      undefined
+    )
+    expect(
+      database
+        .prepare('select capability, decision from permission_policies order by capability')
+        .all()
+    ).toHaveLength(6)
+    expect(
+      database
+        .prepare("select name from pragma_table_info('agent_skills') where name in ('source','included_in_pet')")
+        .all()
+    ).toEqual([{ name: 'source' }, { name: 'included_in_pet' }])
+  })
+
+  it('preserves existing MCP data during the 0023 migration', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent2live-migration-0023-'))
+    const oldMigrations = join(dir, 'migrations')
+    mkdirSync(oldMigrations)
+    for (const name of readdirSync(migrations).filter((name) => name <= '0022_agent_multi_session.sql')) {
+      copyFileSync(join(migrations, name), join(oldMigrations, name))
+    }
+    const database = openDatabase(join(dir, 'old.sqlite'))
+    migrate(database, oldMigrations)
+    database
+      .prepare(
+        `insert into tool_sources (id, kind, config_json, status, created_at, updated_at)
+         values ('filesystem', 'mcp-stdio', ?, 'healthy', 1, 2)`
+      )
+      .run(JSON.stringify({ command: 'node', args: ['server.js'], env: {} }))
+    database
+      .prepare(
+        `insert into tool_definitions
+         (id, source_id, tool_name, model_name, schema_hash, approved_schema_hash, risk, status, created_at, updated_at)
+         values (?, 'filesystem', 'read_file', 'mcp.filesystem.read_file@1', ?, ?, 'read', 'approved', 1, 2)`
+      )
+      .run(`tsrc_${'0'.repeat(26)}`, 'a'.repeat(64), 'a'.repeat(64))
+    for (const name of readdirSync(migrations).filter(
+      (name) => name >= '0023_extensions.sql' && name <= '0025_permissions.sql'
+    )) {
+      copyFileSync(join(migrations, name), join(oldMigrations, name))
+    }
+    expect(migrate(database, oldMigrations).applied).toEqual([
+      '0023_extensions',
+      '0024_external_agents',
+      '0025_permissions'
+    ])
+    expect(
+      database
+        .prepare(
+          `select s.id, s.transport, s.source, s.connection_status,
+                  t.id as tool_id, t.name
+           from mcp_servers s join mcp_tools t on t.server_id = s.id`
+        )
+        .get()
+    ).toEqual({
+      id: 'filesystem',
+      transport: 'stdio',
+      source: 'custom',
+      connection_status: 'connected',
+      tool_id: `tsrc_${'0'.repeat(26)}`,
+      name: 'read_file'
+    })
+    database.close()
   })
 
   it('enforces one active draft and one fork child', () => {

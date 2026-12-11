@@ -1842,6 +1842,105 @@ export const ERROR_REGISTRY = {
     '外部工具来源未连接或握手失败',
     z.object({ sourceId: z.string().max(32).optional() }).strict()
   ),
+  PET_RESOURCE_NOT_FOUND: def(
+    'PET_RESOURCE_NOT_FOUND',
+    404,
+    'not_found',
+    false,
+    'warning',
+    'errors.petResourceNotFound',
+    'refresh_resource',
+    '桌宠资源不存在',
+    '指定的桌宠资源不存在或已删除'
+  ),
+  PET_RESOURCE_DISABLED: def(
+    'PET_RESOURCE_DISABLED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.petResourceDisabled',
+    'open_settings',
+    '桌宠资源未启用',
+    '该资源未在桌宠阶段启用'
+  ),
+  PET_RESOURCE_HASH_CHANGED: def(
+    'PET_RESOURCE_HASH_CHANGED',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.petResourceHashChanged',
+    'refresh_resource',
+    '桌宠资源已变化',
+    '资源内容与确认时不一致，需要重新授权'
+  ),
+  PET_RESOURCE_SCOPE_DENIED: def(
+    'PET_RESOURCE_SCOPE_DENIED',
+    403,
+    'permission',
+    false,
+    'warning',
+    'errors.petResourceScopeDenied',
+    'none',
+    '资源不能用于该阶段',
+    '自定义资源只允许在桌宠阶段使用'
+  ),
+  MCP_IMPORT_INVALID: def(
+    'MCP_IMPORT_INVALID',
+    422,
+    'validation',
+    false,
+    'warning',
+    'errors.mcpImportInvalid',
+    'fix_input',
+    'MCP 配置无效',
+    'MCP JSON 或传输配置未通过校验'
+  ),
+  MCP_TRANSPORT_UNSUPPORTED: def(
+    'MCP_TRANSPORT_UNSUPPORTED',
+    422,
+    'validation',
+    false,
+    'warning',
+    'errors.mcpTransportUnsupported',
+    'fix_input',
+    'MCP 传输不受支持',
+    '当前构建不支持该 MCP 传输方式'
+  ),
+  MCP_CONNECTION_FAILED: def(
+    'MCP_CONNECTION_FAILED',
+    503,
+    'dependency',
+    true,
+    'error',
+    'errors.mcpConnectionFailed',
+    'retry',
+    'MCP 服务不可用',
+    'MCP 服务未连接或握手失败'
+  ),
+  EXTERNAL_AGENT_NOT_DETECTED: def(
+    'EXTERNAL_AGENT_NOT_DETECTED',
+    404,
+    'not_found',
+    false,
+    'warning',
+    'errors.externalAgentNotDetected',
+    'open_settings',
+    '未检测到本地 Agent',
+    '未发现对应的 Claude 或 Codex 本地进程'
+  ),
+  EXTERNAL_AGENT_NOT_CONNECTED: def(
+    'EXTERNAL_AGENT_NOT_CONNECTED',
+    409,
+    'dependency',
+    true,
+    'warning',
+    'errors.externalAgentNotConnected',
+    'retry',
+    '本地 Agent 未连接',
+    '本地 Agent 控制通道当前不可用'
+  ),
   TOOL_SCHEMA_CHANGED: def(
     'TOOL_SCHEMA_CHANGED',
     409,

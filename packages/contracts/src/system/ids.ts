@@ -46,6 +46,7 @@ export const ID_PREFIXES = {
   agentChildResult: 'acrs',
   agentRunInput: 'ainp',
   toolSource: 'tsrc',
+  externalAgent: 'xag',
   externalRun: 'xrun',
   skill: 'skil',
   skillBinding: 'skbd'
