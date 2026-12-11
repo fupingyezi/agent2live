@@ -4,6 +4,7 @@ export {
   type CustomToolPreview,
   type CustomToolService
 } from './custom-tools'
+export { createMcpImportService, type McpImportService } from './mcp-imports'
 export { registerExtensionRoutes } from './routes'
 export {
   createExtensionManagementService,

@@ -197,7 +197,8 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
     })
     registerExtensionRoutes(scope, {
       extensions: services.extensions,
-      customTools: services.customTools
+      customTools: services.customTools,
+      mcpImports: services.mcpImports
     })
     registerAssetRoutes(scope, services.assets)
     registerPromptRoutes(scope, {

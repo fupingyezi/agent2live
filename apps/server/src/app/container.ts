@@ -80,6 +80,10 @@ import {
   type CustomToolService
 } from '../application/extensions/custom-tools'
 import {
+  createMcpImportService,
+  type McpImportService
+} from '../application/extensions/mcp-imports'
+import {
   createAboutService,
   createPermissionPolicyService,
   type AboutService,
@@ -211,6 +215,7 @@ export interface Services {
   secrets: SecretResolver
   extensions: ExtensionManagementService
   customTools: CustomToolService
+  mcpImports: McpImportService
   permissions: PermissionPolicyService
   about: AboutService
   providerConnections: ProviderConnectionService
@@ -369,6 +374,7 @@ export function createServices(deps: ServiceDeps): Services {
       }
     }
   })
+  const mcpImports = createMcpImportService({ db, clock, toolSource })
   // 文档服务只依赖库、时钟、审计和事件，先于运行时构造，让 Live2D 领域注册只读快照解析。
   const live2dProjects = new Live2DProjectService({ db, clock, audit, events })
   const live2dDocuments = new Live2DDocumentService({ db, clock, audit, events })
@@ -940,6 +946,7 @@ export function createServices(deps: ServiceDeps): Services {
     secrets,
     extensions,
     customTools,
+    mcpImports,
     permissions,
     about,
     providerConnections,

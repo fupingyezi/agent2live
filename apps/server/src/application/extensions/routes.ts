@@ -6,11 +6,13 @@ import {
 } from '@agent2live/contracts'
 import { AppError } from '../../platform/errors'
 import type { CustomToolService } from './custom-tools'
+import type { McpImportService } from './mcp-imports'
 import type { ExtensionManagementService } from './service'
 
 export interface ExtensionRouteDeps {
   extensions: ExtensionManagementService
   customTools?: CustomToolService
+  mcpImports?: McpImportService
 }
 
 function expectedVersion(request: FastifyRequest): number {
@@ -77,5 +79,13 @@ export function registerExtensionRoutes(app: FastifyInstance, deps: ExtensionRou
       await deps.customTools!.delete(id)
       return reply.status(204).send()
     })
+  }
+  if (deps.mcpImports) {
+    app.post('/api/v1/extensions/mcp-server-imports/preview', async (request) =>
+      deps.mcpImports!.preview(request.body)
+    )
+    app.post('/api/v1/extensions/mcp-server-imports/commit', async (request) => ({
+      items: await deps.mcpImports!.commit(request.body)
+    }))
   }
 }

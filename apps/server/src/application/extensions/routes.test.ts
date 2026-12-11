@@ -186,4 +186,27 @@ describe('extension routes', () => {
     })
     expect(deleted.statusCode).toBe(204)
   })
+
+  it('previews MCP JSON without persisting or exposing secret values', async () => {
+    app = await createTestApp()
+    const response = await request('/api/v1/extensions/mcp-server-imports/preview', {
+      method: 'POST',
+      payload: {
+        mcpServers: {
+          filesystem: {
+            command: 'node',
+            args: ['server.js'],
+            env: { TOKEN: 'raw-secret' }
+          }
+        }
+      }
+    })
+    expect(response.statusCode).toBe(200)
+    expect(response.json().candidates[0]).toMatchObject({
+      suggestedId: 'filesystem',
+      transport: 'stdio'
+    })
+    expect(response.json().candidates[0].config.env.TOKEN).toBe('[secret]')
+    expect(app.db.prepare('select count(*) as count from mcp_servers').get()).toEqual({ count: 0 })
+  })
 })
