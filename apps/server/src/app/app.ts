@@ -37,6 +37,7 @@ import {
 } from '../domains/prompt'
 import { registerProviderRoutes } from '../domains/provider'
 import { registerSkillRoutes } from '../application/skills/routes'
+import { registerExtensionRoutes } from '../application/extensions'
 import type { Services } from './container'
 
 export interface AppOptions {
@@ -182,6 +183,7 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
       onRunCreated: (run) => services.artworkAgent?.watch(run.id)
     })
     registerSkillRoutes(scope, { skills: services.skills })
+    registerExtensionRoutes(scope, { extensions: services.extensions })
     registerAssetRoutes(scope, services.assets)
     registerPromptRoutes(scope, {
       inputs: services.inputs,
