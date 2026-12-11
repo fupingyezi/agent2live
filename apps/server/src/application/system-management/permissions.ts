@@ -67,17 +67,19 @@ export function createPermissionPolicyService(input: {
           actual: String(current.row_version)
         })
       }
-      input.db.prepare(
-        `update permission_policies
+      input.db
+        .prepare(
+          `update permission_policies
          set decision = ?, options_json = ?, row_version = row_version + 1, updated_at = ?
          where capability = ? and row_version = ?`
-      ).run(
-        parsed.data.decision,
-        JSON.stringify(parsed.data.options ?? JSON.parse(current.options_json)),
-        input.clock.now(),
-        parsed.data.capability,
-        expectedRowVersion
-      )
+        )
+        .run(
+          parsed.data.decision,
+          JSON.stringify(parsed.data.options ?? JSON.parse(current.options_json)),
+          input.clock.now(),
+          parsed.data.capability,
+          expectedRowVersion
+        )
       const row = input.db
         .prepare('select * from permission_policies where capability = ?')
         .get(parsed.data.capability) as PolicyRow

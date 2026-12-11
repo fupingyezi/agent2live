@@ -235,7 +235,7 @@ test('captures axe, token lint, and 1440x900 visual baselines', async () => {
     await expect(page.locator('[data-testid="wb3-art-version-viewer"]')).toHaveCSS('width', '715px')
     await expect(page.locator('[data-testid="wb3-art-version-inspector"]')).toHaveCSS('width', '324px')
 
-    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('button', { name: '模型与智能体', exact: true }).click()
     await expect(page.locator('[data-testid="providers-page"]')).toBeVisible()
     await expect(page.locator('[data-testid="provider-card"]')).toHaveCount(1)
     await capture('providers')

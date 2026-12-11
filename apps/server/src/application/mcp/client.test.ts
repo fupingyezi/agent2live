@@ -117,11 +117,7 @@ describe('MCP client transport selection', () => {
       await harness.server.close()
     }
 
-    expect(selected).toEqual([
-      'stdio:node',
-      'http:https://example.com/mcp',
-      'sse:https://example.com/sse'
-    ])
+    expect(selected).toEqual(['stdio:node', 'http:https://example.com/mcp', 'sse:https://example.com/sse'])
   })
 })
 

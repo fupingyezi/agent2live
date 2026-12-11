@@ -901,6 +901,141 @@ export interface Live2DEditOperationListResponse {
   items: Live2DEditOperationDto[]
 }
 
+export interface PetExtensionItemDto {
+  id: string
+  extensionKind: string
+  source: string
+  name: string
+  description: string
+  version: string | null
+  contentHash: string
+  status: string
+  enabled: boolean
+  readOnly: boolean
+  rowVersion: number
+  transport?: string
+  connectionStatus?: string
+  toolCount?: number
+  approval?: string
+  fileCount?: number
+  allowedToolCount?: number
+}
+
+export interface PetExtensionGroupsResponse {
+  schemaVersion: string
+  tools: unknown
+  mcpServers: unknown
+  skills: unknown
+  counts: unknown
+}
+
+export interface PetExtensionMutationResponse {
+  id: string
+  extensionKind: string
+  enabled: boolean
+  rowVersion: number
+}
+
+export interface CustomToolListResponse {
+  items: PetExtensionItemDto[]
+}
+
+export interface CustomToolPreviewResponse {
+  id: string
+  version: string
+  name: string
+  description: string
+  contentHash: string
+  manifest: unknown
+}
+
+export interface CustomToolCommitResponse {
+  items: PetExtensionItemDto[]
+}
+
+export interface McpImportPreviewResponse {
+  candidates: unknown[]
+  issues: unknown[]
+}
+
+export interface McpImportCommitResponse {
+  items: unknown[]
+}
+
+export interface SkillPreviewResponse {
+  id: string
+  version: string
+  title: string
+  description: string
+  manifest: unknown
+  files: unknown[]
+  contentHash: string
+  source: string
+  includedInPet: boolean
+  modelInvocable: boolean
+  userInvocable: boolean
+}
+
+export interface SkillInstallResponse {
+  id: string
+  version: string
+  title: string
+  contentHash: string
+  source: string
+  includedInPet: boolean
+  modelInvocable: boolean
+  userInvocable: boolean
+  enabled: boolean
+}
+
+export interface SkillListResponse {
+  items: SkillInstallResponse[]
+}
+
+export interface AgentListResponse {
+  items: unknown[]
+}
+
+export interface ExternalAgentResponse {
+  id: string
+  source: string
+  app: string
+  name: string
+  version: string | null
+  detectionStatus: string
+  processStatus: string
+  connectionStatus: string
+  controlChannels: string[]
+  allowedWorkspaces: string[]
+  permissionOverrides: unknown
+  monitorEnabled: boolean
+  queryForwardEnabled: boolean
+  summaryEnabled: boolean
+  enabled: boolean
+  rowVersion: number
+  checkedAt: number | null
+}
+
+export interface PermissionPolicyListResponse {
+  items: unknown[]
+}
+
+export interface PermissionPolicyResponse {
+  capability: string
+  decision: string
+  options: unknown
+  rowVersion: number
+  updatedAt: number
+}
+
+export interface AboutResponse {
+  appName: string
+  appVersion: string
+  runtime: unknown
+  dataDirectory: string
+  licenses: unknown[]
+}
+
 export const responseTypeNames = [
   'HealthResponse',
   'SseEvent',
@@ -993,6 +1128,22 @@ export const responseTypeNames = [
   'AgentPendingApprovalResponse',
   'AgentApprovalDecisionResult',
   'SkillApprovalResponse',
+  'PetExtensionItemDto',
+  'PetExtensionGroupsResponse',
+  'PetExtensionMutationResponse',
+  'CustomToolListResponse',
+  'CustomToolPreviewResponse',
+  'CustomToolCommitResponse',
+  'McpImportPreviewResponse',
+  'McpImportCommitResponse',
+  'SkillPreviewResponse',
+  'SkillInstallResponse',
+  'SkillListResponse',
+  'AgentListResponse',
+  'ExternalAgentResponse',
+  'PermissionPolicyListResponse',
+  'PermissionPolicyResponse',
+  'AboutResponse',
   'ProblemDetails',
   'PromptSpecV2',
   'PromptReference',

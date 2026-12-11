@@ -587,15 +587,7 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
             `insert into mcp_tools
              (id, server_id, name, schema_hash, approved_schema_hash, risk, status, created_at, updated_at)
              values (?, ?, ?, ?, null, ?, 'pending_reapproval', ?, ?)`
-          ).run(
-            tool.modelName,
-            source.id,
-            tool.externalName,
-            tool.schemaHash,
-            DEFAULT_RISK,
-            now,
-            now
-          )
+          ).run(tool.modelName, source.id, tool.externalName, tool.schemaHash, DEFAULT_RISK, now, now)
           created += 1
           continue
         }

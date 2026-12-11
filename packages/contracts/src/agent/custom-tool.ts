@@ -4,12 +4,7 @@ const customToolIdSchema = z.string().regex(/^[a-z][a-z0-9-]{1,63}$/)
 const versionSchema = z.string().regex(/^\d+\.\d+\.\d+$/)
 const secretRefSchema = z.string().regex(/^secret:[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/)
 
-export const customToolSideEffectSchema = z.enum([
-  'read',
-  'proposal',
-  'workspace-write',
-  'external'
-])
+export const customToolSideEffectSchema = z.enum(['read', 'proposal', 'workspace-write', 'external'])
 
 export const customToolManifestSchema = z
   .object({

@@ -85,9 +85,7 @@ function failureFrom(error: unknown): ProviderConnectionFormFailure {
   return { message: error instanceof Error ? error.message : '保存失败，请重试。', fields: {} }
 }
 
-export const ProvidersPage: React.FC<{ embedded?: boolean }> = ({
-  embedded = false
-}) => {
+export const ProvidersPage: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const queryClient = useQueryClient()
   const [editor, setEditor] = useState<ConnectionEditorState | null>(null)
   const [failure, setFailure] = useState<ProviderConnectionFormFailure | null>(null)

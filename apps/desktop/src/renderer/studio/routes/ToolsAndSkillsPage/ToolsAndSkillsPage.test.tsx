@@ -77,10 +77,7 @@ describe('ToolsAndSkillsPage', () => {
   it('renders tool, MCP, and skill tabs with built-in/custom sections', async () => {
     renderPage()
     const tabs = await screen.findByRole('tablist', { name: '资源类型' })
-    expect(within(tabs).getByRole('tab', { name: '工具' })).toHaveAttribute(
-      'aria-selected',
-      'true'
-    )
+    expect(within(tabs).getByRole('tab', { name: '工具' })).toHaveAttribute('aria-selected', 'true')
     expect(within(tabs).getByRole('tab', { name: 'MCP 服务' })).toBeInTheDocument()
     expect(within(tabs).getByRole('tab', { name: '技能' })).toBeInTheDocument()
     expect(await screen.findByText('当前时间')).toBeInTheDocument()

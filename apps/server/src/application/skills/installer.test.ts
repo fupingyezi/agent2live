@@ -1,12 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { zipSync, strToU8 } from 'fflate'
@@ -70,10 +63,7 @@ describe('skill installer', () => {
       source: 'custom',
       includedInPet: true
     })
-    expect(preview.files.map((file) => file.path)).toEqual([
-      'instructions.md',
-      'references/guide.md'
-    ])
+    expect(preview.files.map((file) => file.path)).toEqual(['instructions.md', 'references/guide.md'])
 
     const installed = await installer.install(preview)
     expect(installed).toMatchObject({
@@ -112,9 +102,7 @@ describe('skill installer', () => {
     const installed = await installer.install(await installer.previewDirectory(sourceDirectory()))
     await installer.delete(installed.id, installed.version)
     expect(
-      db
-        .prepare("select lifecycle from agent_skills where id = 'layer-helper' and version = '1.0.0'")
-        .get()
+      db.prepare("select lifecycle from agent_skills where id = 'layer-helper' and version = '1.0.0'").get()
     ).toEqual({ lifecycle: 'deleted' })
     expect(
       readFileSync(join(dataDir, 'skills', 'layer-helper', '1.0.0', 'instructions.md'), 'utf8')

@@ -39,15 +39,13 @@ function tabFrom(value: string | null): ToolTab {
   return value === 'mcp' || value === 'skills' ? value : 'tools'
 }
 
-function ItemRow({
-  item,
-  onToggle,
-  busy
-}: {
+interface ItemRowProps {
   item: PetExtensionItem
   onToggle?: (item: PetExtensionItem) => void
   busy: boolean
-}) {
+}
+
+const ItemRow: React.FC<ItemRowProps> = ({ item, onToggle, busy }) => {
   return (
     <article
       className={styles['resource-row']!}
@@ -72,13 +70,7 @@ function ItemRow({
                       ? '部分可用'
                       : '不可用'
             }
-            tone={
-              item.status === 'ready'
-                ? 'success'
-                : item.status === 'unavailable'
-                  ? 'danger'
-                  : 'warning'
-            }
+            tone={item.status === 'ready' ? 'success' : item.status === 'unavailable' ? 'danger' : 'warning'}
           />
           <span>{item.source === 'builtin' ? '内置' : '自定义'}</span>
         </div>
@@ -175,9 +167,7 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
         setPreview(await previewSkill(skillFile))
       } else {
         const parsed = JSON.parse(importText) as unknown
-        setPreview(
-          tab === 'mcp' ? await previewMcpImport(parsed) : await previewCustomTool(parsed)
-        )
+        setPreview(tab === 'mcp' ? await previewMcpImport(parsed) : await previewCustomTool(parsed))
       }
     } catch (error) {
       setImportError(error instanceof ApiError ? error.message : (error as Error).message)
@@ -256,16 +246,11 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
 
       {importError && !modalOpen ? <InlineNotice tone="danger">{importError}</InlineNotice> : null}
       {query.isPending ? <StudioLoading label="正在加载桌宠资源…" /> : null}
-      {query.isError ? (
-        <StudioError error={query.error} onRetry={() => void query.refetch()} />
-      ) : null}
+      {query.isError ? <StudioError error={query.error} onRetry={() => void query.refetch()} /> : null}
       {groups ? (
         <div role="tabpanel" aria-label={label} tabIndex={0} className={styles.panel!}>
           <section aria-labelledby="pet-builtin-heading">
-            <SectionHeader
-              title={`桌宠内置${label}`}
-              description="由应用发布并明确提供给桌宠的只读资源。"
-            />
+            <SectionHeader title={`桌宠内置${label}`} description="由应用发布并明确提供给桌宠的只读资源。" />
             <div id="pet-builtin-heading" className={styles['resource-list']!}>
               {groups.builtin.length > 0 ? (
                 groups.builtin.map((item) => <ItemRow key={item.id} item={item} busy={false} />)
@@ -276,10 +261,7 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
           </section>
 
           <section aria-labelledby="custom-resource-heading">
-            <SectionHeader
-              title={`自定义${label}`}
-              description="导入的资源默认关闭，只允许桌宠阶段使用。"
-            />
+            <SectionHeader title={`自定义${label}`} description="导入的资源默认关闭，只允许桌宠阶段使用。" />
             <div id="custom-resource-heading" className={styles['resource-list']!}>
               {groups.custom.length > 0 ? (
                 groups.custom.map((item) => (
@@ -351,9 +333,7 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
               />
             </label>
           )}
-          {preview ? (
-            <pre className={styles['preview-json']!}>{JSON.stringify(preview, null, 2)}</pre>
-          ) : null}
+          {preview ? <pre className={styles['preview-json']!}>{JSON.stringify(preview, null, 2)}</pre> : null}
         </div>
       </Modal>
     </div>

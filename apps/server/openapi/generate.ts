@@ -19,6 +19,7 @@ const TAGS = [
   ['任务', '后台任务'],
   ['备份', '角色备份'],
   ['智能体', 'Agent 运行与事件'],
+  ['扩展管理', '工具、MCP、技能、智能体与本地设置'],
   ['Live2D', 'Live2D 项目、版本与编辑文档']
 ].map(([name, description]) => ({ name, description }))
 
@@ -68,6 +69,26 @@ function buildRequestBody(request: OperationSpec['request']): Record<string, unk
       required: true,
       content: {
         'application/json': { schema: zodSchemaToJsonSchema(request.schema) }
+      }
+    }
+  }
+  if (request.kind === 'multipart-file') {
+    return {
+      required: true,
+      content: {
+        'multipart/form-data': {
+          schema: {
+            type: 'object',
+            required: [request.fileField],
+            properties: {
+              [request.fileField]: {
+                type: 'string',
+                format: 'binary',
+                description: `Uploaded ${request.mediaTypes.join(' or ')} file`
+              }
+            }
+          }
+        }
       }
     }
   }

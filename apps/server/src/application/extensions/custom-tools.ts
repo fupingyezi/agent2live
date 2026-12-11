@@ -126,9 +126,7 @@ export function createCustomToolService(options: CustomToolServiceOptions): Cust
         `select enabled, row_version from pet_extension_settings
          where extension_kind = 'tool' and extension_id = ? and version = ? and content_hash = ?`
       )
-      .get(id, row.version, row.content_hash) as
-      | { enabled: number; row_version: number }
-      | undefined
+      .get(id, row.version, row.content_hash) as { enabled: number; row_version: number } | undefined
     return {
       ...rowToDto(row),
       enabled: settings?.enabled === 1,
@@ -160,9 +158,9 @@ export function createCustomToolService(options: CustomToolServiceOptions): Cust
     const manifest = manifestOrThrow(input)
     const contentHash = contentHashOf(manifest)
     db.transaction(() => {
-      const tool = db
-        .prepare('select status from custom_tools where id = ?')
-        .get(manifest.id) as { status: string } | undefined
+      const tool = db.prepare('select status from custom_tools where id = ?').get(manifest.id) as
+        | { status: string }
+        | undefined
       const now = clock.now()
       if (!tool) {
         db.prepare(

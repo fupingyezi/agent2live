@@ -73,7 +73,7 @@ test('stores provider secrets in the vault and never exposes them through the AP
     })
     const api = new ApiClient(await waitForEndpoint(dataDir))
 
-    await studio.getByRole('button', { name: '设置', exact: true }).click()
+    await studio.getByRole('button', { name: '模型与智能体', exact: true }).click()
     await expect(studio.locator('[data-testid="providers-page"]')).toBeVisible()
     await expect(studio.locator('[data-testid="providers-empty"]')).toBeVisible()
 

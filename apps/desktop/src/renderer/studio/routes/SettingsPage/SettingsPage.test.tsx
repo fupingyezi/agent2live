@@ -50,10 +50,7 @@ describe('settings pages', () => {
   it('renders a two-row settings list without model configuration', () => {
     renderAt('/settings')
     expect(screen.getByRole('link', { name: /关于/ })).toHaveAttribute('href', '/settings/about')
-    expect(screen.getByRole('link', { name: /权限管理/ })).toHaveAttribute(
-      'href',
-      '/settings/permissions'
-    )
+    expect(screen.getByRole('link', { name: /权限管理/ })).toHaveAttribute('href', '/settings/permissions')
     expect(screen.queryByText('模型供应商')).not.toBeInTheDocument()
   })
 

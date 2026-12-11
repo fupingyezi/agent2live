@@ -14,7 +14,34 @@ export async function collectRegisteredRoutes(): Promise<RegisteredRoute[]> {
   const app = buildApp({
     token: 'openapi-coverage',
     // 路由注册只读取依赖引用；harness 的桩仅在请求期才会被调用。
-    services: { agent: { harness: {} as AgentHarness } } as unknown as Services,
+    services: {
+      agent: { harness: {} as AgentHarness },
+      extensions: { list: async () => [], update: async () => ({}) },
+      customTools: {
+        list: () => [],
+        preview: () => ({}),
+        commit: async () => [],
+        delete: async () => undefined
+      },
+      mcpImports: { preview: () => ({ candidates: [], issues: [] }), commit: async () => [] },
+      skillInstaller: {
+        list: () => [],
+        previewZip: async () => ({}),
+        previewDirectory: async () => ({}),
+        install: async () => ({}),
+        delete: async () => undefined
+      },
+      externalAgents: {
+        list: async () => [],
+        listAgents: async () => [],
+        get: async () => ({}),
+        update: async () => ({}),
+        detect: async () => ({}),
+        test: async () => ({})
+      },
+      permissions: { list: async () => [], update: async () => ({}) },
+      about: { get: async () => ({}) }
+    } as unknown as Services,
     eventStore: {} as unknown as EventStore,
     onRoute: (route) => {
       const methods = Array.isArray(route.method) ? route.method : [route.method]

@@ -55,10 +55,7 @@ describe('ModelsAndAgentsPage', () => {
     renderPage()
     const tabs = screen.getByRole('tablist', { name: '管理内容' })
     expect(within(tabs).getByRole('tab', { name: '模型' })).toBeInTheDocument()
-    expect(within(tabs).getByRole('tab', { name: '智能体' })).toHaveAttribute(
-      'aria-selected',
-      'true'
-    )
+    expect(within(tabs).getByRole('tab', { name: '智能体' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('Claude Agent')).toBeInTheDocument()
     expect(screen.getByText('已连接')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /新建智能体/ })).not.toBeInTheDocument()

@@ -627,9 +627,7 @@ describe('tool source discovery', () => {
     ])
 
     expect(
-      clients.connections
-        .map((source) => (source.transport === 'stdio' ? source.command : null))
-        .sort()
+      clients.connections.map((source) => (source.transport === 'stdio' ? source.command : null)).sort()
     ).toEqual(['fake-mcp-a', 'fake-mcp-b'])
     expect(service.listDefinitions()).toHaveLength(1)
   })
@@ -823,9 +821,7 @@ describe('tool approval', () => {
     }
     db.prepare("update mcp_tools set status = 'pending_reapproval' where name = 'tool_b'").run()
     db.prepare("update mcp_tools set status = 'disabled' where name = 'tool_c'").run()
-    db.prepare("update mcp_tools set approved_schema_hash = ? where name = 'tool_d'").run(
-      'e'.repeat(64)
-    )
+    db.prepare("update mcp_tools set approved_schema_hash = ? where name = 'tool_d'").run('e'.repeat(64))
 
     expect(service.listApproved().map((item) => item.toolName)).toEqual(['tool_a'])
   })
@@ -916,9 +912,7 @@ describe('tool invocation', () => {
       {
         label: 'schema changed',
         mutate: (db, definitionId) =>
-          db
-            .prepare('update mcp_tools set schema_hash = ? where id = ?')
-            .run('f'.repeat(64), definitionId),
+          db.prepare('update mcp_tools set schema_hash = ? where id = ?').run('f'.repeat(64), definitionId),
         code: 'TOOL_SCHEMA_CHANGED',
         outcome: 'schema_changed'
       },
@@ -994,9 +988,7 @@ describe('tool invocation', () => {
     const { setup: value, definition } = await approvedSource()
     const input = { signal: new AbortController().signal, timeoutMs: 1000 }
 
-    value.db
-      .prepare("update mcp_tools set status = 'pending_reapproval' where id = ?")
-      .run(definition.id)
+    value.db.prepare("update mcp_tools set status = 'pending_reapproval' where id = ?").run(definition.id)
     await expect(value.service.call('figma', 'export_psd', {}, input)).rejects.toMatchObject({
       code: 'TOOL_DISABLED'
     })

@@ -7,10 +7,7 @@ import {
 } from '@agent2live/contracts'
 import { AppError } from '../../platform/errors'
 import type { Clock } from '../../platform/services/clock'
-import {
-  createPetExtensionCatalog,
-  type PetExtensionCatalog
-} from './pet-extension-catalog'
+import { createPetExtensionCatalog, type PetExtensionCatalog } from './pet-extension-catalog'
 
 export const PET_BUILTIN_MCP_SERVER_IDS: readonly string[] = []
 export const PET_BUILTIN_SKILL_IDS: readonly string[] = []
@@ -34,7 +31,8 @@ export interface ExtensionManagementServiceOptions {
 
 function policyCapabilityFor(kind: PetExtensionKind, item: PetExtensionItem): string {
   if (kind === 'skill') return 'pet'
-  if (kind === 'mcp') return item.extensionKind === 'mcp' && item.transport !== 'stdio' ? 'network' : 'commands'
+  if (kind === 'mcp')
+    return item.extensionKind === 'mcp' && item.transport !== 'stdio' ? 'network' : 'commands'
   return 'network'
 }
 
@@ -51,15 +49,9 @@ export function createExtensionManagementService(
   function isBuiltin(kind: PetExtensionKind, id: string): boolean {
     if (kind === 'tool') return false
     if (kind === 'mcp') {
-      return Boolean(
-        db
-          .prepare("select 1 from mcp_servers where id = ? and source = 'builtin'")
-          .get(id)
-      )
+      return Boolean(db.prepare("select 1 from mcp_servers where id = ? and source = 'builtin'").get(id))
     }
-    return Boolean(
-      db.prepare("select 1 from agent_skills where id = ? and source = 'builtin'").get(id)
-    )
+    return Boolean(db.prepare("select 1 from agent_skills where id = ? and source = 'builtin'").get(id))
   }
 
   function permissionDecision(capability: string): string {

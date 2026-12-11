@@ -53,9 +53,9 @@ describe('custom tool manifest', () => {
   })
 
   it('requires an object input schema and a bounded timeout', () => {
-    expect(
-      customToolManifestSchema.safeParse({ ...valid, inputSchema: { type: 'string' } }).success
-    ).toBe(false)
+    expect(customToolManifestSchema.safeParse({ ...valid, inputSchema: { type: 'string' } }).success).toBe(
+      false
+    )
     expect(
       customToolManifestSchema.safeParse({
         ...valid,

@@ -14,12 +14,15 @@ afterEach(async () => {
   app = null
 })
 
-function seedMcpServer(target: TestApp, input: {
-  id: string
-  name: string
-  source: 'builtin' | 'custom'
-  status?: 'connected' | 'failed'
-}) {
+function seedMcpServer(
+  target: TestApp,
+  input: {
+    id: string
+    name: string
+    source: 'builtin' | 'custom'
+    status?: 'connected' | 'failed'
+  }
+) {
   const now = target.clock.now()
   target.db
     .prepare(

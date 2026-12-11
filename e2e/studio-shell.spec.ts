@@ -22,14 +22,14 @@ async function expectSharedNavigation(studio: StudioPage): Promise<void> {
 
   const items = nav.getByRole('button')
   await expect(items).toHaveCount(5)
-  for (const name of ['角色', '桌宠', 'Agent', '模型库', '设置']) {
+  for (const name of ['角色', '桌宠', '工具与技能', '模型与智能体', '设置']) {
     const item = studio.getByRole('button', { name, exact: true })
     await expect(item).toHaveCSS('width', '50px')
     await expect(item).toHaveCSS('height', '50px')
   }
   await expect(studio.getByRole('button', { name: '桌宠', exact: true })).toBeEnabled()
-  await expect(studio.getByRole('button', { name: 'Agent', exact: true })).toBeDisabled()
-  await expect(studio.getByRole('button', { name: '模型库', exact: true })).toBeDisabled()
+  await expect(studio.getByRole('button', { name: '工具与技能', exact: true })).toBeEnabled()
+  await expect(studio.getByRole('button', { name: '模型与智能体', exact: true })).toBeEnabled()
 
   const icons = studio.getByTestId('studio-nav-icons').locator('svg')
   await expect(icons).toHaveCount(5)
@@ -66,13 +66,13 @@ test('creates a character and art project, streams events, and survives reload',
     await expect(characterNav).toHaveAttribute('aria-current', 'page')
     await expect(characterNav).toHaveCSS('background-color', 'rgb(239, 250, 247)')
 
-    const providerNav = studio.getByRole('button', { name: '设置', exact: true })
-    await providerNav.focus()
-    await expect(providerNav).toBeFocused()
-    await providerNav.press('Enter')
-    await expect(studio.getByRole('heading', { name: '模型供应商', level: 1 })).toBeVisible()
-    await expect(providerNav).toHaveAttribute('aria-current', 'page')
-    await expect(providerNav).toHaveCSS('background-color', 'rgb(239, 250, 247)')
+    const agentsNav = studio.getByRole('button', { name: '模型与智能体', exact: true })
+    await agentsNav.focus()
+    await expect(agentsNav).toBeFocused()
+    await agentsNav.press('Enter')
+    await expect(studio.getByRole('heading', { name: '模型与智能体', level: 1 })).toBeVisible()
+    await expect(agentsNav).toHaveAttribute('aria-current', 'page')
+    await expect(agentsNav).toHaveCSS('background-color', 'rgb(239, 250, 247)')
     await expect(studio.getByTestId('studio-page-topbar')).toHaveCount(0)
     await studio.getByRole('button', { name: '角色', exact: true }).click()
 

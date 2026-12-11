@@ -5,10 +5,7 @@ import { inspectSkillZip, validateSkillArchiveEntries } from './archive'
 function zip(files: Record<string, string | Uint8Array>): Uint8Array {
   return zipSync(
     Object.fromEntries(
-      Object.entries(files).map(([path, value]) => [
-        path,
-        typeof value === 'string' ? strToU8(value) : value
-      ])
+      Object.entries(files).map(([path, value]) => [path, typeof value === 'string' ? strToU8(value) : value])
     )
   )
 }
@@ -22,11 +19,7 @@ describe('skill archive safety', () => {
         'references/guide.md': '# Guide'
       })
     )
-    expect(entries.map((entry) => entry.path)).toEqual([
-      'SKILL.md',
-      'instructions.md',
-      'references/guide.md'
-    ])
+    expect(entries.map((entry) => entry.path)).toEqual(['SKILL.md', 'instructions.md', 'references/guide.md'])
   })
 
   it('rejects traversal, absolute paths, backslashes, and NUL bytes', () => {
@@ -48,24 +41,26 @@ describe('skill archive safety', () => {
 
   it('rejects oversized totals and suspicious compression ratios', () => {
     expect(() =>
-      validateSkillArchiveEntries(
-        [{ path: 'large.md', bytes: new Uint8Array(2048) }],
-        { compressedBytes: 1000, maxFileBytes: 1024, maxTotalBytes: 2048, maxRatio: 100 }
-      )
+      validateSkillArchiveEntries([{ path: 'large.md', bytes: new Uint8Array(2048) }], {
+        compressedBytes: 1000,
+        maxFileBytes: 1024,
+        maxTotalBytes: 2048,
+        maxRatio: 100
+      })
     ).toThrow('SKILL_PACKAGE_TOO_LARGE')
     expect(() =>
-      validateSkillArchiveEntries(
-        [{ path: 'bomb.md', bytes: new Uint8Array(50_000) }],
-        { compressedBytes: 100, maxFileBytes: 100_000, maxTotalBytes: 100_000, maxRatio: 100 }
-      )
+      validateSkillArchiveEntries([{ path: 'bomb.md', bytes: new Uint8Array(50_000) }], {
+        compressedBytes: 100,
+        maxFileBytes: 100_000,
+        maxTotalBytes: 100_000,
+        maxRatio: 100
+      })
     ).toThrow('SKILL_PACKAGE_TOO_LARGE')
   })
 
   it('rejects malformed UTF-8 text files', () => {
     expect(() =>
-      validateSkillArchiveEntries([
-        { path: 'instructions.md', bytes: Uint8Array.from([0xff, 0xfe]) }
-      ])
+      validateSkillArchiveEntries([{ path: 'instructions.md', bytes: Uint8Array.from([0xff, 0xfe]) }])
     ).toThrow('SKILL_PACKAGE_INVALID')
   })
 })

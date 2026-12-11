@@ -99,9 +99,7 @@ export function createPetExtensionCatalog(options: CatalogOptions): PetExtension
   const builtinSkillIds = new Set(options.builtinSkillIds)
 
   function settings(): Map<string, SettingRow> {
-    const rows = db
-      .prepare('select * from pet_extension_settings')
-      .all() as SettingRow[]
+    const rows = db.prepare('select * from pet_extension_settings').all() as SettingRow[]
     return new Map(rows.map((row) => [settingKey(row.extension_kind, row.extension_id, row.version), row]))
   }
 
@@ -119,9 +117,7 @@ export function createPetExtensionCatalog(options: CatalogOptions): PetExtension
     const enabled = settings()
     return rows.map((row) => {
       const itemSetting = enabled.get(settingKey('tool', row.id, row.version))
-      const isEnabled = Boolean(
-        itemSetting?.enabled === 1 && itemSetting.content_hash === row.content_hash
-      )
+      const isEnabled = Boolean(itemSetting?.enabled === 1 && itemSetting.content_hash === row.content_hash)
       const status: PetResourceStatus =
         itemSetting !== undefined && itemSetting.content_hash !== row.content_hash
           ? 'reauthorization_required'
@@ -220,9 +216,7 @@ export function createPetExtensionCatalog(options: CatalogOptions): PetExtension
         contentHash: row.hash,
         status,
         enabled:
-          row.source === 'builtin'
-            ? status === 'ready'
-            : Boolean(itemSetting?.enabled === 1 && hashMatches),
+          row.source === 'builtin' ? status === 'ready' : Boolean(itemSetting?.enabled === 1 && hashMatches),
         readOnly: row.source === 'builtin',
         rowVersion: itemSetting?.row_version ?? 1,
         fileCount: 0,
@@ -242,8 +236,7 @@ export function createPetExtensionCatalog(options: CatalogOptions): PetExtension
       return (await list()).find((item) => item.extensionKind === kind && item.id === id) ?? null
     },
     async contentHash(kind, id) {
-      return (await list()).find((item) => item.extensionKind === kind && item.id === id)
-        ?.contentHash ?? null
+      return (await list()).find((item) => item.extensionKind === kind && item.id === id)?.contentHash ?? null
     },
     async settingRowVersion(kind, id, version) {
       const row = db

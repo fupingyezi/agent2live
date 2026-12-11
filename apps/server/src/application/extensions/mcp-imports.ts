@@ -59,9 +59,9 @@ export function createMcpImportService(input: {
         }
         const result = await input.toolSource.sync(config)
         if (result.status !== 'healthy') throw new AppError('MCP_CONNECTION_FAILED')
-        const stored = input.db
-          .prepare('select config_json from mcp_servers where id = ?')
-          .get(config.id) as { config_json: string } | undefined
+        const stored = input.db.prepare('select config_json from mcp_servers where id = ?').get(config.id) as
+          | { config_json: string }
+          | undefined
         if (!stored) throw new AppError('MCP_CONNECTION_FAILED')
         input.db
           .prepare('update mcp_servers set name = ?, updated_at = ? where id = ?')
@@ -70,12 +70,14 @@ export function createMcpImportService(input: {
           transport: config.transport,
           config: JSON.parse(stored.config_json) as unknown
         })
-        input.db.prepare(
-          `insert into pet_extension_settings
+        input.db
+          .prepare(
+            `insert into pet_extension_settings
            (extension_kind, extension_id, version, content_hash, enabled, row_version, updated_at)
            values ('mcp', ?, '', ?, 0, 1, ?)
            on conflict(extension_kind, extension_id, version) do nothing`
-        ).run(config.id, contentHash, input.clock.now())
+          )
+          .run(config.id, contentHash, input.clock.now())
         committed.push({ id: config.id, name: candidate.name, toolCount: result.discovered })
       }
       return committed

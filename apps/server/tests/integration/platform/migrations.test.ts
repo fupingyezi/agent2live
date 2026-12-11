@@ -112,13 +112,13 @@ describe('Phase 1 migrations', () => {
       undefined
     )
     expect(
-      database
-        .prepare('select capability, decision from permission_policies order by capability')
-        .all()
+      database.prepare('select capability, decision from permission_policies order by capability').all()
     ).toHaveLength(6)
     expect(
       database
-        .prepare("select name from pragma_table_info('agent_skills') where name in ('source','included_in_pet')")
+        .prepare(
+          "select name from pragma_table_info('agent_skills') where name in ('source','included_in_pet')"
+        )
         .all()
     ).toEqual([{ name: 'source' }, { name: 'included_in_pet' }])
   })

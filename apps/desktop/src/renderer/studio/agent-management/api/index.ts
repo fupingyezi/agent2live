@@ -49,10 +49,7 @@ export function enableExtension(
 }
 
 export async function listAgents(signal?: AbortSignal): Promise<AgentListItem[]> {
-  const response = await api.request<ItemsResponse<AgentListItem>>(
-    '/api/v1/agents',
-    withSignal(signal)
-  )
+  const response = await api.request<ItemsResponse<AgentListItem>>('/api/v1/agents', withSignal(signal))
   return response.items
 }
 
@@ -130,11 +127,7 @@ export function commitMcpImport(input: unknown): Promise<Record<string, unknown>
   })
 }
 
-export function deleteExtension(
-  kind: PetExtensionKind,
-  id: string,
-  version?: string
-): Promise<void> {
+export function deleteExtension(kind: PetExtensionKind, id: string, version?: string): Promise<void> {
   const suffix = kind === 'skill' && version ? `/${encodeURIComponent(version)}` : ''
   return api.request(`/api/v1/extensions/${KIND_PATH[kind]}/${encodeURIComponent(id)}${suffix}`, {
     method: 'DELETE'
@@ -153,9 +146,7 @@ export async function getAbout(signal?: AbortSignal): Promise<AboutDto> {
   return api.request('/api/v1/system/about', withSignal(signal))
 }
 
-export async function listPermissionPolicies(
-  signal?: AbortSignal
-): Promise<PermissionPolicyDto[]> {
+export async function listPermissionPolicies(signal?: AbortSignal): Promise<PermissionPolicyDto[]> {
   const response = await api.request<ItemsResponse<PermissionPolicyDto>>(
     '/api/v1/system/permission-policies',
     withSignal(signal)

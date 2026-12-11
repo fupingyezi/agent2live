@@ -1,13 +1,7 @@
 import React, { useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
-import {
-  Button,
-  EmptyState,
-  PageHeader,
-  StatusPill,
-  type EmptyProps
-} from '@agent2live/ui-kit'
+import { Button, EmptyState, PageHeader, StatusPill, type EmptyProps } from '@agent2live/ui-kit'
 import type { AgentListItem } from '@agent2live/contracts'
 import { StudioError, StudioLoading } from '@studio/components'
 import { detectExternalAgent, listAgents } from '@studio/agent-management'
@@ -43,15 +37,13 @@ function statusLabel(agent: AgentListItem): string {
   }
 }
 
-function AgentCard({
-  agent,
-  detecting,
-  onDetect
-}: {
+interface AgentCardProps {
   agent: AgentListItem
   detecting: boolean
   onDetect: (agent: AgentListItem) => void
-}) {
+}
+
+const AgentCard: React.FC<AgentCardProps> = ({ agent, detecting, onDetect }) => {
   const external = agent.source === 'external'
   return (
     <article className={styles.card!} data-testid={`agent-${agent.id}`}>

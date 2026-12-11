@@ -46,9 +46,9 @@ describe('pet extension contracts', () => {
   })
 
   it('rejects unconstrained metadata and workbench fields', () => {
-    expect(
-      petExtensionItemSchema.safeParse({ ...toolItem, metadata: { hiddenTool: true } }).success
-    ).toBe(false)
+    expect(petExtensionItemSchema.safeParse({ ...toolItem, metadata: { hiddenTool: true } }).success).toBe(
+      false
+    )
     expect(petExtensionItemSchema.safeParse({ ...toolItem, stage: 'workbench' }).success).toBe(false)
   })
 
@@ -140,14 +140,7 @@ describe('external Agent contract', () => {
 
 describe('permission policy contract', () => {
   it('accepts the six local capabilities with allow/ask/deny decisions', () => {
-    for (const capability of [
-      'files',
-      'commands',
-      'network',
-      'external_apps',
-      'pet',
-      'diagnostics'
-    ]) {
+    for (const capability of ['files', 'commands', 'network', 'external_apps', 'pet', 'diagnostics']) {
       expect(
         permissionPolicyDtoSchema.parse({
           capability,

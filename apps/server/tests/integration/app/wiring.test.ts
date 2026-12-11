@@ -6,6 +6,7 @@ import { StaticSecretResolver } from '../../../src/platform/services/secret-reso
 import { createTestDatabase } from '../../helpers/app'
 
 const SERVICE_KEYS = [
+  'about',
   'agent',
   'artVersions',
   'artworkAgent',
@@ -15,7 +16,10 @@ const SERVICE_KEYS = [
   'blobs',
   'briefs',
   'characters',
+  'customTools',
   'drafts',
+  'extensions',
+  'externalAgents',
   'forks',
   'generations',
   'idempotency',
@@ -40,6 +44,8 @@ const SERVICE_KEYS = [
   'live2dRigPreview',
   'live2dSeeThrough',
   'live2dWorkers',
+  'mcpImports',
+  'permissions',
   'projectTree',
   'projects',
   'promptSync',
@@ -50,6 +56,7 @@ const SERVICE_KEYS = [
   'providerRegistry',
   'reverse',
   'secrets',
+  'skillInstaller',
   'skills',
   'submissions',
   'suggestions',
@@ -185,7 +192,16 @@ describe('phase 1 production wiring', () => {
         ['POST', '/api/v1/agent-runs/:id/steer'],
         ['POST', '/api/v1/agent-runs/:id/inject-context'],
         ['POST', '/api/v1/agent-runs/:id/answers'],
-        ['GET', '/api/v1/agent-runs/:id/events']
+        ['GET', '/api/v1/agent-runs/:id/events'],
+        ['GET', '/api/v1/extensions/pet-resources'],
+        ['PATCH', '/api/v1/extensions/tools/:id'],
+        ['POST', '/api/v1/extensions/tool-imports/preview'],
+        ['POST', '/api/v1/extensions/mcp-server-imports/preview'],
+        ['POST', '/api/v1/extensions/skill-imports/preview'],
+        ['GET', '/api/v1/agents'],
+        ['POST', '/api/v1/external-agents/:id/detect'],
+        ['GET', '/api/v1/system/permission-policies'],
+        ['GET', '/api/v1/system/about']
       ]
       for (const [method, url] of routes) {
         expect(app.hasRoute({ method: method as 'GET', url }), `${method} ${url}`).toBe(true)

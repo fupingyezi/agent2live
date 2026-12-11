@@ -82,9 +82,7 @@ export function validateSkillArchiveEntries(
       throw new SkillArchiveError('SKILL_PACKAGE_TOO_LARGE')
     }
   }
-  return normalized.sort((left, right) =>
-    left.path === right.path ? 0 : left.path < right.path ? -1 : 1
-  )
+  return normalized.sort((left, right) => (left.path === right.path ? 0 : left.path < right.path ? -1 : 1))
 }
 
 export function inspectSkillZip(bytes: Uint8Array, limits: SkillArchiveLimits = {}): SkillArchiveEntry[] {

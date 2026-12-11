@@ -345,9 +345,7 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
 
   function readRow(id: string, version: string): SkillRow | undefined {
     return input.db
-      .prepare(
-        "select * from agent_skills where id = ? and version = ? and lifecycle = 'active'"
-      )
+      .prepare("select * from agent_skills where id = ? and version = ? and lifecycle = 'active'")
       .get(id, version) as SkillRow | undefined
   }
 

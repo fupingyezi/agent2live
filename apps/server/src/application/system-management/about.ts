@@ -1,9 +1,6 @@
 import type { AboutService } from './routes'
 
-export function createAboutService(input: {
-  dataDir: string
-  appVersion?: string
-}): AboutService {
+export function createAboutService(input: { dataDir: string; appVersion?: string }): AboutService {
   return {
     async get() {
       return {

@@ -62,27 +62,15 @@ import {
 } from '../application/agent/adapter'
 import { assertValidAgentCatalog, collectAgentDefinitions } from '../application/agent/catalog'
 import { createFileArtifactStore } from '../application/agent/artifacts'
-import {
-  createExternalAgentService,
-  type ExternalAgentService
-} from '../application/agent/external-agents'
+import { createExternalAgentService, type ExternalAgentService } from '../application/agent/external-agents'
 import { createMcpClientFactory } from '../application/mcp/client'
 import { createToolSourceService } from '../application/mcp/tool-source'
 import { createDiskSkillStore, type DiskSkillStore } from '../application/skills/store'
 import { createSkillInstaller, type SkillInstaller } from '../application/skills/installer'
 import { createMacSandboxManager } from '../application/sandbox/manager'
-import {
-  createExtensionManagementService,
-  type ExtensionManagementService
-} from '../application/extensions'
-import {
-  createCustomToolService,
-  type CustomToolService
-} from '../application/extensions/custom-tools'
-import {
-  createMcpImportService,
-  type McpImportService
-} from '../application/extensions/mcp-imports'
+import { createExtensionManagementService, type ExtensionManagementService } from '../application/extensions'
+import { createCustomToolService, type CustomToolService } from '../application/extensions/custom-tools'
+import { createMcpImportService, type McpImportService } from '../application/extensions/mcp-imports'
 import {
   createAboutService,
   createPermissionPolicyService,

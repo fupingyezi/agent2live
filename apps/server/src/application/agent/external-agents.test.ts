@@ -1,10 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTestDatabase, type TestDatabase } from '../../../tests/helpers/app'
 import { FakeClock } from '../../platform/services/clock'
-import {
-  createExternalAgentService,
-  type ExternalAgentProbe
-} from './external-agents'
+import { createExternalAgentService, type ExternalAgentProbe } from './external-agents'
 
 let fixture: TestDatabase | null = null
 
@@ -48,20 +45,48 @@ describe('external agent service', () => {
   it('projects detected, monitor-only, connected, incompatible, and unavailable states', async () => {
     const cases = [
       {
-        result: { installed: true, running: true, version: '1.0.0', protocolCompatible: true, controlChannels: ['monitor', 'query'] as const },
+        result: {
+          installed: true,
+          running: true,
+          version: '1.0.0',
+          protocolCompatible: true,
+          controlChannels: ['monitor', 'query'] as const
+        },
         expected: { processStatus: 'running', connectionStatus: 'connected' }
       },
       {
-        result: { installed: true, running: true, version: '1.0.0', protocolCompatible: true, controlChannels: ['monitor'] as const },
+        result: {
+          installed: true,
+          running: true,
+          version: '1.0.0',
+          protocolCompatible: true,
+          controlChannels: ['monitor'] as const
+        },
         expected: { processStatus: 'running', connectionStatus: 'monitor_only' }
       },
       {
-        result: { installed: true, running: true, version: '1.0.0', protocolCompatible: false, controlChannels: [] as const },
+        result: {
+          installed: true,
+          running: true,
+          version: '1.0.0',
+          protocolCompatible: false,
+          controlChannels: [] as const
+        },
         expected: { processStatus: 'running', connectionStatus: 'incompatible' }
       },
       {
-        result: { installed: false, running: false, version: null, protocolCompatible: false, controlChannels: [] as const },
-        expected: { detectionStatus: 'not_detected', processStatus: 'stopped', connectionStatus: 'disconnected' }
+        result: {
+          installed: false,
+          running: false,
+          version: null,
+          protocolCompatible: false,
+          controlChannels: [] as const
+        },
+        expected: {
+          detectionStatus: 'not_detected',
+          processStatus: 'stopped',
+          connectionStatus: 'disconnected'
+        }
       }
     ]
     for (const item of cases) {
@@ -95,11 +120,7 @@ describe('external agent service', () => {
       permissionOverrides: { files: 'ask', network: 'deny' }
     })
     await expect(
-      service.update(
-        'xag_01J00000000000000000000000',
-        { apiKey: 'secret' } as never,
-        2
-      )
+      service.update('xag_01J00000000000000000000000', { apiKey: 'secret' } as never, 2)
     ).rejects.toMatchObject({ code: 'REQUEST_INVALID' })
   })
 
@@ -119,11 +140,7 @@ describe('external agent service', () => {
     await service.detect('xag_01J00000000000000000000000')
     const current = await service.get('xag_01J00000000000000000000000')
     await expect(
-      service.update(
-        'xag_01J00000000000000000000000',
-        { queryForwardEnabled: true },
-        current.rowVersion
-      )
+      service.update('xag_01J00000000000000000000000', { queryForwardEnabled: true }, current.rowVersion)
     ).rejects.toMatchObject({ code: 'EXTERNAL_AGENT_NOT_CONNECTED' })
   })
 })

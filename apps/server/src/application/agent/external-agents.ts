@@ -32,11 +32,7 @@ export interface ExternalAgentService {
   list(): Promise<ExternalAgentDto[]>
   listAgents(): Promise<AgentListItem[]>
   get(id: string): Promise<ExternalAgentDto>
-  update(
-    id: string,
-    input: UpdateExternalAgentInput,
-    expectedRowVersion: number
-  ): Promise<ExternalAgentDto>
+  update(id: string, input: UpdateExternalAgentInput, expectedRowVersion: number): Promise<ExternalAgentDto>
   detect(id: string): Promise<ExternalAgentDto>
   test(id: string): Promise<ExternalAgentDto>
 }
@@ -157,9 +153,10 @@ export function createExternalAgentService(options: ExternalAgentServiceOptions)
   }
 
   function assertOverridesNarrow(overrides: PermissionOverrides): void {
-    const policies = db
-      .prepare('select capability, decision from permission_policies')
-      .all() as Array<{ capability: PermissionCapability; decision: keyof typeof DECISION_RANK }>
+    const policies = db.prepare('select capability, decision from permission_policies').all() as Array<{
+      capability: PermissionCapability
+      decision: keyof typeof DECISION_RANK
+    }>
     for (const policy of policies) {
       const override = overrides[policy.capability]
       if (
@@ -235,21 +232,16 @@ export function createExternalAgentService(options: ExternalAgentServiceOptions)
     const current = row(id)
     const result = await probes[current.app].detect()
     const detectionStatus = result.installed ? 'detected' : 'not_detected'
-    const processStatus = !result.installed
-      ? 'stopped'
-      : result.running
-        ? 'running'
-        : 'stopped'
-    const connectionStatus =
-      !result.running
-        ? 'disconnected'
-        : !result.protocolCompatible
-          ? 'incompatible'
-          : result.controlChannels.includes('query')
-            ? 'connected'
-            : result.controlChannels.includes('monitor')
-              ? 'monitor_only'
-              : 'disconnected'
+    const processStatus = !result.installed ? 'stopped' : result.running ? 'running' : 'stopped'
+    const connectionStatus = !result.running
+      ? 'disconnected'
+      : !result.protocolCompatible
+        ? 'incompatible'
+        : result.controlChannels.includes('query')
+          ? 'connected'
+          : result.controlChannels.includes('monitor')
+            ? 'monitor_only'
+            : 'disconnected'
     db.prepare(
       `update external_agents set
          version = ?, detection_status = ?, process_status = ?, connection_status = ?,

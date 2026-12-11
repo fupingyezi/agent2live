@@ -9,6 +9,7 @@ export type ManifestGroup =
   | 'generations'
   | 'resources'
   | 'agent'
+  | 'extensions'
   | 'live2d'
 
 export type Tag =
@@ -23,6 +24,7 @@ export type Tag =
   | '资产'
   | '备份'
   | '智能体'
+  | '扩展管理'
   | 'Live2D'
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -37,6 +39,7 @@ export type ResponseHeader =
 export type RequestBodySpec =
   | { kind: 'json'; schema: z.ZodTypeAny }
   | { kind: 'multipart'; metadata: z.ZodTypeAny; files: 'single' | 'dynamic' }
+  | { kind: 'multipart-file'; fileField: string; mediaTypes: string[] }
 
 export type ResponseBodySpec =
   | { kind: 'json'; type: ResponseTypeName }

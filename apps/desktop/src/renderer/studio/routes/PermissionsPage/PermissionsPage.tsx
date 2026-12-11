@@ -39,24 +39,16 @@ export const PermissionsPage: React.FC<EmptyProps> = () => {
         description="这些设置只作用于当前本机的应用和桌宠，不是账号角色。"
       />
       {query.isPending ? <StudioLoading label="正在读取权限策略…" /> : null}
-      {query.isError ? (
-        <StudioError error={query.error} onRetry={() => void query.refetch()} />
-      ) : null}
+      {query.isError ? <StudioError error={query.error} onRetry={() => void query.refetch()} /> : null}
       <div className={styles.list!}>
         {query.data?.map((policy) => (
           <div key={policy.capability} className={styles.row!}>
-            <label htmlFor={`permission-${policy.capability}`}>
-              {CAPABILITY_LABELS[policy.capability]}
-            </label>
+            <label htmlFor={`permission-${policy.capability}`}>{CAPABILITY_LABELS[policy.capability]}</label>
             <select
               id={`permission-${policy.capability}`}
               value={policy.decision}
               onChange={(event) => {
-                void change(
-                  policy.capability,
-                  event.target.value as PermissionDecision,
-                  policy.rowVersion
-                )
+                void change(policy.capability, event.target.value as PermissionDecision, policy.rowVersion)
               }}
             >
               <option value="allow">允许</option>

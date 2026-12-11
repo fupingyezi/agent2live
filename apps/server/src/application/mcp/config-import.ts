@@ -1,9 +1,5 @@
 import { AppError } from '../../platform/errors'
-import {
-  normalizeMcpServerId,
-  type McpServerConfig,
-  type McpTransport
-} from './server-config'
+import { normalizeMcpServerId, type McpServerConfig, type McpTransport } from './server-config'
 
 export interface McpImportIssue {
   path: string
@@ -157,9 +153,7 @@ function addCandidate(
   fallbackName: string
 ): void {
   const name =
-    typeof value.name === 'string' && value.name.trim().length > 0
-      ? value.name.trim()
-      : fallbackName
+    typeof value.name === 'string' && value.name.trim().length > 0 ? value.name.trim() : fallbackName
   const normalized = configOf(value, path, name)
   if (normalized.issue) {
     result.issues.push(normalized.issue)
@@ -215,11 +209,7 @@ export function normalizeMcpImport(input: unknown): McpImportResult {
   }
   if (typeof input.command === 'string' || typeof input.url === 'string' || typeof input.type === 'string') {
     const fallback =
-      typeof input.id === 'string'
-        ? input.id
-        : typeof input.name === 'string'
-          ? input.name
-          : 'mcp-server'
+      typeof input.id === 'string' ? input.id : typeof input.name === 'string' ? input.name : 'mcp-server'
     addCandidate(result, seen, input, 'server', fallback)
     return result
   }

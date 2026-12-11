@@ -1,4 +1,5 @@
 import { contentSchemaMeta } from './content'
+import { extensionSchemaMeta } from './extensions'
 import { generationSchemaMeta } from './generation'
 import { live2dSchemaMeta } from './live2d'
 import { promptSchemaMeta } from './prompt'
@@ -24,7 +25,8 @@ export const schemaMeta = mergeSchemaMeta(
   promptSchemaMeta,
   generationSchemaMeta,
   live2dSchemaMeta,
-  runtimeSchemaMeta
+  runtimeSchemaMeta,
+  extensionSchemaMeta
 )
 
 /** 将中文名、说明、样例与枚举取值说明注入生成的响应模型。 */

@@ -207,7 +207,7 @@ test('runs opt-in real Chat and Image provider probes', async () => {
 
   const studio = await launchStudio('agent2live-real-providers-')
   try {
-    await studio.page.getByRole('button', { name: '设置', exact: true }).click()
+    await studio.page.getByRole('button', { name: '模型与智能体', exact: true }).click()
     await expect(studio.page.locator('[data-testid="providers-page"]')).toBeVisible()
 
     if (settings.chat) {
@@ -262,7 +262,7 @@ test('runs the opt-in real Zhipu vision reverse pipeline', async () => {
   }
   const studio = await launchStudio('agent2live-real-vision-')
   try {
-    await studio.page.getByRole('button', { name: '设置', exact: true }).click()
+    await studio.page.getByRole('button', { name: '模型与智能体', exact: true }).click()
     await expect(studio.page.locator('[data-testid="providers-page"]')).toBeVisible()
     await addProvider(studio.page, settings)
     const providerCard = studio.page

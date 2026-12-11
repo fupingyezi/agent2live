@@ -31,20 +31,14 @@ describe('StudioAppShell navigation', () => {
     for (const label of ['角色', '桌宠', '工具与技能', '模型与智能体', '设置']) {
       expect(screen.getByRole('button', { name: label })).toBeEnabled()
     }
-    expect(screen.getByRole('button', { name: '工具与技能' })).toHaveAttribute(
-      'aria-current',
-      'page'
-    )
+    expect(screen.getByRole('button', { name: '工具与技能' })).toHaveAttribute('aria-current', 'page')
     expect(screen.queryByRole('button', { name: 'Agent' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '模型库' })).not.toBeInTheDocument()
   })
 
   it('keeps models active for both agent sub-tabs and settings active for settings pages', () => {
     const first = renderAt('/agents?tab=agents')
-    expect(screen.getByRole('button', { name: '模型与智能体' })).toHaveAttribute(
-      'aria-current',
-      'page'
-    )
+    expect(screen.getByRole('button', { name: '模型与智能体' })).toHaveAttribute('aria-current', 'page')
     first.unmount()
 
     renderAt('/settings/about')

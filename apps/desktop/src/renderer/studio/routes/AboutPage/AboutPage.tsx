@@ -14,9 +14,7 @@ export const AboutPage: React.FC<EmptyProps> = () => {
     <div className={`studio-page ${styles.page!}`}>
       <PageHeader eyebrow="设置" title="关于" description="应用版本、运行时和本地数据位置。" />
       {query.isPending ? <StudioLoading label="正在读取应用信息…" /> : null}
-      {query.isError ? (
-        <StudioError error={query.error} onRetry={() => void query.refetch()} />
-      ) : null}
+      {query.isError ? <StudioError error={query.error} onRetry={() => void query.refetch()} /> : null}
       {query.data ? (
         <dl className={styles.list!}>
           <div>

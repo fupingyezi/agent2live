@@ -1,10 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTestDatabase, type TestDatabase } from '../../../tests/helpers/app'
 import { FakeClock } from '../../platform/services/clock'
-import {
-  createPermissionPolicyService,
-  mergePermissionDecisions
-} from './permissions'
+import { createPermissionPolicyService, mergePermissionDecisions } from './permissions'
 
 let fixture: TestDatabase | null = null
 
@@ -42,10 +39,7 @@ describe('permission policy service', () => {
 
   it('updates one capability and enforces row version', async () => {
     const { service } = setup()
-    const updated = await service.update(
-      { capability: 'network', decision: 'allow', options: {} },
-      1
-    )
+    const updated = await service.update({ capability: 'network', decision: 'allow', options: {} }, 1)
     expect(updated).toMatchObject({
       capability: 'network',
       decision: 'allow',

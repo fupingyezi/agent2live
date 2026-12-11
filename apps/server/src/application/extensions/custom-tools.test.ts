@@ -73,9 +73,9 @@ describe('custom tool service', () => {
     const { service } = setup()
     await service.commit(manifest())
     await service.commit(manifest())
-    expect(
-      fixture!.db.prepare('select count(*) as count from custom_tool_versions').get()
-    ).toEqual({ count: 1 })
+    expect(fixture!.db.prepare('select count(*) as count from custom_tool_versions').get()).toEqual({
+      count: 1
+    })
     await expect(service.commit(manifest('1.0.0', 'changed'))).rejects.toMatchObject({
       code: 'REQUEST_INVALID',
       details: { reason: 'custom_tool_version_conflict' }
@@ -114,9 +114,9 @@ describe('custom tool service', () => {
     await service.delete('project-summary')
     expect(service.list()).toEqual([])
     expect(service.currentHandles()).toEqual([])
-    expect(
-      db.prepare("select status from custom_tools where id = 'project-summary'").get()
-    ).toEqual({ status: 'deleted' })
+    expect(db.prepare("select status from custom_tools where id = 'project-summary'").get()).toEqual({
+      status: 'deleted'
+    })
     expect(db.prepare('select count(*) as count from custom_tool_versions').get()).toEqual({
       count: 1
     })

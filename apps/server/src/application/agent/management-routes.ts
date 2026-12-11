@@ -18,10 +18,7 @@ function ifMatch(request: FastifyRequest): number {
   return parsed
 }
 
-export function registerAgentManagementRoutes(
-  app: FastifyInstance,
-  deps: AgentManagementRouteDeps
-): void {
+export function registerAgentManagementRoutes(app: FastifyInstance, deps: AgentManagementRouteDeps): void {
   app.get('/api/v1/agents', async () => ({ items: await deps.externalAgents.listAgents() }))
   app.get('/api/v1/external-agents', async () => ({ items: await deps.externalAgents.list() }))
   app.get('/api/v1/external-agents/:id', async (request) => {

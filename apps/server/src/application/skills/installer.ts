@@ -1,21 +1,8 @@
 import type Database from 'better-sqlite3'
-import {
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync
-} from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname, join, posix, sep } from 'node:path'
-import {
-  hashCanonical,
-  sha256Hex,
-  skillManifestSchema,
-  type SkillManifest
-} from '@agent2live/contracts'
+import { hashCanonical, sha256Hex, skillManifestSchema, type SkillManifest } from '@agent2live/contracts'
 import { AppError } from '../../platform/errors'
 import type { Clock } from '../../platform/services/clock'
 import { inspectSkillZip, validateSkillArchiveEntries, type SkillArchiveEntry } from './archive'
