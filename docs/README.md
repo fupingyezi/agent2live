@@ -9,6 +9,7 @@
 
 - [技术方案总览](./architecture/2026-11-06-idea-to-desktop-pet.md)
 - [桌宠系统 PRD](./product/2026-12-08-desktop-pet-prd.md)
+- [Agent 基建管理 PRD](./product/2026-12-10-agent-infrastructure-management-prd.md)
 - [数据模型](./architecture/2026-11-08-data-model.md)
 - [阶段工作流](./architecture/2026-11-08-stage-workflows.md)
 - [工具契约](./architecture/2026-11-08-tool-contracts.md)
