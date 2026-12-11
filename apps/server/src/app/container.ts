@@ -65,6 +65,7 @@ import { createFileArtifactStore } from '../application/agent/artifacts'
 import { createMcpClientFactory } from '../application/mcp/client'
 import { createToolSourceService } from '../application/mcp/tool-source'
 import { createDiskSkillStore, type DiskSkillStore } from '../application/skills/store'
+import { createSkillInstaller, type SkillInstaller } from '../application/skills/installer'
 import { createMacSandboxManager } from '../application/sandbox/manager'
 import {
   createExtensionManagementService,
@@ -221,6 +222,7 @@ export interface Services {
   forks: ForkService
   backups: BackupService
   skills: DiskSkillStore
+  skillInstaller: SkillInstaller
   agent: AgentRuntimeBundle
   artworkAgent: ArtworkAgentService
   jobs: JobEngine
@@ -332,6 +334,7 @@ export function createServices(deps: ServiceDeps): Services {
       artifacts
     })
   const skills = createDiskSkillStore({ dataDir: deps.dataDir, db, clock, ids })
+  const skillInstaller = createSkillInstaller({ dataDir: deps.dataDir, db, clock })
   const extensions = createExtensionManagementService({ db, clock })
   const customTools = createCustomToolService({ db, clock, ids, secrets })
   // 运行期 Skill 来源可与审批账本解耦：测试注入只覆盖加载路径，管理端点仍读数据目录。
@@ -942,6 +945,7 @@ export function createServices(deps: ServiceDeps): Services {
     forks,
     backups,
     skills,
+    skillInstaller,
     agent,
     artworkAgent,
     jobs,

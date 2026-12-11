@@ -10,6 +10,8 @@ import { openDatabase } from '../../platform/db/client'
 import { migrate } from '../../platform/db/migrate'
 import type { Services } from '../../app/container'
 import { createDiskSkillStore } from './store'
+import { createSkillInstaller } from './installer'
+import { strToU8, zipSync } from 'fflate'
 
 const migrations = fileURLToPath(new URL('../../../migrations', import.meta.url))
 
@@ -59,10 +61,16 @@ async function startApp(): Promise<TestApp> {
     clock: { now: () => 1234 },
     ids: { next: (kind) => `${kind}_${++counter}` }
   })
+  const installer = createSkillInstaller({
+    dataDir,
+    db,
+    clock: { now: () => 1234 }
+  })
   // 本组用例只触达 Skill 路由；其余依赖仅在注册期被读取属性，不会在请求期使用。
   const services = {
     agent: { harness: {} as AgentHarness, sandbox: {} as SandboxBackend },
-    skills: store
+    skills: store,
+    skillInstaller: installer
   } as unknown as Services
   const app = buildApp({ token: 't', db, services })
   cleanups.push(async () => {
@@ -183,5 +191,47 @@ describe('skill approve route', () => {
       method: 'POST'
     })
     expect(response.status).toBe(401)
+  })
+})
+
+describe('skill package routes', () => {
+  it('previews and installs a zip package disabled by default', async () => {
+    const { base } = await startApp()
+    const manifest = {
+      schemaVersion: 'skill-manifest/1',
+      id: ref.id,
+      version: ref.version,
+      title: '图层助手',
+      instructions: 'instructions.md',
+      references: ['references/roles.md'],
+      resources: [],
+      allowedTools: ['layer.read'],
+      limits: { maxReferenceBytes: 1024, maxTotalBytes: 4096 }
+    }
+    const archive = zipSync({
+      'manifest.json': strToU8(JSON.stringify(manifest)),
+      'instructions.md': strToU8('# 图层助手'),
+      'references/roles.md': strToU8('roles')
+    })
+
+    const previewForm = new FormData()
+    previewForm.set('archive', new Blob([archive]), 'skill.zip')
+    const preview = await fetch(`${base}/api/v1/extensions/skill-imports/preview`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t' },
+      body: previewForm
+    })
+    expect(preview.status).toBe(200)
+    expect(((await preview.json()) as { id: string }).id).toBe(ref.id)
+
+    const installForm = new FormData()
+    installForm.set('archive', new Blob([archive]), 'skill.zip')
+    const installed = await fetch(`${base}/api/v1/extensions/skill-imports`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer t' },
+      body: installForm
+    })
+    expect(installed.status).toBe(200)
+    expect(((await installed.json()) as { enabled: boolean }).enabled).toBe(false)
   })
 })

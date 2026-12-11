@@ -41,6 +41,13 @@ export const skillManifestSchema = z
       )
       .max(50),
     allowedTools: z.array(z.string().min(1).max(128)).max(50),
+    invocation: z
+      .object({
+        model: z.boolean(),
+        user: z.boolean()
+      })
+      .strict()
+      .optional(),
     limits: z
       .object({
         maxReferenceBytes: z.number().int().positive().max(1_048_576),

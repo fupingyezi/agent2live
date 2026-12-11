@@ -344,9 +344,11 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
   }
 
   function readRow(id: string, version: string): SkillRow | undefined {
-    return input.db.prepare('select * from agent_skills where id = ? and version = ?').get(id, version) as
-      | SkillRow
-      | undefined
+    return input.db
+      .prepare(
+        "select * from agent_skills where id = ? and version = ? and lifecycle = 'active'"
+      )
+      .get(id, version) as SkillRow | undefined
   }
 
   async function getSkill(id: string, version: string): Promise<SkillDto | null> {
@@ -357,7 +359,9 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
 
   async function listSkills(): Promise<SkillDto[]> {
     const rows = input.db
-      .prepare('select * from agent_skills order by created_at asc, id asc, version asc')
+      .prepare(
+        "select * from agent_skills where lifecycle = 'active' order by created_at asc, id asc, version asc"
+      )
       .all() as SkillRow[]
     const skills: SkillDto[] = []
     for (const row of rows) {
@@ -388,6 +392,7 @@ export function createDiskSkillStore(input: DiskSkillStoreInput): DiskSkillStore
            hash = excluded.hash,
            manifest_json = excluded.manifest_json,
            status = 'active',
+           lifecycle = 'active',
            approved_at = excluded.approved_at,
            approval_source = excluded.approval_source`
       )

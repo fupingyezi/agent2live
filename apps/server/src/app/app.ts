@@ -182,7 +182,10 @@ export function registerDomainRoutes(app: FastifyInstance, services: Services): 
       listAgentDefinitions: () => services.agent.listAgentDefinitions(),
       onRunCreated: (run) => services.artworkAgent?.watch(run.id)
     })
-    registerSkillRoutes(scope, { skills: services.skills })
+    registerSkillRoutes(scope, {
+      skills: services.skills,
+      installer: services.skillInstaller
+    })
     registerExtensionRoutes(scope, {
       extensions: services.extensions,
       customTools: services.customTools

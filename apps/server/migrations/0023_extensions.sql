@@ -95,3 +95,5 @@ alter table agent_skills add column model_invocable integer not null default 1
   check (model_invocable in (0, 1));
 alter table agent_skills add column user_invocable integer not null default 1
   check (user_invocable in (0, 1));
+alter table agent_skills add column lifecycle text not null default 'active'
+  check (lifecycle in ('active', 'deleted'));
