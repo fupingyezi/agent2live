@@ -12,18 +12,17 @@
   border-radius: var(--a2l-radius-xs);
 }
 
-.chipRemove {
+.chipRemove[data-size] {
   display: grid;
   width: 14px;
   height: 14px;
   padding: 0;
   color: inherit;
-  cursor: pointer;
   background: none;
-  border: 0;
   place-items: center;
 }
 
-.chipRemove:hover {
+.chipRemove[data-size]:hover {
   color: var(--a2l-color-text);
+  background: none;
 }

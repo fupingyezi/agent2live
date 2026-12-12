@@ -13,7 +13,10 @@ import {
   Menu,
   Modal,
   SearchField,
+  Select,
   Switch,
+  TabList,
+  Textarea,
   type EmptyProps
 } from '@agent2live/ui-kit'
 import type {
@@ -37,8 +40,6 @@ import { StudioError, StudioLoading } from '@studio/components'
 import {
   ProviderConnectionActivationError,
   ProviderConnectionFormError,
-  connectionDisplayName,
-  connectionModels,
   createProviderConnectionFlow,
   editConnectionCatalogPatch,
   initialProviderConnectionValues,
@@ -56,7 +57,6 @@ import {
   ResourceCard,
   ResourceRow,
   RowIconButton,
-  SegmentedTabs,
   StatusChip,
   TextKey,
   detectExternalAgent,
@@ -64,7 +64,7 @@ import {
   updateExternalAgent,
   type ChipTone
 } from '@studio/agent-management'
-import { ProvidersPanel, type ProviderAssignment, type ProviderProbeState } from '../ProvidersPage'
+import { ProvidersPanel, type ProviderProbeState } from '../ProvidersPage'
 import {
   PROVIDER_CONNECTION_FORM_ID,
   ProviderConnectionEditor,
@@ -514,24 +514,6 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
       connection.label.toLowerCase().includes(text) || (connection.baseUrl ?? '').toLowerCase().includes(text)
     )
   })
-  const imageConnection = providers.find(
-    (connection) => connection.enabled && connectionModels(connection, 'image').length > 0
-  )
-  const chatConnection = providers.find(
-    (connection) => connection.enabled && connectionModels(connection, 'chat').length > 0
-  )
-  const assignments: ProviderAssignment[] = [
-    {
-      label: '生成立绘',
-      description: '生成立绘与表情差分',
-      value: imageConnection ? connectionDisplayName(imageConnection) : null
-    },
-    {
-      label: '提示词与人格',
-      description: '编写角色设定与对话提示',
-      value: chatConnection ? connectionDisplayName(chatConnection) : null
-    }
-  ]
   const agents = agentsQuery.data ?? []
   const agentsMatching = agents.filter((agent) => {
     const text = keyword.trim().toLowerCase()
@@ -548,11 +530,12 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
     <ManagementPage
       title="模型与智能体"
       tabs={
-        <SegmentedTabs
+        <TabList
+          variant="segmented"
           items={TABS}
           value={tab}
           label="管理内容"
-          onChange={(id) => selectTab(id as ManagementTab)}
+          onValueChange={(id) => selectTab(id as ManagementTab)}
         />
       }
       search={
@@ -589,7 +572,6 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
               probeResults={probeResults}
               loading={providersQuery.isPending}
               error={providersQuery.isError ? providersQuery.error : null}
-              assignments={assignments}
               togglingId={togglingId}
               probingId={probingId}
               onRetry={() => void providersQuery.refetch()}
@@ -610,7 +592,7 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
             ) : null}
             {agentsQuery.isSuccess ? (
               <div className={styles.panel!}>
-                <ResourceCard title="智能体" count={builtinAgents.length} empty="暂无可接入的内置智能体。">
+                <ResourceCard title="智能体" empty="暂无可接入的内置智能体。">
                   {builtinAgents.map((agent) => (
                     <AgentRow
                       key={agent.id}
@@ -621,11 +603,7 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
                     />
                   ))}
                 </ResourceCard>
-                <ResourceCard
-                  title="外部应用"
-                  count={externalAgents.length}
-                  empty="本机未检测到可接入的外部应用。"
-                >
+                <ResourceCard title="外部应用" empty="本机未检测到可接入的外部应用。">
                   {externalAgents.map((agent) => (
                     <AgentRow
                       key={agent.id}
@@ -738,10 +716,9 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
               <Input value={draft.name} onValueChange={(name) => setDraft({ ...draft, name })} />
             </Field>
             <Field label="可访问工作区" description="每行一个绝对路径。留空表示不额外授予工作区。">
-              <textarea
-                className={styles.textarea!}
+              <Textarea
                 value={draft.workspaces}
-                onChange={(event) => setDraft({ ...draft, workspaces: event.target.value })}
+                onValueChange={(workspaces) => setDraft({ ...draft, workspaces })}
               />
             </Field>
             <div className={styles['setting-list']!}>
@@ -805,14 +782,14 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
               <div className={styles['permission-grid']!}>
                 {PERMISSIONS.map(({ key, label }) => (
                   <Field key={key} label={label}>
-                    <select
+                    <Select
                       value={draft.permissions[key]}
-                      onChange={(event) =>
+                      onValueChange={(value) =>
                         setDraft({
                           ...draft,
                           permissions: {
                             ...draft.permissions,
-                            [key]: event.target.value as AgentDraft['permissions'][PermissionKey]
+                            [key]: value as AgentDraft['permissions'][PermissionKey]
                           }
                         })
                       }
@@ -821,7 +798,7 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
                       <option value="allow">允许</option>
                       <option value="ask">每次询问</option>
                       <option value="deny">拒绝</option>
-                    </select>
+                    </Select>
                   </Field>
                 ))}
               </div>

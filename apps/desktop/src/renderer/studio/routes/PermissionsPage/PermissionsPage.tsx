@@ -1,6 +1,6 @@
 import React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ConfirmModal, PageHeader, type EmptyProps } from '@agent2live/ui-kit'
+import { ConfirmModal, PageHeader, Select, type EmptyProps } from '@agent2live/ui-kit'
 import type { PermissionCapability, PermissionDecision } from '@agent2live/contracts'
 import { StudioError, StudioLoading } from '@studio/components'
 import { listPermissionPolicies, updatePermissionPolicy } from '@studio/agent-management'
@@ -62,17 +62,19 @@ export const PermissionsPage: React.FC<EmptyProps> = () => {
         {query.data?.map((policy) => (
           <div key={policy.capability} className={styles.row!}>
             <label htmlFor={`permission-${policy.capability}`}>{CAPABILITY_LABELS[policy.capability]}</label>
-            <select
-              id={`permission-${policy.capability}`}
-              value={policy.decision}
-              onChange={(event) => {
-                requestChange(policy.capability, event.target.value as PermissionDecision, policy.rowVersion)
-              }}
-            >
-              <option value="allow">允许</option>
-              <option value="ask">每次确认</option>
-              <option value="deny">拒绝</option>
-            </select>
+            <span className={styles.decision!}>
+              <Select
+                id={`permission-${policy.capability}`}
+                value={policy.decision}
+                onValueChange={(value) => {
+                  requestChange(policy.capability, value as PermissionDecision, policy.rowVersion)
+                }}
+              >
+                <option value="allow">允许</option>
+                <option value="ask">每次确认</option>
+                <option value="deny">拒绝</option>
+              </Select>
+            </span>
           </div>
         ))}
       </div>

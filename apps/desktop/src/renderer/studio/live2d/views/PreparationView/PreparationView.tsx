@@ -2,7 +2,16 @@ import React from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Ellipsis } from 'lucide-react'
-import { ActionBar, Banner, Button, ChatMessage, Icon, Menu, useNotification } from '@agent2live/ui-kit'
+import {
+  ActionBar,
+  Banner,
+  Button,
+  ChatMessage,
+  Icon,
+  Menu,
+  TabList,
+  useNotification
+} from '@agent2live/ui-kit'
 import {
   LIVE2D_BOARD_GENERATION_SCHEMA,
   LIVE2D_BOARD_PROMPT_SCHEMA,
@@ -189,28 +198,17 @@ const GeneratingCard: React.FC<GeneratingCardProps> = ({ progress }) => (
 )
 
 const ViewTabs: React.FC<ViewTabsProps> = ({ value, onValueChange }) => (
-  <div className={styles.segmented} role="tablist" aria-label="图片视图">
-    <button
-      type="button"
-      role="tab"
-      aria-selected={value === 'source'}
-      data-state={value === 'source' ? 'selected' : 'idle'}
-      className={styles.segment}
-      onClick={() => onValueChange('source')}
-    >
-      来源立绘
-    </button>
-    <button
-      type="button"
-      role="tab"
-      aria-selected={value === 'board'}
-      data-state={value === 'board' ? 'selected' : 'idle'}
-      className={styles.segment}
-      onClick={() => onValueChange('board')}
-    >
-      角色板
-    </button>
-  </div>
+  <TabList
+    variant="segmented"
+    size="sm"
+    label="图片视图"
+    value={value}
+    onValueChange={(id) => onValueChange(id as AssetMode)}
+    items={[
+      { id: 'source', label: '来源立绘' },
+      { id: 'board', label: '角色板' }
+    ]}
+  />
 )
 
 const Badge: React.FC<BadgeProps> = ({ tone, children }) => (
@@ -865,15 +863,15 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
       <div className={styles.promptCardHead}>
         <span className={styles.promptMarker} aria-hidden="true" />
         <strong className={styles.promptTitle}>角色板提示词</strong>
-        <button
-          type="button"
-          className={styles.promptLink}
+        <Button
+          variant="quiet"
+          className={styles.promptLink!}
           disabled={view.boardPrompt === null}
           onClick={openPromptModal}
         >
           查看完整提示词
           <ChevronRight size={14} aria-hidden="true" />
-        </button>
+        </Button>
       </div>
       <div className={styles.promptText}>
         {view.boardPrompt === null ? (
@@ -1134,14 +1132,14 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
             <footer className={styles.imageMeta}>
               <span>{footer.text}</span>
               {footer.link !== null ? (
-                <button
-                  type="button"
-                  className={styles.footerLink}
+                <Button
+                  variant="quiet"
+                  className={styles.footerLink!}
                   disabled={footer.link.disabled === true}
                   onClick={footer.link.onClick}
                 >
                   {footer.link.label}
-                </button>
+                </Button>
               ) : null}
             </footer>
           </section>

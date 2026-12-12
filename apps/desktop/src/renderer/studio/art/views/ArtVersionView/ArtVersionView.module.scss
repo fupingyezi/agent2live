@@ -34,7 +34,7 @@
   font-size: var(--a2l-text-meta-size);
   place-items: center;
 }
-.wb3-current-image {
+.wb3-current-image[data-variant] {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -44,7 +44,11 @@
   border: 0;
   cursor: zoom-in;
 }
-.wb3-current-image img {
+.wb3-current-image[data-variant] > span:first-child {
+  display: contents;
+}
+
+.wb3-current-image[data-variant] img {
   display: block;
   width: 100%;
   height: 100%;

@@ -27,6 +27,19 @@
   border-color: var(--a2l-color-danger);
 }
 
+/* 无边框外观：宿主自行承担容器视觉，仅保留可输入区域。 */
+.borderless {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.shell.borderless:focus-within {
+  border-color: transparent;
+  box-shadow: none;
+}
+
 .disabled {
   color: var(--a2l-color-text-muted);
   background: var(--a2l-color-surface-subtle);

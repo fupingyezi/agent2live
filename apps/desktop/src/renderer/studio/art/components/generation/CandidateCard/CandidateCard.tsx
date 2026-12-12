@@ -2,7 +2,7 @@ import React from 'react'
 import { Check } from 'lucide-react'
 import type { GenerationCandidateDto } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
-import { Button, StatusPill } from '@agent2live/ui-kit'
+import { Button, Radio, StatusPill } from '@agent2live/ui-kit'
 import styles from './CandidateCard.module.scss'
 
 export interface CandidateCardProps {
@@ -69,15 +69,14 @@ export const CandidateCard: React.FC<CandidateCardProps> = ({
         data-selected={selected ? 'true' : 'false'}
         data-disabled={ready ? 'false' : 'true'}
       >
-        <input
-          type="radio"
+        <Radio
           className={styles['wb3-candidate-input']!}
           name={selectionName}
           value={candidate?.id ?? `failed-${index}`}
           aria-label={`选择第 ${index + 1} 张`}
           checked={selected}
           disabled={!ready}
-          onChange={onSelect}
+          onCheckedChange={onSelect}
         />
         {candidate === null ? (
           <span className={styles['wb3-candidate-fail']!}>

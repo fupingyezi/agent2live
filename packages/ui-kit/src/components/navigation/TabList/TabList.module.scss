@@ -1,10 +1,24 @@
 .tabList {
-  position: relative;
   display: flex;
   gap: var(--a2l-space-1);
+}
+
+.tab {
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--a2l-color-focus);
+  outline-offset: -2px;
+}
+
+.underline {
+  position: relative;
   border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
 }
-.tabList::after {
+
+.underline::after {
   position: absolute;
   inset-block-end: -1px;
   inset-inline-start: var(--tab-indicator-left, 0);
@@ -14,14 +28,16 @@
   content: '';
   pointer-events: none;
 }
+
 @media (prefers-reduced-motion: no-preference) {
-  .tabList::after {
+  .underline::after {
     transition:
       inset-inline-start var(--a2l-motion-fast) var(--a2l-ease-standard),
       width var(--a2l-motion-fast) var(--a2l-ease-standard);
   }
 }
-.tab {
+
+.underline .tab {
   min-height: var(--a2l-space-10);
   padding: 0 var(--a2l-space-4);
   color: var(--a2l-color-text-secondary);
@@ -29,22 +45,57 @@
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: var(--a2l-radius-sm) var(--a2l-radius-sm) 0 0;
-  font: inherit;
   font-size: var(--a2l-text-body-size);
-  cursor: pointer;
 }
-.tab:hover:not(:disabled) {
+
+.underline .tab:hover:not(:disabled) {
   color: var(--a2l-color-text);
   background: var(--a2l-color-surface-subtle);
 }
-.tab[data-state='active'] {
+
+.underline .tab[data-state='active'] {
   color: var(--a2l-color-accent-strong);
 }
-.tab:focus-visible {
-  outline: 2px solid var(--a2l-color-focus);
-  outline-offset: -2px;
-}
-.tab:disabled {
+
+.underline .tab:disabled {
   color: var(--a2l-color-text-muted);
   cursor: not-allowed;
+}
+
+/* 胶囊分段外观：以 agent-management 的设计稿样式为基准，选中项为白底描边。 */
+.segmented {
+  flex: none;
+  gap: 2px;
+  width: fit-content;
+  height: 32px;
+  padding: 3px;
+  background: var(--a2l-color-surface-subtle);
+  border-radius: var(--a2l-radius-sm);
+}
+
+.segmented .tab {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 12px;
+  color: var(--a2l-color-text-muted);
+  background: transparent;
+  border: var(--a2l-border-width) solid transparent;
+  border-radius: var(--a2l-radius-icon-control);
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.segmented .tab[data-state='active'] {
+  color: var(--a2l-color-text);
+  font-weight: var(--a2l-text-label-weight);
+  background: var(--a2l-color-surface);
+  border-color: var(--a2l-color-button-quiet-border);
+}
+
+/* sm 对应设计稿的紧凑分段：同容器尺寸下收紧字号与内边距。 */
+.small .tab {
+  padding: 0 14px;
+  font-size: var(--a2l-text-body-sm-size);
 }

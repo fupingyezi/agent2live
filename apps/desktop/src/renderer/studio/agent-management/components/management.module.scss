@@ -48,49 +48,6 @@
   padding: var(--a2l-space-5) var(--a2l-space-8);
 }
 
-.segmented {
-  display: flex;
-  flex: none;
-  gap: 2px;
-  width: fit-content;
-  height: 32px;
-  padding: 3px;
-  background: var(--a2l-color-surface-subtle);
-  border-radius: var(--a2l-radius-sm);
-}
-
-.segmentedCompact .segmentItem {
-  padding: 0 14px;
-  font-size: var(--a2l-text-body-sm-size);
-}
-
-.segmentItem {
-  display: inline-flex;
-  align-items: center;
-  height: 26px;
-  padding: 0 12px;
-  color: var(--a2l-color-text-muted);
-  background: transparent;
-  border: var(--a2l-border-width) solid transparent;
-  border-radius: var(--a2l-radius-icon-control);
-  font-size: 12.5px;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-
-  &[aria-selected='true'] {
-    color: var(--a2l-color-text);
-    font-weight: 500;
-    background: var(--a2l-color-surface);
-    border-color: var(--a2l-color-button-quiet-border);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--a2l-color-focus);
-    outline-offset: -2px;
-  }
-}
-
 .card {
   overflow: hidden;
   background: var(--a2l-color-surface);
@@ -256,16 +213,18 @@ a.row {
   background: var(--a2l-color-surface-subtle);
 }
 
-.textKey {
+.textKey[data-variant] {
   display: inline-flex;
   flex: none;
   align-items: center;
+  min-height: 0;
   height: 24px;
   padding: 0 var(--a2l-space-1);
   color: var(--a2l-color-accent-strong);
   background: transparent;
   border: 0;
   border-radius: var(--a2l-radius-xs);
+  font-weight: inherit;
   font-size: var(--a2l-text-meta-size);
   line-height: 1;
   white-space: nowrap;
@@ -286,7 +245,7 @@ a.row {
   }
 }
 
-.rowButton {
+.rowButton[data-size] {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -295,9 +254,7 @@ a.row {
   height: 26px;
   color: var(--a2l-color-text-muted);
   background: transparent;
-  border: 0;
   border-radius: var(--a2l-radius-icon-control);
-  cursor: pointer;
 
   &:hover:not(:disabled) {
     background: var(--a2l-color-surface-subtle);

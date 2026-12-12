@@ -1,14 +1,8 @@
 import React from 'react'
-import { ChevronDown } from 'lucide-react'
 import type { ProviderConnectionDto, ProviderProbeDto } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
 import { Button } from '@agent2live/ui-kit'
-import {
-  connectionDisplayName,
-  connectionModelCounts,
-  modelOptionLabel,
-  presetIdForConnection
-} from '@studio/providers'
+import { connectionDisplayName, presetIdForConnection } from '@studio/providers'
 import deepseekLogo from '@studio/assets/providers/deepseek-color.svg'
 import zhipuLogo from '@studio/assets/providers/zhipu-color.svg'
 import volcengineLogo from '@studio/assets/providers/volcengine-color.svg'
@@ -32,18 +26,11 @@ export interface ProviderProbeState {
   error?: string
 }
 
-export interface ProviderAssignment {
-  label: string
-  description: string
-  value: string | null
-}
-
 export interface ProvidersPanelProps {
   providers: ProviderConnectionDto[]
   probeResults: Record<string, ProviderProbeState>
   loading: boolean
   error: unknown
-  assignments: ProviderAssignment[]
   togglingId: string | null
   probingId: string | null
   onRetry(): void
@@ -58,19 +45,11 @@ interface ProviderChip {
   tone: ChipTone
 }
 
-interface ProviderMetaPart {
-  text: string
-  testId?: string
-  hasSecret?: boolean
-}
-
 interface ProviderRowModel {
   connection: ProviderConnectionDto
   displayName: string
   logo: string | undefined
   enabledChip: ProviderChip
-  capabilityChips: ProviderChip[]
-  metaParts: ProviderMetaPart[]
 }
 
 interface ProviderRowProps {
@@ -84,11 +63,6 @@ interface ProviderRowProps {
 }
 
 function rowModelFor(connection: ProviderConnectionDto): ProviderRowModel {
-  const modelCounts = connectionModelCounts(connection)
-  const selectedModel = connection.models.find((model) => model.id === connection.model)
-  const selectedLabel = selectedModel ? modelOptionLabel(selectedModel) : (connection.model ?? '未选择')
-  const secretLabel = connection.adapter === 'mock' ? '无需密钥' : connection.hasSecret ? '已保存' : '未配置'
-  const host = connection.baseUrl?.replace(/^https?:\/\//, '')
   const presetId = presetIdForConnection(connection)
   return {
     connection,
@@ -96,41 +70,8 @@ function rowModelFor(connection: ProviderConnectionDto): ProviderRowModel {
     logo: presetId ? PROVIDER_LOGOS[presetId] : undefined,
     enabledChip: connection.enabled
       ? { label: '已启用', tone: 'accent' }
-      : { label: '已停用', tone: 'neutral' },
-    capabilityChips: (
-      [
-        ['对话', modelCounts.chat],
-        ['视觉', modelCounts.vision],
-        ['生图', modelCounts.image]
-      ] as Array<[string, number]>
-    )
-      .filter(([, count]) => count > 0)
-      .map(([label]) => ({ label, tone: 'accent' as const })),
-    metaParts: [
-      ...(host ? [{ text: host }] : []),
-      { text: selectedLabel, testId: 'provider-selected-model' },
-      {
-        text: secretLabel,
-        testId: 'provider-secret-state',
-        hasSecret: connection.hasSecret
-      },
-      { text: `${connection.models.length} 个模型`, testId: 'provider-model-catalog' }
-    ]
+      : { label: '已停用', tone: 'neutral' }
   }
-}
-
-function providerMeta(model: ProviderRowModel): React.ReactNode {
-  return model.metaParts.map((part, index) => (
-    <React.Fragment key={part.testId ?? `meta-${index}`}>
-      {index > 0 ? '　' : null}
-      <span
-        data-testid={part.testId}
-        {...(part.hasSecret === undefined ? {} : { 'data-has-secret': String(part.hasSecret) })}
-      >
-        {part.text}
-      </span>
-    </React.Fragment>
-  ))
 }
 
 const ProviderRow: React.FC<ProviderRowProps> = ({
@@ -154,9 +95,6 @@ const ProviderRow: React.FC<ProviderRowProps> = ({
       chips={
         <>
           <StatusChip label={model.enabledChip.label} tone={model.enabledChip.tone} />
-          {model.capabilityChips.map((chip) => (
-            <StatusChip key={chip.label} label={chip.label} tone={chip.tone} />
-          ))}
           {probe?.result ? (
             <span data-testid="provider-probe-result" data-state="pass">
               <StatusChip label={`连接正常 · ${probe.result.latencyMs} ms`} tone="accent" />
@@ -170,7 +108,6 @@ const ProviderRow: React.FC<ProviderRowProps> = ({
           ) : null}
         </>
       }
-      meta={providerMeta(model)}
       actions={
         <>
           <TextKey disabled={!model.connection.enabled || probing} onClick={() => onProbe(model.connection)}>
@@ -186,13 +123,12 @@ const ProviderRow: React.FC<ProviderRowProps> = ({
   </div>
 )
 
-/** 模型 tab 的展示面板：服务商行列表与默认分配卡，动作回调由页面承接。 */
+/** 模型 tab 的展示面板：服务商行列表，动作回调由页面承接。 */
 export const ProvidersPanel: React.FC<ProvidersPanelProps> = ({
   providers,
   probeResults,
   loading,
   error,
-  assignments,
   togglingId,
   probingId,
   onRetry,
@@ -214,37 +150,19 @@ export const ProvidersPanel: React.FC<ProvidersPanelProps> = ({
     )
   }
   return (
-    <>
-      <ResourceCard title="服务商" count={providers.length}>
-        {providers.map((connection) => (
-          <ProviderRow
-            key={connection.id}
-            model={rowModelFor(connection)}
-            probing={probingId === connection.id}
-            toggling={togglingId === connection.id}
-            probe={probeResults[connection.id]}
-            onToggle={onToggle}
-            onProbe={onProbe}
-            onEdit={onEdit}
-          />
-        ))}
-      </ResourceCard>
-      <ResourceCard title="默认分配">
-        {assignments.map((assignment) => (
-          <div key={assignment.label} className={styles.assignmentRow!}>
-            <div className={styles.assignmentCopy!}>
-              <span className={styles.assignmentName!}>{assignment.label}</span>
-              <span className={styles.assignmentDesc!}>{assignment.description}</span>
-            </div>
-            <div className={styles.selectControl!} title={assignment.value ?? '尚未分配'}>
-              <span className={styles.selectValue!}>{assignment.value ?? '尚未分配'}</span>
-              <span className={styles.selectChevron!} aria-hidden="true">
-                <ChevronDown size={14} strokeWidth={1.5} />
-              </span>
-            </div>
-          </div>
-        ))}
-      </ResourceCard>
-    </>
+    <ResourceCard title="服务商">
+      {providers.map((connection) => (
+        <ProviderRow
+          key={connection.id}
+          model={rowModelFor(connection)}
+          probing={probingId === connection.id}
+          toggling={togglingId === connection.id}
+          probe={probeResults[connection.id]}
+          onToggle={onToggle}
+          onProbe={onProbe}
+          onEdit={onEdit}
+        />
+      ))}
+    </ResourceCard>
   )
 }

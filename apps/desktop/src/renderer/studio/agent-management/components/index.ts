@@ -6,10 +6,6 @@ export type { PageBarProps } from './PageBar'
 export { ManagementPage } from './ManagementPage'
 export type { ManagementPageProps } from './ManagementPage'
 
-/** 页头分段切换控件，替代下划线式 TabList。 */
-export { SegmentedTabs } from './SegmentedTabs'
-export type { SegmentedTabItem, SegmentedTabsProps } from './SegmentedTabs'
-
 /** 管理面资源卡：卡头计数徽标 + 行列表或空态。 */
 export { ResourceCard } from './ResourceCard'
 export type { ResourceCardProps } from './ResourceCard'

@@ -10,6 +10,7 @@ import {
   Input,
   Modal,
   NumberInput,
+  Radio,
   RadioGroup,
   SearchField,
   Select,
@@ -103,12 +104,12 @@ describe('forms', () => {
     expect(shell).toHaveAttribute('data-appearance', 'borderless')
     expect(shell?.className).toContain('borderless')
     expect(textarea).toHaveAttribute('rows', '2')
-    expect(textarea.className).toContain('resizeNone')
+    expect(textareaCss).toContain('resize: none')
     expect(textareaCss).toContain('field-sizing: content')
     expect(textareaCss).toContain('min-block-size: 2lh')
     expect(textareaCss).toContain('max-block-size: 5lh')
     expect(textareaCss).toContain('line-height: 18px')
-    expect(textareaCss).toMatch(/\.textarea\.resizeNone\s*{[^}]*resize:\s*none/)
+    expect(textareaCss).not.toMatch(/resize:\s*(vertical|horizontal|both)/)
   })
 
   it('commits NumberInput values only after blur', async () => {
@@ -132,6 +133,67 @@ describe('forms', () => {
     expect(onValueChange).toHaveBeenLastCalledWith(2)
     expect(input).toHaveValue('2')
     expect(screen.getByText('x')).toBeVisible()
+  })
+
+  it('renders borderless Input and stepper-free NumberInput for custom hosts', () => {
+    render(
+      <>
+        <Input aria-label="参数" appearance="borderless" defaultValue="宽度" />
+        <NumberInput aria-label="容差" defaultValue={40} min={0} max={255} appearance="borderless" />
+      </>
+    )
+    const input = screen.getByRole('textbox', { name: '参数' })
+    expect(input.closest('[data-control-shell]')).toHaveAttribute('data-appearance', 'borderless')
+    expect(inputCss).toContain('.borderless')
+    expect(inputCss).toMatch(/\.borderless\s*{[^}]*border:\s*0/)
+
+    const number = screen.getByRole('textbox', { name: '容差' })
+    expect(number.closest('[data-control-shell]')).toHaveAttribute('data-appearance', 'borderless')
+    expect(screen.queryByRole('button', { name: '增加数值' })).not.toBeInTheDocument()
+  })
+
+  it('renders the Radio primitive as a hidden input with selection semantics', async () => {
+    const user = userEvent.setup()
+    const Harness: React.FC = () => {
+      const [value, setValue] = React.useState('a')
+      return (
+        <div role="radiogroup" aria-label="候选">
+          <label>
+            <Radio
+              name="candidates"
+              value="a"
+              checked={value === 'a'}
+              onCheckedChange={() => setValue('a')}
+            />
+            甲
+          </label>
+          <label>
+            <Radio
+              name="candidates"
+              value="b"
+              checked={value === 'b'}
+              onCheckedChange={() => setValue('b')}
+            />
+            乙
+          </label>
+        </div>
+      )
+    }
+    render(<Harness />)
+
+    const first = screen.getByRole('radio', { name: '甲' })
+    expect(first).toBeChecked()
+    await user.click(screen.getByRole('radio', { name: '乙' }))
+    expect(first).not.toBeChecked()
+    expect(screen.getByRole('radio', { name: '乙' })).toBeChecked()
+  })
+
+  it('hides the Slider value readout when the host renders its own', () => {
+    const { rerender } = render(<Slider aria-label="亮度" defaultValue={60} />)
+    expect(screen.getByText('60.00')).toBeInTheDocument()
+
+    rerender(<Slider aria-label="亮度" defaultValue={60} showValue={false} />)
+    expect(screen.queryByText('60.00')).not.toBeInTheDocument()
   })
 
   it('opens Select above or below its trigger and retains disabled reasons', async () => {

@@ -1,4 +1,5 @@
 import React from 'react'
+import { Toggle } from '@agent2live/ui-kit'
 import styles from './RigExperienceBar.module.scss'
 
 export interface RigExperienceBarProps {
@@ -32,15 +33,14 @@ export const RigExperienceBar: React.FC<RigExperienceBarProps> = ({
   onSelect
 }) => {
   return (
-    <button
-      type="button"
-      className={styles.item}
+    <Toggle
+      pressed={active}
+      className={styles.item!}
       data-experience-item="true"
       data-capability={id}
       data-supported={supported ? 'true' : 'false'}
-      aria-pressed={active}
       disabled={!supported}
-      onClick={() => onSelect(id)}
+      onPressedChange={() => onSelect(id)}
       onKeyDown={(event) => {
         if (event.key === 'ArrowRight') {
           event.preventDefault()
@@ -53,6 +53,6 @@ export const RigExperienceBar: React.FC<RigExperienceBarProps> = ({
     >
       <span className={styles.label}>{label}</span>
       {!supported ? <span className={styles.unavailable}>{' 不可用'}</span> : null}
-    </button>
+    </Toggle>
   )
 }

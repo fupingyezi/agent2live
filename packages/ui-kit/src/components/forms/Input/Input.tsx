@@ -6,6 +6,7 @@ import { Icon } from '../../foundation/Icon'
 
 export interface InputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'prefix'> {
   invalid?: boolean
+  appearance?: 'default' | 'borderless'
   prefix?: React.ReactNode
   suffix?: React.ReactNode
   clearable?: boolean
@@ -16,6 +17,7 @@ export interface InputProps extends Omit<React.InputHTMLAttributes<HTMLInputElem
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   {
     invalid = false,
+    appearance = 'default',
     prefix,
     suffix,
     clearable = false,
@@ -37,8 +39,15 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
 
   return (
     <div
-      className={cx(styles.shell, invalid && styles.invalid, disabled && styles.disabled, className)}
+      className={cx(
+        styles.shell,
+        appearance === 'borderless' && styles.borderless,
+        invalid && styles.invalid,
+        disabled && styles.disabled,
+        className
+      )}
       data-control-shell
+      data-appearance={appearance}
       data-state={invalid ? 'invalid' : disabled ? 'disabled' : 'default'}
     >
       {prefix ? <span className={styles.affix}>{prefix}</span> : null}

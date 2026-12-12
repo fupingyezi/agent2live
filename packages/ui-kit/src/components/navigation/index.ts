@@ -12,7 +12,7 @@ export type { DisclosureProps } from './Disclosure'
 export { Tabs } from './Tabs'
 export type { TabsProps } from './Tabs'
 
-/** 不携带内容面板的标签导航，用于控制页面外部内容。 */
+/** 不携带内容面板的标签导航，提供下划线与胶囊分段两种外观。 */
 export { TabList } from './TabList'
 export type { TabItem, TabListProps } from './TabList'
 

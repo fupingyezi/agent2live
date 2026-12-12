@@ -64,16 +64,18 @@ describe('settings pages', () => {
 
   it('renders capability-based permission groups', async () => {
     renderAt('/settings/permissions')
-    expect(await screen.findByRole('combobox', { name: '文件访问' })).toHaveValue('ask')
-    expect(screen.getByRole('combobox', { name: '网络访问' })).toHaveValue('deny')
-    expect(screen.getByRole('combobox', { name: '桌宠能力' })).toHaveValue('allow')
+    expect(await screen.findByRole('combobox', { name: '文件访问' })).toHaveAttribute('data-value', 'ask')
+    expect(screen.getByRole('combobox', { name: '网络访问' })).toHaveAttribute('data-value', 'deny')
+    expect(screen.getByRole('combobox', { name: '桌宠能力' })).toHaveAttribute('data-value', 'allow')
   })
 
   it('confirms before expanding a high-risk permission', async () => {
+    const user = userEvent.setup()
     renderAt('/settings/permissions')
     const network = await screen.findByRole('combobox', { name: '网络访问' })
-    await userEvent.selectOptions(network, 'allow')
+    await user.click(network)
+    await user.click(screen.getByRole('option', { name: '允许' }))
     expect(screen.getByRole('dialog')).toHaveTextContent('允许高风险权限')
-    expect(network).toHaveValue('deny')
+    expect(network).toHaveAttribute('data-value', 'deny')
   })
 })

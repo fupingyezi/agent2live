@@ -63,8 +63,9 @@
   justify-content: flex-end;
 }
 
-.link {
+.link[data-variant] {
   display: inline-flex;
+  min-height: 0;
   padding: 0;
   align-items: center;
   gap: 2px;
@@ -73,10 +74,13 @@
   border: 0;
   font: inherit;
   font-size: 10px;
-  cursor: pointer;
 }
 
-.link:disabled {
+.link[data-variant] > span:first-child {
+  display: contents;
+}
+
+.link[data-variant]:disabled {
   color: var(--a2l-color-disabled-text);
   cursor: default;
 }
@@ -155,7 +159,7 @@
   gap: 6px;
 }
 
-.option {
+.option[data-pressed] {
   display: inline-flex;
   min-height: 26px;
   padding: 0 9px;
@@ -166,7 +170,6 @@
   border-radius: var(--a2l-radius-sm);
   font: inherit;
   font-size: 10px;
-  cursor: pointer;
 }
 
 .option[aria-pressed='true'] {

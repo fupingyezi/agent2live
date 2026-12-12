@@ -2,19 +2,9 @@ import React, { forwardRef, useState } from 'react'
 import { cx } from '../../../internal/polymorphic'
 import styles from './Textarea.module.scss'
 
-export type TextareaResize = 'none' | 'vertical' | 'horizontal' | 'both'
-
-const RESIZE_CLASS: Record<TextareaResize, string | undefined> = {
-  none: styles.resizeNone,
-  vertical: styles.resizeVertical,
-  horizontal: styles.resizeHorizontal,
-  both: styles.resizeBoth
-}
-
 export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
   appearance?: 'default' | 'borderless'
   invalid?: boolean
-  resize?: TextareaResize
   size?: 'default' | 'large'
   showCount?: boolean
   onValueChange?: (value: string) => void
@@ -24,7 +14,6 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
   {
     appearance = 'default',
     invalid = false,
-    resize = 'none',
     size = 'default',
     showCount = false,
     className,
@@ -54,7 +43,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
         value={value}
         defaultValue={defaultValue}
         maxLength={maxLength}
-        className={cx(styles.textarea, RESIZE_CLASS[resize])}
+        className={styles.textarea}
         aria-invalid={invalid || undefined}
         onChange={(event) => {
           if (value === undefined) setInnerValue(event.target.value)

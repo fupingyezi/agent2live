@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, InlineNotice, ProgressBar, Spinner, Thumbnail } from '@agent2live/ui-kit'
+import { Button, InlineNotice, ProgressBar, Spinner, Thumbnail, Toggle } from '@agent2live/ui-kit'
 import { useAssetUrl } from '@studio/hooks'
 import type { Live2DEditRunDto } from '../../../api/types'
 import {
@@ -164,17 +164,15 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
           </div>
           <div className={styles.modes} role="group" aria-label="预览方式">
             {PREVIEW_MODES.map((entry) => (
-              <button
+              <Toggle
                 key={entry.id}
-                type="button"
-                className={styles.modeItem}
-                data-active={mode === entry.id ? 'true' : 'false'}
-                aria-pressed={mode === entry.id}
+                pressed={mode === entry.id}
+                className={styles.modeItem!}
                 data-testid={`layer-mode-${entry.id}`}
-                onClick={() => onModeChange(entry.id)}
+                onPressedChange={() => onModeChange(entry.id)}
               >
                 {entry.label}
-              </button>
+              </Toggle>
             ))}
           </div>
         </div>

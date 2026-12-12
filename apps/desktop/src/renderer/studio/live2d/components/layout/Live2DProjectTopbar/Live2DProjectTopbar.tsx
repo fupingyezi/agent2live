@@ -1,6 +1,6 @@
 import React from 'react'
 import { ChevronLeft, EllipsisVertical } from 'lucide-react'
-import { Icon, Menu } from '@agent2live/ui-kit'
+import { Icon, Menu, TabList } from '@agent2live/ui-kit'
 import { LIVE2D_UI_STAGES, type Live2DUIStage } from '../../../view-state'
 import styles from './Live2DProjectTopbar.module.scss'
 
@@ -23,6 +23,12 @@ const STAGE_NAMES: Record<Live2DUIStage, string> = {
   psd: '图层工作台',
   rig: '绑定与交付'
 }
+
+const STAGE_ITEMS = LIVE2D_UI_STAGES.map((id) => ({
+  id,
+  label: STAGE_NAMES[id],
+  testId: `live2d-stage-${id}`
+}))
 
 /** 顶栏只保留身份、页面名与阶段切换；版本与来源操作收进更多菜单。 */
 export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
@@ -62,21 +68,13 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
       {characterTitle ? <span className={styles.character}>{characterTitle}</span> : null}
       <span className={styles.pageName}>Live2D</span>
       <span className={styles.spacer} aria-hidden="true" />
-      <nav className={styles.stages} aria-label="制作阶段">
-        {LIVE2D_UI_STAGES.map((id) => (
-          <button
-            key={id}
-            type="button"
-            className={styles.stageItem}
-            data-active={id === stage ? 'true' : 'false'}
-            aria-current={id === stage ? 'page' : undefined}
-            data-testid={`live2d-stage-${id}`}
-            onClick={() => onSelectStage(id)}
-          >
-            {STAGE_NAMES[id]}
-          </button>
-        ))}
-      </nav>
+      <TabList
+        variant="segmented"
+        label="制作阶段"
+        value={stage}
+        onValueChange={(id) => onSelectStage(id as Live2DUIStage)}
+        items={STAGE_ITEMS}
+      />
       <Menu
         label="更多操作"
         placement="bottom-end"

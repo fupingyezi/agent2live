@@ -78,7 +78,7 @@
   line-height: 1;
 }
 
-.argRemove {
+.argRemove[data-size] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -87,43 +87,45 @@
   padding: 0;
   color: var(--a2l-color-text-muted);
   background: transparent;
-  border: 0;
   border-radius: var(--a2l-radius-pill);
-  cursor: pointer;
 
   &:hover {
     color: var(--a2l-color-text);
+    background: transparent;
   }
 }
 
 .argInput {
   width: 110px;
+}
+
+.argInput input {
   height: 20px;
   padding: 0 8px;
   color: var(--a2l-color-text-secondary);
   background: var(--a2l-color-surface-subtle);
-  border: 0;
   border-radius: var(--a2l-radius-pill);
   font-size: var(--a2l-text-meta-size);
   line-height: 1;
-
-  &:focus-visible {
-    outline: 1px solid var(--a2l-color-focus);
-  }
 }
 
-.argAdd {
+.argInput input:focus-visible {
+  outline: 1px solid var(--a2l-color-focus);
+}
+
+.argAdd[data-variant] {
   display: inline-flex;
   align-items: center;
+  min-height: 0;
   height: 24px;
   padding: 0 8px;
   color: var(--a2l-color-text-muted);
   background: transparent;
   border: 1px solid var(--a2l-color-border-strong);
   border-radius: var(--a2l-radius-xs);
+  font-weight: inherit;
   font-size: var(--a2l-text-meta-size);
   line-height: 1;
-  cursor: pointer;
 
   &:hover {
     background: var(--a2l-color-surface-subtle);
@@ -151,46 +153,29 @@
   min-width: 0;
 }
 
-.envAdd {
+.envAdd[data-variant] {
   justify-self: start;
   display: inline-flex;
   align-items: center;
+  min-height: 0;
   height: 26px;
   padding: 0 8px;
   color: var(--a2l-color-text-secondary);
   background: transparent;
   border: 0;
   border-radius: var(--a2l-radius-icon-control);
+  font-weight: inherit;
   font-size: var(--a2l-text-meta-size);
   line-height: 1;
-  cursor: pointer;
 
   &:hover {
     background: var(--a2l-color-surface-subtle);
   }
 }
 
-.jsonInput {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 176px;
-  padding: 10px 12px;
-  color: var(--a2l-color-text-secondary);
-  background: var(--a2l-color-surface);
-  border: 1px solid var(--a2l-color-button-quiet-border);
-  border-radius: var(--a2l-radius-sm);
+/* JSON 粘贴区只在 ui-kit Textarea 外观上追加等宽字体。 */
+.jsonInput textarea {
   font: 10.5px/1.7 var(--a2l-font-mono);
-  resize: vertical;
-
-  &::placeholder {
-    color: var(--a2l-color-text-secondary);
-    opacity: 1;
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--a2l-color-focus);
-    outline-offset: -2px;
-  }
 }
 
 .fileRow {

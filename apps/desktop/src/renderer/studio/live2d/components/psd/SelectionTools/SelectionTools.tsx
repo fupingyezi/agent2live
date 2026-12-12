@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, TextField } from '@agent2live/ui-kit'
+import { Button, NumberInput, TextField, Toggle } from '@agent2live/ui-kit'
 import type { MaskBooleanOperation } from '../../../views/PsdView/selection/mask-ops'
 import type { SelectionTool } from '../PsdCanvas'
 import styles from '../../../views/PsdView/PsdView.module.scss'
@@ -121,16 +121,14 @@ const ToolGroup: React.FC<ToolGroupProps> = ({ tool, onToolChange }) => {
   return (
     <div className={styles.controlGroup} role="group" aria-label="选区方式">
       {TOOL_ENTRIES.map((entry) => (
-        <button
+        <Toggle
           key={entry.tool}
-          type="button"
-          className={styles.toolChip}
-          data-active={tool === entry.tool ? 'true' : 'false'}
-          aria-pressed={tool === entry.tool}
-          onClick={() => onToolChange(entry.tool)}
+          pressed={tool === entry.tool}
+          className={styles.toolChip!}
+          onPressedChange={() => onToolChange(entry.tool)}
         >
           {entry.label}
-        </button>
+        </Toggle>
       ))}
     </div>
   )
@@ -145,25 +143,23 @@ const BooleanGroup: React.FC<BooleanGroupProps> = ({
   return (
     <div className={styles.controlGroup} role="group" aria-label="选区组合方式">
       {BOOLEAN_ENTRIES.map((entry) => (
-        <button
+        <Toggle
           key={entry.op}
-          type="button"
-          className={`${styles.toolChip} ${styles.toolChipCompact}`}
-          data-active={booleanOp === entry.op ? 'true' : 'false'}
-          aria-pressed={booleanOp === entry.op}
-          onClick={() => onBooleanOpChange(booleanOp === entry.op ? 'replace' : entry.op)}
+          pressed={booleanOp === entry.op}
+          className={`${styles.toolChip!} ${styles.toolChipCompact!}`}
+          onPressedChange={() => onBooleanOpChange(booleanOp === entry.op ? 'replace' : entry.op)}
         >
           {entry.label}
-        </button>
+        </Toggle>
       ))}
-      <button
-        type="button"
-        className={`${styles.toolChip} ${styles.toolChipCompact}`}
+      <Button
+        variant="quiet"
+        className={`${styles.toolChip!} ${styles.toolChipCompact!}`}
         disabled={!hasSelection}
         onClick={onInvert}
       >
         反选
-      </button>
+      </Button>
     </div>
   )
 }
@@ -179,30 +175,25 @@ const ToleranceGroup: React.FC<ToleranceGroupProps> = ({
     <div className={styles.toolParams}>
       <label className={styles.toleranceField}>
         容差
-        <input
+        <NumberInput
           className={styles.toleranceInput}
-          type="number"
+          appearance="borderless"
+          aria-label="容差"
           min={0}
           max={255}
-          aria-label="容差"
           value={tolerance}
           disabled={tool !== 'wand'}
-          onChange={(event) => {
-            const next = Math.min(255, Math.max(0, Math.trunc(Number(event.target.value)) || 0))
-            onToleranceChange(next)
-          }}
+          onValueChange={(next) => onToleranceChange(next ?? 0)}
         />
       </label>
-      <label className={styles.contiguousToggle} data-active={contiguous ? 'true' : 'false'}>
-        <input
-          className={styles.visuallyHidden}
-          type="checkbox"
-          checked={contiguous}
-          disabled={tool !== 'wand'}
-          onChange={(event) => onContiguousChange(event.target.checked)}
-        />
-        <span>连续</span>
-      </label>
+      <Toggle
+        pressed={contiguous}
+        disabled={tool !== 'wand'}
+        onPressedChange={onContiguousChange}
+        className={styles.contiguousToggle}
+      >
+        连续
+      </Toggle>
     </div>
   )
 }
@@ -210,22 +201,22 @@ const ToleranceGroup: React.FC<ToleranceGroupProps> = ({
 const EdgeGroup: React.FC<EdgeGroupProps> = ({ hasSelection, onExpand, onContract }) => {
   return (
     <div className={styles.controlGroup}>
-      <button
-        type="button"
-        className={styles.toolAction}
+      <Button
+        variant="secondary"
+        className={styles.toolAction!}
         disabled={!hasSelection}
         onClick={() => onExpand(TOOLBAR_EXPAND_RADIUS)}
       >
         扩边 2px
-      </button>
-      <button
-        type="button"
-        className={styles.toolAction}
+      </Button>
+      <Button
+        variant="secondary"
+        className={styles.toolAction!}
         disabled={!hasSelection}
         onClick={() => onContract(TOOLBAR_EXPAND_RADIUS)}
       >
         收边 2px
-      </button>
+      </Button>
     </div>
   )
 }

@@ -2,7 +2,7 @@ import React from 'react'
 import { cx } from '../../../internal/polymorphic'
 import styles from './Icon.module.scss'
 
-export type IconSize = 12 | 14 | 15 | 16 | 18 | 22 | 26
+export type IconSize = 8 | 12 | 14 | 15 | 16 | 18 | 22 | 26
 
 export type IconTone = 'current' | 'secondary' | 'accent' | 'warning' | 'danger'
 

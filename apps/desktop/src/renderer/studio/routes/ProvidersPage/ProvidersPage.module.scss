@@ -14,67 +14,6 @@
   }
 }
 
-.assignmentRow {
-  display: flex;
-  gap: var(--a2l-space-3);
-  align-items: center;
-  min-height: 52px;
-  padding: 0 var(--a2l-space-5);
-}
-
-.assignmentCopy {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.assignmentName {
-  color: var(--a2l-color-text);
-  font-size: var(--a2l-text-body-size);
-  line-height: var(--a2l-text-body-line);
-}
-
-.assignmentDesc {
-  overflow: hidden;
-  color: var(--a2l-color-text-muted);
-  font-size: var(--a2l-text-meta-size);
-  line-height: var(--a2l-text-meta-line);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.selectControl {
-  display: inline-flex;
-  flex: none;
-  gap: var(--a2l-space-2);
-  align-items: center;
-  width: 170px;
-  height: 32px;
-  padding: 0 10px;
-  background: var(--a2l-color-surface);
-  border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-sm);
-}
-
-.selectValue {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--a2l-color-text-secondary);
-  font-size: var(--a2l-text-body-sm-size);
-  line-height: var(--a2l-text-body-sm-line);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.selectChevron {
-  display: inline-flex;
-  flex: none;
-  color: var(--a2l-color-text-muted);
-}
-
 .provider-form {
   display: flex;
   flex-direction: column;

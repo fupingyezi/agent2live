@@ -7,6 +7,7 @@ export interface TabItem {
   label: React.ReactNode
   content?: React.ReactNode
   disabled?: boolean
+  testId?: string
 }
 
 export interface TabListProps {
@@ -16,6 +17,8 @@ export interface TabListProps {
   onValueChange(value: string): void
   idPrefix?: string
   className?: string
+  variant?: 'underline' | 'segmented'
+  size?: 'md' | 'sm'
 }
 
 interface TabIndicatorGeometry {
@@ -29,7 +32,9 @@ export const TabList: React.FC<TabListProps> = ({
   value,
   onValueChange,
   idPrefix,
-  className
+  className,
+  variant = 'underline',
+  size = 'md'
 }) => {
   const generatedId = useId()
   const resolvedIdPrefix = idPrefix ?? generatedId
@@ -66,13 +71,18 @@ export const TabList: React.FC<TabListProps> = ({
   }, [updateIndicator])
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
     event.preventDefault()
     const enabled = items.filter((item) => !item.disabled)
+    if (enabled.length === 0) return
     const index = enabled.findIndex((item) => item.id === value)
-    if (index < 0) return
-    const delta = event.key === 'ArrowRight' ? 1 : -1
-    const next = enabled[(index + delta + enabled.length) % enabled.length]!
+    if (index < 0 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) return
+    const next =
+      event.key === 'Home'
+        ? enabled[0]!
+        : event.key === 'End'
+          ? enabled[enabled.length - 1]!
+          : enabled[(index + (event.key === 'ArrowRight' ? 1 : -1) + enabled.length) % enabled.length]!
     onValueChange(next.id)
     document.getElementById(`${resolvedIdPrefix}-tab-${next.id}`)?.focus()
   }
@@ -82,7 +92,14 @@ export const TabList: React.FC<TabListProps> = ({
       ref={tabListRef}
       role="tablist"
       aria-label={label}
-      className={cx(styles.tabList, className)}
+      data-variant={variant}
+      data-size={variant === 'segmented' ? size : undefined}
+      className={cx(
+        styles.tabList,
+        variant === 'segmented' ? styles.segmented : styles.underline,
+        variant === 'segmented' && size === 'sm' && styles.small,
+        className
+      )}
       style={
         {
           '--tab-indicator-left': `${String(indicator.left)}px`,
@@ -102,6 +119,7 @@ export const TabList: React.FC<TabListProps> = ({
             aria-selected={selected}
             tabIndex={selected ? 0 : -1}
             disabled={item.disabled}
+            data-testid={item.testId}
             className={styles.tab}
             data-state={selected ? 'active' : 'default'}
             ref={(element) => {

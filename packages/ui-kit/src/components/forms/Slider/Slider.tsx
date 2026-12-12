@@ -9,12 +9,24 @@ export interface SliderProps
   min?: number
   max?: number
   step?: number
+  showValue?: boolean
   onValueChange?(value: number): void
   onValueCommit?(value: number): void
 }
 
 export const Slider = forwardRef<HTMLInputElement, SliderProps>(function Slider(
-  { value, defaultValue = 0, min = 0, max = 100, step = 1, onValueChange, onValueCommit, className, ...rest },
+  {
+    value,
+    defaultValue = 0,
+    min = 0,
+    max = 100,
+    step = 1,
+    showValue = true,
+    onValueChange,
+    onValueCommit,
+    className,
+    ...rest
+  },
   ref
 ) {
   const [innerValue, setInnerValue] = useState(defaultValue)
@@ -41,7 +53,7 @@ export const Slider = forwardRef<HTMLInputElement, SliderProps>(function Slider(
         onKeyUp={() => onValueCommit?.(currentValue)}
         onBlur={() => onValueCommit?.(currentValue)}
       />
-      <span className={styles.value}>{currentValue.toFixed(2)}</span>
+      {showValue ? <span className={styles.value}>{currentValue.toFixed(2)}</span> : null}
     </div>
   )
 })

@@ -1,4 +1,5 @@
 import React from 'react'
+import { Button, Icon } from '@agent2live/ui-kit'
 import styles from './management.module.scss'
 
 function joinClass(...values: Array<string | false | undefined>): string {
@@ -31,7 +32,7 @@ export interface TextKeyProps extends Omit<React.ButtonHTMLAttributes<HTMLButton
 
 /** 行内文字键：无边框的小号强调色动作按钮，高度 24px。 */
 export const TextKey: React.FC<TextKeyProps> = ({ className, type = 'button', ...rest }) => (
-  <button type={type} className={joinClass(styles.textKey, className)} {...rest} />
+  <Button variant="quiet" type={type} className={joinClass(styles.textKey!, className)} {...rest} />
 )
 
 export interface RowIconButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'className'> {
@@ -48,15 +49,17 @@ export const RowIconButton: React.FC<RowIconButtonProps> = ({
   type = 'button',
   ...rest
 }) => (
-  <button
+  <Icon
+    interactive
     type={type}
-    aria-label={label}
+    label={label}
     title={label}
-    className={joinClass(styles.rowButton, className)}
+    size={26}
+    className={joinClass(styles.rowButton!, className)}
     {...rest}
   >
     {icon}
-  </button>
+  </Icon>
 )
 
 export interface MonogramProps {

@@ -10,6 +10,7 @@ import {
   Select,
   StatusPill,
   Thumbnail,
+  Toggle,
   useNotification,
   type StatusTone
 } from '@agent2live/ui-kit'
@@ -213,13 +214,11 @@ const LayerInventoryRow: React.FC<LayerInventoryRowProps> = ({ item, roleCount, 
   const { url, isLoading } = useAssetUrl(item.previewAssetId)
   return (
     <li>
-      <button
-        type="button"
-        className={styles.layerRow}
+      <Toggle
+        pressed={selected}
+        className={styles.layerRow!}
         data-testid="layer-inventory-row"
-        data-active={selected ? 'true' : 'false'}
-        aria-pressed={selected}
-        onClick={() => onSelect(item.id)}
+        onPressedChange={() => onSelect(item.id)}
       >
         <ImageFrame className={styles.layerThumb}>
           {isLoading ? (
@@ -272,7 +271,7 @@ const LayerInventoryRow: React.FC<LayerInventoryRowProps> = ({ item, roleCount, 
             />
           </svg>
         </span>
-      </button>
+      </Toggle>
     </li>
   )
 }

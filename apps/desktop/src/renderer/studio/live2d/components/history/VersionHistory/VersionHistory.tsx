@@ -1,5 +1,5 @@
 import React from 'react'
-import { StatusPill } from '@agent2live/ui-kit'
+import { Button, StatusPill } from '@agent2live/ui-kit'
 import { formatDateTime } from '@studio/format'
 import type { Live2DProjectVersionDto, Live2DStage } from '../../../api/types'
 import { live2dStageLabel } from '../../../view-state'
@@ -70,8 +70,8 @@ export const VersionHistory: React.FC<VersionHistoryProps> = ({
         <ul className={styles['list']!}>
           {rows.map((row) => (
             <li key={row.id}>
-              <button
-                type="button"
+              <Button
+                variant="quiet"
                 className={styles['row']!}
                 data-testid="version-history-row"
                 data-version-id={row.id}
@@ -89,7 +89,7 @@ export const VersionHistory: React.FC<VersionHistoryProps> = ({
                   来源立绘 第 {row.sourceArtVersionNumber} 版 · {row.stageLabel}
                 </span>
                 <span className={styles['row-time']!}>{row.updatedAt}</span>
-              </button>
+              </Button>
             </li>
           ))}
         </ul>

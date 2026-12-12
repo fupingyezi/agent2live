@@ -40,46 +40,6 @@
   white-space: nowrap;
 }
 
-.segments {
-  display: inline-flex;
-  flex: 0 0 auto;
-  padding: 2px;
-  background: var(--a2l-color-surface-chip);
-  border-radius: var(--a2l-radius-md);
-}
-
-.segment {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 28px;
-  padding: 0 var(--a2l-space-4);
-  color: var(--a2l-color-text-muted);
-  font-family: inherit;
-  font-size: 12.5px;
-  line-height: normal;
-  background: transparent;
-  border: 0;
-  border-radius: var(--a2l-radius-sm);
-  cursor: pointer;
-}
-
-.segment:hover {
-  color: var(--a2l-color-text);
-}
-
-.segment[data-state='active'] {
-  color: var(--a2l-color-text);
-  font-weight: var(--a2l-text-label-weight);
-  background: var(--a2l-color-surface);
-  box-shadow: var(--a2l-shadow-segment);
-}
-
-.segment:focus-visible {
-  outline: 2px solid var(--a2l-color-focus);
-  outline-offset: -2px;
-}
-
 .content {
   display: flex;
   flex: 1 1 auto;

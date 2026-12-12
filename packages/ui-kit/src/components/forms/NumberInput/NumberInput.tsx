@@ -11,6 +11,7 @@ export interface NumberInputProps
   max?: number
   step?: number
   unit?: string
+  appearance?: 'default' | 'borderless'
   onValueChange?(value: number | null): void
 }
 
@@ -19,7 +20,7 @@ function clamp(value: number, min: number | undefined, max: number | undefined):
 }
 
 export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(function NumberInput(
-  { value, defaultValue, min, max, step = 1, unit, onValueChange, disabled, ...rest },
+  { value, defaultValue, min, max, step = 1, unit, appearance = 'default', onValueChange, disabled, ...rest },
   ref
 ) {
   const [innerValue, setInnerValue] = useState<number | null>(defaultValue ?? null)
@@ -45,35 +46,38 @@ export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(functi
         inputMode="decimal"
         value={text}
         disabled={disabled}
+        appearance={appearance}
         onChange={(event) => setText(event.target.value)}
         onBlur={() => {
           const parsed = Number(text)
           commit(text.trim() === '' || Number.isNaN(parsed) ? null : parsed)
         }}
         suffix={
-          <>
-            {unit ? <span className={styles.unit}>{unit}</span> : null}
-            <span className={styles.steps}>
-              <button
-                type="button"
-                aria-label="增加数值"
-                disabled={disabled}
-                onClick={() => stepBy(1)}
-                className={styles.step}
-              >
-                <ChevronUp size={14} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="减少数值"
-                disabled={disabled}
-                onClick={() => stepBy(-1)}
-                className={styles.step}
-              >
-                <ChevronDown size={14} aria-hidden="true" />
-              </button>
-            </span>
-          </>
+          appearance === 'borderless' ? undefined : (
+            <>
+              {unit ? <span className={styles.unit}>{unit}</span> : null}
+              <span className={styles.steps}>
+                <button
+                  type="button"
+                  aria-label="增加数值"
+                  disabled={disabled}
+                  onClick={() => stepBy(1)}
+                  className={styles.step}
+                >
+                  <ChevronUp size={14} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="减少数值"
+                  disabled={disabled}
+                  onClick={() => stepBy(-1)}
+                  className={styles.step}
+                >
+                  <ChevronDown size={14} aria-hidden="true" />
+                </button>
+              </span>
+            </>
+          )
         }
       />
     </div>

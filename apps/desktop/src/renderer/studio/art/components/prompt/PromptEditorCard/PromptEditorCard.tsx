@@ -79,15 +79,15 @@ export const PromptEditorCard: React.FC<PromptEditorCardProps> = ({
   const shadowed = spec ? shadowedBlockIds(spec) : new Set<string>()
   const dropped = new Set(droppedBlockIds)
   const addReferenceButton = (
-    <button
-      type="button"
+    <Button
+      variant="quiet"
       className={styles['wb3-reference-add']!}
       aria-label="添加参考图片"
       disabled={readOnly}
       onClick={onOpenReferences}
     >
       +
-    </button>
+    </Button>
   )
 
   useEffect(() => {

@@ -18,23 +18,25 @@
   color: var(--a2l-color-text-muted);
   font-size: var(--a2l-text-caption-size);
 }
-.wb3-link-button {
+.wb3-link-button[data-variant] {
   margin-left: auto;
+  min-height: 0;
   padding: 0;
   color: var(--a2l-color-accent-strong);
   background: transparent;
   border: 0;
-  cursor: pointer;
   font: inherit;
   font-size: var(--a2l-text-caption-size);
 }
-.wb3-block-row {
+.wb3-block-row[data-variant] {
   display: flex;
+  gap: 0;
   width: 100%;
   min-height: 34px;
   padding: var(--a2l-space-1) var(--a2l-space-2);
   align-items: center;
   color: var(--a2l-color-text);
+  font-weight: inherit;
   text-align: left;
   background: transparent;
   border: 0;
@@ -43,10 +45,13 @@
   font: inherit;
   gap: var(--a2l-space-2);
 }
-.wb3-block-row:hover {
+.wb3-block-row[data-variant] > span:first-child {
+  display: contents;
+}
+.wb3-block-row[data-variant]:hover {
   background: var(--a2l-color-surface-subtle);
 }
-.wb3-block-row:focus-visible {
+.wb3-block-row[data-variant]:focus-visible {
   background: var(--a2l-color-surface-subtle);
 }
 .wb3-block-row.is-shadowed {

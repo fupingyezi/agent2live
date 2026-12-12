@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { X } from 'lucide-react'
-import { Button, Icon, Modal, Popover } from '@agent2live/ui-kit'
+import { Button, Icon, Modal, Popover, Slider, Textarea, Toggle } from '@agent2live/ui-kit'
 import type { MaterialRole } from '@studio/api'
 import { StudioPageTopbar } from '@studio/components'
 import { strengthToWeight, type CharacterReferenceDraft, type ReferenceStrength } from '../reference-draft'
@@ -401,27 +401,26 @@ export const CharacterReferenceEditor: React.FC<CharacterReferenceEditorProps> =
               </div>
               <footer>
                 <div className={styles['reference-editor-tools']!} aria-label="图片工具">
-                  <button
-                    type="button"
-                    aria-pressed={cropMode}
+                  <Toggle
+                    pressed={cropMode}
                     disabled={!ready}
-                    onClick={() => {
+                    onPressedChange={() => {
                       setCropMode((current) => !current)
                       setSelection(null)
                       dragRef.current = null
                     }}
                   >
                     裁切
-                  </button>
-                  <button type="button" disabled={!ready} onClick={rotateClockwise}>
+                  </Toggle>
+                  <Button variant="quiet" disabled={!ready} onClick={rotateClockwise}>
                     旋转
-                  </button>
+                  </Button>
                   <Popover
                     label="提亮"
                     className={styles['reference-editor-brightness-anchor']!}
                     trigger={
-                      <button
-                        type="button"
+                      <Button
+                        variant="quiet"
                         disabled={!ready}
                         onClick={() => {
                           setCropMode(false)
@@ -430,7 +429,7 @@ export const CharacterReferenceEditor: React.FC<CharacterReferenceEditorProps> =
                         }}
                       >
                         提亮
-                      </button>
+                      </Button>
                     }
                   >
                     <div
@@ -444,30 +443,30 @@ export const CharacterReferenceEditor: React.FC<CharacterReferenceEditorProps> =
                         <label htmlFor={brightnessId}>亮度</label>
                         <span>{brightness}%</span>
                       </div>
-                      <input
+                      <Slider
                         id={brightnessId}
-                        type="range"
                         min={MIN_BRIGHTNESS}
                         max={MAX_BRIGHTNESS}
                         step={BRIGHTNESS_STEP}
                         value={brightness}
-                        onChange={(event) => setBrightness(Number(event.currentTarget.value))}
+                        showValue={false}
+                        onValueChange={(next) => setBrightness(next)}
                       />
-                      <button
-                        type="button"
+                      <Button
+                        variant="quiet"
                         disabled={brightness === MIN_BRIGHTNESS}
                         onClick={() => setBrightness(MIN_BRIGHTNESS)}
                       >
                         重置
-                      </button>
+                      </Button>
                     </div>
                   </Popover>
-                  <button type="button" disabled title="去背景暂未开放">
+                  <Button variant="quiet" disabled title="去背景暂未开放">
                     去背景
-                  </button>
-                  <button type="button" disabled={!ready || !dirty} onClick={resetEdits}>
+                  </Button>
+                  <Button variant="quiet" disabled={!ready || !dirty} onClick={resetEdits}>
                     还原
-                  </button>
+                  </Button>
                 </div>
               </footer>
             </article>
@@ -482,14 +481,13 @@ export const CharacterReferenceEditor: React.FC<CharacterReferenceEditorProps> =
                 {ROLE_ROWS.map((row, rowIndex) => (
                   <div key={rowIndex} className={styles['reference-editor-chip-row']!}>
                     {row.map((option) => (
-                      <button
+                      <Toggle
                         key={option.value}
-                        type="button"
-                        aria-pressed={draft.role === option.value}
-                        onClick={() => setDraft((current) => ({ ...current, role: option.value }))}
+                        pressed={draft.role === option.value}
+                        onPressedChange={() => setDraft((current) => ({ ...current, role: option.value }))}
                       >
                         {option.label}
-                      </button>
+                      </Toggle>
                     ))}
                   </div>
                 ))}
@@ -500,28 +498,26 @@ export const CharacterReferenceEditor: React.FC<CharacterReferenceEditorProps> =
               <h3>参考强度</h3>
               <div className={styles['reference-editor-chip-row']!} role="group" aria-label="参考强度">
                 {STRENGTH_OPTIONS.map((option) => (
-                  <button
+                  <Toggle
                     key={option.value}
-                    type="button"
-                    aria-pressed={draft.strength === option.value}
+                    pressed={draft.strength === option.value}
                     title={`权重 ${strengthToWeight(option.value)}`}
-                    onClick={() => setDraft((current) => ({ ...current, strength: option.value }))}
+                    onPressedChange={() => setDraft((current) => ({ ...current, strength: option.value }))}
                   >
                     {option.label}
-                  </button>
+                  </Toggle>
                 ))}
               </div>
             </section>
 
             <section className={`${styles['reference-editor-group']!} ${styles['reference-editor-note']!}`}>
               <label htmlFor={noteId}>备注</label>
-              <textarea
+              <Textarea
                 id={noteId}
                 value={draft.note}
                 maxLength={1000}
                 placeholder="示例：脸型参考此图，发型不参考"
-                onChange={(event) => {
-                  const note = event.currentTarget.value
+                onValueChange={(note) => {
                   setDraft((current) => ({ ...current, note }))
                 }}
               />

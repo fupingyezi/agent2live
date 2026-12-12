@@ -5,12 +5,15 @@ import { BookOpen, FileArchive, MoreVertical, Server, Wrench, X } from 'lucide-r
 import {
   Button,
   ConfirmModal,
+  Icon,
   InlineNotice,
   Input,
   Menu,
   Modal,
   SearchField,
   Switch,
+  TabList,
+  Textarea,
   type EmptyProps
 } from '@agent2live/ui-kit'
 import type { PetExtensionItem } from '@agent2live/contracts'
@@ -21,7 +24,6 @@ import {
   ResourceCard,
   ResourceRow,
   RowIconButton,
-  SegmentedTabs,
   StatusChip,
   TextKey,
   commitCustomTool,
@@ -511,11 +513,12 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
     <ManagementPage
       title="工具与技能"
       tabs={
-        <SegmentedTabs
+        <TabList
+          variant="segmented"
           items={TABS}
           value={tab}
           label="资源类型"
-          onChange={(id) => selectTab(id as ToolTab)}
+          onValueChange={(id) => selectTab(id as ToolTab)}
         />
       }
       search={
@@ -593,12 +596,13 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
         <div className={styles.import!}>
           {importError ? <InlineNotice tone="danger">{importError}</InlineNotice> : null}
           {tab === 'skills' ? null : (
-            <SegmentedTabs
-              compact
+            <TabList
+              variant="segmented"
+              size="sm"
               items={SOURCE_ITEMS[tab]}
               value={sourceMode}
               label="导入来源"
-              onChange={(id) => {
+              onValueChange={(id) => {
                 setSourceMode(id as SourceMode)
                 setPreview(null)
                 setImportError(null)
@@ -626,11 +630,11 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
           {tab !== 'skills' && sourceMode === 'paste' ? (
             <div className={styles.field!}>
               <span className={styles.fieldLabel!}>JSON 配置</span>
-              <textarea
+              <Textarea
                 className={styles.jsonInput!}
                 value={importText}
                 rows={10}
-                onChange={(event) => setImportText(event.target.value)}
+                onValueChange={setImportText}
                 placeholder={tab === 'mcp' ? MCP_JSON_SAMPLE : TOOL_JSON_SAMPLE}
                 spellCheck={false}
               />
@@ -650,12 +654,13 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
                 </div>
                 <div className={styles.field!}>
                   <span className={styles.fieldLabel!}>连接方式</span>
-                  <SegmentedTabs
-                    compact
+                  <TabList
+                    variant="segmented"
+                    size="sm"
                     items={CONNECTION_MODES}
                     value={manual.mode}
                     label="连接方式"
-                    onChange={(id) => updateManual({ mode: id as McpManualDraft['mode'] })}
+                    onValueChange={(id) => updateManual({ mode: id as McpManualDraft['mode'] })}
                   />
                 </div>
               </div>
@@ -676,19 +681,23 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
                       {manual.args.map((arg, index) => (
                         <span key={`${arg}-${index}`} className={styles.argChip!}>
                           {arg}
-                          <button
-                            type="button"
+                          <Icon
+                            interactive
+                            size={12}
+                            glyphSize={8}
+                            strokeWidth={2}
+                            label={`删除参数 ${arg}`}
                             className={styles.argRemove!}
-                            aria-label={`删除参数 ${arg}`}
                             onClick={() => updateManual({ args: manual.args.filter((_, i) => i !== index) })}
                           >
                             <X size={8} strokeWidth={2} aria-hidden="true" />
-                          </button>
+                          </Icon>
                         </span>
                       ))}
                       {argEditing ? (
-                        <input
+                        <Input
                           className={styles.argInput!}
+                          appearance="borderless"
                           autoFocus
                           placeholder="参数"
                           aria-label="新参数"
@@ -699,9 +708,13 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
                           }}
                         />
                       ) : (
-                        <button type="button" className={styles.argAdd!} onClick={() => setArgEditing(true)}>
+                        <Button
+                          variant="quiet"
+                          className={styles.argAdd!}
+                          onClick={() => setArgEditing(true)}
+                        >
                           + 添加参数
-                        </button>
+                        </Button>
                       )}
                     </div>
                   </div>
@@ -749,21 +762,23 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
                         placeholder="VALUE"
                         aria-label="环境变量值"
                       />
-                      <button
-                        type="button"
+                      <Icon
+                        interactive
+                        size={12}
+                        strokeWidth={2}
+                        label="删除环境变量"
                         className={styles.argRemove!}
-                        aria-label="删除环境变量"
                         onClick={() =>
                           updateManual({ env: manual.env.filter((entry) => entry.id !== row.id) })
                         }
                       >
                         <X size={12} strokeWidth={2} aria-hidden="true" />
-                      </button>
+                      </Icon>
                     </div>
                   ))}
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="quiet"
                   className={styles.envAdd!}
                   onClick={() => {
                     updateManual({ env: [...manual.env, { id: envSeq, key: '', value: '' }] })
@@ -771,7 +786,7 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
                   }}
                 >
                   添加变量
-                </button>
+                </Button>
               </div>
             </>
           ) : null}

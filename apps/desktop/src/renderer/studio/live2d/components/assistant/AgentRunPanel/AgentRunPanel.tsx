@@ -10,6 +10,7 @@ import {
   Field,
   ProgressBar,
   TextField,
+  Toggle,
   useNotification,
   type ChatRunTraceStatus,
   type ChatRunTraceStep,
@@ -443,15 +444,15 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
           )}
           {paused ? (
             <div className={styles.traceActions}>
-              <button
-                type="button"
-                className={styles.link}
+              <Button
+                variant="quiet"
+                className={styles.link!}
                 disabled={busyAction !== null}
                 onClick={() => void runAction('resume', () => resumeAgentRun(runId))}
               >
                 继续这一任务
                 <ArrowRight size={12} aria-hidden="true" />
-              </button>
+              </Button>
             </div>
           ) : null}
         </ChatRunTrace>
@@ -523,15 +524,16 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
                     <p className={styles.questionText}>{question.prompt}</p>
                     <div className={styles.options}>
                       {question.options.map((option) => (
-                        <button
+                        <Toggle
                           key={option}
-                          type="button"
-                          className={styles.option}
-                          aria-pressed={value === option}
-                          onClick={() => setAnswers((current) => ({ ...current, [question.id]: option }))}
+                          pressed={value === option}
+                          className={styles.option!}
+                          onPressedChange={() =>
+                            setAnswers((current) => ({ ...current, [question.id]: option }))
+                          }
                         >
                           {option}
-                        </button>
+                        </Toggle>
                       ))}
                     </div>
                   </div>

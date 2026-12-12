@@ -193,14 +193,20 @@ const ReferencePreview: React.FC<ReferencePreviewProps> = ({
           {REFERENCE_ROLE_LABELS[reference.role]}
         </span>
         <div className={styles['new-character-reference-hover']!} data-testid="reference-hover-actions">
-          <button type="button" onClick={() => onPreview(reference)}>
-            <Eye size={13} aria-hidden="true" />
-            <span>预览</span>
-          </button>
-          <button type="button" onClick={() => onEdit(reference)}>
-            <Pencil size={13} aria-hidden="true" />
-            <span>编辑</span>
-          </button>
+          <Button
+            variant="quiet"
+            leadingIcon={<Eye size={13} aria-hidden="true" />}
+            onClick={() => onPreview(reference)}
+          >
+            预览
+          </Button>
+          <Button
+            variant="quiet"
+            leadingIcon={<Pencil size={13} aria-hidden="true" />}
+            onClick={() => onEdit(reference)}
+          >
+            编辑
+          </Button>
         </div>
         <Icon
           interactive

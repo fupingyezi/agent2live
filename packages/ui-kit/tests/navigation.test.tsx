@@ -93,6 +93,61 @@ describe('navigation', () => {
     })
   })
 
+  it('jumps to the first and last enabled tabs with Home and End', async () => {
+    const onValueChange = vi.fn()
+    const Harness: React.FC = () => {
+      const [value, setValue] = React.useState('overview')
+      return (
+        <TabList
+          label="章节"
+          value={value}
+          onValueChange={(next) => {
+            onValueChange(next)
+            setValue(next)
+          }}
+          items={[
+            { id: 'overview', label: '概览' },
+            { id: 'notes', label: '备注', disabled: true },
+            { id: 'details', label: '详情' }
+          ]}
+        />
+      )
+    }
+    render(<Harness />)
+
+    screen.getByRole('tab', { name: '概览' }).focus()
+    await userEvent.keyboard('{End}')
+    expect(onValueChange).toHaveBeenLastCalledWith('details')
+    expect(screen.getByRole('tab', { name: '详情' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: '详情' })).toHaveFocus()
+
+    await userEvent.keyboard('{Home}')
+    expect(onValueChange).toHaveBeenLastCalledWith('overview')
+    expect(screen.getByRole('tab', { name: '概览' })).toHaveFocus()
+  })
+
+  it('renders the segmented variant with size and stable test ids', () => {
+    render(
+      <TabList
+        label="制作阶段"
+        variant="segmented"
+        size="sm"
+        value="layers"
+        onValueChange={() => {}}
+        items={[
+          { id: 'prepare', label: '立绘准备', testId: 'stage-prepare' },
+          { id: 'layers', label: '分层', testId: 'stage-layers' }
+        ]}
+      />
+    )
+
+    const tablist = screen.getByRole('tablist', { name: '制作阶段' })
+    expect(tablist).toHaveAttribute('data-variant', 'segmented')
+    expect(tablist).toHaveAttribute('data-size', 'sm')
+    expect(screen.getByTestId('stage-prepare')).toHaveAttribute('aria-selected', 'false')
+    expect(screen.getByTestId('stage-layers')).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('renders tablist controls without an empty panel', async () => {
     const Harness: React.FC = () => {
       const [value, setValue] = React.useState('overview')

@@ -226,11 +226,6 @@ dialog.reference-editor-modal {
   font-size: var(--a2l-text-meta-size);
   line-height: var(--a2l-text-meta-line);
 }
-.reference-editor-brightness input[type='range'] {
-  width: 100%;
-  margin: 0;
-  accent-color: var(--a2l-color-accent);
-}
 .reference-editor-brightness > button {
   align-self: flex-start;
   padding: 0;
@@ -342,18 +337,6 @@ dialog.reference-editor-modal {
   color: var(--a2l-color-text-muted);
   font-size: var(--a2l-text-meta-size);
   line-height: var(--a2l-text-meta-line);
-}
-.reference-editor-note textarea {
-  min-height: 110px;
-  padding: 10px var(--a2l-space-3);
-  resize: none;
-  color: var(--a2l-color-text-secondary);
-  background: var(--a2l-color-surface);
-  border: var(--a2l-border-width) solid var(--a2l-color-border-strong);
-  border-radius: var(--a2l-radius-md);
-  font: inherit;
-  font-size: var(--a2l-text-body-sm-size);
-  line-height: 180%;
 }
 .reference-editor-footer {
   display: flex;

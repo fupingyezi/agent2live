@@ -1,6 +1,7 @@
 import React from 'react'
 import { Lock } from 'lucide-react'
 import type { PromptBlock } from '@studio/api'
+import { Button } from '@agent2live/ui-kit'
 import type { PromptBlockGroup } from '../../../prompt-diagnostics'
 import styles from './PromptBlockGroupView.module.scss'
 
@@ -34,23 +35,23 @@ export const PromptBlockGroupView: React.FC<PromptBlockGroupViewProps> = ({
       <div className={styles['wb3-block-group-head']!}>
         <span className={styles['wb3-block-group-title']!}>{group.label}</span>
         {group.negative ? <span className={styles['wb3-block-group-note']!}>不生成这些</span> : null}
-        <button
-          type="button"
+        <Button
+          variant="quiet"
           className={styles['wb3-link-button']!}
           aria-expanded={!collapsed}
           onClick={onToggle}
         >
           {collapsed ? '展开' : '收起'}
-        </button>
+        </Button>
       </div>
       {collapsed
         ? null
         : group.blocks.map((block) => {
             const weight = weightBadge(block)
             return (
-              <button
+              <Button
                 key={block.id}
-                type="button"
+                variant="quiet"
                 className={[
                   styles['wb3-block-row']!,
                   shadowed.has(block.id) ? styles['is-shadowed']! : '',
@@ -79,7 +80,7 @@ export const PromptBlockGroupView: React.FC<PromptBlockGroupViewProps> = ({
                     </span>
                   ) : null}
                 </span>
-              </button>
+              </Button>
             )
           })}
     </section>

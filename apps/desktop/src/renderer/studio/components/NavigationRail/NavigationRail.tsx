@@ -1,4 +1,5 @@
 import React from 'react'
+import { Button } from '@agent2live/ui-kit'
 import { cx } from '../ui'
 import styles from './NavigationRail.module.scss'
 
@@ -44,21 +45,20 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
       </span>
       <div className={styles.railItems} data-testid="studio-nav-icons">
         {items.map((item) => (
-          <button
+          <Button
             key={item.id}
-            type="button"
-            className={styles.railItem}
+            variant="quiet"
+            className={styles.railItem!}
             aria-current={item.active ? 'page' : undefined}
             aria-label={collapsed ? item.label : undefined}
             disabled={item.disabled}
-            data-state={item.active ? 'active' : 'default'}
             onClick={() => item.onSelect(item.id)}
           >
             <span className={styles.railIcon} aria-hidden="true">
               {item.icon ?? item.label.slice(0, 1)}
             </span>
             {!collapsed ? <span className={styles.railLabel}>{item.label}</span> : null}
-          </button>
+          </Button>
         ))}
       </div>
     </nav>

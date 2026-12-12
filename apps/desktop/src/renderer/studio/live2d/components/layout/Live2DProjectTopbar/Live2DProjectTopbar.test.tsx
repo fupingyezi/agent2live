@@ -52,11 +52,11 @@ describe('Live2DProjectTopbar', () => {
     const user = userEvent.setup()
     const props = renderTopbar({ stage: 'psd' })
 
-    const stages = screen.getByRole('navigation', { name: '制作阶段' })
-    expect(within(stages).getAllByRole('button')).toHaveLength(4)
+    const stages = screen.getByRole('tablist', { name: '制作阶段' })
+    expect(within(stages).getAllByRole('tab')).toHaveLength(4)
     expect(screen.getByTestId('live2d-stage-psd')).toHaveTextContent('图层工作台')
-    expect(screen.getByTestId('live2d-stage-psd')).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByTestId('live2d-stage-prepare')).not.toHaveAttribute('aria-current')
+    expect(screen.getByTestId('live2d-stage-psd')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('live2d-stage-prepare')).toHaveAttribute('aria-selected', 'false')
 
     await user.click(screen.getByTestId('live2d-stage-layers'))
     expect(props.onSelectStage).toHaveBeenCalledWith('layers')

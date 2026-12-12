@@ -51,8 +51,8 @@ describe('PsdViewToolbar', () => {
     expect(screen.queryByRole('button', { name: '魔棒 W' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '扩边 2px' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '收边 2px' })).toBeInTheDocument()
-    expect(screen.getByLabelText('容差')).toHaveValue(24)
-    expect(screen.getByRole('checkbox', { name: '连续' })).toBeChecked()
+    expect(screen.getByLabelText('容差')).toHaveValue('24')
+    expect(screen.getByRole('button', { name: '连续' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('psd-selection-state')).toHaveTextContent('未建立选区')
   })
 
@@ -108,9 +108,10 @@ describe('PsdViewToolbar', () => {
     render(<PsdViewToolbar {...props} />)
 
     fireEvent.change(screen.getByLabelText('容差'), { target: { value: '30' } })
+    fireEvent.blur(screen.getByLabelText('容差'))
     expect(props.onToleranceChange).toHaveBeenCalledWith(30)
 
-    await user.click(screen.getByRole('checkbox', { name: '连续' }))
+    await user.click(screen.getByRole('button', { name: '连续' }))
     expect(props.onContiguousChange).toHaveBeenCalledWith(false)
 
     await user.click(screen.getByRole('button', { name: '扩边 2px' }))

@@ -166,7 +166,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.wb3-reference-add {
+.wb3-reference-add[data-variant] {
   display: grid;
   width: 56px;
   // 与参考图卡片等高：62px 图 + 4px 间距 + 20px 标签
@@ -174,13 +174,14 @@
   padding: 0;
   place-items: center;
   color: var(--a2l-color-text-muted);
+  font-weight: inherit;
   background: var(--a2l-color-surface);
   border: var(--a2l-border-width) dashed var(--a2l-color-border-strong);
   border-radius: var(--a2l-radius-sm);
   cursor: pointer;
   font-size: 17px;
 }
-.wb3-reference-add:hover {
+.wb3-reference-add[data-variant]:hover {
   background: var(--a2l-color-surface-subtle);
 }
 .wb3-reference-add:focus-visible {

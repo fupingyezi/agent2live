@@ -1,5 +1,6 @@
 import React from 'react'
 import { X } from 'lucide-react'
+import { Icon } from '@agent2live/ui-kit'
 import styles from './AssistantChip.module.scss'
 
 export interface AssistantChipProps {
@@ -21,9 +22,16 @@ export const AssistantChip: React.FC<AssistantChipProps> = ({
       {icon}
       {children}
       {onRemove === undefined ? null : (
-        <button type="button" className={styles.chipRemove} aria-label={removeLabel} onClick={onRemove}>
+        <Icon
+          interactive
+          size={14}
+          glyphSize={12}
+          label={removeLabel}
+          className={styles.chipRemove!}
+          onClick={onRemove}
+        >
           <X size={12} aria-hidden="true" />
-        </button>
+        </Icon>
       )}
     </span>
   )

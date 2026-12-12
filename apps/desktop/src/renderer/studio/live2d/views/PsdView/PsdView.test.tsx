@@ -482,10 +482,11 @@ describe('PsdView', () => {
     const card = await screen.findByTestId('layer-candidate-cand-1')
     expect(screen.getByText('让脸更柔和')).toBeInTheDocument()
     expect(within(card).getByText('柔化脸部叠层')).toBeInTheDocument()
-    const overall = within(card).getByText('整体效果').closest('details')
+    const overall = within(card).getByText('整体效果').closest('button')
     expect(overall).not.toBeNull()
-    expect(overall).not.toHaveAttribute('open')
+    expect(overall).toHaveAttribute('aria-expanded', 'false')
     await user.click(within(card).getByText('整体效果'))
+    expect(overall).toHaveAttribute('aria-expanded', 'true')
     expect(within(card).getByRole('img', { name: '修改前' })).toHaveAttribute('src', 'blob:asset-before')
     expect(within(card).getByRole('img', { name: '修改后' })).toHaveAttribute('src', 'blob:asset-after')
     expect(within(card).getByText('校验通过')).toBeInTheDocument()
@@ -1023,8 +1024,8 @@ describe('PsdView', () => {
     for (const name of ['魔棒', '套索', '多边形', '矩形', '加选', '减选', '交集', '反选']) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument()
     }
-    expect(screen.getByLabelText('容差')).toHaveValue(24)
-    expect(screen.getByRole('checkbox', { name: '连续' })).toBeChecked()
+    expect(screen.getByLabelText('容差')).toHaveValue('24')
+    expect(screen.getByRole('button', { name: '连续' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: '扩边 2px' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '收边 2px' })).toBeInTheDocument()
 

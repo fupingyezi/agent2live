@@ -61,14 +61,14 @@ export const VersionHistoryDrawer: React.FC<VersionHistoryDrawerProps> = ({
                     data-version-id={version.id}
                   >
                     <div className={styles['row-main']!}>
-                      <button
-                        type="button"
+                      <Button
+                        variant="quiet"
                         className={styles['row-select']!}
                         onClick={() => onSelectPromptVersion(version.id)}
                       >
                         <strong>第 {version.versionNumber} 版</strong>
                         <span>{formatDateTime(version.createdAt)}</span>
-                      </button>
+                      </Button>
                       {current ? (
                         <StatusPill label="当前" tone="success" />
                       ) : selected ? (

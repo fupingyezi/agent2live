@@ -1,7 +1,15 @@
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, ChatMessage, InlineNotice, StatusPill, Thumbnail, useNotification } from '@agent2live/ui-kit'
+import {
+  Button,
+  ChatMessage,
+  Disclosure,
+  InlineNotice,
+  StatusPill,
+  Thumbnail,
+  useNotification
+} from '@agent2live/ui-kit'
 import {
   isTerminalRunStatus,
   type AgentRunStatus,
@@ -314,8 +322,7 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
           {comparison.removed.length === 0 ? null : (
             <p className={styles.muted}>移除图层：{comparison.removed.join('、')}</p>
           )}
-          <details className={styles.overallCompare}>
-            <summary className={styles.overallSummary}>整体效果</summary>
+          <Disclosure summary="整体效果" className={styles.overallCompare!}>
             <div className={styles.comparison}>
               <CandidatePreview assetId={candidate.beforeAssetIds[0] ?? null} label="修改前" />
               <DiffPreview
@@ -323,7 +330,7 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
                 afterAssetId={candidate.afterAssetIds[0] ?? null}
               />
             </div>
-          </details>
+          </Disclosure>
         </>
       )}
       {locateAssetId === null ? null : (

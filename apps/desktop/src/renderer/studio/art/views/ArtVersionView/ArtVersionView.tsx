@@ -118,8 +118,8 @@ export const ArtVersionView: React.FC<ArtVersionViewProps> = ({
           ) : imageError || !url ? (
             <span>无法加载当前立绘</span>
           ) : (
-            <button
-              type="button"
+            <Button
+              variant="quiet"
               className={styles['wb3-current-image']!}
               data-testid="wb3-current-image"
               onClick={() => {
@@ -128,7 +128,7 @@ export const ArtVersionView: React.FC<ArtVersionViewProps> = ({
               }}
             >
               <img src={url} alt="当前立绘" />
-            </button>
+            </Button>
           )}
         </section>
         <aside className={styles['wb3-current-info']!} data-testid="wb3-art-version-inspector">

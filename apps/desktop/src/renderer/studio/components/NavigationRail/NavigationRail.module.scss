@@ -9,7 +9,7 @@
 .navigationRailCollapsed {
   align-items: center;
 }
-.navigationRailStacked .railItem {
+.navigationRailStacked .railItem[data-variant] {
   flex-direction: column;
   justify-content: center;
   gap: 2px;
@@ -26,7 +26,7 @@
   background: transparent;
   border-radius: 0;
 }
-.navigationRailStacked .railItem[data-state='active'] {
+.navigationRailStacked .railItem[aria-current='page'] {
   background: var(--a2l-color-surface-selected);
 }
 .navigationRailStacked .railLabel {
@@ -59,7 +59,7 @@
   align-items: center;
   width: 100%;
 }
-.railItem {
+.railItem[data-variant] {
   display: flex;
   gap: var(--a2l-space-2);
   align-items: center;
@@ -74,24 +74,28 @@
   font: inherit;
   font-size: 9px;
   line-height: 11px;
-  cursor: pointer;
 }
-.railItem:hover:not(:disabled):not([data-state='active']) {
+
+/* 溶解 Button 的标签包裹层，图标与文字才能作为行内弹性子项参与排列。 */
+.railItem[data-variant] > span:first-child {
+  display: contents;
+}
+.railItem[data-variant]:hover:not(:disabled):not([aria-current='page']) {
   background: var(--a2l-color-surface-subtle);
 }
-.railItem[data-state='active'] {
+.railItem[aria-current='page'] {
   color: var(--a2l-color-accent-strong);
   background: var(--a2l-color-surface-selected);
 }
-.railItem:focus-visible {
+.railItem[data-variant]:focus-visible {
   outline: 2px solid var(--a2l-color-focus);
   outline-offset: 2px;
 }
-.railItem:disabled {
+.railItem[data-variant]:disabled {
   color: var(--a2l-color-text-muted);
   cursor: not-allowed;
 }
-.navigationRailCollapsed .railItem {
+.navigationRailCollapsed .railItem[data-variant] {
   justify-content: center;
   padding-inline: 0;
 }

@@ -269,7 +269,7 @@
   background: var(--a2l-color-surface-subtle);
 }
 
-.layerSelect {
+.layerSelect[data-pressed] {
   display: flex;
   flex: 1 1 auto;
   gap: 6px;
@@ -280,9 +280,13 @@
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
   background: none;
   border: 0;
+}
+
+/* 溶解 Button 的标签包裹层，让缩略图与名称直接参与行内布局。 */
+.layerSelect[data-pressed] > span:first-child {
+  display: contents;
 }
 
 .layerThumb {
@@ -319,20 +323,18 @@
   font-weight: 500;
 }
 
-.layerGlyph {
+.layerGlyph[data-size] {
   display: grid;
   flex: 0 0 auto;
   width: 16px;
   height: 16px;
   padding: 0;
   color: var(--a2l-color-text-muted);
-  cursor: pointer;
   background: none;
-  border: 0;
   place-items: center;
 }
 
-.layerGlyph:disabled {
+.layerGlyph[data-size]:disabled {
   cursor: not-allowed;
   opacity: 0.4;
 }
@@ -370,8 +372,9 @@
   border-top: var(--a2l-border-width) solid var(--a2l-color-border);
 }
 
-.layerFooterButton {
+.layerFooterButton[data-variant] {
   flex: 1 1 0;
+  min-height: 0;
   height: 26px;
   padding: 0 12px;
   color: var(--a2l-color-text-secondary);
@@ -379,13 +382,12 @@
   font-size: 10px;
   line-height: normal;
   white-space: nowrap;
-  cursor: pointer;
   background: var(--a2l-color-surface);
   border: var(--a2l-border-width) solid var(--a2l-color-border);
   border-radius: var(--a2l-radius-sm);
 }
 
-.layerFooterButton:disabled {
+.layerFooterButton[data-variant]:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }
@@ -455,8 +457,9 @@
   min-width: 0;
 }
 
-.toolChip {
+.toolChip[data-variant] {
   flex: 0 0 auto;
+  min-height: 0;
   height: 26px;
   padding: 0 9px;
   color: var(--a2l-color-text-muted);
@@ -464,29 +467,28 @@
   font-size: 10.5px;
   line-height: normal;
   white-space: nowrap;
-  cursor: pointer;
   background: transparent;
   border: 0;
   border-radius: var(--a2l-radius-xs);
 }
 
-.toolChipCompact {
+.toolChipCompact[data-variant] {
   padding: 0 8px;
 }
 
-.toolChip[data-active='true'] {
+.toolChip[aria-pressed='true'] {
   color: var(--a2l-color-accent-strong);
   font-weight: 500;
   background: var(--a2l-color-accent-soft);
 }
 
-.toolChip:disabled {
+.toolChip[data-variant]:disabled {
   cursor: not-allowed;
   opacity: 0.45;
 }
 
-.toolChip:focus-visible,
-.toolAction:focus-visible {
+.toolChip[data-variant]:focus-visible,
+.toolAction[data-variant]:focus-visible {
   outline: 2px solid var(--a2l-color-focus);
   outline-offset: -1px;
 }
@@ -510,38 +512,41 @@
 
 .toleranceInput {
   width: 28px;
+}
+
+.toleranceInput input {
+  height: auto;
   padding: 0;
   color: var(--a2l-color-text);
   font: inherit;
   font-size: 10px;
   text-align: center;
   background: transparent;
-  border: 0;
   outline: none;
 }
 
-.toleranceInput:disabled {
+.toleranceInput input:disabled {
   color: var(--a2l-color-text-muted);
 }
 
-.contiguousToggle {
-  display: inline-flex;
-  align-items: center;
-  cursor: pointer;
+/* 工具栏里的连续模式是裸文字切换，压平 Toggle 的按钮底座外观。 */
+.contiguousToggle[data-pressed] {
+  min-height: 0;
+  padding: 0;
+  color: var(--a2l-color-text-secondary);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-size: inherit;
 }
 
-.contiguousToggle[data-active='true'] span {
+.contiguousToggle[data-pressed='true'] {
   color: var(--a2l-color-accent-strong);
 }
 
-.contiguousToggle:focus-within {
-  outline: 2px solid var(--a2l-color-focus);
-  outline-offset: 2px;
-  border-radius: var(--a2l-radius-xs);
-}
-
-.toolAction {
+.toolAction[data-variant] {
   flex: 0 0 auto;
+  min-height: 0;
   height: 26px;
   padding: 0 12px;
   color: var(--a2l-color-text-secondary);
@@ -549,13 +554,12 @@
   font-size: 10px;
   line-height: normal;
   white-space: nowrap;
-  cursor: pointer;
   background: var(--a2l-color-surface);
   border: var(--a2l-border-width) solid var(--a2l-color-border);
   border-radius: var(--a2l-radius-sm);
 }
 
-.toolAction:disabled {
+.toolAction[data-variant]:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }
@@ -683,14 +687,28 @@
   font-size: var(--a2l-text-body-sm-size);
 }
 
+/* 折叠区沿用 Disclosure 外观，仅压平为行内说明文字。 */
 .overallCompare {
   margin: 0;
+  background: transparent;
+  border: 0;
 }
 
-.overallSummary {
+.overallCompare > button {
+  min-height: 0;
+  padding: 0;
   color: var(--a2l-color-text-secondary);
+  background: transparent;
   font-size: var(--a2l-text-caption-size);
-  cursor: pointer;
+}
+
+.overallCompare > button:hover {
+  background: transparent;
+}
+
+.overallCompare > div {
+  padding: 0;
+  background: transparent;
 }
 
 .candidateCard[data-selected='true'] {

@@ -102,15 +102,13 @@ describe('ModelsAndAgentsPage', () => {
     expect(screen.getByText('桌宠助手')).toBeInTheDocument()
   })
 
-  it('shows provider rows with enabled pill and secret state', async () => {
+  it('shows provider rows with enabled pill', async () => {
     renderPage()
     await screen.findByText('Claude Agent')
     const user = userEvent.setup()
     await user.click(screen.getByRole('tab', { name: '服务商' }))
     const row = await screen.findByTestId('provider-card')
     expect(within(row).getByText('已启用')).toBeInTheDocument()
-    expect(within(row).getByTestId('provider-secret-state')).toHaveAttribute('data-has-secret', 'true')
-    expect(within(row).getByTestId('provider-selected-model')).toBeInTheDocument()
   })
 
   it('configures local process settings without credential fields', async () => {

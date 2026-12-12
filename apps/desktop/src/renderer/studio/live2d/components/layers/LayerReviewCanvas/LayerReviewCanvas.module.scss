@@ -47,7 +47,8 @@
   border-radius: var(--a2l-radius-sm);
 }
 
-.modeItem {
+.modeItem[data-pressed] {
+  min-height: 0;
   height: 20px;
   padding: 0 9px;
   color: var(--a2l-color-text-secondary);
@@ -55,21 +56,15 @@
   font-size: 10.5px;
   line-height: normal;
   white-space: nowrap;
-  cursor: pointer;
   background: transparent;
   border: 0;
   border-radius: var(--a2l-radius-xs);
 }
 
-.modeItem[data-active='true'] {
+.modeItem[aria-pressed='true'] {
   color: var(--a2l-color-text);
   font-weight: 500;
   background: var(--a2l-color-surface);
-}
-
-.modeItem:focus-visible {
-  outline: 2px solid var(--a2l-color-focus);
-  outline-offset: -2px;
 }
 
 .status {

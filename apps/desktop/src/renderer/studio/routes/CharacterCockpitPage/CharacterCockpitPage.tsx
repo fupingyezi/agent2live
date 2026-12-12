@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { ChevronLeft, Image } from 'lucide-react'
-import { Button, Icon, Spinner, type EmptyProps } from '@agent2live/ui-kit'
+import { Button, Icon, Spinner, TabList, type EmptyProps } from '@agent2live/ui-kit'
 import { ApiError, getCharacter, getCharacterLineage, listArtVersions, queryKeys } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
@@ -90,25 +90,15 @@ interface CockpitSegmentedProps {
 }
 
 /** 顶栏右侧的分段控件，在立绘与 Live2D 预览之间切换。 */
-const CockpitSegmented: React.FC<CockpitSegmentedProps> = ({ active, onChange }) => {
-  return (
-    <div className={styles.segments} role="group" aria-label="预览内容切换">
-      {COCKPIT_TABS.map((tab) => (
-        <button
-          key={tab.id}
-          type="button"
-          className={styles.segment}
-          data-state={tab.id === active ? 'active' : 'default'}
-          aria-pressed={tab.id === active}
-          data-testid={`cockpit-tab-${tab.id}`}
-          onClick={() => onChange(tab.id)}
-        >
-          {tab.label}
-        </button>
-      ))}
-    </div>
-  )
-}
+const CockpitSegmented: React.FC<CockpitSegmentedProps> = ({ active, onChange }) => (
+  <TabList
+    variant="segmented"
+    label="预览内容切换"
+    value={active}
+    onValueChange={(id) => onChange(id as CockpitTab)}
+    items={COCKPIT_TABS.map((tab) => ({ ...tab, testId: `cockpit-tab-${tab.id}` }))}
+  />
+)
 
 export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
   const { characterId } = useParams<{ characterId: string }>()

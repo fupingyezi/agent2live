@@ -212,7 +212,7 @@ describe('Live2DRoutes project chrome', () => {
       expect(screen.getByTestId('live2d-shell')).toHaveAttribute('data-stage', 'rig')
     })
     expect(screen.getAllByTestId('live2d-shell')).toHaveLength(1)
-    expect(screen.getByTestId('live2d-stage-rig')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByTestId('live2d-stage-rig')).toHaveAttribute('aria-selected', 'true')
   })
 })
 

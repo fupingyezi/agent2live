@@ -1,5 +1,5 @@
 import React from 'react'
-import { Thumbnail } from '@agent2live/ui-kit'
+import { Button, Icon, Thumbnail, Toggle } from '@agent2live/ui-kit'
 import { useAssetUrl } from '@studio/hooks'
 import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
 import styles from '../../../views/PsdView/PsdView.module.scss'
@@ -69,12 +69,11 @@ const LayerRow: React.FC<LayerRowProps> = ({
       data-locked={item.locked ? 'true' : 'false'}
       onKeyDown={handleKeyDown}
     >
-      <button
-        type="button"
-        className={styles.layerSelect}
-        aria-pressed={active}
+      <Toggle
+        pressed={active}
         aria-label={`选择图层 ${item.name}`}
-        onClick={() => onSelect(item.id)}
+        className={styles.layerSelect}
+        onPressedChange={() => onSelect(item.id)}
       >
         <span className={styles.layerThumb}>
           {url !== null ? (
@@ -82,12 +81,13 @@ const LayerRow: React.FC<LayerRowProps> = ({
           ) : null}
         </span>
         <span className={styles.layerName}>{item.name}</span>
-      </button>
-      <button
-        type="button"
-        className={styles.layerGlyph}
-        aria-label={`${item.visible ? '隐藏' : '显示'}图层 ${item.name}`}
+      </Toggle>
+      <Icon
+        interactive
+        size={16}
+        label={`${item.visible ? '隐藏' : '显示'}图层 ${item.name}`}
         disabled={editsDisabled}
+        className={styles.layerGlyph!}
         onClick={() => onToggleVisibility(item.id, !item.visible)}
       >
         <span
@@ -95,12 +95,13 @@ const LayerRow: React.FC<LayerRowProps> = ({
           data-visible={item.visible ? 'true' : 'false'}
           aria-hidden="true"
         />
-      </button>
-      <button
-        type="button"
-        className={styles.layerGlyph}
-        aria-label={`${item.locked ? '解锁' : '锁定'}图层 ${item.name}`}
+      </Icon>
+      <Icon
+        interactive
+        size={16}
+        label={`${item.locked ? '解锁' : '锁定'}图层 ${item.name}`}
         disabled={busy}
+        className={styles.layerGlyph!}
         onClick={() => onToggleLock(item.id, !item.locked)}
       >
         <svg
@@ -128,7 +129,7 @@ const LayerRow: React.FC<LayerRowProps> = ({
             strokeLinecap="round"
           />
         </svg>
-      </button>
+      </Icon>
     </li>
   )
 }
@@ -188,22 +189,22 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
         </ul>
       )}
       <div className={styles.layerFooter}>
-        <button
-          type="button"
-          className={styles.layerFooterButton}
+        <Button
+          variant="secondary"
+          className={styles.layerFooterButton!}
           disabled={busy}
           onClick={() => importInputRef.current?.click()}
         >
           导入
-        </button>
-        <button
-          type="button"
-          className={styles.layerFooterButton}
+        </Button>
+        <Button
+          variant="secondary"
+          className={styles.layerFooterButton!}
           disabled={replaceDisabled}
           onClick={() => replaceInputRef.current?.click()}
         >
           替换
-        </button>
+        </Button>
         <input
           ref={importInputRef}
           className={styles.visuallyHidden}

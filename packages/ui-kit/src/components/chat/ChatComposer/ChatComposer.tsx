@@ -82,7 +82,6 @@ export const ChatComposer: React.FC<ChatComposerProps> = ({
           id={inputId}
           value={value}
           rows={2}
-          resize="none"
           appearance="borderless"
           placeholder={placeholder}
           disabled={disabled}

@@ -111,7 +111,6 @@ const ModelSelectLifecycleDemo: React.FC<ModelSelectLifecycleDemoProps> = () => 
               aria-label="对话消息"
               defaultValue="这条消息带 1 张图片，只能选支持看图的模型。"
               rows={2}
-              resize="none"
             />
             <Select
               aria-label="对话模型"

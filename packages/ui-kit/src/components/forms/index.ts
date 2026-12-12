@@ -23,6 +23,10 @@ export type { CheckboxProps } from './Checkbox'
 export { RadioGroup } from './RadioGroup'
 export type { RadioGroupOption, RadioGroupProps } from './RadioGroup'
 
+/** 基础单选输入，供卡片选择等定制外观使用。 */
+export { Radio } from './Radio'
+export type { RadioProps } from './Radio'
+
 /** 连续量滑杆，拖动时预览并在释放时提交。 */
 export { Slider } from './Slider'
 export type { SliderProps } from './Slider'
@@ -42,7 +46,7 @@ export { Switch } from './Switch'
 
 /** 支持多行文本编辑的输入控件。 */
 export { Textarea } from './Textarea'
-export type { TextareaProps, TextareaResize } from './Textarea'
+export type { TextareaProps } from './Textarea'
 
 /** 单行文本输入控件。 */
 export { TextField } from './TextField'
