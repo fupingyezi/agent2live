@@ -6,6 +6,7 @@ import test from 'node:test'
 
 import { scanCommentViolations } from './check-code-comments.mjs'
 import { scanTsxStyle } from './check-tsx-style.mjs'
+import { measureFunctions, scanOrganizationViolations } from './check-code-organization.mjs'
 import { discoverFiles, exitCodeForViolations, reportViolations, runCheck } from './code-style-shared.mjs'
 
 test('rejects a component with an inline props type', () => {
@@ -341,4 +342,21 @@ test('sorts comment violations deterministically across files', () => {
   assert.deepEqual(scanCommentViolations(files), expected)
   assert.deepEqual(scanCommentViolations([...files].reverse()), expected)
   assert.deepEqual(scanCommentViolations(files), scanCommentViolations(files))
+})
+
+test('organization scan reports a long function with no baseline entry', () => {
+  const source = [
+    'function build() {',
+    ...Array.from({ length: 90 }, (_, index) => `  const value${index} = ${index}`),
+    '}'
+  ].join('\n')
+  const files = [{ path: 'sample.ts', content: source }]
+  assert.deepEqual(
+    measureFunctions(files[0]).map((entry) => entry.rule),
+    ['function-lines']
+  )
+  assert.deepEqual(
+    scanOrganizationViolations(files, { version: 1, entries: {} }).map((entry) => entry.rule),
+    ['function-lines']
+  )
 })

@@ -1,3 +1,9 @@
+/** 心跳定时器接口；测试注入假实现推进时间，生产使用全局定时器。 */
+export interface HarnessTimers {
+  setInterval(handler: () => void, ms: number): unknown
+  clearInterval(handle: unknown): void
+}
+
 /** 固定间隔等待；终态与事件订阅的兜底轮询都依赖它。 */
 export function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
