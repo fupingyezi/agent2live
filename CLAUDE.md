@@ -97,9 +97,15 @@ zod schema + DTO 唯一事实源。包 `exports` **直接指向 TS 源码**（`.
 - studio 各模块（api/components/hooks/providers/routes/workbench）之间只能通过这些 barrel 别名互相导入，**禁止相对路径跨模块导入、禁止别名深路径导入**（`@studio/api/foo` 不行）。
 - **Electron main/preload 禁止导入任何 renderer 代码**。
 
-### ui-kit 边界
+### ui-kit 边界与组件使用
 
 `packages/ui-kit` 是无业务语义的组件库：不依赖 contracts、Electron、TanStack Query、Zustand；不含领域类型（ArtVersion 等）。业务组合组件放 `apps/desktop`。只允许从包名根导入（`@agent2live/ui-kit`），禁止深路径导入。
+
+界面统一优先使用 ui-kit 组件，非必要不直接写原生元素，保证样式与交互对齐：
+
+- 定制组件优先用 ui-kit 基础组件组合封装，放业务侧。
+- ui-kit 没有现成入口时按边界判断：无业务语义的通用能力，补充或优化 ui-kit 基础组件；业务专属且无法由基础组件组合的，才写原生实现。
+- 组件与 Props 命名参照 antd 惯例（如 `variant`、`size`、`type`、`disabled`、`onChange`），不新造生僻命名。
 
 ### agent-runtime
 
