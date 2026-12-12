@@ -188,8 +188,8 @@ export const RULES = [
       'apps/server/src/domains/provider/index.ts',
       'apps/server/src/app/container.ts',
       'apps/server/src/application/agent/gateway-provider.ts',
-      'apps/server/src/application/agent/adapter.test.ts',
-      'apps/server/src/application/agent/sweep.test.ts',
+      'apps/server/src/application/agent/__tests__/adapter.test.ts',
+      'apps/server/src/application/agent/__tests__/sweep.test.ts',
       // image.generate 工具的宿主实现经共享运行执行，不构成第二套 Provider 调用循环。
       'apps/server/src/domains/live2d/preparation/ready-art-provider.ts',
       // live2d 域的 asset.generate 工具与 image.generate 同属宿主注入的生成回调。
@@ -199,7 +199,7 @@ export const RULES = [
       // live2d.board.generate 工具的 Provider 能力由容器注入，调用发生在工具内部。
       'apps/server/src/domains/live2d/preparation/board-generation.ts',
       // 验收测试把该标识当作扫描词，断言运行时包内部零引用，不构成 Provider 依赖。
-      'apps/server/src/application/agent/agent-layer-acceptance.test.ts'
+      'apps/server/src/application/agent/__tests__/agent-layer-acceptance.test.ts'
     ],
     exemptTests: false,
     hint: '业务代码不得直接调用 Provider；通过 AgentDefinition 与工具执行'

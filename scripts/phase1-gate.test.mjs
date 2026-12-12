@@ -370,7 +370,7 @@ test('fails when any required Vitest test fails', () => {
   mutateVitest(evidence, (report) => {
     report.success = false
     report.testResults.find((result) =>
-      result.name.endsWith('packages/contracts/src/system/api.test.ts')
+      result.name.endsWith('packages/contracts/src/system/__tests__/api.test.ts')
     ).assertionResults[0].status = 'failed'
   })
   const result = evaluate({ evidence })
@@ -383,7 +383,7 @@ test('fails when any required Vitest test is skipped', () => {
   const evidence = validEvidence()
   mutateVitest(evidence, (report) => {
     report.testResults.find((result) =>
-      result.name.endsWith('apps/desktop/src/renderer/studio/art/store.test.ts')
+      result.name.endsWith('apps/desktop/src/renderer/studio/art/__tests__/store.test.ts')
     ).assertionResults[0].status = 'skipped'
   })
   const result = evaluate({ evidence })
@@ -395,7 +395,7 @@ test('fails when a critical required test file is reduced to a smoke test', () =
   const evidence = validEvidence()
   mutateVitest(evidence, (report) => {
     report.testResults.find((result) =>
-      result.name.endsWith('packages/contracts/src/character/character-brief.test.ts')
+      result.name.endsWith('packages/contracts/src/character/__tests__/character-brief.test.ts')
     ).assertionResults = [{ status: 'passed' }]
   })
   const result = evaluate({ evidence })

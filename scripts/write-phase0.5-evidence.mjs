@@ -31,8 +31,8 @@ const SHARED_CONTRACTS_COMMAND = [
   'vitest',
   'run',
   'packages/contracts/src/sidecar.test.ts',
-  'apps/desktop/src/renderer/shared/http/client.test.ts',
-  'apps/desktop/src/renderer/shared/probe-panel.test.tsx'
+  'apps/desktop/src/renderer/shared/http/__tests__/client.test.ts',
+  'apps/desktop/src/renderer/shared/__tests__/probe-panel.test.tsx'
 ]
 
 function display(command, tempDir) {
@@ -220,7 +220,7 @@ const CHECKS = [
   {
     id: 'sharedContracts',
     command:
-      'pnpm vitest run packages/contracts/src/sidecar.test.ts apps/desktop/src/renderer/shared/http/client.test.ts apps/desktop/src/renderer/shared/probe-panel.test.tsx',
+      'pnpm vitest run packages/contracts/src/sidecar.test.ts apps/desktop/src/renderer/shared/http/__tests__/client.test.ts apps/desktop/src/renderer/shared/__tests__/probe-panel.test.tsx',
     run: (context) => runSimpleCheck('sharedContracts', SHARED_CONTRACTS_COMMAND, context)
   }
 ]

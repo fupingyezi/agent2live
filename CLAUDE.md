@@ -17,7 +17,7 @@ pnpm install                  # Node >=22 <23，pnpm 11（corepack）
 pnpm dev                      # 先构建 server，再并行启动 sidecar（watch 模式）与 Electron
 pnpm typecheck                # 全仓类型检查（workspace + root + e2e + spikes）
 pnpm test                     # Vitest 单元测试（node 项目 + ui-kit 项目）
-pnpm test <文件路径>           # 运行单个测试文件，如 pnpm test packages/contracts/src/prompt/prompt.test.ts
+pnpm test <文件路径>           # 运行单个测试文件，如 pnpm test packages/contracts/src/prompt/__tests__/prompt.test.ts
 pnpm test:e2e                 # Playwright E2E（真实 Electron + mock provider，workers=1）
 pnpm test:e2e workbench.spec.ts   # 运行单个 E2E spec
 pnpm test:real-providers      # 真实云 Provider 冒烟（可选，需 .env 配置）
@@ -153,7 +153,7 @@ Live2D 当前数据模型见 `docs/architecture/2026-11-27-live2d-document-model
 
 ## 测试约定
 
-- 单测与源码同目录放置：`*.test.ts` / `*.test.tsx` 或 `__tests__/` 目录。scripts 自身的测试用 `node --test`。
+- 单测放在模块同目录的 `__tests__/` 下（文件名 `<module>.test.ts` / `<module>.test.tsx`），不与正式文件平铺。scripts 自身的测试用 `node --test`。
 - 跨 HTTP、SQLite、Worker 或多个领域的集成测试放 `apps/server/tests/integration/<domain>/`；辅助代码在 `apps/server/tests/helpers/`，夹具在 `apps/server/tests/fixtures/`；`apps/server/tests/` 根目录不放 `*.test.ts`。
 - E2E 驱动真实 Electron（`_electron.launch` + 临时 `AGENT2LIVE_DATA_DIR` + `AGENT2LIVE_E2E=1`，绝不触碰开发者真实 keychain vault）；helper 在 `e2e/helpers/`。视觉基线在 `e2e/visual-baselines/phase1/`。
 - Playwright 默认配置用 mock provider（deterministic mocks 在 `packages/providers/src/mock*.ts`）；真实 provider 走独立配置，opt-in。

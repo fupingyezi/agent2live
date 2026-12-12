@@ -56,7 +56,10 @@ test('single-harness rejects a rebound harness reference', () => {
 })
 
 test('single-harness exempts test files', () => {
-  assert.deepEqual(scanFile('apps/server/src/application/agent/routes.test.ts', 'createAgentHarness({})'), [])
+  assert.deepEqual(
+    scanFile('apps/server/src/application/agent/__tests__/routes.test.ts', 'createAgentHarness({})'),
+    []
+  )
   assert.deepEqual(
     scanFile('apps/server/src/application/agent/__tests__/helpers.ts', 'createAgentHarness({})'),
     []
@@ -343,21 +346,21 @@ test('pathological commented bindings still detect the loop import', () => {
 test('single-loop exempts test files', () => {
   assert.deepEqual(
     scanFile(
-      'apps/server/src/application/agent/restart.test.ts',
+      'apps/server/src/application/agent/__tests__/restart.test.ts',
       "import { createChunkEmitter } from '@agent2live/agent-runtime'"
     ),
     []
   )
   assert.deepEqual(
     scanFile(
-      'apps/server/src/application/agent/restart.test.ts',
+      'apps/server/src/application/agent/__tests__/restart.test.ts',
       "const runtime = await import('@agent2live/agent-runtime')"
     ),
     []
   )
   assert.deepEqual(
     scanFile(
-      'apps/server/src/application/agent/restart.test.ts',
+      'apps/server/src/application/agent/__tests__/restart.test.ts',
       "import * as runtime from '@agent2live/agent-runtime'"
     ),
     []
@@ -433,7 +436,7 @@ test('registry-internal allows the agent-runtime implementation package', () => 
 test('registry-internal exempts test files', () => {
   assert.deepEqual(
     scanFile(
-      'packages/agent-runtime/src/tools/registry.test.ts',
+      'packages/agent-runtime/src/tools/__tests__/registry.test.ts',
       "import { createToolRegistry } from './registry'"
     ),
     []
@@ -663,7 +666,10 @@ test('provider-fetch allows only the See-through adapter modules', () => {
 
 test('provider-fetch exempts test files', () => {
   assert.deepEqual(
-    scanFile('apps/server/src/application/agent/routes.test.ts', "const r = await fetch('http://127.0.0.1')"),
+    scanFile(
+      'apps/server/src/application/agent/__tests__/routes.test.ts',
+      "const r = await fetch('http://127.0.0.1')"
+    ),
     []
   )
 })
@@ -713,8 +719,8 @@ test('provider-boundary rejects migrated artwork business services', () => {
 
 test('provider-boundary allows the adapter and sweep tests to type their mocks', () => {
   for (const file of [
-    'apps/server/src/application/agent/adapter.test.ts',
-    'apps/server/src/application/agent/sweep.test.ts'
+    'apps/server/src/application/agent/__tests__/adapter.test.ts',
+    'apps/server/src/application/agent/__tests__/sweep.test.ts'
   ]) {
     assert.deepEqual(scanFile(file, "import type { ProviderRegistry } from '../domains/provider'"), [], file)
   }

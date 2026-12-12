@@ -29,7 +29,7 @@ export const UI_VISUAL_BASELINES = Object.freeze(
 export const UI_TOKEN_RULES = Object.freeze(['raw-color', 'arbitrary-radius', 'deep-import'])
 export const MIN_ASSERTIONS_BY_FILE = Object.freeze({
   'packages/contracts/src/art-reference.test.ts': 3,
-  'packages/contracts/src/character/character-brief.test.ts': 3,
+  'packages/contracts/src/character/__tests__/character-brief.test.ts': 3,
   'apps/server/tests/integration/prompt/prompt-brief-projection.test.ts': 2,
   'apps/server/tests/integration/artwork/forks.test.ts': 2,
   'e2e/golden-chain.spec.ts': 1
@@ -45,12 +45,12 @@ function gate(tests, playwright) {
 export const PHASE1_GATES = Object.freeze({
   'G1-CONTRACTS': gate(
     [
-      'packages/contracts/src/system/api.test.ts',
+      'packages/contracts/src/system/__tests__/api.test.ts',
       'packages/contracts/src/art-reference.test.ts',
-      'packages/contracts/src/character/character-brief.test.ts',
-      'packages/contracts/src/system/errors.test.ts',
-      'packages/contracts/src/system/ids.test.ts',
-      'packages/contracts/src/prompt/prompt.test.ts',
+      'packages/contracts/src/character/__tests__/character-brief.test.ts',
+      'packages/contracts/src/system/__tests__/errors.test.ts',
+      'packages/contracts/src/system/__tests__/ids.test.ts',
+      'packages/contracts/src/prompt/__tests__/prompt.test.ts',
       'packages/providers/tests/mock-art.test.ts'
     ],
     []
@@ -118,14 +118,14 @@ export const PHASE1_GATES = Object.freeze({
       'packages/ui-kit/tests/patterns.test.tsx',
       'packages/ui-kit/tests/tokens.test.tsx',
       'packages/ui-kit/tests/token-lint.test.ts',
-      'apps/desktop/src/renderer/shared/http/client.test.ts',
-      'apps/desktop/src/renderer/studio/api/invalidation.test.ts',
-      'apps/desktop/src/renderer/studio/api/sse.test.ts',
-      'apps/desktop/src/renderer/studio/project-progress.test.ts',
-      'apps/desktop/src/renderer/studio/providers/create-flow.test.ts',
-      'apps/desktop/src/renderer/studio/providers/presets.test.ts',
-      'apps/desktop/src/renderer/studio/art/prompt-helpers.test.ts',
-      'apps/desktop/src/renderer/studio/art/store.test.ts'
+      'apps/desktop/src/renderer/shared/http/__tests__/client.test.ts',
+      'apps/desktop/src/renderer/studio/api/__tests__/invalidation.test.ts',
+      'apps/desktop/src/renderer/studio/api/__tests__/sse.test.ts',
+      'apps/desktop/src/renderer/studio/__tests__/project-progress.test.ts',
+      'apps/desktop/src/renderer/studio/providers/__tests__/create-flow.test.ts',
+      'apps/desktop/src/renderer/studio/providers/__tests__/presets.test.ts',
+      'apps/desktop/src/renderer/studio/art/__tests__/prompt-helpers.test.ts',
+      'apps/desktop/src/renderer/studio/art/__tests__/store.test.ts'
     ],
     [
       'e2e/studio-shell.spec.ts',
