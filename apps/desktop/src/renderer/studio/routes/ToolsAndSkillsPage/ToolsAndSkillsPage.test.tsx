@@ -82,7 +82,7 @@ describe('ToolsAndSkillsPage', () => {
     expect(within(tabs).getByRole('tab', { name: '技能' })).toBeInTheDocument()
     expect(await screen.findByText('当前时间')).toBeInTheDocument()
     expect(screen.getByText('项目摘要')).toBeInTheDocument()
-    expect(screen.getByText('桌宠内置工具')).toBeInTheDocument()
+    expect(screen.getByText('内置工具')).toBeInTheDocument()
     expect(screen.getByText('自定义工具')).toBeInTheDocument()
   })
 

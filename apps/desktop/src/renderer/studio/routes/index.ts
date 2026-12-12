@@ -13,8 +13,9 @@ export { CharacterCockpitPage } from './CharacterCockpitPage'
 /** 立绘工作台页，加载项目并组合 Prompt 与版本工作流。 */
 export { ArtWorkbenchPage } from './ArtWorkbenchPage'
 
-/** 模型连接设置页，管理 Provider 预设、凭据和启用状态。 */
-export { ProvidersPage } from './ProvidersPage'
+/** 模型 tab 展示面板：服务商行列表与默认分配，动作由页面承接。 */
+export { ProvidersPanel } from './ProvidersPage'
+export type { ProviderAssignment, ProviderProbeState } from './ProvidersPage'
 export { ModelsAndAgentsPage } from './ModelsAndAgentsPage'
 export { PermissionsPage } from './PermissionsPage'
 export { SettingsPage } from './SettingsPage'

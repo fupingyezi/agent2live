@@ -13,7 +13,7 @@ type StudioPage = Awaited<ReturnType<typeof studioPage>>
 
 async function expectSharedNavigation(studio: StudioPage): Promise<void> {
   const nav = studio.getByRole('navigation', { name: '主导航' })
-  await expect(nav).toHaveCSS('width', '64px')
+  await expect(nav).toHaveCSS('width', '74px')
 
   const brand = studio.getByTestId('studio-nav-brand')
   await expect(brand).toHaveCSS('width', '32px')

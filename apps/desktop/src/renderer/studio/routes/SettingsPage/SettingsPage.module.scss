@@ -1,62 +1,9 @@
-.page {
-  display: grid;
-  gap: var(--a2l-space-5);
-  max-width: 800px;
-  margin: 0 auto;
-}
-
-.header {
-  display: flex;
-  gap: var(--a2l-space-3);
+.chevron {
+  display: inline-flex;
+  flex: none;
   align-items: center;
-
-  h1,
-  p {
-    margin: 0;
-  }
-
-  p {
-    margin-top: var(--a2l-space-1);
-    color: var(--a2l-color-text-muted);
-  }
-}
-
-.list {
-  overflow: hidden;
-  background: var(--a2l-color-surface);
-  border: 1px solid var(--a2l-color-border-subtle);
-  border-radius: var(--a2l-radius-lg);
-}
-
-.row {
-  display: flex;
-  gap: var(--a2l-space-4);
-  align-items: center;
-  justify-content: space-between;
-  min-block-size: 72px;
-  padding: var(--a2l-space-4);
-  color: inherit;
-  text-decoration: none;
-
-  & + & {
-    border-block-start: 1px solid var(--a2l-color-border-subtle);
-  }
-
-  &:hover {
-    background: var(--a2l-color-surface-subtle);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--a2l-color-focus);
-    outline-offset: -2px;
-  }
-}
-
-.copy {
-  display: grid;
-  gap: var(--a2l-space-1);
-
-  small {
-    color: var(--a2l-color-text-muted);
-  }
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  color: var(--a2l-color-text-muted);
 }

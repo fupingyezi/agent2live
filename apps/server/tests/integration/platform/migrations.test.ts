@@ -76,7 +76,8 @@ describe('Phase 1 migrations', () => {
       '0022_agent_multi_session',
       '0023_extensions',
       '0024_external_agents',
-      '0025_permissions'
+      '0025_permissions',
+      '0026_extension_columns'
     ])
     expect(database.pragma('foreign_keys', { simple: true })).toBe(1)
     expect(migrate(database, migrations).applied).toEqual([])
@@ -172,6 +173,31 @@ describe('Phase 1 migrations', () => {
       name: 'read_file'
     })
     database.close()
+  })
+
+  it('adds skill lifecycle and agent control channels to databases at the previous schema', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent2live-migration-0026-'))
+    const oldMigrations = join(dir, 'migrations')
+    mkdirSync(oldMigrations)
+    for (const name of readdirSync(migrations).filter((name) => name <= '0025_permissions.sql')) {
+      copyFileSync(join(migrations, name), join(oldMigrations, name))
+    }
+    const database = openDatabase(join(dir, 'old.sqlite'))
+    db = database
+    migrate(database, oldMigrations)
+    database
+      .prepare(
+        `insert into agent_skills (id, version, hash, manifest_json, status, created_at)
+         values ('layer-helper', '1.0.0', ?, '{}', 'active', 1)`
+      )
+      .run('a'.repeat(64))
+    expect(migrate(database, migrations).applied).toEqual(['0026_extension_columns'])
+    expect(database.prepare("select lifecycle from agent_skills where id = 'layer-helper'").get()).toEqual({
+      lifecycle: 'active'
+    })
+    expect(
+      database.prepare("select control_channels_json from external_agents where app = 'claude'").get()
+    ).toEqual({ control_channels_json: '[]' })
   })
 
   it('enforces one active draft and one fork child', () => {

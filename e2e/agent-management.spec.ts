@@ -23,7 +23,7 @@ test('navigates tool, agent, and settings management surfaces', async () => {
 
     await page.getByRole('button', { name: '模型与智能体', exact: true }).click()
     await expect(page.getByTestId('models-and-agents-page')).toBeVisible()
-    await expect(page.getByRole('tab', { name: '模型' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tab', { name: '服务商' })).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('tab', { name: '智能体' }).click()
     await expect(page.getByRole('tab', { name: '智能体' })).toHaveAttribute('aria-selected', 'true')
 

@@ -1,35 +1,69 @@
 import React from 'react'
-import { Link } from 'react-router-dom'
-import { Settings } from 'lucide-react'
-import type { EmptyProps } from '@agent2live/ui-kit'
+import { useQuery } from '@tanstack/react-query'
+import { ChevronRight, Info, ShieldCheck } from 'lucide-react'
+import { type EmptyProps } from '@agent2live/ui-kit'
+import {
+  ManagementPage,
+  ResourceCard,
+  ResourceRow,
+  StatusChip,
+  getAbout,
+  listPermissionPolicies
+} from '@studio/agent-management'
 import styles from './SettingsPage.module.scss'
 
+const AboutRow: React.FC<EmptyProps> = () => {
+  const query = useQuery({
+    queryKey: ['system', 'about'],
+    queryFn: ({ signal }) => getAbout(signal)
+  })
+  return (
+    <ResourceRow
+      icon={<Info size={18} strokeWidth={1.5} aria-hidden="true" />}
+      name="关于"
+      meta="版本、许可证与项目地址"
+      chips={query.data ? <StatusChip label={`v${query.data.appVersion}`} tone="neutral" /> : null}
+      href="/settings/about"
+      actions={
+        <span className={styles.chevron!} aria-hidden="true">
+          <ChevronRight size={18} strokeWidth={1.5} />
+        </span>
+      }
+    />
+  )
+}
+
+const PermissionsRow: React.FC<EmptyProps> = () => {
+  const query = useQuery({
+    queryKey: ['system', 'permission-policies'],
+    queryFn: ({ signal }) => listPermissionPolicies(signal)
+  })
+  const commandsDenied = query.data?.some(
+    (policy) => policy.capability === 'commands' && policy.decision === 'deny'
+  )
+  return (
+    <ResourceRow
+      icon={<ShieldCheck size={18} strokeWidth={1.5} aria-hidden="true" />}
+      name="权限管理"
+      meta="文件、命令、网络等能力开关"
+      chips={commandsDenied ? <StatusChip label="命令已关闭" tone="warning" /> : null}
+      href="/settings/permissions"
+      actions={
+        <span className={styles.chevron!} aria-hidden="true">
+          <ChevronRight size={18} strokeWidth={1.5} />
+        </span>
+      }
+    />
+  )
+}
+
 export const SettingsPage: React.FC<EmptyProps> = () => (
-  <div className={`studio-page ${styles.page!}`} data-testid="settings-page">
-    <header className={styles.header!}>
-      <span aria-hidden="true">
-        <Settings />
-      </span>
-      <div>
-        <h1>设置</h1>
-        <p>管理应用信息与本地权限。</p>
-      </div>
-    </header>
-    <nav className={styles.list!} aria-label="设置项">
-      <Link to="/settings/about" className={styles.row!}>
-        <span className={styles.copy!}>
-          <strong>关于</strong>
-          <small>版本、运行时与本地数据</small>
-        </span>
-        <span aria-hidden="true">›</span>
-      </Link>
-      <Link to="/settings/permissions" className={styles.row!}>
-        <span className={styles.copy!}>
-          <strong>权限管理</strong>
-          <small>文件、命令、网络与桌宠能力</small>
-        </span>
-        <span aria-hidden="true">›</span>
-      </Link>
-    </nav>
-  </div>
+  <ManagementPage title="设置">
+    <div data-testid="settings-page">
+      <ResourceCard title="设置">
+        <AboutRow />
+        <PermissionsRow />
+      </ResourceCard>
+    </div>
+  </ManagementPage>
 )

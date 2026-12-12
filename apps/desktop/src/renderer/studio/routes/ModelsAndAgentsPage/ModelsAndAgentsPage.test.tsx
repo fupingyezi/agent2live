@@ -43,8 +43,37 @@ vi.mock('@studio/agent-management/api', () => ({
   updateExternalAgent: vi.fn()
 }))
 
-vi.mock('@studio/routes/ProvidersPage', () => ({
-  ProvidersPage: () => <div data-testid="provider-models" />
+vi.mock('@studio/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@studio/api')>()),
+  listProviders: vi.fn(async () => [
+    {
+      id: 'prov_chat',
+      label: 'DeepSeek',
+      kind: 'chat',
+      adapter: 'openai-compatible',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      enabled: true,
+      capabilities: {},
+      models: [
+        {
+          id: 'deepseek-chat',
+          kind: 'chat',
+          label: 'DeepSeek Chat',
+          capabilities: { chat: { supportsVision: true } }
+        }
+      ],
+      modelsRefreshedAt: null,
+      hasSecret: true,
+      createdAt: 1,
+      updatedAt: 1,
+      rowVersion: 1
+    }
+  ]),
+  testProviderConnection: vi.fn(),
+  createProvider: vi.fn(),
+  updateProvider: vi.fn(),
+  getProvider: vi.fn()
 }))
 
 afterEach(cleanup)
@@ -61,16 +90,27 @@ function renderPage() {
 }
 
 describe('ModelsAndAgentsPage', () => {
-  it('shows model and agent tabs and a read-only local process card', async () => {
+  it('shows provider and agent tabs with builtin and external rows', async () => {
     renderPage()
     const tabs = screen.getByRole('tablist', { name: '管理内容' })
-    expect(within(tabs).getByRole('tab', { name: '模型' })).toBeInTheDocument()
+    expect(within(tabs).getByRole('tab', { name: '服务商' })).toBeInTheDocument()
     expect(within(tabs).getByRole('tab', { name: '智能体' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('Claude Agent')).toBeInTheDocument()
     expect(screen.getByText('已连接')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /新建智能体/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/登录 Claude/)).not.toBeInTheDocument()
     expect(screen.getByText('桌宠助手')).toBeInTheDocument()
+  })
+
+  it('shows provider rows with enabled pill and secret state', async () => {
+    renderPage()
+    await screen.findByText('Claude Agent')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('tab', { name: '服务商' }))
+    const row = await screen.findByTestId('provider-card')
+    expect(within(row).getByText('已启用')).toBeInTheDocument()
+    expect(within(row).getByTestId('provider-secret-state')).toHaveAttribute('data-has-secret', 'true')
+    expect(within(row).getByTestId('provider-selected-model')).toBeInTheDocument()
   })
 
   it('configures local process settings without credential fields', async () => {

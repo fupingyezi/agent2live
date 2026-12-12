@@ -427,6 +427,7 @@ export const PET_BUILTIN_TOOL_IDS = [
 - `0023_extensions.sql`：MCP server、自定义工具、扩展设置、Skill 来源字段。
 - `0024_external_agents.sql`：Claude/Codex 本地进程配置与连接状态。
 - `0025_permissions.sql`：本地权限策略。
+- `0026_extension_columns.sql`：`agent_skills.lifecycle` 与 `external_agents.control_channels_json`。
 
 ### 6.1 MCP servers 与 MCP tools
 
