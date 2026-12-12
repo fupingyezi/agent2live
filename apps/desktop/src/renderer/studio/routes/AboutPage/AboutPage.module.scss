@@ -1,32 +1,129 @@
-.page {
-  max-width: 800px;
-  margin: 0 auto;
+/* 关于页：品牌头块与键值信息行；卡片骨架与行分隔沿用管理面 ResourceCard 约定。 */
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-3);
 }
 
-.list {
+.brand {
+  display: flex;
+  flex: none;
+  gap: 14px;
+  align-items: center;
+  min-height: 56px;
+}
+
+.brandMark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  color: var(--a2l-color-accent-strong);
+  background: var(--a2l-color-surface-chip);
+  border-radius: var(--a2l-radius-md);
+}
+
+.brandName {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
-  background: var(--a2l-color-surface);
-  border: 1px solid var(--a2l-color-border-subtle);
-  border-radius: var(--a2l-radius-lg);
+  color: var(--a2l-color-text);
+  font-size: var(--a2l-text-title-sm-size);
+  line-height: var(--a2l-text-title-sm-line);
+  font-weight: var(--a2l-text-title-sm-weight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
-  div {
-    display: grid;
-    grid-template-columns: 160px minmax(0, 1fr);
-    gap: var(--a2l-space-4);
-    padding: var(--a2l-space-4);
+.versionChip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 20px;
+  padding: 0 var(--a2l-space-2);
+  color: var(--a2l-color-text-muted);
+  background: var(--a2l-color-surface-chip);
+  border-radius: var(--a2l-radius-pill);
+  font-size: var(--a2l-text-caption-size);
+  line-height: 1;
+}
+
+.licenseTag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  color: var(--a2l-color-text-muted);
+  background: var(--a2l-color-surface-chip);
+  border-radius: var(--a2l-radius-pill);
+  font-size: var(--a2l-text-caption-size);
+  line-height: 1;
+}
+
+.row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 var(--a2l-space-5);
+}
+
+.rowIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--a2l-color-text-muted);
+}
+
+.rowKey {
+  flex: none;
+  width: 76px;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-body-sm-size);
+  line-height: var(--a2l-text-body-sm-line);
+}
+
+.rowValue {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-meta-size);
+  line-height: var(--a2l-text-meta-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowAction {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: var(--a2l-color-text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--a2l-radius-xs);
+}
+
+button.rowAction {
+  padding: 0;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--a2l-color-surface-subtle);
   }
 
-  div + div {
-    border-block-start: 1px solid var(--a2l-color-border-subtle);
-  }
-
-  dt {
-    color: var(--a2l-color-text-muted);
-  }
-
-  dd {
-    min-width: 0;
-    margin: 0;
-    overflow-wrap: anywhere;
+  &:focus-visible {
+    outline: 2px solid var(--a2l-color-focus);
+    outline-offset: -2px;
   }
 }

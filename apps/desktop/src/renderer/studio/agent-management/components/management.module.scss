@@ -42,10 +42,33 @@
 
 .content {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--a2l-space-4);
   width: 100%;
   padding: var(--a2l-space-5) var(--a2l-space-8);
+}
+
+.barBack {
+  flex: none;
+  color: var(--a2l-color-text-secondary);
+}
+
+.barNote {
+  display: inline-flex;
+  gap: var(--a2l-space-3);
+  align-items: center;
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-meta-size);
+  line-height: var(--a2l-text-meta-line);
+  white-space: nowrap;
+}
+
+.barNoteDivider {
+  flex: none;
+  width: 1px;
+  height: 11px;
+  background: var(--a2l-color-border-strong);
 }
 
 .card {

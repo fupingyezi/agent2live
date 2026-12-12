@@ -58,24 +58,31 @@ describe('settings pages', () => {
 
   it('loads about information', async () => {
     renderAt('/settings/about')
-    expect(await screen.findByText('0.1.0')).toBeInTheDocument()
+    expect(await screen.findByText('v0.1.0')).toBeInTheDocument()
     expect(screen.getByText('/tmp/agent2live')).toBeInTheDocument()
   })
 
-  it('renders capability-based permission groups', async () => {
+  it('renders capability switches from policy decisions', async () => {
     renderAt('/settings/permissions')
-    expect(await screen.findByRole('combobox', { name: '文件访问' })).toHaveAttribute('data-value', 'ask')
-    expect(screen.getByRole('combobox', { name: '网络访问' })).toHaveAttribute('data-value', 'deny')
-    expect(screen.getByRole('combobox', { name: '桌宠能力' })).toHaveAttribute('data-value', 'allow')
+    expect(await screen.findByRole('switch', { name: '文件：读取工作区' })).toHaveAttribute(
+      'aria-checked',
+      'true'
+    )
+    expect(screen.getByRole('switch', { name: '网络：访问外部接口' })).toHaveAttribute(
+      'aria-checked',
+      'false'
+    )
+    expect(screen.getByRole('switch', { name: '桌宠：桌宠调用资源' })).toHaveAttribute('aria-checked', 'true')
   })
 
   it('confirms before expanding a high-risk permission', async () => {
     const user = userEvent.setup()
     renderAt('/settings/permissions')
-    const network = await screen.findByRole('combobox', { name: '网络访问' })
-    await user.click(network)
-    await user.click(screen.getByRole('option', { name: '允许' }))
+    await user.click(await screen.findByRole('switch', { name: '网络：访问外部接口' }))
     expect(screen.getByRole('dialog')).toHaveTextContent('允许高风险权限')
-    expect(network).toHaveAttribute('data-value', 'deny')
+    expect(screen.getByRole('switch', { name: '网络：访问外部接口' })).toHaveAttribute(
+      'aria-checked',
+      'false'
+    )
   })
 })
