@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, protocol } from 'electron'
 import { join } from 'node:path'
-import { createPetWindow, createStudioWindow } from './windows'
+import { createStudioWindow } from './windows'
+import { getPetWindowController } from './pet-window'
 import { registerSecretIpc, registerWindowIpc } from './ipc'
 import { registerModelProtocol } from './model-protocol'
 import { registerCoreProtocol } from './core-protocol'
@@ -47,12 +48,12 @@ async function bootstrap(): Promise<void> {
     }
   }
   createStudioWindow()
-  if (shouldOpenPet()) createPetWindow()
+  if (shouldOpenPet()) getPetWindowController().open()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createStudioWindow()
-      if (shouldOpenPet()) createPetWindow()
+      if (shouldOpenPet()) getPetWindowController().open()
     }
   })
 }
@@ -76,7 +77,10 @@ if (!app.requestSingleInstanceLock()) {
       console.error('bootstrap failed', error)
     })
 
-  app.on('will-quit', () => stopSidecar())
+  app.on('will-quit', () => {
+    getPetWindowController().destroy()
+    stopSidecar()
+  })
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()

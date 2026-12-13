@@ -1,21 +1,28 @@
 import { app, dialog, ipcMain } from 'electron'
 import { readFile } from 'node:fs/promises'
-import { IPC_CHANNELS } from '@desktop/shared'
-import {
-  createPetWindow,
-  getPetWindow,
-  getPetWindowState,
-  getStudioWindow,
-  setPetClickThrough
-} from './windows'
+import { IPC_CHANNELS, type PetWindowBoundsInput } from '@desktop/shared'
+import { isId } from '@agent2live/contracts'
+import { getStudioWindow } from './windows'
 import { getSidecarInfo } from './sidecar'
 import { secretRefSchema, secretStoreSchema } from './schema'
 import { getSecretVault } from './secrets'
 import { storeCubismCore } from './cubism-core'
+import { getPetWindowController } from './pet-window'
+
+function openPetOptions(value: unknown): { launchId?: string } {
+  if (value === undefined || value === null) return {}
+  if (typeof value !== 'object') throw new Error('REQUEST_INVALID')
+  const launchId = (value as { launchId?: unknown }).launchId
+  if (launchId === undefined) return {}
+  if (typeof launchId !== 'string' || !isId('petLaunch', launchId)) {
+    throw new Error('REQUEST_INVALID')
+  }
+  return { launchId }
+}
 
 function assertPetSender(senderId: number): void {
-  const pet = getPetWindow()
-  if (!pet || pet.webContents.id !== senderId) {
+  const pet = getPetWindowController().getWindow()
+  if (pet === null || pet.webContents.id !== senderId) {
     throw new Error('window is not allowed to call pet IPC')
   }
 }
@@ -30,17 +37,34 @@ function assertStudioSender(senderId: number): void {
 export function registerWindowIpc(): void {
   ipcMain.handle(IPC_CHANNELS.getWindowState, (event) => {
     assertPetSender(event.sender.id)
-    return getPetWindowState()
+    return getPetWindowController().getState()
+  })
+  ipcMain.handle(IPC_CHANNELS.getPetWindowState, (event) => {
+    assertPetSender(event.sender.id)
+    return getPetWindowController().getState()
   })
   ipcMain.handle(IPC_CHANNELS.setClickThrough, (event, value: unknown) => {
     assertPetSender(event.sender.id)
     if (typeof value !== 'boolean') throw new Error('click-through value must be boolean')
-    return setPetClickThrough(value)
+    return getPetWindowController().setInteractive(!value)
   })
-  ipcMain.handle(IPC_CHANNELS.openPet, (event) => {
+  ipcMain.handle(IPC_CHANNELS.setPetInteractive, (event, value: unknown) => {
+    assertPetSender(event.sender.id)
+    if (typeof value !== 'boolean') throw new Error('REQUEST_INVALID')
+    return getPetWindowController().setInteractive(value)
+  })
+  ipcMain.handle(IPC_CHANNELS.setPetBounds, (event, value: unknown) => {
+    assertPetSender(event.sender.id)
+    return getPetWindowController().setBounds(value as PetWindowBoundsInput)
+  })
+  ipcMain.handle(IPC_CHANNELS.movePetBy, (event, dx: unknown, dy: unknown) => {
+    assertPetSender(event.sender.id)
+    if (typeof dx !== 'number' || typeof dy !== 'number') throw new Error('REQUEST_INVALID')
+    return getPetWindowController().moveBy(dx, dy)
+  })
+  ipcMain.handle(IPC_CHANNELS.openPet, (event, value: unknown) => {
     assertStudioSender(event.sender.id)
-    createPetWindow()
-    return getPetWindowState()
+    return getPetWindowController().open(openPetOptions(value))
   })
   ipcMain.handle(IPC_CHANNELS.selectCubismCore, async (event) => {
     assertStudioSender(event.sender.id)

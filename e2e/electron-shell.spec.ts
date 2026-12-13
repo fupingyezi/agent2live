@@ -48,16 +48,16 @@ test('studio and pet are isolated windows; pet click-through is switchable', asy
     const initial = await pet.evaluate(() => window.agent2live.getWindowState())
     expect(initial.transparent).toBe(true)
     expect(initial.alwaysOnTop).toBe(true)
-    expect(initial.clickThrough).toBe(false)
-
-    const enabled = await pet.evaluate(() => window.agent2live.setClickThrough(true))
-    expect(enabled.clickThrough).toBe(true)
-    await expect
-      .poll(() => pet.evaluate(() => window.agent2live.getWindowState().then((s) => s.clickThrough)))
-      .toBe(true)
+    expect(initial.clickThrough).toBe(true)
 
     const disabled = await pet.evaluate(() => window.agent2live.setClickThrough(false))
     expect(disabled.clickThrough).toBe(false)
+    await expect
+      .poll(() => pet.evaluate(() => window.agent2live.getWindowState().then((s) => s.clickThrough)))
+      .toBe(false)
+
+    const enabled = await pet.evaluate(() => window.agent2live.setClickThrough(true))
+    expect(enabled.clickThrough).toBe(true)
 
     const shot = await pet.screenshot({ omitBackground: true })
     const { data, info } = await sharp(shot).ensureAlpha().raw().toBuffer({ resolveWithObject: true })

@@ -13,5 +13,9 @@ describe('privileged app schemes', () => {
       'agent2live-model',
       'agent2live-core'
     ])
+    expect(register.mock.calls[0]?.[0].every(({ privileges }) => privileges?.secure === true)).toBe(true)
+    expect(register.mock.calls[0]?.[0].every(({ privileges }) => privileges?.supportFetchAPI === true)).toBe(
+      true
+    )
   })
 })

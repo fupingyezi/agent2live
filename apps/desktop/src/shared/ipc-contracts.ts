@@ -1,9 +1,15 @@
 import type { LocalServiceInfo } from '@agent2live/contracts'
+import type { PetWindowConfig } from '@agent2live/contracts'
 
 export const IPC_CHANNELS = {
   getWindowState: 'window:get-state',
+  getPetWindowState: 'window:get-pet-state',
   setClickThrough: 'window:set-click-through',
+  setPetInteractive: 'window:set-pet-interactive',
+  setPetBounds: 'window:set-pet-bounds',
+  movePetBy: 'window:move-pet-by',
   openPet: 'window:open-pet',
+  petLaunchChanged: 'window:pet-launch-changed',
   selectCubismCore: 'cubism:select-core',
   getLocalServiceInfo: 'local-service:get-info',
   secretStore: 'secrets:store',
@@ -13,18 +19,41 @@ export const IPC_CHANNELS = {
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
 
+export interface PetWindowBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 export interface PetWindowState {
   visible: boolean
   clickThrough: boolean
   alwaysOnTop: boolean
   transparent: boolean
   focused: boolean
+  bounds: PetWindowBounds
+}
+
+export interface OpenPetOptions {
+  launchId?: string
+}
+
+export interface PetWindowBoundsInput {
+  width: number
+  height: number
+  config: PetWindowConfig
 }
 
 export interface Agent2LiveBridge {
   getWindowState(): Promise<PetWindowState>
   setClickThrough(enabled: boolean): Promise<PetWindowState>
-  openPet(): Promise<PetWindowState>
+  getPetWindowState(): Promise<PetWindowState>
+  setPetInteractive(enabled: boolean): Promise<PetWindowState>
+  setPetBounds(input: PetWindowBoundsInput): Promise<PetWindowState>
+  movePetBy(dx: number, dy: number): Promise<PetWindowState>
+  openPet(options?: OpenPetOptions): Promise<PetWindowState>
+  onPetLaunch(listener: (launchId: string | null) => void): () => void
   cubismCoreUrl: string
   selectCubismCore(): Promise<{ imported: boolean }>
   getLocalServiceInfo(): Promise<LocalServiceInfo>
