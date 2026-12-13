@@ -13,6 +13,7 @@ interface Callbacks {
   onMetrics(metrics: Live2DMetrics): Promise<void>
   onReady(): Promise<void>
   onError(error: unknown): void
+  onModelChange?: ((model: LoadedLive2D | null) => void) | undefined
 }
 
 export function usePetCanvasModel(
@@ -42,6 +43,7 @@ export function usePetCanvasModel(
         loadedRef.current = loaded
         fittedRef.current = frame
         setReady(true)
+        callbacksRef.current.onModelChange?.(loaded)
         if (previous !== null && previous !== loaded) disposeModel(previous)
         void Promise.resolve(loaded.probe()).then((probe) => {
           window.__agent2liveProbe = probe
@@ -71,6 +73,7 @@ export function usePetCanvasModel(
       if (loadedRef.current !== null) disposeModel(loadedRef.current)
       loadedRef.current = null
       fittedRef.current = null
+      callbacksRef.current.onModelChange?.(null)
     },
     []
   )

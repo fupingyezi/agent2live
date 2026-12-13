@@ -11,7 +11,8 @@ const runtimeApi = vi.hoisted(() => ({
   getPetRuntime: vi.fn(),
   startPetLaunch: vi.fn(),
   commitPetLaunch: vi.fn(),
-  failPetLaunch: vi.fn()
+  failPetLaunch: vi.fn(),
+  savePetWindow: vi.fn()
 }))
 
 const live2d = vi.hoisted(() => ({
@@ -119,8 +120,26 @@ beforeEach(() => {
   })
   runtimeApi.commitPetLaunch.mockReset().mockResolvedValue(undefined)
   runtimeApi.failPetLaunch.mockReset().mockResolvedValue(undefined)
+  runtimeApi.savePetWindow.mockReset().mockResolvedValue(undefined)
   live2d.loadLive2DModel.mockReset()
   live2d.resizeStage.mockReset()
+})
+
+describe('Pet hover menu', () => {
+  it('opens when the model receives keyboard focus', async () => {
+    live2d.loadLive2DModel.mockResolvedValue(loadedModel())
+    render(<PetApp />)
+    const canvas = await screen.findByRole('button', { name: 'Live2D 桌宠' })
+    await waitFor(() => expect(canvas).toHaveAttribute('data-model-ready', 'true'))
+    const menu = screen.getByRole('navigation', { hidden: true })
+    expect(menu).toHaveAttribute('aria-label', '桌宠快捷入口')
+    expect(menu).toHaveAttribute('aria-hidden', 'true')
+    canvas.focus()
+    await waitFor(() => expect(menu).not.toHaveAttribute('aria-hidden'))
+    expect(screen.getByRole('button', { name: '聊天' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '任务状态' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '完整对话' })).toBeDisabled()
+  })
 })
 
 afterEach(() => {

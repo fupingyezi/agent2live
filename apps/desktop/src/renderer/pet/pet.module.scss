@@ -12,6 +12,53 @@
   display: block;
   pointer-events: none;
   background: transparent;
+
+  &:focus-visible {
+    outline: 2px solid var(--a2l-color-focus);
+    outline-offset: -2px;
+  }
+}
+
+.hoverAnchor {
+  position: absolute;
+  z-index: 30;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.hoverMenu {
+  display: flex;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  padding: var(--a2l-space-2) var(--a2l-space-1) var(--a2l-space-4);
+  opacity: 1;
+  pointer-events: auto;
+  transition:
+    opacity var(--a2l-motion-fast) var(--a2l-ease-standard),
+    transform var(--a2l-motion-fast) var(--a2l-ease-standard);
+
+  &[data-state='hidden'] {
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(4px);
+  }
+}
+
+.hoverButton {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-pill);
+  background: var(--a2l-color-surface);
+  box-shadow: var(--a2l-shadow-popover);
+  color: var(--a2l-color-text-secondary);
+
+  &:disabled {
+    opacity: 1;
+  }
 }
 
 .errorCard {

@@ -1,5 +1,12 @@
-import type { PetDto, PetLaunchDto, PetLaunchStartResult, PetRuntimeDto } from '@agent2live/contracts'
-import { ApiClient } from '@renderer/shared'
+import type {
+  PetDto,
+  PetLaunchDto,
+  PetLaunchStartResult,
+  PetRuntimeDto,
+  PetWindowConfig,
+  UpdatePetInput
+} from '@agent2live/contracts'
+import { ApiClient, ApiError } from '@renderer/shared'
 
 const api = new ApiClient({
   getLocalServiceInfo: () => window.agent2live.getLocalServiceInfo()
@@ -9,6 +16,18 @@ export function getPetRuntime(launchId: string | null, signal?: AbortSignal): Pr
   const path =
     launchId === null ? '/api/v1/pets/active/runtime' : `/api/v1/pet-launches/${encodeURIComponent(launchId)}`
   return api.request<PetRuntimeDto>(path, signal === undefined ? {} : { signal })
+}
+
+export function getPet(id: string, signal?: AbortSignal): Promise<PetDto> {
+  return api.request<PetDto>(`/api/v1/pets/${encodeURIComponent(id)}`, signal === undefined ? {} : { signal })
+}
+
+export function updatePet(id: string, input: UpdatePetInput, rowVersion: number): Promise<PetDto> {
+  return api.request<PetDto>(`/api/v1/pets/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: input,
+    ifMatch: rowVersion
+  })
 }
 
 export function commitPetLaunch(launchId: string, artifactHash: string): Promise<PetDto> {
@@ -29,4 +48,18 @@ export function failPetLaunch(launchId: string, errorCode: string): Promise<PetL
     method: 'POST',
     body: { errorCode }
   })
+}
+
+export async function savePetWindow(petId: string, window: PetWindowConfig): Promise<PetDto> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const current = await getPet(petId)
+    try {
+      return await updatePet(petId, { window }, current.rowVersion)
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== 'ROW_VERSION_CONFLICT' || attempt === 1) {
+        throw error
+      }
+    }
+  }
+  throw new Error('PET_WINDOW_SAVE_FAILED')
 }
