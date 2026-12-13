@@ -7,7 +7,10 @@ import styles from './PetPreview.module.scss'
 export interface PetPreviewProps {
   runtime: PetRuntimeDto
   scale: number
+  onStatusChange(status: PetPreviewStatus): void
 }
+
+export type PetPreviewStatus = 'loading' | 'ready' | 'error'
 
 const SAFE_MARGIN = 4
 
@@ -24,10 +27,14 @@ function renderModel(canvas: HTMLCanvasElement, loaded: LoadedLive2D, scale: num
   loaded.app.renderer.render(loaded.app.stage)
 }
 
-export const PetPreview: React.FC<PetPreviewProps> = ({ runtime, scale }) => {
+export const PetPreview: React.FC<PetPreviewProps> = ({ runtime, scale, onStatusChange }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const loadedRef = useRef<LoadedLive2D | null>(null)
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [status, setStatus] = useState<PetPreviewStatus>('loading')
+
+  useEffect(() => {
+    onStatusChange(status)
+  }, [onStatusChange, status])
 
   useEffect(() => {
     const canvas = canvasRef.current

@@ -18,10 +18,18 @@ const api = vi.hoisted(() => ({
   getPetRuntime: vi.fn()
 }))
 
+const live2d = vi.hoisted(() => ({
+  destroyStage: vi.fn(),
+  loadLive2DModel: vi.fn(),
+  resizeStage: vi.fn()
+}))
+
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
   ...api
 }))
+
+vi.mock('@agent2live/live2d-runtime', () => live2d)
 
 vi.mock('@studio/hooks', () => ({
   useAssetUrl: (assetId: string | null) => ({
@@ -125,6 +133,30 @@ beforeEach(() => {
     motionMap: {},
     modelError: null
   })
+  live2d.destroyStage.mockReset()
+  live2d.resizeStage.mockReset()
+  live2d.loadLive2DModel.mockReset().mockResolvedValue({
+    app: {
+      renderer: { render: vi.fn() },
+      stage: {}
+    },
+    metrics: () => ({
+      left: 10,
+      top: 20,
+      right: 110,
+      bottom: 220,
+      width: 100,
+      height: 200,
+      headAnchor: { x: 0, y: 0 },
+      viewport: { width: 120, height: 240 }
+    }),
+    model: {
+      destroy: vi.fn(),
+      scale: { set: vi.fn() },
+      x: 0,
+      y: 0
+    }
+  })
   Object.defineProperty(window, 'agent2live', {
     configurable: true,
     value: {
@@ -223,7 +255,7 @@ describe('pet settings', () => {
     expect(await screen.findByText('白芷')).toBeVisible()
     expect(screen.getByText('安静、直接，习惯先确认事实再回答。')).toBeVisible()
     expect(screen.queryByText('per_b')).toBeNull()
-    expect(screen.getByText('已绑定，未运行')).toBeVisible()
+    expect(await screen.findByText('已绑定，未运行')).toBeVisible()
   })
 
   it('reports preview failure and disabled runtime without claiming the model is running', async () => {
@@ -232,6 +264,14 @@ describe('pet settings', () => {
 
     expect(await screen.findByText('预览不可用')).toBeVisible()
     expect(screen.queryByText('模型运行正常')).toBeNull()
+  })
+
+  it('reports preview failure when runtime metadata succeeds but the model cannot load', async () => {
+    live2d.loadLive2DModel.mockRejectedValue(new Error('LIVE2D_MODEL_INVALID'))
+    renderSettings()
+
+    expect(await screen.findByText('预览不可用')).toBeVisible()
+    expect(screen.getByText('模型预览加载失败。')).toBeVisible()
   })
 
   it('starts a launch after replacement confirmation without committing locally', async () => {

@@ -4,7 +4,7 @@ export type { PetListItemProps } from './PetListItem'
 
 /** 桌宠设置页的实时模型预览。 */
 export { PetPreview } from './PetPreview'
-export type { PetPreviewProps } from './PetPreview'
+export type { PetPreviewProps, PetPreviewStatus } from './PetPreview'
 
 /** 桌宠设置分组。 */
 export { PetSettingsGroup } from './PetSettingsGroup'
