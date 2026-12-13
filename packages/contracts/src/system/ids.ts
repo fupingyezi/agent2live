@@ -50,6 +50,7 @@ export const ID_PREFIXES = {
   agentSandboxRun: 'asin',
   agentChildResult: 'acrs',
   agentRunInput: 'ainp',
+  memorySpace: 'msp',
   toolSource: 'tsrc',
   customToolVersion: 'ctv',
   externalAgent: 'xag',

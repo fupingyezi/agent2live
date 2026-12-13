@@ -96,6 +96,13 @@ export const createPetFromImportInputSchema = z
 
 export type CreatePetFromImportInput = z.infer<typeof createPetFromImportInputSchema>
 
+export const createPetInputSchema = z.discriminatedUnion('source', [
+  createPetFromBuildInputSchema.extend({ source: z.literal('live2d') }).strict(),
+  createPetFromImportInputSchema.extend({ source: z.literal('import') }).strict()
+])
+
+export type CreatePetInput = z.infer<typeof createPetInputSchema>
+
 export const updatePetInputSchema = z
   .object({
     name: petNameSchema.optional(),
@@ -107,6 +114,14 @@ export const updatePetInputSchema = z
   })
 
 export type UpdatePetInput = z.infer<typeof updatePetInputSchema>
+
+export interface PetListResponse {
+  items: PetDto[]
+}
+
+export interface PetEligibleModelListResponse {
+  items: PetEligibleModelDto[]
+}
 
 export const petRuntimeDtoSchema = z
   .object({

@@ -4,6 +4,7 @@ import { isId, newId } from '../../system/ids'
 import {
   createPetFromBuildInputSchema,
   createPetFromImportInputSchema,
+  createPetInputSchema,
   petDtoSchema,
   petEligibleModelDtoSchema,
   petRuntimeDtoSchema,
@@ -118,6 +119,14 @@ describe('pet mutation schemas', () => {
       })
     ).toMatchObject({ name: '白芷' })
     expect(() => createPetFromBuildInputSchema.parse({ extra: true })).toThrow()
+    expect(
+      createPetInputSchema.parse({
+        source: 'import',
+        importId: newId('petModelImport'),
+        name: '白芷'
+      })
+    ).toMatchObject({ source: 'import' })
+    expect(() => createPetInputSchema.parse({ source: 'unknown' })).toThrow()
     expect(() => updatePetInputSchema.parse({})).toThrow()
   })
 })
@@ -152,7 +161,14 @@ describe('pet launch schemas', () => {
 
 describe('pet IDs and errors', () => {
   it('registers stable pet ID prefixes and error codes', () => {
-    for (const kind of ['pet', 'personaVersion', 'runtimeBinding', 'petLaunch', 'petModelImport'] as const) {
+    for (const kind of [
+      'pet',
+      'personaVersion',
+      'runtimeBinding',
+      'petLaunch',
+      'petModelImport',
+      'memorySpace'
+    ] as const) {
       expect(isId(kind, newId(kind))).toBe(true)
     }
     expect(ERROR_REGISTRY.PET_MODEL_NOT_READY.httpStatus).toBe(409)

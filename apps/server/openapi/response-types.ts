@@ -1049,6 +1049,45 @@ export interface PetModelImportResult {
   }
 }
 
+export interface PetDto {
+  id: string
+  name: string
+  characterId: string
+  avatarAssetId: string | null
+  activeModelId: string
+  window: {
+    x: number
+    y: number
+    displayId: number
+    scale: number
+    clickThrough: boolean
+  }
+  enabled: boolean
+  lastStartedAt: number | null
+  rowVersion: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface PetEligibleModelDto {
+  buildId: string
+  artifactId: string
+  characterId: string
+  characterName: string
+  sourceKind: 'binder' | 'external_import'
+  releasedAt: number
+  previewAssetId: string | null
+  available: boolean
+}
+
+export interface PetListResponse {
+  items: PetDto[]
+}
+
+export interface PetEligibleModelListResponse {
+  items: PetEligibleModelDto[]
+}
+
 export const responseTypeNames = [
   'HealthResponse',
   'SseEvent',
@@ -1158,6 +1197,10 @@ export const responseTypeNames = [
   'PermissionPolicyResponse',
   'AboutResponse',
   'PetModelImportResult',
+  'PetDto',
+  'PetEligibleModelDto',
+  'PetListResponse',
+  'PetEligibleModelListResponse',
   'ProblemDetails',
   'PromptSpecV2',
   'PromptReference',
