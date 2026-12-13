@@ -26418,6 +26418,595 @@
           }
         }
       }
+    },
+    "/api/v1/pets/{id}/launches": {
+      "post": {
+        "operationId": "pets.launches.create",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "准备启用桌宠",
+        "description": "创建短时生效的 launch，不改变当前 enabled 桌宠。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^pet_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "PetLaunchStartResult response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PetLaunchStartResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pet-launches/{id}": {
+      "get": {
+        "operationId": "petLaunches.get",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "获取桌宠运行信息",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^petLaunch_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PetRuntimeDto response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PetRuntimeDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pet-launches/{id}/commit": {
+      "post": {
+        "operationId": "petLaunches.commit",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "提交桌宠启用",
+        "description": "模型 artifact 与 idle 校验通过后，原子替换当前 enabled 桌宠。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^petLaunch_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "artifactHash": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "idleReady": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "artifactHash",
+                  "idleReady"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "PetDto response",
+            "headers": {
+              "etag": {
+                "description": "Entity tag",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PetDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pet-launches/{id}/fail": {
+      "post": {
+        "operationId": "petLaunches.fail",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "记录桌宠启用失败",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^petLaunch_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "errorCode": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  }
+                },
+                "required": [
+                  "errorCode"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "PetLaunchDto response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PetLaunchDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -35519,6 +36108,212 @@
         "description": "当前可创建桌宠的模型构建",
         "example": {
           "items": []
+        }
+      },
+      "PetLaunchDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "启用请求 ID"
+          },
+          "petId": {
+            "type": "string",
+            "description": "桌宠 ID"
+          },
+          "artifactId": {
+            "type": "string",
+            "description": "模型产物 ID"
+          },
+          "bindingId": {
+            "type": "string",
+            "description": "运行时绑定 ID"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "committed",
+              "failed",
+              "expired"
+            ],
+            "description": "启用请求状态。取值：`pending` 等待模型装载确认；`committed` 已提交并启用；`failed` 模型装载失败；`expired` 启用请求已过期。"
+          },
+          "errorCode": {
+            "type": "string",
+            "nullable": true,
+            "description": "失败错误码"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "过期时间"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "创建时间"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "完成时间"
+          }
+        },
+        "required": [
+          "id",
+          "petId",
+          "artifactId",
+          "bindingId",
+          "status",
+          "errorCode",
+          "expiresAt",
+          "createdAt",
+          "finishedAt"
+        ],
+        "additionalProperties": false,
+        "title": "桌宠启用请求",
+        "description": "模型加载前创建、加载成功提交或失败结束的短生命周期请求",
+        "example": {
+          "id": "plt_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0",
+          "petId": "pet_01M9Q76H8B2D4E6F8G0H2J4K6M",
+          "artifactId": "mdl_01M9Q76H8C3E5F7G9H1J3K5M7N",
+          "bindingId": "rtb_01M9Q76H8D4F6G8H0J2K4M6N8P",
+          "status": "pending",
+          "errorCode": null,
+          "expiresAt": "2026-12-13T15:30:30+08:00",
+          "createdAt": "2026-12-13T15:30:00+08:00",
+          "finishedAt": null
+        }
+      },
+      "PetLaunchStartResult": {
+        "type": "object",
+        "properties": {
+          "launchId": {
+            "type": "string",
+            "description": "启用请求 ID"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "过期时间"
+          }
+        },
+        "required": [
+          "launchId",
+          "expiresAt"
+        ],
+        "additionalProperties": false,
+        "title": "桌宠启用准备结果",
+        "description": "打开运行窗口前取得的短时启用请求",
+        "example": {
+          "launchId": "plt_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0",
+          "expiresAt": "2026-12-13T15:30:30+08:00"
+        }
+      },
+      "PetRuntimeDto": {
+        "type": "object",
+        "properties": {
+          "petId": {
+            "type": "string",
+            "description": "桌宠 ID"
+          },
+          "artifactId": {
+            "type": "string",
+            "description": "模型产物 ID"
+          },
+          "bindingId": {
+            "type": "string",
+            "description": "运行时绑定 ID"
+          },
+          "personaVersionId": {
+            "type": "string",
+            "description": "人格版本 ID"
+          },
+          "modelUrl": {
+            "type": "string",
+            "description": "受控模型 URL"
+          },
+          "window": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "displayId": {
+                "type": "number"
+              },
+              "scale": {
+                "type": "number"
+              },
+              "clickThrough": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "displayId",
+              "scale",
+              "clickThrough"
+            ],
+            "additionalProperties": false,
+            "description": "窗口配置"
+          },
+          "motionMap": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "动作意图映射"
+          },
+          "modelError": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "additionalProperties": false,
+            "description": "当前模型错误"
+          }
+        },
+        "required": [
+          "petId",
+          "artifactId",
+          "bindingId",
+          "personaVersionId",
+          "modelUrl",
+          "window",
+          "motionMap",
+          "modelError"
+        ],
+        "additionalProperties": false,
+        "title": "桌宠运行信息",
+        "description": "Pet renderer 加载模型所需的受控 URL、绑定快照与窗口配置",
+        "example": {
+          "petId": "pet_01M9Q76H8B2D4E6F8G0H2J4K6M",
+          "artifactId": "mdl_01M9Q76H8C3E5F7G9H1J3K5M7N",
+          "bindingId": "rtb_01M9Q76H8D4F6G8H0J2K4M6N8P",
+          "personaVersionId": "per_01M9Q76H8E5G7H9J1K3M5N7P9Q",
+          "modelUrl": "agent2live-model://models/bld_example/Haru.model3.json",
+          "window": {
+            "x": 1084,
+            "y": 300,
+            "displayId": 1,
+            "scale": 1,
+            "clickThrough": false
+          },
+          "motionMap": {},
+          "modelError": null
         }
       },
       "PromptRequirement": {

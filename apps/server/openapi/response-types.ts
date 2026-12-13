@@ -1088,6 +1088,34 @@ export interface PetEligibleModelListResponse {
   items: PetEligibleModelDto[]
 }
 
+export interface PetLaunchDto {
+  id: string
+  petId: string
+  artifactId: string
+  bindingId: string
+  status: 'pending' | 'committed' | 'failed' | 'expired'
+  errorCode: string | null
+  expiresAt: number
+  createdAt: number
+  finishedAt: number | null
+}
+
+export interface PetLaunchStartResult {
+  launchId: string
+  expiresAt: number
+}
+
+export interface PetRuntimeDto {
+  petId: string
+  artifactId: string
+  bindingId: string
+  personaVersionId: string
+  modelUrl: string
+  window: PetDto['window']
+  motionMap: Record<string, string>
+  modelError: { code: string } | null
+}
+
 export const responseTypeNames = [
   'HealthResponse',
   'SseEvent',
@@ -1201,6 +1229,9 @@ export const responseTypeNames = [
   'PetEligibleModelDto',
   'PetListResponse',
   'PetEligibleModelListResponse',
+  'PetLaunchDto',
+  'PetLaunchStartResult',
+  'PetRuntimeDto',
   'ProblemDetails',
   'PromptSpecV2',
   'PromptReference',

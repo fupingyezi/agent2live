@@ -46,6 +46,12 @@ export const enumValueMeanings: Record<string, Record<string, string>> = {
     cancelled: '已取消',
     unknown_outcome: '结果未知，需要人工核对'
   },
+  'pending|committed|failed|expired': {
+    pending: '等待模型装载确认',
+    committed: '已提交并启用',
+    failed: '模型装载失败',
+    expired: '启用请求已过期'
+  },
   'model|tool_workflow': {
     model: '模型循环执行',
     tool_workflow: '固定工具工作流执行'

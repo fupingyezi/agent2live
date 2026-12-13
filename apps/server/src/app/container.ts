@@ -142,7 +142,7 @@ import {
   type SeeThroughProviderFactory,
   type SeeThroughRemoteProviderMode
 } from '../domains/live2d'
-import { PetModelImportService, PetService } from '../domains/pet'
+import { PetLaunchService, PetModelImportService, PetService } from '../domains/pet'
 import { AppError } from '../platform/errors'
 import { withEvents } from '../platform/services/events-buffer'
 
@@ -254,6 +254,7 @@ export interface Services {
   live2dBuilds: Live2DBuildService
   live2dModelImports: ExternalModelImportService
   petModelImports: PetModelImportService
+  petLaunches: PetLaunchService
   pets: PetService
   live2dModelPreviews: ModelPreviewService
   live2dDocuments: Live2DDocumentService
@@ -923,6 +924,14 @@ export function createServices(deps: ServiceDeps): Services {
     characters,
     briefs
   })
+  const petLaunches = new PetLaunchService({
+    db,
+    clock,
+    events,
+    audit,
+    pets,
+    previews: live2dModelPreviews
+  })
   const inProcessBinder =
     deps.binder ??
     (fakeBinderConfig === null
@@ -1005,6 +1014,7 @@ export function createServices(deps: ServiceDeps): Services {
     live2dBuilds,
     live2dModelImports,
     petModelImports,
+    petLaunches,
     pets,
     live2dModelPreviews,
     live2dDocuments,

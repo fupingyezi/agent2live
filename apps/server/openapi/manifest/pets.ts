@@ -1,4 +1,9 @@
-import { createPetInputSchema, updatePetInputSchema } from '@agent2live/contracts'
+import {
+  commitPetLaunchInputSchema,
+  createPetInputSchema,
+  failPetLaunchInputSchema,
+  updatePetInputSchema
+} from '@agent2live/contracts'
 import { empty, id, json, params, type OperationSpec } from './types'
 
 export const petOperations: OperationSpec[] = [
@@ -77,5 +82,50 @@ export const petOperations: OperationSpec[] = [
     request: { kind: 'multipart-file', fileField: 'file', mediaTypes: ['application/zip'] },
     headers: ['idempotency-key'],
     responses: { 200: json('PetModelImportResult'), 201: json('PetModelImportResult') }
+  },
+  {
+    group: 'pet',
+    method: 'POST',
+    path: '/api/v1/pets/:id/launches',
+    operationId: 'pets.launches.create',
+    tag: '桌宠',
+    summary: '准备启用桌宠',
+    description: '创建短时生效的 launch，不改变当前 enabled 桌宠。',
+    params: params({ id: id('pet') }),
+    responses: { 201: json('PetLaunchStartResult') }
+  },
+  {
+    group: 'pet',
+    method: 'GET',
+    path: '/api/v1/pet-launches/:id',
+    operationId: 'petLaunches.get',
+    tag: '桌宠',
+    summary: '获取桌宠运行信息',
+    params: params({ id: id('petLaunch') }),
+    responses: { 200: json('PetRuntimeDto') }
+  },
+  {
+    group: 'pet',
+    method: 'POST',
+    path: '/api/v1/pet-launches/:id/commit',
+    operationId: 'petLaunches.commit',
+    tag: '桌宠',
+    summary: '提交桌宠启用',
+    description: '模型 artifact 与 idle 校验通过后，原子替换当前 enabled 桌宠。',
+    params: params({ id: id('petLaunch') }),
+    request: { kind: 'json', schema: commitPetLaunchInputSchema },
+    responseHeaders: ['etag'],
+    responses: { 200: json('PetDto') }
+  },
+  {
+    group: 'pet',
+    method: 'POST',
+    path: '/api/v1/pet-launches/:id/fail',
+    operationId: 'petLaunches.fail',
+    tag: '桌宠',
+    summary: '记录桌宠启用失败',
+    params: params({ id: id('petLaunch') }),
+    request: { kind: 'json', schema: failPetLaunchInputSchema },
+    responses: { 200: json('PetLaunchDto') }
   }
 ]

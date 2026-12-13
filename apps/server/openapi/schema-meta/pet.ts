@@ -80,6 +80,74 @@ export const petSchemaMeta: Record<string, SchemaMeta> = {
       items: '模型条目'
     }
   },
+  PetLaunchDto: {
+    title: '桌宠启用请求',
+    description: '模型加载前创建、加载成功提交或失败结束的短生命周期请求',
+    example: {
+      id: 'plt_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0',
+      petId: 'pet_01M9Q76H8B2D4E6F8G0H2J4K6M',
+      artifactId: 'mdl_01M9Q76H8C3E5F7G9H1J3K5M7N',
+      bindingId: 'rtb_01M9Q76H8D4F6G8H0J2K4M6N8P',
+      status: 'pending',
+      errorCode: null,
+      expiresAt: '2026-12-13T15:30:30+08:00',
+      createdAt: '2026-12-13T15:30:00+08:00',
+      finishedAt: null
+    },
+    properties: {
+      id: '启用请求 ID',
+      petId: '桌宠 ID',
+      artifactId: '模型产物 ID',
+      bindingId: '运行时绑定 ID',
+      status: '启用请求状态',
+      errorCode: '失败错误码',
+      expiresAt: '过期时间',
+      createdAt: '创建时间',
+      finishedAt: '完成时间'
+    }
+  },
+  PetLaunchStartResult: {
+    title: '桌宠启用准备结果',
+    description: '打开运行窗口前取得的短时启用请求',
+    example: {
+      launchId: 'plt_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0',
+      expiresAt: '2026-12-13T15:30:30+08:00'
+    },
+    properties: {
+      launchId: '启用请求 ID',
+      expiresAt: '过期时间'
+    }
+  },
+  PetRuntimeDto: {
+    title: '桌宠运行信息',
+    description: 'Pet renderer 加载模型所需的受控 URL、绑定快照与窗口配置',
+    example: {
+      petId: 'pet_01M9Q76H8B2D4E6F8G0H2J4K6M',
+      artifactId: 'mdl_01M9Q76H8C3E5F7G9H1J3K5M7N',
+      bindingId: 'rtb_01M9Q76H8D4F6G8H0J2K4M6N8P',
+      personaVersionId: 'per_01M9Q76H8E5G7H9J1K3M5N7P9Q',
+      modelUrl: 'agent2live-model://models/bld_example/Haru.model3.json',
+      window: {
+        x: 1084,
+        y: 300,
+        displayId: 1,
+        scale: 1,
+        clickThrough: false
+      },
+      motionMap: {},
+      modelError: null
+    },
+    properties: {
+      petId: '桌宠 ID',
+      artifactId: '模型产物 ID',
+      bindingId: '运行时绑定 ID',
+      personaVersionId: '人格版本 ID',
+      modelUrl: '受控模型 URL',
+      window: '窗口配置',
+      motionMap: '动作意图映射',
+      modelError: '当前模型错误'
+    }
+  },
   PetModelImportResult: {
     title: '桌宠外部模型导入结果',
     description: '通过静态校验、可在后续创建桌宠时使用的独立 Live2D 模型产物',

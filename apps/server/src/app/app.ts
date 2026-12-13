@@ -38,7 +38,7 @@ import {
   registerPromptSyncRoutes
 } from '../domains/prompt'
 import { registerProviderRoutes } from '../domains/provider'
-import { registerPetModelImportRoutes, registerPetRoutes } from '../domains/pet'
+import { registerPetLaunchRoutes, registerPetModelImportRoutes, registerPetRoutes } from '../domains/pet'
 import { registerSkillRoutes } from '../application/skills/routes'
 import { registerExtensionRoutes } from '../application/extensions'
 import type { Services } from './container'
@@ -275,6 +275,7 @@ export function registerDomainRoutes(
       live2dRigAgent: services.live2dRigAgent
     })
     registerPetModelImportRoutes(scope, { modelImports: services.petModelImports })
+    registerPetLaunchRoutes(scope, { launches: services.petLaunches })
     registerPetRoutes(scope, { pets: services.pets })
     registerForkRoutes(scope, {
       forks: services.forks,
