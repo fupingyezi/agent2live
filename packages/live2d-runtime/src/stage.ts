@@ -19,6 +19,12 @@ export function initStage(canvas: HTMLCanvasElement): PIXI.Application {
   return app
 }
 
+export function resizeStage(canvas: HTMLCanvasElement, width: number, height: number): void {
+  if (!app || app.view !== canvas) return
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return
+  app.renderer.resize(width, height)
+}
+
 export function destroyStage(): void {
   app?.destroy(false)
   app = null

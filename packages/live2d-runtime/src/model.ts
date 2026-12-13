@@ -2,6 +2,8 @@ import type { Live2DModel } from 'pixi-live2d-display-lipsyncpatch'
 import type { Application } from 'pixi.js'
 import { live2DExperienceAction, type Live2DExperienceId } from './experience'
 import { loadCubismCore } from './loader'
+import type { Live2DMetrics } from './metrics'
+import { createLive2DGeometry } from './model-geometry'
 import { initStage } from './stage'
 import { probeMoc3, readCoreVersion, type MocProbe } from './probe'
 
@@ -29,6 +31,8 @@ export interface Live2DProbe extends MocProbe {
 export interface LoadedLive2D {
   model: Live2DModel
   app: Application
+  metrics(): Live2DMetrics
+  hitTest(clientX: number, clientY: number): boolean
   probe(): Promise<Live2DProbe>
   playExperience(id: Live2DExperienceId): Promise<boolean>
 }
@@ -53,6 +57,24 @@ function fitModel(app: Application, model: Live2DModel): void {
   model.y = height
 }
 
+function readModelCapabilities(model: Live2DModel): {
+  definitions: Record<string, unknown[]>
+  motionGroups: string[]
+  expressions: string[]
+} {
+  const definitions = model.internalModel.motionManager.definitions as Record<string, unknown[]>
+  const settings = model.internalModel.settings as unknown as {
+    expressions?: Array<{ Name?: string; name?: string }>
+  }
+  return {
+    definitions,
+    motionGroups: Object.keys(definitions).filter((group) => group.trim().length > 0),
+    expressions: (settings.expressions ?? [])
+      .map((expression) => expression.Name ?? expression.name ?? '')
+      .filter((name) => name.length > 0)
+  }
+}
+
 export async function loadLive2DModel(
   canvas: HTMLCanvasElement,
   url: string,
@@ -74,15 +96,9 @@ export async function loadLive2DModel(
     console.warn('idle motion failed to start', error)
   }
   const mocUrl = await mocUrlFor(url)
-  const definitions = model.internalModel.motionManager.definitions as Record<string, unknown[]>
-  const settings = model.internalModel.settings as unknown as {
-    expressions?: Array<{ Name?: string; name?: string }>
-  }
-  const motionGroups = Object.keys(definitions).filter((group) => group.trim().length > 0)
-  const expressions = (settings.expressions ?? [])
-    .map((expression) => expression.Name ?? expression.name ?? '')
-    .filter((name) => name.length > 0)
+  const { definitions, motionGroups, expressions } = readModelCapabilities(model)
   const coreModel = model.internalModel.coreModel as unknown as ParameterModel
+  const geometry = createLive2DGeometry(model, app)
   let manual: ManualExperience | null = null
   const stopManual = (): void => {
     manual?.reset()
@@ -166,6 +182,8 @@ export async function loadLive2DModel(
   return {
     model,
     app,
+    metrics: geometry.metrics,
+    hitTest: geometry.hitTest,
     playExperience,
     async probe() {
       const moc = await probeMoc3(mocUrl)
