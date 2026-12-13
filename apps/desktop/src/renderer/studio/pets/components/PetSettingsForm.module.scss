@@ -1,0 +1,43 @@
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-4);
+}
+
+.row {
+  display: flex;
+  min-height: 52px;
+  gap: var(--a2l-space-4);
+  align-items: center;
+  padding: var(--a2l-space-2) 0;
+  border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.rowLabel {
+  flex: 1 1 auto;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-body-sm-size);
+  line-height: var(--a2l-text-body-sm-line);
+}
+
+.rowControl {
+  display: flex;
+  min-width: 0;
+  max-width: 62%;
+  flex: 0 1 auto;
+  gap: var(--a2l-space-2);
+  align-items: center;
+}
+
+.value {
+  overflow: hidden;
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-body-sm-size);
+  line-height: var(--a2l-text-body-sm-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -1,0 +1,27 @@
+.preview {
+  position: relative;
+  display: flex;
+  min-height: 420px;
+  overflow: auto;
+  align-items: center;
+  justify-content: center;
+  padding: var(--a2l-space-5);
+  background: var(--a2l-color-surface-subtle);
+  border-radius: var(--a2l-radius-lg);
+}
+
+.canvas {
+  display: block;
+  max-width: 100%;
+  flex: 0 0 auto;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--a2l-space-4);
+  pointer-events: none;
+}

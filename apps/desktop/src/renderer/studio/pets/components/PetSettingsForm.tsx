@@ -1,0 +1,106 @@
+import React from 'react'
+import { Button, Input, Slider, Switch } from '@agent2live/ui-kit'
+import type { PetDto } from '../api'
+import { PetSettingsGroup } from './PetSettingsGroup'
+import styles from './PetSettingsForm.module.scss'
+
+export interface PetSettingsFormProps {
+  pet: PetDto
+  personaVersionId: string | null
+  scale: number
+  name: string
+  busy: boolean
+  onNameChange(name: string): void
+  onSaveName(): void
+  onScaleChange(scale: number): void
+  onScaleCommit(scale: number): void
+  onClickThroughChange(enabled: boolean): void
+}
+
+interface SettingRowProps {
+  label: string
+  children: React.ReactNode
+}
+
+const SettingRow: React.FC<SettingRowProps> = ({ label, children }) => (
+  <div className={styles.row}>
+    <span className={styles.rowLabel}>{label}</span>
+    <span className={styles.rowControl}>{children}</span>
+  </div>
+)
+
+const BasicSettings: React.FC<PetSettingsFormProps> = (props) => (
+  <PetSettingsGroup title="基本信息">
+    <SettingRow label="桌宠名称">
+      <Input value={props.name} maxLength={100} onValueChange={props.onNameChange} aria-label="桌宠名称" />
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={props.busy || props.name.trim().length === 0 || props.name.trim() === props.pet.name}
+        onClick={props.onSaveName}
+      >
+        保存
+      </Button>
+    </SettingRow>
+    <SettingRow label="模型">
+      <span className={styles.value}>Live2D</span>
+    </SettingRow>
+  </PetSettingsGroup>
+)
+
+const WindowSettings: React.FC<PetSettingsFormProps> = (props) => (
+  <PetSettingsGroup title="窗口与交互">
+    <SettingRow label="窗口大小">
+      <Slider
+        aria-label="桌宠缩放"
+        min={50}
+        max={200}
+        step={5}
+        value={Math.round(props.scale * 100)}
+        onValueChange={(value) => props.onScaleChange(value / 100)}
+        onValueCommit={(value) => props.onScaleCommit(value / 100)}
+      />
+    </SettingRow>
+    <SettingRow label="鼠标穿透">
+      <Switch
+        aria-label="鼠标穿透"
+        checked={props.pet.window.clickThrough}
+        onCheckedChange={props.onClickThroughChange}
+      />
+    </SettingRow>
+  </PetSettingsGroup>
+)
+
+const RuntimeSettings: React.FC<PetSettingsFormProps> = (props) => (
+  <>
+    <PetSettingsGroup title="人格与聊天">
+      <SettingRow label="人物设定">
+        <span className={styles.value}>{props.personaVersionId ?? '正在读取'}</span>
+      </SettingRow>
+      <SettingRow label="聊天模型">
+        <span className={styles.value}>尚未配置</span>
+      </SettingRow>
+    </PetSettingsGroup>
+    <PetSettingsGroup title="任务与记录" description="任务监听、记忆和完整聊天记录将在后续能力中接入。">
+      <SettingRow label="显示头顶任务条">
+        <span className={styles.value}>后续接入</span>
+      </SettingRow>
+      <SettingRow label="任务完成提醒">
+        <span className={styles.value}>后续接入</span>
+      </SettingRow>
+    </PetSettingsGroup>
+    <PetSettingsGroup title="诊断">
+      <SettingRow label="模型状态">
+        <span className={styles.value}>{props.busy ? '正在保存' : '模型运行正常'}</span>
+      </SettingRow>
+    </PetSettingsGroup>
+  </>
+)
+
+export const PetSettingsForm: React.FC<PetSettingsFormProps> = (props) => (
+  <div className={styles.settings}>
+    <BasicSettings {...props} />
+    <WindowSettings {...props} />
+    <RuntimeSettings {...props} />
+  </div>
+)

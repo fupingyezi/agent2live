@@ -1,15 +1,21 @@
 // @vitest-environment jsdom
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
   listPets: vi.fn(),
-  patchPet: vi.fn()
+  getPet: vi.fn(),
+  patchPet: vi.fn(),
+  listEligibleModels: vi.fn(),
+  createPet: vi.fn(),
+  importPetModel: vi.fn(),
+  startPetLaunch: vi.fn(),
+  getPetLaunchRuntime: vi.fn()
 }))
 
 vi.mock('../api', async (importOriginal) => ({
@@ -26,8 +32,10 @@ vi.mock('@studio/hooks', () => ({
   })
 }))
 
-import { PetsPage } from '@studio/routes'
+import { PetSettingsPage, PetsPage } from '@studio/routes'
 import { PetListItem } from '../components'
+import { CreatePetModal } from '../components/CreatePetModal'
+import { ConfirmReplacePetModal } from '../components/ConfirmReplacePetModal'
 import type { PetDto } from '../api'
 
 afterEach(() => {
@@ -78,9 +86,50 @@ function renderPage(): void {
   )
 }
 
+function renderSettings(): void {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } }
+  })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={['/pets/pet_b']}>
+        <Routes>
+          <Route path="/pets/:id" element={<PetSettingsPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>
+  )
+}
+
 beforeEach(() => {
   api.listPets.mockReset().mockResolvedValue([disabledPet, enabledPet])
+  api.getPet.mockReset().mockResolvedValue(disabledPet)
   api.patchPet.mockReset()
+  api.listEligibleModels.mockReset().mockResolvedValue([])
+  api.createPet.mockReset()
+  api.importPetModel.mockReset()
+  api.startPetLaunch.mockReset().mockResolvedValue({
+    launchId: 'lch_white',
+    expiresAt: '2026-12-13T10:10:30.000Z'
+  })
+  api.getPetLaunchRuntime.mockReset().mockResolvedValue({
+    petId: disabledPet.id,
+    artifactId: disabledPet.activeModelId,
+    artifactHash: 'a'.repeat(64),
+    bindingId: 'rtb_b',
+    personaVersionId: 'per_b',
+    modelUrl: 'agent2live-model://models/preview/model3.json',
+    window: disabledPet.window,
+    motionMap: {},
+    modelError: null
+  })
+  Object.defineProperty(window, 'agent2live', {
+    configurable: true,
+    value: {
+      openPet: vi.fn().mockResolvedValue({}),
+      cubismCoreUrl: 'agent2live-core://core/live2dcubismcore.min.js'
+    }
+  })
 })
 
 describe('pet list', () => {
@@ -124,5 +173,80 @@ describe('pet list', () => {
     await waitFor(() => expect(screen.getByText('还没有桌宠')).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: '从 Live2D 模型创建' }))
     expect(screen.getByTestId('location')).toHaveTextContent('/pets?create=live2d')
+  })
+})
+
+describe('pet creation', () => {
+  it('disables an unavailable model in the create dialog', async () => {
+    api.listEligibleModels.mockResolvedValue([
+      {
+        buildId: 'bld_ready',
+        artifactId: 'mdl_ready',
+        characterId: 'chr_a',
+        characterName: '紫苑',
+        sourceKind: 'binder',
+        releasedAt: '2026-12-13T09:00:00.000Z',
+        previewAssetId: 'ast_ready',
+        available: true
+      },
+      {
+        buildId: 'bld_unavailable',
+        artifactId: 'mdl_unavailable',
+        characterId: 'chr_b',
+        characterName: '霜序',
+        sourceKind: 'binder',
+        releasedAt: '2026-12-12T09:00:00.000Z',
+        previewAssetId: null,
+        available: false
+      }
+    ])
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } }
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CreatePetModal open initialMode="live2d" onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>
+    )
+
+    expect(await screen.findByRole('radio', { name: /已完成/ })).toBeEnabled()
+    expect(screen.getByRole('radio', { name: /不可用/ })).toBeDisabled()
+  })
+})
+
+describe('pet settings', () => {
+  it('starts a launch after replacement confirmation without committing locally', async () => {
+    const user = userEvent.setup()
+    renderSettings()
+
+    await user.click(await screen.findByRole('button', { name: '启用桌宠' }))
+    const dialog = screen.getByRole('dialog', { name: '替换当前桌宠' })
+    expect(dialog).toBeVisible()
+    await user.click(within(dialog).getByRole('button', { name: '启用' }))
+
+    await waitFor(() => expect(api.startPetLaunch).toHaveBeenCalledWith('pet_b'))
+    expect(window.agent2live.openPet).toHaveBeenCalledWith({
+      launchId: 'lch_white'
+    })
+    expect(api.patchPet).not.toHaveBeenCalled()
+  })
+
+  it('renders the replacement dialog with an explicit cancel path', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    const onConfirm = vi.fn().mockResolvedValue(undefined)
+    render(
+      <ConfirmReplacePetModal
+        target={disabledPet}
+        current={enabledPet}
+        onClose={onClose}
+        onConfirm={onConfirm}
+      />
+    )
+
+    expect(screen.getByText('启用操作会替换当前显示的桌宠，是否启用？')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    expect(onClose).toHaveBeenCalled()
+    expect(onConfirm).not.toHaveBeenCalled()
   })
 })

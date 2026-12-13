@@ -1,0 +1,66 @@
+.modal {
+  width: min(480px, calc(100vw - var(--a2l-space-8)));
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-3);
+  margin-top: var(--a2l-space-4);
+}
+
+.models {
+  max-height: 250px;
+  overflow-y: auto;
+}
+
+.modelOption {
+  display: flex;
+  width: 100%;
+  gap: var(--a2l-space-4);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.modelOption > span:first-child {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.modelOption strong {
+  color: var(--a2l-color-text);
+  font-size: var(--a2l-text-body-size);
+  font-weight: var(--a2l-text-label-weight);
+}
+
+.modelOption small,
+.dropMeta {
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-meta-size);
+}
+
+.modelOption[data-state='unavailable'] {
+  color: var(--a2l-color-disabled-text);
+}
+
+.dropTitle {
+  display: block;
+  color: var(--a2l-color-text);
+  font-size: var(--a2l-text-body-size);
+  font-weight: var(--a2l-text-label-weight);
+}
+
+.dropMeta {
+  display: block;
+  margin-top: var(--a2l-space-1);
+}
+
+.nameField {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-body-sm-size);
+}

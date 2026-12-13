@@ -4,6 +4,9 @@ export { CharactersPage } from './CharactersPage'
 /** 桌宠总览页，展示已创建桌宠并进入创建或设置流程。 */
 export { PetsPage } from './PetsPage'
 
+/** 桌宠设置页，预览模型并配置窗口、人格和运行选项。 */
+export { PetSettingsPage } from './PetSettingsPage'
+
 /** 新建角色页，收集角色基础信息并创建角色。 */
 export { NewCharacterPage } from './NewCharacterPage'
 
