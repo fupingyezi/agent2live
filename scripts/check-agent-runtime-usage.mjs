@@ -139,6 +139,8 @@ export const RULES = [
     pattern: /\b(provider|chatProvider|imageProvider)\.generate\s*\(/,
     allow: [
       'apps/server/src/application/agent/gateway-provider.ts',
+      // 图像工具共用同一层字节摘要校验；调用方仍是 Agent 工具回调。
+      'apps/server/src/application/agent/image-provider.ts',
       // 健康探针必须直接调用 provider，它们是 Provider 可用性的唯一观测点。
       'apps/server/src/domains/provider/services/provider-probes.ts',
       // image.generate 工具的宿主实现只在共享运行的工具执行内调用图像 Provider。

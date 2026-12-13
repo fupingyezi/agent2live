@@ -93,7 +93,7 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
           className={styles.hoverAnchor!}
           style={{
             left: metrics.headAnchor.x,
-            bottom: metrics.viewport.height - metrics.headAnchor.y + 8
+            top: Math.max(4, metrics.headAnchor.y - 44)
           }}
         >
           <PetHoverMenu visible={interaction.menuVisible} enabled={MENU_ENABLED} onSelect={() => undefined} />

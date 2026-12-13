@@ -161,6 +161,7 @@ beforeEach(() => {
     configurable: true,
     value: {
       openPet: vi.fn().mockResolvedValue({}),
+      syncPetWindow: vi.fn().mockResolvedValue({}),
       cubismCoreUrl: 'agent2live-core://core/live2dcubismcore.min.js'
     }
   })
@@ -255,7 +256,7 @@ describe('pet settings', () => {
     expect(await screen.findByText('白芷')).toBeVisible()
     expect(screen.getByText('安静、直接，习惯先确认事实再回答。')).toBeVisible()
     expect(screen.queryByText('per_b')).toBeNull()
-    expect(await screen.findByText('已绑定，未运行')).toBeVisible()
+    expect(await screen.findByText('预览不可用')).toBeVisible()
   })
 
   it('reports preview failure and disabled runtime without claiming the model is running', async () => {

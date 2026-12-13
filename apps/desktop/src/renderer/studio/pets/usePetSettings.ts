@@ -55,6 +55,7 @@ function usePetSettingsActions(id: string, pet: ReturnType<typeof usePetSettings
     setError(null)
     try {
       const updated = await patchPet(pet.id, input, pet.rowVersion)
+      if (input.window !== undefined) await window.agent2live.syncPetWindow(input.window)
       queryClient.setQueryData(petKeys.detail(id), updated)
       await refresh()
     } catch (reason) {

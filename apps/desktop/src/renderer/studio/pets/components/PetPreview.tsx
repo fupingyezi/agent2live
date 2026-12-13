@@ -12,17 +12,16 @@ export interface PetPreviewProps {
 
 export type PetPreviewStatus = 'loading' | 'ready' | 'error'
 
-const SAFE_MARGIN = 4
-
 function renderModel(canvas: HTMLCanvasElement, loaded: LoadedLive2D, scale: number): void {
+  const host = canvas.parentElement
+  if (host === null) return
   const metrics = loaded.metrics()
-  const width = Math.max(1, Math.ceil(metrics.width * scale)) + SAFE_MARGIN * 2
-  const height = Math.max(1, Math.ceil(metrics.height * scale)) + SAFE_MARGIN * 2
-  loaded.model.scale.set(scale)
-  loaded.model.x = SAFE_MARGIN - (metrics.left - metrics.viewport.width / 2) * scale
-  loaded.model.y = SAFE_MARGIN - (metrics.top - metrics.viewport.height) * scale
-  canvas.style.width = `${String(width)}px`
-  canvas.style.height = `${String(height)}px`
+  const width = Math.max(1, host.clientWidth - 32)
+  const height = Math.max(1, host.clientHeight - 32)
+  const fit = Math.min(width / metrics.width, height / metrics.height) * scale
+  loaded.model.scale.set(fit)
+  loaded.model.anchor.set(0.5, 0.5)
+  loaded.model.position.set(width / 2, height / 2)
   resizeStage(canvas, width, height)
   loaded.app.renderer.render(loaded.app.stage)
 }

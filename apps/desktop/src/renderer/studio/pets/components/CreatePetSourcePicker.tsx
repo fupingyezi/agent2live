@@ -63,7 +63,7 @@ const ExternalModelPicker: React.FC<CreatePetSourcePickerProps> = ({ form }) => 
         {form.imported === null ? '选择或拖入模型 ZIP' : form.imported.displayName}
       </span>
       <span className={styles.dropMeta}>
-        {form.imported === null ? '导入前会检查路径、资源与运行时兼容性' : form.imported.entry}
+        {form.imported === null ? '导入前会检查路径、资源与运行时兼容性' : '模型包已通过检查'}
       </span>
     </FileDropZone>
     {form.imported === null ? null : (

@@ -1,7 +1,7 @@
 import { app, dialog, ipcMain } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { IPC_CHANNELS, type PetWindowBoundsInput } from '@desktop/shared'
-import { isId } from '@agent2live/contracts'
+import { isId, petWindowConfigSchema } from '@agent2live/contracts'
 import { getStudioWindow, showStudioWindow } from './windows'
 import { getSidecarInfo } from './sidecar'
 import { secretRefSchema, secretStoreSchema } from './schema'
@@ -56,6 +56,14 @@ export function registerWindowIpc(): void {
   ipcMain.handle(IPC_CHANNELS.setPetBounds, (event, value: unknown) => {
     assertPetSender(event.sender.id)
     return getPetWindowController().setBounds(value as PetWindowBoundsInput)
+  })
+  ipcMain.handle(IPC_CHANNELS.syncPetWindow, (event, value: unknown) => {
+    assertStudioSender(event.sender.id)
+    const config = petWindowConfigSchema.parse(value)
+    const controller = getPetWindowController()
+    const state = controller.setInteractive(!config.clickThrough)
+    controller.getWindow()?.webContents.send(IPC_CHANNELS.petWindowChanged, config)
+    return state
   })
   ipcMain.handle(IPC_CHANNELS.movePetBy, (event, dx: unknown, dy: unknown) => {
     assertPetSender(event.sender.id)

@@ -61,8 +61,18 @@ export async function waitForEndpoint(dataDir: string, timeoutMs = 20_000): Prom
   throw new Error(`sidecar endpoint was not ready within ${timeoutMs}ms: ${lastError}`)
 }
 
-export async function launchStudio(prefix = 'agent2live-e2e-'): Promise<StudioHandle> {
-  const dataDir = mkdtempSync(join(tmpdir(), prefix))
+export interface LaunchStudioOptions {
+  dataDir?: string
+  keepData?: boolean
+  openPet?: boolean
+}
+
+export async function launchStudio(
+  prefix = 'agent2live-e2e-',
+  options: LaunchStudioOptions = {}
+): Promise<StudioHandle> {
+  const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), prefix))
+  const keepData = options.keepData === true
   let app: ElectronApplication | null = null
   try {
     app = await electron.launch({
@@ -70,7 +80,8 @@ export async function launchStudio(prefix = 'agent2live-e2e-'): Promise<StudioHa
       env: {
         ...process.env,
         AGENT2LIVE_DATA_DIR: dataDir,
-        AGENT2LIVE_E2E: '1'
+        AGENT2LIVE_E2E: '1',
+        ...(options.openPet === true ? { AGENT2LIVE_OPEN_PET: '1' } : {})
       }
     })
     const page = await studioPage(app)
@@ -87,14 +98,14 @@ export async function launchStudio(prefix = 'agent2live-e2e-'): Promise<StudioHa
         if (closed) return
         closed = true
         await app!.close()
-        if (process.env.AGENT2LIVE_E2E_KEEP_DATA !== '1') {
+        if (!keepData && process.env.AGENT2LIVE_E2E_KEEP_DATA !== '1') {
           rmSync(dataDir, { recursive: true, force: true })
         }
       }
     }
   } catch (error) {
     if (app) await app.close().catch(() => undefined)
-    if (process.env.AGENT2LIVE_E2E_KEEP_DATA !== '1') {
+    if (!keepData && process.env.AGENT2LIVE_E2E_KEEP_DATA !== '1') {
       rmSync(dataDir, { recursive: true, force: true })
     }
     throw error

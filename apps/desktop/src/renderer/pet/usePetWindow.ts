@@ -91,7 +91,8 @@ function usePetHoverControls(options: PetWindowOptions): HoverControls {
       resetVisual()
       return
     }
-    setInteractive(false)
+    // 从显式穿透恢复时先重新接收指针，再由下一次命中检测把透明像素交还桌面。
+    setInteractive(true)
   }, [options.active, options.clickThrough, resetVisual, setInteractive])
 
   useEffect(() => {
@@ -100,7 +101,6 @@ function usePetHoverControls(options: PetWindowOptions): HoverControls {
       setInteractive(true)
       return
     }
-    setInteractive(false)
     scheduleMenuHide()
   }, [options.active, options.clickThrough, options.focusVisible, scheduleMenuHide, setInteractive, showMenu])
 

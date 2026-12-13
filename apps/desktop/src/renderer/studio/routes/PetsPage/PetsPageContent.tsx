@@ -33,12 +33,6 @@ export const PetsPageContent: React.FC<PetsPageContentProps> = ({
       }
     />
     <div className={`studio-page ${styles.page}`}>
-      <header className={styles.header}>
-        <div>
-          <h1>桌宠总览</h1>
-          <p>同一时间只有一个桌宠在桌面运行。</p>
-        </div>
-      </header>
       {error === null ? null : <InlineNotice tone="danger">{error}</InlineNotice>}
       {query.isPending ? <StudioLoading label="正在加载桌宠…" /> : null}
       {query.isError ? <StudioError error={query.error} onRetry={() => void query.refetch()} /> : null}

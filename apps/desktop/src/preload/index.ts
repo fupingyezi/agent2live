@@ -6,6 +6,7 @@ const bridge: Agent2LiveBridge = {
   setClickThrough: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.setClickThrough, enabled),
   getPetWindowState: () => ipcRenderer.invoke(IPC_CHANNELS.getPetWindowState),
   setPetInteractive: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.setPetInteractive, enabled),
+  syncPetWindow: (config) => ipcRenderer.invoke(IPC_CHANNELS.syncPetWindow, config),
   setPetBounds: (input) => ipcRenderer.invoke(IPC_CHANNELS.setPetBounds, input),
   movePetBy: (dx, dy) => ipcRenderer.invoke(IPC_CHANNELS.movePetBy, dx, dy),
   openPet: (options) => ipcRenderer.invoke(IPC_CHANNELS.openPet, options),
@@ -16,6 +17,13 @@ const bridge: Agent2LiveBridge = {
     }
     ipcRenderer.on(IPC_CHANNELS.petLaunchChanged, handle)
     return () => ipcRenderer.removeListener(IPC_CHANNELS.petLaunchChanged, handle)
+  },
+  onPetWindowChanged: (listener) => {
+    const handle = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+      if (typeof value === 'object' && value !== null) listener(value as Parameters<typeof listener>[0])
+    }
+    ipcRenderer.on(IPC_CHANNELS.petWindowChanged, handle)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.petWindowChanged, handle)
   },
   cubismCoreUrl: 'agent2live-core://core/live2dcubismcore.min.js',
   selectCubismCore: () => ipcRenderer.invoke(IPC_CHANNELS.selectCubismCore),

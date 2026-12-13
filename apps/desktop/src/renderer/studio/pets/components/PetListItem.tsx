@@ -21,7 +21,7 @@ export const PetListItem: React.FC<PetListItemProps> = ({ pet, onEnable }) => {
           className={styles.avatar!}
           {...(url === null ? {} : { src: url })}
           name={pet.name}
-          size={36}
+          size={48}
         />
         <span className={styles.identity}>
           <strong>{pet.name}</strong>

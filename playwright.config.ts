@@ -10,7 +10,7 @@ if (goldenModelDir) {
 export default defineConfig({
   testDir: './e2e',
   testMatch:
-    /(?:^|[\\/])(?:agent-management|electron-shell|live2d-render|live2d-shell|live2d-ui|live2d-workbench|packaged-data|studio-shell|workbench|providers|ui-evidence|golden-chain|sse-replay)\.spec\.ts$/,
+    /(?:^|[\\/])(?:agent-management|electron-shell|live2d-render|live2d-shell|live2d-ui|live2d-workbench|packaged-data|pet-shell|studio-shell|workbench|providers|ui-evidence|golden-chain|sse-replay)\.spec\.ts$/,
   timeout: 90_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,

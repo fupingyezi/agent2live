@@ -66,7 +66,7 @@ export function usePetCanvasModel(
     return () => {
       alive = false
     }
-  }, [canvasRef, runtime])
+  }, [canvasRef, runtime.artifactHash, runtime.modelUrl, runtime.window.scale])
 
   useEffect(
     () => () => {

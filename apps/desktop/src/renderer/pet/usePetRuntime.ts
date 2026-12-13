@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { PetRuntimeDto } from '@agent2live/contracts'
+import { ServerEventStream } from '@renderer/shared'
 import { getPetRuntime, startPetLaunch } from './api'
 
 function launchFromLocation(): string | null {
@@ -29,6 +30,14 @@ export function usePetRuntime(): PetRuntimeLoader {
     []
   )
 
+  useEffect(
+    () =>
+      window.agent2live.onPetWindowChanged((windowConfig) => {
+        setRuntime((current) => (current === null ? current : { ...current, window: windowConfig }))
+      }),
+    []
+  )
+
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
@@ -47,6 +56,20 @@ export function usePetRuntime(): PetRuntimeLoader {
       })
     return () => controller.abort()
   }, [launchId, retryToken])
+
+  useEffect(() => {
+    const petId = runtime?.petId
+    if (petId === undefined) return
+    const stream = new ServerEventStream({
+      getLocalServiceInfo: () => window.agent2live.getLocalServiceInfo(),
+      onEvent: (event) => {
+        if (event.type !== 'pet.updated' || event.scope.kind !== 'pet' || event.scope.id !== petId) return
+        setRetryToken((value) => value + 1)
+      }
+    })
+    stream.start()
+    return () => stream.stop()
+  }, [runtime?.petId])
 
   const retry = useCallback(() => {
     setError(null)
