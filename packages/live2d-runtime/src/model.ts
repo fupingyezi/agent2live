@@ -78,7 +78,7 @@ function readModelCapabilities(model: Live2DModel): {
 export async function loadLive2DModel(
   canvas: HTMLCanvasElement,
   url: string,
-  options: { cubismCoreUrl?: string } = {}
+  options: { cubismCoreUrl?: string; alpha?: number } = {}
 ): Promise<LoadedLive2D> {
   await loadCubismCore(options.cubismCoreUrl)
   const app = initStage(canvas)
@@ -86,6 +86,7 @@ export async function loadLive2DModel(
   // `live2d.min.js` runtime to be present on `window`.
   const mod = await import('pixi-live2d-display-lipsyncpatch/cubism4')
   const model = await mod.Live2DModel.from(url, { autoHitTest: false, autoFocus: false })
+  model.alpha = options.alpha ?? 1
   app.stage.addChild(model)
   fitModel(app, model)
   let idleStarted = false

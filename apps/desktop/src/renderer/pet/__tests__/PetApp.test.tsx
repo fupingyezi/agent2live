@@ -59,18 +59,22 @@ const metrics: Live2DMetrics = {
   viewport: { width: 640, height: 640 }
 }
 
-function loadedModel(): LoadedLive2D {
+function loadedModel(modelMetrics: Live2DMetrics = metrics): LoadedLive2D {
   return {
     model: {
       scale: { x: 1, y: 1, set: vi.fn() },
       anchor: { set: vi.fn() },
       x: 0,
       y: 0,
+      alpha: 1,
       parent: { removeChild: vi.fn() },
       destroy: vi.fn()
     },
-    app: {} as LoadedLive2D['app'],
-    metrics: () => metrics,
+    app: {
+      renderer: { render: vi.fn() },
+      stage: {}
+    } as unknown as LoadedLive2D['app'],
+    metrics: () => modelMetrics,
     hitTest: () => true,
     probe: vi.fn(),
     playExperience: vi.fn()
@@ -134,6 +138,19 @@ describe('PetApp', () => {
     render(<PetApp />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('角色加载失败')
+    await waitFor(() => expect(apiBridge.setPetBounds).toHaveBeenCalled())
+    const fallbackBounds = apiBridge.setPetBounds.mock.calls[0]![0] as {
+      width: number
+      height: number
+      config: { x: number; y: number; displayId: number }
+    }
+    expect(fallbackBounds).toMatchObject({
+      width: 320,
+      height: 112,
+      config: { displayId: -1 }
+    })
+    expect(fallbackBounds.config.x).toBeGreaterThan(0)
+    expect(fallbackBounds.config.y).toBeGreaterThan(0)
     await userEvent.setup().click(screen.getByRole('button', { name: '重试' }))
     await waitFor(() => expect(runtimeApi.getPetRuntime).toHaveBeenCalledTimes(2))
     expect(await screen.findByTestId('pet-ready')).toBeInTheDocument()
@@ -148,7 +165,14 @@ describe('PetApp', () => {
     expect(screen.queryByLabelText('聊天')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('任务状态')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('完整对话')).not.toBeInTheDocument()
-    await userEvent.setup().click(screen.getByRole('button', { name: '打开模型设置' }))
+    await waitFor(() =>
+      expect(apiBridge.setPetBounds).toHaveBeenCalledWith({
+        width: 320,
+        height: 112,
+        config: runtime.window
+      })
+    )
+    await userEvent.setup().click(screen.getByRole('button', { name: '打开 Studio' }))
     expect(apiBridge.showStudio).toHaveBeenCalledTimes(1)
     await waitFor(() =>
       expect(runtimeApi.failPetLaunch).toHaveBeenCalledWith(
@@ -180,12 +204,111 @@ describe('PetApp', () => {
       )
     )
   })
+})
+
+describe('PetCanvas model lifecycle', () => {
+  it('does not commit until window bounds have been applied and a frame was rendered', async () => {
+    live2d.loadLive2DModel.mockResolvedValue(loadedModel())
+    let releaseBounds!: (value: unknown) => void
+    const boundsGate = new Promise((resolve) => {
+      releaseBounds = resolve
+    })
+    apiBridge.setPetBounds.mockReturnValueOnce(boundsGate)
+
+    render(<PetApp />)
+
+    await waitFor(() => expect(apiBridge.setPetBounds).toHaveBeenCalledTimes(1))
+    expect(runtimeApi.commitPetLaunch).not.toHaveBeenCalled()
+    releaseBounds({})
+    await waitFor(() =>
+      expect(runtimeApi.commitPetLaunch).toHaveBeenCalledWith(
+        'la_01J00000000000000000000000',
+        runtime.artifactHash
+      )
+    )
+  })
+
+  it.each([0.5, 1.5, 2])('applies %s scale exactly once to the model window', async (scale) => {
+    const onMetrics = vi.fn().mockResolvedValue(undefined)
+    live2d.loadLive2DModel.mockResolvedValue(loadedModel())
+
+    render(
+      <PetCanvas
+        runtime={{ ...runtime, window: { ...runtime.window, scale } }}
+        onMetrics={onMetrics}
+        onReady={vi.fn().mockResolvedValue(undefined)}
+        onError={vi.fn()}
+      />
+    )
+
+    await waitFor(() => expect(onMetrics).toHaveBeenCalledTimes(1))
+    const measured = onMetrics.mock.calls[0]![0] as Live2DMetrics
+    expect(measured.viewport).toEqual({
+      width: Math.ceil(metrics.width * scale) + 8,
+      height: Math.ceil(metrics.height * scale) + 8
+    })
+  })
+
+  it('maps a non-centered head anchor from the bottom-center model origin', async () => {
+    const onMetrics = vi.fn().mockResolvedValue(undefined)
+    const nonCentered = { ...metrics, headAnchor: { x: 330, y: 64 } }
+    live2d.loadLive2DModel.mockResolvedValue(loadedModel(nonCentered))
+
+    render(
+      <PetCanvas
+        runtime={{ ...runtime, window: { ...runtime.window, scale: 0.5 } }}
+        onMetrics={onMetrics}
+        onReady={vi.fn().mockResolvedValue(undefined)}
+        onError={vi.fn()}
+      />
+    )
+
+    await waitFor(() => expect(onMetrics).toHaveBeenCalledTimes(1))
+    expect((onMetrics.mock.calls[0]![0] as Live2DMetrics).headAnchor).toEqual({ x: 34, y: 4 })
+  })
+})
+
+describe('PetCanvas rollback', () => {
+  it('keeps the previous model when launch commit fails', async () => {
+    const first = loadedModel()
+    const next = loadedModel()
+    live2d.loadLive2DModel.mockResolvedValueOnce(first).mockResolvedValueOnce(next)
+    const onReady = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('PET_LAUNCH_CONFLICT'))
+    const onError = vi.fn()
+    const onMetrics = vi.fn().mockResolvedValue(undefined)
+    const view = render(
+      <PetCanvas runtime={runtime} onMetrics={onMetrics} onReady={onReady} onError={onError} />
+    )
+    await waitFor(() => expect(onReady).toHaveBeenCalledTimes(1))
+
+    view.rerender(
+      <PetCanvas
+        runtime={{ ...runtime, modelUrl: 'agent2live-model://models/next.model3.json' }}
+        onMetrics={onMetrics}
+        onReady={onReady}
+        onError={onError}
+      />
+    )
+
+    await waitFor(() => expect(onError).toHaveBeenCalledTimes(1))
+    expect(first.model.destroy).not.toHaveBeenCalled()
+    expect(next.model.destroy).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('pet-canvas')).toHaveAttribute('data-model-ready', 'true')
+  })
 
   it('keeps the previous model when a replacement fails to load', async () => {
     const first = loadedModel()
     live2d.loadLive2DModel.mockResolvedValueOnce(first)
     const view = render(
-      <PetCanvas runtime={runtime} onMetrics={vi.fn()} onReady={vi.fn()} onError={vi.fn()} />
+      <PetCanvas
+        runtime={runtime}
+        onMetrics={vi.fn().mockResolvedValue(undefined)}
+        onReady={vi.fn().mockResolvedValue(undefined)}
+        onError={vi.fn()}
+      />
     )
     await waitFor(() => expect(first.model.destroy).not.toHaveBeenCalled())
 
@@ -193,8 +316,8 @@ describe('PetApp', () => {
     view.rerender(
       <PetCanvas
         runtime={{ ...runtime, modelUrl: 'agent2live-model://models/next.model3.json' }}
-        onMetrics={vi.fn()}
-        onReady={vi.fn()}
+        onMetrics={vi.fn().mockResolvedValue(undefined)}
+        onReady={vi.fn().mockResolvedValue(undefined)}
         onError={vi.fn()}
       />
     )

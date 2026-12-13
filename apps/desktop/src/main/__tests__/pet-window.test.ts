@@ -107,6 +107,25 @@ describe('PetWindowController state', () => {
     })
   })
 
+  it('does not apply persisted scale twice to already-scaled model bounds', () => {
+    const { runtime, window } = fakeRuntime()
+    const controller = new PetWindowController(runtime)
+    controller.open()
+
+    controller.setBounds({
+      width: 480,
+      height: 720,
+      config: { ...config, scale: 1.5 }
+    })
+
+    expect(window.setBounds).toHaveBeenCalledWith({
+      x: 100,
+      y: 180,
+      width: 480,
+      height: 720
+    })
+  })
+
   it('falls back to the primary display when a saved display disappeared', () => {
     const { runtime, window } = fakeRuntime()
     runtime.getAllDisplays = vi.fn(() => [])
@@ -126,7 +145,9 @@ describe('PetWindowController state', () => {
       height: 480
     })
   })
+})
 
+describe('PetWindowController interaction', () => {
   it('moves by a bounded delta and reports the resulting bounds', () => {
     const { runtime, window } = fakeRuntime()
     const controller = new PetWindowController(runtime)

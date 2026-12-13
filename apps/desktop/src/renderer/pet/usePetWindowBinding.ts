@@ -6,14 +6,6 @@ import type { PetRuntimeLoader } from './usePetRuntime'
 
 const RECOVERY_BOUNDS = { width: 320, height: 112 }
 
-const DEFAULT_WINDOW: PetWindowConfig = {
-  x: 0,
-  y: 0,
-  displayId: -1,
-  scale: 1,
-  clickThrough: false
-}
-
 function safeErrorCode(error: unknown): string {
   const code = error instanceof Error ? error.message : 'PET_MODEL_LOAD_FAILED'
   return /^[A-Z0-9_]{1,80}$/.test(code) ? code : 'PET_MODEL_LOAD_FAILED'
@@ -21,6 +13,18 @@ function safeErrorCode(error: unknown): string {
 
 function describeError(error: unknown): void {
   console.error('[agent2live] pet model failed', error)
+}
+
+function fallbackWindowConfig(): PetWindowConfig {
+  const availableWidth = window.screen.availWidth || window.innerWidth || 1440
+  const availableHeight = window.screen.availHeight || window.innerHeight || 900
+  return {
+    x: Math.max(0, availableWidth - RECOVERY_BOUNDS.width - 20),
+    y: Math.max(0, availableHeight - RECOVERY_BOUNDS.height - 20),
+    displayId: -1,
+    scale: 1,
+    clickThrough: false
+  }
 }
 
 async function showRecoveryBounds(config: PetWindowConfig): Promise<void> {
@@ -35,7 +39,7 @@ async function showRecoveryBounds(config: PetWindowConfig): Promise<void> {
 export interface PetWindowBinding {
   hasPreviousFrame: boolean
   error: unknown | null
-  metrics(metrics: Live2DMetrics): void
+  metrics(metrics: Live2DMetrics): Promise<void>
   ready(): Promise<void>
   failed(error: unknown): void
   retry(): void
@@ -56,7 +60,7 @@ export function usePetWindowBinding(
     describeError(reason)
     setError(reason)
     if (!hasPreviousFrameRef.current) {
-      void showRecoveryBounds(runtimeRef.current?.window ?? DEFAULT_WINDOW)
+      void showRecoveryBounds(runtimeRef.current?.window ?? fallbackWindowConfig())
     }
     const currentLaunchId = launchIdRef.current
     if (currentLaunchId !== null) {
@@ -64,34 +68,25 @@ export function usePetWindowBinding(
     }
   }, [])
 
-  const metrics = useCallback(
-    (next: Live2DMetrics) => {
-      const runtime = runtimeRef.current
-      if (runtime === null) return
-      void window.agent2live
-        .setPetBounds({
-          width: next.viewport.width,
-          height: next.viewport.height,
-          config: runtime.window
-        })
-        .then(() => window.agent2live.setPetInteractive(!runtime.window.clickThrough))
-        .catch(failed)
-    },
-    [failed]
-  )
+  const metrics = useCallback(async (next: Live2DMetrics): Promise<void> => {
+    const runtime = runtimeRef.current
+    if (runtime === null) throw new Error('PET_RUNTIME_UNAVAILABLE')
+    await window.agent2live.setPetBounds({
+      width: next.viewport.width,
+      height: next.viewport.height,
+      config: runtime.window
+    })
+    await window.agent2live.setPetInteractive(!runtime.window.clickThrough)
+  }, [])
 
   const ready = useCallback(async () => {
     const runtime = runtimeRef.current
-    if (runtime === null) return
-    try {
-      const currentLaunchId = launchIdRef.current
-      if (currentLaunchId !== null) await commitPetLaunch(currentLaunchId, runtime.artifactHash)
-      hasPreviousFrameRef.current = true
-      setError(null)
-    } catch (reason) {
-      failed(reason)
-    }
-  }, [failed])
+    if (runtime === null) throw new Error('PET_RUNTIME_UNAVAILABLE')
+    const currentLaunchId = launchIdRef.current
+    if (currentLaunchId !== null) await commitPetLaunch(currentLaunchId, runtime.artifactHash)
+    hasPreviousFrameRef.current = true
+    setError(null)
+  }, [])
 
   useEffect(() => {
     if (loader.error === null || loader.error === lastLoaderErrorRef.current) return

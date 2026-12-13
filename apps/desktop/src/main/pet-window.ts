@@ -203,7 +203,7 @@ export class PetWindowController {
     const baseSize = { width: input.width, height: input.height }
     const next =
       !this.initialized || this.displayId !== display.id
-        ? initialPetBounds(config, workArea, baseSize)
+        ? initialPetBounds({ ...config, scale: 1 }, workArea, baseSize)
         : resizeToModelBounds(window.getBounds(), baseSize, workArea)
     window.setBounds(next)
     this.initialized = true

@@ -1,11 +1,12 @@
 import React from 'react'
+import type { EmptyProps } from '@agent2live/ui-kit'
 import { ModelErrorCard } from './ModelErrorCard'
 import { PetCanvas } from './PetCanvas'
 import styles from './pet.module.scss'
 import { usePetRuntime } from './usePetRuntime'
 import { usePetWindowBinding } from './usePetWindowBinding'
 
-export const PetApp: React.FC = () => {
+export const PetApp: React.FC<EmptyProps> = () => {
   const loader = usePetRuntime()
   const binding = usePetWindowBinding(loader)
   const { runtime } = loader

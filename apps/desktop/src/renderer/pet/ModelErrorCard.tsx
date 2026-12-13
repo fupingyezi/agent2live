@@ -25,7 +25,7 @@ export const ModelErrorCard: React.FC<ModelErrorCardProps> = ({
         重试
       </Button>
       <Button size="sm" variant="secondary" leadingIcon={<Settings2 size={14} />} onClick={onOpenSettings}>
-        打开模型设置
+        打开 Studio
       </Button>
     </div>
   </section>
