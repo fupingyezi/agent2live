@@ -9,6 +9,7 @@ const bridge: Agent2LiveBridge = {
   setPetBounds: (input) => ipcRenderer.invoke(IPC_CHANNELS.setPetBounds, input),
   movePetBy: (dx, dy) => ipcRenderer.invoke(IPC_CHANNELS.movePetBy, dx, dy),
   openPet: (options) => ipcRenderer.invoke(IPC_CHANNELS.openPet, options),
+  showStudio: () => ipcRenderer.invoke(IPC_CHANNELS.showStudio),
   onPetLaunch: (listener) => {
     const handle = (_event: Electron.IpcRendererEvent, value: unknown): void => {
       listener(typeof value === 'string' ? value : null)

@@ -97,6 +97,15 @@ export const petOperations: OperationSpec[] = [
   {
     group: 'pet',
     method: 'GET',
+    path: '/api/v1/pets/active/runtime',
+    operationId: 'pets.activeRuntime',
+    tag: '桌宠',
+    summary: '获取当前桌宠运行信息',
+    responses: { 200: json('PetRuntimeDto') }
+  },
+  {
+    group: 'pet',
+    method: 'GET',
     path: '/api/v1/pet-launches/:id',
     operationId: 'petLaunches.get',
     tag: '桌宠',

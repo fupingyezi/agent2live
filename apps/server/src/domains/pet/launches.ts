@@ -70,6 +70,16 @@ interface RuntimeRow extends LaunchRow {
   motion_map_json: string
 }
 
+interface RuntimeSnapshotRow {
+  pet_id: string
+  binding_id: string
+  artifact_id: string
+  artifact_hash: string
+  persona_version_id: string
+  window_config_json: string
+  motion_map_json: string
+}
+
 function toLaunchDto(row: LaunchRow): PetLaunchDto {
   return petLaunchDtoSchema.parse({
     id: row.id,
@@ -171,6 +181,30 @@ export class PetLaunchService {
     if (!runtime) {
       throw new AppError('PET_LAUNCH_CONFLICT', { launchId, reason: 'binding_changed' })
     }
+    return this.runtimeDto(runtime)
+  }
+
+  async activeRuntime(): Promise<PetRuntimeDto> {
+    const runtime = this.deps.db
+      .prepare(
+        `select p.id as pet_id, b.id as binding_id, b.model_artifact_id as artifact_id,
+                a.content_digest as artifact_hash, b.persona_version_id,
+                p.window_config_json, b.motion_map_json
+         from pets p
+         join runtime_bindings b
+           on b.pet_id = p.id and b.model_artifact_id = p.active_model_id
+         join model_artifacts a on a.id = b.model_artifact_id
+         where p.enabled = 1 and p.deleted_at is null
+         order by p.last_started_at desc, p.id asc limit 1`
+      )
+      .get() as RuntimeSnapshotRow | undefined
+    if (!runtime) {
+      throw new AppError('PET_MODEL_NOT_READY', { reason: 'no active pet runtime' })
+    }
+    return this.runtimeDto(runtime)
+  }
+
+  private async runtimeDto(runtime: RuntimeSnapshotRow): Promise<PetRuntimeDto> {
     const preview = await this.deps.previews.getByArtifact(runtime.artifact_id)
     return petRuntimeDtoSchema.parse({
       petId: runtime.pet_id,

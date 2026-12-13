@@ -16,6 +16,8 @@ export function registerPetLaunchRoutes(app: FastifyInstance, deps: PetLaunchRou
     return result
   })
 
+  app.get('/api/v1/pets/active/runtime', async () => deps.launches.activeRuntime())
+
   app.get('/api/v1/pet-launches/:id', async (request) => {
     return deps.launches.get((request.params as { id: string }).id)
   })

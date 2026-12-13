@@ -2,7 +2,7 @@ import { app, dialog, ipcMain } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { IPC_CHANNELS, type PetWindowBoundsInput } from '@desktop/shared'
 import { isId } from '@agent2live/contracts'
-import { getStudioWindow } from './windows'
+import { getStudioWindow, showStudioWindow } from './windows'
 import { getSidecarInfo } from './sidecar'
 import { secretRefSchema, secretStoreSchema } from './schema'
 import { getSecretVault } from './secrets'
@@ -65,6 +65,10 @@ export function registerWindowIpc(): void {
   ipcMain.handle(IPC_CHANNELS.openPet, (event, value: unknown) => {
     assertStudioSender(event.sender.id)
     return getPetWindowController().open(openPetOptions(value))
+  })
+  ipcMain.handle(IPC_CHANNELS.showStudio, (event) => {
+    assertPetSender(event.sender.id)
+    showStudioWindow()
   })
   ipcMain.handle(IPC_CHANNELS.selectCubismCore, async (event) => {
     assertStudioSender(event.sender.id)

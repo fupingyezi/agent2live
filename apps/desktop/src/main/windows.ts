@@ -40,3 +40,10 @@ export function createStudioWindow(): BrowserWindow {
 export function getStudioWindow(): BrowserWindow | null {
   return studio
 }
+
+export function showStudioWindow(): void {
+  const window = createStudioWindow()
+  if (window.isMinimized()) window.restore()
+  window.show()
+  window.focus()
+}

@@ -1,0 +1,54 @@
+.app {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+.canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  pointer-events: none;
+  background: transparent;
+}
+
+.errorCard {
+  position: absolute;
+  z-index: 20;
+  top: 4px;
+  left: 4px;
+  display: flex;
+  width: min(312px, calc(100% - 8px));
+  box-sizing: border-box;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+  padding: var(--a2l-space-3);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-modal);
+  background: var(--a2l-color-surface);
+  box-shadow: var(--a2l-shadow-popover);
+  color: var(--a2l-color-text);
+  font-family: var(--a2l-font-sans);
+  font-size: var(--a2l-text-body-sm-size);
+  line-height: var(--a2l-text-body-sm-line);
+
+  p {
+    margin: 0;
+    color: var(--a2l-color-text-secondary);
+  }
+}
+
+.errorHeading {
+  display: flex;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  color: var(--a2l-color-text);
+}
+
+.errorActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--a2l-space-2);
+}

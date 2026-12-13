@@ -1,0 +1,74 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { PetRuntimeDto } from '@agent2live/contracts'
+import { getPetRuntime, startPetLaunch } from './api'
+
+function launchFromLocation(): string | null {
+  return new URLSearchParams(window.location.search).get('launchId')
+}
+
+export interface PetRuntimeLoader {
+  launchId: string | null
+  runtime: PetRuntimeDto | null
+  loading: boolean
+  error: unknown | null
+  retry(): void
+}
+
+export function usePetRuntime(): PetRuntimeLoader {
+  const [launchId, setLaunchId] = useState<string | null>(launchFromLocation)
+  const [runtime, setRuntime] = useState<PetRuntimeDto | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<unknown | null>(null)
+  const [retryToken, setRetryToken] = useState(0)
+
+  useEffect(
+    () =>
+      window.agent2live.onPetLaunch((next) => {
+        setLaunchId(next)
+      }),
+    []
+  )
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    setError(null)
+    void getPetRuntime(launchId, controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) return
+        setRuntime(next)
+        setLoading(false)
+        setError(next.modelError === null ? null : new Error(next.modelError.code))
+      })
+      .catch((reason: unknown) => {
+        if (controller.signal.aborted) return
+        setLoading(false)
+        setError(reason)
+      })
+    return () => controller.abort()
+  }, [launchId, retryToken])
+
+  const retry = useCallback(() => {
+    setError(null)
+    if (runtime !== null && launchId !== null) {
+      setLoading(true)
+      void startPetLaunch(runtime.petId)
+        .then((started) => {
+          setLaunchId(started.launchId)
+        })
+        .catch((reason: unknown) => {
+          setLoading(false)
+          setError(reason)
+        })
+      return
+    }
+    if (runtime !== null) {
+      setRuntime({ ...runtime })
+      return
+    }
+    setLoading(true)
+    setRetryToken((value) => value + 1)
+  }, [launchId, runtime])
+
+  return { launchId, runtime, loading, error, retry }
+}

@@ -75,6 +75,14 @@ describe('pet launch API', () => {
       expect(committed.statusCode).toBe(200)
       expect(committed.headers.etag).toBe('"3"')
       expect(committed.json()).toMatchObject({ id: petId, enabled: true })
+
+      const activeRuntime = await request(ctx, 'GET', '/api/v1/pets/active/runtime')
+      expect(activeRuntime.statusCode).toBe(200)
+      expect(activeRuntime.json()).toMatchObject({
+        petId,
+        artifactHash: runtimeBody.artifactHash,
+        modelError: null
+      })
     } finally {
       await ctx.close()
     }
