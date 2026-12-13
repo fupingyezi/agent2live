@@ -342,7 +342,7 @@ export const CharacterReferenceEditor: React.FC<CharacterReferenceEditorProps> =
     >
       <div className={styles['reference-editor-content']!}>
         <StudioPageTopbar
-          breadcrumb="参考图"
+          title="参考图"
           tone="editor"
           status={<span className={styles['reference-editor-role-tag']!}>{ROLE_LABELS[draft.role]}</span>}
           actions={

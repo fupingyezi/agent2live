@@ -171,7 +171,7 @@ export const CharacterCreatedPage: React.FC<EmptyProps> = () => {
   return (
     <div className="studio-page-frame" data-testid="character-created">
       <StudioPageTopbar
-        breadcrumb="角色新建完成"
+        title="角色新建完成"
         tone="completion"
         status={
           <span className={styles['created-topbar-status']!}>

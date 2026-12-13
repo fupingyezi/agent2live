@@ -9,6 +9,7 @@ export interface CardProps extends Omit<React.HTMLAttributes<HTMLElement>, 'titl
   selected?: boolean
   clickable?: boolean
   asChild?: boolean
+  bodyClassName?: string
   children?: React.ReactNode
 }
 
@@ -20,6 +21,7 @@ export const Card: React.FC<CardProps> = ({
   clickable = false,
   asChild = false,
   className,
+  bodyClassName,
   children,
   onClick,
   onKeyDown,
@@ -68,7 +70,7 @@ export const Card: React.FC<CardProps> = ({
           ) : null}
         </header>
       ) : null}
-      {children ? <div className={styles.body}>{children}</div> : null}
+      {children ? <div className={cx(styles.body, bodyClassName)}>{children}</div> : null}
     </section>
   )
 }

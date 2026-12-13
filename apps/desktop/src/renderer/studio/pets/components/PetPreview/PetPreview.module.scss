@@ -8,12 +8,12 @@
   justify-content: center;
   padding: var(--a2l-space-5);
   background: var(--a2l-color-surface-subtle);
-  border-radius: var(--a2l-radius-lg);
+  border-radius: 0 0 var(--a2l-radius-lg) var(--a2l-radius-lg);
 }
 
 @media (max-height: 820px) {
   .preview {
-    height: 520px;
+    height: 600px;
   }
 }
 

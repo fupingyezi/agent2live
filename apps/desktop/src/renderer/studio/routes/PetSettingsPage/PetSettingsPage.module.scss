@@ -1,3 +1,8 @@
+.back {
+  flex: 0 0 auto;
+  color: var(--a2l-color-text-secondary);
+}
+
 .layout {
   display: grid;
   grid-template-columns: minmax(320px, 0.9fr) minmax(420px, 1.1fr);
@@ -12,7 +17,7 @@
 
 .previewPanel {
   position: sticky;
-  top: var(--a2l-space-4);
+  top: calc(var(--a2l-layout-topbar) + var(--a2l-space-5));
   align-self: start;
   overflow: hidden;
   background: var(--a2l-color-surface);

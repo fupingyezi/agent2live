@@ -20,7 +20,6 @@ export const ConfirmReplacePetModal: React.FC<ConfirmReplacePetModalProps> = ({
   <ConfirmModal
     open
     title={current === null ? '启用桌宠' : '替换当前桌宠'}
-    description={`启用 ${target.name}`}
     confirmLabel="启用"
     busy={busy}
     onCancel={onClose}

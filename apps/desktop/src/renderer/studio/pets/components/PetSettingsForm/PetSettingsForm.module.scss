@@ -7,9 +7,8 @@
 .row {
   display: flex;
   min-height: 52px;
-  gap: var(--a2l-space-4);
   align-items: center;
-  padding: var(--a2l-space-2) 0;
+  padding: var(--a2l-space-2) var(--a2l-space-4);
   border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
 }
 

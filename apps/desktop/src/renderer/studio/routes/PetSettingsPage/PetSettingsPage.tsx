@@ -1,6 +1,7 @@
 import React from 'react'
-import { useParams } from 'react-router-dom'
-import { Button, ConfirmModal, InlineNotice, type EmptyProps } from '@agent2live/ui-kit'
+import { useNavigate, useParams } from 'react-router-dom'
+import { ChevronLeft } from 'lucide-react'
+import { Button, ConfirmModal, Icon, InlineNotice, type EmptyProps } from '@agent2live/ui-kit'
 import {
   ConfirmReplacePetModal,
   PetPreview,
@@ -19,19 +20,18 @@ interface PetSettingsViewProps {
 
 interface PreviewPanelProps {
   runtimeQuery: PetSettingsViewProps['settings']['runtimeQuery']
-  scale: number
   onPreviewStatusChange(status: PetPreviewStatus): void
 }
 
-const PreviewPanel: React.FC<PreviewPanelProps> = ({ runtimeQuery, scale, onPreviewStatusChange }) => (
+const PreviewPanel: React.FC<PreviewPanelProps> = ({ runtimeQuery, onPreviewStatusChange }) => (
   <section className={styles.previewPanel}>
-    <header className={styles.previewHeader}>桌面预览</header>
+    <header className={styles.previewHeader}>模型预览</header>
     {runtimeQuery.isPending ? <StudioLoading label="正在准备模型预览…" /> : null}
     {runtimeQuery.isError ? (
       <StudioError error={runtimeQuery.error} onRetry={() => void runtimeQuery.refetch()} />
     ) : null}
     {runtimeQuery.data ? (
-      <PetPreview runtime={runtimeQuery.data} scale={scale} onStatusChange={onPreviewStatusChange} />
+      <PetPreview runtime={runtimeQuery.data} onStatusChange={onPreviewStatusChange} />
     ) : null}
   </section>
 )
@@ -48,7 +48,6 @@ const PetActivationConfirm: React.FC<PetActivationConfirmProps> = ({ settings })
       <ConfirmModal
         open
         title="取消启用桌宠"
-        description={`取消启用 ${pet.name}`}
         confirmLabel="取消启用"
         busy={busy}
         onCancel={() => settings.setConfirmOpen(false)}
@@ -74,6 +73,7 @@ const PetSettingsView: React.FC<PetSettingsViewProps> = ({
   previewStatus,
   onPreviewStatusChange
 }) => {
+  const navigate = useNavigate()
   const { pet, runtimeQuery, scale, name, busy, error, notice } = settings
   if (pet === undefined) return null
   const runtimeState =
@@ -89,7 +89,21 @@ const PetSettingsView: React.FC<PetSettingsViewProps> = ({
   return (
     <div className="studio-page-frame">
       <StudioPageTopbar
-        breadcrumb={`桌宠 / ${pet.name}`}
+        title={`桌宠 / ${pet.name}`}
+        leading={
+          <Icon
+            interactive
+            label="返回桌宠"
+            size={26}
+            glyphSize={15}
+            strokeWidth={3.2}
+            className={styles.back ?? ''}
+            data-testid="pet-settings-back"
+            onClick={() => navigate('/pets')}
+          >
+            <ChevronLeft aria-hidden="true" />
+          </Icon>
+        }
         actions={
           <Button
             busy={busy}
@@ -101,11 +115,7 @@ const PetSettingsView: React.FC<PetSettingsViewProps> = ({
         }
       />
       <div className={styles.layout}>
-        <PreviewPanel
-          runtimeQuery={runtimeQuery}
-          scale={scale}
-          onPreviewStatusChange={onPreviewStatusChange}
-        />
+        <PreviewPanel runtimeQuery={runtimeQuery} onPreviewStatusChange={onPreviewStatusChange} />
         <div>
           {error === null ? null : <InlineNotice tone="danger">{error}</InlineNotice>}
           {notice === null ? null : <InlineNotice tone="warning">{notice}</InlineNotice>}

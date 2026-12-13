@@ -9,7 +9,12 @@ export interface PetSettingsGroupProps {
 }
 
 export const PetSettingsGroup: React.FC<PetSettingsGroupProps> = ({ title, description, children }) => (
-  <Card title={title} {...(description === undefined ? {} : { description })} className={styles.group!}>
+  <Card
+    title={title}
+    {...(description === undefined ? {} : { description })}
+    className={styles.group!}
+    bodyClassName={styles.flushBody!}
+  >
     <div className={styles.rows}>{children}</div>
   </Card>
 )

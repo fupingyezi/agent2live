@@ -42,7 +42,6 @@ vi.mock('@studio/hooks', () => ({
 }))
 
 import { PetSettingsPage, PetsPage } from '@studio/routes'
-import { PetListItem } from '../components'
 import { CreatePetModal } from '../components/CreatePetModal'
 import { ConfirmReplacePetModal } from '../components/ConfirmReplacePetModal'
 import type { PetDto } from '../api'
@@ -105,6 +104,7 @@ function renderSettings(petId = 'pet_b'): void {
         <Routes>
           <Route path="/pets/:id" element={<PetSettingsPage />} />
         </Routes>
+        <LocationProbe />
       </MemoryRouter>
     </QueryClientProvider>
   )
@@ -183,24 +183,6 @@ describe('pet list', () => {
 
     await user.click(screen.getByRole('link', { name: '打开 紫苑 设置' }))
     expect(screen.getByTestId('location')).toHaveTextContent('/pets/pet_a')
-  })
-
-  it('keeps the inline enable action separate from row navigation', async () => {
-    const user = userEvent.setup()
-    const onEnable = vi.fn()
-    render(
-      <MemoryRouter initialEntries={['/pets']}>
-        <ul>
-          <PetListItem pet={disabledPet} onEnable={onEnable} />
-        </ul>
-        <LocationProbe />
-      </MemoryRouter>
-    )
-
-    await user.click(screen.getByRole('button', { name: '启用 白芷' }))
-
-    expect(onEnable).toHaveBeenCalledWith(disabledPet)
-    expect(screen.getByTestId('location')).toHaveTextContent('/pets')
   })
 
   it('offers both creation paths from the empty state', async () => {
@@ -339,6 +321,17 @@ describe('pet settings', () => {
     await user.click(screen.getByRole('button', { name: '取消' }))
     expect(onClose).toHaveBeenCalled()
     expect(onConfirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('pet settings navigation', () => {
+  it('returns to the pet list from the settings topbar', async () => {
+    const user = userEvent.setup()
+    renderSettings()
+
+    await user.click(await screen.findByRole('button', { name: '返回桌宠' }))
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/pets')
   })
 })
 

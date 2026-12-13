@@ -22,7 +22,7 @@ export const PetsPageContent: React.FC<PetsPageContentProps> = ({
 }) => (
   <div className="studio-page-frame">
     <StudioPageTopbar
-      breadcrumb="桌宠"
+      title="桌宠"
       actions={
         <>
           <Button variant="secondary" onClick={() => openCreate('import')}>

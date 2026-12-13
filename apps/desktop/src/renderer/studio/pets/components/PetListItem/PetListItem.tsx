@@ -32,17 +32,6 @@ export const PetListItem: React.FC<PetListItemProps> = ({ pet, onEnable }) => {
         </span>
         <ChevronRight className={styles.chevron} size={16} aria-hidden="true" />
       </Link>
-      {!pet.enabled ? (
-        <Button
-          className={styles.enable!}
-          variant="secondary"
-          size="sm"
-          aria-label={`启用 ${pet.name}`}
-          onClick={() => onEnable(pet)}
-        >
-          启用
-        </Button>
-      ) : null}
     </li>
   )
 }

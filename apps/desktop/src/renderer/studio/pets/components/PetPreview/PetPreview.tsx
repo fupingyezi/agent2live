@@ -6,19 +6,18 @@ import styles from './PetPreview.module.scss'
 
 export interface PetPreviewProps {
   runtime: PetRuntimeDto
-  scale: number
   onStatusChange(status: PetPreviewStatus): void
 }
 
 export type PetPreviewStatus = 'loading' | 'ready' | 'error'
 
-function renderModel(canvas: HTMLCanvasElement, loaded: LoadedLive2D, scale: number): void {
+function renderModel(canvas: HTMLCanvasElement, loaded: LoadedLive2D): void {
   const host = canvas.parentElement
   if (host === null) return
   const metrics = loaded.metrics()
   const width = Math.max(1, host.clientWidth - 32)
   const height = Math.max(1, host.clientHeight - 32)
-  const fit = Math.min(width / metrics.width, height / metrics.height) * scale
+  const fit = Math.min(width / metrics.width, height / metrics.height)
   loaded.model.scale.set(fit)
   loaded.model.anchor.set(0.5, 0.5)
   loaded.model.position.set(width / 2, height / 2)
@@ -26,7 +25,7 @@ function renderModel(canvas: HTMLCanvasElement, loaded: LoadedLive2D, scale: num
   loaded.app.renderer.render(loaded.app.stage)
 }
 
-export const PetPreview: React.FC<PetPreviewProps> = ({ runtime, scale, onStatusChange }) => {
+export const PetPreview: React.FC<PetPreviewProps> = ({ runtime, onStatusChange }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const loadedRef = useRef<LoadedLive2D | null>(null)
   const [status, setStatus] = useState<PetPreviewStatus>('loading')
@@ -50,7 +49,7 @@ export const PetPreview: React.FC<PetPreviewProps> = ({ runtime, scale, onStatus
           return
         }
         loadedRef.current = loaded
-        renderModel(canvas, loaded, scale)
+        renderModel(canvas, loaded)
         setStatus('ready')
       })
       .catch(() => {
@@ -63,13 +62,6 @@ export const PetPreview: React.FC<PetPreviewProps> = ({ runtime, scale, onStatus
       destroyStage()
     }
   }, [runtime.modelUrl])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    const loaded = loadedRef.current
-    if (canvas === null || loaded === null) return
-    renderModel(canvas, loaded, scale)
-  }, [scale])
 
   return (
     <section className={styles.preview} data-state={status}>

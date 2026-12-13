@@ -185,7 +185,7 @@ export const CharactersPage: React.FC<EmptyProps> = () => {
   return (
     <div className="studio-page-frame">
       <StudioPageTopbar
-        breadcrumb="角色"
+        title="角色"
         actions={
           <>
             <form

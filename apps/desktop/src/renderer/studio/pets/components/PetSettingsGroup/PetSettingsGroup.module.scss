@@ -4,6 +4,10 @@
   border-radius: var(--a2l-radius-lg);
 }
 
+.flushBody {
+  padding: 0;
+}
+
 .rows {
   display: flex;
   flex-direction: column;

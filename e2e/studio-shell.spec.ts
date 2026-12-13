@@ -55,7 +55,7 @@ test('creates a character and art project, streams events, and survives reload',
     await expect(
       studio.locator('[data-testid="studio-global-status"]').locator('[data-state="success"]')
     ).toHaveCount(1)
-    await expect(studio.locator('[data-testid="studio-breadcrumb"]')).toContainText('角色')
+    await expect(studio.locator('[data-testid="studio-page-title"]')).toContainText('角色')
     await expect(studio.getByTestId('studio-page-topbar')).toHaveCount(1)
     await expect(studio.getByTestId('studio-page-topbar')).toHaveCSS('height', '56px')
     const overviewSearch = studio.getByRole('search').locator('[data-control-shell]')
