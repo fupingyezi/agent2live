@@ -72,6 +72,10 @@ export function registerWindowIpc(): void {
     assertStudioSender(event.sender.id)
     return getPetWindowController().open(openPetOptions(value))
   })
+  ipcMain.handle(IPC_CHANNELS.closePet, (event) => {
+    assertStudioSender(event.sender.id)
+    getPetWindowController().destroy()
+  })
   ipcMain.handle(IPC_CHANNELS.showStudio, (event) => {
     assertPetSender(event.sender.id)
     showStudioWindow()

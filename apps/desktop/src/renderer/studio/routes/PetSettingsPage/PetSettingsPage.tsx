@@ -1,6 +1,6 @@
 import React from 'react'
 import { useParams } from 'react-router-dom'
-import { Button, InlineNotice, type EmptyProps } from '@agent2live/ui-kit'
+import { Button, ConfirmModal, InlineNotice, type EmptyProps } from '@agent2live/ui-kit'
 import {
   ConfirmReplacePetModal,
   PetPreview,
@@ -36,12 +36,45 @@ const PreviewPanel: React.FC<PreviewPanelProps> = ({ runtimeQuery, scale, onPrev
   </section>
 )
 
+interface PetActivationConfirmProps {
+  settings: PetSettingsViewProps['settings']
+}
+
+const PetActivationConfirm: React.FC<PetActivationConfirmProps> = ({ settings }) => {
+  const { pet, current, busy, confirmOpen } = settings
+  if (pet === undefined || !confirmOpen) return null
+  if (pet.enabled) {
+    return (
+      <ConfirmModal
+        open
+        title="取消启用桌宠"
+        description={`取消启用 ${pet.name}`}
+        confirmLabel="取消启用"
+        busy={busy}
+        onCancel={() => settings.setConfirmOpen(false)}
+        onConfirm={() => void settings.disable()}
+      >
+        取消后桌宠会从桌面移除，下次启动不再自动打开。
+      </ConfirmModal>
+    )
+  }
+  return (
+    <ConfirmReplacePetModal
+      target={pet}
+      current={current}
+      busy={busy}
+      onClose={() => settings.setConfirmOpen(false)}
+      onConfirm={settings.enable}
+    />
+  )
+}
+
 const PetSettingsView: React.FC<PetSettingsViewProps> = ({
   settings,
   previewStatus,
   onPreviewStatusChange
 }) => {
-  const { pet, current, runtimeQuery, scale, name, busy, error, notice } = settings
+  const { pet, runtimeQuery, scale, name, busy, error, notice } = settings
   if (pet === undefined) return null
   const runtimeState =
     runtimeQuery.data === undefined
@@ -60,11 +93,10 @@ const PetSettingsView: React.FC<PetSettingsViewProps> = ({
         actions={
           <Button
             busy={busy}
-            busyLabel="正在启用…"
-            disabled={pet.enabled}
+            busyLabel={pet.enabled ? '正在取消…' : '正在启用…'}
             onClick={() => settings.setConfirmOpen(true)}
           >
-            {pet.enabled ? '已启用' : '启用桌宠'}
+            {pet.enabled ? '取消启用' : '启用桌宠'}
           </Button>
         }
       />
@@ -95,15 +127,7 @@ const PetSettingsView: React.FC<PetSettingsViewProps> = ({
           />
         </div>
       </div>
-      {settings.confirmOpen ? (
-        <ConfirmReplacePetModal
-          target={pet}
-          current={current}
-          busy={busy}
-          onClose={() => settings.setConfirmOpen(false)}
-          onConfirm={settings.enable}
-        />
-      ) : null}
+      <PetActivationConfirm settings={settings} />
     </div>
   )
 }

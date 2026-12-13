@@ -258,6 +258,8 @@ Live2D model
 5. 任一步失败调用 `POST /api/v1/pet-launches/:id/fail`；旧 Pet 继续运行。
 6. launch 有短 TTL，重复 commit/fail 使用同一幂等结果。
 
+取消启用是启用流程的逆向操作：Studio 调用 `POST /api/v1/pets/:id/deactivate`，以 `If-Match` 做行版本 CAS 清除 `enabled` 并关闭 Pet 窗口；不删除模型、绑定与设置，重启时不再恢复该 Pet。
+
 ## 8. Studio 管理面
 
 ### 8.1 路由与页面
@@ -385,6 +387,7 @@ index.ts
 | POST             | `/api/v1/pet-model-imports`         | 上传并校验外部模型包，返回可创建 Pet 的 artifact |
 | GET/PATCH/DELETE | `/api/v1/pets/:id`                  | 设置、软删除、CAS 更新                           |
 | POST             | `/api/v1/pets/:id/launches`         | 准备启用，返回短 TTL launch                      |
+| POST             | `/api/v1/pets/:id/deactivate`       | 取消启用，CAS 清除当前 active Pet                |
 | GET              | `/api/v1/pet-launches/:id`          | Pet renderer 获取运行时描述                      |
 | POST             | `/api/v1/pet-launches/:id/commit`   | 模型成功后原子替换                               |
 | POST             | `/api/v1/pet-launches/:id/fail`     | 模型失败，保留旧 Pet                             |

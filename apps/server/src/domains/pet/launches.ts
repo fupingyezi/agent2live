@@ -273,6 +273,52 @@ export class PetLaunchService {
     })
   }
 
+  deactivate(petId: string, ifMatch: number, ids: RequestIds): PetDto {
+    return withEvents(this.deps.db, this.deps.events, (events) => {
+      const current = this.deps.pets.get(petId)
+      if (!current.enabled) {
+        throw new AppError('PET_LAUNCH_CONFLICT', { petId, reason: 'pet_not_active' })
+      }
+      if (current.rowVersion !== ifMatch) {
+        throw new AppError('ROW_VERSION_CONFLICT', {
+          expected: ifMatch,
+          actual: current.rowVersion
+        })
+      }
+      const now = this.deps.clock.now()
+      const changed = this.deps.db
+        .prepare(
+          `update pets
+           set enabled = 0, updated_at = ?, row_version = row_version + 1
+           where id = ? and enabled = 1 and row_version = ? and deleted_at is null`
+        )
+        .run(now, petId, ifMatch)
+      if (changed.changes !== 1) {
+        throw new AppError('PET_LAUNCH_CONFLICT', { petId, reason: 'pet_not_active' })
+      }
+      const updated = this.deps.pets.get(petId)
+      this.deps.audit.append({
+        actor: { kind: 'local-user' },
+        action: 'pet.deactivated',
+        targetType: 'pet',
+        targetId: petId,
+        outcome: 'success',
+        requestId: ids.requestId,
+        traceId: ids.traceId,
+        metadata: { rowVersion: updated.rowVersion }
+      })
+      events.append({
+        type: 'pet.deactivated',
+        scopeKind: 'pet',
+        scopeId: petId,
+        payload: { petId, rowVersion: updated.rowVersion },
+        requestId: ids.requestId,
+        traceId: ids.traceId
+      })
+      return updated
+    })
+  }
+
   fail(launchId: string, errorCode: string, ids: RequestIds): PetLaunchDto {
     const row = this.requireRow(launchId)
     if (row.status === 'failed') return toLaunchDto(row)

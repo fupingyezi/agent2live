@@ -39,7 +39,7 @@ export const PetsPageContent: React.FC<PetsPageContentProps> = ({
       {query.isSuccess && pets.length === 0 ? (
         <EmptyState
           title="还没有桌宠"
-          description="从已交付的 Live2D 模型创建桌宠，或导入一个兼容的外部模型。"
+          description="从已完成的 Live2D 模型创建，或直接导入。"
           action={
             <div className={styles.emptyActions}>
               <Button onClick={() => openCreate('live2d')}>从 Live2D 模型创建</Button>

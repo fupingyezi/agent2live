@@ -96,6 +96,19 @@ export const petOperations: OperationSpec[] = [
   },
   {
     group: 'pet',
+    method: 'POST',
+    path: '/api/v1/pets/:id/deactivate',
+    operationId: 'pets.deactivate',
+    tag: '桌宠',
+    summary: '取消启用桌宠',
+    description: '原子清除当前 enabled 桌宠，不删除模型、绑定与设置。',
+    params: params({ id: id('pet') }),
+    headers: ['if-match'],
+    responseHeaders: ['etag'],
+    responses: { 200: json('PetDto') }
+  },
+  {
+    group: 'pet',
     method: 'GET',
     path: '/api/v1/pets/active/runtime',
     operationId: 'pets.activeRuntime',

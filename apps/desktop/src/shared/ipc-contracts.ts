@@ -11,6 +11,7 @@ export const IPC_CHANNELS = {
   petWindowChanged: 'window:pet-window-changed',
   movePetBy: 'window:move-pet-by',
   openPet: 'window:open-pet',
+  closePet: 'window:close-pet',
   showStudio: 'window:show-studio',
   petLaunchChanged: 'window:pet-launch-changed',
   selectCubismCore: 'cubism:select-core',
@@ -57,6 +58,7 @@ export interface Agent2LiveBridge {
   setPetBounds(input: PetWindowBoundsInput): Promise<PetWindowState>
   movePetBy(dx: number, dy: number): Promise<PetWindowState>
   openPet(options?: OpenPetOptions): Promise<PetWindowState>
+  closePet(): Promise<void>
   showStudio(): Promise<void>
   onPetLaunch(listener: (launchId: string | null) => void): () => void
   onPetWindowChanged(listener: (config: PetWindowConfig) => void): () => void

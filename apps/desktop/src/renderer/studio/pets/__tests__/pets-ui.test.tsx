@@ -15,7 +15,8 @@ const api = vi.hoisted(() => ({
   createPet: vi.fn(),
   importPetModel: vi.fn(),
   startPetLaunch: vi.fn(),
-  getPetRuntime: vi.fn()
+  getPetRuntime: vi.fn(),
+  deactivatePet: vi.fn()
 }))
 
 const live2d = vi.hoisted(() => ({
@@ -94,13 +95,13 @@ function renderPage(): void {
   )
 }
 
-function renderSettings(): void {
+function renderSettings(petId = 'pet_b'): void {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } }
   })
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/pets/pet_b']}>
+      <MemoryRouter initialEntries={[`/pets/${petId}`]}>
         <Routes>
           <Route path="/pets/:id" element={<PetSettingsPage />} />
         </Routes>
@@ -120,6 +121,7 @@ beforeEach(() => {
     launchId: 'lch_white',
     expiresAt: '2026-12-13T10:10:30.000Z'
   })
+  api.deactivatePet.mockReset()
   api.getPetRuntime.mockReset().mockResolvedValue({
     petId: disabledPet.id,
     artifactId: disabledPet.activeModelId,
@@ -161,6 +163,7 @@ beforeEach(() => {
     configurable: true,
     value: {
       openPet: vi.fn().mockResolvedValue({}),
+      closePet: vi.fn().mockResolvedValue(undefined),
       syncPetWindow: vi.fn().mockResolvedValue({}),
       cubismCoreUrl: 'agent2live-core://core/live2dcubismcore.min.js'
     }
@@ -336,5 +339,21 @@ describe('pet settings', () => {
     await user.click(screen.getByRole('button', { name: '取消' }))
     expect(onClose).toHaveBeenCalled()
     expect(onConfirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('pet deactivation', () => {
+  it('deactivates an enabled pet after confirmation and closes the desktop window', async () => {
+    const user = userEvent.setup()
+    api.getPet.mockResolvedValue(enabledPet)
+    api.deactivatePet.mockResolvedValue({ ...enabledPet, enabled: false, rowVersion: 3 })
+    renderSettings('pet_a')
+
+    await user.click(await screen.findByRole('button', { name: '取消启用' }))
+    const dialog = screen.getByRole('dialog', { name: '取消启用桌宠' })
+    await user.click(within(dialog).getByRole('button', { name: '取消启用' }))
+
+    await waitFor(() => expect(api.deactivatePet).toHaveBeenCalledWith('pet_a', enabledPet.rowVersion))
+    expect(window.agent2live.closePet).toHaveBeenCalled()
   })
 })

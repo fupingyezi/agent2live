@@ -321,3 +321,42 @@ describe('PetLaunchService concurrency and failures', () => {
     }
   })
 })
+
+describe('PetLaunchService deactivation', () => {
+  it('clears the enabled pet and records the transition', async () => {
+    const fixture = await launchFixture()
+    try {
+      const { ctx, seed, artifactHash, buildId, launches } = fixture
+      const pet = ctx.services.pets.createFromBuild({ characterId: seed.characterId, buildId }, IDS)
+      const started = launches.start(pet.id, IDS)
+      launches.commit(started.launchId, { artifactHash, idleReady: true }, IDS)
+      const enabled = ctx.services.pets.get(pet.id)
+
+      const deactivated = launches.deactivate(pet.id, enabled.rowVersion, IDS)
+
+      expect(deactivated.enabled).toBe(false)
+      expect(deactivated.rowVersion).toBe(enabled.rowVersion + 1)
+      expect(ctx.services.pets.get(pet.id).enabled).toBe(false)
+      expect(countEvents(ctx, 'pet.deactivated', pet.id)).toBe(1)
+    } finally {
+      await fixture.ctx.close()
+    }
+  })
+
+  it('rejects inactive pets and stale row versions without changing state', async () => {
+    const fixture = await launchFixture()
+    try {
+      const { ctx, seed, artifactHash, buildId, launches } = fixture
+      const pet = ctx.services.pets.createFromBuild({ characterId: seed.characterId, buildId }, IDS)
+      expect(() => launches.deactivate(pet.id, pet.rowVersion, IDS)).toThrow('PET_LAUNCH_CONFLICT')
+
+      const started = launches.start(pet.id, IDS)
+      launches.commit(started.launchId, { artifactHash, idleReady: true }, IDS)
+      const enabled = ctx.services.pets.get(pet.id)
+      expect(() => launches.deactivate(pet.id, enabled.rowVersion - 1, IDS)).toThrow('ROW_VERSION_CONFLICT')
+      expect(ctx.services.pets.get(pet.id).enabled).toBe(true)
+    } finally {
+      await fixture.ctx.close()
+    }
+  })
+})

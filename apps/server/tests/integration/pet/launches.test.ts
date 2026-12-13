@@ -62,6 +62,18 @@ function launchCount(ctx: TestApp, petId: string): number {
   ).count
 }
 
+async function enablePet(ctx: TestApp, petId: string): Promise<number> {
+  const started = await request(ctx, 'POST', `/api/v1/pets/${petId}/launches`)
+  const launch = started.json<{ launchId: string }>()
+  const runtime = await request(ctx, 'GET', `/api/v1/pet-launches/${launch.launchId}`)
+  const { artifactHash } = runtime.json<{ artifactHash: string }>()
+  const committed = await request(ctx, 'POST', `/api/v1/pet-launches/${launch.launchId}/commit`, {
+    artifactHash,
+    idleReady: true
+  })
+  return committed.json<{ rowVersion: number }>().rowVersion
+}
+
 function insertUnboundPet(ctx: TestApp, characterId: string): string {
   const petId = newId('pet')
   const now = ctx.clock.now()
@@ -179,6 +191,53 @@ describe('pet launch API', () => {
         errorCode: 'LIVE2D_CORE_MISSING'
       })
       expect(ctx.services.pets.get(petId).enabled).toBe(false)
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('pet deactivation API', () => {
+  it('deactivates the enabled pet with a matching If-Match', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { petId } = await preparePet(ctx)
+      const rowVersion = await enablePet(ctx, petId)
+
+      const deactivated = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/v1/pets/${petId}/deactivate`,
+        headers: { ...ctx.auth, 'if-match': `"${rowVersion}"` }
+      })
+
+      expect(deactivated.statusCode).toBe(200)
+      expect(deactivated.headers.etag).toBe(`"${rowVersion + 1}"`)
+      expect(deactivated.json()).toMatchObject({ id: petId, enabled: false })
+      expect(ctx.services.pets.get(petId).enabled).toBe(false)
+
+      const activeRuntime = await request(ctx, 'GET', '/api/v1/pets/active/runtime')
+      expect(activeRuntime.statusCode).toBe(409)
+      expect(activeRuntime.json()).toMatchObject({ error: { code: 'PET_MODEL_NOT_READY' } })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('rejects deactivation with a stale If-Match', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { petId } = await preparePet(ctx)
+      const rowVersion = await enablePet(ctx, petId)
+
+      const conflict = await ctx.app.inject({
+        method: 'POST',
+        url: `/api/v1/pets/${petId}/deactivate`,
+        headers: { ...ctx.auth, 'if-match': `"${rowVersion - 1}"` }
+      })
+
+      expect(conflict.statusCode).toBe(409)
+      expect(conflict.json()).toMatchObject({ error: { code: 'ROW_VERSION_CONFLICT' } })
+      expect(ctx.services.pets.get(petId).enabled).toBe(true)
     } finally {
       await ctx.close()
     }

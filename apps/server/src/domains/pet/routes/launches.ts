@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { commitPetLaunchInputSchema, failPetLaunchInputSchema } from '@agent2live/contracts'
-import { etagFor } from '../../../platform/http/conditional'
+import { etagFor, parseIfMatch } from '../../../platform/http/conditional'
 import { idsOf } from '../../../platform/routes/helpers'
 import type { PetLaunchService } from '../launches'
 
@@ -14,6 +14,13 @@ export function registerPetLaunchRoutes(app: FastifyInstance, deps: PetLaunchRou
     const result = deps.launches.start(petId, idsOf(request))
     reply.status(201)
     return result
+  })
+
+  app.post('/api/v1/pets/:id/deactivate', async (request, reply) => {
+    const petId = (request.params as { id: string }).id
+    const pet = deps.launches.deactivate(petId, parseIfMatch(request.headers['if-match']), idsOf(request))
+    reply.header('etag', etagFor(pet.rowVersion))
+    return pet
   })
 
   app.get('/api/v1/pets/active/runtime', async () => deps.launches.activeRuntime())

@@ -72,3 +72,10 @@ export function startPetLaunch(petId: string): Promise<PetLaunchStartResult> {
     idempotencyKey: newIdempotencyKey()
   })
 }
+
+export function deactivatePet(id: string, rowVersion: number): Promise<PetDto> {
+  return api.request<PetDto>(`/api/v1/pets/${encodeURIComponent(id)}/deactivate`, {
+    method: 'POST',
+    ifMatch: rowVersion
+  })
+}
