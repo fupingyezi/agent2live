@@ -88,6 +88,7 @@ describe('pet DTO schemas', () => {
     const runtime = {
       petId: newId('pet'),
       artifactId: model.artifactId,
+      artifactHash: 'a'.repeat(64),
       bindingId: newId('runtimeBinding'),
       personaVersionId: newId('personaVersion'),
       modelUrl: 'agent2live-model://models/bld-test/Haru.model3.json',

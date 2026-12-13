@@ -113,6 +113,7 @@ describe('PetLaunchService', () => {
       expect(runtime).toMatchObject({
         petId: pet.id,
         artifactId: pet.activeModelId,
+        artifactHash: fixture.artifactHash,
         window: pet.window,
         modelError: null
       })
@@ -179,7 +180,37 @@ describe('PetLaunchService idempotency and concurrency', () => {
       await fixture.ctx.close()
     }
   })
+})
 
+describe('PetLaunchService committed launch replay', () => {
+  it('returns the original commit result after another pet becomes active', async () => {
+    const fixture = await launchFixture()
+    try {
+      const { ctx, seed, artifactHash, buildId, launches } = fixture
+      const firstPet = ctx.services.pets.createFromBuild(
+        { characterId: seed.characterId, buildId, name: '紫苑' },
+        IDS
+      )
+      const secondPet = ctx.services.pets.createFromBuild(
+        { characterId: seed.characterId, buildId, name: '白芷' },
+        IDS
+      )
+      const firstLaunch = launches.start(firstPet.id, IDS)
+      const firstResult = launches.commit(firstLaunch.launchId, { artifactHash, idleReady: true }, IDS)
+
+      const secondLaunch = launches.start(secondPet.id, IDS)
+      launches.commit(secondLaunch.launchId, { artifactHash, idleReady: true }, IDS)
+
+      const repeated = launches.commit(firstLaunch.launchId, { artifactHash, idleReady: true }, IDS)
+      expect(repeated).toEqual(firstResult)
+      expect(repeated.enabled).toBe(true)
+    } finally {
+      await fixture.ctx.close()
+    }
+  })
+})
+
+describe('PetLaunchService concurrency and failures', () => {
   it('rejects the second concurrent replacement and leaves one enabled pet', async () => {
     const fixture = await launchFixture()
     try {

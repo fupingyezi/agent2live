@@ -410,7 +410,12 @@ export const ERROR_REGISTRY = {
     'refresh_resource',
     '桌宠启用状态已变化',
     '另一个桌宠已启用，请刷新后重试',
-    z.object({ reason: z.string().min(1).max(200).optional() }).strict()
+    z
+      .object({
+        launchId: z.string().min(1).max(64).optional(),
+        reason: z.string().min(1).max(200).optional()
+      })
+      .strict()
   ),
   PET_MODEL_IMPORT_INVALID: def(
     'PET_MODEL_IMPORT_INVALID',

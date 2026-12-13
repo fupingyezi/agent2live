@@ -10,7 +10,6 @@ const IDS: RequestIds = { requestId: 'pet-launch-api', traceId: 'pet-launch-api'
 async function preparePet(ctx: TestApp): Promise<{
   seed: Live2DM0Seed
   petId: string
-  artifactHash: string
 }> {
   const seed = await seedLive2DM0(ctx)
   ctx.services.briefs.create(
@@ -39,10 +38,7 @@ async function preparePet(ctx: TestApp): Promise<{
     { characterId: seed.characterId, buildId: imported.buildId },
     IDS
   )
-  const artifact = ctx.db
-    .prepare('select content_digest from model_artifacts where id = ?')
-    .get(imported.artifactId) as { content_digest: string }
-  return { seed, petId: pet.id, artifactHash: artifact.content_digest }
+  return { seed, petId: pet.id }
 }
 
 async function request(ctx: TestApp, method: 'GET' | 'POST', url: string, payload?: object) {
@@ -58,7 +54,7 @@ describe('pet launch API', () => {
   it('starts, returns runtime, commits, and exposes the enabled pet', async () => {
     const ctx = await createTestApp()
     try {
-      const { petId, artifactHash } = await preparePet(ctx)
+      const { petId } = await preparePet(ctx)
       const started = await request(ctx, 'POST', `/api/v1/pets/${petId}/launches`)
       expect(started.statusCode).toBe(201)
       const launch = started.json<{ launchId: string; expiresAt: string }>()
@@ -66,18 +62,40 @@ describe('pet launch API', () => {
 
       const runtime = await request(ctx, 'GET', `/api/v1/pet-launches/${launch.launchId}`)
       expect(runtime.statusCode).toBe(200)
-      expect(runtime.json()).toMatchObject({
+      const runtimeBody = runtime.json<{ artifactHash: string }>()
+      expect(runtimeBody).toMatchObject({
         petId,
         modelError: null
       })
 
       const committed = await request(ctx, 'POST', `/api/v1/pet-launches/${launch.launchId}/commit`, {
-        artifactHash,
+        artifactHash: runtimeBody.artifactHash,
         idleReady: true
       })
       expect(committed.statusCode).toBe(200)
       expect(committed.headers.etag).toBe('"3"')
       expect(committed.json()).toMatchObject({ id: petId, enabled: true })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('serializes a launch conflict as application/problem+json', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { petId } = await preparePet(ctx)
+      const launch = (await request(ctx, 'POST', `/api/v1/pets/${petId}/launches`)).json<{
+        launchId: string
+      }>()
+      const conflict = await request(ctx, 'POST', `/api/v1/pet-launches/${launch.launchId}/commit`, {
+        artifactHash: '0'.repeat(64),
+        idleReady: true
+      })
+      expect(conflict.statusCode).toBe(409)
+      expect(conflict.headers['content-type']).toContain('application/problem+json')
+      expect(conflict.json()).toMatchObject({
+        error: { code: 'PET_LAUNCH_CONFLICT' }
+      })
     } finally {
       await ctx.close()
     }

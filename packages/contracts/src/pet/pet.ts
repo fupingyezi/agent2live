@@ -127,6 +127,7 @@ export const petRuntimeDtoSchema = z
   .object({
     petId: entityIdSchema,
     artifactId: entityIdSchema,
+    artifactHash: z.string().regex(/^[0-9a-f]{64}$/),
     bindingId: entityIdSchema,
     personaVersionId: entityIdSchema,
     modelUrl: z

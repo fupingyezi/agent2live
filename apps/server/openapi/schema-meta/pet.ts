@@ -124,6 +124,7 @@ export const petSchemaMeta: Record<string, SchemaMeta> = {
     example: {
       petId: 'pet_01M9Q76H8B2D4E6F8G0H2J4K6M',
       artifactId: 'mdl_01M9Q76H8C3E5F7G9H1J3K5M7N',
+      artifactHash: 'b11eebcb3798423c39751d540f602bb2a1cd311c0966c1460f3c733fd363b660',
       bindingId: 'rtb_01M9Q76H8D4F6G8H0J2K4M6N8P',
       personaVersionId: 'per_01M9Q76H8E5G7H9J1K3M5N7P9Q',
       modelUrl: 'agent2live-model://models/bld_example/Haru.model3.json',
@@ -140,6 +141,7 @@ export const petSchemaMeta: Record<string, SchemaMeta> = {
     properties: {
       petId: '桌宠 ID',
       artifactId: '模型产物 ID',
+      artifactHash: '模型内容摘要，用于提交启用校验',
       bindingId: '运行时绑定 ID',
       personaVersionId: '人格版本 ID',
       modelUrl: '受控模型 URL',

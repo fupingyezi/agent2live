@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import {
   isId,
   newId,
+  petDtoSchema,
   petLaunchDtoSchema,
   petRuntimeDtoSchema,
   type PetDto,
@@ -45,6 +46,7 @@ interface LaunchRow {
   error_code: string | null
   created_at: number
   committed_at: number | null
+  result_json: string | null
   updated_at: number
   row_version: number
   expected_enabled_pet_id: string | null
@@ -173,6 +175,7 @@ export class PetLaunchService {
     return petRuntimeDtoSchema.parse({
       petId: runtime.pet_id,
       artifactId: runtime.artifact_id,
+      artifactHash: runtime.artifact_hash,
       bindingId: runtime.binding_id,
       personaVersionId: runtime.persona_version_id,
       modelUrl: preview.modelUrl,
@@ -184,7 +187,7 @@ export class PetLaunchService {
 
   commit(launchId: string, proof: PetLaunchProof, ids: RequestIds): PetDto {
     const row = this.requireRow(launchId)
-    if (row.status === 'committed') return this.deps.pets.get(row.pet_id)
+    if (row.status === 'committed') return this.committedResult(row)
     if (row.status !== 'pending') {
       throw new AppError(row.status === 'expired' ? 'PET_LAUNCH_EXPIRED' : 'PET_LAUNCH_CONFLICT', {
         launchId
@@ -196,9 +199,10 @@ export class PetLaunchService {
     return withEvents(this.deps.db, this.deps.events, (events) => {
       const now = this.deps.clock.now()
       this.replaceActivePet(row, launchId, now)
-      this.markCommitted(row, launchId, now)
+      const result = this.deps.pets.get(row.pet_id)
+      this.markCommitted(row, launchId, now, result)
       this.appendLaunched(row, binding, launchId, now, ids, events)
-      return this.deps.pets.get(row.pet_id)
+      return result
     })
   }
 
@@ -319,17 +323,23 @@ export class PetLaunchService {
     }
   }
 
-  private markCommitted(row: LaunchRow, launchId: string, now: number): void {
+  private markCommitted(row: LaunchRow, launchId: string, now: number, result: PetDto): void {
     const committed = this.deps.db
       .prepare(
         `update pet_launches
-         set status = 'committed', committed_at = ?, updated_at = ?, row_version = row_version + 1
+         set status = 'committed', committed_at = ?, result_json = ?, updated_at = ?,
+           row_version = row_version + 1
          where id = ? and status = 'pending' and row_version = ?`
       )
-      .run(now, now, launchId, row.row_version)
+      .run(now, JSON.stringify(result), now, launchId, row.row_version)
     if (committed.changes !== 1) {
       throw new AppError('PET_LAUNCH_CONFLICT', { launchId })
     }
+  }
+
+  private committedResult(row: LaunchRow): PetDto {
+    if (row.result_json === null) return this.deps.pets.get(row.pet_id)
+    return petDtoSchema.parse(JSON.parse(row.result_json))
   }
 
   private appendLaunched(

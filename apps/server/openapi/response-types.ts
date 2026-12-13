@@ -1108,6 +1108,7 @@ export interface PetLaunchStartResult {
 export interface PetRuntimeDto {
   petId: string
   artifactId: string
+  artifactHash: string
   bindingId: string
   personaVersionId: string
   modelUrl: string
