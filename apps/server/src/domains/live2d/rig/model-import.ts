@@ -10,6 +10,7 @@ import { withEvents } from '../../../platform/services/events-buffer'
 import type { IdempotencyService } from '../../../platform/services/idempotency'
 import type { RequestIds } from '../../../platform/services/request-ids'
 import { buildValidationSummary } from '../builds'
+import { insertModelArtifact } from './artifacts'
 import {
   DEFAULT_MODEL_ARCHIVE_LIMITS,
   ModelArchiveError,
@@ -354,24 +355,16 @@ export class ExternalModelImportService {
             now,
             now
           )
-        this.deps.db
-          .prepare(
-            `insert into model_artifacts
-             (id, model_build_id, bundle_id, entry, content_digest, moc_version,
-              cubism_core_version, runtime_version, capabilities_json, handed_off_at, handoff_target)
-             values (?, ?, ?, ?, ?, ?, ?, ?, ?, null, null)`
-          )
-          .run(
-            artifactId,
-            buildId,
-            bundleId,
-            entry,
-            contentDigest,
-            validation.mocVersion,
-            MODEL_CUBISM_CORE_VERSION,
-            MODEL_RUNTIME_VERSION,
-            JSON.stringify(validation.capabilities)
-          )
+        insertModelArtifact(this.deps.db, artifactId, {
+          source: { kind: 'model_build', id: buildId },
+          bundleId,
+          entry,
+          contentDigest,
+          mocVersion: validation.mocVersion,
+          cubismCoreVersion: MODEL_CUBISM_CORE_VERSION,
+          runtimeVersion: MODEL_RUNTIME_VERSION,
+          capabilities: validation.capabilities
+        })
         this.deps.audit.append({
           actor: { kind: 'local-user' },
           action: 'model_build.imported',

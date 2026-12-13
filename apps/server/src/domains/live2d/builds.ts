@@ -15,6 +15,7 @@ import { withEvents } from '../../platform/services/events-buffer'
 import type { RequestIds } from '../../platform/services/request-ids'
 import type { BinderEvidence, BinderResult } from './rig/binder'
 import { buildZipArchive } from './rig/model-archive'
+import { insertModelArtifact } from './rig/artifacts'
 import type { ModelBundleStore } from './rig/model-bundle-store'
 import { binderBuildInputManifest } from './build-input'
 import {
@@ -553,24 +554,16 @@ export class Live2DBuildService {
           .run(bundleId, stored.sha256, stored.byteSize, stored.storageKey, entry, now)
       }
       const artifactId = newId('modelArtifact')
-      this.deps.db
-        .prepare(
-          `insert into model_artifacts
-           (id, model_build_id, bundle_id, entry, content_digest, moc_version,
-            cubism_core_version, runtime_version, capabilities_json, handed_off_at, handoff_target)
-           values (?, ?, ?, ?, ?, ?, ?, ?, ?, null, null)`
-        )
-        .run(
-          artifactId,
-          buildId,
-          bundleId,
-          entry,
-          contentDigest,
-          validation.mocVersion,
-          MODEL_CUBISM_CORE_VERSION,
-          MODEL_RUNTIME_VERSION,
-          JSON.stringify(validation.capabilities)
-        )
+      insertModelArtifact(this.deps.db, artifactId, {
+        source: { kind: 'model_build', id: buildId },
+        bundleId,
+        entry,
+        contentDigest,
+        mocVersion: validation.mocVersion,
+        cubismCoreVersion: MODEL_CUBISM_CORE_VERSION,
+        runtimeVersion: MODEL_RUNTIME_VERSION,
+        capabilities: validation.capabilities
+      })
       const changed = this.deps.db
         .prepare(
           `update model_builds

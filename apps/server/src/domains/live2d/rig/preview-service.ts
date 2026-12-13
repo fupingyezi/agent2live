@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type Database from 'better-sqlite3'
 import { isId } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
+import type { ModelArtifactSource } from './artifacts'
 import {
   DEFAULT_MODEL_ARCHIVE_LIMITS,
   ModelArchiveError,
@@ -18,6 +19,8 @@ export interface ModelPreview {
   entry: string
 }
 
+export type { ModelArtifactSource } from './artifacts'
+
 export interface ModelPreviewServiceDeps {
   db: Database.Database
   dataDir: string
@@ -26,7 +29,10 @@ export interface ModelPreviewServiceDeps {
 
 interface PreviewRow {
   id: string
-  status: string
+  source_kind: ModelArtifactSource['kind']
+  source_id: string
+  status: string | null
+  import_status: string | null
   entry: string
   storage_key: string
 }
@@ -77,36 +83,64 @@ export class ModelPreviewService {
   }
 
   async get(buildId: string): Promise<ModelPreview> {
+    return this.getByBuild(buildId)
+  }
+
+  async getByBuild(buildId: string): Promise<ModelPreview> {
     if (!isId('modelBuild', buildId)) {
       throw new AppError('RESOURCE_NOT_FOUND', { resource: 'modelBuild' })
     }
-    const row = this.deps.db
-      .prepare(
-        `select b.id, b.status, a.entry as entry, mb.storage_key as storage_key
-         from model_builds b
-         join model_artifacts a on a.model_build_id = b.id
-         join model_bundles mb on mb.id = a.bundle_id
-         where b.id = ?`
-      )
-      .get(buildId) as PreviewRow | undefined
-    if (!row) {
+    const artifact = this.deps.db
+      .prepare('select id from model_artifacts where source_kind = ? and source_id = ?')
+      .get('model_build', buildId) as { id: string } | undefined
+    if (!artifact) {
       const build = this.deps.db.prepare('select id from model_builds where id = ?').get(buildId) as
         | { id: string }
         | undefined
       if (!build) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'modelBuild' })
       throw new AppError('MODEL_ENTRY_NOT_FOUND', {})
     }
-    if (!PREVIEWABLE_STATUSES.has(row.status)) {
+    return this.getByArtifact(artifact.id)
+  }
+
+  async getByArtifact(artifactId: string): Promise<ModelPreview> {
+    if (!isId('modelArtifact', artifactId)) {
+      throw new AppError('RESOURCE_NOT_FOUND', { resource: 'modelArtifact' })
+    }
+    const row = this.deps.db
+      .prepare(
+        `select a.id, a.source_kind, a.source_id, b.status, pi.status as import_status,
+                a.entry, mb.storage_key
+         from model_artifacts a
+         left join model_builds b on b.id = a.model_build_id
+         left join pet_model_imports pi on pi.id = a.source_id and pi.artifact_id = a.id
+         join model_bundles mb on mb.id = a.bundle_id
+         where a.id = ?`
+      )
+      .get(artifactId) as PreviewRow | undefined
+    if (!row) {
+      throw new AppError('RESOURCE_NOT_FOUND', { resource: 'modelArtifact' })
+    }
+    if (
+      (row.source_kind === 'model_build' && !isId('modelBuild', row.source_id)) ||
+      (row.source_kind === 'pet_model_import' && !isId('petModelImport', row.source_id))
+    ) {
+      throw new AppError('MODEL_REFERENCE_INVALID', { reference: row.source_id })
+    }
+    if (row.source_kind === 'model_build' && !PREVIEWABLE_STATUSES.has(row.status ?? '')) {
       throw new AppError('REQUEST_INVALID', {
-        reason: `build cannot be previewed from ${row.status}`
+        reason: `build cannot be previewed from ${row.status ?? 'missing'}`
       })
     }
+    if (row.source_kind === 'pet_model_import' && row.import_status !== 'validated') {
+      throw new AppError('MODEL_ENTRY_NOT_FOUND', {})
+    }
 
-    const root = join(this.deps.dataDir, 'live2d-models', buildId)
+    const root = join(this.deps.dataDir, 'live2d-models', row.source_id)
     if (!existsSync(join(root, row.entry))) {
       await this.extract(row.storage_key, root, row.entry)
     }
-    return { modelUrl: modelUrlFor(buildId, row.entry), entry: row.entry }
+    return { modelUrl: modelUrlFor(row.source_id, row.entry), entry: row.entry }
   }
 
   private async extract(storageKey: string, root: string, entry: string): Promise<void> {

@@ -12,6 +12,38 @@ import { png } from '../../helpers/files'
 import { seedLive2DM0, type Live2DM0Seed } from '../../helpers/seed-live2d-m0'
 
 const migrations = fileURLToPath(new URL('../../../migrations', import.meta.url))
+
+const EXPECTED_MIGRATIONS = [
+  '0001_init',
+  '0002_core_domain',
+  '0003_prompt_art',
+  '0004_backups',
+  '0005_normalize_seedream_base_url',
+  '0006_generation_failure_diagnostics',
+  '0007_repair_stuck_generating_projects',
+  '0008_agent_runtime',
+  '0009_live2d_documents',
+  '0010_agent_sandbox_runs',
+  '0011_agent_orchestration',
+  '0012_agent_approval_proofs',
+  '0013_agent_skills',
+  '0014_agent_persistence',
+  '0015_tool_sources',
+  '0016_agent_run_inputs',
+  '0017_skill_approval_audit',
+  '0018_live2d_preparation',
+  '0019_live2d_layers',
+  '0020_agent_session_state',
+  '0021_agent_session_memory',
+  '0022_agent_multi_session',
+  '0023_extensions',
+  '0024_external_agents',
+  '0025_permissions',
+  '0026_extension_columns',
+  '0027_pet_core',
+  '0028_model_artifact_sources'
+] as const
+
 let db: Database.Database | null = null
 
 afterEach(() => {
@@ -51,35 +83,7 @@ describe('Phase 1 migrations', () => {
         version: string
       }>
     ).map((row) => row.version)
-    expect(names).toEqual([
-      '0001_init',
-      '0002_core_domain',
-      '0003_prompt_art',
-      '0004_backups',
-      '0005_normalize_seedream_base_url',
-      '0006_generation_failure_diagnostics',
-      '0007_repair_stuck_generating_projects',
-      '0008_agent_runtime',
-      '0009_live2d_documents',
-      '0010_agent_sandbox_runs',
-      '0011_agent_orchestration',
-      '0012_agent_approval_proofs',
-      '0013_agent_skills',
-      '0014_agent_persistence',
-      '0015_tool_sources',
-      '0016_agent_run_inputs',
-      '0017_skill_approval_audit',
-      '0018_live2d_preparation',
-      '0019_live2d_layers',
-      '0020_agent_session_state',
-      '0021_agent_session_memory',
-      '0022_agent_multi_session',
-      '0023_extensions',
-      '0024_external_agents',
-      '0025_permissions',
-      '0026_extension_columns',
-      '0027_pet_core'
-    ])
+    expect(names).toEqual(EXPECTED_MIGRATIONS)
     expect(database.pragma('foreign_keys', { simple: true })).toBe(1)
     expect(migrate(database, migrations).applied).toEqual([])
   })
@@ -192,7 +196,11 @@ describe('Phase 1 migrations', () => {
          values ('layer-helper', '1.0.0', ?, '{}', 'active', 1)`
       )
       .run('a'.repeat(64))
-    expect(migrate(database, migrations).applied).toEqual(['0026_extension_columns', '0027_pet_core'])
+    expect(migrate(database, migrations).applied).toEqual([
+      '0026_extension_columns',
+      '0027_pet_core',
+      '0028_model_artifact_sources'
+    ])
     expect(database.prepare("select lifecycle from agent_skills where id = 'layer-helper'").get()).toEqual({
       lifecycle: 'active'
     })

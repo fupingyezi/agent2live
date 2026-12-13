@@ -34,7 +34,8 @@ const checksumByVersion: Record<string, string> = {
   '0024_external_agents': '26b278dfc7f110b782e8070b2e818d82b84d363613a348804deabefcce830c10',
   '0025_permissions': 'e15695dd33bf8fced24d6472fa4fc809ed16ec560a15437eef4f9427de137de6',
   '0026_extension_columns': '32807e03983fde355377c5999617f768ca9dd3e250653e942400c14bee90d784',
-  '0027_pet_core': '3b4f279d3d4d7daf81dcd69fe8d8b8d36fb28abb21a07a47ca7056ab9e1ca0f3'
+  '0027_pet_core': '159a5717886046eb7f9149dee6d2f8afd7dba1cc11e1d4f10afa1332c0fcdad6',
+  '0028_model_artifact_sources': '6f23fbea3935e3de10cea6182f269d1977b38af4492d4561a6a1239c2e30b317'
 }
 
 const migrationsDir = fileURLToPath(new URL('../../../../migrations', import.meta.url))

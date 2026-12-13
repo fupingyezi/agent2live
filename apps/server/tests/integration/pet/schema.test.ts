@@ -43,10 +43,11 @@ function insertPet(
 function insertArtifact(db: Database.Database, id: string): void {
   db.prepare(
     `insert into model_artifacts
-     (id, model_build_id, bundle_id, entry, content_digest, moc_version,
-      cubism_core_version, runtime_version, capabilities_json, handed_off_at, handoff_target)
-     values (?, ?, ?, 'model.json', ?, 4, '4.2', '1.0', '{}', null, null)`
-  ).run(id, `bld_${id}`, `bnd_${id}`, '0'.repeat(64))
+     (id, source_kind, source_id, model_build_id, bundle_id, entry, content_digest,
+      moc_version, cubism_core_version, runtime_version, capabilities_json,
+      handed_off_at, handoff_target)
+     values (?, 'model_build', ?, ?, ?, 'model.json', ?, 4, '4.2', '1.0', '{}', null, null)`
+  ).run(id, `bld_${id}`, `bld_${id}`, `bnd_${id}`, '0'.repeat(64))
 }
 
 function insertPersona(db: Database.Database, id: string, petId: string, artifactId: string): void {
@@ -164,7 +165,9 @@ describe('pet persistence schema', () => {
       ctx.db.close()
     }
   })
+})
 
+describe('pet persona snapshot', () => {
   it('keeps persona snapshots immutable', () => {
     const ctx = createTestDatabase()
     try {
@@ -182,7 +185,9 @@ describe('pet persistence schema', () => {
       ctx.db.close()
     }
   })
+})
 
+describe('pet migration', () => {
   it('preserves existing event rows and enables pet-scoped events', () => {
     const root = mkdtempSync(join(tmpdir(), 'agent2live-pet-migration-'))
     let db: Database.Database | null = null
