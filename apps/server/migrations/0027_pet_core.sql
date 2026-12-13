@@ -132,11 +132,11 @@ before update of pet_id, model_artifact_id on runtime_bindings
 when exists (
   select 1 from pets
   where id = old.pet_id
-    and active_model_id is not null
-    and (
-      new.pet_id is not old.pet_id
-      or new.model_artifact_id is not old.model_artifact_id
-    )
+    and active_model_id = old.model_artifact_id
+)
+and (
+  new.pet_id is not old.pet_id
+  or new.model_artifact_id is not old.model_artifact_id
 )
 begin
   select raise(abort, 'PET_ACTIVE_MODEL_BINDING_MISMATCH');

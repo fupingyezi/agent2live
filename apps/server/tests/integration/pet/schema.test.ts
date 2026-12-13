@@ -135,6 +135,22 @@ describe('pet persistence schema', () => {
       expect(() =>
         ctx.db.prepare('update pets set active_model_id = ? where id = ?').run('mdl_a', 'pet-a')
       ).not.toThrow()
+      ctx.db.pragma('foreign_keys = OFF')
+      try {
+        insertArtifact(ctx.db, 'mdl_c')
+        insertArtifact(ctx.db, 'mdl_d')
+        insertBinding(ctx.db, 'rtb_c', 'pet-a', 'mdl_c', 'per_a', 'msp_a')
+        insertBinding(ctx.db, 'rtb_d', 'pet-a', 'mdl_d', 'per_a', 'msp_a')
+      } finally {
+        ctx.db.pragma('foreign_keys = ON')
+      }
+      expect(() =>
+        ctx.db.prepare('update runtime_bindings set model_artifact_id = ? where id = ?').run('mdl_c', 'rtb_a')
+      ).toThrow(/PET_ACTIVE_MODEL_BINDING_MISMATCH/)
+      expect(() =>
+        ctx.db.prepare('update runtime_bindings set model_artifact_id = ? where id = ?').run('mdl_b', 'rtb_d')
+      ).not.toThrow()
+      expect(() => ctx.db.prepare('delete from runtime_bindings where id = ?').run('rtb_c')).not.toThrow()
       expect(() =>
         ctx.db.prepare('update pets set active_model_id = ? where id = ?').run('mdl_unbound', 'pet-b')
       ).toThrow(/PET_ACTIVE_MODEL_BINDING_MISMATCH/)
