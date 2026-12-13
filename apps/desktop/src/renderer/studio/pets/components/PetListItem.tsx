@@ -27,7 +27,7 @@ export const PetListItem: React.FC<PetListItemProps> = ({ pet, onEnable }) => {
           <strong>{pet.name}</strong>
           <StatusPill label={pet.enabled ? '已启用' : '未启用'} tone={pet.enabled ? 'success' : 'neutral'} />
         </span>
-        <span className={styles.started}>
+        <span className={styles.started} data-visual-volatile="last-started">
           {pet.lastStartedAt ? `上次启动 ${formatDateTime(pet.lastStartedAt)}` : '尚未启动'}
         </span>
         <ChevronRight className={styles.chevron} size={16} aria-hidden="true" />

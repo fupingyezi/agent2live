@@ -5,6 +5,11 @@ declare global {
   interface Window {
     agent2live: Agent2LiveBridge
     __agent2liveProbe?: Live2DProbe
+    __agent2liveTest?: {
+      pause(): void
+      resume(): void
+      hitTest(x: number, y: number): boolean
+    }
   }
 }
 

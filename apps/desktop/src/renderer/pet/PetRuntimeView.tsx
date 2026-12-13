@@ -7,6 +7,7 @@ import { PetHoverMenu, type PetHoverPanel } from './PetHoverMenu'
 import { savePetWindow } from './api'
 import styles from './pet.module.scss'
 import { usePetWindow } from './usePetWindow'
+import { usePetTestControls } from './usePetTestControls'
 import type { PetWindowBinding } from './usePetWindowBinding'
 
 export interface PetRuntimeViewProps {
@@ -33,11 +34,20 @@ async function playTapFeedback(model: LoadedLive2D | null): Promise<void> {
   }
 }
 
+async function saveWindowPosition(petId: string): Promise<void> {
+  const windowState = await window.agent2live.getPetWindowState()
+  await savePetWindow(petId, {
+    x: windowState.bounds.x,
+    y: windowState.bounds.y
+  })
+}
+
 export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding }) => {
   const [metrics, setMetrics] = useState<Live2DMetrics | null>(null)
   const [model, setModel] = useState<LoadedLive2D | null>(null)
   const [focusVisible, setFocusVisible] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  usePetTestControls(model)
   const interaction = usePetWindow({
     active: model !== null,
     clickThrough: runtime.window.clickThrough,
@@ -57,11 +67,7 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
       void playTapFeedback(model)
     },
     onMoveEnd: async () => {
-      const windowState = await window.agent2live.getPetWindowState()
-      await savePetWindow(runtime.petId, {
-        x: windowState.bounds.x,
-        y: windowState.bounds.y
-      })
+      await saveWindowPosition(runtime.petId)
     }
   })
 
@@ -70,6 +76,10 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
       className={styles.app!}
       data-testid="pet-ready"
       data-interactive-state={interaction.interactive ? 'active' : 'passthrough'}
+      data-model-width={metrics === null ? undefined : String(metrics.width)}
+      data-model-height={metrics === null ? undefined : String(metrics.height)}
+      data-viewport-width={metrics === null ? undefined : String(metrics.viewport.width)}
+      data-viewport-height={metrics === null ? undefined : String(metrics.viewport.height)}
       onPointerDown={interaction.onPointerDown}
       onPointerMove={interaction.onPointerMove}
       onPointerUp={interaction.onPointerUp}

@@ -119,4 +119,28 @@ describe('model artifact preview sources', () => {
       await fixture.close()
     }
   })
+
+  it('serializes concurrent first-use extraction for one artifact', async () => {
+    const fixture = await createTestApp()
+    try {
+      const bundleId = seedBundle(fixture)
+      const importId = newId('petModelImport')
+      const artifactId = insertArtifact(fixture, {
+        sourceKind: 'pet_model_import',
+        sourceId: importId,
+        bundleId
+      })
+      const previews = new ModelPreviewService({ db: fixture.db, dataDir: fixture.dataDir })
+
+      const results = await Promise.all(Array.from({ length: 8 }, () => previews.getByArtifact(artifactId)))
+      expect(results).toEqual(
+        Array.from({ length: 8 }, () => ({
+          modelUrl: `agent2live-model://models/${importId}/${ENTRY}`,
+          entry: ENTRY
+        }))
+      )
+    } finally {
+      await fixture.close()
+    }
+  })
 })

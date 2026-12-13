@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
-import { expect, type Page } from '@playwright/test'
+import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import type { PetDto, PetModelImportResult } from '../../packages/contracts/src/pet'
 import {
   buildZipArchive,
@@ -117,4 +118,90 @@ export async function waitForPetReady(page: Page): Promise<void> {
 export function petBundleExists(dataDir: string, bytes: Uint8Array): boolean {
   const sha256 = createHash('sha256').update(Buffer.from(bytes)).digest('hex')
   return existsSync(join(dataDir, 'model-bundles', `${sha256}.zip`))
+}
+
+export async function createPetClickTarget(
+  app: ElectronApplication,
+  bounds: { x: number; y: number; width: number; height: number }
+): Promise<{ id: number; page: Page }> {
+  const id = await app.evaluate(async ({ BrowserWindow }, targetBounds) => {
+    const window = new BrowserWindow({
+      ...targetBounds,
+      show: false,
+      frame: false,
+      hasShadow: false,
+      skipTaskbar: true,
+      acceptFirstMouse: true,
+      alwaysOnTop: false,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
+    })
+    const html =
+      '<!doctype html><html><body tabindex="0" style="margin:0;background:#cce8df" ' +
+      "onmousedown=\"document.body.dataset.clicked='true';document.title='clicked'\">" +
+      '<button style="margin:20px">' +
+      'desktop target</button><script>' +
+      "window.addEventListener('focus',()=>{document.body.dataset.clicked='true'})" +
+      '</script></body></html>'
+    await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+    window.setAlwaysOnTop(true, 'floating')
+    window.showInactive()
+    window.moveTop()
+    return window.id
+  }, bounds)
+  const page = await expect
+    .poll(() => app.windows().find((candidate) => candidate.url().startsWith('data:text/html')) ?? null, {
+      timeout: 5_000
+    })
+    .not.toBeNull()
+    .then(
+      () =>
+        app.windows().find((candidate): candidate is Page => candidate.url().startsWith('data:text/html'))!
+    )
+  await page.waitForLoadState('domcontentloaded')
+  await expect(page.locator('body')).toHaveAttribute('tabindex', '0')
+  return { id, page }
+}
+
+export async function closePetClickTarget(app: ElectronApplication, id: number): Promise<void> {
+  await app.evaluate(({ BrowserWindow }, windowId) => {
+    BrowserWindow.fromId(windowId)?.close()
+  }, id)
+}
+
+/** macOS 先作为首版平台执行真正的系统级点击，避免 CDP 事件绕过原生穿透。 */
+export function nativeClickAt(point: { x: number; y: number }): void {
+  if (process.platform !== 'darwin') {
+    throw new Error(`native desktop click is not implemented for ${process.platform}`)
+  }
+  execFileSync(
+    'osascript',
+    ['-e', `tell application "System Events" to click at {${Math.round(point.x)}, ${Math.round(point.y)}}`],
+    { stdio: 'pipe' }
+  )
+}
+
+export function nativeMoveAt(point: { x: number; y: number }): void {
+  if (process.platform !== 'darwin') {
+    throw new Error(`native desktop mouse move is not implemented for ${process.platform}`)
+  }
+  execFileSync(
+    'python3',
+    [
+      '-c',
+      [
+        'import ctypes, sys',
+        'bundle = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")',
+        'class Point(ctypes.Structure):',
+        '    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]',
+        'bundle.CGEventCreateMouseEvent.restype = ctypes.c_void_p',
+        'bundle.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, Point, ctypes.c_uint32]',
+        'bundle.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]',
+        'event = bundle.CGEventCreateMouseEvent(None, 5, Point(float(sys.argv[1]), float(sys.argv[2])), 0)',
+        'bundle.CGEventPost(0, event)'
+      ].join('\n'),
+      String(Math.round(point.x)),
+      String(Math.round(point.y))
+    ],
+    { stdio: 'pipe' }
+  )
 }

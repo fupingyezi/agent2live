@@ -77,6 +77,8 @@ export class ModelPreviewService {
 
   private readonly limits: ModelArchiveLimits
 
+  private readonly extracting = new Map<string, Promise<void>>()
+
   constructor(private readonly deps: ModelPreviewServiceDeps) {
     this.bundles = new ModelBundleStore(deps.dataDir)
     this.limits = { ...DEFAULT_MODEL_ARCHIVE_LIMITS, ...deps.limits }
@@ -138,9 +140,19 @@ export class ModelPreviewService {
 
     const root = join(this.deps.dataDir, 'live2d-models', row.source_id)
     if (!existsSync(join(root, row.entry))) {
-      await this.extract(row.storage_key, root, row.entry)
+      await this.extractOnce(root, row.storage_key, row.entry)
     }
     return { modelUrl: modelUrlFor(row.source_id, row.entry), entry: row.entry }
+  }
+
+  private extractOnce(root: string, storageKey: string, entry: string): Promise<void> {
+    const active = this.extracting.get(root)
+    if (active !== undefined) return active
+    const task = this.extract(storageKey, root, entry).finally(() => {
+      this.extracting.delete(root)
+    })
+    this.extracting.set(root, task)
+    return task
   }
 
   private async extract(storageKey: string, root: string, entry: string): Promise<void> {
