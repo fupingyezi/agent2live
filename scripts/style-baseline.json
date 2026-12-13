@@ -2,7 +2,7 @@
   "version": 1,
   "note": "AST-measured: lines>80, function nesting>4, cognitive>15; trend-only, calibrate against sonarjs before gate.",
   "entries": {
-    "apps/desktop/src/main/sidecar.ts:startSidecar:cognitive": 29,
+    "apps/desktop/src/main/sidecar/lifecycle.ts:startSidecar:cognitive": 29,
     "apps/desktop/src/renderer/shared/http/__tests__/client.test.ts:<file>#0:function-lines": 327,
     "apps/desktop/src/renderer/shared/http/__tests__/client.test.ts:fetchImpl#0#0:nested-functions": 5,
     "apps/desktop/src/renderer/shared/http/__tests__/client.test.ts:fetchImpl#0#1:nested-functions": 5,

@@ -29,7 +29,7 @@ vi.mock('@agent2live/live2d-runtime', async (importOriginal) => ({
 }))
 
 import { PetApp } from '../PetApp'
-import { PetCanvas } from '../PetCanvas'
+import { PetCanvas } from '../components/PetCanvas'
 
 const runtime: PetRuntimeDto = {
   petId: 'pet_01J00000000000000000000000',
@@ -65,6 +65,12 @@ const metrics: Live2DMetrics = {
 function loadedModel(modelMetrics: Live2DMetrics = metrics, initialScale = 1): LoadedLive2D {
   return {
     model: {
+      get width() {
+        return 1280 * this.scale.x
+      },
+      get height() {
+        return 1280 * this.scale.y
+      },
       scale: { x: initialScale, y: initialScale, set: vi.fn() },
       anchor: { set: vi.fn() },
       x: 0,
@@ -116,6 +122,7 @@ let consoleError: ReturnType<typeof vi.spyOn>
 
 beforeEach(() => {
   consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  Object.defineProperty(window.screen, 'availHeight', { configurable: true, value: 1000 })
   apiBridge = bridge()
   Object.defineProperty(window, 'agent2live', { configurable: true, value: apiBridge })
   window.history.replaceState({}, '', '/?launchId=la_01J00000000000000000000000')
@@ -259,8 +266,8 @@ describe('PetApp', () => {
     expect(await screen.findByTestId('pet-ready')).toBeInTheDocument()
     await waitFor(() =>
       expect(apiBridge.setPetBounds).toHaveBeenCalledWith({
-        width: 108,
-        height: 584,
+        width: 220,
+        height: 228,
         config: runtime.window
       })
     )
@@ -345,11 +352,12 @@ describe('PetCanvas model lifecycle', () => {
       runtime.modelUrl,
       expect.objectContaining({ fit: false })
     )
-    expect(loaded.model.scale.x).toBe(scale)
-    expect(loaded.model.scale.y).toBe(scale)
+    const fitScale = (220 / 1280) * scale
+    expect(loaded.model.scale.x).toBe(fitScale)
+    expect(loaded.model.scale.y).toBe(fitScale)
     expect(measured.viewport).toEqual({
-      width: Math.ceil(metrics.width * scale) + 8,
-      height: Math.ceil(metrics.height * scale) + 8
+      width: Math.ceil(1280 * fitScale),
+      height: Math.ceil(1280 * fitScale) + 8
     })
   })
 
@@ -368,7 +376,31 @@ describe('PetCanvas model lifecycle', () => {
     )
 
     await waitFor(() => expect(onMetrics).toHaveBeenCalledTimes(1))
-    expect((onMetrics.mock.calls[0]![0] as Live2DMetrics).headAnchor).toEqual({ x: 34, y: 4 })
+    expect((onMetrics.mock.calls[0]![0] as Live2DMetrics).headAnchor).toEqual({
+      x: 28.359375,
+      y: 5.5
+    })
+  })
+})
+
+describe('PetCanvas model placement', () => {
+  it('positions the model by its local canvas instead of the measurement viewport', async () => {
+    const onMetrics = vi.fn().mockResolvedValue(undefined)
+    live2d.loadLive2DModel.mockResolvedValue(loadedModel())
+
+    render(
+      <PetCanvas
+        runtime={runtime}
+        onMetrics={onMetrics}
+        onReady={vi.fn().mockResolvedValue(undefined)}
+        onError={vi.fn()}
+      />
+    )
+
+    await waitFor(() => expect(onMetrics).toHaveBeenCalledTimes(1))
+    const loaded = await live2d.loadLive2DModel.mock.results[0]!.value
+    expect(loaded.model.x).toBe(110)
+    expect(loaded.model.y).toBe(220)
   })
 })
 
@@ -400,7 +432,7 @@ describe('PetCanvas rollback', () => {
     await waitFor(() => expect(onError).toHaveBeenCalledTimes(1))
     expect(onMetrics).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        viewport: { width: 108, height: 584 }
+        viewport: { width: 220, height: 228 }
       })
     )
     expect(first.model.destroy).not.toHaveBeenCalled()

@@ -2,12 +2,12 @@ import { app, dialog, ipcMain } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { IPC_CHANNELS, type PetWindowBoundsInput } from '@desktop/shared'
 import { isId, petWindowConfigSchema } from '@agent2live/contracts'
-import { getStudioWindow, showStudioWindow } from './windows'
-import { getSidecarInfo } from './sidecar'
-import { secretRefSchema, secretStoreSchema } from './schema'
-import { getSecretVault } from './secrets'
-import { storeCubismCore } from './cubism-core'
-import { getPetWindowController } from './pet-window'
+import { getStudioWindow, showStudioWindow } from './windows/studio-window'
+import { getSidecarInfo } from './sidecar/lifecycle'
+import { secretRefSchema, secretStoreSchema } from './secrets/schema'
+import { getSecretVault } from './secrets/secret-vault'
+import { storeCubismCore } from './live2d/cubism-core'
+import { getPetWindowController } from './windows/pet-window'
 
 function openPetOptions(value: unknown): { launchId?: string } {
   if (value === undefined || value === null) return {}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { PetRuntimeDto } from '@agent2live/contracts'
 import { ServerEventStream } from '@renderer/shared'
-import { getPetRuntime, startPetLaunch } from './api'
+import { getPetRuntime, startPetLaunch } from '../api'
 
 function launchFromLocation(): string | null {
   return new URLSearchParams(window.location.search).get('launchId')

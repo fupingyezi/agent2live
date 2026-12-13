@@ -77,8 +77,8 @@ async function expectPetBoundsToMatchMetrics(
   })
   expect(state.bounds.width).toBe(Math.min(metrics.viewportWidth, workArea.width))
   expect(state.bounds.height).toBe(Math.min(metrics.viewportHeight, workArea.height))
-  expect(metrics.viewportWidth).toBe(Math.ceil(metrics.modelWidth) + 8)
-  expect(metrics.viewportHeight).toBe(Math.ceil(metrics.modelHeight) + 8)
+  expect(metrics.viewportWidth).toBeGreaterThanOrEqual(Math.ceil(metrics.modelWidth))
+  expect(metrics.viewportHeight).toBeGreaterThanOrEqual(Math.ceil(metrics.modelHeight))
 }
 
 async function findTransparentPetPoint(
@@ -439,10 +439,10 @@ test('creates, enables, replaces, rolls back, drags, and restores a desktop pet'
 
     await first.close()
     firstClosed = true
+    // 不注入 AGENT2LIVE_OPEN_PET，验证真实启动路径会自动恢复已启用的桌宠。
     second = await launchStudio('agent2live-pet-shell-', {
       dataDir: first.dataDir,
-      keepData: true,
-      openPet: true
+      keepData: true
     })
     const restored = await petPage(second.app)
     await waitForPetReady(restored)

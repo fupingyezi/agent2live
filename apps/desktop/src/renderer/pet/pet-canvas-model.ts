@@ -8,7 +8,15 @@ import {
 
 const MEASUREMENT_VIEWPORT = 640
 
-const SAFE_MARGIN = 4
+/** 画布等比缩放到屏幕可用高度约 22%，并夹在可读范围内。 */
+const TARGET_HEIGHT_RATIO = 0.22
+
+const TARGET_HEIGHT_MIN = 180
+
+const TARGET_HEIGHT_MAX = 380
+
+/** 脚底距窗口下沿的站台偏移。 */
+const PLATFORM_OFFSET = 8
 
 export interface FittedModel {
   metrics: Live2DMetrics
@@ -21,34 +29,48 @@ export interface ModelCallbacks {
   onReady(idleReady: boolean): Promise<void>
 }
 
-function fitModelToWindow(loaded: LoadedLive2D, scale: number): FittedModel {
+function targetCanvasHeight(): number {
+  const available = window.screen.availHeight || window.innerHeight || 900
+  return Math.min(Math.max(Math.round(available * TARGET_HEIGHT_RATIO), TARGET_HEIGHT_MIN), TARGET_HEIGHT_MAX)
+}
+
+function fitModelToWindow(loaded: LoadedLive2D, userScale: number): FittedModel {
   const metrics = loaded.metrics()
-  const contentWidth = Math.max(1, Math.ceil(metrics.width * scale))
-  const contentHeight = Math.max(1, Math.ceil(metrics.height * scale))
-  const width = contentWidth + SAFE_MARGIN * 2
-  const height = contentHeight + SAFE_MARGIN * 2
+  // 绘制范围以模型本地画布为单位；测量时舞台视口只是临时容器，尺寸与模型画布无关。
+  // 窗口按本地画布等比缩放，用户缩放只叠加一次；载入时锚点固定为 (0.5, 1)。
+  const baseScaleX = loaded.model.scale.x > 0 ? loaded.model.scale.x : 1
+  const baseScaleY = loaded.model.scale.y > 0 ? loaded.model.scale.y : 1
+  const localWidth = loaded.model.width / baseScaleX
+  const localHeight = loaded.model.height / baseScaleY
+  const canvasWidth = Number.isFinite(localWidth) && localWidth > 0 ? localWidth : metrics.viewport.width
+  const canvasHeight = Number.isFinite(localHeight) && localHeight > 0 ? localHeight : metrics.viewport.height
+  const scale = (targetCanvasHeight() / canvasHeight) * userScale
+  const width = Math.max(1, Math.ceil(canvasWidth * scale))
+  const height = Math.max(1, Math.ceil(canvasHeight * scale) + PLATFORM_OFFSET)
 
   loaded.model.scale.x = scale
   loaded.model.scale.y = scale
-
-  const relativeLeft = (metrics.left - metrics.viewport.width / 2) * scale
-  const relativeTop = (metrics.top - metrics.viewport.height) * scale
-  const modelX = SAFE_MARGIN - relativeLeft
-  const modelY = SAFE_MARGIN - relativeTop
+  const modelX = width / 2
+  const modelY = height - PLATFORM_OFFSET
   loaded.model.x = modelX
   loaded.model.y = modelY
 
+  const contentWidth = Math.max(1, Math.ceil(metrics.width * scale))
+  const contentHeight = Math.max(1, Math.ceil(metrics.height * scale))
+  const contentLeft = modelX + (metrics.left - canvasWidth / 2) * scale
+  const contentTop = modelY + (metrics.top - canvasHeight) * scale
+
   return {
     metrics: {
-      left: SAFE_MARGIN,
-      top: SAFE_MARGIN,
-      right: SAFE_MARGIN + contentWidth,
-      bottom: SAFE_MARGIN + contentHeight,
+      left: contentLeft,
+      top: contentTop,
+      right: contentLeft + contentWidth,
+      bottom: contentTop + contentHeight,
       width: contentWidth,
       height: contentHeight,
       headAnchor: {
-        x: modelX + (metrics.headAnchor.x - metrics.viewport.width / 2) * scale,
-        y: modelY + (metrics.headAnchor.y - metrics.viewport.height) * scale
+        x: modelX + (metrics.headAnchor.x - canvasWidth / 2) * scale,
+        y: modelY + (metrics.headAnchor.y - canvasHeight) * scale
       },
       viewport: { width, height }
     },

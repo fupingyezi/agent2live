@@ -4,12 +4,12 @@ import type { LoadedLive2D, Live2DMetrics } from '@agent2live/live2d-runtime'
 import { ModelErrorCard } from './ModelErrorCard'
 import { PetCanvas } from './PetCanvas'
 import { PetHoverMenu, type PetHoverPanel } from './PetHoverMenu'
-import { savePetWindow } from './api'
+import { savePetWindow } from '../api'
 import styles from './pet.module.scss'
-import { usePetWindow } from './usePetWindow'
-import { usePetTestControls } from './usePetTestControls'
-import { usePetMotion } from './usePetMotion'
-import type { PetWindowBinding } from './usePetWindowBinding'
+import { usePetWindow } from '../hooks/usePetWindow'
+import { usePetTestControls } from '../hooks/usePetTestControls'
+import { usePetMotion } from '../hooks/usePetMotion'
+import type { PetWindowBinding } from '../hooks/usePetWindowBinding'
 
 export interface PetRuntimeViewProps {
   runtime: PetRuntimeDto

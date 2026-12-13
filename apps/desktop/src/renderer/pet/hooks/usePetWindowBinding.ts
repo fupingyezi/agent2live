@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PetRuntimeDto, PetWindowConfig } from '@agent2live/contracts'
 import type { Live2DMetrics } from '@agent2live/live2d-runtime'
-import { commitPetLaunch, failPetLaunch } from './api'
+import { commitPetLaunch, failPetLaunch } from '../api'
 import type { PetRuntimeLoader } from './usePetRuntime'
 
 const RECOVERY_BOUNDS = { width: 320, height: 112 }

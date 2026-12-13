@@ -7,7 +7,7 @@ import {
   prepareModel,
   restoreFrame,
   type FittedModel
-} from './pet-canvas-model'
+} from '../pet-canvas-model'
 
 interface Callbacks {
   onMetrics(metrics: Live2DMetrics): Promise<void>

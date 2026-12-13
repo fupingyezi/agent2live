@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { parseLocalServiceEndpoint, type LocalServiceInfo } from '@agent2live/contracts'
 import { resolveBundledSkillsDir } from './bundled-skills'
 import { resolveEnvValue } from './env-file'
-import { getSecretVault } from './secrets'
+import { getSecretVault } from '../secrets/secret-vault'
 
 const ENTRY_WATCH_DEBOUNCE_MS = 200
 const SIDECAR_EXIT_TIMEOUT_MS = 2_000

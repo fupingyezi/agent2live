@@ -1,7 +1,7 @@
 import React, { useRef } from 'react'
 import type { PetRuntimeDto } from '@agent2live/contracts'
 import type { LoadedLive2D, Live2DMetrics } from '@agent2live/live2d-runtime'
-import { usePetCanvasModel } from './usePetCanvasModel'
+import { usePetCanvasModel } from '../hooks/usePetCanvasModel'
 import styles from './pet.module.scss'
 
 export interface PetCanvasProps {

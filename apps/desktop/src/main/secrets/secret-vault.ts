@@ -1,6 +1,6 @@
 import { app, safeStorage } from 'electron'
 import { join } from 'node:path'
-import { VaultFile, type VaultCrypto } from './vault'
+import { VaultFile, type VaultCrypto } from './vault-file'
 
 let vault: VaultFile | null = null
 

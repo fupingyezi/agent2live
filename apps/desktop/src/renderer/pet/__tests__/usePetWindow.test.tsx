@@ -3,7 +3,7 @@ import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import { usePetWindow, type PetWindowOptions } from '../usePetWindow'
+import { usePetWindow, type PetWindowOptions } from '../hooks/usePetWindow'
 
 const bridge = vi.hoisted(() => ({
   setPetInteractive: vi.fn().mockResolvedValue({}),

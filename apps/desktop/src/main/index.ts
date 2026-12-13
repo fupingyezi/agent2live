@@ -1,13 +1,14 @@
 import { app, BrowserWindow, dialog, protocol } from 'electron'
 import { join } from 'node:path'
-import { createStudioWindow } from './windows'
-import { getPetWindowController } from './pet-window'
+import { createStudioWindow } from './windows/studio-window'
+import { getPetWindowController } from './windows/pet-window'
 import { registerSecretIpc, registerWindowIpc } from './ipc'
-import { registerModelProtocol } from './model-protocol'
-import { registerCoreProtocol } from './core-protocol'
-import { registerAppSchemes } from './app-schemes'
-import { cleanupDraftSecrets } from './secrets'
-import { startSidecar, stopSidecar, watchSidecarForDev } from './sidecar'
+import { registerModelProtocol } from './live2d/model-protocol'
+import { registerCoreProtocol } from './live2d/core-protocol'
+import { registerAppSchemes } from './live2d/app-schemes'
+import { cleanupDraftSecrets } from './secrets/secret-vault'
+import { getSidecarInfo, startSidecar, stopSidecar, watchSidecarForDev } from './sidecar/lifecycle'
+import { startPetWindow } from './windows/pet-restore'
 
 app.setName('agent2live')
 if (process.env.AGENT2LIVE_DATA_DIR) {
@@ -26,8 +27,16 @@ function modelRoot(): string | null {
   return process.env.AGENT2LIVE_MODEL_ROOT ?? null
 }
 
-function shouldOpenPet(): boolean {
+function shouldForceOpenPet(): boolean {
   return process.env.AGENT2LIVE_OPEN_PET === '1'
+}
+
+function openPetAtStartup(): void {
+  void startPetWindow({
+    force: shouldForceOpenPet(),
+    info: getSidecarInfo(),
+    open: () => getPetWindowController().open()
+  })
 }
 
 async function bootstrap(): Promise<void> {
@@ -48,12 +57,12 @@ async function bootstrap(): Promise<void> {
     }
   }
   createStudioWindow()
-  if (shouldOpenPet()) getPetWindowController().open()
+  openPetAtStartup()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createStudioWindow()
-      if (shouldOpenPet()) getPetWindowController().open()
+      openPetAtStartup()
     }
   })
 }
