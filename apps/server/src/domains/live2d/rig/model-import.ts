@@ -178,8 +178,9 @@ export class ExternalModelImportService {
       })
       return { buildId, artifactId, jobId }
     } catch (error) {
-      this.sessions.discard(inspected.importDir)
       throw asModelImportError(error)
+    } finally {
+      this.sessions.finish(inspected.importDir)
     }
   }
 
@@ -200,7 +201,7 @@ export class ExternalModelImportService {
     const now = this.deps.clock.now()
     withEvents(this.deps.db, this.deps.events, (events) => {
       this.insertImportJob(buildId, artifactId, jobId, now)
-      const bundleId = this.ensureBundle(inspected, now)
+      const bundleId = this.sessions.ensureBundle(this.deps.db, inspected, now)
       this.insertImportedBuild({
         buildId,
         projectVersionId,
@@ -272,28 +273,6 @@ export class ExternalModelImportService {
         now,
         now
       )
-  }
-
-  private ensureBundle(inspected: InspectedModelPackage, now: number): string {
-    const existing = this.deps.db
-      .prepare('select id from model_bundles where sha256 = ?')
-      .get(inspected.stored.sha256) as { id: string } | undefined
-    if (existing) return existing.id
-    const bundleId = newId('modelBundle')
-    this.deps.db
-      .prepare(
-        `insert into model_bundles (id, sha256, byte_size, storage_key, entry, created_at)
-         values (?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        bundleId,
-        inspected.stored.sha256,
-        inspected.stored.byteSize,
-        inspected.stored.storageKey,
-        inspected.entry,
-        now
-      )
-    return bundleId
   }
 
   private insertImportedBuild(input: {

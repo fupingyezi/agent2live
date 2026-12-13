@@ -93,8 +93,9 @@ export class PetModelImportService {
     try {
       this.persistImport({ importId, artifactId, inspected, manifest, now, ids })
     } catch (error) {
-      this.deps.sessions.discard(inspected.importDir)
       throw asModelImportError(error)
+    } finally {
+      this.deps.sessions.finish(inspected.importDir)
     }
 
     return {
@@ -115,7 +116,7 @@ export class PetModelImportService {
     ids: RequestIds
   }): void {
     withEvents(this.deps.db, this.deps.events, (events) => {
-      const bundleId = this.ensureBundle(input.inspected, input.now)
+      const bundleId = this.deps.sessions.ensureBundle(this.deps.db, input.inspected, input.now)
       insertModelArtifact(this.deps.db, input.artifactId, {
         source: { kind: 'pet_model_import', id: input.importId },
         bundleId,
@@ -142,28 +143,6 @@ export class PetModelImportService {
         )
       this.appendImported(input, events)
     })
-  }
-
-  private ensureBundle(inspected: InspectedModelPackage, now: number): string {
-    const existing = this.deps.db
-      .prepare('select id from model_bundles where sha256 = ?')
-      .get(inspected.stored.sha256) as { id: string } | undefined
-    if (existing) return existing.id
-    const bundleId = newId('modelBundle')
-    this.deps.db
-      .prepare(
-        `insert into model_bundles (id, sha256, byte_size, storage_key, entry, created_at)
-         values (?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        bundleId,
-        inspected.stored.sha256,
-        inspected.stored.byteSize,
-        inspected.stored.storageKey,
-        inspected.entry,
-        now
-      )
-    return bundleId
   }
 
   private appendImported(

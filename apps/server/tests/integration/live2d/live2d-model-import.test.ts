@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { hashCanonical, sha256Hex } from '@agent2live/contracts'
@@ -355,9 +355,7 @@ describe('live2d external model import', () => {
       expect(countRows(ctx, 'model_bundles')).toBe(1)
       expect(countRows(ctx, 'live2d_psd_assets')).toBe(0)
 
-      const staged = join(importsRoot, result.buildId, 'Haru.model3.json')
-      expect(existsSync(staged)).toBe(true)
-      expect(readFileSync(staged).byteLength).toBeGreaterThan(0)
+      expect(readdirSync(importsRoot)).toEqual([])
       expect(documentRows(ctx, seed)).toEqual(beforeDocuments)
       const versionRow = ctx.db
         .prepare('select stage from live2d_project_versions where id = ?')

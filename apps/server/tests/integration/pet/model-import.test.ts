@@ -1,3 +1,5 @@
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createTestApp, type TestApp } from '../../helpers/app'
 import { modelPackageBytes } from '../../helpers/live2d-model-fixture'
@@ -85,6 +87,7 @@ describe('pet external model import', () => {
       })
 
       expectImportedArtifact(ctx, result)
+      expect(readdirSync(join(ctx.dataDir, 'pet-model-imports'))).toEqual([])
     } finally {
       await ctx.close()
     }
@@ -101,6 +104,19 @@ describe('pet external model import', () => {
       expect(second.json()).toEqual(first.json())
       expect(countRows(ctx, 'model_artifacts')).toBe(1)
       expect(countRows(ctx, 'pet_model_imports')).toBe(1)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('reuses the content-addressed bundle across distinct pet imports', async () => {
+    const ctx = await createTestApp()
+    try {
+      const bytes = modelPackageBytes()
+      expect((await postModelPackage(ctx, bytes, 'pet-import-bundle-a')).statusCode).toBe(201)
+      expect((await postModelPackage(ctx, bytes, 'pet-import-bundle-b')).statusCode).toBe(201)
+      expect(countRows(ctx, 'model_artifacts')).toBe(2)
+      expect(countRows(ctx, 'model_bundles')).toBe(1)
     } finally {
       await ctx.close()
     }

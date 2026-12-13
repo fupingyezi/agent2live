@@ -1,5 +1,6 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import type Database from 'better-sqlite3'
 import { hashCanonical, newId, sha256Hex } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
 import {
@@ -183,10 +184,6 @@ export class ModelImportSessionService {
     mkdirSync(deps.importRoot, { recursive: true, mode: 0o700 })
   }
 
-  async inspectZip(bytes: Uint8Array, _idempotencyKey: string): Promise<InspectedModelPackage> {
-    return this.inspect(bytes)
-  }
-
   inspect(bytes: Uint8Array, stagingId = newId('request')): InspectedModelPackage {
     if (bytes.byteLength === 0) {
       throw new AppError('MODEL_QC_FAILED', { blockers: ['archive is empty'] })
@@ -229,12 +226,32 @@ export class ModelImportSessionService {
         displayName: modelDisplayName(entry)
       }
     } catch (error) {
-      this.discard(importDir)
+      this.finish(importDir)
       throw asModelImportError(error)
     }
   }
 
-  discard(importDir: string): void {
+  ensureBundle(db: Database.Database, inspected: InspectedModelPackage, now: number): string {
+    const existing = db
+      .prepare('select id from model_bundles where sha256 = ?')
+      .get(inspected.stored.sha256) as { id: string } | undefined
+    if (existing) return existing.id
+    const bundleId = newId('modelBundle')
+    db.prepare(
+      `insert into model_bundles (id, sha256, byte_size, storage_key, entry, created_at)
+       values (?, ?, ?, ?, ?, ?)`
+    ).run(
+      bundleId,
+      inspected.stored.sha256,
+      inspected.stored.byteSize,
+      inspected.stored.storageKey,
+      inspected.entry,
+      now
+    )
+    return bundleId
+  }
+
+  finish(importDir: string): void {
     rmSync(importDir, { recursive: true, force: true })
   }
 }
