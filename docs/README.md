@@ -20,6 +20,7 @@
 - [Agent 调试台](./architecture/2026-12-04-agent-debug-console.md)
 - [Agent 运行流渲染](./architecture/2026-12-07-agent-run-rendering.md)
 - [Agent 扩展与编排管理技术设计](./architecture/2026-12-12-agent-infrastructure-management.md)
+- [桌宠实现技术设计](./architecture/2026-12-13-desktop-pet-implementation-design.md)
 - [阶段路线图](./architecture/roadmap.md)
 
 ### Harness 调研
