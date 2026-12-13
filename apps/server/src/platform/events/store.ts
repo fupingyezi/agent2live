@@ -3,7 +3,7 @@ import { createLogger } from '@agent2live/logging'
 
 export interface EventInput {
   type: string
-  scopeKind: 'project' | 'character' | 'job' | 'agent' | 'system'
+  scopeKind: 'project' | 'character' | 'job' | 'agent' | 'system' | 'pet'
   scopeId: string
   payload: unknown
   requestId?: string

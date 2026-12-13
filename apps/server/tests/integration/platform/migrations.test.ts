@@ -77,7 +77,8 @@ describe('Phase 1 migrations', () => {
       '0023_extensions',
       '0024_external_agents',
       '0025_permissions',
-      '0026_extension_columns'
+      '0026_extension_columns',
+      '0027_pet_core'
     ])
     expect(database.pragma('foreign_keys', { simple: true })).toBe(1)
     expect(migrate(database, migrations).applied).toEqual([])
@@ -191,7 +192,7 @@ describe('Phase 1 migrations', () => {
          values ('layer-helper', '1.0.0', ?, '{}', 'active', 1)`
       )
       .run('a'.repeat(64))
-    expect(migrate(database, migrations).applied).toEqual(['0026_extension_columns'])
+    expect(migrate(database, migrations).applied).toEqual(['0026_extension_columns', '0027_pet_core'])
     expect(database.prepare("select lifecycle from agent_skills where id = 'layer-helper'").get()).toEqual({
       lifecycle: 'active'
     })
