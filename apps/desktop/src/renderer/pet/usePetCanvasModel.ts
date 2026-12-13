@@ -11,7 +11,7 @@ import {
 
 interface Callbacks {
   onMetrics(metrics: Live2DMetrics): Promise<void>
-  onReady(): Promise<void>
+  onReady(idleReady: boolean): Promise<void>
   onError(error: unknown): void
   onModelChange?: ((model: LoadedLive2D | null) => void) | undefined
 }
@@ -19,6 +19,7 @@ interface Callbacks {
 export function usePetCanvasModel(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   runtime: PetRuntimeDto,
+  reloadKey: number,
   callbacks: Callbacks
 ): boolean {
   const loadedRef = useRef<LoadedLive2D | null>(null)
@@ -66,7 +67,7 @@ export function usePetCanvasModel(
     return () => {
       alive = false
     }
-  }, [canvasRef, runtime.artifactHash, runtime.modelUrl, runtime.window.scale])
+  }, [canvasRef, reloadKey, runtime.artifactHash, runtime.modelUrl, runtime.window.scale])
 
   useEffect(
     () => () => {

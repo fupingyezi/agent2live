@@ -17,6 +17,7 @@ const API_TIMESTAMP_KEY_NAMES = [
   'discardedAt',
   'publishedAt',
   'lastSeenAt',
+  'releasedAt',
   'lastStartedAt',
   'modelsRefreshedAt'
 ] as const

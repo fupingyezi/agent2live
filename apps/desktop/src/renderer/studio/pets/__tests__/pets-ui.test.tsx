@@ -246,6 +246,8 @@ describe('pet creation', () => {
 
     expect(await screen.findByRole('radio', { name: /已完成/ })).toBeEnabled()
     expect(screen.getByRole('radio', { name: /不可用/ })).toBeDisabled()
+    expect(screen.getAllByText(/2026/).length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByRole('img', { name: '紫苑' })).toHaveAttribute('src', 'blob:ast_ready')
   })
 })
 
@@ -257,6 +259,11 @@ describe('pet settings', () => {
     expect(screen.getByText('安静、直接，习惯先确认事实再回答。')).toBeVisible()
     expect(screen.queryByText('per_b')).toBeNull()
     expect(await screen.findByText('预览不可用')).toBeVisible()
+    expect(screen.getByRole('img', { name: '白芷' })).toHaveAttribute('src', 'blob:ast_b')
+    expect(screen.getByText('聊天记录')).toBeVisible()
+    expect(screen.getByText('记忆')).toBeVisible()
+    expect(screen.getByText('待接入')).toBeVisible()
+    expect(screen.getByText('0 条，待接入')).toBeVisible()
   })
 
   it('reports preview failure and disabled runtime without claiming the model is running', async () => {
@@ -291,6 +298,25 @@ describe('pet settings', () => {
       launchId: 'lch_white'
     })
     expect(api.patchPet).not.toHaveBeenCalled()
+  })
+
+  it('keeps persisted settings successful when no open pet window can be synchronized', async () => {
+    const user = userEvent.setup()
+    api.patchPet.mockResolvedValue({
+      ...disabledPet,
+      rowVersion: 3,
+      window: { ...disabledPet.window, clickThrough: true }
+    })
+    ;(window.agent2live.syncPetWindow as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error('PET_WINDOW_NOT_READY')
+    )
+    renderSettings()
+
+    await user.click(await screen.findByRole('switch', { name: '鼠标穿透' }))
+
+    await waitFor(() => expect(api.patchPet).toHaveBeenCalled())
+    expect(await screen.findByText('设置已保存，桌宠窗口同步将在下次启动时生效。')).toBeVisible()
+    expect(screen.queryByText('PET_WINDOW_NOT_READY')).toBeNull()
   })
 
   it('renders the replacement dialog with an explicit cancel path', async () => {

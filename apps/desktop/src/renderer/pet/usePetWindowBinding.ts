@@ -40,7 +40,7 @@ export interface PetWindowBinding {
   hasPreviousFrame: boolean
   error: unknown | null
   metrics(metrics: Live2DMetrics): Promise<void>
-  ready(): Promise<void>
+  ready(idleReady: boolean): Promise<void>
   failed(error: unknown): void
   retry(): void
 }
@@ -79,11 +79,13 @@ export function usePetWindowBinding(
     await window.agent2live.setPetInteractive(!runtime.window.clickThrough)
   }, [])
 
-  const ready = useCallback(async () => {
+  const ready = useCallback(async (idleReady: boolean) => {
     const runtime = runtimeRef.current
     if (runtime === null) throw new Error('PET_RUNTIME_UNAVAILABLE')
     const currentLaunchId = launchIdRef.current
-    if (currentLaunchId !== null) await commitPetLaunch(currentLaunchId, runtime.artifactHash)
+    if (currentLaunchId !== null) {
+      await commitPetLaunch(currentLaunchId, runtime.artifactHash, idleReady)
+    }
     hasPreviousFrameRef.current = true
     setError(null)
   }, [])

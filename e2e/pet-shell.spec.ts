@@ -171,6 +171,14 @@ async function enablePetForShell(
   expect(initialBounds.visible).toBe(true)
   expect(initialBounds.transparent).toBe(true)
   expect(initialBounds.alwaysOnTop).toBe(true)
+  const workArea = await first.app.evaluate(({ screen }, bounds) => {
+    const area = screen.getDisplayMatching(bounds).workArea
+    return { x: area.x, y: area.y, width: area.width, height: area.height }
+  }, initialBounds.bounds)
+  expect(workArea.x + workArea.width - (initialBounds.bounds.x + initialBounds.bounds.width)).toBe(20)
+  const bottomMargin = workArea.y + workArea.height - (initialBounds.bounds.y + initialBounds.bounds.height)
+  expect(bottomMargin).toBeGreaterThanOrEqual(0)
+  expect(bottomMargin).toBeLessThanOrEqual(20)
   const probe = await pet.evaluate(() => window.__agent2liveProbe)
   expect(probe?.idleStarted).toBe(true)
   expect(probe?.parameterIds).toContain('ParamAngleX')

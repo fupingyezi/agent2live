@@ -18,7 +18,7 @@ export interface FittedModel {
 
 export interface ModelCallbacks {
   onMetrics(metrics: Live2DMetrics): Promise<void>
-  onReady(): Promise<void>
+  onReady(idleReady: boolean): Promise<void>
 }
 
 function fitModelToWindow(loaded: LoadedLive2D, scale: number): FittedModel {
@@ -96,12 +96,13 @@ export async function prepareModel(
     fit: false
   })
   try {
+    if (!loaded.idleReady()) throw new Error('LIVE2D_IDLE_NOT_STARTED')
     const frame = fitModelToWindow(loaded, runtime.window.scale)
     loaded.model.alpha = 0
     applyCanvasSize(canvas, frame)
     await renderFrame(loaded)
     await callbacks.onMetrics(frame.metrics)
-    await callbacks.onReady()
+    await callbacks.onReady(loaded.idleReady())
     return { loaded, frame }
   } catch (error) {
     disposeModel(loaded)

@@ -62,6 +62,7 @@ describe('pet API lifecycle', () => {
     const { ctx, seed, buildId } = await readyFixture()
     try {
       const created = await request(ctx, 'POST', '/api/v1/pets', {
+        headers: { 'idempotency-key': 'pet-api-create-live2d' },
         payload: { source: 'live2d', characterId: seed.characterId, buildId, name: '紫苑' }
       })
       expect(created.statusCode).toBe(201)
@@ -74,6 +75,16 @@ describe('pet API lifecycle', () => {
       expect(eligible.json()).toMatchObject({
         items: [{ buildId, characterId: seed.characterId, available: true }]
       })
+
+      const replay = await request(ctx, 'POST', '/api/v1/pets', {
+        headers: { 'idempotency-key': 'pet-api-create-live2d' },
+        payload: { source: 'live2d', characterId: seed.characterId, buildId, name: '紫苑' }
+      })
+      expect(replay.statusCode).toBe(201)
+      expect(replay.json()).toEqual(pet)
+      expect(ctx.db.prepare('select count(*) as count from pets').get() as { count: number }).toEqual({
+        count: 1
+      })
     } finally {
       await ctx.close()
     }
@@ -84,6 +95,7 @@ describe('pet API lifecycle', () => {
     try {
       const pet = (
         await request(ctx, 'POST', '/api/v1/pets', {
+          headers: { 'idempotency-key': 'pet-api-update-delete' },
           payload: { source: 'live2d', characterId: seed.characterId, buildId }
         })
       ).json<{ id: string; rowVersion: number }>()
@@ -135,6 +147,7 @@ describe('pet API validation', () => {
         IDS
       )
       const response = await request(ctx, 'POST', '/api/v1/pets', {
+        headers: { 'idempotency-key': 'pet-api-not-ready' },
         payload: {
           source: 'live2d',
           characterId: seed.characterId,
@@ -143,6 +156,44 @@ describe('pet API validation', () => {
       })
       expect(response.statusCode).toBe(409)
       expect(response.json()).toMatchObject({ error: { code: 'PET_MODEL_NOT_READY' } })
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('pet API idempotency', () => {
+  it('replays imported pet creation without duplicating owned records', async () => {
+    const ctx = await createTestApp()
+    try {
+      const imported = await ctx.services.petModelImports.importZip(
+        modelPackageBytes(),
+        'pet-api-import-idempotent',
+        IDS
+      )
+      const payload = { source: 'import', importId: imported.importId, name: '白芷' }
+      const first = await request(ctx, 'POST', '/api/v1/pets', {
+        headers: { 'idempotency-key': 'pet-api-import-create' },
+        payload
+      })
+      const second = await request(ctx, 'POST', '/api/v1/pets', {
+        headers: { 'idempotency-key': 'pet-api-import-create' },
+        payload
+      })
+
+      expect(first.statusCode).toBe(201)
+      expect(second.statusCode).toBe(201)
+      expect(second.json()).toEqual(first.json())
+      expect(ctx.db.prepare('select count(*) as count from pets').get()).toEqual({ count: 1 })
+      expect(ctx.db.prepare('select count(*) as count from persona_versions').get()).toEqual({
+        count: 1
+      })
+      expect(ctx.db.prepare('select count(*) as count from runtime_bindings').get()).toEqual({
+        count: 1
+      })
+      expect(ctx.db.prepare('select count(*) as count from memory_spaces').get()).toEqual({
+        count: 1
+      })
     } finally {
       await ctx.close()
     }

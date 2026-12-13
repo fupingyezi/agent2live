@@ -61,9 +61,7 @@ export function registerWindowIpc(): void {
     assertStudioSender(event.sender.id)
     const config = petWindowConfigSchema.parse(value)
     const controller = getPetWindowController()
-    const state = controller.setInteractive(!config.clickThrough)
-    controller.getWindow()?.webContents.send(IPC_CHANNELS.petWindowChanged, config)
-    return state
+    return controller.syncWindow(config)
   })
   ipcMain.handle(IPC_CHANNELS.movePetBy, (event, dx: unknown, dy: unknown) => {
     assertPetSender(event.sender.id)

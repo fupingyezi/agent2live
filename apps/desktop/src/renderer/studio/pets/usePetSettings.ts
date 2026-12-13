@@ -36,6 +36,7 @@ function usePetSettingsActions(id: string, pet: ReturnType<typeof usePetSettings
   const [busy, setBusy] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
 
   useEffect(() => {
     setScale(pet?.window.scale ?? 1)
@@ -53,11 +54,18 @@ function usePetSettingsActions(id: string, pet: ReturnType<typeof usePetSettings
     if (pet === undefined) return
     setBusy(true)
     setError(null)
+    setNotice(null)
     try {
       const updated = await patchPet(pet.id, input, pet.rowVersion)
-      if (input.window !== undefined) await window.agent2live.syncPetWindow(input.window)
       queryClient.setQueryData(petKeys.detail(id), updated)
       await refresh()
+      if (input.window !== undefined) {
+        try {
+          await window.agent2live.syncPetWindow(input.window)
+        } catch {
+          setNotice('设置已保存，桌宠窗口同步将在下次启动时生效。')
+        }
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '桌宠设置保存失败')
     } finally {
@@ -88,6 +96,7 @@ function usePetSettingsActions(id: string, pet: ReturnType<typeof usePetSettings
     setName,
     busy,
     error,
+    notice,
     confirmOpen,
     setConfirmOpen,
     savePet,

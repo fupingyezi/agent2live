@@ -12,7 +12,24 @@ export interface PetRuntimeLoader {
   runtime: PetRuntimeDto | null
   loading: boolean
   error: unknown | null
+  reloadKey: number
   retry(): void
+}
+
+function usePetUpdateStream(petId: string | undefined, refresh: () => void): void {
+  useEffect(() => {
+    if (petId === undefined) return
+    const stream = new ServerEventStream({
+      getLocalServiceInfo: () => window.agent2live.getLocalServiceInfo(),
+      onEvent: (event) => {
+        if (event.type === 'pet.updated' && event.scope.kind === 'pet' && event.scope.id === petId) {
+          refresh()
+        }
+      }
+    })
+    stream.start()
+    return () => stream.stop()
+  }, [petId, refresh])
 }
 
 export function usePetRuntime(): PetRuntimeLoader {
@@ -21,6 +38,9 @@ export function usePetRuntime(): PetRuntimeLoader {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<unknown | null>(null)
   const [retryToken, setRetryToken] = useState(0)
+  const refreshRuntime = useCallback(() => {
+    setRetryToken((value) => value + 1)
+  }, [])
 
   useEffect(
     () =>
@@ -57,19 +77,7 @@ export function usePetRuntime(): PetRuntimeLoader {
     return () => controller.abort()
   }, [launchId, retryToken])
 
-  useEffect(() => {
-    const petId = runtime?.petId
-    if (petId === undefined) return
-    const stream = new ServerEventStream({
-      getLocalServiceInfo: () => window.agent2live.getLocalServiceInfo(),
-      onEvent: (event) => {
-        if (event.type !== 'pet.updated' || event.scope.kind !== 'pet' || event.scope.id !== petId) return
-        setRetryToken((value) => value + 1)
-      }
-    })
-    stream.start()
-    return () => stream.stop()
-  }, [runtime?.petId])
+  usePetUpdateStream(runtime?.petId, refreshRuntime)
 
   const retry = useCallback(() => {
     setError(null)
@@ -86,12 +94,13 @@ export function usePetRuntime(): PetRuntimeLoader {
       return
     }
     if (runtime !== null) {
-      setRuntime({ ...runtime })
+      setLoading(true)
+      setRetryToken((value) => value + 1)
       return
     }
     setLoading(true)
     setRetryToken((value) => value + 1)
   }, [launchId, runtime])
 
-  return { launchId, runtime, loading, error, retry }
+  return { launchId, runtime, loading, error, reloadKey: retryToken, retry }
 }

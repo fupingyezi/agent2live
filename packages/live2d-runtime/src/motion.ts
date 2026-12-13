@@ -46,18 +46,6 @@ const PRIORITY_BY_INTENT: Record<Live2DMotionIntent, number> = {
   complete: MOTION_FORCE_PRIORITY
 }
 
-function selectExperience(
-  intent: Live2DMotionIntent,
-  capabilities: Live2DMotionCapabilities
-): Live2DExperienceId {
-  return (
-    EXPERIENCE_BY_INTENT[intent].find(
-      (candidate) =>
-        live2DExperienceAction(candidate, capabilities.motionGroups, capabilities.expressions).kind !== 'none'
-    ) ?? 'idle'
-  )
-}
-
 class DefaultLive2DMotionController implements Live2DMotionController {
   private readonly player: Live2DMotionPlayer
 
@@ -113,11 +101,7 @@ class DefaultLive2DMotionController implements Live2DMotionController {
     this.currentPriority = priority
     const generation = ++this.generation
     this.clearIdle()
-    const experience = selectExperience(intent, this.capabilities)
-    void this.player.playExperience(experience).then(
-      (finished) => this.settle(generation, intent, finished),
-      () => this.settle(generation, intent, false)
-    )
+    void this.dispatch(generation, intent, EXPERIENCE_BY_INTENT[intent], 0)
     return true
   }
 
@@ -136,6 +120,34 @@ class DefaultLive2DMotionController implements Live2DMotionController {
     if (this.disposed || generation !== this.generation) return
     this.currentPriority = 0
     this.armIdle(finished || intent !== 'idle' ? undefined : this.idleRetryMs)
+  }
+
+  private async dispatch(
+    generation: number,
+    intent: Live2DMotionIntent,
+    candidates: readonly Live2DExperienceId[],
+    index: number
+  ): Promise<void> {
+    for (let cursor = index; cursor < candidates.length; cursor += 1) {
+      if (this.disposed || generation !== this.generation) return
+      const experience = candidates[cursor]!
+      if (
+        this.capabilities.motionGroups.length > 0 &&
+        live2DExperienceAction(experience, this.capabilities.motionGroups, this.capabilities.expressions)
+          .kind === 'none'
+      ) {
+        continue
+      }
+      try {
+        if (await this.player.playExperience(experience)) {
+          this.settle(generation, intent, true)
+          return
+        }
+      } catch {
+        // A rejected experience is a capability fallback, not a chat failure.
+      }
+    }
+    this.settle(generation, intent, false)
   }
 
   private armIdle(delay?: number): void {

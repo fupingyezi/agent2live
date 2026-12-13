@@ -1,5 +1,7 @@
 import React from 'react'
 import { FileDropZone, InlineNotice, Input, RadioGroup, Spinner } from '@agent2live/ui-kit'
+import { formatDateTime } from '@studio/format'
+import { useAssetUrl } from '@studio/hooks'
 import type { PetEligibleModelDto } from '../api'
 import type { CreatePetForm } from './useCreatePetForm'
 import styles from './CreatePetModal.module.scss'
@@ -13,12 +15,25 @@ const SOURCE_OPTIONS = [
   { value: 'import', label: '导入外部模型' }
 ]
 
-function modelOption(model: PetEligibleModelDto): React.ReactNode {
+const ModelOption: React.FC<{ model: PetEligibleModelDto }> = ({ model }) => {
+  const preview = useAssetUrl(model.previewAssetId)
   return (
     <span className={styles.modelOption} data-state={model.available ? 'ready' : 'unavailable'}>
-      <span>
-        <strong>{model.characterName}</strong>
-        <small>{model.sourceKind === 'external_import' ? '外部模型' : 'Live2D 模型'}</small>
+      <span className={styles.modelIdentity}>
+        <span className={styles.modelThumb}>
+          {preview.url === null ? (
+            model.characterName.slice(0, 1)
+          ) : (
+            <img src={preview.url} alt={model.characterName} />
+          )}
+        </span>
+        <span>
+          <strong>{model.characterName}</strong>
+          <small>
+            {model.sourceKind === 'external_import' ? '外部模型' : 'Live2D 模型'} · 交付于
+            {formatDateTime(model.releasedAt)}
+          </small>
+        </span>
       </span>
       <span>{model.available ? '已完成' : '不可用'}</span>
     </span>
@@ -36,7 +51,7 @@ const Live2DModelPicker: React.FC<CreatePetSourcePickerProps> = ({ form }) => {
           ariaLabel="Live2D 模型列表"
           options={query.data.map((model) => ({
             value: model.buildId,
-            label: modelOption(model),
+            label: <ModelOption model={model} />,
             disabled: !model.available
           }))}
           value={form.selectedBuildId}

@@ -148,6 +148,16 @@ describe('PetWindowController state', () => {
 })
 
 describe('PetWindowController interaction', () => {
+  it('treats window setting sync as a no-op when no pet window exists', () => {
+    const { runtime } = fakeRuntime()
+    const controller = new PetWindowController(runtime)
+
+    expect(controller.syncWindow({ ...config, scale: 1.5 })).toMatchObject({
+      visible: false,
+      clickThrough: true
+    })
+  })
+
   it('moves by a bounded delta and reports the resulting bounds', () => {
     const { runtime, window } = fakeRuntime()
     const controller = new PetWindowController(runtime)

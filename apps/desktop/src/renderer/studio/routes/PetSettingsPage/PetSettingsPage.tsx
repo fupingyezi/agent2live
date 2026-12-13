@@ -41,7 +41,7 @@ const PetSettingsView: React.FC<PetSettingsViewProps> = ({
   previewStatus,
   onPreviewStatusChange
 }) => {
-  const { pet, current, runtimeQuery, scale, name, busy, error } = settings
+  const { pet, current, runtimeQuery, scale, name, busy, error, notice } = settings
   if (pet === undefined) return null
   const runtimeState =
     runtimeQuery.data === undefined
@@ -76,6 +76,7 @@ const PetSettingsView: React.FC<PetSettingsViewProps> = ({
         />
         <div>
           {error === null ? null : <InlineNotice tone="danger">{error}</InlineNotice>}
+          {notice === null ? null : <InlineNotice tone="warning">{notice}</InlineNotice>}
           <PetSettingsForm
             pet={pet}
             personaName={runtimeQuery.data?.personaName ?? null}

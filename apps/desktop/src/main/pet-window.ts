@@ -1,6 +1,6 @@
 import { BrowserWindow, screen, type BrowserWindowConstructorOptions, type Rectangle } from 'electron'
 import { join } from 'node:path'
-import { petWindowConfigSchema } from '@agent2live/contracts'
+import { petWindowConfigSchema, type PetWindowConfig } from '@agent2live/contracts'
 import {
   IPC_CHANNELS,
   type OpenPetOptions,
@@ -233,6 +233,15 @@ export class PetWindowController {
     const window = this.requireWindow()
     this.clickThrough = !enabled
     window.setIgnoreMouseEvents(!enabled, { forward: true })
+    return this.getState()
+  }
+
+  syncWindow(config: PetWindowConfig): PetWindowState {
+    const window = this.getWindow()
+    if (window === null) return this.getState()
+    this.clickThrough = config.clickThrough
+    window.setIgnoreMouseEvents(config.clickThrough, { forward: true })
+    window.webContents.send(IPC_CHANNELS.petWindowChanged, config)
     return this.getState()
   }
 

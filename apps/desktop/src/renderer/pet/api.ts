@@ -30,10 +30,10 @@ export function updatePet(id: string, input: UpdatePetInput, rowVersion: number)
   })
 }
 
-export function commitPetLaunch(launchId: string, artifactHash: string): Promise<PetDto> {
+export function commitPetLaunch(launchId: string, artifactHash: string, idleReady: boolean): Promise<PetDto> {
   return api.request<PetDto>(`/api/v1/pet-launches/${encodeURIComponent(launchId)}/commit`, {
     method: 'POST',
-    body: { artifactHash, idleReady: true }
+    body: { artifactHash, idleReady }
   })
 }
 

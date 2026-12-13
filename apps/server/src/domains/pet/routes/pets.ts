@@ -1,11 +1,13 @@
 import type { FastifyInstance } from 'fastify'
-import { createPetInputSchema, updatePetInputSchema } from '@agent2live/contracts'
+import { createPetInputSchema, hashCanonical, updatePetInputSchema } from '@agent2live/contracts'
 import { etagFor, parseIfMatch } from '../../../platform/http/conditional'
-import { idsOf } from '../../../platform/routes/helpers'
+import type { IdempotencyService } from '../../../platform/services/idempotency'
+import { idsOf, requireIdempotencyKey } from '../../../platform/routes/helpers'
 import type { PetService } from '../pets'
 
 export interface PetRouteDeps {
   pets: PetService
+  idempotency: IdempotencyService
 }
 
 export function registerPetRoutes(app: FastifyInstance, deps: PetRouteDeps): void {
@@ -15,17 +17,22 @@ export function registerPetRoutes(app: FastifyInstance, deps: PetRouteDeps): voi
 
   app.post('/api/v1/pets', async (request, reply) => {
     const input = createPetInputSchema.parse(request.body)
+    const key = requireIdempotencyKey(request)
     const ids = idsOf(request)
-    const pet =
-      input.source === 'live2d'
-        ? deps.pets.createFromBuild(
-            { characterId: input.characterId, buildId: input.buildId, name: input.name },
-            ids
-          )
-        : deps.pets.createFromImport(
-            { importId: input.importId, characterId: input.characterId, name: input.name },
-            ids
-          )
+    const result = deps.idempotency.run('pet.create', key, hashCanonical(input), () => {
+      const pet =
+        input.source === 'live2d'
+          ? deps.pets.createFromBuild(
+              { characterId: input.characterId, buildId: input.buildId, name: input.name },
+              ids
+            )
+          : deps.pets.createFromImport(
+              { importId: input.importId, characterId: input.characterId, name: input.name },
+              ids
+            )
+      return { status: 201, body: pet }
+    })
+    const pet = result.response.body as ReturnType<PetService['get']>
     reply.status(201).header('etag', etagFor(pet.rowVersion)).header('location', `/api/v1/pets/${pet.id}`)
     return pet
   })

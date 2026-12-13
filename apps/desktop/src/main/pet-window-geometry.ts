@@ -70,8 +70,9 @@ export function initialPetBounds(
     },
     workArea
   )
+  const initialized = !(config.displayId < 0 && config.x === 0 && config.y === 0)
   const saved = { x: config.x, y: config.y, ...size }
-  if (intersects(saved, workArea)) return clampRect(saved, workArea)
+  if (initialized && intersects(saved, workArea)) return clampRect(saved, workArea)
 
   return clampRect(
     {

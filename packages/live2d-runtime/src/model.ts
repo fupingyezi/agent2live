@@ -5,6 +5,7 @@ import { loadCubismCore } from './loader'
 import { createManualExperience, type ManualExperience } from './manual-experience'
 import type { Live2DMetrics } from './metrics'
 import { createLive2DGeometry } from './model-geometry'
+import type { Live2DMotionCapabilities } from './motion'
 import { initStage } from './stage'
 import { probeMoc3, readCoreVersion, type MocProbe } from './probe'
 
@@ -32,6 +33,8 @@ export interface LoadedLive2D {
   model: Live2DModel
   app: Application
   metrics(): Live2DMetrics
+  idleReady(): boolean
+  motionCapabilities(): Live2DMotionCapabilities
   hitTest(clientX: number, clientY: number): boolean
   probe(): Promise<Live2DProbe>
   playExperience(id: Live2DExperienceId): Promise<boolean>
@@ -75,6 +78,21 @@ function readModelCapabilities(model: Live2DModel): {
   }
 }
 
+async function startInitialIdle(
+  model: Live2DModel,
+  motionGroups: string[],
+  expressions: string[]
+): Promise<boolean> {
+  const action = live2DExperienceAction('idle', motionGroups, expressions)
+  if (action.kind !== 'motion') return false
+  try {
+    return await model.motion(action.group)
+  } catch (error) {
+    console.warn('idle motion failed to start', error)
+    return false
+  }
+}
+
 export async function loadLive2DModel(
   canvas: HTMLCanvasElement,
   url: string,
@@ -93,15 +111,9 @@ export async function loadLive2DModel(
   } else {
     fitModel(app, model)
   }
-  let idleStarted = false
-  try {
-    idleStarted = await model.motion('Idle')
-    if (!idleStarted) console.warn('idle motion did not start')
-  } catch (error) {
-    console.warn('idle motion failed to start', error)
-  }
   const mocUrl = await mocUrlFor(url)
   const { definitions, motionGroups, expressions } = readModelCapabilities(model)
+  const idleStarted = await startInitialIdle(model, motionGroups, expressions)
   const coreModel = model.internalModel.coreModel as unknown as ParameterModel
   const geometry = createLive2DGeometry(model, app)
   let manual: ManualExperience | null = null
@@ -186,6 +198,8 @@ export async function loadLive2DModel(
     model,
     app,
     metrics: geometry.metrics,
+    idleReady: () => idleStarted,
+    motionCapabilities: () => ({ motionGroups, expressions }),
     hitTest: geometry.hitTest,
     playExperience,
     async probe() {

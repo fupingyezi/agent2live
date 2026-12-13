@@ -8,30 +8,19 @@ import { savePetWindow } from './api'
 import styles from './pet.module.scss'
 import { usePetWindow } from './usePetWindow'
 import { usePetTestControls } from './usePetTestControls'
+import { usePetMotion } from './usePetMotion'
 import type { PetWindowBinding } from './usePetWindowBinding'
 
 export interface PetRuntimeViewProps {
   runtime: PetRuntimeDto
   binding: PetWindowBinding
+  reloadKey: number
 }
 
 const MENU_ENABLED: Record<PetHoverPanel, boolean> = {
   chat: false,
   status: false,
   conversation: false
-}
-
-const TAP_FALLBACKS = ['nod', 'wave', 'idle'] as const
-
-async function playTapFeedback(model: LoadedLive2D | null): Promise<void> {
-  if (model === null) return
-  for (const experience of TAP_FALLBACKS) {
-    try {
-      if (await model.playExperience(experience)) return
-    } catch (error) {
-      console.warn('[agent2live] pet feedback failed', error)
-    }
-  }
 }
 
 async function saveWindowPosition(petId: string): Promise<void> {
@@ -42,12 +31,14 @@ async function saveWindowPosition(petId: string): Promise<void> {
   })
 }
 
-export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding }) => {
+export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding, reloadKey }) => {
   const [metrics, setMetrics] = useState<Live2DMetrics | null>(null)
   const [model, setModel] = useState<LoadedLive2D | null>(null)
   const [focusVisible, setFocusVisible] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const playTap = usePetMotion(model)
   usePetTestControls(model)
+
   const interaction = usePetWindow({
     active: model !== null,
     clickThrough: runtime.window.clickThrough,
@@ -64,7 +55,7 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
       )
     },
     onTap: () => {
-      void playTapFeedback(model)
+      playTap()
     },
     onMoveEnd: async () => {
       await saveWindowPosition(runtime.petId)
@@ -86,6 +77,7 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
     >
       <PetCanvas
         runtime={runtime}
+        reloadKey={reloadKey}
         onMetrics={async (next) => {
           await binding.metrics(next)
           setMetrics(next)
@@ -95,7 +87,7 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
         onModelChange={setModel}
         onFocus={() => setFocusVisible(true)}
         onBlur={() => setFocusVisible(false)}
-        onActivate={() => void playTapFeedback(model)}
+        onActivate={playTap}
       />
       {model !== null && metrics !== null ? (
         <div

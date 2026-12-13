@@ -78,6 +78,8 @@ function loadedModel(modelMetrics: Live2DMetrics = metrics, initialScale = 1): L
       stage: {}
     } as unknown as LoadedLive2D['app'],
     metrics: () => modelMetrics,
+    idleReady: () => true,
+    motionCapabilities: () => ({ motionGroups: ['Nod'], expressions: [] }),
     hitTest: () => true,
     probe: vi.fn(),
     playExperience: vi.fn()
@@ -146,18 +148,37 @@ describe('Pet hover menu', () => {
   })
 
   it('falls back from a missing nod motion to a generic click reaction', async () => {
-    const playExperience = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const playExperience = vi.fn().mockResolvedValue(true)
+    const model = loadedModel()
+    model.playExperience = playExperience
+    model.motionCapabilities = () => ({ motionGroups: ['Nod', 'Wave'], expressions: [] })
+    live2d.loadLive2DModel.mockResolvedValue(model)
+    render(<PetApp />)
+
+    const canvas = await screen.findByRole('button', { name: 'Live2D 桌宠' })
+    await waitFor(() => expect(canvas).toHaveAttribute('data-model-ready', 'true'))
+    playExperience.mockReset().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    fireEvent.keyDown(canvas, { key: 'Enter' })
+
+    await waitFor(() => expect(playExperience).toHaveBeenCalledTimes(2))
+    expect(playExperience).toHaveBeenNthCalledWith(1, 'nod')
+    expect(playExperience).toHaveBeenNthCalledWith(2, 'wave')
+  })
+
+  it('applies the shared click cooldown to repeated feedback', async () => {
+    const playExperience = vi.fn().mockResolvedValue(true)
     const model = loadedModel()
     model.playExperience = playExperience
     live2d.loadLive2DModel.mockResolvedValue(model)
     render(<PetApp />)
 
     const canvas = await screen.findByRole('button', { name: 'Live2D 桌宠' })
+    await waitFor(() => expect(canvas).toHaveAttribute('data-model-ready', 'true'))
+    playExperience.mockClear()
+    fireEvent.keyDown(canvas, { key: 'Enter' })
     fireEvent.keyDown(canvas, { key: 'Enter' })
 
-    await waitFor(() => expect(playExperience).toHaveBeenCalledTimes(2))
-    expect(playExperience).toHaveBeenNthCalledWith(1, 'nod')
-    expect(playExperience).toHaveBeenNthCalledWith(2, 'wave')
+    await waitFor(() => expect(playExperience).toHaveBeenCalledTimes(1))
   })
 
   it('marks the recovery card as interactive', async () => {
@@ -246,9 +267,37 @@ describe('PetApp', () => {
     await waitFor(() =>
       expect(runtimeApi.commitPetLaunch).toHaveBeenCalledWith(
         'la_01J00000000000000000000000',
-        runtime.artifactHash
+        runtime.artifactHash,
+        true
       )
     )
+  })
+
+  it('does not commit when the runtime reports that Idle did not start', async () => {
+    const model = loadedModel()
+    model.idleReady = () => false
+    live2d.loadLive2DModel.mockResolvedValue(model)
+
+    render(<PetApp />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('角色加载失败')
+    expect(runtimeApi.commitPetLaunch).not.toHaveBeenCalled()
+  })
+
+  it('reloads an active pet model when retry is requested after first-load failure', async () => {
+    window.history.replaceState({}, '', '/')
+    live2d.loadLive2DModel
+      .mockRejectedValueOnce(new Error('LIVE2D_CORE_MISSING'))
+      .mockResolvedValueOnce(loadedModel())
+
+    render(<PetApp />)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '重试' })).toBeVisible())
+    await userEvent.setup().click(screen.getByRole('button', { name: '重试' }))
+
+    await waitFor(() => expect(runtimeApi.getPetRuntime).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(live2d.loadLive2DModel).toHaveBeenCalledTimes(2))
+    expect(runtimeApi.startPetLaunch).not.toHaveBeenCalled()
   })
 })
 
@@ -269,7 +318,8 @@ describe('PetCanvas model lifecycle', () => {
     await waitFor(() =>
       expect(runtimeApi.commitPetLaunch).toHaveBeenCalledWith(
         'la_01J00000000000000000000000',
-        runtime.artifactHash
+        runtime.artifactHash,
+        true
       )
     )
   })

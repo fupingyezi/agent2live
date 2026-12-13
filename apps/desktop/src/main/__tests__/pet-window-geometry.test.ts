@@ -10,6 +10,15 @@ import {
 const WORK_AREA = { x: 0, y: 0, width: 1440, height: 900 }
 
 describe('initialPetBounds', () => {
+  it('uses the lower-right corner for the uninitialized default position', () => {
+    expect(
+      initialPetBounds({ x: 0, y: 0, displayId: -1, scale: 1, clickThrough: false }, WORK_AREA, {
+        width: 336,
+        height: 578
+      })
+    ).toEqual({ x: 1084, y: 302, width: 336, height: 578 })
+  })
+
   it('restores a visible saved position using the configured scale', () => {
     expect(
       initialPetBounds({ x: 200, y: 300, displayId: 1, scale: 1.5, clickThrough: false }, WORK_AREA, {

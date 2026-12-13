@@ -26,5 +26,5 @@ export const PetApp: React.FC<EmptyProps> = () => {
     )
   }
 
-  return <PetRuntimeView runtime={runtime} binding={binding} />
+  return <PetRuntimeView runtime={runtime} binding={binding} reloadKey={loader.reloadKey} />
 }

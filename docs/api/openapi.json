@@ -36288,7 +36288,8 @@
             "description": "模型来源。取值：`binder` 内置绑定器构建；`external_import` 外部模型导入。"
           },
           "releasedAt": {
-            "type": "number",
+            "type": "string",
+            "format": "date-time",
             "description": "模型就绪时间"
           },
           "previewAssetId": {

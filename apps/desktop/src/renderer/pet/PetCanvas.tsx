@@ -6,8 +6,9 @@ import styles from './pet.module.scss'
 
 export interface PetCanvasProps {
   runtime: PetRuntimeDto
+  reloadKey?: number
   onMetrics(metrics: Live2DMetrics): Promise<void>
-  onReady(): Promise<void>
+  onReady(idleReady: boolean): Promise<void>
   onError(error: unknown): void
   onModelChange?(model: LoadedLive2D | null): void
   onFocus?(): void
@@ -17,6 +18,7 @@ export interface PetCanvasProps {
 
 export const PetCanvas: React.FC<PetCanvasProps> = ({
   runtime,
+  reloadKey = 0,
   onMetrics,
   onReady,
   onError,
@@ -26,7 +28,7 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
   onActivate
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const ready = usePetCanvasModel(canvasRef, runtime, {
+  const ready = usePetCanvasModel(canvasRef, runtime, reloadKey, {
     onMetrics,
     onReady,
     onError,

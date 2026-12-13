@@ -276,7 +276,7 @@ export function registerDomainRoutes(
     })
     registerPetModelImportRoutes(scope, { modelImports: services.petModelImports })
     registerPetLaunchRoutes(scope, { launches: services.petLaunches })
-    registerPetRoutes(scope, { pets: services.pets })
+    registerPetRoutes(scope, { pets: services.pets, idempotency: services.idempotency })
     registerForkRoutes(scope, {
       forks: services.forks,
       idempotency: services.idempotency

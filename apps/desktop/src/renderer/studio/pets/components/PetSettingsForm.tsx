@@ -1,5 +1,6 @@
 import React from 'react'
-import { Button, Input, Slider, Switch } from '@agent2live/ui-kit'
+import { Avatar, Button, Input, Slider, Switch } from '@agent2live/ui-kit'
+import { useAssetUrl } from '@studio/hooks'
 import type { PetDto } from '../api'
 import { PetSettingsGroup } from './PetSettingsGroup'
 import styles from './PetSettingsForm.module.scss'
@@ -31,24 +32,35 @@ const SettingRow: React.FC<SettingRowProps> = ({ label, children }) => (
   </div>
 )
 
-const BasicSettings: React.FC<PetSettingsFormProps> = (props) => (
-  <PetSettingsGroup title="基本信息">
-    <SettingRow label="桌宠名称">
-      <Input value={props.name} maxLength={100} onValueChange={props.onNameChange} aria-label="桌宠名称" />
-      <Button
-        size="sm"
-        variant="secondary"
-        disabled={props.busy || props.name.trim().length === 0 || props.name.trim() === props.pet.name}
-        onClick={props.onSaveName}
-      >
-        保存
-      </Button>
-    </SettingRow>
-    <SettingRow label="模型">
-      <span className={styles.value}>Live2D</span>
-    </SettingRow>
-  </PetSettingsGroup>
-)
+const BasicSettings: React.FC<PetSettingsFormProps> = (props) => {
+  const avatar = useAssetUrl(props.pet.avatarAssetId)
+  return (
+    <PetSettingsGroup title="基本信息">
+      <SettingRow label="角色头像">
+        <Avatar
+          {...(avatar.url === null ? {} : { src: avatar.url })}
+          name={props.pet.name}
+          alt={props.pet.name}
+          size={48}
+        />
+      </SettingRow>
+      <SettingRow label="桌宠名称">
+        <Input value={props.name} maxLength={100} onValueChange={props.onNameChange} aria-label="桌宠名称" />
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={props.busy || props.name.trim().length === 0 || props.name.trim() === props.pet.name}
+          onClick={props.onSaveName}
+        >
+          保存
+        </Button>
+      </SettingRow>
+      <SettingRow label="模型">
+        <span className={styles.value}>Live2D</span>
+      </SettingRow>
+    </PetSettingsGroup>
+  )
+}
 
 const WindowSettings: React.FC<PetSettingsFormProps> = (props) => (
   <PetSettingsGroup title="窗口与交互">
@@ -87,6 +99,12 @@ const RuntimeSettings: React.FC<PetSettingsFormProps> = (props) => (
       </SettingRow>
     </PetSettingsGroup>
     <PetSettingsGroup title="任务与记录" description="任务监听、记忆和完整聊天记录将在后续能力中接入。">
+      <SettingRow label="聊天记录">
+        <span className={styles.value}>待接入</span>
+      </SettingRow>
+      <SettingRow label="记忆">
+        <span className={styles.value}>0 条，待接入</span>
+      </SettingRow>
       <SettingRow label="显示头顶任务条">
         <span className={styles.value}>后续接入</span>
       </SettingRow>
