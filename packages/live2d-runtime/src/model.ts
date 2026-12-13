@@ -78,7 +78,7 @@ function readModelCapabilities(model: Live2DModel): {
 export async function loadLive2DModel(
   canvas: HTMLCanvasElement,
   url: string,
-  options: { cubismCoreUrl?: string; alpha?: number } = {}
+  options: { cubismCoreUrl?: string; alpha?: number; fit?: boolean } = {}
 ): Promise<LoadedLive2D> {
   await loadCubismCore(options.cubismCoreUrl)
   const app = initStage(canvas)
@@ -88,7 +88,11 @@ export async function loadLive2DModel(
   const model = await mod.Live2DModel.from(url, { autoHitTest: false, autoFocus: false })
   model.alpha = options.alpha ?? 1
   app.stage.addChild(model)
-  fitModel(app, model)
+  if (options.fit === false) {
+    model.anchor.set(0.5, 1)
+  } else {
+    fitModel(app, model)
+  }
   let idleStarted = false
   try {
     idleStarted = await model.motion('Idle')

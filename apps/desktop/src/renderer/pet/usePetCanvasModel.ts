@@ -47,10 +47,17 @@ export function usePetCanvasModel(
           window.__agent2liveProbe = probe
         }, describeProbeError)
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         const previous = loadedRef.current
         const previousFrame = fittedRef.current
-        if (previous !== null && previousFrame !== null) restoreFrame(canvas, previous, previousFrame)
+        if (previous !== null && previousFrame !== null) {
+          restoreFrame(canvas, previous, previousFrame)
+          try {
+            await callbacksRef.current.onMetrics(previousFrame.metrics)
+          } catch (restoreError) {
+            describeProbeError(restoreError)
+          }
+        }
         if (alive) callbacksRef.current.onError(error)
       })
 

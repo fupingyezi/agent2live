@@ -59,10 +59,10 @@ const metrics: Live2DMetrics = {
   viewport: { width: 640, height: 640 }
 }
 
-function loadedModel(modelMetrics: Live2DMetrics = metrics): LoadedLive2D {
+function loadedModel(modelMetrics: Live2DMetrics = metrics, initialScale = 1): LoadedLive2D {
   return {
     model: {
-      scale: { x: 1, y: 1, set: vi.fn() },
+      scale: { x: initialScale, y: initialScale, set: vi.fn() },
       anchor: { set: vi.fn() },
       x: 0,
       y: 0,
@@ -230,7 +230,8 @@ describe('PetCanvas model lifecycle', () => {
 
   it.each([0.5, 1.5, 2])('applies %s scale exactly once to the model window', async (scale) => {
     const onMetrics = vi.fn().mockResolvedValue(undefined)
-    live2d.loadLive2DModel.mockResolvedValue(loadedModel())
+    const loaded = loadedModel(metrics, 2)
+    live2d.loadLive2DModel.mockResolvedValue(loaded)
 
     render(
       <PetCanvas
@@ -243,6 +244,13 @@ describe('PetCanvas model lifecycle', () => {
 
     await waitFor(() => expect(onMetrics).toHaveBeenCalledTimes(1))
     const measured = onMetrics.mock.calls[0]![0] as Live2DMetrics
+    expect(live2d.loadLive2DModel).toHaveBeenCalledWith(
+      expect.any(HTMLCanvasElement),
+      runtime.modelUrl,
+      expect.objectContaining({ fit: false })
+    )
+    expect(loaded.model.scale.x).toBe(scale)
+    expect(loaded.model.scale.y).toBe(scale)
     expect(measured.viewport).toEqual({
       width: Math.ceil(metrics.width * scale) + 8,
       height: Math.ceil(metrics.height * scale) + 8
@@ -271,7 +279,7 @@ describe('PetCanvas model lifecycle', () => {
 describe('PetCanvas rollback', () => {
   it('keeps the previous model when launch commit fails', async () => {
     const first = loadedModel()
-    const next = loadedModel()
+    const next = loadedModel({ ...metrics, width: 200, height: 400, right: 470, bottom: 464 })
     live2d.loadLive2DModel.mockResolvedValueOnce(first).mockResolvedValueOnce(next)
     const onReady = vi
       .fn()
@@ -294,6 +302,11 @@ describe('PetCanvas rollback', () => {
     )
 
     await waitFor(() => expect(onError).toHaveBeenCalledTimes(1))
+    expect(onMetrics).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        viewport: { width: 108, height: 584 }
+      })
+    )
     expect(first.model.destroy).not.toHaveBeenCalled()
     expect(next.model.destroy).toHaveBeenCalledTimes(1)
     expect(screen.getByTestId('pet-canvas')).toHaveAttribute('data-model-ready', 'true')

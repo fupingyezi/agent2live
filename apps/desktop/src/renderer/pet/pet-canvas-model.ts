@@ -28,8 +28,8 @@ function fitModelToWindow(loaded: LoadedLive2D, scale: number): FittedModel {
   const width = contentWidth + SAFE_MARGIN * 2
   const height = contentHeight + SAFE_MARGIN * 2
 
-  loaded.model.scale.x *= scale
-  loaded.model.scale.y *= scale
+  loaded.model.scale.x = scale
+  loaded.model.scale.y = scale
 
   const relativeLeft = (metrics.left - metrics.viewport.width / 2) * scale
   const relativeTop = (metrics.top - metrics.viewport.height) * scale
@@ -92,7 +92,8 @@ export async function prepareModel(
   canvas.style.height = `${MEASUREMENT_VIEWPORT}px`
   const loaded = await loadLive2DModel(canvas, runtime.modelUrl, {
     cubismCoreUrl: window.agent2live.cubismCoreUrl,
-    alpha: 0
+    alpha: 0,
+    fit: false
   })
   try {
     const frame = fitModelToWindow(loaded, runtime.window.scale)
