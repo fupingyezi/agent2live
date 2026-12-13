@@ -204,6 +204,30 @@ export class PetLaunchService {
     return this.runtimeDto(runtime)
   }
 
+  async petRuntime(petId: string): Promise<PetRuntimeDto> {
+    if (!isId('pet', petId)) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'pet' })
+    const pet = this.deps.db.prepare('select id from pets where id = ? and deleted_at is null').get(petId) as
+      | { id: string }
+      | undefined
+    if (!pet) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'pet' })
+    const runtime = this.deps.db
+      .prepare(
+        `select p.id as pet_id, b.id as binding_id, b.model_artifact_id as artifact_id,
+                a.content_digest as artifact_hash, b.persona_version_id,
+                p.window_config_json, b.motion_map_json
+         from pets p
+         join runtime_bindings b
+           on b.pet_id = p.id and b.model_artifact_id = p.active_model_id
+         join model_artifacts a on a.id = b.model_artifact_id
+         where p.id = ? and p.deleted_at is null`
+      )
+      .get(petId) as RuntimeSnapshotRow | undefined
+    if (!runtime) {
+      throw new AppError('PET_MODEL_NOT_READY', { reason: 'runtime binding is missing' })
+    }
+    return this.runtimeDto(runtime)
+  }
+
   private async runtimeDto(runtime: RuntimeSnapshotRow): Promise<PetRuntimeDto> {
     const preview = await this.deps.previews.getByArtifact(runtime.artifact_id)
     return petRuntimeDtoSchema.parse({

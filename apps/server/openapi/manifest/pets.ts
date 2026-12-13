@@ -106,6 +106,17 @@ export const petOperations: OperationSpec[] = [
   {
     group: 'pet',
     method: 'GET',
+    path: '/api/v1/pets/:id/runtime',
+    operationId: 'pets.runtime',
+    tag: '桌宠',
+    summary: '获取桌宠运行信息',
+    description: '只读取当前桌宠的模型、绑定与窗口信息，不创建 launch，也不改变启用状态。',
+    params: params({ id: id('pet') }),
+    responses: { 200: json('PetRuntimeDto') }
+  },
+  {
+    group: 'pet',
+    method: 'GET',
     path: '/api/v1/pet-launches/:id',
     operationId: 'petLaunches.get',
     tag: '桌宠',

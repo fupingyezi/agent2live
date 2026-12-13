@@ -2,7 +2,7 @@
 export {
   createPet,
   getPet,
-  getPetLaunchRuntime,
+  getPetRuntime,
   importPetModel,
   listEligibleModels,
   listPets,

@@ -28,6 +28,10 @@ export function getPet(id: string, signal?: AbortSignal): Promise<PetDto> {
   return api.request<PetDto>(`/api/v1/pets/${encodeURIComponent(id)}`, withSignal(signal))
 }
 
+export function getPetRuntime(id: string, signal?: AbortSignal): Promise<PetRuntimeDto> {
+  return api.request<PetRuntimeDto>(`/api/v1/pets/${encodeURIComponent(id)}/runtime`, withSignal(signal))
+}
+
 export function patchPet(id: string, input: UpdatePetInput, rowVersion: number): Promise<PetDto> {
   return api.request<PetDto>(`/api/v1/pets/${encodeURIComponent(id)}`, {
     method: 'PATCH',
@@ -67,11 +71,4 @@ export function startPetLaunch(petId: string): Promise<PetLaunchStartResult> {
     method: 'POST',
     idempotencyKey: newIdempotencyKey()
   })
-}
-
-export function getPetLaunchRuntime(launchId: string, signal?: AbortSignal): Promise<PetRuntimeDto> {
-  return api.request<PetRuntimeDto>(
-    `/api/v1/pet-launches/${encodeURIComponent(launchId)}`,
-    withSignal(signal)
-  )
 }

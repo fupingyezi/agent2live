@@ -21,7 +21,7 @@ const PreviewPanel: React.FC<PreviewPanelProps> = ({ runtimeQuery, scale }) => (
     {runtimeQuery.isError ? (
       <StudioError error={runtimeQuery.error} onRetry={() => void runtimeQuery.refetch()} />
     ) : null}
-    {runtimeQuery.data ? <PetPreview runtime={runtimeQuery.data.runtime} scale={scale} /> : null}
+    {runtimeQuery.data ? <PetPreview runtime={runtimeQuery.data} scale={scale} /> : null}
   </section>
 )
 
@@ -49,7 +49,7 @@ const PetSettingsView: React.FC<PetSettingsViewProps> = ({ settings }) => {
           {error === null ? null : <InlineNotice tone="danger">{error}</InlineNotice>}
           <PetSettingsForm
             pet={pet}
-            personaVersionId={runtimeQuery.data?.runtime.personaVersionId ?? null}
+            personaVersionId={runtimeQuery.data?.personaVersionId ?? null}
             scale={scale}
             name={name}
             busy={busy}

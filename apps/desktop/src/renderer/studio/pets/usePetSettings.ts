@@ -1,12 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { UpdatePetInput } from '@agent2live/contracts'
-import { getPet, getPetLaunchRuntime, listPets, patchPet, petKeys, startPetLaunch } from './api'
-
-export interface PetRuntimePreview {
-  launchId: string
-  runtime: Awaited<ReturnType<typeof getPetLaunchRuntime>>
-}
+import type { PetRuntimeDto, UpdatePetInput } from '@agent2live/contracts'
+import { getPet, getPetRuntime, listPets, patchPet, petKeys, startPetLaunch } from './api'
 
 export function usePetSettings(id: string) {
   const queries = usePetSettingsQueries(id)
@@ -24,12 +19,9 @@ function usePetSettingsQueries(id: string) {
     queryKey: petKeys.list,
     queryFn: ({ signal }) => listPets(signal)
   })
-  const runtimeQuery = useQuery<PetRuntimePreview>({
+  const runtimeQuery = useQuery<PetRuntimeDto>({
     queryKey: [...petKeys.detail(id), 'preview-runtime'],
-    queryFn: async () => {
-      const launch = await startPetLaunch(id)
-      return { launchId: launch.launchId, runtime: await getPetLaunchRuntime(launch.launchId) }
-    },
+    queryFn: ({ signal }) => getPetRuntime(id, signal),
     enabled: id.length > 0
   })
   const pet = petQuery.data

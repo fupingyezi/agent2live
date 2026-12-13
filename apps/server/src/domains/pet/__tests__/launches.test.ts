@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { characterBriefContentSchema } from '@agent2live/contracts'
+import { characterBriefContentSchema, newId } from '@agent2live/contracts'
 import type { RequestIds } from '../../../platform/services/request-ids'
 import { createTestApp, type TestApp } from '../../../../tests/helpers/app'
 import { modelPackageBytes } from '../../../../tests/helpers/live2d-model-fixture'
@@ -72,6 +72,32 @@ function countEvents(ctx: TestApp, type: string, petId: string): number {
   return row.count
 }
 
+function countRows(ctx: TestApp, table: 'pet_launches' | 'event_log', petId?: string): number {
+  const row =
+    table === 'pet_launches'
+      ? (ctx.db.prepare('select count(*) as count from pet_launches where pet_id = ?').get(petId) as {
+          count: number
+        })
+      : (ctx.db.prepare('select count(*) as count from event_log').get() as { count: number })
+  return row.count
+}
+
+function insertUnboundPet(ctx: TestApp, characterId: string): string {
+  const petId = newId('pet')
+  const now = ctx.clock.now()
+  ctx.db
+    .prepare(
+      `insert into pets
+       (id, name, character_id, active_model_id, avatar_asset_id, window_config_json,
+        enabled, last_started_at, created_at, updated_at, row_version)
+       values (?, '未绑定', ?, null, null,
+         '{"x":0,"y":0,"displayId":-1,"scale":1,"clickThrough":false}',
+         0, null, ?, ?, 1)`
+    )
+    .run(petId, characterId, now, now)
+  return petId
+}
+
 describe('PetLaunchService', () => {
   it('does not disable the current pet until the replacement commits', async () => {
     const fixture = await launchFixture()
@@ -119,6 +145,43 @@ describe('PetLaunchService', () => {
       })
       expect(runtime.modelUrl).toMatch(/^agent2live-model:\/\//)
       expect(runtime.motionMap).toEqual({})
+    } finally {
+      await fixture.ctx.close()
+    }
+  })
+})
+
+describe('PetLaunchService pet runtime', () => {
+  it('returns a disabled pet runtime without creating a launch', async () => {
+    const fixture = await launchFixture()
+    try {
+      const { ctx, seed, artifactHash, buildId, launches } = fixture
+      const pet = ctx.services.pets.createFromBuild({ characterId: seed.characterId, buildId }, IDS)
+      const runtime = await launches.petRuntime(pet.id)
+
+      expect(runtime).toMatchObject({
+        petId: pet.id,
+        artifactId: pet.activeModelId,
+        artifactHash,
+        window: pet.window,
+        modelError: null
+      })
+      expect(ctx.services.pets.get(pet.id).enabled).toBe(false)
+      expect(countRows(ctx, 'pet_launches', pet.id)).toBe(0)
+      expect(countEvents(ctx, 'pet.launch.started', pet.id)).toBe(0)
+    } finally {
+      await fixture.ctx.close()
+    }
+  })
+
+  it('rejects a pet without a runtime binding', async () => {
+    const fixture = await launchFixture()
+    try {
+      const { ctx, seed, launches } = fixture
+      const petId = insertUnboundPet(ctx, seed.characterId)
+
+      await expect(launches.petRuntime(petId)).rejects.toThrow('PET_MODEL_NOT_READY')
+      await expect(launches.petRuntime('pet_missing')).rejects.toThrow('RESOURCE_NOT_FOUND')
     } finally {
       await fixture.ctx.close()
     }

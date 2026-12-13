@@ -15,7 +15,7 @@ const api = vi.hoisted(() => ({
   createPet: vi.fn(),
   importPetModel: vi.fn(),
   startPetLaunch: vi.fn(),
-  getPetLaunchRuntime: vi.fn()
+  getPetRuntime: vi.fn()
 }))
 
 vi.mock('../api', async (importOriginal) => ({
@@ -112,7 +112,7 @@ beforeEach(() => {
     launchId: 'lch_white',
     expiresAt: '2026-12-13T10:10:30.000Z'
   })
-  api.getPetLaunchRuntime.mockReset().mockResolvedValue({
+  api.getPetRuntime.mockReset().mockResolvedValue({
     petId: disabledPet.id,
     artifactId: disabledPet.activeModelId,
     artifactHash: 'a'.repeat(64),
@@ -219,6 +219,8 @@ describe('pet settings', () => {
     const user = userEvent.setup()
     renderSettings()
 
+    await waitFor(() => expect(api.getPetRuntime).toHaveBeenCalledWith('pet_b', expect.anything()))
+    expect(api.startPetLaunch).not.toHaveBeenCalled()
     await user.click(await screen.findByRole('button', { name: '启用桌宠' }))
     const dialog = screen.getByRole('dialog', { name: '替换当前桌宠' })
     expect(dialog).toBeVisible()

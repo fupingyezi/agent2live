@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { characterBriefContentSchema } from '@agent2live/contracts'
+import { characterBriefContentSchema, newId } from '@agent2live/contracts'
 import type { RequestIds } from '../../../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from '../../helpers/app'
 import { modelPackageBytes } from '../../helpers/live2d-model-fixture'
@@ -49,6 +49,60 @@ async function request(ctx: TestApp, method: 'GET' | 'POST', url: string, payloa
     ...(payload === undefined ? {} : { payload })
   })
 }
+
+function eventCount(ctx: TestApp): number {
+  return (ctx.db.prepare('select count(*) as count from event_log').get() as { count: number }).count
+}
+
+function launchCount(ctx: TestApp, petId: string): number {
+  return (
+    ctx.db.prepare('select count(*) as count from pet_launches where pet_id = ?').get(petId) as {
+      count: number
+    }
+  ).count
+}
+
+function insertUnboundPet(ctx: TestApp, characterId: string): string {
+  const petId = newId('pet')
+  const now = ctx.clock.now()
+  ctx.db
+    .prepare(
+      `insert into pets
+       (id, name, character_id, active_model_id, avatar_asset_id, window_config_json,
+        enabled, last_started_at, created_at, updated_at, row_version)
+       values (?, '未绑定', ?, null, null,
+         '{"x":0,"y":0,"displayId":-1,"scale":1,"clickThrough":false}',
+         0, null, ?, ?, 1)`
+    )
+    .run(petId, characterId, now, now)
+  return petId
+}
+
+describe('pet runtime API', () => {
+  it('returns disabled pet runtime without creating launch state or events', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { seed, petId } = await preparePet(ctx)
+      const before = eventCount(ctx)
+      const runtime = await request(ctx, 'GET', `/api/v1/pets/${petId}/runtime`)
+
+      expect(runtime.statusCode).toBe(200)
+      expect(runtime.json()).toMatchObject({ petId, modelError: null })
+      expect(ctx.services.pets.get(petId).enabled).toBe(false)
+      expect(launchCount(ctx, petId)).toBe(0)
+      expect(eventCount(ctx)).toBe(before)
+
+      const unboundId = insertUnboundPet(ctx, seed.characterId)
+      const missingBinding = await request(ctx, 'GET', `/api/v1/pets/${unboundId}/runtime`)
+      expect(missingBinding.statusCode).toBe(409)
+      expect(missingBinding.json()).toMatchObject({
+        error: { code: 'PET_MODEL_NOT_READY' }
+      })
+    } finally {
+      await ctx.close()
+    }
+  })
+})
 
 describe('pet launch API', () => {
   it('starts, returns runtime, commits, and exposes the enabled pet', async () => {
