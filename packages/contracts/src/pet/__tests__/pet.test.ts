@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest'
+import { ERROR_REGISTRY } from '../../system/errors'
+import { isId, newId } from '../../system/ids'
+import {
+  createPetFromBuildInputSchema,
+  createPetFromImportInputSchema,
+  petDtoSchema,
+  petEligibleModelDtoSchema,
+  petRuntimeDtoSchema,
+  petWindowConfigSchema,
+  updatePetInputSchema
+} from '../pet'
+import { commitPetLaunchInputSchema, failPetLaunchInputSchema, petLaunchDtoSchema } from '../launch'
+
+describe('petWindowConfigSchema', () => {
+  it('parses a strict pet window config and rejects unsafe values', () => {
+    expect(
+      petWindowConfigSchema.parse({
+        x: 120,
+        y: 240,
+        displayId: 1,
+        scale: 1,
+        clickThrough: false
+      })
+    ).toEqual({
+      x: 120,
+      y: 240,
+      displayId: 1,
+      scale: 1,
+      clickThrough: false
+    })
+    expect(() => petWindowConfigSchema.parse({ scale: 0.2 })).toThrow()
+    expect(() => petWindowConfigSchema.parse({ extra: true })).toThrow()
+    expect(() =>
+      petWindowConfigSchema.parse({
+        x: 120,
+        y: 240,
+        displayId: 1,
+        scale: Number.NaN,
+        clickThrough: false
+      })
+    ).toThrow()
+  })
+})
+
+describe('pet DTO schemas', () => {
+  const windowConfig = {
+    x: 120,
+    y: 240,
+    displayId: 1,
+    scale: 1,
+    clickThrough: false
+  }
+
+  it('requires bounded identity, state, and timestamps for a persisted pet', () => {
+    const pet = {
+      id: newId('pet'),
+      name: '紫苑',
+      characterId: newId('character'),
+      avatarAssetId: null,
+      activeModelId: newId('modelArtifact'),
+      window: windowConfig,
+      enabled: false,
+      lastStartedAt: null,
+      rowVersion: 1,
+      createdAt: 1,
+      updatedAt: 1
+    }
+
+    expect(petDtoSchema.parse(pet)).toEqual(pet)
+    expect(() => petDtoSchema.parse({ ...pet, name: ' ' })).toThrow()
+    expect(() => petDtoSchema.parse({ ...pet, rowVersion: 0 })).toThrow()
+    expect(() => petDtoSchema.parse({ ...pet, unexpected: true })).toThrow()
+  })
+
+  it('describes eligible handoff models and runtime bindings', () => {
+    const model = {
+      buildId: newId('modelBuild'),
+      artifactId: newId('modelArtifact'),
+      characterId: newId('character'),
+      characterName: '紫苑',
+      sourceKind: 'binder' as const,
+      releasedAt: 1,
+      previewAssetId: newId('asset'),
+      available: true
+    }
+    const runtime = {
+      petId: newId('pet'),
+      artifactId: model.artifactId,
+      bindingId: newId('runtimeBinding'),
+      personaVersionId: newId('personaVersion'),
+      modelUrl: 'agent2live-model://models/bld-test/Haru.model3.json',
+      window: windowConfig,
+      motionMap: { tap: 'Tap' },
+      modelError: null
+    }
+
+    expect(petEligibleModelDtoSchema.parse(model)).toEqual(model)
+    expect(petRuntimeDtoSchema.parse(runtime)).toEqual(runtime)
+    expect(() => petEligibleModelDtoSchema.parse({ ...model, available: 'yes' })).toThrow()
+    expect(() => petRuntimeDtoSchema.parse({ ...runtime, modelError: { message: 'bad' } })).toThrow()
+  })
+})
+
+describe('pet mutation schemas', () => {
+  it('accepts build and import creation inputs with optional display names', () => {
+    expect(
+      createPetFromBuildInputSchema.parse({
+        characterId: newId('character'),
+        buildId: newId('modelBuild'),
+        name: '紫苑'
+      })
+    ).toMatchObject({ name: '紫苑' })
+    expect(
+      createPetFromImportInputSchema.parse({
+        importId: newId('petModelImport'),
+        name: '白芷'
+      })
+    ).toMatchObject({ name: '白芷' })
+    expect(() => createPetFromBuildInputSchema.parse({ extra: true })).toThrow()
+    expect(() => updatePetInputSchema.parse({})).toThrow()
+  })
+})
+
+describe('pet launch schemas', () => {
+  it('requires an artifact proof and tracks launch lifecycle fields', () => {
+    expect(
+      commitPetLaunchInputSchema.parse({
+        artifactHash: 'a'.repeat(64),
+        idleReady: true
+      })
+    ).toEqual({ artifactHash: 'a'.repeat(64), idleReady: true })
+    expect(() => commitPetLaunchInputSchema.parse({ artifactHash: 'short', idleReady: true })).toThrow()
+
+    const launch = {
+      id: newId('petLaunch'),
+      petId: newId('pet'),
+      artifactId: newId('modelArtifact'),
+      bindingId: newId('runtimeBinding'),
+      status: 'pending' as const,
+      errorCode: null,
+      expiresAt: 30_000,
+      createdAt: 1,
+      finishedAt: null
+    }
+    expect(petLaunchDtoSchema.parse(launch)).toEqual(launch)
+    expect(failPetLaunchInputSchema.parse({ errorCode: 'LIVE2D_CORE_MISSING' })).toEqual({
+      errorCode: 'LIVE2D_CORE_MISSING'
+    })
+  })
+})
+
+describe('pet IDs and errors', () => {
+  it('registers stable pet ID prefixes and error codes', () => {
+    for (const kind of ['pet', 'personaVersion', 'runtimeBinding', 'petLaunch', 'petModelImport'] as const) {
+      expect(isId(kind, newId(kind))).toBe(true)
+    }
+    expect(ERROR_REGISTRY.PET_MODEL_NOT_READY.httpStatus).toBe(409)
+    expect(ERROR_REGISTRY.PET_LAUNCH_EXPIRED.httpStatus).toBe(410)
+    expect(ERROR_REGISTRY.PET_LAUNCH_CONFLICT.httpStatus).toBe(409)
+    expect(ERROR_REGISTRY.PET_MODEL_IMPORT_INVALID.httpStatus).toBe(422)
+  })
+})

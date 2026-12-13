@@ -1,6 +1,7 @@
 export * from './agent'
 export * from './character'
 export * from './live2d'
+export * from './pet'
 export * from './prompt'
 export * from './provider'
 export * from './system'

@@ -376,6 +376,54 @@ export const ERROR_REGISTRY = {
     '模型与当前 Cubism Core 版本不兼容',
     z.object({ mocVersion: z.number().int(), coreVersion: z.number().int().optional() }).strict()
   ),
+  PET_MODEL_NOT_READY: def(
+    'PET_MODEL_NOT_READY',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.petModelNotReady',
+    'open_settings',
+    '桌宠模型尚未就绪',
+    '请先完成模型加载验证后再启用桌宠',
+    z.object({ reason: z.string().min(1).max(200).optional() }).strict()
+  ),
+  PET_LAUNCH_EXPIRED: def(
+    'PET_LAUNCH_EXPIRED',
+    410,
+    'conflict',
+    true,
+    'info',
+    'errors.petLaunchExpired',
+    'retry',
+    '桌宠启用请求已过期',
+    '请重新发起桌宠启用',
+    z.object({ launchId: z.string().min(1).max(64).optional() }).strict()
+  ),
+  PET_LAUNCH_CONFLICT: def(
+    'PET_LAUNCH_CONFLICT',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.petLaunchConflict',
+    'refresh_resource',
+    '桌宠启用状态已变化',
+    '另一个桌宠已启用，请刷新后重试',
+    z.object({ reason: z.string().min(1).max(200).optional() }).strict()
+  ),
+  PET_MODEL_IMPORT_INVALID: def(
+    'PET_MODEL_IMPORT_INVALID',
+    422,
+    'validation',
+    false,
+    'error',
+    'errors.petModelImportInvalid',
+    'fix_input',
+    '桌宠模型包无效',
+    '模型包结构或资源校验未通过',
+    z.object({ reason: z.string().min(1).max(200).optional() }).strict()
+  ),
   PROVIDER_AUTH_FAILED: def(
     'PROVIDER_AUTH_FAILED',
     401,
