@@ -1,8 +1,8 @@
 import React from 'react'
 import { Avatar, Button, Input, Slider, Switch } from '@agent2live/ui-kit'
 import { useAssetUrl } from '@studio/hooks'
-import type { PetDto } from '../api'
-import { PetSettingsGroup } from './PetSettingsGroup'
+import type { PetDto } from '../../api'
+import { PetSettingsGroup } from '../PetSettingsGroup'
 import styles from './PetSettingsForm.module.scss'
 
 export interface PetSettingsFormProps {

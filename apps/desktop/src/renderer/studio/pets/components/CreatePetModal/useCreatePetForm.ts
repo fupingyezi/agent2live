@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { PetModelImportResult } from '@agent2live/contracts'
-import { createPet, importPetModel, listEligibleModels, petKeys, type PetDto } from '../api'
+import { createPet, importPetModel, listEligibleModels, petKeys, type PetDto } from '../../api'
 
 export interface CreatePetForm {
   mode: 'live2d' | 'import'

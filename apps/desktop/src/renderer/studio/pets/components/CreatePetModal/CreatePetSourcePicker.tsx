@@ -2,7 +2,7 @@ import React from 'react'
 import { FileDropZone, InlineNotice, Input, RadioGroup, Spinner } from '@agent2live/ui-kit'
 import { formatDateTime } from '@studio/format'
 import { useAssetUrl } from '@studio/hooks'
-import type { PetEligibleModelDto } from '../api'
+import type { PetEligibleModelDto } from '../../api'
 import type { CreatePetForm } from './useCreatePetForm'
 import styles from './CreatePetModal.module.scss'
 

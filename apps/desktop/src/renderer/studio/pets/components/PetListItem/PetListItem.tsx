@@ -4,7 +4,7 @@ import { ChevronRight } from 'lucide-react'
 import { Avatar, Button, StatusPill } from '@agent2live/ui-kit'
 import { formatDateTime } from '@studio/format'
 import { useAssetUrl } from '@studio/hooks'
-import type { PetDto } from '../api'
+import type { PetDto } from '../../api'
 import styles from './PetListItem.module.scss'
 
 export interface PetListItemProps {

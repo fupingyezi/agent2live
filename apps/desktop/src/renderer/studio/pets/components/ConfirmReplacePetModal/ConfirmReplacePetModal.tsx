@@ -1,6 +1,6 @@
 import React from 'react'
 import { ConfirmModal } from '@agent2live/ui-kit'
-import type { PetDto } from '../api'
+import type { PetDto } from '../../api'
 
 export interface ConfirmReplacePetModalProps {
   target: PetDto

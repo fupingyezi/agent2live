@@ -1,6 +1,6 @@
 import React from 'react'
 import { Button, Modal } from '@agent2live/ui-kit'
-import type { PetDto } from '../api'
+import type { PetDto } from '../../api'
 import { CreatePetSourcePicker } from './CreatePetSourcePicker'
 import { useCreatePetForm } from './useCreatePetForm'
 import styles from './CreatePetModal.module.scss'
