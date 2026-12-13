@@ -183,7 +183,18 @@ function usePetPointerControls(
 
   const onPointerMove = (event: ReactPointerEvent<HTMLElement>): void => {
     const current = optionsRef.current
-    if (!current.active) return
+    if (current.clickThrough) {
+      controls.setInteractive(false)
+      return
+    }
+    if (isInteractiveTarget(event.target)) {
+      controls.setInteractive(true)
+      return
+    }
+    if (!current.active) {
+      controls.setInteractive(false)
+      return
+    }
     if (dragRef.current.active) {
       advanceDrag(dragRef.current, event)
       return
@@ -191,10 +202,6 @@ function usePetPointerControls(
     const timestamp = now()
     if (timestamp - lastHitCheckRef.current < HIT_CHECK_THROTTLE_MS) return
     lastHitCheckRef.current = timestamp
-    if (current.clickThrough) {
-      controls.setInteractive(false)
-      return
-    }
     if (current.menuHovered(event.clientX, event.clientY) || current.hitTest(event.clientX, event.clientY)) {
       controls.showMenu()
       controls.setInteractive(true)

@@ -103,6 +103,30 @@ describe('usePetWindow', () => {
     expect(bridge.movePetBy).not.toHaveBeenCalled()
   })
 
+  it('keeps the recovery card interactive before a model is active', () => {
+    const card = document.createElement('section')
+    card.dataset.interactive = 'true'
+    const { result } = renderHook(() => usePetWindow(options({ active: false, hitTest: () => false })))
+
+    act(() => result.current.onPointerMove(pointer(20, 20, card)))
+    expect(bridge.setPetInteractive).toHaveBeenLastCalledWith(true)
+
+    act(() => result.current.onPointerMove(pointer(20, 20, window)))
+    expect(bridge.setPetInteractive).toHaveBeenLastCalledWith(false)
+  })
+
+  it('keeps explicit click-through authoritative over the recovery card', () => {
+    const card = document.createElement('section')
+    card.dataset.interactive = 'true'
+    const { result } = renderHook(() =>
+      usePetWindow(options({ active: false, clickThrough: true, hitTest: () => false }))
+    )
+
+    act(() => result.current.onPointerMove(pointer(20, 20, card)))
+
+    expect(bridge.setPetInteractive).not.toHaveBeenCalledWith(true)
+  })
+
   it('restores pass-through on Escape and blur', () => {
     const { result } = renderHook(() => usePetWindow(options()))
     act(() => result.current.onPointerMove(pointer(20, 20)))
