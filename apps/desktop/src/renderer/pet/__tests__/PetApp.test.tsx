@@ -37,6 +37,8 @@ const runtime: PetRuntimeDto = {
   artifactHash: 'a'.repeat(64),
   bindingId: 'rtb_01J00000000000000000000000',
   personaVersionId: 'per_01J00000000000000000000000',
+  personaName: '紫苑',
+  personaSummary: '冷静、简短。',
   modelUrl: 'agent2live-model://models/model.model3.json',
   window: {
     x: 100,

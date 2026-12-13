@@ -118,6 +118,8 @@ beforeEach(() => {
     artifactHash: 'a'.repeat(64),
     bindingId: 'rtb_b',
     personaVersionId: 'per_b',
+    personaName: '白芷',
+    personaSummary: '安静、直接，习惯先确认事实再回答。',
     modelUrl: 'agent2live-model://models/preview/model3.json',
     window: disabledPet.window,
     motionMap: {},
@@ -215,6 +217,23 @@ describe('pet creation', () => {
 })
 
 describe('pet settings', () => {
+  it('shows a readable persona summary without exposing internal IDs', async () => {
+    renderSettings()
+
+    expect(await screen.findByText('白芷')).toBeVisible()
+    expect(screen.getByText('安静、直接，习惯先确认事实再回答。')).toBeVisible()
+    expect(screen.queryByText('per_b')).toBeNull()
+    expect(screen.getByText('已绑定，未运行')).toBeVisible()
+  })
+
+  it('reports preview failure and disabled runtime without claiming the model is running', async () => {
+    api.getPetRuntime.mockRejectedValue(new Error('MODEL_ENTRY_NOT_FOUND'))
+    renderSettings()
+
+    expect(await screen.findByText('预览不可用')).toBeVisible()
+    expect(screen.queryByText('模型运行正常')).toBeNull()
+  })
+
   it('starts a launch after replacement confirmation without committing locally', async () => {
     const user = userEvent.setup()
     renderSettings()

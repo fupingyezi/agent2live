@@ -1111,6 +1111,8 @@ export interface PetRuntimeDto {
   artifactHash: string
   bindingId: string
   personaVersionId: string
+  personaName: string
+  personaSummary: string | null
   modelUrl: string
   window: PetDto['window']
   motionMap: Record<string, string>

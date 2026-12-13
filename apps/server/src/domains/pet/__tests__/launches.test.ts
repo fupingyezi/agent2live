@@ -163,6 +163,8 @@ describe('PetLaunchService pet runtime', () => {
         petId: pet.id,
         artifactId: pet.activeModelId,
         artifactHash,
+        personaName: '紫苑',
+        personaSummary: '平静、简短',
         window: pet.window,
         modelError: null
       })

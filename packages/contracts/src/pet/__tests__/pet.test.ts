@@ -91,6 +91,8 @@ describe('pet DTO schemas', () => {
       artifactHash: 'a'.repeat(64),
       bindingId: newId('runtimeBinding'),
       personaVersionId: newId('personaVersion'),
+      personaName: '紫苑',
+      personaSummary: '冷静、简短，习惯先说明结论。',
       modelUrl: 'agent2live-model://models/bld-test/Haru.model3.json',
       window: windowConfig,
       motionMap: { tap: 'Tap' },

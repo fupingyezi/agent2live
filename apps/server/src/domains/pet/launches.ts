@@ -18,6 +18,7 @@ import { withEvents, type EventBuffer } from '../../platform/services/events-buf
 import type { RequestIds } from '../../platform/services/request-ids'
 import type { ModelPreviewService } from '../live2d'
 import type { PetService } from './pets'
+import { readPersonaView } from './persona-view'
 
 const LAUNCH_TTL_MS = 30_000
 
@@ -66,6 +67,7 @@ interface LaunchBindingRow {
 
 interface RuntimeRow extends LaunchRow {
   persona_version_id: string
+  persona_json: string
   window_config_json: string
   motion_map_json: string
 }
@@ -76,6 +78,7 @@ interface RuntimeSnapshotRow {
   artifact_id: string
   artifact_hash: string
   persona_version_id: string
+  persona_json: string
   window_config_json: string
   motion_map_json: string
 }
@@ -170,11 +173,12 @@ export class PetLaunchService {
     const runtime = this.deps.db
       .prepare(
         `select l.*, b.model_artifact_id as artifact_id, b.persona_version_id,
-                p.window_config_json, b.motion_map_json
+                pv.persona_json, p.window_config_json, b.motion_map_json
          from pet_launches l
          join pets p on p.id = l.pet_id and p.deleted_at is null
          join runtime_bindings b on b.id = l.binding_id
            and b.pet_id = l.pet_id and b.model_artifact_id = p.active_model_id
+         join persona_versions pv on pv.id = b.persona_version_id
          where l.id = ?`
       )
       .get(launchId) as RuntimeRow | undefined
@@ -188,12 +192,13 @@ export class PetLaunchService {
     const runtime = this.deps.db
       .prepare(
         `select p.id as pet_id, b.id as binding_id, b.model_artifact_id as artifact_id,
-                a.content_digest as artifact_hash, b.persona_version_id,
+                a.content_digest as artifact_hash, b.persona_version_id, pv.persona_json,
                 p.window_config_json, b.motion_map_json
          from pets p
          join runtime_bindings b
            on b.pet_id = p.id and b.model_artifact_id = p.active_model_id
          join model_artifacts a on a.id = b.model_artifact_id
+         join persona_versions pv on pv.id = b.persona_version_id
          where p.enabled = 1 and p.deleted_at is null
          order by p.last_started_at desc, p.id asc limit 1`
       )
@@ -213,12 +218,13 @@ export class PetLaunchService {
     const runtime = this.deps.db
       .prepare(
         `select p.id as pet_id, b.id as binding_id, b.model_artifact_id as artifact_id,
-                a.content_digest as artifact_hash, b.persona_version_id,
+                a.content_digest as artifact_hash, b.persona_version_id, pv.persona_json,
                 p.window_config_json, b.motion_map_json
          from pets p
          join runtime_bindings b
            on b.pet_id = p.id and b.model_artifact_id = p.active_model_id
          join model_artifacts a on a.id = b.model_artifact_id
+         join persona_versions pv on pv.id = b.persona_version_id
          where p.id = ? and p.deleted_at is null`
       )
       .get(petId) as RuntimeSnapshotRow | undefined
@@ -230,12 +236,15 @@ export class PetLaunchService {
 
   private async runtimeDto(runtime: RuntimeSnapshotRow): Promise<PetRuntimeDto> {
     const preview = await this.deps.previews.getByArtifact(runtime.artifact_id)
+    const persona = readPersonaView(runtime.persona_json)
     return petRuntimeDtoSchema.parse({
       petId: runtime.pet_id,
       artifactId: runtime.artifact_id,
       artifactHash: runtime.artifact_hash,
       bindingId: runtime.binding_id,
       personaVersionId: runtime.persona_version_id,
+      personaName: persona.name,
+      personaSummary: persona.summary,
       modelUrl: preview.modelUrl,
       window: JSON.parse(runtime.window_config_json),
       motionMap: JSON.parse(runtime.motion_map_json),

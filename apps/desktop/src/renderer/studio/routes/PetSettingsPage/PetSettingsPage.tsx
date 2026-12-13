@@ -49,7 +49,9 @@ const PetSettingsView: React.FC<PetSettingsViewProps> = ({ settings }) => {
           {error === null ? null : <InlineNotice tone="danger">{error}</InlineNotice>}
           <PetSettingsForm
             pet={pet}
-            personaVersionId={runtimeQuery.data?.personaVersionId ?? null}
+            personaName={runtimeQuery.data?.personaName ?? null}
+            personaSummary={runtimeQuery.data?.personaSummary ?? null}
+            runtimeState={runtimeQuery.isError ? 'error' : runtimeQuery.isPending ? 'loading' : 'ready'}
             scale={scale}
             name={name}
             busy={busy}

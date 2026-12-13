@@ -6,7 +6,9 @@ import styles from './PetSettingsForm.module.scss'
 
 export interface PetSettingsFormProps {
   pet: PetDto
-  personaVersionId: string | null
+  personaName: string | null
+  personaSummary: string | null
+  runtimeState: 'loading' | 'ready' | 'error'
   scale: number
   name: string
   busy: boolean
@@ -75,7 +77,10 @@ const RuntimeSettings: React.FC<PetSettingsFormProps> = (props) => (
   <>
     <PetSettingsGroup title="人格与聊天">
       <SettingRow label="人物设定">
-        <span className={styles.value}>{props.personaVersionId ?? '正在读取'}</span>
+        <span className={styles.persona}>
+          <strong>{props.personaName ?? '正在读取'}</strong>
+          {props.personaSummary === null ? null : <small>{props.personaSummary}</small>}
+        </span>
       </SettingRow>
       <SettingRow label="聊天模型">
         <span className={styles.value}>尚未配置</span>
@@ -91,11 +96,18 @@ const RuntimeSettings: React.FC<PetSettingsFormProps> = (props) => (
     </PetSettingsGroup>
     <PetSettingsGroup title="诊断">
       <SettingRow label="模型状态">
-        <span className={styles.value}>{props.busy ? '正在保存' : '模型运行正常'}</span>
+        <span className={styles.value}>{modelState(props)}</span>
       </SettingRow>
     </PetSettingsGroup>
   </>
 )
+
+function modelState(props: PetSettingsFormProps): string {
+  if (props.runtimeState === 'error') return '预览不可用'
+  if (props.runtimeState === 'loading') return '正在检查模型'
+  if (props.busy) return '正在保存'
+  return props.pet.enabled ? '桌宠已启用' : '已绑定，未运行'
+}
 
 export const PetSettingsForm: React.FC<PetSettingsFormProps> = (props) => (
   <div className={styles.settings}>

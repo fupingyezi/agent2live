@@ -130,6 +130,8 @@ export const petRuntimeDtoSchema = z
     artifactHash: z.string().regex(/^[0-9a-f]{64}$/),
     bindingId: entityIdSchema,
     personaVersionId: entityIdSchema,
+    personaName: z.string().trim().min(1).max(100),
+    personaSummary: z.string().trim().min(1).max(300).nullable(),
     modelUrl: z
       .string()
       .min(1)

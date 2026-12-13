@@ -127,6 +127,8 @@ export const petSchemaMeta: Record<string, SchemaMeta> = {
       artifactHash: 'b11eebcb3798423c39751d540f602bb2a1cd311c0966c1460f3c733fd363b660',
       bindingId: 'rtb_01M9Q76H8D4F6G8H0J2K4M6N8P',
       personaVersionId: 'per_01M9Q76H8E5G7H9J1K3M5N7P9Q',
+      personaName: '紫苑',
+      personaSummary: '冷静、简短，习惯先说明结论。',
       modelUrl: 'agent2live-model://models/bld_example/Haru.model3.json',
       window: {
         x: 1084,
@@ -144,6 +146,8 @@ export const petSchemaMeta: Record<string, SchemaMeta> = {
       artifactHash: '模型内容摘要，用于提交启用校验',
       bindingId: '运行时绑定 ID',
       personaVersionId: '人格版本 ID',
+      personaName: '可读的人格名称',
+      personaSummary: '可读的人格摘要',
       modelUrl: '受控模型 URL',
       window: '窗口配置',
       motionMap: '动作意图映射',

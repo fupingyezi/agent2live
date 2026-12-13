@@ -41,3 +41,27 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.persona {
+  display: flex;
+  min-width: 0;
+  max-width: 260px;
+  flex-direction: column;
+  gap: var(--a2l-space-1);
+  text-align: right;
+}
+
+.persona strong {
+  overflow: hidden;
+  color: var(--a2l-color-text);
+  font-size: var(--a2l-text-body-sm-size);
+  font-weight: var(--a2l-text-label-weight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.persona small {
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-meta-size);
+  line-height: var(--a2l-text-meta-line);
+}
