@@ -17,7 +17,8 @@ function fallbackMetrics(model: Live2DModel, app: Application): Live2DMetrics {
     bottom: height,
     width,
     height,
-    headAnchor: { x: width / 2, y: 0 }
+    headAnchor: { x: width / 2, y: 0 },
+    viewport: { width: app.screen.width, height: app.screen.height }
   }
 }
 

@@ -1,5 +1,6 @@
 export * from './experience'
 export * from './loader'
+export * from './manual-experience'
 export * from './metrics'
 export * from './model'
 export * from './model-geometry'

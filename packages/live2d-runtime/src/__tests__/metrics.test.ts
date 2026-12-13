@@ -20,7 +20,8 @@ describe('measureDrawableBounds', () => {
       bottom: 230,
       width: 80,
       height: 220,
-      headAnchor: { x: 60, y: 10 }
+      headAnchor: { x: 60, y: 10 },
+      viewport: { width: 120, height: 240 }
     })
   })
 
@@ -40,7 +41,7 @@ describe('measureDrawableBounds', () => {
 })
 
 describe('headAnchorOffset', () => {
-  it('scales the measured head anchor from model coordinates', () => {
+  it('returns the non-centered head position relative to the bottom-center model origin', () => {
     expect(
       headAnchorOffset(
         {
@@ -50,11 +51,12 @@ describe('headAnchorOffset', () => {
           bottom: 220,
           width: 100,
           height: 200,
-          headAnchor: { x: 60, y: 20 }
+          headAnchor: { x: 80, y: 20 },
+          viewport: { width: 120, height: 240 }
         },
         1.5
       )
-    ).toEqual({ x: 90, y: 30 })
+    ).toEqual({ x: 30, y: -330 })
   })
 })
 

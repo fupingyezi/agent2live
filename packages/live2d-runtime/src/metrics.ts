@@ -18,6 +18,7 @@ export interface Live2DMetrics {
   width: number
   height: number
   headAnchor: { x: number; y: number }
+  viewport: Live2DViewport
 }
 
 const HEAD_BAND_HEIGHT = 0.2
@@ -84,17 +85,18 @@ export function measureDrawableBounds(
     width: right - left,
     height: bottom - top,
     headAnchor: {
-      x: Math.min(viewport.width, Math.max(0, (headLeft + headRight) / 2)),
-      y: Math.min(viewport.height, Math.max(0, top))
-    }
+      x: (headLeft + headRight) / 2,
+      y: top
+    },
+    viewport: { width: viewport.width, height: viewport.height }
   }
 }
 
 export function headAnchorOffset(metrics: Live2DMetrics, scale: number): { x: number; y: number } | null {
   if (!Number.isFinite(scale) || scale <= 0) return null
   return {
-    x: metrics.headAnchor.x * scale,
-    y: metrics.headAnchor.y * scale
+    x: (metrics.headAnchor.x - metrics.viewport.width / 2) * scale,
+    y: (metrics.headAnchor.y - metrics.viewport.height) * scale
   }
 }
 

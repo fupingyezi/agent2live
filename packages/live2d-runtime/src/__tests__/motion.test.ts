@@ -25,7 +25,33 @@ function fakePlayer(options: { finishCurrent?: boolean } = {}): Live2DMotionPlay
   }
 }
 
-describe('Live2DMotionController', () => {
+interface DeferredPlayer extends Live2DMotionPlayer {
+  played: Live2DExperienceId[]
+  finish(id: Live2DExperienceId, completed?: boolean): void
+}
+
+function deferredPlayer(): DeferredPlayer {
+  const played: Live2DExperienceId[] = []
+  const pending = new Map<Live2DExperienceId, Array<(completed: boolean) => void>>()
+  return {
+    played,
+    playExperience(id) {
+      played.push(id)
+      return new Promise<boolean>((resolve) => {
+        const resolvers = pending.get(id) ?? []
+        resolvers.push(resolve)
+        pending.set(id, resolvers)
+      })
+    },
+    finish(id, completed = true) {
+      const resolver = pending.get(id)?.shift()
+      if (!resolver) throw new Error(`no pending ${id} experience`)
+      resolver(completed)
+    }
+  }
+}
+
+describe('Live2DMotionController scheduling', () => {
   afterEach(() => {
     vi.useRealTimers()
   })
@@ -40,9 +66,9 @@ describe('Live2DMotionController', () => {
     motion.destroy()
   })
 
-  it('uses the model motion fallback for an intent and re-arms idle after completion', async () => {
+  it('does not re-arm idle until the action reports actual completion', async () => {
     vi.useFakeTimers()
-    const player = fakePlayer()
+    const player = deferredPlayer()
     const motion = createLive2DMotionController(player, CAPABILITIES, {
       idleMinMs: 100,
       idleMaxMs: 100,
@@ -50,11 +76,39 @@ describe('Live2DMotionController', () => {
     })
 
     await expect(motion.play('complete')).resolves.toBe(true)
-    await vi.runAllTicks()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(player.played).toEqual(['wave'])
+
+    player.finish('wave')
+    await Promise.resolve()
     await vi.advanceTimersByTimeAsync(100)
 
     expect(player.played).toEqual(['wave', 'idle'])
     motion.destroy()
+  })
+
+  it('ignores a stale action settlement after a newer action starts', async () => {
+    const player = deferredPlayer()
+    const motion = createLive2DMotionController(player, CAPABILITIES)
+
+    await expect(motion.play('click')).resolves.toBe(true)
+    await expect(motion.play('speaking')).resolves.toBe(true)
+    expect(player.played).toEqual(['nod', 'mouth'])
+
+    player.finish('nod')
+    await Promise.resolve()
+    await expect(motion.play('idle')).resolves.toBe(false)
+
+    player.finish('mouth')
+    await Promise.resolve()
+    await expect(motion.play('idle')).resolves.toBe(true)
+    motion.destroy()
+  })
+})
+
+describe('Live2DMotionController fallback', () => {
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('applies the click cooldown without blocking idle requests', async () => {

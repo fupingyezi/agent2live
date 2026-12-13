@@ -81,6 +81,8 @@ class DefaultLive2DMotionController implements Live2DMotionController {
 
   private currentPriority = 0
 
+  private generation = 0
+
   private idleTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(
@@ -109,11 +111,12 @@ class DefaultLive2DMotionController implements Live2DMotionController {
 
     this.lastPlayedAt.set(intent, this.now())
     this.currentPriority = priority
+    const generation = ++this.generation
     this.clearIdle()
     const experience = selectExperience(intent, this.capabilities)
     void this.player.playExperience(experience).then(
-      (finished) => this.settle(intent, finished),
-      () => this.settle(intent, false)
+      (finished) => this.settle(generation, intent, finished),
+      () => this.settle(generation, intent, false)
     )
     return true
   }
@@ -124,12 +127,13 @@ class DefaultLive2DMotionController implements Live2DMotionController {
 
   destroy(): void {
     this.disposed = true
+    this.generation += 1
     this.currentPriority = 0
     this.clearIdle()
   }
 
-  private settle(intent: Live2DMotionIntent, finished: boolean): void {
-    if (this.disposed) return
+  private settle(generation: number, intent: Live2DMotionIntent, finished: boolean): void {
+    if (this.disposed || generation !== this.generation) return
     this.currentPriority = 0
     this.armIdle(finished || intent !== 'idle' ? undefined : this.idleRetryMs)
   }

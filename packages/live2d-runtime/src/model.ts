@@ -2,6 +2,7 @@ import type { Live2DModel } from 'pixi-live2d-display-lipsyncpatch'
 import type { Application } from 'pixi.js'
 import { live2DExperienceAction, type Live2DExperienceId } from './experience'
 import { loadCubismCore } from './loader'
+import { createManualExperience, type ManualExperience } from './manual-experience'
 import type { Live2DMetrics } from './metrics'
 import { createLive2DGeometry } from './model-geometry'
 import { initStage } from './stage'
@@ -16,9 +17,8 @@ interface BeforeModelUpdateSource {
   on(event: 'beforeModelUpdate', listener: () => void): void
 }
 
-interface ManualExperience {
-  update(now: number): boolean
-  reset(): void
+interface MotionFinishSource {
+  once(event: 'motionFinish', listener: () => void): void
 }
 
 export interface Live2DProbe extends MocProbe {
@@ -117,49 +117,47 @@ export async function loadLive2DModel(
     setParameter('ParamEyeLOpen', value)
     setParameter('ParamEyeROpen', value)
   }
-  const startMouth = (): boolean => {
-    if (!hasParameter('ParamMouthOpenY')) return false
+  const startMouth = (): Promise<boolean> => {
+    if (!hasParameter('ParamMouthOpenY')) return Promise.resolve(false)
     stopManual()
-    const startedAt = performance.now()
-    const durationMs = 2400
-    manual = {
-      update(now) {
-        const elapsed = now - startedAt
-        if (elapsed >= durationMs) {
-          setParameter('ParamMouthOpenY', 0)
-          return false
-        }
+    manual = createManualExperience({
+      durationMs: 2400,
+      startedAt: performance.now(),
+      onFrame(elapsed) {
         setParameter('ParamMouthOpenY', 0.15 + 0.7 * Math.abs(Math.sin(elapsed / 140)))
         return true
       },
-      reset() {
+      onReset() {
         setParameter('ParamMouthOpenY', 0)
       }
-    }
-    return true
+    })
+    return manual.done
   }
-  const startBlink = (): boolean => {
-    if (!hasParameter('ParamEyeLOpen') && !hasParameter('ParamEyeROpen')) return false
+  const startBlink = (): Promise<boolean> => {
+    if (!hasParameter('ParamEyeLOpen') && !hasParameter('ParamEyeROpen')) return Promise.resolve(false)
     stopManual()
-    const startedAt = performance.now()
-    const durationMs = 340
-    manual = {
-      update(now) {
-        const elapsed = now - startedAt
-        if (elapsed >= durationMs) {
-          setEyes(1)
-          return false
-        }
-        const progress = elapsed / durationMs
+    manual = createManualExperience({
+      durationMs: 340,
+      startedAt: performance.now(),
+      onFrame(elapsed) {
+        const progress = elapsed / 340
         const value = progress < 0.3 ? 1 - progress / 0.3 : progress < 0.45 ? 0 : (progress - 0.45) / 0.55
         setEyes(value)
         return true
       },
-      reset() {
+      onReset() {
         setEyes(1)
       }
-    }
-    return true
+    })
+    return manual.done
+  }
+  const playMotionUntilFinish = async (group: string): Promise<boolean> => {
+    const started = await model.motion(group)
+    if (!started) return false
+    return new Promise<boolean>((resolve) => {
+      const source = model.internalModel.motionManager as unknown as MotionFinishSource
+      source.once('motionFinish', () => resolve(true))
+    })
   }
   const playExperience = async (id: Live2DExperienceId): Promise<boolean> => {
     const action = live2DExperienceAction(id, motionGroups, expressions)
@@ -167,7 +165,7 @@ export async function loadLive2DModel(
       case 'motion':
         stopManual()
         if (id === 'idle') model.internalModel.motionManager.expressionManager?.resetExpression()
-        return model.motion(action.group)
+        return playMotionUntilFinish(action.group)
       case 'expression':
         stopManual()
         return model.expression(action.name)
