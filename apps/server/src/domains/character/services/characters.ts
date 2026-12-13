@@ -4,7 +4,7 @@ import { AppError } from '../../../platform/errors'
 import type { EventStore } from '../../../platform/events/store'
 import type { AuditService } from '../../../platform/services/audit'
 import type { Clock } from '../../../platform/services/clock'
-import { withEvents } from '../../../platform/services/events-buffer'
+import { withEvents, type EventBuffer } from '../../../platform/services/events-buffer'
 import type { RequestIds } from '../../../platform/services/request-ids'
 
 export type { CharacterDto }
@@ -64,35 +64,37 @@ export class CharacterService {
   }
 
   create(input: CreateCharacterInput, ids: RequestIds): CharacterDto {
-    return withEvents(this.deps.db, this.deps.events, (events) => {
-      const id = newId('character')
-      const now = this.deps.clock.now()
-      this.deps.db
-        .prepare(
-          `insert into characters (id, title, summary, created_at, updated_at, row_version)
-           values (?, ?, ?, ?, ?, 1)`
-        )
-        .run(id, input.title, input.summary ?? null, now, now)
-      this.deps.audit.append({
-        actor: { kind: 'local-user' },
-        action: 'character.created',
-        targetType: 'character',
-        targetId: id,
-        outcome: 'success',
-        requestId: ids.requestId,
-        traceId: ids.traceId,
-        metadata: {}
-      })
-      events.append({
-        type: 'character.created',
-        scopeKind: 'character',
-        scopeId: id,
-        payload: { characterId: id },
-        requestId: ids.requestId,
-        traceId: ids.traceId
-      })
-      return this.get(id)
+    return withEvents(this.deps.db, this.deps.events, (events) => this.createWithEvents(input, ids, events))
+  }
+
+  createWithEvents(input: CreateCharacterInput, ids: RequestIds, events: EventBuffer): CharacterDto {
+    const id = newId('character')
+    const now = this.deps.clock.now()
+    this.deps.db
+      .prepare(
+        `insert into characters (id, title, summary, created_at, updated_at, row_version)
+         values (?, ?, ?, ?, ?, 1)`
+      )
+      .run(id, input.title, input.summary ?? null, now, now)
+    this.deps.audit.append({
+      actor: { kind: 'local-user' },
+      action: 'character.created',
+      targetType: 'character',
+      targetId: id,
+      outcome: 'success',
+      requestId: ids.requestId,
+      traceId: ids.traceId,
+      metadata: {}
     })
+    events.append({
+      type: 'character.created',
+      scopeKind: 'character',
+      scopeId: id,
+      payload: { characterId: id },
+      requestId: ids.requestId,
+      traceId: ids.traceId
+    })
+    return this.get(id)
   }
 
   update(id: string, patch: CharacterPatch, expectedRowVersion: number, ids: RequestIds): CharacterDto {

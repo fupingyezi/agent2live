@@ -40,6 +40,7 @@ interface BuildArtifactRow {
   build_id: string
   version_id: string
   live2d_project_id: string
+  character_id: string
   stage: string
   version_row_version: number
   build_status: string
@@ -183,6 +184,9 @@ export class PetService {
     if (build.build_status !== 'handoff_ready') {
       throw new AppError('PET_MODEL_NOT_READY', { reason: 'model build is not handoff ready' })
     }
+    if (build.character_id !== input.characterId) {
+      throw new AppError('REQUEST_INVALID', { reason: 'model build does not belong to character' })
+    }
     const character = this.deps.characters.get(input.characterId)
     const briefId = this.deps.briefs.list(input.characterId).activeVersionId
     if (briefId === null) {
@@ -222,41 +226,25 @@ export class PetService {
     if (!imported || imported.status !== 'validated') {
       throw new AppError('PET_MODEL_IMPORT_INVALID', { reason: 'pet model import is not validated' })
     }
-    let characterId = input.characterId
-    if (characterId !== undefined && !isId('character', characterId)) {
+    if (input.characterId !== undefined && !isId('character', input.characterId)) {
       throw new AppError('RESOURCE_NOT_FOUND', { resource: 'character' })
-    }
-    if (characterId === undefined) {
-      const displayName = safeName(input.name ?? imported.display_name, 'Imported model')
-      const character = this.deps.characters.create({ title: displayName }, ids)
-      this.deps.briefs.create(
-        character.id,
-        {
-          content: {
-            ...characterBriefContentSchema.parse({
-              schemaVersion: 'character-brief/1',
-              identity: { fullName: displayName },
-              notes: '由外部 Live2D 模型导入创建'
-            })
-          },
-          sourceKind: 'imported'
-        },
-        ids
-      )
-      characterId = character.id
-    }
-    const character = this.deps.characters.get(characterId)
-    const activeBriefId = this.deps.briefs.list(characterId).activeVersionId
-    if (activeBriefId === null) {
-      throw new AppError('CHARACTER_BRIEF_NOT_FOUND', {})
     }
     const artifact = this.deps.db
       .prepare('select content_digest from model_artifacts where id = ?')
       .get(imported.artifact_id) as { content_digest: string } | undefined
     if (!artifact) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'modelArtifact' })
+    const displayName = safeName(input.name ?? imported.display_name, 'Imported model')
+    if (input.characterId === undefined) {
+      return this.createPetWithImportedCharacter(input, imported, artifact.content_digest, displayName, ids)
+    }
+    const character = this.deps.characters.get(input.characterId)
+    const activeBriefId = this.deps.briefs.list(input.characterId).activeVersionId
+    if (activeBriefId === null) {
+      throw new AppError('CHARACTER_BRIEF_NOT_FOUND', {})
+    }
     return this.createPet({
       ids,
-      characterId,
+      characterId: input.characterId,
       name: safeName(input.name ?? imported.display_name, character.title),
       artifactId: imported.artifact_id,
       artifactHash: artifact.content_digest,
@@ -328,10 +316,13 @@ export class PetService {
     const row = this.deps.db
       .prepare(
         `select b.id as build_id, b.live2d_project_version_id as version_id,
-                v.live2d_project_id, v.stage, v.row_version as version_row_version,
+                v.live2d_project_id, p.art_project_id, ap.character_id,
+                v.stage, v.row_version as version_row_version,
                 b.status as build_status, a.id as artifact_id, a.content_digest
          from model_builds b
          join live2d_project_versions v on v.id = b.live2d_project_version_id
+         join live2d_projects p on p.id = v.live2d_project_id
+         join art_projects ap on ap.id = p.art_project_id
          join model_artifacts a on a.model_build_id = b.id
          where b.id = ?`
       )
@@ -341,16 +332,55 @@ export class PetService {
   }
 
   private createPet(input: CreatePetInput): PetDto {
+    return withEvents(this.deps.db, this.deps.events, (events) => this.createPetRecords(input, events))
+  }
+
+  private createPetWithImportedCharacter(
+    input: CreatePetFromImportInput,
+    imported: ImportRow,
+    artifactHash: string,
+    displayName: string,
+    ids: RequestIds
+  ): PetDto {
+    return withEvents(this.deps.db, this.deps.events, (events) => {
+      const character = this.deps.characters.createWithEvents({ title: displayName }, ids, events)
+      const brief = this.deps.briefs.createWithEvents(
+        character.id,
+        {
+          content: characterBriefContentSchema.parse({
+            schemaVersion: 'character-brief/1',
+            identity: { fullName: displayName },
+            notes: '由外部 Live2D 模型导入创建'
+          }),
+          sourceKind: 'imported'
+        },
+        ids,
+        events
+      )
+      return this.createPetRecords(
+        {
+          ids,
+          characterId: character.id,
+          name: safeName(input.name ?? imported.display_name, character.title),
+          artifactId: imported.artifact_id,
+          artifactHash,
+          avatarAssetId: null,
+          brief
+        },
+        events
+      )
+    })
+  }
+
+  private createPetRecords(input: CreatePetInput, events: EventBuffer): PetDto {
     const petId = newId('pet')
     const personaId = newId('personaVersion')
     const now = this.deps.clock.now()
     const persona = compilePersonaSnapshot(input.brief)
-    return withEvents(this.deps.db, this.deps.events, (events) => {
-      this.insertPetRows(input, petId, personaId, now, persona)
-      this.markModelHandedOff(input, now, events)
-      this.appendCreated(input, petId, events)
-      return this.get(petId)
-    })
+    this.insertPetRows(input, petId, personaId, now, persona)
+    this.markModelHandedOff(input, now, events)
+    this.appendCreated(input, petId, events)
+    return this.get(petId)
   }
 
   private insertPetRows(
@@ -418,13 +448,16 @@ export class PetService {
       )
       .run(now, input.artifactId)
     if (input.build === undefined || input.build.stage === 'handed_off') return
-    this.deps.db
+    const changed = this.deps.db
       .prepare(
         `update live2d_project_versions
          set stage = 'handed_off', updated_at = ?, row_version = row_version + 1
          where id = ? and row_version = ?`
       )
       .run(now, input.build.version_id, input.build.version_row_version)
+    if (changed.changes !== 1) {
+      throw new AppError('ROW_VERSION_CONFLICT', { expected: input.build.version_row_version })
+    }
     events.append({
       type: 'live2d.stage.changed',
       scopeKind: 'project',

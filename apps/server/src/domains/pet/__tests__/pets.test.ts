@@ -52,7 +52,7 @@ function countRows(ctx: TestApp, table: string, where: string, value: string): n
   return row.count
 }
 
-describe('PetService', () => {
+describe('PetService creation', () => {
   it('creates one persona, binding, and memory space per pet artifact', async () => {
     const fixture = await handoffFixture()
     try {
@@ -100,7 +100,66 @@ describe('PetService', () => {
       await fixture.ctx.close()
     }
   })
+})
 
+describe('PetService validation', () => {
+  it('rejects a build paired with a character that does not own it', async () => {
+    const fixture = await handoffFixture()
+    try {
+      const { ctx, buildId } = fixture
+      const other = ctx.services.characters.create({ title: '其他角色' }, IDS)
+      ctx.services.briefs.create(
+        other.id,
+        {
+          content: characterBriefContentSchema.parse({
+            schemaVersion: 'character-brief/1',
+            identity: { fullName: '其他角色' }
+          }),
+          sourceKind: 'user'
+        },
+        IDS
+      )
+
+      expect(() => ctx.services.pets.createFromBuild({ characterId: other.id, buildId }, IDS)).toThrow(
+        'REQUEST_INVALID'
+      )
+      expect(countRows(ctx, 'pets', 'where character_id = ?', other.id)).toBe(0)
+    } finally {
+      await fixture.ctx.close()
+    }
+  })
+
+  it('rolls back the pet when the model version changes before handoff', async () => {
+    const fixture = await handoffFixture()
+    const trigger = 'trg_test_bump_pet_version'
+    try {
+      const { ctx, seed, buildId } = fixture
+      ctx.db.exec(
+        `create trigger ${trigger}
+         before insert on runtime_bindings
+         begin
+           update live2d_project_versions
+           set row_version = row_version + 1
+           where id = '${seed.live2dProjectVersionId}';
+         end`
+      )
+
+      expect(() =>
+        ctx.services.pets.createFromBuild({ characterId: seed.characterId, buildId }, IDS)
+      ).toThrow('ROW_VERSION_CONFLICT')
+      expect(countRows(ctx, 'pets', 'where character_id = ?', seed.characterId)).toBe(0)
+      const version = ctx.db
+        .prepare('select stage, row_version from live2d_project_versions where id = ?')
+        .get(seed.live2dProjectVersionId) as { stage: string; row_version: number }
+      expect(version.stage).toBe('handoff_ready')
+    } finally {
+      fixture.ctx.db.exec(`drop trigger if exists ${trigger}`)
+      await fixture.ctx.close()
+    }
+  })
+})
+
+describe('PetService imports', () => {
   it('creates a default character and brief for an imported model', async () => {
     const ctx = await createTestApp()
     try {
@@ -117,6 +176,36 @@ describe('PetService', () => {
       expect(briefs.items[0]?.content.identity.fullName).toBe('Haru')
       expect(pet.avatarAssetId).toBeNull()
     } finally {
+      await ctx.close()
+    }
+  })
+
+  it('rolls back an import-created character and brief when pet creation fails', async () => {
+    const ctx = await createTestApp()
+    const trigger = 'trg_test_fail_pet_insert'
+    try {
+      const imported = await ctx.services.petModelImports.importZip(
+        modelPackageBytes(),
+        'pet-import-rollback',
+        IDS
+      )
+      const charactersBefore = countRows(ctx, 'characters', 'where id <> ?', '')
+      const briefsBefore = countRows(ctx, 'character_brief_versions', 'where id <> ?', '')
+      ctx.db.exec(
+        `create trigger ${trigger}
+         before insert on pets
+         begin
+           select raise(abort, 'PET_TEST_FAIL');
+         end`
+      )
+
+      expect(() => ctx.services.pets.createFromImport({ importId: imported.importId }, IDS)).toThrow(
+        'PET_TEST_FAIL'
+      )
+      expect(countRows(ctx, 'characters', 'where id <> ?', '')).toBe(charactersBefore)
+      expect(countRows(ctx, 'character_brief_versions', 'where id <> ?', '')).toBe(briefsBefore)
+    } finally {
+      ctx.db.exec(`drop trigger if exists ${trigger}`)
       await ctx.close()
     }
   })
