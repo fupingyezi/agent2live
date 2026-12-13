@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { hashCanonical } from '@agent2live/contracts'
 import { z } from 'zod'
-import { assembleContext, estimateTokens } from '../assembler'
+import { assembleContext, createProjectionCache, estimateTokens } from '../assembler'
 import type { ContextProjection } from '../../contracts'
 import { compileOutputContract } from '../../output/contract'
 
@@ -309,5 +309,31 @@ describe('assembleContext', () => {
     const userText = result.messages[1]!.text
     expect(userText).toContain('重点看左手')
     expect(userText).toContain('用户刚锁定了图层 A')
+  })
+})
+
+describe('projection cache', () => {
+  it('reuses sections by snapshot identity and step inputs', () => {
+    let calls = 0
+    const cached: ContextProjection = {
+      id: 'test.cached',
+      version: '1.0.0',
+      project: () => {
+        calls += 1
+        return []
+      }
+    }
+    const cache = createProjectionCache()
+    const snapshot = { draft: { title: 'a' } }
+
+    cache.sections(cached, snapshot, [], [])
+    cache.sections(cached, snapshot, [], [])
+    expect(calls).toBe(1)
+
+    cache.sections(cached, snapshot, ['steer'], [])
+    expect(calls).toBe(2)
+
+    cache.sections(cached, { draft: { title: 'b' } }, [], [])
+    expect(calls).toBe(3)
   })
 })

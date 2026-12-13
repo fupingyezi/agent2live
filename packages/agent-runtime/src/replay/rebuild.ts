@@ -9,7 +9,7 @@ import {
   type ProviderToolCall
 } from '../contracts'
 import { chainEventHash } from '../events/emitter'
-import { applyCompaction } from '../persistence/compaction'
+import { applyCompaction, compactedAssistantText } from '../persistence/compaction'
 
 // 媒体类型白名单与 AgentImagePart 的联合类型重复；联合类型在运行时不可枚举，校验集中在此。
 const IMAGE_MIME_TYPES: readonly AgentImagePart['mimeType'][] = ['image/png', 'image/jpeg', 'image/webp']
@@ -36,6 +36,8 @@ interface ReplayState {
   prefixLength: number
   /** 本事件流内每条 tool.result 的 seq；压缩事件按它核对被折叠结果的定位。 */
   toolResultSeqs: Map<string, number>
+  /** 本事件流内 assistant.message 的 seq → 消息对象；assistant 压缩按它定位。 */
+  assistantBySeq: Map<number, AgentMessage>
 }
 
 function fail(reason: string, seq: number, details: Record<string, unknown> = {}): never {
@@ -295,6 +297,7 @@ function appendEvent(state: ReplayState, event: PersistedAgentEvent): void {
     assertNoOutstandingCalls(state, event.seq)
     const assistant = assistantOf(event.payload, event.seq)
     state.messages.push(assistant.message)
+    state.assistantBySeq.set(event.seq, assistant.message)
     state.outstandingCalls = new Set(assistant.toolCalls.map((call) => call.id))
     return
   }
@@ -306,7 +309,37 @@ function appendEvent(state: ReplayState, event: PersistedAgentEvent): void {
     // 在事件出现的位置折叠，后续 assistant 请求 hash 才能按同一份压缩历史复算。
     const callIds = compactionOf(event.payload, event.seq, state)
     applyCompaction(state.messages, callIds, state.prefixLength)
+    return
   }
+  if (event.kind === 'context.assistant_compacted') {
+    for (const seq of assistantCompactionOf(event.payload, event.seq, state)) {
+      const message = state.assistantBySeq.get(seq)
+      if (message) message.text = compactedAssistantText()
+    }
+  }
+}
+
+/** assistant 压缩事件只接受已知、唯一且早于自身的 assistant.message seq。 */
+function assistantCompactionOf(payload: unknown, seq: number, state: ReplayState): number[] {
+  const body = recordOf(payload)
+  if (!body) fail('COMPACTION_INVALID', seq)
+  const raw = body.replacedAssistantSeqs
+  if (!Array.isArray(raw) || raw.length === 0) {
+    fail('COMPACTION_INVALID', seq, { field: 'replacedAssistantSeqs' })
+  }
+  const seen = new Set<number>()
+  const seqs: number[] = []
+  for (const value of raw) {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value >= seq) {
+      fail('COMPACTION_INVALID', seq, { field: 'replacedAssistantSeqs' })
+    }
+    if (seen.has(value) || !state.assistantBySeq.has(value)) {
+      fail('COMPACTION_INVALID', seq, { field: 'replacedAssistantSeqs' })
+    }
+    seen.add(value)
+    seqs.push(value)
+  }
+  return seqs
 }
 
 function replayStateOf(initialHistory: AgentMessage[]): ReplayState {
@@ -315,7 +348,8 @@ function replayStateOf(initialHistory: AgentMessage[]): ReplayState {
     outstandingCalls: new Set(),
     lastUserContextHash: null,
     prefixLength: initialHistory.length,
-    toolResultSeqs: new Map()
+    toolResultSeqs: new Map(),
+    assistantBySeq: new Map()
   }
 }
 

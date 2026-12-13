@@ -491,3 +491,24 @@ describe('openai-compatible chat streaming', () => {
     })
   })
 })
+
+describe('OpenAIChatProvider content filter streaming', () => {
+  it('fails the stream when the final frame reports content_filter', async () => {
+    const { baseUrl } = await startSseServer({
+      frames: [
+        sseFrame({ choices: [{ index: 0, delta: { content: 'partial' } }] }),
+        sseFrame({ choices: [{ index: 0, delta: {}, finish_reason: 'content_filter' }] }),
+        sseFrame('[DONE]')
+      ]
+    })
+
+    await expect(
+      collect(
+        streamOf(providerAt(baseUrl))(
+          { messages: [{ role: 'user', content: 'hi' }] },
+          { requestId: 'r-filter' }
+        )
+      )
+    ).rejects.toMatchObject({ code: 'PROVIDER_CONTENT_FILTERED', retryable: false })
+  })
+})

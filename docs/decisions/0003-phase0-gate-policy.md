@@ -1,6 +1,8 @@
 # ADR 0003: Phase 0 gate policy
 
-Status: accepted
+状态：已接受
+
+日期：2026-11-12
 
 ## Rules
 

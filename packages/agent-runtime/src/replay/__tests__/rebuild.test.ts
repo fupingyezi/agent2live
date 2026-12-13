@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { hashCanonical } from '@agent2live/contracts'
 import { serializableMessages, type AgentMessage, type PersistedAgentEvent } from '../../contracts'
 import { chainEventHash, type EnvelopeDraft } from '../../events/emitter'
+import { compactedAssistantText } from '../../persistence/compaction'
 import {
   materializeSessionHistory,
   rebuildHistory,
@@ -530,5 +531,60 @@ describe('materializeSessionHistory', () => {
 
   it('drops an empty assembly message', () => {
     expect(materializeSessionHistory([{ role: 'user', text: ' ', contextOnly: true }])).toEqual([])
+  })
+})
+
+describe('context.assistant_compacted replay', () => {
+  function assistantEvent(seq: number, text: string): PersistedAgentEvent {
+    return {
+      seq,
+      kind: 'assistant.message',
+      payload: {
+        text,
+        toolCalls: [],
+        requestHash: 'a'.repeat(64),
+        toolSchemaHash: 'b'.repeat(64)
+      }
+    } as unknown as PersistedAgentEvent
+  }
+
+  it('folds the assistant messages named by the event seqs', () => {
+    const events = [
+      assistantEvent(1, 'first'),
+      assistantEvent(2, 'second'),
+      {
+        seq: 3,
+        kind: 'context.assistant_compacted',
+        payload: {
+          kind: 'context.assistant_compacted',
+          replacedAssistantSeqs: [1],
+          freedTokens: 12
+        }
+      } as unknown as PersistedAgentEvent
+    ]
+
+    const history = rebuildHistory(events)
+
+    expect(history.map((message) => message.text)).toEqual([compactedAssistantText(), 'second'])
+  })
+
+  it('rejects unknown or out-of-range assistant seqs', () => {
+    const events = [
+      assistantEvent(1, 'first'),
+      {
+        seq: 2,
+        kind: 'context.assistant_compacted',
+        payload: {
+          kind: 'context.assistant_compacted',
+          replacedAssistantSeqs: [9],
+          freedTokens: 12
+        }
+      } as unknown as PersistedAgentEvent
+    ]
+
+    expect(replayError(() => rebuildHistory(events))).toMatchObject({
+      code: 'AGENT_REPLAY_INVALID',
+      details: { reason: 'COMPACTION_INVALID', field: 'replacedAssistantSeqs' }
+    })
   })
 })

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { ProviderError, providerErrorCodeForHttp, providerHttpError } from '../src/errors'
+import {
+  ProviderError,
+  providerContentFilteredError,
+  providerErrorCodeForHttp,
+  providerHttpError
+} from '../src/errors'
 
 describe('provider errors', () => {
   it('uses the stable registry for retry semantics', () => {
@@ -58,5 +63,14 @@ describe('provider errors', () => {
     )
     expect(unsafe.providerStatus).toBe(500)
     expect(unsafe.providerCode).toBeNull()
+  })
+})
+
+describe('providerContentFilteredError', () => {
+  it('is non-retryable and carries the finish reason as diagnostics', () => {
+    const error = providerContentFilteredError('content_filter')
+    expect(error.code).toBe('PROVIDER_CONTENT_FILTERED')
+    expect(error.retryable).toBe(false)
+    expect(error.providerMessage).toBe('finish_reason=content_filter')
   })
 })

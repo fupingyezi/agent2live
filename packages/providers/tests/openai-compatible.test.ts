@@ -334,3 +334,36 @@ describe('OpenAIChatProvider', () => {
     })
   })
 })
+
+describe('OpenAIChatProvider content filter', () => {
+  function serverWithFinish(reason: string, content: string) {
+    return startTestServer((_request, response) => {
+      sendJson(response, 200, {
+        model: 'test-chat-model',
+        choices: [{ message: { role: 'assistant', content }, finish_reason: reason }]
+      })
+    })
+  }
+
+  it('fails a content-filtered response even when partial text is present', async () => {
+    server = await serverWithFinish('content_filter', 'partial')
+
+    await expect(
+      provider(`${server.url}/v1`).generate(
+        { messages: [{ role: 'user', content: 'go' }] },
+        { requestId: 'req-filter' }
+      )
+    ).rejects.toMatchObject({ code: 'PROVIDER_CONTENT_FILTERED', retryable: false })
+  })
+
+  it('normalizes the content_filtered alias', async () => {
+    server = await serverWithFinish('content_filtered', '')
+
+    await expect(
+      provider(`${server.url}/v1`).generate(
+        { messages: [{ role: 'user', content: 'go' }] },
+        { requestId: 'req-filter-alias' }
+      )
+    ).rejects.toMatchObject({ code: 'PROVIDER_CONTENT_FILTERED' })
+  })
+})

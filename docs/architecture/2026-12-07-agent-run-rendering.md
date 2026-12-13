@@ -1,12 +1,13 @@
 # Agent 运行操作模型
 
-> 状态：待实施
+> 状态：部分实现（2026-12-13 修订）
 > 日期：2026-12-07
 > 范围：Agent runtime 事件、运行时间线读模型、Studio 运行流 UI
 
 ## 1. 结论
 
 当前问题不是组件不够好，也不是缺少更多图标或折叠样式，而是缺少一层一等公民的“运行操作模型”。
+runtime 的 `AgentOperation`、contracts DTO 与 renderer projector 已落地；剩余缺口见 §3。
 
 现状把审计事件直接交给 UI：
 
@@ -84,20 +85,21 @@ UI 只消费结构化操作。它不认识 `document.read`、`sandbox.execute_sc
 - tool invocation 包含稳定 `toolCallId` 和明确状态：input streaming、input available、approval requested/responded、output available/error。
 - 工具输入输出与审批是同一调用状态机的不同阶段。
 
-## 3. 当前实现的根本缺口
+## 3. 当前实现与剩余缺口
 
-| 缺口                     | 当前实现                                              | 后果                                                |
-| ------------------------ | ----------------------------------------------------- | --------------------------------------------------- |
-| 没有操作模型             | 工具生命周期散落在 requested/started/completed/result | renderer 自行合并，恢复窗口不完整时容易错配         |
-| 工具没有 stepIndex       | stepIndex 只在 status/message/checkpoint 上           | UI 只能继承最近 assistant step                      |
-| 工具没有 parentId        | 没有显式父子关系                                      | 多工具步骤只能按相邻关系猜                          |
-| 没有操作 kind            | renderer 维护 `TOOL_SPECS`                            | 每个业务工具都要加前端分支                          |
-| body 只有 string         | `RunNode.body: string`                                | command、code、diff、image、text 无法使用不同渲染器 |
-| 没有 typed content block | 结果统一 JSON/字符串截断                              | UI 无法知道该渲染终端、图片还是正文                 |
-| reasoning 没有文本事件   | provider 丢弃 reasoning_content                       | 只能显示“思考中”，不能展示真实思考内容              |
-| UI 直接扫描事件          | 问题、进度、提案在 panel 中再次解析 event             | 同一事件出现多套互相漂移的投影                      |
-| 分组按相邻事件           | `groupRunNodes` 只看连续 process node                 | 跨 step 或恢复窗口时会错误合并                      |
-| 工具展示规则在前端       | `TOOL_SPECS`、静默工具表、目标字段优先级              | 工具定义与 UI 元数据双源漂移                        |
+已落地：runtime `AgentOperation` 状态机、`operation.started/updated/finished` durable 事件、
+contracts 操作 DTO、renderer 的 canonical projector，以及 live `reasoning.delta` 和
+provider `reasoning_delta` 传输。
+
+| 剩余缺口                    | 当前实现                                                             | 后果                                        |
+| --------------------------- | -------------------------------------------------------------------- | ------------------------------------------- |
+| 没有 timeline 读模型        | renderer 从事件投影 operation；服务端没有 timeline snapshot          | 恢复窗口不完整时仍要客户端重放大量事件      |
+| 没有 interaction wire 类型  | 审批/提问仍由 operation 与 run DTO 组合                              | 交互没有独立、稳定的读取模型                |
+| 没有 delegate 父子关系      | `parentOperationId` 固定为 `null`                                    | 子 run 操作无法按派发链聚合                 |
+| 旧渲染回退仍在              | `TOOL_SPECS`、`groupRunNodes` 仍服务 legacy/unknown 工具路径         | 新旧两套展示规则并存                        |
+| operation 增量没有独立事件  | 只有 durable `operation.updated` 全量替换                            | 长输出只能按整块 operation 更新，缺流式增量 |
+| reasoning 没有 durable 身份 | live `reasoning.delta` 可用，assistant message 不保存 reasoning part | 刷新后 reasoning 与 live 内容无法同 id 替换 |
+| 分组仍按相邻 operation      | 小组聚合规则尚未按 step/turn 契约下沉到 runtime                      | 跨 step 恢复时仍可能错误合并                |
 
 ## 4. 契约归属
 
@@ -251,59 +253,45 @@ interface AgentToolPresentation {
 - 展示元数据会随操作更新持久化，避免运行时工具定义升级后改变历史展示。
 - 未知工具、MCP 工具和插件工具回退为 `kind: other`、工具名标题、纯文本内容。
 
-不允许 renderer 再维护工具 id 到文案、图标或目标字段的表。
+canonical 路径不维护工具 id 到文案、图标或目标字段的表；legacy/unknown 工具仍走 `TOOL_SPECS`
+回退，见 §3。
 
 ## 8. 流式协议
 
-保留两类流：
+当前实际协议仍只有 AgentChunk：
 
-1. **审计流**：现有 AgentChunk，负责恢复、hash、安全证据和调试。
-2. **操作流**：规范化后的 operation update，负责 UI。
-
-操作流使用稳定身份和 revision：
-
-```ts
-type AgentRunUpdate =
-  | { type: 'operation-started'; operation: AgentOperation }
-  | { type: 'operation-content-delta'; operationId: string; blockId: string; delta: string }
-  | { type: 'operation-updated'; operationId: string; revision: number; patch: OperationPatch }
-  | { type: 'operation-finished'; operation: AgentOperation }
-  | { type: 'interaction-requested'; interaction: AgentInteraction }
-  | { type: 'step-finished'; stepIndex: number; status: AgentOperationStatus }
-  | { type: 'turn-finished'; turnIndex: number; status: AgentOperationStatus }
+```text
+durable: operation.started / operation.updated / operation.finished
+live:    message.delta / reasoning.delta / status
 ```
 
 规则：
 
-- 内容 delta 按 blockId 追加；结构变化和终态使用完整 operation 替换。
+- operation 以完整对象更新；没有独立的 `operation-content-delta` 事件。
 - durable 终态到达后用同一 operationId 覆盖 live 内容。
 - 高频 delta 在客户端按 animation frame 合并。
-- revision 小于当前值的 update 丢弃；未知 operationId 的 progress 保持 pending 或进入诊断，不附着到最近操作。
-- SSE 重连按 operation revision 和 raw chunk seq 各自续传。
+- 未知 operationId 的 progress 保持 pending 或进入诊断，不附着到最近操作。
+- SSE 重连按 raw chunk seq 续传。
+
+目标中的 `AgentRunUpdate`、`operation-content-delta`、interaction 与 step/turn 完成事件尚未实现；
+在落地前，renderer 继续从 operation 事件与 run DTO 组合读取交互。
 
 ## 9. Reasoning
 
-当前 Provider 只把 `reasoning_content` 用于判断“只有思考没有正文”，没有传出文本，因此 UI 不可能完整展示真实思考。
+Provider 现在解析 `reasoning_content` / `reasoning` 并发出 `reasoning_delta`；runtime 将其投影为
+live `reasoning.delta`，renderer 可在当前 operation 内折叠展示。未收到 reasoning 文本时仍只显示
+“思考中”，不伪造内容。
 
-Provider stream 增补：
+当前实现与目标仍有差距：
 
-```ts
-type ProviderStreamEvent =
-  | { type: 'text-delta'; blockIndex: number; text: string }
-  | { type: 'reasoning-delta'; blockIndex: number; text: string }
-  | { type: 'tool-arguments-delta'; blockIndex: number; callId: string; name?: string; delta: string }
-```
-
-Runtime 把 reasoning 作为 `AgentMessagePart.reasoning`：
-
-- 只能作为折叠 text block 展示。
-- 不进入 assistant 可见正文。
-- live reasoning 与 durable message 使用同一 block id 替换。
+- live reasoning 已可用，但 durable `assistant.message` 不保存 reasoning part，刷新后不能按同一
+  block id 替换。
 - 产品若不希望展示 reasoning，只隐藏对应 renderer，不丢弃协议数据。
+- 结构化 reasoning 的持久化身份与重放规则尚未落地。
 
 ## 10. 请求与审批
 
-审批和用户提问不再由 UI 扫 `tool.call.requested` payload 得到，而是正式 interaction：
+目标形态是让审批和用户提问成为正式 interaction：
 
 ```ts
 type AgentInteraction =
@@ -317,7 +305,9 @@ type AgentInteraction =
     }
 ```
 
-`AgentRunPanel` 只读取 `AgentRunTimeline.interactions`。运行进度和工具结果也不再各自扫描 event。
+当前尚未实现 `AgentRunTimeline.interactions`；UI 通过 pending approvals 路由与 run DTO 组合读取
+待审批项，提问由 `agent.ask_user` 的持久事件投影。后续落地 interaction 读模型后，`AgentRunPanel`
+只读取 timeline interactions，不再自行扫描 event。
 
 ## 11. Renderer 映射
 
@@ -389,11 +379,12 @@ Renderer 只根据 operation kind 和 content block 选择组件：
 - UI feature flag 同时消费新旧模型，做差异日志。
 - 验证实时、重连、分页、恢复窗口和终态替换结果一致。
 
-### 阶段 4：Renderer 切换
+### 阶段 4：Renderer 切换（未完成）
 
 - `AgentRunPanel` 改读 timeline。
 - `ChatRunTrace` 改接 typed operation rows。
 - 删除 `TOOL_SPECS`、工具名判断、相邻 process grouping 和 raw event question/progress 扫描。
+  当前这些回退仍在 legacy/unknown 工具路径上使用，完成清理前不能宣称单一投影路径。
 
 ### 阶段 5：清理
 

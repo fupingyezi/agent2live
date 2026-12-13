@@ -144,6 +144,21 @@ import {
 import { AppError } from '../platform/errors'
 import { withEvents } from '../platform/services/events-buffer'
 
+type CatalogIssue = { code: string; definitionId: string; detail: string }
+
+/** 目录 warning 是非致命项：编排边界弱化但不阻止启动，逐条记录便于事后追查。 */
+function warnAgentCatalogIssues(
+  log: { warn(fields: Record<string, string>, msg: string): void },
+  issues: readonly CatalogIssue[]
+): void {
+  for (const entry of issues) {
+    log.warn(
+      { code: entry.code, definitionId: entry.definitionId, detail: entry.detail },
+      'agent catalog warning'
+    )
+  }
+}
+
 /** 单机钥匙串只在真正调用远程服务前解析，避免把凭据值写入运行上下文。 */
 async function resolveSeeThroughToken(
   secrets: SecretResolver,
@@ -630,13 +645,7 @@ export function createServices(deps: ServiceDeps): Services {
     ],
     skillToolIds: SKILL_TOOL_IDS
   })
-  for (const entry of catalogIssues) {
-    // 非致命项：编排边界弱化但不阻止启动，记一条便于事后追查。
-    toolSourceLog.warn(
-      { code: entry.code, definitionId: entry.definitionId, detail: entry.detail },
-      'agent catalog warning'
-    )
-  }
+  warnAgentCatalogIssues(toolSourceLog, catalogIssues)
   const agent = createAgentRuntime({
     db,
     dataDir: deps.dataDir,
@@ -650,6 +659,7 @@ export function createServices(deps: ServiceDeps): Services {
     toolSource,
     extraTools: () => customTools.currentHandles(),
     audit,
+    logger: toolSourceLog,
     domains: agentDomains
   })
   const artworkAgent = new ArtworkAgentService({

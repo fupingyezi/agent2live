@@ -1,5 +1,5 @@
 import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
-import { assembleContext } from '../context/assembler'
+import { assembleContext, createProjectionCache } from '../context/assembler'
 import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
 import {
   AgentRuntimeError,
@@ -14,7 +14,8 @@ import {
   type ContextSection,
   type EventSink,
   type IdGenerator,
-  type MediaResolver
+  type MediaResolver,
+  type PersistedAgentEvent
 } from '../contracts'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
 import type { BudgetLedger } from '../budget/ledger'
@@ -70,6 +71,20 @@ function workflowStagesSection(definition: AgentDefinition): ContextSection | nu
   }
 }
 
+/**
+ * 恢复时按事件顺序对齐 assistant 消息；数量不一致（会话前缀、repair 消息）时放弃映射，
+ * 只折叠本次执行段新产生的 assistant 消息。
+ */
+function initialAssistantSeqsOf(
+  events: readonly PersistedAgentEvent[],
+  history: readonly AgentMessage[]
+): Map<number, AgentMessage> {
+  const assistantMessages = history.filter((message) => message.role === 'assistant')
+  const assistantEvents = events.filter((event) => event.kind === 'assistant.message')
+  if (assistantMessages.length !== assistantEvents.length) return new Map()
+  return new Map(assistantEvents.map((event, index) => [event.seq, assistantMessages[index]!]))
+}
+
 /** 循环装配经门面提供的能力：定义解析、状态推进、会话历史、工具与收敛都不属于本模块。 */
 export interface LoopSchedulerHost {
   findDefinition(definitionId: string, definitionVersion: string): AgentDefinition | null
@@ -79,7 +94,8 @@ export interface LoopSchedulerHost {
   settleLeaseLost(runId: string): Promise<void>
   releaseRunLease(runId: string, generation?: number): Promise<void>
   prepareSessionHistory(
-    run: AgentRunRecord
+    run: AgentRunRecord,
+    signal: AbortSignal
   ): Promise<{ messages: AgentMessage[]; memory: AgentSessionMemory | null }>
   prepareSkills(
     runId: string,
@@ -95,10 +111,16 @@ export interface LoopSchedulerHost {
     signal: AbortSignal | null
   ): Promise<ToolRegistry>
   budgetLedgerFor(run: AgentRunRecord, definition: AgentDefinition): Promise<BudgetLedger | undefined>
-  childCompletionGuard(
-    parentRunId: string,
-    policy: 'fail_workflow' | 'continue_degraded'
-  ): () => Promise<CompletionGuardResult>
+  /** 按 run 构造最终完成守卫；无任何守卫时返回 null。 */
+  completionGuard(
+    run: AgentRunRecord,
+    definition: AgentDefinition
+  ): (() => Promise<CompletionGuardResult>) | null
+  /** 收尾前等待活跃子 run，并返回需要注入的结算通知。 */
+  childBarrier(
+    run: AgentRunRecord,
+    signal: AbortSignal
+  ): Promise<{ status: 'ready'; notices: string[]; acknowledgedCallIds: string[] } | { status: 'cancelled' }>
   storeApprovalGate(): ApprovalGate
   inboxOf(runId: string): RunInbox
 }
@@ -115,6 +137,8 @@ export interface LoopSchedulerDeps {
   media: MediaResolver
   providerGateways: AgentProviderGateway
   artifacts?: ArtifactStore
+  /** warning 阶段冻结的高成本工具；未提供时不启用冻结。 */
+  budgetFrozenToolIds?: ReadonlySet<string> | undefined
   host: LoopSchedulerHost
 }
 
@@ -302,7 +326,7 @@ export async function startLoop(
     if (definition.kind !== 'workflow') {
       try {
         // 会话前缀先于本 run 的事件进入模型历史；恢复时它也必须参与请求 hash 复算。
-        sessionPrefix = (await deps.host.prepareSessionHistory(run)).messages
+        sessionPrefix = (await deps.host.prepareSessionHistory(run, controller.signal)).messages
         // 运行时与重放必须使用同一份物化前缀：旧装配全文退化为有界摘录。
         const replayPrefix = materializeSessionHistory(sessionPrefix)
         // 恢复只接受可重放的记录：请求 hash、系统提示词承诺与历史重建任一不符都拒绝继续。
@@ -385,7 +409,7 @@ export async function startLoop(
       allowedTools,
       controller.signal
     )
-    const orchestration = definition.orchestration
+    const completionGuard = deps.host.completionGuard(run, definition)
     const approvalGate = deps.host.storeApprovalGate()
     // 指令摘要按绑定顺序固定生成一次；每步装配复用同一份文本，保证 contextHash 稳定。
     const skillSections =
@@ -409,6 +433,7 @@ export async function startLoop(
     )
     // 阶段计划在 run 内不变，随每次装配进入上下文并参与 contextHash。
     const workflowSection = workflowStagesSection(definition)
+    const projectionCache = createProjectionCache()
     const outcome = await runLoop({
       runId: run.id,
       scope: run.scope,
@@ -425,19 +450,15 @@ export async function startLoop(
       budget,
       signal: controller.signal,
       isChild: run.parentRunId !== null,
-      ...(orchestration
-        ? {
-            completionGuard: deps.host.childCompletionGuard(
-              run.id,
-              definition.childFailurePolicy ?? 'fail_workflow'
-            )
-          }
-        : {}),
+      ...(completionGuard ? { completionGuard } : {}),
+      childBarrier: () => deps.host.childBarrier(run, controller.signal),
+      budgetFrozenToolIds: deps.budgetFrozenToolIds,
       baseHashes: run.baseHashes,
       invocations: loopInvocations,
       policy,
       approvalGate,
       initialHistory,
+      initialAssistantSeqs: initialAssistantSeqsOf(existing, initialHistory),
       historyBaseLength: sessionPrefix.length,
       initialToolResultSeqs: toolResultSeqsOf(existing),
       snapshotRefHash: run.snapshotRef?.hash ?? null,
@@ -453,6 +474,7 @@ export async function startLoop(
           history: input.history,
           budgetTokens: definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS,
           media: deps.media,
+          projectionCache,
           ...(workflowSection || input.budgetNotice
             ? {
                 extraSections: [

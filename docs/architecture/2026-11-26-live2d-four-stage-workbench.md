@@ -1,6 +1,6 @@
 # Live2D 四段工作台架构
 
-> 状态：待评审。产品方向已确认为四页工作流，各阶段自带验收，最终交付给桌宠系统。
+> 状态：已实现（2026-12-13 按代码核对）。四页工作流、阶段验收与模型交付路径已落地。
 > 日期：2026-11-26
 > 取代：`docs/architecture/2026-11-26-psd-layer-workbench.md` 与
 > `docs/architecture/2026-11-08-stage-workflows.md` 中旧的“语义补层、差分与 PSD 合成”阶段定义。
@@ -439,7 +439,7 @@ flowchart TD
   I -->|是| K["生成前后预览和修改卡片"]
   K --> L{"用户接受？"}
   L -->|否| M["拒绝或继续微调"]
-  L -->|是| N["宿主应用到新候选版本"]
+  L -->|是| N["写入当前文档 undo/redo 历史"]
   N --> O["销毁临时脚本与运行目录"]
 ```
 
@@ -466,54 +466,46 @@ flowchart TD
 | 写权限   | 仅允许写任务临时目录和返回文件                                                |
 | 网络     | 禁止；需要外部生成时必须退出脚本，由宿主创建单独且可见的生成候选              |
 | 依赖     | 只允许宿主预置的图像/PSD 库，不安装新包                                       |
-| 输出     | `LayerPatchManifest`、每层 mask PNG、可选图层资产、统计和自检证据             |
-| 超时     | 默认 60 秒；纯像素扫描和 IO 分别计时                                          |
+| 输出     | `live2d-layer-script/1` 操作列表、预览资产与 `sandbox-manifest/1` 输出清单    |
+| 超时     | 默认 120 秒；纯像素扫描和 IO 分别计时                                         |
 | 副作用   | 不直接写 PSD、不调用 PSD2Live、不更新数据库                                   |
 | 文件位置 | 应用临时目录中的随机任务目录；任务结束即清理                                  |
 
 脚本不是项目资产。可以记录 skill 版本、输入 hash、manifest 和断言结果用于追溯，但不把原始
 脚本放进编辑文档、构建产物或仓库。
 
-### 9.5 `LayerPatchManifest`
+### 9.5 脚本输出与沙箱 manifest
+
+图层脚本的输出是 `live2d-layer-script/1` 结构化结果：
 
 ```json
 {
-  "schema": "layer-patch/1",
-  "baseVersionId": "layer-spec-id",
-  "intent": "把选区内的暗色边缘改为相邻肤色",
-  "scope": {
-    "targetLayerId": "layer-hand-skin",
-    "selectionAssetId": "mask-asset-id",
-    "affectedLayerIds": ["layer-hand-skin", "layer-topwear"]
-  },
+  "schemaVersion": "live2d-layer-script/1",
   "operations": [
     {
-      "kind": "replace_layer_pixels",
+      "type": "replace_layer_pixels",
       "layerId": "layer-hand-skin",
-      "imageAssetId": "candidate-image-asset-id",
-      "fit": "none",
-      "rebuildMesh": false
+      "assetId": "asset-id",
+      "previewAssetId": "preview-asset-id",
+      "width": 512,
+      "height": 512
     },
-    {
-      "kind": "reorder_layer",
-      "layerId": "layer-hand-skin",
-      "beforeLayerId": "layer-topwear"
-    }
+    { "type": "reorder_layer", "layerId": "layer-hand-skin", "toIndex": 3 },
+    { "type": "set_selection_result", "layerId": "layer-hand-skin", "maskAssetId": "mask-id" }
   ],
-  "constraints": {
-    "pinnedIds": ["right-shoulder-upper-edge"],
-    "maxChangedPixels": 2500
-  },
-  "evidence": {
-    "changedPixels": 201,
-    "bbox": [637, 301, 698, 352],
-    "compositeDiffPixels": 0,
-    "ocrChangedText": []
-  }
+  "previewAssetIds": ["preview-asset-id"],
+  "sandboxRunId": "asr_id",
+  "summary": "把选区内的暗色边缘改为相邻肤色"
 }
 ```
 
-真实 asset ID 由宿主在应用候选时转换为内部资产引用，不能让模型返回任意本地路径直接落盘。
+`operations` 只接受 `layerOperationSchema` 的判别联合：`rename_layer`、`set_visibility`、
+`set_locked`、`set_opacity`、`reorder_layer`、`remove_layer`、`add_layer`、
+`replace_layer_pixels`、`set_selection_result` 等。真实 asset ID 由宿主在应用候选时校验归属，
+模型不能返回任意本地路径直接落盘。
+
+沙箱进程本身只产出 `sandbox-manifest/1`：`outputs[]`（name、mediaType、sha256、bytes、assetId）
+与 `notes[]`。脚本结果中的 assets 必须与该 manifest 对应，宿主再校验尺寸、hash 与图层范围。
 
 ### 9.6 校验规则
 
@@ -749,40 +741,30 @@ LayerSpec/RigPlan 版本表。
 ## 15. 组件和服务拆分
 
 ```text
-apps/desktop/renderer/studio
-  live2d/
-    routes/                  # 四页入口与 stage 切换
-    Live2DPreparationPage/
-    LayerWorkflowPage/
-    PsdWorkbenchPage/
-    RigWorkbenchPage/
-    components/
-      PsdCanvas/
-      LayerTree/
-      SelectionTools/
-      CanvasAssistant/
-      RigViewport/
-      StageGateSummary/
-      HandoffPanel/
+apps/desktop/src/renderer/studio/live2d/
+  Workbench/              # 四页外壳、stage 切换与视图状态
+  views/
+    PreparationView/
+    LayerView/
+    PsdView/
+    RigView/
+  components/
+    preparation/
+    layers/
+    psd/
+    rig/
+    layout/               # stage gates 与页面骨架
+    history/
+    preview/
+    assistant/
+    modals/
+  api/                    # queries、keys、mutations、wire types
 
-apps/server
-  live2d-preparation/
-    suitability-audit
-    prompt-planner
-    candidate-service
-    matte-and-validation
-  layer-canvas/
-    session-service
-    psd-snapshot-service
-    mask-service
-  layer-agent/
-    skill-loader
-    sandbox-runner
-    patch-validator
-  rig-agent/
-    tool-gateway
-    psd2live-worker-manager
-    preview-service
+apps/server/src/domains/live2d/
+  preparation/             # 审计、规划、立绘生成与角色板
+  layers/                  # PSD 导入、See-through、图层 Agent、图层文档
+  rig/                     # 绑定 Agent、PSD2Live 客户端、构建与交付
+  routes/                  # 四页与文档、构建的 HTTP 入口
 ```
 
 约束：

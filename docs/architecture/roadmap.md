@@ -1,7 +1,7 @@
 # agent2live Phase 2–5 Roadmap
 
-> **状态：** 架构路线图（2026-11-29 整理；Phase 2 M0–M6 详细计划已补齐，待实施）
-> **上游规格：** [`2026-11-06-idea-to-desktop-pet.md`](./2026-11-06-idea-to-desktop-pet.md)（v1.4）、[`2026-11-08-data-model.md`](./2026-11-08-data-model.md)、[`2026-11-08-stage-workflows.md`](./2026-11-08-stage-workflows.md)、[`2026-11-28-agent-harness.md`](./2026-11-28-agent-harness.md)
+> **状态：** 架构路线图（2026-11-29 整理，2026-12-13 修订；Phase 2 M0–M6 已实现，Phase 3–5 规划中）
+> **上游规格：** [`2026-11-06-idea-to-desktop-pet.md`](./2026-11-06-idea-to-desktop-pet.md)（v1.7）、[`2026-11-08-data-model.md`](./2026-11-08-data-model.md)、[`2026-11-08-stage-workflows.md`](./2026-11-08-stage-workflows.md)、[`2026-11-28-agent-harness.md`](./2026-11-28-agent-harness.md)
 > **同级计划：** `2026-11-09-phase0-implementation.md`、`2026-11-12-phase0.5-refactor.md`、`2026-11-09-phase1-implementation.md`
 
 ## 0. 阅读方式与计划边界
@@ -103,14 +103,13 @@ Phase 1 的详细验收见其计划末尾的 `G1-GOLDEN-CHAIN`。
 
 - `live2d_projects`、`live2d_project_versions`、`live2d_documents`、`live2d_edit_operations`、`live2d_edit_runs`、`model_builds`、`model_artifacts` 的迁移、仓储和状态机。
 - 从 active ArtVersion 创建 Live2DProjectVersion；用户切换来源立绘时询问创建或打开 Live2DProjectVersion，旧版本完整保留。
-- `/characters/:id/live2d` 产线页骨架：阶段轨道、空状态、项目创建、构建历史。
-- 模型库 `/characters/:id/models` 骨架。
+- `/characters/:characterId/live2d/*` 产线页骨架：阶段轨道、空状态、项目创建、构建历史。
 - Studio 页面、API 和共享组件通过 `@studio/*` 公共入口组织；新增公开页面与组件必须同步更新对应 `index.ts` 和职责注释。
 
 验收：
 
 - 从 active v2 创建的 Live2DProjectVersion 在回退到 v1 后仍可查看；用户确认后打开或创建 v1 对应 Live2DProjectVersion，不把 v2 链路改成 stale。
-- 状态机非法迁移被拒绝，错误使用稳定错误码（如 `RIG_STATE_CHANGED` 的同类语义）。
+- 状态机非法迁移被拒绝，错误使用稳定错误码（如 `LIVE2D_EDIT_RUN_STALE`）。
 - 构建、阶段验收、artifact 的表关系与事务边界有集成测试。
 - `pnpm typecheck`、模块边界检查和 Studio 单测通过；测试发现显式排除 `.packaged-server` 等生成目录，不把打包副本当作源码测试。
 
@@ -120,7 +119,7 @@ Phase 1 的详细验收见其计划末尾的 `G1-GOLDEN-CHAIN`。
 
 交付：
 
-- `POST /live2d-projects/:id/psd` 多部分上传；魔数 + 扩展名双重检测；大小/图层数/尺寸上限；解析在 `workers/psd-worker` 子进程，崩溃不影响 sidecar。
+- `POST /api/v1/live2d-project-versions/:id/layers/psd` 多部分上传；魔数 + 扩展名双重检测；大小/图层数/尺寸上限；解析在 sidecar 内的 `node:worker_threads` PSD worker 中执行，崩溃不影响主进程。
 - PSD 解析输出规范化的图层树（名称、层级、可见性、bounds、像素预览、文本/调整层标记），存入派生缓存；不把完整 PSD 塞进 SQLite。
 - 图层审核工作台：缩略图、layer role、可见性、锁定、批量选择、语义缺失提示；写入当前 `Live2DLayerDocument`。
 - 画布变换 `canvas_transform_json`：原始 PSD 坐标到模型画布；后续生成/合成共用同一变换。
@@ -133,7 +132,7 @@ Phase 1 的详细验收见其计划末尾的 `G1-GOLDEN-CHAIN`。
 - 从最终确认 ArtVersion 更新 `Live2DPreparationDocument` 的提示词、分层用立绘和角色设定板。
 - See-through 支持 `private_worker`、`hf_space`、`manual_psd`，并正确处理上传授权和 ZeroGPU 配额。
 
-依赖：2.1；`workers/psd-worker`；Phase 1 blob store。
+依赖：2.1；sidecar 内 PSD worker；Phase 1 blob store。
 
 风险：
 
@@ -150,7 +149,7 @@ Phase 1 的详细验收见其计划末尾的 `G1-GOLDEN-CHAIN`。
 
 验收：
 
-- 必需语义层缺失时不能进入绑定；错误为 `LAYER_REQUIRED_ROLE_MISSING`，并给出可操作的缺失项。
+- 必需语义层缺失时不能进入绑定；以文档验证阻断项返回，并给出可操作的缺失层清单。
 - 采纳候选后可立即 undo/redo；第 50 条以前的操作按保留策略淘汰，旧模型由 ModelBuild 保留。
 - 合成 PSD 能被 PSD2Live 读取（真实门禁）且图层数量/命名与 LayerSpec 一致。
 - 黄金测试对固定 PSD 的合成结果做像素阈值断言（允许平台差异的容差）。
@@ -249,7 +248,8 @@ Phase 1 的详细验收见其计划末尾的 `G1-GOLDEN-CHAIN`。
 验收：
 
 - 20 个问题集：提案合法率 100%，禁止操作数 0；每个提案都有可交互前后预览。
-- 预览失败不得留下部分修改；失败错误为 `RIG_PREVIEW_FAILED`。
+- 预览失败不得留下部分修改；失败使用 `LIVE2D_BINDER_FAILED` / `LIVE2D_BINDER_TIMEOUT` 等
+  Binder 错误码。
 
 ### 2.5.3 共驾应用
 
@@ -261,7 +261,7 @@ Phase 1 的详细验收见其计划末尾的 `G1-GOLDEN-CHAIN`。
 
 验收：
 
-- CAS 过期提案写入尝试 100% 失败，错误 `RIG_STATE_CHANGED`。
+- CAS 过期提案写入尝试 100% 失败，错误 `LIVE2D_EDIT_RUN_STALE`。
 - 每个应用可 undo/redo，构建与绑定页验收结果绑定对应 ModelBuild。
 - 用户默认看到视觉预览；高级参数与 diff 折叠。
 
@@ -354,7 +354,7 @@ Phase 1 的详细验收见其计划末尾的 `G1-GOLDEN-CHAIN`。
 - 发起、恢复、中断；进程退出、认证失效、协议不匹配归一化错误。
 - 审批：服务端发起、UI 展示、审批过期/作用域不匹配拒绝；审批重放防护。
 - Agent 工作区锁定、默认网络关闭、文件写权限受控；hook 事件归一化。
-- 只把任务摘要写入 `agent_task_projections`；**不存完整 transcript**。原始 transcript 留在外部 Agent。
+- 只把外部 run 的摘要事件写入 `agent_events`，必要时投影到会话检查点；**不存完整 transcript**。原始 transcript 留在外部 Agent。
 - 跟随外部会话：本地 hook endpoint（token、schema 校验、event id 去重）→ `EventNormalizer` → AgentEvent ring buffer；默认不持久化正文，仅 Stop 事件生成 TaskProjection；宿主/桌宠离线时快速返回，不阻塞外部 CLI/IDE。
 - 统一 Agent 事件进入 SSE；任务中心展示运行中/待审批/已结束/恢复。
 
@@ -513,7 +513,7 @@ Phase 0 ──> Phase 0.5 ──> Phase 1 ──> Phase 2 ──> Phase 2.5
 - 阶段目标、门禁阈值、MVP 范围变化必须更新本文件，并同步架构文档和对应阶段计划。
 - 任何“把未通过门禁的能力重新加入 MVP”的决定，必须附带新证据、风险接受人和回退日期。
 - 新增错误码、数据库表、SSE 事件或版本字段，先改 `packages/contracts` 和数据模型文档，再改实现。
-- 本文件与实施文档不进入 git；架构文档可进入 git，但不得包含密钥、真实用户素材或 Core 二进制。
+- 本文件进入 git；本地实施计划不进入 git。任何文档都不得包含密钥、真实用户素材或 Core 二进制。
 
 ## 12. 未来扩展：账号与同步（不属于 Phase 2–5）
 

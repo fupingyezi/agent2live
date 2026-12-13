@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { agentOperationDtoSchema, hashCanonical } from '@agent2live/contracts'
 import { defineTool } from '../../tools/definition'
@@ -3486,5 +3486,354 @@ describe('validateAgentDefinition tool_workflow steps', () => {
       definition({ ...workflowBase, toolWorkflow: [null as never] })
     )
     expect(notAnObject).toContain('WORKFLOW_STEP_INVALID:0')
+  })
+})
+
+type GatewayStep = ProviderChatResult | AgentRuntimeError
+
+function gatewayOfSteps(steps: GatewayStep[]): {
+  gateway: AgentProviderGateway
+  calls: ProviderChatInput[]
+} {
+  const calls: ProviderChatInput[] = []
+  return {
+    calls,
+    gateway: {
+      async chat(input) {
+        calls.push(input)
+        const next = steps.shift()
+        if (!next) throw new Error('no more mock responses')
+        if (next instanceof AgentRuntimeError) throw next
+        return next
+      }
+    }
+  }
+}
+
+const retryOk: ProviderChatResult = {
+  text: '{"answer":1}',
+  toolCalls: [],
+  usage: null,
+  providerRequestId: null
+}
+
+function retryDefinition(maxApiRetries?: number) {
+  return definition({
+    limits: {
+      maxWallTimeMs: 60_000,
+      apiRetryBaseMs: 1,
+      ...(maxApiRetries === undefined ? {} : { maxApiRetries })
+    }
+  })
+}
+
+describe('provider api retry', () => {
+  it('retries a retryable provider failure and keeps the request bytes identical', async () => {
+    const { gateway, calls } = gatewayOfSteps([
+      new AgentRuntimeError('PROVIDER_RATE_LIMITED', { runId: 'arun_1', retryable: true, retryAfterMs: 10 }),
+      retryOk
+    ])
+    const { input, durable } = baseInput({ definition: retryDefinition() })
+
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    expect(outcome).toMatchObject({ status: 'completed' })
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).toEqual(calls[1])
+    const retries = durable.filter((event) => event.kind === 'api.retry')
+    expect(retries).toHaveLength(1)
+    expect(retries[0]?.payload).toMatchObject({ attempt: 1, maxRetries: 2, delayMs: 10 })
+  })
+
+  it('does not retry when the provider error has no retry metadata', async () => {
+    const { gateway, calls } = gatewayOfSteps([
+      new AgentRuntimeError('PROVIDER_RATE_LIMITED', { runId: 'arun_1' }),
+      retryOk
+    ])
+    const { input, durable } = baseInput({ definition: retryDefinition() })
+
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    expect(outcome).toEqual({ status: 'failed', code: 'PROVIDER_RATE_LIMITED' })
+    expect(calls).toHaveLength(1)
+    expect(durable.some((event) => event.kind === 'api.retry')).toBe(false)
+  })
+
+  it('keeps non-retryable provider failures single-shot', async () => {
+    const { gateway, calls } = gatewayOfSteps([
+      new AgentRuntimeError('PROVIDER_AUTH_FAILED', { runId: 'arun_1', retryable: false }),
+      retryOk
+    ])
+    const { input, durable } = baseInput({ definition: retryDefinition() })
+
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    expect(outcome).toEqual({ status: 'failed', code: 'PROVIDER_AUTH_FAILED' })
+    expect(calls).toHaveLength(1)
+    const error = durable.find((event) => event.kind === 'error')
+    expect(error?.payload).toMatchObject({ retryable: false })
+  })
+
+  it('fails with the last code after exhausting maxApiRetries', async () => {
+    const { gateway, calls } = gatewayOfSteps([
+      new AgentRuntimeError('PROVIDER_RATE_LIMITED', { runId: 'arun_1', retryable: true }),
+      new AgentRuntimeError('PROVIDER_UNAVAILABLE', { runId: 'arun_1', retryable: true }),
+      retryOk
+    ])
+    const { input, durable } = baseInput({ definition: retryDefinition(1) })
+
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    expect(outcome).toEqual({ status: 'failed', code: 'PROVIDER_UNAVAILABLE' })
+    expect(calls).toHaveLength(2)
+    expect(durable.filter((event) => event.kind === 'api.retry')).toHaveLength(1)
+    const error = durable.find((event) => event.kind === 'error')
+    expect(error?.payload).toMatchObject({ code: 'PROVIDER_UNAVAILABLE', retryable: true })
+  })
+})
+
+describe('provider api retry limits', () => {
+  it('uses the default of two retries when the definition does not configure one', async () => {
+    const { gateway, calls } = gatewayOfSteps([
+      new AgentRuntimeError('PROVIDER_RATE_LIMITED', { runId: 'arun_1', retryable: true }),
+      new AgentRuntimeError('PROVIDER_TIMEOUT', { runId: 'arun_1', retryable: true }),
+      new AgentRuntimeError('PROVIDER_UNAVAILABLE', { runId: 'arun_1', retryable: true }),
+      retryOk
+    ])
+    const { input, durable } = baseInput({ definition: retryDefinition() })
+
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    expect(outcome).toEqual({ status: 'failed', code: 'PROVIDER_UNAVAILABLE' })
+    expect(calls).toHaveLength(3)
+    expect(durable.filter((event) => event.kind === 'api.retry')).toHaveLength(2)
+  })
+
+  it('cancels during the retry backoff without issuing another request', async () => {
+    const { gateway, calls } = gatewayOfSteps([
+      new AgentRuntimeError('PROVIDER_RATE_LIMITED', { runId: 'arun_1', retryable: true, retryAfterMs: 500 })
+    ])
+    const { input } = baseInput({ definition: retryDefinition() })
+    const controller = new AbortController()
+    const wrappedEmitter = {
+      async emit(body: Parameters<LoopInput['emitter']['emit']>[0]) {
+        if (body.kind === 'api.retry') controller.abort()
+        await input.emitter.emit(body)
+      },
+      state: () => input.emitter.state()
+    }
+
+    const outcome = await runLoop({
+      ...(input as unknown as LoopInput),
+      gateway,
+      signal: controller.signal,
+      emitter: wrappedEmitter
+    })
+
+    expect(outcome).toEqual({ status: 'cancelled' })
+    expect(calls).toHaveLength(1)
+  })
+})
+
+describe('provider finish reason failure', () => {
+  it('fails with PROVIDER_CONTENT_FILTERED when the gateway reports the reason without throwing', async () => {
+    const { input, durable } = baseInput()
+    const gateway: AgentProviderGateway = {
+      async chat() {
+        return {
+          text: 'partial',
+          toolCalls: [],
+          usage: null,
+          providerRequestId: null,
+          finishReason: 'content_filter'
+        }
+      }
+    }
+
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    expect(outcome).toEqual({ status: 'failed', code: 'PROVIDER_CONTENT_FILTERED' })
+    expect(
+      durable.some(
+        (event) =>
+          event.kind === 'error' && (event.payload as { code?: string }).code === 'PROVIDER_CONTENT_FILTERED'
+      )
+    ).toBe(true)
+  })
+})
+
+describe('budget warning tool freeze', () => {
+  it('denies a frozen high-cost tool while the budget is in warning', async () => {
+    const execute = vi.fn(async () => ({}))
+    const costly = defineTool(
+      {
+        id: 'test.costly',
+        version: '1.0.0',
+        description: 'costly',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'workspace-write',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      execute
+    )
+    const registry = createToolRegistry()
+    registry.register(costly)
+    let turn = 0
+    const gateway: AgentProviderGateway = {
+      async chat() {
+        turn += 1
+        return turn === 1
+          ? {
+              text: '',
+              toolCalls: [{ id: 'call_costly', name: 'test.costly', argumentsJson: '{}' }],
+              usage: { inputTokens: 90, outputTokens: 0, costUsd: null },
+              providerRequestId: null
+            }
+          : { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const activeDefinition = definition({
+      allowedTools: ['test.costly'],
+      limits: { maxWallTimeMs: 60_000, softStopTokens: 100, budgetWarningFreezeTools: true }
+    })
+    const { input, durable } = baseInput({ registry, definition: activeDefinition })
+
+    const outcome = await runLoop({
+      ...(input as unknown as LoopInput),
+      gateway,
+      budgetFrozenToolIds: new Set(['test.costly'])
+    })
+
+    expect(outcome.status).toBe('completed')
+    expect(execute).not.toHaveBeenCalled()
+    const result = durable.find((event) => event.kind === 'tool.result')
+    expect(result?.payload).toMatchObject({
+      result: { ok: false, code: 'AGENT_TOOL_FROZEN_BY_BUDGET' }
+    })
+  })
+})
+
+describe('tool result model visibility', () => {
+  it('truncates the model-visible tool message but keeps the persisted result full', async () => {
+    const large = 'x'.repeat(2000)
+    const blob = defineTool(
+      {
+        id: 'test.blob',
+        version: '1.0.0',
+        description: 'blob',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ blob: z.string() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 4096,
+        concurrency: 'safe'
+      },
+      async () => ({ blob: large })
+    )
+    const registry = createToolRegistry()
+    registry.register(blob)
+    const calls: ProviderChatInput[] = []
+    let turn = 0
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        turn += 1
+        return turn === 1
+          ? {
+              text: '',
+              toolCalls: [{ id: 'call_blob', name: 'test.blob', argumentsJson: '{}' }],
+              usage: null,
+              providerRequestId: null
+            }
+          : { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({
+        allowedTools: ['test.blob'],
+        limits: { maxWallTimeMs: 60_000, toolResultModelVisibleBytes: 200 }
+      })
+    })
+
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+
+    expect(outcome.status).toBe('completed')
+    const toolMessage = calls[1]?.messages.find((message) => message.role === 'tool')
+    const visible = JSON.parse(toolMessage!.text) as Record<string, unknown>
+    expect(visible).toMatchObject({ truncated: true, readWith: 'agent.tool_result.read' })
+    expect((visible['preview'] as string).length).toBeLessThanOrEqual(200)
+    const persisted = durable.find((event) => event.kind === 'tool.result')
+    expect((persisted?.payload as { result?: { output?: { blob?: string } } }).result?.output?.blob).toBe(
+      large
+    )
+  })
+})
+
+describe('runtime media steps', () => {
+  it('keeps the configured number of recent steps', () => {
+    const ledger = createRuntimeMediaLedger(undefined, 4)
+    for (let index = 0; index < 5; index += 1) {
+      ledger.push([{ assetId: `a${index}`, mimeType: 'image/png' }])
+    }
+    expect(ledger.latest().map((item) => item.assetId)).toEqual(['a1', 'a2', 'a3', 'a4'])
+  })
+})
+
+describe('budget warning freeze opt-in', () => {
+  it('does not freeze when the definition does not enable it', async () => {
+    const execute = vi.fn(async () => ({}))
+    const costly = defineTool(
+      {
+        id: 'test.costly',
+        version: '1.0.0',
+        description: 'costly',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'workspace-write',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      execute
+    )
+    const registry = createToolRegistry()
+    registry.register(costly)
+    let turn = 0
+    const gateway: AgentProviderGateway = {
+      async chat() {
+        turn += 1
+        return turn === 1
+          ? {
+              text: '',
+              toolCalls: [{ id: 'call_costly', name: 'test.costly', argumentsJson: '{}' }],
+              usage: { inputTokens: 90, outputTokens: 0, costUsd: null },
+              providerRequestId: null
+            }
+          : { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { input } = baseInput({
+      registry,
+      definition: definition({
+        allowedTools: ['test.costly'],
+        limits: { maxWallTimeMs: 60_000, softStopTokens: 100 }
+      })
+    })
+
+    const outcome = await runLoop({
+      ...(input as unknown as LoopInput),
+      gateway,
+      budgetFrozenToolIds: new Set(['test.costly'])
+    })
+
+    expect(outcome.status).toBe('completed')
+    expect(execute).toHaveBeenCalledTimes(1)
   })
 })

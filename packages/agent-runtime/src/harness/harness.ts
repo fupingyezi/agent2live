@@ -32,6 +32,7 @@ import {
   type LiveAgentEvent,
   type MediaResolver,
   type PendingApproval,
+  type PersistedAgentEvent,
   type SnapshotProvider
 } from '../contracts'
 import { SESSION_COMPACT_RATIO } from '../context/tokens'
@@ -39,7 +40,7 @@ import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
 import type { ExternalAgentRegistry } from '../external/adapter'
 import { createAskUserTool } from '../interaction/ask-user'
 import type { ApprovalGate } from '../interaction/approval'
-import type { LoopOutcome } from '../loop/engine'
+import type { CompletionGuardResult, LoopOutcome } from '../loop/engine'
 import {
   createDispatchTool,
   createDispatchTracker,
@@ -57,10 +58,12 @@ import type {
 } from '../skills/types'
 import { createArtifactReadTool } from '../tools/artifact'
 import { createToolResultReadTool } from '../tools/tool-result'
-import type { AgentToolGateway } from '../tools/definition'
+import type { AgentToolGateway, ToolHook } from '../tools/definition'
 import { createToolRegistry, type ToolRegistry } from '../tools/registry'
 import { createStoreApprovalGate, withApprovalLifecycle, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval-gate'
 import { eventRecord } from './event-payload'
+import { createChildBarrier } from './child-barrier'
+import { createChildSettlement } from './child-settlement'
 import { createHarnessState } from './harness-state'
 import {
   answerUser as answerUserOf,
@@ -86,7 +89,7 @@ import {
 import { interrupt as interruptRun, resume as resumeRun, type RecoveryDeps } from './recovery'
 import { assertSameRequest } from './run-idempotency'
 import type { SessionMemoryProjection } from './session-memory'
-import { compactSessionIfNeeded as compactSessionRun, type SessionCompactionDeps } from './session-compact'
+import { runSharedSessionCompaction, type SessionCompactionDeps } from './session-compact'
 import { prepareSessionHistory, type SessionHistoryDeps } from './session-history'
 import { createSessionScope } from './session-scope'
 import { resolveRunSnapshot } from './snapshot'
@@ -134,6 +137,18 @@ export interface HarnessDeps {
   skillStore?: SkillStore
   /** 外部 Agent 运行器注册表；提供后 dispatch 的 external_agent 节点可桥接外部运行。 */
   externalAgents?: ExternalAgentRegistry
+  /** warning 阶段冻结的高成本工具集合；由宿主按工具语义声明。 */
+  budgetFrozenToolIds?: ReadonlySet<string>
+  /** 宿主级工具钩子：在每个工具执行前后调用；不传时保持无钩子行为。 */
+  toolHooks?: readonly ToolHook[]
+  /**
+   * 宿主级完成守卫：按 run 构造，在输出交付前与编排守卫并行执行。
+   * 宿主可读取 run/definition 决定检查内容；抛错按拒绝处理。
+   */
+  completionGuard?: (input: {
+    run: AgentRunRecord
+    definition: AgentDefinition
+  }) => Promise<CompletionGuardResult>
 }
 
 /** 唯一 Agent 运行时门面：run 生命周期、运行中交互与事件订阅。 */
@@ -199,10 +214,56 @@ interface SettlePatch {
 }
 
 /**
+ * 合并宿主守卫与编排守卫：两者并行执行，任一拒绝即拒绝；
+ * degradedBy 合并去重。宿主守卫抛异常时按拒绝处理，不让确定性门禁被异常绕过。
+ */
+function combineCompletionGuards(
+  orchestrationGuard: (() => Promise<CompletionGuardResult>) | null,
+  hostGuard: (() => Promise<CompletionGuardResult>) | null
+): () => Promise<CompletionGuardResult> {
+  return async () => {
+    const results = await Promise.all([
+      orchestrationGuard ? safeGuard(orchestrationGuard) : Promise.resolve(null),
+      hostGuard ? safeGuard(hostGuard) : Promise.resolve(null)
+    ])
+    const rejected = results.find((result) => result !== null && !result.ok)
+    if (rejected && !rejected.ok) return rejected
+    const degradedBy = results.flatMap((result) =>
+      result && result.ok && result.degradedBy ? result.degradedBy : []
+    )
+    return degradedBy.length > 0 ? { ok: true, degradedBy: [...new Set(degradedBy)] } : { ok: true }
+  }
+}
+
+async function safeGuard(guard: () => Promise<CompletionGuardResult>): Promise<CompletionGuardResult> {
+  try {
+    return await guard()
+  } catch {
+    return { ok: false, code: 'AGENT_COMPLETION_GUARD_FAILED' }
+  }
+}
+
+/** 编排守卫与宿主守卫并行：两者都执行，任一拒绝即拒绝；宿主异常按拒绝处理。 */
+function hostCompletionGuard(
+  deps: HarnessDeps,
+  orchestration: OrchestrationDeps,
+  run: AgentRunRecord,
+  definition: AgentDefinition
+): (() => Promise<CompletionGuardResult>) | null {
+  const orchestrationGuard = definition.orchestration
+    ? childCompletionGuard(orchestration, run.id, definition.childFailurePolicy ?? 'fail_workflow')
+    : null
+  const hostGuard = deps.completionGuard ? () => deps.completionGuard!({ run, definition }) : null
+  if (!orchestrationGuard && !hostGuard) return null
+  return combineCompletionGuards(orchestrationGuard, hostGuard)
+}
+
+/**
  * Agent 运行时门面：按依赖顺序装配会话、压缩、历史、循环、交互、编排与恢复模块，
  * 并在同一实例内串行化 run 状态机收敛；阶段实现位于同目录的独立模块。
  */
 // organization-exempt: coordinator — 组合根按固定顺序装配各阶段模块，业务细节均在独立模块或具名函数中
+
 export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   // ─── 组合根：实例状态与模块装配 ───
   const state = createHarnessState()
@@ -212,9 +273,36 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       clearInterval(handle as ReturnType<typeof setInterval>)
     }
   }
+  const childSettlement = createChildSettlement({
+    runStore: deps.runStore,
+    emitterFor
+  })
+  // 同进程结算完成信号：屏障与 watchChild 都会补写 child result，先对齐再补。
+  const childSettlementWaits = new Map<string, Promise<void>>()
+
   const childFactory: ChildRunFactory = {
     createChildRun: (input) => createChildRun(orchestrationRuntime, input),
     awaitChildTerminal: (runId, signal) => awaitChildTerminal(orchestrationRuntime, runId, signal),
+    watchChild: (runId, callId, onSettled) => {
+      let resolveSettled: () => void = () => undefined
+      const settled = new Promise<void>((resolve) => {
+        resolveSettled = resolve
+      })
+      childSettlementWaits.set(runId, settled)
+      childSettlement.watchChild(
+        runId,
+        callId,
+        (childRunId) => awaitChildTerminal(orchestrationRuntime, childRunId, new AbortController().signal),
+        async (terminal) => {
+          try {
+            await onSettled(terminal)
+          } finally {
+            resolveSettled()
+            childSettlementWaits.delete(runId)
+          }
+        }
+      )
+    },
     interruptChild: (runId) => interruptRun(recovery, runId)
   }
 
@@ -249,6 +337,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     media: deps.media,
     providerGateways: deps.providerGateways,
     ...(deps.artifacts ? { artifacts: deps.artifacts } : {}),
+    budgetFrozenToolIds: deps.budgetFrozenToolIds,
     host: {
       findDefinition,
       transition,
@@ -256,13 +345,13 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       settleOutcome,
       settleLeaseLost,
       releaseRunLease,
-      prepareSessionHistory: (run) => prepareSessionHistory(sessionHistory, run),
+      prepareSessionHistory: (run, signal) => prepareSessionHistory(sessionHistory, run, signal),
       prepareSkills,
       skillRuntimeOf,
       buildToolRegistry,
       budgetLedgerFor: (run, definition) => budgetLedgerFor(orchestrationRuntime, run, definition),
-      childCompletionGuard: (parentRunId, policy) =>
-        childCompletionGuard(orchestrationRuntime, parentRunId, policy),
+      completionGuard: (run, definition) => hostCompletionGuard(deps, orchestrationRuntime, run, definition),
+      childBarrier: (run, signal) => childBarrierHost.barrier(run, signal),
       storeApprovalGate: () =>
         deps.approvalGate
           ? withApprovalLifecycle(deps.approvalGate, {
@@ -310,6 +399,18 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
   }
 
+  const childBarrierHost = createChildBarrier({
+    runStore: deps.runStore,
+    clock: deps.clock,
+    transition,
+    reconcileParentStatus,
+    scheduleLoop: (child) => scheduleLoop(loopScheduler, child),
+    awaitTerminal: (runId, signal) => awaitTerminalOf(interaction, runId, signal),
+    emitChildSettled: childSettlement.emitChildSettled,
+    appendChildResult: (workflowRunId, result) =>
+      appendChildResult(orchestrationRuntime, workflowRunId, result)
+  })
+
   const recovery: RecoveryDeps = {
     state,
     runStore: deps.runStore,
@@ -337,15 +438,19 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     runStore: deps.runStore,
     clock: deps.clock,
     definitionOf: findDefinition,
-    createRun,
-    awaitTerminal: (runId) => awaitTerminalOf(interaction, runId)
+    providerGateways: deps.providerGateways,
+    emit: async (run, chunk) => {
+      const emitter = await emitterFor(run)
+      await emitter.emit(chunk)
+    }
   }
 
   const sessionHistory: SessionHistoryDeps = {
     runStore: deps.runStore,
     media: deps.media,
     definitionOf: findDefinition,
-    compactSession: (run, projection) => compactSessionRun(sessionCompaction, run, projection)
+    compactSession: (run, projection, signal) =>
+      runSharedSessionCompaction(sessionCompaction, state.sessionCompactTasks, run, projection, signal)
   }
 
   async function approvalTimeoutMs(runId: string): Promise<number> {
@@ -740,7 +845,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     if (allowedTools.some((toolId) => toolId.startsWith('mcp.')) && deps.toolGateway.ready) {
       await deps.toolGateway.ready()
     }
-    const registry = createToolRegistry()
+    const registry = createToolRegistry(deps.toolHooks ?? [])
     const handles = deps.toolGateway.list()
     for (const handle of handles) registry.register(handle)
     // artifact 读取依赖内容寻址存储；注册不代表可见，模型仍需定义白名单授权。
@@ -786,8 +891,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
     const orchestration = definition.orchestration
     if (orchestration) {
-      const dispatchProvided = handles.some((handle) => handle.id === 'orchestration.dispatch')
-      if (!dispatchProvided) {
+      if (!handles.some((handle) => handle.id === 'orchestration.dispatch')) {
         // 配额与证据链按 run 持有；恢复时只用有新证据的历史重建新颖度计数。
         const history = [
           ...(await deps.runStore.listChildResults(run.id))
@@ -806,6 +910,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         registry.register(
           createDispatchTool({
             factory: childFactory,
+            asyncDispatch: signal !== null,
             workflow: orchestration,
             tracker: createDispatchTracker(orchestration, history, run.depth),
             parentRunId: run.id,
@@ -1147,7 +1252,14 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
 
   return {
     ...sessionScope,
-    compactSessionIfNeeded: (run, projection) => compactSessionRun(sessionCompaction, run, projection),
+    compactSessionIfNeeded: (run, projection) =>
+      runSharedSessionCompaction(
+        sessionCompaction,
+        state.sessionCompactTasks,
+        run,
+        projection,
+        new AbortController().signal
+      ),
     createRun,
     getRun: (runId) => deps.runStore.getRun(runId),
     resume: (runId) => resumeRun(recovery, runId),

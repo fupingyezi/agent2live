@@ -1,9 +1,9 @@
 # 全项目统一 Agent Harness 设计
 
-> 状态：已批准（2026-11-28）
+> 状态：已批准（2026-11-28，2026-12-13 修订）
 > 日期：2026-11-27
 > 包名：`@agent2live/agent-runtime`
-> 核心实现名：`AgentHarness`
+> 核心实现：`AgentHarness` 接口与 `createAgentHarness` 工厂
 
 ## 1. 背景与目标
 
@@ -47,35 +47,44 @@
 ```text
 packages/agent-runtime/
   src/
-    harness/
-    loop/
-    orchestration/
-    providers/
-    tools/
-    skills/
-    sandbox/
-    events/
-    audit/
-    policy/
-    artifacts/
-    approvals/
-    budget/
-    checkpoints/
+    approvals/       审批行与 proof
+    budget/          预算账本与软收尾计数
+    context/         投影装配与 token 估算
+    events/          事件发射与持久事件信封
+    external/        外部 Agent 运行器适配
+    harness/         会话、循环调度、恢复、交互、编排与组合根
+    interaction/     提问、转向/补充上下文与审批门
+    loop/            单 Agent 循环与 Provider 重试
+    operations/      结构化操作与展示声明
+    orchestration/   子 run 派发、结算与屏障
+    output/          输出契约编译
+    persistence/     工具结果与 assistant 历史压缩
+    policy/          工具权限判定
+    recovery/        中断分类
+    replay/          事件链重放重建
+    sandbox/         脚本沙箱工具
+    skills/          Skill Runtime
+    tools/           工具注册表、内置工具与结果读取
+    contracts.ts     运行契约与事件类型
+    index.ts         包公共入口
 ```
+
+单元测试与源码同目录放在 `__tests__/`，不平铺到正式文件旁。
 
 公开包名保持 `@agent2live/agent-runtime`。业务依赖 `AgentHarness`，不直接依赖内部模块。
 
-Harness 不依赖 Fastify、SQLite、Electron 或具体业务包。Sidecar 通过以下 Host Adapter 注入：
+Harness 不依赖 Fastify、SQLite、Electron 或具体业务包。Sidecar 通过 `HarnessDeps` 注入以下
+Host Adapter：
 
-- `ProviderGateway`
-- `ToolGateway`
-- `SkillStore`
-- `RunStore`
-- `EventSink`
-- `ArtifactStore`
-- `SandboxBackend`
-- `Clock`
-- `IdGenerator`
+- `definitions`（AgentDefinition 注册表）
+- `providerGateways`（Chat/Vision 能力与请求）
+- `toolGateway`（宿主工具来源）
+- `runStore`（run、事件、会话与审计行）
+- `eventSink` / `eventBus`（durable 写入与进程内通知）
+- `skillStore`、`externalAgents`
+- `snapshots` / `artifacts`、`baseVerifier`
+- `media`、`clock`、`ids`
+- `toolHooks`、`completionGuard`（宿主级执行钩子）
 
 ### 4.2 沙箱方案
 
@@ -97,17 +106,16 @@ AgentHarness
 ├── LoopEngine
 ├── OrchestrationEngine
 ├── ContextAssembler
-├── ProviderGateway
+├── ProviderGateways
 ├── ToolRegistry
 ├── SkillRuntime
-├── SandboxManager
-├── EventStore
-├── AuditCollector
+├── SandboxBackend
+├── RunStore / EventSink
+├── InvocationAudit
 ├── PolicyEngine
-├── ApprovalService
-├── CheckpointStore
-├── BudgetController
-└── ArtifactManager
+├── ApprovalGate
+├── BudgetLedger
+└── ArtifactStore
 ```
 
 ### 5.1 RunCoordinator
@@ -130,14 +138,21 @@ unknown_outcome
 `waiting_approval` 与 `waiting_user` 分别等待审批决定与用户对运行中提问的回答；两者都持久化，
 进程重启后按事件日志恢复。排队中的转向与补充上下文不改变运行状态，在步骤边界领取。
 
-`waiting_child` 表示 run 有活跃子 run：Coordinator 派发后状态转为 `waiting_child`，最后一个子
-run 收敛后回到 `running`。即使 caller 交付模式下父 run 阻塞在 dispatch 工具调用内，状态仍须
+`waiting_child` 表示 run 有活跃子 run：异步派发返回 pending 回执后父循环可以继续普通步骤；
+模型准备收尾时进入子 run 屏障，状态转为 `waiting_child`，最后一个子 run 收敛后回到 `running`
+并把 durable `child.settled` 通知注入为一条 repair 用户消息，再重新请求最终输出。状态须
 如实反映等待子级，供 UI 呈现与崩溃恢复识别。
 
-每个步骤边界写入 checkpoint，内容至少包括：最近的 durable seq 与事件链 hash、投影 ID 与版本、
-base 状态 hash 集合、当前步骤序号。checkpoint 是恢复的唯一入口，恢复不按消息内容猜断点。
+每个步骤边界写入一条 durable `checkpoint` 事件，内容至少包括：最近的 durable seq 与事件链
+hash、投影 ID 与版本、base 状态 hash 集合、当前步骤序号、已累计预算与快照引用 hash。
+checkpoint 与其它事件同表追加，不单独维护存储；它是恢复的唯一入口，恢复不按消息内容猜断点。
 
-终态不可自动重试。需要重试时由业务创建新 run，并显式记录因果关系。
+终态不可自动重试。需要重试时由业务创建新 run，并显式记录因果关系。run 内对 Provider 的单次
+调用允许按定义配置自动重试（429/5xx/超时），重试只发生在步骤内部、不改变终态语义：请求字节
+保持不变，每次重试等待前写入 durable `api.retry` 事件，退避可被取消且受墙钟与预算约束。
+首次尝试的增量照常投影；一旦进入重试，后续增量抑制，最终以 durable assistant.message 为准。
+默认额外重试 2 次、指数退避基数 500ms、单次等待上限 8s，最多配置 5 次；为保证事件链与
+请求 hash 的确定性，不在运行时引入随机 jitter。
 
 进程重启后对待非终态 run 按中断位置分类：
 
@@ -151,7 +166,7 @@ base 状态 hash 集合、当前步骤序号。checkpoint 是恢复的唯一入�
 | `waiting_approval`                       | 审批结果不可判定，标 `unknown_outcome`                 |
 | 模型调用中（无副作用）                   | 从最后一个 checkpoint 重试该步                         |
 
-resume(runId, checkpointId) 恢复前必须重验 checkpoint 记录的 base 状态 hash 集合：
+resume(runId) 恢复前必须重验最近 checkpoint 记录的 base 状态 hash 集合：
 
 - 全部一致：按原计划继续执行。
 - 任一不一致（期间用户或另一 run 修改了 scope 文档）：run 转为 failed，错误码
@@ -179,7 +194,10 @@ resume(runId, checkpointId) 恢复前必须重验 checkpoint 记录的 base 状�
 ```
 
 停止条件包括正常输出、软收尾失败（预算原因）、墙钟硬线、单次工具/Provider 超时、用户取消、
-策略拒绝和未知副作用；步数与工具调用只记账，不单独终止运行。
+策略拒绝、完成守卫拒绝、Provider 内容过滤和未知副作用；步数与工具调用只记账，不单独终止运行。
+Provider 返回 `content_filter` / `content_filtered` 时，无论流式还是非流式，都按
+`PROVIDER_CONTENT_FILTERED` 终止；已流出的文本只用于实时展示，不落成 assistant 消息，
+不能归因成输出 schema 错误。
 
 AgentDefinition 支持两种执行模式：
 
@@ -194,7 +212,9 @@ AgentDefinition 支持两种执行模式：
 预算按执行强度分三档，计数不是闸门：
 
 - `warning`：墙钟、单 run token 或共享 token 账本达到软线 80% 时发 `budget.warning`，
-  并把剩余额度写入下一步上下文，引导模型收敛。
+  并把剩余额度写入下一步上下文，引导模型收敛。definition 开启 `budgetWarningFreezeTools`
+  后，warning 档拒绝宿主声明的高成本工具：判定走策略 deny 并记录 `BUDGET_FROZEN` 规则，
+  错误码为 `AGENT_TOOL_FROZEN_BY_BUDGET`。
 - `soft_stop`：达到软线（墙钟 80%、单 run token、工作流共享账本或 `costBudget`）后，
   发出 `budget.soft_stop` 并把原因写入检查点；后续请求不再提供工具，注入收尾指令，
   允许一步最终结构化输出。输出合法则 run 完成并在输出信封上标 `degradedBy`；收尾仍失败
@@ -225,6 +245,17 @@ type ToolWorkflowStep =
 由唯一 Harness 在创建 run 与恢复时按 scope 分派；重复的 scope 种类、definition 身份或工具 id
 在装配阶段直接拒绝。领域注册是唯一的扩展缝，业务不得另建 Provider 循环、沙箱或运行存储。
 
+#### 5.2.3 完成守卫
+
+完成守卫在最终输出交付前执行一次，用于表达“必须满足才能完成”的宿主门禁，而不是编排专属逻辑。
+编排守卫与宿主守卫并行执行，两者都运行，任一拒绝即拒绝；宿主守卫抛异常按拒绝处理，错误码
+统一为 `AGENT_COMPLETION_GUARD_FAILED`，避免门禁被异常绕过。守卫可返回 `degradedBy`，由输出
+信封记录降级来源。
+
+守卫只读 `run` 与 `definition`，不能改写工具结果、提案内容或运行状态；拒绝时写入 durable
+`error` 事件后终止 run。guard 在 `createAgentHarness` 装配时注册，不进入 AgentDefinition，
+也不暴露给模型。
+
 ### 5.3 OrchestrationEngine
 
 多 Agent 编排不预声明完整图拓扑。WorkflowDefinition 只约束能力与上限：
@@ -254,11 +285,11 @@ WorkflowDefinition
 - `approval`
 - `join`
 
-`external_agent` 通过 AgentSupervisor 桥接外部 Agent 运行器（后续 Codex/Claude Adapter）。
-对 DAG 它是黑盒节点：输入序列化传递，输出必须通过节点声明的 output schema 校验后才能进入
-后续节点。外部 runner 内部的逐工具调用不进本 Harness 审计，只记录外部 run 的摘要事件：开始、
-结束、结果 hash、成本与退出状态。它受同样的深度、预算与并发限制，外部副作用按 external
-类别计量，`unknown_outcome` 规则同样适用。
+`external_agent` 通过宿主注入的 `ExternalAgentRegistry` 桥接外部 Agent 运行器（Claude/Codex
+Adapter）。对 DAG 它是黑盒节点：输入序列化传递，输出必须通过节点声明的 output schema 校验后
+才能进入后续节点。外部 runner 内部的逐工具调用不进本 Harness 审计，只记录外部 run 的摘要
+事件：开始、结束、结果 hash、成本与退出状态。它受同样的深度、预算与并发限制，外部副作用按
+external 类别计量，`unknown_outcome` 规则同样适用。
 
 子 Agent 不能直接修改业务文档，也不能自动接受 proposal。协调 Agent 负责组合结果，但最终仍需
 业务服务和用户接受。
@@ -266,7 +297,8 @@ WorkflowDefinition
 子 run 语义：
 
 - 子 run 由 dispatch 工具经 Harness 内部创建，`parent_run_id` 与 `depth` 持久化；创建幂等键为
-  `child:<parentRunId>:<callId>`，同一调用重试返回同一子 run。
+  `child:<parentRunId>:<callId>`，同一调用重试返回同一子 run。有异步宿主的派发立即返回 pending
+  回执，子 run 收敛后写 durable `child.settled` 并通过父 run 的收尾屏障回灌结果摘要。
 - 子 run 的最终输出是 child result（`AgentOutput.kind = 'child_result'`），不是 proposal。只有 depth 0
   的 Coordinator 能产生 proposal，结构上保证最终候选只有一个来源。
 - 子 run 继承父 run 的 scope 与 Provider 配置；`tool_workflow` 子 run 的 Provider 为 null。
@@ -305,10 +337,22 @@ WorkflowDefinition
 上下文预算：
 
 - AgentDefinition.limits 增加 `contextBudgetTokens`。
+- Provider 重试：`maxApiRetries`（额外尝试次数，默认 2，0 表示关闭，上限 5）与
+  `apiRetryBaseMs`（退避基数，默认 500ms）。只有网关透传 `retryable` 的错误才重试；
+  不按错误码猜。等待取指数退避与 `retryAfterMs` 提示的较大者，再受 8s 单次上限约束。
+- 运行期资源上限：`runtimeMediaMaxSteps`（媒体保留步数，默认 2，上限 10）、
+  `toolResultModelVisibleBytes`（单条工具结果的模型可见字节上限）。可见字节只在拼装模型消息时
+  裁剪并附截断提示，durable `tool.result` 始终保存全文，可通过 `agent.tool_result.read` 回读。
+- 预算降本：`budgetWarningFreezeTools` 开启后，warning 档拒绝宿主声明的高成本工具；
+  拒绝走既有策略 deny 路径并记 `BUDGET_FROZEN` 规则。
 - 预算分层：system 与 Skill 指令、领域投影、消息与工具结果各占份额，并保留 headroom。
 - 超预算处理顺序：先减少 sampled 张数，再按引用优先级截断 Skill 参考；结构化摘要不截断，
   仍超限则步骤失败，错误码 `CONTEXT_BUDGET_EXCEEDED`。
-- 每次截断记录审计事件：section、原因与前后字节数。
+- 历史压缩：历史超过预算的 85% 时，较早的工具结果折叠为固定占位文本，最近 4 条保留原文；
+  同一步骤内较早的纯文本 assistant 消息也折叠为固定占位，最近 2 条保留，带 toolCalls 的
+  assistant 消息不折叠。触顶导致装配失败时强制执行同一套折叠并重试一次。
+- 每次截断记录审计事件：section、原因与前后字节数；折叠工具结果写 `context.compacted`，
+  折叠 assistant 消息写 `context.assistant_compacted`。
 
 多 Agent 聚合：
 
@@ -341,7 +385,8 @@ Agent 层同时支持任务型 run 与会话型长运行，两者共享同一套
 
 - Session 与 run 为一对多：一个 session 可以有多个 run；run 记录 `session_id`。会话历史只包含
   该 session 内的顶层 run（`depth = 0`）；子 run 使用独立 session，不进入父会话历史。
-- 终态不可重入；重试必须创建新 run，并通过因果关系字段（`caused_by_run_id`）显式记录。
+- 终态不可重入；终态后的重试必须创建新 run，并通过因果关系字段（`caused_by_run_id`）显式记录。
+  终态之前的 Provider 调用重试属于步骤内部行为，不创建新 run。
 - 事件恢复：按 §5.1 的中断分类表处理；`waiting_user`、`waiting_child` 与只读工具中断可恢复，
   有副作用中断与 `waiting_approval` 标 `unknown_outcome`。
 - 启动扫描：进程启动时扫描非终态 run，按中断分类表恢复或收敛。审计事件与终态在同一事务提交，
@@ -350,7 +395,14 @@ Agent 层同时支持任务型 run 与会话型长运行，两者共享同一套
 - `message.delta` 与 `status` 只服务实时推送；模型可见历史以合并后的消息与 durable 事件为准，
   delta 合并规则固定且可重放。
 - SSE 支持 `after=<seq>` 断线重连，重放跨度不受内存限制（以持久事件为准）。
-- 历史压缩：消息历史按 checkpoint 分段落库；压缩不得改变模型可见请求的重建结果。
+- Session 压缩：根 run 的会话历史达到上下文预算的 75% 时，直接向 Provider 请求一次结构化摘要，
+  不创建摘要 run、不编译工具注册表；结构化输出不可用时退回 json 模式并附加输出契约，解析失败
+  只 repair 一次。提交前重新投影并比对来源 hash，成功后写 `session.compacted`（`summaryRunId: null`），
+  摘要检查点作为 system 消息进入后续历史。同一会话同一来源 hash 的并发压缩共享一次请求；连续
+  失败 3 次后停止重试，超预算无法压缩时退回本 run 的折叠策略。
+- run 内历史压缩：工具结果与纯文本 assistant 消息按 §5.4 折叠，并分别记录
+  `context.compacted` 与 `context.assistant_compacted`。两类折叠都不删除原始 durable 事件，
+  重放按事件 seq 与 callId 还原模型可见历史；压缩不得改变模型可见请求的重建结果。
 
 ### 5.7 ArtifactStore
 
@@ -417,14 +469,19 @@ type AgentChunk =
         text: string
         images: Array<{ assetId: string; mimeType: string; hash: string }>
       }
-      source: 'input' | 'steer' | 'inject'
+      source: 'input' | 'steer' | 'inject' | 'repair'
       contextHash: string
+      contextOnly?: boolean
+      retainedText?: string
+      inputIds?: string[]
+      childCallIds?: string[]
     }
   | {
       kind: 'assistant.message'
       runId: string
       seq: number
       text: string
+      stepIndex?: number
       toolCalls: ProviderToolCall[]
       requestHash: string
       toolSchemaHash: string
@@ -432,10 +489,28 @@ type AgentChunk =
         connectionId: string
         modelId: string
         maxTokens: number
-        responseFormat: 'json' | null
+        responseFormat: 'json' | { type: 'json_schema'; name: string; strict: true; schema: object } | null
+        promptCacheKey?: string
         systemHash: string
+        systemPolicyVersion?: string
         contextHash: string
+        outputContractHash?: string
       }
+    }
+  | { kind: 'reasoning.delta'; runId: string; seq: number; text: string; stepIndex: number }
+  | {
+      kind: 'operation.started' | 'operation.updated' | 'operation.finished'
+      runId: string
+      seq: number
+      operation: AgentOperation
+    }
+  | {
+      kind: 'output.rejected'
+      runId: string
+      seq: number
+      schemaHash: string
+      attempt: number
+      issues: AgentOutputIssue[]
     }
   | {
       kind: 'proposal'
@@ -464,6 +539,8 @@ type AgentChunk =
       lastHash: string | null
       projection: { id: string; version: string } | null
       baseHashes: Record<string, string>
+      budget: CheckpointBudget
+      snapshotRefHash: string | null
     }
   | {
       kind: 'context.truncated'
@@ -486,7 +563,70 @@ type AgentChunk =
       replacedToolResults: number
       replacedCallIds: string[]
     }
+  | {
+      kind: 'session.compacted'
+      runId: string
+      seq: number
+      sessionId: string
+      sourceHash: string
+      throughRunId: string
+      summaryRunId: null
+      tokenCount: number
+      inputTokens: number | null
+      outputTokens: number | null
+    }
+  | {
+      kind: 'context.assistant_compacted'
+      runId: string
+      seq: number
+      replacedAssistantSeqs: number[]
+      freedTokens: number
+    }
+  | {
+      kind: 'child.settled'
+      runId: string
+      seq: number
+      childRunId: string
+      callId: string
+      status: 'completed' | 'failed' | 'cancelled' | 'unknown_outcome'
+      resultHash: string | null
+      errorCode: string | null
+    }
+  | {
+      kind: 'api.retry'
+      runId: string
+      seq: number
+      code: string
+      attempt: number
+      maxRetries: number
+      delayMs: number
+      retryAfterMs: number | null
+      stepIndex: number
+    }
   | { kind: 'usage'; runId: string; seq: number; usage: AgentUsage }
+  | {
+      kind: 'budget.warning'
+      runId: string
+      seq: number
+      reason: AgentBudgetReason
+      remainingWallTimeMs: number
+      remainingTokens: number | null
+    }
+  | {
+      kind: 'budget.soft_stop'
+      runId: string
+      seq: number
+      reason: AgentBudgetReason
+      usage: CheckpointBudget
+    }
+  | {
+      kind: 'skill.loaded'
+      runId: string
+      seq: number
+      skills: Array<{ id: string; version: string; hash: string; status: string }>
+      rejected: Array<{ id: string; version: string; reason: string; detail?: string }>
+      ignored: Array<{ id: string; version: string; path: string }>
+    }
   | { kind: 'error'; runId: string; seq: number; code: string; retryable: boolean; details?: unknown }
 ```
 
@@ -498,12 +638,17 @@ type AgentChunk =
 
 持久性分级由 chunk kind 静态决定，信封不携带持久性字段：
 
-| 分级      | kinds                                                                                                                                                                                                                                                                                            | 存储                                               |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
-| durable   | `tool.call.requested`、`tool.call.prepared`、`tool.call.decided`、`tool.call.started`、`tool.call.completed`、`tool.result`、`user.message`、`assistant.message`、`proposal`、`child.result`、`external_agent.summary`、`checkpoint`、`context.truncated`、`context.compacted`、`usage`、`error` | 逐条追加到 `agent_events`                          |
-| ephemeral | `message.delta`、`status`                                                                                                                                                                                                                                                                        | 合并后落 `agent_messages`，原始 delta 不单独持久化 |
+| 分级      | kinds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | 存储                                               |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| durable   | `tool.call.requested`、`tool.call.prepared`、`tool.call.decided`、`tool.call.started`、`tool.call.completed`、`tool.result`、`operation.started`、`operation.updated`、`operation.finished`、`user.message`、`assistant.message`、`output.rejected`、`proposal`、`child.result`、`external_agent.summary`、`checkpoint`、`budget.warning`、`budget.soft_stop`、`context.truncated`、`context.compacted`、`context.assistant_compacted`、`skill.loaded`、`session.compacted`、`child.settled`、`api.retry`、`usage`、`error` | 逐条追加到 `agent_events`                          |
+| ephemeral | `message.delta`、`status`、`reasoning.delta`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | 合并后落 `agent_messages`，原始 delta 不单独持久化 |
 
 durable chunk 是审计链与恢复依据，不可丢弃；ephemeral chunk 只服务实时 UI 与流式渲染。
+
+`api.retry` 记录同一步骤内的 Provider 重试等待与尝试次数；`child.settled` 是父链上的子 run
+结算通知，按 `callId` 去重；`session.compacted` 记录会话检查点提交；`context.assistant_compacted`
+记录 assistant 历史折叠。后三者都参与重放：恢复时据 `childCallIds` 去重通知，按 assistant
+事件 seq 定位被折叠消息，按来源 hash 与 `throughRunId` 校验会话检查点。
 
 `user.message` 与 `assistant.message` 是模型可见历史的事实来源：前者记录被接纳的输入、转向与
 补充上下文（含渲染后的文本、图片资产引用与投影 hash），后者记录每次模型响应的文本、工具调用、
@@ -535,11 +680,16 @@ interface ToolSpecification<Input, Output> {
   description: string
   inputSchema: z.ZodType<Input>
   outputSchema: z.ZodType<Output>
+  parametersJson?: Record<string, unknown>
   sideEffect: 'none' | 'read' | 'proposal' | 'workspace-write' | 'external'
   approval: 'never' | 'policy' | 'always'
+  scope?: ToolScope
+  proof?: 'none' | 'required'
   timeoutMs: number
   maxOutputBytes: number
   concurrency: 'safe' | 'exclusive'
+  mediaOutputs?: (output: unknown) => ToolMediaOutput[]
+  presentation?: ToolPresentationDeclaration
 }
 ```
 
@@ -548,19 +698,26 @@ interface ToolSpecification<Input, Output> {
 未登记资产 ID。工具输出视为不可信数据。
 
 模型读取的 `parametersJson` 默认由 `inputSchema` 通过 zod 自动生成，本地工具不得再维护手写副本。
-外部 MCP 工具保留远端原始 JSON Schema，并同时生成等价 zod 校验。单条 assistant 消息的全部工具
-结果共享 200,000 字节上限；超限使运行失败而不是把无界结果写入历史。压缩后的工具结果仍可按
-`callId` 通过 `agent.tool_result.read` 读取原始 durable 结果。
+外部 MCP 工具保留远端原始 JSON Schema，并同时生成等价 zod 校验。单条工具输出上限为
+200,000 字节减 1,024 字节信封余量；单条 assistant 消息的全部工具结果共享 200,000 字节模型可见
+预算。超过单条输出上限直接拒绝该工具结果；超过消息预算时较早结果折叠为可读占位，不把无界结果
+写入模型历史。durable `tool.result` 仍保存完整结果，折叠后可按 `callId` 通过
+`agent.tool_result.read` 回读。definition 的 `toolResultModelVisibleBytes` 可进一步压低单条结果
+的模型可见字节。
 
 ### 6.3 Proposal Schema
 
-每个 AgentDefinition 固定 proposal schema：
+每个 AgentDefinition 固定 proposal schema。当前注册的定义按阶段分组：
 
-- Prompt reverse：`prompt-reverse-proposal/1`
-- Prompt suggestion：`prompt-suggestion-proposal/1`
-- Preparation audit：`live2d-suitability-proposal/1`
-- Layer edit：`live2d-layer-proposal/1`
-- Rig edit：`live2d-rig-proposal/1`
+- 提示词与立绘：`prompt-reverse-proposal/1`、`prompt-suggestion-proposal/1`、
+  `prompt-sync-proposal/1`、`artwork-generation-result/1`
+- 立绘准备：`live2d-preparation-audit/1`、`live2d-preparation-plan/1`、
+  `live2d-preparation-ready-art/1`、`live2d-board-prompt/1`、`live2d-board-generation/1`
+- 图层：`live2d-layer-agent-proposal/1`、`live2d-layer-analysis/1`、`live2d-layer-script/1`、
+  `live2d-layer-verification/1`，以及导入与分解使用的图层文档 / 分解 schema
+- 绑定：`live2d-rig-agent-proposal/1`、`live2d-rig-analysis/1`、`live2d-rig-edit/1`、
+  `live2d-rig-verification/1`
+- 通用：调试对话 `agent-debug-chat/1` 与会话摘要 `agent-session-summary/1`
 
 业务服务先把 proposal 转换为领域候选，例如 `Live2DEditRun`，再等待用户接受。
 
@@ -569,17 +726,21 @@ interface ToolSpecification<Input, Output> {
 固定校验顺序保持不变（版本、schema、权限、作用域、base、approval proof）。Harness 在流水线
 两处提供宿主级 hook：
 
-- `onPreExecute`：校验通过之后、执行之前。用于指标采集、输入脱敏与调用快照。
-- `onPostExecute`：执行完成之后、结果返回模型之前。用于结果裁剪、追加警告与审计摘要。
+- `onPreExecute`：校验通过之后、执行之前。用于指标采集、输入快照与外部审计。
+- `onPostExecute`：输出 schema 校验之后、结果离开 registry 之前。用于记录结果摘要与审计。
 
 约束：
 
+- hook 是只读观察者：参数只有工具 id、版本、输入/输出与工具上下文，不能替换输入或输出；
+  需要裁剪模型可见结果时使用 definition 的 `toolResultModelVisibleBytes`，而不是 hook。
 - hook 由 sidecar 装配时注册，不进入 AgentDefinition，不暴露给模型。
-- hook 异常按 fail closed 处理：本次工具调用失败并使用稳定错误码，不吞错继续。
+- hook 异常按 fail closed 处理：本次工具调用失败并返回 `TOOL_EXECUTION_BLOCKED`，不吞错继续。
 - hook 不得改变工具类别、审批等级或副作用声明。
 
+完成守卫与工具 hook 分离：hook 关注单次执行，完成守卫关注 run 能否交付最终输出（§5.2.3）。
+
 流水线各阶段的归属固定：权限与作用域由 PolicyEngine 判定（§5.5），需要人工确认时由
-ApprovalService 挂起（§10.4），工具调用记录由 AuditCollector 写入（§11）。工具实现只负责
+ApprovalGate 挂起（§10.4），工具调用记录由 invocation audit 写入（§11）。工具实现只负责
 业务执行，不得内联自己的权限判断或审批 UI。
 
 图片生成（`art.generate_candidates` 等）属于业务工具：由 ToolGateway 内的工具实现调用图片
@@ -740,6 +901,8 @@ Harness 不把 run 当作发起后只能等待的黑盒。run 期间存在三类
 - run 已到终态时两者都拒绝，错误码 `AGENT_RUN_NOT_ACTIVE`。
 - 输入走同样的长度与媒体引用校验；不提升权限、不扩大作用域、不改变 allowedTools 与审批
   等级。
+- 子 run 结算通知也以 `user.message(source='repair')` 注入，携带 `childCallIds` 供恢复去重；
+  它属于用户上下文，不是系统指令，不能替代审批或改变工具白名单。
 
 ### 10.3 歧义输入策略
 
@@ -788,13 +951,13 @@ L4 级动作（提交正式版本、桌宠交付等）要求一次性 proof：
 
 UI 文本 token delta 可以合并保存，避免无意义碎片；任何能驱动状态的信息必须保存完整结构化事件。
 
-审计归属：AuditCollector 是唯一的审计写入者。durable chunk 落 `agent_events`，工具调用落
+审计归属：Harness 是唯一的 Agent 内部审计写入者。durable chunk 落 `agent_events`，工具调用落
 `agent_tool_invocations`，沙箱运行落 `agent_sandbox_runs`，审批落 `agent_approvals`；业务
 `audit_events` 只记录业务动作，不复述 Agent 内部事件。
 
-事件全序：单一调度器为每个 run 分配单调 `seq` 并写入事件表；跨 run 的全序由事件表的插入顺序
-（SQLite rowid）提供，父 run 与所有子 run 的事件都经同一调度器写入。读取方可以按 `seq` 在单
-run 内重放，但不得假设不同 run 的 `seq` 可比。
+事件全序：每个 run 的 emitter 持有自己的 `lastSeq` / `lastHash`，并把 durable 追加串行排队，
+保证同一 run 的 `seq` 单调、hash 链不分叉；跨 run 的全序由事件表的插入顺序（SQLite rowid）
+提供。读取方可以按 `seq` 在单 run 内重放，但不得假设不同 run 的 `seq` 可比。
 
 重放不变量：每一次 Provider 请求都能从持久事件完整重建，包括 system、投影 hash、已接纳的
 用户消息与转向指示、工具结果，以及当次生效的工具 schema 集（schemaHash）。给定 `agent_events`
@@ -807,16 +970,21 @@ run 内重放，但不得假设不同 run 的 `seq` 可比。
 
 Harness 包只定义接口，Sidecar 实现：
 
-- `agent_sessions`
-- `agent_runs`（含 `parent_run_id`、`depth`、`workflow_name`）
+- `agent_sessions`（surface、scope、标题、状态与归档标记）
+- `agent_runs`（`parent_run_id`、`depth`、`caused_by_run_id`、快照引用与租约）
 - `agent_messages`（合并后的消息）
 - `agent_events`（append-only，单调度器写入）
 - `agent_tool_invocations`
 - `agent_sandbox_runs`
-- `agent_skill_bindings`
+- `agent_skill_bindings`、`agent_skills`
 - `agent_run_inputs`（durable steer/inject inbox）
-- `agent_approvals`
-- `agent_child_results`（workflow run、child run、result schema/hash、payload、novelty）
+- `agent_approvals`、`agent_approval_proofs`
+- `agent_child_results`（父 run、child run、result schema/hash、payload、novelty）
+- `agent_session_memory`、`agent_session_images`（会话检查点与其来源图片索引）
+
+扩展管理相关表（`external_agents`、`mcp_servers`、`mcp_tools`、`custom_tools`、
+`custom_tool_versions`、`permission_policies`、`pet_extension_settings`）由扩展接入层维护，
+不属于 Harness 运行状态；其定义与接口见扩展管理技术设计。
 
 实现迁移编号预留为 `0008_agent_runtime.sql`。Phase 2 M0 使用
 `0009_live2d_documents.sql`，因此 Harness 实施计划不得占用后续编号或把 M0 的迁移向前重排。
@@ -842,11 +1010,26 @@ artifact 转为正式资产。图片生成属于业务工具（§6.4），经 To
 Harness 必须提供以下稳定接口：
 
 ```text
+GET  /api/v1/agent-runtime/capabilities
+GET  /api/v1/agent-definitions
 POST /api/v1/agent-runs
 GET  /api/v1/agent-runs/:id
+GET  /api/v1/agent-runs/:id/children
+GET  /api/v1/agent-runs/:id/approvals/pending
 POST /api/v1/agent-runs/:id/interrupt
 POST /api/v1/agent-runs/:id/resume
+POST /api/v1/agent-runs/:id/steer
+POST /api/v1/agent-runs/:id/inject-context
+POST /api/v1/agent-runs/:id/answers
 GET  /api/v1/agent-runs/:id/events
+GET  /api/v1/agent-runs/:id/events/history
+POST /api/v1/agent-approvals/:id/decide
+GET  /api/v1/agent-approvals/:id
+POST /api/v1/agent-sessions
+GET  /api/v1/agent-sessions
+GET  /api/v1/agent-sessions/:id
+PATCH  /api/v1/agent-sessions/:id
+DELETE /api/v1/agent-sessions/:id
 ```
 
 创建运行：
@@ -861,11 +1044,14 @@ interface CreateAgentRunRequest {
     connectionId: string
     modelId: string
   } | null
+  sessionId?: string
+  causedByRunId?: string
   idempotencyKey: string
 }
 ```
 
-`tool_workflow` 的 `provider` 为 `null`。返回 `AgentRunDto` 至少包含：
+`tool_workflow` 的 `provider` 为 `null`。省略 `sessionId` 时由 Harness 按 scope 建立或复用会话；
+`causedByRunId` 只记录因果，不触发自动重试。返回 `AgentRunDto` 至少包含：
 
 ```ts
 interface AgentRunDto {
@@ -890,6 +1076,8 @@ interface AgentRunDto {
   finishedAt: number | null
   parentRunId?: string | null
   depth?: number
+  sessionId?: string
+  causedByRunId?: string | null
 }
 
 interface AgentProposalOutput {
@@ -928,7 +1116,8 @@ proposal schema，再创建 `Live2DEditRun`。`Live2DEditRun.agent_run_id` 必�
 ## 14. 安全与失败策略
 
 - Provider、工具和 Skill 输出均视为不可信。
-- 工具执行前检查 schema、权限、作用域和预算。
+- Provider 重试只处理网关标记为可重试的传输错误；内容过滤、鉴权与参数错误直接终止。
+- 工具执行前检查 schema、权限、作用域和预算；宿主 hook 与完成守卫异常都按 fail closed 处理。
 - 动态脚本 fail closed。
 - 取消和超时先取消 Agent run，再终止工具和沙箱进程树。
 - Binder、Provider 和沙箱产生未知副作用时标为 `unknown_outcome`，不自动重试。
@@ -939,22 +1128,33 @@ proposal schema，再创建 `Live2DEditRun`。`Live2DEditRun.agent_run_id` 必�
 
 ## 15. 测试策略
 
-- Loop：单步、多步、tool call、非法参数、预算、取消、恢复。
-- Chunk：顺序、schema、重复 seq、断线重放和合并保存；单调度器跨 run 全序。
-- Orchestration：并行 fan-out、预算共享、深度限制、最终聚合、`waiting_child` 转换、子 run 幂等、
-  child result 去重、子失败策略、取消级联。
-- Policy / Approval：白名单外拒绝、sideEffect 决策、scope/base 校验、拒绝与超时、proof 绑定与
-  单次消费、proof 不可由模型生成。
+- Loop：单步、多步、tool call、非法参数、预算、取消、恢复、同一步骤内的 Provider 重试与
+  `api.retry` 事件、content_filter 终止。
+- Chunk：顺序、schema、重复 seq、断线重放和合并保存；同一 run 的并发追加串行化、
+  跨 run 按事件表插入顺序。
+- Orchestration：并行 fan-out、预算共享、深度限制、最终聚合、异步派发 pending 回执、
+  `waiting_child` 屏障、`child.settled` 通知、子 run 幂等、child result 去重、子失败策略、
+  取消级联。
+- Policy / Approval：白名单外拒绝、sideEffect 决策、scope/base 校验、warning 档工具冻结、
+  拒绝与超时、proof 绑定与单次消费、proof 不可由模型生成。
+- Tool hooks / Completion guard：宿主 hook 只读、异常 fail closed；宿主与编排守卫并行、
+  任一拒绝即拒绝、异常归一为 `AGENT_COMPLETION_GUARD_FAILED`。
 - Skill：hash 变化、越界文件、超大上下文、未授权工具。
 - Sandbox：网络、越界读写、子进程、超时、内存、输出炸弹和进程树终止；sandbox evidence 归属。
-- Context：投影 hash 稳定、快照冻结、预算截断顺序、超预算失败、多 Agent child result 上界。
+- Context：投影 hash 稳定、快照冻结、预算截断顺序、超预算失败、工具结果与 assistant 历史折叠、
+  折叠后重放重建、多 Agent child result 上界。
+- Session：会话检查点提交与来源 hash CAS、直接 Provider 摘要不创建 run、失败计数收敛、
+  `session.compacted` 与回放。
 - 交互：ask_user 超时与默认值、waiting_user 重启恢复、转向在步骤边界生效、补充上下文不
-  唤醒、inbox 上界、终态拒绝。
+  唤醒、inbox 上界、终态拒绝、子结算通知去重。
 - 持久执行：非终态扫描按中断分类表收敛、等待子级的父 run 恢复、SSE 断线重连、delta 合并、
   终态不可重入、重试新建 run 与因果记录。
 - Resume：base 变化转 failed、锁定块 resume 后仍受保护。
 - Audit：每个关键状态转换都有事件，敏感信息不落库；Provider 请求可离线重建并比对 hash。
 - Integration：立绘工作台与 Live2D 三阶段实际使用同一个 Harness 实例与定义注册表。
+
+单元测试与源码同目录的 `__tests__/`；跨 HTTP、SQLite、Worker 或领域的集成测试放在
+`apps/server/tests/integration/<domain>/`；脚本测试使用 `node --test`。
 
 ## 16. 分阶段落地
 
@@ -987,11 +1187,16 @@ proposal schema，再创建 `Live2DEditRun`。`Live2DEditRun.agent_run_id` 必�
 - ask_user、转向与补充上下文有界、可恢复且不能提升权限；问答结果不能充当 approval proof。
 - 工具执行前由 PolicyEngine 统一判定权限；需要确认的动作挂起为 `waiting_approval`，拒绝与超时
   都有稳定错误码与审计记录。
-- L4 级 proof 由服务端铸造、单次消费、不可由模型代签、单次消费、不可由模型代签；审计不记录 proof 明文。
+- L4 级 proof 由服务端铸造、单次消费、不可由模型代签；审计不记录 proof 明文。
 - checkpoint 在每一步边界落库；进程重启后按中断分类表恢复或收敛，有副作用中断标
   `unknown_outcome`，不自动重放。
 - 父 run 有活跃子 run 时状态为 `waiting_child`；子 run 输出只能是 child result，proposal 只由
   depth 0 的 Coordinator 产生。
 - 子失败按 `childFailurePolicy` 处理；`continue_degraded` 的 proposal 必须携带 `degradedBy`。
+- Provider 重试只发生在步骤内；每次等待都有 `api.retry` 事件，重试耗尽或内容过滤都有稳定错误码。
+- 宿主工具 hook 与完成守卫通过 `HarnessDeps` 装配，不进入 definition；守卫拒绝终止 run 并保留
+  可审计错误码。
+- Session 与 run 内历史压缩不创建额外 run，提交写 `session.compacted` / `context.assistant_compacted`，
+  重放能按事件还原同一模型请求。
 - 图片生成经 ToolGateway 的业务工具调用图片 Provider，Harness 不直接调用图片 Provider。
 - resume 遇 base 变化转 failed，绝不跨 base 重放工具结果或产出可应用候选。

@@ -1,6 +1,6 @@
 # Agent 扩展与编排管理技术设计
 
-> 状态：技术设计基线 v0.1，待实现评审
+> 状态：已实现（2026-12-13 按代码核对；未落地项在各节标注）
 >
 > 日期：2026-12-12
 >
@@ -69,15 +69,14 @@ Agent Management API
 
 ### 2.2 当前缺口
 
-1. `StudioAppShell` 仍为旧五项导航，Agent 与模型库是禁用占位。
-2. 模型供应商页面仍挂在 `/settings/providers`，页面内含第二套设置侧栏。
-3. MCP `McpSourceConfig` 只有 `command/args/env`，工厂只创建 `StdioClientTransport`。
-4. `tool_sources.kind` 的数据库约束只允许 `mcp-stdio`。
-5. MCP 没有管理路由、JSON 导入、server 测试、删除和桌宠启用。
-6. Skill 只有审批路由；没有用户目录/zip 安装、列表、删除和来源区分。
-7. Harness 启动时冻结静态定义数组；本版继续只使用静态定义。
-8. 外部 Agent 只有接口和测试骨架，没有生产检测、配置持久化或注册表装配。
-9. 没有统一资源设置、权限策略、关于信息和新页面路由。
+1. MCP server 只注册启用（PATCH）与导入预览/提交；测试、同步、删除、工具清单接口尚未注册。
+2. 自定义 MCP 行在 UI 上有删除动作，但 `DELETE /extensions/mcp-servers/:id` 尚无后端，调用会 404。
+3. Skill HTTP 安装只接受 multipart zip；目录安装只有 service 方法，没有 UI/路由。
+4. 用户自建 AgentDefinition 仍延后；Agent 列表只展示内置/外部应用状态。
+5. 扩展启停没有写 audit，也没有 `extension.*` / `external_agent.*` / `permission_policy.*` SSE 事件；
+   renderer 的扩展页面使用内联 query key，未并入统一 invalidation。
+6. 桌宠运行时仍只有 harness 骨架；`/pets` 路由不存在，侧边栏继续直接调用 `openPet()`。
+7. 外部 Agent 已具备检测与持久化，但任务监控、查询转发和摘要消费仍按后续阶段实施。
 
 ### 2.3 设计不能改变的事实
 
@@ -177,13 +176,13 @@ Claude、DeepSeek Harness 和 Codex 的共同模式是使用统一 Tool Registry
 
 ```text
 packages/contracts/src/agent/
-  extension-resource.ts
+  extensions.ts
   custom-tool.ts
-  mcp-server.ts
-  external-agent.ts
-  permissions.ts
-  extensions-api.ts
-  agents-api.ts
+  external.ts
+  agent.ts
+  operation.ts
+  agent-debug.ts
+  skill.ts
 ```
 
 并统一从 `packages/contracts/src/agent/index.ts` 再导出。
@@ -209,17 +208,11 @@ Harness 外部扩展新增：
 
 ```text
 apps/server/src/application/extensions/
-  routes/
-    resources.ts
-    custom-tools.ts
-    mcp-imports.ts
-    skill-imports.ts
-  services/
-    pet-extension-catalog.ts
-    pet-extension-settings.ts
-    custom-tools.ts
-    mcp-imports.ts
-  builtins.ts
+  routes.ts                 扩展资源与启用
+  service.ts                启停、可见性与能力校验
+  custom-tools.ts           自定义 HTTP 工具
+  mcp-imports.ts            导入预览/提交
+  pet-extension-catalog.ts  桌宠可见资源投影
   index.ts
 ```
 
@@ -249,13 +242,13 @@ apps/server/src/application/system-management/
 
 ```text
 apps/server/src/application/mcp/
-  client.ts                     transport factory
-  safe-fetch.ts                 HTTPS/loopback、DNS、重定向校验
-  server-config.ts              discriminated union 与持久化归一化
-  config-import.ts              mcpServers/servers/single 导入解析
-  mcp-server.ts                 server CRUD、同步、调用
-  json-schema.ts                继续作为 MCP 和自定义 HTTP 工具共用
-  routes.ts                     MCP server 管理与预览
+  client.ts          transport factory 与连接
+  safe-fetch.ts      HTTPS/loopback、DNS、重定向校验
+  server-config.ts   discriminated union 与持久化归一化
+  config-import.ts   mcpServers/servers/single 导入解析
+  tool-source.ts     工具发现、命名与注册
+  register.ts        启动时注册可用工具
+  json-schema.ts     MCP 与自定义 HTTP 工具共用
 ```
 
 `McpServerConfig` 改为：
@@ -312,15 +305,16 @@ apps/server/src/application/skills/
 ```text
 apps/desktop/src/renderer/studio/agent-management/
   api/
-    queries.ts
-    keys.ts
-    imports.ts
+    index.ts
+    custom-tool-secrets.ts
+    mcp-secrets.ts
   components/
-    ResourceSection.tsx
+    ManagementPage.tsx
+    PageBar.tsx
+    ResourceCard.tsx
     ResourceRow.tsx
-    PetEnableSwitch.tsx
-    ImportModal.tsx
-    AgentCard.tsx
+    Controls.tsx
+    index.ts
   index.ts
 ```
 
@@ -641,31 +635,23 @@ Content-Type: application/json
 桌宠扩展启用顺序：
 
 1. 校验资源类型与 id。
-2. 校验资源存在、未删除、未失效。
-3. 校验资源当前 hash。
-4. 校验对应 permission capability；例如远程 MCP 需要 network，stdio MCP 需要 commands。
+2. 校验资源存在且不是只读内置资源。
+3. 校验请求携带的 `contentHash` 与当前内容一致。
+4. 启用时校验资源 `status=ready`，并校验对应 permission capability；例如远程 MCP 需要
+   network，stdio MCP 需要 commands。
 5. 以 `If-Match` 更新 `pet_extension_settings.enabled`。
-6. 写入审计和系统事件。
 
-三个写入路径分别是 `/extensions/tools/:id`、`/extensions/mcp-servers/:id` 和 `/extensions/skills/:id`。`version` 对自定义工具和 Skill 必填；MCP server 无独立内容版本，省略后规范化为空字符串，仍必须提供当前 `contentHash`。
+当前实现不额外检查 MCP server 是否 `connected`、是否存在已批准工具，也不检查 Skill manifest
+允许的工具子集；这两项是待补的准入条件。三个写入路径分别是 `/extensions/tools/:id`、
+`/extensions/mcp-servers/:id` 和 `/extensions/skills/:id`。`version` 对自定义工具和 Skill 必填；
+MCP server 无独立内容版本，省略后规范化为空字符串，仍必须提供当前 `contentHash`。
 
-对 MCP server 启用时：
+当前启用/停用不写审计，也不发系统事件。
 
-- server 必须处于 `connected`。
-- 至少有一个 `approved` 且 `approved_schema_hash === schema_hash` 的工具。
-- 只把 server 加入桌宠可注册集合，不自动批准未审批工具。
-
-对 Skill 启用时：
-
-- 内容必须可加载且不是 `pending_reapproval`。
-- manifest 允许的工具必须是桌宠内置或已启用的自定义资源。
-
-外部智能体启用单独校验：
-
-- 本地进程处于 `running`。
-- `connection_status` 至少为 `monitor_only` 或 `connected`。
-- 至少一个受支持控制通道可用，且权限策略允许外部应用接入。
-- 不检查或要求 agent2live 的 Provider 模型；Claude/Codex 使用其本地进程自己的模型。
+外部智能体启用当前只做 `If-Match` 与字段 schema 校验；本地进程是否 `running`、
+`connection_status` 是否达到 `monitor_only`/`connected`、控制通道与权限策略是否允许接入，
+仍是后续要补的准入校验。无论是否启用，都不检查 agent2live 的 Provider 模型；Claude/Codex 使用
+其本地进程自己的模型。
 
 ### 7.2 停用
 
@@ -924,44 +910,33 @@ main -> sidecar: { type: "secret.store.response", id, secretRef }
 
 ### 9.4 MCP server API
 
-| 方法   | 路径                                       | 说明                       |
-| ------ | ------------------------------------------ | -------------------------- |
-| GET    | `/api/v1/extensions/mcp-servers`           | 返回桌宠管理面 server 摘要 |
-| POST   | `/api/v1/extensions/mcp-servers/:id/test`  | 连接、发现和健康检查       |
-| POST   | `/api/v1/extensions/mcp-servers/:id/sync`  | 同步工具 schema            |
-| DELETE | `/api/v1/extensions/mcp-servers/:id`       | tombstone 删除             |
-| GET    | `/api/v1/extensions/mcp-servers/:id/tools` | 查看已发现工具             |
+当前已注册：
 
-`GET /mcp-servers` 只返回 `lifecycle=active`；内部同步可以读取 tombstone 以完成清理。
+| 方法  | 路径                                            | 说明                        |
+| ----- | ----------------------------------------------- | --------------------------- |
+| GET   | `/api/v1/extensions/pet-resources`              | 工具、MCP、Skill 的统一投影 |
+| PATCH | `/api/v1/extensions/mcp-servers/:id`            | 启用/停用                   |
+| POST  | `/api/v1/extensions/mcp-server-imports/preview` | 解析导入并预览              |
+| POST  | `/api/v1/extensions/mcp-server-imports/commit`  | 提交导入                    |
+
+`GET /extensions/pet-resources` 只投影 `lifecycle=active`。以下接口尚未注册，UI 暂不应暴露对应动作：
+`GET /extensions/mcp-servers`、`POST /extensions/mcp-servers/:id/test`、
+`POST /extensions/mcp-servers/:id/sync`、`DELETE /extensions/mcp-servers/:id`、
+`GET /extensions/mcp-servers/:id/tools`。
 
 ## 10. Skill 安装与删除
 
 ### 10.1 预览请求
 
-使用现有 multipart：
+HTTP 只接受 multipart zip：
 
 ```http
 POST /api/v1/extensions/skill-imports/preview
 Content-Type: multipart/form-data
 ```
 
-metadata：
-
-```json
-{
-  "importKind": "directory",
-  "rootField": "skill"
-}
-```
-
-或：
-
-```json
-{
-  "importKind": "zip",
-  "fileField": "archive"
-}
-```
+文件字段为 `archive`。目录安装只存在于 `SkillInstaller.previewDirectory` 服务方法，当前没有 HTTP
+路由或 UI 入口；需要目录安装时再补 multipart 目录上传或本地路径选择。
 
 预览返回：
 
@@ -1021,18 +996,19 @@ zip 解压不使用无上限内存展开：
 - 解压后单文件上限 1 MiB。
 - 解压后总大小上限 8 MiB。
 - 文件数上限 200。
-- 路径深度上限 4。
 - 压缩比上限 100。
 - 拒绝绝对路径、`..`、反斜杠、NUL、符号链接条目和重复路径。
 
-实现放在隔离 worker 或 child process，并设置内存与时间上限。`fflate` 从 devDependency 提升为 runtime dependency；若解压阶段无法在分配前检查总量，必须改为流式 zip reader。不得用 `unzipSync` 直接解压用户 zip。
+当前实现使用 `fflate.unzipSync` 在 sidecar 进程内解压，解压前检查 zip 目录与每个条目的声明大小，
+尚未限制路径深度，也没有放入隔离 worker。后续如需把深度、内存与实测解压总量作为硬约束，应改为
+流式 zip reader 并在 worker 中执行；在此之前该安装入口只面向用户手动选择的本地 Skill 包。
 
 ### 10.4 API
 
 | 方法   | 路径                                       | 说明             |
 | ------ | ------------------------------------------ | ---------------- |
 | GET    | `/api/v1/extensions/skills`                | 桌宠可见技能摘要 |
-| POST   | `/api/v1/extensions/skill-imports/preview` | 目录或 zip 预览  |
+| POST   | `/api/v1/extensions/skill-imports/preview` | zip 预览         |
 | POST   | `/api/v1/extensions/skill-imports`         | 安装             |
 | DELETE | `/api/v1/extensions/skills/:id/:version`   | tombstone 删除   |
 
@@ -1057,10 +1033,10 @@ zip 解压不使用无上限内存展开：
 
 智能体列表 API：
 
-| 方法 | 路径                 | 说明                     |
-| ---- | -------------------- | ------------------------ |
-| GET  | `/api/v1/agents`     | 内置与本地进程智能体列表 |
-| GET  | `/api/v1/agents/:id` | 读取只读配置或进程状态   |
+| 方法 | 路径                          | 说明                     |
+| ---- | ----------------------------- | ------------------------ |
+| GET  | `/api/v1/agents`              | 内置与本地进程智能体列表 |
+| GET  | `/api/v1/external-agents/:id` | 读取只读配置或进程状态   |
 
 External Agent DTO 包含 `source=external`、`app`、`detectionStatus`、`processStatus`、`connectionStatus`、`controlChannels`、`monitorEnabled` 与 `queryForwardEnabled`，不包含账号或凭据字段。
 
@@ -1141,7 +1117,7 @@ UI 展示映射：
 
 生产外部运行器实现 `ExternalAgentAdapter`，有两种接入模式：
 
-1. **监听模式：** 不向 Claude/Codex 发任务，只通过受支持 Hook/事件接口接收任务开始、等待、完成、失败和摘要，形成 `AgentTaskProjection`。
+1. **监听模式：** 不向 Claude/Codex 发任务，只通过受支持 Hook/事件接口接收任务开始、等待、完成、失败和摘要，形成 durable `external_agent.summary` 事件。
 2. **转发模式：** agent2live 把 query、工作目录和显式上下文交给用户已有的本地进程，等待该进程返回终态摘要或引用；完整 transcript 留在外部进程。
 
 实现规则：
@@ -1239,9 +1215,9 @@ GET /api/v1/extensions/pet-resources
 - `/agents` → 模型与智能体
 - `/settings`、`/settings/*` → 设置
 - `/`、`/characters/*` → 角色
-- `/pets/*` → 桌宠
 
-桌宠入口导航到 `/pets`，不再直接调用 `openPet()`。Pet 打开动作由桌宠列表或设置页承担。
+当前没有 `/pets/*` 路由；侧边栏的桌宠入口直接调用 `window.agent2live.openPet()` 打开独立窗口。
+桌宠列表页属于后续阶段。
 
 图标：
 
@@ -1274,25 +1250,27 @@ GET /api/v1/extensions/pet-resources
 
 ```text
 apps/desktop/src/renderer/studio/assets/providers/
-  deepseek.svg
-  zhipu.svg
-  volcengine.svg
-  kimi.svg
-  qwen.svg
-  minimax.svg
+  deepseek-color.svg
+  zhipu-color.svg
+  volcengine-color.svg
+  kimi-color.svg
+  qwen-color.svg
+  minimax-color.svg
+  anthropic.svg
+  openai.svg
 ```
 
 映射键直接使用 `FIXED_PROVIDER_PRESETS` 的 id：
 
-| Preset id         | 资产              |
-| ----------------- | ----------------- |
-| `deepseek-chat`   | `deepseek.svg`    |
-| `zhipu-vision`    | `zhipu.svg`       |
-| `volcengine-ark`  | `volcengine.svg`  |
-| `kimi-chat`       | `kimi.svg`        |
-| `qwen-chat`       | `qwen.svg`        |
-| `minimax-chat`    | `minimax.svg`     |
-| `custom` 或未知值 | 字母圆形 fallback |
+| Preset id         | 资产                   |
+| ----------------- | ---------------------- |
+| `deepseek-chat`   | `deepseek-color.svg`   |
+| `zhipu-vision`    | `zhipu-color.svg`      |
+| `volcengine-ark`  | `volcengine-color.svg` |
+| `kimi-chat`       | `kimi-color.svg`       |
+| `qwen-chat`       | `qwen-color.svg`       |
+| `minimax-chat`    | `minimax-color.svg`    |
+| `custom` 或未知值 | 字母圆形 fallback      |
 
 只使用有明确再分发许可的本地资源；默认 fallback 使用 UI token 生成的字母圆形，不远程加载品牌素材。
 
@@ -1307,25 +1285,10 @@ apps/desktop/src/renderer/studio/assets/providers/
 
 ### 14.5 查询与状态
 
-新增 `queryKeys`：
-
-```ts
-extensions: ['extensions'],
-petResources: ['extensions', 'pet-resources'],
-agents: ['agents'],
-externalAgents: ['external-agents'],
-permissionPolicies: ['system', 'permission-policies'],
-about: ['system', 'about']
-```
-
-SSE：
-
-- `extension.resource.changed`
-- `extension.setting.changed`
-- `external_agent.changed`
-- `permission_policy.changed`
-
-`invalidateForEvent` 在 `system` scope 下同时失效对应 query root。页面操作后仍先由响应更新/失效，SSE 只用于跨窗口与后台同步。
+当前页面使用组件内联 query key（如 `['extensions','pet-resources']`、`['agents']`），尚未收敛到
+集中 `queryKeys`。扩展启停、外部 Agent 与权限变更没有对应 SSE 事件；`invalidateForEvent` 仍只
+处理 character/project/job/system scope。页面操作后依赖 mutation 响应刷新，跨窗口同步需要手动
+刷新。扩展事件与统一 invalidation 是后续缺口，不应在文档或测试中假定已存在。
 
 ### 14.6 视觉约束
 
@@ -1397,6 +1360,7 @@ SSE：
 - `permission_policy.changed`
 
 审计只记录 id、hash、结果、动作类型和稳定错误码，不记录 secret、headers、完整 manifest 或用户指令正文。
+当前扩展启停、外部 Agent 更新与权限策略修改尚未写入这些审计动作；此清单是待实现的安全要求。
 
 ## 16. 错误与恢复
 
@@ -1407,15 +1371,17 @@ SSE：
 | `PET_RESOURCE_NOT_FOUND`       | 404  | 桌宠资源不存在             |
 | `PET_RESOURCE_DISABLED`        | 409  | 资源未启用                 |
 | `PET_RESOURCE_HASH_CHANGED`    | 409  | 内容 hash 变化             |
-| `PET_RESOURCE_IN_USE`          | 409  | 删除时仍有活跃引用         |
 | `PET_RESOURCE_SCOPE_DENIED`    | 403  | 自定义资源被请求用于工作台 |
 | `MCP_IMPORT_INVALID`           | 422  | JSON 或传输配置无效        |
 | `MCP_TRANSPORT_UNSUPPORTED`    | 422  | 当前构建不支持该传输       |
 | `MCP_CONNECTION_FAILED`        | 503  | 预览/测试连接失败          |
-| `SKILL_PACKAGE_INVALID`        | 422  | 目录或 zip 安全检查失败    |
-| `SKILL_PACKAGE_TOO_LARGE`      | 413  | 技能包超限                 |
+| `SKILL_INVALID`                | 422  | Skill 结构或文件不合法     |
+| `SKILL_HASH_CHANGED`           | 409  | 内容 hash 变化             |
 | `EXTERNAL_AGENT_NOT_DETECTED`  | 404  | 外部应用未安装             |
 | `EXTERNAL_AGENT_NOT_CONNECTED` | 409  | 外部应用未连接             |
+
+已知缺口：安装器的 `SKILL_PACKAGE_INVALID` / `SKILL_PACKAGE_TOO_LARGE` 尚未登记到错误注册表，
+HTTP 层会落成 `SYS_INTERNAL`；`PET_RESOURCE_IN_USE` 也没有实现。两者登记前不能作为稳定 API 错误。
 
 恢复规则：
 
@@ -1445,7 +1411,7 @@ SSE：
 - schema 漂移只撤销受影响工具。
 - MCP server 删除 tombstone 不打断已运行任务。
 - `connection_status` 不包含 `disabled`；启用状态只能从 `pet_extension_settings.enabled` 读取。
-- 0022 数据迁移后只保留 `mcp_servers`/`mcp_tools` 目标名称，旧 `tool_sources`/`tool_definitions` 不进入新 API。
+- 0023 数据迁移后只保留 `mcp_servers`/`mcp_tools` 目标名称，旧 `tool_sources`/`tool_definitions` 不进入新 API。
 - 同名 server 使用不同 id 时按显式 `create` 处理，不得静默覆盖已有配置。
 - 内置 server 的写启用请求被拒绝，也不创建 `pet_extension_settings` 行。
 - 过期 `contentHash` 的启用请求返回稳定冲突错误，不更新 `enabled`。

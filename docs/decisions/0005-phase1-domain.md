@@ -1,6 +1,8 @@
 # ADR 0005: Phase 1 domain model
 
-Status: accepted
+状态：已接受
+
+日期：2026-11-14
 
 ## Decisions
 
@@ -28,16 +30,18 @@ Status: accepted
 5. **Jobs are the only side-effect entry point.** "Ask the AI" only creates a
    job and returns 202; it never calls a model inside the HTTP request. Job
    failure leaves drafts and versions untouched.
-6. **`generation_jobs` does not duplicate `status`.** The status in the draft
-   data model is derived from `jobs`; Phase 1 triggers/views stay compatible, and
-   the service layer returns the derived status via a join.
-7. **Added table fields.** `prompt_suggestions` gains `base_kind`,
-   `base_draft_id`, `base_draft_revision`, `context_json`, and an exactly-one
-   CHECK. `prompt_reverse_results` is a new table. `prompt_versions` and
-   `art_versions` gain `version_number`. `prompt_drafts` gains `content_hash`.
-   `asset_links` gains `locked`. `jobs` gains `side_effect`,
-   `cancel_requested_at`, and `next_attempt_at`. All are backward-compatible
-   extensions.
+6. **`generation_jobs` keeps its own status.** The table stores
+   `queued/running/succeeded/failed/cancelled/unknown_outcome` plus
+   `agent_run_id`, attempts and error/checkpoint JSON; the service layer treats
+   this row as the generation view rather than deriving status from `jobs`.
+7. **Added table fields.** `prompt_suggestions` has `agent_run_id`,
+   `base_kind`, `base_version_id`, `base_draft_id`, `base_draft_revision`,
+   `base_content_hash`, `operations_json`, `warnings_json` and `intent`, with an
+   exactly-one base CHECK. `prompt_reverse_results` and `prompt_sync_results`
+   are dedicated result tables. `prompt_versions` and `art_versions` gain
+   `version_number`. `prompt_drafts` gains `content_hash`. `asset_links` gains
+   `locked`. `jobs` gains `side_effect`, `cancel_requested_at`, and
+   `next_attempt_at`.
 8. **Secret storage.** Phase 1 implements the vault as an Electron
    `safeStorage`-encrypted local file (backed by the macOS Keychain); the sidecar
    requests secrets from Main over the `utilityProcess` parentPort. The database
@@ -55,13 +59,12 @@ Status: accepted
     `prompt_input_submissions.character_brief_version_id`; later brief updates do
     not change old prompts or old art. A brief and references must not both be
     absent, so an image-only character is allowed.
-12. **An ArtVersion's multiple references are a first-class snapshot.** The main
-    table stores no `reference_asset_id`; all references live in `asset_links`
-    with `owner_type='art_version'`, `sort_order`, `is_primary`, `role`, `note`,
-    `weight`, and `locked`. Adopting a candidate makes the candidate image the
-    new ArtVersion's primary and copies the previous active version's other
-    references in order. Reference revision creates a new ArtVersion and never
-    mutates links in place.
+12. **ArtVersion stores only the final artwork and its source.** References are
+    owned by immutable PromptVersion rows and their ordered
+    `asset_links(owner_type='prompt_version')`; ArtVersion has a single
+    `artwork_asset_id`, plus generation/fork provenance. Reference changes
+    create a new PromptVersion, and adopting a candidate never mutates existing
+    links in place.
 13. **Generation requests are frozen at enqueue time.** A generation job row
     stores `base_art_version_id` and `request_json` (the complete ordered
     references, collapse/truncation report, and PromptVersion hash). Workers
@@ -105,18 +108,28 @@ Status: accepted
 - A prompt input fixes `character_brief_version_id`; an inline brief is materialized into a version before the submission row is inserted.
 - Brief text never enters logs, SSE payloads, or provider invocation metadata beyond the provider request body.
 
-## ArtVersion reference semantics
+## Prompt reference and ArtVersion semantics
 
-- `asset_links.owner_type='art_version'` is the only source of truth for an ArtVersion's references; `art_versions` has no `reference_asset_id`.
-- A valid set has 1..14 links, exactly one primary, primary order 0, auxiliary orders 1..N-1, unique assets, role from `ART_VERSION_REFERENCE_ROLES`, and weight 0.1..2.
-- Revisions replace the whole set and create a new ArtVersion; source version links are never mutated.
-- Candidate adoption uses the candidate asset as primary and copies the base active version's other links in order.
-- Fork copies every link with new link IDs and the same asset IDs/blob hashes.
+- Ordered references belong to the immutable PromptVersion:
+  `asset_links(owner_type='prompt_version')` is the source of truth, with unique
+  assets and `sort_order` 0..N-1. `promptReferenceSchema` has no primary flag.
+- A generation request snapshots PromptVersion, optional base ArtVersion and the
+  compiled provider request in `generation_jobs`.
+- ArtVersion stores only `artwork_asset_id` plus generation/fork provenance; it
+  has no reference set and no `reference_asset_id`.
+- Candidate adoption creates a new ArtVersion and a new active pointer; reference
+  revision creates a new PromptVersion. Source links are never mutated.
+- Fork copies PromptVersion links with new link IDs and the same asset IDs/blob
+  hashes.
 
 ## Deviations from the data-model draft
 
-- `generation_jobs.status` is derived from `jobs.status`; no duplicated column.
-- `prompt_suggestions` supports draft bases with three added base fields, `context_json` for brief projection audit, and an exactly-one CHECK.
+- `generation_jobs` keeps its own `status` column plus `agent_run_id`,
+  `attempts`, `error_json` and `checkpoint_json`; it is not derived from `jobs`.
+- `prompt_suggestions` supports draft bases with `base_draft_revision`,
+  `base_draft_row_version`, `base_content_hash`, `operations_json`,
+  `warnings_json`, `intent`, and an exactly-one base CHECK; it has no
+  `context_json`.
 - `prompt_reverse_results` is added for asynchronous reverse outputs.
 - `version_number` is added to prompt and art versions for UI labels.
 - `prompt_drafts.content_hash`, `asset_links.locked` are added.

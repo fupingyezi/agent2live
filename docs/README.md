@@ -17,6 +17,7 @@
 - [Live2D 四段工作台](./architecture/2026-11-26-live2d-four-stage-workbench.md)
 - [Live2D 可编辑文档数据模型](./architecture/2026-11-27-live2d-document-model.md)
 - [全项目统一 Agent Harness](./architecture/2026-11-28-agent-harness.md)
+- [Agent 调试台](./architecture/2026-12-04-agent-debug-console.md)
 - [Agent 运行流渲染](./architecture/2026-12-07-agent-run-rendering.md)
 - [Agent 扩展与编排管理技术设计](./architecture/2026-12-12-agent-infrastructure-management.md)
 - [阶段路线图](./architecture/roadmap.md)
@@ -24,19 +25,34 @@
 ### Harness 调研
 
 - [Claude、DeepSeek Harness 与 Codex 外部工具机制](./research/2026-12-12-harness-tool-extension-survey.md)
+- [Agent Harness 循环与工具链分析](./research/2026-12-12-agent-harness-loop-analysis.md)
 
 ### 架构决策
 
-- [ADR 索引](./decisions/)
+- [ADR 0001：Cubism 运行时](./decisions/0001-cubism-runtime.md)
+- [ADR 0002：Agent 运行时](./decisions/0002-agent-runtime.md)
+- [ADR 0003：Phase 0 门禁策略](./decisions/0003-phase0-gate-policy.md)
+- [ADR 0004：Phase 0 范围](./decisions/0004-phase0-scope.md)
+- [ADR 0005：Phase 1 领域模型](./decisions/0005-phase1-domain.md)
+- [ADR 0006：单用户工作区](./decisions/0006-single-user-workspace.md)
 - [ADR 0007：Live2D 项目版本](./decisions/0007-live2d-project-versions.md)
 - [ADR 0008：Live2D 可编辑文档](./decisions/0008-live2d-editable-documents.md)
 - [ADR 0009：统一 Agent Runtime](./decisions/0009-unified-agent-runtime.md)
 - [ADR 0010：领域优先的 Sidecar 目录](./decisions/0010-domain-oriented-sidecar-layout.md)
 - [ADR 0011：Agent 预算软收尾](./decisions/0011-agent-budget-soft-stop.md)
+- [ADR 0012：Agent Provider 步骤内重试](./decisions/0012-agent-provider-in-step-retry.md)
 
-## 2. 当前 Phase 2 实施计划
+### 版本、契约与 API
 
-实施计划属于执行工作区，位于 `docs/superpowers/plans/`，不进入 git：
+- [已验证依赖版本](./versions.md)
+- [See-through worker 契约](./contracts/see-through-worker-v1.md)
+- [本地 API 与 OpenAPI 说明](./api/README.md)
+- [OpenAPI 文档](./api/openapi.json)
+
+## 2. Phase 2 历史实施计划
+
+实施计划属于本地执行工作区，位于 `docs/superpowers/plans/`，不进入 git；以下链接只在本地工作区
+可用，干净检出中不存在这些文件：
 
 - [M0：基础数据、版本与文档](./superpowers/plans/2026-11-27-phase2-m0-foundation.md)
 - [M1：立绘准备](./superpowers/plans/2026-11-27-phase2-m1-preparation.md)
@@ -47,33 +63,33 @@
 - [M6：集成与门禁](./superpowers/plans/2026-11-27-phase2-m6-integration-gate.md)
 - [Phase 2 Live2D UI 优化](./superpowers/plans/2026-11-29-phase2-live2d-ui-optimization.md)
 
-Agent Harness 已按 [统一 Agent Harness 设计](./architecture/2026-11-28-agent-harness.md)
-完成核心实现。旧简化实施计划已经删除，Phase 2 M0–M6 已按实际运行时接口重新对齐，计划状态为
-“待实施”而不是“已完成”。
+Phase 2 M0–M6 已实现：Live2D 领域、四段工作台、E2E 与本地 `phase2:gate` 证据均已存在，最近
+一次本地 gate 结果为 pass。实施计划只保留为历史执行材料，不再代表待办状态。
 
-### 实施顺序
+### 历史执行顺序
 
-1. 执行 Phase 2 M0：Live2D 项目版本、可编辑文档、构建快照和 Live2D Harness 域注册。
+1. Phase 2 M0：Live2D 项目版本、可编辑文档、构建快照和 Live2D Harness 域注册。
 2. 按顺序执行 M1–M6。
-3. 每完成一个 M 计划执行一次审查；最终以 `phase2:gate` 和 `handoff_ready` 证据结束。
+3. 每个 M 计划执行一次审查；最终以 `phase2:gate` 和 `handoff_ready` 证据结束。
 
-M0 不依赖模型调用；后续阶段只向同一个 Harness 追加定义、工具、快照解析和 base 校验，禁止
+Agent Harness 已按 [统一 Agent Harness 设计](./architecture/2026-11-28-agent-harness.md)
+完成核心实现并持续扩展；所有阶段只向同一个 Harness 追加定义、工具、快照解析和 base 校验，不
 再建运行循环。
 
 ## 3. 目录职责
 
-| 目录                      | 内容                             | 是否进入 git |
-| ------------------------- | -------------------------------- | ------------ |
-| `docs/architecture/`      | 当前产品与技术事实、路线图       | 是           |
-| `docs/decisions/`         | 已接受的架构决策                 | 是           |
-| `docs/contracts/`         | 对外协议与格式                   | 是           |
-| `docs/api/`               | API 说明和 OpenAPI               | 是           |
-| `docs/research/`          | 研究记录，不构成实现承诺         | 是           |
-| `docs/templates/`         | 架构、ADR 和实施计划模板         | 是           |
-| `docs/plans/`             | Phase 0/1 历史实施材料与本地证据 | 否           |
-| `docs/superpowers/plans/` | 当前逐任务实施计划               | 否           |
-| `docs/plans/evidence/`    | Gate 和 E2E 生成的证据           | 否           |
-| `docs/reviews/`           | 本地评审记录                     | 否           |
+| 目录                      | 内容                       | 是否进入 git |
+| ------------------------- | -------------------------- | ------------ |
+| `docs/architecture/`      | 当前产品与技术事实、路线图 | 是           |
+| `docs/decisions/`         | 已接受的架构决策           | 是           |
+| `docs/contracts/`         | 对外协议与格式             | 是           |
+| `docs/api/`               | API 说明和 OpenAPI         | 是           |
+| `docs/research/`          | 研究记录，不构成实现承诺   | 是           |
+| `docs/templates/`         | 架构、ADR 和实施计划模板   | 是           |
+| `docs/plans/`             | 历史实施材料与本地证据     | 否           |
+| `docs/superpowers/plans/` | 本地逐任务实施计划（历史） | 否           |
+| `docs/plans/evidence/`    | Gate 和 E2E 生成的证据     | 否           |
+| `docs/reviews/`           | 本地评审记录               | 否           |
 
 ## 4. 文档规则
 

@@ -28,7 +28,8 @@ export interface SessionHistoryDeps {
   definitionOf: (definitionId: string, definitionVersion: string) => AgentDefinition | null
   compactSession: (
     run: AgentRunRecord,
-    projection: SessionMemoryProjection
+    projection: SessionMemoryProjection,
+    signal: AbortSignal
   ) => Promise<AgentSessionMemory | null>
 }
 
@@ -76,7 +77,8 @@ async function recalledImagesMessage(
  */
 export async function prepareSessionHistory(
   deps: SessionHistoryDeps,
-  run: AgentRunRecord
+  run: AgentRunRecord,
+  signal: AbortSignal = new AbortController().signal
 ): Promise<{ messages: AgentMessage[]; memory: AgentSessionMemory | null }> {
   const runs = await deps.runStore.listSessionRuns(run.sessionId)
   const prior = runs.filter(
@@ -144,10 +146,8 @@ export async function prepareSessionHistory(
   const beforeCompaction = checkpoint === null ? window : [checkpoint, ...window]
   const estimatedBefore = estimateHistoryTokens(beforeCompaction)
   if (tailProjection.throughRunId !== null && estimatedBefore >= budget * SESSION_COMPACT_RATIO) {
-    const compacted = await deps.compactSession(run, {
-      ...tailProjection,
-      estimatedTokens: estimatedBefore
-    })
+    const projection = { ...tailProjection, estimatedTokens: estimatedBefore }
+    const compacted = await deps.compactSession(run, projection, signal)
     if (compacted !== null) {
       activeMemory = compacted
       checkpoint = sessionCheckpointMessage(compacted)

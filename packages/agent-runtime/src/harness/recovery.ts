@@ -5,7 +5,8 @@ import {
   type AgentDefinition,
   type AgentRunRecord,
   type AgentRunStore,
-  type Clock
+  type Clock,
+  type PersistedAgentEvent
 } from '../contracts'
 import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
 import type { ChunkEmitter } from '../events/emitter'
@@ -233,6 +234,25 @@ export async function recoverInterruptedCalls(
   return true
 }
 
+/** 旧同步派发仍要求重放成功；异步派发已有 pending 回执，父循环可以直接续跑。 */
+function shouldRemainWaiting(recovered: boolean, pendingDispatch: boolean): boolean {
+  return !recovered && !pendingDispatch
+}
+
+/** 派发工具已返回 pending 回执：子 run 仍需等待，父循环可以安全续跑。 */
+function hasPendingDispatch(events: readonly PersistedAgentEvent[]): boolean {
+  for (const event of events) {
+    if (event.kind !== 'tool.result') continue
+    const payload = event.payload as Record<string, unknown> | null
+    const result = payload?.['result']
+    if (result === null || typeof result !== 'object') continue
+    const wrapper = result as Record<string, unknown>
+    const receipt = (wrapper['output'] ?? wrapper) as Record<string, unknown>
+    if (receipt['status'] === 'pending') return true
+  }
+  return false
+}
+
 async function performResume(deps: RecoveryDeps, runId: string): Promise<AgentRunRecord> {
   const run = await deps.host.requireRun(runId)
   // 终态 run 不再接受任何推进请求：恢复一个已经收敛的运行只会掩盖调用方的状态误判。
@@ -252,7 +272,9 @@ async function performResume(deps: RecoveryDeps, runId: string): Promise<AgentRu
   if (run.status === 'waiting_child') {
     const definition = deps.host.findDefinition(run.definitionId, run.definitionVersion)
     if (!definition) return deps.host.requireRun(runId)
-    if (!(await recoverInterruptedCalls(deps, run, definition))) return deps.host.requireRun(runId)
+    const pendingDispatch = hasPendingDispatch(await deps.runStore.readEvents(runId, 0))
+    const recovered = await recoverInterruptedCalls(deps, run, definition)
+    if (shouldRemainWaiting(recovered, pendingDispatch)) return deps.host.requireRun(runId)
     const latest = await deps.host.requireRun(runId)
     if (latest.status === 'waiting_child') await deps.host.transition(runId, 'running')
     const current = await deps.host.requireRun(runId)

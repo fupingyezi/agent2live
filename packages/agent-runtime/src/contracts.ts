@@ -67,7 +67,10 @@ export interface ProviderResponseSchemaFormat {
 }
 
 export type ProviderResponseFormat = 'json' | ProviderResponseSchemaFormat
-export type ProviderFinishReason = 'stop' | 'length' | 'tool_calls' | 'other'
+export type ProviderFinishReason = 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other'
+
+/** 子 run 的终态；派发回执与结算事件共用，pending 不属于终态。 */
+export type AgentChildTerminalStatus = 'completed' | 'failed' | 'cancelled' | 'unknown_outcome'
 
 export interface AgentOutputIssue {
   path: string
@@ -134,6 +137,8 @@ export type AgentChunkBody =
       retainedText?: string
       /** 持久 inbox 中被这条消息消费的输入；用于崩溃后对账去重。 */
       inputIds?: string[]
+      /** 本条消息向模型确认的子 run 结算调用；恢复时据此去重。 */
+      childCallIds?: string[]
     }
   | {
       kind: 'assistant.message'
@@ -182,6 +187,24 @@ export type AgentChunkBody =
       /** 本边界模型实际读取的快照引用 hash；null 表示上下文内联在 run 行里。 */
       snapshotRefHash: string | null
     }
+  | {
+      kind: 'session.compacted'
+      sessionId: string
+      sourceHash: string
+      throughRunId: string
+      summaryRunId: null
+      tokenCount: number
+      inputTokens: number | null
+      outputTokens: number | null
+    }
+  | {
+      kind: 'child.settled'
+      childRunId: string
+      callId: string
+      status: AgentChildTerminalStatus
+      resultHash: string | null
+      errorCode: string | null
+    }
   | { kind: 'usage'; usage: AgentUsage }
   | {
       kind: 'budget.warning'
@@ -200,12 +223,30 @@ export type AgentChunkBody =
       replacedCallIds: string[]
     }
   | {
+      kind: 'context.assistant_compacted'
+      /** 被折叠的 assistant.message 事件 seq；按持久链定位消息。 */
+      replacedAssistantSeqs: number[]
+      freedTokens: number
+    }
+  | {
       kind: 'skill.loaded'
       skills: Array<{ id: string; version: string; hash: string; status: LoadedSkill['status'] }>
       // detail 只携带定位信息（如两侧 hash），用于从事件核对漂移原因。
       rejected: Array<{ id: string; version: string; reason: SkillRejectionReason; detail?: string }>
       // 未在清单声明的文件只记录路径，用于事后核对内容是否被忽略；不包含正文。
       ignored: Array<{ id: string; version: string; path: string }>
+    }
+  /** Provider 可重试失败后的等待记录；同一 step 内可出现多条。 */
+  | {
+      kind: 'api.retry'
+      code: string
+      /** 第几次重试，从 1 起。 */
+      attempt: number
+      /** 额外尝试次数；本 step 的总请求数为 maxRetries + 1。 */
+      maxRetries: number
+      delayMs: number
+      retryAfterMs: number | null
+      stepIndex: number
     }
   | { kind: 'error'; code: string; retryable: boolean; details?: unknown }
 
@@ -252,7 +293,11 @@ const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
   'budget.soft_stop': true,
   'context.truncated': true,
   'context.compacted': true,
+  'context.assistant_compacted': true,
   'skill.loaded': true,
+  'api.retry': true,
+  'child.settled': true,
+  'session.compacted': true,
   error: true
 }
 
@@ -342,6 +387,16 @@ export interface AgentDefinitionLimits {
   maxOutputTokens?: number
   /** Provider 因输出上限截断时，允许追加的续写轮数；默认 3。 */
   maxOutputContinuations?: number
+  /** Provider 可重试失败（429/5xx/超时）的额外尝试次数；默认 2，不含首次请求；0 表示关闭重试。 */
+  maxApiRetries?: number
+  /** 退避基数，第 n 次等待为 base * 2^(n-1)；默认 500ms。 */
+  apiRetryBaseMs?: number
+  /** warning 阶段是否冻结宿主声明的高成本工具；默认 false。 */
+  budgetWarningFreezeTools?: boolean
+  /** 运行时媒体跨步保留数；默认 2，上限 10。 */
+  runtimeMediaMaxSteps?: number
+  /** 单条工具结果对模型可见的字节上限；完整结果仍持久化供读取。 */
+  toolResultModelVisibleBytes?: number
   approvalTimeoutMs?: number
   costBudget?: { meter: 'usd' | 'tokens'; limit: number }
 }
@@ -454,6 +509,7 @@ export type PolicyRuleId =
   | 'APPROVAL_ALWAYS'
   | 'APPROVAL_POLICY_WRITE'
   | 'PROOF_REQUIRED'
+  | 'BUDGET_FROZEN'
   | 'DEFAULT_ALLOW'
 
 /** 三态决策：拒绝携带可回给模型的结构化错误码，审批声明是否需要一次性 proof。 */
@@ -505,10 +561,39 @@ const DISPATCH_NODE_TYPES: readonly DispatchNodeType[] = [
   'join'
 ]
 
-/** 与角色无关的约束：预算、输出契约与提问策略。 */
-function validateCommonDefinition(definition: AgentDefinition): string[] {
+/** 重试配置允许 0 次重试；仍要求整数并在上限内。 */
+function invalidApiRetryLimitOf(limits: AgentDefinitionLimits): boolean {
+  const invalidRetries =
+    limits.maxApiRetries !== undefined &&
+    (!Number.isInteger(limits.maxApiRetries) || limits.maxApiRetries < 0 || limits.maxApiRetries > 5)
+  const invalidBase =
+    limits.apiRetryBaseMs !== undefined &&
+    (!Number.isInteger(limits.apiRetryBaseMs) || limits.apiRetryBaseMs <= 0)
+  return invalidRetries || invalidBase
+}
+
+/** 媒体步数与工具结果可见上限只接受正整数；媒体步数另有 10 的上界。 */
+function invalidContextLimitsOf(limits: AgentDefinitionLimits): string[] {
   const errors: string[] = []
-  const { limits } = definition
+  if (
+    limits.runtimeMediaMaxSteps !== undefined &&
+    (!Number.isInteger(limits.runtimeMediaMaxSteps) ||
+      limits.runtimeMediaMaxSteps <= 0 ||
+      limits.runtimeMediaMaxSteps > 10)
+  ) {
+    errors.push('RUNTIME_MEDIA_LIMIT_INVALID')
+  }
+  if (
+    limits.toolResultModelVisibleBytes !== undefined &&
+    (!Number.isInteger(limits.toolResultModelVisibleBytes) || limits.toolResultModelVisibleBytes <= 0)
+  ) {
+    errors.push('TOOL_RESULT_LIMIT_INVALID')
+  }
+  return errors
+}
+
+/** 预算项错误按类型归码：正数约束与重试范围分开，调用方只消费错误列表。 */
+function limitsErrorsOf(limits: AgentDefinitionLimits): string[] {
   const optionalLimits = [
     limits.contextBudgetTokens,
     limits.maxOutputTokens,
@@ -523,9 +608,23 @@ function validateCommonDefinition(definition: AgentDefinition): string[] {
   const invalidSoftStopRatio =
     limits.softStopWallTimeRatio !== undefined &&
     (limits.softStopWallTimeRatio <= 0 || limits.softStopWallTimeRatio > 1)
+  const errors: string[] = []
+  // 重试次数允许 0（关闭重试），因此不能并入只校验正数的 optionalLimits。
   if (limits.maxWallTimeMs <= 0 || invalidOptionalLimit || invalidContinuationLimit || invalidSoftStopRatio) {
     errors.push('LIMITS_NOT_POSITIVE')
   }
+  if (invalidApiRetryLimitOf(limits)) {
+    errors.push('API_RETRY_LIMIT_INVALID')
+  }
+  errors.push(...invalidContextLimitsOf(limits))
+  return errors
+}
+
+/** 与角色无关的约束：预算、输出契约与提问策略。 */
+function validateCommonDefinition(definition: AgentDefinition): string[] {
+  const errors: string[] = []
+  const { limits } = definition
+  errors.push(...limitsErrorsOf(limits))
   if (definition.proposalSchema.trim().length === 0) {
     errors.push('PROPOSAL_SCHEMA_REQUIRED')
   }

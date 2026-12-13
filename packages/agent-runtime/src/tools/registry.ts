@@ -63,10 +63,10 @@ function canonicalHashOrNull(value: unknown): string | null {
   }
 }
 
-export function createToolRegistry(): ToolRegistry {
+export function createToolRegistry(hostHooks: readonly ToolHook[] = []): ToolRegistry {
   const tools = new Map<string, RegisteredTool>()
   const prepared = new WeakMap<PreparedToolCall, RegisteredTool>()
-  const hooks: ToolHook[] = []
+  const hooks: ToolHook[] = [...hostHooks]
   const key = (id: string, version: string): string => `${id}@${version}`
 
   const byId = (toolId: string, version?: string): RegisteredTool | null => {

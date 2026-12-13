@@ -19,6 +19,7 @@ import {
   type SkillStore,
   type SnapshotProvider,
   type ToolHandle,
+  type ToolHook,
   type ToolSideEffect
 } from '@agent2live/agent-runtime'
 import type { AgentDomainRegistration, AgentInvocationTracker } from '../../platform/agent/contracts'
@@ -56,6 +57,54 @@ export interface AgentRuntimeBundle {
   startToolSourceSync(): void
   /** 等待后台来源同步在截止时间内结束；超时后放弃等待，避免关闭被不可达来源拖住。 */
   waitForToolSourceSync(timeoutMs?: number): Promise<void>
+}
+
+/** 按 scope 种类分派基底重验；未注册的种类回落到宿主注入的验证器。 */
+function createDomainBaseVerifier(
+  domainByScopeKind: ReadonlyMap<string, AgentDomainRegistration>,
+  fallback: AgentBaseVerifier | undefined
+): AgentBaseVerifier {
+  return {
+    async verify(scope, recorded) {
+      const domain = domainByScopeKind.get(scope.kind)
+      if (domain) return domain.verifyBase(scope.id, recorded)
+      return fallback ? fallback.verify(scope, recorded) : []
+    }
+  }
+}
+
+/** warning 档默认冻结有副作用/外部成本的工具；定义需显式开启才生效。 */
+function frozenToolIdsOf(
+  handles: readonly ToolHandle[],
+  sideEffectOf: (toolId: string) => ToolSideEffect | null
+): ReadonlySet<string> {
+  return new Set(
+    handles
+      .filter((tool) => {
+        const sideEffect = sideEffectOf(tool.id)
+        return sideEffect === 'external' || sideEffect === 'workspace-write'
+      })
+      .map((tool) => tool.id)
+  )
+}
+
+interface DebugLogger {
+  debug(obj: Record<string, unknown>, msg: string): void
+}
+
+/** 宿主工具钩子只记录执行事实，不读取输入/输出正文。 */
+function createHostToolHooks(logger: DebugLogger | undefined): ToolHook[] {
+  if (!logger) return []
+  return [
+    {
+      async onPostExecute(call, context) {
+        logger.debug(
+          { toolId: call.toolId, runId: context.runId, callId: context.callId },
+          'agent tool executed'
+        )
+      }
+    }
+  ]
 }
 
 /** 资产内容按 id 解析为模型可消费的图片分片，hash 与存储层的 sha256 一致以便重放校验。 */
@@ -133,6 +182,7 @@ export function createAgentRuntime(input: {
   audit?: Pick<AuditService, 'append'>
   /** worker 标识；缺省按进程 pid 与随机后缀生成，测试可注入固定值。 */
   ownerId?: string
+  logger?: DebugLogger
   /** 按 scope 种类注册的领域扩展：定义、工具、快照解析与基底重验追加到同一运行时。 */
   domains?: readonly AgentDomainRegistration[]
   /**
@@ -299,13 +349,7 @@ export function createAgentRuntime(input: {
     }
   }
   const fallbackBaseVerifier = input.baseVerifier
-  const baseVerifier: AgentBaseVerifier = {
-    async verify(scope, recorded) {
-      const domain = domainByScopeKind.get(scope.kind)
-      if (domain) return domain.verifyBase(scope.id, recorded)
-      return fallbackBaseVerifier ? fallbackBaseVerifier.verify(scope, recorded) : []
-    }
-  }
+  const baseVerifier = createDomainBaseVerifier(domainByScopeKind, fallbackBaseVerifier)
   const usesBaseVerifier = domains.length > 0 || fallbackBaseVerifier !== undefined
 
   const harness = createAgentHarness({
@@ -329,6 +373,8 @@ export function createAgentRuntime(input: {
     ids,
     toolGateway,
     ownerId,
+    toolHooks: createHostToolHooks(input.logger),
+    budgetFrozenToolIds: frozenToolIdsOf(listToolHandles(), sideEffectOf),
     ...(usesBaseVerifier ? { baseVerifier } : {}),
     ...(input.skillStore === undefined ? {} : { skillStore: input.skillStore })
   })

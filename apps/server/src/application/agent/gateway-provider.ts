@@ -24,6 +24,12 @@ export interface AgentRuntimeServices {
   assets: AssetService
 }
 
+/** 只有 ProviderError 携带重试元数据；业务 AppError 不能因此被误判为可重试。 */
+function providerErrorDetails(error: ProviderError | AppError, runId: string): Record<string, unknown> {
+  if (!(error instanceof ProviderError)) return { runId }
+  return { runId, retryable: error.retryable, retryAfterMs: error.retryAfterMs }
+}
+
 function invocationPurpose(definitionId: string): 'prompt.reverse' | 'prompt.sync' | 'prompt.suggestion' {
   if (definitionId === ARTWORK_PROMPT_REVERSE_ID) {
     return 'prompt.reverse'
@@ -185,7 +191,7 @@ export function createServerProviderGateway(input: {
         }
         // 稳定的业务/Provider 错误码必须穿过循环到达业务层；普通异常仍收敛为 AGENT_PROVIDER_FAILED。
         if (error instanceof ProviderError || error instanceof AppError) {
-          throw new AgentRuntimeError(error.code, { runId: request.runId })
+          throw new AgentRuntimeError(error.code, providerErrorDetails(error, request.runId))
         }
         throw error
       }

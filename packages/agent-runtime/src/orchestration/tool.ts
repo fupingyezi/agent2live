@@ -17,6 +17,9 @@ import { checkDispatch, type DispatchNodeType, type DispatchState, type Workflow
 /** 子 run 的终态；派发工具只接受已收敛的子 run，不把运行中的子 run 当结果。 */
 export type ChildRunStatus = 'completed' | 'failed' | 'cancelled' | 'unknown_outcome'
 
+/** 异步宿主用更小的 inline 阈值，保证多条结算通知不会挤爆模型上下文。 */
+const ASYNC_CHILD_RESULT_INLINE_LIMIT = 4 * 1024
+
 export interface ChildRunRequest {
   parentRunId: string
   definitionId: string
@@ -29,22 +32,40 @@ export interface ChildRunRequest {
   signal: AbortSignal
 }
 
-/** 宿主创建并等待子 run 的接口；dispatch 工具只依赖这一组动作，不直接持有 Harness。 */
+/** 子 run 的终态回执；异步结算回调与工具回执共用。 */
+export interface ChildTerminal {
+  status: ChildRunStatus
+  output: unknown | null
+  resultSchema: string
+  errorCode: string | null
+  durationMs: number
+}
+
+/** 宿主创建并观察子 run 的接口；dispatch 工具只依赖这一组动作，不直接持有 Harness。 */
 export interface ChildRunFactory {
   /** created 为 false 表示命中幂等键复用了已有子 run，本次调用不得再次落子结果。 */
   createChildRun(input: ChildRunRequest): Promise<{ runId: string; created: boolean }>
-  awaitChildTerminal(
-    runId: string,
-    signal: AbortSignal
-  ): Promise<{
-    status: ChildRunStatus
-    output: unknown | null
-    resultSchema: string
-    errorCode: string | null
-    durationMs: number
-  }>
+  /** 兼容旧宿主：没有 watchChild 时工具退回同步等待。 */
+  awaitChildTerminal?(runId: string, signal: AbortSignal): Promise<ChildTerminal>
+  /** 异步宿主：子 run 收敛后回调一次；实现方负责幂等。 */
+  watchChild?(runId: string, callId: string, onSettled: (terminal: ChildTerminal) => Promise<void>): void
   interruptChild(runId: string): Promise<void>
 }
+
+/** 异步派发刚创建子 run 时的待定回执；终态由后续结算通知推进。 */
+export interface DispatchPendingReceipt {
+  childRunId: string
+  definitionId: string
+  status: 'pending'
+  output: null
+  resultSchema: 'pending'
+  resultHash: null
+  novelty: 'not_applicable'
+  errorCode: null
+  durationMs: 0
+}
+
+export type DispatchReceipt = ChildRunResult | DispatchPendingReceipt
 
 /** 一次派发的结构化回执；output 是子 run 的 child result payload，不再二次包裹。 */
 export interface ChildRunResult {
@@ -77,6 +98,8 @@ export interface DispatchToolConfig {
   artifacts?: ArtifactStore
   /** 结果回执回调：宿主持久化子结果，保证恢复时能按同一 hash/新颖度重建证据链。 */
   onResult?: (result: ChildRunResult) => Promise<void>
+  /** 是否使用异步派发；恢复重放等需要同步回执的路径置 false。 */
+  asyncDispatch?: boolean
   /** 外部运行器注册表；缺省时 external_agent 节点一律按不可用拒绝。 */
   externalAgents?: ExternalAgentRegistry
   /** 摘要出口：外部运行收敛后由宿主持久化为 external_agent.summary，工具不持有事件通道。 */
@@ -131,7 +154,7 @@ const childRunResultSchema = z
   .object({
     childRunId: z.string().min(1).max(64),
     definitionId: z.string().min(1).max(64),
-    status: z.enum(['completed', 'failed', 'cancelled', 'unknown_outcome']),
+    status: z.enum(['completed', 'failed', 'cancelled', 'unknown_outcome', 'pending']),
     output: z.unknown().nullable(),
     resultSchema: z.string().min(1).max(128),
     resultHash: z
@@ -258,68 +281,146 @@ function normalizedCost(value: number | null): number | null {
   return value !== null && Number.isFinite(value) ? value : null
 }
 
+type BoundedPayload = { ok: true; payload: unknown; resultHash: string | null } | { ok: false; code: string }
+
+/**
+ * 子 run 与外部运行共用同一限额。小结果直接进入事件链；大结果按内容寻址落 artifact，
+ * 并显式授权产生者与父 Run。任何存储或序列化失败都收敛为失败结果，绝不返回不可读占位。
+ */
+async function boundedPayload(
+  artifacts: ArtifactStore | undefined,
+  output: unknown,
+  input: {
+    runId: string
+    grantRunIds: readonly string[]
+    meta: Record<string, unknown>
+    inlineLimit?: number
+  }
+): Promise<BoundedPayload> {
+  const normalized = output ?? null
+  let serialized: string | undefined
+  try {
+    serialized = JSON.stringify(normalized)
+  } catch {
+    return { ok: false, code: 'AGENT_OUTPUT_SCHEMA_INVALID' }
+  }
+  if (serialized === undefined) return { ok: false, code: 'AGENT_OUTPUT_SCHEMA_INVALID' }
+  const bytes = Buffer.byteLength(serialized, 'utf8')
+  if (bytes <= (input.inlineLimit ?? AGENT_CHILD_RESULT_PAYLOAD_LIMIT)) {
+    return {
+      ok: true,
+      payload: normalized,
+      resultHash: normalized === null ? null : hashCanonical(normalized)
+    }
+  }
+  if (!artifacts) return { ok: false, code: 'AGENT_RESULT_ARTIFACT_REQUIRED' }
+
+  let stored: { artifactId: string; hash: string }
+  try {
+    stored = await artifacts.put({
+      runId: input.runId,
+      grantRunIds: input.grantRunIds,
+      kind: 'child_result',
+      mediaType: 'application/json',
+      bytes: Buffer.from(serialized, 'utf8'),
+      meta: input.meta
+    })
+  } catch {
+    return { ok: false, code: 'AGENT_RESULT_ARTIFACT_WRITE_FAILED' }
+  }
+  const payload = {
+    truncated: true,
+    artifactId: stored.artifactId,
+    hash: stored.hash,
+    bytes
+  }
+  return { ok: true, payload, resultHash: hashCanonical(payload) }
+}
+
+/** 子 run 结算的统一收尾：载荷限额、证据新颖度与结果行持久化都在这里完成。 */
+async function finalizeDispatch(
+  config: DispatchToolConfig,
+  child: { runId: string; created: boolean },
+  input: { definitionId: string },
+  terminal: ChildTerminal,
+  inlineLimit?: number
+): Promise<ChildRunResult> {
+  const settledOutput = await boundedPayload(config.artifacts, terminal.output, {
+    runId: child.runId,
+    grantRunIds: [child.runId, config.parentRunId],
+    meta: {
+      childRunId: child.runId,
+      definitionId: input.definitionId,
+      resultSchema: terminal.resultSchema
+    },
+    ...(inlineLimit === undefined ? {} : { inlineLimit })
+  })
+  const status: ChildRunStatus = settledOutput.ok ? terminal.status : 'failed'
+  const resultHash = settledOutput.ok ? settledOutput.resultHash : null
+  const novelty = config.tracker.recordChildResult({
+    completed: status === 'completed',
+    resultHash
+  })
+  const result: ChildRunResult = {
+    childRunId: child.runId,
+    definitionId: input.definitionId,
+    status,
+    output: settledOutput.ok ? settledOutput.payload : null,
+    resultSchema: terminal.resultSchema,
+    resultHash,
+    novelty,
+    errorCode: settledOutput.ok ? terminal.errorCode : settledOutput.code,
+    durationMs: terminal.durationMs
+  }
+  // 幂等重试复用同一子 run：再次落子结果行会把同一份证据记两遍。
+  if (child.created) await config.onResult?.(result)
+  return result
+}
+
+function pendingDispatchReceipt(childRunId: string, definitionId: string): DispatchPendingReceipt {
+  return {
+    childRunId,
+    definitionId,
+    status: 'pending',
+    output: null,
+    resultSchema: 'pending',
+    resultHash: null,
+    novelty: 'not_applicable',
+    errorCode: null,
+    durationMs: 0
+  }
+}
+
+/** 异步宿主注册一次结算：收尾失败也不能把异常抛回子 run 的收敛路径。 */
+function watchDispatchSettlement(
+  config: DispatchToolConfig,
+  watchChild: NonNullable<ChildRunFactory['watchChild']>,
+  child: { runId: string; created: boolean },
+  definitionId: string,
+  nodeType: DispatchNodeType,
+  writesCandidate: boolean,
+  callId: string
+): void {
+  let completed = false
+  watchChild(child.runId, callId, async (terminal) => {
+    if (completed) return
+    completed = true
+    try {
+      await finalizeDispatch(config, child, { definitionId }, terminal, ASYNC_CHILD_RESULT_INLINE_LIMIT)
+    } catch {
+      // 结算落库失败由恢复对账收敛；回调本身不能把异常抛回子 run 的收敛路径。
+    } finally {
+      config.tracker.recordEnd({ type: nodeType, writesCandidate })
+    }
+  })
+}
+
 /**
  * 注册编排派发工具。每次调用先由 checkDispatch 判定配额、总节点数、深度、并发与冗余，
  * 通过后把创建与等待完全委托给 ChildRunFactory；子 run 失败或取消是正常结果而非异常。
  * 子结果超过载荷上限时只回传字节数摘要并对摘要取 hash，完整内容保留在子 run 记录中。
  */
 export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
-  type BoundedPayload =
-    | { ok: true; payload: unknown; resultHash: string | null }
-    | { ok: false; code: string }
-
-  /**
-   * 子 run 与外部运行共用同一限额。小结果直接进入事件链；大结果按内容寻址落 artifact，
-   * 并显式授权产生者与父 Run。任何存储或序列化失败都收敛为失败结果，绝不返回不可读占位。
-   */
-  async function boundedPayload(
-    output: unknown,
-    input: {
-      runId: string
-      grantRunIds: readonly string[]
-      meta: Record<string, unknown>
-    }
-  ): Promise<BoundedPayload> {
-    const normalized = output ?? null
-    let serialized: string | undefined
-    try {
-      serialized = JSON.stringify(normalized)
-    } catch {
-      return { ok: false, code: 'AGENT_OUTPUT_SCHEMA_INVALID' }
-    }
-    if (serialized === undefined) return { ok: false, code: 'AGENT_OUTPUT_SCHEMA_INVALID' }
-    const bytes = Buffer.byteLength(serialized, 'utf8')
-    if (bytes <= AGENT_CHILD_RESULT_PAYLOAD_LIMIT) {
-      return {
-        ok: true,
-        payload: normalized,
-        resultHash: normalized === null ? null : hashCanonical(normalized)
-      }
-    }
-    if (!config.artifacts) return { ok: false, code: 'AGENT_RESULT_ARTIFACT_REQUIRED' }
-
-    let stored: { artifactId: string; hash: string }
-    try {
-      stored = await config.artifacts.put({
-        runId: input.runId,
-        grantRunIds: input.grantRunIds,
-        kind: 'child_result',
-        mediaType: 'application/json',
-        bytes: Buffer.from(serialized, 'utf8'),
-        meta: input.meta
-      })
-    } catch {
-      return { ok: false, code: 'AGENT_RESULT_ARTIFACT_WRITE_FAILED' }
-    }
-    const payload = {
-      truncated: true,
-      artifactId: stored.artifactId,
-      hash: stored.hash,
-      bytes
-    }
-    return { ok: true, payload, resultHash: hashCanonical(payload) }
-  }
-
   /**
    * 外部派发的统一收尾：载荷限额、证据新颖度与摘要都走同一条路径。
    * 只有真实启动的外部 run 才产生摘要，启动失败没有外部标识可记录；
@@ -336,7 +437,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
     costUsd: number | null
     summary: boolean
   }): Promise<ChildRunResult> {
-    const settledOutput = await boundedPayload(input.output, {
+    const settledOutput = await boundedPayload(config.artifacts, input.output, {
       runId: config.parentRunId,
       grantRunIds: [config.parentRunId],
       meta: {
@@ -557,6 +658,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
       })
       // 只有子 run 真正建成才保留这次配额；定义不存在、参数被拒等失败不消耗阶段名额。
       let childCreated = false
+      let asyncDispatch = false
       try {
         if (input.nodeType === 'external_agent') {
           return await dispatchExternal(
@@ -580,43 +682,34 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
           signal: context.signal
         })
         childCreated = true
-        const settled = await config.factory.awaitChildTerminal(child.runId, context.signal)
-        const settledOutput = await boundedPayload(settled.output, {
-          runId: child.runId,
-          grantRunIds: [child.runId, config.parentRunId],
-          meta: {
-            childRunId: child.runId,
-            definitionId: input.definitionId,
-            resultSchema: settled.resultSchema
+        const watchChild = config.asyncDispatch === true ? config.factory.watchChild : undefined
+        if (!watchChild) {
+          if (!config.factory.awaitChildTerminal) {
+            throw new AgentRuntimeError('SYS_INTERNAL', { reason: 'CHILD_FACTORY_UNSUPPORTED' })
           }
-        })
-        const status: ChildRunStatus = settledOutput.ok ? settled.status : 'failed'
-        const resultHash = settledOutput.ok ? settledOutput.resultHash : null
-        const novelty = config.tracker.recordChildResult({
-          completed: status === 'completed',
-          resultHash
-        })
-        const result: ChildRunResult = {
-          childRunId: child.runId,
-          definitionId: input.definitionId,
-          status,
-          output: settledOutput.ok ? settledOutput.payload : null,
-          resultSchema: settled.resultSchema,
-          resultHash,
-          novelty,
-          errorCode: settledOutput.ok ? settled.errorCode : settledOutput.code,
-          durationMs: settled.durationMs
+          const settled = await config.factory.awaitChildTerminal(child.runId, context.signal)
+          return await finalizeDispatch(config, child, input, settled)
         }
-        // 幂等重试复用同一子 run：再次落子结果行会把同一份证据记两遍。
-        if (child.created) await config.onResult?.(result)
-        return result
+        watchDispatchSettlement(
+          config,
+          watchChild,
+          child,
+          input.definitionId,
+          input.nodeType,
+          input.writesCandidate,
+          context.callId
+        )
+        asyncDispatch = true
+        return pendingDispatchReceipt(child.runId, input.definitionId)
       } catch (error) {
         if (!childCreated) {
           config.tracker.recordFailedStart({ type: input.nodeType, definitionId: input.definitionId })
         }
         throw error
       } finally {
-        config.tracker.recordEnd({ type: input.nodeType, writesCandidate: input.writesCandidate })
+        if (!asyncDispatch) {
+          config.tracker.recordEnd({ type: input.nodeType, writesCandidate: input.writesCandidate })
+        }
       }
     }
   )

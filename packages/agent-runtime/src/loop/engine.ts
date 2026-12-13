@@ -24,6 +24,8 @@ import {
   type PolicyContext,
   type PolicyDecision,
   type PolicyEngine,
+  type ProviderChatInput,
+  type ProviderChatResult,
   type ProviderToolCall,
   type ScopeBinding,
   type ToolInvocationRecorder,
@@ -31,9 +33,15 @@ import {
 } from '../contracts'
 import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
 import type { ChunkEmitter } from '../events/emitter'
+import { pause } from '../harness/timing'
 import type { ApprovalGate, ApprovalResult } from '../interaction/approval'
 import { compileOutputContract, type CompiledOutputContract } from '../output/contract'
-import { applyCompaction, compactHistory, compactedToolResultText } from '../persistence/compaction'
+import {
+  applyCompaction,
+  compactAssistantHistory,
+  compactHistory,
+  compactedToolResultText
+} from '../persistence/compaction'
 import {
   createAgentOperation,
   updateAgentOperation,
@@ -41,8 +49,19 @@ import {
   type AgentOperationPatch
 } from '../operations/model'
 import { operationPresentation } from '../operations/presentation'
-import { AGENT_TOOL_RESULT_MESSAGE_LIMIT, toolSpecOf, type ToolMediaOutput } from '../tools/definition'
+import {
+  AGENT_TOOL_OUTPUT_LIMIT,
+  AGENT_TOOL_RESULT_MESSAGE_LIMIT,
+  toolSpecOf,
+  type ToolMediaOutput
+} from '../tools/definition'
 import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/registry'
+import {
+  apiRetryDelay,
+  apiRetryInfo,
+  DEFAULT_API_RETRY_BASE_MS,
+  DEFAULT_MAX_API_RETRIES
+} from './provider-retry'
 
 /** 单批并发的 safe 工具上限：限制同时打开的副作用窗口与首帧事件延迟。 */
 export const MAX_PARALLEL_SAFE_TOOLS = 4
@@ -333,8 +352,16 @@ export interface LoopInput {
   isChild: boolean
   /** 最终输出前的完成守卫；拒绝时不发 proposal 也不返回输出。 */
   completionGuard?: () => Promise<CompletionGuardResult>
+  /** warning 阶段冻结的高成本工具；由宿主按定义声明，不在模型步内动态推断。 */
+  budgetFrozenToolIds?: ReadonlySet<string> | undefined
+  /** 模型准备收尾时等待活跃子 run，并返回需要注入的结算通知。 */
+  childBarrier?: () => Promise<
+    { status: 'ready'; notices: string[]; acknowledgedCallIds: string[] } | { status: 'cancelled' }
+  >
   /** 恢复时从持久事件重建的历史；新 run 为空，循环从它继续累积。 */
   initialHistory?: AgentMessage[]
+  /** 恢复时从事件重建的 assistant.message seq → 消息映射，供压缩定位。 */
+  initialAssistantSeqs?: ReadonlyMap<number, AgentMessage>
   /** 会话前缀条数：步骤边界压缩只折叠本 run 追加的历史，前缀永远保持原样。 */
   historyBaseLength?: number
   /** 本 run 已持久化的工具结果 seq；恢复后旧结果仍参与同一份最近窗口。 */
@@ -367,11 +394,26 @@ export interface LoopInput {
   }>
 }
 
-function toolResultMessage(call: ProviderToolCall, result: unknown): AgentMessage {
+/**
+ * 模型可见的工具结果受可见字节上限约束；持久 tool.result 仍是完整结果，
+ * 超限时只返回带 readWith/callId 的合法 JSON 占位，模型可按需读回全文。
+ */
+function toolResultMessage(input: LoopInput, call: ProviderToolCall, result: unknown): AgentMessage {
+  const full = JSON.stringify(result)
+  const limit = input.definition.limits.toolResultModelVisibleBytes ?? AGENT_TOOL_OUTPUT_LIMIT
+  if (Buffer.byteLength(full, 'utf8') <= limit) {
+    return { role: 'tool', toolCallId: call.id, text: full }
+  }
   return {
     role: 'tool',
     toolCallId: call.id,
-    text: JSON.stringify(result)
+    text: JSON.stringify({
+      truncated: true,
+      callId: call.id,
+      readWith: 'agent.tool_result.read',
+      bytes: Buffer.byteLength(full, 'utf8'),
+      preview: full.slice(0, Math.max(0, limit - 512))
+    })
   }
 }
 
@@ -397,6 +439,7 @@ async function compactHistoryAtStep(
   input: LoopInput,
   history: AgentMessage[],
   toolResultSeqs: ReadonlyMap<string, number>,
+  assistantSeqs: ReadonlyMap<number, AgentMessage>,
   historyBaseLength: number
 ): Promise<void> {
   const contextBudgetTokens = input.definition.limits.contextBudgetTokens
@@ -406,14 +449,27 @@ async function compactHistoryAtStep(
     ...(contextBudgetTokens === undefined ? {} : { contextBudgetTokens }),
     fromIndex: historyBaseLength
   })
-  if (!plan) return
-  await input.emitter.emit({
-    kind: 'context.compacted',
-    fromSeq: plan.fromSeq,
-    toSeq: plan.toSeq,
-    replacedToolResults: plan.replacedCallIds.length,
-    replacedCallIds: plan.replacedCallIds
+  if (plan) {
+    await input.emitter.emit({
+      kind: 'context.compacted',
+      fromSeq: plan.fromSeq,
+      toSeq: plan.toSeq,
+      replacedToolResults: plan.replacedCallIds.length,
+      replacedCallIds: plan.replacedCallIds
+    })
+  }
+  const assistantPlan = compactAssistantHistory({
+    history,
+    assistantSeqs,
+    ...(contextBudgetTokens === undefined ? {} : { contextBudgetTokens })
   })
+  if (assistantPlan.replacedSeqs.length > 0) {
+    await input.emitter.emit({
+      kind: 'context.assistant_compacted',
+      replacedAssistantSeqs: assistantPlan.replacedSeqs,
+      freedTokens: assistantPlan.freedTokens
+    })
+  }
 }
 
 /**
@@ -591,6 +647,25 @@ async function consumeProofOf(
   return null
 }
 
+/** 有副作用/外部成本的工具默认视为高成本；宿主名单可再补充自定义工具。 */
+function isHighCostTool(input: LoopInput, toolId: string): boolean {
+  if (input.budgetFrozenToolIds?.has(toolId) === true) return true
+  const sideEffect = input.registry.resolve(toolId)?.sideEffect
+  return sideEffect === 'external' || sideEffect === 'workspace-write'
+}
+
+/** warning 档的降本动作：定义开启冻结时拒绝高成本工具，其余交给策略引擎。 */
+async function decideInvocationPolicy(input: LoopInput, prepared: PreparedToolCall): Promise<PolicyDecision> {
+  if (
+    input.definition.limits.budgetWarningFreezeTools === true &&
+    input.budget.status().stage === 'warning' &&
+    isHighCostTool(input, prepared.toolId)
+  ) {
+    return { outcome: 'deny', rule: 'BUDGET_FROZEN', code: 'AGENT_TOOL_FROZEN_BY_BUDGET' }
+  }
+  return evaluatePolicy(input, prepared)
+}
+
 /**
  * 策略是执行前的唯一放行点：拒绝不创建生命周期，只落一行终态审计；
  * 放行或待审才 begin，审批通过后重验作用域与基底，需要 proof 时再单次消费。
@@ -601,7 +676,7 @@ async function authorizeInvocation(
   call: ProviderToolCall,
   prepared: PreparedToolCall
 ): Promise<InvocationAuthorization> {
-  const decision = await evaluatePolicy(input, prepared)
+  const decision = await decideInvocationPolicy(input, prepared)
   await input.emitter.emit({
     kind: 'tool.call.decided',
     callId: call.id,
@@ -923,7 +998,7 @@ async function recordSlot(
       'finished'
     )
     await emitToolResult(input, slot.call.id, slot.result, toolResultSeqs)
-    history?.push(toolResultMessage(slot.call, slot.result))
+    history?.push(toolResultMessage(input, slot.call, slot.result))
     return null
   }
   const outcome = slot.outcome
@@ -944,7 +1019,7 @@ async function recordSlot(
     ? { ok: true, output: outcome.output }
     : { ok: false, code: outcome.code, detail: outcome.detail ?? null }
   await emitToolResult(input, slot.call.id, result, toolResultSeqs)
-  history?.push(toolResultMessage(slot.call, result))
+  history?.push(toolResultMessage(input, slot.call, result))
   return outcome
 }
 
@@ -975,7 +1050,7 @@ async function settleCancelledSlot(
     'finished'
   )
   await emitToolResult(input, slot.call.id, result, toolResultSeqs)
-  history?.push(toolResultMessage(slot.call, result))
+  history?.push(toolResultMessage(input, slot.call, result))
 }
 
 interface RecordedOutcomes {
@@ -1503,6 +1578,224 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
   return { status: 'completed', output }
 }
 
+type ChatAttemptResult =
+  | { status: 'ok'; response: ProviderChatResult }
+  | { status: 'failed'; code: string }
+  | { status: 'cancelled' }
+
+type RetryDecision = { kind: 'retry'; attempt: number } | { kind: 'done'; result: ChatAttemptResult }
+
+/** 一次重试的判定与等待：不可重试/耗尽/取消/预算终止都收敛成 done，否则返回下一次尝试序号。 */
+async function nextChatAttempt(
+  input: LoopInput,
+  request: Omit<ProviderChatInput, 'signal' | 'onDelta' | 'onReasoningDelta'>,
+  error: unknown,
+  attempt: number,
+  maxRetries: number,
+  baseMs: number
+): Promise<RetryDecision> {
+  if (cancelled(input.signal)) return { kind: 'done', result: { status: 'cancelled' } }
+  const info = apiRetryInfo(error)
+  if (!info.retryable || attempt >= maxRetries) {
+    await input.emitter.emit({
+      kind: 'error',
+      code: info.code,
+      retryable: info.retryable,
+      ...(info.retryAfterMs === null ? {} : { details: { retryAfterMs: info.retryAfterMs } })
+    })
+    return { kind: 'done', result: { status: 'failed', code: info.code } }
+  }
+  const nextAttempt = attempt + 1
+  const beforeDelay = input.budget.status()
+  if (beforeDelay.remainingWallTimeMs <= 0) {
+    const code = budgetErrorCode(beforeDelay.reason)
+    await input.emitter.emit({ kind: 'error', code, retryable: false })
+    return { kind: 'done', result: { status: 'failed', code } }
+  }
+  // 退避不得越过剩余墙钟：否则会先睡过 hard_stop 再补一次失败事件。
+  const delayMs = Math.min(
+    apiRetryDelay(baseMs, nextAttempt, info.retryAfterMs),
+    beforeDelay.remainingWallTimeMs
+  )
+  await input.emitter.emit({
+    kind: 'api.retry',
+    code: info.code,
+    attempt: nextAttempt,
+    maxRetries,
+    delayMs,
+    retryAfterMs: info.retryAfterMs,
+    stepIndex: request.stepIndex
+  })
+  // pause 可被中断：取消后立即返回，重试等待不拖住用户停止操作。
+  await pause(delayMs, input.signal)
+  if (cancelled(input.signal)) return { kind: 'done', result: { status: 'cancelled' } }
+  const afterDelay = input.budget.status()
+  if (afterDelay.stage === 'hard_stop') {
+    const code = budgetErrorCode(afterDelay.reason)
+    await input.emitter.emit({ kind: 'error', code, retryable: false })
+    return { kind: 'done', result: { status: 'failed', code } }
+  }
+  return { kind: 'retry', attempt: nextAttempt }
+}
+
+/**
+ * 一次请求的所有尝试共享同一个 chatInput：重试只重发字节，不重跑装配。
+ * 首次尝试的增量照常投影；一旦进入重试，后续增量全部抑制，最终以 assistant.message 为准。
+ */
+async function requestChatWithRetry(
+  input: LoopInput,
+  request: Omit<ProviderChatInput, 'signal' | 'onDelta' | 'onReasoningDelta'>
+): Promise<ChatAttemptResult> {
+  const maxRetries = input.definition.limits.maxApiRetries ?? DEFAULT_MAX_API_RETRIES
+  const baseMs = input.definition.limits.apiRetryBaseMs ?? DEFAULT_API_RETRY_BASE_MS
+  let attempt = 0
+  const chatInput: ProviderChatInput = {
+    ...request,
+    signal: input.signal,
+    onDelta: (text) => {
+      if (cancelled(input.signal) || attempt > 0) return
+      void input.emitter
+        .emit({ kind: 'message.delta', text, stepIndex: request.stepIndex })
+        .catch(() => undefined)
+    },
+    onReasoningDelta: (text) => {
+      if (cancelled(input.signal) || attempt > 0) return
+      void input.emitter
+        .emit({ kind: 'reasoning.delta', text, stepIndex: request.stepIndex })
+        .catch(() => undefined)
+    }
+  }
+  for (;;) {
+    try {
+      return { status: 'ok', response: await input.gateway.chat(chatInput) }
+    } catch (error) {
+      const decision = await nextChatAttempt(input, request, error, attempt, maxRetries, baseMs)
+      if (decision.kind === 'done') return decision.result
+      attempt = decision.attempt
+    }
+  }
+}
+
+/**
+ * 收尾前的子 run 屏障：有通知时先注入为 durable user 消息并重新请求模型，
+ * 避免消费一份没看到子结果的最终输出；无活跃子级时原样继续。
+ */
+async function maybeAwaitChildrenBeforeFinal(
+  input: LoopInput,
+  history: AgentMessage[],
+  assembled: { contextHash: string }
+): Promise<'ready' | 'continue' | 'cancelled'> {
+  if (!input.childBarrier) return 'ready'
+  const barrier = await input.childBarrier()
+  if (barrier.status === 'cancelled') return 'cancelled'
+  if (barrier.notices.length === 0) return 'ready'
+  const text = barrier.notices.join('\n')
+  history.push({ role: 'user', text })
+  await input.emitter.emit({
+    kind: 'user.message',
+    message: { text, images: [] },
+    source: 'repair',
+    contextHash: assembled.contextHash,
+    childCallIds: barrier.acknowledgedCallIds
+  })
+  return 'continue'
+}
+
+type AssembledLoopContext = {
+  messages: AgentMessage[]
+  contextHash: string
+  estimatedTokens: number
+  truncations: ContextTruncation[]
+}
+
+type AssembleParams = Parameters<LoopInput['assemble']>[0]
+
+/**
+ * 装配触顶时先折叠工具结果与 assistant 纯文本，再重试一次；
+ * 只在真正产生替换时重试，避免无候选时重复装配。
+ */
+/** 触顶时折叠工具与 assistant 历史并写压缩事件；返回是否真的发生了替换。 */
+async function compactForBudget(
+  input: LoopInput,
+  history: AgentMessage[],
+  toolResultSeqs: ReadonlyMap<string, number>,
+  assistantSeqs: ReadonlyMap<number, AgentMessage>
+): Promise<boolean> {
+  const contextBudgetTokens = input.definition.limits.contextBudgetTokens
+  const toolPlan = compactHistory({
+    history,
+    toolResultSeqs,
+    ...(contextBudgetTokens === undefined ? {} : { contextBudgetTokens }),
+    keepRecent: 0,
+    force: true
+  })
+  const assistantPlan = compactAssistantHistory({
+    history,
+    assistantSeqs,
+    ...(contextBudgetTokens === undefined ? {} : { contextBudgetTokens }),
+    keepRecent: 0,
+    force: true
+  })
+  if (!toolPlan && assistantPlan.replacedSeqs.length === 0) return false
+  if (toolPlan) {
+    await input.emitter.emit({
+      kind: 'context.compacted',
+      fromSeq: toolPlan.fromSeq,
+      toSeq: toolPlan.toSeq,
+      replacedToolResults: toolPlan.replacedCallIds.length,
+      replacedCallIds: toolPlan.replacedCallIds
+    })
+  }
+  if (assistantPlan.replacedSeqs.length > 0) {
+    await input.emitter.emit({
+      kind: 'context.assistant_compacted',
+      replacedAssistantSeqs: assistantPlan.replacedSeqs,
+      freedTokens: assistantPlan.freedTokens
+    })
+  }
+  return true
+}
+
+async function assembleWithCompactionRetry(
+  input: LoopInput,
+  params: AssembleParams,
+  history: AgentMessage[],
+  toolResultSeqs: ReadonlyMap<string, number>,
+  assistantSeqs: ReadonlyMap<number, AgentMessage>
+): Promise<{ ok: true; assembled: AssembledLoopContext } | { ok: false; code: string }> {
+  try {
+    return { ok: true, assembled: await input.assemble(params) }
+  } catch (error) {
+    if (!(error instanceof AgentRuntimeError) || error.code !== 'CONTEXT_BUDGET_EXCEEDED') {
+      return { ok: false, code: error instanceof AgentRuntimeError ? error.code : 'SYS_INTERNAL' }
+    }
+    if (!(await compactForBudget(input, history, toolResultSeqs, assistantSeqs))) {
+      return { ok: false, code: 'CONTEXT_BUDGET_EXCEEDED' }
+    }
+    try {
+      return {
+        ok: true,
+        assembled: await input.assemble({ ...params, history: historyForNextStep(history) })
+      }
+    } catch (retryError) {
+      return {
+        ok: false,
+        code: retryError instanceof AgentRuntimeError ? retryError.code : 'SYS_INTERNAL'
+      }
+    }
+  }
+}
+
+/** 内容审查拒绝是稳定失败：provider 未抛错时也按专属错误码收敛。 */
+async function finishReasonFailure(
+  input: LoopInput,
+  response: ProviderChatResult
+): Promise<LoopOutcome | null> {
+  if (response.finishReason !== 'content_filter') return null
+  await input.emitter.emit({ kind: 'error', code: 'PROVIDER_CONTENT_FILTERED', retryable: false })
+  return { status: 'failed', code: 'PROVIDER_CONTENT_FILTERED' }
+}
+
 /** model 模式每轮重新装配上下文并调用模型，直到模型给出无工具调用的结构化输出。 */
 export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
   if (cancelled(input.signal)) return { status: 'cancelled' }
@@ -1540,7 +1833,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
   // 工具结果的持久 seq 在恢复时从既有事件继续填充；压缩只按这份映射认定可折叠的调用。
   const toolResultSeqs = new Map(input.initialToolResultSeqs ?? [])
   // 运行中产出的图按步累积；它不进入检查点，恢复后从后续工具调用重新积累。
-  const runtimeMedia = createRuntimeMediaLedger()
+  const runtimeMedia = createRuntimeMediaLedger(undefined, input.definition.limits.runtimeMediaMaxSteps)
   // 软收尾原因随检查点恢复：已收尾的 run 恢复后直接续在收尾回合，不退回正常步骤。
   let wrapUpReason: AgentBudgetReason | null = input.budget.snapshot().softStop ?? null
   // 恢复时原收尾事件已在检查点之前落链，不重复发射。
@@ -1548,6 +1841,8 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
   let warningAnnounced = false
   // 会话前缀不是本 run 的折叠对象；恢复后的边界必须从本 run 第一条消息起算。
   const historyBaseLength = input.historyBaseLength ?? input.initialHistory?.length ?? 0
+  // 每条进入 history 的 assistant 消息按持久 seq 登记，压缩事件据此在重放中定位。
+  const assistantSeqs = new Map<number, AgentMessage>(input.initialAssistantSeqs)
   while (true) {
     if (cancelled(input.signal)) return { status: 'cancelled' }
     input.budget.advanceStep()
@@ -1580,21 +1875,16 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     }
     const budgetNotice = budgetNoticeSection({ wrapUpReason, status: budgetStatus })
     // 压缩先于边界检查点：检查点链尾落在压缩事件之后，按它恢复得到同一份历史。
-    await compactHistoryAtStep(input, history, toolResultSeqs, historyBaseLength)
+    await compactHistoryAtStep(input, history, toolResultSeqs, assistantSeqs, historyBaseLength)
     await input.emitter.emit(checkpointBody(input, input.budget.snapshot().steps))
 
     const stepInput = await input.inbox.claim()
     const stepIndex = input.budget.snapshot().steps
     await input.emitter.emit({ kind: 'status', phase: 'thinking', stepIndex })
     const mediaSection = runtimeMediaSection(runtimeMedia.latest())
-    let assembled: {
-      messages: AgentMessage[]
-      contextHash: string
-      estimatedTokens: number
-      truncations: ContextTruncation[]
-    }
-    try {
-      assembled = await input.assemble({
+    const assembledResult = await assembleWithCompactionRetry(
+      input,
+      {
         definition: input.definition,
         snapshot: input.snapshot,
         steers: stepInput.steers,
@@ -1604,12 +1894,16 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         ...(mediaSection ? { runtimeMedia: mediaSection } : {}),
         ...(budgetNotice ? { budgetNotice } : {}),
         ...(input.skillSections ? { skillSections: input.skillSections } : {})
-      })
-    } catch (error) {
-      const code = error instanceof AgentRuntimeError ? error.code : 'SYS_INTERNAL'
-      await input.emitter.emit({ kind: 'error', code, retryable: false })
-      return { status: 'failed', code }
+      },
+      history,
+      toolResultSeqs,
+      assistantSeqs
+    )
+    if (!assembledResult.ok) {
+      await input.emitter.emit({ kind: 'error', code: assembledResult.code, retryable: false })
+      return { status: 'failed', code: assembledResult.code }
     }
+    const assembled = assembledResult.assembled
     if (assembled.truncations.length > 0) {
       await input.emitter.emit({ kind: 'context.truncated', sections: assembled.truncations })
     }
@@ -1686,37 +1980,20 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
 
     // 本次请求是否已经处于收尾模式：决定响应带工具调用时是跳过还是判违约。
     const wrapUpAtRequest = wrapUpReason !== null
-    let response
-    try {
-      response = await input.gateway.chat({
-        runId: input.runId,
-        stepIndex,
-        definitionId: input.definition.id,
-        connectionId: input.provider.connectionId,
-        modelId: input.provider.modelId,
-        messages: [...ordered.system, ...ordered.conversation],
-        tools: toolSpecs,
-        maxTokens,
-        responseFormat,
-        ...(promptCacheKey === undefined ? {} : { promptCacheKey }),
-        signal: input.signal,
-        onDelta: (text) => {
-          // 实时片段只走 live 通道，投递失败或 run 中断都不影响持久消息。
-          if (cancelled(input.signal)) return
-          void input.emitter.emit({ kind: 'message.delta', text, stepIndex }).catch(() => undefined)
-        },
-        onReasoningDelta: (text) => {
-          if (cancelled(input.signal)) return
-          void input.emitter.emit({ kind: 'reasoning.delta', text, stepIndex }).catch(() => undefined)
-        }
-      })
-    } catch (error) {
-      if (cancelled(input.signal)) return { status: 'cancelled' }
-      const code = error instanceof AgentRuntimeError ? error.code : 'AGENT_PROVIDER_FAILED'
-      // 事件流必须留下失败码：只写 run 行的错误码会让恢复与排障都丢上下文。
-      await input.emitter.emit({ kind: 'error', code, retryable: false })
-      return { status: 'failed', code }
-    }
+    const chatResult = await requestChatWithRetry(input, {
+      runId: input.runId,
+      stepIndex,
+      definitionId: input.definition.id,
+      connectionId: input.provider.connectionId,
+      modelId: input.provider.modelId,
+      messages: [...ordered.system, ...ordered.conversation],
+      tools: toolSpecs,
+      maxTokens,
+      responseFormat,
+      ...(promptCacheKey === undefined ? {} : { promptCacheKey })
+    })
+    if (chatResult.status !== 'ok') return chatResult
+    const response = chatResult.response
     input.budget.chargeUsage(response.usage)
     // 这次响应可能刚好把账本或 token 推过软线：本轮的工具调用不再执行，下一步转收尾。
     const afterUsage = input.budget.status()
@@ -1741,6 +2018,8 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       kind: 'usage',
       usage: response.usage ?? { inputTokens: null, outputTokens: null, costUsd: null }
     })
+    const finishFailure = await finishReasonFailure(input, response)
+    if (finishFailure) return finishFailure
     if (response.finishReason === 'length') {
       if (outputContinuations >= maxOutputContinuations) {
         await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_TRUNCATED', retryable: false })
@@ -1749,7 +2028,8 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       outputContinuations += 1
       continuationText = mergeContinuation(continuationText, response.text)
       if (response.text.length > 0) {
-        history.push({ role: 'assistant', text: response.text })
+        const continuationMessage: AgentMessage = { role: 'assistant', text: response.text }
+        history.push(continuationMessage)
         await input.emitter.emit({
           kind: 'assistant.message',
           text: response.text,
@@ -1759,6 +2039,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
           request,
           stepIndex
         })
+        assistantSeqs.set(input.emitter.state().lastSeq, continuationMessage)
       }
       history.push({ role: 'user', text: OUTPUT_CONTINUATION_PROMPT })
       await input.emitter.emit({
@@ -1780,6 +2061,15 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_TRUNCATED', retryable: false })
       return { status: 'failed', code: 'AGENT_OUTPUT_TRUNCATED' }
     }
+    if (response.toolCalls.length === 0 && !droppedToolCalls) {
+      switch (await maybeAwaitChildrenBeforeFinal(input, history, assembled)) {
+        case 'cancelled':
+          return { status: 'cancelled' }
+        case 'continue':
+          continue
+      }
+    }
+    let emittedAssistantSeq: number | null = null
     if (!droppedToolCalls) {
       await input.emitter.emit({
         kind: 'assistant.message',
@@ -1790,6 +2080,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         request,
         stepIndex
       })
+      emittedAssistantSeq = input.emitter.state().lastSeq
     }
 
     if (response.toolCalls.length > 0) {
@@ -1814,6 +2105,7 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
         toolCalls: response.toolCalls
       }
       history.push(assistant)
+      if (emittedAssistantSeq !== null) assistantSeqs.set(emittedAssistantSeq, assistant)
       const toolOutcome = await runToolBatches(
         input,
         response.toolCalls,

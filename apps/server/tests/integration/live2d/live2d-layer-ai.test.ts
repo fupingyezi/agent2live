@@ -368,6 +368,39 @@ function childOutput(request: ChatRequest, definitionId: string): Record<string,
   return null
 }
 
+/** 结算通知里的 result=<json> 预览；非 JSON 或非对象都不是子结果。 */
+function noticeResultOf(line: string): Record<string, unknown> | null {
+  const marker = line.indexOf('result=')
+  if (marker < 0) return null
+  try {
+    const parsed = JSON.parse(line.slice(marker + 'result='.length)) as unknown
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+/** 异步派发把子结果作为 `[child settled] ... result=<json>` 注入用户消息。 */
+function settledChildOutputs(request: ChatRequest): Array<Record<string, unknown>> {
+  const outputs: Array<Record<string, unknown>> = []
+  for (const message of request.messages) {
+    if (message.role !== 'user' || typeof message.content !== 'string') continue
+    for (const line of message.content.split('\n')) {
+      const value = noticeResultOf(line)
+      if (value !== null) outputs.push(value)
+    }
+  }
+  return outputs
+}
+
+function settledScriptOutput(request: ChatRequest): Record<string, unknown> | null {
+  return (
+    settledChildOutputs(request).find((output) => output['schemaVersion'] === 'live2d-layer-script/1') ?? null
+  )
+}
+
 function installProvider(ctx: TestApp, generate: ChatGenerate): void {
   const provider: ChatProvider = {
     kind: 'chat',
@@ -488,7 +521,7 @@ function coordinatorGenerate(fixture: Fixture, operations: LayerOperation[]): Ch
         })
       )
     }
-    const script = childOutput(request, LIVE2D_LAYERS_SCRIPT_ID)
+    const script = childOutput(request, LIVE2D_LAYERS_SCRIPT_ID) ?? settledScriptOutput(request)
     const previewAssetIds = Array.isArray(script?.previewAssetIds)
       ? (script?.previewAssetIds as string[])
       : []

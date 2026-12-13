@@ -691,65 +691,65 @@ describe('createAgentHarness', () => {
   })
 })
 
-describe('session compaction', () => {
-  const compactParentDefinition: AgentDefinition = {
-    ...definition,
-    id: 'test.session.compact-parent',
-    limits: {
-      maxWallTimeMs: 60_000,
-      contextBudgetTokens: 100
+const compactParentDefinition: AgentDefinition = {
+  ...definition,
+  id: 'test.session.compact-parent',
+  limits: {
+    maxWallTimeMs: 60_000,
+    contextBudgetTokens: 100
+  }
+}
+
+async function seededProjection(harness: AgentHarness, store: ReturnType<typeof memoryStore>['store']) {
+  const ensured = await harness.ensureSession({
+    surface: 'live2d.layers',
+    scope: { kind: 'live2dDocument', id: 'doc_1' }
+  })
+  const seed = runRecord({ provider: { connectionId: 'conn_1', modelId: 'm' } })
+  const created = await store.createRun({
+    ...seed,
+    definitionId: compactParentDefinition.id,
+    sessionId: ensured.session.id,
+    idempotencyKey: 'k-compact-parent',
+    createdAt: 100
+  })
+  await store.updateRun(created.id, { status: 'running' })
+  await store.updateRun(created.id, {
+    status: 'completed',
+    finishedAt: 101,
+    output: {
+      kind: 'proposal',
+      proposalSchema: 'test-proposal/1',
+      proposalHash: 'd'.repeat(64),
+      payload: { ok: true }
     }
-  }
-
-  async function seededProjection(harness: AgentHarness, store: ReturnType<typeof memoryStore>['store']) {
-    const ensured = await harness.ensureSession({
-      surface: 'live2d.layers',
-      scope: { kind: 'live2dDocument', id: 'doc_1' }
-    })
-    const seed = runRecord({ provider: { connectionId: 'conn_1', modelId: 'm' } })
-    const created = await store.createRun({
-      ...seed,
-      definitionId: compactParentDefinition.id,
-      sessionId: ensured.session.id,
-      idempotencyKey: 'k-compact-parent',
-      createdAt: 100
-    })
-    await store.updateRun(created.id, { status: 'running' })
-    await store.updateRun(created.id, {
-      status: 'completed',
-      finishedAt: 101,
-      output: {
-        kind: 'proposal',
-        proposalSchema: 'test-proposal/1',
-        proposalHash: 'd'.repeat(64),
-        payload: { ok: true }
-      }
-    })
-    await store.appendEvent({
-      schemaVersion: 'agent-chunk/1',
-      eventId: 'aevt_compact_1',
-      runId: created.id,
-      parentRunId: null,
-      seq: 1,
-      emittedAt: 100,
-      eventHash: 'a'.repeat(64),
+  })
+  await store.appendEvent({
+    schemaVersion: 'agent-chunk/1',
+    eventId: 'aevt_compact_1',
+    runId: created.id,
+    parentRunId: null,
+    seq: 1,
+    emittedAt: 100,
+    eventHash: 'a'.repeat(64),
+    kind: 'user.message',
+    payload: {
       kind: 'user.message',
-      payload: {
-        kind: 'user.message',
-        message: { text: '这是一段需要压缩的较长 Session 历史文本', images: [] },
-        source: 'input',
-        contextHash: 'b'.repeat(64)
-      }
-    })
-    const run = await store.getRun(created.id)
-    const projection = projectSessionMemory({
-      runs: await store.listSessionRuns(ensured.session.id),
-      events: await store.listSessionEvents(ensured.session.id),
-      tailTokens: 0
-    })
-    return { ensured, run: run!, projection }
-  }
+      message: { text: '这是一段需要压缩的较长 Session 历史文本', images: [] },
+      source: 'input',
+      contextHash: 'b'.repeat(64)
+    }
+  })
+  const run = await store.getRun(created.id)
+  const projection = projectSessionMemory({
+    runs: await store.listSessionRuns(ensured.session.id),
+    events: await store.listSessionEvents(ensured.session.id),
+    tailTokens: 0
+  })
+  return { ensured, run: run!, projection }
+}
 
+describe('session compaction', () => {
   it('does nothing below the compaction threshold', async () => {
     const calls: ProviderChatInput[] = []
     const { harness, store } = harnessWith({
@@ -767,9 +767,9 @@ describe('session compaction', () => {
     expect(await store.getSessionMemory(run.sessionId)).toBeNull()
   })
 
-  it('commits a model summary from an independent internal Session', async () => {
+  it('commits a model summary without creating a compaction run', async () => {
     const calls: ProviderChatInput[] = []
-    const { harness, store, runs } = harnessWith({
+    const { harness, store, runs, events } = harnessWith({
       definitions: [compactParentDefinition, sessionSummaryDefinition],
       providerGateways: {
         async chat(input) {
@@ -805,17 +805,14 @@ describe('session compaction', () => {
       facts: projection.facts
     })
     expect(calls).toHaveLength(1)
+    expect(calls[0]!.tools).toEqual([])
     expect(JSON.stringify(calls[0]!.messages)).not.toContain('"data"')
     expect(await store.getSessionMemoryFailureCount(ensured.session.id)).toBe(0)
-    const summaryRun = [...runs.values()].find(
-      (entry) => entry.definitionId === AGENT_SESSION_COMPACT_DEFINITION_ID
-    )
-    expect(summaryRun).toMatchObject({ parentRunId: null, parentSessionId: null })
-    expect(summaryRun?.sessionId).not.toBe(ensured.session.id)
-    const sessionRuns = await store.listSessionRuns(ensured.session.id)
-    expect(sessionRuns.some((entry) => entry.definitionId === AGENT_SESSION_COMPACT_DEFINITION_ID)).toBe(
-      false
-    )
+    expect(memory?.summaryRunId).toBeNull()
+    expect(
+      [...runs.values()].some((entry) => entry.definitionId === AGENT_SESSION_COMPACT_DEFINITION_ID)
+    ).toBe(false)
+    expect(events.get(run.id)?.some((event) => event.kind === 'session.compacted')).toBe(true)
   })
 
   it('keeps the previous checkpoint when a Run completes during summary generation', async () => {
@@ -1878,6 +1875,17 @@ function toolResults(events: Map<string, PersistedAgentEvent[]>, runId: string):
   return (events.get(runId) ?? [])
     .filter((event) => event.kind === 'tool.result')
     .map((event) => (event.payload as { result: unknown }).result)
+}
+
+function childNoticeEvent(
+  events: Map<string, PersistedAgentEvent[]>,
+  runId: string
+): PersistedAgentEvent | undefined {
+  return (events.get(runId) ?? []).find(
+    (event) =>
+      event.kind === 'user.message' &&
+      Array.isArray((event.payload as { childCallIds?: unknown }).childCallIds)
+  )
 }
 
 function runRecord(overrides: Partial<AgentRunRecord> = {}): AgentRunRecord {
@@ -4124,6 +4132,9 @@ function artifactDispatchGateway(input: { childText: string; artifactId: string 
         }
       }
       if (parentStep === 2) {
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+      if (parentStep === 3) {
         return {
           text: '',
           toolCalls: [
@@ -4601,8 +4612,8 @@ describe('child run orchestration', () => {
     expect(children).toHaveLength(1)
     expect(childResults).toHaveLength(1)
     expect(toolResults(events, run.id)).toMatchObject([
-      { ok: true, output: { childRunId: children[0]!.id, status: 'completed', novelty: 'new' } },
-      { ok: true, output: { childRunId: children[0]!.id, status: 'completed', novelty: 'duplicate' } }
+      { ok: true, output: { childRunId: children[0]!.id, status: 'pending' } },
+      { ok: true, output: { childRunId: children[0]!.id, status: 'pending' } }
     ])
   })
 
@@ -4670,8 +4681,11 @@ describe('child run orchestration', () => {
     })
     expect(childResults[0]!.id.startsWith('agentChildResult_')).toBe(true)
     expect(toolResults(events, run.id)).toMatchObject([
-      { ok: true, output: { childRunId: child.id, status: 'completed', novelty: 'new' } }
+      { ok: true, output: { childRunId: child.id, status: 'pending' } }
     ])
+    expect(childNoticeEvent(events, run.id)?.payload).toMatchObject({
+      childCallIds: ['call_dispatch_1']
+    })
   })
 
   it('lets the parent read an oversized child result through artifact.read', async () => {
@@ -4696,7 +4710,7 @@ describe('child run orchestration', () => {
         return { mediaType: entry.mediaType, bytes: entry.bytes }
       }
     }
-    const { harness, events } = orchestrationHarness({
+    const { harness, events, childResults } = orchestrationHarness({
       definitions: [largeChildDefinition, artifactCoordinatorDefinition],
       providerGateways: artifactDispatchGateway({ childText, artifactId }),
       artifacts
@@ -4711,16 +4725,7 @@ describe('child run orchestration', () => {
 
     expect(settled.status).toBe('completed')
     expect(toolResults(events, run.id)).toMatchObject([
-      {
-        ok: true,
-        output: {
-          status: 'completed',
-          output: {
-            truncated: true,
-            artifactId
-          }
-        }
-      },
+      { ok: true, output: { status: 'pending' } },
       {
         ok: true,
         output: {
@@ -4729,6 +4734,8 @@ describe('child run orchestration', () => {
         }
       }
     ])
+    expect(childResults[0]?.payload).toMatchObject({ truncated: true, artifactId })
+    expect(JSON.stringify(childNoticeEvent(events, run.id)?.payload)).toContain(`artifact=${artifactId}`)
   })
 
   it('bridges an external_agent dispatch without persisting a child run or child result', async () => {
@@ -6377,5 +6384,217 @@ describe('artifact.read builtin', () => {
     expect(settled.status).toBe('failed')
     expect(settled.errorCode).toBe('TOOL_NOT_FOUND')
     await harness.close()
+  })
+})
+
+describe('host tool hooks', () => {
+  it('executes host tool hooks through the harness', async () => {
+    const hook = { onPostExecute: vi.fn(async () => undefined) }
+    const echo = defineTool(
+      {
+        id: 'test.hook',
+        version: '1.0.0',
+        description: 'hook',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ ok: z.boolean() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async () => ({ ok: true })
+    )
+    let turn = 0
+    const gateway: AgentProviderGateway = {
+      async chat() {
+        turn += 1
+        return turn === 1
+          ? {
+              text: '',
+              toolCalls: [{ id: 'call_hook', name: 'test.hook', argumentsJson: '{}' }],
+              usage: null,
+              providerRequestId: null
+            }
+          : { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const hookDefinition: AgentDefinition = { ...definition, id: 'test.hook', allowedTools: ['test.hook'] }
+    const { harness } = harnessWith({
+      definitions: [hookDefinition],
+      toolGateway: { list: () => [echo] },
+      providerGateways: gateway,
+      toolHooks: [hook]
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.hook',
+      idempotencyKey: 'k-host-hook'
+    })
+    await harness.awaitTerminal(run.id)
+
+    expect(hook.onPostExecute).toHaveBeenCalledWith(
+      expect.objectContaining({ toolId: 'test.hook', output: { ok: true } }),
+      expect.objectContaining({ runId: run.id })
+    )
+  })
+})
+
+describe('host completion guard', () => {
+  it('runs the host completion guard for every run and fails closed', async () => {
+    const guard = vi.fn(async () => ({ ok: false as const, code: 'HOST_GUARD' }))
+    const { harness } = harnessWith({ completionGuard: guard })
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'k-host-guard' })
+
+    const settled = await harness.awaitTerminal(run.id)
+
+    expect(settled).toMatchObject({ status: 'failed', errorCode: 'HOST_GUARD' })
+    expect(guard).toHaveBeenCalledWith(
+      expect.objectContaining({ run: expect.objectContaining({ id: run.id }) })
+    )
+  })
+
+  it('fails closed when the host guard throws', async () => {
+    const { harness } = harnessWith({
+      completionGuard: async () => {
+        throw new Error('guard exploded')
+      }
+    })
+    const run = await harness.createRun({ ...modelInput, idempotencyKey: 'k-host-guard-throw' })
+
+    const settled = await harness.awaitTerminal(run.id)
+
+    expect(settled).toMatchObject({ status: 'failed', errorCode: 'AGENT_COMPLETION_GUARD_FAILED' })
+  })
+
+  it('combines the orchestration guard with the host guard', async () => {
+    const guard = vi.fn(async () => ({ ok: false as const, code: 'HOST_GUARD' }))
+    const { harness } = harnessWith({
+      definitions: [definition, coordinatorDefinition],
+      completionGuard: guard
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: coordinatorDefinition.id,
+      idempotencyKey: 'k-host-coordinator-guard'
+    })
+
+    const settled = await harness.awaitTerminal(run.id)
+
+    expect(settled).toMatchObject({ status: 'failed', errorCode: 'HOST_GUARD' })
+  })
+})
+
+describe('async child dispatch', () => {
+  it('keeps fanOut dispatches pending and waits for every child before completing', async () => {
+    let parentStep = 0
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        if (input.definitionId === definition.id) {
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+        parentStep += 1
+        if (parentStep === 1) {
+          return {
+            text: '',
+            toolCalls: [
+              {
+                id: 'call_fan_a',
+                name: 'orchestration.dispatch',
+                argumentsJson: dispatchArguments({ label: 'a' })
+              },
+              {
+                id: 'call_fan_b',
+                name: 'orchestration.dispatch',
+                argumentsJson: dispatchArguments({ label: 'b' })
+              }
+            ],
+            usage: null,
+            providerRequestId: null
+          }
+        }
+        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { harness, store, events, childResults } = orchestrationHarness({
+      definitions: [definition, coordinatorDefinition],
+      providerGateways: gateway
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: coordinatorDefinition.id,
+      idempotencyKey: 'k-fan-out'
+    })
+
+    const settled = await harness.awaitTerminal(run.id)
+
+    expect(settled.status).toBe('completed')
+    expect(await store.listChildRuns(run.id)).toHaveLength(2)
+    expect(childResults).toHaveLength(2)
+    expect(toolResults(events, run.id)).toMatchObject([
+      { ok: true, output: { status: 'pending' } },
+      { ok: true, output: { status: 'pending' } }
+    ])
+    expect(childNoticeEvent(events, run.id)?.payload).toMatchObject({
+      childCallIds: ['call_fan_a', 'call_fan_b']
+    })
+  })
+})
+
+describe('session compaction request sharing', () => {
+  const summary = {
+    schemaVersion: 'agent-session-summary/1',
+    summary: '用户完成了眼睛高光调整。',
+    openQuestions: [],
+    nextStep: null
+  }
+
+  it('shares one provider request for the same session source hash', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, store } = harnessWith({
+      definitions: [compactParentDefinition, sessionSummaryDefinition],
+      providerGateways: {
+        async chat(input) {
+          calls.push(input)
+          await new Promise((resolve) => setTimeout(resolve, 5))
+          return { text: JSON.stringify(summary), toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const { run, projection } = await seededProjection(harness, store)
+
+    const [first, second] = await Promise.all([
+      harness.compactSessionIfNeeded(run, { ...projection, estimatedTokens: 100 }),
+      harness.compactSessionIfNeeded(run, { ...projection, estimatedTokens: 100 })
+    ])
+
+    expect(calls).toHaveLength(1)
+    expect(first).toMatchObject({ summary: summary.summary })
+    expect(second).toBe(first)
+  })
+
+  it('repairs one invalid summary response before committing', async () => {
+    let call = 0
+    const { harness, store } = harnessWith({
+      definitions: [compactParentDefinition, sessionSummaryDefinition],
+      providerGateways: {
+        async chat() {
+          call += 1
+          return {
+            text: call === 1 ? 'not json' : JSON.stringify(summary),
+            toolCalls: [],
+            usage: null,
+            providerRequestId: null
+          }
+        }
+      }
+    })
+    const { run, projection } = await seededProjection(harness, store)
+
+    const memory = await harness.compactSessionIfNeeded(run, { ...projection, estimatedTokens: 100 })
+
+    expect(call).toBe(2)
+    expect(memory).toMatchObject({ summary: summary.summary })
+    expect(await store.getSessionMemoryFailureCount(run.sessionId)).toBe(0)
   })
 })

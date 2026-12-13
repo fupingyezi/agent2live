@@ -2,6 +2,7 @@ import { postJson, postTextStream, type ProviderTextStream } from './http'
 import {
   ProviderError,
   providerCodeFromBody,
+  providerContentFilteredError,
   providerMessageFromValue,
   type ProviderErrorCode
 } from './errors'
@@ -199,8 +200,14 @@ function requestBody(
 }
 
 function finishReasonOf(value: unknown): ChatFinishReason {
+  if (value === 'content_filter' || value === 'content_filtered') return 'content_filter'
   if (value === 'stop' || value === 'length' || value === 'tool_calls') return value
   return 'other'
+}
+
+/** 内容审查拒绝即使带有部分文本也不能当成功结果；统一在流式与非流式路径抛出。 */
+function failIfContentFiltered(finishReason: ChatFinishReason): void {
+  if (finishReason === 'content_filter') throw providerContentFilteredError(finishReason)
 }
 
 /**
@@ -372,6 +379,7 @@ export class OpenAIChatProvider implements ChatProvider {
     const text = textFromContent(first?.message?.content)
     const toolCalls = toolCallsFrom(first?.message ?? {}, names.restore)
     const finishReason = finishReasonOf(first?.finish_reason)
+    failIfContentFiltered(finishReason)
     // 输出预算耗尽且没有正文是截断，不是坏响应：保留 finishReason 交给调用方归类。
     if (!text && toolCalls.length === 0 && finishReason !== 'length') {
       const reasoning = first?.message?.reasoning_content
@@ -477,6 +485,7 @@ export class OpenAIChatProvider implements ChatProvider {
       mergeToolCallFragments(toolCalls, toolCallFragments((delta as { tool_calls?: unknown }).tool_calls))
     }
     const calls = completedToolCalls(toolCalls, names.restore)
+    failIfContentFiltered(finishReason)
     // 输出预算耗尽且没有正文是截断，不是坏响应：保留 finishReason 交给调用方归类。
     if (text.length === 0 && calls.length === 0 && finishReason !== 'length') {
       throw noTextError(finishReason, reasoningSeen)

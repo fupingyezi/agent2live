@@ -17,6 +17,10 @@ export interface CompactionInput {
   contextBudgetTokens?: number
   /** 会话前缀长度：前缀来自先前 run，不参与本 run 的折叠。 */
   fromIndex?: number
+  /** 保留原文的最近条数；省略时使用工具结果的全局默认。 */
+  keepRecent?: number
+  /** 触顶补救时跳过阈值判断，强制折叠可折叠的全部候选。 */
+  force?: boolean
 }
 
 /** 占位文本必须逐字稳定：重放只凭 callId 还原模型可见历史，不能携带时间或结果内容。 */
@@ -45,7 +49,10 @@ export function applyCompaction(messages: AgentMessage[], callIds: readonly stri
  * 未超过阈值或没有更早候选时不改动历史并返回 null，同一状态重复调用因此是幂等的。
  */
 export function compactHistory(input: CompactionInput): CompactionPlan | null {
-  if (estimateHistoryTokens(input.history) <= compactionTriggerTokens(input.contextBudgetTokens)) {
+  if (
+    !input.force &&
+    estimateHistoryTokens(input.history) <= compactionTriggerTokens(input.contextBudgetTokens)
+  ) {
     return null
   }
   const fromIndex = input.fromIndex ?? 0
@@ -58,14 +65,72 @@ export function compactHistory(input: CompactionInput): CompactionPlan | null {
     if (message.text === compactedToolResultText(message.toolCallId)) continue
     candidates.push({ callId: message.toolCallId, seq })
   }
-  if (candidates.length <= COMPACTION_KEEP_RECENT) return null
+  const keepRecent = input.keepRecent ?? COMPACTION_KEEP_RECENT
+  if (candidates.length <= keepRecent) return null
   candidates.sort((left, right) => left.seq - right.seq)
-  const replaced = candidates.slice(0, candidates.length - COMPACTION_KEEP_RECENT)
+  const replaced = candidates.slice(0, candidates.length - keepRecent)
   const replacedCallIds = replaced.map((candidate) => candidate.callId)
   applyCompaction(input.history, replacedCallIds, fromIndex)
   return {
     fromSeq: replaced[0]!.seq,
     toSeq: replaced[replaced.length - 1]!.seq,
     replacedCallIds
+  }
+}
+
+/** assistant 摘要占位；逐字稳定，不承诺可回读。 */
+export function compactedAssistantText(): string {
+  return JSON.stringify({ truncated: true, note: 'assistant_history_compacted' })
+}
+
+/** 可折叠的 assistant seq：纯文本、未折叠且仍在当前历史里。 */
+function assistantCompactionCandidates(
+  history: readonly AgentMessage[],
+  assistantSeqs: ReadonlyMap<number, AgentMessage>
+): number[] {
+  const candidates: number[] = []
+  for (const [seq, message] of assistantSeqs) {
+    if (message.role !== 'assistant') continue
+    if (message.toolCalls && message.toolCalls.length > 0) continue
+    if (message.text === compactedAssistantText()) continue
+    if (!history.includes(message)) continue
+    candidates.push(seq)
+  }
+  return candidates
+}
+
+/**
+ * 折叠较早的 assistant 纯文本消息（无 toolCalls 的），保留最近 K 条。
+ * 带 toolCalls 的 assistant 不折叠：它是工具结果的父节点，删除会造成重放悬空。
+ * 返回被替换的 assistant.message 事件 seq；没有候选或 token 未超阈值时为空。
+ */
+export function compactAssistantHistory(input: {
+  history: AgentMessage[]
+  assistantSeqs: ReadonlyMap<number, AgentMessage>
+  contextBudgetTokens?: number
+  keepRecent?: number
+  force?: boolean
+}): { replacedSeqs: number[]; freedTokens: number } {
+  if (
+    !input.force &&
+    estimateHistoryTokens(input.history) <= compactionTriggerTokens(input.contextBudgetTokens)
+  ) {
+    return { replacedSeqs: [], freedTokens: 0 }
+  }
+  const keepRecent = input.keepRecent ?? 2
+  const candidates = assistantCompactionCandidates(input.history, input.assistantSeqs)
+  candidates.sort((left, right) => left - right)
+  if (candidates.length <= keepRecent) return { replacedSeqs: [], freedTokens: 0 }
+  const before = estimateHistoryTokens(input.history)
+  const replacedSeqs = candidates.slice(0, candidates.length - keepRecent)
+  for (const seq of replacedSeqs) {
+    const message = input.assistantSeqs.get(seq)
+    if (!message) continue
+    const index = input.history.indexOf(message)
+    if (index >= 0) input.history[index] = { ...message, text: compactedAssistantText() }
+  }
+  return {
+    replacedSeqs,
+    freedTokens: Math.max(0, before - estimateHistoryTokens(input.history))
   }
 }

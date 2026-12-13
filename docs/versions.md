@@ -1,6 +1,7 @@
 # Verified versions
 
-Recorded: 2026-11-09 · See-through provider check updated 2026-11-26
+Recorded: 2026-11-09 · See-through provider check updated 2026-11-26 · Dependency baseline
+rechecked against `pnpm-lock.yaml` on 2026-12-13
 Host: macOS 26.4 arm64 (Darwin 25.4.0)
 
 | Tool / package                   | Version                                    | Source                                        |
@@ -40,8 +41,22 @@ Host: macOS 26.4 arm64 (Darwin 25.4.0)
 | @types/better-sqlite3            | 9.6.0                                      | `pnpm-lock.yaml`                              |
 | sqlite-vec                       | 0.1.9                                      | `pnpm-lock.yaml`                              |
 | pino                             | 10.4.0                                     | `pnpm-lock.yaml`                              |
-| zod                              | 3.25.76                                    | `pnpm-lock.yaml`                              |
+| zod（workspace 包）              | 3.25.76                                    | `pnpm-lock.yaml`                              |
+| zod（root 工具链）               | 4.6.7                                      | `package.json`                                |
 | ulid                             | 3.0.2                                      | `pnpm-lock.yaml`                              |
+| @anthropic-ai/claude-agent-sdk   | 0.3.319                                    | `package.json`                                |
+| @anthropic-ai/sdk                | 1.6.0                                      | `package.json`                                |
+| @modelcontextprotocol/sdk        | 1.32.2                                     | `package.json`                                |
+| react-router-dom                 | 7.18.5                                     | `apps/desktop/package.json`                   |
+| @tanstack/react-query            | 5.107.1                                    | `apps/desktop/package.json`                   |
+| zustand                          | 5.1.0                                      | `apps/desktop/package.json`                   |
+| @fastify/multipart               | 9.4.0                                      | `pnpm-lock.yaml`                              |
+| archiver                         | 7.0.1                                      | `pnpm-lock.yaml`                              |
+| fflate                           | 0.8.3                                      | `pnpm-lock.yaml`                              |
+| storybook                        | 10.6.9                                     | `packages/ui-kit/package.json`                |
+| sass                             | 1.108.2                                    | `apps/desktop/package.json`                   |
+| lucide-react                     | 1.76.0                                     | `packages/ui-kit/package.json`                |
+| apifox-cli                       | 2.2.12                                     | `package.json`                                |
 
 ## Baseline notes
 

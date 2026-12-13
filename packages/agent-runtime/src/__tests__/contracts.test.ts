@@ -456,3 +456,58 @@ describe('orchestration definition validation', () => {
     ).toEqual([])
   })
 })
+
+describe('api retry limits', () => {
+  it('accepts zero retries and positive base delays', () => {
+    expect(
+      validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, maxApiRetries: 0 } }))
+    ).toEqual([])
+    expect(
+      validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, apiRetryBaseMs: 500 } }))
+    ).toEqual([])
+  })
+
+  it('rejects out-of-range or fractional retry settings', () => {
+    for (const maxApiRetries of [6, -1, 0.5]) {
+      expect(
+        validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, maxApiRetries } }))
+      ).toContain('API_RETRY_LIMIT_INVALID')
+    }
+    for (const apiRetryBaseMs of [0, -1, 1.5]) {
+      expect(
+        validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, apiRetryBaseMs } }))
+      ).toContain('API_RETRY_LIMIT_INVALID')
+    }
+  })
+
+  it('registers api.retry as a durable chunk', () => {
+    expect(isDurableChunk('api.retry')).toBe(true)
+  })
+})
+
+describe('context limits', () => {
+  it('accepts bounded runtime media and tool result limits', () => {
+    expect(
+      validateAgentDefinition(
+        definition({
+          limits: { maxWallTimeMs: 60_000, runtimeMediaMaxSteps: 4, toolResultModelVisibleBytes: 1024 }
+        })
+      )
+    ).toEqual([])
+  })
+
+  it('rejects out-of-range context limits', () => {
+    for (const runtimeMediaMaxSteps of [0, 11, 1.5]) {
+      expect(
+        validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, runtimeMediaMaxSteps } }))
+      ).toContain('RUNTIME_MEDIA_LIMIT_INVALID')
+    }
+    for (const toolResultModelVisibleBytes of [0, -1, 1.5]) {
+      expect(
+        validateAgentDefinition(
+          definition({ limits: { maxWallTimeMs: 60_000, toolResultModelVisibleBytes } })
+        )
+      ).toContain('TOOL_RESULT_LIMIT_INVALID')
+    }
+  })
+})

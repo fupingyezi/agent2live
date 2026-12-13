@@ -1,6 +1,6 @@
 # agent2live 技术方案
 
-> 状态：架构基线 v1.7（单用户本地工作区）
+> 状态：架构基线 v1.7（单用户本地工作区，2026-12-13 修订）
 > 日期：2026-11-26
 > 前提：完全从 0 开始设计，产品以开源方式发布。已有项目只作为可行性证据与风险清单参考，不构成目录、技术栈或产品边界的依赖。
 > 阶段流程图：[2026-11-08-stage-workflows.md](./2026-11-08-stage-workflows.md)
@@ -55,7 +55,7 @@
 | 前端构建    | Vite + React Router + TanStack Query + Zustand       | 服务端状态、局部编辑状态、实时任务状态分开管理                                                                 |
 | 本地后端    | Node.js + Fastify，作为独立 sidecar                  | 与 Agent SDK、PSD 库、任务编排共享 TypeScript；不阻塞 Electron 主进程                                          |
 | 跨端契约    | TypeScript 类型 + Zod Schema + JSON Schema 导出      | Web、后端、插件和 Agent Tool 共用同一份契约                                                                    |
-| 本地数据库  | SQLite WAL + Drizzle ORM                             | 零部署、事务可靠、便于备份；元数据不与大文件混存                                                               |
+| 本地数据库  | SQLite WAL + better-sqlite3                          | 零部署、事务可靠、便于备份；元数据不与大文件混存                                                               |
 | 文件资产    | 内容寻址 Blob Store，`sha256` 为键                   | 版本不可变、天然去重、可校验、可迁移到 S3/OSS                                                                  |
 | 向量检索    | `sqlite-vec`，后续可替换 pgvector                    | 先在目标硬件上验证 10k / 50k 条记忆的 P95 延迟，再决定容量上限；超限时归档或迁移 pgvector                      |
 | Live2D 渲染 | Cubism Web SDK，封装统一 Runtime                     | Studio 预览与桌宠使用同一核心版本，避免“预览能播、桌宠不能播”                                                  |
@@ -150,7 +150,7 @@ flowchart TB
     API["Fastify API<br/>REST + SSE"]
     Domain["领域服务<br/>Art / Live2D / Pet / Memory"]
     Jobs["持久任务调度器"]
-    Agent["Agent Supervisor"]
+    Agent["Agent Harness<br/>+ External Agent Registry"]
     Providers["Provider Gateway"]
     Plugins["Binder / Tool 插件宿主"]
     Tools["Tool Gateway"]
@@ -282,7 +282,8 @@ TypeScript 配置采用分层入口：`tsconfig.base.json` 只放共享编译规
 
 - `@studio/api`、`@studio/components`、`@studio/hooks`、`@studio/providers`、`@studio/routes`、`@studio/art` 和 `@studio/art/components` 是 Studio 公共入口。
 - `@renderer/shared`、`@desktop/shared` 是跨应用或跨 Electron 进程的共享入口。
-- `@studio/format`、`@studio/project-progress`、`@studio/live2d-view` 等单文件模块通过限定别名导入，不额外包装无意义目录。
+- `@studio/agent-management`、`@studio/agent-run`、`@studio/agent-chat`、`@studio/live2d`、
+  `@studio/art/components` 等模块通过限定别名导入，不额外包装无意义目录。
 - Electron `main/index.ts` 是启动入口，不作为业务 barrel；测试和内部 helper 默认不进入公共 API。
 
 模块导入遵循以下边界：
@@ -327,7 +328,7 @@ Character
     ├── Conversation / Message             (仅 Direct)
     └── MemorySpace
         ├── MemoryItem
-        └── AgentTaskProjection           (仅 Agent)
+        └── ExternalRunSummary                (仅外部 Agent，事件)
 ```
 
 一个 Character 可以有多个 ArtProject、ArtVersion 和 ModelArtifact。`ArtProject.active_version_id` 是立绘 active 指针的唯一事实源；`ArtProject.active_prompt_version_id` 是当前生成输入版本指针。`ArtVersion` 只保存最终图片和来源，参考图归属于不可变 `PromptVersion`。`Pet.active_model_id` 是该桌宠模型指针的唯一事实源；`runtime_bindings` 是可重建的运行投影，不持有第二个 active 指针。
@@ -597,45 +598,54 @@ If-Match: currentActiveVersionId
 
 ### 4.6 数据库表
 
-| 表                         | 关键字段                                                                                                                                                                                                         | 说明                                                          |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `characters`               | id, title, summary, active_brief_version_id, row_version                                                                                                                                                         | 角色聚合根；保存角色设定 active 指针，不保存立绘 active 指针  |
-| `assets`                   | id, sha256, media_type, byte_size, storage_key, width, height                                                                                                                                                    | 元数据；大文件在 Blob Store                                   |
-| `asset_provenance`         | asset_id, source_kind, source_ref, license, consent, model_ref                                                                                                                                                   | 用户素材、AI 产物和第三方素材的来源链                         |
-| `art_projects`             | id, character_id, title, active_version_id, active_prompt_version_id, stage, row_version                                                                                                                         | 立绘与提示词聚合根；active 指针的唯一来源                     |
-| `character_brief_versions` | id, character_id, parent_version_id, content_json, source_kind, content_hash                                                                                                                                     | 不可变角色设定快照                                            |
-| `project_forks`            | id, child_project_id, parent_project_id, root_project_id, source_kind, source_version_id, source_hash, branch_label, status                                                                                      | 跨 ArtProject 的分支谱系；不拥有版本 active 指针              |
-| `prompt_input_submissions` | id, art_project_id, draft_id, revision, character_brief_version_id, global_notes, requirements_json, created_at, row_version                                                                                     | 不可变初始化输入；角色设定版本或参考图至少有一种              |
-| `asset_links`              | asset_id, owner_type, owner_id, role, note, weight, sort_order, locked                                                                                                                                           | PromptInput/PromptVersion/LayerSpec/Model 的角色化素材关联    |
-| `prompt_drafts`            | id, art_project_id, revision, status, state_json, input_submission_id, row_version                                                                                                                               | 可编辑草稿及其当前输入快照                                    |
-| `prompt_versions`          | id, art_project_id, parent_version_id, input_submission_id, content_json, content_hash, version_number                                                                                                           | 不可变生成输入版本；PromptSpec + 有序参考图                   |
-| `prompt_suggestions`       | id, job_id, base_kind, base_version_id, base_draft_id, operations_json, status, provider_invocation_id                                                                                                           | AI 建议及精确基线                                             |
-| `art_versions`             | id, art_project_id, parent_version_id, origin_version_id, prompt_version_id, artwork_asset_id, generation_job_id, source_kind, source_json, validation_json, canvas_transform_json, content_hash, version_number | 不可变最终立绘；只保存 artwork asset 与来源                   |
-| `generation_jobs`          | id, art_project_id, prompt_version_id, base_art_version_id, provider_connection_id, request_json, request_hash, job_id                                                                                           | 固定 PromptVersion、可选 base ArtVersion 与实际 Provider 请求 |
-| `generation_candidates`    | id, generation_job_id, asset_id, validation_json, status, accepted_art_version_id                                                                                                                                | 候选图                                                        |
-| `live2d_projects`          | id, art_project_id, title, active_version_id, row_version                                                                                                                                                        | 稳定 Live2D 生产项目及当前打开的 Live2DProjectVersion         |
-| `live2d_project_versions`  | id, live2d_project_id, parent_version_id, source_art_version_id, version_number, stage, row_version                                                                                                              | 固定来源立绘的制作分支及其当前阶段                            |
-| `live2d_documents`         | id, live2d_project_version_id, kind, state_json, content_hash, row_version                                                                                                                                       | 立绘准备、图层和绑定三个可编辑文档                            |
-| `live2d_edit_operations`   | id, document_id, sequence, operations_json, inverse_operations_json, source, result_row_version, undone_at                                                                                                       | 手工与已接受 AI 修改的统一 undo/redo 历史                     |
-| `live2d_edit_runs`         | id, document_id, base_row_version, base_content_hash, intent, context_json, candidate_json, evidence_json, status, accepted_operation_id                                                                         | AI 候选、前后对比和验收证据                                   |
-| `model_builds`             | id, live2d_project_version_id, binding_ready_psd_asset_id, layer_state_json, rig_state_json, input_manifest_json, input_hash, binder_version, status                                                             | 固化完整输入的一次模型构建                                    |
-| `model_artifacts`          | id, build_id, entry, content_digest, capabilities_json, handed_off_at, handoff_target                                                                                                                            | 可交给桌宠的模型                                              |
-| `pets`                     | id, name, character_id, active_model_id, window_config_json                                                                                                                                                      | 桌宠实例；唯一 active model 指针                              |
-| `persona_versions`         | id, pet_id, model_artifact_id, character_brief_version_id, overrides_json, persona_json, prompt_hash                                                                                                             | 从 CharacterBriefVersion 与运行时覆盖生成的人格投影           |
-| `runtime_bindings`         | id, pet_id, model_artifact_id, motion_map_json, provider_connection_id                                                                                                                                           | 运行时绑定                                                    |
-| `provider_connections`     | id, kind, label, config_json, secret_ref, capabilities_json                                                                                                                                                      | 不含明文密钥                                                  |
-| `conversations`            | id, pet_id, mode, external_session_ref, status                                                                                                                                                                   | 仅 Direct 持久化；Forward 不创建                              |
-| `messages`                 | id, conversation_id, role, content_json, created_at                                                                                                                                                              | 仅 Direct 的聊天内容                                          |
-| `memory_spaces`            | id, pet_id, model_artifact_id, namespace                                                                                                                                                                         | 隔离空间                                                      |
-| `memory_items`             | id, space_id, kind, content, importance, source, status, expires_at                                                                                                                                              | 可检索长期记忆                                                |
-| `memory_vectors`           | memory_id, embedding_model, embedding_revision, dimensions, embedding                                                                                                                                            | 向量必须与模型、版本和维度绑定                                |
-| `agent_tasks`              | id, pet_id, provider, native_session_ref, objective, status                                                                                                                                                      | Agent 任务元数据                                              |
-| `agent_task_projections`   | agent_task_id, completion, summary, blockers_json, revision                                                                                                                                                      | 唯一允许进入桌宠记忆的 Agent 投影                             |
-| `agent_approvals`          | id, agent_task_id, native_turn_ref, native_tool_request_ref, payload_hash, permission_mode, normalized_cwd, scope_hash, kind, status, expires_at                                                                 | 审批状态机；scope_hash 的组成字段同时持久化                   |
-| `jobs`                     | id, type, payload_json, status, attempts, lease_until                                                                                                                                                            | 持久任务                                                      |
-| `job_events`               | id, job_id, seq, type, payload_json, created_at                                                                                                                                                                  | SSE 可重放事件                                                |
-| `outbox`                   | id, topic, payload_json, published_at                                                                                                                                                                            | 跨模块可靠通知                                                |
-| `audit_events`             | seq, at, actor_json, action, target_json, outcome, request_id, trace_id, before_hash, after_hash, metadata_json                                                                                                  | 追加式安全与业务审计，不是调试日志                            |
+| 表                         | 关键字段                                                                                                                                                                                                                                                      | 说明                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `characters`               | id, title, summary, active_brief_version_id, row_version                                                                                                                                                                                                      | 角色聚合根；保存角色设定 active 指针，不保存立绘 active 指针  |
+| `assets`                   | id, sha256, media_type, byte_size, storage_key, width, height                                                                                                                                                                                                 | 元数据；大文件在 Blob Store                                   |
+| `asset_provenance`         | asset_id, source_kind, source_ref, license, consent, model_ref                                                                                                                                                                                                | 用户素材、AI 产物和第三方素材的来源链                         |
+| `art_projects`             | id, character_id, title, active_version_id, active_prompt_version_id, stage, row_version                                                                                                                                                                      | 立绘与提示词聚合根；active 指针的唯一来源                     |
+| `character_brief_versions` | id, character_id, parent_version_id, content_json, source_kind, content_hash                                                                                                                                                                                  | 不可变角色设定快照                                            |
+| `project_forks`            | id, child_project_id, parent_project_id, root_project_id, source_kind, source_version_id, source_hash, branch_label, status                                                                                                                                   | 跨 ArtProject 的分支谱系；不拥有版本 active 指针              |
+| `prompt_input_submissions` | id, art_project_id, draft_id, revision, character_brief_version_id, global_notes, requirements_json, created_at, row_version                                                                                                                                  | 不可变初始化输入；角色设定版本或参考图至少有一种              |
+| `asset_links`              | asset_id, owner_type, owner_id, role, note, weight, sort_order, locked                                                                                                                                                                                        | PromptInput/PromptVersion/LayerSpec/Model 的角色化素材关联    |
+| `prompt_drafts`            | id, art_project_id, revision, status, state_json, input_submission_id, row_version                                                                                                                                                                            | 可编辑草稿及其当前输入快照                                    |
+| `prompt_versions`          | id, art_project_id, parent_version_id, input_submission_id, content_json, content_hash, version_number                                                                                                                                                        | 不可变生成输入版本；PromptSpec + 有序参考图                   |
+| `prompt_suggestions`       | id, agent_run_id, base_kind, base_version_id, base_draft_id, base_content_hash, operations_json, warnings_json, intent, status, provider_invocation_id                                                                                                        | AI 建议及精确基线                                             |
+| `art_versions`             | id, art_project_id, parent_version_id, origin_version_id, prompt_version_id, artwork_asset_id, generation_job_id, source_kind, source_json, validation_json, canvas_transform_json, content_hash, version_number                                              | 不可变最终立绘；只保存 artwork asset 与来源                   |
+| `generation_jobs`          | id, art_project_id, prompt_version_id, base_art_version_id, provider_connection_id, request_json, request_hash, agent_run_id, status, attempts, error_json, checkpoint_json                                                                                   | 固定 PromptVersion、可选 base ArtVersion 与实际 Provider 请求 |
+| `generation_candidates`    | id, generation_job_id, asset_id, validation_json, status, accepted_art_version_id                                                                                                                                                                             | 候选图                                                        |
+| `live2d_projects`          | id, art_project_id, title, active_version_id, row_version                                                                                                                                                                                                     | 稳定 Live2D 生产项目及当前打开的 Live2DProjectVersion         |
+| `live2d_project_versions`  | id, live2d_project_id, parent_version_id, source_art_version_id, version_number, stage, row_version                                                                                                                                                           | 固定来源立绘的制作分支及其当前阶段                            |
+| `live2d_documents`         | id, live2d_project_version_id, kind, state_json, content_hash, row_version                                                                                                                                                                                    | 立绘准备、图层和绑定三个可编辑文档                            |
+| `live2d_edit_operations`   | id, document_id, sequence, before_state_json, after_state_json, before_hash, after_hash, source, edit_run_id, status, result_row_version, undone_at                                                                                                           | 手工与已接受 AI 修改的统一 undo/redo 历史                     |
+| `live2d_edit_runs`         | id, agent_run_id, document_id, base_row_version, base_content_hash, intent, operation_source, proposal_schema, proposal_hash, context_json, candidate_state_json, evidence_json, status, finished_at                                                          | AI 候选、前后对比和验收证据                                   |
+| `model_builds`             | id, live2d_project_version_id, source_kind, binding_ready_psd_asset_id, preparation_document_hash, layer_state_json, rig_state_json, canvas_transform_json, input_manifest_json, input_hash, model_manifest_hash, binder_version, status, job_id, row_version | 固化完整输入的一次模型构建                                    |
+| `model_artifacts`          | id, model_build_id, bundle_id, entry, content_digest, moc_version, cubism_core_version, runtime_version, capabilities_json, handed_off_at, handoff_target                                                                                                     | 可交给桌宠的模型                                              |
+| `model_bundles`            | id, sha256, byte_size, storage_key, entry, created_at                                                                                                                                                                                                         | 内容寻址的模型包                                              |
+| `pets`                     | id, name, character_id, active_model_id, window_config_json                                                                                                                                                                                                   | 桌宠实例；唯一 active model 指针                              |
+| `persona_versions`         | id, pet_id, model_artifact_id, character_brief_version_id, overrides_json, persona_json, prompt_hash                                                                                                                                                          | 从 CharacterBriefVersion 与运行时覆盖生成的人格投影           |
+| `runtime_bindings`         | id, pet_id, model_artifact_id, motion_map_json, provider_connection_id                                                                                                                                                                                        | 运行时绑定                                                    |
+| `provider_connections`     | id, label, kind, adapter, base_url, model, secret_ref, config_json, capabilities_json, enabled, row_version                                                                                                                                                   | 不含明文密钥；adapter 决定调用协议                            |
+| `conversations`            | id, pet_id, mode, external_session_ref, status                                                                                                                                                                                                                | 仅 Direct 持久化；Forward 不创建                              |
+| `messages`                 | id, conversation_id, role, content_json, created_at                                                                                                                                                                                                           | 仅 Direct 的聊天内容                                          |
+| `memory_spaces`            | id, pet_id, model_artifact_id, namespace                                                                                                                                                                                                                      | 隔离空间                                                      |
+| `memory_items`             | id, space_id, kind, content, importance, source, status, expires_at                                                                                                                                                                                           | 可检索长期记忆                                                |
+| `memory_vectors`           | space_id (partition), memory_id, embedding float[768]                                                                                                                                                                                                         | sqlite-vec 虚拟表；当前固定 768 维 cosine                     |
+| `agent_sessions`           | id, surface, scope_kind, scope_id, title, state_json, row_version, archived_at                                                                                                                                                                                | 会话型 Agent 的聊天状态与阶段复用                             |
+| `agent_runs`               | id, session_id, parent_run_id, depth, definition_id, definition_version, status, input_hash, context_json, caused_by_run_id, lease_expires_at                                                                                                                 | 统一 Harness 的 run 状态、快照引用与租约                      |
+| `agent_events`             | run_id, seq, event_id, kind, payload_json, event_hash, emitted_at                                                                                                                                                                                             | append-only 事件链，恢复与审计依据                            |
+| `agent_tool_invocations`   | id, run_id, tool_id, tool_version, call_id, input_hash, output_hash, status, policy_rule                                                                                                                                                                      | 工具调用审计                                                  |
+| `agent_child_results`      | id, workflow_run_id, child_run_id, result_schema, result_hash, payload_json, novelty                                                                                                                                                                          | Coordinator 汇总的子 run 结果                                 |
+| `agent_session_memory`     | session_id, through_run_id, source_hash, summary_json, facts_json, token_count                                                                                                                                                                                | 会话检查点；原始 run 与事件仍是权威来源                       |
+| `agent_approvals`          | id, run_id, tool_call_id, tool_id, status, requires_proof, input_hash, state_hash, content_hash, created_at, resolved_at                                                                                                                                      | 工具审批状态机；proof 单独落 `agent_approval_proofs`          |
+| `jobs`                     | id, type, payload_json, status, attempts, lease_until                                                                                                                                                                                                         | 持久任务                                                      |
+| `job_events`               | id, job_id, seq, type, payload_json, created_at                                                                                                                                                                                                               | SSE 可重放事件                                                |
+| `outbox`                   | id, topic, payload_json, published_at                                                                                                                                                                                                                         | 跨模块可靠通知                                                |
+| `audit_events`             | seq, at, actor_json, action, target_json, outcome, request_id, trace_id, before_hash, after_hash, metadata_json                                                                                                                                               | 追加式安全与业务审计，不是调试日志                            |
+
+`pets`、`persona_versions`、`runtime_bindings`、`conversations`、`messages`、`memory_spaces`、
+`memory_items` 属于 Phase 3 桌宠与 Direct Chat 规划，当前迁移尚未创建；`memory_vectors` 已以
+sqlite-vec 虚拟表存在。
 
 关键索引：
 
@@ -2006,26 +2016,23 @@ Studio Agent 不应获得任意 shell。External Agent 不应直接修改提示�
 
 ### 9.2 Studio Agent 架构
 
+Studio 与 Live2D 阶段共用唯一 `@agent2live/agent-runtime`：
+
 ```text
-AgentCoordinator
-├── RunRegistry
-├── ContextBuilder
-├── Planner
-├── ToolExecutor
-├── PolicyEngine
-├── ApprovalBroker
-├── Verifier
-├── CheckpointStore
-├── EventNormalizer
-└── Specialists
-    ├── PromptAnalyst
-    ├── LayerSurgeon
-    ├── RigCritic
-    ├── ModelQA
-    └── MemoryCurator
+AgentHarness
+├── RunCoordinator / Session
+├── LoopEngine
+├── OrchestrationEngine（Coordinator + dispatch）
+├── ContextAssembler / Session memory
+├── ProviderGateways
+├── ToolRegistry / PolicyEngine / ApprovalGate
+├── SandboxBackend / SkillRuntime
+└── RunStore / EventSink / ArtifactStore
 ```
 
-总体流程由确定性状态机驱动，模型只在合法动作集合中选择下一步，不能跳过人工 gate。
+阶段只注册 `AgentDefinition`、工具白名单、投影与输出 schema；图层与绑定使用 `coordinator`
+定义动态派发分析、编辑与验证子 run。总体流程由 Harness 状态机驱动，模型不能跳过审批或直接
+写业务文档，也不能创建第二套 Provider 循环。
 
 ### 9.3 Agent Loop
 
@@ -2109,14 +2116,13 @@ memory.propose_update
 
 ### 9.5 编排方式
 
-采用“确定性 Workflow + 局部 Agent”：
+采用“确定性阶段状态机 + Harness 内局部编排”：
 
-- 版本推进、锁定、阶段验收和桌宠交付是代码状态机。
-- Planner 负责在阶段内选择建议动作。
-- 每个 Specialist 有独立输入输出 Schema。
-- 只有验证器通过才进入下一阶段。
-
-这样比把所有步骤交给某个 Agent 框架更可控。首版不把关键流程绑定到 Agent 编排框架；后续可以在不改变领域契约的情况下引入持久化 graph runtime。
+- 版本推进、锁定、阶段验收和桌宠交付是业务代码状态机，不交给模型决定。
+- 阶段 Agent 在 Harness 内运行；图层与绑定 Coordinator 通过 `orchestration.dispatch` 动态派发
+  子 run，配额、深度与预算由 `WorkflowDefinition` 约束。
+- 每个子定义有独立输入输出 Schema；只有验证器与完成守卫通过才产出 proposal。
+- 编排运行时位于唯一 Harness 内，不在业务服务中新建 graph runtime。
 
 ### 9.6 External Coding Agent
 
@@ -2251,12 +2257,20 @@ sha256(canonicalJson({
 
 ```ts
 interface AgentHarness {
-  createRun(input: CreateAgentRunInput): Promise<AgentRun>
-  resume(runId: string, checkpointId?: string): Promise<void>
+  createSession(input, creationKey): Promise<{ session; created: boolean }>
+  ensureSession(input): Promise<{ session; created: boolean }>
+  listSessions(filter): Promise<AgentSessionSummary[]>
+  getSession(sessionId): Promise<AgentSessionDetail | null>
+  createRun(input: CreateRunInput): Promise<AgentRunRecord>
+  resume(runId: string): Promise<AgentRunRecord>
   interrupt(runId: string): Promise<void>
-  decideApproval(approvalId: string, decision: ApprovalDecision): Promise<void>
-  subscribe(runId: string, afterSeq: number): AsyncIterable<AgentEvent>
-  close(runId: string): Promise<void>
+  steer(runId: string, text: string): Promise<void>
+  injectContext(runId: string, text: string): Promise<void>
+  answerUser(runId: string, answers): Promise<void>
+  decideApproval(approvalId, decision): Promise<{ proofId: string | null }>
+  subscribe(runId, afterSeq?, signal?): AsyncIterable<AgentStreamItem>
+  awaitTerminal(runId, signal?): Promise<AgentRunRecord>
+  close(): Promise<void>
 }
 
 interface AgentDefinition {
@@ -2271,6 +2285,11 @@ interface AgentDefinition {
     softStopTokens?: number
     contextBudgetTokens?: number
     maxOutputTokens?: number
+    maxApiRetries?: number
+    apiRetryBaseMs?: number
+    runtimeMediaMaxSteps?: number
+    toolResultModelVisibleBytes?: number
+    budgetWarningFreezeTools?: boolean
     costBudget?: {
       meter: 'usd' | 'tokens'
       limit: number
@@ -2284,11 +2303,13 @@ interface AgentDefinition {
 不启用 `costBudget`，应用不根据订阅额度猜测单次 turn 成本。详见
 `docs/decisions/0011-agent-budget-soft-stop.md`。
 
-SDK 的返回值只允许三类：
+SDK 的最终输出只有三类：
 
 1. `message`：给用户看的文字或动作意图。
-2. `proposal`：需要用户采纳的业务候选。
-3. `checkpoint`：供恢复的结构化任务状态。
+2. `proposal`：需要用户采纳的业务候选，只允许 depth 0 的运行产生。
+3. `child_result`：子 run 回传给 Coordinator 的结构化结果。
+
+恢复状态不由运行输出承载，而是 durable `checkpoint` 事件与事件链。
 
 SDK 不返回可直接执行的 shell 字符串，也不允许业务模块把模型输出透传给 `spawn()`。
 
@@ -2305,7 +2326,7 @@ SDK 不返回可直接执行的 shell 字符串，也不允许业务模块把模
 | 对话修正绑定  | `RigCopilotService`       | 是，预览后应用   | RigEditProposal + RigPlanVersion |
 | 构建模型      | `ModelBuildService`       | 是，启动任务     | ModelBuild                       |
 | 交付桌宠      | `ModelHandoffService`     | 是，最终交付     | ModelArtifact + pet binding      |
-| 记录任务摘要  | `AgentProjectionService`  | 否               | AgentTaskProjection              |
+| 记录外部摘要  | `ExternalAgentService`    | 否               | external_agent.summary           |
 
 事件到桌宠动作的固定映射：
 
@@ -2484,11 +2505,11 @@ allow_always         该 Pet + 该模型 + schemaHash 永久允许
 
 新增：
 
-- `/settings/tools`：内置工具开关、网络状态、默认权限。
-- `/settings/mcp`：MCP 添加、测试、工具发现、健康状态。
-- `/settings/skills`：Skill 导入、权限、版本、来源。
-- `/pets/:id/tools`：当前模型可用工具和权限。
-- 聊天输入框顶部显示当前时间、联网状态和已启用工具入口。
+- `/tools`：自定义 HTTP 工具、MCP、Skills 的导入、启停与来源。
+- `/agents`：Provider 模型连接、内置 Agent 与 Claude/Codex 外部应用。
+- `/settings/permissions`：工作区能力策略（files/commands/network/external_apps/pet/diagnostics）。
+- `/pets/:id/tools`：当前模型可用工具和权限（桌宠阶段规划，当前无路由）。
+- 聊天输入框顶部显示当前时间、联网状态和已启用工具入口（桌宠阶段规划）。
 
 核心组件：
 
@@ -2529,28 +2550,26 @@ SKILL_BUDGET_EXCEEDED
 
 ### 10.1 页面
 
-| 路由                                   | 页面              | 关键内容                                                  |
-| -------------------------------------- | ----------------- | --------------------------------------------------------- |
-| `/`                                    | 角色总览          | 角色卡、ArtProject 谱系树、当前阶段、最近模型、继续创作   |
-| `/characters/new`                      | 新角色向导        | 文字设定、参考图、素材、基础风格                          |
-| `/characters/:id`                      | 角色驾驶舱        | 三阶段状态、项目谱系、当前版本、下一步                    |
-| `/characters/:id/art`                  | 立绘工作台        | 素材+要求输入、Prompt Inspector、候选、版本树、Fork、回退 |
-| `/characters/:id/live2d?stage=prepare` | Live2D 立绘准备   | 来源立绘、提示词优化、分层用立绘和角色设定板              |
-| `/characters/:id/live2d?stage=layers`  | Live2D 分层       | See-through provider、PSD/manifest 导入和本页验收         |
-| `/characters/:id/live2d?stage=psd`     | Live2D PSD 图层   | 像素画布、图层栈、选区 AI 和合成预演                      |
-| `/characters/:id/live2d?stage=rig`     | Live2D 绑定与交付 | 实时预览、AI 修绑、本页验收、交给桌宠                     |
-| `/characters/:id/models`               | 模型版本库        | 构建历史、来源版本、桌宠交付与回退                        |
-| `/pets`                                | 桌宠列表          | 绑定模型、运行状态、启动/关闭                             |
-| `/pets/:id`                            | 桌宠设置          | 窗口、动作、人格、聊天模式                                |
-| `/pets/:id/tools`                      | 桌宠工具权限      | 内置工具、MCP、Skills、按模型授权                         |
-| `/pets/:id/chat`                       | 聊天与 Agent      | 气泡、任务、审批、模式切换                                |
-| `/pets/:id/memory`                     | 记忆管理          | 搜索、固定、编辑、删除、来源                              |
-| `/agent-runs`                          | Agent 任务中心    | 运行中、待审批、已结束、恢复入口                          |
-| `/settings/providers`                  | Provider 设置     | LLM、生图、Forward、密钥状态                              |
-| `/settings/tools`                      | 内置工具          | 时间、计算、搜索、联网开关                                |
-| `/settings/mcp`                        | MCP 管理          | stdio/HTTP 配置、发现、测试、版本变化                     |
-| `/settings/skills`                     | Skills 管理       | 导入、预览、版本、权限和启用范围                          |
-| `/settings/extensions`                 | 扩展管理          | Binder、Provider Adapter、权限与健康检查                  |
+当前 Studio 路由：
+
+| 路由                                | 页面              | 关键内容                                                  |
+| ----------------------------------- | ----------------- | --------------------------------------------------------- |
+| `/`                                 | 角色总览          | 角色卡、ArtProject 谱系树、最近模型、继续创作             |
+| `/characters/new`                   | 新角色向导        | 文字设定、参考图、素材、基础风格                          |
+| `/characters/:characterId/created`  | 创建完成          | 进入角色驾驶舱或开始 Live2D                               |
+| `/characters/:characterId`          | 角色驾驶舱        | 阶段状态、项目谱系、当前版本、下一步                      |
+| `/characters/:characterId/art`      | 立绘工作台        | 素材+要求输入、Prompt Inspector、候选、版本树、Fork、回退 |
+| `/characters/:characterId/live2d/*` | Live2D 四段工作台 | 准备、分层、PSD 图层、绑定与交付                          |
+| `/tools`                            | 工具与技能        | 自定义工具、MCP、Skills 的导入、启停与来源                |
+| `/agents`                           | 模型与智能体      | Provider 连接、内置 Agent、Claude/Codex 外部应用          |
+| `/settings`                         | 设置              | 关于、权限管理                                            |
+| `/settings/about`                   | 关于              | 版本与许可证                                              |
+| `/settings/permissions`             | 权限管理          | files/commands/network/external_apps/pet/diagnostics      |
+
+`/settings/providers` 重定向到 `/agents?tab=models`，不再保留独立 Provider 页面。
+
+以下页面属于桌宠阶段规划，当前没有路由：`/pets`、`/pets/:id`、`/pets/:id/tools`、
+`/pets/:id/chat`、`/pets/:id/memory`、`/agent-runs`。
 
 ### 10.2 Studio 通用布局
 
@@ -2633,27 +2652,17 @@ SKILL_BUDGET_EXCEEDED
 ### 11.1 模块
 
 ```text
-identity-settings
-character-project
-prompt-studio
-generation
-asset-registry
-live2d-forge
-model-library
-pet-runtime
-conversation
-memory
-agent-hub
-tool-gateway
-tool-library
-skill-library
-job-engine
-provider-gateway
-extension-host
-telemetry-audit
+apps/server/src/
+  app/            进程装配、Fastify、鉴权、错误边界、DI 组合根
+  platform/       DB、事件、HTTP、Job、Blob、资产、时钟
+  application/    Agent、MCP、Sandbox、Skill、扩展与系统管理
+  domains/
+    character/    角色与设定版本
+    prompt/       草稿、版本、建议与结果
+    artwork/      生成、候选、ArtVersion、Fork
+    provider/     连接、能力探针与调用记录
+    live2d/       准备、图层、PSD、绑定与模型构建
 ```
-
-每个模块分为 application、domain、infrastructure 三层。跨模块只调用公开 Application Service，不直接查对方表。
 
 ### 11.2 API 设计
 
@@ -2673,17 +2682,22 @@ telemetry-audit
 | `POST`   | `/characters/:id/art-projects`                    | 创建独立立绘项目                                               |
 | `POST`   | `/assets`                                         | 上传立绘、PSD、参考图或素材                                    |
 | `POST`   | `/art-projects/:id/prompt-inputs`                 | 原子提交角色设定或参考图（至少一种）、可选创作要求和素材元数据 |
-| `POST`   | `/art-projects/:id/prompt-reverse`                | 从当前 Draft references 生成提示词候选                         |
+| `POST`   | `/agent-runs`                                     | 通过 `artwork.prompt.reverse` 定义发起反推；结果另行读取       |
+| `GET`    | `/art-projects/:id/prompt-reverse-results`        | 列出反推结果                                                   |
+| `POST`   | `/prompt-reverse-results/:resultId/apply`         | 显式应用反推结果到 Draft，必须带 `If-Match`                    |
+| `POST`   | `/prompt-reverse-results/:resultId/discard`       | 丢弃反推结果                                                   |
 | `POST`   | `/art-projects/:id/prompt-drafts`                 | 从空输入、当前/指定 PromptVersion 创建 Draft                   |
 | `PATCH`  | `/art-projects/:id/prompt-drafts/:draftId`        | 保存 Draft，必须带 `If-Match`                                  |
 | `POST`   | `/art-projects/:id/prompt-drafts/:draftId/commit` | 将 PromptSpec 与有序 references 一起固化为 PromptVersion       |
 | `GET`    | `/art-projects/:id/prompt`                        | 获取 active Draft、active PromptVersion 和版本摘要             |
 | `GET`    | `/art-projects/:id/prompt-versions`               | 获取 PromptVersion 列表                                        |
 | `GET`    | `/art-projects/:id/prompt-versions/:versionId`    | 获取 PromptSpec 与有序 references                              |
-| `POST`   | `/prompt-versions/:id/suggestions`                | 请求 AI 微调建议                                               |
-| `POST`   | `/prompt-suggestions/:id/accept`                  | 采纳建议到新 draft revision                                    |
-| `POST`   | `/prompt-versions/:id/forks`                      | 从指定提示词版本创建子项目                                     |
-| `POST`   | `/art-versions/:id/forks`                         | 从指定立绘版本创建子项目                                       |
+| `POST`   | `/agent-runs`                                     | 通过 `artwork.prompt.suggestion` 定义发起建议                  |
+| `GET`    | `/prompt-suggestions/:suggestionId`               | 读取建议结果                                                   |
+| `POST`   | `/prompt-suggestions/:suggestionId/accept`        | 采纳建议到 draft revision                                      |
+| `POST`   | `/prompt-suggestions/:suggestionId/reject`        | 拒绝建议                                                       |
+| `POST`   | `/prompt-versions/:versionId/forks`               | 从指定提示词版本创建子项目                                     |
+| `POST`   | `/art-versions/:versionId/forks`                  | 从指定立绘版本创建子项目                                       |
 | `GET`    | `/art-projects/tree?characterId=`                 | 获取项目谱系树和分支摘要                                       |
 | `PATCH`  | `/art-projects/:id/fork-link`                     | 修改分支标签或脱离谱系                                         |
 
@@ -2700,47 +2714,50 @@ telemetry-audit
 
 #### Live2D
 
-| 方法    | 路径                                       | 说明                                                                             |
-| ------- | ------------------------------------------ | -------------------------------------------------------------------------------- |
-| `POST`  | `/live2d-projects`                         | 基于 ArtVersion 创建构建项目                                                     |
-| `POST`  | `/live2d-projects/:id/psd`                 | 导入 PSD                                                                         |
-| `POST`  | `/live2d-projects/:id/analyze-layers`      | 启动语义分析                                                                     |
-| `POST`  | `/live2d-projects/:id/patches/generate`    | 生成差分或 SVG/栅格候选                                                          |
-| `POST`  | `/semantic-patches/:id/accept`             | 采纳补层候选；原子创建新 LayerSpecVersion、BindingReadyPsd 和 report             |
-| `POST`  | `/live2d-projects/:id/compose-psd`         | 重建正式 PSD，并创建新的不可变图层方案版本                                       |
-| `GET`   | `/live2d-projects/:id/layer-spec-versions` | 获取图层方案、PSD 引用、合成报告和版本谱系                                       |
-| `PATCH` | `/layer-spec-versions/:id`                 | 修改 label/changeSummary 注记并写审计                                            |
-| `GET`   | `/live2d-projects/:id/rig-plan-versions`   | 获取绑定方案及其来源图层版本                                                     |
-| `PATCH` | `/rig-plan-versions/:id`                   | 修改 label/changeSummary 注记并写审计                                            |
-| `PUT`   | `/live2d-projects/:id/active-versions`     | 原子切换 active LayerSpecVersion 与兼容的 RigPlanVersion                         |
-| `PUT`   | `/live2d-projects/:id/rig-plan`            | 保存 RigPlanVersion                                                              |
-| `POST`  | `/live2d-projects/:id/copilot-sessions`    | 创建绑定 AI 协作会话                                                             |
-| `POST`  | `/rig-copilot-sessions/:id/messages`       | 发送自然语言绑定指令                                                             |
-| `POST`  | `/rig-edit-proposals/:id/preview`          | 试运行并渲染前后对比                                                             |
-| `POST`  | `/rig-edit-proposals/:id/apply`            | 用户确认后带一次性 approval proof 原子应用                                       |
-| `POST`  | `/rig-edit-proposals/:id/reject`           | 拒绝提案并保留审计                                                               |
-| `POST`  | `/live2d-projects/:id/builds`              | 固定 ArtVersion、LayerSpecVersion、PSD、RigPlan 与 CanvasTransform 后启动 Binder |
-| `GET`   | `/live2d-projects/:id/builds`              | 获取构建历史、输入引用、本页验收和产物摘要                                       |
-| `GET`   | `/model-builds/:id`                        | 查询构建与绑定页验收                                                             |
-| `PATCH` | `/model-builds/:id`                        | 修改 label/changeSummary 注记并写审计                                            |
-| `POST`  | `/model-artifacts/:id/handoff`             | 将 `handoff_ready` 产物交给桌宠                                                  |
+| 方法    | 路径                                              | 说明                             |
+| ------- | ------------------------------------------------- | -------------------------------- |
+| `GET`   | `/art-projects/:id/live2d-projects`               | 列出 ArtProject 下的 Live2D 项目 |
+| `POST`  | `/art-projects/:id/live2d-projects`               | 基于 ArtVersion 创建 Live2D 项目 |
+| `GET`   | `/live2d-projects/:id`                            | 项目与 active version            |
+| `GET`   | `/live2d-projects/:id/versions`                   | 历史版本                         |
+| `POST`  | `/live2d-projects/:id/versions`                   | 基于来源 ArtVersion 创建项目版本 |
+| `PATCH` | `/live2d-projects/:id/active-version`             | 切换当前打开的版本               |
+| `GET`   | `/live2d-project-versions/:id`                    | 版本详情                         |
+| `GET`   | `/live2d-project-versions/:id/documents`          | 准备、图层、绑定三份文档         |
+| `PATCH` | `/live2d-project-versions/:id/stage`              | 更新阶段                         |
+| `GET`   | `/live2d-documents/:id`                           | 读取文档与 rowVersion            |
+| `PATCH` | `/live2d-documents/:id`                           | 手工修改文档                     |
+| `POST`  | `/live2d-documents/:id/undo` / `redo`             | 撤销/重做                        |
+| `GET`   | `/live2d-documents/:id/operations`                | 编辑历史                         |
+| `POST`  | `/live2d-project-versions/:id/layers/psd`         | 导入 PSD                         |
+| `POST`  | `/live2d-documents/:id/layer-agent-runs`          | 启动图层 AI 运行                 |
+| `POST`  | `/live2d-documents/:id/rig-agent-runs`            | 启动绑定 AI 运行                 |
+| `POST`  | `/live2d-documents/:id/edit-runs/:runId/accept`   | 接受 AI 候选，写入 undo/redo     |
+| `POST`  | `/live2d-documents/:id/edit-runs/:runId/reject`   | 拒绝 AI 候选                     |
+| `POST`  | `/live2d-project-versions/:id/model-imports`      | 导入外部模型                     |
+| `GET`   | `/model-builds/:id` / `/model-builds/:id/preview` | 构建详情与预览                   |
+| `POST`  | `/model-builds/:id/stage-validation`              | 写入本页验收                     |
+| `POST`  | `/live2d-project-versions/:id/handoff-ready`      | 标记可交付                       |
 
-`active-versions` 使用 `If-Match` 原子切换两个项目指针，并校验 RigPlanVersion 的来源 LayerSpecVersion 与目标 active LayerSpecVersion 一致。三个版本的 `PATCH` 只允许修改 `label` 和 `changeSummary`，不能修改 PSD、图层、绑定或构建输入引用。
+文档修改和 AI 候选接受都写 `live2d_documents` 与 `live2d_edit_operations`，不创建新的
+LayerSpecVersion/RigPlanVersion；模型构建冻结三份文档、PSD 与画布转换。
 
-#### 桌宠、聊天与 Agent
+#### 桌宠、聊天与 Agent（Phase 3 规划）
 
-| 方法     | 路径                          | 说明                                 |
-| -------- | ----------------------------- | ------------------------------------ |
-| `POST`   | `/pets`                       | 创建桌宠                             |
-| `POST`   | `/pets/:id/model-binding`     | 绑定 ModelArtifact 与 PersonaVersion |
-| `GET`    | `/pets/:id/runtime-manifest`  | 获取窗口、动作、模型入口             |
-| `POST`   | `/pets/:id/chat/turns`        | Direct 或 Forward 一轮对话           |
-| `POST`   | `/pets/:id/agent-tasks`       | 发起 Codex/Claude 任务               |
-| `POST`   | `/agent-tasks/:id/interrupt`  | 中断                                 |
-| `POST`   | `/agent-approvals/:id/decide` | 响应审批                             |
-| `GET`    | `/pets/:id/memories`          | 搜索记忆                             |
-| `PATCH`  | `/memories/:id`               | 固定、编辑或失效                     |
-| `DELETE` | `/memories/:id`               | 删除                                 |
+当前 sidecar 没有 `pets`、chat 或 memory 路由；桌宠与 Direct Chat 运行时尚未实现。已实现的
+Agent 控制面是 `/api/v1/agent-runs`、`/agent-sessions`、`/agent-approvals`，见
+[统一 Agent Harness](./2026-11-28-agent-harness.md)。下表是桌宠阶段的目标接口：
+
+| 方法     | 路径                         | 说明                                 |
+| -------- | ---------------------------- | ------------------------------------ |
+| `POST`   | `/pets`                      | 创建桌宠                             |
+| `POST`   | `/pets/:id/model-binding`    | 绑定 ModelArtifact 与 PersonaVersion |
+| `GET`    | `/pets/:id/runtime-manifest` | 获取窗口、动作、模型入口             |
+| `POST`   | `/pets/:id/chat/turns`       | Direct 或 Forward 一轮对话           |
+| `POST`   | `/pets/:id/agent-tasks`      | 发起 Codex/Claude 任务               |
+| `GET`    | `/pets/:id/memories`         | 搜索记忆                             |
+| `PATCH`  | `/memories/:id`              | 固定、编辑或失效                     |
+| `DELETE` | `/memories/:id`              | 删除                                 |
 
 #### 工具、MCP 与 Skills
 
@@ -3118,7 +3135,8 @@ idle → submitting → recovering → idle
 
 #### 技术实现
 
-- Node sidecar、Electron Main、workers 和 Agent Supervisor 使用同一个 `@app/logging` 封装。
+- Node sidecar、Electron Main、workers 和 Agent Harness / 外部 Agent Adapter 使用同一个
+  `@agent2live/logging` 封装。
 - 底层使用 Pino，按 service/component 创建 child logger。
 - Renderer 使用轻量 logger，批量 POST 到 `/api/v1/diagnostics/client-events`；禁止直接 `console.log` 敏感对象。
 - Binder/扩展的 stdout 按 NDJSON 协议读取；非 JSON 行作为受长度限制的诊断文本，并去掉 ANSI 控制符。
@@ -3652,34 +3670,31 @@ tsconfig.spikes.json       spike 类型检查
 apps/
   desktop/                 Electron main/preload/studio/pet
   server/                  Fastify sidecar
+    src/
+      app/                 进程装配、鉴权、错误边界、依赖注入
+      application/         Agent、MCP、Sandbox、Skill 与扩展编排
+      platform/            数据库、事件、HTTP、Job、Blob、资产
+      domains/             character、prompt、artwork、provider、live2d
+    migrations/            顺序应用的 SQL 迁移
+    tests/                 跨 HTTP/SQLite/Worker 的集成测试
 packages/
-  contracts/               Zod + TS + JSON Schema
-    errors.ts              ErrorDefinition、ProblemDetails、SSE/Job 错误 Schema
-    local-service.ts       本地服务 endpoint 与传输信息 Schema
-  logging/                 Pino 封装、trace context、redaction、audit
-  domain/                  纯领域规则
-  agent-runtime/           Agent loop、tools、adapters
-  tool-runtime/            Tool Gateway、MCP client、Skill loader、permission
-  prompt-engine/           逆向、归一化、编译、diff
+  contracts/               Zod + TS 契约唯一事实源
+    src/system/errors.ts   ErrorDefinition、ProblemDetails、错误注册表
+    src/agent/             Agent、Session、Operation、扩展 DTO
+    src/prompt/            PromptSpec、引用与建议 Schema
+    src/live2d/            Live2D 文档、操作与外部工具契约
+  logging/                 Pino 封装、trace context、redaction
+  agent-runtime/           唯一 Agent Harness、loop、tools、sandbox、skills
+  providers/               Chat/Image Provider Adapter 与 mock
   live2d-runtime/          Cubism 封装与绑定页探针
-  ui-kit/                  @agent2live/ui-kit
+  ui-kit/                  无业务语义组件与设计 token
     src/styles/            token、reset、主题和全局样式
-    src/components/        Button、Input、Modal 等无业务语义组件
-    src/stories/           Storybook 状态矩阵和动效验收
+    src/components/        Button、Input、Modal 等组件
     src/index.ts           稳定公共导出入口
-    tests/                 键盘、焦点、无障碍和视觉回归
-workers/
-  image-worker/
-  psd-worker/
-  rig-worker/
-extensions/
-  binders/
-  providers/
-evals/
-  datasets/
-  runners/
 docs/
   architecture/
+  decisions/
+  api/
 ```
 
 `apps/desktop/src/shared/ipc-contracts.ts` 是 Main/preload 协议的唯一类型来源，`apps/desktop/src/renderer/shared/global.d.ts` 是 renderer 全局扩展的唯一入口。

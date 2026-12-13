@@ -18,7 +18,12 @@ import { createDefaultPolicyEngine } from '../../policy/engine'
 import { rebuildHistory, verifyReplay } from '../../replay/rebuild'
 import { defineTool, type ToolHandle } from '../../tools/definition'
 import { createToolRegistry, type ToolRegistry } from '../../tools/registry'
-import { compactedToolResultText, compactHistory } from '../compaction'
+import {
+  compactAssistantHistory,
+  compactedAssistantText,
+  compactedToolResultText,
+  compactHistory
+} from '../compaction'
 
 const outputSchema = z.object({ answer: z.number() })
 
@@ -408,5 +413,67 @@ describe('compaction', () => {
       code: 'AGENT_REPLAY_INVALID',
       details: { reason: 'COMPACTION_INVALID', field: 'toSeq' }
     })
+  })
+})
+
+describe('compactAssistantHistory', () => {
+  function assistant(text: string, toolCalls?: AgentMessage['toolCalls']): AgentMessage {
+    return toolCalls ? { role: 'assistant', text, toolCalls } : { role: 'assistant', text }
+  }
+
+  it('folds the oldest plain assistant messages and keeps the most recent ones', () => {
+    const first = assistant('x'.repeat(200))
+    const second = assistant('second')
+    const latest = assistant('latest')
+    const history = [first, second, latest]
+
+    const plan = compactAssistantHistory({
+      history,
+      assistantSeqs: new Map([
+        [1, first],
+        [2, second],
+        [3, latest]
+      ]),
+      force: true
+    })
+
+    expect(plan.replacedSeqs).toEqual([1])
+    expect(history.map((message) => message.text)).toEqual([compactedAssistantText(), 'second', 'latest'])
+    expect(plan.freedTokens).toBeGreaterThan(0)
+  })
+
+  it('never folds an assistant message that still owns tool calls', () => {
+    const withCalls = assistant('calls', [{ id: 'c1', name: 't', argumentsJson: '{}' }])
+    const plain = assistant('plain')
+    const history = [withCalls, plain]
+
+    const plan = compactAssistantHistory({
+      history,
+      assistantSeqs: new Map([
+        [1, withCalls],
+        [2, plain]
+      ]),
+      force: true,
+      keepRecent: 0
+    })
+
+    expect(plan.replacedSeqs).toEqual([2])
+    expect(history[0]!.text).toBe('calls')
+  })
+
+  it('is idempotent once the placeholder is in place', () => {
+    const first = assistant('first')
+    const second = assistant('second')
+    const history = [first, second]
+    const assistantSeqs = new Map([
+      [1, first],
+      [2, second]
+    ])
+
+    compactAssistantHistory({ history, assistantSeqs, force: true, keepRecent: 0 })
+    const again = compactAssistantHistory({ history, assistantSeqs, force: true, keepRecent: 0 })
+
+    expect(again.replacedSeqs).toEqual([])
+    expect(again.freedTokens).toBe(0)
   })
 })

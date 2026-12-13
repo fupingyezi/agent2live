@@ -807,7 +807,7 @@
     "packages/providers/src/__tests__/stream.test.ts:<file>#2:function-lines": 327,
     "packages/providers/src/mock.ts:visionAuditMock:cognitive": 17,
     "packages/providers/src/openai-compatible.ts:sseDataLines:cognitive": 18,
-    "packages/providers/src/openai-compatible.ts:generateStream:function-lines": 95,
+    "packages/providers/src/openai-compatible.ts:generateStream:function-lines": 96,
     "packages/providers/src/openai-compatible.ts:generateStream:cognitive": 35,
     "packages/providers/tests/image-url.test.ts:<file>#1:function-lines": 162,
     "packages/providers/tests/mock.test.ts:<file>#0:function-lines": 238,

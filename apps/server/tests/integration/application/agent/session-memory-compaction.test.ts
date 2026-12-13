@@ -252,21 +252,15 @@ describe('Session memory compaction integration', () => {
     expect(memory?.sourceHash).toMatch(/^[0-9a-f]{64}$/)
     expect(await store.getSessionMemoryFailureCount(sessionId)).toBe(0)
 
+    // 直连摘要不再创建压缩 run；审计落在触发 run 的 session.compacted 事件上。
     const summaryRows = db
-      .prepare(
-        `select id, session_id, parent_run_id
-           from agent_runs
-          where definition_id = ?
-          order by created_at`
-      )
-      .all(agentSessionCompactionDefinition.id) as Array<{
-      id: string
-      session_id: string
-      parent_run_id: string | null
-    }>
-    expect(summaryRows).toHaveLength(1)
-    expect(summaryRows[0]?.session_id).not.toBe(sessionId)
-    expect(summaryRows[0]?.parent_run_id).toBeNull()
+      .prepare('select count(*) as count from agent_runs where definition_id = ?')
+      .get(agentSessionCompactionDefinition.id) as { count: number }
+    expect(summaryRows.count).toBe(0)
+    const compactedEvents = db
+      .prepare("select count(*) as count from agent_events where kind = 'session.compacted'")
+      .get() as { count: number }
+    expect(compactedEvents.count).toBe(1)
 
     const explicitMediaStart = mediaCalls.length
     const explicit = await harness.createRun({
@@ -356,13 +350,9 @@ describe('Session memory compaction integration', () => {
     expect(await store.getSessionMemoryFailureCount(sessionId)).toBe(3)
     expect(await store.getSessionMemory(sessionId)).toBeNull()
     const summaryRows = db
-      .prepare(
-        `select count(*) as count
-           from agent_runs
-          where definition_id = ?`
-      )
+      .prepare('select count(*) as count from agent_runs where definition_id = ?')
       .get(agentSessionCompactionDefinition.id) as { count: number }
-    expect(summaryRows.count).toBe(3)
+    expect(summaryRows.count).toBe(0)
     const fourthCall = mainCalls.find((call) => call.runId === attempts.at(-1)!.id)!
     expect(JSON.stringify(fourthCall.messages)).toContain('seed_long')
     expect(estimateHistoryTokens(fourthCall.messages)).toBeLessThan(definition.limits.contextBudgetTokens!)

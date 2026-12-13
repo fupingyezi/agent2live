@@ -1,4 +1,5 @@
 import { getErrorDefinition } from '@agent2live/contracts'
+import type { ChatFinishReason } from './types'
 
 export const PROVIDER_ERROR_CODES = [
   'PROVIDER_AUTH_FAILED',
@@ -7,6 +8,7 @@ export const PROVIDER_ERROR_CODES = [
   'PROVIDER_UNAVAILABLE',
   'PROVIDER_INVALID_REQUEST',
   'PROVIDER_CONTENT_REJECTED',
+  'PROVIDER_CONTENT_FILTERED',
   'PROVIDER_INVALID_RESPONSE',
   'PROVIDER_CANCELLED',
   'PROVIDER_MODELS_UNSUPPORTED'
@@ -138,6 +140,7 @@ const MESSAGES: Record<ProviderErrorCode, string> = {
   PROVIDER_UNAVAILABLE: 'provider unavailable',
   PROVIDER_INVALID_REQUEST: 'provider rejected the request',
   PROVIDER_CONTENT_REJECTED: 'provider rejected the content',
+  PROVIDER_CONTENT_FILTERED: 'provider content filtered',
   PROVIDER_INVALID_RESPONSE: 'provider returned an invalid response',
   PROVIDER_CANCELLED: 'provider request cancelled',
   PROVIDER_MODELS_UNSUPPORTED: 'provider does not support model discovery'
@@ -154,5 +157,12 @@ export function providerHttpError(
     providerStatus: status,
     providerCode: providerCodeFromBody(body),
     providerMessage: providerMessageFromBody(body)
+  })
+}
+
+/** 内容审查拒绝：finish_reason 已说明原因，但输出不可信，不能进入 schema 解析。 */
+export function providerContentFilteredError(finishReason: ChatFinishReason): ProviderError {
+  return new ProviderError('PROVIDER_CONTENT_FILTERED', MESSAGES.PROVIDER_CONTENT_FILTERED, {
+    providerMessage: `finish_reason=${finishReason}`
   })
 }

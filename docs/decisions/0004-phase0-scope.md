@@ -1,6 +1,8 @@
 # ADR 0004: Phase 0 platform scope
 
-Status: accepted
+状态：已接受
+
+日期：2026-11-12
 
 ## Decision
 

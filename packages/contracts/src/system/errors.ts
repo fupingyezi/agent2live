@@ -442,6 +442,17 @@ export const ERROR_REGISTRY = {
     '内容被模型服务拒绝',
     '请修改提示词或参考图后重试'
   ),
+  PROVIDER_CONTENT_FILTERED: def(
+    'PROVIDER_CONTENT_FILTERED',
+    422,
+    'validation',
+    false,
+    'warning',
+    'errors.providerContentFiltered',
+    'fix_input',
+    '内容被服务拒绝',
+    '请修改输入后重试'
+  ),
   PROVIDER_INVALID_RESPONSE: def(
     'PROVIDER_INVALID_RESPONSE',
     502,
@@ -1277,6 +1288,28 @@ export const ERROR_REGISTRY = {
     'none',
     '运行已取消',
     '运行等待被中断取消，未产生结果'
+  ),
+  AGENT_TOOL_FROZEN_BY_BUDGET: def(
+    'AGENT_TOOL_FROZEN_BY_BUDGET',
+    429,
+    'resource',
+    false,
+    'warning',
+    'errors.agentToolFrozenByBudget',
+    'none',
+    '工具已因预算冻结',
+    '请等待下一个预算周期或调整预算上限'
+  ),
+  AGENT_COMPLETION_GUARD_FAILED: def(
+    'AGENT_COMPLETION_GUARD_FAILED',
+    500,
+    'internal',
+    false,
+    'error',
+    'errors.agentCompletionGuardFailed',
+    'none',
+    '完成守卫失败',
+    '宿主完成守卫执行失败，运行未交付结果'
   ),
   AGENT_APPROVAL_NOT_FOUND: def(
     'AGENT_APPROVAL_NOT_FOUND',

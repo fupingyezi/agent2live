@@ -8,7 +8,7 @@
 
 立绘工作台、Live2D 立绘准备、图层助手和绑定助手都需要调用 AI。若每个业务模块自行创建
 Provider、Job、上下文、工具循环和候选校验，会产生多套不一致的运行时，违背应用的统一
-Agent Supervisor、Provider Gateway、Tool Gateway 和 Skill Runtime 设计。
+Agent Harness、Provider Gateway、Tool Gateway 和 Skill Runtime 设计。
 
 ## 决策
 
@@ -62,14 +62,20 @@ packages/agent-runtime/
 
 ```ts
 interface AgentHarness {
-  createRun(input: CreateAgentRunInput): Promise<AgentRun>
-  resume(runId: string, checkpointId?: string): Promise<void>
+  ensureSession(input): Promise<{ session; created: boolean }>
+  createSession(input, creationKey): Promise<{ session; created: boolean }>
+  listSessions(filter): Promise<AgentSessionSummary[]>
+  getSession(sessionId): Promise<AgentSessionDetail | null>
+  createRun(input: CreateRunInput): Promise<AgentRunRecord>
+  resume(runId: string): Promise<AgentRunRecord>
   interrupt(runId: string): Promise<void>
-  steer(runId: string, message: SteeringMessage): Promise<void>
-  injectContext(runId: string, context: ContextInjection): Promise<void>
-  decideApproval(approvalId: string, decision: ApprovalDecision): Promise<void>
-  subscribe(runId: string, afterSeq: number): AsyncIterable<AgentEvent>
-  close(runId: string): Promise<void>
+  steer(runId: string, text: string): Promise<void>
+  injectContext(runId: string, text: string): Promise<void>
+  answerUser(runId: string, answers): Promise<void>
+  decideApproval(approvalId, decision): Promise<{ proofId: string | null }>
+  subscribe(runId, afterSeq?, signal?): AsyncIterable<AgentStreamItem>
+  awaitTerminal(runId, signal?): Promise<AgentRunRecord>
+  close(): Promise<void>
 }
 
 interface AgentDefinition {
@@ -79,10 +85,16 @@ interface AgentDefinition {
   allowedTools: readonly string[]
   outputSchema: unknown
   limits: {
-    maxSteps: number
     maxWallTimeMs: number
-    maxToolCalls: number
+    softStopWallTimeRatio?: number
+    softStopTokens?: number
     contextBudgetTokens?: number
+    maxOutputTokens?: number
+    maxApiRetries?: number
+    apiRetryBaseMs?: number
+    runtimeMediaMaxSteps?: number
+    toolResultModelVisibleBytes?: number
+    budgetWarningFreezeTools?: boolean
     costBudget?: {
       meter: 'usd' | 'tokens'
       limit: number
@@ -90,6 +102,9 @@ interface AgentDefinition {
   }
 }
 ```
+
+运行预算由 ADR 0011 细化（软收尾与工具调用只记账）；Provider 步骤内重试与内容过滤由 ADR 0012
+细化。
 
 运行时不保存 react state、不直接访问 DOM、不直接写数据库，也不接受任意 shell 命令。动态脚本只能由
 SandboxManager 在固定运行时 profile 和操作系统沙箱中执行。

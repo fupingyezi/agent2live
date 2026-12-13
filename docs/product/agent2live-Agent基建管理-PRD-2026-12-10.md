@@ -1,8 +1,12 @@
 # agent2live Agent 基建管理 需求文档（PRD）
 
-> 版本 v1.0 ｜ 2026-12-10 ｜ 状态：待评审
+> 版本 v1.0 ｜ 2026-12-10 ｜ 状态：需求稿；部分能力延后
 >
-> 本文件由产品草案 [`docs/product/2026-12-10-agent-infrastructure-management-prd.md`](docs/product/2026-12-10-agent-infrastructure-management-prd.md) v0.1 转写为工程可开发格式。草案定义的**产品事实不增删**，本文件补齐 Page Map、功能编号、Given-When-Then 验收标准、成功指标与非功能需求。冲突时以本文为准，并同步回草案。
+> 本文件由产品草案 [`2026-12-10-agent-infrastructure-management-prd.md`](./2026-12-10-agent-infrastructure-management-prd.md) v0.1 转写为工程可开发格式。草案定义的**产品事实不增删**，本文件补齐 Page Map、功能编号、Given-When-Then 验收标准、成功指标与非功能需求。冲突时以本文为准，并同步回草案。
+>
+> 实施状态（2026-12-13）：当前实现采用单阶段“桌宠启用”模型（`pet_extension_settings.enabled`
+> 与资源 `source=builtin/custom`），不支持工作台/桌宠双阶段授权；用户自建 Agent 的定义、CRUD 与
+> 试运行仍延后。本文中的双阶段开关与 F18 自建 Agent 视为后续需求，不是当前实现承诺。
 
 ## 1. 文档信息
 
@@ -38,13 +42,13 @@
 
 Agent 既不是单个模型，也不是单个工具。它需要同时接入模型、工具、MCP 服务、技能与权限，而当前 Studio 把这些要素拆散在四个不同位置：
 
-| 现状问题 | 具体表现                                                                                           |
-| -------- | -------------------------------------------------------------------------------------------------- |
-| 入口缺失 | 侧边栏「Agent」「模型库」是禁用占位，点不进去                                                      |
-| 位置错配 | 模型供应商配置在设置页，与 Agent 实际使用模型的地方分离                                            |
-| 无管理面 | 工具、MCP、技能没有统一入口，也没有「内置只读 / 自定义可管」的边界                                 |
-| 形态单一 | MCP 实现以 stdio 为主，缺少 HTTP/SSE 与常见 JSON 配置导入                                          |
-| 授权粗糙 | 技能有磁盘存储与审批，但缺导入、删除与用户可见状态；一个「启用」开关无法表达工作台与桌宠的风险差异 |
+| 立项时现状 | 具体表现                                                                                           |
+| ---------- | -------------------------------------------------------------------------------------------------- |
+| 入口缺失   | 侧边栏「Agent」「模型库」是禁用占位，点不进去                                                      |
+| 位置错配   | 模型供应商配置在设置页，与 Agent 实际使用模型的地方分离                                            |
+| 无管理面   | 工具、MCP、技能没有统一入口，也没有「内置只读 / 自定义可管」的边界                                 |
+| 形态单一   | MCP 实现以 stdio 为主，缺少 HTTP/SSE 与常见 JSON 配置导入                                          |
+| 授权粗糙   | 技能有磁盘存储与审批，但缺导入、删除与用户可见状态；一个「启用」开关无法表达工作台与桌宠的风险差异 |
 
 不先解决这五条，桌宠系统就没有可信的能力来源：它要么拿不到工具，要么拿到没经过用户授权的工具。
 
@@ -545,14 +549,14 @@ flowchart TD
 
 ### 13.2 参考资料
 
-- 产品草案：[`docs/product/2026-12-10-agent-infrastructure-management-prd.md`](docs/product/2026-12-10-agent-infrastructure-management-prd.md)
-- 技术方案：[`docs/architecture/2026-11-06-idea-to-desktop-pet.md`](docs/architecture/2026-11-06-idea-to-desktop-pet.md)
-- 统一 Agent Harness：[`docs/architecture/2026-11-28-agent-harness.md`](docs/architecture/2026-11-28-agent-harness.md)
-- 工具契约：[`docs/architecture/2026-11-08-tool-contracts.md`](docs/architecture/2026-11-08-tool-contracts.md)
-- 桌宠系统 PRD：[`docs/product/2026-12-08-desktop-pet-prd.md`](docs/product/2026-12-08-desktop-pet-prd.md)
-- UI 系统与设计 token：[`docs/architecture/2026-11-12-ui-system.md`](docs/architecture/2026-11-12-ui-system.md)、`packages/ui-kit/src/styles/tokens.css`
-- 阶段路线图：[`docs/architecture/roadmap.md`](docs/architecture/roadmap.md)
-- 单用户决策：[`docs/decisions/0006-single-user-workspace.md`](docs/decisions/0006-single-user-workspace.md)
+- 产品草案：[`2026-12-10-agent-infrastructure-management-prd.md`](./2026-12-10-agent-infrastructure-management-prd.md)
+- 技术方案：[`2026-11-06-idea-to-desktop-pet.md`](../architecture/2026-11-06-idea-to-desktop-pet.md)
+- 统一 Agent Harness：[`2026-11-28-agent-harness.md`](../architecture/2026-11-28-agent-harness.md)
+- 工具契约：[`2026-11-08-tool-contracts.md`](../architecture/2026-11-08-tool-contracts.md)
+- 桌宠系统 PRD：[`2026-12-08-desktop-pet-prd.md`](./2026-12-08-desktop-pet-prd.md)
+- UI 系统与设计 token：[`2026-11-12-ui-system.md`](../architecture/2026-11-12-ui-system.md)、`packages/ui-kit/src/styles/tokens.css`
+- 阶段路线图：[`roadmap.md`](../architecture/roadmap.md)
+- 单用户决策：[`0006-single-user-workspace.md`](../decisions/0006-single-user-workspace.md)
 - 需求确认表：`agent2live-Agent基建管理-需求确认表-2026-12-10.xlsx`
 
 ### 13.3 原位图链接

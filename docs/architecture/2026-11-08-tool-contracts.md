@@ -1,6 +1,6 @@
 # agent2live 工具初步定义 v1
 
-> 状态：当前工具契约基线
+> 状态：设计基线（2026-11-08 初步定义，2026-12-13 按代码修订）
 > 日期：2026-11-26
 > 对应架构：[agent2live 技术方案 v1.7](./2026-11-06-idea-to-desktop-pet.md)
 > 数据模型：[数据模型 v1](./2026-11-08-data-model.md)  
@@ -8,9 +8,33 @@
 
 首版是单用户本地工作区。本文的 `actor`、`admin` 和“用户确认”都指当前本地操作者或本地 UI，不代表账号、组织角色或 RBAC。`local-user` 只是审计标签；本地 sidecar token 不是工具权限主体。工具授权按 Pet/工作区能力控制，不按用户 ID 过滤。
 
+## 0. 当前实现摘要
+
+当前工具契约由 `@agent2live/agent-runtime` 的 `ToolSpecification` 与宿主注册表执行，不维护
+第二套 Tool Gateway：
+
+- ID 与版本分开：`ToolSpecification.id` 不带 `@version`，版本在独立字段；模型请求只看到
+  schema 生成的参数 JSON。
+- 内置/条件工具：`artifact.read`、`agent.tool_result.read`、`agent.ask_user`、
+  `orchestration.dispatch`、`skill.read_reference`、`skill.read_instructions`。
+- 阶段工具：`document.read`、`selection.inspect`、`layer.locate`、`layer.preview`、
+  `asset.generate`、`layers.import_psd`、`layers.decompose`、`sandbox.execute_script`、
+  `sandbox.append_script`、`rig.read_state`、`rig.preview_proposals`、`image.inspect`、
+  `image.observe`、`image.generate`、`live2d.board.generate`。
+- 权限：definition 的 `allowedTools` 决定可见工具；runtime 再按 `sideEffect`、`approval`、
+  `scope` 与 `permission_policies` 的能力判定 allow/deny/require_approval。
+- 结果：单条工具输出上限约 199 KB；单条 assistant 消息的工具结果共享 200 KB 模型可见预算，
+  超限折叠为可回读占位。durable `tool.result` 保存完整结果，`agent.tool_result.read` 回读。
+- 扩展点：`HarnessDeps.toolHooks` 的 `onPreExecute` / `onPostExecute` 只读观察；完成守卫
+  `HarnessDeps.completionGuard` 在最终输出前执行。
+
+下文 §4–§12 的工具 ID 是产品目录草案，未全部注册；实现以本节与实际定义的 `allowedTools`
+为准。§9 桌宠内置工具、§10 Memory 工具和 §11 Agent 控制工具属于后续阶段，当前通过 REST 或
+Harness 内置工具提供的能力已在本节列出。
+
 ## 1. 工具设计原则
 
-1. 工具名和输入输出 Schema 都带版本，Agent 只能看到当前启用的版本。
+1. 工具 id 保持稳定，版本是独立字段；输入输出 Schema 随版本冻结，Agent 只能看到当前启用的版本。
 2. 工具不接收任意绝对路径、shell 命令或 shell 片段。
 3. 读工具、候选工具和提交工具分开；提交工具不能在一次模型推理中替代人工确认。
 4. 所有写工具必须接收 `baseVersionId`、`baseStateHash` 或 `If-Match` 语义。
@@ -91,32 +115,19 @@
 
 ## 3. 权限与审批
 
-### 3.1 Tool Scopes
+### 3.1 权限模型
 
-```text
-project:read
-project:write
-prompt:read
-prompt:suggest
-prompt:commit
-art:generate
-art:commit
-asset:write
-live2d:analyze
-live2d:build
-rig:read
-rig:propose
-rig:preview
-rig:apply
-pet:read
-pet:control
-memory:read
-memory:suggest
-memory:delete
-agent:start
-agent:approve
-admin:extensions
-```
+当前实现不使用字符串式 `project:read` / `rig:apply` scope。权限由三层共同决定：
+
+1. **definition 白名单**：`AgentDefinition.allowedTools` 是模型可见工具的上限，白名单外工具在
+   prepare 阶段直接 `AGENT_TOOL_NOT_ALLOWED`。
+2. **工具声明**：`sideEffect`（`none/read/proposal/workspace-write/external`）、`approval`
+   （`never/policy/always`）、可选 `scope` 与 `proof` 决定策略输入。
+3. **工作区能力**：`permission_policies` 按 `files/commands/network/external_apps/pet/diagnostics`
+   保存 `allow/ask/deny`，扩展启用与自定义 HTTP 工具复用这套能力判定。
+
+工具若声明了 `scope`，其解析结果必须属于 run 固定的 scope；写工具缺少 base hash 或 scope 不匹配
+直接 deny。`user-only` 动作不注册给任何 definition，由本地 UI/REST 执行。
 
 ### 3.2 Approval Levels（L0–L5，与实施计划的 A1–A7 编号无关）
 
@@ -498,14 +509,14 @@ skill.read_reference
 
 这些工具面向 Codex、Claude、Claude Desktop 或其他 MCP 宿主。
 
-| 工具                         | 输入                                              | 输出                                       | 副作用                   | 限制                  |
-| ---------------------------- | ------------------------------------------------- | ------------------------------------------ | ------------------------ | --------------------- |
-| `pet_get_state`              | 无                                                | modelId、status、version、availableIntents | 无                       | 不返回 key/token      |
-| `pet_speak`                  | `text ≤500`, `motion?`, `durationMs?`             | `{displayed:true}`                         | 气泡显示                 | 不写长期记忆          |
-| `pet_emote`                  | `motion`, `intensity 0..1`                        | `{played:true}`                            | 播放动作                 | 缺失动作静默降级      |
-| `pet_notify`                 | `title ≤100`, `body ≤500`, `level`                | `{notificationId}`                         | 气泡/系统通知            | 不写聊天历史          |
-| `pet_report_task_checkpoint` | objective, status, completion?, summary, blockers | `{accepted:true}`                          | 更新 AgentTaskProjection | 不接收完整 transcript |
-| `pet_list_models`            | 无                                                | 模型摘要                                   | 无                       | 不返回本地路径        |
+| 工具                                 | 输入                                              | 输出                                       | 副作用            | 限制                  |
+| ------------------------------------ | ------------------------------------------------- | ------------------------------------------ | ----------------- | --------------------- |
+| `pet_get_state`                      | 无                                                | modelId、status、version、availableIntents | 无                | 不返回 key/token      |
+| `pet_speak`                          | `text ≤500`, `motion?`, `durationMs?`             | `{displayed:true}`                         | 气泡显示          | 不写长期记忆          |
+| `pet_emote`                          | `motion`, `intensity 0..1`                        | `{played:true}`                            | 播放动作          | 缺失动作静默降级      |
+| `pet_notify`                         | `title ≤100`, `body ≤500`, `level`                | `{notificationId}`                         | 气泡/系统通知     | 不写聊天历史          |
+| `pet_report_task_checkpoint`（规划） | objective, status, completion?, summary, blockers | `{accepted:true}`                          | 外部 run 摘要事件 | 不接收完整 transcript |
+| `pet_list_models`                    | 无                                                | 模型摘要                                   | 无                | 不返回本地路径        |
 
 `pet_speak` / `pet_emote` / `pet_notify` 默认不污染 Direct 对话，也不写入角色长期记忆。只有 `pet_report_task_checkpoint` 允许写 `task_summary` 投影。
 
@@ -589,19 +600,21 @@ BinderAdapter 是宿主内部接口，不对模型开放：
 
 ```text
 call envelope
-  → tool version exists
-  → Zod input validation
-  → actor/scope permission
-  → base version/CAS validation
-  → approval proof validation
-  → execute
-  → output Schema validation
-  → artifact/reference validation
-  → audit/log
-  → result
+  → tool id/version exists
+  → allowedTools check
+  → JSON parse + Zod input validation + input hash
+  → PolicyEngine sideEffect/scope/base/approval decision
+  → approval / proof (if required)
+  → onPreExecute host hooks
+  → execute with timeout and AbortSignal
+  → output Schema + JSON serialization + maxOutputBytes validation
+  → onPostExecute host hooks
+  → canonical output hash + invocation audit
+  → tool result (visible bytes may be truncated or compacted)
 ```
 
-任一步失败都返回对应错误码，不执行后续动作。
+任一步失败都返回对应错误码，不执行后续动作。hook 抛错统一按 `TOOL_EXECUTION_BLOCKED` 失败；
+hook 只读，不能替换输入或输出。审批挂起期间不产生 `tool.call.started`。
 
 ## 14. 幂等策略
 
@@ -621,19 +634,21 @@ call envelope
 
 ## 15. 首批错误码映射
 
-| 工具域             | 错误码                                                                                                                                                                                                                                                                                |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Project/Fork       | `FORK_SOURCE_NOT_FOUND`, `FORK_SOURCE_UNCOMMITTED`, `FORK_CHARACTER_MISMATCH`, `FORK_RELATION_INVALID`                                                                                                                                                                                |
-| Prompt             | `PROMPT_INPUT_INVALID`, `PROMPT_INPUT_STALE`, `PROMPT_BASE_STALE`, `PROMPT_BLOCK_LOCKED`                                                                                                                                                                                              |
-| Art                | `ART_ACTIVE_VERSION_CHANGED`, `ART_CANDIDATE_INVALID`, `ART_PROVIDER_UNAVAILABLE`                                                                                                                                                                                                     |
-| Asset/Layer        | `ASSET_HASH_MISMATCH`, `PSD_UNSUPPORTED_FEATURE`, `LAYER_REQUIRED_ROLE_MISSING`                                                                                                                                                                                                       |
-| Binder/Model       | `BINDER_UNAVAILABLE`, `BINDER_TIMEOUT`, `BINDER_OUTPUT_INVALID`, `MODEL_QC_FAILED`                                                                                                                                                                                                    |
-| Rig                | `RIG_STATE_CHANGED`, `RIG_PROPOSAL_INVALID`, `RIG_SCOPE_DENIED`, `RIG_PREVIEW_FAILED`, `RIG_APPLY_FAILED`                                                                                                                                                                             |
-| Pet/Model          | `MODEL_RUNTIME_INCOMPATIBLE`, `RESOURCE_NOT_FOUND`                                                                                                                                                                                                                                    |
-| Memory             | `MEMORY_SCOPE_DENIED`                                                                                                                                                                                                                                                                 |
-| Agent              | `AGENT_UNAVAILABLE`, `AGENT_AUTH_REQUIRED`, `AGENT_PROTOCOL_MISMATCH`, `AGENT_TURN_IN_PROGRESS`, `AGENT_APPROVAL_EXPIRED`, `AGENT_APPROVAL_SCOPE_MISMATCH`, `AGENT_ASK_TIMED_OUT`, `AGENT_INBOX_FULL`, `AGENT_RUN_NOT_ACTIVE`, `AGENT_RESUME_BASE_CHANGED`, `CONTEXT_BUDGET_EXCEEDED` |
-| Built-in/MCP Tools | `TOOL_NOT_FOUND`, `TOOL_DISABLED`, `TOOL_PERMISSION_DENIED`, `TOOL_APPROVAL_REQUIRED`, `TOOL_SCHEMA_CHANGED`, `TOOL_SOURCE_UNAVAILABLE`, `TOOL_TIMEOUT`, `TOOL_OUTPUT_INVALID`, `NETWORK_DISABLED`                                                                                    |
-| Skills             | `SKILL_INVALID`, `SKILL_SCOPE_DENIED`, `SKILL_BUDGET_EXCEEDED`                                                                                                                                                                                                                        |
+| 工具域             | 错误码                                                                                                                                                                                                                                                |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Project/Fork       | `FORK_BRANCH_CONFLICT`, `FORK_SOURCE_UNCOMMITTED`                                                                                                                                                                                                     |
+| Prompt             | `PROMPT_INPUT_EMPTY`, `PROMPT_INPUT_REQUIRED`, `PROMPT_INPUT_MISMATCH`, `PROMPT_BASE_STALE`, `PROMPT_BLOCK_LOCKED`, `PROMPT_OPERATION_INVALID`, `PROMPT_OPERATION_STALE`                                                                              |
+| Art                | `ART_ACTIVE_VERSION_CHANGED`, `ART_CANDIDATE_NOT_ACCEPTABLE`, `ART_IMAGE_INVALID`, `ART_VERSION_IMMUTABLE`                                                                                                                                            |
+| Asset/Layer        | `ASSET_HASH_MISMATCH`, `ASSET_INVALID`, `ASSET_NOT_FOUND`, `ASSET_TOO_LARGE`, `LIVE2D_PSD_INVALID`, `LIVE2D_PSD_LIMIT_EXCEEDED`, `LIVE2D_PSD_PARSE_FAILED`                                                                                            |
+| Binder/Model       | `LIVE2D_BINDER_UNAVAILABLE`, `LIVE2D_BINDER_TIMEOUT`, `LIVE2D_BINDER_FAILED`, `LIVE2D_BINDER_CANCELLED`, `MODEL_RUNTIME_INCOMPATIBLE`                                                                                                                 |
+| Rig                | `LIVE2D_EDIT_RUN_STALE`, `LIVE2D_EDIT_RUN_NOT_READY`, `LIVE2D_RIG_REBIND_REQUIRED`, `LIVE2D_VERSION_MISMATCH`                                                                                                                                         |
+| Pet/Model          | `MODEL_RUNTIME_INCOMPATIBLE`, `RESOURCE_NOT_FOUND`                                                                                                                                                                                                    |
+| Agent              | `AGENT_APPROVAL_EXPIRED`, `AGENT_APPROVAL_SCOPE_MISMATCH`, `AGENT_APPROVAL_PROOF_INVALID`, `AGENT_ASK_TIMED_OUT`, `AGENT_INBOX_FULL`, `AGENT_RUN_NOT_ACTIVE`, `AGENT_RESUME_BASE_CHANGED`, `AGENT_COMPLETION_GUARD_FAILED`, `CONTEXT_BUDGET_EXCEEDED` |
+| Built-in/MCP Tools | `TOOL_NOT_FOUND`, `TOOL_DISABLED`, `TOOL_SCOPE_DENIED`, `TOOL_APPROVAL_DENIED`, `TOOL_SCHEMA_CHANGED`, `TOOL_SOURCE_UNAVAILABLE`, `TOOL_TIMEOUT`, `TOOL_INPUT_INVALID`, `TOOL_OUTPUT_INVALID`, `TOOL_EXECUTION_BLOCKED`                               |
+| Skills             | `SKILL_INVALID`, `SKILL_TOOL_NOT_ALLOWED`, `SKILL_BUDGET_EXCEEDED`, `SKILL_HASH_CHANGED`, `SKILL_PENDING_REAPPROVAL`                                                                                                                                  |
+
+完整清单以 `packages/contracts/src/system/errors.ts` 的 `ERROR_REGISTRY` 为准；上表只列工具调用面
+会直接遇到的稳定错误码。
 
 ## 16. 工具审计字段
 

@@ -1,6 +1,8 @@
 # ADR 0002: Phase 0 Agent Control Planes
 
-Status: proposed
+状态：已接受
+
+日期：2026-11-12
 
 ## Decision
 

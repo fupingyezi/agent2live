@@ -1,3 +1,4 @@
+import type { AgentSessionMemory } from '@agent2live/contracts'
 import type { AgentRunRecord } from '../contracts'
 import type { BudgetLedger } from '../budget/ledger'
 import type { ChunkEmitter } from '../events/emitter'
@@ -58,6 +59,8 @@ export interface HarnessState {
   // 已判定丢失租约的 run：循环的兜底异常与结果路径都不再写事件或状态。
   lostLeases: Set<string>
   skillRuntimeInstance: SkillRuntime | null
+  // 同一会话同一来源 hash 的压缩请求共享一次 provider 调用；提交仍由 sourceHash CAS 兜底。
+  sessionCompactTasks: Map<string, Promise<AgentSessionMemory | null>>
 }
 
 /** 每个 harness 实例持有独立状态；工厂外置让组装函数只保留编排职责。 */
@@ -85,6 +88,7 @@ export function createHarnessState(): HarnessState {
     leasedRuns: new Map<string, number>(),
     leaseSequence: 0,
     lostLeases: new Set<string>(),
-    skillRuntimeInstance: null
+    skillRuntimeInstance: null,
+    sessionCompactTasks: new Map()
   }
 }

@@ -24,16 +24,19 @@ Agent 调试台是一个本地开发工具，用于在候选结果进入业务�
 - 同一个 Session 可以连续运行多次，验证 Session 历史、检查点和上下文裁剪。
 - 展示 Run 创建请求、Provider 请求元数据、持久事件、最终输出、错误码和 Session DTO。
 - 支持停止、重试、复制和导出调试数据。
+- Scenario 模式通过角色、ArtProject、Live2D 项目与版本选择器发起准备/图层/绑定运行，并可显式
+  accept/reject 文档 edit-run，用于验证阶段全链路。
 - sidecar 不在线或模型不可用时明确阻断，不回退到 mock。
 
 ## 3. 非目标
 
 - 不新增第二个产品级 Session 或 Conversation 模型。
 - 不替代 Studio 的日常聊天界面。
-- 不提供 Agent 结果应用到 Live2D 文档、候选接受、版本创建或任何后续业务确认入口。
+- 不做静默业务写入：文档 edit-run 的 accept/reject 只能由开发者显式点击，调试台不自动创建版本、
+  不接受候选或修改正式业务文档。
 - 不管理 Provider 密钥；继续使用 Electron safeStorage 和 sidecar 的 BrokerSecretResolver。
-- 不在第一版提供项目、文档或角色选择器。
-- 不追加 Agent 专属业务表单；Context 由开发者直接编辑 JSON。
+- 不为每个阶段维护专属业务表单；通用 Agent 模式的 Context 由开发者直接编辑 JSON，Live2D
+  scenario 模式只提供选择器与参数输入。
 - 不支持远程访问、多用户、账号或部署。
 
 ## 4. 反对目标
@@ -139,6 +142,30 @@ POST /__debug__/api/v1/agent-runs
 GET  /__debug__/api/v1/agent-runs/:id
 GET  /__debug__/api/v1/agent-runs/:id/events
 POST /__debug__/api/v1/agent-runs/:id/interrupt
+POST /__debug__/api/v1/agent-runs/:id/resume
+POST /__debug__/api/v1/agent-runs/:id/steer
+POST /__debug__/api/v1/agent-runs/:id/answers
+GET  /__debug__/api/v1/agent-runs/:id/approvals/pending
+POST /__debug__/api/v1/agent-approvals/:id/decide
+GET  /__debug__/api/v1/agent-approvals/:id
+GET  /__debug__/api/v1/characters
+GET  /__debug__/api/v1/art-projects/tree
+GET  /__debug__/api/v1/art-projects/:id/live2d-projects
+GET  /__debug__/api/v1/live2d-projects/:id
+GET  /__debug__/api/v1/live2d-projects/:id/versions
+GET  /__debug__/api/v1/live2d-project-versions/:id/documents
+GET  /__debug__/api/v1/live2d-documents/:id
+GET  /__debug__/api/v1/live2d-project-versions/:id/preparation/audits
+GET  /__debug__/api/v1/live2d-project-versions/:id/preparation/audits/:auditId
+POST /__debug__/api/v1/live2d-project-versions/:id/preparation/audits
+POST /__debug__/api/v1/live2d-documents/:id/preparation-plan-runs
+POST /__debug__/api/v1/live2d-documents/:id/preparation/prompt-proposals
+POST /__debug__/api/v1/live2d-documents/:id/preparation/board-generations
+GET  /__debug__/api/v1/live2d-documents/:id/edit-runs
+POST /__debug__/api/v1/live2d-documents/:id/edit-runs/:runId/accept
+POST /__debug__/api/v1/live2d-documents/:id/edit-runs/:runId/reject
+GET  /__debug__/api/v1/assets/:id
+GET  /__debug__/api/v1/assets/:id/content
 ```
 
 不提供任意 URL 代理。上游地址只来自 endpoint 文件，浏览器不能指定。
@@ -184,6 +211,9 @@ HTTP route 把字段原样传给 `AgentHarness.createRun`。Schema 仍为 strict
 GET /api/v1/agent-definitions
 ```
 
+该路由只在 sidecar 以 `AGENT_DEBUG_CONSOLE=1` 启动时注册；正常桌面启动不暴露定义元数据，
+调试台未设置该环境变量时得到 404。
+
 返回不包含 Zod 实例的稳定元数据：
 
 ```ts
@@ -195,15 +225,25 @@ interface AgentDefinitionDebugDto {
   allowedTools: string[]
   toolSideEffects: Array<{
     toolId: string
-    sideEffect: 'none' | 'read' | 'proposal' | 'workspace-write' | 'external'
+    sideEffect: 'none' | 'read' | 'proposal' | 'workspace-write' | 'external' | null
   }>
   proposalSchema: string
   ambiguityPolicy: 'ask' | 'fail_with_questions'
   projection: { id: string; version: string } | null
-  limits: AgentDefinition['limits']
+  limits: {
+    maxWallTimeMs: number
+    softStopWallTimeRatio?: number
+    softStopTokens?: number
+    contextBudgetTokens?: number
+    approvalTimeoutMs?: number
+    costBudget?: { meter: 'usd' | 'tokens'; limit: number }
+  }
   internal: boolean
 }
 ```
+
+`sideEffect: null` 表示工具尚未注册或来源不可用，调试台显示为未知副作用。`limits` 只投影
+运行预算与审批超时；Provider 重试、tool hook、完成守卫等宿主装配项不进入 definition 元数据。
 
 列表按 `id + version` 稳定排序。`agent.session.compact` 标记为 `internal: true`，默认不进入 Agent 选择器，但可在调试台显示其存在。
 
@@ -220,7 +260,7 @@ agent.debug.chat@1.0.0
 属性：
 
 - `executionMode: 'model'`
-- `allowedTools: []`
+- `allowedTools: ['agent.ask_user']`，用于在上下文不足时向调试者提问
 - 输出 proposal payload `{ message: string }`
 - Context 接受 `{ message: string, instructions?: string }`
 - 支持同一 Session 多轮续写
@@ -437,7 +477,7 @@ SSE 重连使用最后一个 durable seq。live-only 事件不推进 replay curs
 4. 确认 Events 来自真实 SSE，Response 与 server Run DTO 一致。
 5. 停止运行，确认 server Run 状态变为 cancelled。
 6. 重试，确认新 Run 的 causedByRunId 指向原 Run。
-7. 确认页面不存在应用候选或写入项目的动作。
+7. 确认文档写入只能由开发者显式点击 edit-run 的 accept/reject 触发，没有自动应用或静默写库。
 
 调试台本身不提供 mock 模式；自动化测试可以使用隔离 HTTP server，但交付运行路径不得回退到模拟数据。
 
@@ -451,7 +491,7 @@ SSE 重连使用最后一个 durable seq。live-only 事件不推进 replay curs
 - Request、Events、Response、Session 四个调试视图可检查真实数据。
 - 带工具副作用的 Agent 运行前需要显式授权。
 - token 不出现在浏览器网络响应、页面状态或导出 JSON 中。
-- 调试台没有应用结果或写入项目文档的入口。
+- 调试台只在开发者显式点击 edit-run 的 accept/reject 时写入文档，不自动应用，也没有其它业务写入入口。
 - server、proxy 和 UI 测试通过，并完成真实 sidecar 人工验收。
 
 ## 16. 风险

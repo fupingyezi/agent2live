@@ -127,23 +127,24 @@ undo/redo 不再作用于已淘汰范围。
 
 ## 5. `live2d_edit_runs`
 
-| 字段                        | 类型      | 必填 | 约束                | 说明                                           |
-| --------------------------- | --------- | ---- | ------------------- | ---------------------------------------------- |
-| `id`                        | TEXT      | 是   | PK                  | AI 修改运行                                    |
-| `agent_run_id`              | TEXT      | 是   | FK agent_runs       | 共享 AgentHarness 的源运行                     |
-| `document_id`               | TEXT      | 是   | FK live2d_documents | 作用文档                                       |
-| `base_row_version`          | INTEGER   | 是   | ≥1                  | 请求时文档 revision                            |
-| `base_content_hash`         | TEXT      | 是   | 64 hex              | 防止过期候选被应用                             |
-| `intent`                    | TEXT      | 是   | 1..4000             | 用户目标                                       |
-| `proposal_schema`           | TEXT      | 是   |                     | 领域 proposal schema                           |
-| `proposal_hash`             | TEXT      | 是   | 64 hex              | proposal canonical hash                        |
-| `context_json`              | TEXT      | 是   | JSON                | 选区、相关层、约束和证据                       |
-| `candidate_state_json`      | TEXT NULL | 否   | JSON                | 候选完成后应写入的文档状态                     |
-| `before_asset_ids_json`     | TEXT      | 是   | JSON                | 前后对比资产                                   |
-| `after_asset_ids_json`      | TEXT      | 是   | JSON                | 前后对比资产                                   |
-| `evidence_json`             | TEXT      | 是   | JSON                | 校验、差异和错误摘要                           |
-| `status`                    | TEXT      | 是   | enum                | `preview_ready/accepted/rejected/stale/failed` |
-| `created_at`, `finished_at` | INTEGER   | 是   |                     |                                                |
+| 字段                    | 类型         | 必填 | 约束                | 说明                                           |
+| ----------------------- | ------------ | ---- | ------------------- | ---------------------------------------------- |
+| `id`                    | TEXT         | 是   | PK                  | AI 修改运行                                    |
+| `agent_run_id`          | TEXT         | 是   | FK agent_runs       | 共享 AgentHarness 的源运行                     |
+| `document_id`           | TEXT         | 是   | FK live2d_documents | 作用文档                                       |
+| `base_row_version`      | INTEGER      | 是   | ≥1                  | 请求时文档 revision                            |
+| `base_content_hash`     | TEXT         | 是   | 64 hex              | 防止过期候选被应用                             |
+| `intent`                | TEXT         | 是   | 1..4000             | 用户目标                                       |
+| `proposal_schema`       | TEXT         | 是   |                     | 领域 proposal schema                           |
+| `proposal_hash`         | TEXT         | 是   | 64 hex              | proposal canonical hash                        |
+| `context_json`          | TEXT         | 是   | JSON                | 选区、相关层、约束和证据                       |
+| `candidate_state_json`  | TEXT NULL    | 否   | JSON                | 候选完成后应写入的文档状态                     |
+| `before_asset_ids_json` | TEXT         | 是   | JSON                | 前后对比资产                                   |
+| `after_asset_ids_json`  | TEXT         | 是   | JSON                | 前后对比资产                                   |
+| `evidence_json`         | TEXT         | 是   | JSON                | 校验、差异和错误摘要                           |
+| `status`                | TEXT         | 是   | enum                | `preview_ready/accepted/rejected/stale/failed` |
+| `created_at`            | INTEGER      | 是   |                     |                                                |
+| `finished_at`           | INTEGER NULL | 否   |                     | 结束时间                                       |
 
 `UNIQUE(agent_run_id)`：一次 AgentHarness run 最多产生一个可审批的领域候选。
 
@@ -162,20 +163,26 @@ undo/redo；操作反向引用 `edit_run_id`，运行记录不反向指向操作
 
 ## 6. `model_builds`
 
-| 字段                         | 类型    | 必填 | 约束                       | 说明                                                                     |
-| ---------------------------- | ------- | ---- | -------------------------- | ------------------------------------------------------------------------ |
-| `id`                         | TEXT    | 是   | PK                         | 构建                                                                     |
-| `live2d_project_version_id`  | TEXT    | 是   | FK live2d_project_versions | 所属 Live2DProjectVersion                                                |
-| `binding_ready_psd_asset_id` | TEXT    | 是   | FK assets                  | 构建使用的冻结 PSD                                                       |
-| `layer_state_json`           | TEXT    | 是   | JSON                       | 冻结的图层结构与画布映射                                                 |
-| `rig_state_json`             | TEXT    | 是   | JSON                       | 冻结的绑定状态                                                           |
-| `input_manifest_json`        | TEXT    | 是   | JSON                       | 三个文档 hash、资产引用、版本和能力配置                                  |
-| `input_hash`                 | TEXT    | 是   | 64 hex                     | 完整输入 canonical hash                                                  |
-| `binder_version`             | TEXT    | 是   |                            | Binder 版本                                                              |
-| `status`                     | TEXT    | 是   | enum                       | `queued/running/validation_pending/handoff_ready/failed/unknown_outcome` |
-| `stage_validation_json`      | TEXT    | 是   | JSON                       | 本页验收                                                                 |
-| `job_id`                     | TEXT    | 是   | FK jobs                    | 构建任务                                                                 |
-| `created_at`, `finished_at`  | INTEGER | 是   |                            |                                                                          |
+| 字段                         | 类型         | 必填 | 约束                       | 说明                                                                     |
+| ---------------------------- | ------------ | ---- | -------------------------- | ------------------------------------------------------------------------ |
+| `id`                         | TEXT         | 是   | PK                         | 构建                                                                     |
+| `live2d_project_version_id`  | TEXT         | 是   | FK live2d_project_versions | 所属 Live2DProjectVersion                                                |
+| `source_kind`                | TEXT         | 是   | enum                       | `binder/external_import`                                                 |
+| `binding_ready_psd_asset_id` | TEXT NULL    | 否   | 图层导入资产引用           | `source_kind='binder'` 时必填；不直接 FK assets                          |
+| `preparation_document_hash`  | TEXT         | 是   | 64 hex                     | 冻结时的准备文档 hash                                                    |
+| `layer_state_json`           | TEXT         | 是   | JSON                       | 冻结的图层结构与画布映射                                                 |
+| `rig_state_json`             | TEXT         | 是   | JSON                       | 冻结的绑定状态                                                           |
+| `canvas_transform_json`      | TEXT         | 是   | JSON                       | 冻结的画布转换                                                           |
+| `input_manifest_json`        | TEXT         | 是   | JSON                       | 三个文档 hash、资产引用、版本和能力配置                                  |
+| `input_hash`                 | TEXT         | 是   | 64 hex                     | 完整输入 canonical hash                                                  |
+| `model_manifest_hash`        | TEXT NULL    | 否   | 64 hex                     | `source_kind='external_import'` 时必填                                   |
+| `binder_version`             | TEXT         | 是   |                            | Binder 版本                                                              |
+| `status`                     | TEXT         | 是   | enum                       | `queued/running/validation_pending/handoff_ready/failed/unknown_outcome` |
+| `stage_validation_json`      | TEXT         | 是   | JSON                       | 本页验收                                                                 |
+| `job_id`                     | TEXT         | 是   | FK jobs                    | 构建任务                                                                 |
+| `row_version`                | INTEGER      | 是   | ≥1                         | 乐观并发                                                                 |
+| `created_at`                 | INTEGER      | 是   |                            |                                                                          |
+| `finished_at`                | INTEGER NULL | 否   |                            |                                                                          |
 
 `ModelBuild` 一旦创建，冻结字段不可修改。它是旧模型可复现的唯一依据，不依赖当前可编辑文档。
 

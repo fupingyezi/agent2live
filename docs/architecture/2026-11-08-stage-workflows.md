@@ -1,6 +1,6 @@
 # agent2live 各阶段完整工作流
 
-> 状态：当前工作流基线
+> 状态：当前工作流基线（2026-12-13 修订）
 > 日期：2026-11-26
 > 对应架构：[agent2live 技术方案 v1.7](./2026-11-06-idea-to-desktop-pet.md)
 > Live2D 主规格：[四段工作台架构](./2026-11-26-live2d-four-stage-workbench.md)
@@ -207,7 +207,7 @@ flowchart TD
   D --> E
   E -->|否| E1["FORK_SOURCE_UNCOMMITTED<br/>先保存版本"]
   E -->|是| F["填写子项目名 + branchLabel"]
-  F --> G["POST /prompt-versions/:id/forks<br/>或 /art-versions/:id/forks"]
+  F --> G["POST /api/v1/prompt-versions/:versionId/forks<br/>或 /api/v1/art-versions/:versionId/forks"]
   G --> H{"Idempotency-Key 去重"}
   H -->|重复| I["返回已创建的子项目"]
   H -->|新请求| J["事务创建 child ArtProject"]
@@ -452,7 +452,7 @@ flowchart TD
 flowchart TD
   A["选择目录 / zip / HTTPS 包"] --> B["下载或复制到 staging"]
   B --> C{"大小、数量、压缩比限制"}
-  C -->|失败| C1["ARCHIVE_LIMIT_EXCEEDED"]
+  C -->|失败| C1["PAYLOAD_TOO_LARGE / ASSET_TOO_LARGE"]
   C -->|通过| D["安全解压 + zip-slip 检查"]
   D --> E["寻找 model3/model 入口"]
   E -->|未找到| E1["MODEL_ENTRY_NOT_FOUND"]
@@ -482,6 +482,9 @@ flowchart TD
 | 持久输出 | Messages、会话摘要、MemoryItem             |
 | 记忆规则 | 对话与长期记忆均由桌宠管理                 |
 | 失败降级 | 流中断保留已收文本；记忆任务失败不回滚聊天 |
+
+当前桌宠运行时与 Direct Chat 路由尚未实现；本节是 Phase 3 设计。下图的 `/chat/turns` 是规划接口，
+现有 sidecar 没有 chat/message 路由。
 
 ```mermaid
 sequenceDiagram
@@ -542,35 +545,35 @@ sequenceDiagram
   Note over C: 禁止调用 ConversationRepository / MemoryWriter / MemoryRetriever
 ```
 
-Forward 的异常：
+Forward 尚未实现；落地时需要先把专用错误码登记到 `ERROR_REGISTRY`。规划映射：
 
-- `FORWARD_TEMPLATE_INVALID`：设置页修正。
-- `FORWARD_RESPONSE_PATH_MISSING`：设置页修正。
+- 模板或响应路径非法：`REQUEST_INVALID`，提示设置页修正。
+- 上游返回无法解析：`PROVIDER_INVALID_RESPONSE`。
 - `PROVIDER_TIMEOUT`：显示失败，不自动重试有副作用的 POST。
-- `SEC_SSRF_BLOCKED`：不发起请求，记录安全审计。
+- SSRF 拦截：计划中的 `SEC_SSRF_BLOCKED`，当前注册表没有该码，不能作为已实现错误返回。
 
 ## 12. Codex / Claude Agent
 
 ### 12.1 代班执行
 
-| 项目     | 定义                                               |
-| -------- | -------------------------------------------------- |
-| 输入     | Agent provider、cwd、任务、权限模式                |
-| 持久输出 | `agent_task` 元数据 + `agent_task_projection` 摘要 |
-| 工作记忆 | Codex/Claude 原生 thread/session 管理              |
-| 桌宠记忆 | 只保存目标、完成度、当前摘要、阻塞项               |
+| 项目     | 定义                                                        |
+| -------- | ----------------------------------------------------------- |
+| 输入     | Agent provider、cwd、任务、权限模式                         |
+| 持久输出 | `external_agents` 配置 + `agent_events` 的外部 run 摘要事件 |
+| 工作记忆 | Codex/Claude 原生 thread/session 管理                       |
+| 桌宠记忆 | 只保存目标、完成度、当前摘要、阻塞项                        |
 
 ```mermaid
 sequenceDiagram
   actor U as 用户
   participant P as Pet Agent UI
-  participant H as Agent Supervisor
+  participant H as ExternalAgentRegistry
   participant A as Codex App Server / Claude SDK
   participant W as 用户 Workspace
-  participant M as Summary Projection
+  participant M as External Agent Summary
 
   U->>P: “修复这个测试失败”
-  P->>H: create agent task + provider + cwd + permission
+  P->>H: start external run + provider + cwd + permission
   H->>A: start/resume session + turn
   A->>W: 读取文件/编辑/运行命令
   alt 需要权限
@@ -580,12 +583,12 @@ sequenceDiagram
     P->>H: decision + scope_hash
     H->>A: resolve approval
   end
-  A-->>H: deltas / tools / diff / plan events
+  A-->>H: deltas / tools / diff / plan events（外部 runner 事件，由 Adapter 归一）
   H-->>P: normalized AgentEvent + motion intent
   A-->>H: turn.completed / turn.failed
-  H->>M: extract task checkpoint from final visible result
+  H->>M: extract summary from final visible result
   M-->>H: summary/completion/blockers
-  H->>H: persist projection only
+  H->>H: append external_agent.summary event only
   P-->>U: 气泡摘要 + 模型动作
 ```
 
@@ -600,7 +603,7 @@ flowchart LR
   E --> F["Pet bubble / motion / approval"]
   C -->|桌宠离线/超时| G["快速返回，不阻塞宿主"]
   D -->|默认| H["不持久化正文"]
-  D -->|Stop 摘要| I["TaskProjection<br/>仅摘要与完成度"]
+  D -->|Stop 摘要| I["external_agent.summary<br/>仅摘要与完成度"]
 ```
 
 Agent 原始事件不写入桌宠记忆。完整 thread、工具轨迹和 diff 由 Codex/Claude 自身保存；桌宠通过 native session ref 恢复或重新打开。
@@ -701,7 +704,7 @@ flowchart TD
 | ----------------- | ---------------------------------------------------- |
 | Direct + 工具结果 | 可以形成消息上下文；长期事实需经过记忆提取与来源标注 |
 | Forward           | 不调用桌宠工具，外部 AI 自行管理工具和记忆           |
-| Agent             | 编码工具归 Codex/Claude；桌宠只保存任务投影          |
+| Agent             | 编码工具归 Codex/Claude；桌宠只保存外部 run 摘要事件 |
 | 搜索/网页正文     | 标记为不可信外部内容，不自动写入长期记忆             |
 | Skill 指令        | 只影响当前启用 Pet/Model，不覆盖安全策略             |
 | MCP/Skill 升级    | Schema 或 manifest hash 变化后暂停，重新授权         |
@@ -804,6 +807,6 @@ flowchart TD
 | 桌宠交付         | Phase 3：Core/runtime 版本、ModelArtifact、`handed_off_at`、`handoff_target=pet`、交付审计                    |
 | Direct           | Messages、记忆抽取状态、MemoryItem                                                                            |
 | Forward          | 仅 transport metrics 和错误码；不保存正文                                                                     |
-| Agent            | native session ref、状态、任务投影摘要、审批审计                                                              |
+| Agent            | native session ref、状态、external_agent.summary、审批审计                                                    |
 | Tools/MCP/Skills | source、tool schema hash、grant、invocation hash、来源与检索时间                                              |
 | 错误与恢复       | requestId/traceId、错误码、attempt、checkpoint、unknown_outcome 结论                                          |

@@ -49,7 +49,7 @@ export interface ChatJsonSchemaFormat {
   schema: Record<string, unknown>
 }
 
-export type ChatFinishReason = 'stop' | 'length' | 'tool_calls' | 'other'
+export type ChatFinishReason = 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other'
 
 export interface ChatResult {
   text: string

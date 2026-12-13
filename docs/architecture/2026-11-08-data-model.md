@@ -1,7 +1,7 @@
 # agent2live 数据模型 v1
 
-> 状态：单用户本地工作区基线，已对齐四段 Live2D 工作台
-> 日期：2026-11-26
+> 状态：单用户本地工作区基线，已按当前迁移与四段 Live2D 工作台修订
+> 日期：2026-11-26（2026-12-13 修订）
 > 对应架构：[agent2live 技术方案 v1.7](./2026-11-06-idea-to-desktop-pet.md)
 > 阶段流程：[各阶段完整工作流](./2026-11-08-stage-workflows.md)
 
@@ -35,7 +35,7 @@
 ### 1.2 外键与生命周期
 
 - 默认 `ON DELETE RESTRICT`，避免误级联删除创作历史。
-- 纯组成数据可 `ON DELETE CASCADE`，例如 `memory_vectors → memory_items`。
+- 纯组成数据可 `ON DELETE CASCADE`；例如桌宠阶段的 `memory_vectors` 会随记忆条目清理。
 - `project_forks` 不随父项目级联删除；父子关系保留 provenance。
 - `live2d_project_versions` 的项目归属、父版本、来源 ArtVersion、版本号和创建时间不可变；阶段与活动指针属于该历史分支的当前状态。
 - `art_versions`、`prompt_versions`、`model_builds`、`model_artifacts` 的内容都是不可变快照。
@@ -93,15 +93,15 @@ erDiagram
   PETS ||--o{ CONVERSATIONS : "发起对话"
   MEMORY_SPACES ||--o{ MEMORY_ITEMS : "存储记忆"
   MEMORY_ITEMS ||--o| MEMORY_VECTORS : "生成向量"
-  PETS ||--o{ AGENT_TASKS : "发起 Agent 任务"
-  AGENT_TASKS ||--o| AGENT_TASK_PROJECTIONS : "生成任务投影"
-  TOOL_SOURCES ||--o{ TOOL_DEFINITIONS : "暴露工具定义"
-  TOOL_DEFINITIONS ||--o{ TOOL_GRANTS : "授权给"
-  TOOL_DEFINITIONS ||--o{ TOOL_INVOCATIONS : "被调用"
-  PETS ||--o{ TOOL_GRANTS : "获得授权"
-  SKILL_PACKAGES ||--o{ SKILL_VERSIONS : "发布版本"
-  PETS ||--o{ PET_SKILL_BINDINGS : "启用 Skill"
-  SKILL_VERSIONS ||--o{ PET_SKILL_BINDINGS : "绑定到桌宠"
+  AGENT_SESSIONS ||--o{ AGENT_RUNS : "包含运行"
+  AGENT_RUNS ||--o{ AGENT_RUNS : "派生子运行"
+  AGENT_RUNS ||--o{ AGENT_EVENTS : "记录事件"
+  AGENT_RUNS ||--o{ AGENT_TOOL_INVOCATIONS : "调用工具"
+  AGENT_RUNS ||--o{ AGENT_CHILD_RESULTS : "汇总子结果"
+  AGENT_SESSIONS ||--o| AGENT_SESSION_MEMORY : "提交会话检查点"
+  MCP_SERVERS ||--o{ MCP_TOOLS : "暴露工具"
+  CUSTOM_TOOLS ||--o{ CUSTOM_TOOL_VERSIONS : "发布版本"
+  AGENT_SKILLS ||--o{ AGENT_SKILL_BINDINGS : "绑定到运行"
 ```
 
 下面的细分图用于按领域阅读；总图继续作为完整关系索引。
@@ -169,82 +169,79 @@ erDiagram
   PETS ||--o{ MEMORY_SPACES : "拥有记忆空间"
   MEMORY_SPACES ||--o{ MEMORY_ITEMS : "存储记忆"
   MEMORY_ITEMS ||--o| MEMORY_VECTORS : "生成向量"
-  PETS ||--o{ AGENT_TASKS : "发起 Agent 任务"
-  AGENT_TASKS ||--o| AGENT_TASK_PROJECTIONS : "生成任务投影"
 ```
 
-Direct 聊天正文、Forward 零写入和 Agent 摘要投影是三条独立数据边界，不能只根据图中的 PETS 关系推断它们共享存储。
+Direct 聊天正文、Forward 零写入和 Agent 运行投影是三条独立数据边界，不能只根据图中的 PETS 关系推断它们共享存储。本节 PETS/CONVERSATION/MEMORY 表属于 Phase 3 规划，当前迁移尚未创建；未来桌宠会话可通过 `agent_sessions.surface`、`scope_kind` 与 `scope_id` 定位，不以 `pet_id` 外键建立关系。
 
-### 2.5 工具与 Skills
+### 2.5 工具、Skill 与扩展
 
 ```mermaid
 erDiagram
-  TOOL_SOURCES ||--o{ TOOL_DEFINITIONS : "暴露工具定义"
-  TOOL_DEFINITIONS ||--o{ TOOL_GRANTS : "授权给"
-  TOOL_DEFINITIONS ||--o{ TOOL_INVOCATIONS : "被调用"
-  PETS ||--o{ TOOL_GRANTS : "获得授权"
-  SKILL_PACKAGES ||--o{ SKILL_VERSIONS : "发布版本"
-  PETS ||--o{ PET_SKILL_BINDINGS : "启用 Skill"
-  SKILL_VERSIONS ||--o{ PET_SKILL_BINDINGS : "绑定到桌宠"
+  MCP_SERVERS ||--o{ MCP_TOOLS : "暴露工具"
+  CUSTOM_TOOLS ||--o{ CUSTOM_TOOL_VERSIONS : "发布版本"
+  AGENT_SKILLS ||--o{ AGENT_SKILL_BINDINGS : "绑定到运行"
 ```
 
-审批、Schema hash、权限状态和调用审计分别由 Tool Grant、Tool Approval、Tool Invocation 与 audit 表记录。
+MCP 工具的 schema 审批记录在 `mcp_tools.approved_schema_hash`，Skill 审批记录在
+`agent_skills.approved_at` / `approval_source`；扩展启用状态在 `pet_extension_settings`。
+统一 Harness 的工具调用与审批审计使用 `agent_tool_invocations` 与 `agent_approvals`，
+不再维护 `tool_grants` / `tool_invocations` / `tool_approvals` 这组旧表。
 
 ## 3. 平台与配置
 
 ### 3.1 `schema_migrations`
 
-| 字段         | 类型    | 必填 | 约束   | 说明          |
-| ------------ | ------- | ---- | ------ | ------------- |
-| `version`    | TEXT    | 是   | PK     | 迁移版本      |
-| `checksum`   | TEXT    | 是   | UNIQUE | 迁移文件 hash |
-| `applied_at` | INTEGER | 是   |        | 执行时间      |
+| 字段         | 类型    | 必填 | 约束 | 说明          |
+| ------------ | ------- | ---- | ---- | ------------- |
+| `version`    | TEXT    | 是   | PK   | 迁移版本      |
+| `checksum`   | TEXT    | 是   |      | 迁移文件 hash |
+| `applied_at` | INTEGER | 是   |      | 执行时间      |
 
-### 3.2 `app_settings`
+### 3.2 应用设置
 
-| 字段          | 类型    | 必填 | 约束 | 说明                               |
-| ------------- | ------- | ---- | ---- | ---------------------------------- |
-| `key`         | TEXT    | 是   | PK   | 设置键，如 `logging.retentionDays` |
-| `value_json`  | TEXT    | 是   | JSON | 由 Schema 校验                     |
-| `updated_at`  | INTEGER | 是   |      | 修改时间                           |
-| `row_version` | INTEGER | 是   | ≥1   | 乐观锁                             |
+当前没有通用 `app_settings` 表。Provider 连接与能力存 `provider_connections`，扩展启用状态存
+`pet_extension_settings`；设置页目前只有关于与权限管理，没有需要落库的通用偏好。
 
 ### 3.3 `provider_connections`
 
-| 字段                | 类型      | 必填 | 约束   | 说明                                |
-| ------------------- | --------- | ---- | ------ | ----------------------------------- |
-| `id`                | TEXT      | 是   | PK     | Provider connection ID              |
-| `kind`              | TEXT      | 是   | enum   | `llm/image/embedding/forward/agent` |
-| `label`             | TEXT      | 是   | 1..100 | 用户可读名称                        |
-| `config_json`       | TEXT      | 是   | JSON   | baseURL、模型、能力、超时，不含密钥 |
-| `secret_ref`        | TEXT NULL | 否   |        | OS keychain 引用                    |
-| `capabilities_json` | TEXT      | 是   | JSON   | 多图、SSE、工具、embedding 维度等   |
-| `enabled`           | INTEGER   | 是   | 0/1    | 是否启用                            |
-| `created_at`        | INTEGER   | 是   |        |                                     |
-| `updated_at`        | INTEGER   | 是   |        |                                     |
-| `row_version`       | INTEGER   | 是   | ≥1     |                                     |
+| 字段                | 类型      | 必填 | 约束         | 说明                              |
+| ------------------- | --------- | ---- | ------------ | --------------------------------- |
+| `id`                | TEXT      | 是   | PK           | Provider connection ID            |
+| `label`             | TEXT      | 是   | 1..80        | 用户可读名称                      |
+| `kind`              | TEXT      | 是   | `chat/image` |                                   |
+| `adapter`           | TEXT      | 是   | enum         | `openai-compatible/seedream/mock` |
+| `base_url`          | TEXT NULL | 否   | ≤500         | mock 可为空；其它 chat 适配器必填 |
+| `model`             | TEXT NULL | 否   | ≤200         | 连接默认模型                      |
+| `secret_ref`        | TEXT NULL | 否   | `sec_` 前缀  | OS keychain 引用                  |
+| `config_json`       | TEXT      | 是   | JSON         | 额外参数，不含密钥                |
+| `capabilities_json` | TEXT      | 是   | JSON         | 多图、SSE、结构化输出等           |
+| `enabled`           | INTEGER   | 是   | 0/1          | 是否启用                          |
+| `created_at`        | INTEGER   | 是   |              |                                   |
+| `updated_at`        | INTEGER   | 是   |              |                                   |
+| `row_version`       | INTEGER   | 是   | ≥1           |                                   |
+
+约束：除 `mock` 外的连接必须提供 `base_url`；`seedream` 只能用于 image，chat 使用
+`openai-compatible` 或 `mock`。
 
 ### 3.4 `provider_invocations`
 
 只记录 provider 调用元数据，不保存 Prompt、消息或响应正文。
 
-| 字段              | 类型         | 必填 | 约束                    | 说明                                               |
-| ----------------- | ------------ | ---- | ----------------------- | -------------------------------------------------- |
-| `id`              | TEXT         | 是   | PK                      | 调用 ID                                            |
-| `connection_id`   | TEXT NULL    | 否   | FK provider_connections |                                                    |
-| `purpose`         | TEXT         | 是   | enum                    | `prompt_reverse/image/memory/chat/agent/embedding` |
-| `provider`        | TEXT         | 是   |                         | 厂商                                               |
-| `model`           | TEXT         | 是   |                         | 模型                                               |
-| `status`          | TEXT         | 是   | enum                    | `running/succeeded/failed/cancelled`               |
-| `request_hash`    | TEXT         | 是   | 64 hex                  | 请求 canonical hash                                |
-| `upstream_status` | INTEGER NULL | 否   |                         | 上游 HTTP 状态                                     |
-| `latency_ms`      | INTEGER NULL | 否   | ≥0                      | 耗时                                               |
-| `input_units`     | INTEGER NULL | 否   | ≥0                      | token/image 数等                                   |
-| `output_units`    | INTEGER NULL | 否   | ≥0                      |                                                    |
-| `cost_micros`     | INTEGER NULL | 否   | ≥0                      | 可计量费用                                         |
-| `error_code`      | TEXT NULL    | 否   |                         | 错误注册表 code                                    |
-| `trace_id`        | TEXT         | 是   |                         | 全链路关联                                         |
-| `created_at`      | INTEGER      | 是   |                         |                                                    |
+| 字段                | 类型         | 必填 | 约束                    | 说明                                                          |
+| ------------------- | ------------ | ---- | ----------------------- | ------------------------------------------------------------- |
+| `id`                | TEXT         | 是   | PK                      | 调用 ID                                                       |
+| `connection_id`     | TEXT         | 是   | FK provider_connections |                                                               |
+| `purpose`           | TEXT         | 是   | enum                    | `prompt.reverse/prompt.suggestion/prompt.sync/image.generate` |
+| `request_hash`      | TEXT         | 是   | 64 hex                  | 请求 canonical hash                                           |
+| `status`            | TEXT         | 是   | enum                    | `running/succeeded/failed/cancelled`                          |
+| `model`             | TEXT NULL    | 否   |                         | 实际调用的模型                                                |
+| `latency_ms`        | INTEGER NULL | 否   | ≥0                      | 耗时                                                          |
+| `input_units`       | INTEGER NULL | 否   | ≥0                      | token/image 数等                                              |
+| `output_units`      | INTEGER NULL | 否   | ≥0                      |                                                               |
+| `error_code`        | TEXT NULL    | 否   |                         | 错误注册表 code                                               |
+| `error_detail_json` | TEXT NULL    | 否   | JSON                    | 失败诊断详情                                                  |
+| `started_at`        | INTEGER      | 是   |                         |                                                               |
+| `finished_at`       | INTEGER NULL | 否   |                         |                                                               |
 
 ## 4. 角色、项目和 Fork
 
@@ -591,12 +588,47 @@ PromptVersion 的有序参考图使用 `asset_links(owner_type='prompt_version')
 
 `PromptVersion` 是完整生成输入版本：`content_json` 保存 PromptSpec，`asset_links(owner_type='prompt_version')` 保存同一版本的有序 references。读取时按 `sort_order` 恢复数组，并用 references 覆盖 DTO 中派生的 `materialRefs`。空 references 表示纯文生图。
 
+### 6.3.1 `prompt_reverse_results`
+
+| 字段                     | 类型         | 必填 | 约束                        | 说明                      |
+| ------------------------ | ------------ | ---- | --------------------------- | ------------------------- |
+| `id`                     | TEXT         | 是   | PK                          |                           |
+| `agent_run_id`           | TEXT         | 是   | UNIQUE FK agent_runs        | 反推运行                  |
+| `art_project_id`         | TEXT         | 是   | FK art_projects             |                           |
+| `input_submission_id`    | TEXT         | 是   | FK prompt_input_submissions |                           |
+| `base_draft_id`          | TEXT         | 是   | FK prompt_drafts            |                           |
+| `base_draft_revision`    | INTEGER      | 是   | ≥1                          |                           |
+| `base_draft_row_version` | INTEGER      | 是   | ≥1                          |                           |
+| `base_content_hash`      | TEXT         | 是   | 64 hex                      | 应用前校验 base           |
+| `state_json`             | TEXT         | 是   | JSON                        | 反推得到的 PromptSpec     |
+| `content_hash`           | TEXT         | 是   | 64 hex                      |                           |
+| `status`                 | TEXT         | 是   | enum                        | `ready/applied/discarded` |
+| `provider_invocation_id` | TEXT         | 是   | FK provider_invocations     |                           |
+| `created_at`             | INTEGER      | 是   |                             |                           |
+| `applied_at`             | INTEGER NULL | 否   |                             | 应用时间                  |
+
+### 6.3.2 `prompt_sync_results`
+
+| 字段                     | 类型         | 必填 | 约束                 | 说明                  |
+| ------------------------ | ------------ | ---- | -------------------- | --------------------- |
+| `id`                     | TEXT         | 是   | PK                   |                       |
+| `agent_run_id`           | TEXT         | 是   | UNIQUE FK agent_runs | 同步运行              |
+| `art_project_id`         | TEXT         | 是   | FK art_projects      |                       |
+| `draft_id`               | TEXT         | 是   | FK prompt_drafts     |                       |
+| `base_draft_revision`    | INTEGER      | 是   | ≥1                   |                       |
+| `base_draft_row_version` | INTEGER      | 是   | ≥1                   |                       |
+| `base_content_hash`      | TEXT         | 是   | 64 hex               |                       |
+| `result_json`            | TEXT         | 是   | JSON                 | 同步结果              |
+| `status`                 | TEXT         | 是   | enum                 | `ready/applied/stale` |
+| `created_at`             | INTEGER      | 是   |                      |                       |
+| `resolved_at`            | INTEGER NULL | 否   |                      |                       |
+
 ### 6.4 `prompt_suggestions`
 
 | 字段                      | 类型         | 必填 | 约束                    | 说明                               |
 | ------------------------- | ------------ | ---- | ----------------------- | ---------------------------------- |
 | `id`                      | TEXT         | 是   | PK                      |                                    |
-| `job_id`                  | TEXT         | 是   | UNIQUE FK jobs          | 通用任务                           |
+| `agent_run_id`            | TEXT         | 是   | UNIQUE FK agent_runs    | 建议运行                           |
 | `base_kind`               | TEXT         | 是   | enum                    | `prompt_version/prompt_draft`      |
 | `base_version_id`         | TEXT NULL    | 否   | FK prompt_versions      | version 基线                       |
 | `base_draft_id`           | TEXT NULL    | 否   | FK prompt_drafts        | Draft 基线                         |
@@ -615,17 +647,22 @@ PromptVersion 的有序参考图使用 `asset_links(owner_type='prompt_version')
 
 ### 6.5 `generation_jobs`
 
-| 字段                     | 类型      | 必填 | 约束                    | 说明                                     |
-| ------------------------ | --------- | ---- | ----------------------- | ---------------------------------------- |
-| `id`                     | TEXT      | 是   | PK                      |                                          |
-| `art_project_id`         | TEXT      | 是   | FK art_projects         |                                          |
-| `prompt_version_id`      | TEXT      | 是   | FK prompt_versions      |                                          |
-| `base_art_version_id`    | TEXT NULL | 否   | FK art_versions         | 可选的继续创作来源；默认当前 active 立绘 |
-| `provider_connection_id` | TEXT NULL | 否   | FK provider_connections |                                          |
-| `request_json`           | TEXT      | 是   | JSON                    | 编译后请求，不含密钥                     |
-| `request_hash`           | TEXT      | 是   | 64 hex                  |                                          |
-| `job_id`                 | TEXT      | 是   | FK jobs                 | 通用任务                                 |
-| `created_at`             | INTEGER   | 是   |                         |                                          |
+| 字段                     | 类型      | 必填 | 约束                    | 说明                                                        |
+| ------------------------ | --------- | ---- | ----------------------- | ----------------------------------------------------------- |
+| `id`                     | TEXT      | 是   | PK                      |                                                             |
+| `art_project_id`         | TEXT      | 是   | FK art_projects         |                                                             |
+| `prompt_version_id`      | TEXT      | 是   | FK prompt_versions      |                                                             |
+| `base_art_version_id`    | TEXT NULL | 否   | FK art_versions         | 可选的继续创作来源；默认当前 active 立绘                    |
+| `provider_connection_id` | TEXT NULL | 否   | FK provider_connections |                                                             |
+| `request_json`           | TEXT      | 是   | JSON                    | 编译后请求，不含密钥                                        |
+| `request_hash`           | TEXT      | 是   | 64 hex                  |                                                             |
+| `agent_run_id`           | TEXT      | 是   | UNIQUE FK agent_runs    | 图片生成运行                                                |
+| `status`                 | TEXT      | 是   | enum                    | `queued/running/succeeded/failed/cancelled/unknown_outcome` |
+| `attempts`               | INTEGER   | 是   | ≥0                      |                                                             |
+| `error_json`             | TEXT NULL | 否   | JSON                    |                                                             |
+| `checkpoint_json`        | TEXT NULL | 否   | JSON                    | 中断恢复进度                                                |
+| `updated_at`             | INTEGER   | 是   |                         |                                                             |
+| `created_at`             | INTEGER   | 是   |                         |                                                             |
 
 ### 6.6 `generation_candidates`
 
@@ -672,52 +709,45 @@ PromptVersion 的有序参考图使用 `asset_links(owner_type='prompt_version')
 
 ### 7.1 `live2d_projects`
 
-| 字段                | 类型         | 必填 | 约束                       | 说明                            |
-| ------------------- | ------------ | ---- | -------------------------- | ------------------------------- |
-| `id`                | TEXT         | 是   | PK                         | 稳定 Live2D 生产项目            |
-| `art_project_id`    | TEXT         | 是   | FK art_projects            | 所属美术项目                    |
-| `title`             | TEXT         | 是   | 1..200                     | 用户可读项目名                  |
-| `active_version_id` | TEXT NULL    | 否   | FK live2d_project_versions | 当前打开的 Live2DProjectVersion |
-| `created_at`        | INTEGER      | 是   |                            |                                 |
-| `updated_at`        | INTEGER      | 是   |                            |                                 |
-| `deleted_at`        | INTEGER NULL | 否   |                            | 软删除                          |
-| `row_version`       | INTEGER      | 是   | ≥1                         |                                 |
+| 字段                | 类型      | 必填 | 约束                       | 说明                            |
+| ------------------- | --------- | ---- | -------------------------- | ------------------------------- |
+| `id`                | TEXT      | 是   | PK                         | 稳定 Live2D 生产项目            |
+| `art_project_id`    | TEXT      | 是   | FK art_projects            | 所属美术项目                    |
+| `title`             | TEXT      | 是   | 1..100                     | 用户可读项目名                  |
+| `active_version_id` | TEXT NULL | 否   | FK live2d_project_versions | 当前打开的 Live2DProjectVersion |
+| `created_at`        | INTEGER   | 是   |                            |                                 |
+| `updated_at`        | INTEGER   | 是   |                            |                                 |
+| `row_version`       | INTEGER   | 是   | ≥1                         |                                 |
 
 Live2DProject 不保存任何一张立绘、阶段或下游活动指针。来源立绘和阶段都属于
 Live2DProjectVersion。`active_version_id` 只决定用户当前打开的历史分支，不改变历史版本内容。
 
 ### 7.1.1 `live2d_project_versions`
 
-| 字段                                   | 类型      | 必填 | 约束                                  | 说明                   |
-| -------------------------------------- | --------- | ---- | ------------------------------------- | ---------------------- |
-| `id`                                   | TEXT      | 是   | PK                                    | 项目版本               |
-| `live2d_project_id`                    | TEXT      | 是   | FK live2d_projects                    | 所属稳定项目           |
-| `parent_version_id`                    | TEXT NULL | 否   | FK live2d_project_versions            | 分支来源               |
-| `source_art_version_id`                | TEXT      | 是   | FK art_versions                       | 固定的来源立绘         |
-| `version_number`                       | INTEGER   | 是   | ≥1                                    | 项目内递增，创建后不变 |
-| `active_preparation_prompt_version_id` | TEXT NULL | 否   | FK live2d_preparation_prompt_versions | 本版本当前准备提示词   |
-| `active_live2d_ready_art_version_id`   | TEXT NULL | 否   | FK live2d_ready_art_versions          | 本版本当前分层用立绘   |
-| `active_layer_spec_version_id`         | TEXT NULL | 否   | FK layer_spec_versions                | 本版本当前图层方案     |
-| `stage`                                | TEXT      | 是   | enum                                  | 本版本阶段，见 §12     |
-| `created_at`                           | INTEGER   | 是   |                                       |                        |
-| `updated_at`                           | INTEGER   | 是   |                                       |                        |
-| `row_version`                          | INTEGER   | 是   | ≥1                                    |                        |
+| 字段                    | 类型      | 必填 | 约束                       | 说明                   |
+| ----------------------- | --------- | ---- | -------------------------- | ---------------------- |
+| `id`                    | TEXT      | 是   | PK                         | 项目版本               |
+| `live2d_project_id`     | TEXT      | 是   | FK live2d_projects         | 所属稳定项目           |
+| `parent_version_id`     | TEXT NULL | 否   | FK live2d_project_versions | 分支来源               |
+| `source_art_version_id` | TEXT      | 是   | FK art_versions            | 固定的来源立绘         |
+| `version_number`        | INTEGER   | 是   | ≥1                         | 项目内递增，创建后不变 |
+| `stage`                 | TEXT      | 是   | enum                       | 本版本阶段，见 §12     |
+| `created_at`            | INTEGER   | 是   |                            |                        |
+| `updated_at`            | INTEGER   | 是   |                            |                        |
+| `row_version`           | INTEGER   | 是   | ≥1                         |                        |
 
 - `UNIQUE(live2d_project_id, version_number)`；父版本必须属于同一 Live2DProject。
 - `live2d_project_id`、`parent_version_id`、`source_art_version_id`、`version_number` 和
   `created_at` 创建后不可修改。
 - `source_art_version_id` 必须属于 Live2DProject 所在的 ArtProject。
-- 准备提示词、分层用立绘和 LayerSpec 活动指针必须属于当前 Live2DProjectVersion，且最终来源
-  等于该版本的 `source_art_version_id`。
-- RigPlanVersion 不挂在 Live2DProjectVersion 的独立活动指针上。当前 RigPlan 由
-  `active_layer_spec_version_id` 对应的 `layer_rig_plan_heads` 提供；切换 LayerSpec 时绑定链
-  直接跟随目标 LayerSpec。
+- 立绘准备、图层与绑定内容不在本表存活动指针，而是 `live2d_documents` 中每个版本固定三行
+  （kind = preparation / layers / rig），AI 与手工修改都写 `live2d_edit_operations`。
 - 用户切换与当前版本不同的 ArtVersion 时，系统先询问是否创建新的 Live2DProjectVersion。
   取消时不写入任何数据；确认后才创建版本并切换 `live2d_projects.active_version_id`。
-- 如果目标 ArtVersion 已有时可打开的 Live2DProjectVersion，优先打开已有版本；用户明确选择另建分支时
-  才创建新版本。
-- 来源立绘切换不会使旧 Live2DProjectVersion stale。旧版本及其活动 LayerSpec/RigPlan/ModelBuild
-  通过 Live2DProjectVersion 历史列表继续可读。
+- 如果目标 ArtVersion 已有可打开的 Live2DProjectVersion，优先打开已有版本；用户明确选择另建
+  分支时才创建新版本。
+- 来源立绘切换不会使旧 Live2DProjectVersion stale。旧版本及其三份文档与 ModelBuild 通过
+  Live2DProjectVersion 历史列表继续可读。
 
 ### 7.1.2 `live2d_preparation_prompt_versions`
 
@@ -984,6 +1014,9 @@ Live2DProjectVersion。`active_version_id` 只决定用户当前打开的历史�
 
 ## 8. 桌宠、聊天和记忆
 
+> 本节 8.1–8.7 属于 Phase 3 桌宠与 Direct Chat 规划；当前迁移尚未创建这些表。桌宠运行、Direct
+> 聊天与记忆写入不在当前实现范围。8.8 `memory_vectors` 已由基础迁移创建，只保留向量检索原语。
+
 ### 8.1 `pets`
 
 | 字段                 | 类型         | 必填 | 约束               | 说明               |
@@ -1083,199 +1116,272 @@ Live2DProjectVersion。`active_version_id` 只决定用户当前打开的历史�
 
 ### 8.8 `memory_vectors`
 
-| 字段                 | 类型    | 必填 | 约束                        | 说明         |
-| -------------------- | ------- | ---- | --------------------------- | ------------ |
-| `memory_id`          | TEXT    | 是   | PK, FK memory_items CASCADE |              |
-| `embedding_model`    | TEXT    | 是   |                             |              |
-| `embedding_revision` | TEXT    | 是   |                             |              |
-| `dimensions`         | INTEGER | 是   | >0                          |              |
-| `embedding`          | BLOB    | 是   |                             | float32 数组 |
-| `created_at`         | INTEGER | 是   |                             |              |
+当前迁移创建的是 sqlite-vec `vec0` 虚拟表，而不是普通 BLOB 表：
+
+| 字段        | 类型       | 说明                      |
+| ----------- | ---------- | ------------------------- |
+| `space_id`  | TEXT       | partition key，按空间隔离 |
+| `memory_id` | TEXT       | 关联 `memory_items.id`    |
+| `embedding` | float[768] | cosine 距离，维度固定 768 |
+
+记忆检索当前没有上层业务表支撑；Phase 3 接入每轮对话与记忆写入时，再补齐 `memory_items`、
+`memory_spaces` 与 embedding 版本字段。
 
 ## 9. Agent
 
-### 9.1 `agent_tasks`
+统一 Harness 的持久状态以 session、run、event 三个层次组织。旧 `agent_tasks` /
+`agent_task_projections` / `agent_event_receipts` 模型没有进入实现，不再作为当前数据结构。
 
-| 字段                  | 类型      | 必填 | 约束    | 说明                         |
-| --------------------- | --------- | ---- | ------- | ---------------------------- |
-| `id`                  | TEXT      | 是   | PK      |                              |
-| `pet_id`              | TEXT      | 是   | FK pets |                              |
-| `provider`            | TEXT      | 是   | enum    | `codex/claude`               |
-| `source`              | TEXT      | 是   | enum    | `owned/hook`                 |
-| `native_session_ref`  | TEXT NULL | 否   |         | 外部 thread/session          |
-| `objective`           | TEXT      | 是   | ≤2000   | 用户目标                     |
-| `normalized_cwd_hash` | TEXT NULL | 否   | 64 hex  | 默认不存原路径               |
-| `permission_mode`     | TEXT      | 是   | enum    | `read-only/ask/accept-edits` |
-| `status`              | TEXT      | 是   | enum    | session 状态                 |
-| `created_at`          | INTEGER   | 是   |         |                              |
-| `updated_at`          | INTEGER   | 是   |         |                              |
-| `last_error_code`     | TEXT NULL | 否   |         |                              |
+### 9.1 `agent_sessions`
 
-### 9.2 `agent_task_projections`
+| 字段                      | 类型         | 必填 | 约束          | 说明                             |
+| ------------------------- | ------------ | ---- | ------------- | -------------------------------- |
+| `id`                      | TEXT         | 是   | PK            |                                  |
+| `surface`                 | TEXT NULL    | 否   |               | 会话所属 UI 表面，如 studio、pet |
+| `scope_kind`              | TEXT NULL    | 否   |               | 领域作用域类型                   |
+| `scope_id`                | TEXT NULL    | 否   |               | 领域作用域 ID                    |
+| `state_json`              | TEXT         | 是   | JSON          | 草稿、模型选择与滚动位置         |
+| `row_version`             | INTEGER      | 是   | ≥1            | 乐观并发版本                     |
+| `title`                   | TEXT         | 是   | 1..80         | 会话标题                         |
+| `title_source`            | TEXT         | 是   | `auto/manual` | 自动生成或用户修改               |
+| `creation_key`            | TEXT NULL    | 否   | UNIQUE        | 显式创建幂等键；隐式会话为空     |
+| `archived_at`             | INTEGER NULL | 否   |               | 归档时间；归档会话从默认列表隐藏 |
+| `session_memory_failures` | INTEGER      | 是   | ≥0，默认 0    | 摘要连续失败计数                 |
+| `created_at`              | INTEGER      | 是   |               |                                  |
+| `updated_at`              | INTEGER      | 是   |               |                                  |
 
-| 字段            | 类型      | 必填 | 约束               | 说明                    |
-| --------------- | --------- | ---- | ------------------ | ----------------------- |
-| `agent_task_id` | TEXT      | 是   | PK, FK agent_tasks |                         |
-| `completion`    | REAL NULL | 否   | 0..1               | 无法可靠计算时必须 NULL |
-| `summary`       | TEXT      | 是   | ≤2000              | 当前任务总结            |
-| `blockers_json` | TEXT      | 是   | JSON               | 阻塞项                  |
-| `evidence_json` | TEXT      | 是   | JSON               | 完成信号摘要            |
-| `revision`      | INTEGER   | 是   | ≥1                 |                         |
-| `updated_at`    | INTEGER   | 是   |                    |                         |
+部分唯一索引 `(surface, scope_kind, scope_id)` 只约束 `creation_key IS NULL` 的隐式会话，
+保证同一阶段表面复用同一会话；显式创建不受该索引限制。
 
-### 9.3 `agent_approvals`
+### 9.2 `agent_runs`
 
-| 字段                      | 类型         | 必填 | 约束           | 说明                                          |
-| ------------------------- | ------------ | ---- | -------------- | --------------------------------------------- |
-| `id`                      | TEXT         | 是   | PK             |                                               |
-| `agent_task_id`           | TEXT         | 是   | FK agent_tasks |                                               |
-| `native_turn_ref`         | TEXT         | 是   |                |                                               |
-| `native_tool_request_ref` | TEXT         | 是   |                |                                               |
-| `payload_hash`            | TEXT         | 是   | 64 hex         | 原始请求                                      |
-| `permission_mode`         | TEXT         | 是   |                |                                               |
-| `normalized_cwd_hash`     | TEXT         | 是   | 64 hex         |                                               |
-| `scope_hash`              | TEXT         | 是   | 64 hex, UNIQUE | 组合摘要                                      |
-| `kind`                    | TEXT         | 是   | enum           | `command/file-change/network/permission`      |
-| `status`                  | TEXT         | 是   | enum           | `pending/accepted/declined/expired/cancelled` |
-| `created_at`              | INTEGER      | 是   |                |                                               |
-| `expires_at`              | INTEGER      | 是   |                |                                               |
-| `resolved_at`             | INTEGER NULL | 否   |                |                                               |
+| 字段                     | 类型         | 必填 | 约束              | 说明                                     |
+| ------------------------ | ------------ | ---- | ----------------- | ---------------------------------------- |
+| `id`                     | TEXT         | 是   | PK                |                                          |
+| `session_id`             | TEXT         | 是   | FK agent_sessions |                                          |
+| `parent_run_id`          | TEXT NULL    | 否   |                   | 子 run 的父 run                          |
+| `parent_session_id`      | TEXT NULL    | 否   |                   | 父会话 ID，用于追踪；子 run 不进入父会话 |
+| `depth`                  | INTEGER      | 是   | ≥0，默认 0        | 子 run 深度                              |
+| `workflow_name`          | TEXT NULL    | 否   |                   | 编排工作流名                             |
+| `definition_id`          | TEXT         | 是   |                   | AgentDefinition ID                       |
+| `definition_version`     | TEXT         | 是   |                   | 定义版本                                 |
+| `scope_kind`             | TEXT         | 是   |                   | 作用域类型                               |
+| `scope_id`               | TEXT         | 是   |                   | 作用域 ID                                |
+| `status`                 | TEXT         | 是   | enum              | 见 §12                                   |
+| `input_hash`             | TEXT         | 是   | 64 hex            | 创建请求与快照摘要                       |
+| `context_json`           | TEXT         | 是   | JSON              | 固定快照、base hashes 与快照引用包装     |
+| `provider_connection_id` | TEXT NULL    | 否   |                   | `tool_workflow` 为空                     |
+| `provider_model_id`      | TEXT NULL    | 否   |                   | 同上                                     |
+| `idempotency_key`        | TEXT         | 是   | UNIQUE            | 创建幂等键                               |
+| `output_json`            | TEXT NULL    | 否   | JSON              | proposal / message / child result        |
+| `error_code`             | TEXT NULL    | 否   |                   | 稳定错误码                               |
+| `caused_by_run_id`       | TEXT NULL    | 否   |                   | 因果前置 run；不触发自动重试             |
+| `lease_owner`            | TEXT NULL    | 否   |                   | 当前 worker 实例                         |
+| `lease_expires_at`       | INTEGER NULL | 否   |                   | 租约到期时间                             |
+| `created_at`             | INTEGER      | 是   |                   |                                          |
+| `finished_at`            | INTEGER NULL | 否   |                   |                                          |
 
-### 9.4 `agent_event_receipts`
+### 9.3 `agent_messages`
 
-只保存去重元数据，不保存 transcript：
+| 字段           | 类型    | 必填 | 约束                       | 说明                     |
+| -------------- | ------- | ---- | -------------------------- | ------------------------ |
+| `run_id`       | TEXT    | 是   | PK, FK runs                |                          |
+| `ordinal`      | INTEGER | 是   | PK                         | 同一 run 内消息顺序      |
+| `role`         | TEXT    | 是   | system/user/assistant/tool |                          |
+| `content_json` | TEXT    | 是   | JSON                       | 文本、图片引用与工具调用 |
+| `created_at`   | INTEGER | 是   |                            |                          |
 
-| 字段              | 类型      | 必填 | 约束           | 说明                |
-| ----------------- | --------- | ---- | -------------- | ------------------- |
-| `id`              | TEXT      | 是   | PK             |                     |
-| `provider`        | TEXT      | 是   |                |                     |
-| `source`          | TEXT      | 是   |                |                     |
-| `stable_event_id` | TEXT      | 是   | UNIQUE         | provider 事件幂等键 |
-| `agent_task_id`   | TEXT NULL | 否   | FK agent_tasks |                     |
-| `event_type`      | TEXT      | 是   |                |                     |
-| `payload_hash`    | TEXT      | 是   | 64 hex         | 检测内容变化        |
-| `received_at`     | INTEGER   | 是   |                |                     |
+### 9.4 `agent_events`
 
-### 9.5 `tool_sources`
+| 字段             | 类型      | 必填 | 约束        | 说明               |
+| ---------------- | --------- | ---- | ----------- | ------------------ |
+| `run_id`         | TEXT      | 是   | PK, FK runs |                    |
+| `seq`            | INTEGER   | 是   | PK          | run 内单调序号     |
+| `event_id`       | TEXT      | 是   | UNIQUE      | 事件幂等键         |
+| `parent_run_id`  | TEXT NULL | 否   |             | 子 run 的父链      |
+| `schema_version` | TEXT      | 是   |             | 事件信封版本       |
+| `event_hash`     | TEXT      | 是   | 64 hex      | 链式审计 hash      |
+| `kind`           | TEXT      | 是   |             | durable chunk kind |
+| `payload_json`   | TEXT      | 是   | JSON        | chunk 内容         |
+| `emitted_at`     | INTEGER   | 是   |             |                    |
 
-| 字段            | 类型         | 必填 | 约束   | 说明                                           |
-| --------------- | ------------ | ---- | ------ | ---------------------------------------------- |
-| `id`            | TEXT         | 是   | PK     | 工具源 ID                                      |
-| `kind`          | TEXT         | 是   | enum   | `builtin/mcp`                                  |
-| `name`          | TEXT         | 是   | 1..100 | 显示名                                         |
-| `transport`     | TEXT NULL    | 否   | enum   | `stdio/streamable-http/null`                   |
-| `config_json`   | TEXT         | 是   | JSON   | command/args/cwd/url/headers 引用              |
-| `secret_ref`    | TEXT NULL    | 否   |        | OAuth/token 引用                               |
-| `trust_level`   | TEXT         | 是   | enum   | `builtin/user/community/unknown`               |
-| `enabled`       | INTEGER      | 是   | 0/1    | 总开关                                         |
-| `health_status` | TEXT         | 是   | enum   | `unknown/ready/degraded/offline/auth_required` |
-| `last_sync_at`  | INTEGER NULL | 否   |        | 最近工具发现                                   |
-| `created_at`    | INTEGER      | 是   |        |                                                |
-| `updated_at`    | INTEGER      | 是   |        |                                                |
-| `row_version`   | INTEGER      | 是   | ≥1     |                                                |
+### 9.5 `agent_tool_invocations`
 
-### 9.6 `tool_definitions`
+| 字段           | 类型         | 必填 | 约束          | 说明            |
+| -------------- | ------------ | ---- | ------------- | --------------- |
+| `id`           | TEXT         | 是   | PK            |                 |
+| `run_id`       | TEXT         | 是   | FK agent_runs |                 |
+| `tool_id`      | TEXT         | 是   |               | 工具 ID         |
+| `tool_version` | TEXT         | 是   |               | 工具版本        |
+| `call_id`      | TEXT         | 是   |               | 模型工具调用 ID |
+| `input_hash`   | TEXT         | 是   | 64 hex        | 参数摘要        |
+| `output_hash`  | TEXT NULL    | 否   | 64 hex        | 结果摘要        |
+| `status`       | TEXT         | 是   | enum          | 见 §12          |
+| `error_code`   | TEXT NULL    | 否   |               |                 |
+| `policy_rule`  | TEXT NULL    | 否   |               | 策略规则 ID     |
+| `started_at`   | INTEGER      | 是   |               |                 |
+| `finished_at`  | INTEGER NULL | 否   |               |                 |
 
-| 字段                 | 类型    | 必填 | 约束            | 说明                                  |
-| -------------------- | ------- | ---- | --------------- | ------------------------------------- |
-| `id`                 | TEXT    | 是   | PK              | 工具定义 ID                           |
-| `source_id`          | TEXT    | 是   | FK tool_sources |                                       |
-| `external_name`      | TEXT    | 是   |                 | MCP 原始工具名                        |
-| `namespaced_name`    | TEXT    | 是   | UNIQUE          | `mcp.source.tool`                     |
-| `description`        | TEXT    | 是   | ≤8000           | 面向模型的说明                        |
-| `input_schema_json`  | TEXT    | 是   | JSON Schema     |                                       |
-| `output_schema_json` | TEXT    | 是   | JSON Schema     |                                       |
-| `schema_hash`        | TEXT    | 是   | 64 hex          | 变化后重新审批                        |
-| `risk_class`         | TEXT    | 是   | enum            | `read/network/local_write/high_risk`  |
-| `side_effect`        | TEXT    | 是   | enum            | `none/read/external/write`            |
-| `enabled`            | INTEGER | 是   | 0/1             |                                       |
-| `review_status`      | TEXT    | 是   | enum            | `approved/pending_reapproval/blocked` |
-| `discovered_at`      | INTEGER | 是   |                 |                                       |
+### 9.6 `agent_approvals` 与 `agent_approval_proofs`
 
-### 9.7 `tool_grants`
+`agent_approvals`：
 
-| 字段                   | 类型         | 必填 | 约束                | 说明                                                |
-| ---------------------- | ------------ | ---- | ------------------- | --------------------------------------------------- |
-| `id`                   | TEXT         | 是   | PK                  |                                                     |
-| `pet_id`               | TEXT         | 是   | FK pets             |                                                     |
-| `tool_definition_id`   | TEXT         | 是   | FK tool_definitions |                                                     |
-| `policy`               | TEXT         | 是   | enum                | `deny/ask_each_time/allow_for_session/allow_always` |
-| `constraints_json`     | TEXT         | 是   | JSON                | 域名、目录、最大结果、参数限制                      |
-| `approved_schema_hash` | TEXT         | 是   | 64 hex              | 与当前 schema 不符即失效                            |
-| `granted_at`           | INTEGER      | 是   |                     |                                                     |
-| `revoked_at`           | INTEGER NULL | 否   |                     |                                                     |
-| `expires_at`           | INTEGER NULL | 否   |                     |                                                     |
+| 字段                  | 类型         | 必填 | 约束          | 说明                              |
+| --------------------- | ------------ | ---- | ------------- | --------------------------------- |
+| `id`                  | TEXT         | 是   | PK            |                                   |
+| `run_id`              | TEXT         | 是   | FK agent_runs |                                   |
+| `tool_call_record_id` | TEXT         | 是   |               | 工具调用记录 ID                   |
+| `tool_call_id`        | TEXT         | 是   |               | 模型工具调用 ID                   |
+| `tool_id`             | TEXT         | 是   |               |                                   |
+| `status`              | TEXT         | 是   | enum          | `pending/approved/denied/expired` |
+| `requires_proof`      | INTEGER      | 是   | 0/1           |                                   |
+| `input_hash`          | TEXT NULL    | 否   | 64 hex        |                                   |
+| `state_hash`          | TEXT NULL    | 否   | 64 hex        | 审批时的基底状态                  |
+| `content_hash`        | TEXT NULL    | 否   | 64 hex        | 候选内容                          |
+| `created_at`          | INTEGER      | 是   |               |                                   |
+| `resolved_at`         | INTEGER NULL | 否   |               |                                   |
 
-唯一约束：每个 Pet 和 Tool 只保留一条有效授权。
+`agent_approval_proofs`：
 
-### 9.8 `tool_invocations`
+| 字段           | 类型         | 必填 | 约束               | 说明                      |
+| -------------- | ------------ | ---- | ------------------ | ------------------------- |
+| `id`           | TEXT         | 是   | PK                 |                           |
+| `approval_id`  | TEXT         | 是   | FK agent_approvals |                           |
+| `tool_call_id` | TEXT         | 是   |                    |                           |
+| `state_hash`   | TEXT         | 是   | 64 hex             |                           |
+| `content_hash` | TEXT         | 是   | 64 hex             |                           |
+| `status`       | TEXT         | 是   | enum               | `minted/consumed/expired` |
+| `created_at`   | INTEGER      | 是   |                    |                           |
+| `expires_at`   | INTEGER      | 是   |                    |                           |
+| `consumed_at`  | INTEGER NULL | 否   |                    |                           |
 
-| 字段                 | 类型         | 必填 | 约束                | 说明                                                            |
-| -------------------- | ------------ | ---- | ------------------- | --------------------------------------------------------------- |
-| `id`                 | TEXT         | 是   | PK                  |                                                                 |
-| `trace_id`           | TEXT         | 是   |                     |                                                                 |
-| `pet_id`             | TEXT         | 是   | FK pets             |                                                                 |
-| `tool_definition_id` | TEXT         | 是   | FK tool_definitions |                                                                 |
-| `conversation_id`    | TEXT NULL    | 否   | FK conversations    | Direct 模式                                                     |
-| `agent_task_id`      | TEXT NULL    | 否   | FK agent_tasks      | 可选关联                                                        |
-| `status`             | TEXT         | 是   | enum                | `requested/waiting_approval/running/succeeded/failed/cancelled` |
-| `input_hash`         | TEXT         | 是   | 64 hex              | 不保存参数正文                                                  |
-| `output_hash`        | TEXT NULL    | 否   | 64 hex              |                                                                 |
-| `latency_ms`         | INTEGER NULL | 否   | ≥0                  |                                                                 |
-| `error_code`         | TEXT NULL    | 否   |                     |                                                                 |
-| `started_at`         | INTEGER      | 是   |                     |                                                                 |
-| `finished_at`        | INTEGER NULL | 否   |                     |                                                                 |
+### 9.7 `agent_child_results`
 
-### 9.9 `tool_approvals`
+| 字段              | 类型      | 必填 | 约束          | 说明                            |
+| ----------------- | --------- | ---- | ------------- | ------------------------------- |
+| `id`              | TEXT      | 是   | PK            |                                 |
+| `workflow_run_id` | TEXT      | 是   | FK agent_runs | 父/协调 run                     |
+| `child_run_id`    | TEXT      | 是   | FK agent_runs | 子 run                          |
+| `definition_id`   | TEXT      | 是   |               | 子定义                          |
+| `result_schema`   | TEXT      | 是   |               | 子结果 schema                   |
+| `result_hash`     | TEXT NULL | 否   | 64 hex        |                                 |
+| `payload_json`    | TEXT NULL | 否   | JSON          | 小结果内联；大结果引用 artifact |
+| `novelty`         | TEXT      | 是   | enum          | `new/duplicate/not_applicable`  |
+| `created_at`      | INTEGER   | 是   |               |                                 |
 
-| 字段                 | 类型         | 必填 | 约束                       | 说明                                                  |
-| -------------------- | ------------ | ---- | -------------------------- | ----------------------------------------------------- |
-| `id`                 | TEXT         | 是   | PK                         |                                                       |
-| `pet_id`             | TEXT         | 是   | FK pets                    |                                                       |
-| `tool_invocation_id` | TEXT         | 是   | UNIQUE FK tool_invocations | 一次调用一次确认集                                    |
-| `request_hash`       | TEXT         | 是   | 64 hex                     | 参数与 Schema 摘要                                    |
-| `status`             | TEXT         | 是   | enum                       | `pending/allowed_once/allowed_session/denied/expired` |
-| `created_at`         | INTEGER      | 是   |                            |                                                       |
-| `resolved_at`        | INTEGER NULL | 否   |                            |                                                       |
-| `expires_at`         | INTEGER      | 是   |                            |                                                       |
+### 9.8 `agent_sandbox_runs`
 
-### 9.10 `skill_packages`
+| 字段                | 类型         | 必填 | 约束          | 说明           |
+| ------------------- | ------------ | ---- | ------------- | -------------- |
+| `id`                | TEXT         | 是   | PK            |                |
+| `run_id`            | TEXT         | 是   | FK agent_runs |                |
+| `backend`           | TEXT         | 是   |               | 沙箱后端       |
+| `profile_version`   | TEXT         | 是   |               | 运行时 profile |
+| `runner_version`    | TEXT         | 是   |               | runner 版本    |
+| `script_hash`       | TEXT         | 是   |               | 脚本 hash      |
+| `input_hashes_json` | TEXT         | 是   | JSON          | 输入 hash 清单 |
+| `status`            | TEXT         | 是   | enum          | 见 §12         |
+| `exit_code`         | INTEGER NULL | 否   |               |                |
+| `signal`            | TEXT NULL    | 否   |               |                |
+| `duration_ms`       | INTEGER      | 是   | ≥0            |                |
+| `stdout_digest`     | TEXT NULL    | 否   |               | 脱敏摘要       |
+| `stderr_digest`     | TEXT NULL    | 否   |               | 脱敏摘要       |
+| `manifest_json`     | TEXT NULL    | 否   | JSON          | 输出 manifest  |
+| `created_at`        | INTEGER      | 是   |               |                |
 
-| 字段                 | 类型      | 必填 | 约束              | 说明            |
-| -------------------- | --------- | ---- | ----------------- | --------------- |
-| `id`                 | TEXT      | 是   | PK                |                 |
-| `slug`               | TEXT      | 是   | UNIQUE            | 稳定标识        |
-| `name`               | TEXT      | 是   | 1..100            | 显示名          |
-| `source_kind`        | TEXT      | 是   | enum              | `local/zip/git` |
-| `source_ref`         | TEXT NULL | 否   |                   | 来源说明        |
-| `current_version_id` | TEXT NULL | 否   | FK skill_versions | 当前启用版本    |
-| `created_at`         | INTEGER   | 是   |                   |                 |
-| `updated_at`         | INTEGER   | 是   |                   |                 |
+### 9.9 `agent_skills` 与 `agent_skill_bindings`
 
-### 9.11 `skill_versions`
+`agent_skills`：
 
-| 字段                 | 类型    | 必填 | 约束              | 说明                 |
-| -------------------- | ------- | ---- | ----------------- | -------------------- |
-| `id`                 | TEXT    | 是   | PK                |                      |
-| `package_id`         | TEXT    | 是   | FK skill_packages |                      |
-| `version`            | TEXT    | 是   |                   | SemVer               |
-| `manifest_json`      | TEXT    | 是   | JSON              | `skill-manifest/1`   |
-| `file_manifest_json` | TEXT    | 是   | JSON              | 相对路径、大小、hash |
-| `content_hash`       | TEXT    | 是   | 64 hex            | 整包 hash            |
-| `installed_at`       | INTEGER | 是   |                   |                      |
+| 字段              | 类型         | 必填 | 约束                     | 说明                        |
+| ----------------- | ------------ | ---- | ------------------------ | --------------------------- |
+| `id`              | TEXT         | 是   | PK（与 version 联合）    |                             |
+| `version`         | TEXT         | 是   | PK（与 id 联合）         | SemVer                      |
+| `hash`            | TEXT         | 是   |                          | 整包 hash                   |
+| `manifest_json`   | TEXT         | 是   | JSON                     | `skill-manifest/1`          |
+| `status`          | TEXT         | 是   | enum                     | `active/pending_reapproval` |
+| `source`          | TEXT         | 是   | `builtin/custom`         |                             |
+| `included_in_pet` | INTEGER      | 是   | 0/1                      |                             |
+| `model_invocable` | INTEGER      | 是   | 0/1                      |                             |
+| `user_invocable`  | INTEGER      | 是   | 0/1                      |                             |
+| `approved_at`     | INTEGER NULL | 否   |                          |                             |
+| `approval_source` | TEXT NULL    | 否   | `manual/auto_activation` |                             |
+| `lifecycle`       | TEXT         | 是   | `active/deleted`         |                             |
+| `created_at`      | INTEGER      | 是   |                          |                             |
 
-### 9.12 `pet_skill_bindings`
+`agent_skill_bindings`：
 
-| 字段                     | 类型    | 必填 | 约束              | 说明             |
-| ------------------------ | ------- | ---- | ----------------- | ---------------- |
-| `id`                     | TEXT    | 是   | PK                |                  |
-| `pet_id`                 | TEXT    | 是   | FK pets           |                  |
-| `skill_version_id`       | TEXT    | 是   | FK skill_versions |                  |
-| `enabled`                | INTEGER | 是   | 0/1               |                  |
-| `approved_manifest_hash` | TEXT    | 是   | 64 hex            | 变化后需重新确认 |
-| `granted_scopes_json`    | TEXT    | 是   | JSON              | 包含 tool scopes |
-| `created_at`             | INTEGER | 是   |                   |                  |
-| `updated_at`             | INTEGER | 是   |                   |                  |
+| 字段            | 类型    | 必填 | 约束          | 说明                        |
+| --------------- | ------- | ---- | ------------- | --------------------------- |
+| `id`            | TEXT    | 是   | PK            |                             |
+| `run_id`        | TEXT    | 是   | FK agent_runs |                             |
+| `skill_id`      | TEXT    | 是   |               |                             |
+| `skill_version` | TEXT    | 是   |               |                             |
+| `skill_hash`    | TEXT    | 是   |               |                             |
+| `status`        | TEXT    | 是   | enum          | `active/pending_reapproval` |
+| `created_at`    | INTEGER | 是   |               |                             |
+
+### 9.10 `agent_run_inputs`
+
+| 字段         | 类型         | 必填 | 约束           | 说明                      |
+| ------------ | ------------ | ---- | -------------- | ------------------------- |
+| `id`         | TEXT         | 是   | PK             |                           |
+| `run_id`     | TEXT         | 是   | FK agent_runs  |                           |
+| `kind`       | TEXT         | 是   | `steer/inject` | 转向或上下文补充          |
+| `text`       | TEXT         | 是   |                | 输入正文                  |
+| `status`     | TEXT         | 是   | enum           | `queued/claimed/consumed` |
+| `created_at` | INTEGER      | 是   |                |                           |
+| `claimed_at` | INTEGER NULL | 否   |                |                           |
+
+### 9.11 `agent_session_memory` 与 `agent_session_images`
+
+`agent_session_memory` 是派生投影，原始 run、事件与 asset 仍是权威来源：
+
+| 字段             | 类型      | 必填 | 约束                          | 说明                 |
+| ---------------- | --------- | ---- | ----------------------------- | -------------------- |
+| `session_id`     | TEXT      | 是   | PK, FK agent_sessions CASCADE |                      |
+| `through_run_id` | TEXT      | 是   |                               | 检查点覆盖到的根 run |
+| `source_hash`    | TEXT      | 是   | 64 hex                        | 来源事件投影 hash    |
+| `summary_json`   | TEXT      | 是   | JSON                          | 结构化摘要           |
+| `facts_json`     | TEXT      | 是   | JSON                          | 确定性事实           |
+| `summary_run_id` | TEXT NULL | 否   |                               | 当前实现为 null      |
+| `token_count`    | INTEGER   | 是   | ≥0                            |                      |
+| `created_at`     | INTEGER   | 是   |                               |                      |
+| `updated_at`     | INTEGER   | 是   |                               |                      |
+
+`agent_session_images`：
+
+| 字段             | 类型    | 必填 | 约束                          | 说明         |
+| ---------------- | ------- | ---- | ----------------------------- | ------------ |
+| `session_id`     | TEXT    | 是   | PK, FK agent_sessions CASCADE |              |
+| `asset_id`       | TEXT    | 是   | PK                            |              |
+| `run_id`         | TEXT    | 是   | FK agent_runs CASCADE         | 图片来源 run |
+| `kind`           | TEXT    | 是   |                               | 图片类别     |
+| `description`    | TEXT    | 是   |                               | 一句话描述   |
+| `layer_ids_json` | TEXT    | 是   | JSON                          | 关联图层     |
+| `created_at`     | INTEGER | 是   |                               |              |
+
+### 9.12 扩展与权限
+
+- `mcp_servers`：`id`、`name`、`transport`（`stdio/http/sse`）、`source`（`builtin/custom`）、
+  `config_json`、`connection_status`（`pending/connected/failed/needs_auth`）、`lifecycle`
+  （`active/deleted`）、`row_version`、时间戳。
+- `mcp_tools`：`id`、`server_id`、`name`、`schema_hash`、`approved_schema_hash`、`risk`、
+  `status`（`pending_reapproval/approved/disabled`）、时间戳；同一 server 内工具名唯一。
+- `custom_tools` / `custom_tool_versions`：自定义 HTTP 工具的当前版本指针、manifest、
+  input schema、content hash、`side_effect` 与 `approval`；版本以 `tool_id + version`
+  和 `tool_id + content_hash` 双唯一约束。
+- `external_agents`：`app`（`claude/codex`）、检测/进程/连接状态、允许工作区、权限配置、
+  监控/转发/摘要开关、`control_channels_json`、`row_version`。
+- `permission_policies`：按能力（`files/commands/network/external_apps/pet/diagnostics`）
+  保存 `allow/ask/deny` 与选项，`row_version` 控制并发更新。
+- `pet_extension_settings`：按 `(extension_kind, extension_id, version)` 保存工具、MCP 与
+  Skill 的启用状态和内容 hash。
+
+旧 `tool_sources` / `tool_definitions` 已在扩展迁移中拆分为 `mcp_servers` / `mcp_tools`。
+设计稿中的 `tool_grants` / `tool_invocations` / `tool_approvals` / `skill_packages` /
+`skill_versions` / `pet_skill_bindings` 没有进入当前实现，运行时统一走 §9.5–§9.9 的
+`agent_*` 表。
 
 ## 10. 任务、事件和审计
 
@@ -1344,13 +1450,20 @@ Live2DProjectVersion。`active_version_id` 只决定用户当前打开的历史�
 
 ```sql
 CREATE INDEX ix_art_projects_character
-  ON art_projects(character_id, updated_at DESC);
-CREATE INDEX ix_forks_root
-  ON project_forks(root_project_id, created_at);
+  ON art_projects(character_id, deleted_at, created_at);
+CREATE INDEX ix_forks_parent
+  ON project_forks(parent_project_id, status);
+CREATE UNIQUE INDEX ux_forks_branch_active
+  ON project_forks(parent_project_id, lower(branch_label))
+  WHERE status = 'active';
 CREATE INDEX ix_character_brief_versions_character
   ON character_brief_versions(character_id, created_at DESC);
-CREATE INDEX ix_prompt_inputs_project
-  ON prompt_input_submissions(art_project_id, created_at DESC);
+CREATE INDEX ix_prompt_inputs_brief
+  ON prompt_input_submissions(character_brief_version_id);
+CREATE INDEX ix_prompt_drafts_project
+  ON prompt_drafts(art_project_id, revision DESC);
+CREATE UNIQUE INDEX ux_prompt_drafts_active
+  ON prompt_drafts(art_project_id) WHERE status = 'active';
 CREATE INDEX ix_asset_links_owner
   ON asset_links(owner_type, owner_id, sort_order);
 CREATE UNIQUE INDEX ux_asset_links_prompt_version_asset
@@ -1360,104 +1473,156 @@ CREATE UNIQUE INDEX ux_asset_links_prompt_version_order
   ON asset_links(owner_id, sort_order)
   WHERE owner_type = 'prompt_version';
 CREATE INDEX ix_art_versions_project
-  ON art_versions(art_project_id, created_at DESC);
+  ON art_versions(art_project_id, created_at);
+CREATE INDEX ix_art_versions_parent
+  ON art_versions(parent_version_id);
 CREATE INDEX ix_art_versions_artwork
   ON art_versions(artwork_asset_id);
 CREATE INDEX ix_art_versions_generation_job
   ON art_versions(generation_job_id);
 CREATE INDEX ix_prompt_versions_project
-  ON prompt_versions(art_project_id, created_at DESC);
-CREATE INDEX ix_live2d_project
-  ON live2d_projects(art_project_id, updated_at DESC);
+  ON prompt_versions(art_project_id, created_at);
+CREATE INDEX ix_prompt_versions_parent
+  ON prompt_versions(parent_version_id);
+CREATE INDEX ix_prompt_reverse_project
+  ON prompt_reverse_results(art_project_id, status, created_at);
+CREATE INDEX ix_prompt_reverse_draft
+  ON prompt_reverse_results(base_draft_id, created_at);
+CREATE INDEX ix_prompt_suggestions_version
+  ON prompt_suggestions(base_version_id, created_at);
+CREATE INDEX ix_prompt_suggestions_draft
+  ON prompt_suggestions(base_draft_id, created_at);
+CREATE INDEX ix_prompt_suggestions_status
+  ON prompt_suggestions(status, created_at);
+CREATE INDEX ix_prompt_sync_results_project
+  ON prompt_sync_results(art_project_id, status, created_at);
+CREATE INDEX ix_prompt_sync_results_draft
+  ON prompt_sync_results(draft_id, created_at);
+CREATE INDEX ix_generation_jobs_project
+  ON generation_jobs(art_project_id, created_at);
+CREATE INDEX ix_live2d_projects_art_project
+  ON live2d_projects(art_project_id, created_at);
 CREATE INDEX ix_live2d_project_versions_project
-  ON live2d_project_versions(live2d_project_id, version_number DESC);
-CREATE INDEX ix_live2d_preparation_prompts_source
-  ON live2d_preparation_prompt_versions(source_art_version_id, created_at DESC);
-CREATE INDEX ix_live2d_ready_art_project
-  ON live2d_ready_art_versions(live2d_project_version_id, created_at DESC);
-CREATE INDEX ix_layer_specs_project
-  ON layer_spec_versions(live2d_project_version_id, created_at DESC);
-CREATE INDEX ix_rig_plans_layer_spec
-  ON rig_plan_versions(source_layer_spec_version_id, created_at DESC);
-CREATE INDEX ix_model_builds_project
-  ON model_builds(live2d_project_version_id, status);
+  ON live2d_project_versions(live2d_project_id, created_at);
+CREATE INDEX ix_live2d_project_versions_source
+  ON live2d_project_versions(live2d_project_id, source_art_version_id);
+CREATE INDEX ix_live2d_project_versions_parent
+  ON live2d_project_versions(parent_version_id);
+CREATE INDEX ix_live2d_documents_version
+  ON live2d_documents(live2d_project_version_id);
+CREATE INDEX ix_live2d_edit_runs_document
+  ON live2d_edit_runs(document_id, created_at);
+CREATE INDEX ix_model_builds_version
+  ON model_builds(live2d_project_version_id, created_at);
 CREATE INDEX ix_jobs_claim
-  ON jobs(status, lease_until, created_at);
-CREATE INDEX ix_job_events_cursor
+  ON jobs(status, next_attempt_at, created_at);
+CREATE INDEX ix_jobs_lease
+  ON jobs(status, lease_until);
+CREATE INDEX ix_job_events_job
   ON job_events(job_id, seq);
-CREATE INDEX ix_memory_scope
-  ON memory_items(space_id, status, expires_at);
-CREATE INDEX ix_agent_approval_pending
-  ON agent_approvals(agent_task_id, status, expires_at);
-CREATE INDEX ix_tool_definitions_source
-  ON tool_definitions(source_id, enabled, namespaced_name);
-CREATE INDEX ix_tool_grants_pet
-  ON tool_grants(pet_id, revoked_at, tool_definition_id);
-CREATE INDEX ix_tool_invocations_trace
-  ON tool_invocations(trace_id, started_at);
-CREATE UNIQUE INDEX ux_active_tool_grant
-  ON tool_grants(pet_id, tool_definition_id)
-  WHERE revoked_at IS NULL;
-CREATE UNIQUE INDEX ux_pet_skill_binding
-  ON pet_skill_bindings(pet_id, skill_version_id);
+CREATE UNIQUE INDEX agent_runs_idempotency_key
+  ON agent_runs(idempotency_key);
+CREATE INDEX agent_runs_status
+  ON agent_runs(status);
+CREATE INDEX agent_runs_parent
+  ON agent_runs(parent_run_id, created_at);
+CREATE INDEX agent_runs_session
+  ON agent_runs(session_id, created_at);
+CREATE INDEX agent_runs_lease
+  ON agent_runs(lease_expires_at);
+CREATE UNIQUE INDEX agent_events_event_id
+  ON agent_events(event_id);
+CREATE INDEX agent_tool_invocations_run
+  ON agent_tool_invocations(run_id, started_at);
+CREATE INDEX agent_approvals_run
+  ON agent_approvals(run_id, status);
+CREATE INDEX agent_approval_proofs_approval
+  ON agent_approval_proofs(approval_id, status);
+CREATE INDEX agent_child_results_workflow
+  ON agent_child_results(workflow_run_id, created_at);
+CREATE INDEX agent_sandbox_runs_run
+  ON agent_sandbox_runs(run_id, created_at);
+CREATE INDEX agent_skill_bindings_run
+  ON agent_skill_bindings(run_id, created_at);
+CREATE INDEX agent_run_inputs_queue
+  ON agent_run_inputs(run_id, status, created_at);
+CREATE INDEX agent_session_images_recent
+  ON agent_session_images(session_id, created_at DESC);
+CREATE INDEX agent_sessions_stage_history
+  ON agent_sessions(surface, scope_kind, scope_id, archived_at, updated_at DESC);
+CREATE UNIQUE INDEX agent_sessions_creation_key
+  ON agent_sessions(creation_key)
+  WHERE creation_key IS NOT NULL;
+CREATE UNIQUE INDEX agent_sessions_implicit_scope
+  ON agent_sessions(surface, scope_kind, scope_id)
+  WHERE creation_key IS NULL
+    AND surface IS NOT NULL
+    AND scope_kind IS NOT NULL
+    AND scope_id IS NOT NULL;
+CREATE INDEX mcp_tools_server
+  ON mcp_tools(server_id, status);
+CREATE INDEX external_agents_enabled
+  ON external_agents(enabled, app);
 CREATE INDEX ix_audit_target
-  ON audit_events(target_type, target_id, seq DESC);
+  ON audit_events(target_type, target_id, at);
+CREATE INDEX ix_audit_action
+  ON audit_events(action, at);
 
 CREATE VIRTUAL TABLE messages_fts USING fts5(
   content,
-  content='messages',
-  content_rowid='rowid'
-);
-CREATE VIRTUAL TABLE memory_fts USING fts5(
-  content,
-  content='memory_items',
-  content_rowid='rowid'
+  tokenize = 'unicode61'
 );
 ```
 
-向量索引由 `sqlite-vec` 虚拟表实现，查询必须同时按 `space_id`、`embedding_model`、`embedding_revision` 和 `dimensions` 过滤。
+`messages_fts` 当前是独立 FTS5 表，不绑定任何内容表；桌宠消息接入后由写入方同步。向量检索
+使用 sqlite-vec `memory_vectors`，当前只固定按 `space_id` 分区和 768 维 cosine 距离，没有
+embedding model/revision 过滤列。
 
 ## 12. 状态枚举
 
-| 域                   | 枚举                                                                                             |
-| -------------------- | ------------------------------------------------------------------------------------------------ |
-| PromptDraft          | `active, committed, superseded`                                                                  |
-| PromptSuggestion     | `proposed, accepted, rejected, stale`                                                            |
-| GenerationCandidate  | `ready, accepted, rejected, expired`                                                             |
-| ArtVersionSourceKind | `generated, manual_upload, fork_seed`                                                            |
-| Live2DProjectVersion | `preparation, layers, psd, rig, handoff_ready, handed_off`                                       |
-| RigProposal          | `draft, preview_ready, approved, applied, rejected, stale, failed`                               |
-| ModelBuild           | `queued, running, validation_pending, handoff_ready, failed, unknown_outcome`                    |
-| Job                  | `queued, leased, running, waiting_user, succeeded, failed, retrying, cancelled, unknown_outcome` |
-| AgentApproval        | `pending, accepted, declined, expired, cancelled`                                                |
-| ToolSource           | `unknown, ready, degraded, offline, auth_required`                                               |
-| ToolReview           | `approved, pending_reapproval, blocked`                                                          |
-| ToolInvocation       | `requested, waiting_approval, running, succeeded, failed, cancelled`                             |
-| ToolApproval         | `pending, allowed_once, allowed_session, denied, expired`                                        |
-| Fork                 | `active, detached`                                                                               |
+| 域                   | 枚举                                                                                                            |
+| -------------------- | --------------------------------------------------------------------------------------------------------------- |
+| PromptDraft          | `active, committed, superseded`                                                                                 |
+| PromptSuggestion     | `proposed, accepted, rejected, stale`                                                                           |
+| GenerationCandidate  | `ready, accepted, rejected, expired`                                                                            |
+| ArtVersionSourceKind | `generated, manual_upload, fork_seed`                                                                           |
+| Live2DProjectVersion | `preparation, layers, psd, rig, handoff_ready, handed_off`                                                      |
+| Live2DEditRun        | `preview_ready, accepted, rejected, stale, failed`                                                              |
+| ModelBuild           | `queued, running, validation_pending, handoff_ready, failed, unknown_outcome`                                   |
+| Job                  | `queued, leased, running, waiting_user, succeeded, failed, retrying, cancelled, unknown_outcome`                |
+| AgentRun             | `queued, running, waiting_approval, waiting_user, waiting_child, completed, failed, cancelled, unknown_outcome` |
+| AgentApproval        | `pending, approved, denied, expired`                                                                            |
+| AgentApprovalProof   | `minted, consumed, expired`                                                                                     |
+| AgentToolInvocation  | `prepared, pending_approval, started, succeeded, failed, denied`                                                |
+| AgentSandboxRun      | `succeeded, failed, timeout, limit_exceeded, manifest_invalid, unavailable`                                     |
+| AgentRunInput        | `queued, claimed, consumed`                                                                                     |
+| AgentSkill           | `active, pending_reapproval`                                                                                    |
+| McpServerConnection  | `pending, connected, failed, needs_auth`                                                                        |
+| McpToolReview        | `pending_reapproval, approved, disabled`                                                                        |
+| ExternalAgentConn    | `disconnected, monitor_only, connected, incompatible, error`                                                    |
+| PermissionDecision   | `allow, ask, deny`                                                                                              |
+| Fork                 | `active, detached`                                                                                              |
 
 ## 13. 事务边界
 
-| 操作                           | 必须同事务写入                                                                                 |
-| ------------------------------ | ---------------------------------------------------------------------------------------------- |
-| 修改角色设定                   | 新 CharacterBriefVersion + characters.active_brief_version_id + audit                          |
-| 保存 PromptInput               | Submission + asset_links + draft revision                                                      |
-| 提交 PromptVersion             | Version + 有序 prompt_version asset_links + input snapshot + active prompt pointer + audit     |
-| 采纳候选                       | Candidate status + ArtVersion(artwork asset/generation source) + active pointer + audit        |
-| 手工上传立绘                   | ArtVersion(artwork asset/manual source) + active pointer + audit                               |
-| Fork                           | Child project + seed versions + fork relation + audit                                          |
-| 基于新 ArtVersion 创建项目版本 | Live2DProjectVersion(parent/source/version number) + live2d_projects.active_version_id + audit |
-| 接受立绘准备提示词             | PreparationPromptVersion + active preparation prompt pointer + audit                           |
-| 接受分层用立绘                 | Live2DReadyArtVersion + active ready-art pointer + audit                                       |
-| 接受 PSD 图层候选              | BindingReadyPsd + layer manifest + LayerSpecVersion + active pointer + audit                   |
-| 保存 RigPlanVersion            | RigPlanVersion + 对应 LayerSpec 的 rig head + audit                                            |
-| 切换 active LayerSpec          | Live2DProjectVersion layer pointer + 读取目标 LayerSpec 的 rig head + audit                    |
-| 创建 ModelBuild                | 固定 ArtVersion/LayerSpec/PSD/RigPlan/CanvasTransform 引用 + Job + audit                       |
-| 应用 RigProposal               | Proposal status + RigPlanVersion + audit                                                       |
-| 交给桌宠                       | ModelArtifact `handed_off_at` + Pet active_model_id + runtime binding + handoff audit          |
-| 安装 MCP 工具源                | Source + discovered tool definitions + schema hashes + audit                                   |
-| 修改 Tools/Skills 权限         | Grant/binding + approved schema/manifest hash + audit                                          |
-| 删除角色/项目                  | 软删除 + audit；不做级联物理删除                                                               |
+| 操作                           | 必须同事务写入                                                                                           |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| 修改角色设定                   | 新 CharacterBriefVersion + characters.active_brief_version_id + audit                                    |
+| 保存 PromptInput               | Submission + asset_links + draft revision                                                                |
+| 提交 PromptVersion             | Version + 有序 prompt_version asset_links + input snapshot + active prompt pointer + audit               |
+| 采纳候选                       | Candidate status + ArtVersion(artwork asset/generation source) + active pointer + audit                  |
+| 手工上传立绘                   | ArtVersion(artwork asset/manual source) + active pointer + audit                                         |
+| Fork                           | Child project + seed versions + fork relation + audit                                                    |
+| 基于新 ArtVersion 创建项目版本 | Live2DProjectVersion(parent/source/version number) + live2d_projects.active_version_id + audit           |
+| 接受 AI 文档编辑               | `live2d_edit_runs.status` + `live2d_documents` state/hash/row_version + `live2d_edit_operations` + audit |
+| 手工修改文档                   | `live2d_documents` state/hash/row_version + `live2d_edit_operations` + audit                             |
+| 撤销/重做文档操作              | `live2d_edit_operations.status` + `live2d_documents` state/hash/row_version + audit                      |
+| 创建 ModelBuild                | 固定三份文档/PSD/画布转换引用 + Job + audit                                                              |
+| 交给桌宠                       | ModelArtifact `handed_off_at` + Pet active_model_id + runtime binding + handoff audit                    |
+| 安装 MCP 工具源                | mcp_servers + mcp_tools + schema hashes + audit                                                          |
+| 修改 Tools/Skills 权限         | mcp_tools approved_schema_hash / agent_skills approval + audit                                           |
+| 提交会话检查点                 | agent_session_memory CAS(source_hash) + updated_at；`session.compacted` 事件提交后写入                   |
+| 删除角色/项目                  | 软删除 + audit；不做级联物理删除                                                                         |
 
 ## 14. 保留与删除
 
@@ -1466,9 +1631,9 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(
 | 版本、模型、Fork provenance | 随项目保留，用户明确删除后才进入可回收区         |
 | Direct messages             | 默认 90 天可配置；长期记忆独立                   |
 | Forward 内容                | 不落库                                           |
-| Agent transcript            | 不存在本地表；归 Codex/Claude                    |
-| Agent task projection       | 随任务或用户显式清理                             |
-| Rig Copilot 会话            | 默认保留到 Live2DProjectVersion 删除，可单独清理 |
+| Agent messages / events     | 随 run 保留；用户显式清理会话或工作区时才删除    |
+| 外部 Agent transcript       | 不落本地表；归 Codex/Claude，只保留摘要事件      |
+| Live2D 编辑操作             | 默认保留到 Live2DProjectVersion 删除，可单独清理 |
 | Job events                  | 最近 7 天或项目删除                              |
 | Audit                       | 180 天或随项目导出；安全 tombstone 保留          |
 | Provider invocation         | 90 天，只保留元数据                              |

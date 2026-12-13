@@ -576,3 +576,21 @@ describe('sandbox error codes', () => {
     expect(ERROR_REGISTRY.SANDBOX_INPUT_INVALID.userAction).toBe('fix_input')
   })
 })
+
+describe('completion guard error', () => {
+  it('registers the completion guard failure as non-retryable internal error', () => {
+    const definition = getErrorDefinition('AGENT_COMPLETION_GUARD_FAILED')
+    expect(definition.retryable).toBe(false)
+    expect(definition.httpStatus).toBe(500)
+    expect(definition.category).toBe('internal')
+  })
+})
+
+describe('provider content filtered error', () => {
+  it('is registered as a non-retryable validation error', () => {
+    const definition = getErrorDefinition('PROVIDER_CONTENT_FILTERED')
+    expect(definition.retryable).toBe(false)
+    expect(definition.httpStatus).toBe(422)
+    expect(definition.category).toBe('validation')
+  })
+})

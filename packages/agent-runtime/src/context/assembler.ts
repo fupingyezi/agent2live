@@ -20,9 +20,43 @@ export {
 
 const utf8Encoder = new TextEncoder()
 
+/** 投影缓存按快照对象身份与 step 输入缓存结果；快照不是对象时不缓存。 */
+export interface ProjectionCache {
+  sections(
+    projection: ContextProjection,
+    snapshot: unknown,
+    steers: readonly string[],
+    injected: readonly string[]
+  ): ContextSection[]
+}
+
+export function createProjectionCache(): ProjectionCache {
+  const bySnapshot = new WeakMap<object, Map<string, ContextSection[]>>()
+  return {
+    sections(projection, snapshot, steers, injected) {
+      if ((typeof snapshot !== 'object' && typeof snapshot !== 'function') || snapshot === null) {
+        return projection.project({ snapshot, steers, injected })
+      }
+      let byKey = bySnapshot.get(snapshot)
+      if (!byKey) {
+        byKey = new Map()
+        bySnapshot.set(snapshot, byKey)
+      }
+      const key = `${projection.id}@${projection.version}:${hashCanonical({ steers, injected })}`
+      const cached = byKey.get(key)
+      if (cached) return cached
+      const sections = projection.project({ snapshot, steers, injected })
+      byKey.set(key, sections)
+      return sections
+    }
+  }
+}
+
 export interface AssembleInput {
   systemPolicy: string
   projection: ContextProjection | null
+  /** 可选的 run 级投影缓存；同一快照与 step 输入只投影一次。 */
+  projectionCache?: ProjectionCache
   snapshot: unknown
   steers: readonly string[]
   injected: readonly string[]
@@ -60,11 +94,8 @@ function sectionBytes(section: ContextSection, mediaCount: number): number {
 
 export async function assembleContext(input: AssembleInput): Promise<AssembledContext> {
   const projected = input.projection
-    ? input.projection.project({
-        snapshot: input.snapshot,
-        steers: input.steers,
-        injected: input.injected
-      })
+    ? (input.projectionCache?.sections(input.projection, input.snapshot, input.steers, input.injected) ??
+      input.projection.project({ snapshot: input.snapshot, steers: input.steers, injected: input.injected }))
     : []
   // Skill 指令是运行规则，不进入采样：预算不足时只丢媒体，仍不够就整体失败。
   const sections = [
