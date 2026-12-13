@@ -32,8 +32,7 @@ create table persona_versions (
   prompt_hash text not null check (
     length(prompt_hash) = 64 and prompt_hash not glob '*[^0-9a-f]*'
   ),
-  created_at integer not null,
-  row_version integer not null default 1 check (row_version >= 1)
+  created_at integer not null
 );
 
 create index persona_versions_pet_model
@@ -91,6 +90,67 @@ create unique index pet_launches_one_pending
 
 create index pet_launches_pet_status
   on pet_launches (pet_id, status, created_at desc);
+
+-- Persona snapshots are insert-only; changing persona inputs requires a new version.
+create trigger trg_persona_versions_immutable_update
+before update on persona_versions
+begin
+  select raise(abort, 'PERSONA_VERSION_IMMUTABLE');
+end;
+
+create trigger trg_persona_versions_immutable_delete
+before delete on persona_versions
+begin
+  select raise(abort, 'PERSONA_VERSION_IMMUTABLE');
+end;
+
+-- The active model pointer must always resolve through a binding owned by the same Pet.
+create trigger trg_pets_active_model_binding_insert
+before insert on pets
+when new.active_model_id is not null
+ and not exists (
+   select 1 from runtime_bindings
+   where pet_id = new.id and model_artifact_id = new.active_model_id
+ )
+begin
+  select raise(abort, 'PET_ACTIVE_MODEL_BINDING_MISMATCH');
+end;
+
+create trigger trg_pets_active_model_binding_update
+before update of active_model_id on pets
+when new.active_model_id is not null
+ and not exists (
+   select 1 from runtime_bindings
+   where pet_id = new.id and model_artifact_id = new.active_model_id
+ )
+begin
+  select raise(abort, 'PET_ACTIVE_MODEL_BINDING_MISMATCH');
+end;
+
+create trigger trg_runtime_bindings_active_model_update
+before update of pet_id, model_artifact_id on runtime_bindings
+when exists (
+  select 1 from pets
+  where id = old.pet_id
+    and active_model_id is not null
+    and (
+      new.pet_id is not old.pet_id
+      or new.model_artifact_id is not old.model_artifact_id
+    )
+)
+begin
+  select raise(abort, 'PET_ACTIVE_MODEL_BINDING_MISMATCH');
+end;
+
+create trigger trg_runtime_bindings_active_model_delete
+before delete on runtime_bindings
+when exists (
+  select 1 from pets
+  where id = old.pet_id and active_model_id = old.model_artifact_id
+)
+begin
+  select raise(abort, 'PET_ACTIVE_MODEL_BINDING_MISMATCH');
+end;
 
 -- event_log uses a table-level CHECK; preserve every row while widening the scope vocabulary.
 alter table event_log rename to event_log_legacy;
