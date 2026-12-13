@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import type { PetRuntimeDto } from '@agent2live/contracts'
@@ -139,6 +139,29 @@ describe('Pet hover menu', () => {
     expect(screen.getByRole('button', { name: '聊天' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '任务状态' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '完整对话' })).toBeDisabled()
+  })
+
+  it('falls back from a missing nod motion to a generic click reaction', async () => {
+    const playExperience = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const model = loadedModel()
+    model.playExperience = playExperience
+    live2d.loadLive2DModel.mockResolvedValue(model)
+    render(<PetApp />)
+
+    const canvas = await screen.findByRole('button', { name: 'Live2D 桌宠' })
+    fireEvent.keyDown(canvas, { key: 'Enter' })
+
+    await waitFor(() => expect(playExperience).toHaveBeenCalledTimes(2))
+    expect(playExperience).toHaveBeenNthCalledWith(1, 'nod')
+    expect(playExperience).toHaveBeenNthCalledWith(2, 'wave')
+  })
+
+  it('marks the recovery card as interactive', async () => {
+    live2d.loadLive2DModel.mockRejectedValue(new Error('LIVE2D_CORE_MISSING'))
+
+    render(<PetApp />)
+
+    expect(await screen.findByRole('alert')).toHaveAttribute('data-interactive', 'true')
   })
 })
 

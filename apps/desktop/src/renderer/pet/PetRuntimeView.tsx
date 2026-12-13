@@ -20,6 +20,19 @@ const MENU_ENABLED: Record<PetHoverPanel, boolean> = {
   conversation: false
 }
 
+const TAP_FALLBACKS = ['nod', 'wave', 'idle'] as const
+
+async function playTapFeedback(model: LoadedLive2D | null): Promise<void> {
+  if (model === null) return
+  for (const experience of TAP_FALLBACKS) {
+    try {
+      if (await model.playExperience(experience)) return
+    } catch (error) {
+      console.warn('[agent2live] pet feedback failed', error)
+    }
+  }
+}
+
 export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding }) => {
   const [metrics, setMetrics] = useState<Live2DMetrics | null>(null)
   const [model, setModel] = useState<LoadedLive2D | null>(null)
@@ -41,12 +54,11 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
       )
     },
     onTap: () => {
-      void model?.playExperience('nod')
+      void playTapFeedback(model)
     },
     onMoveEnd: async () => {
       const windowState = await window.agent2live.getPetWindowState()
       await savePetWindow(runtime.petId, {
-        ...runtime.window,
         x: windowState.bounds.x,
         y: windowState.bounds.y
       })
@@ -73,7 +85,7 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
         onModelChange={setModel}
         onFocus={() => setFocusVisible(true)}
         onBlur={() => setFocusVisible(false)}
-        onActivate={() => void model?.playExperience('nod')}
+        onActivate={() => void playTapFeedback(model)}
       />
       {model !== null && metrics !== null ? (
         <div

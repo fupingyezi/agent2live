@@ -95,20 +95,21 @@ function usePetHoverControls(options: PetWindowOptions): HoverControls {
   }, [options.active, options.clickThrough, resetVisual, setInteractive])
 
   useEffect(() => {
-    if (options.focusVisible === true) {
+    if (options.active && !options.clickThrough && options.focusVisible === true) {
       showMenu()
       setInteractive(true)
       return
     }
     setInteractive(false)
     scheduleMenuHide()
-  }, [options.focusVisible, scheduleMenuHide, setInteractive, showMenu])
+  }, [options.active, options.clickThrough, options.focusVisible, scheduleMenuHide, setInteractive, showMenu])
 
   useEffect(() => clearMenuHide, [clearMenuHide])
 
   return {
     interactive,
-    menuVisible: options.focusVisible === true || menuVisible,
+    menuVisible:
+      options.active && !options.clickThrough && options.focusVisible === true ? true : menuVisible,
     setInteractive,
     showMenu,
     scheduleMenuHide,

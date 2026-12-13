@@ -14,7 +14,7 @@ export const ModelErrorCard: React.FC<ModelErrorCardProps> = ({
   onRetry,
   onOpenSettings
 }) => (
-  <section className={styles.errorCard!} role="alert" aria-live="assertive">
+  <section className={styles.errorCard!} role="alert" aria-live="assertive" data-interactive="true">
     <div className={styles.errorHeading!}>
       <AlertTriangle size={16} aria-hidden="true" />
       <strong>角色加载失败</strong>

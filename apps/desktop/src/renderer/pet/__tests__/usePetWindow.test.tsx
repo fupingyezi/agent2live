@@ -115,4 +115,11 @@ describe('usePetWindow', () => {
     act(() => window.dispatchEvent(new Event('blur')))
     expect(bridge.setPetInteractive).toHaveBeenLastCalledWith(false)
   })
+
+  it('keeps explicit click-through enabled while the canvas has keyboard focus', () => {
+    const { result } = renderHook(() => usePetWindow(options({ clickThrough: true, focusVisible: true })))
+
+    expect(result.current.menuVisible).toBe(false)
+    expect(bridge.setPetInteractive).not.toHaveBeenCalledWith(true)
+  })
 })

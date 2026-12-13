@@ -50,11 +50,30 @@ export function failPetLaunch(launchId: string, errorCode: string): Promise<PetL
   })
 }
 
-export async function savePetWindow(petId: string, window: PetWindowConfig): Promise<PetDto> {
+export interface PetWindowPosition {
+  x: number
+  y: number
+}
+
+interface PetWindowSaveDeps {
+  getPet: typeof getPet
+  updatePet: typeof updatePet
+}
+
+export async function savePetWindow(
+  petId: string,
+  position: PetWindowPosition,
+  deps: PetWindowSaveDeps = { getPet, updatePet }
+): Promise<PetDto> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const current = await getPet(petId)
+    const current = await deps.getPet(petId)
+    const window: PetWindowConfig = {
+      ...current.window,
+      x: position.x,
+      y: position.y
+    }
     try {
-      return await updatePet(petId, { window }, current.rowVersion)
+      return await deps.updatePet(petId, { window }, current.rowVersion)
     } catch (error) {
       if (!(error instanceof ApiError) || error.code !== 'ROW_VERSION_CONFLICT' || attempt === 1) {
         throw error
