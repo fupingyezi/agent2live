@@ -1036,6 +1036,19 @@ export interface AboutResponse {
   licenses: unknown[]
 }
 
+export interface PetModelImportResult {
+  importId: string
+  artifactId: string
+  displayName: string
+  entry: string
+  capabilities: {
+    motions: string[]
+    expressions: number
+    physics: boolean
+    pose: boolean
+  }
+}
+
 export const responseTypeNames = [
   'HealthResponse',
   'SseEvent',
@@ -1144,6 +1157,7 @@ export const responseTypeNames = [
   'PermissionPolicyListResponse',
   'PermissionPolicyResponse',
   'AboutResponse',
+  'PetModelImportResult',
   'ProblemDetails',
   'PromptSpecV2',
   'PromptReference',

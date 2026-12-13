@@ -2,6 +2,7 @@ import { contentSchemaMeta } from './content'
 import { extensionSchemaMeta } from './extensions'
 import { generationSchemaMeta } from './generation'
 import { live2dSchemaMeta } from './live2d'
+import { petSchemaMeta } from './pet'
 import { promptSchemaMeta } from './prompt'
 import { runtimeSchemaMeta } from './runtime'
 import { systemSchemaMeta } from './system'
@@ -25,6 +26,7 @@ export const schemaMeta = mergeSchemaMeta(
   promptSchemaMeta,
   generationSchemaMeta,
   live2dSchemaMeta,
+  petSchemaMeta,
   runtimeSchemaMeta,
   extensionSchemaMeta
 )

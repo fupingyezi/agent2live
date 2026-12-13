@@ -52,6 +52,19 @@ export { createFakeBinder, resolveFakeBinderConfig } from './rig/fake-binder'
 export { createFakeRigPreview } from './rig/fake-rig-preview'
 export { ModelBundleStore } from './rig/model-bundle-store'
 export { ExternalModelImportService } from './rig/model-import'
+export {
+  asModelImportError,
+  MODEL_CUBISM_CORE_VERSION,
+  MODEL_IMPORT_MAX_ARCHIVE_BYTES,
+  MODEL_IMPORT_SCHEMA_VERSION,
+  MODEL_RUNTIME_VERSION,
+  ModelImportSessionService
+} from './rig/model-import-session'
+export type {
+  InspectedModelPackage,
+  ModelImportManifest,
+  ModelImportSessionDeps
+} from './rig/model-import-session'
 export { createPsd2LiveRigPreview, type RigPreviewAdapter } from './rig/preview-adapter'
 export { ModelPreviewService, type ModelArtifactSource } from './rig/preview-service'
 export { insertModelArtifact } from './rig/artifacts'

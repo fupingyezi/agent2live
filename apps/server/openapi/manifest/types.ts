@@ -11,6 +11,7 @@ export type ManifestGroup =
   | 'agent'
   | 'extensions'
   | 'live2d'
+  | 'pet'
 
 export type Tag =
   | '系统'
@@ -26,6 +27,7 @@ export type Tag =
   | '智能体'
   | '扩展管理'
   | 'Live2D'
+  | '桌宠'
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 export type RequestHeader = 'if-match' | 'idempotency-key'

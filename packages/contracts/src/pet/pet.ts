@@ -57,6 +57,25 @@ export const petEligibleModelDtoSchema = z
 
 export type PetEligibleModelDto = z.infer<typeof petEligibleModelDtoSchema>
 
+export const petModelImportResultSchema = z
+  .object({
+    importId: entityIdSchema,
+    artifactId: entityIdSchema,
+    displayName: petNameSchema,
+    entry: z.string().min(1).max(500),
+    capabilities: z
+      .object({
+        motions: z.array(z.string().min(1).max(200)),
+        expressions: z.number().int().nonnegative(),
+        physics: z.boolean(),
+        pose: z.boolean()
+      })
+      .strict()
+  })
+  .strict()
+
+export type PetModelImportResult = z.infer<typeof petModelImportResultSchema>
+
 export const createPetFromBuildInputSchema = z
   .object({
     characterId: entityIdSchema,

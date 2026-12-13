@@ -114,6 +114,7 @@ import {
   LIVE2D_MODEL_BUILD_JOB_TYPE,
   Live2DProjectService,
   ModelBundleStore,
+  ModelImportSessionService,
   ModelPreviewService,
   preparationLayerArtAssetId,
   PreparationPlannerService,
@@ -141,6 +142,7 @@ import {
   type SeeThroughProviderFactory,
   type SeeThroughRemoteProviderMode
 } from '../domains/live2d'
+import { PetModelImportService } from '../domains/pet'
 import { AppError } from '../platform/errors'
 import { withEvents } from '../platform/services/events-buffer'
 
@@ -251,6 +253,7 @@ export interface Services {
   live2dBuildJobs: Live2DBuildJobService
   live2dBuilds: Live2DBuildService
   live2dModelImports: ExternalModelImportService
+  petModelImports: PetModelImportService
   live2dModelPreviews: ModelPreviewService
   live2dDocuments: Live2DDocumentService
   live2dEditRuns: Live2DEditRunService
@@ -900,6 +903,17 @@ export function createServices(deps: ServiceDeps): Services {
     importRoot: join(deps.dataDir, 'live2d-imports')
   })
   const live2dModelPreviews = new ModelPreviewService({ db, dataDir: deps.dataDir })
+  const petModelImports = new PetModelImportService({
+    db,
+    clock,
+    audit,
+    events,
+    idempotency,
+    sessions: new ModelImportSessionService({
+      bundles: modelBundles,
+      importRoot: join(deps.dataDir, 'pet-model-imports')
+    })
+  })
   const inProcessBinder =
     deps.binder ??
     (fakeBinderConfig === null
@@ -981,6 +995,7 @@ export function createServices(deps: ServiceDeps): Services {
     live2dBuildJobs,
     live2dBuilds,
     live2dModelImports,
+    petModelImports,
     live2dModelPreviews,
     live2dDocuments,
     live2dEditRuns,

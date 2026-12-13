@@ -41,7 +41,8 @@ const EXPECTED_MIGRATIONS = [
   '0025_permissions',
   '0026_extension_columns',
   '0027_pet_core',
-  '0028_model_artifact_sources'
+  '0028_model_artifact_sources',
+  '0029_pet_model_imports'
 ] as const
 
 let db: Database.Database | null = null
@@ -199,7 +200,8 @@ describe('Phase 1 migrations', () => {
     expect(migrate(database, migrations).applied).toEqual([
       '0026_extension_columns',
       '0027_pet_core',
-      '0028_model_artifact_sources'
+      '0028_model_artifact_sources',
+      '0029_pet_model_imports'
     ])
     expect(database.prepare("select lifecycle from agent_skills where id = 'layer-helper'").get()).toEqual({
       lifecycle: 'active'

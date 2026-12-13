@@ -1,75 +1,46 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type Database from 'better-sqlite3'
 import { hashCanonical, isId, newId, sha256Hex } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
 import type { EventStore } from '../../../platform/events/store'
 import type { AuditService } from '../../../platform/services/audit'
 import type { Clock } from '../../../platform/services/clock'
-import { withEvents } from '../../../platform/services/events-buffer'
+import { withEvents, type EventBuffer } from '../../../platform/services/events-buffer'
 import type { IdempotencyService } from '../../../platform/services/idempotency'
 import type { RequestIds } from '../../../platform/services/request-ids'
 import { buildValidationSummary } from '../builds'
 import { insertModelArtifact } from './artifacts'
+import type { ModelArchiveLimits } from './model-archive'
 import {
-  DEFAULT_MODEL_ARCHIVE_LIMITS,
-  ModelArchiveError,
-  normalizeModelPath,
-  readZipArchive,
-  type ModelArchiveFile,
-  type ModelArchiveLimits
-} from './model-archive'
-import type { ModelBundleStore } from './model-bundle-store'
-import {
+  asModelImportError,
+  importValidationEvidence,
   MODEL_CUBISM_CORE_VERSION,
-  MODEL_RUNTIME_VERSION,
-  modelBundleError,
-  validateModelBundle,
-  type ModelCapabilities,
-  type ModelValidation
-} from './validation'
+  MODEL_IMPORT_MAX_ARCHIVE_BYTES,
+  MODEL_IMPORT_SCHEMA_VERSION,
+  MODEL_IMPORT_SOURCE_KIND,
+  MODEL_IMPORT_VALIDATION_SCHEMA_VERSION,
+  ModelImportSessionService,
+  type InspectedModelPackage,
+  type ModelImportFileEntry,
+  type ModelImportManifest,
+  type ModelImportValidationEvidence
+} from './model-import-session'
+import type { ModelBundleStore } from './model-bundle-store'
+import { MODEL_RUNTIME_VERSION, type ModelValidation } from './validation'
+
+export {
+  MODEL_IMPORT_MAX_ARCHIVE_BYTES,
+  MODEL_IMPORT_SCHEMA_VERSION,
+  MODEL_IMPORT_SOURCE_KIND,
+  MODEL_IMPORT_VALIDATION_SCHEMA_VERSION,
+  type ModelImportFileEntry,
+  type ModelImportManifest,
+  type ModelImportValidationEvidence
+}
 
 export const LIVE2D_MODEL_IMPORT_JOB_TYPE = 'live2d.model_import'
 
 /** 外部包不经过 Binder，构建行用固定标记区分输入来源。 */
 export const EXTERNAL_IMPORT_BINDER_VERSION = 'external-import'
-
-export const MODEL_IMPORT_SCHEMA_VERSION = 'live2d-model-import/1'
-
-export const MODEL_IMPORT_VALIDATION_SCHEMA_VERSION = 'live2d-model-import-validation/1'
-
-export const MODEL_IMPORT_SOURCE_KIND = 'external_import'
-
-/** 单次上传的归档字节上限；解压后的文件族另有独立的容量限制。 */
-export const MODEL_IMPORT_MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
-
-export interface ModelImportFileEntry {
-  path: string
-  size: number
-  sha256: string
-}
-
-export interface ModelImportValidationEvidence {
-  schemaVersion: string
-  entry: string
-  mocVersion: number
-  capabilities: ModelCapabilities
-  parameters: string[]
-  requiredParameters: string[]
-  warnings: string[]
-}
-
-export interface ModelImportManifest {
-  schemaVersion: string
-  sourceKind: typeof MODEL_IMPORT_SOURCE_KIND
-  live2dProjectVersionId: string
-  archiveSha256: string
-  entry: string
-  files: ModelImportFileEntry[]
-  cubismCoreVersion: string
-  runtimeVersion: string
-  validation: ModelImportValidationEvidence
-}
 
 export interface ExternalModelImportResult {
   buildId: string
@@ -100,96 +71,6 @@ interface VersionRow {
   live2d_project_id: string
 }
 
-/** 路径越界在读取归档时已经拒绝；写盘前再按暂存根复核一次，避免依赖单一检查点。 */
-function stagedPath(root: string, relativePath: string): string {
-  const target = resolve(root, relativePath)
-  const rel = relative(root, target)
-  if (rel.length === 0 || rel.startsWith('..') || isAbsolute(rel)) {
-    throw new ModelArchiveError(
-      'PATH_UNSAFE',
-      relativePath,
-      `archive path escapes the staging root: ${relativePath}`
-    )
-  }
-  return target
-}
-
-function archiveFailure(error: ModelArchiveError): AppError {
-  switch (error.code) {
-    case 'PATH_UNSAFE':
-    case 'DUPLICATE_ENTRY':
-    case 'UNSUPPORTED_EXTENSION':
-      return new AppError('MODEL_REFERENCE_INVALID', {
-        ...(error.entry === null ? {} : { reference: error.entry })
-      })
-    default:
-      return new AppError('MODEL_QC_FAILED', { blockers: [error.message] })
-  }
-}
-
-function asImportError(error: unknown): unknown {
-  return error instanceof ModelArchiveError ? archiveFailure(error) : error
-}
-
-/**
- * 解压只写普通文件到按构建隔离的目录；条目数、单文件与总大小在写盘时按同一套限制再核对。
- * 任一写入失败都会删除整个暂存目录，失败导入不留下可被后续流程误读的内容。
- */
-function extractStagedFiles(
-  root: string,
-  files: readonly ModelArchiveFile[],
-  limits: ModelArchiveLimits
-): void {
-  if (files.length > limits.maxEntries) {
-    throw new ModelArchiveError('TOO_MANY_ENTRIES', null, 'archive has too many entries')
-  }
-  mkdirSync(root, { recursive: true, mode: 0o700 })
-  let totalBytes = 0
-  try {
-    for (const file of files) {
-      if (file.bytes.byteLength > limits.maxEntryBytes) {
-        throw new ModelArchiveError('ENTRY_TOO_LARGE', file.relativePath, 'archive entry is too large')
-      }
-      totalBytes += file.bytes.byteLength
-      if (totalBytes > limits.maxTotalBytes) {
-        throw new ModelArchiveError(
-          'TOTAL_TOO_LARGE',
-          file.relativePath,
-          'archive expands beyond the total limit'
-        )
-      }
-      const target = stagedPath(root, normalizeModelPath(file.relativePath))
-      mkdirSync(dirname(target), { recursive: true, mode: 0o700 })
-      writeFileSync(target, file.bytes, { mode: 0o600 })
-    }
-  } catch (error) {
-    rmSync(root, { recursive: true, force: true })
-    throw error
-  }
-}
-
-function manifestFiles(files: readonly ModelArchiveFile[]): ModelImportFileEntry[] {
-  return files
-    .map((file) => ({
-      path: file.relativePath,
-      size: file.bytes.byteLength,
-      sha256: sha256Hex(file.bytes)
-    }))
-    .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0))
-}
-
-function importValidationEvidence(validation: ModelValidation, entry: string): ModelImportValidationEvidence {
-  return {
-    schemaVersion: MODEL_IMPORT_VALIDATION_SCHEMA_VERSION,
-    entry,
-    mocVersion: validation.mocVersion,
-    capabilities: validation.capabilities,
-    parameters: validation.parameters,
-    requiredParameters: validation.requiredParameters,
-    warnings: validation.warnings
-  }
-}
-
 /**
  * 外部模型包导入在请求内同步完成：ZIP 读取与解压都有固定上限，构建写入后即为
  * validation_pending，后续体验验收与交付沿用绑定构建的同一状态机。
@@ -197,14 +78,18 @@ function importValidationEvidence(validation: ModelValidation, entry: string): M
  * 作为审计锚点；它不进入队列，worker 永远不会认领它。
  */
 export class ExternalModelImportService {
-  private readonly limits: ModelArchiveLimits
-
   private readonly maxArchiveBytes: number
 
+  private readonly sessions: ModelImportSessionService
+
   constructor(private readonly deps: ExternalModelImportServiceDeps) {
-    this.limits = { ...DEFAULT_MODEL_ARCHIVE_LIMITS, ...deps.limits }
     this.maxArchiveBytes = deps.maxArchiveBytes ?? MODEL_IMPORT_MAX_ARCHIVE_BYTES
-    mkdirSync(deps.importRoot, { recursive: true, mode: 0o700 })
+    this.sessions = new ModelImportSessionService({
+      bundles: deps.bundles,
+      importRoot: deps.importRoot,
+      ...(deps.limits === undefined ? {} : { limits: deps.limits }),
+      ...(deps.maxArchiveBytes === undefined ? {} : { maxArchiveBytes: deps.maxArchiveBytes })
+    })
   }
 
   async importZip(
@@ -263,171 +148,238 @@ export class ExternalModelImportService {
     const buildId = newId('modelBuild')
     const jobId = newId('job')
     const artifactId = newId('modelArtifact')
-    const importDir = join(this.deps.importRoot, buildId)
-
-    let files: ModelArchiveFile[]
-    try {
-      files = readZipArchive(bytes, this.limits)
-    } catch (error) {
-      throw asImportError(error)
-    }
-    if (files.length === 0) {
-      throw new AppError('MODEL_ENTRY_NOT_FOUND', {})
-    }
+    const inspected = this.sessions.inspect(bytes, buildId)
 
     try {
-      extractStagedFiles(importDir, files, this.limits)
-      const validation = validateModelBundle(files, {})
-      const invalid = modelBundleError(validation)
-      if (invalid !== null) throw invalid
-      if (validation.entry === null) throw new AppError('MODEL_ENTRY_NOT_FOUND', {})
-
-      const entry = validation.entry
+      const { validation, entry, stored, contentDigest } = inspected
       const manifest: ModelImportManifest = {
         schemaVersion: MODEL_IMPORT_SCHEMA_VERSION,
         sourceKind: MODEL_IMPORT_SOURCE_KIND,
         live2dProjectVersionId: projectVersionId,
         archiveSha256,
         entry,
-        files: manifestFiles(files),
+        files: inspected.manifestFiles,
         cubismCoreVersion: MODEL_CUBISM_CORE_VERSION,
         runtimeVersion: MODEL_RUNTIME_VERSION,
         validation: importValidationEvidence(validation, entry)
       }
       const inputHash = hashCanonical(manifest)
-      const stored = this.deps.bundles.put(bytes)
-      const contentDigest = hashCanonical({
-        entry,
-        files: manifest.files.map((file) => ({ path: file.path, sha256: file.sha256 }))
-      })
-      const preparationHash = this.preparationDocumentHash(projectVersionId)
-      const now = this.deps.clock.now()
-
-      withEvents(this.deps.db, this.deps.events, (events) => {
-        this.deps.db
-          .prepare(
-            `insert into jobs
-             (id, type, status, payload_json, payload_hash, attempts, max_attempts, side_effect,
-              result_json, created_at, updated_at)
-             values (?, ?, 'succeeded', ?, ?, 1, 1, 'idempotent', ?, ?, ?)`
-          )
-          .run(
-            jobId,
-            LIVE2D_MODEL_IMPORT_JOB_TYPE,
-            JSON.stringify({ buildId }),
-            hashCanonical({ buildId }),
-            JSON.stringify({ buildId, artifactId }),
-            now,
-            now
-          )
-        const existingBundle = this.deps.db
-          .prepare('select id from model_bundles where sha256 = ?')
-          .get(stored.sha256) as { id: string } | undefined
-        const bundleId = existingBundle?.id ?? newId('modelBundle')
-        if (existingBundle === undefined) {
-          this.deps.db
-            .prepare(
-              `insert into model_bundles (id, sha256, byte_size, storage_key, entry, created_at)
-               values (?, ?, ?, ?, ?, ?)`
-            )
-            .run(bundleId, stored.sha256, stored.byteSize, stored.storageKey, entry, now)
-        }
-        this.deps.db
-          .prepare(
-            `insert into model_builds
-             (id, live2d_project_version_id, source_kind, binding_ready_psd_asset_id,
-              preparation_document_hash, layer_state_json, rig_state_json, canvas_transform_json,
-              input_manifest_json, input_hash, model_manifest_hash, binder_version, status,
-              stage_validation_json, job_id, row_version, created_at, finished_at)
-             values (?, ?, 'external_import', null, ?, '{}', '{}', '{}', ?, ?, ?, ?, 'validation_pending',
-              ?, ?, 1, ?, ?)`
-          )
-          .run(
-            buildId,
-            projectVersionId,
-            preparationHash,
-            JSON.stringify(manifest),
-            inputHash,
-            inputHash,
-            EXTERNAL_IMPORT_BINDER_VERSION,
-            JSON.stringify(buildValidationSummary(validation)),
-            jobId,
-            now,
-            now
-          )
-        insertModelArtifact(this.deps.db, artifactId, {
-          source: { kind: 'model_build', id: buildId },
-          bundleId,
-          entry,
-          contentDigest,
-          mocVersion: validation.mocVersion,
-          cubismCoreVersion: MODEL_CUBISM_CORE_VERSION,
-          runtimeVersion: MODEL_RUNTIME_VERSION,
-          capabilities: validation.capabilities
-        })
-        this.deps.audit.append({
-          actor: { kind: 'local-user' },
-          action: 'model_build.imported',
-          targetType: 'model_build',
-          targetId: buildId,
-          outcome: 'success',
-          requestId: ids.requestId,
-          traceId: ids.traceId,
-          metadata: {
-            live2dProjectVersionId: projectVersionId,
-            sourceKind: MODEL_IMPORT_SOURCE_KIND,
-            status: 'validation_pending',
-            jobId,
-            artifactId,
-            entry,
-            mocVersion: validation.mocVersion,
-            archiveSha256,
-            bundleSha256: stored.sha256,
-            fileCount: files.length
-          }
-        })
-        events.append({
-          type: 'live2d.model_build.created',
-          scopeKind: 'project',
-          scopeId: version.live2d_project_id,
-          payload: {
-            buildId,
-            live2dProjectId: version.live2d_project_id,
-            versionId: projectVersionId,
-            sourceKind: MODEL_IMPORT_SOURCE_KIND,
-            status: 'validation_pending',
-            jobId,
-            inputHash,
-            archiveSha256,
-            entry
-          },
-          requestId: ids.requestId,
-          traceId: ids.traceId
-        })
-        events.append({
-          type: 'live2d.model_build.validation_pending',
-          scopeKind: 'project',
-          scopeId: version.live2d_project_id,
-          payload: {
-            buildId,
-            live2dProjectId: version.live2d_project_id,
-            versionId: projectVersionId,
-            jobId,
-            status: 'validation_pending',
-            artifactId,
-            entry,
-            mocVersion: validation.mocVersion,
-            bundleSha256: stored.sha256
-          },
-          requestId: ids.requestId,
-          traceId: ids.traceId
-        })
+      this.persistImport({
+        projectVersionId,
+        version,
+        buildId,
+        artifactId,
+        jobId,
+        inspected,
+        manifest,
+        inputHash,
+        archiveSha256,
+        ids
       })
       return { buildId, artifactId, jobId }
     } catch (error) {
-      rmSync(importDir, { recursive: true, force: true })
-      throw asImportError(error)
+      this.sessions.discard(inspected.importDir)
+      throw asModelImportError(error)
     }
+  }
+
+  private persistImport(input: {
+    projectVersionId: string
+    version: VersionRow
+    buildId: string
+    artifactId: string
+    jobId: string
+    inspected: InspectedModelPackage
+    manifest: ModelImportManifest
+    inputHash: string
+    archiveSha256: string
+    ids: RequestIds
+  }): void {
+    const { projectVersionId, version, buildId, artifactId, jobId, inspected, manifest, inputHash } = input
+    const { validation, entry, stored, contentDigest } = inspected
+    const now = this.deps.clock.now()
+    withEvents(this.deps.db, this.deps.events, (events) => {
+      this.insertImportJob(buildId, artifactId, jobId, now)
+      const bundleId = this.ensureBundle(inspected, now)
+      this.insertImportedBuild({
+        buildId,
+        projectVersionId,
+        jobId,
+        manifest,
+        validation,
+        inputHash,
+        now
+      })
+      insertModelArtifact(this.deps.db, artifactId, {
+        source: { kind: 'model_build', id: buildId },
+        bundleId,
+        entry,
+        contentDigest,
+        mocVersion: validation.mocVersion,
+        cubismCoreVersion: MODEL_CUBISM_CORE_VERSION,
+        runtimeVersion: MODEL_RUNTIME_VERSION,
+        capabilities: validation.capabilities
+      })
+      this.deps.audit.append({
+        actor: { kind: 'local-user' },
+        action: 'model_build.imported',
+        targetType: 'model_build',
+        targetId: buildId,
+        outcome: 'success',
+        requestId: input.ids.requestId,
+        traceId: input.ids.traceId,
+        metadata: {
+          live2dProjectVersionId: projectVersionId,
+          sourceKind: MODEL_IMPORT_SOURCE_KIND,
+          status: 'validation_pending',
+          jobId,
+          artifactId,
+          entry,
+          mocVersion: validation.mocVersion,
+          archiveSha256: input.archiveSha256,
+          bundleSha256: stored.sha256,
+          fileCount: inspected.files.length
+        }
+      })
+      this.appendImportEvents(events, {
+        version,
+        projectVersionId,
+        buildId,
+        artifactId,
+        jobId,
+        inspected,
+        inputHash,
+        archiveSha256: input.archiveSha256,
+        ids: input.ids
+      })
+    })
+  }
+
+  private insertImportJob(buildId: string, artifactId: string, jobId: string, now: number): void {
+    this.deps.db
+      .prepare(
+        `insert into jobs
+         (id, type, status, payload_json, payload_hash, attempts, max_attempts, side_effect,
+          result_json, created_at, updated_at)
+         values (?, ?, 'succeeded', ?, ?, 1, 1, 'idempotent', ?, ?, ?)`
+      )
+      .run(
+        jobId,
+        LIVE2D_MODEL_IMPORT_JOB_TYPE,
+        JSON.stringify({ buildId }),
+        hashCanonical({ buildId }),
+        JSON.stringify({ buildId, artifactId }),
+        now,
+        now
+      )
+  }
+
+  private ensureBundle(inspected: InspectedModelPackage, now: number): string {
+    const existing = this.deps.db
+      .prepare('select id from model_bundles where sha256 = ?')
+      .get(inspected.stored.sha256) as { id: string } | undefined
+    if (existing) return existing.id
+    const bundleId = newId('modelBundle')
+    this.deps.db
+      .prepare(
+        `insert into model_bundles (id, sha256, byte_size, storage_key, entry, created_at)
+         values (?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        bundleId,
+        inspected.stored.sha256,
+        inspected.stored.byteSize,
+        inspected.stored.storageKey,
+        inspected.entry,
+        now
+      )
+    return bundleId
+  }
+
+  private insertImportedBuild(input: {
+    buildId: string
+    projectVersionId: string
+    jobId: string
+    manifest: ModelImportManifest
+    validation: ModelValidation
+    inputHash: string
+    now: number
+  }): void {
+    this.deps.db
+      .prepare(
+        `insert into model_builds
+         (id, live2d_project_version_id, source_kind, binding_ready_psd_asset_id,
+          preparation_document_hash, layer_state_json, rig_state_json, canvas_transform_json,
+          input_manifest_json, input_hash, model_manifest_hash, binder_version, status,
+          stage_validation_json, job_id, row_version, created_at, finished_at)
+         values (?, ?, 'external_import', null, ?, '{}', '{}', '{}', ?, ?, ?, ?, 'validation_pending',
+          ?, ?, 1, ?, ?)`
+      )
+      .run(
+        input.buildId,
+        input.projectVersionId,
+        this.preparationDocumentHash(input.projectVersionId),
+        JSON.stringify(input.manifest),
+        input.inputHash,
+        input.inputHash,
+        EXTERNAL_IMPORT_BINDER_VERSION,
+        JSON.stringify(buildValidationSummary(input.validation)),
+        input.jobId,
+        input.now,
+        input.now
+      )
+  }
+
+  private appendImportEvents(
+    events: EventBuffer,
+    input: {
+      version: VersionRow
+      projectVersionId: string
+      buildId: string
+      artifactId: string
+      jobId: string
+      inspected: InspectedModelPackage
+      inputHash: string
+      archiveSha256: string
+      ids: RequestIds
+    }
+  ): void {
+    const common = {
+      scopeKind: 'project' as const,
+      scopeId: input.version.live2d_project_id,
+      requestId: input.ids.requestId,
+      traceId: input.ids.traceId
+    }
+    events.append({
+      type: 'live2d.model_build.created',
+      ...common,
+      payload: {
+        buildId: input.buildId,
+        live2dProjectId: input.version.live2d_project_id,
+        versionId: input.projectVersionId,
+        sourceKind: MODEL_IMPORT_SOURCE_KIND,
+        status: 'validation_pending',
+        jobId: input.jobId,
+        inputHash: input.inputHash,
+        archiveSha256: input.archiveSha256,
+        entry: input.inspected.entry
+      }
+    })
+    events.append({
+      type: 'live2d.model_build.validation_pending',
+      ...common,
+      payload: {
+        buildId: input.buildId,
+        live2dProjectId: input.version.live2d_project_id,
+        versionId: input.projectVersionId,
+        jobId: input.jobId,
+        status: 'validation_pending',
+        artifactId: input.artifactId,
+        entry: input.inspected.entry,
+        mocVersion: input.inspected.validation.mocVersion,
+        bundleSha256: input.inspected.stored.sha256
+      }
+    })
   }
 
   private requireVersion(projectVersionId: string): VersionRow {
