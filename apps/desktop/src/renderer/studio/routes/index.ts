@@ -1,6 +1,9 @@
 /** 角色总览页，展示角色列表和进入创作流程的入口。 */
 export { CharactersPage } from './CharactersPage'
 
+/** 桌宠总览页，展示已创建桌宠并进入创建或设置流程。 */
+export { PetsPage } from './PetsPage'
+
 /** 新建角色页，收集角色基础信息并创建角色。 */
 export { NewCharacterPage } from './NewCharacterPage'
 

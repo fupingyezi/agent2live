@@ -30,7 +30,8 @@ export const StudioAppShell: React.FC<EmptyProps> = () => {
   const onAgents =
     location.pathname.startsWith('/agents') || location.pathname.startsWith('/settings/providers')
   const onSettings = location.pathname.startsWith('/settings') && !onAgents
-  const onCharacters = !onTools && !onAgents && !onSettings
+  const onPets = location.pathname.startsWith('/pets')
+  const onCharacters = !onPets && !onTools && !onAgents && !onSettings
 
   return (
     <AppFrame
@@ -51,9 +52,8 @@ export const StudioAppShell: React.FC<EmptyProps> = () => {
               id: 'pets',
               label: '桌宠',
               icon: <Rabbit />,
-              onSelect: () => {
-                void window.agent2live.openPet()
-              }
+              active: onPets,
+              onSelect: () => navigate('/pets')
             },
             {
               id: 'tools',

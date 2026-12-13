@@ -102,7 +102,9 @@ describe('usePetWindow', () => {
 
     expect(bridge.movePetBy).not.toHaveBeenCalled()
   })
+})
 
+describe('usePetWindow recovery and focus', () => {
   it('keeps the recovery card interactive before a model is active', () => {
     const card = document.createElement('section')
     card.dataset.interactive = 'true'

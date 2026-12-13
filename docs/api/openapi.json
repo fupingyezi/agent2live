@@ -36072,7 +36072,8 @@
             "description": "是否为当前启用桌宠"
           },
           "lastStartedAt": {
-            "type": "number",
+            "type": "string",
+            "format": "date-time",
             "nullable": true,
             "description": "最近一次成功启用时间"
           },

@@ -21,6 +21,7 @@ const PUBLIC_MODULE_ALIASES = [
   '@studio/components',
   '@studio/hooks',
   '@studio/live2d',
+  '@studio/pets',
   '@studio/providers',
   '@studio/routes'
 ].sort((left, right) => right.length - left.length)
@@ -34,6 +35,7 @@ const STUDIO_MODULES = new Set([
   'components',
   'hooks',
   'live2d',
+  'pets',
   'providers',
   'routes'
 ])

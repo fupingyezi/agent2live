@@ -45,7 +45,7 @@ describe('API JSON timestamp boundary', () => {
     expect(API_TIMESTAMP_KEYS.has('undoneAt')).toBe(true)
     expect(API_TIMESTAMP_KEYS.has('checkedAt')).toBe(false)
     expect(API_TIMESTAMP_KEYS.has('rowVersion')).toBe(false)
-    expect(API_TIMESTAMP_KEYS.size).toBe(19)
+    expect(API_TIMESTAMP_KEYS.size).toBe(20)
   })
 
   it('passes raw business JSON through without rewriting nested timestamp-shaped keys', () => {

@@ -2,6 +2,11 @@ import type { QueryClient } from '@tanstack/react-query'
 import { queryKeys } from './keys'
 import type { ServerEvent } from './sse'
 
+function invalidatePetQueries(client: QueryClient, id: string | null): void {
+  void client.invalidateQueries({ queryKey: queryKeys.pets })
+  if (id) void client.invalidateQueries({ queryKey: queryKeys.pet(id) })
+}
+
 export function invalidateForEvent(client: QueryClient, event: ServerEvent): void {
   // Live2D 事件沿用项目 scope；按类型前缀额外失效专用根，既保留通用项目刷新也不泄漏缓存。
   if (event.type.startsWith('live2d.')) {
@@ -38,5 +43,9 @@ export function invalidateForEvent(client: QueryClient, event: ServerEvent): voi
 
   if (kind === 'system') {
     void client.invalidateQueries({ queryKey: queryKeys.providers })
+  }
+
+  if (kind === 'pet') {
+    invalidatePetQueries(client, id)
   }
 }

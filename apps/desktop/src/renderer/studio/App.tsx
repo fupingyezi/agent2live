@@ -11,6 +11,7 @@ import {
   Live2DRoutes,
   ModelsAndAgentsPage,
   NewCharacterPage,
+  PetsPage,
   PermissionsPage,
   SettingsPage,
   ToolsAndSkillsPage
@@ -26,6 +27,7 @@ const router = createHashRouter(
       <Route path="characters/:characterId/created" element={<CharacterCreatedPage />} />
       <Route path="characters/:characterId" element={<CharacterCockpitPage />} />
       <Route path="characters/:characterId/art" element={<ArtWorkbenchPage />} />
+      <Route path="pets" element={<PetsPage />} />
       <Route path="tools" element={<ToolsAndSkillsPage />} />
       <Route path="agents" element={<ModelsAndAgentsPage />} />
       <Route path="settings" element={<SettingsPage />} />

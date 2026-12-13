@@ -1,4 +1,7 @@
 export const queryKeys = {
+  pets: ['pets'] as const,
+  pet: (id: string) => ['pets', id] as const,
+  petEligibleModels: ['pets', 'eligible-models'] as const,
   characters: ['characters'] as const,
   character: (id: string) => ['characters', id] as const,
   lineages: ['lineages'] as const,

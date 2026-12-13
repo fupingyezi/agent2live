@@ -57,6 +57,12 @@ describe('invalidateForEvent', () => {
     expect(system.keys()).toEqual([queryKeys.providers])
   })
 
+  it('invalidates pet list and detail on pet events', () => {
+    const { client, keys } = mockClient()
+    invalidateForEvent(client, event('pet', 'pet_1', 'pet.updated'))
+    expect(keys()).toEqual([queryKeys.pets, queryKeys.pet('pet_1')])
+  })
+
   it('ignores unknown scopes and null ids where an id is required', () => {
     const { client, keys } = mockClient()
     invalidateForEvent(client, event('unknown', 'x'))

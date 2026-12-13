@@ -15,6 +15,7 @@
       "@studio/components": ["apps/desktop/src/renderer/studio/components/index.ts"],
       "@studio/hooks": ["apps/desktop/src/renderer/studio/hooks/index.ts"],
       "@studio/live2d": ["apps/desktop/src/renderer/studio/live2d/index.ts"],
+      "@studio/pets": ["apps/desktop/src/renderer/studio/pets/index.ts"],
       "@studio/providers": ["apps/desktop/src/renderer/studio/providers/index.ts"],
       "@studio/routes": ["apps/desktop/src/renderer/studio/routes/index.ts"],
       "@studio/*": ["apps/desktop/src/renderer/studio/*"]
