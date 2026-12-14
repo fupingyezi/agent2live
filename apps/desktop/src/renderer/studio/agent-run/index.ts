@@ -31,9 +31,5 @@ export type { RunPhase, ToolCategory } from './run-types'
 export { TOOL_CATEGORY_LABELS, toolCopy, toolResultSummary } from './tool-copy'
 export type { ToolCopy } from './tool-copy'
 
-/** 通用 AgentRun 查询、SSE 订阅和按帧合并。 */
-export { ACTIVE_RUN_REFETCH_MS, agentRunRefetchInterval, useAgentRun } from './useAgentRun'
-export type { AgentRunStreamStatus, UseAgentRunResult } from './useAgentRun'
-
 /** 过程耗时的统一格式。 */
 export { formatElapsed } from './format'

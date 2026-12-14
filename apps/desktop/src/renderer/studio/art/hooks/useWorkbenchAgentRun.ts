@@ -1,4 +1,4 @@
-import { useAgentRun, type AgentRunStreamStatus } from '@studio/agent-run'
+import { useAgentRun, type AgentRunStreamStatus } from '@renderer/shared'
 import type { AgentRunDto, AgentRunStreamItem } from '@studio/api'
 
 export interface WorkbenchAgentRunState {

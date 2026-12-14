@@ -122,6 +122,7 @@ const PetSettingsView: React.FC<PetSettingsViewProps> = ({
           <PetSettingsForm
             pet={pet}
             personaName={runtimeQuery.data?.personaName ?? null}
+            personaVersionId={runtimeQuery.data?.personaVersionId ?? null}
             personaSummary={runtimeQuery.data?.personaSummary ?? null}
             runtimeState={runtimeState}
             scale={scale}

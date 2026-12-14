@@ -38,7 +38,9 @@ const checksumByVersion: Record<string, string> = {
   '0028_model_artifact_sources': '6f23fbea3935e3de10cea6182f269d1977b38af4492d4561a6a1239c2e30b317',
   '0029_pet_model_imports': '6ae531827407711d708885b309ce3a9ba734474c3f89338a9d334c8f604b8c68',
   '0030_pet_launch_cas': 'f0ddd5867feaac801208807ade2a4f924a6e97bc618ee43ad97ec6474a4f174b',
-  '0031_pet_launch_result': '193101d409b8adf46f728c3f7d42735aea144cc4efac3234074c64cfeaa0579f'
+  '0031_pet_launch_result': '193101d409b8adf46f728c3f7d42735aea144cc4efac3234074c64cfeaa0579f',
+  '0032_pet_memory': '3825b1d00510619a5d7fec4d4d13301614408437978b0143d86c13ee95e62208',
+  '0033_external_tasks': '65bfa3dfb83229b66b7672088786373d5fa8743f9a8ac74638e0dbbe1c2877ac'
 }
 
 const migrationsDir = fileURLToPath(new URL('../../../../migrations', import.meta.url))

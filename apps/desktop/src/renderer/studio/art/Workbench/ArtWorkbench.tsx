@@ -5,23 +5,22 @@ import type { ArtProjectDto, CharacterDto } from '@studio/api'
 import { Button, InlineNotice } from '@agent2live/ui-kit'
 import { StudioError, StudioLoading } from '@studio/components'
 import { useWorkbenchStore } from '../store'
-import { useWorkbenchData } from '../hooks/useWorkbenchData'
-import { usePromptDraftEditing } from '../hooks/usePromptDraftEditing'
-import { usePromptVersioning } from '../hooks/usePromptVersioning'
-import { useAiJobRouting } from '../hooks/useAiJobRouting'
-import { useGenerationWorkflow } from '../hooks/useGenerationWorkflow'
-import { usePromptModals } from '../hooks/usePromptModals'
+import {
+  useAiJobRouting,
+  useGenerationWorkflow,
+  usePromptDraftEditing,
+  usePromptModals,
+  usePromptVersioning,
+  useWorkbenchData
+} from '../hooks'
 import { WorkbenchMoreMenu } from '../components/WorkbenchMoreMenu'
-import { GenerationModal } from '../components/generation/GenerationModal'
-import { PromptModalsHost } from '../components/prompt/PromptModalsHost'
-import { AiModalsHost } from '../components/prompt/AiModalsHost'
+import { GenerationModal } from '../components/generation'
+import { AiModalsHost, PromptModalsHost } from '../components/prompt'
 import { parseWorkbenchView, updateWorkbenchView } from '../view-state'
 import type { PromptFilter } from '../prompt-diagnostics'
 import { WorkbenchTopbar } from '../components/WorkbenchTopbar'
 import { WorkbenchActionBar } from '../components/WorkbenchActionBar'
-import { PromptWorkbenchView } from '../views/PromptWorkbenchView'
-import { CandidateWorkbenchView } from '../views/CandidateWorkbenchView'
-import { WorkbenchVersionPane } from '../views/WorkbenchVersionPane'
+import { CandidateWorkbenchView, PromptWorkbenchView, WorkbenchVersionPane } from '../views'
 import { errorMessage } from '../workbench-helpers'
 import styles from './ArtWorkbench.module.scss'
 

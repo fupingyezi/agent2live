@@ -12,7 +12,10 @@ const runtimeApi = vi.hoisted(() => ({
   startPetLaunch: vi.fn(),
   commitPetLaunch: vi.fn(),
   failPetLaunch: vi.fn(),
-  savePetWindow: vi.fn()
+  savePetWindow: vi.fn(),
+  getPetTasks: vi.fn(),
+  getPetMonitorSettings: vi.fn(),
+  patchPetMonitorSettings: vi.fn()
 }))
 
 const live2d = vi.hoisted(() => ({
@@ -29,7 +32,7 @@ vi.mock('@agent2live/live2d-runtime', async (importOriginal) => ({
 }))
 
 import { PetApp } from '../PetApp'
-import { PetCanvas } from '../components/PetCanvas'
+import { PetCanvas } from '../components/Pet'
 
 const runtime: PetRuntimeDto = {
   petId: 'pet_01J00000000000000000000000',
@@ -134,6 +137,15 @@ beforeEach(() => {
   runtimeApi.commitPetLaunch.mockReset().mockResolvedValue(undefined)
   runtimeApi.failPetLaunch.mockReset().mockResolvedValue(undefined)
   runtimeApi.savePetWindow.mockReset().mockResolvedValue(undefined)
+  runtimeApi.getPetTasks.mockReset().mockResolvedValue({ available: false, items: [], sources: [] })
+  runtimeApi.getPetMonitorSettings.mockReset().mockResolvedValue({
+    petId: runtime.petId,
+    statusBarEnabled: false,
+    completeAlertEnabled: false,
+    rowVersion: 1,
+    updatedAt: new Date().toISOString()
+  })
+  runtimeApi.patchPetMonitorSettings.mockReset().mockResolvedValue(undefined)
   live2d.loadLive2DModel.mockReset()
   live2d.resizeStage.mockReset()
 })
@@ -149,9 +161,9 @@ describe('Pet hover menu', () => {
     expect(menu).toHaveAttribute('aria-hidden', 'true')
     canvas.focus()
     await waitFor(() => expect(menu).not.toHaveAttribute('aria-hidden'))
-    expect(screen.getByRole('button', { name: '聊天' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '聊天' })).toBeEnabled()
     expect(screen.getByRole('button', { name: '任务状态' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '完整对话' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '完整对话' })).toBeEnabled()
   })
 
   it('falls back from a missing nod motion to a generic click reaction', async () => {

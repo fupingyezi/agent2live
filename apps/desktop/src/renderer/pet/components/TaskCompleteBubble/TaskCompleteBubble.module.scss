@@ -1,0 +1,26 @@
+.bubble {
+  position: absolute;
+  z-index: 45;
+  display: flex;
+  width: 180px;
+  height: 53px;
+  box-sizing: border-box;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  padding: var(--a2l-space-2) var(--a2l-space-2) var(--a2l-space-2) var(--a2l-space-3);
+  color: var(--a2l-color-text);
+  font-family: var(--a2l-font-sans);
+  font-size: var(--a2l-text-body-sm-size);
+  background: var(--a2l-color-surface);
+  border: var(--a2l-border-width) solid var(--a2l-color-accent-pill-border);
+  border-radius: var(--a2l-radius-lg);
+  box-shadow: var(--a2l-shadow-popover);
+  pointer-events: auto;
+}
+
+.text {
+  overflow: hidden;
+  flex: 1 1 auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

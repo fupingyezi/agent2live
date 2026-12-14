@@ -7,7 +7,71 @@ export { ApiClient, ApiError, formatIfMatch, newIdempotencyKey } from './http/cl
 export type { ApiRequestOptions, FetchLike } from './http/client'
 
 /** Studio 与 Pet 共用的本地事件流解析、重连和游标续传。 */
-export * from './server-events'
+export {
+  SSE_BACKOFF_MS,
+  SseParser,
+  ServerEventStream,
+  buildSseRequest,
+  parseServerEvent
+} from './server-events'
+export type { ServerEvent, ServerEventStreamOptions, SseFrame, SseStatus } from './server-events'
+
+/** Studio 与 Pet 共用的多会话 Agent 卡片、会话控制器与运行订阅。 */
+export {
+  ACTIVE_RUN_REFETCH_MS,
+  AGENT_CONTENT_LIMIT,
+  AgentChat,
+  AgentModelSelect,
+  AgentRunEventReader,
+  MessageActions,
+  agentChatApi,
+  agentChatKeys,
+  agentMessageDisplays,
+  agentRunRefetchInterval,
+  archiveAgentSession,
+  connectionDisplayName,
+  connectionModels,
+  createAgentSession,
+  failureText,
+  findDefaultVisionSelection,
+  getAgentRun,
+  getAgentRunHistory,
+  getAgentSession,
+  listAgentSessions,
+  listProviders,
+  patchAgentSession,
+  projectAgentMessages,
+  queryKeys as agentChatQueryKeys,
+  sanitizeAgentContent,
+  sessionDraft,
+  streamAgentRun,
+  useAgentRun,
+  useAgentSessions,
+  withSignal
+} from './agent-chat'
+export type {
+  AgentChatProps,
+  AgentChatSteer,
+  AgentMessageDisplay,
+  AgentMessageDisplayOptions,
+  AgentMessageProjection,
+  AgentModelSelectProps,
+  AgentModelSelection,
+  AgentRunDto,
+  AgentRunEventEnvelope,
+  AgentRunLiveEvent,
+  AgentRunStreamItem,
+  AgentRunStreamStatus,
+  AgentRunTerminal,
+  AgentSessionScope,
+  AgentSessionViewDto,
+  AgentSessionsController,
+  ItemsResponse,
+  MessageActionsProps,
+  ProviderConnectionDto as AgentProviderConnectionDto,
+  StreamAgentRunOptions,
+  UseAgentRunResult
+} from './agent-chat'
 
 /** 页面内 Live2D 探测面板，用于开发态展示模型加载结果。 */
 export { ProbePanel } from './probe-panel'

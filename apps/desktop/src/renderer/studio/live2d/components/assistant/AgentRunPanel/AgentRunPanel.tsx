@@ -17,11 +17,10 @@ import {
   type StatusTone
 } from '@agent2live/ui-kit'
 import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
+import { useAgentRun, type AgentRunStreamStatus } from '@renderer/shared'
 import {
   buildAgentRunView,
   formatElapsed,
-  useAgentRun,
-  type AgentRunStreamStatus,
   type RunDensity,
   type RunPhase,
   type RunViewRow

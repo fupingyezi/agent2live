@@ -41,4 +41,24 @@ describe('savePetWindow', () => {
       pet.rowVersion
     )
   })
+
+  it('persists the display after a cross-screen move with negative coordinates', async () => {
+    const getPet = vi.fn().mockResolvedValue(pet)
+    const updatePet = vi.fn().mockResolvedValue({ ...pet, rowVersion: 4 })
+
+    await savePetWindow(pet.id, { x: -1400, y: 220, displayId: 9 }, { getPet, updatePet })
+
+    expect(updatePet).toHaveBeenCalledWith(
+      pet.id,
+      {
+        window: {
+          ...pet.window,
+          x: -1400,
+          y: 220,
+          displayId: 9
+        }
+      },
+      pet.rowVersion
+    )
+  })
 })

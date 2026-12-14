@@ -22,11 +22,11 @@ import { failureText } from '@studio/components'
 import {
   AgentChat,
   AgentModelSelect,
-  AGENT_SURFACES,
   MessageActions,
   projectAgentMessages,
   useAgentSessions
-} from '@studio/agent-chat'
+} from '@renderer/shared'
+import { AGENT_SURFACES } from '../../../agent-surfaces'
 import { AgentRunPanel, AssistantChip } from '../../assistant'
 import { EDIT_RUN_STATUS_LABELS, EDIT_RUN_STATUS_TONES } from '../../../edit-run-presentation'
 import { live2dKeys } from '../../../api/keys'

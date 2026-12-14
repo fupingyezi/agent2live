@@ -1,8 +1,8 @@
 # agent2live 桌宠实现技术设计
 
-> 状态：设计稿（待评审）
+> 状态：设计中，M1 已落地，M2–M4 按 `docs/plans/2026-12-14-pet-remaining-plan.md` 推进
 >
-> 日期：2026-12-13
+> 日期：2026-12-13（2026-12-14 更新实施状态与 D-10 对齐）
 >
 > 上位文档：[桌宠系统 PRD](../product/2026-12-08-desktop-pet-prd.md)、[技术方案总览](./2026-11-06-idea-to-desktop-pet.md)、[UI 系统](./2026-11-12-ui-system.md)、[数据模型](./2026-11-08-data-model.md)、[全项目统一 Agent Harness](./2026-11-28-agent-harness.md)
 >
@@ -95,7 +95,7 @@ Ardot 中的 336×578 是样机角色尺寸，不是产品常量。实现以实�
 
 ### 4.1 设计冲突处理
 
-1. D-10 在未启用行内显示“启用”，PRD §10.9 要求列表行不放启动按钮。D-10 是更直接的操作路径，且 D-14 已定义替换确认；本设计暂按 D-10 实现行内“启用”，点击时阻止触发行导航。落地前需产品确认并同步修订 PRD 对应句子。
+1. D-10 列表行内“启用”已按 PRD §10.9 移除：整行只进入设置，行内不放置启动或编辑按钮。启用只从桌宠设置页 `D-11`（首次启用）和创建/替换确认 `D-14` 进入。实现见 `PetListItem.tsx` 与 PRD §10.9。
 2. D-10 导航使用“模型库”，当前工程与 Agent 基建 PRD 使用“模型与智能体”。本设计保持现有“模型与智能体”，不借桌宠任务改动无关导航。
 3. D-12 顶部同时出现“导入模型”和弹窗内“导入外部模型”。顶部按钮直接以导入模式打开同一个 `CreatePetModal`，不实现第二套导入流程。
 
@@ -271,7 +271,7 @@ Live2D model
 | `/pets/:id/chat`   | 聊天记录 | 现有 `AgentChat` 的 Studio 大屏模式                        |
 | `/pets/:id/memory` | 记忆管理 | `Tabs` + `MemoryItem` + `Modal`                            |
 
-主导航“桌宠”从当前直接打开窗口改为导航到 `/pets`；总览页的“打开桌宠”或行内“启用”再触达运行窗口。
+主导航“桌宠”从当前直接打开窗口改为导航到 `/pets`；总览页整行进入设置，启用从设置页或创建/替换确认进入运行窗口（列表行不放置启用按钮，遵循 PRD §10.9）。
 
 ### 8.2 组件复用
 
@@ -293,7 +293,7 @@ Pet 侧圆形入口按钮由 `ui-kit` 的 `Button` + `Icon`/`Tooltip` 组合；�
 
 - 只请求 `/api/v1/pets`，排序为 enabled、最后启动时间、创建时间。
 - 行内只显示头像、名称、启用状态和上次启动时间；整行进入设置。
-- 未启用行按已确认的设计冲突处理显示“启用”，操作单独停止冒泡。
+- 行内不放启用按钮；未启用行整行进入设置页，由设置页或替换确认触达启用。
 - 空状态同时提供“从 Live2D 模型创建”和“导入外部模型”，二者都进入 D-12。
 
 设置：
@@ -399,6 +399,8 @@ index.ts
 | PATCH            | `/api/v1/pets/:id/monitor-settings` | 头顶条、完成提醒、监听开关                       |
 | POST             | `/api/v1/external-task-events`      | 外部任务源受限上报入口                           |
 
+表中 `POST /api/v1/pets/:id/deactivate` 已实现，是唯一的取消启用入口（CAS 清除 `enabled`，不删除模型、绑定与设置）。
+
 聊天执行仍使用 `/api/v1/agent-runs/:id/events` 和 `/api/v1/agent-sessions/*`；不新增聊天 SSE 格式。
 
 ### 9.4 事件与失效
@@ -425,7 +427,7 @@ Studio 和 Pet 继续共享 `ServerEventStream`，由统一的 TanStack Query in
 
 ### 10.1 统一聊天实现
 
-服务端注册 `pet.direct-chat` Agent Definition，入参至少包含：
+服务端注册 `pet.direct_chat` Agent Definition，入参至少包含：
 
 ```ts
 interface PetDirectChatContext {
@@ -437,6 +439,8 @@ interface PetDirectChatContext {
   time: string
   timezone: string
   retrievedMemories: string[]
+  sessionSummary?: string | null
+  recentMessages?: string[]
 }
 ```
 
@@ -456,7 +460,8 @@ interface PetDirectChatContext {
 
 - 每轮上下文由服务端生成 `time` 和 IANA `timezone`；renderer 提供当前时区，服务端固定时钟可注入。
 - 人格来自已确认的 `PersonaVersion`，不可读取其他 Pet 或未绑定角色的人格。
-- `PersonaVersion` 生成时固定 CharacterBriefVersion、模型 artifact 和编译规则；任一变化创建新版本。
+- `persona_versions` 由数据库触发器约束为插入后不可变；角色设定、模型 artifact 或编译规则变化必须生成新版本，并写入新的 `runtime_bindings`。
+- 设置页只展示人格来源与摘要，不提供编辑入口；未绑定时显示“待接入”，不暴露内部版本 ID。
 - Prompt 前缀顺序固定为：人格 → 运行时动作约束 → 长期记忆 → 会话摘要 → 最近消息 → 本轮时间/时区 → 当前输入。
 
 ### 10.3 记忆管理
@@ -576,6 +581,23 @@ interface NormalizedExternalTaskEvent {
 
 ## 14. 实施顺序
 
+> 状态更新（2026-12-14）：M1–M4 的代码实现已完成；M2–M4 的任务拆解与逐项状态见
+> `docs/plans/2026-12-14-pet-remaining-plan.md`。对应关系：M2 = 阶段 A（A1–A9），
+> M3-1 = 阶段 B（B1–B7），M3-2 = 阶段 C（C1–C5），M4 = 阶段 D（D1–D4）。
+> 外部任务事件源的门禁结论见 `docs/architecture/2026-12-14-external-task-source-notes.md`：
+> Claude Code 2.1.260 与 Codex CLI 0.153.2 均没有稳定只读事件协议，因此 C4 只登记
+> `available=false`，不解析 transcript、不轮询进程名；D-04 至 D-06 保留入口并显式降级。
+>
+> 自动化验证（2026-12-14）：`pnpm typecheck:workspace`、`pnpm api:openapi:check`、
+> `pnpm check:structure`、`pnpm check:code-style`、`pnpm check:agent-runtime`、
+> `pnpm check:tsx-style`、`pnpm check:code-comments`、`pnpm check:module-boundaries`
+> 全部通过；`pnpm test` 除 sandbox 进程相关项外全部通过（本会话的 `sandbox-exec`
+> 被系统拒绝，属环境限制）。新增回归覆盖：聊天七段投影、记忆去重与检索、异步候选、
+> 外部任务去重与完成转换、桌宠任务三种面板、跨屏 `displayId` 持久化。
+>
+> 仍需真实环境验收（本会话未执行）：真实模型 idle 10 分钟、72 小时性能与 RSS、
+> 多显示器热插拔、真实 Provider 故障切换、系统输入法组合与 `test:e2e` 的 Electron 冒烟。
+
 ### M1：上桌外壳
 
 - `live2d-runtime` 测量/命中/动作接口。
@@ -587,7 +609,7 @@ interface NormalizedExternalTaskEvent {
 
 ### M2：对话面
 
-- `pet.direct-chat`、session 复用、快捷聊天和完整对话。
+- `pet.direct_chat`、session 复用、快捷聊天和完整对话。
 - 思考/流式/中断状态、气泡锚定、查看全文。
 - Studio 聊天记录页。
 
@@ -607,7 +629,7 @@ interface NormalizedExternalTaskEvent {
 
 ## 15. 待确认与设计调用
 
-1. **D-10 行内启用**：本设计暂按 D-10 实现，需要产品同意同步修订 PRD §10.9。若不接受，则移除行内按钮，启用只从 D-11/D-14 进入。
+1. **D-10 行内启用**：已解决。列表行内启用按钮已移除，启用只从 D-11/D-14 进入，与 PRD §10.9 一致。
 2. **外部模型 artifact 泛化**：为直接导入外部模型，需要重构建 `model_artifacts` 的 source 关系和预览服务。若不改基建，只能先提供“从 Live2D 模型创建”，D-12 的导入外部模型延后。
 3. **任务事件源**：Claude/Codex 的稳定只读事件协议必须先验证。没有可靠数据源时，不实现 D-04 至 D-06 的伪造投影。
 4. **记忆向量召回**：当前 Provider 没有 embedding 能力。首版可以交付 FTS5 检索和可管理记忆，但不能声称已达到完整语义召回。

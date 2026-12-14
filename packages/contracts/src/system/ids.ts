@@ -33,6 +33,8 @@ export const ID_PREFIXES = {
   runtimeBinding: 'rtb',
   petLaunch: 'plt',
   petModelImport: 'pmi',
+  petMemory: 'pmem',
+  externalTask: 'extt',
   job: 'job',
   jobEvent: 'jev',
   providerConnection: 'conn',

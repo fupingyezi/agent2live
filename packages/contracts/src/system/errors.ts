@@ -429,6 +429,42 @@ export const ERROR_REGISTRY = {
     '模型包结构或资源校验未通过',
     z.object({ reason: z.string().min(1).max(200).optional() }).strict()
   ),
+  PET_CHAT_MODEL_REQUIRED: def(
+    'PET_CHAT_MODEL_REQUIRED',
+    422,
+    'validation',
+    false,
+    'warning',
+    'errors.petChatModelRequired',
+    'open_settings',
+    '桌宠聊天模型未配置',
+    '请在桌宠设置中选择聊天模型',
+    z.object({ petId: z.string().min(1).max(64).optional() }).strict()
+  ),
+  PET_NOT_ACTIVE: def(
+    'PET_NOT_ACTIVE',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.petNotActive',
+    'open_settings',
+    '桌宠未启用',
+    '请先启用桌宠再开始对话',
+    z.object({ petId: z.string().min(1).max(64).optional() }).strict()
+  ),
+  PET_MEMORY_SEARCH_UNAVAILABLE: def(
+    'PET_MEMORY_SEARCH_UNAVAILABLE',
+    503,
+    'dependency',
+    true,
+    'warning',
+    'errors.petMemorySearchUnavailable',
+    'retry',
+    '桌宠记忆检索不可用',
+    '检索失败时对话继续使用空记忆',
+    z.object({ reason: z.string().min(1).max(200).optional() }).strict()
+  ),
   PROVIDER_AUTH_FAILED: def(
     'PROVIDER_AUTH_FAILED',
     401,

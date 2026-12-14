@@ -56,8 +56,8 @@ const chatApi = vi.hoisted(() => ({
   runIds: ['agent-run-1'] as string[]
 }))
 
-vi.mock('@studio/agent-chat', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@studio/agent-chat')>()
+vi.mock('@renderer/shared', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@renderer/shared')>()
   const react = await import('react')
   return {
     ...original,

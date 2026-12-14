@@ -1105,6 +1105,77 @@ export interface PetLaunchStartResult {
   expiresAt: number
 }
 
+export interface StartPetChatResult {
+  sessionId: string
+  runId: string
+  model: { connectionId: string; modelId: string }
+}
+
+export interface PetMemoryDto {
+  id: string
+  spaceId: string
+  kind: 'fact' | 'preference' | 'event' | 'summary'
+  content: string
+  sourceKind: 'chat' | 'user' | 'task'
+  sourceRef: string | null
+  status: 'pending' | 'active' | 'superseded' | 'deleted'
+  importance: number
+  confidence: number | null
+  supersedesId: string | null
+  expiresAt: number | null
+  tombstonedAt: number | null
+  createdAt: number
+  updatedAt: number
+  rowVersion: number
+}
+
+export interface PetMemoryListResult {
+  items: PetMemoryDto[]
+  nextCursor: string | null
+}
+
+export interface ExternalTaskDto {
+  id: string
+  source: 'claude' | 'codex'
+  externalRunId: string
+  eventId: string
+  projectLabel: string
+  activityLabel: string | null
+  status: 'working' | 'waiting' | 'completed' | 'failed' | 'cancelled' | 'unknown'
+  startedAt: number
+  updatedAt: number
+  durationMs: number
+  completedAt: number | null
+  rowVersion: number
+}
+
+export interface ExternalTaskSourceHealth {
+  source: 'claude' | 'codex'
+  available: boolean
+  reasonCode: string | null
+  lastSyncAt: number | null
+}
+
+export interface ExternalTaskListResult {
+  available: boolean
+  items: ExternalTaskDto[]
+  sources: ExternalTaskSourceHealth[]
+}
+
+export interface IngestExternalTaskResult {
+  accepted: boolean
+  deduplicated: boolean
+  completedTransition: boolean
+}
+
+export interface PetMonitorSettings {
+  petId: string
+  statusBarEnabled: boolean
+  completeAlertEnabled: boolean
+  rowVersion: number
+  updatedAt: number
+}
+
 export interface PetRuntimeDto {
   petId: string
   artifactId: string
@@ -1234,6 +1305,14 @@ export const responseTypeNames = [
   'PetEligibleModelListResponse',
   'PetLaunchDto',
   'PetLaunchStartResult',
+  'StartPetChatResult',
+  'PetMemoryDto',
+  'PetMemoryListResult',
+  'ExternalTaskDto',
+  'ExternalTaskSourceHealth',
+  'ExternalTaskListResult',
+  'IngestExternalTaskResult',
+  'PetMonitorSettings',
   'PetRuntimeDto',
   'ProblemDetails',
   'PromptSpecV2',

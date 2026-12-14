@@ -16,7 +16,7 @@ import {
 } from '@agent2live/ui-kit'
 import { ReverseReview } from '../../ReverseReview'
 import styles from './ReverseModal.module.scss'
-import { useWorkbenchAgentRun } from '../../../hooks/useWorkbenchAgentRun'
+import { useWorkbenchAgentRun } from '../../../hooks'
 
 type ReverseJob = { kind: 'reverse'; runId: string }
 

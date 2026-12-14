@@ -23,11 +23,11 @@ import {
   AgentChat,
   AgentModelSelect,
   projectAgentMessages,
-  AGENT_SURFACES,
   MessageActions,
   sanitizeAgentContent,
   useAgentSessions
-} from '@studio/agent-chat'
+} from '@renderer/shared'
+import { AGENT_SURFACES } from '../../../agent-surfaces'
 import { AgentRunPanel, AssistantChip } from '../../assistant'
 import { live2dKeys } from '../../../api/keys'
 import { startLayerAgentRun } from '../../../api/mutations'

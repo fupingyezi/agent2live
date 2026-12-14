@@ -1,0 +1,40 @@
+.bubble {
+  position: absolute;
+  bottom: 56px;
+  left: 0;
+  display: flex;
+  width: 268px;
+  max-height: 160px;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+  overflow: hidden;
+  padding: var(--a2l-space-3);
+  color: var(--a2l-color-text);
+  font-size: var(--a2l-text-body-sm-size);
+  line-height: var(--a2l-text-body-sm-line);
+  background: var(--a2l-color-surface);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-lg);
+  box-shadow: var(--a2l-shadow-popover);
+  pointer-events: auto;
+}
+
+.body {
+  min-height: 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.thinking {
+  display: flex;
+  align-items: center;
+  color: var(--a2l-color-text-secondary);
+}
+
+.error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--a2l-color-danger);
+}

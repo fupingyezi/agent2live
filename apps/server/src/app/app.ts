@@ -38,7 +38,14 @@ import {
   registerPromptSyncRoutes
 } from '../domains/prompt'
 import { registerProviderRoutes } from '../domains/provider'
-import { registerPetLaunchRoutes, registerPetModelImportRoutes, registerPetRoutes } from '../domains/pet'
+import {
+  registerPetChatRoutes,
+  registerPetLaunchRoutes,
+  registerPetMemoryRoutes,
+  registerPetModelImportRoutes,
+  registerPetTaskRoutes,
+  registerPetRoutes
+} from '../domains/pet'
 import { registerSkillRoutes } from '../application/skills/routes'
 import { registerExtensionRoutes } from '../application/extensions'
 import type { Services } from './container'
@@ -276,6 +283,9 @@ export function registerDomainRoutes(
     })
     registerPetModelImportRoutes(scope, { modelImports: services.petModelImports })
     registerPetLaunchRoutes(scope, { launches: services.petLaunches })
+    registerPetChatRoutes(scope, { chat: services.petChat })
+    registerPetMemoryRoutes(scope, { memories: services.petMemories })
+    registerPetTaskRoutes(scope, { tasks: services.externalTasks })
     registerPetRoutes(scope, { pets: services.pets, idempotency: services.idempotency })
     registerForkRoutes(scope, {
       forks: services.forks,

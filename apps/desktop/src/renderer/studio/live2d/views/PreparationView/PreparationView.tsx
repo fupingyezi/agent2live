@@ -49,10 +49,10 @@ import {
   AgentChat,
   AgentModelSelect,
   agentMessageDisplays,
-  AGENT_SURFACES,
   MessageActions,
   useAgentSessions
-} from '@studio/agent-chat'
+} from '@renderer/shared'
+import { AGENT_SURFACES } from '../../agent-surfaces'
 import { AgentRunPanel } from '../../components/assistant'
 import {
   BoardCompareModal,

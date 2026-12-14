@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import type { ArtProjectDto, GenerationDto, PromptVersionDto } from '@studio/api'
 import { acceptGenerationCandidate, discardGeneration, queryKeys } from '@studio/api'
-import type { GenerationDefaults } from '../components/generation/GenerationModal'
+import type { GenerationDefaults } from '../components/generation'
 import type { WorkbenchViewState } from '../view-state'
 import { errorMessage, TERMINAL_GENERATION_STATUSES } from '../workbench-helpers'
 

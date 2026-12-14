@@ -1,0 +1,33 @@
+.back {
+  flex: 0 0 auto;
+  color: var(--a2l-color-text-secondary);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--a2l-space-3);
+  padding: var(--a2l-space-4) var(--a2l-space-8) 0;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-body-sm-size);
+}
+
+.meta span {
+  padding: 2px var(--a2l-space-3);
+  background: var(--a2l-color-surface-subtle);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-pill);
+}
+
+.chat {
+  min-height: 0;
+  margin: var(--a2l-space-5) var(--a2l-space-8) var(--a2l-space-8);
+}
+
+@media (max-width: 980px) {
+  .meta,
+  .chat {
+    margin-inline: var(--a2l-space-6);
+    padding-inline: 0;
+  }
+}

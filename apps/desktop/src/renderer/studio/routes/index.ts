@@ -7,6 +7,12 @@ export { PetsPage } from './PetsPage'
 /** 桌宠设置页，预览模型并配置窗口、人格和运行选项。 */
 export { PetSettingsPage } from './PetSettingsPage'
 
+/** 桌宠聊天记录页，按会话浏览完整历史并继续对话。 */
+export { PetChatPage } from './PetChatPage'
+
+/** 桌宠记忆页，筛选并管理长期记忆。 */
+export { PetMemoryPage } from './PetMemoryPage'
+
 /** 新建角色页，收集角色基础信息并创建角色。 */
 export { NewCharacterPage } from './NewCharacterPage'
 

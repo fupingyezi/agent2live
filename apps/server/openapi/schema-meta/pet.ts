@@ -118,6 +118,160 @@ export const petSchemaMeta: Record<string, SchemaMeta> = {
       expiresAt: '过期时间'
     }
   },
+  StartPetChatResult: {
+    title: '桌宠对话运行创建结果',
+    description: 'Direct Chat 运行的会话与运行标识，模型执行经共享 Agent Harness',
+    example: {
+      sessionId: 'ags_01M9Q76H8F6G8H0J2K4M6N8P0',
+      runId: 'arun_01M9Q76H8G7H9J1K3M5N7P9Q1',
+      model: { connectionId: 'pdc_01M9Q76H8H8J0K2M4N6P8Q0R2', modelId: 'deepseek-chat' }
+    },
+    properties: {
+      sessionId: 'Agent 会话 ID',
+      runId: 'Agent 运行 ID',
+      model: '本次使用的聊天模型'
+    }
+  },
+  PetMemoryDto: {
+    title: '桌宠记忆',
+    description: '绑定到当前模型记忆空间的长期记忆条目',
+    example: {
+      id: 'pmem_01M9Q76H8I7J9K1M3N5P7Q9S1',
+      spaceId: 'msp_01M9Q76H8E5G7H9J1K3M5N7P9',
+      kind: 'preference',
+      content: '用户偏好简洁回答',
+      sourceKind: 'chat',
+      sourceRef: 'msg_01M9Q76H8F6G8H0J2K4M6N8P0',
+      status: 'active',
+      importance: 4,
+      confidence: 90,
+      supersedesId: null,
+      expiresAt: null,
+      tombstonedAt: null,
+      createdAt: '2026-12-14T10:00:00+08:00',
+      updatedAt: '2026-12-14T10:00:00+08:00',
+      rowVersion: 1
+    },
+    properties: {
+      id: '记忆 ID',
+      spaceId: '记忆空间 ID',
+      kind: '记忆类型',
+      content: '记忆正文',
+      sourceKind: '来源类型',
+      sourceRef: '来源标识',
+      status: '记忆状态',
+      importance: '重要度，1 到 5',
+      confidence: '置信度，0 到 100',
+      supersedesId: '被替代的记忆 ID',
+      expiresAt: '过期时间',
+      tombstonedAt: '墓碑时间',
+      createdAt: '创建时间',
+      updatedAt: '更新时间',
+      rowVersion: '乐观并发版本'
+    }
+  },
+  PetMemoryListResult: {
+    title: '桌宠记忆列表',
+    description: '按更新时间倒序排列的记忆条目与游标',
+    example: {
+      items: [],
+      nextCursor: null
+    },
+    properties: {
+      items: '记忆条目',
+      nextCursor: '下一页游标'
+    }
+  },
+  ExternalTaskDto: {
+    title: '外部任务',
+    description: '由归一化外部事件投影出的任务状态，不读取非稳定 transcript',
+    example: {
+      id: 'extt_01M9Q76H8J7K9M1N3P5Q7S9T1',
+      source: 'claude',
+      externalRunId: 'sess_01M9Q76H8K8L0M2N4P6Q8S0T2',
+      eventId: 'evt_001',
+      projectLabel: 'agent2live',
+      activityLabel: '编辑 src/app/app.ts',
+      status: 'working',
+      startedAt: '2026-12-14T12:00:00+08:00',
+      updatedAt: '2026-12-14T12:01:00+08:00',
+      durationMs: 60000,
+      completedAt: null,
+      rowVersion: 2
+    },
+    properties: {
+      id: '任务投影 ID',
+      source: '外部任务来源',
+      externalRunId: '外部运行 ID',
+      eventId: '最近事件 ID',
+      projectLabel: '项目标签',
+      activityLabel: '当前活动描述',
+      status: '任务状态',
+      startedAt: '开始时间',
+      updatedAt: '最近事件时间',
+      durationMs: '累计时长',
+      completedAt: '完成时间',
+      rowVersion: '乐观并发版本'
+    }
+  },
+  ExternalTaskSourceHealth: {
+    title: '外部任务来源健康',
+    description: '来源可用性与不可用原因码',
+    example: {
+      source: 'codex',
+      available: false,
+      reasonCode: 'NO_STABLE_EVENT_SOURCE',
+      lastSyncAt: '2026-12-14T12:00:00+08:00'
+    },
+    properties: {
+      source: '外部任务来源',
+      available: '来源是否可用',
+      reasonCode: '不可用原因码',
+      lastSyncAt: '最近同步时间'
+    }
+  },
+  ExternalTaskListResult: {
+    title: '桌宠任务状态列表',
+    description: '仅返回可用来源的 working/waiting 任务与来源健康',
+    example: {
+      available: false,
+      items: [],
+      sources: []
+    },
+    properties: {
+      available: '是否存在可用来源',
+      items: '任务条目',
+      sources: '来源健康'
+    }
+  },
+  IngestExternalTaskResult: {
+    title: '外部任务事件上报结果',
+    description: '事件是否接收、是否重复、是否触发完成转换',
+    example: { accepted: true, deduplicated: false, completedTransition: false },
+    properties: {
+      accepted: '事件是否已接收',
+      deduplicated: '事件是否重复',
+      completedTransition: '是否从 working/waiting 转为 completed'
+    }
+  },
+  PetMonitorSettings: {
+    title: '桌宠监控设置',
+    description: '头顶任务条与完成提醒两项独立开关',
+    example: {
+      petId: 'pet_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0',
+      statusBarEnabled: true,
+      completeAlertEnabled: false,
+      rowVersion: 1,
+      updatedAt: '2026-12-14T12:00:00+08:00'
+    },
+    properties: {
+      petId: '桌宠 ID',
+      statusBarEnabled: '是否显示头顶任务条',
+      completeAlertEnabled: '是否显示完成提醒',
+      rowVersion: '乐观并发版本',
+      updatedAt: '更新时间'
+    }
+  },
   PetRuntimeDto: {
     title: '桌宠运行信息',
     description: 'Pet renderer 加载模型所需的受控 URL、绑定快照与窗口配置',

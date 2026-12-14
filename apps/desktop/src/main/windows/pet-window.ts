@@ -4,10 +4,13 @@ import { petWindowConfigSchema, type PetWindowConfig } from '@agent2live/contrac
 import {
   IPC_CHANNELS,
   type OpenPetOptions,
+  type PetPanelRequest,
   type PetWindowBoundsInput,
   type PetWindowState
 } from '@desktop/shared'
 import {
+  collapseToBase,
+  expandForPanel,
   initialPetBounds,
   moveWithinWorkArea,
   resizeToModelBounds,
@@ -17,6 +20,7 @@ import {
 const preload = join(__dirname, '../preload/index.js')
 const BOOTSTRAP_BOUNDS: PetWindowRect = { x: 0, y: 0, width: 1, height: 1 }
 const MAX_WINDOW_COORDINATE = 1_000_000
+const MAX_PANEL_SIZE = 4096
 const PET_TRANSPARENT = true
 
 export interface PetWindowDisplay {
@@ -99,6 +103,23 @@ function assertDelta(value: number): void {
   if (!Number.isFinite(value) || Math.abs(value) > MAX_WINDOW_COORDINATE) throw invalidRequest()
 }
 
+function parsePanel(value: PetPanelRequest | null | undefined): PetPanelRequest | null | undefined {
+  if (value === null || value === undefined) return value
+  if (
+    typeof value !== 'object' ||
+    !Number.isFinite(value.width) ||
+    !Number.isFinite(value.height) ||
+    value.width <= 0 ||
+    value.height <= 0 ||
+    value.width > MAX_PANEL_SIZE ||
+    value.height > MAX_PANEL_SIZE ||
+    (value.side !== 'left' && value.side !== 'right' && value.side !== 'above')
+  ) {
+    throw invalidRequest()
+  }
+  return { width: value.width, height: value.height, side: value.side }
+}
+
 function displayBounds(display: PetWindowDisplay): PetWindowRect {
   return {
     x: display.workArea.x,
@@ -117,6 +138,8 @@ export class PetWindowController {
   private clickThrough = true
   private initialized = false
   private displayId: number | null = null
+  private base: PetWindowRect | null = null
+  private panel: PetPanelRequest | null = null
 
   constructor(private readonly runtime: PetWindowRuntime = defaultRuntime()) {}
 
@@ -158,6 +181,8 @@ export class PetWindowController {
     this.clickThrough = true
     this.initialized = false
     this.displayId = null
+    this.base = null
+    this.panel = null
     window.setAlwaysOnTop(true, 'floating')
     window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     window.setIgnoreMouseEvents(true, { forward: true })
@@ -174,6 +199,8 @@ export class PetWindowController {
         this.clickThrough = true
         this.initialized = false
         this.displayId = null
+        this.base = null
+        this.panel = null
       }
     })
     this.runtime.loadPage(window, queryForLaunch(options))
@@ -201,11 +228,21 @@ export class PetWindowController {
       this.runtime.getPrimaryDisplay()
     const workArea = displayBounds(display)
     const baseSize = { width: input.width, height: input.height }
+    const resetLayout = !this.initialized || this.displayId !== display.id
+    const base = resetLayout
+      ? initialPetBounds({ ...config, scale: 1 }, workArea, baseSize)
+      : resizeToModelBounds(this.base ?? window.getBounds(), baseSize, workArea)
+    const panel = parsePanel(input.panel)
+    if (panel !== undefined) this.panel = panel
+    const current = window.getBounds()
     const next =
-      !this.initialized || this.displayId !== display.id
-        ? initialPetBounds({ ...config, scale: 1 }, workArea, baseSize)
-        : resizeToModelBounds(window.getBounds(), baseSize, workArea)
+      panel === null
+        ? collapseToBase(current, base, workArea)
+        : this.panel === null
+          ? base
+          : expandForPanel(current, base, this.panel, workArea)
     window.setBounds(next)
+    this.base = base
     this.initialized = true
     this.displayId = display.id
     window.showInactive()
@@ -225,6 +262,13 @@ export class PetWindowController {
       workArea
     )
     window.setBounds({ ...next, width: current.width, height: current.height })
+    if (this.base !== null) {
+      this.base = {
+        ...this.base,
+        x: this.base.x + next.x - current.x,
+        y: this.base.y + next.y - current.y
+      }
+    }
     return this.getState()
   }
 
@@ -253,6 +297,7 @@ export class PetWindowController {
       alwaysOnTop: window !== null && window.isAlwaysOnTop(),
       transparent: window !== null && PET_TRANSPARENT,
       focused: window !== null && window.isFocused(),
+      displayId: this.displayId ?? -1,
       bounds: window === null ? zeroBounds() : window.getBounds()
     }
   }
@@ -260,6 +305,8 @@ export class PetWindowController {
   destroy(): void {
     const window = this.getWindow()
     this.window = null
+    this.base = null
+    this.panel = null
     window?.destroy()
   }
 

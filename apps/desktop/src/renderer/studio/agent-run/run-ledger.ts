@@ -1,5 +1,4 @@
-import type { AgentRunStreamItem } from '@studio/api'
-import { sanitizeAgentContent } from '@studio/agent-chat'
+import { sanitizeAgentContent, type AgentRunStreamItem } from '@renderer/shared'
 import { normalizeRunEvents, type RunEvent } from './run-events'
 import type { RunPhase, ToolCategory } from './run-types'
 import { toolCopy, toolResultSummary, type ToolCopy } from './tool-copy'

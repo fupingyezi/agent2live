@@ -1,3 +1,7 @@
+/** Live2D 四阶段使用的 Agent surface 标识。 */
+export { AGENT_SURFACES } from './agent-surfaces'
+export type { AgentStage } from './agent-surfaces'
+
 /** 四个工作台页面和深链状态解析；持久化阶段在这里收敛为用户导航。 */
 export {
   LIVE2D_UI_STAGES,

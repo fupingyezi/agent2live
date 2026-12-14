@@ -10,7 +10,7 @@ import {
   type RecordModelStageValidationInput
 } from '@agent2live/contracts'
 import type { Live2DProbe } from '@agent2live/live2d-runtime'
-import { sanitizeAgentContent } from '@studio/agent-chat'
+import { sanitizeAgentContent } from '@renderer/shared'
 import type { Live2DDocumentDto, Live2DEditRunDto, ModelBuildDto } from '../../api/types'
 import type { StageGateItem } from '../../components/layout/stage-gates'
 

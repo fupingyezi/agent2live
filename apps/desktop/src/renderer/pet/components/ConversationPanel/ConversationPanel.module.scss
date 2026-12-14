@@ -1,0 +1,27 @@
+.panel {
+  position: absolute;
+  z-index: 40;
+  top: 0;
+  left: 0;
+  display: flex;
+  width: 450px;
+  height: 636px;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--a2l-color-surface);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-lg);
+  box-shadow: var(--a2l-shadow-popover);
+  pointer-events: auto;
+}
+
+.chat {
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+@media (max-width: 480px) {
+  .panel {
+    width: 100%;
+  }
+}

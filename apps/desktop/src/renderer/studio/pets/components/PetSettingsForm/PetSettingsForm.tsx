@@ -1,4 +1,5 @@
 import React from 'react'
+import { Link } from 'react-router-dom'
 import { Avatar, Button, Input, Slider, Switch } from '@agent2live/ui-kit'
 import { useAssetUrl } from '@studio/hooks'
 import type { PetDto } from '../../api'
@@ -8,6 +9,7 @@ import styles from './PetSettingsForm.module.scss'
 export interface PetSettingsFormProps {
   pet: PetDto
   personaName: string | null
+  personaVersionId: string | null
   personaSummary: string | null
   runtimeState: 'loading' | 'ready' | 'error'
   scale: number
@@ -88,9 +90,10 @@ const WindowSettings: React.FC<PetSettingsFormProps> = (props) => (
 const RuntimeSettings: React.FC<PetSettingsFormProps> = (props) => (
   <>
     <PetSettingsGroup title="人格与聊天">
-      <SettingRow label="人物设定">
+      <SettingRow label="人格来源">
         <span className={styles.persona}>
-          <strong>{props.personaName ?? '正在读取'}</strong>
+          <strong>{props.personaName ?? '待接入'}</strong>
+          <small>角色设定 · {props.personaVersionId === null ? '版本待接入' : '版本已绑定'}</small>
           {props.personaSummary === null ? null : <small>{props.personaSummary}</small>}
         </span>
       </SettingRow>
@@ -100,10 +103,14 @@ const RuntimeSettings: React.FC<PetSettingsFormProps> = (props) => (
     </PetSettingsGroup>
     <PetSettingsGroup title="任务与记录" description="任务监听、记忆和完整聊天记录将在后续能力中接入。">
       <SettingRow label="聊天记录">
-        <span className={styles.value}>待接入</span>
+        <Link className={styles.link} to={`/pets/${props.pet.id}/chat`}>
+          查看
+        </Link>
       </SettingRow>
       <SettingRow label="记忆">
-        <span className={styles.value}>0 条，待接入</span>
+        <Link className={styles.link} to={`/pets/${props.pet.id}/memory`}>
+          查看
+        </Link>
       </SettingRow>
       <SettingRow label="显示头顶任务条">
         <span className={styles.value}>后续接入</span>

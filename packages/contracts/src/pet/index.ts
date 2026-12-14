@@ -1,2 +1,5 @@
+export * from './chat'
 export * from './launch'
+export * from './memory'
+export * from './task-monitor'
 export * from './pet'

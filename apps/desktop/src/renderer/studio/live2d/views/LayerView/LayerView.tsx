@@ -20,10 +20,10 @@ import {
   type Live2DLayerDocumentItem,
   type Live2DLayerRole
 } from '@agent2live/contracts'
+import { agentRunRefetchInterval } from '@renderer/shared'
 import { getAgentRun, interruptAgentRun, listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
 import { failureText, StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import { useAssetUrl } from '@studio/hooks'
-import { agentRunRefetchInterval } from '@studio/agent-run'
 import { live2dKeys } from '../../api/keys'
 import {
   acceptEditRun,

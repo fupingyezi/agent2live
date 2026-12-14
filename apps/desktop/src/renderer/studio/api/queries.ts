@@ -43,8 +43,7 @@ import type {
   ProviderProbeDto,
   SubmitPromptInputResult
 } from './types'
-import { streamAgentRun } from './agent-run-events'
-import type { AgentRunEventEnvelope } from './agent-run-events'
+import { streamAgentRun, type AgentRunEventEnvelope } from '@renderer/shared'
 
 function getLocalServiceInfo(): ReturnType<NonNullable<Window['agent2live']>['getLocalServiceInfo']> {
   const bridge = window.agent2live

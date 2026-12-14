@@ -36,6 +36,7 @@ export interface PetWindowState {
   alwaysOnTop: boolean
   transparent: boolean
   focused: boolean
+  displayId: number
   bounds: PetWindowBounds
 }
 
@@ -43,10 +44,17 @@ export interface OpenPetOptions {
   launchId?: string
 }
 
+export interface PetPanelRequest {
+  width: number
+  height: number
+  side: 'left' | 'right' | 'above'
+}
+
 export interface PetWindowBoundsInput {
   width: number
   height: number
   config: PetWindowConfig
+  panel?: PetPanelRequest | null
 }
 
 export interface Agent2LiveBridge {

@@ -1,16 +1,26 @@
 /** 桌宠管理页面的 API、查询 key 和列表组件。 */
 export {
   createPet,
+  deletePetMemory,
   getPet,
   getPetRuntime,
   importPetModel,
   listEligibleModels,
+  listPetMemories,
   listPets,
   patchPet,
+  patchPetMemory,
   petKeys,
+  startPetChatRun,
   startPetLaunch
 } from './api'
-export type { PetDto, PetEligibleModelDto } from './api'
+export type {
+  PetDto,
+  PetEligibleModelDto,
+  PetMemoryDto,
+  PetMemoryListFilter,
+  PetMemoryListResult
+} from './api'
 
 /** 桌宠列表、设置和创建流程的业务组件。 */
 export {
@@ -33,6 +43,13 @@ export type {
 
 /** 桌宠设置页的状态、查询和保存动作。 */
 export { usePetSettings } from './usePetSettings'
+
+/** 桌宠聊天页的会话、发送与运行状态。 */
+export { usePetChat } from './usePetChat'
+
+/** 桌宠记忆页的筛选与行操作状态。 */
+export { usePetMemory } from './usePetMemory'
+export type { PetMemoryFilterState } from './usePetMemory'
 
 /** 桌宠总览页的查询、创建入口和启用确认状态。 */
 export { usePetsPage } from './usePetsPage'

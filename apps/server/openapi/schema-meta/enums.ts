@@ -52,6 +52,40 @@ export const enumValueMeanings: Record<string, Record<string, string>> = {
     failed: '模型装载失败',
     expired: '启用请求已过期'
   },
+  'fact|preference|event|summary': {
+    fact: '稳定事实',
+    preference: '用户偏好',
+    event: '已发生事件',
+    summary: '阶段摘要'
+  },
+  'chat|user|task': {
+    chat: '对话抽取',
+    user: '用户录入',
+    task: '任务投影'
+  },
+  'claude|codex': {
+    claude: 'Claude Code',
+    codex: 'Codex CLI'
+  },
+  'working|waiting|completed|failed|cancelled|unknown': {
+    working: '执行中',
+    waiting: '等待中',
+    completed: '已完成',
+    failed: '已失败',
+    cancelled: '已取消',
+    unknown: '状态未知'
+  },
+  'pending|active|superseded|deleted': {
+    pending: '待审核',
+    active: '生效中',
+    superseded: '已被新记忆替代',
+    deleted: '已删除'
+  },
+  'active|superseded|deleted': {
+    active: '生效中',
+    superseded: '已被新记忆替代',
+    deleted: '已删除'
+  },
   'model|tool_workflow': {
     model: '模型循环执行',
     tool_workflow: '固定工具工作流执行'

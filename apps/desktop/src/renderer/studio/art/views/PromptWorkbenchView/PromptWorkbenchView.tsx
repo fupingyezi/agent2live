@@ -4,8 +4,7 @@ import type { PromptSpecV2 } from '@studio/api'
 import { Button } from '@agent2live/ui-kit'
 import type { PromptFilter } from '../../prompt-diagnostics'
 import { blockLabelById } from '../../prompt-diagnostics'
-import { PromptEditorCard } from '../../components/prompt/PromptEditorCard'
-import { VersionOverviewCard } from '../../components/prompt/VersionOverviewCard'
+import { PromptEditorCard, VersionOverviewCard } from '../../components/prompt'
 import styles from './PromptWorkbenchView.module.scss'
 
 export interface PromptWorkbenchViewProps {

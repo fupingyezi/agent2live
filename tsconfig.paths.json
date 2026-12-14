@@ -8,7 +8,6 @@
       "@renderer/*": ["apps/desktop/src/renderer/*"],
       "@studio/agent-management": ["apps/desktop/src/renderer/studio/agent-management/index.ts"],
       "@studio/agent-run": ["apps/desktop/src/renderer/studio/agent-run/index.ts"],
-      "@studio/agent-chat": ["apps/desktop/src/renderer/studio/agent-chat/index.ts"],
       "@studio/api": ["apps/desktop/src/renderer/studio/api/index.ts"],
       "@studio/art": ["apps/desktop/src/renderer/studio/art/index.ts"],
       "@studio/art/components": ["apps/desktop/src/renderer/studio/art/components/index.ts"],

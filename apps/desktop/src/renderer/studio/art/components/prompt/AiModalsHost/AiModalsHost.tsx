@@ -1,6 +1,6 @@
 import React from 'react'
 import type { PromptDraftDto, PromptSpecV2, PromptWorkspaceDto, ProviderConnectionDto } from '@studio/api'
-import type { AiJobRoutingController } from '../../../hooks/useAiJobRouting'
+import type { AiJobRoutingController } from '../../../hooks'
 import { AiRewriteModal } from '../AiRewriteModal'
 import { ReverseModal } from '../ReverseModal'
 

@@ -8,12 +8,14 @@ import type {
   PromptWorkspaceDto
 } from '@studio/api'
 import { Button, Modal, InlineNotice } from '@agent2live/ui-kit'
-import type { AiJobRoutingController } from '../../../hooks/useAiJobRouting'
-import type { PromptModalsController } from '../../../hooks/usePromptModals'
-import type { PromptVersioningController } from '../../../hooks/usePromptVersioning'
+import type {
+  AiJobRoutingController,
+  PromptModalsController,
+  PromptVersioningController
+} from '../../../hooks'
 import { useWorkbenchStore } from '../../../store'
-import { ProjectInfoModal } from '../ProjectInfoModal/ProjectInfoModal'
-import { VersionHistoryDrawer } from '../VersionHistoryDrawer/VersionHistoryDrawer'
+import { ProjectInfoModal } from '../ProjectInfoModal'
+import { VersionHistoryDrawer } from '../VersionHistoryDrawer'
 import { ReferenceGalleryModal } from '../ReferenceGalleryModal'
 import { PromptBlockModal } from '../PromptBlockModal'
 import { FullPromptModal } from '../FullPromptModal'

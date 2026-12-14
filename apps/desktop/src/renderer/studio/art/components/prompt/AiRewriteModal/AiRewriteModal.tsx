@@ -25,7 +25,7 @@ import {
 } from '@agent2live/ui-kit'
 import { blockLabelById } from '../../../prompt-diagnostics'
 import styles from './AiRewriteModal.module.scss'
-import { useWorkbenchAgentRun } from '../../../hooks/useWorkbenchAgentRun'
+import { useWorkbenchAgentRun } from '../../../hooks'
 
 type SuggestJob = { kind: 'suggest'; runId: string }
 

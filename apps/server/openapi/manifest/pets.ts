@@ -2,6 +2,11 @@ import {
   commitPetLaunchInputSchema,
   createPetInputSchema,
   failPetLaunchInputSchema,
+  listPetMemoriesQuerySchema,
+  normalizedExternalTaskEventSchema,
+  patchPetMemoryInputSchema,
+  patchPetMonitorSettingsInputSchema,
+  startPetChatInputSchema,
   updatePetInputSchema
 } from '@agent2live/contracts'
 import { empty, id, json, params, type OperationSpec } from './types'
@@ -106,6 +111,104 @@ export const petOperations: OperationSpec[] = [
     headers: ['if-match'],
     responseHeaders: ['etag'],
     responses: { 200: json('PetDto') }
+  },
+  {
+    group: 'pet',
+    method: 'POST',
+    path: '/api/v1/pets/:id/chat-runs',
+    operationId: 'pets.chatRuns.create',
+    tag: '桌宠',
+    summary: '创建桌宠对话运行',
+    description: '注册 pet.direct-chat 运行并立即返回 runId；模型执行经共享 Agent Harness。',
+    params: params({ id: id('pet') }),
+    request: { kind: 'json', schema: startPetChatInputSchema },
+    headers: ['idempotency-key'],
+    responses: { 202: json('StartPetChatResult') }
+  },
+  {
+    group: 'pet',
+    method: 'GET',
+    path: '/api/v1/pets/:id/memories',
+    operationId: 'pets.memories.list',
+    tag: '桌宠',
+    summary: '列出桌宠记忆',
+    params: params({ id: id('pet') }),
+    query: listPetMemoriesQuerySchema,
+    responses: { 200: json('PetMemoryListResult') }
+  },
+  {
+    group: 'pet',
+    method: 'PATCH',
+    path: '/api/v1/pet-memories/:id',
+    operationId: 'petMemories.patch',
+    tag: '桌宠',
+    summary: '更新桌宠记忆',
+    description: '固定记忆、编辑内容或调整重要度；状态可置为 active、superseded 或 deleted。',
+    params: params({ id: id('petMemory') }),
+    request: { kind: 'json', schema: patchPetMemoryInputSchema },
+    headers: ['if-match'],
+    responseHeaders: ['etag'],
+    responses: { 200: json('PetMemoryDto') }
+  },
+  {
+    group: 'pet',
+    method: 'DELETE',
+    path: '/api/v1/pet-memories/:id',
+    operationId: 'petMemories.delete',
+    tag: '桌宠',
+    summary: '删除桌宠记忆',
+    description: '以 tombstone 标记删除，读取与检索立即排除。',
+    params: params({ id: id('petMemory') }),
+    headers: ['if-match'],
+    responses: { 204: empty }
+  },
+  {
+    group: 'pet',
+    method: 'POST',
+    path: '/api/v1/external-task-events',
+    operationId: 'externalTasks.ingest',
+    tag: '桌宠',
+    summary: '上报归一化外部任务事件',
+    description: '只接受已归一化的字段，按来源与事件 ID 去重；不解析 transcript，也不轮询进程名。',
+    request: { kind: 'json', schema: normalizedExternalTaskEventSchema },
+    headers: ['idempotency-key'],
+    responses: { 200: json('IngestExternalTaskResult'), 202: json('IngestExternalTaskResult') }
+  },
+  {
+    group: 'pet',
+    method: 'GET',
+    path: '/api/v1/pets/:id/tasks',
+    operationId: 'pets.tasks.list',
+    tag: '桌宠',
+    summary: '列出桌宠任务状态',
+    description: '来源不可用时返回空列表与来源健康信息，不沿用旧任务。',
+    params: params({ id: id('pet') }),
+    responses: { 200: json('ExternalTaskListResult') }
+  },
+  {
+    group: 'pet',
+    method: 'GET',
+    path: '/api/v1/pets/:id/monitor-settings',
+    operationId: 'pets.monitorSettings.get',
+    tag: '桌宠',
+    summary: '获取桌宠监控设置',
+    params: params({ id: id('pet') }),
+    responseHeaders: ['etag'],
+    responses: { 200: json('PetMonitorSettings') }
+  },
+  {
+    group: 'pet',
+    method: 'PATCH',
+    path: '/api/v1/pets/:id/monitor-settings',
+    operationId: 'pets.monitorSettings.patch',
+    tag: '桌宠',
+    summary: '更新桌宠监控设置',
+    description: '头顶任务条与完成提醒为两项独立开关。',
+    params: params({ id: id('pet') }),
+    request: { kind: 'json', schema: patchPetMonitorSettingsInputSchema },
+    headers: ['if-match'],
+    responseHeaders: ['etag'],
+    responses: { 200: json('PetMonitorSettings') }
   },
   {
     group: 'pet',

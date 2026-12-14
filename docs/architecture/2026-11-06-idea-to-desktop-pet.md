@@ -282,7 +282,7 @@ TypeScript 配置采用分层入口：`tsconfig.base.json` 只放共享编译规
 
 - `@studio/api`、`@studio/components`、`@studio/hooks`、`@studio/providers`、`@studio/routes`、`@studio/art` 和 `@studio/art/components` 是 Studio 公共入口。
 - `@renderer/shared`、`@desktop/shared` 是跨应用或跨 Electron 进程的共享入口。
-- `@studio/agent-management`、`@studio/agent-run`、`@studio/agent-chat`、`@studio/live2d`、
+- `@studio/agent-management`、`@studio/agent-run`、`@studio/live2d`、
   `@studio/art/components` 等模块通过限定别名导入，不额外包装无意义目录。
 - Electron `main/index.ts` 是启动入口，不作为业务 barrel；测试和内部 helper 默认不进入公共 API。
 

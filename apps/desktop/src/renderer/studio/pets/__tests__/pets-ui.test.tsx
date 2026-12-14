@@ -242,13 +242,15 @@ describe('pet settings', () => {
 
     expect(await screen.findByText('白芷')).toBeVisible()
     expect(screen.getByText('安静、直接，习惯先确认事实再回答。')).toBeVisible()
+    expect(screen.getByText(/版本已绑定/)).toBeVisible()
     expect(screen.queryByText('per_b')).toBeNull()
     expect(await screen.findByText('预览不可用')).toBeVisible()
     expect(screen.getByRole('img', { name: '白芷' })).toHaveAttribute('src', 'blob:ast_b')
     expect(screen.getByText('聊天记录')).toBeVisible()
+    const links = screen.getAllByRole('link', { name: '查看' })
+    expect(links[0]).toHaveAttribute('href', '/pets/pet_b/chat')
     expect(screen.getByText('记忆')).toBeVisible()
-    expect(screen.getByText('待接入')).toBeVisible()
-    expect(screen.getByText('0 条，待接入')).toBeVisible()
+    expect(links[1]).toHaveAttribute('href', '/pets/pet_b/memory')
   })
 
   it('reports preview failure and disabled runtime without claiming the model is running', async () => {

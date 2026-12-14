@@ -170,7 +170,9 @@ describe('pet IDs and errors', () => {
       'runtimeBinding',
       'petLaunch',
       'petModelImport',
-      'memorySpace'
+      'memorySpace',
+      'petMemory',
+      'externalTask'
     ] as const) {
       expect(isId(kind, newId(kind))).toBe(true)
     }

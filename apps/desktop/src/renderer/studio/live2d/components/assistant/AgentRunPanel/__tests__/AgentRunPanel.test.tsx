@@ -12,8 +12,8 @@ const hookState = vi.hoisted(() => ({
   useAgentRun: vi.fn()
 }))
 
-vi.mock('@studio/agent-run', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@studio/agent-run')>()),
+vi.mock('@renderer/shared', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@renderer/shared')>()),
   useAgentRun: hookState.useAgentRun
 }))
 

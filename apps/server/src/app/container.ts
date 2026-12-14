@@ -64,6 +64,7 @@ import { assertValidAgentCatalog, collectAgentDefinitions } from '../application
 import { createFileArtifactStore } from '../application/agent/artifacts'
 import { PET_BUILTIN_AGENTS } from '../application/agent/builtins'
 import { createExternalAgentService, type ExternalAgentService } from '../application/agent/external-agents'
+import { createExternalTaskSourceAdapters } from '../application/agent/external-task-sources'
 import { createMcpClientFactory } from '../application/mcp/client'
 import { createToolSourceService } from '../application/mcp/tool-source'
 import { createDiskSkillStore, type DiskSkillStore } from '../application/skills/store'
@@ -142,7 +143,18 @@ import {
   type SeeThroughProviderFactory,
   type SeeThroughRemoteProviderMode
 } from '../domains/live2d'
-import { PetLaunchService, PetModelImportService, PetService } from '../domains/pet'
+import {
+  createPetHostDomain,
+  createPetMemoryExtractJob,
+  ExternalTaskService,
+  PetChatService,
+  PetLaunchService,
+  PetMemoryExtractService,
+  PetMemoryService,
+  PET_MEMORY_EXTRACT_JOB_TYPE,
+  PetModelImportService,
+  PetService
+} from '../domains/pet'
 import { AppError } from '../platform/errors'
 import { withEvents } from '../platform/services/events-buffer'
 
@@ -255,6 +267,9 @@ export interface Services {
   live2dModelImports: ExternalModelImportService
   petModelImports: PetModelImportService
   petLaunches: PetLaunchService
+  petChat: PetChatService
+  petMemories: PetMemoryService
+  externalTasks: ExternalTaskService
   pets: PetService
   live2dModelPreviews: ModelPreviewService
   live2dDocuments: Live2DDocumentService
@@ -637,9 +652,19 @@ export function createServices(deps: ServiceDeps): Services {
     },
     tools: [artworkImageTool]
   })
+  // Pet 服务只依赖库、时钟、审计与事件，先于运行时构造让 pet 领域注册只读绑定快照。
+  const pets = new PetService({
+    db,
+    clock,
+    events,
+    audit,
+    characters,
+    briefs
+  })
+  const petDomain = createPetHostDomain({ db, pets })
   // 组合根是唯一知道全部域的地方：定义的每个白名单工具都必须在这里真的注册过，
   // 否则运行会在第一次调用该工具时才发现，而那时用户已经等了整个上下文。
-  const agentDomains = [artworkDomain, live2dDomain]
+  const agentDomains = [artworkDomain, live2dDomain, petDomain]
   const catalogIssues = assertValidAgentCatalog({
     definitions: collectAgentDefinitions(agentDomains),
     toolIds: [
@@ -916,14 +941,6 @@ export function createServices(deps: ServiceDeps): Services {
       importRoot: join(deps.dataDir, 'pet-model-imports')
     })
   })
-  const pets = new PetService({
-    db,
-    clock,
-    events,
-    audit,
-    characters,
-    briefs
-  })
   const petLaunches = new PetLaunchService({
     db,
     clock,
@@ -931,6 +948,19 @@ export function createServices(deps: ServiceDeps): Services {
     audit,
     pets,
     previews: live2dModelPreviews
+  })
+  const petMemories = new PetMemoryService({ db, clock, events, audit })
+  const externalTasks = new ExternalTaskService({ db, clock, events, audit, pets })
+  for (const adapter of createExternalTaskSourceAdapters()) {
+    const status = adapter.status()
+    if (!status.available && status.reasonCode !== null) {
+      externalTasks.markSourceUnavailable(status.source, status.reasonCode)
+    }
+  }
+  const petMemoryExtract = new PetMemoryExtractService({
+    agent: agent.harness,
+    memories: petMemories,
+    events
   })
   const inProcessBinder =
     deps.binder ??
@@ -949,12 +979,25 @@ export function createServices(deps: ServiceDeps): Services {
 
   const handlers = new Map<string, JobDefinition>(deps.jobHandlers ?? [])
   handlers.set(BACKUP_JOB_TYPE, createCharacterBackupJob(backups))
+  handlers.set(PET_MEMORY_EXTRACT_JOB_TYPE, createPetMemoryExtractJob(petMemoryExtract))
   const jobs = new JobEngine({
     db,
     clock,
     events,
     workerId: deps.workerId ?? 'sidecar',
     handlers
+  })
+  // chat 服务只经共享 Harness 创建运行；人格、记忆、时间与模型都在服务端解析。
+  const petChat = new PetChatService({
+    db,
+    clock,
+    events,
+    audit,
+    pets,
+    memories: petMemories,
+    connections: providerConnections,
+    agent: agent.harness,
+    jobs
   })
   // 构建任务依赖队列实例；注册发生在引擎构造之后，首次 claim 前已可见。
   const live2dBuildJobs = new Live2DBuildJobService({
@@ -1015,6 +1058,9 @@ export function createServices(deps: ServiceDeps): Services {
     live2dModelImports,
     petModelImports,
     petLaunches,
+    petChat,
+    petMemories,
+    externalTasks,
     pets,
     live2dModelPreviews,
     live2dDocuments,

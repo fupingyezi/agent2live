@@ -41,6 +41,16 @@
   white-space: nowrap;
 }
 
+.link {
+  color: var(--a2l-color-accent);
+  font-size: var(--a2l-text-body-sm-size);
+  text-decoration: none;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
 .persona {
   display: flex;
   min-width: 0;

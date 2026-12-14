@@ -26697,6 +26697,1385 @@
         }
       }
     },
+    "/api/v1/pets/{id}/chat-runs": {
+      "post": {
+        "operationId": "pets.chatRuns.create",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "创建桌宠对话运行",
+        "description": "注册 pet.direct-chat 运行并立即返回 runId；模型执行经共享 Agent Harness。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^pet_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 8000
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "provider": {
+                    "type": "object",
+                    "properties": {
+                      "connectionId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "modelId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "connectionId",
+                      "modelId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "timezone": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_+/-]{1,64}$"
+                  }
+                },
+                "required": [
+                  "message"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "StartPetChatResult response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartPetChatResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pets/{id}/memories": {
+      "get": {
+        "operationId": "pets.memories.list",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "列出桌宠记忆",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^pet_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "fact",
+                    "preference",
+                    "event",
+                    "summary"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "active",
+                    "superseded",
+                    "deleted"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "sourceKind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "chat",
+                    "user",
+                    "task"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PetMemoryListResult response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PetMemoryListResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pet-memories/{id}": {
+      "patch": {
+        "operationId": "petMemories.patch",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "更新桌宠记忆",
+        "description": "固定记忆、编辑内容或调整重要度；状态可置为 active、superseded 或 deleted。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^petMemory_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "superseded",
+                      "deleted"
+                    ]
+                  },
+                  "importance": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "PetMemoryDto response",
+            "headers": {
+              "etag": {
+                "description": "Entity tag",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PetMemoryDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "petMemories.delete",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "删除桌宠记忆",
+        "description": "以 tombstone 标记删除，读取与检索立即排除。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^petMemory_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content",
+            "headers": {}
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/external-task-events": {
+      "post": {
+        "operationId": "externalTasks.ingest",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "上报归一化外部任务事件",
+        "description": "只接受已归一化的字段，按来源与事件 ID 去重；不解析 transcript，也不轮询进程名。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "eventId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "claude",
+                      "codex"
+                    ]
+                  },
+                  "externalRunId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "projectLabel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "activityLabel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "nullable": true
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "working",
+                      "waiting",
+                      "completed",
+                      "failed",
+                      "cancelled",
+                      "unknown"
+                    ]
+                  },
+                  "startedAt": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "updatedAt": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "durationMs": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "eventId",
+                  "source",
+                  "externalRunId",
+                  "projectLabel",
+                  "activityLabel",
+                  "status",
+                  "startedAt",
+                  "updatedAt",
+                  "durationMs"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "IngestExternalTaskResult response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestExternalTaskResult"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "IngestExternalTaskResult response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestExternalTaskResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pets/{id}/tasks": {
+      "get": {
+        "operationId": "pets.tasks.list",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "列出桌宠任务状态",
+        "description": "来源不可用时返回空列表与来源健康信息，不沿用旧任务。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^pet_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ExternalTaskListResult response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalTaskListResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pets/{id}/monitor-settings": {
+      "get": {
+        "operationId": "pets.monitorSettings.get",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "获取桌宠监控设置",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^pet_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PetMonitorSettings response",
+            "headers": {
+              "etag": {
+                "description": "Entity tag",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PetMonitorSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "pets.monitorSettings.patch",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "更新桌宠监控设置",
+        "description": "头顶任务条与完成提醒为两项独立开关。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^pet_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "statusBarEnabled": {
+                    "type": "boolean"
+                  },
+                  "completeAlertEnabled": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "PetMonitorSettings response",
+            "headers": {
+              "etag": {
+                "description": "Entity tag",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PetMonitorSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pets/active/runtime": {
       "get": {
         "operationId": "pets.activeRuntime",
@@ -36612,6 +37991,459 @@
         "example": {
           "launchId": "plt_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0",
           "expiresAt": "2026-12-13T15:30:30+08:00"
+        }
+      },
+      "StartPetChatResult": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Agent 会话 ID"
+          },
+          "runId": {
+            "type": "string",
+            "description": "Agent 运行 ID"
+          },
+          "model": {
+            "type": "object",
+            "properties": {
+              "connectionId": {
+                "type": "string"
+              },
+              "modelId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "connectionId",
+              "modelId"
+            ],
+            "additionalProperties": false,
+            "description": "本次使用的聊天模型"
+          }
+        },
+        "required": [
+          "sessionId",
+          "runId",
+          "model"
+        ],
+        "additionalProperties": false,
+        "title": "桌宠对话运行创建结果",
+        "description": "Direct Chat 运行的会话与运行标识，模型执行经共享 Agent Harness",
+        "example": {
+          "sessionId": "ags_01M9Q76H8F6G8H0J2K4M6N8P0",
+          "runId": "arun_01M9Q76H8G7H9J1K3M5N7P9Q1",
+          "model": {
+            "connectionId": "pdc_01M9Q76H8H8J0K2M4N6P8Q0R2",
+            "modelId": "deepseek-chat"
+          }
+        }
+      },
+      "PetMemoryDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "记忆 ID"
+          },
+          "spaceId": {
+            "type": "string",
+            "description": "记忆空间 ID"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "preference",
+              "event",
+              "summary"
+            ],
+            "description": "记忆类型。取值：`fact` 稳定事实；`preference` 用户偏好；`event` 已发生事件；`summary` 阶段摘要。"
+          },
+          "content": {
+            "type": "string",
+            "description": "记忆正文"
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "user",
+              "task"
+            ],
+            "description": "来源类型。取值：`chat` 对话抽取；`user` 用户录入；`task` 任务投影。"
+          },
+          "sourceRef": {
+            "type": "string",
+            "nullable": true,
+            "description": "来源标识"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active",
+              "superseded",
+              "deleted"
+            ],
+            "description": "记忆状态。取值：`pending` 待审核；`active` 生效中；`superseded` 已被新记忆替代；`deleted` 已删除。"
+          },
+          "importance": {
+            "type": "number",
+            "description": "重要度，1 到 5"
+          },
+          "confidence": {
+            "type": "number",
+            "nullable": true,
+            "description": "置信度，0 到 100"
+          },
+          "supersedesId": {
+            "type": "string",
+            "nullable": true,
+            "description": "被替代的记忆 ID"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "过期时间"
+          },
+          "tombstonedAt": {
+            "type": "number",
+            "nullable": true,
+            "description": "墓碑时间"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "创建时间"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "更新时间"
+          },
+          "rowVersion": {
+            "type": "number",
+            "description": "乐观并发版本"
+          }
+        },
+        "required": [
+          "id",
+          "spaceId",
+          "kind",
+          "content",
+          "sourceKind",
+          "sourceRef",
+          "status",
+          "importance",
+          "confidence",
+          "supersedesId",
+          "expiresAt",
+          "tombstonedAt",
+          "createdAt",
+          "updatedAt",
+          "rowVersion"
+        ],
+        "additionalProperties": false,
+        "title": "桌宠记忆",
+        "description": "绑定到当前模型记忆空间的长期记忆条目",
+        "example": {
+          "id": "pmem_01M9Q76H8I7J9K1M3N5P7Q9S1",
+          "spaceId": "msp_01M9Q76H8E5G7H9J1K3M5N7P9",
+          "kind": "preference",
+          "content": "用户偏好简洁回答",
+          "sourceKind": "chat",
+          "sourceRef": "msg_01M9Q76H8F6G8H0J2K4M6N8P0",
+          "status": "active",
+          "importance": 4,
+          "confidence": 90,
+          "supersedesId": null,
+          "expiresAt": null,
+          "tombstonedAt": null,
+          "createdAt": "2026-12-14T10:00:00+08:00",
+          "updatedAt": "2026-12-14T10:00:00+08:00",
+          "rowVersion": 1
+        }
+      },
+      "PetMemoryListResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PetMemoryDto"
+            },
+            "description": "记忆条目"
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true,
+            "description": "下一页游标"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "additionalProperties": false,
+        "title": "桌宠记忆列表",
+        "description": "按更新时间倒序排列的记忆条目与游标",
+        "example": {
+          "items": [],
+          "nextCursor": null
+        }
+      },
+      "ExternalTaskDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "任务投影 ID"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex"
+            ],
+            "description": "外部任务来源。取值：`claude` Claude Code；`codex` Codex CLI。"
+          },
+          "externalRunId": {
+            "type": "string",
+            "description": "外部运行 ID"
+          },
+          "eventId": {
+            "type": "string",
+            "description": "最近事件 ID"
+          },
+          "projectLabel": {
+            "type": "string",
+            "description": "项目标签"
+          },
+          "activityLabel": {
+            "type": "string",
+            "nullable": true,
+            "description": "当前活动描述"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "working",
+              "waiting",
+              "completed",
+              "failed",
+              "cancelled",
+              "unknown"
+            ],
+            "description": "任务状态。取值：`working` 执行中；`waiting` 等待中；`completed` 已完成；`failed` 已失败；`cancelled` 已取消；`unknown` 状态未知。"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "开始时间"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "最近事件时间"
+          },
+          "durationMs": {
+            "type": "number",
+            "description": "累计时长"
+          },
+          "completedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "完成时间"
+          },
+          "rowVersion": {
+            "type": "number",
+            "description": "乐观并发版本"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "externalRunId",
+          "eventId",
+          "projectLabel",
+          "activityLabel",
+          "status",
+          "startedAt",
+          "updatedAt",
+          "durationMs",
+          "completedAt",
+          "rowVersion"
+        ],
+        "additionalProperties": false,
+        "title": "外部任务",
+        "description": "由归一化外部事件投影出的任务状态，不读取非稳定 transcript",
+        "example": {
+          "id": "extt_01M9Q76H8J7K9M1N3P5Q7S9T1",
+          "source": "claude",
+          "externalRunId": "sess_01M9Q76H8K8L0M2N4P6Q8S0T2",
+          "eventId": "evt_001",
+          "projectLabel": "agent2live",
+          "activityLabel": "编辑 src/app/app.ts",
+          "status": "working",
+          "startedAt": "2026-12-14T12:00:00+08:00",
+          "updatedAt": "2026-12-14T12:01:00+08:00",
+          "durationMs": 60000,
+          "completedAt": null,
+          "rowVersion": 2
+        }
+      },
+      "ExternalTaskSourceHealth": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex"
+            ],
+            "description": "外部任务来源。取值：`claude` Claude Code；`codex` Codex CLI。"
+          },
+          "available": {
+            "type": "boolean",
+            "description": "来源是否可用"
+          },
+          "reasonCode": {
+            "type": "string",
+            "nullable": true,
+            "description": "不可用原因码"
+          },
+          "lastSyncAt": {
+            "type": "number",
+            "nullable": true,
+            "description": "最近同步时间"
+          }
+        },
+        "required": [
+          "source",
+          "available",
+          "reasonCode",
+          "lastSyncAt"
+        ],
+        "additionalProperties": false,
+        "title": "外部任务来源健康",
+        "description": "来源可用性与不可用原因码",
+        "example": {
+          "source": "codex",
+          "available": false,
+          "reasonCode": "NO_STABLE_EVENT_SOURCE",
+          "lastSyncAt": "2026-12-14T12:00:00+08:00"
+        }
+      },
+      "ExternalTaskListResult": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "是否存在可用来源"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExternalTaskDto"
+            },
+            "description": "任务条目"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExternalTaskSourceHealth"
+            },
+            "description": "来源健康"
+          }
+        },
+        "required": [
+          "available",
+          "items",
+          "sources"
+        ],
+        "additionalProperties": false,
+        "title": "桌宠任务状态列表",
+        "description": "仅返回可用来源的 working/waiting 任务与来源健康",
+        "example": {
+          "available": false,
+          "items": [],
+          "sources": []
+        }
+      },
+      "IngestExternalTaskResult": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "description": "事件是否已接收"
+          },
+          "deduplicated": {
+            "type": "boolean",
+            "description": "事件是否重复"
+          },
+          "completedTransition": {
+            "type": "boolean",
+            "description": "是否从 working/waiting 转为 completed"
+          }
+        },
+        "required": [
+          "accepted",
+          "deduplicated",
+          "completedTransition"
+        ],
+        "additionalProperties": false,
+        "title": "外部任务事件上报结果",
+        "description": "事件是否接收、是否重复、是否触发完成转换",
+        "example": {
+          "accepted": true,
+          "deduplicated": false,
+          "completedTransition": false
+        }
+      },
+      "PetMonitorSettings": {
+        "type": "object",
+        "properties": {
+          "petId": {
+            "type": "string",
+            "description": "桌宠 ID"
+          },
+          "statusBarEnabled": {
+            "type": "boolean",
+            "description": "是否显示头顶任务条"
+          },
+          "completeAlertEnabled": {
+            "type": "boolean",
+            "description": "是否显示完成提醒"
+          },
+          "rowVersion": {
+            "type": "number",
+            "description": "乐观并发版本"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "更新时间"
+          }
+        },
+        "required": [
+          "petId",
+          "statusBarEnabled",
+          "completeAlertEnabled",
+          "rowVersion",
+          "updatedAt"
+        ],
+        "additionalProperties": false,
+        "title": "桌宠监控设置",
+        "description": "头顶任务条与完成提醒两项独立开关",
+        "example": {
+          "petId": "pet_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0",
+          "statusBarEnabled": true,
+          "completeAlertEnabled": false,
+          "rowVersion": 1,
+          "updatedAt": "2026-12-14T12:00:00+08:00"
         }
       },
       "PetRuntimeDto": {

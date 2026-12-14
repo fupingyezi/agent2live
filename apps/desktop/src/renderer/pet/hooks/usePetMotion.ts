@@ -1,11 +1,19 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   createLive2DMotionController,
   type Live2DMotionController,
+  type Live2DMotionIntent,
   type LoadedLive2D
 } from '@agent2live/live2d-runtime'
 
-export function usePetMotion(model: LoadedLive2D | null): () => void {
+export interface PetMotionActions {
+  (): void
+  thinking(): void
+  speaking(): void
+  complete(): void
+}
+
+export function usePetMotion(model: LoadedLive2D | null): PetMotionActions {
   const controllerRef = useRef<Live2DMotionController | null>(null)
 
   useEffect(() => {
@@ -25,9 +33,19 @@ export function usePetMotion(model: LoadedLive2D | null): () => void {
     }
   }, [model])
 
-  return useCallback(() => {
-    void controllerRef.current?.play('click').catch((error: unknown) => {
+  const play = useCallback((intent: Live2DMotionIntent): void => {
+    void controllerRef.current?.play(intent).catch((error: unknown) => {
       console.warn('[agent2live] pet feedback failed', error)
     })
   }, [])
+
+  return useMemo(
+    () =>
+      Object.assign(() => play('click'), {
+        thinking: () => play('thinking'),
+        speaking: () => play('speaking'),
+        complete: () => play('complete')
+      }),
+    [play]
+  )
 }

@@ -1,4 +1,7 @@
 import type { PetWindowConfig } from '@agent2live/contracts'
+import type { PetPanelRequest } from '@desktop/shared'
+
+export type { PetPanelRequest } from '@desktop/shared'
 
 export interface PetWindowPoint {
   x: number
@@ -11,10 +14,6 @@ export interface PetWindowSize {
 }
 
 export interface PetWindowRect extends PetWindowPoint, PetWindowSize {}
-
-export interface PetPanelRequest extends PetWindowSize {
-  side: 'left' | 'right' | 'above'
-}
 
 export const PET_WINDOW_EDGE_MARGIN = 20
 

@@ -14,7 +14,6 @@ const PUBLIC_MODULE_ALIASES = [
   '@renderer/shared',
   '@studio/agent-management',
   '@studio/agent-run',
-  '@studio/agent-chat',
   '@studio/api',
   '@studio/art',
   '@studio/art/components',

@@ -194,3 +194,48 @@ describe('PetWindowController interaction', () => {
     )
   })
 })
+
+describe('PetWindowController panel geometry', () => {
+  it('expands above the model and collapses back to the model bounds', () => {
+    const { runtime, window } = fakeRuntime()
+    const controller = new PetWindowController(runtime)
+    controller.open()
+    controller.setBounds({ width: 320, height: 480, config })
+
+    const expanded = controller.setBounds({
+      width: 320,
+      height: 480,
+      config,
+      panel: { width: 450, height: 636, side: 'above' }
+    })
+
+    expect(expanded.bounds).toEqual({ x: 0, y: 44, width: 450, height: 636 })
+    expect(window.setBounds).toHaveBeenLastCalledWith(expanded.bounds)
+
+    const collapsed = controller.setBounds({ width: 320, height: 480, config, panel: null })
+    expect(collapsed.bounds).toEqual({ x: 100, y: 200, width: 320, height: 480 })
+  })
+
+  it('rejects non-positive or oversized panel requests', () => {
+    const { runtime } = fakeRuntime()
+    const controller = new PetWindowController(runtime)
+    controller.open()
+
+    expect(() =>
+      controller.setBounds({
+        width: 320,
+        height: 480,
+        config,
+        panel: { width: 0, height: 636, side: 'above' }
+      })
+    ).toThrow('REQUEST_INVALID')
+    expect(() =>
+      controller.setBounds({
+        width: 320,
+        height: 480,
+        config,
+        panel: { width: 450, height: 4097, side: 'above' }
+      })
+    ).toThrow('REQUEST_INVALID')
+  })
+})
