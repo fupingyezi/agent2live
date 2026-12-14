@@ -1,8 +1,15 @@
 .thinking {
   display: inline-flex;
+  width: 36px;
+  height: 36px;
   align-items: center;
-  gap: 4px;
-  height: 16px;
+  justify-content: center;
+  gap: 3px;
+  background: var(--a2l-color-pet-surface-veil);
+  border: var(--a2l-border-width) solid var(--a2l-color-pet-border-veil);
+  border-radius: var(--a2l-radius-pill);
+  box-shadow: var(--a2l-shadow-pet-float);
+  color: var(--a2l-color-accent);
 }
 
 .dot {
@@ -26,11 +33,9 @@
   60%,
   100% {
     opacity: 0.3;
-    transform: translateY(0);
   }
 
   30% {
     opacity: 1;
-    transform: translateY(-3px);
   }
 }

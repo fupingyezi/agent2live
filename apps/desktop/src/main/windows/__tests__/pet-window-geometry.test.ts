@@ -57,10 +57,10 @@ describe('initialPetBounds', () => {
 })
 
 describe('resizeToModelBounds', () => {
-  it('keeps the model bottom-center anchored', () => {
+  it('keeps the model bottom-right anchored', () => {
     expect(
       resizeToModelBounds({ x: 800, y: 200, width: 200, height: 500 }, { width: 300, height: 700 }, WORK_AREA)
-    ).toEqual({ x: 750, y: 0, width: 300, height: 700 })
+    ).toEqual({ x: 700, y: 0, width: 300, height: 700 })
   })
 
   it('rounds fractional metrics and clamps to the work area', () => {
@@ -70,7 +70,7 @@ describe('resizeToModelBounds', () => {
         { width: 300.4, height: 240.6 },
         WORK_AREA
       )
-    ).toEqual({ x: 1125, y: 639, width: 300, height: 241 })
+    ).toEqual({ x: 1100, y: 639, width: 300, height: 241 })
   })
 })
 

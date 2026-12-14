@@ -166,6 +166,16 @@ describe('Pet hover menu', () => {
     expect(screen.getByRole('button', { name: '完整对话' })).toBeEnabled()
   })
 
+  it('anchors the menu above the model head', async () => {
+    live2d.loadLive2DModel.mockResolvedValue(loadedModel({ ...metrics, headAnchor: { x: 320, y: 640 } }))
+    render(<PetApp />)
+
+    const canvas = await screen.findByRole('button', { name: 'Live2D 桌宠' })
+    await waitFor(() => expect(canvas).toHaveAttribute('data-model-ready', 'true'))
+    const menu = screen.getByRole('navigation', { hidden: true })
+    await waitFor(() => expect(menu.parentElement).toHaveStyle({ left: '113px', top: '386px' }))
+  })
+
   it('falls back from a missing nod motion to a generic click reaction', async () => {
     const playExperience = vi.fn().mockResolvedValue(true)
     const model = loadedModel()
@@ -278,9 +288,10 @@ describe('PetApp', () => {
     expect(await screen.findByTestId('pet-ready')).toBeInTheDocument()
     await waitFor(() =>
       expect(apiBridge.setPetBounds).toHaveBeenCalledWith({
-        width: 220,
-        height: 228,
-        config: runtime.window
+        width: 336,
+        height: 228 + 320,
+        config: runtime.window,
+        panel: { width: 452, height: 648, side: 'left' }
       })
     )
     await waitFor(() =>
@@ -290,6 +301,20 @@ describe('PetApp', () => {
         true
       )
     )
+  })
+
+  it('places the model stage by the base window offset', async () => {
+    live2d.loadLive2DModel.mockResolvedValue(loadedModel())
+    apiBridge.setPetBounds.mockResolvedValueOnce({ baseOffset: { x: 12, y: 34 } })
+
+    render(<PetApp />)
+
+    const canvas = await screen.findByRole('button', { name: 'Live2D 桌宠' })
+    await waitFor(() => expect(canvas).toHaveAttribute('data-model-ready', 'true'))
+    await waitFor(() =>
+      expect(canvas.parentElement?.parentElement).toHaveStyle({ left: '12px', height: '548px' })
+    )
+    expect(canvas.parentElement).toHaveStyle({ width: '220px', height: '228px' })
   })
 
   it('does not commit when the runtime reports that Idle did not start', async () => {

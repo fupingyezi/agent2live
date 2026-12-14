@@ -25,7 +25,8 @@ describe('TaskCompleteBubble', () => {
 
   it('shows a single project completion', () => {
     render(<TaskCompleteBubble completions={[first]} onDismiss={vi.fn()} />)
-    expect(screen.getByText('项目 A 已完成')).toBeInTheDocument()
+    expect(screen.getByText('Claude Code · 项目 A')).toBeInTheDocument()
+    expect(screen.getByText('任务已完成')).toBeInTheDocument()
   })
 
   it('aggregates multiple completions and dismisses the whole batch', () => {

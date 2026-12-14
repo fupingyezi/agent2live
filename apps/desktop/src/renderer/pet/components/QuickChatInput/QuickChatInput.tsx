@@ -1,4 +1,5 @@
 import React, { useRef } from 'react'
+import { Send } from 'lucide-react'
 import { Button } from '@agent2live/ui-kit'
 import styles from './QuickChatInput.module.scss'
 
@@ -12,7 +13,7 @@ export interface QuickChatInputProps {
   onOpenSettings(): void
 }
 
-/** 268×48 输入框；组合输入期间不把 Enter 当成发送。 */
+/** 268×48 输入框，右侧为 30×30 圆形发送按钮；组合输入期间不把 Enter 当成发送。 */
 export const QuickChatInput: React.FC<QuickChatInputProps> = ({
   value,
   disabled = false,
@@ -52,6 +53,16 @@ export const QuickChatInput: React.FC<QuickChatInputProps> = ({
           }
         }}
       />
+      <Button
+        size="icon"
+        variant="primary"
+        className={styles.send}
+        aria-label="发送"
+        disabled={disabled || value.trim().length === 0}
+        onClick={onSubmit}
+      >
+        <Send size={16} aria-hidden="true" />
+      </Button>
       {error === null ? null : (
         <div className={styles.error}>
           <span>{error}</span>

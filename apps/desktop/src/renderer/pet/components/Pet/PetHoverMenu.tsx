@@ -1,6 +1,6 @@
 import React from 'react'
-import { Button, Tooltip } from '@agent2live/ui-kit'
 import { Activity, MessageCircle, MessagesSquare } from 'lucide-react'
+import { Button, Tooltip } from '@agent2live/ui-kit'
 import styles from './pet.module.scss'
 
 export type PetHoverPanel = 'chat' | 'status' | 'conversation'
@@ -18,14 +18,14 @@ const ITEMS: Array<{
   disabledReason?: string
   icon: React.ReactNode
 }> = [
-  { id: 'chat', label: '聊天', icon: <MessageCircle size={16} /> },
+  { id: 'chat', label: '聊天', icon: <MessageCircle size={16} aria-hidden="true" /> },
   {
     id: 'status',
     label: '任务状态',
     disabledReason: '任务监听未接入',
-    icon: <Activity size={16} />
+    icon: <Activity size={16} aria-hidden="true" />
   },
-  { id: 'conversation', label: '完整对话', icon: <MessagesSquare size={16} /> }
+  { id: 'conversation', label: '完整对话', icon: <MessagesSquare size={16} aria-hidden="true" /> }
 ]
 
 export const PetHoverMenu: React.FC<PetHoverMenuProps> = ({ visible, enabled, activePanel, onSelect }) => (
@@ -36,8 +36,9 @@ export const PetHoverMenu: React.FC<PetHoverMenuProps> = ({ visible, enabled, ac
     aria-label="桌宠快捷入口"
     aria-hidden={visible ? undefined : 'true'}
   >
-    {ITEMS.map((item) => (
-      <Tooltip key={item.id} label={enabled[item.id] ? item.label : (item.disabledReason ?? item.label)}>
+    {ITEMS.map((item) => {
+      const label = enabled[item.id] ? item.label : (item.disabledReason ?? item.label)
+      const button = (
         <Button
           size="icon"
           variant="secondary"
@@ -50,7 +51,15 @@ export const PetHoverMenu: React.FC<PetHoverMenuProps> = ({ visible, enabled, ac
         >
           {item.icon}
         </Button>
-      </Tooltip>
-    ))}
+      )
+      // 快捷聊天打开时列体直接悬在入口上方，提示气泡会盖住输入框，此时不再展示。
+      return activePanel === 'chat' ? (
+        <React.Fragment key={item.id}>{button}</React.Fragment>
+      ) : (
+        <Tooltip key={item.id} label={label}>
+          {button}
+        </Tooltip>
+      )
+    })}
   </nav>
 )

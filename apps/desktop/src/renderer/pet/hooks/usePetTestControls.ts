@@ -13,7 +13,11 @@ export function usePetTestControls(model: LoadedLive2D | null): void {
       resume() {
         model.app.ticker.start()
       },
-      hitTest: (x, y) => model.hitTest(x, y)
+      hitTest: (x, y) => {
+        const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="pet-canvas"]')
+        const rect = canvas?.getBoundingClientRect()
+        return model.hitTest(x - (rect?.left ?? 0), y - (rect?.top ?? 0))
+      }
     }
     return () => {
       delete window.__agent2liveTest

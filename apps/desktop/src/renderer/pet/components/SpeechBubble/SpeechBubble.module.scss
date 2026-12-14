@@ -1,35 +1,86 @@
 .bubble {
-  position: absolute;
-  bottom: 56px;
-  left: 0;
+  position: relative;
   display: flex;
-  width: 268px;
-  max-height: 160px;
+  width: 100%;
   flex-direction: column;
   gap: var(--a2l-space-2);
   overflow: hidden;
-  padding: var(--a2l-space-3);
+  padding: 10px 12px;
   color: var(--a2l-color-text);
+  font-family: var(--a2l-font-sans);
   font-size: var(--a2l-text-body-sm-size);
   line-height: var(--a2l-text-body-sm-line);
-  background: var(--a2l-color-surface);
-  border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-lg);
-  box-shadow: var(--a2l-shadow-popover);
+  background: var(--a2l-color-pet-gradient);
+  border: var(--a2l-border-width) solid var(--a2l-color-pet-border-veil);
+  border-radius: var(--a2l-radius-chat-bubble);
+  box-shadow: var(--a2l-shadow-pet-float);
   pointer-events: auto;
 }
 
 .body {
+  max-height: calc(var(--a2l-text-body-sm-line) * 3);
   min-height: 0;
   overflow: hidden;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
+.cursor {
+  display: inline-block;
+  width: 2px;
+  height: 11px;
+  margin-left: 2px;
+  vertical-align: -1px;
+  background: var(--a2l-color-accent);
+  animation: cursor-blink 1s steps(2, start) infinite;
+}
+
+@keyframes cursor-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0;
+  }
+}
+
+.expand {
+  align-self: flex-start;
+  height: auto;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--a2l-color-accent-strong);
+  font-size: var(--a2l-text-meta-size);
+  line-height: 15px;
+}
+
+.footer {
+  width: 100%;
+  display: flex;
+  justify-content: right;
+}
+
+.close {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0;
+  border: var(--a2l-border-width) solid var(--a2l-color-pet-border-veil-strong);
+  border-radius: var(--a2l-radius-pill);
+  background: var(--a2l-color-surface);
+  box-shadow: var(--a2l-shadow-pet-chip);
+  color: var(--a2l-color-text-muted);
+}
+
 .thinking {
   display: flex;
-  align-items: center;
-  color: var(--a2l-color-text-secondary);
+  pointer-events: auto;
 }
 
 .error {

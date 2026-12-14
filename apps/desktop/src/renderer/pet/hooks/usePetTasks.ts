@@ -93,6 +93,10 @@ export function usePetTasks(petId: string) {
     setCompletions((current) => current.filter((item) => item.id !== id))
   }, [])
 
+  const refresh = useCallback((): void => {
+    void queryClient.invalidateQueries({ queryKey: petTaskKeys.tasks(petId) })
+  }, [petId, queryClient])
+
   return {
     available: tasksQuery.data?.available ?? false,
     items: (tasksQuery.data?.items ?? []) as PetTaskDto[],
@@ -100,6 +104,7 @@ export function usePetTasks(petId: string) {
     settings: (settingsQuery.data ?? null) as PetMonitorSettings | null,
     completions,
     dismissCompletion,
+    refresh,
     patch,
     busy: patch.isPending,
     error:

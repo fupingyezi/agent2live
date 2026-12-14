@@ -1,31 +1,43 @@
 .input {
   position: relative;
-  width: 268px;
+  width: 100%;
   min-height: 48px;
   background: var(--a2l-color-surface);
-  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border: var(--a2l-border-width) solid var(--a2l-color-input-border);
   border-radius: var(--a2l-radius-lg);
-  box-shadow: var(--a2l-shadow-popover);
+  box-shadow: var(--a2l-shadow-pet-float);
   pointer-events: auto;
 }
 
 .textarea {
+  display: block;
   width: 100%;
-  min-height: 48px;
+  min-height: 46px;
   max-height: 96px;
-  padding: 13px var(--a2l-space-4);
+  padding: 14.5px 52px 14.5px 12px;
   resize: none;
   color: var(--a2l-color-text);
-  font: inherit;
+  font-family: var(--a2l-font-sans);
   font-size: var(--a2l-text-body-sm-size);
-  line-height: 22px;
+  line-height: 17px;
   background: transparent;
   border: 0;
   outline: none;
 }
 
 .textarea::placeholder {
-  color: var(--a2l-color-text-muted);
+  color: var(--a2l-color-text-faint);
+}
+
+.send {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--a2l-radius-pill);
 }
 
 .error {

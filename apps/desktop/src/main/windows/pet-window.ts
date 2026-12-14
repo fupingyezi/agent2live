@@ -291,6 +291,11 @@ export class PetWindowController {
 
   getState(): PetWindowState {
     const window = this.getWindow()
+    const bounds = window === null ? zeroBounds() : window.getBounds()
+    const baseOffset =
+      window === null || this.base === null
+        ? { x: 0, y: 0 }
+        : { x: this.base.x - bounds.x, y: this.base.y - bounds.y }
     return {
       visible: window !== null && window.isVisible(),
       clickThrough: window === null ? true : this.clickThrough,
@@ -298,7 +303,8 @@ export class PetWindowController {
       transparent: window !== null && PET_TRANSPARENT,
       focused: window !== null && window.isFocused(),
       displayId: this.displayId ?? -1,
-      bounds: window === null ? zeroBounds() : window.getBounds()
+      bounds,
+      baseOffset
     }
   }
 

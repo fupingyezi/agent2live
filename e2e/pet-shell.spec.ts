@@ -2,6 +2,12 @@ import { test, expect } from '@playwright/test'
 import type { ElectronApplication } from '@playwright/test'
 import { rmSync } from 'node:fs'
 import type { PetWindowState } from '../apps/desktop/src/shared/ipc-contracts'
+import {
+  PET_WINDOW_PANEL_STACK_HEIGHT,
+  PET_WINDOW_PANEL_ZONE_WIDTH,
+  PET_WINDOW_STACK_WIDTH,
+  PET_WINDOW_TOP_RESERVE
+} from '../apps/desktop/src/shared/pet-window-layout'
 import { ApiClient } from './helpers/api'
 import { launchStudio } from './helpers/app'
 import { resizeToBaseline } from './helpers/axe'
@@ -75,8 +81,18 @@ async function expectPetBoundsToMatchMetrics(
     width: state.bounds.width,
     height: state.bounds.height
   })
-  expect(state.bounds.width).toBe(Math.min(metrics.viewportWidth, workArea.width))
-  expect(state.bounds.height).toBe(Math.min(metrics.viewportHeight, workArea.height))
+  expect(state.bounds.width).toBe(
+    Math.min(
+      Math.max(metrics.viewportWidth, PET_WINDOW_STACK_WIDTH) + PET_WINDOW_PANEL_ZONE_WIDTH,
+      workArea.width
+    )
+  )
+  expect(state.bounds.height).toBe(
+    Math.min(
+      Math.max(metrics.viewportHeight + PET_WINDOW_TOP_RESERVE, PET_WINDOW_PANEL_STACK_HEIGHT),
+      workArea.height
+    )
+  )
   expect(metrics.viewportWidth).toBeGreaterThanOrEqual(Math.ceil(metrics.modelWidth))
   expect(metrics.viewportHeight).toBeGreaterThanOrEqual(Math.ceil(metrics.modelHeight))
 }

@@ -2,29 +2,93 @@
   position: absolute;
   z-index: 25;
   display: flex;
-  min-width: 148px;
-  max-width: 268px;
   box-sizing: border-box;
   flex-direction: column;
   gap: 2px;
-  padding: var(--a2l-space-2) var(--a2l-space-3);
-  color: var(--a2l-color-text-secondary);
+  padding: 5px;
   font-family: var(--a2l-font-sans);
-  font-size: var(--a2l-text-meta-size);
-  line-height: var(--a2l-text-meta-line);
-  background: var(--a2l-color-surface);
-  border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-pill);
-  box-shadow: var(--a2l-shadow-popover);
+  background: var(--a2l-color-pet-surface-glass);
+  border: var(--a2l-border-width) solid var(--a2l-color-pet-border-veil);
+  border-radius: var(--a2l-radius-card-sm);
+  box-shadow: var(--a2l-shadow-pet-float);
   pointer-events: auto;
 }
 
-.line {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 4px 0 7px;
+  border-radius: var(--a2l-radius-sm);
+  font-size: var(--a2l-text-meta-size);
+  line-height: 11px;
   white-space: nowrap;
 }
 
-.more {
+.dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--a2l-radius-pill);
+  background: var(--a2l-color-accent);
+  box-shadow: var(--a2l-shadow-pet-dot);
+
+  &[data-status='waiting'] {
+    background: var(--a2l-color-warning);
+    box-shadow: var(--a2l-shadow-pet-dot-warn);
+  }
+
+  &[data-status='failed'] {
+    background: var(--a2l-color-danger);
+    box-shadow: none;
+  }
+
+  &[data-status='completed'],
+  &[data-status='cancelled'],
+  &[data-status='unknown'] {
+    background: var(--a2l-color-pet-dot-idle);
+    box-shadow: none;
+  }
+}
+
+.agent {
+  color: var(--a2l-color-text);
+}
+
+.project {
+  color: var(--a2l-color-text-faint);
+}
+
+.state {
+  margin-left: 6px;
   color: var(--a2l-color-text-muted);
+}
+
+.time {
+  margin-left: auto;
+  color: var(--a2l-color-text-faint);
+}
+
+.more {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 4px 0 7px;
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-meta-size);
+  line-height: 16px;
+}
+
+.moreIcon {
+  color: var(--a2l-color-text-muted);
+}
+
+.note {
+  padding: 3px 7px;
+  color: var(--a2l-color-text-secondary);
+  font-size: var(--a2l-text-meta-size);
+  line-height: 17px;
+  white-space: nowrap;
 }

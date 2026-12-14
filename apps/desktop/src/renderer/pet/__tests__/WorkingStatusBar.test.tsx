@@ -56,4 +56,24 @@ describe('WorkingStatusBar', () => {
     expect(screen.queryByText(/项目 C/)).not.toBeInTheDocument()
     expect(screen.getByText('其余 1 个')).toBeInTheDocument()
   })
+
+  it('renders agent, state and elapsed time per row', () => {
+    render(<WorkingStatusBar available items={[task()]} />)
+    expect(screen.getByText('Claude Code')).toBeInTheDocument()
+    expect(screen.getByText('工作中')).toBeInTheDocument()
+    expect(screen.getByText('00:00:01')).toBeInTheDocument()
+  })
+
+  it('shows the completion clock time for finished tasks', () => {
+    const completedAt = '2026-01-01T02:31:00.000Z'
+    render(
+      <WorkingStatusBar
+        available
+        items={[{ ...task(), id: 'extt_done', status: 'completed', completedAt, durationMs: 60000 }]}
+      />
+    )
+    const expected = new Date(completedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    expect(screen.getByText('已完成')).toBeInTheDocument()
+    expect(screen.getByText(expected)).toBeInTheDocument()
+  })
 })

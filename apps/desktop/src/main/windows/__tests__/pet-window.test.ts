@@ -210,10 +210,12 @@ describe('PetWindowController panel geometry', () => {
     })
 
     expect(expanded.bounds).toEqual({ x: 0, y: 44, width: 450, height: 636 })
+    expect(expanded.baseOffset).toEqual({ x: 100, y: 156 })
     expect(window.setBounds).toHaveBeenLastCalledWith(expanded.bounds)
 
     const collapsed = controller.setBounds({ width: 320, height: 480, config, panel: null })
     expect(collapsed.bounds).toEqual({ x: 100, y: 200, width: 320, height: 480 })
+    expect(collapsed.baseOffset).toEqual({ x: 0, y: 0 })
   })
 
   it('rejects non-positive or oversized panel requests', () => {

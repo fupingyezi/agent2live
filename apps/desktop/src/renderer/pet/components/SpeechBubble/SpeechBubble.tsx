@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Button } from '@agent2live/ui-kit'
+import { X } from 'lucide-react'
+import { Button, Icon } from '@agent2live/ui-kit'
 import type { PetChatRunStatus } from '../../hooks'
 import { ThinkingIcon } from '../ThinkingIcon'
 import styles from './SpeechBubble.module.scss'
@@ -9,16 +10,18 @@ export interface SpeechBubbleProps {
   status: PetChatRunStatus
   error?: string | null
   onExpand(): void
+  onClose(): void
   onRetry(): void
   onOpenSettings(): void
 }
 
-/** 底部锚定、向上增长；超出 160px 时只保留滚动与“查看全文”入口。 */
+/** 思考中显示独立圆点胶囊；回复气泡正文最多 3 行，超出提供“查看全文”，流式时尾部带光标。 */
 export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
   text,
   status,
   error = null,
   onExpand,
+  onClose,
   onRetry,
   onOpenSettings
 }) => {
@@ -31,6 +34,14 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
   }, [text, status])
 
   if (text.length === 0 && error === null && status !== 'thinking') return null
+
+  if (text.length === 0 && error === null) {
+    return (
+      <div className={styles.thinking} data-interactive="true">
+        <ThinkingIcon />
+      </div>
+    )
+  }
 
   return (
     <section
@@ -48,21 +59,18 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
           </Button>
         </div>
       )}
-      {text.length === 0 ? (
-        status === 'thinking' ? (
-          <div className={styles.thinking}>
-            <ThinkingIcon />
-          </div>
-        ) : null
-      ) : (
+      {text.length !== 0 && (
         <>
           <div ref={bodyRef} className={styles.body}>
             {text}
+            {status === 'streaming' ? <span className={styles.cursor} aria-hidden="true" /> : null}
           </div>
           {overflow ? (
-            <Button size="sm" variant="quiet" onClick={onExpand}>
-              查看全文
-            </Button>
+            <div className={styles.footer}>
+              <Button size="sm" variant="quiet" className={styles.expand} onClick={onExpand}>
+                查看全文
+              </Button>
+            </div>
           ) : null}
         </>
       )}
@@ -71,6 +79,9 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
           重试
         </Button>
       ) : null}
+      <Icon interactive className={styles.close!} aria-label="收起回复" onClick={onClose}>
+        <X size={16} aria-hidden="true" />
+      </Icon>
     </section>
   )
 }

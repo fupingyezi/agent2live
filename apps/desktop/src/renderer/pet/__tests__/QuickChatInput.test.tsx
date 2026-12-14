@@ -2,6 +2,7 @@
 import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import '@testing-library/jest-dom/vitest'
 import { QuickChatInput } from '../components/QuickChatInput'
 
 function renderInput(onSubmit = vi.fn(), onClose = vi.fn()) {
@@ -40,5 +41,33 @@ describe('QuickChatInput', () => {
     expect(onSubmit).toHaveBeenCalledOnce()
     fireEvent.keyDown(input, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('sends from the round button and disables it without draft', () => {
+    const onSubmit = vi.fn()
+    const { rerender } = render(
+      <QuickChatInput
+        value="你好"
+        onChange={vi.fn()}
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+        onOpenSettings={vi.fn()}
+      />
+    )
+    const send = screen.getByRole('button', { name: '发送' })
+    expect(send).toBeEnabled()
+    fireEvent.click(send)
+    expect(onSubmit).toHaveBeenCalledOnce()
+
+    rerender(
+      <QuickChatInput
+        value="  "
+        onChange={vi.fn()}
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+        onOpenSettings={vi.fn()}
+      />
+    )
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
   })
 })

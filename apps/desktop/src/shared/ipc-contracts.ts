@@ -30,6 +30,11 @@ export interface PetWindowBounds {
   height: number
 }
 
+export interface PetWindowOffset {
+  x: number
+  y: number
+}
+
 export interface PetWindowState {
   visible: boolean
   clickThrough: boolean
@@ -38,6 +43,7 @@ export interface PetWindowState {
   focused: boolean
   displayId: number
   bounds: PetWindowBounds
+  baseOffset: PetWindowOffset
 }
 
 export interface OpenPetOptions {

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PetRuntimeDto, PetWindowConfig } from '@agent2live/contracts'
 import type { Live2DMetrics } from '@agent2live/live2d-runtime'
+import { petWindowBaseSize, PET_WINDOW_PANEL_ZONE, type PetWindowOffset } from '@desktop/shared'
 import { commitPetLaunch, failPetLaunch } from '../api'
+import { baseOffsetFromState } from '../pet-window-layout'
 import type { PetRuntimeLoader } from './usePetRuntime'
 
 const RECOVERY_BOUNDS = { width: 320, height: 112 }
@@ -39,7 +41,7 @@ async function showRecoveryBounds(config: PetWindowConfig): Promise<void> {
 export interface PetWindowBinding {
   hasPreviousFrame: boolean
   error: unknown | null
-  metrics(metrics: Live2DMetrics): Promise<void>
+  metrics(metrics: Live2DMetrics): Promise<PetWindowOffset>
   ready(idleReady: boolean): Promise<void>
   failed(error: unknown): void
   retry(): void
@@ -68,15 +70,16 @@ export function usePetWindowBinding(
     }
   }, [])
 
-  const metrics = useCallback(async (next: Live2DMetrics): Promise<void> => {
+  const metrics = useCallback(async (next: Live2DMetrics): Promise<PetWindowOffset> => {
     const runtime = runtimeRef.current
     if (runtime === null) throw new Error('PET_RUNTIME_UNAVAILABLE')
-    await window.agent2live.setPetBounds({
-      width: next.viewport.width,
-      height: next.viewport.height,
-      config: runtime.window
+    const state = await window.agent2live.setPetBounds({
+      ...petWindowBaseSize(next.viewport),
+      config: runtime.window,
+      panel: PET_WINDOW_PANEL_ZONE
     })
     await window.agent2live.setPetInteractive(!runtime.window.clickThrough)
+    return baseOffsetFromState(state)
   }, [])
 
   const ready = useCallback(async (idleReady: boolean) => {

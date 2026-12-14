@@ -20,6 +20,7 @@ describe('SpeechBubble', () => {
         text="很长的回复"
         status="done"
         onExpand={onExpand}
+        onClose={vi.fn()}
         onRetry={vi.fn()}
         onOpenSettings={vi.fn()}
       />
@@ -29,9 +30,33 @@ describe('SpeechBubble', () => {
     expect(onExpand).toHaveBeenCalledOnce()
   })
 
+  it('closes from the bubble chip', () => {
+    const onClose = vi.fn()
+    render(
+      <SpeechBubble
+        text="回复内容"
+        status="done"
+        onExpand={vi.fn()}
+        onClose={onClose}
+        onRetry={vi.fn()}
+        onOpenSettings={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '收起回复' }))
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
   it('shows the thinking indicator before the first token', () => {
     render(
-      <SpeechBubble text="" status="thinking" onExpand={vi.fn()} onRetry={vi.fn()} onOpenSettings={vi.fn()} />
+      <SpeechBubble
+        text=""
+        status="thinking"
+        onExpand={vi.fn()}
+        onClose={vi.fn()}
+        onRetry={vi.fn()}
+        onOpenSettings={vi.fn()}
+      />
     )
 
     expect(screen.getByRole('status', { name: '思考中' })).toBeVisible()

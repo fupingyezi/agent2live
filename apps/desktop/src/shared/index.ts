@@ -7,5 +7,17 @@ export type {
   PetPanelRequest,
   PetWindowBounds,
   PetWindowBoundsInput,
+  PetWindowOffset,
   PetWindowState
 } from './ipc-contracts'
+
+/** 桌宠窗口顶部菜单预留区与基准尺寸换算。 */
+export {
+  PET_WINDOW_MENU_ZONE,
+  PET_WINDOW_PANEL_STACK_HEIGHT,
+  PET_WINDOW_PANEL_ZONE,
+  PET_WINDOW_PANEL_ZONE_WIDTH,
+  PET_WINDOW_STACK_WIDTH,
+  PET_WINDOW_TOP_RESERVE,
+  petWindowBaseSize
+} from './pet-window-layout'

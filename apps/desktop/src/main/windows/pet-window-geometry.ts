@@ -83,7 +83,7 @@ export function initialPetBounds(
   )
 }
 
-/** 模型重新测量时保持底部中点不动，避免人物在缩放后跳动。 */
+/** 模型重新测量时保持窗口右下角不动：宠物贴右下，面板区固定向左扩展。 */
 export function resizeToModelBounds(
   current: PetWindowRect,
   baseSize: PetWindowSize,
@@ -92,7 +92,7 @@ export function resizeToModelBounds(
   const size = roundedSize(baseSize, workArea)
   return clampRect(
     {
-      x: current.x + current.width / 2 - size.width / 2,
+      x: current.x + current.width - size.width,
       y: current.y + current.height - size.height,
       ...size
     },

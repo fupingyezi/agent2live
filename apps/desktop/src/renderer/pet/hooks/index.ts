@@ -17,7 +17,7 @@ export { usePetMotion } from './usePetMotion'
 export type { PetMotionActions } from './usePetMotion'
 
 /** 快捷聊天、任务状态和完整对话面板的开合。 */
-export { PET_PANEL_REQUESTS, usePetPanels } from './usePetPanels'
+export { usePetPanels } from './usePetPanels'
 
 export type { PetPanel, PetPanelsController, UsePetPanelsOptions } from './usePetPanels'
 

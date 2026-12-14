@@ -1,18 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PetRuntimeDto } from '@agent2live/contracts'
-import type { PetPanelRequest } from '@desktop/shared'
+import { petWindowBaseSize, PET_WINDOW_PANEL_ZONE, type PetWindowOffset } from '@desktop/shared'
+import { baseOffsetFromState } from '../pet-window-layout'
 
 export type PetPanel = 'chat' | 'status' | 'conversation' | null
-
-export const PET_PANEL_REQUESTS: Record<Exclude<PetPanel, null>, PetPanelRequest> = {
-  chat: { width: 320, height: 240, side: 'above' },
-  status: { width: 360, height: 398, side: 'above' },
-  conversation: { width: 450, height: 636, side: 'above' }
-}
 
 export interface UsePetPanelsOptions {
   runtime: PetRuntimeDto
   baseSize: { width: number; height: number }
+  onBaseOffset?(offset: PetWindowOffset): void
 }
 
 export interface PetPanelsController {
@@ -21,34 +17,34 @@ export interface PetPanelsController {
   closePanel(): Promise<void>
 }
 
-export function usePetPanels({ runtime, baseSize }: UsePetPanelsOptions): PetPanelsController {
+/** 窗口按全部内容同时可见恒定计算，面板开合只同步窗口并切换交互态。 */
+export function usePetPanels({ runtime, baseSize, onBaseOffset }: UsePetPanelsOptions): PetPanelsController {
   const [panel, setPanel] = useState<PetPanel>(null)
   const panelRef = useRef<PetPanel>(null)
   const baseSizeRef = useRef(baseSize)
   baseSizeRef.current = baseSize
   panelRef.current = panel
 
-  const applyPanel = useCallback(
-    async (request: PetPanelRequest | null): Promise<void> => {
-      const size = baseSizeRef.current
-      if (size.width <= 0 || size.height <= 0) return
-      await window.agent2live.setPetBounds({
-        width: size.width,
-        height: size.height,
-        config: runtime.window,
-        panel: request
-      })
-      await window.agent2live.setPetInteractive(request === null ? !runtime.window.clickThrough : true)
-    },
-    [runtime.window]
-  )
+  const syncWindow = useCallback(async (): Promise<void> => {
+    const size = baseSizeRef.current
+    if (size.width <= 0 || size.height <= 0) return
+    const base = petWindowBaseSize(size)
+    const state = await window.agent2live.setPetBounds({
+      width: base.width,
+      height: base.height,
+      config: runtime.window,
+      panel: PET_WINDOW_PANEL_ZONE
+    })
+    onBaseOffset?.(baseOffsetFromState(state))
+  }, [runtime.window, onBaseOffset])
 
   const closePanel = useCallback(async (): Promise<void> => {
     if (panelRef.current === null) return
     panelRef.current = null
     setPanel(null)
-    await applyPanel(null)
-  }, [applyPanel])
+    await syncWindow()
+    await window.agent2live.setPetInteractive(!runtime.window.clickThrough)
+  }, [runtime.window.clickThrough, syncWindow])
 
   const openPanel = useCallback(
     async (next: Exclude<PetPanel, null>): Promise<void> => {
@@ -56,12 +52,12 @@ export function usePetPanels({ runtime, baseSize }: UsePetPanelsOptions): PetPan
         await closePanel()
         return
       }
-      if (panelRef.current !== null) await applyPanel(null)
       panelRef.current = next
       setPanel(next)
-      await applyPanel(PET_PANEL_REQUESTS[next])
+      await syncWindow()
+      await window.agent2live.setPetInteractive(true)
     },
-    [applyPanel, closePanel]
+    [closePanel, syncWindow]
   )
 
   useEffect(() => {
@@ -80,12 +76,6 @@ export function usePetPanels({ runtime, baseSize }: UsePetPanelsOptions): PetPan
       window.removeEventListener('pointerdown', onPointerDown, true)
     }
   }, [closePanel])
-
-  useEffect(() => {
-    return () => {
-      if (panelRef.current !== null) void applyPanel(null)
-    }
-  }, [applyPanel])
 
   return { panel, openPanel, closePanel }
 }

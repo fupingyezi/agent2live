@@ -1,5 +1,5 @@
 import React from 'react'
-import { Clock3, History, MessageCirclePlus, MoreHorizontal, Send } from 'lucide-react'
+import { Clock3, History, MessageCirclePlus, MoreHorizontal, Send, X } from 'lucide-react'
 import {
   Button,
   Banner,
@@ -21,6 +21,8 @@ import type { AgentSessionSummaryDto } from '@agent2live/contracts'
 
 export interface AgentChatProps {
   title: string
+  /** 覆盖线程模式的默认副标题；历史模式始终展示会话总数。 */
+  subtitle?: string
   sessions: AgentSessionSummaryDto[]
   currentSessionId: string | null
   draft: string
@@ -32,6 +34,7 @@ export interface AgentChatProps {
   onNew(): void
   onSelect(sessionId: string): void
   onSubmit(): void
+  onClose?(): void
   onRenameSession?(sessionId: string, title: string): void
   onDeleteSession?(sessionId: string): void
   onManageModels?(): void
@@ -151,6 +154,7 @@ function historyGroups(rows: readonly HistoryRow[], now: number): ChatHistoryGro
 /** 阶段通用的多会话 Agent 卡片；会话创建由宿主在首次发送时触发。 */
 export const AgentChat: React.FC<AgentChatProps> = ({
   title,
+  subtitle,
   sessions,
   currentSessionId,
   draft,
@@ -160,6 +164,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   submitLabel,
   onDraftChange,
   onNew,
+  onClose,
   onSelect,
   onSubmit,
   onRenameSession,
@@ -286,7 +291,7 @@ export const AgentChat: React.FC<AgentChatProps> = ({
       <ChatPanel
         title={title}
         {...(className === undefined ? {} : { className })}
-        subtitle={historyOpen ? `共 ${String(allRows.length)} 条` : '当前对话'}
+        subtitle={historyOpen ? `共 ${String(allRows.length)} 条` : (subtitle ?? '当前对话')}
         leading={<ChatAssistantMark />}
         mode={historyOpen ? 'history' : 'thread'}
         {...(context === undefined ? {} : { context })}
@@ -347,6 +352,13 @@ export const AgentChat: React.FC<AgentChatProps> = ({
                 </Icon>
               }
             />
+            <>
+              {onClose && (
+                <Icon interactive aria-label="收起对话" onClick={onClose}>
+                  <X size={16} aria-hidden="true" />
+                </Icon>
+              )}
+            </>
           </>
         }
         composer={

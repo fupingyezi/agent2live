@@ -5,6 +5,19 @@
   background: transparent;
 }
 
+.base {
+  position: absolute;
+  bottom: 0;
+  pointer-events: none;
+}
+
+.stage {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  pointer-events: none;
+}
+
 .canvas {
   position: absolute;
   top: 0;
@@ -30,7 +43,6 @@
   display: flex;
   align-items: center;
   gap: var(--a2l-space-2);
-  padding: var(--a2l-space-2) var(--a2l-space-1) var(--a2l-space-4);
   opacity: 1;
   pointer-events: auto;
   transition:
@@ -50,24 +62,35 @@
   min-width: 32px;
   height: 32px;
   padding: 0;
-  border: 1px solid var(--a2l-color-border);
+  border: var(--a2l-border-width) solid var(--a2l-color-pet-border-veil);
   border-radius: var(--a2l-radius-pill);
-  background: var(--a2l-color-surface);
-  box-shadow: var(--a2l-shadow-popover);
-  color: var(--a2l-color-text-secondary);
+  background: var(--a2l-color-pet-surface-veil);
+  box-shadow: var(--a2l-shadow-pet-entry);
+  color: var(--a2l-color-text-muted);
 
   &:disabled {
     opacity: 1;
   }
+
+  &[aria-expanded='true'] {
+    border-color: var(--a2l-color-accent-pill-border);
+    background: var(--a2l-color-accent-soft);
+    box-shadow: var(--a2l-shadow-pet-entry-active);
+    color: var(--a2l-color-accent);
+  }
 }
 
+/* 快捷聊天列挂在菜单锚点上：整体居中于桌宠轴线，底部距入口按钮 8px。 */
 .quickChat {
   position: absolute;
-  z-index: 40;
-  bottom: 0;
-  left: 0;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  display: flex;
   width: 268px;
-  height: 216px;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  transform: translateX(-50%);
   pointer-events: auto;
 }
 
@@ -75,37 +98,41 @@
   position: absolute;
   z-index: 20;
   top: 4px;
-  left: 4px;
+  left: 50%;
   display: flex;
-  width: min(312px, calc(100% - 8px));
+  width: 278px;
   box-sizing: border-box;
   flex-direction: column;
-  gap: var(--a2l-space-2);
-  padding: var(--a2l-space-3);
-  border: var(--a2l-border-width) solid var(--a2l-color-border);
-  border-radius: var(--a2l-radius-modal);
-  background: var(--a2l-color-surface);
-  box-shadow: var(--a2l-shadow-popover);
+  gap: var(--a2l-space-1);
+  padding: 13px;
+  border: var(--a2l-border-width) solid var(--a2l-color-pet-border-veil);
+  border-radius: var(--a2l-radius-chat-bubble);
+  background: var(--a2l-color-pet-surface-glass);
+  box-shadow: var(--a2l-shadow-pet-float);
   color: var(--a2l-color-text);
   font-family: var(--a2l-font-sans);
   font-size: var(--a2l-text-body-sm-size);
   line-height: var(--a2l-text-body-sm-line);
+  transform: translateX(-50%);
 
   p {
     margin: 0;
-    color: var(--a2l-color-text-secondary);
+    color: var(--a2l-color-text-muted);
+    font-size: var(--a2l-text-meta-size);
+    line-height: var(--a2l-text-meta-line);
   }
 }
 
 .errorHeading {
   display: flex;
   align-items: center;
-  gap: var(--a2l-space-2);
+  gap: 6px;
   color: var(--a2l-color-text);
 }
 
 .errorActions {
   display: flex;
+  margin-top: var(--a2l-space-2);
   flex-wrap: wrap;
-  gap: var(--a2l-space-2);
+  gap: 6px;
 }

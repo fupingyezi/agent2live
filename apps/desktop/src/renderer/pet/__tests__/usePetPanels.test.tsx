@@ -46,10 +46,10 @@ describe('usePetPanels', () => {
 
     expect(result.current.panel).toBe('conversation')
     expect(bridge.setPetBounds).toHaveBeenCalledWith({
-      width: 320,
-      height: 480,
+      width: 336,
+      height: 480 + 320,
       config: windowConfig,
-      panel: { width: 450, height: 636, side: 'above' }
+      panel: { width: 452, height: 648, side: 'left' }
     })
     expect(bridge.setPetInteractive).toHaveBeenLastCalledWith(true)
 
@@ -59,11 +59,29 @@ describe('usePetPanels', () => {
 
     expect(result.current.panel).toBeNull()
     expect(bridge.setPetBounds).toHaveBeenLastCalledWith({
-      width: 320,
-      height: 480,
+      width: 336,
+      height: 480 + 320,
       config: windowConfig,
-      panel: null
+      panel: { width: 452, height: 648, side: 'left' }
     })
     expect(bridge.setPetInteractive).toHaveBeenLastCalledWith(true)
+  })
+
+  it('reports the base window offset returned for a panel request', async () => {
+    bridge.setPetBounds.mockResolvedValueOnce({ baseOffset: { x: 12, y: 34 } })
+    const onBaseOffset = vi.fn()
+    const { result } = renderHook(() =>
+      usePetPanels({
+        runtime: runtime(),
+        baseSize: { width: 320, height: 480 },
+        onBaseOffset
+      })
+    )
+
+    await act(async () => {
+      await result.current.openPanel('conversation')
+    })
+
+    expect(onBaseOffset).toHaveBeenLastCalledWith({ x: 12, y: 34 })
   })
 })
