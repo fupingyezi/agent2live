@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PetRuntimeDto } from '@agent2live/contracts'
-import { petWindowBaseSize, PET_WINDOW_PANEL_ZONE, type PetWindowOffset } from '@desktop/shared'
-import { baseOffsetFromState } from '../pet-window-layout'
+import { petWindowBaseSize, PET_WINDOW_PANEL_ZONE, type PetWindowFlip } from '@desktop/shared'
+import { flippedFromState } from '../pet-window-layout'
 
 export type PetPanel = 'chat' | 'status' | 'conversation' | null
 
 export interface UsePetPanelsOptions {
   runtime: PetRuntimeDto
   baseSize: { width: number; height: number }
-  onBaseOffset?(offset: PetWindowOffset): void
+  onFlippedChange?(flipped: PetWindowFlip): void
 }
 
 export interface PetPanelsController {
@@ -18,7 +18,11 @@ export interface PetPanelsController {
 }
 
 /** 窗口按全部内容同时可见恒定计算，面板开合只同步窗口并切换交互态。 */
-export function usePetPanels({ runtime, baseSize, onBaseOffset }: UsePetPanelsOptions): PetPanelsController {
+export function usePetPanels({
+  runtime,
+  baseSize,
+  onFlippedChange
+}: UsePetPanelsOptions): PetPanelsController {
   const [panel, setPanel] = useState<PetPanel>(null)
   const panelRef = useRef<PetPanel>(null)
   const baseSizeRef = useRef(baseSize)
@@ -35,8 +39,8 @@ export function usePetPanels({ runtime, baseSize, onBaseOffset }: UsePetPanelsOp
       config: runtime.window,
       panel: PET_WINDOW_PANEL_ZONE
     })
-    onBaseOffset?.(baseOffsetFromState(state))
-  }, [runtime.window, onBaseOffset])
+    onFlippedChange?.(flippedFromState(state))
+  }, [runtime.window, onFlippedChange])
 
   const closePanel = useCallback(async (): Promise<void> => {
     if (panelRef.current === null) return

@@ -37,9 +37,11 @@ export function usePetRuntime(): PetRuntimeLoader {
   const [runtime, setRuntime] = useState<PetRuntimeDto | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<unknown | null>(null)
-  const [retryToken, setRetryToken] = useState(0)
+  const [refreshToken, setRefreshToken] = useState(0)
+  const [reloadKey, setReloadKey] = useState(0)
+  // 事件流只刷新运行时快照；模型重载由显式重试或模型/缩放参数变化触发，窗口位置保存不重载模型。
   const refreshRuntime = useCallback(() => {
-    setRetryToken((value) => value + 1)
+    setRefreshToken((value) => value + 1)
   }, [])
 
   useEffect(
@@ -75,14 +77,15 @@ export function usePetRuntime(): PetRuntimeLoader {
         setError(reason)
       })
     return () => controller.abort()
-  }, [launchId, retryToken])
+  }, [launchId, refreshToken])
 
   usePetUpdateStream(runtime?.petId, refreshRuntime)
 
   const retry = useCallback(() => {
     setError(null)
+    setLoading(true)
+    setReloadKey((value) => value + 1)
     if (runtime !== null && launchId !== null) {
-      setLoading(true)
       void startPetLaunch(runtime.petId)
         .then((started) => {
           setLaunchId(started.launchId)
@@ -93,14 +96,8 @@ export function usePetRuntime(): PetRuntimeLoader {
         })
       return
     }
-    if (runtime !== null) {
-      setLoading(true)
-      setRetryToken((value) => value + 1)
-      return
-    }
-    setLoading(true)
-    setRetryToken((value) => value + 1)
+    setRefreshToken((value) => value + 1)
   }, [launchId, runtime])
 
-  return { launchId, runtime, loading, error, reloadKey: retryToken, retry }
+  return { launchId, runtime, loading, error, reloadKey, retry }
 }

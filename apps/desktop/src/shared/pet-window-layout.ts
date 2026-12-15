@@ -21,11 +21,10 @@ export const PET_WINDOW_STACK_WIDTH = 336
 /** 旁侧面板区高度：按最高的完整对话面板加边距预留，模型较矮时托底。 */
 export const PET_WINDOW_PANEL_STACK_HEIGHT = 648
 
-/** 窗口恒定携带的旁侧面板区扩展；窗口按全部内容同时可见计算，不随面板开合变化。 */
+/** 窗口恒定携带的侧栏面板区扩展；窗口按全部内容同时可见计算，不随面板开合变化。 */
 export const PET_WINDOW_PANEL_ZONE: PetPanelRequest = {
   width: PET_WINDOW_PANEL_ZONE_WIDTH,
-  height: PET_WINDOW_PANEL_STACK_HEIGHT,
-  side: 'left'
+  height: PET_WINDOW_PANEL_STACK_HEIGHT
 }
 
 /** 模型基准尺寸转换为窗口的宠物区尺寸：堆叠区宽度下限加上顶部总预留。 */

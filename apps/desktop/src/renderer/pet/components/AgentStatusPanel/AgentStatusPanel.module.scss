@@ -1,14 +1,13 @@
 .panel {
-  position: absolute;
+  position: relative;
   z-index: 40;
-  bottom: 50px;
-  left: 0;
   display: flex;
   width: 362px;
   height: 398px;
   box-sizing: border-box;
   flex-direction: column;
   overflow: hidden;
+  margin-bottom: 50px;
   font-family: var(--a2l-font-sans);
   background: var(--a2l-color-pet-surface-card);
   border: var(--a2l-border-width) solid var(--a2l-color-pet-border-veil);

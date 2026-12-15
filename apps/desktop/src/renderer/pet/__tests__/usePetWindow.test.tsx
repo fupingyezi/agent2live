@@ -93,6 +93,20 @@ describe('usePetWindow', () => {
     expect(bridge.movePetBy).toHaveBeenCalledWith(20, 30)
   })
 
+  it('reports the flip layout returned by a drag to the caller', async () => {
+    const onFlipChange = vi.fn()
+    bridge.movePetBy.mockResolvedValueOnce({ flipped: { horizontal: false, vertical: true } })
+    const { result } = renderHook(() => usePetWindow(options({ onFlipChange })))
+
+    act(() => {
+      result.current.onPointerDown(pointer(20, 20, window, 120, 220))
+      result.current.onPointerMove(pointer(40, 50, window, 140, 250))
+      result.current.onPointerUp(pointer(40, 50, window, 140, 250))
+    })
+
+    await vi.waitFor(() => expect(onFlipChange).toHaveBeenCalledWith({ horizontal: false, vertical: true }))
+  })
+
   it('does not start a drag from an interactive button', () => {
     const button = document.createElement('button')
     button.dataset.interactive = 'true'

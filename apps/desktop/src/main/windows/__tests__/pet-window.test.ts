@@ -175,6 +175,39 @@ describe('PetWindowController interaction', () => {
     expect(state.bounds).toEqual({ x: 140, y: 170, width: 320, height: 480 })
   })
 
+  it('flips vertically when dragged to the top so the model can reach the edge', () => {
+    const { runtime, window } = fakeRuntime()
+    const controller = new PetWindowController(runtime)
+    controller.open()
+    controller.setBounds({ width: 320, height: 480, config })
+
+    const state = controller.moveBy(0, -1000)
+
+    // 翻转后窗口顶贴工作区顶（y=0），立绘贴窗口顶，baseOffset 归零。
+    expect(state.flipped).toEqual({ horizontal: false, vertical: true })
+    expect(state.bounds.y).toBe(0)
+    expect(state.baseOffset.y).toBe(0)
+    expect(window.setBounds).toHaveBeenLastCalledWith({
+      x: 100,
+      y: 0,
+      width: 320,
+      height: 480
+    })
+  })
+
+  it('flips back vertically after the model is dragged far from the top', () => {
+    const { runtime } = fakeRuntime()
+    const controller = new PetWindowController(runtime)
+    controller.open()
+    controller.setBounds({ width: 320, height: 480, config })
+    controller.moveBy(0, -1000)
+
+    const state = controller.moveBy(0, 400)
+
+    // 下拖超过预留高度加滞回后翻回正常态，立绘重新贴宠物区底部。
+    expect(state.flipped?.vertical).toBe(false)
+  })
+
   it('switches click-through and forwards launch changes to an existing window', () => {
     const { runtime, window } = fakeRuntime()
     const controller = new PetWindowController(runtime)
@@ -195,8 +228,8 @@ describe('PetWindowController interaction', () => {
   })
 })
 
-describe('PetWindowController panel geometry', () => {
-  it('expands above the model and collapses back to the model bounds', () => {
+describe('PetWindowController panel layout', () => {
+  it('expands to the side panel zone and collapses back to the model bounds', () => {
     const { runtime, window } = fakeRuntime()
     const controller = new PetWindowController(runtime)
     controller.open()
@@ -206,18 +239,83 @@ describe('PetWindowController panel geometry', () => {
       width: 320,
       height: 480,
       config,
-      panel: { width: 450, height: 636, side: 'above' }
+      panel: { width: 450, height: 636 }
     })
 
-    expect(expanded.bounds).toEqual({ x: 0, y: 44, width: 450, height: 636 })
-    expect(expanded.baseOffset).toEqual({ x: 100, y: 156 })
+    expect(expanded.flipped).toEqual({ horizontal: true, vertical: false })
+    expect(expanded.bounds).toEqual({ x: 100, y: 44, width: 770, height: 636 })
+    expect(expanded.baseOffset).toEqual({ x: 0, y: 156 })
     expect(window.setBounds).toHaveBeenLastCalledWith(expanded.bounds)
 
     const collapsed = controller.setBounds({ width: 320, height: 480, config, panel: null })
+    expect(collapsed.flipped).toEqual({ horizontal: false, vertical: false })
     expect(collapsed.bounds).toEqual({ x: 100, y: 200, width: 320, height: 480 })
     expect(collapsed.baseOffset).toEqual({ x: 0, y: 0 })
   })
 
+  it('keeps the side panel on the left when there is room and flips it right near the edge', () => {
+    const { runtime, window } = fakeRuntime()
+    const controller = new PetWindowController(runtime)
+    const placed = { ...config, x: 900, y: 200 }
+    controller.open()
+    controller.setBounds({ width: 320, height: 480, config: placed })
+    controller.setBounds({ width: 320, height: 480, config: placed, panel: { width: 450, height: 636 } })
+
+    expect(window.getBounds()).toEqual({ x: 450, y: 44, width: 770, height: 636 })
+
+    const state = controller.moveBy(-900, 0)
+
+    expect(state.flipped).toEqual({ horizontal: true, vertical: false })
+    expect(state.bounds).toEqual({ x: 0, y: 44, width: 770, height: 636 })
+    expect(state.baseOffset.x).toBe(0)
+  })
+
+  it('drags by the model bounds so an expanded panel does not block the model from reaching the edge', () => {
+    const { runtime, window } = fakeRuntime()
+    const controller = new PetWindowController(runtime)
+    const placed = { ...config, x: 900, y: 200 }
+    controller.open()
+    controller.setBounds({ width: 320, height: 480, config: placed })
+    controller.setBounds({ width: 320, height: 480, config: placed, panel: { width: 450, height: 636 } })
+
+    // 侧栏展开在左后窗口顶边在 y=44，模型区在 y=200（偏移 156）。
+    expect(window.getBounds()).toEqual({ x: 450, y: 44, width: 770, height: 636 })
+
+    const state = controller.moveBy(0, -1000)
+
+    // 模型贴到工作区顶部 y=0；竖向翻转把顶部浮层翻到下方，窗口向下扩展。
+    expect(state.flipped).toEqual({ horizontal: false, vertical: true })
+    expect(state.bounds.y).toBe(0)
+    expect(state.bounds.height).toBe(636)
+    expect(state.baseOffset).toEqual({ x: 450, y: 0 })
+    // 选屏依据模型矩形，而非含预留区的窗口矩形。
+    expect(runtime.getDisplayMatching).toHaveBeenLastCalledWith({ x: 900, y: 200, width: 320, height: 480 })
+  })
+})
+
+describe('PetWindowController bounds reapply', () => {
+  it('keeps the vertical flip and canvas position when the same bounds are re-applied', () => {
+    const { runtime, window } = fakeRuntime()
+    const controller = new PetWindowController(runtime)
+    const placed = { ...config, x: 900, y: 200 }
+    const panel = { width: 450, height: 636 }
+    controller.open()
+    controller.setBounds({ width: 320, height: 480, config: placed, panel })
+    controller.moveBy(0, -101)
+    const flipped = controller.getState()
+    expect(flipped.flipped).toEqual({ horizontal: false, vertical: true })
+    expect(flipped.bounds.y).toBe(419)
+
+    const reapplied = controller.setBounds({ width: 320, height: 480, config: placed, panel })
+
+    expect(reapplied.flipped).toEqual({ horizontal: false, vertical: true })
+    expect(reapplied.bounds).toEqual(flipped.bounds)
+    expect(reapplied.baseOffset).toEqual(flipped.baseOffset)
+    expect(window.getBounds()).toEqual(flipped.bounds)
+  })
+})
+
+describe('PetWindowController panel validation', () => {
   it('rejects non-positive or oversized panel requests', () => {
     const { runtime } = fakeRuntime()
     const controller = new PetWindowController(runtime)
@@ -228,7 +326,7 @@ describe('PetWindowController panel geometry', () => {
         width: 320,
         height: 480,
         config,
-        panel: { width: 0, height: 636, side: 'above' }
+        panel: { width: 0, height: 636 }
       })
     ).toThrow('REQUEST_INVALID')
     expect(() =>
@@ -236,7 +334,7 @@ describe('PetWindowController panel geometry', () => {
         width: 320,
         height: 480,
         config,
-        panel: { width: 450, height: 4097, side: 'above' }
+        panel: { width: 450, height: 4097 }
       })
     ).toThrow('REQUEST_INVALID')
   })

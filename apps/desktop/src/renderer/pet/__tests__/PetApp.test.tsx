@@ -291,7 +291,7 @@ describe('PetApp', () => {
         width: 336,
         height: 228 + 320,
         config: runtime.window,
-        panel: { width: 452, height: 648, side: 'left' }
+        panel: { width: 452, height: 648 }
       })
     )
     await waitFor(() =>
@@ -301,20 +301,6 @@ describe('PetApp', () => {
         true
       )
     )
-  })
-
-  it('places the model stage by the base window offset', async () => {
-    live2d.loadLive2DModel.mockResolvedValue(loadedModel())
-    apiBridge.setPetBounds.mockResolvedValueOnce({ baseOffset: { x: 12, y: 34 } })
-
-    render(<PetApp />)
-
-    const canvas = await screen.findByRole('button', { name: 'Live2D 桌宠' })
-    await waitFor(() => expect(canvas).toHaveAttribute('data-model-ready', 'true'))
-    await waitFor(() =>
-      expect(canvas.parentElement?.parentElement).toHaveStyle({ left: '12px', height: '548px' })
-    )
-    expect(canvas.parentElement).toHaveStyle({ width: '220px', height: '228px' })
   })
 
   it('does not commit when the runtime reports that Idle did not start', async () => {
@@ -523,5 +509,31 @@ describe('Pet hover menu visibility', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '收起快捷聊天' }))
     await waitFor(() => expect(menu).not.toHaveAttribute('aria-hidden'))
+  })
+})
+
+describe('PetApp flex layout', () => {
+  it('sizes the flex stack and canvas stage from measured metrics', async () => {
+    live2d.loadLive2DModel.mockResolvedValue(loadedModel())
+
+    render(<PetApp />)
+
+    const canvas = await screen.findByRole('button', { name: 'Live2D 桌宠' })
+    await waitFor(() => expect(canvas).toHaveAttribute('data-model-ready', 'true'))
+    expect(canvas.parentElement).toHaveStyle({ width: '220px', height: '228px' })
+    expect(canvas.parentElement?.parentElement).toHaveStyle({ width: '336px' })
+  })
+
+  it('applies the split flip layout returned by bounds sync', async () => {
+    live2d.loadLive2DModel.mockResolvedValue(loadedModel())
+    apiBridge.setPetBounds.mockResolvedValueOnce({
+      flipped: { horizontal: true, vertical: false }
+    })
+
+    render(<PetApp />)
+
+    const ready = await screen.findByTestId('pet-ready')
+    await waitFor(() => expect(ready).toHaveAttribute('data-flipped-x', 'true'))
+    expect(ready).not.toHaveAttribute('data-flipped-y')
   })
 })

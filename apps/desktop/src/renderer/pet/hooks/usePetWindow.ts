@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
+import type { PetWindowFlip } from '@desktop/shared'
 
 const HIT_CHECK_THROTTLE_MS = 50
 
@@ -15,6 +16,7 @@ export interface PetWindowOptions {
   menuHovered(clientX: number, clientY: number): boolean
   onTap(): void
   onMoveEnd(): void | Promise<void>
+  onFlipChange?(flipped: PetWindowFlip): void
   now?: () => number
 }
 
@@ -117,14 +119,20 @@ function usePetHoverControls(options: PetWindowOptions): HoverControls {
   }
 }
 
-function advanceDrag(state: DragState, event: ReactPointerEvent<HTMLElement>): void {
+function advanceDrag(
+  state: DragState,
+  event: ReactPointerEvent<HTMLElement>,
+  onFlipChange: ((flipped: PetWindowFlip) => void) | undefined
+): void {
   const dx = event.screenX - state.lastX
   const dy = event.screenY - state.lastY
   state.lastX = event.screenX
   state.lastY = event.screenY
   state.moved += Math.abs(dx) + Math.abs(dy)
   if (state.moved > DRAG_THRESHOLD_PX && (dx !== 0 || dy !== 0)) {
-    void window.agent2live.movePetBy(dx, dy)
+    void window.agent2live.movePetBy(dx, dy).then((next) => {
+      if (next.flipped !== undefined) onFlipChange?.(next.flipped)
+    })
   }
 }
 
@@ -196,7 +204,7 @@ function usePetPointerControls(
       return
     }
     if (dragRef.current.active) {
-      advanceDrag(dragRef.current, event)
+      advanceDrag(dragRef.current, event, current.onFlipChange)
       return
     }
     const timestamp = now()

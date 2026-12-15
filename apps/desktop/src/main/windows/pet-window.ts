@@ -6,14 +6,17 @@ import {
   type OpenPetOptions,
   type PetPanelRequest,
   type PetWindowBoundsInput,
+  type PetWindowFlip,
   type PetWindowState
 } from '@desktop/shared'
 import {
   collapseToBase,
-  expandForPanel,
   initialPetBounds,
+  layoutPetWindow,
+  movePetWindow,
   moveWithinWorkArea,
-  resizeToModelBounds,
+  resizePetWindow,
+  resolveFlip,
   type PetWindowRect
 } from './pet-window-geometry'
 
@@ -112,12 +115,20 @@ function parsePanel(value: PetPanelRequest | null | undefined): PetPanelRequest 
     value.width <= 0 ||
     value.height <= 0 ||
     value.width > MAX_PANEL_SIZE ||
-    value.height > MAX_PANEL_SIZE ||
-    (value.side !== 'left' && value.side !== 'right' && value.side !== 'above')
+    value.height > MAX_PANEL_SIZE
   ) {
     throw invalidRequest()
   }
-  return { width: value.width, height: value.height, side: value.side }
+  return { width: value.width, height: value.height }
+}
+
+function unflipped(): PetWindowFlip {
+  return { horizontal: false, vertical: false }
+}
+
+function samePanel(a: PetPanelRequest | null, b: PetPanelRequest | null): boolean {
+  if (a === null || b === null) return a === b
+  return a.width === b.width && a.height === b.height
 }
 
 function displayBounds(display: PetWindowDisplay): PetWindowRect {
@@ -140,6 +151,7 @@ export class PetWindowController {
   private displayId: number | null = null
   private base: PetWindowRect | null = null
   private panel: PetPanelRequest | null = null
+  private flipped: PetWindowFlip = unflipped()
 
   constructor(private readonly runtime: PetWindowRuntime = defaultRuntime()) {}
 
@@ -183,6 +195,7 @@ export class PetWindowController {
     this.displayId = null
     this.base = null
     this.panel = null
+    this.flipped = unflipped()
     window.setAlwaysOnTop(true, 'floating')
     window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     window.setIgnoreMouseEvents(true, { forward: true })
@@ -201,6 +214,7 @@ export class PetWindowController {
         this.displayId = null
         this.base = null
         this.panel = null
+        this.flipped = unflipped()
       }
     })
     this.runtime.loadPage(window, queryForLaunch(options))
@@ -228,19 +242,33 @@ export class PetWindowController {
       this.runtime.getPrimaryDisplay()
     const workArea = displayBounds(display)
     const baseSize = { width: input.width, height: input.height }
-    const resetLayout = !this.initialized || this.displayId !== display.id
-    const base = resetLayout
-      ? initialPetBounds({ ...config, scale: 1 }, workArea, baseSize)
-      : resizeToModelBounds(this.base ?? window.getBounds(), baseSize, workArea)
+    const previousPanel = this.panel
     const panel = parsePanel(input.panel)
     if (panel !== undefined) this.panel = panel
+    const panelChanged = panel !== undefined && !samePanel(previousPanel, this.panel)
+    const resetLayout = !this.initialized || this.displayId !== display.id
+    const currentBase = this.base
+    let base: PetWindowRect
+    if (resetLayout || currentBase === null) {
+      base = initialPetBounds({ ...config, scale: 1 }, workArea, baseSize)
+      this.flipped = resolveFlip(base, this.panel, workArea)
+    } else if (
+      !panelChanged &&
+      currentBase.width === baseSize.width &&
+      currentBase.height === baseSize.height
+    ) {
+      // 尺寸与面板区未变时保留当前基准与翻转，重复上报边界不改变画布位置。
+      base = currentBase
+    } else {
+      const resized = resizePetWindow(currentBase, this.flipped, baseSize, this.panel, workArea)
+      base = resized.base
+      this.flipped = resized.flipped
+    }
     const current = window.getBounds()
     const next =
-      panel === null
+      this.panel === null
         ? collapseToBase(current, base, workArea)
-        : this.panel === null
-          ? base
-          : expandForPanel(current, base, this.panel, workArea)
+        : layoutPetWindow(base, this.panel, this.flipped, workArea)
     window.setBounds(next)
     this.base = base
     this.initialized = true
@@ -254,21 +282,25 @@ export class PetWindowController {
     assertDelta(dy)
     const window = this.requireWindow()
     const current = window.getBounds()
-    const workArea = displayBounds(this.runtime.getDisplayMatching(current))
-    const next = moveWithinWorkArea(
-      { x: current.x, y: current.y },
-      { width: current.width, height: current.height },
-      { x: dx, y: dy },
-      workArea
-    )
-    window.setBounds({ ...next, width: current.width, height: current.height })
-    if (this.base !== null) {
-      this.base = {
-        ...this.base,
-        x: this.base.x + next.x - current.x,
-        y: this.base.y + next.y - current.y
-      }
+    // 按宠物区矩形判断所在显示器；面板预留区跨屏时不参与选屏，也不阻塞立绘贴边。
+    const modelRect = this.base ?? current
+    const workArea = displayBounds(this.runtime.getDisplayMatching(modelRect))
+
+    if (this.base === null) {
+      const next = moveWithinWorkArea(
+        { x: current.x, y: current.y },
+        { width: current.width, height: current.height },
+        { x: dx, y: dy },
+        workArea
+      )
+      window.setBounds({ ...next, width: current.width, height: current.height })
+      return this.getState()
     }
+
+    const moved = movePetWindow(this.base, this.panel, this.flipped, { x: dx, y: dy }, workArea)
+    window.setBounds(moved.bounds)
+    this.base = moved.base
+    this.flipped = moved.flipped
     return this.getState()
   }
 
@@ -304,7 +336,8 @@ export class PetWindowController {
       focused: window !== null && window.isFocused(),
       displayId: this.displayId ?? -1,
       bounds,
-      baseOffset
+      baseOffset,
+      flipped: { ...this.flipped }
     }
   }
 
@@ -313,6 +346,7 @@ export class PetWindowController {
     this.window = null
     this.base = null
     this.panel = null
+    this.flipped = unflipped()
     window?.destroy()
   }
 

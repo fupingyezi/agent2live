@@ -7,6 +7,7 @@ export type {
   PetPanelRequest,
   PetWindowBounds,
   PetWindowBoundsInput,
+  PetWindowFlip,
   PetWindowOffset,
   PetWindowState
 } from './ipc-contracts'

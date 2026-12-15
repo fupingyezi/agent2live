@@ -1,9 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { PET_CHAT_SCOPE_KIND, PET_CHAT_SURFACE, type PetRuntimeDto } from '@agent2live/contracts'
 import type { LoadedLive2D, Live2DMetrics } from '@agent2live/live2d-runtime'
-import { PET_WINDOW_STACK_WIDTH, PET_WINDOW_TOP_RESERVE, type PetWindowOffset } from '@desktop/shared'
+import {
+  PET_WINDOW_PANEL_ZONE_WIDTH,
+  PET_WINDOW_STACK_WIDTH,
+  PET_WINDOW_TOP_RESERVE,
+  type PetWindowFlip
+} from '@desktop/shared'
 import { baseOffsetFromState } from '../../pet-window-layout'
-import { useAgentSessions } from '@renderer/shared'
+import { useAgentSessions, type AgentSessionsController } from '@renderer/shared'
 import { AgentStatusPanel } from '../AgentStatusPanel'
 import { ConversationPanel } from '../ConversationPanel'
 import { ModelErrorCard } from '../ModelErrorCard'
@@ -24,6 +29,7 @@ import {
   usePetWindow,
   type PetChatRunController,
   type PetChatRunStatus,
+  type PetPanel,
   type PetWindowBinding
 } from '../../hooks'
 
@@ -42,6 +48,8 @@ const DISABLED_MENU: Record<PetHoverPanel, boolean> = {
 /** 菜单顶边相对头顶锚点的偏移，让按钮悬在头顶上方并以底部留白衔接模型。 */
 const MENU_HEAD_OFFSET = 44
 
+const UNFLIPPED: PetWindowFlip = { horizontal: false, vertical: false }
+
 async function saveWindowPosition(petId: string): Promise<void> {
   const windowState = await window.agent2live.getPetWindowState()
   const baseOffset = baseOffsetFromState(windowState)
@@ -52,15 +60,16 @@ async function saveWindowPosition(petId: string): Promise<void> {
   })
 }
 
-/** 宠物区布局：宽度不小于堆叠区设计宽度，画布在区内水平居中，头顶轴线随之平移。 */
-function stackLayout(viewport: { width: number }): { stageLeft: number } {
-  const baseWidth = Math.max(viewport.width, PET_WINDOW_STACK_WIDTH)
-  return { stageLeft: (baseWidth - viewport.width) / 2 }
+/** 宠物列布局：宽度不小于堆叠区设计宽度，画布在列内水平居中，头顶轴线随之平移。 */
+function stackLayout(viewport: { width: number }): { stackWidth: number; stageLeft: number } {
+  const stackWidth = Math.max(viewport.width, PET_WINDOW_STACK_WIDTH)
+  return { stackWidth, stageLeft: (stackWidth - viewport.width) / 2 }
 }
 
 interface PetHoverLayerProps {
   menuRef: React.RefObject<HTMLDivElement>
   metrics: Live2DMetrics
+  verticalFlipped: boolean
   menuVisible: boolean
   enabled: Record<PetHoverPanel, boolean>
   activePanel: PetHoverPanel | null
@@ -72,10 +81,11 @@ interface PetHoverLayerProps {
   onClose(): void
 }
 
-/** 菜单与快捷聊天列的锚点层：跟随模型头顶轴线，居中于宠物区。 */
+/** 菜单与快捷聊天列的锚点层：正常态跟随模型头顶，竖向翻转后贴近顶部浮层区起点。 */
 const PetHoverLayer: React.FC<PetHoverLayerProps> = ({
   menuRef,
   metrics,
+  verticalFlipped,
   menuVisible,
   enabled,
   activePanel,
@@ -87,13 +97,16 @@ const PetHoverLayer: React.FC<PetHoverLayerProps> = ({
   onClose
 }) => {
   const { stageLeft } = stackLayout(metrics.viewport)
+  const anchorTop = verticalFlipped
+    ? MENU_HEAD_OFFSET
+    : PET_WINDOW_TOP_RESERVE + metrics.headAnchor.y - MENU_HEAD_OFFSET
   return (
     <div
       ref={menuRef}
       className={styles.hoverAnchor!}
       style={{
         left: stageLeft + metrics.headAnchor.x,
-        top: Math.max(0, PET_WINDOW_TOP_RESERVE + metrics.headAnchor.y - MENU_HEAD_OFFSET)
+        top: Math.max(0, anchorTop)
       }}
     >
       <PetHoverMenu visible={menuVisible} enabled={enabled} activePanel={activePanel} onSelect={onSelect} />
@@ -101,6 +114,7 @@ const PetHoverLayer: React.FC<PetHoverLayerProps> = ({
         <QuickChatColumn
           chatRun={chatRun}
           quickDraft={quickDraft}
+          flipped={verticalFlipped}
           onDraftChange={onDraftChange}
           onExpand={onExpand}
           onClose={onClose}
@@ -113,6 +127,7 @@ const PetHoverLayer: React.FC<PetHoverLayerProps> = ({
 interface QuickChatColumnProps {
   chatRun: PetChatRunController
   quickDraft: string
+  flipped?: boolean
   onDraftChange(value: string): void
   onExpand(): void
   onClose(): void
@@ -130,6 +145,7 @@ function bubbleStatusOf(status: PetChatRunStatus, error: string | null): PetChat
 export const QuickChatColumn: React.FC<QuickChatColumnProps> = ({
   chatRun,
   quickDraft,
+  flipped,
   onDraftChange,
   onExpand,
   onClose
@@ -144,7 +160,13 @@ export const QuickChatColumn: React.FC<QuickChatColumnProps> = ({
   }, [replyVisible, chatRun.status])
 
   return (
-    <div className={styles.quickChat!} data-pet-panel="chat" data-interactive="true" aria-label="快捷聊天">
+    <div
+      className={styles.quickChat!}
+      data-pet-panel="chat"
+      data-interactive="true"
+      data-flipped={flipped === true}
+      aria-label="快捷聊天"
+    >
       {replyVisible ? (
         <SpeechBubble
           text={bubbleStatus === 'thinking' ? '' : chatRun.text}
@@ -176,20 +198,74 @@ export const QuickChatColumn: React.FC<QuickChatColumnProps> = ({
   )
 }
 
+interface PetSideContentProps {
+  panel: PetPanel
+  chat: AgentSessionsController
+  chatRun: PetChatRunController
+  personaName: string
+  tasks: ReturnType<typeof usePetTasks>
+  lastSyncedAt: string | null
+  onClose(): void
+}
+
+/** 侧栏槽位：只占位不改变窗口尺寸，完整对话与任务面板按当前面板切换。 */
+const PetSideContent: React.FC<PetSideContentProps> = ({
+  panel,
+  chat,
+  chatRun,
+  personaName,
+  tasks,
+  lastSyncedAt,
+  onClose
+}) => (
+  <aside className={styles.sideContent!} style={{ width: PET_WINDOW_PANEL_ZONE_WIDTH }}>
+    {panel === 'conversation' ? (
+      <ConversationPanel chat={chat} run={chatRun} personaName={personaName} onClose={onClose} />
+    ) : null}
+    {panel === 'status' ? (
+      <AgentStatusPanel
+        available={tasks.available}
+        items={tasks.items}
+        lastSyncedAt={lastSyncedAt}
+        settings={tasks.settings}
+        busy={tasks.busy}
+        error={tasks.error}
+        onRefresh={tasks.refresh}
+        onStatusBarChange={(enabled) => tasks.patch.mutate({ statusBarEnabled: enabled })}
+        onCompleteAlertChange={(enabled) => tasks.patch.mutate({ completeAlertEnabled: enabled })}
+        onClose={onClose}
+        onOpenSettings={() => void window.agent2live.showStudio()}
+      />
+    ) : null}
+  </aside>
+)
+
 interface PetOverlaysProps {
   model: LoadedLive2D | null
   metrics: Live2DMetrics | null
+  verticalFlipped: boolean
   tasks: ReturnType<typeof usePetTasks>
   chatBusy: boolean
   panelOpen: boolean
 }
 
-/** 头顶任务条与完成提醒气泡只在无面板时显示；两者同显时提醒叠在任务条上方。 */
-const PetOverlays: React.FC<PetOverlaysProps> = ({ model, metrics, tasks, chatBusy, panelOpen }) => {
+/** 任务条与完成提醒只在无面板时显示：正常态在顶部浮层区，竖向翻转后从画布下方向下排布。 */
+const PetOverlays: React.FC<PetOverlaysProps> = ({
+  model,
+  metrics,
+  verticalFlipped,
+  tasks,
+  chatBusy,
+  panelOpen
+}) => {
   if (panelOpen || model === null || metrics === null) return null
+  const { stageLeft } = stackLayout(metrics.viewport)
+  const headAxis = stageLeft + metrics.headAnchor.x
   const barVisible = tasks.settings?.statusBarEnabled === true
   const bubbleVisible =
     !chatBusy && tasks.settings?.completeAlertEnabled === true && tasks.completions.length > 0
+  const overlayTop = (normalTop: number): number =>
+    verticalFlipped ? normalTop : Math.max(4, PET_WINDOW_TOP_RESERVE + metrics.headAnchor.y - normalTop)
   return (
     <>
       {barVisible ? (
@@ -197,8 +273,8 @@ const PetOverlays: React.FC<PetOverlaysProps> = ({ model, metrics, tasks, chatBu
           available={tasks.available}
           items={tasks.items}
           style={{
-            left: metrics.headAnchor.x,
-            top: Math.max(4, metrics.headAnchor.y - 140),
+            left: headAxis,
+            top: overlayTop(140),
             transform: 'translateX(-50%)'
           }}
         />
@@ -208,8 +284,8 @@ const PetOverlays: React.FC<PetOverlaysProps> = ({ model, metrics, tasks, chatBu
           completions={tasks.completions}
           onDismiss={tasks.dismissCompletion}
           style={{
-            left: metrics.headAnchor.x,
-            top: Math.max(4, metrics.headAnchor.y - (barVisible ? 201 : 105)),
+            left: headAxis,
+            top: overlayTop(barVisible ? 201 : 105),
             transform: 'translateX(-50%)'
           }}
         />
@@ -221,8 +297,8 @@ const PetOverlays: React.FC<PetOverlaysProps> = ({ model, metrics, tasks, chatBu
 export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding, reloadKey }) => {
   const [metrics, setMetrics] = useState<Live2DMetrics | null>(null)
   const [model, setModel] = useState<LoadedLive2D | null>(null)
-  const [baseOffset, setBaseOffset] = useState<PetWindowOffset>({ x: 0, y: 0 })
   const [focusVisible, setFocusVisible] = useState(false)
+  const [flipped, setFlipped] = useState<PetWindowFlip>(UNFLIPPED)
   const [quickDraft, setQuickDraft] = useState('')
   const menuRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -248,7 +324,7 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
   const panels = usePetPanels({
     runtime,
     baseSize: metrics?.viewport ?? { width: 0, height: 0 },
-    onBaseOffset: setBaseOffset
+    onFlippedChange: setFlipped
   })
   const interaction = usePetWindow({
     active: model !== null,
@@ -271,6 +347,7 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
         y <= rect.bottom + 16
       )
     },
+    onFlipChange: setFlipped,
     onTap: () => {
       playTap()
     },
@@ -296,12 +373,15 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
   }, [chatRun.status, chatRun.text, playTap])
 
   const viewport = metrics?.viewport ?? null
+  const layout = viewport === null ? null : stackLayout(viewport)
 
   return (
     <main
       className={styles.app!}
       data-testid="pet-ready"
       data-interactive-state={interaction.interactive ? 'active' : 'passthrough'}
+      data-flipped-x={flipped.horizontal ? 'true' : undefined}
+      data-flipped-y={flipped.vertical ? 'true' : undefined}
       data-model-width={metrics === null ? undefined : String(metrics.width)}
       data-model-height={metrics === null ? undefined : String(metrics.height)}
       data-viewport-width={metrics === null ? undefined : String(metrics.viewport.width)}
@@ -310,100 +390,72 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
       onPointerMove={interaction.onPointerMove}
       onPointerUp={interaction.onPointerUp}
     >
-      <div
-        className={styles.base!}
-        style={{
-          left: baseOffset.x,
-          ...(viewport === null
-            ? {}
-            : {
-                width: Math.max(viewport.width, PET_WINDOW_STACK_WIDTH),
-                height: viewport.height + PET_WINDOW_TOP_RESERVE
-              })
-        }}
-      >
-        <div
-          className={styles.stage!}
-          style={
-            viewport === null
-              ? undefined
-              : {
-                  left: stackLayout(viewport).stageLeft,
-                  width: viewport.width,
-                  height: viewport.height
-                }
-          }
-        >
-          <PetCanvas
-            runtime={runtime}
-            reloadKey={reloadKey}
-            onMetrics={async (next) => {
-              const offset = await binding.metrics(next)
-              setBaseOffset(offset)
-              setMetrics(next)
-            }}
-            onReady={binding.ready}
-            onError={binding.failed}
-            onModelChange={setModel}
-            onFocus={() => setFocusVisible(true)}
-            onBlur={() => setFocusVisible(false)}
-            onActivate={playTap}
-            focusRef={canvasRef}
-          />
-          <PetOverlays
-            model={model}
-            metrics={metrics}
-            tasks={tasks}
-            chatBusy={chatBusy}
-            panelOpen={panels.panel !== null}
-          />
-        </div>
-        {model !== null && metrics !== null ? (
-          <PetHoverLayer
-            menuRef={menuRef}
-            metrics={metrics}
-            menuVisible={panels.panel === null && interaction.menuVisible}
-            enabled={menuEnabled}
-            activePanel={panels.panel}
-            chatRun={chatRun}
-            quickDraft={quickDraft}
-            onDraftChange={setQuickDraft}
-            onExpand={() => {
-              void closeAndFocus().then(() => panels.openPanel('conversation'))
-            }}
-            onSelect={(panel) => {
-              if (panel === 'status' && !tasks.available) return
-              void panels.openPanel(panel)
-            }}
-            onClose={() => void closeAndFocus()}
-          />
-        ) : null}
-      </div>
-      {panels.panel === 'conversation' ? (
-        <ConversationPanel
+      <div className={styles.layout!}>
+        <PetSideContent
+          panel={panels.panel}
           chat={chat}
-          run={chatRun}
+          chatRun={chatRun}
           personaName={runtime.personaName}
-          style={{ left: Math.max(0, baseOffset.x - 452) }}
-          onClose={() => void closeAndFocus()}
-        />
-      ) : null}
-      {panels.panel === 'status' ? (
-        <AgentStatusPanel
-          available={tasks.available}
-          items={tasks.items}
+          tasks={tasks}
           lastSyncedAt={lastSyncedAt}
-          settings={tasks.settings}
-          busy={tasks.busy}
-          error={tasks.error}
-          onRefresh={tasks.refresh}
-          style={{ left: Math.max(0, baseOffset.x - 362) }}
-          onStatusBarChange={(enabled) => tasks.patch.mutate({ statusBarEnabled: enabled })}
-          onCompleteAlertChange={(enabled) => tasks.patch.mutate({ completeAlertEnabled: enabled })}
           onClose={() => void closeAndFocus()}
-          onOpenSettings={() => void window.agent2live.showStudio()}
         />
-      ) : null}
+        <div className={styles.stack!} style={layout === null ? undefined : { width: layout.stackWidth }}>
+          <div className={styles.topContent!} style={{ height: PET_WINDOW_TOP_RESERVE }}>
+            {model !== null && metrics !== null ? (
+              <>
+                <PetOverlays
+                  model={model}
+                  metrics={metrics}
+                  verticalFlipped={flipped.vertical}
+                  tasks={tasks}
+                  chatBusy={chatBusy}
+                  panelOpen={panels.panel !== null}
+                />
+                <PetHoverLayer
+                  menuRef={menuRef}
+                  metrics={metrics}
+                  verticalFlipped={flipped.vertical}
+                  menuVisible={panels.panel === null && interaction.menuVisible}
+                  enabled={menuEnabled}
+                  activePanel={panels.panel}
+                  chatRun={chatRun}
+                  quickDraft={quickDraft}
+                  onDraftChange={setQuickDraft}
+                  onExpand={() => {
+                    void closeAndFocus().then(() => panels.openPanel('conversation'))
+                  }}
+                  onSelect={(panel) => {
+                    if (panel === 'status' && !tasks.available) return
+                    void panels.openPanel(panel)
+                  }}
+                  onClose={() => void closeAndFocus()}
+                />
+              </>
+            ) : null}
+          </div>
+          <div
+            className={styles.content!}
+            style={viewport === null ? undefined : { width: viewport.width, height: viewport.height }}
+          >
+            <PetCanvas
+              runtime={runtime}
+              reloadKey={reloadKey}
+              onMetrics={async (next) => {
+                setFlipped(await binding.metrics(next))
+                setMetrics(next)
+              }}
+              onReady={binding.ready}
+              onError={binding.failed}
+              onModelChange={setModel}
+              onFocus={() => setFocusVisible(true)}
+              onBlur={() => setFocusVisible(false)}
+              onActivate={playTap}
+              focusRef={canvasRef}
+            />
+          </div>
+        </div>
+      </div>
       {binding.error !== null ? (
         <ModelErrorCard
           hasPreviousFrame={binding.hasPreviousFrame}

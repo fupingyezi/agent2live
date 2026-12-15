@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   collapseToBase,
-  expandForPanel,
   initialPetBounds,
+  layoutPetWindow,
+  movePetWindow,
   moveWithinWorkArea,
-  resizeToModelBounds
+  resizeToModelBounds,
+  resolveFlip
 } from '../pet-window-geometry'
 
 const WORK_AREA = { x: 0, y: 0, width: 1440, height: 900 }
@@ -74,30 +76,21 @@ describe('resizeToModelBounds', () => {
   })
 })
 
-describe('expandForPanel', () => {
-  it('keeps the model bottom-center anchored when a panel expands left and up', () => {
+describe('layoutPetWindow', () => {
+  it('keeps the model bottom-right anchored when the side panel expands left and up', () => {
     const base = { x: 1000, y: 300, width: 200, height: 500 }
-    const next = expandForPanel(base, base, { side: 'left', width: 300, height: 700 }, WORK_AREA)
+    const flip = { horizontal: false, vertical: false }
+    const next = layoutPetWindow(base, { width: 300, height: 700 }, flip, WORK_AREA)
 
     expect(next).toEqual({ x: 700, y: 100, width: 500, height: 700 })
     expect({ x: next.x + 300, y: next.y + 200 }).toEqual({ x: base.x, y: base.y })
   })
 
-  it('keeps the model at the bottom-right when a panel expands above', () => {
-    const base = { x: 1000, y: 300, width: 200, height: 500 }
-
-    expect(expandForPanel(base, base, { side: 'above', width: 300, height: 650 }, WORK_AREA)).toEqual({
-      x: 900,
-      y: 150,
-      width: 300,
-      height: 650
-    })
-  })
-
-  it('expands right without moving the model screen position', () => {
+  it('expands the side panel to the right when horizontally flipped', () => {
     const base = { x: 600, y: 300, width: 200, height: 500 }
+    const flip = { horizontal: true, vertical: false }
 
-    expect(expandForPanel(base, base, { side: 'right', width: 300, height: 700 }, WORK_AREA)).toEqual({
+    expect(layoutPetWindow(base, { width: 300, height: 700 }, flip, WORK_AREA)).toEqual({
       x: 600,
       y: 100,
       width: 500,
@@ -105,10 +98,23 @@ describe('expandForPanel', () => {
     })
   })
 
+  it('expands downward when vertically flipped instead of reserving above', () => {
+    const base = { x: 1000, y: 300, width: 200, height: 500 }
+    const flip = { horizontal: false, vertical: true }
+
+    expect(layoutPetWindow(base, { width: 300, height: 650 }, flip, WORK_AREA)).toEqual({
+      x: 700,
+      y: 300,
+      width: 500,
+      height: 600
+    })
+  })
+
   it('does not shrink the model when a side panel is shorter than it', () => {
     const base = { x: 600, y: 300, width: 200, height: 500 }
+    const flip = { horizontal: true, vertical: false }
 
-    expect(expandForPanel(base, base, { side: 'right', width: 300, height: 120 }, WORK_AREA)).toEqual({
+    expect(layoutPetWindow(base, { width: 300, height: 120 }, flip, WORK_AREA)).toEqual({
       x: 600,
       y: 300,
       width: 500,
@@ -118,8 +124,9 @@ describe('expandForPanel', () => {
 
   it('clips a right panel at the work-area edge instead of moving the model', () => {
     const base = { x: 1240, y: 300, width: 200, height: 500 }
+    const flip = { horizontal: true, vertical: false }
 
-    expect(expandForPanel(base, base, { side: 'right', width: 600, height: 500 }, WORK_AREA)).toEqual({
+    expect(layoutPetWindow(base, { width: 600, height: 500 }, flip, WORK_AREA)).toEqual({
       x: 1240,
       y: 300,
       width: 200,
@@ -129,13 +136,57 @@ describe('expandForPanel', () => {
 
   it('clips upward expansion when the work area is shorter than the panel', () => {
     const base = { x: 1000, y: 500, width: 200, height: 400 }
+    const flip = { horizontal: false, vertical: false }
 
-    expect(expandForPanel(base, base, { side: 'left', width: 300, height: 1100 }, WORK_AREA)).toEqual({
+    expect(layoutPetWindow(base, { width: 300, height: 1100 }, flip, WORK_AREA)).toEqual({
       x: 700,
       y: 0,
       width: 500,
       height: 900
     })
+  })
+
+  it('keeps a vertically flipped base anchored when its lower zone extends past the work area', () => {
+    const base = { x: 900, y: 419, width: 336, height: 548 }
+
+    expect(
+      layoutPetWindow(base, { width: 452, height: 648 }, { horizontal: false, vertical: true }, WORK_AREA)
+    ).toEqual({ x: 448, y: 419, width: 788, height: 481 })
+  })
+})
+
+describe('layoutPetWindow without a panel zone', () => {
+  it('returns the clamped base', () => {
+    const base = { x: 1000, y: 500, width: 200, height: 400 }
+
+    expect(layoutPetWindow(base, null, { horizontal: true, vertical: true }, WORK_AREA)).toEqual(base)
+  })
+})
+
+describe('resolveFlip', () => {
+  const base = { x: 1084, y: 302, width: 336, height: 548 }
+  const panel = { width: 452, height: 648 }
+
+  it('keeps the panel left and top content above when there is room', () => {
+    expect(resolveFlip(base, panel, WORK_AREA)).toEqual({ horizontal: false, vertical: false })
+  })
+
+  it('flips horizontally when the left side cannot fit the panel zone', () => {
+    expect(resolveFlip({ ...base, x: 100 }, panel, WORK_AREA)).toEqual({
+      horizontal: true,
+      vertical: false
+    })
+  })
+
+  it('flips vertically when the top cannot fit the extra panel height above the base', () => {
+    expect(resolveFlip({ ...base, y: 0 }, panel, WORK_AREA)).toEqual({
+      horizontal: false,
+      vertical: true
+    })
+  })
+
+  it('does not flip vertically when the base itself is tall enough', () => {
+    expect(resolveFlip({ ...base, y: 0, height: 800 }, panel, WORK_AREA).vertical).toBe(false)
   })
 })
 
@@ -170,5 +221,113 @@ describe('moveWithinWorkArea', () => {
     expect(
       moveWithinWorkArea({ x: 1200, y: 500 }, { width: 200, height: 300 }, { x: 500.4, y: 500.4 }, WORK_AREA)
     ).toEqual({ x: 1240, y: 600 })
+  })
+})
+
+describe('movePetWindow vertical', () => {
+  const base = { x: 100, y: 400, width: 320, height: 620 }
+  const flip = { horizontal: false, vertical: false }
+
+  it('drags by the model canvas and keeps the window inside the work area', () => {
+    // 立绘顶 = base.top + 320 = 720，但立绘高 300、工作区高 900，立绘顶上限 600；
+    // 上拖 100 的 620 被夹到 600，base 顶回到 280，窗口顶同为 280，无需翻转。
+    const moved = movePetWindow(base, null, flip, { x: 0, y: -100 }, WORK_AREA)
+    expect(moved.flipped).toEqual({ horizontal: false, vertical: false })
+    expect(moved.base.y).toBe(280)
+    expect(moved.bounds.y).toBe(280)
+  })
+
+  it('flips vertically when the top would cross the work area', () => {
+    // 上拖到立绘顶贴 0；不翻转时窗口顶会是 -320，翻转后 base 贴顶、窗口顶为 0。
+    const moved = movePetWindow(base, null, flip, { x: 0, y: -1000 }, WORK_AREA)
+    expect(moved.flipped).toEqual({ horizontal: false, vertical: true })
+    expect(moved.base.y).toBe(0)
+    expect(moved.bounds.y).toBe(0)
+  })
+
+  it('lets the model stay pinned to the top while vertically flipped', () => {
+    const flippedBase = { ...base, y: 0 }
+    const moved = movePetWindow(
+      flippedBase,
+      null,
+      { horizontal: false, vertical: true },
+      { x: 0, y: -100 },
+      WORK_AREA
+    )
+    expect(moved.flipped.vertical).toBe(true)
+    expect(moved.base.y).toBe(0)
+    expect(moved.bounds.y).toBe(0)
+  })
+
+  it('flips back vertically with hysteresis after the model moves far from the top', () => {
+    const flippedBase = { ...base, y: 0 }
+    // 下拖超过 320+24 后翻回正常态，立绘重新贴 base 底、base 下移 320。
+    const moved = movePetWindow(
+      flippedBase,
+      null,
+      { horizontal: false, vertical: true },
+      { x: 0, y: 400 },
+      WORK_AREA
+    )
+    expect(moved.flipped.vertical).toBe(false)
+    expect(moved.base.y).toBe(80)
+    expect(moved.bounds.y).toBe(80)
+  })
+
+  it('keeps vertical hysteresis for small downward drags', () => {
+    const flippedBase = { ...base, y: 0 }
+    const moved = movePetWindow(
+      flippedBase,
+      null,
+      { horizontal: false, vertical: true },
+      { x: 0, y: 100 },
+      WORK_AREA
+    )
+    expect(moved.flipped.vertical).toBe(true)
+    expect(moved.base.y).toBe(100)
+    expect(moved.bounds.y).toBe(100)
+  })
+
+  it('keeps the canvas screen top fixed when flipping at the top edge', () => {
+    const placed = { x: 900, y: 300, width: 336, height: 548 }
+    const panel = { width: 452, height: 648 }
+    const moved = movePetWindow(placed, panel, flip, { x: 0, y: -201 }, WORK_AREA)
+
+    // 画布顶从 300+320=620 上拖 201 到 419；翻转后窗口顶与画布顶同为 419，不因底部浮层区越界而上移。
+    expect(moved.flipped.vertical).toBe(true)
+    expect(moved.base.y).toBe(419)
+    expect(moved.bounds.y).toBe(419)
+    expect(moved.bounds.height).toBe(481)
+  })
+})
+
+describe('movePetWindow horizontal', () => {
+  const panel = { width: 452, height: 648 }
+  const flip = { horizontal: false, vertical: false }
+
+  it('flips horizontally when the left side cannot fit the panel zone', () => {
+    const placed = { x: 900, y: 300, width: 336, height: 548 }
+    const moved = movePetWindow(placed, panel, flip, { x: -500, y: 0 }, WORK_AREA)
+
+    expect(moved.flipped).toEqual({ horizontal: true, vertical: false })
+    expect(moved.base.x).toBe(400)
+    expect(moved.bounds).toEqual({ x: 400, y: 200, width: 788, height: 648 })
+  })
+
+  it('flips back horizontally with hysteresis after moving right', () => {
+    const placed = { x: 400, y: 300, width: 336, height: 548 }
+    const flipped = { horizontal: true, vertical: false }
+
+    expect(movePetWindow(placed, panel, flipped, { x: 50, y: 0 }, WORK_AREA).flipped.horizontal).toBe(true)
+    const moved = movePetWindow(placed, panel, flipped, { x: 100, y: 0 }, WORK_AREA)
+    expect(moved.flipped.horizontal).toBe(false)
+    expect(moved.bounds).toEqual({ x: 48, y: 200, width: 788, height: 648 })
+  })
+
+  it('flips horizontally only when a panel zone is reserved', () => {
+    const base = { x: 10, y: 400, width: 320, height: 620 }
+    const moved = movePetWindow(base, null, flip, { x: -50, y: 0 }, WORK_AREA)
+    expect(moved.flipped.horizontal).toBe(false)
+    expect(moved.base.x).toBe(0)
   })
 })

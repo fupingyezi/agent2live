@@ -49,7 +49,7 @@ describe('usePetPanels', () => {
       width: 336,
       height: 480 + 320,
       config: windowConfig,
-      panel: { width: 452, height: 648, side: 'left' }
+      panel: { width: 452, height: 648 }
     })
     expect(bridge.setPetInteractive).toHaveBeenLastCalledWith(true)
 
@@ -62,19 +62,21 @@ describe('usePetPanels', () => {
       width: 336,
       height: 480 + 320,
       config: windowConfig,
-      panel: { width: 452, height: 648, side: 'left' }
+      panel: { width: 452, height: 648 }
     })
     expect(bridge.setPetInteractive).toHaveBeenLastCalledWith(true)
   })
 
-  it('reports the base window offset returned for a panel request', async () => {
-    bridge.setPetBounds.mockResolvedValueOnce({ baseOffset: { x: 12, y: 34 } })
-    const onBaseOffset = vi.fn()
+  it('reports the flip state returned for a panel request', async () => {
+    bridge.setPetBounds.mockResolvedValueOnce({
+      flipped: { horizontal: true, vertical: false }
+    })
+    const onFlippedChange = vi.fn()
     const { result } = renderHook(() =>
       usePetPanels({
         runtime: runtime(),
         baseSize: { width: 320, height: 480 },
-        onBaseOffset
+        onFlippedChange
       })
     )
 
@@ -82,6 +84,6 @@ describe('usePetPanels', () => {
       await result.current.openPanel('conversation')
     })
 
-    expect(onBaseOffset).toHaveBeenLastCalledWith({ x: 12, y: 34 })
+    expect(onFlippedChange).toHaveBeenLastCalledWith({ horizontal: true, vertical: false })
   })
 })

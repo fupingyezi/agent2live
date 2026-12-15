@@ -42,6 +42,14 @@ export interface PetWindowOffset {
 }
 
 /**
+ * 桌宠布局翻转：horizontal 把侧栏翻到画布另一侧，vertical 把顶部浮层翻到画布下方。
+ */
+export interface PetWindowFlip {
+  horizontal: boolean
+  vertical: boolean
+}
+
+/**
  * 桌宠窗口的完整状态：可见性、穿透、置顶与透明标志，加上所在显示器、边界和基准偏移。
  * 每次 IPC 写操作都返回该状态，渲染进程据此同步本地视图。
  */
@@ -54,17 +62,21 @@ export interface PetWindowState {
   displayId: number
   bounds: PetWindowBounds
   baseOffset: PetWindowOffset
+  /**
+   * 布局翻转状态：贴顶拖拽触发竖向翻转，左侧空间不足触发横向翻转。
+   * 可选以兼容旧状态；缺省按未翻转处理。
+   */
+  flipped?: PetWindowFlip
 }
 
 export interface OpenPetOptions {
   launchId?: string
 }
 
-/** 挂载到桌宠窗口的面板尺寸与方位。 */
+/** 桌宠窗口侧栏面板预留尺寸。 */
 export interface PetPanelRequest {
   width: number
   height: number
-  side: 'left' | 'right' | 'above'
 }
 
 /** 重设桌宠窗口边界的输入：面板展开时一并纳入尺寸计算。 */
