@@ -1,6 +1,8 @@
 import { z } from 'zod'
 
+/** 可监控的外部 Agent 来源。 */
 export const EXTERNAL_TASK_SOURCES = ['claude', 'codex'] as const
+/** 外部任务状态：unknown 用于适配器无法判定实际状态的场景。 */
 export const EXTERNAL_TASK_STATUSES = [
   'working',
   'waiting',
@@ -32,6 +34,10 @@ export const normalizedExternalTaskEventSchema = z
 
 export type NormalizedExternalTaskEvent = z.infer<typeof normalizedExternalTaskEventSchema>
 
+/**
+ * 归一化的外部任务投影。
+ * eventId 用于去重；rowVersion 随状态更新递增，供状态栏按版本刷新。
+ */
 export const externalTaskDtoSchema = z
   .object({
     id: z.string().min(1).max(64),
@@ -92,6 +98,10 @@ export const patchPetMonitorSettingsInputSchema = z
 
 export type PatchPetMonitorSettingsInput = z.infer<typeof patchPetMonitorSettingsInputSchema>
 
+/**
+ * 事件入库结果：deduplicated 表示重复事件被忽略，completedTransition 表示本次导致任务进入终态。
+ * 调用方据此决定是否触发完成提醒。
+ */
 export const ingestExternalTaskResultSchema = z
   .object({
     accepted: z.boolean(),

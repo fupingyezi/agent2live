@@ -1,6 +1,6 @@
 import React, { useRef } from 'react'
-import { Send } from 'lucide-react'
-import { Button } from '@agent2live/ui-kit'
+import { Send, X } from 'lucide-react'
+import { Button, Icon, Textarea } from '@agent2live/ui-kit'
 import styles from './QuickChatInput.module.scss'
 
 export interface QuickChatInputProps {
@@ -13,7 +13,7 @@ export interface QuickChatInputProps {
   onOpenSettings(): void
 }
 
-/** 268×48 输入框，右侧为 30×30 圆形发送按钮；组合输入期间不把 Enter 当成发送。 */
+/** 306×48 输入框，右侧依次为 30×30 圆形发送与关闭按钮；组合输入期间不把 Enter 当成发送。 */
 export const QuickChatInput: React.FC<QuickChatInputProps> = ({
   value,
   disabled = false,
@@ -27,14 +27,15 @@ export const QuickChatInput: React.FC<QuickChatInputProps> = ({
 
   return (
     <div className={styles.input} data-interactive="true">
-      <textarea
+      <Textarea
         aria-label="快捷聊天"
-        className={styles.textarea}
+        className={styles.field!}
+        appearance="borderless"
         rows={1}
         value={value}
         disabled={disabled}
-        placeholder="说点什么"
-        onChange={(event) => onChange(event.target.value)}
+        placeholder="今天的工作还剩什么"
+        onValueChange={onChange}
         onCompositionStart={() => {
           composing.current = true
         }}
@@ -63,6 +64,16 @@ export const QuickChatInput: React.FC<QuickChatInputProps> = ({
       >
         <Send size={16} aria-hidden="true" />
       </Button>
+      <Icon
+        interactive
+        size={16}
+        glyphSize={14}
+        className={styles.close!}
+        aria-label="收起快捷聊天"
+        onClick={onClose}
+      >
+        <X size={14} aria-hidden="true" />
+      </Icon>
       {error === null ? null : (
         <div className={styles.error}>
           <span>{error}</span>

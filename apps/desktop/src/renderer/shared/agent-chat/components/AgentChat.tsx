@@ -45,7 +45,6 @@ export interface AgentChatProps {
   dock?: React.ReactNode
   composerReferences?: React.ReactNode
   composerHint?: React.ReactNode
-  composerDisabled?: boolean
   inputRef?: React.RefObject<HTMLTextAreaElement>
   steer?: AgentChatSteer
   className?: string
@@ -57,6 +56,41 @@ export interface AgentChatSteer {
   onSend(text: string): Promise<boolean>
   onStop(): void
 }
+
+interface PendingSteerBannerProps {
+  text: string
+  busy: boolean
+  onSend(text: string): Promise<boolean>
+  onSent(): void
+}
+
+/** 运行中待发送的引导文本条；发送成功后由宿主清空待发送文本。 */
+const PendingSteerBanner: React.FC<PendingSteerBannerProps> = ({ text, busy, onSend, onSent }) => (
+  <Banner
+    layout="pending"
+    tone="neutral"
+    icon={<Clock3 size={16} />}
+    meta="当前任务运行中 · 发送后立即引导"
+    action={
+      <Icon
+        interactive
+        label="发送引导"
+        size={26}
+        glyphSize={14}
+        disabled={busy}
+        onClick={() => {
+          void onSend(text).then((sent) => {
+            if (sent) onSent()
+          })
+        }}
+      >
+        <Send />
+      </Icon>
+    }
+  >
+    {text}
+  </Banner>
+)
 
 const LOCAL_CONVERSATION_ID = 'local-conversation'
 
@@ -177,7 +211,6 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   dock,
   composerReferences,
   composerHint,
-  composerDisabled = false,
   inputRef,
   steer,
   className
@@ -203,30 +236,12 @@ export const AgentChat: React.FC<AgentChatProps> = ({
   const showStop = steering && draft.trim().length === 0
   const pendingSteer =
     steering && pendingSteerText !== null ? (
-      <Banner
-        layout="pending"
-        tone="neutral"
-        icon={<Clock3 size={16} />}
-        meta="当前任务运行中 · 发送后立即引导"
-        action={
-          <Icon
-            interactive
-            label="发送引导"
-            size={26}
-            glyphSize={14}
-            disabled={steer.busy === true}
-            onClick={() => {
-              void steer.onSend(pendingSteerText).then((sent) => {
-                if (sent) setPendingSteerText(null)
-              })
-            }}
-          >
-            <Send />
-          </Icon>
-        }
-      >
-        {pendingSteerText}
-      </Banner>
+      <PendingSteerBanner
+        text={pendingSteerText}
+        busy={steer.busy === true}
+        onSend={steer.onSend}
+        onSent={() => setPendingSteerText(null)}
+      />
     ) : null
   const dockContent =
     pendingSteer === null && dock === undefined ? undefined : (
@@ -371,7 +386,6 @@ export const AgentChat: React.FC<AgentChatProps> = ({
             hint={composerHint}
             modelSelect={modelSelect}
             submitLabel={submitLabel}
-            disabled={composerDisabled}
             submitDisabled={steering ? steer.busy === true || draft.trim().length === 0 : submitDisabled}
             {...(showStop
               ? {

@@ -23,6 +23,7 @@ import {
   usePetTestControls,
   usePetWindow,
   type PetChatRunController,
+  type PetChatRunStatus,
   type PetWindowBinding
 } from '../../hooks'
 
@@ -117,38 +118,63 @@ interface QuickChatColumnProps {
   onClose(): void
 }
 
-/** 菜单上方的快捷聊天列：回复气泡（或思考胶囊）与输入框。 */
-const QuickChatColumn: React.FC<QuickChatColumnProps> = ({
+const REPLY_AUTO_CLOSE_MS = 5000
+
+function bubbleStatusOf(status: PetChatRunStatus, error: string | null): PetChatRunStatus {
+  if (status === 'idle') return error === null ? 'thinking' : 'error'
+  if (status === 'sending') return 'thinking'
+  return status
+}
+
+/** 快捷聊天列：输入框、思考胶囊与回复气泡在同一槽位依次切换。 */
+export const QuickChatColumn: React.FC<QuickChatColumnProps> = ({
   chatRun,
   quickDraft,
   onDraftChange,
   onExpand,
   onClose
-}) => (
-  <div className={styles.quickChat!} data-pet-panel="chat" data-interactive="true" aria-label="快捷聊天">
-    <SpeechBubble
-      text={chatRun.text}
-      status={chatRun.status}
-      error={chatRun.error}
-      onExpand={onExpand}
-      onClose={onClose}
-      onRetry={() => void chatRun.retry()}
-      onOpenSettings={() => void window.agent2live.showStudio()}
-    />
-    <QuickChatInput
-      value={quickDraft}
-      disabled={chatRun.status === 'sending' || chatRun.status === 'thinking'}
-      error={chatRun.error}
-      onChange={onDraftChange}
-      onSubmit={() => {
-        void chatRun.send(quickDraft)
-        onDraftChange('')
-      }}
-      onClose={onClose}
-      onOpenSettings={() => void window.agent2live.showStudio()}
-    />
-  </div>
-)
+}) => {
+  const [replyVisible, setReplyVisible] = useState(false)
+  const bubbleStatus = bubbleStatusOf(chatRun.status, chatRun.error)
+
+  useEffect(() => {
+    if (!replyVisible || chatRun.status !== 'done') return
+    const timer = setTimeout(() => setReplyVisible(false), REPLY_AUTO_CLOSE_MS)
+    return () => clearTimeout(timer)
+  }, [replyVisible, chatRun.status])
+
+  return (
+    <div className={styles.quickChat!} data-pet-panel="chat" data-interactive="true" aria-label="快捷聊天">
+      {replyVisible ? (
+        <SpeechBubble
+          text={bubbleStatus === 'thinking' ? '' : chatRun.text}
+          status={bubbleStatus}
+          error={chatRun.error}
+          onExpand={onExpand}
+          onClose={() => setReplyVisible(false)}
+          onRetry={() => void chatRun.retry()}
+          onOpenSettings={() => void window.agent2live.showStudio()}
+        />
+      ) : (
+        <QuickChatInput
+          value={quickDraft}
+          disabled={chatRun.status === 'sending' || chatRun.status === 'thinking'}
+          error={chatRun.error}
+          onChange={onDraftChange}
+          onSubmit={() => {
+            const message = quickDraft.trim()
+            if (message.length === 0) return
+            setReplyVisible(true)
+            void chatRun.send(message)
+            onDraftChange('')
+          }}
+          onClose={onClose}
+          onOpenSettings={() => void window.agent2live.showStudio()}
+        />
+      )}
+    </div>
+  )
+}
 
 interface PetOverlaysProps {
   model: LoadedLive2D | null
@@ -219,6 +245,11 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
     if (source.lastSyncAt === null) return latest
     return latest === null || source.lastSyncAt > latest ? source.lastSyncAt : latest
   }, null)
+  const panels = usePetPanels({
+    runtime,
+    baseSize: metrics?.viewport ?? { width: 0, height: 0 },
+    onBaseOffset: setBaseOffset
+  })
   const interaction = usePetWindow({
     active: model !== null,
     clickThrough: runtime.window.clickThrough,
@@ -230,6 +261,7 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
       return model.hitTest(clientX - rect.left, clientY - rect.top)
     },
     menuHovered: (x, y) => {
+      if (panels.panel !== null) return false
       const rect = menuRef.current?.getBoundingClientRect()
       return (
         rect !== undefined &&
@@ -245,11 +277,6 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
     onMoveEnd: async () => {
       await saveWindowPosition(runtime.petId)
     }
-  })
-  const panels = usePetPanels({
-    runtime,
-    baseSize: metrics?.viewport ?? { width: 0, height: 0 },
-    onBaseOffset: setBaseOffset
   })
   const closeAndFocus = useCallback(async (): Promise<void> => {
     await panels.closePanel()
@@ -335,7 +362,7 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
           <PetHoverLayer
             menuRef={menuRef}
             metrics={metrics}
-            menuVisible={interaction.menuVisible}
+            menuVisible={panels.panel === null && interaction.menuVisible}
             enabled={menuEnabled}
             activePanel={panels.panel}
             chatRun={chatRun}

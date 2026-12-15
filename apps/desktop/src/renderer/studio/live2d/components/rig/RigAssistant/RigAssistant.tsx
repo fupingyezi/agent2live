@@ -343,7 +343,6 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
         }
         headerStatus={<StatusPill label={statusBadge.label} tone={statusBadge.tone} />}
         composerReferences={chips}
-        composerDisabled={controlsDisabled}
         modelSelect={() => (
           <AgentModelSelect
             providers={chat.providers}

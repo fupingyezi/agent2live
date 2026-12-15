@@ -5,7 +5,7 @@ import {
   AgentChat,
   AgentModelSelect,
   MessageActions,
-  agentMessageDisplays,
+  dialogueMessageDisplays,
   type AgentMessageDisplay,
   type AgentSessionsController
 } from '@renderer/shared'
@@ -54,11 +54,11 @@ const MessageList: React.FC<MessageListProps> = ({ displays, run }) => (
         </ChatMessage>
       )
     })}
-    {run.text.length > 0 ? (
+    {!run.settled && run.text.length > 0 ? (
       <ChatMessage align="start" author="助手">
         {run.text}
       </ChatMessage>
-    ) : run.status === 'thinking' ? (
+    ) : !run.settled && run.status === 'thinking' ? (
       <ChatMessage align="start" author="助手">
         正在回复…
       </ChatMessage>
@@ -67,7 +67,7 @@ const MessageList: React.FC<MessageListProps> = ({ displays, run }) => (
 )
 
 const ConversationPanel: React.FC<ConversationPanelProps> = ({ chat, run, personaName, style, onClose }) => {
-  const displays = agentMessageDisplays(chat.messages, { intentKey: 'intent' })
+  const displays = dialogueMessageDisplays(chat.messages)
   const busy = run.status === 'sending' || run.status === 'thinking' || run.status === 'streaming'
   const submitDisabled = busy || chat.draft.trim().length === 0
 
@@ -110,7 +110,6 @@ const ConversationPanel: React.FC<ConversationPanelProps> = ({ chat, run, person
         onRenameSession={(sessionId, title) => void chat.renameSession(sessionId, title)}
         onDeleteSession={(sessionId) => void chat.archiveSession(sessionId)}
         onManageModels={() => void window.agent2live.showStudio()}
-        composerDisabled={submitDisabled}
         modelSelect={() => (
           <AgentModelSelect
             providers={chat.providers}

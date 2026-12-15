@@ -9,35 +9,43 @@
   pointer-events: auto;
 }
 
-.textarea {
-  display: block;
+.field {
   width: 100%;
-  min-height: 46px;
-  max-height: 96px;
-  padding: 14.5px 52px 14.5px 12px;
-  resize: none;
-  color: var(--a2l-color-text);
+}
+
+.input .field textarea {
+  min-block-size: 46px;
+  max-block-size: 96px;
+  padding: 14.5px 84px 14.5px 12px;
   font-family: var(--a2l-font-sans);
   font-size: var(--a2l-text-body-sm-size);
   line-height: 17px;
-  background: transparent;
-  border: 0;
-  outline: none;
+  scrollbar-width: none;
 }
 
-.textarea::placeholder {
-  color: var(--a2l-color-text-faint);
+.input .field textarea::-webkit-scrollbar {
+  display: none;
 }
 
-.send {
+.send,
+.close {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
+  top: 8px;
   width: 30px;
   min-width: 30px;
   height: 30px;
   padding: 0;
   border-radius: var(--a2l-radius-pill);
+}
+
+.send {
+  right: 46px;
+}
+
+.close {
+  right: 8px;
+  color: var(--a2l-color-text-muted);
+  background: var(--a2l-color-surface-subtle);
 }
 
 .error {

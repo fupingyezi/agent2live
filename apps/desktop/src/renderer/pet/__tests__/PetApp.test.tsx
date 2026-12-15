@@ -505,3 +505,23 @@ describe('PetCanvas rollback', () => {
     expect(screen.getByTestId('pet-canvas')).toHaveAttribute('data-model-ready', 'true')
   })
 })
+
+describe('Pet hover menu visibility', () => {
+  it('keeps the hover menu hidden until the active panel closes', async () => {
+    live2d.loadLive2DModel.mockResolvedValue(loadedModel())
+    render(<PetApp />)
+
+    const canvas = await screen.findByRole('button', { name: 'Live2D 桌宠' })
+    await waitFor(() => expect(canvas).toHaveAttribute('data-model-ready', 'true'))
+    canvas.focus()
+    const menu = screen.getByRole('navigation', { hidden: true })
+    await waitFor(() => expect(menu).not.toHaveAttribute('aria-hidden'))
+
+    fireEvent.click(screen.getByRole('button', { name: '聊天' }))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '快捷聊天' })).toBeInTheDocument())
+    expect(menu).toHaveAttribute('aria-hidden', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: '收起快捷聊天' }))
+    await waitFor(() => expect(menu).not.toHaveAttribute('aria-hidden'))
+  })
+})

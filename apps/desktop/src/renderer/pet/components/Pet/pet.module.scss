@@ -80,16 +80,15 @@
   }
 }
 
-/* 快捷聊天列挂在菜单锚点上：整体居中于桌宠轴线，底部距入口按钮 8px。 */
+/* 快捷聊天列占用入口锚点位置，不再为隐藏的菜单预留高度。 */
 .quickChat {
   position: absolute;
-  bottom: calc(100% + 8px);
+  bottom: 0;
   left: 50%;
   display: flex;
-  width: 268px;
+  width: 306px;
   flex-direction: column;
   align-items: center;
-  gap: var(--a2l-space-2);
   transform: translateX(-50%);
   pointer-events: auto;
 }

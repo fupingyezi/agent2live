@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { RefinementCtx } from 'zod'
 
+/** 正向提示词的固定分区；negative 分区只用于 negativeBlocks。 */
 export const PROMPT_CATEGORIES = [
   'subject',
   'face',
@@ -16,6 +17,7 @@ export const PROMPT_CATEGORIES = [
   'other'
 ] as const
 
+/** 提示词条目的来源，用于区分用户输入与模型/模板产出。 */
 export const PROMPT_SOURCES = [
   'user',
   'vision-model',
@@ -25,6 +27,7 @@ export const PROMPT_SOURCES = [
   'character-brief'
 ] as const
 
+/** 素材在提示词中的用途，决定其在生成时的注入方式。 */
 export const MATERIAL_ROLES = [
   'identity_reference',
   'style_reference',
@@ -37,6 +40,7 @@ export const MATERIAL_ROLES = [
   'other'
 ] as const
 
+/** 需求强度：avoid 只能落在负向分区，正向分区最多取 prefer。 */
 export const REQUIREMENT_STRENGTHS = ['must', 'prefer', 'avoid'] as const
 
 export const promptCategorySchema = z.enum(PROMPT_CATEGORIES)
@@ -87,6 +91,7 @@ export const promptEvidenceSchema = z
   })
   .strict()
 
+/** 单个提示词块：locked 块只能由用户改动，AI 建议不得覆盖。 */
 export const promptBlockSchema = z
   .object({
     id: idSchema,
@@ -132,6 +137,7 @@ const promptSpecShape = {
 
 const promptSpecCoreObjectSchema = z.object(promptSpecShape).strict()
 
+/** 跨字段校验：块 id 唯一、引用必须存在，且正向/负向分区与需求强度一致。 */
 function refinePromptSpecCore(value: z.infer<typeof promptSpecCoreObjectSchema>, ctx: RefinementCtx): void {
   const ids = new Set<string>()
   for (const block of [...value.blocks, ...value.negativeBlocks]) {
@@ -211,6 +217,7 @@ function refinePromptSpecCore(value: z.infer<typeof promptSpecCoreObjectSchema>,
 
 export const promptSpecCoreSchema = promptSpecCoreObjectSchema.superRefine(refinePromptSpecCore)
 
+/** 提示词规格正文：在核心字段之上携带版本与来源关联，用于草稿和版本落库。 */
 export const promptSpecSchema = z
   .object({
     ...promptSpecShape,
@@ -237,6 +244,7 @@ export type PromptMaterialRef = z.infer<typeof promptMaterialRefSchema>
 
 export type RequirementStrength = (typeof REQUIREMENT_STRENGTHS)[number]
 
+/** 负向块恒为 avoid；正向块只保留 must，其余降为 prefer。 */
 export function effectiveBlockStrength(
   block: Pick<PromptBlock, 'strength'>,
   negative: boolean
@@ -245,6 +253,7 @@ export function effectiveBlockStrength(
   return block.strength === 'must' ? 'must' : 'prefer'
 }
 
+/** AI 建议的操作集：add 不得新增锁定块，replace/setWeight 前后相同视为无效操作。 */
 export const promptOperationSchema = z
   .discriminatedUnion('op', [
     z
@@ -294,6 +303,7 @@ export const promptOperationSchema = z
     }
   })
 
+/** 建议输出只携带操作列表，应用前须经用户确认。 */
 export const promptSuggestionOutputSchema = z
   .object({
     operations: z.array(promptOperationSchema).max(20),
@@ -304,6 +314,7 @@ export const promptSuggestionOutputSchema = z
 export type PromptSuggestionOutput = z.infer<typeof promptSuggestionOutputSchema>
 export type PromptOperation = z.infer<typeof promptOperationSchema>
 
+/** 反向解析输出：块必须来自视觉模型且未锁定，负向分区与 negative 类目一一对应。 */
 export const promptReverseOutputSchema = z
   .object({
     blocks: z.array(promptBlockSchema).min(1).max(200),
@@ -368,6 +379,7 @@ export const savePromptDraftInputSchema = z
   })
   .strict()
 
+/** 图片尺寸接受预设档位或 WxH，宽高各三位或四位数字。 */
 export const imageSizeSchema = z.string().regex(/^(1K|1\.5K|2K|3K|4K|\d{3,4}x\d{3,4})$/)
 
 export const providerCapabilitiesSchema = z

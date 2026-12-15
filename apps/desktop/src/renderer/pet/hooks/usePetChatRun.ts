@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { sanitizeAgentContent, useAgentRun, type AgentRunStreamItem } from '@renderer/shared'
+import { replyTextFromRunEvents, useAgentRun, type AgentRunStreamStatus } from '@renderer/shared'
 import { startPetChatRun } from '../api'
 
 export type PetChatRunStatus = 'idle' | 'sending' | 'thinking' | 'streaming' | 'done' | 'error'
@@ -21,28 +21,19 @@ export interface PetChatRunController {
   status: PetChatRunStatus
   text: string
   error: string | null
+  /** 终态后的会话刷新已完成，展示交回持久化消息。 */
+  settled: boolean
   send(message: string): Promise<void>
   retry(): Promise<void>
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-function replyText(events: readonly AgentRunStreamItem[]): string {
-  const deltas: string[] = []
-  let settled: string | null = null
-  for (const item of events) {
-    if (item.kind === 'finished') continue
-    const payload = item.event.payload
-    if (!isRecord(payload) || typeof payload['text'] !== 'string') continue
-    if (item.event.kind === 'assistant.message' || payload['kind'] === 'assistant.message') {
-      settled = payload['text']
-      continue
-    }
-    if (item.event.kind === 'message.delta') deltas.push(payload['text'])
-  }
-  return sanitizeAgentContent(settled ?? deltas.join(''))
+function statusOf(sending: boolean, runStatus: AgentRunStreamStatus): PetChatRunStatus {
+  if (sending) return 'sending'
+  if (runStatus === 'connecting') return 'thinking'
+  if (runStatus === 'streaming' || runStatus === 'reconnecting') return 'streaming'
+  if (runStatus === 'finished') return 'done'
+  if (runStatus === 'error') return 'error'
+  return 'idle'
 }
 
 /** 桌宠快捷聊天与完整面板共用的一轮对话；流式文本来自共享运行事件。 */
@@ -50,6 +41,7 @@ export function usePetChatRun(options: UsePetChatRunOptions): PetChatRunControll
   const [runId, setRunId] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [settledRunId, setSettledRunId] = useState<string | null>(null)
   const lastMessage = useRef('')
   const settled = useRef<string | null>(null)
   const onStarted = useRef(options.onStarted)
@@ -58,7 +50,7 @@ export function usePetChatRun(options: UsePetChatRunOptions): PetChatRunControll
   onSettled.current = options.onSettled
 
   const run = useAgentRun(runId)
-  const text = useMemo(() => replyText(run.events), [run.events])
+  const text = useMemo(() => replyTextFromRunEvents(run.events), [run.events])
 
   const send = useCallback(
     async (message: string): Promise<void> => {
@@ -67,6 +59,9 @@ export function usePetChatRun(options: UsePetChatRunOptions): PetChatRunControll
       lastMessage.current = submitted
       setError(null)
       setSending(true)
+      setSettledRunId(null)
+      // 先清空上一轮 runId，避免新运行建立前继续展示上一轮回复事件。
+      setRunId(null)
       try {
         const started = await startPetChatRun(options.petId, {
           message: submitted,
@@ -96,25 +91,14 @@ export function usePetChatRun(options: UsePetChatRunOptions): PetChatRunControll
     if (run.status !== 'finished' && run.status !== 'error') return
     if (settled.current === runId) return
     settled.current = runId
-    void onSettled.current?.()
+    void Promise.resolve(onSettled.current?.()).finally(() => setSettledRunId(runId))
   }, [run.status, runId])
 
-  const status: PetChatRunStatus = sending
-    ? 'sending'
-    : run.status === 'connecting'
-      ? 'thinking'
-      : run.status === 'streaming' || run.status === 'reconnecting'
-        ? 'streaming'
-        : run.status === 'finished'
-          ? 'done'
-          : run.status === 'error'
-            ? 'error'
-            : 'idle'
-
   return {
-    status,
+    status: statusOf(sending, run.status),
     text,
     error: error ?? run.error?.message ?? null,
+    settled: runId !== null && settledRunId === runId,
     send,
     retry
   }

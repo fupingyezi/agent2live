@@ -16,6 +16,7 @@ export type SkillStatus = (typeof SKILL_STATUSES)[number]
 
 export const skillStatusSchema = z.enum(SKILL_STATUSES)
 
+/** Skill 清单：限定 instructions 与 references/resources 的文件名和目录，避免路径穿越并约束体积。 */
 export const skillManifestSchema = z
   .object({
     schemaVersion: z.literal(SKILL_MANIFEST_SCHEMA_VERSION),
@@ -59,6 +60,7 @@ export const skillManifestSchema = z
 
 export type SkillManifest = z.infer<typeof skillManifestSchema>
 
+/** Agent 定义引用 Skill 的方式：只记 id 与版本，内容由运行时按版本解析。 */
 export const skillRefSchema = z
   .object({
     id: skillIdSchema,
@@ -77,6 +79,7 @@ export const skillApproveInputSchema = z
 
 export type SkillApproveInput = z.infer<typeof skillApproveInputSchema>
 
+/** Skill 列表 DTO：hash 代表已加载内容，status 标识是否需要重新批准。 */
 export const skillDtoSchema = z
   .object({
     id: skillIdSchema,
@@ -91,6 +94,7 @@ export const skillDtoSchema = z
 
 export type SkillDto = z.infer<typeof skillDtoSchema>
 
+/** run 与 Skill 版本的绑定：记录启动时加载的 hash，用于事后核对内容漂移。 */
 export const agentSkillBindingDtoSchema = z
   .object({
     id: z.string().min(1).max(64),

@@ -13,6 +13,10 @@ import { providerBaseUrlSchema, providerSecretRefSchema } from '../provider/prov
 import { providerPresetIdSchema, providerModelProfilesSchema } from '../provider/provider-catalog'
 import type { ProviderModelProfile } from '../provider/provider-catalog'
 
+/**
+ * HTTP 输入 schema 与响应 DTO 的唯一事实源。
+ * 请求体一律 .strict() 拒绝未知字段，是 server 路由与 desktop 客户端共用的校验边界。
+ */
 const title = z.string().trim().min(1).max(100)
 const description = z.string().max(4000)
 const assetId = z.string().regex(/^ast_[0-9A-HJKMNP-TV-Z]{26}$/)
@@ -80,6 +84,7 @@ export const promptInputMaterialUploadSchema = z
     path: ['assetId']
   })
 
+/** 提示词输入的公共字段：角色设定可用正文或直接引用已确认版本，二者互斥。 */
 const promptInputBaseShape = {
   characterBrief: characterBriefContentSchema.optional(),
   characterBriefVersionId: characterBriefVersionId.optional(),
@@ -99,6 +104,11 @@ interface InitialInputValue {
   materials: ReadonlyArray<InitialInputMaterialFields>
 }
 
+/**
+ * 初始提示词输入的跨字段校验。
+ * 角色设定正文与版本引用不能同时给，且二者至少有一个或附带一张参考图；
+ * 需求 id、partName 与 fileField 各自去重，避免同一素材被重复注入。
+ */
 function validateInitialInput(value: InitialInputValue, ctx: RefinementCtx): void {
   if (value.characterBrief && value.characterBriefVersionId) {
     ctx.addIssue({
@@ -168,6 +178,7 @@ export const promptInputMetadataSchema = z
   .strict()
   .superRefine(validateInitialInput)
 
+/** 新建供应商连接：明文密钥不入库，只传 secretRef；能力画像必填以约束模型调用。 */
 export const createProviderConnectionInputSchema = z
   .object({
     label: z.string().trim().min(1).max(80),
@@ -196,6 +207,7 @@ export const updateProviderConnectionInputSchema = z
   .strict()
   .refine((value) => Object.keys(value).length > 0, { message: 'patch is empty' })
 
+/** 连通性探测默认不发起计费请求，需调用方显式允许。 */
 export const providerProbeInputSchema = z
   .object({
     allowBillableRequest: z.boolean().default(false)
@@ -269,6 +281,7 @@ export const listPromptReverseResultsQuerySchema = z
   })
   .strict()
 
+/** 接受建议须带当前草稿 rowVersion，用于校验后写；operationIndexes 省略表示接受全部。 */
 export const acceptSuggestionInputSchema = z
   .object({
     expectedDraftRowVersion: z.number().int().positive().nullable(),
@@ -362,6 +375,10 @@ export interface CharacterBackupDto {
   errorCode: string | null
 }
 
+/**
+ * 新建草稿的来源三选一：empty 为空白草稿，version 从指定版本派生，active_version 从当前激活版本派生。
+ * 派生会复制来源内容，但草稿本身可变且带独立 revision。
+ */
 export const createDraftInputSchema = z.discriminatedUnion('from', [
   z.object({ from: z.literal('active_version') }).strict(),
   z.object({ from: z.literal('empty') }).strict(),

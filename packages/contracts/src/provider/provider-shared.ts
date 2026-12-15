@@ -4,6 +4,7 @@ type Ipv4 = readonly [number, number, number, number]
 
 const LOOPBACK_PROVIDER_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
+/** 解析点分十进制 IPv4，逐段校验不超过 255。 */
 function parseIpv4(host: string): Ipv4 | null {
   const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
   if (!match) return null
@@ -12,6 +13,7 @@ function parseIpv4(host: string): Ipv4 | null {
   return [octets[0]!, octets[1]!, octets[2]!, octets[3]!]
 }
 
+/** 私网、环回、链路本地与保留地址一律视为内网，阻止探测宿主服务。 */
 function isPrivateIpv4([first, second]: Ipv4): boolean {
   return (
     first === 0 ||
@@ -25,6 +27,7 @@ function isPrivateIpv4([first, second]: Ipv4): boolean {
   )
 }
 
+/** 解析带方括号的 IPv6，:: 只能出现一次，展开后固定 8 组。 */
 function parseIpv6(host: string): number[] | null {
   if (!host.startsWith('[') || !host.endsWith(']')) return null
   const literal = host.slice(1, -1)
@@ -48,6 +51,7 @@ function parseIpv6(host: string): number[] | null {
   return groups
 }
 
+/** 识别 IPv4 映射与兼容地址，避免用 IPv6 形式绕过内网拦截。 */
 function embeddedIpv4(groups: number[]): Ipv4 | null {
   const leadingZeros = (count: number): boolean => groups.slice(0, count).every((group) => group === 0)
   let value: number
@@ -72,6 +76,7 @@ export function isLoopbackProviderHost(hostname: string): boolean {
   return LOOPBACK_PROVIDER_HOSTS.has(normalizedHost(hostname))
 }
 
+/** 阻止内网与元数据地址：环回仅由调用方在显式放行场景中使用。 */
 export function isBlockedProviderHost(hostname: string): boolean {
   const host = normalizedHost(hostname)
   if (isLoopbackProviderHost(host)) return false
@@ -90,6 +95,7 @@ export function isBlockedProviderHost(hostname: string): boolean {
   return false
 }
 
+/** 供应商地址只允许 HTTPS；HTTP 仅限环回，且禁止 URL 内嵌凭据与内网主机。 */
 export const providerBaseUrlSchema = z
   .string()
   .url()
@@ -109,4 +115,5 @@ export const providerBaseUrlSchema = z
     { message: 'provider URL must use HTTPS or loopback HTTP' }
   )
 
+/** 密钥引用 ID；明文密钥不进入配置，只保存对本地安全存储的引用。 */
 export const providerSecretRefSchema = z.string().regex(/^sec_[0-9A-HJKMNP-TV-Z]{26}$/)

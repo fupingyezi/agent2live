@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+/** 会话记忆的有界容量：摘要、事实条数与历史图片占用比，防止压缩结果撑爆上下文。 */
 export const SESSION_MEMORY_LIMITS = {
   summaryChars: 12_000,
   facts: 100,
@@ -10,6 +11,7 @@ export const SESSION_MEMORY_LIMITS = {
 
 const entityIdSchema = z.string().min(1).max(64)
 
+/** 图层 id 必须唯一，避免同一图层在记忆里被重复引用。 */
 const layerIdsSchema = z
   .array(entityIdSchema)
   .max(256)
@@ -29,6 +31,7 @@ export const agentSessionImageKindSchema = z.enum([
 
 export type AgentSessionImageKind = z.infer<typeof agentSessionImageKindSchema>
 
+/** 会话图片条目：描述文本作为无图上下文的替代，layerIds 关联其涉及的图层。 */
 export const agentSessionImageSchema = z
   .object({
     sessionId: entityIdSchema,
@@ -43,6 +46,7 @@ export const agentSessionImageSchema = z
 
 export type AgentSessionImage = z.infer<typeof agentSessionImageSchema>
 
+/** 单条事实，记录来源 run 与关联图层，便于压缩后仍可追溯出处。 */
 export const sessionMemoryFactSchema = z
   .object({
     runId: entityIdSchema,
@@ -56,6 +60,7 @@ export type SessionMemoryFact = z.infer<typeof sessionMemoryFactSchema>
 
 const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/)
 
+/** 会话记忆快照：throughRunId 标记覆盖到哪次 run，sourceHash 绑定压缩前输入以防陈旧写回。 */
 export const agentSessionMemorySchema = z
   .object({
     sessionId: entityIdSchema,
@@ -74,6 +79,7 @@ export const agentSessionMemorySchema = z
 
 export type AgentSessionMemory = z.infer<typeof agentSessionMemorySchema>
 
+/** 压缩模型的结构化输出：只产出摘要与待续事项，不直接写入会话历史。 */
 export const agentSessionSummaryOutputSchema = z
   .object({
     schemaVersion: z.literal('agent-session-summary/1'),

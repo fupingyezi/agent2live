@@ -1,5 +1,11 @@
-import type { AgentSessionMessage } from '@agent2live/contracts'
-import { sanitizeAgentContent } from './content'
+import {
+  looksStructuredAgentText,
+  petChatUserText,
+  structuredAgentValueOf,
+  type AgentSessionMessage
+} from '@agent2live/contracts'
+import { AGENT_CONTENT_LIMIT, sanitizeAgentContent } from './content'
+import { agentMessageText } from './message-contract'
 
 export interface AgentMessageDisplay {
   id: string
@@ -23,6 +29,8 @@ interface AgentMessageEntry extends AgentMessageDisplay {
   sourceIndex: number
 }
 
+type MessageTextOf = (message: AgentSessionMessage) => string | null
+
 const SUMMARY_LIMIT = 400
 
 const NOT_AVAILABLE = '(none)'
@@ -33,47 +41,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function stringOf(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
-}
-
-function parseJsonText(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    return undefined
-  }
-}
-
-function bracketSlice(text: string, open: string, close: string): string | null {
-  const first = text.indexOf(open)
-  const last = text.lastIndexOf(close)
-  return first >= 0 && last > first ? text.slice(first, last + 1) : null
-}
-
-/** 记录与数组都视为结构结果；原始值（数字、字符串等）按普通文本处理。 */
-function structuredValueOf(text: string): Record<string, unknown> | unknown[] | null {
-  const candidates = [text]
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)?.[1]
-  if (fenced !== undefined) candidates.push(fenced.trim())
-  const objectSlice = bracketSlice(text, '{', '}')
-  if (objectSlice !== null) candidates.push(objectSlice)
-  const arraySlice = bracketSlice(text, '[', ']')
-  if (arraySlice !== null) candidates.push(arraySlice)
-  for (const candidate of candidates) {
-    const parsed = parseJsonText(candidate)
-    if (isRecord(parsed) || Array.isArray(parsed)) return parsed
-  }
-  return null
-}
-
-function looksStructured(text: string): boolean {
-  const trimmed = text.trim()
-  return (
-    trimmed.startsWith('{') ||
-    trimmed.startsWith('[') ||
-    text.includes('```') ||
-    /"\s*:/.test(trimmed) ||
-    /[[{]\s*["\d[]/.test(trimmed)
-  )
 }
 
 function summaryOf(value: string): string {
@@ -89,9 +56,9 @@ function userIntentText(text: string, intentKey: 'intent' | 'feedback'): string 
 
 /** 结构结果先取 summary；没有时按结果形状给稳定文案，原始 JSON 永不进入气泡。 */
 function assistantSummaryText(text: string): string | null {
-  const parsed = structuredValueOf(text)
+  const parsed = structuredAgentValueOf(text)
   if (parsed === null) {
-    if (looksStructured(text)) return null
+    if (looksStructuredAgentText(text)) return null
     const value = summaryOf(text)
     return value.length === 0 ? null : value
   }
@@ -111,19 +78,38 @@ function assistantSummaryText(text: string): string | null {
   return '已返回结果。'
 }
 
-/** 会话消息投影自运行上下文；对话卡片只展示可读意图与结果摘要，原始内容留给运行记录。 */
+function taskTextOf(options: AgentMessageDisplayOptions): MessageTextOf {
+  return (message) => {
+    if (message.role === 'user') return userIntentText(message.text, options.intentKey)
+    if (message.role === 'assistant') return assistantSummaryText(message.text)
+    return null
+  }
+}
+
+/** 对话型消息直接取用户输入与助手正文；不做任务摘要，也不渲染结构化包装。 */
+function dialogueTextOf(message: AgentSessionMessage): string | null {
+  if (message.role === 'user') {
+    if (message.source === 'repair') return null
+    const value = petChatUserText(message.text)
+    if (value === null) return null
+    const sanitized = sanitizeAgentContent(value, AGENT_CONTENT_LIMIT)
+    return sanitized.length > 0 ? sanitized : null
+  }
+  if (message.role === 'assistant') return agentMessageText(message.text)
+  return null
+}
+
+/** 会话消息投影自运行上下文；只保留可读意图或对话正文，原始内容留给运行记录。 */
 function visibleEntries(
   messages: readonly AgentSessionMessage[],
-  options: AgentMessageDisplayOptions
+  textOf: MessageTextOf,
+  fallbackIntent?: string | null
 ): AgentMessageEntry[] {
   const entries: AgentMessageEntry[] = []
   const seenByRun = new Map<string, Map<'user' | 'assistant', string>>()
   for (const [sourceIndex, message] of messages.entries()) {
     if (message.role !== 'user' && message.role !== 'assistant') continue
-    const text =
-      message.role === 'user'
-        ? userIntentText(message.text, options.intentKey)
-        : assistantSummaryText(message.text)
+    const text = textOf(message)
     if (text === null) continue
     // 多步运行会按步骤重复投影同一份上下文；同一运行内相同角色的相同原文只保留第一条，
     // 不同原文即使脱敏后显示文本相同也分别保留。
@@ -140,7 +126,7 @@ function visibleEntries(
   const visible = entries.filter(
     (entry) => entry.role === 'user' || finalAssistantByRun.get(entry.runId ?? '') === entry.sourceIndex
   )
-  const fallback = options.fallbackIntent?.trim()
+  const fallback = fallbackIntent?.trim()
   if (fallback !== undefined && fallback.length > 0 && !visible.some((entry) => entry.role === 'user')) {
     return [{ id: 'fallback:user', role: 'user', text: fallback, runId: null, sourceIndex: -1 }, ...visible]
   }
@@ -156,7 +142,12 @@ export function agentMessageDisplays(
   messages: readonly AgentSessionMessage[],
   options: AgentMessageDisplayOptions
 ): AgentMessageDisplay[] {
-  return toDisplays(visibleEntries(messages, options))
+  return toDisplays(visibleEntries(messages, taskTextOf(options), options.fallbackIntent))
+}
+
+/** 对话型 Agent 的消息流：只展示用户输入与助手正文，不生成任务摘要。 */
+export function dialogueMessageDisplays(messages: readonly AgentSessionMessage[]): AgentMessageDisplay[] {
+  return toDisplays(visibleEntries(messages, dialogueTextOf))
 }
 
 /**
@@ -167,7 +158,7 @@ export function projectAgentMessages(
   messages: readonly AgentSessionMessage[],
   options: AgentMessageDisplayOptions & { answerRunId?: string | null }
 ): AgentMessageProjection {
-  const entries = visibleEntries(messages, options)
+  const entries = visibleEntries(messages, taskTextOf(options), options.fallbackIntent)
   const answerRunId = options.answerRunId ?? null
   const answerEntry =
     answerRunId === null

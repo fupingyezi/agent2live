@@ -2,11 +2,13 @@ import { z } from 'zod'
 
 export const CHARACTER_BRIEF_SCHEMA_VERSION = 'character-brief/1' as const
 
+/** 文本字段统一去除首尾空白并默认空串，避免提交时用空格充当有效内容。 */
 const shortText = (max = 200) => z.string().trim().max(max).default('')
 const longText = (max = 4000) => z.string().trim().max(max).default('')
 const textList = (maxItems = 50, maxLength = 200) =>
   z.array(z.string().trim().min(1).max(maxLength)).max(maxItems).default([])
 
+/** 人物关系条目：姓名与关系必填，摘要可选。 */
 const relationshipEntrySchema = z
   .object({
     name: z.string().trim().min(1).max(100),
@@ -15,6 +17,7 @@ const relationshipEntrySchema = z
   })
   .strict()
 
+/** 角色设定正文：按身份、社会关系、背景、外貌等分组，各组缺省为空对象，未知字段一律拒绝。 */
 export const characterBriefContentSchema = z
   .object({
     schemaVersion: z.literal(CHARACTER_BRIEF_SCHEMA_VERSION),
@@ -125,6 +128,7 @@ export const characterBriefContentSchema = z
 
 export type CharacterBriefContent = z.infer<typeof characterBriefContentSchema>
 
+/** 判断设定是否至少填了一项实质内容，防止空白版本占用版本链。 */
 export function isMeaningfulCharacterBrief(content: CharacterBriefContent): boolean {
   const scalarValues = [
     content.identity.fullName,
@@ -188,6 +192,7 @@ export function isMeaningfulCharacterBrief(content: CharacterBriefContent): bool
 export const CHARACTER_BRIEF_VERSION_SOURCE_KINDS = ['user', 'imported', 'derived_confirmed'] as const
 export const characterBriefVersionSourceKindSchema = z.enum(CHARACTER_BRIEF_VERSION_SOURCE_KINDS)
 
+/** 新建设定版本：expectedActiveBriefVersionId 提供时校验当前激活版本，避免并发提交覆盖。 */
 export const createCharacterBriefVersionInputSchema = z
   .object({
     content: characterBriefContentSchema.refine(isMeaningfulCharacterBrief, {
@@ -209,6 +214,7 @@ export const createCharacterBriefVersionInputSchema = z
 
 export type CreateCharacterBriefVersionInput = z.infer<typeof createCharacterBriefVersionInputSchema>
 
+/** 不可变的设定版本：contentHash 绑定正文，parentVersionId 记录派生来源。 */
 export const characterBriefVersionSchema = z
   .object({
     id: z.string().regex(/^cbv_[0-9A-HJKMNP-TV-Z]{26}$/),

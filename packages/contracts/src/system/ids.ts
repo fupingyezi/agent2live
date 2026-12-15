@@ -1,5 +1,9 @@
 import { ulid } from 'ulid'
 
+/**
+ * 各实体类型的 ID 前缀。
+ * 前缀出现在 ID 里，便于从字符串直接判断实体种类；值一经发布不可更改，否则历史 ID 无法识别。
+ */
 export const ID_PREFIXES = {
   character: 'chr',
   artProject: 'artp',
@@ -65,10 +69,12 @@ export type EntityKind = keyof typeof ID_PREFIXES
 
 const ULID_PART = /^[0-9A-HJKMNP-TV-Z]{26}$/
 
+/** 生成形如 <prefix>_<ULID> 的实体 ID。 */
 export function newId(kind: EntityKind): string {
   return `${ID_PREFIXES[kind]}_${ulid()}`
 }
 
+/** 校验值是否为指定实体类型：前缀匹配且后半段为合法 ULID。 */
 export function isId(kind: EntityKind, value: string): boolean {
   const prefix = `${ID_PREFIXES[kind]}_`
   return value.startsWith(prefix) && ULID_PART.test(value.slice(prefix.length))

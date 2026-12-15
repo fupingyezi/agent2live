@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+/** 操作类型：delegate 表示派发子 run，other 兜底尚未归类的操作。 */
 export const agentOperationKindSchema = z.enum([
   'read',
   'edit',
@@ -13,6 +14,7 @@ export const agentOperationKindSchema = z.enum([
   'other'
 ])
 
+/** 操作状态：等待类与执行类分开，终态之后不再推进。 */
 export const agentOperationStatusSchema = z.enum([
   'streaming-input',
   'pending',
@@ -24,6 +26,7 @@ export const agentOperationStatusSchema = z.enum([
   'cancelled'
 ])
 
+/** 操作正文的判别联合：image 与 file 的 assetId 为 null 表示资源尚未落库。 */
 export const agentOperationContentSchema = z.discriminatedUnion('type', [
   z
     .object({
@@ -75,6 +78,7 @@ export const agentOperationContentSchema = z.discriminatedUnion('type', [
     .strict()
 ])
 
+/** 代码位置：行列可为 null，表示只定位到文件。 */
 export const agentOperationLocationSchema = z
   .object({
     path: z.string(),
@@ -83,6 +87,7 @@ export const agentOperationLocationSchema = z
   })
   .strict()
 
+/** 操作面板 DTO：revision 随每次更新递增，前端据此丢弃过期投影。 */
 export const agentOperationDtoSchema = z
   .object({
     id: z.string().min(1).max(128),

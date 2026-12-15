@@ -397,4 +397,35 @@ describe('AgentChat', () => {
 
     expect(screen.getByRole('button', { name: '模型 A' })).toBeInTheDocument()
   })
+
+  it('keeps the input editable while the submit button is disabled', async () => {
+    const user = userEvent.setup()
+    const onDraftChange = vi.fn()
+    render(
+      <AgentChat
+        title="图层助手"
+        sessions={[]}
+        currentSessionId={null}
+        draft=""
+        submitDisabled
+        inputLabel="消息"
+        placeholder="说明修改"
+        submitLabel="发送"
+        onDraftChange={onDraftChange}
+        onNew={vi.fn()}
+        onSelect={vi.fn()}
+        onSubmit={vi.fn()}
+      >
+        <span>内容</span>
+      </AgentChat>
+    )
+
+    const input = screen.getByRole('textbox', { name: '消息' })
+    expect(input).toBeEnabled()
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
+
+    await user.click(input)
+    await user.keyboard('你好')
+    expect(onDraftChange).toHaveBeenCalled()
+  })
 })

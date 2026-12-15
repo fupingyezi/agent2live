@@ -14,9 +14,9 @@ const shared = vi.hoisted(() => ({
   AgentChat: vi.fn(),
   AgentModelSelect: vi.fn(),
   MessageActions: vi.fn(),
-  agentMessageDisplays: vi.fn(),
-  connectionDisplayName: vi.fn(),
-  sanitizeAgentContent: vi.fn()
+  dialogueMessageDisplays: vi.fn(),
+  replyTextFromRunEvents: vi.fn(),
+  connectionDisplayName: vi.fn()
 }))
 
 vi.mock('@renderer/shared', async (importOriginal) => {
@@ -27,13 +27,11 @@ vi.mock('@renderer/shared', async (importOriginal) => {
   )
   shared.AgentModelSelect.mockImplementation(() => null)
   shared.MessageActions.mockImplementation(() => null)
-  shared.agentMessageDisplays.mockReturnValue([])
+  shared.dialogueMessageDisplays.mockReturnValue([])
+  shared.replyTextFromRunEvents.mockReturnValue('')
   shared.connectionDisplayName.mockReturnValue('模型')
-  shared.sanitizeAgentContent.mockImplementation((text: string) => text)
   return { ...original, ...shared }
 })
-
-vi.mock('@studio/agent-run', () => ({ projectRunLedger: vi.fn(() => []) }))
 
 function LocationProbe(): React.ReactElement {
   const location = useLocation()

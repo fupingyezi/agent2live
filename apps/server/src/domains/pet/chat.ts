@@ -2,6 +2,8 @@ import type Database from 'better-sqlite3'
 import {
   PET_CHAT_SCOPE_KIND,
   PET_CHAT_SURFACE,
+  petChatUserText,
+  readAgentMessageText,
   type StartPetChatInput,
   type StartPetChatResult
 } from '@agent2live/contracts'
@@ -45,21 +47,32 @@ function summaryOfSession(session: unknown): string | null {
   return typeof summary === 'string' && summary.trim().length > 0 ? summary.trim().slice(0, 4000) : null
 }
 
+function recentTextOf(message: Record<string, unknown>): string | null {
+  const text = message['text']
+  if (typeof text !== 'string') return null
+  if (message['role'] === 'user') {
+    if (message['source'] === 'repair') return null
+    return petChatUserText(text)
+  }
+  if (message['role'] === 'assistant') return readAgentMessageText(text)
+  return null
+}
+
 function recentOfSession(session: unknown): string[] {
   if (typeof session !== 'object' || session === null) return []
   const messages = (session as { messages?: unknown }).messages
   if (!Array.isArray(messages)) return []
-  return messages
-    .filter((message): message is Record<string, unknown> => {
-      return (
-        typeof message === 'object' &&
-        message !== null &&
-        (message['role'] === 'user' || message['role'] === 'assistant') &&
-        typeof message['text'] === 'string'
-      )
-    })
-    .slice(-6)
-    .map((message) => `${String(message['role'])}: ${String(message['text']).slice(0, 2000)}`)
+  const lines: string[] = []
+  for (const message of messages) {
+    if (typeof message !== 'object' || message === null) continue
+    const record = message as Record<string, unknown>
+    const role = record['role']
+    if (role !== 'user' && role !== 'assistant') continue
+    const text = recentTextOf(record)
+    if (text === null || text.trim().length === 0) continue
+    lines.push(`${String(role)}: ${text.slice(0, 2000)}`)
+  }
+  return lines.slice(-6)
 }
 
 export interface PetChatServiceDeps {

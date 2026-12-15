@@ -1,13 +1,17 @@
 import { z } from 'zod'
 
+/** 透层 Worker 协议版本；与 Worker 不一致的请求直接拒绝。 */
 export const SEE_THROUGH_PROTOCOL_VERSION = 1 as const
+/** 上传原图上限 20 MiB，防止 Worker 被超大输入拖垮。 */
 export const SEE_THROUGH_MAX_IMAGE_BYTES = 20 * 1024 * 1024
+/** 结果 PSD 上限 200 MiB，下载侧据此设置缓冲区。 */
 export const SEE_THROUGH_MAX_PSD_BYTES = 200 * 1024 * 1024
 
 const sha256Schema = z.string().regex(/^[a-f0-9]{64}$/)
 const contentTypeSchema = z.enum(['image/png', 'image/jpeg', 'image/webp'])
 const rfc3339Schema = z.string().datetime({ offset: true })
 
+/** 单层结果：bbox 为 [x, y, width, height]，null 表示该层没有可用边界。 */
 export const seeThroughLayerSchema = z
   .object({
     name: z.string().min(1).max(128),
@@ -37,6 +41,7 @@ export const uploadResponseSchema = z
   })
   .strict()
 
+/** 创建透层任务：sha256 必须与已上传图片一致，requestId 由调用方生成用于幂等。 */
 export const createJobRequestSchema = z
   .object({
     protocolVersion: z.literal(SEE_THROUGH_PROTOCOL_VERSION),
@@ -55,6 +60,7 @@ export const createJobRequestSchema = z
 
 export const seeThroughJobStatusSchema = z.enum(['queued', 'running', 'succeeded', 'failed', 'cancelled'])
 
+/** 任务状态与结果：仅 succeeded 带 result，失败只带 error，两者互斥。 */
 export const jobResponseSchema = z
   .object({
     protocolVersion: z.literal(SEE_THROUGH_PROTOCOL_VERSION),
@@ -102,6 +108,7 @@ export const jobResponseSchema = z
   })
   .strict()
 
+/** Worker 健康探针：gpu 为 null 表示无可用显卡，models 列出已加载模型。 */
 export const healthResponseSchema = z
   .object({
     ok: z.literal(true),
@@ -123,6 +130,7 @@ export const healthResponseSchema = z
   })
   .strict()
 
+/** 错误响应，沿用 problem+json 形态，status 限制在 4xx 与 5xx。 */
 export const problemSchema = z
   .object({
     type: z.string().max(256),

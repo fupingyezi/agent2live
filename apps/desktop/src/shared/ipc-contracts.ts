@@ -1,6 +1,10 @@
 import type { LocalServiceInfo } from '@agent2live/contracts'
 import type { PetWindowConfig } from '@agent2live/contracts'
 
+/**
+ * 渲染进程与 Electron 主进程之间的 IPC 通道名与消息类型。
+ * 通道名按前缀分组（window、cubism、local-service、secrets），两端都从此常量引用，避免字符串漂移。
+ */
 export const IPC_CHANNELS = {
   getWindowState: 'window:get-state',
   getPetWindowState: 'window:get-pet-state',
@@ -23,6 +27,7 @@ export const IPC_CHANNELS = {
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS]
 
+/** 桌宠窗口在屏幕上的像素位置与尺寸。 */
 export interface PetWindowBounds {
   x: number
   y: number
@@ -30,11 +35,16 @@ export interface PetWindowBounds {
   height: number
 }
 
+/** 内容相对窗口左上角的偏移，用于对齐画布与窗口框。 */
 export interface PetWindowOffset {
   x: number
   y: number
 }
 
+/**
+ * 桌宠窗口的完整状态：可见性、穿透、置顶与透明标志，加上所在显示器、边界和基准偏移。
+ * 每次 IPC 写操作都返回该状态，渲染进程据此同步本地视图。
+ */
 export interface PetWindowState {
   visible: boolean
   clickThrough: boolean
@@ -50,12 +60,14 @@ export interface OpenPetOptions {
   launchId?: string
 }
 
+/** 挂载到桌宠窗口的面板尺寸与方位。 */
 export interface PetPanelRequest {
   width: number
   height: number
   side: 'left' | 'right' | 'above'
 }
 
+/** 重设桌宠窗口边界的输入：面板展开时一并纳入尺寸计算。 */
 export interface PetWindowBoundsInput {
   width: number
   height: number
@@ -63,6 +75,10 @@ export interface PetWindowBoundsInput {
   panel?: PetPanelRequest | null
 }
 
+/**
+ * preload 暴露给渲染进程的桥接接口。
+ * onPetLaunch 与 onPetWindowChanged 返回取消订阅函数；secrets 一组只传引用与标签，明文不经过渲染进程持久化。
+ */
 export interface Agent2LiveBridge {
   getWindowState(): Promise<PetWindowState>
   setClickThrough(enabled: boolean): Promise<PetWindowState>

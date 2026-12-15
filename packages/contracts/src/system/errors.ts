@@ -2,6 +2,11 @@ import { z } from 'zod'
 import { live2dDecomposeRunProviderModeSchema } from '../live2d/live2d-layers'
 import { SUITABILITY_CHECK_IDS } from '../live2d/live2d-preparation'
 
+/**
+ * 错误码注册表与 problem+json 响应契约。
+ * 每个错误在 ERROR_REGISTRY 中声明 HTTP 状态、分类、可重试性与面向用户的建议动作，
+ * 服务端只抛错误码，统一由 buildProblem 组装成对外响应。
+ */
 export const ERROR_CATEGORIES = [
   'validation',
   'auth',
@@ -16,6 +21,7 @@ export const ERROR_CATEGORIES = [
   'internal'
 ] as const
 
+/** 建议用户执行的动作；前端据此决定是重试、改输入还是跳到设置。 */
 export const USER_ACTIONS = [
   'none',
   'fix_input',
@@ -39,6 +45,10 @@ export interface FieldError {
   messageKey: string
 }
 
+/**
+ * 单个错误码的完整定义。
+ * detailsSchema 约束该错误可携带的附加字段，构建响应时会校验，防止泄露非预期数据。
+ */
 export interface ErrorDefinition {
   code: string
   httpStatus: number
@@ -80,6 +90,10 @@ function def(
   }
 }
 
+/**
+ * 全部错误码的定义表。
+ * 每个条目按 code、HTTP 状态、分类、严重级、提示文案与用户动作声明，detailsSchema 限定附加字段结构。
+ */
 export const ERROR_REGISTRY = {
   REQUEST_INVALID: def(
     'REQUEST_INVALID',
@@ -2555,6 +2569,7 @@ const fieldErrorSchema = z
   })
   .strict()
 
+/** 对外错误响应，沿用 problem+json 并在 error 字段内携带分类与用户动作。 */
 export const problemDetailsSchema = z
   .object({
     type: z.string(),
@@ -2596,6 +2611,7 @@ export interface BuildProblemInput {
   retryAfterMs?: number | null
 }
 
+/** 按 code 取定义；未知 code 一律回落到内部错误，避免暴露未登记错误的状态与文案。 */
 export function getErrorDefinition(code: string): ErrorDefinition {
   if (Object.hasOwn(ERROR_REGISTRY, code)) {
     return ERROR_REGISTRY[code as ErrorCode]!
@@ -2603,6 +2619,11 @@ export function getErrorDefinition(code: string): ErrorDefinition {
   return ERROR_REGISTRY.SYS_INTERNAL!
 }
 
+/**
+ * 由错误码与请求上下文构建 problem+json 响应。
+ * 内部错误隐藏调用方传入的 details 和 detail，只暴露默认文案，防止内部信息外泄；
+ * details 不符合该错误码 schema 时直接抛错，不产出格式错误的响应。
+ */
 export function buildProblem(input: BuildProblemInput): ProblemDetails {
   const def = getErrorDefinition(input.code)
   const isInternal = def.code === 'SYS_INTERNAL'

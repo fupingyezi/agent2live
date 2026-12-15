@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentSessionMessage } from '@agent2live/contracts'
-import { agentMessageDisplays, projectAgentMessages } from '../messages'
+import { agentMessageDisplays, dialogueMessageDisplays, projectAgentMessages } from '../messages'
 
 function message(overrides: Partial<AgentSessionMessage>): AgentSessionMessage {
   return {
@@ -280,5 +280,102 @@ describe('projectAgentMessages', () => {
 
     expect(projection.answer).toBeNull()
     expect(projection.displays.map((display) => display.id)).toEqual(['msg_user', 'msg_final'])
+  })
+})
+
+function petContext(text: string): string {
+  return [
+    '## persona',
+    '你是紫苑。',
+    '## runtime-actions',
+    'Reply in Simplified Chinese.',
+    '## user-message',
+    text,
+    '## output-contract',
+    'Return exactly one JSON object.'
+  ].join('\n\n')
+}
+
+describe('dialogueMessageDisplays', () => {
+  it('renders user input and assistant reply text from the message contract', () => {
+    const displays = dialogueMessageDisplays([
+      message({ id: 'msg_user', role: 'user', text: petContext('今天的工作还剩什么？') }),
+      message({
+        id: 'msg_assistant',
+        role: 'assistant',
+        text: '{"kind":"message","text":"还剩两篇文档要整理。"}'
+      })
+    ])
+
+    expect(displays).toEqual([
+      { id: 'msg_user', role: 'user', text: '今天的工作还剩什么？' },
+      { id: 'msg_assistant', role: 'assistant', text: '还剩两篇文档要整理。' }
+    ])
+  })
+
+  it('never renders the task-result fallback for unknown structured output', () => {
+    const displays = dialogueMessageDisplays([
+      message({ role: 'assistant', text: '{"intent":"拆分","operations":[]}' }),
+      message({ role: 'assistant', text: '[]' })
+    ])
+
+    expect(displays).toEqual([])
+  })
+
+  it('drops repair prompts and context-only messages without user input', () => {
+    const displays = dialogueMessageDisplays([
+      message({
+        id: 'msg_repair',
+        role: 'user',
+        source: 'repair',
+        text: 'Your previous response did not satisfy the required output contract.'
+      }),
+      message({
+        id: 'msg_context',
+        role: 'user',
+        text: '## persona\n你是紫苑。\n\n## runtime-time\ntime=now'
+      })
+    ])
+
+    expect(displays).toEqual([])
+  })
+})
+
+describe('dialogueMessageDisplays run grouping', () => {
+  it('keeps one user-visible pair per run and only the final assistant reply', () => {
+    const displays = dialogueMessageDisplays([
+      message({ id: 'msg_user_1', text: petContext('你好') }),
+      message({
+        id: 'msg_invalid',
+        role: 'assistant',
+        text: '{"kind":"message","text":',
+        runId: 'run_1'
+      }),
+      message({
+        id: 'msg_user_2',
+        text: petContext('你好'),
+        runId: 'run_1'
+      }),
+      message({
+        id: 'msg_final',
+        role: 'assistant',
+        runId: 'run_1',
+        text: '{"kind":"message","text":"你好呀。"}'
+      })
+    ])
+
+    expect(displays.map((display) => display.id)).toEqual(['msg_user_1', 'msg_final'])
+    expect(displays.map((display) => display.text)).toEqual(['你好', '你好呀。'])
+  })
+
+  it('sanitizes dialogue text before display', () => {
+    const displays = dialogueMessageDisplays([
+      message({
+        role: 'assistant',
+        text: '{"kind":"message","text":"见 https://example.com/asset/12345678901234567890123456789012"}'
+      })
+    ])
+
+    expect(displays[0]?.text).toBe('见 [url]')
   })
 })

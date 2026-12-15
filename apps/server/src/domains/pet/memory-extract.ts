@@ -1,5 +1,11 @@
 import type { AgentHarness } from '@agent2live/agent-runtime'
-import { isId, newId } from '@agent2live/contracts'
+import {
+  isId,
+  newId,
+  petChatUserText,
+  readAgentMessageOutput,
+  type AgentSessionMessage
+} from '@agent2live/contracts'
 import { z } from 'zod'
 import type { JobDefinition } from '../../platform/jobs/types'
 import type { EventStore } from '../../platform/events/store'
@@ -35,6 +41,35 @@ export interface PetMemoryExtractServiceDeps {
   events: EventStore
 }
 
+interface PetChatExchange {
+  messageId: string
+  userText: string
+  assistantText: string
+}
+
+/** 从会话投影与运行输出里取出本轮用户输入和助手正文。 */
+function chatExchangeOf(
+  messages: readonly AgentSessionMessage[],
+  runId: string,
+  output: unknown
+): PetChatExchange {
+  let messageId: string | null = null
+  let userText: string | null = null
+  for (const message of messages) {
+    if (message.role !== 'user' || message.source !== 'input' || message.runId !== runId) continue
+    const text = petChatUserText(message.text)
+    if (text === null || text.length === 0) continue
+    messageId = message.id
+    userText = text
+  }
+  if (messageId === null || userText === null) throw new Error('source user message is missing')
+  const assistantText = readAgentMessageOutput(output)
+  if (assistantText === null || assistantText.trim().length === 0) {
+    throw new Error('source assistant message is missing')
+  }
+  return { messageId, userText, assistantText }
+}
+
 /** 抽取任务只消费已完成的 Direct Chat run；模型抽取失败不会回写聊天结果。 */
 export class PetMemoryExtractService {
   constructor(private readonly deps: PetMemoryExtractServiceDeps) {}
@@ -57,15 +92,11 @@ export class PetMemoryExtractService {
       if (session === null || session.scope?.kind !== 'pet' || session.scope.id !== payload.petId) {
         throw new Error('source session does not belong to the pet')
       }
-      const userMessage = session.messages
-        .filter(
-          (message) => message.role === 'user' && message.source === 'input' && message.runId === source.id
-        )
-        .at(-1)
-      if (userMessage === undefined) throw new Error('source user message is missing')
-      if (source.output === null || source.output.kind !== 'message') {
-        throw new Error('source assistant message is missing')
-      }
+      const {
+        messageId: userMessageId,
+        userText,
+        assistantText
+      } = chatExchangeOf(session.messages, source.id, source.output)
       const sourceContext = petDirectChatContextSchema.parse(source.context)
       if (source.provider === null) throw new Error('source chat provider is unavailable')
 
@@ -84,8 +115,8 @@ export class PetMemoryExtractService {
           personaPromptHash: sourceContext.personaPromptHash,
           memorySpaceId: sourceContext.memorySpaceId,
           personaPrompt: sourceContext.personaPrompt,
-          userMessage: userMessage.text,
-          assistantMessage: source.output.text
+          userMessage: userText,
+          assistantMessage: assistantText
         },
         provider: source.provider,
         sessionId: extractionSession.id,
@@ -110,7 +141,7 @@ export class PetMemoryExtractService {
             kind: candidate.kind,
             content: candidate.content,
             sourceKind: 'chat',
-            sourceRef: userMessage.id,
+            sourceRef: userMessageId,
             importance: candidate.importance
           },
           ids

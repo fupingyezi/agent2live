@@ -30,7 +30,7 @@ function fixture(sourceSessionId = newId('agentSession')) {
       retrievedMemories: [],
       message: '我喜欢简洁'
     },
-    output: { kind: 'message', text: '记住了。' }
+    output: { kind: 'message', text: '记住了。' } as unknown
   }
   const session = {
     id: sourceSessionId,
@@ -70,7 +70,18 @@ function fixture(sourceSessionId = newId('agentSession')) {
     memories: memories as unknown as PetMemoryService,
     events: events as unknown as EventStore
   })
-  return { petId, runId, sourceSessionId, messageId, harness, memories, events, service }
+  return {
+    petId,
+    runId,
+    sourceSessionId,
+    messageId,
+    source,
+    session,
+    harness,
+    memories,
+    events,
+    service
+  }
 }
 
 describe('PetMemoryExtractService', () => {
@@ -122,5 +133,44 @@ describe('PetMemoryExtractService', () => {
       expect.objectContaining({ type: 'pet.memory.extract.failed' })
     )
     expect(PET_MEMORY_EXTRACT_JOB_TYPE).toBe('pet.memory.extract')
+  })
+})
+
+describe('PetMemoryExtractService source projection', () => {
+  it('reads proposal-wrapped output and the user-message section from session projection', async () => {
+    const fixtureValue = fixture()
+    fixtureValue.source.output = {
+      kind: 'proposal',
+      proposalSchema: 'pet-direct-chat/1',
+      proposalHash: 'a'.repeat(64),
+      payload: { kind: 'message', text: '记住了。' }
+    }
+    fixtureValue.session.messages[0]!.text =
+      '## persona\n你是紫苑。\n\n## user-message\n我喜欢简洁\n\n## output-contract\njson'
+    fixtureValue.harness.getRun.mockResolvedValue(fixtureValue.source)
+    fixtureValue.harness.getSession.mockResolvedValue(fixtureValue.session)
+
+    await fixtureValue.service.extract(
+      {
+        petId: fixtureValue.petId,
+        sessionId: fixtureValue.sourceSessionId,
+        runId: fixtureValue.runId
+      },
+      new AbortController().signal
+    )
+
+    expect(fixtureValue.harness.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        context: expect.objectContaining({
+          userMessage: '我喜欢简洁',
+          assistantMessage: '记住了。'
+        })
+      })
+    )
+    expect(fixtureValue.memories.createCandidate).toHaveBeenCalledWith(
+      fixtureValue.petId,
+      expect.objectContaining({ sourceRef: fixtureValue.messageId }),
+      expect.any(Object)
+    )
   })
 })

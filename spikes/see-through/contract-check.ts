@@ -6,6 +6,10 @@ import sharp from 'sharp'
 import { SeeThroughClient } from './client'
 import { startStubWorker } from './stub-worker'
 
+/**
+ * 用桩 Worker 跑通透层协议的结构校验：提交图片、等待任务、下载 PSD 并解析图层。
+ * 桩结果只证明协议与数据结构可用，不评估分解质量；因此报告同时标注质量与验收均为未评估。
+ */
 async function main(): Promise<void> {
   const evidenceDir = resolve('docs/plans/evidence/phase0/G0-SEETHROUGH')
   mkdirSync(evidenceDir, { recursive: true })

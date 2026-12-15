@@ -19,8 +19,11 @@ export { ACTIVE_RUN_REFETCH_MS, agentRunRefetchInterval, useAgentRun } from './h
 export type { AgentRunStreamStatus, UseAgentRunResult } from './hooks'
 
 /** 把会话消息投影成可读的对话文本；当前运行的回答交由运行面板承接。 */
-export { agentMessageDisplays, projectAgentMessages } from './messages'
+export { agentMessageDisplays, dialogueMessageDisplays, projectAgentMessages } from './messages'
 export type { AgentMessageDisplay, AgentMessageDisplayOptions, AgentMessageProjection } from './messages'
+
+/** 对话型 Agent 的正文提取：完整输出、流式增量与运行事件归一到可显示的文本。 */
+export { agentMessageText, replyTextFromRunEvents, streamingAgentMessageText } from './message-contract'
 
 /** 运行内容与助手消息共用的脱敏与截断规则。 */
 export { AGENT_CONTENT_LIMIT, sanitizeAgentContent } from './content'

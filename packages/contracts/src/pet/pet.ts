@@ -12,6 +12,11 @@ const petNameSchema = z.string().trim().min(1).max(100)
 
 const motionMapSchema = z.record(z.string().min(1).max(64), z.string().min(1).max(200))
 
+/**
+ * 桌宠窗口配置。
+ * 坐标限制在 ±1,000,000，缩放限 0.5 到 2；displayId 取 -1 表示跟随系统当前显示器。
+ * clickThrough 决定窗口是否穿透鼠标事件，切换后需同步到底层窗口。
+ */
 export const petWindowConfigSchema = z
   .object({
     x: coordinateSchema,
@@ -24,6 +29,11 @@ export const petWindowConfigSchema = z
 
 export type PetWindowConfig = z.infer<typeof petWindowConfigSchema>
 
+/**
+ * 桌宠实体 DTO。
+ * activeModelId 指向当前启用的模型构建；avatarAssetId 为 null 时没有头像。
+ * rowVersion 随每次写入递增，更新需携带预期版本，避免并发覆盖窗口位置等配置。
+ */
 export const petDtoSchema = z
   .object({
     id: entityIdSchema,
@@ -42,6 +52,7 @@ export const petDtoSchema = z
 
 export type PetDto = z.infer<typeof petDtoSchema>
 
+/** 可作为桌宠来源的模型构建：available 为 false 时不能用于新建桌宠。 */
 export const petEligibleModelDtoSchema = z
   .object({
     buildId: entityIdSchema,
@@ -96,6 +107,7 @@ export const createPetFromImportInputSchema = z
 
 export type CreatePetFromImportInput = z.infer<typeof createPetFromImportInputSchema>
 
+/** 新建桌宠的来源二选一：live2d 来自本地构建，import 来自外部模型导入。 */
 export const createPetInputSchema = z.discriminatedUnion('source', [
   createPetFromBuildInputSchema.extend({ source: z.literal('live2d') }).strict(),
   createPetFromImportInputSchema.extend({ source: z.literal('import') }).strict()
@@ -103,6 +115,7 @@ export const createPetInputSchema = z.discriminatedUnion('source', [
 
 export type CreatePetInput = z.infer<typeof createPetInputSchema>
 
+/** 桌宠补丁：至少包含名称或窗口配置之一，空补丁被拒绝。 */
 export const updatePetInputSchema = z
   .object({
     name: petNameSchema.optional(),
@@ -123,6 +136,11 @@ export interface PetEligibleModelListResponse {
   items: PetEligibleModelDto[]
 }
 
+/**
+ * 桌宠运行态 DTO，由启动握手返回给渲染进程。
+ * modelUrl 只接受 agent2live-model:// 受控协议，不接受任意外部地址。
+ * modelError 非空表示模型加载失败，此时桌宠以降级状态展示。
+ */
 export const petRuntimeDtoSchema = z
   .object({
     petId: entityIdSchema,

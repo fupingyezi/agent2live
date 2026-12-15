@@ -956,7 +956,6 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                 </Banner>
               ) : null
             }
-            composerDisabled={sourceMissing || busy !== null || boardGenerating}
             modelSelect={() => (
               <AgentModelSelect
                 providers={chat.providers}

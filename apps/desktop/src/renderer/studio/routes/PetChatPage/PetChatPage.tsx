@@ -6,22 +6,13 @@ import {
   AgentChat,
   AgentModelSelect,
   MessageActions,
-  agentMessageDisplays,
+  dialogueMessageDisplays,
   connectionDisplayName,
-  sanitizeAgentContent
+  replyTextFromRunEvents
 } from '@renderer/shared'
-import { projectRunLedger } from '@studio/agent-run'
 import { StudioError, StudioLoading, StudioPageTopbar } from '@studio/components'
 import { usePetChat } from '@studio/pets'
 import styles from './PetChatPage.module.scss'
-
-function liveAnswer(events: ReturnType<typeof usePetChat>['run']['events']): string {
-  return projectRunLedger(events)
-    .filter((node) => node.kind === 'assistant' && node.body !== null)
-    .map((node) => sanitizeAgentContent(node.body ?? ''))
-    .filter((text) => text.length > 0)
-    .join('\n')
-}
 
 interface PetChatViewProps {
   id: string
@@ -31,7 +22,7 @@ interface PetChatViewProps {
 const PetChatView: React.FC<PetChatViewProps> = ({ id, state }) => {
   const navigate = useNavigate()
   const { pet, personaName, chat, send, busy, error, run } = state
-  const displays = agentMessageDisplays(chat.messages, { intentKey: 'intent' })
+  const displays = dialogueMessageDisplays(chat.messages)
   const connection = chat.providers.find((candidate) => candidate.id === chat.model?.connectionId)
   const model = connection?.models.find((candidate) => candidate.id === chat.model?.modelId)
   const modelLabel =
@@ -39,7 +30,7 @@ const PetChatView: React.FC<PetChatViewProps> = ({ id, state }) => {
       ? '未配置模型'
       : `${connectionDisplayName(connection)} · ${model.name ?? model.id}`
   const streaming = run.status === 'connecting' || run.status === 'streaming' || run.status === 'reconnecting'
-  const answer = liveAnswer(run.events)
+  const answer = replyTextFromRunEvents(run.events)
   const submitDisabled = chat.draft.trim().length === 0 || busy || streaming
 
   if (pet === undefined) return null
@@ -86,7 +77,6 @@ const PetChatView: React.FC<PetChatViewProps> = ({ id, state }) => {
         onRenameSession={(sessionId, title) => void chat.renameSession(sessionId, title)}
         onDeleteSession={(sessionId) => void chat.archiveSession(sessionId)}
         onManageModels={() => navigate('/agents?tab=models')}
-        composerDisabled={submitDisabled}
         modelSelect={() => (
           <AgentModelSelect
             providers={chat.providers}

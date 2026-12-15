@@ -70,4 +70,20 @@ describe('QuickChatInput', () => {
     )
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
   })
+
+  it('closes from the round close button', () => {
+    const onClose = vi.fn()
+    render(
+      <QuickChatInput
+        value=""
+        onChange={vi.fn()}
+        onSubmit={vi.fn()}
+        onClose={onClose}
+        onOpenSettings={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '收起快捷聊天' }))
+    expect(onClose).toHaveBeenCalledOnce()
+  })
 })

@@ -1,4 +1,4 @@
-import type { CharacterBriefContent } from '@agent2live/contracts'
+import { PET_CHAT_USER_SECTION_ID, type CharacterBriefContent } from '@agent2live/contracts'
 
 const MAX_PROMPT_CHARS = 16_000
 
@@ -47,7 +47,7 @@ export function buildPetChatSections(context: PetChatPromptContext): PetPromptSe
       kind: 'summary',
       text: `time=${context.time}\ntimezone=${context.timezone}`
     },
-    { id: 'user-message', kind: 'summary', text: context.message }
+    { id: PET_CHAT_USER_SECTION_ID, kind: 'summary', text: context.message }
   ]
 }
 

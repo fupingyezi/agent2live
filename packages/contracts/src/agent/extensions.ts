@@ -8,9 +8,11 @@ const hashSchema = z.string().regex(/^[0-9a-f]{64}$/)
 const rowVersionSchema = z.number().int().positive()
 const timestampSchema = z.number().int().nonnegative()
 
+/** 扩展来源：builtin 随应用分发且只读，custom 来自用户安装。 */
 export const extensionSourceSchema = z.enum(['builtin', 'custom'])
 export type ExtensionSource = z.infer<typeof extensionSourceSchema>
 
+/** 桌宠可安装的扩展类型。 */
 export const petExtensionKindSchema = z.enum(['tool', 'mcp', 'skill'])
 export type PetExtensionKind = z.infer<typeof petExtensionKindSchema>
 
@@ -32,6 +34,7 @@ export type McpConnectionStatus = z.infer<typeof mcpConnectionStatusSchema>
 export const customToolStatusSchema = z.enum(['ready', 'invalid', 'deleted'])
 export const customToolApprovalSchema = z.enum(['never', 'policy', 'always'])
 
+/** 来源与只读标志必须匹配：内置资源只读，自定义资源可改，防止越权改写内置项。 */
 const sourceReadOnlyRefinement = {
   check(value: { source: ExtensionSource; readOnly: boolean }, context: RefinementCtx): void {
     if (value.source === 'builtin' && !value.readOnly) {
@@ -51,6 +54,7 @@ const sourceReadOnlyRefinement = {
   }
 }
 
+/** 三类扩展共用的列表字段；rowVersion 用于条件更新，避免并发覆盖。 */
 const petItemBaseShape = {
   id: idSchema,
   source: extensionSourceSchema,
@@ -98,6 +102,7 @@ export const petToolItemSchema = petToolItemObject.superRefine(sourceReadOnlyRef
 export const petMcpItemSchema = petMcpItemObject.superRefine(sourceReadOnlyRefinement.check)
 export const petSkillItemSchema = petSkillItemObject.superRefine(sourceReadOnlyRefinement.check)
 
+/** 按 extensionKind 区分的扩展联合，三类都校验来源与只读标志的一致性。 */
 export const petExtensionItemSchema = z
   .discriminatedUnion('extensionKind', [petToolItemObject, petMcpItemObject, petSkillItemObject])
   .superRefine(sourceReadOnlyRefinement.check)
@@ -181,6 +186,7 @@ export const permissionOverridesSchema = z
   .strict()
 export type PermissionOverrides = z.infer<typeof permissionOverridesSchema>
 
+/** 外部 Agent 配置；启用要求进程在运行、转发查询要求具备 query 控制通道，通道不可重复。 */
 export const externalAgentDtoSchema = z
   .object({
     id: idSchema,
@@ -253,6 +259,7 @@ export const permissionPolicyDtoSchema = z
   .strict()
 export type PermissionPolicyDto = z.infer<typeof permissionPolicyDtoSchema>
 
+/** 启停扩展必须携带当前 contentHash，内容变更后旧请求失效。 */
 export const extensionEnableInputSchema = z
   .object({
     version: versionSchema.optional(),
