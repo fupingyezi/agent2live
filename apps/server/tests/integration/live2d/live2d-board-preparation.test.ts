@@ -15,6 +15,7 @@ import type { RequestIds } from '../../../src/platform/services/request-ids'
 import {
   BoardGenerationService,
   boardSourceAssetId,
+  boardGenerationPrompt,
   boardGenerationSourceRef
 } from '../../../src/domains/live2d/preparation/board-generation'
 import {
@@ -124,21 +125,21 @@ function generationService(ctx: TestApp, agent: Pick<AgentHarness, 'createRun' |
   })
 }
 
-function chatConnection(ctx: TestApp): { connectionId: string; modelId: string } {
+function chatConnection(ctx: TestApp, supportsVision = true): { connectionId: string; modelId: string } {
   const connection = ctx.services.providerConnections.create(
     {
-      label: 'Vision chat',
+      label: supportsVision ? 'Vision chat' : 'Text chat',
       kind: 'chat',
       adapter: 'mock',
       enabled: true,
       capabilities: {
         schemaVersion: 'provider-capabilities/1',
-        chat: { maxImages: 4, maxPromptChars: 20_000, supportsVision: true }
+        chat: { maxImages: supportsVision ? 4 : 0, maxPromptChars: 20_000, supportsVision }
       }
     },
     IDS
   )
-  return { connectionId: connection.id, modelId: 'mock-vision' }
+  return { connectionId: connection.id, modelId: 'mock-chat' }
 }
 
 function imageConnection(ctx: TestApp): { connectionId: string; modelId: string } {
@@ -233,6 +234,28 @@ describe('Live2D board prompt service', () => {
     ).toEqual({ n: 0 })
   })
 
+  it('rejects an explicit non-vision model before creating a run', async () => {
+    const { ctx, seed } = await fixture()
+    const model = chatConnection(ctx, false)
+    const agent = fakeAgent(ctx, () => {
+      throw new Error('unexpected run')
+    })
+    const service = promptService(ctx, agent)
+
+    await expect(
+      service.createProposal(
+        seed.live2dProjectVersionId,
+        { feedback: '调整表情', model },
+        'prompt-proposal-non-vision',
+        IDS
+      )
+    ).rejects.toMatchObject({
+      code: 'PROVIDER_CAPABILITY_UNSUPPORTED',
+      details: { capability: 'chat.vision' }
+    })
+    expect(agent.calls).toHaveLength(0)
+  })
+
   it('replaces the full prompt manually without creating an edit run', async () => {
     const { ctx, seed } = await fixture()
     const service = promptService(ctx, {
@@ -270,6 +293,32 @@ describe('Live2D board generation service', () => {
       boardSourceAssetId({ source: { kind: 'uploaded_asset', assetId: 'asset_uploaded' } }, 'asset_version')
     ).toBe('asset_uploaded')
     expect(boardSourceAssetId({}, 'asset_version')).toBe('asset_version')
+  })
+
+  it('includes target background, hands, feet and expression semantics in the generation prompt', () => {
+    const prompt = boardGenerationPrompt('银发少女正面主视图。', {
+      target: {
+        schemaVersion: 'live2d-target-requirements/1',
+        bodyRange: 'full_body',
+        requireHands: true,
+        requireFeet: true,
+        expressions: ['浅笑', '闭眼'],
+        mouthShapes: 'basic',
+        motionRange: 'medium',
+        background: 'solid',
+        notes: '保留发夹'
+      }
+    })
+    expect(prompt).toContain('全身')
+    expect(prompt).toContain('双手完整可见')
+    expect(prompt).toContain('双脚完整可见')
+    expect(prompt).toContain('浅笑、闭眼')
+    expect(prompt).toContain('基础口型')
+    expect(prompt).toContain('纯色背景')
+    expect(prompt).toContain('保留发夹')
+    expect(prompt).toContain('不要拆成多张参考图')
+    const missing = boardGenerationPrompt('银发少女正面主视图。', {})
+    expect(missing).toContain('不补造缺失肢体')
   })
 
   it('keeps a generated board as a candidate until the user accepts it', async () => {

@@ -32,7 +32,7 @@ function visionConnection(ctx: TestApp): { connectionId: string; modelId: string
     },
     { requestId: newId('request'), traceId: newId('trace') }
   )
-  return { connectionId: connection.id, modelId: 'mock-vision' }
+  return { connectionId: connection.id, modelId: 'mock-chat' }
 }
 
 describe('Live2D character board preparation routes', () => {

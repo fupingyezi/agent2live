@@ -406,7 +406,7 @@ describe('Live2D preparation page', () => {
         size: '1024x1792'
       })
     })
-    expect(await screen.findByRole('textbox', { name: '描述角色板' })).toBeDisabled()
+    expect(await screen.findByRole('textbox', { name: '描述角色板' })).toBeEnabled()
     expect(screen.getByRole('button', { name: '取消生成' })).toBeInTheDocument()
     expect(screen.queryByText(/已冻结/)).not.toBeInTheDocument()
   })

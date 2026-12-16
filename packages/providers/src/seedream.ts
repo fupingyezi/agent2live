@@ -110,9 +110,14 @@ export class SeedreamImageProvider implements ImageProvider {
     context: ProviderRequestContext
   ): Promise<SeedreamSingleImage> {
     const references = request.referenceImages ?? []
+    // Seedream 能力声明不支持 negative_prompt，避免静默丢弃传入的否定约束。
+    const prompt =
+      request.negativePrompt === undefined || request.negativePrompt.trim().length === 0
+        ? request.prompt
+        : `${request.prompt}\n避免出现：${request.negativePrompt.trim()}`
     const body: Record<string, unknown> = {
       model: this.config.model,
-      prompt: request.prompt,
+      prompt,
       size: request.size,
       response_format: 'url',
       watermark: false,

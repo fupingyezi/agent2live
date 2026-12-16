@@ -84,6 +84,31 @@ describe('SeedreamImageProvider', () => {
     }
   })
 
+  it('folds an unsupported negative prompt into the request prompt', async () => {
+    const image = await png()
+    server = await startTestServer(async (request, response) => {
+      if (request.method === 'POST' && request.url === '/v1/images/generations') {
+        sendJson(response, 200, { data: [{ url: `${server!.url}/image.png`, size: '8x8' }] })
+        return
+      }
+      if (request.url === '/image.png') {
+        response.writeHead(200, { 'content-type': 'image/png' })
+        response.end(image)
+        return
+      }
+      response.writeHead(404).end()
+    })
+    await provider(`${server.url}/v1`).generate(
+      { prompt: 'a flat illustration', negativePrompt: '多格拼版、文字', count: 1, size: '1.5K' },
+      { requestId: 'req-negative' }
+    )
+    const post = server.requests.find((request) => request.method === 'POST')
+    const body = JSON.parse(post!.body.toString('utf8')) as Record<string, unknown>
+    expect(body.prompt).toContain('a flat illustration')
+    expect(body.prompt).toContain('多格拼版、文字')
+    expect(body).not.toHaveProperty('negative_prompt')
+  })
+
   it('does not send sequential generation params for a multi-image batch', async () => {
     const image = await png()
     server = await startTestServer(async (request, response) => {

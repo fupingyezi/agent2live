@@ -244,6 +244,64 @@ export class BoardGenerationService {
   }
 }
 
+const BODY_RANGE_TEXT = {
+  full_body: '全身',
+  half_body: '半身',
+  bust: '胸像'
+} as const
+
+const MOUTH_SHAPE_TEXT = {
+  none: '无口型变化需求',
+  basic: '基础口型（闭口、半开、张开）',
+  full: '完整口型（闭口、微张、半开、大张等）'
+} as const
+
+const MOTION_RANGE_TEXT = {
+  low: '低幅度动作',
+  medium: '中等幅度动作',
+  high: '较大幅度动作'
+} as const
+
+const BOARD_NEGATIVE_TERMS = ['多角色', '多视图', '多格拼版', '文字', '水印', '复杂背景', '裁切肢体'] as const
+
+/**
+ * 目标约束由准备文档生成，和固定构图要求一起组成最终生图提示词；
+ * 表情与口型只描述同一主视图里的部件语义，不要求多张参考图。
+ */
+export function boardGenerationConstraints(state: Record<string, unknown>): string[] {
+  const parsed = targetRequirementsSchema.safeParse(state.target)
+  if (!parsed.success) {
+    return ['取景：目标未设置，按来源立绘可见身体范围取景，不补造缺失肢体。']
+  }
+  const target = parsed.data
+  const lines = [
+    `取景与身体范围：${BODY_RANGE_TEXT[target.bodyRange]}；${
+      target.requireHands ? '双手完整可见' : '不强制露出双手'
+    }；${target.requireFeet ? '双脚完整可见' : '不强制露出双脚'}。`,
+    `表情语义（同一主视图的面部部件变化）：${
+      target.expressions.length > 0 ? target.expressions.join('、') : '保持来源立绘的中性表情'
+    }；不要拆成多张参考图。`,
+    `口型语义（同一主视图的嘴部部件开合）：${MOUTH_SHAPE_TEXT[target.mouthShapes]}；不要拆成多张参考图。`,
+    `动作范围：${MOTION_RANGE_TEXT[target.motionRange]}，四肢与躯干边界清晰。`,
+    `背景：${
+      target.background === 'transparent'
+        ? '透明背景，无场景、道具与投影'
+        : '纯色背景，颜色与人物可分离，无场景与道具'
+    }。`
+  ]
+  const notes = target.notes?.trim()
+  if (notes !== undefined && notes.length > 0) lines.push(`目标备注：${notes}`)
+  return lines
+}
+
+export function boardGenerationPrompt(prompt: string, state: Record<string, unknown>): string {
+  return [
+    prompt,
+    ...boardGenerationConstraints(state),
+    '输出单张单角色正面主视图，角色完整不出血，不裁切身体与服饰。'
+  ].join('\n')
+}
+
 export interface BoardGenerateCallbackDeps {
   documents: Pick<Live2DDocumentService, 'listVersionDocuments'>
   assets: Pick<AssetService, 'openContent' | 'ingestGenerated'>
@@ -313,14 +371,16 @@ export function createBoardGenerateCallback(input: BoardGenerateCallbackDeps) {
       const source = input.assets.openContent(
         boardSourceAssetId(document.state, input.sourceArtworkAssetId(value.projectVersionId))
       )
+      const basePrompt = boardGenerationPrompt(prompt, document.state)
+      const negativePrompt = BOARD_NEGATIVE_TERMS.join('、')
+      const requestPrompt = image.supportsNegativePrompt
+        ? basePrompt
+        : `${basePrompt}\n避免出现：${negativePrompt}。`
       const result = await generateValidatedImages({
         provider,
         request: {
-          prompt: [
-            prompt,
-            '输出一张单角色、正面中性站姿、完整主视图。',
-            '不要多角色、多视图、拼版、文字、水印、复杂背景或裁切肢体。'
-          ].join('\n'),
+          prompt: requestPrompt,
+          ...(image.supportsNegativePrompt ? { negativePrompt } : {}),
           referenceImages: [
             {
               mimeType: source.asset.mediaType,

@@ -81,9 +81,11 @@ export class BoardPromptService {
     this.deps.projects.getVersion(projectVersionId)
     const document = this.preparationDocument(projectVersionId)
     const source = this.sourceOf(projectVersionId, document)
-    const provider = input.model ?? this.visionSelection()
-    const providerConnectionId =
-      'providerConnectionId' in provider ? provider.providerConnectionId : provider.connectionId
+    const provider =
+      input.model === undefined
+        ? this.visionSelection()
+        : this.resolveVisionModel(input.model.connectionId, input.model.modelId)
+    const providerConnectionId = provider.providerConnectionId
     const feedback = input.feedback?.trim() ?? ''
     const session =
       input.sessionId === undefined
@@ -260,6 +262,18 @@ export class BoardPromptService {
       throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dSourceArtwork' })
     }
     return row
+  }
+
+  /** 显式模型必须声明视觉能力：提示词代理同时读取来源立绘与当前角色板。 */
+  private resolveVisionModel(connectionId: string, modelId: string): ProviderModelSelection {
+    try {
+      return this.deps.connections.resolveModel(connectionId, 'chat', modelId, { requireVision: true })
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'PROVIDER_MODEL_NOT_AVAILABLE') {
+        throw new AppError('PROVIDER_CAPABILITY_UNSUPPORTED', { capability: 'chat.vision' })
+      }
+      throw error
+    }
   }
 
   private visionSelection(): ProviderModelSelection {

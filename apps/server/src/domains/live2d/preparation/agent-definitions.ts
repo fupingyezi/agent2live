@@ -13,7 +13,12 @@ import {
   type Live2DDocumentDto,
   type TargetRequirements
 } from '@agent2live/contracts'
-import type { AgentDefinition, ContextSection } from '@agent2live/agent-runtime'
+import type {
+  AgentDefinition,
+  AgentOutputGuardInput,
+  AgentOutputGuardResult,
+  ContextSection
+} from '@agent2live/agent-runtime'
 import { normalizeText } from '../../prompt'
 import {
   LIVE2D_BOARD_GENERATE_TOOL_ID,
@@ -296,12 +301,31 @@ function boardPromptProjection(snapshot: unknown): ContextSection[] {
   const state = preparationStateOf(view)
   const sourceAssetId = boardSourceAssetId(view, state)
   const boardAssetId = stringOf(state.boardArtAssetId)
+  const target = targetOf(state)
+  const feedback = view.feedback ?? null
   return [
     targetSection(state),
+    ...(target === null
+      ? [
+          {
+            id: 'target-missing',
+            kind: 'summary' as const,
+            text: 'target=(none)：按来源立绘可见身体范围推断 bodyRange，不补造缺失肢体，也不添加目标未要求的表情或口型。'
+          }
+        ]
+      : []),
     preparationSection(view, state),
     textSection('source-prompt', view.sourcePromptText ?? null),
     textSection('current-board-prompt', stringOf(state.boardPrompt)),
-    textSection('feedback', view.feedback ?? null),
+    textSection('feedback', feedback),
+    {
+      id: 'revision',
+      kind: 'summary',
+      text:
+        feedback === null
+          ? 'mode=create：没有修改反馈，生成完整的新提示词。'
+          : 'mode=revise：按 feedback 修订 current-board-prompt 全文，保留未要求改变的事实。'
+    },
     subjectSection(sourceAssetId, 'source-subject'),
     subjectSection(boardAssetId, 'board-subject')
   ]
@@ -352,12 +376,90 @@ const BOARD_PROMPT_SYSTEM_POLICY = [
   'You write one complete production prompt for a single-character Live2D reference artwork.',
   'Return ONLY JSON: {"schemaVersion":"live2d-board-prompt/1","prompt":"..."}.',
   'The JSON prompt value must be written entirely in Simplified Chinese (zh-CN). Preserve an original-language proper noun only when the source artwork or source prompt explicitly establishes it.',
-  'Use the supplied source artwork and source prompt as the identity authority. Do not invent character biography or world settings.',
-  'The prompt must describe one neutral front-facing character, transparent or separable background, clear limb separation, and all requested expression and mouth semantics as text only.',
-  'Do not create or describe a multi-panel sheet. The generated image must remain one layer-ready main view.',
-  'When a current prompt exists, revise that complete prompt according to the user feedback and preserve unrelated facts.',
+  'Use the supplied source artwork and source prompt as the identity authority. Preserve identity anchors such as face shape, eye color, hair style, hairstyle accessories, clothing and palette; do not invent character biography or world settings.',
+  'Read the ## target section as hard constraints and reflect every field in the prompt: bodyRange (full_body / half_body / bust), requireHands, requireFeet, expressions, mouthShapes, motionRange, background and notes.',
+  'If ## target is (none), infer the body range only from what is visible in the source artwork and never invent missing limbs: state that the framing follows the visible body range of the source artwork.',
+  'Composition: describe exactly one character in a neutral front-facing main view, centered and fully inside the frame, with clear limb separation, visible hands/feet when required, and explicit layer-separation cues for hair, face/eyes, mouth, body/clothing and accessories.',
+  'Expressions and mouth shapes are part-level semantics on the same single main view (for example eye open/closed, mouth closed/open); describe them as text only. Never request multiple reference images, multiple panels or separate expression sheets.',
+  'Background: follow target.background; keep transparent or plainly separable without scenery, props, floor shadows or text, so the character edge and layers can be separated cleanly.',
+  'When ## current-board-prompt exists, revise that complete prompt according to ## feedback and preserve unrelated facts. When it is (none), write a new complete prompt from ## target, ## source-prompt and the source artwork.',
+  'Prohibitions: no multi-panel sheet, grid, collage, multiple views, multiple characters, text, watermark, signature, logo, complex background, cropped limbs or merged subjects. The generated image must remain one layer-ready main view.',
   'Never return prompt blocks, operations, markdown fences or commentary.'
 ].join('\n')
+
+const BOARD_PROMPT_FORBIDDEN_PATTERNS: readonly RegExp[] = [
+  /多格/,
+  /拼版/,
+  /拼图/,
+  /多视图/,
+  /三视图/,
+  /四视图/,
+  /多角度/,
+  /分镜/,
+  /角色设定图/,
+  /(?:两张|2\s*张)\s*(?:参考|参考图|立绘|图)/,
+  /(?:闭眼|张嘴)[^。；\n]{0,12}(?:两张|两版|2\s*张|2\s*版)/,
+  /multi[- ]?panel/i,
+  /character sheet/i,
+  /turnaround/i
+]
+
+const NEGATION_WINDOW =
+  /(?:不要|不得|禁止|避免|不能|无需|不画|不做|无须|不拆成|不拆为|不是|no\s+|never\s+|without\s+)[^。；\n]{0,12}$/i
+
+function hasUnnegatedMatch(text: string, pattern: RegExp): boolean {
+  const global = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)
+  for (const match of text.matchAll(global)) {
+    const index = match.index ?? 0
+    const prefix = text.slice(Math.max(0, index - 24), index)
+    if (!NEGATION_WINDOW.test(prefix)) return true
+  }
+  return false
+}
+
+async function boardPromptGuard({ value }: AgentOutputGuardInput): Promise<AgentOutputGuardResult> {
+  const parsed = live2dBoardPromptSchema.safeParse(value)
+  if (!parsed.success) {
+    return {
+      ok: false,
+      issues: [{ code: 'BOARD_PROMPT_INVALID', path: '$', message: 'prompt must be a non-empty string' }]
+    }
+  }
+  const prompt = parsed.data.prompt.trim()
+  const issues: AgentOutputGuardResult['issues'] = []
+  if (prompt.length < 40) {
+    issues.push({
+      code: 'BOARD_PROMPT_TOO_SHORT',
+      path: 'prompt',
+      message: 'Prompt must be a complete production prompt, not a fragment.'
+    })
+  }
+  if (!/(主视图|正面)/.test(prompt)) {
+    issues.push({
+      code: 'BOARD_PROMPT_MISSING_VIEW',
+      path: 'prompt',
+      message: 'Prompt must describe one front-facing main view.'
+    })
+  }
+  if (!/(背景|透明)/.test(prompt)) {
+    issues.push({
+      code: 'BOARD_PROMPT_MISSING_BACKGROUND',
+      path: 'prompt',
+      message: 'Prompt must specify a transparent or separable background.'
+    })
+  }
+  for (const pattern of BOARD_PROMPT_FORBIDDEN_PATTERNS) {
+    if (hasUnnegatedMatch(prompt, pattern)) {
+      issues.push({
+        code: 'BOARD_PROMPT_FORBIDDEN_LAYOUT',
+        path: 'prompt',
+        message: 'Prompt must not request multi-panel, multi-view, multi-image or grid layouts.'
+      })
+      break
+    }
+  }
+  return { ok: issues.length === 0, issues }
+}
 
 /** 脚本审计把来源资产从冻结快照注入唯一的工作流步骤，定义本身不保存动态资产 id。 */
 export const live2dPreparationAuditScriptDefinition: AgentDefinition = {
@@ -451,6 +553,7 @@ export const live2dBoardPromptDefinition: AgentDefinition = {
   systemPolicy: BOARD_PROMPT_SYSTEM_POLICY,
   allowedTools: [],
   outputSchema: live2dBoardPromptSchema,
+  outputGuard: boardPromptGuard,
   proposalSchema: LIVE2D_BOARD_PROMPT_SCHEMA,
   ambiguityPolicy: 'fail_with_questions',
   projection: {
@@ -460,7 +563,8 @@ export const live2dBoardPromptDefinition: AgentDefinition = {
   },
   limits: {
     maxWallTimeMs: 300_000,
-    contextBudgetTokens: 64_000
+    contextBudgetTokens: 64_000,
+    maxOutputTokens: 8_192
   }
 }
 
