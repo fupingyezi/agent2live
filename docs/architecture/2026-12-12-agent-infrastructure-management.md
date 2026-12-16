@@ -600,7 +600,7 @@ create table permission_policies (
 
 权限策略不包含 user、role 或 tenant 字段。迁移在空表中插入六个默认 capability：文件与命令默认收紧，外部应用和网络默认关闭，桌宠低风险能力可开启，诊断必须显式触发。
 
-权限合并使用“全局策略 + 资源/外部 Agent 约束”的交集：任何一层为 `deny` 即拒绝；需要审批时不能被子级提升为 `allow`。
+权限合并使用“全局策略 + 资源/外部 Agent 约束”的交集：任何一层为 `deny` 即拒绝；需要审批时不能被子级提升为 `allow`。运行期 `PolicyEngine` 通过 `permissionResolver` 读取当前决策：工具声明的 `capabilities` 取最严格结果，`deny` 直接拒绝（`PERMISSION_DENIED`），`ask` 进入审批（`PERMISSION_ASK`），`allow` 不削弱工具自身的 `approval: 'always'`。
 
 ## 7. 分层启用与生命周期
 
@@ -1309,16 +1309,18 @@ apps/desktop/src/renderer/studio/assets/providers/
 
 ### 15.1 权限 capability
 
-| 组       | 存储键          | 服务端执行点                       |
-| -------- | --------------- | ---------------------------------- |
-| 文件     | `files`         | 外部 Agent workspace、技能目录选择 |
-| 命令     | `commands`      | stdio MCP 启动、外部 CLI 检测      |
-| 网络     | `network`       | HTTP/SSE MCP、自定义 HTTP 工具     |
-| 外部应用 | `external_apps` | Claude/Codex 连接                  |
-| 桌宠     | `pet`           | 通知、动作、桌面控制               |
-| 诊断     | `diagnostics`   | 诊断导出与日志附件                 |
+| 组       | 存储键          | 服务端执行点                                                                                                                  |
+| -------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| 文件     | `files`         | 外部 Agent workspace、技能目录选择；不拦截本地文档读写与 OS 沙箱脚本                                                          |
+| 命令     | `commands`      | stdio MCP 启动、外部 CLI 检测与非隔离命令；不拦截已隔离的沙箱脚本                                                             |
+| 网络     | `network`       | 外部模型/图像 Provider（image.generate、board.generate、asset.generate 等）、See-through 分解、HTTP/SSE MCP、自定义 HTTP 工具 |
+| 外部应用 | `external_apps` | Claude/Codex 连接与外部 Agent 转发                                                                                            |
+| 桌宠     | `pet`           | 通知、动作、桌面控制                                                                                                          |
+| 诊断     | `diagnostics`   | 诊断导出与日志附件                                                                                                            |
 
-权限变更只影响新请求/新 run。已经创建的 run 使用创建时快照。
+运行期 `PolicyEngine` 在每次工具判定时读取当前策略，权限变更影响后续工具决策（包括进行中 run
+的下一次调用）；已创建 run 的冻结上下文与已执行动作不受影响。工具没有声明 capability 时不参与
+权限审批。
 
 ### 15.2 SSRF
 

@@ -376,6 +376,13 @@ external 类别计量，`unknown_outcome` 规则同样适用。
 - `sideEffect=workspace-write` 默认 require_approval；`external` 按 definition 的策略，默认
   require_approval。
 - 写工具必须携带 base hash，且其 scope 必须属于 run 的 scope；不满足即 deny。
+- 工具声明 `capabilities: PermissionCapability[]` 时，策略判定额外读取本地权限策略：`deny`
+  直接返回 `PERMISSION_DENIED`（不进入审批/执行），`ask` 返回 `require_approval`
+  （`PERMISSION_ASK`），`allow` 不削弱工具自身的 `approval: 'always'`。多个 capability 取最严格
+  交集（deny > ask > allow）。
+- 外部模型/图像 Provider、See-through 分解、远程 MCP 与自定义 HTTP 工具映射到 `network`；
+  本地文档读写与已隔离的 OS 沙箱脚本不映射为 `files/commands` 审批；工具本身没有声明
+  capability 时不参与权限审批。
 - `user-only` 级动作只由本地 UI 执行，不注册给任何 definition。
 - 策略判定结果与其依据（规则 id）进入审计；策略拒绝不消耗工具预算之外的资源。
 
@@ -791,12 +798,16 @@ run-root/
 ### 8.2 执行契约
 
 - 运行时 profile：按宿主运行时派生（`node<major>-typescript/1` 或 `electron-node<major>-typescript/1`），审计记录实际 Node 版本。
-- 脚本入口固定为 `main(ctx)`。
+- 脚本入口固定为 `export async function main(ctx)`；`ctx.inputs` 为按输入顺序的
+  `{name, path, bytes}`，`ctx.output(name)` 返回 output 目录内可写路径，脚本返回
+  `{ outputs: [{ name, mediaType }], notes }`。宿主 runner 写 `evidence/result.json`、复算
+  sha256 并在资产入库后返回带 `assetId` 的 manifest；脚本不自行写 manifest 文件或 hash。
 - A2 只保证 Node 内建能力；宿主图像、PSD 与几何库在产品阶段以受控、版本化的 runtime 依赖接入，A2 不预装。
 - 禁止网络、子进程、shell、动态安装依赖和写入 input。
-- 最大 CPU/墙钟时间、内存、输出文件数、输出字节和日志字节。
+- 最大 CPU/墙钟时间、内存、输出文件数、输出字节和日志字节；工具与宿主统一墙钟上限 150 秒。
 - 进程树整体终止，不能只杀父进程。
-- 输出 manifest 与资产经过 schema 校验后才可离开沙箱。
+- 输出 manifest 与资产经过 schema 校验后才可离开沙箱；`sandbox:<sandboxRunId>` 资产只在
+  所属 run（含直接子 run）内被接受为运行产物，跨 run 证据拒绝。
 - 脚本源码不写入业务库或 run-root 清单；但 `tool.call.requested` 属于重放事实，其 argumentsJson 保留源码。宿主侧对 `output/` 与 `evidence/` 的实际文件树执行文件数与字节限额，不信任 manifest 自报。
 
 ### 8.3 审计
@@ -838,7 +849,8 @@ Coordinator 汇总为一个 LayerProposal
 
 ### 9.2 绑定优化工作流
 
-同图层工作流，典型形态：
+绑定工作流与图层同构；当前 PSD2Live 3.4.0 没有绑定应用/预览协议，生产路径在启动 run 前按
+ADR 0013 返回 `LIVE2D_BINDER_UNAVAILABLE`，fake preview 只用于测试候选状态机。典型形态：
 
 ```text
 Coordinator
@@ -866,7 +878,12 @@ Coordinator 汇总为一个 RigProposal
 - 最终 proposal 只能由 Coordinator 生成。
 - 连续两个子 Agent 没有新证据时 Harness 拒绝新的分析 dispatch，Coordinator 必须收敛。
 - 需要固定步骤顺序的工作流在 `WorkflowDefinition.stages` 声明 definition id 与最少/最多数量；
-  `checkDispatch` 校验阶段归属、前序最小数量与当前阶段上限。提示词只描述目标，不维护另一套数量规则。
+  `checkDispatch` 校验阶段归属、前序**已完成**数量（`completedByDefinition`）与当前阶段上限，
+  仅派发尚未完成的子 run 不能推进下一阶段。提示词只描述目标，不维护另一套数量规则。
+- 子 run 的冻结任务键（如 projectVersionId/documentId/intent/baseContentHash 等）由宿主的
+  `freezeChildContext` 合并父上下文，子 dispatch 改写冻结键返回 `AGENT_DISPATCH_CONTEXT_MISMATCH`。
+- 图层/绑定助手收尾前检查验证子 run：缺少验证子 run 或任一 `passed=false` 时不记录候选，
+  并写审计跳过原因。
 
 ## 10. 运行中的人机交互
 
@@ -1015,7 +1032,7 @@ GET  /api/v1/agent-definitions
 POST /api/v1/agent-runs
 GET  /api/v1/agent-runs/:id
 GET  /api/v1/agent-runs/:id/children
-GET  /api/v1/agent-runs/:id/approvals/pending
+GET  /api/v1/agent-runs/:id/approvals/pending   # waiting_child 时递归包含后代子 run 的待审批项
 POST /api/v1/agent-runs/:id/interrupt
 POST /api/v1/agent-runs/:id/resume
 POST /api/v1/agent-runs/:id/steer

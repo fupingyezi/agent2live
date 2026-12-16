@@ -307,7 +307,7 @@ const BOARD_PROMPT_BASE = [
   '头发拆成前发、后发与两侧侧发三组，前发盖住额头约三分之一，留出眉毛；侧发垂到锁骨；后发铺满背部到腰。发饰是一枚深绿色发夹，别在左侧鬓角。上身为米白立领衬衫，外搭深墨绿短外套，袖口挽到小臂；下身为深灰百褶裙，长度到膝；鞋为黑色皮鞋。',
   '',
   '【表情与口型】',
-  '需要闭眼、张嘴两张参考，画在同一姿态下，只改眼睛与嘴。闭眼时上眼睑压到睫毛根，不要整块涂黑；张嘴时上下唇分开约两指宽，露出一点牙齿与舌头。两版之间只差这一处，其余部分完全对齐。',
+  '表情与口型作为同一张主视图内的部件语义描述，不拆成多张参考图：闭眼时上眼睑压到睫毛根，不要整块涂黑；张嘴时上下唇分开约两指宽，露出一点牙齿与舌头。后续分层需能单独拆出眼睛与嘴部图层。',
   '',
   '【背景与输出】',
   '透明背景，不画地面与投影，人物边缘留一圈干净的过渡。输出单张主视图，长边不小于 2048 像素，人物完整不出血。手部与袖口的关系要画清楚，手腕与小臂的转折看得见，方便后面单独拆层。'
@@ -451,52 +451,531 @@ function readyArtMock(request: ChatRequest): ChatResult | null {
   })
 }
 
-/** 图层协调者先读取文档，再给出一个重命名目标层的类型化候选。 */
-function layerOptimizeMock(request: ChatRequest): ChatResult | null {
-  const prompt = chatPromptText(request)
-  const documentId = /^documentId=(\S+)/m.exec(prompt)?.[1] ?? null
-  const intent = lineValue(prompt, 'intent')
-  const targetLayerIds = lineValue(prompt, 'targetLayerIds')
-  if (documentId === null || intent === null || targetLayerIds === null) return null
-  const results = toolResultRecords(request)
-  if (results.length === 0) {
-    if (!toolAvailable(request, 'document.read')) return null
-    return toolCallResult(request, 'document.read', { documentId })
+function allUserText(request: ChatRequest): string {
+  return request.messages
+    .filter((message) => message.role === 'user')
+    .map(messageText)
+    .join('\n')
+}
+
+function lineValueFromText(text: string, key: string): string | null {
+  const match = new RegExp(`^${key}=(.*)$`, 'm').exec(text)
+  return match === null ? null : (match[1] ?? '').trim()
+}
+
+function optionalLine(text: string, key: string): string | null {
+  const value = lineValueFromText(text, key)
+  return value === null || value === '(none)' ? null : value
+}
+
+function listLine(text: string, key: string): string[] {
+  const value = optionalLine(text, key)
+  if (value === null) return []
+  return value
+    .split(/[,\s]+/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+}
+
+function numberLine(text: string, key: string): number | null {
+  const value = optionalLine(text, key)
+  if (value === null) return null
+  const parsed = Number(value)
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null
+}
+
+interface MockSettledNotice {
+  status: string
+  schema: string
+  result: Record<string, unknown> | null
+}
+
+function settledChildNotices(request: ChatRequest): MockSettledNotice[] {
+  const notices: MockSettledNotice[] = []
+  for (const message of request.messages) {
+    if (message.role !== 'user') continue
+    const text = messageText(message)
+    for (const line of text.split('\n')) {
+      if (!line.startsWith('[child settled]')) continue
+      const status = /status=(\S+)/.exec(line)?.[1] ?? 'unknown'
+      const schema = /schema=(\S+)/.exec(line)?.[1] ?? 'unknown'
+      let result: Record<string, unknown> | null = null
+      const marker = line.indexOf('result=')
+      if (marker >= 0) {
+        try {
+          const parsed = JSON.parse(line.slice(marker + 'result='.length)) as unknown
+          if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            result = parsed as Record<string, unknown>
+          }
+        } catch {
+          result = null
+        }
+      }
+      notices.push({ status, schema, result })
+    }
   }
-  const targetId = targetLayerIds.split(',').map((value) => value.trim())[0]
-  if (targetId === undefined || targetId.length === 0) return null
-  return finalMockResult(request, {
+  return notices
+}
+
+function toolCallsResult(
+  request: ChatRequest,
+  calls: Array<{ name: string; arguments: Record<string, unknown> }>
+): ChatResult {
+  // 调用 id 必须跨轮唯一：同一 run 内重复 callId 会被运行时按重放结果处理，无法推进新的 dispatch。
+  const base = request.messages.length + 1
+  return {
+    text: '',
+    model: request.model ?? 'mock-chat',
+    providerRequestId: null,
+    usage: { inputTokens: 0, outputTokens: 0 },
+    toolCalls: calls.map((call, index) => ({
+      id: `call_mock_${base}_${index + 1}_${call.name.replace(/[^a-z0-9]/gi, '_')}`,
+      name: call.name,
+      argumentsJson: JSON.stringify(call.arguments)
+    }))
+  }
+}
+
+function dispatchedDefinition(request: ChatRequest, definitionId: string): boolean {
+  return toolResultRecords(request).some((record) => record['definitionId'] === definitionId)
+}
+
+const LAYER_ANALYZE_ID = 'live2d.layers.analyze'
+const LAYER_SCRIPT_ID = 'live2d.layers.script'
+const LAYER_VERIFY_ID = 'live2d.layers.verify'
+const LAYER_DEFINITION_VERSION = '1.0.0'
+const RIG_ANALYZE_ID = 'live2d.rig.analyze'
+const RIG_EDIT_ID = 'live2d.rig.edit'
+const RIG_VERIFY_ID = 'live2d.rig.verify'
+const RIG_DEFINITION_VERSION = '1.0.0'
+
+interface MockDispatchTarget {
+  definitionId: string
+  definitionVersion: string
+  nodeType: 'agent' | 'validator'
+  writesCandidate: boolean
+  label: string
+}
+
+function dispatchCall(
+  target: MockDispatchTarget,
+  task: string,
+  context: Record<string, unknown>
+): { name: string; arguments: Record<string, unknown> } {
+  return {
+    name: 'orchestration.dispatch',
+    arguments: {
+      nodeType: target.nodeType,
+      definitionId: target.definitionId,
+      definitionVersion: target.definitionVersion,
+      label: target.label,
+      task,
+      writesCandidate: target.writesCandidate,
+      context
+    }
+  }
+}
+
+function layerMockContext(request: ChatRequest): Record<string, unknown> | null {
+  const text = allUserText(request)
+  const projectVersionId = optionalLine(text, 'projectVersionId')
+  const documentId = optionalLine(text, 'documentId')?.split(/\s+/)[0] ?? null
+  const intent = optionalLine(text, 'intent')
+  const baseRowVersion = numberLine(text, 'baseRowVersion')
+  const baseContentHash = optionalLine(text, 'baseContentHash')
+  const targetLayerIds = listLine(text, 'targetLayerIds')
+  if (
+    projectVersionId === null ||
+    documentId === null ||
+    intent === null ||
+    baseRowVersion === null ||
+    baseContentHash === null ||
+    targetLayerIds.length === 0
+  ) {
+    return null
+  }
+  return {
+    projectVersionId,
+    documentId,
+    documentKind: 'layers',
     intent,
-    operations: [{ type: 'rename_layer', layerId: targetId, name: 'AI 优化图层' }],
-    evidence: { summary: '模拟图层优化候选', previewAssetIds: [] }
+    selectionMaskAssetId: optionalLine(text, 'selectionMaskAssetId'),
+    selectionLayerId: optionalLine(text, 'selectionLayerId'),
+    targetLayerIds,
+    baseRowVersion,
+    baseContentHash
+  }
+}
+
+function layerMockOperations(context: Record<string, unknown>): Array<Record<string, unknown>> {
+  const targetLayerIds = Array.isArray(context.targetLayerIds)
+    ? context.targetLayerIds.filter((entry): entry is string => typeof entry === 'string')
+    : []
+  const first = targetLayerIds[0]
+  if (first === undefined) return []
+  return [{ type: 'rename_layer', layerId: first, name: 'AI 优化图层' }]
+}
+
+/** 图层协调者按阶段派发分析、脚本与验证子 run，并从脚本结果汇总最终提案。 */
+function layerOptimizeMock(request: ChatRequest): ChatResult | null {
+  const context = layerMockContext(request)
+  if (context === null) return null
+  if (!toolAvailable(request, 'orchestration.dispatch')) return null
+  const notices = settledChildNotices(request)
+  const analyses = notices.filter(
+    (notice) => notice.schema === 'live2d-layer-analysis/1' && notice.status === 'completed'
+  ).length
+  const scriptNotices = notices.filter((notice) => notice.schema === 'live2d-layer-script/1')
+  const scriptCompleted = scriptNotices.some((notice) => notice.status === 'completed')
+  const scriptFailed = scriptNotices.some((notice) => notice.status !== 'completed')
+  const verifies = notices.filter(
+    (notice) => notice.schema === 'live2d-layer-verification/1' && notice.status === 'completed'
+  ).length
+  const operations = layerMockOperations(context)
+  const analyzeTarget: MockDispatchTarget = {
+    definitionId: LAYER_ANALYZE_ID,
+    definitionVersion: LAYER_DEFINITION_VERSION,
+    nodeType: 'agent',
+    writesCandidate: false,
+    label: 'layer analyst'
+  }
+  if (analyses < 3) {
+    if (!dispatchedDefinition(request, LAYER_ANALYZE_ID)) {
+      return toolCallsResult(request, [
+        dispatchCall(analyzeTarget, '分析图层结构', context),
+        {
+          ...dispatchCall(analyzeTarget, '分析视觉差异', context),
+          arguments: {
+            ...dispatchCall(analyzeTarget, '分析视觉差异', context).arguments,
+            label: 'visual analyst'
+          }
+        },
+        {
+          ...dispatchCall(analyzeTarget, '分析选区覆盖', context),
+          arguments: {
+            ...dispatchCall(analyzeTarget, '分析选区覆盖', context).arguments,
+            label: 'selection analyst'
+          }
+        }
+      ])
+    }
+    return {
+      text: '',
+      model: request.model ?? 'mock-chat',
+      providerRequestId: null,
+      usage: { inputTokens: 0, outputTokens: 0 }
+    }
+  }
+  const scriptTarget: MockDispatchTarget = {
+    definitionId: LAYER_SCRIPT_ID,
+    definitionVersion: LAYER_DEFINITION_VERSION,
+    nodeType: 'agent',
+    writesCandidate: true,
+    label: 'script author'
+  }
+  if (!dispatchedDefinition(request, LAYER_SCRIPT_ID)) {
+    return toolCallsResult(request, [dispatchCall(scriptTarget, '生成图层脚本候选', context)])
+  }
+  if (!scriptCompleted && !scriptFailed) {
+    return {
+      text: '',
+      model: request.model ?? 'mock-chat',
+      providerRequestId: null,
+      usage: { inputTokens: 0, outputTokens: 0 }
+    }
+  }
+  if (!scriptFailed && verifies < 2) {
+    if (!dispatchedDefinition(request, LAYER_VERIFY_ID)) {
+      const verifyContext = { ...context, operations }
+      const verifyTarget: MockDispatchTarget = {
+        definitionId: LAYER_VERIFY_ID,
+        definitionVersion: LAYER_DEFINITION_VERSION,
+        nodeType: 'validator',
+        writesCandidate: false,
+        label: 'deterministic verifier'
+      }
+      return toolCallsResult(request, [
+        dispatchCall(verifyTarget, '确定性验证', verifyContext),
+        {
+          ...dispatchCall(verifyTarget, '视觉验证', verifyContext),
+          arguments: {
+            ...dispatchCall(verifyTarget, '视觉验证', verifyContext).arguments,
+            label: 'visual verifier'
+          }
+        }
+      ])
+    }
+    return {
+      text: '',
+      model: request.model ?? 'mock-chat',
+      providerRequestId: null,
+      usage: { inputTokens: 0, outputTokens: 0 }
+    }
+  }
+  const script = scriptNotices.find((notice) => notice.status === 'completed')?.result ?? null
+  const previewAssetIds = Array.isArray(script?.['previewAssetIds'])
+    ? (script['previewAssetIds'] as string[]).filter((entry): entry is string => typeof entry === 'string')
+    : []
+  return finalMockResult(request, {
+    intent: context.intent,
+    operations,
+    evidence: {
+      summary: scriptFailed ? '图层脚本失败，未生成可应用改动' : '图层操作已通过确定性检查',
+      previewAssetIds
+    }
   })
 }
 
-/** 绑定协调者先读取绑定摘要，再对已有参数提交一个类型化范围修正。 */
-function rigOptimizeMock(request: ChatRequest): ChatResult | null {
-  const prompt = chatPromptText(request)
-  const documentId = /^documentId=(\S+)/m.exec(prompt)?.[1] ?? null
-  const intent = lineValue(prompt, 'intent')
-  if (documentId === null || intent === null) return null
-  const results = toolResultRecords(request)
-  if (results.length === 0) {
-    if (!toolAvailable(request, 'rig.read_state')) return null
-    return toolCallResult(request, 'rig.read_state', { documentId })
+function layerScriptMock(request: ChatRequest): ChatResult | null {
+  const context = layerMockContext(request)
+  if (context === null) return null
+  const operations = layerMockOperations(context)
+  const preview = toolResultRecords(request).find(
+    (record) => record['schemaVersion'] === 'live2d-layer-preview/1'
+  )
+  if (preview === undefined) {
+    if (!toolAvailable(request, 'layer.preview')) return null
+    return toolCallsResult(request, [
+      { name: 'layer.preview', arguments: { documentId: context.documentId, operations } }
+    ])
   }
-  const parameter = /^parameter=(\S+) /m.exec(prompt)
-  if (parameter === null) return null
+  const previewAssetIds = [preview['beforeAssetId'], preview['afterAssetId']].filter(
+    (entry): entry is string => typeof entry === 'string'
+  )
   return finalMockResult(request, {
+    schemaVersion: 'live2d-layer-script/1',
+    operations,
+    previewAssetIds,
+    summary: '图层脚本与预览完成'
+  })
+}
+
+function layerAnalyzeMock(request: ChatRequest): ChatResult {
+  return finalMockResult(request, {
+    schemaVersion: 'live2d-layer-analysis/1',
+    findings: [{ category: 'visual', detail: '图层顺序与选区边界可核对', confidence: 0.8 }],
+    summary: '分析完成'
+  })
+}
+
+function layerVerifyMock(request: ChatRequest): ChatResult {
+  return finalMockResult(request, {
+    schemaVersion: 'live2d-layer-verification/1',
+    passed: true,
+    checks: [{ id: 'operations.valid', status: 'pass', message: '操作未触碰锁定图层' }],
+    visualDelta: { changedAreaRatio: 0.01, edgesContinuous: true, observed: '预览边界连续' },
+    summary: '验证通过'
+  })
+}
+
+function rigMockContext(request: ChatRequest): Record<string, unknown> | null {
+  const text = allUserText(request)
+  const projectVersionId = optionalLine(text, 'projectVersionId')
+  const documentId = optionalLine(text, 'documentId')?.split(/\s+/)[0] ?? null
+  const intent = optionalLine(text, 'intent')
+  const baseRowVersion = numberLine(text, 'baseRowVersion')
+  const baseContentHash = optionalLine(text, 'baseContentHash')
+  if (
+    projectVersionId === null ||
+    documentId === null ||
+    intent === null ||
+    baseRowVersion === null ||
+    baseContentHash === null
+  ) {
+    return null
+  }
+  return {
+    projectVersionId,
+    documentId,
+    documentKind: 'rig',
     intent,
-    operations: [
-      {
-        type: 'set_parameter',
-        parameterId: parameter[1]!,
-        min: -1,
-        max: 1,
-        defaultValue: 0
+    targetPartIds: listLine(text, 'targetPartIds'),
+    baseRowVersion,
+    baseContentHash
+  }
+}
+
+function rigMockOperations(request: ChatRequest): Array<Record<string, unknown>> {
+  const text = allUserText(request)
+  const parameter = /^parameter=(\S+)/m.exec(text)?.[1]
+  if (parameter === undefined || parameter.length === 0) return []
+  return [{ type: 'set_parameter', parameterId: parameter, min: -1, max: 1, defaultValue: 0 }]
+}
+
+function rigPreviewAssetIdsOf(record: Record<string, unknown> | undefined): string[] {
+  if (record === undefined) return []
+  const before = Array.isArray(record['beforeAssetIds']) ? record['beforeAssetIds'] : []
+  const after = Array.isArray(record['afterAssetIds']) ? record['afterAssetIds'] : []
+  return [...before, ...after].filter((entry): entry is string => typeof entry === 'string')
+}
+
+/** 绑定协调者派发分析、编辑与验证子 run，并从编辑与验证结果组装提案。 */
+function rigOptimizeMock(request: ChatRequest): ChatResult | null {
+  const context = rigMockContext(request)
+  if (context === null) return null
+  if (!toolAvailable(request, 'orchestration.dispatch')) return null
+  const notices = settledChildNotices(request)
+  const analyses = notices.filter(
+    (notice) => notice.schema === 'live2d-rig-analysis/1' && notice.status === 'completed'
+  ).length
+  const edits = notices.filter((notice) => notice.schema === 'live2d-rig-edit/1')
+  const editCompleted = edits.some((notice) => notice.status === 'completed')
+  const editFailed = edits.some((notice) => notice.status !== 'completed')
+  const verifies = notices.filter(
+    (notice) => notice.schema === 'live2d-rig-verification/1' && notice.status === 'completed'
+  ).length
+  const empty: ChatResult = {
+    text: '',
+    model: request.model ?? 'mock-chat',
+    providerRequestId: null,
+    usage: { inputTokens: 0, outputTokens: 0 }
+  }
+  const analyzeTarget: MockDispatchTarget = {
+    definitionId: RIG_ANALYZE_ID,
+    definitionVersion: RIG_DEFINITION_VERSION,
+    nodeType: 'agent',
+    writesCandidate: false,
+    label: 'rig analyst'
+  }
+  if (analyses < 2) {
+    if (!dispatchedDefinition(request, RIG_ANALYZE_ID)) {
+      return toolCallsResult(request, [
+        dispatchCall(analyzeTarget, '分析绑定结构', context),
+        {
+          ...dispatchCall(analyzeTarget, '分析层级兼容性', context),
+          arguments: {
+            ...dispatchCall(analyzeTarget, '分析层级兼容性', context).arguments,
+            label: 'visual analyst'
+          }
+        }
+      ])
+    }
+    return empty
+  }
+  const editTarget: MockDispatchTarget = {
+    definitionId: RIG_EDIT_ID,
+    definitionVersion: RIG_DEFINITION_VERSION,
+    nodeType: 'agent',
+    writesCandidate: true,
+    label: 'rig editor'
+  }
+  if (!dispatchedDefinition(request, RIG_EDIT_ID)) {
+    return toolCallsResult(request, [dispatchCall(editTarget, '生成绑定操作候选', context)])
+  }
+  if (!editCompleted && !editFailed) return empty
+  const editor = edits.find((notice) => notice.status === 'completed')?.result ?? null
+  const operations =
+    Array.isArray(editor?.['operations']) && editor['operations'].length > 0
+      ? (editor['operations'] as Array<Record<string, unknown>>)
+      : rigMockOperations(request)
+  if (!editFailed && verifies < 2) {
+    if (!dispatchedDefinition(request, RIG_VERIFY_ID)) {
+      const verifyContext = { ...context, operations }
+      const verifyTarget: MockDispatchTarget = {
+        definitionId: RIG_VERIFY_ID,
+        definitionVersion: RIG_DEFINITION_VERSION,
+        nodeType: 'validator',
+        writesCandidate: false,
+        label: 'probe validator'
       }
-    ],
-    evidence: { summary: '模拟绑定参数修正', previewAssetIds: [] }
+      return toolCallsResult(request, [
+        dispatchCall(verifyTarget, '验证绑定探针', verifyContext),
+        {
+          ...dispatchCall(verifyTarget, '验证绑定视觉', verifyContext),
+          arguments: {
+            ...dispatchCall(verifyTarget, '验证绑定视觉', verifyContext).arguments,
+            label: 'visual verifier'
+          }
+        }
+      ])
+    }
+    return empty
+  }
+  const previewIds = notices
+    .filter((notice) => notice.schema === 'live2d-rig-verification/1')
+    .flatMap((notice) => rigPreviewAssetIdsOf(notice.result ?? undefined))
+  return finalMockResult(request, {
+    intent: context.intent,
+    operations,
+    evidence: {
+      summary: editFailed ? '绑定编辑失败，未生成可应用改动' : '参数范围与部件层级已通过绑定预览验证',
+      previewAssetIds: [...new Set(previewIds)],
+      binderEvidence: { needsRebind: false }
+    }
+  })
+}
+
+function rigAnalyzeMock(request: ChatRequest): ChatResult {
+  return finalMockResult(request, {
+    schemaVersion: 'live2d-rig-analysis/1',
+    findings: [{ category: 'rig', detail: '参数范围与部件层级可核对', confidence: 0.8 }],
+    summary: '分析完成'
+  })
+}
+
+function rigEditMock(request: ChatRequest): ChatResult | null {
+  const context = rigMockContext(request)
+  if (context === null) return null
+  const documentId = context.documentId as string
+  const operations = rigMockOperations(request)
+  const records = toolResultRecords(request)
+  const read = records.find((record) => record['schemaVersion'] === 'live2d-rig-summary/1')
+  if (read === undefined) {
+    if (!toolAvailable(request, 'rig.read_state')) return null
+    return toolCallsResult(request, [{ name: 'rig.read_state', arguments: { documentId } }])
+  }
+  const preview = records.find((record) => record['schemaVersion'] === 'live2d-rig-preview/1')
+  if (preview === undefined) {
+    if (!toolAvailable(request, 'rig.preview_proposals')) return null
+    return toolCallsResult(request, [
+      { name: 'rig.preview_proposals', arguments: { documentId, operations } }
+    ])
+  }
+  return finalMockResult(request, {
+    schemaVersion: 'live2d-rig-edit/1',
+    operations,
+    previewAssetIds: rigPreviewAssetIdsOf(preview),
+    summary: '已生成类型化绑定操作'
+  })
+}
+
+function rigVerifyMock(request: ChatRequest): ChatResult | null {
+  const context = rigMockContext(request)
+  if (context === null) return null
+  const documentId = context.documentId as string
+  const text = allUserText(request)
+  let operations = rigMockOperations(request)
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('{"operations":')) continue
+    try {
+      const parsed = JSON.parse(trimmed) as { operations?: unknown }
+      if (Array.isArray(parsed.operations)) {
+        operations = parsed.operations as Array<Record<string, unknown>>
+      }
+    } catch {
+      // 非 JSON 的提案投影不参与模拟验证；继续使用文档参数推导的操作。
+    }
+  }
+  const records = toolResultRecords(request)
+  const read = records.find((record) => record['schemaVersion'] === 'live2d-rig-summary/1')
+  if (read === undefined) {
+    if (!toolAvailable(request, 'rig.read_state')) return null
+    return toolCallsResult(request, [{ name: 'rig.read_state', arguments: { documentId } }])
+  }
+  const preview = records.find((record) => record['schemaVersion'] === 'live2d-rig-preview/1')
+  if (preview === undefined) {
+    if (!toolAvailable(request, 'rig.preview_proposals')) return null
+    return toolCallsResult(request, [
+      { name: 'rig.preview_proposals', arguments: { documentId, operations } }
+    ])
+  }
+  return finalMockResult(request, {
+    schemaVersion: 'live2d-rig-verification/1',
+    passed: true,
+    checks: [{ id: 'preview.rendered', status: 'pass', message: '前后预览可用' }],
+    previewAssetIds: rigPreviewAssetIdsOf(preview),
+    summary: '绑定探针通过'
   })
 }
 
@@ -506,7 +985,13 @@ export function live2dMockResponse(request: ChatRequest): ChatResult | null {
   if (policy.includes(READY_ART_POLICY)) return readyArtMock(request)
   if (policy.includes(BOARD_PROMPT_POLICY)) return boardPromptMock(request)
   if (policy.includes(LAYER_COORDINATOR_POLICY)) return layerOptimizeMock(request)
+  if (policy.includes('You are the Live2D layer script author')) return layerScriptMock(request)
+  if (policy.includes('You are a read-only Live2D layer analyst')) return layerAnalyzeMock(request)
+  if (policy.includes('You are a read-only Live2D layer verifier')) return layerVerifyMock(request)
   if (policy.includes(RIG_COORDINATOR_POLICY)) return rigOptimizeMock(request)
+  if (policy.includes('You are the Live2D rig editor')) return rigEditMock(request)
+  if (policy.includes('You are a read-only Live2D rig analyst')) return rigAnalyzeMock(request)
+  if (policy.includes('You are a read-only Live2D rig verifier')) return rigVerifyMock(request)
   return null
 }
 

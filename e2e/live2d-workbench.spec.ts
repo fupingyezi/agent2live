@@ -131,7 +131,15 @@ async function documentHashes(api: ApiClient, versionId: string): Promise<Record
   return Object.fromEntries(documents.map((document) => [document.kind, document.contentHash]))
 }
 
-const DOMAIN_DEFINITIONS: Record<string, { definitionId: string; tool: string }> = {
+const DOMAIN_DEFINITIONS: Record<string, { definitionId: string; tool: string | null }> = {
+  'live2d-board-prompt/1': {
+    definitionId: 'live2d.preparation.board_prompt',
+    tool: null
+  },
+  'live2d-board-generation/1': {
+    definitionId: 'live2d.preparation.board_generate',
+    tool: 'live2d.board.generate'
+  },
   'live2d-preparation-ready-art/1': {
     definitionId: 'live2d.preparation.ready_art',
     tool: 'image.generate'
@@ -142,11 +150,11 @@ const DOMAIN_DEFINITIONS: Record<string, { definitionId: string; tool: string }>
   },
   'live2d-layer-agent-proposal/1': {
     definitionId: 'live2d.layers.optimize',
-    tool: 'document.read'
+    tool: 'orchestration.dispatch'
   },
   'live2d-rig-agent-proposal/1': {
     definitionId: 'live2d.rig.optimize',
-    tool: 'rig.read_state'
+    tool: 'orchestration.dispatch'
   }
 }
 
@@ -442,9 +450,9 @@ test.describe('Live2D document workbench chain', () => {
       const allowedTools = new Set([
         'image.inspect',
         'image.generate',
+        'live2d.board.generate',
         'layers.import_psd',
-        'document.read',
-        'rig.read_state'
+        'orchestration.dispatch'
       ])
       for (const editRun of editRuns) {
         const run = await expectCompletedProposal(api, editRun.agentRunId)
@@ -461,7 +469,7 @@ test.describe('Live2D document workbench chain', () => {
         const events = await readAgentEvents(api, editRun.agentRunId)
         expect(events.some((event) => event.kind === 'proposal')).toBe(true)
         const tools = toolNamesFromEvents(events)
-        expect(tools).toContain(domain.tool)
+        if (domain.tool !== null) expect(tools).toContain(domain.tool)
         expect(tools.every((tool) => allowedTools.has(tool))).toBe(true)
         if (editRun.proposalSchema === 'live2d-preparation-ready-art/1') {
           const decided = events.find((event) => event.kind === 'tool.call.decided')

@@ -1,6 +1,6 @@
 # Live2D 四段工作台架构
 
-> 状态：已实现（2026-12-13 按代码核对）。四页工作流、阶段验收与模型交付路径已落地。
+> 状态：已实现（2026-12-16 按代码核对）。四页工作流、阶段验收与模型交付路径已落地；绑定助手当前按 ADR 0013 降级。
 > 日期：2026-11-26
 > 取代：`docs/architecture/2026-11-26-psd-layer-workbench.md` 与
 > `docs/architecture/2026-11-08-stage-workflows.md` 中旧的“语义补层、差分与 PSD 合成”阶段定义。
@@ -9,6 +9,18 @@
 > AI 运行时：立绘工作台、Live2D 立绘准备、图层和绑定助手全部使用唯一共享包
 > `@agent2live/agent-runtime`。阶段只注册 AgentDefinition、工具白名单、Skill 和输出 schema；
 > Harness 通过固定 DAG 编排分析、脚本、验证子 Agent，所有动态脚本必须在操作系统沙箱中运行。
+
+> 当前实现边界（2026-12-16）：
+>
+> - 立绘准备页的新路径是角色板提示词（`live2d.preparation.board_prompt`）与角色板生成
+>   （`live2d.preparation.board_generate`）；旧的 `preparation/audits`、`preparation-plan-runs`、
+>   `ready-art-runs` 与对应定义保留为 legacy 兼容入口，仍可测试，但不再是新准备页的默认路径。
+> - 图层与绑定助手都通过 `orchestration.dispatch` 编排分析、编辑/脚本与验证子 run；验证子
+>   run 的 `passed=true` 是记录候选的门禁。
+> - 绑定助手生产预览能力不可用：PSD2Live 3.4.0 只提供导入/导出，不提供绑定应用或预览协议；
+>   生产路径在启动 run 前返回 `LIVE2D_BINDER_UNAVAILABLE`（`reason=preview_unsupported`），
+>   本地 `Live2DRigDocumentState` 只作为模型构建快照与审计证据，不驱动 PSD2Live 导出。详见
+>   `docs/decisions/0013-live2d-rig-binding-source.md`。
 
 ## 1. 要解决的问题
 
@@ -204,6 +216,12 @@ Live2D 分层的立绘输入”。该阶段解决的是输入质量，不解决�
 `blocker` 阻止直接分层，但允许用户选择“生成新的分层用立绘”或“明确接受风险后继续”。
 
 ### 5.3 立绘准备提示词优化
+
+本节描述 legacy 的结构化规划/审计链路；新准备页使用
+`live2d.preparation.board_prompt` 输出单段完整中文角色板提示词，消费
+`Live2DPreparationDocument` 的 `target`（bodyRange、手脚、表情、口型、动作范围、背景、备注），
+并要求单一正面主视图、身份锚点、分层线索和“表情/口型为部件语义而非多参考图”。模型输出经
+`outputGuard` 拒绝多格/多视图/两张参考等表达，生图回调将 target 约束与固定禁止项合并到提示词。
 
 立绘准备提示词不是普通“画得更精细”提示词，而是一份专业角色设定板生成规格。它从已确认
 ArtVersion 绑定的原始提示词、角色设定、参考图分析和 Live2D 制作目标生成新版本，不覆盖原
@@ -588,30 +606,40 @@ sequenceDiagram
   participant UI as 绑定工作台
   participant Brain as AI 绑定助手
   participant Tool as 受控 Rig Tool Gateway
+  participant Preview as 绑定预览适配器
   participant Box as 隔离 PSD2Live 工作进程
-  participant Preview as 实时 Cubism 预览
 
-  UI->>Box: 按需启动并恢复到当前 RigPlan checkpoint
-  Brain->>Tool: inspect / propose / preview（结构化调用）
-  Tool->>Box: 通过本次任务短期 token 调用 MCP
-  Box-->>Tool: 文档差异、探针图、工程快照
-  Tool-->>UI: 用户可理解的前后预览和变更摘要
-  UI->>Preview: 热加载候选模型或预览状态
-  UI->>Tool: 用户接受
-  Tool->>Box: 提交新 RigPlan checkpoint
+  UI->>Brain: 发起绑定意图（冻结文档基底）
+  Brain->>Tool: orchestration.dispatch 分析与编辑子 run
+  Brain->>Tool: rig.read_state / rig.preview_proposals
+  Tool->>Preview: 渲染候选前后预览
+  Preview-->>UI: 候选卡展示前后图与校验结论
+  UI->>Tool: 用户接受后写入 Live2DRigDocument
 ```
 
-PSD2Live 优先运行在应用管理的本地隔离进程中。若平台已有沙箱机制，则运行在每次任务创建的
-临时工作目录，输入从当前 `Live2DLayerDocument` 的冻结副本恢复，输出仅能写任务目录。退出页面后进程可
-保留短期可恢复 checkpoint，闲置后回收；用户无需手动启停。
+PSD2Live 优先运行在应用管理的本地隔离进程中。当前 PSD2Live 3.4.0 只暴露 `import_psd`、
+`export_target`、`read_state` 等工程级操作，没有把本地 `Live2DRigDocumentState` 应用到工程或
+按候选操作渲染预览的接口；`SdkPsd2LiveClient.previewProposals` 恒抛
+`LIVE2D_BINDER_UNAVAILABLE`（`preview_unsupported`）。因此：
 
-AI 只通过受控工具调用，不获得任意 shell 或任意 MCP 方法。工具至少包括：
+- 生产适配器 `createPsd2LiveRigPreview.availability()` 返回不可用；`RigAgentService.start`
+  在创建 run 前返回 `LIVE2D_BINDER_UNAVAILABLE`（HTTP 503，`reason=preview_unsupported`），
+  不再产生“completed 但无候选”的假象。
+- 测试与 E2E 注入的 fake preview 显式声明可用，只覆盖候选状态机与校验；不代表生产 PSD2Live
+  具备绑定应用能力。
+- 模型构建继续把本地 `rigState` 随输入快照冻结作为审计证据；`createPsd2LiveBinder` 只把它
+  的 hash 写入证据，PSD2Live 导出使用自身导入工作区的状态。
 
-- `rig.read_state`：读取参数、网格、图层顺序和当前 checkpoint。
-- `rig.propose_edits`：生成语义编辑提案，不立即写项目。
-- `rig.preview_proposals`：在隔离分支和参数探针上渲染前后效果。
-- `rig.apply_proposal`：用户审批后应用到新版本。
-- `rig.inspect_artifact`：检查导出文件族、参数和动作能力。
+AI 只通过受控工具调用，不获得任意 shell 或任意 MCP 方法。实际工具为：
+
+- `rig.read_state`：读取参数范围、部件层级、绑定依赖与图层兼容性摘要（参数/部件级）。
+- `rig.preview_proposals`：声明 `mediaOutputs`，通过预览适配器渲染前后图；生产当前不可用。
+- `orchestration.dispatch`（仅协调者）：按 stages 派发 `live2d.rig.analyze`、
+  `live2d.rig.edit`、`live2d.rig.verify` 子 run；验证子 run 全部 `passed=true` 才允许在
+  收尾阶段记录候选。
+
+后续接入真实绑定协议的条件与步骤见 ADR 0013：由 `SdkPsd2LiveClient` 增加真实预览/应用方法，
+`preview-adapter` 使用 `imported.state` 传递并应用候选操作，再打开 `availability()`。
 
 ### 10.5 AI 绑定助手负责什么
 
@@ -626,11 +654,14 @@ AI 只通过受控工具调用，不获得任意 shell 或任意 MCP 方法。�
 
 ### 10.6 候选与回退
 
-- 每次 AI 修改从当前 checkpoint 创建隔离分支。
-- 预览可以多次快速试错，直接保存为 `Live2DEditRun` 候选。
-- 用户接受后写入当前 `Live2DRigDocument` 和 undo/redo 历史，保存新的 Binder checkpoint。
-- 用户拒绝则丢弃分支；失败不得留下半完成工程。
-- 修改当前 PSD 来源后，旧 RigPlan 标记 stale，不继续假装兼容。
+- 候选由 `Live2DRigDocumentState` + 类型化 `RigOperation` 生成并被收尾校验；生产预览不可用时
+  不产生新候选，已有候选仍可查看、拒绝或接受为本地文档操作（ADR 0013）。
+- 用户接受后写入当前 `Live2DRigDocument` 和 undo/redo 历史；候选必须通过基底 hash、校验门与
+  verify 子 run 门禁。
+- 用户拒绝不写文档；失败不得留下半完成工程。
+- 修改当前 PSD 来源后，旧候选标记 stale，不继续假装兼容。
+- 收尾跳过原因写入审计 `live2d_rig_agent.finalize_skipped`（图层侧对应
+  `live2d_layer_agent.finalize_skipped`），避免完成运行无候选成为不可解释的黑洞。
 
 ## 11. 阶段验收与桌宠交付
 
@@ -717,6 +748,23 @@ SSE 或等价事件通道推送阶段，不只发送百分比。阶段至少区�
 - 接受候选使用 CAS；目标版本已变化则回到预览并说明冲突。
 - LayerSpec、ModelBuild 和模型产物归属于明确的 Live2DProjectVersion；RigPlan 强依赖 LayerSpec，
   通过当前 LayerSpec 的绑定 head 跟随，不跨 LayerSpec 静默复用。
+
+### 13.4 真实链路验证边界
+
+默认单测与 `pnpm test:e2e` 使用 mock provider、fake sandbox、fake rig preview 与 fake binder，
+只证明状态机、契约与编排行为，不能当作真实 Provider、真实操作系统沙箱或真实 PSD2Live 的证据：
+
+- 真实 Chat/Image Provider：`pnpm test:real-providers`（需按
+  `e2e/real-providers.spec.ts` 的 preflight 设置 `AGENT2LIVE_REAL_PROVIDERS` 与凭据）。
+- 真实 PSD2Live 导入/导出：设置 `AGENT2LIVE_PSD2LIVE_SMOKE=1`、`PSD2LIVE_MCP_URL`、
+  `PSD2LIVE_MCP_TOKEN` 后运行 `apps/server/tests/integration/live2d/live2d-psd2live-smoke.test.ts`；
+  该冒烟只验证 PSD 导入与 moc3 族导出，不包含绑定应用（PSD2Live 3.4.0 无该协议）。
+- 真实 Binder 构建：`playwright.real.config.ts` 下的 `e2e/live2d-real-binder.spec.ts`，强制移除
+  `AGENT2LIVE_FAKE_BINDER`；需显式提供黄金 PSD 与 PSD2Live 环境。
+- 真实 macOS `sandbox-exec` 脚本执行：当前没有自动化 opt-in 冒烟；`sandbox` 单测与 E2E 中的
+  假沙箱不证明真实 OS 沙箱隔离，需在真机手工执行脚本子 Agent 流程并记录证据。
+- 图层脚本的 `main(ctx)` 契约与资产 provenance 已由集成测试覆盖，但测试使用 fake sandbox 返回
+  资产；真实脚本读写与 150 秒超时需在真机沙箱中验证。
 
 ## 14. 数据与持久化
 
@@ -809,7 +857,8 @@ apps/server/src/domains/live2d/
 
 - 打开页面后无需用户启动 PSD2Live 或 MCP 服务即可看到真实模型。
 - 能连续预览 Idle、眨眼、口型、至少两种表情和两种动作。
-- 用户能指出穿模位置并用文字提出修改，AI 生成可播放的前后候选。
+- 绑定助手生产路径明确显示不可用（`preview_unsupported`），不产出无法验证的候选；测试注入
+  fake preview 时覆盖候选状态机与前后图展示。
 - 绑定过程失败时用户看到可理解的任务状态和重试/返回图层选项，不看到命令行。
 
 ### 16.5 交给桌宠
@@ -980,20 +1029,20 @@ HF 模式使用两步 Gradio queue：
 
 ## 19. 风险与待验证
 
-| 风险                                  | 处理                                                                      |
-| ------------------------------------- | ------------------------------------------------------------------------- |
-| 生成式分层用立绘改变角色身份          | 身份 block 锁定；采用前做身份锚点对比，失败必须重新生成或人工上传         |
-| 拼版设定图被误送进分层器              | 分层用立绘和角色设定板分资产、分接口，分层器只接受 `layerReadyArt`        |
-| 背景相近色无法只靠提示词解决          | 强制前景抠图和 alpha 校验；必要时转 PSD 工作台清理边缘                    |
-| PSD 蒙版与像素 alpha 的权威语义不一致 | 用真实 PSD2Live 导入实验确定唯一读取规则，再实现选区与校验                |
-| 浏览器 Canvas 对大 PSD 图层性能不足   | 图层纹理瓦片化；选区 mask 独立于整层图预览                                |
-| 一次性脚本反复重写仍可能丢已确认边界  | 将 pinned 变成 manifest 输入和硬断言，不只依赖对话                        |
-| PSD2Live 进程崩溃或副作用未知         | 每任务独立 checkpoint；未知结果不自动重试                                 |
-| 生成式补层无法完全自动验证            | 只作为候选；外部生成单独授权并标注来源                                    |
-| OCR 在无文字立绘上价值有限            | 把 OCR 作为辅助证据，主校验采用 alpha、轮廓、合成 diff 与用户选区         |
-| PSD 与 Binder 工程出现双源真相        | PSD 正式版本为图层事实源；绑定只基于冻结 asset，改动 PSD 后下游标记 stale |
-| 公共 HF Space 配额耗尽                | 不重试；切换用户 token、私有 worker 或人工 PSD                            |
-| HF Space schema 或模型 revision 漂移  | 固定 Space revision，启动时探测 API schema，不兼容即禁用                  |
+| 风险                                  | 处理                                                                                                                            |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 生成式分层用立绘改变角色身份          | 身份 block 锁定；采用前做身份锚点对比，失败必须重新生成或人工上传                                                               |
+| 拼版设定图被误送进分层器              | 分层用立绘和角色设定板分资产、分接口，分层器只接受 `layerReadyArt`                                                              |
+| 背景相近色无法只靠提示词解决          | 强制前景抠图和 alpha 校验；必要时转 PSD 工作台清理边缘                                                                          |
+| PSD 蒙版与像素 alpha 的权威语义不一致 | 用真实 PSD2Live 导入实验确定唯一读取规则，再实现选区与校验                                                                      |
+| 浏览器 Canvas 对大 PSD 图层性能不足   | 图层纹理瓦片化；选区 mask 独立于整层图预览                                                                                      |
+| 一次性脚本反复重写仍可能丢已确认边界  | 将 pinned 变成 manifest 输入和硬断言，不只依赖对话                                                                              |
+| PSD2Live 进程崩溃或副作用未知         | 每任务独立 checkpoint；未知结果不自动重试                                                                                       |
+| 生成式补层无法完全自动验证            | 只作为候选；外部生成单独授权并标注来源                                                                                          |
+| OCR 在无文字立绘上价值有限            | 把 OCR 作为辅助证据，主校验采用 alpha、轮廓、合成 diff 与用户选区                                                               |
+| PSD 与 Binder 工程出现双源真相        | PSD 正式版本为图层事实源；PSD2Live 导出使用其导入工作区，本地 rigState 只作审计快照；真实绑定协议接入前绑定助手降级（ADR 0013） |
+| 公共 HF Space 配额耗尽                | 不重试；切换用户 token、私有 worker 或人工 PSD                                                                                  |
+| HF Space schema 或模型 revision 漂移  | 固定 Space revision，启动时探测 API schema，不兼容即禁用                                                                        |
 
 以下实验应在实施前完成：
 

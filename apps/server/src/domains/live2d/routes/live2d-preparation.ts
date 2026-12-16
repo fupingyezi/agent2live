@@ -46,6 +46,7 @@ function requirePreparationDocument(documents: Live2DDocumentService, documentId
 /**
  * 审计、规划与生成的路由只做校验和转发：耗时发生在共享运行里，请求内不等 Provider。
  * 同一幂等键的重复创建由运行存储收敛，响应始终返回同一组运行标识。
+ * audit/plan/ready_art 属于旧版准备链路，保留兼容与测试；新准备页走 board prompt/generate。
  */
 export function registerLive2DPreparationRoutes(
   app: FastifyInstance,
