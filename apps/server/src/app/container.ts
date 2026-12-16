@@ -617,6 +617,7 @@ export function createServices(deps: ServiceDeps): Services {
       : createFakeRigPreview({ assets }))
   const live2dRigAgentTools = createRigAgentToolHandles({
     documents: live2dDocuments,
+    assets,
     previews: live2dRigPreview
   })
   const live2dDomain = createLive2DHostDomain({
@@ -686,6 +687,7 @@ export function createServices(deps: ServiceDeps): Services {
     ids,
     skillStore: agentSkillStore,
     baseVerifier: createServerBaseVerifier({ drafts }),
+    permissionResolver: (capability) => permissions.decisionOf(capability),
     toolSource,
     extraTools: () => customTools.currentHandles(),
     audit,
@@ -800,7 +802,8 @@ export function createServices(deps: ServiceDeps): Services {
     documents: live2dDocuments,
     editRuns: live2dEditRuns,
     previews: live2dLayerPreviews,
-    assets
+    assets,
+    audit
   })
   const live2dLayerAgent = new LayerAgentService({
     db,
@@ -818,9 +821,11 @@ export function createServices(deps: ServiceDeps): Services {
   })
   // 绑定助手候选与图层助手共用编辑运行表；收尾只在用户接受后写入绑定文档。
   const live2dRigAgentAdapter = new RigAgentAdapter({
+    db,
     documents: live2dDocuments,
     editRuns: live2dEditRuns,
-    previews: live2dRigPreview
+    previews: live2dRigPreview,
+    audit
   })
   const live2dRigAgent = new RigAgentService({
     db,

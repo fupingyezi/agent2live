@@ -126,6 +126,7 @@ async function rigFixture(): Promise<RigFixture> {
 function handles(fixture: RigFixture) {
   return createRigAgentToolHandles({
     documents: fixture.ctx.services.live2dDocuments,
+    assets: fixture.ctx.services.assets,
     previews: PREVIEW
   })
 }

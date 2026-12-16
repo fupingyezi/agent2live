@@ -28,6 +28,7 @@ import {
 } from '@renderer/shared'
 import { AGENT_SURFACES } from '../../../agent-surfaces'
 import { AgentRunPanel, AssistantChip } from '../../assistant'
+import { AssetCanvas } from '../../preparation'
 import { EDIT_RUN_STATUS_LABELS, EDIT_RUN_STATUS_TONES } from '../../../edit-run-presentation'
 import { live2dKeys } from '../../../api/keys'
 import { acceptEditRun, rejectEditRun, startRigAgentRun } from '../../../api/mutations'
@@ -109,10 +110,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   })
 
   React.useEffect(() => {
-    setTargetPartIds((current) => {
-      const valid = current.filter((id) => state.parts.some((part) => part.id === id))
-      return valid.length > 0 ? valid : state.parts.map((part) => part.id)
-    })
+    setTargetPartIds((current) => current.filter((id) => state.parts.some((part) => part.id === id)))
   }, [state.parts])
 
   const allCandidates = candidatesQuery.data ?? []
@@ -304,7 +302,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
       </AssistantChip>
       <AssistantChip icon={<Play size={12} aria-hidden="true" />}>体验 {activeExperienceLabel}</AssistantChip>
       <AssistantChip icon={<Boxes size={12} aria-hidden="true" />}>
-        部件 {String(targetPartIds.length)} 项
+        {targetPartIds.length === 0 ? '部件 全部' : `部件 ${String(targetPartIds.length)} 项`}
       </AssistantChip>
     </>
   )
@@ -419,6 +417,20 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
                 />
               </header>
               <p className={styles.candidateSummary}>{summary?.summary ?? candidate.intent}</p>
+              {candidate.beforeAssetIds.length > 0 || candidate.afterAssetIds.length > 0 ? (
+                <div className={styles.previewCompare} data-testid={`rig-candidate-preview-${candidate.id}`}>
+                  <AssetCanvas
+                    assetId={candidate.beforeAssetIds[0] ?? null}
+                    label="修改前"
+                    empty="无修改前预览"
+                  />
+                  <AssetCanvas
+                    assetId={candidate.afterAssetIds[0] ?? null}
+                    label="修改后"
+                    empty="无修改后预览"
+                  />
+                </div>
+              ) : null}
               {summary !== null ? (
                 <p className={styles.muted}>
                   {`${String(summary.parameterCount)} 参数 · ${String(summary.partCount)} 部件`}

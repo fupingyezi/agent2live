@@ -8,6 +8,7 @@ import {
 } from '@agent2live/contracts'
 import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
 import { AppError } from '../../../platform/errors'
+import type { AssetService } from '../../../platform/services/assets'
 import type { Live2DDocumentService } from '../documents'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { layerItemsOf, parseRigState } from './document'
@@ -55,8 +56,15 @@ export const rigPreviewProposalsResultSchema = z
 
 export type RigPreviewProposalsResult = z.infer<typeof rigPreviewProposalsResultSchema>
 
+function imageMimeTypeOf(mediaType: string): 'image/png' | 'image/jpeg' | 'image/webp' | null {
+  return mediaType === 'image/png' || mediaType === 'image/jpeg' || mediaType === 'image/webp'
+    ? mediaType
+    : null
+}
+
 export interface RigAgentToolDeps {
   documents: Pick<Live2DDocumentService, 'get' | 'listVersionDocuments'>
+  assets: Pick<AssetService, 'getAsset'>
   previews: RigPreviewAdapter
 }
 
@@ -161,7 +169,31 @@ export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly Too
       ),
       timeoutMs: PREVIEW_TIMEOUT_MS,
       maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe'
+      concurrency: 'safe',
+      // 前后图是绑定候选的视觉证据；不声明 mediaOutputs 时模型只能看到资产 id。
+      mediaOutputs: (output) => {
+        const parsed = rigPreviewProposalsResultSchema.safeParse(output)
+        if (!parsed.success) return []
+        const items: Array<{
+          assetId: string
+          mimeType: 'image/png' | 'image/jpeg' | 'image/webp'
+          label: string
+        }> = []
+        const append = (assetIds: readonly string[], label: string): void => {
+          for (const assetId of assetIds) {
+            try {
+              const asset = input.assets.getAsset(assetId)
+              const mimeType = imageMimeTypeOf(asset.mediaType)
+              if (mimeType !== null) items.push({ assetId: asset.id, mimeType, label })
+            } catch {
+              // 资产缺失或不可读时跳过，不阻塞其余预览图进入模型上下文。
+            }
+          }
+        }
+        append(parsed.data.beforeAssetIds, '修改前')
+        append(parsed.data.afterAssetIds, '修改后')
+        return items.slice(0, 8)
+      }
     },
     async (value, context) => {
       const document = input.documents.get(value.documentId)

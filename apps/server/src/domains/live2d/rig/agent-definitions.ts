@@ -98,6 +98,8 @@ interface RigAgentSnapshotView {
   pendingOperations: RigOperation[] | null
   rigState: Record<string, unknown> | null
   layersState: Record<string, unknown> | null
+  task: string | null
+  label: string | null
 }
 
 function recordOf(value: unknown): Record<string, unknown> | null {
@@ -135,7 +137,9 @@ function viewOf(snapshot: unknown): RigAgentSnapshotView {
     baseContentHash: record === null ? null : stringOf(record.baseContentHash),
     pendingOperations: pending !== null && pending.success ? pending.data : null,
     rigState: rig === null ? null : recordOf(rig.state),
-    layersState: layers === null ? null : recordOf(layers.state)
+    layersState: layers === null ? null : recordOf(layers.state),
+    task: record === null ? null : stringOf(record.task),
+    label: record === null ? null : stringOf(record.label)
   }
 }
 
@@ -145,6 +149,8 @@ function taskSection(view: RigAgentSnapshotView): ContextSection {
     kind: 'summary',
     text: [
       `intent=${view.intent ?? NOT_AVAILABLE}`,
+      ...(view.task === null ? [] : [`task=${view.task}`]),
+      ...(view.label === null ? [] : [`label=${view.label}`]),
       `documentId=${view.documentId ?? NOT_AVAILABLE} kind=${view.documentKind ?? NOT_AVAILABLE}`,
       `projectVersionId=${view.projectVersionId ?? NOT_AVAILABLE}`,
       `baseRowVersion=${view.baseRowVersion === null ? NOT_AVAILABLE : String(view.baseRowVersion)}`,
@@ -164,6 +170,8 @@ function rigIndexSection(view: RigAgentSnapshotView): ContextSection {
     `sourceLayerContentHash=${parsed.data.sourceLayerContentHash ?? NOT_AVAILABLE}`,
     `binderStateAssetId=${parsed.data.binderStateAssetId ?? NOT_AVAILABLE}`,
     `validationPassed=${String(parsed.data.validation.passed)}`,
+    `deformerCount=${String(parsed.data.deformers.length)}`,
+    `physicsPresent=${String(parsed.data.physics !== null)}`,
     ...parsed.data.parameters.map((parameter) =>
       [
         `parameter=${parameter.id}`,
@@ -236,12 +244,14 @@ const COORDINATOR_SYSTEM_POLICY = [
   'Work through the fixed workflow and dispatch children with orchestration.dispatch:',
   '1. Dispatch read-only live2d.rig.analyze children for rig, visual and layer-compatibility facts; at most two read-only children may run at once.',
   '2. Dispatch exactly one live2d.rig.edit child with writesCandidate=true; it produces typed rig operations.',
-  '3. Dispatch one live2d.rig.verify child as the isolated PSD2Live preview node and verify the rendered before/after evidence.',
-  '4. Dispatch live2d.rig.verify validator children for probe and visual checks.',
-  '5. Return the final proposal assembled from the typed operations and verifier evidence.',
+  '3. Dispatch 1-2 live2d.rig.verify validator children after the edit child; they render the isolated preview and report probe/visual verification evidence.',
+  '4. Return the final proposal assembled from the typed operations and verifier evidence.',
   'Every dispatch context must repeat the frozen task keys: projectVersionId, documentId, documentKind=rig, intent, targetPartIds, baseRowVersion and baseContentHash.',
+  'When dispatching validator children, include the proposed operations array in each dispatch context as operations.',
   'Reference only ids that exist in the rig index; define new parameter and part ids only through add_parameter and add_part typed operations, never invent layer ids, never change the binder state, and never accept the candidate yourself.',
   'Write evidence.summary in Simplified Chinese (zh-CN) for the user: 1-2 sentences describing what changed and the result. When blocked, state the concrete reason and the next action the user can take.',
+  'If the concrete cause is missing or wrong layer pixels, return evidence.rootCause as {stage:"layers", layerIds:[...], summary:"...", region:"..."} and an empty operations array; otherwise omit rootCause.',
+  'When blocked, operations may be empty; never invent placeholder operations.',
   'Return ONLY a JSON object: {"intent":"...","operations":[...],"evidence":{"summary":"...","previewAssetIds":["..."],"binderEvidence":{"needsRebind":false,"sourceLayerContentHash":"..."}}}.',
   'operations must use the typed rig operation schema: set_parameter, add_parameter, remove_parameter, set_part, add_part, remove_part, set_deformer or set_physics.'
 ].join('\n')
@@ -256,7 +266,7 @@ const ANALYZE_SYSTEM_POLICY = [
 
 const EDIT_SYSTEM_POLICY = [
   'You are the Live2D rig editor for one rig document.',
-  'Use rig.read_state to confirm ids and ranges, then author typed operations that stay inside the target parts; when the task lists no target parts, build the part structure from existing layer ids with add_part.',
+  'Use rig.read_state to confirm ids and ranges, then author typed operations that stay inside the target parts; targetPartIds restricts part operations only (parameter, deformer and physics operations are document-wide). When the task lists no target parts, build the part structure from existing layer ids with add_part.',
   'Call rig.preview_proposals with the exact operations before answering; the isolated preview must render without errors.',
   'Operations must use ids from rig.read_state or define them with add_parameter and add_part, keep ranges ordered and never change the binder state.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-rig-edit/1","operations":[...],"previewAssetIds":["..."],"summary":"..."}.'
@@ -291,10 +301,15 @@ export const live2dRigOptimizeDefinition: AgentDefinition = {
   orchestration: {
     name: LIVE2D_RIG_AGENT_WORKFLOW_NAME,
     allowedChildDefinitionIds: [LIVE2D_RIG_ANALYZE_ID, LIVE2D_RIG_EDIT_ID, LIVE2D_RIG_VERIFY_ID],
-    nodeQuotas: { agent: 4, tool: 1, validator: 2 },
+    nodeQuotas: { agent: 4, validator: 2 },
     maxDepth: 2,
     maxNodes: 10,
-    maxConcurrentReadOnly: 2
+    maxConcurrentReadOnly: 2,
+    stages: [
+      { definitionId: LIVE2D_RIG_ANALYZE_ID, nodeType: 'agent', minCount: 1, maxCount: 3 },
+      { definitionId: LIVE2D_RIG_EDIT_ID, nodeType: 'agent', minCount: 1, maxCount: 1 },
+      { definitionId: LIVE2D_RIG_VERIFY_ID, nodeType: 'validator', minCount: 1, maxCount: 2 }
+    ]
   },
   childFailurePolicy: 'fail_workflow'
 }

@@ -365,3 +365,10 @@
   line-height: var(--a2l-text-body-sm-line);
   overflow-wrap: anywhere;
 }
+
+.previewCompare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--a2l-space-2);
+  align-items: start;
+}

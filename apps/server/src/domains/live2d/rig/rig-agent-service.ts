@@ -95,6 +95,12 @@ export class RigAgentService {
         reason: `target parts are not in the document: ${foreign.join(', ')}`.slice(0, 200)
       })
     }
+    const availability = await this.deps.adapter.availability()
+    if (!availability.available) {
+      throw new AppError('LIVE2D_BINDER_UNAVAILABLE', {
+        reason: availability.reason ?? 'preview_unsupported'
+      })
+    }
     const selection =
       input.model === undefined
         ? resolveChatSelection(this.deps.connections)

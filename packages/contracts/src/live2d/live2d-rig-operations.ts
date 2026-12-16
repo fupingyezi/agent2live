@@ -129,7 +129,7 @@ export const rigOperationSchema = z.discriminatedUnion('type', [
   setRigBinderStateOperationSchema
 ])
 
-export const rigOperationsSchema = z.array(rigOperationSchema).min(1).max(RIG_OPERATION_BATCH_LIMIT)
+export const rigOperationsSchema = z.array(rigOperationSchema).max(RIG_OPERATION_BATCH_LIMIT)
 
 export type SetRigParameterOperation = z.infer<typeof setRigParameterOperationSchema>
 export type AddRigParameterOperation = z.infer<typeof addRigParameterOperationSchema>
@@ -535,6 +535,18 @@ export const LIVE2D_RIG_AGENT_PROPOSAL_SCHEMA = 'live2d-rig-agent-proposal/1'
 
 const proposalAssetIdSchema = z.string().min(1).max(64)
 
+const rigLayerRootCauseSchema = z.union([
+  z.literal('layers'),
+  z
+    .object({
+      stage: z.literal('layers'),
+      layerIds: z.array(proposalAssetIdSchema).max(256).optional(),
+      summary: z.string().min(1).max(1000).optional(),
+      region: z.string().min(1).max(200).optional()
+    })
+    .strict()
+])
+
 /** 绑定提案只携带类型化操作与可核对证据；预览资产由宿主收尾阶段重新渲染并登记。 */
 export const live2dRigAgentProposalSchema = z
   .object({
@@ -544,7 +556,8 @@ export const live2dRigAgentProposalSchema = z
       .object({
         summary: z.string().min(1).max(2000),
         previewAssetIds: z.array(proposalAssetIdSchema).max(16).optional(),
-        binderEvidence: z.record(z.string(), z.unknown()).optional()
+        binderEvidence: z.record(z.string(), z.unknown()).optional(),
+        rootCause: rigLayerRootCauseSchema.optional()
       })
       .strict()
   })

@@ -3,7 +3,7 @@
  * 工具 `rig.read_state` 的输出模式就来自这里；渲染候选预览的部分在 `preview-adapter`。
  */
 import { z } from 'zod'
-import { validateRigDocument } from '@agent2live/contracts'
+import { LIVE2D_RIG_MAX_DEFORMERS, validateRigDocument } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
 import type { Live2DDocumentService } from '../documents'
 import { layerItemsOf, parseRigState } from './document'
@@ -23,6 +23,8 @@ export const rigStateSummarySchema = z
     partCount: z.number().int().nonnegative(),
     deformerCount: z.number().int().nonnegative(),
     physicsPresent: z.boolean(),
+    deformers: z.array(z.record(z.string(), z.unknown())).max(LIVE2D_RIG_MAX_DEFORMERS),
+    physics: z.record(z.string(), z.unknown()).nullable(),
     parameters: z
       .array(
         z
@@ -96,6 +98,8 @@ export function readRigStateSummary(
     partCount: state.parts.length,
     deformerCount: state.deformers.length,
     physicsPresent: state.physics !== null,
+    deformers: state.deformers.map((deformer) => ({ ...deformer })),
+    physics: state.physics === null ? null : { ...state.physics },
     parameters: state.parameters.map((parameter) => ({ ...parameter })),
     parts: state.parts.map((part) => ({
       id: part.id,

@@ -27,6 +27,9 @@ function previewBytes(tint: { r: number; g: number; b: number }): Promise<Buffer
  */
 export function createFakeRigPreview(deps: FakeRigPreviewDeps): RigPreviewAdapter {
   return {
+    async availability() {
+      return { available: true, reason: null }
+    },
     async render(input: RigPreviewRenderInput): Promise<RigPreviewRenderResult> {
       if (input.signal.aborted) throw new Error('aborted')
       const sourceRef = `fake-rig-preview:${input.runId}`

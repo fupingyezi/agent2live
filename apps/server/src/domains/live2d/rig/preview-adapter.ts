@@ -43,7 +43,14 @@ export interface RigPreviewRenderResult {
   previewUrls: string[]
 }
 
+export interface RigPreviewAvailability {
+  available: boolean
+  reason: string | null
+}
+
 export interface RigPreviewAdapter {
+  /** 预览能力由适配器声明；未声明时按可用处理，供测试替身保持兼容。 */
+  availability?(): Promise<RigPreviewAvailability>
   render(input: RigPreviewRenderInput): Promise<RigPreviewRenderResult>
 }
 
@@ -156,6 +163,10 @@ export function createPsd2LiveRigPreview(deps: Psd2LiveRigPreviewDeps): RigPrevi
     deps.connect ?? ((lease: BinderWorkerLease) => connectPsd2Live({ url: lease.url, token: lease.token }))
   const timeoutMs = deps.callTimeoutMs ?? PREVIEW_TIMEOUT_MS
   return {
+    // PSD2Live 3.4.0 没有绑定应用/预览协议；生产适配器在启动运行前就声明不可用。
+    async availability(): Promise<RigPreviewAvailability> {
+      return { available: false, reason: 'preview_unsupported' }
+    },
     async render(input): Promise<RigPreviewRenderResult> {
       if (input.signal.aborted) {
         throw new AppError('LIVE2D_BINDER_CANCELLED', { step: 'preview' })
@@ -187,7 +198,7 @@ export function createPsd2LiveRigPreview(deps: Psd2LiveRigPreviewDeps): RigPrevi
         const beforeExtracted: ExtractedPreview = { images: [], urls: [] }
         collectPreview(
           await client.previewProposals(
-            { project_id: imported.projectId, state: input.state },
+            { project_id: imported.projectId, state: imported.state },
             { signal: input.signal, timeoutMs }
           ),
           0,
@@ -198,7 +209,7 @@ export function createPsd2LiveRigPreview(deps: Psd2LiveRigPreviewDeps): RigPrevi
           await client.previewProposals(
             {
               project_id: imported.projectId,
-              state: input.state,
+              state: imported.state,
               operations: [...input.operations]
             },
             { signal: input.signal, timeoutMs }
