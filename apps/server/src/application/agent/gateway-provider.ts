@@ -2,6 +2,7 @@ import { hashCanonical } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
   serializableMessages,
+  type AgentProviderCapabilities,
   type AgentProviderGateway,
   type Clock,
   type ProviderChatInput,
@@ -27,7 +28,14 @@ export interface AgentRuntimeServices {
 /** 只有 ProviderError 携带重试元数据；业务 AppError 不能因此被误判为可重试。 */
 function providerErrorDetails(error: ProviderError | AppError, runId: string): Record<string, unknown> {
   if (!(error instanceof ProviderError)) return { runId }
-  return { runId, retryable: error.retryable, retryAfterMs: error.retryAfterMs }
+  return {
+    runId,
+    retryable: error.retryable,
+    retryAfterMs: error.retryAfterMs,
+    ...(error.providerStatus === null ? {} : { providerStatus: error.providerStatus }),
+    ...(error.providerCode === null ? {} : { providerCode: error.providerCode }),
+    ...(error.providerMessage === null ? {} : { providerMessage: error.providerMessage })
+  }
 }
 
 function invocationPurpose(definitionId: string): 'prompt.reverse' | 'prompt.sync' | 'prompt.suggestion' {
@@ -65,6 +73,20 @@ function toChatMessage(message: ProviderChatInput['messages'][number]): ChatMess
   }
 }
 
+/** 把持久化的 chat 能力投影为 Agent 运行时消费的能力字段。 */
+function chatCapabilitiesOf(chat: ProviderCapabilitiesChat | undefined): AgentProviderCapabilities {
+  return {
+    structuredOutputs: chat?.supportsStructuredOutputs === true,
+    promptCache: chat?.supportsPromptCache === true,
+    ...(chat?.maxOutputTokens === undefined ? {} : { maxOutputTokens: chat.maxOutputTokens }),
+    ...(chat?.contextWindowTokens === undefined ? {} : { contextWindowTokens: chat.contextWindowTokens })
+  }
+}
+
+type ProviderCapabilitiesChat = NonNullable<
+  ReturnType<ProviderConnectionService['resolveModel']>['capabilities']['chat']
+>
+
 /**
  * 宿主侧 Provider 网关：只做 Agent 聊天协议与 Provider 聊天协议的映射，
  * 并把每次调用归集到 provider_invocations。工具集合由调用方随请求传入，网关不另行发现。
@@ -83,12 +105,7 @@ export function createServerProviderGateway(input: {
         'chat',
         capabilityInput.modelId
       )
-      const chat = selection.capabilities.chat
-      return {
-        structuredOutputs: chat?.supportsStructuredOutputs === true,
-        promptCache: chat?.supportsPromptCache === true,
-        ...(chat?.maxOutputTokens === undefined ? {} : { maxOutputTokens: chat.maxOutputTokens })
-      }
+      return chatCapabilitiesOf(selection.capabilities.chat)
     },
     async chat(request: ProviderChatInput): Promise<ProviderChatResult> {
       const requireVision = request.messages.some((message) => (message.images?.length ?? 0) > 0)

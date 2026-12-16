@@ -1284,7 +1284,7 @@ describe('live2d layer optimize runtime', () => {
     }
   })
 
-  it('soft-stops a runaway tool loop by budget instead of a step count', async () => {
+  it('aborts a runaway tool loop at the token budget boundary instead of a step count', async () => {
     const app = await layerTestApp()
     const seed = await seedLive2DM0(app)
     const fixture = await seedLayerDocument(app, seed)
@@ -1292,7 +1292,7 @@ describe('live2d layer optimize runtime', () => {
     installProvider(
       app,
       routedGenerate({
-        // 每次响应都报大额用量：第一步就推开 token 软线，收尾回合仍要工具 → 按预算原因收口。
+        // 每次响应都报大额用量：第二次响应把累计 token 推过 500k 上限，在记账边界中止。
         coordinator: () => {
           seq += 1
           return chatResult(
@@ -1307,7 +1307,7 @@ describe('live2d layer optimize runtime', () => {
       const started = await startViaRoute(fixture, 'layer-agent-runaway-tools')
       const settled = await terminalRun(app, started.agentRunId)
       expect(settled.status).toBe('failed')
-      expect(settled.errorCode).toBe('AGENT_BUDGET_COST')
+      expect(settled.errorCode).toBe('AGENT_BUDGET_ROLLOUT_BUDGET')
       expect(app.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
     } finally {
       await app.close()
@@ -1412,7 +1412,7 @@ describe('live2d layer optimize runtime', () => {
       const started = await startViaRoute(fixture, 'layer-agent-budget')
       await terminalRun(ctx, started.agentRunId)
       const children = await ctx.services.agent.store.listChildRuns(started.agentRunId)
-      expect(children.some((child) => child.errorCode === 'AGENT_BUDGET_LEDGER')).toBe(true)
+      expect(children.some((child) => child.errorCode === 'AGENT_BUDGET_ROLLOUT_BUDGET')).toBe(true)
       expect(ctx.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
     } finally {
       await ctx.close()
@@ -1636,14 +1636,14 @@ describe('live2d layer candidate finalizer', () => {
         fixture,
         proposal: {
           ...proposal(fixture, defaultOperations()),
-          degradedBy: ['arun_analyze_failed', 'budget:tokens']
+          degradedBy: ['arun_analyze_failed', 'arun_verify_failed']
         }
       })
       await ctx.services.live2dLayerAgent.reconcile()
       const candidate = ctx.services.live2dEditRuns.findByAgentRunId(runId)
       expect(candidate).not.toBeNull()
       expect(candidate?.context).toMatchObject({
-        degradedBy: ['arun_analyze_failed', 'budget:tokens']
+        degradedBy: ['arun_analyze_failed', 'arun_verify_failed']
       })
     } finally {
       await ctx.close()

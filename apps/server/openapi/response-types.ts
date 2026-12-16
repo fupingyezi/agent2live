@@ -638,11 +638,10 @@ export interface AgentDefinitionDebugDto {
   projection: { id: string; version: string } | null
   limits: {
     maxWallTimeMs: number
-    softStopWallTimeRatio?: number
-    softStopTokens?: number
+    tokenBudget?: number
+    maxBudgetUsd?: number
     contextBudgetTokens?: number
     approvalTimeoutMs?: number
-    costBudget?: { meter: 'usd' | 'tokens'; limit: number }
   }
   internal: boolean
 }

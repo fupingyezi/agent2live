@@ -1392,17 +1392,6 @@ export const ERROR_REGISTRY = {
     '运行已取消',
     '运行等待被中断取消，未产生结果'
   ),
-  AGENT_TOOL_FROZEN_BY_BUDGET: def(
-    'AGENT_TOOL_FROZEN_BY_BUDGET',
-    429,
-    'resource',
-    false,
-    'warning',
-    'errors.agentToolFrozenByBudget',
-    'none',
-    '工具已因预算冻结',
-    '请等待下一个预算周期或调整预算上限'
-  ),
   AGENT_COMPLETION_GUARD_FAILED: def(
     'AGENT_COMPLETION_GUARD_FAILED',
     500,
@@ -1591,24 +1580,35 @@ export const ERROR_REGISTRY = {
     '工具调用超限',
     '工具调用次数超过定义允许的上限'
   ),
-  AGENT_BUDGET_COST: def(
-    'AGENT_BUDGET_COST',
+  AGENT_BUDGET_TOKENS: def(
+    'AGENT_BUDGET_TOKENS',
     409,
     'conflict',
     false,
     'warning',
-    'errors.agentBudgetCost',
+    'errors.agentBudgetTokens',
+    'none',
+    '运行 token 预算耗尽',
+    '累计 token 用量达到定义或共享账本的 token 预算上限'
+  ),
+  AGENT_BUDGET_USD: def(
+    'AGENT_BUDGET_USD',
+    409,
+    'conflict',
+    false,
+    'warning',
+    'errors.agentBudgetUsd',
     'none',
     '运行成本超限',
-    '用量达到定义声明的成本预算'
+    '累计美元成本达到定义的 maxBudgetUsd 上限'
   ),
-  AGENT_BUDGET_LEDGER: def(
-    'AGENT_BUDGET_LEDGER',
+  AGENT_BUDGET_ROLLOUT_BUDGET: def(
+    'AGENT_BUDGET_ROLLOUT_BUDGET',
     409,
     'conflict',
     false,
     'warning',
-    'errors.agentBudgetLedger',
+    'errors.agentRolloutBudget',
     'none',
     '工作流预算已耗尽',
     '同一工作流的共享账本已被兄弟运行用完'

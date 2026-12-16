@@ -1,4 +1,4 @@
-import type { RunNode } from './run-ledger'
+import type { RunNode } from './run-nodes'
 import type { RunPhase, ToolCategory } from './run-types'
 
 export interface RunGroup {

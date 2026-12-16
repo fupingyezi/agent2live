@@ -69,8 +69,8 @@ export interface AssembleInput {
   skillSections?: ContextSection[]
   /** 运行中工具产出的图：每次装配重新计算，排在稳定节之后、Skill 之前。 */
   runtimeMedia?: ContextSection
-  /** 预算警告或收尾指令：随步重算，排在运行期媒体之后、Skill 之前。 */
-  budgetNotice?: ContextSection
+  /** 预算提醒：随步重算，排在运行期媒体之后、Skill 之前。 */
+  budgetReminder?: ContextSection
   /** 模型输出契约是运行规则：始终追加，且不参与采样截断。 */
   outputContract?: CompiledOutputContract
 }
@@ -102,7 +102,7 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
     ...projected,
     ...(input.extraSections ?? []),
     ...(input.runtimeMedia ? [input.runtimeMedia] : []),
-    ...(input.budgetNotice ? [input.budgetNotice] : []),
+    ...(input.budgetReminder ? [input.budgetReminder] : []),
     ...(input.skillSections ?? []),
     ...(input.outputContract
       ? [{ id: 'output-contract', kind: 'summary' as const, text: input.outputContract.promptText }]

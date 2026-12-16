@@ -180,3 +180,15 @@ describe('provider catalog', () => {
     expect(providerBaseUrlSchema.parse('https://api.example.com/v1')).toBe('https://api.example.com/v1')
   })
 })
+
+describe('preset chat context windows', () => {
+  it('declares a real context window for every preset chat model', () => {
+    for (const preset of FIXED_PROVIDER_PRESETS) {
+      for (const model of preset.presetModels.filter((item) => item.kind === 'chat')) {
+        const window = model.capabilities.chat?.contextWindowTokens
+        expect(window, `${preset.id}/${model.id}`).toBeTypeOf('number')
+        expect(window, `${preset.id}/${model.id}`).toBeGreaterThan(0)
+      }
+    }
+  })
+})

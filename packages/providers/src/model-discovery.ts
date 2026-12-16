@@ -73,13 +73,34 @@ function parseModels(json: Record<string, unknown>): RawModel[] {
   return models
 }
 
-function chatCapabilities(supportsVision: boolean, maxImages = 8): ProviderCapabilities {
+function positiveInteger(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined
+}
+
+/** 兼容常见 /models 响应字段名；拿不到时返回 undefined，由运行时统一兜底。 */
+function contextWindowOf(raw: Record<string, unknown>): number | undefined {
+  const limit = isRecord(raw.limit) ? raw.limit : null
+  return (
+    positiveInteger(raw.contextWindow) ??
+    positiveInteger(raw.context_window) ??
+    positiveInteger(raw.context_length) ??
+    positiveInteger(raw.max_input_tokens) ??
+    positiveInteger(limit?.context)
+  )
+}
+
+function chatCapabilities(
+  supportsVision: boolean,
+  maxImages = 8,
+  contextWindowTokens?: number
+): ProviderCapabilities {
   return {
     schemaVersion: 'provider-capabilities/1',
     chat: {
       maxImages: supportsVision ? maxImages : 0,
       maxPromptChars: 20_000,
-      supportsVision
+      supportsVision,
+      ...(contextWindowTokens === undefined ? {} : { contextWindowTokens })
     }
   }
 }
@@ -127,13 +148,20 @@ export function profilesFromModelList(
         return outputs.length === 0 || outputs.includes('text')
       })
       .map((model) =>
-        profile(model, 'chat', 'openai-compatible', chatCapabilities(supportsImageInput(model.raw)))
+        profile(
+          model,
+          'chat',
+          'openai-compatible',
+          chatCapabilities(supportsImageInput(model.raw), 8, contextWindowOf(model.raw))
+        )
       )
   }
   if (flavor === 'zhipu') {
     return models
       .filter((model) => !EXCLUDED_ZHIPU.test(model.id))
-      .map((model) => profile(model, 'chat', 'openai-compatible', chatCapabilities(true, 6)))
+      .map((model) =>
+        profile(model, 'chat', 'openai-compatible', chatCapabilities(true, 6, contextWindowOf(model.raw)))
+      )
   }
   if (flavor === 'ark') {
     const profiles: ProviderModelProfile[] = []
@@ -144,7 +172,9 @@ export function profilesFromModelList(
       }
       if (!arkChat(model.raw)) continue
       const vision = arkDomain(model.raw) === 'VLM' || supportsImageInput(model.raw)
-      profiles.push(profile(model, 'chat', 'openai-compatible', chatCapabilities(vision)))
+      profiles.push(
+        profile(model, 'chat', 'openai-compatible', chatCapabilities(vision, 8, contextWindowOf(model.raw)))
+      )
     }
     return profiles
   }
@@ -152,7 +182,12 @@ export function profilesFromModelList(
     return models
       .filter((model) => !EXCLUDED_CHAT.test(model.id))
       .map((model) =>
-        profile(model, 'chat', 'openai-compatible', chatCapabilities(supportsImageInput(model.raw)))
+        profile(
+          model,
+          'chat',
+          'openai-compatible',
+          chatCapabilities(supportsImageInput(model.raw), 8, contextWindowOf(model.raw))
+        )
       )
   }
   return models

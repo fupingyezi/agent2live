@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentRunStreamItem } from '@studio/api'
-import { projectRunLedger } from '../run-ledger'
+import { projectRunNodes } from '../run-nodes'
 
 let seq = 0
 
@@ -38,7 +38,7 @@ function toolResult(id: string, result: unknown, at = 20): AgentRunStreamItem {
   return durable('tool.result', { kind: 'tool.result', callId: id, result }, at)
 }
 
-describe('projectRunLedger', () => {
+describe('projectRunNodes', () => {
   it('merges live deltas and the durable reply under one stable assistant key', () => {
     const events: AgentRunStreamItem[] = [
       live('status', { kind: 'status', phase: 'thinking', stepIndex: 1 }, 1),
@@ -52,7 +52,7 @@ describe('projectRunLedger', () => {
       )
     ]
 
-    const nodes = projectRunLedger(events)
+    const nodes = projectRunNodes(events)
 
     expect(nodes).toHaveLength(1)
     expect(nodes[0]).toMatchObject({
@@ -69,7 +69,7 @@ describe('projectRunLedger', () => {
       durable('assistant.message', { kind: 'assistant.message', text: '', toolCalls: [], stepIndex: 1 }, 2)
     ]
 
-    expect(projectRunLedger(events)).toEqual([])
+    expect(projectRunNodes(events)).toEqual([])
   })
 
   it('switches a tool title to completed after its result arrives', () => {
@@ -79,7 +79,7 @@ describe('projectRunLedger', () => {
       toolResult('call_1', { ok: true, output: { summary: '共 12 个图层' } }, 12)
     ]
 
-    expect(projectRunLedger(events)[0]).toMatchObject({
+    expect(projectRunNodes(events)[0]).toMatchObject({
       key: 'tool:call_1',
       phase: 'settled',
       title: '读取文档 · 图层文档',
@@ -88,7 +88,7 @@ describe('projectRunLedger', () => {
   })
 
   it('keeps a result readable when the request is outside the replay window', () => {
-    const nodes = projectRunLedger([
+    const nodes = projectRunNodes([
       toolResult('call_unknown', { ok: false, code: 'TOOL_FAILED', detail: '文件不可读' }, 20)
     ])
 
@@ -125,7 +125,7 @@ describe('projectRunLedger', () => {
       )
     ]
 
-    const nodes = projectRunLedger(events)
+    const nodes = projectRunNodes(events)
 
     expect(nodes).toHaveLength(1)
     expect(nodes[0]).toMatchObject({
@@ -137,12 +137,12 @@ describe('projectRunLedger', () => {
     })
   })
 
-  it('keeps silent internal tools out of the ledger after their result arrives', () => {
+  it('keeps silent internal tools out of the timeline after their result arrives', () => {
     const events: AgentRunStreamItem[] = [
       toolCall('call_internal', 'agent.tool_result.read', { callId: 'call_1' }),
       toolResult('call_internal', { ok: true, output: { content: 'large result' } }, 20)
     ]
 
-    expect(projectRunLedger(events)).toEqual([])
+    expect(projectRunNodes(events)).toEqual([])
   })
 })

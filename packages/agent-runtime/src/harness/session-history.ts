@@ -5,11 +5,11 @@ import {
   type AgentMessage,
   type AgentRunRecord,
   type AgentRunStore,
+  type ContextTruncation,
   type MediaResolver,
   type PersistedAgentEvent
 } from '../contracts'
 import {
-  DEFAULT_CONTEXT_BUDGET_TOKENS,
   MEDIA_TOKEN_ESTIMATE,
   SESSION_COMPACT_RATIO,
   SESSION_TAIL_RATIO,
@@ -19,7 +19,12 @@ import { verifyEventChain } from '../replay/rebuild'
 import { isReplayableModelRun, isSessionPrefixRun } from './session'
 import { selectSessionImages } from './session-images'
 import { sessionCheckpointMessage } from './session-compact'
-import { buildSessionWindow, projectSessionMemory, type SessionMemoryProjection } from './session-memory'
+import {
+  buildSessionWindow,
+  projectSessionMemory,
+  type SessionMemoryProjection,
+  type SessionRunBoundary
+} from './session-memory'
 
 /** 会话历史装配需要的宿主能力：压缩由会话模块提供，图片解析走媒体解析器。 */
 export interface SessionHistoryDeps {
@@ -29,6 +34,7 @@ export interface SessionHistoryDeps {
   compactSession: (
     run: AgentRunRecord,
     projection: SessionMemoryProjection,
+    messageBudgetTokens: number,
     signal: AbortSignal
   ) => Promise<AgentSessionMemory | null>
 }
@@ -70,6 +76,136 @@ async function recalledImagesMessage(
   return resolved.length > 0 ? { role: 'user', text, images: resolved } : { role: 'user', text }
 }
 
+const historyEncoder = new TextEncoder()
+
+function historyBytes(messages: readonly AgentMessage[]): number {
+  return historyEncoder.encode(JSON.stringify(messages)).byteLength
+}
+
+function recordHistoryTrim(
+  truncations: ContextTruncation[],
+  before: readonly AgentMessage[],
+  after: readonly AgentMessage[]
+): void {
+  const dropped = before.length - after.length
+  const beforeBytes = historyBytes(before)
+  const afterBytes = historyBytes(after)
+  if (dropped <= 0 && beforeBytes === afterBytes) return
+  truncations.push({
+    sectionId: 'session-history',
+    reason: 'history_trimmed',
+    dropped,
+    beforeBytes,
+    afterBytes
+  })
+}
+
+/** 第一步：预算超限时先丢弃回召的历史图片消息。 */
+function trimRecalledImage(
+  messages: AgentMessage[],
+  recalled: AgentMessage | null,
+  budget: number,
+  truncations: ContextTruncation[]
+): number {
+  let required = estimateHistoryTokens(messages)
+  if (required <= budget || recalled === null) return required
+  const before = [...messages]
+  messages.pop()
+  recordHistoryTrim(truncations, before, messages)
+  required = estimateHistoryTokens(messages)
+  return required
+}
+
+/** 第二步：仍超限时把摘要检查点文本逐级减半到最低长度。 */
+function trimCheckpointText(
+  messages: AgentMessage[],
+  checkpoint: AgentMessage | null,
+  budget: number,
+  truncations: ContextTruncation[]
+): number {
+  let required = estimateHistoryTokens(messages)
+  const original = messages[0]
+  if (required <= budget || checkpoint === null || original?.role !== 'system') return required
+  const before = [...messages]
+  let text = original.text
+  while (required > budget && text.length > 128) {
+    text = text.slice(0, Math.max(128, Math.floor(text.length / 2)))
+    messages[0] = { ...original, text }
+    required = estimateHistoryTokens(messages)
+  }
+  recordHistoryTrim(truncations, before, messages)
+  return required
+}
+
+/** 第三步：从旧到新丢弃最近窗口的整段 run，直到预算内或只剩最后一个 run。 */
+function trimOldestWindowRuns(input: {
+  messages: AgentMessage[]
+  checkpoint: AgentMessage | null
+  window: readonly AgentMessage[]
+  checkedMessages: readonly AgentMessage[]
+  runBoundaries: readonly SessionRunBoundary[]
+  budget: number
+  truncations: ContextTruncation[]
+}): number {
+  let required = estimateHistoryTokens(input.messages)
+  if (required <= input.budget) return required
+  let windowStart = input.checkedMessages.length - input.window.length
+  while (required > input.budget) {
+    const nextBoundary = input.runBoundaries.find((boundary) => boundary.start > windowStart)
+    if (!nextBoundary) break
+    const before = [...input.messages]
+    windowStart = nextBoundary.start
+    input.messages.length = 0
+    if (input.checkpoint !== null) input.messages.push(input.checkpoint)
+    input.messages.push(...input.checkedMessages.slice(windowStart))
+    recordHistoryTrim(input.truncations, before, input.messages)
+    required = estimateHistoryTokens(input.messages)
+  }
+  return required
+}
+
+type PreparedSessionHistory = {
+  messages: AgentMessage[]
+  memory: AgentSessionMemory | null
+  truncations: ContextTruncation[]
+}
+
+/** 按当前意图与剩余预算选择历史图片，生成一条用户消息；无匹配或失败时返回 null。 */
+async function recalledHistoryMessageFor(input: {
+  deps: SessionHistoryDeps
+  run: AgentRunRecord
+  definition: AgentDefinition | null
+  fullProjection: SessionMemoryProjection
+  baseMessages: readonly AgentMessage[]
+  budget: number
+}): Promise<AgentMessage | null> {
+  const context =
+    input.run.context !== null && typeof input.run.context === 'object' && !Array.isArray(input.run.context)
+      ? (input.run.context as Record<string, unknown>)
+      : {}
+  const intent = typeof context.intent === 'string' ? context.intent : ''
+  const targetLayerIds = Array.isArray(context.targetLayerIds)
+    ? context.targetLayerIds.filter((layerId): layerId is string => typeof layerId === 'string')
+    : []
+  const remainingBudget = Math.max(0, input.budget - estimateHistoryTokens(input.baseMessages))
+  const currentImageTokens = projectedCurrentMedia(input.definition, input.run) * MEDIA_TOKEN_ESTIMATE
+  const historicalImageBudget = Math.max(
+    0,
+    Math.min(Math.floor(input.budget * SESSION_MEMORY_LIMITS.historicalImageBudgetRatio), remainingBudget) -
+      currentImageTokens
+  )
+  const selected =
+    intent.length === 0
+      ? []
+      : selectSessionImages({
+          images: input.fullProjection.images,
+          intent,
+          targetLayerIds,
+          imageBudgetTokens: historicalImageBudget
+        })
+  return recalledImagesMessage(input.deps.media, selected)
+}
+
 /**
  * 会话历史只取当前 run 创建前就已完成的根 run：完成时间固定，恢复时前缀不会因其它
  * run 稍后完成而改变。事件按 run 分别验链后投影为文字历史；旧图片只保留索引，只有当前
@@ -78,13 +214,14 @@ async function recalledImagesMessage(
 export async function prepareSessionHistory(
   deps: SessionHistoryDeps,
   run: AgentRunRecord,
+  messageBudgetTokens: number,
   signal: AbortSignal = new AbortController().signal
-): Promise<{ messages: AgentMessage[]; memory: AgentSessionMemory | null }> {
+): Promise<PreparedSessionHistory> {
   const runs = await deps.runStore.listSessionRuns(run.sessionId)
   const prior = runs.filter(
     (candidate) => isSessionPrefixRun(candidate, run) && isReplayableModelRun(candidate, deps.definitionOf)
   )
-  if (prior.length === 0) return { messages: [], memory: null }
+  if (prior.length === 0) return { messages: [], memory: null, truncations: [] }
   const eligible = new Set(prior.map((candidate) => candidate.id))
   const grouped = new Map<string, PersistedAgentEvent[]>()
   for (const event of await deps.runStore.listSessionEvents(run.sessionId)) {
@@ -130,7 +267,7 @@ export async function prepareSessionHistory(
     tailTokens: 0
   })
   const definition = deps.definitionOf(run.definitionId, run.definitionVersion)
-  const budget = definition?.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
+  const budget = messageBudgetTokens
   const tailTokens = budget * SESSION_TAIL_RATIO
 
   let activeMemory = memory
@@ -147,7 +284,7 @@ export async function prepareSessionHistory(
   const estimatedBefore = estimateHistoryTokens(beforeCompaction)
   if (tailProjection.throughRunId !== null && estimatedBefore >= budget * SESSION_COMPACT_RATIO) {
     const projection = { ...tailProjection, estimatedTokens: estimatedBefore }
-    const compacted = await deps.compactSession(run, projection, signal)
+    const compacted = await deps.compactSession(run, projection, budget, signal)
     if (compacted !== null) {
       activeMemory = compacted
       checkpoint = sessionCheckpointMessage(compacted)
@@ -159,37 +296,34 @@ export async function prepareSessionHistory(
     }
   }
 
-  const messages = checkpoint === null ? [...window] : [checkpoint, ...window]
-  const context =
-    run.context !== null && typeof run.context === 'object' && !Array.isArray(run.context)
-      ? (run.context as Record<string, unknown>)
-      : {}
-  const intent = typeof context.intent === 'string' ? context.intent : ''
-  const targetLayerIds = Array.isArray(context.targetLayerIds)
-    ? context.targetLayerIds.filter((layerId): layerId is string => typeof layerId === 'string')
-    : []
-  const remainingBudget = Math.max(0, budget - estimateHistoryTokens(messages))
-  const currentImageTokens = projectedCurrentMedia(definition, run) * MEDIA_TOKEN_ESTIMATE
-  const historicalImageBudget = Math.max(
-    0,
-    Math.min(Math.floor(budget * SESSION_MEMORY_LIMITS.historicalImageBudgetRatio), remainingBudget) -
-      currentImageTokens
-  )
-  const selected =
-    intent.length === 0
-      ? []
-      : selectSessionImages({
-          images: fullProjection.images,
-          intent,
-          targetLayerIds,
-          imageBudgetTokens: historicalImageBudget
-        })
-  const recalled = await recalledImagesMessage(deps.media, selected)
+  const baseMessages = checkpoint === null ? [...window] : [checkpoint, ...window]
+  const recalled = await recalledHistoryMessageFor({
+    deps,
+    run,
+    definition,
+    fullProjection,
+    baseMessages,
+    budget
+  })
+  const messages: AgentMessage[] = [...baseMessages]
   if (recalled !== null) messages.push(recalled)
 
-  const required = estimateHistoryTokens(messages)
+  // 先丢弃回召的历史图片消息，再缩小摘要检查点，最后按旧到新裁掉最近窗口的整段 run。
+  const truncations: ContextTruncation[] = []
+  let required = trimRecalledImage(messages, recalled, budget, truncations)
+  required = trimCheckpointText(messages, checkpoint, budget, truncations)
+  const retainedCheckpoint = messages[0]?.role === 'system' ? messages[0] : checkpoint
+  required = trimOldestWindowRuns({
+    messages,
+    checkpoint: retainedCheckpoint,
+    window,
+    checkedMessages: tailProjection.checkedMessages,
+    runBoundaries: tailProjection.runBoundaries,
+    budget,
+    truncations
+  })
   if (required > budget) {
     throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED', { required, budget })
   }
-  return { messages, memory: activeMemory }
+  return { messages, memory: activeMemory, truncations }
 }

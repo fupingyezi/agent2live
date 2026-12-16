@@ -146,3 +146,31 @@ describe('model discovery', () => {
     ).rejects.toMatchObject({ code: 'PROVIDER_INVALID_RESPONSE' })
   })
 })
+
+describe('context window discovery', () => {
+  it('parses the five supported context window fields and omits unknown windows', async () => {
+    const entries = [
+      { id: 'mw-1', model_context_window: undefined, contextWindow: 100_000 },
+      { id: 'mw-2', context_window: 200_000 },
+      { id: 'mw-3', context_length: 300_000 },
+      { id: 'mw-4', max_input_tokens: 400_000 },
+      { id: 'mw-5', limit: { context: 500_000 } },
+      { id: 'mw-unknown' }
+    ]
+    server = await startTestServer((_request, response) => sendJson(response, 200, { data: entries }))
+    const profiles = await discoverModels({
+      baseUrl: `${server.url}/v1`,
+      apiKey: 'sk-test',
+      flavor: 'custom-chat',
+      requestId: 'req-window'
+    })
+    expect(profiles.map((profile) => [profile.id, profile.capabilities.chat?.contextWindowTokens])).toEqual([
+      ['mw-1', 100_000],
+      ['mw-2', 200_000],
+      ['mw-3', 300_000],
+      ['mw-4', 400_000],
+      ['mw-5', 500_000],
+      ['mw-unknown', undefined]
+    ])
+  })
+})

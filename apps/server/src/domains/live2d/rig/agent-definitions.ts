@@ -296,7 +296,7 @@ export const live2dRigOptimizeDefinition: AgentDefinition = {
   limits: {
     maxWallTimeMs: 900_000,
     contextBudgetTokens: 96_000,
-    costBudget: { meter: 'tokens', limit: 500_000 }
+    tokenBudget: 500_000
   },
   orchestration: {
     name: LIVE2D_RIG_AGENT_WORKFLOW_NAME,

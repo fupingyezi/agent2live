@@ -339,13 +339,13 @@ describe('compaction', () => {
       history.push({ role: 'tool', toolCallId: `c${index}`, text: verbatim })
       seqs.set(`c${index}`, 100 + index)
     }
-    const first = compactHistory({ history, toolResultSeqs: seqs, contextBudgetTokens: 1000 })
+    const first = compactHistory({ history, toolResultSeqs: seqs, messageBudgetTokens: 1000 })
     expect(first).toEqual({ fromSeq: 101, toSeq: 104, replacedCallIds: ['c1', 'c2', 'c3', 'c4'] })
     const placeholders = () =>
       history.filter((message) => message.text === compactedToolResultText(message.toolCallId!)).length
     expect(placeholders()).toBe(4)
     // 最近四条没有更早候选，重复边界不得再次替换或发射。
-    expect(compactHistory({ history, toolResultSeqs: seqs, contextBudgetTokens: 1000 })).toBeNull()
+    expect(compactHistory({ history, toolResultSeqs: seqs, messageBudgetTokens: 1000 })).toBeNull()
     expect(placeholders()).toBe(4)
     expect(history).toHaveLength(8)
   })
@@ -361,7 +361,7 @@ describe('compaction', () => {
     const plan = compactHistory({
       history,
       toolResultSeqs: seqs,
-      contextBudgetTokens: 1000,
+      messageBudgetTokens: 1000,
       fromIndex: 1
     })
     expect(plan?.replacedCallIds).toEqual(['c1', 'c2', 'c3', 'c4'])

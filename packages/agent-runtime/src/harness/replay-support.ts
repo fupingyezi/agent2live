@@ -1,6 +1,5 @@
 import {
   AgentRuntimeError,
-  isAgentBudgetReason,
   type AgentMessage,
   type CheckpointBudget,
   type MediaResolver,
@@ -49,9 +48,11 @@ function checkpointBudgetOf(value: unknown): { ok: true; budget: CheckpointBudge
   ) {
     return { ok: false }
   }
-  // 旧检查点没有 softStop 字段；出现了就必须是已知原因，避免恢复成不可识别的收尾模式。
-  const softStop = record.softStop
-  if (softStop !== undefined && softStop !== null && !isAgentBudgetReason(softStop)) {
+  const failures = record.consecutiveCompactionFailures
+  if (
+    failures !== undefined &&
+    (typeof failures !== 'number' || !Number.isInteger(failures) || failures < 0)
+  ) {
     return { ok: false }
   }
   return {
@@ -62,7 +63,7 @@ function checkpointBudgetOf(value: unknown): { ok: true; budget: CheckpointBudge
       inputTokens: record.inputTokens,
       outputTokens: record.outputTokens,
       costUsd: record.costUsd,
-      ...(softStop === undefined ? {} : { softStop })
+      ...(failures === undefined ? {} : { consecutiveCompactionFailures: failures })
     }
   }
 }

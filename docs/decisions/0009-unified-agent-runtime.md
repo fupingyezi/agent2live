@@ -86,24 +86,19 @@ interface AgentDefinition {
   outputSchema: unknown
   limits: {
     maxWallTimeMs: number
-    softStopWallTimeRatio?: number
-    softStopTokens?: number
+    tokenBudget?: number
+    maxBudgetUsd?: number
     contextBudgetTokens?: number
     maxOutputTokens?: number
     maxApiRetries?: number
     apiRetryBaseMs?: number
     runtimeMediaMaxSteps?: number
     toolResultModelVisibleBytes?: number
-    budgetWarningFreezeTools?: boolean
-    costBudget?: {
-      meter: 'usd' | 'tokens'
-      limit: number
-    }
   }
 }
 ```
 
-运行预算由 ADR 0011 细化（软收尾与工具调用只记账）；Provider 步骤内重试与内容过滤由 ADR 0012
+运行预算由 ADR 0011 细化（预算耗尽中止、共享账本与工具调用只记账）；Provider 步骤内重试与内容过滤由 ADR 0012
 细化。
 
 运行时不保存 react state、不直接访问 DOM、不直接写数据库，也不接受任意 shell 命令。动态脚本只能由

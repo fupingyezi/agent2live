@@ -229,7 +229,7 @@ const budgetCoordinatorDefinition: AgentDefinition = {
   childFailurePolicy: 'fail_workflow',
   limits: {
     maxWallTimeMs: 60_000,
-    costBudget: { meter: 'tokens', limit: 5 }
+    tokenBudget: 5
   }
 }
 
@@ -397,10 +397,10 @@ describe('workflow budget restart recovery', () => {
 
     await harness.resume(parentId)
     const settled = await harness.awaitTerminal(parentId)
-    // 恢复时账本已耗尽：直接进入收尾回合，用一次无工具调用产出降级结果。
-    expect(settled.status).toBe('completed')
-    expect(settled.output).toMatchObject({ degradedBy: ['budget:ledger'] })
-    expect(providerCalls).toBe(1)
+    // 恢复时账本已耗尽：在记账边界直接失败，不再调用 Provider。
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_BUDGET_ROLLOUT_BUDGET')
+    expect(providerCalls).toBe(0)
   })
 })
 

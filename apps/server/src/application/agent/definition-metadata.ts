@@ -27,26 +27,18 @@ export function createAgentDefinitionDebugMetadata(
           : { id: definition.projection.id, version: definition.projection.version },
       limits: {
         maxWallTimeMs: definition.limits.maxWallTimeMs,
-        ...(definition.limits.softStopWallTimeRatio === undefined
+        ...(definition.limits.tokenBudget === undefined
           ? {}
-          : { softStopWallTimeRatio: definition.limits.softStopWallTimeRatio }),
-        ...(definition.limits.softStopTokens === undefined
+          : { tokenBudget: definition.limits.tokenBudget }),
+        ...(definition.limits.maxBudgetUsd === undefined
           ? {}
-          : { softStopTokens: definition.limits.softStopTokens }),
+          : { maxBudgetUsd: definition.limits.maxBudgetUsd }),
         ...(definition.limits.contextBudgetTokens === undefined
           ? {}
           : { contextBudgetTokens: definition.limits.contextBudgetTokens }),
         ...(definition.limits.approvalTimeoutMs === undefined
           ? {}
-          : { approvalTimeoutMs: definition.limits.approvalTimeoutMs }),
-        ...(definition.limits.costBudget === undefined
-          ? {}
-          : {
-              costBudget: {
-                meter: definition.limits.costBudget.meter,
-                limit: definition.limits.costBudget.limit
-              }
-            })
+          : { approvalTimeoutMs: definition.limits.approvalTimeoutMs })
       },
       internal: INTERNAL_DEFINITION_IDS.has(definition.id)
     }))

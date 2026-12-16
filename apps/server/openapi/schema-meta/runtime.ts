@@ -364,8 +364,6 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       projection: { id: 'agent.debug.chat.context', version: '1.0.0' },
       limits: {
         maxWallTimeMs: 120000,
-        softStopWallTimeRatio: 0.8,
-        softStopTokens: 200000,
         contextBudgetTokens: 32000
       },
       internal: false

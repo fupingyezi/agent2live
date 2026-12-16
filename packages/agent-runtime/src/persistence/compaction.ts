@@ -1,4 +1,4 @@
-import { compactionTriggerTokens, estimateHistoryTokens } from '../context/tokens'
+import { autoCompactThresholdTokens, estimateHistoryTokens } from '../context/tokens'
 import type { AgentMessage } from '../contracts'
 
 /** 保留原文的最近工具结果条数；更早的结果折叠为占位文本。 */
@@ -14,7 +14,7 @@ export interface CompactionInput {
   history: AgentMessage[]
   /** 本 run 内 tool.result 事件的 seq；没有记录 seq 的消息不可能被折叠。 */
   toolResultSeqs: ReadonlyMap<string, number>
-  contextBudgetTokens?: number
+  messageBudgetTokens?: number
   /** 会话前缀长度：前缀来自先前 run，不参与本 run 的折叠。 */
   fromIndex?: number
   /** 保留原文的最近条数；省略时使用工具结果的全局默认。 */
@@ -51,7 +51,7 @@ export function applyCompaction(messages: AgentMessage[], callIds: readonly stri
 export function compactHistory(input: CompactionInput): CompactionPlan | null {
   if (
     !input.force &&
-    estimateHistoryTokens(input.history) <= compactionTriggerTokens(input.contextBudgetTokens)
+    estimateHistoryTokens(input.history) <= autoCompactThresholdTokens(input.messageBudgetTokens)
   ) {
     return null
   }
@@ -107,13 +107,13 @@ function assistantCompactionCandidates(
 export function compactAssistantHistory(input: {
   history: AgentMessage[]
   assistantSeqs: ReadonlyMap<number, AgentMessage>
-  contextBudgetTokens?: number
+  messageBudgetTokens?: number
   keepRecent?: number
   force?: boolean
 }): { replacedSeqs: number[]; freedTokens: number } {
   if (
     !input.force &&
-    estimateHistoryTokens(input.history) <= compactionTriggerTokens(input.contextBudgetTokens)
+    estimateHistoryTokens(input.history) <= autoCompactThresholdTokens(input.messageBudgetTokens)
   ) {
     return { replacedSeqs: [], freedTokens: 0 }
   }

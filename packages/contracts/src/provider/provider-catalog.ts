@@ -38,7 +38,20 @@ interface ChatCapabilityDefaults {
   supportsStructuredOutputs?: boolean
   supportsPromptCache?: boolean
   maxOutputTokens?: number
+  contextWindowTokens?: number
 }
+
+/**
+ * 各预设 chat 模型的上下文窗口来自官方模型文档（2026-12-16 核对）：
+ * - DeepSeek：官方模型 1M 上下文（DeepSeek harness DEFAULT_CONTEXT_WINDOW 同为 1_000_000）
+ * - 智谱：GLM-5.4 / GLM-5.3 / GLM-5.3-Flash 官方 Model Overview 标注 1M
+ * - 火山方舟：Doubao Seed 2.1 Pro / Lite 模型列表标注 1024K（1_048_576）；DeepSeek V4.1 Flash 1M
+ * - Kimi：K3 / K3.1 Pro 1_048_576
+ * - 通义千问：Qwen4 Max / Qwen3.8 Max / Qwen3 VL Plus 1M
+ * - MiniMax：M3 1M；M3.1 Flash 1_048_576
+ */
+const CONTEXT_WINDOW_1M = 1_000_000
+const CONTEXT_WINDOW_1024K = 1_048_576
 
 /**
  * DeepSeek 只接受 json_object，不支持 strict JSON Schema；上下文缓存为自动前缀缓存，
@@ -48,7 +61,8 @@ const DEEPSEEK_CHAT_DEFAULTS: ChatCapabilityDefaults = {
   supportsStructuredOutputs: false,
   supportsPromptCache: false,
   // 官方 API 当前允许 max_tokens 1..393216；单次任务实际申请多少由 Agent 定义收敛。
-  maxOutputTokens: 393_216
+  maxOutputTokens: 393_216,
+  contextWindowTokens: CONTEXT_WINDOW_1M
 }
 
 function chatModel(
@@ -118,9 +132,9 @@ export const FIXED_PROVIDER_PRESETS: readonly FixedProviderPreset[] = [
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     flavor: 'zhipu',
     presetModels: [
-      chatModel('glm-5.4', 'GLM-5.4', true),
-      chatModel('glm-5.3', 'GLM-5.3', true),
-      chatModel('glm-5.3-flash', 'GLM-5.3 Flash', true)
+      chatModel('glm-5.4', 'GLM-5.4', true, { contextWindowTokens: CONTEXT_WINDOW_1M }),
+      chatModel('glm-5.3', 'GLM-5.3', true, { contextWindowTokens: CONTEXT_WINDOW_1M }),
+      chatModel('glm-5.3-flash', 'GLM-5.3 Flash', true, { contextWindowTokens: CONTEXT_WINDOW_1M })
     ]
   },
   {
@@ -130,9 +144,15 @@ export const FIXED_PROVIDER_PRESETS: readonly FixedProviderPreset[] = [
     baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
     flavor: 'ark',
     presetModels: [
-      chatModel('doubao-seed-2-1-pro-260915', 'Doubao Seed 2.1 Pro', true),
-      chatModel('doubao-seed-2-1-lite-260915', 'Doubao Seed 2.1 Lite', true),
-      chatModel('deepseek-v4-1-flash-261017', 'DeepSeek V4.1 Flash', true),
+      chatModel('doubao-seed-2-1-pro-260915', 'Doubao Seed 2.1 Pro', true, {
+        contextWindowTokens: CONTEXT_WINDOW_1024K
+      }),
+      chatModel('doubao-seed-2-1-lite-260915', 'Doubao Seed 2.1 Lite', true, {
+        contextWindowTokens: CONTEXT_WINDOW_1024K
+      }),
+      chatModel('deepseek-v4-1-flash-261017', 'DeepSeek V4.1 Flash', true, {
+        contextWindowTokens: CONTEXT_WINDOW_1M
+      }),
       imageModel('doubao-seedream-5-5-261028', 'Seedream 5.5', SEEDREAM_5_CAPABILITIES),
       imageModel('doubao-seedream-5-0-flash-260915', 'Seedream 5.0 Flash', SEEDREAM_5_CAPABILITIES),
       imageModel('doubao-seedream-5-0-pro-260628', 'Seedream 5.0 Pro', SEEDREAM_5_CAPABILITIES),
@@ -147,7 +167,10 @@ export const FIXED_PROVIDER_PRESETS: readonly FixedProviderPreset[] = [
     description: '月之暗面 Kimi 对话与视觉模型。',
     baseUrl: 'https://api.moonshot.cn/v1',
     flavor: 'custom-chat',
-    presetModels: [chatModel('kimi-k3', 'Kimi K3', true), chatModel('kimi-k3.1-pro', 'Kimi K3.1 Pro', true)]
+    presetModels: [
+      chatModel('kimi-k3', 'Kimi K3', true, { contextWindowTokens: CONTEXT_WINDOW_1024K }),
+      chatModel('kimi-k3.1-pro', 'Kimi K3.1 Pro', true, { contextWindowTokens: CONTEXT_WINDOW_1024K })
+    ]
   },
   {
     id: 'qwen-chat',
@@ -156,9 +179,9 @@ export const FIXED_PROVIDER_PRESETS: readonly FixedProviderPreset[] = [
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     flavor: 'custom-chat',
     presetModels: [
-      chatModel('qwen4-max', 'Qwen4 Max'),
-      chatModel('qwen3.8-max', 'Qwen3.8 Max'),
-      chatModel('qwen3-vl-plus', 'Qwen3 VL Plus', true)
+      chatModel('qwen4-max', 'Qwen4 Max', false, { contextWindowTokens: CONTEXT_WINDOW_1M }),
+      chatModel('qwen3.8-max', 'Qwen3.8 Max', false, { contextWindowTokens: CONTEXT_WINDOW_1M }),
+      chatModel('qwen3-vl-plus', 'Qwen3 VL Plus', true, { contextWindowTokens: CONTEXT_WINDOW_1M })
     ]
   },
   {
@@ -168,8 +191,10 @@ export const FIXED_PROVIDER_PRESETS: readonly FixedProviderPreset[] = [
     baseUrl: 'https://api.minimaxi.com/v1',
     flavor: 'custom-chat',
     presetModels: [
-      chatModel('MiniMax-M3.1-Flash', 'MiniMax M3.1 Flash', true),
-      chatModel('MiniMax-M3', 'MiniMax M3', true)
+      chatModel('MiniMax-M3.1-Flash', 'MiniMax M3.1 Flash', true, {
+        contextWindowTokens: CONTEXT_WINDOW_1024K
+      }),
+      chatModel('MiniMax-M3', 'MiniMax M3', true, { contextWindowTokens: CONTEXT_WINDOW_1M })
     ]
   }
 ]

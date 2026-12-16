@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentMessage } from '../../contracts'
 import {
-  COMPACTION_BUDGET_RATIO,
+  AUTO_COMPACT_THRESHOLD_RATIO,
   DEFAULT_CONTEXT_BUDGET_TOKENS,
   MEDIA_TOKEN_ESTIMATE,
   SESSION_COMPACT_RATIO,
   SESSION_TAIL_RATIO,
-  compactionTriggerTokens,
+  autoCompactThresholdTokens,
   estimateHistoryTokens,
   estimateTokens,
   mediaTokenEstimate
 } from '../tokens'
 
-describe('compactionTriggerTokens', () => {
+describe('autoCompactThresholdTokens', () => {
   it('reserves a 75 percent summary trigger and a 20 percent recent window', () => {
     expect(SESSION_COMPACT_RATIO).toBe(0.75)
     expect(SESSION_TAIL_RATIO).toBe(0.2)
@@ -22,18 +22,18 @@ describe('compactionTriggerTokens', () => {
 
   it('derives the trigger from the default budget', () => {
     expect(DEFAULT_CONTEXT_BUDGET_TOKENS).toBe(32_000)
-    expect(COMPACTION_BUDGET_RATIO).toBe(0.85)
-    expect(compactionTriggerTokens()).toBe(27_200)
-    expect(compactionTriggerTokens(32_000)).toBe(27_200)
+    expect(AUTO_COMPACT_THRESHOLD_RATIO).toBe(0.85)
+    expect(autoCompactThresholdTokens()).toBe(27_200)
+    expect(autoCompactThresholdTokens(32_000)).toBe(27_200)
   })
 
   it('scales with the declared budget without an absolute cap', () => {
-    expect(compactionTriggerTokens(60_000)).toBe(51_000)
-    expect(compactionTriggerTokens(400_000)).toBe(340_000)
+    expect(autoCompactThresholdTokens(60_000)).toBe(51_000)
+    expect(autoCompactThresholdTokens(400_000)).toBe(340_000)
   })
 
   it('leaves smaller budgets proportional', () => {
-    expect(compactionTriggerTokens(10_000)).toBe(8_500)
+    expect(autoCompactThresholdTokens(10_000)).toBe(8_500)
   })
 })
 

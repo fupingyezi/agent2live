@@ -10,7 +10,7 @@ import {
   type IdGenerator,
   type SnapshotProvider
 } from '../contracts'
-import { createBudgetLedger, type BudgetLedger } from '../budget/ledger'
+import { createRolloutBudget, type RolloutBudget } from '../budget/rollout-budget'
 import type { CompletionGuardResult } from '../loop/engine'
 import type { ChildRunRequest, ChildRunResult, ChildRunStatus } from '../orchestration/tool'
 import type { HarnessState } from './harness-state'
@@ -101,35 +101,45 @@ async function workflowUsageOf(
   return { usd, tokens }
 }
 
+/** 提取协调者声明的账本限额；没有 token 或 USD 上限时返回 null。 */
+function rolloutBudgetLimitsOf(definition: AgentDefinition): { tokens?: number; usd?: number } | null {
+  const { tokenBudget, maxBudgetUsd } = definition.limits
+  if (tokenBudget === undefined && maxBudgetUsd === undefined) return null
+  return {
+    ...(tokenBudget === undefined ? {} : { tokens: tokenBudget }),
+    ...(maxBudgetUsd === undefined ? {} : { usd: maxBudgetUsd })
+  }
+}
+
 /**
- * 共享预算账本：Coordinator 按自身 costBudget 建立一个实例，子 run 沿父链继承同一实例。
+ * 共享 rollout 预算：Coordinator 按自身 tokenBudget / maxBudgetUsd 建立一个实例，子 run 沿父链继承同一实例。
  * 启动/恢复时从父 run 和全部子 run 的持久 usage 回填，避免重启重置工作流上限。
  */
-export async function budgetLedgerFor(
+export async function rolloutBudgetFor(
   deps: OrchestrationDeps,
   run: AgentRunRecord,
   definition: AgentDefinition
-): Promise<BudgetLedger | undefined> {
-  if (definition.orchestration && definition.limits.costBudget) {
-    const existing = deps.state.workflowLedgers.get(run.id)
+): Promise<RolloutBudget | undefined> {
+  const rolloutBudgetLimits = rolloutBudgetLimitsOf(definition)
+  if (definition.orchestration && rolloutBudgetLimits !== null) {
+    const existing = deps.state.rolloutBudgets.get(run.id)
     if (existing) return existing
-    const { meter, limit } = definition.limits.costBudget
     const used = await workflowUsageOf(deps, run.id)
-    const ledger = createBudgetLedger(meter === 'usd' ? { usd: limit } : { tokens: limit }, used)
-    deps.state.workflowLedgers.set(run.id, ledger)
-    return ledger
+    const rolloutBudget = createRolloutBudget(rolloutBudgetLimits, used)
+    deps.state.rolloutBudgets.set(run.id, rolloutBudget)
+    return rolloutBudget
   }
   let root = run
   while (root.parentRunId !== null) {
-    const ledger = deps.state.workflowLedgers.get(root.parentRunId)
-    if (ledger) return ledger
+    const rolloutBudget = deps.state.rolloutBudgets.get(root.parentRunId)
+    if (rolloutBudget) return rolloutBudget
     const parent = await deps.runStore.getRun(root.parentRunId)
     if (!parent) return undefined
     root = parent
   }
   const rootDefinition = deps.host.findDefinition(root.definitionId, root.definitionVersion)
-  if (!rootDefinition?.orchestration || !rootDefinition.limits.costBudget) return undefined
-  return budgetLedgerFor(deps, root, rootDefinition)
+  if (!rootDefinition?.orchestration || rolloutBudgetLimitsOf(rootDefinition) === null) return undefined
+  return rolloutBudgetFor(deps, root, rootDefinition)
 }
 
 /** 完成守卫按子 run 终态判定：fail_workflow 拒绝产出，continue_degraded 返回失败清单。 */
@@ -211,6 +221,21 @@ async function cancelUnstartedChild(
  * 创建子 run：只接受存在且非终态的编排父 run，子 definition 不得再声明编排。
  * scope/Provider 继承父 run，子 run 使用独立 Session；创建幂等键按父 run 与工具调用 id 固定。
  */
+/** 等待一个编排 run 的在途子 run 全部收敛；中止信号会让等待以取消结束。 */
+export async function waitForChildRunsSettled(
+  deps: OrchestrationDeps,
+  parentRunId: string,
+  signal: AbortSignal
+): Promise<void> {
+  for (;;) {
+    if (signal.aborted) throw new AgentRuntimeError('AGENT_RUN_CANCELLED')
+    const children = await deps.runStore.listChildRuns(parentRunId)
+    const active = children.filter((child) => !isTerminalRunStatus(child.status))
+    if (active.length === 0) return
+    await Promise.all(active.map((child) => deps.host.awaitTerminal(child.id, signal)))
+  }
+}
+
 export async function createChildRun(
   deps: OrchestrationDeps,
   input: ChildRunRequest

@@ -5,6 +5,8 @@ export type { DispatchNodeType, WorkflowDefinition } from '../contracts'
 export interface DispatchState {
   dispatched: Partial<Record<DispatchNodeType, number>>
   dispatchedByDefinition: Record<string, number>
+  /** 按定义统计在途子 run 数；用于判断阶段顺序拒绝是否应等待而非重试。 */
+  activeByDefinition: Record<string, number>
   /** 按定义统计已收敛的子 run 数；阶段前置只认完成结果而不是派发意图。 */
   completedByDefinition: Record<string, number>
   depth: number
@@ -19,7 +21,25 @@ export interface DispatchRequest {
   definitionId?: string
 }
 
-export type DispatchDecision = { ok: true } | { ok: false; code: string }
+export type DispatchDecision = { ok: true } | { ok: false; code: string; waitForDefinitionIds?: string[] }
+
+/** 阶段前置未满足时返回拒绝；前置阶段有在途子 run 时附带需要等待的定义。 */
+function stageOrderFailure(
+  stages: NonNullable<WorkflowDefinition['stages']>,
+  stageIndex: number,
+  state: DispatchState
+): DispatchDecision | null {
+  for (const prior of stages.slice(0, stageIndex)) {
+    if ((state.completedByDefinition[prior.definitionId] ?? 0) >= prior.minCount) continue
+    const pending = (state.activeByDefinition[prior.definitionId] ?? 0) > 0
+    return {
+      ok: false,
+      code: 'AGENT_DISPATCH_STAGE_ORDER',
+      ...(pending ? { waitForDefinitionIds: [prior.definitionId] } : {})
+    }
+  }
+  return null
+}
 
 export function checkDispatch(
   workflow: WorkflowDefinition,
@@ -60,11 +80,8 @@ export function checkDispatch(
     if ((state.dispatchedByDefinition[stage.definitionId] ?? 0) >= stage.maxCount) {
       return { ok: false, code: 'AGENT_DISPATCH_QUOTA_EXCEEDED' }
     }
-    for (const prior of workflow.stages.slice(0, stageIndex)) {
-      if ((state.completedByDefinition[prior.definitionId] ?? 0) < prior.minCount) {
-        return { ok: false, code: 'AGENT_DISPATCH_STAGE_ORDER' }
-      }
-    }
+    const stageOrder = stageOrderFailure(workflow.stages, stageIndex, state)
+    if (stageOrder !== null) return stageOrder
   }
   return { ok: true }
 }

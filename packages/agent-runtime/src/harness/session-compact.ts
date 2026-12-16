@@ -239,24 +239,28 @@ async function requestSessionSummary(
  * 摘要请求不创建新 run。提交前重新投影并与当前来源 hash 比对，防止并发写把
  * 新完成 run 漏出检查点；失败按会话计数，达到上限后不再重试。
  */
+/** 只有根 run 有会话前缀且在途 Provider 可用的模型 run 才生成摘要。 */
+function sessionCompactionEligible(run: AgentRunRecord, projection: SessionMemoryProjection): boolean {
+  return (
+    run.depth === 0 &&
+    projection.throughRunId !== null &&
+    run.provider !== null &&
+    run.definitionId !== AGENT_SESSION_COMPACT_DEFINITION_ID
+  )
+}
+
 export async function compactSessionIfNeeded(
   deps: SessionCompactionDeps,
   run: AgentRunRecord,
   projection: SessionMemoryProjection,
-  signal: AbortSignal = new AbortController().signal
+  signal: AbortSignal = new AbortController().signal,
+  messageBudgetTokens?: number
 ): Promise<AgentSessionMemory | null> {
-  if (
-    run.depth !== 0 ||
-    projection.throughRunId === null ||
-    run.provider === null ||
-    run.definitionId === AGENT_SESSION_COMPACT_DEFINITION_ID
-  ) {
-    return null
-  }
+  if (!sessionCompactionEligible(run, projection)) return null
   const definition = deps.definitionOf(run.definitionId, run.definitionVersion)
-  const budget = definition?.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
+  const budget =
+    messageBudgetTokens ?? definition?.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
   if (projection.estimatedTokens < budget * SESSION_COMPACT_RATIO) return null
-
   const previous = await deps.runStore.getSessionMemory(run.sessionId)
   if (previous?.sourceHash === projection.sourceHash && previous.throughRunId === projection.throughRunId) {
     return previous
@@ -294,7 +298,7 @@ export async function compactSessionIfNeeded(
     const committed = await deps.runStore.commitSessionMemory(
       {
         sessionId: run.sessionId,
-        throughRunId: projection.throughRunId,
+        throughRunId: projection.throughRunId!,
         sourceHash: projection.sourceHash,
         summary: summary.summary,
         openQuestions: summary.openQuestions,
@@ -312,7 +316,7 @@ export async function compactSessionIfNeeded(
         kind: 'session.compacted',
         sessionId: run.sessionId,
         sourceHash: projection.sourceHash,
-        throughRunId: projection.throughRunId,
+        throughRunId: projection.throughRunId!,
         summaryRunId: null,
         tokenCount,
         inputTokens: usage?.inputTokens ?? null,
@@ -338,12 +342,13 @@ export function runSharedSessionCompaction(
   tasks: Map<string, Promise<AgentSessionMemory | null>>,
   run: AgentRunRecord,
   projection: SessionMemoryProjection,
-  signal: AbortSignal
+  signal: AbortSignal,
+  messageBudgetTokens?: number
 ): Promise<AgentSessionMemory | null> {
   const key = `${run.sessionId}:${projection.sourceHash}`
   const active = tasks.get(key)
   if (active) return active
-  const task = compactSessionIfNeeded(deps, run, projection, signal).finally(() => {
+  const task = compactSessionIfNeeded(deps, run, projection, signal, messageBudgetTokens).finally(() => {
     if (tasks.get(key) === task) tasks.delete(key)
   })
   tasks.set(key, task)

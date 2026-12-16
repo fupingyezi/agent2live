@@ -12,7 +12,13 @@ import type {
   ExternalRunSummary
 } from '../external/adapter'
 import { defineTool, type ToolContext, type ToolHandle } from '../tools/definition'
-import { checkDispatch, type DispatchNodeType, type DispatchState, type WorkflowDefinition } from './dispatch'
+import {
+  checkDispatch,
+  type DispatchDecision,
+  type DispatchNodeType,
+  type DispatchState,
+  type WorkflowDefinition
+} from './dispatch'
 
 /** 子 run 的终态；派发工具只接受已收敛的子 run，不把运行中的子 run 当结果。 */
 export type ChildRunStatus = 'completed' | 'failed' | 'cancelled' | 'unknown_outcome'
@@ -50,6 +56,8 @@ export interface ChildRunFactory {
   /** 异步宿主：子 run 收敛后回调一次；实现方负责幂等。 */
   watchChild?(runId: string, callId: string, onSettled: (terminal: ChildTerminal) => Promise<void>): void
   interruptChild(runId: string): Promise<void>
+  /** 等待当前编排 run 的在途子 run 全部收敛；用于阶段顺序拒绝后的单次等待。 */
+  waitForActiveChildren?(parentRunId: string, signal: AbortSignal): Promise<void>
 }
 
 /** 异步派发刚创建子 run 时的待定回执；终态由后续结算通知推进。 */
@@ -85,7 +93,7 @@ export interface DispatchTracker {
   recordStart(input: { type: DispatchNodeType; writesCandidate: boolean; definitionId?: string }): void
   /** 子 run 尚未创建就失败时退回配额：模型可修正参数后重试同一阶段，而不是整条运行作废。 */
   recordFailedStart(input: { type: DispatchNodeType; definitionId?: string }): void
-  recordEnd(input: { type: DispatchNodeType; writesCandidate: boolean }): void
+  recordEnd(input: { type: DispatchNodeType; writesCandidate: boolean; definitionId?: string }): void
   recordCompleted(input: { definitionId?: string }): void
   recordChildResult(input: { completed: boolean; resultHash: string | null }): ChildResultNovelty
 }
@@ -172,40 +180,77 @@ const childRunResultSchema = z
  * 内存态派发账本：配额按已派发次数累计，活跃读写计数随 recordStart/recordEnd 增减，
  * 证据链由子结果 hash 维护。Harness 按工作流 run 持有一份，恢复时用历史子结果重建。
  */
+/** 记录一次子结果 hash 的新颖度；返回更新后的连续重复计数。 */
+function childResultNovelty(
+  seenHashes: Set<string>,
+  duplicateCount: number,
+  completed: boolean,
+  resultHash: string | null
+): { novelty: ChildResultNovelty; duplicateCount: number } {
+  if (!completed || resultHash === null) return { novelty: 'not_applicable', duplicateCount }
+  if (seenHashes.has(resultHash)) {
+    return { novelty: 'duplicate', duplicateCount: duplicateCount + 1 }
+  }
+  seenHashes.add(resultHash)
+  return { novelty: 'new', duplicateCount: 0 }
+}
+
+type DispatchHistoryEntry = {
+  resultHash: string | null
+  definitionId: string
+  evidenceOnly?: boolean
+}
+
+interface SeededDispatchHistory {
+  dispatchedByDefinition: Record<string, number>
+  completedByDefinition: Record<string, number>
+  seenHashes: Set<string>
+  duplicateAnalysisResults: number
+}
+
+/** 历史只提供 hash 序列：本 run 记录重建配额与新颖度；其他根 run 的证据只补阶段完成计数。 */
+function seedDispatchHistory(history: readonly DispatchHistoryEntry[] = []): SeededDispatchHistory {
+  const dispatchedByDefinition: Record<string, number> = {}
+  const completedByDefinition: Record<string, number> = {}
+  const seenHashes = new Set<string>()
+  let duplicateAnalysisResults = 0
+  for (const entry of history) {
+    if (entry.evidenceOnly !== true) {
+      dispatchedByDefinition[entry.definitionId] = (dispatchedByDefinition[entry.definitionId] ?? 0) + 1
+      const next = childResultNovelty(
+        seenHashes,
+        duplicateAnalysisResults,
+        entry.resultHash !== null,
+        entry.resultHash
+      )
+      duplicateAnalysisResults = next.duplicateCount
+    }
+    if (entry.resultHash !== null) {
+      completedByDefinition[entry.definitionId] = (completedByDefinition[entry.definitionId] ?? 0) + 1
+    }
+  }
+  return { dispatchedByDefinition, completedByDefinition, seenHashes, duplicateAnalysisResults }
+}
+
 export function createDispatchTracker(
   workflow: WorkflowDefinition,
-  history?: Array<{ resultHash: string | null; definitionId: string }>,
+  history?: DispatchHistoryEntry[],
   depth = 0
 ): DispatchTracker {
   // 配额、深度与并发规则由 checkDispatch 读取同一份 workflow；tracker 只维护计数，不重复判断规则。
   void workflow
   const dispatched: Partial<Record<DispatchNodeType, number>> = {}
-  const dispatchedByDefinition: Record<string, number> = {}
-  const completedByDefinition: Record<string, number> = {}
-  const seenHashes = new Set<string>()
+  const activeByDefinition: Record<string, number> = {}
+  const seeded = seedDispatchHistory(history)
+  const { dispatchedByDefinition, completedByDefinition, seenHashes } = seeded
   let activeReadOnly = 0
   let activeWrite = 0
-  // 自上次新 hash 以来连续收到的重复结果数；失败、取消与无 hash 的结果不改变证据链。
-  let duplicateAnalysisResults = 0
+  let duplicateAnalysisResults = seeded.duplicateAnalysisResults
 
   const recordChildResult = (completed: boolean, resultHash: string | null): ChildResultNovelty => {
-    if (!completed || resultHash === null) return 'not_applicable'
-    if (seenHashes.has(resultHash)) {
-      duplicateAnalysisResults += 1
-      return 'duplicate'
-    }
-    seenHashes.add(resultHash)
-    duplicateAnalysisResults = 0
-    return 'new'
-  }
-
-  // 历史只提供 hash 序列：definitionId 供宿主定位来源，证据链本身按 hash 精确去重。
-  for (const entry of history ?? []) recordChildResult(entry.resultHash !== null, entry.resultHash)
-  for (const entry of history ?? []) {
-    dispatchedByDefinition[entry.definitionId] = (dispatchedByDefinition[entry.definitionId] ?? 0) + 1
-    if (entry.resultHash !== null) {
-      completedByDefinition[entry.definitionId] = (completedByDefinition[entry.definitionId] ?? 0) + 1
-    }
+    const next = childResultNovelty(seenHashes, duplicateAnalysisResults, completed, resultHash)
+    duplicateAnalysisResults = next.duplicateCount
+    return next.novelty
   }
 
   return {
@@ -213,6 +258,7 @@ export function createDispatchTracker(
       return {
         dispatched: { ...dispatched },
         dispatchedByDefinition: { ...dispatchedByDefinition },
+        activeByDefinition: { ...activeByDefinition },
         completedByDefinition: { ...completedByDefinition },
         depth,
         activeReadOnly,
@@ -223,12 +269,18 @@ export function createDispatchTracker(
     recordStart(input) {
       if (input.definitionId !== undefined) {
         dispatchedByDefinition[input.definitionId] = (dispatchedByDefinition[input.definitionId] ?? 0) + 1
+        activeByDefinition[input.definitionId] = (activeByDefinition[input.definitionId] ?? 0) + 1
       }
       dispatched[input.type] = (dispatched[input.type] ?? 0) + 1
       if (input.writesCandidate) activeWrite += 1
       else activeReadOnly += 1
     },
     recordEnd(input) {
+      if (input.definitionId !== undefined) {
+        const active = activeByDefinition[input.definitionId] ?? 0
+        if (active <= 1) delete activeByDefinition[input.definitionId]
+        else activeByDefinition[input.definitionId] = active - 1
+      }
       if (input.writesCandidate) activeWrite = Math.max(0, activeWrite - 1)
       else activeReadOnly = Math.max(0, activeReadOnly - 1)
     },
@@ -421,23 +473,19 @@ function watchDispatchSettlement(
     } catch {
       // 结算落库失败由恢复对账收敛；回调本身不能把异常抛回子 run 的收敛路径。
     } finally {
-      config.tracker.recordEnd({ type: nodeType, writesCandidate })
+      config.tracker.recordEnd({ type: nodeType, writesCandidate, definitionId })
     }
   })
 }
 
 /**
- * 注册编排派发工具。每次调用先由 checkDispatch 判定配额、总节点数、深度、并发与冗余，
- * 通过后把创建与等待完全委托给 ChildRunFactory；子 run 失败或取消是正常结果而非异常。
- * 子结果超过载荷上限时只回传字节数摘要并对摘要取 hash，完整内容保留在子 run 记录中。
+ * 外部派发的统一收尾：载荷限额、证据新颖度与摘要都走同一条路径。
+ * 只有真实启动的外部 run 才产生摘要，启动失败没有外部标识可记录；
+ * 输出不可序列化只降级回执载荷，摘要仍以 failed 与 null hash 记录成本。
  */
-export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
-  /**
-   * 外部派发的统一收尾：载荷限额、证据新颖度与摘要都走同一条路径。
-   * 只有真实启动的外部 run 才产生摘要，启动失败没有外部标识可记录；
-   * 输出不可序列化只降级回执载荷，摘要仍以 failed 与 null hash 记录成本。
-   */
-  async function settleExternal(input: {
+async function settleExternalDispatch(
+  config: DispatchToolConfig,
+  input: {
     externalRunId: string
     definitionId: string
     resultSchema: string
@@ -447,54 +495,96 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
     durationMs: number
     costUsd: number | null
     summary: boolean
-  }): Promise<ChildRunResult> {
-    const settledOutput = await boundedPayload(config.artifacts, input.output, {
-      runId: config.parentRunId,
-      grantRunIds: [config.parentRunId],
-      meta: {
-        externalRunId: input.externalRunId,
-        definitionId: input.definitionId,
-        resultSchema: input.resultSchema
-      }
-    })
-    const status: ChildRunStatus = settledOutput.ok ? input.status : 'failed'
-    const resultHash = settledOutput.ok ? settledOutput.resultHash : null
-    const novelty = config.tracker.recordChildResult({
-      completed: status === 'completed',
-      resultHash
-    })
-    const result: ChildRunResult = {
-      childRunId: input.externalRunId,
-      definitionId: input.definitionId,
-      status,
-      output: settledOutput.ok ? settledOutput.payload : null,
-      resultSchema: input.resultSchema,
-      resultHash,
-      novelty,
-      errorCode: settledOutput.ok ? input.errorCode : settledOutput.code,
-      durationMs: input.durationMs
-    }
-    // 已启动的外部 run 无论输出能否序列化都必须留下摘要：成本与耗时只在这里进入账本。
-    if (input.summary) {
-      const summary: ExternalRunSummary = {
-        externalRunId: input.externalRunId,
-        status: result.status,
-        outputHash: result.resultHash,
-        costUsd: normalizedCost(input.costUsd),
-        durationMs: result.durationMs,
-        audit: 'summary_only'
-      }
-      const validated = externalRunSummarySchema.safeParse(summary)
-      if (validated.success) {
-        await config.emitSummary?.(validated.data)
-      } else {
-        // 摘要结构不合法时宁可不写：durable 事件链不接受无法复算的审计记录。
-        console.error('agent external summary invalid', validated.error.message)
-      }
-    }
-    return result
   }
+): Promise<ChildRunResult> {
+  const settledOutput = await boundedPayload(config.artifacts, input.output, {
+    runId: config.parentRunId,
+    grantRunIds: [config.parentRunId],
+    meta: {
+      externalRunId: input.externalRunId,
+      definitionId: input.definitionId,
+      resultSchema: input.resultSchema
+    }
+  })
+  const status: ChildRunStatus = settledOutput.ok ? input.status : 'failed'
+  const resultHash = settledOutput.ok ? settledOutput.resultHash : null
+  const novelty = config.tracker.recordChildResult({
+    completed: status === 'completed',
+    resultHash
+  })
+  const result: ChildRunResult = {
+    childRunId: input.externalRunId,
+    definitionId: input.definitionId,
+    status,
+    output: settledOutput.ok ? settledOutput.payload : null,
+    resultSchema: input.resultSchema,
+    resultHash,
+    novelty,
+    errorCode: settledOutput.ok ? input.errorCode : settledOutput.code,
+    durationMs: input.durationMs
+  }
+  // 已启动的外部 run 无论输出能否序列化都必须留下摘要：成本与耗时只在这里进入账本。
+  if (input.summary) {
+    const summary: ExternalRunSummary = {
+      externalRunId: input.externalRunId,
+      status: result.status,
+      outputHash: result.resultHash,
+      costUsd: normalizedCost(input.costUsd),
+      durationMs: result.durationMs,
+      audit: 'summary_only'
+    }
+    const validated = externalRunSummarySchema.safeParse(summary)
+    if (validated.success) {
+      await config.emitSummary?.(validated.data)
+    } else {
+      // 摘要结构不合法时宁可不写：durable 事件链不接受无法复算的审计记录。
+      console.error('agent external summary invalid', validated.error.message)
+    }
+  }
+  return result
+}
 
+/** 构造派发拒绝错误：同一拒绝指纹的连续计数封顶为 3，避免重复派发的审计无限增长。 */
+function dispatchRejectionError(
+  decision: Extract<DispatchDecision, { ok: false }>,
+  input: { nodeType: DispatchNodeType; definitionId: string },
+  streaks: Map<string, number>
+): AgentRuntimeError {
+  const fingerprint = `${decision.code}:${input.nodeType}:${input.definitionId}`
+  const repeatedRejections = Math.min((streaks.get(fingerprint) ?? 0) + 1, 3)
+  streaks.set(fingerprint, repeatedRejections)
+  return new AgentRuntimeError(decision.code, {
+    ...(decision.waitForDefinitionIds === undefined
+      ? {}
+      : { waitForDefinitionIds: decision.waitForDefinitionIds }),
+    ...(repeatedRejections > 1 ? { repeatedRejections } : {})
+  })
+}
+
+/** 阶段顺序被仍在途的前置子 run 阻挡时先等待一次收敛，再重判派发。 */
+async function dispatchDecisionFor(
+  config: DispatchToolConfig,
+  request: { type: DispatchNodeType; writesCandidate: boolean; definitionId: string },
+  signal: AbortSignal
+): Promise<DispatchDecision> {
+  const decision = checkDispatch(config.workflow, request, config.tracker.state())
+  if (
+    decision.ok ||
+    decision.waitForDefinitionIds === undefined ||
+    config.factory.waitForActiveChildren === undefined
+  ) {
+    return decision
+  }
+  await config.factory.waitForActiveChildren(config.parentRunId, signal)
+  return checkDispatch(config.workflow, request, config.tracker.state())
+}
+
+/**
+ * 注册编排派发工具。每次调用先由 checkDispatch 判定配额、总节点数、深度、并发与冗余，
+ * 通过后把创建与等待完全委托给 ChildRunFactory；子 run 失败或取消是正常结果而非异常。
+ * 子结果超过载荷上限时只回传字节数摘要并对摘要取 hash，完整内容保留在子 run 记录中。
+ */
+export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
   /**
    * external_agent 节点：注册表定位运行器后启动并等待外部终止，完成态输出必须通过
    * 节点声明的 schema 才作为结果，其余状态原样回执。等待被中止时先中断外部运行，
@@ -527,7 +617,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
       externalRunId = started.externalRunId
     } catch (error) {
       // 启动失败时外部 run 不存在：没有可中断目标与摘要，只回执失败或取消。
-      return settleExternal({
+      return settleExternalDispatch(config, {
         externalRunId: unstartedRunId(context.callId),
         definitionId: input.definitionId,
         resultSchema: entry.resultSchema,
@@ -541,7 +631,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
     }
     // 派发回执的 childRunId 上限为 64；越界的运行句柄不可等待也不可中断。
     if (typeof externalRunId !== 'string' || externalRunId.length === 0 || externalRunId.length > 64) {
-      return settleExternal({
+      return settleExternalDispatch(config, {
         externalRunId: unstartedRunId(context.callId),
         definitionId: input.definitionId,
         resultSchema: entry.resultSchema,
@@ -569,7 +659,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
         } catch {
           // 外部进程清理失败由适配器自行收尾，本次派发仍返回取消回执。
         }
-        return settleExternal({
+        return settleExternalDispatch(config, {
           externalRunId,
           definitionId: input.definitionId,
           resultSchema: entry.resultSchema,
@@ -581,7 +671,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
           summary: true
         })
       }
-      return settleExternal({
+      return settleExternalDispatch(config, {
         externalRunId,
         definitionId: input.definitionId,
         resultSchema: entry.resultSchema,
@@ -595,7 +685,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
     }
     const durationMs = normalizedDuration(terminal.durationMs)
     if (terminal.status !== 'completed') {
-      return settleExternal({
+      return settleExternalDispatch(config, {
         externalRunId,
         definitionId: input.definitionId,
         resultSchema: entry.resultSchema,
@@ -609,7 +699,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
     }
     const validated = entry.outputSchema.safeParse(terminal.output)
     if (!validated.success) {
-      return settleExternal({
+      return settleExternalDispatch(config, {
         externalRunId,
         definitionId: input.definitionId,
         resultSchema: entry.resultSchema,
@@ -621,7 +711,7 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
         summary: true
       })
     }
-    return settleExternal({
+    return settleExternalDispatch(config, {
       externalRunId,
       definitionId: input.definitionId,
       resultSchema: entry.resultSchema,
@@ -633,6 +723,8 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
       summary: true
     })
   }
+
+  const rejectionStreaks = new Map<string, number>()
 
   return defineTool(
     {
@@ -651,17 +743,14 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
     },
     async (input, context: ToolContext) => {
       if (context.signal.aborted) throw new AgentRuntimeError('AGENT_RUN_CANCELLED')
-      const state = config.tracker.state()
-      const decision = checkDispatch(
-        config.workflow,
-        {
-          type: input.nodeType,
-          writesCandidate: input.writesCandidate,
-          definitionId: input.definitionId
-        },
-        state
-      )
-      if (!decision.ok) throw new AgentRuntimeError(decision.code)
+      const request = {
+        type: input.nodeType,
+        writesCandidate: input.writesCandidate,
+        definitionId: input.definitionId
+      }
+      const decision = await dispatchDecisionFor(config, request, context.signal)
+      if (!decision.ok) throw dispatchRejectionError(decision, input, rejectionStreaks)
+      rejectionStreaks.clear()
       config.tracker.recordStart({
         type: input.nodeType,
         writesCandidate: input.writesCandidate,
@@ -719,7 +808,11 @@ export function createDispatchTool(config: DispatchToolConfig): ToolHandle {
         throw error
       } finally {
         if (!asyncDispatch) {
-          config.tracker.recordEnd({ type: input.nodeType, writesCandidate: input.writesCandidate })
+          config.tracker.recordEnd({
+            type: input.nodeType,
+            writesCandidate: input.writesCandidate,
+            definitionId: input.definitionId
+          })
         }
       }
     }

@@ -48,7 +48,7 @@
 packages/agent-runtime/
   src/
     approvals/       审批行与 proof
-    budget/          预算账本与软收尾计数
+    budget/          预算账本与预算解析
     context/         投影装配与 token 估算
     events/          事件发射与持久事件信封
     external/        外部 Agent 运行器适配
@@ -114,7 +114,7 @@ AgentHarness
 ├── InvocationAudit
 ├── PolicyEngine
 ├── ApprovalGate
-├── BudgetLedger
+├── RolloutBudget
 └── ArtifactStore
 ```
 
@@ -193,7 +193,7 @@ resume(runId) 恢复前必须重验最近 checkpoint 记录的 base 状态 hash 
 → 产生 proposal/child result/message/checkpoint（子 run 只产生 child result）
 ```
 
-停止条件包括正常输出、软收尾失败（预算原因）、墙钟硬线、单次工具/Provider 超时、用户取消、
+停止条件包括正常输出、预算耗尽/上下文装配失败、墙钟硬线、单次工具/Provider 超时、用户取消、
 策略拒绝、完成守卫拒绝、Provider 内容过滤和未知副作用；步数与工具调用只记账，不单独终止运行。
 Provider 返回 `content_filter` / `content_filtered` 时，无论流式还是非流式，都按
 `PROVIDER_CONTENT_FILTERED` 终止；已流出的文本只用于实时展示，不落成 assistant 消息，
@@ -207,20 +207,24 @@ AgentDefinition 支持两种执行模式：
 
 `tool_workflow` 不代表可以绕过统一 Harness；它是 Harness 内不需要模型调用的运行类型。
 
-#### 5.2.1 预算三档动作
+#### 5.2.1 预算与上下文治理
 
-预算按执行强度分三档，计数不是闸门：
+预算是显式上限，计数不是闸门；不存在默认 token 预算或强制收尾回合：
 
-- `warning`：墙钟、单 run token 或共享 token 账本达到软线 80% 时发 `budget.warning`，
-  并把剩余额度写入下一步上下文，引导模型收敛。definition 开启 `budgetWarningFreezeTools`
-  后，warning 档拒绝宿主声明的高成本工具：判定走策略 deny 并记录 `BUDGET_FROZEN` 规则，
-  错误码为 `AGENT_TOOL_FROZEN_BY_BUDGET`。
-- `soft_stop`：达到软线（墙钟 80%、单 run token、工作流共享账本或 `costBudget`）后，
-  发出 `budget.soft_stop` 并把原因写入检查点；后续请求不再提供工具，注入收尾指令，
-  允许一步最终结构化输出。输出合法则 run 完成并在输出信封上标 `degradedBy`；收尾仍失败
-  才按预算错误码终止。
-- `hard_stop`：单次 Provider/工具超时、墙钟硬线、审批超时、用户取消、租约丢失与沙箱
-  硬预算，走既有错误码直接终止。
+- 能力：`ProviderCapabilities.chat.contextWindowTokens` 来自预设目录或 `/models` 5 字段解析；
+  缺失时运行时统一回落 32k，不在发现阶段伪造默认。
+- 上下文：`resolveMessageBudget` 以 `reservedCompletionTokens = min(maxOutput, 20_000)` 与
+  `messageBudgetTokens = min(contextBudgetTokens ?? usable, usable)` 解析单次装配上限；
+  `tokenBudget` 与共享账本上限取最小，`maxBudgetUsd` 独立判定。
+- `warning`：达到上限 80% 时发 `budget.warning`，并把剩余额度写入 `budgetReminderSection`；
+  只提醒，不限制工具，也不冻结高成本工具。
+- `exhausted`：token 预算、USD 预算、共享账本或墙钟越界时，在当前请求完成后的记账/判定边界
+  发 `budget.exhausted` 与 error 事件，返回 `status=failed`，错误码分别为
+  `AGENT_BUDGET_TOKENS`、`AGENT_BUDGET_USD`、`AGENT_BUDGET_ROLLOUT_BUDGET`、`AGENT_BUDGET_WALLTIME`。
+  一次响应允许越限（后记账）；没有禁工具收尾请求。
+- 上下文超限：先丢媒体，再折叠工具结果与 assistant 纯文本；连续失败 3 次后停止重试并直接
+  以 `CONTEXT_BUDGET_EXCEEDED` 失败。会话历史按最近窗口与摘要压缩，仍超时依次丢历史图片、
+  缩短 checkpoint、丢弃旧 run 并记 `context.truncated`（`history_trimmed`）。
 
 步数与工具调用继续计数并写入检查点，只用于审计与 UI，不再作为终止条件。工作流可在
 `childFailurePolicy: continue_degraded` 下保留降级提案：失败子 run 的 id 进入提案载荷的
@@ -343,16 +347,15 @@ external 类别计量，`unknown_outcome` 规则同样适用。
 - 运行期资源上限：`runtimeMediaMaxSteps`（媒体保留步数，默认 2，上限 10）、
   `toolResultModelVisibleBytes`（单条工具结果的模型可见字节上限）。可见字节只在拼装模型消息时
   裁剪并附截断提示，durable `tool.result` 始终保存全文，可通过 `agent.tool_result.read` 回读。
-- 预算降本：`budgetWarningFreezeTools` 开启后，warning 档拒绝宿主声明的高成本工具；
-  拒绝走既有策略 deny 路径并记 `BUDGET_FROZEN` 规则。
 - 预算分层：system 与 Skill 指令、领域投影、消息与工具结果各占份额，并保留 headroom。
-- 超预算处理顺序：先减少 sampled 张数，再按引用优先级截断 Skill 参考；结构化摘要不截断，
-  仍超限则步骤失败，错误码 `CONTEXT_BUDGET_EXCEEDED`。
-- 历史压缩：历史超过预算的 85% 时，较早的工具结果折叠为固定占位文本，最近 4 条保留原文；
+- 超预算处理顺序：先减少 sampled 张数；仍超时折叠工具结果，再折叠 assistant 纯文本，每步
+  产生替换后重试装配；仍失败或无候选时计入连续失败，达到 3 次后不再重试并直接失败，错误码
+  `CONTEXT_BUDGET_EXCEEDED`。Provider 返回 400/422 上下文超限时触发一次反应式折叠重试。
+- 历史压缩：历史超过解析上限的 85% 时，较早的工具结果折叠为固定占位文本，最近 4 条保留原文；
   同一步骤内较早的纯文本 assistant 消息也折叠为固定占位，最近 2 条保留，带 toolCalls 的
-  assistant 消息不折叠。触顶导致装配失败时强制执行同一套折叠并重试一次。
-- 每次截断记录审计事件：section、原因与前后字节数；折叠工具结果写 `context.compacted`，
-  折叠 assistant 消息写 `context.assistant_compacted`。
+  assistant 消息不折叠。触顶导致装配失败时按上述顺序强制折叠并重试。
+- 每次截断记录审计事件：媒体截断与历史裁剪写 `context.truncated`（裁剪原因 `history_trimmed`），
+  折叠工具结果写 `context.compacted`，折叠 assistant 消息写 `context.assistant_compacted`。
 
 多 Agent 聚合：
 
@@ -620,7 +623,7 @@ type AgentChunk =
       remainingTokens: number | null
     }
   | {
-      kind: 'budget.soft_stop'
+      kind: 'budget.exhausted'
       runId: string
       seq: number
       reason: AgentBudgetReason
@@ -647,7 +650,7 @@ type AgentChunk =
 
 | 分级      | kinds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | 存储                                               |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| durable   | `tool.call.requested`、`tool.call.prepared`、`tool.call.decided`、`tool.call.started`、`tool.call.completed`、`tool.result`、`operation.started`、`operation.updated`、`operation.finished`、`user.message`、`assistant.message`、`output.rejected`、`proposal`、`child.result`、`external_agent.summary`、`checkpoint`、`budget.warning`、`budget.soft_stop`、`context.truncated`、`context.compacted`、`context.assistant_compacted`、`skill.loaded`、`session.compacted`、`child.settled`、`api.retry`、`usage`、`error` | 逐条追加到 `agent_events`                          |
+| durable   | `tool.call.requested`、`tool.call.prepared`、`tool.call.decided`、`tool.call.started`、`tool.call.completed`、`tool.result`、`operation.started`、`operation.updated`、`operation.finished`、`user.message`、`assistant.message`、`output.rejected`、`proposal`、`child.result`、`external_agent.summary`、`checkpoint`、`budget.warning`、`budget.exhausted`、`context.truncated`、`context.compacted`、`context.assistant_compacted`、`skill.loaded`、`session.compacted`、`child.settled`、`api.retry`、`usage`、`error` | 逐条追加到 `agent_events`                          |
 | ephemeral | `message.delta`、`status`、`reasoning.delta`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | 合并后落 `agent_messages`，原始 delta 不单独持久化 |
 
 durable chunk 是审计链与恢复依据，不可丢弃；ephemeral chunk 只服务实时 UI 与流式渲染。

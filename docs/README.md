@@ -40,7 +40,7 @@
 - [ADR 0008：Live2D 可编辑文档](./decisions/0008-live2d-editable-documents.md)
 - [ADR 0009：统一 Agent Runtime](./decisions/0009-unified-agent-runtime.md)
 - [ADR 0010：领域优先的 Sidecar 目录](./decisions/0010-domain-oriented-sidecar-layout.md)
-- [ADR 0011：Agent 预算软收尾](./decisions/0011-agent-budget-soft-stop.md)
+- [ADR 0011：Agent 预算上限与耗尽中止](./decisions/0011-agent-budget-limits.md)
 - [ADR 0012：Agent Provider 步骤内重试](./decisions/0012-agent-provider-in-step-retry.md)
 
 ### 版本、契约与 API

@@ -1,6 +1,6 @@
 import type { AgentRunStreamItem } from '@studio/api'
 import { projectCanonicalOperations } from './operation-projector'
-import { projectRunLedger, type RunNode } from './run-ledger'
+import { projectRunNodes, type RunNode } from './run-nodes'
 import { groupRunNodes, type RunGroup, type RunSegment } from './run-timeline'
 import type { RunPhase, ToolCategory } from './run-types'
 import { TOOL_CATEGORY_LABELS } from './tool-copy'
@@ -143,7 +143,7 @@ function headlineOf(segments: readonly RunSegment[]): string | null {
 export function buildAgentRunView(input: BuildAgentRunViewInput): AgentRunView {
   const canonical = projectCanonicalOperations(input.events, input.density, input.terminal, input.now)
   if (canonical !== null) return canonical
-  const nodes = projectRunLedger(input.events)
+  const nodes = projectRunNodes(input.events)
   const segments = groupRunNodes(nodes)
   const rows: RunViewRow[] = []
   for (const segment of segments) {

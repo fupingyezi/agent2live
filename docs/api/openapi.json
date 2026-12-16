@@ -9049,6 +9049,12 @@
                             "exclusiveMinimum": true,
                             "minimum": 0,
                             "maximum": 1000000
+                          },
+                          "contextWindowTokens": {
+                            "type": "integer",
+                            "exclusiveMinimum": true,
+                            "minimum": 0,
+                            "maximum": 10000000
                           }
                         },
                         "required": [
@@ -9191,6 +9197,12 @@
                                   "exclusiveMinimum": true,
                                   "minimum": 0,
                                   "maximum": 1000000
+                                },
+                                "contextWindowTokens": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": true,
+                                  "minimum": 0,
+                                  "maximum": 10000000
                                 }
                               },
                               "required": [
@@ -9626,6 +9638,12 @@
                             "exclusiveMinimum": true,
                             "minimum": 0,
                             "maximum": 1000000
+                          },
+                          "contextWindowTokens": {
+                            "type": "integer",
+                            "exclusiveMinimum": true,
+                            "minimum": 0,
+                            "maximum": 10000000
                           }
                         },
                         "required": [
@@ -9756,6 +9774,12 @@
                                   "exclusiveMinimum": true,
                                   "minimum": 0,
                                   "maximum": 1000000
+                                },
+                                "contextWindowTokens": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": true,
+                                  "minimum": 0,
+                                  "maximum": 10000000
                                 }
                               },
                               "required": [
@@ -30270,6 +30294,12 @@
                     "exclusiveMinimum": true,
                     "minimum": 0,
                     "maximum": 1000000
+                  },
+                  "contextWindowTokens": {
+                    "type": "integer",
+                    "exclusiveMinimum": true,
+                    "minimum": 0,
+                    "maximum": 10000000
                   }
                 },
                 "required": [
@@ -34202,10 +34232,10 @@
               "maxWallTimeMs": {
                 "type": "number"
               },
-              "softStopWallTimeRatio": {
+              "tokenBudget": {
                 "type": "number"
               },
-              "softStopTokens": {
+              "maxBudgetUsd": {
                 "type": "number"
               },
               "contextBudgetTokens": {
@@ -34213,27 +34243,6 @@
               },
               "approvalTimeoutMs": {
                 "type": "number"
-              },
-              "costBudget": {
-                "type": "object",
-                "properties": {
-                  "meter": {
-                    "type": "string",
-                    "enum": [
-                      "usd",
-                      "tokens"
-                    ],
-                    "description": "取值：`usd` 美元费用；`tokens` Token 数量。"
-                  },
-                  "limit": {
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "meter",
-                  "limit"
-                ],
-                "additionalProperties": false
               }
             },
             "required": [
@@ -34278,8 +34287,6 @@
           },
           "limits": {
             "maxWallTimeMs": 120000,
-            "softStopWallTimeRatio": 0.8,
-            "softStopTokens": 200000,
             "contextBudgetTokens": 32000
           },
           "internal": false
@@ -39658,6 +39665,12 @@
                 "exclusiveMinimum": true,
                 "minimum": 0,
                 "maximum": 1000000
+              },
+              "contextWindowTokens": {
+                "type": "integer",
+                "exclusiveMinimum": true,
+                "minimum": 0,
+                "maximum": 10000000
               }
             },
             "required": [
@@ -40075,6 +40088,12 @@
                         "exclusiveMinimum": true,
                         "minimum": 0,
                         "maximum": 1000000
+                      },
+                      "contextWindowTokens": {
+                        "type": "integer",
+                        "exclusiveMinimum": true,
+                        "minimum": 0,
+                        "maximum": 10000000
                       }
                     },
                     "required": [

@@ -38,6 +38,7 @@ import {
   type SnapshotProvider
 } from '../contracts'
 import { SESSION_COMPACT_RATIO } from '../context/tokens'
+import { resolveMessageBudget } from '../budget/resolve'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
 import type { ExternalAgentRegistry } from '../external/adapter'
 import { createAskUserTool } from '../interaction/ask-user'
@@ -83,9 +84,10 @@ import { scheduleLoop, type LoopSchedulerDeps } from './loop-scheduler'
 import {
   appendChildResult,
   awaitChildTerminal,
-  budgetLedgerFor,
+  rolloutBudgetFor,
   childCompletionGuard,
   createChildRun,
+  waitForChildRunsSettled,
   type OrchestrationDeps
 } from './orchestration'
 import { interrupt as interruptRun, resume as resumeRun, type RecoveryDeps } from './recovery'
@@ -113,6 +115,84 @@ export {
 export { LEASE_HEARTBEAT_MS, LEASE_TTL_MS } from './loop-scheduler'
 export type { HarnessTimers } from './timing'
 
+type DispatchHistoryEntry = {
+  resultHash: string | null
+  definitionId: string
+  evidenceOnly?: boolean
+}
+
+/** 判断历史根 run 是否与当前 run 同会话、同定义版本且同作用域。 */
+function isPriorRootRun(candidate: AgentRunRecord, run: AgentRunRecord): boolean {
+  return (
+    candidate.id !== run.id &&
+    candidate.parentRunId === null &&
+    candidate.depth === 0 &&
+    isTerminalRunStatus(candidate.status) &&
+    candidate.definitionId === run.definitionId &&
+    candidate.definitionVersion === run.definitionVersion &&
+    candidate.scope.kind === run.scope.kind &&
+    candidate.scope.id === run.scope.id
+  )
+}
+
+function externalSummaryEvidence(event: PersistedAgentEvent): DispatchHistoryEntry | null {
+  if (event.kind !== 'external_agent.summary') return null
+  const summary = externalRunSummarySchema.safeParse(eventRecord(event)?.summary)
+  if (!summary.success || summary.data.status !== 'completed') return null
+  if (summary.data.outputHash === null) return null
+  return { resultHash: summary.data.outputHash, definitionId: summary.data.externalRunId }
+}
+
+/** 汇总本 run 与同 session 同定义先前根 run 的子结果证据；先前根 run 只补阶段完成计数。 */
+async function appendPriorRootEvidence(
+  history: DispatchHistoryEntry[],
+  runStore: AgentRunStore,
+  run: AgentRunRecord
+): Promise<void> {
+  if (run.parentRunId !== null) return
+  const sessionRuns = await runStore.listSessionRuns(run.sessionId)
+  for (const prior of sessionRuns.filter((candidate) => isPriorRootRun(candidate, run))) {
+    for (const record of await runStore.listChildResults(prior.id)) {
+      if (record.resultHash === null) continue
+      history.push({
+        resultHash: record.resultHash,
+        definitionId: record.definitionId,
+        evidenceOnly: true
+      })
+    }
+  }
+}
+
+async function dispatchHistoryFor(
+  runStore: AgentRunStore,
+  run: AgentRunRecord
+): Promise<DispatchHistoryEntry[]> {
+  const history: DispatchHistoryEntry[] = []
+  await appendPriorRootEvidence(history, runStore, run)
+  for (const record of await runStore.listChildResults(run.id)) {
+    if (record.novelty === 'not_applicable') continue
+    history.push({ resultHash: record.resultHash, definitionId: record.definitionId })
+  }
+  for (const event of await runStore.readEvents(run.id, 0)) {
+    const evidence = externalSummaryEvidence(event)
+    if (evidence !== null) history.push(evidence)
+  }
+  return history
+}
+
+/** 按模型能力解析单次输入上下文预算，供调度层、恢复层与历史装配共享。 */
+async function resolveRunMessageBudget(
+  providerGateways: AgentProviderGateway,
+  run: AgentRunRecord,
+  definition: AgentDefinition
+): Promise<number> {
+  const capabilities =
+    run.provider !== null && providerGateways.capabilities
+      ? await providerGateways.capabilities(run.provider).catch(() => null)
+      : null
+  return resolveMessageBudget({ definitionLimits: definition.limits, capabilities }).messageBudgetTokens
+}
+
 /** Harness 需要的全部宿主能力；所有持久化与副作用都由这些接口经手。 */
 export interface HarnessDeps {
   definitions: AgentDefinition[]
@@ -139,8 +219,6 @@ export interface HarnessDeps {
   skillStore?: SkillStore
   /** 外部 Agent 运行器注册表；提供后 dispatch 的 external_agent 节点可桥接外部运行。 */
   externalAgents?: ExternalAgentRegistry
-  /** warning 阶段冻结的高成本工具集合；由宿主按工具语义声明。 */
-  budgetFrozenToolIds?: ReadonlySet<string>
   /** 宿主级工具钩子：在每个工具执行前后调用；不传时保持无钩子行为。 */
   toolHooks?: readonly ToolHook[]
   /** 宿主按能力读取权限策略；缺省时不启用 capability 判定。 */
@@ -307,7 +385,11 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         }
       )
     },
-    interruptChild: (runId) => interruptRun(recovery, runId)
+    interruptChild: (runId) => interruptRun(recovery, runId),
+    waitForActiveChildren: async (parentRunId, signal) => {
+      await waitForChildRunsSettled(orchestrationRuntime, parentRunId, signal)
+      await Promise.all([...childSettlementWaits.values()])
+    }
   }
 
   function findDefinition(definitionId: string, definitionVersion: string): AgentDefinition | null {
@@ -342,7 +424,6 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     providerGateways: deps.providerGateways,
     ...(deps.permissionResolver === undefined ? {} : { permissionResolver: deps.permissionResolver }),
     ...(deps.artifacts ? { artifacts: deps.artifacts } : {}),
-    budgetFrozenToolIds: deps.budgetFrozenToolIds,
     host: {
       findDefinition,
       transition,
@@ -350,11 +431,12 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       settleOutcome,
       settleLeaseLost,
       releaseRunLease,
-      prepareSessionHistory: (run, signal) => prepareSessionHistory(sessionHistory, run, signal),
+      prepareSessionHistory: (run, signal, messageBudgetTokens) =>
+        prepareSessionHistory(sessionHistory, run, messageBudgetTokens, signal),
       prepareSkills,
       skillRuntimeOf,
       buildToolRegistry,
-      budgetLedgerFor: (run, definition) => budgetLedgerFor(orchestrationRuntime, run, definition),
+      rolloutBudgetFor: (run, definition) => rolloutBudgetFor(orchestrationRuntime, run, definition),
       completionGuard: (run, definition) => hostCompletionGuard(deps, orchestrationRuntime, run, definition),
       childBarrier: (run, signal) => childBarrierHost.barrier(run, signal),
       storeApprovalGate: () =>
@@ -435,7 +517,9 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       rearmPendingAsk: (run) => rearmPendingAsk(interaction, run),
       prepareSkills,
       skillRuntimeOf,
-      buildToolRegistry
+      buildToolRegistry,
+      messageBudgetTokensOf: (run, definition) =>
+        resolveRunMessageBudget(deps.providerGateways, run, definition)
     }
   }
 
@@ -454,8 +538,15 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     runStore: deps.runStore,
     media: deps.media,
     definitionOf: findDefinition,
-    compactSession: (run, projection, signal) =>
-      runSharedSessionCompaction(sessionCompaction, state.sessionCompactTasks, run, projection, signal)
+    compactSession: (run, projection, messageBudgetTokens, signal) =>
+      runSharedSessionCompaction(
+        sessionCompaction,
+        state.sessionCompactTasks,
+        run,
+        projection,
+        signal,
+        messageBudgetTokens
+      )
   }
 
   async function approvalTimeoutMs(runId: string): Promise<number> {
@@ -897,21 +988,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     const orchestration = definition.orchestration
     if (orchestration) {
       if (!handles.some((handle) => handle.id === 'orchestration.dispatch')) {
-        // 配额与证据链按 run 持有；恢复时只用有新证据的历史重建新颖度计数。
-        const history = [
-          ...(await deps.runStore.listChildResults(run.id))
-            .filter((record) => record.novelty !== 'not_applicable')
-            .map((record) => ({ resultHash: record.resultHash, definitionId: record.definitionId })),
-          // 外部 run 不落 child result，完成态摘要的 outputHash 是它唯一的持久证据；
-          // 跟踪器只消费 hash，外部 run id 作为该证据的稳定来源标识。
-          ...(await deps.runStore.readEvents(run.id, 0)).flatMap((event) => {
-            if (event.kind !== 'external_agent.summary') return []
-            const summary = externalRunSummarySchema.safeParse(eventRecord(event)?.summary)
-            if (!summary.success || summary.data.status !== 'completed') return []
-            if (summary.data.outputHash === null) return []
-            return [{ resultHash: summary.data.outputHash, definitionId: summary.data.externalRunId }]
-          })
-        ]
+        // 配额与证据链按 run 持有；同 session 同定义的先前根 run 子结果只提供阶段证据。
+        const history = await dispatchHistoryFor(deps.runStore, run)
         registry.register(
           createDispatchTool({
             factory: childFactory,
@@ -927,8 +1005,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
             emitSummary: async (summary) => {
               // 外部成本不经过模型用量事件，必须在这里记入共享账本才会参与预算上限。
               if (summary.costUsd !== null && Number.isFinite(summary.costUsd) && summary.costUsd >= 0) {
-                const ledger = await budgetLedgerFor(orchestrationRuntime, run, definition)
-                ledger?.charge({ inputTokens: 0, outputTokens: 0, costUsd: summary.costUsd })
+                const rolloutBudget = await rolloutBudgetFor(orchestrationRuntime, run, definition)
+                rolloutBudget?.charge({ inputTokens: 0, outputTokens: 0, costUsd: summary.costUsd })
               }
               const emitter = await emitterFor(run)
               await emitter.emit({ kind: 'external_agent.summary', summary })
@@ -1222,7 +1300,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     state.activeChildren.clear()
     state.parentStatusLocks.clear()
     state.cancelledParents.clear()
-    state.workflowLedgers.clear()
+    state.rolloutBudgets.clear()
   }
 
   async function decideApproval(

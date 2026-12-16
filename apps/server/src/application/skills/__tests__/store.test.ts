@@ -370,7 +370,7 @@ describe('disk skill management', () => {
     await expect(store.readApproval(ref)).resolves.toEqual({ hash, status: 'active' })
   })
 
-  it('does not overwrite an existing ledger row on first-use activation', async () => {
+  it('does not overwrite an existing approval row on first-use activation', async () => {
     const { dataDir, store } = setup()
     const dir = writeSkill(dataDir)
     await store.approveSkill(ref.id, ref.version)
@@ -667,7 +667,7 @@ describe('run skill bindings', () => {
     }
   })
 
-  interface LedgerSetup {
+  interface SkillBindingSetup {
     dir: string
     db: ReturnType<typeof openDatabase>
     diskStore: DiskSkillStore
@@ -685,8 +685,8 @@ describe('run skill bindings', () => {
   }
 
   /** 真实磁盘 store + SQLite 账本 + 真实 runStore 的完整装配，初始内容为 A。 */
-  function setupLedger(overrides: Record<string, unknown> = {}): LedgerSetup {
-    const dataDir = mkdtempSync(join(tmpdir(), 'skill-ledger-'))
+  function setupSkillBinding(overrides: Record<string, unknown> = {}): SkillBindingSetup {
+    const dataDir = mkdtempSync(join(tmpdir(), 'skill-binding-'))
     const db = openDatabase(join(dataDir, 'app.sqlite'))
     migrate(db, migrations)
     cleanups.push(() => db.close())
@@ -740,9 +740,9 @@ describe('run skill bindings', () => {
   }
 
   it('blocks a changed skill for new runs until it is approved again', async () => {
-    const ctx = setupLedger({ skillsRequired: true })
+    const ctx = setupSkillBinding({ skillsRequired: true })
     try {
-      const first = await ctx.harness.createRun({ ...ctx.input, idempotencyKey: 'ledger-1' })
+      const first = await ctx.harness.createRun({ ...ctx.input, idempotencyKey: 'skill-binding-1' })
       expect((await ctx.harness.awaitTerminal(first.id)).status).toBe('completed')
       expect(ctx.calls).toHaveLength(1)
       // 首次使用没有批准行：createRun 以当前内容激活账本并写活动绑定。
@@ -751,7 +751,7 @@ describe('run skill bindings', () => {
       const hashA = activeA!.hash
 
       ctx.changeContent('变更后的内容')
-      const second = await ctx.harness.createRun({ ...ctx.input, idempotencyKey: 'ledger-2' })
+      const second = await ctx.harness.createRun({ ...ctx.input, idempotencyKey: 'skill-binding-2' })
       const secondSettled = await ctx.harness.awaitTerminal(second.id)
       expect(secondSettled.status).toBe('failed')
       expect(secondSettled.errorCode).toBe('SKILL_PENDING_REAPPROVAL')
@@ -766,7 +766,7 @@ describe('run skill bindings', () => {
 
       const approved = await ctx.diskStore.approveSkill(ref.id, ref.version)
       expect(approved).toMatchObject({ status: 'active', hash: pending!.hash, createdAt: 2000 })
-      const third = await ctx.harness.createRun({ ...ctx.input, idempotencyKey: 'ledger-3' })
+      const third = await ctx.harness.createRun({ ...ctx.input, idempotencyKey: 'skill-binding-3' })
       expect((await ctx.harness.awaitTerminal(third.id)).status).toBe('completed')
       expect(await ctx.runStore.listSkillBindings(third.id)).toMatchObject([
         { skillId: ref.id, skillVersion: ref.version, skillHash: pending!.hash, status: 'active' }
@@ -781,7 +781,7 @@ describe('run skill bindings', () => {
   })
 
   it('does not demote a newer approval when an old run resumes with a stale binding', async () => {
-    const ctx = setupLedger()
+    const ctx = setupSkillBinding()
     try {
       const activeA = (await ctx.diskStore.approveSkill(ref.id, ref.version))!
       // 旧 run 已绑定 A，但循环尚未启动（例如进程重启后恢复）。
@@ -798,7 +798,7 @@ describe('run skill bindings', () => {
         context: {},
         baseHashes: {},
         provider: { connectionId: 'conn_1', modelId: 'm' },
-        idempotencyKey: 'ledger-resume',
+        idempotencyKey: 'skill-binding-resume',
         createdAt: 2000
       })
       await ctx.runStore.recordSkillBinding({
@@ -880,7 +880,7 @@ describe('run skill bindings', () => {
   })
 
   it('loads an approved skill when a bound run resumes', async () => {
-    const ctx = setupLedger()
+    const ctx = setupSkillBinding()
     try {
       const approved = (await ctx.diskStore.approveSkill(ref.id, ref.version))!
       const run = await ctx.runStore.createRun({
@@ -896,7 +896,7 @@ describe('run skill bindings', () => {
         context: {},
         baseHashes: {},
         provider: { connectionId: 'conn_1', modelId: 'm' },
-        idempotencyKey: 'ledger-resume-approved',
+        idempotencyKey: 'skill-binding-resume-approved',
         createdAt: 2000
       })
       await ctx.runStore.recordSkillBinding({

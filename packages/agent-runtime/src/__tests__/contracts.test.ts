@@ -81,17 +81,13 @@ describe('validateAgentDefinition', () => {
     )
   })
 
-  it('rejects soft stop thresholds outside their valid ranges', () => {
+  it('rejects non-positive budget fields', () => {
     expect(
-      validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, softStopTokens: 0 } }))
+      validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, tokenBudget: 0 } }))
     ).toContain('LIMITS_NOT_POSITIVE')
-    for (const ratio of [0, 1.5]) {
-      expect(
-        validateAgentDefinition(
-          definition({ limits: { maxWallTimeMs: 60_000, softStopWallTimeRatio: ratio } })
-        )
-      ).toContain('LIMITS_NOT_POSITIVE')
-    }
+    expect(
+      validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, maxBudgetUsd: 0 } }))
+    ).toContain('LIMITS_NOT_POSITIVE')
   })
 
   it('rejects non-positive optional limits', () => {
@@ -114,7 +110,7 @@ describe('validateAgentDefinition', () => {
         definition({
           limits: {
             maxWallTimeMs: 60_000,
-            costBudget: { meter: 'usd', limit: 0 }
+            maxBudgetUsd: -1
           }
         })
       )
@@ -315,7 +311,7 @@ describe('orchestration definition validation', () => {
   }
   const orchestrationLimits = {
     maxWallTimeMs: 60_000,
-    costBudget: { meter: 'tokens' as const, limit: 1000 }
+    tokenBudget: 1000
   }
 
   it('requires the dispatch tool when orchestration is declared', () => {
@@ -334,22 +330,19 @@ describe('orchestration definition validation', () => {
     ).toEqual([])
   })
 
-  it('requires a cost budget when orchestration is declared', () => {
+  it('requires a token or USD budget when orchestration is declared', () => {
     expect(
       validateAgentDefinition(
         definition({ kind: 'coordinator', orchestration, allowedTools: ['orchestration.dispatch'] })
       )
-    ).toContain('ORCHESTRATION_REQUIRES_COST_BUDGET')
+    ).toContain('ORCHESTRATION_REQUIRES_BUDGET')
     expect(
       validateAgentDefinition(
         definition({
           kind: 'coordinator',
           orchestration,
           allowedTools: ['orchestration.dispatch'],
-          limits: {
-            maxWallTimeMs: 60_000,
-            costBudget: { meter: 'usd', limit: 1 }
-          }
+          limits: { maxWallTimeMs: 60_000, maxBudgetUsd: 1 }
         })
       )
     ).toEqual([])

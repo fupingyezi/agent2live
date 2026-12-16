@@ -392,7 +392,9 @@ export const providerCapabilitiesSchema = z
         supportsVision: z.boolean(),
         supportsStructuredOutputs: z.boolean().optional(),
         supportsPromptCache: z.boolean().optional(),
-        maxOutputTokens: z.number().int().positive().max(1_000_000).optional()
+        maxOutputTokens: z.number().int().positive().max(1_000_000).optional(),
+        /** 模型上下文窗口（输入 + 输出 token）；来源于官方模型目录或 /models 响应。 */
+        contextWindowTokens: z.number().int().positive().max(10_000_000).optional()
       })
       .strict()
       .optional(),

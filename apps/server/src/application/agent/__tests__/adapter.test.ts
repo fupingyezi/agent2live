@@ -1134,7 +1134,7 @@ describe('createAgentRuntime domain composition', () => {
                 allowedTools: ['test.domain.tool', 'orchestration.dispatch'],
                 limits: {
                   maxWallTimeMs: 60_000,
-                  costBudget: { meter: 'tokens', limit: 1000 }
+                  tokenBudget: 1000
                 },
                 orchestration: {
                   name: 'demo',

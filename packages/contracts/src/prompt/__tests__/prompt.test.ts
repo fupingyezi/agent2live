@@ -226,6 +226,30 @@ describe('PromptSpecV2', () => {
 })
 
 describe('provider capabilities', () => {
+  it('accepts a positive contextWindowTokens on chat profiles', () => {
+    const capabilities = providerCapabilitiesSchema.parse({
+      schemaVersion: 'provider-capabilities/1',
+      chat: {
+        maxImages: 8,
+        maxPromptChars: 20_000,
+        supportsVision: true,
+        contextWindowTokens: 1_000_000
+      }
+    })
+    expect(capabilities.chat?.contextWindowTokens).toBe(1_000_000)
+    expect(() =>
+      providerCapabilitiesSchema.parse({
+        schemaVersion: 'provider-capabilities/1',
+        chat: {
+          maxImages: 8,
+          maxPromptChars: 20_000,
+          supportsVision: true,
+          contextWindowTokens: 0
+        }
+      })
+    ).toThrow()
+  })
+
   it('requires supportsWeightSyntax on image profiles', () => {
     const profile = {
       maxReferenceImages: 4,

@@ -3897,7 +3897,7 @@ const coordinatorDefinition: CoordinatorAgentDefinition = {
   },
   limits: {
     maxWallTimeMs: 60_000,
-    costBudget: { meter: 'tokens', limit: 100_000 }
+    tokenBudget: 100_000
   }
 }
 
@@ -3929,7 +3929,7 @@ const budgetCoordinatorDefinition: AgentDefinition = {
   ...coordinatorDefinition,
   limits: {
     maxWallTimeMs: 60_000,
-    costBudget: { meter: 'tokens', limit: 1 }
+    tokenBudget: 1
   }
 }
 
@@ -3951,7 +3951,7 @@ const externalBudgetCoordinatorDefinition: AgentDefinition = {
   id: 'test.external.budget',
   limits: {
     ...externalCoordinatorDefinition.limits,
-    costBudget: { meter: 'usd', limit: 0.5 }
+    maxBudgetUsd: 0.5
   }
 }
 
@@ -4800,7 +4800,7 @@ describe('child run orchestration', () => {
     ])
   })
 
-  it('charges external cost into the workflow ledger', async () => {
+  it('charges external cost into the workflow rolloutBudget', async () => {
     const adapter: ExternalAgentAdapter = {
       id: 'codex',
       async start() {
@@ -4822,10 +4822,11 @@ describe('child run orchestration', () => {
       idempotencyKey: 'k-external-budget'
     })
     const settled = await harness.awaitTerminal(run.id)
-    // 外部成本记入共享账本后，下一步进入收尾而不是判死；输出带预算降级标记。
-    expect(settled.status).toBe('completed')
-    expect(settled.output).toMatchObject({ degradedBy: ['budget:ledger'] })
-    expect((events.get(run.id) ?? []).some((event) => event.kind === 'budget.soft_stop')).toBe(true)
+    // 外部成本记入共享账本后，下一个记账边界中止 run。
+    expect(settled.status).toBe('failed')
+    expect(settled.errorCode).toBe('AGENT_BUDGET_ROLLOUT_BUDGET')
+    expect(settled.output).toBeNull()
+    expect((events.get(run.id) ?? []).some((event) => event.kind === 'budget.exhausted')).toBe(true)
     expect((events.get(run.id) ?? []).some((event) => event.kind === 'external_agent.summary')).toBe(true)
   })
 
@@ -4860,9 +4861,9 @@ describe('child run orchestration', () => {
     })
     const settled = await harness.awaitTerminal(run.id)
 
-    // 摘要照常计费：即便输出不能序列化，成本也必须耗尽预算并让下一步进入收尾。
-    expect(settled.status).toBe('completed')
-    expect(settled.output).toMatchObject({ degradedBy: ['budget:ledger'] })
+    // 摘要照常计费：即便输出不能序列化，成本也必须耗尽预算并中止 run。
+    expect(settled).toMatchObject({ status: 'failed', errorCode: 'AGENT_BUDGET_ROLLOUT_BUDGET' })
+    expect(settled.output).toBeNull()
     const summaries = (events.get(run.id) ?? []).filter((event) => event.kind === 'external_agent.summary')
     expect(summaries).toHaveLength(1)
     expect(summaries[0]?.payload).toEqual({
@@ -5015,7 +5016,7 @@ describe('child run orchestration', () => {
     })
   })
 
-  it('propagates ledger exhaustion from a child into a degraded coordinator output', async () => {
+  it('propagates rolloutBudget exhaustion from a child into a degraded coordinator output', async () => {
     const { harness, events } = orchestrationHarness({
       definitions: [definition, budgetCoordinatorDefinition],
       providerGateways: dispatchGateway({
@@ -5028,10 +5029,9 @@ describe('child run orchestration', () => {
       idempotencyKey: 'k-shared-budget'
     })
     const settled = await harness.awaitTerminal(run.id)
-    // 子任务耗尽共享账本后，协调者用收尾回合产出降级结果，而不是整单失败。
-    expect(settled.status).toBe('completed')
-    expect(settled.output).toMatchObject({ degradedBy: ['budget:ledger'] })
-    expect((events.get(run.id) ?? []).some((event) => event.kind === 'budget.soft_stop')).toBe(true)
+    // 子任务耗尽共享账本后，协调者在下一个记账边界中止 run。
+    expect(settled).toMatchObject({ status: 'failed', errorCode: 'AGENT_BUDGET_ROLLOUT_BUDGET' })
+    expect((events.get(run.id) ?? []).some((event) => event.kind === 'budget.exhausted')).toBe(true)
   })
 })
 
@@ -6596,5 +6596,91 @@ describe('session compaction request sharing', () => {
     expect(call).toBe(2)
     expect(memory).toMatchObject({ summary: summary.summary })
     expect(await store.getSessionMemoryFailureCount(run.sessionId)).toBe(0)
+  })
+})
+
+async function appendSessionText(
+  store: AgentRunStore,
+  runId: string,
+  text: string,
+  tag: string
+): Promise<void> {
+  await appendChainedEvents(store, runId, [
+    {
+      kind: 'user.message',
+      payload: {
+        kind: 'user.message',
+        message: { text, images: [] },
+        source: 'input',
+        contextHash: hashCanonical(tag)
+      }
+    }
+  ])
+}
+
+function historyRun(
+  id: string,
+  sessionId: string,
+  createdAt: number,
+  extra: Partial<AgentRunRecord> = {}
+): AgentRunRecord {
+  return runRecord({
+    id,
+    sessionId,
+    status: 'completed',
+    context: { intent: id, targetLayerIds: [] },
+    createdAt,
+    finishedAt: createdAt + 1,
+    ...extra
+  })
+}
+
+describe('bounded session history trimming', () => {
+  it('trims older history runs when the session prefix exceeds the resolved context budget', async () => {
+    const mainCalls: ProviderChatInput[] = []
+    const compactingDefinition: AgentDefinition = {
+      ...definition,
+      id: 'test.session.bounded_trim',
+      limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 400 }
+    }
+    const { harness, runs, store, events } = harnessWith({
+      definitions: [definition, compactingDefinition],
+      providerGateways: {
+        async chat(input) {
+          mainCalls.push(input)
+          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        }
+      }
+    })
+    const sessionId = 'asess_bounded_trim'
+    await store.ensureSession({
+      id: sessionId,
+      surface: 'test.session',
+      scope: { kind: 'testSession', id: sessionId },
+      title: '新会话',
+      titleSource: 'auto',
+      state: emptyAgentSessionState(),
+      createdAt: 1
+    })
+    const older = historyRun('arun_trim_older', sessionId, 10)
+    const newer = historyRun('arun_trim_newer', sessionId, 20)
+    const current = historyRun('arun_trim_current', sessionId, 30, {
+      status: 'running',
+      definitionId: compactingDefinition.id,
+      provider: { connectionId: 'conn_1', modelId: 'm' }
+    })
+    for (const run of [older, newer, current]) runs.set(run.id, run)
+    await appendSessionText(store, older.id, 'a'.repeat(4000), 'older')
+    await appendSessionText(store, newer.id, 'b'.repeat(400), 'newer')
+    await harness.resume(current.id)
+    expect((await harness.awaitTerminal(current.id)).status).toBe('completed')
+    const truncated = (events.get(current.id) ?? []).find((event) => event.kind === 'context.truncated')
+      ?.payload as { sections?: Array<{ sectionId: string; reason: string; dropped: number }> } | undefined
+    expect(truncated?.sections).toEqual([
+      expect.objectContaining({ sectionId: 'session-history', reason: 'history_trimmed', dropped: 1 })
+    ])
+    const serialized = JSON.stringify(mainCalls[0]?.messages)
+    expect(serialized).not.toContain('aaaa')
+    expect(serialized).toContain('bbbb')
   })
 })

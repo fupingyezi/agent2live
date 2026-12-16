@@ -457,7 +457,7 @@ describe('PsdView', () => {
   it('marks a degraded candidate as having incomplete evidence', async () => {
     layerCandidates = [
       candidate({
-        context: { targetLayerIds: ['face'], degradedBy: ['budget:wall_time'] },
+        context: { targetLayerIds: ['face'], degradedBy: ['arun_child_failed'] },
         candidateState: candidateState({ faceOpacity: 0.5 })
       })
     ]

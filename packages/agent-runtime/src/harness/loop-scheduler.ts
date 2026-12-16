@@ -1,6 +1,6 @@
 import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import { assembleContext, createProjectionCache } from '../context/assembler'
-import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
+import { resolveMessageBudget } from '../budget/resolve'
 import {
   AgentRuntimeError,
   type AgentDefinition,
@@ -12,6 +12,7 @@ import {
   type ArtifactStore,
   type Clock,
   type ContextSection,
+  type ContextTruncation,
   type EventSink,
   type IdGenerator,
   type MediaResolver,
@@ -20,7 +21,7 @@ import {
   type PersistedAgentEvent
 } from '../contracts'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
-import type { BudgetLedger } from '../budget/ledger'
+import type { RolloutBudget } from '../budget/rollout-budget'
 import type { ApprovalGate } from '../interaction/approval'
 import type { RunInbox } from '../interaction/inbox'
 import { createRunBudget, runLoop, type CompletionGuardResult, type LoopOutcome } from '../loop/engine'
@@ -97,8 +98,13 @@ export interface LoopSchedulerHost {
   releaseRunLease(runId: string, generation?: number): Promise<void>
   prepareSessionHistory(
     run: AgentRunRecord,
-    signal: AbortSignal
-  ): Promise<{ messages: AgentMessage[]; memory: AgentSessionMemory | null }>
+    signal: AbortSignal,
+    messageBudgetTokens: number
+  ): Promise<{
+    messages: AgentMessage[]
+    memory: AgentSessionMemory | null
+    truncations: ContextTruncation[]
+  }>
   prepareSkills(
     runId: string,
     definition: AgentDefinition,
@@ -112,7 +118,7 @@ export interface LoopSchedulerHost {
     allowedTools: readonly string[],
     signal: AbortSignal | null
   ): Promise<ToolRegistry>
-  budgetLedgerFor(run: AgentRunRecord, definition: AgentDefinition): Promise<BudgetLedger | undefined>
+  rolloutBudgetFor(run: AgentRunRecord, definition: AgentDefinition): Promise<RolloutBudget | undefined>
   /** 按 run 构造最终完成守卫；无任何守卫时返回 null。 */
   completionGuard(
     run: AgentRunRecord,
@@ -125,6 +131,77 @@ export interface LoopSchedulerHost {
   ): Promise<{ status: 'ready'; notices: string[]; acknowledgedCallIds: string[] } | { status: 'cancelled' }>
   storeApprovalGate(): ApprovalGate
   inboxOf(runId: string): RunInbox
+}
+
+/** 在会话历史装配前解析一次模型能力与上下文预算，供本 run 各阶段共享。 */
+async function resolveLoopContextBudget(
+  providerGateways: AgentProviderGateway,
+  run: AgentRunRecord,
+  definition: AgentDefinition
+): Promise<{
+  capabilities: Awaited<ReturnType<NonNullable<AgentProviderGateway['capabilities']>>> | null
+  messageBudgetTokens: number
+}> {
+  const capabilities =
+    run.provider !== null && providerGateways.capabilities
+      ? await providerGateways.capabilities(run.provider).catch(() => null)
+      : null
+  const resolved = resolveMessageBudget({ definitionLimits: definition.limits, capabilities })
+  return { capabilities, messageBudgetTokens: resolved.messageBudgetTokens }
+}
+
+type SessionPrefixLoad =
+  | { ok: true; initialHistory: AgentMessage[]; sessionPrefix: AgentMessage[] }
+  | { ok: false; code: string; details: Record<string, unknown> | undefined }
+
+/** 装配会话前缀并重放校验；返回失败码由调度层统一落错误事件并收敛。 */
+async function loadSessionPrefix(input: {
+  deps: LoopSchedulerDeps
+  run: AgentRunRecord
+  definition: AgentDefinition
+  existing: PersistedAgentEvent[]
+  messageBudgetTokens: number
+  signal: AbortSignal
+  emitter: ChunkEmitter
+}): Promise<SessionPrefixLoad> {
+  try {
+    const preparedHistory = await input.deps.host.prepareSessionHistory(
+      input.run,
+      input.signal,
+      input.messageBudgetTokens
+    )
+    if (preparedHistory.truncations.length > 0) {
+      await input.emitter.emit({ kind: 'context.truncated', sections: preparedHistory.truncations })
+    }
+    const replayPrefix = materializeSessionHistory(preparedHistory.messages)
+    const replay = verifyReplay(input.existing, replayPrefix)
+    if (!replay.ok) {
+      throw new AgentRuntimeError('AGENT_REPLAY_INVALID', {
+        reason: 'REQUEST_HASH_MISMATCH',
+        seq: replay.seq
+      })
+    }
+    const systemCheck = verifySystemPolicy(
+      input.existing,
+      input.definition.systemPolicy,
+      input.definition.systemPolicyVersion
+    )
+    if (systemCheck === 'system_changed') {
+      throw new AgentRuntimeError('AGENT_SYSTEM_POLICY_CHANGED', {
+        reason: 'SYSTEM_HASH_MISMATCH'
+      })
+    }
+    const initialHistory = await resolveHistoryMedia(
+      rebuildHistory(input.existing, replayPrefix),
+      input.deps.media
+    )
+    return { ok: true, initialHistory, sessionPrefix: preparedHistory.messages }
+  } catch (error) {
+    const code = error instanceof AgentRuntimeError ? error.code : 'AGENT_REPLAY_INVALID'
+    const details =
+      error instanceof AgentRuntimeError && Object.keys(error.details).length > 0 ? error.details : undefined
+    return { ok: false, code, details }
+  }
 }
 
 /** 循环调度只依赖宿主接口与实例状态；租约、事件与循环任务登记都经同一个状态对象。 */
@@ -141,8 +218,6 @@ export interface LoopSchedulerDeps {
   artifacts?: ArtifactStore
   /** 宿主按能力读取权限策略；缺省时不启用 capability 判定。 */
   permissionResolver?: (capability: PermissionCapability) => PermissionDecision
-  /** warning 阶段冻结的高成本工具；未提供时不启用冻结。 */
-  budgetFrozenToolIds?: ReadonlySet<string> | undefined
   host: LoopSchedulerHost
 }
 
@@ -260,6 +335,11 @@ export async function startLoop(
       await deps.host.failRun(run.id, 'AGENT_DEFINITION_NOT_FOUND')
       return
     }
+    const { capabilities, messageBudgetTokens } = await resolveLoopContextBudget(
+      deps.providerGateways,
+      run,
+      definition
+    )
     const rawEmitter = createChunkEmitter({
       runId: run.id,
       parentRunId: run.parentRunId,
@@ -328,52 +408,32 @@ export async function startLoop(
     let initialHistory: AgentMessage[] = []
     let sessionPrefix: AgentMessage[] = []
     if (definition.kind !== 'workflow') {
-      try {
-        // 会话前缀先于本 run 的事件进入模型历史；恢复时它也必须参与请求 hash 复算。
-        sessionPrefix = (await deps.host.prepareSessionHistory(run, controller.signal)).messages
-        // 运行时与重放必须使用同一份物化前缀：旧装配全文退化为有界摘录。
-        const replayPrefix = materializeSessionHistory(sessionPrefix)
-        // 恢复只接受可重放的记录：请求 hash、系统提示词承诺与历史重建任一不符都拒绝继续。
-        const replay = verifyReplay(existing, replayPrefix)
-        if (!replay.ok) {
-          throw new AgentRuntimeError('AGENT_REPLAY_INVALID', {
-            reason: 'REQUEST_HASH_MISMATCH',
-            seq: replay.seq
-          })
-        }
-        // 显式升级版本表示作者声明变更兼容，恢复继续；未升级而 hash 漂移按定义被改写拒绝。
-        const systemCheck = verifySystemPolicy(
-          existing,
-          definition.systemPolicy,
-          definition.systemPolicyVersion
-        )
-        if (systemCheck === 'system_changed') {
-          throw new AgentRuntimeError('AGENT_SYSTEM_POLICY_CHANGED', {
-            reason: 'SYSTEM_HASH_MISMATCH'
-          })
-        }
-        // 崩溃点落在 user 与 assistant 事件之间时，重建历史已含该输入，循环仍会按投影再装配
-        // 一条；相邻 user 消息对重放 hash 是一致的，待持久执行复用未消费输入后再消除。
-        initialHistory = await resolveHistoryMedia(rebuildHistory(existing, replayPrefix), deps.media)
-      } catch (error) {
-        const code = error instanceof AgentRuntimeError ? error.code : 'AGENT_REPLAY_INVALID'
-        const details =
-          error instanceof AgentRuntimeError && Object.keys(error.details).length > 0
-            ? error.details
-            : undefined
+      // 会话前缀先于本 run 的事件进入模型历史；恢复时它也必须参与请求 hash 复算。
+      const loaded = await loadSessionPrefix({
+        deps,
+        run,
+        definition,
+        existing,
+        messageBudgetTokens,
+        signal: controller.signal,
+        emitter
+      })
+      if (!loaded.ok) {
         try {
           await emitter.emit({
             kind: 'error',
-            code,
+            code: loaded.code,
             retryable: false,
-            ...(details === undefined ? {} : { details })
+            ...(loaded.details === undefined ? {} : { details: loaded.details })
           })
         } catch {
           // 审计事件写入失败不能阻止 run 收敛到失败
         }
-        await deps.host.failRun(run.id, code)
+        await deps.host.failRun(run.id, loaded.code)
         return
       }
+      initialHistory = loaded.initialHistory
+      sessionPrefix = loaded.sessionPrefix
     }
     let activeSkills: LoadedSkill[] = []
     if ((definition.skills?.length ?? 0) > 0) {
@@ -418,10 +478,10 @@ export async function startLoop(
     // 指令摘要按绑定顺序固定生成一次；每步装配复用同一份文本，保证 contextHash 稳定。
     const skillSections =
       activeSkills.length > 0 ? deps.host.skillRuntimeOf().contributeSections(activeSkills) : []
-    const branchLedger = await deps.host.budgetLedgerFor(run, definition)
+    const runRolloutBudget = await deps.host.rolloutBudgetFor(run, definition)
     // 预算从最后检查点继续，墙钟始终从 run 创建时间起算：多次恢复不会重置任何上限。
     const budget = createRunBudget(definition.limits, deps.clock, {
-      ...(branchLedger === undefined ? {} : { ledger: branchLedger }),
+      ...(runRolloutBudget === undefined ? {} : { rolloutBudget: runRolloutBudget }),
       ...(checkpointRecovery.budget === null ? {} : { initial: checkpointRecovery.budget }),
       startedAt: run.createdAt
     })
@@ -452,11 +512,12 @@ export async function startLoop(
       clock: deps.clock,
       media: deps.media,
       budget,
+      messageBudgetTokens,
+      capabilities,
       signal: controller.signal,
       isChild: run.parentRunId !== null,
       ...(completionGuard ? { completionGuard } : {}),
       childBarrier: () => deps.host.childBarrier(run, controller.signal),
-      budgetFrozenToolIds: deps.budgetFrozenToolIds,
       baseHashes: run.baseHashes,
       invocations: loopInvocations,
       policy,
@@ -477,14 +538,14 @@ export async function startLoop(
           steers: input.steers,
           injected: input.injected,
           history: input.history,
-          budgetTokens: definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS,
+          budgetTokens: messageBudgetTokens,
           media: deps.media,
           projectionCache,
-          ...(workflowSection || input.budgetNotice
+          ...(workflowSection || input.budgetReminder
             ? {
                 extraSections: [
                   ...(workflowSection ? [workflowSection] : []),
-                  ...(input.budgetNotice ? [input.budgetNotice] : [])
+                  ...(input.budgetReminder ? [input.budgetReminder] : [])
                 ]
               }
             : {}),

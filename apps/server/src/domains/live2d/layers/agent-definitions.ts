@@ -421,7 +421,7 @@ export const live2dLayerOptimizeDefinition: AgentDefinition = {
     maxWallTimeMs: 900_000,
     contextBudgetTokens: 96_000,
     maxOutputTokens: 65_536,
-    costBudget: { meter: 'tokens', limit: 500_000 }
+    tokenBudget: 500_000
   },
   orchestration: {
     name: LIVE2D_LAYER_AGENT_WORKFLOW_NAME,

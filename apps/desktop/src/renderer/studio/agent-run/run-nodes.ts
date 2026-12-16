@@ -74,11 +74,15 @@ function noticeCopy(event: Extract<RunEvent, { type: 'notice' }>): {
     case 'budget-warning':
       return {
         title: event.notice.reason === 'wall_time' ? '接近时间上限' : '接近用量上限',
-        detail: '正在收尾',
+        detail: null,
         phase: 'running'
       }
-    case 'budget-soft-stop':
-      return { title: '进入收尾', detail: '不再调用工具', phase: 'settled' }
+    case 'budget-exhausted':
+      return {
+        title: event.notice.reason === 'wall_time' ? '运行时长超限' : '预算耗尽',
+        detail: null,
+        phase: 'failed'
+      }
     case 'context-compacted':
       return {
         title: '压缩上下文',
@@ -100,7 +104,7 @@ function noticeCopy(event: Extract<RunEvent, { type: 'notice' }>): {
 }
 
 /** 事件按稳定 key 合并为语义节点；展示文案只在这里由参数计算一次。 */
-export function projectRunLedger(items: readonly AgentRunStreamItem[]): RunNode[] {
+export function projectRunNodes(items: readonly AgentRunStreamItem[]): RunNode[] {
   const events = normalizeRunEvents(items)
   const order: RunNode[] = []
   const byKey = new Map<string, RunNode>()

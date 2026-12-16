@@ -2281,27 +2281,22 @@ interface AgentDefinition {
   outputSchema: unknown
   limits: {
     maxWallTimeMs: number
-    softStopWallTimeRatio?: number
-    softStopTokens?: number
+    tokenBudget?: number
+    maxBudgetUsd?: number
     contextBudgetTokens?: number
     maxOutputTokens?: number
     maxApiRetries?: number
     apiRetryBaseMs?: number
     runtimeMediaMaxSteps?: number
     toolResultModelVisibleBytes?: number
-    budgetWarningFreezeTools?: boolean
-    costBudget?: {
-      meter: 'usd' | 'tokens'
-      limit: number
-    }
   }
 }
 ```
 
-墙钟分软硬两线：软线（默认 80%）进入无工具收尾回合，硬线终止运行。单 run token、工作流共享
-账本与 `costBudget` 都只触发软收尾；步数与工具调用只记账，不作为终止条件。订阅制 Codex/Claude
-不启用 `costBudget`，应用不根据订阅额度猜测单次 turn 成本。详见
-`docs/decisions/0011-agent-budget-soft-stop.md`。
+预算是显式上限：`tokenBudget`、`maxBudgetUsd` 与工作流共享账本上限在记账边界耗尽时直接中止
+run，不设默认 token 预算，也不存在强制收尾回合；墙钟硬线是预算外的时间终止线。步数与工具
+调用只记账，不作为终止条件。订阅制 Codex/Claude 不启用 `maxBudgetUsd`，应用不根据订阅额度
+猜测单次 turn 成本。详见 `docs/decisions/0011-agent-budget-limits.md`。
 
 SDK 的最终输出只有三类：
 

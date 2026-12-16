@@ -1122,3 +1122,14 @@ describe('orchestration.dispatch external agents', () => {
     expect(result).toMatchObject({ status: 'cancelled', childRunId: 'xrun_sync_interrupt' })
   })
 })
+
+describe('dispatch history evidence seeding', () => {
+  it('counts prior root evidence without consuming current-run dispatch quota', () => {
+    const tracker = createDispatchTracker(workflow, [
+      { resultHash: hashCanonical('prior'), definitionId: 'analyst.layer', evidenceOnly: true }
+    ])
+    expect(tracker.state().completedByDefinition).toEqual({ 'analyst.layer': 1 })
+    expect(tracker.state().dispatchedByDefinition).toEqual({})
+    expect(tracker.state().activeByDefinition).toEqual({})
+  })
+})

@@ -55,8 +55,11 @@ export type { ToolResultReader } from './tools/tool-result'
 /** 单 Agent 循环与执行预算。 */
 export * from './loop/engine'
 
-/** 父子共享的工作流预算账本。 */
-export * from './budget/ledger'
+/** 父子共享的 RolloutBudget。 */
+export * from './budget/rollout-budget'
+
+/** 上下文与 token 预算解析：模型窗口与定义/账本上限收敛为单一结果。 */
+export * from './budget/resolve'
 
 /** 持久消息事件到模型历史的还原与 Provider 请求 hash 校验。 */
 export * from './replay/rebuild'

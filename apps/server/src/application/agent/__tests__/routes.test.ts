@@ -79,7 +79,7 @@ const coordinatorDefinition: AgentDefinition = {
   },
   limits: {
     maxWallTimeMs: 30_000,
-    costBudget: { meter: 'tokens', limit: 10_000 }
+    tokenBudget: 10_000
   }
 }
 

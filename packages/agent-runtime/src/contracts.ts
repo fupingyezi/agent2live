@@ -95,14 +95,10 @@ export interface AgentOutputGuardResult {
   issues: AgentOutputIssue[]
 }
 
-/** 预算软收尾的触发维度；计数只记账，真正的收尾来自成本、时间与共享账本。 */
-export const AGENT_BUDGET_REASONS = ['wall_time', 'tokens', 'ledger', 'cost'] as const
+/** 预算耗尽的触发维度：墙钟、单 run token、USD 成本与共享账本。 */
+export const AGENT_BUDGET_REASONS = ['wall_time', 'tokens', 'usd', 'rollout_budget'] as const
 
 export type AgentBudgetReason = (typeof AGENT_BUDGET_REASONS)[number]
-
-export function isAgentBudgetReason(value: unknown): value is AgentBudgetReason {
-  return typeof value === 'string' && (AGENT_BUDGET_REASONS as readonly string[]).includes(value)
-}
 
 /** 步骤边界的累计消耗：检查点携带它，恢复从最近一条继续而不是重新计数。 */
 export interface CheckpointBudget {
@@ -111,8 +107,8 @@ export interface CheckpointBudget {
   inputTokens: number
   outputTokens: number
   costUsd: number
-  /** 已进入软收尾的原因；恢复时直接续在收尾模式，不会退回正常步骤。 */
-  softStop?: AgentBudgetReason | null
+  /** 连续自动压缩失败次数；达到上限后停止再次压缩。 */
+  consecutiveCompactionFailures?: number
 }
 
 export type AgentChunkBody =
@@ -219,7 +215,7 @@ export type AgentChunkBody =
       remainingWallTimeMs: number
       remainingTokens: number | null
     }
-  | { kind: 'budget.soft_stop'; reason: AgentBudgetReason; usage: CheckpointBudget }
+  | { kind: 'budget.exhausted'; reason: AgentBudgetReason; usage: CheckpointBudget }
   | { kind: 'context.truncated'; sections: ContextTruncation[] }
   | {
       kind: 'context.compacted'
@@ -297,7 +293,7 @@ const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
   checkpoint: true,
   usage: true,
   'budget.warning': true,
-  'budget.soft_stop': true,
+  'budget.exhausted': true,
   'context.truncated': true,
   'context.compacted': true,
   'context.assistant_compacted': true,
@@ -322,7 +318,7 @@ export interface ContextSection {
 /** 单次投影截断的审计记录；字节数是该节 JSON 文本在丢弃媒体引用前后的 UTF-8 大小。 */
 export interface ContextTruncation {
   sectionId: string
-  reason: 'sampled_media_dropped'
+  reason: 'sampled_media_dropped' | 'history_trimmed'
   dropped: number
   beforeBytes: number
   afterBytes: number
@@ -380,16 +376,17 @@ export type ToolWorkflowStep =
 
 /** definition 共享的预算与步数上限。 */
 /**
- * 运行边界分两档：墙钟硬上限之外都只是软收尾线。
- * 步数与工具调用只记账，不再作为终止条件——复杂任务的成本由 token 账本与时间兜底。
+ * 运行边界：墙钟硬上限之外，token 与 USD 预算到达上限时在记账边界中止 run。
+ * 步数与工具调用只记账，不再作为终止条件。
  */
 export interface AgentDefinitionLimits {
-  /** 硬墙钟：越过即终止，不再给收尾回合。 */
+  /** 硬墙钟：越过即终止。 */
   maxWallTimeMs: number
-  /** 软收尾线占硬墙钟的比例，默认 0.8；到线后禁用工具并允许一步最终输出。 */
-  softStopWallTimeRatio?: number
-  /** 单 run 的 token 软收尾线，默认 200_000；只软收尾，不硬杀。 */
-  softStopTokens?: number
+  /** 单 run 的累计 token 预算；与共享账本上限取最小，未配置时不判定。 */
+  tokenBudget?: number
+  /** 单 run 的累计 USD 预算；未配置时不判定。 */
+  maxBudgetUsd?: number
+  /** 单次请求可用的输入上下文上限；受模型窗口天花板约束。 */
   contextBudgetTokens?: number
   maxOutputTokens?: number
   /** Provider 因输出上限截断时，允许追加的续写轮数；默认 3。 */
@@ -398,14 +395,11 @@ export interface AgentDefinitionLimits {
   maxApiRetries?: number
   /** 退避基数，第 n 次等待为 base * 2^(n-1)；默认 500ms。 */
   apiRetryBaseMs?: number
-  /** warning 阶段是否冻结宿主声明的高成本工具；默认 false。 */
-  budgetWarningFreezeTools?: boolean
   /** 运行时媒体跨步保留数；默认 2，上限 10。 */
   runtimeMediaMaxSteps?: number
   /** 单条工具结果对模型可见的字节上限；完整结果仍持久化供读取。 */
   toolResultModelVisibleBytes?: number
   approvalTimeoutMs?: number
-  costBudget?: { meter: 'usd' | 'tokens'; limit: number }
 }
 
 /** 四种角色共享的身份、提示词、输出契约与上下文投影。 */
@@ -612,19 +606,16 @@ function limitsErrorsOf(limits: AgentDefinitionLimits): string[] {
     limits.contextBudgetTokens,
     limits.maxOutputTokens,
     limits.approvalTimeoutMs,
-    limits.costBudget?.limit,
-    limits.softStopTokens
+    limits.tokenBudget,
+    limits.maxBudgetUsd
   ]
   const invalidOptionalLimit = optionalLimits.some((value) => value !== undefined && value <= 0)
   const invalidContinuationLimit =
     limits.maxOutputContinuations !== undefined &&
     (!Number.isInteger(limits.maxOutputContinuations) || limits.maxOutputContinuations <= 0)
-  const invalidSoftStopRatio =
-    limits.softStopWallTimeRatio !== undefined &&
-    (limits.softStopWallTimeRatio <= 0 || limits.softStopWallTimeRatio > 1)
   const errors: string[] = []
   // 重试次数允许 0（关闭重试），因此不能并入只校验正数的 optionalLimits。
-  if (limits.maxWallTimeMs <= 0 || invalidOptionalLimit || invalidContinuationLimit || invalidSoftStopRatio) {
+  if (limits.maxWallTimeMs <= 0 || invalidOptionalLimit || invalidContinuationLimit) {
     errors.push('LIMITS_NOT_POSITIVE')
   }
   if (invalidApiRetryLimitOf(limits)) {
@@ -688,6 +679,11 @@ function validateWorkflowDefinition(definition: WorkflowAgentDefinition): string
   return errors
 }
 
+/** 判定定义是否声明了任一累计预算上限。 */
+function hasBudgetLimit(limits: AgentDefinitionLimits): boolean {
+  return limits.tokenBudget !== undefined || limits.maxBudgetUsd !== undefined
+}
+
 /** 协调者：派发边界、预算与阶段表都必须静态可审计。 */
 function validateCoordinatorDefinition(definition: CoordinatorAgentDefinition): string[] {
   const errors: string[] = []
@@ -695,9 +691,9 @@ function validateCoordinatorDefinition(definition: CoordinatorAgentDefinition): 
   if (!definition.allowedTools.includes('orchestration.dispatch')) {
     errors.push('ORCHESTRATION_TOOL_REQUIRED')
   }
-  // 子 run 共享同一预算账本：没有成本上限时工作流可能无界消耗。
-  if (!definition.limits.costBudget) {
-    errors.push('ORCHESTRATION_REQUIRES_COST_BUDGET')
+  // 子 run 共享同一预算账本：没有 token 或 USD 上限时工作流可能无界消耗。
+  if (!hasBudgetLimit(definition.limits)) {
+    errors.push('ORCHESTRATION_REQUIRES_BUDGET')
   }
   const { maxDepth, maxNodes, maxConcurrentReadOnly, nodeQuotas, allowedChildDefinitionIds, stages } =
     definition.orchestration
@@ -856,13 +852,16 @@ export interface ProviderChatResult {
   finishReason?: ProviderFinishReason
 }
 
+export interface AgentProviderCapabilities {
+  structuredOutputs: boolean
+  promptCache: boolean
+  maxOutputTokens?: number
+  contextWindowTokens?: number
+}
+
 export interface AgentProviderGateway {
   chat(input: ProviderChatInput): Promise<ProviderChatResult>
-  capabilities?(input: { connectionId: string; modelId: string }): Promise<{
-    structuredOutputs: boolean
-    promptCache: boolean
-    maxOutputTokens?: number
-  }>
+  capabilities?(input: { connectionId: string; modelId: string }): Promise<AgentProviderCapabilities>
 }
 
 export interface MediaResolver {

@@ -150,7 +150,7 @@ describe('live2d rig agent registration', () => {
     expect(orchestration!.maxDepth).toBeLessThanOrEqual(3)
     expect(orchestration!.maxNodes).toBeLessThanOrEqual(10)
     expect(orchestration!.maxConcurrentReadOnly).toBeLessThanOrEqual(2)
-    expect(live2dRigOptimizeDefinition.limits.costBudget).toBeDefined()
+    expect(live2dRigOptimizeDefinition.limits.tokenBudget).toBeDefined()
     expect(live2dRigOptimizeDefinition.allowedTools).toContain('orchestration.dispatch')
 
     for (const definition of [

@@ -2,7 +2,7 @@ import type { AgentRunStreamItem } from '@studio/api'
 
 export type RunNotice =
   | { kind: 'budget-warning'; reason: string | null }
-  | { kind: 'budget-soft-stop' }
+  | { kind: 'budget-exhausted'; reason: string | null }
   | { kind: 'context-compacted'; replacedToolResults: number }
   | { kind: 'context-truncated' }
   | { kind: 'skill-loaded'; count: number; failed: boolean }
@@ -38,6 +38,17 @@ export type RunEvent =
   | (RunEventBase & { type: 'notice'; notice: RunNotice })
   | (RunEventBase & { type: 'usage'; inputTokens: number | null; outputTokens: number | null })
   | (RunEventBase & { type: 'error'; code: string })
+
+/** 预算事件归一为提醒、耗尽或历史收尾三种 notice。 */
+function budgetEventNoticeOf(
+  kind: 'budget.warning' | 'budget.exhausted',
+  payload: Record<string, unknown> | null
+): RunNotice {
+  if (kind === 'budget.warning') {
+    return { kind: 'budget-warning', reason: textOf(payload?.['reason']) }
+  }
+  return { kind: 'budget-exhausted', reason: textOf(payload?.['reason']) }
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -191,14 +202,8 @@ export function normalizeRunEvents(items: readonly AgentRunStreamItem[]): RunEve
         break
       }
       case 'budget.warning':
-        events.push({
-          type: 'notice',
-          notice: { kind: 'budget-warning', reason: textOf(payload?.['reason']) },
-          at
-        })
-        break
-      case 'budget.soft_stop':
-        events.push({ type: 'notice', notice: { kind: 'budget-soft-stop' }, at })
+      case 'budget.exhausted':
+        events.push({ type: 'notice', notice: budgetEventNoticeOf(item.event.kind, payload), at })
         break
       case 'context.compacted':
         events.push({

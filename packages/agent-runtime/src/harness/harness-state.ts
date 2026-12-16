@@ -1,6 +1,6 @@
 import type { AgentSessionMemory } from '@agent2live/contracts'
 import type { AgentRunRecord } from '../contracts'
-import type { BudgetLedger } from '../budget/ledger'
+import type { RolloutBudget } from '../budget/rollout-budget'
 import type { ChunkEmitter } from '../events/emitter'
 import type { AskUserInput, UserAnswers } from '../interaction/ask-user'
 import type { RunInbox } from '../interaction/inbox'
@@ -52,7 +52,7 @@ export interface HarnessState {
   parentStatusLocks: Map<string, Promise<void>>
   cancelledParents: Set<string>
   // 编排工作流共享的预算账本，键是 Coordinator run；子 run 沿 parentRunId 链继承同一实例。
-  workflowLedgers: Map<string, BudgetLedger>
+  rolloutBudgets: Map<string, RolloutBudget>
   // 本实例持有的租约及代次：只有当代次仍匹配时释放才生效，迟到的旧循环不能清掉新循环的租约。
   leasedRuns: Map<string, number>
   leaseSequence: number
@@ -84,7 +84,7 @@ export function createHarnessState(): HarnessState {
     activeChildren: new Map<string, Set<string>>(),
     parentStatusLocks: new Map<string, Promise<void>>(),
     cancelledParents: new Set<string>(),
-    workflowLedgers: new Map<string, BudgetLedger>(),
+    rolloutBudgets: new Map<string, RolloutBudget>(),
     leasedRuns: new Map<string, number>(),
     leaseSequence: 0,
     lostLeases: new Set<string>(),

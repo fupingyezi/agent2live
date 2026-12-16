@@ -136,7 +136,7 @@ describe('live2d layer agent definitions', () => {
         maxConcurrentReadOnly: 3
       },
       limits: {
-        costBudget: { meter: 'tokens', limit: 500_000 }
+        tokenBudget: 500_000
       }
     })
     expect(live2dLayerOptimizeDefinition.orchestration?.maxDepth).toBeLessThanOrEqual(3)

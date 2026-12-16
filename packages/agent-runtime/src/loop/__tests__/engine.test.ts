@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { agentOperationDtoSchema, hashCanonical } from '@agent2live/contracts'
 import { defineTool } from '../../tools/definition'
-import { createBudgetLedger } from '../../budget/ledger'
+import { createRolloutBudget } from '../../budget/rollout-budget'
 import {
   AGENT_TOOL_RESULT_MESSAGE_LIMIT,
   MAX_PARALLEL_SAFE_TOOLS,
   createRunBudget,
-  createRuntimeMediaLedger,
+  createRuntimeMediaTracker,
   runLoop,
   type LoopInput
 } from '../engine'
@@ -30,7 +30,7 @@ import type {
 import { createDefaultPolicyEngine } from '../../policy/engine'
 import type { ApprovalGate, ApprovalRequest } from '../../interaction/approval'
 import { verifyReplay } from '../../replay/rebuild'
-import { compactedToolResultText } from '../../persistence/compaction'
+import { compactedAssistantText, compactedToolResultText } from '../../persistence/compaction'
 
 const outputSchema = z.object({ answer: z.number() })
 
@@ -114,6 +114,28 @@ const noopInvocations: ToolInvocationRecorder = {
   async recordDenied() {}
 }
 
+function loopToolRegistry() {
+  const registry = createToolRegistry()
+  registry.register(
+    defineTool(
+      {
+        id: 'test.loop',
+        version: '1.0.0',
+        description: '总是请求工具',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async () => ({})
+    )
+  )
+  return registry
+}
+
 function baseInput(overrides: Partial<LoopInput> = {}) {
   const { emitter, durable, live } = emitterOf()
   const effectiveDefinition = overrides.definition ?? definition()
@@ -145,7 +167,7 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
         injected,
         history,
         runtimeMedia,
-        budgetNotice,
+        budgetReminder,
         outputContract
       }: Parameters<LoopInput['assemble']>[0]) => {
         const assembled = await assembleContext({
@@ -158,7 +180,7 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
           budgetTokens: active.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS,
           media,
           ...(runtimeMedia ? { runtimeMedia } : {}),
-          ...(budgetNotice ? { budgetNotice } : {}),
+          ...(budgetReminder ? { budgetReminder } : {}),
           ...(outputContract ? { outputContract } : {})
         })
         return {
@@ -206,20 +228,19 @@ function fixtureTool(options: FixtureToolOptions, execute: () => Promise<Record<
 }
 
 describe('createRunBudget', () => {
-  it('charges the shared ledger and reports a soft stop when the ledger is exhausted', () => {
-    const ledger = createBudgetLedger({ tokens: 10 })
-    const budget = createRunBudget(definition().limits, clock, { ledger })
+  it('charges the shared rolloutBudget and reports exhausted at the accounting boundary', () => {
+    const rolloutBudget = createRolloutBudget({ tokens: 10 })
+    const budget = createRunBudget(definition().limits, clock, { rolloutBudget })
     budget.chargeUsage({ inputTokens: 6, outputTokens: 6, costUsd: null })
-    expect(ledger.snapshot().tokens).toBe(12)
-    // 账本耗尽只触发收尾，不直接判死。
-    expect(budget.status()).toMatchObject({ stage: 'soft_stop', reason: 'ledger' })
+    expect(rolloutBudget.snapshot().tokens).toBe(12)
+    expect(budget.status()).toMatchObject({ stage: 'exhausted', reason: 'rollout_budget' })
   })
 
-  it('warns before the shared ledger is exhausted', () => {
-    const ledger = createBudgetLedger({ tokens: 100 })
-    const budget = createRunBudget(definition().limits, clock, { ledger })
+  it('warns before the shared rolloutBudget is exhausted', () => {
+    const rolloutBudget = createRolloutBudget({ tokens: 100 })
+    const budget = createRunBudget(definition().limits, clock, { rolloutBudget })
     budget.chargeUsage({ inputTokens: 80, outputTokens: 0, costUsd: null })
-    expect(budget.status()).toMatchObject({ stage: 'warning', reason: 'ledger' })
+    expect(budget.status()).toMatchObject({ stage: 'warning', reason: 'rollout_budget' })
   })
 
   it('counts steps and tool calls without ever stopping the run', () => {
@@ -248,35 +269,33 @@ describe('createRunBudget', () => {
     expect(second.snapshot()).toMatchObject({ steps: 2, toolCalls: 2, inputTokens: 10, outputTokens: 5 })
     now = 60_001
     // 起算点仍是 run 创建时间；若恢复重置墙钟，这里只经过 10 秒，不会越过 60 秒上限。
-    expect(second.status()).toMatchObject({ stage: 'hard_stop', reason: 'wall_time' })
+    expect(second.status()).toMatchObject({ stage: 'exhausted', reason: 'wall_time' })
   })
 
-  it('warns at 80% of the soft wall clock line and soft-stops at the line', () => {
+  it('warns at 80% of the wall clock and exhausts when the wall clock passes the hard line', () => {
     let now = 0
     const testClock = { now: () => now }
     const budget = createRunBudget({ maxWallTimeMs: 10_000 }, testClock, { startedAt: 0 })
-    now = 6_400
-    expect(budget.status()).toMatchObject({ stage: 'warning', reason: 'wall_time' })
+    now = 7_999
+    expect(budget.status()).toMatchObject({ stage: 'ok', reason: null })
     now = 8_000
-    expect(budget.status()).toMatchObject({ stage: 'soft_stop', reason: 'wall_time' })
+    expect(budget.status()).toMatchObject({ stage: 'warning', reason: 'wall_time' })
     now = 10_001
-    expect(budget.status()).toMatchObject({ stage: 'hard_stop', reason: 'wall_time' })
+    expect(budget.status()).toMatchObject({ stage: 'exhausted', reason: 'wall_time' })
   })
 
-  it('soft-stops at the token line and restores the recorded reason from a checkpoint', () => {
-    const budget = createRunBudget({ maxWallTimeMs: 60_000, softStopTokens: 100 }, clock, {
-      startedAt: clock.now()
-    })
-    budget.chargeUsage({ inputTokens: 60, outputTokens: 50, costUsd: null })
-    expect(budget.status()).toMatchObject({ stage: 'soft_stop', reason: 'tokens' })
-    budget.markSoftStop('tokens')
-    const restored = createRunBudget({ maxWallTimeMs: 60_000 }, clock, {
+  it('restores consecutive compaction failures from a checkpoint', () => {
+    const limits = { maxWallTimeMs: 60_000 }
+    const budget = createRunBudget(limits, clock, { startedAt: clock.now() })
+    expect(budget.recordCompactionFailure()).toBe(1)
+    expect(budget.recordCompactionFailure()).toBe(2)
+    const restored = createRunBudget(limits, clock, {
       initial: budget.snapshot(),
       startedAt: clock.now()
     })
-    // 恢复后原因固化：即使新定义未设 token 线，也直接续在收尾模式。
-    expect(restored.snapshot().softStop).toBe('tokens')
-    expect(restored.status()).toMatchObject({ stage: 'soft_stop', reason: 'tokens' })
+    expect(restored.consecutiveCompactionFailures()).toBe(2)
+    restored.resetCompactionFailures()
+    expect(restored.snapshot().consecutiveCompactionFailures).toBeUndefined()
   })
 
   it('emits an error event when the provider call fails', async () => {
@@ -353,10 +372,10 @@ describe('createRunBudget', () => {
     expect(operations.at(-1)?.operation.errorCode).toBe('AGENT_TOOL_NOT_ALLOWED')
   })
 
-  it('charges a shared ledger once per provider response and fails the next check at the limit', async () => {
+  it('charges a shared rolloutBudget once per provider response and fails the next check at the limit', async () => {
     const registry = createToolRegistry()
     registry.register(fixtureTool({ id: 'test.ping', concurrency: 'safe' }, async () => ({})))
-    const ledger = createBudgetLedger({ tokens: 5 })
+    const rolloutBudget = createRolloutBudget({ tokens: 5 })
     const { gateway, calls } = gatewayOf([
       {
         text: '',
@@ -375,36 +394,36 @@ describe('createRunBudget', () => {
       registry,
       definition: definition({ allowedTools: ['test.ping'] })
     })
-    const budget = createRunBudget(definition().limits, clock, { ledger })
+    const budget = createRunBudget(definition().limits, clock, { rolloutBudget })
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, budget })
-    expect(outcome.status).toBe('completed')
+    expect(outcome).toEqual({ status: 'failed', code: 'AGENT_BUDGET_ROLLOUT_BUDGET' })
     expect(calls).toHaveLength(2)
     // 每条 Provider 响应只记一次：1+1 与 2+2，合计 6 而不是 12。
-    expect(ledger.snapshot()).toEqual({ usd: 0, tokens: 6 })
-    expect(budget.status()).toMatchObject({ stage: 'soft_stop', reason: 'ledger' })
+    expect(rolloutBudget.snapshot()).toEqual({ usd: 0, tokens: 6 })
+    expect(budget.status()).toMatchObject({ stage: 'exhausted', reason: 'rollout_budget' })
   })
 })
 
-describe('createRuntimeMediaLedger', () => {
+describe('createRuntimeMediaTracker', () => {
   it('keeps only the newest step images and forgets older steps', () => {
-    const ledger = createRuntimeMediaLedger(2, 2)
-    ledger.push([
+    const mediaTracker = createRuntimeMediaTracker(2, 2)
+    mediaTracker.push([
       { assetId: 'a1', mimeType: 'image/png' },
       { assetId: 'a2', mimeType: 'image/png' },
       { assetId: 'a3', mimeType: 'image/png' }
     ])
-    expect(ledger.latest().map((item) => item.assetId)).toEqual(['a1', 'a2'])
-    ledger.push([{ assetId: 'b1', mimeType: 'image/png' }])
-    ledger.push([{ assetId: 'c1', mimeType: 'image/png' }])
+    expect(mediaTracker.latest().map((item) => item.assetId)).toEqual(['a1', 'a2'])
+    mediaTracker.push([{ assetId: 'b1', mimeType: 'image/png' }])
+    mediaTracker.push([{ assetId: 'c1', mimeType: 'image/png' }])
     // 只保留最近两步：第一步的 a1、a2 已随时间窗滑出。
-    expect(ledger.latest().map((item) => item.assetId)).toEqual(['b1', 'c1'])
+    expect(mediaTracker.latest().map((item) => item.assetId)).toEqual(['b1', 'c1'])
   })
 
   it('dedupes by assetId and keeps the newest label', () => {
-    const ledger = createRuntimeMediaLedger()
-    ledger.push([{ assetId: 'a1', mimeType: 'image/png', label: '旧' }])
-    ledger.push([{ assetId: 'a1', mimeType: 'image/png', label: '新' }])
-    expect(ledger.latest()).toEqual([{ assetId: 'a1', mimeType: 'image/png', label: '新' }])
+    const mediaTracker = createRuntimeMediaTracker()
+    mediaTracker.push([{ assetId: 'a1', mimeType: 'image/png', label: '旧' }])
+    mediaTracker.push([{ assetId: 'a1', mimeType: 'image/png', label: '新' }])
+    expect(mediaTracker.latest()).toEqual([{ assetId: 'a1', mimeType: 'image/png', label: '新' }])
   })
 })
 
@@ -2820,62 +2839,6 @@ describe('runLoop', () => {
     expect(calls).toHaveLength(6)
   })
 
-  it('soft-stops across the wall clock line, skips tools and completes from the wrap-up turn', async () => {
-    let now = 0
-    const testClock = { now: () => now }
-    const responses = [
-      {
-        text: '',
-        toolCalls: [{ id: 'c1', name: 'test.loop', argumentsJson: '{}' }],
-        usage: null,
-        providerRequestId: null
-      },
-      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
-    ]
-    const calls: ProviderChatInput[] = []
-    let round = 0
-    const gateway: AgentProviderGateway = {
-      async chat(input) {
-        calls.push(input)
-        round += 1
-        // 第一次响应回来时已越过 80% 软线（8000ms），本批工具不应执行。
-        if (round === 1) now = 9_000
-        const next = responses.shift()
-        if (!next) throw new Error('no more mock responses')
-        return next
-      }
-    }
-    const limits = { maxWallTimeMs: 10_000 }
-    const budget = createRunBudget(limits, testClock, { startedAt: 0 })
-    const { input, durable } = baseInput({
-      registry: loopToolRegistry(),
-      definition: definition({ allowedTools: ['test.loop'], limits })
-    })
-    const outcome = await runLoop({
-      ...(input as unknown as LoopInput),
-      gateway,
-      clock: testClock,
-      budget
-    })
-    expect(outcome.status).toBe('completed')
-    if (outcome.status !== 'completed') throw new Error('expected completion')
-    expect(outcome.output).toMatchObject({
-      kind: 'proposal',
-      degradedBy: ['budget:wall_time']
-    })
-    expect(calls).toHaveLength(2)
-    expect(calls[1]?.tools).toEqual([])
-    expect(durable.some((event) => event.kind === 'tool.call.requested')).toBe(false)
-    // 被丢弃的工具调用不写 assistant.message：事件流里不能留下没有结果的 tool_calls。
-    const assistantEvents = durable.filter((event) => event.kind === 'assistant.message')
-    expect(
-      assistantEvents.every((event) => (event.payload as { toolCalls: unknown[] }).toolCalls.length === 0)
-    ).toBe(true)
-    expect(durable.find((event) => event.kind === 'budget.soft_stop')?.payload).toMatchObject({
-      reason: 'wall_time'
-    })
-  })
-
   it('warns once near the soft line and injects the remaining budget into the next request', async () => {
     let now = 0
     const testClock = { now: () => now }
@@ -2894,7 +2857,7 @@ describe('runLoop', () => {
       async chat(input) {
         calls.push(input)
         round += 1
-        if (round === 1) now = 6_500
+        if (round === 1) now = 8_500
         const next = responses.shift()
         if (!next) throw new Error('no more mock responses')
         return next
@@ -2941,38 +2904,6 @@ describe('runLoop', () => {
       code: 'AGENT_BUDGET_WALLTIME',
       retryable: false
     })
-  })
-
-  it('resumes a soft-stopped run directly in the tool-free wrap-up turn', async () => {
-    const calls: ProviderChatInput[] = []
-    const gateway: AgentProviderGateway = {
-      async chat(input) {
-        calls.push(input)
-        return { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
-      }
-    }
-    const { input, durable } = baseInput({
-      registry: loopToolRegistry(),
-      definition: definition({ allowedTools: ['test.loop'] })
-    })
-    const budget = createRunBudget({ maxWallTimeMs: 60_000 }, clock, {
-      initial: {
-        steps: 1,
-        toolCalls: 0,
-        inputTokens: 0,
-        outputTokens: 0,
-        costUsd: 0,
-        softStop: 'ledger'
-      },
-      startedAt: clock.now()
-    })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, budget })
-    expect(outcome.status).toBe('completed')
-    if (outcome.status !== 'completed') throw new Error('expected completion')
-    expect(outcome.output).toMatchObject({ kind: 'proposal', degradedBy: ['budget:ledger'] })
-    expect(calls[0]?.tools).toEqual([])
-    // 恢复不再重复发射收尾事件：原事件已在检查点之前落链。
-    expect(durable.some((event) => event.kind === 'budget.soft_stop')).toBe(false)
   })
 
   it('maps context assembly failures to a failed outcome with a durable error', async () => {
@@ -3662,8 +3593,8 @@ describe('provider finish reason failure', () => {
   })
 })
 
-describe('budget warning tool freeze', () => {
-  it('denies a frozen high-cost tool while the budget is in warning', async () => {
+describe('budget warning reminder', () => {
+  it('does not freeze high-cost tools while the budget is in warning', async () => {
     const execute = vi.fn(async () => ({}))
     const costly = defineTool(
       {
@@ -3698,22 +3629,14 @@ describe('budget warning tool freeze', () => {
     }
     const activeDefinition = definition({
       allowedTools: ['test.costly'],
-      limits: { maxWallTimeMs: 60_000, softStopTokens: 100, budgetWarningFreezeTools: true }
+      limits: { maxWallTimeMs: 60_000, tokenBudget: 100 }
     })
-    const { input, durable } = baseInput({ registry, definition: activeDefinition })
+    const { input } = baseInput({ registry, definition: activeDefinition })
 
-    const outcome = await runLoop({
-      ...(input as unknown as LoopInput),
-      gateway,
-      budgetFrozenToolIds: new Set(['test.costly'])
-    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
 
     expect(outcome.status).toBe('completed')
-    expect(execute).not.toHaveBeenCalled()
-    const result = durable.find((event) => event.kind === 'tool.result')
-    expect(result?.payload).toMatchObject({
-      result: { ok: false, code: 'AGENT_TOOL_FROZEN_BY_BUDGET' }
-    })
+    expect(execute).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -3777,63 +3700,287 @@ describe('tool result model visibility', () => {
 
 describe('runtime media steps', () => {
   it('keeps the configured number of recent steps', () => {
-    const ledger = createRuntimeMediaLedger(undefined, 4)
+    const mediaTracker = createRuntimeMediaTracker(undefined, 4)
     for (let index = 0; index < 5; index += 1) {
-      ledger.push([{ assetId: `a${index}`, mimeType: 'image/png' }])
+      mediaTracker.push([{ assetId: `a${index}`, mimeType: 'image/png' }])
     }
-    expect(ledger.latest().map((item) => item.assetId)).toEqual(['a1', 'a2', 'a3', 'a4'])
+    expect(mediaTracker.latest().map((item) => item.assetId)).toEqual(['a1', 'a2', 'a3', 'a4'])
   })
 })
 
-describe('budget warning freeze opt-in', () => {
-  it('does not freeze when the definition does not enable it', async () => {
-    const execute = vi.fn(async () => ({}))
-    const costly = defineTool(
-      {
-        id: 'test.costly',
-        version: '1.0.0',
-        description: 'costly',
-        inputSchema: z.object({}),
-        outputSchema: z.object({}),
-        sideEffect: 'workspace-write',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      execute
-    )
+describe('context compaction ladder', () => {
+  it('folds tool results and retries assembly before failing', async () => {
     const registry = createToolRegistry()
-    registry.register(costly)
-    let turn = 0
+    registry.register(fixtureTool({ id: 'test.blob-tool', concurrency: 'safe' }, async () => ({ ok: true })))
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.blob-tool', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    let assembleCalls = 0
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.blob-tool'] }),
+      assemble: async ({ history }) => {
+        assembleCalls += 1
+        const uncompacted = history.some(
+          (message) =>
+            message.role === 'tool' &&
+            message.toolCallId === 'c1' &&
+            message.text !== compactedToolResultText('c1')
+        )
+        if (uncompacted) throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED')
+        return {
+          messages: [{ role: 'system', text: 'sys' }, { role: 'user', text: 'go' }, ...history],
+          contextHash: `h${assembleCalls}`,
+          estimatedTokens: 1,
+          truncations: []
+        }
+      }
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(durable.some((event) => event.kind === 'context.compacted')).toBe(true)
+  })
+  it('folds assistant plain text after tool results when overflow persists', async () => {
     const gateway: AgentProviderGateway = {
       async chat() {
-        turn += 1
-        return turn === 1
-          ? {
-              text: '',
-              toolCalls: [{ id: 'call_costly', name: 'test.costly', argumentsJson: '{}' }],
-              usage: { inputTokens: 90, outputTokens: 0, costUsd: null },
-              providerRequestId: null
-            }
-          : { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+        const next = responses.shift()
+        if (!next) throw new Error('no more mock responses')
+        return next
       }
     }
-    const { input } = baseInput({
-      registry,
-      definition: definition({
-        allowedTools: ['test.costly'],
-        limits: { maxWallTimeMs: 60_000, softStopTokens: 100 }
-      })
+    const responses: ProviderChatResult[] = [
+      {
+        text: '{"answer":',
+        toolCalls: [],
+        usage: null,
+        providerRequestId: null,
+        finishReason: 'length'
+      },
+      { text: '1}', toolCalls: [], usage: null, providerRequestId: null }
+    ]
+    let assembleCalls = 0
+    const { input, durable } = baseInput({
+      assemble: async ({ history }) => {
+        assembleCalls += 1
+        const uncompacted = history.some(
+          (message) =>
+            message.role === 'assistant' &&
+            (message.toolCalls?.length ?? 0) === 0 &&
+            message.text !== compactedAssistantText()
+        )
+        if (uncompacted) throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED')
+        return {
+          messages: [{ role: 'system', text: 'sys' }, { role: 'user', text: 'go' }, ...history],
+          contextHash: `h${assembleCalls}`,
+          estimatedTokens: 1,
+          truncations: []
+        }
+      }
     })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(durable.some((event) => event.kind === 'context.assistant_compacted')).toBe(true)
+  })
+})
 
+describe('context compaction breaker and overflow', () => {
+  it('does not retry compaction once the consecutive failure limit is reached', async () => {
+    const { gateway } = gatewayOf([])
+    const limits = { maxWallTimeMs: 60_000 }
+    const budget = createRunBudget(limits, clock, {
+      initial: {
+        steps: 0,
+        toolCalls: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsd: 0,
+        consecutiveCompactionFailures: 3
+      },
+      startedAt: clock.now()
+    })
+    const { input, durable } = baseInput({
+      definition: definition({ limits }),
+      assemble: async () => {
+        throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED')
+      }
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, budget })
+    expect(outcome).toEqual({ status: 'failed', code: 'CONTEXT_BUDGET_EXCEEDED' })
+    expect(
+      durable.some(
+        (event) => event.kind === 'context.compacted' || event.kind === 'context.assistant_compacted'
+      )
+    ).toBe(false)
+  })
+
+  it('compacts history and retries after a provider context overflow error', async () => {
+    const registry = createToolRegistry()
+    registry.register(fixtureTool({ id: 'test.ping', concurrency: 'safe' }, async () => ({ ok: true })))
+    let calls = 0
+    const gateway: AgentProviderGateway = {
+      async chat() {
+        calls += 1
+        if (calls === 1) {
+          return {
+            text: '',
+            toolCalls: [{ id: 'c1', name: 'test.ping', argumentsJson: '{}' }],
+            usage: null,
+            providerRequestId: null
+          }
+        }
+        if (calls === 2) {
+          throw new AgentRuntimeError('PROVIDER_INVALID_REQUEST', {
+            runId: 'arun_1',
+            retryable: false,
+            providerStatus: 400,
+            providerCode: 'context_length_exceeded',
+            providerMessage: 'maximum context length exceeded'
+          })
+        }
+        return { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const { input, durable } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.ping'] })
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(calls).toBe(3)
+    expect(durable.some((event) => event.kind === 'context.compacted')).toBe(true)
+  })
+})
+
+describe('runBudget token and USD limits', () => {
+  it('supports token and USD budgets without a default token line', () => {
+    const unbounded = createRunBudget({ maxWallTimeMs: 60_000 }, clock)
+    unbounded.chargeUsage({ inputTokens: 500_000, outputTokens: 500_000, costUsd: 0 })
+    expect(unbounded.status()).toMatchObject({ stage: 'ok', reason: null })
+    expect(unbounded.status().remainingTokens).toBeNull()
+
+    const tokens = createRunBudget({ maxWallTimeMs: 60_000, tokenBudget: 100 }, clock)
+    tokens.chargeUsage({ inputTokens: 60, outputTokens: 50, costUsd: null })
+    expect(tokens.status()).toMatchObject({ stage: 'exhausted', reason: 'tokens' })
+    expect(tokens.status().remainingTokens).toBe(0)
+
+    const usd = createRunBudget({ maxWallTimeMs: 60_000, maxBudgetUsd: 1 }, clock)
+    usd.chargeUsage({ inputTokens: 1, outputTokens: 1, costUsd: 1.5 })
+    expect(usd.status()).toMatchObject({ stage: 'exhausted', reason: 'usd' })
+  })
+
+  it('takes the lower of the definition token budget and the shared rolloutBudget limit', () => {
+    const rolloutBudget = createRolloutBudget({ tokens: 300 })
+    const budget = createRunBudget({ maxWallTimeMs: 60_000, tokenBudget: 500 }, clock, { rolloutBudget })
+    budget.chargeUsage({ inputTokens: 300, outputTokens: 0, costUsd: null })
+    expect(budget.status()).toMatchObject({ stage: 'exhausted', reason: 'rollout_budget' })
+  })
+})
+
+describe('runLoop wall clock warning behavior', () => {
+  it('warns across the wall clock warning line without blocking tools or adding an extra answer turn', async () => {
+    let now = 0
+    const testClock = { now: () => now }
+    const responses = [
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.loop', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ]
+    const calls: ProviderChatInput[] = []
+    let round = 0
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        round += 1
+        if (round === 1) now = 9_000
+        const next = responses.shift()
+        if (!next) throw new Error('no more mock responses')
+        return next
+      }
+    }
+    const limits = { maxWallTimeMs: 10_000 }
+    const budget = createRunBudget(limits, testClock, { startedAt: 0 })
+    const { input, durable } = baseInput({
+      registry: loopToolRegistry(),
+      definition: definition({ allowedTools: ['test.loop'], limits })
+    })
     const outcome = await runLoop({
       ...(input as unknown as LoopInput),
       gateway,
-      budgetFrozenToolIds: new Set(['test.costly'])
+      clock: testClock,
+      budget
     })
-
     expect(outcome.status).toBe('completed')
-    expect(execute).toHaveBeenCalledTimes(1)
+    expect(calls).toHaveLength(2)
+    expect(calls[1]?.tools.length).toBeGreaterThan(0)
+    expect(durable.some((event) => event.kind === 'budget.warning')).toBe(true)
+    expect(durable.some((event) => event.kind === 'budget.exhausted')).toBe(false)
+  })
+})
+
+describe('runLoop wall clock accounting boundary', () => {
+  it('fails at the accounting boundary when a response pushes the wall clock past the hard line', async () => {
+    let now = 0
+    const testClock = { now: () => now }
+    const calls: ProviderChatInput[] = []
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        calls.push(input)
+        now = 11_000
+        return {
+          text: '',
+          toolCalls: [{ id: 'c1', name: 'test.loop', argumentsJson: '{}' }],
+          usage: null,
+          providerRequestId: null
+        }
+      }
+    }
+    const limits = { maxWallTimeMs: 10_000 }
+    const budget = createRunBudget(limits, testClock, { startedAt: 0 })
+    const { input, durable } = baseInput({
+      registry: loopToolRegistry(),
+      definition: definition({ allowedTools: ['test.loop'], limits })
+    })
+    const outcome = await runLoop({
+      ...(input as unknown as LoopInput),
+      gateway,
+      clock: testClock,
+      budget
+    })
+    expect(outcome).toEqual({ status: 'failed', code: 'AGENT_BUDGET_WALLTIME' })
+    expect(calls).toHaveLength(1)
+    expect(durable.find((event) => event.kind === 'budget.exhausted')?.payload).toMatchObject({
+      reason: 'wall_time'
+    })
+    expect(durable.some((event) => event.kind === 'tool.call.requested')).toBe(false)
+  })
+})
+
+describe('runLoop resumed token budget', () => {
+  it('fails immediately when a resumed token budget is already exhausted, without calling the provider', async () => {
+    const { gateway, calls } = gatewayOf([])
+    const limits = { maxWallTimeMs: 60_000, tokenBudget: 100 }
+    const budget = createRunBudget(limits, clock, {
+      initial: { steps: 1, toolCalls: 0, inputTokens: 120, outputTokens: 0, costUsd: 0 },
+      startedAt: clock.now()
+    })
+    const { input, durable } = baseInput({
+      definition: definition({ limits })
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, budget })
+    expect(outcome).toEqual({ status: 'failed', code: 'AGENT_BUDGET_TOKENS' })
+    expect(calls).toHaveLength(0)
+    expect(durable.find((event) => event.kind === 'budget.exhausted')?.payload).toMatchObject({
+      reason: 'tokens'
+    })
   })
 })

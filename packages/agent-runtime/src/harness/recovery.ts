@@ -8,7 +8,6 @@ import {
   type Clock,
   type PersistedAgentEvent
 } from '../contracts'
-import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
 import type { ChunkEmitter } from '../events/emitter'
 import { verifyEventChain } from '../replay/rebuild'
 import type { SkillRuntime } from '../skills/runtime'
@@ -47,6 +46,8 @@ export interface RecoveryHost {
     allowedTools: readonly string[],
     signal: AbortSignal | null
   ): Promise<ToolRegistry>
+  /** 解析一次 run 的单次输入上下文预算。 */
+  messageBudgetTokensOf(run: AgentRunRecord, definition: AgentDefinition): Promise<number>
 }
 
 /** 恢复与中断共享实例状态：活跃控制器、取消登记与并发 resume 都在这里汇聚。 */
@@ -177,7 +178,7 @@ export async function recoverInterruptedCalls(
     }
   }
   const emitter = await deps.host.emitterFor(run)
-  const remainingContextTokens = definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
+  const remainingContextTokens = await deps.host.messageBudgetTokensOf(run, definition)
   try {
     for (const attempt of attempts) {
       if (isExternalDispatch(attempt)) {

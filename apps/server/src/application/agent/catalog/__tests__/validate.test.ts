@@ -32,7 +32,7 @@ function coordinator(id: string, childIds: string[], patch: Record<string, unkno
     kind: 'coordinator',
     limits: {
       maxWallTimeMs: 10_000,
-      costBudget: { meter: 'tokens', limit: 10_000 }
+      tokenBudget: 10_000
     },
     orchestration: {
       name: `${id} workflow`,

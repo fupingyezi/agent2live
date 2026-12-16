@@ -18,6 +18,7 @@ function state(overrides: Partial<DispatchState> = {}): DispatchState {
   return {
     dispatched: {},
     dispatchedByDefinition: {},
+    activeByDefinition: {},
     completedByDefinition: {},
     depth: 0,
     activeReadOnly: 0,
@@ -255,6 +256,34 @@ describe('checkDispatch', () => {
           })
         )
       ).toEqual({ ok: false, code: 'AGENT_DISPATCH_QUOTA_EXCEEDED' })
+    })
+  })
+})
+
+describe('dispatch stage waiting signal', () => {
+  const staged: WorkflowDefinition = {
+    ...workflow,
+    stages: [
+      { definitionId: 'analyze', minCount: 2, maxCount: 3 },
+      { definitionId: 'script', minCount: 1, maxCount: 1 }
+    ]
+  }
+
+  it('asks the caller to wait when an earlier stage has active child runs', () => {
+    expect(
+      checkDispatch(
+        staged,
+        { type: 'agent', writesCandidate: true, definitionId: 'script' },
+        state({
+          dispatchedByDefinition: { analyze: 2 },
+          activeByDefinition: { analyze: 1 },
+          completedByDefinition: { analyze: 1 }
+        })
+      )
+    ).toEqual({
+      ok: false,
+      code: 'AGENT_DISPATCH_STAGE_ORDER',
+      waitForDefinitionIds: ['analyze']
     })
   })
 })

@@ -20,10 +20,10 @@ export const SESSION_COMPACT_RATIO = 0.75
 export const SESSION_TAIL_RATIO = 0.2
 
 /**
- * 触发压缩的上下文预算比例。压缩会改写历史中段字节并打掉其后全部前缀缓存，
+ * 自动压缩阈值比例：压缩会改写历史中段字节并打掉其后全部前缀缓存，
  * 只有真正逼近窗口时才值得付这个代价；预算充裕的短 run 永不触发。
  */
-export const COMPACTION_BUDGET_RATIO = 0.85
+export const AUTO_COMPACT_THRESHOLD_RATIO = 0.85
 
 /** 文本粗估：中日韩字符按约 1.6 字符/token，其余按约 4 字符/token。 */
 export function estimateTokens(text: string): number {
@@ -59,8 +59,8 @@ export function estimateHistoryTokens(history: readonly AgentMessage[]): number 
   )
 }
 
-/** 压缩触发阈值：随上下文预算缩放，不在固定绝对额度上提前改写历史。 */
-export function compactionTriggerTokens(contextBudgetTokens?: number): number {
-  const budget = contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
-  return budget * COMPACTION_BUDGET_RATIO
+/** 自动压缩阈值：随上下文预算缩放，不在固定绝对额度上提前改写历史。 */
+export function autoCompactThresholdTokens(messageBudgetTokens?: number): number {
+  const budget = messageBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
+  return budget * AUTO_COMPACT_THRESHOLD_RATIO
 }

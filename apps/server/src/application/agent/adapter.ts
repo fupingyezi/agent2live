@@ -79,21 +79,6 @@ function createDomainBaseVerifier(
   }
 }
 
-/** warning 档默认冻结有副作用/外部成本的工具；定义需显式开启才生效。 */
-function frozenToolIdsOf(
-  handles: readonly ToolHandle[],
-  sideEffectOf: (toolId: string) => ToolSideEffect | null
-): ReadonlySet<string> {
-  return new Set(
-    handles
-      .filter((tool) => {
-        const sideEffect = sideEffectOf(tool.id)
-        return sideEffect === 'external' || sideEffect === 'workspace-write'
-      })
-      .map((tool) => tool.id)
-  )
-}
-
 interface DebugLogger {
   debug(obj: Record<string, unknown>, msg: string): void
 }
@@ -389,7 +374,6 @@ export function createAgentRuntime(input: {
     ownerId,
     toolHooks: createHostToolHooks(input.logger),
     ...(input.permissionResolver === undefined ? {} : { permissionResolver: input.permissionResolver }),
-    budgetFrozenToolIds: frozenToolIdsOf(listToolHandles(), sideEffectOf),
     ...(usesBaseVerifier ? { baseVerifier } : {}),
     ...(input.skillStore === undefined ? {} : { skillStore: input.skillStore })
   })
