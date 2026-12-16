@@ -41,6 +41,8 @@ export const layerLocateResultSchema = z
     width: z.number().int().positive(),
     height: z.number().int().positive(),
     /** 选区像素落在目标层包围盒并集内的比例；没有选区时为 null。 */
+    /** 比例仅按目标层包围盒并集计算，不代表像素 alpha 归属。 */
+    basis: z.literal('bbox'),
     insideRatio: z.number().min(0).max(1).nullable(),
     /** 选区落在目标层之外的比例，等于 1 - insideRatio。 */
     outsideRatio: z.number().min(0).max(1).nullable(),
@@ -291,6 +293,7 @@ export async function locateLayerOnArtwork(
     overlayAssetId,
     width: geometry.width,
     height: geometry.height,
+    basis: 'bbox',
     insideRatio: ratios.inside,
     outsideRatio: ratios.outside,
     layers: targets.map((item) => ({

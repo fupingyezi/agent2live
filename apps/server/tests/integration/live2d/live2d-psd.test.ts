@@ -124,6 +124,33 @@ describe('PSD parser', () => {
     }
   })
 
+  it('rejects layers whose native pixels exceed the layer pixel limit instead of scaling them', () => {
+    const width = 2049
+    const height = 8
+    const data = new Uint8ClampedArray(width * height * 4)
+    data.fill(200)
+    const bytes = writePsdBuffer(
+      {
+        width,
+        height,
+        children: [
+          {
+            name: 'wide-layer',
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+            imageData: { width, height, data }
+          }
+        ]
+      },
+      { noBackground: true }
+    )
+    const error = readParseError(() => parsePsdBytes({ bytes }))
+    expect(error.code).toBe('LIVE2D_PSD_LIMIT_EXCEEDED')
+    expect(error.details).toMatchObject({ limit: 'width', value: width, max: 2048 })
+  })
+
   it('is deterministic for identical bytes', () => {
     const bytes = tinyPsdBytes()
     const first = parsePsdBytes({ bytes })

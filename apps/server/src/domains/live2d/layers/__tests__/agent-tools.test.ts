@@ -3,8 +3,10 @@ import sharp from 'sharp'
 import { live2dLayerDocumentStateSchema, sha256Hex } from '@agent2live/contracts'
 import {
   createLayerAssetGenerateCallback,
+  cropLayerImage,
   inspectSelectionMask,
   layerSelectionInspectInputSchema,
+  readLayerDocumentSummary,
   type LayerAgentToolDeps,
   type LayerAssetGenerateCallbackDeps
 } from '../agent-tools'
@@ -257,5 +259,58 @@ describe('layerSelectionInspectInputSchema', () => {
         selectionLayerId: null
       }).selectionLayerId
     ).toBeNull()
+  })
+})
+
+describe('layer pixel access', () => {
+  it('exposes pixelAssetId in the summary and crops native pixels into a generated asset', async () => {
+    const pixelBytes = await sharp({
+      create: { width: 20, height: 30, channels: 4, background: { r: 100, g: 40, b: 20, alpha: 1 } }
+    })
+      .png()
+      .toBuffer()
+    const ingested: Array<{ bytes: Buffer; sourceRef: string }> = []
+    const assets = {
+      openContent(assetId: string) {
+        expect(assetId).toBe('ast_pixel')
+        return {
+          asset: { id: assetId, mediaType: 'image/png', width: 20, height: 30 },
+          bytes: pixelBytes
+        }
+      },
+      getAsset(assetId: string) {
+        expect(assetId).toBe('ast_pixel')
+        return { id: assetId, mediaType: 'image/png', width: 20, height: 30 }
+      },
+      async ingestGenerated(input: { bytes: Buffer; sourceRef: string; mimeType: string }) {
+        ingested.push({ bytes: input.bytes, sourceRef: input.sourceRef })
+        return { asset: { id: 'ast_crop', mediaType: input.mimeType, width: 10, height: 10 } }
+      }
+    } as unknown as LayerAgentToolDeps['assets']
+    const state = layerState()
+    state.items[0] = { ...state.items[0]!, pixelAssetId: 'ast_pixel' }
+    const documents = {
+      get() {
+        return { id: 'doc_layers', kind: 'layers', live2dProjectVersionId: 'ver_1', state }
+      }
+    } as unknown as LayerAgentToolDeps['documents']
+    const summary = readLayerDocumentSummary(documents, { documentId: 'doc_layers' })
+    expect(summary.items[0]).toMatchObject({ pixelAssetId: 'ast_pixel', hasPixelAsset: true })
+    const crop = await cropLayerImage(
+      { documents, assets },
+      { documentId: 'doc_layers', layerId: 'l_arm', region: [2, 3, 12, 13] }
+    )
+    expect(crop).toMatchObject({
+      schemaVersion: 'live2d-layer-crop/1',
+      assetId: 'ast_crop',
+      sourceAssetId: 'ast_pixel',
+      sourceWidth: 20,
+      sourceHeight: 30,
+      width: 10,
+      height: 10,
+      region: [2, 3, 12, 13]
+    })
+    expect(ingested[0]?.sourceRef).toBe('live2d-layer-crop:doc_layers')
+    expect(ingested[0]?.bytes.byteLength).toBeGreaterThan(0)
   })
 })

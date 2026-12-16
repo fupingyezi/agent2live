@@ -8,6 +8,7 @@ import {
   LAYER_SELECTION_INSPECT_TOOL_ID,
   LAYER_LOCATE_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
+  LAYER_CROP_TOOL_ID,
   LAYER_ASSET_GENERATE_TOOL_ID,
   createLayerAgentToolHandles,
   type LayerAgentToolDeps
@@ -218,7 +219,8 @@ describe('live2d layer agent tools', () => {
       LAYER_SELECTION_INSPECT_TOOL_ID,
       LAYER_LOCATE_TOOL_ID,
       LAYER_PREVIEW_TOOL_ID,
-      LAYER_ASSET_GENERATE_TOOL_ID
+      LAYER_ASSET_GENERATE_TOOL_ID,
+      LAYER_CROP_TOOL_ID
     ])
     const specs = handles.map((handle) => toolSpecOfHandle(handle))
     expect(specs[0]).toMatchObject({
@@ -247,6 +249,13 @@ describe('live2d layer agent tools', () => {
       sideEffect: 'external',
       approval: 'always',
       concurrency: 'exclusive',
+      scope: { kinds: ['live2dDocument'], requiresBase: true }
+    })
+    expect(specs[5]).toMatchObject({
+      id: LAYER_CROP_TOOL_ID,
+      sideEffect: 'proposal',
+      approval: 'never',
+      concurrency: 'safe',
       scope: { kinds: ['live2dDocument'], requiresBase: true }
     })
     for (const handle of handles) {

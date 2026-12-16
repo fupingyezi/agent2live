@@ -229,14 +229,19 @@ function renderLayerPreview(pixels: PixelData | undefined): Buffer {
   return encodePng(width, height, resampleRgba(pixels, width, height))
 }
 
-/** 像素资产保留图层原生分辨率，仅在超过单层边长上限时等比缩小。 */
-function renderLayerPixels(pixels: PixelData | undefined): Buffer | null {
+/**
+ * 像素资产必须保持图层原生分辨率：超过单层边长上限时直接拒绝导入，
+ * 不静默缩放导致 bbox、声明尺寸和实际像素三者不一致。
+ */
+function renderLayerPixels(pixels: PixelData | undefined, limits: PsdLimits): Buffer | null {
   if (pixels === undefined || pixels.width <= 0 || pixels.height <= 0) return null
-  const size = fitEdge(pixels.width, pixels.height, LAYER_PIXEL_MAX_EDGE)
+  const maxEdge = Math.min(LAYER_PIXEL_MAX_EDGE, limits.maxWidth, limits.maxHeight)
+  if (pixels.width > maxEdge) throw limitExceeded('width', pixels.width, maxEdge)
+  if (pixels.height > maxEdge) throw limitExceeded('height', pixels.height, maxEdge)
   return encodePng(
-    size.width,
-    size.height,
-    resampleRgba(pixels, size.width, size.height),
+    pixels.width,
+    pixels.height,
+    resampleRgba(pixels, pixels.width, pixels.height),
     PIXEL_PNG_DEFLATE_LEVEL
   )
 }
@@ -435,7 +440,7 @@ function normalizeLayer(
   }
   budget.decodedPixels = projected
   const preview = renderLayerPreview(pixels)
-  const pixel = renderLayerPixels(pixels)
+  const pixel = renderLayerPixels(pixels, limits)
   delete layer.rawData
   delete layer.imageData
   if (layer.mask) delete layer.mask.imageData

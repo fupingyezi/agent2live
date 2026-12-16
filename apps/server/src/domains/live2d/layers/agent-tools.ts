@@ -33,6 +33,8 @@ export const LAYER_PREVIEW_TOOL_ID = 'layer.preview'
 
 export const LAYER_ASSET_GENERATE_TOOL_ID = 'asset.generate'
 
+export const LAYER_CROP_TOOL_ID = 'layer.crop'
+
 const entityIdSchema = z.string().min(1).max(64)
 
 const readTimeoutMs = 10_000
@@ -100,6 +102,7 @@ export interface LayerDocumentSummaryItem {
   opacity: number
   locked: boolean
   hasPixelAsset: boolean
+  pixelAssetId?: string
 }
 
 /** 摘要只暴露索引与目标层缩略图，不携带完整状态或原始 PSD 引用。 */
@@ -121,7 +124,8 @@ export const layerDocumentSummarySchema = z
             visible: z.boolean(),
             opacity: z.number().min(0).max(1),
             locked: z.boolean(),
-            hasPixelAsset: z.boolean()
+            hasPixelAsset: z.boolean(),
+            pixelAssetId: entityIdSchema.optional()
           })
           .strict()
       )
@@ -193,6 +197,110 @@ export const layerGeneratedAssetSchema = z
   .strict()
 
 export type LayerGeneratedAsset = z.infer<typeof layerGeneratedAssetSchema>
+
+export const layerCropInputSchema = z
+  .object({
+    documentId: entityIdSchema,
+    layerId: entityIdSchema,
+    region: z
+      .tuple([
+        z.number().int().nonnegative(),
+        z.number().int().nonnegative(),
+        z.number().int().nonnegative(),
+        z.number().int().nonnegative()
+      ])
+      .optional()
+  })
+  .strict()
+
+export type LayerCropInput = z.infer<typeof layerCropInputSchema>
+
+export const layerCropResultSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-layer-crop/1'),
+    documentId: entityIdSchema,
+    layerId: entityIdSchema,
+    assetId: entityIdSchema,
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    sourceAssetId: entityIdSchema,
+    sourceWidth: z.number().int().positive(),
+    sourceHeight: z.number().int().positive(),
+    region: z.tuple([
+      z.number().int().nonnegative(),
+      z.number().int().nonnegative(),
+      z.number().int().nonnegative(),
+      z.number().int().nonnegative()
+    ])
+  })
+  .strict()
+
+export type LayerCropResult = z.infer<typeof layerCropResultSchema>
+
+/** 裁剪只生成查看证据，不改变图层像素；宿主在登记前限制最大边，避免把整层原图重复塞入模型。 */
+export async function cropLayerImage(
+  deps: Pick<LayerAgentToolDeps, 'documents' | 'assets'>,
+  input: LayerCropInput
+): Promise<LayerCropResult> {
+  const document = deps.documents.get(input.documentId)
+  if (document.kind !== 'layers') {
+    throw new AppError('REQUEST_INVALID', { reason: 'layer.crop requires a layers document' })
+  }
+  const parsed = live2dLayerDocumentStateSchema.safeParse(document.state)
+  if (!parsed.success) {
+    throw new AppError('REQUEST_INVALID', { reason: 'layers document has no valid layer state' })
+  }
+  const item = parsed.data.items.find((candidate) => candidate.id === input.layerId)
+  if (item === undefined) {
+    throw new AppError('REQUEST_INVALID', { reason: `layer id is not in the document: ${input.layerId}` })
+  }
+  const sourceAssetId = item.pixelAssetId ?? item.previewAssetId
+  const source = deps.assets.openContent(sourceAssetId)
+  const metadata = await sharp(source.bytes, { failOn: 'error' }).metadata()
+  const sourceWidth = metadata.width ?? 0
+  const sourceHeight = metadata.height ?? 0
+  if (sourceWidth <= 0 || sourceHeight <= 0) {
+    throw new AppError('REQUEST_INVALID', { reason: 'layer image has no dimensions' })
+  }
+  const region = input.region ?? [0, 0, sourceWidth, sourceHeight]
+  if (
+    region[0] >= region[2] ||
+    region[1] >= region[3] ||
+    region[2] > sourceWidth ||
+    region[3] > sourceHeight
+  ) {
+    throw new AppError('REQUEST_INVALID', { reason: 'layer crop region is outside the layer image' })
+  }
+  const cropWidth = region[2] - region[0]
+  const cropHeight = region[3] - region[1]
+  const maxEdge = 1024
+  const fit = Math.min(1, maxEdge / Math.max(cropWidth, cropHeight))
+  const width = Math.max(1, Math.round(cropWidth * fit))
+  const height = Math.max(1, Math.round(cropHeight * fit))
+  const bytes = await sharp(source.bytes, { failOn: 'error' })
+    .extract({ left: region[0], top: region[1], width: cropWidth, height: cropHeight })
+    .resize(width, height, { fit: 'fill' })
+    .png()
+    .toBuffer()
+  const ingested = await deps.assets.ingestGenerated({
+    bytes,
+    mimeType: 'image/png',
+    sourceRef: `live2d-layer-crop:${document.id}`,
+    modelRef: `live2d-layer-crop@${width}x${height}`
+  })
+  return {
+    schemaVersion: 'live2d-layer-crop/1',
+    documentId: document.id,
+    layerId: item.id,
+    assetId: ingested.asset.id,
+    width,
+    height,
+    sourceAssetId,
+    sourceWidth,
+    sourceHeight,
+    region
+  }
+}
 
 /** 回传只接受三种位图；其它媒体类型不声明，模型不会收到无法解码的字节。 */
 function imageMimeTypeOf(mediaType: string): 'image/png' | 'image/jpeg' | 'image/webp' | null {
@@ -286,17 +394,15 @@ function requireKnownLayerIds(
   }
 }
 
-function operationsLayerIds(operations: readonly LayerOperation[]): string[] {
-  return operations.flatMap((operation) =>
-    operation.type === 'add_layer' ? [operation.layer.id] : [operation.layerId]
-  )
+function existingTargetLayerIds(operations: readonly LayerOperation[]): string[] {
+  return operations.flatMap((operation) => (operation.type === 'add_layer' ? [] : [operation.layerId]))
 }
 
-/** 预览与生成的作用域额外拒绝未知图层与不可执行的操作批次，避免先渲染再失败。 */
+/** 预览与生成的作用域额外拒绝未知图层与不可执行的操作批次，避免先渲染再失败。新增层由批量校验负责。 */
 function validatePreviewInput(state: Live2DLayerDocumentState, value: unknown): void {
   const parsed = layerPreviewInputSchema.safeParse(value)
   if (!parsed.success || parsed.data.operations === undefined) return
-  requireKnownLayerIds(state, operationsLayerIds(parsed.data.operations), LAYER_PREVIEW_TOOL_ID)
+  requireKnownLayerIds(state, existingTargetLayerIds(parsed.data.operations), LAYER_PREVIEW_TOOL_ID)
   const validation = validateLayerOperations(state, parsed.data.operations, { actor: 'ai' })
   if (!validation.valid) {
     throw new Error(`${LAYER_PREVIEW_TOOL_ID} cannot render invalid operations`)
@@ -338,7 +444,8 @@ export function readLayerDocumentSummary(
     visible: item.visible,
     opacity: item.opacity,
     locked: item.locked,
-    hasPixelAsset: item.pixelAssetId !== undefined
+    hasPixelAsset: item.pixelAssetId !== undefined,
+    ...(item.pixelAssetId === undefined ? {} : { pixelAssetId: item.pixelAssetId })
   }))
   return {
     schemaVersion: 'live2d-layer-summary/1',
@@ -559,6 +666,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       outputSchema: layerGeneratedAssetSchema,
       sideEffect: 'external',
       approval: 'always',
+      capabilities: ['network'],
       scope: layersDocumentScope(input.documents, LAYER_ASSET_GENERATE_TOOL_ID, {
         validate: (state, value) => validateGenerateInput(input.assets, state, value)
       }),
@@ -581,7 +689,34 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
     async (value, context) => input.generateAsset(value, { runId: context.runId, signal: context.signal })
   )
 
-  return [readDocument, inspectSelection, locateLayer, previewLayer, generateAsset]
+  const cropLayer = defineTool(
+    {
+      id: LAYER_CROP_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description: '按可选区域裁剪目标图层的原生像素或预览图，返回可查看的裁剪资产与原始尺寸。',
+      inputSchema: layerCropInputSchema,
+      outputSchema: layerCropResultSchema,
+      sideEffect: 'proposal',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, LAYER_CROP_TOOL_ID, {
+        validate: (state, value) => {
+          const parsed = layerCropInputSchema.safeParse(value)
+          if (parsed.success) requireKnownLayerIds(state, [parsed.data.layerId], LAYER_CROP_TOOL_ID)
+        }
+      }),
+      timeoutMs: previewTimeoutMs,
+      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+      concurrency: 'safe',
+      mediaOutputs: (output) => {
+        const parsed = layerCropResultSchema.safeParse(output)
+        if (!parsed.success) return []
+        return [{ assetId: parsed.data.assetId, mimeType: 'image/png' as const, label: '图层裁剪' }]
+      }
+    },
+    async (value) => cropLayerImage(input, value)
+  )
+
+  return [readDocument, inspectSelection, locateLayer, previewLayer, generateAsset, cropLayer]
 }
 
 /**

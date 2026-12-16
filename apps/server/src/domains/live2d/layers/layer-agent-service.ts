@@ -139,6 +139,7 @@ export class LayerAgentService {
       throw new AppError('PROVIDER_NOT_CONFIGURED', {})
     }
     const sourceArtAssetId = this.sourceArtOf(version.id)
+    const pinnedConstraints = this.pinnedConstraintsOf(document.id)
     const context: Record<string, unknown> = {
       projectVersionId: version.id,
       documentId: document.id,
@@ -149,6 +150,7 @@ export class LayerAgentService {
       // 原画锚点只在运行创建时解析一次：中途被替换也不会改变对齐基准。
       ...(sourceArtAssetId === null ? {} : { sourceArtAssetId }),
       targetLayerIds,
+      ...(pinnedConstraints.length === 0 ? {} : { pinnedConstraints }),
       baseRowVersion: document.rowVersion,
       baseContentHash: document.contentHash
     }
@@ -252,6 +254,28 @@ export class LayerAgentService {
     const state: unknown = preparation.state
     if (!isRecord(state)) return null
     return preparationLayerArtAssetId(state)
+  }
+
+  /** 最近已接受的图层改动作为不可回退边界随运行冻结；没有历史时返回空。 */
+  private pinnedConstraintsOf(documentId: string): Array<Record<string, unknown>> {
+    const accepted = this.deps.editRuns
+      .listForDocument(documentId)
+      .filter((run) => run.status === 'accepted')
+      .slice(0, 5)
+    return accepted.map((run) => {
+      const targetLayerIds = Array.isArray(run.context['targetLayerIds'])
+        ? run.context['targetLayerIds'].filter((id): id is string => typeof id === 'string')
+        : []
+      const selectionMaskAssetId =
+        typeof run.context['selectionMaskAssetId'] === 'string' ? run.context['selectionMaskAssetId'] : null
+      return {
+        editRunId: run.id,
+        intent: run.intent,
+        targetLayerIds,
+        selectionMaskAssetId,
+        summary: typeof run.evidence['summary'] === 'string' ? run.evidence['summary'].slice(0, 500) : null
+      }
+    })
   }
 
   private async finalizeRun(runId: string): Promise<void> {
