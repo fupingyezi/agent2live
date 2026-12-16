@@ -1251,6 +1251,39 @@ describe('agent approval routes', () => {
     })
   })
 
+  it('returns a descendant pending approval when queried from the root run', async () => {
+    const { base, store } = await startApp()
+    const rootId = await insertWaitingRun(store)
+    const childId = await insertChildRun(store, rootId, 1)
+    const approvalId = newId('agentApproval')
+    await store.createApproval({
+      id: approvalId,
+      runId: childId,
+      toolCallRecordId: 'atin_child',
+      toolId: 'asset.generate',
+      toolCallId: 'call-child',
+      status: 'pending',
+      requiresProof: false,
+      inputHash: 'a'.repeat(64),
+      stateHash: 'b'.repeat(64),
+      contentHash: 'c'.repeat(64),
+      createdAt: 1000,
+      resolvedAt: null
+    })
+
+    const response = await fetch(`${base}/api/v1/agent-runs/${rootId}/approvals/pending`, {
+      headers: { authorization: 'Bearer t' }
+    })
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      id: approvalId,
+      runId: childId,
+      toolId: 'asset.generate',
+      status: 'pending'
+    })
+  })
+
   it('returns null once the run has no pending approval', async () => {
     const { base, store } = await startApp()
     const { approvalId, runId } = await seedApproval(store)

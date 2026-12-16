@@ -366,21 +366,22 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   const paused = runStatus === 'waiting_user' || runStatus === 'waiting_approval'
   const progressLine = runView.headline ?? ACTIVE_STATUS_PROGRESS[runStatus] ?? null
 
-  // 运行只暴露审批 id 之外的进度字段；挂起审批按 run 查询，按钮出现前无需理解工具绑定。
+  // 审批可能来自当前 run 或正在等待的子 run；父级等待子任务时也要展示并轮询。
+  const approvalWaiting = runStatus === 'waiting_approval' || runStatus === 'waiting_child'
   const pendingApprovalQuery = useQuery({
     queryKey: queryKeys.pendingApproval(runId),
     queryFn: ({ signal }) => getPendingAgentApproval(runId, signal),
-    enabled: runStatus === 'waiting_approval'
+    enabled: approvalWaiting,
+    refetchInterval: runStatus === 'waiting_child' ? 2_000 : false
   })
   const pendingApproval = pendingApprovalQuery.data ?? null
-  const pendingApprovals: AgentRunPanelApproval[] =
-    runStatus !== 'waiting_approval'
-      ? []
-      : approvals.length > 0
-        ? approvals
-        : pendingApproval
-          ? [approvalPanelEntry(pendingApproval)]
-          : []
+  const pendingApprovals: AgentRunPanelApproval[] = !approvalWaiting
+    ? []
+    : approvals.length > 0
+      ? approvals
+      : pendingApproval
+        ? [approvalPanelEntry(pendingApproval)]
+        : []
 
   const runAction = async (action: string, operation: () => Promise<unknown>): Promise<void> => {
     setBusyAction(action)
@@ -472,7 +473,7 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
               tone="warning"
               icon={<ShieldAlert size={16} />}
               title="需要许可"
-              meta="本次任务内有效"
+              meta="仅本次调用有效"
               actions={
                 <>
                   <Button

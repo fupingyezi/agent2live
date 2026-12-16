@@ -323,7 +323,7 @@ describe('live2d layer document candidate', () => {
 })
 
 describe('live2d layer agent registration', () => {
-  it('registers the import tool as a read-only, base-bound layers tool', async () => {
+  it('registers the import tool as a workspace-write, base-bound layers tool', async () => {
     const { ctx, seed } = await fixture()
     try {
       const asset = await ingest(ctx, fixturePsdBytes(), 'character.psd')
@@ -332,7 +332,7 @@ describe('live2d layer agent registration', () => {
       const spec = toolSpecOfHandle(tool)
       expect(spec).toMatchObject({
         id: LAYERS_IMPORT_PSD_TOOL_ID,
-        sideEffect: 'read',
+        sideEffect: 'workspace-write',
         approval: 'never',
         scope: { kinds: ['live2dDocument'], requiresBase: true }
       })

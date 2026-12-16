@@ -243,6 +243,8 @@ export interface AgentStore extends AgentRunStore, EventSink, AgentEventBus {
   countQueuedRunInputs(runId: string): Promise<number>
   /** 启动扫描的输入：所有仍可能推进的 run，按创建时间升序排列。 */
   listNonTerminalRuns(): Promise<AgentRunRecord[]>
+  /** 查询根 run 及其后代树中最早的待审批项，供父运行 UI 展示子任务审批。 */
+  findPendingApprovalInTree(runId: string): Promise<PendingApproval | null>
   commitInterruption(input: InterruptionCommit): Promise<boolean>
 }
 
@@ -1584,6 +1586,24 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     return row ? toApproval(row) : null
   }
 
+  async function findPendingApprovalInTree(runId: string): Promise<PendingApproval | null> {
+    const row = db
+      .prepare(
+        `with recursive tree(id) as (
+           select id from agent_runs where id = ?
+           union all
+           select r.id from agent_runs r join tree t on r.parent_run_id = t.id
+         )
+         select a.* from agent_approvals a
+         join tree t on a.run_id = t.id
+         where a.status = 'pending'
+         order by a.created_at asc, a.id asc
+         limit 1`
+      )
+      .get(runId) as ApprovalRow | undefined
+    return row ? toApproval(row) : null
+  }
+
   async function createApprovalProof(record: ApprovalProofRecord): Promise<void> {
     insertApprovalProof(record)
   }
@@ -1720,6 +1740,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     resolveApproval,
     expireApproval,
     findPendingApproval,
+    findPendingApprovalInTree,
     createApprovalProof,
     findApprovalProof,
     findApprovalProofByApproval,

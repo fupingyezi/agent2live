@@ -600,7 +600,7 @@ describe('live2d preparation tools', () => {
     }
   })
 
-  it('keeps reads unapproved and gates image generation behind approval', () => {
+  it('keeps preparation tools user-authorized without per-call approval', () => {
     const { handles } = tools()
     const inspect = specOf(handles[0]!)
     const observe = specOf(handles[1]!)
@@ -627,7 +627,7 @@ describe('live2d preparation tools', () => {
     expect(generate).toMatchObject({
       id: IMAGE_GENERATE_TOOL_ID,
       sideEffect: 'external',
-      approval: 'always',
+      approval: 'never',
       timeoutMs: 300_000,
       maxOutputBytes: 65_536,
       concurrency: 'exclusive',

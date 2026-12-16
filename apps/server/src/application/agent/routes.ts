@@ -353,7 +353,7 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     const runId = runIdOf(request)
     const run = await callHarness(() => deps.harness.getRun(runId))
     if (!run) throw new AppError('AGENT_RUN_NOT_FOUND')
-    const approval = await deps.store.findPendingApproval(runId)
+    const approval = await deps.store.findPendingApprovalInTree(runId)
     return approval ? toApprovalDto(approval) : null
   })
 

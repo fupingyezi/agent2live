@@ -391,6 +391,32 @@ describe('AgentRunPanel', () => {
     expect(queryApi.getPendingAgentApproval).toHaveBeenCalledWith('run_1', expect.anything())
   })
 
+  it('loads a child approval while the root run is waiting for children', async () => {
+    const user = userEvent.setup()
+    queryApi.getPendingAgentApproval.mockResolvedValue({
+      id: 'approval_child',
+      runId: 'run_child',
+      toolId: 'asset.generate',
+      status: 'pending',
+      requiresProof: false,
+      createdAt: '2026-11-27T08:00:00.000Z',
+      resolvedAt: null
+    })
+    setHook({ run: makeRun({ status: 'waiting_child' }) })
+
+    renderPanel()
+
+    expect(await screen.findByRole('button', { name: '允许' })).toBeInTheDocument()
+    expect(screen.getByText(/仅本次调用有效/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '允许' }))
+
+    await waitFor(() => {
+      expect(agentApi.decideAgentApproval).toHaveBeenCalledWith('approval_child', {
+        decision: 'approved'
+      })
+    })
+  })
+
   it('does not show approval controls when the pending lookup is empty', async () => {
     setHook({ run: makeRun({ status: 'waiting_approval' }) })
 
