@@ -36,6 +36,7 @@ import {
 } from './import-tools'
 import {
   LAYER_ASSET_GENERATE_TOOL_ID,
+  LAYER_CROP_TOOL_ID,
   LAYER_DOCUMENT_READ_TOOL_ID,
   LAYER_LOCATE_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
@@ -61,7 +62,7 @@ export const LIVE2D_LAYER_AGENT_WORKFLOW_NAME = 'live2d-layer-optimize'
 
 export const LIVE2D_LAYER_AGENT_SKILL_ID = 'psd-layer-canvas-assistant'
 
-export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.0.1'
+export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.0.2'
 
 export const LIVE2D_LAYERS_ANALYSIS_PROPOSAL_SCHEMA = 'live2d-layer-analysis/1'
 
@@ -81,6 +82,7 @@ export const LAYER_SCRIPT_TOOL_IDS = [
   LAYER_SELECTION_INSPECT_TOOL_ID,
   LAYER_LOCATE_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
+  LAYER_CROP_TOOL_ID,
   LAYER_ASSET_GENERATE_TOOL_ID,
   SANDBOX_APPEND_SCRIPT_TOOL_ID,
   SANDBOX_EXECUTE_TOOL_ID
@@ -167,6 +169,9 @@ interface LayerAgentSnapshotView {
   baseRowVersion: number | null
   baseContentHash: string | null
   pendingOperations: LayerOperation[] | null
+  pinnedConstraints: unknown
+  task: string | null
+  label: string | null
   layersState: Record<string, unknown> | null
 }
 
@@ -206,6 +211,9 @@ function viewOf(snapshot: unknown): LayerAgentSnapshotView {
     baseRowVersion: record === null ? null : integerOf(record.baseRowVersion),
     baseContentHash: record === null ? null : stringOf(record.baseContentHash),
     pendingOperations: pending !== null && pending.success ? pending.data : null,
+    pinnedConstraints: record === null ? null : (record.pinnedConstraints ?? null),
+    task: record === null ? null : stringOf(record.task),
+    label: record === null ? null : stringOf(record.label),
     layersState: layers === null ? null : recordOf(layers.state)
   }
 }
@@ -216,6 +224,8 @@ function taskSection(view: LayerAgentSnapshotView): ContextSection {
     kind: 'summary',
     text: [
       `intent=${view.intent ?? NOT_AVAILABLE}`,
+      ...(view.task === null ? [] : [`task=${view.task}`]),
+      ...(view.label === null ? [] : [`label=${view.label}`]),
       `documentId=${view.documentId ?? NOT_AVAILABLE} kind=${view.documentKind ?? NOT_AVAILABLE}`,
       `projectVersionId=${view.projectVersionId ?? NOT_AVAILABLE}`,
       `baseRowVersion=${view.baseRowVersion === null ? NOT_AVAILABLE : String(view.baseRowVersion)}`,
@@ -254,7 +264,8 @@ function layerIndexSection(view: LayerAgentSnapshotView): ContextSection {
         `visible=${String(item.visible)}`,
         `opacity=${item.opacity}`,
         `locked=${String(item.locked)}`,
-        `blend=${item.blendMode}`
+        `blend=${item.blendMode}`,
+        `pixelAssetId=${item.pixelAssetId ?? NOT_AVAILABLE}`
       ].join(' ')
     )
   ]
@@ -267,6 +278,15 @@ function proposalSection(view: LayerAgentSnapshotView): ContextSection | null {
     id: 'proposal',
     kind: 'summary',
     text: JSON.stringify({ operations: view.pendingOperations })
+  }
+}
+
+function pinnedSection(view: LayerAgentSnapshotView): ContextSection | null {
+  if (!Array.isArray(view.pinnedConstraints) || view.pinnedConstraints.length === 0) return null
+  return {
+    id: 'pinned',
+    kind: 'summary',
+    text: JSON.stringify({ pinnedConstraints: view.pinnedConstraints })
   }
 }
 
@@ -305,9 +325,11 @@ function layerAgentProjection(id: string, version: string): ContextProjection {
     project({ snapshot }): ContextSection[] {
       const view = viewOf(snapshot)
       const proposal = proposalSection(view)
+      const pinned = pinnedSection(view)
       return [
         taskSection(view),
         layerIndexSection(view),
+        ...(pinned === null ? [] : [pinned]),
         ...(proposal === null ? [] : [proposal]),
         sampleSection(view)
       ]
@@ -322,6 +344,7 @@ const COORDINATOR_SYSTEM_POLICY = [
   'Then use exactly one script author with writesCandidate=true, followed by validators for deterministic and visual verification.',
   'Return the final proposal assembled from the script operations and verifier evidence.',
   'Every dispatch context must repeat the frozen task keys: projectVersionId, documentId, documentKind, intent, selectionMaskAssetId, selectionLayerId, targetLayerIds, baseRowVersion and baseContentHash.',
+  'When dispatching verifier children, include the proposed operations array from the script result in each dispatch context as operations.',
   'When selectionMaskAssetId is unavailable, the target layers are the full selection scope; keep both mask fields null and do not ask children to inspect a missing mask.',
   'When selectionMaskAssetId is present but selectionLayerId is null, the mask uses document coordinates and can span multiple layers.',
   'Never send the whole PSD or the raw document state to any model; only thumbnails, the selection mask and the layer index are available.',
@@ -351,10 +374,11 @@ const ANALYZE_SYSTEM_POLICY = [
 const SCRIPT_SYSTEM_POLICY = [
   'You are the Live2D layer script author for one layers document.',
   'Follow the bound layer skill: keep the user selection, pinned constraints and locked layers unchanged.',
-  'Call layer.locate with the target layer ids, selectionLayerId and the selection mask when you need to know where the selection sits on the artwork; a non-zero outsideRatio means part of the selection belongs to other layers.',
+  'Call layer.locate with the target layer ids, selectionLayerId and the selection mask when you need to know where the selection sits on the artwork; outsideRatio is only bounding-box coverage; zero does not prove pixels belong to the target layer, so inspect layer crops or alpha when ownership matters.',
   'If selectionLayerId is null, pass the document-space mask to layer.locate without inventing a layer origin.',
   'If the selection mask is unavailable, the target layers are the full edit scope; do not call mask-based locate and do not modify layers outside targetLayerIds.',
   'Write scripts longer than roughly 4,000 characters in multiple small sandbox.append_script chunks, then call sandbox.execute_script once without repeating the source. Keep each chunk comfortably below the Provider output limit.',
+  'The script must export async function main(ctx), read staged inputs from ctx.inputs, write outputs via ctx.output(name), and return { outputs: [{ name, mediaType }], notes }. The host computes hashes and returns assetIds in the tool result; use those returned assetIds in declarative operations.',
   'Call sandbox.execute_script exactly once with the smallest inputs: only selected crops, layer thumbnails and the selection mask; never the whole PSD.',
   'The script must not use the network, child processes or package installation, and must only write files under its output directory.',
   'After the sandbox run, call layer.preview with your declarative operations and return the preview asset ids as evidence.',
@@ -421,7 +445,8 @@ const ANALYZE_TOOLS = [
   LAYER_DOCUMENT_READ_TOOL_ID,
   LAYER_SELECTION_INSPECT_TOOL_ID,
   LAYER_LOCATE_TOOL_ID,
-  LAYER_PREVIEW_TOOL_ID
+  LAYER_PREVIEW_TOOL_ID,
+  LAYER_CROP_TOOL_ID
 ] as const
 
 /** 分析、脚本与验证子定义都不再声明编排，工作流只有一层派发。 */

@@ -45,6 +45,7 @@ preview_ready -> accepted | rejected
 - 在沙箱运行目录中创建随机子目录，并在其中生成脚本。
 - 进程只能访问只读输入目录与该次运行的可写输出目录。
 - 禁止安装包、读取凭据和发起网络请求。
+- 脚本导出 `async function main(ctx)`，从 `ctx.inputs` 读取输入、用 `ctx.output(name)` 写输出，并返回 `{ outputs, notes }`；宿主计算 hash 并返回带 `assetId` 的 manifest。
 - 脚本执行墙钟上限 150 秒，超时按失败收敛，不自动重试。
 - 需要诊断时记录脚本 hash 和结构化错误码。
 - 运行终态（accepted、rejected、failed、stale 或 blocked）后删除脚本和工作文件。

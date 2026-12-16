@@ -1,7 +1,7 @@
 {
   "schemaVersion": "skill-manifest/1",
   "id": "psd-layer-canvas-assistant",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "title": "PSD 图层画布助手",
   "description": "约束图层候选生成、像素修改与预览证据。",
   "instructions": "instructions.md",
@@ -14,6 +14,7 @@
     "selection.inspect",
     "layer.locate",
     "layer.preview",
+    "layer.crop",
     "asset.generate",
     "sandbox.append_script",
     "sandbox.execute_script"

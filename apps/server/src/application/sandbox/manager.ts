@@ -20,6 +20,7 @@ import { z } from 'zod'
 import {
   SANDBOX_MAX_OUTPUT_FILES,
   SANDBOX_MAX_OUTPUT_FILE_BYTES,
+  SANDBOX_TIMEOUT_MS,
   SANDBOX_MAX_TOTAL_BYTES,
   SANDBOX_OUTPUT_NAME,
   sandboxManifestSchema,
@@ -43,7 +44,7 @@ export const MAX_OUTPUT_BYTES = SANDBOX_MAX_TOTAL_BYTES
 export const MAX_OUTPUT_FILE_BYTES = SANDBOX_MAX_OUTPUT_FILE_BYTES
 export const MAX_LOG_BYTES = 64 * 1024
 export const MAX_HEAP_MB = 512
-export const DEFAULT_TIMEOUT_MS = 120_000
+export const DEFAULT_TIMEOUT_MS = SANDBOX_TIMEOUT_MS
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 const SANDBOX_RUNNER_MODEL_REF = 'sandbox-runner'

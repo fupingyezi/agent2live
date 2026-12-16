@@ -45,6 +45,8 @@ export interface LayerOperationRunScope {
   id: string
   /** 协调者自身或其后代的 run id；asset.generate 在子运行中执行时写入子运行 id。 */
   assetRunIds?: readonly string[]
+  /** 本 run 子树实际产生过的沙箱运行 id；沙箱产物的 provenance 为 sandbox:<id>。 */
+  sandboxRunIds?: readonly string[]
 }
 
 export interface ApplyLayerOperationBatchInput {
@@ -156,6 +158,9 @@ function isRunGenerated(facts: LayerOperationAssetFacts, run: LayerOperationRunS
   const runIds = new Set([run.id, ...(run.assetRunIds ?? [])])
   for (const runId of runIds) {
     if (facts.sourceRef === `${AI_LAYER_ASSET_PREFIX}${runId}`) return true
+  }
+  for (const sandboxRunId of run.sandboxRunIds ?? []) {
+    if (facts.sourceRef === `${SANDBOX_ASSET_PREFIX}${sandboxRunId}`) return true
   }
   return false
 }
@@ -294,7 +299,11 @@ export function validateLayerEvidenceAssets(
     const facts = factsOf(assetId, lookupAsset, true)
     const source = facts.sourceRef
     const previewVerified = source === `${AI_PREVIEW_ASSET_PREFIX}${scope.documentId}`
-    const sandboxVerified = source !== null && source.startsWith(SANDBOX_ASSET_PREFIX)
+    const sandboxVerified =
+      source !== null &&
+      source.startsWith(SANDBOX_ASSET_PREFIX) &&
+      scope.run !== undefined &&
+      isRunGenerated(facts, scope.run)
     const runGenerated = scope.run !== undefined && isRunGenerated(facts, scope.run)
     if (!previewVerified && !sandboxVerified && !runGenerated) {
       throw invalid(`AI layer evidence asset is not verified for this run: ${assetId}`)

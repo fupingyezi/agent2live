@@ -41,32 +41,33 @@ skill。
 只允许把选区裁剪图、目标层和相关层缩略图、图层索引，以及 `layer.locate` 生成的原画定位叠加图
 送入模型或沙箱；禁止把整张 PSD、原始原画字节、整份图层文档 JSON 或无关图层原图作为输入。
 
-## 脚本 Manifest
+## 脚本入口与返回
 
-脚本输出目录必须包含一个 `sandbox-manifest/1` 文件，声明：
+脚本必须是 ES module，导出 `async function main(ctx)`；runner 会在隔离沙箱中加载它并写回证据。
+不要自行写 `sandbox-manifest/1` 文件或 sha256，宿主会计算并生成 manifest。
 
-```json
-{
-  "schemaVersion": "sandbox-manifest/1",
-  "outputs": [
-    {
-      "name": "face-pixels.png",
-      "mediaType": "image/png",
-      "sha256": "<64 位小写十六进制>",
-      "bytes": 12345
-    }
-  ],
-  "notes": ["对选区内 alpha 边缘做了 0 羽化的最小修补"]
+```ts
+export async function main(ctx) {
+  // ctx.inputs: Array<{ name: string; path: string; bytes: number }>，按 sandbox.execute_script 的 inputs 顺序
+  // ctx.output(name): 返回 output 目录内可写文件路径
+  // ctx.log(message): 写入结构化日志摘要
+  return {
+    outputs: [{ name: 'face-pixels.png', mediaType: 'image/png' }],
+    notes: ['对选区内 alpha 边缘做了 0 羽化的最小修补']
+  }
 }
 ```
 
-宿主在产物入库后补上 `assetId`。manifest 之外的文件不会被读取；未声明、超出大小限制、路径
-逃逸或 hash 不符的产物都会让运行失败。
+- 只把 `ctx.output(name)` 写入的文件列入返回值的 `outputs`；文件名必须匹配
+  `[A-Za-z0-9._-]{1,64}`，媒体类型只允许 `image/png`、`image/jpeg`、`image/webp`。
+- `sandbox.execute_script` 的工具结果会返回宿主入库后的 `outputs[]`，其中带有
+  `assetId`、`sha256`、`bytes` 和 `mediaType`。后续声明式操作只能引用这些返回的 `assetId`。
+- `outputs` 最多 8 个文件，单文件最大 20 MiB，output 与 evidence 合计最大 32 MiB；超限、路径逃逸、
+  符号链接或 hash 不符都会使运行失败。
+- 脚本返回后由 runner 写 `evidence/result.json`，宿主再复核 output 字节与 manifest；脚本不能伪造
+  hash 或 assetId。
 
-脚本同时应输出修改卡片所需的语义字段（意图复述、目标层、变化像素数、bbox、校验结果），
-由模型汇总进最终提案；语义字段不能替代 manifest。
-
-构造 manifest 前阅读 [references/patch-schema.md](references/patch-schema.md)，任务状态和
+构造声明式操作前阅读 [references/patch-schema.md](references/patch-schema.md)，任务状态和
 停止条件见 [references/workflow-contract.md](references/workflow-contract.md)。
 
 ## 允许的宿主依赖
@@ -86,7 +87,7 @@ skill。
 
 - 选区 mask 是选区图层（`selectionLayerId`）的本地像素；调用 `layer.locate` 时连同选区 mask
   一起传入 `selectionLayerId`，工具会先映射到画布再计算 `insideRatio`/`outsideRatio`。
-  `outsideRatio` 大于 0 表示选区有一部分落在目标层之外，写脚本时不得把这一片当成该层的改动范围。
+  `outsideRatio` 只是目标层包围盒覆盖比例；`outsideRatio` 为 0 不代表像素一定属于目标层，必要时用 `layer.crop` 查看原生像素或 alpha 再判断归属。
 - 默认只修改目标图层；修改其他图层必须有用户明确授权，并在提案中展示扩大后的影响范围。
 - 锁定图层不可修改；AI 无法解锁图层，显式解锁只能由用户操作。
 - 保留 mask 中的空洞，不得把自由套索或魔棒选区简化为 bounding box。

@@ -1,5 +1,8 @@
 import { z } from 'zod'
 
+/** 沙箱脚本的单次墙钟上限；工具声明与宿主管理器必须共用同一个值。 */
+export const SANDBOX_TIMEOUT_MS = 150_000
+
 export interface SandboxAvailability {
   available: boolean
   backend: string

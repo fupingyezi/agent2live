@@ -7,28 +7,24 @@
 
 脚本不得直接写图层文档；宿主在用户接受候选后才把操作写入 undo/redo 历史。
 
-## 沙箱产物 manifest
+## 沙箱产物与返回
+
+脚本通过 `export async function main(ctx)` 返回 `{ outputs, notes }`：
 
 ```json
 {
-  "schemaVersion": "sandbox-manifest/1",
-  "outputs": [
-    {
-      "name": "face-pixels.png",
-      "mediaType": "image/png",
-      "sha256": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2",
-      "bytes": 12345
-    }
-  ],
+  "outputs": [{ "name": "face-pixels.png", "mediaType": "image/png" }],
   "notes": ["只修补选区内 alpha 边缘"]
 }
 ```
 
+- 文件写到 `ctx.output(name)`；不要在脚本里写 `sandbox-manifest/1` 文件或自行计算 sha256。
 - 文件名只能是扁平的 `[A-Za-z0-9._-]{1,64}`，不得包含目录或路径分隔符。
 - `mediaType` 只接受 `image/png`、`image/jpeg`、`image/webp`。
-- 宿主复算 hash 并在资产入库后补上 `assetId`；`sha256` 与 `bytes` 不符会让运行失败。
+- 宿主 runner 写入 `evidence/result.json`、复算 sha256 并在资产入库后返回带 `assetId` 的
+  `sandbox-manifest/1` 工具结果；未声明、路径逃逸、符号链接、尺寸不符或 hash 不符的产物都会让
+  运行失败。
 - 最多 8 个产物，单文件最大 20 MiB，输出与证据合计最大 32 MiB。
-- 未在 manifest 声明的文件不会被读取；符号链接、可执行文件和路径逃逸直接拒绝。
 
 ## 修改提案
 

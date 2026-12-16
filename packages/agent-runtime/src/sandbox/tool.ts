@@ -1,7 +1,12 @@
 import { z } from 'zod'
 import { AgentRuntimeError } from '../contracts'
 import { defineTool, type ToolContext, type ToolHandle } from '../tools/definition'
-import { SANDBOX_OUTPUT_NAME, sandboxManifestSchema, type SandboxBackend } from './backend'
+import {
+  SANDBOX_OUTPUT_NAME,
+  SANDBOX_TIMEOUT_MS,
+  sandboxManifestSchema,
+  type SandboxBackend
+} from './backend'
 
 /** 脚本正文与分块共享同一硬上限；分块只是绕过单次模型输出预算。 */
 export const SANDBOX_MAX_SCRIPT_CHARS = 200_000
@@ -47,7 +52,7 @@ const appendOutputSchema = z
   })
   .strict()
 
-const SUSPENDED_TIMEOUT_MS = 150_000
+const SUSPENDED_TIMEOUT_MS = SANDBOX_TIMEOUT_MS
 
 /** 宿主固定提供的沙箱执行工具 id：目录校验与工具注册共用同一常量。 */
 export const SANDBOX_EXECUTE_TOOL_ID = 'sandbox.execute_script'

@@ -1034,7 +1034,7 @@ describe('MacSandboxManager output tree accounting', () => {
 })
 
 describe('MacSandboxManager limits and cancellation', () => {
-  it('clamps the script wall clock to 120s and kills the process group', async () => {
+  it('clamps the script wall clock to 150s and kills the process group', async () => {
     vi.useFakeTimers()
     const state: {
       emitClose: ((code: number | null, signal: string | null) => void) | null
@@ -1055,12 +1055,12 @@ describe('MacSandboxManager limits and cancellation', () => {
       })
       await state.spawned
       expect(kill).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(119_999)
+      await vi.advanceTimersByTimeAsync(149_999)
       expect(kill).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(1)
       expect(kill).toHaveBeenCalledWith(-424_242, 'SIGKILL')
       const result = await pending
-      expect(result).toMatchObject({ ok: false, code: 'SANDBOX_TIMEOUT', durationMs: 120_000 })
+      expect(result).toMatchObject({ ok: false, code: 'SANDBOX_TIMEOUT', durationMs: 150_000 })
     } finally {
       kill.mockRestore()
       vi.useRealTimers()
