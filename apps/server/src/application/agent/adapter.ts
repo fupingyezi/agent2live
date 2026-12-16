@@ -1,6 +1,12 @@
 import type Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
-import { newId, sha256Hex, type AgentDefinitionDebugDto } from '@agent2live/contracts'
+import {
+  newId,
+  sha256Hex,
+  type AgentDefinitionDebugDto,
+  type PermissionCapability,
+  type PermissionDecision
+} from '@agent2live/contracts'
 import {
   HARNESS_BUILTIN_TOOL_IDS,
   LEASE_TTL_MS,
@@ -174,6 +180,8 @@ export function createAgentRuntime(input: {
   ids?: IdGenerator
   artifacts?: ArtifactStore
   baseVerifier?: AgentBaseVerifier
+  /** 宿主按能力读取权限策略；缺省时不启用 capability 判定。 */
+  permissionResolver?: (capability: PermissionCapability) => PermissionDecision
   /** Skill 版本来源；缺省时绑定 Skill 的 run 在加载阶段按 SKILL_INVALID 审计。 */
   skillStore?: SkillStore
   /** 外部 MCP 工具来源；缺省时运行期没有外部工具。 */
@@ -346,6 +354,12 @@ export function createAgentRuntime(input: {
       return domain === undefined
         ? fallbackSnapshots.resolve(scope, context)
         : domain.resolveSnapshot(scope.id, context)
+    },
+    freezeChildContext(input) {
+      const domain = domainByScopeKind.get(input.scope.kind)
+      return domain?.freezeChildContext === undefined
+        ? input.childContext
+        : domain.freezeChildContext(input.parentContext, input.childContext)
     }
   }
   const fallbackBaseVerifier = input.baseVerifier
@@ -374,6 +388,7 @@ export function createAgentRuntime(input: {
     toolGateway,
     ownerId,
     toolHooks: createHostToolHooks(input.logger),
+    ...(input.permissionResolver === undefined ? {} : { permissionResolver: input.permissionResolver }),
     budgetFrozenToolIds: frozenToolIdsOf(listToolHandles(), sideEffectOf),
     ...(usesBaseVerifier ? { baseVerifier } : {}),
     ...(input.skillStore === undefined ? {} : { skillStore: input.skillStore })

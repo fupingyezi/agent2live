@@ -18,6 +18,7 @@ function state(overrides: Partial<DispatchState> = {}): DispatchState {
   return {
     dispatched: {},
     dispatchedByDefinition: {},
+    completedByDefinition: {},
     depth: 0,
     activeReadOnly: 0,
     activeWrite: 0,
@@ -219,12 +220,19 @@ describe('checkDispatch', () => {
       ).toEqual({ ok: false, code: 'AGENT_DISPATCH_STAGE_NOT_ALLOWED' })
     })
 
-    it('requires every earlier stage to reach its minimum', () => {
+    it('requires every earlier stage to complete its minimum', () => {
       expect(
         checkDispatch(
           staged,
           { type: 'agent', writesCandidate: true, definitionId: 'script' },
-          state({ dispatchedByDefinition: { analyze: 1 } })
+          state({ dispatchedByDefinition: { analyze: 1 }, completedByDefinition: { analyze: 1 } })
+        )
+      ).toEqual({ ok: false, code: 'AGENT_DISPATCH_STAGE_ORDER' })
+      expect(
+        checkDispatch(
+          staged,
+          { type: 'agent', writesCandidate: true, definitionId: 'script' },
+          state({ dispatchedByDefinition: { analyze: 2 }, completedByDefinition: { analyze: 1 } })
         )
       ).toEqual({ ok: false, code: 'AGENT_DISPATCH_STAGE_ORDER' })
     })
@@ -234,14 +242,17 @@ describe('checkDispatch', () => {
         checkDispatch(
           staged,
           { type: 'agent', writesCandidate: true, definitionId: 'script' },
-          state({ dispatchedByDefinition: { analyze: 2 } })
+          state({ dispatchedByDefinition: { analyze: 2 }, completedByDefinition: { analyze: 2 } })
         )
       ).toEqual({ ok: true })
       expect(
         checkDispatch(
           staged,
           { type: 'agent', writesCandidate: true, definitionId: 'script' },
-          state({ dispatchedByDefinition: { analyze: 2, script: 1 } })
+          state({
+            dispatchedByDefinition: { analyze: 2, script: 1 },
+            completedByDefinition: { analyze: 2 }
+          })
         )
       ).toEqual({ ok: false, code: 'AGENT_DISPATCH_QUOTA_EXCEEDED' })
     })

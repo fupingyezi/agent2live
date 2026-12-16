@@ -86,6 +86,7 @@ export interface DispatchTracker {
   /** 子 run 尚未创建就失败时退回配额：模型可修正参数后重试同一阶段，而不是整条运行作废。 */
   recordFailedStart(input: { type: DispatchNodeType; definitionId?: string }): void
   recordEnd(input: { type: DispatchNodeType; writesCandidate: boolean }): void
+  recordCompleted(input: { definitionId?: string }): void
   recordChildResult(input: { completed: boolean; resultHash: string | null }): ChildResultNovelty
 }
 
@@ -180,6 +181,7 @@ export function createDispatchTracker(
   void workflow
   const dispatched: Partial<Record<DispatchNodeType, number>> = {}
   const dispatchedByDefinition: Record<string, number> = {}
+  const completedByDefinition: Record<string, number> = {}
   const seenHashes = new Set<string>()
   let activeReadOnly = 0
   let activeWrite = 0
@@ -201,6 +203,9 @@ export function createDispatchTracker(
   for (const entry of history ?? []) recordChildResult(entry.resultHash !== null, entry.resultHash)
   for (const entry of history ?? []) {
     dispatchedByDefinition[entry.definitionId] = (dispatchedByDefinition[entry.definitionId] ?? 0) + 1
+    if (entry.resultHash !== null) {
+      completedByDefinition[entry.definitionId] = (completedByDefinition[entry.definitionId] ?? 0) + 1
+    }
   }
 
   return {
@@ -208,6 +213,7 @@ export function createDispatchTracker(
       return {
         dispatched: { ...dispatched },
         dispatchedByDefinition: { ...dispatchedByDefinition },
+        completedByDefinition: { ...completedByDefinition },
         depth,
         activeReadOnly,
         activeWrite,
@@ -225,6 +231,10 @@ export function createDispatchTracker(
     recordEnd(input) {
       if (input.writesCandidate) activeWrite = Math.max(0, activeWrite - 1)
       else activeReadOnly = Math.max(0, activeReadOnly - 1)
+    },
+    recordCompleted(input) {
+      if (input.definitionId === undefined) return
+      completedByDefinition[input.definitionId] = (completedByDefinition[input.definitionId] ?? 0) + 1
     },
     recordFailedStart(input) {
       if (input.definitionId !== undefined) {
@@ -374,6 +384,7 @@ async function finalizeDispatch(
   }
   // 幂等重试复用同一子 run：再次落子结果行会把同一份证据记两遍。
   if (child.created) await config.onResult?.(result)
+  if (status === 'completed') config.tracker.recordCompleted({ definitionId: input.definitionId })
   return result
 }
 

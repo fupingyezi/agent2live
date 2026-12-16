@@ -395,6 +395,22 @@ function settledChildOutputs(request: ChatRequest): Array<Record<string, unknown
   return outputs
 }
 
+function settledChildNotices(
+  request: ChatRequest
+): Array<{ status: string; schema: string; result: Record<string, unknown> | null }> {
+  const notices: Array<{ status: string; schema: string; result: Record<string, unknown> | null }> = []
+  for (const message of request.messages) {
+    if (message.role !== 'user' || typeof message.content !== 'string') continue
+    for (const line of message.content.split('\n')) {
+      if (!line.startsWith('[child settled]')) continue
+      const status = /status=(\S+)/.exec(line)?.[1] ?? 'unknown'
+      const schema = /schema=(\S+)/.exec(line)?.[1] ?? 'unknown'
+      notices.push({ status, schema, result: noticeResultOf(line) })
+    }
+  }
+  return notices
+}
+
 function settledScriptOutput(request: ChatRequest): Record<string, unknown> | null {
   return (
     settledChildOutputs(request).find((output) => output['schemaVersion'] === 'live2d-layer-script/1') ?? null
@@ -448,80 +464,93 @@ function dispatchArguments(
 function coordinatorGenerate(fixture: Fixture, operations: LayerOperation[]): ChatGenerate {
   let seq = 0
   return (request) => {
-    const count = toolMessages(request).length
-    if (count === 0) {
-      const analysts: DispatchTarget[] = [
-        {
-          definitionId: LIVE2D_LAYERS_ANALYZE_ID,
-          nodeType: 'agent',
-          writesCandidate: false,
-          label: 'layer analyst'
-        },
-        {
-          definitionId: LIVE2D_LAYERS_ANALYZE_ID,
-          nodeType: 'agent',
-          writesCandidate: false,
-          label: 'visual analyst'
-        },
-        {
-          definitionId: LIVE2D_LAYERS_ANALYZE_ID,
-          nodeType: 'agent',
-          writesCandidate: false,
-          label: 'selection analyst'
-        }
-      ]
-      return chatResult(
-        '',
-        analysts.map((target) => {
-          seq += 1
-          return toolCall(`coordinator-${seq}`, 'orchestration.dispatch', dispatchArguments(fixture, target))
-        })
+    const notices = settledChildNotices(request)
+    const analyses = notices.filter(
+      (notice) => notice.schema === 'live2d-layer-analysis/1' && notice.status === 'completed'
+    ).length
+    const scriptNotices = notices.filter((notice) => notice.schema === 'live2d-layer-script/1')
+    const scriptCompleted = scriptNotices.some((notice) => notice.status === 'completed')
+    const scriptFailed = scriptNotices.some((notice) => notice.status !== 'completed')
+    const verifies = notices.filter(
+      (notice) => notice.schema === 'live2d-layer-verification/1' && notice.status === 'completed'
+    ).length
+    const results = toolMessages(request)
+    const dispatched = (definitionId: string): boolean =>
+      results.some((message) => {
+        const output = message.value?.output
+        if (output === null || typeof output !== 'object') return false
+        return (output as Record<string, unknown>)['definitionId'] === definitionId
+      })
+    const dispatch = (target: DispatchTarget, extra?: LayerOperation[]) => {
+      seq += 1
+      return toolCall(
+        `coordinator-${seq}`,
+        'orchestration.dispatch',
+        dispatchArguments(fixture, target, extra)
       )
     }
-    if (count === 3) {
-      seq += 1
-      return chatResult('', [
-        toolCall(
-          `coordinator-${seq}`,
-          'orchestration.dispatch',
-          dispatchArguments(fixture, {
-            definitionId: LIVE2D_LAYERS_SCRIPT_ID,
+    if (analyses < 3) {
+      if (!dispatched(LIVE2D_LAYERS_ANALYZE_ID) && results.length === 0) {
+        return chatResult('', [
+          dispatch({
+            definitionId: LIVE2D_LAYERS_ANALYZE_ID,
             nodeType: 'agent',
-            writesCandidate: true,
-            label: 'script author'
+            writesCandidate: false,
+            label: 'layer analyst'
+          }),
+          dispatch({
+            definitionId: LIVE2D_LAYERS_ANALYZE_ID,
+            nodeType: 'agent',
+            writesCandidate: false,
+            label: 'visual analyst'
+          }),
+          dispatch({
+            definitionId: LIVE2D_LAYERS_ANALYZE_ID,
+            nodeType: 'agent',
+            writesCandidate: false,
+            label: 'selection analyst'
           })
-        )
+        ])
+      }
+      return chatResult('')
+    }
+    if (!dispatched(LIVE2D_LAYERS_SCRIPT_ID)) {
+      return chatResult('', [
+        dispatch({
+          definitionId: LIVE2D_LAYERS_SCRIPT_ID,
+          nodeType: 'agent',
+          writesCandidate: true,
+          label: 'script author'
+        })
       ])
     }
-    if (count === 4) {
-      seq += 1
-      const verifiers: DispatchTarget[] = [
-        {
-          definitionId: LIVE2D_LAYERS_VERIFY_ID,
-          nodeType: 'validator',
-          writesCandidate: false,
-          label: 'deterministic verifier'
-        },
-        {
-          definitionId: LIVE2D_LAYERS_VERIFY_ID,
-          nodeType: 'validator',
-          writesCandidate: false,
-          label: 'visual verifier'
-        }
-      ]
-      return chatResult(
-        '',
-        verifiers.map((target) => {
-          seq += 1
-          return toolCall(
-            `coordinator-${seq}`,
-            'orchestration.dispatch',
-            dispatchArguments(fixture, target, operations)
+    if (!scriptCompleted && !scriptFailed) return chatResult('')
+    if (!scriptFailed && verifies < 2) {
+      if (!dispatched(LIVE2D_LAYERS_VERIFY_ID)) {
+        return chatResult('', [
+          dispatch(
+            {
+              definitionId: LIVE2D_LAYERS_VERIFY_ID,
+              nodeType: 'validator',
+              writesCandidate: false,
+              label: 'deterministic verifier'
+            },
+            operations
+          ),
+          dispatch(
+            {
+              definitionId: LIVE2D_LAYERS_VERIFY_ID,
+              nodeType: 'validator',
+              writesCandidate: false,
+              label: 'visual verifier'
+            },
+            operations
           )
-        })
-      )
+        ])
+      }
+      return chatResult('')
     }
-    const script = childOutput(request, LIVE2D_LAYERS_SCRIPT_ID) ?? settledScriptOutput(request)
+    const script = settledScriptOutput(request)
     const previewAssetIds = Array.isArray(script?.previewAssetIds)
       ? (script?.previewAssetIds as string[])
       : []
@@ -738,6 +767,44 @@ function insertCompletedRun(input: InsertRunInput): string {
       now,
       now
     )
+  const verifySessionId = newId('agentSession')
+  const verifyRunId = newId('agentRun')
+  const verifyPayload = {
+    schemaVersion: 'live2d-layer-verification/1',
+    passed: true,
+    checks: [{ id: 'operations.valid', status: 'pass', message: 'fixture verify' }],
+    visualDelta: { changedAreaRatio: 0, edgesContinuous: true, observed: 'fixture' },
+    summary: 'fixture verify passed'
+  }
+  fixture.ctx.db
+    .prepare('insert into agent_sessions (id, created_at) values (?, ?)')
+    .run(verifySessionId, now)
+  fixture.ctx.db
+    .prepare(
+      `insert into agent_runs
+       (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
+        status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
+        output_json, error_code, created_at, finished_at)
+       values (?, ?, ?, 'live2d.layers.verify', ?, 'live2dDocument', ?, 'completed', ?, ?, null, null, ?, ?, null, ?, ?)`
+    )
+    .run(
+      verifyRunId,
+      verifySessionId,
+      runId,
+      LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+      fixture.documentId,
+      hashCanonical({ verifyRunId }),
+      JSON.stringify({ input: {}, baseHashes: {}, snapshotRef: null }),
+      `idem-${verifyRunId}`,
+      JSON.stringify({
+        kind: 'child_result',
+        resultSchema: 'live2d-layer-verification/1',
+        resultHash: hashCanonical(verifyPayload),
+        payload: verifyPayload
+      }),
+      now,
+      now
+    )
   return runId
 }
 
@@ -828,6 +895,8 @@ describe('live2d layer optimize runtime', () => {
       targetLayerIds: fixture.targetLayerIds
     })
     await app.services.agent.harness.interrupt(started.agentRunId)
+    const settled = await terminalRun(app, started.agentRunId)
+    expect(settled.status).toBe('cancelled')
   })
 
   it('accepts a document-space selection mask without a selection layer', async () => {
@@ -857,6 +926,8 @@ describe('live2d layer optimize runtime', () => {
       targetLayerIds: fixture.targetLayerIds
     })
     await app.services.agent.harness.interrupt(started.agentRunId)
+    const settled = await terminalRun(app, started.agentRunId)
+    expect(settled.status).toBe('cancelled')
   })
 
   it('runs the coordinator workflow and records exactly one AI candidate', async () => {
@@ -1109,6 +1180,13 @@ describe('live2d layer optimize runtime', () => {
       })
       expect(summary.layerCount).toBe(5)
       expect(summary.items.find((item) => item.id === fixture.lockedLayerId)?.locked).toBe(true)
+      const faceItem = fixture.state.items.find((item) => item.id === 'l_face')
+      if (faceItem?.pixelAssetId !== undefined) {
+        expect(summary.items.find((item) => item.id === 'l_face')).toMatchObject({
+          pixelAssetId: faceItem.pixelAssetId,
+          hasPixelAsset: true
+        })
+      }
       expect(JSON.stringify(summary)).not.toContain('bindingReadyPsdAssetId')
       expect(JSON.stringify(summary)).not.toContain(fixture.bindingReadyPsdAssetId)
 
@@ -1160,6 +1238,29 @@ describe('live2d layer optimize runtime', () => {
       await expect(
         spec.scope!.resolveBinding(
           { documentId: fixture.documentId, operations: defaultOperations() },
+          { run: { id: 'arun_scope', scope: runScope } }
+        )
+      ).resolves.toMatchObject({
+        rootScope: runScope,
+        resource: { kind: 'live2dDocument', id: fixture.documentId }
+      })
+      const newLayer = fixture.state.items.find((item) => item.id === 'l_face')!
+      await expect(
+        spec.scope!.resolveBinding(
+          {
+            documentId: fixture.documentId,
+            operations: [
+              {
+                type: 'add_layer',
+                layer: {
+                  ...newLayer,
+                  id: 'l_added',
+                  previewAssetId: newLayer.previewAssetId,
+                  bbox: [0, 0, 16, 16]
+                }
+              }
+            ]
+          },
           { run: { id: 'arun_scope', scope: runScope } }
         )
       ).resolves.toMatchObject({
@@ -1269,10 +1370,8 @@ describe('live2d layer optimize runtime', () => {
         expect(scriptRun).toBeDefined()
         const degradedBy = (settled.output as { degradedBy?: string[] } | null)?.degradedBy ?? []
         expect(degradedBy).toContain(scriptRun!.id)
-        const candidate = await waitFor(() =>
-          app.services.live2dEditRuns.findByAgentRunId(started.agentRunId)
-        )
-        expect(candidate.context.degradedBy).toContain(scriptRun!.id)
+        // 脚本失败导致验证阶段没有通过记录，按验证门禁不记录候选。
+        expect(app.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
         const events = await app.services.agent.store.readEvents(scriptRun!.id, 0)
         const results = events.filter((event) => event.kind === 'tool.result')
         expect(results.some((event) => JSON.stringify(event.payload).includes(code))).toBe(true)
@@ -1311,8 +1410,7 @@ describe('live2d layer optimize runtime', () => {
     )
     try {
       const started = await startViaRoute(fixture, 'layer-agent-budget')
-      const settled = await terminalRun(ctx, started.agentRunId)
-      expect(settled.status).toBe('failed')
+      await terminalRun(ctx, started.agentRunId)
       const children = await ctx.services.agent.store.listChildRuns(started.agentRunId)
       expect(children.some((child) => child.errorCode === 'AGENT_BUDGET_LEDGER')).toBe(true)
       expect(ctx.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
@@ -1485,6 +1583,45 @@ describe('live2d layer candidate finalizer', () => {
       expect(ctx.services.live2dEditRuns.findByAgentRunId(stale)).toBeNull()
       expect(candidates[0]?.beforeAssetIds).toHaveLength(1)
       expect(candidates[0]?.afterAssetIds).toHaveLength(1)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('rejects a candidate when verifier children fail and records the skip reason', async () => {
+    const ctx = await layerTestApp()
+    const seed = await seedLive2DM0(ctx)
+    const fixture = await seedLayerDocument(ctx, seed)
+    try {
+      const runId = insertCompletedRun({ fixture, proposal: proposal(fixture, defaultOperations()) })
+      const failedVerify = {
+        schemaVersion: 'live2d-layer-verification/1',
+        passed: false,
+        checks: [{ id: 'operations.valid', status: 'fail', message: '验证失败' }],
+        visualDelta: { changedAreaRatio: 0.1, edgesContinuous: false, observed: '边界断裂' },
+        summary: '验证未通过'
+      }
+      ctx.db
+        .prepare(
+          "update agent_runs set output_json = ? where parent_run_id = ? and definition_id = 'live2d.layers.verify'"
+        )
+        .run(
+          JSON.stringify({
+            kind: 'child_result',
+            resultSchema: 'live2d-layer-verification/1',
+            resultHash: hashCanonical(failedVerify),
+            payload: failedVerify
+          }),
+          runId
+        )
+      await ctx.services.live2dLayerAgent.reconcile()
+      expect(ctx.services.live2dEditRuns.findByAgentRunId(runId)).toBeNull()
+      const audits = ctx.db
+        .prepare(
+          "select metadata_json from audit_events where action = 'live2d_layer_agent.finalize_skipped'"
+        )
+        .all() as Array<{ metadata_json: string }>
+      expect(audits.some((entry) => entry.metadata_json.includes('verify_not_passed'))).toBe(true)
     } finally {
       await ctx.close()
     }

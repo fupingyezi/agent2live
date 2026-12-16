@@ -10,6 +10,11 @@ export interface AgentDomainRegistration {
     context: Record<string, unknown>
   ): Promise<{ snapshot: unknown; baseHashes: Record<string, string> }>
   verifyBase(scopeId: string, recorded: Record<string, string>): Promise<string[]>
+  /** 冻结并校验子 run 必须继承的父任务键；返回最终子上下文。 */
+  freezeChildContext?(
+    parentContext: Record<string, unknown>,
+    childContext: Record<string, unknown>
+  ): Record<string, unknown>
 }
 
 /** 业务结果表需要单列引用产生它的 Provider 调用；读取即消费，避免失败运行长期占位。 */

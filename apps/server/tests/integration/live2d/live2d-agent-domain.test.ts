@@ -129,6 +129,38 @@ describe('live2d agent domain', () => {
     }
   })
 
+  it('freezes parent task keys for child dispatch and rejects overwrites', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const domain = createLive2DHostDomain({ documents: ctx.services.live2dDocuments })
+      expect(domain.freezeChildContext).toBeDefined()
+      const parentContext = {
+        projectVersionId: seed.live2dProjectVersionId,
+        documentId: seed.documentIds.layers,
+        documentKind: 'layers',
+        intent: '修正边缘',
+        targetLayerIds: ['l_face'],
+        baseRowVersion: 2,
+        baseContentHash: 'a'.repeat(64)
+      }
+      const frozen = domain.freezeChildContext!(parentContext, {
+        task: '核对选区',
+        label: 'visual analyst'
+      })
+      expect(frozen).toMatchObject({
+        intent: '修正边缘',
+        baseContentHash: 'a'.repeat(64),
+        task: '核对选区',
+        label: 'visual analyst'
+      })
+      expect(() =>
+        domain.freezeChildContext!(parentContext, { ...parentContext, baseContentHash: 'b'.repeat(64) })
+      ).toThrow(expect.objectContaining({ code: 'AGENT_DISPATCH_CONTEXT_MISMATCH' }))
+    } finally {
+      await ctx.close()
+    }
+  })
+
   it('rejects snapshot contexts naming another document, version or kind', async () => {
     const { ctx, seed } = await fixture()
     try {

@@ -10,6 +10,7 @@ import {
 import type { AgentRunRecord } from '@agent2live/agent-runtime'
 import { AppError } from '../../../platform/errors'
 import type { AssetService } from '../../../platform/services/assets'
+import type { AuditService } from '../../../platform/services/audit'
 import type { Live2DDocumentService } from '../documents'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import type { Live2DEditRunService } from '../edit-runs'
@@ -22,7 +23,12 @@ import {
 } from './operation-validator'
 import { locateLayerOnArtwork } from './locate'
 import type { LayerPreviewService } from './preview-service'
-import { LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, LIVE2D_LAYERS_OPTIMIZE_ID } from './agent-definitions'
+import {
+  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+  LIVE2D_LAYERS_OPTIMIZE_ID,
+  LIVE2D_LAYERS_VERIFY_ID,
+  live2dLayerVerificationOutputSchema
+} from './agent-definitions'
 
 export interface LayerAgentAdapterDeps {
   db: Database.Database
@@ -30,6 +36,7 @@ export interface LayerAgentAdapterDeps {
   editRuns: Pick<Live2DEditRunService, 'findByAgentRunId' | 'recordCandidate'>
   previews: Pick<LayerPreviewService, 'render'>
   assets: Pick<AssetService, 'getAsset' | 'openContent' | 'ingestGenerated'>
+  audit?: Pick<AuditService, 'append'>
 }
 
 interface LayerAgentRunContext {
@@ -86,31 +93,35 @@ export class LayerAgentAdapter {
   async finalizeCompletedRun(run: AgentRunRecord): Promise<LayerAgentFinalizeResult> {
     if (run.status !== 'completed') return 'skipped'
     const expected = this.runContext(run)
-    if (expected === null) return 'skipped'
+    if (expected === null) return this.skip(run, 'invalid_run_context')
     if (this.deps.editRuns.findByAgentRunId(run.id) !== null) return 'skipped'
     const parsed = this.parseProposal(run)
-    if (parsed === null) return 'skipped'
+    if (parsed === null) return this.skip(run, 'invalid_proposal')
     const { proposal, proposalHash, degradedBy } = parsed
-    if (normalizedIntent(proposal.intent) !== normalizedIntent(expected.intent)) return 'skipped'
-    if (proposal.operations.length === 0) return 'skipped'
+    if (normalizedIntent(proposal.intent) !== normalizedIntent(expected.intent)) {
+      return this.skip(run, 'intent_mismatch')
+    }
+    if (proposal.operations.length === 0) return this.skip(run, 'empty_operations')
+    if (!this.verifyChildrenPassed(run.id)) return this.skip(run, 'verify_not_passed')
     let document
     try {
       document = this.deps.documents.get(expected.documentId)
     } catch {
-      return 'skipped'
+      return this.skip(run, 'document_missing')
     }
     if (
       document.kind !== 'layers' ||
       document.live2dProjectVersionId !== expected.projectVersionId ||
       document.contentHash !== expected.baseContentHash
     ) {
-      return 'skipped'
+      return this.skip(run, 'base_changed')
     }
     const baseState = live2dLayerDocumentStateSchema.safeParse(document.state)
-    if (!baseState.success) return 'skipped'
+    if (!baseState.success) return this.skip(run, 'invalid_base_state')
     const runScope: LayerOperationRunScope = {
       id: run.id,
-      assetRunIds: this.childRunIds(run.id)
+      assetRunIds: this.childRunIds(run.id),
+      sandboxRunIds: this.sandboxRunIds(run.id)
     }
     let candidateState
     try {
@@ -119,7 +130,9 @@ export class LayerAgentAdapter {
         run: runScope
       })
       // 既有图层只能改运行冻结的目标层；新增图层进入目标判定之外，但其资产仍受严格校验。
-      if (!this.operationsInTargetScope(proposal.operations, expected.targetLayerIds)) return 'skipped'
+      if (!this.operationsInTargetScope(proposal.operations, expected.targetLayerIds)) {
+        return this.skip(run, 'target_out_of_scope')
+      }
       candidateState = applyLayerOperationBatch({
         storedState: document.state,
         operations: proposal.operations,
@@ -128,16 +141,25 @@ export class LayerAgentAdapter {
         lookupAsset: this.lookupAsset
       })
     } catch (error) {
-      if (error instanceof AppError && error.code === 'REQUEST_INVALID') return 'skipped'
+      if (error instanceof AppError && error.code === 'REQUEST_INVALID') {
+        return this.skip(run, `invalid_operations:${error.details['reason'] ?? 'rejected'}`)
+      }
       throw error
     }
     // 结果失去必需角色或带有其它阻塞项时不记录候选，避免用户面对不可采用的提案。
-    if (!candidateState.validation.passed) return 'skipped'
-    const preview = await this.deps.previews.render({
-      documentId: document.id,
-      state: baseState.data,
-      operations: proposal.operations
-    })
+    if (!candidateState.validation.passed) return this.skip(run, 'validation_failed')
+    let preview
+    try {
+      preview = await this.deps.previews.render({
+        documentId: document.id,
+        state: baseState.data,
+        operations: proposal.operations
+      })
+    } catch (error) {
+      const code =
+        error instanceof AppError ? error.code : error instanceof Error ? error.name : 'preview_failed'
+      return this.skip(run, `preview_failed:${code}`)
+    }
     const locateAssetId = await this.locateEvidence(document.id, expected)
     try {
       await this.deps.editRuns.recordCandidate({
@@ -177,12 +199,31 @@ export class LayerAgentAdapter {
     } catch (error) {
       if (error instanceof AppError) {
         if (error.code === 'LIVE2D_EDIT_RUN_STALE' || error.code === 'RESOURCE_NOT_FOUND') {
-          return 'skipped'
+          return this.skip(run, `candidate_rejected:${error.code}`)
         }
       }
       throw error
     }
     return 'recorded'
+  }
+
+  /** 收尾跳过写审计，避免 completed 运行无候选无法排查。 */
+  private skip(run: AgentRunRecord, reason: string): LayerAgentFinalizeResult {
+    try {
+      this.deps.audit?.append({
+        actor: { kind: 'system', component: 'live2d-layer-agent' },
+        action: 'live2d_layer_agent.finalize_skipped',
+        targetType: 'agent_run',
+        targetId: run.id,
+        outcome: 'failed',
+        requestId: run.id,
+        traceId: run.id,
+        metadata: { reason: reason.slice(0, 200) }
+      })
+    } catch {
+      // 审计写入失败不改变收尾结论。
+    }
+    return 'skipped'
   }
 
   /** 定位图只是卡片上的位置参考：原画缺失或渲染失败都按无图处理，不影响候选落库。 */
@@ -278,11 +319,48 @@ export class LayerAgentAdapter {
     return operations.every((operation) => operation.type === 'add_layer' || targets.has(operation.layerId))
   }
 
+  /** 视觉/确定性验证是候选门禁：缺少或任一 verifier 失败时不能记录候选。 */
+  private verifyChildrenPassed(runId: string): boolean {
+    const rows = this.deps.db
+      .prepare(
+        `select status, output_json from agent_runs
+         where parent_run_id = ? and definition_id = ? and definition_version = ?`
+      )
+      .all(runId, LIVE2D_LAYERS_VERIFY_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION) as Array<{
+      status: string
+      output_json: string | null
+    }>
+    if (rows.length === 0) return false
+    for (const row of rows) {
+      if (row.status !== 'completed' || row.output_json === null) return false
+      try {
+        const output = JSON.parse(row.output_json) as { kind?: unknown; payload?: unknown }
+        if (output.kind !== 'child_result') return false
+        const parsed = live2dLayerVerificationOutputSchema.safeParse(output.payload)
+        if (!parsed.success || parsed.data.passed !== true) return false
+      } catch {
+        return false
+      }
+    }
+    return true
+  }
+
   /** 子定义不能继续编排，因此生成资产只可能来自直接子运行；查一次库即可覆盖本轮来源。 */
   private childRunIds(runId: string): string[] {
     const rows = this.deps.db
       .prepare('select id from agent_runs where parent_run_id = ?')
       .all(runId) as Array<{ id: string }>
+    return rows.map((row) => row.id)
+  }
+
+  /** 沙箱审计行以子 run id 归属；只有这些沙箱运行的产物能作为本轮像素资产。 */
+  private sandboxRunIds(runId: string): string[] {
+    const rows = this.deps.db
+      .prepare(
+        `select id from agent_sandbox_runs
+         where run_id = ? or run_id in (select id from agent_runs where parent_run_id = ?)`
+      )
+      .all(runId, runId) as Array<{ id: string }>
     return rows.map((row) => row.id)
   }
 }

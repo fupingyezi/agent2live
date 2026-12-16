@@ -271,7 +271,14 @@ export async function createChildRun(
     throw new AgentRuntimeError('AGENT_PROVIDER_REQUIRED', { definitionId: childDefinition.id })
   }
   // 任务文本进入子 run 的输入快照；子 run 只读自己的快照，不写入父 run 的上下文。
-  const context = { ...input.context, task: input.task, label: input.label }
+  const parentContext =
+    parent.context !== null && typeof parent.context === 'object' && !Array.isArray(parent.context)
+      ? (parent.context as Record<string, unknown>)
+      : {}
+  const rawChildContext = { ...input.context, task: input.task, label: input.label }
+  const context = deps.snapshots?.freezeChildContext
+    ? deps.snapshots.freezeChildContext({ scope: parent.scope, parentContext, childContext: rawChildContext })
+    : rawChildContext
   const inputHash = hashCanonical({
     definitionId: input.definitionId,
     definitionVersion: input.definitionVersion,

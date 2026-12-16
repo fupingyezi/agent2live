@@ -1,4 +1,5 @@
 import {
+  hashCanonical,
   LIVE2D_DOCUMENT_KINDS,
   live2dDecomposeProviderConfigSchema,
   live2dDecomposeParametersSchema,
@@ -13,7 +14,7 @@ import {
   type Live2DDocumentKind,
   type RigOperation
 } from '@agent2live/contracts'
-import type { ToolHandle } from '@agent2live/agent-runtime'
+import { AgentRuntimeError, type ToolHandle } from '@agent2live/agent-runtime'
 import type { AgentDomainRegistration } from '../../platform/agent/contracts'
 export type { AgentDomainRegistration } from '../../platform/agent/contracts'
 import { live2dAgentDefinitions } from './agent-definitions'
@@ -69,6 +70,10 @@ interface Live2DDocumentSnapshot {
   /** 协调者交给验证子的待审操作；只来自运行上下文，不读取存储文档。 */
   pendingOperations: LayerOperation[] | null
   pendingRigOperations: RigOperation[] | null
+  pinnedConstraints: unknown
+  /** 父协调者派发时写入的子任务说明；根 run 为空。 */
+  task: string | null
+  label: string | null
   documents: Record<Live2DDocumentKind, Live2DDocumentDto>
 }
 
@@ -218,10 +223,41 @@ export function createLive2DHostDomain(input: {
     }
   }
 
+  const frozenChildKeys = [
+    'projectVersionId',
+    'documentId',
+    'documentKind',
+    'intent',
+    'selectionMaskAssetId',
+    'selectionLayerId',
+    'sourceArtAssetId',
+    'targetLayerIds',
+    'targetPartIds',
+    'baseRowVersion',
+    'baseContentHash'
+  ] as const
+
+  function freezeChildContext(
+    parentContext: Record<string, unknown>,
+    childContext: Record<string, unknown>
+  ): Record<string, unknown> {
+    const next = { ...childContext }
+    for (const key of frozenChildKeys) {
+      if (!(key in parentContext)) continue
+      const frozen = parentContext[key]
+      if (key in next && hashCanonical(next[key]) !== hashCanonical(frozen)) {
+        throw new AgentRuntimeError('AGENT_DISPATCH_CONTEXT_MISMATCH', { key })
+      }
+      next[key] = frozen
+    }
+    return next
+  }
+
   return {
     scopeKind: LIVE2D_DOCUMENT_AGENT_SCOPE,
     definitions: live2dAgentDefinitions,
     tools: input.tools ?? [],
+    freezeChildContext,
     async resolveSnapshot(scopeId, context) {
       const documentId = requireContextString(context, 'documentId')
       if (documentId !== scopeId) {
@@ -255,6 +291,9 @@ export function createLive2DHostDomain(input: {
       const baseContentHash = optionalContentHash(context)
       const pendingOperations = documentKind === 'rig' ? null : optionalPendingOperations(context)
       const pendingRigOperations = documentKind === 'rig' ? optionalPendingRigOperations(context) : null
+      const pinnedConstraints = context.pinnedConstraints === undefined ? null : context.pinnedConstraints
+      const task = nullableContextString(context, 'task')
+      const label = nullableContextString(context, 'label')
       const current = documents.get(scopeId)
       if (current.kind !== documentKind) {
         throw invalidSnapshot(
@@ -337,6 +376,9 @@ export function createLive2DHostDomain(input: {
         baseContentHash,
         pendingOperations,
         pendingRigOperations,
+        pinnedConstraints,
+        task,
+        label,
         documents: { preparation, layers, rig }
       }
       return {

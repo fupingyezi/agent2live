@@ -73,6 +73,7 @@ const PRODUCTION_TOOL_IDS = [
   'selection.inspect',
   'layer.locate',
   'layer.preview',
+  'layer.crop',
   'asset.generate',
   'rig.preview_proposals',
   'rig.read_state'
@@ -86,8 +87,7 @@ describe('validateAgentCatalog', () => {
       skillToolIds: SKILL_TOOL_IDS
     })
     expect(issues.filter((entry) => entry.severity === 'error')).toEqual([])
-    // 绑定域协调者尚未声明阶段表：允许启动，但必须留下一条可追查的 warning。
-    expect(issues.map((entry) => entry.code)).toEqual(['COORDINATOR_WITHOUT_STAGES'])
+    expect(issues).toEqual([])
   })
 
   it('rejects the same id and version registered twice', () => {

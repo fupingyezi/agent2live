@@ -5,6 +5,8 @@ export type { DispatchNodeType, WorkflowDefinition } from '../contracts'
 export interface DispatchState {
   dispatched: Partial<Record<DispatchNodeType, number>>
   dispatchedByDefinition: Record<string, number>
+  /** 按定义统计已收敛的子 run 数；阶段前置只认完成结果而不是派发意图。 */
+  completedByDefinition: Record<string, number>
   depth: number
   activeReadOnly: number
   activeWrite: number
@@ -59,7 +61,7 @@ export function checkDispatch(
       return { ok: false, code: 'AGENT_DISPATCH_QUOTA_EXCEEDED' }
     }
     for (const prior of workflow.stages.slice(0, stageIndex)) {
-      if ((state.dispatchedByDefinition[prior.definitionId] ?? 0) < prior.minCount) {
+      if ((state.completedByDefinition[prior.definitionId] ?? 0) < prior.minCount) {
         return { ok: false, code: 'AGENT_DISPATCH_STAGE_ORDER' }
       }
     }
