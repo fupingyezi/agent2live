@@ -655,7 +655,7 @@
     "packages/agent-runtime/src/context/__tests__/assembler.test.ts:<file>#2:function-lines": 265,
     "packages/agent-runtime/src/context/assembler.ts:assembleContext:function-lines": 116,
     "packages/agent-runtime/src/context/assembler.ts:assembleContext:cognitive": 26,
-    "packages/agent-runtime/src/contracts.ts:validateCoordinatorDefinition:cognitive": 24,
+    "packages/agent-runtime/src/contracts/definition-validation.ts:validateCoordinatorDefinition:cognitive": 24,
     "packages/agent-runtime/src/events/__tests__/emitter.test.ts:<file>#1:function-lines": 100,
     "packages/agent-runtime/src/harness/__tests__/closure.test.ts:memoryStore:function-lines": 252,
     "packages/agent-runtime/src/harness/__tests__/closure.test.ts:memoryStore:cognitive": 33,

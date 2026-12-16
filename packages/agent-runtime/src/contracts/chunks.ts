@@ -1,0 +1,207 @@
+import type { ExternalRunSummary } from '@agent2live/contracts'
+import type { AgentOperation } from '../operations/model'
+import type { LoadedSkill, SkillRejectionReason } from '../skills/types'
+import type { ContextTruncation } from './context'
+import type { AgentUsage, ProviderResponseFormat, ProviderToolCall } from './messages'
+import type { AgentOutputIssue } from './output'
+
+/** 子 run 的终态；派发回执与结算事件共用，pending 不属于终态。 */
+export type AgentChildTerminalStatus = 'completed' | 'failed' | 'cancelled' | 'unknown_outcome'
+
+/** 预算耗尽的触发维度：墙钟、单 run token、USD 成本与共享账本。 */
+export const AGENT_BUDGET_REASONS = ['wall_time', 'tokens', 'usd', 'rollout_budget'] as const
+
+export type AgentBudgetReason = (typeof AGENT_BUDGET_REASONS)[number]
+
+/** 步骤边界的累计消耗：检查点携带它，恢复从最近一条继续而不是重新计数。 */
+export interface CheckpointBudget {
+  steps: number
+  toolCalls: number
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+  /** 连续自动压缩失败次数；达到上限后停止再次压缩。 */
+  consecutiveCompactionFailures?: number
+}
+
+export type AgentChunkBody =
+  | { kind: 'message.delta'; text: string; stepIndex?: number }
+  | { kind: 'status'; phase: string; stepIndex?: number }
+  | { kind: 'tool.call.requested'; call: ProviderToolCall }
+  | { kind: 'tool.call.prepared'; callId: string; inputHash: string; schemaHash: string }
+  | {
+      kind: 'tool.call.decided'
+      callId: string
+      outcome: 'allow' | 'require_approval' | 'deny'
+      rule: string
+    }
+  | { kind: 'tool.call.started'; callId: string }
+  | { kind: 'tool.call.completed'; callId: string }
+  | { kind: 'tool.result'; callId: string; result: unknown }
+  | { kind: 'reasoning.delta'; text: string; stepIndex: number }
+  | { kind: 'operation.started'; operation: AgentOperation }
+  | { kind: 'operation.updated'; operation: AgentOperation }
+  | { kind: 'operation.finished'; operation: AgentOperation }
+  | {
+      kind: 'user.message'
+      message: { text: string; images: Array<{ assetId: string; mimeType: string; hash: string }> }
+      source: 'input' | 'steer' | 'inject' | 'repair'
+      contextHash: string
+      /** true 表示这条消息携带本步装配上下文，下一条 user 消息会替换它。 */
+      contextOnly?: boolean
+      /** 旧装配消息在下一次请求时保留的用户增量；为空则整条消息退出历史。 */
+      retainedText?: string
+      /** 持久 inbox 中被这条消息消费的输入；用于崩溃后对账去重。 */
+      inputIds?: string[]
+      /** 本条消息向模型确认的子 run 结算调用；恢复时据此去重。 */
+      childCallIds?: string[]
+    }
+  | {
+      kind: 'assistant.message'
+      text: string
+      /** 产生这条回复的模型步号；与 live delta 的 stepIndex 对应。 */
+      stepIndex?: number
+      toolCalls: ProviderToolCall[]
+      requestHash: string
+      toolSchemaHash: string
+      request: {
+        connectionId: string
+        modelId: string
+        maxTokens: number
+        responseFormat: ProviderResponseFormat | null
+        promptCacheKey?: string
+        systemHash: string
+        systemPolicyVersion?: string
+        contextHash: string
+        outputContractHash?: string
+      }
+    }
+  | {
+      kind: 'output.rejected'
+      schemaHash: string
+      attempt: number
+      issues: AgentOutputIssue[]
+    }
+  | { kind: 'proposal'; proposalSchema: string; proposalHash: string; payload: unknown }
+  | {
+      kind: 'child.result'
+      resultSchema: string
+      resultHash: string
+      payload: unknown
+    }
+  | { kind: 'external_agent.summary'; summary: ExternalRunSummary }
+  | {
+      kind: 'checkpoint'
+      checkpointId: string
+      stepIndex: number
+      lastSeq: number
+      lastHash: string | null
+      projection: { id: string; version: string } | null
+      baseHashes: Record<string, string>
+      /** 边界处已累计的预算计数；恢复用它继续推进，不把限额与墙钟归零。 */
+      budget: CheckpointBudget
+      /** 本边界模型实际读取的快照引用 hash；null 表示上下文内联在 run 行里。 */
+      snapshotRefHash: string | null
+    }
+  | {
+      kind: 'session.compacted'
+      sessionId: string
+      sourceHash: string
+      throughRunId: string
+      summaryRunId: null
+      tokenCount: number
+      inputTokens: number | null
+      outputTokens: number | null
+    }
+  | {
+      kind: 'child.settled'
+      childRunId: string
+      callId: string
+      status: AgentChildTerminalStatus
+      resultHash: string | null
+      errorCode: string | null
+    }
+  | { kind: 'usage'; usage: AgentUsage }
+  | {
+      kind: 'budget.warning'
+      reason: AgentBudgetReason
+      remainingWallTimeMs: number
+      remainingTokens: number | null
+    }
+  | { kind: 'budget.exhausted'; reason: AgentBudgetReason; usage: CheckpointBudget }
+  | { kind: 'context.truncated'; sections: ContextTruncation[] }
+  | {
+      kind: 'context.compacted'
+      fromSeq: number
+      toSeq: number
+      replacedToolResults: number
+      // 被折叠的工具结果 callId：重放按 id 定向替换，不依赖区间内的位置猜内容。
+      replacedCallIds: string[]
+    }
+  | {
+      kind: 'context.assistant_compacted'
+      /** 被折叠的 assistant.message 事件 seq；按持久链定位消息。 */
+      replacedAssistantSeqs: number[]
+      freedTokens: number
+    }
+  | {
+      kind: 'skill.loaded'
+      skills: Array<{ id: string; version: string; hash: string; status: LoadedSkill['status'] }>
+      // detail 只携带定位信息（如两侧 hash），用于从事件核对漂移原因。
+      rejected: Array<{ id: string; version: string; reason: SkillRejectionReason; detail?: string }>
+      // 未在清单声明的文件只记录路径，用于事后核对内容是否被忽略；不包含正文。
+      ignored: Array<{ id: string; version: string; path: string }>
+    }
+  /** Provider 可重试失败后的等待记录；同一 step 内可出现多条。 */
+  | {
+      kind: 'api.retry'
+      code: string
+      /** 第几次重试，从 1 起。 */
+      attempt: number
+      /** 额外尝试次数；本 step 的总请求数为 maxRetries + 1。 */
+      maxRetries: number
+      delayMs: number
+      retryAfterMs: number | null
+      stepIndex: number
+    }
+  | { kind: 'error'; code: string; retryable: boolean; details?: unknown }
+
+export type AgentChunk = AgentChunkBody & { runId: string; seq: number }
+
+/** 每种 chunk 是否持久化的全量映射：新增 kind 未归类时编译失败，避免静默按临时事件丢弃。 */
+const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
+  'message.delta': false,
+  status: false,
+  'tool.call.requested': true,
+  'tool.call.prepared': true,
+  'tool.call.decided': true,
+  'tool.call.started': true,
+  'tool.call.completed': true,
+  'tool.result': true,
+  'reasoning.delta': false,
+  'operation.started': true,
+  'operation.updated': true,
+  'operation.finished': true,
+  'user.message': true,
+  'assistant.message': true,
+  'output.rejected': true,
+  proposal: true,
+  'child.result': true,
+  'external_agent.summary': true,
+  checkpoint: true,
+  usage: true,
+  'budget.warning': true,
+  'budget.exhausted': true,
+  'context.truncated': true,
+  'context.compacted': true,
+  'context.assistant_compacted': true,
+  'skill.loaded': true,
+  'api.retry': true,
+  'child.settled': true,
+  'session.compacted': true,
+  error: true
+}
+
+export function isDurableChunk(kind: AgentChunkBody['kind']): boolean {
+  return DURABLE_BY_KIND[kind]
+}
