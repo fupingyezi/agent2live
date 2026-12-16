@@ -1,4 +1,4 @@
-import { hashCanonical } from '@agent2live/contracts'
+import { hashCanonical, type PermissionCapability } from '@agent2live/contracts'
 import { AgentRuntimeError, type ToolScope } from '../contracts'
 import {
   toolInternalsOf,
@@ -29,6 +29,7 @@ export interface PreparedToolCall {
   readonly toolVersion: string
   readonly sideEffect: ToolSideEffect
   readonly approval: ToolApproval
+  readonly capabilities?: readonly PermissionCapability[]
   readonly proof: ToolProof
   readonly scope: ToolScope | undefined
   readonly parsedInput: unknown
@@ -121,6 +122,7 @@ export function createToolRegistry(hostHooks: readonly ToolHook[] = []): ToolReg
         toolVersion: tool.spec.version,
         sideEffect: tool.spec.sideEffect,
         approval: tool.spec.approval,
+        capabilities: tool.spec.capabilities ?? [],
         proof: tool.spec.proof ?? 'none',
         scope: tool.spec.scope,
         parsedInput: validated.data,

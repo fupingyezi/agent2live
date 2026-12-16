@@ -25,6 +25,8 @@ import {
   type PolicyDecision,
   type PolicyEngine,
   type ProviderChatInput,
+  type PermissionCapability,
+  type PermissionDecision,
   type ProviderChatResult,
   type ProviderToolCall,
   type ScopeBinding,
@@ -347,6 +349,8 @@ export interface LoopInput {
   baseHashes: Record<string, string>
   invocations: ToolInvocationRecorder
   policy: PolicyEngine
+  /** 宿主按能力读取当前权限策略；缺省时不启用 capability 判定。 */
+  permissionResolver?: (capability: PermissionCapability) => PermissionDecision
   approvalGate?: ApprovalGate
   /** 子 run 的最终输出是 child result；只有 depth 0 的 run 输出 proposal。 */
   isChild: boolean
@@ -613,13 +617,29 @@ function policyToolOf(prepared: PreparedToolCall): PolicyContext['tool'] {
   }
 }
 
+/** 工具声明多个权限能力时取最严格结果；策略在每次判定时现读，不随 run 冻结。 */
+function permissionOf(input: LoopInput, prepared: PreparedToolCall): PolicyContext['permission'] {
+  const resolver = input.permissionResolver
+  const capabilities = prepared.capabilities ?? []
+  if (resolver === undefined || capabilities.length === 0) return undefined
+  const rank: Record<PermissionDecision, number> = { allow: 1, ask: 2, deny: 3 }
+  let decision: PermissionDecision = 'allow'
+  for (const capability of capabilities) {
+    const current = resolver(capability)
+    if (rank[current] > rank[decision]) decision = current
+  }
+  return { capabilities, decision }
+}
+
 /** 审批等待可能跨越宿主状态变化：执行前重解析绑定并重跑同一策略，绑定不离开判定边界。 */
 async function evaluatePolicy(input: LoopInput, prepared: PreparedToolCall): Promise<PolicyDecision> {
   const binding = await resolveBindingOf(input, prepared)
+  const permission = permissionOf(input, prepared)
   return input.policy.decide({
     run: { id: input.runId, scope: input.scope, baseHashes: input.baseHashes },
     tool: policyToolOf(prepared),
     binding,
+    ...(permission === undefined ? {} : { permission }),
     definition: input.definition
   })
 }

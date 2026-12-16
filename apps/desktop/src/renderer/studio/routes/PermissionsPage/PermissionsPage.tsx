@@ -27,7 +27,7 @@ const GROUPS: CapabilityGroup[] = [
     capability: 'files',
     icon: <File size={15} strokeWidth={1.25} aria-hidden="true" />,
     label: '文件',
-    description: '关闭后智能体无法读取或改动本机文件',
+    description: '关闭后外部 Agent 与技能目录无法读取工作区文件',
     permission: '读取工作区',
     highRisk: true,
     riskChip: false
@@ -36,7 +36,7 @@ const GROUPS: CapabilityGroup[] = [
     capability: 'commands',
     icon: <Terminal size={15} strokeWidth={1.25} aria-hidden="true" />,
     label: '命令',
-    description: '关闭后智能体无法执行本机命令与脚本',
+    description: '关闭后无法启动 stdio MCP、探测外部 CLI 或执行非沙箱命令',
     permission: '执行本机命令',
     highRisk: true,
     riskChip: true
@@ -45,7 +45,7 @@ const GROUPS: CapabilityGroup[] = [
     capability: 'network',
     icon: <Globe size={15} strokeWidth={1.25} aria-hidden="true" />,
     label: '网络',
-    description: '关闭后智能体无法访问外部接口',
+    description: '关闭后无法调用外部模型、图像生成、远程分解与远程 MCP',
     permission: '访问外部接口',
     highRisk: true,
     riskChip: false
@@ -54,8 +54,8 @@ const GROUPS: CapabilityGroup[] = [
     capability: 'external_apps',
     icon: <Cable size={15} strokeWidth={1.25} aria-hidden="true" />,
     label: '外部服务',
-    description: '关闭后无法连接 MCP 服务与外部应用',
-    permission: '连接 MCP 服务',
+    description: '关闭后无法连接外部 Agent 应用',
+    permission: '连接外部应用',
     highRisk: true,
     riskChip: false
   },
@@ -210,7 +210,7 @@ export const PermissionsPage: React.FC<EmptyProps> = () => {
           void change(request.capability, 'allow', request.rowVersion)
         }}
       >
-        <p>该更改会扩大本机应用或外部进程的能力范围，只影响之后开始的任务。</p>
+        <p>该更改会扩大本机应用或外部进程的能力范围，只影响之后的工具调用。</p>
       </ConfirmModal>
     </ManagementPage>
   )

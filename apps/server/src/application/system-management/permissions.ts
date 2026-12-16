@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import {
   updatePermissionPolicyInputSchema,
+  type PermissionCapability,
   type PermissionDecision,
   type PermissionPolicyDto,
   type UpdatePermissionPolicyInput
@@ -38,6 +39,8 @@ export function mergePermissionDecisions(
 export interface PermissionPolicyService {
   list(): Promise<PermissionPolicyDto[]>
   update(input: UpdatePermissionPolicyInput, expectedRowVersion: number): Promise<PermissionPolicyDto>
+  /** 运行时同步读取：未配置的能力按 deny 收口。 */
+  decisionOf(capability: PermissionCapability): PermissionDecision
 }
 
 export function createPermissionPolicyService(input: {
@@ -52,6 +55,13 @@ export function createPermissionPolicyService(input: {
 
   return {
     list,
+    decisionOf(capability) {
+      const row = input.db
+        .prepare('select decision from permission_policies where capability = ?')
+        .get(capability) as { decision?: unknown } | undefined
+      const decision = row?.decision
+      return decision === 'allow' || decision === 'ask' || decision === 'deny' ? decision : 'deny'
+    },
     async update(rawInput, expectedRowVersion) {
       const parsed = updatePermissionPolicyInputSchema.safeParse(rawInput)
       if (!parsed.success) {

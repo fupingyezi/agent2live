@@ -288,6 +288,7 @@ async function fixture(seeThrough?: TestSeeThroughOptions): Promise<{ ctx: TestA
     ...(seeThrough?.secrets === undefined ? {} : { secrets: seeThrough.secrets }),
     ...(seeThrough === undefined ? {} : { seeThrough })
   })
+  await ctx.services.permissions.update({ capability: 'network', decision: 'allow', options: {} }, 1)
   const seed = await seedLive2DM0(ctx)
   return { ctx, seed }
 }

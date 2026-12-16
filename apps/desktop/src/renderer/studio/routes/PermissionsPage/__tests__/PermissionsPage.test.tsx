@@ -74,7 +74,7 @@ describe('PermissionsPage', () => {
     expect(screen.getByText('外部服务')).toBeInTheDocument()
     expect(await switchByLabel('文件：读取工作区')).toHaveAttribute('aria-checked', 'true')
     expect(await switchByLabel('网络：访问外部接口')).toHaveAttribute('aria-checked', 'false')
-    expect(await switchByLabel('外部服务：连接 MCP 服务')).toHaveAttribute('aria-checked', 'false')
+    expect(await switchByLabel('外部服务：连接外部应用')).toHaveAttribute('aria-checked', 'false')
     expect(await switchByLabel('桌宠：桌宠调用资源')).toHaveAttribute('aria-checked', 'true')
   })
 

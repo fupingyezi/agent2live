@@ -15,6 +15,8 @@ import {
   type EventSink,
   type IdGenerator,
   type MediaResolver,
+  type PermissionCapability,
+  type PermissionDecision,
   type PersistedAgentEvent
 } from '../contracts'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
@@ -137,6 +139,8 @@ export interface LoopSchedulerDeps {
   media: MediaResolver
   providerGateways: AgentProviderGateway
   artifacts?: ArtifactStore
+  /** 宿主按能力读取权限策略；缺省时不启用 capability 判定。 */
+  permissionResolver?: (capability: PermissionCapability) => PermissionDecision
   /** warning 阶段冻结的高成本工具；未提供时不启用冻结。 */
   budgetFrozenToolIds?: ReadonlySet<string> | undefined
   host: LoopSchedulerHost
@@ -456,6 +460,7 @@ export async function startLoop(
       baseHashes: run.baseHashes,
       invocations: loopInvocations,
       policy,
+      ...(deps.permissionResolver === undefined ? {} : { permissionResolver: deps.permissionResolver }),
       approvalGate,
       initialHistory,
       initialAssistantSeqs: initialAssistantSeqsOf(existing, initialHistory),

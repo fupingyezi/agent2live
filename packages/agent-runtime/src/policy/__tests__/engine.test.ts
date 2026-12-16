@@ -46,8 +46,18 @@ const bindingOf = (
   resource
 })
 
-const decide = (tool: PolicyContext['tool'], binding: ScopeBinding | null) =>
-  createDefaultPolicyEngine().decide({ run, tool, binding, definition })
+const decide = (
+  tool: PolicyContext['tool'],
+  binding: ScopeBinding | null,
+  permission?: PolicyContext['permission']
+) =>
+  createDefaultPolicyEngine().decide({
+    run,
+    tool,
+    binding,
+    definition,
+    ...(permission === undefined ? {} : { permission })
+  })
 
 describe('default policy engine', () => {
   it('denies a binding that points at another project', () => {
@@ -171,5 +181,41 @@ describe('default policy engine', () => {
       outcome: 'allow',
       rule: 'DEFAULT_ALLOW'
     })
+  })
+
+  it('denies a tool whose host capability is denied', () => {
+    expect(
+      decide(toolOf(), null, {
+        capabilities: ['network'],
+        decision: 'deny'
+      })
+    ).toEqual({ outcome: 'deny', rule: 'PERMISSION_DENIED', code: 'PERMISSION_DENIED' })
+  })
+
+  it('requires approval when a host capability asks', () => {
+    expect(
+      decide(toolOf(), null, {
+        capabilities: ['network', 'commands'],
+        decision: 'ask'
+      })
+    ).toEqual({ outcome: 'require_approval', rule: 'PERMISSION_ASK', requiresProof: false })
+  })
+
+  it('does not let permission allow weaken tool approval rules', () => {
+    expect(
+      decide(toolOf({ approval: 'always' }), null, {
+        capabilities: ['network'],
+        decision: 'allow'
+      })
+    ).toEqual({ outcome: 'require_approval', rule: 'APPROVAL_ALWAYS', requiresProof: false })
+  })
+
+  it('keeps proof requirements above permission asks', () => {
+    expect(
+      decide(toolOf({ proof: 'required' }), null, {
+        capabilities: ['network'],
+        decision: 'ask'
+      })
+    ).toEqual({ outcome: 'require_approval', rule: 'PROOF_REQUIRED', requiresProof: true })
   })
 })

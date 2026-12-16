@@ -1,3 +1,4 @@
+import type { PermissionCapability } from '@agent2live/contracts'
 import type { z } from 'zod'
 import { zodToJsonSchema } from 'zod-to-json-schema'
 import type { Clock, ToolScope } from '../contracts'
@@ -41,6 +42,8 @@ export interface ToolSpecification<Input = unknown, Output = unknown> {
   parametersJson?: Record<string, unknown>
   sideEffect: ToolSideEffect
   approval: ToolApproval
+  /** 宿主权限策略检查的能力集合；省略表示不参与 capability 审批。 */
+  capabilities?: readonly PermissionCapability[]
   /** 未声明表示不限制资源作用域，也不要求 run 携带基底 hash。 */
   scope?: ToolScope
   /** 需要一次性 proof 的工具在判定阶段一律挂起审批；省略等价于 none。 */

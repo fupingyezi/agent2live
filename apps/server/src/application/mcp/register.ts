@@ -152,6 +152,7 @@ function createHandle(input: {
       parametersJson: converted.parametersJson,
       sideEffect: 'external',
       approval: 'policy',
+      capabilities: ['network'],
       proof: 'none',
       timeoutMs: MCP_TOOL_TIMEOUT_MS,
       maxOutputBytes: MCP_TOOL_MAX_OUTPUT_BYTES,

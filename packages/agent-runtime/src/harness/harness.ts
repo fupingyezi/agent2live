@@ -30,6 +30,8 @@ import {
   type EventSink,
   type IdGenerator,
   type LiveAgentEvent,
+  type PermissionCapability,
+  type PermissionDecision,
   type MediaResolver,
   type PendingApproval,
   type PersistedAgentEvent,
@@ -141,6 +143,8 @@ export interface HarnessDeps {
   budgetFrozenToolIds?: ReadonlySet<string>
   /** 宿主级工具钩子：在每个工具执行前后调用；不传时保持无钩子行为。 */
   toolHooks?: readonly ToolHook[]
+  /** 宿主按能力读取权限策略；缺省时不启用 capability 判定。 */
+  permissionResolver?: (capability: PermissionCapability) => PermissionDecision
   /**
    * 宿主级完成守卫：按 run 构造，在输出交付前与编排守卫并行执行。
    * 宿主可读取 run/definition 决定检查内容；抛错按拒绝处理。
@@ -336,6 +340,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     timers,
     media: deps.media,
     providerGateways: deps.providerGateways,
+    ...(deps.permissionResolver === undefined ? {} : { permissionResolver: deps.permissionResolver }),
     ...(deps.artifacts ? { artifacts: deps.artifacts } : {}),
     budgetFrozenToolIds: deps.budgetFrozenToolIds,
     host: {

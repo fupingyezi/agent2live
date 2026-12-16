@@ -236,6 +236,7 @@ export function createCustomToolService(options: CustomToolServiceOptions): Cust
           parametersJson: converted.parametersJson,
           sideEffect: manifest.sideEffect,
           approval: manifest.approval,
+          capabilities: ['network'],
           proof: 'none',
           timeoutMs: manifest.execution.timeoutMs,
           maxOutputBytes: MAX_OUTPUT_BYTES,

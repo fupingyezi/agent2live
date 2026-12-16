@@ -6,6 +6,8 @@ import type {
   AgentSessionState,
   CreateAgentRunRequest,
   ExternalRunSummary,
+  PermissionCapability,
+  PermissionDecision,
   SkillStatus
 } from '@agent2live/contracts'
 import type { z } from 'zod'
@@ -14,7 +16,12 @@ import type { ToolApproval, ToolSideEffect } from './tools/definition'
 import type { PreparedToolCall } from './tools/registry'
 import type { AgentOperation } from './operations/model'
 
-export type { AgentSessionImage, AgentSessionMemory } from '@agent2live/contracts'
+export type {
+  AgentSessionImage,
+  AgentSessionMemory,
+  PermissionCapability,
+  PermissionDecision
+} from '@agent2live/contracts'
 
 export class AgentRuntimeError extends Error {
   constructor(
@@ -506,6 +513,8 @@ export type PolicyRuleId =
   | 'SCOPE_KIND'
   | 'SCOPE_BASE_REQUIRED'
   | 'SCOPE_BASE_MISMATCH'
+  | 'PERMISSION_DENIED'
+  | 'PERMISSION_ASK'
   | 'APPROVAL_ALWAYS'
   | 'APPROVAL_POLICY_WRITE'
   | 'PROOF_REQUIRED'
@@ -530,6 +539,11 @@ export interface PolicyContext {
   }
   /** 调用方先执行 tool.scope.resolveBinding；解析抛错时传 null。 */
   binding: ScopeBinding | null
+  /** 宿主按工具声明的能力解析出的最严格权限决定；缺省表示未声明能力。 */
+  permission?: {
+    capabilities: readonly PermissionCapability[]
+    decision: PermissionDecision
+  }
   definition: AgentDefinition
 }
 
@@ -871,6 +885,12 @@ export interface SnapshotProvider {
     scope: { kind: string; id: string },
     context: Record<string, unknown>
   ): Promise<{ snapshot: unknown; baseHashes: Record<string, string> }>
+  /** 子 run 创建前冻结父上下文的任务键；返回最终子上下文或抛错拒绝。 */
+  freezeChildContext?(input: {
+    scope: { kind: string; id: string }
+    parentContext: Record<string, unknown>
+    childContext: Record<string, unknown>
+  }): Record<string, unknown>
 }
 
 /** 内容寻址的大对象存储；同一份字节重复写入返回同一 artifactId。 */

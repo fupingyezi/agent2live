@@ -29,11 +29,17 @@ export function createDefaultPolicyEngine(): PolicyEngine {
           }
         }
       }
+      if (input.permission?.decision === 'deny') {
+        return { outcome: 'deny', rule: 'PERMISSION_DENIED', code: 'PERMISSION_DENIED' }
+      }
       if (tool.proof === 'required') {
         return { outcome: 'require_approval', rule: 'PROOF_REQUIRED', requiresProof: true }
       }
       if (tool.approval === 'always') {
         return { outcome: 'require_approval', rule: 'APPROVAL_ALWAYS', requiresProof: false }
+      }
+      if (input.permission?.decision === 'ask') {
+        return { outcome: 'require_approval', rule: 'PERMISSION_ASK', requiresProof: false }
       }
       if (
         tool.approval === 'policy' &&

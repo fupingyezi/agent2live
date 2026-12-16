@@ -48,17 +48,19 @@ interface E2ERuntime {
   store: AgentStore
   db: Database.Database
   executions(): number
+  networkExecutions(): number
   bindingChecks(): number
   setBindingBase(hash: string): void
   setBindingRoot(kind: string, id: string): void
 }
 
 /** 绑定解析出的基底由测试可变量提供，初始与 run 的 baseHashes 一致，等待审批后可改写。 */
-function setup(): E2ERuntime {
+function setup(options: { permission?: 'allow' | 'ask' | 'deny' } = {}): E2ERuntime {
   const dir = mkdtempSync(join(tmpdir(), 'agent-policy-e2e-'))
   const db = openDatabase(join(dir, 'policy.sqlite'))
   migrate(db, migrations)
   let executions = 0
+  let networkExecutions = 0
   let bindingChecks = 0
   let bindingBase = BASE_HASH
   let bindingRoot = { kind: 'testProject', id: 'project-1' }
@@ -93,26 +95,46 @@ function setup(): E2ERuntime {
       return { echoed: input.value }
     }
   )
-  const definition = (id: string, input: unknown): AgentDefinition => ({
+  const networkEcho = defineTool(
+    {
+      id: 'test.networkEcho',
+      version: '1.0.0',
+      description: 'network-capability echo',
+      inputSchema: z.object({ value: z.number() }).strict(),
+      outputSchema: z.object({ echoed: z.number() }).strict(),
+      sideEffect: 'read',
+      approval: 'never',
+      capabilities: ['network'],
+      timeoutMs: 5_000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe'
+    },
+    async (input) => {
+      networkExecutions += 1
+      return { echoed: input.value }
+    }
+  )
+  const definition = (id: string, input: unknown, toolId = 'test.guardedEcho'): AgentDefinition => ({
     id,
     version: '1.0.0',
     kind: 'workflow',
     systemPolicy: 'run the scoped echo tool',
-    allowedTools: ['test.guardedEcho'],
+    allowedTools: [toolId],
     outputSchema: z.object({ echoed: z.number() }).strict(),
     proposalSchema: 'test-policy-e2e/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
     limits: { maxWallTimeMs: 30_000, approvalTimeoutMs: 60_000 },
-    toolWorkflow: [{ toolId: 'test.guardedEcho', input }]
+    toolWorkflow: [{ toolId, input }]
   })
   const store = createAgentStore({ db, clock: systemClock })
   const harness = createAgentHarness({
     definitions: [
       definition('test.e2e', { value: 1 }),
-      definition('test.e2e.invalid', { value: 'not-a-number' })
+      definition('test.e2e.invalid', { value: 'not-a-number' }),
+      definition('test.network', { value: 2 }, 'test.networkEcho')
     ],
-    toolGateway: { list: () => [guardedEcho] },
+    toolGateway: { list: () => [guardedEcho, networkEcho] },
     providerGateways: {
       async chat() {
         throw new Error('provider is not used by tool_workflow definitions')
@@ -124,6 +146,7 @@ function setup(): E2ERuntime {
     clock: systemClock,
     ids: { next: (kind) => newId(kind) },
     ownerId: 'policy-e2e',
+    ...(options.permission === undefined ? {} : { permissionResolver: () => options.permission! }),
     media: {
       async resolve() {
         throw new Error('media is not used by these definitions')
@@ -139,6 +162,7 @@ function setup(): E2ERuntime {
     store,
     db,
     executions: () => executions,
+    networkExecutions: () => networkExecutions,
     bindingChecks: () => bindingChecks,
     setBindingBase: (hash) => {
       bindingBase = hash
@@ -471,6 +495,19 @@ describe('policy and approval end to end', () => {
     ])
     expect(events.filter((event) => event.kind === 'tool.result').at(-1)?.payload).toMatchObject({
       result: { ok: false, code: 'TOOL_SCOPE_DENIED' }
+    })
+  })
+
+  it('denies a network-capability tool before execution when policy says deny', async () => {
+    const runtime = setup({ permission: 'deny' })
+    const run = await createRun(runtime, { definitionId: 'test.network', idempotencyKey: 'k-network-deny' })
+    await waitForStatus(runtime, run.id, 'failed')
+    const settled = await runtime.harness.getRun(run.id)
+    expect(settled?.errorCode).toBe('PERMISSION_DENIED')
+    expect(runtime.networkExecutions()).toBe(0)
+    expect(invocationRows(runtime, run.id)[0]).toMatchObject({
+      status: 'denied',
+      policy_rule: 'PERMISSION_DENIED'
     })
   })
 })

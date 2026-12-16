@@ -50,6 +50,14 @@ describe('permission policy service', () => {
     ).rejects.toMatchObject({ code: 'RESOURCE_STALE' })
   })
 
+  it('reads current decisions synchronously for the runtime policy resolver', async () => {
+    const { service } = setup()
+    expect(service.decisionOf('network')).toBe('deny')
+    await service.update({ capability: 'network', decision: 'allow', options: {} }, 1)
+    expect(service.decisionOf('network')).toBe('allow')
+    expect(service.decisionOf('commands')).toBe('ask')
+  })
+
   it('takes the most restrictive decision when policies are composed', () => {
     expect(mergePermissionDecisions('allow', 'ask')).toBe('ask')
     expect(mergePermissionDecisions('ask', 'deny')).toBe('deny')
