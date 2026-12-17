@@ -229,6 +229,15 @@ export interface AgentStore extends AgentRunStore, EventSink, AgentEventBus {
   countQueuedRunInputs(runId: string): Promise<number>
   /** 启动扫描的输入：所有仍可能推进的 run，按创建时间升序排列。 */
   listNonTerminalRuns(): Promise<AgentRunRecord[]>
+  /** 观测台读取最近运行：按创建时间倒序，可按状态、会话与根运行过滤。 */
+  listRecentRuns(filter: {
+    limit: number
+    status?: AgentRunStatus
+    sessionId?: string
+    rootsOnly?: boolean
+  }): Promise<AgentRunRecord[]>
+  /** 按创建顺序列出 run 的全部审批行，供审计回放与监控聚合。 */
+  listApprovals(runId: string): Promise<PendingApproval[]>
   /** 查询根 run 及其后代树中最早的待审批项，供父运行 UI 展示子任务审批。 */
   findPendingApprovalInTree(runId: string): Promise<PendingApproval | null>
   commitInterruption(input: InterruptionCommit): Promise<boolean>
@@ -992,6 +1001,38 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     return rows.map(toEvent)
   }
 
+  /** 最近运行按创建时间倒序；同刻创建用 id 兜底，过滤条件按需拼接。 */
+  async function listRecentRuns(filter: {
+    limit: number
+    status?: AgentRunStatus
+    sessionId?: string
+    rootsOnly?: boolean
+  }): Promise<AgentRunRecord[]> {
+    const clauses: string[] = []
+    const params: unknown[] = []
+    if (filter.status !== undefined) {
+      clauses.push('status = ?')
+      params.push(filter.status)
+    }
+    if (filter.sessionId !== undefined) {
+      clauses.push('session_id = ?')
+      params.push(filter.sessionId)
+    }
+    if (filter.rootsOnly === true) clauses.push('parent_run_id is null')
+    const where = clauses.length === 0 ? '' : `where ${clauses.join(' and ')}`
+    const rows = db
+      .prepare(`select * from agent_runs ${where} order by created_at desc, id desc limit ?`)
+      .all(...params, filter.limit) as RunRow[]
+    return rows.map(toRunRecord)
+  }
+
+  async function listApprovals(runId: string): Promise<PendingApproval[]> {
+    const rows = db
+      .prepare('select * from agent_approvals where run_id = ? order by created_at asc, id asc')
+      .all(runId) as ApprovalRow[]
+    return rows.map(toApproval)
+  }
+
   /** id 作为同刻创建的稳定次序，保证同一批扫描的结果可复现。 */
   async function listNonTerminalRuns(): Promise<AgentRunRecord[]> {
     const placeholders = NON_TERMINAL_RUN_STATUSES.map(() => '?').join(', ')
@@ -1600,6 +1641,8 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     listSessionRuns,
     listSessionEvents,
     listNonTerminalRuns,
+    listRecentRuns,
+    listApprovals,
     listChildRuns,
     appendChildResult,
     listChildResults,

@@ -107,3 +107,6 @@ export * from './skills/runtime'
 
 /** Skill 参考文件的按需读取工具：按剩余上下文预算截断并标记。 */
 export * from './skills/tool'
+
+/** 运行观测：持久事件到动作日志、回放时间线、审计报告与监控快照的只读投影。 */
+export * from './observability'

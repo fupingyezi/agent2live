@@ -16,3 +16,5 @@ export * from './external'
 export * from './extensions'
 /** Skill 清单与运行绑定的契约。 */
 export * from './skill'
+/** Agent 动作日志、回放时间线、审计报告与监控快照的只读契约。 */
+export * from './observability'

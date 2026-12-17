@@ -13,6 +13,8 @@ import { toAppError } from '../platform/http/errors'
 import { isAllowedCorsOrigin } from '../platform/http/origin'
 import { registerAgentRunRoutes } from '../application/agent/routes'
 import { registerAgentManagementRoutes } from '../application/agent/management-routes'
+import { createAgentObservability } from '../application/agent/observability'
+import { registerAgentAuditRoutes } from '../application/agent/observability-routes'
 import { registerSystemManagementRoutes } from '../application/system-management'
 import {
   registerArtVersionRoutes,
@@ -186,6 +188,38 @@ export function buildApp(options: AppOptions): FastifyInstance {
   return app
 }
 
+/** Agent 运行、审计与管理路由同组注册；审计端点只在调试台启用时暴露。 */
+function registerAgentApplicationRoutes(
+  scope: FastifyInstance,
+  services: Services,
+  options: { exposeDefinitionDebug?: boolean }
+): void {
+  registerAgentRunRoutes(scope, {
+    harness: services.agent.harness,
+    sandbox: services.agent.sandbox,
+    store: services.agent.store,
+    listAgentDefinitions: () => services.agent.listAgentDefinitions(),
+    exposeDefinitionDebug: options.exposeDefinitionDebug === true,
+    onRunCreated: (run) => services.artworkAgent?.watch(run.id)
+  })
+  if (options.exposeDefinitionDebug === true) {
+    registerAgentAuditRoutes(scope, {
+      observability: createAgentObservability({
+        store: services.agent.store,
+        listAgentDefinitions: () => services.agent.listAgentDefinitions(),
+        sideEffectOf: (toolId) => services.agent.sideEffectOf(toolId)
+      })
+    })
+  }
+  registerAgentManagementRoutes(scope, {
+    externalAgents: services.externalAgents
+  })
+  registerSystemManagementRoutes(scope, {
+    permissions: services.permissions,
+    about: services.about
+  })
+}
+
 export function registerDomainRoutes(
   app: FastifyInstance,
   services: Services,
@@ -193,21 +227,7 @@ export function registerDomainRoutes(
 ): void {
   app.register(async (scope) => {
     await registerMultipart(scope)
-    registerAgentRunRoutes(scope, {
-      harness: services.agent.harness,
-      sandbox: services.agent.sandbox,
-      store: services.agent.store,
-      listAgentDefinitions: () => services.agent.listAgentDefinitions(),
-      exposeDefinitionDebug: options.exposeDefinitionDebug === true,
-      onRunCreated: (run) => services.artworkAgent?.watch(run.id)
-    })
-    registerAgentManagementRoutes(scope, {
-      externalAgents: services.externalAgents
-    })
-    registerSystemManagementRoutes(scope, {
-      permissions: services.permissions,
-      about: services.about
-    })
+    registerAgentApplicationRoutes(scope, services, options)
     registerSkillRoutes(scope, {
       skills: services.skills,
       installer: services.skillInstaller
