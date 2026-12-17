@@ -51,6 +51,14 @@ function invalidContextLimitsOf(limits: AgentDefinitionLimits): string[] {
   ) {
     errors.push('TOOL_RESULT_LIMIT_INVALID')
   }
+  if (
+    limits.compactionStrategy !== undefined &&
+    limits.compactionStrategy !== 'clear' &&
+    limits.compactionStrategy !== 'summary' &&
+    limits.compactionStrategy !== 'provider-native'
+  ) {
+    errors.push('COMPACTION_STRATEGY_INVALID')
+  }
   return errors
 }
 

@@ -55,7 +55,7 @@ export type AgentChunkBody =
   | {
       kind: 'user.message'
       message: { text: string; images: Array<{ assetId: string; mimeType: string; hash: string }> }
-      source: 'input' | 'steer' | 'inject' | 'repair'
+      source: 'input' | 'steer' | 'inject' | 'repair' | 'tool'
       contextHash: string
       /** true 表示这条消息携带本步装配上下文，下一条 user 消息会替换它。 */
       contextOnly?: boolean
@@ -151,6 +151,17 @@ export type AgentChunkBody =
       freedTokens: number
     }
   | {
+      kind: 'context.summarized'
+      fromSeq: number
+      toSeq: number
+      /** 被替换消息条目的规范化 hash，重放据此核对源消息未被改写。 */
+      sourceHash: string
+      summary: string
+      messageSummaries: Array<{ role: 'user' | 'assistant' | 'tool'; summary: string }>
+      /** 被替换消息的持久 seq、角色与内容 hash，按历史顺序排列。 */
+      replaced: Array<{ seq: number; role: 'user' | 'assistant' | 'tool'; hash: string }>
+    }
+  | {
       kind: 'skill.loaded'
       skills: Array<{ id: string; version: string; hash: string; status: LoadedSkill['status'] }>
       // detail 只携带定位信息（如两侧 hash），用于从事件核对漂移原因。
@@ -200,6 +211,7 @@ const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
   'context.truncated': true,
   'context.compacted': true,
   'context.assistant_compacted': true,
+  'context.summarized': true,
   'skill.loaded': true,
   'api.retry': true,
   'pipeline.stage.started': true,

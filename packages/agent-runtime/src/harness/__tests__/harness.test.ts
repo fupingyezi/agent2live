@@ -38,8 +38,6 @@ import {
   type AgentSessionRecord,
   type AgentSkillBindingRecord,
   type AgentStreamItem,
-  type ApprovalProofBindings,
-  type ApprovalProofRecord,
   type ArtifactStore,
   type EventSink,
   type NewAgentRunRecord,
@@ -106,7 +104,6 @@ function memoryStore(now: () => number = () => 1000) {
   const sessionMemoryFailures = new Map<string, number>()
   const byKey = new Map<string, string>()
   const approvals: PendingApproval[] = []
-  const proofs: ApprovalProofRecord[] = []
   const invocations: ToolCallRecord[] = []
   const childResults: AgentChildResultRecord[] = []
   const skillBindings: AgentSkillBindingRecord[] = []
@@ -283,6 +280,7 @@ function memoryStore(now: () => number = () => 1000) {
       target.status = status
       if (patch?.outputHash !== undefined) target.outputHash = patch.outputHash
       if (patch?.errorCode !== undefined) target.errorCode = patch.errorCode
+      if (patch?.diagnostics !== undefined) target.diagnostics = patch.diagnostics
       if (patch?.finishedAt !== undefined) target.finishedAt = patch.finishedAt
     },
     async recordDeniedToolCall(record) {
@@ -297,21 +295,14 @@ function memoryStore(now: () => number = () => 1000) {
     async getApproval(id) {
       return approvals.find((record) => record.id === id) ?? null
     },
-    async resolveApprovalWithProof(id, decision, proof) {
+    async resolveApproval(id, decision) {
       const target = approvals.find((record) => record.id === id)
       if (!target || target.status !== 'pending') {
         return { kind: 'not_pending', status: target?.status ?? null }
       }
       target.status = decision
       target.resolvedAt = 1000
-      if (decision === 'approved' && proof) proofs.push(proof)
       return { kind: 'resolved' }
-    },
-    async resolveApproval(id, decision) {
-      const target = approvals.find((record) => record.id === id)
-      if (!target) return
-      target.status = decision
-      target.resolvedAt = 1000
     },
     async expireApproval(id) {
       const target = approvals.find((record) => record.id === id)
@@ -321,34 +312,6 @@ function memoryStore(now: () => number = () => 1000) {
     },
     async findPendingApproval(runId) {
       return approvals.find((record) => record.runId === runId && record.status === 'pending') ?? null
-    },
-    async createApprovalProof(record) {
-      proofs.push(record)
-    },
-    async findApprovalProof(id) {
-      return proofs.find((record) => record.id === id) ?? null
-    },
-    async findApprovalProofByApproval(approvalId) {
-      return proofs.find((record) => record.approvalId === approvalId) ?? null
-    },
-    async consumeApprovalProof(id, bindings) {
-      const proof = proofs.find((record) => record.id === id)
-      if (!proof) throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_INVALID', { proofId: id })
-      if (proof.status === 'consumed') {
-        throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_REUSED', { proofId: id })
-      }
-      if (proof.status === 'expired') {
-        throw new AgentRuntimeError('AGENT_APPROVAL_EXPIRED', { proofId: id })
-      }
-      if (
-        proof.toolCallId !== bindings.toolCallId ||
-        proof.stateHash !== bindings.stateHash ||
-        proof.contentHash !== bindings.contentHash
-      ) {
-        throw new AgentRuntimeError('AGENT_APPROVAL_SCOPE_MISMATCH', { proofId: id })
-      }
-      proof.status = 'consumed'
-      proof.consumedAt = 1000
     },
     async listChildRuns(parentRunId) {
       return [...runs.values()].filter((run) => run.parentRunId === parentRunId)
@@ -373,7 +336,6 @@ function memoryStore(now: () => number = () => 1000) {
     eventLog,
     sessions,
     approvals,
-    proofs,
     invocations,
     childResults,
     skillBindings,
@@ -1481,7 +1443,6 @@ describe('bounded session history', () => {
         outputSchema: z.object({ blob: z.string() }),
         sideEffect: 'none',
         approval: 'never',
-        proof: 'none',
         timeoutMs: 1_000,
         maxOutputBytes: 2_000,
         concurrency: 'safe'
@@ -1723,7 +1684,7 @@ describe('tool invocation audit', () => {
 })
 
 function harnessWith(overrides: Partial<HarnessDeps> = {}) {
-  const { store, runs, events, approvals, proofs, invocations, childResults, skillBindings } = memoryStore()
+  const { store, runs, events, approvals, invocations, childResults, skillBindings } = memoryStore()
   const sink: EventSink = {
     async appendDurable(event) {
       await store.appendEvent(event)
@@ -1732,7 +1693,7 @@ function harnessWith(overrides: Partial<HarnessDeps> = {}) {
     publishStatus() {}
   }
   const harness = createAgentHarness(deps({ runStore: store, eventSink: sink, ...overrides }))
-  return { harness, store, runs, events, approvals, proofs, invocations, childResults, skillBindings }
+  return { harness, store, runs, events, approvals, invocations, childResults, skillBindings }
 }
 
 async function waitFor(check: () => boolean | Promise<boolean>): Promise<void> {
@@ -1813,53 +1774,6 @@ function alwaysTool(onExecute: () => void = () => undefined) {
       outputSchema: z.object({ value: z.number() }),
       sideEffect: 'workspace-write',
       approval: 'always',
-      timeoutMs: 1000,
-      maxOutputBytes: 1024,
-      concurrency: 'safe'
-    },
-    async (value) => {
-      onExecute()
-      return value
-    }
-  )
-}
-
-const proofDefinition: AgentDefinition = {
-  ...definition,
-  id: 'test.proof',
-  allowedTools: ['test.proofTool'],
-  limits: { maxWallTimeMs: 60_000 }
-}
-
-function proofGatewayOf(): AgentProviderGateway {
-  let step = 0
-  return {
-    async chat() {
-      step += 1
-      if (step === 1) {
-        return {
-          text: '',
-          toolCalls: [{ id: 'call_proof', name: 'test.proofTool', argumentsJson: '{"value":1}' }],
-          usage: null,
-          providerRequestId: null
-        }
-      }
-      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-    }
-  }
-}
-
-function proofTool(onExecute: () => void) {
-  return defineTool(
-    {
-      id: 'test.proofTool',
-      version: '1.0.0',
-      description: '需要一次性证明的工具',
-      inputSchema: z.object({ value: z.number() }),
-      outputSchema: z.object({ value: z.number() }),
-      sideEffect: 'workspace-write',
-      approval: 'never',
-      proof: 'required',
       timeoutMs: 1000,
       maxOutputBytes: 1024,
       concurrency: 'safe'
@@ -2358,9 +2272,6 @@ describe('runtime interaction', () => {
       toolId: 'test.always',
       toolCallId: 'c1',
       inputHash: hashCanonical('input'),
-      stateHash: hashCanonical({}),
-      contentHash: hashCanonical({ value: 1 }),
-      requiresProof: false,
       signal: new AbortController().signal
     })
     await waitFor(() => runs.get(run.id)?.status === 'waiting_approval')
@@ -2371,40 +2282,16 @@ describe('runtime interaction', () => {
       toolCallRecordId: 'atc_1',
       toolId: 'test.always',
       toolCallId: 'c1',
-      status: 'pending',
-      requiresProof: false
+      status: 'pending'
     })
-    await storeApproval.decide('aapr_1', 'approved')
-    await expect(pending).resolves.toEqual({ decision: 'approved', proofId: null })
+    await expect(storeApproval.decide('aapr_1', 'approved')).resolves.toBeUndefined()
+    await expect(pending).resolves.toEqual({ decision: 'approved' })
     await waitFor(() => runs.get(run.id)?.status === 'running')
     expect(approvals[0]!.status).toBe('approved')
     expect(approvals[0]!.resolvedAt).toBe(1000)
     await expect(storeApproval.decide('missing', 'approved')).rejects.toMatchObject({
       code: 'AGENT_APPROVAL_NOT_FOUND'
     })
-  })
-
-  it('forwards proof consumption through the approval lifecycle wrapper', async () => {
-    const consumed: Array<{ proofId: string; bindings: ApprovalProofBindings }> = []
-    const gate: ApprovalGate = {
-      async request() {
-        return { decision: 'approved', proofId: 'aprf_1' }
-      },
-      async consumeProof(proofId, bindings) {
-        consumed.push({ proofId, bindings })
-      }
-    }
-    const wrapped = withApprovalLifecycle(gate, {
-      enter: async () => undefined,
-      leave: async () => undefined
-    })
-    const bindings = {
-      toolCallId: 'c1',
-      stateHash: 'a'.repeat(64),
-      contentHash: 'b'.repeat(64)
-    }
-    await wrapped.consumeProof!('aprf_1', bindings)
-    expect(consumed).toEqual([{ proofId: 'aprf_1', bindings }])
   })
 
   it('suspends for approval and executes after approval', async () => {
@@ -2425,7 +2312,7 @@ describe('runtime interaction', () => {
     })
     await vi.waitFor(() => expect(decisions.length).toBe(1))
     expect((await harness.getRun(run.id))?.status).toBe('waiting_approval')
-    decisions[0]!({ decision: 'approved', proofId: null })
+    decisions[0]!({ decision: 'approved' })
     expect((await harness.awaitTerminal(run.id)).status).toBe('completed')
     expect(executions).toBe(1)
     expect(invocations.filter((record) => record.callId === 'call_always')).toMatchObject([
@@ -2450,7 +2337,7 @@ describe('runtime interaction', () => {
       idempotencyKey: 'k-approval-denied'
     })
     await vi.waitFor(() => expect(decisions.length).toBe(1))
-    decisions[0]!({ decision: 'denied', proofId: null })
+    decisions[0]!({ decision: 'denied' })
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('completed')
     expect(executions).toBe(0)
@@ -2535,76 +2422,6 @@ describe('runtime interaction', () => {
     await expect(harness.decideApproval('missing', 'approved')).rejects.toMatchObject({
       code: 'AGENT_APPROVAL_NOT_FOUND'
     })
-  })
-
-  it('executes a proof-required tool only after the service mints a proof', async () => {
-    let executions = 0
-    const { harness, store, runs, approvals, proofs, events } = harnessWith({
-      definitions: [proofDefinition],
-      providerGateways: proofGatewayOf(),
-      toolGateway: { list: () => [proofTool(() => (executions += 1))] }
-    })
-    const run = await harness.createRun({
-      ...modelInput,
-      definitionId: 'test.proof',
-      idempotencyKey: 'k-proof'
-    })
-    await waitForStatus(harness, run.id, 'waiting_approval')
-    expect(executions).toBe(0)
-    expect(approvals).toHaveLength(1)
-    const approval = approvals[0]!
-    expect(approval).toMatchObject({
-      runId: run.id,
-      toolId: 'test.proofTool',
-      toolCallId: 'call_proof',
-      status: 'pending',
-      requiresProof: true,
-      stateHash: hashCanonical(run.baseHashes),
-      contentHash: hashCanonical({ value: 1 })
-    })
-    expect(approval.inputHash).toMatch(/^[0-9a-f]{64}$/)
-    expect(events.get(run.id)?.some((event) => event.kind === 'tool.call.started')).toBe(false)
-
-    const decided = await harness.decideApproval(approval.id, 'approved')
-    expect(decided.proofId).not.toBeNull()
-    const settled = await harness.awaitTerminal(run.id)
-    expect(settled.status).toBe('completed')
-    expect(executions).toBe(1)
-    expect(proofs).toMatchObject([
-      {
-        id: decided.proofId,
-        approvalId: approval.id,
-        toolCallId: 'call_proof',
-        stateHash: approval.stateHash,
-        contentHash: approval.contentHash,
-        status: 'consumed'
-      }
-    ])
-    const kinds = (events.get(run.id) ?? []).map((event) => event.kind)
-    expect(kinds.indexOf('tool.result')).toBeGreaterThan(kinds.indexOf('tool.call.started'))
-
-    // 审批行缺少权威 hash 时服务拒绝铸造证明，工具不会执行；终态 run 由更早的守卫拒绝，
-    // 因此用一个仍可推进的 run 承载这条审批。
-    const probe = runRecord({ id: 'arun_proof_probe', status: 'running' })
-    runs.set(probe.id, probe)
-    await store.createApproval({
-      id: 'aapr_missing_hashes',
-      runId: probe.id,
-      toolCallRecordId: 'atin_missing',
-      toolId: 'test.proofTool',
-      toolCallId: 'call_missing',
-      status: 'pending',
-      requiresProof: true,
-      inputHash: hashCanonical('input'),
-      stateHash: null,
-      contentHash: null,
-      createdAt: 1000,
-      resolvedAt: null
-    })
-    await expect(harness.decideApproval('aapr_missing_hashes', 'approved')).rejects.toMatchObject({
-      code: 'AGENT_APPROVAL_PROOF_INVALID'
-    })
-    expect(executions).toBe(1)
   })
 
   it('delivers queued injected context at the next step boundary', async () => {
@@ -3845,7 +3662,6 @@ describe('prepared tool call gate', () => {
       toolVersion: '1.0.0',
       sideEffect: 'workspace-write' as const,
       approval: 'never' as const,
-      proof: 'none' as const,
       scope: undefined,
       parsedInput: { value: 1 },
       inputHash: 'a'.repeat(64),
@@ -5220,7 +5036,7 @@ describe('artifact.read builtin', () => {
 
 describe('host tool hooks', () => {
   it('executes host tool hooks through the harness', async () => {
-    const hook = { onPostExecute: vi.fn(async () => undefined) }
+    const hook = { postExecute: vi.fn(async () => undefined) }
     const echo = defineTool(
       {
         id: 'test.hook',
@@ -5264,8 +5080,11 @@ describe('host tool hooks', () => {
     })
     await harness.awaitTerminal(run.id)
 
-    expect(hook.onPostExecute).toHaveBeenCalledWith(
-      expect.objectContaining({ toolId: 'test.hook', output: { ok: true } }),
+    expect(hook.postExecute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolId: 'test.hook',
+        outcome: { ok: true, output: { ok: true } }
+      }),
       expect.objectContaining({ runId: run.id })
     )
   })
@@ -5440,5 +5259,94 @@ describe('bounded session history trimming', () => {
     const serialized = JSON.stringify(mainCalls[0]?.messages)
     expect(serialized).not.toContain('aaaa')
     expect(serialized).toContain('bbbb')
+  })
+})
+
+function diagnosticTool(): ToolHandle {
+  return defineTool(
+    {
+      id: 'test.diag',
+      version: '1.0.0',
+      description: 'diagnostic tool',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ value: z.number() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe'
+    },
+    async () => {
+      throw new AgentRuntimeError('SANDBOX_SCRIPT_FAILED', {
+        detail: 'exit:3',
+        exitCode: 3,
+        stderrPreview: 'boom',
+        secret: 'raw-secret'
+      })
+    }
+  )
+}
+
+const diagnosticDefinition: AgentDefinition = {
+  ...definition,
+  id: 'test.diag.run',
+  allowedTools: ['test.diag']
+}
+
+describe('tool failure diagnostics and follow-up context', () => {
+  it('keeps diagnostics audit-only and injects postExecute context into the next step', async () => {
+    const requests: ProviderChatInput[] = []
+    let turn = 0
+    const gateway: AgentProviderGateway = {
+      async chat(input) {
+        requests.push(input)
+        turn += 1
+        return turn === 1
+          ? {
+              text: '',
+              toolCalls: [{ id: 'call_diag', name: 'test.diag', argumentsJson: '{}' }],
+              usage: null,
+              providerRequestId: null
+            }
+          : { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+      }
+    }
+    const tool = diagnosticTool()
+    const { harness, events, invocations } = harnessWith({
+      definitions: [diagnosticDefinition],
+      toolGateway: { list: () => [tool] },
+      providerGateways: gateway,
+      toolHooks: [
+        {
+          async postExecute() {
+            return { additionalContexts: ['check verification output'] }
+          }
+        }
+      ]
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: diagnosticDefinition.id,
+      idempotencyKey: 'k-diag'
+    })
+    const settled = await harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+
+    const result = (events.get(run.id) ?? []).find((event) => event.kind === 'tool.result')?.payload as
+      | { result?: Record<string, unknown> }
+      | undefined
+    expect(result?.result).toMatchObject({
+      ok: false,
+      code: 'SANDBOX_SCRIPT_FAILED',
+      detail: expect.stringContaining('exit:3')
+    })
+    expect(JSON.stringify(result)).not.toContain('raw-secret')
+    expect(invocations.find((record) => record.callId === 'call_diag')).toMatchObject({
+      status: 'failed',
+      errorCode: 'SANDBOX_SCRIPT_FAILED',
+      diagnostics: { exitCode: 3, secret: 'raw-secret' }
+    })
+    expect(JSON.stringify(requests[1]?.messages)).toContain('check verification output')
+    expect(verifyReplay(events.get(run.id) ?? [])).toEqual({ ok: true })
   })
 })

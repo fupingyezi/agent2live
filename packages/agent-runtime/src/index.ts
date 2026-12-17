@@ -27,14 +27,20 @@ export type {
   ToolApproval,
   ToolContext,
   ToolExecute,
+  ToolGuard,
   ToolHandle,
   ToolHook,
+  ToolHookCall,
+  ToolHookOutcome,
+  ToolHookResult,
   ToolMediaOutput,
-  ToolProof,
+  ToolResultKind,
   ToolSideEffect,
   ToolSpecification
 } from './tools/definition'
 export type { PreparedToolCall } from './tools/registry'
+export { normalizeToolError, summarizeToolFailure } from './tools/errors'
+export type { ToolErrorNormalizer } from './tools/errors'
 
 /** 运行时按条件注册的内置工具 id；定义白名单与注册期校验共用这一份清单。 */
 export {
@@ -82,7 +88,7 @@ export * from './interaction/inbox'
 export * from './interaction/ask-user'
 export * from './interaction/approval'
 
-/** 审批服务：落库挂起、超时收敛与一次性 proof 的铸造和消费。 */
+/** 审批服务：落库挂起、超时收敛与用户决定。 */
 export * from './approvals/service'
 
 /** 唯一运行时门面：创建、恢复、中断、交互与事件订阅；租约 TTL 与心跳间隔同时供测试使用。 */

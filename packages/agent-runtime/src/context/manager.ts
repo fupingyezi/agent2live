@@ -1,0 +1,274 @@
+import {
+  AgentRuntimeError,
+  type AgentMessage,
+  type AgentProviderCapabilities,
+  type AgentUsage,
+  type ContextSection,
+  type ContextTruncation,
+  type NonPipelineAgentDefinition
+} from '../contracts'
+import type { ChunkEmitter } from '../events/emitter'
+import type { RunBudget } from '../loop/step-budget'
+import type { CompiledOutputContract } from '../output/contract'
+import {
+  type CompactionStage,
+  type CompactionStrategy,
+  type CompactionStrategyName,
+  type SummaryCompactionContext
+} from './compaction-strategy'
+import { historyForNextStep } from './history'
+import { createTokenCalibrator, type TokenCalibrator } from './tokens'
+
+export interface ContextAssembleRequest {
+  definition: NonPipelineAgentDefinition
+  snapshot: unknown
+  steers: readonly string[]
+  injected: readonly string[]
+  history: AgentMessage[]
+  skillSections?: ContextSection[]
+  /** 运行中工具产出的图；投影按启动快照求值，只有这里能把新图带进下一步。 */
+  runtimeMedia?: ContextSection
+  /** 预算提醒；随步重算，不进入投影与检查点。 */
+  budgetReminder?: ContextSection
+  outputContract?: CompiledOutputContract
+}
+
+export interface AssembledLoopContext {
+  messages: AgentMessage[]
+  contextHash: string
+  estimatedTokens: number
+  truncations: ContextTruncation[]
+}
+
+export type ContextAssembler = (input: ContextAssembleRequest) => Promise<AssembledLoopContext>
+
+export interface ContextManagerOptions {
+  definition: NonPipelineAgentDefinition
+  capabilities: AgentProviderCapabilities | null
+  messageBudgetTokens: number
+  snapshot: unknown
+  skillSections?: ContextSection[]
+  outputContract?: CompiledOutputContract
+  assemble: ContextAssembler
+  emitter: ChunkEmitter
+  budget: RunBudget
+  strategy: CompactionStrategy
+  history: AgentMessage[]
+  toolResultSeqs: ReadonlyMap<string, number>
+  assistantSeqs: Map<number, AgentMessage>
+  historyOrigins: WeakMap<AgentMessage, number>
+  fromIndex: number
+  signal: AbortSignal
+  summary: Omit<SummaryCompactionContext, 'stepIndex'> | null
+  calibrator?: TokenCalibrator
+  maxCompactionFailures?: number
+}
+
+export interface ContextStepInput {
+  steers: readonly string[]
+  injected: readonly string[]
+  runtimeMedia?: ContextSection
+  budgetReminder?: ContextSection
+}
+
+export type ContextStepResult = { ok: true; assembled: AssembledLoopContext } | { ok: false; code: string }
+
+export interface ContextManager {
+  readonly messageBudgetTokens: number
+  readonly strategyName: CompactionStrategyName
+  compactAtStep(): Promise<{ ok: true } | { ok: false; code: string }>
+  assembleStep(input: ContextStepInput): Promise<ContextStepResult>
+  compactAfterOverflow(): Promise<{ ok: true } | { ok: false; code: string }>
+  observeUsage(usage: AgentUsage | null, estimatedTokens: number): void
+  calibrationRatio(): number
+}
+
+const DEFAULT_MAX_COMPACTION_FAILURES = 3
+
+type AssembleAttempt =
+  | { kind: 'ok'; assembled: AssembledLoopContext }
+  | { kind: 'overflow' }
+  | { kind: 'failed'; code: string }
+
+interface ManagerRuntime {
+  readonly options: ContextManagerOptions
+  readonly calibrator: TokenCalibrator
+  readonly maxFailures: number
+  readonly structuredOutputs: boolean
+}
+
+function fatalCompactionCode(error: unknown): string | null {
+  if (!(error instanceof AgentRuntimeError)) return null
+  if (error.code === 'AGENT_RUN_CANCELLED') return error.code
+  if (error.code.startsWith('AGENT_BUDGET_')) return error.code
+  return null
+}
+
+function resultOf(attempt: Exclude<AssembleAttempt, { kind: 'overflow' }>): ContextStepResult {
+  if (attempt.kind === 'failed') return { ok: false, code: attempt.code }
+  return { ok: true, assembled: attempt.assembled }
+}
+
+function failureOf(code = 'CONTEXT_BUDGET_EXCEEDED'): { ok: false; code: string } {
+  return { ok: false, code }
+}
+
+function compactionInputOf(
+  runtime: ManagerRuntime,
+  reason: 'threshold' | 'overflow'
+): {
+  history: AgentMessage[]
+  toolResultSeqs: ReadonlyMap<string, number>
+  assistantSeqs: Map<number, AgentMessage>
+  messageBudgetTokens: number
+  fromIndex: number
+  reason: 'threshold' | 'overflow'
+  emitter: ChunkEmitter
+  budget: RunBudget
+  signal: AbortSignal
+  historyOrigins: WeakMap<AgentMessage, number>
+  summary: (Omit<SummaryCompactionContext, 'stepIndex'> & { stepIndex: number }) | null
+} {
+  const { options, calibrator } = runtime
+  return {
+    history: options.history,
+    toolResultSeqs: options.toolResultSeqs,
+    assistantSeqs: options.assistantSeqs,
+    messageBudgetTokens: calibrator.effectiveBudget(options.messageBudgetTokens),
+    fromIndex: options.fromIndex,
+    reason,
+    emitter: options.emitter,
+    budget: options.budget,
+    signal: options.signal,
+    historyOrigins: options.historyOrigins,
+    summary:
+      options.summary === null ? null : { ...options.summary, stepIndex: options.budget.snapshot().steps }
+  }
+}
+
+function runStage(runtime: ManagerRuntime, stage: CompactionStage, reason: 'threshold' | 'overflow') {
+  return runtime.options.strategy.compact(compactionInputOf(runtime, reason), stage)
+}
+
+function assembleParamsOf(runtime: ManagerRuntime, input: ContextStepInput): ContextAssembleRequest {
+  const { options, structuredOutputs } = runtime
+  return {
+    definition: options.definition,
+    snapshot: options.snapshot,
+    steers: input.steers,
+    injected: input.injected,
+    history: historyForNextStep(options.history),
+    ...(structuredOutputs || options.outputContract === undefined
+      ? {}
+      : { outputContract: options.outputContract }),
+    ...(input.runtimeMedia === undefined ? {} : { runtimeMedia: input.runtimeMedia }),
+    ...(input.budgetReminder === undefined ? {} : { budgetReminder: input.budgetReminder }),
+    ...(options.skillSections === undefined ? {} : { skillSections: options.skillSections })
+  }
+}
+
+async function attemptAssemble(runtime: ManagerRuntime, input: ContextStepInput): Promise<AssembleAttempt> {
+  try {
+    return { kind: 'ok', assembled: await runtime.options.assemble(assembleParamsOf(runtime, input)) }
+  } catch (error) {
+    if (error instanceof AgentRuntimeError && error.code === 'CONTEXT_BUDGET_EXCEEDED') {
+      return { kind: 'overflow' }
+    }
+    return {
+      kind: 'failed',
+      code: error instanceof AgentRuntimeError ? error.code : 'SYS_INTERNAL'
+    }
+  }
+}
+
+async function compactAtStepOf(runtime: ManagerRuntime): Promise<{ ok: true } | { ok: false; code: string }> {
+  const { budget } = runtime.options
+  for (const stage of runtime.options.strategy.stages) {
+    try {
+      await runStage(runtime, stage, 'threshold')
+    } catch (error) {
+      const fatal = fatalCompactionCode(error)
+      if (fatal !== null) return failureOf(fatal)
+      return budget.recordCompactionFailure() >= runtime.maxFailures ? failureOf() : { ok: true }
+    }
+  }
+  return { ok: true }
+}
+
+async function compactOverflowStage(
+  runtime: ManagerRuntime,
+  stage: CompactionStage,
+  input: ContextStepInput
+): Promise<ContextStepResult | null> {
+  const { budget } = runtime.options
+  let changed = false
+  try {
+    changed = await runStage(runtime, stage, 'overflow')
+  } catch (error) {
+    const fatal = fatalCompactionCode(error)
+    if (fatal !== null) return failureOf(fatal)
+    budget.recordCompactionFailure()
+    return budget.consecutiveCompactionFailures() >= runtime.maxFailures ? failureOf() : null
+  }
+  if (!changed) return null
+  const retry = await attemptAssemble(runtime, input)
+  if (retry.kind === 'overflow') return null
+  if (retry.kind === 'ok') runtime.options.budget.resetCompactionFailures()
+  return resultOf(retry)
+}
+
+async function assembleStepOf(runtime: ManagerRuntime, input: ContextStepInput): Promise<ContextStepResult> {
+  const { budget } = runtime.options
+  const first = await attemptAssemble(runtime, input)
+  if (first.kind !== 'overflow') {
+    if (first.kind === 'ok') budget.resetCompactionFailures()
+    return resultOf(first)
+  }
+  if (budget.consecutiveCompactionFailures() >= runtime.maxFailures) return failureOf()
+  for (const stage of runtime.options.strategy.stages) {
+    const outcome = await compactOverflowStage(runtime, stage, input)
+    if (outcome !== null) return outcome
+  }
+  budget.recordCompactionFailure()
+  return failureOf()
+}
+
+async function compactAfterOverflowOf(
+  runtime: ManagerRuntime
+): Promise<{ ok: true } | { ok: false; code: string }> {
+  const { budget } = runtime.options
+  if (budget.consecutiveCompactionFailures() >= runtime.maxFailures) return failureOf()
+  budget.recordCompactionFailure()
+  let changed = false
+  for (const stage of runtime.options.strategy.stages) {
+    try {
+      if (await runStage(runtime, stage, 'overflow')) changed = true
+    } catch (error) {
+      const fatal = fatalCompactionCode(error)
+      if (fatal !== null) return failureOf(fatal)
+    }
+  }
+  return changed ? { ok: true } : failureOf()
+}
+
+export function createContextManager(options: ContextManagerOptions): ContextManager {
+  const runtime: ManagerRuntime = {
+    options,
+    calibrator: options.calibrator ?? createTokenCalibrator(),
+    maxFailures: options.maxCompactionFailures ?? DEFAULT_MAX_COMPACTION_FAILURES,
+    structuredOutputs: options.capabilities?.structuredOutputs === true
+  }
+  return {
+    messageBudgetTokens: options.messageBudgetTokens,
+    strategyName: options.strategy.name,
+    compactAtStep: () => compactAtStepOf(runtime),
+    assembleStep: (input) => assembleStepOf(runtime, input),
+    compactAfterOverflow: () => compactAfterOverflowOf(runtime),
+    observeUsage(usage, estimatedTokens) {
+      runtime.calibrator.observe(estimatedTokens, usage?.inputTokens ?? null)
+    },
+    calibrationRatio() {
+      return runtime.calibrator.ratio()
+    }
+  }
+}

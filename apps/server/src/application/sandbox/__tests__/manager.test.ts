@@ -763,21 +763,6 @@ describe('MacSandboxManager manifest verification', () => {
     expect(malformedResult).toMatchObject({ ok: false, code: 'SANDBOX_MANIFEST_INVALID' })
   })
 
-  it('reports non-zero exits as script failures', async () => {
-    const { db, manager } = setup({
-      spawnImpl: fakeSpawn({ exitCode: 2, stderr: 'boom' })
-    })
-    const result = await manager.run({
-      runId: 'arun_1',
-      timeoutMs: 1000,
-      script: { language: 'javascript', source: 'void 0' },
-      inputs: [],
-      signal: new AbortController().signal
-    })
-    expect(result).toMatchObject({ ok: false, code: 'SANDBOX_SCRIPT_FAILED', exitCode: 2 })
-    expect(rowFor(db)).toMatchObject({ status: 'failed', exit_code: 2 })
-  })
-
   it('maps asset ingestion failures to an invalid manifest', async () => {
     const { manager } = setup({
       spawnImpl: fakeSpawn({ outputs: [{ name: 'a.png', mediaType: 'image/png', bytes: 'x' }] }),
@@ -1185,5 +1170,28 @@ describe('MacSandboxManager fail closed paths', () => {
     })
     expect(result).toMatchObject({ ok: false, code: 'SANDBOX_PROFILE_INVALID' })
     expect(calls).toHaveLength(0)
+  })
+})
+
+describe('MacSandboxManager failure diagnostics', () => {
+  it('reports non-zero exits as script failures', async () => {
+    const { db, manager } = setup({
+      spawnImpl: fakeSpawn({ exitCode: 2, stderr: 'boom' })
+    })
+    const result = await manager.run({
+      runId: 'arun_1',
+      timeoutMs: 1000,
+      script: { language: 'javascript', source: 'void 0' },
+      inputs: [],
+      signal: new AbortController().signal
+    })
+    expect(result).toMatchObject({
+      ok: false,
+      code: 'SANDBOX_SCRIPT_FAILED',
+      detail: 'exit:2',
+      stderrPreview: 'boom',
+      exitCode: 2
+    })
+    expect(rowFor(db)).toMatchObject({ status: 'failed', exit_code: 2 })
   })
 })

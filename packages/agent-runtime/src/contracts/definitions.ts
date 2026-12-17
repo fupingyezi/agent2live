@@ -37,6 +37,8 @@ export interface AgentDefinitionLimits {
   /** 单条工具结果对模型可见的字节上限；完整结果仍持久化供读取。 */
   toolResultModelVisibleBytes?: number
   approvalTimeoutMs?: number
+  /** 上下文压缩策略；默认确定性折叠，选择 summary 时用模型摘要替换最老消息段。 */
+  compactionStrategy?: 'clear' | 'summary' | 'provider-native'
 }
 
 /** 模型执行的三种角色共享的身份、提示词、输出契约与上下文投影。 */
@@ -127,6 +129,8 @@ export interface PipelineContext {
   /** 创建 run 时冻结的 run.context。 */
   readonly input: Record<string, unknown>
   readonly signal: AbortSignal
+  /** 宿主为当前 pipeline 注入的确定性能力；由定义按自身契约读取，运行时不做业务解释。 */
+  readonly host?: Readonly<Record<string, unknown>>
   /** 已结束且状态不是 completed 的子 run id；最终输出会自动写入 degradedBy。 */
   readonly degradedBy: readonly string[]
 

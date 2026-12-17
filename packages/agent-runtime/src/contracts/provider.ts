@@ -43,6 +43,11 @@ export interface AgentProviderCapabilities {
   promptCache: boolean
   maxOutputTokens?: number
   contextWindowTokens?: number
+  /** Provider 服务端上下文管理能力；工具结果清理与缓存友好清理各自声明。 */
+  contextManagement?: {
+    toolResultClearing?: boolean
+    cacheFriendly?: boolean
+  }
 }
 
 export interface AgentProviderGateway {

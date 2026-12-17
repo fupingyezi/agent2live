@@ -174,7 +174,7 @@ describe('sandbox.execute_script', () => {
     })
   })
 
-  it('declares a proposal side effect and no per-call approval, proof, or scope', () => {
+  it('declares a proposal side effect and no per-call approval or scope', () => {
     const registry = createToolRegistry()
     registry.register(createSandboxExecuteTool(okBackend))
     const spec = registry.resolve('sandbox.execute_script')
@@ -182,13 +182,12 @@ describe('sandbox.execute_script', () => {
       id: 'sandbox.execute_script',
       version: '1.0.0',
       sideEffect: 'proposal',
-      approval: 'never',
-      proof: 'none'
+      approval: 'never'
     })
     expect(spec?.scope).toBeUndefined()
   })
 
-  it('is allowed by the default policy without scope, proof, or approval', () => {
+  it('is allowed by the default policy without scope or approval', () => {
     const registry = createToolRegistry()
     registry.register(createSandboxExecuteTool(okBackend))
     const spec = registry.resolve('sandbox.execute_script')!
@@ -197,8 +196,7 @@ describe('sandbox.execute_script', () => {
       tool: {
         id: spec.id,
         sideEffect: spec.sideEffect,
-        approval: spec.approval,
-        proof: spec.proof ?? 'none'
+        approval: spec.approval
       },
       binding: null,
       definition

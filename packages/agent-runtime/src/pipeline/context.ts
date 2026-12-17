@@ -197,6 +197,7 @@ export interface PipelineContextRuntimeInput {
   definition: PipelineAgentDefinition
   journal: ReadonlyMap<string, StageJournalEntry>
   childRuntime: PipelineChildRuntime
+  host?: Readonly<Record<string, unknown>>
 }
 
 export interface PipelineContextRuntime {
@@ -249,6 +250,7 @@ class PipelineExecutionContext implements PipelineContext {
   readonly snapshot: unknown
   readonly input: Record<string, unknown>
   readonly signal: AbortSignal
+  readonly host?: Readonly<Record<string, unknown>>
   private readonly emitter: ChunkEmitter
   private readonly definition: PipelineAgentDefinition
   private readonly journal: ReadonlyMap<string, StageJournalEntry>
@@ -264,6 +266,7 @@ class PipelineExecutionContext implements PipelineContext {
     this.snapshot = contextInput.snapshot
     this.input = contextInput.input
     this.signal = contextInput.signal
+    if (contextInput.host !== undefined) this.host = contextInput.host
     this.emitter = contextInput.emitter
     this.definition = contextInput.definition
     this.journal = contextInput.journal

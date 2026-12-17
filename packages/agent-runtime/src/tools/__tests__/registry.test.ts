@@ -149,7 +149,6 @@ describe('ToolRegistry', () => {
       toolVersion: '1.0.0',
       sideEffect: 'none' as const,
       approval: 'never' as const,
-      proof: 'none' as const,
       scope: undefined,
       parsedInput: { text: 'hi' },
       inputHash: 'a'.repeat(64),
@@ -273,7 +272,7 @@ describe('ToolRegistry', () => {
   it('fails closed when a host hook throws', async () => {
     const registry = registryWith()
     registry.attachHostHooks({
-      onPreExecute: async () => {
+      preExecute: async () => {
         throw new Error('metrics sink down')
       }
     })
@@ -289,7 +288,7 @@ describe('ToolRegistry', () => {
   it('fails closed when a post-execute hook throws', async () => {
     const registry = registryWith()
     registry.attachHostHooks({
-      onPostExecute: async () => {
+      postExecute: async () => {
         throw new Error('audit sink down')
       }
     })
@@ -321,7 +320,7 @@ describe('ToolRegistry', () => {
     )
     const registry = registryWith(gated)
     registry.attachHostHooks({
-      onPreExecute: () => new Promise<void>(() => {})
+      preExecute: () => new Promise<void>(() => {})
     })
     const outcome = await run(registry, {
       toolId: 'test.hook_hang',
@@ -351,7 +350,7 @@ describe('ToolRegistry', () => {
     )
     const registry = registryWith(gated)
     registry.attachHostHooks({
-      onPostExecute: () => new Promise<void>(() => {})
+      postExecute: () => new Promise<void>(() => {})
     })
     const outcome = await run(registry, {
       toolId: 'test.post_hook_hang',

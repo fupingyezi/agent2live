@@ -69,6 +69,7 @@ export type SandboxRunResult =
       ok: false
       code: string
       detail?: string
+      stderrPreview?: string
       durationMs: number
       exitCode: number | null
       signal: string | null

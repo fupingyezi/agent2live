@@ -1425,39 +1425,6 @@ export const ERROR_REGISTRY = {
     '审批已过期',
     '审批请求超过等待时限'
   ),
-  AGENT_APPROVAL_SCOPE_MISMATCH: def(
-    'AGENT_APPROVAL_SCOPE_MISMATCH',
-    409,
-    'conflict',
-    false,
-    'error',
-    'errors.agentApprovalScopeMismatch',
-    'none',
-    '审批绑定不匹配',
-    'proof 绑定的工具调用、scope 或 hash 与当前请求不一致'
-  ),
-  AGENT_APPROVAL_PROOF_INVALID: def(
-    'AGENT_APPROVAL_PROOF_INVALID',
-    403,
-    'permission',
-    false,
-    'error',
-    'errors.agentApprovalProofInvalid',
-    'none',
-    '审批证明无效',
-    'proof 未由本地 UI 铸造或绑定错误'
-  ),
-  AGENT_APPROVAL_PROOF_REUSED: def(
-    'AGENT_APPROVAL_PROOF_REUSED',
-    409,
-    'conflict',
-    false,
-    'error',
-    'errors.agentApprovalProofReused',
-    'none',
-    '审批证明已使用',
-    '同一 proof 不能被消费两次'
-  ),
   AGENT_INBOX_FULL: def(
     'AGENT_INBOX_FULL',
     409,

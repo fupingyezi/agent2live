@@ -13,18 +13,12 @@ import {
   type AgentRunRecord,
   type AgentRunStore,
   type AgentUsage,
-  type Clock,
-  type ProviderChatResult
+  type Clock
 } from '../contracts'
 import { DEFAULT_CONTEXT_BUDGET_TOKENS, SESSION_COMPACT_RATIO, estimateTokens } from '../context/tokens'
 import { compileOutputContract } from '../output/contract'
-import {
-  apiRetryDelay,
-  apiRetryInfo,
-  DEFAULT_API_RETRY_BASE_MS,
-  DEFAULT_MAX_API_RETRIES
-} from '../loop/provider-retry'
-import { pause } from './timing'
+import { DEFAULT_API_RETRY_BASE_MS, DEFAULT_MAX_API_RETRIES } from '../loop/provider-retry'
+import { requestStructuredSummary } from '../context/summary'
 import { isReplayableModelRun } from './session'
 import { projectSessionMemory, type SessionMemoryProjection } from './session-memory'
 
@@ -94,76 +88,7 @@ export function sessionCheckpointMessage(memory: AgentSessionMemory): AgentMessa
   return { role: 'system', text: text.slice(0, SESSION_MEMORY_LIMITS.summaryChars) }
 }
 
-/** 模型可能用代码围栏包 JSON；只剥外层围栏，内容仍交给 schema 严格校验。 */
-function summaryTextOf(text: string): string {
-  return text
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/, '')
-}
-
-/** 摘要 JSON 解析失败时不猜内容：交给一次 repair 或按失败计数收敛。 */
-function parseSummary(text: string): AgentSessionSummary | null {
-  try {
-    const parsed = JSON.parse(summaryTextOf(text)) as unknown
-    const validated = agentSessionSummaryOutputSchema.safeParse(parsed)
-    return validated.success ? validated.data : null
-  } catch {
-    return null
-  }
-}
-
-/** 摘要请求复用 Provider 重试判定，但不推进父 run 的预算与事件链。 */
-async function summaryChat(
-  gateway: AgentProviderGateway,
-  input: Parameters<AgentProviderGateway['chat']>[0],
-  signal: AbortSignal,
-  maxRetries: number,
-  baseMs: number
-): Promise<Awaited<ReturnType<AgentProviderGateway['chat']>>> {
-  let attempt = 0
-  for (;;) {
-    try {
-      return await gateway.chat(input)
-    } catch (error) {
-      if (signal.aborted) throw error
-      const info = apiRetryInfo(error)
-      if (!info.retryable || attempt >= maxRetries) throw error
-      attempt += 1
-      await pause(apiRetryDelay(baseMs, attempt, info.retryAfterMs), signal)
-      if (signal.aborted) throw new AgentRuntimeError('AGENT_RUN_CANCELLED')
-    }
-  }
-}
-
-/** 一次摘要 + 一次 repair：非法 JSON 不猜内容，第二次仍失败按 schema 错误收敛。 */
-async function requestSummaryText(
-  chat: (messages: AgentMessage[], stepIndex: number) => Promise<ProviderChatResult>,
-  messages: AgentMessage[]
-): Promise<{ summary: AgentSessionSummary; usage: AgentUsage | null }> {
-  const first = await chat(messages, 0)
-  const parsed = parseSummary(first.text)
-  if (parsed !== null) return { summary: parsed, usage: first.usage }
-  const repair = await chat(
-    [
-      ...messages,
-      { role: 'assistant', text: first.text },
-      {
-        role: 'user',
-        text: 'The previous JSON did not satisfy the session summary schema. Return exactly one valid JSON object and no other text.'
-      }
-    ],
-    1
-  )
-  const repaired = parseSummary(repair.text)
-  if (repaired === null) throw new AgentRuntimeError('AGENT_OUTPUT_SCHEMA_INVALID')
-  return { summary: repaired, usage: repair.usage }
-}
-
-/**
- * 一次直连 Provider 的摘要请求：不创建 run、不编译工具注册表、不走 runLoop。
- * 结构化输出不可用时退回 json 模式并附加输出契约；解析失败只给一次 repair。
- */
+/** 会话摘要与 run 内摘要共用同一结构化摘要请求契约。 */
 async function requestSessionSummary(
   deps: SessionCompactionDeps,
   run: AgentRunRecord,
@@ -182,56 +107,40 @@ async function requestSessionSummary(
       definitionVersion: AGENT_SESSION_COMPACT_DEFINITION_VERSION
     })
   }
-  const capabilities = await deps.providerGateways.capabilities?.(run.provider).catch(() => null)
-  const structured = capabilities?.structuredOutputs === true
+  const capabilities = (await deps.providerGateways.capabilities?.(run.provider).catch(() => null)) ?? null
   const contract = compileOutputContract(definition.outputSchema, definition.proposalSchema)
-  const systemText = structured
-    ? definition.systemPolicy
-    : `${definition.systemPolicy}\n\n${contract.promptText}`
-  const userText = JSON.stringify({
-    previousCheckpoint:
-      previous === null
-        ? null
-        : {
-            summary: previous.summary,
-            openQuestions: previous.openQuestions,
-            nextStep: previous.nextStep
-          },
-    facts: projection.facts,
-    images: sessionImageIndex(projection.images),
-    transcript: projection.checkedMessages
-  })
-  const retry = {
+  const result = await requestStructuredSummary({
+    gateway: deps.providerGateways,
+    provider: run.provider,
+    runId: run.id,
+    stepIndex: 0,
+    definitionId: definition.id,
+    capabilities,
+    signal,
+    schema: agentSessionSummaryOutputSchema,
+    responseSchemaName: 'session_summary',
+    systemPolicy: definition.systemPolicy,
+    outputContract: contract,
+    userPayload: {
+      previousCheckpoint:
+        previous === null
+          ? null
+          : {
+              summary: previous.summary,
+              openQuestions: previous.openQuestions,
+              nextStep: previous.nextStep
+            },
+      facts: projection.facts,
+      images: sessionImageIndex(projection.images),
+      transcript: projection.checkedMessages
+    },
+    maxTokens: SESSION_COMPACT_MAX_TOKENS,
     maxRetries: definition.limits.maxApiRetries ?? DEFAULT_MAX_API_RETRIES,
-    baseMs: definition.limits.apiRetryBaseMs ?? DEFAULT_API_RETRY_BASE_MS
-  }
-  const chat = async (messages: AgentMessage[], stepIndex: number) => {
-    const result = await summaryChat(
-      deps.providerGateways,
-      {
-        runId: run.id,
-        stepIndex,
-        definitionId: definition.id,
-        connectionId: run.provider!.connectionId,
-        modelId: run.provider!.modelId,
-        messages,
-        tools: [],
-        maxTokens: SESSION_COMPACT_MAX_TOKENS,
-        responseFormat: structured
-          ? { type: 'json_schema', name: 'session_summary', strict: true, schema: contract.jsonSchema }
-          : 'json',
-        signal
-      },
-      signal,
-      retry.maxRetries,
-      retry.baseMs
-    )
-    return result
-  }
-  return requestSummaryText(chat, [
-    { role: 'system', text: systemText },
-    { role: 'user', text: userText }
-  ])
+    baseMs: definition.limits.apiRetryBaseMs ?? DEFAULT_API_RETRY_BASE_MS,
+    repairPrompt:
+      'The previous JSON did not satisfy the session summary schema. Return exactly one valid JSON object and no other text.'
+  })
+  return { summary: result.value, usage: result.usage }
 }
 
 /**

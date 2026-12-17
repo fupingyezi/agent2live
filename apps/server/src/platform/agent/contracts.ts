@@ -15,6 +15,11 @@ export interface AgentDomainRegistration {
     parentContext: Record<string, unknown>,
     childContext: Record<string, unknown>
   ): Record<string, unknown>
+  /** 为 pipeline 注入本领域的确定性能力；快照是本次 run 冻结的上下文。 */
+  pipelineHost?(input: {
+    runId: string
+    snapshot: unknown
+  }): Promise<Readonly<Record<string, unknown>>> | Readonly<Record<string, unknown>>
 }
 
 /** 业务结果表需要单列引用产生它的 Provider 调用；读取即消费，避免失败运行长期占位。 */

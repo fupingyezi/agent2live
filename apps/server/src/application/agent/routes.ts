@@ -94,14 +94,13 @@ function toRunDto(run: AgentRunRecord): AgentRunDto {
   }
 }
 
-/** 审批只投影进度字段；调用记录 id 与 proof 绑定 hash 属于服务端验证材料。 */
+/** 审批只投影进度字段；调用记录与绑定 hash 属于服务端验证材料。 */
 function toApprovalDto(approval: PendingApproval): AgentApprovalDto {
   return {
     id: approval.id,
     runId: approval.runId,
     toolId: approval.toolId,
     status: approval.status,
-    requiresProof: approval.requiresProof,
     createdAt: approval.createdAt,
     resolvedAt: approval.resolvedAt
   }
@@ -407,12 +406,12 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     return { items: await deps.store.readEvents(runId, parseAfter(request)) }
   })
 
-  // 决策请求体只接受决定本身：proof 由服务端按审批行落库的绑定铸造，客户端无法参与。
-  app.post('/api/v1/agent-approvals/:id/decide', async (request) => {
+  // 决策请求体只接受决定本身；客户端不参与审批绑定。
+  app.post('/api/v1/agent-approvals/:id/decide', async (request, reply) => {
     const approvalId = approvalIdOf(request)
     const input = agentApprovalDecisionSchema.parse(request.body ?? {})
-    const result = await callHarness(() => deps.harness.decideApproval(approvalId, input.decision))
-    return { proofId: result.proofId }
+    await callHarness(() => deps.harness.decideApproval(approvalId, input.decision))
+    return reply.status(202).send()
   })
 
   app.get('/api/v1/agent-approvals/:id', async (request) => {

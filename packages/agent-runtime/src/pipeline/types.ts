@@ -40,6 +40,7 @@ export interface PipelineRunInput {
   signal: AbortSignal
   existingEvents: readonly PersistedAgentEvent[]
   childRuntime: PipelineChildRuntime
+  host?: Readonly<Record<string, unknown>>
   rolloutBudget?: RolloutBudget
   completionGuard?: () => Promise<CompletionGuardResult>
 }

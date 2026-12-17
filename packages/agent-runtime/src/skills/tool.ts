@@ -118,7 +118,6 @@ export function createSkillReadReferenceTool(
       outputSchema: skillReadReferenceOutputSchema,
       sideEffect: 'read',
       approval: 'never',
-      proof: 'none',
       timeoutMs: 5000,
       maxOutputBytes: MAX_REFERENCE_OUTPUT_BYTES,
       concurrency: 'safe'
@@ -148,7 +147,6 @@ export function createSkillReadInstructionsTool(
       outputSchema: skillReadReferenceOutputSchema,
       sideEffect: 'read',
       approval: 'never',
-      proof: 'none',
       timeoutMs: 5000,
       maxOutputBytes: MAX_REFERENCE_OUTPUT_BYTES,
       concurrency: 'safe'

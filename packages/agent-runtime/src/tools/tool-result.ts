@@ -32,7 +32,6 @@ export function createToolResultReadTool(reader: ToolResultReader): ToolHandle {
       outputSchema: toolResultReadOutputSchema,
       sideEffect: 'read',
       approval: 'never',
-      proof: 'none',
       timeoutMs: 5000,
       maxOutputBytes: MAX_TOOL_RESULT_BYTES,
       concurrency: 'safe'

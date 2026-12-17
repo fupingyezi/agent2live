@@ -311,14 +311,11 @@ export function answerAgentRun(runId: string, input: AgentAskUserAnswers): Promi
   })
 }
 
-export function decideAgentApproval(
-  approvalId: string,
-  decision: AgentApprovalDecision
-): Promise<{ proofId: string }> {
-  return api.request<{ proofId: string }>(
-    `/api/v1/agent-approvals/${encodeURIComponent(approvalId)}/decide`,
-    { method: 'POST', body: decision }
-  )
+export function decideAgentApproval(approvalId: string, decision: AgentApprovalDecision): Promise<void> {
+  return api.request<void>(`/api/v1/agent-approvals/${encodeURIComponent(approvalId)}/decide`, {
+    method: 'POST',
+    body: decision
+  })
 }
 
 /** 查询是事实来源，SSE 只负责等待终态；断线续读由共享订阅器处理。 */

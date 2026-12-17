@@ -101,6 +101,19 @@ async function runTool(
   })
 }
 
+function notFoundFailure(skillId: string) {
+  return { ok: false, code: 'SKILL_NOT_FOUND', diagnostics: { skillId } }
+}
+
+function undeclaredReferenceFailure() {
+  return {
+    ok: false,
+    code: 'SKILL_INVALID',
+    detail: 'reference_not_declared',
+    diagnostics: { detail: 'reference_not_declared', path: 'references/other.md' }
+  }
+}
+
 describe('skill.read_reference', () => {
   it('returns the declared reference in full when the budget fits', async () => {
     const { runtime, skill } = await loadedFixture()
@@ -215,7 +228,7 @@ describe('skill.read_reference', () => {
   it('refuses unknown or inactive skills', async () => {
     const { runtime, skill } = await loadedFixture()
     const unknown = await runTool(runtime, [skill], { skillId: 'other', path: 'references/roles.md' }, 16_000)
-    expect(unknown).toEqual({ ok: false, code: 'SKILL_NOT_FOUND' })
+    expect(unknown).toEqual(notFoundFailure('other'))
 
     const pending: LoadedSkill = { ...skill, status: 'pending_reapproval' }
     const inactive = await runTool(
@@ -224,7 +237,7 @@ describe('skill.read_reference', () => {
       { skillId: 'layer-helper', path: 'references/roles.md' },
       16_000
     )
-    expect(inactive).toEqual({ ok: false, code: 'SKILL_NOT_FOUND' })
+    expect(inactive).toEqual(notFoundFailure('layer-helper'))
   })
 
   it('propagates undeclared path errors from the runtime', async () => {
@@ -235,7 +248,7 @@ describe('skill.read_reference', () => {
       { skillId: 'layer-helper', path: 'references/other.md' },
       16_000
     )
-    expect(outcome).toEqual({ ok: false, code: 'SKILL_INVALID' })
+    expect(outcome).toEqual(undeclaredReferenceFailure())
   })
 
   it('rejects inputs outside the strict schema', async () => {

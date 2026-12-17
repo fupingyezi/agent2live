@@ -58,7 +58,6 @@ export function createArtifactReadTool(artifacts: ArtifactStore): ToolHandle {
       outputSchema: artifactReadOutputSchema,
       sideEffect: 'read',
       approval: 'never',
-      proof: 'none',
       timeoutMs: 5000,
       maxOutputBytes: MAX_ARTIFACT_BYTES,
       concurrency: 'safe'

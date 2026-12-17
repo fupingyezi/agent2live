@@ -235,7 +235,7 @@ function executionRuntime(definition: AgentDefinition, artifacts?: ArtifactStore
     approvalGate: {
       async request(request) {
         approvals.push(request.toolId)
-        return { decision: 'approved', proofId: null }
+        return { decision: 'approved' }
       }
     },
     ...(artifacts === undefined ? {} : { artifacts })
@@ -315,7 +315,6 @@ describe('registerApprovedMcpTools', () => {
       description: 'export_psd tool',
       sideEffect: 'external',
       approval: 'policy',
-      proof: 'none',
       timeoutMs: 30_000,
       maxOutputBytes: 32_768,
       concurrency: 'exclusive'

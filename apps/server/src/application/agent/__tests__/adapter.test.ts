@@ -129,7 +129,11 @@ function artworkDomain(overrides: Partial<AgentDomainRegistration> = {}): AgentD
 }
 
 function runtimeWithDomains(
-  options: { domains?: readonly AgentDomainRegistration[]; baseVerifier?: AgentBaseVerifier } = {}
+  options: {
+    domains?: readonly AgentDomainRegistration[]
+    baseVerifier?: AgentBaseVerifier
+    completionGuard?: Parameters<typeof createAgentRuntime>[0]['completionGuard']
+  } = {}
 ): ReturnType<typeof createAgentRuntime> {
   const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
   const db = openDatabase(join(dir, 'adapter.sqlite'))
@@ -147,7 +151,8 @@ function runtimeWithDomains(
     clock: { now: () => 1000 },
     sandbox: fakeSandbox(),
     ...(options.domains === undefined ? {} : { domains: options.domains }),
-    ...(options.baseVerifier === undefined ? {} : { baseVerifier: options.baseVerifier })
+    ...(options.baseVerifier === undefined ? {} : { baseVerifier: options.baseVerifier }),
+    ...(options.completionGuard === undefined ? {} : { completionGuard: options.completionGuard })
   })
 }
 
@@ -1155,5 +1160,134 @@ describe('createAgentRuntime domain composition', () => {
       idempotencyKey: 'art-domain-owned'
     })
     expect(resolveSnapshot).toHaveBeenCalledWith('artProject_1', {})
+  })
+})
+
+const appErrorTool = defineTool(
+  {
+    id: 'test.apperror.tool',
+    version: '1.0.0',
+    description: 'throws a host AppError',
+    inputSchema: z.object({}),
+    outputSchema: z.object({}),
+    sideEffect: 'none',
+    approval: 'never',
+    timeoutMs: 1000,
+    maxOutputBytes: 1024,
+    concurrency: 'safe'
+  },
+  async () => {
+    throw new AppError('LAYER_OPERATION_INVALID', { detail: 'mask too small', secret: 'raw' })
+  }
+)
+
+const appErrorDefinition: AgentDefinition = {
+  id: 'test.apperror.agent',
+  version: '1.0.0',
+  kind: 'single',
+  systemPolicy: 'test policy',
+  allowedTools: ['test.apperror.tool'],
+  outputSchema: z.object({ done: z.boolean() }).strict(),
+  proposalSchema: 'test-apperror/1',
+  ambiguityPolicy: 'fail_with_questions',
+  projection: null,
+  limits: { maxWallTimeMs: 30_000 }
+}
+
+describe('createAgentRuntime tool error normalization', () => {
+  it('maps host AppError codes to model-visible failures and audit diagnostics', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
+    const db = openDatabase(join(dir, 'adapter.sqlite'))
+    migrate(db, migrations)
+    cleanups.push(() => db.close())
+    const { service } = fakeInvocations()
+    const requests: ChatRequest[] = []
+    let turn = 0
+    const provider: ChatProvider = {
+      kind: 'chat',
+      async generate(request) {
+        requests.push(request)
+        turn += 1
+        return turn === 1
+          ? {
+              text: '',
+              model: 'm',
+              providerRequestId: null,
+              usage: null,
+              toolCalls: [{ id: 'call_app', name: 'test.apperror.tool', argumentsJson: '{}' }]
+            }
+          : { text: '{"done":true}', model: 'm', providerRequestId: null, usage: null }
+      }
+    }
+    const bundle = createAgentRuntime({
+      db,
+      dataDir: dir,
+      services: {
+        providerRegistry: {
+          async chat() {
+            return provider
+          }
+        } as unknown as ProviderRegistry,
+        providerConnections: fakeConnections({ selections: [] }),
+        providerInvocations: service,
+        assets: { openContent: () => ({}) } as unknown as AssetService
+      },
+      clock: { now: () => 1000 },
+      sandbox: fakeSandbox(),
+      domains: [
+        {
+          scopeKind: 'appErrorDomain',
+          definitions: [appErrorDefinition],
+          tools: [appErrorTool],
+          resolveSnapshot: async () => ({ snapshot: {}, baseHashes: {} }),
+          verifyBase: async () => []
+        }
+      ]
+    })
+    const run = await bundle.harness.createRun({
+      definitionId: appErrorDefinition.id,
+      definitionVersion: appErrorDefinition.version,
+      scope: { kind: 'appErrorDomain', id: 'scope_1' },
+      context: {},
+      provider: { connectionId: 'conn_1', modelId: 'm' },
+      idempotencyKey: 'app-error-run'
+    })
+    const settled = await bundle.harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+
+    const toolMessage = requests[1]?.messages.find((message) => message.role === 'tool')
+    expect(typeof toolMessage?.content).toBe('string')
+    expect(JSON.parse(toolMessage?.content as string)).toEqual({
+      ok: false,
+      code: 'LAYER_OPERATION_INVALID',
+      detail: 'mask too small'
+    })
+    const [call] = await bundle.store.listToolCalls(run.id)
+    expect(call).toMatchObject({
+      toolId: 'test.apperror.tool',
+      status: 'failed',
+      errorCode: 'LAYER_OPERATION_INVALID',
+      diagnostics: { detail: 'mask too small', secret: 'raw' }
+    })
+  })
+})
+
+describe('createAgentRuntime completion guard', () => {
+  it('wires the host completion guard into domain workflow runs', async () => {
+    const guard = vi.fn(async () => ({ ok: false as const, code: 'HOST_GUARD_REJECTED' }))
+    const bundle = runtimeWithDomains({ domains: [fakeDomain()], completionGuard: guard })
+    const run = await bundle.harness.createRun({
+      definitionId: 'test.domain.agent',
+      definitionVersion: '1.0.0',
+      scope: { kind: 'fakeDomain', id: 'scope_1' },
+      context: {},
+      provider: null,
+      idempotencyKey: 'completion-guard'
+    })
+    const settled = await bundle.harness.awaitTerminal(run.id)
+    expect(settled).toMatchObject({ status: 'failed', errorCode: 'HOST_GUARD_REJECTED' })
+    expect(guard).toHaveBeenCalledWith(
+      expect.objectContaining({ run: expect.objectContaining({ id: run.id }) })
+    )
   })
 })

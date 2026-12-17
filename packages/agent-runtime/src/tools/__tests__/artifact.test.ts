@@ -39,7 +39,6 @@ describe('artifact.read', () => {
       version: '1.0.0',
       sideEffect: 'read',
       approval: 'never',
-      proof: 'none',
       timeoutMs: 5000,
       maxOutputBytes: AGENT_TOOL_OUTPUT_LIMIT,
       concurrency: 'safe'

@@ -73,13 +73,26 @@ function toChatMessage(message: ProviderChatInput['messages'][number]): ChatMess
   }
 }
 
+/** 去掉未声明的布尔项，保持运行时能力对象不携带 undefined 字段。 */
+function contextManagementOf(
+  value: ProviderCapabilitiesChat['supportsContextManagement']
+): AgentProviderCapabilities['contextManagement'] {
+  if (value === undefined) return undefined
+  const result: NonNullable<AgentProviderCapabilities['contextManagement']> = {}
+  if (value.toolResultClearing !== undefined) result.toolResultClearing = value.toolResultClearing
+  if (value.cacheFriendly !== undefined) result.cacheFriendly = value.cacheFriendly
+  return Object.keys(result).length > 0 ? result : undefined
+}
+
 /** 把持久化的 chat 能力投影为 Agent 运行时消费的能力字段。 */
 function chatCapabilitiesOf(chat: ProviderCapabilitiesChat | undefined): AgentProviderCapabilities {
+  const contextManagement = contextManagementOf(chat?.supportsContextManagement)
   return {
     structuredOutputs: chat?.supportsStructuredOutputs === true,
     promptCache: chat?.supportsPromptCache === true,
     ...(chat?.maxOutputTokens === undefined ? {} : { maxOutputTokens: chat.maxOutputTokens }),
-    ...(chat?.contextWindowTokens === undefined ? {} : { contextWindowTokens: chat.contextWindowTokens })
+    ...(chat?.contextWindowTokens === undefined ? {} : { contextWindowTokens: chat.contextWindowTokens }),
+    ...(contextManagement === undefined ? {} : { contextManagement })
   }
 }
 

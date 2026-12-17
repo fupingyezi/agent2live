@@ -188,7 +188,7 @@ export const agentSessionTitleSourceSchema = z.enum(AGENT_SESSION_TITLE_SOURCES)
 
 export type AgentSessionTitleSource = z.infer<typeof agentSessionTitleSourceSchema>
 
-export const AGENT_SESSION_MESSAGE_SOURCES = ['input', 'steer', 'inject', 'repair'] as const
+export const AGENT_SESSION_MESSAGE_SOURCES = ['input', 'steer', 'inject', 'repair', 'tool'] as const
 
 export const agentSessionMessageSourceSchema = z.enum(AGENT_SESSION_MESSAGE_SOURCES)
 
@@ -325,7 +325,6 @@ export const agentApprovalDtoSchema = z
     runId: z.string().min(1).max(64),
     toolId: z.string().min(1).max(64),
     status: agentApprovalStatusSchema,
-    requiresProof: z.boolean(),
     createdAt: z.number().int().nonnegative(),
     resolvedAt: z.number().int().nonnegative().nullable()
   })

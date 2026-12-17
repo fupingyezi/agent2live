@@ -5,17 +5,33 @@ import {
   type ToolApproval,
   type ToolContext,
   type ToolExecute,
+  type ToolGuard,
   type ToolHandle,
   type ToolHook,
-  type ToolProof,
+  type ToolHookCall,
+  type ToolHookOutcome,
+  type ToolHookResult,
   type ToolSideEffect,
   type ToolSpecification,
   toolSpecOf
 } from './definition'
+import {
+  normalizeAdditionalContexts,
+  normalizeToolError,
+  summarizeToolFailure,
+  type ToolErrorNormalizer
+} from './errors'
 
 export type ExecuteOutcome =
-  | { ok: true; output: unknown; outputHash: string }
-  | { ok: false; code: string; detail?: string; unknownOutcome?: boolean }
+  | { ok: true; output: unknown; outputHash: string; additionalContexts?: string[] }
+  | {
+      ok: false
+      code: string
+      detail?: string
+      diagnostics?: Record<string, unknown>
+      unknownOutcome?: boolean
+      additionalContexts?: string[]
+    }
 
 export interface PrepareInput {
   toolId: string
@@ -30,7 +46,6 @@ export interface PreparedToolCall {
   readonly sideEffect: ToolSideEffect
   readonly approval: ToolApproval
   readonly capabilities?: readonly PermissionCapability[]
-  readonly proof: ToolProof
   readonly scope: ToolScope | undefined
   readonly parsedInput: unknown
   readonly inputHash: string
@@ -41,14 +56,31 @@ export type PrepareOutcome =
   | { ok: true; call: PreparedToolCall }
   | { ok: false; code: string; detail?: string }
 
+export interface ToolRegistryOptions {
+  readonly toolGuards?: readonly ToolGuard[]
+  readonly normalizeError?: ToolErrorNormalizer
+}
+
 interface RegisteredTool {
   spec: ToolSpecification<unknown, unknown>
   execute: ToolExecute<unknown, unknown>
 }
 
+interface ToolPipeline {
+  readonly hooks: readonly ToolHook[]
+  readonly guards: readonly ToolGuard[]
+  readonly normalizeError?: ToolErrorNormalizer
+}
+
+interface ExecutionControls {
+  timedOut(): boolean
+  timeoutOutcome(): ExecuteOutcome
+}
+
 export interface ToolRegistry {
   register(handle: ToolHandle): void
   attachHostHooks(hook: ToolHook): void
+  attachHostGuards(guard: ToolGuard): void
   resolve(toolId: string, version?: string): ToolSpecification<unknown, unknown> | null
   listFor(allowedTools: readonly string[]): ToolSpecification<unknown, unknown>[]
   prepare(input: PrepareInput): PrepareOutcome
@@ -64,10 +96,303 @@ function canonicalHashOrNull(value: unknown): string | null {
   }
 }
 
-export function createToolRegistry(hostHooks: readonly ToolHook[] = []): ToolRegistry {
+function validateSerializedOutput(
+  value: unknown,
+  maxBytes: number
+): { ok: true } | { ok: false; detail: string } {
+  let serialized: string | null = null
+  try {
+    const json = JSON.stringify(value)
+    if (typeof json === 'string') serialized = json
+  } catch {
+    serialized = null
+  }
+  if (serialized === null) return { ok: false, detail: 'output is not JSON-serializable' }
+  if (Buffer.byteLength(serialized, 'utf8') > maxBytes) {
+    return { ok: false, detail: 'output exceeds maxOutputBytes' }
+  }
+  return { ok: true }
+}
+
+function hookOutcomeOf(outcome: ExecuteOutcome): ToolHookOutcome {
+  if (outcome.ok) return { ok: true, output: outcome.output }
+  return { ok: false, code: outcome.code, detail: outcome.detail ?? null }
+}
+
+function pipelineFailure(
+  pipeline: ToolPipeline,
+  error: unknown,
+  fallbackReason?: string
+): Extract<ExecuteOutcome, { ok: false }> {
+  const normalized = normalizeToolError(error, pipeline.normalizeError, fallbackReason)
+  return { ok: false, ...summarizeToolFailure(normalized) }
+}
+
+function outputInvalid(detail: string): Extract<ExecuteOutcome, { ok: false }> {
+  return { ok: false, code: 'TOOL_OUTPUT_INVALID', detail }
+}
+
+function withAdditionalContexts(outcome: ExecuteOutcome, contexts: readonly string[]): ExecuteOutcome {
+  const normalized = normalizeAdditionalContexts(contexts)
+  return normalized === undefined ? outcome : { ...outcome, additionalContexts: normalized }
+}
+
+function processRawOutput(
+  spec: ToolSpecification<unknown, unknown>,
+  rawOutput: unknown,
+  fail: (error: unknown, fallbackReason?: string) => ExecuteOutcome
+): ExecuteOutcome {
+  const validated = spec.outputSchema.safeParse(rawOutput)
+  if (!validated.success) return outputInvalid(validated.error.message.slice(0, 500))
+  let projected: unknown
+  try {
+    projected = spec.projectContent === undefined ? validated.data : spec.projectContent(validated.data)
+  } catch (error) {
+    return fail(error, 'project_failed')
+  }
+  const serialized = validateSerializedOutput(projected, spec.maxOutputBytes)
+  return serialized.ok ? { ok: true, output: projected, outputHash: '' } : outputInvalid(serialized.detail)
+}
+
+function prepareCall(tool: RegisteredTool, parsedInput: unknown, inputHash: string): PreparedToolCall {
+  return Object.freeze({
+    toolId: tool.spec.id,
+    toolVersion: tool.spec.version,
+    sideEffect: tool.spec.sideEffect,
+    approval: tool.spec.approval,
+    capabilities: tool.spec.capabilities ?? [],
+    scope: tool.spec.scope,
+    parsedInput,
+    inputHash,
+    schemaHash: hashCanonical({
+      toolId: tool.spec.id,
+      toolVersion: tool.spec.version,
+      parameters: toolSpecOf(tool.spec).parametersJson
+    })
+  })
+}
+
+async function runPreHooks(
+  pipeline: ToolPipeline,
+  call: ToolHookCall,
+  context: ToolContext,
+  controls: ExecutionControls
+): Promise<ExecuteOutcome | null> {
+  for (const hook of pipeline.hooks) {
+    if (controls.timedOut()) return controls.timeoutOutcome()
+    try {
+      const result = await hook.preExecute?.(call, context)
+      if (controls.timedOut()) return controls.timeoutOutcome()
+      if (result?.block !== undefined) return pipelineFailure(pipeline, result.block)
+    } catch (error) {
+      return pipelineFailure(pipeline, error, 'hook_failed')
+    }
+  }
+  return null
+}
+
+async function runGuards(
+  pipeline: ToolPipeline,
+  call: ToolHookCall,
+  context: ToolContext,
+  controls: ExecutionControls
+): Promise<ExecuteOutcome | null> {
+  for (const guard of pipeline.guards) {
+    if (controls.timedOut()) return controls.timeoutOutcome()
+    try {
+      const denial = await guard.guard(call, context)
+      if (controls.timedOut()) return controls.timeoutOutcome()
+      if (denial !== null && denial !== undefined) return pipelineFailure(pipeline, denial)
+    } catch (error) {
+      return pipelineFailure(pipeline, error, 'guard_failed')
+    }
+  }
+  return null
+}
+
+interface PostHookInput {
+  pipeline: ToolPipeline
+  call: ToolHookCall
+  context: ToolContext
+  spec: ToolSpecification<unknown, unknown>
+  outcome: ExecuteOutcome
+  guardDenied: boolean
+  contexts: string[]
+  controls: ExecutionControls
+}
+
+/** post-tool hooks 可以阻断、替换成功输出并追加有界上下文；守卫拒绝时不允许改写结果。 */
+function postHookOutcome(
+  input: PostHookInput,
+  current: ExecuteOutcome,
+  result: ToolHookResult | void
+): ExecuteOutcome {
+  const contexts = normalizeAdditionalContexts(result?.additionalContexts)
+  if (contexts !== undefined) input.contexts.push(...contexts)
+  if (input.guardDenied) return current
+  if (result?.block !== undefined) return pipelineFailure(input.pipeline, result.block)
+  if (result?.replaceOutput === undefined || !current.ok) return current
+  const checked = validateSerializedOutput(result.replaceOutput, input.spec.maxOutputBytes)
+  return checked.ok
+    ? { ok: true, output: result.replaceOutput, outputHash: '' }
+    : outputInvalid(checked.detail)
+}
+
+async function applyPostHook(
+  input: PostHookInput,
+  hook: ToolHook,
+  current: ExecuteOutcome
+): Promise<ExecuteOutcome> {
+  if (input.controls.timedOut()) return input.controls.timeoutOutcome()
+  try {
+    const result = await hook.postExecute?.({ ...input.call, outcome: hookOutcomeOf(current) }, input.context)
+    if (input.controls.timedOut()) return input.controls.timeoutOutcome()
+    return postHookOutcome(input, current, result)
+  } catch (error) {
+    return pipelineFailure(input.pipeline, error, 'hook_failed')
+  }
+}
+
+function finalizeOutcome(input: PostHookInput, outcome: ExecuteOutcome): ExecuteOutcome {
+  let current = outcome
+  if (current.ok) {
+    try {
+      input.spec.finalizeContent?.(current.output)
+    } catch (error) {
+      current = pipelineFailure(input.pipeline, error, 'finalize_failed')
+    }
+  }
+  if (!current.ok) return current
+  const outputHash = canonicalHashOrNull(current.output)
+  return outputHash === null ? outputInvalid('output is not canonicalizable') : { ...current, outputHash }
+}
+
+async function applyPostHooks(input: PostHookInput): Promise<ExecuteOutcome> {
+  let current = input.outcome
+  for (const hook of input.pipeline.hooks) {
+    current = await applyPostHook(input, hook, current)
+    if (input.controls.timedOut()) return input.controls.timeoutOutcome()
+  }
+  return withAdditionalContexts(finalizeOutcome(input, current), input.contexts)
+}
+
+async function notifyResult(
+  pipeline: ToolPipeline,
+  call: ToolHookCall,
+  context: ToolContext,
+  outcome: ExecuteOutcome
+): Promise<void> {
+  const summary = hookOutcomeOf(outcome)
+  for (const hook of pipeline.hooks) {
+    try {
+      await hook.result?.({ ...call, outcome: summary }, context)
+    } catch {
+      // 结果观察者失败不改变已经确定的工具结果。
+    }
+  }
+}
+
+async function completeExecution(input: PostHookInput): Promise<ExecuteOutcome> {
+  const outcome = await applyPostHooks(input)
+  await notifyResult(input.pipeline, input.call, input.context, outcome)
+  return outcome
+}
+
+async function executeToolCore(
+  tool: RegisteredTool,
+  call: PreparedToolCall,
+  context: ToolContext,
+  pipeline: ToolPipeline,
+  controls: ExecutionControls
+): Promise<ExecuteOutcome> {
+  const hookCall: ToolHookCall = {
+    toolId: tool.spec.id,
+    version: tool.spec.version,
+    input: call.parsedInput
+  }
+  const contexts: string[] = []
+  const post = (outcome: ExecuteOutcome, guardDenied: boolean): Promise<ExecuteOutcome> =>
+    completeExecution({
+      pipeline,
+      call: hookCall,
+      context,
+      spec: tool.spec,
+      outcome,
+      guardDenied,
+      contexts,
+      controls
+    })
+  const preFailure = await runPreHooks(pipeline, hookCall, context, controls)
+  if (preFailure !== null) return post(preFailure, false)
+  const guardFailure = await runGuards(pipeline, hookCall, context, controls)
+  if (guardFailure !== null) return post(guardFailure, true)
+  let rawOutput: unknown
+  try {
+    rawOutput = await tool.execute(call.parsedInput, context)
+  } catch (error) {
+    if (controls.timedOut()) return controls.timeoutOutcome()
+    const uncertain = tool.spec.sideEffect === 'workspace-write' || tool.spec.sideEffect === 'external'
+    if (error instanceof AgentRuntimeError && error.code === 'TOOL_TIMEOUT' && uncertain) {
+      return controls.timeoutOutcome()
+    }
+    return post(pipelineFailure(pipeline, error), false)
+  }
+  if (controls.timedOut()) return controls.timeoutOutcome()
+  const base = processRawOutput(tool.spec, rawOutput, (error, reason) =>
+    pipelineFailure(pipeline, error, reason)
+  )
+  return post(base, false)
+}
+
+async function executePreparedTool(
+  tool: RegisteredTool,
+  call: PreparedToolCall,
+  context: ToolContext,
+  pipeline: ToolPipeline
+): Promise<ExecuteOutcome> {
+  const controller = new AbortController()
+  const signal = AbortSignal.any([context.signal, controller.signal])
+  const toolContext: ToolContext = { ...context, signal }
+  const uncertain = tool.spec.sideEffect === 'workspace-write' || tool.spec.sideEffect === 'external'
+  const timeoutOutcome = (): ExecuteOutcome =>
+    uncertain
+      ? { ok: false, code: 'TOOL_TIMEOUT', unknownOutcome: true }
+      : { ok: false, code: 'TOOL_TIMEOUT' }
+  let timedOut = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<ExecuteOutcome>((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true
+      controller.abort(new Error('TOOL_TIMEOUT'))
+      resolve(timeoutOutcome())
+    }, tool.spec.timeoutMs)
+  })
+  const controls: ExecutionControls = {
+    timedOut: () => timedOut,
+    timeoutOutcome
+  }
+  try {
+    return await Promise.race([executeToolCore(tool, call, toolContext, pipeline, controls), timeout])
+  } catch {
+    return timedOut ? timeoutOutcome() : pipelineFailure(pipeline, new Error('tool execution failed'))
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+export function createToolRegistry(
+  hostHooks: readonly ToolHook[] = [],
+  options: ToolRegistryOptions = {}
+): ToolRegistry {
   const tools = new Map<string, RegisteredTool>()
   const prepared = new WeakMap<PreparedToolCall, RegisteredTool>()
   const hooks: ToolHook[] = [...hostHooks]
+  const guards: ToolGuard[] = [...(options.toolGuards ?? [])]
+  const pipeline: ToolPipeline = {
+    hooks,
+    guards,
+    ...(options.normalizeError === undefined ? {} : { normalizeError: options.normalizeError })
+  }
   const key = (id: string, version: string): string => `${id}@${version}`
 
   const byId = (toolId: string, version?: string): RegisteredTool | null => {
@@ -88,6 +413,9 @@ export function createToolRegistry(hostHooks: readonly ToolHook[] = []): ToolReg
     },
     attachHostHooks(hook) {
       hooks.push(hook)
+    },
+    attachHostGuards(guard) {
+      guards.push(guard)
     },
     resolve(toolId, version) {
       return byId(toolId, version)?.spec ?? null
@@ -117,116 +445,14 @@ export function createToolRegistry(hostHooks: readonly ToolHook[] = []): ToolReg
       if (inputHash === null) {
         return { ok: false, code: 'TOOL_INPUT_INVALID', detail: 'arguments are not canonicalizable' }
       }
-      const call: PreparedToolCall = Object.freeze({
-        toolId: tool.spec.id,
-        toolVersion: tool.spec.version,
-        sideEffect: tool.spec.sideEffect,
-        approval: tool.spec.approval,
-        capabilities: tool.spec.capabilities ?? [],
-        proof: tool.spec.proof ?? 'none',
-        scope: tool.spec.scope,
-        parsedInput: validated.data,
-        inputHash,
-        schemaHash: hashCanonical({
-          toolId: tool.spec.id,
-          toolVersion: tool.spec.version,
-          parameters: toolSpecOf(tool.spec).parametersJson
-        })
-      })
+      const call = prepareCall(tool, validated.data, inputHash)
       prepared.set(call, tool)
       return { ok: true, call }
     },
     async executePrepared(call, context) {
       const tool = prepared.get(call)
       if (!tool) return { ok: false, code: 'TOOL_PREPARED_INVALID' }
-      const controller = new AbortController()
-      const signal = AbortSignal.any([context.signal, controller.signal])
-      const toolContext: ToolContext = { ...context, signal }
-      const uncertain = tool.spec.sideEffect === 'workspace-write' || tool.spec.sideEffect === 'external'
-      const timeoutOutcome = (): ExecuteOutcome =>
-        uncertain
-          ? { ok: false, code: 'TOOL_TIMEOUT', unknownOutcome: true }
-          : { ok: false, code: 'TOOL_TIMEOUT' }
-      let timer: ReturnType<typeof setTimeout> | undefined
-      let timedOut = false
-      const timeout = new Promise<ExecuteOutcome>((resolve) => {
-        timer = setTimeout(() => {
-          timedOut = true
-          controller.abort(new Error('TOOL_TIMEOUT'))
-          resolve(timeoutOutcome())
-        }, tool.spec.timeoutMs)
-      })
-      const execution = async (): Promise<ExecuteOutcome> => {
-        try {
-          for (const hook of hooks) {
-            if (timedOut) return timeoutOutcome()
-            await hook.onPreExecute?.(
-              { toolId: tool.spec.id, version: tool.spec.version, input: call.parsedInput },
-              toolContext
-            )
-          }
-        } catch {
-          return { ok: false, code: 'TOOL_EXECUTION_BLOCKED' }
-        }
-        if (timedOut) return timeoutOutcome()
-        let output: unknown
-        try {
-          output = await tool.execute(call.parsedInput, toolContext)
-        } catch (error) {
-          if (timedOut) return timeoutOutcome()
-          if (error instanceof AgentRuntimeError) {
-            // 工具自身（如外部来源）报超时时，副作用可能已经发生；与 registry 计时器超时同等处理。
-            if (error.code === 'TOOL_TIMEOUT' && uncertain) return timeoutOutcome()
-            return { ok: false, code: error.code }
-          }
-          return { ok: false, code: 'TOOL_EXECUTION_BLOCKED' }
-        }
-        if (timedOut) return timeoutOutcome()
-        const validatedOutput = tool.spec.outputSchema.safeParse(output)
-        if (!validatedOutput.success) {
-          return {
-            ok: false,
-            code: 'TOOL_OUTPUT_INVALID',
-            detail: validatedOutput.error.message.slice(0, 500)
-          }
-        }
-        let serialized: string | null = null
-        try {
-          const json = JSON.stringify(validatedOutput.data)
-          if (typeof json === 'string') serialized = json
-        } catch {
-          serialized = null
-        }
-        if (serialized === null) {
-          return { ok: false, code: 'TOOL_OUTPUT_INVALID', detail: 'output is not JSON-serializable' }
-        }
-        if (Buffer.byteLength(serialized, 'utf8') > tool.spec.maxOutputBytes) {
-          return { ok: false, code: 'TOOL_OUTPUT_INVALID', detail: 'output exceeds maxOutputBytes' }
-        }
-        try {
-          for (const hook of hooks) {
-            if (timedOut) return timeoutOutcome()
-            await hook.onPostExecute?.(
-              { toolId: tool.spec.id, version: tool.spec.version, output: validatedOutput.data },
-              toolContext
-            )
-          }
-        } catch {
-          return { ok: false, code: 'TOOL_EXECUTION_BLOCKED' }
-        }
-        const outputHash = canonicalHashOrNull(validatedOutput.data)
-        if (outputHash === null) {
-          return { ok: false, code: 'TOOL_OUTPUT_INVALID', detail: 'output is not canonicalizable' }
-        }
-        return { ok: true, output: validatedOutput.data, outputHash }
-      }
-      try {
-        return await Promise.race([execution(), timeout])
-      } catch {
-        return timedOut ? timeoutOutcome() : { ok: false, code: 'TOOL_EXECUTION_BLOCKED' }
-      } finally {
-        if (timer) clearTimeout(timer)
-      }
+      return executePreparedTool(tool, call, context, pipeline)
     }
   }
 }

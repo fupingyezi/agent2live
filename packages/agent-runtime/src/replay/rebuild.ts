@@ -9,6 +9,7 @@ import {
   type ProviderToolCall
 } from '../contracts'
 import { chainEventHash } from '../events/emitter'
+import { contextSummaryMessageText, summaryMessageHash } from '../context/summary'
 import { applyCompaction, compactedAssistantText } from '../persistence/compaction'
 
 // 媒体类型白名单与 AgentImagePart 的联合类型重复；联合类型在运行时不可枚举，校验集中在此。
@@ -38,6 +39,8 @@ interface ReplayState {
   toolResultSeqs: Map<string, number>
   /** 本事件流内 assistant.message 的 seq → 消息对象；assistant 压缩按它定位。 */
   assistantBySeq: Map<number, AgentMessage>
+  /** 与 messages 等长的来源 seq；会话前缀为 null，摘要事件按来源 seq 定位被替换消息。 */
+  origins: Array<number | null>
 }
 
 function fail(reason: string, seq: number, details: Record<string, unknown> = {}): never {
@@ -281,15 +284,195 @@ function readRequest(value: unknown, seq: number): ReplayRequest {
   }
 }
 
+function compactContextOnlyMessages(state: ReplayState): void {
+  const messages: AgentMessage[] = []
+  const origins: Array<number | null> = []
+  for (const [index, message] of state.messages.entries()) {
+    const origin = state.origins[index] ?? null
+    if (!message.contextOnly) {
+      messages.push(message)
+      origins.push(origin)
+      continue
+    }
+    if (message.retainedText === undefined) continue
+    messages.push({ role: 'user', text: message.retainedText })
+    origins.push(origin)
+  }
+  state.messages = messages
+  state.origins = origins
+}
+
+const SUMMARY_ROLES: readonly string[] = ['user', 'assistant', 'tool']
+
+function summaryRoleOf(value: unknown, seq: number): 'user' | 'assistant' | 'tool' {
+  if (typeof value !== 'string' || !SUMMARY_ROLES.includes(value)) {
+    fail('COMPACTION_INVALID', seq, { field: 'role' })
+  }
+  return value as 'user' | 'assistant' | 'tool'
+}
+
+function summaryMessageSummariesOf(
+  value: unknown,
+  seq: number
+): Array<{ role: 'user' | 'assistant' | 'tool'; summary: string }> {
+  if (!Array.isArray(value) || value.length === 0) {
+    fail('COMPACTION_INVALID', seq, { field: 'messageSummaries' })
+  }
+  return value.map((entry) => {
+    const body = recordOf(entry)
+    if (!body) fail('COMPACTION_INVALID', seq, { field: 'messageSummaries' })
+    const summary = stringOf(body, 'summary', seq)
+    if (summary.trim().length === 0) fail('COMPACTION_INVALID', seq, { field: 'messageSummaries' })
+    return { role: summaryRoleOf(body.role, seq), summary }
+  })
+}
+
+type SummaryRole = 'user' | 'assistant' | 'tool'
+
+interface ReplacedEntry {
+  seq: number
+  role: SummaryRole
+  hash: string
+}
+
+function originIndexesOf(state: ReplayState, seq: number): Map<number, number> {
+  if (state.origins.length !== state.messages.length) fail('COMPACTION_INVALID', seq, { field: 'origins' })
+  const index = new Map<number, number>()
+  for (const [position, origin] of state.origins.entries()) {
+    if (origin !== null) index.set(origin, position)
+  }
+  return index
+}
+
+function replacedEntryOf(
+  item: unknown,
+  seq: number,
+  originIndex: ReadonlyMap<number, number>,
+  state: ReplayState,
+  seen: Set<number>
+): ReplacedEntry {
+  const record = recordOf(item)
+  if (!record) fail('COMPACTION_INVALID', seq, { field: 'replaced' })
+  const itemSeq = record.seq
+  if (typeof itemSeq !== 'number' || !Number.isInteger(itemSeq) || itemSeq < 1 || itemSeq >= seq) {
+    fail('COMPACTION_INVALID', seq, { field: 'replaced' })
+  }
+  if (seen.has(itemSeq)) fail('COMPACTION_INVALID', seq, { field: 'replaced' })
+  seen.add(itemSeq)
+  const role = summaryRoleOf(record.role, seq)
+  const hash = stringOf(record, 'hash', seq)
+  const index = originIndex.get(itemSeq)
+  if (index === undefined) fail('COMPACTION_INVALID', seq, { field: 'replaced' })
+  const message = state.messages[index]!
+  if (message.role !== role || summaryMessageHash(message) !== hash) {
+    fail('COMPACTION_INVALID', seq, { field: 'hash' })
+  }
+  return { seq: itemSeq, role, hash }
+}
+
+function replacedEntriesOf(
+  raw: unknown,
+  seq: number,
+  originIndex: ReadonlyMap<number, number>,
+  state: ReplayState
+): ReplacedEntry[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    fail('COMPACTION_INVALID', seq, { field: 'replaced' })
+  }
+  const seen = new Set<number>()
+  return raw.map((item) => replacedEntryOf(item, seq, originIndex, state, seen))
+}
+
+function ensureOrderedIndexes(
+  entries: readonly ReplacedEntry[],
+  originIndex: ReadonlyMap<number, number>,
+  seq: number
+): number[] {
+  const indexes = entries.map((entry) => originIndex.get(entry.seq)!)
+  for (let index = 1; index < indexes.length; index += 1) {
+    if (indexes[index]! <= indexes[index - 1]!) fail('COMPACTION_INVALID', seq, { field: 'replaced' })
+  }
+  return indexes
+}
+
+function validateSummaryRange(
+  body: Record<string, unknown>,
+  entries: readonly ReplacedEntry[],
+  seq: number
+): void {
+  const fromSeq = body.fromSeq
+  const toSeq = body.toSeq
+  if (typeof fromSeq !== 'number' || !Number.isInteger(fromSeq) || fromSeq < 1) {
+    fail('COMPACTION_INVALID', seq, { field: 'fromSeq' })
+  }
+  if (typeof toSeq !== 'number' || !Number.isInteger(toSeq) || toSeq < fromSeq || toSeq >= seq) {
+    fail('COMPACTION_INVALID', seq, { field: 'toSeq' })
+  }
+  const seqs = entries.map((entry) => entry.seq)
+  if (fromSeq !== Math.min(...seqs) || toSeq !== Math.max(...seqs)) {
+    fail('COMPACTION_INVALID', seq, { field: 'toSeq' })
+  }
+}
+
+function summaryCompactionOf(
+  payload: unknown,
+  seq: number,
+  state: ReplayState
+): {
+  summary: string
+  messageSummaries: Array<{ role: 'user' | 'assistant' | 'tool'; summary: string }>
+  start: number
+  end: number
+  removedOrigins: Array<number | null>
+} {
+  const body = recordOf(payload)
+  if (!body) fail('COMPACTION_INVALID', seq)
+  const summary = stringOf(body, 'summary', seq)
+  if (summary.trim().length === 0) fail('COMPACTION_INVALID', seq, { field: 'summary' })
+  const messageSummaries = summaryMessageSummariesOf(body.messageSummaries, seq)
+  const sourceHash = stringOf(body, 'sourceHash', seq)
+  const originIndex = originIndexesOf(state, seq)
+  const entries = replacedEntriesOf(body.replaced, seq, originIndex, state)
+  if (hashCanonical(entries) !== sourceHash) fail('COMPACTION_INVALID', seq, { field: 'sourceHash' })
+  const indexes = ensureOrderedIndexes(entries, originIndex, seq)
+  validateSummaryRange(body, entries, seq)
+  const start = indexes[0]!
+  const end = indexes.at(-1)!
+  return {
+    summary,
+    messageSummaries,
+    start,
+    end,
+    removedOrigins: state.origins.slice(start, end + 1)
+  }
+}
+
+function applySummaryCompaction(payload: unknown, seq: number, state: ReplayState): void {
+  const plan = summaryCompactionOf(payload, seq, state)
+  const removedAssistant = new Set<number>()
+  for (const origin of plan.removedOrigins) {
+    if (origin !== null && state.assistantBySeq.has(origin)) removedAssistant.add(origin)
+  }
+  for (const origin of removedAssistant) state.assistantBySeq.delete(origin)
+  const summaryMessage: AgentMessage = {
+    role: 'user',
+    text: contextSummaryMessageText(plan.summary, plan.messageSummaries)
+  }
+  state.messages = [
+    ...state.messages.slice(0, plan.start),
+    summaryMessage,
+    ...state.messages.slice(plan.end + 1)
+  ]
+  state.origins = [...state.origins.slice(0, plan.start), seq, ...state.origins.slice(plan.end + 1)]
+}
+
 function appendEvent(state: ReplayState, event: PersistedAgentEvent): void {
   if (event.kind === 'user.message') {
     assertNoOutstandingCalls(state, event.seq)
-    state.messages = state.messages.flatMap((message) => {
-      if (!message.contextOnly) return [message]
-      return message.retainedText === undefined ? [] : [{ role: 'user' as const, text: message.retainedText }]
-    })
+    compactContextOnlyMessages(state)
     const user = userMessageOf(event.payload, event.seq)
     state.messages.push(user.message)
+    state.origins.push(event.seq)
     state.lastUserContextHash = user.contextHash
     return
   }
@@ -297,12 +480,14 @@ function appendEvent(state: ReplayState, event: PersistedAgentEvent): void {
     assertNoOutstandingCalls(state, event.seq)
     const assistant = assistantOf(event.payload, event.seq)
     state.messages.push(assistant.message)
+    state.origins.push(event.seq)
     state.assistantBySeq.set(event.seq, assistant.message)
     state.outstandingCalls = new Set(assistant.toolCalls.map((call) => call.id))
     return
   }
   if (event.kind === 'tool.result') {
     state.messages.push(toolResultOf(event.payload, event.seq, state))
+    state.origins.push(event.seq)
     return
   }
   if (event.kind === 'context.compacted') {
@@ -316,6 +501,10 @@ function appendEvent(state: ReplayState, event: PersistedAgentEvent): void {
       const message = state.assistantBySeq.get(seq)
       if (message) message.text = compactedAssistantText()
     }
+    return
+  }
+  if (event.kind === 'context.summarized') {
+    applySummaryCompaction(event.payload, event.seq, state)
   }
 }
 
@@ -349,7 +538,8 @@ function replayStateOf(initialHistory: AgentMessage[]): ReplayState {
     lastUserContextHash: null,
     prefixLength: initialHistory.length,
     toolResultSeqs: new Map(),
-    assistantBySeq: new Map()
+    assistantBySeq: new Map(),
+    origins: initialHistory.map(() => null)
   }
 }
 
@@ -417,6 +607,15 @@ export function materializeSessionHistory(messages: readonly AgentMessage[]): Ag
  * initialHistory 是会话前缀：记录请求时它同样在模型可见历史里，复算必须带上，
  * 否则跨 run 会话的每条 assistant 事件都会被误判为篡改。
  */
+/** 没有对话事件时仍拒绝损坏的压缩载荷；审计与恢复不能静默接受被改写的事件。 */
+function validateCompactionEvents(events: PersistedAgentEvent[], initialHistory: AgentMessage[]): void {
+  const state = replayStateOf(initialHistory)
+  for (const event of orderedEvents(events)) {
+    if (event.kind === 'context.compacted') compactionOf(event.payload, event.seq, state)
+    if (event.kind === 'context.summarized') summaryCompactionOf(event.payload, event.seq, state)
+  }
+}
+
 export function verifyReplay(
   events: PersistedAgentEvent[],
   initialHistory: AgentMessage[] = []
@@ -425,11 +624,7 @@ export function verifyReplay(
     (event) => event.kind === 'user.message' || event.kind === 'assistant.message'
   )
   if (!carriesConversation) {
-    // 没有对话事件时仍拒绝损坏的压缩载荷；审计与恢复不能静默接受被改写的事件。
-    const state = replayStateOf(initialHistory)
-    for (const event of orderedEvents(events)) {
-      if (event.kind === 'context.compacted') compactionOf(event.payload, event.seq, state)
-    }
+    validateCompactionEvents(events, initialHistory)
     return { ok: true }
   }
   const state = replayStateOf(initialHistory)
@@ -456,6 +651,7 @@ export function verifyReplay(
     })
     if (recomputed !== requestHash) return { ok: false, seq: event.seq }
     state.messages.push(assistant.message)
+    state.origins.push(event.seq)
     state.outstandingCalls = new Set(assistant.toolCalls.map((call) => call.id))
   }
   return { ok: true }

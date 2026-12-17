@@ -9,13 +9,13 @@ export const DEFAULT_APPROVAL_TIMEOUT_MS = 600_000
 /** 存储型审批门及其决定入口；决定只由 decide 写入，门面据此响应 HTTP 决策。 */
 export interface StoreApprovalGate {
   gate: ApprovalGate
-  decide(approvalId: string, decision: 'approved' | 'denied'): Promise<{ proofId: string | null }>
+  decide(approvalId: string, decision: 'approved' | 'denied'): Promise<void>
 }
 
 /**
  * 审批记录先落库再挂起运行，保证重启后仍能查到待决项；决定由 decide 写入并把运行状态
  * 恢复为 running。超时由服务层标记 expired；中断时把待决记录收敛为 denied。
- * 存储门只是服务与 run 状态机之间的适配层，proof 铸造与消费全部委托给服务。
+ * 存储门只是服务与 run 状态机之间的适配层，审批决定全部委托给服务。
  */
 export function createStoreApprovalGate(input: {
   runStore: AgentRunStore
@@ -59,8 +59,7 @@ export function createStoreApprovalGate(input: {
         await input.transition(request.runId, 'running')
       }
       return result
-    },
-    consumeProof: (proofId, bindings) => service.consumeProof(proofId, bindings)
+    }
   }
 
   return {
@@ -77,7 +76,7 @@ export function withApprovalLifecycle(
     leave(runId: string): Promise<void>
   }
 ): ApprovalGate {
-  const wrapped: ApprovalGate = {
+  return {
     async request(request) {
       await lifecycle.enter(request.runId)
       try {
@@ -87,9 +86,4 @@ export function withApprovalLifecycle(
       }
     }
   }
-  if (gate.consumeProof) {
-    const consume = gate.consumeProof.bind(gate)
-    wrapped.consumeProof = (proofId, bindings) => consume(proofId, bindings)
-  }
-  return wrapped
 }

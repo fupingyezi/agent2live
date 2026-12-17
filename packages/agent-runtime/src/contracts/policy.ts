@@ -30,15 +30,14 @@ export type PolicyRuleId =
   | 'PERMISSION_ASK'
   | 'APPROVAL_ALWAYS'
   | 'APPROVAL_POLICY_WRITE'
-  | 'PROOF_REQUIRED'
   | 'BUDGET_FROZEN'
   | 'DEFAULT_ALLOW'
 
-/** 三态决策：拒绝携带可回给模型的结构化错误码，审批声明是否需要一次性 proof。 */
+/** 三态决策：拒绝携带可回给模型的结构化错误码，审批由策略层触发。 */
 export type PolicyDecision =
   | { outcome: 'allow'; rule: PolicyRuleId }
   | { outcome: 'deny'; rule: PolicyRuleId; code: string }
-  | { outcome: 'require_approval'; rule: PolicyRuleId; requiresProof: boolean }
+  | { outcome: 'require_approval'; rule: PolicyRuleId }
 
 /** 判定输入：run 的固定 scope 与基底、工具声明、宿主解析出的绑定与定义一并交给策略。 */
 export interface PolicyContext {
@@ -47,7 +46,6 @@ export interface PolicyContext {
     id: string
     sideEffect: ToolSideEffect
     approval: ToolApproval
-    proof: 'none' | 'required'
     scope?: ToolScope
   }
   /** 调用方先执行 tool.scope.resolveBinding；解析抛错时传 null。 */

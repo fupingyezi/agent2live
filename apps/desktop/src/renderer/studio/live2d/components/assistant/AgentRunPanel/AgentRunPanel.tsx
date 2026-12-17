@@ -42,7 +42,6 @@ import styles from './AgentRunPanel.module.scss'
 export interface AgentRunPanelApproval {
   id: string
   toolId: string
-  requiresProof?: boolean
 }
 
 export interface AgentRunPanelEditRun {
@@ -254,8 +253,7 @@ function agentRunOpenQuestions(events: readonly AgentRunStreamItem[]): string[] 
 function approvalPanelEntry(approval: AgentApprovalDto): AgentRunPanelApproval {
   return {
     id: approval.id,
-    toolId: approval.toolId,
-    requiresProof: approval.requiresProof
+    toolId: approval.toolId
   }
 }
 
@@ -496,7 +494,6 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
               }
             >
               允许「{approval.toolId}」在本任务内执行。
-              {approval.requiresProof ? '需要一次性证明。' : ''}
             </ChatNoticeCard>
           ))}
         </div>

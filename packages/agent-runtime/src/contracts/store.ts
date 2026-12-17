@@ -145,21 +145,30 @@ export interface ToolCallRecord {
   outputHash: string | null
   status: 'prepared' | 'pending_approval' | 'started' | 'succeeded' | 'failed' | 'denied'
   errorCode: string | null
+  /** 仅进入审计的完整失败诊断；模型可见结果只保留 code 与安全摘要。 */
+  diagnostics?: Record<string, unknown> | null
   policyRule: string | null
   startedAt: number
   finishedAt: number | null
 }
 
+export interface ToolInvocationPatch {
+  outputHash?: string | null
+  errorCode?: string | null
+  diagnostics?: Record<string, unknown> | null
+  finishedAt?: number
+}
+
 export interface ToolInvocationRecorder {
   /** 创建状态为 prepared 的调用记录，返回 toolCallRecordId（审批请求引用它）。 */
   begin(
-    record: Omit<ToolCallRecord, 'id' | 'outputHash' | 'status' | 'errorCode' | 'finishedAt'>
+    record: Omit<ToolCallRecord, 'id' | 'outputHash' | 'status' | 'errorCode' | 'diagnostics' | 'finishedAt'>
   ): Promise<string>
   /** 状态推进：pending_approval → started → succeeded/failed/denied；不覆盖终态。 */
   mark(
     id: string,
     status: 'pending_approval' | 'started' | 'succeeded' | 'failed' | 'denied',
-    patch?: { outputHash?: string | null; errorCode?: string | null; finishedAt?: number }
+    patch?: ToolInvocationPatch
   ): Promise<void>
   /** 记录“已解析但被策略拒绝”的调用：单行终态 denied，含 policyRule，不进入执行生命周期。 */
   recordDenied(
@@ -169,8 +178,8 @@ export interface ToolInvocationRecorder {
 }
 
 /**
- * 待决或已决的审批行。toolCallId 是 provider 调用 id，proof 绑定它以便重启后仍能校验；
- * 三类 hash 在请求时由服务端计算落库，客户端与模型都不参与。
+ * 待决或已决的审批行。toolCallId 是 provider 调用 id，审批行绑定调用记录、调用 id 与输入 hash；
+ * 客户端与模型只提交决定，不参与这些绑定字段。
  */
 export interface PendingApproval {
   id: string
@@ -179,32 +188,9 @@ export interface PendingApproval {
   toolId: string
   toolCallId: string
   status: 'pending' | 'approved' | 'denied' | 'expired'
-  requiresProof: boolean
   inputHash: string | null
-  stateHash: string | null
-  contentHash: string | null
   createdAt: number
   resolvedAt: number | null
-}
-
-/** 一次性审批证明：绑定审批行铸造时的 toolCall 与 state/content hash。 */
-export interface ApprovalProofRecord {
-  id: string
-  approvalId: string
-  toolCallId: string
-  stateHash: string
-  contentHash: string
-  status: 'minted' | 'consumed' | 'expired'
-  createdAt: number
-  expiresAt: number
-  consumedAt: number | null
-}
-
-/** proof 消费时必须与铸造时完全一致的绑定字段。 */
-export interface ApprovalProofBindings {
-  toolCallId: string
-  stateHash: string
-  contentHash: string
 }
 
 /**
@@ -307,7 +293,7 @@ export interface AgentRunStore extends LeaseStore {
   updateToolCallStatus(
     id: string,
     status: ToolCallRecord['status'],
-    patch?: { outputHash?: string | null; errorCode?: string | null; finishedAt?: number }
+    patch?: ToolInvocationPatch
   ): Promise<void>
   recordDeniedToolCall(record: ToolCallRecord): Promise<void>
   /** 按开始时间列出 run 的工具调用行；恢复挂起提问时据此定位原调用的审计记录。 */
@@ -315,22 +301,12 @@ export interface AgentRunStore extends LeaseStore {
   createApproval(record: PendingApproval): Promise<void>
   getApproval(id: string): Promise<PendingApproval | null>
   /**
-   * 单事务落定审批：仅在行仍为 pending 时写入决定，批准时同事务插入 proof。
+   * 单事务落定审批：仅在行仍为 pending 时写入决定；
    * 已决或已过期的行不被覆盖，调用方按返回状态映射错误而不是重试覆盖。
    */
-  resolveApprovalWithProof(
-    id: string,
-    decision: 'approved' | 'denied',
-    proof: ApprovalProofRecord | null
-  ): Promise<ApprovalResolution>
-  resolveApproval(id: string, decision: 'approved' | 'denied' | 'expired'): Promise<void>
+  resolveApproval(id: string, decision: 'approved' | 'denied'): Promise<ApprovalResolution>
   expireApproval(id: string): Promise<void>
   findPendingApproval(runId: string): Promise<PendingApproval | null>
-  createApprovalProof(record: ApprovalProofRecord): Promise<void>
-  findApprovalProof(id: string): Promise<ApprovalProofRecord | null>
-  /** 按审批行查已铸造证明：事务保证每个审批最多一条，用于超时/中断后对账。 */
-  findApprovalProofByApproval(approvalId: string): Promise<ApprovalProofRecord | null>
-  consumeApprovalProof(id: string, bindings: ApprovalProofBindings): Promise<void>
   /** 按创建顺序列出直接子 run；只展开一层，后代由各自父 run 继续展开。 */
   listChildRuns(parentRunId: string): Promise<AgentRunRecord[]>
   appendChildResult(record: AgentChildResultRecord): Promise<void>

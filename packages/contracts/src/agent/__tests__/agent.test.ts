@@ -419,24 +419,23 @@ describe('agent approval decision', () => {
     })
   })
 
-  it('rejects client-supplied proof hashes', () => {
+  it('rejects extra fields in the decision body', () => {
     expect(() =>
       agentApprovalDecisionSchema.parse({
         decision: 'approved',
-        proof: { stateHash: 'a'.repeat(64), contentHash: 'b'.repeat(64) }
+        extra: 'not-allowed'
       })
     ).toThrow()
   })
 })
 
 describe('agentApprovalDtoSchema', () => {
-  it('round-trips a pending approval that requires proof', () => {
+  it('round-trips a pending approval', () => {
     const dto = {
       id: newId('agentApproval'),
       runId: newId('agentRun'),
       toolId: 'live2d.commitVersion',
       status: 'pending' as const,
-      requiresProof: true,
       createdAt: 1,
       resolvedAt: null
     }
@@ -450,7 +449,6 @@ describe('agentApprovalDtoSchema', () => {
         runId: newId('agentRun'),
         toolId: 'live2d.commitVersion',
         status: 'cancelled',
-        requiresProof: false,
         createdAt: 1,
         resolvedAt: null
       })

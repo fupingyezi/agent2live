@@ -46,7 +46,9 @@ const EXPECTED_MIGRATIONS = [
   '0030_pet_launch_cas',
   '0031_pet_launch_result',
   '0032_pet_memory',
-  '0033_external_tasks'
+  '0033_external_tasks',
+  '0034_remove_agent_approval_proofs',
+  '0035_agent_tool_diagnostics'
 ] as const
 
 let db: Database.Database | null = null
@@ -92,7 +94,6 @@ describe('Phase 1 migrations', () => {
     expect(database.pragma('foreign_keys', { simple: true })).toBe(1)
     expect(migrate(database, migrations).applied).toEqual([])
   })
-
   it('migrates MCP sources and tools to the extension vocabulary', () => {
     const database = fresh()
     const tables = (
@@ -133,7 +134,6 @@ describe('Phase 1 migrations', () => {
         .all()
     ).toEqual([{ name: 'source' }, { name: 'included_in_pet' }])
   })
-
   it('preserves existing MCP data during the 0023 migration', () => {
     const dir = mkdtempSync(join(tmpdir(), 'agent2live-migration-0023-'))
     const oldMigrations = join(dir, 'migrations')
@@ -209,7 +209,9 @@ describe('Phase 1 migrations', () => {
       '0030_pet_launch_cas',
       '0031_pet_launch_result',
       '0032_pet_memory',
-      '0033_external_tasks'
+      '0033_external_tasks',
+      '0034_remove_agent_approval_proofs',
+      '0035_agent_tool_diagnostics'
     ])
     expect(database.prepare("select lifecycle from agent_skills where id = 'layer-helper'").get()).toEqual({
       lifecycle: 'active'

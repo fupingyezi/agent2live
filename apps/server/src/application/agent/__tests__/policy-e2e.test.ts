@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import type Database from 'better-sqlite3'
-import { hashCanonical, newId, type AgentRunStatus } from '@agent2live/contracts'
+import { newId, type AgentRunStatus } from '@agent2live/contracts'
 import {
   createAgentHarness,
   defineTool,
@@ -79,12 +79,11 @@ function setup(options: { permission?: 'allow' | 'ask' | 'deny' } = {}): E2ERunt
     {
       id: 'test.guardedEcho',
       version: '1.0.0',
-      description: 'scoped echo that requires an approval proof',
+      description: 'scoped echo that requires approval',
       inputSchema: z.object({ value: z.number() }).strict(),
       outputSchema: z.object({ echoed: z.number() }).strict(),
       sideEffect: 'workspace-write',
-      approval: 'never',
-      proof: 'required',
+      approval: 'always',
       scope,
       timeoutMs: 5_000,
       maxOutputBytes: 1024,
@@ -224,7 +223,7 @@ function countFor(runtime: E2ERuntime, table: string, runId: string): number {
 }
 
 describe('policy and approval end to end', () => {
-  it('mints a proof from the stored approval, executes once and audits the rule', async () => {
+  it('requires approval, executes once and audits the rule', async () => {
     const runtime = setup()
     const run = await createRun(runtime, { idempotencyKey: 'k-approved' })
     const approval = await pendingApproval(runtime, run.id)
@@ -233,21 +232,17 @@ describe('policy and approval end to end', () => {
       runId: run.id,
       toolId: 'test.guardedEcho',
       toolCallId: 'wf_1',
-      status: 'pending',
-      requiresProof: true,
-      stateHash: hashCanonical(run.baseHashes),
-      contentHash: hashCanonical({ value: 1 })
+      status: 'pending'
     })
     expect(approval.inputHash).toMatch(/^[0-9a-f]{64}$/)
     expect(runtime.executions()).toBe(0)
     expect(invocationRows(runtime, run.id)).toMatchObject([
-      { call_id: 'wf_1', status: 'pending_approval', policy_rule: 'PROOF_REQUIRED', finished_at: null }
+      { call_id: 'wf_1', status: 'pending_approval', policy_rule: 'APPROVAL_ALWAYS', finished_at: null }
     ])
     const beforeDecision = await runtime.store.readEvents(run.id, 0)
     expect(beforeDecision.some((event) => event.kind === 'tool.call.started')).toBe(false)
 
-    const decided = await runtime.harness.decideApproval(approval.id, 'approved')
-    expect(decided.proofId).toMatch(/^aprf_/)
+    await expect(runtime.harness.decideApproval(approval.id, 'approved')).resolves.toBeUndefined()
     const settled = await runtime.harness.awaitTerminal(run.id)
     expect(settled.status).toBe('completed')
     expect(settled.output).toMatchObject({ kind: 'proposal', payload: { echoed: 1 } })
@@ -255,90 +250,23 @@ describe('policy and approval end to end', () => {
 
     expect(await runtime.store.getApproval(approval.id)).toMatchObject({
       status: 'approved',
-      requiresProof: true,
       resolvedAt: expect.any(Number)
-    })
-    expect(await runtime.store.findApprovalProof(decided.proofId!)).toMatchObject({
-      approvalId: approval.id,
-      toolCallId: approval.toolCallId,
-      stateHash: approval.stateHash,
-      contentHash: approval.contentHash,
-      status: 'consumed',
-      consumedAt: expect.any(Number)
     })
     expect(invocationRows(runtime, run.id)).toMatchObject([
       {
         call_id: 'wf_1',
         status: 'succeeded',
-        policy_rule: 'PROOF_REQUIRED',
+        policy_rule: 'APPROVAL_ALWAYS',
         error_code: null,
         output_hash: expect.stringMatching(/^[0-9a-f]{64}$/),
         finished_at: expect.any(Number)
       }
     ])
     const events = await runtime.store.readEvents(run.id, 0)
-    const decidedEvents = events.filter((event) => event.kind === 'tool.call.decided')
-    expect(decidedEvents).toMatchObject([
-      { payload: { kind: 'tool.call.decided', outcome: 'require_approval', rule: 'PROOF_REQUIRED' } }
+    expect(events.filter((event) => event.kind === 'tool.call.decided')).toMatchObject([
+      { payload: { kind: 'tool.call.decided', outcome: 'require_approval', rule: 'APPROVAL_ALWAYS' } }
     ])
-    // 持久事件是 SSE 的唯一数据源：完整事件列表不得携带 proof 或审批绑定的 hash。
-    const serializedEvents = JSON.stringify(events)
-    expect(serializedEvents).not.toContain(decided.proofId!)
-    expect(serializedEvents).not.toContain('proofId')
-    expect(serializedEvents).not.toContain('stateHash')
-    expect(serializedEvents).not.toContain('contentHash')
-
-    await expect(
-      runtime.store.consumeApprovalProof(decided.proofId!, {
-        toolCallId: approval.toolCallId,
-        stateHash: approval.stateHash!,
-        contentHash: approval.contentHash!
-      })
-    ).rejects.toMatchObject({ code: 'AGENT_APPROVAL_PROOF_REUSED' })
-    expect(runtime.executions()).toBe(1)
-
-    // 终态 run 的审批由更早的守卫拒绝；用一个仍可推进的 run 承载缺少权威 hash 的审批。
-    const probe = await runtime.store.createRun({
-      id: newId('agentRun'),
-      sessionId: newId('agentSession'),
-      parentRunId: null,
-      parentSessionId: null,
-      depth: 0,
-      definitionId: 'test.e2e',
-      definitionVersion: '1.0.0',
-      scope: { kind: 'testProject', id: 'project-1' },
-      inputHash: hashCanonical('proof-probe'),
-      context: {},
-      baseHashes: {},
-      provider: null,
-      idempotencyKey: newId('agentRun'),
-      createdAt: systemClock.now()
-    })
-    await runtime.store.updateRun(probe.id, { status: 'running' })
-    const missingId = newId('agentApproval')
-    await runtime.store.createApproval({
-      id: missingId,
-      runId: probe.id,
-      toolCallRecordId: 'atin_missing_hashes',
-      toolId: 'test.guardedEcho',
-      toolCallId: 'call_missing_hashes',
-      status: 'pending',
-      requiresProof: true,
-      inputHash: hashCanonical({ value: 1 }),
-      stateHash: null,
-      contentHash: null,
-      createdAt: systemClock.now(),
-      resolvedAt: null
-    })
-    await expect(runtime.harness.decideApproval(missingId, 'approved')).rejects.toMatchObject({
-      code: 'AGENT_APPROVAL_PROOF_INVALID'
-    })
-    expect(await runtime.store.getApproval(missingId)).toMatchObject({ status: 'pending' })
-    const proofCount = runtime.db.prepare('select count(*) as count from agent_approval_proofs').get() as {
-      count: number
-    }
-    expect(proofCount.count).toBe(1)
-    expect(runtime.executions()).toBe(1)
+    expect(JSON.stringify(events)).not.toContain('toolCallRecordId')
   })
 
   it('stops at input validation before binding, policy or execution', async () => {
@@ -353,7 +281,6 @@ describe('policy and approval end to end', () => {
     expect(runtime.bindingChecks()).toBe(0)
     expect(runtime.executions()).toBe(0)
     const events = await runtime.store.readEvents(run.id, 0)
-    // 审批前的策略判定总会落 decided 事件；本用例在输入校验即失败，因此没有决策事件。
     expect(events.filter((event) => event.kind === 'tool.call.decided')).toHaveLength(0)
     expect(events.filter((event) => event.kind === 'tool.call.started')).toHaveLength(0)
     expect(events.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
@@ -396,7 +323,7 @@ describe('policy and approval end to end', () => {
     const run = await createRun(runtime, { idempotencyKey: 'k-approval-denied' })
     const approval = await pendingApproval(runtime, run.id)
 
-    expect(await runtime.harness.decideApproval(approval.id, 'denied')).toEqual({ proofId: null })
+    await expect(runtime.harness.decideApproval(approval.id, 'denied')).resolves.toBeUndefined()
     const settled = await runtime.harness.awaitTerminal(run.id)
     expect(settled.status).toBe('failed')
     expect(settled.errorCode).toBe('TOOL_APPROVAL_DENIED')
@@ -406,40 +333,31 @@ describe('policy and approval end to end', () => {
       {
         call_id: 'wf_1',
         status: 'denied',
-        policy_rule: 'PROOF_REQUIRED',
+        policy_rule: 'APPROVAL_ALWAYS',
         error_code: 'TOOL_APPROVAL_DENIED',
         finished_at: expect.any(Number)
       }
     ])
-    const proofCount = runtime.db.prepare('select count(*) as count from agent_approval_proofs').get() as {
-      count: number
-    }
-    expect(proofCount.count).toBe(0)
   })
 
-  it('revalidates the base after approval and leaves the proof unconsumed', async () => {
+  it('revalidates the base after approval', async () => {
     const runtime = setup()
     const run = await createRun(runtime, { idempotencyKey: 'k-base-changed' })
     const approval = await pendingApproval(runtime, run.id)
 
     runtime.setBindingBase(CHANGED_HASH)
-    const decided = await runtime.harness.decideApproval(approval.id, 'approved')
-    expect(decided.proofId).toMatch(/^aprf_/)
+    await runtime.harness.decideApproval(approval.id, 'approved')
     const settled = await runtime.harness.awaitTerminal(run.id)
     expect(settled.status).toBe('failed')
     expect(settled.errorCode).toBe('TOOL_BASE_MISMATCH')
     expect(runtime.bindingChecks()).toBe(2)
     expect(runtime.executions()).toBe(0)
     expect(await runtime.store.getApproval(approval.id)).toMatchObject({ status: 'approved' })
-    expect(await runtime.store.findApprovalProof(decided.proofId!)).toMatchObject({
-      status: 'minted',
-      consumedAt: null
-    })
     expect(invocationRows(runtime, run.id)).toMatchObject([
       {
         call_id: 'wf_1',
         status: 'denied',
-        policy_rule: 'PROOF_REQUIRED',
+        policy_rule: 'APPROVAL_ALWAYS',
         error_code: 'TOOL_BASE_MISMATCH',
         finished_at: expect.any(Number)
       }
@@ -453,34 +371,29 @@ describe('policy and approval end to end', () => {
     expect(
       events.filter((event) => event.kind === 'tool.call.decided').map((event) => event.payload)
     ).toMatchObject([
-      { outcome: 'require_approval', rule: 'PROOF_REQUIRED' },
+      { outcome: 'require_approval', rule: 'APPROVAL_ALWAYS' },
       { outcome: 'deny', rule: 'SCOPE_BASE_MISMATCH' }
     ])
   })
 
-  it('denies when the root scope drifts after approval and leaves the proof unconsumed', async () => {
+  it('denies when the root scope drifts after approval', async () => {
     const runtime = setup()
     const run = await createRun(runtime, { idempotencyKey: 'k-scope-changed' })
     const approval = await pendingApproval(runtime, run.id)
 
     runtime.setBindingRoot('testProject', 'project-2')
-    const decided = await runtime.harness.decideApproval(approval.id, 'approved')
-    expect(decided.proofId).toMatch(/^aprf_/)
+    await runtime.harness.decideApproval(approval.id, 'approved')
     const settled = await runtime.harness.awaitTerminal(run.id)
     expect(settled.status).toBe('failed')
     expect(settled.errorCode).toBe('TOOL_SCOPE_DENIED')
     expect(runtime.bindingChecks()).toBe(2)
     expect(runtime.executions()).toBe(0)
     expect(await runtime.store.getApproval(approval.id)).toMatchObject({ status: 'approved' })
-    expect(await runtime.store.findApprovalProof(decided.proofId!)).toMatchObject({
-      status: 'minted',
-      consumedAt: null
-    })
     expect(invocationRows(runtime, run.id)).toMatchObject([
       {
         call_id: 'wf_1',
         status: 'denied',
-        policy_rule: 'PROOF_REQUIRED',
+        policy_rule: 'APPROVAL_ALWAYS',
         error_code: 'TOOL_SCOPE_DENIED',
         finished_at: expect.any(Number)
       }
@@ -490,7 +403,7 @@ describe('policy and approval end to end', () => {
     expect(
       events.filter((event) => event.kind === 'tool.call.decided').map((event) => event.payload)
     ).toMatchObject([
-      { outcome: 'require_approval', rule: 'PROOF_REQUIRED' },
+      { outcome: 'require_approval', rule: 'APPROVAL_ALWAYS' },
       { outcome: 'deny', rule: 'SCOPE_KIND' }
     ])
     expect(events.filter((event) => event.kind === 'tool.result').at(-1)?.payload).toMatchObject({
@@ -509,5 +422,20 @@ describe('policy and approval end to end', () => {
       status: 'denied',
       policy_rule: 'PERMISSION_DENIED'
     })
+  })
+
+  it('requires approval for a network-capability tool when policy says ask', async () => {
+    const runtime = setup({ permission: 'ask' })
+    const run = await createRun(runtime, { definitionId: 'test.network', idempotencyKey: 'k-network-ask' })
+    const approval = await pendingApproval(runtime, run.id)
+    expect(approval).toMatchObject({ toolId: 'test.networkEcho', status: 'pending' })
+    expect(invocationRows(runtime, run.id)[0]).toMatchObject({
+      status: 'pending_approval',
+      policy_rule: 'PERMISSION_ASK'
+    })
+    await runtime.harness.decideApproval(approval.id, 'approved')
+    const settled = await runtime.harness.awaitTerminal(run.id)
+    expect(settled.status).toBe('completed')
+    expect(runtime.networkExecutions()).toBe(1)
   })
 })

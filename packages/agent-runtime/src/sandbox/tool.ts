@@ -108,7 +108,6 @@ function createAppendScriptTool(drafts: Map<string, ScriptDraft>): ToolHandle {
       outputSchema: appendOutputSchema,
       sideEffect: 'none',
       approval: 'never',
-      proof: 'none',
       timeoutMs: 5000,
       maxOutputBytes: 4096,
       concurrency: 'exclusive'
@@ -142,7 +141,6 @@ function createExecuteTool(backend: SandboxBackend, drafts: Map<string, ScriptDr
       // 无需逐次审批，也不依赖 scope/base。
       sideEffect: 'proposal',
       approval: 'never',
-      proof: 'none',
       timeoutMs: SUSPENDED_TIMEOUT_MS,
       maxOutputBytes: 256_000,
       concurrency: 'exclusive',
@@ -190,6 +188,7 @@ function createExecuteTool(backend: SandboxBackend, drafts: Map<string, ScriptDr
       if (!result.ok) {
         throw new AgentRuntimeError(result.code, {
           detail: result.detail ?? null,
+          ...(result.stderrPreview === undefined ? {} : { stderrPreview: result.stderrPreview }),
           durationMs: result.durationMs,
           exitCode: result.exitCode,
           signal: result.signal

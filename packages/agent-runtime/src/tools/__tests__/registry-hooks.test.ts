@@ -5,8 +5,8 @@ import { createToolRegistry } from '../registry'
 
 describe('createToolRegistry host hooks', () => {
   it('attaches host hooks at construction and runs them around execution', async () => {
-    const onPreExecute = vi.fn(async () => undefined)
-    const onPostExecute = vi.fn(async () => undefined)
+    const preExecute = vi.fn(async () => undefined)
+    const postExecute = vi.fn(async () => undefined)
     const tool = defineTool(
       {
         id: 'test.hooked',
@@ -22,7 +22,7 @@ describe('createToolRegistry host hooks', () => {
       },
       async () => ({ ok: true })
     )
-    const registry = createToolRegistry([{ onPreExecute, onPostExecute }])
+    const registry = createToolRegistry([{ preExecute, postExecute }])
     registry.register(tool)
 
     const prepared = registry.prepare({
@@ -42,7 +42,7 @@ describe('createToolRegistry host hooks', () => {
     })
 
     expect(outcome).toMatchObject({ ok: true, output: { ok: true } })
-    expect(onPreExecute).toHaveBeenCalledTimes(1)
-    expect(onPostExecute).toHaveBeenCalledTimes(1)
+    expect(preExecute).toHaveBeenCalledTimes(1)
+    expect(postExecute).toHaveBeenCalledTimes(1)
   })
 })

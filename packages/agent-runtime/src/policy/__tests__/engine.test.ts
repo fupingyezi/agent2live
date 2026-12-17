@@ -34,7 +34,6 @@ const toolOf = (overrides: Partial<PolicyContext['tool']> = {}): PolicyContext['
   id: 't',
   sideEffect: 'read',
   approval: 'never',
-  proof: 'none',
   ...overrides
 })
 
@@ -135,40 +134,21 @@ describe('default policy engine', () => {
     expect(decide(toolOf(), null)).toEqual({ outcome: 'allow', rule: 'DEFAULT_ALLOW' })
   })
 
-  it('requires approval with proof for proof-required tools', () => {
-    expect(decide(toolOf({ proof: 'required' }), null)).toEqual({
-      outcome: 'require_approval',
-      rule: 'PROOF_REQUIRED',
-      requiresProof: true
-    })
-  })
-
-  it('prefers the proof requirement over the approval declaration', () => {
-    expect(decide(toolOf({ proof: 'required', approval: 'always' }), null)).toEqual({
-      outcome: 'require_approval',
-      rule: 'PROOF_REQUIRED',
-      requiresProof: true
-    })
-  })
-
-  it('requires approval for always without proof', () => {
+  it('requires approval for always tools', () => {
     expect(decide(toolOf({ approval: 'always' }), null)).toEqual({
       outcome: 'require_approval',
-      rule: 'APPROVAL_ALWAYS',
-      requiresProof: false
+      rule: 'APPROVAL_ALWAYS'
     })
   })
 
   it('requires approval for policy writes and external effects', () => {
     expect(decide(toolOf({ sideEffect: 'workspace-write', approval: 'policy' }), null)).toEqual({
       outcome: 'require_approval',
-      rule: 'APPROVAL_POLICY_WRITE',
-      requiresProof: false
+      rule: 'APPROVAL_POLICY_WRITE'
     })
     expect(decide(toolOf({ sideEffect: 'external', approval: 'policy' }), null)).toEqual({
       outcome: 'require_approval',
-      rule: 'APPROVAL_POLICY_WRITE',
-      requiresProof: false
+      rule: 'APPROVAL_POLICY_WRITE'
     })
   })
 
@@ -198,7 +178,7 @@ describe('default policy engine', () => {
         capabilities: ['network', 'commands'],
         decision: 'ask'
       })
-    ).toEqual({ outcome: 'require_approval', rule: 'PERMISSION_ASK', requiresProof: false })
+    ).toEqual({ outcome: 'require_approval', rule: 'PERMISSION_ASK' })
   })
 
   it('does not let permission allow weaken tool approval rules', () => {
@@ -207,15 +187,6 @@ describe('default policy engine', () => {
         capabilities: ['network'],
         decision: 'allow'
       })
-    ).toEqual({ outcome: 'require_approval', rule: 'APPROVAL_ALWAYS', requiresProof: false })
-  })
-
-  it('keeps proof requirements above permission asks', () => {
-    expect(
-      decide(toolOf({ proof: 'required' }), null, {
-        capabilities: ['network'],
-        decision: 'ask'
-      })
-    ).toEqual({ outcome: 'require_approval', rule: 'PROOF_REQUIRED', requiresProof: true })
+    ).toEqual({ outcome: 'require_approval', rule: 'APPROVAL_ALWAYS' })
   })
 })

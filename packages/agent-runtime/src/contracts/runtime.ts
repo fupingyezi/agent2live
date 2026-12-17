@@ -12,7 +12,6 @@ export interface IdGenerator {
       | 'agentEvent'
       | 'agentToolInvocation'
       | 'agentApproval'
-      | 'agentApprovalProof'
       | 'agentSandboxRun'
       | 'agentChildResult'
       | 'agentRunInput'

@@ -15,7 +15,6 @@ import {
   type AgentSessionMemory,
   type AgentSessionRecord,
   type AgentSkillBindingRecord,
-  type ApprovalProofRecord,
   type ContextProjection,
   type EventSink,
   type IdGenerator,
@@ -67,7 +66,6 @@ function memoryStore() {
   const sessions = new Map<string, AgentSessionRecord>()
   const byKey = new Map<string, string>()
   const approvals: PendingApproval[] = []
-  const proofs: ApprovalProofRecord[] = []
   const invocations: ToolCallRecord[] = []
   const childResults: AgentChildResultRecord[] = []
   const skillBindings: AgentSkillBindingRecord[] = []
@@ -229,21 +227,14 @@ function memoryStore() {
     async getApproval(id) {
       return approvals.find((record) => record.id === id) ?? null
     },
-    async resolveApprovalWithProof(id, decision, proof) {
+    async resolveApproval(id, decision) {
       const target = approvals.find((record) => record.id === id)
       if (!target || target.status !== 'pending') {
         return { kind: 'not_pending', status: target?.status ?? null }
       }
       target.status = decision
       target.resolvedAt = 1000
-      if (decision === 'approved' && proof) proofs.push(proof)
       return { kind: 'resolved' }
-    },
-    async resolveApproval(id, decision) {
-      const target = approvals.find((record) => record.id === id)
-      if (!target) return
-      target.status = decision
-      target.resolvedAt = 1000
     },
     async expireApproval(id) {
       const target = approvals.find((record) => record.id === id)
@@ -253,34 +244,6 @@ function memoryStore() {
     },
     async findPendingApproval(runId) {
       return approvals.find((record) => record.runId === runId && record.status === 'pending') ?? null
-    },
-    async createApprovalProof(record) {
-      proofs.push(record)
-    },
-    async findApprovalProof(id) {
-      return proofs.find((record) => record.id === id) ?? null
-    },
-    async findApprovalProofByApproval(approvalId) {
-      return proofs.find((record) => record.approvalId === approvalId) ?? null
-    },
-    async consumeApprovalProof(id, bindings) {
-      const proof = proofs.find((record) => record.id === id)
-      if (!proof) throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_INVALID', { proofId: id })
-      if (proof.status === 'consumed') {
-        throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_REUSED', { proofId: id })
-      }
-      if (proof.status === 'expired') {
-        throw new AgentRuntimeError('AGENT_APPROVAL_EXPIRED', { proofId: id })
-      }
-      if (
-        proof.toolCallId !== bindings.toolCallId ||
-        proof.stateHash !== bindings.stateHash ||
-        proof.contentHash !== bindings.contentHash
-      ) {
-        throw new AgentRuntimeError('AGENT_APPROVAL_SCOPE_MISMATCH', { proofId: id })
-      }
-      proof.status = 'consumed'
-      proof.consumedAt = 1000
     },
     async listChildRuns(parentRunId) {
       return [...runs.values()].filter((run) => run.parentRunId === parentRunId)
@@ -298,7 +261,7 @@ function memoryStore() {
       return skillBindings.filter((record) => record.runId === runId)
     }
   }
-  return { store, runs, events, eventLog, sessions, approvals, proofs, invocations, leases }
+  return { store, runs, events, eventLog, sessions, approvals, invocations, leases }
 }
 
 /** 同一测试内 id 按序递增并定长，保证同刻创建的 run 顺序与插入顺序一致。 */
@@ -721,10 +684,7 @@ describe('terminal run protection', () => {
       toolId: 'test.tool',
       toolCallId: 'call_terminal',
       status: 'pending',
-      requiresProof: false,
       inputHash: 'a'.repeat(64),
-      stateHash: 'b'.repeat(64),
-      contentHash: 'c'.repeat(64),
       createdAt: 1000,
       resolvedAt: null
     })

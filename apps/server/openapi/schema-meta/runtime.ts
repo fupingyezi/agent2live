@@ -52,7 +52,6 @@ const approvalExample = {
   runId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF',
   toolId: 'filesystem.write',
   status: 'pending',
-  requiresProof: false,
   createdAt: '2026-12-03T09:40:00.000Z',
   resolvedAt: null
 }
@@ -573,7 +572,6 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       runId: '发起审批的运行 ID',
       toolId: '请求执行的工具 ID',
       status: '审批状态',
-      requiresProof: '决策时是否必须提供证明',
       createdAt: '创建时间',
       resolvedAt: '处理时间'
     }
@@ -582,16 +580,6 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
     title: '待处理审批',
     description: '运行当前等待处理的审批；没有待处理审批时为 null',
     example: approvalExample
-  },
-  AgentApprovalDecisionResult: {
-    title: '审批决策结果',
-    description: '提交审批决策后返回的证明 ID',
-    example: {
-      proofId: null
-    },
-    properties: {
-      proofId: '审批证明 ID；未要求证明时为 null'
-    }
   },
   SkillApprovalResponse: {
     title: 'Skill 批准信息',

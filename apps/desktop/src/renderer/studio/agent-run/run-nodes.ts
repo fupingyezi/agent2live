@@ -92,6 +92,13 @@ function noticeCopy(event: Extract<RunEvent, { type: 'notice' }>): {
             : `替换 ${String(event.notice.replacedToolResults)} 条工具结果`,
         phase: 'settled'
       }
+    case 'context-summarized':
+      return {
+        title: '摘要上下文',
+        detail:
+          event.notice.replacedMessages === 0 ? null : `替换 ${String(event.notice.replacedMessages)} 条消息`,
+        phase: 'settled'
+      }
     case 'context-truncated':
       return { title: '裁剪上下文', detail: null, phase: 'settled' }
     case 'skill-loaded':

@@ -1,7 +1,7 @@
 import type { PermissionCapability } from '@agent2live/contracts'
 import type { z } from 'zod'
 import { zodToJsonSchema } from 'zod-to-json-schema'
-import type { Clock, ToolScope } from '../contracts'
+import type { AgentRuntimeError, Clock, ToolScope } from '../contracts'
 import type { ToolPresentationDeclaration } from '../operations/presentation'
 
 export interface ToolContext {
@@ -14,7 +14,6 @@ export interface ToolContext {
 
 export type ToolSideEffect = 'none' | 'read' | 'proposal' | 'workspace-write' | 'external'
 export type ToolApproval = 'never' | 'policy' | 'always'
-export type ToolProof = 'none' | 'required'
 
 /**
  * 单条 assistant 消息的全部工具结果共享的模型可见预算。工具声明、循环记录与压缩占位
@@ -33,6 +32,8 @@ export interface ToolMediaOutput {
   label?: string
 }
 
+export type ToolResultKind = 'text' | 'media' | 'structured' | 'artifact'
+
 export interface ToolSpecification<Input = unknown, Output = unknown> {
   id: string
   version: string
@@ -46,8 +47,6 @@ export interface ToolSpecification<Input = unknown, Output = unknown> {
   capabilities?: readonly PermissionCapability[]
   /** 未声明表示不限制资源作用域，也不要求 run 携带基底 hash。 */
   scope?: ToolScope
-  /** 需要一次性 proof 的工具在判定阶段一律挂起审批；省略等价于 none。 */
-  proof?: ToolProof
   timeoutMs: number
   maxOutputBytes: number
   concurrency: 'safe' | 'exclusive'
@@ -58,6 +57,11 @@ export interface ToolSpecification<Input = unknown, Output = unknown> {
   mediaOutputs?: (output: unknown) => ToolMediaOutput[]
   /** 工具自有的展示语义；省略时 runtime 使用通用语义回退。 */
   presentation?: ToolPresentationDeclaration
+  resultKind?: ToolResultKind
+  /** 把已通过 outputSchema 的工具输出投影为模型可见内容；省略时直接使用输出。 */
+  projectContent?: (output: Output) => unknown
+  /** 最终内容不变量：投影与 post-tool hook 之后的同步校验，抛错按工具失败收敛。 */
+  finalizeContent?: (output: unknown) => void
 }
 
 export type ToolExecute<Input = unknown, Output = unknown> = (
@@ -124,13 +128,35 @@ export function toolSpecOf(spec: ToolSpecification<unknown, unknown>): {
   }
 }
 
+export interface ToolHookCall {
+  toolId: string
+  version: string
+  input: unknown
+}
+
+export type ToolHookOutcome =
+  | { ok: true; output: unknown }
+  | { ok: false; code: string; detail: string | null }
+
+export interface ToolHookResult {
+  /** 结构化阻断；registry 统一归一化为失败结果。 */
+  block?: AgentRuntimeError
+  /** 仅对成功结果生效；替换后的内容仍受序列化与字节上限约束。 */
+  replaceOutput?: unknown
+  /** 有界的后续上下文，进入下一工具步骤。 */
+  additionalContexts?: readonly string[]
+}
+
 export interface ToolHook {
-  onPreExecute?(
-    call: { toolId: string; version: string; input: unknown },
+  preExecute?(call: ToolHookCall, context: ToolContext): Promise<ToolHookResult | void>
+  postExecute?(
+    call: ToolHookCall & { outcome: ToolHookOutcome },
     context: ToolContext
-  ): Promise<void>
-  onPostExecute?(
-    call: { toolId: string; version: string; output: unknown },
-    context: ToolContext
-  ): Promise<void>
+  ): Promise<ToolHookResult | void>
+  result?(call: ToolHookCall & { outcome: ToolHookOutcome }, context: ToolContext): Promise<void>
+}
+
+/** 单调守卫：只在返回错误时拒绝，不能撤销已经做出的拒绝决定。 */
+export interface ToolGuard {
+  guard(call: ToolHookCall, context: ToolContext): Promise<AgentRuntimeError | null | void>
 }

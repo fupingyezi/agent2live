@@ -247,11 +247,10 @@ export const agentOperations: OperationSpec[] = [
     operationId: 'agent.approval.decide',
     tag: '智能体',
     summary: '决策本地审批请求',
-    description:
-      '请求体只接受 decision；批准需要 proof 的审批时由服务端按审批行已落库的绑定铸造一次性 proof，返回 proofId。',
+    description: '请求体只接受 decision；审批决定写入审批行并恢复等待中的运行。',
     params: approvalParams,
     request: { kind: 'json', schema: agentApprovalDecisionSchema },
-    responses: { 200: json('AgentApprovalDecisionResult') }
+    responses: { 202: empty }
   },
   {
     group: 'agent',
@@ -260,7 +259,7 @@ export const agentOperations: OperationSpec[] = [
     operationId: 'agent.approval.get',
     tag: '智能体',
     summary: '获取本地审批请求',
-    description: '只返回审批进度字段；调用记录与 proof 绑定 hash 不对外暴露。',
+    description: '只返回审批进度字段；调用记录与绑定 hash 不对外暴露。',
     params: approvalParams,
     responses: { 200: json('AgentApprovalResponse') }
   },

@@ -64,3 +64,43 @@ export function autoCompactThresholdTokens(messageBudgetTokens?: number): number
   const budget = messageBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
   return budget * AUTO_COMPACT_THRESHOLD_RATIO
 }
+
+/** Provider 实际 usage 与启发式估算的偏差范围；超出时按边界收敛，避免单次异常拉爆预算。 */
+const MIN_CALIBRATION_RATIO = 0.25
+
+const MAX_CALIBRATION_RATIO = 4
+
+export interface TokenCalibrator {
+  /** 用真实 input tokens 更新估算比例；缺少任一有效值时不更新。 */
+  observe(estimatedTokens: number, actualInputTokens: number | null | undefined): void
+  /** 把启发式 token 数换算为校准后的估算值。 */
+  calibrate(tokens: number): number
+  /** 校准后的预算换算回原始启发式估算口径。 */
+  effectiveBudget(budget: number): number
+  ratio(): number
+}
+
+/**
+ * token 估算校准：provider 返回的 input usage 带真实分词结果，用它与启发式估算的比值
+ * 调整压缩阈值。未收到 usage 时比例为 1，保持既有 CJK/字符估算行为不变。
+ */
+export function createTokenCalibrator(): TokenCalibrator {
+  let ratio = 1
+  return {
+    observe(estimatedTokens, actualInputTokens) {
+      if (estimatedTokens <= 0) return
+      if (actualInputTokens === null || actualInputTokens === undefined || actualInputTokens <= 0) return
+      const next = actualInputTokens / estimatedTokens
+      ratio = Math.min(MAX_CALIBRATION_RATIO, Math.max(MIN_CALIBRATION_RATIO, next))
+    },
+    calibrate(tokens) {
+      return Math.ceil(tokens * ratio)
+    },
+    effectiveBudget(budget) {
+      return Math.max(1, Math.floor(budget / ratio))
+    },
+    ratio() {
+      return ratio
+    }
+  }
+}

@@ -105,6 +105,8 @@ export interface LoopSchedulerHost {
     run: AgentRunRecord,
     definition: AgentDefinition
   ): (() => Promise<CompletionGuardResult>) | null
+  /** 宿主按 run scope 为 pipeline 注入的确定性能力。 */
+  pipelineHost(run: AgentRunRecord, snapshot: unknown): Promise<Readonly<Record<string, unknown>>>
   /** pipeline 子 run 执行器：幂等创建、等待终态与取消。 */
   pipelineChildRuntime(): PipelineChildRuntime
   storeApprovalGate(): ApprovalGate
@@ -214,6 +216,33 @@ export function scheduleLoop(
     deps.state.loopTasks.delete(task)
     if (deps.state.loopTaskByRun.get(run.id) === task) deps.state.loopTaskByRun.delete(run.id)
   })
+}
+
+async function runPipelineEntry(
+  deps: LoopSchedulerDeps,
+  run: AgentRunRecord,
+  definition: Extract<AgentDefinition, { kind: 'pipeline' }>,
+  snapshot: unknown,
+  emitter: ChunkEmitter,
+  controller: AbortController,
+  existing: PersistedAgentEvent[]
+): Promise<void> {
+  const rolloutBudget = await deps.host.rolloutBudgetFor(run, definition)
+  const completionGuard = deps.host.completionGuard(run, definition)
+  const outcome = await runPipeline({
+    run,
+    definition,
+    snapshot,
+    emitter,
+    clock: deps.clock,
+    signal: controller.signal,
+    existingEvents: existing,
+    childRuntime: deps.host.pipelineChildRuntime(),
+    host: await deps.host.pipelineHost(run, snapshot),
+    ...(rolloutBudget === undefined ? {} : { rolloutBudget }),
+    ...(completionGuard === null ? {} : { completionGuard })
+  })
+  await deps.host.settleOutcome(run.id, outcome)
 }
 
 /**
@@ -379,21 +408,7 @@ export async function startLoop(
       loopSnapshot = loaded.snapshot
     }
     if (definition.kind === 'pipeline') {
-      const rolloutBudget = await deps.host.rolloutBudgetFor(run, definition)
-      const completionGuard = deps.host.completionGuard(run, definition)
-      const outcome = await runPipeline({
-        run,
-        definition,
-        snapshot: loopSnapshot,
-        emitter,
-        clock: deps.clock,
-        signal: controller.signal,
-        existingEvents: existing,
-        childRuntime: deps.host.pipelineChildRuntime(),
-        ...(rolloutBudget === undefined ? {} : { rolloutBudget }),
-        ...(completionGuard === null ? {} : { completionGuard })
-      })
-      await deps.host.settleOutcome(run.id, outcome)
+      await runPipelineEntry(deps, run, definition, loopSnapshot, emitter, controller, existing)
       return
     }
     const { capabilities, messageBudgetTokens } = await resolveLoopContextBudget(

@@ -51,6 +51,7 @@ const SANDBOX_RUNNER_MODEL_REF = 'sandbox-runner'
 const PROBE_CACHE_MS = 60_000
 const PROBE_TIMEOUT_MS = 15_000
 const LIMIT_WATCHDOG_MS = 500
+export const SANDBOX_STDERR_PREVIEW_BYTES = 2048
 // result.json 位于脚本可写的 evidence 目录；先限制读取大小，避免脚本用巨型 JSON 在宿主解析前耗尽内存。
 const MAX_EVIDENCE_BYTES = 1024 * 1024
 
@@ -115,6 +116,7 @@ interface InputHash {
 interface LogCollector {
   push(chunk: Buffer): void
   digest(): string
+  preview(maxBytes: number): string
 }
 
 interface NodeRuntime {
@@ -194,6 +196,14 @@ function isForeignKeyConstraint(error: unknown): boolean {
   return error instanceof Error && (error as { code?: unknown }).code === 'SQLITE_CONSTRAINT_FOREIGNKEY'
 }
 
+function logPreview(chunks: readonly Buffer[], maxBytes: number): string {
+  const buffer = Buffer.concat(chunks)
+  if (buffer.length <= maxBytes) return buffer.toString('utf8')
+  let end = maxBytes
+  while (end > 0 && (buffer[end]! & 0xc0) === 0x80) end -= 1
+  return buffer.subarray(0, end).toString('utf8')
+}
+
 function createLogCollector(): LogCollector {
   const chunks: Buffer[] = []
   let size = 0
@@ -207,6 +217,9 @@ function createLogCollector(): LogCollector {
     },
     digest() {
       return sha256Hex(Buffer.concat(chunks))
+    },
+    preview(maxBytes) {
+      return logPreview(chunks, maxBytes)
     }
   }
 }
@@ -782,6 +795,70 @@ async function collectSandboxGarbage(dataDir: string): Promise<void> {
   }
 }
 
+function stageInputFiles(
+  assets: SandboxManagerDeps['assets'],
+  files: SandboxInputFile[],
+  inputDir: string
+): InputHash[] {
+  const seen = new Set<string>()
+  const hashes: InputHash[] = []
+  for (const file of files) {
+    if (!SANDBOX_OUTPUT_NAME.test(file.name) || isDotSegment(file.name) || seen.has(file.name)) {
+      throw new SandboxFailure('SANDBOX_INPUT_INVALID', 'input_name', 'failed')
+    }
+    seen.add(file.name)
+    let bytes: Buffer
+    try {
+      bytes = assets.openContent(file.assetId).bytes
+    } catch {
+      throw new SandboxFailure('SANDBOX_INPUT_INVALID', 'input_asset', 'failed')
+    }
+    writeFileSync(join(inputDir, file.name), bytes, { mode: 0o400 })
+    hashes.push({ name: file.name, sha256: sha256Hex(bytes) })
+  }
+  return hashes
+}
+
+function sandboxChildEnv(input: {
+  runtime: NodeRuntime
+  canonicalRoot: string
+  outputDir: string
+  entry: string
+  deadlineMs: number
+}): Record<string, string> {
+  const env: Record<string, string> = {
+    PATH: '/usr/bin:/bin',
+    HOME: input.canonicalRoot,
+    TMPDIR: input.outputDir,
+    A2L_RUN_ROOT: input.canonicalRoot,
+    A2L_ENTRY: input.entry,
+    A2L_DEADLINE_MS: String(input.deadlineMs)
+  }
+  if (input.runtime.electronAsNode) env.ELECTRON_RUN_AS_NODE = '1'
+  return env
+}
+
+function sandboxFailureResult(input: {
+  code: string
+  detail: string
+  stderrPreview: string | null
+  durationMs: number
+  exitCode: number | null
+  signal: string | null
+}): SandboxRunResult {
+  return {
+    ok: false,
+    code: input.code,
+    detail: input.detail,
+    ...(input.stderrPreview === null || input.stderrPreview.length === 0
+      ? {}
+      : { stderrPreview: input.stderrPreview }),
+    durationMs: input.durationMs,
+    exitCode: input.exitCode,
+    signal: input.signal
+  }
+}
+
 export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBackend {
   const platform = deps.platform ?? process.platform
   const spawnImpl = deps.spawnImpl ?? spawn
@@ -807,26 +884,6 @@ export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBacken
     } catch {
       return unavailable('sandbox probe failed', runtime)
     }
-  }
-
-  function stageInputs(files: SandboxInputFile[], inputDir: string): InputHash[] {
-    const seen = new Set<string>()
-    const hashes: InputHash[] = []
-    for (const file of files) {
-      if (!SANDBOX_OUTPUT_NAME.test(file.name) || isDotSegment(file.name) || seen.has(file.name)) {
-        throw new SandboxFailure('SANDBOX_INPUT_INVALID', 'input_name', 'failed')
-      }
-      seen.add(file.name)
-      let bytes: Buffer
-      try {
-        bytes = deps.assets.openContent(file.assetId).bytes
-      } catch {
-        throw new SandboxFailure('SANDBOX_INPUT_INVALID', 'input_asset', 'failed')
-      }
-      writeFileSync(join(inputDir, file.name), bytes, { mode: 0o400 })
-      hashes.push({ name: file.name, sha256: sha256Hex(bytes) })
-    }
-    return hashes
   }
 
   async function ingestOutputs(
@@ -927,6 +984,7 @@ export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBacken
     let exitSignal: string | null = null
     let stdoutDigest: string | null = null
     let stderrDigest: string | null = null
+    let stderrPreview: string | null = null
     let inputHashes: InputHash[] = []
     let manifestJson: string | null = null
 
@@ -1024,7 +1082,7 @@ export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBacken
         throw new SandboxFailure('SANDBOX_PROFILE_INVALID', 'profile', 'failed')
       }
       writeFileSync(join(canonicalRoot, 'profile.sbpl'), profile)
-      inputHashes = stageInputs(input.inputs, dirs.input)
+      inputHashes = stageInputFiles(deps.assets, input.inputs, dirs.input)
       const scriptName = input.script.language === 'typescript' ? 'main.ts' : 'main.js'
       const entry = join(dirs.script, scriptName)
       writeFileSync(entry, input.script.source)
@@ -1034,15 +1092,13 @@ export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBacken
       }
 
       const deadlineMs = resolveRunnerDeadline(deps.runnerDeadlineMs, timeoutMs)
-      const env: Record<string, string> = {
-        PATH: '/usr/bin:/bin',
-        HOME: canonicalRoot,
-        TMPDIR: dirs.output,
-        A2L_RUN_ROOT: canonicalRoot,
-        A2L_ENTRY: entry,
-        A2L_DEADLINE_MS: String(deadlineMs)
-      }
-      if (runtime.electronAsNode) env.ELECTRON_RUN_AS_NODE = '1'
+      const env = sandboxChildEnv({
+        runtime,
+        canonicalRoot,
+        outputDir: dirs.output,
+        entry,
+        deadlineMs
+      })
 
       let child: ChildProcess
       try {
@@ -1073,6 +1129,7 @@ export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBacken
       exitSignal = outcome.signal
       stdoutDigest = outcome.stdout.digest()
       stderrDigest = outcome.stderr.digest()
+      stderrPreview = outcome.stderr.preview(SANDBOX_STDERR_PREVIEW_BYTES)
       if (outcome.termination === 'limit') {
         throw new SandboxFailure(
           'SANDBOX_LIMIT_EXCEEDED',
@@ -1128,14 +1185,14 @@ export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBacken
           : new SandboxFailure('SANDBOX_SCRIPT_FAILED', 'internal', 'failed')
       const durationMs = Date.now() - startedAt
       record(failure.status, durationMs)
-      return {
-        ok: false,
+      return sandboxFailureResult({
         code: failure.code,
         detail: failure.detail,
+        stderrPreview,
         durationMs,
         exitCode,
         signal: exitSignal
-      }
+      })
     } finally {
       if (runRoot !== null && process.env.AGENT2LIVE_SANDBOX_KEEP_RUNS !== '1') {
         try {

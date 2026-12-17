@@ -163,7 +163,8 @@ export async function runPipeline(input: PipelineRunInput): Promise<PipelineRunR
       emitter,
       definition,
       journal: readStageJournal(input.existingEvents),
-      childRuntime: input.childRuntime
+      childRuntime: input.childRuntime,
+      ...(input.host === undefined ? {} : { host: input.host })
     })
     const raw = await definition.pipeline(contextRuntime.context)
     if (combined.signal.aborted) throw new AgentRuntimeError('AGENT_RUN_CANCELLED')

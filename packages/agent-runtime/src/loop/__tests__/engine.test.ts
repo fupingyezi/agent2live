@@ -16,7 +16,6 @@ import { assembleContext, DEFAULT_CONTEXT_BUDGET_TOKENS } from '../../context/as
 import { AgentRuntimeError, validateAgentDefinition } from '../../contracts'
 import type {
   AgentProviderGateway,
-  ApprovalProofBindings,
   ContextProjection,
   NonPipelineAgentDefinition,
   PersistedAgentEvent,
@@ -1812,7 +1811,7 @@ describe('runLoop', () => {
     const gate: ApprovalGate = {
       async request(input) {
         requests.push(input)
-        return { decision: 'approved', proofId: null }
+        return { decision: 'approved' }
       }
     }
     const { gateway } = gatewayOf([
@@ -1838,12 +1837,9 @@ describe('runLoop', () => {
       runId: 'arun_1',
       toolCallRecordId: 'atin_gated',
       toolId: 'test.gated',
-      toolCallId: 'c1',
-      requiresProof: false,
-      stateHash: hashCanonical({})
+      toolCallId: 'c1'
     })
     expect(requests[0]?.inputHash).toMatch(/^[0-9a-f]{64}$/)
-    expect(requests[0]?.contentHash).toMatch(/^[0-9a-f]{64}$/)
   })
 
   it('resolves the scope binding before deciding and audits the rule', async () => {
@@ -2094,7 +2090,7 @@ describe('runLoop', () => {
     )
     const gate: ApprovalGate = {
       async request() {
-        return { decision: 'approved', proofId: null }
+        return { decision: 'approved' }
       }
     }
     const { gateway } = gatewayOf([
@@ -2130,324 +2126,6 @@ describe('runLoop', () => {
       durable.filter((event) => event.kind === 'tool.call.decided').map((event) => event.payload)
     ).toMatchObject([
       { outcome: 'require_approval', rule: 'APPROVAL_ALWAYS' },
-      { outcome: 'deny', rule: 'SCOPE_BASE_MISMATCH' }
-    ])
-  })
-
-  it('consumes the server proof after re-validation before executing', async () => {
-    const consumed: Array<{ proofId: string; bindings: ApprovalProofBindings }> = []
-    const marks: Array<{ id: string; status: string }> = []
-    const recorder: ToolInvocationRecorder = {
-      async begin() {
-        return 'atin_proof'
-      },
-      async mark(id, status) {
-        marks.push({ id, status })
-      },
-      async recordDenied() {}
-    }
-    let executions = 0
-    const registry = createToolRegistry()
-    registry.register(
-      defineTool(
-        {
-          id: 'test.proof',
-          version: '1.0.0',
-          description: '需要一次性证明',
-          inputSchema: z.object({ value: z.number() }),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'workspace-write',
-          approval: 'never',
-          proof: 'required',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
-          executions += 1
-          return { value: 1 }
-        }
-      )
-    )
-    const gate: ApprovalGate = {
-      async request() {
-        return { decision: 'approved', proofId: 'aprf_1' }
-      },
-      async consumeProof(proofId, bindings) {
-        consumed.push({ proofId, bindings })
-      }
-    }
-    const { gateway } = gatewayOf([
-      {
-        text: '',
-        toolCalls: [{ id: 'c1', name: 'test.proof', argumentsJson: '{"value":1}' }],
-        usage: null,
-        providerRequestId: null
-      },
-      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
-    ])
-    const { input, durable } = baseInput({
-      registry,
-      definition: definition({ allowedTools: ['test.proof'] }),
-      invocations: recorder,
-      approvalGate: gate
-    })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
-    expect(outcome.status).toBe('completed')
-    expect(executions).toBe(1)
-    expect(consumed).toEqual([
-      {
-        proofId: 'aprf_1',
-        bindings: {
-          toolCallId: 'c1',
-          stateHash: hashCanonical({}),
-          contentHash: hashCanonical({ value: 1 })
-        }
-      }
-    ])
-    expect(marks.map(({ status }) => status)).toEqual(['pending_approval', 'started', 'succeeded'])
-    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(true)
-  })
-
-  it('denies a proof-required call when the gate returns no proof', async () => {
-    const marks: Array<{
-      id: string
-      status: string
-      patch: { errorCode?: string | null; finishedAt?: number } | undefined
-    }> = []
-    const recorder: ToolInvocationRecorder = {
-      async begin() {
-        return 'atin_proof'
-      },
-      async mark(id, status, patch) {
-        marks.push({ id, status, patch })
-      },
-      async recordDenied() {}
-    }
-    let executions = 0
-    const registry = createToolRegistry()
-    registry.register(
-      defineTool(
-        {
-          id: 'test.proof',
-          version: '1.0.0',
-          description: '需要一次性证明',
-          inputSchema: z.object({ value: z.number() }),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'workspace-write',
-          approval: 'never',
-          proof: 'required',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
-          executions += 1
-          return { value: 1 }
-        }
-      )
-    )
-    const gate: ApprovalGate = {
-      async request() {
-        return { decision: 'approved', proofId: null }
-      }
-    }
-    const { gateway } = gatewayOf([
-      {
-        text: '',
-        toolCalls: [{ id: 'c1', name: 'test.proof', argumentsJson: '{"value":1}' }],
-        usage: null,
-        providerRequestId: null
-      },
-      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
-    ])
-    const { input, durable } = baseInput({
-      registry,
-      definition: definition({ allowedTools: ['test.proof'] }),
-      invocations: recorder,
-      approvalGate: gate
-    })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
-    expect(outcome.status).toBe('completed')
-    expect(executions).toBe(0)
-    expect(marks.map(({ status }) => status)).toEqual(['pending_approval', 'denied'])
-    expect(marks[1]?.patch).toMatchObject({
-      errorCode: 'AGENT_APPROVAL_PROOF_INVALID',
-      finishedAt: 1000
-    })
-    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
-    expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
-      result: { ok: false, code: 'AGENT_APPROVAL_PROOF_INVALID', detail: null }
-    })
-  })
-
-  it('denies a proof-required call when proof consumption fails', async () => {
-    const marks: Array<{
-      id: string
-      status: string
-      patch: { errorCode?: string | null; finishedAt?: number } | undefined
-    }> = []
-    const recorder: ToolInvocationRecorder = {
-      async begin() {
-        return 'atin_proof'
-      },
-      async mark(id, status, patch) {
-        marks.push({ id, status, patch })
-      },
-      async recordDenied() {}
-    }
-    let executions = 0
-    const registry = createToolRegistry()
-    registry.register(
-      defineTool(
-        {
-          id: 'test.proof',
-          version: '1.0.0',
-          description: '需要一次性证明',
-          inputSchema: z.object({ value: z.number() }),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'workspace-write',
-          approval: 'never',
-          proof: 'required',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
-          executions += 1
-          return { value: 1 }
-        }
-      )
-    )
-    const gate: ApprovalGate = {
-      async request() {
-        return { decision: 'approved', proofId: 'aprf_1' }
-      },
-      async consumeProof() {
-        throw new AgentRuntimeError('AGENT_APPROVAL_PROOF_REUSED')
-      }
-    }
-    const { gateway } = gatewayOf([
-      {
-        text: '',
-        toolCalls: [{ id: 'c1', name: 'test.proof', argumentsJson: '{"value":1}' }],
-        usage: null,
-        providerRequestId: null
-      },
-      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
-    ])
-    const { input, durable } = baseInput({
-      registry,
-      definition: definition({ allowedTools: ['test.proof'] }),
-      invocations: recorder,
-      approvalGate: gate
-    })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
-    expect(outcome.status).toBe('completed')
-    expect(executions).toBe(0)
-    expect(marks.map(({ status }) => status)).toEqual(['pending_approval', 'denied'])
-    expect(marks[1]?.patch).toMatchObject({
-      errorCode: 'AGENT_APPROVAL_PROOF_REUSED',
-      finishedAt: 1000
-    })
-    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
-    expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
-      result: { ok: false, code: 'AGENT_APPROVAL_PROOF_REUSED', detail: null }
-    })
-  })
-
-  it('keeps the proof unconsumed when post-approval revalidation denies', async () => {
-    let resolutions = 0
-    const scope: ToolScope = {
-      kinds: ['artProject'],
-      requiresBase: true,
-      async resolveBinding() {
-        resolutions += 1
-        return {
-          rootScope: { kind: 'artProject', id: 'artProject_1' },
-          resource: {
-            kind: 'layer',
-            id: 'L1',
-            baseHash: resolutions === 1 ? 'b'.repeat(64) : 'c'.repeat(64)
-          }
-        }
-      }
-    }
-    const marks: Array<{
-      id: string
-      status: string
-      patch: { errorCode?: string | null; finishedAt?: number } | undefined
-    }> = []
-    const recorder: ToolInvocationRecorder = {
-      async begin() {
-        return 'atin_proof'
-      },
-      async mark(id, status, patch) {
-        marks.push({ id, status, patch })
-      },
-      async recordDenied() {}
-    }
-    let executions = 0
-    const consumed: string[] = []
-    const registry = createToolRegistry()
-    registry.register(
-      defineTool(
-        {
-          id: 'test.proofChanged',
-          version: '1.0.0',
-          description: '需要证明且基底会变化',
-          inputSchema: z.object({}),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'workspace-write',
-          approval: 'never',
-          proof: 'required',
-          scope,
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
-          executions += 1
-          return { value: 1 }
-        }
-      )
-    )
-    const gate: ApprovalGate = {
-      async request() {
-        return { decision: 'approved', proofId: 'aprf_1' }
-      },
-      async consumeProof(proofId) {
-        consumed.push(proofId)
-      }
-    }
-    const { gateway } = gatewayOf([
-      {
-        text: '',
-        toolCalls: [{ id: 'c1', name: 'test.proofChanged', argumentsJson: '{}' }],
-        usage: null,
-        providerRequestId: null
-      },
-      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
-    ])
-    const { input, durable } = baseInput({
-      registry,
-      definition: definition({ allowedTools: ['test.proofChanged'] }),
-      invocations: recorder,
-      approvalGate: gate,
-      baseHashes: { artProject: 'b'.repeat(64) }
-    })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
-    expect(outcome.status).toBe('completed')
-    expect(resolutions).toBe(2)
-    expect(executions).toBe(0)
-    expect(consumed).toEqual([])
-    expect(marks.map(({ status }) => status)).toEqual(['pending_approval', 'denied'])
-    expect(marks[1]?.patch).toMatchObject({ errorCode: 'TOOL_BASE_MISMATCH' })
-    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
-    expect(
-      durable.filter((event) => event.kind === 'tool.call.decided').map((event) => event.payload)
-    ).toMatchObject([
-      { outcome: 'require_approval', rule: 'PROOF_REQUIRED' },
       { outcome: 'deny', rule: 'SCOPE_BASE_MISMATCH' }
     ])
   })
@@ -2494,7 +2172,7 @@ describe('runLoop', () => {
       async request() {
         // 批准返回前中断：run 不能再进入重验、证明消费或执行。
         controller.abort()
-        return { decision: 'approved', proofId: null }
+        return { decision: 'approved' }
       }
     }
     const { gateway } = gatewayOf([
@@ -2523,79 +2201,6 @@ describe('runLoop', () => {
       errorCode: 'AGENT_RUN_CANCELLED',
       finishedAt: 1000
     })
-    expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
-    expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
-      result: { ok: false, code: 'AGENT_RUN_CANCELLED', detail: null }
-    })
-  })
-
-  it('cancels after proof consumption and before start without executing', async () => {
-    const controller = new AbortController()
-    const marks: Array<{
-      id: string
-      status: string
-      patch: { outputHash?: string | null; errorCode?: string | null; finishedAt?: number } | undefined
-    }> = []
-    const recorder: ToolInvocationRecorder = {
-      async begin() {
-        return 'atin_proof'
-      },
-      async mark(id, status, patch) {
-        marks.push({ id, status, patch })
-      },
-      async recordDenied() {}
-    }
-    let executions = 0
-    const registry = createToolRegistry()
-    registry.register(
-      defineTool(
-        {
-          id: 'test.proof',
-          version: '1.0.0',
-          description: '需要一次性证明',
-          inputSchema: z.object({}),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'workspace-write',
-          approval: 'never',
-          proof: 'required',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
-          executions += 1
-          return { value: 1 }
-        }
-      )
-    )
-    const gate: ApprovalGate = {
-      async request() {
-        return { decision: 'approved', proofId: 'aprf_1' }
-      },
-      async consumeProof() {
-        controller.abort()
-      }
-    }
-    const { gateway } = gatewayOf([
-      {
-        text: '',
-        toolCalls: [{ id: 'c1', name: 'test.proof', argumentsJson: '{}' }],
-        usage: null,
-        providerRequestId: null
-      }
-    ])
-    const { input, durable } = baseInput({
-      registry,
-      definition: definition({ allowedTools: ['test.proof'] }),
-      invocations: recorder,
-      approvalGate: gate,
-      signal: controller.signal
-    })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
-    expect(outcome).toEqual({ status: 'cancelled' })
-    expect(executions).toBe(0)
-    expect(marks.map(({ status }) => status)).toEqual(['pending_approval', 'denied'])
-    expect(marks[1]?.patch).toMatchObject({ errorCode: 'AGENT_RUN_CANCELLED' })
     expect(durable.some((event) => event.kind === 'tool.call.started')).toBe(false)
     expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
       result: { ok: false, code: 'AGENT_RUN_CANCELLED', detail: null }

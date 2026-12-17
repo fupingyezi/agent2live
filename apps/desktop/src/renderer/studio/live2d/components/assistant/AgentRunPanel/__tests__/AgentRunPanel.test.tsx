@@ -45,7 +45,7 @@ beforeEach(() => {
   agentApi.resumeAgentRun.mockReset().mockResolvedValue({ runId: 'run_1' })
   agentApi.steerAgentRun.mockReset().mockResolvedValue(undefined)
   agentApi.answerAgentRun.mockReset().mockResolvedValue(undefined)
-  agentApi.decideAgentApproval.mockReset().mockResolvedValue({ proofId: 'proof_1' })
+  agentApi.decideAgentApproval.mockReset().mockResolvedValue(undefined)
   queryApi.getPendingAgentApproval.mockReset().mockResolvedValue(null)
 })
 
@@ -372,7 +372,6 @@ describe('AgentRunPanel', () => {
       runId: 'run_1',
       toolId: 'image.generate',
       status: 'pending',
-      requiresProof: false,
       createdAt: '2026-11-27T08:00:00.000Z',
       resolvedAt: null
     })
@@ -398,7 +397,6 @@ describe('AgentRunPanel', () => {
       runId: 'run_child',
       toolId: 'asset.generate',
       status: 'pending',
-      requiresProof: false,
       createdAt: '2026-11-27T08:00:00.000Z',
       resolvedAt: null
     })

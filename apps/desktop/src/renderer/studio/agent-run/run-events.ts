@@ -4,6 +4,7 @@ export type RunNotice =
   | { kind: 'budget-warning'; reason: string | null }
   | { kind: 'budget-exhausted'; reason: string | null }
   | { kind: 'context-compacted'; replacedToolResults: number }
+  | { kind: 'context-summarized'; replacedMessages: number }
   | { kind: 'context-truncated' }
   | { kind: 'skill-loaded'; count: number; failed: boolean }
 
@@ -80,6 +81,33 @@ function parseArguments(value: unknown): Record<string, unknown> | null {
     return isRecord(parsed) ? parsed : null
   } catch {
     return null
+  }
+}
+
+function contextCompactionNoticeOf(
+  kind: 'context.compacted' | 'context.summarized',
+  payload: Record<string, unknown> | null,
+  at: number
+): RunEvent {
+  if (kind === 'context.compacted') {
+    return {
+      type: 'notice',
+      notice: {
+        kind: 'context-compacted',
+        replacedToolResults: Array.isArray(payload?.['replacedCallIds'])
+          ? payload['replacedCallIds'].length
+          : 0
+      },
+      at
+    }
+  }
+  return {
+    type: 'notice',
+    notice: {
+      kind: 'context-summarized',
+      replacedMessages: Array.isArray(payload?.['replaced']) ? payload['replaced'].length : 0
+    },
+    at
   }
 }
 
@@ -233,16 +261,8 @@ export function normalizeRunEvents(items: readonly AgentRunStreamItem[]): RunEve
         events.push({ type: 'notice', notice: budgetEventNoticeOf(item.event.kind, payload), at })
         break
       case 'context.compacted':
-        events.push({
-          type: 'notice',
-          notice: {
-            kind: 'context-compacted',
-            replacedToolResults: Array.isArray(payload?.['replacedCallIds'])
-              ? payload['replacedCallIds'].length
-              : 0
-          },
-          at
-        })
+      case 'context.summarized':
+        events.push(contextCompactionNoticeOf(item.event.kind, payload, at))
         break
       case 'context.truncated':
         events.push({ type: 'notice', notice: { kind: 'context-truncated' }, at })

@@ -751,16 +751,11 @@ export interface AgentApprovalResponse {
   runId: string
   toolId: string
   status: AgentApprovalStatus
-  requiresProof: boolean
   createdAt: number
   resolvedAt: number | null
 }
 
 export type AgentPendingApprovalResponse = AgentApprovalResponse | null
-
-export interface AgentApprovalDecisionResult {
-  proofId: string | null
-}
 
 export interface SkillApprovalResponse {
   id: string
@@ -1279,7 +1274,6 @@ export const responseTypeNames = [
   'AgentRuntimeCapabilitiesResponse',
   'AgentApprovalResponse',
   'AgentPendingApprovalResponse',
-  'AgentApprovalDecisionResult',
   'SkillApprovalResponse',
   'PetExtensionItemDto',
   'PetExtensionGroupsResponse',

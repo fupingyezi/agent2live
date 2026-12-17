@@ -8,6 +8,7 @@ import {
   type PermissionDecision
 } from '@agent2live/contracts'
 import {
+  AgentRuntimeError,
   HARNESS_BUILTIN_TOOL_IDS,
   LEASE_TTL_MS,
   createAgentHarness,
@@ -18,17 +19,20 @@ import {
   type AgentHarness,
   type AgentToolGateway,
   type ArtifactStore,
+  type HarnessDeps,
   type Clock,
   type IdGenerator,
   type MediaResolver,
   type SandboxBackend,
   type SkillStore,
   type SnapshotProvider,
+  type ToolErrorNormalizer,
   type ToolHandle,
   type ToolHook,
   type ToolSideEffect
 } from '@agent2live/agent-runtime'
 import type { AgentDomainRegistration, AgentInvocationTracker } from '../../platform/agent/contracts'
+import { AppError } from '../../platform/errors'
 import type { AssetService } from '../../platform/services/assets'
 import type { AuditService } from '../../platform/services/audit'
 import type { PromptDraftService } from '../../domains/prompt'
@@ -79,6 +83,15 @@ function createDomainBaseVerifier(
   }
 }
 
+function createPipelineHostResolver(
+  domainByScopeKind: ReadonlyMap<string, AgentDomainRegistration>
+): NonNullable<HarnessDeps['pipelineHost']> {
+  return async ({ run, snapshot }) => {
+    const domain = domainByScopeKind.get(run.scope.kind)
+    return domain?.pipelineHost ? await domain.pipelineHost({ runId: run.id, snapshot }) : {}
+  }
+}
+
 interface DebugLogger {
   debug(obj: Record<string, unknown>, msg: string): void
 }
@@ -88,15 +101,24 @@ function createHostToolHooks(logger: DebugLogger | undefined): ToolHook[] {
   if (!logger) return []
   return [
     {
-      async onPostExecute(call, context) {
+      async postExecute(call, context) {
         logger.debug(
-          { toolId: call.toolId, runId: context.runId, callId: context.callId },
+          {
+            toolId: call.toolId,
+            runId: context.runId,
+            callId: context.callId,
+            ok: call.outcome.ok
+          },
           'agent tool executed'
         )
       }
     }
   ]
 }
+
+/** 宿主业务错误在这里归一化为运行时错误，保留稳定错误码与结构化 details。 */
+const normalizeAgentToolError: ToolErrorNormalizer = (error) =>
+  error instanceof AppError ? new AgentRuntimeError(error.code, error.details) : null
 
 /** 资产内容按 id 解析为模型可消费的图片分片，hash 与存储层的 sha256 一致以便重放校验。 */
 export function createServerMediaResolver(input: { assets: AssetService }): MediaResolver {
@@ -156,6 +178,19 @@ export function createServerSnapshotProvider(): SnapshotProvider {
  * 快照写入数据目录下内容寻址的 artifact 存储，run 行只保留输入与引用。
  * 沙箱产物与运行证据共用该存储；宿主可注入实例以便与沙箱管理器共享同一后端。
  */
+function indexAgentDomains(
+  domains: readonly AgentDomainRegistration[]
+): Map<string, AgentDomainRegistration> {
+  const byKind = new Map<string, AgentDomainRegistration>()
+  for (const domain of domains) {
+    if (byKind.has(domain.scopeKind)) {
+      throw new Error(`duplicate agent scope kind: ${domain.scopeKind}`)
+    }
+    byKind.set(domain.scopeKind, domain)
+  }
+  return byKind
+}
+
 export function createAgentRuntime(input: {
   db: Database.Database
   dataDir: string
@@ -176,6 +211,8 @@ export function createAgentRuntime(input: {
   /** worker 标识；缺省按进程 pid 与随机后缀生成，测试可注入固定值。 */
   ownerId?: string
   logger?: DebugLogger
+  /** 宿主完成守卫：在最终输出交付前执行，缺失时沿用现有定义与 pipeline 校验。 */
+  completionGuard?: HarnessDeps['completionGuard']
   /** 按 scope 种类注册的领域扩展：定义、工具、快照解析与基底重验追加到同一运行时。 */
   domains?: readonly AgentDomainRegistration[]
   /**
@@ -185,13 +222,7 @@ export function createAgentRuntime(input: {
   extraTools?: readonly ToolHandle[] | (() => readonly ToolHandle[])
 }): AgentRuntimeBundle {
   const domains = input.domains ?? []
-  const domainByScopeKind = new Map<string, AgentDomainRegistration>()
-  for (const domain of domains) {
-    if (domainByScopeKind.has(domain.scopeKind)) {
-      throw new Error(`duplicate agent scope kind: ${domain.scopeKind}`)
-    }
-    domainByScopeKind.set(domain.scopeKind, domain)
-  }
+  const domainByScopeKind = indexAgentDomains(domains)
   const store = createAgentStore({ db: input.db, clock: input.clock })
   const ownerId = input.ownerId ?? `${process.pid}:${randomUUID()}`
   const artifacts = input.artifacts ?? createFileArtifactStore({ dataDir: input.dataDir, clock: input.clock })
@@ -373,7 +404,10 @@ export function createAgentRuntime(input: {
     toolGateway,
     ownerId,
     toolHooks: createHostToolHooks(input.logger),
+    toolErrorNormalizer: normalizeAgentToolError,
+    pipelineHost: createPipelineHostResolver(domainByScopeKind),
     ...(input.permissionResolver === undefined ? {} : { permissionResolver: input.permissionResolver }),
+    ...(input.completionGuard === undefined ? {} : { completionGuard: input.completionGuard }),
     ...(usesBaseVerifier ? { baseVerifier } : {}),
     ...(input.skillStore === undefined ? {} : { skillStore: input.skillStore })
   })

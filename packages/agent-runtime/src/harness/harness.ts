@@ -54,7 +54,8 @@ import type {
 } from '../skills/types'
 import { createArtifactReadTool } from '../tools/artifact'
 import { createToolResultReadTool } from '../tools/tool-result'
-import type { AgentToolGateway, ToolHook } from '../tools/definition'
+import type { AgentToolGateway, ToolGuard, ToolHook } from '../tools/definition'
+import type { ToolErrorNormalizer } from '../tools/errors'
 import { createToolRegistry, type ToolRegistry } from '../tools/registry'
 import { createStoreApprovalGate, withApprovalLifecycle, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval-gate'
 import { eventRecord } from './event-payload'
@@ -139,6 +140,10 @@ export interface HarnessDeps {
   skillStore?: SkillStore
   /** 宿主级工具钩子：在每个工具执行前后调用；不传时保持无钩子行为。 */
   toolHooks?: readonly ToolHook[]
+  /** 宿主级单调工具守卫；任一守卫返回错误即拒绝执行。 */
+  toolGuards?: readonly ToolGuard[]
+  /** 把宿主自身异常归一化为 AgentRuntimeError 的入口。 */
+  toolErrorNormalizer?: ToolErrorNormalizer
   /** 宿主按能力读取权限策略；缺省时不启用 capability 判定。 */
   permissionResolver?: (capability: PermissionCapability) => PermissionDecision
   /**
@@ -149,6 +154,11 @@ export interface HarnessDeps {
     run: AgentRunRecord
     definition: AgentDefinition
   }) => Promise<CompletionGuardResult>
+  /** 宿主按 run scope 为 pipeline 注入的确定性能力；定义按自身契约读取。 */
+  pipelineHost?: (input: {
+    run: AgentRunRecord
+    snapshot: unknown
+  }) => Promise<Readonly<Record<string, unknown>>> | Readonly<Record<string, unknown>>
 }
 
 /** 唯一 Agent 运行时门面：run 生命周期、运行中交互与事件订阅。 */
@@ -186,8 +196,8 @@ export interface AgentHarness {
   steer(runId: string, text: string): Promise<void>
   injectContext(runId: string, text: string): Promise<void>
   answerUser(runId: string, answers: AgentAskUserAnswers): Promise<void>
-  decideApproval(approvalId: string, decision: 'approved' | 'denied'): Promise<{ proofId: string | null }>
-  /** 审批进度查询：只读审批行，proof 绑定与调用记录不外露。 */
+  decideApproval(approvalId: string, decision: 'approved' | 'denied'): Promise<void>
+  /** 审批进度查询：只读审批行，调用记录与绑定 hash 不外露。 */
   getApproval(approvalId: string): Promise<PendingApproval | null>
   /** 会话只读投影：会话行与归属 run 一并返回；会话不存在时为 null。 */
   getSession(sessionId: string): Promise<
@@ -209,6 +219,25 @@ interface SettlePatch {
   status: AgentRunStatus
   output?: AgentOutput | null
   errorCode?: string | null
+}
+
+function registryOptionsOf(deps: HarnessDeps): {
+  toolGuards?: readonly ToolGuard[]
+  normalizeError?: ToolErrorNormalizer
+} {
+  return {
+    ...(deps.toolGuards === undefined ? {} : { toolGuards: deps.toolGuards }),
+    ...(deps.toolErrorNormalizer === undefined ? {} : { normalizeError: deps.toolErrorNormalizer })
+  }
+}
+
+async function pipelineHostOf(
+  deps: HarnessDeps,
+  run: AgentRunRecord,
+  snapshot: unknown
+): Promise<Readonly<Record<string, unknown>>> {
+  if (deps.pipelineHost === undefined) return {}
+  return await deps.pipelineHost({ run, snapshot })
 }
 
 /** 宿主完成守卫：抛异常时按拒绝处理，不让确定性门禁被异常绕过。 */
@@ -383,6 +412,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       buildToolRegistry,
       rolloutBudgetFor: (run, definition) => rolloutBudgetFor(childBudgetDeps, run, definition),
       completionGuard: (run, definition) => hostCompletionGuard(deps, run, definition),
+      pipelineHost: (run, snapshot) => pipelineHostOf(deps, run, snapshot),
       pipelineChildRuntime: () => childRuntime,
       storeApprovalGate: () =>
         deps.approvalGate
@@ -875,7 +905,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     if (allowedTools.some((toolId) => toolId.startsWith('mcp.')) && deps.toolGateway.ready) {
       await deps.toolGateway.ready()
     }
-    const registry = createToolRegistry(deps.toolHooks ?? [])
+    const registry = createToolRegistry(deps.toolHooks ?? [], registryOptionsOf(deps))
     const handles = deps.toolGateway.list()
     for (const handle of handles) registry.register(handle)
     // artifact 读取依赖内容寻址存储；注册不代表可见，模型仍需定义白名单授权。
@@ -1144,11 +1174,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     state.rolloutBudgets.clear()
   }
 
-  async function decideApproval(
-    approvalId: string,
-    decision: 'approved' | 'denied'
-  ): Promise<{ proofId: string | null }> {
-    // 审批属于某个 run 的推进；run 已终态时决定不再有意义，也不能再铸造 proof。
+  async function decideApproval(approvalId: string, decision: 'approved' | 'denied'): Promise<void> {
+    // 审批属于某个 run 的推进；run 已终态时决定不再有意义。
     const approval = await deps.runStore.getApproval(approvalId)
     const run = approval ? await deps.runStore.getRun(approval.runId) : null
     if (run && isTerminalRunStatus(run.status)) {

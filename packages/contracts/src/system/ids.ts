@@ -52,7 +52,6 @@ export const ID_PREFIXES = {
   agentEvent: 'aevt',
   agentToolInvocation: 'atin',
   agentApproval: 'aapr',
-  agentApprovalProof: 'aprf',
   agentSandboxRun: 'asin',
   agentChildResult: 'acrs',
   agentRunInput: 'ainp',
