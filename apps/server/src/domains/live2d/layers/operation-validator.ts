@@ -20,8 +20,6 @@ const AI_LAYER_ASSET_PREFIX = 'live2d-layer-asset:'
 
 const AI_PREVIEW_ASSET_PREFIX = 'live2d-layer-preview:'
 
-const SANDBOX_ASSET_PREFIX = 'sandbox:'
-
 /** 资产只读查询：返回 null 表示资产未注册；尺寸与来源用于拒绝不合规的图层像素引用。 */
 export interface LayerOperationAssetFacts {
   mediaType: string
@@ -45,8 +43,6 @@ export interface LayerOperationRunScope {
   id: string
   /** 协调者自身或其后代的 run id；asset.generate 在子运行中执行时写入子运行 id。 */
   assetRunIds?: readonly string[]
-  /** 本 run 子树实际产生过的沙箱运行 id；沙箱产物的 provenance 为 sandbox:<id>。 */
-  sandboxRunIds?: readonly string[]
 }
 
 export interface ApplyLayerOperationBatchInput {
@@ -158,9 +154,6 @@ function isRunGenerated(facts: LayerOperationAssetFacts, run: LayerOperationRunS
   const runIds = new Set([run.id, ...(run.assetRunIds ?? [])])
   for (const runId of runIds) {
     if (facts.sourceRef === `${AI_LAYER_ASSET_PREFIX}${runId}`) return true
-  }
-  for (const sandboxRunId of run.sandboxRunIds ?? []) {
-    if (facts.sourceRef === `${SANDBOX_ASSET_PREFIX}${sandboxRunId}`) return true
   }
   return false
 }
@@ -299,16 +292,23 @@ export function validateLayerEvidenceAssets(
     const facts = factsOf(assetId, lookupAsset, true)
     const source = facts.sourceRef
     const previewVerified = source === `${AI_PREVIEW_ASSET_PREFIX}${scope.documentId}`
-    const sandboxVerified =
-      source !== null &&
-      source.startsWith(SANDBOX_ASSET_PREFIX) &&
-      scope.run !== undefined &&
-      isRunGenerated(facts, scope.run)
     const runGenerated = scope.run !== undefined && isRunGenerated(facts, scope.run)
-    if (!previewVerified && !sandboxVerified && !runGenerated) {
+    if (!previewVerified && !runGenerated) {
       throw invalid(`AI layer evidence asset is not verified for this run: ${assetId}`)
     }
   }
+}
+
+/** 既有图层只能改冻结目标层；本次提案 add_layer 引入的新层 id 也允许后续操作。 */
+export function operationsInTargetScope(
+  operations: readonly LayerOperation[],
+  targetLayerIds: readonly string[]
+): boolean {
+  const allowed = new Set(targetLayerIds)
+  for (const operation of operations) {
+    if (operation.type === 'add_layer') allowed.add(operation.layer.id)
+  }
+  return operations.every((operation) => operation.type === 'add_layer' || allowed.has(operation.layerId))
 }
 
 function describeBlocker(blocker: LayerOperationBlocker | undefined): string {

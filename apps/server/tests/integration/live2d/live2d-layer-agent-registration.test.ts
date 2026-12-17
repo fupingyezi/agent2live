@@ -10,6 +10,8 @@ import {
   LAYER_PREVIEW_TOOL_ID,
   LAYER_CROP_TOOL_ID,
   LAYER_ASSET_GENERATE_TOOL_ID,
+  LAYER_INTERSECT_MASK_TOOL_ID,
+  LAYER_SPLIT_BY_COLOR_TOOL_ID,
   createLayerAgentToolHandles,
   type LayerAgentToolDeps
 } from '../../../src/domains/live2d/layers/agent-tools'
@@ -178,10 +180,10 @@ describe('live2d layer agent definitions', () => {
     expect(runtime.skillToolsAllowed(live2dLayerScriptDefinition, skill)).toBe(true)
 
     const instructions = skillText('SKILL.md')
-    expect(instructions).toContain('sandbox.execute_script')
-    expect(instructions).toContain('网络')
-    expect(instructions).toContain('子进程')
-    expect(instructions).toContain('manifest')
+    expect(instructions).toContain('layer.intersect_mask')
+    expect(instructions).toContain('layer.split_by_color')
+    expect(instructions).toContain('live2d-layer-script/2')
+    expect(instructions).not.toContain('sandbox.execute_script')
     const patchSchema = skillText('references/patch-schema.md')
     expect(patchSchema).toContain('operations')
     expect(patchSchema).toContain('replace_layer_pixels')
@@ -207,7 +209,9 @@ describe('live2d layer agent tools', () => {
       LAYER_LOCATE_TOOL_ID,
       LAYER_PREVIEW_TOOL_ID,
       LAYER_ASSET_GENERATE_TOOL_ID,
-      LAYER_CROP_TOOL_ID
+      LAYER_CROP_TOOL_ID,
+      LAYER_INTERSECT_MASK_TOOL_ID,
+      LAYER_SPLIT_BY_COLOR_TOOL_ID
     ])
     const specs = handles.map((handle) => toolSpecOfHandle(handle))
     expect(specs[0]).toMatchObject({
@@ -245,13 +249,26 @@ describe('live2d layer agent tools', () => {
       concurrency: 'safe',
       scope: { kinds: ['live2dDocument'], requiresBase: true }
     })
+    for (const index of [6, 7]) {
+      expect(specs[index]).toMatchObject({
+        sideEffect: 'proposal',
+        approval: 'never',
+        concurrency: 'safe',
+        scope: { kinds: ['live2dDocument'], requiresBase: true }
+      })
+    }
     for (const handle of handles) {
       expect(handle.id).not.toMatch(/apply|accept/i)
     }
   })
+})
 
-  it('keeps the sandbox tool in the script child only and shares one harness composition', async () => {
-    expect(live2dLayerScriptDefinition.allowedTools).toContain('sandbox.execute_script')
+describe('live2d layer operator registration', () => {
+  it('removes sandbox tools from the script child and registers the host operators', async () => {
+    expect(live2dLayerScriptDefinition.allowedTools).toContain(LAYER_INTERSECT_MASK_TOOL_ID)
+    expect(live2dLayerScriptDefinition.allowedTools).toContain(LAYER_SPLIT_BY_COLOR_TOOL_ID)
+    expect(live2dLayerScriptDefinition.allowedTools).not.toContain('sandbox.execute_script')
+    expect(live2dLayerScriptDefinition.allowedTools).not.toContain('sandbox.append_script')
     expect('allowedTools' in live2dLayerOptimizeDefinition).toBe(false)
     expect(live2dLayerAnalyzeDefinition.allowedTools).not.toContain('sandbox.execute_script')
     expect(live2dLayerVerifyDefinition.allowedTools).not.toContain('sandbox.execute_script')
@@ -263,7 +280,8 @@ describe('live2d layer agent tools', () => {
       expect(ctx.services.agent.sideEffectOf(LAYER_SELECTION_INSPECT_TOOL_ID)).toBe('read')
       expect(ctx.services.agent.sideEffectOf(LAYER_PREVIEW_TOOL_ID)).toBe('proposal')
       expect(ctx.services.agent.sideEffectOf(LAYER_ASSET_GENERATE_TOOL_ID)).toBe('external')
-      expect(ctx.services.agent.sideEffectOf('sandbox.execute_script')).not.toBeNull()
+      expect(ctx.services.agent.sideEffectOf(LAYER_INTERSECT_MASK_TOOL_ID)).toBe('proposal')
+      expect(ctx.services.agent.sideEffectOf(LAYER_SPLIT_BY_COLOR_TOOL_ID)).toBe('proposal')
       const domain = createLive2DHostDomain({ documents: ctx.services.live2dDocuments })
       const ids = domain.definitions.map((definition) => definition.id)
       expect(ids).toEqual(expect.arrayContaining([LIVE2D_LAYERS_OPTIMIZE_ID, LIVE2D_LAYERS_ANALYZE_ID]))

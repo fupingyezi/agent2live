@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import {
   hashCanonical,
   isTerminalRunStatus,
+  LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
   live2dLayerDocumentStateSchema,
   newId,
   sha256Hex,
@@ -1310,8 +1311,8 @@ describe('layer candidate scoping', () => {
   }
   const OPTIMIZE_DEFINITION: ProposalDefinition = {
     definitionId: 'live2d.layers.optimize',
-    definitionVersion: '1.0.0',
-    proposalSchema: 'live2d-layer-agent-proposal/1'
+    definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+    proposalSchema: LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA
   }
 
   it('keeps decompose candidates separate from layer agent candidates and still discovers import runs', async () => {

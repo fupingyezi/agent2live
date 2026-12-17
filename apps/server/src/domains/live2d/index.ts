@@ -32,6 +32,7 @@ export { LayerAgentService } from './layers/layer-agent-service'
 export { createLayerDocumentCandidate, layerCandidatePsdFromAsset } from './layers/layer-document'
 export { Live2DLayerImportService } from './layers/layer-imports'
 export { LayerPreviewService } from './layers/preview-service'
+export { createLayerPipelineHost, createLayerProposalValidator } from './layers/layer-proposal-validation'
 export { PsdAssetService, type PsdParse } from './layers/psd-assets'
 export {
   createSeeThroughProvider,

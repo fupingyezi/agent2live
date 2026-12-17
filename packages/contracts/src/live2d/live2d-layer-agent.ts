@@ -22,7 +22,7 @@ export const startLive2DLayerAgentRunInputSchema = z
 
 export type StartLive2DLayerAgentRunInput = z.infer<typeof startLive2DLayerAgentRunInputSchema>
 
-export const LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA = 'live2d-layer-agent-proposal/1'
+export const LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA = 'live2d-layer-agent-proposal/2'
 
 const proposalAssetIdSchema = z.string().min(1).max(64)
 
@@ -38,11 +38,132 @@ export const live2dLayerAgentProposalSchema = z
     evidence: z
       .object({
         summary: z.string().min(1).max(2000),
-        previewAssetIds: z.array(proposalAssetIdSchema).max(16),
-        sandboxRunId: z.string().min(1).max(64).optional()
+        previewAssetIds: z.array(proposalAssetIdSchema).max(16)
       })
       .strict()
   })
   .strict()
 
 export type Live2DLayerAgentProposal = z.infer<typeof live2dLayerAgentProposalSchema>
+
+export const LAYER_SPLIT_STRATEGIES = ['ciede2000', 'luma'] as const
+
+export type LayerSplitStrategy = (typeof LAYER_SPLIT_STRATEGIES)[number]
+
+/** 宿主固定算子的边界值；策略默认参数由实测常量表提供，调用方只覆盖有限范围。 */
+export const LAYER_SPLIT_LIMITS = {
+  ciedeThresholdMax: 100,
+  lumaThresholdMax: 255,
+  initClusterMin: 2,
+  initClusterMax: 64,
+  minRegionAreaMax: 1_000_000,
+  featherRadiusMax: 16
+} as const
+
+/** 宿主色差算子的默认参数表；每个策略各自独立，luma 不接受初始聚类数。 */
+export const LAYER_SPLIT_DEFAULTS = {
+  ciede2000: {
+    threshold: 6,
+    initCluster: 16,
+    minRegionArea: 24,
+    featherRadius: 1
+  },
+  luma: {
+    threshold: 32,
+    minRegionArea: 24,
+    featherRadius: 1
+  }
+} as const
+
+export const LAYER_SPLIT_ERROR_CODES = [
+  'LAYER_SPLIT_UNSUPPORTED',
+  'NO_REGION',
+  'MASK_OUTSIDE',
+  'ASSET_INVALID',
+  'LAYER_OPERATION_INVALID'
+] as const
+
+export type LayerSplitErrorCode = (typeof LAYER_SPLIT_ERROR_CODES)[number]
+
+const layerAgentEntityIdSchema = z.string().min(1).max(64)
+
+const layerAgentBboxSchema = z.tuple([z.number().int(), z.number().int(), z.number().int(), z.number().int()])
+
+export const layerIntersectMaskInputSchema = z
+  .object({
+    documentId: layerAgentEntityIdSchema,
+    layerId: layerAgentEntityIdSchema,
+    maskAssetId: layerAgentEntityIdSchema,
+    /** mask 是选区图层的本地像素；null 表示 mask 已经使用文档坐标。 */
+    selectionLayerId: layerAgentEntityIdSchema.nullable()
+  })
+  .strict()
+
+export type LayerIntersectMaskInput = z.infer<typeof layerIntersectMaskInputSchema>
+
+export const layerMaskIntersectionSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-mask-intersection/1'),
+    documentId: layerAgentEntityIdSchema,
+    layerId: layerAgentEntityIdSchema,
+    maskAssetId: layerAgentEntityIdSchema,
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    /** 目标图层在文档坐标中的原点。 */
+    origin: z.tuple([z.number().int(), z.number().int()]),
+    /** 求交后的非空像素包围盒，使用目标图层本地坐标。 */
+    bbox: layerAgentBboxSchema,
+    pixelCount: z.number().int().positive(),
+    /** 交集像素占目标图层面积的比例。 */
+    coverage: z.number().min(0).max(1),
+    /** 原选区位于目标图层包围盒之外（或落在透明像素上）的比例。 */
+    outsideRatio: z.number().min(0).max(1)
+  })
+  .strict()
+
+export type LayerMaskIntersection = z.infer<typeof layerMaskIntersectionSchema>
+
+export const layerSplitByColorInputSchema = z
+  .object({
+    documentId: layerAgentEntityIdSchema,
+    layerId: layerAgentEntityIdSchema,
+    /** 求交后的 mask；null 表示拆分整个目标图层。 */
+    maskAssetId: layerAgentEntityIdSchema.nullable(),
+    strategy: z.enum(LAYER_SPLIT_STRATEGIES),
+    threshold: z.number().min(0).max(255).optional(),
+    initCluster: z.number().int().min(2).max(64).optional(),
+    minRegionArea: z.number().int().min(0).max(1_000_000).optional(),
+    featherRadius: z.number().int().min(0).max(16).optional()
+  })
+  .strict()
+
+export type LayerSplitByColorInput = z.infer<typeof layerSplitByColorInputSchema>
+
+export const layerSplitFragmentSchema = z
+  .object({
+    slot: z.enum(['a', 'b']),
+    pixelAssetId: layerAgentEntityIdSchema,
+    previewAssetId: layerAgentEntityIdSchema,
+    maskAssetId: layerAgentEntityIdSchema,
+    /** 原目标图层在文档坐标中的完整包围盒；片段资产保持同一画布尺寸并透明补边。 */
+    bbox: layerAgentBboxSchema,
+    /** 片段非透明像素在文档坐标中的包围盒。 */
+    contentBbox: layerAgentBboxSchema,
+    pixelCount: z.number().int().positive()
+  })
+  .strict()
+
+export type LayerSplitFragment = z.infer<typeof layerSplitFragmentSchema>
+
+export const layerSplitByColorResultSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-layer-split/1'),
+    documentId: layerAgentEntityIdSchema,
+    layerId: layerAgentEntityIdSchema,
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    fragments: z.array(layerSplitFragmentSchema).length(2)
+  })
+  .strict()
+
+export type LayerSplitByColorResult = z.infer<typeof layerSplitByColorResultSchema>

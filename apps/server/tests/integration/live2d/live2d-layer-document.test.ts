@@ -380,7 +380,6 @@ describe('live2d layer agent registration', () => {
           id: tool.id,
           sideEffect: spec!.sideEffect,
           approval: spec!.approval,
-          proof: spec!.proof ?? 'none',
           ...(spec!.scope === undefined ? {} : { scope: spec!.scope })
         },
         binding,

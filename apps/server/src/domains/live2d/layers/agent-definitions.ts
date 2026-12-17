@@ -19,8 +19,7 @@ import {
   type Live2DDecomposeProviderConfig
 } from '@agent2live/contracts'
 import {
-  SANDBOX_APPEND_SCRIPT_TOOL_ID,
-  SANDBOX_EXECUTE_TOOL_ID,
+  AgentRuntimeError,
   SKILL_READ_INSTRUCTIONS_TOOL_ID,
   SKILL_READ_REFERENCE_TOOL_ID,
   type AgentDefinition,
@@ -41,9 +40,11 @@ import {
   LAYER_ASSET_GENERATE_TOOL_ID,
   LAYER_CROP_TOOL_ID,
   LAYER_DOCUMENT_READ_TOOL_ID,
+  LAYER_INTERSECT_MASK_TOOL_ID,
   LAYER_LOCATE_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
-  LAYER_SELECTION_INSPECT_TOOL_ID
+  LAYER_SELECTION_INSPECT_TOOL_ID,
+  LAYER_SPLIT_BY_COLOR_TOOL_ID
 } from './agent-tools'
 
 export const LIVE2D_LAYERS_OPTIMIZE_ID = 'live2d.layers.optimize'
@@ -59,15 +60,15 @@ export const LIVE2D_LAYERS_IMPORT_PSD_ID = 'live2d.layers.import_psd'
 export const LIVE2D_LAYERS_DECOMPOSE_ID = 'live2d.layers.decompose'
 
 /** 图层功能区六个定义共用同一个版本号，升级时整区一起走。 */
-export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '2.0.0'
+export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '3.0.0'
 
 export const LIVE2D_LAYER_AGENT_SKILL_ID = 'psd-layer-canvas-assistant'
 
-export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.0.2'
+export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.1.0'
 
 export const LIVE2D_LAYERS_ANALYSIS_PROPOSAL_SCHEMA = 'live2d-layer-analysis/1'
 
-export const LIVE2D_LAYERS_SCRIPT_PROPOSAL_SCHEMA = 'live2d-layer-script/1'
+export const LIVE2D_LAYERS_SCRIPT_PROPOSAL_SCHEMA = 'live2d-layer-script/2'
 
 export const LIVE2D_LAYERS_VERIFICATION_PROPOSAL_SCHEMA = 'live2d-layer-verification/1'
 
@@ -85,8 +86,8 @@ export const LAYER_SCRIPT_TOOL_IDS = [
   LAYER_PREVIEW_TOOL_ID,
   LAYER_CROP_TOOL_ID,
   LAYER_ASSET_GENERATE_TOOL_ID,
-  SANDBOX_APPEND_SCRIPT_TOOL_ID,
-  SANDBOX_EXECUTE_TOOL_ID
+  LAYER_INTERSECT_MASK_TOOL_ID,
+  LAYER_SPLIT_BY_COLOR_TOOL_ID
 ] as const
 
 const analysisFindingSchema = z
@@ -113,7 +114,6 @@ export const live2dLayerScriptOutputSchema = z
     schemaVersion: z.literal(LIVE2D_LAYERS_SCRIPT_PROPOSAL_SCHEMA),
     operations: layerOperationsSchema,
     previewAssetIds: z.array(z.string().min(1).max(64)).max(8),
-    sandboxRunId: z.string().min(1).max(64).optional(),
     summary: z.string().min(1).max(2000)
   })
   .strict()
@@ -345,34 +345,31 @@ const ANALYZE_SYSTEM_POLICY = [
   'If selectionLayerId is null, the selection mask already uses document coordinates; pass null to selection.inspect and layer.locate.',
   'If selectionMaskAssetId is unavailable, skip selection.inspect and mask-based layer.locate calls; analyse the entire target layers instead.',
   'Report only verifiable findings: layer structure, occlusion, alpha edges and selection coverage. Never invent layer ids or asset ids.',
-  'Do not write pixels, call the sandbox or modify the document.',
+  'Do not write pixels or modify the document.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-analysis/1","findings":[{"layerId":"...","category":"layer|visual|selection|other","detail":"...","confidence":0.0}],"summary":"..."}.'
 ].join('\n')
 
 const SCRIPT_SYSTEM_POLICY = [
-  'You are the Live2D layer script author for one layers document.',
+  'You are the Live2D layer operation author for one layers document.',
   'Follow the bound layer skill: keep the user selection, pinned constraints and locked layers unchanged.',
-  'Call layer.locate with the target layer ids, selectionLayerId and the selection mask when you need to know where the selection sits on the artwork; outsideRatio is only bounding-box coverage; zero does not prove pixels belong to the target layer, so inspect layer crops or alpha when ownership matters.',
-  'If selectionLayerId is null, pass the document-space mask to layer.locate without inventing a layer origin.',
-  'If the selection mask is unavailable, the target layers are the full edit scope; do not call mask-based locate and do not modify layers outside targetLayerIds.',
-  'Write scripts longer than roughly 4,000 characters in multiple small sandbox.append_script chunks, then call sandbox.execute_script once without repeating the source. Keep each chunk comfortably below the Provider output limit.',
-  'The script must export async function main(ctx), read staged inputs from ctx.inputs, write outputs via ctx.output(name), and return { outputs: [{ name, mediaType }], notes }. The host computes hashes and returns assetIds in the tool result; use those returned assetIds in declarative operations.',
-  'Call sandbox.execute_script exactly once with the smallest inputs: only selected crops, layer thumbnails and the selection mask; never the whole PSD.',
-  'The script must not use the network, child processes or package installation, and must only write files under its output directory.',
-  'After the sandbox run, call layer.preview with your declarative operations and return the preview asset ids as evidence.',
-  'If the script run or deterministic verification fails, stop after one evidence-based revision; a second failure must be reported.',
-  'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-script/1","operations":[...],"previewAssetIds":["..."],"sandboxRunId":"...","summary":"..."}.'
+  'Use document.read, selection.inspect, layer.locate and layer.crop to inspect the frozen layer document, the user selection and the target layers.',
+  'Use layer.intersect_mask to map the user selection mask onto the target layer local coordinates before splitting; pass the returned maskAssetId to layer.split_by_color. When there is no user selection mask, split the full target layer with maskAssetId=null.',
+  'layer.split_by_color returns two same-canvas fragments (a/b) with pixelAssetId, previewAssetId, maskAssetId, bbox, contentBbox and pixelCount. It only uses color or luma as a visual signal; if it returns LAYER_SPLIT_UNSUPPORTED, NO_REGION or MASK_OUTSIDE, stop and return operations=[] with an evidence-based summary.',
+  'Map the two fragments into declarative operations: keep one fragment on the original layer with replace_layer_pixels (width and height equal the original layer bbox size, using that fragment pixelAssetId and previewAssetId); add the other fragment with add_layer as a complete layer item (new layer id, role other, bbox equal to the original layer bbox, copied visible/opacity/blendMode, locked false, preview/pixel assets from the fragment and no selectionMaskAssetId), then use reorder_layer to place the new layer next to the original layer.',
+  'All fragment assets keep the original layer bbox canvas size with transparent padding; replace_layer_pixels and add_layer dimensions must always equal the original layer bbox size.',
+  'Call layer.preview with the final operations and return its before/after asset ids in previewAssetIds.',
+  'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-script/2","operations":[...],"previewAssetIds":["..."],"summary":"..."}.'
 ].join('\n')
 
 const VERIFY_SYSTEM_POLICY = [
   'You are a read-only Live2D layer verifier.',
+  'Deterministic validation already ran in the host stage; focus on visual and semantic verification of the proposed operations against the frozen snapshot.',
   'Start by calling layer.preview with the proposed operations: the returned before and after images are delivered to you as images on the next step, so look at them before judging.',
   'Call layer.locate with the target layer ids, selectionLayerId and the selection mask to confirm the change lands inside the user selection; a high outsideRatio means the selection extends beyond those layers and the operations must not cover the rest.',
   'If selectionLayerId is null, the mask uses document coordinates and may intentionally span target layers.',
   'If the selection mask is unavailable, verify that every operation stays inside targetLayerIds; the selected target layers are the complete allowed scope.',
-  'Sandbox outputs are also delivered as images; inspect the masks and patches it produced when they exist.',
+  'For color split results, inspect both fragment previews and judge whether the split matches the user intent and visible occlusion; a split that cuts shading or ornaments instead of the requested parts must fail.',
   'Report what you actually saw: changedAreaRatio is the approximate share of the preview area that changed, edgesContinuous is whether the modified boundary stays continuous with the surrounding pixels, observed states the concrete visual evidence.',
-  'Deterministic checks come first: layer ids, locked layers, selection bounds, expected preview ids and sandbox evidence. OCR is only for reading text such as layer names and never decides correctness.',
   'Do not modify the document, write pixels or accept candidates.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-verification/1","passed":true,"checks":[{"id":"...","status":"pass|fail|not_applicable","message":"..."}],"visualDelta":{"changedAreaRatio":0.0,"edgesContinuous":true,"observed":"..."},"summary":"..."}.'
 ].join('\n')
@@ -384,8 +381,8 @@ const LAYER_ANALYSIS_SLOTS = [
 ] as const
 
 const LAYER_VERIFY_SLOTS = [
-  { slotId: 'verify.deterministic', label: '确定性验证', focus: '图层 id、锁定层、选区边界与预览资产' },
-  { slotId: 'verify.visual', label: '视觉验证', focus: '预览前后差异与边缘连续性' }
+  { slotId: 'verify.visual', label: '视觉验证', focus: '预览前后差异、边缘连续性与选区范围' },
+  { slotId: 'verify.semantic', label: '语义验证', focus: '片段语义、图层顺序与遮挡关系是否符合用户意图' }
 ] as const
 
 function layerFrozenContext(view: LayerAgentSnapshotView): Record<string, unknown> {
@@ -431,16 +428,31 @@ function layerAnalysisNotes(
     .join('\n')
 }
 
+type LayerProposalValidationResult = { ok: true } | { ok: false; reason: string }
+
+type LayerProposalValidate = (input: {
+  operations: unknown
+  previewAssetIds: unknown
+}) => Promise<LayerProposalValidationResult>
+
+function layerValidateOf(ctx: PipelineContext): LayerProposalValidate | null {
+  const host = ctx.host
+  if (host === undefined || typeof host['layerValidate'] !== 'function') return null
+  return host['layerValidate'] as LayerProposalValidate
+}
+
 function layerBlockedSummary(input: {
   scriptResult: PipelineChildResult
   scriptOutput: Live2DLayerScriptOutput | null
+  validation: LayerProposalValidationResult | null
   verifyResults: readonly PipelineChildResult[]
   verifications: ReadonlyArray<Live2DLayerVerificationOutput | null>
 }): string {
-  const { scriptResult, scriptOutput, verifyResults, verifications } = input
+  const { scriptResult, scriptOutput, validation, verifyResults, verifications } = input
   if (scriptResult.status !== 'completed') return `图层脚本未完成：${layerChildFailure(scriptResult)}`
   if (scriptOutput === null) return '图层脚本输出无效，未生成可应用改动'
   if (scriptOutput.operations.length === 0) return `图层脚本未生成可应用改动：${scriptOutput.summary}`
+  if (validation !== null && !validation.ok) return `确定性校验未通过：${validation.reason}`.slice(0, 2000)
   const failedIndex = verifyResults.findIndex((result, index) => {
     const verification = verifications[index] ?? null
     return result.status !== 'completed' || verification === null || !verification.passed
@@ -460,14 +472,17 @@ function layerProposalOf(input: {
   view: LayerAgentSnapshotView
   scriptResult: PipelineChildResult
   scriptOutput: Live2DLayerScriptOutput | null
+  validation: LayerProposalValidationResult | null
   verifyResults: readonly PipelineChildResult[]
   verifications: ReadonlyArray<Live2DLayerVerificationOutput | null>
 }): unknown {
-  const { view, scriptResult, scriptOutput, verifyResults, verifications } = input
+  const { view, scriptResult, scriptOutput, validation, verifyResults, verifications } = input
   const scriptAccepted = scriptOutput !== null && scriptOutput.operations.length > 0
   const accepted =
     scriptResult.status === 'completed' &&
     scriptAccepted &&
+    validation !== null &&
+    validation.ok &&
     verifyResults.length === LAYER_VERIFY_SLOTS.length &&
     verifications.length === LAYER_VERIFY_SLOTS.length &&
     verifications.every((verification) => verification !== null && verification.passed)
@@ -477,8 +492,7 @@ function layerProposalOf(input: {
       operations: scriptOutput.operations,
       evidence: {
         summary: `已完成图层优化并通过验证：${scriptOutput.summary}`.slice(0, 2000),
-        previewAssetIds: scriptOutput.previewAssetIds,
-        ...(scriptOutput.sandboxRunId === undefined ? {} : { sandboxRunId: scriptOutput.sandboxRunId })
+        previewAssetIds: scriptOutput.previewAssetIds
       }
     }
   }
@@ -486,16 +500,19 @@ function layerProposalOf(input: {
     intent: view.intent ?? '',
     operations: [],
     evidence: {
-      summary: layerBlockedSummary({ scriptResult, scriptOutput, verifyResults, verifications }).slice(
-        0,
-        2000
-      ),
+      summary: layerBlockedSummary({
+        scriptResult,
+        scriptOutput,
+        validation,
+        verifyResults,
+        verifications
+      }).slice(0, 2000),
       previewAssetIds: []
     }
   }
 }
 
-/** 固定阶段顺序由运行时执行：分析并发、脚本串行、脚本产生操作后才进入验证。 */
+/** 固定阶段顺序由运行时执行：分析并发、脚本串行、宿主确定性校验通过后才进入双验证。 */
 async function runLayerOptimizePipeline(ctx: PipelineContext): Promise<unknown> {
   const view = viewOf(ctx.snapshot)
   const frozen = layerFrozenContext(view)
@@ -523,21 +540,34 @@ async function runLayerOptimizePipeline(ctx: PipelineContext): Promise<unknown> 
     })
   )
   const scriptOutput = layerChildPayload(scriptResult, live2dLayerScriptOutputSchema)
+  let validation: LayerProposalValidationResult | null = null
   let verifyResults: PipelineChildResult[] = []
   if (scriptResult.status === 'completed' && scriptOutput !== null && scriptOutput.operations.length > 0) {
-    verifyResults = await ctx.stage('verify', async () =>
-      Promise.all(
-        LAYER_VERIFY_SLOTS.map((slot) =>
-          ctx.runAgent(slot.slotId, {
-            definitionId: LIVE2D_LAYERS_VERIFY_ID,
-            definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-            task: `${slot.label}：${slot.focus}。待验证操作数：${scriptOutput.operations.length}。`,
-            context: { ...frozen, operations: scriptOutput.operations },
-            label: slot.label
-          })
+    const validate = layerValidateOf(ctx)
+    if (validate === null) {
+      throw new AgentRuntimeError('AGENT_PIPELINE_HOST_MISSING', { reason: 'layerValidate' })
+    }
+    validation = await ctx.stage('validate', () =>
+      validate({
+        operations: scriptOutput.operations,
+        previewAssetIds: scriptOutput.previewAssetIds
+      })
+    )
+    if (validation.ok) {
+      verifyResults = await ctx.stage('verify', async () =>
+        Promise.all(
+          LAYER_VERIFY_SLOTS.map((slot) =>
+            ctx.runAgent(slot.slotId, {
+              definitionId: LIVE2D_LAYERS_VERIFY_ID,
+              definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+              task: `${slot.label}：${slot.focus}。待验证操作数：${scriptOutput.operations.length}。`,
+              context: { ...frozen, operations: scriptOutput.operations },
+              label: slot.label
+            })
+          )
         )
       )
-    )
+    }
   }
   const verifications = verifyResults.map((result) =>
     layerChildPayload(result, live2dLayerVerificationOutputSchema)
@@ -546,6 +576,7 @@ async function runLayerOptimizePipeline(ctx: PipelineContext): Promise<unknown> 
     view,
     scriptResult,
     scriptOutput,
+    validation,
     verifyResults,
     verifications
   })
@@ -611,10 +642,9 @@ export const live2dLayerScriptDefinition: ChildAgentDefinition = {
   skillsRequired: true,
   projection: layerAgentProjection(LIVE2D_LAYERS_SCRIPT_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
   limits: {
-    maxWallTimeMs: 300_000,
+    maxWallTimeMs: 120_000,
     contextBudgetTokens: 80_000,
-    maxOutputTokens: 131_072,
-    approvalTimeoutMs: 600_000
+    maxOutputTokens: 32_768
   }
 }
 

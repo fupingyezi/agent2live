@@ -91,6 +91,8 @@ import {
   createLayerAssetGenerateCallback,
   createLayerDocumentCandidate,
   createLayerImportToolHandles,
+  createLayerPipelineHost,
+  createLayerProposalValidator,
   createLive2DBuildJob,
   createLive2DHostDomain,
   createPreparationBoardToolHandles,
@@ -305,6 +307,17 @@ function stringOf(value: unknown): string | null {
 function asAgentRuntimeError(error: unknown): unknown {
   if (error instanceof AppError) return new AgentRuntimeError(error.code, error.details)
   return error
+}
+
+function createLive2DDomain(
+  db: Database.Database,
+  documents: Live2DDocumentService,
+  tools: NonNullable<Parameters<typeof createLive2DHostDomain>[0]['tools']>
+): ReturnType<typeof createLive2DHostDomain> {
+  return {
+    ...createLive2DHostDomain({ documents, tools }),
+    pipelineHost: createLayerPipelineHost(createLayerProposalValidator({ db }))
+  }
 }
 
 function isPsdRejection(error: unknown): boolean {
@@ -620,16 +633,13 @@ export function createServices(deps: ServiceDeps): Services {
     assets,
     previews: live2dRigPreview
   })
-  const live2dDomain = createLive2DHostDomain({
-    documents: live2dDocuments,
-    tools: [
-      ...live2dPreparationTools,
-      ...live2dBoardTools,
-      ...live2dLayerTools,
-      ...live2dLayerAgentTools,
-      ...live2dRigAgentTools
-    ]
-  })
+  const live2dDomain = createLive2DDomain(db, live2dDocuments, [
+    ...live2dPreparationTools,
+    ...live2dBoardTools,
+    ...live2dLayerTools,
+    ...live2dLayerAgentTools,
+    ...live2dRigAgentTools
+  ])
   let generations: GenerationService
   const artworkImageTool = createArtworkImageGenerationTool({
     assets,

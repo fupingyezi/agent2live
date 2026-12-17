@@ -2,14 +2,24 @@
 import sharp from 'sharp'
 import { z } from 'zod'
 import {
+  layerIntersectMaskInputSchema,
+  layerMaskIntersectionSchema,
   layerOperationsSchema,
+  layerSplitByColorInputSchema,
+  layerSplitByColorResultSchema,
   live2dLayerDocumentStateSchema,
   validateLayerOperations,
   type LayerOperation,
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
-import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
+import {
+  AgentRuntimeError,
+  defineTool,
+  type ToolContext,
+  type ToolHandle,
+  type ToolScope
+} from '@agent2live/agent-runtime'
 import { AppError } from '../../../platform/errors'
 import type { AssetService } from '../../../platform/services/assets'
 import type { ProviderConnectionService } from '../../provider'
@@ -20,6 +30,7 @@ import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { locateLayerOnArtwork, layerLocateInputSchema, layerLocateResultSchema } from './locate'
 import type { LayerPreviewService } from './preview-service'
 import { generateValidatedImages } from '../../../application/agent/image-provider'
+import { intersectLayerMask, splitLayerByColor } from './split-operator'
 
 export const LIVE2D_LAYER_AGENT_TOOL_VERSION = '1.0.0'
 
@@ -34,6 +45,10 @@ export const LAYER_PREVIEW_TOOL_ID = 'layer.preview'
 export const LAYER_ASSET_GENERATE_TOOL_ID = 'asset.generate'
 
 export const LAYER_CROP_TOOL_ID = 'layer.crop'
+
+export const LAYER_INTERSECT_MASK_TOOL_ID = 'layer.intersect_mask'
+
+export const LAYER_SPLIT_BY_COLOR_TOOL_ID = 'layer.split_by_color'
 
 const entityIdSchema = z.string().min(1).max(64)
 
@@ -398,15 +413,132 @@ function existingTargetLayerIds(operations: readonly LayerOperation[]): string[]
   return operations.flatMap((operation) => (operation.type === 'add_layer' ? [] : [operation.layerId]))
 }
 
-/** 预览与生成的作用域额外拒绝未知图层与不可执行的操作批次，避免先渲染再失败。新增层由批量校验负责。 */
-function validatePreviewInput(state: Live2DLayerDocumentState, value: unknown): void {
-  const parsed = layerPreviewInputSchema.safeParse(value)
-  if (!parsed.success || parsed.data.operations === undefined) return
-  requireKnownLayerIds(state, existingTargetLayerIds(parsed.data.operations), LAYER_PREVIEW_TOOL_ID)
-  const validation = validateLayerOperations(state, parsed.data.operations, { actor: 'ai' })
-  if (!validation.valid) {
-    throw new Error(`${LAYER_PREVIEW_TOOL_ID} cannot render invalid operations`)
+function invalidLayerOperation(detail: string): never {
+  throw new AgentRuntimeError('LAYER_OPERATION_INVALID', { detail })
+}
+
+function invalidLayerAsset(detail: string): never {
+  throw new AgentRuntimeError('ASSET_INVALID', { detail })
+}
+
+function requireKnownLayerId(state: Live2DLayerDocumentState, layerId: string, toolId: string): void {
+  if (!layerIdsIn(state).has(layerId)) {
+    invalidLayerOperation(`${toolId} layer id is not in the document: ${layerId}`)
   }
+}
+
+function itemSize(item: Live2DLayerDocumentItem): { width: number; height: number } {
+  return { width: item.bbox[2] - item.bbox[0], height: item.bbox[3] - item.bbox[1] }
+}
+
+function requireRegisteredPng(
+  assets: Pick<AssetService, 'getAsset'>,
+  assetId: string,
+  expected: { width: number; height: number } | null
+): void {
+  let asset
+  try {
+    asset = assets.getAsset(assetId)
+  } catch {
+    invalidLayerAsset(`layer asset is not registered: ${assetId}`)
+  }
+  if (asset.mediaType !== 'image/png') {
+    invalidLayerAsset(`layer asset must be image/png: ${assetId}`)
+  }
+  if (expected === null) return
+  if (asset.width !== expected.width || asset.height !== expected.height) {
+    invalidLayerAsset(
+      `layer asset ${assetId} is ${asset.width ?? '?'}x${asset.height ?? '?'}, expected ${expected.width}x${expected.height}`
+    )
+  }
+}
+
+interface PreviewAssetCheck {
+  assetId: string
+  expected: { width: number; height: number } | null
+}
+
+function replaceAssetChecks(
+  operation: Extract<LayerOperation, { type: 'replace_layer_pixels' }>,
+  byId: ReadonlyMap<string, Live2DLayerDocumentItem>
+): PreviewAssetCheck[] {
+  const item = byId.get(operation.layerId)
+  const expected = item === undefined ? { width: operation.width, height: operation.height } : itemSize(item)
+  const checks: PreviewAssetCheck[] = [{ assetId: operation.assetId, expected }]
+  if (operation.previewAssetId !== undefined) checks.push({ assetId: operation.previewAssetId, expected })
+  return checks
+}
+
+function addLayerAssetChecks(operation: Extract<LayerOperation, { type: 'add_layer' }>): PreviewAssetCheck[] {
+  const expected = itemSize(operation.layer)
+  const checks: PreviewAssetCheck[] = [{ assetId: operation.layer.previewAssetId, expected }]
+  if (operation.layer.pixelAssetId !== undefined) {
+    checks.push({ assetId: operation.layer.pixelAssetId, expected })
+  }
+  if (operation.layer.selectionMaskAssetId !== undefined && operation.layer.selectionMaskAssetId !== null) {
+    checks.push({ assetId: operation.layer.selectionMaskAssetId, expected })
+  }
+  return checks
+}
+
+function assetChecksOf(
+  operation: LayerOperation,
+  byId: ReadonlyMap<string, Live2DLayerDocumentItem>
+): PreviewAssetCheck[] {
+  if (operation.type === 'replace_layer_pixels') return replaceAssetChecks(operation, byId)
+  if (operation.type === 'add_layer') return addLayerAssetChecks(operation)
+  if (operation.type === 'set_selection_result' && operation.maskAssetId !== null) {
+    const item = byId.get(operation.layerId)
+    return [{ assetId: operation.maskAssetId, expected: item === undefined ? null : itemSize(item) }]
+  }
+  return []
+}
+
+function validatePreviewOperationAssets(
+  assets: Pick<AssetService, 'getAsset'>,
+  state: Live2DLayerDocumentState,
+  operations: readonly LayerOperation[]
+): void {
+  const byId = new Map(state.items.map((item) => [item.id, item]))
+  for (const operation of operations) {
+    for (const check of assetChecksOf(operation, byId)) {
+      requireRegisteredPng(assets, check.assetId, check.expected)
+    }
+  }
+}
+
+/** 预览渲染前做结构、目标层、锁定与资产登记/尺寸预校验；运行归属由 validate/adapter 复核。 */
+export function validatePreviewOperations(
+  assets: Pick<AssetService, 'getAsset'>,
+  state: Live2DLayerDocumentState,
+  operations: readonly LayerOperation[]
+): void {
+  const known = new Set(state.items.map((item) => item.id))
+  const byId = new Map(state.items.map((item) => [item.id, item]))
+  for (const operation of operations) {
+    if (operation.type === 'add_layer') {
+      if (known.has(operation.layer.id)) {
+        invalidLayerOperation(`${LAYER_PREVIEW_TOOL_ID} layer id already exists: ${operation.layer.id}`)
+      }
+      known.add(operation.layer.id)
+      continue
+    }
+    if (!known.has(operation.layerId)) {
+      invalidLayerOperation(`${LAYER_PREVIEW_TOOL_ID} layer id is not in the document: ${operation.layerId}`)
+    }
+    const item = byId.get(operation.layerId)
+    if (item?.locked === true) {
+      invalidLayerOperation(`${LAYER_PREVIEW_TOOL_ID} cannot modify locked layer: ${item.id}`)
+    }
+  }
+  const validation = validateLayerOperations(state, operations, { actor: 'ai' })
+  if (!validation.valid) {
+    const blocker = validation.blockers[0]
+    invalidLayerOperation(
+      `${LAYER_PREVIEW_TOOL_ID} cannot render invalid operations: ${blocker?.code ?? 'OPERATION_UNKNOWN'}`
+    )
+  }
+  validatePreviewOperationAssets(assets, state, operations)
 }
 
 function validateGenerateInput(
@@ -540,6 +672,95 @@ export async function inspectSelectionMask(
   }
 }
 
+function createCropLayerTool(input: LayerAgentToolDeps): ToolHandle {
+  return defineTool(
+    {
+      id: LAYER_CROP_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description: '按可选区域裁剪目标图层的原生像素或预览图，返回可查看的裁剪资产与原始尺寸。',
+      inputSchema: layerCropInputSchema,
+      outputSchema: layerCropResultSchema,
+      sideEffect: 'proposal',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, LAYER_CROP_TOOL_ID, {
+        validate: (state, value) => {
+          const parsed = layerCropInputSchema.safeParse(value)
+          if (parsed.success) requireKnownLayerIds(state, [parsed.data.layerId], LAYER_CROP_TOOL_ID)
+        }
+      }),
+      timeoutMs: previewTimeoutMs,
+      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+      concurrency: 'safe',
+      mediaOutputs: (output) => {
+        const parsed = layerCropResultSchema.safeParse(output)
+        if (!parsed.success) return []
+        return [{ assetId: parsed.data.assetId, mimeType: 'image/png' as const, label: '图层裁剪' }]
+      }
+    },
+    async (value) => cropLayerImage(input, value)
+  )
+}
+
+function createLayerOperatorToolHandles(input: LayerAgentToolDeps): readonly ToolHandle[] {
+  const intersectMask = defineTool(
+    {
+      id: LAYER_INTERSECT_MASK_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description:
+        '把用户选区 mask 映射到目标图层本地坐标并与图层像素求交，返回目标图层尺寸的 mask 资产、包围盒与越界比例。',
+      inputSchema: layerIntersectMaskInputSchema,
+      outputSchema: layerMaskIntersectionSchema,
+      sideEffect: 'proposal',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, LAYER_INTERSECT_MASK_TOOL_ID),
+      timeoutMs: previewTimeoutMs,
+      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+      concurrency: 'safe',
+      mediaOutputs: (output) => {
+        const parsed = layerMaskIntersectionSchema.safeParse(output)
+        if (!parsed.success) return []
+        return [
+          {
+            assetId: parsed.data.maskAssetId,
+            mimeType: 'image/png',
+            label: '选区交集蒙版'
+          }
+        ]
+      }
+    },
+    async (value, context: ToolContext) => intersectLayerMask(input, value, { runId: context.runId })
+  )
+
+  const splitByColor = defineTool(
+    {
+      id: LAYER_SPLIT_BY_COLOR_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description:
+        '按选区内的感知色差或亮度把目标图层拆成两个同画布片段，返回可直接用于声明式操作的像素、预览与蒙版资产。',
+      inputSchema: layerSplitByColorInputSchema,
+      outputSchema: layerSplitByColorResultSchema,
+      sideEffect: 'proposal',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, LAYER_SPLIT_BY_COLOR_TOOL_ID),
+      timeoutMs: 120_000,
+      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+      concurrency: 'safe',
+      mediaOutputs: (output) => {
+        const parsed = layerSplitByColorResultSchema.safeParse(output)
+        if (!parsed.success) return []
+        return parsed.data.fragments.map((fragment) => ({
+          assetId: fragment.previewAssetId,
+          mimeType: 'image/png' as const,
+          label: `颜色片段 ${fragment.slot}`
+        }))
+      }
+    },
+    async (value, context: ToolContext) => splitLayerByColor(input, value, { runId: context.runId })
+  )
+
+  return [intersectMask, splitByColor]
+}
+
 /**
  * 图层助手的宿主工具：读取与选区检查只读，预览只登记内容寻址的对比图，
  * 新像素生成属于外部副作用因此每次都需要审批。任何工具都不写图层文档；
@@ -619,9 +840,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       outputSchema: layerPreviewResultSchema,
       sideEffect: 'proposal',
       approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_PREVIEW_TOOL_ID, {
-        validate: validatePreviewInput
-      }),
+      scope: layersDocumentScope(input.documents, LAYER_PREVIEW_TOOL_ID),
       timeoutMs: previewTimeoutMs,
       maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
       concurrency: 'safe',
@@ -641,6 +860,9 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
         throw new AppError('REQUEST_INVALID', { reason: 'layer.preview requires a layers document' })
       }
       const state = parseLayersState(document.state)
+      if (value.operations !== undefined && value.operations.length > 0) {
+        validatePreviewOperations(input.assets, state, value.operations)
+      }
       const rendered = await input.previews.render({
         documentId: document.id,
         state,
@@ -689,34 +911,15 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
     async (value, context) => input.generateAsset(value, { runId: context.runId, signal: context.signal })
   )
 
-  const cropLayer = defineTool(
-    {
-      id: LAYER_CROP_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description: '按可选区域裁剪目标图层的原生像素或预览图，返回可查看的裁剪资产与原始尺寸。',
-      inputSchema: layerCropInputSchema,
-      outputSchema: layerCropResultSchema,
-      sideEffect: 'proposal',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_CROP_TOOL_ID, {
-        validate: (state, value) => {
-          const parsed = layerCropInputSchema.safeParse(value)
-          if (parsed.success) requireKnownLayerIds(state, [parsed.data.layerId], LAYER_CROP_TOOL_ID)
-        }
-      }),
-      timeoutMs: previewTimeoutMs,
-      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe',
-      mediaOutputs: (output) => {
-        const parsed = layerCropResultSchema.safeParse(output)
-        if (!parsed.success) return []
-        return [{ assetId: parsed.data.assetId, mimeType: 'image/png' as const, label: '图层裁剪' }]
-      }
-    },
-    async (value) => cropLayerImage(input, value)
-  )
-
-  return [readDocument, inspectSelection, locateLayer, previewLayer, generateAsset, cropLayer]
+  return [
+    readDocument,
+    inspectSelection,
+    locateLayer,
+    previewLayer,
+    generateAsset,
+    createCropLayerTool(input),
+    ...createLayerOperatorToolHandles(input)
+  ]
 }
 
 /**

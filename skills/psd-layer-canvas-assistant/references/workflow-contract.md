@@ -31,31 +31,27 @@ preview_ready -> accepted | rejected
 - 用户意图、当前目标层 ID 与所有相交层 ID；
 - 选区 mask 资产 ID、bbox、像素数与选择来源（选区始终由用户提供）；
 - 锁定图层 ID 与最近一次接受/拒绝的修正；
-- skill 版本、脚本 hash 与沙箱 profile 版本。
+- skill 版本与算子默认参数表版本。
 
 运行只允许操作冻结的目标层；新增图层可以使用新的稳定 ID，但它的像素、缩略图与选区资产
 必须按同一规则校验。锁定图层不能被 AI 修改或解锁。
 
 如果运行期间基线 Live2DLayerDocument 发生变化，把结果标记为 stale，不得应用。
 
-## 脚本生命周期
+## 算子与成片生命周期
 
-一次性脚本是执行细节，不是项目资产。
+像素拆分只通过宿主固定算子完成，算子产物以内容寻址资产登记。
 
-- 在沙箱运行目录中创建随机子目录，并在其中生成脚本。
-- 进程只能访问只读输入目录与该次运行的可写输出目录。
-- 禁止安装包、读取凭据和发起网络请求。
-- 脚本导出 `async function main(ctx)`，从 `ctx.inputs` 读取输入、用 `ctx.output(name)` 写输出，并返回 `{ outputs, notes }`；宿主计算 hash 并返回带 `assetId` 的 manifest。
-- 脚本执行墙钟上限 150 秒，超时按失败收敛，不自动重试。
-- 需要诊断时记录脚本 hash 和结构化错误码。
-- 运行终态（accepted、rejected、failed、stale 或 blocked）后删除脚本和工作文件。
-
-只持久化 patch manifest、输出资产、skill 身份、输入 hash、校验证据和运行摘要。
+- `layer.intersect_mask` 把用户选区映射到目标图层本地坐标并登记交集 mask。
+- `layer.split_by_color` 输出两个同画布片段及各自 mask、预览资产；来源绑定本次运行。
+- 操作作者只组合声明式 LayerOperation，不拥有资产写入或脚本执行通道。
+- 运行终态（accepted、rejected、failed、stale 或 blocked）后保留候选证据，不保留临时文件。
 
 ## 重试规则
 
-- 沙箱或确定性校验失败时，可为同一意图修订一次脚本。
-- 第二次失败后停止，并报告失败的校验条件。
+- 宿主确定性校验失败时停止并返回 `operations: []`，不进入验证子 run。
+- 算子失败（`LAYER_SPLIT_UNSUPPORTED` / `NO_REGION` / `MASK_OUTSIDE`）时停止并报告原因，不用
+  其它信号硬拆。
 - 需要生成新像素时调用图像生成工具；生成资产必须标记 `live2d-layer-asset:<runId>` 来源，
   并且只能通过 `replace_layer_pixels` 或 `add_layer` 进入候选。
 - 选区或版本冲突时立即停止，并刷新画布上下文。
@@ -69,7 +65,7 @@ preview_ready -> accepted | rejected
 - AI 候选引用的新资产必须由本次运行生成（`live2d-layer-asset:<runId>`）或已经存在于冻结
   基底文档；跨版本资产和普通上传不能冒充运行产物。
 - 选区 mask 只能来自用户上传；AI 生成或沙箱输出不能作为选区。
-- 候选证据中的预览资产必须由本次预览工具为同一文档登记，或来自本轮沙箱产物。
+- 候选证据中的预览资产必须由本次预览工具为同一文档登记，或由本次运行算子/生成工具登记。
 
 ## 用户确认
 

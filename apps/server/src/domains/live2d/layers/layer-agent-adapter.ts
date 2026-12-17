@@ -18,6 +18,7 @@ import {
   applyLayerOperationBatch,
   createLayerOperationAssetLookup,
   validateLayerEvidenceAssets,
+  operationsInTargetScope,
   type LayerOperationAssetLookup,
   type LayerOperationRunScope
 } from './operation-validator'
@@ -120,8 +121,7 @@ export class LayerAgentAdapter {
     if (!baseState.success) return this.skip(run, 'invalid_base_state')
     const runScope: LayerOperationRunScope = {
       id: run.id,
-      assetRunIds: this.childRunIds(run.id),
-      sandboxRunIds: this.sandboxRunIds(run.id)
+      assetRunIds: this.childRunIds(run.id)
     }
     let candidateState
     try {
@@ -188,9 +188,6 @@ export class LayerAgentAdapter {
         evidence: {
           summary: proposal.evidence.summary,
           previewAssetIds: proposal.evidence.previewAssetIds,
-          ...(proposal.evidence.sandboxRunId === undefined
-            ? {}
-            : { sandboxRunId: proposal.evidence.sandboxRunId }),
           operationCount: proposal.operations.length,
           validation: candidateState.validation,
           ...(locateAssetId === null ? {} : { locateAssetId })
@@ -310,13 +307,12 @@ export class LayerAgentAdapter {
     }
   }
 
-  /** 既有图层的所有操作都必须落在运行冻结的目标层集合内；新增图层不在此列。 */
+  /** 既有图层只能改冻结目标层；本次运行 add_layer 引入的新层 id 也允许后续重排或改像素。 */
   private operationsInTargetScope(
     operations: readonly Live2DLayerAgentProposal['operations'][number][],
     targetLayerIds: readonly string[]
   ): boolean {
-    const targets = new Set(targetLayerIds)
-    return operations.every((operation) => operation.type === 'add_layer' || targets.has(operation.layerId))
+    return operationsInTargetScope(operations, targetLayerIds)
   }
 
   /** 视觉/确定性验证是候选门禁：缺少或任一 verifier 失败时不能记录候选。 */
@@ -330,7 +326,7 @@ export class LayerAgentAdapter {
       status: string
       output_json: string | null
     }>
-    if (rows.length === 0) return false
+    if (rows.length !== 2) return false
     for (const row of rows) {
       if (row.status !== 'completed' || row.output_json === null) return false
       try {
@@ -350,17 +346,6 @@ export class LayerAgentAdapter {
     const rows = this.deps.db
       .prepare('select id from agent_runs where parent_run_id = ?')
       .all(runId) as Array<{ id: string }>
-    return rows.map((row) => row.id)
-  }
-
-  /** 沙箱审计行以子 run id 归属；只有这些沙箱运行的产物能作为本轮像素资产。 */
-  private sandboxRunIds(runId: string): string[] {
-    const rows = this.deps.db
-      .prepare(
-        `select id from agent_sandbox_runs
-         where run_id = ? or run_id in (select id from agent_runs where parent_run_id = ?)`
-      )
-      .all(runId, runId) as Array<{ id: string }>
     return rows.map((row) => row.id)
   }
 }

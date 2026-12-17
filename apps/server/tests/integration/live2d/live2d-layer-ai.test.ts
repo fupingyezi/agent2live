@@ -13,14 +13,7 @@ import {
   type LayerOperation,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
-import {
-  toolSpecOfHandle,
-  type SandboxBackend,
-  type SandboxRunInput,
-  type SandboxRunResult,
-  type SkillFile,
-  type SkillStore
-} from '@agent2live/agent-runtime'
+import { toolSpecOfHandle, type SkillFile, type SkillStore } from '@agent2live/agent-runtime'
 import type { ChatProvider, ChatRequest, ChatResult, ChatToolCall } from '@agent2live/providers'
 import {
   LAYER_DOCUMENT_READ_TOOL_ID,
@@ -28,7 +21,8 @@ import {
   LAYER_SELECTION_INSPECT_TOOL_ID,
   createLayerAgentToolHandles,
   inspectSelectionMask,
-  readLayerDocumentSummary
+  readLayerDocumentSummary,
+  validatePreviewOperations
 } from '../../../src/domains/live2d/layers/agent-tools'
 import {
   LAYER_SCRIPT_TOOL_IDS,
@@ -50,7 +44,7 @@ const INTENT = '把闭着的眼睛改回睁开，并让脸层可见'
 
 const ANALYZE_PREFIX = 'You are a read-only Live2D layer analyst'
 
-const SCRIPT_PREFIX = 'You are the Live2D layer script author'
+const SCRIPT_PREFIX = 'You are the Live2D layer operation author'
 
 const VERIFY_PREFIX = 'You are a read-only Live2D layer verifier'
 
@@ -97,8 +91,8 @@ function layerSkillStore(): SkillStore {
   }
 }
 
-function layerTestApp(options: { sandbox?: SandboxBackend } = {}): Promise<TestApp> {
-  return createTestApp({ ...options, skillStore: layerSkillStore() })
+function layerTestApp(): Promise<TestApp> {
+  return createTestApp({ skillStore: layerSkillStore() })
 }
 
 interface Fixture {
@@ -152,6 +146,50 @@ async function createChatConnection(ctx: TestApp): Promise<string> {
   return response.json<{ id: string }>().id
 }
 
+async function patternPng(
+  width: number,
+  height: number,
+  paint: (x: number, y: number) => { r: number; g: number; b: number; alpha?: number }
+): Promise<Buffer> {
+  const data = Buffer.alloc(width * height * 4)
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const color = paint(x, y)
+      const offset = (y * width + x) * 4
+      data[offset] = color.r
+      data[offset + 1] = color.g
+      data[offset + 2] = color.b
+      data[offset + 3] = color.alpha ?? 255
+    }
+  }
+  return sharp(data, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer()
+}
+
+async function seedPixelAssets(
+  upload: (bytes: Buffer, name: string) => Promise<{ id: string }>,
+  layers: readonly { id: string; color: { r: number; g: number; b: number } }[],
+  target: Map<string, string>
+): Promise<void> {
+  for (const layer of layers) {
+    const bytes =
+      layer.id === 'l_face'
+        ? await patternPng(320, 480, (x) => (x < 40 ? { r: 220, g: 60, b: 60 } : { r: 60, g: 80, b: 220 }))
+        : await png(320, 480, layer.color)
+    target.set(layer.id, (await upload(bytes, `${layer.id}-pixels.png`)).id)
+  }
+}
+
+async function seedMaskBytes(): Promise<Buffer> {
+  return sharp({
+    create: { width: 320, height: 480, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } }
+  })
+    .composite([{ input: await png(40, 60, { r: 255, g: 255, b: 255 }), left: 20, top: 30 }])
+    .png()
+    .toBuffer()
+}
+
 async function seedLayerDocument(ctx: TestApp, seed: Live2DM0Seed): Promise<Fixture> {
   const upload = async (bytes: Buffer, name: string) => {
     const result = await ctx.services.assets.ingestUpload({
@@ -172,20 +210,17 @@ async function seedLayerDocument(ctx: TestApp, seed: Live2DM0Seed): Promise<Fixt
   ]
   const previewBytes = new Map<string, Buffer>()
   const assets = new Map<string, string>()
+  const pixelAssets = new Map<string, string>()
   for (const layer of layers) {
     const bytes = await png(64, 96, layer.color)
     const asset = await upload(bytes, `${layer.id}.png`)
     previewBytes.set(asset.id, bytes)
     assets.set(layer.id, asset.id)
   }
+  await seedPixelAssets(upload, layers, pixelAssets)
   const bindingBytes = await png(320, 480, { r: 250, g: 10, b: 10 })
   const binding = await upload(bindingBytes, 'binding-ready.psd.png')
-  const maskBytes = await sharp({
-    create: { width: 320, height: 480, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } }
-  })
-    .composite([{ input: await png(40, 60, { r: 255, g: 255, b: 255 }), left: 20, top: 30 }])
-    .png()
-    .toBuffer()
+  const maskBytes = await seedMaskBytes()
   const mask = await upload(maskBytes, 'selection-mask.png')
   const state = live2dLayerDocumentStateSchema.parse({
     schema: 'live2d-layer-document/1',
@@ -202,6 +237,7 @@ async function seedLayerDocument(ctx: TestApp, seed: Live2DM0Seed): Promise<Fixt
       opacity: 1,
       blendMode: 'normal',
       previewAssetId: assets.get(layer.id),
+      pixelAssetId: pixelAssets.get(layer.id),
       locked: layer.locked
     })),
     validation: { passed: true, blockers: [], warnings: ['layer has no semantic role: l_pin'] }
@@ -232,76 +268,6 @@ async function seedLayerDocument(ctx: TestApp, seed: Live2DM0Seed): Promise<Fixt
     selectionLayerId: 'l_face',
     intent: INTENT,
     stateHash: updated.contentHash
-  }
-}
-
-function scriptedSandbox(
-  ctx: TestApp,
-  handler?: (input: SandboxRunInput) => Promise<SandboxRunResult>
-): SandboxBackend {
-  return {
-    async availability() {
-      return { available: true, backend: 'test-sandbox', profileVersion: 'test/1' }
-    },
-    async run(input) {
-      if (handler !== undefined) return handler(input)
-      const bytes = await png(64, 96, { r: 30, g: 160, b: 90 })
-      const ingested = await ctx.services.assets.ingestGenerated({
-        bytes,
-        mimeType: 'image/png',
-        sourceRef: `sandbox:${input.runId}`,
-        modelRef: 'test-sandbox'
-      })
-      return {
-        ok: true,
-        manifest: {
-          schemaVersion: 'sandbox-manifest/1',
-          outputs: [
-            {
-              name: 'pixels.png',
-              mediaType: 'image/png',
-              sha256: sha256Hex(bytes),
-              bytes: bytes.length,
-              assetId: ingested.asset.id
-            }
-          ],
-          notes: []
-        },
-        durationMs: 1,
-        exitCode: 0
-      }
-    }
-  }
-}
-
-/** 成功脚本需要把产物登记为资产，而应用构造时才能拿到资产服务，因此用 holder 延迟解析。 */
-function lazyScriptedSandbox(holder: { ctx: TestApp | null }): SandboxBackend {
-  return {
-    async availability() {
-      return { available: true, backend: 'test-sandbox', profileVersion: 'test/1' }
-    },
-    async run(input) {
-      const ctx = holder.ctx
-      if (ctx === null) throw new Error('test sandbox is not bound to an app')
-      return scriptedSandbox(ctx).run(input)
-    }
-  }
-}
-
-function failureSandbox(code: string): SandboxBackend {
-  return {
-    async availability() {
-      return { available: true, backend: 'test-sandbox', profileVersion: 'test/1' }
-    },
-    async run() {
-      return {
-        ok: false,
-        code,
-        durationMs: 1,
-        exitCode: 1,
-        signal: null
-      }
-    }
   }
 }
 
@@ -362,6 +328,18 @@ function installProvider(ctx: TestApp, generate: ChatGenerate): void {
   vi.spyOn(ctx.services.providerRegistry, 'chat').mockResolvedValue(provider)
 }
 
+function blockingGenerate(): ChatGenerate {
+  return (_request, context) =>
+    new Promise<ChatResult>((_resolve, reject) => {
+      const onAbort = () => reject(new Error('aborted'))
+      if (context.signal?.aborted === true) {
+        onAbort()
+        return
+      }
+      context.signal?.addEventListener('abort', onAbort, { once: true })
+    })
+}
+
 function analyzeGenerate(): ChatGenerate {
   return () =>
     chatResult(
@@ -373,24 +351,87 @@ function analyzeGenerate(): ChatGenerate {
     )
 }
 
-function scriptGenerate(fixture: Fixture, operations: LayerOperation[]): ChatGenerate {
+function splitOperationsOf(fixture: Fixture, fragments: Array<Record<string, unknown>>): LayerOperation[] {
+  const face = fixture.state.items.find((item) => item.id === 'l_face')!
+  const [first, second] = fragments
+  if (!first || !second) return []
+  const width = face.bbox[2] - face.bbox[0]
+  const height = face.bbox[3] - face.bbox[1]
+  return [
+    {
+      type: 'replace_layer_pixels',
+      layerId: 'l_face',
+      assetId: String(first.pixelAssetId),
+      previewAssetId: String(first.previewAssetId),
+      width,
+      height
+    },
+    {
+      type: 'add_layer',
+      layer: {
+        id: 'l_face_split_b',
+        name: 'l_face split b',
+        role: 'other',
+        bbox: face.bbox,
+        visible: face.visible,
+        opacity: face.opacity,
+        blendMode: face.blendMode,
+        previewAssetId: String(second.previewAssetId),
+        pixelAssetId: String(second.pixelAssetId),
+        locked: false
+      }
+    },
+    { type: 'reorder_layer', layerId: 'l_face_split_b', toIndex: 2 }
+  ]
+}
+
+function scriptGenerate(fixture: Fixture): ChatGenerate {
   let seq = 0
   return (request) => {
     const messages = toolMessages(request)
     if (messages.length === 0) {
       seq += 1
       return chatResult('', [
-        toolCall(`script-${seq}`, 'sandbox.execute_script', {
-          script: { language: 'typescript', source: 'export const ok = true' },
-          inputs: []
+        toolCall(`script-${seq}`, 'layer.intersect_mask', {
+          documentId: fixture.documentId,
+          layerId: 'l_face',
+          maskAssetId: fixture.maskAssetId,
+          selectionLayerId: fixture.selectionLayerId
         })
       ])
     }
-    const sandbox = messages[0]?.value
-    if (sandbox?.ok !== true) {
-      return chatResult('沙箱运行失败，无法生成可用补丁')
-    }
+    const intersection = messages[0]?.value
+    const intersectionOutput =
+      intersection?.ok === true && intersection.output !== null && typeof intersection.output === 'object'
+        ? (intersection.output as Record<string, unknown>)
+        : null
+    if (intersectionOutput === null) return chatResult('选区求交失败，无法生成可用补丁')
     if (messages.length === 1) {
+      seq += 1
+      return chatResult('', [
+        toolCall(`script-${seq}`, 'layer.split_by_color', {
+          documentId: fixture.documentId,
+          layerId: 'l_face',
+          maskAssetId: String(intersectionOutput.maskAssetId),
+          strategy: 'ciede2000',
+          threshold: 6,
+          initCluster: 4,
+          minRegionArea: 0,
+          featherRadius: 0
+        })
+      ])
+    }
+    const split = messages[1]?.value
+    const splitOutput =
+      split?.ok === true && split.output !== null && typeof split.output === 'object'
+        ? (split.output as Record<string, unknown>)
+        : null
+    if (splitOutput === null) return chatResult('色差拆分失败，返回空操作')
+    const fragments = Array.isArray(splitOutput.fragments)
+      ? (splitOutput.fragments as Array<Record<string, unknown>>)
+      : []
+    const operations = splitOperationsOf(fixture, fragments)
+    if (messages.length === 2) {
       seq += 1
       return chatResult('', [
         toolCall(`script-${seq}`, 'layer.preview', {
@@ -399,7 +440,7 @@ function scriptGenerate(fixture: Fixture, operations: LayerOperation[]): ChatGen
         })
       ])
     }
-    const preview = messages[1]?.value
+    const preview = messages[2]?.value
     const output = preview?.output
     const previewAssetIds =
       preview?.ok === true && output !== null && typeof output === 'object'
@@ -410,11 +451,10 @@ function scriptGenerate(fixture: Fixture, operations: LayerOperation[]): ChatGen
         : []
     return chatResult(
       JSON.stringify({
-        schemaVersion: 'live2d-layer-script/1',
+        schemaVersion: 'live2d-layer-script/2',
         operations,
         previewAssetIds,
-        sandboxRunId: 'sbx_layer_1',
-        summary: '沙箱脚本与预览完成'
+        summary: '宿主算子拆分与预览完成'
       })
     )
   }
@@ -516,6 +556,49 @@ interface InsertRunInput {
   runId?: string
 }
 
+function insertVerifyChildren(fixture: Fixture, runId: string, now: number): void {
+  const verifyPayload = {
+    schemaVersion: 'live2d-layer-verification/1',
+    passed: true,
+    checks: [{ id: 'operations.valid', status: 'pass', message: 'fixture verify' }],
+    visualDelta: { changedAreaRatio: 0, edgesContinuous: true, observed: 'fixture' },
+    summary: 'fixture verify passed'
+  }
+  for (const slot of ['verify.visual', 'verify.semantic'] as const) {
+    const verifySessionId = newId('agentSession')
+    const verifyRunId = newId('agentRun')
+    fixture.ctx.db
+      .prepare('insert into agent_sessions (id, created_at) values (?, ?)')
+      .run(verifySessionId, now)
+    fixture.ctx.db
+      .prepare(
+        `insert into agent_runs
+         (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
+          status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
+          output_json, error_code, created_at, finished_at)
+         values (?, ?, ?, 'live2d.layers.verify', ?, 'live2dDocument', ?, 'completed', ?, ?, null, null, ?, ?, null, ?, ?)`
+      )
+      .run(
+        verifyRunId,
+        verifySessionId,
+        runId,
+        LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+        fixture.documentId,
+        hashCanonical({ verifyRunId, slot }),
+        JSON.stringify({ input: { slot }, baseHashes: {}, snapshotRef: null }),
+        `idem-${verifyRunId}`,
+        JSON.stringify({
+          kind: 'child_result',
+          resultSchema: 'live2d-layer-verification/1',
+          resultHash: hashCanonical(verifyPayload),
+          payload: verifyPayload
+        }),
+        now,
+        now
+      )
+  }
+}
+
 function insertCompletedRun(input: InsertRunInput): string {
   const { fixture } = input
   const runId = input.runId ?? newId('agentRun')
@@ -563,44 +646,7 @@ function insertCompletedRun(input: InsertRunInput): string {
       now,
       now
     )
-  const verifySessionId = newId('agentSession')
-  const verifyRunId = newId('agentRun')
-  const verifyPayload = {
-    schemaVersion: 'live2d-layer-verification/1',
-    passed: true,
-    checks: [{ id: 'operations.valid', status: 'pass', message: 'fixture verify' }],
-    visualDelta: { changedAreaRatio: 0, edgesContinuous: true, observed: 'fixture' },
-    summary: 'fixture verify passed'
-  }
-  fixture.ctx.db
-    .prepare('insert into agent_sessions (id, created_at) values (?, ?)')
-    .run(verifySessionId, now)
-  fixture.ctx.db
-    .prepare(
-      `insert into agent_runs
-       (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
-        status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
-        output_json, error_code, created_at, finished_at)
-       values (?, ?, ?, 'live2d.layers.verify', ?, 'live2dDocument', ?, 'completed', ?, ?, null, null, ?, ?, null, ?, ?)`
-    )
-    .run(
-      verifyRunId,
-      verifySessionId,
-      runId,
-      LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-      fixture.documentId,
-      hashCanonical({ verifyRunId }),
-      JSON.stringify({ input: {}, baseHashes: {}, snapshotRef: null }),
-      `idem-${verifyRunId}`,
-      JSON.stringify({
-        kind: 'child_result',
-        resultSchema: 'live2d-layer-verification/1',
-        resultHash: hashCanonical(verifyPayload),
-        payload: verifyPayload
-      }),
-      now,
-      now
-    )
+  insertVerifyChildren(fixture, runId, now)
   return runId
 }
 
@@ -663,11 +709,103 @@ async function rejectedCode(run: () => Promise<unknown>): Promise<string> {
   throw new Error('expected the call to reject')
 }
 
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function assetIdsFromRecords(items: unknown, key: string): string[] {
+  if (!Array.isArray(items)) return []
+  const ids: string[] = []
+  for (const item of items) {
+    if (item === null || typeof item !== 'object') continue
+    const value = nonEmptyString((item as Record<string, unknown>)[key])
+    if (value !== null) ids.push(value)
+  }
+  return ids
+}
+
+function assetIdsInOutput(output: unknown): string[] {
+  if (output === null || typeof output !== 'object' || Array.isArray(output)) return []
+  const record = output as Record<string, unknown>
+  const direct = ['beforeAssetId', 'afterAssetId', 'assetId', 'overlayAssetId']
+    .map((key) => nonEmptyString(record[key]))
+    .filter((value): value is string => value !== null)
+  return [
+    ...direct,
+    ...assetIdsFromRecords(record.fragments, 'previewAssetId'),
+    ...assetIdsFromRecords(record.outputs, 'assetId')
+  ]
+}
+
+function childRunIdsOf(event: { payload: unknown }): string[] {
+  const payload = event.payload as { children?: Array<{ childRunId?: unknown }> }
+  return (payload.children ?? [])
+    .map((child) => child.childRunId)
+    .filter((id): id is string => typeof id === 'string')
+}
+
+async function collectToolImageAssets(app: TestApp, runId: string): Promise<Set<string>> {
+  const ids = new Set<string>()
+  const runIds = [runId]
+  for (let index = 0; index < runIds.length; index += 1) {
+    for (const event of await app.services.agent.store.readEvents(runIds[index]!, 0)) {
+      if (event.kind === 'pipeline.stage.completed') {
+        runIds.push(...childRunIdsOf(event))
+        continue
+      }
+      if (event.kind !== 'tool.result') continue
+      const output = (event.payload as { result?: { output?: unknown } }).result?.output
+      for (const assetId of assetIdsInOutput(output)) ids.add(assetId)
+    }
+  }
+  return ids
+}
+
+function allowedImageHashesFor(
+  app: TestApp,
+  fixture: Fixture,
+  toolImageAssetIds: ReadonlySet<string>
+): Set<string> {
+  return new Set<string>([
+    sha256Hex(fixture.maskBytes),
+    ...fixture.targetLayerIds.map((layerId) => {
+      const assetId = fixture.state.items.find((item) => item.id === layerId)!.previewAssetId
+      return sha256Hex(fixture.previewBytes.get(assetId)!)
+    }),
+    ...[...toolImageAssetIds].map((assetId) => sha256Hex(app.services.assets.openContent(assetId).bytes))
+  ])
+}
+
+async function assertRuntimeImagesAllowed(
+  app: TestApp,
+  fixture: Fixture,
+  runId: string,
+  requests: readonly ChatRequest[]
+): Promise<void> {
+  const allowed = allowedImageHashesFor(app, fixture, await collectToolImageAssets(app, runId))
+  expect(requests.length).toBeGreaterThan(0)
+  for (const request of requests) {
+    const serialized = JSON.stringify(request.messages)
+    expect(serialized).not.toContain(fixture.bindingReadyPsdAssetId)
+    expect(serialized).not.toContain('bindingReadyPsdAssetId')
+    for (const message of request.messages) {
+      if (!Array.isArray(message.content)) continue
+      for (const part of message.content) {
+        if (part.type !== 'image') continue
+        const hash = sha256Hex(part.data)
+        expect(hash).not.toBe(fixture.bindingReadyHash)
+        expect(allowed.has(hash)).toBe(true)
+      }
+    }
+  }
+}
+
 describe('live2d layer optimize runtime', () => {
   it('accepts full target layers without a pixel selection mask', async () => {
     const app = await layerTestApp()
     const seed = await seedLive2DM0(app)
     const fixture = await seedLayerDocument(app, seed)
+    installProvider(app, blockingGenerate())
 
     const response = await app.app.inject({
       method: 'POST',
@@ -699,6 +837,7 @@ describe('live2d layer optimize runtime', () => {
     const app = await layerTestApp()
     const seed = await seedLive2DM0(app)
     const fixture = await seedLayerDocument(app, seed)
+    installProvider(app, blockingGenerate())
 
     const response = await app.app.inject({
       method: 'POST',
@@ -727,18 +866,15 @@ describe('live2d layer optimize runtime', () => {
   })
 
   it('runs the pipeline workflow and records exactly one AI candidate', async () => {
-    const holder: { ctx: TestApp | null } = { ctx: null }
-    const app = await layerTestApp({ sandbox: lazyScriptedSandbox(holder) })
-    holder.ctx = app
+    const app = await layerTestApp()
     const seed = await seedLive2DM0(app)
     const fixture = await seedLayerDocument(app, seed)
-    const operations = defaultOperations()
     const requests: ChatRequest[] = []
     installProvider(
       app,
       routedGenerate({
         analyze: analyzeGenerate(),
-        script: scriptGenerate(fixture, operations),
+        script: scriptGenerate(fixture),
         verify: verifyGenerate(),
         onRequest: (_kind, request) => requests.push(request)
       })
@@ -779,12 +915,34 @@ describe('live2d layer optimize runtime', () => {
         intent: fixture.intent
       })
       expect(candidate.evidence.previewAssetIds).toHaveLength(2)
-      expect(candidate.evidence.sandboxRunId).toBe('sbx_layer_1')
+      expect(candidate.evidence).not.toHaveProperty('sandboxRunId')
       expect(candidate.beforeAssetIds).toHaveLength(1)
       expect(candidate.afterAssetIds).toHaveLength(1)
       const candidateState = live2dLayerDocumentStateSchema.parse(candidate.candidateState)
-      expect(candidateState.items.find((item) => item.id === 'l_face')?.visible).toBe(true)
-      expect(candidateState.items.find((item) => item.id === 'l_eyes')?.opacity).toBe(0.5)
+      const faceItem = candidateState.items.find((item) => item.id === 'l_face')
+      expect(faceItem?.pixelAssetId).toBeDefined()
+      expect(faceItem?.pixelAssetId).not.toBe(
+        fixture.state.items.find((item) => item.id === 'l_face')?.pixelAssetId
+      )
+      expect(candidateState.items.find((item) => item.id === 'l_face_split_b')).toMatchObject({
+        role: 'other',
+        locked: false,
+        bbox: [0, 0, 320, 480]
+      })
+      expect(candidateState.items).toHaveLength(fixture.state.items.length + 1)
+
+      const children = await app.services.agent.store.listChildRuns(started.agentRunId)
+      const scriptRun = children.find((child) => child.definitionId === LIVE2D_LAYERS_SCRIPT_ID)!
+      const scriptEvents = await app.services.agent.store.readEvents(scriptRun.id, 0)
+      const requestedTools = scriptEvents
+        .filter((event) => event.kind === 'tool.call.requested')
+        .map((event) => (event.payload as { call?: { name?: string } }).call?.name ?? '')
+      expect(requestedTools).toEqual(
+        expect.arrayContaining(['layer.intersect_mask', 'layer.split_by_color', 'layer.preview'])
+      )
+      expect(requestedTools.some((name) => name.startsWith('sandbox.'))).toBe(false)
+      const verifyRuns = children.filter((child) => child.definitionId === LIVE2D_LAYERS_VERIFY_ID)
+      expect(verifyRuns).toHaveLength(2)
 
       const untouched = app.services.live2dDocuments.get(fixture.documentId)
       expect(untouched.contentHash).toBe(fixture.stateHash)
@@ -803,62 +961,7 @@ describe('live2d layer optimize runtime', () => {
       const proposalPayload = proposalEvent?.payload as { payload?: unknown } | undefined
       expect(live2dLayerAgentProposalSchema.safeParse(proposalPayload?.payload).success).toBe(true)
 
-      // 运行期回传的图片只能来自工具产出：预览的前后图、定位叠加图或沙箱产物，
-      // 而不是原始 PSD 或准备阶段的整张原画。预览发生在脚本子 run 里，要顺着派发结果遍历。
-      const toolImageAssetIds = new Set<string>()
-      const runIds = [started.agentRunId]
-      for (let index = 0; index < runIds.length; index += 1) {
-        for (const event of await app.services.agent.store.readEvents(runIds[index]!, 0)) {
-          if (event.kind === 'pipeline.stage.completed') {
-            const payload = event.payload as {
-              children?: Array<{ childRunId?: unknown }>
-            }
-            for (const child of payload.children ?? []) {
-              if (typeof child.childRunId === 'string') runIds.push(child.childRunId)
-            }
-            continue
-          }
-          if (event.kind !== 'tool.result') continue
-          const payload = event.payload as { result?: { output?: unknown } } | undefined
-          const output = payload?.result?.output
-          if (output === null || typeof output !== 'object' || Array.isArray(output)) continue
-          const record = output as Record<string, unknown>
-          for (const key of ['beforeAssetId', 'afterAssetId', 'assetId', 'overlayAssetId']) {
-            const value = record[key]
-            if (typeof value === 'string' && value.length > 0) toolImageAssetIds.add(value)
-          }
-          const outputs = record.outputs
-          if (!Array.isArray(outputs)) continue
-          for (const entry of outputs) {
-            if (entry === null || typeof entry !== 'object') continue
-            const assetId = (entry as Record<string, unknown>).assetId
-            if (typeof assetId === 'string' && assetId.length > 0) toolImageAssetIds.add(assetId)
-          }
-        }
-      }
-      const allowedImageHashes = new Set<string>([
-        sha256Hex(fixture.maskBytes),
-        ...fixture.targetLayerIds.map((layerId) => {
-          const assetId = fixture.state.items.find((item) => item.id === layerId)!.previewAssetId
-          return sha256Hex(fixture.previewBytes.get(assetId)!)
-        }),
-        ...[...toolImageAssetIds].map((assetId) => sha256Hex(app.services.assets.openContent(assetId).bytes))
-      ])
-      expect(requests.length).toBeGreaterThan(0)
-      for (const request of requests) {
-        const serialized = JSON.stringify(request.messages)
-        expect(serialized).not.toContain(fixture.bindingReadyPsdAssetId)
-        expect(serialized).not.toContain('bindingReadyPsdAssetId')
-        for (const message of request.messages) {
-          if (!Array.isArray(message.content)) continue
-          for (const part of message.content) {
-            if (part.type !== 'image') continue
-            const hash = sha256Hex(part.data)
-            expect(hash).not.toBe(fixture.bindingReadyHash)
-            expect(allowedImageHashes.has(hash)).toBe(true)
-          }
-        }
-      }
+      await assertRuntimeImagesAllowed(app, fixture, started.agentRunId, requests)
 
       const listed = await app.app.inject({
         method: 'GET',
@@ -896,7 +999,7 @@ describe('live2d layer optimize runtime', () => {
         script: () =>
           chatResult(
             JSON.stringify({
-              schemaVersion: 'live2d-layer-script/1',
+              schemaVersion: 'live2d-layer-script/2',
               operations: [],
               previewAssetIds: [],
               summary: '没有可应用改动'
@@ -1030,15 +1133,16 @@ describe('live2d layer optimize runtime', () => {
       const preview = handles.find((handle) => handle.id === LAYER_PREVIEW_TOOL_ID)!
       const spec = toolSpecOfHandle(preview)!
       const runScope = { kind: 'live2dDocument', id: fixture.documentId }
-      await expect(
-        spec.scope!.resolveBinding(
-          {
-            documentId: fixture.documentId,
-            operations: [{ type: 'set_visibility', layerId: 'l_absent', visible: false }]
-          },
-          { run: { id: 'arun_scope', scope: runScope } }
+      expect(
+        await rejectedCode(async () =>
+          validatePreviewOperations(ctx.services.assets, fixture.state, [
+            { type: 'set_visibility', layerId: 'l_absent', visible: false }
+          ])
         )
-      ).rejects.toThrow(/l_absent/)
+      ).toBe('LAYER_OPERATION_INVALID')
+      expect(() =>
+        validatePreviewOperations(ctx.services.assets, fixture.state, defaultOperations())
+      ).not.toThrow()
       await expect(
         spec.scope!.resolveBinding(
           { documentId: fixture.documentId, operations: defaultOperations() },
@@ -1049,28 +1153,21 @@ describe('live2d layer optimize runtime', () => {
         resource: { kind: 'live2dDocument', id: fixture.documentId }
       })
       const newLayer = fixture.state.items.find((item) => item.id === 'l_face')!
-      await expect(
-        spec.scope!.resolveBinding(
-          {
-            documentId: fixture.documentId,
-            operations: [
-              {
-                type: 'add_layer',
-                layer: {
-                  ...newLayer,
-                  id: 'l_added',
-                  previewAssetId: newLayer.previewAssetId,
-                  bbox: [0, 0, 16, 16]
-                }
+      expect(
+        await rejectedCode(async () =>
+          validatePreviewOperations(ctx.services.assets, fixture.state, [
+            {
+              type: 'add_layer',
+              layer: {
+                ...newLayer,
+                id: 'l_added',
+                previewAssetId: newLayer.previewAssetId,
+                bbox: [0, 0, 16, 16]
               }
-            ]
-          },
-          { run: { id: 'arun_scope', scope: runScope } }
+            }
+          ])
         )
-      ).resolves.toMatchObject({
-        rootScope: runScope,
-        resource: { kind: 'live2dDocument', id: fixture.documentId }
-      })
+      ).toBe('ASSET_INVALID')
       const readTool = handles.find((handle) => handle.id === LAYER_DOCUMENT_READ_TOOL_ID)!
       const readSpec = toolSpecOfHandle(readTool)!
       await expect(
@@ -1105,7 +1202,7 @@ describe('live2d layer optimize runtime', () => {
             usage(300_000, 0)
           )
         },
-        script: scriptGenerate(fixture, operations),
+        script: scriptGenerate(fixture),
         verify: verifyGenerate()
       })
     )
@@ -1152,42 +1249,6 @@ describe('live2d layer optimize runtime', () => {
       await ctx.close()
     }
   })
-
-  it('surface sandbox timeouts and network denials as failed runs', async () => {
-    for (const code of ['SANDBOX_TIMEOUT', 'SANDBOX_NETWORK_DENIED'] as const) {
-      const app = await layerTestApp({ sandbox: failureSandbox(code) })
-      const seed = await seedLive2DM0(app)
-      const fixture = await seedLayerDocument(app, seed)
-      const operations = defaultOperations()
-      installProvider(
-        app,
-        routedGenerate({
-          analyze: analyzeGenerate(),
-          script: scriptGenerate(fixture, operations),
-          verify: verifyGenerate()
-        })
-      )
-      try {
-        const started = await startViaRoute(fixture, `layer-agent-${code}`)
-        const settled = await terminalRun(app, started.agentRunId)
-        // 脚本子任务失败不再拖垮整单：承诺降级后协调者仍然产出候选，失败原因随候选展示。
-        expect(settled.status).toBe('completed')
-        const children = await app.services.agent.store.listChildRuns(started.agentRunId)
-        const scriptRun = children.find((child) => child.definitionId === LIVE2D_LAYERS_SCRIPT_ID)
-        expect(scriptRun).toBeDefined()
-        const degradedBy = (settled.output as { degradedBy?: string[] } | null)?.degradedBy ?? []
-        expect(degradedBy).toContain(scriptRun!.id)
-        // 脚本失败导致验证阶段没有通过记录，按验证门禁不记录候选。
-        expect(app.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
-        const events = await app.services.agent.store.readEvents(scriptRun!.id, 0)
-        const results = events.filter((event) => event.kind === 'tool.result')
-        expect(results.some((event) => JSON.stringify(event.payload).includes(code))).toBe(true)
-      } finally {
-        await app.close()
-      }
-    }
-  })
-
   it('shares the pipeline rollout budget across children', async () => {
     const ctx = await layerTestApp()
     const seed = await seedLive2DM0(ctx)
@@ -1210,7 +1271,7 @@ describe('live2d layer optimize runtime', () => {
                   summary: '高用量分析'
                 })
               ),
-        script: scriptGenerate(fixture, operations),
+        script: scriptGenerate(fixture),
         verify: verifyGenerate()
       })
     )
@@ -1236,7 +1297,7 @@ describe('live2d layer optimize runtime', () => {
         script: () =>
           chatResult(
             JSON.stringify({
-              schemaVersion: 'live2d-layer-script/1',
+              schemaVersion: 'live2d-layer-script/2',
               operations: [{ type: 'explode_layer', layerId: 'l_face' }],
               previewAssetIds: [],
               summary: '非法操作'
@@ -1292,7 +1353,7 @@ describe('live2d layer optimize runtime', () => {
           }
           return chatResult(JSON.stringify(analysisPayload()))
         },
-        script: scriptGenerate(fixture, operations),
+        script: scriptGenerate(fixture),
         verify: verifyGenerate()
       })
     )
@@ -1638,7 +1699,6 @@ describe('live2d layer candidate finalizer', () => {
       await ctx.close()
     }
   })
-
   it('marks a preview stale when the document changes before acceptance', async () => {
     const ctx = await layerTestApp()
     const seed = await seedLive2DM0(ctx)
@@ -1667,6 +1727,172 @@ describe('live2d layer candidate finalizer', () => {
       expect(code).toBe('LIVE2D_EDIT_RUN_STALE')
     } finally {
       await ctx.close()
+    }
+  })
+})
+
+describe('live2d layer introduced-layer scope', () => {
+  it('allows follow-up operations on a layer introduced by the same proposal', async () => {
+    const ctx = await layerTestApp()
+    const seed = await seedLive2DM0(ctx)
+    const fixture = await seedLayerDocument(ctx, seed)
+    try {
+      const runId = newId('agentRun')
+      const previewAssetId = await generatedAsset(fixture, runId, 64, 96)
+      const pixelAssetId = await generatedAsset(fixture, runId, 64, 96)
+      const replacement = await generatedAsset(fixture, runId, 64, 96)
+      const accepted = insertCompletedRun({
+        fixture,
+        runId,
+        proposal: proposal(fixture, [
+          {
+            type: 'add_layer',
+            layer: {
+              id: 'l_new_split',
+              name: 'new split',
+              role: 'other',
+              bbox: [0, 0, 64, 96],
+              visible: true,
+              opacity: 1,
+              blendMode: 'normal',
+              previewAssetId,
+              pixelAssetId,
+              locked: false
+            }
+          },
+          {
+            type: 'replace_layer_pixels',
+            layerId: 'l_new_split',
+            assetId: replacement,
+            previewAssetId: replacement,
+            width: 64,
+            height: 96
+          },
+          { type: 'reorder_layer', layerId: 'l_new_split', toIndex: 0 }
+        ])
+      })
+      await ctx.services.live2dLayerAgent.reconcile()
+      const candidate = await waitFor(() => ctx.services.live2dEditRuns.findByAgentRunId(accepted))
+      expect(live2dLayerDocumentStateSchema.parse(candidate.candidateState).items[0]).toMatchObject({
+        id: 'l_new_split',
+        pixelAssetId: replacement
+      })
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('live2d layer operator failure handling', () => {
+  it('surfaces host operator errors without recording a candidate or starting verify', async () => {
+    const app = await layerTestApp()
+    const seed = await seedLive2DM0(app)
+    const fixture = await seedLayerDocument(app, seed)
+    const script: ChatGenerate = (request) => {
+      const messages = toolMessages(request)
+      if (messages.length === 0) {
+        return chatResult('', [
+          toolCall('split-locked', 'layer.split_by_color', {
+            documentId: fixture.documentId,
+            layerId: fixture.lockedLayerId,
+            maskAssetId: null,
+            strategy: 'luma',
+            threshold: 10
+          })
+        ])
+      }
+      return chatResult(
+        JSON.stringify({
+          schemaVersion: 'live2d-layer-script/2',
+          operations: [],
+          previewAssetIds: [],
+          summary: '算子失败，未生成操作'
+        })
+      )
+    }
+    installProvider(
+      app,
+      routedGenerate({
+        analyze: analyzeGenerate(),
+        script,
+        verify: verifyGenerate()
+      })
+    )
+    try {
+      const started = await startViaRoute(fixture, 'layer-agent-operator-error')
+      const settled = await terminalRun(app, started.agentRunId)
+      expect(settled.status).toBe('completed')
+      expect(app.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
+      const children = await app.services.agent.store.listChildRuns(started.agentRunId)
+      expect(children.some((child) => child.definitionId === LIVE2D_LAYERS_VERIFY_ID)).toBe(false)
+      const scriptRun = children.find((child) => child.definitionId === LIVE2D_LAYERS_SCRIPT_ID)
+      expect(scriptRun).toBeDefined()
+      const results = (await app.services.agent.store.readEvents(scriptRun!.id, 0)).filter(
+        (event) => event.kind === 'tool.result'
+      )
+      expect(results.some((event) => JSON.stringify(event.payload).includes('LAYER_OPERATION_INVALID'))).toBe(
+        true
+      )
+    } finally {
+      await app.close()
+    }
+  })
+})
+
+describe('live2d layer validate gating', () => {
+  it('blocks invalid asset provenance and wrong dimensions in validate before verify runs', async () => {
+    const app = await layerTestApp()
+    const seed = await seedLive2DM0(app)
+    const fixture = await seedLayerDocument(app, seed)
+    const uploaded = await uploadedAsset(fixture, 320, 480)
+    const faceBasePreview = fixture.state.items.find((item) => item.id === 'l_face')!.previewAssetId
+    let scriptCall = 0
+    const script: ChatGenerate = () => {
+      scriptCall += 1
+      const operation =
+        scriptCall === 1
+          ? { type: 'replace_layer_pixels', layerId: 'l_face', assetId: uploaded, width: 320, height: 480 }
+          : {
+              type: 'replace_layer_pixels',
+              layerId: 'l_face',
+              assetId: faceBasePreview,
+              width: 320,
+              height: 480
+            }
+      return chatResult(
+        JSON.stringify({
+          schemaVersion: 'live2d-layer-script/2',
+          operations: [operation],
+          previewAssetIds: [],
+          summary: '校验阶段应拦下'
+        })
+      )
+    }
+    installProvider(
+      app,
+      routedGenerate({
+        analyze: analyzeGenerate(),
+        script,
+        verify: verifyGenerate()
+      })
+    )
+    try {
+      for (const key of ['layer-agent-invalid-provenance', 'layer-agent-wrong-size']) {
+        const started = await startViaRoute(fixture, key)
+        const settled = await terminalRun(app, started.agentRunId)
+        expect(settled.status).toBe('completed')
+        expect(app.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
+        const children = await app.services.agent.store.listChildRuns(started.agentRunId)
+        expect(children.some((child) => child.definitionId === LIVE2D_LAYERS_VERIFY_ID)).toBe(false)
+        const events = await app.services.agent.store.readEvents(started.agentRunId, 0)
+        const completedStages = events
+          .filter((event) => event.kind === 'pipeline.stage.completed')
+          .map((event) => (event.payload as { stageId?: string }).stageId)
+        expect(completedStages).toContain('validate')
+        expect(completedStages).not.toContain('verify')
+      }
+    } finally {
+      await app.close()
     }
   })
 })
