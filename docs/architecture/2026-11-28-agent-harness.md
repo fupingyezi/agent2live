@@ -13,7 +13,7 @@
 目标是在整个项目中只维护一个 Agent Harness：
 
 - 提供唯一 Agent Loop、运行图、恢复、中断和事件流。
-- 支持单 Agent、Coordinator 动态编排的多 Agent 工作流和受控并行子任务。
+- 支持单 Agent、运行时 pipeline 编排的多 Agent 工作流和受控并行子任务。
 - 约束模型文本、工具调用、候选、checkpoint 和审计 chunk。
 - 支持版本化 Skill、工具白名单、预算和审批。
 - 管理动态生成脚本的沙箱执行。
@@ -56,7 +56,7 @@ packages/agent-runtime/
     interaction/     提问、转向/补充上下文与审批门
     loop/            单 Agent 循环与 Provider 重试
     operations/      结构化操作与展示声明
-    orchestration/   子 run 派发、结算与屏障
+    pipeline/        确定性 pipeline 执行器、阶段边界与子 run 等待
     output/          输出契约编译
     persistence/     工具结果与 assistant 历史压缩
     policy/          工具权限判定
@@ -81,7 +81,7 @@ Host Adapter：
 - `toolGateway`（宿主工具来源）
 - `runStore`（run、事件、会话与审计行）
 - `eventSink` / `eventBus`（durable 写入与进程内通知）
-- `skillStore`、`externalAgents`
+- `skillStore`
 - `snapshots` / `artifacts`、`baseVerifier`
 - `media`、`clock`、`ids`
 - `toolHooks`、`completionGuard`（宿主级执行钩子）
@@ -138,10 +138,9 @@ unknown_outcome
 `waiting_approval` 与 `waiting_user` 分别等待审批决定与用户对运行中提问的回答；两者都持久化，
 进程重启后按事件日志恢复。排队中的转向与补充上下文不改变运行状态，在步骤边界领取。
 
-`waiting_child` 表示 run 有活跃子 run：异步派发返回 pending 回执后父循环可以继续普通步骤；
-模型准备收尾时进入子 run 屏障，状态转为 `waiting_child`，最后一个子 run 收敛后回到 `running`
-并把 durable `child.settled` 通知注入为一条 repair 用户消息，再重新请求最终输出。状态须
-如实反映等待子级，供 UI 呈现与崩溃恢复识别。
+`waiting_child` 表示 pipeline 父 run 正在等待阶段子 run：`ctx.runAgent` 创建子 run 后父 run
+进入 `waiting_child`，子 run 收敛后回到 `running`；最后一个活跃子 run 收敛后父 pipeline 在
+`pipeline(ctx)` 内继续下一阶段。状态须如实反映等待子级，供 UI 呈现与崩溃恢复识别。
 
 每个步骤边界写入一条 durable `checkpoint` 事件，内容至少包括：最近的 durable seq 与事件链
 hash、投影 ID 与版本、base 状态 hash 集合、当前步骤序号、已累计预算与快照引用 hash。
@@ -226,9 +225,9 @@ AgentDefinition 支持两种执行模式：
   以 `CONTEXT_BUDGET_EXCEEDED` 失败。会话历史按最近窗口与摘要压缩，仍超时依次丢历史图片、
   缩短 checkpoint、丢弃旧 run 并记 `context.truncated`（`history_trimmed`）。
 
-步数与工具调用继续计数并写入检查点，只用于审计与 UI，不再作为终止条件。工作流可在
-`childFailurePolicy: continue_degraded` 下保留降级提案：失败子 run 的 id 进入提案载荷的
-`degradedBy`，候选记录保留清单并在卡片上提示证据不完整。
+步数与工具调用继续计数并写入检查点，只用于审计与 UI，不再作为终止条件。pipeline 定义决定
+失败处理策略：图层优化按降级语义保留阻塞或降级提案，失败子 run 的 id 进入提案载荷的
+`degradedBy`；绑定优化按 fail workflow 语义抛出 `AGENT_PIPELINE_FAILED`。
 
 #### 5.2.2 快照输入的步骤
 
@@ -260,58 +259,35 @@ type ToolWorkflowStep =
 `error` 事件后终止 run。guard 在 `createAgentHarness` 装配时注册，不进入 AgentDefinition，
 也不暴露给模型。
 
-### 5.3 OrchestrationEngine
+### 5.3 PipelineRunner
 
-多 Agent 编排不预声明完整图拓扑。WorkflowDefinition 只约束能力与上限：
+多 Agent 编排由运行时的确定性 pipeline 执行器承担，不再由模型通过派发工具决定控制流：
 
 ```text
-WorkflowDefinition
-├── nodeTypes[]（允许的节点类型与各类型配额）
-├── maxDepth / maxNodes
-├── fanOut 策略（每层并发上限）
-├── shared budget
-└── final aggregator（唯一产出 proposal 的角色）
+PipelineAgentDefinition
+├── allowedChildren[]（精确 id@version 的子定义白名单）
+├── pipeline(ctx)（运行时执行的确定性控制流）
+├── outputSchema / proposalSchema
+└── limits（最大墙钟 + token/USD 预算）
 ```
 
-图形状由 Coordinator 在运行中决定：它按意图发起子 Agent，阅读 child result，再决定是否继续分析、
-补充不同视角的分析、还是进入编辑与验证。发起通过唯一的结构化编排工具
-`orchestration.dispatch`，每次 dispatch 是一个 schema 校验的 tool call；Harness 校验节点类型、
-配额、深度、预算与并发后放行或拒绝。模型不能绕过该工具直接创建子 Agent，也不能修改已收敛的
-节点。
-
-节点类型：
-
-- `agent`（模型子 Agent，child result 回传）
-- `external_agent`
-- `tool`（无模型参与的确定性工具）
-- `sandbox`
-- `validator`
-- `approval`
-- `join`
-
-`external_agent` 通过宿主注入的 `ExternalAgentRegistry` 桥接外部 Agent 运行器（Claude/Codex
-Adapter）。对 DAG 它是黑盒节点：输入序列化传递，输出必须通过节点声明的 output schema 校验后
-才能进入后续节点。外部 runner 内部的逐工具调用不进本 Harness 审计，只记录外部 run 的摘要
-事件：开始、结束、结果 hash、成本与退出状态。它受同样的深度、预算与并发限制，外部副作用按
-external 类别计量，`unknown_outcome` 规则同样适用。
-
-子 Agent 不能直接修改业务文档，也不能自动接受 proposal。协调 Agent 负责组合结果，但最终仍需
-业务服务和用户接受。
-
-子 run 语义：
-
-- 子 run 由 dispatch 工具经 Harness 内部创建，`parent_run_id` 与 `depth` 持久化；创建幂等键为
-  `child:<parentRunId>:<callId>`，同一调用重试返回同一子 run。有异步宿主的派发立即返回 pending
-  回执，子 run 收敛后写 durable `child.settled` 并通过父 run 的收尾屏障回灌结果摘要。
-- 子 run 的最终输出是 child result（`AgentOutput.kind = 'child_result'`），不是 proposal。只有 depth 0
-  的 Coordinator 能产生 proposal，结构上保证最终候选只有一个来源。
-- 子 run 继承父 run 的 scope 与 Provider 配置；`tool_workflow` 子 run 的 Provider 为 null。
-  子 run 使用**独立 Session**：`parent_run_id` 连接父子、`parent_session_id` 记录父会话用于
-  追踪，子 run 的消息不写入父会话历史。子 definition 不得声明 `orchestration`。
-- 子失败语义由 Coordinator definition 声明：`childFailurePolicy: 'fail_workflow'`（默认）时任一
-  子 run 失败即整个工作流失败；`continue_degraded` 时允许继续，但最终 proposal 必须携带
-  `degradedBy`（失败子 run 列表），业务据此要求额外复核。
-- 取消与中断级联：中断父 run 先取消活跃子 run，再终止父 run 自身的工具与沙箱进程树。
+- 父 run 的 `kind: 'pipeline'` 没有系统提示词、工具循环与上下文装配；`ctx.stage(stageId, fn)`
+  声明可观察阶段，`ctx.runAgent(slotId, request)` 创建或复用子 run 并等待终态。阶段内并发通过
+  `Promise.all`，条件分支与失败策略由 `pipeline(ctx)` 代码决定。
+- 子 run 由 `createChildRun` 以 `child:<parentRunId>:<slotId>` 为幂等键创建，自动复用已有 run；
+  等待期间父 run 处于 `waiting_child`，子 run 收敛后回到 `running`。取消父 run 会级联取消所有
+  活跃子 run；等待不使用轮询或工具内隐式超时，子 run 自身的 `maxWallTimeMs` 与预算负责其执行上限。
+- `PipelineChildResult` 返回 `completed`/`failed`/`cancelled`/`unknown_outcome` 与结构化载荷；
+  非 `completed` 子 run 计入最终 proposal 的 `degradedBy`。子 run 的最终输出是 `child_result`，
+  只有根 pipeline run 通过 `outputSchema` 校验生成唯一 proposal。
+- 子 run 继承父 run 的 scope、Provider 配置与共享 `RolloutBudget`；子定义使用独立 Session，
+  `parent_run_id` 与 `parent_session_id` 持久化父子关系，子消息不写入父会话历史；子 definition
+  必须是 `kind: 'child'`，不能创建下一层子 run。
+- 阶段以 durable 事件 `pipeline.stage.started` / `pipeline.stage.completed` 记录，完成事件携带
+  `slotId`、`childRunId`、子定义版本、终态、结果 hash 与错误码。恢复时重跑 `pipeline(ctx)`，按
+  `slotId` 复用子 run、按 `stageId` 去重阶段事件；请求或阶段结果不一致以
+  `AGENT_PIPELINE_REPLAY_MISMATCH` 失败。旧 `orchestration.dispatch`、阶段守卫、`childBarrier` 与
+  `child.settled` 已删除。
 
 ### 5.4 ContextAssembler
 
@@ -359,11 +335,10 @@ external 类别计量，`unknown_outcome` 规则同样适用。
 
 多 Agent 聚合：
 
-- 子 Agent 向 Coordinator 回传 child result，不回传 transcript；child result 有独立 schema 与单条大小
+- 子 Agent 向父 pipeline 回传 child result，不回传 transcript；child result 有独立 schema 与单条大小
   上限。
-- 同一工作流的只读分析节点共享同一份投影快照（同 hash），不各自重新装配全量投影。
-- 每个节点的上下文预算是工作流总预算的份额；Coordinator 的聚合输入有硬上限，超限时要求
-  子 Agent 先收敛为 top-k child results，不允许无界传递。
+- 同一 pipeline 的子 run 继承同一冻结快照范围；子 run 使用独立会话与投影。
+- 子 run 共享父链的 `RolloutBudget`；阶段任务输入由 `pipeline(ctx)` 从冻结快照与先前子结果构造。
 
 ### 5.5 PolicyEngine
 
@@ -593,14 +568,26 @@ type AgentChunk =
       freedTokens: number
     }
   | {
-      kind: 'child.settled'
+      kind: 'pipeline.stage.started'
       runId: string
       seq: number
-      childRunId: string
-      callId: string
-      status: 'completed' | 'failed' | 'cancelled' | 'unknown_outcome'
-      resultHash: string | null
-      errorCode: string | null
+      stageId: string
+    }
+  | {
+      kind: 'pipeline.stage.completed'
+      runId: string
+      seq: number
+      stageId: string
+      status: 'completed' | 'failed' | 'cancelled'
+      children: Array<{
+        slotId: string
+        childRunId: string
+        definitionId: string
+        definitionVersion: string
+        status: 'completed' | 'failed' | 'cancelled' | 'unknown_outcome'
+        resultHash: string | null
+        errorCode: string | null
+      }>
     }
   | {
       kind: 'api.retry'
@@ -648,17 +635,17 @@ type AgentChunk =
 
 持久性分级由 chunk kind 静态决定，信封不携带持久性字段：
 
-| 分级      | kinds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | 存储                                               |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| durable   | `tool.call.requested`、`tool.call.prepared`、`tool.call.decided`、`tool.call.started`、`tool.call.completed`、`tool.result`、`operation.started`、`operation.updated`、`operation.finished`、`user.message`、`assistant.message`、`output.rejected`、`proposal`、`child.result`、`external_agent.summary`、`checkpoint`、`budget.warning`、`budget.exhausted`、`context.truncated`、`context.compacted`、`context.assistant_compacted`、`skill.loaded`、`session.compacted`、`child.settled`、`api.retry`、`usage`、`error` | 逐条追加到 `agent_events`                          |
-| ephemeral | `message.delta`、`status`、`reasoning.delta`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | 合并后落 `agent_messages`，原始 delta 不单独持久化 |
+| 分级      | kinds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | 存储                                               |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| durable   | `tool.call.requested`、`tool.call.prepared`、`tool.call.decided`、`tool.call.started`、`tool.call.completed`、`tool.result`、`operation.started`、`operation.updated`、`operation.finished`、`user.message`、`assistant.message`、`output.rejected`、`proposal`、`child.result`、`checkpoint`、`budget.warning`、`budget.exhausted`、`context.truncated`、`context.compacted`、`context.assistant_compacted`、`skill.loaded`、`session.compacted`、`pipeline.stage.started`、`pipeline.stage.completed`、`api.retry`、`usage`、`error` | 逐条追加到 `agent_events`                          |
+| ephemeral | `message.delta`、`status`、`reasoning.delta`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 合并后落 `agent_messages`，原始 delta 不单独持久化 |
 
 durable chunk 是审计链与恢复依据，不可丢弃；ephemeral chunk 只服务实时 UI 与流式渲染。
 
-`api.retry` 记录同一步骤内的 Provider 重试等待与尝试次数；`child.settled` 是父链上的子 run
-结算通知，按 `callId` 去重；`session.compacted` 记录会话检查点提交；`context.assistant_compacted`
-记录 assistant 历史折叠。后三者都参与重放：恢复时据 `childCallIds` 去重通知，按 assistant
-事件 seq 定位被折叠消息，按来源 hash 与 `throughRunId` 校验会话检查点。
+`api.retry` 记录同一步骤内的 Provider 重试等待与尝试次数；`pipeline.stage.*` 记录 pipeline 阶段
+边界与子 run 摘要，恢复时按 `stageId` 去重并复用幂等子 run；`session.compacted` 记录会话检查点
+提交；`context.assistant_compacted` 记录 assistant 历史折叠。后两者按 assistant 事件 seq 定位
+被折叠消息，按来源 hash 与 `throughRunId` 校验会话检查点。
 
 `user.message` 与 `assistant.message` 是模型可见历史的事实来源：前者记录被接纳的输入、转向与
 补充上下文（含渲染后的文本、图片资产引用与投影 hash），后者记录每次模型响应的文本、工具调用、
@@ -828,65 +815,60 @@ run-root/
 
 ## 9. 多 Agent 编排
 
-### 9.1 图层优化工作流
+### 9.1 图层优化 pipeline
 
-图形状由 Coordinator 决定，以下是典型形态而非固定拓扑：
-
-```text
-Coordinator（唯一持有 orchestration.dispatch 与最终 proposal 角色）
-  dispatch: LayerAnalyst / VisualAnalyst / SelectionAnalyst（并行只读，任选、可重复）
-        ↓ 阅读 child result，决定是否补发不同视角的分析
-ScriptAuthor（生成一次性图层脚本）
-        ↓
-Sandbox（只读输入，输出候选）
-        ↓
-DeterministicValidator + VisualVerifier
-        ↓
-Coordinator 汇总为一个 LayerProposal
-        ↓
-用户审批 → Live2DEditRun → 文档操作
-```
-
-小改动可以只发一个分析 Agent 就进入脚本；复杂选区可以补发。Coordinator 也可以在 child result
-矛盾时终止冗余分析并直接报告不可行。
-
-### 9.2 绑定优化工作流
-
-绑定工作流与图层同构；当前 PSD2Live 3.4.0 没有绑定应用/预览协议，生产路径在启动 run 前按
-ADR 0013 返回 `LIVE2D_BINDER_UNAVAILABLE`，fake preview 只用于测试候选状态机。典型形态：
+`live2d.layers.optimize` 是固定阶段 pipeline（定义版本 `2.0.0`）：
 
 ```text
-Coordinator
-  dispatch: RigAnalyst / VisualAnalyst / LayerCompatibilityAnalyst（并行只读，任选、可重复）
+analyze（并行 3 个子 run）
+  analyze.structure / analyze.visual / analyze.selection
+        ↓ 汇总分析结果
+script（1 个子 run）
+  script.author → LayerScript（类型化图层操作 + 预览资产）
+        ↓ 仅当 script 完成且 operations 非空
+verify（并行 2 个子 run）
+  verify.deterministic / verify.visual
         ↓
-RigEditor（结构化 rig.* 调用）
-        ↓
-PSD2Live Preview（隔离工程）
-        ↓
-ProbeValidator + VisualVerifier
-        ↓
-Coordinator 汇总为一个 RigProposal
-        ↓
-用户审批 → Live2DEditRun → Live2DRigDocument 操作
+pipeline 确定性最终化 → LayerProposal → 用户审批 → Live2DEditRun
 ```
+
+个别 analyze 或 verify 子 run 失败按 `continue_degraded` 语义处理：失败子 run 进入 `degradedBy`；
+script 未完成或操作数为 0 时跳过 verify 并返回 `operations=[]` 的阻塞提案；验证未全部通过同样不产出
+可应用操作。adapter 继续执行 base hash、操作作用域、验证子 run 与候选状态等二次门禁。
+
+### 9.2 绑定优化 pipeline
+
+`live2d.rig.optimize` 是固定阶段 pipeline（定义版本 `2.0.0`），采用 `fail_workflow` 语义：
+
+```text
+analyze（并行 2 个子 run）
+  analyze.rig / analyze.layers
+        ↓
+edit（1 个子 run）
+  edit.author → RigEdit（类型化 rig 操作 + 预览资产）
+        ↓ 仅当 edit 完成且 operations 非空
+verify（并行 2 个子 run）
+  verify.structure / verify.visual
+        ↓
+pipeline 确定性最终化 → RigProposal → 用户审批 → Live2DEditRun
+```
+
+analyze/edit 子 run 非 `completed`、输出不符合契约、或 verify 子 run 未完成/`passed !== true` 时，
+pipeline 抛出 `AGENT_PIPELINE_FAILED` 并终止 run；空操作编辑返回阻塞提案（`operations=[]`）。
+当前 PSD2Live 3.4.0 预览能力仍按 ADR 0013 在生产路径返回 `LIVE2D_BINDER_UNAVAILABLE`，fake preview
+只用于测试候选状态机。
 
 ### 9.3 编排限制
 
-- Phase 2 最大图深度 2。
-- WorkflowDefinition 声明配额上限，典型上限：4 个分析 Agent、1 个编辑 Agent、2 个验证 Agent；
-  Coordinator 可在配额内自由决定数量与顺序。
-- 子 Agent 共享总预算，不能各自获得完整预算。
-- 同一步骤的只读分析可以并行；写候选的节点串行。
-- 子 Agent 不能创建新子 Agent；只有 Coordinator 持有 `orchestration.dispatch`。
-- 最终 proposal 只能由 Coordinator 生成。
-- 连续两个子 Agent 没有新证据时 Harness 拒绝新的分析 dispatch，Coordinator 必须收敛。
-- 需要固定步骤顺序的工作流在 `WorkflowDefinition.stages` 声明 definition id 与最少/最多数量；
-  `checkDispatch` 校验阶段归属、前序**已完成**数量（`completedByDefinition`）与当前阶段上限，
-  仅派发尚未完成的子 run 不能推进下一阶段。提示词只描述目标，不维护另一套数量规则。
-- 子 run 的冻结任务键（如 projectVersionId/documentId/intent/baseContentHash 等）由宿主的
-  `freezeChildContext` 合并父上下文，子 dispatch 改写冻结键返回 `AGENT_DISPATCH_CONTEXT_MISMATCH`。
-- 图层/绑定助手收尾前检查验证子 run：缺少验证子 run 或任一 `passed=false` 时不记录候选，
-  并写审计跳过原因。
+- pipeline 定义通过 `allowedChildren` 静态声明可创建的子定义 id 与版本；目录校验同时拒绝未注册、
+  非 child 或未被任何 pipeline 引用的子定义。
+- 子定义不能再创建子 run；阶段顺序、并发、条件与失败策略全部在服务端 `pipeline(ctx)` 代码中，
+  模型无法派发、跳阶段或改写控制流。
+- 子 run 共享父链 `RolloutBudget`；父 pipeline 的墙钟与共享预算耗尽时在记账边界失败，不产生 proposal。
+- 冻结任务键（如 projectVersionId/documentId/intent/baseContentHash 等）由宿主 `freezeChildContext`
+  合并父上下文，子任务改写冻结键返回 `AGENT_PIPELINE_CONTEXT_MISMATCH`。
+- 图层/绑定助手最终化后仍由 adapter 检查验证子 run：缺少验证子 run 或任一 `passed=false` 时不记录
+  候选，并写审计跳过原因。
 
 ## 10. 运行中的人机交互
 
@@ -1119,7 +1101,7 @@ interface AgentChildResultOutput {
 子 run（`parentRunId` 非空）的 output 只能是 `kind='child_result'`，不能是 `proposal`。
 `child_result` 是 `AgentOutput` 判别值；durable 事件 kind 使用带命名空间的
 `child.result`。`resultSchema` 标识 payload 结构，`resultHash` 只用于完整性与精确去重；
-`novelty` 由父 Coordinator 在接收结果时判定为 `new`、`duplicate` 或 `not_applicable`。
+`resultHash` 用于结果完整性与恢复比对；pipeline 阶段按 `slotId` 关联子结果。
 
 业务适配器只有在 `AgentRun.status='completed'` 且 output 为 `proposal` 时，校验 scope 和
 proposal schema，再创建 `Live2DEditRun`。`Live2DEditRun.agent_run_id` 必须指向该运行。
@@ -1152,9 +1134,8 @@ proposal schema，再创建 `Live2DEditRun`。`Live2DEditRun.agent_run_id` 必�
   `api.retry` 事件、content_filter 终止。
 - Chunk：顺序、schema、重复 seq、断线重放和合并保存；同一 run 的并发追加串行化、
   跨 run 按事件表插入顺序。
-- Orchestration：并行 fan-out、预算共享、深度限制、最终聚合、异步派发 pending 回执、
-  `waiting_child` 屏障、`child.settled` 通知、子 run 幂等、child result 去重、子失败策略、
-  取消级联。
+- Pipeline：阶段顺序与并行、预算共享、子 run 幂等、`pipeline.stage.*` 事件、恢复去重、
+  子 run 失败/取消/未知结果语义、取消级联。
 - Policy / Approval：白名单外拒绝、sideEffect 决策、scope/base 校验、warning 档工具冻结、
   拒绝与超时、proof 绑定与单次消费、proof 不可由模型生成。
 - Tool hooks / Completion guard：宿主 hook 只读、异常 fail closed；宿主与编排守卫并行、
@@ -1184,11 +1165,11 @@ proposal schema，再创建 `Live2DEditRun`。`Live2DEditRun.agent_run_id` 必�
 3. 策略与审批核心：PolicyEngine、sideEffect/scope/base 决策、approval 生命周期与 proof、
    脱敏；在此之前沙箱、编排与 Skill 不得自行发明权限逻辑。
 4. macOS 动态脚本沙箱（消费策略与审批契约）。
-5. 多 Agent 编排运行时（dispatch、子 run、child result、共享预算、级联取消）。
+5. 多 Agent 编排运行时（pipeline runner、子 run、child result、共享预算、级联取消）。
 6. Skill Runtime 与持久执行（会话、恢复、lease、SSE 重连）。
 7. Artwork 工作台迁移到 Harness。
 8. Live2D 单 Agent 定义迁移。
-9. 图层与绑定 Coordinator 工作流与动态 dispatch。
+9. 图层与绑定优化 pipeline 与确定性阶段编排。
 10. 统一门禁：禁止第二个运行循环和业务直接 Provider 调用。
 
 ## 17. 验收标准
@@ -1199,8 +1180,7 @@ proposal schema，再创建 `Live2DEditRun`。`Live2DEditRun.agent_run_id` 必�
 - 所有关键运行都有可重放审计事件。
 - Skill 版本和权限变化会重新校验。
 - macOS 动态脚本在 OS 沙箱中执行，离开输入输出边界、联网或启动子进程均失败。
-- 图层和绑定优化由 Coordinator 动态编排，配额、深度与预算由 WorkflowDefinition 约束，模型不能
-  递归扩增 Agent 或绕过 `orchestration.dispatch`。
+- 图层和绑定优化由运行时 pipeline 确定性编排，模型不能创建子 run、跳阶段或改写阶段控制流。
 - 任一子 Agent 失败或输出不合格时，不能产生可直接应用的正式候选。
 - 每次 Provider 请求可从持久事件离线重建并比对 hash，工具 schema 集以 schemaHash 记录。
 - 上下文投影有版本与 hash；截断与超预算失败都有审计事件。
@@ -1210,9 +1190,9 @@ proposal schema，再创建 `Live2DEditRun`。`Live2DEditRun.agent_run_id` 必�
 - L4 级 proof 由服务端铸造、单次消费、不可由模型代签；审计不记录 proof 明文。
 - checkpoint 在每一步边界落库；进程重启后按中断分类表恢复或收敛，有副作用中断标
   `unknown_outcome`，不自动重放。
-- 父 run 有活跃子 run 时状态为 `waiting_child`；子 run 输出只能是 child result，proposal 只由
-  depth 0 的 Coordinator 产生。
-- 子失败按 `childFailurePolicy` 处理；`continue_degraded` 的 proposal 必须携带 `degradedBy`。
+- pipeline 父 run 等待子 run 时状态为 `waiting_child`；子 run 输出只能是 child result，proposal 只由
+  根 pipeline 的确定性最终化产生并校验 outputSchema。
+- 非 `completed` 子 run 计入 `degradedBy`；失败策略由 `pipeline(ctx)` 明确决定。
 - Provider 重试只发生在步骤内；每次等待都有 `api.retry` 事件，重试耗尽或内容过滤都有稳定错误码。
 - 宿主工具 hook 与完成守卫通过 `HarnessDeps` 装配，不进入 definition；守卫拒绝终止 run 并保留
   可审计错误码。

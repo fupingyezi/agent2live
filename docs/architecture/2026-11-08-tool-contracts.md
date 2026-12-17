@@ -16,7 +16,7 @@
 - ID 与版本分开：`ToolSpecification.id` 不带 `@version`，版本在独立字段；模型请求只看到
   schema 生成的参数 JSON。
 - 内置/条件工具：`artifact.read`、`agent.tool_result.read`、`agent.ask_user`、
-  `orchestration.dispatch`、`skill.read_reference`、`skill.read_instructions`。
+  `skill.read_reference`、`skill.read_instructions`。
 - 阶段工具：`document.read`、`selection.inspect`、`layer.locate`、`layer.preview`、
   `asset.generate`、`layers.import_psd`、`layers.decompose`、`sandbox.execute_script`、
   `sandbox.append_script`、`rig.read_state`、`rig.preview_proposals`、`image.inspect`、
@@ -292,12 +292,13 @@ See-through 输入。
 `Live2DLayerDocument` 必须保留分层用立绘或导入 PSD 的 provenance；构建阶段只读取
 ModelBuild 冻结的 PSD 和图层状态，不重新读取当前文档或 active ArtVersion。
 
-### 6.1 `live2d.layers.optimize` AgentWorkflow
+### 6.1 `live2d.layers.optimize` Pipeline
 
-该工作流由唯一 `@agent2live/agent-runtime` Harness 执行。图形状由 Coordinator 通过
-`orchestration.dispatch` 动态决定，典型节点包括图层、视觉和选区分析，ScriptAuthor、
-`sandbox.execute_script`、确定性验证与视觉验证；节点类型、配额与深度由 WorkflowDefinition
-约束。所有 chunk、tool call 和最终 proposal 受 schema 约束；自由文本不能驱动文档变更。
+该工作流由唯一 `@agent2live/agent-runtime` Harness 的 pipeline runner 执行。阶段顺序固定在定义
+代码中：3 个并行 `live2d.layers.analyze` 子 run、1 个 `live2d.layers.script` 子 run，脚本产生
+非空操作后运行 2 个并行 `live2d.layers.verify` 子 run；子 run 的最终输出受各自 schema 约束，
+父 pipeline 对最终 proposal 做 schema 校验。所有 chunk、tool call 和最终 proposal 受 schema
+约束；自由文本不能驱动文档变更。
 
 输入的画布选区必须保留不规则轮廓和 holes。允许的 patch 类型：
 

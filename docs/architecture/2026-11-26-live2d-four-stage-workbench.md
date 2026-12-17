@@ -15,8 +15,8 @@
 > - 立绘准备页的新路径是角色板提示词（`live2d.preparation.board_prompt`）与角色板生成
 >   （`live2d.preparation.board_generate`）；旧的 `preparation/audits`、`preparation-plan-runs`、
 >   `ready-art-runs` 与对应定义保留为 legacy 兼容入口，仍可测试，但不再是新准备页的默认路径。
-> - 图层与绑定助手都通过 `orchestration.dispatch` 编排分析、编辑/脚本与验证子 run；验证子
->   run 的 `passed=true` 是记录候选的门禁。
+> - 图层与绑定助手由运行时 pipeline 按 analyze → script/edit → verify 固定阶段编排子 run；验证
+>   子 run 的 `passed=true` 是记录候选的门禁。
 > - 绑定助手生产预览能力不可用：PSD2Live 3.4.0 只提供导入/导出，不提供绑定应用或预览协议；
 >   生产路径在启动 run 前返回 `LIVE2D_BINDER_UNAVAILABLE`（`reason=preview_unsupported`），
 >   本地 `Live2DRigDocumentState` 只作为模型构建快照与审计证据，不驱动 PSD2Live 导出。详见
@@ -604,14 +604,14 @@ PSD2Live 微操。
 ```mermaid
 sequenceDiagram
   participant UI as 绑定工作台
-  participant Brain as AI 绑定助手
+  participant Harness as Agent Harness Pipeline
   participant Tool as 受控 Rig Tool Gateway
   participant Preview as 绑定预览适配器
   participant Box as 隔离 PSD2Live 工作进程
 
-  UI->>Brain: 发起绑定意图（冻结文档基底）
-  Brain->>Tool: orchestration.dispatch 分析与编辑子 run
-  Brain->>Tool: rig.read_state / rig.preview_proposals
+  UI->>Harness: 发起绑定意图（冻结文档基底）
+  Harness->>Tool: pipeline 创建分析与编辑子 run
+  Tool->>Tool: rig.read_state / rig.preview_proposals
   Tool->>Preview: 渲染候选前后预览
   Preview-->>UI: 候选卡展示前后图与校验结论
   UI->>Tool: 用户接受后写入 Live2DRigDocument
@@ -634,9 +634,9 @@ AI 只通过受控工具调用，不获得任意 shell 或任意 MCP 方法。�
 
 - `rig.read_state`：读取参数范围、部件层级、绑定依赖与图层兼容性摘要（参数/部件级）。
 - `rig.preview_proposals`：声明 `mediaOutputs`，通过预览适配器渲染前后图；生产当前不可用。
-- `orchestration.dispatch`（仅协调者）：按 stages 派发 `live2d.rig.analyze`、
-  `live2d.rig.edit`、`live2d.rig.verify` 子 run；验证子 run 全部 `passed=true` 才允许在
-  收尾阶段记录候选。
+- `live2d.rig.optimize` pipeline：运行时固定按 analyze（2）→ edit（1）→ verify（2）阶段创建
+  `live2d.rig.analyze`、`live2d.rig.edit`、`live2d.rig.verify` 子 run；验证子 run 全部 `passed=true`
+  且编辑输出可解析才进入最终化。
 
 后续接入真实绑定协议的条件与步骤见 ADR 0013：由 `SdkPsd2LiveClient` 增加真实预览/应用方法，
 `preview-adapter` 使用 `imported.state` 传递并应用候选操作，再打开 `availability()`。

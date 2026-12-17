@@ -30,7 +30,7 @@ packages/agent-runtime/
 - Tool Gateway、工具权限、工具调用预算和调用审计。
 - Skill 加载、版本、hash 和上下文预算。
 - 结构化 Chunk、工具调用 schema、proposal、checkpoint 和事件流。
-- 单 Agent、Coordinator 动态编排的多 Agent 工作流和受控并行子任务。
+- 单 Agent、运行时 pipeline 编排的多 Agent 工作流和受控并行子任务。
 - 动态脚本 SandboxManager、资源限制和 fail-closed 策略。
 - 多步运行循环、超时、步数和成本限制。
 - 结构化结果：`message`、`proposal`、`checkpoint`。
@@ -126,6 +126,5 @@ Sidecar 提供这些接口的实现。Provider SDK、SQLite、JobEngine、PSD2Li
 - UI 使用同一个 Agent run API；阶段差异由 definition、工具白名单和 proposal schema 表达。
 - 图层优化允许 Agent 生成一次性脚本；脚本只在 `SandboxBackend` 中运行，不进入项目、文档或
   Skill 版本。
-- 多 Agent 图形状由 Coordinator 运行中通过结构化编排工具动态决定，配额、深度与预算由
-  WorkflowDefinition 约束；模型不能递归创建无上限的子 Agent。
+- 多 Agent 控制流由运行时 pipeline 拥有：阶段顺序、并发、失败策略与预算边界由运行时声明与执行，模型不能递归创建无上限的子 Agent，详见 ADR 0014。
 - 若未来引入 Codex/Claude，它们作为 Provider/Adapter 接入同一个运行时，不新增第二套 Agent 服务。

@@ -635,7 +635,7 @@ If-Match: currentActiveVersionId
 | `agent_runs`               | id, session_id, parent_run_id, depth, definition_id, definition_version, status, input_hash, context_json, caused_by_run_id, lease_expires_at                                                                                                                 | 统一 Harness 的 run 状态、快照引用与租约                      |
 | `agent_events`             | run_id, seq, event_id, kind, payload_json, event_hash, emitted_at                                                                                                                                                                                             | append-only 事件链，恢复与审计依据                            |
 | `agent_tool_invocations`   | id, run_id, tool_id, tool_version, call_id, input_hash, output_hash, status, policy_rule                                                                                                                                                                      | 工具调用审计                                                  |
-| `agent_child_results`      | id, workflow_run_id, child_run_id, result_schema, result_hash, payload_json, novelty                                                                                                                                                                          | Coordinator 汇总的子 run 结果                                 |
+| `agent_child_results`      | id, workflow_run_id, child_run_id, result_schema, result_hash, payload_json, novelty                                                                                                                                                                          | 子 run 结果审计表（历史结构）                                 |
 | `agent_session_memory`     | session_id, through_run_id, source_hash, summary_json, facts_json, token_count                                                                                                                                                                                | 会话检查点；原始 run 与事件仍是权威来源                       |
 | `agent_approvals`          | id, run_id, tool_call_id, tool_id, status, requires_proof, input_hash, state_hash, content_hash, created_at, resolved_at                                                                                                                                      | 工具审批状态机；proof 单独落 `agent_approval_proofs`          |
 | `jobs`                     | id, type, payload_json, status, attempts, lease_until                                                                                                                                                                                                         | 持久任务                                                      |
@@ -2020,9 +2020,9 @@ Studio 与 Live2D 阶段共用唯一 `@agent2live/agent-runtime`：
 
 ```text
 AgentHarness
-├── RunCoordinator / Session
+├── RunState / Session
 ├── LoopEngine
-├── OrchestrationEngine（Coordinator + dispatch）
+├── PipelineRunner（运行时 pipeline + 子 run）
 ├── ContextAssembler / Session memory
 ├── ProviderGateways
 ├── ToolRegistry / PolicyEngine / ApprovalGate
@@ -2030,8 +2030,8 @@ AgentHarness
 └── RunStore / EventSink / ArtifactStore
 ```
 
-阶段只注册 `AgentDefinition`、工具白名单、投影与输出 schema；图层与绑定使用 `coordinator`
-定义动态派发分析、编辑与验证子 run。总体流程由 Harness 状态机驱动，模型不能跳过审批或直接
+阶段只注册 `AgentDefinition`、工具白名单、投影与输出 schema；图层与绑定使用 `pipeline`
+定义由运行时按固定阶段创建分析、编辑与验证子 run。总体流程由 Harness 状态机驱动，模型不能跳过审批或直接
 写业务文档，也不能创建第二套 Provider 循环。
 
 ### 9.3 Agent Loop
@@ -2119,8 +2119,7 @@ memory.propose_update
 采用“确定性阶段状态机 + Harness 内局部编排”：
 
 - 版本推进、锁定、阶段验收和桌宠交付是业务代码状态机，不交给模型决定。
-- 阶段 Agent 在 Harness 内运行；图层与绑定 Coordinator 通过 `orchestration.dispatch` 动态派发
-  子 run，配额、深度与预算由 `WorkflowDefinition` 约束。
+- 阶段 Agent 在 Harness 内运行；图层与绑定 pipeline 由运行时按声明代码创建子 run，阶段、并发与预算由 `PipelineAgentDefinition` 约束。
 - 每个子定义有独立输入输出 Schema；只有验证器与完成守卫通过才产出 proposal。
 - 编排运行时位于唯一 Harness 内，不在业务服务中新建 graph runtime。
 
@@ -2302,7 +2301,7 @@ SDK 的最终输出只有三类：
 
 1. `message`：给用户看的文字或动作意图。
 2. `proposal`：需要用户采纳的业务候选，只允许 depth 0 的运行产生。
-3. `child_result`：子 run 回传给 Coordinator 的结构化结果。
+3. `child_result`：子 run 回传给父 pipeline 的结构化结果。
 
 恢复状态不由运行输出承载，而是 durable `checkpoint` 事件与事件链。
 

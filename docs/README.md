@@ -42,6 +42,8 @@
 - [ADR 0010：领域优先的 Sidecar 目录](./decisions/0010-domain-oriented-sidecar-layout.md)
 - [ADR 0011：Agent 预算上限与耗尽中止](./decisions/0011-agent-budget-limits.md)
 - [ADR 0012：Agent Provider 步骤内重试](./decisions/0012-agent-provider-in-step-retry.md)
+- [ADR 0013：Live2D 绑定文档与 PSD2Live 绑定能力的真相源](./decisions/0013-live2d-rig-binding-source.md)
+- [ADR 0014：Agent 编排采用运行时 Pipeline](./decisions/0014-agent-pipeline-orchestration.md)
 
 ### 版本、契约与 API
 
