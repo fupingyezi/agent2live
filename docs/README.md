@@ -66,14 +66,14 @@
 - [M6：集成与门禁](./superpowers/plans/2026-11-27-phase2-m6-integration-gate.md)
 - [Phase 2 Live2D UI 优化](./superpowers/plans/2026-11-29-phase2-live2d-ui-optimization.md)
 
-Phase 2 M0–M6 已实现：Live2D 领域、四段工作台、E2E 与本地 `phase2:gate` 证据均已存在，最近
-一次本地 gate 结果为 pass。实施计划只保留为历史执行材料，不再代表待办状态。
+Phase 2 M0–M6 已实现：Live2D 领域、四段工作台与 E2E 均已存在。实施计划只保留为历史执行材料，
+不再代表待办状态。
 
 ### 历史执行顺序
 
 1. Phase 2 M0：Live2D 项目版本、可编辑文档、构建快照和 Live2D Harness 域注册。
 2. 按顺序执行 M1–M6。
-3. 每个 M 计划执行一次审查；最终以 `phase2:gate` 和 `handoff_ready` 证据结束。
+3. 每个 M 计划执行一次审查；最终以 `handoff_ready` 证据结束。
 
 Agent Harness 已按 [统一 Agent Harness 设计](./architecture/2026-11-28-agent-harness.md)
 完成核心实现并持续扩展；所有阶段只向同一个 Harness 追加定义、工具、快照解析和 base 校验，不
@@ -91,7 +91,7 @@ Agent Harness 已按 [统一 Agent Harness 设计](./architecture/2026-11-28-age
 | `docs/templates/`         | 架构、ADR 和实施计划模板   | 是           |
 | `docs/plans/`             | 历史实施材料与本地证据     | 否           |
 | `docs/superpowers/plans/` | 本地逐任务实施计划（历史） | 否           |
-| `docs/plans/evidence/`    | Gate 和 E2E 生成的证据     | 否           |
+| `docs/plans/evidence/`    | E2E 生成的证据             | 否           |
 | `docs/reviews/`           | 本地评审记录               | 否           |
 
 ## 4. 文档规则

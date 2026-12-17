@@ -4,7 +4,7 @@ import { ApiClient, type ArtProjectDto } from './helpers/api'
 import { goldenPromptState, makePng } from './helpers/seed'
 import { captureVisual, lintStudioTokens, scanAxe, resizeToBaseline, type AxePageResult } from './helpers/axe'
 import { evidenceRelativePath, writeEvidenceJson } from './helpers/evidence'
-import { UI_EVIDENCE_PAGES } from '../scripts/phase1-gate.mjs'
+import { UI_EVIDENCE_PAGES } from './helpers/ui-pages'
 
 const UI_PAGES = UI_EVIDENCE_PAGES
 

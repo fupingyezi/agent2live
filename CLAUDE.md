@@ -25,7 +25,7 @@ pnpm format                   # Prettier 格式化；format:check 只检查
 pnpm check:structure          # 目录完成态检查（无仓库级 routes/services、无平铺契约与测试）
 pnpm check:code-style         # 自研 AST 代码风格检查（见下方"强制代码风格"）
 pnpm token:lint               # 设计 token 检查（无裸色值等）
-pnpm check                    # 完整质量门：format + structure + code-style + agent-runtime + typecheck + test + gate
+pnpm check                    # 完整质量门：format + structure + code-style + agent-runtime + typecheck + test
 pnpm build                    # 构建全部 workspace 包
 pnpm api:openapi              # 生成 / 校验 docs/api/openapi.json
 pnpm native:electron          # 为 Electron 重编原生模块（better-sqlite3 等）
