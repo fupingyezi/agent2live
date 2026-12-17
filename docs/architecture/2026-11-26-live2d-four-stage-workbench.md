@@ -8,7 +8,7 @@
 
 > AI 运行时：立绘工作台、Live2D 立绘准备、图层和绑定助手全部使用唯一共享包
 > `@agent2live/agent-runtime`。阶段只注册 AgentDefinition、工具白名单、Skill 和输出 schema；
-> Harness 通过固定 DAG 编排分析、脚本、验证子 Agent，所有动态脚本必须在操作系统沙箱中运行。
+> Harness 通过固定 DAG 编排分析、宿主算子、确定性校验与验证子 Agent；默认图层像素拆分使用宿主固定算子，动态脚本只在显式逃生路径中使用操作系统沙箱。
 
 > 当前实现边界（2026-12-16）：
 >
@@ -420,10 +420,10 @@ AI 返回一张修改卡片：
 
 ## 9. 图层 AI 的完整 skill
 
-> 当前图层助手以 `@agent2live/agent-runtime` 的 `live2d.layers.optimize` 工作流运行。固定 DAG
-> 先并行分析图层、视觉差异和选区，再由 ScriptAuthor 生成一次性脚本，经 SandboxManager 执行，
-> 最后由确定性验证和视觉验证 Agent 复核。以下流程图是简化版本；实际 chunk、工具参数和 manifest
-> 均受 schema 约束。
+> 当前图层助手以 `@agent2live/agent-runtime` 的 `live2d.layers.optimize` 工作流运行（定义版本
+> `3.0.0`）。固定 DAG 先并行分析图层、视觉差异和选区，再由操作作者调用宿主固定算子并生成声明式
+> 操作，经宿主确定性 validate 阶段校验后，由视觉与语义验证 Agent 复核。以下流程图是简化版本；
+> 实际 chunk、工具参数与 manifest 均受 schema 约束。
 
 仓库内的 skill 是固定流程和约束，不是某个案例的脚本。实现放在
 `skills/psd-layer-canvas-assistant/`。
@@ -448,12 +448,11 @@ flowchart TD
   B --> C{"意图和影响范围足够明确？"}
   C -->|否| D["请求更小选区或确认目标层"]
   C -->|是| E["选择最小修改方案"]
-  E --> F["生成一次性脚本<br/>写入任务临时区，不进入仓库"]
-  F --> G["在隔离沙箱执行<br/>只读输入，返回 manifest/mask"]
-  G --> H["OCR / 视觉检验<br/>检查文字、边界、alpha 与合成差异"]
+  E --> F["调用宿主算子<br/>选区求交 / 色差拆分为同画布片段"]
+  F --> H["宿主 validate + 视觉/语义验证<br/>检查边界、alpha、图层顺序与预览差异"]
   H --> I{"全部断言通过？"}
-  I -->|否| J["根据证据微调脚本<br/>最多一轮可见重试"]
-  J --> G
+  I -->|否| J["根据证据修订操作/参数<br/>最多一轮可见重试"]
+  J --> F
   I -->|是| K["生成前后预览和修改卡片"]
   K --> L{"用户接受？"}
   L -->|否| M["拒绝或继续微调"]
@@ -474,31 +473,29 @@ flowchart TD
 若 OCR 没有可读文字，必须明确“文本身份不可确认”，继续使用 alpha、轮廓、颜色和用户选区，
 不能编造层名或根据图生图结果猜角色身份。
 
-### 9.4 一次性脚本契约
+### 9.4 宿主算子契约
 
-脚本默认使用 TypeScript/Node，但宿主不关心语言；只关心隔离执行和结构化返回。
+默认路径不允许编写或执行脚本，像素拆分只通过宿主固定算子完成：
 
-| 项目     | 约束                                                                          |
-| -------- | ----------------------------------------------------------------------------- |
-| 输入     | 当前 PSD 的只读快照、图层索引、选区 mask、历史 pinned/constraints、当前合成图 |
-| 写权限   | 仅允许写任务临时目录和返回文件                                                |
-| 网络     | 禁止；需要外部生成时必须退出脚本，由宿主创建单独且可见的生成候选              |
-| 依赖     | 只允许宿主预置的图像/PSD 库，不安装新包                                       |
-| 输出     | `live2d-layer-script/1` 操作列表、预览资产与 `sandbox-manifest/1` 输出清单    |
-| 超时     | 默认 120 秒；纯像素扫描和 IO 分别计时                                         |
-| 副作用   | 不直接写 PSD、不调用 PSD2Live、不更新数据库                                   |
-| 文件位置 | 应用临时目录中的随机任务目录；任务结束即清理                                  |
+| 项目   | 约束                                                                                                   |
+| ------ | ------------------------------------------------------------------------------------------------------ |
+| 输入   | 当前图层文档快照、目标图层、用户选区 mask、算子参数                                                    |
+| 算子   | `layer.intersect_mask`、`layer.split_by_color`（`ciede2000` / `luma` 策略）                            |
+| 输出   | 同画布片段像素/预览/蒙版资产、bbox/contentBbox/pixelCount 与 provenance                                |
+| 错误   | `LAYER_SPLIT_UNSUPPORTED` / `NO_REGION` / `MASK_OUTSIDE` / `ASSET_INVALID` / `LAYER_OPERATION_INVALID` |
+| 副作用 | 只登记本次运行内容寻址资产；不直接写 PSD、不调用 PSD2Live、不更新图层文档                              |
+| 归属   | 像素/预览来源 `live2d-layer-asset:<runId>`，mask 来源 `live2d-layer-mask:<runId>`                      |
 
-脚本不是项目资产。可以记录 skill 版本、输入 hash、manifest 和断言结果用于追溯，但不把原始
-脚本放进编辑文档、构建产物或仓库。
+脚本能力不作为默认图层助手路径；算子失败时返回 `operations: []` 并报告原因，不用其它信号
+硬拆。
 
-### 9.5 脚本输出与沙箱 manifest
+### 9.5 操作输出与资产清单
 
-图层脚本的输出是 `live2d-layer-script/1` 结构化结果：
+操作作者的输出是 `live2d-layer-script/2` 结构化结果：
 
 ```json
 {
-  "schemaVersion": "live2d-layer-script/1",
+  "schemaVersion": "live2d-layer-script/2",
   "operations": [
     {
       "type": "replace_layer_pixels",
@@ -512,7 +509,6 @@ flowchart TD
     { "type": "set_selection_result", "layerId": "layer-hand-skin", "maskAssetId": "mask-id" }
   ],
   "previewAssetIds": ["preview-asset-id"],
-  "sandboxRunId": "asr_id",
   "summary": "把选区内的暗色边缘改为相邻肤色"
 }
 ```
@@ -522,8 +518,8 @@ flowchart TD
 `replace_layer_pixels`、`set_selection_result` 等。真实 asset ID 由宿主在应用候选时校验归属，
 模型不能返回任意本地路径直接落盘。
 
-沙箱进程本身只产出 `sandbox-manifest/1`：`outputs[]`（name、mediaType、sha256、bytes、assetId）
-与 `notes[]`。脚本结果中的 assets 必须与该 manifest 对应，宿主再校验尺寸、hash 与图层范围。
+声明式操作引用的资产由本次宿主算子或生成工具登记；宿主在 validate 阶段核对资产登记、尺寸、
+PNG 类型、运行归属来源与图层范围，候选收尾阶段再次校验基底与目标层。
 
 ### 9.6 校验规则
 

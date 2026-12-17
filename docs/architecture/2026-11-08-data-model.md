@@ -890,7 +890,7 @@ Live2DProjectVersion。`active_version_id` 只决定用户当前打开的历史�
 | `preview_json`      | TEXT         | 是   | JSON                    | 试运行摘要                                                   |
 | `verification_json` | TEXT         | 是   | JSON                    | 探针/几何检查                                                |
 | `status`            | TEXT         | 是   | enum                    | `draft/preview_ready/approved/applied/rejected/stale/failed` |
-| `approval_id`       | TEXT NULL    | 否   |                         | UI proof                                                     |
+| `approval_id`       | TEXT NULL    | 否   |                         | 审批记录 ID                                                  |
 | `created_at`        | INTEGER      | 是   |                         |                                                              |
 | `applied_at`        | INTEGER NULL | 否   |                         |                                                              |
 
@@ -1222,7 +1222,7 @@ Live2DProjectVersion。`active_version_id` 只决定用户当前打开的历史�
 | `started_at`   | INTEGER      | 是   |               |                 |
 | `finished_at`  | INTEGER NULL | 否   |               |                 |
 
-### 9.6 `agent_approvals` 与 `agent_approval_proofs`
+### 9.6 `agent_approvals`
 
 `agent_approvals`：
 
@@ -1234,26 +1234,9 @@ Live2DProjectVersion。`active_version_id` 只决定用户当前打开的历史�
 | `tool_call_id`        | TEXT         | 是   |               | 模型工具调用 ID                   |
 | `tool_id`             | TEXT         | 是   |               |                                   |
 | `status`              | TEXT         | 是   | enum          | `pending/approved/denied/expired` |
-| `requires_proof`      | INTEGER      | 是   | 0/1           |                                   |
-| `input_hash`          | TEXT NULL    | 否   | 64 hex        |                                   |
-| `state_hash`          | TEXT NULL    | 否   | 64 hex        | 审批时的基底状态                  |
-| `content_hash`        | TEXT NULL    | 否   | 64 hex        | 候选内容                          |
+| `input_hash`          | TEXT NULL    | 否   | 64 hex        | 审批绑定的输入摘要                |
 | `created_at`          | INTEGER      | 是   |               |                                   |
 | `resolved_at`         | INTEGER NULL | 否   |               |                                   |
-
-`agent_approval_proofs`：
-
-| 字段           | 类型         | 必填 | 约束               | 说明                      |
-| -------------- | ------------ | ---- | ------------------ | ------------------------- |
-| `id`           | TEXT         | 是   | PK                 |                           |
-| `approval_id`  | TEXT         | 是   | FK agent_approvals |                           |
-| `tool_call_id` | TEXT         | 是   |                    |                           |
-| `state_hash`   | TEXT         | 是   | 64 hex             |                           |
-| `content_hash` | TEXT         | 是   | 64 hex             |                           |
-| `status`       | TEXT         | 是   | enum               | `minted/consumed/expired` |
-| `created_at`   | INTEGER      | 是   |                    |                           |
-| `expires_at`   | INTEGER      | 是   |                    |                           |
-| `consumed_at`  | INTEGER NULL | 否   |                    |                           |
 
 ### 9.7 `agent_child_results`
 
@@ -1536,8 +1519,6 @@ CREATE INDEX agent_tool_invocations_run
   ON agent_tool_invocations(run_id, started_at);
 CREATE INDEX agent_approvals_run
   ON agent_approvals(run_id, status);
-CREATE INDEX agent_approval_proofs_approval
-  ON agent_approval_proofs(approval_id, status);
 CREATE INDEX agent_child_results_workflow
   ON agent_child_results(workflow_run_id, created_at);
 CREATE INDEX agent_sandbox_runs_run
@@ -1592,7 +1573,6 @@ embedding model/revision 过滤列。
 | Job                  | `queued, leased, running, waiting_user, succeeded, failed, retrying, cancelled, unknown_outcome`                |
 | AgentRun             | `queued, running, waiting_approval, waiting_user, waiting_child, completed, failed, cancelled, unknown_outcome` |
 | AgentApproval        | `pending, approved, denied, expired`                                                                            |
-| AgentApprovalProof   | `minted, consumed, expired`                                                                                     |
 | AgentToolInvocation  | `prepared, pending_approval, started, succeeded, failed, denied`                                                |
 | AgentSandboxRun      | `succeeded, failed, timeout, limit_exceeded, manifest_invalid, unavailable`                                     |
 | AgentRunInput        | `queued, claimed, consumed`                                                                                     |

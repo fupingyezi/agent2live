@@ -72,7 +72,7 @@ interface AgentHarness {
   steer(runId: string, text: string): Promise<void>
   injectContext(runId: string, text: string): Promise<void>
   answerUser(runId: string, answers): Promise<void>
-  decideApproval(approvalId, decision): Promise<{ proofId: string | null }>
+  decideApproval(approvalId, decision): Promise<void>
   subscribe(runId, afterSeq?, signal?): AsyncIterable<AgentStreamItem>
   awaitTerminal(runId, signal?): Promise<AgentRunRecord>
   close(): Promise<void>

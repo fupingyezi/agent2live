@@ -637,7 +637,7 @@ If-Match: currentActiveVersionId
 | `agent_tool_invocations`   | id, run_id, tool_id, tool_version, call_id, input_hash, output_hash, status, policy_rule                                                                                                                                                                      | 工具调用审计                                                  |
 | `agent_child_results`      | id, workflow_run_id, child_run_id, result_schema, result_hash, payload_json, novelty                                                                                                                                                                          | 子 run 结果审计表（历史结构）                                 |
 | `agent_session_memory`     | session_id, through_run_id, source_hash, summary_json, facts_json, token_count                                                                                                                                                                                | 会话检查点；原始 run 与事件仍是权威来源                       |
-| `agent_approvals`          | id, run_id, tool_call_id, tool_id, status, requires_proof, input_hash, state_hash, content_hash, created_at, resolved_at                                                                                                                                      | 工具审批状态机；proof 单独落 `agent_approval_proofs`          |
+| `agent_approvals`          | id, run_id, tool_call_record_id, tool_call_id, tool_id, status, input_hash, created_at, resolved_at                                                                                                                                                           | 工具审批状态机；决定绑定调用记录与输入摘要                    |
 | `jobs`                     | id, type, payload_json, status, attempts, lease_until                                                                                                                                                                                                         | 持久任务                                                      |
 | `job_events`               | id, job_id, seq, type, payload_json, created_at                                                                                                                                                                                                               | SSE 可重放事件                                                |
 | `outbox`                   | id, topic, payload_json, published_at                                                                                                                                                                                                                         | 跨模块可靠通知                                                |
@@ -1703,7 +1703,7 @@ rig.apply_proposal
 rig.undo
 ```
 
-其中 `rig.apply_proposal` 必须携带 UI 在用户点击“采用这个效果”后生成的一次性 approval proof；该 proof 绑定 proposalId、baseStateHash 和操作摘要。模型工具上下文不能生成或伪造 proof，因此不能在一次推理中自行连续调用 `compile → apply`。
+其中正式应用必须经本地 UI 审批/采用后执行；审批记录绑定调用记录、状态基底与操作摘要，模型不能绕过审批自行连续调用 `compile → apply`。
 
 #### 安全约束
 
@@ -2266,7 +2266,7 @@ interface AgentHarness {
   steer(runId: string, text: string): Promise<void>
   injectContext(runId: string, text: string): Promise<void>
   answerUser(runId: string, answers): Promise<void>
-  decideApproval(approvalId, decision): Promise<{ proofId: string | null }>
+  decideApproval(approvalId, decision): Promise<void>
   subscribe(runId, afterSeq?, signal?): AsyncIterable<AgentStreamItem>
   awaitTerminal(runId, signal?): Promise<AgentRunRecord>
   close(): Promise<void>
@@ -3216,7 +3216,7 @@ requestId 由 API 网关生成；traceId 由 renderer 发起操作时生成，�
 
 默认禁止记录：
 
-- API key、OAuth token、本地 API token、Agent approval proof。
+- API key、OAuth token、本地 API token、审批绑定材料。
 - Prompt 正文、聊天正文、记忆正文、Agent 最终回答全文。
 - 文件内容、PSD layer 像素、纹理、图片 base64。
 - 完整 shell 命令、diff、Forward 请求/响应 body。

@@ -47,7 +47,7 @@
 ```text
 packages/agent-runtime/
   src/
-    approvals/       审批行与 proof
+    approvals/       审批行与用户决定
     budget/          预算账本与预算解析
     context/         投影装配与 token 估算
     events/          事件发射与持久事件信封
@@ -329,9 +329,15 @@ PipelineAgentDefinition
   `CONTEXT_BUDGET_EXCEEDED`。Provider 返回 400/422 上下文超限时触发一次反应式折叠重试。
 - 历史压缩：历史超过解析上限的 85% 时，较早的工具结果折叠为固定占位文本，最近 4 条保留原文；
   同一步骤内较早的纯文本 assistant 消息也折叠为固定占位，最近 2 条保留，带 toolCalls 的
-  assistant 消息不折叠。触顶导致装配失败时按上述顺序强制折叠并重试。
+  assistant 消息不折叠。触顶导致装配失败时按上述顺序强制折叠并重试。定义通过
+  `compactionStrategy: 'clear' | 'summary'` 选择策略；`summary` 用模型把最老消息段压成结构化摘要，
+  保留最近两条原文，摘要调用受 run 预算/墙钟/取消约束，连续失败达到 3 次按
+  `CONTEXT_BUDGET_EXCEEDED` 终止；Provider 声明 `contextManagement` 时可在能力允许时走服务端清理。
+  压缩由 `ContextManager` 统一选择策略与 token 校准，token 估算优先使用 Provider usage 校准阈值。
 - 每次截断记录审计事件：媒体截断与历史裁剪写 `context.truncated`（裁剪原因 `history_trimmed`），
-  折叠工具结果写 `context.compacted`，折叠 assistant 消息写 `context.assistant_compacted`。
+  折叠工具结果写 `context.compacted`，折叠 assistant 消息写 `context.assistant_compacted`，
+  摘要压缩写 `context.summarized`（带被替换消息的 seq/角色/hash 与 sourceHash，重放按事件载荷
+  还原模型可见摘要消息）。
 
 多 Agent 聚合：
 
@@ -635,10 +641,10 @@ type AgentChunk =
 
 持久性分级由 chunk kind 静态决定，信封不携带持久性字段：
 
-| 分级      | kinds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | 存储                                               |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| durable   | `tool.call.requested`、`tool.call.prepared`、`tool.call.decided`、`tool.call.started`、`tool.call.completed`、`tool.result`、`operation.started`、`operation.updated`、`operation.finished`、`user.message`、`assistant.message`、`output.rejected`、`proposal`、`child.result`、`checkpoint`、`budget.warning`、`budget.exhausted`、`context.truncated`、`context.compacted`、`context.assistant_compacted`、`skill.loaded`、`session.compacted`、`pipeline.stage.started`、`pipeline.stage.completed`、`api.retry`、`usage`、`error` | 逐条追加到 `agent_events`                          |
-| ephemeral | `message.delta`、`status`、`reasoning.delta`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 合并后落 `agent_messages`，原始 delta 不单独持久化 |
+| 分级      | kinds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | 存储                                               |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
+| durable   | `tool.call.requested`、`tool.call.prepared`、`tool.call.decided`、`tool.call.started`、`tool.call.completed`、`tool.result`、`operation.started`、`operation.updated`、`operation.finished`、`user.message`、`assistant.message`、`output.rejected`、`proposal`、`child.result`、`checkpoint`、`budget.warning`、`budget.exhausted`、`context.truncated`、`context.compacted`、`context.assistant_compacted`、`context.summarized`、`skill.loaded`、`session.compacted`、`pipeline.stage.started`、`pipeline.stage.completed`、`api.retry`、`usage`、`error` | 逐条追加到 `agent_events`                          |
+| ephemeral | `message.delta`、`status`、`reasoning.delta`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | 合并后落 `agent_messages`，原始 delta 不单独持久化 |
 
 durable chunk 是审计链与恢复依据，不可丢弃；ephemeral chunk 只服务实时 UI 与流式渲染。
 
@@ -681,7 +687,6 @@ interface ToolSpecification<Input, Output> {
   sideEffect: 'none' | 'read' | 'proposal' | 'workspace-write' | 'external'
   approval: 'never' | 'policy' | 'always'
   scope?: ToolScope
-  proof?: 'none' | 'required'
   timeoutMs: number
   maxOutputBytes: number
   concurrency: 'safe' | 'exclusive'
@@ -710,7 +715,7 @@ interface ToolSpecification<Input, Output> {
   `prompt-sync-proposal/1`、`artwork-generation-result/1`
 - 立绘准备：`live2d-preparation-audit/1`、`live2d-preparation-plan/1`、
   `live2d-preparation-ready-art/1`、`live2d-board-prompt/1`、`live2d-board-generation/1`
-- 图层：`live2d-layer-agent-proposal/1`、`live2d-layer-analysis/1`、`live2d-layer-script/1`、
+- 图层：`live2d-layer-agent-proposal/2`、`live2d-layer-analysis/1`、`live2d-layer-script/2`、
   `live2d-layer-verification/1`，以及导入与分解使用的图层文档 / 分解 schema
 - 绑定：`live2d-rig-agent-proposal/1`、`live2d-rig-analysis/1`、`live2d-rig-edit/1`、
   `live2d-rig-verification/1`
@@ -720,18 +725,21 @@ interface ToolSpecification<Input, Output> {
 
 ### 6.4 工具流水线扩展点
 
-固定校验顺序保持不变（版本、schema、权限、作用域、base、approval proof）。Harness 在流水线
+固定校验顺序保持不变（版本、schema、权限、作用域、base、按需审批与审批后重验）。Harness 在流水线
 两处提供宿主级 hook：
 
-- `onPreExecute`：校验通过之后、执行之前。用于指标采集、输入快照与外部审计。
-- `onPostExecute`：输出 schema 校验之后、结果离开 registry 之前。用于记录结果摘要与审计。
+- `preExecute` / `postExecute` / `result`：typed `ToolHook` 覆盖执行前、执行后与冻结结果观察；
+  `postExecute` 可返回结构化 block、替换成功输出或追加有界 `additionalContexts`。
+- 单调 `ToolGuard.guard`：只返回统一 deny 或 abstain，拒绝后不可被后续 hook 撤销。
+- 工具失败统一归一化为 `AgentRuntimeError`，模型只看到 `{ ok, code, detail }` 安全摘要，
+  完整 `diagnostics` 仅进入 `agent_tool_invocations.diagnostics_json` 审计行。
+- `projectContent` / `finalizeContent`：工具自有的模型可见投影与最终内容不变量；替换后的输出
+  仍受序列化、字节上限与 `outputSchema` 约束。
 
 约束：
 
-- hook 是只读观察者：参数只有工具 id、版本、输入/输出与工具上下文，不能替换输入或输出；
-  需要裁剪模型可见结果时使用 definition 的 `toolResultModelVisibleBytes`，而不是 hook。
 - hook 由 sidecar 装配时注册，不进入 AgentDefinition，不暴露给模型。
-- hook 异常按 fail closed 处理：本次工具调用失败并返回 `TOOL_EXECUTION_BLOCKED`，不吞错继续。
+- hook 异常按 fail closed 处理：归一化为结构化工具错误，不吞错继续。
 - hook 不得改变工具类别、审批等级或副作用声明。
 
 完成守卫与工具 hook 分离：hook 关注单次执行，完成守卫关注 run 能否交付最终输出（§5.2.3）。
@@ -817,24 +825,32 @@ run-root/
 
 ### 9.1 图层优化 pipeline
 
-`live2d.layers.optimize` 是固定阶段 pipeline（定义版本 `2.0.0`）：
+`live2d.layers.optimize` 是固定阶段 pipeline（定义版本 `3.0.0`）：
 
 ```text
 analyze（并行 3 个子 run）
   analyze.structure / analyze.visual / analyze.selection
         ↓ 汇总分析结果
 script（1 个子 run）
-  script.author → LayerScript（类型化图层操作 + 预览资产）
+  script.author → LayerScript（live2d-layer-script/2；宿主固定算子 + 声明式操作 + 预览资产）
         ↓ 仅当 script 完成且 operations 非空
+validate（宿主确定性阶段，无模型子 run）
+  operation / asset / evidence / run scope 校验
+        ↓ 校验通过
 verify（并行 2 个子 run）
-  verify.deterministic / verify.visual
+  verify.visual / verify.semantic
         ↓
 pipeline 确定性最终化 → LayerProposal → 用户审批 → Live2DEditRun
 ```
 
+script 默认路径使用宿主算子 `layer.intersect_mask` 与 `layer.split_by_color`，不调用
+`sandbox.*` 工具；算子输出同画布片段、蒙版与运行归属 provenance。validate 阶段复用
+`operation-validator` 的批次与证据校验，空操作/失败/校验不合法直接返回 `operations=[]` 的
+阻塞提案且不启动 verify；adapter 收尾继续执行 base hash、目标层范围与候选状态等防御性校验。
+
 个别 analyze 或 verify 子 run 失败按 `continue_degraded` 语义处理：失败子 run 进入 `degradedBy`；
-script 未完成或操作数为 0 时跳过 verify 并返回 `operations=[]` 的阻塞提案；验证未全部通过同样不产出
-可应用操作。adapter 继续执行 base hash、操作作用域、验证子 run 与候选状态等二次门禁。
+script 未完成或操作数为 0 时跳过 validate/verify 并返回 `operations=[]` 的阻塞提案；验证未全部
+通过同样不产出可应用操作。
 
 ### 9.2 绑定优化 pipeline
 
@@ -882,7 +898,7 @@ Harness 不把 run 当作发起后只能等待的黑盒。run 期间存在三类
 - 调用时 run 进入 `waiting_user`；用户回答后继续。超时且存在默认值时按默认值继续，结果标记
   `usedDefault=true`；无默认值则步骤失败，错误码 `AGENT_ASK_TIMED_OUT`。
 - 问答与答案都是持久结构化事件。答案作为用户上下文参与后续步骤，不作为系统指令。
-- ask_user 不替代审批：L3/L4 动作仍走 approval 流程，问答结果不能充当 approval proof。
+- ask_user 不替代审批：需要审批的动作仍走 approval 流程，问答结果不能替代审批或改变工具授权。
 - 调试对话这类交互式定义使用 `ambiguityPolicy: 'ask'`；完成 proposal 或失败结果中的
   `openQuestions` 由运行面板展示，不能只写入事件链而丢失消费端。
 
@@ -914,7 +930,7 @@ AgentDefinition 声明 `ambiguityPolicy`：
   携带 `openQuestions`，业务把问题展示给用户后重新发起。
 - `ask`：definition 已启用 `agent.ask_user` 时改为运行中提问。
 
-### 10.4 审批决策与 proof
+### 10.4 审批决策
 
 审批是工具执行流水线中的挂起点（§6.4），不是模型可以绕过的建议。
 
@@ -928,15 +944,13 @@ create(pending) → approved | denied | expired
 - `approved`：工具执行；`denied`：工具不执行，结果为结构化 denial，loop 继续（模型可换策略）。
 - `expired`：超过 definition 的 `approvalTimeoutMs` 未决即视为拒绝，错误码
   `TOOL_APPROVAL_DENIED`；不得无限期阻塞 run。
-- 审批与问答分离：`agent.ask_user` 的答案不能充当 approval；审批 proof 不能被模型生成或代签。
-
-L4 级动作（提交正式版本、桌宠交付等）要求一次性 proof：
-
-- proof 的 `stateHash` 与候选内容 hash 由**服务端**在审批请求时计算并落库，客户端只提交
-  approve/deny 决定，不提交任何权威 hash。
-- proof 由服务端铸造，绑定 toolCall、stateHash 与候选内容 hash；单次消费，消费后写审计；重放或
-  改绑即失败。
-- 审批结果、proof id、决策者与时间进入 `agent_approvals` 与审计事件；不记录 proof 明文。
+- 审批与问答分离：`agent.ask_user` 的答案不能替代 approval，也不能改变工具授权。
+- 审批行绑定 `toolCallRecordId`、`toolCallId`、`inputHash` 与审批决定；客户端只提交
+  approve/deny 决定，不提交服务端绑定字段。
+- 批准返回后必须重验 scope/base 与权限，并在启动前再次检查中断；等待期间状态漂移时按当前
+  策略拒绝，批准不能覆盖拒绝结果。
+- 审批结果与处理时间进入 `agent_approvals` 与审计事件；`decideApproval` 只返回决定结果，
+  不铸造额外证明。正式写操作仍由候选接受 UI 完成，工具 handler 不直接 commit。
 
 ## 11. 审计模型
 
@@ -965,7 +979,7 @@ UI 文本 token delta 可以合并保存，避免无意义碎片；任何能驱�
 用户消息与转向指示、工具结果，以及当次生效的工具 schema 集（schemaHash）。给定 `agent_events`
 与输入快照引用，必须能离线重建发送给模型的请求并比对 hash。
 
-脱敏：审计与日志不记录 secret、approval proof 明文、完整 Prompt、工具大输出或文件内容；
+脱敏：审计与日志不记录 secret、审批绑定材料、完整 Prompt、工具大输出或文件内容；
 需要追踪时记录 hash、字节数与摘要。
 
 ## 12. 数据归属
@@ -980,7 +994,7 @@ Harness 包只定义接口，Sidecar 实现：
 - `agent_sandbox_runs`
 - `agent_skill_bindings`、`agent_skills`
 - `agent_run_inputs`（durable steer/inject inbox）
-- `agent_approvals`、`agent_approval_proofs`
+- `agent_approvals`
 - `agent_child_results`（父 run、child run、result schema/hash、payload、novelty）
 - `agent_session_memory`、`agent_session_images`（会话检查点与其来源图片索引）
 
@@ -1136,8 +1150,8 @@ proposal schema，再创建 `Live2DEditRun`。`Live2DEditRun.agent_run_id` 必�
   跨 run 按事件表插入顺序。
 - Pipeline：阶段顺序与并行、预算共享、子 run 幂等、`pipeline.stage.*` 事件、恢复去重、
   子 run 失败/取消/未知结果语义、取消级联。
-- Policy / Approval：白名单外拒绝、sideEffect 决策、scope/base 校验、warning 档工具冻结、
-  拒绝与超时、proof 绑定与单次消费、proof 不可由模型生成。
+- Policy / Approval：白名单外拒绝、sideEffect 决策、scope/base 校验、按需审批、拒绝与超时、
+  审批后 scope/base/权限重验与取消检查、决定绑定调用记录且不可由模型绕过。
 - Tool hooks / Completion guard：宿主 hook 只读、异常 fail closed；宿主与编排守卫并行、
   任一拒绝即拒绝、异常归一为 `AGENT_COMPLETION_GUARD_FAILED`。
 - Skill：hash 变化、越界文件、超大上下文、未授权工具。
@@ -1162,7 +1176,7 @@ proposal schema，再创建 `Live2DEditRun`。`Live2DEditRun.agent_run_id` 必�
 1. Harness 核心、Provider tool protocol、Chunk/Event、ContextAssembler 与上下文预算、单 Agent Loop。
 2. SQLite/Job/SSE Host Adapter、审计、恢复与 base 重验、ask_user / steer / injectContext、
    checkpoint 发射与重放验证。
-3. 策略与审批核心：PolicyEngine、sideEffect/scope/base 决策、approval 生命周期与 proof、
+3. 策略与审批核心：PolicyEngine、sideEffect/scope/base 决策、approval 生命周期与审批后重验、
    脱敏；在此之前沙箱、编排与 Skill 不得自行发明权限逻辑。
 4. macOS 动态脚本沙箱（消费策略与审批契约）。
 5. 多 Agent 编排运行时（pipeline runner、子 run、child result、共享预算、级联取消）。
@@ -1184,10 +1198,10 @@ proposal schema，再创建 `Live2DEditRun`。`Live2DEditRun.agent_run_id` 必�
 - 任一子 Agent 失败或输出不合格时，不能产生可直接应用的正式候选。
 - 每次 Provider 请求可从持久事件离线重建并比对 hash，工具 schema 集以 schemaHash 记录。
 - 上下文投影有版本与 hash；截断与超预算失败都有审计事件。
-- ask_user、转向与补充上下文有界、可恢复且不能提升权限；问答结果不能充当 approval proof。
+- ask_user、转向与补充上下文有界、可恢复且不能提升权限；问答结果不能替代审批。
 - 工具执行前由 PolicyEngine 统一判定权限；需要确认的动作挂起为 `waiting_approval`，拒绝与超时
   都有稳定错误码与审计记录。
-- L4 级 proof 由服务端铸造、单次消费、不可由模型代签；审计不记录 proof 明文。
+- 审批决定绑定调用记录与调用 ID；批准后重验 scope/base/permission 与中断，审批不铸造额外 proof。
 - checkpoint 在每一步边界落库；进程重启后按中断分类表恢复或收敛，有副作用中断标
   `unknown_outcome`，不自动重放。
 - pipeline 父 run 等待子 run 时状态为 `waiting_child`；子 run 输出只能是 child result，proposal 只由

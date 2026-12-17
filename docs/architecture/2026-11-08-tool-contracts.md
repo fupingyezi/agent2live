@@ -18,14 +18,19 @@
 - 内置/条件工具：`artifact.read`、`agent.tool_result.read`、`agent.ask_user`、
   `skill.read_reference`、`skill.read_instructions`。
 - 阶段工具：`document.read`、`selection.inspect`、`layer.locate`、`layer.preview`、
-  `asset.generate`、`layers.import_psd`、`layers.decompose`、`sandbox.execute_script`、
+  `layer.crop`、`layer.intersect_mask`、`layer.split_by_color`、`asset.generate`、
+  `layers.import_psd`、`layers.decompose`、`sandbox.execute_script`、
   `sandbox.append_script`、`rig.read_state`、`rig.preview_proposals`、`image.inspect`、
   `image.observe`、`image.generate`、`live2d.board.generate`。
 - 权限：definition 的 `allowedTools` 决定可见工具；runtime 再按 `sideEffect`、`approval`、
   `scope` 与 `permission_policies` 的能力判定 allow/deny/require_approval。
 - 结果：单条工具输出上限约 199 KB；单条 assistant 消息的工具结果共享 200 KB 模型可见预算，
   超限折叠为可回读占位。durable `tool.result` 保存完整结果，`agent.tool_result.read` 回读。
-- 扩展点：`HarnessDeps.toolHooks` 的 `onPreExecute` / `onPostExecute` 只读观察；完成守卫
+- 工具失败拆成模型可见的 `{ ok, code, detail }` 摘要与仅审计的 `diagnostics`；宿主错误由注入的
+  `ToolErrorNormalizer` 归一为 `AgentRuntimeError`。
+- 扩展点：`HarnessDeps.toolHooks` 的 typed `preExecute` / `postExecute` / `result` 与单调
+  `ToolGuard` 组成执行流水线（prepare → authorize → preExecute → guard → execute →
+  projectContent → postExecute → finalizeContent → result）；完成守卫
   `HarnessDeps.completionGuard` 在最终输出前执行。
 
 下文 §4–§12 的工具 ID 是产品目录草案，未全部注册；实现以本节与实际定义的 `allowedTools`
@@ -102,16 +107,16 @@ Harness 内置工具提供的能力已在本节列出。
 
 ### 2.3 工具类别
 
-| 类别          | 行为                       | 是否可由 Agent 自动调用   |
-| ------------- | -------------------------- | ------------------------- |
-| `query`       | 只读查询                   | 是                        |
-| `compute`     | 只算结果，不修改           | 是                        |
-| `proposal`    | 生成候选/提案              | 是                        |
-| `artifact`    | 写入 staging/Blob/Job      | 是，但产物不自动交付      |
-| `commit`      | 修改正式版本               | 需要确认或 approval proof |
-| `external`    | 调用付费/联网服务          | 取决于用户策略            |
-| `user-only`   | 删除、桌宠交付、最终审批等 | 否                        |
-| `system-only` | 调度器、迁移、恢复         | 否                        |
+| 类别          | 行为                       | 是否可由 Agent 自动调用 |
+| ------------- | -------------------------- | ----------------------- |
+| `query`       | 只读查询                   | 是                      |
+| `compute`     | 只算结果，不修改           | 是                      |
+| `proposal`    | 生成候选/提案              | 是                      |
+| `artifact`    | 写入 staging/Blob/Job      | 是，但产物不自动交付    |
+| `commit`      | 修改正式版本               | 需要确认或 approval     |
+| `external`    | 调用付费/联网服务          | 取决于用户策略          |
+| `user-only`   | 删除、桌宠交付、最终审批等 | 否                      |
+| `system-only` | 调度器、迁移、恢复         | 否                      |
 
 ## 3. 权限与审批
 
@@ -122,7 +127,7 @@ Harness 内置工具提供的能力已在本节列出。
 1. **definition 白名单**：`AgentDefinition.allowedTools` 是模型可见工具的上限，白名单外工具在
    prepare 阶段直接 `AGENT_TOOL_NOT_ALLOWED`。
 2. **工具声明**：`sideEffect`（`none/read/proposal/workspace-write/external`）、`approval`
-   （`never/policy/always`）、可选 `scope` 与 `proof` 决定策略输入。
+   （`never/policy/always`）与可选 `scope` 决定策略输入。
 3. **工作区能力**：`permission_policies` 按 `files/commands/network/external_apps/pet/diagnostics`
    保存 `allow/ask/deny`，扩展启用与自定义 HTTP 工具复用这套能力判定。
 
@@ -131,14 +136,14 @@ Harness 内置工具提供的能力已在本节列出。
 
 ### 3.2 Approval Levels（L0–L5，与实施计划的 A1–A7 编号无关）
 
-| 等级 | 含义                                              |
-| ---- | ------------------------------------------------- |
-| `L0` | 只读，无确认                                      |
-| `L1` | 生成本地计算结果或候选，无正式修改                |
-| `L2` | 创建 Job/临时 Artifact，消耗本地或外部资源        |
-| `L3` | 用户点击确认后提交正式版本                        |
-| `L4` | 必须由 UI 生成一次性 approval proof，模型不可代签 |
-| `L5` | 仅本地操作者/UI 可执行的动作，不注册给编码 Agent  |
+| 等级 | 含义                                             |
+| ---- | ------------------------------------------------ |
+| `L0` | 只读，无确认                                     |
+| `L1` | 生成本地计算结果或候选，无正式修改               |
+| `L2` | 创建 Job/临时 Artifact，消耗本地或外部资源       |
+| `L3` | 用户点击确认后提交正式版本                       |
+| `L4` | 必须由本地 UI 审批后执行，模型不可代签           |
+| `L5` | 仅本地操作者/UI 可执行的动作，不注册给编码 Agent |
 
 ### 3.3 Risk Classes
 
@@ -295,10 +300,12 @@ ModelBuild 冻结的 PSD 和图层状态，不重新读取当前文档或 active
 ### 6.1 `live2d.layers.optimize` Pipeline
 
 该工作流由唯一 `@agent2live/agent-runtime` Harness 的 pipeline runner 执行。阶段顺序固定在定义
-代码中：3 个并行 `live2d.layers.analyze` 子 run、1 个 `live2d.layers.script` 子 run，脚本产生
-非空操作后运行 2 个并行 `live2d.layers.verify` 子 run；子 run 的最终输出受各自 schema 约束，
-父 pipeline 对最终 proposal 做 schema 校验。所有 chunk、tool call 和最终 proposal 受 schema
-约束；自由文本不能驱动文档变更。
+代码中：3 个并行 `live2d.layers.analyze` 子 run、1 个 `live2d.layers.script` 子 run（只使用宿主
+算子 `layer.intersect_mask` / `layer.split_by_color` 与声明式操作），脚本产生非空操作后进入
+宿主确定性 `validate` 阶段（operation/asset/evidence/run scope 校验），通过后才运行 2 个并行
+`live2d.layers.verify` 子 run（`verify.visual` / `verify.semantic`）；子 run 的最终输出受各自
+schema 约束，父 pipeline 对最终 proposal 做 schema 校验。所有 chunk、tool call 和最终 proposal
+受 schema 约束；自由文本不能驱动文档变更。
 
 输入的画布选区必须保留不规则轮廓和 holes。允许的 patch 类型：
 
@@ -429,8 +436,7 @@ UI 必须先渲染 `headline / visibleChanges / beforeAfter`，`technicalDetails
 
 约束：
 
-- `approvalProof` 只能由用户查看预览后点击“采用这个效果”生成。
-- proof 绑定 editRunId、stateHash、候选内容 hash，单次使用。
+- 正式写入必须经本地 UI 审批/采用；审批记录绑定调用与输入摘要，不提供模型代签通道。
 - CAS 失败返回 `RIG_STATE_CHANGED`。
 - 成功后写 Binder snapshot、Live2DRigDocument 编辑操作和 audit。
 
@@ -574,7 +580,7 @@ Agent 在 run 内向本地操作者提问。约束：
 - 问题必须是结构化列表：单选、确认或短文本，带可选默认值；不接收自由大段输入。
 - run 进入 `waiting_user`，用户回答后继续。超时且存在默认值时按默认值继续，结果标记
   `usedDefault=true`；无默认值则步骤失败，错误码 `AGENT_ASK_TIMED_OUT`。
-- 答案进入 run 上下文，不写任何文档；不能替代 approval proof，也不能改变工具授权。
+- 答案进入 run 上下文，不写任何文档；不能替代审批，也不能改变工具授权。
 
 ## 12. Binder Adapter 工具
 
@@ -605,7 +611,7 @@ call envelope
   → allowedTools check
   → JSON parse + Zod input validation + input hash
   → PolicyEngine sideEffect/scope/base/approval decision
-  → approval / proof (if required)
+  → approval（按需）→ 执行前 scope/base/权限重验与中断检查
   → onPreExecute host hooks
   → execute with timeout and AbortSignal
   → output Schema + JSON serialization + maxOutputBytes validation

@@ -351,7 +351,7 @@ manifest、输入 hash 与验收证据。
 | 默认 Binder | PSD2Live，应用管理的隔离进程/MCP                                      |
 | 持久输出    | 当前绑定文档、Binder 快照、ModelBuild 和 ModelArtifact                |
 | 默认模式    | AgentHarness 多 Agent：AI 先预览，用户采用后写入绑定文档              |
-| 安全边界    | 受控 `rig.*` 工具、approval proof、CAS                                |
+| 安全边界    | 受控 `rig.*` 工具、审批、CAS                                          |
 
 ```mermaid
 sequenceDiagram
@@ -803,7 +803,7 @@ flowchart TD
 | 分层             | agentRunId、See-through provider/参数、PSD asset、Live2DEditRun、Live2DLayerDocument 编辑操作                 |
 | PSD 图层         | 输入图层、选区、pinned、sandbox script hash/manifest、前后预览、BindingReadyPsd hash、编辑历史和本页验收      |
 | 绑定             | ArtVersion、Live2DLayerDocument、BindingReadyPsd、Live2DRigDocument、CanvasTransform、Binder 版本、ModelBuild |
-| AI 修绑          | agentRunId、proposal schema/hash、baseStateHash、preview、approval proof、编辑操作和 apply 结果               |
+| AI 修绑          | agentRunId、proposal schema/hash、baseStateHash、preview、审批、编辑操作和 apply 结果                         |
 | 桌宠交付         | Phase 3：Core/runtime 版本、ModelArtifact、`handed_off_at`、`handoff_target=pet`、交付审计                    |
 | Direct           | Messages、记忆抽取状态、MemoryItem                                                                            |
 | Forward          | 仅 transport metrics 和错误码；不保存正文                                                                     |
