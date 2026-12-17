@@ -5,13 +5,15 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import type Database from 'better-sqlite3'
-import { hashCanonical, newId } from '@agent2live/contracts'
+import { newId } from '@agent2live/contracts'
 import {
   createAgentHarness,
   defineTool,
   type AgentDefinition,
   type AgentHarness,
   type AgentStreamItem,
+  type ChildAgentDefinition,
+  type PipelineAgentDefinition,
   type SandboxBackend
 } from '@agent2live/agent-runtime'
 import { buildApp } from '../../../app/app'
@@ -59,39 +61,43 @@ const echoDefinition: AgentDefinition = {
   toolWorkflow: [{ toolId: 'test.echo', input: {} }]
 }
 
-const coordinatorDefinition: AgentDefinition = {
-  id: 'test.coordinator',
+const echoChildDefinition: ChildAgentDefinition = {
+  id: 'test.echo.child',
   version: '1.0.0',
-  kind: 'coordinator',
-  systemPolicy: 'dispatch one tool child, then return the fixed result',
-  allowedTools: ['orchestration.dispatch'],
+  kind: 'child',
+  systemPolicy: 'return the fixed child result',
+  allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
-  proposalSchema: 'test-coordinator-proposal/1',
+  proposalSchema: 'test-echo-child/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  orchestration: {
-    name: 'test.coordinator',
-    allowedChildDefinitionIds: ['test.echo'],
-    nodeQuotas: { agent: 1 },
-    maxDepth: 2,
-    maxNodes: 2,
-    maxConcurrentReadOnly: 1
-  },
-  limits: {
-    maxWallTimeMs: 30_000,
-    tokenBudget: 10_000
-  }
+  limits: { maxWallTimeMs: 30_000 }
 }
 
-const dispatchArgumentsJson = JSON.stringify({
-  nodeType: 'agent',
-  definitionId: 'test.echo',
-  definitionVersion: '1.0.0',
-  label: 'worker',
-  task: 'run the fixed echo tool',
-  context: {},
-  writesCandidate: false
-})
+const pipelineDefinition: PipelineAgentDefinition = {
+  id: 'test.pipeline',
+  version: '1.0.0',
+  kind: 'pipeline',
+  outputSchema: z.object({ ok: z.boolean() }).strict(),
+  proposalSchema: 'test-pipeline-proposal/1',
+  limits: { maxWallTimeMs: 30_000, tokenBudget: 10_000 },
+  allowedChildren: [{ definitionId: echoChildDefinition.id, definitionVersion: echoChildDefinition.version }],
+  pipeline: async (ctx) => {
+    const result = await ctx.stage('run', () =>
+      ctx.runAgent('slot.worker', {
+        definitionId: echoChildDefinition.id,
+        definitionVersion: echoChildDefinition.version,
+        task: 'run the fixed echo child',
+        context: {},
+        label: 'worker'
+      })
+    )
+    const payload = result.result?.payload
+    return payload !== null && typeof payload === 'object' && 'ok' in payload
+      ? (payload as { ok: boolean })
+      : { ok: false }
+  }
+}
 
 interface TestRuntime {
   harness: AgentHarness
@@ -104,25 +110,13 @@ function testServices(
   wrapHarness?: (harness: AgentHarness) => AgentHarness
 ): TestRuntime {
   const store = createAgentStore({ db, clock: systemClock })
-  let coordinatorStep = 0
   const inner = createAgentHarness({
-    definitions: [echoDefinition, coordinatorDefinition],
+    definitions: [echoDefinition, echoChildDefinition, pipelineDefinition],
     toolGateway: { list: () => [echoTool] },
     providerGateways: {
       async chat(input) {
-        if (input.definitionId !== coordinatorDefinition.id) {
+        if (input.definitionId === echoDefinition.id) {
           throw new Error('provider is not used by tool_workflow definitions')
-        }
-        coordinatorStep += 1
-        if (coordinatorStep === 1) {
-          return {
-            text: '',
-            toolCalls: [
-              { id: 'call_dispatch', name: 'orchestration.dispatch', argumentsJson: dispatchArgumentsJson }
-            ],
-            usage: null,
-            providerRequestId: null
-          }
         }
         return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
       }
@@ -661,18 +655,18 @@ describe('agent run routes', () => {
     ])
   })
 
-  it('persists a dispatched tool_workflow child result and projects the child through the endpoint', async () => {
-    const { base, store, db } = await startApp()
+  it('creates pipeline child runs and projects the child through the endpoint', async () => {
+    const { base } = await startApp()
     const created = await fetch(`${base}/api/v1/agent-runs`, {
       method: 'POST',
       headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
       body: JSON.stringify({
-        definitionId: 'test.coordinator',
-        definitionVersion: '1.0.0',
-        scope: { kind: 'test', id: 'coordinator' },
+        definitionId: pipelineDefinition.id,
+        definitionVersion: pipelineDefinition.version,
+        scope: { kind: 'test', id: 'pipeline' },
         context: {},
         provider: { connectionId: 'conn_1', modelId: 'm' },
-        idempotencyKey: 'key-coordinator'
+        idempotencyKey: 'key-pipeline'
       })
     })
     expect(created.status).toBe(202)
@@ -693,25 +687,9 @@ describe('agent run routes', () => {
     expect(child).toMatchObject({
       parentRunId: runId,
       depth: 1,
-      definitionId: 'test.echo',
+      definitionId: echoChildDefinition.id,
       status: 'completed'
     })
-
-    const results = await store.listChildResults(runId)
-    expect(results).toHaveLength(1)
-    expect(results[0]).toMatchObject({
-      workflowRunId: runId,
-      childRunId: child.id,
-      definitionId: 'test.echo',
-      resultSchema: 'test-echo-proposal/1',
-      resultHash: hashCanonical({ ok: true }),
-      payload: { ok: true },
-      novelty: 'new'
-    })
-    const rows = db
-      .prepare('select count(*) as count from agent_child_results where workflow_run_id = ?')
-      .get(runId) as { count: number }
-    expect(rows.count).toBe(1)
   })
 
   it('reports children of an unknown run as not found', async () => {

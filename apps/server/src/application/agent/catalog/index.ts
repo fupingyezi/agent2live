@@ -23,7 +23,7 @@ export { coreAgentDefinitions }
  * 同一 id@version 只能出现一次；重名意味着同一运行有两个真相，装配期即拒绝。
  */
 export function collectAgentDefinitions(domains: readonly AgentDomainRegistration[]): AgentDefinition[] {
-  const definitions = [...coreAgentDefinitions]
+  const definitions: AgentDefinition[] = [...coreAgentDefinitions]
   const keys = new Set(definitions.map((definition) => `${definition.id}@${definition.version}`))
   for (const domain of domains) {
     for (const definition of domain.definitions) {

@@ -1104,12 +1104,7 @@ describe('createAgentRuntime domain composition', () => {
     expect(() =>
       runtimeWithDomains({ domains: [fakeDomain({ tools: [fakeDomainTool('sandbox.execute_script')] })] })
     ).toThrow(/duplicate agent tool id: sandbox.execute_script/)
-    for (const reserved of [
-      'artifact.read',
-      'skill.read_reference',
-      'agent.ask_user',
-      'orchestration.dispatch'
-    ]) {
+    for (const reserved of ['artifact.read', 'skill.read_reference', 'agent.ask_user']) {
       expect(() =>
         runtimeWithDomains({ domains: [fakeDomain({ tools: [fakeDomainTool(reserved)] })] })
       ).toThrow(`duplicate agent tool id: ${reserved}`)
@@ -1123,33 +1118,27 @@ describe('createAgentRuntime domain composition', () => {
         domains: [fakeDomain({ definitions: [fakeDomainDefinition({ version: '1' })] })]
       })
     ).toThrow(/DEFINITION_VERSION_INVALID/)
-    // 协调者引用了未注册的子定义。
+    // pipeline 引用了未注册的子定义。
     expect(() =>
       runtimeWithDomains({
         domains: [
           fakeDomain({
             definitions: [
-              fakeDomainDefinition({
-                kind: 'coordinator',
-                allowedTools: ['test.domain.tool', 'orchestration.dispatch'],
-                limits: {
-                  maxWallTimeMs: 60_000,
-                  tokenBudget: 1000
-                },
-                orchestration: {
-                  name: 'demo',
-                  allowedChildDefinitionIds: ['test.domain.child'],
-                  nodeQuotas: { agent: 1 },
-                  maxDepth: 2,
-                  maxNodes: 2,
-                  maxConcurrentReadOnly: 1
-                }
-              })
+              {
+                id: 'test.domain.pipeline',
+                version: '1.0.0',
+                kind: 'pipeline',
+                outputSchema: z.object({ ok: z.boolean() }),
+                proposalSchema: 'test-pipeline/1',
+                limits: { maxWallTimeMs: 60_000, tokenBudget: 1000 },
+                allowedChildren: [{ definitionId: 'test.domain.child', definitionVersion: '1.0.0' }],
+                pipeline: async () => ({ ok: true })
+              } as unknown as AgentDefinition
             ]
           })
         ]
       })
-    ).toThrow(/CHILD_DEFINITION_MISSING/)
+    ).toThrow(/PIPELINE_CHILD_DEFINITION_MISSING/)
   })
 
   it('allows one explicit domain to own the artProject scope', async () => {

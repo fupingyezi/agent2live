@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { hashCanonical, live2dLayerAgentProposalSchema } from '@agent2live/contracts'
+import type { PipelineChildResult, PipelineContext, PipelineAgentRequest } from '@agent2live/agent-runtime'
 import {
   live2dLayerAnalyzeDefinition,
   live2dLayerOptimizeDefinition,
@@ -6,23 +8,207 @@ import {
   live2dLayerVerifyDefinition
 } from '../agent-definitions'
 
-describe('layer agent prompts', () => {
-  it('requires a user-facing summary in the coordinator output', () => {
-    expect(live2dLayerOptimizeDefinition.systemPolicy).toContain('Simplified Chinese (zh-CN)')
-    expect(live2dLayerOptimizeDefinition.systemPolicy).toContain('evidence.summary')
-  })
+interface RecordedCall {
+  stageId: string
+  slotId: string
+  request: PipelineAgentRequest
+}
 
-  it('reserves enough output for the coordinator and script author to finish structured work', () => {
-    expect(live2dLayerOptimizeDefinition.limits.maxOutputTokens).toBe(65_536)
+function childResultOf(
+  slotId: string,
+  request: PipelineAgentRequest,
+  status: PipelineChildResult['status'],
+  payload?: unknown
+): PipelineChildResult {
+  return {
+    slotId,
+    childRunId: `run_${slotId}`,
+    definitionId: request.definitionId,
+    definitionVersion: request.definitionVersion,
+    status,
+    result:
+      status === 'completed'
+        ? {
+            resultSchema: `${request.definitionId}/1`,
+            resultHash: hashCanonical(payload),
+            payload
+          }
+        : null,
+    errorCode: status === 'completed' ? null : 'CHILD_FAILED'
+  }
+}
+
+function pipelineContextOf(
+  snapshot: unknown,
+  responses: (slotId: string, request: PipelineAgentRequest) => PipelineChildResult
+): { ctx: PipelineContext; calls: RecordedCall[] } {
+  const calls: RecordedCall[] = []
+  let stageId = ''
+  const ctx: PipelineContext = {
+    runId: 'arun_layers',
+    snapshot,
+    input: {},
+    signal: new AbortController().signal,
+    degradedBy: [],
+    async stage(stage, execute) {
+      stageId = stage
+      return execute()
+    },
+    async runAgent<T = unknown>(slotId: string, request: PipelineAgentRequest) {
+      calls.push({ stageId, slotId, request })
+      return responses(slotId, request) as PipelineChildResult<T>
+    }
+  }
+  return { ctx, calls }
+}
+
+function layerSnapshot(): Record<string, unknown> {
+  return {
+    projectVersionId: 'ver_1',
+    documentId: 'doc_layers',
+    documentKind: 'layers',
+    intent: '修正边缘',
+    selectionMaskAssetId: null,
+    selectionLayerId: null,
+    targetLayerIds: ['l_face'],
+    baseRowVersion: 2,
+    baseContentHash: 'a'.repeat(64)
+  }
+}
+
+function analysisPayload(): Record<string, unknown> {
+  return {
+    schemaVersion: 'live2d-layer-analysis/1',
+    findings: [{ category: 'visual', detail: '边界可核对', confidence: 0.8 }],
+    summary: '分析完成'
+  }
+}
+
+function scriptPayload(operations: unknown[]): Record<string, unknown> {
+  return {
+    schemaVersion: 'live2d-layer-script/1',
+    operations,
+    previewAssetIds: ['asset_before', 'asset_after'],
+    summary: '脚本完成'
+  }
+}
+
+function verificationPayload(passed = true): Record<string, unknown> {
+  return {
+    schemaVersion: 'live2d-layer-verification/1',
+    passed,
+    checks: [{ id: 'operations.valid', status: 'pass', message: '通过' }],
+    visualDelta: { changedAreaRatio: 0.01, edgesContinuous: true, observed: '边界连续' },
+    summary: passed ? '验证通过' : '验证未通过'
+  }
+}
+
+describe('live2d layer pipeline definition', () => {
+  it('declares a pipeline with explicit child references and budgets', () => {
+    expect(live2dLayerOptimizeDefinition).toMatchObject({
+      kind: 'pipeline',
+      outputSchema: live2dLayerAgentProposalSchema,
+      limits: { maxWallTimeMs: 900_000, tokenBudget: 500_000 },
+      allowedChildren: [
+        { definitionId: 'live2d.layers.analyze', definitionVersion: '2.0.0' },
+        { definitionId: 'live2d.layers.script', definitionVersion: '2.0.0' },
+        { definitionId: 'live2d.layers.verify', definitionVersion: '2.0.0' }
+      ]
+    })
+    expect('orchestration' in live2dLayerOptimizeDefinition).toBe(false)
+    expect('allowedTools' in live2dLayerOptimizeDefinition).toBe(false)
+    expect(live2dLayerScriptDefinition.kind).toBe('child')
     expect(live2dLayerScriptDefinition.limits.maxOutputTokens).toBe(131_072)
     expect(live2dLayerAnalyzeDefinition.limits.maxOutputTokens).toBe(32_768)
     expect(live2dLayerVerifyDefinition.limits.maxOutputTokens).toBe(32_768)
   })
+
+  it('runs analyze, script and verify stages with fixed slots and passes operations to verifiers', async () => {
+    const operations = [{ type: 'rename_layer', layerId: 'l_face', name: 'AI 优化图层' }]
+    const { ctx, calls } = pipelineContextOf(layerSnapshot(), (slotId, request) => {
+      if (slotId.startsWith('analyze.')) return childResultOf(slotId, request, 'completed', analysisPayload())
+      if (slotId === 'script.author') {
+        return childResultOf(slotId, request, 'completed', scriptPayload(operations))
+      }
+      return childResultOf(slotId, request, 'completed', verificationPayload())
+    })
+
+    const output = live2dLayerAgentProposalSchema.parse(await live2dLayerOptimizeDefinition.pipeline(ctx))
+
+    expect(calls.map((call) => `${call.stageId}:${call.slotId}`)).toEqual([
+      'analyze:analyze.structure',
+      'analyze:analyze.visual',
+      'analyze:analyze.selection',
+      'script:script.author',
+      'verify:verify.deterministic',
+      'verify:verify.visual'
+    ])
+    expect(calls[0]?.request.context).toMatchObject({
+      projectVersionId: 'ver_1',
+      documentId: 'doc_layers',
+      documentKind: 'layers',
+      intent: '修正边缘',
+      targetLayerIds: ['l_face'],
+      baseRowVersion: 2,
+      baseContentHash: 'a'.repeat(64)
+    })
+    expect(calls[3]?.request.task).toContain('分析完成')
+    expect(calls[4]?.request.context).toMatchObject({ operations })
+    expect(calls[5]?.request.context).toMatchObject({ operations })
+    expect(output).toEqual({
+      intent: '修正边缘',
+      operations,
+      evidence: {
+        summary: expect.stringContaining('通过验证'),
+        previewAssetIds: ['asset_before', 'asset_after']
+      }
+    })
+  })
 })
 
-describe('layer agent projection', () => {
-  it('projects task, label and pinned constraints into the context', () => {
-    const sections = live2dLayerOptimizeDefinition.projection!.project({
+describe('live2d layer pipeline blocked outcomes', () => {
+  it('skips verification and returns a blocked proposal when script operations are empty', async () => {
+    const { ctx, calls } = pipelineContextOf(layerSnapshot(), (slotId, request) => {
+      if (slotId.startsWith('analyze.')) return childResultOf(slotId, request, 'completed', analysisPayload())
+      if (slotId === 'script.author') {
+        return childResultOf(slotId, request, 'completed', scriptPayload([]))
+      }
+      return childResultOf(slotId, request, 'completed', verificationPayload())
+    })
+
+    const output = live2dLayerAgentProposalSchema.parse(await live2dLayerOptimizeDefinition.pipeline(ctx))
+
+    expect(calls.some((call) => call.slotId.startsWith('verify.'))).toBe(false)
+    expect(output.operations).toEqual([])
+    expect(output.evidence.summary).toContain('未生成可应用改动')
+    expect(output.evidence.previewAssetIds).toEqual([])
+  })
+
+  it('returns a blocked proposal when a verifier fails its predicate', async () => {
+    const operations = [{ type: 'rename_layer', layerId: 'l_face', name: 'AI 优化图层' }]
+    const { ctx } = pipelineContextOf(layerSnapshot(), (slotId, request) => {
+      if (slotId.startsWith('analyze.')) return childResultOf(slotId, request, 'completed', analysisPayload())
+      if (slotId === 'script.author') {
+        return childResultOf(slotId, request, 'completed', scriptPayload(operations))
+      }
+      return childResultOf(
+        slotId,
+        request,
+        'completed',
+        verificationPayload(slotId === 'verify.deterministic')
+      )
+    })
+
+    const output = live2dLayerAgentProposalSchema.parse(await live2dLayerOptimizeDefinition.pipeline(ctx))
+
+    expect(output.operations).toEqual([])
+    expect(output.evidence.summary).toContain('验证未通过')
+  })
+})
+
+describe('layer child projection', () => {
+  it('projects task, label and pinned constraints into the analyze child context', () => {
+    const sections = live2dLayerAnalyzeDefinition.projection!.project({
       steers: [],
       injected: [],
       snapshot: {

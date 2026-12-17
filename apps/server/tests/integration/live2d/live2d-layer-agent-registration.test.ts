@@ -106,7 +106,7 @@ function fakeToolDeps(): LayerAgentToolDeps {
 }
 
 describe('live2d layer agent definitions', () => {
-  it('validates two tool workflows plus one orchestrating coordinator and three non-orchestrating children', () => {
+  it('validates tool workflows, one pipeline and three child definitions', () => {
     const ids = live2dLayerAgentDefinitions.map((definition) => definition.id)
     expect(ids).toEqual([
       LIVE2D_LAYERS_IMPORT_PSD_ID,
@@ -122,35 +122,24 @@ describe('live2d layer agent definitions', () => {
       expect(validateAgentDefinition(definition)).toEqual([])
     }
     expect(live2dLayerOptimizeDefinition).toMatchObject({
-      kind: 'coordinator',
-      childFailurePolicy: 'continue_degraded',
-      orchestration: {
-        name: 'live2d-layer-optimize',
-        allowedChildDefinitionIds: [
-          LIVE2D_LAYERS_ANALYZE_ID,
-          LIVE2D_LAYERS_SCRIPT_ID,
-          LIVE2D_LAYERS_VERIFY_ID
-        ],
-        maxDepth: 3,
-        maxNodes: 10,
-        maxConcurrentReadOnly: 3
-      },
-      limits: {
-        tokenBudget: 500_000
-      }
+      kind: 'pipeline',
+      limits: { tokenBudget: 500_000 },
+      allowedChildren: [
+        { definitionId: LIVE2D_LAYERS_ANALYZE_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
+        { definitionId: LIVE2D_LAYERS_SCRIPT_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
+        { definitionId: LIVE2D_LAYERS_VERIFY_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION }
+      ]
     })
-    expect(live2dLayerOptimizeDefinition.orchestration?.maxDepth).toBeLessThanOrEqual(3)
-    expect(live2dLayerOptimizeDefinition.orchestration?.maxNodes).toBeLessThanOrEqual(10)
-    expect(live2dLayerOptimizeDefinition.orchestration?.maxConcurrentReadOnly).toBeLessThanOrEqual(3)
-    expect(live2dLayerOptimizeDefinition.allowedTools).toContain('orchestration.dispatch')
+    expect('orchestration' in live2dLayerOptimizeDefinition).toBe(false)
+    expect('allowedTools' in live2dLayerOptimizeDefinition).toBe(false)
     for (const child of [
       live2dLayerAnalyzeDefinition,
       live2dLayerScriptDefinition,
       live2dLayerVerifyDefinition
     ]) {
       expect(child.kind).toBe('child')
-      expect(child.orchestration).toBeUndefined()
-      expect(child.childFailurePolicy).toBeUndefined()
+      expect('orchestration' in child).toBe(false)
+      expect('role' in child).toBe(false)
     }
     expect(live2dLayerAgentDefinitions.map((definition) => definition.id)).toEqual(
       expect.arrayContaining(ids)
@@ -158,8 +147,6 @@ describe('live2d layer agent definitions', () => {
   })
 
   it('bounds analysts by wall time and tokens instead of tool call counts', () => {
-    // 分析器会按目标层数量做多次读取、定位与预览；复杂度不应由调用次数判死，
-    // 墙钟与 token 软收尾线负责成本兜底。
     expect(live2dLayerAnalyzeDefinition.limits).toMatchObject({
       maxWallTimeMs: 180_000,
       contextBudgetTokens: 64_000
@@ -202,12 +189,12 @@ describe('live2d layer agent definitions', () => {
 
   it('exposes no apply or accept capability to any layer agent definition', () => {
     for (const definition of live2dLayerAgentDefinitions) {
+      if (definition.kind === 'pipeline') continue
       for (const toolId of definition.allowedTools) {
         expect(toolId).not.toMatch(/apply|accept/i)
       }
     }
-    expect(live2dLayerOptimizeDefinition.allowedTools).not.toContain('edit.apply')
-    expect(live2dLayerOptimizeDefinition.allowedTools).not.toContain('edit.accept')
+    expect('allowedTools' in live2dLayerOptimizeDefinition).toBe(false)
   })
 })
 
@@ -265,7 +252,7 @@ describe('live2d layer agent tools', () => {
 
   it('keeps the sandbox tool in the script child only and shares one harness composition', async () => {
     expect(live2dLayerScriptDefinition.allowedTools).toContain('sandbox.execute_script')
-    expect(live2dLayerOptimizeDefinition.allowedTools).not.toContain('sandbox.execute_script')
+    expect('allowedTools' in live2dLayerOptimizeDefinition).toBe(false)
     expect(live2dLayerAnalyzeDefinition.allowedTools).not.toContain('sandbox.execute_script')
     expect(live2dLayerVerifyDefinition.allowedTools).not.toContain('sandbox.execute_script')
 

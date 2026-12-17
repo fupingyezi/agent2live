@@ -9,7 +9,13 @@ import {
   type PromptSuggestionOutput,
   type PromptSyncOutput
 } from '@agent2live/contracts'
-import type { AgentDefinition, AgentOutputGuardResult, ContextSection } from '@agent2live/agent-runtime'
+import type {
+  AgentDefinition,
+  AgentOutputGuardResult,
+  ContextSection,
+  SingleAgentDefinition,
+  WorkflowAgentDefinition
+} from '@agent2live/agent-runtime'
 import type { PreparedGeneration } from '../generation-request'
 import {
   REVERSE_SYSTEM_PROMPT,
@@ -214,7 +220,7 @@ async function syncGuard({
   }
 }
 
-const reverseDefinition: AgentDefinition = {
+const reverseDefinition: SingleAgentDefinition = {
   id: ARTWORK_PROMPT_REVERSE_ID,
   version: ARTWORK_AGENT_DEFINITION_VERSION,
   kind: 'single',
@@ -232,7 +238,7 @@ const reverseDefinition: AgentDefinition = {
   }
 }
 
-const suggestionDefinition: AgentDefinition = {
+const suggestionDefinition: SingleAgentDefinition = {
   id: ARTWORK_PROMPT_SUGGESTION_ID,
   version: ARTWORK_AGENT_DEFINITION_VERSION,
   kind: 'single',
@@ -264,7 +270,7 @@ const suggestionDefinition: AgentDefinition = {
   }
 }
 
-const syncDefinition: AgentDefinition = {
+const syncDefinition: SingleAgentDefinition = {
   id: ARTWORK_PROMPT_SYNC_ID,
   version: ARTWORK_AGENT_DEFINITION_VERSION,
   kind: 'single',
@@ -305,7 +311,7 @@ const syncDefinition: AgentDefinition = {
   }
 }
 
-const imageGenerationDefinition: AgentDefinition = {
+const imageGenerationDefinition: WorkflowAgentDefinition = {
   id: ARTWORK_IMAGE_GENERATE_ID,
   version: ARTWORK_AGENT_DEFINITION_VERSION,
   kind: 'workflow',

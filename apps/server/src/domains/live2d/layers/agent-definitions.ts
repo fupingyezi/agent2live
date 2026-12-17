@@ -1,7 +1,6 @@
 /**
- * 图层功能区的全部定义：PSD 导入与远程分解两个单步工作流，加上
- * 优化协调者及其分析、脚本、验证三个子定义。定义与它依赖的提示词、投影同文件，
- * 域级清单只做汇总。
+ * 图层功能区的全部定义：PSD 导入与远程分解两个单步工作流，加上优化 pipeline
+ * 及其分析、脚本、验证三个子定义。定义与它依赖的提示词、投影同文件，域级清单只做汇总。
  */
 import { z } from 'zod'
 import {
@@ -25,8 +24,12 @@ import {
   SKILL_READ_INSTRUCTIONS_TOOL_ID,
   SKILL_READ_REFERENCE_TOOL_ID,
   type AgentDefinition,
+  type ChildAgentDefinition,
   type ContextProjection,
-  type ContextSection
+  type ContextSection,
+  type PipelineAgentDefinition,
+  type PipelineChildResult,
+  type PipelineContext
 } from '@agent2live/agent-runtime'
 import {
   LAYERS_DECOMPOSE_TOOL_ID,
@@ -56,9 +59,7 @@ export const LIVE2D_LAYERS_IMPORT_PSD_ID = 'live2d.layers.import_psd'
 export const LIVE2D_LAYERS_DECOMPOSE_ID = 'live2d.layers.decompose'
 
 /** 图层功能区六个定义共用同一个版本号，升级时整区一起走。 */
-export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '1.0.0'
-
-export const LIVE2D_LAYER_AGENT_WORKFLOW_NAME = 'live2d-layer-optimize'
+export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '2.0.0'
 
 export const LIVE2D_LAYER_AGENT_SKILL_ID = 'psd-layer-canvas-assistant'
 
@@ -337,29 +338,6 @@ function layerAgentProjection(id: string, version: string): ContextProjection {
   }
 }
 
-const COORDINATOR_SYSTEM_POLICY = [
-  'You are the Live2D layer optimization coordinator for one layers document.',
-  'Dispatch children with orchestration.dispatch, following the declared workflow stages.',
-  'Use read-only analysts to establish layer structure, visual evidence and selection coverage.',
-  'Then use exactly one script author with writesCandidate=true, followed by validators for deterministic and visual verification.',
-  'Return the final proposal assembled from the script operations and verifier evidence.',
-  'Every dispatch context must repeat the frozen task keys: projectVersionId, documentId, documentKind, intent, selectionMaskAssetId, selectionLayerId, targetLayerIds, baseRowVersion and baseContentHash.',
-  'When dispatching verifier children, include the proposed operations array from the script result in each dispatch context as operations.',
-  'When selectionMaskAssetId is unavailable, the target layers are the full selection scope; keep both mask fields null and do not ask children to inspect a missing mask.',
-  'When selectionMaskAssetId is present but selectionLayerId is null, the mask uses document coordinates and can span multiple layers.',
-  'Never send the whole PSD or the raw document state to any model; only thumbnails, the selection mask and the layer index are available.',
-  'The intent must be restated exactly. Never modify locked layers and never accept the candidate yourself.',
-  'Dispatch only these child definitions, with these exact ids and versions:',
-  `- ${LIVE2D_LAYERS_ANALYZE_ID} version ${LIVE2D_LAYERS_AGENT_DEFINITION_VERSION}: nodeType=agent, writesCandidate=false, exactly 3 in one parallel batch.`,
-  `- ${LIVE2D_LAYERS_SCRIPT_ID} version ${LIVE2D_LAYERS_AGENT_DEFINITION_VERSION}: nodeType=agent, writesCandidate=true, exactly once.`,
-  `- ${LIVE2D_LAYERS_VERIFY_ID} version ${LIVE2D_LAYERS_AGENT_DEFINITION_VERSION}: nodeType=validator, writesCandidate=false, exactly 2 after the script.`,
-  'Any other id, version or nodeType is rejected.',
-  'Write evidence.summary in Simplified Chinese (zh-CN) for the user: 1-2 sentences describing what changed and the result. When blocked, state the concrete reason and the next action the user can take.',
-  'If the required script or verification cannot produce a safe change, return operations=[] with the concrete blocker in evidence.summary. Never invent operations or preview asset ids to satisfy the schema.',
-  'Return ONLY a JSON object: {"intent":"...","operations":[...],"evidence":{"summary":"...","previewAssetIds":["..."],"sandboxRunId":"..."}}.',
-  'operations must use the declarative layer operation schema; previewAssetIds must come from live2d.layers.script evidence.'
-].join('\n')
-
 const ANALYZE_SYSTEM_POLICY = [
   'You are a read-only Live2D layer analyst.',
   'Use document.read, selection.inspect, layer.locate and layer.preview to gather facts about the frozen layer document, the user selection and the target layers.',
@@ -399,46 +377,197 @@ const VERIFY_SYSTEM_POLICY = [
   'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-verification/1","passed":true,"checks":[{"id":"...","status":"pass|fail|not_applicable","message":"..."}],"visualDelta":{"changedAreaRatio":0.0,"edgesContinuous":true,"observed":"..."},"summary":"..."}.'
 ].join('\n')
 
-/** 协调者只暴露派发与只读/预览工具；沙箱与生成能力只出现在脚本子定义中。 */
-export const live2dLayerOptimizeDefinition: AgentDefinition = {
+const LAYER_ANALYSIS_SLOTS = [
+  { slotId: 'analyze.structure', label: '结构分析', focus: '图层层级、透明边缘与遮挡关系' },
+  { slotId: 'analyze.visual', label: '视觉分析', focus: '目标层预览中的视觉差异与边界' },
+  { slotId: 'analyze.selection', label: '选区分析', focus: '选区范围与目标图层覆盖关系' }
+] as const
+
+const LAYER_VERIFY_SLOTS = [
+  { slotId: 'verify.deterministic', label: '确定性验证', focus: '图层 id、锁定层、选区边界与预览资产' },
+  { slotId: 'verify.visual', label: '视觉验证', focus: '预览前后差异与边缘连续性' }
+] as const
+
+function layerFrozenContext(view: LayerAgentSnapshotView): Record<string, unknown> {
+  return {
+    projectVersionId: view.projectVersionId,
+    documentId: view.documentId,
+    documentKind: view.documentKind,
+    intent: view.intent,
+    selectionMaskAssetId: view.selectionMaskAssetId,
+    selectionLayerId: view.selectionLayerId,
+    targetLayerIds: view.targetLayerIds,
+    ...(view.baseRowVersion === null ? {} : { baseRowVersion: view.baseRowVersion }),
+    ...(view.baseContentHash === null ? {} : { baseContentHash: view.baseContentHash }),
+    ...(view.sourceArtAssetId === null ? {} : { sourceArtAssetId: view.sourceArtAssetId }),
+    ...(view.pinnedConstraints === null || view.pinnedConstraints === undefined
+      ? {}
+      : { pinnedConstraints: view.pinnedConstraints })
+  }
+}
+
+function layerChildPayload<T>(result: PipelineChildResult, schema: z.ZodType<T>): T | null {
+  if (result.status !== 'completed' || result.result === null) return null
+  const parsed = schema.safeParse(result.result.payload)
+  return parsed.success ? parsed.data : null
+}
+
+function layerChildFailure(result: PipelineChildResult): string {
+  return `${result.slotId}: ${result.status}${result.errorCode === null ? '' : ` (${result.errorCode})`}`
+}
+
+function layerAnalysisNotes(
+  results: readonly PipelineChildResult[],
+  slots: typeof LAYER_ANALYSIS_SLOTS
+): string {
+  return results
+    .map((result, index) => {
+      const slot = slots[index]
+      const parsed = layerChildPayload(result, live2dLayerAnalysisOutputSchema)
+      if (slot === undefined) return layerChildFailure(result)
+      if (parsed === null) return `${slot.label}: ${layerChildFailure(result)}`
+      return `${slot.label}: ${parsed.summary}; findings=${JSON.stringify(parsed.findings).slice(0, 1500)}`
+    })
+    .join('\n')
+}
+
+function layerBlockedSummary(input: {
+  scriptResult: PipelineChildResult
+  scriptOutput: Live2DLayerScriptOutput | null
+  verifyResults: readonly PipelineChildResult[]
+  verifications: ReadonlyArray<Live2DLayerVerificationOutput | null>
+}): string {
+  const { scriptResult, scriptOutput, verifyResults, verifications } = input
+  if (scriptResult.status !== 'completed') return `图层脚本未完成：${layerChildFailure(scriptResult)}`
+  if (scriptOutput === null) return '图层脚本输出无效，未生成可应用改动'
+  if (scriptOutput.operations.length === 0) return `图层脚本未生成可应用改动：${scriptOutput.summary}`
+  const failedIndex = verifyResults.findIndex((result, index) => {
+    const verification = verifications[index] ?? null
+    return result.status !== 'completed' || verification === null || !verification.passed
+  })
+  if (failedIndex >= 0) {
+    const result = verifyResults[failedIndex]
+    const verification = verifications[failedIndex] ?? null
+    if (result !== undefined && result.status !== 'completed')
+      return `验证未完成：${layerChildFailure(result)}`
+    if (verification !== null) return `验证未通过：${verification.summary}`
+    return '验证输出无效，未生成可应用改动'
+  }
+  return '验证未通过，未生成可应用改动'
+}
+
+function layerProposalOf(input: {
+  view: LayerAgentSnapshotView
+  scriptResult: PipelineChildResult
+  scriptOutput: Live2DLayerScriptOutput | null
+  verifyResults: readonly PipelineChildResult[]
+  verifications: ReadonlyArray<Live2DLayerVerificationOutput | null>
+}): unknown {
+  const { view, scriptResult, scriptOutput, verifyResults, verifications } = input
+  const scriptAccepted = scriptOutput !== null && scriptOutput.operations.length > 0
+  const accepted =
+    scriptResult.status === 'completed' &&
+    scriptAccepted &&
+    verifyResults.length === LAYER_VERIFY_SLOTS.length &&
+    verifications.length === LAYER_VERIFY_SLOTS.length &&
+    verifications.every((verification) => verification !== null && verification.passed)
+  if (accepted && scriptOutput !== null) {
+    return {
+      intent: view.intent ?? '',
+      operations: scriptOutput.operations,
+      evidence: {
+        summary: `已完成图层优化并通过验证：${scriptOutput.summary}`.slice(0, 2000),
+        previewAssetIds: scriptOutput.previewAssetIds,
+        ...(scriptOutput.sandboxRunId === undefined ? {} : { sandboxRunId: scriptOutput.sandboxRunId })
+      }
+    }
+  }
+  return {
+    intent: view.intent ?? '',
+    operations: [],
+    evidence: {
+      summary: layerBlockedSummary({ scriptResult, scriptOutput, verifyResults, verifications }).slice(
+        0,
+        2000
+      ),
+      previewAssetIds: []
+    }
+  }
+}
+
+/** 固定阶段顺序由运行时执行：分析并发、脚本串行、脚本产生操作后才进入验证。 */
+async function runLayerOptimizePipeline(ctx: PipelineContext): Promise<unknown> {
+  const view = viewOf(ctx.snapshot)
+  const frozen = layerFrozenContext(view)
+  const analyses = await ctx.stage('analyze', async () =>
+    Promise.all(
+      LAYER_ANALYSIS_SLOTS.map((slot) =>
+        ctx.runAgent(slot.slotId, {
+          definitionId: LIVE2D_LAYERS_ANALYZE_ID,
+          definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+          task: `${slot.label}：${slot.focus}。目标图层：${view.targetLayerIds.join(', ') || '无'}。`,
+          context: frozen,
+          label: slot.label
+        })
+      )
+    )
+  )
+  const analysisNotes = layerAnalysisNotes(analyses, LAYER_ANALYSIS_SLOTS)
+  const scriptResult = await ctx.stage('script', () =>
+    ctx.runAgent('script.author', {
+      definitionId: LIVE2D_LAYERS_SCRIPT_ID,
+      definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+      task: `生成图层操作候选。用户意图：${view.intent ?? ''}。\n分析结果：\n${analysisNotes}`,
+      context: frozen,
+      label: '图层脚本'
+    })
+  )
+  const scriptOutput = layerChildPayload(scriptResult, live2dLayerScriptOutputSchema)
+  let verifyResults: PipelineChildResult[] = []
+  if (scriptResult.status === 'completed' && scriptOutput !== null && scriptOutput.operations.length > 0) {
+    verifyResults = await ctx.stage('verify', async () =>
+      Promise.all(
+        LAYER_VERIFY_SLOTS.map((slot) =>
+          ctx.runAgent(slot.slotId, {
+            definitionId: LIVE2D_LAYERS_VERIFY_ID,
+            definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+            task: `${slot.label}：${slot.focus}。待验证操作数：${scriptOutput.operations.length}。`,
+            context: { ...frozen, operations: scriptOutput.operations },
+            label: slot.label
+          })
+        )
+      )
+    )
+  }
+  const verifications = verifyResults.map((result) =>
+    layerChildPayload(result, live2dLayerVerificationOutputSchema)
+  )
+  return layerProposalOf({
+    view,
+    scriptResult,
+    scriptOutput,
+    verifyResults,
+    verifications
+  })
+}
+
+/** pipeline 只持有控制流；模型、工具与 Skill 能力全部留在分析、脚本与验证子定义中。 */
+export const live2dLayerOptimizeDefinition: PipelineAgentDefinition = {
   id: LIVE2D_LAYERS_OPTIMIZE_ID,
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-  kind: 'coordinator',
-  systemPolicy: COORDINATOR_SYSTEM_POLICY,
-  allowedTools: [
-    'orchestration.dispatch',
-    'agent.tool_result.read',
-    LAYER_DOCUMENT_READ_TOOL_ID,
-    LAYER_SELECTION_INSPECT_TOOL_ID,
-    LAYER_LOCATE_TOOL_ID,
-    LAYER_PREVIEW_TOOL_ID
-  ],
+  kind: 'pipeline',
   outputSchema: live2dLayerAgentProposalSchema,
   proposalSchema: LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
-  ambiguityPolicy: 'fail_with_questions',
-  projection: layerAgentProjection(LIVE2D_LAYERS_OPTIMIZE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
   limits: {
     maxWallTimeMs: 900_000,
-    contextBudgetTokens: 96_000,
-    maxOutputTokens: 65_536,
     tokenBudget: 500_000
   },
-  orchestration: {
-    name: LIVE2D_LAYER_AGENT_WORKFLOW_NAME,
-    // 工作流只有分析、脚本与验证三种子定义；导入/分解或其它领域的定义不能经派发触达。
-    allowedChildDefinitionIds: [LIVE2D_LAYERS_ANALYZE_ID, LIVE2D_LAYERS_SCRIPT_ID, LIVE2D_LAYERS_VERIFY_ID],
-    nodeQuotas: { agent: 4, validator: 2 },
-    maxDepth: 3,
-    maxNodes: 10,
-    maxConcurrentReadOnly: 3,
-    stages: [
-      { definitionId: LIVE2D_LAYERS_ANALYZE_ID, nodeType: 'agent', minCount: 3, maxCount: 3 },
-      { definitionId: LIVE2D_LAYERS_SCRIPT_ID, nodeType: 'agent', minCount: 1, maxCount: 1 },
-      { definitionId: LIVE2D_LAYERS_VERIFY_ID, nodeType: 'validator', minCount: 2, maxCount: 2 }
-    ]
-  },
-  // 个别分析或验证失败不应丢弃整单：协调者保留提案，降级标记随候选展示给用户。
-  childFailurePolicy: 'continue_degraded'
+  allowedChildren: [
+    { definitionId: LIVE2D_LAYERS_ANALYZE_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
+    { definitionId: LIVE2D_LAYERS_SCRIPT_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
+    { definitionId: LIVE2D_LAYERS_VERIFY_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION }
+  ],
+  pipeline: runLayerOptimizePipeline
 }
 
 const ANALYZE_TOOLS = [
@@ -449,12 +578,11 @@ const ANALYZE_TOOLS = [
   LAYER_CROP_TOOL_ID
 ] as const
 
-/** 分析、脚本与验证子定义都不再声明编排，工作流只有一层派发。 */
-export const live2dLayerAnalyzeDefinition: AgentDefinition = {
+/** 分析、脚本与验证子定义由 pipeline 创建，自身不再创建子 run。 */
+export const live2dLayerAnalyzeDefinition: ChildAgentDefinition = {
   id: LIVE2D_LAYERS_ANALYZE_ID,
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   kind: 'child',
-  role: { nodeType: 'agent', writesCandidate: false },
   systemPolicy: ANALYZE_SYSTEM_POLICY,
   allowedTools: [...ANALYZE_TOOLS],
   outputSchema: live2dLayerAnalysisOutputSchema,
@@ -470,11 +598,10 @@ export const live2dLayerAnalyzeDefinition: AgentDefinition = {
   }
 }
 
-export const live2dLayerScriptDefinition: AgentDefinition = {
+export const live2dLayerScriptDefinition: ChildAgentDefinition = {
   id: LIVE2D_LAYERS_SCRIPT_ID,
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   kind: 'child',
-  role: { nodeType: 'agent', writesCandidate: true },
   systemPolicy: SCRIPT_SYSTEM_POLICY,
   allowedTools: [...LAYER_SCRIPT_TOOL_IDS],
   outputSchema: live2dLayerScriptOutputSchema,
@@ -491,11 +618,10 @@ export const live2dLayerScriptDefinition: AgentDefinition = {
   }
 }
 
-export const live2dLayerVerifyDefinition: AgentDefinition = {
+export const live2dLayerVerifyDefinition: ChildAgentDefinition = {
   id: LIVE2D_LAYERS_VERIFY_ID,
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   kind: 'child',
-  role: { nodeType: 'validator', writesCandidate: false },
   systemPolicy: VERIFY_SYSTEM_POLICY,
   allowedTools: [...ANALYZE_TOOLS],
   outputSchema: live2dLayerVerificationOutputSchema,

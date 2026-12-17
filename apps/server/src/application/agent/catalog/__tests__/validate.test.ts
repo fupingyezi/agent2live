@@ -26,35 +26,29 @@ function definition(
   } as unknown as AgentDefinition
 }
 
-/** 编排定义的最小合法形态：派发工具、子定义白名单与成本预算由校验器强制要求。 */
-function coordinator(id: string, childIds: string[], patch: Record<string, unknown> = {}): AgentDefinition {
-  return definition(id, ['orchestration.dispatch'], {
-    kind: 'coordinator',
-    limits: {
-      maxWallTimeMs: 10_000,
-      tokenBudget: 10_000
-    },
-    orchestration: {
-      name: `${id} workflow`,
-      allowedChildDefinitionIds: childIds,
-      nodeQuotas: { agent: 2 },
-      maxDepth: 2,
-      maxNodes: 4,
-      maxConcurrentReadOnly: 1
-    },
+/** pipeline 定义的最小合法形态：白名单与共享预算必须静态可审计。 */
+function pipeline(
+  id: string,
+  childRefs: Array<string | { definitionId: string; definitionVersion: string }>,
+  patch: Record<string, unknown> = {}
+): AgentDefinition {
+  return {
+    id,
+    version: '1.0.0',
+    kind: 'pipeline',
+    outputSchema: z.object({ ok: z.boolean() }).strict(),
+    proposalSchema: `${id}/1`,
+    limits: { maxWallTimeMs: 10_000, tokenBudget: 10_000 },
+    allowedChildren: childRefs.map((ref) =>
+      typeof ref === 'string' ? { definitionId: ref, definitionVersion: '1.0.0' } : ref
+    ),
+    pipeline: async () => ({ ok: true }),
     ...patch
-  })
+  } as unknown as AgentDefinition
 }
 
-/** 子定义的最小合法形态：角色声明由目录校验与协调者的阶段表交叉核对。 */
-function child(
-  id: string,
-  role: { nodeType: 'agent' | 'validator'; writesCandidate: boolean } = {
-    nodeType: 'agent',
-    writesCandidate: false
-  }
-): AgentDefinition {
-  return definition(id, [], { kind: 'child', role })
+function child(id: string): AgentDefinition {
+  return definition(id, [], { kind: 'child' })
 }
 
 /** 生产环境真实注册的工具 id：宿主工具加运行时内置工具。 */
@@ -99,7 +93,7 @@ describe('validateAgentCatalog', () => {
     expect(issues[0]?.code).toBe('DUPLICATE_DEFINITION')
   })
 
-  it('rejects ids and versions that cannot be addressed by dispatch', () => {
+  it('rejects ids and versions that cannot be addressed by definition lookup', () => {
     const issues = validateAgentCatalog({
       definitions: [definition('Agent.One'), definition('agent.two', [], { version: '1' })],
       toolIds: []
@@ -125,14 +119,6 @@ describe('validateAgentCatalog', () => {
     expect(issues[0]?.detail).toContain('document.reed')
   })
 
-  it('rejects a dispatch tool on a definition that cannot dispatch', () => {
-    const issues = validateAgentCatalog({
-      definitions: [definition('agent.one', ['orchestration.dispatch'])],
-      toolIds: HARNESS_BUILTIN_TOOL_IDS
-    })
-    expect(issues.map((entry) => entry.code)).toEqual(['DISPATCH_TOOL_WITHOUT_ORCHESTRATION'])
-  })
-
   it('rejects skill tools that no binding can register', () => {
     const issues = validateAgentCatalog({
       definitions: [definition('agent.one', ['skill.read_instructions'])],
@@ -153,116 +139,47 @@ describe('validateAgentCatalog', () => {
     expect(issues).toEqual([])
   })
 
-  it('rejects child definitions that are not registered', () => {
+  it('rejects a pipeline child definition that is not registered at the exact version', () => {
     const issues = validateAgentCatalog({
-      definitions: [coordinator('agent.coordinator', ['agent.missing'])],
+      definitions: [pipeline('agent.pipeline', ['agent.missing'])],
       toolIds: HARNESS_BUILTIN_TOOL_IDS
     })
-    expect(issues.filter((entry) => entry.severity === 'error').map((entry) => entry.code)).toEqual([
-      'CHILD_DEFINITION_MISSING'
-    ])
+    expect(issues.map((entry) => entry.code)).toContain('PIPELINE_CHILD_DEFINITION_MISSING')
+    expect(issues[0]?.detail).toContain('agent.missing@1.0.0')
   })
 
-  it('rejects a child that declares its own orchestration', () => {
+  it('rejects a pipeline child reference that is not a child definition', () => {
+    const issues = validateAgentCatalog({
+      definitions: [pipeline('agent.pipeline', ['agent.single']), definition('agent.single')],
+      toolIds: HARNESS_BUILTIN_TOOL_IDS
+    })
+    expect(issues.map((entry) => entry.code)).toEqual(['PIPELINE_CHILD_NOT_CHILD'])
+  })
+
+  it('rejects a child definition that no pipeline references', () => {
+    const issues = validateAgentCatalog({
+      definitions: [pipeline('agent.pipeline', ['agent.used']), child('agent.used'), child('agent.orphan')],
+      toolIds: HARNESS_BUILTIN_TOOL_IDS
+    })
+    expect(issues.map((entry) => entry.code)).toEqual(['CHILD_NOT_REFERENCED'])
+    expect(issues[0]?.definitionId).toBe('agent.orphan')
+  })
+
+  it('accepts a valid pipeline and child catalog', () => {
     const issues = validateAgentCatalog({
       definitions: [
-        coordinator('agent.coordinator', ['agent.child']),
-        coordinator('agent.child', ['agent.coordinator'])
+        pipeline('agent.pipeline', [{ definitionId: 'agent.child', definitionVersion: '1.0.0' }]),
+        child('agent.child')
       ],
       toolIds: HARNESS_BUILTIN_TOOL_IDS
     })
-    // 互相派发时两侧都会被判为「引用了非子定义」：协调者不能当子定义用。
-    expect(issues.filter((entry) => entry.severity === 'error').map((entry) => entry.code)).toEqual([
-      'CHILD_DEFINITION_NOT_CHILD',
-      'CHILD_DEFINITION_NOT_CHILD'
-    ])
-  })
-
-  it('rejects a child kind that still carries orchestration', () => {
-    const rogue: AgentDefinition = {
-      ...coordinator('agent.rogue', ['agent.coordinator']),
-      kind: 'child',
-      role: { nodeType: 'agent', writesCandidate: false }
-    } as unknown as AgentDefinition
-    const issues = validateAgentCatalog({
-      definitions: [coordinator('agent.coordinator', ['agent.rogue']), rogue],
-      toolIds: HARNESS_BUILTIN_TOOL_IDS
-    })
-    // 类型层已禁止这种组合，校验器仍要兜住动态构造的定义。
-    expect(issues.map((entry) => entry.code)).toContain('CHILD_DEFINITION_ORCHESTRATES')
-  })
-
-  it('rejects an allowlisted child that no stage can dispatch', () => {
-    const issues = validateAgentCatalog({
-      definitions: [
-        coordinator('agent.coordinator', ['agent.first', 'agent.second'], {
-          orchestration: {
-            name: 'staged',
-            allowedChildDefinitionIds: ['agent.first', 'agent.second'],
-            nodeQuotas: { agent: 2 },
-            maxDepth: 2,
-            maxNodes: 4,
-            maxConcurrentReadOnly: 1,
-            stages: [{ definitionId: 'agent.first', nodeType: 'agent', minCount: 1, maxCount: 1 }]
-          }
-        }),
-        child('agent.first'),
-        child('agent.second')
-      ],
-      toolIds: HARNESS_BUILTIN_TOOL_IDS
-    })
-    expect(issues.map((entry) => entry.code)).toEqual(['CHILD_WITHOUT_STAGE'])
-    expect(issues[0]?.detail).toContain('agent.second')
-  })
-
-  it('rejects a child whose role disagrees with the stage node type', () => {
-    const issues = validateAgentCatalog({
-      definitions: [
-        coordinator('agent.coordinator', ['agent.verifier'], {
-          orchestration: {
-            name: 'staged',
-            allowedChildDefinitionIds: ['agent.verifier'],
-            nodeQuotas: { agent: 2, validator: 1 },
-            maxDepth: 2,
-            maxNodes: 4,
-            maxConcurrentReadOnly: 1,
-            stages: [{ definitionId: 'agent.verifier', nodeType: 'agent', minCount: 1, maxCount: 1 }]
-          }
-        }),
-        // 子定义自称 validator，阶段却按 agent 派发：运行期会被阶段白名单拒绝。
-        child('agent.verifier', { nodeType: 'validator', writesCandidate: false })
-      ],
-      toolIds: HARNESS_BUILTIN_TOOL_IDS
-    })
-    expect(issues.filter((entry) => entry.severity === 'error').map((entry) => entry.code)).toEqual([
-      'CHILD_ROLE_STAGE_MISMATCH'
-    ])
-  })
-
-  it('rejects a child that no coordinator can dispatch', () => {
-    const issues = validateAgentCatalog({
-      definitions: [
-        coordinator('agent.coordinator', ['agent.used']),
-        child('agent.used'),
-        child('agent.orphan')
-      ],
-      toolIds: HARNESS_BUILTIN_TOOL_IDS
-    })
-    expect(issues.filter((entry) => entry.severity === 'error').map((entry) => entry.code)).toEqual([
-      'CHILD_NOT_DISPATCHABLE'
-    ])
-  })
-
-  it('treats a coordinator without stages as a warning, not a startup failure', () => {
-    const issues = validateAgentCatalog({
-      definitions: [coordinator('agent.coordinator', []), child('agent.first')],
-      toolIds: HARNESS_BUILTIN_TOOL_IDS
-    })
-    const warning = issues.find((entry) => entry.code === 'COORDINATOR_WITHOUT_STAGES')
-    expect(warning?.severity).toBe('warning')
+    expect(issues).toEqual([])
     expect(() =>
       assertValidAgentCatalog({
-        definitions: [coordinator('agent.free', ['agent.first']), child('agent.first')]
+        definitions: [
+          pipeline('agent.pipeline', [{ definitionId: 'agent.child', definitionVersion: '1.0.0' }]),
+          child('agent.child')
+        ]
       })
     ).not.toThrow()
   })

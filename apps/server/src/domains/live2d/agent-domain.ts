@@ -246,7 +246,7 @@ export function createLive2DHostDomain(input: {
       if (!(key in parentContext)) continue
       const frozen = parentContext[key]
       if (key in next && hashCanonical(next[key]) !== hashCanonical(frozen)) {
-        throw new AgentRuntimeError('AGENT_DISPATCH_CONTEXT_MISMATCH', { key })
+        throw new AgentRuntimeError('AGENT_PIPELINE_CONTEXT_MISMATCH', { key })
       }
       next[key] = frozen
     }

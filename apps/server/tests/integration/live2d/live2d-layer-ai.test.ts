@@ -48,8 +48,6 @@ const IDS: RequestIds = { requestId: 'layer-agent-ai', traceId: 'layer-agent-ai'
 
 const INTENT = '把闭着的眼睛改回睁开，并让脸层可见'
 
-const COORDINATOR_PREFIX = 'You are the Live2D layer optimization coordinator'
-
 const ANALYZE_PREFIX = 'You are a read-only Live2D layer analyst'
 
 const SCRIPT_PREFIX = 'You are the Live2D layer script author'
@@ -354,69 +352,6 @@ function toolMessages(request: ChatRequest): Array<{ text: string; value: Record
     })
 }
 
-function childOutput(request: ChatRequest, definitionId: string): Record<string, unknown> | null {
-  for (const message of toolMessages(request)) {
-    const output = message.value?.output
-    if (message.value?.ok !== true || output === null || typeof output !== 'object') continue
-    const result = output as Record<string, unknown>
-    if (result.definitionId !== definitionId) continue
-    const payload = result.output
-    return payload !== null && typeof payload === 'object' && !Array.isArray(payload)
-      ? (payload as Record<string, unknown>)
-      : null
-  }
-  return null
-}
-
-/** 结算通知里的 result=<json> 预览；非 JSON 或非对象都不是子结果。 */
-function noticeResultOf(line: string): Record<string, unknown> | null {
-  const marker = line.indexOf('result=')
-  if (marker < 0) return null
-  try {
-    const parsed = JSON.parse(line.slice(marker + 'result='.length)) as unknown
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
-}
-
-/** 异步派发把子结果作为 `[child settled] ... result=<json>` 注入用户消息。 */
-function settledChildOutputs(request: ChatRequest): Array<Record<string, unknown>> {
-  const outputs: Array<Record<string, unknown>> = []
-  for (const message of request.messages) {
-    if (message.role !== 'user' || typeof message.content !== 'string') continue
-    for (const line of message.content.split('\n')) {
-      const value = noticeResultOf(line)
-      if (value !== null) outputs.push(value)
-    }
-  }
-  return outputs
-}
-
-function settledChildNotices(
-  request: ChatRequest
-): Array<{ status: string; schema: string; result: Record<string, unknown> | null }> {
-  const notices: Array<{ status: string; schema: string; result: Record<string, unknown> | null }> = []
-  for (const message of request.messages) {
-    if (message.role !== 'user' || typeof message.content !== 'string') continue
-    for (const line of message.content.split('\n')) {
-      if (!line.startsWith('[child settled]')) continue
-      const status = /status=(\S+)/.exec(line)?.[1] ?? 'unknown'
-      const schema = /schema=(\S+)/.exec(line)?.[1] ?? 'unknown'
-      notices.push({ status, schema, result: noticeResultOf(line) })
-    }
-  }
-  return notices
-}
-
-function settledScriptOutput(request: ChatRequest): Record<string, unknown> | null {
-  return (
-    settledChildOutputs(request).find((output) => output['schemaVersion'] === 'live2d-layer-script/1') ?? null
-  )
-}
-
 function installProvider(ctx: TestApp, generate: ChatGenerate): void {
   const provider: ChatProvider = {
     kind: 'chat',
@@ -425,148 +360,6 @@ function installProvider(ctx: TestApp, generate: ChatGenerate): void {
     }
   }
   vi.spyOn(ctx.services.providerRegistry, 'chat').mockResolvedValue(provider)
-}
-
-interface DispatchTarget {
-  definitionId: string
-  nodeType: 'agent' | 'validator'
-  writesCandidate: boolean
-  label: string
-}
-
-function dispatchArguments(
-  fixture: Fixture,
-  target: DispatchTarget,
-  operations?: LayerOperation[]
-): Record<string, unknown> {
-  return {
-    nodeType: target.nodeType,
-    definitionId: target.definitionId,
-    definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-    label: target.label,
-    task: `${target.label} task`,
-    writesCandidate: target.writesCandidate,
-    context: {
-      projectVersionId: fixture.projectVersionId,
-      documentId: fixture.documentId,
-      documentKind: 'layers',
-      intent: fixture.intent,
-      selectionMaskAssetId: fixture.maskAssetId,
-      selectionLayerId: fixture.selectionLayerId,
-      targetLayerIds: fixture.targetLayerIds,
-      baseRowVersion: fixture.rowVersion,
-      baseContentHash: fixture.stateHash,
-      ...(operations === undefined ? {} : { operations })
-    }
-  }
-}
-
-function coordinatorGenerate(fixture: Fixture, operations: LayerOperation[]): ChatGenerate {
-  let seq = 0
-  return (request) => {
-    const notices = settledChildNotices(request)
-    const analyses = notices.filter(
-      (notice) => notice.schema === 'live2d-layer-analysis/1' && notice.status === 'completed'
-    ).length
-    const scriptNotices = notices.filter((notice) => notice.schema === 'live2d-layer-script/1')
-    const scriptCompleted = scriptNotices.some((notice) => notice.status === 'completed')
-    const scriptFailed = scriptNotices.some((notice) => notice.status !== 'completed')
-    const verifies = notices.filter(
-      (notice) => notice.schema === 'live2d-layer-verification/1' && notice.status === 'completed'
-    ).length
-    const results = toolMessages(request)
-    const dispatched = (definitionId: string): boolean =>
-      results.some((message) => {
-        const output = message.value?.output
-        if (output === null || typeof output !== 'object') return false
-        return (output as Record<string, unknown>)['definitionId'] === definitionId
-      })
-    const dispatch = (target: DispatchTarget, extra?: LayerOperation[]) => {
-      seq += 1
-      return toolCall(
-        `coordinator-${seq}`,
-        'orchestration.dispatch',
-        dispatchArguments(fixture, target, extra)
-      )
-    }
-    if (analyses < 3) {
-      if (!dispatched(LIVE2D_LAYERS_ANALYZE_ID) && results.length === 0) {
-        return chatResult('', [
-          dispatch({
-            definitionId: LIVE2D_LAYERS_ANALYZE_ID,
-            nodeType: 'agent',
-            writesCandidate: false,
-            label: 'layer analyst'
-          }),
-          dispatch({
-            definitionId: LIVE2D_LAYERS_ANALYZE_ID,
-            nodeType: 'agent',
-            writesCandidate: false,
-            label: 'visual analyst'
-          }),
-          dispatch({
-            definitionId: LIVE2D_LAYERS_ANALYZE_ID,
-            nodeType: 'agent',
-            writesCandidate: false,
-            label: 'selection analyst'
-          })
-        ])
-      }
-      return chatResult('')
-    }
-    if (!dispatched(LIVE2D_LAYERS_SCRIPT_ID)) {
-      return chatResult('', [
-        dispatch({
-          definitionId: LIVE2D_LAYERS_SCRIPT_ID,
-          nodeType: 'agent',
-          writesCandidate: true,
-          label: 'script author'
-        })
-      ])
-    }
-    if (!scriptCompleted && !scriptFailed) return chatResult('')
-    if (!scriptFailed && verifies < 2) {
-      if (!dispatched(LIVE2D_LAYERS_VERIFY_ID)) {
-        return chatResult('', [
-          dispatch(
-            {
-              definitionId: LIVE2D_LAYERS_VERIFY_ID,
-              nodeType: 'validator',
-              writesCandidate: false,
-              label: 'deterministic verifier'
-            },
-            operations
-          ),
-          dispatch(
-            {
-              definitionId: LIVE2D_LAYERS_VERIFY_ID,
-              nodeType: 'validator',
-              writesCandidate: false,
-              label: 'visual verifier'
-            },
-            operations
-          )
-        ])
-      }
-      return chatResult('')
-    }
-    const script = settledScriptOutput(request)
-    const previewAssetIds = Array.isArray(script?.previewAssetIds)
-      ? (script?.previewAssetIds as string[])
-      : []
-    const sandboxRunId = typeof script?.sandboxRunId === 'string' ? script.sandboxRunId : undefined
-    return chatResult(
-      JSON.stringify({
-        intent: fixture.intent,
-        operations,
-        evidence: {
-          summary: '图层操作已通过确定性检查',
-          previewAssetIds,
-          ...(sandboxRunId === undefined ? {} : { sandboxRunId })
-        }
-      })
-    )
-  }
 }
 
 function analyzeGenerate(): ChatGenerate {
@@ -627,6 +420,14 @@ function scriptGenerate(fixture: Fixture, operations: LayerOperation[]): ChatGen
   }
 }
 
+function analysisPayload(): Record<string, unknown> {
+  return {
+    schemaVersion: 'live2d-layer-analysis/1',
+    findings: [{ category: 'selection', detail: '选区覆盖眼睛与脸层', confidence: 0.9 }],
+    summary: '分析完成'
+  }
+}
+
 function verifyGenerate(): ChatGenerate {
   return () =>
     chatResult(
@@ -641,18 +442,13 @@ function verifyGenerate(): ChatGenerate {
 }
 
 function routedGenerate(routes: {
-  coordinator: ChatGenerate
   analyze?: ChatGenerate
   script?: ChatGenerate
   verify?: ChatGenerate
-  onRequest?: (kind: 'coordinator' | 'analyze' | 'script' | 'verify' | 'other', request: ChatRequest) => void
+  onRequest?: (kind: 'analyze' | 'script' | 'verify' | 'other', request: ChatRequest) => void
 }): ChatGenerate {
   return (request, context) => {
     const system = systemOf(request)
-    if (system.startsWith(COORDINATOR_PREFIX)) {
-      routes.onRequest?.('coordinator', request)
-      return routes.coordinator(request, context)
-    }
     if (system.startsWith(ANALYZE_PREFIX)) {
       routes.onRequest?.('analyze', request)
       return routes.analyze?.(request, context) ?? chatResult('missing analyzer')
@@ -930,7 +726,7 @@ describe('live2d layer optimize runtime', () => {
     expect(settled.status).toBe('cancelled')
   })
 
-  it('runs the coordinator workflow and records exactly one AI candidate', async () => {
+  it('runs the pipeline workflow and records exactly one AI candidate', async () => {
     const holder: { ctx: TestApp | null } = { ctx: null }
     const app = await layerTestApp({ sandbox: lazyScriptedSandbox(holder) })
     holder.ctx = app
@@ -941,7 +737,6 @@ describe('live2d layer optimize runtime', () => {
     installProvider(
       app,
       routedGenerate({
-        coordinator: coordinatorGenerate(fixture, operations),
         analyze: analyzeGenerate(),
         script: scriptGenerate(fixture, operations),
         verify: verifyGenerate(),
@@ -996,18 +791,11 @@ describe('live2d layer optimize runtime', () => {
       expect(untouched.rowVersion).toBe(fixture.rowVersion)
 
       const kinds = await eventKinds(app, started.agentRunId)
-      for (const kind of [
-        'checkpoint',
-        'user.message',
-        'assistant.message',
-        'tool.call.requested',
-        'tool.call.decided',
-        'tool.result',
-        'proposal',
-        'usage'
-      ]) {
+      for (const kind of ['pipeline.stage.started', 'pipeline.stage.completed', 'proposal']) {
         expect(kinds).toContain(kind)
       }
+      expect(kinds).not.toContain('assistant.message')
+      expect(kinds).not.toContain('tool.result')
       const proposalEvent = (await app.services.agent.store.readEvents(started.agentRunId, 0)).find(
         (event) => event.kind === 'proposal'
       )
@@ -1021,14 +809,20 @@ describe('live2d layer optimize runtime', () => {
       const runIds = [started.agentRunId]
       for (let index = 0; index < runIds.length; index += 1) {
         for (const event of await app.services.agent.store.readEvents(runIds[index]!, 0)) {
+          if (event.kind === 'pipeline.stage.completed') {
+            const payload = event.payload as {
+              children?: Array<{ childRunId?: unknown }>
+            }
+            for (const child of payload.children ?? []) {
+              if (typeof child.childRunId === 'string') runIds.push(child.childRunId)
+            }
+            continue
+          }
           if (event.kind !== 'tool.result') continue
           const payload = event.payload as { result?: { output?: unknown } } | undefined
           const output = payload?.result?.output
           if (output === null || typeof output !== 'object' || Array.isArray(output)) continue
           const record = output as Record<string, unknown>
-          if (typeof record.childRunId === 'string' && record.childRunId.length > 0) {
-            runIds.push(record.childRunId)
-          }
           for (const key of ['beforeAssetId', 'afterAssetId', 'assetId', 'overlayAssetId']) {
             const value = record[key]
             if (typeof value === 'string' && value.length > 0) toolImageAssetIds.add(value)
@@ -1098,7 +892,17 @@ describe('live2d layer optimize runtime', () => {
     installProvider(
       ctx,
       routedGenerate({
-        coordinator: () => chatResult('{"intent":"hold","operations":[],"evidence":{}}')
+        analyze: analyzeGenerate(),
+        script: () =>
+          chatResult(
+            JSON.stringify({
+              schemaVersion: 'live2d-layer-script/1',
+              operations: [],
+              previewAssetIds: [],
+              summary: '没有可应用改动'
+            })
+          ),
+        verify: verifyGenerate()
       })
     )
     try {
@@ -1284,23 +1088,25 @@ describe('live2d layer optimize runtime', () => {
     }
   })
 
-  it('aborts a runaway tool loop at the token budget boundary instead of a step count', async () => {
+  it('aborts a runaway child tool loop at the shared token budget boundary', async () => {
     const app = await layerTestApp()
     const seed = await seedLive2DM0(app)
     const fixture = await seedLayerDocument(app, seed)
+    const operations = defaultOperations()
     let seq = 0
     installProvider(
       app,
       routedGenerate({
-        // 每次响应都报大额用量：第二次响应把累计 token 推过 500k 上限，在记账边界中止。
-        coordinator: () => {
+        analyze: () => {
           seq += 1
           return chatResult(
             '',
             [toolCall(`step-${seq}`, LAYER_DOCUMENT_READ_TOOL_ID, { documentId: fixture.documentId })],
             usage(300_000, 0)
           )
-        }
+        },
+        script: scriptGenerate(fixture, operations),
+        verify: verifyGenerate()
       })
     )
     try {
@@ -1308,6 +1114,8 @@ describe('live2d layer optimize runtime', () => {
       const settled = await terminalRun(app, started.agentRunId)
       expect(settled.status).toBe('failed')
       expect(settled.errorCode).toBe('AGENT_BUDGET_ROLLOUT_BUDGET')
+      const children = await app.services.agent.store.listChildRuns(started.agentRunId)
+      expect(children.some((child) => child.errorCode === 'AGENT_BUDGET_ROLLOUT_BUDGET')).toBe(true)
       expect(app.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
     } finally {
       await app.close()
@@ -1354,7 +1162,6 @@ describe('live2d layer optimize runtime', () => {
       installProvider(
         app,
         routedGenerate({
-          coordinator: coordinatorGenerate(fixture, operations),
           analyze: analyzeGenerate(),
           script: scriptGenerate(fixture, operations),
           verify: verifyGenerate()
@@ -1381,7 +1188,7 @@ describe('live2d layer optimize runtime', () => {
     }
   })
 
-  it('shares the coordinator cost budget across children', async () => {
+  it('shares the pipeline rollout budget across children', async () => {
     const ctx = await layerTestApp()
     const seed = await seedLive2DM0(ctx)
     const fixture = await seedLayerDocument(ctx, seed)
@@ -1389,7 +1196,6 @@ describe('live2d layer optimize runtime', () => {
     installProvider(
       ctx,
       routedGenerate({
-        coordinator: coordinatorGenerate(fixture, operations),
         analyze: (request) =>
           toolMessages(request).length === 0
             ? chatResult(
@@ -1426,21 +1232,26 @@ describe('live2d layer optimize runtime', () => {
     installProvider(
       ctx,
       routedGenerate({
-        coordinator: () =>
+        analyze: analyzeGenerate(),
+        script: () =>
           chatResult(
             JSON.stringify({
-              intent: fixture.intent,
+              schemaVersion: 'live2d-layer-script/1',
               operations: [{ type: 'explode_layer', layerId: 'l_face' }],
-              evidence: { summary: '非法操作', previewAssetIds: [] }
+              previewAssetIds: [],
+              summary: '非法操作'
             })
-          )
+          ),
+        verify: verifyGenerate()
       })
     )
     try {
       const started = await startViaRoute(fixture, 'layer-agent-unknown-op')
       const settled = await terminalRun(ctx, started.agentRunId)
-      expect(settled.status).toBe('failed')
-      expect(settled.errorCode).toBe('AGENT_OUTPUT_SCHEMA_INVALID')
+      expect(settled.status).toBe('completed')
+      const children = await ctx.services.agent.store.listChildRuns(started.agentRunId)
+      const scriptRun = children.find((child) => child.definitionId === LIVE2D_LAYERS_SCRIPT_ID)
+      expect(scriptRun?.errorCode).toBe('AGENT_OUTPUT_SCHEMA_INVALID')
       expect(ctx.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
     } finally {
       await ctx.close()
@@ -1464,7 +1275,7 @@ describe('live2d layer optimize runtime', () => {
     installProvider(
       ctx,
       routedGenerate({
-        coordinator: (request) => {
+        analyze: (request) => {
           if (phase === 0) {
             phase = 1
             called()
@@ -1479,14 +1290,10 @@ describe('live2d layer optimize runtime', () => {
               toolCall('base-read-2', LAYER_DOCUMENT_READ_TOOL_ID, { documentId: fixture.documentId })
             ])
           }
-          return chatResult(
-            JSON.stringify({
-              intent: fixture.intent,
-              operations,
-              evidence: { summary: '文档已变更', previewAssetIds: [] }
-            })
-          )
-        }
+          return chatResult(JSON.stringify(analysisPayload()))
+        },
+        script: scriptGenerate(fixture, operations),
+        verify: verifyGenerate()
       })
     )
     try {
@@ -1509,12 +1316,15 @@ describe('live2d layer optimize runtime', () => {
       release()
       const settled = await terminalRun(ctx, started.agentRunId)
       expect(settled.status).toBe('completed')
-      const events = await ctx.services.agent.store.readEvents(started.agentRunId, 0)
-      const denied = events.filter(
-        (event) =>
-          event.kind === 'tool.result' && JSON.stringify(event.payload).includes('TOOL_BASE_MISMATCH')
-      )
-      expect(denied.length).toBeGreaterThan(0)
+      const children = await ctx.services.agent.store.listChildRuns(started.agentRunId)
+      let denied = false
+      for (const runId of [started.agentRunId, ...children.map((child) => child.id)]) {
+        const events = await ctx.services.agent.store.readEvents(runId, 0)
+        if (events.some((event) => JSON.stringify(event.payload).includes('TOOL_BASE_MISMATCH'))) {
+          denied = true
+        }
+      }
+      expect(denied).toBe(true)
       await ctx.services.live2dLayerAgent.reconcile()
       expect(ctx.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
     } finally {

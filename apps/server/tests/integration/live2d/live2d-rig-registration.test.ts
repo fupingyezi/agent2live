@@ -132,26 +132,22 @@ function handles(fixture: RigFixture) {
 }
 
 describe('live2d rig agent registration', () => {
-  it('validates the coordinator and child definitions', () => {
+  it('validates the pipeline and child definitions', () => {
     expect(live2dRigOptimizeDefinition).toMatchObject({
       id: LIVE2D_RIG_OPTIMIZE_ID,
       version: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
-      kind: 'coordinator',
-      proposalSchema: 'live2d-rig-agent-proposal/1'
+      kind: 'pipeline',
+      proposalSchema: 'live2d-rig-agent-proposal/1',
+      limits: { tokenBudget: 500_000 },
+      allowedChildren: [
+        { definitionId: LIVE2D_RIG_ANALYZE_ID, definitionVersion: LIVE2D_RIG_AGENT_DEFINITION_VERSION },
+        { definitionId: LIVE2D_RIG_EDIT_ID, definitionVersion: LIVE2D_RIG_AGENT_DEFINITION_VERSION },
+        { definitionId: LIVE2D_RIG_VERIFY_ID, definitionVersion: LIVE2D_RIG_AGENT_DEFINITION_VERSION }
+      ]
     })
     expect(validateAgentDefinition(live2dRigOptimizeDefinition)).toEqual([])
-    const orchestration = live2dRigOptimizeDefinition.orchestration
-    expect(orchestration).toBeDefined()
-    expect(orchestration!.allowedChildDefinitionIds).toEqual([
-      LIVE2D_RIG_ANALYZE_ID,
-      LIVE2D_RIG_EDIT_ID,
-      LIVE2D_RIG_VERIFY_ID
-    ])
-    expect(orchestration!.maxDepth).toBeLessThanOrEqual(3)
-    expect(orchestration!.maxNodes).toBeLessThanOrEqual(10)
-    expect(orchestration!.maxConcurrentReadOnly).toBeLessThanOrEqual(2)
-    expect(live2dRigOptimizeDefinition.limits.tokenBudget).toBeDefined()
-    expect(live2dRigOptimizeDefinition.allowedTools).toContain('orchestration.dispatch')
+    expect('orchestration' in live2dRigOptimizeDefinition).toBe(false)
+    expect('allowedTools' in live2dRigOptimizeDefinition).toBe(false)
 
     for (const definition of [
       live2dRigAnalyzeDefinition,
@@ -159,8 +155,9 @@ describe('live2d rig agent registration', () => {
       live2dRigVerifyDefinition
     ]) {
       expect(definition.version).toBe(LIVE2D_RIG_AGENT_DEFINITION_VERSION)
-      expect(definition.orchestration).toBeUndefined()
-      expect(definition.childFailurePolicy).toBeUndefined()
+      expect(definition.kind).toBe('child')
+      expect('orchestration' in definition).toBe(false)
+      expect('role' in definition).toBe(false)
       expect(validateAgentDefinition(definition)).toEqual([])
     }
     expect(
@@ -171,20 +168,17 @@ describe('live2d rig agent registration', () => {
   })
 
   it('exposes read and preview tools to children but never an apply tool', () => {
-    const allTools = live2dRigAgentDefinitions.flatMap((definition) => [...definition.allowedTools])
+    const childDefinitions = [live2dRigAnalyzeDefinition, live2dRigEditDefinition, live2dRigVerifyDefinition]
+    const allTools = childDefinitions.flatMap((definition) => [...definition.allowedTools])
     expect(allTools).toContain(RIG_READ_STATE_TOOL_ID)
     expect(allTools).toContain(RIG_PREVIEW_PROPOSALS_TOOL_ID)
     expect(allTools).not.toContain('rig.apply_operations')
     expect(allTools.some((toolId) => toolId.includes('apply') || toolId.includes('accept'))).toBe(false)
-    expect(live2dRigAnalyzeDefinition.allowedTools).toEqual(
-      expect.arrayContaining([RIG_READ_STATE_TOOL_ID, RIG_PREVIEW_PROPOSALS_TOOL_ID])
-    )
-    expect(live2dRigEditDefinition.allowedTools).toEqual(
-      expect.arrayContaining([RIG_READ_STATE_TOOL_ID, RIG_PREVIEW_PROPOSALS_TOOL_ID])
-    )
-    expect(live2dRigVerifyDefinition.allowedTools).toEqual(
-      expect.arrayContaining([RIG_READ_STATE_TOOL_ID, RIG_PREVIEW_PROPOSALS_TOOL_ID])
-    )
+    for (const definition of childDefinitions) {
+      expect(definition.allowedTools).toEqual(
+        expect.arrayContaining([RIG_READ_STATE_TOOL_ID, RIG_PREVIEW_PROPOSALS_TOOL_ID])
+      )
+    }
     expect(live2dRigAgentDefinitions).toHaveLength(4)
     expect(new Set(live2dRigAgentDefinitions.map((definition) => definition.id)).size).toBe(4)
     expect(REGISTERED_RIG_OPTIMIZE_ID).toBe(LIVE2D_RIG_OPTIMIZE_ID)
@@ -294,7 +288,7 @@ describe('live2d rig agent registration', () => {
       const harness = fixture.ctx.services.agent.harness
       for (const definition of [
         ['live2d.preparation.audit.model', '1.0.0'],
-        ['live2d.layers.optimize', '1.0.0'],
+        ['live2d.layers.optimize', '2.0.0'],
         [LIVE2D_RIG_OPTIMIZE_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION]
       ] as const) {
         const error = await harness

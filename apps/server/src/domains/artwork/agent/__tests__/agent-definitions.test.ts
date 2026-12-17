@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { validateAgentDefinition } from '@agent2live/agent-runtime'
+import { validateAgentDefinition, type SingleAgentDefinition } from '@agent2live/agent-runtime'
 import { createArtworkHostDomain } from '../agent-domain'
 import { AppError } from '../../../../platform/errors'
 import { specFixture } from '../../../../../tests/fixtures/spec'
@@ -26,7 +26,9 @@ describe('artwork agent definitions', () => {
   })
 
   it('keeps the reverse projection bound to the artwork definition', () => {
-    const reverse = artworkAgentDefinitions.find((definition) => definition.id === ARTWORK_PROMPT_REVERSE_ID)!
+    const reverse = artworkAgentDefinitions.find(
+      (definition) => definition.id === ARTWORK_PROMPT_REVERSE_ID
+    )! as SingleAgentDefinition
     // 提案契约与定义 id 分开：提案 schema 描述输出，定义 id 标识运行归属。
     expect(reverse.proposalSchema).toBe('prompt-reverse-proposal/1')
     expect(reverse.proposalSchema).not.toBe(reverse.id)
@@ -37,7 +39,7 @@ describe('artwork agent definitions', () => {
   it('reports an unknown requirement ref as a model-repairable issue', async () => {
     const suggestion = artworkAgentDefinitions.find(
       (definition) => definition.id === ARTWORK_PROMPT_SUGGESTION_ID
-    )!
+    )! as SingleAgentDefinition
     const result = await suggestion.outputGuard!({
       snapshot: {
         operation: 'prompt.suggestion',

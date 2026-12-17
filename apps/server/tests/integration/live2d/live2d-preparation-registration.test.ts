@@ -19,7 +19,8 @@ import {
   type SandboxBackend,
   type ToolHandle,
   type ToolScope,
-  type ToolSpecification
+  type ToolSpecification,
+  type NonPipelineAgentDefinition
 } from '@agent2live/agent-runtime'
 import { openDatabase } from '../../../src/platform/db/client'
 import { migrate } from '../../../src/platform/db/migrate'
@@ -110,8 +111,7 @@ const RESERVED_TOOL_IDS = [
   'sandbox.execute_script',
   'artifact.read',
   'skill.read_reference',
-  'agent.ask_user',
-  'orchestration.dispatch'
+  'agent.ask_user'
 ] as const
 
 const cleanups: Array<() => void | Promise<void>> = []
@@ -286,7 +286,7 @@ function snapshotFor(
   }
 }
 
-function projectSections(definition: AgentDefinition, snapshot: unknown): ContextSection[] {
+function projectSections(definition: NonPipelineAgentDefinition, snapshot: unknown): ContextSection[] {
   if (!definition.projection) throw new Error(`${definition.id} has no projection`)
   return definition.projection.project({ snapshot, steers: [], injected: [] })
 }

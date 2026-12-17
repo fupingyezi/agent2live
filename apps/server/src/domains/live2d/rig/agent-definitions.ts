@@ -7,7 +7,16 @@ import {
   rigOperationsSchema,
   type RigOperation
 } from '@agent2live/contracts'
-import type { AgentDefinition, ContextProjection, ContextSection } from '@agent2live/agent-runtime'
+import {
+  AgentRuntimeError,
+  type AgentDefinition,
+  type ChildAgentDefinition,
+  type ContextProjection,
+  type ContextSection,
+  type PipelineAgentDefinition,
+  type PipelineChildResult,
+  type PipelineContext
+} from '@agent2live/agent-runtime'
 import { RIG_PREVIEW_PROPOSALS_TOOL_ID, RIG_READ_STATE_TOOL_ID } from './agent-tools'
 
 export const LIVE2D_RIG_OPTIMIZE_ID = 'live2d.rig.optimize'
@@ -18,9 +27,7 @@ export const LIVE2D_RIG_EDIT_ID = 'live2d.rig.edit'
 
 export const LIVE2D_RIG_VERIFY_ID = 'live2d.rig.verify'
 
-export const LIVE2D_RIG_AGENT_DEFINITION_VERSION = '1.0.0'
-
-export const LIVE2D_RIG_AGENT_WORKFLOW_NAME = 'live2d-rig-optimize'
+export const LIVE2D_RIG_AGENT_DEFINITION_VERSION = '2.0.0'
 
 export const LIVE2D_RIG_ANALYSIS_SCHEMA = 'live2d-rig-analysis/1'
 
@@ -239,23 +246,6 @@ function rigAgentProjection(id: string, version: string): ContextProjection {
   }
 }
 
-const COORDINATOR_SYSTEM_POLICY = [
-  'You are the Live2D rig optimization coordinator for one rig document.',
-  'Work through the fixed workflow and dispatch children with orchestration.dispatch:',
-  '1. Dispatch read-only live2d.rig.analyze children for rig, visual and layer-compatibility facts; at most two read-only children may run at once.',
-  '2. Dispatch exactly one live2d.rig.edit child with writesCandidate=true; it produces typed rig operations.',
-  '3. Dispatch 1-2 live2d.rig.verify validator children after the edit child; they render the isolated preview and report probe/visual verification evidence.',
-  '4. Return the final proposal assembled from the typed operations and verifier evidence.',
-  'Every dispatch context must repeat the frozen task keys: projectVersionId, documentId, documentKind=rig, intent, targetPartIds, baseRowVersion and baseContentHash.',
-  'When dispatching validator children, include the proposed operations array in each dispatch context as operations.',
-  'Reference only ids that exist in the rig index; define new parameter and part ids only through add_parameter and add_part typed operations, never invent layer ids, never change the binder state, and never accept the candidate yourself.',
-  'Write evidence.summary in Simplified Chinese (zh-CN) for the user: 1-2 sentences describing what changed and the result. When blocked, state the concrete reason and the next action the user can take.',
-  'If the concrete cause is missing or wrong layer pixels, return evidence.rootCause as {stage:"layers", layerIds:[...], summary:"...", region:"..."} and an empty operations array; otherwise omit rootCause.',
-  'When blocked, operations may be empty; never invent placeholder operations.',
-  'Return ONLY a JSON object: {"intent":"...","operations":[...],"evidence":{"summary":"...","previewAssetIds":["..."],"binderEvidence":{"needsRebind":false,"sourceLayerContentHash":"..."}}}.',
-  'operations must use the typed rig operation schema: set_parameter, add_parameter, remove_parameter, set_part, add_part, remove_part, set_deformer or set_physics.'
-].join('\n')
-
 const ANALYZE_SYSTEM_POLICY = [
   'You are a read-only Live2D rig analyst.',
   'Use rig.read_state and rig.preview_proposals to gather facts about the frozen rig document, its parameters, parts and layer compatibility.',
@@ -282,43 +272,180 @@ const VERIFY_SYSTEM_POLICY = [
 
 const RIG_READ_TOOLS = [RIG_READ_STATE_TOOL_ID, RIG_PREVIEW_PROPOSALS_TOOL_ID] as const
 
-/** 协调者唯一持有派发能力；子定义只有读取与隔离预览工具。 */
-export const live2dRigOptimizeDefinition: AgentDefinition = {
-  id: LIVE2D_RIG_OPTIMIZE_ID,
-  version: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
-  kind: 'coordinator',
-  systemPolicy: COORDINATOR_SYSTEM_POLICY,
-  allowedTools: ['orchestration.dispatch', ...RIG_READ_TOOLS],
-  outputSchema: live2dRigAgentProposalSchema,
-  proposalSchema: LIVE2D_RIG_AGENT_PROPOSAL_SCHEMA,
-  ambiguityPolicy: 'fail_with_questions',
-  projection: rigAgentProjection(LIVE2D_RIG_OPTIMIZE_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION),
-  limits: {
-    maxWallTimeMs: 900_000,
-    contextBudgetTokens: 96_000,
-    tokenBudget: 500_000
-  },
-  orchestration: {
-    name: LIVE2D_RIG_AGENT_WORKFLOW_NAME,
-    allowedChildDefinitionIds: [LIVE2D_RIG_ANALYZE_ID, LIVE2D_RIG_EDIT_ID, LIVE2D_RIG_VERIFY_ID],
-    nodeQuotas: { agent: 4, validator: 2 },
-    maxDepth: 2,
-    maxNodes: 10,
-    maxConcurrentReadOnly: 2,
-    stages: [
-      { definitionId: LIVE2D_RIG_ANALYZE_ID, nodeType: 'agent', minCount: 1, maxCount: 3 },
-      { definitionId: LIVE2D_RIG_EDIT_ID, nodeType: 'agent', minCount: 1, maxCount: 1 },
-      { definitionId: LIVE2D_RIG_VERIFY_ID, nodeType: 'validator', minCount: 1, maxCount: 2 }
-    ]
-  },
-  childFailurePolicy: 'fail_workflow'
+const RIG_ANALYSIS_SLOTS = [
+  { slotId: 'analyze.rig', label: '绑定结构分析', focus: '参数范围、变形器层级与部件结构' },
+  { slotId: 'analyze.layers', label: '层级兼容分析', focus: '部件图层归属、绑定漂移与 layer 兼容性' }
+] as const
+
+const RIG_VERIFY_SLOTS = [
+  { slotId: 'verify.structure', label: '结构验证', focus: '参数范围、部件层级与目标部件范围' },
+  { slotId: 'verify.visual', label: '预览验证', focus: '隔离预览渲染与视觉一致性' }
+] as const
+
+function rigFrozenContext(view: RigAgentSnapshotView): Record<string, unknown> {
+  return {
+    projectVersionId: view.projectVersionId,
+    documentId: view.documentId,
+    documentKind: view.documentKind,
+    intent: view.intent,
+    targetPartIds: view.targetPartIds,
+    ...(view.baseRowVersion === null ? {} : { baseRowVersion: view.baseRowVersion }),
+    ...(view.baseContentHash === null ? {} : { baseContentHash: view.baseContentHash })
+  }
 }
 
-export const live2dRigAnalyzeDefinition: AgentDefinition = {
+function rigChildPayload<T>(result: PipelineChildResult, schema: z.ZodType<T>): T | null {
+  if (result.status !== 'completed' || result.result === null) return null
+  const parsed = schema.safeParse(result.result.payload)
+  return parsed.success ? parsed.data : null
+}
+
+function rigFailureDetails(
+  stageId: string,
+  result: PipelineChildResult,
+  reason: string
+): Record<string, unknown> {
+  return {
+    stageId,
+    slotId: result.slotId,
+    childRunId: result.childRunId,
+    ...(result.errorCode === null ? {} : { errorCode: result.errorCode }),
+    reason
+  }
+}
+
+function rigRequireCompleted<T>(stageId: string, result: PipelineChildResult, schema: z.ZodType<T>): T {
+  if (result.status !== 'completed') {
+    throw new AgentRuntimeError(
+      'AGENT_PIPELINE_FAILED',
+      rigFailureDetails(stageId, result, `CHILD_${result.status.toUpperCase()}`)
+    )
+  }
+  const payload = rigChildPayload(result, schema)
+  if (payload === null) {
+    throw new AgentRuntimeError(
+      'AGENT_PIPELINE_FAILED',
+      rigFailureDetails(stageId, result, 'CHILD_OUTPUT_INVALID')
+    )
+  }
+  return payload
+}
+
+function rigAnalysisNotes(results: readonly PipelineChildResult[]): string {
+  return results
+    .map((result, index) => {
+      const slot = RIG_ANALYSIS_SLOTS[index]
+      const parsed = rigChildPayload(result, live2dRigAnalysisOutputSchema)
+      if (slot === undefined) return result.slotId
+      if (parsed === null) return `${slot.label}: ${result.slotId}`
+      return `${slot.label}: ${parsed.summary}; findings=${JSON.stringify(parsed.findings).slice(0, 1500)}`
+    })
+    .join('\n')
+}
+
+function rigBinderEvidenceOf(view: RigAgentSnapshotView): Record<string, unknown> {
+  const parsed = view.rigState === null ? null : live2dRigDocumentStateSchema.safeParse(view.rigState)
+  if (parsed === null || !parsed.success) return { needsRebind: false }
+  return {
+    needsRebind: parsed.data.needsRebind,
+    ...(parsed.data.sourceLayerContentHash === null
+      ? {}
+      : { sourceLayerContentHash: parsed.data.sourceLayerContentHash })
+  }
+}
+
+/** 固定阶段顺序由运行时执行：分析并发、编辑串行、编辑产生操作后才进入验证。 */
+async function runRigOptimizePipeline(ctx: PipelineContext): Promise<unknown> {
+  const view = viewOf(ctx.snapshot)
+  const frozen = rigFrozenContext(view)
+  const analyses = await ctx.stage('analyze', async () =>
+    Promise.all(
+      RIG_ANALYSIS_SLOTS.map((slot) =>
+        ctx.runAgent(slot.slotId, {
+          definitionId: LIVE2D_RIG_ANALYZE_ID,
+          definitionVersion: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
+          task: `${slot.label}：${slot.focus}。目标部件：${view.targetPartIds.join(', ') || '全部'}。`,
+          context: frozen,
+          label: slot.label
+        })
+      )
+    )
+  )
+  for (const result of analyses) rigRequireCompleted('analyze', result, live2dRigAnalysisOutputSchema)
+  const analysisNotes = rigAnalysisNotes(analyses)
+  const editResult = await ctx.stage('edit', () =>
+    ctx.runAgent('edit.author', {
+      definitionId: LIVE2D_RIG_EDIT_ID,
+      definitionVersion: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
+      task: `生成类型化绑定操作候选。用户意图：${view.intent ?? ''}。\n分析结果：\n${analysisNotes}`,
+      context: frozen,
+      label: '绑定编辑'
+    })
+  )
+  const editOutput = rigRequireCompleted('edit', editResult, live2dRigEditOutputSchema)
+  let verifyResults: PipelineChildResult[] = []
+  if (editOutput.operations.length > 0) {
+    verifyResults = await ctx.stage('verify', async () =>
+      Promise.all(
+        RIG_VERIFY_SLOTS.map((slot) =>
+          ctx.runAgent(slot.slotId, {
+            definitionId: LIVE2D_RIG_VERIFY_ID,
+            definitionVersion: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
+            task: `${slot.label}：${slot.focus}。待验证操作数：${editOutput.operations.length}。`,
+            context: { ...frozen, operations: editOutput.operations },
+            label: slot.label
+          })
+        )
+      )
+    )
+    for (const result of verifyResults) {
+      const verification = rigRequireCompleted('verify', result, live2dRigVerificationOutputSchema)
+      if (!verification.passed) {
+        throw new AgentRuntimeError(
+          'AGENT_PIPELINE_FAILED',
+          rigFailureDetails('verify', result, 'VERIFICATION_NOT_PASSED')
+        )
+      }
+    }
+  }
+  const accepted = editOutput.operations.length > 0
+  return {
+    intent: view.intent ?? '',
+    operations: editOutput.operations,
+    evidence: {
+      summary: (accepted
+        ? `已完成绑定优化并通过验证：${editOutput.summary}`
+        : `绑定编辑未生成可应用改动：${editOutput.summary}`
+      ).slice(0, 2000),
+      previewAssetIds: editOutput.previewAssetIds,
+      binderEvidence: rigBinderEvidenceOf(view)
+    }
+  }
+}
+
+/** pipeline 只持有控制流；读取与隔离预览能力全部留在分析、编辑与验证子定义中。 */
+export const live2dRigOptimizeDefinition: PipelineAgentDefinition = {
+  id: LIVE2D_RIG_OPTIMIZE_ID,
+  version: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
+  kind: 'pipeline',
+  outputSchema: live2dRigAgentProposalSchema,
+  proposalSchema: LIVE2D_RIG_AGENT_PROPOSAL_SCHEMA,
+  limits: {
+    maxWallTimeMs: 900_000,
+    tokenBudget: 500_000
+  },
+  allowedChildren: [
+    { definitionId: LIVE2D_RIG_ANALYZE_ID, definitionVersion: LIVE2D_RIG_AGENT_DEFINITION_VERSION },
+    { definitionId: LIVE2D_RIG_EDIT_ID, definitionVersion: LIVE2D_RIG_AGENT_DEFINITION_VERSION },
+    { definitionId: LIVE2D_RIG_VERIFY_ID, definitionVersion: LIVE2D_RIG_AGENT_DEFINITION_VERSION }
+  ],
+  pipeline: runRigOptimizePipeline
+}
+
+export const live2dRigAnalyzeDefinition: ChildAgentDefinition = {
   id: LIVE2D_RIG_ANALYZE_ID,
   version: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
   kind: 'child',
-  role: { nodeType: 'agent', writesCandidate: false },
   systemPolicy: ANALYZE_SYSTEM_POLICY,
   allowedTools: [...RIG_READ_TOOLS],
   outputSchema: live2dRigAnalysisOutputSchema,
@@ -331,11 +458,10 @@ export const live2dRigAnalyzeDefinition: AgentDefinition = {
   }
 }
 
-export const live2dRigEditDefinition: AgentDefinition = {
+export const live2dRigEditDefinition: ChildAgentDefinition = {
   id: LIVE2D_RIG_EDIT_ID,
   version: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
   kind: 'child',
-  role: { nodeType: 'agent', writesCandidate: true },
   systemPolicy: EDIT_SYSTEM_POLICY,
   allowedTools: [...RIG_READ_TOOLS],
   outputSchema: live2dRigEditOutputSchema,
@@ -348,11 +474,10 @@ export const live2dRigEditDefinition: AgentDefinition = {
   }
 }
 
-export const live2dRigVerifyDefinition: AgentDefinition = {
+export const live2dRigVerifyDefinition: ChildAgentDefinition = {
   id: LIVE2D_RIG_VERIFY_ID,
   version: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
   kind: 'child',
-  role: { nodeType: 'validator', writesCandidate: false },
   systemPolicy: VERIFY_SYSTEM_POLICY,
   allowedTools: [...RIG_READ_TOOLS],
   outputSchema: live2dRigVerificationOutputSchema,

@@ -17,7 +17,9 @@ import type {
   AgentDefinition,
   AgentOutputGuardInput,
   AgentOutputGuardResult,
-  ContextSection
+  ContextSection,
+  SingleAgentDefinition,
+  WorkflowAgentDefinition
 } from '@agent2live/agent-runtime'
 import { normalizeText } from '../../prompt'
 import {
@@ -462,7 +464,7 @@ async function boardPromptGuard({ value }: AgentOutputGuardInput): Promise<Agent
 }
 
 /** 脚本审计把来源资产从冻结快照注入唯一的工作流步骤，定义本身不保存动态资产 id。 */
-export const live2dPreparationAuditScriptDefinition: AgentDefinition = {
+export const live2dPreparationAuditScriptDefinition: WorkflowAgentDefinition = {
   id: LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'workflow',
@@ -484,7 +486,7 @@ export const live2dPreparationAuditScriptDefinition: AgentDefinition = {
 }
 
 /** 视觉审计可读取确定性报告与固定身体区域裁剪；生成能力不在白名单内。 */
-export const live2dPreparationAuditModelDefinition: AgentDefinition = {
+export const live2dPreparationAuditModelDefinition: SingleAgentDefinition = {
   id: LIVE2D_PREPARATION_AUDIT_MODEL_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'single',
@@ -505,7 +507,7 @@ export const live2dPreparationAuditModelDefinition: AgentDefinition = {
 }
 
 /** 规划只输出结构化规格，读取的是目标、准备文档摘要和最近一次审计摘要。 */
-export const live2dPreparationPlanDefinition: AgentDefinition = {
+export const live2dPreparationPlanDefinition: SingleAgentDefinition = {
   id: LIVE2D_PREPARATION_PLAN_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'single',
@@ -525,7 +527,7 @@ export const live2dPreparationPlanDefinition: AgentDefinition = {
 }
 
 /** 生成运行只暴露外部生成工具；候选数量与计划 hash 由工具输入约束。 */
-export const live2dPreparationReadyArtDefinition: AgentDefinition = {
+export const live2dPreparationReadyArtDefinition: SingleAgentDefinition = {
   id: LIVE2D_PREPARATION_READY_ART_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'single',
@@ -546,7 +548,7 @@ export const live2dPreparationReadyArtDefinition: AgentDefinition = {
 }
 
 /** 提示词 Agent 只返回整段全文，角色板与原提示词都作为身份证据读取。 */
-export const live2dBoardPromptDefinition: AgentDefinition = {
+export const live2dBoardPromptDefinition: SingleAgentDefinition = {
   id: LIVE2D_BOARD_PROMPT_AGENT_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'single',
@@ -569,7 +571,7 @@ export const live2dBoardPromptDefinition: AgentDefinition = {
 }
 
 /** 生图工作流只执行一次固定工具调用，提示词正文与序号来自冻结快照。 */
-export const live2dBoardGenerateDefinition: AgentDefinition = {
+export const live2dBoardGenerateDefinition: WorkflowAgentDefinition = {
   id: LIVE2D_BOARD_GENERATE_AGENT_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'workflow',

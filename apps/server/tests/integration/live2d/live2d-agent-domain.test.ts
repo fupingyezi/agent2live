@@ -155,7 +155,7 @@ describe('live2d agent domain', () => {
       })
       expect(() =>
         domain.freezeChildContext!(parentContext, { ...parentContext, baseContentHash: 'b'.repeat(64) })
-      ).toThrow(expect.objectContaining({ code: 'AGENT_DISPATCH_CONTEXT_MISMATCH' }))
+      ).toThrow(expect.objectContaining({ code: 'AGENT_PIPELINE_CONTEXT_MISMATCH' }))
     } finally {
       await ctx.close()
     }

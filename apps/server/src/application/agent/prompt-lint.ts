@@ -23,6 +23,7 @@ function duplicateMessage(left: string, right: string): string {
 export function lintAgentPrompts(definitions: readonly AgentDefinition[]): PromptLintIssue[] {
   const issues: PromptLintIssue[] = []
   for (const definition of definitions) {
+    if (definition.kind === 'pipeline') continue
     const sentences = normalizedSentences(definition.systemPolicy)
     for (let index = 1; index < sentences.length; index += 1) {
       const previous = sentences[index - 1]!

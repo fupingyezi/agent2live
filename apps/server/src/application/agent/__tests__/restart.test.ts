@@ -18,6 +18,8 @@ import {
   type AgentDefinition,
   type AgentHarness,
   type AgentProviderGateway,
+  type ChildAgentDefinition,
+  type PipelineAgentDefinition,
   type ProviderChatInput,
   type ToolHandle,
   type ToolSideEffect
@@ -208,28 +210,42 @@ const steerDefinition: AgentDefinition = {
   limits: { maxWallTimeMs: 60_000 }
 }
 
-const budgetCoordinatorDefinition: AgentDefinition = {
-  id: 'test.restart.budget',
+const budgetChildDefinition: ChildAgentDefinition = {
+  id: 'test.restart.child',
   version: '1.0.0',
-  kind: 'coordinator',
-  systemPolicy: 'coordinate within the workflow budget',
-  allowedTools: ['orchestration.dispatch'],
+  kind: 'child',
+  systemPolicy: 'return a fixed child result',
+  allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
-  proposalSchema: 'test-restart-budget/1',
+  proposalSchema: 'test-restart-child/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  orchestration: {
-    name: 'test.restart.budget.workflow',
-    allowedChildDefinitionIds: ['test.restart.child'],
-    nodeQuotas: { agent: 1 },
-    maxDepth: 2,
-    maxNodes: 2,
-    maxConcurrentReadOnly: 1
-  },
-  childFailurePolicy: 'fail_workflow',
+  limits: { maxWallTimeMs: 60_000 }
+}
+
+const budgetPipelineDefinition: PipelineAgentDefinition = {
+  id: 'test.restart.budget',
+  version: '1.0.0',
+  kind: 'pipeline',
+  outputSchema: z.object({ ok: z.boolean() }).strict(),
+  proposalSchema: 'test-restart-budget/1',
   limits: {
     maxWallTimeMs: 60_000,
     tokenBudget: 5
+  },
+  allowedChildren: [
+    { definitionId: budgetChildDefinition.id, definitionVersion: budgetChildDefinition.version }
+  ],
+  pipeline: async (ctx) => {
+    await ctx.stage('run', () =>
+      ctx.runAgent('slot.child', {
+        definitionId: budgetChildDefinition.id,
+        definitionVersion: budgetChildDefinition.version,
+        task: 'child',
+        context: {}
+      })
+    )
+    return { ok: true }
   }
 }
 
@@ -322,11 +338,11 @@ describe('durable operator input restart recovery', () => {
 })
 
 describe('workflow budget restart recovery', () => {
-  it('reconstructs child usage before resuming a coordinator', async () => {
+  it('reconstructs child usage before resuming a pipeline', async () => {
     const runtime = setup()
     const parentId = 'arun_budget_parent'
     const childId = 'arun_budget_child'
-    const request = runInput(budgetCoordinatorDefinition.id, 'k-budget-restart', {
+    const request = runInput(budgetPipelineDefinition.id, 'k-budget-restart', {
       connectionId: 'conn_1',
       modelId: 'm'
     })
@@ -336,7 +352,7 @@ describe('workflow budget restart recovery', () => {
       parentRunId: null,
       parentSessionId: null,
       depth: 0,
-      workflowName: 'test.restart.budget.workflow',
+      workflowName: budgetPipelineDefinition.id,
       definitionId: request.definitionId,
       definitionVersion: request.definitionVersion,
       scope: request.scope,
@@ -353,7 +369,7 @@ describe('workflow budget restart recovery', () => {
       parentRunId: parentId,
       parentSessionId: null,
       depth: 1,
-      workflowName: 'test.restart.budget.workflow',
+      workflowName: budgetPipelineDefinition.id,
       definitionId: 'test.restart.child',
       definitionVersion: '1.0.0',
       scope: request.scope,
@@ -380,7 +396,7 @@ describe('workflow budget restart recovery', () => {
 
     let providerCalls = 0
     const harness = runtime.startHarness({
-      definitions: [budgetCoordinatorDefinition],
+      definitions: [budgetPipelineDefinition, budgetChildDefinition],
       providerGateways: {
         async chat() {
           providerCalls += 1

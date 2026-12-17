@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { agentSessionSummaryOutputSchema } from '@agent2live/contracts'
-import type { AgentDefinition, ContextSection } from '@agent2live/agent-runtime'
+import type { ContextSection, SingleAgentDefinition } from '@agent2live/agent-runtime'
 
 /**
  * 核心定义：不绑定任何领域 scope，进程启动即注册。
@@ -25,7 +25,7 @@ const DEBUG_CHAT_SYSTEM_POLICY = [
   'Return exactly one JSON object with a non-empty message field and no markdown or surrounding text.'
 ].join('\n')
 
-export const agentDebugChatDefinition: AgentDefinition = {
+export const agentDebugChatDefinition: SingleAgentDefinition = {
   id: AGENT_DEBUG_CHAT_ID,
   version: AGENT_DEBUG_CHAT_VERSION,
   kind: 'single',
@@ -112,7 +112,7 @@ const compactionProjection = {
   }
 }
 
-export const agentSessionCompactionDefinition: AgentDefinition = {
+export const agentSessionCompactionDefinition: SingleAgentDefinition = {
   id: AGENT_SESSION_COMPACT_ID,
   version: AGENT_SESSION_COMPACT_VERSION,
   kind: 'single',
@@ -129,7 +129,7 @@ export const agentSessionCompactionDefinition: AgentDefinition = {
 }
 
 /** 域级清单：核心定义只有这两条，新增前先确认它真的不依赖任何领域快照。 */
-export const coreAgentDefinitions: readonly AgentDefinition[] = [
+export const coreAgentDefinitions: readonly SingleAgentDefinition[] = [
   agentDebugChatDefinition,
   agentSessionCompactionDefinition
 ]
