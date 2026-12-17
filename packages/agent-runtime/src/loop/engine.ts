@@ -1,3 +1,4 @@
+/** 循环模块的兼容门面：调用方从 engine 导入，真实实现按职责分布在同目录独立模块。 */
 export { DEFAULT_MODEL_MAX_OUTPUT_TOKENS, FALLBACK_MAX_OUTPUT_TOKENS } from '../budget/resolve'
 export {
   BUDGET_WARNING_RATIO,

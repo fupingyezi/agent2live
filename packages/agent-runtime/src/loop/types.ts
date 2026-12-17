@@ -21,6 +21,7 @@ import type { CompiledOutputContract } from '../output/contract'
 import type { ToolRegistry } from '../tools/registry'
 import type { RunBudget } from './step-budget'
 
+/** 步骤边界从交互收件箱拉取转向与补充上下文；消费失败不回滚已拉取输入。 */
 export interface StepInbox {
   claim():
     | { steers: string[]; injected: string[]; inputIds?: string[] }
@@ -28,6 +29,7 @@ export interface StepInbox {
   consume?(inputIds: readonly string[]): void | Promise<void>
 }
 
+/** 一次循环的终态；unknown_outcome 表示副作用结果不可判定，恢复时不能直接重放。 */
 export type LoopOutcome =
   | { status: 'completed'; output: AgentOutput | null }
   | { status: 'failed'; code: string }
@@ -39,6 +41,7 @@ export type CompletionGuardResult =
   | { ok: true; degradedBy?: string[] }
   | { ok: false; code: string; details?: unknown }
 
+/** 单次 runLoop 的全部宿主依赖与冻结输入；测试可替换 assemble/registry/gateway 观察循环契约。 */
 export interface LoopInput {
   runId: string
   /** run 创建时固定的资源作用域；工具解析出的根 scope 必须与它一致。 */

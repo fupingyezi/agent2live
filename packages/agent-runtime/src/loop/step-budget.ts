@@ -68,6 +68,7 @@ interface BudgetStatusInput {
   rolloutBudget: RolloutBudget | undefined
 }
 
+/** 检查点预算快照；零值连续失败计数省略，保持既有事件载荷形状稳定。 */
 function snapshotOf(state: BudgetState): CheckpointBudget {
   return {
     steps: state.steps,
@@ -79,6 +80,7 @@ function snapshotOf(state: BudgetState): CheckpointBudget {
   }
 }
 
+/** 先判定硬上限再判定 warning：exhausted 永远优先，warning 只产生提醒文本。 */
 function budgetStatusOf(input: BudgetStatusInput): BudgetStatus {
   const { limits, state, clock, startedAt, tokenBudget, rolloutBudget } = input
   const elapsed = clock.now() - startedAt
@@ -98,6 +100,7 @@ function budgetStatusOf(input: BudgetStatusInput): BudgetStatus {
       remainingWallTimeMs: wallTimeMs,
       remainingTokens
     }) as BudgetStatus
+  // 硬终止优先级固定为：墙钟 > 共享账本 > USD > token；任意一项到达即停止继续判定。
   if (elapsed > limits.maxWallTimeMs) return make('exhausted', 'wall_time', 0)
   if (rolloutBudget?.exhausted()) return make('exhausted', 'rollout_budget')
   if (limits.maxBudgetUsd !== undefined && state.costUsd >= limits.maxBudgetUsd) {

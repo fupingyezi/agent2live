@@ -59,12 +59,14 @@ function resolveWorkflowStepInput(step: ToolWorkflowStep, snapshot: unknown): un
   return 'inputFromSnapshot' in step ? step.inputFromSnapshot(snapshot) : step.input
 }
 
+/** 工作流单步要么产出最后一步结果，要么直接收敛成 run 终态。 */
 interface WorkflowStepResult {
   ok: boolean
   output?: unknown
   outcome?: LoopOutcome
 }
 
+/** 串行执行单个声明步骤：参数校验/授权失败按拒绝结果回填，执行超时保留 unknownOutcome 语义。 */
 async function runWorkflowStep(
   input: LoopInput,
   step: ToolWorkflowStep,
@@ -118,6 +120,7 @@ function workflowOutputOf(
       }
 }
 
+/** 工作流最终输出只来自最后一步工具结果；完成守卫在 schema 通过后执行，拒绝时不产出 proposal。 */
 async function finalizeWorkflow(input: LoopInput, lastOutput: unknown): Promise<LoopOutcome> {
   const validated = input.definition.outputSchema.safeParse(lastOutput)
   if (!validated.success) {
@@ -162,6 +165,7 @@ async function failBudgetExhausted(
   return { status: 'failed', code }
 }
 
+/** 预算耗尽原因到稳定错误码的映射；未知原因保持通用预算错误。 */
 function budgetErrorCodeFor(status: Extract<BudgetStatus, { stage: 'exhausted' }>): string {
   if (status.reason === 'wall_time') return 'AGENT_BUDGET_WALLTIME'
   if (status.reason === 'rollout_budget') return 'AGENT_BUDGET_ROLLOUT_BUDGET'
@@ -170,6 +174,7 @@ function budgetErrorCodeFor(status: Extract<BudgetStatus, { stage: 'exhausted' }
   return 'AGENT_BUDGET_EXHAUSTED'
 }
 
+/** 一次 model run 解析出的稳定资源：输出契约、Provider 能力与单次请求的 token 上限。 */
 interface LoopResources {
   outputContract: CompiledOutputContract
   capabilities: AgentProviderCapabilities | null
@@ -178,6 +183,7 @@ interface LoopResources {
   maxTokens: number
 }
 
+/** 循环期间的累积状态：历史、持久 seq 映射、媒体追踪、压缩管理器与续写/修复计数。 */
 interface ModelLoopState {
   input: LoopInput
   provider: { connectionId: string; modelId: string }
@@ -194,6 +200,7 @@ interface ModelLoopState {
   continuationText: string
 }
 
+/** 单步装配结果：当前步输入、模型可见上下文和本步生效的预算提醒。 */
 interface StepContext {
   stepInput: {
     steers: string[]
@@ -205,6 +212,7 @@ interface StepContext {
   budgetReminder: ReturnType<typeof budgetReminderSection>
 }
 
+/** 一次模型请求的完整描述；requestHash 与 assistant.message 事件共用同一份承诺。 */
 interface TurnRequest {
   stepIndex: number
   request: {
@@ -229,6 +237,7 @@ interface TurnRequest {
   emittedUserSeq: number
 }
 
+/** 定义声明期望上限，Provider 能力声明实际上限，两者取小避免请求被上游拒绝。 */
 function maxTokensFor(
   definition: NonPipelineAgentDefinition,
   capabilities: AgentProviderCapabilities | null
@@ -243,6 +252,7 @@ function maxTokensFor(
     : Math.min(requested, capabilities.maxOutputTokens)
 }
 
+/** 能力协商与上下文预算只解析一次，后续步骤共享同一份契约和预算口径。 */
 async function resolveLoopResources(
   input: LoopInput,
   provider: { connectionId: string; modelId: string }
@@ -268,6 +278,7 @@ async function resolveLoopResources(
   }
 }
 
+/** ContextManager 持有历史/seq 映射与预算对象的引用，摘要和折叠直接作用于循环累积状态。 */
 function createLoopContextManager(
   input: LoopInput,
   provider: { connectionId: string; modelId: string },
@@ -311,15 +322,18 @@ function createLoopContextManager(
   })
 }
 
+/** 初始化本 run 的历史副本与持久 seq 映射；origin map 让后续压缩事件能记录来源事件定位。 */
 function createModelLoopState(
   input: LoopInput,
   provider: { connectionId: string; modelId: string },
   resources: LoopResources
 ): ModelLoopState {
+  // history 拷贝恢复前缀；后续压缩与追加都不回写调用方数组。
   const history: AgentMessage[] = [...(input.initialHistory ?? [])]
+  // toolResultSeqs 与 assistantSeqs 跨恢复继续填充，压缩事件据此定位持久事件。
   const toolResultSeqs = new Map(input.initialToolResultSeqs ?? [])
-  const assistantSeqs = new Map<number, AgentMessage>(input.initialAssistantSeqs)
   const historyOrigins = new WeakMap<AgentMessage, number>()
+  const assistantSeqs = new Map<number, AgentMessage>(input.initialAssistantSeqs)
   const stateInput: LoopInput = {
     ...input,
     capabilities: resources.capabilities,
@@ -346,6 +360,7 @@ function createModelLoopState(
   }
 }
 
+/** 推进 step 预算并在边界处先压缩、再写检查点、再装配；任何失败在装配前收敛成终态。 */
 async function prepareStep(
   state: ModelLoopState
 ): Promise<{ kind: 'outcome'; outcome: LoopOutcome } | { kind: 'ok'; step: StepContext }> {
@@ -364,6 +379,7 @@ async function prepareStep(
       remainingTokens: budgetStatus.remainingTokens
     })
   }
+  // 预算提醒只随步注入模型上下文，不改变工具可见性或检查点计数。
   const budgetReminder = budgetReminderSection({ status: budgetStatus })
   // 压缩先于边界检查点：检查点链尾落在压缩事件之后，按它恢复得到同一份历史。
   const compactedAtStep = await state.contextManager.compactAtStep()
@@ -398,6 +414,7 @@ async function prepareStep(
   }
 }
 
+/** 有工具时强制 json_object：strict JSON Schema 约束最终 JSON 会让模型跳过工具调用。 */
 function responseFormatOf(
   toolSpecs: readonly ProviderToolSpec[],
   structuredOutputs: boolean,
@@ -413,6 +430,7 @@ function responseFormatOf(
   }
 }
 
+/** 缓存键只覆盖稳定前缀（system、输出契约、工具 schema），不把每步变化的上下文塞进去。 */
 function promptCacheKeyOf(
   capabilities: AgentProviderCapabilities | null,
   systemHash: string,
@@ -423,6 +441,7 @@ function promptCacheKeyOf(
   return hashCanonical({ systemHash, outputContractHash, toolSchemaHash })
 }
 
+/** 当前步装配消息以 contextOnly user 事件落链，保证请求 hash 可重放且不把投影塞进长期历史。 */
 async function emitStepUserMessage(
   state: ModelLoopState,
   step: StepContext,
@@ -455,6 +474,7 @@ async function emitStepUserMessage(
   return input.emitter.state().lastSeq
 }
 
+/** 组装工具清单、请求格式与 hash；user 事件发出后再取 seq，确保后续上下文消息能回链到该事件。 */
 async function prepareTurn(state: ModelLoopState, step: StepContext): Promise<TurnRequest> {
   const input = state.input
   const toolSpecs = input.registry
@@ -474,7 +494,7 @@ async function prepareTurn(state: ModelLoopState, step: StepContext): Promise<Tu
     toolSchemaHash
   )
   const ordered = chronologicalMessages(step.assembled.messages)
-  // 系统提示词与投影 hash 一并进入请求描述：事件流不持久化 system，恢复时只能靠承诺重验。
+  // requestHash 覆盖请求参数与序列化后的非 system 对话，恢复按同一口径复算校验。
   const request = {
     connectionId: state.provider.connectionId,
     modelId: state.provider.modelId,
@@ -510,6 +530,7 @@ async function prepareTurn(state: ModelLoopState, step: StepContext): Promise<Tu
   }
 }
 
+/** 请求重试和流式增量都在 model-call 内处理；本函数只负责传递组装结果。 */
 function requestTurnChat(
   state: ModelLoopState,
   step: StepContext,
@@ -529,6 +550,7 @@ function requestTurnChat(
   })
 }
 
+/** 当前步用户装配消息延迟到工具/溢出/修复分支才进入 history，同时登记来源事件 seq。 */
 function appendContextUser(
   state: ModelLoopState,
   userMessage: AgentMessage | null,
@@ -545,6 +567,7 @@ function appendContextUser(
   state.historyOrigins.set(contextUser, seq)
 }
 
+/** Provider 报上下文超限时走反应式压缩；成功后重放当前用户上下文并让循环重新装配。 */
 async function handleContextOverflow(state: ModelLoopState, turn: TurnRequest): Promise<LoopOutcome | null> {
   const overflow = await state.contextManager.compactAfterOverflow()
   if (!overflow.ok) {
@@ -555,6 +578,7 @@ async function handleContextOverflow(state: ModelLoopState, turn: TurnRequest): 
   return null
 }
 
+/** 响应记账边界：写入 usage、校准估算并检查预算；到达上限时不再发起下一次请求。 */
 async function recordUsage(
   state: ModelLoopState,
   response: ProviderChatResult,
@@ -574,6 +598,7 @@ async function recordUsage(
   return null
 }
 
+/** 输出被 Provider 截断时累积续写文本，并把续写片段与续写提示分别落成可重放事件。 */
 async function continueAfterLength(
   state: ModelLoopState,
   step: StepContext,
@@ -603,6 +628,7 @@ async function continueAfterLength(
     state.historyOrigins.set(continuationMessage, continuationSeq)
     state.assistantSeqs.set(continuationSeq, continuationMessage)
   }
+  // 续写提示以 repair 来源 user 事件落链，保证模型请求与持久历史逐条对齐。
   const continuationPrompt: AgentMessage = { role: 'user', text: OUTPUT_CONTINUATION_PROMPT }
   state.history.push(continuationPrompt)
   await input.emitter.emit({
@@ -615,6 +641,7 @@ async function continueAfterLength(
   return null
 }
 
+/** 模型请求工具时先把当前用户消息、assistant 调用与 assistant 结果 seq 依次补齐，再执行工具批次。 */
 async function handleToolCallsTurn(
   state: ModelLoopState,
   step: StepContext,
@@ -639,6 +666,7 @@ async function handleToolCallsTurn(
   )
 }
 
+/** 输出被拒时先用未闭合 JSON 识别截断，再消耗修复轮次注入字段级修复提示；耗尽后直接失败。 */
 async function repairRejectedOutput(
   state: ModelLoopState,
   step: StepContext,
@@ -663,6 +691,7 @@ async function repairRejectedOutput(
     await input.emitter.emit({ kind: 'error', code: parsed.code, retryable: false })
     return { status: 'failed', code: parsed.code }
   }
+  // 消耗一次修复预算，并把当前用户上下文与失败 assistant 留在历史里供下一次请求复述。
   state.outputRepairs += 1
   appendContextUser(state, turn.userMessage, retainedUserText(step.stepInput), turn.emittedUserSeq)
   const rejectedAssistant: AgentMessage = { role: 'assistant', text: responseText }
@@ -683,6 +712,7 @@ async function repairRejectedOutput(
   return null
 }
 
+/** 最终输出门禁：schema 通过后运行完成守卫，合并降级来源并写最终检查点。 */
 async function finalizeModelOutput(
   state: ModelLoopState,
   output: Extract<Awaited<ReturnType<typeof parseFinalOutput>>, { ok: true }>['output']
@@ -707,6 +737,7 @@ async function finalizeModelOutput(
   return { status: 'completed', output: finalOutput }
 }
 
+/** 非工具响应先按定义输出契约解析，失败进入修复分支，成功进入完成守卫。 */
 async function handleFinalText(
   state: ModelLoopState,
   step: StepContext,
@@ -727,6 +758,7 @@ async function handleFinalText(
   return finalizeModelOutput(state, parsed.output)
 }
 
+/** 正常响应分支：先把长度续写单独处理，再合并续写片段并分流到工具批次或最终输出。 */
 async function handleModelResponse(
   state: ModelLoopState,
   step: StepContext,
@@ -739,6 +771,7 @@ async function handleModelResponse(
   const finishFailure = await finishReasonFailure(input, response)
   if (finishFailure) return finishFailure
   if (response.finishReason === 'length') return continueAfterLength(state, step, turn, response)
+  // 上一次长度续写残余与本轮文本合并后再判定工具调用或最终输出；新响应从空续写开始。
   const continuedFromPartial = state.continuationText.length > 0
   const responseText = mergeContinuation(state.continuationText, response.text)
   // 一次非截断响应已经交卷；后续 schema 修复必须从完整新值开始。
@@ -763,6 +796,7 @@ async function handleModelResponse(
   return handleFinalText(state, step, turn, responseText, emittedAssistantSeq)
 }
 
+/** 单轮循环要么返回 run 终态，要么返回 null 让外层继续下一步；所有状态修改留在 state 中。 */
 async function runIteration(state: ModelLoopState): Promise<LoopOutcome | null> {
   if (cancelled(state.input.signal)) return { status: 'cancelled' }
   const prepared = await prepareStep(state)

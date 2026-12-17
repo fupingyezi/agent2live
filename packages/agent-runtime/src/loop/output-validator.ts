@@ -26,6 +26,7 @@ function outputCandidates(text: string): string[] {
   return candidates
 }
 
+/** 模型可见 issue 列表只保留前 20 条并截断消息，避免把整份 zod 错误塞进上下文。 */
 function issueList(
   issues: readonly { path: PropertyKey[]; code: string; message: string }[]
 ): AgentOutputIssue[] {
@@ -36,6 +37,7 @@ function issueList(
   }))
 }
 
+/** 空文本或非法 JSON 使用固定 issue，供截断识别与修复提示共用。 */
 function invalidJsonIssue(): AgentOutputIssue {
   return {
     path: '$',
@@ -81,6 +83,7 @@ function schemaRecord(value: unknown): Record<string, unknown> | null {
     : null
 }
 
+/** 按 JSON Pointer 路径取字段 schema，供修复消息只携带出错字段的子 schema。 */
 function schemaAtPath(root: Record<string, unknown>, path: string): Record<string, unknown> {
   if (path === '$') return root
   let current = root
@@ -116,6 +119,7 @@ function schemaAtPath(root: Record<string, unknown>, path: string): Record<strin
   return current
 }
 
+/** 修复消息同时给出 issue 与相关字段 schema，模型无需重新阅读完整输出契约。 */
 export function repairMessage(
   issues: readonly AgentOutputIssue[],
   jsonSchema: Record<string, unknown>
@@ -135,6 +139,7 @@ type CandidateParse =
   | { ok: true; output: AgentProposalOutput | AgentChildResultOutput }
   | { ok: false; issues: AgentOutputIssue[] }
 
+/** 把已校验 payload 封成 proposal 或 child_result 信封，hash 覆盖原始业务载荷。 */
 function outputOfPayload(
   definition: NonPipelineAgentDefinition,
   payload: unknown,
@@ -166,6 +171,7 @@ function guardIssuesOf(
   }))
 }
 
+/** 单个候选先严格 JSON.parse，再经过 schema 与动态 outputGuard；后者失败也作为可修复 issue。 */
 async function parseCandidate(
   definition: NonPipelineAgentDefinition,
   candidate: string,
@@ -187,6 +193,7 @@ async function parseCandidate(
   return { ok: true, output: outputOfPayload(definition, validated.data, isChild) }
 }
 
+/** 按候选顺序尝试解析最终输出，保留最后一次失败 issues 供调用方决定是否修复。 */
 export async function parseFinalOutput(
   definition: NonPipelineAgentDefinition,
   text: string,

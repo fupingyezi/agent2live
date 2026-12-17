@@ -201,6 +201,7 @@ async function decideInvocationPolicy(input: LoopInput, prepared: PreparedToolCa
   return evaluatePolicy(input, prepared)
 }
 
+/** 审批等待失败时收回挂起的调用：取消补记 denied 终态，其它异常原样上抛。 */
 async function requestApproval(
   input: LoopInput,
   call: ProviderToolCall,
@@ -233,6 +234,7 @@ async function requestApproval(
   }
 }
 
+/** 批准后重跑同一策略引擎；只有 deny 才会改变决定，allow 继续执行。 */
 async function recheckAfterApproval(
   input: LoopInput,
   call: ProviderToolCall,
@@ -387,6 +389,7 @@ type ToolAttempt =
   | { kind: 'prepare_failed'; slot: ResultSlot }
   | { kind: 'cancelled'; slot: ResultSlot }
 
+/** 操作展示只读取可解析参数；非法 JSON 保留 null，不把原始字符串当作结构化输入。 */
 function toolArguments(value: string): unknown {
   try {
     return JSON.parse(value) as unknown
@@ -395,6 +398,7 @@ function toolArguments(value: string): unknown {
   }
 }
 
+/** 推理阶段先以 pending 状态生成 operation 展示快照，事件与 UI 共用同一份结构。 */
 function operationForCall(
   input: LoopInput,
   call: ProviderToolCall,
@@ -421,6 +425,7 @@ function operationForCall(
   })
 }
 
+/** operation 状态变更与事件成对提交，每次 upsert 后返回新快照供槽位继续更新。 */
 async function changeOperation(
   input: LoopInput,
   operation: AgentOperation,
@@ -453,6 +458,7 @@ export async function prepareInvocation(
     argumentsJson: call.argumentsJson,
     allowedTools: input.allowedTools ?? input.definition.allowedTools
   })
+  // 参数校验失败也先生成 operation 展示，界面不会出现只有 decided 没有 started 的空档。
   const operation = operationForCall(
     input,
     call,
@@ -508,6 +514,7 @@ export async function startSlot(input: LoopInput, slot: ExecutableSlot): Promise
   await input.emitter.emit({ kind: 'tool.call.started', callId: slot.call.id })
 }
 
+/** 执行结果回填到槽位；并发执行只改变完成顺序，不改变调用槽位的记录顺序。 */
 export async function executeSlot(input: LoopInput, slot: ExecutableSlot): Promise<ExecuteOutcome> {
   const outcome = await input.registry.executePrepared(slot.prepared, {
     runId: input.runId,
@@ -575,6 +582,7 @@ export async function recordSlot(
     'finished'
   )
   await input.emitter.emit({ kind: 'tool.call.completed', callId: slot.call.id })
+  // 模型结果只保留 code/detail 安全摘要；完整 diagnostics 已由 finishInvocation 写入审计行。
   const result = outcome.ok
     ? { ok: true, output: outcome.output }
     : { ok: false, code: outcome.code, detail: outcome.detail ?? null }
@@ -636,6 +644,7 @@ async function recordSlots(
     cancelled: false,
     additionalContexts: []
   }
+  // 遍历全部槽位逐一落库：cancelled 只决定 run 终态，已开始的调用仍必须补齐结果事件。
   for (const slot of slots) {
     if (cancelled(input.signal)) recorded.cancelled = true
     const outcome = await recordSlot(input, slot, history, toolResultSeqs)
@@ -772,6 +781,7 @@ async function runToolGroup(
     for (const slot of slots) await settleCancelledSlot(input, slot, history, toolResultSeqs)
     return { status: 'cancelled' }
   }
+  // 启动帧按调用顺序先全部发出，再并发执行同批 safe 工具；结果仍按槽位顺序回收。
   const executable = slots.filter((slot): slot is ExecutableSlot => slot.kind === 'executable')
   for (const slot of executable) await startSlot(input, slot)
   await Promise.all(executable.map((slot) => executeSlot(input, slot)))
@@ -824,6 +834,7 @@ export async function runToolBatches(
 ): Promise<LoopOutcome | null> {
   let index = 0
   const additionalContexts: string[] = []
+  // safe 调用按并发上限成组执行，exclusive 调用单独成批；追加上下文在全部组结束后统一注入。
   while (index < calls.length) {
     if (cancelled(input.signal)) return { status: 'cancelled' }
     const group = toolGroupAt(input, calls, index)
