@@ -19,7 +19,7 @@ export const agentDefinitionDebugDtoSchema = z
   .object({
     id: z.string().min(1).max(64),
     version: z.string().min(1).max(32),
-    executionMode: z.enum(['model', 'tool_workflow']),
+    executionMode: z.enum(['model', 'tool_workflow', 'pipeline']),
     systemPolicy: z.string(),
     allowedTools: z.array(z.string().min(1).max(128)),
     toolSideEffects: z.array(

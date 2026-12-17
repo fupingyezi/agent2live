@@ -20,7 +20,7 @@ export function isTerminalRunStatus(status: AgentRunStatus): boolean {
   return (TERMINAL_RUN_STATUSES as readonly string[]).includes(status)
 }
 
-export const AGENT_EXECUTION_MODES = ['model', 'tool_workflow'] as const
+export const AGENT_EXECUTION_MODES = ['model', 'tool_workflow', 'pipeline'] as const
 
 export type AgentExecutionMode = (typeof AGENT_EXECUTION_MODES)[number]
 

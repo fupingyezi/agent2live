@@ -189,15 +189,20 @@ describe('error registry', () => {
     expect(ERROR_REGISTRY.AGENT_APPROVAL_PROOF_REUSED.httpStatus).toBe(409)
   })
 
-  it('registers child run conflict codes', () => {
-    expect(getErrorDefinition('AGENT_CHILD_FAILED')).toMatchObject({
+  it('registers pipeline error codes', () => {
+    expect(getErrorDefinition('AGENT_PIPELINE_FAILED')).toMatchObject({
       httpStatus: 409,
       category: 'conflict',
       retryable: false
     })
-    expect(getErrorDefinition('AGENT_CHILD_MUST_NOT_ORCHESTRATE')).toMatchObject({
+    expect(getErrorDefinition('AGENT_PIPELINE_REPLAY_MISMATCH')).toMatchObject({
       httpStatus: 409,
       category: 'conflict',
+      retryable: false
+    })
+    expect(getErrorDefinition('AGENT_PIPELINE_OUTPUT_INVALID')).toMatchObject({
+      httpStatus: 422,
+      category: 'validation',
       retryable: false
     })
   })

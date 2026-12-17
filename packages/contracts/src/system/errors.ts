@@ -1669,82 +1669,125 @@ export const ERROR_REGISTRY = {
     '外部 Agent 运行器未配置或不可达',
     z.object({ externalAgentId: z.string().max(128).optional() }).strict()
   ),
-  AGENT_DISPATCH_NODE_NOT_ALLOWED: def(
-    'AGENT_DISPATCH_NODE_NOT_ALLOWED',
+  AGENT_PIPELINE_FAILED: def(
+    'AGENT_PIPELINE_FAILED',
     409,
     'conflict',
     false,
-    'warning',
-    'errors.agentDispatchNodeNotAllowed',
+    'error',
+    'errors.agentPipelineFailed',
     'none',
-    '节点类型未授权',
-    '工作流未声明该节点类型'
+    '工作流失败',
+    'pipeline 阶段执行失败',
+    z
+      .object({
+        stageId: z.string().max(128).optional(),
+        slotId: z.string().max(128).optional(),
+        childRunId: z.string().max(64).optional(),
+        errorCode: z.string().max(80).optional(),
+        reason: z.string().max(200).optional()
+      })
+      .strict()
   ),
-  AGENT_DISPATCH_QUOTA_EXCEEDED: def(
-    'AGENT_DISPATCH_QUOTA_EXCEEDED',
+  AGENT_PIPELINE_STAGE_REQUIRED: def(
+    'AGENT_PIPELINE_STAGE_REQUIRED',
     409,
     'conflict',
     false,
-    'warning',
-    'errors.agentDispatchQuotaExceeded',
+    'error',
+    'errors.agentPipelineStageRequired',
     'none',
-    '派发配额已尽',
-    '该类型节点数量达到上限'
+    '缺少阶段上下文',
+    'pipeline 只能通过 ctx.stage 声明阶段并在阶段内创建子 run'
   ),
-  AGENT_DISPATCH_DEPTH_EXCEEDED: def(
-    'AGENT_DISPATCH_DEPTH_EXCEEDED',
+  AGENT_PIPELINE_STAGE_CONFLICT: def(
+    'AGENT_PIPELINE_STAGE_CONFLICT',
     409,
     'conflict',
     false,
-    'warning',
-    'errors.agentDispatchDepthExceeded',
+    'error',
+    'errors.agentPipelineStageConflict',
     'none',
-    '派发层级过深',
-    '超过工作流允许的最大层级'
+    '阶段定义冲突',
+    'pipeline 内阶段 id 唯一且不允许嵌套',
+    z
+      .object({
+        stageId: z.string().max(128).optional(),
+        reason: z.string().max(200).optional()
+      })
+      .strict()
   ),
-  AGENT_DISPATCH_CONCURRENCY_EXCEEDED: def(
-    'AGENT_DISPATCH_CONCURRENCY_EXCEEDED',
+  AGENT_PIPELINE_SLOT_CONFLICT: def(
+    'AGENT_PIPELINE_SLOT_CONFLICT',
     409,
     'conflict',
-    true,
-    'warning',
-    'errors.agentDispatchConcurrencyExceeded',
+    false,
+    'error',
+    'errors.agentPipelineSlotConflict',
+    'none',
+    '子任务槽位冲突',
+    '同一 pipeline 内的 slotId 只能对应一次请求',
+    z.object({ slotId: z.string().max(128).optional() }).strict()
+  ),
+  AGENT_PIPELINE_CHILD_NOT_ALLOWED: def(
+    'AGENT_PIPELINE_CHILD_NOT_ALLOWED',
+    409,
+    'conflict',
+    false,
+    'error',
+    'errors.agentPipelineChildNotAllowed',
+    'none',
+    '子定义未被允许',
+    'pipeline 只能创建 allowedChildren 中声明的 child 定义',
+    z
+      .object({
+        parentDefinitionId: z.string().max(64).optional(),
+        definitionId: z.string().max(64).optional(),
+        definitionVersion: z.string().max(32).optional()
+      })
+      .strict()
+  ),
+  AGENT_PIPELINE_OUTPUT_INVALID: def(
+    'AGENT_PIPELINE_OUTPUT_INVALID',
+    422,
+    'validation',
+    false,
+    'error',
+    'errors.agentPipelineOutputInvalid',
     'retry',
-    '派发并发已满',
-    '只读并发或写节点串行限制'
+    '工作流输出不符合约定',
+    'pipeline 返回的结果未通过 definition 的输出 schema'
   ),
-  AGENT_DISPATCH_REDUNDANT: def(
-    'AGENT_DISPATCH_REDUNDANT',
+  AGENT_PIPELINE_REPLAY_MISMATCH: def(
+    'AGENT_PIPELINE_REPLAY_MISMATCH',
     409,
     'conflict',
     false,
-    'warning',
-    'errors.agentDispatchRedundant',
+    'error',
+    'errors.agentPipelineReplayMismatch',
     'none',
-    '冗余分析被拒绝',
-    '连续两次分析未产生新证据'
+    '工作流恢复不一致',
+    '恢复时的子任务请求或阶段结果与已有记录不一致',
+    z
+      .object({
+        stageId: z.string().max(128).optional(),
+        slotId: z.string().max(128).optional(),
+        childRunId: z.string().max(64).optional(),
+        reason: z.string().max(200).optional()
+      })
+      .strict()
   ),
-  AGENT_DISPATCH_STAGE_NOT_ALLOWED: def(
-    'AGENT_DISPATCH_STAGE_NOT_ALLOWED',
+  AGENT_PIPELINE_CONTEXT_MISMATCH: def(
+    'AGENT_PIPELINE_CONTEXT_MISMATCH',
     409,
     'conflict',
     false,
-    'warning',
-    'errors.agentDispatchStageNotAllowed',
+    'error',
+    'errors.agentPipelineContextMismatch',
     'none',
-    '阶段未授权',
-    '该定义或节点类型不在工作流声明的阶段里'
-  ),
-  AGENT_DISPATCH_STAGE_ORDER: def(
-    'AGENT_DISPATCH_STAGE_ORDER',
-    409,
-    'conflict',
-    false,
-    'warning',
-    'errors.agentDispatchStageOrder',
-    'none',
-    '阶段顺序不满足',
-    '前序阶段尚未达到声明的最小数量'
+    '子任务冻结上下文冲突',
+    '子任务上下文改写了父运行冻结的任务键',
+    z.object({ key: z.string().max(64) }).strict()
   ),
   AGENT_OUTPUT_SCHEMA_INVALID: def(
     'AGENT_OUTPUT_SCHEMA_INVALID',
@@ -2189,28 +2232,6 @@ export const ERROR_REGISTRY = {
     'fix_input',
     '沙箱输入无效',
     '输入资产缺失、名称非法或重复，脚本未执行'
-  ),
-  AGENT_CHILD_FAILED: def(
-    'AGENT_CHILD_FAILED',
-    409,
-    'conflict',
-    false,
-    'warning',
-    'errors.agentChildFailed',
-    'none',
-    '子 Agent 运行失败',
-    '子 run 未完成，父工作流按失败策略处理'
-  ),
-  AGENT_CHILD_MUST_NOT_ORCHESTRATE: def(
-    'AGENT_CHILD_MUST_NOT_ORCHESTRATE',
-    409,
-    'conflict',
-    false,
-    'error',
-    'errors.agentChildMustNotOrchestrate',
-    'none',
-    '子 Agent 不能编排',
-    '声明 orchestration 的 definition 不能作为子 run 运行'
   ),
   SKILL_NOT_FOUND: def(
     'SKILL_NOT_FOUND',
