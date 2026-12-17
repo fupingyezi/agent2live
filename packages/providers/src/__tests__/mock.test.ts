@@ -104,61 +104,7 @@ describe('mock chat tool round-trip', () => {
   })
 })
 
-describe('mock workflow dispatch', () => {
-  it('dispatches layer analysis children before producing a script result', async () => {
-    const provider = createMockChatProvider()
-    const request: ChatRequest = {
-      messages: [
-        {
-          role: 'system',
-          content: 'You are the Live2D layer optimization coordinator for one layers document.'
-        },
-        {
-          role: 'user',
-          content: [
-            'intent=把身体图层重命名',
-            'documentId=doc_layers kind=layers',
-            'projectVersionId=ver_1',
-            'baseRowVersion=3',
-            `baseContentHash=${'a'.repeat(64)}`,
-            'targetLayerIds=l_body',
-            'selectionMaskAssetId=(none)',
-            'selectionLayerId=(none)'
-          ].join('\n')
-        }
-      ],
-      tools: [
-        {
-          type: 'function',
-          function: {
-            name: 'orchestration.dispatch',
-            description: 'dispatch',
-            parameters: { type: 'object', properties: {} }
-          }
-        }
-      ]
-    }
-    const result = await provider.generate(request, { requestId: 'wf-1' })
-    const calls = result.toolCalls ?? []
-    expect(calls).toHaveLength(3)
-    expect(calls.every((call) => call.name === 'orchestration.dispatch')).toBe(true)
-    const args = calls.map((call) => JSON.parse(call.argumentsJson) as Record<string, unknown>)
-    expect(args.map((entry) => entry['definitionId'])).toEqual([
-      'live2d.layers.analyze',
-      'live2d.layers.analyze',
-      'live2d.layers.analyze'
-    ])
-    expect(args[0]).toMatchObject({
-      nodeType: 'agent',
-      writesCandidate: false,
-      context: {
-        documentId: 'doc_layers',
-        targetLayerIds: ['l_body'],
-        baseRowVersion: 3
-      }
-    })
-  })
-
+describe('mock live2d child workflows', () => {
   it('returns child schemas for analyze and verify, and requests preview in the script child', async () => {
     const provider = createMockChatProvider()
     const analyze = await provider.generate(
@@ -214,46 +160,5 @@ describe('mock workflow dispatch', () => {
       { requestId: 'wf-4' }
     )
     expect(script.toolCalls?.[0]?.name).toBe('layer.preview')
-  })
-
-  it('dispatches rig analysis before edit and verification children', async () => {
-    const provider = createMockChatProvider()
-    const result = await provider.generate(
-      {
-        messages: [
-          {
-            role: 'system',
-            content: 'You are the Live2D rig optimization coordinator for one rig document.'
-          },
-          {
-            role: 'user',
-            content: [
-              'intent=调整眨眼范围',
-              'documentId=doc_rig kind=rig',
-              'projectVersionId=ver_1',
-              'baseRowVersion=2',
-              `baseContentHash=${'b'.repeat(64)}`,
-              'targetPartIds=part_eyes'
-            ].join('\n')
-          }
-        ],
-        tools: [
-          {
-            type: 'function',
-            function: {
-              name: 'orchestration.dispatch',
-              description: 'dispatch',
-              parameters: { type: 'object', properties: {} }
-            }
-          }
-        ]
-      },
-      { requestId: 'wf-5' }
-    )
-    const calls = result.toolCalls ?? []
-    expect(calls).toHaveLength(2)
-    expect(
-      calls.map((call) => (JSON.parse(call.argumentsJson) as Record<string, unknown>)['definitionId'])
-    ).toEqual(['live2d.rig.analyze', 'live2d.rig.analyze'])
   })
 })
