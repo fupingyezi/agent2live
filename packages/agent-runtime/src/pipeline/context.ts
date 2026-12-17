@@ -1,0 +1,492 @@
+import {
+  AgentRuntimeError,
+  type AgentChunkBody,
+  type PersistedAgentEvent,
+  type PipelineAgentDefinition,
+  type PipelineAgentRequest,
+  type PipelineChildResult,
+  type PipelineContext,
+  type PipelineStageCompletedChild
+} from '../contracts'
+import type { ChunkEmitter } from '../events/emitter'
+import { combineSignals } from './signals'
+import type { PipelineChildRuntime } from './types'
+
+const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'unknown_outcome'])
+
+export interface StageJournalEntry {
+  started: boolean
+  completed: Extract<AgentChunkBody, { kind: 'pipeline.stage.completed' }> | null
+}
+
+interface StageRecord {
+  kind: 'pipeline.stage.started' | 'pipeline.stage.completed'
+  stageId: string
+  payload: Record<string, unknown>
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function stringOf(record: Record<string, unknown>, key: string): string | null {
+  const value = record[key]
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function replayMismatch(
+  reason: string,
+  details: { stageId?: string | undefined; slotId?: string | undefined } = {}
+): never {
+  throw new AgentRuntimeError('AGENT_PIPELINE_REPLAY_MISMATCH', {
+    reason,
+    ...details
+  })
+}
+
+function completedChildOf(value: unknown): PipelineStageCompletedChild | null {
+  const record = recordOf(value)
+  if (record === null) return null
+  const slotId = stringOf(record, 'slotId')
+  const childRunId = stringOf(record, 'childRunId')
+  const definitionId = stringOf(record, 'definitionId')
+  const definitionVersion = stringOf(record, 'definitionVersion')
+  const status = stringOf(record, 'status')
+  const resultHash = record['resultHash']
+  const errorCode = record['errorCode']
+  if (
+    slotId === null ||
+    childRunId === null ||
+    definitionId === null ||
+    definitionVersion === null ||
+    status === null ||
+    !TERMINAL_STATUSES.has(status) ||
+    (resultHash !== null && typeof resultHash !== 'string') ||
+    (errorCode !== null && typeof errorCode !== 'string')
+  ) {
+    return null
+  }
+  return {
+    slotId,
+    childRunId,
+    definitionId,
+    definitionVersion,
+    status: status as PipelineStageCompletedChild['status'],
+    resultHash,
+    errorCode
+  }
+}
+
+function stageRecordOf(event: PersistedAgentEvent): StageRecord | null {
+  if (event.kind !== 'pipeline.stage.started' && event.kind !== 'pipeline.stage.completed') return null
+  const payload = recordOf(event.payload)
+  if (payload === null) replayMismatch('STAGE_EVENT_INVALID')
+  const stageId = stringOf(payload, 'stageId')
+  if (stageId === null || payload['kind'] !== event.kind) {
+    replayMismatch('STAGE_EVENT_INVALID', { stageId: stageId ?? undefined })
+  }
+  return { kind: event.kind, stageId, payload }
+}
+
+function completedChildrenOf(
+  payload: Record<string, unknown>,
+  stageId: string
+): PipelineStageCompletedChild[] {
+  if (
+    payload['status'] !== 'completed' &&
+    payload['status'] !== 'failed' &&
+    payload['status'] !== 'cancelled'
+  ) {
+    replayMismatch('STAGE_EVENT_INVALID', { stageId })
+  }
+  if (!Array.isArray(payload['children'])) replayMismatch('STAGE_EVENT_INVALID', { stageId })
+  return payload['children'].map((child) => {
+    const parsed = completedChildOf(child)
+    if (parsed === null) replayMismatch('STAGE_EVENT_INVALID', { stageId })
+    return parsed
+  })
+}
+
+function applyStageRecord(journal: Map<string, StageJournalEntry>, record: StageRecord): void {
+  const entry = journal.get(record.stageId) ?? { started: false, completed: null }
+  if (record.kind === 'pipeline.stage.started') {
+    if (entry.started) replayMismatch('STAGE_STARTED_DUPLICATE', { stageId: record.stageId })
+    entry.started = true
+    journal.set(record.stageId, entry)
+    return
+  }
+  if (entry.completed !== null) replayMismatch('STAGE_COMPLETED_DUPLICATE', { stageId: record.stageId })
+  entry.completed = {
+    kind: 'pipeline.stage.completed',
+    stageId: record.stageId,
+    status: record.payload['status'] as 'completed' | 'failed' | 'cancelled',
+    children: completedChildrenOf(record.payload, record.stageId)
+  }
+  journal.set(record.stageId, entry)
+}
+
+/** 从父 run 的 durable 事件还原阶段日志；重复或损坏的日志说明记录不可继续信任。 */
+export function readStageJournal(events: readonly PersistedAgentEvent[]): Map<string, StageJournalEntry> {
+  const journal = new Map<string, StageJournalEntry>()
+  for (const event of events) {
+    const record = stageRecordOf(event)
+    if (record !== null) applyStageRecord(journal, record)
+  }
+  return journal
+}
+
+function sameChildren(
+  left: readonly PipelineStageCompletedChild[],
+  right: readonly PipelineStageCompletedChild[]
+): boolean {
+  if (left.length !== right.length) return false
+  return left.every((child, index) => {
+    const other = right[index]
+    return (
+      other !== undefined &&
+      child.slotId === other.slotId &&
+      child.childRunId === other.childRunId &&
+      child.definitionId === other.definitionId &&
+      child.definitionVersion === other.definitionVersion &&
+      child.status === other.status &&
+      child.resultHash === other.resultHash &&
+      child.errorCode === other.errorCode
+    )
+  })
+}
+
+function validRequest(request: PipelineAgentRequest): boolean {
+  return (
+    request !== null &&
+    typeof request === 'object' &&
+    typeof request.definitionId === 'string' &&
+    request.definitionId.length > 0 &&
+    typeof request.definitionVersion === 'string' &&
+    request.definitionVersion.length > 0 &&
+    typeof request.task === 'string' &&
+    request.task.length > 0 &&
+    request.context !== null &&
+    typeof request.context === 'object' &&
+    !Array.isArray(request.context)
+  )
+}
+
+function cancelledError(): AgentRuntimeError {
+  return new AgentRuntimeError('AGENT_RUN_CANCELLED')
+}
+
+interface InternalStageState {
+  stageId: string
+  controller: AbortController
+  signal: AbortSignal
+  disposeSignal: () => void
+  children: Map<string, PipelineStageCompletedChild>
+  order: string[]
+  pending: Set<Promise<unknown>>
+  launched: Set<string>
+}
+
+export interface PipelineContextRuntimeInput {
+  runId: string
+  snapshot: unknown
+  input: Record<string, unknown>
+  signal: AbortSignal
+  emitter: ChunkEmitter
+  definition: PipelineAgentDefinition
+  journal: ReadonlyMap<string, StageJournalEntry>
+  childRuntime: PipelineChildRuntime
+}
+
+export interface PipelineContextRuntime {
+  context: PipelineContext
+  degradedBy: () => readonly string[]
+}
+
+function summariesOf(stageState: InternalStageState): PipelineStageCompletedChild[] {
+  return stageState.order.flatMap((slotId) => {
+    const summary = stageState.children.get(slotId)
+    return summary === undefined ? [] : [summary]
+  })
+}
+
+async function cancelStageWork(
+  childRuntime: PipelineChildRuntime,
+  stageState: InternalStageState
+): Promise<void> {
+  stageState.controller.abort()
+  try {
+    await childRuntime.cancelChildren([...stageState.launched])
+  } catch {
+    // 原始阶段错误优先；残留子 run 的取消由父 run 取消路径兜底。
+  }
+  await Promise.allSettled([...stageState.pending])
+}
+
+function recordChildOutcome(
+  stageState: InternalStageState,
+  slotId: string,
+  result: PipelineChildResult
+): void {
+  if (stageState.children.has(slotId)) return
+  stageState.order.push(slotId)
+  stageState.children.set(slotId, {
+    slotId,
+    childRunId: result.childRunId,
+    definitionId: result.definitionId,
+    definitionVersion: result.definitionVersion,
+    status: result.status,
+    resultHash: result.result?.resultHash ?? null,
+    errorCode: result.errorCode
+  })
+}
+
+type StageAttempt<T> = { ok: true; result: T } | { ok: false; failure: unknown }
+
+class PipelineExecutionContext implements PipelineContext {
+  readonly runId: string
+  readonly snapshot: unknown
+  readonly input: Record<string, unknown>
+  readonly signal: AbortSignal
+  private readonly emitter: ChunkEmitter
+  private readonly definition: PipelineAgentDefinition
+  private readonly journal: ReadonlyMap<string, StageJournalEntry>
+  private readonly childRuntime: PipelineChildRuntime
+  private readonly degradedIds: string[] = []
+  private readonly degradedIdSet = new Set<string>()
+  private readonly usedSlots = new Set<string>()
+  private readonly calledStages = new Set<string>()
+  private currentStage: InternalStageState | null = null
+
+  constructor(contextInput: PipelineContextRuntimeInput) {
+    this.runId = contextInput.runId
+    this.snapshot = contextInput.snapshot
+    this.input = contextInput.input
+    this.signal = contextInput.signal
+    this.emitter = contextInput.emitter
+    this.definition = contextInput.definition
+    this.journal = contextInput.journal
+    this.childRuntime = contextInput.childRuntime
+  }
+
+  get degradedBy(): readonly string[] {
+    return [...this.degradedIds]
+  }
+
+  degradedSnapshot(): readonly string[] {
+    return [...this.degradedIds]
+  }
+
+  async stage<T>(stageId: string, execute: () => Promise<T>): Promise<T> {
+    const entry = this.prepareStage(stageId, execute)
+    const controller = new AbortController()
+    const combined = combineSignals([this.signal, controller.signal])
+    const stageState: InternalStageState = {
+      stageId,
+      controller,
+      signal: combined.signal,
+      disposeSignal: combined.dispose,
+      children: new Map(),
+      order: [],
+      pending: new Set(),
+      launched: new Set()
+    }
+    this.currentStage = stageState
+    const attempt = await this.executeStage(stageState, entry, execute)
+    if (attempt.ok) return this.succeedStage(stageState, entry, attempt.result)
+    return this.failStage(stageState, entry, attempt.failure)
+  }
+
+  async runAgent<T = unknown>(
+    slotId: string,
+    request: PipelineAgentRequest
+  ): Promise<PipelineChildResult<T>> {
+    const stageState = this.currentStage
+    this.assertSlotCall(stageState, slotId, request)
+    const activeStage = stageState as InternalStageState
+    this.usedSlots.add(slotId)
+    if (activeStage.signal.aborted) throw cancelledError()
+    const operation = this.launchChild<T>(activeStage, slotId, request)
+    activeStage.pending.add(operation)
+    void operation.then(
+      () => activeStage.pending.delete(operation),
+      () => activeStage.pending.delete(operation)
+    )
+    return operation
+  }
+
+  private prepareStage(stageId: string, execute: unknown): StageJournalEntry {
+    if (typeof stageId !== 'string' || stageId.trim().length === 0) {
+      throw new AgentRuntimeError('AGENT_PIPELINE_STAGE_CONFLICT', { reason: 'STAGE_ID_REQUIRED' })
+    }
+    if (this.currentStage !== null) {
+      throw new AgentRuntimeError('AGENT_PIPELINE_STAGE_CONFLICT', {
+        stageId,
+        reason: 'NESTED_STAGE'
+      })
+    }
+    if (this.calledStages.has(stageId)) {
+      throw new AgentRuntimeError('AGENT_PIPELINE_STAGE_CONFLICT', {
+        stageId,
+        reason: 'STAGE_DUPLICATE'
+      })
+    }
+    if (typeof execute !== 'function') {
+      throw new AgentRuntimeError('AGENT_PIPELINE_STAGE_CONFLICT', {
+        stageId,
+        reason: 'STAGE_EXECUTE_REQUIRED'
+      })
+    }
+    if (this.signal.aborted) throw cancelledError()
+    this.calledStages.add(stageId)
+    return this.journal.get(stageId) ?? { started: false, completed: null }
+  }
+
+  private async executeStage<T>(
+    stageState: InternalStageState,
+    entry: StageJournalEntry,
+    execute: () => Promise<T>
+  ): Promise<StageAttempt<T>> {
+    let result: T | undefined
+    let failure: unknown = null
+    try {
+      if (!entry.started)
+        await this.emitter.emit({ kind: 'pipeline.stage.started', stageId: stageState.stageId })
+      if (this.signal.aborted) throw cancelledError()
+      result = await execute()
+      if (this.signal.aborted) throw cancelledError()
+    } catch (error) {
+      failure = error
+    } finally {
+      this.currentStage = null
+    }
+    return failure === null ? { ok: true, result: result as T } : { ok: false, failure }
+  }
+
+  private async succeedStage<T>(
+    stageState: InternalStageState,
+    entry: StageJournalEntry,
+    result: T
+  ): Promise<T> {
+    const children = summariesOf(stageState)
+    if (entry.completed !== null) {
+      if (entry.completed.status !== 'completed' || !sameChildren(entry.completed.children, children)) {
+        stageState.disposeSignal()
+        replayMismatch('STAGE_RESULT_MISMATCH', { stageId: stageState.stageId })
+      }
+      stageState.disposeSignal()
+      return result
+    }
+    await this.emitter.emit({
+      kind: 'pipeline.stage.completed',
+      stageId: stageState.stageId,
+      status: 'completed',
+      children
+    })
+    stageState.disposeSignal()
+    return result
+  }
+
+  private async failStage(
+    stageState: InternalStageState,
+    entry: StageJournalEntry,
+    failure: unknown
+  ): Promise<never> {
+    await cancelStageWork(this.childRuntime, stageState)
+    if (entry.completed !== null) {
+      stageState.disposeSignal()
+      if (this.signal.aborted) throw failure
+      replayMismatch('STAGE_RESULT_MISMATCH', { stageId: stageState.stageId })
+    }
+    const status = this.signal.aborted ? 'cancelled' : 'failed'
+    try {
+      await this.emitter.emit({
+        kind: 'pipeline.stage.completed',
+        stageId: stageState.stageId,
+        status,
+        children: summariesOf(stageState)
+      })
+    } catch {
+      // 阶段失败事件写入失败不覆盖原始错误，run 仍按原始失败收敛。
+    }
+    stageState.disposeSignal()
+    throw failure
+  }
+
+  private assertSlotCall(
+    stageState: InternalStageState | null,
+    slotId: string,
+    request: PipelineAgentRequest
+  ): void {
+    if (stageState === null) throw new AgentRuntimeError('AGENT_PIPELINE_STAGE_REQUIRED')
+    if (typeof slotId !== 'string' || slotId.trim().length === 0) {
+      throw new AgentRuntimeError('AGENT_PIPELINE_SLOT_CONFLICT', { slotId: 'empty' })
+    }
+    if (this.usedSlots.has(slotId)) {
+      throw new AgentRuntimeError('AGENT_PIPELINE_SLOT_CONFLICT', { slotId })
+    }
+    if (!validRequest(request)) {
+      throw new AgentRuntimeError('AGENT_PIPELINE_FAILED', {
+        stageId: stageState.stageId,
+        slotId,
+        reason: 'INVALID_CHILD_REQUEST'
+      })
+    }
+    const allowed = this.definition.allowedChildren.some(
+      (ref) =>
+        ref.definitionId === request.definitionId && ref.definitionVersion === request.definitionVersion
+    )
+    if (!allowed) {
+      throw new AgentRuntimeError('AGENT_PIPELINE_CHILD_NOT_ALLOWED', {
+        parentDefinitionId: this.definition.id,
+        definitionId: request.definitionId,
+        definitionVersion: request.definitionVersion
+      })
+    }
+  }
+
+  private async launchChild<T>(
+    stageState: InternalStageState,
+    slotId: string,
+    request: PipelineAgentRequest
+  ): Promise<PipelineChildResult<T>> {
+    const result = await this.childRuntime.runChild(
+      {
+        parentRunId: this.runId,
+        slotId,
+        definitionId: request.definitionId,
+        definitionVersion: request.definitionVersion,
+        task: request.task,
+        context: request.context,
+        label: request.label ?? request.task.slice(0, 80)
+      },
+      stageState.signal,
+      (childRunId) => stageState.launched.add(childRunId)
+    )
+    if (result.status === 'completed' && result.result === null) {
+      throw new AgentRuntimeError('AGENT_PIPELINE_FAILED', {
+        stageId: stageState.stageId,
+        slotId,
+        childRunId: result.childRunId,
+        errorCode: 'AGENT_PIPELINE_OUTPUT_INVALID',
+        reason: 'CHILD_RESULT_MISSING'
+      })
+    }
+    recordChildOutcome(stageState, slotId, result)
+    if (result.status !== 'completed' && !this.degradedIdSet.has(result.childRunId)) {
+      this.degradedIdSet.add(result.childRunId)
+      this.degradedIds.push(result.childRunId)
+    }
+    return result as PipelineChildResult<T>
+  }
+}
+
+/** 构造单次 pipeline 执行的上下文；阶段与槽位状态只存在于当前调用栈和事件日志中。 */
+export function createPipelineContext(input: PipelineContextRuntimeInput): PipelineContextRuntime {
+  const runtime = new PipelineExecutionContext(input)
+  return {
+    context: runtime,
+    degradedBy: () => runtime.degradedSnapshot()
+  }
+}

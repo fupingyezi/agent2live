@@ -15,10 +15,10 @@ import { createToolRegistry } from '../../tools/registry'
 import { assembleContext, DEFAULT_CONTEXT_BUDGET_TOKENS } from '../../context/assembler'
 import { AgentRuntimeError, validateAgentDefinition } from '../../contracts'
 import type {
-  AgentDefinition,
   AgentProviderGateway,
   ApprovalProofBindings,
   ContextProjection,
+  NonPipelineAgentDefinition,
   PersistedAgentEvent,
   PolicyEngine,
   ProviderChatInput,
@@ -35,7 +35,7 @@ import { compactedAssistantText, compactedToolResultText } from '../../persisten
 const outputSchema = z.object({ answer: z.number() })
 
 /** 循环测试会按用例切换 kind，覆写用宽松字典，再断言成定义。 */
-function definition(overrides: Record<string, unknown> = {}): AgentDefinition {
+function definition(overrides: Record<string, unknown> = {}): NonPipelineAgentDefinition {
   return {
     id: 'test.loop',
     version: '1.0.0',
@@ -48,7 +48,7 @@ function definition(overrides: Record<string, unknown> = {}): AgentDefinition {
     projection: null,
     limits: { maxWallTimeMs: 60_000 },
     ...overrides
-  } as unknown as AgentDefinition
+  } as unknown as NonPipelineAgentDefinition
 }
 
 function gatewayOf(responses: ProviderChatResult[]): {
@@ -3281,16 +3281,16 @@ describe('child result output and completion guard', () => {
 
   it('fails without a proposal when the completion guard rejects', async () => {
     const { input, durable } = baseInput({
-      completionGuard: async () => ({ ok: false, code: 'AGENT_CHILD_FAILED', details: { children: [] } })
+      completionGuard: async () => ({ ok: false, code: 'AGENT_PIPELINE_FAILED', details: { children: [] } })
     })
     const outcome = await runLoop({
       ...(input as unknown as LoopInput),
       gateway: finalGateway('{"answer":1}')
     })
-    expect(outcome).toEqual({ status: 'failed', code: 'AGENT_CHILD_FAILED' })
+    expect(outcome).toEqual({ status: 'failed', code: 'AGENT_PIPELINE_FAILED' })
     expect(durable.some((event) => event.kind === 'proposal')).toBe(false)
     expect(durable.find((event) => event.kind === 'error')?.payload).toMatchObject({
-      code: 'AGENT_CHILD_FAILED',
+      code: 'AGENT_PIPELINE_FAILED',
       details: { children: [] }
     })
   })
@@ -3325,7 +3325,7 @@ describe('child result output and completion guard', () => {
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway: finalGateway('') })
     expect(outcome).toEqual({ status: 'completed', output: null })
     expect(durable.find((event) => event.kind === 'error')?.payload).toMatchObject({
-      code: 'AGENT_CHILD_FAILED',
+      code: 'AGENT_OUTPUT_SCHEMA_INVALID',
       details: { degradedBy: ['arun_child'] }
     })
   })

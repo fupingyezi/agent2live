@@ -102,24 +102,6 @@ describe('operationPresentation', () => {
     expect(operationPresentation('layers.decompose', {}, 'running').title).toBe('分解图层')
   })
 
-  it('labels delegated tasks with the Chinese action and keeps the model label', () => {
-    expect(
-      operationPresentation(
-        'orchestration.dispatch',
-        { label: 'rig-edit-mouth-open', definitionId: 'live2d.rig.edit' },
-        'running'
-      )
-    ).toMatchObject({
-      kind: 'delegate',
-      title: '任务 · rig-edit-mouth-open',
-      subtitle: 'live2d.rig.edit'
-    })
-    expect(operationPresentation('orchestration.dispatch', { task: '分析选区覆盖' }, 'running').title).toBe(
-      '任务 · 分析选区覆盖'
-    )
-    expect(operationPresentation('orchestration.dispatch', {}, 'running').title).toBe('派发任务')
-  })
-
   it('never exposes an unknown tool id without a Chinese action', () => {
     expect(operationPresentation('mcp.example.export@1', { path: '/tmp/a.png' }, 'running')).toEqual({
       kind: 'other',

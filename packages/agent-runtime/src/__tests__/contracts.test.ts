@@ -300,153 +300,74 @@ describe('durable chunk classification', () => {
   })
 })
 
-describe('orchestration definition validation', () => {
-  const orchestration = {
-    name: 'test.workflow',
-    allowedChildDefinitionIds: ['test.child'],
-    nodeQuotas: { agent: 2 },
-    maxDepth: 2,
-    maxNodes: 4,
-    maxConcurrentReadOnly: 2
-  }
-  const orchestrationLimits = {
-    maxWallTimeMs: 60_000,
-    tokenBudget: 1000
+describe('pipeline definition validation', () => {
+  function pipelineDefinition(overrides: Record<string, unknown> = {}): AgentDefinition {
+    return {
+      id: 'test.pipeline',
+      version: '1.0.0',
+      kind: 'pipeline',
+      outputSchema: z.object({ ok: z.boolean() }),
+      proposalSchema: 'test-pipeline/1',
+      limits: { maxWallTimeMs: 60_000, tokenBudget: 1000 },
+      allowedChildren: [{ definitionId: 'test.child', definitionVersion: '1.0.0' }],
+      pipeline: async () => ({ ok: true }),
+      ...overrides
+    } as unknown as AgentDefinition
   }
 
-  it('requires the dispatch tool when orchestration is declared', () => {
+  it('accepts a valid pipeline definition', () => {
+    expect(validateAgentDefinition(pipelineDefinition())).toEqual([])
+  })
+
+  it('requires a token or USD budget', () => {
+    expect(validateAgentDefinition(pipelineDefinition({ limits: { maxWallTimeMs: 60_000 } }))).toContain(
+      'PIPELINE_REQUIRES_BUDGET'
+    )
     expect(
-      validateAgentDefinition(definition({ kind: 'coordinator', orchestration, limits: orchestrationLimits }))
-    ).toContain('ORCHESTRATION_TOOL_REQUIRED')
-    expect(
-      validateAgentDefinition(
-        definition({
-          kind: 'coordinator',
-          orchestration,
-          allowedTools: ['orchestration.dispatch'],
-          limits: orchestrationLimits
-        })
-      )
+      validateAgentDefinition(pipelineDefinition({ limits: { maxWallTimeMs: 60_000, maxBudgetUsd: 1 } }))
     ).toEqual([])
   })
 
-  it('requires a token or USD budget when orchestration is declared', () => {
-    expect(
-      validateAgentDefinition(
-        definition({ kind: 'coordinator', orchestration, allowedTools: ['orchestration.dispatch'] })
-      )
-    ).toContain('ORCHESTRATION_REQUIRES_BUDGET')
-    expect(
-      validateAgentDefinition(
-        definition({
-          kind: 'coordinator',
-          orchestration,
-          allowedTools: ['orchestration.dispatch'],
-          limits: { maxWallTimeMs: 60_000, maxBudgetUsd: 1 }
-        })
-      )
-    ).toEqual([])
-  })
-
-  it('rejects orchestration depth beyond the runtime cap', () => {
-    expect(
-      validateAgentDefinition(
-        definition({
-          kind: 'coordinator',
-          allowedTools: ['orchestration.dispatch'],
-          limits: orchestrationLimits,
-          orchestration: { ...orchestration, maxDepth: 9 }
-        })
-      )
-    ).toContain('ORCHESTRATION_MAX_DEPTH_EXCEEDED')
-  })
-
-  it('rejects orchestration node counts beyond the runtime cap', () => {
-    expect(
-      validateAgentDefinition(
-        definition({
-          kind: 'coordinator',
-          allowedTools: ['orchestration.dispatch'],
-          limits: orchestrationLimits,
-          orchestration: { ...orchestration, maxNodes: 17 }
-        })
-      )
-    ).toContain('ORCHESTRATION_MAX_NODES_EXCEEDED')
-  })
-
-  it('rejects non-integer or non-positive orchestration bounds', () => {
-    const base = {
-      kind: 'coordinator',
-      allowedTools: ['orchestration.dispatch'],
-      limits: orchestrationLimits
-    }
-    expect(
-      validateAgentDefinition(definition({ ...base, orchestration: { ...orchestration, maxDepth: 0 } }))
-    ).toContain('ORCHESTRATION_MAX_DEPTH_INVALID')
-    expect(
-      validateAgentDefinition(definition({ ...base, orchestration: { ...orchestration, maxDepth: 1.5 } }))
-    ).toContain('ORCHESTRATION_MAX_DEPTH_INVALID')
-    expect(
-      validateAgentDefinition(definition({ ...base, orchestration: { ...orchestration, maxNodes: 0 } }))
-    ).toContain('ORCHESTRATION_MAX_NODES_INVALID')
-    expect(
-      validateAgentDefinition(definition({ ...base, orchestration: { ...orchestration, maxNodes: 2.5 } }))
-    ).toContain('ORCHESTRATION_MAX_NODES_INVALID')
-    expect(
-      validateAgentDefinition(
-        definition({ ...base, orchestration: { ...orchestration, maxConcurrentReadOnly: 0 } })
-      )
-    ).toContain('ORCHESTRATION_CONCURRENCY_INVALID')
-    expect(
-      validateAgentDefinition(
-        definition({ ...base, orchestration: { ...orchestration, nodeQuotas: { agent: -1 } } })
-      )
-    ).toContain('ORCHESTRATION_QUOTA_INVALID')
-    expect(
-      validateAgentDefinition(
-        definition({ ...base, orchestration: { ...orchestration, nodeQuotas: { agent: 1.5 } } })
-      )
-    ).toContain('ORCHESTRATION_QUOTA_INVALID')
-  })
-
-  it('requires a non-empty child definition allowlist', () => {
-    const base = {
-      kind: 'coordinator',
-      allowedTools: ['orchestration.dispatch'],
-      limits: orchestrationLimits
-    }
-    const missing = { ...orchestration } as Record<string, unknown>
-    delete missing.allowedChildDefinitionIds
-    expect(
-      validateAgentDefinition(definition({ ...base, orchestration: missing as typeof orchestration }))
-    ).toContain('ORCHESTRATION_CHILD_ALLOWLIST_REQUIRED')
-    expect(
-      validateAgentDefinition(
-        definition({ ...base, orchestration: { ...orchestration, allowedChildDefinitionIds: [] } })
-      )
-    ).toContain('ORCHESTRATION_CHILD_ALLOWLIST_REQUIRED')
-    expect(
-      validateAgentDefinition(
-        definition({ ...base, orchestration: { ...orchestration, allowedChildDefinitionIds: ['  '] } })
-      )
-    ).toContain('ORCHESTRATION_CHILD_ALLOWLIST_REQUIRED')
-  })
-
-  it('only allows childFailurePolicy together with orchestration', () => {
-    expect(validateAgentDefinition(definition({ childFailurePolicy: 'fail_workflow' }))).toContain(
-      'CHILD_POLICY_WITHOUT_ORCHESTRATION'
+  it('requires a non-empty unique child reference list', () => {
+    expect(validateAgentDefinition(pipelineDefinition({ allowedChildren: [] }))).toContain(
+      'PIPELINE_CHILDREN_REQUIRED'
     )
     expect(
       validateAgentDefinition(
-        definition({
-          kind: 'coordinator',
-          orchestration,
-          allowedTools: ['orchestration.dispatch'],
-          limits: orchestrationLimits,
-          childFailurePolicy: 'continue_degraded'
+        pipelineDefinition({
+          allowedChildren: [
+            { definitionId: 'test.child', definitionVersion: '1.0.0' },
+            { definitionId: 'test.child', definitionVersion: '1.0.0' }
+          ]
         })
       )
-    ).toEqual([])
+    ).toContain('PIPELINE_CHILD_REF_DUPLICATE:1')
+    expect(
+      validateAgentDefinition(
+        pipelineDefinition({ allowedChildren: [{ definitionId: '', definitionVersion: '1.0.0' }] })
+      )
+    ).toContain('PIPELINE_CHILD_REF_INVALID')
+  })
+
+  it('requires a pipeline function and rejects legacy orchestration fields', () => {
+    expect(validateAgentDefinition(pipelineDefinition({ pipeline: null }))).toContain(
+      'PIPELINE_FUNCTION_REQUIRED'
+    )
+    expect(validateAgentDefinition(pipelineDefinition({ orchestration: { name: 'legacy' } }))).toContain(
+      'PIPELINE_LEGACY_FIELD:orchestration'
+    )
+    expect(validateAgentDefinition(pipelineDefinition({ childFailurePolicy: 'fail_workflow' }))).toContain(
+      'PIPELINE_LEGACY_FIELD:childFailurePolicy'
+    )
+  })
+
+  it('rejects legacy fields on model definitions', () => {
+    expect(validateAgentDefinition(definition({ childFailurePolicy: 'fail_workflow' }))).toContain(
+      'MODEL_LEGACY_FIELD:childFailurePolicy'
+    )
+    expect(validateAgentDefinition(definition({ orchestration: { name: 'legacy' } }))).toContain(
+      'MODEL_LEGACY_FIELD:orchestration'
+    )
   })
 })
 

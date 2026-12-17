@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { hashCanonical } from '@agent2live/contracts'
 import { assembleContext, DEFAULT_CONTEXT_BUDGET_TOKENS } from '../../context/assembler'
 import type {
-  AgentDefinition,
+  NonPipelineAgentDefinition,
   SingleAgentDefinition,
   AgentMessage,
   AgentProviderGateway,
@@ -135,7 +135,11 @@ const noopInvocations: ToolInvocationRecorder = {
   async recordDenied() {}
 }
 
-function baseInput(registry: ToolRegistry, active: AgentDefinition, gateway: AgentProviderGateway) {
+function baseInput(
+  registry: ToolRegistry,
+  active: NonPipelineAgentDefinition,
+  gateway: AgentProviderGateway
+) {
   const { emitter, durable } = emitterOf()
   const input: LoopInput = {
     runId: 'arun_compact',

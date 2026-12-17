@@ -140,15 +140,6 @@ export function operationPresentation(
       content: []
     }
   }
-  if (toolId === 'orchestration.dispatch') {
-    const label = textOf(args?.['label']) ?? textOf(args?.['task'])
-    return {
-      kind: 'delegate',
-      title: label === null ? '派发任务' : `任务 · ${label}`,
-      subtitle: textOf(args?.['definitionId']),
-      content: []
-    }
-  }
   return {
     kind: 'other',
     title: `工具 · ${toolId}`,

@@ -70,11 +70,9 @@ export * from './recovery/classify'
 /** 工具执行权限判定：默认三态策略与审计规则标签。 */
 export * from './policy/engine'
 
-/** 动态编排派发校验：配额、深度、并发与冗余分析拒绝。 */
-export * from './orchestration/dispatch'
-
-/** 动态编排派发工具与证据跟踪。 */
-export * from './orchestration/tool'
+/** 确定性 pipeline 执行器：阶段边界、子 run 幂等与最终 proposal 收敛。 */
+export { runPipeline } from './pipeline/runner'
+export type { PipelineChildRuntime, PipelineRunInput, PipelineRunResult } from './pipeline/types'
 
 /** 外部 Agent 运行器适配与注册表；摘要结构沿用契约中的外部运行摘要。 */
 export * from './external/adapter'

@@ -6,7 +6,7 @@ import {
   type AgentRunRecord,
   type AgentRunStore,
   type Clock,
-  type PersistedAgentEvent
+  type NonPipelineAgentDefinition
 } from '../contracts'
 import type { ChunkEmitter } from '../events/emitter'
 import { verifyEventChain } from '../replay/rebuild'
@@ -35,13 +35,13 @@ export interface RecoveryHost {
   rearmPendingAsk(run: AgentRunRecord): Promise<void>
   prepareSkills(
     runId: string,
-    definition: AgentDefinition,
+    definition: NonPipelineAgentDefinition,
     emitter: ChunkEmitter
   ): Promise<{ skills: LoadedSkill[]; rejectedCount: number; loadFailed: boolean }>
   skillRuntimeOf(): SkillRuntime
   buildToolRegistry(
     run: AgentRunRecord,
-    definition: AgentDefinition,
+    definition: NonPipelineAgentDefinition,
     activeSkills: LoadedSkill[],
     allowedTools: readonly string[],
     signal: AbortSignal | null
@@ -90,7 +90,7 @@ async function verifyResumeBase(deps: RecoveryDeps, run: AgentRunRecord): Promis
 async function recoverySkills(
   deps: RecoveryDeps,
   run: AgentRunRecord,
-  definition: AgentDefinition
+  definition: NonPipelineAgentDefinition
 ): Promise<LoadedSkill[]> {
   if ((definition.skills?.length ?? 0) === 0) return []
   const silent: ChunkEmitter = {
@@ -107,21 +107,19 @@ async function recoverySkills(
 /**
  * 受控重放一次中断的调用：只处理已开始且没有 completed/result 的调用，
  * 用同一份 argumentsJson 重新校验并执行，然后把 completed 与 result 追加到原事件链尾。
- * 只读/纯计算调用与等待子级时的派发可以重放；external_agent 派发的 start 没有幂等键，
- * 崩溃后只补一条中断失败结果，绝不再次启动外部运行。其它副作用调用返回 false，
- * 保持原状交给扫描收敛。执行失败也按失败结果补齐链尾，run 仍可继续下一步。
+ * 只读与纯计算调用可以重放；其它副作用调用返回 false，保持原状交给扫描收敛。
+ * pipeline 不产生模型工具调用，恢复走自身子 run 幂等键，不进入此路径。
  */
 export async function recoverInterruptedCalls(
   deps: RecoveryDeps,
   run: AgentRunRecord,
-  definition: AgentDefinition
+  definition: NonPipelineAgentDefinition
 ): Promise<boolean> {
   const events = await deps.runStore.readEvents(run.id, 0)
   // 重放执行任何工具之前先验链：不可信的记录不能驱动副作用，也不能成为重放参数。
   if (!verifyEventChain(events).ok) return false
   const unresolved = interruptedStartedCalls(events)
   if (unresolved === null || unresolved.length === 0) return false
-  const waitingChild = run.status === 'waiting_child'
   // 只有悬空调用真的用到 Skill 参考读取时才加载 Skill，避免恢复路径重复 Skill 账本写入。
   const activeSkills = unresolved.some(
     (call) => call.toolId === 'skill.read_reference' || call.toolId === 'skill.read_instructions'
@@ -145,30 +143,14 @@ export async function recoverInterruptedCalls(
       })
     }
   })
-  const isExternalDispatch = (attempt: (typeof attempts)[number]): boolean => {
-    if (attempt.call.toolId !== 'orchestration.dispatch' || !attempt.prepared.ok) return false
-    const input = attempt.prepared.call.parsedInput
-    return (
-      typeof input === 'object' &&
-      input !== null &&
-      (input as { nodeType?: unknown }).nodeType === 'external_agent'
-    )
-  }
-  const replayable = attempts.filter((attempt) => !isExternalDispatch(attempt))
-  const resumable = replayable.every((attempt) => {
+  const resumable = attempts.every((attempt) => {
     const spec = registry.resolve(attempt.call.toolId)
-    if (!spec) return false
-    // 派发声明 external，但子 run 以 callId 形成幂等键：等待子级的父 run 可以重放。
-    if (attempt.call.toolId === 'orchestration.dispatch') return waitingChild
-    return spec.sideEffect === 'none' || spec.sideEffect === 'read'
+    return spec !== null && spec !== undefined && (spec.sideEffect === 'none' || spec.sideEffect === 'read')
   })
   if (!resumable) return false
-  if (waitingChild && !unresolved.some((call) => call.toolId === 'orchestration.dispatch')) {
-    return false
-  }
   // 先全部校验参数再执行：任一可重放调用与持久化 inputHash 不一致时整体拒绝，
-  // 避免前半批已重放、后半批才发现记录不可信；不重放的外部调用不参与该校验。
-  for (const attempt of replayable) {
+  // 避免前半批已重放、后半批才发现记录不可信。
+  for (const attempt of attempts) {
     if (
       attempt.prepared.ok &&
       attempt.call.inputHash !== null &&
@@ -181,16 +163,6 @@ export async function recoverInterruptedCalls(
   const remainingContextTokens = await deps.host.messageBudgetTokensOf(run, definition)
   try {
     for (const attempt of attempts) {
-      if (isExternalDispatch(attempt)) {
-        // 外部 run 已经在崩溃前启动过：补一条失败结果让事件链闭合，模型据此继续。
-        const result = { ok: false, code: 'AGENT_RUN_INTERRUPTED', detail: null }
-        await emitter.emit({ kind: 'tool.call.completed', callId: attempt.call.callId })
-        await emitter.emit({ kind: 'tool.result', callId: attempt.call.callId, result })
-        await markRecoveredInvocation(deps.invocationAudit, run.id, attempt.call.callId, 'failed', {
-          errorCode: 'AGENT_RUN_INTERRUPTED'
-        })
-        continue
-      }
       const { call, prepared } = attempt
       let result: unknown
       let status: 'succeeded' | 'failed'
@@ -235,25 +207,6 @@ export async function recoverInterruptedCalls(
   return true
 }
 
-/** 旧同步派发仍要求重放成功；异步派发已有 pending 回执，父循环可以直接续跑。 */
-function shouldRemainWaiting(recovered: boolean, pendingDispatch: boolean): boolean {
-  return !recovered && !pendingDispatch
-}
-
-/** 派发工具已返回 pending 回执：子 run 仍需等待，父循环可以安全续跑。 */
-function hasPendingDispatch(events: readonly PersistedAgentEvent[]): boolean {
-  for (const event of events) {
-    if (event.kind !== 'tool.result') continue
-    const payload = event.payload as Record<string, unknown> | null
-    const result = payload?.['result']
-    if (result === null || typeof result !== 'object') continue
-    const wrapper = result as Record<string, unknown>
-    const receipt = (wrapper['output'] ?? wrapper) as Record<string, unknown>
-    if (receipt['status'] === 'pending') return true
-  }
-  return false
-}
-
 async function performResume(deps: RecoveryDeps, runId: string): Promise<AgentRunRecord> {
   const run = await deps.host.requireRun(runId)
   // 终态 run 不再接受任何推进请求：恢复一个已经收敛的运行只会掩盖调用方的状态误判。
@@ -269,21 +222,18 @@ async function performResume(deps: RecoveryDeps, runId: string): Promise<AgentRu
     if (run.status === 'waiting_user') await deps.host.rearmPendingAsk(run)
     return deps.host.requireRun(runId)
   }
-  // 等待子级时只有悬空的派发调用可以按 callId 幂等重放；没有可重放调用时保持等待。
-  if (run.status === 'waiting_child') {
-    const definition = deps.host.findDefinition(run.definitionId, run.definitionVersion)
-    if (!definition) return deps.host.requireRun(runId)
-    const pendingDispatch = hasPendingDispatch(await deps.runStore.readEvents(runId, 0))
-    const recovered = await recoverInterruptedCalls(deps, run, definition)
-    if (shouldRemainWaiting(recovered, pendingDispatch)) return deps.host.requireRun(runId)
-    const latest = await deps.host.requireRun(runId)
-    if (latest.status === 'waiting_child') await deps.host.transition(runId, 'running')
-    const current = await deps.host.requireRun(runId)
-    if (current.status === 'running') deps.host.scheduleLoop(current)
+  const definition = deps.host.findDefinition(run.definitionId, run.definitionVersion)
+  if (definition === null) {
+    deps.host.scheduleLoop(run)
     return deps.host.requireRun(runId)
   }
-  const definition = deps.host.findDefinition(run.definitionId, run.definitionVersion)
-  if (definition) await recoverInterruptedCalls(deps, run, definition)
+  if (definition.kind === 'pipeline') {
+    // pipeline 的恢复由阶段日志与子 run 幂等键承担；重新调度后复用已有子 run。
+    deps.host.scheduleLoop(run)
+    return deps.host.requireRun(runId)
+  }
+  if (run.status === 'waiting_child') return deps.host.requireRun(runId)
+  await recoverInterruptedCalls(deps, run, definition)
   deps.host.scheduleLoop(run)
   return deps.host.requireRun(runId)
 }

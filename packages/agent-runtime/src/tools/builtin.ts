@@ -13,8 +13,6 @@ export const HARNESS_BUILTIN_TOOL_IDS = [
   'agent.tool_result.read',
   /** 有可等待信号时注册；模型提问依赖它而不是普通工具调用。 */
   'agent.ask_user',
-  /** 定义声明 orchestration 时注册，是派发子 run 的唯一入口。 */
-  'orchestration.dispatch',
   /** 绑定 Skill 且白名单声明时注册。 */
   SKILL_READ_REFERENCE_TOOL_ID,
   SKILL_READ_INSTRUCTIONS_TOOL_ID

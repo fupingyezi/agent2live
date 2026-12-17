@@ -7,6 +7,7 @@ import {
   serializableMessages,
   type AgentChildResultRecord,
   type AgentDefinition,
+  type NonPipelineAgentDefinition,
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
@@ -37,7 +38,7 @@ const projection: ContextProjection = {
   ]
 }
 
-const definition: AgentDefinition = {
+const definition: NonPipelineAgentDefinition = {
   id: 'test.session',
   version: '1.0.0',
   kind: 'single',

@@ -11,11 +11,11 @@ import {
   type AgentSessionMemory,
   type ArtifactStore,
   type Clock,
-  type ContextSection,
   type ContextTruncation,
   type EventSink,
   type IdGenerator,
   type MediaResolver,
+  type NonPipelineAgentDefinition,
   type PermissionCapability,
   type PermissionDecision,
   type PersistedAgentEvent
@@ -27,6 +27,8 @@ import type { RunInbox } from '../interaction/inbox'
 import { createRunBudget, runLoop, type CompletionGuardResult, type LoopOutcome } from '../loop/engine'
 import { compileOutputContract } from '../output/contract'
 import { createDefaultPolicyEngine } from '../policy/engine'
+import { runPipeline } from '../pipeline/runner'
+import type { PipelineChildRuntime } from '../pipeline/types'
 import {
   materializeSessionHistory,
   rebuildHistory,
@@ -52,27 +54,6 @@ export const LEASE_TTL_MS = 60_000
 export const LEASE_HEARTBEAT_MS = 20_000
 
 const policy = createDefaultPolicyEngine()
-
-/** 编排阶段是硬约束：渲染成稳定上下文节，模型不必靠错误码反推顺序与数量。 */
-function workflowStagesSection(definition: AgentDefinition): ContextSection | null {
-  const stages = definition.orchestration?.stages
-  if (!stages || stages.length === 0) return null
-  const lines = stages.map((stage, index) => {
-    const nodeType = stage.nodeType ?? 'agent'
-    const count =
-      stage.minCount === stage.maxCount ? `exactly ${stage.maxCount}` : `${stage.minCount}-${stage.maxCount}`
-    return `${index + 1}. ${stage.definitionId} (${nodeType}): ${count}`
-  })
-  return {
-    id: 'workflow-stages',
-    kind: 'summary',
-    text: [
-      'Dispatch children with orchestration.dispatch in the following stages:',
-      ...lines,
-      'A later stage is rejected until every prior stage has reached its minimum count.'
-    ].join('\n')
-  }
-}
 
 /**
  * 恢复时按事件顺序对齐 assistant 消息；数量不一致（会话前缀、repair 消息）时放弃映射，
@@ -107,13 +88,13 @@ export interface LoopSchedulerHost {
   }>
   prepareSkills(
     runId: string,
-    definition: AgentDefinition,
+    definition: NonPipelineAgentDefinition,
     emitter: ChunkEmitter
   ): Promise<{ skills: LoadedSkill[]; rejectedCount: number; loadFailed: boolean }>
   skillRuntimeOf(): SkillRuntime
   buildToolRegistry(
     run: AgentRunRecord,
-    definition: AgentDefinition,
+    definition: NonPipelineAgentDefinition,
     activeSkills: LoadedSkill[],
     allowedTools: readonly string[],
     signal: AbortSignal | null
@@ -124,11 +105,8 @@ export interface LoopSchedulerHost {
     run: AgentRunRecord,
     definition: AgentDefinition
   ): (() => Promise<CompletionGuardResult>) | null
-  /** 收尾前等待活跃子 run，并返回需要注入的结算通知。 */
-  childBarrier(
-    run: AgentRunRecord,
-    signal: AbortSignal
-  ): Promise<{ status: 'ready'; notices: string[]; acknowledgedCallIds: string[] } | { status: 'cancelled' }>
+  /** pipeline 子 run 执行器：幂等创建、等待终态与取消。 */
+  pipelineChildRuntime(): PipelineChildRuntime
   storeApprovalGate(): ApprovalGate
   inboxOf(runId: string): RunInbox
 }
@@ -158,7 +136,7 @@ type SessionPrefixLoad =
 async function loadSessionPrefix(input: {
   deps: LoopSchedulerDeps
   run: AgentRunRecord
-  definition: AgentDefinition
+  definition: NonPipelineAgentDefinition
   existing: PersistedAgentEvent[]
   messageBudgetTokens: number
   signal: AbortSignal
@@ -335,11 +313,6 @@ export async function startLoop(
       await deps.host.failRun(run.id, 'AGENT_DEFINITION_NOT_FOUND')
       return
     }
-    const { capabilities, messageBudgetTokens } = await resolveLoopContextBudget(
-      deps.providerGateways,
-      run,
-      definition
-    )
     const rawEmitter = createChunkEmitter({
       runId: run.id,
       parentRunId: run.parentRunId,
@@ -405,6 +378,29 @@ export async function startLoop(
       }
       loopSnapshot = loaded.snapshot
     }
+    if (definition.kind === 'pipeline') {
+      const rolloutBudget = await deps.host.rolloutBudgetFor(run, definition)
+      const completionGuard = deps.host.completionGuard(run, definition)
+      const outcome = await runPipeline({
+        run,
+        definition,
+        snapshot: loopSnapshot,
+        emitter,
+        clock: deps.clock,
+        signal: controller.signal,
+        existingEvents: existing,
+        childRuntime: deps.host.pipelineChildRuntime(),
+        ...(rolloutBudget === undefined ? {} : { rolloutBudget }),
+        ...(completionGuard === null ? {} : { completionGuard })
+      })
+      await deps.host.settleOutcome(run.id, outcome)
+      return
+    }
+    const { capabilities, messageBudgetTokens } = await resolveLoopContextBudget(
+      deps.providerGateways,
+      run,
+      definition
+    )
     let initialHistory: AgentMessage[] = []
     let sessionPrefix: AgentMessage[] = []
     if (definition.kind !== 'workflow') {
@@ -495,8 +491,6 @@ export async function startLoop(
         clock: deps.clock
       })
     )
-    // 阶段计划在 run 内不变，随每次装配进入上下文并参与 contextHash。
-    const workflowSection = workflowStagesSection(definition)
     const projectionCache = createProjectionCache()
     const outcome = await runLoop({
       runId: run.id,
@@ -517,7 +511,6 @@ export async function startLoop(
       signal: controller.signal,
       isChild: run.parentRunId !== null,
       ...(completionGuard ? { completionGuard } : {}),
-      childBarrier: () => deps.host.childBarrier(run, controller.signal),
       baseHashes: run.baseHashes,
       invocations: loopInvocations,
       policy,
@@ -541,14 +534,7 @@ export async function startLoop(
           budgetTokens: messageBudgetTokens,
           media: deps.media,
           projectionCache,
-          ...(workflowSection || input.budgetReminder
-            ? {
-                extraSections: [
-                  ...(workflowSection ? [workflowSection] : []),
-                  ...(input.budgetReminder ? [input.budgetReminder] : [])
-                ]
-              }
-            : {}),
+          ...(input.budgetReminder ? { extraSections: [input.budgetReminder] } : {}),
           ...(input.runtimeMedia ? { runtimeMedia: input.runtimeMedia } : {}),
           ...(input.outputContract ? { outputContract: input.outputContract } : {}),
           ...(input.skillSections ? { skillSections: input.skillSections } : {})

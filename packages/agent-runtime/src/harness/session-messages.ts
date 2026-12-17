@@ -90,7 +90,7 @@ export function projectSessionMessages(input: {
   const messages: AgentSessionMessage[] = []
   for (const run of input.runs.filter((candidate) => candidate.depth === 0)) {
     const definition = input.definitionOf(run.definitionId, run.definitionVersion)
-    if (definition !== null && definition.systemPolicy.length > 0) {
+    if (definition !== null && definition.kind !== 'pipeline' && definition.systemPolicy.length > 0) {
       messages.push({
         id: `sys:${run.id}`,
         role: 'system',

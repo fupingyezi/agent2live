@@ -1,5 +1,4 @@
 import {
-  externalRunSummarySchema,
   hashCanonical,
   isTerminalRunStatus,
   type AgentAskUserAnswers,
@@ -30,6 +29,7 @@ import {
   type EventSink,
   type IdGenerator,
   type LiveAgentEvent,
+  type NonPipelineAgentDefinition,
   type PermissionCapability,
   type PermissionDecision,
   type MediaResolver,
@@ -40,16 +40,9 @@ import {
 import { SESSION_COMPACT_RATIO } from '../context/tokens'
 import { resolveMessageBudget } from '../budget/resolve'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
-import type { ExternalAgentRegistry } from '../external/adapter'
 import { createAskUserTool } from '../interaction/ask-user'
 import type { ApprovalGate } from '../interaction/approval'
 import type { CompletionGuardResult, LoopOutcome } from '../loop/engine'
-import {
-  createDispatchTool,
-  createDispatchTracker,
-  type ChildRunFactory,
-  type ChildRunRequest
-} from '../orchestration/tool'
 import { createSkillRuntime, type SkillRuntime } from '../skills/runtime'
 import { createSkillReadInstructionsTool, createSkillReadReferenceTool } from '../skills/tool'
 import type {
@@ -65,8 +58,6 @@ import type { AgentToolGateway, ToolHook } from '../tools/definition'
 import { createToolRegistry, type ToolRegistry } from '../tools/registry'
 import { createStoreApprovalGate, withApprovalLifecycle, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval-gate'
 import { eventRecord } from './event-payload'
-import { createChildBarrier } from './child-barrier'
-import { createChildSettlement } from './child-settlement'
 import { createHarnessState } from './harness-state'
 import {
   answerUser as answerUserOf,
@@ -81,15 +72,8 @@ import {
 } from './interaction'
 import type { InvocationAuditDeps } from './invocation-audit'
 import { scheduleLoop, type LoopSchedulerDeps } from './loop-scheduler'
-import {
-  appendChildResult,
-  awaitChildTerminal,
-  rolloutBudgetFor,
-  childCompletionGuard,
-  createChildRun,
-  waitForChildRunsSettled,
-  type OrchestrationDeps
-} from './orchestration'
+import { createPipelineChildRuntime } from './child-runs'
+import { rolloutBudgetFor } from './rollout-budget'
 import { interrupt as interruptRun, resume as resumeRun, type RecoveryDeps } from './recovery'
 import { assertSameRequest } from './run-idempotency'
 import type { SessionMemoryProjection } from './session-memory'
@@ -99,6 +83,7 @@ import { createSessionScope } from './session-scope'
 import { resolveRunSnapshot } from './snapshot'
 import { pause, type HarnessTimers } from './timing'
 import { TOOL_RESULT_READ_TOOL_ID } from './tool-exposure'
+import type { PipelineChildRuntime } from '../pipeline/types'
 
 /** 存储型审批门仍从门面模块导出，宿主与测试的装配路径保持不变。 */
 export { createStoreApprovalGate } from './approval-gate'
@@ -114,71 +99,6 @@ export {
 } from './session-compact'
 export { LEASE_HEARTBEAT_MS, LEASE_TTL_MS } from './loop-scheduler'
 export type { HarnessTimers } from './timing'
-
-type DispatchHistoryEntry = {
-  resultHash: string | null
-  definitionId: string
-  evidenceOnly?: boolean
-}
-
-/** 判断历史根 run 是否与当前 run 同会话、同定义版本且同作用域。 */
-function isPriorRootRun(candidate: AgentRunRecord, run: AgentRunRecord): boolean {
-  return (
-    candidate.id !== run.id &&
-    candidate.parentRunId === null &&
-    candidate.depth === 0 &&
-    isTerminalRunStatus(candidate.status) &&
-    candidate.definitionId === run.definitionId &&
-    candidate.definitionVersion === run.definitionVersion &&
-    candidate.scope.kind === run.scope.kind &&
-    candidate.scope.id === run.scope.id
-  )
-}
-
-function externalSummaryEvidence(event: PersistedAgentEvent): DispatchHistoryEntry | null {
-  if (event.kind !== 'external_agent.summary') return null
-  const summary = externalRunSummarySchema.safeParse(eventRecord(event)?.summary)
-  if (!summary.success || summary.data.status !== 'completed') return null
-  if (summary.data.outputHash === null) return null
-  return { resultHash: summary.data.outputHash, definitionId: summary.data.externalRunId }
-}
-
-/** 汇总本 run 与同 session 同定义先前根 run 的子结果证据；先前根 run 只补阶段完成计数。 */
-async function appendPriorRootEvidence(
-  history: DispatchHistoryEntry[],
-  runStore: AgentRunStore,
-  run: AgentRunRecord
-): Promise<void> {
-  if (run.parentRunId !== null) return
-  const sessionRuns = await runStore.listSessionRuns(run.sessionId)
-  for (const prior of sessionRuns.filter((candidate) => isPriorRootRun(candidate, run))) {
-    for (const record of await runStore.listChildResults(prior.id)) {
-      if (record.resultHash === null) continue
-      history.push({
-        resultHash: record.resultHash,
-        definitionId: record.definitionId,
-        evidenceOnly: true
-      })
-    }
-  }
-}
-
-async function dispatchHistoryFor(
-  runStore: AgentRunStore,
-  run: AgentRunRecord
-): Promise<DispatchHistoryEntry[]> {
-  const history: DispatchHistoryEntry[] = []
-  await appendPriorRootEvidence(history, runStore, run)
-  for (const record of await runStore.listChildResults(run.id)) {
-    if (record.novelty === 'not_applicable') continue
-    history.push({ resultHash: record.resultHash, definitionId: record.definitionId })
-  }
-  for (const event of await runStore.readEvents(run.id, 0)) {
-    const evidence = externalSummaryEvidence(event)
-    if (evidence !== null) history.push(evidence)
-  }
-  return history
-}
 
 /** 按模型能力解析单次输入上下文预算，供调度层、恢复层与历史装配共享。 */
 async function resolveRunMessageBudget(
@@ -217,14 +137,12 @@ export interface HarnessDeps {
   eventBus?: AgentEventBus
   /** Skill 版本来源；未提供时带 Skill 绑定的 run 在加载阶段失败并标记审计。 */
   skillStore?: SkillStore
-  /** 外部 Agent 运行器注册表；提供后 dispatch 的 external_agent 节点可桥接外部运行。 */
-  externalAgents?: ExternalAgentRegistry
   /** 宿主级工具钩子：在每个工具执行前后调用；不传时保持无钩子行为。 */
   toolHooks?: readonly ToolHook[]
   /** 宿主按能力读取权限策略；缺省时不启用 capability 判定。 */
   permissionResolver?: (capability: PermissionCapability) => PermissionDecision
   /**
-   * 宿主级完成守卫：按 run 构造，在输出交付前与编排守卫并行执行。
+   * 宿主级完成守卫：按 run 构造，在输出交付前执行。
    * 宿主可读取 run/definition 决定检查内容；抛错按拒绝处理。
    */
   completionGuard?: (input: {
@@ -281,8 +199,6 @@ export interface AgentHarness {
   >
   awaitTerminal(runId: string, signal?: AbortSignal): Promise<AgentRunRecord>
   subscribe(runId: string, afterSeq?: number, signal?: AbortSignal): AsyncIterable<AgentStreamItem>
-  /** 仅供 orchestration.dispatch 工具经 ChildRunFactory 调用；HTTP 层不暴露该入口。 */
-  createChildRun(input: ChildRunRequest): Promise<{ runId: string; created: boolean }>
   /** 直接子 run 按创建顺序返回；只读查询，不推进任何编排状态。 */
   listChildRuns(parentRunId: string): Promise<AgentRunRecord[]>
   close(): Promise<void>
@@ -295,49 +211,107 @@ interface SettlePatch {
   errorCode?: string | null
 }
 
-/**
- * 合并宿主守卫与编排守卫：两者并行执行，任一拒绝即拒绝；
- * degradedBy 合并去重。宿主守卫抛异常时按拒绝处理，不让确定性门禁被异常绕过。
- */
-function combineCompletionGuards(
-  orchestrationGuard: (() => Promise<CompletionGuardResult>) | null,
-  hostGuard: (() => Promise<CompletionGuardResult>) | null
-): () => Promise<CompletionGuardResult> {
-  return async () => {
-    const results = await Promise.all([
-      orchestrationGuard ? safeGuard(orchestrationGuard) : Promise.resolve(null),
-      hostGuard ? safeGuard(hostGuard) : Promise.resolve(null)
-    ])
-    const rejected = results.find((result) => result !== null && !result.ok)
-    if (rejected && !rejected.ok) return rejected
-    const degradedBy = results.flatMap((result) =>
-      result && result.ok && result.degradedBy ? result.degradedBy : []
-    )
-    return degradedBy.length > 0 ? { ok: true, degradedBy: [...new Set(degradedBy)] } : { ok: true }
-  }
-}
-
-async function safeGuard(guard: () => Promise<CompletionGuardResult>): Promise<CompletionGuardResult> {
-  try {
-    return await guard()
-  } catch {
-    return { ok: false, code: 'AGENT_COMPLETION_GUARD_FAILED' }
-  }
-}
-
-/** 编排守卫与宿主守卫并行：两者都执行，任一拒绝即拒绝；宿主异常按拒绝处理。 */
+/** 宿主完成守卫：抛异常时按拒绝处理，不让确定性门禁被异常绕过。 */
 function hostCompletionGuard(
   deps: HarnessDeps,
-  orchestration: OrchestrationDeps,
   run: AgentRunRecord,
   definition: AgentDefinition
 ): (() => Promise<CompletionGuardResult>) | null {
-  const orchestrationGuard = definition.orchestration
-    ? childCompletionGuard(orchestration, run.id, definition.childFailurePolicy ?? 'fail_workflow')
-    : null
-  const hostGuard = deps.completionGuard ? () => deps.completionGuard!({ run, definition }) : null
-  if (!orchestrationGuard && !hostGuard) return null
-  return combineCompletionGuards(orchestrationGuard, hostGuard)
+  if (!deps.completionGuard) return null
+  return async () => {
+    try {
+      return await deps.completionGuard!({ run, definition })
+    } catch {
+      return { ok: false, code: 'AGENT_COMPLETION_GUARD_FAILED' }
+    }
+  }
+}
+
+function definitionForCreateRun(
+  findDefinition: (definitionId: string, definitionVersion: string) => AgentDefinition | null,
+  request: CreateRunInput
+): AgentDefinition {
+  const definition = findDefinition(request.definitionId, request.definitionVersion)
+  if (!definition) {
+    throw new AgentRuntimeError('AGENT_DEFINITION_NOT_FOUND', {
+      definitionId: request.definitionId,
+      definitionVersion: request.definitionVersion
+    })
+  }
+  const errors = validateAgentDefinition(definition)
+  if (errors.length > 0) throw new AgentRuntimeError('AGENT_MODE_MISMATCH', { errors })
+  if (definition.kind !== 'workflow' && request.provider === null) {
+    throw new AgentRuntimeError('AGENT_PROVIDER_REQUIRED', { definitionId: definition.id })
+  }
+  if (definition.kind === 'workflow' && request.provider !== null) {
+    throw new AgentRuntimeError('AGENT_MODE_MISMATCH', { reason: 'TOOL_WORKFLOW_PROVIDER_NOT_ALLOWED' })
+  }
+  return definition
+}
+
+async function assertCreateSession(runStore: AgentRunStore, request: CreateRunInput): Promise<void> {
+  if (request.sessionId === undefined) return
+  const session = await runStore.getSession(request.sessionId)
+  if (!session) throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: request.sessionId })
+  if (
+    session.scope !== null &&
+    (session.scope.kind !== request.scope.kind || session.scope.id !== request.scope.id)
+  ) {
+    throw new AgentRuntimeError('AGENT_SESSION_SCOPE_MISMATCH', {
+      sessionId: session.id,
+      expected: session.scope,
+      actual: request.scope
+    })
+  }
+}
+
+async function assertCreateCause(runStore: AgentRunStore, causedByRunId: string | undefined): Promise<void> {
+  if (causedByRunId === undefined) return
+  const cause = await runStore.getRun(causedByRunId)
+  if (!cause) throw new AgentRuntimeError('AGENT_RUN_NOT_FOUND', { runId: causedByRunId })
+  if (!isTerminalRunStatus(cause.status)) {
+    throw new AgentRuntimeError('AGENT_CAUSE_NOT_TERMINAL', {
+      causedByRunId: cause.id,
+      status: cause.status
+    })
+  }
+}
+
+async function bindOneSkill(input: {
+  store: NonNullable<HarnessDeps['skillStore']>
+  runtime: SkillRuntime
+  run: AgentRunRecord
+  definition: NonPipelineAgentDefinition
+  skill: LoadedSkill
+  runStore: AgentRunStore
+  ids: IdGenerator
+  clock: Clock
+}): Promise<void> {
+  const { store, runtime, run, definition, skill, runStore, ids, clock } = input
+  if (skill.status !== 'active') return
+  if (!runtime.skillToolsAllowed(definition, skill)) return
+  const ref = { id: skill.id, version: skill.version }
+  let status: 'active' | 'pending_reapproval' = 'active'
+  const readApproval = store.readApproval
+  if (readApproval) {
+    const approval = await readApproval.call(store, ref)
+    if (!approval) {
+      if (store.activate) await store.activate.call(store, ref, skill.hash)
+      else status = 'pending_reapproval'
+    } else if (approval.status !== 'active' || approval.hash !== skill.hash) {
+      await store.markPending?.(skill.id, skill.version, skill.hash)
+      status = 'pending_reapproval'
+    }
+  }
+  await runStore.recordSkillBinding({
+    id: ids.next('skillBinding'),
+    runId: run.id,
+    skillId: skill.id,
+    skillVersion: skill.version,
+    skillHash: skill.hash,
+    status,
+    createdAt: clock.now()
+  })
 }
 
 /**
@@ -355,42 +329,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       clearInterval(handle as ReturnType<typeof setInterval>)
     }
   }
-  const childSettlement = createChildSettlement({
-    runStore: deps.runStore,
-    emitterFor
-  })
-  // 同进程结算完成信号：屏障与 watchChild 都会补写 child result，先对齐再补。
-  const childSettlementWaits = new Map<string, Promise<void>>()
-
-  const childFactory: ChildRunFactory = {
-    createChildRun: (input) => createChildRun(orchestrationRuntime, input),
-    awaitChildTerminal: (runId, signal) => awaitChildTerminal(orchestrationRuntime, runId, signal),
-    watchChild: (runId, callId, onSettled) => {
-      let resolveSettled: () => void = () => undefined
-      const settled = new Promise<void>((resolve) => {
-        resolveSettled = resolve
-      })
-      childSettlementWaits.set(runId, settled)
-      childSettlement.watchChild(
-        runId,
-        callId,
-        (childRunId) => awaitChildTerminal(orchestrationRuntime, childRunId, new AbortController().signal),
-        async (terminal) => {
-          try {
-            await onSettled(terminal)
-          } finally {
-            resolveSettled()
-            childSettlementWaits.delete(runId)
-          }
-        }
-      )
-    },
-    interruptChild: (runId) => interruptRun(recovery, runId),
-    waitForActiveChildren: async (parentRunId, signal) => {
-      await waitForChildRunsSettled(orchestrationRuntime, parentRunId, signal)
-      await Promise.all([...childSettlementWaits.values()])
-    }
-  }
+  let childRuntime: PipelineChildRuntime
 
   function findDefinition(definitionId: string, definitionVersion: string): AgentDefinition | null {
     return (
@@ -410,6 +349,12 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   const invocationAudit: InvocationAuditDeps = {
     runStore: deps.runStore,
     clock: deps.clock
+  }
+
+  const childBudgetDeps = {
+    state,
+    runStore: deps.runStore,
+    host: { findDefinition }
   }
 
   const loopScheduler: LoopSchedulerDeps = {
@@ -436,9 +381,9 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       prepareSkills,
       skillRuntimeOf,
       buildToolRegistry,
-      rolloutBudgetFor: (run, definition) => rolloutBudgetFor(orchestrationRuntime, run, definition),
-      completionGuard: (run, definition) => hostCompletionGuard(deps, orchestrationRuntime, run, definition),
-      childBarrier: (run, signal) => childBarrierHost.barrier(run, signal),
+      rolloutBudgetFor: (run, definition) => rolloutBudgetFor(childBudgetDeps, run, definition),
+      completionGuard: (run, definition) => hostCompletionGuard(deps, run, definition),
+      pipelineChildRuntime: () => childRuntime,
       storeApprovalGate: () =>
         deps.approvalGate
           ? withApprovalLifecycle(deps.approvalGate, {
@@ -468,36 +413,6 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     }
   }
 
-  const orchestrationRuntime: OrchestrationDeps = {
-    state,
-    runStore: deps.runStore,
-    ids: deps.ids,
-    clock: deps.clock,
-    ...(deps.snapshots ? { snapshots: deps.snapshots } : {}),
-    ...(deps.artifacts ? { artifacts: deps.artifacts } : {}),
-    host: {
-      requireRun,
-      findDefinition,
-      settleCancelled: (runId) => settle(runId, { status: 'cancelled' }),
-      reconcileParentStatus,
-      bindLoadedSkills,
-      scheduleLoop: (run, controller) => scheduleLoop(loopScheduler, run, controller),
-      awaitTerminal: (runId, signal) => awaitTerminalOf(interaction, runId, signal)
-    }
-  }
-
-  const childBarrierHost = createChildBarrier({
-    runStore: deps.runStore,
-    clock: deps.clock,
-    transition,
-    reconcileParentStatus,
-    scheduleLoop: (child) => scheduleLoop(loopScheduler, child),
-    awaitTerminal: (runId, signal) => awaitTerminalOf(interaction, runId, signal),
-    emitChildSettled: childSettlement.emitChildSettled,
-    appendChildResult: (workflowRunId, result) =>
-      appendChildResult(orchestrationRuntime, workflowRunId, result)
-  })
-
   const recovery: RecoveryDeps = {
     state,
     runStore: deps.runStore,
@@ -522,6 +437,25 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         resolveRunMessageBudget(deps.providerGateways, run, definition)
     }
   }
+
+  childRuntime = createPipelineChildRuntime({
+    state,
+    runStore: deps.runStore,
+    ids: deps.ids,
+    clock: deps.clock,
+    ...(deps.snapshots ? { snapshots: deps.snapshots } : {}),
+    ...(deps.artifacts ? { artifacts: deps.artifacts } : {}),
+    host: {
+      requireRun,
+      findDefinition,
+      settleCancelled: (runId) => settle(runId, { status: 'cancelled' }),
+      reconcileParentStatus,
+      bindLoadedSkills,
+      scheduleLoop: (run, controller) => scheduleLoop(loopScheduler, run, controller),
+      awaitTerminal: (runId, signal) => awaitTerminalOf(interaction, runId, signal),
+      interruptChild: (runId) => interruptRun(recovery, runId)
+    }
+  })
 
   const sessionCompaction: SessionCompactionDeps = {
     runStore: deps.runStore,
@@ -578,7 +512,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
    */
   async function prepareSkills(
     runId: string,
-    definition: AgentDefinition,
+    definition: NonPipelineAgentDefinition,
     emitter: ChunkEmitter
   ): Promise<{ skills: LoadedSkill[]; rejectedCount: number; loadFailed: boolean }> {
     const refs = definition.skills ?? []
@@ -933,7 +867,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
 
   async function buildToolRegistry(
     run: AgentRunRecord,
-    definition: AgentDefinition,
+    definition: NonPipelineAgentDefinition,
     activeSkills: LoadedSkill[],
     allowedTools: readonly string[],
     signal: AbortSignal | null
@@ -985,40 +919,9 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     if (signal !== null && allowedTools.includes('agent.ask_user') && !askUserProvided) {
       registry.register(createAskUserTool((input) => waitForUserAnswer(interaction, run, input, signal)))
     }
-    const orchestration = definition.orchestration
-    if (orchestration) {
-      if (!handles.some((handle) => handle.id === 'orchestration.dispatch')) {
-        // 配额与证据链按 run 持有；同 session 同定义的先前根 run 子结果只提供阶段证据。
-        const history = await dispatchHistoryFor(deps.runStore, run)
-        registry.register(
-          createDispatchTool({
-            factory: childFactory,
-            asyncDispatch: signal !== null,
-            workflow: orchestration,
-            tracker: createDispatchTracker(orchestration, history, run.depth),
-            parentRunId: run.id,
-            onResult: (result) => appendChildResult(orchestrationRuntime, run.id, result),
-            ...(deps.artifacts ? { artifacts: deps.artifacts } : {}),
-            // 外部 run 不落 agent_runs 行，摘要经本 run 的事件链持久化；
-            // 工具的 onResult 只服务子 run，外部节点不写入 child_result。
-            ...(deps.externalAgents ? { externalAgents: deps.externalAgents } : {}),
-            emitSummary: async (summary) => {
-              // 外部成本不经过模型用量事件，必须在这里记入共享账本才会参与预算上限。
-              if (summary.costUsd !== null && Number.isFinite(summary.costUsd) && summary.costUsd >= 0) {
-                const rolloutBudget = await rolloutBudgetFor(orchestrationRuntime, run, definition)
-                rolloutBudget?.charge({ inputTokens: 0, outputTokens: 0, costUsd: summary.costUsd })
-              }
-              const emitter = await emitterFor(run)
-              await emitter.emit({ kind: 'external_agent.summary', summary })
-            }
-          })
-        )
-      }
-    }
     return registry
   }
 
-  /** 子结果随工具回执落库：恢复时按同一 hash 与新颖度重建证据链。 */
   // ─── Run 创建与恢复 ───
 
   async function createRun(request: CreateRunInput): Promise<AgentRunRecord> {
@@ -1033,53 +936,9 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       assertSameRequest(existing, inputHash, request.provider, request.sessionId, request.causedByRunId)
       return existing
     }
-    const definition = findDefinition(request.definitionId, request.definitionVersion)
-    if (!definition) {
-      throw new AgentRuntimeError('AGENT_DEFINITION_NOT_FOUND', {
-        definitionId: request.definitionId,
-        definitionVersion: request.definitionVersion
-      })
-    }
-    const errors = validateAgentDefinition(definition)
-    if (errors.length > 0) {
-      throw new AgentRuntimeError('AGENT_MODE_MISMATCH', { errors })
-    }
-    if (definition.kind !== 'workflow' && request.provider === null) {
-      throw new AgentRuntimeError('AGENT_PROVIDER_REQUIRED', { definitionId: definition.id })
-    }
-    if (definition.kind === 'workflow' && request.provider !== null) {
-      throw new AgentRuntimeError('AGENT_MODE_MISMATCH', {
-        reason: 'TOOL_WORKFLOW_PROVIDER_NOT_ALLOWED'
-      })
-    }
-    // 显式会话必须已存在：归入不存在的会话会让历史与因果指向无法解析的目标。
-    if (request.sessionId !== undefined) {
-      const session = await deps.runStore.getSession(request.sessionId)
-      if (!session) {
-        throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND', { sessionId: request.sessionId })
-      }
-      if (
-        session.scope !== null &&
-        (session.scope.kind !== request.scope.kind || session.scope.id !== request.scope.id)
-      ) {
-        throw new AgentRuntimeError('AGENT_SESSION_SCOPE_MISMATCH', {
-          sessionId: session.id,
-          expected: session.scope,
-          actual: request.scope
-        })
-      }
-    }
-    // 因果只连接已收敛的运行：未终态的前置 run 可能失败或改写结果，不能作为既成事实。
-    if (request.causedByRunId !== undefined) {
-      const cause = await deps.runStore.getRun(request.causedByRunId)
-      if (!cause) throw new AgentRuntimeError('AGENT_RUN_NOT_FOUND', { runId: request.causedByRunId })
-      if (!isTerminalRunStatus(cause.status)) {
-        throw new AgentRuntimeError('AGENT_CAUSE_NOT_TERMINAL', {
-          causedByRunId: cause.id,
-          status: cause.status
-        })
-      }
-    }
+    const definition = definitionForCreateRun(findDefinition, request)
+    await assertCreateSession(deps.runStore, request)
+    await assertCreateCause(deps.runStore, request.causedByRunId)
     const runId = deps.ids.next('agentRun')
     const snapshot = await resolveRunSnapshot(deps, runId, request)
     let run: AgentRunRecord
@@ -1091,7 +950,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         parentSessionId: null,
         causedByRunId: request.causedByRunId ?? null,
         depth: 0,
-        workflowName: definition.orchestration?.name ?? null,
+        workflowName: definition.kind === 'pipeline' ? definition.id : null,
         definitionId: request.definitionId,
         definitionVersion: request.definitionVersion,
         scope: request.scope,
@@ -1104,7 +963,6 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         createdAt: deps.clock.now()
       })
     } catch (error) {
-      // 并发创建可能输在唯一约束上：胜者已写入同一个键时按幂等语义返回它。
       const winner = await deps.runStore.findByIdempotencyKey(request.idempotencyKey)
       if (!winner) throw error
       assertSameRequest(winner, inputHash, request.provider, request.sessionId, request.causedByRunId)
@@ -1126,39 +984,22 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
    * 加载或写入失败不阻断 run 创建：存在账本时循环不会因为没有绑定而放行 Skill。
    */
   async function bindLoadedSkills(run: AgentRunRecord, definition: AgentDefinition): Promise<void> {
+    if (definition.kind === 'pipeline') return
     if ((definition.skills?.length ?? 0) === 0 || !deps.skillStore) return
+    const store = deps.skillStore
     try {
-      const store = deps.skillStore
       const runtime = skillRuntimeOf()
       const loaded = await runtime.load(definition.skills ?? [])
-      const readApproval = store.readApproval
       for (const skill of loaded.skills) {
-        if (skill.status !== 'active') continue
-        if (!runtime.skillToolsAllowed(definition, skill)) continue
-        const ref = { id: skill.id, version: skill.version }
-        let status: 'active' | 'pending_reapproval' = 'active'
-        if (readApproval) {
-          const approval = await readApproval.call(store, ref)
-          if (!approval) {
-            // 首次使用没有批准行：以当前内容写入活动状态，让本次运行有可核对的授权。
-            if (store.activate) {
-              await store.activate.call(store, ref, skill.hash)
-            } else {
-              status = 'pending_reapproval'
-            }
-          } else if (approval.status !== 'active' || approval.hash !== skill.hash) {
-            await store.markPending?.(skill.id, skill.version, skill.hash)
-            status = 'pending_reapproval'
-          }
-        }
-        await deps.runStore.recordSkillBinding({
-          id: deps.ids.next('skillBinding'),
-          runId: run.id,
-          skillId: skill.id,
-          skillVersion: skill.version,
-          skillHash: skill.hash,
-          status,
-          createdAt: deps.clock.now()
+        await bindOneSkill({
+          store,
+          runtime,
+          run,
+          definition,
+          skill,
+          runStore: deps.runStore,
+          ids: deps.ids,
+          clock: deps.clock
         })
       }
     } catch {
@@ -1354,7 +1195,6 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     getApproval,
     awaitTerminal: (runId, signal) => awaitTerminalOf(interaction, runId, signal),
     subscribe,
-    createChildRun: (input) => createChildRun(orchestrationRuntime, input),
     listChildRuns,
     close
   }

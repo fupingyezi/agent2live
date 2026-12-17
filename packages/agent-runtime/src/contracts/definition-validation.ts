@@ -2,14 +2,12 @@ import type {
   AgentDefinition,
   AgentDefinitionLimits,
   ChildAgentDefinition,
-  CoordinatorAgentDefinition,
-  DispatchNodeType,
+  PipelineAgentDefinition,
+  SingleAgentDefinition,
   WorkflowAgentDefinition
 } from './definitions'
 
-/** 深度与节点总数受运行时展示上限约束：越界的工作流在定义校验阶段即被拒绝。 */
-const MAX_ORCHESTRATION_DEPTH = 8
-const MAX_ORCHESTRATION_NODES = 16
+type ModelDefinition = SingleAgentDefinition | WorkflowAgentDefinition | ChildAgentDefinition
 
 /**
  * 步骤结构在运行时再次校验：动态构造的定义可能同时携带两种输入，或声明的快照输入不是函数。
@@ -24,16 +22,6 @@ function invalidWorkflowStep(step: unknown): boolean {
   if (hasStaticInput === hasSnapshotInput) return true
   return hasSnapshotInput && typeof candidate.inputFromSnapshot !== 'function'
 }
-
-const DISPATCH_NODE_TYPES: readonly DispatchNodeType[] = [
-  'agent',
-  'external_agent',
-  'tool',
-  'sandbox',
-  'validator',
-  'approval',
-  'join'
-]
 
 /** 重试配置允许 0 次重试；仍要求整数并在上限内。 */
 function invalidApiRetryLimitOf(limits: AgentDefinitionLimits): boolean {
@@ -91,13 +79,31 @@ function limitsErrorsOf(limits: AgentDefinitionLimits): string[] {
   return errors
 }
 
-/** 与角色无关的约束：预算、输出契约与提问策略。 */
-function validateCommonDefinition(definition: AgentDefinition): string[] {
-  const errors: string[] = []
-  const { limits } = definition
-  errors.push(...limitsErrorsOf(limits))
+function validateCommonDefinition(definition: {
+  limits: AgentDefinitionLimits
+  proposalSchema: string
+  outputSchema: unknown
+}): string[] {
+  const errors = limitsErrorsOf(definition.limits)
   if (definition.proposalSchema.trim().length === 0) {
     errors.push('PROPOSAL_SCHEMA_REQUIRED')
+  }
+  if (
+    definition.outputSchema === null ||
+    typeof definition.outputSchema !== 'object' ||
+    typeof (definition.outputSchema as { safeParse?: unknown }).safeParse !== 'function'
+  ) {
+    errors.push('OUTPUT_SCHEMA_REQUIRED')
+  }
+  return errors
+}
+
+/** 与角色无关的模型约束：输出修复、Skill 依赖与提问策略。 */
+function validateModelDefinition(definition: ModelDefinition): string[] {
+  const errors: string[] = []
+  const legacy = definition as unknown as Record<string, unknown>
+  for (const field of ['orchestration', 'childFailurePolicy', 'role', 'pipeline'] as const) {
+    if (legacy[field] !== undefined) errors.push(`MODEL_LEGACY_FIELD:${field}`)
   }
   if (
     definition.outputRepairAttempts !== undefined &&
@@ -112,10 +118,6 @@ function validateCommonDefinition(definition: AgentDefinition): string[] {
   }
   if (definition.ambiguityPolicy === 'ask' && !definition.allowedTools.includes('agent.ask_user')) {
     errors.push('AMBIGUITY_ASK_REQUIRES_ASK_USER_TOOL')
-  }
-  // 类型层已禁止非协调者声明 childFailurePolicy；动态构造的定义在这里兜底。
-  if (definition.kind !== 'coordinator' && definition.childFailurePolicy !== undefined) {
-    errors.push('CHILD_POLICY_WITHOUT_ORCHESTRATION')
   }
   return errors
 }
@@ -150,74 +152,65 @@ function hasBudgetLimit(limits: AgentDefinitionLimits): boolean {
   return limits.tokenBudget !== undefined || limits.maxBudgetUsd !== undefined
 }
 
-/** 协调者：派发边界、预算与阶段表都必须静态可审计。 */
-function validateCoordinatorDefinition(definition: CoordinatorAgentDefinition): string[] {
-  const errors: string[] = []
-  // 编排能力只能经 dispatch 工具暴露给模型；缺少该工具时工作流无法派发任何节点。
-  if (!definition.allowedTools.includes('orchestration.dispatch')) {
-    errors.push('ORCHESTRATION_TOOL_REQUIRED')
-  }
-  // 子 run 共享同一预算账本：没有 token 或 USD 上限时工作流可能无界消耗。
-  if (!hasBudgetLimit(definition.limits)) {
-    errors.push('ORCHESTRATION_REQUIRES_BUDGET')
-  }
-  const { maxDepth, maxNodes, maxConcurrentReadOnly, nodeQuotas, allowedChildDefinitionIds, stages } =
-    definition.orchestration
-  // 没有子定义白名单时，任意注册定义都可能被模型派发，编排边界无法静态审计。
-  if (
-    !Array.isArray(allowedChildDefinitionIds) ||
-    allowedChildDefinitionIds.length === 0 ||
-    allowedChildDefinitionIds.some((id) => typeof id !== 'string' || id.trim().length === 0)
-  ) {
-    errors.push('ORCHESTRATION_CHILD_ALLOWLIST_REQUIRED')
-  }
-  if (!Number.isInteger(maxDepth) || maxDepth < 1) {
-    errors.push('ORCHESTRATION_MAX_DEPTH_INVALID')
-  } else if (maxDepth > MAX_ORCHESTRATION_DEPTH) {
-    errors.push('ORCHESTRATION_MAX_DEPTH_EXCEEDED')
-  }
-  if (!Number.isInteger(maxNodes) || maxNodes < 1) {
-    errors.push('ORCHESTRATION_MAX_NODES_INVALID')
-  } else if (maxNodes > MAX_ORCHESTRATION_NODES) {
-    errors.push('ORCHESTRATION_MAX_NODES_EXCEEDED')
-  }
-  if (!Number.isInteger(maxConcurrentReadOnly) || maxConcurrentReadOnly < 1) {
-    errors.push('ORCHESTRATION_CONCURRENCY_INVALID')
-  }
-  const invalidQuota = Object.values(nodeQuotas).some(
-    (quota) => quota !== undefined && (!Number.isInteger(quota) || quota < 0)
+const PIPELINE_LEGACY_FIELDS = [
+  'orchestration',
+  'childFailurePolicy',
+  'role',
+  'allowedTools',
+  'systemPolicy',
+  'projection',
+  'skills',
+  'toolWorkflow'
+] as const
+
+function pipelineLegacyErrors(definition: PipelineAgentDefinition): string[] {
+  const legacy = definition as unknown as Record<string, unknown>
+  return PIPELINE_LEGACY_FIELDS.filter((field) => legacy[field] !== undefined).map(
+    (field) => `PIPELINE_LEGACY_FIELD:${field}`
   )
-  if (invalidQuota) {
-    errors.push('ORCHESTRATION_QUOTA_INVALID')
+}
+
+function pipelineChildRefErrors(allowedChildren: unknown): string[] {
+  if (!Array.isArray(allowedChildren) || allowedChildren.length === 0) {
+    return ['PIPELINE_CHILDREN_REQUIRED']
   }
-  const childAllowlist = allowedChildDefinitionIds ?? []
-  for (const [index, stage] of (stages ?? []).entries()) {
+  const errors: string[] = []
+  const seen = new Set<string>()
+  for (const [index, ref] of allowedChildren.entries()) {
     if (
-      !childAllowlist.includes(stage.definitionId) ||
-      !Number.isInteger(stage.minCount) ||
-      !Number.isInteger(stage.maxCount) ||
-      stage.minCount < 0 ||
-      stage.maxCount < stage.minCount
+      ref === null ||
+      typeof ref !== 'object' ||
+      typeof ref.definitionId !== 'string' ||
+      ref.definitionId.trim().length === 0 ||
+      typeof ref.definitionVersion !== 'string' ||
+      ref.definitionVersion.trim().length === 0
     ) {
-      errors.push(`ORCHESTRATION_STAGE_INVALID:${index}`)
+      errors.push('PIPELINE_CHILD_REF_INVALID')
+      continue
     }
-  }
-  if (stages !== undefined && new Set(stages.map((stage) => stage.definitionId)).size !== stages.length) {
-    errors.push('ORCHESTRATION_STAGE_DUPLICATE')
+    const key = `${ref.definitionId}@${ref.definitionVersion}`
+    if (seen.has(key)) errors.push(`PIPELINE_CHILD_REF_DUPLICATE:${index}`)
+    seen.add(key)
   }
   return errors
 }
 
-/** 子定义：派发节点属性必须落在节点类型枚举内，写入语义必须是布尔值。 */
-function validateChildDefinition(definition: ChildAgentDefinition): string[] {
-  const errors: string[] = []
-  if (!DISPATCH_NODE_TYPES.includes(definition.role.nodeType)) {
-    errors.push('CHILD_ROLE_NODE_TYPE_INVALID')
-  }
-  if (typeof definition.role.writesCandidate !== 'boolean') {
-    errors.push('CHILD_ROLE_WRITES_CANDIDATE_INVALID')
-  }
+/** pipeline：白名单、预算与确定性函数必须在进入运行前可审计。 */
+function validatePipelineDefinition(definition: PipelineAgentDefinition): string[] {
+  const errors = [...pipelineLegacyErrors(definition), ...pipelineChildRefErrors(definition.allowedChildren)]
+  if (typeof definition.pipeline !== 'function') errors.push('PIPELINE_FUNCTION_REQUIRED')
+  if (!hasBudgetLimit(definition.limits)) errors.push('PIPELINE_REQUIRES_BUDGET')
   return errors
+}
+
+/** 子定义自身不能再声明 pipeline/toolWorkflow；结构字段由类型与通用校验覆盖。 */
+function validateChildDefinition(definition: ChildAgentDefinition): string[] {
+  const legacy = definition as unknown as Record<string, unknown>
+  return legacy['orchestration'] === undefined && legacy['role'] === undefined ? [] : ['CHILD_LEGACY_FIELD']
+}
+
+function isModelDefinition(definition: AgentDefinition): definition is ModelDefinition {
+  return definition.kind !== 'pipeline'
 }
 
 /**
@@ -226,12 +219,15 @@ function validateChildDefinition(definition: ChildAgentDefinition): string[] {
  */
 export function validateAgentDefinition(definition: AgentDefinition): string[] {
   const errors = validateCommonDefinition(definition)
+  if (definition.kind === 'pipeline') {
+    errors.push(...validatePipelineDefinition(definition))
+    return errors
+  }
+  errors.push(...validateModelDefinition(definition))
+  if (!isModelDefinition(definition)) return errors
   switch (definition.kind) {
     case 'workflow':
       errors.push(...validateWorkflowDefinition(definition))
-      break
-    case 'coordinator':
-      errors.push(...validateCoordinatorDefinition(definition))
       break
     case 'child':
       errors.push(...validateChildDefinition(definition))

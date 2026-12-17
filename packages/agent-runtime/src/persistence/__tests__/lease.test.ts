@@ -12,7 +12,7 @@ import {
   type AgentChildResultRecord,
   type AgentDefinition,
   type ChildAgentDefinition,
-  type CoordinatorAgentDefinition,
+  type PipelineAgentDefinition,
   type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
@@ -65,26 +65,28 @@ const approvalDefinition: AgentDefinition = {
 const childDefinition: ChildAgentDefinition = {
   ...definition,
   id: 'test.lease.child',
-  kind: 'child',
-  role: { nodeType: 'agent', writesCandidate: false }
+  kind: 'child'
 }
 
-const coordinatorDefinition: CoordinatorAgentDefinition = {
-  ...definition,
-  id: 'test.lease.coordinator',
-  kind: 'coordinator',
-  allowedTools: ['orchestration.dispatch'],
-  orchestration: {
-    name: 'test.lease.flow',
-    allowedChildDefinitionIds: ['test.lease.child'],
-    nodeQuotas: { agent: 2 },
-    maxDepth: 2,
-    maxNodes: 2,
-    maxConcurrentReadOnly: 2
-  },
-  limits: {
-    maxWallTimeMs: 60_000,
-    tokenBudget: 100_000
+const pipelineDefinition: PipelineAgentDefinition = {
+  id: 'test.lease.pipeline',
+  version: '1.0.0',
+  kind: 'pipeline',
+  outputSchema: z.object({ ok: z.boolean() }),
+  proposalSchema: 'test-proposal/1',
+  limits: { maxWallTimeMs: 60_000, tokenBudget: 100_000 },
+  allowedChildren: [{ definitionId: childDefinition.id, definitionVersion: childDefinition.version }],
+  pipeline: async (ctx) => {
+    await ctx.stage('run', () =>
+      ctx.runAgent('slot.child', {
+        definitionId: childDefinition.id,
+        definitionVersion: childDefinition.version,
+        task: '等待',
+        context: {},
+        label: 'child'
+      })
+    )
+    return { ok: true }
   }
 }
 
@@ -498,45 +500,18 @@ function pendingApprovalGate(): ApprovalGate {
   }
 }
 
-/** Coordinator 首轮派发一个永不返回的子 run，让父 run 停在 waiting_child。 */
+/** 子 run 永不返回，让 pipeline 父 run 停在 waiting_child。 */
 function waitingChildGateway(): AgentProviderGateway {
-  let parentTurn = 0
   return {
     async chat(input) {
-      if (input.definitionId !== coordinatorDefinition.id) {
-        await new Promise<never>((_resolve, reject) => {
-          if (input.signal.aborted) {
-            reject(new Error('aborted'))
-            return
-          }
-          input.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
-        })
-        throw new Error('unreachable')
-      }
-      parentTurn += 1
-      if (parentTurn === 1) {
-        return {
-          text: '',
-          toolCalls: [
-            {
-              id: 'call_dispatch',
-              name: 'orchestration.dispatch',
-              argumentsJson: JSON.stringify({
-                nodeType: 'agent',
-                definitionId: childDefinition.id,
-                definitionVersion: childDefinition.version,
-                label: 'child',
-                task: '等待',
-                context: {},
-                writesCandidate: false
-              })
-            }
-          ],
-          usage: null,
-          providerRequestId: null
+      await new Promise<never>((_resolve, reject) => {
+        if (input.signal.aborted) {
+          reject(new Error('aborted'))
+          return
         }
-      }
-      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+        input.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+      })
+      throw new Error('unreachable')
     }
   }
 }
@@ -746,12 +721,12 @@ describe('worker lease heartbeat', () => {
 
   it('settles a waiting_child parent as unknown_outcome when its lease is lost', async () => {
     const { harness, store, leases, leaseControl } = setup({
-      definitions: [coordinatorDefinition, childDefinition],
+      definitions: [pipelineDefinition, childDefinition],
       gateway: () => waitingChildGateway()
     })
     const run = await harness.createRun({
       ...modelInput,
-      definitionId: coordinatorDefinition.id,
+      definitionId: pipelineDefinition.id,
       idempotencyKey: 'lease-waiting-child'
     })
     await waitForStatus(harness, run.id, 'waiting_child')

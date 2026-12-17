@@ -1,37 +1,8 @@
 import type { z } from 'zod'
 import type { SkillRef } from '../skills/types'
+import type { AgentChildTerminalStatus } from './chunks'
 import type { ContextProjection } from './context'
 import type { AgentOutputGuardInput, AgentOutputGuardResult } from './output'
-
-export type DispatchNodeType =
-  | 'agent'
-  | 'external_agent'
-  | 'tool'
-  | 'sandbox'
-  | 'validator'
-  | 'approval'
-  | 'join'
-
-/** Coordinator 的必需阶段；定义 id、节点类型与数量共同约束动态派发。 */
-export interface WorkflowStage {
-  definitionId: string
-  /** 该阶段只接受这种派发节点；省略时按 agent 处理。声明 stages 后其它类型不可派发。 */
-  nodeType?: DispatchNodeType
-  minCount: number
-  maxCount: number
-}
-
-/** 编排工作流的静态上限：节点类型配额、深度、节点总数、只读并发与可派发子定义。 */
-export interface WorkflowDefinition {
-  name: string
-  /** 协调者只能派发这里列出的 definition id；空清单让编排定义在加载时即被拒绝。 */
-  allowedChildDefinitionIds?: readonly string[]
-  nodeQuotas: Partial<Record<DispatchNodeType, number>>
-  maxDepth: number
-  maxNodes: number
-  maxConcurrentReadOnly: number
-  stages?: readonly WorkflowStage[]
-}
 
 /**
  * 工作流步骤的输入来源：静态值，或从 run 固定快照派生的函数。
@@ -41,7 +12,6 @@ export type ToolWorkflowStep =
   | { toolId: string; input: unknown }
   | { toolId: string; inputFromSnapshot: (snapshot: unknown) => unknown }
 
-/** definition 共享的预算与步数上限。 */
 /**
  * 运行边界：墙钟硬上限之外，token 与 USD 预算到达上限时在记账边界中止 run。
  * 步数与工具调用只记账，不再作为终止条件。
@@ -69,8 +39,8 @@ export interface AgentDefinitionLimits {
   approvalTimeoutMs?: number
 }
 
-/** 四种角色共享的身份、提示词、输出契约与上下文投影。 */
-interface AgentDefinitionBase {
+/** 模型执行的三种角色共享的身份、提示词、输出契约与上下文投影。 */
+interface ModelDefinitionBase {
   id: string
   version: string
   systemPolicy: string
@@ -95,45 +65,94 @@ interface AgentDefinitionBase {
   limits: AgentDefinitionLimits
 }
 
-/**
- * 单次模型运行：一次 run 内既不派发也不跑固定步骤，输出必须满足 outputSchema。
- * 对话、结构化生成与会话压缩的运行控制流相同，因此同属这一类。
- */
-export interface SingleAgentDefinition extends AgentDefinitionBase {
+/** 单次模型运行：一次 run 内既不创建子 run 也不跑固定步骤，输出必须满足 outputSchema。 */
+export interface SingleAgentDefinition extends ModelDefinitionBase {
   kind: 'single'
   toolWorkflow?: never
-  orchestration?: never
-  childFailurePolicy?: never
+  pipeline?: never
   role?: never
 }
 
 /** 确定性工具工作流：步骤在定义里写死，不经过模型决策。 */
-export interface WorkflowAgentDefinition extends AgentDefinitionBase {
+export interface WorkflowAgentDefinition extends ModelDefinitionBase {
   kind: 'workflow'
   toolWorkflow: ReadonlyArray<ToolWorkflowStep>
-  orchestration?: never
-  childFailurePolicy?: never
+  pipeline?: never
   role?: never
 }
 
-/** 协调者：唯一能经 orchestration.dispatch 创建子 run 的角色。 */
-export interface CoordinatorAgentDefinition extends AgentDefinitionBase {
-  kind: 'coordinator'
-  orchestration: WorkflowDefinition
-  /** 子 run 失败时的完成策略。 */
-  childFailurePolicy?: 'fail_workflow' | 'continue_degraded'
-  toolWorkflow?: never
-  role?: never
-}
-
-/** 子定义：只能由协调者派发，自身不能再派发。 */
-export interface ChildAgentDefinition extends AgentDefinitionBase {
+/** 子定义：只能由 pipeline 的 `ctx.runAgent` 创建，自身不能再创建子 run。 */
+export interface ChildAgentDefinition extends ModelDefinitionBase {
   kind: 'child'
-  /** 派发节点属性；由目录校验与协调者的 stages 交叉核对。 */
-  role: { nodeType: DispatchNodeType; writesCandidate: boolean }
   toolWorkflow?: never
-  orchestration?: never
-  childFailurePolicy?: never
+  pipeline?: never
+  role?: never
+}
+
+/** pipeline 可以按精确版本创建的子定义引用。 */
+export interface PipelineChildRef {
+  definitionId: string
+  definitionVersion: string
+}
+
+/** 一次 `ctx.runAgent` 的输入；任务与上下文必须只来自冻结快照与先前子结果。 */
+export interface PipelineAgentRequest {
+  definitionId: string
+  definitionVersion: string
+  task: string
+  context: Record<string, unknown>
+  label?: string
+}
+
+/** 子 run 的终态结果；失败是数据，不由 runAgent 抛异常。 */
+export interface PipelineChildResult<T = unknown> {
+  slotId: string
+  childRunId: string
+  definitionId: string
+  definitionVersion: string
+  status: AgentChildTerminalStatus
+  result: {
+    resultSchema: string
+    resultHash: string
+    payload: T
+  } | null
+  errorCode: string | null
+}
+
+/** pipeline 运行时可用的控制流原语：阶段边界、子 run、冻结输入与取消信号。 */
+export interface PipelineContext {
+  readonly runId: string
+  /** 创建 run 时冻结的快照；不读取实时文档状态。 */
+  readonly snapshot: unknown
+  /** 创建 run 时冻结的 run.context。 */
+  readonly input: Record<string, unknown>
+  readonly signal: AbortSignal
+  /** 已结束且状态不是 completed 的子 run id；最终输出会自动写入 degradedBy。 */
+  readonly degradedBy: readonly string[]
+
+  /** 声明一个可观察阶段的边界；同一 pipeline 内 stageId 唯一且不可嵌套。 */
+  stage<T>(stageId: string, execute: () => Promise<T>): Promise<T>
+
+  /** 在最近一个 stage 内启动或复用子 run，等待终态后返回结构化结果。 */
+  runAgent<T = unknown>(slotId: string, request: PipelineAgentRequest): Promise<PipelineChildResult<T>>
+}
+
+export type PipelineFunction = (context: PipelineContext) => Promise<unknown>
+
+/** 运行时执行的确定性 pipeline：父 run 无模型循环，子 run 通过 ctx.runAgent 创建。 */
+export interface PipelineAgentDefinition {
+  id: string
+  version: string
+  kind: 'pipeline'
+  outputSchema: z.ZodType<unknown>
+  proposalSchema: string
+  limits: AgentDefinitionLimits
+  systemPolicyVersion?: string
+  /** 目录校验与运行期共同校验的子定义白名单（精确到版本）。 */
+  allowedChildren: readonly PipelineChildRef[]
+  pipeline: PipelineFunction
+  toolWorkflow?: never
+  role?: never
 }
 
 /**
@@ -143,5 +162,7 @@ export interface ChildAgentDefinition extends AgentDefinitionBase {
 export type AgentDefinition =
   | SingleAgentDefinition
   | WorkflowAgentDefinition
-  | CoordinatorAgentDefinition
+  | PipelineAgentDefinition
   | ChildAgentDefinition
+
+export type NonPipelineAgentDefinition = Exclude<AgentDefinition, PipelineAgentDefinition>

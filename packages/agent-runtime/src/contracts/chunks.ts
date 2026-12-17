@@ -1,12 +1,22 @@
-import type { ExternalRunSummary } from '@agent2live/contracts'
 import type { AgentOperation } from '../operations/model'
 import type { LoadedSkill, SkillRejectionReason } from '../skills/types'
 import type { ContextTruncation } from './context'
 import type { AgentUsage, ProviderResponseFormat, ProviderToolCall } from './messages'
 import type { AgentOutputIssue } from './output'
 
-/** 子 run 的终态；派发回执与结算事件共用，pending 不属于终态。 */
+/** 子 run 的终态；pipeline 子结果与阶段摘要共用，pending 不属于终态。 */
 export type AgentChildTerminalStatus = 'completed' | 'failed' | 'cancelled' | 'unknown_outcome'
+
+/** pipeline.stage.completed 中单个子 run 的终态摘要，不携带载荷本体。 */
+export interface PipelineStageCompletedChild {
+  slotId: string
+  childRunId: string
+  definitionId: string
+  definitionVersion: string
+  status: AgentChildTerminalStatus
+  resultHash: string | null
+  errorCode: string | null
+}
 
 /** 预算耗尽的触发维度：墙钟、单 run token、USD 成本与共享账本。 */
 export const AGENT_BUDGET_REASONS = ['wall_time', 'tokens', 'usd', 'rollout_budget'] as const
@@ -53,8 +63,6 @@ export type AgentChunkBody =
       retainedText?: string
       /** 持久 inbox 中被这条消息消费的输入；用于崩溃后对账去重。 */
       inputIds?: string[]
-      /** 本条消息向模型确认的子 run 结算调用；恢复时据此去重。 */
-      childCallIds?: string[]
     }
   | {
       kind: 'assistant.message'
@@ -89,7 +97,6 @@ export type AgentChunkBody =
       resultHash: string
       payload: unknown
     }
-  | { kind: 'external_agent.summary'; summary: ExternalRunSummary }
   | {
       kind: 'checkpoint'
       checkpointId: string
@@ -113,13 +120,12 @@ export type AgentChunkBody =
       inputTokens: number | null
       outputTokens: number | null
     }
+  | { kind: 'pipeline.stage.started'; stageId: string }
   | {
-      kind: 'child.settled'
-      childRunId: string
-      callId: string
-      status: AgentChildTerminalStatus
-      resultHash: string | null
-      errorCode: string | null
+      kind: 'pipeline.stage.completed'
+      stageId: string
+      status: 'completed' | 'failed' | 'cancelled'
+      children: PipelineStageCompletedChild[]
     }
   | { kind: 'usage'; usage: AgentUsage }
   | {
@@ -187,7 +193,6 @@ const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
   'output.rejected': true,
   proposal: true,
   'child.result': true,
-  'external_agent.summary': true,
   checkpoint: true,
   usage: true,
   'budget.warning': true,
@@ -197,7 +202,8 @@ const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
   'context.assistant_compacted': true,
   'skill.loaded': true,
   'api.retry': true,
-  'child.settled': true,
+  'pipeline.stage.started': true,
+  'pipeline.stage.completed': true,
   'session.compacted': true,
   error: true
 }

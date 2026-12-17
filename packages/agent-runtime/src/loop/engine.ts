@@ -16,7 +16,6 @@ import {
   serializableMessages,
   type AgentBudgetReason,
   type AgentChunkBody,
-  type AgentDefinition,
   type AgentMessage,
   type AgentOutputIssue,
   type AgentProviderCapabilities,
@@ -28,6 +27,7 @@ import {
   type ContextSection,
   type ContextTruncation,
   type MediaResolver,
+  type NonPipelineAgentDefinition,
   type PolicyContext,
   type PolicyDecision,
   type PolicyEngine,
@@ -67,6 +67,7 @@ import {
   type ToolMediaOutput
 } from '../tools/definition'
 import type { ExecuteOutcome, PreparedToolCall, ToolRegistry } from '../tools/registry'
+import { applyDegradedBy, emitFinalChunk } from './final-output'
 import {
   apiRetryDelay,
   apiRetryInfo,
@@ -169,7 +170,7 @@ export interface RunBudgetOptions {
  * 墙钟越过 maxWallTimeMs 同样 exhausted；步数与工具调用只记账供审计展示。
  */
 export function createRunBudget(
-  limits: AgentDefinition['limits'],
+  limits: NonPipelineAgentDefinition['limits'],
   clock: Clock,
   options: RunBudgetOptions = {}
 ): RunBudget {
@@ -331,7 +332,7 @@ export interface LoopInput {
   runId: string
   /** run 创建时固定的资源作用域；工具解析出的根 scope 必须与它一致。 */
   scope: { kind: string; id: string }
-  definition: AgentDefinition
+  definition: NonPipelineAgentDefinition
   snapshot: unknown
   registry: ToolRegistry
   gateway: AgentProviderGateway
@@ -356,10 +357,6 @@ export interface LoopInput {
   messageBudgetTokens?: number
   /** 宿主已解析的模型能力；提供后循环不再重复请求 gateway.capabilities。 */
   capabilities?: AgentProviderCapabilities | null
-  /** 模型准备收尾时等待活跃子 run，并返回需要注入的结算通知。 */
-  childBarrier?: () => Promise<
-    { status: 'ready'; notices: string[]; acknowledgedCallIds: string[] } | { status: 'cancelled' }
-  >
   /** 恢复时从持久事件重建的历史；新 run 为空，循环从它继续累积。 */
   initialHistory?: AgentMessage[]
   /** 恢复时从事件重建的 assistant.message seq → 消息映射，供压缩定位。 */
@@ -377,7 +374,7 @@ export interface LoopInput {
   /** 本次定义的结构化输出契约；由 harness 从 outputSchema 预先编译。 */
   outputContract?: CompiledOutputContract
   assemble: (input: {
-    definition: AgentDefinition
+    definition: NonPipelineAgentDefinition
     snapshot: unknown
     steers: readonly string[]
     injected: readonly string[]
@@ -1364,7 +1361,7 @@ function repairMessage(issues: readonly AgentOutputIssue[], jsonSchema: Record<s
 }
 
 async function parseFinalOutput(
-  definition: AgentDefinition,
+  definition: NonPipelineAgentDefinition,
   text: string,
   isChild: boolean,
   snapshot: unknown,
@@ -1430,52 +1427,6 @@ async function parseFinalOutput(
     code: 'AGENT_OUTPUT_SCHEMA_INVALID',
     issues: lastIssues.length > 0 ? lastIssues : [invalidJsonIssue()]
   }
-}
-
-/**
- * 降级清单进入结果载荷后才能被下游业务看到：对象载荷合并一个字段，
- * 非对象载荷包一层保留原值，两种形态的 hash 都与最终载荷一致。
- */
-function withDegradedBy(payload: unknown, degradedBy: readonly string[]): unknown {
-  if (payload !== null && typeof payload === 'object' && !Array.isArray(payload)) {
-    return { ...(payload as Record<string, unknown>), degradedBy: [...degradedBy] }
-  }
-  return { value: payload, degradedBy: [...degradedBy] }
-}
-
-/** 守卫拒绝时不产生任何候选；continue_degraded 只重封载荷，不改变结果种类。 */
-function applyDegradedBy(
-  output: AgentProposalOutput | AgentChildResultOutput,
-  degradedBy: readonly string[] | undefined
-): AgentProposalOutput | AgentChildResultOutput {
-  if (!degradedBy || degradedBy.length === 0) return output
-  const payload = withDegradedBy(output.payload, degradedBy)
-  if (output.kind === 'child_result') {
-    return { ...output, resultHash: hashCanonical(payload), payload }
-  }
-  return { ...output, proposalHash: hashCanonical(payload), payload, degradedBy: [...degradedBy] }
-}
-
-/** 最终输出的 durable 事件按结果种类区分：子 run 发 child.result，根 run 发 proposal。 */
-async function emitFinalChunk(
-  input: LoopInput,
-  output: AgentProposalOutput | AgentChildResultOutput
-): Promise<void> {
-  if (output.kind === 'child_result') {
-    await input.emitter.emit({
-      kind: 'child.result',
-      resultSchema: output.resultSchema,
-      resultHash: output.resultHash,
-      payload: output.payload
-    })
-    return
-  }
-  await input.emitter.emit({
-    kind: 'proposal',
-    proposalSchema: output.proposalSchema,
-    proposalHash: output.proposalHash,
-    payload: output.payload
-  })
 }
 
 /**
@@ -1566,7 +1517,7 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
         payload
       }
   const output = applyDegradedBy(raw, guard.degradedBy)
-  await emitFinalChunk(input, output)
+  await emitFinalChunk(input.emitter, output)
   await input.emitter.emit(checkpointBody(input, input.budget.snapshot().steps + 1))
   return { status: 'completed', output }
 }
@@ -1672,31 +1623,6 @@ async function requestChatWithRetry(
       attempt = decision.attempt
     }
   }
-}
-
-/**
- * 收尾前的子 run 屏障：有通知时先注入为 durable user 消息并重新请求模型，
- * 避免消费一份没看到子结果的最终输出；无活跃子级时原样继续。
- */
-async function maybeAwaitChildrenBeforeFinal(
-  input: LoopInput,
-  history: AgentMessage[],
-  assembled: { contextHash: string }
-): Promise<'ready' | 'continue' | 'cancelled'> {
-  if (!input.childBarrier) return 'ready'
-  const barrier = await input.childBarrier()
-  if (barrier.status === 'cancelled') return 'cancelled'
-  if (barrier.notices.length === 0) return 'ready'
-  const text = barrier.notices.join('\n')
-  history.push({ role: 'user', text })
-  await input.emitter.emit({
-    kind: 'user.message',
-    message: { text, images: [] },
-    source: 'repair',
-    contextHash: assembled.contextHash,
-    childCallIds: barrier.acknowledgedCallIds
-  })
-  return 'continue'
 }
 
 type AssembledLoopContext = {
@@ -2088,14 +2014,6 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
       await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_TRUNCATED', retryable: false })
       return { status: 'failed', code: 'AGENT_OUTPUT_TRUNCATED' }
     }
-    if (response.toolCalls.length === 0) {
-      switch (await maybeAwaitChildrenBeforeFinal(input, history, assembled)) {
-        case 'cancelled':
-          return { status: 'cancelled' }
-        case 'continue':
-          continue
-      }
-    }
     await input.emitter.emit({
       kind: 'assistant.message',
       text: responseText,
@@ -2188,12 +2106,12 @@ export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
     if (!guard.ok) return { status: 'failed', code: guard.code }
     const output = parsed.output === null ? null : applyDegradedBy(parsed.output, guard.degradedBy)
     if (output !== null) {
-      await emitFinalChunk(input, output)
+      await emitFinalChunk(input.emitter, output)
     } else if (guard.degradedBy && guard.degradedBy.length > 0) {
       // 空最终文本同样要留下降级审计：没有 proposal 可承载 degradedBy。
       await input.emitter.emit({
         kind: 'error',
-        code: 'AGENT_CHILD_FAILED',
+        code: 'AGENT_OUTPUT_SCHEMA_INVALID',
         retryable: false,
         details: { degradedBy: guard.degradedBy }
       })

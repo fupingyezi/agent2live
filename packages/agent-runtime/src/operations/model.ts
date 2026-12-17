@@ -7,7 +7,6 @@ export const AGENT_OPERATION_KINDS = [
   'execute',
   'think',
   'fetch',
-  'delegate',
   'other'
 ] as const
 

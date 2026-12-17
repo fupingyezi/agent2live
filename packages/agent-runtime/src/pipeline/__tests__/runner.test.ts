@@ -1,0 +1,412 @@
+import { describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
+import { hashCanonical } from '@agent2live/contracts'
+import type { AgentProposalOutput } from '@agent2live/contracts'
+import type { PersistedAgentEvent, PipelineAgentDefinition, PipelineChildResult } from '../../contracts'
+import { createChunkEmitter } from '../../events/emitter'
+import type { IdGenerator } from '../../contracts'
+import { runPipeline } from '../runner'
+import type { PipelineChildRunInput, PipelineChildRuntime } from '../types'
+
+const outputSchema = z.object({ answer: z.string(), extra: z.string().optional() }).strict()
+
+function definitionOf(pipeline: PipelineAgentDefinition['pipeline']): PipelineAgentDefinition {
+  return {
+    id: 'test.pipeline',
+    version: '1.0.0',
+    kind: 'pipeline',
+    outputSchema,
+    proposalSchema: 'test.proposal/1',
+    limits: { maxWallTimeMs: 60_000, tokenBudget: 100_000 },
+    allowedChildren: [
+      { definitionId: 'test.child', definitionVersion: '1.0.0' },
+      { definitionId: 'test.other', definitionVersion: '1.0.0' }
+    ],
+    pipeline
+  }
+}
+
+function childResultOf(
+  input: PipelineChildRunInput,
+  status: PipelineChildResult['status'],
+  payload?: unknown
+): PipelineChildResult {
+  return {
+    slotId: input.slotId,
+    childRunId: `run_${input.slotId}`,
+    definitionId: input.definitionId,
+    definitionVersion: input.definitionVersion,
+    status,
+    result:
+      status === 'completed'
+        ? {
+            resultSchema: 'child/1',
+            resultHash: hashCanonical(payload),
+            payload
+          }
+        : null,
+    errorCode: status === 'completed' ? null : 'CHILD_FAILED'
+  }
+}
+
+function runtimeOf(
+  handler: (
+    input: PipelineChildRunInput,
+    signal: AbortSignal
+  ) => Promise<PipelineChildResult> | PipelineChildResult
+): PipelineChildRuntime & { calls: PipelineChildRunInput[]; cancelled: string[][] } {
+  const calls: PipelineChildRunInput[] = []
+  const cancelled: string[][] = []
+  return {
+    calls,
+    cancelled,
+    async runChild(input, signal, onStarted) {
+      calls.push(input)
+      onStarted?.(`run_${input.slotId}`)
+      return handler(input, signal)
+    },
+    async cancelChildren(ids) {
+      cancelled.push([...ids])
+    }
+  }
+}
+
+function runOf() {
+  return {
+    id: 'arun_parent',
+    sessionId: 'asess_parent',
+    parentRunId: null,
+    parentSessionId: null,
+    causedByRunId: null,
+    depth: 0,
+    workflowName: 'test.pipeline',
+    definitionId: 'test.pipeline',
+    definitionVersion: '1.0.0',
+    scope: { kind: 'test', id: 't1' },
+    status: 'running' as const,
+    inputHash: 'a'.repeat(64),
+    context: { intent: '修正' },
+    baseHashes: {},
+    provider: { connectionId: 'conn', modelId: 'model' },
+    output: null,
+    errorCode: null,
+    createdAt: 1000,
+    finishedAt: null
+  }
+}
+
+function emitterOf(events: PersistedAgentEvent[]) {
+  let seq = 0
+  const ids = {
+    next: (kind: string) => `${kind}_${++seq}`
+  } as IdGenerator
+  return createChunkEmitter({
+    runId: 'arun_parent',
+    parentRunId: null,
+    clock: { now: () => 1000 + seq },
+    ids,
+    sink: {
+      async appendDurable(event) {
+        events.push(event)
+      },
+      appendLive() {},
+      publishStatus() {}
+    }
+  })
+}
+
+describe('runPipeline stage execution', () => {
+  it('executes stages in code order and returns a proposal from stage data', async () => {
+    const events: PersistedAgentEvent[] = []
+    const childRuntime = runtimeOf((input) => childResultOf(input, 'completed', { value: input.task }))
+    const definition = definitionOf(async (ctx) => {
+      const first = await ctx.stage('analyze', () =>
+        ctx.runAgent('analyze.one', {
+          definitionId: 'test.child',
+          definitionVersion: '1.0.0',
+          task: '第一阶段',
+          context: { frozen: true }
+        })
+      )
+      const second = await ctx.stage('finalize', () =>
+        ctx.runAgent('finalize.one', {
+          definitionId: 'test.child',
+          definitionVersion: '1.0.0',
+          task: `基于 ${String((first.result?.payload as { value?: string } | undefined)?.value)}`,
+          context: { frozen: true }
+        })
+      )
+      return { answer: String((second.result?.payload as { value?: string } | undefined)?.value) }
+    })
+
+    const outcome = await runPipeline({
+      run: runOf(),
+      definition,
+      snapshot: { frozen: true },
+      emitter: emitterOf(events),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: [],
+      childRuntime
+    })
+
+    expect(outcome.status).toBe('completed')
+    const output = outcome.status === 'completed' ? (outcome.output as AgentProposalOutput) : null
+    expect(output?.kind).toBe('proposal')
+    expect(output?.payload).toEqual({ answer: '基于 第一阶段' })
+    expect(childRuntime.calls.map((call) => call.slotId)).toEqual(['analyze.one', 'finalize.one'])
+    expect(events.map((event) => event.kind)).toEqual([
+      'pipeline.stage.started',
+      'pipeline.stage.completed',
+      'pipeline.stage.started',
+      'pipeline.stage.completed',
+      'proposal'
+    ])
+    expect(events[2]?.payload).toMatchObject({
+      kind: 'pipeline.stage.started',
+      stageId: 'finalize'
+    })
+  })
+})
+
+describe('runPipeline child result statuses', () => {
+  it('runs parallel stage children and keeps failed child statuses as data', async () => {
+    const events: PersistedAgentEvent[] = []
+    const childRuntime = runtimeOf((input) => {
+      if (input.slotId === 'analyze.bad') return childResultOf(input, 'failed')
+      return childResultOf(input, 'completed', { ok: true })
+    })
+    const definition = definitionOf(async (ctx) => {
+      const results = await ctx.stage('analyze', () =>
+        Promise.all([
+          ctx.runAgent('analyze.ok', {
+            definitionId: 'test.child',
+            definitionVersion: '1.0.0',
+            task: 'ok',
+            context: {}
+          }),
+          ctx.runAgent('analyze.bad', {
+            definitionId: 'test.child',
+            definitionVersion: '1.0.0',
+            task: 'bad',
+            context: {}
+          })
+        ])
+      )
+      expect(results[1]?.status).toBe('failed')
+      return { answer: `${results[0]?.status}/${results[1]?.status}` }
+    })
+
+    const outcome = await runPipeline({
+      run: runOf(),
+      definition,
+      snapshot: {},
+      emitter: emitterOf(events),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: [],
+      childRuntime
+    })
+
+    expect(outcome.status).toBe('completed')
+    const output = outcome.status === 'completed' ? (outcome.output as AgentProposalOutput) : null
+    const degradedBy = output?.degradedBy ?? []
+    expect(degradedBy).toEqual(['run_analyze.bad'])
+    expect(output?.payload).toEqual({
+      answer: 'completed/failed',
+      degradedBy: ['run_analyze.bad']
+    })
+    expect(output?.proposalHash).toBe(
+      hashCanonical({ answer: 'completed/failed', degradedBy: ['run_analyze.bad'] })
+    )
+    const completedStage = events.find((event) => event.kind === 'pipeline.stage.completed')
+    expect(completedStage?.payload).toMatchObject({
+      stageId: 'analyze',
+      status: 'completed',
+      children: [
+        { slotId: 'analyze.ok', status: 'completed', resultHash: hashCanonical({ ok: true }) },
+        { slotId: 'analyze.bad', status: 'failed', resultHash: null, errorCode: 'CHILD_FAILED' }
+      ]
+    })
+  })
+})
+
+describe('runPipeline failure convergence', () => {
+  it('turns a pipeline failure into durable error and failed outcome', async () => {
+    const events: PersistedAgentEvent[] = []
+    const childRuntime = runtimeOf((input) => childResultOf(input, 'failed'))
+    const definition = definitionOf(async (ctx) => {
+      await ctx.stage('edit', () =>
+        ctx.runAgent('edit.one', {
+          definitionId: 'test.child',
+          definitionVersion: '1.0.0',
+          task: 'edit',
+          context: {}
+        })
+      )
+      throw new Error('pipeline failure')
+    })
+
+    const outcome = await runPipeline({
+      run: runOf(),
+      definition,
+      snapshot: {},
+      emitter: emitterOf(events),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: [],
+      childRuntime
+    })
+
+    expect(outcome).toEqual({ status: 'failed', code: 'SYS_INTERNAL' })
+    expect(events.some((event) => event.kind === 'error')).toBe(true)
+    expect(events.some((event) => event.kind === 'proposal')).toBe(false)
+  })
+})
+
+describe('runPipeline resume journal', () => {
+  it('resumes without re-emitting completed stage events or recreating children', async () => {
+    const firstEvents: PersistedAgentEvent[] = []
+    const firstRuntime = runtimeOf((input) => childResultOf(input, 'completed', { value: input.slotId }))
+    const pipeline = vi.fn(async (ctx: Parameters<PipelineAgentDefinition['pipeline']>[0]) => {
+      const result = await ctx.stage('analyze', () =>
+        ctx.runAgent('analyze.one', {
+          definitionId: 'test.child',
+          definitionVersion: '1.0.0',
+          task: '分析',
+          context: { frozen: true }
+        })
+      )
+      return { answer: String(result.result?.payload) }
+    })
+    const definition = definitionOf(pipeline)
+    const initial = await runPipeline({
+      run: runOf(),
+      definition,
+      snapshot: { frozen: true },
+      emitter: emitterOf(firstEvents),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: [],
+      childRuntime: firstRuntime
+    })
+    expect(initial.status).toBe('completed')
+
+    const resumedEvents: PersistedAgentEvent[] = []
+    const resumedRuntime = runtimeOf((input) => childResultOf(input, 'completed', { value: input.slotId }))
+    const resumed = await runPipeline({
+      run: runOf(),
+      definition,
+      snapshot: { frozen: true },
+      emitter: emitterOf(resumedEvents),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: firstEvents.slice(0, 2),
+      childRuntime: resumedRuntime
+    })
+
+    expect(resumed.status).toBe('completed')
+    expect(resumedRuntime.calls).toHaveLength(1)
+    expect(resumedEvents.map((event) => event.kind)).toEqual(['proposal'])
+    expect(pipeline).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('runPipeline contract checks', () => {
+  it('rejects stage, slot and child contract violations before calling the child runtime', async () => {
+    const childRuntime = runtimeOf((input) => childResultOf(input, 'completed', {}))
+    const outside = definitionOf(async (ctx) => {
+      await ctx.runAgent('slot.outside', {
+        definitionId: 'test.child',
+        definitionVersion: '1.0.0',
+        task: 'x',
+        context: {}
+      })
+      return { answer: 'x' }
+    })
+    const outsideOutcome = await runPipeline({
+      run: runOf(),
+      definition: outside,
+      snapshot: {},
+      emitter: emitterOf([]),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: [],
+      childRuntime
+    })
+    expect(outsideOutcome).toEqual({ status: 'failed', code: 'AGENT_PIPELINE_STAGE_REQUIRED' })
+    expect(childRuntime.calls).toHaveLength(0)
+
+    const disallowed = definitionOf(async (ctx) =>
+      ctx.stage('analyze', () =>
+        ctx.runAgent('slot.one', {
+          definitionId: 'test.unknown',
+          definitionVersion: '1.0.0',
+          task: 'x',
+          context: {}
+        })
+      )
+    )
+    const disallowedOutcome = await runPipeline({
+      run: runOf(),
+      definition: disallowed,
+      snapshot: {},
+      emitter: emitterOf([]),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: [],
+      childRuntime
+    })
+    expect(disallowedOutcome).toEqual({ status: 'failed', code: 'AGENT_PIPELINE_CHILD_NOT_ALLOWED' })
+
+    const duplicateSlot = definitionOf(async (ctx) =>
+      ctx.stage('analyze', async () => {
+        await ctx.runAgent('slot.one', {
+          definitionId: 'test.child',
+          definitionVersion: '1.0.0',
+          task: 'x',
+          context: {}
+        })
+        await ctx.runAgent('slot.one', {
+          definitionId: 'test.child',
+          definitionVersion: '1.0.0',
+          task: 'x',
+          context: {}
+        })
+        return { answer: 'x' }
+      })
+    )
+    const duplicateOutcome = await runPipeline({
+      run: runOf(),
+      definition: duplicateSlot,
+      snapshot: {},
+      emitter: emitterOf([]),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: [],
+      childRuntime
+    })
+    expect(duplicateOutcome).toEqual({ status: 'failed', code: 'AGENT_PIPELINE_SLOT_CONFLICT' })
+  })
+})
+
+describe('runPipeline output validation', () => {
+  it('returns failed when the pipeline output does not satisfy the definition schema', async () => {
+    const events: PersistedAgentEvent[] = []
+    const definition = definitionOf(async () => ({ wrong: true }))
+
+    const outcome = await runPipeline({
+      run: runOf(),
+      definition,
+      snapshot: {},
+      emitter: emitterOf(events),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: [],
+      childRuntime: runtimeOf((input) => childResultOf(input, 'completed', {}))
+    })
+
+    expect(outcome).toEqual({ status: 'failed', code: 'AGENT_PIPELINE_OUTPUT_INVALID' })
+    expect(events.some((event) => event.kind === 'error')).toBe(true)
+  })
+})

@@ -25,7 +25,8 @@ import {
   serializableMessages,
   type AgentChildResultRecord,
   type AgentDefinition,
-  type CoordinatorAgentDefinition,
+  type ChildAgentDefinition,
+  type PipelineAgentDefinition,
   type SingleAgentDefinition,
   type AgentEventBus,
   type AgentImagePart,
@@ -51,7 +52,6 @@ import {
   type ToolCallRecord
 } from '../../contracts'
 import { chainEventHash, type EnvelopeDraft } from '../../events/emitter'
-import type { ExternalAgentAdapter, ExternalAgentRegistry } from '../../external/adapter'
 import * as packageEntry from '../../index'
 import type { ApprovalGate, ApprovalResult } from '../../interaction/approval'
 import { verifyReplay } from '../../replay/rebuild'
@@ -1877,17 +1877,6 @@ function toolResults(events: Map<string, PersistedAgentEvent[]>, runId: string):
     .map((event) => (event.payload as { result: unknown }).result)
 }
 
-function childNoticeEvent(
-  events: Map<string, PersistedAgentEvent[]>,
-  runId: string
-): PersistedAgentEvent | undefined {
-  return (events.get(runId) ?? []).find(
-    (event) =>
-      event.kind === 'user.message' &&
-      Array.isArray((event.payload as { childCallIds?: unknown }).childCallIds)
-  )
-}
-
 function runRecord(overrides: Partial<AgentRunRecord> = {}): AgentRunRecord {
   return {
     id: 'arun_manual',
@@ -3522,7 +3511,7 @@ describe('checkpoint budget and watermark recovery', () => {
 })
 
 describe('resume compaction continuity', () => {
-  const resumeDefinition: AgentDefinition = {
+  const resumeDefinition: SingleAgentDefinition = {
     ...definition,
     id: 'test.compactionResume',
     allowedTools: ['test.blob'],
@@ -3882,1159 +3871,6 @@ describe('prepared tool call gate', () => {
   })
 })
 
-const coordinatorDefinition: CoordinatorAgentDefinition = {
-  ...definition,
-  id: 'test.coordinator',
-  kind: 'coordinator',
-  allowedTools: ['orchestration.dispatch'],
-  orchestration: {
-    name: 'test.coordinator',
-    allowedChildDefinitionIds: ['test.model', 'test.large-child', 'test.skill', 'test.coordinator'],
-    nodeQuotas: { agent: 2 },
-    maxDepth: 2,
-    maxNodes: 2,
-    maxConcurrentReadOnly: 2
-  },
-  limits: {
-    maxWallTimeMs: 60_000,
-    tokenBudget: 100_000
-  }
-}
-
-const strictCoordinatorDefinition: CoordinatorAgentDefinition = {
-  ...coordinatorDefinition,
-  childFailurePolicy: 'fail_workflow'
-}
-
-const degradedCoordinatorDefinition: CoordinatorAgentDefinition = {
-  ...coordinatorDefinition,
-  childFailurePolicy: 'continue_degraded'
-}
-
-const artifactCoordinatorDefinition: CoordinatorAgentDefinition = {
-  ...coordinatorDefinition,
-  id: 'test.artifact.coordinator',
-  allowedTools: ['orchestration.dispatch', 'artifact.read']
-}
-
-const largeChildDefinition: AgentDefinition = {
-  ...definition,
-  id: 'test.large-child',
-  outputSchema: z.object({ blob: z.string() }),
-  proposalSchema: 'test-large-proposal/1',
-  limits: { maxWallTimeMs: 60_000 }
-}
-
-const budgetCoordinatorDefinition: AgentDefinition = {
-  ...coordinatorDefinition,
-  limits: {
-    maxWallTimeMs: 60_000,
-    tokenBudget: 1
-  }
-}
-
-const externalCoordinatorDefinition: AgentDefinition = {
-  ...coordinatorDefinition,
-  id: 'test.external.coordinator',
-  orchestration: {
-    name: 'test.external.coordinator',
-    allowedChildDefinitionIds: ['test.model'],
-    nodeQuotas: { external_agent: 1 },
-    maxDepth: 2,
-    maxNodes: 2,
-    maxConcurrentReadOnly: 2
-  }
-}
-
-const externalBudgetCoordinatorDefinition: AgentDefinition = {
-  ...externalCoordinatorDefinition,
-  id: 'test.external.budget',
-  limits: {
-    ...externalCoordinatorDefinition.limits,
-    maxBudgetUsd: 0.5
-  }
-}
-
-const recoveryCoordinatorDefinition: AgentDefinition = {
-  ...coordinatorDefinition,
-  id: 'test.recovery.coordinator',
-  orchestration: {
-    name: 'test.recovery.coordinator',
-    allowedChildDefinitionIds: ['test.model'],
-    nodeQuotas: { agent: 1, external_agent: 1 },
-    maxDepth: 2,
-    maxNodes: 2,
-    maxConcurrentReadOnly: 2
-  }
-}
-
-function externalRegistryOf(adapter: ExternalAgentAdapter): ExternalAgentRegistry {
-  return {
-    get(id) {
-      if (id !== adapter.id) return null
-      return { adapter, outputSchema: z.object({ ok: z.boolean() }), resultSchema: 'external-result/1' }
-    }
-  }
-}
-
-function blockingGateway(): AgentProviderGateway {
-  return {
-    async chat(input) {
-      await new Promise<void>((_resolve, reject) => {
-        if (input.signal.aborted) {
-          reject(new Error('aborted'))
-          return
-        }
-        input.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
-      })
-      throw new Error('unreachable')
-    }
-  }
-}
-
-function orchestrationHarness(options: {
-  definitions?: AgentDefinition[]
-  providerGateways: AgentProviderGateway
-  skillStore?: SkillStore
-  externalAgents?: ExternalAgentRegistry
-  artifacts?: ArtifactStore
-}) {
-  const { store, runs, events, approvals, proofs, invocations, childResults } = memoryStore()
-  const statuses = new Map<string, AgentRunStatus[]>()
-  const sink: EventSink = {
-    async appendDurable(event) {
-      await store.appendEvent(event)
-    },
-    appendLive() {},
-    publishStatus(runId, status) {
-      const list = statuses.get(runId) ?? []
-      list.push(status)
-      statuses.set(runId, list)
-    }
-  }
-  const harness = createAgentHarness(
-    deps({
-      definitions: options.definitions ?? [definition, coordinatorDefinition],
-      providerGateways: options.providerGateways,
-      runStore: store,
-      eventSink: sink,
-      ...(options.skillStore ? { skillStore: options.skillStore } : {}),
-      ...(options.externalAgents ? { externalAgents: options.externalAgents } : {}),
-      ...(options.artifacts ? { artifacts: options.artifacts } : {})
-    })
-  )
-  return { harness, store, runs, events, approvals, proofs, invocations, childResults, statuses }
-}
-
-async function startCoordinator(
-  harness: AgentHarness,
-  definitionId = 'test.coordinator'
-): Promise<AgentRunRecord> {
-  const parent = await harness.createRun({
-    definitionId,
-    definitionVersion: '1.0.0',
-    scope: { kind: 'test', id: 't1' },
-    context: {},
-    provider: { connectionId: 'conn_1', modelId: 'm' },
-    idempotencyKey: `coord-${Math.random()}`
-  })
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    if ((await harness.getRun(parent.id))?.status === 'running') return parent
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
-  throw new Error('coordinator did not start')
-}
-
-function childRequest(parentRunId: string, callId: string, overrides: Record<string, unknown> = {}) {
-  return {
-    parentRunId,
-    definitionId: 'test.model',
-    definitionVersion: '1.0.0',
-    task: '分析',
-    context: {},
-    label: 'analyst',
-    callId,
-    signal: new AbortController().signal,
-    ...overrides
-  }
-}
-
-function dispatchArguments(overrides: Record<string, unknown> = {}): string {
-  return JSON.stringify({
-    nodeType: 'agent',
-    definitionId: 'test.model',
-    definitionVersion: '1.0.0',
-    label: 'analyst',
-    task: '分析',
-    context: {},
-    writesCandidate: false,
-    ...overrides
-  })
-}
-
-interface DispatchGatewayOptions {
-  childText?: string
-  childUsage?: { inputTokens: number | null; outputTokens: number | null; costUsd: number | null }
-  failChild?: boolean
-}
-
-function dispatchGateway(options: DispatchGatewayOptions = {}): AgentProviderGateway {
-  let parentStep = 0
-  return {
-    async chat(input) {
-      if (input.definitionId === 'test.model') {
-        if (options.failChild) throw new AgentRuntimeError('AGENT_PROVIDER_FAILED')
-        return {
-          text: options.childText ?? '{"ok":true}',
-          toolCalls: [],
-          usage: options.childUsage ?? null,
-          providerRequestId: null
-        }
-      }
-      parentStep += 1
-      if (parentStep === 1) {
-        return {
-          text: '',
-          toolCalls: [
-            { id: 'call_dispatch_1', name: 'orchestration.dispatch', argumentsJson: dispatchArguments() }
-          ],
-          usage: null,
-          providerRequestId: null
-        }
-      }
-      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-    }
-  }
-}
-
-function artifactDispatchGateway(input: { childText: string; artifactId: string }): AgentProviderGateway {
-  let parentStep = 0
-  return {
-    async chat(chatInput) {
-      if (chatInput.definitionId === largeChildDefinition.id) {
-        return { text: input.childText, toolCalls: [], usage: null, providerRequestId: null }
-      }
-      parentStep += 1
-      if (parentStep === 1) {
-        return {
-          text: '',
-          toolCalls: [
-            {
-              id: 'call_large_child',
-              name: 'orchestration.dispatch',
-              argumentsJson: dispatchArguments({
-                definitionId: largeChildDefinition.id
-              })
-            }
-          ],
-          usage: null,
-          providerRequestId: null
-        }
-      }
-      if (parentStep === 2) {
-        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-      }
-      if (parentStep === 3) {
-        return {
-          text: '',
-          toolCalls: [
-            {
-              id: 'call_read_child_result',
-              name: 'artifact.read',
-              argumentsJson: JSON.stringify({ artifactId: input.artifactId })
-            }
-          ],
-          usage: null,
-          providerRequestId: null
-        }
-      }
-      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-    }
-  }
-}
-
-function externalDispatchGateway(): AgentProviderGateway {
-  let parentStep = 0
-  return {
-    async chat() {
-      parentStep += 1
-      if (parentStep === 1) {
-        return {
-          text: '',
-          toolCalls: [
-            {
-              id: 'call_external_1',
-              name: 'orchestration.dispatch',
-              argumentsJson: JSON.stringify({
-                nodeType: 'external_agent',
-                externalAgentId: 'codex',
-                definitionId: 'external.codex',
-                definitionVersion: '1.0.0',
-                label: 'codex',
-                task: '外部分析',
-                context: {},
-                writesCandidate: false
-              })
-            }
-          ],
-          usage: null,
-          providerRequestId: null
-        }
-      }
-      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-    }
-  }
-}
-
-describe('child run orchestration', () => {
-  it('rejects child creation when the parent run does not exist', async () => {
-    const harness = createAgentHarness(deps())
-    await expect(harness.createChildRun(childRequest('arun_missing', 'call_1'))).rejects.toMatchObject({
-      code: 'AGENT_RUN_NOT_FOUND'
-    })
-  })
-
-  it('renders declared workflow stages into context and narrows dispatch node types', async () => {
-    const calls: ProviderChatInput[] = []
-    const staged: CoordinatorAgentDefinition = {
-      ...coordinatorDefinition,
-      id: 'test.staged.coordinator',
-      orchestration: {
-        name: 'test.staged.coordinator',
-        allowedChildDefinitionIds: ['test.model', 'test.large-child'],
-        nodeQuotas: { agent: 2, validator: 1 },
-        maxDepth: 2,
-        maxNodes: 4,
-        maxConcurrentReadOnly: 2,
-        stages: [
-          { definitionId: 'test.model', nodeType: 'agent', minCount: 2, maxCount: 2 },
-          { definitionId: 'test.large-child', nodeType: 'validator', minCount: 1, maxCount: 1 }
-        ]
-      }
-    }
-    const { harness } = orchestrationHarness({
-      definitions: [definition, largeChildDefinition, staged],
-      providerGateways: {
-        async chat(input) {
-          calls.push(input)
-          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-        }
-      }
-    })
-    const run = await harness.createRun({
-      definitionId: staged.id,
-      definitionVersion: staged.version,
-      scope: { kind: 'test', id: 't1' },
-      context: {},
-      provider: { connectionId: 'conn_1', modelId: 'm' },
-      idempotencyKey: 'k-staged-context'
-    })
-    await harness.awaitTerminal(run.id)
-
-    const user = calls[0]!.messages.find((message) => message.role === 'user')!
-    expect(user.text).toContain('## workflow-stages')
-    expect(user.text).toContain('test.model (agent): exactly 2')
-    expect(user.text).toContain('test.large-child (validator): exactly 1')
-    const dispatch = calls[0]!.tools.find((tool) => tool.name === 'orchestration.dispatch')!
-    const nodeType = (
-      dispatch.parametersJson as {
-        properties: { nodeType: { enum: string[] } }
-      }
-    ).properties.nodeType
-    expect(nodeType.enum).toEqual(['agent', 'validator'])
-  })
-
-  it('rejects child definitions that declare orchestration', async () => {
-    const { harness } = orchestrationHarness({
-      definitions: [definition, coordinatorDefinition],
-      providerGateways: blockingGateway()
-    })
-    const parent = await startCoordinator(harness)
-    await expect(
-      harness.createChildRun(
-        childRequest(parent.id, 'call_1', {
-          definitionId: 'test.coordinator',
-          definitionVersion: '1.0.0'
-        })
-      )
-    ).rejects.toMatchObject({ code: 'AGENT_CHILD_MUST_NOT_ORCHESTRATE' })
-    await harness.interrupt(parent.id)
-    await harness.awaitTerminal(parent.id)
-  })
-
-  it('rejects child definitions outside the coordinator allowlist', async () => {
-    const outsider: AgentDefinition = { ...definition, id: 'test.outsider' }
-    const { harness } = orchestrationHarness({
-      definitions: [definition, coordinatorDefinition, outsider],
-      providerGateways: blockingGateway()
-    })
-    const parent = await startCoordinator(harness)
-    await expect(
-      harness.createChildRun(childRequest(parent.id, 'call_1', { definitionId: outsider.id }))
-    ).rejects.toMatchObject({
-      code: 'AGENT_CHILD_DEFINITION_NOT_ALLOWED',
-      details: { parentDefinitionId: coordinatorDefinition.id, definitionId: outsider.id }
-    })
-    const declared = await harness.createChildRun(childRequest(parent.id, 'call_2'))
-    expect(declared.created).toBe(true)
-    await harness.interrupt(parent.id)
-    await harness.awaitTerminal(parent.id)
-    await harness.awaitTerminal(declared.runId)
-  })
-
-  it('rejects child creation under a parent without orchestration', async () => {
-    const { harness, runs } = orchestrationHarness({ providerGateways: blockingGateway() })
-    const root = runRecord({
-      id: 'arun_plain',
-      status: 'running',
-      provider: { connectionId: 'conn_1', modelId: 'm' }
-    })
-    runs.set(root.id, root)
-    await expect(harness.createChildRun(childRequest(root.id, 'call_1'))).rejects.toMatchObject({
-      code: 'AGENT_MODE_MISMATCH',
-      details: { reason: 'PARENT_NOT_ORCHESTRATING' }
-    })
-  })
-
-  it('creates a child run linked to its parent while the coordinator is running', async () => {
-    const { harness, store } = orchestrationHarness({ providerGateways: blockingGateway() })
-    const parent = await startCoordinator(harness)
-    const child = await harness.createChildRun(
-      childRequest(parent.id, 'call_1', { task: '分析', label: 'analyst' })
-    )
-    const record = await store.getRun(child.runId)
-    expect(record?.parentRunId).toBe(parent.id)
-    expect(record?.depth).toBe(1)
-    expect(record?.parentSessionId).toBe(parent.sessionId)
-    expect(record?.sessionId).not.toBe(parent.sessionId)
-    expect(record?.workflowName).toBe('test.coordinator')
-    expect(record?.provider).toEqual(parent.provider)
-    expect((await store.findByIdempotencyKey(`child:${parent.id}:call_1`))?.id).toBe(child.runId)
-    await harness.interrupt(parent.id)
-    await harness.awaitTerminal(parent.id)
-  })
-
-  it('returns the same child run for a repeated dispatch call', async () => {
-    const { harness, store } = orchestrationHarness({ providerGateways: blockingGateway() })
-    const parent = await startCoordinator(harness)
-    const first = await harness.createChildRun(childRequest(parent.id, 'call_1'))
-    const repeated = await harness.createChildRun(childRequest(parent.id, 'call_1'))
-    expect(first.created).toBe(true)
-    expect(repeated.created).toBe(false)
-    expect(repeated.runId).toBe(first.runId)
-    expect(await store.listChildRuns(parent.id)).toHaveLength(1)
-    const other = await harness.createChildRun(childRequest(parent.id, 'call_2'))
-    expect(other.runId).not.toBe(first.runId)
-    expect(await store.listChildRuns(parent.id)).toHaveLength(2)
-    await harness.interrupt(parent.id)
-    await harness.awaitTerminal(parent.id)
-    await harness.awaitTerminal(first.runId)
-    await harness.awaitTerminal(other.runId)
-  })
-
-  it('cascade-interrupts active children when the parent is interrupted', async () => {
-    const { harness } = orchestrationHarness({ providerGateways: blockingGateway() })
-    const parent = await startCoordinator(harness)
-    const child = await harness.createChildRun(
-      childRequest(parent.id, 'call_1', { task: 'long task', label: 'child' })
-    )
-    await harness.interrupt(parent.id)
-    const settledChild = await harness.awaitTerminal(child.runId)
-    expect(settledChild.status).toBe('cancelled')
-    const settledParent = await harness.awaitTerminal(parent.id)
-    expect(settledParent.status).toBe('cancelled')
-  })
-
-  it('enters waiting_child while a child is active and returns to running when it settles', async () => {
-    let releaseChild: () => void = () => undefined
-    const childGate = new Promise<void>((resolve) => {
-      releaseChild = resolve
-    })
-    let parentStep = 0
-    const gateway: AgentProviderGateway = {
-      async chat(input) {
-        if (input.definitionId === 'test.model') {
-          await childGate
-          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-        }
-        parentStep += 1
-        if (parentStep === 1) {
-          return {
-            text: '',
-            toolCalls: [
-              { id: 'call_dispatch_1', name: 'orchestration.dispatch', argumentsJson: dispatchArguments() }
-            ],
-            usage: null,
-            providerRequestId: null
-          }
-        }
-        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-      }
-    }
-    const { harness, statuses, store } = orchestrationHarness({
-      definitions: [definition, strictCoordinatorDefinition],
-      providerGateways: gateway
-    })
-    const parent = await harness.createRun({
-      ...modelInput,
-      definitionId: 'test.coordinator',
-      idempotencyKey: 'k-waiting-child'
-    })
-    await waitForStatus(harness, parent.id, 'waiting_child')
-    const children = await store.listChildRuns(parent.id)
-    expect(children).toHaveLength(1)
-    releaseChild()
-    const settled = await harness.awaitTerminal(parent.id)
-    expect(settled.status).toBe('completed')
-    const sequence = statuses.get(parent.id) ?? []
-    const waitingIndex = sequence.indexOf('waiting_child')
-    expect(waitingIndex).toBeGreaterThan(0)
-    expect(sequence.slice(0, waitingIndex)).toContain('running')
-    expect(sequence.slice(waitingIndex + 1)).toContain('running')
-  })
-
-  it('names a root coordinator run after its workflow', async () => {
-    const { harness } = orchestrationHarness({ providerGateways: blockingGateway() })
-    const parent = await startCoordinator(harness)
-    expect((await harness.getRun(parent.id))?.workflowName).toBe('test.coordinator')
-    await harness.interrupt(parent.id)
-    await harness.awaitTerminal(parent.id)
-  })
-
-  it('keeps the parent waiting_child when a sibling registers while the previous child settles', async () => {
-    const base = memoryStore()
-    const statuses = new Map<string, AgentRunStatus[]>()
-    const sink: EventSink = {
-      async appendDurable(event) {
-        await base.store.appendEvent(event)
-      },
-      appendLive() {},
-      publishStatus(runId, status) {
-        const list = statuses.get(runId) ?? []
-        list.push(status)
-        statuses.set(runId, list)
-      }
-    }
-    let parentId = ''
-    let pauseParentRunning = false
-    let reachedWindow: () => void = () => undefined
-    const windowReached = new Promise<void>((resolve) => {
-      reachedWindow = resolve
-    })
-    let releaseWindow: () => void = () => undefined
-    const windowGate = new Promise<void>((resolve) => {
-      releaseWindow = resolve
-    })
-    const store: AgentRunStore = {
-      ...base.store,
-      async updateRun(id, patch) {
-        if (pauseParentRunning && id === parentId && patch.status === 'running') {
-          pauseParentRunning = false
-          reachedWindow()
-          await windowGate
-        }
-        return base.store.updateRun(id, patch)
-      }
-    }
-    let childChats = 0
-    let releaseA: () => void = () => undefined
-    const gateA = new Promise<void>((resolve) => {
-      releaseA = resolve
-    })
-    let signalChildAStarted: () => void = () => undefined
-    const childAStarted = new Promise<void>((resolve) => {
-      signalChildAStarted = resolve
-    })
-    let releaseB: () => void = () => undefined
-    const gateB = new Promise<void>((resolve) => {
-      releaseB = resolve
-    })
-    let signalChildBStarted: () => void = () => undefined
-    const childBStarted = new Promise<void>((resolve) => {
-      signalChildBStarted = resolve
-    })
-    const gateway: AgentProviderGateway = {
-      async chat(input) {
-        if (input.definitionId === 'test.model') {
-          childChats += 1
-          if (childChats === 1) {
-            signalChildAStarted()
-            await gateA
-          } else {
-            signalChildBStarted()
-            await gateB
-          }
-          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-        }
-        await new Promise<void>((_resolve, reject) => {
-          if (input.signal.aborted) {
-            reject(new Error('aborted'))
-            return
-          }
-          input.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
-        })
-        throw new Error('unreachable')
-      }
-    }
-    const harness = createAgentHarness(
-      deps({
-        definitions: [definition, coordinatorDefinition],
-        providerGateways: gateway,
-        runStore: store,
-        eventSink: sink
-      })
-    )
-    const parent = await startCoordinator(harness)
-    parentId = parent.id
-    const childA = await harness.createChildRun(childRequest(parent.id, 'call_a'))
-    await childAStarted
-    pauseParentRunning = true
-    releaseA()
-    await windowReached
-    const pendingB = harness.createChildRun(childRequest(parent.id, 'call_b'))
-    await waitFor(async () => (await base.store.listChildRuns(parent.id)).length === 2)
-    releaseWindow()
-    const childB = await pendingB
-    await childBStarted
-    expect((await harness.getRun(parent.id))?.status).toBe('waiting_child')
-    expect(statuses.get(parent.id)?.at(-1)).toBe('waiting_child')
-    releaseB()
-    await harness.awaitTerminal(childB.runId)
-    await waitForStatus(harness, parent.id, 'running')
-    expect(statuses.get(parent.id)?.at(-1)).toBe('running')
-    await harness.awaitTerminal(childA.runId)
-    await harness.interrupt(parent.id)
-    await harness.awaitTerminal(parent.id)
-  })
-
-  it('cancels a half-created child and unwedges the parent when registration fails', async () => {
-    const base = memoryStore()
-    const sink: EventSink = {
-      async appendDurable(event) {
-        await base.store.appendEvent(event)
-      },
-      appendLive() {},
-      publishStatus() {}
-    }
-    let parentId = ''
-    let armFailure = true
-    let failNextParentRead = false
-    const store: AgentRunStore = {
-      ...base.store,
-      async getRun(id) {
-        if (failNextParentRead && id === parentId) {
-          failNextParentRead = false
-          throw new Error('parent read failed')
-        }
-        return base.store.getRun(id)
-      },
-      async updateRun(id, patch) {
-        await base.store.updateRun(id, patch)
-        if (armFailure && id === parentId && patch.status === 'waiting_child') {
-          armFailure = false
-          failNextParentRead = true
-        }
-      }
-    }
-    const gateway: AgentProviderGateway = {
-      async chat(input) {
-        if (input.definitionId === 'test.model') {
-          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-        }
-        await new Promise<void>((_resolve, reject) => {
-          if (input.signal.aborted) {
-            reject(new Error('aborted'))
-            return
-          }
-          input.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
-        })
-        throw new Error('unreachable')
-      }
-    }
-    const harness = createAgentHarness(
-      deps({
-        definitions: [definition, coordinatorDefinition],
-        providerGateways: gateway,
-        runStore: store,
-        eventSink: sink
-      })
-    )
-    const parent = await startCoordinator(harness)
-    parentId = parent.id
-    await expect(harness.createChildRun(childRequest(parent.id, 'call_fail'))).rejects.toThrow(
-      'parent read failed'
-    )
-    const failed = await base.store.listChildRuns(parent.id)
-    expect(failed).toHaveLength(1)
-    expect(failed[0]?.status).toBe('cancelled')
-    expect((await harness.getRun(parent.id))?.status).toBe('running')
-    // 活跃集合已清空：后续子 run 收敛后父 run 必须能回到 running，而不是停在等待态。
-    const healthy = await harness.createChildRun(childRequest(parent.id, 'call_ok'))
-    expect((await harness.awaitTerminal(healthy.runId)).status).toBe('completed')
-    await waitForStatus(harness, parent.id, 'running')
-    await harness.interrupt(parent.id)
-    await harness.awaitTerminal(parent.id)
-  })
-
-  it('does not append a second child result when the same call id retries the dispatch', async () => {
-    let parentStep = 0
-    const gateway: AgentProviderGateway = {
-      async chat(input) {
-        if (input.definitionId === 'test.model') {
-          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-        }
-        parentStep += 1
-        if (parentStep <= 2) {
-          return {
-            text: '',
-            toolCalls: [
-              { id: 'call_retry', name: 'orchestration.dispatch', argumentsJson: dispatchArguments() }
-            ],
-            usage: null,
-            providerRequestId: null
-          }
-        }
-        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-      }
-    }
-    const { harness, store, events, childResults } = orchestrationHarness({
-      definitions: [definition, coordinatorDefinition],
-      providerGateways: gateway
-    })
-    const run = await harness.createRun({
-      ...modelInput,
-      definitionId: 'test.coordinator',
-      idempotencyKey: 'k-dispatch-retry'
-    })
-    const settled = await harness.awaitTerminal(run.id)
-    expect(settled.status).toBe('completed')
-    const children = await store.listChildRuns(run.id)
-    expect(children).toHaveLength(1)
-    expect(childResults).toHaveLength(1)
-    expect(toolResults(events, run.id)).toMatchObject([
-      { ok: true, output: { childRunId: children[0]!.id, status: 'pending' } },
-      { ok: true, output: { childRunId: children[0]!.id, status: 'pending' } }
-    ])
-  })
-
-  it('cancels a child created after its parent was cancelled', async () => {
-    let release: () => void = () => undefined
-    const stubbornGateway: AgentProviderGateway = {
-      async chat(input) {
-        await new Promise<void>((resolve) => {
-          release = resolve
-        })
-        if (input.signal.aborted) throw new Error('aborted')
-        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-      }
-    }
-    const { harness, store, events } = orchestrationHarness({ providerGateways: stubbornGateway })
-    const parent = await startCoordinator(harness)
-    await harness.interrupt(parent.id)
-    const child = await harness.createChildRun(childRequest(parent.id, 'call_late'))
-    expect((await store.getRun(child.runId))?.status).toBe('cancelled')
-    expect(events.get(child.runId) ?? []).toHaveLength(0)
-    release()
-    const settled = await harness.awaitTerminal(parent.id)
-    expect(settled.status).toBe('cancelled')
-  })
-
-  it('rejects child creation once the parent is terminal', async () => {
-    const { harness } = orchestrationHarness({ providerGateways: blockingGateway() })
-    const parent = await startCoordinator(harness)
-    await harness.interrupt(parent.id)
-    await harness.awaitTerminal(parent.id)
-    await expect(harness.createChildRun(childRequest(parent.id, 'call_late'))).rejects.toMatchObject({
-      code: 'AGENT_RUN_NOT_ACTIVE'
-    })
-  })
-
-  it('runs dispatch through the registered tool and records the child result', async () => {
-    const { harness, store, events, childResults } = orchestrationHarness({
-      definitions: [definition, coordinatorDefinition],
-      providerGateways: dispatchGateway()
-    })
-    const run = await harness.createRun({
-      ...modelInput,
-      definitionId: 'test.coordinator',
-      idempotencyKey: 'k-dispatch-tool'
-    })
-    const settled = await harness.awaitTerminal(run.id)
-    expect(settled.status).toBe('completed')
-    expect(settled.output).toMatchObject({ kind: 'proposal', payload: { ok: true } })
-    const children = await store.listChildRuns(run.id)
-    expect(children).toHaveLength(1)
-    const child = children[0]!
-    expect(child.output).toMatchObject({ kind: 'child_result', payload: { ok: true } })
-    const childEvents = events.get(child.id) ?? []
-    expect(childEvents.some((event) => event.kind === 'child.result')).toBe(true)
-    expect(childEvents.some((event) => event.kind === 'proposal')).toBe(false)
-    expect(childResults).toHaveLength(1)
-    expect(childResults[0]).toMatchObject({
-      workflowRunId: run.id,
-      childRunId: child.id,
-      definitionId: 'test.model',
-      resultSchema: 'test-proposal/1',
-      resultHash: hashCanonical({ ok: true }),
-      payload: { ok: true },
-      novelty: 'new'
-    })
-    expect(childResults[0]!.id.startsWith('agentChildResult_')).toBe(true)
-    expect(toolResults(events, run.id)).toMatchObject([
-      { ok: true, output: { childRunId: child.id, status: 'pending' } }
-    ])
-    expect(childNoticeEvent(events, run.id)?.payload).toMatchObject({
-      childCallIds: ['call_dispatch_1']
-    })
-  })
-
-  it('lets the parent read an oversized child result through artifact.read', async () => {
-    const output = { blob: 'x'.repeat(33_000) }
-    const childText = JSON.stringify(output)
-    const artifactId = sha256Hex(Buffer.from(childText, 'utf8'))
-    const stored = new Map<string, { mediaType: string; bytes: Uint8Array; grants: Set<string> }>()
-    const artifacts: ArtifactStore = {
-      async put(record) {
-        const id = sha256Hex(record.bytes)
-        const existing = stored.get(id)
-        stored.set(id, {
-          mediaType: existing?.mediaType ?? record.mediaType,
-          bytes: existing?.bytes ?? record.bytes,
-          grants: new Set([...(existing?.grants ?? []), record.runId, ...(record.grantRunIds ?? [])])
-        })
-        return { artifactId: id, hash: id }
-      },
-      async get(id, runId) {
-        const entry = stored.get(id)
-        if (!entry?.grants.has(runId)) return null
-        return { mediaType: entry.mediaType, bytes: entry.bytes }
-      }
-    }
-    const { harness, events, childResults } = orchestrationHarness({
-      definitions: [largeChildDefinition, artifactCoordinatorDefinition],
-      providerGateways: artifactDispatchGateway({ childText, artifactId }),
-      artifacts
-    })
-    const run = await harness.createRun({
-      ...modelInput,
-      definitionId: artifactCoordinatorDefinition.id,
-      idempotencyKey: 'k-artifact-child-result'
-    })
-
-    const settled = await harness.awaitTerminal(run.id)
-
-    expect(settled.status).toBe('completed')
-    expect(toolResults(events, run.id)).toMatchObject([
-      { ok: true, output: { status: 'pending' } },
-      {
-        ok: true,
-        output: {
-          mediaType: 'application/json',
-          text: childText
-        }
-      }
-    ])
-    expect(childResults[0]?.payload).toMatchObject({ truncated: true, artifactId })
-    expect(JSON.stringify(childNoticeEvent(events, run.id)?.payload)).toContain(`artifact=${artifactId}`)
-  })
-
-  it('bridges an external_agent dispatch without persisting a child run or child result', async () => {
-    const adapter: ExternalAgentAdapter = {
-      id: 'codex',
-      async start() {
-        return { externalRunId: 'xrun_harness' }
-      },
-      async awaitTerminal() {
-        return { status: 'completed', output: { ok: true }, costUsd: 0.1, durationMs: 5 }
-      },
-      async interrupt() {
-        throw new Error('a completed external run must not be interrupted')
-      }
-    }
-    const externalAgents: ExternalAgentRegistry = {
-      get(id) {
-        if (id !== 'codex') return null
-        return { adapter, outputSchema: z.object({ ok: z.boolean() }), resultSchema: 'external-result/1' }
-      }
-    }
-    const { harness, store, events, childResults } = orchestrationHarness({
-      definitions: [definition, externalCoordinatorDefinition],
-      providerGateways: externalDispatchGateway(),
-      externalAgents
-    })
-    const run = await harness.createRun({
-      ...modelInput,
-      definitionId: 'test.external.coordinator',
-      idempotencyKey: 'k-external-agent'
-    })
-    const settled = await harness.awaitTerminal(run.id)
-    expect(settled.status).toBe('completed')
-    // 外部 run 没有 agent_runs 行：既不产生子 run，也不写 child result。
-    expect(await store.listChildRuns(run.id)).toHaveLength(0)
-    expect(childResults).toHaveLength(0)
-    const durable = events.get(run.id) ?? []
-    expect(durable.some((event) => event.kind === 'child.result')).toBe(false)
-    const summaries = durable.filter((event) => event.kind === 'external_agent.summary')
-    expect(summaries).toHaveLength(1)
-    expect(summaries[0]?.payload).toEqual({
-      kind: 'external_agent.summary',
-      summary: {
-        externalRunId: 'xrun_harness',
-        status: 'completed',
-        outputHash: hashCanonical({ ok: true }),
-        costUsd: 0.1,
-        durationMs: 5,
-        audit: 'summary_only'
-      }
-    })
-    expect(toolResults(events, run.id)).toMatchObject([
-      {
-        ok: true,
-        output: {
-          childRunId: 'xrun_harness',
-          status: 'completed',
-          resultSchema: 'external-result/1',
-          novelty: 'new'
-        }
-      }
-    ])
-  })
-
-  it('charges external cost into the workflow rolloutBudget', async () => {
-    const adapter: ExternalAgentAdapter = {
-      id: 'codex',
-      async start() {
-        return { externalRunId: 'xrun_budget' }
-      },
-      async awaitTerminal() {
-        return { status: 'completed', output: { ok: true }, costUsd: 1, durationMs: 5 }
-      },
-      async interrupt() {}
-    }
-    const { harness, events } = orchestrationHarness({
-      definitions: [definition, externalBudgetCoordinatorDefinition],
-      providerGateways: externalDispatchGateway(),
-      externalAgents: externalRegistryOf(adapter)
-    })
-    const run = await harness.createRun({
-      ...modelInput,
-      definitionId: 'test.external.budget',
-      idempotencyKey: 'k-external-budget'
-    })
-    const settled = await harness.awaitTerminal(run.id)
-    // 外部成本记入共享账本后，下一个记账边界中止 run。
-    expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_BUDGET_ROLLOUT_BUDGET')
-    expect(settled.output).toBeNull()
-    expect((events.get(run.id) ?? []).some((event) => event.kind === 'budget.exhausted')).toBe(true)
-    expect((events.get(run.id) ?? []).some((event) => event.kind === 'external_agent.summary')).toBe(true)
-  })
-
-  it('charges external cost when the output is not serializable', async () => {
-    const cyclic: Record<string, unknown> = {}
-    cyclic.self = cyclic
-    const adapter: ExternalAgentAdapter = {
-      id: 'codex',
-      async start() {
-        return { externalRunId: 'xrun_cyclic' }
-      },
-      async awaitTerminal() {
-        return { status: 'completed', output: cyclic, costUsd: 1, durationMs: 5 }
-      },
-      async interrupt() {}
-    }
-    const externalAgents: ExternalAgentRegistry = {
-      get(id) {
-        if (id !== 'codex') return null
-        return { adapter, outputSchema: z.unknown(), resultSchema: 'external-result/1' }
-      }
-    }
-    const { harness, events } = orchestrationHarness({
-      definitions: [definition, externalBudgetCoordinatorDefinition],
-      providerGateways: externalDispatchGateway(),
-      externalAgents
-    })
-    const run = await harness.createRun({
-      ...modelInput,
-      definitionId: 'test.external.budget',
-      idempotencyKey: 'k-external-cyclic-budget'
-    })
-    const settled = await harness.awaitTerminal(run.id)
-
-    // 摘要照常计费：即便输出不能序列化，成本也必须耗尽预算并中止 run。
-    expect(settled).toMatchObject({ status: 'failed', errorCode: 'AGENT_BUDGET_ROLLOUT_BUDGET' })
-    expect(settled.output).toBeNull()
-    const summaries = (events.get(run.id) ?? []).filter((event) => event.kind === 'external_agent.summary')
-    expect(summaries).toHaveLength(1)
-    expect(summaries[0]?.payload).toEqual({
-      kind: 'external_agent.summary',
-      summary: {
-        externalRunId: 'xrun_cyclic',
-        status: 'failed',
-        outputHash: null,
-        costUsd: 1,
-        durationMs: 5,
-        audit: 'summary_only'
-      }
-    })
-  })
-
-  it('rebuilds external novelty from durable summaries on resume', async () => {
-    let steps = 0
-    const gateway: AgentProviderGateway = {
-      async chat() {
-        steps += 1
-        if (steps === 1) {
-          return {
-            text: '',
-            toolCalls: [
-              {
-                id: 'call_seed_external',
-                name: 'orchestration.dispatch',
-                argumentsJson: JSON.stringify({
-                  nodeType: 'external_agent',
-                  externalAgentId: 'codex',
-                  definitionId: 'external.codex',
-                  definitionVersion: '1.0.0',
-                  label: 'codex',
-                  task: '外部分析',
-                  context: {},
-                  writesCandidate: false
-                })
-              }
-            ],
-            usage: null,
-            providerRequestId: null
-          }
-        }
-        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-      }
-    }
-    const adapter: ExternalAgentAdapter = {
-      id: 'codex',
-      async start() {
-        return { externalRunId: 'xrun_seeded' }
-      },
-      async awaitTerminal() {
-        return { status: 'completed', output: { ok: true }, costUsd: null, durationMs: 2 }
-      },
-      async interrupt() {}
-    }
-    const { harness, runs, store, events } = harnessWith({
-      definitions: [definition, externalCoordinatorDefinition],
-      providerGateways: gateway,
-      externalAgents: externalRegistryOf(adapter)
-    })
-    const parent = runRecord({
-      id: 'arun_external_history',
-      status: 'running',
-      definitionId: externalCoordinatorDefinition.id,
-      provider: { connectionId: 'conn_1', modelId: 'm' }
-    })
-    runs.set(parent.id, parent)
-    await appendChainedEvents(store, parent.id, [
-      {
-        kind: 'external_agent.summary',
-        payload: {
-          kind: 'external_agent.summary',
-          summary: {
-            externalRunId: 'xrun_prior',
-            status: 'completed',
-            outputHash: hashCanonical({ ok: true }),
-            costUsd: null,
-            durationMs: 2
-          }
-        }
-      }
-    ])
-
-    await harness.resume(parent.id)
-    const settled = await harness.awaitTerminal(parent.id)
-
-    expect(settled.status).toBe('completed')
-    expect(steps).toBe(2)
-    const result = (events.get(parent.id) ?? []).find(
-      (event) =>
-        event.kind === 'tool.result' && (event.payload as { callId?: string }).callId === 'call_seed_external'
-    )
-    expect(result?.payload).toMatchObject({ result: { ok: true, output: { novelty: 'duplicate' } } })
-    await harness.close()
-  })
-
-  it('blocks the proposal when a child failed under fail_workflow', async () => {
-    const { harness, store, events } = orchestrationHarness({
-      definitions: [definition, strictCoordinatorDefinition],
-      providerGateways: dispatchGateway({ failChild: true })
-    })
-    const run = await harness.createRun({
-      ...modelInput,
-      definitionId: 'test.coordinator',
-      idempotencyKey: 'k-fail-workflow'
-    })
-    const settled = await harness.awaitTerminal(run.id)
-    expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_CHILD_FAILED')
-    expect(settled.output).toBeNull()
-    const children = await store.listChildRuns(run.id)
-    expect(children.map((child) => child.status)).toEqual(['failed'])
-    const durable = events.get(run.id) ?? []
-    expect(durable.some((event) => event.kind === 'proposal')).toBe(false)
-    const error = durable.find((event) => event.kind === 'error')
-    expect(error?.payload).toMatchObject({
-      kind: 'error',
-      code: 'AGENT_CHILD_FAILED',
-      retryable: false,
-      details: {
-        children: [{ runId: children[0]!.id, status: 'failed', errorCode: 'AGENT_PROVIDER_FAILED' }]
-      }
-    })
-  })
-
-  it('continues degraded and carries degradedBy into the proposal payload', async () => {
-    const { harness, store, events } = orchestrationHarness({
-      definitions: [definition, degradedCoordinatorDefinition],
-      providerGateways: dispatchGateway({ failChild: true })
-    })
-    const run = await harness.createRun({
-      ...modelInput,
-      definitionId: 'test.coordinator',
-      idempotencyKey: 'k-continue-degraded'
-    })
-    const settled = await harness.awaitTerminal(run.id)
-    expect(settled.status).toBe('completed')
-    const child = (await store.listChildRuns(run.id))[0]!
-    expect(settled.output).toMatchObject({
-      kind: 'proposal',
-      degradedBy: [child.id],
-      payload: { ok: true, degradedBy: [child.id] }
-    })
-    const proposal = (events.get(run.id) ?? []).find((event) => event.kind === 'proposal')
-    expect(proposal?.payload).toMatchObject({
-      kind: 'proposal',
-      payload: { ok: true, degradedBy: [child.id] },
-      proposalHash: hashCanonical({ ok: true, degradedBy: [child.id] })
-    })
-  })
-
-  it('propagates rolloutBudget exhaustion from a child into a degraded coordinator output', async () => {
-    const { harness, events } = orchestrationHarness({
-      definitions: [definition, budgetCoordinatorDefinition],
-      providerGateways: dispatchGateway({
-        childUsage: { inputTokens: 1, outputTokens: 1, costUsd: null }
-      })
-    })
-    const run = await harness.createRun({
-      ...modelInput,
-      definitionId: 'test.coordinator',
-      idempotencyKey: 'k-shared-budget'
-    })
-    const settled = await harness.awaitTerminal(run.id)
-    // 子任务耗尽共享账本后，协调者在下一个记账边界中止 run。
-    expect(settled).toMatchObject({ status: 'failed', errorCode: 'AGENT_BUDGET_ROLLOUT_BUDGET' })
-    expect((events.get(run.id) ?? []).some((event) => event.kind === 'budget.exhausted')).toBe(true)
-  })
-})
-
 const skillManifest = {
   schemaVersion: 'skill-manifest/1',
   id: 'layer-helper',
@@ -5178,6 +4014,349 @@ const readReferenceCall: ProviderToolCall = {
   name: 'skill.read_reference',
   argumentsJson: JSON.stringify({ skillId: 'layer-helper', path: 'references/roles.md' })
 }
+
+const pipelineChildDefinition: ChildAgentDefinition = {
+  ...definition,
+  id: 'test.pipeline.child',
+  kind: 'child',
+  outputSchema: z.object({ value: z.string() }),
+  proposalSchema: 'test-pipeline-child/1',
+  limits: { maxWallTimeMs: 60_000 }
+}
+
+const pipelineOutputSchema = z.object({ answer: z.string(), count: z.number() })
+
+function pipelineDefinitionOf(
+  pipeline: PipelineAgentDefinition['pipeline'],
+  allowedChildren = [
+    {
+      definitionId: pipelineChildDefinition.id,
+      definitionVersion: pipelineChildDefinition.version
+    }
+  ]
+): PipelineAgentDefinition {
+  return {
+    id: 'test.pipeline',
+    version: '1.0.0',
+    kind: 'pipeline',
+    outputSchema: pipelineOutputSchema,
+    proposalSchema: 'test-pipeline/1',
+    limits: { maxWallTimeMs: 60_000, tokenBudget: 100_000 },
+    allowedChildren,
+    pipeline
+  }
+}
+
+const parallelPipelineDefinition = pipelineDefinitionOf(async (ctx) => {
+  const results = await ctx.stage('run', () =>
+    Promise.all([
+      ctx.runAgent('slot.a', {
+        definitionId: pipelineChildDefinition.id,
+        definitionVersion: pipelineChildDefinition.version,
+        task: 'a',
+        context: {},
+        label: 'A'
+      }),
+      ctx.runAgent('slot.b', {
+        definitionId: pipelineChildDefinition.id,
+        definitionVersion: pipelineChildDefinition.version,
+        task: 'b',
+        context: {},
+        label: 'B'
+      })
+    ])
+  )
+  return {
+    answer: results.map((result) => result.status).join(','),
+    count: results.length
+  }
+})
+
+async function seedPipelineResumeRun(store: AgentRunStore): Promise<{ parentId: string; childId: string }> {
+  const parent = runRecord({
+    id: 'arun_pipeline_resume',
+    status: 'waiting_child',
+    definitionId: parallelPipelineDefinition.id,
+    provider: { connectionId: 'conn_1', modelId: 'm' },
+    workflowName: parallelPipelineDefinition.id
+  })
+  const createdParent = await store.createRun({
+    id: parent.id,
+    sessionId: parent.sessionId,
+    parentRunId: null,
+    parentSessionId: null,
+    depth: 0,
+    workflowName: parallelPipelineDefinition.id,
+    definitionId: parallelPipelineDefinition.id,
+    definitionVersion: parallelPipelineDefinition.version,
+    scope: parent.scope,
+    inputHash: hashCanonical('pipeline-resume'),
+    context: {},
+    baseHashes: {},
+    provider: parent.provider,
+    idempotencyKey: 'k-pipeline-resume-parent',
+    createdAt: 1
+  })
+  await store.updateRun(createdParent.id, { status: 'waiting_child' })
+  const context = { task: 'a', label: 'A' }
+  const existingChild = await store.createRun({
+    id: 'arun_pipeline_child_existing',
+    sessionId: 'asess_pipeline_child',
+    parentRunId: createdParent.id,
+    parentSessionId: createdParent.sessionId,
+    depth: 1,
+    workflowName: parallelPipelineDefinition.id,
+    definitionId: pipelineChildDefinition.id,
+    definitionVersion: pipelineChildDefinition.version,
+    scope: createdParent.scope,
+    inputHash: hashCanonical({
+      definitionId: pipelineChildDefinition.id,
+      definitionVersion: pipelineChildDefinition.version,
+      scope: createdParent.scope,
+      context
+    }),
+    context,
+    baseHashes: {},
+    provider: createdParent.provider,
+    idempotencyKey: `child:${createdParent.id}:slot.a`,
+    createdAt: 2
+  })
+  await store.updateRun(existingChild.id, {
+    status: 'completed',
+    output: {
+      kind: 'child_result',
+      resultSchema: pipelineChildDefinition.proposalSchema,
+      resultHash: hashCanonical({ value: 'existing' }),
+      payload: { value: 'existing' }
+    },
+    finishedAt: 3
+  })
+  await appendChainedEvents(store, createdParent.id, [
+    { kind: 'pipeline.stage.started', payload: { kind: 'pipeline.stage.started', stageId: 'run' } }
+  ])
+  return { parentId: createdParent.id, childId: existingChild.id }
+}
+
+function rejectOnAbort(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error('aborted'))
+      return
+    }
+    signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+  })
+}
+
+function pipelineGateway(
+  respond: (input: ProviderChatInput, callIndex: number) => Promise<ProviderChatResult> | ProviderChatResult,
+  calls: ProviderChatInput[] = []
+): AgentProviderGateway {
+  let index = 0
+  return {
+    async chat(input) {
+      calls.push(input)
+      index += 1
+      return respond(input, index)
+    }
+  }
+}
+
+function childChatResult(input: ProviderChatInput, value = 'ok'): ProviderChatResult {
+  return {
+    text: JSON.stringify({ value: `${value}:${input.runId}` }),
+    toolCalls: [],
+    usage: null,
+    providerRequestId: null
+  }
+}
+
+describe('pipeline parallel stages', () => {
+  it('runs fixed parallel stages through child runs and emits stage events', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, store, events } = harnessWith({
+      definitions: [pipelineChildDefinition, parallelPipelineDefinition],
+      providerGateways: pipelineGateway((input) => childChatResult(input), calls)
+    })
+    const parent = await harness.createRun({
+      ...modelInput,
+      definitionId: parallelPipelineDefinition.id,
+      definitionVersion: parallelPipelineDefinition.version,
+      idempotencyKey: 'k-pipeline-parallel'
+    })
+    const settled = await harness.awaitTerminal(parent.id)
+
+    expect(settled.status).toBe('completed')
+    expect(settled.output).toMatchObject({
+      kind: 'proposal',
+      proposalSchema: 'test-pipeline/1',
+      payload: { answer: 'completed,completed', count: 2 }
+    })
+    expect(calls).toHaveLength(2)
+    expect(calls.every((call) => call.definitionId === pipelineChildDefinition.id)).toBe(true)
+    expect(calls.every((call) => call.tools.length === 0)).toBe(true)
+    const children = await store.listChildRuns(parent.id)
+    expect(children).toHaveLength(2)
+    expect(children.map((child) => child.status)).toEqual(['completed', 'completed'])
+    expect(children.map((child) => child.workflowName)).toEqual(['test.pipeline', 'test.pipeline'])
+    expect(await store.findByIdempotencyKey(`child:${parent.id}:slot.a`)).toMatchObject({
+      id: children.find((child) => child.id === children[0]?.id)?.id
+    })
+    const durable = events.get(parent.id) ?? []
+    expect(durable.map((event) => event.kind)).toEqual([
+      'pipeline.stage.started',
+      'pipeline.stage.completed',
+      'proposal'
+    ])
+    expect(durable[1]?.payload).toMatchObject({
+      kind: 'pipeline.stage.completed',
+      stageId: 'run',
+      status: 'completed',
+      children: expect.arrayContaining([
+        expect.objectContaining({
+          slotId: 'slot.a',
+          definitionId: pipelineChildDefinition.id,
+          status: 'completed'
+        }),
+        expect.objectContaining({
+          slotId: 'slot.b',
+          definitionId: pipelineChildDefinition.id,
+          status: 'completed'
+        })
+      ])
+    })
+    expect(durable.some((event) => event.kind === 'assistant.message')).toBe(false)
+    expect(durable.some((event) => event.kind === 'tool.result')).toBe(false)
+    await harness.close()
+  })
+})
+
+describe('pipeline waiting and cancellation', () => {
+  it('enters waiting_child while children run and resumes running after they settle', async () => {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let started = 0
+    let signalStarted: () => void = () => undefined
+    const childStarted = new Promise<void>((resolve) => {
+      signalStarted = resolve
+    })
+    const { harness, store } = harnessWith({
+      definitions: [pipelineChildDefinition, parallelPipelineDefinition],
+      providerGateways: pipelineGateway(async (input) => {
+        started += 1
+        if (started === 2) signalStarted()
+        await gate
+        return childChatResult(input)
+      })
+    })
+    const parent = await harness.createRun({
+      ...modelInput,
+      definitionId: parallelPipelineDefinition.id,
+      definitionVersion: parallelPipelineDefinition.version,
+      idempotencyKey: 'k-pipeline-waiting'
+    })
+    await childStarted
+    await waitForStatus(harness, parent.id, 'waiting_child')
+    expect((await store.listChildRuns(parent.id)).every((child) => !isTerminalRunStatus(child.status))).toBe(
+      true
+    )
+    release()
+    const settled = await harness.awaitTerminal(parent.id)
+    expect(settled.status).toBe('completed')
+    await harness.close()
+  })
+
+  it('cascade-cancels active child runs when the pipeline is interrupted', async () => {
+    let started = 0
+    let signalStarted: () => void = () => undefined
+    const childStarted = new Promise<void>((resolve) => {
+      signalStarted = resolve
+    })
+    const { harness, store } = harnessWith({
+      definitions: [pipelineChildDefinition, parallelPipelineDefinition],
+      providerGateways: pipelineGateway(async (input) => {
+        started += 1
+        if (started === 2) signalStarted()
+        await rejectOnAbort(input.signal)
+        throw new Error('unreachable')
+      })
+    })
+    const parent = await harness.createRun({
+      ...modelInput,
+      definitionId: parallelPipelineDefinition.id,
+      definitionVersion: parallelPipelineDefinition.version,
+      idempotencyKey: 'k-pipeline-cancel'
+    })
+    await childStarted
+    await harness.interrupt(parent.id)
+    const settled = await harness.awaitTerminal(parent.id)
+    expect(settled.status).toBe('cancelled')
+    const children = await store.listChildRuns(parent.id)
+    expect(children).toHaveLength(2)
+    expect(children.map((child) => child.status)).toEqual(['cancelled', 'cancelled'])
+    await harness.close()
+  })
+})
+
+describe('pipeline degraded results', () => {
+  it('marks failed child results as data and attaches degradedBy to the completed proposal', async () => {
+    const { harness, store, events } = harnessWith({
+      definitions: [pipelineChildDefinition, parallelPipelineDefinition],
+      providerGateways: pipelineGateway(() => {
+        throw new AgentRuntimeError('AGENT_PROVIDER_FAILED')
+      })
+    })
+    const parent = await harness.createRun({
+      ...modelInput,
+      definitionId: parallelPipelineDefinition.id,
+      definitionVersion: parallelPipelineDefinition.version,
+      idempotencyKey: 'k-pipeline-degraded'
+    })
+    const settled = await harness.awaitTerminal(parent.id)
+
+    expect(settled.status).toBe('completed')
+    const children = await store.listChildRuns(parent.id)
+    expect(children.map((child) => child.status)).toEqual(['failed', 'failed'])
+    const childIds = children.map((child) => child.id).sort()
+    expect(settled.output).toMatchObject({
+      kind: 'proposal',
+      degradedBy: childIds,
+      payload: {
+        answer: 'failed,failed',
+        count: 2,
+        degradedBy: childIds
+      }
+    })
+    const proposal = (events.get(parent.id) ?? []).find((event) => event.kind === 'proposal')
+    expect(proposal?.payload).toMatchObject({
+      proposalHash: hashCanonical({ answer: 'failed,failed', count: 2, degradedBy: childIds })
+    })
+    await harness.close()
+  })
+})
+
+describe('pipeline resume reuse', () => {
+  it('reuses a completed child run when resuming a pipeline after stage start', async () => {
+    const calls: ProviderChatInput[] = []
+    const { harness, store, events } = harnessWith({
+      definitions: [pipelineChildDefinition, parallelPipelineDefinition],
+      providerGateways: pipelineGateway((input) => childChatResult(input), calls)
+    })
+    const { parentId } = await seedPipelineResumeRun(store)
+
+    await harness.resume(parentId)
+    const settled = await harness.awaitTerminal(parentId)
+
+    expect(settled.status).toBe('completed')
+    expect(await store.listChildRuns(parentId)).toHaveLength(2)
+    expect(calls).toHaveLength(1)
+    expect(
+      (events.get(parentId) ?? []).filter((event) => event.kind === 'pipeline.stage.started')
+    ).toHaveLength(1)
+    await harness.close()
+  })
+})
 
 describe('skill loading and reference tool', () => {
   it('loads bound skills into the user context and audits the load', async () => {
@@ -5648,54 +4827,6 @@ describe('skill reapproval gate', () => {
     expect(user.text).not.toContain('按角色判断图层归属')
     await harness.close()
   })
-
-  it('binds and gates a child run skill definition', async () => {
-    const current = await createSkillRuntime({ store: skillStoreOf() }).load([skillRef])
-    const { store, markPendingCalls } = approvalSkillStore({ hash: 'f'.repeat(64), status: 'active' })
-    const childDefinition = skillDefinitionOf({ skillsRequired: true })
-    const {
-      harness,
-      store: runStore,
-      events
-    } = orchestrationHarness({
-      definitions: [definition, coordinatorDefinition, childDefinition],
-      providerGateways: blockingGateway(),
-      skillStore: store
-    })
-    const parent = await startCoordinator(harness)
-    const child = await harness.createChildRun(
-      childRequest(parent.id, 'call_skill', {
-        definitionId: 'test.skill',
-        definitionVersion: '1.0.0',
-        task: 'skill task'
-      })
-    )
-    const settled = await harness.awaitTerminal(child.runId)
-    expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('SKILL_PENDING_REAPPROVAL')
-    expect(await runStore.listSkillBindings(child.runId)).toMatchObject([
-      {
-        skillId: 'layer-helper',
-        skillVersion: '1.0.0',
-        skillHash: current.skills[0]!.hash,
-        status: 'pending_reapproval'
-      }
-    ])
-    expect(markPendingCalls).toEqual([
-      { id: 'layer-helper', version: '1.0.0', hash: current.skills[0]!.hash }
-    ])
-    const payload = (events.get(child.runId) ?? []).find((event) => event.kind === 'skill.loaded')!
-      .payload as {
-      skills: unknown[]
-      rejected: Array<{ id: string; version: string; reason: string }>
-    }
-    expect(payload.skills).toEqual([])
-    expect(payload.rejected).toMatchObject([
-      { id: 'layer-helper', version: '1.0.0', reason: 'SKILL_PENDING_REAPPROVAL' }
-    ])
-    await harness.interrupt(parent.id)
-    await harness.awaitTerminal(parent.id)
-  })
 })
 
 describe('controlled resume of interrupted tool calls', () => {
@@ -5907,244 +5038,6 @@ describe('controlled resume of interrupted tool calls', () => {
     await harness.close()
   })
 
-  it('replays a dangling dispatch and reuses the completed child', async () => {
-    let chatCalls = 0
-    const gateway: AgentProviderGateway = {
-      async chat() {
-        chatCalls += 1
-        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-      }
-    }
-    const { harness, runs, store, events, childResults } = harnessWith({
-      definitions: [coordinatorDefinition, definition],
-      providerGateways: gateway
-    })
-    const parent = runRecord({
-      id: 'arun_resume_dispatch',
-      status: 'waiting_child',
-      definitionId: coordinatorDefinition.id,
-      provider: { connectionId: 'conn_1', modelId: 'm' }
-    })
-    runs.set(parent.id, parent)
-    const childContext = { task: '分析', label: 'analyst' }
-    const child = await store.createRun({
-      id: 'arun_child_completed',
-      sessionId: 'asess_child',
-      parentRunId: parent.id,
-      parentSessionId: parent.sessionId,
-      depth: 1,
-      workflowName: coordinatorDefinition.orchestration?.name ?? null,
-      definitionId: 'test.model',
-      definitionVersion: '1.0.0',
-      scope: parent.scope,
-      inputHash: hashCanonical({
-        definitionId: 'test.model',
-        definitionVersion: '1.0.0',
-        scope: parent.scope,
-        context: childContext
-      }),
-      context: childContext,
-      baseHashes: {},
-      provider: { connectionId: 'conn_1', modelId: 'm' },
-      idempotencyKey: `child:${parent.id}:call_dispatch`,
-      createdAt: 500
-    })
-    await store.updateRun(child.id, {
-      status: 'completed',
-      output: {
-        kind: 'child_result',
-        resultSchema: 'test-proposal/1',
-        resultHash: hashCanonical({ ok: true }),
-        payload: { ok: true }
-      },
-      finishedAt: 600
-    })
-    const call: ProviderToolCall = {
-      id: 'call_dispatch',
-      name: 'orchestration.dispatch',
-      argumentsJson: dispatchArguments()
-    }
-    await appendChainedEvents(store, parent.id, interruptedEvents(call))
-    await seedStartedInvocation(store, parent.id, call, JSON.parse(call.argumentsJson))
-
-    await harness.resume(parent.id)
-    const settled = await harness.awaitTerminal(parent.id)
-
-    expect(settled.status).toBe('completed')
-    // 子 run 按 callId 幂等复用：不创建第二个子 run，也不重复落子结果。
-    expect(await store.listChildRuns(parent.id)).toHaveLength(1)
-    expect(childResults).toHaveLength(0)
-    expect(chatCalls).toBe(1)
-    const durable = events.get(parent.id) ?? []
-    const result = durable.find(
-      (event) =>
-        event.kind === 'tool.result' && (event.payload as { callId?: string }).callId === 'call_dispatch'
-    )
-    expect(result?.payload).toMatchObject({
-      kind: 'tool.result',
-      callId: 'call_dispatch',
-      result: {
-        ok: true,
-        output: {
-          childRunId: child.id,
-          definitionId: 'test.model',
-          status: 'completed',
-          output: { ok: true },
-          novelty: 'new'
-        }
-      }
-    })
-    const rows = await store.listToolCalls(parent.id)
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ status: 'succeeded' })
-    await harness.close()
-  })
-
-  it('closes a dangling external dispatch with an interrupted result instead of replaying it', async () => {
-    let chatCalls = 0
-    const gateway: AgentProviderGateway = {
-      async chat() {
-        chatCalls += 1
-        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-      }
-    }
-    let starts = 0
-    const adapter: ExternalAgentAdapter = {
-      id: 'codex',
-      async start() {
-        starts += 1
-        return { externalRunId: 'xrun_replayed' }
-      },
-      async awaitTerminal() {
-        return { status: 'completed', output: { ok: true }, costUsd: null, durationMs: 1 }
-      },
-      async interrupt() {}
-    }
-    const { harness, runs, store, events, childResults } = harnessWith({
-      definitions: [definition, recoveryCoordinatorDefinition],
-      providerGateways: gateway,
-      externalAgents: externalRegistryOf(adapter)
-    })
-    const parent = runRecord({
-      id: 'arun_resume_external_batch',
-      status: 'waiting_child',
-      definitionId: recoveryCoordinatorDefinition.id,
-      provider: { connectionId: 'conn_1', modelId: 'm' }
-    })
-    runs.set(parent.id, parent)
-    const childContext = { task: '分析', label: 'analyst' }
-    const child = await store.createRun({
-      id: 'arun_child_batch',
-      sessionId: 'asess_child',
-      parentRunId: parent.id,
-      parentSessionId: parent.sessionId,
-      depth: 1,
-      workflowName: recoveryCoordinatorDefinition.orchestration?.name ?? null,
-      definitionId: 'test.model',
-      definitionVersion: '1.0.0',
-      scope: parent.scope,
-      inputHash: hashCanonical({
-        definitionId: 'test.model',
-        definitionVersion: '1.0.0',
-        scope: parent.scope,
-        context: childContext
-      }),
-      context: childContext,
-      baseHashes: {},
-      provider: { connectionId: 'conn_1', modelId: 'm' },
-      idempotencyKey: `child:${parent.id}:call_child`,
-      createdAt: 500
-    })
-    await store.updateRun(child.id, {
-      status: 'completed',
-      output: {
-        kind: 'child_result',
-        resultSchema: 'test-proposal/1',
-        resultHash: hashCanonical({ ok: true }),
-        payload: { ok: true }
-      },
-      finishedAt: 600
-    })
-    const externalCall: ProviderToolCall = {
-      id: 'call_external',
-      name: 'orchestration.dispatch',
-      argumentsJson: JSON.stringify({
-        nodeType: 'external_agent',
-        externalAgentId: 'codex',
-        definitionId: 'external.codex',
-        definitionVersion: '1.0.0',
-        label: 'codex',
-        task: '外部分析',
-        context: {},
-        writesCandidate: false
-      })
-    }
-    const childCall: ProviderToolCall = {
-      id: 'call_child',
-      name: 'orchestration.dispatch',
-      argumentsJson: dispatchArguments()
-    }
-    await appendChainedEvents(store, parent.id, [
-      ...interruptedEvents(externalCall, childCall),
-      {
-        kind: 'external_agent.summary',
-        payload: {
-          kind: 'external_agent.summary',
-          summary: {
-            externalRunId: 'xrun_live',
-            status: 'completed',
-            outputHash: hashCanonical({ external: true }),
-            costUsd: 0.2,
-            durationMs: 3
-          }
-        }
-      }
-    ])
-    await seedStartedInvocation(store, parent.id, externalCall, JSON.parse(externalCall.argumentsJson))
-    await seedStartedInvocation(store, parent.id, childCall, JSON.parse(childCall.argumentsJson))
-
-    await harness.resume(parent.id)
-    const settled = await harness.awaitTerminal(parent.id)
-
-    expect(settled.status).toBe('completed')
-    // 外部派发的 start 没有幂等键：不重放，不再次启动外部运行。
-    expect(starts).toBe(0)
-    expect(chatCalls).toBe(1)
-    expect(await store.listChildRuns(parent.id)).toHaveLength(1)
-    expect(childResults).toHaveLength(0)
-    const durable = events.get(parent.id) ?? []
-    const externalResult = durable.find(
-      (event) =>
-        event.kind === 'tool.result' && (event.payload as { callId?: string }).callId === 'call_external'
-    )
-    expect(externalResult?.payload).toMatchObject({
-      kind: 'tool.result',
-      callId: 'call_external',
-      result: { ok: false, code: 'AGENT_RUN_INTERRUPTED', detail: null }
-    })
-    const childResult = durable.find(
-      (event) =>
-        event.kind === 'tool.result' && (event.payload as { callId?: string }).callId === 'call_child'
-    )
-    expect(childResult?.payload).toMatchObject({
-      kind: 'tool.result',
-      callId: 'call_child',
-      result: {
-        ok: true,
-        output: { childRunId: child.id, status: 'completed', definitionId: 'test.model', novelty: 'new' }
-      }
-    })
-    // 中断补齐不产生摘要：唯一一条摘要是崩溃前已落库的那条。
-    expect(durable.filter((event) => event.kind === 'external_agent.summary')).toHaveLength(1)
-    const rows = await store.listToolCalls(parent.id)
-    expect(rows.find((row) => row.callId === 'call_external')).toMatchObject({
-      status: 'failed',
-      errorCode: 'AGENT_RUN_INTERRUPTED'
-    })
-    expect(rows.find((row) => row.callId === 'call_child')).toMatchObject({ status: 'succeeded' })
-    await harness.close()
-  })
-
   it('does not re-execute a side-effect interruption', async () => {
     let executed = 0
     const { harness, runs, store, events } = harnessWith({
@@ -6175,68 +5068,6 @@ describe('controlled resume of interrupted tool calls', () => {
     expect(durable.some((event) => event.kind === 'tool.call.completed')).toBe(false)
     expect(durable.some((event) => event.kind === 'tool.result')).toBe(false)
     expect((await harness.getRun(run.id))?.errorCode).toBe('AGENT_REPLAY_INVALID')
-    await harness.close()
-  })
-
-  it('moves the run to unknown_outcome when a recovered dispatch times out', async () => {
-    const dispatchTool = defineTool(
-      {
-        id: 'orchestration.dispatch',
-        version: '1.0.0',
-        description: 'times out during controlled replay',
-        inputSchema: z.unknown(),
-        outputSchema: z.unknown(),
-        sideEffect: 'external',
-        approval: 'never',
-        timeoutMs: 5,
-        maxOutputBytes: 65_536,
-        concurrency: 'safe'
-      },
-      async () => new Promise<never>(() => undefined)
-    )
-    const gateway: AgentProviderGateway = {
-      async chat() {
-        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-      }
-    }
-    const { harness, runs, store, events } = harnessWith({
-      definitions: [coordinatorDefinition, definition],
-      providerGateways: gateway,
-      toolGateway: { list: () => [dispatchTool] }
-    })
-    const parent = runRecord({
-      id: 'arun_resume_dispatch_timeout',
-      status: 'waiting_child',
-      definitionId: coordinatorDefinition.id,
-      provider: { connectionId: 'conn_1', modelId: 'm' }
-    })
-    runs.set(parent.id, parent)
-    const call: ProviderToolCall = {
-      id: 'call_dispatch_timeout',
-      name: 'orchestration.dispatch',
-      argumentsJson: dispatchArguments()
-    }
-    await appendChainedEvents(store, parent.id, interruptedEvents(call))
-    await seedStartedInvocation(store, parent.id, call, JSON.parse(call.argumentsJson))
-
-    await harness.resume(parent.id)
-    const settled = await harness.awaitTerminal(parent.id)
-
-    expect(settled).toMatchObject({
-      status: 'unknown_outcome',
-      errorCode: 'TOOL_TIMEOUT'
-    })
-    const durable = events.get(parent.id) ?? []
-    expect(durable.some((event) => event.kind === 'tool.result')).toBe(false)
-    expect(
-      durable.some(
-        (event) => event.kind === 'error' && (event.payload as { code?: unknown }).code === 'TOOL_TIMEOUT'
-      )
-    ).toBe(true)
-    expect((await store.listToolCalls(parent.id))[0]).toMatchObject({
-      status: 'failed',
-      errorCode: 'TOOL_TIMEOUT'
-    })
     await harness.close()
   })
 
@@ -6465,79 +5296,6 @@ describe('host completion guard', () => {
     const settled = await harness.awaitTerminal(run.id)
 
     expect(settled).toMatchObject({ status: 'failed', errorCode: 'AGENT_COMPLETION_GUARD_FAILED' })
-  })
-
-  it('combines the orchestration guard with the host guard', async () => {
-    const guard = vi.fn(async () => ({ ok: false as const, code: 'HOST_GUARD' }))
-    const { harness } = harnessWith({
-      definitions: [definition, coordinatorDefinition],
-      completionGuard: guard
-    })
-    const run = await harness.createRun({
-      ...modelInput,
-      definitionId: coordinatorDefinition.id,
-      idempotencyKey: 'k-host-coordinator-guard'
-    })
-
-    const settled = await harness.awaitTerminal(run.id)
-
-    expect(settled).toMatchObject({ status: 'failed', errorCode: 'HOST_GUARD' })
-  })
-})
-
-describe('async child dispatch', () => {
-  it('keeps fanOut dispatches pending and waits for every child before completing', async () => {
-    let parentStep = 0
-    const gateway: AgentProviderGateway = {
-      async chat(input) {
-        if (input.definitionId === definition.id) {
-          return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-        }
-        parentStep += 1
-        if (parentStep === 1) {
-          return {
-            text: '',
-            toolCalls: [
-              {
-                id: 'call_fan_a',
-                name: 'orchestration.dispatch',
-                argumentsJson: dispatchArguments({ label: 'a' })
-              },
-              {
-                id: 'call_fan_b',
-                name: 'orchestration.dispatch',
-                argumentsJson: dispatchArguments({ label: 'b' })
-              }
-            ],
-            usage: null,
-            providerRequestId: null
-          }
-        }
-        return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
-      }
-    }
-    const { harness, store, events, childResults } = orchestrationHarness({
-      definitions: [definition, coordinatorDefinition],
-      providerGateways: gateway
-    })
-    const run = await harness.createRun({
-      ...modelInput,
-      definitionId: coordinatorDefinition.id,
-      idempotencyKey: 'k-fan-out'
-    })
-
-    const settled = await harness.awaitTerminal(run.id)
-
-    expect(settled.status).toBe('completed')
-    expect(await store.listChildRuns(run.id)).toHaveLength(2)
-    expect(childResults).toHaveLength(2)
-    expect(toolResults(events, run.id)).toMatchObject([
-      { ok: true, output: { status: 'pending' } },
-      { ok: true, output: { status: 'pending' } }
-    ])
-    expect(childNoticeEvent(events, run.id)?.payload).toMatchObject({
-      childCallIds: ['call_fan_a', 'call_fan_b']
-    })
   })
 })
 

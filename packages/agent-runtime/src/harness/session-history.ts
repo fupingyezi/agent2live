@@ -41,7 +41,7 @@ export interface SessionHistoryDeps {
 
 /** 当前媒体按投影计数：投影失败按无媒体处理，不能因为元数据问题阻断历史装配。 */
 function projectedCurrentMedia(definition: AgentDefinition | null, run: AgentRunRecord): number {
-  if (!definition?.projection) return 0
+  if (definition === null || definition.kind === 'pipeline' || !definition.projection) return 0
   try {
     return definition.projection
       .project({ snapshot: run.context, steers: [], injected: [] })

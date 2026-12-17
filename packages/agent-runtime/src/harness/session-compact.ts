@@ -176,7 +176,7 @@ async function requestSessionSummary(
     AGENT_SESSION_COMPACT_DEFINITION_ID,
     AGENT_SESSION_COMPACT_DEFINITION_VERSION
   )
-  if (!definition) {
+  if (!definition || definition.kind === 'pipeline') {
     throw new AgentRuntimeError('AGENT_DEFINITION_NOT_FOUND', {
       definitionId: AGENT_SESSION_COMPACT_DEFINITION_ID,
       definitionVersion: AGENT_SESSION_COMPACT_DEFINITION_VERSION
