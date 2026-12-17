@@ -73,7 +73,6 @@ function rowIcon(operation: AgentOperationDto): RunViewIcon {
   if (operation.kind === 'execute') {
     return operation.content.some((block) => block.type === 'terminal') ? 'terminal' : 'file-code'
   }
-  if (operation.kind === 'delegate') return 'workflow'
   if (operation.kind === 'search') return 'search'
   if (operation.kind === 'edit') return 'pencil'
   return 'wrench'
@@ -131,8 +130,6 @@ function operationAction(operation: AgentOperationDto): string {
       return '思考'
     case 'fetch':
       return '获取'
-    case 'delegate':
-      return '任务'
     default:
       return '工具'
   }

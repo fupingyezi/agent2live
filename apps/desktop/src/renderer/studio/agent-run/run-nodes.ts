@@ -8,7 +8,7 @@ export type RunNodeKind =
   | 'assistant'
   | 'reasoning'
   | 'tool'
-  | 'dispatch'
+  | 'stage'
   | 'child'
   | 'proposal'
   | 'notice'
@@ -168,23 +168,18 @@ export function projectRunNodes(items: readonly AgentRunStreamItem[]): RunNode[]
         copy: toolCopy(existing.tool?.name ?? name, existing.tool?.arguments ?? args, existing.phase)
       }
     }
-    const dispatch = name === 'orchestration.dispatch'
-    const copy = toolCopy(name, args, dispatch ? 'pending' : 'running')
+    const copy = toolCopy(name, args, 'running')
     const node = register(
       makeNode({
         key,
-        kind: dispatch ? 'dispatch' : 'tool',
-        phase: dispatch ? 'pending' : 'running',
+        kind: 'tool',
+        phase: 'running',
         title: copy.label,
         startedAt: at
       })
     )
     node.category = copy.category
     node.tool = { name, arguments: args }
-    if (dispatch) {
-      node.detail = typeof args?.['definitionId'] === 'string' ? args['definitionId'] : null
-      node.body = summarize({ task: args?.['task'] ?? null, context: args?.['context'] ?? null })
-    }
     return { node, copy }
   }
 
@@ -349,6 +344,32 @@ export function projectRunNodes(items: readonly AgentRunStreamItem[]): RunNode[]
         order.at(-1)!.body = summarize(event.payload)
         order.at(-1)!.endedAt = event.at
         break
+      case 'pipeline-stage': {
+        const key = `stage:${event.stageId}`
+        const existing = byKey.get(key)
+        const node =
+          existing ??
+          register(
+            makeNode({
+              key,
+              kind: 'stage',
+              phase: event.status === 'running' ? 'running' : 'settled',
+              title: `阶段 · ${event.stageId}`,
+              startedAt: event.at
+            })
+          )
+        node.phase =
+          event.status === 'running'
+            ? 'running'
+            : event.status === 'failed'
+              ? 'failed'
+              : event.status === 'cancelled'
+                ? 'cancelled'
+                : 'settled'
+        if (event.children > 0) node.detail = `${String(event.children)} 个子任务`
+        if (node.phase !== 'running') node.endedAt = event.at
+        break
+      }
       case 'external-summary': {
         const status = typeof event.summary?.['status'] === 'string' ? event.summary['status'] : null
         const node = register(

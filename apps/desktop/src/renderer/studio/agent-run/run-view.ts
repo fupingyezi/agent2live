@@ -73,7 +73,7 @@ function nodeRow(node: RunNode, density: RunDensity, now: number): RunViewRow | 
   row.icon =
     node.kind === 'reasoning'
       ? 'lightbulb'
-      : node.kind === 'dispatch'
+      : node.kind === 'stage'
         ? 'workflow'
         : node.kind === 'notice'
           ? 'sparkles'
@@ -134,7 +134,7 @@ function headlineOf(segments: readonly RunSegment[]): string | null {
       return active?.title ?? `运行了 ${String(segment.members.length)} 步`
     }
     if (segment.node.kind === 'error') return '运行失败'
-    if (segment.node.kind === 'dispatch') return segment.node.title
+    if (segment.node.kind === 'stage') return segment.node.title
   }
   return null
 }

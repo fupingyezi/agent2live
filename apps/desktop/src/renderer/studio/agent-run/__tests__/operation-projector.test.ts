@@ -152,8 +152,8 @@ describe('canonical operation projection', () => {
       durable('operation.started', {
         kind: 'operation.started',
         operation: operation({
-          id: 'call_delegate',
-          kind: 'delegate',
+          id: 'call_edit',
+          kind: 'edit',
           title: 'rig-edit-mouth-open',
           subtitle: 'live2d.rig.edit'
         })
@@ -191,7 +191,7 @@ describe('canonical operation projection', () => {
     const view = buildAgentRunView({ events, density: 'compact', terminal: true, now: 100 })
 
     expect(view.rows.map((row) => row.label)).toEqual([
-      '任务 · rig-edit-mouth-open',
+      '修改 · rig-edit-mouth-open',
       '执行脚本 · script-split-skirt',
       '工具 · layer.locate'
     ])

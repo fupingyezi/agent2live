@@ -14,7 +14,6 @@ interface ToolSpec {
 }
 
 export const TOOL_CATEGORY_LABELS: Record<ToolCategory, string> = {
-  dispatch: '派发',
   generate: '生成',
   inspect: '检查',
   locate: '定位',
@@ -26,7 +25,6 @@ export const TOOL_CATEGORY_LABELS: Record<ToolCategory, string> = {
 }
 
 const TOOL_SPECS: Record<string, ToolSpec> = {
-  'orchestration.dispatch': { category: 'dispatch', action: '派发', targets: ['label', 'task'] },
   'image.generate': { category: 'generate', action: '生成图片', targets: ['layerName', 'prompt'] },
   'image.inspect': { category: 'inspect', action: '检查图片', targets: [] },
   'image.observe': { category: 'inspect', action: '观察图片', targets: [] },
@@ -82,10 +80,6 @@ function truncate(value: string): string {
 
 function targetOf(name: string, args: Record<string, unknown> | null): string | null {
   if (args === null) return null
-  if (name === 'orchestration.dispatch') {
-    const value = textOf(args['label']) ?? textOf(args['task'])
-    return value === null ? null : truncate(firstLine(value))
-  }
   const spec = TOOL_SPECS[name]
   const fields = spec?.targets ?? GENERIC_TARGET_FIELDS
   for (const field of fields) {
@@ -111,15 +105,6 @@ export function toolCopy(name: string, args: Record<string, unknown> | null, pha
       target
     }
   }
-  if (name === 'orchestration.dispatch') {
-    const fallback = isActivePhase(phase) ? '正在派发子任务' : '派发子任务'
-    return {
-      label: target ?? fallback,
-      category: 'dispatch',
-      silent: false,
-      target
-    }
-  }
   const action = isActivePhase(phase) ? `正在${spec.action}` : spec.action
   return {
     label: target === null ? action : `${action} · ${target}`,
@@ -127,14 +112,6 @@ export function toolCopy(name: string, args: Record<string, unknown> | null, pha
     silent: SILENT_TOOLS.has(name),
     target
   }
-}
-
-function durationLabel(value: unknown): string | null {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null
-  const seconds = value / 1000
-  if (seconds < 10) return `${seconds.toFixed(1)}s`
-  if (seconds < 60) return `${String(Math.round(seconds))}s`
-  return `${String(Math.floor(seconds / 60))}m`
 }
 
 function shortText(value: unknown, limit = 80): string | null {
@@ -152,24 +129,7 @@ export function toolResultSummary(name: string, result: unknown): string | null 
     return detail === null ? `失败 · ${code}` : `失败 · ${code}（${detail}）`
   }
   const output = isRecord(result) && result['ok'] === true ? result['output'] : result
-  if (name === 'orchestration.dispatch' && isRecord(output)) {
-    const status = textOf(output['status'])
-    const statusText =
-      status === 'completed'
-        ? '完成'
-        : status === 'failed'
-          ? '失败'
-          : status === 'cancelled'
-            ? '已停止'
-            : status === 'unknown_outcome'
-              ? '结果未知'
-              : status
-    const duration = durationLabel(output['durationMs'])
-    const errorCode = textOf(output['errorCode'])
-    const parts = [statusText, duration].filter((value): value is string => value !== null)
-    if (parts.length === 0) return errorCode
-    return errorCode === null ? parts.join(' · ') : `${parts.join(' · ')} · ${errorCode}`
-  }
+
   if (isRecord(output)) {
     for (const field of ['summary', 'message', 'title']) {
       const value = shortText(output[field])

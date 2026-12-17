@@ -13,28 +13,6 @@ describe('toolCopy', () => {
     })
   })
 
-  it('uses the dispatch label and falls back to the task first line', () => {
-    expect(
-      toolCopy(
-        'orchestration.dispatch',
-        {
-          label: '生成 PSD 分层',
-          task: '按角色结构拆分图层。\n并保留透明背景。',
-          definitionId: 'live2d.psd.split'
-        },
-        'running'
-      )
-    ).toMatchObject({ label: '生成 PSD 分层', category: 'dispatch' })
-
-    expect(
-      toolCopy(
-        'orchestration.dispatch',
-        { definitionId: 'live2d.psd.split', task: '按角色结构拆分图层。\n第二行' },
-        'settled'
-      )
-    ).toMatchObject({ label: '按角色结构拆分图层。' })
-  })
-
   it('falls back to the tool id without exposing raw JSON', () => {
     expect(toolCopy('mcp.example.export@1', { path: '/tmp/secret.png' }, 'running')).toEqual({
       label: 'mcp.example.export@1',

@@ -34,6 +34,12 @@ export type RunEvent =
   | (RunEventBase & { type: 'tool-result'; callId: string; result: unknown })
   | (RunEventBase & { type: 'proposal'; schema: string; payload: unknown })
   | (RunEventBase & { type: 'child-result'; schema: string; payload: unknown })
+  | (RunEventBase & {
+      type: 'pipeline-stage'
+      stageId: string
+      status: 'running' | 'completed' | 'failed' | 'cancelled'
+      children: number
+    })
   | (RunEventBase & { type: 'external-summary'; summary: Record<string, unknown> | null })
   | (RunEventBase & { type: 'notice'; notice: RunNotice })
   | (RunEventBase & { type: 'usage'; inputTokens: number | null; outputTokens: number | null })
@@ -175,6 +181,27 @@ export function normalizeRunEvents(items: readonly AgentRunStreamItem[]): RunEve
           at
         })
         break
+      case 'pipeline.stage.started': {
+        const stageId = textOf(payload?.['stageId'])
+        if (stageId !== null) {
+          events.push({ type: 'pipeline-stage', stageId, status: 'running', children: 0, at })
+        }
+        break
+      }
+      case 'pipeline.stage.completed': {
+        const stageId = textOf(payload?.['stageId'])
+        const status = payload?.['status']
+        if (stageId !== null && (status === 'completed' || status === 'failed' || status === 'cancelled')) {
+          events.push({
+            type: 'pipeline-stage',
+            stageId,
+            status,
+            children: Array.isArray(payload?.['children']) ? payload['children'].length : 0,
+            at
+          })
+        }
+        break
+      }
       case 'child.result':
         events.push({
           type: 'child-result',

@@ -12,7 +12,7 @@ export interface RunGroup {
 
 export type RunSegment = { kind: 'node'; node: RunNode } | RunGroup
 
-const PROCESS_KINDS = new Set<RunNode['kind']>(['tool', 'dispatch', 'reasoning', 'notice'])
+const PROCESS_KINDS = new Set<RunNode['kind']>(['tool', 'stage', 'reasoning', 'notice'])
 
 function isProcessNode(node: RunNode): boolean {
   return PROCESS_KINDS.has(node.kind)
@@ -29,7 +29,7 @@ function countTools(members: readonly RunNode[]): Partial<Record<ToolCategory, n
   const counts: Partial<Record<ToolCategory, number>> = {}
   for (const member of members) {
     if (member.category === null) continue
-    if (member.kind !== 'tool' && member.kind !== 'dispatch') continue
+    if (member.kind !== 'tool' && member.kind !== 'stage') continue
     counts[member.category] = (counts[member.category] ?? 0) + 1
   }
   return counts

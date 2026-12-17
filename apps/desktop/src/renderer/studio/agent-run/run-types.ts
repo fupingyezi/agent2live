@@ -3,7 +3,6 @@ export type RunPhase = 'pending' | 'running' | 'settled' | 'failed' | 'cancelled
 
 /** 过程组归类只依赖工具身份，不依赖参数或结果内容。 */
 export type ToolCategory =
-  | 'dispatch'
   | 'generate'
   | 'inspect'
   | 'locate'

@@ -101,27 +101,28 @@ describe('projectRunNodes', () => {
     })
   })
 
-  it('attaches the dispatch result to the dispatch node instead of adding a child row', () => {
+  it('projects pipeline stage events into keyed stage nodes', () => {
     const events: AgentRunStreamItem[] = [
-      toolCall('call_dispatch', 'orchestration.dispatch', {
-        definitionId: 'live2d.psd.split',
-        label: '生成 PSD 分层',
-        task: '按角色结构拆成四层。',
-        context: { documentId: 'doc_1' }
-      }),
-      toolResult(
-        'call_dispatch',
+      durable('pipeline.stage.started', { kind: 'pipeline.stage.started', stageId: 'analyze' }, 10),
+      durable(
+        'pipeline.stage.completed',
         {
-          ok: true,
-          output: {
-            childRunId: 'run_child',
-            definitionId: 'live2d.psd.split',
-            status: 'completed',
-            durationMs: 4_200,
-            errorCode: null
-          }
+          kind: 'pipeline.stage.completed',
+          stageId: 'analyze',
+          status: 'completed',
+          children: [
+            {
+              slotId: 'slot.a',
+              childRunId: 'run_a',
+              definitionId: 'test.child',
+              definitionVersion: '1.0.0',
+              status: 'completed',
+              resultHash: null,
+              errorCode: null
+            }
+          ]
         },
-        30
+        20
       )
     ]
 
@@ -129,11 +130,11 @@ describe('projectRunNodes', () => {
 
     expect(nodes).toHaveLength(1)
     expect(nodes[0]).toMatchObject({
-      key: 'tool:call_dispatch',
-      kind: 'dispatch',
+      key: 'stage:analyze',
+      kind: 'stage',
       phase: 'settled',
-      title: '生成 PSD 分层',
-      detail: '完成 · 4.2s'
+      title: '阶段 · analyze',
+      detail: '1 个子任务'
     })
   })
 
