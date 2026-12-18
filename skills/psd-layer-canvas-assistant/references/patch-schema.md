@@ -5,19 +5,37 @@
 
 ## 宿主算子
 
+- `layer.reference`：输入 `documentId` 与可选的 `region`（原画画布坐标 `[x0, y0, x1, y1]`，
+  缺省整张画布）；返回 `live2d-layer-reference/1`（`assetId`、`width`、`height`、
+  `sourceAssetId`、`sourceWidth`、`sourceHeight`、`region`），裁剪图单边不超过 1024，来源
+  `live2d-layer-reference:<documentId>`。只作查看证据，不能进入声明式操作。
 - `layer.intersect_mask`：输入 `documentId`、`layerId`、`maskAssetId`、`selectionLayerId`；
   返回 `live2d-mask-intersection/1`（`maskAssetId`、`origin`、`bbox`、`pixelCount`、
-  `coverage`、`outsideRatio`）。mask 资产画布是目标图层 bbox 尺寸。
-- `layer.split_by_color`：输入 `documentId`、`layerId`、`maskAssetId`（null 表示整层）、
+  `coverage`、`outsideRatio`）。mask 资产画布是目标图层 bbox 尺寸；选区是引导参考，只有走
+  `layer.split_by_color` 逃生舱时才把它当切割范围。
+- `layer.split_by_occlusion`：输入 `documentId`、`layerId`、`referenceLayerId`、`frontRegion`
+  （`overlap` | `outside`）、可选的 `generatedAssetId`、`featherRadius`、`minRegionArea`。
+  边界由参照层不透明 alpha 轮廓确定性给出，不接受像素坐标。返回 `live2d-layer-split/1`：
+  `fragments[0]`（slot `a`）为前片、`fragments[1]`（slot `b`）为后片；每片段带
+  `pixelAssetId/previewAssetId/maskAssetId/bbox/contentBbox/pixelCount`。`generatedAssetId`
+  宽高必须等于目标层 bbox，用于填补后片原始像素为空的区域。
+- `layer.split_by_color`：逃生舱。输入 `documentId`、`layerId`、`maskAssetId`（null 表示整层）、
   `strategy`（`ciede2000` | `luma`）以及可缺省的 `threshold`、`initCluster`、
   `minRegionArea`、`featherRadius`。`luma` 策略拒绝 `initCluster`；`ciede2000` threshold ≤100，
   `luma` threshold ≤255。默认值来自本地实测常量表。
-- 返回 `live2d-layer-split/1`：`width`、`height` 与两个 `a/b` 片段；每片段带
-  `pixelAssetId/previewAssetId/maskAssetId/bbox/contentBbox/pixelCount`。所有片段资产画布固定为
-  原图层 bbox 尺寸并透明补边，`maskAssetId` 使用目标图层本地尺寸。
+- 所有拆分算子返回 `live2d-layer-split/1`：`width`、`height` 与两个 `a/b` 片段；所有片段
+  资产画布固定为原图层 bbox 尺寸并透明补边，`maskAssetId` 使用目标图层本地尺寸。
 - 像素/预览来源为 `live2d-layer-asset:<runId>`，mask 来源为 `live2d-layer-mask:<runId>`。
-- 算子失败码：`LAYER_SPLIT_UNSUPPORTED`、`NO_REGION`、`MASK_OUTSIDE`、`ASSET_INVALID`、
+- 算子失败码：`NO_REFERENCE_CONTOUR`、`BOUNDARY_INVALID`、`MISSING_PIXELS_UNSUPPORTED`、
+  `LAYER_SPLIT_UNSUPPORTED`、`NO_REGION`、`MASK_OUTSIDE`、`ASSET_INVALID`、
   `LAYER_OPERATION_INVALID`；失败时返回 `operations: []` 并说明原因。
+
+## 脚本返回
+
+脚本子 run 输出 `live2d-layer-script/3`：`operations`、`previewAssetIds`、可选的
+`boundaryBasis` 与 `summary`。`boundaryBasis` 每项记录 `targetLayerId`、`referenceLayerId`、
+`frontRegion` 与 `basis`（参照轮廓依据）；使用 `layer.split_by_occlusion` 时必须填写，验证
+阶段会与遮挡推断结论核对，超出选区的变化也要靠它说明依据。
 
 ## 修改提案
 

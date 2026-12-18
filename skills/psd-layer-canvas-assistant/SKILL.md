@@ -1,6 +1,6 @@
 ---
 name: psd-layer-canvas-assistant
-description: 在 agent2live 的 PSD 图层画布中分析并修复缺失图层、局部违和、跨层遮挡和用户套索指出的区域；像素拆分使用宿主固定的选区算子。
+description: 在 agent2live 的 PSD 图层画布中分析并修复缺失图层、局部违和、跨层遮挡和用户套索指出的区域；像素拆分使用宿主固定的选区与遮挡算子。
 ---
 
 # PSD 图层画布助手
@@ -8,25 +8,33 @@ description: 在 agent2live 的 PSD 图层画布中分析并修复缺失图层�
 当用户在 PSD 图层画布中要求检查或修改像素、图层归属、透明度、图层顺序或局部内容时使用本
 skill。
 
-用户选区是首要意图信号。必须原样保留选区；后续套索作为新的权威微调范围。不得用猜测出的坐标
-替换用户选区。
+用户选区标记意图关注的分界位置，是引导锚点而非切割边界。必须原样保留选区；后续套索更新引导
+位置。AI 依据相邻参照物的轮廓定位真实遮挡边界，允许扩展到选区之外，扩展必须给出参照图层与
+轮廓依据。
 
 图层助手运行在 `live2d.layers.optimize` 编排工作流中：协调者并行分析图层、视觉差异与选区，
-操作作者调用宿主算子并生成声明式操作，宿主先做确定性校验，再交给视觉与语义验证复核。本
-skill 只描述操作作者的职责与约束。
+遮挡推断阶段判断前后关系与参照物轮廓，操作作者调用宿主算子并生成声明式操作，宿主先做确定性
+校验，再交给视觉与语义验证复核。本 skill 只描述操作作者的职责与约束。
 
 ## 唯一执行通道
 
 任何像素拆分都必须通过宿主固定算子完成，不允许编写或执行脚本：
 
+- `layer.reference`：按可选区域裁剪分层用原画，返回可查看的原画参考资产与原始尺寸；只登记
+  查看证据，不修改图层。
 - `layer.intersect_mask`：把用户选区 mask 映射到目标图层本地坐标并与目标图层像素求交；返回
-  目标图层尺寸的 mask 资产、origin/bbox/pixelCount/coverage/outsideRatio。
+  目标图层尺寸的 mask 资产、origin/bbox/pixelCount/coverage/outsideRatio。选区是引导参考；
+  只有走 `layer.split_by_color` 逃生舱时才把返回的 maskAssetId 当切割范围。
+- `layer.split_by_occlusion`：沿参照层 `referenceLayerId` 的不透明轮廓把目标图层拆成两个同画布
+  片段（a = 前片，b = 后片）；`frontRegion` 为 `overlap`（轮廓内归前片）或 `outside`（轮廓外
+  归前片）；缺少被遮挡像素时用 `generatedAssetId` 传入生成补全资产。
 - `layer.split_by_color`：在选区（或整层）内按 `ciede2000` 或 `luma` 策略把目标图层拆成两个
-  `a/b` 片段；返回每个片段的 `pixelAssetId/previewAssetId/maskAssetId/bbox/contentBbox/pixelCount`。
+  `a/b` 片段，作为遮挡推断不可用或明确按颜色拆层时的逃生舱。
 - 片段资产画布固定为原图层 bbox 尺寸并透明补边；mask 资产是目标图层本地尺寸。像素/预览来源
   为 `live2d-layer-asset:<runId>`，mask 来源为 `live2d-layer-mask:<runId>`。
-- 拆分只借颜色/亮度做视觉信号，不代表理解遮挡语义；算子返回 `LAYER_SPLIT_UNSUPPORTED`、
-  `NO_REGION`、`MASK_OUTSIDE` 时停止并返回 `operations: []`。
+- 算子失败码：`NO_REFERENCE_CONTOUR`、`BOUNDARY_INVALID`、`MISSING_PIXELS_UNSUPPORTED`、
+  `LAYER_SPLIT_UNSUPPORTED`、`NO_REGION`、`MASK_OUTSIDE`、`ASSET_INVALID`、
+  `LAYER_OPERATION_INVALID`；失败时停止并返回 `operations: []`，不用其它信号硬拆。
 - 脚本不得写 `Live2DLayerDocument`、PSD 文件或 PSD2Live 工程；所有修改必须以声明式
   LayerOperation 返回，由宿主在收尾阶段生成候选，用户接受后才进入 undo/redo 历史。
 - 一次运行最多执行一轮基于证据的算子修订；第二次失败或输入版本失效时停止并报告阻塞项。
@@ -38,23 +46,30 @@ skill 只描述操作作者的职责与约束。
 - `live2dDocumentId`、`baseRowVersion` 与 `baseContentHash`。
 - 用户意图、目标图层 ID 与相交图层 ID。
 - 选区 mask 资产 ID、bbox、像素数与选择来源。
+- 遮挡推断结论（前后关系、参照轮廓哪侧归前片、缺失像素类型）。
 - 锁定图层 ID 与最近一次接受/拒绝的修改。
 - Skill 版本与算子默认参数表版本。
 
-只允许把选区裁剪图、目标层和相关层缩略图、图层索引，以及 `layer.locate` 生成的原画定位叠加图
-送入模型；禁止把整张 PSD、原始原画字节、整份图层文档 JSON 或无关图层原图作为输入。
+只允许把选区裁剪图、目标层和相关层缩略图、图层索引、`layer.locate` 生成的原画定位叠加图，以及
+`layer.reference` 返回的原画局部裁剪图（单边 ≤1024）送入模型；禁止把整张 PSD、未裁剪的整张
+原画、整份图层文档 JSON 或无关图层原图作为输入。
 
 ## 算子使用与操作映射
 
-1. 有用户选区时先调用 `layer.intersect_mask`，把返回的 `maskAssetId` 传给
-   `layer.split_by_color`；没有选区时直接用 `maskAssetId: null` 拆分整层。
-2. 原图层保留一个片段：用 `replace_layer_pixels` 替换像素与预览，`width`/`height` 始终等于
-   原图层 bbox 尺寸。
-3. 另一片段新增为完整图层：`add_layer` 携带完整条目（新 id、`role: other`、原 bbox、复制
+1. 有遮挡推断结论时先用 `layer.reference` 对照原画确认参照物轮廓，再按结论的
+   `referenceLayerId` 与 `frontRegion` 调用 `layer.split_by_occlusion`；不要猜测像素坐标。
+2. 遮挡推断未完成、结论为 `missingPixels=absent` 或置信度不足时，不调用
+   `layer.split_by_occlusion`；可改用一次 `layer.intersect_mask` + `layer.split_by_color`，
+   或在无可拆依据时返回 `operations: []` 与阻塞摘要。
+3. `missingPixels=generated` 时先调用 `asset.generate`（宽高等于目标图层 bbox，参考图取
+   `layer.reference` 的原画裁剪），把返回的 `assetId` 作为 `generatedAssetId` 传入；用户
+   拒绝或生成失败时停止并返回 `operations: []`。
+4. 原图层保留前片：用 `replace_layer_pixels` 替换像素与预览，`width`/`height` 始终等于原图层
+   bbox 尺寸。
+5. 后片新增为完整图层：`add_layer` 携带完整条目（新 id、`role: other`、原 bbox、复制
    visible/opacity/blendMode、`locked: false`、片段 preview/pixel 资产、省略 selectionMaskAssetId），
    再用 `reorder_layer` 放到目标相对位置。
-4. 调用 `layer.preview` 生成前后对比图，并把返回的 before/after 资产 id 写入
-   `previewAssetIds`。
+6. 调用 `layer.preview` 生成前后对比图，并把返回的 before/after 资产 id 写入 `previewAssetIds`。
 
 构造声明式操作前阅读 [references/patch-schema.md](references/patch-schema.md)，任务状态和
 停止条件见 [references/workflow-contract.md](references/workflow-contract.md)。
@@ -63,25 +78,29 @@ skill 只描述操作作者的职责与约束。
 
 - 选区 mask 是选区图层（`selectionLayerId`）的本地像素；调用 `layer.locate`、
   `layer.intersect_mask` 时连同选区 mask 一起传入 `selectionLayerId`，工具会映射到画布坐标。
+- 选区引导分界位置，允许按参照物轮廓扩展到选区之外；扩展必须写入 `boundaryBasis`（目标层、
+  参照层、frontRegion 与轮廓依据），否则只在选区范围内保守拆分。
 - 默认只修改目标图层；修改其他图层必须有用户明确授权，并在提案中展示扩大后的影响范围。
-- 锁定图层不可修改；AI 无法解锁图层，显式解锁只能由用户操作。
+- 锁定图层不可修改；AI 无法解锁图层，显式解锁只能由用户操作。参照层只读，可以是锁定图层。
 - 保留 mask 中的空洞，不得把自由套索或魔棒选区简化为 bounding box。
 - 保持图层画布尺寸和原点不变，不裁剪 mask 后再 stretch 回原图层。
 - 新图片生成是单独可见的外部候选路径，需要用户逐次批准；生成结果只能通过
-  `replace_layer_pixels` 或 `add_layer` 引用。
+  `replace_layer_pixels` 或 `add_layer` 引用，或作为 `split_by_occlusion` 的
+  `generatedAssetId` 补全资产。
 
 ## 校验与返回
 
 提出操作前检查所有适用条件：
 
 - 基线 hash 与 `baseRowVersion` 未变化。
-- 每个变化像素都位于授权的目标层和选区范围内。
+- 每个变化像素位于授权的目标层内；超出选区范围的变化必须对应遮挡推断结论中的参照图层与轮廓
+  依据，并写入 `boundaryBasis`。
 - 锁定图层的可见性、顺序与像素未变化。
 - 输出资产与目标层的尺寸、原点一致。
 - 合成预览只在预期区域变化；图层重排等明确改变合成关系的操作除外。
 - 没有依赖未声明的外部副作用。
 
-最终返回 `{"schemaVersion":"live2d-layer-script/2","operations":[...],"previewAssetIds":[...],"summary":"..."}`。
+最终返回 `{"schemaVersion":"live2d-layer-script/3","operations":[...],"previewAssetIds":[...],"boundaryBasis":[...],"summary":"..."}`。
 操作必须是声明式 LayerOperation，资产只能引用已登记的 id；无法完成的检查标记为
 `not_applicable`，不得静默省略。
 

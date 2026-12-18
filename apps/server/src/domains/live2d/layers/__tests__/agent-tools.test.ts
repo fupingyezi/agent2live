@@ -7,6 +7,7 @@ import {
   inspectSelectionMask,
   layerSelectionInspectInputSchema,
   readLayerDocumentSummary,
+  referenceArtImage,
   type LayerAgentToolDeps,
   type LayerAssetGenerateCallbackDeps
 } from '../agent-tools'
@@ -314,3 +315,88 @@ describe('layer pixel access', () => {
     expect(ingested[0]?.bytes.byteLength).toBeGreaterThan(0)
   })
 })
+
+describe('referenceArtImage', () => {
+  it('crops the original artwork into a bounded reference asset', async () => {
+    const { deps, ingested } = await referenceSourceDeps()
+    const result = await referenceArtImage(deps, {
+      documentId: 'doc_layers',
+      region: [2, 3, 12, 13]
+    })
+    expect(result).toMatchObject({
+      schemaVersion: 'live2d-layer-reference/1',
+      documentId: 'doc_layers',
+      assetId: 'ast_reference',
+      width: 10,
+      height: 10,
+      sourceAssetId: 'ast_source',
+      sourceWidth: 20,
+      sourceHeight: 30,
+      region: [2, 3, 12, 13]
+    })
+    expect(ingested[0]?.sourceRef).toBe('live2d-layer-reference:doc_layers')
+    expect(ingested[0]?.bytes.byteLength).toBeGreaterThan(0)
+  })
+
+  it('rejects missing source art and out-of-bounds regions', async () => {
+    const missing = await referenceSourceDeps({ boardArt: null })
+    await expect(
+      referenceArtImage(missing.deps, { documentId: 'doc_layers', region: [0, 0, 4, 4] })
+    ).rejects.toMatchObject({
+      code: 'REQUEST_INVALID',
+      details: { reason: expect.stringContaining('source art is not available') }
+    })
+    const present = await referenceSourceDeps()
+    await expect(
+      referenceArtImage(present.deps, { documentId: 'doc_layers', region: [0, 0, 40, 40] })
+    ).rejects.toMatchObject({
+      code: 'REQUEST_INVALID',
+      details: { reason: expect.stringContaining('reference region') }
+    })
+  })
+})
+
+async function referenceSourceDeps(options: { boardArt?: string | null } = {}) {
+  const sourceBytes = await sharp({
+    create: { width: 20, height: 30, channels: 4, background: { r: 120, g: 80, b: 40, alpha: 1 } }
+  })
+    .png()
+    .toBuffer()
+  const ingested: Array<{ bytes: Buffer; sourceRef: string }> = []
+  const documents = {
+    get() {
+      return { id: 'doc_layers', kind: 'layers', live2dProjectVersionId: 'ver_1', state: layerState() }
+    },
+    listVersionDocuments() {
+      return [
+        {
+          id: 'doc_prep',
+          kind: 'preparation',
+          state: options.boardArt === null ? {} : { boardArtAssetId: options.boardArt ?? 'ast_source' }
+        }
+      ]
+    }
+  } as unknown as LayerAgentToolDeps['documents']
+  const assets = {
+    openContent(assetId: string) {
+      expect(assetId).toBe('ast_source')
+      return {
+        asset: { id: assetId, mediaType: 'image/png', width: 20, height: 30 },
+        bytes: sourceBytes
+      }
+    },
+    async ingestGenerated(input: { bytes: Buffer; sourceRef: string; mimeType: string }) {
+      ingested.push({ bytes: input.bytes, sourceRef: input.sourceRef })
+      const metadata = await sharp(input.bytes).metadata()
+      return {
+        asset: {
+          id: 'ast_reference',
+          mediaType: input.mimeType,
+          width: metadata.width,
+          height: metadata.height
+        }
+      }
+    }
+  } as unknown as LayerAgentToolDeps['assets']
+  return { deps: { documents, assets }, ingested }
+}

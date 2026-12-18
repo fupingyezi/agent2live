@@ -5,11 +5,17 @@ import {
   layerIntersectMaskInputSchema,
   layerMaskIntersectionSchema,
   layerOperationsSchema,
+  layerReferenceInputSchema,
+  layerReferenceResultSchema,
   layerSplitByColorInputSchema,
   layerSplitByColorResultSchema,
+  layerSplitByOcclusionInputSchema,
+  layerSplitByOcclusionResultSchema,
   live2dLayerDocumentStateSchema,
   validateLayerOperations,
   type LayerOperation,
+  type LayerReferenceInput,
+  type LayerReferenceResult,
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
@@ -30,7 +36,8 @@ import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { locateLayerOnArtwork, layerLocateInputSchema, layerLocateResultSchema } from './locate'
 import type { LayerPreviewService } from './preview-service'
 import { generateValidatedImages } from '../../../application/agent/image-provider'
-import { intersectLayerMask, splitLayerByColor } from './split-operator'
+import { sourceArtAssetIdOf } from '../preparation/layer-art'
+import { intersectLayerMask, splitLayerByColor, splitLayerByOcclusion } from './split-operator'
 
 export const LIVE2D_LAYER_AGENT_TOOL_VERSION = '1.0.0'
 
@@ -46,9 +53,13 @@ export const LAYER_ASSET_GENERATE_TOOL_ID = 'asset.generate'
 
 export const LAYER_CROP_TOOL_ID = 'layer.crop'
 
+export const LAYER_REFERENCE_TOOL_ID = 'layer.reference'
+
 export const LAYER_INTERSECT_MASK_TOOL_ID = 'layer.intersect_mask'
 
 export const LAYER_SPLIT_BY_COLOR_TOOL_ID = 'layer.split_by_color'
+
+export const LAYER_SPLIT_BY_OCCLUSION_TOOL_ID = 'layer.split_by_occlusion'
 
 const entityIdSchema = z.string().min(1).max(64)
 
@@ -70,6 +81,9 @@ const GENERATE_MAX_OUTPUT_BYTES = 8 * 1024
 
 /** 单次生成只接受一张图片，尺寸与目标图层包围盒的常见上限一致。 */
 const GENERATE_MAX_EDGE = 2048
+
+/** 原画参考裁剪与图层裁剪/定位叠加图同档位：1024 足够分辨轮廓，单张仍在可控体积。 */
+const REFERENCE_MAX_EDGE = 1024
 
 /** 选区 mask 是选区图层的本地像素；4096² 已覆盖常见立绘尺寸，更大的资产不进入逐像素扫描。 */
 const MAX_MASK_PIXELS = 16_777_216
@@ -307,6 +321,67 @@ export async function cropLayerImage(
     schemaVersion: 'live2d-layer-crop/1',
     documentId: document.id,
     layerId: item.id,
+    assetId: ingested.asset.id,
+    width,
+    height,
+    sourceAssetId,
+    sourceWidth,
+    sourceHeight,
+    region
+  }
+}
+
+/**
+ * 原画参考裁剪：只登记查看用证据资产，不改图层像素；原画缺失或区域越界返回请求错误，
+ * 让模型退回去用定位叠加图或目标层缩略图。
+ */
+export async function referenceArtImage(
+  deps: Pick<LayerAgentToolDeps, 'documents' | 'assets'>,
+  input: LayerReferenceInput
+): Promise<LayerReferenceResult> {
+  const document = deps.documents.get(input.documentId)
+  if (document.kind !== 'layers') {
+    throw new AppError('REQUEST_INVALID', { reason: 'layer.reference requires a layers document' })
+  }
+  const sourceAssetId = sourceArtAssetIdOf(deps.documents, document.live2dProjectVersionId)
+  if (sourceAssetId === null) {
+    throw new AppError('REQUEST_INVALID', { reason: 'source art is not available' })
+  }
+  const source = deps.assets.openContent(sourceAssetId)
+  const metadata = await sharp(source.bytes, { failOn: 'error' }).metadata()
+  const sourceWidth = metadata.width ?? 0
+  const sourceHeight = metadata.height ?? 0
+  if (sourceWidth <= 0 || sourceHeight <= 0) {
+    throw new AppError('REQUEST_INVALID', { reason: 'source art has no dimensions' })
+  }
+  const region = input.region ?? [0, 0, sourceWidth, sourceHeight]
+  if (
+    region[0] >= region[2] ||
+    region[1] >= region[3] ||
+    region[2] > sourceWidth ||
+    region[3] > sourceHeight
+  ) {
+    throw new AppError('REQUEST_INVALID', { reason: 'reference region is outside the source art' })
+  }
+  const cropWidth = region[2] - region[0]
+  const cropHeight = region[3] - region[1]
+  const fit = Math.min(1, REFERENCE_MAX_EDGE / Math.max(cropWidth, cropHeight))
+  const width = Math.max(1, Math.round(cropWidth * fit))
+  const height = Math.max(1, Math.round(cropHeight * fit))
+  const bytes = await sharp(source.bytes, { failOn: 'error' })
+    .extract({ left: region[0], top: region[1], width: cropWidth, height: cropHeight })
+    .resize(width, height, { fit: 'fill' })
+    .png()
+    .toBuffer()
+  const ingested = await deps.assets.ingestGenerated({
+    bytes,
+    mimeType: 'image/png',
+    sourceRef: `live2d-layer-reference:${document.id}`,
+    modelRef: `live2d-layer-reference@${width}x${height}`
+  })
+  return {
+    schemaVersion: 'live2d-layer-reference/1',
+    documentId: document.id,
     assetId: ingested.asset.id,
     width,
     height,
@@ -701,6 +776,60 @@ function createCropLayerTool(input: LayerAgentToolDeps): ToolHandle {
   )
 }
 
+function createReferenceLayerTool(input: LayerAgentToolDeps): ToolHandle {
+  return defineTool(
+    {
+      id: LAYER_REFERENCE_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description:
+        '按可选区域裁剪分层用原画，返回可查看的原画参考资产与原始尺寸；只登记查看证据，不修改图层。',
+      inputSchema: layerReferenceInputSchema,
+      outputSchema: layerReferenceResultSchema,
+      sideEffect: 'proposal',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, LAYER_REFERENCE_TOOL_ID),
+      timeoutMs: previewTimeoutMs,
+      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+      concurrency: 'safe',
+      mediaOutputs: (output) => {
+        const parsed = layerReferenceResultSchema.safeParse(output)
+        if (!parsed.success) return []
+        return [{ assetId: parsed.data.assetId, mimeType: 'image/png' as const, label: '原画参考' }]
+      }
+    },
+    async (value) => referenceArtImage(input, value)
+  )
+}
+
+function createSplitByOcclusionTool(input: LayerAgentToolDeps): ToolHandle {
+  return defineTool(
+    {
+      id: LAYER_SPLIT_BY_OCCLUSION_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description:
+        '沿参照物图层的不透明轮廓把目标图层拆成前片（a）与后片（b）两个同画布片段，可用生成补全资产填补被遮挡侧。',
+      inputSchema: layerSplitByOcclusionInputSchema,
+      outputSchema: layerSplitByOcclusionResultSchema,
+      sideEffect: 'proposal',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, LAYER_SPLIT_BY_OCCLUSION_TOOL_ID),
+      timeoutMs: 120_000,
+      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+      concurrency: 'safe',
+      mediaOutputs: (output) => {
+        const parsed = layerSplitByOcclusionResultSchema.safeParse(output)
+        if (!parsed.success) return []
+        return parsed.data.fragments.map((fragment) => ({
+          assetId: fragment.previewAssetId,
+          mimeType: 'image/png' as const,
+          label: fragment.slot === 'a' ? '遮挡前片' : '遮挡后片'
+        }))
+      }
+    },
+    async (value, context: ToolContext) => splitLayerByOcclusion(input, value, { runId: context.runId })
+  )
+}
+
 function createLayerOperatorToolHandles(input: LayerAgentToolDeps): readonly ToolHandle[] {
   const intersectMask = defineTool(
     {
@@ -758,7 +887,7 @@ function createLayerOperatorToolHandles(input: LayerAgentToolDeps): readonly Too
     async (value, context: ToolContext) => splitLayerByColor(input, value, { runId: context.runId })
   )
 
-  return [intersectMask, splitByColor]
+  return [intersectMask, splitByColor, createSplitByOcclusionTool(input)]
 }
 
 /**
@@ -918,6 +1047,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
     previewLayer,
     generateAsset,
     createCropLayerTool(input),
+    createReferenceLayerTool(input),
     ...createLayerOperatorToolHandles(input)
   ]
 }

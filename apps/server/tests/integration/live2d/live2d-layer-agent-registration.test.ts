@@ -9,9 +9,11 @@ import {
   LAYER_LOCATE_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
   LAYER_CROP_TOOL_ID,
+  LAYER_REFERENCE_TOOL_ID,
   LAYER_ASSET_GENERATE_TOOL_ID,
   LAYER_INTERSECT_MASK_TOOL_ID,
   LAYER_SPLIT_BY_COLOR_TOOL_ID,
+  LAYER_SPLIT_BY_OCCLUSION_TOOL_ID,
   createLayerAgentToolHandles,
   type LayerAgentToolDeps
 } from '../../../src/domains/live2d/layers/agent-tools'
@@ -23,11 +25,13 @@ import {
   LIVE2D_LAYERS_ANALYZE_ID,
   LIVE2D_LAYERS_DECOMPOSE_ID,
   LIVE2D_LAYERS_IMPORT_PSD_ID,
+  LIVE2D_LAYERS_OCCLUSION_ID,
   LIVE2D_LAYERS_OPTIMIZE_ID,
   LIVE2D_LAYERS_SCRIPT_ID,
   LIVE2D_LAYERS_VERIFY_ID,
   live2dLayerAgentDefinitions,
   live2dLayerAnalyzeDefinition,
+  live2dLayerOcclusionDefinition,
   live2dLayerOptimizeDefinition,
   live2dLayerScriptDefinition,
   live2dLayerVerifyDefinition
@@ -108,13 +112,14 @@ function fakeToolDeps(): LayerAgentToolDeps {
 }
 
 describe('live2d layer agent definitions', () => {
-  it('validates tool workflows, one pipeline and three child definitions', () => {
+  it('validates tool workflows, one pipeline and four child definitions', () => {
     const ids = live2dLayerAgentDefinitions.map((definition) => definition.id)
     expect(ids).toEqual([
       LIVE2D_LAYERS_IMPORT_PSD_ID,
       LIVE2D_LAYERS_DECOMPOSE_ID,
       LIVE2D_LAYERS_OPTIMIZE_ID,
       LIVE2D_LAYERS_ANALYZE_ID,
+      LIVE2D_LAYERS_OCCLUSION_ID,
       LIVE2D_LAYERS_SCRIPT_ID,
       LIVE2D_LAYERS_VERIFY_ID
     ])
@@ -128,6 +133,10 @@ describe('live2d layer agent definitions', () => {
       limits: { tokenBudget: 500_000 },
       allowedChildren: [
         { definitionId: LIVE2D_LAYERS_ANALYZE_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
+        {
+          definitionId: LIVE2D_LAYERS_OCCLUSION_ID,
+          definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION
+        },
         { definitionId: LIVE2D_LAYERS_SCRIPT_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
         { definitionId: LIVE2D_LAYERS_VERIFY_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION }
       ]
@@ -136,6 +145,7 @@ describe('live2d layer agent definitions', () => {
     expect('allowedTools' in live2dLayerOptimizeDefinition).toBe(false)
     for (const child of [
       live2dLayerAnalyzeDefinition,
+      live2dLayerOcclusionDefinition,
       live2dLayerScriptDefinition,
       live2dLayerVerifyDefinition
     ]) {
@@ -146,15 +156,6 @@ describe('live2d layer agent definitions', () => {
     expect(live2dLayerAgentDefinitions.map((definition) => definition.id)).toEqual(
       expect.arrayContaining(ids)
     )
-  })
-
-  it('bounds analysts by wall time and tokens instead of tool call counts', () => {
-    expect(live2dLayerAnalyzeDefinition.limits).toMatchObject({
-      maxWallTimeMs: 180_000,
-      contextBudgetTokens: 64_000
-    })
-    expect(live2dLayerAnalyzeDefinition.limits).not.toHaveProperty('maxToolCalls')
-    expect(live2dLayerAnalyzeDefinition.limits).not.toHaveProperty('maxSteps')
   })
 
   it('binds the script child to the versioned layer skill with a matching tool allowlist', async () => {
@@ -182,7 +183,9 @@ describe('live2d layer agent definitions', () => {
     const instructions = skillText('SKILL.md')
     expect(instructions).toContain('layer.intersect_mask')
     expect(instructions).toContain('layer.split_by_color')
-    expect(instructions).toContain('live2d-layer-script/2')
+    expect(instructions).toContain('layer.reference')
+    expect(instructions).toContain('layer.split_by_occlusion')
+    expect(instructions).toContain('live2d-layer-script/3')
     expect(instructions).not.toContain('sandbox.execute_script')
     const patchSchema = skillText('references/patch-schema.md')
     expect(patchSchema).toContain('operations')
@@ -200,6 +203,17 @@ describe('live2d layer agent definitions', () => {
   })
 })
 
+describe('live2d layer analyst budgets', () => {
+  it('bounds analysts by wall time and tokens instead of tool call counts', () => {
+    expect(live2dLayerAnalyzeDefinition.limits).toMatchObject({
+      maxWallTimeMs: 180_000,
+      contextBudgetTokens: 64_000
+    })
+    expect(live2dLayerAnalyzeDefinition.limits).not.toHaveProperty('maxToolCalls')
+    expect(live2dLayerAnalyzeDefinition.limits).not.toHaveProperty('maxSteps')
+  })
+})
+
 describe('live2d layer agent tools', () => {
   it('declares read tools, proposal previews and an approval-gated generator', () => {
     const handles = createLayerAgentToolHandles(fakeToolDeps())
@@ -210,8 +224,10 @@ describe('live2d layer agent tools', () => {
       LAYER_PREVIEW_TOOL_ID,
       LAYER_ASSET_GENERATE_TOOL_ID,
       LAYER_CROP_TOOL_ID,
+      LAYER_REFERENCE_TOOL_ID,
       LAYER_INTERSECT_MASK_TOOL_ID,
-      LAYER_SPLIT_BY_COLOR_TOOL_ID
+      LAYER_SPLIT_BY_COLOR_TOOL_ID,
+      LAYER_SPLIT_BY_OCCLUSION_TOOL_ID
     ])
     const specs = handles.map((handle) => toolSpecOfHandle(handle))
     expect(specs[0]).toMatchObject({
@@ -249,7 +265,7 @@ describe('live2d layer agent tools', () => {
       concurrency: 'safe',
       scope: { kinds: ['live2dDocument'], requiresBase: true }
     })
-    for (const index of [6, 7]) {
+    for (const index of [6, 7, 8, 9]) {
       expect(specs[index]).toMatchObject({
         sideEffect: 'proposal',
         approval: 'never',
@@ -265,8 +281,12 @@ describe('live2d layer agent tools', () => {
 
 describe('live2d layer operator registration', () => {
   it('removes sandbox tools from the script child and registers the host operators', async () => {
+    expect(live2dLayerScriptDefinition.allowedTools).toContain(LAYER_REFERENCE_TOOL_ID)
     expect(live2dLayerScriptDefinition.allowedTools).toContain(LAYER_INTERSECT_MASK_TOOL_ID)
     expect(live2dLayerScriptDefinition.allowedTools).toContain(LAYER_SPLIT_BY_COLOR_TOOL_ID)
+    expect(live2dLayerScriptDefinition.allowedTools).toContain(LAYER_SPLIT_BY_OCCLUSION_TOOL_ID)
+    expect(live2dLayerOcclusionDefinition.allowedTools).toContain(LAYER_REFERENCE_TOOL_ID)
+    expect(live2dLayerVerifyDefinition.allowedTools).toContain(LAYER_REFERENCE_TOOL_ID)
     expect(live2dLayerScriptDefinition.allowedTools).not.toContain('sandbox.execute_script')
     expect(live2dLayerScriptDefinition.allowedTools).not.toContain('sandbox.append_script')
     expect('allowedTools' in live2dLayerOptimizeDefinition).toBe(false)
@@ -282,9 +302,17 @@ describe('live2d layer operator registration', () => {
       expect(ctx.services.agent.sideEffectOf(LAYER_ASSET_GENERATE_TOOL_ID)).toBe('external')
       expect(ctx.services.agent.sideEffectOf(LAYER_INTERSECT_MASK_TOOL_ID)).toBe('proposal')
       expect(ctx.services.agent.sideEffectOf(LAYER_SPLIT_BY_COLOR_TOOL_ID)).toBe('proposal')
+      expect(ctx.services.agent.sideEffectOf(LAYER_REFERENCE_TOOL_ID)).toBe('proposal')
+      expect(ctx.services.agent.sideEffectOf(LAYER_SPLIT_BY_OCCLUSION_TOOL_ID)).toBe('proposal')
       const domain = createLive2DHostDomain({ documents: ctx.services.live2dDocuments })
       const ids = domain.definitions.map((definition) => definition.id)
-      expect(ids).toEqual(expect.arrayContaining([LIVE2D_LAYERS_OPTIMIZE_ID, LIVE2D_LAYERS_ANALYZE_ID]))
+      expect(ids).toEqual(
+        expect.arrayContaining([
+          LIVE2D_LAYERS_OPTIMIZE_ID,
+          LIVE2D_LAYERS_ANALYZE_ID,
+          LIVE2D_LAYERS_OCCLUSION_ID
+        ])
+      )
       expect(new Set(ids).size).toBe(ids.length)
     } finally {
       await ctx.close()

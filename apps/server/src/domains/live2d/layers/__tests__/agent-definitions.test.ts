@@ -3,6 +3,7 @@ import { hashCanonical, live2dLayerAgentProposalSchema } from '@agent2live/contr
 import type { PipelineChildResult, PipelineContext, PipelineAgentRequest } from '@agent2live/agent-runtime'
 import {
   live2dLayerAnalyzeDefinition,
+  live2dLayerOcclusionDefinition,
   live2dLayerOptimizeDefinition,
   live2dLayerScriptDefinition,
   live2dLayerVerifyDefinition
@@ -89,9 +90,27 @@ function analysisPayload(): Record<string, unknown> {
   }
 }
 
+function occlusionPayload(): Record<string, unknown> {
+  return {
+    schemaVersion: 'live2d-layer-occlusion/1',
+    occlusions: [
+      {
+        targetLayerId: 'l_face',
+        referenceLayerId: 'l_body',
+        relation: 'target_front_of_reference',
+        frontRegion: 'overlap',
+        missingPixels: 'none',
+        confidence: 0.9,
+        evidence: '沿 l_body 轮廓切'
+      }
+    ],
+    summary: '遮挡推断完成'
+  }
+}
+
 function scriptPayload(operations: unknown[]): Record<string, unknown> {
   return {
-    schemaVersion: 'live2d-layer-script/2',
+    schemaVersion: 'live2d-layer-script/3',
     operations,
     previewAssetIds: ['asset_before', 'asset_after'],
     summary: '脚本完成'
@@ -115,9 +134,10 @@ describe('live2d layer pipeline definition', () => {
       outputSchema: live2dLayerAgentProposalSchema,
       limits: { maxWallTimeMs: 900_000, tokenBudget: 500_000 },
       allowedChildren: [
-        { definitionId: 'live2d.layers.analyze', definitionVersion: '3.0.0' },
-        { definitionId: 'live2d.layers.script', definitionVersion: '3.0.0' },
-        { definitionId: 'live2d.layers.verify', definitionVersion: '3.0.0' }
+        { definitionId: 'live2d.layers.analyze', definitionVersion: '4.0.0' },
+        { definitionId: 'live2d.layers.occlusion', definitionVersion: '4.0.0' },
+        { definitionId: 'live2d.layers.script', definitionVersion: '4.0.0' },
+        { definitionId: 'live2d.layers.verify', definitionVersion: '4.0.0' }
       ]
     })
     expect('orchestration' in live2dLayerOptimizeDefinition).toBe(false)
@@ -125,13 +145,17 @@ describe('live2d layer pipeline definition', () => {
     expect(live2dLayerScriptDefinition.kind).toBe('child')
     expect(live2dLayerScriptDefinition.limits.maxOutputTokens).toBe(32_768)
     expect(live2dLayerAnalyzeDefinition.limits.maxOutputTokens).toBe(32_768)
+    expect(live2dLayerOcclusionDefinition.limits.maxOutputTokens).toBe(32_768)
     expect(live2dLayerVerifyDefinition.limits.maxOutputTokens).toBe(32_768)
   })
 
-  it('runs analyze, script and verify stages with fixed slots and passes operations to verifiers', async () => {
+  it('runs analyze, occlusion, script and verify stages with fixed slots and passes notes to later stages', async () => {
     const operations = [{ type: 'rename_layer', layerId: 'l_face', name: 'AI 优化图层' }]
     const { ctx, calls } = pipelineContextOf(layerSnapshot(), (slotId, request) => {
       if (slotId.startsWith('analyze.')) return childResultOf(slotId, request, 'completed', analysisPayload())
+      if (slotId === 'occlusion.infer') {
+        return childResultOf(slotId, request, 'completed', occlusionPayload())
+      }
       if (slotId === 'script.author') {
         return childResultOf(slotId, request, 'completed', scriptPayload(operations))
       }
@@ -144,6 +168,7 @@ describe('live2d layer pipeline definition', () => {
       'analyze:analyze.structure',
       'analyze:analyze.visual',
       'analyze:analyze.selection',
+      'occlusion:occlusion.infer',
       'script:script.author',
       'verify:verify.visual',
       'verify:verify.semantic'
@@ -158,8 +183,12 @@ describe('live2d layer pipeline definition', () => {
       baseContentHash: 'a'.repeat(64)
     })
     expect(calls[3]?.request.task).toContain('分析完成')
-    expect(calls[4]?.request.context).toMatchObject({ operations })
+    expect(calls[4]?.request.task).toContain('分析完成')
+    expect(calls[4]?.request.task).toContain('遮挡推断完成')
     expect(calls[5]?.request.context).toMatchObject({ operations })
+    expect(calls[6]?.request.context).toMatchObject({ operations })
+    expect(calls[5]?.request.task).toContain('遮挡推断完成')
+    expect(calls[6]?.request.task).toContain('遮挡推断完成')
     expect(output).toEqual({
       intent: '修正边缘',
       operations,
@@ -175,6 +204,9 @@ describe('live2d layer pipeline blocked outcomes', () => {
   it('skips verification and returns a blocked proposal when script operations are empty', async () => {
     const { ctx, calls } = pipelineContextOf(layerSnapshot(), (slotId, request) => {
       if (slotId.startsWith('analyze.')) return childResultOf(slotId, request, 'completed', analysisPayload())
+      if (slotId === 'occlusion.infer') {
+        return childResultOf(slotId, request, 'completed', occlusionPayload())
+      }
       if (slotId === 'script.author') {
         return childResultOf(slotId, request, 'completed', scriptPayload([]))
       }
@@ -193,6 +225,9 @@ describe('live2d layer pipeline blocked outcomes', () => {
     const operations = [{ type: 'rename_layer', layerId: 'l_face', name: 'AI 优化图层' }]
     const { ctx } = pipelineContextOf(layerSnapshot(), (slotId, request) => {
       if (slotId.startsWith('analyze.')) return childResultOf(slotId, request, 'completed', analysisPayload())
+      if (slotId === 'occlusion.infer') {
+        return childResultOf(slotId, request, 'completed', occlusionPayload())
+      }
       if (slotId === 'script.author') {
         return childResultOf(slotId, request, 'completed', scriptPayload(operations))
       }
@@ -214,6 +249,9 @@ describe('live2d layer pipeline validation gate', () => {
       (slotId, request) => {
         if (slotId.startsWith('analyze.'))
           return childResultOf(slotId, request, 'completed', analysisPayload())
+        if (slotId === 'occlusion.infer') {
+          return childResultOf(slotId, request, 'completed', occlusionPayload())
+        }
         if (slotId === 'script.author') {
           return childResultOf(slotId, request, 'completed', scriptPayload(operations))
         }
@@ -225,6 +263,33 @@ describe('live2d layer pipeline validation gate', () => {
     expect(calls.some((call) => call.slotId.startsWith('verify.'))).toBe(false)
     expect(output.operations).toEqual([])
     expect(output.evidence.summary).toContain('确定性校验未通过')
+  })
+})
+
+describe('live2d layer pipeline occlusion degradation', () => {
+  it('marks failed occlusion inference in the script and verify notes without blocking the pipeline', async () => {
+    const operations = [{ type: 'rename_layer', layerId: 'l_face', name: 'AI 优化图层' }]
+    const { ctx, calls } = pipelineContextOf(layerSnapshot(), (slotId, request) => {
+      if (slotId.startsWith('analyze.')) return childResultOf(slotId, request, 'completed', analysisPayload())
+      if (slotId === 'occlusion.infer') {
+        return childResultOf(slotId, request, 'failed')
+      }
+      if (slotId === 'script.author') {
+        return childResultOf(slotId, request, 'completed', scriptPayload(operations))
+      }
+      return childResultOf(slotId, request, 'completed', verificationPayload())
+    })
+
+    const output = live2dLayerAgentProposalSchema.parse(await live2dLayerOptimizeDefinition.pipeline(ctx))
+
+    const script = calls.find((call) => call.slotId === 'script.author')
+    expect(script?.request.task).toContain('遮挡推断未完成')
+    const verifiers = calls.filter((call) => call.slotId.startsWith('verify.'))
+    expect(verifiers).toHaveLength(2)
+    for (const verifier of verifiers) {
+      expect(verifier.request.task).toContain('遮挡推断未完成')
+    }
+    expect(output.operations).toEqual(operations)
   })
 })
 

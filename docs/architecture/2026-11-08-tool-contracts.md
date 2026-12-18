@@ -18,7 +18,8 @@
 - 内置/条件工具：`artifact.read`、`agent.tool_result.read`、`agent.ask_user`、
   `skill.read_reference`、`skill.read_instructions`。
 - 阶段工具：`document.read`、`selection.inspect`、`layer.locate`、`layer.preview`、
-  `layer.crop`、`layer.intersect_mask`、`layer.split_by_color`、`asset.generate`、
+  `layer.crop`、`layer.reference`、`layer.intersect_mask`、`layer.split_by_color`、
+  `layer.split_by_occlusion`、`asset.generate`、
   `layers.import_psd`、`layers.decompose`、`sandbox.execute_script`、
   `sandbox.append_script`、`rig.read_state`、`rig.preview_proposals`、`image.inspect`、
   `image.observe`、`image.generate`、`live2d.board.generate`。
@@ -300,8 +301,10 @@ ModelBuild 冻结的 PSD 和图层状态，不重新读取当前文档或 active
 ### 6.1 `live2d.layers.optimize` Pipeline
 
 该工作流由唯一 `@agent2live/agent-runtime` Harness 的 pipeline runner 执行。阶段顺序固定在定义
-代码中：3 个并行 `live2d.layers.analyze` 子 run、1 个 `live2d.layers.script` 子 run（只使用宿主
-算子 `layer.intersect_mask` / `layer.split_by_color` 与声明式操作），脚本产生非空操作后进入
+代码中：3 个并行 `live2d.layers.analyze` 子 run、1 个 `live2d.layers.occlusion` 子 run（判断
+前后关系、参照层轮廓哪侧归前片与缺失像素）、1 个 `live2d.layers.script` 子 run（使用宿主算子
+`layer.reference` / `layer.split_by_occlusion`，`layer.split_by_color` 仅作逃生舱，配合声明式
+操作），脚本产生非空操作后进入
 宿主确定性 `validate` 阶段（operation/asset/evidence/run scope 校验），通过后才运行 2 个并行
 `live2d.layers.verify` 子 run（`verify.visual` / `verify.semantic`）；子 run 的最终输出受各自
 schema 约束，父 pipeline 对最终 proposal 做 schema 校验。所有 chunk、tool call 和最终 proposal

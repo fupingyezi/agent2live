@@ -9,7 +9,7 @@ import { live2dLayerDocumentStateSchema } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
 import type { AssetService } from '../../../platform/services/assets'
 import type { Live2DDocumentService } from '../documents'
-import { preparationLayerArtAssetId } from '../preparation/layer-art'
+import { sourceArtAssetIdOf } from '../preparation/layer-art'
 
 /** 叠加图为模型看到的定位证据；1024 已能分辨边缘，单张 PNG 仍在几百 KB 量级。 */
 export const LOCATE_MAX_EDGE = 1024
@@ -274,7 +274,7 @@ export async function locateLayerOnArtwork(
       ? { inside: null, outside: null }
       : ratioInside(mask, { x: selectionLayer.bbox[0] ?? 0, y: selectionLayer.bbox[1] ?? 0 }, bounds)
   const geometry = overlayGeometry(state.width, state.height)
-  const sourceArtAssetId = sourceArtOf(deps.documents, document.live2dProjectVersionId)
+  const sourceArtAssetId = sourceArtAssetIdOf(deps.documents, document.live2dProjectVersionId)
   const overlayAssetId =
     sourceArtAssetId === null
       ? null
@@ -326,16 +326,6 @@ function overlayGeometry(
 }
 
 /** 准备文档缺失时返回 null：定位仍给出数值，只是没有像素证据。 */
-function sourceArtOf(documents: LayerLocateDeps['documents'], projectVersionId: string): string | null {
-  const preparation = documents
-    .listVersionDocuments(projectVersionId)
-    .find((document) => document.kind === 'preparation')
-  if (!preparation) return null
-  const state: unknown = preparation.state
-  if (state === null || typeof state !== 'object' || Array.isArray(state)) return null
-  return preparationLayerArtAssetId(state as Record<string, unknown>)
-}
-
 async function renderOverlay(
   deps: LayerLocateDeps,
   input: {

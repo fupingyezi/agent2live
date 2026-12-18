@@ -16,7 +16,7 @@ import type { AssetService } from '../../../platform/services/assets'
 import type { ProviderConnectionService } from '../../provider'
 import { resolveChatSelection } from '../preparation/planner'
 import type { Live2DDocumentService } from '../documents'
-import { preparationLayerArtAssetId } from '../preparation/layer-art'
+import { sourceArtAssetIdOf } from '../preparation/layer-art'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
@@ -138,7 +138,7 @@ export class LayerAgentService {
     if (selection === null) {
       throw new AppError('PROVIDER_NOT_CONFIGURED', {})
     }
-    const sourceArtAssetId = this.sourceArtOf(version.id)
+    const sourceArtAssetId = sourceArtAssetIdOf(this.deps.documents, version.id)
     const pinnedConstraints = this.pinnedConstraintsOf(document.id)
     const context: Record<string, unknown> = {
       projectVersionId: version.id,
@@ -240,20 +240,6 @@ export class LayerAgentService {
         })
       }
     }
-  }
-
-  /**
-   * 同一项目版本的分层用原画：准备文档缺失或还没接受立绘时返回 null，
-   * 定位工具随之降级为只给遮罩，不阻断运行。
-   */
-  private sourceArtOf(projectVersionId: string): string | null {
-    const preparation = this.deps.documents
-      .listVersionDocuments(projectVersionId)
-      .find((document) => document.kind === 'preparation')
-    if (!preparation) return null
-    const state: unknown = preparation.state
-    if (!isRecord(state)) return null
-    return preparationLayerArtAssetId(state)
   }
 
   /** 最近已接受的图层改动作为不可回退边界随运行冻结；没有历史时返回空。 */

@@ -1,6 +1,6 @@
 /**
  * 图层功能区的全部定义：PSD 导入与远程分解两个单步工作流，加上优化 pipeline
- * 及其分析、脚本、验证三个子定义。定义与它依赖的提示词、投影同文件，域级清单只做汇总。
+ * 及其分析、遮挡推断、脚本、验证四个子定义。定义与它依赖的提示词、投影同文件，域级清单只做汇总。
  */
 import { z } from 'zod'
 import {
@@ -43,13 +43,17 @@ import {
   LAYER_INTERSECT_MASK_TOOL_ID,
   LAYER_LOCATE_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
+  LAYER_REFERENCE_TOOL_ID,
   LAYER_SELECTION_INSPECT_TOOL_ID,
-  LAYER_SPLIT_BY_COLOR_TOOL_ID
+  LAYER_SPLIT_BY_COLOR_TOOL_ID,
+  LAYER_SPLIT_BY_OCCLUSION_TOOL_ID
 } from './agent-tools'
 
 export const LIVE2D_LAYERS_OPTIMIZE_ID = 'live2d.layers.optimize'
 
 export const LIVE2D_LAYERS_ANALYZE_ID = 'live2d.layers.analyze'
+
+export const LIVE2D_LAYERS_OCCLUSION_ID = 'live2d.layers.occlusion'
 
 export const LIVE2D_LAYERS_SCRIPT_ID = 'live2d.layers.script'
 
@@ -59,16 +63,18 @@ export const LIVE2D_LAYERS_IMPORT_PSD_ID = 'live2d.layers.import_psd'
 
 export const LIVE2D_LAYERS_DECOMPOSE_ID = 'live2d.layers.decompose'
 
-/** 图层功能区六个定义共用同一个版本号，升级时整区一起走。 */
-export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '3.0.0'
+/** 图层功能区七个定义共用同一个版本号，升级时整区一起走。 */
+export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '4.0.0'
 
 export const LIVE2D_LAYER_AGENT_SKILL_ID = 'psd-layer-canvas-assistant'
 
-export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.1.0'
+export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.2.0'
 
 export const LIVE2D_LAYERS_ANALYSIS_PROPOSAL_SCHEMA = 'live2d-layer-analysis/1'
 
-export const LIVE2D_LAYERS_SCRIPT_PROPOSAL_SCHEMA = 'live2d-layer-script/2'
+export const LIVE2D_LAYERS_OCCLUSION_PROPOSAL_SCHEMA = 'live2d-layer-occlusion/1'
+
+export const LIVE2D_LAYERS_SCRIPT_PROPOSAL_SCHEMA = 'live2d-layer-script/3'
 
 export const LIVE2D_LAYERS_VERIFICATION_PROPOSAL_SCHEMA = 'live2d-layer-verification/1'
 
@@ -85,9 +91,11 @@ export const LAYER_SCRIPT_TOOL_IDS = [
   LAYER_LOCATE_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
   LAYER_CROP_TOOL_ID,
+  LAYER_REFERENCE_TOOL_ID,
   LAYER_ASSET_GENERATE_TOOL_ID,
   LAYER_INTERSECT_MASK_TOOL_ID,
-  LAYER_SPLIT_BY_COLOR_TOOL_ID
+  LAYER_SPLIT_BY_COLOR_TOOL_ID,
+  LAYER_SPLIT_BY_OCCLUSION_TOOL_ID
 ] as const
 
 const analysisFindingSchema = z
@@ -109,11 +117,46 @@ export const live2dLayerAnalysisOutputSchema = z
 
 export type Live2DLayerAnalysisOutput = z.infer<typeof live2dLayerAnalysisOutputSchema>
 
+export const live2dLayerOcclusionOutputSchema = z
+  .object({
+    schemaVersion: z.literal(LIVE2D_LAYERS_OCCLUSION_PROPOSAL_SCHEMA),
+    occlusions: z
+      .array(
+        z
+          .object({
+            targetLayerId: z.string().min(1).max(64),
+            referenceLayerId: z.string().min(1).max(64),
+            relation: z.enum(['target_front_of_reference', 'target_behind_reference', 'crossing']),
+            frontRegion: z.enum(['overlap', 'outside']),
+            missingPixels: z.enum(['none', 'generated', 'absent']),
+            confidence: z.number().min(0).max(1),
+            evidence: z.string().min(1).max(500)
+          })
+          .strict()
+      )
+      .max(8),
+    summary: z.string().min(1).max(2000)
+  })
+  .strict()
+
+export type Live2DLayerOcclusionOutput = z.infer<typeof live2dLayerOcclusionOutputSchema>
+
+const boundaryBasisSchema = z
+  .object({
+    targetLayerId: z.string().min(1).max(64),
+    referenceLayerId: z.string().min(1).max(64),
+    frontRegion: z.enum(['overlap', 'outside']),
+    basis: z.string().min(1).max(500)
+  })
+  .strict()
+
 export const live2dLayerScriptOutputSchema = z
   .object({
     schemaVersion: z.literal(LIVE2D_LAYERS_SCRIPT_PROPOSAL_SCHEMA),
     operations: layerOperationsSchema,
     previewAssetIds: z.array(z.string().min(1).max(64)).max(8),
+    /** 按遮挡拆分时记录参照层与轮廓依据；逃生舱路径可以缺省。 */
+    boundaryBasis: z.array(boundaryBasisSchema).max(8).optional(),
     summary: z.string().min(1).max(2000)
   })
   .strict()
@@ -340,7 +383,7 @@ function layerAgentProjection(id: string, version: string): ContextProjection {
 
 const ANALYZE_SYSTEM_POLICY = [
   'You are a read-only Live2D layer analyst.',
-  'Use document.read, selection.inspect, layer.locate and layer.preview to gather facts about the frozen layer document, the user selection and the target layers.',
+  'Use document.read, selection.inspect, layer.locate, layer.reference and layer.preview to gather facts about the frozen layer document, the user selection, the original artwork and the target layers.',
   'The selection mask is layer-local pixels of selectionLayerId; pass selectionLayerId to selection.inspect and layer.locate so they map the mask onto the canvas.',
   'If selectionLayerId is null, the selection mask already uses document coordinates; pass null to selection.inspect and layer.locate.',
   'If selectionMaskAssetId is unavailable, skip selection.inspect and mask-based layer.locate calls; analyse the entire target layers instead.',
@@ -349,25 +392,43 @@ const ANALYZE_SYSTEM_POLICY = [
   'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-analysis/1","findings":[{"layerId":"...","category":"layer|visual|selection|other","detail":"...","confidence":0.0}],"summary":"..."}.'
 ].join('\n')
 
+const OCCLUSION_SYSTEM_POLICY = [
+  'You are a read-only Live2D layer occlusion analyst.',
+  'Compare the original artwork with the frozen layer document: use layer.reference to inspect original artwork crops, layer.locate to place the user selection and target layers on the original artwork, and document.read / selection.inspect for layer and selection facts.',
+  'For each target layer that must be split against another layer, answer: who is in front (relation), which side of the reference contour is the front piece (frontRegion: overlap = target pixels inside the reference layer opaque contour, outside = target pixels outside it), whether occluded pixels are missing (missingPixels: none | generated | absent), and the contour evidence.',
+  'The boundary is derived from the reference layer opaque alpha contour; never output pixel coordinates and never invent layer ids or asset ids.',
+  'If the original artwork is unavailable, reason from the layer previews and state lower confidence.',
+  'Do not write pixels or modify the document.',
+  'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-occlusion/1","occlusions":[{"targetLayerId":"...","referenceLayerId":"...","relation":"target_front_of_reference|target_behind_reference|crossing","frontRegion":"overlap|outside","missingPixels":"none|generated|absent","confidence":0.0,"evidence":"..."}],"summary":"..."}.'
+].join('\n')
+
 const SCRIPT_SYSTEM_POLICY = [
   'You are the Live2D layer operation author for one layers document.',
   'Follow the bound layer skill: keep the user selection, pinned constraints and locked layers unchanged.',
-  'Use document.read, selection.inspect, layer.locate and layer.crop to inspect the frozen layer document, the user selection and the target layers.',
-  'Use layer.intersect_mask to map the user selection mask onto the target layer local coordinates before splitting; pass the returned maskAssetId to layer.split_by_color. When there is no user selection mask, split the full target layer with maskAssetId=null.',
+  'Use document.read, selection.inspect, layer.locate, layer.reference and layer.crop to inspect the frozen layer document, the user selection, the original artwork and the target layers.',
+  'When occlusion notes provide a boundary conclusion (relation, frontRegion, missingPixels), split the target layer with layer.split_by_occlusion using the reported referenceLayerId and frontRegion; the operator derives the boundary from the reference layer alpha contour, so never pass guessed pixel coordinates.',
+  'The user selection is a guide anchor, not a cut boundary: extensions beyond the selection are allowed when they follow the reference layer contour and are recorded in boundaryBasis (targetLayerId, referenceLayerId, frontRegion, basis).',
+  'If occlusion notes are unavailable, report missingPixels=absent or confidence is low, do not call layer.split_by_occlusion; fall back once to layer.intersect_mask with layer.split_by_color, or return operations=[] with an evidence-based summary.',
+  'Use layer.intersect_mask only as guidance, or as the cut scope for the layer.split_by_color fallback; do not pass its maskAssetId to layer.split_by_occlusion.',
+  'layer.split_by_occlusion returns two same-canvas fragments (a = front piece, b = back piece) with pixelAssetId, previewAssetId, maskAssetId, bbox, contentBbox and pixelCount. When missingPixels=generated, call asset.generate with width and height equal to the target layer bbox, then pass its assetId as generatedAssetId; if approval is rejected or generation fails, stop and return operations=[].',
   'layer.split_by_color returns two same-canvas fragments (a/b) with pixelAssetId, previewAssetId, maskAssetId, bbox, contentBbox and pixelCount. It only uses color or luma as a visual signal; if it returns LAYER_SPLIT_UNSUPPORTED, NO_REGION or MASK_OUTSIDE, stop and return operations=[] with an evidence-based summary.',
-  'Map the two fragments into declarative operations: keep one fragment on the original layer with replace_layer_pixels (width and height equal the original layer bbox size, using that fragment pixelAssetId and previewAssetId); add the other fragment with add_layer as a complete layer item (new layer id, role other, bbox equal to the original layer bbox, copied visible/opacity/blendMode, locked false, preview/pixel assets from the fragment and no selectionMaskAssetId), then use reorder_layer to place the new layer next to the original layer.',
+  'If layer.split_by_occlusion returns NO_REFERENCE_CONTOUR, BOUNDARY_INVALID or MISSING_PIXELS_UNSUPPORTED, stop or use the single fallback to layer.split_by_color; never guess a boundary.',
+  'Map the two fragments into declarative operations: keep the front fragment on the original layer with replace_layer_pixels (width and height equal the original layer bbox size, using that fragment pixelAssetId and previewAssetId); add the back fragment with add_layer as a complete layer item (new layer id, role other, bbox equal to the original layer bbox, copied visible/opacity/blendMode, locked false, preview/pixel assets from the fragment and no selectionMaskAssetId), then use reorder_layer to place the new layer next to the original layer.',
   'All fragment assets keep the original layer bbox canvas size with transparent padding; replace_layer_pixels and add_layer dimensions must always equal the original layer bbox size.',
   'Call layer.preview with the final operations and return its before/after asset ids in previewAssetIds.',
-  'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-script/2","operations":[...],"previewAssetIds":["..."],"summary":"..."}.'
+  'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-script/3","operations":[...],"previewAssetIds":["..."],"boundaryBasis":[{"targetLayerId":"...","referenceLayerId":"...","frontRegion":"overlap|outside","basis":"..."}],"summary":"..."}.'
 ].join('\n')
 
 const VERIFY_SYSTEM_POLICY = [
   'You are a read-only Live2D layer verifier.',
   'Deterministic validation already ran in the host stage; focus on visual and semantic verification of the proposed operations against the frozen snapshot.',
   'Start by calling layer.preview with the proposed operations: the returned before and after images are delivered to you as images on the next step, so look at them before judging.',
-  'Call layer.locate with the target layer ids, selectionLayerId and the selection mask to confirm the change lands inside the user selection; a high outsideRatio means the selection extends beyond those layers and the operations must not cover the rest.',
+  'Call layer.locate with the target layer ids, selectionLayerId and the selection mask to place the change on the original artwork; a high outsideRatio is expected when the boundary follows a reference contour. The change is valid when every changed pixel is inside the authorized target layers and any extension beyond the selection has a reference layer contour basis in boundaryBasis or the occlusion notes.',
   'If selectionLayerId is null, the mask uses document coordinates and may intentionally span target layers.',
   'If the selection mask is unavailable, verify that every operation stays inside targetLayerIds; the selected target layers are the complete allowed scope.',
+  'When occlusion notes are present, compare them with the preview: record occlusion_relation (the front piece stays in front of the reference and the back piece goes behind it), fragment_coverage (the two fragments together cover the original target pixels without transparent gaps or missing pieces) and reference_contour_fit (the cut follows the reference layer contour, not the selection band or color). Mark these checks not_applicable when the occlusion conclusion is unavailable.',
+  'For occlusion-based splits, check that boundaryBasis entries match the occlusion conclusions; a mismatch must fail.',
+  'Visual verification keeps changed area, edge continuity and absence of transparent exposure bands; semantic verification owns occlusion_relation, fragment_coverage and reference_contour_fit.',
   'For color split results, inspect both fragment previews and judge whether the split matches the user intent and visible occlusion; a split that cuts shading or ornaments instead of the requested parts must fail.',
   'Report what you actually saw: changedAreaRatio is the approximate share of the preview area that changed, edgesContinuous is whether the modified boundary stays continuous with the surrounding pixels, observed states the concrete visual evidence.',
   'Do not modify the document, write pixels or accept candidates.',
@@ -381,8 +442,8 @@ const LAYER_ANALYSIS_SLOTS = [
 ] as const
 
 const LAYER_VERIFY_SLOTS = [
-  { slotId: 'verify.visual', label: '视觉验证', focus: '预览前后差异、边缘连续性与选区范围' },
-  { slotId: 'verify.semantic', label: '语义验证', focus: '片段语义、图层顺序与遮挡关系是否符合用户意图' }
+  { slotId: 'verify.visual', label: '视觉验证', focus: '预览前后差异、边缘连续性与无透明曝光带' },
+  { slotId: 'verify.semantic', label: '语义验证', focus: '遮挡关系、片段覆盖、参照轮廓贴合与图层顺序' }
 ] as const
 
 function layerFrozenContext(view: LayerAgentSnapshotView): Record<string, unknown> {
@@ -512,7 +573,29 @@ function layerProposalOf(input: {
   }
 }
 
-/** 固定阶段顺序由运行时执行：分析并发、脚本串行、宿主确定性校验通过后才进入双验证。 */
+/** 遮挡推断失败只降级成备注文本，不阻断后续阶段；结论文本进 script 与 verify 的 task。 */
+async function occlusionNotesOf(
+  ctx: PipelineContext,
+  view: LayerAgentSnapshotView,
+  frozen: Record<string, unknown>,
+  analysisNotes: string
+): Promise<string> {
+  const result = await ctx.stage('occlusion', () =>
+    ctx.runAgent('occlusion.infer', {
+      definitionId: LIVE2D_LAYERS_OCCLUSION_ID,
+      definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+      task: `遮挡关系推断。用户意图：${view.intent ?? ''}。目标图层：${view.targetLayerIds.join(', ') || '无'}。\n分析结果：\n${analysisNotes}`,
+      context: frozen,
+      label: '遮挡推断'
+    })
+  )
+  const output = layerChildPayload(result, live2dLayerOcclusionOutputSchema)
+  return output === null
+    ? `遮挡推断未完成：${layerChildFailure(result)}`
+    : `遮挡结论：${JSON.stringify(output).slice(0, 2000)}`
+}
+
+/** 固定阶段顺序由运行时执行：分析并发、遮挡推断、脚本串行、宿主确定性校验通过后才进入双验证。 */
 async function runLayerOptimizePipeline(ctx: PipelineContext): Promise<unknown> {
   const view = viewOf(ctx.snapshot)
   const frozen = layerFrozenContext(view)
@@ -530,11 +613,12 @@ async function runLayerOptimizePipeline(ctx: PipelineContext): Promise<unknown> 
     )
   )
   const analysisNotes = layerAnalysisNotes(analyses, LAYER_ANALYSIS_SLOTS)
+  const occlusionNotes = await occlusionNotesOf(ctx, view, frozen, analysisNotes)
   const scriptResult = await ctx.stage('script', () =>
     ctx.runAgent('script.author', {
       definitionId: LIVE2D_LAYERS_SCRIPT_ID,
       definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-      task: `生成图层操作候选。用户意图：${view.intent ?? ''}。\n分析结果：\n${analysisNotes}`,
+      task: `生成图层操作候选。用户意图：${view.intent ?? ''}。\n分析结果：\n${analysisNotes}\n${occlusionNotes}`,
       context: frozen,
       label: '图层脚本'
     })
@@ -560,7 +644,7 @@ async function runLayerOptimizePipeline(ctx: PipelineContext): Promise<unknown> 
             ctx.runAgent(slot.slotId, {
               definitionId: LIVE2D_LAYERS_VERIFY_ID,
               definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-              task: `${slot.label}：${slot.focus}。待验证操作数：${scriptOutput.operations.length}。`,
+              task: `${slot.label}：${slot.focus}。待验证操作数：${scriptOutput.operations.length}。\n${occlusionNotes}`,
               context: { ...frozen, operations: scriptOutput.operations },
               label: slot.label
             })
@@ -595,6 +679,7 @@ export const live2dLayerOptimizeDefinition: PipelineAgentDefinition = {
   },
   allowedChildren: [
     { definitionId: LIVE2D_LAYERS_ANALYZE_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
+    { definitionId: LIVE2D_LAYERS_OCCLUSION_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
     { definitionId: LIVE2D_LAYERS_SCRIPT_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
     { definitionId: LIVE2D_LAYERS_VERIFY_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION }
   ],
@@ -606,7 +691,8 @@ const ANALYZE_TOOLS = [
   LAYER_SELECTION_INSPECT_TOOL_ID,
   LAYER_LOCATE_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
-  LAYER_CROP_TOOL_ID
+  LAYER_CROP_TOOL_ID,
+  LAYER_REFERENCE_TOOL_ID
 ] as const
 
 /** 分析、脚本与验证子定义由 pipeline 创建，自身不再创建子 run。 */
@@ -622,6 +708,24 @@ export const live2dLayerAnalyzeDefinition: ChildAgentDefinition = {
   projection: layerAgentProjection(LIVE2D_LAYERS_ANALYZE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
   // 分析要读完文档、选区与目标层预览：2 个工具轮次后还要一步出结构化结论，
   // 工具预算覆盖常见的目标层数量与一次纠正。
+  limits: {
+    maxWallTimeMs: 180_000,
+    contextBudgetTokens: 64_000,
+    maxOutputTokens: 32_768
+  }
+}
+
+/** 遮挡推断子定义只读：判断前后关系、参照轮廓哪侧归前片与缺失像素，不产出像素或操作。 */
+export const live2dLayerOcclusionDefinition: ChildAgentDefinition = {
+  id: LIVE2D_LAYERS_OCCLUSION_ID,
+  version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+  kind: 'child',
+  systemPolicy: OCCLUSION_SYSTEM_POLICY,
+  allowedTools: [...ANALYZE_TOOLS],
+  outputSchema: live2dLayerOcclusionOutputSchema,
+  proposalSchema: LIVE2D_LAYERS_OCCLUSION_PROPOSAL_SCHEMA,
+  ambiguityPolicy: 'fail_with_questions',
+  projection: layerAgentProjection(LIVE2D_LAYERS_OCCLUSION_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
   limits: {
     maxWallTimeMs: 180_000,
     contextBudgetTokens: 64_000,
@@ -803,6 +907,7 @@ export const live2dLayerAgentDefinitions: readonly AgentDefinition[] = [
   live2dLayerDecomposeDefinition,
   live2dLayerOptimizeDefinition,
   live2dLayerAnalyzeDefinition,
+  live2dLayerOcclusionDefinition,
   live2dLayerScriptDefinition,
   live2dLayerVerifyDefinition
 ]

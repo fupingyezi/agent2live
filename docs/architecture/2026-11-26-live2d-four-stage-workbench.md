@@ -421,9 +421,10 @@ AI 返回一张修改卡片：
 ## 9. 图层 AI 的完整 skill
 
 > 当前图层助手以 `@agent2live/agent-runtime` 的 `live2d.layers.optimize` 工作流运行（定义版本
-> `3.0.0`）。固定 DAG 先并行分析图层、视觉差异和选区，再由操作作者调用宿主固定算子并生成声明式
-> 操作，经宿主确定性 validate 阶段校验后，由视觉与语义验证 Agent 复核。以下流程图是简化版本；
-> 实际 chunk、工具参数与 manifest 均受 schema 约束。
+> `4.0.0`）。固定 DAG 先并行分析图层、视觉差异和选区，再由遮挡推断阶段判断前后关系、参照层
+> 轮廓哪侧归前片与缺失像素，操作作者据此调用宿主固定算子并生成声明式操作，经宿主确定性
+> validate 阶段校验后，由视觉与语义验证 Agent 复核。选区是引导锚点而非切割边界。以下流程图
+> 是简化版本；实际 chunk、工具参数与 manifest 均受 schema 约束。
 
 仓库内的 skill 是固定流程和约束，不是某个案例的脚本。实现放在
 `skills/psd-layer-canvas-assistant/`。
@@ -448,7 +449,7 @@ flowchart TD
   B --> C{"意图和影响范围足够明确？"}
   C -->|否| D["请求更小选区或确认目标层"]
   C -->|是| E["选择最小修改方案"]
-  E --> F["调用宿主算子<br/>选区求交 / 色差拆分为同画布片段"]
+  E --> F["调用宿主算子<br/>原画参考 / 沿参照轮廓遮挡拆分 / 色差拆分（逃生舱）"]
   F --> H["宿主 validate + 视觉/语义验证<br/>检查边界、alpha、图层顺序与预览差异"]
   H --> I{"全部断言通过？"}
   I -->|否| J["根据证据修订操作/参数<br/>最多一轮可见重试"]
@@ -477,25 +478,26 @@ flowchart TD
 
 默认路径不允许编写或执行脚本，像素拆分只通过宿主固定算子完成：
 
-| 项目   | 约束                                                                                                   |
-| ------ | ------------------------------------------------------------------------------------------------------ |
-| 输入   | 当前图层文档快照、目标图层、用户选区 mask、算子参数                                                    |
-| 算子   | `layer.intersect_mask`、`layer.split_by_color`（`ciede2000` / `luma` 策略）                            |
-| 输出   | 同画布片段像素/预览/蒙版资产、bbox/contentBbox/pixelCount 与 provenance                                |
-| 错误   | `LAYER_SPLIT_UNSUPPORTED` / `NO_REGION` / `MASK_OUTSIDE` / `ASSET_INVALID` / `LAYER_OPERATION_INVALID` |
-| 副作用 | 只登记本次运行内容寻址资产；不直接写 PSD、不调用 PSD2Live、不更新图层文档                              |
-| 归属   | 像素/预览来源 `live2d-layer-asset:<runId>`，mask 来源 `live2d-layer-mask:<runId>`                      |
+| 项目   | 约束                                                                                                                                                                                |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 输入   | 当前图层文档快照、目标图层、用户选区 mask（引导锚点）、遮挡推断结论、算子参数                                                                                                       |
+| 算子   | `layer.reference`（原画局部裁剪）、`layer.intersect_mask`、`layer.split_by_occlusion`（默认）、`layer.split_by_color`（`ciede2000` / `luma` 偏移逃生舱）                            |
+| 输出   | 同画布片段像素/预览/蒙版资产、bbox/contentBbox/pixelCount 与 provenance                                                                                                             |
+| 错误   | `NO_REFERENCE_CONTOUR` / `BOUNDARY_INVALID` / `MISSING_PIXELS_UNSUPPORTED` / `LAYER_SPLIT_UNSUPPORTED` / `NO_REGION` / `MASK_OUTSIDE` / `ASSET_INVALID` / `LAYER_OPERATION_INVALID` |
+| 副作用 | 只登记本次运行内容寻址资产；不直接写 PSD、不调用 PSD2Live、不更新图层文档                                                                                                           |
+| 归属   | 像素/预览来源 `live2d-layer-asset:<runId>`，mask 来源 `live2d-layer-mask:<runId>`，原画参考来源 `live2d-layer-reference:<documentId>`                                               |
 
 脚本能力不作为默认图层助手路径；算子失败时返回 `operations: []` 并报告原因，不用其它信号
 硬拆。
 
 ### 9.5 操作输出与资产清单
 
-操作作者的输出是 `live2d-layer-script/2` 结构化结果：
+操作作者的输出是 `live2d-layer-script/3` 结构化结果；按遮挡拆分时用 `boundaryBasis` 记录
+参照图层与轮廓依据（超出选区的变化必须在此说明）：
 
 ```json
 {
-  "schemaVersion": "live2d-layer-script/2",
+  "schemaVersion": "live2d-layer-script/3",
   "operations": [
     {
       "type": "replace_layer_pixels",
@@ -509,7 +511,15 @@ flowchart TD
     { "type": "set_selection_result", "layerId": "layer-hand-skin", "maskAssetId": "mask-id" }
   ],
   "previewAssetIds": ["preview-asset-id"],
-  "summary": "把选区内的暗色边缘改为相邻肤色"
+  "boundaryBasis": [
+    {
+      "targetLayerId": "layer-hand-skin",
+      "referenceLayerId": "layer-body",
+      "frontRegion": "overlap",
+      "basis": "沿 layer-body 轮廓切"
+    }
+  ],
+  "summary": "沿参照轮廓拆分前后遮挡"
 }
 ```
 

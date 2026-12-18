@@ -1,12 +1,16 @@
 import sharp from 'sharp'
 import {
+  LAYER_OCCLUSION_SPLIT_DEFAULTS,
   LAYER_SPLIT_DEFAULTS,
   LAYER_SPLIT_LIMITS,
   live2dLayerDocumentStateSchema,
   type LayerMaskIntersection,
   type LayerIntersectMaskInput,
+  type LayerOcclusionFrontRegion,
   type LayerSplitByColorInput,
   type LayerSplitByColorResult,
+  type LayerSplitByOcclusionInput,
+  type LayerSplitByOcclusionResult,
   type LayerSplitFragment,
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState
@@ -336,6 +340,19 @@ export function resolveSplitParams(input: LayerSplitByColorInput): SplitParams {
         : 0,
     minRegionArea: input.minRegionArea ?? defaults.minRegionArea,
     featherRadius: input.featherRadius ?? defaults.featherRadius
+  }
+}
+
+interface OcclusionSplitParams {
+  featherRadius: number
+  minRegionArea: number
+}
+
+/** 按遮挡拆分的参数表只含视觉平滑参数，不依赖颜色阈值。 */
+export function resolveOcclusionSplitParams(input: LayerSplitByOcclusionInput): OcclusionSplitParams {
+  return {
+    featherRadius: input.featherRadius ?? LAYER_OCCLUSION_SPLIT_DEFAULTS.featherRadius,
+    minRegionArea: input.minRegionArea ?? LAYER_OCCLUSION_SPLIT_DEFAULTS.minRegionArea
   }
 }
 
@@ -914,6 +931,208 @@ export async function splitLayerByColor(
   const fragmentB = paintFragment(layerPixels, weights, 'b')
   const first = await ingestFragment(deps, context, layer, 'a', fragmentA)
   const second = await ingestFragment(deps, context, layer, 'b', fragmentB)
+  return {
+    schemaVersion: 'live2d-layer-split/1',
+    documentId: input.documentId,
+    layerId: item.id,
+    width: layer.width,
+    height: layer.height,
+    fragments: [first, second]
+  }
+}
+
+/**
+ * 参照层轮廓在目标层 bbox 内的占位：每个目标层本地像素查画布坐标对应的参照层 alpha，
+ * bbox 之外视为透明。整块 bbox 内没有任何不透明参照像素时无法定位边界。
+ */
+function silhouetteGridOf(
+  layer: LayerSplitLayer,
+  reference: LayerSplitLayer,
+  referencePixels: RgbaImage
+): Uint8Array {
+  const inside = new Uint8Array(layer.width * layer.height)
+  let overlap = 0
+  for (let y = 0; y < layer.height; y += 1) {
+    for (let x = 0; x < layer.width; x += 1) {
+      const rx = layer.originX + x - reference.originX
+      const ry = layer.originY + y - reference.originY
+      if (rx < 0 || ry < 0 || rx >= reference.width || ry >= reference.height) continue
+      const alpha = referencePixels.data[(ry * reference.width + rx) * 4 + 3] ?? 0
+      if (alpha === 0) continue
+      inside[y * layer.width + x] = 1
+      overlap += 1
+    }
+  }
+  if (overlap === 0) {
+    splitFail('NO_REFERENCE_CONTOUR', 'reference layer has no opaque pixel inside the target layer bounds')
+  }
+  return inside
+}
+
+/** 标签 0 表示前片、1 表示后片；与 boxBlurWeights 的权重语义保持一致。 */
+function occlusionRegionGrid(inside: Uint8Array, frontRegion: LayerOcclusionFrontRegion): Uint8Array {
+  const grid = new Uint8Array(inside.length)
+  for (let index = 0; index < inside.length; index += 1) {
+    const inSilhouette = inside[index] === 1
+    const front = frontRegion === 'overlap' ? inSilhouette : !inSilhouette
+    grid[index] = front ? 0 : 1
+  }
+  return grid
+}
+
+/** 前片标签（0）的前缀和表；标签约定与 boxBlurWeights 一致，1 表示后片。 */
+function frontPrefixTable(
+  grid: Uint8Array,
+  width: number,
+  height: number
+): { sums: Float64Array; stride: number } {
+  const stride = width + 1
+  const sums = new Float64Array(stride * (height + 1))
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const front = 1 - grid[y * width + x]!
+      const position = (y + 1) * stride + (x + 1)
+      sums[position] = front + sums[position - stride]! + sums[position - 1]! - sums[position - stride - 1]!
+    }
+  }
+  return { sums, stride }
+}
+
+/** 整块 bbox 覆盖的二值网格做盒式均值，透明区域同样参与，供生成补全使用同一权重。 */
+function regionBlurWeights(grid: Uint8Array, width: number, height: number, radius: number): Float32Array {
+  const weights = new Float32Array(width * height)
+  if (radius <= 0) {
+    for (let index = 0; index < weights.length; index += 1) weights[index] = 1 - grid[index]!
+    return weights
+  }
+  const { sums, stride } = frontPrefixTable(grid, width, height)
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const left = Math.max(0, x - radius)
+      const top = Math.max(0, y - radius)
+      const right = Math.min(width, x + radius + 1)
+      const bottom = Math.min(height, y + radius + 1)
+      const sum = rectSum(sums, stride, left, top, right, bottom)
+      const count = (right - left) * (bottom - top)
+      weights[y * width + x] = count > 0 ? sum / count : 1
+    }
+  }
+  return weights
+}
+
+async function readGeneratedFill(
+  deps: LayerSplitOperatorDeps,
+  assetId: string | undefined,
+  width: number,
+  height: number
+): Promise<RgbaImage | null> {
+  if (assetId === undefined) return null
+  const image = await decodePng(deps.assets, assetId, 'generated fill')
+  if (image.width !== width || image.height !== height) {
+    splitFail(
+      'ASSET_INVALID',
+      `generated fill asset ${assetId} is ${image.width}x${image.height}, expected ${width}x${height}`
+    )
+  }
+  return image
+}
+
+/** 目标层原像素优先；只有后片在原像素透明处才回落到生成补全资产。 */
+function occlusionPixelOf(
+  target: RgbaImage,
+  generated: RgbaImage | null,
+  offset: number,
+  back: boolean
+): { source: RgbaImage; alpha: number } | null {
+  const targetAlpha = target.data[offset + 3] ?? 0
+  if (targetAlpha > 0) return { source: target, alpha: targetAlpha }
+  if (!back || generated === null) return null
+  const generatedAlpha = generated.data[offset + 3] ?? 0
+  if (generatedAlpha === 0) return null
+  return { source: generated, alpha: generatedAlpha }
+}
+
+/**
+ * 前片只取目标层原像素；后片取目标层原像素，原像素透明处由生成补全资产按同一权重填补，
+ * 两片 alpha 在原始像素上互补，合成不会出现透明缝。
+ */
+function paintOcclusionFragment(
+  target: RgbaImage,
+  generated: RgbaImage | null,
+  weights: Float32Array,
+  which: 'front' | 'back'
+): { data: Uint8Array; pixelCount: number; bbox: [number, number, number, number] } {
+  const { width, height } = target
+  const back = which === 'back'
+  const data = new Uint8Array(width * height * 4)
+  let pixelCount = 0
+  let minX = width
+  let minY = height
+  let maxX = -1
+  let maxY = -1
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = y * width + x
+      const offset = index * 4
+      const pixel = occlusionPixelOf(target, generated, offset, back)
+      if (pixel === null) continue
+      const frontWeight = weights[index]!
+      const nextAlpha = Math.round(pixel.alpha * (back ? 1 - frontWeight : frontWeight))
+      if (nextAlpha <= 0) continue
+      data.set(pixel.source.data.subarray(offset, offset + 3), offset)
+      data[offset + 3] = nextAlpha
+      pixelCount += 1
+      minX = Math.min(minX, x)
+      minY = Math.min(minY, y)
+      maxX = Math.max(maxX, x)
+      maxY = Math.max(maxY, y)
+    }
+  }
+  return { data, pixelCount, bbox: [minX, minY, maxX + 1, maxY + 1] }
+}
+
+/**
+ * 沿参照层 alpha 轮廓把目标层拆成前后两片：轮廓占位在目标层 bbox 内确定，
+ * frontRegion 决定哪一侧归前片；后片缺失的原像素可由 generatedAssetId 补全。
+ */
+export async function splitLayerByOcclusion(
+  deps: LayerSplitOperatorDeps,
+  input: LayerSplitByOcclusionInput,
+  context: LayerSplitOperatorContext
+): Promise<LayerSplitByOcclusionResult> {
+  const params = resolveOcclusionSplitParams(input)
+  const state = layerStateOf(deps.documents, input.documentId)
+  const item = targetLayerOf(state, input.layerId)
+  const geometry = layerGeometry(item)
+  const layer: LayerSplitLayer = { state, item, ...geometry }
+  if (input.referenceLayerId === item.id) {
+    splitFail('BOUNDARY_INVALID', 'reference layer must differ from the target layer')
+  }
+  const referenceItem = state.items.find((candidate) => candidate.id === input.referenceLayerId)
+  if (!referenceItem) {
+    splitFail('LAYER_OPERATION_INVALID', `reference layer is not in the document: ${input.referenceLayerId}`)
+  }
+  const reference: LayerSplitLayer = { state, item: referenceItem, ...layerGeometry(referenceItem) }
+  const layerPixels = await openLayerPixels(deps, layer)
+  const referencePixels = await openLayerPixels(deps, reference)
+  const generated = await readGeneratedFill(deps, input.generatedAssetId, layer.width, layer.height)
+  const inside = silhouetteGridOf(layer, reference, referencePixels)
+  const grid = occlusionRegionGrid(inside, input.frontRegion)
+  applyMinRegionArea(grid, layer.width, layer.height, params.minRegionArea)
+  const weights = regionBlurWeights(grid, layer.width, layer.height, params.featherRadius)
+  const front = paintOcclusionFragment(layerPixels, null, weights, 'front')
+  if (front.pixelCount === 0) {
+    splitFail('BOUNDARY_INVALID', 'front fragment has no opaque target pixels')
+  }
+  const back = paintOcclusionFragment(layerPixels, generated, weights, 'back')
+  if (back.pixelCount === 0) {
+    splitFail(
+      'MISSING_PIXELS_UNSUPPORTED',
+      'back fragment has no opaque pixels; provide generatedAssetId to fill the hidden side'
+    )
+  }
+  const first = await ingestFragment(deps, context, layer, 'a', front)
+  const second = await ingestFragment(deps, context, layer, 'b', back)
   return {
     schemaVersion: 'live2d-layer-split/1',
     documentId: input.documentId,

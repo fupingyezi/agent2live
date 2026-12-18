@@ -85,6 +85,24 @@ export const LAYER_SPLIT_ERROR_CODES = [
 
 export type LayerSplitErrorCode = (typeof LAYER_SPLIT_ERROR_CODES)[number]
 
+export const LAYER_OCCLUSION_SPLIT_ERROR_CODES = [
+  'NO_REFERENCE_CONTOUR',
+  'BOUNDARY_INVALID',
+  'MISSING_PIXELS_UNSUPPORTED'
+] as const
+
+export type LayerOcclusionSplitErrorCode = (typeof LAYER_OCCLUSION_SPLIT_ERROR_CODES)[number]
+
+/** 按遮挡拆分的默认参数与色差拆分共享同一组视觉参数结构，初值与色差拆分的清洗参数一致。 */
+export const LAYER_OCCLUSION_SPLIT_DEFAULTS = {
+  featherRadius: 1,
+  minRegionArea: 24
+} as const
+
+export const LAYER_OCCLUSION_FRONT_REGIONS = ['overlap', 'outside'] as const
+
+export type LayerOcclusionFrontRegion = (typeof LAYER_OCCLUSION_FRONT_REGIONS)[number]
+
 const layerAgentEntityIdSchema = z.string().min(1).max(64)
 
 const layerAgentBboxSchema = z.tuple([z.number().int(), z.number().int(), z.number().int(), z.number().int()])
@@ -139,6 +157,55 @@ export const layerSplitByColorInputSchema = z
 
 export type LayerSplitByColorInput = z.infer<typeof layerSplitByColorInputSchema>
 
+const layerAgentRegionSchema = z.tuple([
+  z.number().int().nonnegative(),
+  z.number().int().nonnegative(),
+  z.number().int().nonnegative(),
+  z.number().int().nonnegative()
+])
+
+export const layerReferenceInputSchema = z
+  .object({
+    documentId: layerAgentEntityIdSchema,
+    /** 原画画布坐标 [x0, y0, x1, y1]；缺省为整张画布。 */
+    region: layerAgentRegionSchema.optional()
+  })
+  .strict()
+
+export type LayerReferenceInput = z.infer<typeof layerReferenceInputSchema>
+
+export const layerReferenceResultSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-layer-reference/1'),
+    documentId: layerAgentEntityIdSchema,
+    assetId: layerAgentEntityIdSchema,
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    sourceAssetId: layerAgentEntityIdSchema,
+    sourceWidth: z.number().int().positive(),
+    sourceHeight: z.number().int().positive(),
+    region: layerAgentRegionSchema
+  })
+  .strict()
+
+export type LayerReferenceResult = z.infer<typeof layerReferenceResultSchema>
+
+export const layerSplitByOcclusionInputSchema = z
+  .object({
+    documentId: layerAgentEntityIdSchema,
+    layerId: layerAgentEntityIdSchema,
+    referenceLayerId: layerAgentEntityIdSchema,
+    /** overlap = 与参照层不透明轮廓重叠的目标层像素归前片；outside = 轮廓之外的目标层像素归前片。 */
+    frontRegion: z.enum(LAYER_OCCLUSION_FRONT_REGIONS),
+    /** 被遮挡侧缺失像素的补全资产；宽高必须等于目标层 bbox，来源须为本次运行生成。 */
+    generatedAssetId: layerAgentEntityIdSchema.optional(),
+    featherRadius: z.number().int().min(0).max(16).optional(),
+    minRegionArea: z.number().int().min(0).max(1_000_000).optional()
+  })
+  .strict()
+
+export type LayerSplitByOcclusionInput = z.infer<typeof layerSplitByOcclusionInputSchema>
+
 export const layerSplitFragmentSchema = z
   .object({
     slot: z.enum(['a', 'b']),
@@ -155,7 +222,11 @@ export const layerSplitFragmentSchema = z
 
 export type LayerSplitFragment = z.infer<typeof layerSplitFragmentSchema>
 
-export const layerSplitByColorResultSchema = z
+/**
+ * 拆分算子共享的返回结构。按遮挡拆分时 fragments[0]（slot a）固定为前片、fragments[1]（slot b）
+ * 固定为后片；按色差拆分的 a/b 只表示两个互补片段，没有前后语义。
+ */
+export const layerSplitResultSchema = z
   .object({
     schemaVersion: z.literal('live2d-layer-split/1'),
     documentId: layerAgentEntityIdSchema,
@@ -166,4 +237,12 @@ export const layerSplitByColorResultSchema = z
   })
   .strict()
 
-export type LayerSplitByColorResult = z.infer<typeof layerSplitByColorResultSchema>
+export type LayerSplitResult = z.infer<typeof layerSplitResultSchema>
+
+export const layerSplitByColorResultSchema = layerSplitResultSchema
+
+export type LayerSplitByColorResult = LayerSplitResult
+
+export const layerSplitByOcclusionResultSchema = layerSplitResultSchema
+
+export type LayerSplitByOcclusionResult = LayerSplitResult

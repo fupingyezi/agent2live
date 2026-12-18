@@ -74,8 +74,7 @@ describe('live2d agent domain', () => {
   it('resolves the three version documents with the current document base hash', async () => {
     const { ctx, seed } = await fixture()
     try {
-      const documents = ctx.services.live2dDocuments
-      const domain = createLive2DHostDomain({ documents })
+      const domain = createLive2DHostDomain({ documents: ctx.services.live2dDocuments })
       expect(domain.scopeKind).toBe(LIVE2D_DOCUMENT_AGENT_SCOPE)
       expect(domain.definitions.map((definition) => definition.id)).toEqual([
         LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
@@ -88,6 +87,7 @@ describe('live2d agent domain', () => {
         LIVE2D_LAYERS_DECOMPOSE_ID,
         'live2d.layers.optimize',
         'live2d.layers.analyze',
+        'live2d.layers.occlusion',
         'live2d.layers.script',
         'live2d.layers.verify',
         LIVE2D_RIG_OPTIMIZE_ID,
@@ -97,7 +97,7 @@ describe('live2d agent domain', () => {
       ])
       expect(domain.tools).toEqual([])
 
-      const preparation = documents.get(seed.documentIds.preparation)
+      const preparation = ctx.services.live2dDocuments.get(seed.documentIds.preparation)
       const resolved = await domain.resolveSnapshot(preparation.id, {
         documentId: preparation.id,
         documentKind: preparation.kind,
@@ -116,7 +116,7 @@ describe('live2d agent domain', () => {
       })
       expect(Object.keys(snapshot.documents).sort()).toEqual([...DOCUMENT_KINDS].sort())
       for (const kind of DOCUMENT_KINDS) {
-        const expected = documents.get(seed.documentIds[kind])
+        const expected = ctx.services.live2dDocuments.get(seed.documentIds[kind])
         expect(snapshot.documents[kind]).toMatchObject({
           id: expected.id,
           kind,

@@ -29,7 +29,7 @@ preview_ready -> accepted | rejected
 
 - 基线 Live2DLayerDocument ID、row version 和 content hash；
 - 用户意图、当前目标层 ID 与所有相交层 ID；
-- 选区 mask 资产 ID、bbox、像素数与选择来源（选区始终由用户提供）；
+- 选区 mask 资产 ID、bbox、像素数与选择来源（选区始终由用户提供，作为分界引导锚点）；
 - 锁定图层 ID 与最近一次接受/拒绝的修正；
 - skill 版本与算子默认参数表版本。
 
@@ -42,18 +42,28 @@ preview_ready -> accepted | rejected
 
 像素拆分只通过宿主固定算子完成，算子产物以内容寻址资产登记。
 
-- `layer.intersect_mask` 把用户选区映射到目标图层本地坐标并登记交集 mask。
-- `layer.split_by_color` 输出两个同画布片段及各自 mask、预览资产；来源绑定本次运行。
+- `layer.reference` 裁剪分层用原画作为查看证据（来源 `live2d-layer-reference:<documentId>`），
+  不修改图层，也不能进入声明式操作。
+- `layer.intersect_mask` 把用户选区映射到目标图层本地坐标并登记交集 mask；选区是引导参考，
+  只有走 `layer.split_by_color` 逃生舱时才作为切割范围。
+- `layer.split_by_occlusion` 沿参照层不透明轮廓拆出前片（a）与后片（b），输出两个同画布片段
+  及各自 mask、预览资产；`generatedAssetId` 用于补全被遮挡侧缺失像素。
+- `layer.split_by_color` 是颜色/亮度逃生舱，输出两个同画布片段及各自 mask、预览资产；来源
+  绑定本次运行。
 - 操作作者只组合声明式 LayerOperation，不拥有资产写入或脚本执行通道。
 - 运行终态（accepted、rejected、failed、stale 或 blocked）后保留候选证据，不保留临时文件。
 
 ## 重试规则
 
 - 宿主确定性校验失败时停止并返回 `operations: []`，不进入验证子 run。
-- 算子失败（`LAYER_SPLIT_UNSUPPORTED` / `NO_REGION` / `MASK_OUTSIDE`）时停止并报告原因，不用
-  其它信号硬拆。
+- 遮挡推断未完成、结论为 `missingPixels=absent` 或置信度不足时，不调用
+  `layer.split_by_occlusion`；允许改用一次 `layer.intersect_mask` + `layer.split_by_color`，
+  或在无可拆依据时返回 `operations: []` 与阻塞摘要。
+- 算子失败（`NO_REFERENCE_CONTOUR` / `BOUNDARY_INVALID` / `MISSING_PIXELS_UNSUPPORTED` /
+  `LAYER_SPLIT_UNSUPPORTED` / `NO_REGION` / `MASK_OUTSIDE`）时停止并报告原因，同一次运行
+  最多一次依据证据的修订，不用其它信号硬拆。
 - 需要生成新像素时调用图像生成工具；生成资产必须标记 `live2d-layer-asset:<runId>` 来源，
-  并且只能通过 `replace_layer_pixels` 或 `add_layer` 进入候选。
+  用户拒绝批准或生成失败时停止并返回 `operations: []`。
 - 选区或版本冲突时立即停止，并刷新画布上下文。
 - 需要 PSD2Live 拓扑修改时停在图层画布边界。
 
@@ -64,6 +74,7 @@ preview_ready -> accepted | rejected
 - 新增图层的像素与缩略图宽高必须等于新图层包围盒；选区 mask 必须等于目标图层尺寸。
 - AI 候选引用的新资产必须由本次运行生成（`live2d-layer-asset:<runId>`）或已经存在于冻结
   基底文档；跨版本资产和普通上传不能冒充运行产物。
+- `layer.split_by_occlusion` 的 `generatedAssetId` 必须等于目标图层 bbox 尺寸且由本次运行生成。
 - 选区 mask 只能来自用户上传；AI 生成或沙箱输出不能作为选区。
 - 候选证据中的预览资产必须由本次预览工具为同一文档登记，或由本次运行算子/生成工具登记。
 

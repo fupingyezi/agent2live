@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import sharp from 'sharp'
-import { live2dLayerDocumentStateSchema } from '@agent2live/contracts'
+import {
+  LAYER_OCCLUSION_SPLIT_DEFAULTS,
+  live2dLayerDocumentStateSchema,
+  type LayerSplitByOcclusionInput
+} from '@agent2live/contracts'
 import {
   intersectLayerMask,
+  resolveOcclusionSplitParams,
   resolveSplitParams,
   splitLayerByColor,
+  splitLayerByOcclusion,
   type LayerSplitOperatorDeps
 } from '../split-operator'
 
@@ -64,25 +70,14 @@ async function png(
     .toBuffer()
 }
 
-async function fixture(
-  bbox: [number, number, number, number],
-  layerPaint: (x: number, y: number) => [number, number, number, number] | null,
-  options: { locked?: boolean } = {}
-) {
-  const width = bbox[2] - bbox[0]
-  const height = bbox[3] - bbox[1]
-  const assets = new Map<string, StoredAsset>()
-  assets.set('ast_pixel', {
-    bytes: await png(width, height, layerPaint),
-    mediaType: 'image/png',
-    width,
-    height,
-    sourceRef: null
-  })
+function operatorDeps(
+  state: ReturnType<typeof layerState>,
+  assets: Map<string, StoredAsset>
+): LayerSplitOperatorDeps {
   let seq = 0
-  const deps: LayerSplitOperatorDeps = {
+  return {
     documents: {
-      get: () => ({ id: 'doc_layers', kind: 'layers', state: layerState(bbox, options.locked) })
+      get: () => ({ id: 'doc_layers', kind: 'layers', state })
     } as unknown as LayerSplitOperatorDeps['documents'],
     assets: {
       getAsset(assetId: string) {
@@ -118,8 +113,24 @@ async function fixture(
       }
     } as unknown as LayerSplitOperatorDeps['assets']
   }
-  void height
-  return { deps, assets }
+}
+
+async function fixture(
+  bbox: [number, number, number, number],
+  layerPaint: (x: number, y: number) => [number, number, number, number] | null,
+  options: { locked?: boolean } = {}
+) {
+  const width = bbox[2] - bbox[0]
+  const height = bbox[3] - bbox[1]
+  const assets = new Map<string, StoredAsset>()
+  assets.set('ast_pixel', {
+    bytes: await png(width, height, layerPaint),
+    mediaType: 'image/png',
+    width,
+    height,
+    sourceRef: null
+  })
+  return { deps: operatorDeps(layerState(bbox, options.locked), assets), assets }
 }
 
 describe('layer.intersect_mask', () => {
@@ -364,5 +375,254 @@ describe('layer.split_by_color validation', () => {
     const luma = resolveSplitParams({ documentId: 'd', layerId: 'l', maskAssetId: null, strategy: 'luma' })
     expect(ciede).toMatchObject({ threshold: 6, initCluster: 16, minRegionArea: 24, featherRadius: 1 })
     expect(luma).toMatchObject({ threshold: 32, minRegionArea: 24, featherRadius: 1 })
+  })
+})
+
+interface OcclusionFixtureInput {
+  targetBbox: [number, number, number, number]
+  referenceBbox: [number, number, number, number]
+  targetPaint: (x: number, y: number) => [number, number, number, number] | null
+  referencePaint: (x: number, y: number) => [number, number, number, number] | null
+  generatedPaint?: (x: number, y: number) => [number, number, number, number] | null
+  locked?: boolean
+}
+
+async function occlusionFixture(input: OcclusionFixtureInput) {
+  const targetWidth = input.targetBbox[2] - input.targetBbox[0]
+  const targetHeight = input.targetBbox[3] - input.targetBbox[1]
+  const referenceWidth = input.referenceBbox[2] - input.referenceBbox[0]
+  const referenceHeight = input.referenceBbox[3] - input.referenceBbox[1]
+  const assets = new Map<string, StoredAsset>()
+  assets.set('ast_pixel', {
+    bytes: await png(targetWidth, targetHeight, input.targetPaint),
+    mediaType: 'image/png',
+    width: targetWidth,
+    height: targetHeight,
+    sourceRef: null
+  })
+  assets.set('ast_ref', {
+    bytes: await png(referenceWidth, referenceHeight, input.referencePaint),
+    mediaType: 'image/png',
+    width: referenceWidth,
+    height: referenceHeight,
+    sourceRef: null
+  })
+  if (input.generatedPaint !== undefined) {
+    assets.set('ast_generated', {
+      bytes: await png(targetWidth, targetHeight, input.generatedPaint),
+      mediaType: 'image/png',
+      width: targetWidth,
+      height: targetHeight,
+      sourceRef: null
+    })
+  }
+  const itemOf = (
+    id: string,
+    role: 'body' | 'other',
+    bbox: [number, number, number, number],
+    assetId: string,
+    locked: boolean
+  ) => ({
+    id,
+    name: id,
+    role,
+    bbox,
+    visible: true,
+    opacity: 1,
+    blendMode: 'normal' as const,
+    previewAssetId: assetId,
+    pixelAssetId: assetId,
+    locked
+  })
+  const state = live2dLayerDocumentStateSchema.parse({
+    schema: 'live2d-layer-document/1',
+    sourceKind: 'psd_import',
+    width: 100,
+    height: 100,
+    bindingReadyPsdAssetId: 'ast_binding',
+    previewSpace: 'layer',
+    items: [
+      itemOf('l_layer', 'body', input.targetBbox, 'ast_pixel', input.locked ?? false),
+      itemOf('l_ref', 'other', input.referenceBbox, 'ast_ref', false)
+    ],
+    validation: { passed: true, blockers: [], warnings: [] }
+  })
+  return { deps: operatorDeps(state, assets), assets }
+}
+
+const opaque = (): [number, number, number, number] => [120, 140, 160, 255]
+
+function occlusionInput(overrides: Partial<LayerSplitByOcclusionInput> = {}): LayerSplitByOcclusionInput {
+  return {
+    documentId: 'doc_layers',
+    layerId: 'l_layer',
+    referenceLayerId: 'l_ref',
+    frontRegion: 'overlap',
+    featherRadius: 0,
+    minRegionArea: 0,
+    ...overrides
+  }
+}
+
+describe('layer.split_by_occlusion partition', () => {
+  it('splits the target along the reference contour with frontRegion=overlap', async () => {
+    const { deps, assets } = await occlusionFixture({
+      targetBbox: [0, 0, 4, 2],
+      referenceBbox: [0, 0, 2, 2],
+      targetPaint: opaque,
+      referencePaint: opaque
+    })
+    const result = await splitLayerByOcclusion(deps, occlusionInput(), { runId: 'arun_occlusion' })
+    expect(result).toMatchObject({
+      schemaVersion: 'live2d-layer-split/1',
+      width: 4,
+      height: 2,
+      fragments: [
+        { slot: 'a', contentBbox: [0, 0, 2, 2], pixelCount: 4 },
+        { slot: 'b', contentBbox: [2, 0, 4, 2], pixelCount: 4 }
+      ]
+    })
+    for (const fragment of result.fragments) {
+      expect(assets.get(fragment.pixelAssetId)).toMatchObject({
+        width: 4,
+        height: 2,
+        sourceRef: 'live2d-layer-asset:arun_occlusion'
+      })
+      expect(assets.get(fragment.maskAssetId)).toMatchObject({
+        width: 4,
+        height: 2,
+        sourceRef: 'live2d-layer-mask:arun_occlusion'
+      })
+    }
+  })
+
+  it('maps reference origins into canvas coordinates for frontRegion=outside', async () => {
+    const { deps } = await occlusionFixture({
+      targetBbox: [10, 20, 14, 22],
+      referenceBbox: [12, 20, 16, 22],
+      targetPaint: opaque,
+      referencePaint: opaque
+    })
+    const result = await splitLayerByOcclusion(deps, occlusionInput({ frontRegion: 'outside' }), {
+      runId: 'arun_offset'
+    })
+    expect(result.fragments[0]).toMatchObject({ slot: 'a', contentBbox: [10, 20, 12, 22], pixelCount: 4 })
+    expect(result.fragments[1]).toMatchObject({ slot: 'b', contentBbox: [12, 20, 14, 22], pixelCount: 4 })
+  })
+})
+
+describe('layer.split_by_occlusion missing pixels', () => {
+  it('fills missing back pixels from generatedAssetId', async () => {
+    const base = {
+      targetBbox: [0, 0, 4, 2] as [number, number, number, number],
+      referenceBbox: [0, 0, 2, 2] as [number, number, number, number],
+      targetPaint: (x: number): [number, number, number, number] | null => (x >= 2 ? opaque() : null),
+      referencePaint: opaque
+    }
+    const withoutGenerated = await occlusionFixture(base)
+    await expect(
+      splitLayerByOcclusion(withoutGenerated.deps, occlusionInput({ frontRegion: 'outside' }), {
+        runId: 'arun_missing'
+      })
+    ).rejects.toMatchObject({ code: 'MISSING_PIXELS_UNSUPPORTED' })
+
+    const withGenerated = await occlusionFixture({ ...base, generatedPaint: opaque })
+    const result = await splitLayerByOcclusion(
+      withGenerated.deps,
+      occlusionInput({ frontRegion: 'outside', generatedAssetId: 'ast_generated' }),
+      { runId: 'arun_filled' }
+    )
+    expect(result.fragments[0]).toMatchObject({ slot: 'a', contentBbox: [2, 0, 4, 2], pixelCount: 4 })
+    expect(result.fragments[1]).toMatchObject({ slot: 'b', contentBbox: [0, 0, 2, 2], pixelCount: 4 })
+  })
+})
+
+describe('layer.split_by_occlusion rejections', () => {
+  it('rejects self references and locked targets', async () => {
+    const { deps } = await occlusionFixture({
+      targetBbox: [0, 0, 4, 2],
+      referenceBbox: [0, 0, 2, 2],
+      targetPaint: opaque,
+      referencePaint: opaque
+    })
+    await expect(
+      splitLayerByOcclusion(deps, occlusionInput({ referenceLayerId: 'l_layer' }), { runId: 'arun_self' })
+    ).rejects.toMatchObject({ code: 'BOUNDARY_INVALID' })
+    await expect(
+      splitLayerByOcclusion(deps, occlusionInput({ referenceLayerId: 'l_missing' }), {
+        runId: 'arun_unknown_ref'
+      })
+    ).rejects.toMatchObject({ code: 'LAYER_OPERATION_INVALID' })
+    const locked = await occlusionFixture({
+      targetBbox: [0, 0, 4, 2],
+      referenceBbox: [0, 0, 2, 2],
+      targetPaint: opaque,
+      referencePaint: opaque,
+      locked: true
+    })
+    await expect(
+      splitLayerByOcclusion(locked.deps, occlusionInput(), { runId: 'arun_locked' })
+    ).rejects.toMatchObject({ code: 'LAYER_OPERATION_INVALID' })
+  })
+
+  it('rejects transparent references and wrong-sized generated assets', async () => {
+    const { deps, assets } = await occlusionFixture({
+      targetBbox: [0, 0, 4, 2],
+      referenceBbox: [0, 0, 2, 2],
+      targetPaint: opaque,
+      referencePaint: opaque
+    })
+    assets.set('ast_small_generated', {
+      bytes: await png(2, 2, opaque),
+      mediaType: 'image/png',
+      width: 2,
+      height: 2,
+      sourceRef: null
+    })
+    await expect(
+      splitLayerByOcclusion(deps, occlusionInput({ generatedAssetId: 'ast_small_generated' }), {
+        runId: 'arun_bad_generated'
+      })
+    ).rejects.toMatchObject({ code: 'ASSET_INVALID' })
+    const transparentReference = await occlusionFixture({
+      targetBbox: [0, 0, 4, 2],
+      referenceBbox: [0, 0, 2, 2],
+      targetPaint: opaque,
+      referencePaint: () => null
+    })
+    await expect(
+      splitLayerByOcclusion(transparentReference.deps, occlusionInput(), { runId: 'arun_no_contour' })
+    ).rejects.toMatchObject({ code: 'NO_REFERENCE_CONTOUR' })
+  })
+})
+
+describe('layer.split_by_occlusion determinism', () => {
+  it('is deterministic for identical inputs and resolves bounded defaults', async () => {
+    const { deps, assets } = await occlusionFixture({
+      targetBbox: [0, 0, 4, 2],
+      referenceBbox: [0, 0, 2, 2],
+      targetPaint: opaque,
+      referencePaint: opaque
+    })
+    const first = await splitLayerByOcclusion(deps, occlusionInput(), { runId: 'arun_det_1' })
+    const second = await splitLayerByOcclusion(deps, occlusionInput(), { runId: 'arun_det_2' })
+    for (const slot of [0, 1] as const) {
+      expect(
+        assets
+          .get(first.fragments[slot]!.pixelAssetId)!
+          .bytes.equals(assets.get(second.fragments[slot]!.pixelAssetId)!.bytes)
+      ).toBe(true)
+    }
+    expect(
+      resolveOcclusionSplitParams({
+        documentId: 'd',
+        layerId: 'l',
+        referenceLayerId: 'r',
+        frontRegion: 'overlap'
+      })
+    ).toEqual({
+      featherRadius: LAYER_OCCLUSION_SPLIT_DEFAULTS.featherRadius,
+      minRegionArea: LAYER_OCCLUSION_SPLIT_DEFAULTS.minRegionArea
+    })
   })
 })

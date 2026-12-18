@@ -68,8 +68,10 @@ const PRODUCTION_TOOL_IDS = [
   'layer.locate',
   'layer.preview',
   'layer.crop',
+  'layer.reference',
   'layer.intersect_mask',
   'layer.split_by_color',
+  'layer.split_by_occlusion',
   'asset.generate',
   'rig.preview_proposals',
   'rig.read_state'

@@ -44,6 +44,8 @@ const INTENT = '把闭着的眼睛改回睁开，并让脸层可见'
 
 const ANALYZE_PREFIX = 'You are a read-only Live2D layer analyst'
 
+const OCCLUSION_PREFIX = 'You are a read-only Live2D layer occlusion analyst'
+
 const SCRIPT_PREFIX = 'You are the Live2D layer operation author'
 
 const VERIFY_PREFIX = 'You are a read-only Live2D layer verifier'
@@ -351,6 +353,17 @@ function analyzeGenerate(): ChatGenerate {
     )
 }
 
+function occlusionGenerate(): ChatGenerate {
+  return () =>
+    chatResult(
+      JSON.stringify({
+        schemaVersion: 'live2d-layer-occlusion/1',
+        occlusions: [],
+        summary: '没有需要按遮挡拆分的图层'
+      })
+    )
+}
+
 function splitOperationsOf(fixture: Fixture, fragments: Array<Record<string, unknown>>): LayerOperation[] {
   const face = fixture.state.items.find((item) => item.id === 'l_face')!
   const [first, second] = fragments
@@ -451,7 +464,7 @@ function scriptGenerate(fixture: Fixture): ChatGenerate {
         : []
     return chatResult(
       JSON.stringify({
-        schemaVersion: 'live2d-layer-script/2',
+        schemaVersion: 'live2d-layer-script/3',
         operations,
         previewAssetIds,
         summary: '宿主算子拆分与预览完成'
@@ -483,15 +496,20 @@ function verifyGenerate(): ChatGenerate {
 
 function routedGenerate(routes: {
   analyze?: ChatGenerate
+  occlusion?: ChatGenerate
   script?: ChatGenerate
   verify?: ChatGenerate
-  onRequest?: (kind: 'analyze' | 'script' | 'verify' | 'other', request: ChatRequest) => void
+  onRequest?: (kind: 'analyze' | 'occlusion' | 'script' | 'verify' | 'other', request: ChatRequest) => void
 }): ChatGenerate {
   return (request, context) => {
     const system = systemOf(request)
     if (system.startsWith(ANALYZE_PREFIX)) {
       routes.onRequest?.('analyze', request)
       return routes.analyze?.(request, context) ?? chatResult('missing analyzer')
+    }
+    if (system.startsWith(OCCLUSION_PREFIX)) {
+      routes.onRequest?.('occlusion', request)
+      return routes.occlusion?.(request, context) ?? occlusionGenerate()(request, context)
     }
     if (system.startsWith(SCRIPT_PREFIX)) {
       routes.onRequest?.('script', request)
@@ -800,6 +818,143 @@ async function assertRuntimeImagesAllowed(
   }
 }
 
+async function seedOcclusionFixture(app: TestApp, seed: Live2DM0Seed, fixture: Fixture): Promise<void> {
+  const prep = app.services.live2dDocuments.get(seed.documentIds.preparation)
+  app.services.live2dDocuments.applyEdit(
+    prep.id,
+    { state: { boardArtAssetId: seed.primaryArtworkAssetId }, source: 'manual', editRunId: null },
+    prep.rowVersion,
+    IDS
+  )
+  const referenceBytes = await patternPng(320, 480, (x) =>
+    x < 160 ? { r: 80, g: 120, b: 200 } : { r: 0, g: 0, b: 0, alpha: 0 }
+  )
+  const referenceAsset = await app.services.assets.ingestUpload({
+    bytes: referenceBytes,
+    declaredMime: 'image/png',
+    originalName: 'eyes-partial.png',
+    requestId: IDS.requestId,
+    traceId: IDS.traceId
+  })
+  const edited = app.services.live2dDocuments.applyEdit(
+    fixture.documentId,
+    {
+      state: {
+        ...fixture.state,
+        items: fixture.state.items.map((item) =>
+          item.id === 'l_eyes'
+            ? { ...item, previewAssetId: referenceAsset.asset.id, pixelAssetId: referenceAsset.asset.id }
+            : item
+        )
+      },
+      source: 'manual',
+      editRunId: null
+    },
+    fixture.rowVersion,
+    IDS
+  )
+  fixture.rowVersion = edited.rowVersion
+  fixture.stateHash = edited.contentHash
+  fixture.state = live2dLayerDocumentStateSchema.parse(edited.state)
+  fixture.previewBytes.set(referenceAsset.asset.id, referenceBytes)
+}
+
+function occlusionRouteGenerate(): ChatGenerate {
+  return () =>
+    chatResult(
+      JSON.stringify({
+        schemaVersion: 'live2d-layer-occlusion/1',
+        occlusions: [
+          {
+            targetLayerId: 'l_face',
+            referenceLayerId: 'l_eyes',
+            relation: 'target_front_of_reference',
+            frontRegion: 'overlap',
+            missingPixels: 'none',
+            confidence: 0.9,
+            evidence: '沿 l_eyes 的轮廓切'
+          }
+        ],
+        summary: '遮挡推断完成'
+      })
+    )
+}
+
+function occlusionScriptGenerate(fixture: Fixture): ChatGenerate {
+  let seq = 0
+  let operations: LayerOperation[] = []
+  return (request) => {
+    const messages = toolMessages(request)
+    if (messages.length === 0) {
+      seq += 1
+      return chatResult('', [
+        toolCall(`occ-script-${seq}`, 'layer.reference', {
+          documentId: fixture.documentId,
+          region: [0, 0, 320, 480]
+        })
+      ])
+    }
+    if (messages.length === 1) {
+      if (messages[0]?.value?.ok !== true) return chatResult('原画参考失败，返回空操作')
+      seq += 1
+      return chatResult('', [
+        toolCall(`occ-script-${seq}`, 'layer.split_by_occlusion', {
+          documentId: fixture.documentId,
+          layerId: 'l_face',
+          referenceLayerId: 'l_eyes',
+          frontRegion: 'overlap',
+          featherRadius: 0,
+          minRegionArea: 0
+        })
+      ])
+    }
+    const split = messages[1]?.value
+    const splitOutput =
+      split?.ok === true && split.output !== null && typeof split.output === 'object'
+        ? (split.output as Record<string, unknown>)
+        : null
+    if (splitOutput === null) return chatResult('遮挡拆分失败，返回空操作')
+    const fragments = Array.isArray(splitOutput.fragments)
+      ? (splitOutput.fragments as Array<Record<string, unknown>>)
+      : []
+    if (messages.length === 2) {
+      operations = splitOperationsOf(fixture, fragments)
+      seq += 1
+      return chatResult('', [
+        toolCall(`occ-script-${seq}`, 'layer.preview', {
+          documentId: fixture.documentId,
+          operations
+        })
+      ])
+    }
+    const preview = messages[2]?.value
+    const output = preview?.output
+    const previewAssetIds =
+      preview?.ok === true && output !== null && typeof output === 'object'
+        ? [
+            String((output as Record<string, unknown>).beforeAssetId),
+            String((output as Record<string, unknown>).afterAssetId)
+          ]
+        : []
+    return chatResult(
+      JSON.stringify({
+        schemaVersion: 'live2d-layer-script/3',
+        operations,
+        previewAssetIds,
+        boundaryBasis: [
+          {
+            targetLayerId: 'l_face',
+            referenceLayerId: 'l_eyes',
+            frontRegion: 'overlap',
+            basis: '沿 l_eyes 的轮廓切'
+          }
+        ],
+        summary: '按参照轮廓遮挡拆分完成'
+      })
+    )
+  }
+}
+
 describe('live2d layer optimize runtime', () => {
   it('accepts full target layers without a pixel selection mask', async () => {
     const app = await layerTestApp()
@@ -999,7 +1154,7 @@ describe('live2d layer optimize runtime', () => {
         script: () =>
           chatResult(
             JSON.stringify({
-              schemaVersion: 'live2d-layer-script/2',
+              schemaVersion: 'live2d-layer-script/3',
               operations: [],
               previewAssetIds: [],
               summary: '没有可应用改动'
@@ -1297,7 +1452,7 @@ describe('live2d layer optimize runtime', () => {
         script: () =>
           chatResult(
             JSON.stringify({
-              schemaVersion: 'live2d-layer-script/2',
+              schemaVersion: 'live2d-layer-script/3',
               operations: [{ type: 'explode_layer', layerId: 'l_face' }],
               previewAssetIds: [],
               summary: '非法操作'
@@ -1803,7 +1958,7 @@ describe('live2d layer operator failure handling', () => {
       }
       return chatResult(
         JSON.stringify({
-          schemaVersion: 'live2d-layer-script/2',
+          schemaVersion: 'live2d-layer-script/3',
           operations: [],
           previewAssetIds: [],
           summary: '算子失败，未生成操作'
@@ -1861,7 +2016,7 @@ describe('live2d layer validate gating', () => {
             }
       return chatResult(
         JSON.stringify({
-          schemaVersion: 'live2d-layer-script/2',
+          schemaVersion: 'live2d-layer-script/3',
           operations: [operation],
           previewAssetIds: [],
           summary: '校验阶段应拦下'
@@ -1891,6 +2046,48 @@ describe('live2d layer validate gating', () => {
         expect(completedStages).toContain('validate')
         expect(completedStages).not.toContain('verify')
       }
+    } finally {
+      await app.close()
+    }
+  })
+})
+
+describe('live2d layer occlusion pipeline', () => {
+  it('splits along the reference contour with occlusion notes and records boundary basis', async () => {
+    const app = await layerTestApp()
+    const seed = await seedLive2DM0(app)
+    const fixture = await seedLayerDocument(app, seed)
+    await seedOcclusionFixture(app, seed, fixture)
+    installProvider(
+      app,
+      routedGenerate({
+        analyze: analyzeGenerate(),
+        occlusion: occlusionRouteGenerate(),
+        script: occlusionScriptGenerate(fixture),
+        verify: verifyGenerate()
+      })
+    )
+    try {
+      const started = await startViaRoute(fixture, 'layer-agent-occlusion')
+      expect(started.statusCode).toBe(202)
+      const settled = await terminalRun(app, started.agentRunId)
+      expect(settled.status).toBe('completed')
+      const candidate = await waitFor(() => app.services.live2dEditRuns.findByAgentRunId(started.agentRunId))
+      expect(candidate.status).toBe('preview_ready')
+      const candidateState = live2dLayerDocumentStateSchema.parse(candidate.candidateState)
+      expect(candidateState.items.find((item) => item.id === 'l_face_split_b')).toMatchObject({
+        role: 'other',
+        locked: false
+      })
+      const children = await app.services.agent.store.listChildRuns(started.agentRunId)
+      const scriptRun = children.find((child) => child.definitionId === LIVE2D_LAYERS_SCRIPT_ID)!
+      const requestedTools = (await app.services.agent.store.readEvents(scriptRun.id, 0))
+        .filter((event) => event.kind === 'tool.call.requested')
+        .map((event) => (event.payload as { call?: { name?: string } }).call?.name ?? '')
+      expect(requestedTools).toEqual(
+        expect.arrayContaining(['layer.reference', 'layer.split_by_occlusion', 'layer.preview'])
+      )
+      expect(children.filter((child) => child.definitionId === LIVE2D_LAYERS_VERIFY_ID)).toHaveLength(2)
     } finally {
       await app.close()
     }

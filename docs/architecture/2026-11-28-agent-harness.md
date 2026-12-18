@@ -715,8 +715,8 @@ interface ToolSpecification<Input, Output> {
   `prompt-sync-proposal/1`、`artwork-generation-result/1`
 - 立绘准备：`live2d-preparation-audit/1`、`live2d-preparation-plan/1`、
   `live2d-preparation-ready-art/1`、`live2d-board-prompt/1`、`live2d-board-generation/1`
-- 图层：`live2d-layer-agent-proposal/2`、`live2d-layer-analysis/1`、`live2d-layer-script/2`、
-  `live2d-layer-verification/1`，以及导入与分解使用的图层文档 / 分解 schema
+- 图层：`live2d-layer-agent-proposal/2`、`live2d-layer-analysis/1`、`live2d-layer-occlusion/1`、
+  `live2d-layer-script/3`、`live2d-layer-verification/1`，以及导入与分解使用的图层文档 / 分解 schema
 - 绑定：`live2d-rig-agent-proposal/1`、`live2d-rig-analysis/1`、`live2d-rig-edit/1`、
   `live2d-rig-verification/1`
 - 通用：调试对话 `agent-debug-chat/1` 与会话摘要 `agent-session-summary/1`
@@ -825,32 +825,39 @@ run-root/
 
 ### 9.1 图层优化 pipeline
 
-`live2d.layers.optimize` 是固定阶段 pipeline（定义版本 `3.0.0`）：
+`live2d.layers.optimize` 是固定阶段 pipeline（定义版本 `4.0.0`）：
 
 ```text
 analyze（并行 3 个子 run）
   analyze.structure / analyze.visual / analyze.selection
         ↓ 汇总分析结果
+occlusion（1 个子 run）
+  occlusion.infer → occlusion notes（live2d-layer-occlusion/1：relation / frontRegion / missingPixels）
+        ↓ 汇总遮挡结论（失败时降级为“遮挡推断未完成”，不阻断流水线）
 script（1 个子 run）
-  script.author → LayerScript（live2d-layer-script/2；宿主固定算子 + 声明式操作 + 预览资产）
+  script.author → LayerScript（live2d-layer-script/3；宿主固定算子 + 声明式操作 + 预览资产 + boundaryBasis）
         ↓ 仅当 script 完成且 operations 非空
 validate（宿主确定性阶段，无模型子 run）
   operation / asset / evidence / run scope 校验
         ↓ 校验通过
 verify（并行 2 个子 run）
-  verify.visual / verify.semantic
+  verify.visual / verify.semantic（task 携带遮挡结论，按遮挡关系/片段覆盖/参照轮廓贴合判定）
         ↓
 pipeline 确定性最终化 → LayerProposal → 用户审批 → Live2DEditRun
 ```
 
-script 默认路径使用宿主算子 `layer.intersect_mask` 与 `layer.split_by_color`，不调用
-`sandbox.*` 工具；算子输出同画布片段、蒙版与运行归属 provenance。validate 阶段复用
-`operation-validator` 的批次与证据校验，空操作/失败/校验不合法直接返回 `operations=[]` 的
-阻塞提案且不启动 verify；adapter 收尾继续执行 base hash、目标层范围与候选状态等防御性校验。
+选区是引导锚点而非切割边界：遮挡推断结论存在时，script 默认使用宿主算子
+`layer.split_by_occlusion` 沿参照层 alpha 轮廓拆分前片（a）与后片（b），并用 `layer.reference`
+裁剪原画局部做对照；`layer.intersect_mask` 只作引导参考，`layer.split_by_color` 作为遮挡
+推断不可用时的逃生舱（每次运行最多一轮基于证据的修订）；不调用 `sandbox.*` 工具。算子输出
+同画布片段、蒙版与运行归属 provenance。validate 阶段复用 `operation-validator` 的批次与证据
+校验，空操作/失败/校验不合法直接返回 `operations=[]` 的阻塞提案且不启动 verify；adapter 收尾
+继续执行 base hash、目标层范围与候选状态等防御性校验。
 
-个别 analyze 或 verify 子 run 失败按 `continue_degraded` 语义处理：失败子 run 进入 `degradedBy`；
-script 未完成或操作数为 0 时跳过 validate/verify 并返回 `operations=[]` 的阻塞提案；验证未全部
-通过同样不产出可应用操作。
+个别 analyze、occlusion 或 verify 子 run 失败按 `continue_degraded` 语义处理：失败子 run 进入
+`degradedBy`；遮挡推断失败时 script 禁用 `layer.split_by_occlusion` 并在 task 中读到“遮挡推断
+未完成”，verify 的相关检查标记 `not_applicable`；script 未完成或操作数为 0 时跳过
+validate/verify 并返回 `operations=[]` 的阻塞提案；验证未全部通过同样不产出可应用操作。
 
 ### 9.2 绑定优化 pipeline
 
